@@ -1,0 +1,133 @@
+import { Vector3 } from "three";
+import { Pane } from "tweakpane";
+import SS from "../helper/SS_localStorage";
+import S from "../helper/S_Cookies";
+import options from "../projects/letaiz/options";
+
+export default class BaseOptions {
+
+    static name_versiones = null
+    static mainKey = null;
+
+    static hasDebug = false
+    static hasLocal = location.host.includes("localhost")
+    static gui: Pane
+
+    static camera = null
+    static cubicbezier = null
+
+    static base = {
+        hasOrthographicCamera: true,
+        secondViewScale: 0.25,
+        scaleResolution: 1,
+
+        cameraOrto: {
+            zoom: 4,
+            position: new Vector3(0, 0, 100),
+        },
+
+        cameraPersp: {
+            position: new Vector3(0, 0, 100),
+            rotation: new Vector3(),
+            target: new Vector3(0, 0, 0),
+            targetOrbit: new Vector3(0, 0, 0),
+        },
+
+        speed: 10,
+
+        objectColor: '#93deea',
+        backColor: '#928282',
+    }
+
+    static ambLight = {
+        color: '#ffffff',
+        intensity: 0.4
+    }
+
+    static init(force_clear = false, init_data_cb = () => { this.clearCache(true); }): options {
+
+        if (
+            force_clear ||
+            this.SGet("versionName", true) == true ||
+            this.SGet("versionName", this.name_versiones) !== this.name_versiones
+        ) {
+
+            init_data_cb();
+        }
+
+        this.SSet("versionName", this.name_versiones);
+        this.base = this.Read("base", this.base, true);
+        this.ambLight = this.Read("ambLight", this.ambLight, true);
+
+        this.hasDebug = this.SGet('hasDebug', this.hasLocal, true);
+
+        this.gui = new Pane({ title: this.name_versiones, expanded: this.SGet("expanded", true) })
+
+
+
+        // console.log("init", this.hasDebug)
+        // this.hasDebug = true;
+        if (this.hasDebug) {
+            // setDebugMode(process.env.PRODUCTION == false);
+            this.setDebugMode(true, true);
+            // setDebugMode();
+        } else {
+            this.setDebugMode(false, true);
+        }
+        return this;
+    }
+
+
+    static saveBase(guiRefresh = false) {
+        // debugger
+        this.Set('base', this.base);
+        this.Set('ambLight', this.ambLight);
+        this.SSet("expanded", this.gui?.expanded == true);
+        this.SSet('hasDebug', this.hasDebug, true);
+        if (guiRefresh) this.gui.refresh();
+    }
+
+    static setDebugMode(enable: boolean = this.hasDebug, notSave = false) {
+        this.hasDebug = enable;
+        if (!notSave) this.saveBase();
+        // options.gui.hidden = enable == false;
+        if (this.gui) this.gui.expanded = enable;
+    }
+
+    static SGet(key, defVal: any = null, global = false) {
+        return S.Get(key, defVal, global ? null : this.mainKey);
+    }
+    static SSet(key: any, defVal: any, global = false) {
+        return S.Set(key, defVal, global ? null : this.mainKey);
+    }
+
+    static Set(key, val: any, global = false) {
+        return SS.Set(key, val, global ? null : this.mainKey)
+    }
+    static Get(key, val: any, global = false) {
+        return SS.Get(key, val, global ? null : this.mainKey)
+    }
+    static Read(key: string, defObj: Object, resave = false, global = false): any {
+        return SS.Read(key, defObj, resave, global ? null : this.mainKey)
+    }
+    static writeLocalStorage(data) {
+        SS.writeLocalStorage(data, this.mainKey);
+    }
+    static getSaves() {
+        return SS.getLocalStorage(this.mainKey)
+    }
+
+    static clearCache(force: boolean = false, mainKey = this.mainKey) {
+        if (!force) {
+            if (!confirm("очистить данные?")) return false;
+            if (confirm("Удалить и localStorage или только Cookies?")) {
+                SS.clearLocalStorage(mainKey);
+            }
+        } else {
+            SS.clearLocalStorage(mainKey);
+        }
+        S.clear(mainKey)
+
+        return true;
+    }
+}

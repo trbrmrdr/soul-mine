@@ -1,0 +1,53 @@
+{
+  "name": "Soulimine",
+  "version": "1.0.0",
+
+  "shader grass":"https://codepen.io/mjurczyk/pen/KKLKrrR",
+  
+  
+  
+  "description": "",
+  "scripts": {
+    "build": "webpack --config ./webpack/webpack.prod.js",
+    "dev": "webpack serve --config ./webpack/webpack.dev.js",
+    "do": "firebase deploy --only hosting",
+    "release": "npm run build && npm run do"
+  },
+  "devDependencies": {
+    "@tweakpane/core": "^1.1.2",
+    "@types/js-cookie": "^3.0.2",
+    "@types/node": "17.0.16",
+    "css-loader": "^6.7.3",
+    "eslint": "8.8.0",
+    "eslint-config-next": "12.0.10",
+    "glslify-loader": "^2.0.0",
+    "javascript-obfuscator": "^4.0.0",
+    "postcss": "^8.4.6",
+    "raw-loader": "^4.0.2",
+    "sass": "^1.57.1",
+    "sass-loader": "^13.2.0",
+    "style-loader": "^3.3.1",
+    
+    "typescript": "4.5.5",
+    "webpack": "^5.75.0",
+    "webpack-cli": "^4.10.0",
+    "webpack-dev-server": "^4.7.4",
+    "webpack-glsl-loader": "^1.0.1",
+    "webpack-merge": "^5.8.0",
+    "webpack-obfuscator": "^3.5.1"
+  },
+  "dependencies": {
+    "three": "^0.141.0",
+    "js-cookie": "^3.0.1",
+    "firebase": "^10.3.0",
+    "ts-loader": "^9.2.8",
+    "tweakpane": "^3.1.2",
+    "@seregpie/three.text-texture": "^3.2.1",
+    "@youyouzone/shader-loader": "^0.0.8",
+    "three-to-cannon": "^4.2.0",
+    "three.meshline": "^1.4.0",
+    "nipplejs": "^0.9.1"
+  },
+  "author": "Anisimov Alexandr",
+  "license": "ISC"
+}

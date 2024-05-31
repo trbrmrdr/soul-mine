@@ -1,0 +1,173 @@
+import { Camera, Euler, Light, OrthographicCamera, PointLight, Vector2, Vector3 } from 'three';
+import Cookies from 'js-cookie'
+import { text } from 'stream/consumers';
+import { Pane, TpPluginBundle } from 'tweakpane';
+
+import BaseOptions from '../../base/BaseOptions';
+import { PI_HALF } from '../../helper/Math';
+import { RESOLUTION, width_plane } from './config';
+import { plugins } from '../../../extLibs/plugin-essentials-main/src';
+
+
+
+export default class options extends BaseOptions {
+	static name_versiones = 'sl 2.0'
+	static mainKey = "Sun-Fley";
+
+
+	static base = {
+		hasOrthographicCamera: false,
+		secondViewScale: 0.25,
+
+		cameraOrto: {
+			zoom: 5.15,
+			position: new Vector3(0, 0, 5),
+			rotation: new Vector3(0, 0, 0),
+		},
+		cameraPersp: {
+			position: new Vector3(0.04840752777764544, -0.05296260215094092, 0.04718297082264211),
+			rotation: new Vector3(0, 0, 0),
+			target: new Vector3(0, 0, 0),
+			targetOrbit: new Vector3(0, 0, 0),
+		},
+
+		speed: 10,
+
+		objectColor: '#93deea',
+		backColor: '#928282',
+
+		dPos: new Vector3(0, 0, 0),
+		dRot: new Vector3(PI_HALF, 0, 0),
+
+		opacity: 0.,
+		helperBox: true,
+
+
+		enablePencill: false,
+		acvaEffect: true,
+		mainEffect: false,
+
+		scaleResolution: .5,
+		acvaEffectSampl: 2,
+		iterFbn: 4,
+		iterFbn_2: 1,
+		speedNoise_2: 1.0,
+		speedNoise: 0.4,
+
+		theme: {
+			dark: {
+				bc: "#000000",
+				col: ["#ffffff", "#f84444", "##665ee6"]
+			},
+			light: {
+				bc: "#fff8e5",
+				col: ["#ffffff", "#f84444", "##665ee6"]
+			}
+		}
+	}
+	//###################
+	// Project vars
+
+	static dirLight = {
+		pos: new Vector3(),
+		angle: 0.347,
+		color: '#ffffff',
+		intensity: 0.4
+	}
+
+	static dirLight2 = {
+		pos: new Vector3(),
+		angle: 0.347,
+		color: '#ffffff',
+		intensity: 0.4
+	}
+
+	static dirLight3 = {
+		pos: new Vector3(),
+		angle: 0.347,
+		color: '#ffffff',
+		intensity: 0.4
+	}
+
+	static dirLight4 = {
+		pos: new Vector3(),
+		angle: 0.347,
+		color: '#ffffff',
+		intensity: 0.4
+	}
+
+	static dirLight5 = {
+		pos: new Vector3(),
+		angle: 0.347,
+		color: '#ffffff',
+		intensity: 0.4
+	}
+
+	static sahderMat = {
+		dTime: -1,
+		wirframe: false,
+		diffuse: '#1978d1',
+		roughness: 0.5,
+		amplitude: 0.4,
+		frequency: 0.5,
+		speed: 0.3,
+		speed2: 0.3,
+		offset: width_plane / RESOLUTION,
+
+		cameraDens: 1.52,
+		cameraDensDepth: 0.75,
+		cameraDensSize: 1,
+		cameraRad: 3.03,
+	};
+
+
+	static init(): options {
+		var force_clear = false;
+		force_clear = true;
+
+		super.init(force_clear, () => {
+			// SS.writeLocalStorage(require('./../Base/base_setup_og.json'));
+
+			this.clearCache(true);
+			// SS.writeLocalStorage(require('./../Base/base_setup_test.json'));
+			// this.writeLocalStorage(require('./saves/light.json'));
+			this.writeLocalStorage(require('./saves/dark.json'));
+		})
+
+
+		options.dirLight = this.Read("dirLight", options.dirLight, true);
+		options.dirLight2 = this.Read("dirLight2", options.dirLight2, true);
+		options.dirLight3 = this.Read("dirLight3", options.dirLight3, true);
+		options.dirLight4 = this.Read("dirLight4", options.dirLight4, true);
+		options.dirLight5 = this.Read("dirLight5", options.dirLight5, true);
+		options.sahderMat = this.Read("sahderMat", options.sahderMat, true);
+		// console.log('i',options.sahderMat)
+		options.gui.registerPlugin({ plugins: plugins });
+		this.setTheme(false)
+		return this;
+	}
+
+	static saveBase(guiRefresh = false) {
+		super.saveBase(guiRefresh)
+
+		this.Set("dirLight", options.dirLight);
+		this.Set("dirLight2", options.dirLight2);
+		this.Set("dirLight3", options.dirLight3);
+		this.Set("dirLight4", options.dirLight4);
+		this.Set("dirLight5", options.dirLight5);
+		this.Set("sahderMat", options.sahderMat);
+		// console.log('-sa', options.sahderMat)
+	}
+
+	static setTheme = (dark = false) => {
+		var theme = options.base.theme.light;
+		if (dark) theme = options.base.theme.dark;
+		options.base.backColor = theme.bc;
+		options.dirLight.color = theme.col[0];
+		options.dirLight2.color = theme.col[1];
+		options.dirLight3.color = theme.col[2];
+
+	}
+}
+
+export { options }

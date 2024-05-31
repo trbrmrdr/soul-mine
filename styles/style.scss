@@ -1,0 +1,88 @@
+@import 'vars.scss';
+
+html {
+  // font-family: 'Oswald';
+  font-weight: 700;
+  // text-transform: uppercase;
+}
+
+body {
+  // scroll-behavior: smooth;
+  overflow: hidden;
+  // overflow-x: hidden;
+  padding: 0px;
+  margin: 0px;
+  left: 0px;
+
+  // background-color: $black_color;
+  // color: $white_color;
+}
+
+// a {
+//   color: $white_color;
+//   text-decoration: none;
+// }
+
+@import '../node_modules/@tweakpane/core/lib/sass/plugin';
+@import './../extLibs/plugin-essentials-main/src/sass/_fps.scss';
+@import './../extLibs/plugin-essentials-main/src/sass/_cubic-bezier.scss';
+@import './../extLibs/plugin-essentials-main/src/sass/_button-grid.scss';
+
+@import 'gui_extend.scss';
+@import 'scrollbar.scss';
+
+@import 'btn.scss';
+@import 'header.scss';
+
+@import 'stepper.scss';
+@import 'buttons.scss';
+
+.canvas-container {
+  z-index: -1;
+  width: 100vw;
+  height: 100vh;
+  position: relative;
+}
+
+
+.canvas {
+  // opacity: 0.7;
+  position: absolute;
+}
+
+#example {
+  z-index: -1;
+  position: absolute;
+  top: 0px;
+  left: 0px;
+  background: url(./../public/assets/example.jpeg) no-repeat center;
+  background-size: contain;
+  width: inherit;
+  height: inherit;
+}
+
+
+#projects {
+  user-select: none;
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 100vw;
+  height: 100vh;
+
+  & div {
+    user-select: none;
+    // position: absolute;
+  }
+}
+
+#ui-pane {
+  position: relative;
+  // display: flex;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  bottom: calc($height_stepper * 0.5);
+  left: calc($height_stepper * -0.45);
+}
+

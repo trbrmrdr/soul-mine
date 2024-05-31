@@ -1,0 +1,453 @@
+import { AmbientLight, Camera, Clock, Color, Euler, Group, Light, OrthographicCamera, PerspectiveCamera, Scene, SpotLight, Vector2, Vector3 } from "three";
+
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer";
+import * as THREE from 'three';
+
+import { BladeApi, FolderApi } from "tweakpane";
+import { FpsGraphBladeApi } from "../../extLibs/plugin-essentials-main/src";
+// import { initEditor } from "./Editor";
+
+import { SecondView } from "./SecondView";
+import SS from "../helper/SS_localStorage";
+import { Safety } from "../helper/Safety";
+import { Keyboard } from "./Keyboard";
+import { Lights } from "./Lights";
+import BaseOptions from "./BaseOptions";
+
+
+
+export type AppParam = {
+    div_click: HTMLElement;
+    canvas: HTMLElement
+    options: BaseOptions
+}
+
+export class BaseApp {
+
+    backColor = "#000000";
+    scrollColor = "#4566BD";
+    // stats = Stats();
+    // document.body.appendChild(this.stats.dom)
+    composer: EffectComposer | null
+
+    renderer: THREE.WebGLRenderer
+    scene: Scene
+
+    mainGroup = new Group();
+
+    perspectCamera: PerspectiveCamera
+    orthographicCamera: OrthographicCamera
+    targetCamera: OrthographicCamera | PerspectiveCamera
+
+    keyboard: Keyboard
+    sphere: THREE.Mesh | null;
+    plane: THREE.Mesh | null;
+
+    canvas: HTMLElement;
+
+    div_click: HTMLElement
+    lights: Lights
+    secondView: SecondView | null
+
+    options = BaseOptions;
+    constructor(param: AppParam) {
+        this.div_click = param.div_click;
+        //@ts-ignore
+        this.options = param.options;
+        this.canvas = param.canvas;
+
+        //Initialise three.js
+        this.scene = new THREE.Scene();
+        this.scene.background = new THREE.Color(this.options.base.backColor);
+        this.scene.add(this.mainGroup);
+        // this.scene.add(new THREE.AxesHelper(5))
+
+        this.renderer = new THREE.WebGLRenderer({
+            antialias: true,
+            canvas: this.canvas
+        });
+        this.renderer.setPixelRatio(window.devicePixelRatio);
+        // this.render.setSize(window.innerWidth, window.innerHeight);
+        // this.render.setClearColor("#000000",1);
+
+        // this.renderer.physicallyCorrectLights = true
+        // this.renderer.outputEncoding = THREE.sRGBEncoding
+        // this.renderer.toneMapping = THREE.CineonToneMapping
+        // this.renderer.toneMappingExposure = 1.75
+        // this.renderer.shadowMap.enabled = true
+        // this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
+
+        //Camera
+        this.perspectCamera = new THREE.PerspectiveCamera(this.FOV, this.width / this.height, 0.1, 20000);
+        const scaleOC = 2;
+        this.orthographicCamera = new THREE.OrthographicCamera(
+            this.width / -scaleOC, this.width / scaleOC,
+            this.height / scaleOC,
+            this.height / - scaleOC,
+            0.1, 1000);
+        this.scene.add(this.perspectCamera);
+        this.scene.add(this.orthographicCamera);
+
+        this.orthographicCamera.position.set(0, 0, 500)
+        // const helper = new THREE.CameraHelper(this.orthographicCamera);
+        // this.scene.add(helper);
+
+        this.initCamera();
+        // this.scene.position.z=1000;
+        // this.secondView = new SecondView(this.scene, this.orthographicCamera)        
+        //_____
+        this.keyboard = new Keyboard(this.div_click, this.options);
+        this.keyboard.setCamera(this.camera);
+        //_____
+        // this.lights = new Lights(this.mainGroup);
+    }
+
+    dispose() {
+        this.enableRender = false;
+
+        this.scene.removeFromParent();
+        this.renderer.dispose();
+        this.keyboard.dispose();
+        // this.scene.add(new THREE.AxesHelper(5))
+
+        this.options.gui?.dispose();
+    }
+
+    hasEditor = false;
+    /*   initEditor() {
+          this.hasEditor = true;
+          initEditor(this.scene, this.camera, () => {
+              this._draw(true);
+          });
+      } */
+
+    get camera(): OrthographicCamera | PerspectiveCamera { return this.targetCamera; }
+
+    mousePoint = new Vector2();
+    prevDown: boolean = false;
+    mouseMove(event, down: boolean | null = null) {
+        // console.log(event.toElement)
+        // if (event.toElement != this.div_click) return
+        // if (event.toElement != document.getElementById("projects")) return
+        // console.log(event.toElement,this.canvas.parentElement)
+        // if (event.toElement !== this.canvas.parentElement) return;
+
+        if (event.button !== 0) return
+
+
+        const pos = new Vector2(
+            (event.clientX / this.width) * 2 - 1,
+            -(event.clientY / this.height) * 2 + 1)
+        if (down == false) {
+            if (this.prevDown == true && this.mousePoint.distanceTo(pos) <= 0.4 * this.camera.scale.x) {
+                this.checkIntersect();
+            }
+        }
+        this.prevDown = down;
+        this.mousePoint.set(pos.x, pos.y);
+
+        // console.log(event.clientX,event.clientY,
+        // 	this.width,this.height)
+        // this.camera.modelViewMatrix
+        // this.mousePoint.set(
+        // 	this.mousePoint.x * width_target
+        // 	,
+        // 	-event.clientY)
+    }
+
+    get width(): number { return this.canvas.parentElement.clientWidth; }
+    get height(): number { return this.canvas.parentElement.clientHeight };
+    get FOV(): number {
+        // return 60
+        // const distance = 9400;
+        // const distance = 2200;
+        const distance = 400;
+        return 2 * Math.atan(this.height / (2 * distance)) * 90 / Math.PI;
+    }
+
+    enableRender = true;
+    onWindowResize() {
+        // if (window.innerHeight <= 600) {
+        // } else {
+        // 	this.enableRender = true;
+        // }
+
+        if (this.targetCamera.type === 'PerspectiveCamera') {
+            const camera = this.perspectCamera;
+            camera.fov = this.FOV;
+            camera.aspect = this.width / this.height;
+
+            camera.updateProjectionMatrix();
+        }
+        if (true)
+        // else
+        {
+            const camera = this.orthographicCamera;
+            camera.left = this.width / -2;
+            camera.right = this.width / 2;
+            camera.top = this.height / 2;
+            camera.bottom = this.height / -2;
+
+
+            camera.updateProjectionMatrix();
+        }
+        // //@ts-ignore
+        // this.camera.updateProjectionMatrix();
+
+        this.renderer.setSize(this.width, this.height);
+        // this.composer.reset();
+        this.composer?.setSize(this.width * this.options.base.scaleResolution, this.height * this.options.base.scaleResolution);
+
+    }
+
+    startDraw() {
+        this.initGUI();
+
+        /* 		this.options.gui.expanded = false;
+                this.mainGroup.add(this.groupLines);
+                const lastLine = MountainsGUI.initLines(this.groupLines);
+    	
+                this.select(lastLine ?
+                    lastLine.points[lastLine.points.length - 1].debugCircle :
+                    null);
+                this.select(null); */
+
+        //вызвать надо обязательно - для интерфейса) либо select
+        // MountainsGUI.initGuiTabLines();
+        // this.mainGroup.scale.set(0.1,0.1,0.1);
+
+
+        window.addEventListener('resize', () => { this.onWindowResize(); }, false);
+        window.addEventListener('mousemove', (event) => { this.mouseMove(event); })
+        window.addEventListener('mousedown', (event) => { this.mouseMove(event, true); })
+        window.addEventListener('mouseup', (event) => { this.mouseMove(event, false); })
+        this.onWindowResize();
+
+
+        this.updateDPos();
+        if (!this.hasEditor) {
+            this.draw();
+        }
+    }
+
+
+    baseGroup: FolderApi | null
+
+    initGUI() {
+        if (this.hasEditor) return;
+        if (!this.baseGroup) this.baseGroup = this.options?.gui.addFolder({ title: 'Base', expanded: false });
+        if (!this.baseGroup) return;
+
+        this.baseGroup.addButton({ title: 'resetCamera' }).on('click', (ev) => {
+            this.targetCamera.zoom = 1;
+            this.targetCamera.setRotationFromEuler(new Euler());
+
+            if (this.targetCamera.type === "OrthographicCamera") {
+                this.targetCamera.position.copy(new Vector3(0, 0, 10));
+            } else {
+                this.targetCamera.position.copy(new Vector3(0, 0, 10));
+            }
+            // this.initCamera();
+            // this.updateCamera();
+        })
+
+
+        this.baseGroup.addInput(this.options.base, 'hasOrthographicCamera', { label: "camear ortho" }).on('change', (ev) => {
+            this.initCamera();
+            this.onWindowResize();
+            this.saveCamera();
+        })
+
+        this.baseGroup.addInput(this.options.base, 'backColor').on('change', (ev) => {
+            this.scene.background = new THREE.Color(ev.value);
+            this.options.saveBase();
+        });
+
+        this.baseGroup.addInput(this.options.base, 'speed', { label: "s_key_move", min: 0 }).on('change', (ev) => {
+            this.options.saveBase();
+        });
+
+        // this.baseGroup.addInput(this.options.base, 'opacity').on('change', (ev) => {
+        // 	this.options.saveBase();
+        // 	if (exampleRect) {
+        // 		//@ts-ignore
+        // 		exampleRect?.material.opacity = ev.value;
+        // 		exampleRect.visible = ev.value > 0.;
+        // 	}
+        // });
+
+
+        this.options.gui.addInput(this.options.base, 'scaleResolution', { min: 0.15, max: 4.0, step: 0.01 }).on('change', (ev) => {
+            this.options.saveBase();
+            this.onWindowResize()
+        })
+
+
+        /* this.options.gui.addInput(this.options.base, "objectColor").on('change', (ev) => {
+            this.options.saveBase();
+            //@ts-ignore
+            this.sphere.material.color = new Color(ev.value)
+        }); */
+
+
+        // const foladerDPos = this.baseGroup.addFolder({ title: "dPos ", expanded: false });
+        // foladerDPos.addInput(this.options.base, "dPos").on('change', (ev) => {
+        //     this.options.saveBase();
+        //     this.updateDPos();
+        // })
+
+        // foladerDPos.addInput(this.options.base, "dRot").on('change', (ev) => {
+        //     this.options.saveBase()
+        //     this.updateDPos();
+        // });
+        // this.updateDPos();
+
+
+        this.lights?.initGUI(this.options.gui);
+    }
+
+    fpsGraph: FpsGraphBladeApi
+    initGUIEnd() {
+        //@ts-ignore
+        this.fpsGraph = this.options.gui.addBlade({
+            view: 'fpsgraph',
+            label: 'fpsgraph',
+            lineCount: 2,
+        });
+
+        this.options.cubicbezier = this.options.gui.addBlade({
+            view: 'cubicbezier',
+            value: [0.50, 0.5, 0.5, 0.5],
+            // cubic-bezier()
+
+            expanded: false,
+            label: 'cubicbezier',
+            // picker: 'inline',
+        });
+
+
+        this.options.gui.addButton({ title: "console.log" }).on("click", () => {
+            console.log(this.options.getSaves());
+            navigator.clipboard.writeText(this.options.getSaves())
+        })
+    }
+
+
+    saveCamera() {
+        if (this.hasEditor) return;
+
+        const camera = this.targetCamera;
+        // this.camera.near = -150;
+        // this.camera.far = 1000;
+
+        if (!this.options.hasDebug) return;
+        if (this.options.gui.hidden || !this.options.gui.expanded) return;
+
+        // console.log((camera as OrthographicCamera).zoom)
+
+        if (camera.type === 'OrthographicCamera') {
+            // console.log(camera.position);
+
+            // this.options.base.cameraOrto.position = this.orthographicCamera.position.clone();
+            // console.log(this.options.base.cameraOrto.position)
+
+            // this.options.base.cameraOrto.rotation = new Vector3(
+            //     this.orthographicCamera.rotation.x,
+            //     this.orthographicCamera.rotation.y,
+            //     this.orthographicCamera.rotation.z
+            // );
+            this.options.base.cameraOrto.zoom = this.orthographicCamera.zoom;
+        } else {
+
+
+            this.options.base.cameraPersp.position = this.perspectCamera.position.clone();
+            this.options.base.cameraPersp.rotation = new Vector3(
+                this.perspectCamera.rotation.x,
+                this.perspectCamera.rotation.y,
+                this.perspectCamera.rotation.z
+            );
+
+            this.options.base.cameraPersp.target = new Vector3(0, 0, -1).applyQuaternion(this.perspectCamera.quaternion);
+            this.options.base.cameraPersp.targetOrbit = this.keyboard.controls?.target;
+        }
+
+        this.options.saveBase(true);
+    }
+
+    initCamera(hasOrthographicCamera: boolean = this.options.base.hasOrthographicCamera) {
+        if (this.hasEditor) {
+            this.options.camera = this.perspectCamera;
+            return;
+        }
+
+        this.targetCamera = hasOrthographicCamera ? this.orthographicCamera : this.perspectCamera;
+        this.options.camera = this.targetCamera;
+
+
+        this.orthographicCamera.zoom = this.options.base.cameraOrto.zoom;
+        this.orthographicCamera.position.copy(this.options.base.cameraOrto.position);
+
+        if (this.options.base.cameraPersp.rotation && this.options.base.cameraPersp.position) {
+
+            this.perspectCamera.position.copy(this.options.base.cameraPersp.position);
+            this.perspectCamera.setRotationFromEuler(new Euler(
+                this.options.base.cameraPersp.rotation.x,
+                this.options.base.cameraPersp.rotation.y,
+                this.options.base.cameraPersp.rotation.z
+            ));
+        }
+
+    }
+
+    updateDPos() {
+        // this.groupLines.position.copy(this.options.dPos);
+
+        // if (this.light) {
+
+        //     this.light.position.copy(this.options.dPos);
+        //     this.light.rotation.set(this.options.dRot.x, this.options.dRot.y, this.options.dRot.z);
+        //     //@ts-ignore
+        //     if (this.light.helper) this.light.helper.update();
+        // }
+
+
+        // this.sphere?.position.copy(this.options.dPos);
+        // this.plane?.rotation.setFromVector3(this.options.dRot);
+    }
+
+    checkIntersect(): boolean { return false; }
+
+
+
+
+    timer = new Clock(true);
+    delta = 0;
+    draw(elapsed = 0.0, skipAnimation = false) {
+        this.secondView?.render();
+        this.keyboard?.update(this.camera, this.delta);
+
+        this.saveCamera();
+
+        if (this.composer) {
+            this.composer.render()
+        } else {
+            this.renderer.render(this.scene, this.camera);
+        }
+
+        this.lights?.update()
+        if (skipAnimation) return;
+        requestAnimationFrame(() => this._draw());
+
+    }
+
+    _draw(skipAnimation = false) {
+        if (this.keyboard.reload) return;
+        if (Safety.check() && this.enableRender) {
+
+            this.delta = this.timer.getDelta();
+            this.fpsGraph.begin();
+            this.draw(this.timer.elapsedTime, skipAnimation)
+            this.fpsGraph.end();
+        }
+    }
+}
