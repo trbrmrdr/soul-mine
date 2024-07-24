@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, Camera, Color, ColorRepresentation, CylinderGeometry, Group, Line, LineBasicMaterial, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, Plane, Ray, SphereGeometry, Vector2, Vector3 } from "three";
+import { BufferAttribute, BufferGeometry, Camera, Color, ColorRepresentation, CylinderGeometry, Euler, Group, Line, LineBasicMaterial, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, Plane, PointLight, Ray, SphereGeometry, Vector2, Vector3 } from "three";
 
 import { options } from "../options";
 import { FolderApi } from "tweakpane";
@@ -8,8 +8,8 @@ import { MorphMesh } from "./MorphMesh";
 
 import { OrbitControls } from "../../../helper/OrbitControls";
 import { objV3Get, vec3ToVec2 } from "../../../helper/ThreeHelper";
-import { PI_HALF } from "../../../helper/Math";
-import { easeOutQuint, ft } from "../../../helper/Easing";
+import { PI_HALF, RandFT } from "../../../helper/Math";
+import { easeInQuint, easeOutQuad, easeOutQuint, ft, sinft, Vecor3Copy } from "../../../helper/Easing";
 
 export class Hero extends Group {
 
@@ -50,9 +50,12 @@ export class Hero extends Group {
     }
 
 
-    init(canvas: HTMLElement, camera: PerspectiveCamera) {
+    init(group: Group, canvas: HTMLElement, camera: PerspectiveCamera) {
+        this.parent = group;
         this.canvas = canvas;
         this.camera = camera
+
+        this._initLight()
 
         return this;
     }
@@ -63,6 +66,7 @@ export class Hero extends Group {
 
         this.confCamera = options.Read('confCamera', this.confCamera, true);
         this.confHero = options.Read('confHero', this.confHero, true);
+        this.light_param = options.Read('hero_light_param', this.light_param, true);
 
 
         document.addEventListener('keydown', this.onKeyDown);
@@ -92,7 +96,10 @@ export class Hero extends Group {
             ),
             to: new Mesh(
                 new SphereGeometry(0.05),
-                new MeshStandardMaterial({ color: "#4800ff", transparent: true })
+                new MeshStandardMaterial({
+                    color: "#4800ff",
+                    transparent: true
+                })
             )
         };
         // this.position.set(this.confHero.fromPos.x, this.confHero.fromPos.y, this.confHero.fromPos.z)
@@ -127,6 +134,70 @@ export class Hero extends Group {
 
     dispose() {
 
+    }
+
+
+    colors = [
+        [0xD563FF, 0x9B5AE8, 0x639AFF, 0x9B5AE8, 0x639AFF, 0x5A67E8],
+        [0xFF0000, 0xEB7236, 0xFF250D, 0xFFE930, 0xFF250D, 0xEB7236],
+        [0x5EC5FF, 0x1FBEFF, 0x2C53FF, 0xA1FF3B, 0x1FBEFF, 0xA1FF3B],
+        [0xFF380D, 0xFF0061, 0xE80CCE, 0xCC0DFF, 0xFF0061, 0xE80CCE]
+    ];
+
+    light_group: Group = null;
+    light_group_help: Group = null;
+    light_param = {
+        plane: new Vector3(10, 20, 10),
+
+        col: 1,
+        colI: 1.2, // Light Intensity
+        colD: 40 // Light Distance
+    }
+    _initLight() {
+        if (!this.parent) return;
+        if (this.light_group) {
+            this.light_group.removeFromParent();
+            this.light_group_help.removeFromParent();
+        }
+        this.light_group = new Group();
+        this.light_group_help = new Group();
+
+
+
+        var planeX = this.light_param.plane.x;
+        var planeY = this.light_param.plane.y;
+        var planeZ = this.light_param.plane.z;
+
+        var poss = [
+            new Vector3(-planeX, planeY, -planeZ),
+            new Vector3(planeX, planeY, -planeZ),
+            new Vector3(-planeX, planeY, planeZ),
+            new Vector3(planeX, planeY, planeZ),
+            // new Vector3(planeY / 8, -planeY / 8, planeZ / 2),
+            // new Vector3(planeY / 8, planeY / 8, planeZ / 2),
+        ]
+
+        const addPLight = (col, colI, colD, pos) => {
+            var light = new PointLight(col, colI, colD);
+            light.position.copy(pos);
+            this.light_group.add(light);
+            //@ts-ignore
+            // this.light_group_help.add(new THREE.PointLightHelper(light));
+        }
+        addPLight(this.colors[this.light_param.col][0], this.light_param.colI, this.light_param.colD, poss[0])
+        addPLight(this.colors[this.light_param.col][1], this.light_param.colI, this.light_param.colD, poss[1])
+        addPLight(this.colors[this.light_param.col][2], this.light_param.colI, this.light_param.colD, poss[2])
+        addPLight(this.colors[this.light_param.col][3], this.light_param.colI, this.light_param.colD, poss[3])
+
+        // var light = new PointLight(this.colors[col][4], colI, colD);
+        // light.position.copy(poss[4]);
+        // this.helperBox.from.add(light);
+        // var light = new PointLight(this.colors[col][5], colI, colD);
+        // light.position.copy(poss[5]);
+        // this.helperBox.from.add(light);
+
+        this.helperBox.from.add(this.light_group);
+        this.parent.add(this.light_group_help)
     }
 
     mousePoint = new Vector2();
@@ -180,7 +251,7 @@ export class Hero extends Group {
     initGUI() {
         Hero.guiFolder = options.gui.addFolder({
             title: "Hero",
-            // expanded: false 
+            // expanded: false
         });
         // Hero.guiFolder.addButton({ title: "copy in hero pos" }).on("click", () => {
         //     this.confCamera.enable = true;
@@ -195,6 +266,27 @@ export class Hero extends Group {
         // })
 
 
+        Hero.guiFolder.addButton({ title: "setCamero to Hero" }).on("click", () => {
+
+            this.camera.zoom = 1;
+            this.camera.position.copy(this.posCameraPhys);
+            // console.log(this.posCameraPhys, pointC.pos);
+            this.camera.lookAt(this.posHero);
+
+            // this.camera.position.copy(this.posHero.clone().add(new Vector3(-1, 1, 0)));
+            // this.camera.lookAt(this.posHero);
+            // this.camera.zoom=1;
+
+            // options.base.cameraPersp.position = this.posCameraPhys.clone();
+            // options.base.cameraPersp.target = new Vector3(0, 0, -1).applyQuaternion(this.posCameraPhys.tar);
+
+            // if (this.keyboard.orbitControl) {
+            //     options.base.cameraPersp.target = this.keyboard.orbitControl.target.clone();
+            // } else {
+            //     options.base.cameraPersp.target = new Vector3(0, 0, -1).applyQuaternion(this.perspectCamera.quaternion);
+            // }
+
+        })
         // Hero.guiFolder.addInput(this.confHero, 'direction', { min: 0, step: 0.001 }).on('change', this._chageHero);
         Hero.guiFolder.addInput(this.confHero, 'speed', { min: 0, step: 0.001 }).on('change', this._chageHero);
         Hero.guiFolder.addInput(this.confHero.earth, 'friction', { label: "earth_fr", min: 0, step: 0.001 }).on('change', this._chageHero);
@@ -224,6 +316,15 @@ export class Hero extends Group {
         Hero.guiFolder.addInput(this.confCamera, 'angleTarget', { min: 0., max: PI_HALF }).on('change', this._changeCamera);
 
         Hero.guiFolder.addInput(this.confCamera, 'speed', { min: 0, step: 0.001 }).on('change', this._changeCamera);
+
+        Hero.guiFolder.addSeparator();
+        const _light = () => {
+            options.Set('hero_light_param', this.light_param);
+            this._initLight()
+        }
+        Hero.guiFolder.addInput(this.light_param, 'plane', { min: 0, step: 0.01 }).on('change', _light);
+        Hero.guiFolder.addInput(this.light_param, 'colI', { min: 0, step: 0.01 }).on('change', _light);
+        Hero.guiFolder.addInput(this.light_param, 'colD', { min: 0, step: 1 }).on('change', _light);
 
         // options.gui.expanded = true;
         // options.gui.addMonitor(this.graf, 'valA', {
@@ -335,7 +436,8 @@ export class Hero extends Group {
     };
 
     _isEarth = false;
-    _isJump = new EventPercent(this, 800);
+    _isJump = new EventPercent(800);
+    _isDown = new EventPercent(600);
     setPos(posYRt: number, pos_to: Vector3 | null = null) {
         // console.log()
         // this.helperBox.from.position.copy(tar)
@@ -360,14 +462,30 @@ export class Hero extends Group {
             var prc = this._isJump.percent()
             if (prc >= 1) {
                 this._isJump.stop()
+
+                if (this._isDown.time_start == -1) {
+
+                    this._isDown.start(
+                        this.posHero.clone(),
+                        this.posHero.clone().set(0, this._cur_posYRt, 0),
+                        // this.posHero.clone().add(new Vector3(0, this.confHero.earth.friction.y, 0))
+                    );
+                }
             }
-            // prc = 1;
             var y = ft(this._isJump.pos_from.y, this._isJump.pos_to.y, prc, easeOutQuint)
-            // console.log(y, prc);
             this.posHero.setY(y);
         }
 
-        if (this._isJump.time_start == -1) {
+        if (this._isDown.time_start != -1) {
+            var prc = this._isDown.percent()
+            if (prc >= 1) {
+                this._isDown.stop()
+            }
+            var y = ft(this._isDown.pos_from.y, this._cur_posYRt, prc, easeOutQuint)
+            this.posHero.setY(y);
+        }
+
+        if (this._isJump.time_start == -1 && this._isDown.time_start == -1) {
 
             // if (this._cur_posYRt < this.posHero.y) {
             //     this.posHero.setY(this.posHero.y - this.confHero.earth.friction.y * delta);
@@ -522,17 +640,25 @@ export class Hero extends Group {
     _tmp_mask: Group = null;
     _tmp_iter = 0;
     _delay = Date.now()
+
+    _start_work = Date.now()
     update(morphMesh: MorphMesh, camera: Camera, delta: number) {
 
+        //todo del
+        this.light_group.rotation.set(0, ((Date.now() - this._start_work) * 0.001), 0);
 
         this._chageHero()
         this._changeCamera()
         //------###############update in mesh
 
-        //todo delete
-        var cameraPos = this.posCamera.clone().add(this.position)
-        morphMesh.tmpCameraPos = new Vector3(-cameraPos.x, -cameraPos.z, cameraPos.y)
-
+        if (this.posCameraPhys) {
+            //todo delete
+            var cameraPos = this.posCamera.clone()
+            morphMesh.tmpCameraPos = new Vector3(-cameraPos.x, -cameraPos.z, cameraPos.y).add(this.position).add(Vecor3Copy(this.confCamera.dPos).multiply(new Vector3(1, 1, 1)))
+            morphMesh.tmpCameraPos = morphMesh.worldToLocal(morphMesh.tmpCameraPos)
+            // var cameraPos = this.posHero.clone();
+            // morphMesh.tmpCameraPos = new Vector3(cameraPos.x, -cameraPos.z, cameraPos.y).sub(this.position)
+        }
         //____
 
         var posInMesh: Vector3 = morphMesh.getPosInMesh(this.posHero);
@@ -573,7 +699,7 @@ export class Hero extends Group {
             this._tmp_mask.add(this._make_fline(
                 morphMesh._raycaster.ray.origin,
                 morphMesh._raycaster.ray.origin.clone().add(
-                    morphMesh._raycaster.ray.direction.clone().multiplyScalar(options.sahderMat.amplitude * 2)
+                    morphMesh._raycaster.ray.direction.clone().multiplyScalar(options.shaderMat.amplitude * 2)
                 ),
                 new Color("#ff34ff"),
                 0.001
@@ -727,7 +853,10 @@ export class Hero extends Group {
             } else if (this._isJump.once) {
                 this._isJump.once = false
                 if (this._isJump.enable()) {
-                    this._isJump.start()
+                    this._isJump.start(
+                        this.posHero.clone(),
+                        this.posHero.clone().add(new Vector3(0, this.confHero.speed.y, 0))
+                    );
                 }
             }
             /* if (this._dir.y != 0) {
@@ -839,14 +968,13 @@ export class Hero extends Group {
 
 
 class EventPercent {
-    hero: Hero;
+
     once = true
 
     duration = 800
     time_start = -1;
 
-    constructor(hero: Hero, duration: number = 800) {
-        this.hero = hero;
+    constructor(duration: number = 800) {
         this.duration = duration
     }
 
@@ -863,12 +991,9 @@ class EventPercent {
     pos_from: Vector3
     pos_to: Vector3
 
-    start() {
-        this.pos_from = this.hero.posHero.clone();
-        // this.pos_from.y = this.hero._cur_posYRt;
-
-        this.pos_to = this.pos_from.clone();
-        this.pos_to.add(new Vector3(0, this.hero.confHero.speed.y, 0));
+    start(from: Vector3, to: Vector3) {
+        this.pos_from = from;
+        this.pos_to = to;
         this.time_start = Date.now();
     }
     stop() {

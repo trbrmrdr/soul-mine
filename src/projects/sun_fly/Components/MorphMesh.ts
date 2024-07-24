@@ -14,22 +14,24 @@ import { ft } from "../../../helper/Easing";
 import { objV3Get } from "../../../helper/ThreeHelper";
 import { Hero } from "./Hero";
 
+
+console.log(options.shaderMat)
 export class MorphMesh extends THREE.Group {
-    get shaderMat() { return this.meshSun.material as ShaderMaterial };
+    get shaderMat() { return this.mesh.material as ShaderMaterial };
     boxDebug: Mesh | null = null
 
     rtMesh: Mesh | null = null
 
     rtTexture: THREE.WebGLRenderTarget | null = null
 
-    meshSun = new Mesh(new PlaneGeometry(
+    mesh = new Mesh(new PlaneGeometry(
         width_plane, width_plane,
         RESOLUTION, RESOLUTION),
         new ShaderMaterial({
             lights: true,
 
             side: DoubleSide,
-            wireframe: options.sahderMat.wirframe == true,
+            wireframe: options.shaderMat.wirframe == true,
 
             extensions: {
                 derivatives: true,
@@ -43,25 +45,35 @@ export class MorphMesh extends THREE.Group {
 
             uniforms: {
                 ...THREE.ShaderLib.physical.uniforms,
+                // ...THREE.ShaderLib.lambert.uniforms,
                 // ...controls.toUniforms,
                 // ...controls.noise.toUniforms,
-                diffuse: { value: new Color(options.sahderMat.diffuse) },
-                roughness: { value: options.sahderMat.roughness },
-                amplitude: { value: options.sahderMat.amplitude },
-                frequency: { value: options.sahderMat.frequency },// { max: 2 }),
-                speed: { value: options.sahderMat.speed },// { max: 2 }),
-                speed2: { value: options.sahderMat.speed2 },// { max: 2 }),
+                // noiseMap:{value:textureLoader.load("/assets/")}
+                diffuse: { value: new Color(options.shaderMat.diffuse) },
+                roughness: { value: options.shaderMat.roughness },
+                amplitude: { value: options.shaderMat.amplitude },
+                frequency: { value: options.shaderMat.frequency },// { max: 2 }),
+                speed: { value: options.shaderMat.speed },// { max: 2 }),
+                speed2: { value: options.shaderMat.speed2 },// { max: 2 }),
 
-                cameraDens: { value: options.sahderMat.cameraDens },
-                cameraDensDepth: { value: options.sahderMat.cameraDensDepth },
-                cameraDensSize: { value: options.sahderMat.cameraDensSize },
-                cameraRad: { value: options.sahderMat.cameraRad },
-                offset: { value: options.sahderMat.offset },
+                cameraDens: { value: options.shaderMat.cameraDens },
+                cameraDensDepth: { value: options.shaderMat.cameraDensDepth },
+                cameraDensSize: { value: options.shaderMat.cameraDensSize },
+                cameraRad: { value: options.shaderMat.cameraRad },
+                offset: { value: options.shaderMat.offset },
                 cameraPos: { value: new Vector3() },
                 time: { value: 0 },
                 target: { value: new Vector3() },
                 sizePlane: { value: width_plane },
                 elapsedS: { value: new Vector3() },
+
+
+                uOffset: { value: options.shaderMat.uOffset },
+                uDistortionFrequency: { value: options.shaderMat.uDistortionFrequency },
+                uDistortionStrength: { value: options.shaderMat.uDistortionStrength },
+                uDisplacementFrequency: { value: options.shaderMat.uDisplacementFrequency },
+                uDisplacementStrength: { value: options.shaderMat.uDisplacementStrength }
+
             },
 
             vertexShader: monkeyPatch(THREE.ShaderChunk.meshphysical_vert, {
@@ -86,8 +98,11 @@ uniform float cameraDens;
 uniform float cameraDensDepth;
 uniform float cameraDensSize;
 
-${require('./../Effects/WavePlace/noise.glsl')}
-${require('./displace.glsl')}`,
+${require('./shaders/MorphMesh//noise.glsl')}
+    ${require('./shaders/partials/perlin3d.glsl')}
+    ${require('./shaders/partials/perlin4d.glsl')}
+
+${require('./shaders/MorphMesh/displace.glsl')}`,
                 main: `
     vec3 displacedPosition = position + normal * displace(position);
 
@@ -151,8 +166,16 @@ ${require('./displace.glsl')}`,
             //     STANDARD: '',
             //     PHYSICAL: '',
             // },
-            uniforms: this.meshSun.material.uniforms,
+            uniforms: this.mesh.material.uniforms,
             vertexShader: `
+
+// uniform vec3 uOffset;
+// uniform float uDistortionFrequency;
+// uniform float uDistortionStrength;
+// uniform float uDisplacementFrequency;
+// uniform float uDisplacementStrength;
+
+
 
             uniform vec3 elapsedS;
 
@@ -177,8 +200,14 @@ ${require('./displace.glsl')}`,
     uniform float cameraDensDepth;
     uniform float cameraDensSize;
     
-    ${require('./../Effects/WavePlace/noise.glsl')}
-    ${require('./displace.glsl')}
+    
+
+    ${require('./shaders/MorphMesh/noise.glsl')}
+
+    ${require('./shaders/partials/perlin3d.glsl')}
+    ${require('./shaders/partials/perlin4d.glsl')}
+
+    ${require('./shaders/MorphMesh/displace.glsl')}
 
                    void main() {
                        vUv = uv;
@@ -203,7 +232,7 @@ ${require('./displace.glsl')}`,
                 //  varying vec3 vNormal;
                  varying vec3 vPosition;
                  varying vec3 _displace;
-
+    
     uniform float sizePlane;
     uniform float time;
     uniform float amplitude;
@@ -211,28 +240,28 @@ ${require('./displace.glsl')}`,
     uniform float speed2;
     uniform float frequency;
     uniform float offset;
-    
+     
     uniform float cameraRad;
     uniform vec3 cameraPos;
     uniform float cameraDens;
-    
+     
     uniform float cameraDensDepth;
     uniform float cameraDensSize;
-    
+     
     ${require('./../Effects/WavePlace/noise.glsl')}
     ${require('./displace.glsl')}
-    
+     
     `,
                 main: `
-
+    
                      vUv = uv;
                      vNormal = normal;
                      vPosition = position;
-
+    
         vec3 displacedPosition = position + normal * displace(position);
         // _displace = length(displacedPosition);
          _displace = displacedPosition;
-
+    
         //  displacedPosition = position;
         //  displacedPosition.z=-amplitude+0.1;
         // vec3 tangent = orthogonal(normal);
@@ -241,11 +270,11 @@ ${require('./displace.glsl')}`,
         // vec3 neighbour2 = position + bitangent * offset;
         // vec3 displacedNeighbour1 = neighbour1 + normal * displace(neighbour1);
         // vec3 displacedNeighbour2 = neighbour2 + normal * displace(neighbour2);
-    
+     
         // // https://i.ya-webdesign.com/images/vector-normals-tangent-16.png
         // vec3 displacedTangent = displacedNeighbour1 - displacedPosition;
         // vec3 displacedBitangent = displacedNeighbour2 - displacedPosition;
-    
+     
         // // https://upload.wikimedia.org/wikipedia/commons/d/d2/Right_hand_rule_cross_product.svg
         // vec3 displacedNormal = normalize(cross(displacedTangent, displacedBitangent));
       `,
@@ -255,7 +284,7 @@ ${require('./displace.glsl')}`,
                     // `vec3 transformedNormal = displacedNormal;`
                     `vec3 transformedNormal = objectNormal;`
                 ),
-
+    
                 //  output position
                 '#include <displacementmap_vertex>': `
             // transformed = displacedPosition;
@@ -269,6 +298,15 @@ ${require('./displace.glsl')}`,
                 uniform float sizePlane;
                 // varying vec3 vNormal;
                 varying vec3 vPosition;
+
+// uniform vec3 uOffset;
+// uniform float uDistortionFrequency;
+// uniform float uDistortionStrength;
+// uniform float uDisplacementFrequency;
+// uniform float uDisplacementStrength;
+
+
+
                 uniform vec3 elapsedS;
                 varying vec2 vUv;
                 varying vec3  _displace;
@@ -291,8 +329,15 @@ ${require('./displace.glsl')}`,
                 uniform float cameraDensSize;
 
 
-        ${require('./../Effects/WavePlace/noise.glsl')}
-        ${require('./displace.glsl')}
+        
+        ${require('./shaders/MorphMesh/noise.glsl')}
+
+        ${require('./shaders/partials/perlin3d.glsl')}
+        ${require('./shaders/partials/perlin4d.glsl')}
+
+        ${require('./shaders/MorphMesh/displace.glsl')}
+
+        
 
 
                 void main() {
@@ -328,13 +373,13 @@ ${require('./displace.glsl')}`,
     constructor() {
         super()
 
-        
+
         this.position.x = width_plane * 0.3;
         // examplePlaneMesh.castShadow = true;
-        this.meshSun.rotateX(-PI_HALF);
+        this.mesh.rotateX(-PI_HALF);
         // this.meshSun.position.x=width_plane*0.5;
         // examplePlaneMesh.position.y = -500;
-        this.add(this.meshSun);
+        this.add(this.mesh);
 
         //########################################
         this.cameraRTT = new THREE.OrthographicCamera(-width_plane / 2, width_plane / 2, width_plane / 2, -width_plane / 2, 2000, -2000);
@@ -370,7 +415,7 @@ ${require('./displace.glsl')}`,
                 map: this.rtTexture.texture
             }))
 
-        this.rtMesh.translateY(-options.sahderMat.amplitude)
+        this.rtMesh.translateY(-options.shaderMat.amplitude)
         this.rtMesh.rotateX(-PI_HALF);
         this.add(this.rtMesh);
         // return
@@ -463,7 +508,7 @@ ${require('./displace.glsl')}`,
             1, 1, read);
 
         const len = read[2] / 255.0
-        const posY = ft(-1., 1., len) * options.sahderMat.amplitude;
+        const posY = ft(-1., 1., len) * options.shaderMat.amplitude;
 
         // console.log(read);
         return new Vector3(pos.x, posY, pos.z);
@@ -501,7 +546,7 @@ ${require('./displace.glsl')}`,
             for (let j = 0; j < count_sector; ++j) {
                 pi += 1;
                 const len = read[pi * 4 + 2] / 255.0;
-                const posY = ft(-1., 1., len) * options.sahderMat.amplitude
+                const posY = ft(-1., 1., len) * options.shaderMat.amplitude
 
                 this.groundPoints.push(new Vector3(
                     posInNet.x + (j - half_count) * px,
@@ -521,8 +566,8 @@ ${require('./displace.glsl')}`,
         // return new Vector3(pos.x, posY, pos.z);
 
         this._raycaster.set(
-            pos.clone().setY(options.sahderMat.amplitude),
-            new Vector3(0, -options.sahderMat.amplitude * 2, 0).normalize()
+            pos.clone().setY(options.shaderMat.amplitude),
+            new Vector3(0, -options.shaderMat.amplitude * 2, 0).normalize()
         );
 
         const raycaster = this._raycaster;
@@ -578,10 +623,38 @@ ${require('./displace.glsl')}`,
     }
 
     tmpCameraPos = new Vector3()
+
+    // offset = (() => {
+    //     var ret = {
+    //         spherical: new THREE.Spherical(1, Math.random() * Math.PI, Math.random() * Math.PI * 2),
+    //         direction: new THREE.Vector3(),
+    //     };
+    //     ret.direction.setFromSpherical(this.offset.spherical)
+    //     return ret;
+    // })();
+
+
+
     draw(renderer: THREE.WebGLRenderer, elapsed: number, hero: Hero) {
         this._prevRenderer = renderer;
         this.shaderMat.uniforms.elapsedS.value = objV3Get(hero.confCamera.target).clone();
-        this.shaderMat.uniforms.time.value = options.sahderMat.dTime >= 0 ? options.sahderMat.dTime : elapsed;
+        this.shaderMat.uniforms.time.value = options.shaderMat.dTime >= 0 ? options.shaderMat.dTime : elapsed;
+
+
+        const offsetTime = elapsed * 0.3
+
+
+
+        // this.offset.spherical.phi = ((Math.sin(offsetTime * 0.001) * Math.sin(offsetTime * 0.00321)) * 0.5 + 0.5) * Math.PI
+        // this.offset.spherical.theta = ((Math.sin(offsetTime * 0.0001) * Math.sin(offsetTime * 0.000321)) * 0.5 + 0.5) * Math.PI * 2
+        // this.offset.direction.setFromSpherical(this.offset.spherical)
+        // this.offset.direction.multiplyScalar(this.timeFrequency * 2)
+
+        // this.shaderMat.uniforms.uOffset.value.add(new Vector3(1, 1, 1))
+        this.shaderMat.uniforms.uOffset.value = new Vector3(1, 1, 1)
+        // this.shaderMat.uniforms.uOffset.value.add(this.offset.direction)
+        // this.shaderMat.uniforms.uOffset.value = options.sahderMat.dTime >= 0 ? options.sahderMat.dTime : elapsed;
+        // this.shaderMat.uniforms.uOffset.value = elapsed;
         // this.meshTexture.material.uniforms.time.value = elapsed;
 
         // if (this.boxDebug) {
@@ -723,27 +796,32 @@ ${require('./displace.glsl')}`,
 
     update_uniform() {
 
+        options.shaderMat.amplitude = this.shaderMat.uniforms.amplitude.value;
 
-        options.sahderMat.amplitude = this.shaderMat.uniforms.amplitude.value;
-
-        options.sahderMat.diffuse = "#" + this.shaderMat.uniforms.diffuse.value.getHexString();
+        options.shaderMat.diffuse = "#" + this.shaderMat.uniforms.diffuse.value.getHexString();
 
         // 	S.Set("backColor", ev.value);
         // this.scene.background = new THREE.Color(ev.value);
 
-        options.sahderMat.roughness = this.shaderMat.uniforms.roughness.value;
-        options.sahderMat.amplitude = this.shaderMat.uniforms.amplitude.value;
-        options.sahderMat.frequency = this.shaderMat.uniforms.frequency.value;
-        options.sahderMat.speed = this.shaderMat.uniforms.speed.value;
-        options.sahderMat.speed2 = this.shaderMat.uniforms.speed2.value;
-        options.sahderMat.offset = this.shaderMat.uniforms.offset.value;
+        options.shaderMat.roughness = this.shaderMat.uniforms.roughness.value;
+        options.shaderMat.amplitude = this.shaderMat.uniforms.amplitude.value;
+        options.shaderMat.frequency = this.shaderMat.uniforms.frequency.value;
+        options.shaderMat.speed = this.shaderMat.uniforms.speed.value;
+        options.shaderMat.speed2 = this.shaderMat.uniforms.speed2.value;
+        options.shaderMat.offset = this.shaderMat.uniforms.offset.value;
 
-        options.sahderMat.cameraDens = this.shaderMat.uniforms.cameraDens.value;
-        options.sahderMat.cameraDensDepth = this.shaderMat.uniforms.cameraDensDepth.value;
-        options.sahderMat.cameraDensSize = this.shaderMat.uniforms.cameraDensSize.value;
-        options.sahderMat.cameraRad = this.shaderMat.uniforms.cameraRad.value;
-        console.log("save",options.sahderMat)
-        options.Set("sahderMat", options.sahderMat);
+        options.shaderMat.cameraDens = this.shaderMat.uniforms.cameraDens.value;
+        options.shaderMat.cameraDensDepth = this.shaderMat.uniforms.cameraDensDepth.value;
+        options.shaderMat.cameraDensSize = this.shaderMat.uniforms.cameraDensSize.value;
+        options.shaderMat.cameraRad = this.shaderMat.uniforms.cameraRad.value;
+
+
+        options.shaderMat.uDistortionFrequency = this.shaderMat.uniforms.uDistortionFrequency.value;
+        options.shaderMat.uDistortionStrength = this.shaderMat.uniforms.uDistortionStrength.value;
+        options.shaderMat.uDisplacementFrequency = this.shaderMat.uniforms.uDisplacementFrequency.value;
+        options.shaderMat.uDisplacementStrength = this.shaderMat.uniforms.uDisplacementStrength.value;
+        // console.log("save", options.sahderMat)
+        options.Set("sahderMat", options.shaderMat);
     }
 
 
@@ -755,21 +833,23 @@ ${require('./displace.glsl')}`,
 
         const update_uniform = () => { this.update_uniform() };
 
-        folderWaver.addInput(options.sahderMat, 'wirframe').on('change', (ev) => {
-            this.shaderMat.wireframe = options.sahderMat.wirframe;
+        folderWaver.addInput(options.shaderMat, 'wirframe').on('change', (ev) => {
+            this.shaderMat.wireframe = options.shaderMat.wirframe;
             update_uniform();
         });
-        folderWaver.addInput(options.sahderMat, 'diffuse').on('change', (ev) => {
-            this.shaderMat.uniforms.diffuse.value = new Color(ev.value);
-            update_uniform();
-        })
+        // folderWaver.addInput(options.shaderMat, 'diffuse').on('change', (ev) => {
+        //     this.shaderMat.uniforms.diffuse.value = new Color(ev.value);
+        //     update_uniform();
+        // })
 
 
-        folderWaver.addInput(options.sahderMat, 'dTime', { step: 0.001, min: -1, max: 100, }).on('change', update_uniform);
-        folderWaver.addInput(this.shaderMat.uniforms.metalness, 'value', { label: 'metalness', min: -1, max: 2 }).on('change', update_uniform);
-        folderWaver.addInput(this.shaderMat.uniforms.roughness, 'value', { label: 'roughness', min: 0, max: 1 }).on('change', update_uniform);
-        folderWaver.addInput(this.shaderMat.uniforms.amplitude, 'value', { label: 'amplitude', min: 0, max: 2 }).on('change', update_uniform);
-        folderWaver.addInput(this.shaderMat.uniforms.frequency, 'value', { label: 'frequency', min: 0, max: 0.25 }).on('change', update_uniform);
+        folderWaver.addInput(options.shaderMat, 'dTime', { step: 0.001, min: -1, max: 100, }).on('change', update_uniform);
+        if (this.shaderMat.uniforms.metalness) {
+            folderWaver.addInput(this.shaderMat.uniforms.metalness, 'value', { label: 'metalness', min: -1, max: 2 }).on('change', update_uniform);
+            folderWaver.addInput(this.shaderMat.uniforms.roughness, 'value', { label: 'roughness', min: 0, max: 1 }).on('change', update_uniform);
+            folderWaver.addInput(this.shaderMat.uniforms.amplitude, 'value', { label: 'amplitude', min: 0, max: 3 }).on('change', update_uniform);
+        }
+        folderWaver.addInput(this.shaderMat.uniforms.frequency, 'value', { label: 'frequency', min: 0, max: 1.25 }).on('change', update_uniform);
         folderWaver.addInput(this.shaderMat.uniforms.speed, 'value', { label: 'speed', min: 0, max: 2 }).on('change', update_uniform);
         folderWaver.addInput(this.shaderMat.uniforms.speed2, 'value', { label: 'speed2', min: 0, max: 2 }).on('change', update_uniform);
         folderWaver.addInput(this.shaderMat.uniforms.offset, 'value', { label: 'offset' }).on('change', update_uniform);
@@ -779,6 +859,14 @@ ${require('./displace.glsl')}`,
         folderWaver.addInput(this.shaderMat.uniforms.cameraDensDepth, 'value', { label: 'cameraDensDepth', min: 0, max: 2 }).on('change', update_uniform);
         folderWaver.addInput(this.shaderMat.uniforms.cameraDensSize, 'value', { label: 'cameraDensSize', min: -1, max: 3 }).on('change', update_uniform);
         folderWaver.addInput(this.shaderMat.uniforms.cameraRad, 'value', { label: 'cameraRad', min: 0, max: 60 }).on('change', update_uniform);
+
+
+        folderWaver.addInput(this.shaderMat.uniforms.uDistortionFrequency, 'value', { label: 'v2-uDistortionFrequency', min: 0, max: 10, step: 0.01 }).on('change', update_uniform);
+
+        folderWaver.addInput(this.shaderMat.uniforms.uDistortionStrength, 'value', { label: 'v2-uDistortionStrength', min: 0, max: 10, step: 0.01 }).on('change', update_uniform);
+        // folderWaver.addInput(this.shaderMat.uniforms.uDisplacementFrequency, 'value', { label: 'v2-uDisplacementFrequency', min: 0, max: 5, step: 0.001 }).on('change', update_uniform);
+        folderWaver.addInput(this.shaderMat.uniforms.uDisplacementStrength, 'value', { label: 'v2-uDisplacementStrength', min: 0, max: 1, step: 0.01 }).on('change', update_uniform);
+
 
     }
 

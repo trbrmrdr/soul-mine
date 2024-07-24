@@ -11,7 +11,7 @@ import { plugins } from '../../../extLibs/plugin-essentials-main/src';
 
 
 export default class options extends BaseOptions {
-	static name_versiones = 'sl 2.0'
+	static name_versiones = 'sl 2.7'
 	static mainKey = "Sun-Fley";
 
 
@@ -103,7 +103,7 @@ export default class options extends BaseOptions {
 		intensity: 0.4
 	}
 
-	static sahderMat = {
+	static shaderMat = {
 		dTime: -1,
 		wirframe: false,
 		diffuse: '#1978d1',
@@ -118,12 +118,19 @@ export default class options extends BaseOptions {
 		cameraDensDepth: 0.75,
 		cameraDensSize: 1,
 		cameraRad: 3.03,
+
+
+		uOffset: new Vector3(),
+		uDistortionFrequency: 1.5,
+		uDistortionStrength: 0.65,
+		uDisplacementFrequency: 2.120,
+		uDisplacementStrength: 0.152,
 	};
 
 
 	static init(): options {
 		var force_clear = false;
-		force_clear = true;
+		// force_clear = true;
 
 		super.init(force_clear, () => {
 			// SS.writeLocalStorage(require('./../Base/base_setup_og.json'));
@@ -131,7 +138,8 @@ export default class options extends BaseOptions {
 			this.clearCache(true);
 			// SS.writeLocalStorage(require('./../Base/base_setup_test.json'));
 			// this.writeLocalStorage(require('./saves/light.json'));
-			this.writeLocalStorage(require('./saves/dark.json'));
+			// this.writeLocalStorage(require('./saves/dark.json'));
+			this.writeLocalStorage(require('./saves/last.json'));
 		})
 
 
@@ -140,10 +148,10 @@ export default class options extends BaseOptions {
 		options.dirLight3 = this.Read("dirLight3", options.dirLight3, true);
 		options.dirLight4 = this.Read("dirLight4", options.dirLight4, true);
 		options.dirLight5 = this.Read("dirLight5", options.dirLight5, true);
-		options.sahderMat = this.Read("sahderMat", options.sahderMat, true);
+		options.shaderMat = this.Read("sahderMat", options.shaderMat, true);
 		// console.log('i',options.sahderMat)
 		options.gui.registerPlugin({ plugins: plugins });
-		this.setTheme(false)
+		// this.setTheme(false)
 		return this;
 	}
 
@@ -155,7 +163,7 @@ export default class options extends BaseOptions {
 		this.Set("dirLight3", options.dirLight3);
 		this.Set("dirLight4", options.dirLight4);
 		this.Set("dirLight5", options.dirLight5);
-		this.Set("sahderMat", options.sahderMat);
+		this.Set("sahderMat", options.shaderMat);
 		// console.log('-sa', options.sahderMat)
 	}
 

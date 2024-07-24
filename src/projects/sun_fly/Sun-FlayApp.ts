@@ -34,11 +34,14 @@ import { width_plane } from './config';
 import { Lights } from '../../base/Lights';
 import { objV3Get } from '../../helper/ThreeHelper';
 import { Keyboard } from '../../base/Keyboard';
+import Particle from './Components/Particle';
+import AssetLoader_sf from './AssetLoader';
 
 
 export default class SunFlyApp extends BaseApp {
 
-	main_earth: MorphMesh | null
+	morph_mesh: MorphMesh | null
+	particle: Particle | null
 	hero: Hero | null
 	skyBox: SkyBox | null = new SkyBox();
 
@@ -55,16 +58,17 @@ export default class SunFlyApp extends BaseApp {
 		});
 		this.keyboard.initPos()
 		this.hero = new Hero();
-		this.main_earth = new MorphMesh();
+
+		this.morph_mesh = new MorphMesh();
 		// debugger
 		this.lights = new Lights(this.mainGroup, this.options);
 		// Функция, которая будет вызываться для включения полноэкранного режима
 
 
 		// Вызываем функцию для включения полноэкранного режима по какому-то событию, например, клику
-		div_root_proj.addEventListener('click', () => {
-			// enterFullscreen(this.canvas)
-		});
+		// div_root_proj.addEventListener('click', () => {
+		// 	// enterFullscreen(this.canvas)
+		// });
 
 		// this.renderer.sortObjects= false;
 		this.composer = new EffectComposer(this.renderer);
@@ -79,8 +83,8 @@ export default class SunFlyApp extends BaseApp {
 		this.scene.add(this.groupHelpers);
 
 
-		this.main_earth && this.mainGroup.add(this.main_earth);
-		this.hero && this.mainGroup.add(this.hero.init(this.canvas, this.perspectCamera));
+		this.morph_mesh && this.mainGroup.add(this.morph_mesh);
+		this.hero && this.mainGroup.add(this.hero.init(this.mainGroup, this.canvas, this.perspectCamera));
 		this.skyBox && this.mainGroup.add(this.skyBox);
 
 
@@ -94,37 +98,25 @@ export default class SunFlyApp extends BaseApp {
 		//########################################
 
 		this.makeTransformKontrol()
+		this.startDraw();
 
-		//########################
-		if (!this.main_earth) {
-
-			this.groupLines = new Group()
-
-			this.mainGroup.add(addTextureRect());
-			this.mainGroup.add(this.groupLines);
-
-			const lastLine = MountainsGUI.init(this.groupLines);
-
-			MountainsGUI.setCallback(
-				() => this.select(null),
-				(object: Object3D | null) => this.select(object));
-			//init gui тут
-			this.startDraw();
-
-
-			MountainsGUI.tabPath.selected = true;
-			// this.select(null);
-		} else {
-			this.startDraw();
-		}
 		// this.initEditor();
 		this.updateGlobalSizeCamera();
+
+		// AssetLoader_sf.load(() => {
+		this.particle = new Particle()
+
+		this.mainGroup.add(this.particle)
+
+		this.particle.initGUI()
+		// })
+
 
 	}
 
 	onWindowResize(): void {
 		super.onWindowResize();
-		if (!this.main_earth)
+		if (!this.morph_mesh)
 			MountainsGUI.redraw();
 	}
 
@@ -170,7 +162,8 @@ export default class SunFlyApp extends BaseApp {
 
 
 		// if (this.meshSun) {
-		this.main_earth.initGUI()
+		this.morph_mesh.initGUI()
+
 		// } else {
 		// 	MountainsGUI.initGUI()
 		// }
@@ -310,18 +303,19 @@ export default class SunFlyApp extends BaseApp {
 	_helperDragSelected() { return this.selectedObject != null; }
 
 	override checkIntersect(): boolean {
+
 		if (!this.transformControls) return false;
 		// if (!this.groupLines) return;
 
-		const checkMountains = MountainsGUI.debug;
-		const checkLight = this.lights.dirLightFolder.expanded;
+		// const checkMountains = MountainsGUI.debug;
+		// const checkLight = this.lights.dirLightFolder.expanded;
 
 
-		if (
-			checkLight ||
-			checkMountains) { } else {
-			return
-		}
+		// if (
+		// 	checkLight ||
+		// 	checkMountains) { } else {
+		// 	return
+		// }
 
 		const raycaster = this.transformControls.getRaycaster();
 		raycaster.setFromCamera(this.mousePoint, this.camera);
@@ -344,25 +338,25 @@ export default class SunFlyApp extends BaseApp {
 
 
 
-				if (checkMountains) {
-					//@ts-ignore
-					if (it.object.point) {
-						//@ts-ignore
-						if (it.object.line.params.block == true) return;
-						if (it.object.visible == false) return;
-						intersectedObj = it.object;
-					}
+				// if (checkMountains) {
+				// 	//@ts-ignore
+				// 	if (it.object.point) {
+				// 		//@ts-ignore
+				// 		if (it.object.line.params.block == true) return;
+				// 		if (it.object.visible == false) return;
+				// 		intersectedObj = it.object;
+				// 	}
 
-					if (!this._helperDragSelected()) {
-						//@ts-ignore
-						var tmpM: MountainLine = it.object.mountain;
-						if (tmpM) {
-							if (tmpM.params.block == true &&
-								_mountain?.params.block == false) return;
-							_mountain = tmpM;
-						}
-					}
-				}
+				// 	if (!this._helperDragSelected()) {
+				// 		//@ts-ignore
+				// 		var tmpM: MountainLine = it.object.mountain;
+				// 		if (tmpM) {
+				// 			if (tmpM.params.block == true &&
+				// 				_mountain?.params.block == false) return;
+				// 			_mountain = tmpM;
+				// 		}
+				// 	}
+				// }
 
 
 				//@ts-ignore
@@ -434,7 +428,7 @@ export default class SunFlyApp extends BaseApp {
 		if (this.randerPass) this.randerPass.camera = this.targetCamera;
 
 		this.keyboard.controlEnabled = !this._helperDragEnabled();
-		if (!this.main_earth) {
+		if (!this.morph_mesh) {
 			if (this._helperDragEnabled()) {
 				MountainsGUI.redraw();
 			}
@@ -449,9 +443,11 @@ export default class SunFlyApp extends BaseApp {
 
 		this.skyBox?.update(this.delta);
 
-		this.main_earth.draw(this.renderer, elapsed, this.hero)
 
-		this.hero.update(this.main_earth, this.camera, this.delta);
+		this.morph_mesh.draw(this.renderer, elapsed, this.hero)
+
+		this.hero.update(this.morph_mesh, this.camera, this.delta);
+		this.particle?.update(elapsed, this.morph_mesh, this.hero.posHero);
 
 		if (this.hero.confCamera.enable ||
 			this.hero.hasShift) {

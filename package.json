@@ -11,7 +11,7 @@
     "build": "webpack --config ./webpack/webpack.prod.js",
     "dev": "webpack serve --config ./webpack/webpack.dev.js",
     "do": "firebase deploy --only hosting",
-    "release": "npm run build && npm run do"
+    "deploy": "npm run build && npm run do"
   },
   "devDependencies": {
     "@tweakpane/core": "^1.1.2",
@@ -46,7 +46,8 @@
     "@youyouzone/shader-loader": "^0.0.8",
     "three-to-cannon": "^4.2.0",
     "three.meshline": "^1.4.0",
-    "nipplejs": "^0.9.1"
+    "nipplejs": "^0.9.1",
+    "gsap": "^2.0.2"
   },
   "author": "Anisimov Alexandr",
   "license": "ISC"

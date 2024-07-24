@@ -11,9 +11,9 @@ export function hexWithAlphaToColor(hexWithAlpha) {
 }
 
 const tmpRetColor = new Vector4();
-export function hexToVec4Color(hexWithAlpha): Vector4 {
+export function hexToVec4Color(hexWithAlpha, _alpha = null): Vector4 {
   const hex = hexWithAlpha.substring(0, 7);
-  const alpha = parseInt(hexWithAlpha.substring(7, 9), 16) / 255.0;
+  const alpha = _alpha ? _alpha : parseInt(hexWithAlpha.substring(7, 9), 16) / 255.0;
 
   const color = new Color(hex);
   return tmpRetColor.set(color.r, color.g, color.b, alpha).clone();

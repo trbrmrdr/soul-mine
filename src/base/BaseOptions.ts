@@ -46,6 +46,7 @@ export default class BaseOptions {
 
     static init(force_clear = false, init_data_cb = () => { this.clearCache(true); }): options {
 
+
         if (
             force_clear ||
             this.SGet("versionName", true) == true ||
@@ -66,7 +67,7 @@ export default class BaseOptions {
 
 
         // console.log("init", this.hasDebug)
-        // this.hasDebug = true;
+        this.hasDebug = true;
         if (this.hasDebug) {
             // setDebugMode(process.env.PRODUCTION == false);
             this.setDebugMode(true, true);
@@ -79,7 +80,7 @@ export default class BaseOptions {
 
 
     static saveBase(guiRefresh = false) {
-        // debugger
+        
         this.Set('base', this.base);
         this.Set('ambLight', this.ambLight);
         this.SSet("expanded", this.gui?.expanded == true);
@@ -88,6 +89,8 @@ export default class BaseOptions {
     }
 
     static setDebugMode(enable: boolean = this.hasDebug, notSave = false) {
+        if (this.hasDebug == enable) return;
+        debugger
         this.hasDebug = enable;
         if (!notSave) this.saveBase();
         // options.gui.hidden = enable == false;

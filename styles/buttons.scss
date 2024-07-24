@@ -12,12 +12,19 @@ $opacity_sel: 0.8;
 $color2: #a3fab2;
 $back_color: #ffffff1d;
 
+
 .buttons-proj {
-    
+
     user-select: none;
     font-family: 'Florisel';
     color: $color;
     font-size: 40pt;
+
+    @media screen and (max-width: 900px) {
+        font-size: 20pt;
+    }
+
+    text-wrap: nowrap;
     font-weight: lighter;
     left: 32px;
     top: 0px;
@@ -25,9 +32,9 @@ $back_color: #ffffff1d;
 
     height: 100vw;
     margin-left: 5px;
-    margin-top: 5px;    
+    margin-top: 5px;
     justify-content: flex-start !important;
-    
+
     // background-color: aqua;
 
     display: flex;
@@ -40,7 +47,10 @@ $back_color: #ffffff1d;
         display: flex;
         height: $height;
 
-        width: $width;
+        width:  $width;
+        @media screen and (max-width: 900px) {
+            width: 10vw;
+        }
         cursor: pointer;
 
         justify-content: center;
@@ -64,13 +74,13 @@ $back_color: #ffffff1d;
             // opacity: 0.8;
             // animation-name: border-anim;
 
-            animation: 0.3s linear border-anim forwards;
+            animation: 100ms linear border-anim forwards;
             // transition: 0.6s linear border-anim both;
         }
 
     }
 
-    & .sel{
+    & .sel {
         opacity: $opacity_sel;
         color: $color_sel;
     }
@@ -79,6 +89,9 @@ $back_color: #ffffff1d;
         // background-color: #ffffff53;
         height: calc($height - $d_border);
         width: calc($width - $d_border);
+        @media screen and (max-width: 900px) {
+            width: 10vw;
+        }
 
         content: " ";
         position: absolute;
@@ -101,7 +114,9 @@ $back_color: #ffffff1d;
         // backdrop-filter: blur(6.5px);
         height: calc($height - $d_border2);
         width: calc($width - $d_border2);
-
+@media screen and (max-width: 900px) {
+            width: 10vw;
+        }
         // background-color: #ffffff53;
         content: " ";
         position: absolute;

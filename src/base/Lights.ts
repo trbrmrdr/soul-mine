@@ -176,6 +176,9 @@ class Lights {
             // new LightControl(group, new THREE.SpotLight(0xffffff, 1)),
             // new LightControl(group, new THREE.SpotLight(0xffffff, 1))
         ];
+
+
+       
     }
 
     dirLightFolder: FolderApi

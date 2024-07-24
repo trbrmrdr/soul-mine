@@ -48,13 +48,13 @@ https://uploader70j.disk.yandex.net
     <link rel="stylesheet" href="css/main.css"> -->
 
     <link rel="stylesheet" href="fonts/stylesheet.css">
-    <script src="bundle.js?v=1.0" onload="window.initApp();" defer></script>
+    <script src="bundle.js?v=1.4" onload="window.initApp();" defer></script>
 </head>
 
 
 
-<body ><!-- unselectable="on" oncopy="return false" -->
-    <div id="projects" class="projects" >
+<body><!-- unselectable="on" oncopy="return false" -->
+    <div id="projects" class="projects">
 
         <div data-name="Sun-Flye">
 
@@ -106,9 +106,17 @@ https://uploader70j.disk.yandex.net
                     max="100" step="0.1" value="50" />
             </div>
         </div>
+
+        <div data-name="Work">
+
+            <div class="canvas-container">
+                <canvas class="canvas">
+            </div>
+
+        </div>
     </div>
 
-    <div class="buttons-proj">
+    <div class="buttons-proj" style="display: none;">
 
         <div class="_btn" data-name="Octopus">
             Octopus
@@ -133,6 +141,11 @@ https://uploader70j.disk.yandex.net
         </div>
         <div class="_btn" data-name="RSpace">
             RSpace
+            <div class="stroke"></div>
+            <div class="blur"></div>
+        </div>
+        <div class="_btn" data-name="Work">
+            Work
             <div class="stroke"></div>
             <div class="blur"></div>
         </div>

@@ -12,6 +12,9 @@ import S from "./helper/S_Cookies";
 import SunFlyApp from "./projects/sun_fly/Sun-FlayApp";
 import Octopus from "./projects/octopus/Octopus";
 import { openLink } from "./helper/WebFunc";
+import Work from "./projects/work/Work";
+//@ts-ignore
+window.THREE = THREE;
 
 
 window['Mountains'] = MountainsApp;
@@ -20,8 +23,8 @@ window['Letaiz'] = LetaizApp;
 window['RSpace'] = RSpaceApp;
 window['Sun-Flye'] = SunFlyApp;
 window['Octopus'] = Octopus;
-//@ts-ignore
-window.THREE = THREE;
+window['Work'] = Work;
+
 
 const div_root_proj = document.querySelector(".projects")
 const div_root_btns = document.querySelector(".buttons-proj")
@@ -43,6 +46,7 @@ class BtnProj {
         this.hasStart = this.name == name_ruun_proj;
         this.canvas = projHtmlEl.querySelectorAll(".canvas")[0] as HTMLElement
         if (this.hasStart) {
+            
             this.start()
         } else {
             projHtmlEl.style.display = "none";
@@ -57,15 +61,13 @@ class BtnProj {
     div_btn: HTMLElement
     start() {
         this.div_btn = document.querySelector(`.buttons-proj [data-name="${this.name}"]`)
-        // debugger
+        
         // console.log(this.div_btn)
-        this.div_btn?.classList.add("sel")
-
-        curr?.stop();
         try {
+            curr?.stop();
             this.projHtmlEl.style.display = "";
             this.application = new window[this.name](div_root_proj, this.canvas);
-            curr = this;
+
             document.body.style.backgroundColor = this.application.backColor
 
 
@@ -86,7 +88,13 @@ class BtnProj {
             //@ts-ignore
             document.body.style.scrollbarDarkshadowColor = this.application.scrollColor;
             name_ruun_proj = S.Set("name_ruun_proj", this.name);
+
+            this.div_btn?.classList.add("sel")
+            
+            curr = this
+            
         } catch (ex) {
+            console.log(ex)
             curr = null;
         }
     }
@@ -112,7 +120,7 @@ window.initApp = (name = null) => {
         var tm_single = null
         div.ondblclick = () => {
             if (window[name].singleInit) {
-                openLink('assets/'+name.toLowerCase())
+                openLink('assets/' + name.toLowerCase())
                 // clearTimeout(tm_single);
             }
         }

@@ -19,7 +19,9 @@ import BaseOptions from "./BaseOptions";
 export type AppParam = {
     div_click: HTMLElement;
     canvas: HTMLElement
-    options: BaseOptions
+    options: BaseOptions,
+
+    antialias?: boolean | null
 }
 
 export class BaseApp {
@@ -63,7 +65,7 @@ export class BaseApp {
         // this.scene.add(new THREE.AxesHelper(5))
 
         this.renderer = new THREE.WebGLRenderer({
-            antialias: true,
+            antialias: param.antialias ?? true,
             canvas: this.canvas
         });
         this.renderer.setPixelRatio(window.devicePixelRatio);
@@ -92,14 +94,18 @@ export class BaseApp {
         // const helper = new THREE.CameraHelper(this.orthographicCamera);
         // this.scene.add(helper);
 
+        this.keyboard = new Keyboard(this.div_click, this.options);
+        //from override initcamera()+++!!!
         this.initCamera();
+        //----!!!!
         // this.scene.position.z=1000;
         // this.secondView = new SecondView(this.scene, this.orthographicCamera)        
         //_____
-        this.keyboard = new Keyboard(this.div_click, this.options);
         this.keyboard.setCamera(this.camera);
         //_____
         // this.lights = new Lights(this.mainGroup);
+
+
     }
 
     dispose() {
@@ -107,7 +113,7 @@ export class BaseApp {
 
         this.scene.removeFromParent();
         this.renderer.dispose();
-        this.keyboard.dispose();
+        this.keyboard?.dispose();
         // this.scene.add(new THREE.AxesHelper(5))
 
         this.options.gui?.dispose();
@@ -126,21 +132,23 @@ export class BaseApp {
     mousePoint = new Vector2();
     prevDown: boolean = false;
     mouseMove(event, down: boolean | null = null) {
-        // console.log(event.toElement)
         // if (event.toElement != this.div_click) return
+        // if (event.toElement != this.canvas.parentElement) return
         // if (event.toElement != document.getElementById("projects")) return
-        // console.log(event.toElement,this.canvas.parentElement)
+        // console.log(event.toElement,this.div_click)
         // if (event.toElement !== this.canvas.parentElement) return;
 
         if (event.button !== 0) return
-
 
         const pos = new Vector2(
             (event.clientX / this.width) * 2 - 1,
             -(event.clientY / this.height) * 2 + 1)
         if (down == false) {
             if (this.prevDown == true && this.mousePoint.distanceTo(pos) <= 0.4 * this.camera.scale.x) {
-                this.checkIntersect();
+                if (event.toElement == this.div_click) {
+                    this.checkIntersect();
+                }
+
             }
         }
         this.prevDown = down;
@@ -235,14 +243,14 @@ export class BaseApp {
 
     initGUI() {
         if (this.hasEditor) return;
-        if (!this.baseGroup) this.baseGroup = this.options?.gui.addFolder({ title: 'Base', expanded: false });
+        if (!this.baseGroup) this.baseGroup = this.options?.gui.addFolder({ title: 'Base', expanded: this.options.hasDebug });
         if (!this.baseGroup) return;
 
         this.baseGroup.addButton({ title: 'resetCamera' }).on('click', (ev) => {
             this.targetCamera.zoom = 1;
             this.targetCamera.setRotationFromEuler(new Euler());
 
-            if (this.targetCamera.type === "OrthographicCamera") {
+            if (this.targetCamera instanceof OrthographicCamera/*  === "OrthographicCamera" */) {
                 this.targetCamera.position.copy(new Vector3(0, 0, 10));
             } else {
                 this.targetCamera.position.copy(new Vector3(0, 0, 10));
@@ -368,7 +376,7 @@ export class BaseApp {
             );
 
             this.options.base.cameraPersp.target = new Vector3(0, 0, -1).applyQuaternion(this.perspectCamera.quaternion);
-            this.options.base.cameraPersp.targetOrbit = this.keyboard.controls?.target;
+            this.options.base.cameraPersp.targetOrbit = this.keyboard?.controls?.target;
         }
 
         this.options.saveBase(true);
@@ -441,7 +449,7 @@ export class BaseApp {
     }
 
     _draw(skipAnimation = false) {
-        if (this.keyboard.reload) return;
+        if (this.keyboard?.reload) return;
         if (Safety.check() && this.enableRender) {
 
             this.delta = this.timer.getDelta();

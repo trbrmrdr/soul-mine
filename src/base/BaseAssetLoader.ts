@@ -1,0 +1,82 @@
+
+import * as THREE from 'three';
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader";
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader';
+import { textures } from './TextureLoader';
+
+
+
+
+export default class BaseAssetLoader {
+    static sources = [
+        {
+            name: 'room',
+            src: `assets/space_room/all_details.gltf?` + Date.now(),
+        },
+    ]
+
+     static _callback: () => void;
+    // @ts-ignore
+    static assets: Map<string, THREE.Object3D> = {};
+    static _manager = new THREE.LoadingManager();
+
+    constructor() { }
+
+    static traverseObj = (mesh) => { }
+
+    public static load(callback: () => void, traverseObj = (mesh) => { }) {
+        this._callback = callback;
+        this.traverseObj = traverseObj;
+        
+        textures
+        this._manager.onLoad = () => {
+            if (this._callback) {
+                this._callback();
+            }
+        };
+
+        this.loadGL();
+
+    }
+
+    private static loadGL() {
+        const loader = new GLTFLoader(this._manager)
+        const dracoLoader = new DRACOLoader();
+        loader.setDRACOLoader(dracoLoader);
+
+        this.sources.map((item, i) => {
+            const src = item.src;
+
+            loader.load(src, (gltf) => {
+
+                const mesh = gltf.scene.children[0];
+                // // @ts-ignore
+                // mesh.modelGameName = item.name;
+
+                // console.log(gltf.scene.children)
+                gltf.scene.traverse((object) => {
+                    // if (object.type == "Group") return;
+                    //@ts-ignore
+                    if (object.material) {
+                        //@ts-ignore
+                        const material = object.material as THREE.Material;
+                        material.side = THREE.DoubleSide;
+                        // //@ts-ignore
+                        // material.wireframe = true
+                    }
+                    this.traverseObj(object)
+
+                })
+                this.assets[mesh.name] = gltf.scene;
+            }, (xhr) => {
+                // console.log(xhr);
+                console.log((xhr.loaded / xhr.total * 100) + '% loaded');
+            }, (err) => {
+                console.error(src, err);
+            })
+        })
+
+    }
+}
+
+export { BaseAssetLoader as AssetLoader };

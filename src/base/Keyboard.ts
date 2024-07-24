@@ -2,6 +2,7 @@ import { Camera, OrthographicCamera, Vector3 } from "three";
 import { OrbitControls } from "../helper/OrbitControls";
 import BaseOptions from "./BaseOptions";
 import { objV3Get } from "../helper/ThreeHelper";
+import { PointerLockControls } from "three/examples/jsm/controls/PointerLockControls";
 
 
 function hasKeys(keys: string[], keysCode: string[]) {
@@ -83,7 +84,9 @@ export class Keyboard {
 
         }
 
+        this._keys = this._keys.filter((value) => { return value != event.code });
         this._keys.push(event.code);
+        
 
         if (hasKeys(this._keys, ['ControlLeft', 'KeyC'])) {
             this._keys = [];
@@ -177,6 +180,7 @@ export class Keyboard {
         }
         if (!this.controlEnabled) return;
         this.controls = new OrbitControls(camera, this.domElement);
+        // this.controls = new PointerLockControls(camera, this.domElement);
 
         // this.orbitControl.target.copy(options.base.cameraPersp.target)
         // camera.position.copy(objV3Get(options.base.cameraPersp.position))
