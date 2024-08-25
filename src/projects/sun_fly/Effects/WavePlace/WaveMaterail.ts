@@ -12,7 +12,7 @@ function makeShaderMat(offset) {
 		side: THREE.DoubleSide,
 		// wireframe: true,
 		extensions: {
-			derivatives: true,
+			// derivatives: true,
 		},
 
 		defines: {
@@ -30,7 +30,6 @@ function makeShaderMat(offset) {
 			amplitude: { value: options.shaderMat.amplitude },
 			frequency: { value: options.shaderMat.frequency },// { max: 2 }),
 			speed: { value: options.shaderMat.speed },// { max: 2 }),
-			speed2: { value: options.shaderMat.speed2 },// { max: 2 }),
 
 			cameraDens: { value: options.shaderMat.cameraDens },
 			cameraDensDepth: { value: options.shaderMat.cameraDensDepth },
@@ -46,8 +45,7 @@ function makeShaderMat(offset) {
 			header: `
 		uniform float time;
 		uniform float amplitude;
-		uniform float speed;
-		uniform float speed2;
+		uniform vec2 speed;
 		uniform float frequency;
 		uniform float offset;
 
@@ -62,8 +60,10 @@ function makeShaderMat(offset) {
 		
 		// the function which defines the displacement
 		float displace(vec3 point) {
-			float speed2=time*speed2;
-		  float noise_ret = noise(vec3(point.x * frequency+speed2, point.y * frequency, time * speed)) * amplitude;
+			floato speed_x = time * speed.x;
+			floato speed_z = time * speed.y;
+
+		  float noise_ret = noise(vec3(point.x * frequency+speed_x, point.y * frequency, speed_z)) * amplitude;
 
 		  vec2 dPos = point.xy - cameraPos.xy;
 		  float length = length(dPos);

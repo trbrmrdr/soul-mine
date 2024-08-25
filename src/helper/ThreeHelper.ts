@@ -1,4 +1,5 @@
-import { Color, Vector2, Vector3, Vector4 } from "three";
+import { Color, DoubleSide, Mesh, MeshBasicMaterial, MeshBasicMaterialParameters, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, Texture, Vector2, Vector3, Vector4 } from "three";
+import * as THREE from 'three';
 import { lerp } from "three/src/math/MathUtils";
 
 export function hexWithAlphaToColor(hexWithAlpha) {
@@ -13,7 +14,9 @@ export function hexWithAlphaToColor(hexWithAlpha) {
 const tmpRetColor = new Vector4();
 export function hexToVec4Color(hexWithAlpha, _alpha = null): Vector4 {
   const hex = hexWithAlpha.substring(0, 7);
-  const alpha = _alpha ? _alpha : parseInt(hexWithAlpha.substring(7, 9), 16) / 255.0;
+  let aplha_int_str = parseInt(hexWithAlpha.substring(7, 9), 16);
+  if (!aplha_int_str) aplha_int_str = 255;
+  const alpha = _alpha ? _alpha : aplha_int_str / 255.0;
 
   const color = new Color(hex);
   return tmpRetColor.set(color.r, color.g, color.b, alpha).clone();
@@ -109,3 +112,179 @@ export function PosInScreen(event, camera, distance) {
 }
 
 
+export function apply_KHR_Material(object: Object3D, key_texture: {}, textures: {}, parameters?: MeshBasicMaterialParameters,exclude_same=false) {
+  
+  const getTxt = (check_index) => { if (check_index) { return textures[key_texture[check_index.index].uri] as Texture; } return null; }
+
+  //@ts-ignore
+  const material = object.material as MeshStandardMaterial
+  if (!material) return;
+  //@ts-ignore
+  const mesh = object.isMesh ? object as Mesh : null
+  var ext_KHR_materials_pbrSpecularGlossiness = material?.userData?.gltfExtensions?.KHR_materials_pbrSpecularGlossiness
+  console.log(mesh, ext_KHR_materials_pbrSpecularGlossiness, material)
+  //@ts-ignore
+  /* if (object.geometry?.attributes.uv1 || object.geometry?.attributes.uv2 || ext_KHR_materials_pbrSpecularGlossiness) {
+    console.log({
+      name: object.name,
+      //@ts-ignore
+      uv1: object.geometry?.attributes.uv1,
+      //@ts-ignore
+      uv2: object.geometry?.attributes.uv2,
+      ext: ext_KHR_materials_pbrSpecularGlossiness,
+      normal: material.normalMap,
+      alpha: material.alphaMap,
+      map: material.map
+ 
+    })
+  } */
+
+  const def_dif = getTxt({ index: 0 });
+  const def_alpha = getTxt({ index: 1 });
+
+  var map_difuse = material?.map || getTxt(ext_KHR_materials_pbrSpecularGlossiness?.diffuseTexture)
+  var map_alpha = material?.alphaMap
+  var spec_glos_text = getTxt(ext_KHR_materials_pbrSpecularGlossiness?.specularGlossinessTexture)
+  var hasAlphaUv2 = false
+  //@ts-ignore
+  if (object.geometry?.attributes.uv2) {
+    hasAlphaUv2 = true;
+    map_difuse = map_difuse || def_dif
+    map_alpha = map_alpha || def_alpha
+
+    // console.log({
+    //   name: object.name,
+    //   //@ts-ignore
+    //   uv1: object.geometry?.attributes.uv1,
+    //   //@ts-ignore
+    //   uv2: object.geometry?.attributes.uv2,
+    //   ext: ext_KHR_materials_pbrSpecularGlossiness,
+    //   normal: material.normalMap,
+
+    //   alpha: map_alpha,
+    //   map: map_difuse,
+    // })
+  }
+
+  if (exclude_same && def_alpha === map_difuse) {
+    // mesh.geometry.setAttribute('uv', mesh.geometry.attributes.uv1);
+    map_difuse = def_dif;
+    console.log('same alpha and difuse', mesh.name)
+  }
+
+  // try {
+  //   if (object.name == "Object_591") {
+  //     object.visible = false;
+  //   }
+  // } catch (ex) {
+  //   console.log(ex)
+  // }
+
+  var transparent = (map_alpha || material?.transparent) ? true : false
+  if (ext_KHR_materials_pbrSpecularGlossiness) {
+    // console.log(object.name, ext_KHR_materials_pbrSpecularGlossiness, material.normalMap)
+
+    var new_param = {
+      // blending: THREE.AdditiveBlending,
+      color: new Color().fromArray(ext_KHR_materials_pbrSpecularGlossiness.diffuseFactor || [1, 1, 1]),
+      map: map_difuse,
+
+      emissive: new Color().fromArray(ext_KHR_materials_pbrSpecularGlossiness.emissiveFactor || [0, 0, 0]),
+      emissiveMap: material.emissiveMap,
+
+      roughness: 1.0 - (ext_KHR_materials_pbrSpecularGlossiness.glossinessFactor || 1.0),
+      metalness: 0.01,
+
+      normalMap: material.normalMap,
+      transparent: transparent,
+      alphaTest: 0.1,
+      // alphaMap: map_alpha,
+
+      depthTest: true,
+      depthWrite: transparent ? false : true,
+      // side: DoubleSide,
+    };
+
+    mesh.renderOrder = transparent ? 0 : 1;
+    // if (false) {
+
+    if (ext_KHR_materials_pbrSpecularGlossiness.specularGlossinessTexture) {
+      if (hasAlphaUv2) {
+        mesh.geometry.setAttribute('uvAlpha', mesh.geometry.attributes.uv1.clone());
+      }
+
+      new_param['onBeforeCompile'] = (shader) => {
+
+        shader.uniforms.specularFactor = { value: new Color().fromArray(ext_KHR_materials_pbrSpecularGlossiness.specularFactor || [1, 1, 1]) };
+        shader.uniforms.specularGlossinessMap = { value: spec_glos_text };
+        shader.uniforms.alphaMap = { value: map_alpha }
+
+        shader.vertexShader = `
+        attribute vec2 uvAlpha;
+
+        varying vec2 vUv;
+        varying vec2 vUvAlpha;
+
+        ${shader.vertexShader}
+        `.replace(
+          `#include <uv_vertex>`,
+          `
+            vUv = uv; 
+            vUvAlpha = uvAlpha;
+            #include <uv_vertex>
+            `
+        );
+
+        shader.fragmentShader = `
+        uniform vec3 specularFactor;
+        uniform sampler2D specularGlossinessMap;
+        uniform sampler2D alphaMap;
+        varying vec2 vUv;
+        varying vec2 vUvAlpha;
+
+        ${shader.fragmentShader}
+    `.replace(
+          `#include <lights_physical_fragment>`,
+          `
+        vec4 specularGlossinessColor = texture(specularGlossinessMap, vUv);
+        float glossiness = specularGlossinessColor.a;
+        vec3 specularColor = specularGlossinessColor.rgb * specularFactor;
+
+        roughnessFactor = 1.0 - glossiness;
+        diffuseColor.rgb = mix(diffuseColor.rgb, specularColor, glossiness);
+
+        diffuseColor.a = texture(alphaMap, vUvAlpha).a;
+
+        #include <lights_physical_fragment>
+        `
+        )
+      }
+    }
+    const new_material = new MeshPhysicalMaterial(Object.assign(new_param, parameters));
+
+    //@ts-ignore
+    object.material = new_material;
+
+    // mesh.geometry.computeVertexNormals()
+    // mesh.geometry.computeBoundingBox()
+    // mesh.geometry.computeBoundingSphere()
+  } else {
+
+    // console.log(object.name, mesh, material)
+
+    // material.depthTest = true;
+    // material.depthWrite = transparent ? false : true;
+    // mesh.renderOrder = transparent ? 1 : 0;
+
+    Object.keys(parameters).forEach(key => {
+      try {
+        material[key] = parameters[key]
+      } catch (ex) {
+
+      }
+    })
+    material.needsUpdate = true;
+  }
+
+
+}

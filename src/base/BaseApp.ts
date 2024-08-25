@@ -4,7 +4,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import * as THREE from 'three';
 
 import { BladeApi, FolderApi } from "tweakpane";
-import { FpsGraphBladeApi } from "../../extLibs/plugin-essentials-main/src";
+import { FpsGraphBladeApi } from "../../libs-extend/plugin-essentials-main/src";
 // import { initEditor } from "./Editor";
 
 import { SecondView } from "./SecondView";
@@ -13,6 +13,7 @@ import { Safety } from "../helper/Safety";
 import { Keyboard } from "./Keyboard";
 import { Lights } from "./Lights";
 import BaseOptions from "./BaseOptions";
+import { initEditor } from "./Editor";
 
 
 
@@ -80,13 +81,13 @@ export class BaseApp {
         // this.renderer.shadowMap.type = THREE.PCFSoftShadowMap
 
         //Camera
-        this.perspectCamera = new THREE.PerspectiveCamera(this.FOV, this.width / this.height, 0.1, 20000);
+        this.perspectCamera = new THREE.PerspectiveCamera(this.FOV, this.width / this.height, 0.01, 20000);
         const scaleOC = 2;
         this.orthographicCamera = new THREE.OrthographicCamera(
             this.width / -scaleOC, this.width / scaleOC,
             this.height / scaleOC,
             this.height / - scaleOC,
-            0.1, 1000);
+            0.01, 1000);
         this.scene.add(this.perspectCamera);
         this.scene.add(this.orthographicCamera);
 
@@ -120,12 +121,12 @@ export class BaseApp {
     }
 
     hasEditor = false;
-    /*   initEditor() {
-          this.hasEditor = true;
-          initEditor(this.scene, this.camera, () => {
-              this._draw(true);
-          });
-      } */
+    initEditor() {
+        this.hasEditor = true;
+        initEditor(this.scene, this.camera, () => {
+            this._draw(true);
+        });
+    }
 
     get camera(): OrthographicCamera | PerspectiveCamera { return this.targetCamera; }
 

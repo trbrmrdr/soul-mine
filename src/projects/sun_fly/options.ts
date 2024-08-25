@@ -6,7 +6,7 @@ import { Pane, TpPluginBundle } from 'tweakpane';
 import BaseOptions from '../../base/BaseOptions';
 import { PI_HALF } from '../../helper/Math';
 import { RESOLUTION, width_plane } from './config';
-import { plugins } from '../../../extLibs/plugin-essentials-main/src';
+import { plugins } from '../../../libs-extend/plugin-essentials-main/src';
 
 
 
@@ -110,9 +110,7 @@ export default class options extends BaseOptions {
 		roughness: 0.5,
 		amplitude: 0.4,
 		frequency: 0.5,
-		speed: 0.3,
-		speed2: 0.3,
-		offset: width_plane / RESOLUTION,
+		speed: new Vector2(0, .5),
 
 		cameraDens: 1.52,
 		cameraDensDepth: 0.75,
@@ -120,7 +118,7 @@ export default class options extends BaseOptions {
 		cameraRad: 3.03,
 
 
-		uOffset: new Vector3(),
+
 		uDistortionFrequency: 1.5,
 		uDistortionStrength: 0.65,
 		uDisplacementFrequency: 2.120,
@@ -148,7 +146,9 @@ export default class options extends BaseOptions {
 		options.dirLight3 = this.Read("dirLight3", options.dirLight3, true);
 		options.dirLight4 = this.Read("dirLight4", options.dirLight4, true);
 		options.dirLight5 = this.Read("dirLight5", options.dirLight5, true);
-		options.shaderMat = this.Read("sahderMat", options.shaderMat, true);
+
+		// options.shaderMat = this.Set("shaderMat", options.shaderMat);
+		options.shaderMat = this.Read("shaderMat", options.shaderMat, true);
 		// console.log('i',options.sahderMat)
 		options.gui.registerPlugin({ plugins: plugins });
 		// this.setTheme(false)
@@ -163,7 +163,7 @@ export default class options extends BaseOptions {
 		this.Set("dirLight3", options.dirLight3);
 		this.Set("dirLight4", options.dirLight4);
 		this.Set("dirLight5", options.dirLight5);
-		this.Set("sahderMat", options.shaderMat);
+		this.Set("shaderMat", options.shaderMat);
 		// console.log('-sa', options.sahderMat)
 	}
 

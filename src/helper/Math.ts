@@ -87,5 +87,6 @@ export {
     TO_RAD, PI_HALF, PI_TWO, isMobile, RandFT,
     RandFloat, RandInt,
     insertElement, MinMax,
-    isInvalid
+    isInvalid,
+    fract
 }

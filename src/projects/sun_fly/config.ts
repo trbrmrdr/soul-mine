@@ -2,16 +2,17 @@ import { DoubleSide, LineBasicMaterial, MeshBasicMaterial, MeshPhongMaterial, Me
 import * as THREE from 'three';
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial";
 import { makeGradientAndLight } from "./Effects/Graidents/andLight";
+import { addTexture } from "../../base/TextureLoader";
 
 // import vertexSource from './../Effects/vertex.glsl';
 // import fragmentSource from './../Effects/fragment.glsl';
 
 // import { LineMaterial } from '../../../libs/three.js/examples/jsm/lines/LineMaterial.js';
 
-export const textures = {
-    noise: new THREE.TextureLoader().load("/assets/noise.png"),
-    noise_mat_: new THREE.TextureLoader().load("/assets/noise_metal.jpeg"),
-    noise_mat: new THREE.TextureLoader().load("/assets/noise_metal_2.jpeg")
+export const textures_old = {
+    noise: addTexture('noise', "/assets/noise.png"),
+    // noise_mat_: new THREE.TextureLoader().load("/assets/noise_metal.jpeg"),
+    noise_mat: addTexture('noise_mat', "/assets/noise_metal_2.jpeg")
 };
 
 const material = {
@@ -59,7 +60,7 @@ const material = {
 
     mountain: new ShaderMaterial({
         extensions: {
-            derivatives: true,
+            // derivatives: true,
         },
 
         // depthTest:false,
@@ -95,8 +96,8 @@ const material = {
             transparent: { value: 0.0 },
 
 
-            noiseMap: { value: textures.noise },
-            backMap: { value: textures.noise_mat },
+            noiseMap: { value: textures_old.noise },
+            backMap: { value: textures_old.noise_mat },
 
             noiseRes: { value: new Vector2(256., 256.) },
 
@@ -137,11 +138,21 @@ const material = {
 }
 
 
-const width_plane = 50;
-const RESOLUTION = 1000
+const width_plane = 20;
+const RESOLUTION = width_plane * 27
+// const width_plane = 30;
+// const RESOLUTION = 300
+
+// const width_plane = 40;
+// const RESOLUTION = 600;
+
+const CNT_PARTICLES = width_plane * width_plane * 100;
+const CNT_PARTICLES_GRASS = width_plane * width_plane * 2000;
+// const CNT_PARTICLES_GRASS = 1;
+// const CNT_THREE = RESOLUTION * RESOLUTION / 100 / 3;
+const CNT_THREE = 5;
+
 
 const px = width_plane / RESOLUTION
-
-const dw = width_plane * 0.2;
-
-export { width_plane, material, px, dw, RESOLUTION };
+const width_plane_half = width_plane * 0.5;
+export { CNT_THREE, width_plane, material, px, RESOLUTION, CNT_PARTICLES, CNT_PARTICLES_GRASS, width_plane_half };

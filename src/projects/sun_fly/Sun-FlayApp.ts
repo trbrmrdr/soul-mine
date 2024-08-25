@@ -35,15 +35,20 @@ import { Lights } from '../../base/Lights';
 import { objV3Get } from '../../helper/ThreeHelper';
 import { Keyboard } from '../../base/Keyboard';
 import Particle from './Components/Particle';
-import AssetLoader_sf from './AssetLoader';
+import AssetLoader_sf from './AssetLoader_sf';
+import { addTexture, textures } from '../../base/TextureLoader';
+import Grass from './Components/Grass';
+import { Threes } from './Components/Three/Threes';
 
 
 export default class SunFlyApp extends BaseApp {
 
-	morph_mesh: MorphMesh | null
-	particle: Particle | null
-	hero: Hero | null
+	morph_mesh: MorphMesh | null = new MorphMesh()
+	particle: Particle | null = new Particle();
+	hero: Hero | null = new Hero();
 	skyBox: SkyBox | null = new SkyBox();
+	grass: Grass | null = new Grass();
+	threes: Threes | null = new Threes();
 
 	transformControls: TransformControls | null
 
@@ -57,9 +62,6 @@ export default class SunFlyApp extends BaseApp {
 			options: options.init()
 		});
 		this.keyboard.initPos()
-		this.hero = new Hero();
-
-		this.morph_mesh = new MorphMesh();
 		// debugger
 		this.lights = new Lights(this.mainGroup, this.options);
 		// Функция, которая будет вызываться для включения полноэкранного режима
@@ -86,6 +88,8 @@ export default class SunFlyApp extends BaseApp {
 		this.morph_mesh && this.mainGroup.add(this.morph_mesh);
 		this.hero && this.mainGroup.add(this.hero.init(this.mainGroup, this.canvas, this.perspectCamera));
 		this.skyBox && this.mainGroup.add(this.skyBox);
+		this.grass && this.mainGroup.add(this.grass.initWeed());
+
 
 
 
@@ -103,13 +107,17 @@ export default class SunFlyApp extends BaseApp {
 		// this.initEditor();
 		this.updateGlobalSizeCamera();
 
-		// AssetLoader_sf.load(() => {
-		this.particle = new Particle()
 
-		this.mainGroup.add(this.particle)
+		AssetLoader_sf.load(() => {
+			let gltf_bird = AssetLoader_sf.assets["bird"];
+			this.hero?.loadModel(gltf_bird)
 
-		this.particle.initGUI()
-		// })
+			this.threes && this.mainGroup.add(this.threes.loadModel());
+
+			this.particle && this.mainGroup.add(this.particle.init(this.morph_mesh))
+			this.particle?.initGUI()
+
+		}, () => { }, true)
 
 
 	}
@@ -148,7 +156,7 @@ export default class SunFlyApp extends BaseApp {
 		// this.baseGroup.addInput(options.base, 'secondViewScale', { min: 0, max: 1 }).on('change', (ev) => {
 		// 	this.secondView?.onWindowResize();
 		// });
-		this.hero.initGUI()
+		this.hero?.initGUI()
 
 		/* 	this.baseGroup.addInput(options.base, 'opacity').on('change', (ev) => {
 				options.saveBase();
@@ -163,7 +171,10 @@ export default class SunFlyApp extends BaseApp {
 
 		// if (this.meshSun) {
 		this.morph_mesh.initGUI()
+		this.grass?.initGUI();
 
+
+		this.threes?.initGUI();
 		// } else {
 		// 	MountainsGUI.initGUI()
 		// }
@@ -405,17 +416,19 @@ export default class SunFlyApp extends BaseApp {
 	_prevEnable = false
 	override saveCamera() {
 
-		if (this._prevEnable != this.hero.confCamera.enable) {
-			this.keyboard.initPos()
-			this._prevEnable = this.hero.confCamera.enable;
-			// if (this.hero.confCamera.enable == false) {
-			// console.log("--init")
-			this.initCamera()
-			// }
-		}
+		if (this.hero) {
+			if (this._prevEnable != this.hero.confCamera.enable) {
+				this.keyboard.initPos()
+				this._prevEnable = this.hero.confCamera.enable;
+				// if (this.hero.confCamera.enable == false) {
+				// console.log("--init")
+				this.initCamera()
+				// }
+			}
 
-		if (this.hero.confCamera.enable) {
-			return;
+			if (this.hero.confCamera.enable) {
+				return;
+			}
 		}
 
 		super.saveCamera()
@@ -424,10 +437,12 @@ export default class SunFlyApp extends BaseApp {
 	override draw(elapsed, skipAnimation) {
 
 		this.updateGlobalSizeCamera();
-		this.makeTransformKontrol()
-		if (this.randerPass) this.randerPass.camera = this.targetCamera;
+		if (this.hasEditor) { this.keyboard.controlEnabled = false } else {
+			this.makeTransformKontrol()
+			this.keyboard.controlEnabled = !this._helperDragEnabled();
+		}
 
-		this.keyboard.controlEnabled = !this._helperDragEnabled();
+		if (this.randerPass) this.randerPass.camera = this.targetCamera;
 		if (!this.morph_mesh) {
 			if (this._helperDragEnabled()) {
 				MountainsGUI.redraw();
@@ -442,17 +457,24 @@ export default class SunFlyApp extends BaseApp {
 		}
 
 		this.skyBox?.update(this.delta);
+		this.morph_mesh?.draw(this.renderer, elapsed, this.hero, this.camera)
 
-
-		this.morph_mesh.draw(this.renderer, elapsed, this.hero)
-
-		this.hero.update(this.morph_mesh, this.camera, this.delta);
-		this.particle?.update(elapsed, this.morph_mesh, this.hero.posHero);
-
-		if (this.hero.confCamera.enable ||
-			this.hero.hasShift) {
-			this.keyboard.controlEnabled = false;
+		if (this.hero) {
+			this.hero.update(this.morph_mesh, this.camera, this.delta);
+			if (this.hero.confCamera.enable ||
+				this.hero.hasShift) {
+				this.keyboard.controlEnabled = false;
+			}
 		}
+
+		this.threes?.update(this.delta, elapsed, this.morph_mesh);
+		this.grass?.update(this.morph_mesh);
+
+
+
+		this.particle?.update(this.renderer, elapsed, this.morph_mesh, this.hero);
+
+
 
 
 

@@ -12,7 +12,8 @@ import { Keyboard } from "./Keyboard";
 import { Lights } from "../../../base/Lights";
 import { SecondView } from "../../../base/SecondView";
 import { objV3Get } from "../../../helper/ThreeHelper";
-import { FpsGraphBladeApi } from "../../../../extLibs/plugin-essentials-main/src";
+import { FpsGraphBladeApi } from "../../../../libs-extend/plugin-essentials-main/src";
+
 import { Safety } from "../../../helper/Safety";
 
 
@@ -246,7 +247,11 @@ export class BaseApp {
                 this.targetCamera.position.copy(new Vector3(0, 0, 0));
             } else {
                 this.targetCamera.position.copy(new Vector3(0, 0, 100));
+                this.targetCamera.lookAt(new Vector3(0, 0, 100))
             }
+            this.targetCamera.zoom=1;
+            // this.targetCamera.set    
+
         })
 
 

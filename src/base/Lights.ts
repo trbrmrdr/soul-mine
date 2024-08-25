@@ -170,15 +170,15 @@ class Lights {
         // this.directionalLight = new THREE.DirectionalLight(0xffffff, 1)
 
         this.lights = [
-            new LightControl(this.options, 1, group, new THREE.SpotLight(0xffffff, 1)),
-            new LightControl(this.options, 2, group, new THREE.SpotLight(0xffffff, 1)),
-            // new LightControl(group, new THREE.SpotLight(0xffffff, 1)),
+            new LightControl(this.options, 1, group, new THREE.SpotLight(0xffffff, 1, 0, 0, 0, 0)),
+            new LightControl(this.options, 2, group, new THREE.SpotLight(0xffffff, 1, 0, 0, 0, 0)),
+            new LightControl(this.options, 3, group, new THREE.SpotLight(0xffffff, 1, 0, 0, 0, 0)),
             // new LightControl(group, new THREE.SpotLight(0xffffff, 1)),
             // new LightControl(group, new THREE.SpotLight(0xffffff, 1))
         ];
 
 
-       
+
     }
 
     dirLightFolder: FolderApi

@@ -113,8 +113,9 @@ float noise(vec3 v)
 // the function which defines the displacement
 float displace(vec3 point)
 {
-  float speed2 = time * speed2;
-  float noise_ret = noise(vec3(point.x * frequency + speed2, point.y * frequency, time * speed)) * amplitude;
+  float speed_x=time * speed.x;
+  float speed_z=time * speed.y;
+  float noise_ret = noise(vec3(point.x * frequency + speed_x, point.y * frequency, speed_z)) * amplitude;
 
   vec2 dPos = point.xy - cameraPos.xy;
   float length = length(dPos);

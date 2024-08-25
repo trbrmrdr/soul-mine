@@ -90,7 +90,7 @@ export default class BaseOptions {
 
     static setDebugMode(enable: boolean = this.hasDebug, notSave = false) {
         if (this.hasDebug == enable) return;
-        debugger
+        // debugger
         this.hasDebug = enable;
         if (!notSave) this.saveBase();
         // options.gui.hidden = enable == false;

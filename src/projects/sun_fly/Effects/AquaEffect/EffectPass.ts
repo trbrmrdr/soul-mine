@@ -13,7 +13,7 @@ import {
 } from 'three';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass'
 import { options } from '../../options';
-import { textures } from '../../config';
+import { textures_old } from '../../config';
 
 
 const CopyShader = {
@@ -83,13 +83,13 @@ class EffectPass extends Pass {
         this.material = new ShaderMaterial(TestShader)
         this.fsQuad = new FullScreenQuad(this.material)
 
-        this.noiseMap = textures.noise;//new TextureLoader().load("./assets/noise.png");
+        this.noiseMap = textures_old.noise;//new TextureLoader().load("./assets/noise.png");
         this.material.uniforms.noiseRes.value = new Vector2(256., 256.);
 
         // this.noiseMap = new TextureLoader().load("./assets/color-noise.png");
         // this.material.uniforms.noiseRes.value = new Vector2(512,  512);
 
-        this.backMap = textures.noise_mat;//new TextureLoader().load("./assets/noise_metal.jpeg");
+        this.backMap = textures_old.noise_mat;//new TextureLoader().load("./assets/noise_metal.jpeg");
 
         this.material.uniforms.noiseMap.value = this.noiseMap
         this.material.uniforms.backMap.value = this.backMap

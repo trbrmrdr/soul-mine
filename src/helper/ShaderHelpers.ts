@@ -15,8 +15,13 @@ export function monkeyPatch(shader, { defines = '', header = '', main = '', ...r
 	  `
     )
 
-    return `
-	  ${defines}
-	  ${patchedShader}
-	`
+  //   console.log( `
+	//   ${defines}
+	//   ${patchedShader}
+	// `)
+
+  return  `
+  ${defines}
+  ${patchedShader}
+`;
 }

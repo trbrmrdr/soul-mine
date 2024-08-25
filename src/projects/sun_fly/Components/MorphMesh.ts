@@ -1,40 +1,69 @@
-import { Camera, Color, DoubleSide, Mesh, PerspectiveCamera, PlaneGeometry, ShaderMaterial, Vector3 } from "three";
-import { makeShaderMat } from "../Effects/WavePlace/WaveMaterail";
-import { options } from "../options";
+import { Camera, Color, DoubleSide, Mesh, PerspectiveCamera, ShaderMaterial, Vector3 } from "three";
+
 import * as THREE from 'three';
 
-import { debug, time } from "console";
-import { LineGeometry } from "three/examples/jsm/lines/LineGeometry";
 
-import { format } from "path";
 import { RESOLUTION, px, width_plane } from "../config";
 import { monkeyPatch } from "../../../helper/ShaderHelpers";
 import { PI_HALF, isInvalid } from "../../../helper/Math";
 import { ft } from "../../../helper/Easing";
 import { objV3Get } from "../../../helper/ThreeHelper";
 import { Hero } from "./Hero";
+import PlaneGeometry from "../../../helper/PLaneGeometry";
+import options from "../options";
 
 
-console.log(options.shaderMat)
+// console.log(THREE.ShaderChunk.meshphysical_vert)
+// console.log(THREE.ShaderChunk.defaultnormal_vertex)
+
 export class MorphMesh extends THREE.Group {
     get shaderMat() { return this.mesh.material as ShaderMaterial };
     boxDebug: Mesh | null = null
 
+    dPosMap_time = new THREE.Vector2()
+
     rtMesh: Mesh | null = null
+
+    config = {
+        enable: true,
+        shaderMat: {
+            dTime: -1,
+            wirframe: false,
+            diffuse: '#1978d1',
+            roughness: 0.5,
+            amplitude: 0.4,
+            frequency: 0.5,
+            speed: new THREE.Vector2(0, .5),
+
+            cameraDens: 1.52,
+            cameraDensDepth: 0.75,
+            cameraDensSize: 1,
+            cameraRad: 3.03,
+
+
+
+            uDistortionFrequency: 1.5,
+            uDistortionStrength: 0.65,
+            uDisplacementFrequency: 2.120,
+            uDisplacementStrength: 0.152,
+        }
+    };
 
     rtTexture: THREE.WebGLRenderTarget | null = null
 
     mesh = new Mesh(new PlaneGeometry(
         width_plane, width_plane,
-        RESOLUTION, RESOLUTION),
+        RESOLUTION, RESOLUTION,
+        // true
+    ),
         new ShaderMaterial({
             lights: true,
 
             side: DoubleSide,
-            wireframe: options.shaderMat.wirframe == true,
+            wireframe: this.config.shaderMat.wirframe == true,
 
             extensions: {
-                derivatives: true,
+                // derivatives: true,
 
             },
 
@@ -49,70 +78,79 @@ export class MorphMesh extends THREE.Group {
                 // ...controls.toUniforms,
                 // ...controls.noise.toUniforms,
                 // noiseMap:{value:textureLoader.load("/assets/")}
-                diffuse: { value: new Color(options.shaderMat.diffuse) },
-                roughness: { value: options.shaderMat.roughness },
-                amplitude: { value: options.shaderMat.amplitude },
-                frequency: { value: options.shaderMat.frequency },// { max: 2 }),
-                speed: { value: options.shaderMat.speed },// { max: 2 }),
-                speed2: { value: options.shaderMat.speed2 },// { max: 2 }),
+                diffuse: { value: new Color(this.config.shaderMat.diffuse) },
+                roughness: { value: this.config.shaderMat.roughness },
+                amplitude: { value: this.config.shaderMat.amplitude },
+                frequency: { value: this.config.shaderMat.frequency },// { max: 2 }),
+                speed: { value: this.config.shaderMat.speed },// { max: 2 }),
 
-                cameraDens: { value: options.shaderMat.cameraDens },
-                cameraDensDepth: { value: options.shaderMat.cameraDensDepth },
-                cameraDensSize: { value: options.shaderMat.cameraDensSize },
-                cameraRad: { value: options.shaderMat.cameraRad },
-                offset: { value: options.shaderMat.offset },
+                uDpos: { value: new Vector3(-5, -0.02, 0) },
+
+                cameraDens: { value: this.config.shaderMat.cameraDens },
+                cameraDensDepth: { value: this.config.shaderMat.cameraDensDepth },
+                cameraDensSize: { value: this.config.shaderMat.cameraDensSize },
+                cameraRad: { value: this.config.shaderMat.cameraRad },
                 cameraPos: { value: new Vector3() },
                 time: { value: 0 },
                 target: { value: new Vector3() },
-                sizePlane: { value: width_plane },
-                elapsedS: { value: new Vector3() },
+                confCamera_target: { value: new Vector3() },
 
 
-                uOffset: { value: options.shaderMat.uOffset },
-                uDistortionFrequency: { value: options.shaderMat.uDistortionFrequency },
-                uDistortionStrength: { value: options.shaderMat.uDistortionStrength },
-                uDisplacementFrequency: { value: options.shaderMat.uDisplacementFrequency },
-                uDisplacementStrength: { value: options.shaderMat.uDisplacementStrength }
+                uDistortionFrequency: { value: this.config.shaderMat.uDistortionFrequency },
+                uDistortionStrength: { value: this.config.shaderMat.uDistortionStrength },
+                uDisplacementFrequency: { value: this.config.shaderMat.uDisplacementFrequency },
+                uDisplacementStrength: { value: this.config.shaderMat.uDisplacementStrength },
+
+
+                uTexture_height: { value: null },
+                uTexture_size: { value: 0 },
+                uTexture_px: { value: 0 },
+
+                uDPosMap_time: { value: 0 },
 
             },
 
             vertexShader: monkeyPatch(THREE.ShaderChunk.meshphysical_vert, {
-                header:
+                header: `
                     // adapted from http://tonfilm.blogspot.com/2007/01/calculate-normals-in-shader.html
-                    `
 
-// attribute **vec3** pos;
-uniform vec3 elapsedS;
-uniform float sizePlane;                    
-uniform float time;
-uniform float amplitude;
-uniform float speed;
-uniform float speed2;
-uniform float frequency;
-uniform float offset;
+${require('./shaders/MorphMesh/noise.glsl')}
+${require('./shaders/partials/perlin3d.glsl')}
+${require('./shaders/partials/perlin4d.glsl')}
 
-uniform float cameraRad;
-uniform vec3 cameraPos;
-uniform float cameraDens;
+${require('./shaders/MorphMesh/displace.glsl')}
+${require('./shaders/MorphMesh/displace_text.glsl')}
 
-uniform float cameraDensDepth;
-uniform float cameraDensSize;
 
-${require('./shaders/MorphMesh//noise.glsl')}
-    ${require('./shaders/partials/perlin3d.glsl')}
-    ${require('./shaders/partials/perlin4d.glsl')}
+float displaceLight(vec3 pos){
+    // return displace(pos);
 
-${require('./shaders/MorphMesh/displace.glsl')}`,
+    _flipY = false;
+    return getPosInMesh(pos.xy);
+
+    // vec2 cord_in_texture = (pos.xy
+    //             // - vec2(uDpos.x, uDpos.z)
+    //             +  vec2(sizePlane / 2., sizePlane / 2.) )
+    //             / (sizePlane);
+                
+    // // cord_in_texture.y = 1. - cord_in_texture.y;
+    // // return +amplitude;
+    // // return 1. * 2. * amplitude-amplitude;
+    // return texture2D(uMapPos, cord_in_texture).b * 2. * amplitude-amplitude;
+}
+
+`,
                 main: `
-    vec3 displacedPosition = position + normal * displace(position);
+    vec3 displacedPosition = position + normal * displaceLight(position);
 
 
     vec3 tangent = orthogonal(normal);
     vec3 bitangent = normalize(cross(normal, tangent));
+    float offset=${width_plane / RESOLUTION};
     vec3 neighbour1 = position + tangent * offset;
     vec3 neighbour2 = position + bitangent * offset;
-    vec3 displacedNeighbour1 = neighbour1 + normal * displace(neighbour1);
-    vec3 displacedNeighbour2 = neighbour2 + normal * displace(neighbour2);
+    vec3 displacedNeighbour1 = neighbour1 + normal * displaceLight(neighbour1);
+    vec3 displacedNeighbour2 = neighbour2 + normal * displaceLight(neighbour2);
 
     // https://i.ya-webdesign.com/images/vector-normals-tangent-16.png
     vec3 displacedTangent = displacedNeighbour1 - displacedPosition;
@@ -134,71 +172,21 @@ ${require('./shaders/MorphMesh/displace.glsl')}`,
 
             fragmentShader: THREE.ShaderChunk.meshphysical_frag,
         })
-        /* new MeshStandardMaterial({
-            color: 0x004500,
-        
-            shadowSide: DoubleSide,
-            side: DoubleSide,
-            // transparent: true,
-            // opacity: 0,
-            // map: new TextureLoader().load(textureName),
-            //@ts-ignore
-            // map: new THREE.VideoTexture(document.getElementById('video'))
-        }) */
     );
 
     meshTexture = new Mesh(new PlaneGeometry(
         width_plane, width_plane,
-        RESOLUTION, RESOLUTION
-        // 100, 100
+        RESOLUTION, RESOLUTION,
     ),
         new ShaderMaterial({
-            // side: DoubleSide,
-
-            // lights: true,
-            // wireframe: true,
-
-            // extensions: {
-            //     derivatives: true,
-            // },
-
-            // defines: {
-            //     STANDARD: '',
-            //     PHYSICAL: '',
-            // },
             uniforms: this.mesh.material.uniforms,
             vertexShader: `
-
-// uniform vec3 uOffset;
-// uniform float uDistortionFrequency;
-// uniform float uDistortionStrength;
-// uniform float uDisplacementFrequency;
-// uniform float uDisplacementStrength;
-
-
-
-            uniform vec3 elapsedS;
 
                    varying vec2 vUv;
                    varying vec3 vNormal;
                    varying vec3 vPosition;
 
                    varying vec3 _displace;
-
-    uniform float sizePlane;
-    uniform float time;
-    uniform float amplitude;
-    uniform float speed;
-    uniform float speed2;
-    uniform float frequency;
-    uniform float offset;
-    
-    uniform float cameraRad;
-    uniform vec3 cameraPos;
-    uniform float cameraDens;
-    
-    uniform float cameraDensDepth;
-    uniform float cameraDensSize;
     
     
 
@@ -222,112 +210,15 @@ ${require('./shaders/MorphMesh/displace.glsl')}`,
                     //    gl_Position = projectionMatrix * modelViewMatrix * vec4( _displace, 1.0 );
                    }`,
 
-
-
-            /* vertexShader: monkeyPatch(THREE.ShaderChunk.meshphysical_vert, {
-                header:
-                    // adapted from http://tonfilm.blogspot.com/2007/01/calculate-normals-in-shader.html
-                    `
-                 varying vec2 vUv;
-                //  varying vec3 vNormal;
-                 varying vec3 vPosition;
-                 varying vec3 _displace;
-    
-    uniform float sizePlane;
-    uniform float time;
-    uniform float amplitude;
-    uniform float speed;
-    uniform float speed2;
-    uniform float frequency;
-    uniform float offset;
-     
-    uniform float cameraRad;
-    uniform vec3 cameraPos;
-    uniform float cameraDens;
-     
-    uniform float cameraDensDepth;
-    uniform float cameraDensSize;
-     
-    ${require('./../Effects/WavePlace/noise.glsl')}
-    ${require('./displace.glsl')}
-     
-    `,
-                main: `
-    
-                     vUv = uv;
-                     vNormal = normal;
-                     vPosition = position;
-    
-        vec3 displacedPosition = position + normal * displace(position);
-        // _displace = length(displacedPosition);
-         _displace = displacedPosition;
-    
-        //  displacedPosition = position;
-        //  displacedPosition.z=-amplitude+0.1;
-        // vec3 tangent = orthogonal(normal);
-        // vec3 bitangent = normalize(cross(normal, tangent));
-        // vec3 neighbour1 = position + tangent * offset;
-        // vec3 neighbour2 = position + bitangent * offset;
-        // vec3 displacedNeighbour1 = neighbour1 + normal * displace(neighbour1);
-        // vec3 displacedNeighbour2 = neighbour2 + normal * displace(neighbour2);
-     
-        // // https://i.ya-webdesign.com/images/vector-normals-tangent-16.png
-        // vec3 displacedTangent = displacedNeighbour1 - displacedPosition;
-        // vec3 displacedBitangent = displacedNeighbour2 - displacedPosition;
-     
-        // // https://upload.wikimedia.org/wikipedia/commons/d/d2/Right_hand_rule_cross_product.svg
-        // vec3 displacedNormal = normalize(cross(displacedTangent, displacedBitangent));
-      `,
-                '#include <defaultnormal_vertex>': THREE.ShaderChunk.defaultnormal_vertex.replace(
-                    //  lighting calculations
-                    'vec3 transformedNormal = objectNormal;',
-                    // `vec3 transformedNormal = displacedNormal;`
-                    `vec3 transformedNormal = objectNormal;`
-                ),
-    
-                //  output position
-                '#include <displacementmap_vertex>': `
-            // transformed = displacedPosition;
-      `,
-            }), */
-
-            // fragmentShader: THREE.ShaderChunk.meshphysical_frag,
-
-
             fragmentShader: `
-                uniform float sizePlane;
                 // varying vec3 vNormal;
                 varying vec3 vPosition;
 
-// uniform vec3 uOffset;
-// uniform float uDistortionFrequency;
-// uniform float uDistortionStrength;
-// uniform float uDisplacementFrequency;
-// uniform float uDisplacementStrength;
 
-
-
-                uniform vec3 elapsedS;
                 varying vec2 vUv;
                 varying vec3  _displace;
-
-                uniform float time;
+                
                 float offset = 0.5;
-
-
-                uniform float amplitude;
-                uniform float speed;
-                uniform float speed2;
-                uniform float frequency;
-
-
-                uniform float cameraRad;
-                uniform vec3 cameraPos;
-                uniform float cameraDens;
-
-                uniform float cameraDensDepth;
-                uniform float cameraDensSize;
-
 
         
         ${require('./shaders/MorphMesh/noise.glsl')}
@@ -336,9 +227,6 @@ ${require('./shaders/MorphMesh/displace.glsl')}`,
         ${require('./shaders/partials/perlin4d.glsl')}
 
         ${require('./shaders/MorphMesh/displace.glsl')}
-
-        
-
 
                 void main() {
                     // vec3 position = vPosition;
@@ -367,34 +255,36 @@ ${require('./shaders/MorphMesh/displace.glsl')}`,
         })
     )
 
-    sceneRTT: THREE.Scene
-    cameraRTT: THREE.OrthographicCamera
+    sceneRTT = new THREE.Scene();
+    cameraRTT = new THREE.OrthographicCamera(-width_plane / 2, width_plane / 2, width_plane / 2, -width_plane / 2, 2000, -2000);
+
+
+    saveConfig() { options.Set('morphMesh_config', this.config); }
 
     constructor() {
         super()
-
-
+        // this.saveConfig();
+        // console.log(this.config, "___")
+        this.config = options.Read('morphMesh_config', this.config);
+        console.log(this.config)
         this.position.x = width_plane * 0.3;
         // examplePlaneMesh.castShadow = true;
         this.mesh.rotateX(-PI_HALF);
         // this.meshSun.position.x=width_plane*0.5;
         // examplePlaneMesh.position.y = -500;
         this.add(this.mesh);
-
         //########################################
-        this.cameraRTT = new THREE.OrthographicCamera(-width_plane / 2, width_plane / 2, width_plane / 2, -width_plane / 2, 2000, -2000);
         this.cameraRTT.position.z = 1000;
-
-        this.sceneRTT = new THREE.Scene();
         this.sceneRTT.add(this.meshTexture);
 
 
         //todo убрать с главной сцены
-        // this.meshTexture.translateY(-options.sahderMat.amplitude)
+        // this.meshTexture.translateY(-options.shaderMat.amplitude)
         // this.meshTexture.rotateX(-PI_HALF);
         // this.add(this.meshTexture);
         // return;
         //########################################
+        //текстура в которую рендерится высоты
 
         this.rtTexture = new THREE.WebGLRenderTarget(
             RESOLUTION, RESOLUTION,
@@ -415,9 +305,9 @@ ${require('./shaders/MorphMesh/displace.glsl')}`,
                 map: this.rtTexture.texture
             }))
 
-        this.rtMesh.translateY(-options.shaderMat.amplitude)
-        this.rtMesh.rotateX(-PI_HALF);
-        this.add(this.rtMesh);
+        // this.rtMesh.translateY(-options.shaderMat.amplitude)
+        // this.rtMesh.rotateX(-PI_HALF);
+        // this.add(this.rtMesh);
         // return
         //######################################## доп квадрат для камеры
 
@@ -483,6 +373,7 @@ ${require('./shaders/MorphMesh/displace.glsl')}`,
         return { arr: ret, maxY: maxY }
 
     }
+
     convertToMesh(pos: Vector3) {
         var tmp = pos.clone()
             .sub(this.position)
@@ -508,7 +399,7 @@ ${require('./shaders/MorphMesh/displace.glsl')}`,
             1, 1, read);
 
         const len = read[2] / 255.0
-        const posY = ft(-1., 1., len) * options.shaderMat.amplitude;
+        const posY = ft(-1., 1., len) * this.config.shaderMat.amplitude;
 
         // console.log(read);
         return new Vector3(pos.x, posY, pos.z);
@@ -517,8 +408,8 @@ ${require('./shaders/MorphMesh/displace.glsl')}`,
     _raycaster = new THREE.Raycaster();
     _iterSec = [];
     _intersec: Vector3 | null = null;
-    getPosInMesh(pos: Vector3, renderer: THREE.WebGLRenderer = this._prevRenderer) {
-
+    getPosInMesh(pos: Vector3, renderer: THREE.WebGLRenderer = this._prevRenderer): Vector3 {
+        if (!renderer) return new Vector3();
         var posInNet = pos.clone();
         posInNet.x = Math.round(posInNet.x / px) * px
         posInNet.z = Math.round(posInNet.z / px) * px
@@ -546,7 +437,7 @@ ${require('./shaders/MorphMesh/displace.glsl')}`,
             for (let j = 0; j < count_sector; ++j) {
                 pi += 1;
                 const len = read[pi * 4 + 2] / 255.0;
-                const posY = ft(-1., 1., len) * options.shaderMat.amplitude
+                const posY = ft(-1., 1., len) * this.config.shaderMat.amplitude
 
                 this.groundPoints.push(new Vector3(
                     posInNet.x + (j - half_count) * px,
@@ -566,8 +457,8 @@ ${require('./shaders/MorphMesh/displace.glsl')}`,
         // return new Vector3(pos.x, posY, pos.z);
 
         this._raycaster.set(
-            pos.clone().setY(options.shaderMat.amplitude),
-            new Vector3(0, -options.shaderMat.amplitude * 2, 0).normalize()
+            pos.clone().setY(this.config.shaderMat.amplitude),
+            new Vector3(0, -this.config.shaderMat.amplitude * 2, 0).normalize()
         );
 
         const raycaster = this._raycaster;
@@ -601,7 +492,7 @@ ${require('./shaders/MorphMesh/displace.glsl')}`,
         }
 
         this._intersec = intersec;
-        var y = 0;
+        var y = this.shaderMat.uniforms.amplitude.value;
         // if (true) {
         if (intersec) {
             // debugger
@@ -624,38 +515,27 @@ ${require('./shaders/MorphMesh/displace.glsl')}`,
 
     tmpCameraPos = new Vector3()
 
-    // offset = (() => {
-    //     var ret = {
-    //         spherical: new THREE.Spherical(1, Math.random() * Math.PI, Math.random() * Math.PI * 2),
-    //         direction: new THREE.Vector3(),
-    //     };
-    //     ret.direction.setFromSpherical(this.offset.spherical)
-    //     return ret;
-    // })();
 
+    draw(renderer: THREE.WebGLRenderer, elapsed: number, hero: Hero, camera: Camera) {
 
+        this.mesh.visible = this.config.enable;
 
-    draw(renderer: THREE.WebGLRenderer, elapsed: number, hero: Hero) {
         this._prevRenderer = renderer;
-        this.shaderMat.uniforms.elapsedS.value = objV3Get(hero.confCamera.target).clone();
-        this.shaderMat.uniforms.time.value = options.shaderMat.dTime >= 0 ? options.shaderMat.dTime : elapsed;
+        let confCamera_target = this.shaderMat.uniforms.confCamera_target.value = objV3Get(hero?.confCamera.target).clone();
+        // this.shaderMat.uniforms.confCamera_target.value =  hero.cameraTarget(camera)//objV3Get(hero.confCamera.target).clone();
+        let time = this.shaderMat.uniforms.time.value = this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : elapsed;
 
+        this.dPosMap_time = new THREE.Vector2(
+            time * this.shaderMat.uniforms.speed.value.x + confCamera_target.x,
+            time * this.shaderMat.uniforms.speed.value.y + confCamera_target.z
+        );
 
         const offsetTime = elapsed * 0.3
-
-
 
         // this.offset.spherical.phi = ((Math.sin(offsetTime * 0.001) * Math.sin(offsetTime * 0.00321)) * 0.5 + 0.5) * Math.PI
         // this.offset.spherical.theta = ((Math.sin(offsetTime * 0.0001) * Math.sin(offsetTime * 0.000321)) * 0.5 + 0.5) * Math.PI * 2
         // this.offset.direction.setFromSpherical(this.offset.spherical)
         // this.offset.direction.multiplyScalar(this.timeFrequency * 2)
-
-        // this.shaderMat.uniforms.uOffset.value.add(new Vector3(1, 1, 1))
-        this.shaderMat.uniforms.uOffset.value = new Vector3(1, 1, 1)
-        // this.shaderMat.uniforms.uOffset.value.add(this.offset.direction)
-        // this.shaderMat.uniforms.uOffset.value = options.sahderMat.dTime >= 0 ? options.sahderMat.dTime : elapsed;
-        // this.shaderMat.uniforms.uOffset.value = elapsed;
-        // this.meshTexture.material.uniforms.time.value = elapsed;
 
         // if (this.boxDebug) {
         // console.log(this.boxDebug.position, hero.posCamera.clone().add(this.position))
@@ -668,13 +548,43 @@ ${require('./shaders/MorphMesh/displace.glsl')}`,
         //     this.shaderMat.uniforms.cameraPos.value = keyboard.helperBox.from.position.clone()
         // }
 
+        this.config.shaderMat.amplitude = this.shaderMat.uniforms.amplitude.value;
+
+        this.config.shaderMat.diffuse = "#" + this.shaderMat.uniforms.diffuse.value.getHexString();
+
+        // 	S.Set("backColor", ev.value);
+        // this.scene.background = new THREE.Color(ev.value);
+
+        this.shaderMat.uniforms.roughness.value = this.config.shaderMat.roughness;
+        this.shaderMat.uniforms.amplitude.value = this.config.shaderMat.amplitude;
+        this.shaderMat.uniforms.frequency.value = this.config.shaderMat.frequency;
+        this.shaderMat.uniforms.speed.value = this.config.shaderMat.speed;
+        this.shaderMat.uniforms.cameraDens.value = this.config.shaderMat.cameraDens;
+        this.shaderMat.uniforms.cameraDensDepth.value = this.config.shaderMat.cameraDensDepth;
+        this.shaderMat.uniforms.cameraDensSize.value = this.config.shaderMat.cameraDensSize;
+        this.shaderMat.uniforms.cameraRad.value = this.config.shaderMat.cameraRad;
+        this.shaderMat.uniforms.uDistortionFrequency.value = this.config.shaderMat.uDistortionFrequency;
+        this.shaderMat.uniforms.uDistortionStrength.value = this.config.shaderMat.uDistortionStrength;
+        this.shaderMat.uniforms.uDisplacementFrequency.value = this.config.shaderMat.uDisplacementFrequency;
+        this.shaderMat.uniforms.uDisplacementStrength.value = this.config.shaderMat.uDisplacementStrength;
+
+
+
+
         if (this.rtTexture == null) return
         // return;
-        renderer.clear();
+        // renderer.clear();
         renderer.setRenderTarget(this.rtTexture);
         renderer.render(this.sceneRTT, this.cameraRTT);
 
 
+
+        this.shaderMat.uniforms.uDpos.value = this.position.clone();
+        this.shaderMat.uniforms.uDPosMap_time.value = this.dPosMap_time.clone();
+
+        this.shaderMat.uniforms.uTexture_height.value = this.rtTexture.texture;
+        this.shaderMat.uniforms.uTexture_size.value = width_plane;
+        this.shaderMat.uniforms.uTexture_px.value = px;
         // this.toImage(renderer);
 
         // if (!this.read)
@@ -683,12 +593,12 @@ ${require('./shaders/MorphMesh/displace.glsl')}`,
         // renderer.readRenderTargetPixels(this.rtTexture, 0, 0, this.rtTexture.width, this.rtTexture.height, this.read);
 
 
-        // const from = new Vector3(keyboard.helperBox.from.position.x, options.sahderMat.amplitude * 2, keyboard.helperBox.from.position.z);
-        // const to = from.clone().add(new Vector3(0, -options.sahderMat.amplitude * 4, 0));
+        // const from = new Vector3(keyboard.helperBox.from.position.x, this.config.sahderMat.amplitude * 2, keyboard.helperBox.from.position.z);
+        // const to = from.clone().add(new Vector3(0, -this.config.sahderMat.amplitude * 4, 0));
 
         //##########
-        // this.rtMesh.position.setY(options.sahderMat.amplitude * 0.5)
-        // this.rtMesh.position.setY(-options.sahderMat.amplitude)
+        // this.rtMesh.position.setY(this.config.sahderMat.amplitude * 0.5)
+        // this.rtMesh.position.setY(-this.config.sahderMat.amplitude)
     }
 
 
@@ -796,54 +706,55 @@ ${require('./shaders/MorphMesh/displace.glsl')}`,
 
     update_uniform() {
 
-        options.shaderMat.amplitude = this.shaderMat.uniforms.amplitude.value;
+        this.config.shaderMat.amplitude = this.shaderMat.uniforms.amplitude.value;
 
-        options.shaderMat.diffuse = "#" + this.shaderMat.uniforms.diffuse.value.getHexString();
+        this.config.shaderMat.diffuse = "#" + this.shaderMat.uniforms.diffuse.value.getHexString();
 
         // 	S.Set("backColor", ev.value);
         // this.scene.background = new THREE.Color(ev.value);
 
-        options.shaderMat.roughness = this.shaderMat.uniforms.roughness.value;
-        options.shaderMat.amplitude = this.shaderMat.uniforms.amplitude.value;
-        options.shaderMat.frequency = this.shaderMat.uniforms.frequency.value;
-        options.shaderMat.speed = this.shaderMat.uniforms.speed.value;
-        options.shaderMat.speed2 = this.shaderMat.uniforms.speed2.value;
-        options.shaderMat.offset = this.shaderMat.uniforms.offset.value;
+        this.config.shaderMat.roughness = this.shaderMat.uniforms.roughness.value;
+        this.config.shaderMat.amplitude = this.shaderMat.uniforms.amplitude.value;
+        this.config.shaderMat.frequency = this.shaderMat.uniforms.frequency.value;
+        this.config.shaderMat.speed = this.shaderMat.uniforms.speed.value;
 
-        options.shaderMat.cameraDens = this.shaderMat.uniforms.cameraDens.value;
-        options.shaderMat.cameraDensDepth = this.shaderMat.uniforms.cameraDensDepth.value;
-        options.shaderMat.cameraDensSize = this.shaderMat.uniforms.cameraDensSize.value;
-        options.shaderMat.cameraRad = this.shaderMat.uniforms.cameraRad.value;
+        this.config.shaderMat.cameraDens = this.shaderMat.uniforms.cameraDens.value;
+        this.config.shaderMat.cameraDensDepth = this.shaderMat.uniforms.cameraDensDepth.value;
+        this.config.shaderMat.cameraDensSize = this.shaderMat.uniforms.cameraDensSize.value;
+        this.config.shaderMat.cameraRad = this.shaderMat.uniforms.cameraRad.value;
 
 
-        options.shaderMat.uDistortionFrequency = this.shaderMat.uniforms.uDistortionFrequency.value;
-        options.shaderMat.uDistortionStrength = this.shaderMat.uniforms.uDistortionStrength.value;
-        options.shaderMat.uDisplacementFrequency = this.shaderMat.uniforms.uDisplacementFrequency.value;
-        options.shaderMat.uDisplacementStrength = this.shaderMat.uniforms.uDisplacementStrength.value;
-        // console.log("save", options.sahderMat)
-        options.Set("sahderMat", options.shaderMat);
+        this.config.shaderMat.uDistortionFrequency = this.shaderMat.uniforms.uDistortionFrequency.value;
+        this.config.shaderMat.uDistortionStrength = this.shaderMat.uniforms.uDistortionStrength.value;
+        this.config.shaderMat.uDisplacementFrequency = this.shaderMat.uniforms.uDisplacementFrequency.value;
+        this.config.shaderMat.uDisplacementStrength = this.shaderMat.uniforms.uDisplacementStrength.value;
+        // console.log("save", this.config)
+        this.saveConfig();
     }
 
 
     initGUI() {
         const folderWaver = options.gui.addFolder({
-            title: "Waver",
+            title: "MorphMesh",
             expanded: false
         });
 
         const update_uniform = () => { this.update_uniform() };
 
-        folderWaver.addInput(options.shaderMat, 'wirframe').on('change', (ev) => {
-            this.shaderMat.wireframe = options.shaderMat.wirframe;
+        folderWaver.addInput(this.config, 'enable').on('change', (ev) => {
             update_uniform();
         });
-        // folderWaver.addInput(options.shaderMat, 'diffuse').on('change', (ev) => {
+        folderWaver.addInput(this.config.shaderMat, 'wirframe').on('change', (ev) => {
+            this.shaderMat.wireframe = this.config.shaderMat.wirframe;
+            update_uniform();
+        });
+        // folderWaver.addInput(this.config.shaderMat, 'diffuse').on('change', (ev) => {
         //     this.shaderMat.uniforms.diffuse.value = new Color(ev.value);
         //     update_uniform();
         // })
 
 
-        folderWaver.addInput(options.shaderMat, 'dTime', { step: 0.001, min: -1, max: 100, }).on('change', update_uniform);
+        folderWaver.addInput(this.config.shaderMat, 'dTime', { step: 0.001, min: -1, max: 100, }).on('change', update_uniform);
         if (this.shaderMat.uniforms.metalness) {
             folderWaver.addInput(this.shaderMat.uniforms.metalness, 'value', { label: 'metalness', min: -1, max: 2 }).on('change', update_uniform);
             folderWaver.addInput(this.shaderMat.uniforms.roughness, 'value', { label: 'roughness', min: 0, max: 1 }).on('change', update_uniform);
@@ -851,8 +762,6 @@ ${require('./shaders/MorphMesh/displace.glsl')}`,
         }
         folderWaver.addInput(this.shaderMat.uniforms.frequency, 'value', { label: 'frequency', min: 0, max: 1.25 }).on('change', update_uniform);
         folderWaver.addInput(this.shaderMat.uniforms.speed, 'value', { label: 'speed', min: 0, max: 2 }).on('change', update_uniform);
-        folderWaver.addInput(this.shaderMat.uniforms.speed2, 'value', { label: 'speed2', min: 0, max: 2 }).on('change', update_uniform);
-        folderWaver.addInput(this.shaderMat.uniforms.offset, 'value', { label: 'offset' }).on('change', update_uniform);
 
 
         folderWaver.addInput(this.shaderMat.uniforms.cameraDens, 'value', { label: 'cameraDens', min: -10, max: 10 }).on('change', update_uniform);

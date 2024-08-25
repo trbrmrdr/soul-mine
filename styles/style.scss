@@ -24,9 +24,9 @@ body {
 // }
 
 @import '../node_modules/@tweakpane/core/lib/sass/plugin';
-@import './../extLibs/plugin-essentials-main/src/sass/_fps.scss';
-@import './../extLibs/plugin-essentials-main/src/sass/_cubic-bezier.scss';
-@import './../extLibs/plugin-essentials-main/src/sass/_button-grid.scss';
+@import './../libs-extend/plugin-essentials-main/src/sass/_fps.scss';
+@import './../libs-extend/plugin-essentials-main/src/sass/_cubic-bezier.scss';
+@import './../libs-extend/plugin-essentials-main/src/sass/_button-grid.scss';
 
 @import 'gui_extend.scss';
 @import 'scrollbar.scss';

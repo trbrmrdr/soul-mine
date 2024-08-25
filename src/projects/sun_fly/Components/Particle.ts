@@ -3,108 +3,220 @@ import { BufferGeometry, Group } from "three"
 import { addTexture, textures } from "../../../base/TextureLoader"
 import options from "../options"
 import { MorphMesh } from './MorphMesh';
+import { CNT_PARTICLES, px, RESOLUTION, width_plane } from '../config';
+
+
+import { PI_HALF } from '../../../helper/Math';
+import { easeOutBack, easeOutCirc, normalizePercent, sinft } from '../../../helper/Easing';
+import { Hero } from './Hero';
+import { objV3Get } from '../../../helper/ThreeHelper';
+
 
 export default class Particle extends Group {
-    constructor() {
-        super()
-        this.setGeometry()
-        this.setPoints()
-    }
-
 
     geometry: BufferGeometry = null
-    count: number = 20000
-    points: THREE.Points
+    count: number = CNT_PARTICLES
+    count_fedge = Math.floor(Math.sqrt(this.count / 2));
+    // widthRtMesh;
+    points: THREE.Points = null
+
+    config = {
+        particle: {
+            size: 50,
+            progressSpeed: 0.0005,
+
+            Height: 2.
+        },
+        boom: {
+            duration: 10,
+            h: 0.5,
+        }
+    }
 
     material = new THREE.ShaderMaterial({
         transparent: true,
         blending: THREE.AdditiveBlending,
-        depthTest: false,
+
+        depthTest: true,
+        depthWrite: false,
+        
         uniforms:
         {
-            uTime: { value: 0 },
-            uSize: { value: 25 },
-            uProgressSpeed: { value: 0.005000 },
-            uPerlinFrequency: { value: 0.17 },
-            uPerlinMultiplier: { value: 1 },
+
+            uSize: { value: this.config.particle.size },
+            uProgressSpeed: { value: this.config.particle.progressSpeed },
             uMask: { value: addTexture("particleMask", "assets/sun_fly/particleMask.png") },
 
+            uTexture_height: { value: null },
+            uTexture_size: { value: 0 },
+            uTexture_px: { value: 0 },
 
-            elapsedS: { value: new THREE.Vector3() },
+
+
+            confCamera_target: { value: new THREE.Vector3() },
+
             time: { value: 0 },
             amplitude: { value: 0 },
             speed: { value: 0 },
-            speed2: { value: 0 },
             frequency: { value: 0 },
-            offset: { value: 0 },
+
+            uDpos: { value: new THREE.Vector3(-5, -0.02, 0) },
+
+            uDpos_hero: { value: new THREE.Vector3(-5, -0.02, 0) },
+
+            uTimeStart_prc: { value: 0 },
+            uTimeStart_prc_h: { value: this.config.boom.h },
+            uTimeStart_prc_dur: { value: this.config.boom.duration },
+
+            uHeight: { value: this.config.particle.Height },
 
         },
         vertexShader: `
-
-
-        uniform sampler2D morphMesh;
-        uniform float uTime;
-uniform float uSize;
-uniform float uProgressSpeed;
-uniform float uPerlinFrequency;
-uniform float uPerlinMultiplier;
-
-attribute float aProgress;
-attribute float aSize;
-attribute float aAlpha;
-
-varying float vAlpha;
-
-
-
-uniform vec3 elapsedS;
-uniform float time;
-uniform float amplitude;
-uniform float speed;
-uniform float speed2;
-uniform float frequency;
-uniform float offset;
-
-${require('./shaders/MorphMesh//noise.glsl')}
-    ${require('./shaders/partials/perlin3d.glsl')}
-    ${require('./shaders/partials/perlin4d.glsl')}
-
-    ${require('./shaders/MorphMesh/displace.glsl')}
-// #pragma glslify: perlin3d = require('../partials/perlin3d.glsl')
-
-void main()
-{
-    float progress = mod(aProgress + uTime * uProgressSpeed, 1.0);
-
-    vec4 modelPosition = modelMatrix * vec4(position, 1.0);
-    modelPosition.y += progress * 10.0;
-    // modelPosition.y += displace(modelPosition.xyz);
-    modelPosition.x += perlin3d((modelPosition.xyz + vec3(0.0, - uTime * 0.01, 0.0)) * uPerlinFrequency) * uPerlinMultiplier;
-
-    vec4 viewPosition = viewMatrix * modelPosition;
-    gl_Position = projectionMatrix * viewPosition;
-
-    // texture2D(morphMesh,
-
-    gl_PointSize = uSize * aSize;
-    gl_PointSize *= (1.0 / - viewPosition.z);
-
-    vAlpha = aAlpha;
-}`,
-        fragmentShader: `
-        uniform sampler2D uMask;
-
-varying float vAlpha;
-
-void main()
-{
-    float maskStrength = texture2D(uMask, gl_PointCoord).r;
-    gl_FragColor = vec4(1.0, 1.0, 1.0, maskStrength * vAlpha);
-}`
+                        ${require('./shaders/MorphMesh/noise.glsl')}
+                        ${require('./shaders/helper/ease.glsl')}
+                        ${require('./shaders/partials/perlin3d.glsl')}
+                        ${require('./shaders/partials/perlin4d.glsl')}
+                        
+                        ${require('./shaders/MorphMesh/displace.glsl')}
+                        
+                        ${require('./shaders/MorphMesh/displace_text.glsl')}
+                        
+                        ${require('./shaders/particals/vertex.glsl')}`,
+        fragmentShader: `${require('./shaders/particals/fragment.glsl')}`
     })
-    setGeometry() {
+
+
+
+    saveConfig() { options.Set('particle_config', this.config); }
+    constructor() {
+        super()
+        // this.saveConfig();
+        this.config = options.Read('particle_config', this.config);
+
+    }
+
+    init(morpMesh: MorphMesh) {
+        this.initRTTexture(morpMesh)
+        this.initGeometry()
+        return this;
+    }
+
+    sceneRTT = new THREE.Scene();
+    cameraRTT = new THREE.OrthographicCamera(-this.count_fedge / 2, this.count_fedge / 2, this.count_fedge / 2, -this.count_fedge / 2, 2000, -2000);
+
+    rtMesh_debug: THREE.Mesh | null = null
+    rtTexture: THREE.WebGLRenderTarget | null = null
+    rtMesh_particleProc: THREE.Mesh
+
+    initRTTexture(morpMesh: MorphMesh) {
+        // this.rtTexture = new THREE.WebGLRenderTarget(
+        //     RESOLUTION, RESOLUTION,
+        //     {
+        //         minFilter: THREE.NearestFilter,
+        //         magFilter: THREE.NearestFilter,
+        //         format: THREE.RGBAFormat,
+        //     });
+
+        // this.rtMesh_debug = new THREE.Mesh(
+        //     new THREE.PlaneGeometry(this.count_fedge, this.count_fedge, 1, 1),
+        //     new THREE.MeshBasicMaterial({
+        //         side: THREE.DoubleSide,
+
+        //         // transparent:true,
+        //         // opacity: 0.4,
+        //         // color: "#ff4444",
+        //         map: this.rtTexture.texture
+        //     }))
+
+        /*       this.rtMesh_particleProc = new THREE.Mesh(new THREE.PlaneGeometry(
+                  this.count_fedge, this.count_fedge,
+                  this.count_fedge, this.count_fedge,
+              ),
+                  new THREE.ShaderMaterial({
+                      // side: DoubleSide,
+      
+                      // lights: true,
+                      // wireframe: true,
+      
+                      // extensions: {
+                      //     derivatives: true,
+                      // },
+      
+                      // defines: {
+                      //     STANDARD: '',
+                      //     PHYSICAL: '',
+                      // },
+                      uniforms: morpMesh.mesh.material.uniforms,
+                      fragmentShader: `
+                              uniform float sizePlane;
+                              varying vec3 vPosition;
+                              varying vec3 vNormal;
+                              varying vec2 vUv;
+      
+                              varying vec3  _displace;
+              
+              
+                      
+                      ${require('./shaders/MorphMesh/noise.glsl')}
+              
+                      ${require('./shaders/partials/perlin3d.glsl')}
+                      ${require('./shaders/partials/perlin4d.glsl')}
+              
+                      ${require('./shaders/MorphMesh/displace.glsl')}
+              
+                      
+              
+              
+                              void main() {
+                                  vec3 position = vPosition;
+                                  
+                                  // float len = length(vUv);
+                                  // float len = length(position);
+                                  float hPos = displace(position);
+                                  // float len = _displace.z;
+                                  // gl_FragColor = vec4(_displace,1.);
+                                  // return;
+              
+                                  // float hPos = ( _displace.z + amplitude ) / ( amplitude * 2.);
+                                  
+                                  // hPos = hPos*255.;
+                                  // int int1 = int( hPos / 256.0 );
+                                  // int int2 = int( mod(hPos, 256.0)/ 256.0 );
+                                  // int int3 = int( mod( mod(hPos, 256.0), 256.) );
+              
+                                  
+                                  gl_FragColor = vec4(
+                                      0, 0, hPos,
+                                      // int1, int2, int3,
+                                           1.0);
+              
+                              }`,
+                      vertexShader: `
+                          varying vec2 vUv;
+                          varying vec3 vNormal;
+                          varying vec3 vPosition;
+      
+                              void main() {
+                                  vUv = uv;
+                                  vNormal = normal;
+                                  vPosition = position;
+                                  gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+                              }`,
+                  })
+              ) */
+
+        this.rtMesh_debug?.translateY(-options.shaderMat.amplitude)
+        this.rtMesh_debug?.rotateX(-PI_HALF);
+        // this.add(this.rtMesh_debug);
+        // options.gui.expanded = false;
+        // this.cameraRTT.position.z = 1000;
+        // this.sceneRTT.add(this.rtMesh_particleProc);
+    }
+
+    initGeometry() {
         if (this.geometry) {
             this.geometry.dispose()
+            this.points.removeFromParent();
         }
 
         this.geometry = new THREE.BufferGeometry()
@@ -113,99 +225,104 @@ void main()
         const progressArray = new Float32Array(this.count)
         const sizeArray = new Float32Array(this.count)
         const alphaArray = new Float32Array(this.count)
+        const idArray = new Uint32Array(this.count)
 
         for (let i = 0; i < this.count; i++) {
-            positionArray[i * 3 + 0] = (Math.random() - 0.5) * 20
-            positionArray[i * 3 + 1] = 0
-            positionArray[i * 3 + 2] = (Math.random() - 0.5) * 10
+            positionArray[i * 3 + 0] = (Math.random() - 0.5) * width_plane
+            positionArray[i * 3 + 1] = Math.random();
+            positionArray[i * 3 + 2] = (Math.random() - 0.5) * width_plane
 
             progressArray[i] = Math.random()
 
             sizeArray[i] = Math.random()
 
-            alphaArray[i] = Math.random()
+            alphaArray[i] = easeOutCirc(sizeArray[i])//Math.random()
+            idArray[i] = i;
         }
 
         this.geometry.setAttribute('position', new THREE.Float32BufferAttribute(positionArray, 3))
         this.geometry.setAttribute('aProgress', new THREE.Float32BufferAttribute(progressArray, 1))
         this.geometry.setAttribute('aSize', new THREE.Float32BufferAttribute(sizeArray, 1))
         this.geometry.setAttribute('aAlpha', new THREE.Float32BufferAttribute(alphaArray, 1))
+
+        this.geometry.setAttribute('aId', new THREE.Uint32BufferAttribute(idArray, 1))
+
+        // this.test_mesh = new THREE.Line(this.geometry, this.material);
+        // this.add(this.test_mesh)
+
+        this.points = new THREE.Points(this.geometry, this.material)
+        this.add(this.points)
     }
+
+    test_mesh: THREE.Object3D = null
 
     initGUI() {
 
         const folderWaver = options.gui.addFolder({
             title: "Particle",
-            expanded: false
+            expanded: true
         });
 
-        // const update_uniform = () => { this.update_uniform() };
 
-        // folderWaver.addInput(options.shaderMat, 'wirframe').on('change', (ev) => {
-        //     this.shaderMat.wireframe = options.shaderMat.wirframe;
-        //     update_uniform();
-        // });
-        // // folderWaver.addInput(options.shaderMat, 'diffuse').on('change', (ev) => {
-        // //     this.shaderMat.uniforms.diffuse.value = new Color(ev.value);
-        // //     update_uniform();
-        // // })
+        folderWaver.addInput(this.config.particle, 'size', { min: 0, max: 200, step: 0.1 }).on('change', () => { this.saveConfig() })
+        folderWaver.addInput(this.config.boom, 'duration', { min: 0, max: 10, step: 0.1 }).on('change', () => {
+            this.uTimeStart_prc = -1.
+            this.saveConfig()
+        })
+        folderWaver.addInput(this.config.boom, 'h', { min: 0, max: 5, step: 0.01 }).on('change', () => { this.saveConfig() })
 
+        folderWaver.addInput(this.config.particle, 'progressSpeed',
+            { min: 0, max: 0.005, step: 0.000001 }).on('change', () => this.saveConfig())
 
-        // folderWaver.addInput(options.shaderMat, 'dTime', { step: 0.001, min: -1, max: 100, }).on('change', update_uniform);
-        // if (this.shaderMat.uniforms.metalness) {
-        //     folderWaver.addInput(this.shaderMat.uniforms.metalness, 'value', { label: 'metalness', min: -1, max: 2 }).on('change', update_uniform);
-        //     folderWaver.addInput(this.shaderMat.uniforms.roughness, 'value', { label: 'roughness', min: 0, max: 1 }).on('change', update_uniform);
-        //     folderWaver.addInput(this.shaderMat.uniforms.amplitude, 'value', { label: 'amplitude', min: 0, max: 2 }).on('change', update_uniform);
-        // }
-
-
-        folderWaver.addInput(
-            this.material.uniforms.uSize,
-            'value',
-            { label: 'uSize', min: 0, max: 200, step: 0.1 }
-        )
-
-        folderWaver.addInput(
-            this.material.uniforms.uProgressSpeed,
-            'value',
-            { label: 'uProgressSpeed', min: 0, max: 0.005, step: 0.000001 }
-        )
-
-        folderWaver.addInput(
-            this.material.uniforms.uPerlinFrequency,
-            'value',
-            { label: 'uPerlinFrequency', min: 0, max: 0.5, step: 0.01 }
-        )
-
-        folderWaver.addInput(
-            this.material.uniforms.uPerlinMultiplier,
-            'value',
-            { label: 'uPerlinMultiplier', min: 0, max: 2, step: 0.1 }
-        )
+        folderWaver.addInput(this.config.particle, 'Height',
+            { min: 0, max: 10, step: 0.000001 }).on('change', () => this.saveConfig())
 
     }
 
-    setPoints() {
-        this.points = new THREE.Points(this.geometry, this.material)
-        // this.points.position.y = - 5
-        this.add(this.points)
-    }
 
     once = true
-    update(elapsed: number, morphMesh: MorphMesh, pos: THREE.Vector3 = null) {
+    uTimeStart_prc = -1;
+    update(renderer: THREE.WebGLRenderer, elapsed: number, morphMesh: MorphMesh, hero: Hero) {
 
-        this.material.uniforms.elapsedS.value = morphMesh.mesh.material.uniforms.elapsedS.value;
+        this.material.uniforms.uSize.value = this.config.particle.size;
+        this.material.uniforms.uProgressSpeed.value = this.config.particle.progressSpeed;
+
+        this.material.uniforms.confCamera_target.value = morphMesh.mesh.material.uniforms.confCamera_target.value;
         this.material.uniforms.time.value = morphMesh.mesh.material.uniforms.time.value;
         this.material.uniforms.amplitude.value = morphMesh.mesh.material.uniforms.amplitude.value;
         this.material.uniforms.speed.value = morphMesh.mesh.material.uniforms.speed.value;
-        this.material.uniforms.speed2.value = morphMesh.mesh.material.uniforms.speed2.value;
+        // this.material.uniforms.speed2.value = morphMesh.mesh.material.uniforms.speed2.value;
         this.material.uniforms.frequency.value = morphMesh.mesh.material.uniforms.frequency.value;
-        this.material.uniforms.offset.value = morphMesh.mesh.material.uniforms.offset.value;
-        // this.material.uniforms.morphMesh.value = morphMesh;
-        this.material.uniforms.uTime.value = elapsed;
-        if (pos && this.once) {
-            this.once = false
-            this.position.copy(pos);
+
+        this.material.uniforms.uDpos.value = morphMesh.position.clone();
+
+
+        this.material.uniforms.uTexture_height.value = morphMesh.rtTexture.texture;
+        this.material.uniforms.uTexture_size.value = width_plane;
+        this.material.uniforms.uTexture_px.value = px;
+        this.material.uniforms.uHeight.value = this.config.particle.Height;
+
+
+        // let now = Date.now();
+        let now = elapsed;
+        if (now - this.uTimeStart_prc >= this.config.boom.duration) {
+            this.uTimeStart_prc = now;
+        }
+        this.material.uniforms.uTimeStart_prc_dur.value = this.config.boom.duration;
+        this.material.uniforms.uTimeStart_prc.value = this.uTimeStart_prc;
+        this.material.uniforms.uTimeStart_prc_h.value = this.config.boom.h;
+        // if (pos && this.once) {
+        //     this.once = false
+        this.material.uniforms.uDpos_hero.value = objV3Get(hero?.position).clone();
+
+        this.position.copy(morphMesh.position);
+        // }
+        // this.points.position.copy(morphMesh.position);
+
+        if (this.rtTexture) {
+            // renderer.clear();
+            renderer.setRenderTarget(this.rtTexture);
+            renderer.render(this.sceneRTT, this.cameraRTT);
         }
     }
 }

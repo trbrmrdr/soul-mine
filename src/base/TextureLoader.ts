@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-THREE.Cache.enabled = false;
+THREE.Cache.enabled = true;
 export const textureLoader = new THREE.TextureLoader();
 
 
@@ -8,12 +8,16 @@ export var textures = {
 	// leafTexture: textureLoader.load("assets/wall-segment/leaf.jpg"),
 
 	// mouse: textureLoader.load("assets/mouse_icon_2.png")
+	// mouse: textureLoader.load("assets/mouse_icon_2.png")
 }
 
 
-export function addTexture(key, path): THREE.Texture {
+export function addTexture(key, path = null): THREE.Texture {
 	if (Object.keys(textures).includes(key)) return textures[key];
-	textures[key] = textureLoader.load(path);
+	if (!path) return null;
+	textures[key] = textureLoader.load(path, (data: THREE.Texture) => {
+		data.flipY = false;
+	});
 	return textures[key];
 }
 

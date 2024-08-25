@@ -1,0 +1,12 @@
+{
+  "hosting": {
+    "public": "public",
+    "ignore": [
+      "firebase.json",
+      "**/.*",
+      "public/assets/slow_run/test_obj/**",
+      "**/*.exe",
+      "**/node_modules/**"
+    ]
+  }
+}

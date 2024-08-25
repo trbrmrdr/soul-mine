@@ -1,2 +1,10 @@
 node_modules
 package-lock.json
+.firebase
+public/*.ttf
+public/*.svg
+public/*.woff2
+public/*.woff
+public/*.eot
+public/bundle*
+Resources/Models

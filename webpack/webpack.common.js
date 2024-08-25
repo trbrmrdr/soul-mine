@@ -1,5 +1,6 @@
 const path = require('path');
 const webpack = require('webpack');
+const MiniCssExtractPlugin = require('mini-css-extract-plugin');
 
 
 module.exports = {
@@ -27,44 +28,27 @@ module.exports = {
                     // 'glslify-loader',
                 ],
             },
-
-
-            /*             {
-                            test: /\.(frag|vert|fragment|vertex|shader|glsl)$/,
-                            use: [{
-                                loader: '@youyouzone/shader-loader',
-                                options: {
-                                    publicPath: './libs/PencilLines', // folder of shader files, defautl is './'
-                                }
-                            }]
-                        }, */
-
             {
                 test: /\.tsx?$/,
                 use: 'ts-loader',
                 exclude: /node_modules/,
             },
-            // {
-            //     test: /\.js$/,
-            //     exclude: /node_modules/,
-            //     use: {
-            //         loader: 'babel-loader',
-            //         options: {
-            //             presets: ['@babel/preset-env'],
-            //         },
-            //     },
-            // },
-
             {
+
                 test: /\.s[ac]ss$/i,
                 use: [
-                    // Creates `style` nodes from JS strings
-                    "style-loader",
-                    // Translates CSS into CommonJS
+                    // process.env.RELEASE === 'true' ? MiniCssExtractPlugin.loader : 
+                    'style-loader',
                     "css-loader",
-                    // Compiles Sass to CSS
                     "sass-loader",
-                ],
+                ]
+            },
+            {
+                test: /\.(woff(2)?|eot|ttf|otf|svg|png|jpg|jpeg|gif)$/i,
+                type: 'asset/resource',
+                generator: {
+                    filename: 'assets_gen/[name][ext]', // Указание директории для шрифтов и SVG
+                },
             },
         ],
     },
@@ -75,7 +59,7 @@ module.exports = {
             // three: path.resolve('./src/client/libs/three.js'),
             // threeCSG: path.resolve('./src/client/libs/ThreeCSG'),
         },
-        extensions: ['.tsx', '.ts', '.js', '.glsl','.json'],
+        extensions: ['.tsx', '.ts', '.js', '.glsl', '.json'],
     },
 
 
@@ -106,4 +90,7 @@ module.exports = {
     //         chunks: 'all'
     //     }
     // }
+
+    plugins: [
+    ]
 };

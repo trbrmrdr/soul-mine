@@ -1,0 +1,11 @@
+Model Information:
+* title:	VIOLET ELM_TREE
+* source:	https://sketchfab.com/3d-models/violet-elm-tree-8c19293a2ca9405181c07474e2a55bbc
+* author:	Uncanny Bichilling (https://sketchfab.com/RokoSama)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "VIOLET ELM_TREE" (https://sketchfab.com/3d-models/violet-elm-tree-8c19293a2ca9405181c07474e2a55bbc) by Uncanny Bichilling (https://sketchfab.com/RokoSama) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)

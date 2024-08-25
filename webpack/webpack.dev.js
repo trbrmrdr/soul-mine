@@ -6,10 +6,13 @@ const webpack = require('webpack');
 
 module.exports = merge(common, {
     mode: 'development',
-    devtool: 'eval-source-map',
 
+    
+  
     devServer: {
 
+        // client: { overlay: false },
+        // stats: 'errors-only',
         // host: '192.168.68.100',
         // port: 8080,
         // disableHostCheck:true,
@@ -26,7 +29,10 @@ module.exports = merge(common, {
         // port: 9090,
         // hot: true,
         // inline: true,
-        
+
     },
+
+    // devtool: 'eval-source-map',
+    
     devtool: 'source-map',
 })

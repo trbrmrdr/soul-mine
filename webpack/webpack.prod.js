@@ -2,7 +2,8 @@ const { merge } = require('webpack-merge');
 const common = require('./webpack.common.js');
 const TerserPlugin = require("terser-webpack-plugin");
 var WebpackObfuscator = require('webpack-obfuscator');
-const { webpack } = require('webpack');
+const MiniCssExtractPlugin = require('mini-css-extract-plugin');
+
 
 module.exports = merge(common, {
     mode: 'production',
@@ -12,14 +13,36 @@ module.exports = merge(common, {
     optimization: {
         minimize: true,
         minimizer: [new TerserPlugin()],
-    }, 
+
+        // splitChunks: {
+        //     // chunks: 'all', // Настраиваем разделение для всех чанков
+        //     // maxInitialRequests: 1, // Ограничиваем количество запросов на старте
+        //     // maxAsyncRequests: 1,   // Ограничиваем количество асинхронных запросов
+        //     // minSize: 30000,        // Минимальный размер чанка для разделения
+        //     // maxSize: 0,            // Ограничение на максимальный размер чанка (0 - отключено)
+
+
+        //     // Отключаем автоматическое разделение кода
+        //     cacheGroups: {
+        //         default: false,
+        //         vendors: false,
+        //     },
+        // },
+        runtimeChunk: false, // Отключаем разделение runtime-кода
+    },
+
+
     plugins: [
-        new WebpackObfuscator({rotateStringArray: true, reservedStrings: [ '\s*' ]}, []),
+        new WebpackObfuscator({ rotateStringArray: true, reservedStrings: ['\s*'] }, []),
         // new webpack.DefinePlugin({
         //     'process.env': {
         //         PRODUCTION: true,
         //     }
         // }),
+
+        // new MiniCssExtractPlugin({
+        //     filename: 'assets_gen/[name].css',
+        // }),
     ],
-  
+
 });

@@ -351,7 +351,7 @@ export function makeGradientAndLight() {
 
     return new ShaderMaterial({
         extensions: {
-            derivatives: true,
+            // derivatives: true,
         },
         lights: true,
 

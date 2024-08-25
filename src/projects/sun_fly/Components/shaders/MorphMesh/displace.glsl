@@ -22,11 +22,10 @@ float octaveValueNoise(vec3 p) {
     return value / maxValue;
 }
 
-
-float mountainDistFunc(vec3 p){
-    vec3 pos=vec3(0.0,1.0,0.0);
-    vec3 n=normalize(pos);
-   return dot(p,n)/5.0+octaveValueNoise(p)/3.0;
+float mountainDistFunc(vec3 p) {
+    vec3 pos = vec3(0.0, 1.0, 0.0);
+    vec3 n = normalize(pos);
+    return dot(p, n) / 5.0 + octaveValueNoise(p) / 3.0;
 }
 
 //####################################################
@@ -38,15 +37,13 @@ uniform float uDistortionStrength;
 uniform float uDisplacementFrequency;
 uniform float uDisplacementStrength;
 
-
-float getDisplacedPosition(vec3 _position,float _time)
-{
+float getDisplacedPosition(vec3 _position, float _time) {
     vec3 distoredPosition = _position;
     distoredPosition += perlin4d(vec4(distoredPosition /* * uDistortionFrequency + uOffset */, _time)) * uDistortionStrength;
 
     float perlinStrength = perlin4d(vec4(distoredPosition /* * uDisplacementFrequency + uOffset */, _time));
     return perlinStrength * uDisplacementStrength;
-    
+
     // vec3 displacedPosition = _position;
     // displacedPosition += normalize(_position) * perlinStrength * uDisplacementStrength;
 
@@ -54,53 +51,75 @@ float getDisplacedPosition(vec3 _position,float _time)
 }
 //####################################################
 
+uniform float time;
+uniform float amplitude;
+uniform vec2 speed;
+uniform float frequency;
+// uniform float offset;
 
+uniform float cameraRad;
+uniform vec3 cameraPos;
+uniform float cameraDens;
+
+uniform float cameraDensDepth;
+uniform float cameraDensSize;
+uniform vec3 confCamera_target;
+
+uniform vec2 uDPosMap_time;
+// vec2 dPosMap_time(){ return uDPosMap_time; }
+
+vec2 dPosMap_time() {
+    return vec2(time * speed.x + confCamera_target.x, time * speed.y + confCamera_target.z);
+}
 
 float displace(vec3 point) {
 
-    float noise_ret=0.;
+    float noise_ret = 0.;
 
-    vec2 dPosMap = vec2(
-        time * speed2 + elapsedS.x,
-        time * speed + elapsedS.z);
+    vec2 dPosMap_time = dPosMap_time();
 
     //     // return heightmap(vec3(point.x,point.y,point.z)*0.1);
     //     return heightmap(vec3(
-    //         point.x * frequency + dPosMap.x,
+    //         point.x * frequency + dPosMap_time.x,
     //                           point.y * frequency,
-    //                           dPosMap.y
+    //                           dPosMap_time.y
     //     )*0.1);
 
 // 1)
 //  noise_ret = mountainDistFunc(
 //     vec3(
-//         point.x* frequency*5. + dPosMap.x, 
+//         point.x* frequency*5. + dPosMap_time.x, 
 //         point.z, 
-//         point.y* frequency*5.+dPosMap.y
+//         point.y* frequency*5.+dPosMap_time.y
 //         ))*amplitude*4.;
 
-
     // noise_ret= octaveValueNoise(vec3(
-    //     point.x* frequency + dPosMap.x, 
+    //     point.x* frequency + dPosMap_time.x, 
     //     point.z, 
-    //     point.y* frequency+dPosMap.y
+    //     point.y* frequency+dPosMap_time.y
     //     ))*amplitude;
 // 2)
 
     // noise_ret = getDisplacedPosition(vec3(
-    //         point.x* frequency + dPosMap.x, 
+    //         point.x* frequency + dPosMap_time.x, 
     //         point.z, 
-    //         point.y* frequency+dPosMap.y
+    //         point.y* frequency+dPosMap_time.y
     // ),time)*amplitude;
 
 // 0)
-    noise_ret = perlin3d(vec3(
-        point.x * frequency + dPosMap.x, 
-        point.y * frequency, 
-        dPosMap.y)) *
+
+    noise_ret = perlin3d(vec3(point.x * frequency + dPosMap_time.x, point.z, point.y * frequency + dPosMap_time.y)) *
         amplitude;
 
-    // noise_ret = -amplitude * sin(time + length(point.xy));
+    return noise_ret;
+
+    vec2 normal = normalize(point.xy);
+    noise_ret = -amplitude * sin(time + length(point.xy));
+    if(abs(atan(normal.y, normal.x) + 3.14) >= 1.0) {
+        noise_ret = -amplitude;
+    } else {
+        noise_ret = -amplitude * sin(time + point.y);
+    }
 
     // vec2 fakeUV = (point.xy + vec2(30.)) / 30.;
     // noise_ret = 1. / length(fakeUV) * amplitude;
@@ -109,7 +128,6 @@ float displace(vec3 point) {
     // noise_ret =
     //     length(fract(time + point )) * amplitude;
     return noise_ret;
-
 
 ///FROM CAMERA
     // vec2 dPos = point.xy - cameraPos.xy;

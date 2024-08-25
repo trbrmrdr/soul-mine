@@ -1,0 +1,393 @@
+import { AnimationAction, AnimationMixer, Box3, Color, DoubleSide, Group, ImageUtils, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, MeshPhongMaterial, MeshPhysicalMaterial, Object3D, RawShaderMaterial, Scene, ShaderLib, Sphere, TextureLoader, Vector3, Vector4 } from "three";
+import { EditsPlaneGeometry } from "../EditsPlaneGeometry";
+
+
+
+//Variables for blade mesh
+var joints = 10;
+
+
+import * as noise from '../../../_grass/helper/perlin.js';
+import { multiplyQuaternions } from "../../../../helper/GeometryMath";
+import options from "../../options";
+import { FolderApi } from "tweakpane";
+import { dE, easeInOutExpo, easeInQuad, easeOutCirc, easeOutElastic, easeOutSine, ftHalf, normalizePercent } from "../../../../helper/Easing";
+import { CNT_PARTICLES, CNT_PARTICLES_GRASS, CNT_THREE, px, width_plane, width_plane_half } from "../../config";
+import { MorphMesh } from "../MorphMesh";
+import { Box } from "../../../../../Resources/ExamplePencilLines/src/pencil-lines/Box";
+import { apply_KHR_Material, hexToVec4Color } from "../../../../helper/ThreeHelper";
+import { addTexture, textures } from "../../../../base/TextureLoader";
+import AssetLoader_sf from "../../AssetLoader_sf";
+import { fract, PI_HALF, PI_TWO, RandFT } from "../../../../helper/Math";
+import { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
+import { smootherstep, smoothstep } from "three/src/math/MathUtils";
+import Three from "./Three";
+
+
+
+
+var _config_three = {
+	tree: {
+		speed: 1.5,
+		w: 0.005, h: 0.37,
+		color_1: "#290271",
+		color_2: "#290271",
+	}
+};
+class Threes extends Group {
+
+	_threes: Three[] = []
+	name: string = "Threes"
+	base_geometry: EditsPlaneGeometry
+	instanced_geometry: InstancedBufferGeometry
+
+	saveConfig() { options.Set('three_config_three', _config_three); }
+
+	constructor() {
+		super()
+		// this.saveConfig();
+		_config_three = options.Read('three_config_three', _config_three);
+	}
+
+
+
+	_keys: string[] = [];
+	hasShift = false;
+
+
+
+	loadModel() {
+
+		const var_three = {}
+		const load_three = (name, proc: (object: Object3D) => any = null) => {
+			const object: GLTF = AssetLoader_sf.assets[name]
+
+			var_three[name] = object;
+
+	
+			Object.values(object.parser.json.images).forEach((obj_uri: { uri: "" }) => {
+				const uri = obj_uri.uri;
+				addTexture(uri, object.parser.options.path + uri)
+			})
+
+			
+			// console.log()
+			object.scene.traverse((obj_trav) => {
+				// console.log(name, obj_trav)
+				obj_trav = proc ? proc(obj_trav) : obj_trav;
+				apply_KHR_Material(obj_trav, object.parser.json.images, textures,
+					{
+						// depthTest: true,
+						// depthWrite: true,
+					}
+				);
+			})
+
+		}
+
+		Object.keys(AssetLoader_sf.three_map).forEach(name => {
+			load_three(name, (object) => {
+				return Three.CheckObject(name, object);
+
+			})
+		})
+
+
+		const obj_names = Object.keys(var_three)
+		const count_three = obj_names.length * 2
+		// const count_three = 1
+		// for (let i = 0; i < CNT_THREE; i++) {
+		// 	let rand_id = obj_names[Math.floor(Math.random() * obj_names.length)]
+		for (let i = 0; i < count_three; i++) {
+
+			let rand_id = obj_names[i % obj_names.length]
+
+			// console.log(rand_id,obj_name[rand_id])
+			// const object = var_three[obj_name[rand_id]];
+			// rand_id = obj_name[1];
+			const object = var_three[rand_id];
+
+			const three = new Three(object, rand_id, i);
+			this.add(three);
+			this._threes.push(three);
+		}
+
+
+
+
+		return this;
+	}
+
+
+	public changeSizeWeed(w = _config_three.tree.w, h = _config_three.tree.h) {
+		// console.log("changeSizeWeed");
+		this.base_geometry.setAttributes(w, h);
+		// this.base_geometry.translateY(h / 2);
+
+
+		this.instanced_geometry.index = this.base_geometry.index;
+		this.instanced_geometry.attributes.position = this.base_geometry.attributes.position;
+		this.instanced_geometry.attributes.uv = this.base_geometry.attributes.uv;
+	}
+
+	static guiFolder: FolderApi | null = null
+
+	initGUI() {
+		var gui = Threes.guiFolder = options.gui.addFolder({
+			title: "Threes",
+			expanded: true
+		});
+		gui.addInput(_config_three.tree, "speed", { min: 0, max: 10.0, step: 0.0001 }).on('change', (ev) => {
+			this.saveConfig()
+		})
+	}
+
+	material: RawShaderMaterial = new RawShaderMaterial({
+		// wireframe:true,
+		// lights: true,
+		side: DoubleSide,
+		uniforms: {
+			// ...ShaderLib.physical.uniforms,
+
+			map: { value: addTexture("./assets/grass/weed.png") },
+			alphaMap: { value: addTexture("./assets/grass/weed_alpha.png") },
+			time: { value: 0.0 },
+			_h: { value: _config_three.tree.h },
+
+			uTexture_height: { value: null },
+			uTexture_size: { value: 0 },
+			uTexture_px: { value: 0 },
+
+
+
+			confCamera_target: { value: new Vector3() },
+
+			// time: { value: 0 },
+			amplitude: { value: 0 },
+			speed: { value: 0 },
+			frequency: { value: 0 },
+
+			uDpos: { value: new Vector3(-5, -0.02, 0) },
+
+			uColor_1: { value: hexToVec4Color(_config_three.tree.color_1) },
+			uColor_2: { value: hexToVec4Color(_config_three.tree.color_2) },
+
+		},
+		vertexShader: `
+
+${require('./../shaders/MorphMesh//noise.glsl')}
+${require('./../shaders/partials/perlin3d.glsl')}
+${require('./../shaders/partials/perlin4d.glsl')}
+
+${require('./../shaders/MorphMesh/displace.glsl')}
+
+
+		${require("./../shaders/grass/vertex.glsl")}
+		`,
+		fragmentShader: require("./../shaders/grass/fragment.glsl"),
+		// side: DoubleSide
+	});
+
+
+	initWeed(width = width_plane, particles = CNT_PARTICLES_GRASS): Group {
+		//Define base geometry that will be instanced. We use a plane for an individual blade of grass
+		var base_geometry = new EditsPlaneGeometry(_config_three.tree.w, _config_three.tree.h, 1, joints);
+		this.base_geometry = base_geometry;
+		// this.base_geometry.translateY(options.tree.h / 2);
+		var base_material = new MeshPhongMaterial({ color: 0xff0000, side: DoubleSide });
+		var base_blade = new Mesh(base_geometry, base_material);
+
+		//From:
+		//https://github.com/mrdoob/js/blob/master/examples/webgl_buffergeometry_instancing_dynamic.html
+		var instanced_geometry = new InstancedBufferGeometry();
+
+		//----------ATTRIBUTES----------//
+		this.instanced_geometry = instanced_geometry;
+		instanced_geometry.index = base_geometry.index;
+		instanced_geometry.attributes.position = base_geometry.attributes.position;
+		instanced_geometry.attributes.uv = base_geometry.attributes.uv;
+
+		// Each instance has its own data for position, rotation and scale
+		var offsets = [];
+		var orientations = [];
+		var stretches = [];
+		var halfRootAngleSin = [];
+		var halfRootAngleCos = [];
+
+		//Temp variables
+		var quaternion_0 = new Vector4();
+		var quaternion_1 = new Vector4();
+		var x, y, z, w;
+
+		//The min and max angle for the growth direction (in radians)
+		var min = -0.35;
+		var max = 0.35;
+
+		//For each instance of the grass blade
+		for (var i = 0; i < particles; i++) {
+			//Offset of the roots
+			x = Math.random() * width - width / 2;
+			z = Math.random() * width - width / 2;
+			// y = this.getYPosition(x, z);
+			offsets.push(x, y, z);
+
+			//Define random growth directions
+			//Rotate around Y
+			var angle = Math.PI - Math.random() * (2 * Math.PI);
+			halfRootAngleSin.push(Math.sin(0.5 * angle));
+			halfRootAngleCos.push(Math.cos(0.5 * angle));
+
+			var RotationAxis = new Vector3(0, 1, 0);
+			x = RotationAxis.x * Math.sin(angle / 2.0);
+			y = RotationAxis.y * Math.sin(angle / 2.0);
+			z = RotationAxis.z * Math.sin(angle / 2.0);
+			w = Math.cos(angle / 2.0);
+			quaternion_0.set(x, y, z, w).normalize();
+
+			//Rotate around X
+			angle = Math.random() * (max - min) + min;
+			// angle = 3.14/2;
+			RotationAxis = new Vector3(1, 0, 0);
+			x = RotationAxis.x * Math.sin(angle / 2.0);
+			y = RotationAxis.y * Math.sin(angle / 2.0);
+			z = RotationAxis.z * Math.sin(angle / 2.0);
+			w = Math.cos(angle / 2.0);
+			quaternion_1.set(x, y, z, w).normalize();
+
+			//Combine rotations to a single quaternion
+			quaternion_0 = multiplyQuaternions(quaternion_0, quaternion_1);
+
+			//Rotate around Z
+			angle = Math.random() * (max - min) + min;
+			// angle = 3.14/2;
+			RotationAxis = new Vector3(0, 0, 1);
+			x = RotationAxis.x * Math.sin(angle / 2.0);
+			y = RotationAxis.y * Math.sin(angle / 2.0);
+			z = RotationAxis.z * Math.sin(angle / 2.0);
+			w = Math.cos(angle / 2.0);
+			quaternion_1.set(x, y, z, w).normalize();
+
+			//Combine rotations to a single quaternion
+			quaternion_0 = multiplyQuaternions(quaternion_0, quaternion_1);
+
+			orientations.push(quaternion_0.x, quaternion_0.y, quaternion_0.z, quaternion_0.w);
+
+			//Define variety in height
+			// if (i < particles / 3) {
+			// stretches.push(1. );
+			// } else {
+			stretches.push(Math.random());
+			// }
+		}
+
+		var offsetAttribute = new InstancedBufferAttribute(new Float32Array(offsets), 3);
+		var stretchAttribute = new InstancedBufferAttribute(new Float32Array(stretches), 1);
+		var halfRootAngleSinAttribute = new InstancedBufferAttribute(new Float32Array(halfRootAngleSin), 1);
+		var halfRootAngleCosAttribute = new InstancedBufferAttribute(new Float32Array(halfRootAngleCos), 1);
+		var orientationAttribute = new InstancedBufferAttribute(new Float32Array(orientations), 4);
+
+		instanced_geometry.setAttribute('offset', offsetAttribute);
+		instanced_geometry.setAttribute('orientation', orientationAttribute);
+		instanced_geometry.setAttribute('stretch', stretchAttribute);
+		instanced_geometry.setAttribute('halfRootAngleSin', halfRootAngleSinAttribute);
+		instanced_geometry.setAttribute('halfRootAngleCos', halfRootAngleCosAttribute);
+
+
+		var mesh = new Mesh(instanced_geometry, this.material);
+		this.add(mesh);
+
+		//Show base geometry
+		this.add(base_blade);
+
+		let half_w3 = new Vector3(width_plane * 0.5, width_plane * 0.5, width_plane * 0.5)
+		mesh.geometry.boundingBox = new Box3(half_w3.clone().multiplyScalar(-1), half_w3.clone());
+		mesh.geometry.boundingSphere = new Sphere(new Vector3(), half_w3.x * 2)
+		return this;
+	}
+
+	time = 0;
+
+
+
+	startAnim = 0;
+	startAnim2 = -2.5;
+	anim2_type1 = 0
+	anim2_type2 = 0;
+
+	private updateWeed() {
+		return;
+		const durationW = 4.0
+		const durationH = 6.
+
+		const pc1 = Math.min(1, (this.time - this.startAnim) / durationW)
+		if (pc1 >= 1) {
+			this.startAnim = this.time;
+		}
+
+		const newValW = ftHalf(0.08, 0.11, pc1, easeInOutExpo, easeInOutExpo);
+		//____________
+
+		const pc2 = Math.min(1, (this.time - this.startAnim2) / durationH)
+		if (pc2 >= 1) {
+			this.startAnim2 = this.time;
+			this.anim2_type1 = Math.floor(Math.random() * 3);
+			this.anim2_type2 = Math.floor(Math.random() * 3);
+		}
+
+		/* 	const newValH = Easing.ftHalf(1, 20, pc2,
+				[Easing.easeInQuint,
+				Easing.easeInCubic,
+				Easing.easeInBack]
+				[this.anim2_type1],
+				[Easing.easeOutCirc,
+				Easing.easeOutQuart,
+				Easing.easeInOutExpo]
+				[this.anim2_type2]
+			); */
+
+		const newValH = ftHalf(1, 20, pc2,
+			easeOutCirc, easeOutCirc
+		);
+
+		return;
+		if (newValW != _config_three.tree.w || newValH != _config_three.tree.h) {
+			_config_three.tree.h = newValH;
+			_config_three.tree.w = newValW;
+			this.changeSizeWeed()
+			// Graas.guiFolder.refresh()
+		}
+	}
+
+
+	update(delta: number, elapsed: number, morphMesh: MorphMesh) {
+
+		this._threes.forEach(three => three.update(delta, morphMesh, _config_three.tree.speed));
+
+		// this.green_mat.uniforms.confCamera_target.value = morphMesh.mesh.material.uniforms.confCamera_target.value;
+		// this.green_mat.uniforms.time.value = morphMesh.mesh.material.uniforms.time.value;
+		// this.green_mat.uniforms.amplitude.value = morphMesh.mesh.material.uniforms.amplitude.value;
+		// this.green_mat.uniforms.speed.value = morphMesh.mesh.material.uniforms.speed.value
+		// this.green_mat.uniforms.frequency.value = morphMesh.mesh.material.uniforms.frequency.value;
+
+		// this.green_mat.uniforms.uDpos.value = morphMesh.position.clone();	
+
+		this.material.uniforms.uTexture_height.value = morphMesh.rtTexture.texture;
+		this.material.uniforms.uTexture_size.value = width_plane;
+		this.material.uniforms.uTexture_px.value = px;
+
+		// this.green_mat.uniforms.uColor_1.value = hexToVec4Color(this.config.tree.color_1);
+		// this.green_mat.uniforms.uColor_2.value = hexToVec4Color(this.config.tree.color_2);
+
+
+		// this.position.copy(morphMesh.position);
+		// // this.time += 1 / 100;
+		// // this.green_mat.uniforms.time.value = this.time;
+
+		// this.updateWeed();
+
+	}
+
+}
+
+
+export { Three, Threes }

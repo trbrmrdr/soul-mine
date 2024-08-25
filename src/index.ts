@@ -13,6 +13,7 @@ import SunFlyApp from "./projects/sun_fly/Sun-FlayApp";
 import Octopus from "./projects/octopus/Octopus";
 import { openLink } from "./helper/WebFunc";
 import Work from "./projects/work/Work";
+require("./projects/_shadow_fluid/script.js")
 //@ts-ignore
 window.THREE = THREE;
 
@@ -46,7 +47,7 @@ class BtnProj {
         this.hasStart = this.name == name_ruun_proj;
         this.canvas = projHtmlEl.querySelectorAll(".canvas")[0] as HTMLElement
         if (this.hasStart) {
-            
+
             this.start()
         } else {
             projHtmlEl.style.display = "none";
@@ -61,7 +62,7 @@ class BtnProj {
     div_btn: HTMLElement
     start() {
         this.div_btn = document.querySelector(`.buttons-proj [data-name="${this.name}"]`)
-        
+
         // console.log(this.div_btn)
         try {
             curr?.stop();
@@ -90,9 +91,9 @@ class BtnProj {
             name_ruun_proj = S.Set("name_ruun_proj", this.name);
 
             this.div_btn?.classList.add("sel")
-            
+
             curr = this
-            
+
         } catch (ex) {
             console.log(ex)
             curr = null;
@@ -101,6 +102,7 @@ class BtnProj {
 }
 var project: BtnProj[] = [];
 var curr: BtnProj = null
+
 //@ts-ignore
 window.initApp = (name = null) => {
     if (name) {
@@ -133,6 +135,9 @@ window.initApp = (name = null) => {
         }
     })
 }
+
+//@ts-ignore
+// window.initApp();
 
 // import { initializeApp } from "firebase/app";
 // import { getAnalytics } from "firebase/analytics";

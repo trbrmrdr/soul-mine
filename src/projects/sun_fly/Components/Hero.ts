@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, Camera, Color, ColorRepresentation, CylinderGeometry, Euler, Group, Line, LineBasicMaterial, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, Plane, PointLight, Ray, SphereGeometry, Vector2, Vector3 } from "three";
+import { AnimationAction, AnimationMixer, BufferAttribute, BufferGeometry, Camera, Color, ColorRepresentation, CylinderGeometry, DoubleSide, Euler, FileLoader, Group, Line, LineBasicMaterial, Material, Matrix4, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, Plane, PointLight, Ray, ShaderMaterial, SphereGeometry, Vector2, Vector3 } from "three";
 
 import { options } from "../options";
 import { FolderApi } from "tweakpane";
@@ -7,9 +7,16 @@ import { MorphMesh } from "./MorphMesh";
 
 
 import { OrbitControls } from "../../../helper/OrbitControls";
-import { objV3Get, vec3ToVec2 } from "../../../helper/ThreeHelper";
+import { apply_KHR_Material, objV3Get, vec3ToVec2 } from "../../../helper/ThreeHelper";
 import { PI_HALF, RandFT } from "../../../helper/Math";
-import { easeInQuint, easeOutQuad, easeOutQuint, ft, sinft, Vecor3Copy } from "../../../helper/Easing";
+import { easeInCubic, easeInOutSine, easeInQuint, easeInSine, easeOutBack, easeOutCirc, easeOutCubic, easeOutQuad, easeOutQuint, easeOutSine, ft, normalizePercent, sinft, Vecor3Copy } from "../../../helper/Easing";
+// import { USDZLoader } from "../../../../libs-extend/three-usdz-loader-main/src/USDZLoader";
+// import { USDZInstance } from "../../../../libs-extend/three-usdz-loader-main/src/USDZInstance";
+import AssetLoader_sf from "../AssetLoader_sf";
+import { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
+import { addTexture, textures } from "../../../base/TextureLoader";
+import { textures_old } from "../config";
+
 
 export class Hero extends Group {
 
@@ -49,7 +56,7 @@ export class Hero extends Group {
         angleTarget: 0.34,
     }
 
-
+    // heroModel: USDZInstance = null;
     init(group: Group, canvas: HTMLElement, camera: PerspectiveCamera) {
         this.parent = group;
         this.canvas = canvas;
@@ -57,7 +64,91 @@ export class Hero extends Group {
 
         this._initLight()
 
+
         return this;
+    }
+
+    mixer: AnimationMixer
+    object: Object3D
+    loadModel(object: Object3D) {
+        // return;
+        this.object = object;
+        //@ts-ignore
+        var object_gltf: GLTF = object as GLTF;
+
+        const only_text = [
+            "textures/Kingfiaher_eyes_diffuse.png",
+            "textures/Kingfiaher_feather_diffuse.png",
+            "textures/Kingfiaher_feather_specularGlossiness.png",
+            "textures/Kingfiaher_feather_normal.png",
+            "textures/Kingfiaher_peck_specularGlossiness.png",
+            // "textures/Guppy_Layer1_diffuse.png",
+            // "textures/Guppy_Layer1_specularGlossiness.png",
+            // "textures/Guppy_skin_diffuse.png",
+            // "textures/Guppy_skin_specularGlossiness.png",
+            // "textures/Guppy_Heart_diffuse.png",
+        ]
+
+        Object.values(object_gltf.parser.json.images).forEach((obj_uri: { uri: "" }) => {
+            const uri = obj_uri.uri;
+            if (!only_text.includes(uri)) return;
+            addTexture(uri, object_gltf.parser.options.path + uri)
+        })
+
+        object_gltf.scene.traverse((object) => {
+
+            // if (object.isMesh&&object.material.map&&object.material.map.normalMap) {
+
+            // 	const texture = new THREE.TextureLoader().load('assets/' + object.material.map.normalMap);
+            // 	const material = new THREE.MeshBasicMaterial({ map: texture });
+            // 	object.material = material
+            //   }
+            apply_KHR_Material(object, object_gltf.parser.json.images, textures, {
+                // depthTest: true,
+                // depthWrite: true,
+
+            }, true);
+        })
+
+
+
+        //@ts-ignore
+        object.scene.scale.set(4, 4, 4)
+        // const scale = 0.1
+        // //@ts-ignore
+        // object.scene.scale.set(scale, scale, scale)
+        //@ts-ignore
+        object.scene.rotation.y = PI_HALF;
+        //@ts-ignore
+        object.scene.position.y = 0.4;
+
+        //@ts-ignore
+        this.helperBox.from.material.opacity = 0.;
+        //@ts-ignore
+        this.helperBox.from.add(object.scene);
+
+        this.mixer = new AnimationMixer(this.object);
+        this.object.animations.forEach(anim => {
+            this.animationActions[anim.name] = this.mixer.clipAction(anim, this.helperBox.from);
+        })
+
+        this.setAction()
+
+        // // console.log(object.animations)
+        // var action = this.mixer.clipAction(object.animations[1], this.helperBox.from);
+        // action.play();
+
+        // const loader = new USDZLoader();
+
+        // new FileLoader().load("assets/Common_Kingfisher.usdz", async (data) => {
+        //     // const blob = new Blob([data], { type: 'application/octet-stream' });
+
+        //     // // Создаем URL для Blob
+        //     // const url = URL.createObjectURL(blob);
+
+        //     //@ts-ignore
+        //     this.heroModel = await loader.loadFile("Common_Kingfisher.usdz", data, this.parent as Group);
+        // })
     }
 
 
@@ -92,7 +183,10 @@ export class Hero extends Group {
         this.helperBox = {
             from: new Mesh(
                 new SphereGeometry(0.015),
-                new MeshStandardMaterial({ color: "#ff0059" })
+                new MeshStandardMaterial({
+                    color: "#ff0059",
+                    transparent: true
+                })
             ),
             to: new Mesh(
                 new SphereGeometry(0.05),
@@ -133,32 +227,38 @@ export class Hero extends Group {
     }
 
     dispose() {
-
+        // this.heroModel?.clear()
     }
 
 
     colors = [
-        [0xD563FF, 0x9B5AE8, 0x639AFF, 0x9B5AE8, 0x639AFF, 0x5A67E8],
-        [0xFF0000, 0xEB7236, 0xFF250D, 0xFFE930, 0xFF250D, 0xEB7236],
-        [0x5EC5FF, 0x1FBEFF, 0x2C53FF, 0xA1FF3B, 0x1FBEFF, 0xA1FF3B],
-        [0xFF380D, 0xFF0061, 0xE80CCE, 0xCC0DFF, 0xFF0061, 0xE80CCE]
+        ["#D563FF", "#9B5AE8", "#639AFF", "#9B5AE8", "639AFF", "#5A67E8"],
+        ["#FF0000", "#EB7236", "#FF250D", "#FFE930", "FF250D", "#EB7236"],
+        ["#5EC5FF", "#1FBEFF", "#2C53FF", "#A1FF3B", "1FBEFF", "#A1FF3B"],
+        ["#a0371f", "#6c0b8c", "#E80CCE", "#CC0DFF", "FF0061", "#E80CCE"]
     ];
 
     light_group: Group = null;
     light_group_help: Group = null;
     light_param = {
-        plane: new Vector3(10, 20, 10),
+        enable: true,
+        // plane: new Vector3(10,20,10),
+        plane: new Vector3(10, 5, 10),
 
-        col: 1,
-        colI: 1.2, // Light Intensity
-        colD: 40 // Light Distance
+        col: 3,
+        // colI: 1.3, // Light Intensity
+        colI: 2.6, // Light Intensity
+        colD: 0 // Light Distance
     }
     _initLight() {
         if (!this.parent) return;
         if (this.light_group) {
             this.light_group.removeFromParent();
             this.light_group_help.removeFromParent();
+            this.light_group = null
+            this.light_group_help = null
         }
+        if (!this.light_param.enable) return;
         this.light_group = new Group();
         this.light_group_help = new Group();
 
@@ -178,11 +278,14 @@ export class Hero extends Group {
         ]
 
         const addPLight = (col, colI, colD, pos) => {
-            var light = new PointLight(col, colI, colD);
+            var light = new PointLight(col, colI, colD, 0);
             light.position.copy(pos);
             this.light_group.add(light);
-            //@ts-ignore
-            // this.light_group_help.add(new THREE.PointLightHelper(light));
+
+            if (Hero.guiFolder?.expanded) {
+                // @ts-ignore
+                this.light_group_help?.add(new THREE.PointLightHelper(light));
+            }
         }
         addPLight(this.colors[this.light_param.col][0], this.light_param.colI, this.light_param.colD, poss[0])
         addPLight(this.colors[this.light_param.col][1], this.light_param.colI, this.light_param.colD, poss[1])
@@ -251,7 +354,9 @@ export class Hero extends Group {
     initGUI() {
         Hero.guiFolder = options.gui.addFolder({
             title: "Hero",
-            // expanded: false
+            expanded: false
+        }).on("fold", () => {
+            this._initLight()
         });
         // Hero.guiFolder.addButton({ title: "copy in hero pos" }).on("click", () => {
         //     this.confCamera.enable = true;
@@ -271,7 +376,9 @@ export class Hero extends Group {
             this.camera.zoom = 1;
             this.camera.position.copy(this.posCameraPhys);
             // console.log(this.posCameraPhys, pointC.pos);
-            this.camera.lookAt(this.posHero);
+            // this.camera.lookAt(this.posHero.local);
+            this.camera.lookAt(new Vector3());
+            // this.camera.lookAt(this.helperBox.from.localToWorld(new Vector3()));
 
             // this.camera.position.copy(this.posHero.clone().add(new Vector3(-1, 1, 0)));
             // this.camera.lookAt(this.posHero);
@@ -322,6 +429,7 @@ export class Hero extends Group {
             options.Set('hero_light_param', this.light_param);
             this._initLight()
         }
+        Hero.guiFolder.addInput(this.light_param, 'enable').on('change', _light);
         Hero.guiFolder.addInput(this.light_param, 'plane', { min: 0, step: 0.01 }).on('change', _light);
         Hero.guiFolder.addInput(this.light_param, 'colI', { min: 0, step: 0.01 }).on('change', _light);
         Hero.guiFolder.addInput(this.light_param, 'colD', { min: 0, step: 1 }).on('change', _light);
@@ -437,7 +545,7 @@ export class Hero extends Group {
 
     _isEarth = false;
     _isJump = new EventPercent(800);
-    _isDown = new EventPercent(600);
+    _isDown = new EventPercent(2400);
     setPos(posYRt: number, pos_to: Vector3 | null = null) {
         // console.log()
         // this.helperBox.from.position.copy(tar)
@@ -459,11 +567,12 @@ export class Hero extends Group {
         if (!this._cur_posYRt) return;
 
         if (this._isJump.time_start != -1) {
-            var prc = this._isJump.percent()
+            var prc = this._isJump.percent(easeOutSine)
+            // var prc = this._isJump.percent(easeInSine)
             if (prc >= 1) {
                 this._isJump.stop()
 
-                if (this._isDown.time_start == -1) {
+                if (this._isDown.isStop) {
 
                     this._isDown.start(
                         this.posHero.clone(),
@@ -472,20 +581,20 @@ export class Hero extends Group {
                     );
                 }
             }
-            var y = ft(this._isJump.pos_from.y, this._isJump.pos_to.y, prc, easeOutQuint)
+            var y = ft(this._isJump.pos_from.y, this._isJump.pos_to.y, prc, easeOutSine)
             this.posHero.setY(y);
         }
 
-        if (this._isDown.time_start != -1) {
-            var prc = this._isDown.percent()
+        if (!this._isDown.isStop) {
+            var prc = this._isDown.percent(easeInOutSine)
             if (prc >= 1) {
                 this._isDown.stop()
             }
-            var y = ft(this._isDown.pos_from.y, this._cur_posYRt, prc, easeOutQuint)
+            var y = ft(this._isDown.pos_from.y, this._cur_posYRt, prc, easeOutBack)
             this.posHero.setY(y);
         }
 
-        if (this._isJump.time_start == -1 && this._isDown.time_start == -1) {
+        if (this._isJump.isStop && this._isDown.isStop) {
 
             // if (this._cur_posYRt < this.posHero.y) {
             //     this.posHero.setY(this.posHero.y - this.confHero.earth.friction.y * delta);
@@ -496,11 +605,13 @@ export class Hero extends Group {
 
         if (this._cur_posYRt > this.posHero.y) {
             this.posHero.setY(this._cur_posYRt);
+            this._isDown.stop()
+            this._isJump.stop()
         }
 
     }
 
-    get posHero() { return this.helperBox.from.position }
+    get posHero(): Vector3 { return this.helperBox.from.position }
 
     _updateCamera(mesh: MorphMesh, camera: Camera, delta: number) {
         // console.log(options.keybParams.fromPos)
@@ -644,8 +755,9 @@ export class Hero extends Group {
     _start_work = Date.now()
     update(morphMesh: MorphMesh, camera: Camera, delta: number) {
 
+        this.mixer?.update(delta);
         //todo del
-        this.light_group.rotation.set(0, ((Date.now() - this._start_work) * 0.001), 0);
+        this.light_group?.rotation.set(0, ((Date.now() - this._start_work) * 0.0005), 0);
 
         this._chageHero()
         this._changeCamera()
@@ -805,7 +917,7 @@ export class Hero extends Group {
         if (this._tmpMesh) this._tmpMesh.visible = false;
         //__________
         this.setPos(posInMesh.y/* , pos_to */);
-        this._smooth_update(delta);
+
 
 
         //TODO
@@ -814,6 +926,7 @@ export class Hero extends Group {
 
         if (this.hasShift) {
 
+            var now = Date.now();
             var dist_earth = objV3Get(this.confHero.speed).multiplyScalar(delta);
 
             const _addScaledVector = (vector: Vector3, distance) => {
@@ -830,16 +943,17 @@ export class Hero extends Group {
                 // console.log(vector, distance)
             };
 
-            if (this._dir.x != 0) {
-
-                const _dist = dist_earth.x * this._dir.x;
+            // if (this._dir.x != 0) {
+            if (this._dir_s.x != -1) {
+                const _dist = dist_earth.x * (this._dir.x * this.dir_prc(this._dir_s.x, now));
                 this._vector.setFromMatrixColumn(camera.matrix, 0);
                 _addScaledVector(this._vector, _dist);
             }
 
-            if (this._dir.z != 0) {
+            // if (this._dir.z != 0) {
+            if (this._dir_s.z != -1) {
 
-                const _dist = dist_earth.z * this._dir.z;
+                const _dist = dist_earth.z * (this._dir.z * this.dir_prc(this._dir_s.z, now));
 
                 this._vector.setFromMatrixColumn(camera.matrix, 0);
                 this._vector.crossVectors(camera.up, this._vector);
@@ -853,6 +967,7 @@ export class Hero extends Group {
             } else if (this._isJump.once) {
                 this._isJump.once = false
                 if (this._isJump.enable()) {
+                    this._isDown.stop()
                     this._isJump.start(
                         this.posHero.clone(),
                         this.posHero.clone().add(new Vector3(0, this.confHero.speed.y, 0))
@@ -866,13 +981,37 @@ export class Hero extends Group {
             } */
             //------###############end  - pos mesh  action btn
         }
-
+        this._smooth_update(delta);
 
     }
 
     //#################################
     _keys: string[] = [];
     hasShift = false;
+    activeAction: AnimationAction = null
+    animationActions: Map<string, AnimationAction> = new Map();
+    lastAction: AnimationAction = null
+
+
+    setAction(name = "Bird|fly_B2") {
+        // console.log(this.object.animations)
+        var toAction = this.animationActions[name];
+        if (!toAction)
+            toAction = this.animationActions[Object.keys(this.animationActions)[0]]
+        // var action = this.mixer.clipAction(this.object.animations[1], this.helperBox.from);
+        //         action.play();
+
+        if (toAction != this.activeAction) {
+            this.lastAction = this.activeAction
+            this.activeAction = toAction
+            //lastAction.stop()
+            this.lastAction?.fadeOut(1)
+            this.activeAction?.reset()
+            this.activeAction?.fadeIn(1)
+            this.activeAction?.play()
+        }
+    }
+
     onKeyDown = event => {
         if (event.target !== document.body) return;
         // console.log(event.code)
@@ -881,21 +1020,33 @@ export class Hero extends Group {
             case 'ArrowUp':
             case 'KeyW':
                 this._dir.z = 1;
+                if (this._dir_s.z == -1)
+                    this._dir_s.z = Date.now();
                 break;
 
             case 'ArrowLeft':
             case 'KeyA':
                 this._dir.x = -1;
+
+                if (this._dir_s.x == -1)
+                    this._dir_s.x = Date.now();
+                this.setAction("Bird|fly_B_turn_L")
                 break;
 
             case 'ArrowDown':
             case 'KeyS':
+
                 this._dir.z = -1;
+                if (this._dir_s.z == -1)
+                    this._dir_s.z = Date.now();
                 break;
 
             case 'ArrowRight':
             case 'KeyD':
                 this._dir.x = 1;
+                if (this._dir_s.x == -1)
+                    this._dir_s.x = Date.now();
+                this.setAction("Bird|fly_B_turn_R")
                 break;
             case 'Space':
                 this._dir.y = 1;
@@ -916,32 +1067,45 @@ export class Hero extends Group {
     }
 
     _dir = new Vector3();
+    _dir_s = new Vector3(-1, -1, -1);
+    dir_prc(ts, now, ease = easeInSine) {
+
+        return ease(normalizePercent(ts, 700, { now: now }));
+    }
 
 
     onKeyUp = event => {
         switch (event.code) {
             case 'ArrowUp':
             case 'KeyW':
-                if (this._dir.z == 1)
+                if (this._dir.z == 1) {
                     this._dir.z = 0;
+                    this._dir_s.z = -1;
+                }
                 break;
 
             case 'ArrowLeft':
             case 'KeyA':
-                if (this._dir.x == -1)
+                if (this._dir.x == -1) {
                     this._dir.x = 0;
+                    this._dir_s.x = -1;
+                }
                 break;
 
             case 'ArrowDown':
             case 'KeyS':
-                if (this._dir.z == -1)
+                if (this._dir.z == -1) {
                     this._dir.z = 0;
+                    this._dir_s.z = -1;
+                }
                 break;
 
             case 'ArrowRight':
             case 'KeyD':
-                if (this._dir.x == 1)
+                if (this._dir.x == 1) {
                     this._dir.x = 0;
+                    this._dir_s.x = -1;
+                }
                 break;
 
             case 'Space':
@@ -964,6 +1128,29 @@ export class Hero extends Group {
         this._keys = this._keys.filter((value) => { return value != event.code });
     };
 
+
+    cameraTarget(relative: Camera) {
+        let ret = new Vector2();
+        // if (this._dir.x != 0) {
+
+        //     const _dist = dist_earth.x * this._dir.x;
+        this._vector.setFromMatrixColumn(relative.matrix, 0);
+        //     _addScaledVector(this._vector, _dist);
+        // }
+
+        ret.x = this._vector.x;
+        // if (this._dir.z != 0) {
+
+        //     const _dist = dist_earth.z * this._dir.z;
+
+        this._vector.setFromMatrixColumn(relative.matrix, 0);
+        this._vector.crossVectors(relative.up, this._vector);
+        ret.y = this._vector.z;
+
+        // _addScaledVector(this._vector, _dist);
+        // }
+        return new Vector3(ret.x, 0, ret.y);
+    }
 }
 
 
@@ -983,10 +1170,8 @@ class EventPercent {
         if (this.percent() >= 0.8) return true;
         return false;
     }
-    percent() {
-        return Math.min(1,
-            (Date.now() - this.time_start) / this.duration
-        );
+    percent(ease = easeInOutSine) {
+        return ease(Math.min(1, (Date.now() - this.time_start) / this.duration));
     }
     pos_from: Vector3
     pos_to: Vector3
@@ -996,6 +1181,7 @@ class EventPercent {
         this.pos_to = to;
         this.time_start = Date.now();
     }
+    get isStop() { return this.time_start == -1; }
     stop() {
         this.time_start = -1;
     }

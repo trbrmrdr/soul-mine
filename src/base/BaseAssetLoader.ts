@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader";
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader';
-import { textures } from './TextureLoader';
+import { addTexture, textures } from './TextureLoader';
 
 
 
@@ -15,7 +15,7 @@ export default class BaseAssetLoader {
         },
     ]
 
-     static _callback: () => void;
+    static _callback: () => void;
     // @ts-ignore
     static assets: Map<string, THREE.Object3D> = {};
     static _manager = new THREE.LoadingManager();
@@ -24,26 +24,31 @@ export default class BaseAssetLoader {
 
     static traverseObj = (mesh) => { }
 
-    public static load(callback: () => void, traverseObj = (mesh) => { }) {
+    public static load(callback: () => void, traverseObj = null, no_traverse = false) {
         this._callback = callback;
         this.traverseObj = traverseObj;
-        
+
         textures
+
+
         this._manager.onLoad = () => {
             if (this._callback) {
                 this._callback();
             }
         };
 
-        this.loadGL();
+        this.loadGL(no_traverse);
 
     }
 
-    private static loadGL() {
+    private static loadGL(no_traverse = false) {
         const loader = new GLTFLoader(this._manager)
         const dracoLoader = new DRACOLoader();
         loader.setDRACOLoader(dracoLoader);
 
+        if (this.sources.length <= 0) {
+            this._manager.onLoad();
+        }
         this.sources.map((item, i) => {
             const src = item.src;
 
@@ -53,20 +58,24 @@ export default class BaseAssetLoader {
                 // // @ts-ignore
                 // mesh.modelGameName = item.name;
 
-                // console.log(gltf.scene.children)
-                gltf.scene.traverse((object) => {
-                    // if (object.type == "Group") return;
-                    //@ts-ignore
-                    if (object.material) {
+                if (!no_traverse) {
+                    // console.log(gltf.scene.children)
+                    gltf.scene.traverse((object) => {
+                        // if (object.type == "Group") return;
                         //@ts-ignore
-                        const material = object.material as THREE.Material;
-                        material.side = THREE.DoubleSide;
-                        // //@ts-ignore
-                        // material.wireframe = true
-                    }
-                    this.traverseObj(object)
-
-                })
+                        if (object.material) {
+                            //@ts-ignore
+                            // console.log(object.material)
+                            //@ts-ignore
+                            const material = object.material as THREE.Material;
+                            material.side = THREE.DoubleSide;
+                            // //@ts-ignore
+                            // material.wireframe = true
+                        }
+                        if(this.traverseObj)this.traverseObj(object)
+                    })
+                }
+                this.assets[item.name] = gltf;
                 this.assets[mesh.name] = gltf.scene;
             }, (xhr) => {
                 // console.log(xhr);
