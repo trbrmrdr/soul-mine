@@ -101,6 +101,7 @@ float Cell(vec2 c) {
                     vec4 fragColor = pow(vec4(f(p)),vec4(1,2,3,0)) * pow(vec4(f(p*2.5)),vec4(3,2,1,0));
                     gl_FragColor = fragColor;
                 }
+                gl_FragColor = gl_FragColor*0.15;
             }
             `,
     });
@@ -115,7 +116,10 @@ float Cell(vec2 c) {
     constructor() {
         super()
 
+        this.skyboxMesh.userData.bloom = false;
+
         this.add(this.skyboxMesh);
+        // this.skyboxMesh.layers.set(1);
         return;
 
         //const ft =
@@ -145,7 +149,7 @@ float Cell(vec2 c) {
         //@ts-ignore
         this.shaderMat.uniforms.uTime.value = this.startT
 
-        this.shaderMat.uniforms.uMainColor.value = hexToVec4Color(options.base.backColor,1.);
+        this.shaderMat.uniforms.uMainColor.value = hexToVec4Color(options.base.backColor, 1.);
 
         // this.skyboxMesh.rotation.x += 0.05 * delta;
         // this.skyboxMesh.rotation.y += 0.05 * delta;

@@ -138,21 +138,22 @@ const material = {
 }
 
 
-const width_plane = 20;
-const RESOLUTION = width_plane * 27
+const width_plane = 50;
+const RESOLUTION = width_plane * 50
 // const width_plane = 30;
 // const RESOLUTION = 300
 
 // const width_plane = 40;
 // const RESOLUTION = 600;
 
-const CNT_PARTICLES = width_plane * width_plane * 100;
-const CNT_PARTICLES_GRASS = width_plane * width_plane * 2000;
+const CNT_PARTICLES = width_plane * width_plane ;
+// const CNT_PARTICLES_GRASS = width_plane * width_plane * 4000*2.;
+const CNT_PARTICLES_GRASS = width_plane * width_plane * 14;
 // const CNT_PARTICLES_GRASS = 1;
-// const CNT_THREE = RESOLUTION * RESOLUTION / 100 / 3;
-const CNT_THREE = 5;
+
+
 
 
 const px = width_plane / RESOLUTION
 const width_plane_half = width_plane * 0.5;
-export { CNT_THREE, width_plane, material, px, RESOLUTION, CNT_PARTICLES, CNT_PARTICLES_GRASS, width_plane_half };
+export { width_plane, material, px, RESOLUTION, CNT_PARTICLES, CNT_PARTICLES_GRASS, width_plane_half };

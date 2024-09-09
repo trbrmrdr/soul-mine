@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { AmbientLight, Camera, Clock, Color, Euler, Group, Light, OrthographicCamera, PerspectiveCamera, Scene, SpotLight, Vector2, Vector3 } from "three";
 import { Editor } from './../../../libs/three.js/editor/js/Editor.js';
-import { Viewport } from './../../../libs/three.js/editor/js/Viewport.js';
+import { Viewport } from '../../../libs/three.js/editor/js/Viewport.js';
 import { Toolbar } from './../../../libs/three.js/editor/js/Toolbar.js';
 import { Script } from './../../../libs/three.js/editor/js/Script.js';
 import { Player } from './../../../libs/three.js/editor/js/Player.js';
@@ -10,7 +10,8 @@ import { Menubar } from './../../../libs/three.js/editor/js/Menubar.js';
 import { Resizer } from './../../../libs/three.js/editor/js/Resizer.js';
 import { VRButton } from './../../../libs/three.js/examples/jsm/webxr/VRButton.js';
 
-export function initEditor(scene: THREE.Scene, camera: THREE.Camera, renderCb) {
+export function initEditor(scene: THREE.Scene, camera: THREE.Camera) {
+
 
     //@ts-ignore
     Number.prototype.format = function () {
@@ -28,7 +29,7 @@ export function initEditor(scene: THREE.Scene, camera: THREE.Camera, renderCb) {
     //@ts-ignore
     window.VRButton = VRButton; // Expose VRButton to APP Scripts
 
-    const viewport = new Viewport(editor, renderCb);
+    const viewport = editor.viewport = new Viewport(editor);
     document.body.appendChild(viewport.dom);
 
     const toolbar = new Toolbar(editor);
@@ -55,7 +56,7 @@ export function initEditor(scene: THREE.Scene, camera: THREE.Camera, renderCb) {
     editor.storage.init(function () {
 
         editor.storage.clear();
-        
+
         editor.storage.get(function (state) {
 
             if (isLoadingFromHash) return;

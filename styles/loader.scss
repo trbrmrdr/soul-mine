@@ -1,0 +1,94 @@
+ // @import "compass/css3";
+
+
+ .full_back {
+     background: #0c1d874f;
+     width: 100vw;
+     height: 100vh;
+     position: absolute;
+     left: 0px;
+     top: 0px;
+ }
+
+ #desc_err {
+
+     .desc {
+         display: block;
+         font-size: 10pt;
+         color: red;
+
+         justify-content: center;
+         align-items: center;
+         flex-direction: column;
+         text-align: center;
+         top: 50vw;
+         position: absolute;
+         left: 50vw;
+         transform: translate(-50%, 0%);
+     }
+ }
+
+ $len: 242.776657104492px;
+ $time: 1.6s;
+
+ #outline {
+     stroke-dasharray: $len*0.01, $len;
+     stroke-dashoffset: 0;
+     animation: anim $time linear infinite;
+ }
+
+ @keyframes anim {
+     12.5% {
+         stroke-dasharray: $len*0.14, $len;
+         stroke-dashoffset: -$len*0.11;
+     }
+
+     43.75% {
+         stroke-dasharray: $len*0.35, $len;
+         stroke-dashoffset: -$len*0.35;
+     }
+
+     100% {
+         stroke-dasharray: $len*0.01, $len;
+         stroke-dashoffset: -$len*0.99;
+     }
+ }
+
+ .check-out {
+     position: absolute;
+     bottom: 0.5rem;
+     left: 50%;
+     transform: translateX(-50%);
+     font-size: 2rem;
+     color: #fff;
+ }
+
+ .show {
+     animation: show 800ms ease-in-out 0ms both;
+ }
+
+ .hide {
+     animation: hide 800ms ease-in-out 0ms both;
+ }
+
+ @keyframes show {
+     from {
+         opacity: 0;
+     }
+
+     to {
+         opacity: 1;
+         display: block;
+     }
+ }
+
+ @keyframes hide {
+     from {
+         opacity: 1;
+     }
+
+     to {
+         opacity: 0;
+         display: none;
+     }
+ }

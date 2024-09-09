@@ -7,12 +7,12 @@ import { EditsPlaneGeometry } from "../EditsPlaneGeometry";
 var joints = 10;
 
 
-import * as noise from '../../../_grass/helper/perlin.js';
+
 import { multiplyQuaternions } from "../../../../helper/GeometryMath";
 import options from "../../options";
 import { FolderApi } from "tweakpane";
 import { dE, easeInOutExpo, easeInQuad, easeOutCirc, easeOutElastic, easeOutSine, ftHalf, normalizePercent } from "../../../../helper/Easing";
-import { CNT_PARTICLES, CNT_PARTICLES_GRASS, CNT_THREE, px, width_plane, width_plane_half } from "../../config";
+import { CNT_PARTICLES, CNT_PARTICLES_GRASS, px, width_plane, width_plane_half } from "../../config";
 import { MorphMesh } from "../MorphMesh";
 import { Box } from "../../../../../Resources/ExamplePencilLines/src/pencil-lines/Box";
 import { apply_KHR_Material, hexToVec4Color } from "../../../../helper/ThreeHelper";
@@ -29,6 +29,7 @@ import Three from "./Three";
 var _config_three = {
 	tree: {
 		speed: 1.5,
+		scale: 1,
 		w: 0.005, h: 0.37,
 		color_1: "#290271",
 		color_2: "#290271",
@@ -61,16 +62,17 @@ class Threes extends Group {
 		const var_three = {}
 		const load_three = (name, proc: (object: Object3D) => any = null) => {
 			const object: GLTF = AssetLoader_sf.assets[name]
+			if (!object) return;
 
 			var_three[name] = object;
 
-	
+
 			Object.values(object.parser.json.images).forEach((obj_uri: { uri: "" }) => {
 				const uri = obj_uri.uri;
 				addTexture(uri, object.parser.options.path + uri)
 			})
 
-			
+
 			// console.log()
 			object.scene.traverse((obj_trav) => {
 				// console.log(name, obj_trav)
@@ -135,9 +137,12 @@ class Threes extends Group {
 	initGUI() {
 		var gui = Threes.guiFolder = options.gui.addFolder({
 			title: "Threes",
-			expanded: true
+			expanded: false
 		});
 		gui.addInput(_config_three.tree, "speed", { min: 0, max: 10.0, step: 0.0001 }).on('change', (ev) => {
+			this.saveConfig()
+		})
+		gui.addInput(_config_three.tree, "scale", { min: 0, max: 5.0, step: 0.0001 }).on('change', (ev) => {
 			this.saveConfig()
 		})
 	}
@@ -361,7 +366,7 @@ ${require('./../shaders/MorphMesh/displace.glsl')}
 
 	update(delta: number, elapsed: number, morphMesh: MorphMesh) {
 
-		this._threes.forEach(three => three.update(delta, morphMesh, _config_three.tree.speed));
+		this._threes.forEach(three => three.update(delta, morphMesh, _config_three.tree.speed, _config_three.tree.scale));
 
 		// this.green_mat.uniforms.confCamera_target.value = morphMesh.mesh.material.uniforms.confCamera_target.value;
 		// this.green_mat.uniforms.time.value = morphMesh.mesh.material.uniforms.time.value;

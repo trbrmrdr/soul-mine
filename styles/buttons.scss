@@ -1,14 +1,23 @@
 $width : 260px;
 $height : 120px;
+
+$sm_height: 80px;
+$sm_width: 130px;
+// height: 80px;
+// width: 130px;
+$sm_radius: 10px;
+$sm_d_border : 15px;
+$sm_d_border2 : 25px;
+
 $radius : 21px;
 $d_border : 25px;
 $d_border2 : 35px;
 
 $stroke-width : 35px;
-$opacity: 0.4;
+$opacity: 0.3;
 $color: #4234ff6c;
 $color_sel: #ae34ff6c;
-$opacity_sel: 0.8;
+$opacity_sel: 0.6;
 $color2: #a3fab2;
 $back_color: #ffffff1d;
 
@@ -18,11 +27,6 @@ $back_color: #ffffff1d;
     user-select: none;
     font-family: 'Florisel';
     color: $color;
-    font-size: 40pt;
-
-    @media screen and (max-width: 900px) {
-        font-size: 20pt;
-    }
 
     & {
         text-wrap: nowrap;
@@ -48,31 +52,35 @@ $back_color: #ffffff1d;
         user-select: none;
         display: flex;
         height: $height;
-
         width: $width;
 
+        // & {
+        cursor: pointer;
+
+        justify-content: center;
+        align-items: center;
+
+        background-color: $back_color;
+        backdrop-filter: blur(6.5px);
+        // filter: blur(80px);
+
+        border-radius: $radius;
+        animation-duration: 1.4s;
+        animation-timing-function: ease;
+
+        // animation-iteration-count: infinite;
+        // transition: 0.3s;
+
+        opacity: $opacity;
+        // }
+
         @media screen and (max-width: 900px) {
-            width: 10vw;
-        }
 
-        & {
-            cursor: pointer;
-
-            justify-content: center;
-            align-items: center;
-
-            background-color: $back_color;
-            backdrop-filter: blur(6.5px);
-            // filter: blur(80px);
-
-            border-radius: $radius;
-            animation-duration: 1.4s;
-            animation-timing-function: ease;
-
-            // animation-iteration-count: infinite;
-            // transition: 0.3s;
-
-            opacity: $opacity;
+            height: calc($sm_height );
+            width: calc($sm_width );
+            // height: auto;
+            // width: auto;
+            border-radius: $sm_radius;
         }
 
         &:hover {
@@ -81,6 +89,7 @@ $back_color: #ffffff1d;
             // animation-name: border-anim;
 
             animation: 100ms linear border-anim forwards;
+            // animation: 100ms linear border-anim alternate;
             // transition: 0.6s linear border-anim both;
         }
 
@@ -96,10 +105,6 @@ $back_color: #ffffff1d;
         height: calc($height - $d_border);
         width: calc($width - $d_border);
 
-        @media screen and (max-width: 900px) {
-            width: 10vw;
-        }
-
         & {
             content: " ";
             position: absolute;
@@ -107,6 +112,18 @@ $back_color: #ffffff1d;
             border-style: solid;
             // border: 2px $color ;
             border-radius: $radius;
+
+        }
+
+        @media screen and (max-width: 900px) {
+
+            height: calc($sm_height - $sm_d_border);
+            width: calc($sm_width - $sm_d_border);
+            // height: auto;
+            // width: auto;
+            // padding: $sm_d_border;
+            border-radius: $sm_radius;
+            border-width: 0.1px;
         }
 
         &:hover {
@@ -124,10 +141,6 @@ $back_color: #ffffff1d;
         height: calc($height - $d_border2);
         width: calc($width - $d_border2);
 
-        @media screen and (max-width: 900px) {
-            width: 10vw;
-        }
-
         & {
             // background-color: #ffffff53;
             content: " ";
@@ -138,6 +151,16 @@ $back_color: #ffffff1d;
             filter: blur(26px);
         }
 
+        @media screen and (max-width: 900px) {
+            height: calc($sm_height - $sm_d_border2);
+            width: calc($sm_width - $sm_d_border2);
+            // height: 100%;
+            // width: 100%;
+            // left: ;
+            // padding: $sm_d_border2;
+            border-radius: $sm_radius;
+        }
+
         &:hover {
             animation-name: bounce-scale;
             // opacity: 0.8;
@@ -146,7 +169,27 @@ $back_color: #ffffff1d;
         }
     }
 
+    & .title {
+        font-size: 40pt;
+
+        @media screen and (max-width: 900px) {
+            display: none;
+        }
+    }
+
+    & .title-sm {
+        display: none;
+
+        @media screen and (max-width: 900px) {
+            display: block;
+            font-size: 32.5pt;
+            font-weight: 800;
+        }
+    }
+
 }
+
+
 
 
 @keyframes border-anim2 {
@@ -157,6 +200,7 @@ $back_color: #ffffff1d;
 
     to {
         stroke-width: 200px;
+        
         // transform: scale(1, 1);
     }
 }

@@ -1,6 +1,6 @@
 import { AmbientLight, Camera, Clock, Color, Euler, Group, Light, OrthographicCamera, PerspectiveCamera, Scene, SpotLight, Vector2, Vector3 } from "three";
 
-import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer";
+import { EffectComposer, Pass } from "three/examples/jsm/postprocessing/EffectComposer";
 import * as THREE from 'three';
 
 import { BladeApi, FolderApi } from "tweakpane";
@@ -8,11 +8,16 @@ import { FpsGraphBladeApi } from "../../libs-extend/plugin-essentials-main/src";
 // import { initEditor } from "./Editor";
 
 import { SecondView } from "./SecondView";
-import SS from "../helper/SS_localStorage";
 import { Safety } from "../helper/Safety";
 import { Keyboard } from "./Keyboard";
 import { Lights } from "./Lights";
 import BaseOptions from "./BaseOptions";
+import { fullScreen } from "../helper/WebFunc";
+
+import { EffectPass } from "../projects/sun_fly/Effects/AquaEffect/EffectPass";
+import { MainEffectPass } from "../projects/sun_fly/Effects/MainEffect/MainEffectPass";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass";
+import { PencilLinesPass } from "../projects/sun_fly/Effects/PencilLines/PencilLinesPass";
 import { initEditor } from "./Editor";
 
 
@@ -22,7 +27,11 @@ export type AppParam = {
     canvas: HTMLElement
     options: BaseOptions,
 
-    antialias?: boolean | null
+    antialias?: boolean | null,
+
+    disableBase?: boolean | null,
+
+    processLoader?: Function | null
 }
 
 export class BaseApp {
@@ -53,7 +62,10 @@ export class BaseApp {
     secondView: SecondView | null
 
     options = BaseOptions;
+
+    param: AppParam
     constructor(param: AppParam) {
+        this.param = param;
         this.div_click = param.div_click;
         //@ts-ignore
         this.options = param.options;
@@ -102,11 +114,34 @@ export class BaseApp {
         // this.scene.position.z=1000;
         // this.secondView = new SecondView(this.scene, this.orthographicCamera)        
         //_____
-        this.keyboard.setCamera(this.camera);
+        this.keyboard?.setCamera(this.camera);
         //_____
         // this.lights = new Lights(this.mainGroup);
 
+        // this.openFullscreen();
+    }
 
+    openFullscreen() {
+        // var elem = document.getElementById("id-webglcanvas");
+        var elem = this.div_click;
+
+        if (elem.requestFullscreen) {
+            elem.requestFullscreen();
+            //@ts-ignore
+        } else if (elem.mozRequestFullScreen) { /* Firefox */
+            //@ts-ignore
+            elem.mozRequestFullScreen();
+            //@ts-ignore
+        } else if (elem.webkitRequestFullscreen) { /* Chrome, Safari & Opera */
+            //@ts-ignore
+            elem.webkitRequestFullscreen();
+            //@ts-ignore
+        } else if (elem.msRequestFullscreen) { /* IE/Edge */
+            //@ts-ignore
+            elem.msRequestFullscreen();
+        }
+        elem.style.width = '100%';
+        elem.style.height = '100%';
     }
 
     dispose() {
@@ -120,12 +155,42 @@ export class BaseApp {
         this.options.gui?.dispose();
     }
 
+    //@ts-ignore
+    get editor() { return window.editor; }
+    canvas_editor: HTMLCanvasElement
     hasEditor = false;
+
     initEditor() {
-        this.hasEditor = true;
-        initEditor(this.scene, this.camera, () => {
-            this._draw(true);
+
+        initEditor(this.scene, this.camera);
+
+        //@ts-ignore
+        var editor: Editor = window.editor;
+        editor.signals.sceneGraphChanged.active = false;
+        this.scene.traverse(function (child) {
+
+            //@ts-ignore
+            if (child.geometry !== undefined) editor.addGeometry(child.geometry);
+            ///@ts-ignore
+            if (child.material !== undefined) editor.addMaterial(child.material);
+
+            editor.addCamera(child);
+            editor.addHelper(child);
+
         });
+        editor.signals.objectAdded.dispatch(this.scene);
+        editor.signals.sceneGraphChanged.active = true;
+        editor.signals.sceneGraphChanged.dispatch();
+
+
+
+        this.canvas_editor = editor.viewport.dom.querySelector("canvas");
+        this.hasEditor = true;
+        this.onWindowResize()
+        editor.signals.windowResize.add(() => {
+            this.onWindowResize()
+        });
+
     }
 
     get camera(): OrthographicCamera | PerspectiveCamera { return this.targetCamera; }
@@ -164,8 +229,14 @@ export class BaseApp {
         // 	-event.clientY)
     }
 
-    get width(): number { return this.canvas.parentElement.clientWidth; }
-    get height(): number { return this.canvas.parentElement.clientHeight };
+    get width(): number {
+        if (this.hasEditor) return this.canvas_editor.offsetWidth;
+        return this.canvas.parentElement.clientWidth;
+    }
+    get height(): number {
+        if (this.hasEditor) return this.canvas_editor.offsetHeight;
+        return this.canvas.parentElement.clientHeight;
+    }
     get FOV(): number {
         // return 60
         // const distance = 9400;
@@ -176,6 +247,13 @@ export class BaseApp {
 
     enableRender = true;
     onWindowResize() {
+        if (this.hasEditor) {
+            const rect = this.canvas_editor.getBoundingClientRect();
+            this.canvas.style.position = 'absolyte';
+            this.canvas.style.left = `${rect.left}px`
+            this.canvas.style.top = `${rect.top}px`
+
+        }
         // if (window.innerHeight <= 600) {
         // } else {
         // 	this.enableRender = true;
@@ -315,8 +393,138 @@ export class BaseApp {
         this.lights?.initGUI(this.options.gui);
     }
 
+    passPencil: Pass | null = null;
+    acvaEffect: Pass | null = null;
+    mainEffect: Pass | null = null;
+    bloomPass: Pass | null = null;
+
     fpsGraph: FpsGraphBladeApi
+    effectGroup: FolderApi
+
+    addEffect(options = {
+        bloomEffect: {
+            enable: false,
+            strength: 0.5,
+            radius: 0.,
+            threshold: 0,
+        },
+
+        enablePencill: false,
+        acvaEffect: {
+            enable: false,
+            acvaEffectSampl: 2,
+        },
+        mainEffect: false,
+    },): FolderApi {
+
+        if (!this.composer) return null
+        const applyPencil = (enable) => {
+            if (enable) {
+                this.passPencil = new PencilLinesPass(this.scene, this.width, this.height);
+                //@ts-ignore
+                this.passPencil.camera = this.camera
+                this.composer.addPass(this.passPencil);
+            } else {
+                if (this.passPencil)
+                    this.composer.removePass(this.passPencil)
+                this.passPencil?.dispose();
+                this.passPencil = null;
+            }
+        }
+        const applyAqua = (enable) => {
+            if (enable) {
+                this.acvaEffect = new EffectPass();
+                this.composer.addPass(this.acvaEffect);
+            } else {
+                if (this.acvaEffect)
+                    this.composer.removePass(this.acvaEffect)
+                this.acvaEffect?.dispose();
+                this.acvaEffect = null;
+            }
+        }
+        const applyMain = (enable) => {
+            if (enable) {
+                this.mainEffect = new MainEffectPass();
+                this.composer.addPass(this.mainEffect);
+            } else {
+                if (this.mainEffect)
+                    this.composer.removePass(this.mainEffect)
+                this.mainEffect?.dispose();
+                this.mainEffect = null;
+            }
+        }
+        const applyBloom = (enable) => {
+            if (enable) {
+                if (this.bloomPass) {
+                    //@ts-ignore
+                    this.bloomPass.strength = options.bloomEffect.strength;
+                    //@ts-ignore
+                    this.bloomPass.radius = options.bloomEffect.radius;
+                    //@ts-ignore
+                    this.bloomPass.threshold = options.bloomEffect.threshold;
+                    return
+                }
+                const bloomPass = this.bloomPass = new UnrealBloomPass(new THREE.Vector2(this.width, this.height), 0.5, 0.4, 0.85);
+                bloomPass.strength = options.bloomEffect.strength;
+                bloomPass.radius = options.bloomEffect.radius
+                bloomPass.threshold = options.bloomEffect.threshold;
+                this.composer.addPass(bloomPass);
+            } else {
+                if (this.bloomPass)
+                    this.composer.removePass(this.bloomPass)
+                this.bloomPass?.dispose();
+                this.bloomPass = null;
+            }
+        }
+
+        const effectGroup = this.options.gui.addFolder({ title: 'effects', expanded: false });
+
+        effectGroup.addInput(options.bloomEffect, 'enable', { label: 'bloom' }).on('change', (ev) => {
+            this.options.saveBase();
+            applyBloom(ev.value)
+        });
+        effectGroup.addInput(options.bloomEffect, 'radius', { min: 0, max: 10, step: 0.0001 }).on('change', (ev) => {
+            this.options.saveBase();
+            applyBloom(ev.value)
+        });
+        effectGroup.addInput(options.bloomEffect, 'strength', { min: 0, max: 10, step: 0.0001 }).on('change', (ev) => {
+            this.options.saveBase();
+            applyBloom(ev.value)
+        });
+        effectGroup.addInput(options.bloomEffect, 'threshold', { min: 0, max: 1, step: 0.0001 }).on('change', (ev) => {
+            this.options.saveBase();
+            applyBloom(ev.value)
+        });
+
+        effectGroup.addInput(options, 'enablePencill').on('change', (ev) => {
+            this.options.saveBase();
+            applyPencil(ev.value)
+        });
+
+        effectGroup.addInput(options.acvaEffect, 'enable', { label: "acvaEffect" }).on('change', (ev) => {
+            this.options.saveBase();
+            applyAqua(ev.value);
+        });
+        effectGroup.addInput(options.acvaEffect, 'acvaEffectSampl', { min: 1, max: 30, step: 1 }).on('change', (ev) => {
+            this.options.saveBase();
+        })
+
+        effectGroup.addInput(options, 'mainEffect').on('change', (ev) => {
+            this.options.saveBase();
+            applyMain(ev.value);
+        });
+
+
+
+
+        applyAqua(options.acvaEffect.enable);
+        applyPencil(options.enablePencill);
+        applyMain(options.mainEffect);
+        applyBloom(options.bloomEffect.enable);
+        return effectGroup;
+    }
     initGUIEnd() {
+
         //@ts-ignore
         this.fpsGraph = this.options.gui.addBlade({
             view: 'fpsgraph',
@@ -339,6 +547,11 @@ export class BaseApp {
             console.log(this.options.getSaves());
             navigator.clipboard.writeText(this.options.getSaves())
         })
+        this.options.gui.addButton({ title: "full_screen" }).on('click', (ev) => {
+            fullScreen();
+            this.onWindowResize();
+        });
+
     }
 
 
@@ -385,6 +598,7 @@ export class BaseApp {
 
     initCamera(hasOrthographicCamera: boolean = this.options.base.hasOrthographicCamera) {
         if (this.hasEditor) {
+            this.options.base.hasOrthographicCamera = false;
             this.options.camera = this.perspectCamera;
             return;
         }
@@ -432,11 +646,12 @@ export class BaseApp {
     timer = new Clock(true);
     delta = 0;
     draw(elapsed = 0.0, skipAnimation = false) {
+        this.options.setDebugMode(this.options.gui?.expanded ?? !this.options.hasDebug);
+
         this.secondView?.render();
         this.keyboard?.update(this.camera, this.delta);
 
         this.saveCamera();
-
         if (this.composer) {
             this.composer.render()
         } else {
@@ -444,6 +659,20 @@ export class BaseApp {
         }
 
         this.lights?.update()
+
+        if (this.hasEditor) {
+            // this.editor.viewport.render()
+            // //@ts-ignore
+            // window.editor.signals.sceneGraphChanged.active = true;
+            // window.editor.signals.sceneGraphChanged.dispatch();
+            // debugger
+            // @ts-ignore
+            window.editor.signals.render.dispatch();
+        }
+        // if (this.hasEditor) {
+        //     this.editor.viewport.end_render()
+        // }
+
         if (skipAnimation) return;
         requestAnimationFrame(() => this._draw());
 

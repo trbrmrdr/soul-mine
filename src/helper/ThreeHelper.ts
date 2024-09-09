@@ -112,8 +112,8 @@ export function PosInScreen(event, camera, distance) {
 }
 
 
-export function apply_KHR_Material(object: Object3D, key_texture: {}, textures: {}, parameters?: MeshBasicMaterialParameters,exclude_same=false) {
-  
+export function apply_KHR_Material(object: Object3D, key_texture: {}, textures: {}, parameters?: MeshBasicMaterialParameters, exclude_same = false) {
+
   const getTxt = (check_index) => { if (check_index) { return textures[key_texture[check_index.index].uri] as Texture; } return null; }
 
   //@ts-ignore
@@ -122,70 +122,73 @@ export function apply_KHR_Material(object: Object3D, key_texture: {}, textures: 
   //@ts-ignore
   const mesh = object.isMesh ? object as Mesh : null
   var ext_KHR_materials_pbrSpecularGlossiness = material?.userData?.gltfExtensions?.KHR_materials_pbrSpecularGlossiness
-  console.log(mesh, ext_KHR_materials_pbrSpecularGlossiness, material)
-  //@ts-ignore
-  /* if (object.geometry?.attributes.uv1 || object.geometry?.attributes.uv2 || ext_KHR_materials_pbrSpecularGlossiness) {
-    console.log({
-      name: object.name,
-      //@ts-ignore
-      uv1: object.geometry?.attributes.uv1,
-      //@ts-ignore
-      uv2: object.geometry?.attributes.uv2,
-      ext: ext_KHR_materials_pbrSpecularGlossiness,
-      normal: material.normalMap,
-      alpha: material.alphaMap,
-      map: material.map
- 
-    })
-  } */
 
-  const def_dif = getTxt({ index: 0 });
-  const def_alpha = getTxt({ index: 1 });
-
-  var map_difuse = material?.map || getTxt(ext_KHR_materials_pbrSpecularGlossiness?.diffuseTexture)
-  var map_alpha = material?.alphaMap
-  var spec_glos_text = getTxt(ext_KHR_materials_pbrSpecularGlossiness?.specularGlossinessTexture)
-  var hasAlphaUv2 = false
-  //@ts-ignore
-  if (object.geometry?.attributes.uv2) {
-    hasAlphaUv2 = true;
-    map_difuse = map_difuse || def_dif
-    map_alpha = map_alpha || def_alpha
-
-    // console.log({
-    //   name: object.name,
-    //   //@ts-ignore
-    //   uv1: object.geometry?.attributes.uv1,
-    //   //@ts-ignore
-    //   uv2: object.geometry?.attributes.uv2,
-    //   ext: ext_KHR_materials_pbrSpecularGlossiness,
-    //   normal: material.normalMap,
-
-    //   alpha: map_alpha,
-    //   map: map_difuse,
-    // })
-  }
-
-  if (exclude_same && def_alpha === map_difuse) {
-    // mesh.geometry.setAttribute('uv', mesh.geometry.attributes.uv1);
-    map_difuse = def_dif;
-    console.log('same alpha and difuse', mesh.name)
-  }
-
-  // try {
-  //   if (object.name == "Object_591") {
-  //     object.visible = false;
-  //   }
-  // } catch (ex) {
-  //   console.log(ex)
-  // }
-
-  var transparent = (map_alpha || material?.transparent) ? true : false
   if (ext_KHR_materials_pbrSpecularGlossiness) {
-    // console.log(object.name, ext_KHR_materials_pbrSpecularGlossiness, material.normalMap)
+    // console.log(mesh, ext_KHR_materials_pbrSpecularGlossiness, material)
+    //@ts-ignore
+    /* if (object.geometry?.attributes.uv1 || object.geometry?.attributes.uv2 || ext_KHR_materials_pbrSpecularGlossiness) {
+      console.log({
+        name: object.name,
+        //@ts-ignore
+        uv1: object.geometry?.attributes.uv1,
+        //@ts-ignore
+        uv2: object.geometry?.attributes.uv2,
+        ext: ext_KHR_materials_pbrSpecularGlossiness,
+        normal: material.normalMap,
+        alpha: material.alphaMap,
+        map: material.map
+   
+      })
+    } */
 
-    var new_param = {
-      // blending: THREE.AdditiveBlending,
+    const def_dif = getTxt({ index: 0 });
+    const def_alpha = getTxt({ index: 1 });
+
+    var map_difuse = material?.map || getTxt(ext_KHR_materials_pbrSpecularGlossiness?.diffuseTexture)
+    var map_alpha = material?.alphaMap
+    var spec_glos_text = getTxt(ext_KHR_materials_pbrSpecularGlossiness?.specularGlossinessTexture)
+    var hasAlphaUv2 = false
+    //@ts-ignore
+    if (object.geometry?.attributes.uv2) {
+      hasAlphaUv2 = true;
+      map_difuse = map_difuse || def_dif
+      map_alpha = map_alpha || def_alpha
+
+      // console.log({
+      //   name: object.name,
+      //   //@ts-ignore
+      //   uv1: object.geometry?.attributes.uv1,
+      //   //@ts-ignore
+      //   uv2: object.geometry?.attributes.uv2,
+      //   ext: ext_KHR_materials_pbrSpecularGlossiness,
+      //   normal: material.normalMap,
+
+      //   alpha: map_alpha,
+      //   map: map_difuse,
+      // })
+    }
+
+    if (exclude_same && def_alpha === map_difuse) {
+      // mesh.geometry.setAttribute('uv', mesh.geometry.attributes.uv1);
+      map_difuse = def_dif;
+      console.log('same alpha and difuse', mesh)
+    }
+
+    // try {
+    //   if (object.name == "Object_591") {
+    //     object.visible = false;
+    //   }
+    // } catch (ex) {
+    //   console.log(ex)
+    // }
+
+    var transparent = (map_alpha || material?.transparent) ? true : false
+    // console.log(object.name, ext_KHR_materials_pbrSpecularGlossiness, material.side, material.blending)
+    // console.log(object.name, material.alphaTest, material.depthWrite, `-same ${transparent ? false : true}`, material.depthFunc,)
+
+    var new_param: THREE.MeshPhysicalMaterialParameters = {
+      blending: material.blending,
+
       color: new Color().fromArray(ext_KHR_materials_pbrSpecularGlossiness.diffuseFactor || [1, 1, 1]),
       map: map_difuse,
 
@@ -197,12 +200,13 @@ export function apply_KHR_Material(object: Object3D, key_texture: {}, textures: 
 
       normalMap: material.normalMap,
       transparent: transparent,
-      alphaTest: 0.1,
+
+      alphaTest: material.alphaTest,
       // alphaMap: map_alpha,
 
       depthTest: true,
       depthWrite: transparent ? false : true,
-      // side: DoubleSide,
+      side: material.side,
     };
 
     mesh.renderOrder = transparent ? 0 : 1;
@@ -270,7 +274,7 @@ export function apply_KHR_Material(object: Object3D, key_texture: {}, textures: 
     // mesh.geometry.computeBoundingSphere()
   } else {
 
-    // console.log(object.name, mesh, material)
+    console.log(object.name, mesh, material)
 
     // material.depthTest = true;
     // material.depthWrite = transparent ? false : true;

@@ -39,12 +39,16 @@ import AssetLoader_sf from './AssetLoader_sf';
 import { addTexture, textures } from '../../base/TextureLoader';
 import Grass from './Components/Grass';
 import { Threes } from './Components/Three/Threes';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass';
+import { fullScreen } from '../../helper/WebFunc';
 
 
 export default class SunFlyApp extends BaseApp {
 
 	morph_mesh: MorphMesh | null = new MorphMesh()
 	particle: Particle | null = new Particle();
+	particle2: Particle | null = new Particle("2", true);
+
 	hero: Hero | null = new Hero();
 	skyBox: SkyBox | null = new SkyBox();
 	grass: Grass | null = new Grass();
@@ -55,11 +59,14 @@ export default class SunFlyApp extends BaseApp {
 	groupLines: Group | null;
 	groupHelpers = new Group();
 	randerPass: RenderPass
-	constructor(div_root_proj, canvas) {
+
+	layerBloom = new THREE.Layers()
+	constructor(div_root_proj, canvas, loaderCb = null) {
 		super({
 			canvas: canvas,
 			div_click: div_root_proj,
-			options: options.init()
+			options: options.init(),
+			processLoader: loaderCb || (() => { }),
 		});
 		this.keyboard.initPos()
 		// debugger
@@ -72,6 +79,7 @@ export default class SunFlyApp extends BaseApp {
 		// 	// enterFullscreen(this.canvas)
 		// });
 
+		this.layerBloom.set(1)
 		// this.renderer.sortObjects= false;
 		this.composer = new EffectComposer(this.renderer);
 		this.randerPass = new RenderPass(this.scene, this.targetCamera);
@@ -108,15 +116,33 @@ export default class SunFlyApp extends BaseApp {
 		this.updateGlobalSizeCamera();
 
 
+		this.particle && this.mainGroup.add(this.particle.init(this.morph_mesh));
+		this.particle?.initGUI();
+		this.particle2 && this.mainGroup.add(this.particle2.init(this.morph_mesh));
+		this.particle2?.initGUI();
+
+
+
+		this.param.processLoader();
 		AssetLoader_sf.load(() => {
 			let gltf_bird = AssetLoader_sf.assets["bird"];
 			this.hero?.loadModel(gltf_bird)
 
 			this.threes && this.mainGroup.add(this.threes.loadModel());
 
-			this.particle && this.mainGroup.add(this.particle.init(this.morph_mesh))
-			this.particle?.initGUI()
+			// this.scene.traverse((obj) => {
+			// 	//@ts-ignore
+			// 	if (obj.isMesh) {
+			// 		if (obj.userData.bloom == false) {
+			// 			obj.layers.disable(1);
+			// 		} else {
+			// 			obj.layers.enable(1);
+			// 		}
+			// 	}
+			// });
 
+
+			this.param.processLoader(true);
 		}, () => { }, true)
 
 
@@ -129,6 +155,7 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	makeTransformKontrol() {
+		if (!options.hasDebug) return;
 		if (this.transformControls) {
 			if (this.transformControls.camera === this.camera) return;
 			this.transformControls.removeFromParent();
@@ -145,9 +172,7 @@ export default class SunFlyApp extends BaseApp {
 	// skyGui: dat.GUI
 	// folderWeed: dat.GUI
 
-	passPencil: Pass | null = null;
-	acvaEffect: Pass | null = null;
-	mainEffect: Pass | null = null;
+
 	override initGUI() {
 		super.initGUI();
 
@@ -179,78 +204,24 @@ export default class SunFlyApp extends BaseApp {
 		// 	MountainsGUI.initGUI()
 		// }
 		//###########################
-		const applyPencil = (enable) => {
-			if (enable) {
-				this.passPencil = new PencilLinesPass(this.scene, this.width, this.height);
-				this.composer.addPass(this.passPencil);
-			} else {
-				if (this.passPencil)
-					this.composer.removePass(this.passPencil)
-				this.passPencil?.dispose();
-				this.passPencil = null;
-			}
-		}
-		const applyAqua = (enable) => {
-			if (enable) {
-				this.acvaEffect = new EffectPass();
-				this.composer.addPass(this.acvaEffect);
-			} else {
-				if (this.acvaEffect)
-					this.composer.removePass(this.acvaEffect)
-				this.acvaEffect?.dispose();
-				this.acvaEffect = null;
-			}
-		}
-		const applyMain = (enable) => {
-			if (enable) {
-				this.mainEffect = new MainEffectPass();
-				this.composer.addPass(this.mainEffect);
-			} else {
-				if (this.mainEffect)
-					this.composer.removePass(this.mainEffect)
-				this.mainEffect?.dispose();
-				this.mainEffect = null;
-			}
-		}
 
-		const effectGroup = options.gui.addFolder({ title: 'effects', expanded: false });
-
-		effectGroup.addInput(options.base, 'enablePencill').on('change', (ev) => {
-			options.saveBase();
-			applyPencil(ev.value)
-		});
-
-		effectGroup.addInput(options.base, 'acvaEffect').on('change', (ev) => {
-			options.saveBase();
-			applyAqua(ev.value);
-		});
-		effectGroup.addInput(options.base, 'mainEffect').on('change', (ev) => {
-			options.saveBase();
-			applyMain(ev.value);
-		});
+		//@ts-ignore
+		const effectGroup = this.addEffect(this.options.base);
 		effectGroup.addInput(options.base, 'iterFbn', { min: 0, max: 12, step: 1 }).on('change', (ev) => {
-			options.saveBase();
+			this.options.saveBase();
 		})
 		effectGroup.addInput(options.base, 'speedNoise', { min: 0, max: 4, step: 0.01 }).on('change', (ev) => {
-			options.saveBase();
+			this.options.saveBase();
 		})
 
 		effectGroup.addInput(options.base, 'iterFbn_2', { min: 1, max: 7, step: 1 }).on('change', (ev) => {
-			options.saveBase();
+			this.options.saveBase();
 		})
 
 		effectGroup.addInput(options.base, 'speedNoise_2', { min: 0, max: 4, step: 0.1 }).on('change', (ev) => {
-			options.saveBase();
+			this.options.saveBase();
 		})
 
-		effectGroup.addInput(options.base, 'acvaEffectSampl', { min: 1, max: 30, step: 1 }).on('change', (ev) => {
-			options.saveBase();
-		})
-
-
-		applyAqua(options.base.acvaEffect);
-		applyPencil(options.base.enablePencill);
-		applyMain(options.base.mainEffect);
 		this.initGUIEnd()
 	}
 
@@ -314,6 +285,7 @@ export default class SunFlyApp extends BaseApp {
 	_helperDragSelected() { return this.selectedObject != null; }
 
 	override checkIntersect(): boolean {
+		if (!options.hasDebug) return;
 
 		if (!this.transformControls) return false;
 		// if (!this.groupLines) return;
@@ -470,17 +442,33 @@ export default class SunFlyApp extends BaseApp {
 		this.threes?.update(this.delta, elapsed, this.morph_mesh);
 		this.grass?.update(this.morph_mesh);
 
-
-
 		this.particle?.update(this.renderer, elapsed, this.morph_mesh, this.hero);
-
-
-
-
+		this.particle2?.update(this.renderer, elapsed, this.morph_mesh, this.hero);
 
 
 		this.renderer.setRenderTarget(null);
 		this.renderer.clear();
+
+		// if (this.composer) {
+		// 	// //_______bloom layer	 
+		// 	this.scene.traverse((obj) => {
+		// 		if (obj.userData.bloom == false) obj.visible = false;
+		// 	});
+
+		// 	this.renderer.autoClear = false;
+		// 	this.renderer.clear();
+
+		// 	this.targetCamera.layers.set(1);
+		// 	this.composer.render();
+
+
+		// 	this.scene.traverse((obj) => {
+		// 		if (obj.userData.bloom == false) obj.visible = true;
+		// 	});
+
+		// 	this.targetCamera.layers.set(0);
+		// 	//_______bloom layer
+		// }
 
 		super.draw(elapsed, skipAnimation);
 

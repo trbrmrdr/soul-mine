@@ -8,3 +8,9 @@ public/*.woff
 public/*.eot
 public/bundle*
 Resources/Models
+
+public/Персонажи*
+public/blogema
+public/BLOGEMA.zip
+public/assets_gen
+public/*.bundle*

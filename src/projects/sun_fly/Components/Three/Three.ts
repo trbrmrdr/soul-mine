@@ -6,12 +6,12 @@ import { AnimationAction, AnimationMixer, Box3, Color, DoubleSide, Group, ImageU
 var joints = 10;
 
 
-import * as noise from '../../../_grass/helper/perlin.js';
+
 import { multiplyQuaternions } from "../../../../helper/GeometryMath";
 import options from "../../options";
 import { FolderApi } from "tweakpane";
 import { dE, easeInCubic, easeInOutExpo, easeInOutQuad, easeInQuad, easeInSine, easeOutBack, easeOutCirc, easeOutElastic, easeOutSine, ftHalf, normalizePercent } from "../../../../helper/Easing";
-import { CNT_PARTICLES, CNT_PARTICLES_GRASS, CNT_THREE, px, width_plane, width_plane_half } from "../../config";
+import { CNT_PARTICLES, CNT_PARTICLES_GRASS,  px, width_plane, width_plane_half } from "../../config";
 import { MorphMesh } from "../MorphMesh";
 import { Box } from "../../../../../Resources/ExamplePencilLines/src/pencil-lines/Box";
 import {  hexToVec4Color } from "../../../../helper/ThreeHelper";
@@ -35,7 +35,7 @@ export default class Three extends Group {
 		width_plane * RandFT(-0.25, 0.25),
 	)
 
-	base_scale = 1
+	base_scale = 0.4
 	// sizeArray[i] = Math.random()
 
 	id_in_arr
@@ -177,7 +177,7 @@ export default class Three extends Group {
 				break;
 		}
 
-		scale *= 0.5;
+		scale *= 0.25;
 
 		this.base_scale = scale;
 		// @ts-ignore
@@ -216,7 +216,7 @@ export default class Three extends Group {
 		}
 	}
 
-	update(delta, morphMesh: MorphMesh, speed) {
+	update(delta, morphMesh: MorphMesh, speed,scale) {
 		this.mixer?.update(delta);
 
 		let pos = this.dPos.clone()
@@ -248,6 +248,10 @@ export default class Three extends Group {
 		const prc_plane_sm = smoothstep(1. - prc_plane, 0, 0.07);
 		var scale_y = easeInCubic(prc_plane_sm);
 		// console.log(1. - prc_plane, prc_plane_sm, scale_y)
+
+		this.base_scale = scale;
+		// @ts-ignore
+		this.scene.scale.set(scale, scale, scale)
 
 		scale_y = this.base_scale * scale_y;
 		this.scene.scale.setY(scale_y)

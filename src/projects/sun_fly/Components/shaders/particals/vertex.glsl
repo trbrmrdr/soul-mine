@@ -7,6 +7,9 @@ uniform float uSize;
 uniform float uProgressSpeed;
 uniform float uPerlinFrequency;
 uniform float uPerlinMultiplier;
+uniform bool uTypeBottom;
+
+uniform float uScaleHeight;
 
 // attribute vec3 position; redifinition
 attribute float aProgress;
@@ -34,6 +37,11 @@ vec3 getRandPos(vec3 from, vec3 to, float id) {
     return mix(from, to, vec3(rand(from, id), rand(from + vec3(1.0), id), rand(from + vec3(2.0), id)));
 }
 
+vec3 hsb2rgb(vec3 c) {
+    vec3 rgb = clamp(abs(mod(c.x * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+    return c.z * mix(vec3(1.0), rgb, c.y);
+}
+
 void main() {
     vec3 tpos = position;
 
@@ -45,8 +53,8 @@ void main() {
     modelPosition.z = tmp.y;
     float pos_in_mesh = getPosInMesh(modelPosition.xz);
 
-    float top_pos = amplitude * 0.7;
-    float top_pos_to = amplitude * 0.7;
+    float top_pos = amplitude * 0.9;
+    float top_pos_to = amplitude * 0.9;
 
     float d_pos_z = amplitude * 0.15;
     float pos_particle = fract(modelPosition.y) * amplitude * 2.5 - d_pos_z;
@@ -80,7 +88,13 @@ void main() {
     // modelPosition.y = top_pos + (top_af_pos - top_pos)*prc;
 
     float progress = mod(aProgress + time * uProgressSpeed * 100., 1.0);
-    modelPosition.y += progress * uHeight;
+    float ret_height = 1.0;
+    if(uTypeBottom) {
+        ret_height = 1. - easeOutCubic(1. - progress) * uHeight;
+    } else {
+        ret_height = easeOutSine(progress) * uHeight;
+    }
+    modelPosition.y += ret_height;
     // modelPosition.x += perlin3d((modelPosition.xyz + vec3(0.0, - time * 0.01, 0.0)) * uPerlinFrequency) * uPerlinMultiplier;
 
     vec4 viewPosition = viewMatrix * modelPosition;
@@ -104,6 +118,11 @@ void main() {
     // fill = percent_cst;
     vColor = mix(vec3(0.25, 0.17, 1.0), vec3(1.15, 0.57, .4), fill * 2.);
 
-    gl_PointSize = (uSize + uSize * 2. * fill) * aSize;
+    gl_PointSize = (uSize + uSize * fill) * aSize * 20.;
     gl_PointSize *= (1.0 / -viewPosition.z);
+
+    float scale2 = easeOutQuint(smoothstep(0., uScaleHeight, progress));
+    // gl_PointSize *= (1. - min(1., scale2));
+    gl_PointSize *= scale2;
+    // vColor = hsb2rgb(vec3(normalize(viewPosition.z), sin(percent_cst) + 1., 1.));
 }

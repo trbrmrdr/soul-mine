@@ -106,7 +106,7 @@ class EffectPass extends Pass {
         /* deltaTime: number,
         maskActive: boolean */) {
 
-            this.material.uniforms.SampNum.value = options.base.acvaEffectSampl;
+        this.material.uniforms.SampNum.value = options.base.acvaEffect.acvaEffectSampl;
         this.material.uniforms.tDiffuse.value = readBuffer.texture
         this.material.uniforms.Res.value = new Vector2(readBuffer.width, readBuffer.height)
 

@@ -6,7 +6,19 @@
       "**/.*",
       "public/assets/slow_run/test_obj/**",
       "**/*.exe",
-      "**/node_modules/**"
+      "**/node_modules/**",
+      "public/assets/sun_fly/05*",
+      "public/assets/sun_fly/06*",
+      "public/assets/sun_fly/07*",
+      "public/assets/sun_fly/08*",
+      "public/assets/sun_fly/09*",
+      "public/assets/sun_fly/bird",
+      "public/assets/sun_fly/three",
+      "public/assets/sun_fly/three_yf",
+      "public/assets/sun_fly/VEGETATION_TREE",
+      "public/assets/work/Персонажи*",
+      "public/assets/work/blogema",
+      "public/assets/work/BLOGEMA.zip"
     ]
   }
 }

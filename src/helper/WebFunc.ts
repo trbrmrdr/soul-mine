@@ -38,3 +38,15 @@ export function openLink(_link) {
 		window.open(_link, "_blank")
 	}
 }
+
+export function createElementFromHTML(htmlString: string): HTMLElement {
+    const div = document.createElement('div');
+    div.innerHTML = htmlString.trim();
+
+    // Возвращаем первый дочерний элемент, так как innerHTML может содержать несколько корневых элементов
+    return div.firstChild as HTMLElement;
+}
+
+export function extractUppercaseLetters(inputString: string): string {
+    return inputString.replace(/[^A-Z]/g, '');
+}

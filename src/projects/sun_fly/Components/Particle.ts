@@ -25,7 +25,8 @@ export default class Particle extends Group {
             size: 50,
             progressSpeed: 0.0005,
 
-            Height: 2.
+            Height: 2.,
+            ScaleHeight: 1.
         },
         boom: {
             duration: 10,
@@ -39,7 +40,7 @@ export default class Particle extends Group {
 
         depthTest: true,
         depthWrite: false,
-        
+
         uniforms:
         {
 
@@ -70,6 +71,10 @@ export default class Particle extends Group {
 
             uHeight: { value: this.config.particle.Height },
 
+            uScaleHeight: { value: this.config.particle.ScaleHeight },
+
+            uTypeBottom: { value: false }
+
         },
         vertexShader: `
                         ${require('./shaders/MorphMesh/noise.glsl')}
@@ -87,11 +92,16 @@ export default class Particle extends Group {
 
 
 
-    saveConfig() { options.Set('particle_config', this.config); }
-    constructor() {
+    _key = 'particle_config'
+    has_bottom = false;
+    saveConfig() { options.Set(this._key, this.config); }
+
+    constructor(id = "", type_bottom = false) {
         super()
+        this.has_bottom = type_bottom;
         // this.saveConfig();
-        this.config = options.Read('particle_config', this.config);
+        this._key += id;
+        this.config = options.Read(this._key, this.config);
 
     }
 
@@ -260,7 +270,7 @@ export default class Particle extends Group {
 
         const folderWaver = options.gui.addFolder({
             title: "Particle",
-            expanded: true
+            expanded: false
         });
 
 
@@ -275,7 +285,9 @@ export default class Particle extends Group {
             { min: 0, max: 0.005, step: 0.000001 }).on('change', () => this.saveConfig())
 
         folderWaver.addInput(this.config.particle, 'Height',
-            { min: 0, max: 10, step: 0.000001 }).on('change', () => this.saveConfig())
+            { min: 0, max: 100, step: 0.000001 }).on('change', () => this.saveConfig())
+        folderWaver.addInput(this.config.particle, 'ScaleHeight',
+            { min: 0, max: 1, step: 0.000001 }).on('change', (env) => this.saveConfig())
 
     }
 
@@ -284,8 +296,13 @@ export default class Particle extends Group {
     uTimeStart_prc = -1;
     update(renderer: THREE.WebGLRenderer, elapsed: number, morphMesh: MorphMesh, hero: Hero) {
 
+        this.material.uniforms.uTypeBottom.value = this.has_bottom;
+
         this.material.uniforms.uSize.value = this.config.particle.size;
         this.material.uniforms.uProgressSpeed.value = this.config.particle.progressSpeed;
+
+        this.material.uniforms.uScaleHeight.value = this.config.particle.ScaleHeight;
+
 
         this.material.uniforms.confCamera_target.value = morphMesh.mesh.material.uniforms.confCamera_target.value;
         this.material.uniforms.time.value = morphMesh.mesh.material.uniforms.time.value;
@@ -293,6 +310,7 @@ export default class Particle extends Group {
         this.material.uniforms.speed.value = morphMesh.mesh.material.uniforms.speed.value;
         // this.material.uniforms.speed2.value = morphMesh.mesh.material.uniforms.speed2.value;
         this.material.uniforms.frequency.value = morphMesh.mesh.material.uniforms.frequency.value;
+        // this.material.uniforms.uScaleHeight.value = morphMesh.mesh.material.uniforms.frequency.value;
 
         this.material.uniforms.uDpos.value = morphMesh.position.clone();
 
@@ -311,6 +329,8 @@ export default class Particle extends Group {
         this.material.uniforms.uTimeStart_prc_dur.value = this.config.boom.duration;
         this.material.uniforms.uTimeStart_prc.value = this.uTimeStart_prc;
         this.material.uniforms.uTimeStart_prc_h.value = this.config.boom.h;
+
+
         // if (pos && this.once) {
         //     this.once = false
         this.material.uniforms.uDpos_hero.value = objV3Get(hero?.position).clone();

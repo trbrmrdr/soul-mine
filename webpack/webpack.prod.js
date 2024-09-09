@@ -11,18 +11,19 @@ module.exports = merge(common, {
         hints: false
     },
     optimization: {
-        minimize: true,
-        minimizer: [new TerserPlugin()],
+        // minimize: false,
+        // minimizer: [new TerserPlugin()],
 
+        splitChunks: false,
         // splitChunks: {
-        //     // chunks: 'all', // Настраиваем разделение для всех чанков
-        //     // maxInitialRequests: 1, // Ограничиваем количество запросов на старте
-        //     // maxAsyncRequests: 1,   // Ограничиваем количество асинхронных запросов
-        //     // minSize: 30000,        // Минимальный размер чанка для разделения
-        //     // maxSize: 0,            // Ограничение на максимальный размер чанка (0 - отключено)
+        //     //     //     // chunks: 'all', // Настраиваем разделение для всех чанков
+        //     //     //     // maxInitialRequests: 1, // Ограничиваем количество запросов на старте
+        //     //     //     // maxAsyncRequests: 1,   // Ограничиваем количество асинхронных запросов
+        //     minSize: 40000,        // Минимальный размер чанка для разделения
+        //     //     //     // maxSize: 0,            // Ограничение на максимальный размер чанка (0 - отключено)
 
 
-        //     // Отключаем автоматическое разделение кода
+        //     //     // Отключаем автоматическое разделение кода
         //     cacheGroups: {
         //         default: false,
         //         vendors: false,
@@ -33,7 +34,7 @@ module.exports = merge(common, {
 
 
     plugins: [
-        new WebpackObfuscator({ rotateStringArray: true, reservedStrings: ['\s*'] }, []),
+        // new WebpackObfuscator({ rotateStringArray: true, reservedStrings: ['\s*'] }, []),
         // new webpack.DefinePlugin({
         //     'process.env': {
         //         PRODUCTION: true,

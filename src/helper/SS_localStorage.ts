@@ -103,7 +103,7 @@ class SS {
 
 					ret[old_key] = localStorage.getItem(key);
 					// ret[key] = localStorage.getItem(key);
-					console.log(key, old_key)
+					// console.log(key, old_key)
 				}
 			}
 			return JSON.stringify(ret);

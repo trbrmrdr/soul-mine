@@ -3,23 +3,20 @@
 
 // trying to resemble watercolors
 
-
 #define PI 3.14159265358979
 
 uniform sampler2D tDiffuse;
 uniform vec2 Res;
 uniform vec2 Res0;
 
-uniform vec2 noiseRes; 
+uniform vec2 noiseRes;
 uniform sampler2D noiseMap;
 
 uniform sampler2D backMap;
 
 varying vec2 vUv;
 
-
-vec4 getCol(vec2 pos)
-{
+vec4 getCol(vec2 pos) {
     vec2 uv = pos / Res0;
     vec4 c1 = texture(tDiffuse, uv);
     vec4 c2 = vec4(.4); // gray on greenscreen
@@ -27,8 +24,7 @@ vec4 getCol(vec2 pos)
     return mix(c1, c2, 1.8 * d);
 }
 
-vec4 getCol2(vec2 pos)
-{
+vec4 getCol2(vec2 pos) {
     vec2 uv = pos / Res0;
     vec4 c1 = texture(tDiffuse, uv);
     vec4 c2 = vec4(1.5); // bright white on greenscreen
@@ -36,47 +32,37 @@ vec4 getCol2(vec2 pos)
     return mix(c1, c2, 1.8 * d);
 }
 
-vec2 getGrad(vec2 pos, float delta)
-{
+vec2 getGrad(vec2 pos, float delta) {
     vec2 d = vec2(delta, 0);
-    return vec2(
-               dot((getCol(pos + d.xy) - getCol(pos - d.xy)).xyz, vec3(.333)),
-               dot((getCol(pos + d.yx) - getCol(pos - d.yx)).xyz, vec3(.333))) /
-           delta;
+    return vec2(dot((getCol(pos + d.xy) - getCol(pos - d.xy)).xyz, vec3(.333)), dot((getCol(pos + d.yx) - getCol(pos - d.yx)).xyz, vec3(.333))) /
+        delta;
 }
 
-vec2 getGrad2(vec2 pos, float delta)
-{
+vec2 getGrad2(vec2 pos, float delta) {
     vec2 d = vec2(delta, 0);
-    return vec2(
-               dot((getCol2(pos + d.xy) - getCol2(pos - d.xy)).xyz, vec3(.333)),
-               dot((getCol2(pos + d.yx) - getCol2(pos - d.yx)).xyz, vec3(.333))) /
-           delta;
+    return vec2(dot((getCol2(pos + d.xy) - getCol2(pos - d.xy)).xyz, vec3(.333)), dot((getCol2(pos + d.yx) - getCol2(pos - d.yx)).xyz, vec3(.333))) /
+        delta;
 }
 
-vec4 getRand(vec2 pos)
-{
+vec4 getRand(vec2 pos) {
     // vec2 uv = pos / noiseRes;
-    vec2 uv = pos / (vec2(1.0)/noiseRes);
+    vec2 uv = pos / (vec2(1.0) / noiseRes);
     return texture(noiseMap, uv);
 }
 
-float htPattern(vec2 pos)
-{
+float htPattern(vec2 pos) {
     float p;
     float r = getRand(pos * .4 / .7 * 1.).x;
     p = clamp((pow(r + .3, 2.) - .45), 0., 1.);
     return p;
 }
 
-float getVal(vec2 pos, float level)
-{
+float getVal(vec2 pos, float level) {
     return length(getCol(pos).xyz) + 0.0001 * length(pos - 0.5 * Res0);
     return dot(getCol(pos).xyz, vec3(.333));
 }
 
-vec4 getBWDist(vec2 pos)
-{
+vec4 getBWDist(vec2 pos) {
     return vec4(smoothstep(.9, 1.1, getVal(pos, 0.) * .9 + htPattern(pos * .7)));
 }
 
@@ -86,8 +72,7 @@ uniform int SampNum;
 
 #define N(a) (a.yx * vec2(1, -1))
 
-void mainImage(out vec4 fragColor, in vec2 fragCoord)
-{
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 pos = ((fragCoord - Res.xy * .5) / Res.y * Res0.y) + Res0.xy * .5;
     vec2 pos2 = pos;
     vec2 pos3 = pos;
@@ -97,8 +82,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
     vec3 col2 = vec3(0);
     float cnt = 0.0;
     float cnt2 = 0.;
-    for (int i = 0; i < 1 * SampNum; i++)
-    {
+    for(int i = 0; i < 1 * SampNum; i++) {
         // gradient for outlines (gray on green screen)
         vec2 gr = getGrad(pos, 2.0) + .0001 * (getRand(pos).xy - .5);
         vec2 gr2 = getGrad(pos2, 2.0) + .0001 * (getRand(pos2).xy - .5);
@@ -139,7 +123,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
     // outline + color
     col = clamp(clamp(col * .9 + .1, 0., 1.) * col2, 0., 1.);
     // paper color and grain
-    col = col * vec3(.93, 0.93, 0.85) * mix(texture(backMap, fragCoord.xy / Res.xy).xyz, vec3(1.2), .7) + .15 * getRand(pos0 * 2.5).x;
+    // col = col * vec3(.93, 0.93, 0.85) * mix(texture(backMap, fragCoord.xy / Res.xy).xyz, vec3(1.2), .7) + .15 * getRand(pos0 * 2.5).x;
+    col = col * vec3(.13, 0.43, 0.85) + .15 * getRand(pos0 * 2.5).x;
     // col = col + .915 * getRand(pos0 * 2.5).x;
     // vignetting
     float r = length((fragCoord - Res.xy * .5) / Res.x);
@@ -148,11 +133,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord)
     fragColor = vec4(col * vign, 1.0);
 
     // fragColor = texture2D(tDiffuse, fragCoord.xy/Res.xy);
-} 
- 
+}
 
-void main()
-{
+void main() {
     // gl_FragColor = texture2D(tDiffuse, vUv);
-    mainImage(gl_FragColor, vUv*Res.xy);
+    mainImage(gl_FragColor, vUv * Res.xy);
 }

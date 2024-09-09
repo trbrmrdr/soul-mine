@@ -26,5 +26,5 @@ void main() {
     
     // col = 
     
-    gl_FragColor = col;
+    gl_FragColor = col*0.45;
 }

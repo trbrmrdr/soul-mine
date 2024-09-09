@@ -91,7 +91,10 @@ const _v1 = new Vector3()
 const _v2 = new Vector3();
 const _q1 = new Quaternion();
 
-function convertObjectToCannon(mesh: Mesh, geometry: BufferGeometry) {
+function convertObjectToCannon(_mesh: Object3D | Mesh, object: Object3D/* geometry: BufferGeometry */) {
+    var mesh = _mesh as Mesh;
+    //@ts-ignore
+    var geometry = object.geometry.clone() as BufferGeometry;
     mesh.updateMatrixWorld();
     mesh.matrixWorld.decompose(_v1, _q1, _v2);
     geometry = geometry.scale(_v2.x, _v2.y, _v2.z);

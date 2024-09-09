@@ -64,7 +64,7 @@ export default class Grass extends Group {
 	initGUI() {
 		var gui = Grass.guiFolder = options.gui.addFolder({
 			title: "Grass",
-			expanded: true
+			expanded: false
 		});
 		gui.addInput(this.config.tree, "w", { min: 0, max: 0.05, step: 0.0001 }).on('change', (ev) => {
 			this.saveConfig()

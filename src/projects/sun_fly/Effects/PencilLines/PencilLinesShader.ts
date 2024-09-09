@@ -6,7 +6,7 @@ import vertexShader from './pencil-lines.vert';
 
 
 export class PencilLinesShader extends ShaderMaterial {
-    constructor(width: number, height: number) {
+    constructor(width: number, height: number,near = 0.1, far = 1000) {
         super({
             uniforms: {
                 uDiffuse: { value: null },
@@ -15,8 +15,8 @@ export class PencilLinesShader extends ShaderMaterial {
                 },
                 uDepthBuffer: { value: null },
                 uSurfaceBuffer: { value: null },
-                uCameraNear: { value: options.camera.near },
-                uCameraFar: { value: options.camera.far },
+                uCameraNear: { value: near },
+                uCameraFar: { value: far },
 
                 uColorTexture: {
                     value: new TextureLoader().load('./assets/color-noise.png'),

@@ -28,12 +28,7 @@ export class Keyboard {
 
         document.addEventListener('keydown', this.onKeyDown);
         document.addEventListener('keyup', this.onKeyUp);
-        document.addEventListener("mousemove", (event) => {
-
-            // if (this.controls.isLocked) {
-            this.forceUpdate = true
-            // }
-        })
+        document.addEventListener("mousemove", this.mouseMove)
 
 
     }
@@ -41,7 +36,8 @@ export class Keyboard {
     dispose() {
         document.removeEventListener('keydown', this.onKeyDown);
         document.removeEventListener('keyup', this.onKeyUp);
-        // document.addEventListener("mousemove", (event) => {
+        document.removeEventListener("mousemove", this.mouseMove);
+        this.controls?.dispose();
     }
 
     _keys: string[] = [];
@@ -86,7 +82,7 @@ export class Keyboard {
 
         this._keys = this._keys.filter((value) => { return value != event.code });
         this._keys.push(event.code);
-        
+
 
         if (hasKeys(this._keys, ['ControlLeft', 'KeyC'])) {
             this._keys = [];
@@ -107,6 +103,13 @@ export class Keyboard {
 
     _direction = new Vector3();
 
+    mouseMove = event => {
+
+        // if (this.controls.isLocked) {
+        this.forceUpdate = true
+        // }
+
+    }
     onKeyUp = event => {
         switch (event.code) {
             case 'ArrowUp':
@@ -186,9 +189,9 @@ export class Keyboard {
         // camera.position.copy(objV3Get(options.base.cameraPersp.position))
     }
 
-    initPos(){
+    initPos() {
         this.controls.zoomSpeed = 0.1
-        
+
         this.controls.reset(
             objV3Get(this.options.base.cameraPersp.targetOrbit),
             objV3Get(this.options.base.cameraPersp.position)

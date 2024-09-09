@@ -40,6 +40,7 @@ module.exports = {
                     // process.env.RELEASE === 'true' ? MiniCssExtractPlugin.loader : 
                     'style-loader',
                     "css-loader",
+                    'postcss-loader',
                     "sass-loader",
                 ]
             },
@@ -64,13 +65,13 @@ module.exports = {
 
 
     output: {
-        publicPath: '/',
+        // publicPath: '/',
         // clean: true,
 
         filename: 'bundle.js',
         // filename: '[name].js',
         path: path.resolve(__dirname, './../public/'),
-    },
+    },  
 
     optimization: {
         minimize: false,
@@ -92,5 +93,6 @@ module.exports = {
     // }
 
     plugins: [
+        
     ]
 };

@@ -11,7 +11,7 @@ import { plugins } from '../../../libs-extend/plugin-essentials-main/src';
 
 
 export default class options extends BaseOptions {
-	static name_versiones = 'sl 2.7'
+	static name_versiones = 'sl 2.11'
 	static mainKey = "Sun-Fley";
 
 
@@ -43,12 +43,23 @@ export default class options extends BaseOptions {
 		helperBox: true,
 
 
+
+		bloomEffect: {
+			enable: false,
+			strength: 0.5,
+			radius: 0.,
+			threshold: 0,
+		},
+
 		enablePencill: false,
-		acvaEffect: true,
+		acvaEffect: {
+			enable: false,
+			acvaEffectSampl: 2,
+		},
 		mainEffect: false,
 
 		scaleResolution: .5,
-		acvaEffectSampl: 2,
+
 		iterFbn: 4,
 		iterFbn_2: 1,
 		speedNoise_2: 1.0,

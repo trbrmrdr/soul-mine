@@ -1,12 +1,23 @@
 <head>
 
+
+
     <meta http-equiv="Content-Security-Policy" content="
-default-src 'self' 'unsafe-eval' 'unsafe-inline' data: http://localhost:3000 static: blob:;
-connect-src 'self' o https://www.googleapis.com/ http://localhost:3000 
+default-src 'self' 'unsafe-eval' 'unsafe-inline' data: gap: http://localhost:8080/ static: blob:;
+connect-src 'self'  https://www.googleapis.com/ http://localhost:8080 blob:
 https://cloud-api.yandex.net/ 
 https://*.disk.yandex.net
-https://uploader70j.disk.yandex.net
-;" />
+'self' data:
+https://uploader70j.disk.yandex.net;
+img-src 'self' http://localhost:8080/ data: blob: https://loremflickr.com;
+media-src *" />
+
+
+    <!-- <meta http-equiv="Content-Security-Policy" content="default-src 'self'  https://ssl.gstatic.com 'unsafe-eval'; style-src 'self' 'unsafe-inline'; media-src *"> -->
+
+    <meta http-equiv="Cross-Origin-Embedder-Policy" content="require-corp" />
+    <meta http-equiv="Cross-Origin-Opener-Policy" content="same-origin" />
+
 
     <meta property="og:title" content="Mountains">
     <meta name="description" content="Mountains">
@@ -44,11 +55,13 @@ https://uploader70j.disk.yandex.net
     <script src="js/libs/ternjs/doc_comment.js"></script>
     <script src="js/libs/tern-threejs/threejs.js"></script>
 
-    <script src="js/libs/signals.min.js"></script>
-    <link rel="stylesheet" href="css/main.css"> -->
+    <script src="js/libs/signals.min.js"></script> -->
+    <link rel="stylesheet" href="css/main.css">
 
     <link rel="stylesheet" href="fonts/stylesheet.css">
-    <script src="bundle.js?v=1.4" onload="window.initApp();" defer></script>
+
+    <script src="bundle.js?v=1.24" onload="window.initApp();" defer></script>
+
 </head>
 
 
@@ -59,7 +72,6 @@ https://uploader70j.disk.yandex.net
         <div data-name="Sun-Flye">
 
             <div class="canvas-container">
-                <!-- <div class="gallery-3d-joystickarea" unselectable="on" oncopy="return false"></div> -->
                 <canvas class="canvas"></canvas>
             </div>
         </div>
@@ -81,7 +93,7 @@ https://uploader70j.disk.yandex.net
         <div data-name="Octopus">
 
             <div class="body">
-                <div class="loading">Loading_100%
+                <div class="loading" style="display: none;">Loading_100%
                 </div>
 
 
@@ -100,7 +112,7 @@ https://uploader70j.disk.yandex.net
                 <canvas class="canvas">
             </div>
 
-            <div id="ui-pane">
+            <div id="ui-pane" style="display: none;">
                 <input id="range-1" type="range" min="0" max="100" />
                 <input id="range-1-control" type="range" class="vertical" orient="vertical" style="opacity: 0;" min="0"
                     max="100" step="0.1" value="50" />
@@ -114,11 +126,36 @@ https://uploader70j.disk.yandex.net
             </div>
 
         </div>
+
+
+        <div data-name="GalleryApp">
+
+            <div class="canvas-container">
+                <div class="gallery-3d-joystickarea" unselectable="on" oncopy="return false"></div>
+                <canvas class="canvas"></canvas>
+                <canvas class="canvas" id="gallery-app"></canvas>
+            </div>
+
+        </div>
+
+        <div data-name="ShadowFLuid">
+
+            <div class="canvas-container">
+                <div class="gallery-3d-joystickarea" unselectable="on" oncopy="return false"></div>
+                <canvas class="canvas"></canvas>
+                <canvas class="canvas" id="gallery-app"></canvas>
+            </div>
+
+        </div>
     </div>
 
-    <div class="buttons-proj" style="display: none;">
+    <div class="full_back" id="desc_err">
+        <div class="desc"></div>
+    </div>
 
-        <div class="_btn" data-name="Octopus">
+    <div class="buttons-proj">
+
+        <!-- <div class="_btn" data-name="Octopus">
             Octopus
             <div class="stroke"></div>
             <div class="blur"></div>
@@ -148,9 +185,47 @@ https://uploader70j.disk.yandex.net
             Work
             <div class="stroke"></div>
             <div class="blur"></div>
-        </div>
+        </div> -->
     </div>
 
+
+    <style>
+        .loading {
+
+            font-family: 'DotGothic16';
+            padding-top: 20px;
+            overflow-x: hidden;
+            overflow-y: hidden;
+            padding-left: 20px;
+            padding-right: 20px;
+
+            font-size: 60px;
+            white-space: normal;
+
+            @media screen and (min-width: 1920px) {
+                font-size: 90px;
+            }
+
+            @media screen and (max-width: 600px) {
+                font-size: 10vw;
+            }
+
+        }
+    </style>
+
+   
+    <div id="loader" class="full_back">
+        <svg width="300px" height="200px" viewBox="0 0 187.3 93.7" preserveAspectRatio="xMidYMid meet"
+            style="left: 50vw; top: 50vh; position: absolute; transform: translate(-50%, -50%) matrix(1, 0, 0, 1, 0, 0);">
+            <path stroke="#ededed" id="outline" fill="none" stroke-width="4" stroke-linecap="round"
+                stroke-linejoin="round" stroke-miterlimit="10"
+                d="M93.9,46.4c9.3,9.5,13.8,17.9,23.5,17.9s17.5-7.8,17.5-17.5s-7.8-17.6-17.5-17.5c-9.7,0.1-13.3,7.2-22.1,17.1 				c-8.9,8.8-15.7,17.9-25.4,17.9s-17.5-7.8-17.5-17.5s7.8-17.5,17.5-17.5S86.2,38.6,93.9,46.4z" />
+            <path id="outline-bg" opacity="0.05" fill="none" stroke="#ededed" stroke-width="4" stroke-linecap="round"
+                stroke-linejoin="round" stroke-miterlimit="10"
+                d="				M93.9,46.4c9.3,9.5,13.8,17.9,23.5,17.9s17.5-7.8,17.5-17.5s-7.8-17.6-17.5-17.5c-9.7,0.1-13.3,7.2-22.1,17.1 				c-8.9,8.8-15.7,17.9-25.4,17.9s-17.5-7.8-17.5-17.5s7.8-17.5,17.5-17.5S86.2,38.6,93.9,46.4z" />
+        </svg>
+        <!-- <a href="https://codepen.io/suez/pen/ogmMOM" target="_blank" class="check-out">Jump loader</a> -->
+    </div>
 
 
 

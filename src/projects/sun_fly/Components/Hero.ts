@@ -91,7 +91,7 @@ export class Hero extends Group {
 
         Object.values(object_gltf.parser.json.images).forEach((obj_uri: { uri: "" }) => {
             const uri = obj_uri.uri;
-            if (!only_text.includes(uri)) return;
+            // if (!only_text.includes(uri)) return;
             addTexture(uri, object_gltf.parser.options.path + uri)
         })
 
@@ -104,8 +104,8 @@ export class Hero extends Group {
             // 	object.material = material
             //   }
             apply_KHR_Material(object, object_gltf.parser.json.images, textures, {
-                // depthTest: true,
-                // depthWrite: true,
+                depthTest: true,
+                depthWrite: true,
 
             }, true);
         })
@@ -114,13 +114,13 @@ export class Hero extends Group {
 
         //@ts-ignore
         object.scene.scale.set(4, 4, 4)
-        // const scale = 0.1
-        // //@ts-ignore
-        // object.scene.scale.set(scale, scale, scale)
+        const scale = 0.1
+        //@ts-ignore
+        object.scene.scale.set(scale, scale, scale)
         //@ts-ignore
         object.scene.rotation.y = PI_HALF;
         //@ts-ignore
-        object.scene.position.y = 0.4;
+        object.scene.position.y = 1.5;
 
         //@ts-ignore
         this.helperBox.from.material.opacity = 0.;

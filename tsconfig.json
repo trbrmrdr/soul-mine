@@ -35,6 +35,7 @@
         // "Resources/ExamplePencilLines",
         "helper_mounth",
         "src/projects/_*",
+        "./../libs",
         // "extLibs"
     ]
 }

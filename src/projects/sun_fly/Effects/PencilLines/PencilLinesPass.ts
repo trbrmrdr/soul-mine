@@ -1,5 +1,5 @@
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass'
-import type { Scene, WebGLRenderer } from 'three'
+import type { Camera, Scene, WebGLRenderer } from 'three'
 import {
   HalfFloatType,
   MeshNormalMaterial,
@@ -18,8 +18,9 @@ export class PencilLinesPass extends Pass {
 
   surfaceBuffer: WebGLRenderTarget
 
+  camera: Camera = options.camera
   scene: Scene
-  constructor(scene: Scene, width: number, height: number) {
+  constructor(scene: Scene, width: number, height: number, near = 0.01, far = 10000) {
     super()
     this.scene = scene
 
@@ -42,8 +43,8 @@ export class PencilLinesPass extends Pass {
 
     this.normalMaterial = new MeshNormalMaterial()
 
-    this.material.uniforms.uCameraNear.value = options.camera.near
-    this.material.uniforms.uCameraFar.value = options.camera.far
+    this.material.uniforms.uCameraNear.value = near
+    this.material.uniforms.uCameraFar.value = far
   }
 
   render(
@@ -58,7 +59,7 @@ export class PencilLinesPass extends Pass {
     const overrideMaterialValue = this.scene.overrideMaterial
 
     this.scene.overrideMaterial = this.normalMaterial
-    renderer.render(this.scene, options.camera)
+    renderer.render(this.scene, this.camera)
     this.scene.overrideMaterial = overrideMaterialValue
 
     this.material.uniforms.uDiffuse.value = readBuffer.texture
