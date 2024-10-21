@@ -2,9 +2,7 @@
     /* "files": [
         "./libs/"
     ], */
-
     "compilerOptions": {
-    
         "noImplicitAny": false,
         // "target": "es5",
         "moduleResolution": "node",
@@ -16,7 +14,6 @@
         // "allowSyntheticDefaultImports": true,
         "checkJs": false,
         // "sourceMap": true,
-        
         // "strictNullChecks": false,
         // "baseUrl": ".",
         "target": "ES6",
@@ -29,13 +26,17 @@
         // "strict": true,
         // "forceConsistentCasingInFileNames": true,
         // "noEmit": false,
+        "paths": {
+            "three": [
+                "../../libs/three.js/src/Three"
+            ]
+        }
     },
-
     "exclude": [
         // "Resources/ExamplePencilLines",
         "helper_mounth",
         "src/projects/_*",
         "./../libs",
         // "extLibs"
-    ]
+    ],
 }

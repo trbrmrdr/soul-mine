@@ -202,6 +202,12 @@ export function apply_KHR_Material(object: Object3D, key_texture: {}, textures: 
       transparent: transparent,
 
       alphaTest: material.alphaTest,
+      //@ts-ignore
+      transmission: parameters.transmission,
+      //@ts-ignore
+      sheen: parameters.sheen,
+      //@ts-ignore
+      sheenRoughness: parameters.sheenRoughness,
       // alphaMap: map_alpha,
 
       depthTest: true,

@@ -59,8 +59,8 @@ export default class AssetLoader_sf extends BaseAssetLoader {
     static override  sources = [
         {
             name: 'bird',
-            // src: `assets/sun_fly/bird/glb_common_kingfisher/scene.gltf`+fCache,
-            src: `assets/sun_fly/04- Humpback.Whale/model.gltf` + fCache,
+            src: `assets/sun_fly/bird/glb_common_kingfisher/scene.gltf` + fCache,
+            // src: `assets/sun_fly/04- Humpback.Whale/model.gltf` + fCache,
         },
         // {
         //     name: 'three',
@@ -75,7 +75,7 @@ export default class AssetLoader_sf extends BaseAssetLoader {
     }
 
 
-    public static load(callback: () => void, traverseObj = null, no_traverse = false) {
+    public static load(callback: () => void, traverseObj = () => { }, no_traverse = true) {
         Object.keys(AssetLoader_sf.three_map).forEach(name => {
 
             // const conf = AssetLoader_sf.three_map[name]

@@ -185,6 +185,10 @@ export class Keyboard {
         this.controls = new OrbitControls(camera, this.domElement);
         // this.controls = new PointerLockControls(camera, this.domElement);
 
+        //this.controls.enableDamping = true;
+        //this.controls.minDistance = 0.1;
+        //this.controls.maxDistance = 50;
+
         // this.orbitControl.target.copy(options.base.cameraPersp.target)
         // camera.position.copy(objV3Get(options.base.cameraPersp.position))
     }

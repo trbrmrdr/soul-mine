@@ -21,8 +21,8 @@ function iOS() {
 }
 
 export const isIOS = /iPad|iPhone|iPod/.test(navigator.platform)
-	|| (navigator.platform === 'MacIntel' /* && navigator.maxTouchPoints > 1 */)
-	|| (navigator.userAgent.includes("Mac") /* && "ontouchend" in document */)
+    || (navigator.platform === 'MacIntel' /* && navigator.maxTouchPoints > 1 */)
+    || (navigator.userAgent.includes("Mac") /* && "ontouchend" in document */)
 
 
 
@@ -52,8 +52,16 @@ function fract(x) { return x - Math.floor(x); }
 function RandFloat(i: number) { return (fract(Math.sin(i) * 43758.5453)); }
 function RandInt(i: number) { return Math.floor(100000.0 * RandFloat(i)); }
 
-function RandFT(from, to) {
-    return from + (to - from) * Math.random();
+function RandFT(from, to, sign = false) {
+    if (sign) {
+        var _sign = Math.sign(from)
+        from = Math.abs(from)
+    }
+    var ret = from + (to - from) * Math.random();
+    if (sign) {
+        ret = Math.abs(ret) * _sign
+    }
+    return ret 
 }
 
 function insertElement(arr, element, position) {

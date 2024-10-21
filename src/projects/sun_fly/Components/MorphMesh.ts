@@ -3,7 +3,8 @@ import { Camera, Color, DoubleSide, Mesh, PerspectiveCamera, ShaderMaterial, Vec
 import * as THREE from 'three';
 
 
-import { RESOLUTION, px, width_plane } from "../config";
+
+import { conf_many, } from "../config";
 import { monkeyPatch } from "../../../helper/ShaderHelpers";
 import { PI_HALF, isInvalid } from "../../../helper/Math";
 import { ft } from "../../../helper/Easing";
@@ -52,8 +53,8 @@ export class MorphMesh extends THREE.Group {
     rtTexture: THREE.WebGLRenderTarget | null = null
 
     mesh = new Mesh(new PlaneGeometry(
-        width_plane, width_plane,
-        RESOLUTION, RESOLUTION,
+        conf_many.width_plane, conf_many.width_plane,
+        conf_many.RESOLUTION, conf_many.RESOLUTION,
         // true
     ),
         new ShaderMaterial({
@@ -146,7 +147,7 @@ float displaceLight(vec3 pos){
 
     vec3 tangent = orthogonal(normal);
     vec3 bitangent = normalize(cross(normal, tangent));
-    float offset=${width_plane / RESOLUTION};
+    float offset=${conf_many.width_plane / conf_many.RESOLUTION};
     vec3 neighbour1 = position + tangent * offset;
     vec3 neighbour2 = position + bitangent * offset;
     vec3 displacedNeighbour1 = neighbour1 + normal * displaceLight(neighbour1);
@@ -175,8 +176,8 @@ float displaceLight(vec3 pos){
     );
 
     meshTexture = new Mesh(new PlaneGeometry(
-        width_plane, width_plane,
-        RESOLUTION, RESOLUTION,
+        conf_many.width_plane, conf_many.width_plane,
+        conf_many.RESOLUTION, conf_many.RESOLUTION,
     ),
         new ShaderMaterial({
             uniforms: this.mesh.material.uniforms,
@@ -256,21 +257,36 @@ float displaceLight(vec3 pos){
     )
 
     sceneRTT = new THREE.Scene();
-    cameraRTT = new THREE.OrthographicCamera(-width_plane / 2, width_plane / 2, width_plane / 2, -width_plane / 2, 2000, -2000);
+    cameraRTT = new THREE.OrthographicCamera(-conf_many.width_plane / 2, conf_many.width_plane / 2, conf_many.width_plane / 2, -conf_many.width_plane / 2, 2000, -2000);
 
 
-    saveConfig() { options.Set('morphMesh_config', this.config); }
+    saveConfig() {
+        // debugger
+        console.log("save in ", this.config.shaderMat.amplitude)
+        this.config = options.Set('morphMesh_config', this.config);
+    }
 
     constructor() {
         super()
         // this.saveConfig();
-        // console.log(this.config, "___")
-        this.config = options.Read('morphMesh_config', this.config);
-        console.log(this.config)
-        this.position.x = width_plane * 0.3;
+        this.config = options.Get('morphMesh_config', this.config);
+        Object.keys(this.config.shaderMat).forEach(key => {
+            if (Object.keys(this.shaderMat.uniforms).includes(key)) {
+
+                var place = this.shaderMat.uniforms[key]
+                if (place.value instanceof Color) {
+
+                    place.value = new Color(this.config.shaderMat[key])
+                } else {
+                    place.value = this.config.shaderMat[key]
+                }
+
+            }
+        })
+        this.position.x = conf_many.width_plane * 0.3;
         // examplePlaneMesh.castShadow = true;
         this.mesh.rotateX(-PI_HALF);
-        // this.meshSun.position.x=width_plane*0.5;
+        // this.meshSun.position.x=conf_many.width_plane*0.5;
         // examplePlaneMesh.position.y = -500;
         this.add(this.mesh);
         //########################################
@@ -287,7 +303,7 @@ float displaceLight(vec3 pos){
         //текстура в которую рендерится высоты
 
         this.rtTexture = new THREE.WebGLRenderTarget(
-            RESOLUTION, RESOLUTION,
+            conf_many.RESOLUTION, conf_many.RESOLUTION,
             {
                 minFilter: THREE.NearestFilter,
                 magFilter: THREE.NearestFilter,
@@ -295,7 +311,7 @@ float displaceLight(vec3 pos){
             });
 
         this.rtMesh = new Mesh(
-            new PlaneGeometry(width_plane, width_plane, 1, 1),
+            new PlaneGeometry(conf_many.width_plane, conf_many.width_plane, 1, 1),
             new THREE.MeshBasicMaterial({
                 side: DoubleSide,
 
@@ -336,7 +352,7 @@ float displaceLight(vec3 pos){
         const n = to.clone().sub(from).normalize();
         const len = to.distanceTo(from)
 
-        const cnt = len / width_plane * RESOLUTION;
+        const cnt = len / conf_many.width_plane * conf_many.RESOLUTION;
 
 
         // console.log('-', from, to)
@@ -377,8 +393,8 @@ float displaceLight(vec3 pos){
     convertToMesh(pos: Vector3) {
         var tmp = pos.clone()
             .sub(this.position)
-            .add(new Vector3(width_plane / 2, 0, width_plane / 2))
-            .multiplyScalar(1. / width_plane)
+            .add(new Vector3(conf_many.width_plane / 2, 0, conf_many.width_plane / 2))
+            .multiplyScalar(1. / conf_many.width_plane)
             .multiplyScalar(this.rtTexture.width)
 
         tmp.z = (this.rtTexture.width - tmp.z);
@@ -411,8 +427,8 @@ float displaceLight(vec3 pos){
     getPosInMesh(pos: Vector3, renderer: THREE.WebGLRenderer = this._prevRenderer): Vector3 {
         if (!renderer) return new Vector3();
         var posInNet = pos.clone();
-        posInNet.x = Math.round(posInNet.x / px) * px
-        posInNet.z = Math.round(posInNet.z / px) * px
+        posInNet.x = Math.round(posInNet.x / conf_many.px) * conf_many.px
+        posInNet.z = Math.round(posInNet.z / conf_many.px) * conf_many.px
 
         var tmp = this.convertToMesh(posInNet);
 
@@ -440,9 +456,9 @@ float displaceLight(vec3 pos){
                 const posY = ft(-1., 1., len) * this.config.shaderMat.amplitude
 
                 this.groundPoints.push(new Vector3(
-                    posInNet.x + (j - half_count) * px,
+                    posInNet.x + (j - half_count) * conf_many.px,
                     posY,
-                    posInNet.z + (half_count - i) * px
+                    posInNet.z + (half_count - i) * conf_many.px
                 ))
                 if (isInvalid(posY)) {
                     debugger
@@ -583,8 +599,8 @@ float displaceLight(vec3 pos){
         this.shaderMat.uniforms.uDPosMap_time.value = this.dPosMap_time.clone();
 
         this.shaderMat.uniforms.uTexture_height.value = this.rtTexture.texture;
-        this.shaderMat.uniforms.uTexture_size.value = width_plane;
-        this.shaderMat.uniforms.uTexture_px.value = px;
+        this.shaderMat.uniforms.uTexture_size.value = conf_many.width_plane;
+        this.shaderMat.uniforms.uTexture_px.value = conf_many.px;
         // this.toImage(renderer);
 
         // if (!this.read)
@@ -604,7 +620,7 @@ float displaceLight(vec3 pos){
 
     can: HTMLCanvasElement | null = null
     _timer = -1
-    toImage(renderer: THREE.WebGLRenderer, x = 0, y = 0, width = RESOLUTION, height = RESOLUTION) {
+    toImage(renderer: THREE.WebGLRenderer, x = 0, y = 0, width = conf_many.RESOLUTION, height = conf_many.RESOLUTION) {
         const _floor_width = width;
         const _floor_height = height;
         let pixels = new Uint8Array(_floor_width * _floor_height * 4);
@@ -706,8 +722,6 @@ float displaceLight(vec3 pos){
 
     update_uniform() {
 
-        this.config.shaderMat.amplitude = this.shaderMat.uniforms.amplitude.value;
-
         this.config.shaderMat.diffuse = "#" + this.shaderMat.uniforms.diffuse.value.getHexString();
 
         // 	S.Set("backColor", ev.value);
@@ -728,8 +742,9 @@ float displaceLight(vec3 pos){
         this.config.shaderMat.uDistortionStrength = this.shaderMat.uniforms.uDistortionStrength.value;
         this.config.shaderMat.uDisplacementFrequency = this.shaderMat.uniforms.uDisplacementFrequency.value;
         this.config.shaderMat.uDisplacementStrength = this.shaderMat.uniforms.uDisplacementStrength.value;
-        // console.log("save", this.config)
+        // console.log("save", this.config.shaderMat.amplitude)
         this.saveConfig();
+        // console.log("af save", this.config.shaderMat.amplitude)
     }
 
 
@@ -758,8 +773,8 @@ float displaceLight(vec3 pos){
         if (this.shaderMat.uniforms.metalness) {
             folderWaver.addInput(this.shaderMat.uniforms.metalness, 'value', { label: 'metalness', min: -1, max: 2 }).on('change', update_uniform);
             folderWaver.addInput(this.shaderMat.uniforms.roughness, 'value', { label: 'roughness', min: 0, max: 1 }).on('change', update_uniform);
-            folderWaver.addInput(this.shaderMat.uniforms.amplitude, 'value', { label: 'amplitude', min: 0, max: 3 }).on('change', update_uniform);
         }
+        folderWaver.addInput(this.shaderMat.uniforms.amplitude, 'value', { label: 'amplitude', min: 0, max: 3 }).on('change', update_uniform);
         folderWaver.addInput(this.shaderMat.uniforms.frequency, 'value', { label: 'frequency', min: 0, max: 1.25 }).on('change', update_uniform);
         folderWaver.addInput(this.shaderMat.uniforms.speed, 'value', { label: 'speed', min: 0, max: 2 }).on('change', update_uniform);
 

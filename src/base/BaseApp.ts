@@ -1,6 +1,8 @@
 import { AmbientLight, Camera, Clock, Color, Euler, Group, Light, OrthographicCamera, PerspectiveCamera, Scene, SpotLight, Vector2, Vector3 } from "three";
 
 import { EffectComposer, Pass } from "three/examples/jsm/postprocessing/EffectComposer";
+
+// import * as THREE from './../../../libs/three.js/build/three.module';
 import * as THREE from 'three';
 
 import { BladeApi, FolderApi } from "tweakpane";
@@ -31,7 +33,9 @@ export type AppParam = {
 
     disableBase?: boolean | null,
 
-    processLoader?: Function | null
+    processLoader?: Function | null,
+
+    render?: THREE.Renderer | null
 }
 
 export class BaseApp {
@@ -42,7 +46,8 @@ export class BaseApp {
     // document.body.appendChild(this.stats.dom)
     composer: EffectComposer | null
 
-    renderer: THREE.WebGLRenderer
+    renderer: THREE.Renderer
+    get webGLRenderer(): THREE.WebGLRenderer { return this.renderer as THREE.WebGLRenderer; }
     scene: Scene
 
     mainGroup = new Group();
@@ -77,11 +82,16 @@ export class BaseApp {
         this.scene.add(this.mainGroup);
         // this.scene.add(new THREE.AxesHelper(5))
 
-        this.renderer = new THREE.WebGLRenderer({
+        this.renderer = param.render ?? new THREE.WebGLRenderer({
             antialias: param.antialias ?? true,
             canvas: this.canvas
         });
-        this.renderer.setPixelRatio(window.devicePixelRatio);
+
+
+
+        //@ts-ignore
+        if (this.renderer?.setPixelRatio) this.renderer.setPixelRatio(window.devicePixelRatio);
+
         // this.render.setSize(window.innerWidth, window.innerHeight);
         // this.render.setClearColor("#000000",1);
 
@@ -148,7 +158,8 @@ export class BaseApp {
         this.enableRender = false;
 
         this.scene.removeFromParent();
-        this.renderer.dispose();
+        //@ts-ignore
+        if (this.renderer.dispose) this.renderer.dispose();
         this.keyboard?.dispose();
         // this.scene.add(new THREE.AxesHelper(5))
 
@@ -281,6 +292,7 @@ export class BaseApp {
         // //@ts-ignore
         // this.camera.updateProjectionMatrix();
 
+        
         this.renderer.setSize(this.width, this.height);
         // this.composer.reset();
         this.composer?.setSize(this.width * this.options.base.scaleResolution, this.height * this.options.base.scaleResolution);
@@ -517,10 +529,10 @@ export class BaseApp {
 
 
 
+        applyBloom(options.bloomEffect.enable);
         applyAqua(options.acvaEffect.enable);
         applyPencil(options.enablePencill);
         applyMain(options.mainEffect);
-        applyBloom(options.bloomEffect.enable);
         return effectGroup;
     }
     initGUIEnd() {

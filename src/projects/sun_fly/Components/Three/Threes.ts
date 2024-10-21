@@ -12,7 +12,7 @@ import { multiplyQuaternions } from "../../../../helper/GeometryMath";
 import options from "../../options";
 import { FolderApi } from "tweakpane";
 import { dE, easeInOutExpo, easeInQuad, easeOutCirc, easeOutElastic, easeOutSine, ftHalf, normalizePercent } from "../../../../helper/Easing";
-import { CNT_PARTICLES, CNT_PARTICLES_GRASS, px, width_plane, width_plane_half } from "../../config";
+import { conf_many, } from "../../config";
 import { MorphMesh } from "../MorphMesh";
 import { Box } from "../../../../../Resources/ExamplePencilLines/src/pencil-lines/Box";
 import { apply_KHR_Material, hexToVec4Color } from "../../../../helper/ThreeHelper";
@@ -194,7 +194,7 @@ ${require('./../shaders/MorphMesh/displace.glsl')}
 	});
 
 
-	initWeed(width = width_plane, particles = CNT_PARTICLES_GRASS): Group {
+	initWeed(width = conf_many.width_plane, particles = conf_many.CNT_PARTICLES_GRASS): Group {
 		//Define base geometry that will be instanced. We use a plane for an individual blade of grass
 		var base_geometry = new EditsPlaneGeometry(_config_three.tree.w, _config_three.tree.h, 1, joints);
 		this.base_geometry = base_geometry;
@@ -304,7 +304,7 @@ ${require('./../shaders/MorphMesh/displace.glsl')}
 		//Show base geometry
 		this.add(base_blade);
 
-		let half_w3 = new Vector3(width_plane * 0.5, width_plane * 0.5, width_plane * 0.5)
+		let half_w3 = new Vector3(conf_many.width_plane * 0.5, conf_many.width_plane * 0.5, conf_many.width_plane * 0.5)
 		mesh.geometry.boundingBox = new Box3(half_w3.clone().multiplyScalar(-1), half_w3.clone());
 		mesh.geometry.boundingSphere = new Sphere(new Vector3(), half_w3.x * 2)
 		return this;
@@ -377,8 +377,8 @@ ${require('./../shaders/MorphMesh/displace.glsl')}
 		// this.green_mat.uniforms.uDpos.value = morphMesh.position.clone();	
 
 		this.material.uniforms.uTexture_height.value = morphMesh.rtTexture.texture;
-		this.material.uniforms.uTexture_size.value = width_plane;
-		this.material.uniforms.uTexture_px.value = px;
+		this.material.uniforms.uTexture_size.value = conf_many.width_plane;
+		this.material.uniforms.uTexture_px.value = conf_many.px;
 
 		// this.green_mat.uniforms.uColor_1.value = hexToVec4Color(this.config.tree.color_1);
 		// this.green_mat.uniforms.uColor_2.value = hexToVec4Color(this.config.tree.color_2);

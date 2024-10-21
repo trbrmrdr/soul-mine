@@ -3,11 +3,11 @@ import { BufferGeometry, Group } from "three"
 import { addTexture, textures } from "../../../base/TextureLoader"
 import options from "../options"
 import { MorphMesh } from './MorphMesh';
-import { CNT_PARTICLES, px, RESOLUTION, width_plane } from '../config';
+import { conf_many } from '../config';
 
 
 import { PI_HALF } from '../../../helper/Math';
-import { easeOutBack, easeOutCirc, normalizePercent, sinft } from '../../../helper/Easing';
+import { easeOutCirc, sinft } from '../../../helper/Easing';
 import { Hero } from './Hero';
 import { objV3Get } from '../../../helper/ThreeHelper';
 
@@ -15,8 +15,7 @@ import { objV3Get } from '../../../helper/ThreeHelper';
 export default class Particle extends Group {
 
     geometry: BufferGeometry = null
-    count: number = CNT_PARTICLES
-    count_fedge = Math.floor(Math.sqrt(this.count / 2));
+
     // widthRtMesh;
     points: THREE.Points = null
 
@@ -105,14 +104,24 @@ export default class Particle extends Group {
 
     }
 
-    init(morpMesh: MorphMesh) {
+    count: number /* = CNT_PARTICLES */
+    count_fedge: number /* = Math.floor(Math.sqrt(this.count / 2)); */
+
+    init(morpMesh: MorphMesh, count = conf_many.CNT_PARTICLES_t) {
+        if (this.cameraRTT) {
+            // this.cameraRTT.dispose();
+        }
+        this.count = count;
+        this.count_fedge = Math.floor(Math.sqrt(this.count / 2));
+        this.cameraRTT = new THREE.OrthographicCamera(-this.count_fedge / 2, this.count_fedge / 2, this.count_fedge / 2, -this.count_fedge / 2, 2000, -2000);
+
         this.initRTTexture(morpMesh)
         this.initGeometry()
         return this;
     }
 
     sceneRTT = new THREE.Scene();
-    cameraRTT = new THREE.OrthographicCamera(-this.count_fedge / 2, this.count_fedge / 2, this.count_fedge / 2, -this.count_fedge / 2, 2000, -2000);
+    cameraRTT: THREE.OrthographicCamera//= new THREE.OrthographicCamera(-this.count_fedge / 2, this.count_fedge / 2, this.count_fedge / 2, -this.count_fedge / 2, 2000, -2000);
 
     rtMesh_debug: THREE.Mesh | null = null
     rtTexture: THREE.WebGLRenderTarget | null = null
@@ -238,9 +247,9 @@ export default class Particle extends Group {
         const idArray = new Uint32Array(this.count)
 
         for (let i = 0; i < this.count; i++) {
-            positionArray[i * 3 + 0] = (Math.random() - 0.5) * width_plane
+            positionArray[i * 3 + 0] = (Math.random() - 0.5) * conf_many.width_plane
             positionArray[i * 3 + 1] = Math.random();
-            positionArray[i * 3 + 2] = (Math.random() - 0.5) * width_plane
+            positionArray[i * 3 + 2] = (Math.random() - 0.5) * conf_many.width_plane
 
             progressArray[i] = Math.random()
 
@@ -266,10 +275,10 @@ export default class Particle extends Group {
 
     test_mesh: THREE.Object3D = null
 
-    initGUI() {
+    initGUI(name = "Particle") {
 
         const folderWaver = options.gui.addFolder({
-            title: "Particle",
+            title: name,
             expanded: false
         });
 
@@ -316,8 +325,8 @@ export default class Particle extends Group {
 
 
         this.material.uniforms.uTexture_height.value = morphMesh.rtTexture.texture;
-        this.material.uniforms.uTexture_size.value = width_plane;
-        this.material.uniforms.uTexture_px.value = px;
+        this.material.uniforms.uTexture_size.value = conf_many.width_plane;
+        this.material.uniforms.uTexture_px.value = conf_many.px;
         this.material.uniforms.uHeight.value = this.config.particle.Height;
 
 

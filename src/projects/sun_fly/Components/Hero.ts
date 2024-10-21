@@ -20,6 +20,7 @@ import { textures_old } from "../config";
 
 export class Hero extends Group {
 
+    name: string = "Hero"
     reload = false;
 
     //чисто пример кода - неиспользуется
@@ -107,6 +108,12 @@ export class Hero extends Group {
                 depthTest: true,
                 depthWrite: true,
 
+                //@ts-ignore
+                transmission: 0.,
+                sheen: 1.,
+                //@ts-ignore
+                sheenRoughness: 1
+
             }, true);
         })
 
@@ -114,13 +121,22 @@ export class Hero extends Group {
 
         //@ts-ignore
         object.scene.scale.set(4, 4, 4)
-        const scale = 0.1
-        //@ts-ignore
-        object.scene.scale.set(scale, scale, scale)
         //@ts-ignore
         object.scene.rotation.y = PI_HALF;
         //@ts-ignore
         object.scene.position.y = 1.5;
+
+
+        // const scale = 0.4
+
+        const scale = 4.
+        //@ts-ignore
+        object.scene.position.y = .5;
+        //@ts-ignore
+        object.scene.scale.set(scale, scale, scale)
+
+
+
 
         //@ts-ignore
         this.helperBox.from.material.opacity = 0.;

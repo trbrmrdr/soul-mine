@@ -11,10 +11,10 @@ import { multiplyQuaternions } from "../../../../helper/GeometryMath";
 import options from "../../options";
 import { FolderApi } from "tweakpane";
 import { dE, easeInCubic, easeInOutExpo, easeInOutQuad, easeInQuad, easeInSine, easeOutBack, easeOutCirc, easeOutElastic, easeOutSine, ftHalf, normalizePercent } from "../../../../helper/Easing";
-import { CNT_PARTICLES, CNT_PARTICLES_GRASS,  px, width_plane, width_plane_half } from "../../config";
+import { conf_many } from "../../config";
 import { MorphMesh } from "../MorphMesh";
 import { Box } from "../../../../../Resources/ExamplePencilLines/src/pencil-lines/Box";
-import {  hexToVec4Color } from "../../../../helper/ThreeHelper";
+import { hexToVec4Color } from "../../../../helper/ThreeHelper";
 import { addTexture, textures } from "../../../../base/TextureLoader";
 import AssetLoader_sf from "../../AssetLoader_sf.js";
 import { fract, PI_HALF, PI_TWO, RandFT } from "../../../../helper/Math";
@@ -30,9 +30,9 @@ export default class Three extends Group {
 
 
 	dPos = new Vector3(
-		(Math.random() - 0.5) * width_plane,
+		(Math.random() - 0.5) * conf_many.width_plane,
 		0,
-		width_plane * RandFT(-0.25, 0.25),
+		conf_many.width_plane * RandFT(-0.25, 0.25),
 	)
 
 	base_scale = 0.4
@@ -216,7 +216,7 @@ export default class Three extends Group {
 		}
 	}
 
-	update(delta, morphMesh: MorphMesh, speed,scale) {
+	update(delta, morphMesh: MorphMesh, speed, scale) {
 		this.mixer?.update(delta);
 
 		let pos = this.dPos.clone()
@@ -227,11 +227,11 @@ export default class Three extends Group {
 			).multiplyScalar(speed))
 		// ).multiply(new Vector3(morphMesh.dPosMap_time.x, 0, morphMesh.dPosMap_time.y)))
 
-		let prc_plane = fract((pos.x + width_plane_half) / width_plane);
-		pos.x = prc_plane * width_plane - width_plane_half
-		pos.z = fract((pos.z + width_plane_half) / width_plane) * width_plane - width_plane_half
+		let prc_plane = fract((pos.x + conf_many.width_plane_half) / conf_many.width_plane);
+		pos.x = prc_plane * conf_many.width_plane - conf_many.width_plane_half
+		pos.z = fract((pos.z +conf_many. width_plane_half) / conf_many.width_plane) * conf_many.width_plane - conf_many.width_plane_half
 
-		// pos.x = width_plane_half-0.1;
+		// pos.x = conf_many.width_plane_half-0.1;
 		if (this.name == "dreamweaver_tree-yellow") {
 			// console.log(prc_plane)
 		}
@@ -258,7 +258,7 @@ export default class Three extends Group {
 		// this.scene.scale.set(scale_y,scale_y,scale_y)
 
 		// if (prc_plane >= 0.999) {
-		// 	this.dPos.x = (Math.random() - 0.5) * width_plane;
+		// 	this.dPos.x = (Math.random() - 0.5) * conf_many.width_plane;
 		// }
 
 		this.position.copy(pos);

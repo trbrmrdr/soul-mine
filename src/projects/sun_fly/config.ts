@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial";
 import { makeGradientAndLight } from "./Effects/Graidents/andLight";
 import { addTexture } from "../../base/TextureLoader";
+import options from "./options";
 
 // import vertexSource from './../Effects/vertex.glsl';
 // import fragmentSource from './../Effects/fragment.glsl';
@@ -138,22 +139,58 @@ const material = {
 }
 
 
-const width_plane = 50;
-const RESOLUTION = width_plane * 50
+interface ConfMany {
+    width_plane?: number | null// 100,
+    RESOLUTION?: number | null// 100 * 50,
+    CNT_PARTICLES_t?: number | null// 100 * 100,
+    CNT_PARTICLES_b?: number | null// 100 * 100,
+    CNT_PARTICLES_GRASS?: number | null// 100 * 100 * 14,
+    px?: number | null// -1,
+    DR?: number | null// 200,
+    width_plane_half?: number | null// -1
+}
+var conf_many = {
+    width_plane: 100,
+    RESOLUTION: 100 * 50,
+    CNT_PARTICLES_t: 100 * 100,
+    CNT_PARTICLES_b: 100 * 100,
+    CNT_PARTICLES_GRASS: 100 * 100 * 14,
+
+
+    px: -1,
+    DR: 200,
+    width_plane_half: -1
+}
+
+//@ts-ignore
+conf_many = options.init().Read("-conf_many", conf_many, true);
+export function setSizeMany(conf: ConfMany = null) {
+
+    console.log("-set size plane", conf);
+
+    conf_many.RESOLUTION = conf?.RESOLUTION || conf_many.RESOLUTION;
+    conf_many.width_plane = conf?.width_plane || conf_many.width_plane;
+    conf_many.CNT_PARTICLES_t = conf?.CNT_PARTICLES_t || conf_many.CNT_PARTICLES_t//conf_many.width_plane * conf_many.width_plane;
+    conf_many.CNT_PARTICLES_b = conf?.CNT_PARTICLES_b || conf_many.CNT_PARTICLES_b//conf_many.width_plane * conf_many.width_plane;
+    conf_many.CNT_PARTICLES_GRASS = conf?.CNT_PARTICLES_GRASS || conf_many.CNT_PARTICLES_GRASS//conf_many.width_plane * conf_many.width_plane * 14;
+
+    conf_many.width_plane_half = conf_many.width_plane * 0.5;
+
+    conf_many.px = conf_many.width_plane / conf_many.RESOLUTION;
+    conf_many = options.Set("-conf_many", conf_many);
+}
+
+setSizeMany()
 // const width_plane = 30;
 // const RESOLUTION = 300
 
 // const width_plane = 40;
 // const RESOLUTION = 600;
 
-const CNT_PARTICLES = width_plane * width_plane ;
-// const CNT_PARTICLES_GRASS = width_plane * width_plane * 4000*2.;
-const CNT_PARTICLES_GRASS = width_plane * width_plane * 14;
-// const CNT_PARTICLES_GRASS = 1;
 
 
 
 
-const px = width_plane / RESOLUTION
-const width_plane_half = width_plane * 0.5;
-export { width_plane, material, px, RESOLUTION, CNT_PARTICLES, CNT_PARTICLES_GRASS, width_plane_half };
+
+
+export { conf_many, material };

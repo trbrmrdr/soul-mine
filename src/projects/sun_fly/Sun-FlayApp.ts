@@ -30,7 +30,7 @@ import { MountainsGUI } from '../mountains/Mountain/MountainsGUI';
 import { MountainLine } from '../mountains/Mountain/MountainLine';
 
 import { BaseApp } from '../../base/BaseApp';
-import { width_plane } from './config';
+import { conf_many, setSizeMany } from './config';
 import { Lights } from '../../base/Lights';
 import { objV3Get } from '../../helper/ThreeHelper';
 import { Keyboard } from '../../base/Keyboard';
@@ -41,18 +41,31 @@ import Grass from './Components/Grass';
 import { Threes } from './Components/Three/Threes';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass';
 import { fullScreen } from '../../helper/WebFunc';
+import { throws } from 'assert';
+import { visibleLoader } from '../..';
+
 
 
 export default class SunFlyApp extends BaseApp {
 
-	morph_mesh: MorphMesh | null = new MorphMesh()
-	particle: Particle | null = new Particle();
-	particle2: Particle | null = new Particle("2", true);
-
-	hero: Hero | null = new Hero();
-	skyBox: SkyBox | null = new SkyBox();
-	grass: Grass | null = new Grass();
-	threes: Threes | null = new Threes();
+	_make_object = () => {
+		return [
+			this.morph_mesh = new MorphMesh(),
+			this.particle = new Particle(),
+			this.particle2 = new Particle("2", true),
+			this.hero = new Hero(),
+			this.skyBox = new SkyBox(),
+			this.grass = new Grass(),
+			this.threes = new Threes(),
+		]
+	}
+	morph_mesh: MorphMesh | null;
+	particle: Particle | null;
+	particle2: Particle | null;
+	hero: Hero | null;
+	skyBox: SkyBox | null;
+	grass: Grass | null;
+	threes: Threes | null;
 
 	transformControls: TransformControls | null
 
@@ -81,7 +94,7 @@ export default class SunFlyApp extends BaseApp {
 
 		this.layerBloom.set(1)
 		// this.renderer.sortObjects= false;
-		this.composer = new EffectComposer(this.renderer);
+		this.composer = new EffectComposer(this.webGLRenderer);
 		this.randerPass = new RenderPass(this.scene, this.targetCamera);
 		this.composer.addPass(this.randerPass);
 		// this.composer.addPass(new PencilLinesPass(this.scene, this.width, this.height))
@@ -91,13 +104,21 @@ export default class SunFlyApp extends BaseApp {
 		this.groupHelpers.add(new THREE.GridHelper(400));
 		this.groupHelpers.visible = false;
 		this.scene.add(this.groupHelpers);
+		try {
+			this._make_object();
 
-
-		this.morph_mesh && this.mainGroup.add(this.morph_mesh);
-		this.hero && this.mainGroup.add(this.hero.init(this.mainGroup, this.canvas, this.perspectCamera));
-		this.skyBox && this.mainGroup.add(this.skyBox);
-		this.grass && this.mainGroup.add(this.grass.initWeed());
-
+			this.morph_mesh && this.mainGroup.add(this.morph_mesh);
+			this.hero && this.mainGroup.add(this.hero.init(this.mainGroup, this.canvas, this.perspectCamera));
+			this.skyBox && this.mainGroup.add(this.skyBox);
+			this.grass && this.mainGroup.add(this.grass.initWeed());
+		} catch (ex) {
+			console.log(ex);
+			
+			setSizeMany({
+				RESOLUTION:conf_many.RESOLUTION - conf_many.DR
+			})
+			throw new Error(`${ex} \n set conf_many.RESOLUTION ${conf_many.RESOLUTION}`);
+		}
 
 
 
@@ -116,10 +137,10 @@ export default class SunFlyApp extends BaseApp {
 		this.updateGlobalSizeCamera();
 
 
-		this.particle && this.mainGroup.add(this.particle.init(this.morph_mesh));
+		this.particle && this.mainGroup.add(this.particle.init(this.morph_mesh, conf_many.CNT_PARTICLES_t));
 		this.particle?.initGUI();
-		this.particle2 && this.mainGroup.add(this.particle2.init(this.morph_mesh));
-		this.particle2?.initGUI();
+		this.particle2 && this.mainGroup.add(this.particle2.init(this.morph_mesh, conf_many.CNT_PARTICLES_t));
+		this.particle2?.initGUI("Particle bot");
 
 
 
@@ -143,7 +164,7 @@ export default class SunFlyApp extends BaseApp {
 
 
 			this.param.processLoader(true);
-		}, () => { }, true)
+		})
 
 
 	}
@@ -207,21 +228,60 @@ export default class SunFlyApp extends BaseApp {
 
 		//@ts-ignore
 		const effectGroup = this.addEffect(this.options.base);
-		effectGroup.addInput(options.base, 'iterFbn', { min: 0, max: 12, step: 1 }).on('change', (ev) => {
-			this.options.saveBase();
-		})
-		effectGroup.addInput(options.base, 'speedNoise', { min: 0, max: 4, step: 0.01 }).on('change', (ev) => {
-			this.options.saveBase();
+		// effectGroup.addInput(options.base, 'iterFbn', { min: 0, max: 12, step: 1 }).on('change', (ev) => {
+		// 	this.options.saveBase();
+		// })
+		// effectGroup.addInput(options.base, 'speedNoise', { min: 0, max: 4, step: 0.01 }).on('change', (ev) => {
+		// 	this.options.saveBase();
+		// })
+
+		// effectGroup.addInput(options.base, 'iterFbn_2', { min: 1, max: 7, step: 1 }).on('change', (ev) => {
+		// 	this.options.saveBase();
+		// })
+
+		// effectGroup.addInput(options.base, 'speedNoise_2', { min: 0, max: 4, step: 0.1 }).on('change', (ev) => {
+		// 	this.options.saveBase();
+		// })
+
+		const startRealod = (duration = 1500, msg) => {
+			var del = 100;
+			var timeout = setInterval(() => {
+				duration -= del;
+				if (duration <= 0) {
+					clearInterval(timeout);
+					location.reload()
+					return
+				}
+				visibleLoader(false, `${msg}\nrefresh after ${duration}ms`)
+			}, del)
+		}
+		options.gui.addInput(conf_many, "RESOLUTION", { min: 5, max: 1000, step: 1 }).on('change', (ev) => {
+			visibleLoader(false, `Set RESOLUTION ${ev.value}`)
+			setSizeMany();
+			startRealod(1500, `Set RESOLUTION ${ev.value}`);
 		})
 
-		effectGroup.addInput(options.base, 'iterFbn_2', { min: 1, max: 7, step: 1 }).on('change', (ev) => {
-			this.options.saveBase();
-		})
 
-		effectGroup.addInput(options.base, 'speedNoise_2', { min: 0, max: 4, step: 0.1 }).on('change', (ev) => {
-			this.options.saveBase();
+		options.gui.addInput(conf_many, "width_plane", { min: 5, max: 1000, step: 1 }).on('change', (ev) => {
+			visibleLoader(false, `Set width_plane ${ev.value}`)
+			setSizeMany();
+			startRealod(1500, `Set width_plane ${ev.value}`);
 		})
-
+		options.gui.addInput(conf_many, "CNT_PARTICLES_t", { label: "partic-t", min: 100, max: 1e+5, step: 1 }).on('change', (ev) => {
+			visibleLoader(false, `Set CNT_PARTICLES_t ${ev.value}`)
+			setSizeMany();
+			startRealod(1500, `Set CNT_PARTICLES_t ${ev.value}`);
+		})
+		options.gui.addInput(conf_many, "CNT_PARTICLES_b", { label: "partic_b", min: 100, max: 1e+5, step: 1 }).on('change', (ev) => {
+			visibleLoader(false, `Set CNT_PARTICLES_b ${ev.value}`)
+			setSizeMany();
+			startRealod(1500, `Set CNT_PARTICLES_b ${ev.value}`);
+		})
+		options.gui.addInput(conf_many, "CNT_PARTICLES_GRASS", { label: "prt_grass", min: 100, max: 1e+6, step: 1 }).on('change', (ev) => {
+			visibleLoader(false, `Set CNT_PARTICLES_GRASS ${ev.value}`)
+			setSizeMany();
+			startRealod(1500, `Set CNT_PARTICLES_GRASS ${ev.value}`);
+		})
 		this.initGUIEnd()
 	}
 
@@ -429,7 +489,7 @@ export default class SunFlyApp extends BaseApp {
 		}
 
 		this.skyBox?.update(this.delta);
-		this.morph_mesh?.draw(this.renderer, elapsed, this.hero, this.camera)
+		this.morph_mesh?.draw(this.webGLRenderer, elapsed, this.hero, this.camera)
 
 		if (this.hero) {
 			this.hero.update(this.morph_mesh, this.camera, this.delta);
@@ -442,12 +502,12 @@ export default class SunFlyApp extends BaseApp {
 		this.threes?.update(this.delta, elapsed, this.morph_mesh);
 		this.grass?.update(this.morph_mesh);
 
-		this.particle?.update(this.renderer, elapsed, this.morph_mesh, this.hero);
-		this.particle2?.update(this.renderer, elapsed, this.morph_mesh, this.hero);
+		this.particle?.update(this.webGLRenderer, elapsed, this.morph_mesh, this.hero);
+		this.particle2?.update(this.webGLRenderer, elapsed, this.morph_mesh, this.hero);
 
 
-		this.renderer.setRenderTarget(null);
-		this.renderer.clear();
+		this.webGLRenderer.setRenderTarget(null);
+		this.webGLRenderer.clear();
 
 		// if (this.composer) {
 		// 	// //_______bloom layer	 
@@ -479,7 +539,7 @@ var exampleRect: Mesh;
 function addTextureRect(textureName = "./assets/example.jpeg"): THREE.Object3D {
 	exampleRect = new Mesh(
 
-		new PlaneGeometry(width_plane, (800 / 1280) * width_plane),
+		new PlaneGeometry(conf_many.width_plane, (800 / 1280) * conf_many.width_plane),
 		new MeshBasicMaterial({
 			// color: 0x004500,
 

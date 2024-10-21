@@ -124,13 +124,14 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     col = clamp(clamp(col * .9 + .1, 0., 1.) * col2, 0., 1.);
     // paper color and grain
     // col = col * vec3(.93, 0.93, 0.85) * mix(texture(backMap, fragCoord.xy / Res.xy).xyz, vec3(1.2), .7) + .15 * getRand(pos0 * 2.5).x;
-    col = col * vec3(.13, 0.43, 0.85) + .15 * getRand(pos0 * 2.5).x;
+    // col = col * vec3(.13, 0.43, 0.85) + .15 * getRand(pos0 * 2.5).x;
     // col = col + .915 * getRand(pos0 * 2.5).x;
     // vignetting
     float r = length((fragCoord - Res.xy * .5) / Res.x);
     float vign = 1. - r * r * r * r;
-
+    vign *= 0.25;
     fragColor = vec4(col * vign, 1.0);
+    fragColor = vec4(col, 1.0);
 
     // fragColor = texture2D(tDiffuse, fragCoord.xy/Res.xy);
 }

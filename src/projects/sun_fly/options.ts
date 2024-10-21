@@ -5,14 +5,14 @@ import { Pane, TpPluginBundle } from 'tweakpane';
 
 import BaseOptions from '../../base/BaseOptions';
 import { PI_HALF } from '../../helper/Math';
-import { RESOLUTION, width_plane } from './config';
+import { conf_many } from './config';
 import { plugins } from '../../../libs-extend/plugin-essentials-main/src';
 
 
 
 export default class options extends BaseOptions {
-	static name_versiones = 'sl 2.11'
-	static mainKey = "Sun-Fley";
+	static name_versiones = 'sl 2.14'
+	static mainKey = "Sun-Flay";
 
 
 	static base = {
@@ -57,7 +57,6 @@ export default class options extends BaseOptions {
 			acvaEffectSampl: 2,
 		},
 		mainEffect: false,
-
 		scaleResolution: .5,
 
 		iterFbn: 4,
@@ -137,13 +136,17 @@ export default class options extends BaseOptions {
 	};
 
 
+	static _inited = false
 	static init(): options {
+		if (this._inited) return this;
+		this._inited = true;
+		// debugger
 		var force_clear = false;
 		// force_clear = true;
 
 		super.init(force_clear, () => {
 			// SS.writeLocalStorage(require('./../Base/base_setup_og.json'));
-
+			debugger
 			this.clearCache(true);
 			// SS.writeLocalStorage(require('./../Base/base_setup_test.json'));
 			// this.writeLocalStorage(require('./saves/light.json'));

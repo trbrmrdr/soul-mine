@@ -7,35 +7,39 @@ import { BaseApp } from "./base/BaseApp";
 import S from "./helper/S_Cookies";
 // import SunFlyApp from "./projects/sun_fly/Sun-FlayApp";
 import { createElementFromHTML, extractUppercaseLetters, openLink } from "./helper/WebFunc";
-import GalleryApp from "./projects/gallery/GalleyApp";
+// import GalleryApp from "./projects/gallery/GalleyApp";
 
 // import MountainsApp from "./projects/mountains/MountainsApp";
-import LetaizApp from "./projects/letaiz/LetaizApp";
+// import LetaizApp from "./projects/letaiz/LetaizApp";
 // import LetaizApp_2 from "./projects/letaiz_2/LetaizApp_2";
 // import RSpaceApp from "./projects/room_space/Application";
 // import Octopus from "./projects/octopus/Octopus";
 import Work from "./projects/work/Work";
-import SunFlyApp from "./projects/sun_fly/Sun-FlayApp";
-import Octopus from "./projects/octopus/Octopus";
+// import SunFlyApp from "./projects/sun_fly/Sun-FlayApp";
+// import Octopus from "./projects/octopus/Octopus";
 
-import RSpaceApp from "./projects/room_space/Application";
-import MountainsApp from "./projects/mountains/MountainsApp";
+// import RSpaceApp from "./projects/room_space/Application";
+// import MountainsApp from "./projects/mountains/MountainsApp";
+import Models from "./projects/Models/Models";
 // require("./projects/_shadow_fluid/script.js")
 //@ts-ignore
 window.THREE = THREE;
 
 window['apps'] = {};
 // window['apps']['ShadowFluid'] = ShadowFluid;
-window['apps']['GalleryApp'] = GalleryApp;
-// window['apps']['Mountains'] = MountainsApp;
-window['apps']['Letaiz'] = LetaizApp;
-// // window['apps']['Letaiz'] = LetaizApp_2;
-// window['apps']['RSpace'] = RSpaceApp;
+
+window['apps']['Work'] = Work;
+window['apps']['Models'] = Models;
+
+// window['apps']['GalleryApp'] = GalleryApp;
+// // window['apps']['Mountains'] = MountainsApp;
+// window['apps']['Letaiz'] = LetaizApp;
+// // // window['apps']['Letaiz'] = LetaizApp_2;
+// // window['apps']['RSpace'] = RSpaceApp;
 
 
-window['apps']['Octopus'] = Octopus;
-// window['apps']['Work'] = Work;
-window['apps']['Sun-Flye'] = SunFlyApp;
+// window['apps']['Octopus'] = Octopus;
+// window['apps']['Sun-Flye'] = SunFlyApp;
 
 
 const div_root_proj = document.querySelector(".projects")
@@ -43,9 +47,10 @@ const div_root_btns = document.querySelector(".buttons-proj")
 
 // S.clear();
 
-var name_ruun_proj = S.Get("name_ruun_proj", "GalleryApp")
+var name_ruun_proj = S.Get("name_ruun_proj", "Work")
 
-name_ruun_proj = "ShadowFluid";
+// name_ruun_proj = "ShadowFluid";
+// name_ruun_proj = "ShadowFluid";
 // (div_root_btns as HTMLElement).style.display = "none";
 class BtnProj {
     name = ""
@@ -60,9 +65,9 @@ class BtnProj {
         this.hasStart = this.name == name_ruun_proj;
         this.canvas = projHtmlEl.querySelectorAll("canvas")[0] as HTMLElement
         // console.log(this.name, name_ruun_proj,projHtmlEl,this.canvas)
-        // if(!this.canvas){
-        //     debugger
-        // }
+        if (!this.canvas) {
+            debugger
+        }
         if (this.hasStart) {
             this.start()
         } else {
@@ -94,9 +99,17 @@ class BtnProj {
 
                 // var click_div = div_root_proj
                 var click_div = this.canvas.parentElement?.parentElement || this.canvas.parentElement || this.canvas
+
+                this.canvas
                 // debugger
                 // console.log(this.name,this.canvas,click_div)
-                this.application = new window['apps'][this.name](click_div, this.canvas, (isFinish, process) => {
+                this.application = new window['apps'][this.name](click_div, this.canvas, (isFinish, process, canvas) => {
+                    if (canvas && this.canvas != canvas) {
+                        canvas.classList.add("canvas")
+                        this.canvas.parentElement.appendChild(canvas)
+                        this.canvas.parentElement.removeChild(this.canvas)
+                        this.canvas = canvas;
+                    }
                     const hasProcess = isFinish !== true
                     visibleLoader(hasProcess)
                 });
@@ -128,7 +141,10 @@ class BtnProj {
             } catch (ex) {
                 visibleLoader(false, ex)
                 console.log(ex)
+                debugger
                 curr = null;
+                name_ruun_proj = S.Set("name_ruun_proj", this.name);
+                setTimeout(() => { location.reload() }, 500)
             }
         }, 500)
 
@@ -160,7 +176,7 @@ try {
 } catch (ex) { console.log(ex) }
 
 
-function visibleLoader(visible = true, error_text = null) {
+export function visibleLoader(visible = true, error_text = null) {
     const div_loader = document.getElementById("loader") as HTMLElement;
 
     const desc_err = document.getElementById("desc_err") as HTMLElement;
