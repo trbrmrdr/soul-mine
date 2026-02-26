@@ -5,41 +5,46 @@ import "./../styles/style.scss";
 import * as THREE from 'three';
 import { BaseApp } from "./base/BaseApp";
 import S from "./helper/S_Cookies";
-// import SunFlyApp from "./projects/sun_fly/Sun-FlayApp";
 import { createElementFromHTML, extractUppercaseLetters, openLink } from "./helper/WebFunc";
-// import GalleryApp from "./projects/gallery/GalleyApp";
+// import Work from "./projects/work/Work";
+// import WorkAtr from "./projects/workAtr/WorkAtr";
+// import Work from "./projects/work/Work";
+import SunFlyApp from "./projects/sun_fly/Sun-FlayApp";
+import GalleryApp from "./projects/gallery/GalleyApp";
 
-// import MountainsApp from "./projects/mountains/MountainsApp";
-// import LetaizApp from "./projects/letaiz/LetaizApp";
-// import LetaizApp_2 from "./projects/letaiz_2/LetaizApp_2";
-// import RSpaceApp from "./projects/room_space/Application";
-// import Octopus from "./projects/octopus/Octopus";
-import Work from "./projects/work/Work";
+import MountainsApp from "./projects/mountains/MountainsApp";
+import LetaizApp from "./projects/letaiz/LetaizApp";
+// // import LetaizApp_2 from "./projects/letaiz_2/LetaizApp_2";
+// // import RSpaceApp from "./projects/room_space/Application";
+import Octopus from "./projects/octopus/Octopus";
+
 // import SunFlyApp from "./projects/sun_fly/Sun-FlayApp";
 // import Octopus from "./projects/octopus/Octopus";
 
 // import RSpaceApp from "./projects/room_space/Application";
 // import MountainsApp from "./projects/mountains/MountainsApp";
-import Models from "./projects/Models/Models";
-// require("./projects/_shadow_fluid/script.js")
+// import Models from "./projects/Models/Models";
+import ShadowFluid from "./projects/shadow_fluid/ShadowFluid";
 //@ts-ignore
 window.THREE = THREE;
 
 window['apps'] = {};
-// window['apps']['ShadowFluid'] = ShadowFluid;
+//@ts-ignore
+window['apps']['ShadowFluid'] = ShadowFluid;
 
-window['apps']['Work'] = Work;
-window['apps']['Models'] = Models;
+// window['apps']['WorkAtr'] = WorkAtr;
+// window['apps']['Work'] = Work;
+// window['apps']['Models'] = Models;
 
-// window['apps']['GalleryApp'] = GalleryApp;
-// // window['apps']['Mountains'] = MountainsApp;
-// window['apps']['Letaiz'] = LetaizApp;
-// // // window['apps']['Letaiz'] = LetaizApp_2;
-// // window['apps']['RSpace'] = RSpaceApp;
+window['apps']['GalleryApp'] = GalleryApp;
+window['apps']['Mountains'] = MountainsApp;
+window['apps']['Letaiz'] = LetaizApp;
+// // window['apps']['Letaiz'] = LetaizApp_2;
+// window['apps']['RSpace'] = RSpaceApp;
 
 
-// window['apps']['Octopus'] = Octopus;
-// window['apps']['Sun-Flye'] = SunFlyApp;
+window['apps']['Octopus'] = Octopus;
+window['apps']['Sun-Flye'] = SunFlyApp;
 
 
 const div_root_proj = document.querySelector(".projects")
@@ -49,8 +54,8 @@ const div_root_btns = document.querySelector(".buttons-proj")
 
 var name_ruun_proj = S.Get("name_ruun_proj", "Work")
 
-// name_ruun_proj = "ShadowFluid";
-// name_ruun_proj = "ShadowFluid";
+// name_ruun_proj = "Letaiz";
+name_ruun_proj = "ShadowFluid";
 // (div_root_btns as HTMLElement).style.display = "none";
 class BtnProj {
     name = ""
@@ -64,7 +69,7 @@ class BtnProj {
         // this.hasStart =  projHtmlEl.dataset['start'] == 'true'
         this.hasStart = this.name == name_ruun_proj;
         this.canvas = projHtmlEl.querySelectorAll("canvas")[0] as HTMLElement
-        // console.log(this.name, name_ruun_proj,projHtmlEl,this.canvas)
+        // console.log(this.name, name_ruun_proj, projHtmlEl, this.canvas)
         if (!this.canvas) {
             debugger
         }
@@ -89,7 +94,11 @@ class BtnProj {
 
         // console.log(this.div_btn)
 
-        visibleLoader();
+        // debugger
+        if (this.name == "ShadowFluid") {
+            window.location.href = '/shadow_fluid/';
+            return;
+        }
         const _tcurr = this;
         setTimeout(() => {
             try {
@@ -213,6 +222,7 @@ export function visibleLoader(visible = true, error_text = null) {
 
 //@ts-ignore
 window.initApp = (name = null) => {
+    // debugger
     if (name) {
         //@ts-ignore
         window['apps'][name].singleInit()

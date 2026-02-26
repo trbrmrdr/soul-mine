@@ -36,6 +36,7 @@
   },
   "dependencies": {
     "@seregpie/three.text-texture": "^3.2.1",
+    "@types/three": "^0.169.0",
     "@youyouzone/shader-loader": "^0.0.8",
     "firebase": "^10.3.0",
     "gsap": "^2.0.2",

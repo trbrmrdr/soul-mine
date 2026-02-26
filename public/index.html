@@ -25,7 +25,7 @@ media-src *" />
     <meta name="viewport" content="width=device-width">
     <meta charset="utf-8">
 
-    <link rel="stylesheet" href="js/libs/codemirror/codemirror.css">
+    <!-- <link rel="stylesheet" href="js/libs/codemirror/codemirror.css">
     <link rel="stylesheet" href="js/libs/codemirror/theme/monokai.css">
     <script src="js/libs/codemirror/codemirror.js"></script>
     <script src="js/libs/codemirror/mode/javascript.js"></script>
@@ -55,13 +55,13 @@ media-src *" />
     <script src="js/libs/ternjs/doc_comment.js"></script>
     <script src="js/libs/tern-threejs/threejs.js"></script>
 
-    <script src="js/libs/signals.min.js"></script>
+    <script src="js/libs/signals.min.js"></script> -->
     <link rel="stylesheet" href="css/main.css">
 
     <link rel="stylesheet" href="fonts/stylesheet.css">
     <!-- <link rel="stylesheet" href="style.css"> -->
 
-    <script src="bundle.js?v=1.37" onload="window.initApp();" defer></script>
+    <script src="bundle.js?v=1.40" onload="window.initApp();" defer></script>
 
 </head>
 
@@ -121,11 +121,14 @@ media-src *" />
         </div>
 
         <div data-name="Work">
-
             <div class="canvas-container">
                 <canvas class="canvas">
             </div>
-
+        </div>
+        <div data-name="WorkAtr">
+            <div class="canvas-container">
+                <canvas class="canvas">
+            </div>
         </div>
 
         <div data-name="Models">
@@ -146,7 +149,7 @@ media-src *" />
 
         </div>
 
-        <div data-name="ShadowFLuid">
+        <div data-name="ShadowFluid">
 
             <div class="canvas-container">
                 <div class="gallery-3d-joystickarea" unselectable="on" oncopy="return false"></div>

@@ -90,9 +90,18 @@ function isInvalid(value: number) {
 }
 
 
+function numberToHexColor(number) {
+    // Ограничиваем число до значений от 0 до 16777215 (0xFFFFFF)
+    number = Math.max(0, Math.min(16777215, number));
+    
+    // Преобразуем число в шестнадцатеричное представление и добавляем ведущие нули, если нужно
+    return `#${number.toString(16).padStart(6, '0').toUpperCase()}`;
+}
+
+
 
 export {
-    TO_RAD, PI_HALF, PI_TWO, isMobile, RandFT,
+    TO_RAD, PI_HALF, PI_TWO, isMobile, RandFT,numberToHexColor,
     RandFloat, RandInt,
     insertElement, MinMax,
     isInvalid,
