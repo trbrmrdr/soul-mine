@@ -21,7 +21,7 @@ import { MainEffectPass } from "../projects/sun_fly/Effects/MainEffect/MainEffec
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass";
 import { PencilLinesPass } from "../projects/sun_fly/Effects/PencilLines/PencilLinesPass";
 import { initEditor } from "./Editor";
-
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
 
 
 export type AppParam = {
@@ -55,6 +55,7 @@ export class BaseApp {
     perspectCamera: PerspectiveCamera
     orthographicCamera: OrthographicCamera
     targetCamera: OrthographicCamera | PerspectiveCamera
+    transformControls: TransformControls | null
 
     keyboard: Keyboard
     sphere: THREE.Mesh | null;
@@ -292,7 +293,7 @@ export class BaseApp {
         // //@ts-ignore
         // this.camera.updateProjectionMatrix();
 
-        
+
         this.renderer.setSize(this.width, this.height);
         // this.composer.reset();
         this.composer?.setSize(this.width * this.options.base.scaleResolution, this.height * this.options.base.scaleResolution);
@@ -651,7 +652,23 @@ export class BaseApp {
     }
 
     checkIntersect(): boolean { return false; }
-
+    _checkMakeTransform() {
+        try {
+            if (!this.options.hasDebug || !this.options.gui.expanded) {
+                this.transformControls?.getHelper()?.removeFromParent();
+                this.transformControls = null;
+                return false;
+            }
+            if (this.transformControls) {
+                if (this.transformControls.camera === this.camera) return;
+                this.transformControls?.getHelper()?.removeFromParent();
+                this.transformControls = null;
+            }
+        } catch (ex) {
+            console.log(ex);
+        }
+        return true;
+    }
 
 
 

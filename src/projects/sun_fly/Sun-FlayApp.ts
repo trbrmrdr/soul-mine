@@ -67,7 +67,6 @@ export default class SunFlyApp extends BaseApp {
 	grass: Grass | null;
 	threes: Threes | null;
 
-	transformControls: TransformControls | null
 
 	groupLines: Group | null;
 	groupHelpers = new Group();
@@ -113,9 +112,9 @@ export default class SunFlyApp extends BaseApp {
 			this.grass && this.mainGroup.add(this.grass.initWeed());
 		} catch (ex) {
 			console.log(ex);
-			
+
 			setSizeMany({
-				RESOLUTION:conf_many.RESOLUTION - conf_many.DR
+				RESOLUTION: conf_many.RESOLUTION - conf_many.DR
 			})
 			throw new Error(`${ex} \n set conf_many.RESOLUTION ${conf_many.RESOLUTION}`);
 		}
@@ -176,17 +175,13 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	makeTransformKontrol() {
-		if (!options.hasDebug) return;
-		if (this.transformControls) {
-			if (this.transformControls.camera === this.camera) return;
-			this.transformControls.removeFromParent();
-			this.transformControls.dispose();
-		}
+		if (!this._checkMakeTransform()) return
+
 		this.transformControls = new TransformControls(this.camera, this.div_click)
 		this.transformControls.setSize(0.5);
 		this.transformControls.setMode('translate');
 		this.transformControls.setSpace('world');
-		this.mainGroup.add(this.transformControls)
+		this.mainGroup.add(this.transformControls.getHelper())
 	}
 
 	// scaleWindowGui: dat.GUI

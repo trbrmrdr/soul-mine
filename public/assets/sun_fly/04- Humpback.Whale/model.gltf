@@ -183230,6 +183230,15 @@
           1.0,
           1.0
         ]
+      },
+      "extensions": {
+        "KHR_materials_specular": {
+          "specularFactor": 1,
+          "specularTexture" : {"index" : 0},
+
+          "specularColorFactor":[ 1.0, 1.0, 1.0 ],
+          "specularColorMap" : {"index" : 0}
+        }
       }
     }
 ,   {
@@ -183267,18 +183276,24 @@
       }
     }
   ],
+  "extensionsRequired": [
+    "KHR_materials_specular"
+  ],
+  "extensionsUsed": [
+    "KHR_materials_specular"
+  ],
   "images": [
     {
-         "uri" : "3f355f1c1bbf45388ebd0bdf0504da87_RGB_Humpbackwhale_spec.png"
+         "uri" : "RGB_Humpbackwhale_spec.png"
     },
     {
-         "uri" : "6a9b98ee083742309093df2c732b3b3e_N_Humpbackwhale_normal.png"
+         "uri" : "N_Humpbackwhale_normal.png"
     },
     {
-         "uri" : "986bc9dbc9834b7080a6cc353cde4b6f_A_Humpbackwhale_diff.png"
+         "uri" : "A_Humpbackwhale_diff.png"
     },
     {
-         "uri" : "b42f683dbf51419abfc9aec3f6329e4c_R_Humpbackwhale_rough.png"
+         "uri" : "R_Humpbackwhale_rough.png"
     }
   ],
   "textures": [

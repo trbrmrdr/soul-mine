@@ -14,7 +14,7 @@ module.exports = merge(common, {
         // client: { overlay: false },
         // stats: 'errors-only',
         // host: '192.168.68.100',
-        // port: 8080,
+        port: 8081,
         // disableHostCheck:true,
         static: {
             directory: path.join(__dirname, './../public'),
