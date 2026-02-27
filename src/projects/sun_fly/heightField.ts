@@ -1,0 +1,120 @@
+import { Vector2, Vector3 } from 'three'
+
+// Scalar helpers mirror the GLSL utility functions used in displace.glsl
+const mod289 = (x: number) => x - Math.floor(x * (1.0 / 289.0)) * 289.0
+const permute = (x: number) => mod289(((x * 34.0) + 1.0) * x)
+const taylorInvSqrt = (r: number) => 1.79284291400159 - 0.85373472095314 * r
+const fade = (t: number) => t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+
+type Vec3 = [number, number, number]
+
+// Direct port of the perlin3d implementation from shaders/partials/perlin3d.glsl
+function perlin3d(P: Vec3): number {
+  let Pi0: Vec3 = [Math.floor(P[0]), Math.floor(P[1]), Math.floor(P[2])]
+  let Pi1: Vec3 = [Pi0[0] + 1.0, Pi0[1] + 1.0, Pi0[2] + 1.0]
+  Pi0 = [mod289(Pi0[0]), mod289(Pi0[1]), mod289(Pi0[2])]
+  Pi1 = [mod289(Pi1[0]), mod289(Pi1[1]), mod289(Pi1[2])]
+
+  const Pf0: Vec3 = [P[0] - Math.floor(P[0]), P[1] - Math.floor(P[1]), P[2] - Math.floor(P[2])]
+  const Pf1: Vec3 = [Pf0[0] - 1.0, Pf0[1] - 1.0, Pf0[2] - 1.0]
+
+  const ix = [Pi0[0], Pi1[0], Pi0[0], Pi1[0]]
+  const iy = [Pi0[1], Pi0[1], Pi1[1], Pi1[1]]
+  const iz0 = [Pi0[2], Pi0[2], Pi0[2], Pi0[2]]
+  const iz1 = [Pi1[2], Pi1[2], Pi1[2], Pi1[2]]
+
+  const permuteVec = (arr: number[]) => arr.map(permute)
+
+  const ixy = permuteVec(ix.map((v, i) => v + iy[i]))
+  const ixy0 = permuteVec(ixy.map((v, i) => v + iz0[i]))
+  const ixy1 = permuteVec(ixy.map((v, i) => v + iz1[i]))
+
+  let gx0 = ixy0.map(v => v / 7.0)
+  let gy0 = gx0.map(v => Math.floor(v) / 7.0 - 0.5)
+  gx0 = gx0.map(v => v - Math.floor(v))
+  let gz0 = gx0.map((v, i) => 0.5 - Math.abs(v) - Math.abs(gy0[i]))
+  const sz0 = gz0.map(v => (v < 0.0 ? 1.0 : 0.0))
+  gx0 = gx0.map((v, i) => v - sz0[i] * ((v < 0.0 ? 1.0 : 0.0) - 0.5))
+  gy0 = gy0.map((v, i) => v - sz0[i] * ((v < 0.0 ? 1.0 : 0.0) - 0.5))
+
+  let gx1 = ixy1.map(v => v / 7.0)
+  let gy1 = gx1.map(v => Math.floor(v) / 7.0 - 0.5)
+  gx1 = gx1.map(v => v - Math.floor(v))
+  let gz1 = gx1.map((v, i) => 0.5 - Math.abs(v) - Math.abs(gy1[i]))
+  const sz1 = gz1.map(v => (v < 0.0 ? 1.0 : 0.0))
+  gx1 = gx1.map((v, i) => v - sz1[i] * ((v < 0.0 ? 1.0 : 0.0) - 0.5))
+  gy1 = gy1.map((v, i) => v - sz1[i] * ((v < 0.0 ? 1.0 : 0.0) - 0.5))
+
+  const g000: Vec3 = [gx0[0], gy0[0], gz0[0]]
+  const g100: Vec3 = [gx0[1], gy0[1], gz0[1]]
+  const g010: Vec3 = [gx0[2], gy0[2], gz0[2]]
+  const g110: Vec3 = [gx0[3], gy0[3], gz0[3]]
+  const g001: Vec3 = [gx1[0], gy1[0], gz1[0]]
+  const g101: Vec3 = [gx1[1], gy1[1], gz1[1]]
+  const g011: Vec3 = [gx1[2], gy1[2], gz1[2]]
+  const g111: Vec3 = [gx1[3], gy1[3], gz1[3]]
+
+  const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+  const norm0 = [g000, g010, g100, g110].map(g => taylorInvSqrt(dot3(g, g)))
+  const norm1 = [g001, g011, g101, g111].map(g => taylorInvSqrt(dot3(g, g)))
+
+  ;[g000, g010, g100, g110].forEach((g, i) => {
+    g[0] *= norm0[i]; g[1] *= norm0[i]; g[2] *= norm0[i]
+  })
+  ;[g001, g011, g101, g111].forEach((g, i) => {
+    g[0] *= norm1[i]; g[1] *= norm1[i]; g[2] *= norm1[i]
+  })
+
+  const Pf0x = Pf0[0], Pf0y = Pf0[1], Pf0z = Pf0[2]
+  const Pf1x = Pf1[0], Pf1y = Pf1[1], Pf1z = Pf1[2]
+
+  const n000 = dot3(g000, [Pf0x, Pf0y, Pf0z])
+  const n100 = dot3(g100, [Pf1x, Pf0y, Pf0z])
+  const n010 = dot3(g010, [Pf0x, Pf1y, Pf0z])
+  const n110 = dot3(g110, [Pf1x, Pf1y, Pf0z])
+  const n001 = dot3(g001, [Pf0x, Pf0y, Pf1z])
+  const n101 = dot3(g101, [Pf1x, Pf0y, Pf1z])
+  const n011 = dot3(g011, [Pf0x, Pf1y, Pf1z])
+  const n111 = dot3(g111, [Pf1x, Pf1y, Pf1z])
+
+  const fade_xyz: Vec3 = [fade(Pf0x), fade(Pf0y), fade(Pf0z)]
+  const mix = (a: number, b: number, t: number) => a + (b - a) * t
+  const n_z0 = [mix(n000, n001, fade_xyz[2]), mix(n010, n011, fade_xyz[2])]
+  const n_z1 = [mix(n100, n101, fade_xyz[2]), mix(n110, n111, fade_xyz[2])]
+  const n_yz0 = mix(n_z0[0], n_z0[1], fade_xyz[1])
+  const n_yz1 = mix(n_z1[0], n_z1[1], fade_xyz[1])
+  const n_xyz = mix(n_yz0, n_yz1, fade_xyz[0])
+
+  return 2.2 * n_xyz
+}
+
+export type HeightParams = {
+  amplitude: number
+  frequency: number
+  speed: Vector2
+  time: number
+  confCameraTarget: Vector3
+}
+
+/**
+ * CPU-side height evaluation that mirrors displace.glsl
+ * localX/localZ are in the morph mesh local plane (x, z) before rotation.
+ */
+export function heightValue(localX: number, localZ: number, params: HeightParams): number {
+  const shiftX = params.time * params.speed.x + params.confCameraTarget.x
+  const shiftZ = params.time * params.speed.y + params.confCameraTarget.z
+  const n = perlin3d([localX * params.frequency + shiftX, 0.0, localZ * params.frequency + shiftZ])
+  return n * params.amplitude
+}
+
+/**
+ * Convenience wrapper: returns world-space Vector3 with Y sampled and X/Z untouched.
+ */
+export function heightAtWorld(pos: Vector3, origin: Vector3, params: HeightParams): Vector3 {
+  const localX = pos.x - origin.x
+  const localZ = pos.z - origin.z
+  const y = heightValue(localX, localZ, params) + origin.y
+  return new Vector3(pos.x, y, pos.z)
+}
+

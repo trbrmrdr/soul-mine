@@ -43,6 +43,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { fullScreen } from '../../helper/WebFunc';
 import { throws } from 'assert';
 import { visibleLoader } from '../..';
+import { GravityField } from './Components/GravityField';
 
 
 
@@ -57,6 +58,7 @@ export default class SunFlyApp extends BaseApp {
 			this.skyBox = new SkyBox(),
 			this.grass = new Grass(),
 			this.threes = new Threes(),
+			// this.gravityField = new GravityField(),
 		]
 	}
 	morph_mesh: MorphMesh | null;
@@ -66,6 +68,7 @@ export default class SunFlyApp extends BaseApp {
 	skyBox: SkyBox | null;
 	grass: Grass | null;
 	threes: Threes | null;
+	gravityField: GravityField | null;
 
 
 	groupLines: Group | null;
@@ -110,6 +113,10 @@ export default class SunFlyApp extends BaseApp {
 			this.hero && this.mainGroup.add(this.hero.init(this.mainGroup, this.canvas, this.perspectCamera));
 			this.skyBox && this.mainGroup.add(this.skyBox);
 			this.grass && this.mainGroup.add(this.grass.initWeed());
+			if (this.gravityField && this.morph_mesh) {
+				this.gravityField.position.copy(this.morph_mesh.position);
+				this.mainGroup.add(this.gravityField);
+			}
 		} catch (ex) {
 			console.log(ex);
 
@@ -499,6 +506,16 @@ export default class SunFlyApp extends BaseApp {
 
 		this.particle?.update(this.webGLRenderer, elapsed, this.morph_mesh, this.hero);
 		this.particle2?.update(this.webGLRenderer, elapsed, this.morph_mesh, this.hero);
+		if (this.gravityField && this.morph_mesh) {
+			this.gravityField.setHeightParams({
+				amplitude: this.morph_mesh.config.shaderMat.amplitude,
+				frequency: this.morph_mesh.config.shaderMat.frequency,
+				speed: this.morph_mesh.config.shaderMat.speed,
+				time: this.morph_mesh.shaderMat.uniforms.time.value,
+				confCameraTarget: this.morph_mesh.shaderMat.uniforms.confCamera_target.value,
+			}, this.morph_mesh.position);
+			this.gravityField.update(this.delta);
+		}
 
 
 		this.webGLRenderer.setRenderTarget(null);

@@ -1,0 +1,35 @@
+путь до проекта ./
+
+Architecture
+
+Toolchain is TypeScript 4.5 + Webpack 5 with Sass, shader/raw loaders, and Firebase deploy scripts, so all builds must go through npm run dev/build for the loaders to work (package.json (line 5), webpack.common.js (line 1), tsconfig.json (line 5)).
+The public shell is a single SPA that pre-defines canvases/buttons for every experience and loads the compiled bundle, so DOM edits belong in index.html (line 70) and global look-and-feel tweaks live in style.scss (line 1).
+index.ts (line 5) imports each project class, attaches it to window.apps, builds selector buttons, persists the last choice via cookies, and swaps canvases while piping progress events into visibleLoader.
+visibleLoader and button wiring keep the UI responsive while long-running GLTF/audio tasks resolve, so failures should continue to go through the same path for consistency (index.ts (line 88), index.ts (line 183)).
+Framework Core
+
+BaseApp is the heart of every experience: it initializes shared Scene/WebGLRenderer, ortho+preset cameras, keyboard handlers, animation loop, and optional EffectComposer with reusable passes (pencil, aqua, main, bloom) plus the built-in Three Editor hook (BaseApp.ts (line 41), BaseApp.ts (line 303), BaseApp.ts (line 417)).
+Common configuration comes from BaseOptions, which wires Tweakpane, stores camera/light/backdrop state in cookies/localStorage under mainKey, and exposes helper getters/setters for saves (BaseOptions.ts (line 7)).
+Camera input, debug toggles, and cache clearing are centralized in Keyboard, and BaseApp.saveCamera persists camera poses whenever the GUI is expanded, so new interactions should pipe through those utilities instead of rolling their own controls (Keyboard.ts (line 17), BaseApp.ts (line 571)).
+Lighting and post-processing are standardized via Lights (ambient + three spot controls with GUI folders) and BaseApp.addEffect, which expects composers to be created once and configured via options folders (Lights.ts (line 24), BaseApp.ts (line 417)).
+Asset plumbing (GLTF+DRACO loaders, cached textures, fullscreen helpers, piracy guard) sits in BaseAssetLoader.ts (line 10), TextureLoader.ts (line 1), WebFunc.ts (line 3), and Safety.ts (line 2), so any new loaders or UX helpers should plug in there.
+Projects
+
+SunFlyApp builds a full world (hero, morph mesh, grass, particles, trees) and demonstrates how to assemble multiple components, load GLTFs, and run custom post-process stacking on top of BaseApp (Sun-FlayApp.ts (line 49)).
+MountainsApp is the heaviest editor-style scene: it exposes spline GUIs, transform controls, heightmap shader material toggles, and ties in UI classes for drawing/editing paths (MountainsApp.ts (line 52)).
+GalleyApp mixes 3D and a custom “Game” engine by handing rendering duties to gallery/core/game while still using BaseApp for helpers/effects, showing how to embed foreign renderers alongside Three (GalleyApp.ts (line 49)).
+LetaizApp is a shader-driven eye/eyelash visualizer that disables keyboard controls, drives uniforms through options.shaderConf, and optionally reacts to audio analysis for animation cues (LetaizApp.ts (line 49), options.ts (line 7)).
+Octopus is a bespoke landing page with scroll-driven animations and GSAP-like helpers, but it still reuses shared helpers and Safety checks for content swapping (Octopus.ts (line 28)).
+ShadowFluid simply redirects into another static build, while folders such as work, workAtr, Models, _fx_hash_ttx, etc., contain experiments that are excluded from TS builds by the _ prefix (ShadowFluid.ts (line 1), tsconfig.json (line 35)).
+Rules
+
+Extend BaseApp (or a subclass) for every scene so camera init, global listeners, and startDraw/processLoader flows remain consistent (BaseApp.ts (line 303)).
+Give each project its own options class extending BaseOptions with a unique mainKey/name_versiones, and remember to register the app both in window.apps and the matching <div data-name> shell (BaseOptions.ts (line 7), options.ts (line 7), index.ts (line 25), index.html (line 70)).
+When loading assets or doing async setup, call the injected processLoader callback and ultimately visibleLoader so the shared spinner/error messaging keeps working (index.ts (line 110), index.ts (line 183)).
+Reuse the shared GUI folders (base options, lights, effects) and honor keyboard shortcuts (Ctrl+C clears storage, D-E-B-U-G/I toggles GUI) to avoid fragmenting debug UX (BaseApp.ts (line 336), Lights.ts (line 186), BaseApp.ts (line 417), Keyboard.ts (line 87)).
+Persist camera/light tweaks via BaseOptions.saveBase / BaseApp.saveCamera rather than writing your own storage code, and keep new Sass/UI elements inside the shared stylesheets so the theme stays unified (BaseOptions.ts (line 79), BaseApp.ts (line 571), style.scss (line 1)).
+Stick to the existing loaders/build scripts when adding assets or deploying; shader imports, GLSL raw text, and Firebase deploys rely on the configured webpack pipeline (BaseAssetLoader.ts (line 27), package.json (line 6)).
+Next Steps
+
+Pick the project you plan to finish (e.g., Sun-Fly or Letaiz), audit its component folder for TODOs/unhooked features, and map them onto the shared BaseApp lifecycle so you know exactly where to plug in new logic.
+Run npm run dev for interactive debugging while you work, and once changes land, exercise the launcher UI (button swapping, loader states) to confirm the shared framework still behaves as expected.

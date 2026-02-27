@@ -560,17 +560,15 @@ export class Hero extends Group {
     };
 
     _isEarth = false;
+    // legacy jump/down kept for reference; height smoothing now uses simple lerp spring
     _isJump = new EventPercent(800);
     _isDown = new EventPercent(2400);
+    private _heightSmoothVel = 0;
     setPos(posYRt: number, pos_to: Vector3 | null = null) {
         // console.log()
         // this.helperBox.from.position.copy(tar)
         const y = posYRt;
-        //!!!!!!!!
-        //так как изменение transform control идёт через объект
-        if (y - 10 <= this.helperBox.from.position.y) {
-            this._cur_posYRt = y;
-        }
+        this._cur_posYRt = y;
 
         if (pos_to) {
             //@ts-ignore
@@ -580,51 +578,17 @@ export class Hero extends Group {
     }
 
     _smooth_update(delta: number) {
-        if (!this._cur_posYRt) return;
+        if (!this._cur_posYRt && this._cur_posYRt !== 0) return;
 
-        if (this._isJump.time_start != -1) {
-            var prc = this._isJump.percent(easeOutSine)
-            // var prc = this._isJump.percent(easeInSine)
-            if (prc >= 1) {
-                this._isJump.stop()
-
-                if (this._isDown.isStop) {
-
-                    this._isDown.start(
-                        this.posHero.clone(),
-                        this.posHero.clone().set(0, this._cur_posYRt, 0),
-                        // this.posHero.clone().add(new Vector3(0, this.confHero.earth.friction.y, 0))
-                    );
-                }
-            }
-            var y = ft(this._isJump.pos_from.y, this._isJump.pos_to.y, prc, easeOutSine)
-            this.posHero.setY(y);
-        }
-
-        if (!this._isDown.isStop) {
-            var prc = this._isDown.percent(easeInOutSine)
-            if (prc >= 1) {
-                this._isDown.stop()
-            }
-            var y = ft(this._isDown.pos_from.y, this._cur_posYRt, prc, easeOutBack)
-            this.posHero.setY(y);
-        }
-
-        if (this._isJump.isStop && this._isDown.isStop) {
-
-            // if (this._cur_posYRt < this.posHero.y) {
-            //     this.posHero.setY(this.posHero.y - this.confHero.earth.friction.y * delta);
-            // }
-
-            this.posHero.setY(this._cur_posYRt);
-        }
-
-        if (this._cur_posYRt > this.posHero.y) {
-            this.posHero.setY(this._cur_posYRt);
-            this._isDown.stop()
-            this._isJump.stop()
-        }
-
+        // critically damped spring toward target height
+        const target = this._cur_posYRt;
+        const y = this.posHero.y;
+        const k = 40; // stiffness
+        const d = 2 * Math.sqrt(k); // critical damping
+        const a = k * (target - y) - d * this._heightSmoothVel;
+        this._heightSmoothVel += a * delta;
+        const newY = y + this._heightSmoothVel * delta;
+        this.posHero.setY(Math.max(newY, target)); // never fall below surface
     }
 
     get posHero(): Vector3 { return this.helperBox.from.position }

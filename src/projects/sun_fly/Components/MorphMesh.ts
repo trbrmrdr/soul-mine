@@ -12,6 +12,7 @@ import { objV3Get } from "../../../helper/ThreeHelper";
 import { Hero } from "./Hero";
 import PlaneGeometry from "../../../helper/PLaneGeometry";
 import options from "../options";
+import { HeightParams, heightAtWorld, heightValue } from "../heightField";
 
 
 // console.log(THREE.ShaderChunk.meshphysical_vert)
@@ -22,6 +23,12 @@ export class MorphMesh extends THREE.Group {
     boxDebug: Mesh | null = null
 
     dPosMap_time = new THREE.Vector2()
+    private smoothShader = {
+        amplitude: 0,
+        frequency: 0,
+        speed: new THREE.Vector2(),
+    }
+    private _prevElapsed = 0;
 
     rtMesh: Mesh | null = null
 
@@ -270,6 +277,16 @@ float displaceLight(vec3 pos){
         super()
         // this.saveConfig();
         this.config = options.Get('morphMesh_config', this.config);
+        // Normalize vector configs that may have been de-serialized into plain objects
+        this.config.shaderMat.speed = new THREE.Vector2(
+            //@ts-ignore
+            this.config.shaderMat.speed.x ?? 0,
+            //@ts-ignore
+            this.config.shaderMat.speed.y ?? 0
+        );
+        this.smoothShader.amplitude = this.config.shaderMat.amplitude;
+        this.smoothShader.frequency = this.config.shaderMat.frequency;
+        this.smoothShader.speed = this.config.shaderMat.speed.clone();
         Object.keys(this.config.shaderMat).forEach(key => {
             if (Object.keys(this.shaderMat.uniforms).includes(key)) {
 
@@ -391,64 +408,59 @@ float displaceLight(vec3 pos){
     }
 
     convertToMesh(pos: Vector3) {
-        var tmp = pos.clone()
-            .sub(this.position)
-            .add(new Vector3(conf_many.width_plane / 2, 0, conf_many.width_plane / 2))
+        // Приводим позицию в плоскость меша (мир -> локаль меша), затем в координаты текстуры
+        const local = pos.clone();
+        this.worldToLocal(local);
+
+        // После worldToLocal плоскость лежит в XY (Z=0), размером width_plane
+        var tmp = local
+            .add(new Vector3(conf_many.width_plane / 2, conf_many.width_plane / 2, 0))
             .multiplyScalar(1. / conf_many.width_plane)
             .multiplyScalar(this.rtTexture.width)
 
-        tmp.z = (this.rtTexture.width - tmp.z);
-        tmp.x = Math.round(tmp.x)
-        tmp.z = Math.round(tmp.z)
-        return tmp
+        // X соответствует локальному X, Y локальному Y -> используем как Z индекса (flip по Y)
+        const texX = Math.round(tmp.x);
+        const texZ = Math.round(this.rtTexture.height - tmp.y);
+        return new Vector3(texX, 0, texZ);
     }
 
     groundPoints: Vector3[] = []
     count_sector = 4
     half_count_sector = Math.round(this.count_sector * 0.5)
     getPosInMeshOne(pos: Vector3, renderer: THREE.WebGLRenderer = this._prevRenderer) {
-        var tmp = this.convertToMesh(pos);
-
-        const read = new Uint8Array(4);
-        renderer.readRenderTargetPixels(this.rtTexture,
-            tmp.x, tmp.z,
-            1, 1, read);
-
-        const len = read[2] / 255.0
-        const posY = ft(-1., 1., len) * this.config.shaderMat.amplitude;
-
-        // console.log(read);
-        return new Vector3(pos.x, posY, pos.z);
+        // CPU evaluation mirrors displace.glsl (faster than reading RT for single sample)
+        const params = this._heightParams();
+        const y = heightValue(pos.x - this.position.x, pos.z - this.position.z, params) + this.position.y;
+        return new Vector3(pos.x, y, pos.z);
     }
 
     _raycaster = new THREE.Raycaster();
     _iterSec = [];
     _intersec: Vector3 | null = null;
     getPosInMesh(pos: Vector3, renderer: THREE.WebGLRenderer = this._prevRenderer): Vector3 {
-        if (!renderer) return new Vector3();
+        // Если нет RT или рендера — fallback на CPU высоту
+        if (!renderer || !this.rtTexture) {
+            const yCpu = this.sampleHeight(pos);
+            return new Vector3(pos.x, yCpu, pos.z);
+        }
+
+        // Чтение маленького блока из RT + пересечение лучом, как в исходной версии
         var posInNet = pos.clone();
         posInNet.x = Math.round(posInNet.x / conf_many.px) * conf_many.px
         posInNet.z = Math.round(posInNet.z / conf_many.px) * conf_many.px
 
         var tmp = this.convertToMesh(posInNet);
 
-        // console.log(posInNet.x+" "+ posInNet.y)
         const count_sector = this.count_sector;
         const half_count = this.half_count_sector;
         const read = new Uint8Array(count_sector * count_sector * 4);
 
         const x = tmp.x - half_count;
         const z = tmp.z - half_count;
-        // console.log(x + " " + z)
         renderer.readRenderTargetPixels(this.rtTexture, x, z, count_sector, count_sector, read);
 
-
-        // this.toImage(renderer, x, z, count_sector, count_sector)
-        var logStr = ""
-
-        var pi = -1;
         this.groundPoints = [];
-        // var logStr = ""
+        var pi = -1;
         for (let i = 0; i < count_sector; ++i) {
             for (let j = 0; j < count_sector; ++j) {
                 pi += 1;
@@ -460,85 +472,76 @@ float displaceLight(vec3 pos){
                     posY,
                     posInNet.z + (half_count - i) * conf_many.px
                 ))
-                if (isInvalid(posY)) {
-                    debugger
-                }
             }
         }
 
-        // this.groundPoints = [...findNearestSurfacePoints(this.groundPoints, pos, null)];
-        // console.log((this.meshSun.geometry as PlaneGeometry).attributes)
-
-        // debugger
-        // return new Vector3(pos.x, posY, pos.z);
-
         this._raycaster.set(
-            pos.clone().setY(this.config.shaderMat.amplitude),
+            pos.clone().setY(this.config.shaderMat.amplitude + this.position.y),
             new Vector3(0, -this.config.shaderMat.amplitude * 2, 0).normalize()
         );
 
         const raycaster = this._raycaster;
 
-        var intersec = new Vector3();
-        var iter = -1;
-        this._iterSec = [];
-        for (let y = 0; y < count_sector - 1; y++) {
-            for (let x = 0; x < count_sector - 1; x++) {
+        var intersec: Vector3 | null = null;
+        for (let y = 0; y < count_sector - 1 && !intersec; y++) {
+            for (let x = 0; x < count_sector - 1 && !intersec; x++) {
                 const pointA = this.groundPoints[y * count_sector + x];
                 const pointB = this.groundPoints[y * count_sector + x + 1];
                 const pointC = this.groundPoints[(y + 1) * count_sector + x];
                 const pointD = this.groundPoints[(y + 1) * count_sector + x + 1];
 
-                iter += 1;
-                var t_inter = raycaster.ray.intersectTriangle(pointA, pointB, pointC, false, new Vector3());
-                if (t_inter) {
-                    intersec = t_inter;
-                    this._iterSec.push(iter)
-                }
-                iter += 1;
-                logStr += " " + (t_inter ? t_inter.y : "-");
-                t_inter = raycaster.ray.intersectTriangle(pointC, pointB, pointD, false, new Vector3());
-                logStr += " " + (t_inter ? t_inter.y : "-");
-                if (t_inter) {
-                    intersec = t_inter;
-                    this._iterSec.push(iter)
-                }
+                intersec = raycaster.ray.intersectTriangle(pointA, pointB, pointC, false, new Vector3()) ||
+                    raycaster.ray.intersectTriangle(pointC, pointB, pointD, false, new Vector3());
             }
-            // if (intersec) break;
         }
 
-        this._intersec = intersec;
-        var y = this.shaderMat.uniforms.amplitude.value;
-        // if (true) {
-        if (intersec) {
-            // debugger
-            y = intersec.y;
-            // y = symY / cntY;
-        } else {
-            console.log("-not-inter")
-            y = pos.y
-            // y = smoothTransitionHeight(this.groundPoints, pos)
+        const yVal = intersec ? intersec.y : this.sampleHeight(pos);
+        this._intersec = intersec ?? undefined;
+        return new Vector3(pos.x, yVal, pos.z);
+    }
+
+    sampleHeight(posWorld: Vector3): number {
+        // Приводим в локальные координаты плоскости (до поворота), чтобы совпасть с GLSL.
+        const local = posWorld.clone();
+        this.worldToLocal(local);
+        const params = this._heightParams();
+        const h = heightValue(local.x, local.y, params); // local.y соответствует исходной оси плоскости
+        return this.position.y + h;
+    }
+
+    sampleNormal(posWorld: Vector3, eps = 0.5): Vector3 {
+        const p = posWorld.clone();
+        const h = this.sampleHeight(p);
+        const hx = this.sampleHeight(p.clone().add(new Vector3(eps, 0, 0)));
+        const hz = this.sampleHeight(p.clone().add(new Vector3(0, 0, eps)));
+        const dx = hx - h;
+        const dz = hz - h;
+        const normal = new Vector3(-dx, 1, -dz).normalize();
+        return normal;
+    }
+
+    private _heightParams(): HeightParams {
+        const speed = this.config.shaderMat.speed.clone();
+        const confTarget = this.shaderMat.uniforms.confCamera_target.value;
+        return {
+            amplitude: this.config.shaderMat.amplitude,
+            frequency: this.config.shaderMat.frequency,
+            speed,
+            time: this.shaderMat.uniforms.time.value,
+            confCameraTarget: (confTarget as THREE.Vector3).clone?.() ?? new THREE.Vector3(),
         }
-        // console.log(logStr)
-        // debugger;
-
-
-        return new Vector3(pos.x,
-            y
-            , pos.z);
-
     }
 
     tmpCameraPos = new Vector3()
 
 
+    
     draw(renderer: THREE.WebGLRenderer, elapsed: number, hero: Hero, camera: Camera) {
-
+        
         this.mesh.visible = this.config.enable;
 
         this._prevRenderer = renderer;
         let confCamera_target = this.shaderMat.uniforms.confCamera_target.value = objV3Get(hero?.confCamera.target).clone();
-        // this.shaderMat.uniforms.confCamera_target.value =  hero.cameraTarget(camera)//objV3Get(hero.confCamera.target).clone();
         let time = this.shaderMat.uniforms.time.value = this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : elapsed;
 
         this.dPosMap_time = new THREE.Vector2(
@@ -567,9 +570,6 @@ float displaceLight(vec3 pos){
         this.config.shaderMat.amplitude = this.shaderMat.uniforms.amplitude.value;
 
         this.config.shaderMat.diffuse = "#" + this.shaderMat.uniforms.diffuse.value.getHexString();
-
-        // 	S.Set("backColor", ev.value);
-        // this.scene.background = new THREE.Color(ev.value);
 
         this.shaderMat.uniforms.roughness.value = this.config.shaderMat.roughness;
         this.shaderMat.uniforms.amplitude.value = this.config.shaderMat.amplitude;
@@ -795,4 +795,3 @@ float displaceLight(vec3 pos){
     }
 
 }
-
