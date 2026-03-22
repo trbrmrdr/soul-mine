@@ -6,7 +6,6 @@ import * as THREE from 'three';
 import { BaseApp } from "./base/BaseApp";
 import S from "./helper/S_Cookies";
 import { createElementFromHTML, extractUppercaseLetters, openLink } from "./helper/WebFunc";
-// import Work from "./projects/work/Work";
 // import WorkAtr from "./projects/workAtr/WorkAtr";
 // import Work from "./projects/work/Work";
 import SunFlyApp from "./projects/sun_fly/Sun-FlayApp";
@@ -15,16 +14,12 @@ import GalleryApp from "./projects/gallery/GalleyApp";
 import MountainsApp from "./projects/mountains/MountainsApp";
 import LetaizApp from "./projects/letaiz/LetaizApp";
 // // import LetaizApp_2 from "./projects/letaiz_2/LetaizApp_2";
-// // import RSpaceApp from "./projects/room_space/Application";
-import Octopus from "./projects/octopus/Octopus";
-
-// import SunFlyApp from "./projects/sun_fly/Sun-FlayApp";
-// import Octopus from "./projects/octopus/Octopus";
-
 // import RSpaceApp from "./projects/room_space/Application";
-// import MountainsApp from "./projects/mountains/MountainsApp";
+import Octopus from "./projects/octopus/Octopus";
 // import Models from "./projects/Models/Models";
 import ShadowFluid from "./projects/shadow_fluid/ShadowFluid";
+import Work from "./projects/work/Work";
+// import WorkParticles from "./projects/work_particle/WorkParticles";
 //@ts-ignore
 window.THREE = THREE;
 
@@ -32,30 +27,31 @@ window['apps'] = {};
 //@ts-ignore
 window['apps']['ShadowFluid'] = ShadowFluid;
 
-// window['apps']['WorkAtr'] = WorkAtr;
 // window['apps']['Work'] = Work;
+// window['apps']['RSpace'] = RSpaceApp;
 // window['apps']['Models'] = Models;
+// window['apps']['WorkParticles'] = WorkParticles;
 
 window['apps']['GalleryApp'] = GalleryApp;
 window['apps']['Mountains'] = MountainsApp;
 window['apps']['Letaiz'] = LetaizApp;
 // // window['apps']['Letaiz'] = LetaizApp_2;
-// window['apps']['RSpace'] = RSpaceApp;
 
 
 window['apps']['Octopus'] = Octopus;
 window['apps']['Sun-Flye'] = SunFlyApp;
-
 
 const div_root_proj = document.querySelector(".projects")
 const div_root_btns = document.querySelector(".buttons-proj")
 
 // S.clear();
 
-var name_ruun_proj = S.Get("name_ruun_proj", "Work")
+var name_ruun_proj = S.Get("name_ruun_proj", "Letaiz")
+if (name_ruun_proj == "ShadowFluid") {
+    name_ruun_proj = "Letaiz";
+}
+// name_ruun_proj = "Work";
 
-// name_ruun_proj = "Letaiz";
-name_ruun_proj = "ShadowFluid";
 // (div_root_btns as HTMLElement).style.display = "none";
 class BtnProj {
     name = ""
@@ -109,7 +105,7 @@ class BtnProj {
                 // var click_div = div_root_proj
                 var click_div = this.canvas.parentElement?.parentElement || this.canvas.parentElement || this.canvas
 
-                this.canvas
+                // this.canvas
                 // debugger
                 // console.log(this.name,this.canvas,click_div)
                 this.application = new window['apps'][this.name](click_div, this.canvas, (isFinish, process, canvas) => {
@@ -165,25 +161,25 @@ var curr: BtnProj = null
 
 var first_name = null
 var finded_name = false
-
-try {
-    //INIT BTN APPS
-    Object.keys(window['apps']).forEach(key => {
-        if (!first_name) first_name = key;
-        finded_name = finded_name || key == name_ruun_proj;
-        var button_div = createElementFromHTML(`<div class="_btn" data-name="${key}">
+if (location.pathname == "/") {
+    try {
+        //INIT BTN APPS
+        Object.keys(window['apps']).forEach(key => {
+            if (!first_name) first_name = key;
+            finded_name = finded_name || key == name_ruun_proj;
+            var button_div = createElementFromHTML(`<div class="_btn" data-name="${key}">
             <div class="title-sm">${extractUppercaseLetters(key)}</div>
             <div class="title">${key}</div>
             <div class="stroke"></div>
             <div class="blur"></div>
         </div>`);
-        div_root_btns.appendChild(button_div)
-    })
-    if (!finded_name) {
-        name_ruun_proj = S.Set("name_ruun_proj", first_name)
-    }
-} catch (ex) { console.log(ex) }
-
+            div_root_btns.appendChild(button_div)
+        })
+        if (!finded_name) {
+            name_ruun_proj = S.Set("name_ruun_proj", first_name)
+        }
+    } catch (ex) { console.log(ex) }
+}
 
 export function visibleLoader(visible = true, error_text = null) {
     const div_loader = document.getElementById("loader") as HTMLElement;
