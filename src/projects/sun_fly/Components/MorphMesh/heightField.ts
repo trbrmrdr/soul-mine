@@ -5,6 +5,8 @@ const mod289 = (x: number) => x - Math.floor(x * (1.0 / 289.0)) * 289.0
 const permute = (x: number) => mod289(((x * 34.0) + 1.0) * x)
 const taylorInvSqrt = (r: number) => 1.79284291400159 - 0.85373472095314 * r
 const fade = (t: number) => t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+const fract = (x: number) => x - Math.floor(x)
+const step = (edge: number, x: number) => (x < edge ? 0.0 : 1.0)
 
 type Vec3 = [number, number, number]
 
@@ -25,25 +27,25 @@ function perlin3d(P: Vec3): number {
 
   const permuteVec = (arr: number[]) => arr.map(permute)
 
-  const ixy = permuteVec(ix.map((v, i) => v + iy[i]))
+  const ixy = permuteVec(permuteVec(ix).map((v, i) => v + iy[i]))
   const ixy0 = permuteVec(ixy.map((v, i) => v + iz0[i]))
   const ixy1 = permuteVec(ixy.map((v, i) => v + iz1[i]))
 
   let gx0 = ixy0.map(v => v / 7.0)
-  let gy0 = gx0.map(v => Math.floor(v) / 7.0 - 0.5)
-  gx0 = gx0.map(v => v - Math.floor(v))
+  let gy0 = gx0.map(v => fract(Math.floor(v) / 7.0) - 0.5)
+  gx0 = gx0.map(v => fract(v))
   let gz0 = gx0.map((v, i) => 0.5 - Math.abs(v) - Math.abs(gy0[i]))
-  const sz0 = gz0.map(v => (v < 0.0 ? 1.0 : 0.0))
-  gx0 = gx0.map((v, i) => v - sz0[i] * ((v < 0.0 ? 1.0 : 0.0) - 0.5))
-  gy0 = gy0.map((v, i) => v - sz0[i] * ((v < 0.0 ? 1.0 : 0.0) - 0.5))
+  const sz0 = gz0.map(v => step(v, 0.0))
+  gx0 = gx0.map((v, i) => v - sz0[i] * (step(0.0, v) - 0.5))
+  gy0 = gy0.map((v, i) => v - sz0[i] * (step(0.0, v) - 0.5))
 
   let gx1 = ixy1.map(v => v / 7.0)
-  let gy1 = gx1.map(v => Math.floor(v) / 7.0 - 0.5)
-  gx1 = gx1.map(v => v - Math.floor(v))
+  let gy1 = gx1.map(v => fract(Math.floor(v) / 7.0) - 0.5)
+  gx1 = gx1.map(v => fract(v))
   let gz1 = gx1.map((v, i) => 0.5 - Math.abs(v) - Math.abs(gy1[i]))
-  const sz1 = gz1.map(v => (v < 0.0 ? 1.0 : 0.0))
-  gx1 = gx1.map((v, i) => v - sz1[i] * ((v < 0.0 ? 1.0 : 0.0) - 0.5))
-  gy1 = gy1.map((v, i) => v - sz1[i] * ((v < 0.0 ? 1.0 : 0.0) - 0.5))
+  const sz1 = gz1.map(v => step(v, 0.0))
+  gx1 = gx1.map((v, i) => v - sz1[i] * (step(0.0, v) - 0.5))
+  gy1 = gy1.map((v, i) => v - sz1[i] * (step(0.0, v) - 0.5))
 
   const g000: Vec3 = [gx0[0], gy0[0], gz0[0]]
   const g100: Vec3 = [gx0[1], gy0[1], gz0[1]]
@@ -99,12 +101,14 @@ export type HeightParams = {
 
 /**
  * CPU-side height evaluation that mirrors displace.glsl
- * localX/localZ are in the morph mesh local plane (x, z) before rotation.
+ * localX/localZ are in world XZ relative to mesh origin.
+ * Z is inverted to match shader space because displace() samples point.y
+ * before the mesh is rotated to XZ plane.
  */
 export function heightValue(localX: number, localZ: number, params: HeightParams): number {
   const shiftX = params.time * params.speed.x + params.confCameraTarget.x
   const shiftZ = params.time * params.speed.y + params.confCameraTarget.z
-  const n = perlin3d([localX * params.frequency + shiftX, 0.0, localZ * params.frequency + shiftZ])
+  const n = perlin3d([localX * params.frequency + shiftX, 0.0, (-localZ) * params.frequency + shiftZ])
   return n * params.amplitude
 }
 
@@ -117,4 +121,3 @@ export function heightAtWorld(pos: Vector3, origin: Vector3, params: HeightParam
   const y = heightValue(localX, localZ, params) + origin.y
   return new Vector3(pos.x, y, pos.z)
 }
-

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BufferGeometry, Group } from "three"
 import { addTexture, textures } from "../../../base/TextureLoader"
 import options from "../options"
-import { MorphMesh } from './MorphMesh';
+import { MorphMesh } from './MorphMesh/MorphMesh';
 import { conf_many } from '../config';
 
 

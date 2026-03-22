@@ -13,7 +13,7 @@ import options from "../options";
 import { FolderApi } from "tweakpane";
 import { easeInOutExpo, easeOutCirc, ftHalf } from "../../../helper/Easing";
 import { conf_many } from "../config";
-import { MorphMesh } from "./MorphMesh";
+import { MorphMesh } from "./MorphMesh/MorphMesh";
 import { Box } from "../../../../Resources/ExamplePencilLines/src/pencil-lines/Box";
 import { hexToVec4Color } from "../../../helper/ThreeHelper";
 import { addTexture } from "../../../base/TextureLoader";

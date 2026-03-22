@@ -4,15 +4,15 @@ import * as THREE from 'three';
 
 
 
-import { conf_many, } from "../config";
-import { monkeyPatch } from "../../../helper/ShaderHelpers";
-import { PI_HALF, isInvalid } from "../../../helper/Math";
-import { ft } from "../../../helper/Easing";
-import { objV3Get } from "../../../helper/ThreeHelper";
-import { Hero } from "./Hero";
-import PlaneGeometry from "../../../helper/PLaneGeometry";
-import options from "../options";
-import { HeightParams, heightAtWorld, heightValue } from "../heightField";
+import { conf_many, } from "../../config";
+import { monkeyPatch } from "../../../../helper/ShaderHelpers";
+import { PI_HALF, isInvalid } from "../../../../helper/Math";
+import { ft } from "../../../../helper/Easing";
+import { objV3Get } from "../../../../helper/ThreeHelper";
+import { Hero } from "../Hero";
+import PlaneGeometry from "../../../../helper/PLaneGeometry";
+import options from "../../options";
+import { HeightParams, heightAtWorld, heightValue } from "./heightField";
 
 
 // console.log(THREE.ShaderChunk.meshphysical_vert)
@@ -122,12 +122,12 @@ export class MorphMesh extends THREE.Group {
                 header: `
                     // adapted from http://tonfilm.blogspot.com/2007/01/calculate-normals-in-shader.html
 
-${require('./shaders/MorphMesh/noise.glsl')}
-${require('./shaders/partials/perlin3d.glsl')}
-${require('./shaders/partials/perlin4d.glsl')}
+${require('./../shaders/MorphMesh/noise.glsl')}
+${require('./../shaders/partials/perlin3d.glsl')}
+${require('./../shaders/partials/perlin4d.glsl')}
 
-${require('./shaders/MorphMesh/displace.glsl')}
-${require('./shaders/MorphMesh/displace_text.glsl')}
+${require('./../shaders/MorphMesh/displace.glsl')}
+${require('./../shaders/MorphMesh/displace_text.glsl')}
 
 
 float displaceLight(vec3 pos){
@@ -198,12 +198,12 @@ float displaceLight(vec3 pos){
     
     
 
-    ${require('./shaders/MorphMesh/noise.glsl')}
+    ${require('./../shaders/MorphMesh/noise.glsl')}
 
-    ${require('./shaders/partials/perlin3d.glsl')}
-    ${require('./shaders/partials/perlin4d.glsl')}
+    ${require('./../shaders/partials/perlin3d.glsl')}
+    ${require('./../shaders/partials/perlin4d.glsl')}
 
-    ${require('./shaders/MorphMesh/displace.glsl')}
+    ${require('./../shaders/MorphMesh/displace.glsl')}
 
                    void main() {
                        vUv = uv;
@@ -229,12 +229,12 @@ float displaceLight(vec3 pos){
                 float offset = 0.5;
 
         
-        ${require('./shaders/MorphMesh/noise.glsl')}
+        ${require('./../shaders/MorphMesh/noise.glsl')}
 
-        ${require('./shaders/partials/perlin3d.glsl')}
-        ${require('./shaders/partials/perlin4d.glsl')}
+        ${require('./../shaders/partials/perlin3d.glsl')}
+        ${require('./../shaders/partials/perlin4d.glsl')}
 
-        ${require('./shaders/MorphMesh/displace.glsl')}
+        ${require('./../shaders/MorphMesh/displace.glsl')}
 
                 void main() {
                     // vec3 position = vPosition;
@@ -439,10 +439,10 @@ float displaceLight(vec3 pos){
     _intersec: Vector3 | null = null;
     getPosInMesh(pos: Vector3, renderer: THREE.WebGLRenderer = this._prevRenderer): Vector3 {
         // Если нет RT или рендера — fallback на CPU высоту
-        if (!renderer || !this.rtTexture) {
+        // if (!renderer || !this.rtTexture) {
             const yCpu = this.sampleHeight(pos);
             return new Vector3(pos.x, yCpu, pos.z);
-        }
+        // }
 
         // Чтение маленького блока из RT + пересечение лучом, как в исходной версии
         var posInNet = pos.clone();
@@ -501,11 +501,11 @@ float displaceLight(vec3 pos){
     }
 
     sampleHeight(posWorld: Vector3): number {
-        // Приводим в локальные координаты плоскости (до поворота), чтобы совпасть с GLSL.
-        const local = posWorld.clone();
-        this.worldToLocal(local);
+        // CPU path should mirror displace(): x and z in world space relative to mesh origin.
+        const localX = posWorld.x - this.position.x;
+        const localZ = posWorld.z - this.position.z;
         const params = this._heightParams();
-        const h = heightValue(local.x, local.y, params); // local.y соответствует исходной оси плоскости
+        const h = heightValue(localX, localZ, params);
         return this.position.y + h;
     }
 
@@ -779,17 +779,18 @@ float displaceLight(vec3 pos){
         folderWaver.addInput(this.shaderMat.uniforms.speed, 'value', { label: 'speed', min: 0, max: 2 }).on('change', update_uniform);
 
 
-        folderWaver.addInput(this.shaderMat.uniforms.cameraDens, 'value', { label: 'cameraDens', min: -10, max: 10 }).on('change', update_uniform);
-        folderWaver.addInput(this.shaderMat.uniforms.cameraDensDepth, 'value', { label: 'cameraDensDepth', min: 0, max: 2 }).on('change', update_uniform);
-        folderWaver.addInput(this.shaderMat.uniforms.cameraDensSize, 'value', { label: 'cameraDensSize', min: -1, max: 3 }).on('change', update_uniform);
-        folderWaver.addInput(this.shaderMat.uniforms.cameraRad, 'value', { label: 'cameraRad', min: 0, max: 60 }).on('change', update_uniform);
+        // //забыл что тут - в коде неисопльзуйется (пока просто уберы из gui)
+        // folderWaver.addInput(this.shaderMat.uniforms.cameraDens, 'value', { label: 'cameraDens', min: -10, max: 10 }).on('change', update_uniform);
+        // folderWaver.addInput(this.shaderMat.uniforms.cameraDensDepth, 'value', { label: 'cameraDensDepth', min: 0, max: 2 }).on('change', update_uniform);
+        // folderWaver.addInput(this.shaderMat.uniforms.cameraDensSize, 'value', { label: 'cameraDensSize', min: -1, max: 3 }).on('change', update_uniform);
+        // folderWaver.addInput(this.shaderMat.uniforms.cameraRad, 'value', { label: 'cameraRad', min: 0, max: 60 }).on('change', update_uniform);
 
 
-        folderWaver.addInput(this.shaderMat.uniforms.uDistortionFrequency, 'value', { label: 'v2-uDistortionFrequency', min: 0, max: 10, step: 0.01 }).on('change', update_uniform);
+        // folderWaver.addInput(this.shaderMat.uniforms.uDistortionFrequency, 'value', { label: 'v2-uDistortionFrequency', min: 0, max: 10, step: 0.01 }).on('change', update_uniform);
 
-        folderWaver.addInput(this.shaderMat.uniforms.uDistortionStrength, 'value', { label: 'v2-uDistortionStrength', min: 0, max: 10, step: 0.01 }).on('change', update_uniform);
-        // folderWaver.addInput(this.shaderMat.uniforms.uDisplacementFrequency, 'value', { label: 'v2-uDisplacementFrequency', min: 0, max: 5, step: 0.001 }).on('change', update_uniform);
-        folderWaver.addInput(this.shaderMat.uniforms.uDisplacementStrength, 'value', { label: 'v2-uDisplacementStrength', min: 0, max: 1, step: 0.01 }).on('change', update_uniform);
+        // folderWaver.addInput(this.shaderMat.uniforms.uDistortionStrength, 'value', { label: 'v2-uDistortionStrength', min: 0, max: 10, step: 0.01 }).on('change', update_uniform);
+        // // folderWaver.addInput(this.shaderMat.uniforms.uDisplacementFrequency, 'value', { label: 'v2-uDisplacementFrequency', min: 0, max: 5, step: 0.001 }).on('change', update_uniform);
+        // folderWaver.addInput(this.shaderMat.uniforms.uDisplacementStrength, 'value', { label: 'v2-uDisplacementStrength', min: 0, max: 1, step: 0.01 }).on('change', update_uniform);
 
 
     }

@@ -3,7 +3,7 @@ import { AnimationAction, AnimationMixer, BufferAttribute, BufferGeometry, Camer
 import { options } from "../options";
 import { FolderApi } from "tweakpane";
 
-import { MorphMesh } from "./MorphMesh";
+import { MorphMesh } from "./MorphMesh/MorphMesh";
 
 
 import { OrbitControls } from "../../../helper/OrbitControls";
@@ -34,16 +34,10 @@ export class Hero extends Group {
     }
 
     confHero = {
-        direction: new Vector3(),
+
 
         speed: new Vector3(0.3, 10., 0.3),
-
-        earth: {
-            friction: new Vector3()
-        },
-        air: {
-            friction: new Vector3()
-        },
+        
         // fromPos: new Vector3(2, 0, 5),
         fromPos: new Vector3(),
         toPos: new Vector3(22, 0, -22)
@@ -139,7 +133,7 @@ export class Hero extends Group {
 
 
         //@ts-ignore
-        this.helperBox.from.material.opacity = 0.;
+        // this.helperBox.from.material.opacity = 0.;
         //@ts-ignore
         this.helperBox.from.add(object.scene);
 
@@ -266,6 +260,7 @@ export class Hero extends Group {
         colI: 2.6, // Light Intensity
         colD: 0 // Light Distance
     }
+    
     _initLight() {
         if (!this.parent) return;
         if (this.light_group) {
@@ -275,6 +270,7 @@ export class Hero extends Group {
             this.light_group_help = null
         }
         if (!this.light_param.enable) return;
+
         this.light_group = new Group();
         this.light_group_help = new Group();
 
@@ -412,7 +408,7 @@ export class Hero extends Group {
         })
         // Hero.guiFolder.addInput(this.confHero, 'direction', { min: 0, step: 0.001 }).on('change', this._chageHero);
         Hero.guiFolder.addInput(this.confHero, 'speed', { min: 0, step: 0.001 }).on('change', this._chageHero);
-        Hero.guiFolder.addInput(this.confHero.earth, 'friction', { label: "earth_fr", min: 0, step: 0.001 }).on('change', this._chageHero);
+        
 
 
         Hero.guiFolder.addInput(this.confCamera, 'enable').on('change', (event) => {
@@ -521,6 +517,80 @@ export class Hero extends Group {
             new MeshBasicMaterial({ color: color })
         );
         return cylinder;
+    }
+
+    _forceVisible = (obj: Object3D) => {
+        obj.traverse((it: Object3D) => {
+            //@ts-ignore
+            const mat = it.material as Material | Material[] | undefined;
+            if (!mat) return;
+            if (Array.isArray(mat)) {
+                mat.forEach((m) => { m.visible = true; });
+            } else {
+                mat.visible = true;
+            }
+        });
+        return obj;
+    }
+
+    _calcMoveVector(camera: Camera, delta: number) {
+        const now = Date.now();
+        const move = new Vector3();
+        const dist = objV3Get(this.confHero.speed).multiplyScalar(delta);
+
+        if (this._dir_s.x != -1) {
+            const right = new Vector3().setFromMatrixColumn(camera.matrix, 0);
+            const d = dist.x * (this._dir.x * this.dir_prc(this._dir_s.x, now));
+            move.addScaledVector(right, d);
+        }
+
+        if (this._dir_s.z != -1) {
+            const forward = new Vector3().setFromMatrixColumn(camera.matrix, 0);
+            forward.crossVectors(camera.up, forward);
+            const d = dist.z * (this._dir.z * this.dir_prc(this._dir_s.z, now));
+            move.addScaledVector(forward, d);
+        }
+
+        if (this._dir.y != 0) {
+            move.y += dist.y * this._dir.y;
+        }
+
+        return move;
+    }
+
+    _surfaceDebugObj: Group | null = null
+    _updateSurfaceDebug(morphMesh: MorphMesh, camera: Camera, delta: number, intersection: Vector3) {
+        if (this._surfaceDebugObj) {
+            this._surfaceDebugObj.removeFromParent();
+        }
+        this._surfaceDebugObj = new Group();
+
+        // Показываем точку пересечения героя с поверхностью через helperBox
+        this.helperBox.to.position.copy(intersection);
+        //@ts-ignore
+        this.helperBox.to.material.opacity = 0.95;
+
+        const heroPos = this.posHero.clone();
+        const heroTop = heroPos.clone().add(new Vector3(0, 0.18, 0));
+        const moveVector = this._calcMoveVector(camera, delta).multiplyScalar(32);
+        const moveTo = heroTop.clone().add(moveVector);
+
+        this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(intersection, 0.045, "#30e3ff")));
+        this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, intersection.clone().add(new Vector3(0, 0.3, 0)), "#30e3ff", 0.0055)));
+        this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, heroTop, "#3afc78", 0.006)));
+        this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(heroTop, 0.022, "#3afc78")));
+
+        if (moveVector.lengthSq() > 0.0000001) {
+            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(heroTop, moveTo, "#ffd047", 0.0085)));
+            this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(moveTo, 0.028, "#ffd047")));
+        }
+
+        const normal = morphMesh.sampleNormal(intersection).multiplyScalar(0.4);
+        this._surfaceDebugObj.add(this._forceVisible(
+            this._make_line(intersection, intersection.clone().add(normal), "#2f62ff")
+        ));
+
+        this.add(this._surfaceDebugObj);
     }
 
     _changeCamera = () => {
@@ -770,130 +840,7 @@ export class Hero extends Group {
         //         0.0013
         //     ));
         // }
-        if (false) {
-            // if (this.hasShift) {
-
-
-            if (Date.now() - this._delay >= 600) {
-                this._delay = Date.now();
-                this._tmp_iter += 1;
-            }
-            // morphMesh.getPosInMesh(this.posHero);
-            var groundPoint = [...morphMesh.groundPoints];
-            if (groundPoint.length <= this._tmp_iter) {
-                this._tmp_iter = 0;
-            }
-            this._tmp_mask?.removeFromParent();
-            this.add(this._tmp_mask = new Group());
-
-
-
-            this._tmp_mask.add(this._make_fline(
-                morphMesh._raycaster.ray.origin,
-                morphMesh._raycaster.ray.origin.clone().add(
-                    morphMesh._raycaster.ray.direction.clone().multiplyScalar(options.shaderMat.amplitude * 2)
-                ),
-                new Color("#ff34ff"),
-                0.001
-            ))
-
-            if (morphMesh._intersec) {
-                this._tmp_mask.add(this._make_fline(
-                    morphMesh._intersec,
-                    morphMesh._intersec.clone().add(new Vector3(0, 0.25, 0)),
-                    new Color("#246a74"),
-                    0.0013
-                ));
-            }
-
-            const count_sector = morphMesh.count_sector;
-            const pos = this.posHero;
-            var iter = -1;
-            for (let y = 0; y < count_sector - 1; y++) {
-                for (let x = 0; x < count_sector - 1; x++) {
-                    const pointA = groundPoint[y * count_sector + x];
-                    const pointB = groundPoint[y * count_sector + x + 1];
-                    const pointC = groundPoint[(y + 1) * count_sector + x];
-                    const pointD = groundPoint[(y + 1) * count_sector + x + 1];
-
-                    var color = "#285619";
-                    var radius = 0.009;
-                    if (pos.x >= pointA.x && pos.x <= pointB.x) {
-                        // if (pos.z >= pointD.z && pos.z <= pointA.z) {
-                        color = "#4e18a6";
-                        radius = 0.011;
-                        // }
-                    }
-
-                    iter += 1;
-                    if (morphMesh._iterSec.includes(iter)) {
-                        color = "#4e18a6";
-                        radius = 0.011;
-                        this._tmp_mask.add(this._make_sphere(pointA, radius, color, true));
-                        this._tmp_mask.add(this._make_sphere(pointB, radius, color, true));
-                        this._tmp_mask.add(this._make_sphere(pointC, radius, color, true));
-                    }
-                    iter += 1;
-                    if (morphMesh._iterSec.includes(iter)) {
-                        color = "#39c719";
-                        radius = 0.011;
-                        this._tmp_mask.add(this._make_sphere(pointC, radius, color, false));
-                        this._tmp_mask.add(this._make_sphere(pointB, radius, color, false));
-                        this._tmp_mask.add(this._make_sphere(pointD, radius, color, false));
-                    }
-
-                    // this._tmp_mask.add(this._make_sphere(pointD, radius, color));
-                }
-            }
-            // groundPoint.forEach(point => {
-            //     this._tmp_mask.add(this._make_sphere(point, 0.006, "#a54f4f"));
-            // })
-
-            this._tmp_mask.add((() => {
-                var mesh = new Mesh(
-                    (() => {
-                        const vertices = [];
-                        const indices = [];
-                        const width = morphMesh.count_sector;
-                        const height = width;
-                        const pixelPoints = groundPoint;
-
-                        var a = 0;
-                        for (let y = 0; y < height - 1; y++) {
-                            for (let x = 0; x < width - 1; x++) {
-                                // Индексы вершин текущего квадрата
-                                const a_id = y * height + x;
-                                const b_id = a_id + 1;
-                                const c_id = (y + 1) * height + x;
-                                const d_id = c_id + 1;
-
-                                // Добавляем вершины квадрата в массив вершин
-                                vertices.push(pixelPoints[a_id].x, pixelPoints[a_id].y, pixelPoints[a_id].z);
-                                vertices.push(pixelPoints[b_id].x, pixelPoints[b_id].y, pixelPoints[b_id].z);
-                                vertices.push(pixelPoints[c_id].x, pixelPoints[c_id].y, pixelPoints[c_id].z);
-                                vertices.push(pixelPoints[d_id].x, pixelPoints[d_id].y, pixelPoints[d_id].z);
-                                // Добавляем индексы вершин треугольников для текущего квадрата
-                                indices.push(a, a + 1, a + 2); // Треугольник 1 (ABC)
-                                indices.push(a + 2, a + 1, a + 3); // Треугольник 2 (BCD)
-                                a += 4;
-                            }
-                        }
-                        const verticesArray = new Float32Array(vertices);
-                        const indicesArray = new Uint32Array(indices);
-                        const geometry = new BufferGeometry();
-                        geometry.setAttribute('position', new BufferAttribute(verticesArray, 3));
-                        geometry.setIndex(new BufferAttribute(indicesArray, 1));
-
-                        return geometry;
-                    })(),
-                    new MeshBasicMaterial({ color: new Color("#45ffff"), transparent: true, opacity: 0.8, }));
-
-                mesh.position.set(0, 0, 0);
-                return mesh;
-            })());
-
-
-        }
+ 
         if (this._tmpMesh) this._tmpMesh.visible = false;
         //__________
         this.setPos(posInMesh.y/* , pos_to */);
@@ -962,6 +909,7 @@ export class Hero extends Group {
             //------###############end  - pos mesh  action btn
         }
         this._smooth_update(delta);
+        this._updateSurfaceDebug(morphMesh, camera, delta, morphMesh.getPosInMesh(this.posHero));
 
     }
 
