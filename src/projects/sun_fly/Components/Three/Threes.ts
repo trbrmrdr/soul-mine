@@ -1,4 +1,4 @@
-import { AnimationAction, AnimationMixer, Box3, Color, DoubleSide, Group, ImageUtils, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, MeshPhongMaterial, MeshPhysicalMaterial, Object3D, RawShaderMaterial, Scene, ShaderLib, Sphere, TextureLoader, Vector3, Vector4 } from "three";
+import { AnimationAction, AnimationMixer, Box3, Color, DoubleSide, Group, ImageUtils, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, MeshPhongMaterial, MeshPhysicalMaterial, Object3D, RawShaderMaterial, Scene, ShaderLib, Sphere, TextureLoader, Vector2, Vector3, Vector4 } from "three";
 import { EditsPlaneGeometry } from "../EditsPlaneGeometry";
 
 
@@ -28,7 +28,7 @@ import Three from "./Three";
 
 var _config_three = {
 	tree: {
-		// 1.0 = exact sync with terrain field shift, >1 faster parallax
+		// 1.0 = точная синхронизация со сдвигом поля, >1 ускоряет параллакс.
 		speed: 1.0,
 		scale: 1,
 		w: 0.005, h: 0.37,
@@ -170,8 +170,9 @@ class Threes extends Group {
 
 			// time: { value: 0 },
 			amplitude: { value: 0 },
-			speed: { value: 0 },
+			speed: { value: new Vector2() },
 			frequency: { value: 0 },
+			uFieldOffset: { value: new Vector2() },
 
 			uDpos: { value: new Vector3(-5, -0.02, 0) },
 
@@ -369,17 +370,17 @@ ${require('./../shaders/MorphMesh/displace.glsl')}
 
 		this._threes.forEach(three => three.update(delta, morphMesh, _config_three.tree.speed, _config_three.tree.scale));
 
-		// this.green_mat.uniforms.confCamera_target.value = morphMesh.mesh.material.uniforms.confCamera_target.value;
-		// this.green_mat.uniforms.time.value = morphMesh.mesh.material.uniforms.time.value;
-		// this.green_mat.uniforms.amplitude.value = morphMesh.mesh.material.uniforms.amplitude.value;
-		// this.green_mat.uniforms.speed.value = morphMesh.mesh.material.uniforms.speed.value
-		// this.green_mat.uniforms.frequency.value = morphMesh.mesh.material.uniforms.frequency.value;
-
-		// this.green_mat.uniforms.uDpos.value = morphMesh.position.clone();	
+		this.material.uniforms.confCamera_target.value = morphMesh.mesh.material.uniforms.confCamera_target.value;
+		this.material.uniforms.time.value = morphMesh.mesh.material.uniforms.time.value;
+		this.material.uniforms.amplitude.value = morphMesh.mesh.material.uniforms.amplitude.value;
+		this.material.uniforms.speed.value = morphMesh.mesh.material.uniforms.speed.value;
+		this.material.uniforms.frequency.value = morphMesh.mesh.material.uniforms.frequency.value;
+		this.material.uniforms.uDpos.value = morphMesh.position.clone();
 
 		this.material.uniforms.uTexture_height.value = morphMesh.rtTexture.texture;
 		this.material.uniforms.uTexture_size.value = conf_many.width_plane;
 		this.material.uniforms.uTexture_px.value = conf_many.px;
+		this.material.uniforms.uFieldOffset.value = morphMesh.fieldOffset;
 
 		// this.green_mat.uniforms.uColor_1.value = hexToVec4Color(this.config.tree.color_1);
 		// this.green_mat.uniforms.uColor_2.value = hexToVec4Color(this.config.tree.color_2);

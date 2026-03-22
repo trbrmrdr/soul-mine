@@ -64,12 +64,16 @@ uniform float cameraDens;
 uniform float cameraDensDepth;
 uniform float cameraDensSize;
 uniform vec3 confCamera_target;
+uniform vec2 uFieldOffset;
 
 uniform vec2 uDPosMap_time;
 // vec2 dPosMap_time(){ return uDPosMap_time; }
 
 vec2 dPosMap_time() {
-    return vec2(time * speed.x + confCamera_target.x, time * speed.y + confCamera_target.z);
+    return vec2(
+        time * speed.x + confCamera_target.x - uFieldOffset.x * frequency,
+        time * speed.y + confCamera_target.z + uFieldOffset.y * frequency
+    );
 }
 
 float displace(vec3 point) {

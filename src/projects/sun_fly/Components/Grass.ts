@@ -215,6 +215,7 @@ export default class Grass extends Group {
 
 
 				uDPosMap_time: { value: null },
+				uFieldOffset: { value: new Vector2() },
 				uTexture_height: { value: null },
 				uTexture_size: { value: 0 },
 				uTexture_px: { value: 0 },
@@ -278,6 +279,7 @@ ${require('./shaders/MorphMesh/displace_text.glsl')}
 		this.green_mat.uniforms.uDpos.value = morphMesh.position.clone();
 
 		this.green_mat.uniforms.uDPosMap_time.value = morphMesh.dPosMap_time.clone();
+		this.green_mat.uniforms.uFieldOffset.value = morphMesh.fieldOffset;
 		this.green_mat.uniforms.uTexture_height.value = morphMesh.rtTexture.texture;
 		this.green_mat.uniforms.uTexture_size.value = conf_many.width_plane;
 		this.green_mat.uniforms.uTexture_px.value = conf_many.px;

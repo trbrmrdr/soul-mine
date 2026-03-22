@@ -57,8 +57,9 @@ export default class Particle extends Group {
 
             time: { value: 0 },
             amplitude: { value: 0 },
-            speed: { value: 0 },
+            speed: { value: new THREE.Vector2() },
             frequency: { value: 0 },
+            uFieldOffset: { value: new THREE.Vector2() },
 
             uDpos: { value: new THREE.Vector3(-5, -0.02, 0) },
 
@@ -319,6 +320,7 @@ export default class Particle extends Group {
         this.material.uniforms.speed.value = morphMesh.mesh.material.uniforms.speed.value;
         // this.material.uniforms.speed2.value = morphMesh.mesh.material.uniforms.speed2.value;
         this.material.uniforms.frequency.value = morphMesh.mesh.material.uniforms.frequency.value;
+        this.material.uniforms.uFieldOffset.value = morphMesh.fieldOffset;
         // this.material.uniforms.uScaleHeight.value = morphMesh.mesh.material.uniforms.frequency.value;
 
         this.material.uniforms.uDpos.value = morphMesh.position.clone();

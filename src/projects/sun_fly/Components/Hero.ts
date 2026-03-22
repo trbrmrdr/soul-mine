@@ -16,11 +16,7 @@ import { easeInCubic, easeInOutSine, easeInQuint, easeInSine, easeOutBack, easeO
 import { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
 import { addTexture, textures } from "../../../base/TextureLoader";
 
-
 export type MotionMode = "HERO_MOVE" | "WORLD_SCROLL";
-// - "HERO_MOVE": hero moves in XZ, world stays in place.
-// - "WORLD_SCROLL": hero is almost fixed, world moves opposite to input.
-
 
 export class Hero extends Group {
 
@@ -38,8 +34,10 @@ export class Hero extends Group {
     }
 
     confHero = {
-        world_motion: "WORLD_SCROLL",
-        // var world_motion: MotionMode = "HERO_MOVE"
+        world_motion: "WORLD_SCROLL" as MotionMode,
+        // world_motion: "HERO_MOVE" as MotionMode,
+
+
         speed: new Vector3(0.3, 10., 0.3),
 
         // fromPos: new Vector3(2, 0, 5),
@@ -171,9 +169,6 @@ export class Hero extends Group {
 
         this.confCamera = options.Read('confCamera', this.confCamera, true);
         this.confHero = options.Read('confHero', this.confHero, true);
-        if (this.confHero.world_motion !== "HERO_MOVE" && this.confHero.world_motion !== "WORLD_SCROLL") {
-            this.confHero.world_motion = "WORLD_SCROLL";
-        }
         this.light_param = options.Read('hero_light_param', this.light_param, true);
 
 
@@ -419,8 +414,8 @@ export class Hero extends Group {
                 HERO_MOVE: "HERO_MOVE",
                 WORLD_SCROLL: "WORLD_SCROLL",
             }
-        }).on('change', this._chageHero);
-        
+        }).on('change', () => this._chageHero);
+
         Hero.guiFolder.addInput(this.confHero, 'speed', { min: 0, step: 0.001 }).on('change', this._chageHero);
 
 
@@ -644,7 +639,7 @@ export class Hero extends Group {
     };
 
     _isEarth = false;
-    // legacy jump/down kept for reference; height smoothing now uses simple lerp spring
+    // Старую механику jump/down оставили как задел, высоту сейчас ведём через пружинное сглаживание.
     _isJump = new EventPercent(800);
     _isDown = new EventPercent(2400);
     private _heightSmoothVel = 0;
@@ -664,15 +659,15 @@ export class Hero extends Group {
     _smooth_update(delta: number) {
         if (!this._cur_posYRt && this._cur_posYRt !== 0) return;
 
-        // critically damped spring toward target height
+        // Критически затухающая пружина к целевой высоте.
         const target = this._cur_posYRt;
         const y = this.posHero.y;
-        const k = 40; // stiffness
-        const d = 2 * Math.sqrt(k); // critical damping
+        const k = 40; // Жёсткость.
+        const d = 2 * Math.sqrt(k); // Критическое демпфирование.
         const a = k * (target - y) - d * this._heightSmoothVel;
         this._heightSmoothVel += a * delta;
         const newY = y + this._heightSmoothVel * delta;
-        this.posHero.setY(Math.max(newY, target)); // never fall below surface
+        this.posHero.setY(Math.max(newY, target)); // Не даём герою провалиться под поверхность.
     }
 
     get posHero(): Vector3 { return this.helperBox.from.position }
@@ -837,34 +832,6 @@ export class Hero extends Group {
         }
         //____
 
-        var posInMesh: Vector3 = morphMesh.getPosInMesh(this.posHero);
-        // var pos_to = this.posHero.clone().add(new Vector3(0.4, 0, 0))
-        // pos_to = morphMesh.getPosInMeshOne(pos_to);
-
-        //__________
-        // morphMesh.getPosInMesh(this.posHero);
-        // this._tmp_mask?.removeFromParent();
-        // this.add(this._tmp_mask = new Group());
-
-        // if (morphMesh._intersec) {
-        //     this._tmp_mask.add(this._make_fline(
-        //         morphMesh._intersec,
-        //         morphMesh._intersec.clone().add(new Vector3(0, 0.25, 0)),
-        //         new Color("#246a74"),
-        //         0.0013
-        //     ));
-        // }
-
-        if (this._tmpMesh) this._tmpMesh.visible = false;
-        //__________
-        this.setPos(posInMesh.y/* , pos_to */);
-
-
-
-        //TODO
-        this._updateCamera(morphMesh, camera, delta);
-
-
         if (this.hasShift) {
 
             var now = Date.now();
@@ -877,19 +844,12 @@ export class Hero extends Group {
 
 
                 if (this.confHero.world_motion === "WORLD_SCROLL") {
-                    // WORLD_SCROLL: world moves opposite to input.
-                    // To disable quickly, comment the next line and uncomment HERO_MOVE line below.
-                    morphMesh.position.addScaledVector(vector, -distance);
-                    // HERO_MOVE fallback:
-                    // this.posHero.addScaledVector(vector, distance);
+                    const move = vector.clone().multiplyScalar(distance);
+                    morphMesh.applyScroll(move);
                     return;
                 }
 
-                // HERO_MOVE: hero moves physically on XZ.
-                // To disable quickly, comment the next line and use WORLD_SCROLL branch above.
                 this.posHero.addScaledVector(vector, distance);
-
-                // console.log(vector, distance)
             };
 
             // if (this._dir.x != 0) {
@@ -930,8 +890,14 @@ export class Hero extends Group {
             } */
             //------###############end  - pos mesh  action btn
         }
+
+        var posInMesh: Vector3 = morphMesh.getPosInMesh(this.posHero);
+        if (this._tmpMesh) this._tmpMesh.visible = false;
+        this.setPos(posInMesh.y);
+
         this._smooth_update(delta);
-        this._updateSurfaceDebug(morphMesh, camera, delta, morphMesh.getPosInMesh(this.posHero));
+        this._updateCamera(morphMesh, camera, delta);
+        this._updateSurfaceDebug(morphMesh, camera, delta, posInMesh);
 
     }
 

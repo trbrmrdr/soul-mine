@@ -219,8 +219,8 @@ export default class Three extends Group {
 	update(delta, morphMesh: MorphMesh, speed, scale) {
 		this.mixer?.update(delta);
 
-		// Follow the same field shift as terrain (converted to world units).
-		// `speed` here is a visual parallax multiplier (1.0 = exact sync with surface).
+		// Берём тот же сдвиг поля, что и у поверхности (в мировых единицах).
+		// `speed` здесь — визуальный множитель параллакса (1.0 = полная синхронизация с поверхностью).
 		let pos = this.dPos.clone().add(morphMesh.getFieldShiftWorld(speed))
 
 		let prc_plane = fract((pos.x + conf_many.width_plane_half) / conf_many.width_plane);

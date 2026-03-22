@@ -1,6 +1,6 @@
 import { Vector2, Vector3 } from 'three'
 
-// Scalar helpers mirror the GLSL utility functions used in displace.glsl
+// Скалярные хелперы повторяют GLSL-функции из displace.glsl.
 const mod289 = (x: number) => x - Math.floor(x * (1.0 / 289.0)) * 289.0
 const permute = (x: number) => mod289(((x * 34.0) + 1.0) * x)
 const taylorInvSqrt = (r: number) => 1.79284291400159 - 0.85373472095314 * r
@@ -10,7 +10,7 @@ const step = (edge: number, x: number) => (x < edge ? 0.0 : 1.0)
 
 type Vec3 = [number, number, number]
 
-// Direct port of the perlin3d implementation from shaders/partials/perlin3d.glsl
+// Прямой перенос perlin3d из shaders/partials/perlin3d.glsl.
 function perlin3d(P: Vec3): number {
   let Pi0: Vec3 = [Math.floor(P[0]), Math.floor(P[1]), Math.floor(P[2])]
   let Pi1: Vec3 = [Pi0[0] + 1.0, Pi0[1] + 1.0, Pi0[2] + 1.0]
@@ -97,22 +97,23 @@ export type HeightParams = {
   speed: Vector2
   time: number
   confCameraTarget: Vector3
+  fieldOffset: Vector2
 }
 
 /**
- * CPU-side height evaluation that mirrors displace.glsl
- * localX/localZ are in world XZ relative to mesh origin.
- * Z is inverted to match the shader domain mapping used by getPosInMesh().
+ * CPU-вычисление высоты, полностью совпадающее с displace.glsl.
+ * localX/localZ задаются в мировой XZ, но относительно origin поверхности.
+ * Ось Z инвертируется, чтобы совпасть с доменом getPosInMesh().
  */
 export function heightValue(localX: number, localZ: number, params: HeightParams): number {
-  const shiftX = params.time * params.speed.x + params.confCameraTarget.x
-  const shiftZ = params.time * params.speed.y + params.confCameraTarget.z
+  const shiftX = params.time * params.speed.x + params.confCameraTarget.x - params.fieldOffset.x * params.frequency
+  const shiftZ = params.time * params.speed.y + params.confCameraTarget.z + params.fieldOffset.y * params.frequency
   const n = perlin3d([localX * params.frequency + shiftX, 0.0, (-localZ) * params.frequency + shiftZ])
   return n * params.amplitude
 }
 
 /**
- * Convenience wrapper: returns world-space Vector3 with Y sampled and X/Z untouched.
+ * Удобный враппер: возвращает мировую точку, где пересчитан только Y.
  */
 export function heightAtWorld(pos: Vector3, origin: Vector3, params: HeightParams): Vector3 {
   const localX = pos.x - origin.x

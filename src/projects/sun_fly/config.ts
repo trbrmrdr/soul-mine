@@ -164,8 +164,10 @@ var conf_many = {
     width_plane_half: -1
 }
 
+
 //@ts-ignore
 conf_many = options.init().Read("-conf_many", conf_many, true);
+
 export function setSizeMany(conf: ConfMany = null) {
 
     console.log("-set size plane", conf);
@@ -181,6 +183,7 @@ export function setSizeMany(conf: ConfMany = null) {
     conf_many.px = conf_many.width_plane / conf_many.RESOLUTION;
     conf_many = options.Set("-conf_many", conf_many);
 }
+
 
 setSizeMany()
 // const width_plane = 30;
