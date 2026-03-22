@@ -102,8 +102,7 @@ export type HeightParams = {
 /**
  * CPU-side height evaluation that mirrors displace.glsl
  * localX/localZ are in world XZ relative to mesh origin.
- * Z is inverted to match shader space because displace() samples point.y
- * before the mesh is rotated to XZ plane.
+ * Z is inverted to match the shader domain mapping used by getPosInMesh().
  */
 export function heightValue(localX: number, localZ: number, params: HeightParams): number {
   const shiftX = params.time * params.speed.x + params.confCameraTarget.x

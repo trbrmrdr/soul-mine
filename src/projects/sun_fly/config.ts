@@ -139,6 +139,8 @@ const material = {
 }
 
 
+
+
 interface ConfMany {
     width_plane?: number | null// 100,
     RESOLUTION?: number | null// 100 * 50,

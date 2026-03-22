@@ -36,6 +36,7 @@ export default class Grass extends Group {
 			w: 0.005, h: 0.37,
 			color_1: "#290271",
 			color_2: "#290271",
+			flowMul: 1.0,
 			uTest_1: 0.5,
 			uTest_2: 1.2,
 			uTest_3: 0.44,
@@ -79,6 +80,7 @@ export default class Grass extends Group {
 
 		gui.addInput(this.config.tree, 'color_1').on('change', (ev) => { this.saveConfig(); });
 		gui.addInput(this.config.tree, 'color_2').on('change', (ev) => { this.saveConfig(); });
+		gui.addInput(this.config.tree, 'flowMul', { label: "flow", min: 0, max: 5, step: 0.001 }).on('change', (ev) => { this.saveConfig(); });
 
 		gui.addInput(this.config.tree, 'uTest_1').on('change', (ev) => { this.saveConfig(); });
 		gui.addInput(this.config.tree, 'uTest_2').on('change', (ev) => { this.saveConfig(); });
@@ -209,6 +211,8 @@ export default class Grass extends Group {
 				time: { value: 0.0 },
 				_h: { value: this.config.tree.h },
 
+				uFlowOffset: { value: new Vector2() },
+
 
 				uDPosMap_time: { value: null },
 				uTexture_height: { value: null },
@@ -262,6 +266,7 @@ ${require('./shaders/MorphMesh/displace_text.glsl')}
 		return this;
 	}
 
+	_flowOffset = new Vector2()
 
 	update(morphMesh: MorphMesh) {
 		this.green_mat.uniforms.confCamera_target.value = morphMesh.mesh.material.uniforms.confCamera_target.value;
@@ -285,6 +290,9 @@ ${require('./shaders/MorphMesh/displace_text.glsl')}
 		this.green_mat.uniforms.uTest_3.value = this.config.tree.uTest_3;
 
 		this.green_mat.uniforms._h.value = this.config.tree.h;
+		const flow = morphMesh.getFieldShiftWorld(this.config.tree.flowMul);
+		this._flowOffset.set(flow.x, flow.z);
+		this.green_mat.uniforms.uFlowOffset.value = this._flowOffset;
 
 
 		this.position.copy(morphMesh.position);

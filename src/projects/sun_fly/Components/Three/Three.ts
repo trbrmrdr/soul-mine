@@ -219,17 +219,13 @@ export default class Three extends Group {
 	update(delta, morphMesh: MorphMesh, speed, scale) {
 		this.mixer?.update(delta);
 
-		let pos = this.dPos.clone()
-			.add(new Vector3(
-				-morphMesh.dPosMap_time.x,
-				0,
-				morphMesh.dPosMap_time.y
-			).multiplyScalar(speed))
-		// ).multiply(new Vector3(morphMesh.dPosMap_time.x, 0, morphMesh.dPosMap_time.y)))
+		// Follow the same field shift as terrain (converted to world units).
+		// `speed` here is a visual parallax multiplier (1.0 = exact sync with surface).
+		let pos = this.dPos.clone().add(morphMesh.getFieldShiftWorld(speed))
 
 		let prc_plane = fract((pos.x + conf_many.width_plane_half) / conf_many.width_plane);
 		pos.x = prc_plane * conf_many.width_plane - conf_many.width_plane_half
-		pos.z = fract((pos.z +conf_many. width_plane_half) / conf_many.width_plane) * conf_many.width_plane - conf_many.width_plane_half
+		pos.z = fract((pos.z + conf_many.width_plane_half) / conf_many.width_plane) * conf_many.width_plane - conf_many.width_plane_half
 
 		// pos.x = conf_many.width_plane_half-0.1;
 		if (this.name == "dreamweaver_tree-yellow") {

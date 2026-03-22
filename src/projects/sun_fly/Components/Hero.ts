@@ -12,10 +12,14 @@ import { PI_HALF, RandFT } from "../../../helper/Math";
 import { easeInCubic, easeInOutSine, easeInQuint, easeInSine, easeOutBack, easeOutCirc, easeOutCubic, easeOutQuad, easeOutQuint, easeOutSine, ft, normalizePercent, sinft, Vecor3Copy } from "../../../helper/Easing";
 // import { USDZLoader } from "../../../../libs-extend/three-usdz-loader-main/src/USDZLoader";
 // import { USDZInstance } from "../../../../libs-extend/three-usdz-loader-main/src/USDZInstance";
-import AssetLoader_sf from "../AssetLoader_sf";
+
 import { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
 import { addTexture, textures } from "../../../base/TextureLoader";
-import { textures_old } from "../config";
+
+
+export type MotionMode = "HERO_MOVE" | "WORLD_SCROLL";
+// - "HERO_MOVE": hero moves in XZ, world stays in place.
+// - "WORLD_SCROLL": hero is almost fixed, world moves opposite to input.
 
 
 export class Hero extends Group {
@@ -34,10 +38,10 @@ export class Hero extends Group {
     }
 
     confHero = {
-
-
+        world_motion: "WORLD_SCROLL",
+        // var world_motion: MotionMode = "HERO_MOVE"
         speed: new Vector3(0.3, 10., 0.3),
-        
+
         // fromPos: new Vector3(2, 0, 5),
         fromPos: new Vector3(),
         toPos: new Vector3(22, 0, -22)
@@ -167,6 +171,9 @@ export class Hero extends Group {
 
         this.confCamera = options.Read('confCamera', this.confCamera, true);
         this.confHero = options.Read('confHero', this.confHero, true);
+        if (this.confHero.world_motion !== "HERO_MOVE" && this.confHero.world_motion !== "WORLD_SCROLL") {
+            this.confHero.world_motion = "WORLD_SCROLL";
+        }
         this.light_param = options.Read('hero_light_param', this.light_param, true);
 
 
@@ -260,7 +267,7 @@ export class Hero extends Group {
         colI: 2.6, // Light Intensity
         colD: 0 // Light Distance
     }
-    
+
     _initLight() {
         if (!this.parent) return;
         if (this.light_group) {
@@ -407,8 +414,15 @@ export class Hero extends Group {
 
         })
         // Hero.guiFolder.addInput(this.confHero, 'direction', { min: 0, step: 0.001 }).on('change', this._chageHero);
-        Hero.guiFolder.addInput(this.confHero, 'speed', { min: 0, step: 0.001 }).on('change', this._chageHero);
+        Hero.guiFolder.addInput(this.confHero, 'world_motion', {
+            options: {
+                HERO_MOVE: "HERO_MOVE",
+                WORLD_SCROLL: "WORLD_SCROLL",
+            }
+        }).on('change', this._chageHero);
         
+        Hero.guiFolder.addInput(this.confHero, 'speed', { min: 0, step: 0.001 }).on('change', this._chageHero);
+
 
 
         Hero.guiFolder.addInput(this.confCamera, 'enable').on('change', (event) => {
@@ -840,7 +854,7 @@ export class Hero extends Group {
         //         0.0013
         //     ));
         // }
- 
+
         if (this._tmpMesh) this._tmpMesh.visible = false;
         //__________
         this.setPos(posInMesh.y/* , pos_to */);
@@ -862,9 +876,17 @@ export class Hero extends Group {
                 // this.orbitControl.target.addScaledVector(vector, distance);
 
 
-                var scalV = vector.clone().multiplyScalar(distance);
-                // console.log(scalV.x,scalV.y,scalV.z);
-                // return;
+                if (this.confHero.world_motion === "WORLD_SCROLL") {
+                    // WORLD_SCROLL: world moves opposite to input.
+                    // To disable quickly, comment the next line and uncomment HERO_MOVE line below.
+                    morphMesh.position.addScaledVector(vector, -distance);
+                    // HERO_MOVE fallback:
+                    // this.posHero.addScaledVector(vector, distance);
+                    return;
+                }
+
+                // HERO_MOVE: hero moves physically on XZ.
+                // To disable quickly, comment the next line and use WORLD_SCROLL branch above.
                 this.posHero.addScaledVector(vector, distance);
 
                 // console.log(vector, distance)

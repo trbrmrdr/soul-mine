@@ -28,7 +28,8 @@ import Three from "./Three";
 
 var _config_three = {
 	tree: {
-		speed: 1.5,
+		// 1.0 = exact sync with terrain field shift, >1 faster parallax
+		speed: 1.0,
 		scale: 1,
 		w: 0.005, h: 0.37,
 		color_1: "#290271",
@@ -139,7 +140,7 @@ class Threes extends Group {
 			title: "Threes",
 			expanded: false
 		});
-		gui.addInput(_config_three.tree, "speed", { min: 0, max: 10.0, step: 0.0001 }).on('change', (ev) => {
+		gui.addInput(_config_three.tree, "speed", { label: "parallax", min: 0, max: 10.0, step: 0.0001 }).on('change', (ev) => {
 			this.saveConfig()
 		})
 		gui.addInput(_config_three.tree, "scale", { min: 0, max: 5.0, step: 0.0001 }).on('change', (ev) => {

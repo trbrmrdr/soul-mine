@@ -14,6 +14,7 @@ varying vec2 vUv;
 varying float frc;
 
 uniform vec4 uColor;
+uniform vec2 uFlowOffset;
 
 uniform float uTest_1/* =0.5 */;
 uniform float uTest_2/* =1.2 */;
@@ -75,8 +76,8 @@ void main() {
 
     // frc = 1.;
 
-    vec2 dpos_mesh = dPosMap_time() * vec2(-1.2,1.);
-    vec2 tOffset = sm_path(offset.xz + dpos_mesh, vec2(uTexture_size*0.5) );
+    // Flow transport of grass roots (keeps count fixed and gives endless motion).
+    vec2 tOffset = sm_path(offset.xz + uFlowOffset, vec2(uTexture_size*0.5) );
 
     float tTime = time * uTest_1;
     // Get wind data from simplex noise

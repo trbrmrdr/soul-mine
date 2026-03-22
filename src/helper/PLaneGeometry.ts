@@ -45,11 +45,11 @@ export default class PlaneGeometry extends BufferGeometry {
 
 				if (fromXZ) {
 					vertices.push(x, 0, - y);
+					normals.push(0, 1, 0);
 				} else {
 					vertices.push(x, - y, 0);
+					normals.push(0, 0, 1);
 				}
-
-				normals.push(0, 0, 1);
 
 				uvs.push(ix / gridX);
 				uvs.push(1 - (iy / gridY));

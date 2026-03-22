@@ -6,7 +6,6 @@ import * as THREE from 'three';
 
 import { conf_many, } from "../../config";
 import { monkeyPatch } from "../../../../helper/ShaderHelpers";
-import { PI_HALF, isInvalid } from "../../../../helper/Math";
 import { ft } from "../../../../helper/Easing";
 import { objV3Get } from "../../../../helper/ThreeHelper";
 import { Hero } from "../Hero";
@@ -62,7 +61,7 @@ export class MorphMesh extends THREE.Group {
     mesh = new Mesh(new PlaneGeometry(
         conf_many.width_plane, conf_many.width_plane,
         conf_many.RESOLUTION, conf_many.RESOLUTION,
-        // true
+        true
     ),
         new ShaderMaterial({
             lights: true,
@@ -134,7 +133,7 @@ float displaceLight(vec3 pos){
     // return displace(pos);
 
     _flipY = false;
-    return getPosInMesh(pos.xy);
+    return getPosInMesh(vec2(pos.x, -pos.z));
 
     // vec2 cord_in_texture = (pos.xy
     //             // - vec2(uDpos.x, uDpos.z)
@@ -302,7 +301,7 @@ float displaceLight(vec3 pos){
         })
         this.position.x = conf_many.width_plane * 0.3;
         // examplePlaneMesh.castShadow = true;
-        this.mesh.rotateX(-PI_HALF);
+        // plane is generated directly in XZ now (no runtime rotateX needed)
         // this.meshSun.position.x=conf_many.width_plane*0.5;
         // examplePlaneMesh.position.y = -500;
         this.add(this.mesh);
@@ -412,8 +411,8 @@ float displaceLight(vec3 pos){
         const local = pos.clone();
         this.worldToLocal(local);
 
-        // После worldToLocal плоскость лежит в XY (Z=0), размером width_plane
-        var tmp = local
+        // Плоскость лежит в XZ (Y=0), размером width_plane
+        var tmp = new Vector3(local.x, local.z, 0)
             .add(new Vector3(conf_many.width_plane / 2, conf_many.width_plane / 2, 0))
             .multiplyScalar(1. / conf_many.width_plane)
             .multiplyScalar(this.rtTexture.width)
@@ -518,6 +517,15 @@ float displaceLight(vec3 pos){
         const dz = hz - h;
         const normal = new Vector3(-dx, 1, -dz).normalize();
         return normal;
+    }
+
+    getFieldShiftWorld(mult = 1): Vector3 {
+        const freq = Math.max(0.00001, Number(this.shaderMat.uniforms.frequency.value) || this.config.shaderMat.frequency || 1);
+        return new Vector3(
+            (-this.dPosMap_time.x / freq) * mult,
+            0,
+            (+this.dPosMap_time.y / freq) * mult
+        );
     }
 
     private _heightParams(): HeightParams {
