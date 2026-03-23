@@ -8,6 +8,7 @@ uniform float uProgressSpeed;
 uniform float uPerlinFrequency;
 uniform float uPerlinMultiplier;
 uniform bool uTypeBottom;
+uniform vec2 uFlowOffset;
 
 uniform float uScaleHeight;
 
@@ -44,13 +45,11 @@ vec3 hsb2rgb(vec3 c) {
 
 void main() {
     vec3 tpos = position;
+    vec2 tmp = sm_path(tpos.xz + uFlowOffset, vec2(uTexture_size * 0.5));
+    tpos.x = tmp.x;
+    tpos.z = tmp.y;
 
     vec4 modelPosition = modelMatrix * vec4(tpos, 1.0);
-
-    vec2 dpos_mesh = dPosMap_time() * vec2(-1., 1.);
-    vec2 tmp = sm_path(modelPosition.xz + dpos_mesh, vec2(uTexture_size * 0.5 - uDpos));
-    modelPosition.x = tmp.x;
-    modelPosition.z = tmp.y;
     float pos_in_mesh = getPosInMesh(modelPosition.xz);
 
     float top_pos = amplitude * 0.9;

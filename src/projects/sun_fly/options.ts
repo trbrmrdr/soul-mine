@@ -11,7 +11,7 @@ import { plugins } from '../../../libs-extend/plugin-essentials-main/src';
 
 
 export default class options extends BaseOptions {
-	static name_versiones = 'sl 2.14'
+	static name_versiones = 'sl 2.2'
 	static mainKey = "Sun-Flay";
 
 

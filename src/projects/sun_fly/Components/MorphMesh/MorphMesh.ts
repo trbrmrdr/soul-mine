@@ -125,6 +125,7 @@ export class MorphMesh extends THREE.Group {
 ${require('./../shaders/MorphMesh/noise.glsl')}
 ${require('./../shaders/partials/perlin3d.glsl')}
 ${require('./../shaders/partials/perlin4d.glsl')}
+${require('./../shaders/WorldField/field_core.glsl')}
 
 ${require('./../shaders/MorphMesh/displace.glsl')}
 ${require('./../shaders/MorphMesh/displace_text.glsl')}
@@ -202,6 +203,7 @@ float displaceLight(vec3 pos){
 
     ${require('./../shaders/partials/perlin3d.glsl')}
     ${require('./../shaders/partials/perlin4d.glsl')}
+    ${require('./../shaders/WorldField/field_core.glsl')}
 
     ${require('./../shaders/MorphMesh/displace.glsl')}
 
@@ -233,6 +235,7 @@ float displaceLight(vec3 pos){
 
         ${require('./../shaders/partials/perlin3d.glsl')}
         ${require('./../shaders/partials/perlin4d.glsl')}
+        ${require('./../shaders/WorldField/field_core.glsl')}
 
         ${require('./../shaders/MorphMesh/displace.glsl')}
 
@@ -434,17 +437,11 @@ float displaceLight(vec3 pos){
     count_sector = 4
     half_count_sector = Math.round(this.count_sector * 0.5)
     getPosInMeshOne(pos: Vector3, renderer: THREE.WebGLRenderer = this._prevRenderer) {
-        if (this.worldField.queryMode === "gpu") {
-            return this.worldField.queryPoint1xN([pos], renderer, this.position)[0];
-        }
         return this.worldField.samplePoint(pos, this.position);
     }
 
     getPosInMeshBatch(points: Vector3[], renderer: THREE.WebGLRenderer = this._prevRenderer) {
-        if (this.worldField.queryMode !== "gpu") {
-            return points.map(point => this.worldField.samplePoint(point, this.position));
-        }
-        return this.worldField.queryPoint1xN(points, renderer, this.position);
+        return points.map(point => this.worldField.samplePoint(point, this.position));
     }
 
     _raycaster = new THREE.Raycaster();

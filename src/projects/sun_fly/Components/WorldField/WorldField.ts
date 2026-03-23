@@ -1,24 +1,22 @@
-import { Vector2, Vector3, WebGLRenderer } from "three";
+import { Texture, Vector2, Vector3, WebGLRenderer } from "three";
 import { HeightParams, heightAtWorld } from "../MorphMesh/heightField";
 import { AnyUniformMap, WorldFieldState, WorldFieldSyncInput, WorldFieldUniformTarget } from "./WorldFieldTypes";
-import { WorldFieldQueryPass } from "./WorldFieldQueryPass";
 
 export class WorldField {
     readonly noisePeriod = 289;
-    readonly queryPass = new WorldFieldQueryPass();
 
     origin = new Vector3();
     fieldOffset = new Vector2();
     speed = new Vector2();
     confCameraTarget = new Vector3();
     dPosMapTime = new Vector2();
+    heightTexture: Texture | null = null;
+    heightTextureSize = 0;
+    heightTexturePx = 0;
 
     time = 0;
     amplitude = 0;
     frequency = 1;
-    queryMode: "gpu" | "cpu" = "cpu";
-    // queryMode: "gpu" | "cpu" = "gpu";
-    private _gpuQueryWarned = false;
     private _framePointQueries: {
         points: Vector3[];
         origin: Vector3;
@@ -80,6 +78,12 @@ export class WorldField {
         };
     }
 
+    setHeightTextureSource(texture: Texture | null, size: number, px: number) {
+        this.heightTexture = texture;
+        this.heightTextureSize = size;
+        this.heightTexturePx = px;
+    }
+
     beginFramePointQueries() {
         this._framePointQueries.length = 0;
     }
@@ -107,26 +111,7 @@ export class WorldField {
 
     queryHeight1xN(points: Vector3[], renderer: WebGLRenderer | null = null, origin: Vector3 = this.origin) {
         if (!points.length) return [];
-
-        if (this.queryMode !== "gpu" || !renderer) {
-            return this._queryHeightCpu(points, origin);
-        }
-
-        try {
-            this.bindMaterialUniforms(this.queryPass.material);
-            return this.queryPass.queryHeight1xN(
-                renderer,
-                points,
-                origin,
-                Math.max(Math.abs(this.amplitude) * 2.2, 0.0001),
-            );
-        } catch (error) {
-            if (!this._gpuQueryWarned) {
-                this._gpuQueryWarned = true;
-                console.warn("WorldField GPU query fallback to CPU", error);
-            }
-            return this._queryHeightCpu(points, origin);
-        }
+        return this._queryHeightCpu(points, origin);
     }
 
     queryPoint1xN(points: Vector3[], renderer: WebGLRenderer | null = null, origin: Vector3 = this.origin) {
@@ -182,10 +167,17 @@ export class WorldField {
         );
     }
 
+    getWorldPeriod() {
+        return this._fieldWrapHalf() * 2;
+    }
+
     bindMaterialUniforms(target: WorldFieldUniformTarget) {
         const uniforms = this._resolveUniforms(target);
         this._bindFieldUniforms(uniforms);
         this._setVector3(uniforms, "uDpos", this.origin);
+        this._setTexture(uniforms, "uTexture_height", this.heightTexture);
+        this._setNumber(uniforms, "uTexture_size", this.heightTextureSize);
+        this._setNumber(uniforms, "uTexture_px", this.heightTexturePx);
     }
 
     private _resolveUniforms(target: WorldFieldUniformTarget | AnyUniformMap): AnyUniformMap {
@@ -247,5 +239,10 @@ export class WorldField {
             return;
         }
         uniforms[key].value = value.clone();
+    }
+
+    private _setTexture(uniforms: AnyUniformMap, key: string, value: Texture | null) {
+        if (!uniforms[key]) return;
+        uniforms[key].value = value;
     }
 }

@@ -162,6 +162,7 @@ class Threes extends Group {
 ${require('./../shaders/MorphMesh//noise.glsl')}
 ${require('./../shaders/partials/perlin3d.glsl')}
 ${require('./../shaders/partials/perlin4d.glsl')}
+${require('./../shaders/WorldField/field_core.glsl')}
 
 ${require('./../shaders/MorphMesh/displace.glsl')}
 

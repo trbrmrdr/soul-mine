@@ -25,7 +25,7 @@ export default class Particle extends Group {
             progressSpeed: 0.0005,
 
             Height: 2.,
-            ScaleHeight: 1.
+            ScaleHeight: 1.,
         },
         boom: {
             duration: 10,
@@ -46,6 +46,7 @@ export default class Particle extends Group {
                 amplitude: { value: 0 },
                 frequency: { value: 0 },
                 speed: { value: new THREE.Vector2() },
+                uFlowOffset: { value: new THREE.Vector2() },
                 uFieldOffset: { value: new THREE.Vector2() },
                 uDPosMap_time: { value: null },
                 confCamera_target: { value: new THREE.Vector3() },
@@ -80,6 +81,7 @@ export default class Particle extends Group {
                         ${require('./shaders/helper/ease.glsl')}
                         ${require('./shaders/partials/perlin3d.glsl')}
                         ${require('./shaders/partials/perlin4d.glsl')}
+                        ${require('./shaders/WorldField/field_core.glsl')}
                         
                         ${require('./shaders/MorphMesh/displace.glsl')}
                         
@@ -303,6 +305,7 @@ export default class Particle extends Group {
 
     once = true
     uTimeStart_prc = -1;
+    _flowOffset = new THREE.Vector2()
     update(renderer: THREE.WebGLRenderer, elapsed: number, morphMesh: MorphMesh, hero: Hero) {
 
         this.material.uniforms.uTypeBottom.value = this.has_bottom;
@@ -314,6 +317,10 @@ export default class Particle extends Group {
 
 
         morphMesh.worldField.bindMaterialUniforms(this.material);
+        const flow = morphMesh.worldField.getFieldShiftWorld(1.0);
+        this._flowOffset.set(flow.x, flow.z);
+        this.material.uniforms.uFlowOffset.value.copy(this._flowOffset);
+        this.position.copy(morphMesh.position);
 
 
         this.material.uniforms.uTexture_height.value = morphMesh.rtTexture.texture;
@@ -335,8 +342,6 @@ export default class Particle extends Group {
         // if (pos && this.once) {
         //     this.once = false
         this.material.uniforms.uDpos_hero.value = objV3Get(hero?.position).clone();
-
-        this.position.copy(morphMesh.position);
         // }
         // this.points.position.copy(morphMesh.position);
 

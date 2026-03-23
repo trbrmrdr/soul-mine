@@ -70,9 +70,12 @@ uniform vec2 uDPosMap_time;
 // vec2 dPosMap_time(){ return uDPosMap_time; }
 
 vec2 dPosMap_time() {
-    return vec2(
-        time * speed.x + confCamera_target.x - uFieldOffset.x * frequency,
-        time * speed.y + confCamera_target.z + uFieldOffset.y * frequency
+    return sampleWorldFieldPhase(
+        time,
+        speed,
+        confCamera_target,
+        uFieldOffset,
+        frequency
     );
 }
 
@@ -112,8 +115,14 @@ float displace(vec3 point) {
 
 // 0)
 
-    noise_ret = perlin3d(vec3(point.x * frequency + dPosMap_time.x, point.z, point.y * frequency + dPosMap_time.y)) *
-        amplitude;
+    // Истинный источник высоты сейчас — текстурный height-pass.
+    // Он живёт в XY-домене, который потом читается основной XZ-поверхностью.
+    noise_ret = sampleWorldFieldHeightPlane(
+        point.xy,
+        amplitude,
+        frequency,
+        dPosMap_time
+    );
 
     return noise_ret;
 

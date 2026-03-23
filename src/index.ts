@@ -6,39 +6,41 @@ import * as THREE from 'three';
 import { BaseApp } from "./base/BaseApp";
 import S from "./helper/S_Cookies";
 import { createElementFromHTML, extractUppercaseLetters, openLink } from "./helper/WebFunc";
-// import WorkAtr from "./projects/workAtr/WorkAtr";
 // import Work from "./projects/work/Work";
 import SunFlyApp from "./projects/sun_fly/Sun-FlayApp";
-import GalleryApp from "./projects/gallery/GalleyApp";
 
-import MountainsApp from "./projects/mountains/MountainsApp";
-import LetaizApp from "./projects/letaiz/LetaizApp";
 // // import LetaizApp_2 from "./projects/letaiz_2/LetaizApp_2";
 // import RSpaceApp from "./projects/room_space/Application";
-import Octopus from "./projects/octopus/Octopus";
 // import Models from "./projects/Models/Models";
-import ShadowFluid from "./projects/shadow_fluid/ShadowFluid";
-import Work from "./projects/work/Work";
+// import Work from "./projects/work/Work";
 // import WorkParticles from "./projects/work_particle/WorkParticles";
+
+import WorkAtr from "./projects/workAtr/WorkAtr";
+// import GalleryApp from "./projects/gallery/GalleyApp";
+// import MountainsApp from "./projects/mountains/MountainsApp";
+// import LetaizApp from "./projects/letaiz/LetaizApp";
+// import Octopus from "./projects/octopus/Octopus";
+// import ShadowFluid from "./projects/shadow_fluid/ShadowFluid";
+
 //@ts-ignore
 window.THREE = THREE;
 
 window['apps'] = {};
 //@ts-ignore
-window['apps']['ShadowFluid'] = ShadowFluid;
+// window['apps']['ShadowFluid'] = ShadowFluid;
 
-// window['apps']['Work'] = Work;
+window['apps']['WorkAtr'] = WorkAtr;
 // window['apps']['RSpace'] = RSpaceApp;
 // window['apps']['Models'] = Models;
 // window['apps']['WorkParticles'] = WorkParticles;
 
-window['apps']['GalleryApp'] = GalleryApp;
-window['apps']['Mountains'] = MountainsApp;
-window['apps']['Letaiz'] = LetaizApp;
+// window['apps']['GalleryApp'] = GalleryApp;
+// window['apps']['Mountains'] = MountainsApp;
+// window['apps']['Letaiz'] = LetaizApp;
 // // window['apps']['Letaiz'] = LetaizApp_2;
 
 
-window['apps']['Octopus'] = Octopus;
+// window['apps']['Octopus'] = Octopus;
 window['apps']['Sun-Flye'] = SunFlyApp;
 
 const div_root_proj = document.querySelector(".projects")
@@ -66,9 +68,9 @@ class BtnProj {
         this.hasStart = this.name == name_ruun_proj;
         this.canvas = projHtmlEl.querySelectorAll("canvas")[0] as HTMLElement
         // console.log(this.name, name_ruun_proj, projHtmlEl, this.canvas)
-        if (!this.canvas) {
-            debugger
-        }
+        // if (!this.canvas) {
+        //     debugger
+        // }
         if (this.hasStart) {
             this.start()
         } else {

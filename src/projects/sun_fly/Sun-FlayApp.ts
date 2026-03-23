@@ -16,7 +16,7 @@ import { ColladaLoader } from 'three/examples/jsm/loaders/ColladaLoader'
 import { options } from './options';
 
 import { AmbientLight, CircleGeometry, Clock, Color, DirectionalLight, DoubleSide, Group, Light, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Raycaster, Scene, ShaderMaterial, SpotLight, TextureLoader, Vector2, Vector3, Vector4 } from 'three';
-import { Hero } from './Components/Hero';
+import { Hero } from './Components/Hero/Hero';
 import { TabApi } from 'tweakpane';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
 import { PencilLinesPass } from './Effects/PencilLines/PencilLinesPass';
@@ -39,6 +39,7 @@ import AssetLoader_sf from './AssetLoader_sf';
 import { addTexture, textures } from '../../base/TextureLoader';
 import Grass from './Components/Grass';
 import { Threes } from './Components/Three/Threes';
+import { WorldField } from './Components/WorldField/WorldField';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass';
 import { fullScreen } from '../../helper/WebFunc';
 import { throws } from 'assert';
@@ -50,8 +51,9 @@ import { visibleLoader } from '../..';
 export default class SunFlyApp extends BaseApp {
 
 	_make_object = () => {
+		this.worldField = new WorldField();
 		return [
-			this.morph_mesh = new MorphMesh(),
+			this.morph_mesh = new MorphMesh(this.worldField),
 			this.particle = new Particle(),
 			this.particle2 = new Particle("2", true),
 			this.hero = new Hero(),
