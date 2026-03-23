@@ -1,4 +1,4 @@
-import { AnimationAction, AnimationMixer, Camera, Group, Mesh, MeshStandardMaterial, Object3D, PerspectiveCamera, SphereGeometry, Vector2, Vector3 } from "three";
+import { AnimationAction, AnimationMixer, Camera, Group, Mesh, MeshStandardMaterial, Object3D, PerspectiveCamera, Quaternion, SphereGeometry, Vector2, Vector3 } from "three";
 
 import { options } from "../../options";
 import { FolderApi } from "tweakpane";
@@ -70,6 +70,21 @@ export class Hero extends BaseHero {
         scale: 4,
         focusOffset: new Vector3(0, 0, 0),
     }
+    private readonly _surfaceProbeDistance = 0.18;
+    private _surfaceQueryId = -1;
+    private readonly _surfaceQueryPoints = [
+        new Vector3(),
+        new Vector3(),
+        new Vector3(),
+        new Vector3(),
+        new Vector3(),
+    ];
+    private readonly _surfaceNormal = new Vector3(0, 1, 0);
+    private readonly _surfaceUp = new Vector3(0, 1, 0);
+    private readonly _surfaceTiltTarget = new Quaternion();
+    private readonly _surfaceTiltCurrent = new Quaternion();
+    private readonly _surfaceAlignRoot = new Group();
+    private readonly _surfaceTiltSmooth = 10;
 
     
 
@@ -102,7 +117,7 @@ export class Hero extends BaseHero {
         this._applyModelTransform();
 
         //@ts-ignore
-        this.helperBox.from.add(object.scene);
+        this._surfaceAlignRoot.add(object.scene);
 
         this.mixer = new AnimationMixer(this.object);
         this.object.animations.forEach(anim => {
@@ -185,6 +200,9 @@ export class Hero extends BaseHero {
             this.helperBox.from,
             this.helperBox.to
         );
+        // Отдельный контейнер нужен, чтобы наклонять модель по нормали поверхности,
+        // не вращая сам helper и привязанный к нему debug/light.
+        this.helperBox.from.add(this._surfaceAlignRoot);
 
         this._chageHero()
         this._changeCamera()
@@ -407,7 +425,7 @@ export class Hero extends BaseHero {
     }
 
     _surfaceDebugObj: Group | null = null
-    _updateSurfaceDebug(morphMesh: MorphMesh, camera: Camera, delta: number, intersection: Vector3) {
+    _updateSurfaceDebug(camera: Camera, delta: number, intersection: Vector3, normal: Vector3) {
         if (!this._isDebugExpanded()) {
             if (this._surfaceDebugObj) {
                 this._surfaceDebugObj.removeFromParent();
@@ -441,9 +459,9 @@ export class Hero extends BaseHero {
             this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(moveTo, 0.028, "#ffd047")));
         }
 
-        const normal = morphMesh.sampleNormal(intersection).multiplyScalar(0.4);
+        const surfaceNormal = normal.clone().multiplyScalar(0.4);
         this._surfaceDebugObj.add(this._forceVisible(
-            this._make_line(intersection, intersection.clone().add(normal), "#2f62ff")
+            this._make_line(intersection, intersection.clone().add(surfaceNormal), "#2f62ff")
         ));
 
         this.add(this._surfaceDebugObj);
@@ -559,7 +577,47 @@ export class Hero extends BaseHero {
     _delay = Date.now()
 
     _start_work = Date.now()
-    update(morphMesh: MorphMesh, camera: Camera, delta: number) {
+    private _buildSurfaceQueryPoints() {
+        const center = this.posHero;
+        const d = this._surfaceProbeDistance;
+
+        this._surfaceQueryPoints[0].copy(center);
+        this._surfaceQueryPoints[1].copy(center).add(new Vector3(d, 0, 0));
+        this._surfaceQueryPoints[2].copy(center).add(new Vector3(-d, 0, 0));
+        this._surfaceQueryPoints[3].copy(center).add(new Vector3(0, 0, d));
+        this._surfaceQueryPoints[4].copy(center).add(new Vector3(0, 0, -d));
+
+        return this._surfaceQueryPoints;
+    }
+
+    private _resolveSurfaceNormal(points: Vector3[] | null, morphMesh: MorphMesh) {
+        if (!points || points.length < 5) {
+            this._surfaceNormal.copy(morphMesh.sampleNormal(this.posHero));
+            return this._surfaceNormal;
+        }
+
+        const d = Math.max(0.0001, this._surfaceProbeDistance * 2);
+        const dhdx = (points[1].y - points[2].y) / d;
+        const dhdz = (points[3].y - points[4].y) / d;
+
+        this._surfaceNormal.set(-dhdx, 1, -dhdz).normalize();
+        return this._surfaceNormal;
+    }
+
+    private _applySurfaceTilt(normal: Vector3, delta: number) {
+        const safeNormal = normal.lengthSq() > 0.000001 ? normal.clone().normalize() : this._surfaceUp;
+        this._surfaceTiltTarget.setFromUnitVectors(this._surfaceUp, safeNormal);
+
+        const lerpK = Math.min(1, delta * this._surfaceTiltSmooth);
+        this._surfaceTiltCurrent.slerpQuaternions(
+            this._surfaceAlignRoot.quaternion,
+            this._surfaceTiltTarget,
+            lerpK
+        );
+        this._surfaceAlignRoot.quaternion.copy(this._surfaceTiltCurrent);
+    }
+
+    prepareFrame(morphMesh: MorphMesh, camera: Camera, delta: number) {
 
         this.mixer?.update(delta);
         //todo del
@@ -607,10 +665,22 @@ export class Hero extends BaseHero {
             }
         }
 
-        var posInMesh: Vector3 = morphMesh.getPosInMesh(this.posHero);
+        this._surfaceQueryId = morphMesh.worldField.pushFramePointQuery(
+            this._buildSurfaceQueryPoints(),
+            morphMesh.position
+        );
+    }
+
+    finishFrame(morphMesh: MorphMesh, camera: Camera, delta: number) {
+        const surfacePoints = morphMesh.worldField.getResolvedFramePointQuery(this._surfaceQueryId)
+            ?? morphMesh.worldField.queryPoint1xN(this._buildSurfaceQueryPoints(), null, morphMesh.position);
+        const posInMesh: Vector3 = surfacePoints[0];
+        const surfaceNormal = this._resolveSurfaceNormal(surfacePoints, morphMesh);
+
         this.setPos(posInMesh.y);
 
         this._smooth_update(delta);
+        this._applySurfaceTilt(surfaceNormal, delta);
         this._changeCamera(false)
         this._updateCamera(morphMesh, camera, delta);
 
@@ -622,7 +692,14 @@ export class Hero extends BaseHero {
         }
 
         this._chageHero()
-        this._updateSurfaceDebug(morphMesh, camera, delta, posInMesh);
+        this._updateSurfaceDebug(camera, delta, posInMesh, surfaceNormal);
+        this._surfaceQueryId = -1;
+    }
+
+    update(morphMesh: MorphMesh, camera: Camera, delta: number) {
+        this.prepareFrame(morphMesh, camera, delta);
+        morphMesh.worldField.resolveFramePointQueries();
+        this.finishFrame(morphMesh, camera, delta);
 
     }
 

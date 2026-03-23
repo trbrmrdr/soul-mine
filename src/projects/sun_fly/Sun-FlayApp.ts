@@ -493,12 +493,20 @@ export default class SunFlyApp extends BaseApp {
 			this.morph_mesh.prepareFrameState(elapsed, this.hero, this.camera, this.webGLRenderer);
 		}
 
+		this.worldField?.beginFramePointQueries();
+
 		if (this.hero && this.morph_mesh) {
-			this.hero.update(this.morph_mesh, this.camera, this.delta);
+			this.hero.prepareFrame(this.morph_mesh, this.camera, this.delta);
 			if (this.hero.confCamera.enable ||
 				this.hero.hasShift) {
 				this.keyboard.controlEnabled = false;
 			}
+		}
+
+		this.worldField?.resolveFramePointQueries(this.webGLRenderer);
+
+		if (this.hero && this.morph_mesh) {
+			this.hero.finishFrame(this.morph_mesh, this.camera, this.delta);
 		}
 
 		this.morph_mesh?.draw(this.webGLRenderer, elapsed, this.hero, this.camera)

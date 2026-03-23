@@ -6,12 +6,10 @@ import * as THREE from 'three';
 
 import { conf_many, } from "../../config";
 import { monkeyPatch } from "../../../../helper/ShaderHelpers";
-import { ft } from "../../../../helper/Easing";
 import { objV3Get } from "../../../../helper/ThreeHelper";
 import { Hero } from "../Hero/Hero";
 import PlaneGeometry from "../../../../helper/PLaneGeometry";
 import options from "../../options";
-import { HeightParams } from "./heightField";
 import { WorldField } from "../WorldField/WorldField";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 // console.log(THREE.ShaderChunk.meshphysical_vert)
@@ -436,74 +434,24 @@ float displaceLight(vec3 pos){
     count_sector = 4
     half_count_sector = Math.round(this.count_sector * 0.5)
     getPosInMeshOne(pos: Vector3, renderer: THREE.WebGLRenderer = this._prevRenderer) {
-        // CPU-вычисление повторяет displace.glsl; для одной точки быстрее, чем чтение RT.
+        if (this.worldField.queryMode === "gpu") {
+            return this.worldField.queryPoint1xN([pos], renderer, this.position)[0];
+        }
         return this.worldField.samplePoint(pos, this.position);
+    }
+
+    getPosInMeshBatch(points: Vector3[], renderer: THREE.WebGLRenderer = this._prevRenderer) {
+        if (this.worldField.queryMode !== "gpu") {
+            return points.map(point => this.worldField.samplePoint(point, this.position));
+        }
+        return this.worldField.queryPoint1xN(points, renderer, this.position);
     }
 
     _raycaster = new THREE.Raycaster();
     _iterSec = [];
     _intersec: Vector3 | null = null;
     getPosInMesh(pos: Vector3, renderer: THREE.WebGLRenderer = this._prevRenderer): Vector3 {
-        // Если нет RT/рендера, используем CPU-высоту как запасной путь.
-        // if (!renderer || !this.rtTexture) {
-            const yCpu = this.sampleHeight(pos);
-            return new Vector3(pos.x, yCpu, pos.z);
-        // }
-
-        // Чтение маленького блока из RT + пересечение лучом, как в исходной версии
-        var posInNet = pos.clone();
-        posInNet.x = Math.round(posInNet.x / conf_many.px) * conf_many.px
-        posInNet.z = Math.round(posInNet.z / conf_many.px) * conf_many.px
-
-        var tmp = this.convertToMesh(posInNet);
-
-        const count_sector = this.count_sector;
-        const half_count = this.half_count_sector;
-        const read = new Uint8Array(count_sector * count_sector * 4);
-
-        const x = tmp.x - half_count;
-        const z = tmp.z - half_count;
-        renderer.readRenderTargetPixels(this.rtTexture, x, z, count_sector, count_sector, read);
-
-        this.groundPoints = [];
-        var pi = -1;
-        for (let i = 0; i < count_sector; ++i) {
-            for (let j = 0; j < count_sector; ++j) {
-                pi += 1;
-                const len = read[pi * 4 + 2] / 255.0;
-                const posY = ft(-1., 1., len) * this.config.shaderMat.amplitude
-
-                this.groundPoints.push(new Vector3(
-                    posInNet.x + (j - half_count) * conf_many.px,
-                    posY,
-                    posInNet.z + (half_count - i) * conf_many.px
-                ))
-            }
-        }
-
-        this._raycaster.set(
-            pos.clone().setY(this.config.shaderMat.amplitude + this.position.y),
-            new Vector3(0, -this.config.shaderMat.amplitude * 2, 0).normalize()
-        );
-
-        const raycaster = this._raycaster;
-
-        var intersec: Vector3 | null = null;
-        for (let y = 0; y < count_sector - 1 && !intersec; y++) {
-            for (let x = 0; x < count_sector - 1 && !intersec; x++) {
-                const pointA = this.groundPoints[y * count_sector + x];
-                const pointB = this.groundPoints[y * count_sector + x + 1];
-                const pointC = this.groundPoints[(y + 1) * count_sector + x];
-                const pointD = this.groundPoints[(y + 1) * count_sector + x + 1];
-
-                intersec = raycaster.ray.intersectTriangle(pointA, pointB, pointC, false, new Vector3()) ||
-                    raycaster.ray.intersectTriangle(pointC, pointB, pointD, false, new Vector3());
-            }
-        }
-
-        const yVal = intersec ? intersec.y : this.sampleHeight(pos);
-        this._intersec = intersec ?? undefined;
-        return new Vector3(pos.x, yVal, pos.z);
+        return this.getPosInMeshOne(pos, renderer);
     }
 
     sampleHeight(posWorld: Vector3): number {
@@ -531,10 +479,6 @@ float displaceLight(vec3 pos){
 
     getFieldShiftWorld(mult = 1): Vector3 {
         return this.worldField.getFieldShiftWorld(mult);
-    }
-
-    private _heightParams(): HeightParams {
-        return this.worldField.getHeightParams();
     }
 
     private _syncWorldFieldState() {
