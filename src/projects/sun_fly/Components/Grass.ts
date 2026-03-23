@@ -17,6 +17,7 @@ import { MorphMesh } from "./MorphMesh/MorphMesh";
 import { Box } from "../../../../Resources/ExamplePencilLines/src/pencil-lines/Box";
 import { hexToVec4Color } from "../../../helper/ThreeHelper";
 import { addTexture } from "../../../base/TextureLoader";
+import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "./WorldField/WorldFieldTypes";
 
 export default class Grass extends Group {
 
@@ -194,7 +195,7 @@ export default class Grass extends Group {
 		instanced_geometry.setAttribute('halfRootAngleSin', halfRootAngleSinAttribute);
 		instanced_geometry.setAttribute('halfRootAngleCos', halfRootAngleCosAttribute);
 
-		//Define the material, specifying attributes, uniforms, shaders etc.
+
 		this.green_mat = new RawShaderMaterial({
 			// wireframe:true,
 			// lights: true,
@@ -204,31 +205,27 @@ export default class Grass extends Group {
 
 			side: DoubleSide,
 			uniforms: {
-				// ...ShaderLib.physical.uniforms,
+				...({
+					time: { value: 0.0 },
+					amplitude: { value: 0 },
+					frequency: { value: 0 },
+					speed: { value: new Vector2() },
+					uFieldOffset: { value: new Vector2() },
+					uDPosMap_time: { value: null },
+					confCamera_target: { value: new Vector3() },
+					uDpos: { value: new Vector3(-5, -0.02, 0) },
+				} as WorldFieldUniforms),
+				...({
+					uTexture_height: { value: null },
+					uTexture_size: { value: 0 },
+					uTexture_px: { value: 0 },
+				} as WorldFieldHeightTextureUniforms),
 
 				map: { value: addTexture("grass/weed", "./assets/grass/weed.png") },
 				alphaMap: { value: addTexture("grass/weed_alpha", "./assets/grass/weed_alpha.png") },
-				time: { value: 0.0 },
 				_h: { value: this.config.tree.h },
 
 				uFlowOffset: { value: new Vector2() },
-
-
-				uDPosMap_time: { value: null },
-				uFieldOffset: { value: new Vector2() },
-				uTexture_height: { value: null },
-				uTexture_size: { value: 0 },
-				uTexture_px: { value: 0 },
-
-
-
-				confCamera_target: { value: new Vector3() },
-
-				amplitude: { value: 0 },
-				speed: { value: new Vector2() },
-				frequency: { value: 0 },
-
-				uDpos: { value: new Vector3(-5, -0.02, 0) },
 
 				uColor_1: { value: hexToVec4Color(this.config.tree.color_1) },
 				uColor_2: { value: hexToVec4Color(this.config.tree.color_2) },
@@ -236,7 +233,6 @@ export default class Grass extends Group {
 				uTest_1: { value: this.config.tree.uTest_1 },
 				uTest_2: { value: this.config.tree.uTest_2 },
 				uTest_3: { value: this.config.tree.uTest_3 },
-
 			},
 			vertexShader: `
 
@@ -270,16 +266,7 @@ ${require('./shaders/MorphMesh/displace_text.glsl')}
 	_flowOffset = new Vector2()
 
 	update(morphMesh: MorphMesh) {
-		this.green_mat.uniforms.confCamera_target.value = morphMesh.mesh.material.uniforms.confCamera_target.value;
-		this.green_mat.uniforms.time.value = morphMesh.mesh.material.uniforms.time.value;
-		this.green_mat.uniforms.amplitude.value = morphMesh.mesh.material.uniforms.amplitude.value;
-		this.green_mat.uniforms.speed.value = morphMesh.mesh.material.uniforms.speed.value;
-		this.green_mat.uniforms.frequency.value = morphMesh.mesh.material.uniforms.frequency.value;
-
-		this.green_mat.uniforms.uDpos.value = morphMesh.position.clone();
-
-		this.green_mat.uniforms.uDPosMap_time.value = morphMesh.dPosMap_time.clone();
-		this.green_mat.uniforms.uFieldOffset.value = morphMesh.fieldOffset;
+		morphMesh.worldField.bindMaterialUniforms(this.green_mat);
 		this.green_mat.uniforms.uTexture_height.value = morphMesh.rtTexture.texture;
 		this.green_mat.uniforms.uTexture_size.value = conf_many.width_plane;
 		this.green_mat.uniforms.uTexture_px.value = conf_many.px;
@@ -292,7 +279,7 @@ ${require('./shaders/MorphMesh/displace_text.glsl')}
 		this.green_mat.uniforms.uTest_3.value = this.config.tree.uTest_3;
 
 		this.green_mat.uniforms._h.value = this.config.tree.h;
-		const flow = morphMesh.getFieldShiftWorld(this.config.tree.flowMul);
+		const flow = morphMesh.worldField.getFieldShiftWorld(this.config.tree.flowMul);
 		this._flowOffset.set(flow.x, flow.z);
 		this.green_mat.uniforms.uFlowOffset.value = this._flowOffset;
 

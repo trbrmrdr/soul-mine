@@ -49,7 +49,21 @@ export class Hero extends BaseHero {
         radius: 1.2,
         // Техническое поле для совместимости с MorphMesh.uniforms.confCamera_target.
         target: new Vector3(),
+        param: {
+            yaw: Math.PI * 0.2,
+            pitch: 0.18,
+        }
     }
+    readonly confCameraConst = {
+        rotateSpeed: 2.2,
+        pitchMin: -0.7,
+        pitchMax: 1.2,
+        followSpeed: 10,
+        radiusStep: 0.15,
+        radiusMin: 0.1,
+        radiusMax: 24,
+    } as const
+
     confModel = {
         position: new Vector3(0, 0.5, 0),
         rotation: new Vector3(0, PI_HALF, 0),
@@ -57,17 +71,11 @@ export class Hero extends BaseHero {
         focusOffset: new Vector3(0, 0, 0),
     }
 
-    private _cameraYaw = Math.PI * 0.2;
-    private _cameraPitch = 0.18;
+    
+
     private _cameraIsDragging = false;
     private _cameraDragPoint = new Vector2();
-    private readonly _cameraRotateSpeed = 2.2;
-    private readonly _cameraPitchMin = -0.7;
-    private readonly _cameraPitchMax = 1.2;
-    private readonly _cameraFollowSpeed = 10;
-    private readonly _cameraRadiusStep = 0.15;
-    private readonly _cameraRadiusMin = 0.1;
-    private readonly _cameraRadiusMax = 24;
+    
     private _isWheelBound = false;
     private _modelScene: Object3D | null = null;
 
@@ -128,7 +136,12 @@ export class Hero extends BaseHero {
         this.confHero = options.Read('confHero', this.confHero, true);
         this.light_param = options.Read('hero_light_param', this.light_param, true);
         this.confModel = options.Read('hero_confModel', this.confModel, true);
-        this.confCamera.radius = Math.min(this._cameraRadiusMax, Math.max(this._cameraRadiusMin, Number(this.confCamera.radius) || 1.2));
+        this.confCamera.radius = Math.min(this.confCameraConst.radiusMax, Math.max(this.confCameraConst.radiusMin, Number(this.confCamera.radius) || 1.2));
+        this.confCamera.target = objV3Get(this.confCamera.target);
+        this.confCamera.param = {
+            yaw: Number.isFinite(Number(this.confCamera?.param?.yaw)) ? Number(this.confCamera.param.yaw) : Math.PI * 0.2,
+            pitch: Number.isFinite(Number(this.confCamera?.param?.pitch)) ? Number(this.confCamera.param.pitch) : 0.18,
+        };
 
 
 
@@ -203,8 +216,8 @@ export class Hero extends BaseHero {
         const delta = Math.sign(event.deltaY);
         if (delta === 0) return;
 
-        const next = this.confCamera.radius + delta * this._cameraRadiusStep;
-        this.confCamera.radius = Math.min(this._cameraRadiusMax, Math.max(this._cameraRadiusMin, next));
+        const next = this.confCamera.radius + delta * this.confCameraConst.radiusStep;
+        this.confCamera.radius = Math.min(this.confCameraConst.radiusMax, Math.max(this.confCameraConst.radiusMin, next));
         this._changeCamera();
         event.preventDefault();
     };
@@ -319,8 +332,8 @@ export class Hero extends BaseHero {
             this._changeCamera()
         });
         Hero.guiFolder.addInput(this.confCamera, 'radius', {
-            min: this._cameraRadiusMin,
-            max: this._cameraRadiusMax,
+            min: this.confCameraConst.radiusMin,
+            max: this.confCameraConst.radiusMax,
             step: 0.01
         }).on('change', () => this._changeCamera());
         Hero.guiFolder.addInput(this.confModel, 'focusOffset', { step: 0.01 }).on('change', this._changeModel);
@@ -437,7 +450,7 @@ export class Hero extends BaseHero {
     }
 
     _changeCamera = (save = true) => {
-        this.confCamera.radius = Math.min(this._cameraRadiusMax, Math.max(this._cameraRadiusMin, Number(this.confCamera.radius) || 1.2));
+        this.confCamera.radius = Math.min(this.confCameraConst.radiusMax, Math.max(this.confCameraConst.radiusMin, Number(this.confCamera.radius) || 1.2));
         this.confCamera.target = objV3Get(this.confModel.focusOffset);
         if (save) {
             this.confCamera = options.Set('confCamera', this.confCamera);
@@ -464,11 +477,11 @@ export class Hero extends BaseHero {
     }
 
     private _calcOrbitCameraPos(focus: Vector3) {
-        const radius = Math.max(0.1, this.confCamera.radius);
-        const cosPitch = Math.cos(this._cameraPitch);
-        const sinPitch = Math.sin(this._cameraPitch);
-        const cosYaw = Math.cos(this._cameraYaw);
-        const sinYaw = Math.sin(this._cameraYaw);
+        const radius = Math.max(this.confCameraConst.radiusMin, this.confCamera.radius);
+        const cosPitch = Math.cos(this.confCamera.param.pitch);
+        const sinPitch = Math.sin(this.confCamera.param.pitch);
+        const cosYaw = Math.cos(this.confCamera.param.yaw);
+        const sinYaw = Math.sin(this.confCamera.param.yaw);
 
         return focus.clone().add(
             new Vector3(
@@ -526,7 +539,7 @@ export class Hero extends BaseHero {
             this.posCameraPhys = cameraPosTarget.clone();
         }
 
-        const lerpK = Math.min(1, delta * this._cameraFollowSpeed);
+        const lerpK = Math.min(1, delta * this.confCameraConst.followSpeed);
         this.posCameraPhys.lerp(cameraPosTarget, lerpK);
 
         if (!this.confCamera.enable) return;
@@ -552,20 +565,7 @@ export class Hero extends BaseHero {
         //todo del
         this.light_group?.rotation.set(0, ((Date.now() - this._start_work) * 0.0005), 0);
 
-        this._chageHero()
-        this._changeCamera(false)
         this._syncDebugVisibility();
-        //------###############update in mesh
-
-        if (this.posCameraPhys) {
-            //todo delete
-            var cameraPos = this.posCamera.clone()
-            morphMesh.tmpCameraPos = new Vector3(-cameraPos.x, -cameraPos.z, cameraPos.y).add(this.position)
-            morphMesh.tmpCameraPos = morphMesh.worldToLocal(morphMesh.tmpCameraPos)
-            // var cameraPos = this.posHero.clone();
-            // morphMesh.tmpCameraPos = new Vector3(cameraPos.x, -cameraPos.z, cameraPos.y).sub(this.position)
-        }
-        //____
 
         if (this.hasShift) {
 
@@ -611,7 +611,17 @@ export class Hero extends BaseHero {
         this.setPos(posInMesh.y);
 
         this._smooth_update(delta);
+        this._changeCamera(false)
         this._updateCamera(morphMesh, camera, delta);
+
+        if (this.posCameraPhys) {
+            // Перед рендером поверхности держим позицию камеры в том же кадре.
+            const cameraPos = this.posCamera.clone()
+            morphMesh.tmpCameraPos = new Vector3(-cameraPos.x, -cameraPos.z, cameraPos.y).add(this.position)
+            morphMesh.tmpCameraPos = morphMesh.worldToLocal(morphMesh.tmpCameraPos)
+        }
+
+        this._chageHero()
         this._updateSurfaceDebug(morphMesh, camera, delta, posInMesh);
 
     }
@@ -633,9 +643,12 @@ export class Hero extends BaseHero {
         this._cameraDragPoint.copy(this._cPoint);
 
         // Вращение камеры по орбите вокруг героя при зажатой ЛКМ.
-        this._cameraYaw += delta.x * Math.PI * this._cameraRotateSpeed;
-        this._cameraPitch += delta.y * Math.PI * this._cameraRotateSpeed;
-        this._cameraPitch = Math.min(this._cameraPitchMax, Math.max(this._cameraPitchMin, this._cameraPitch));
+        this.confCamera.param.yaw += delta.x * Math.PI * this.confCameraConst.rotateSpeed;
+        this.confCamera.param.pitch += delta.y * Math.PI * this.confCameraConst.rotateSpeed;
+        this.confCamera.param.pitch = Math.min(
+            this.confCameraConst.pitchMax,
+            Math.max(this.confCameraConst.pitchMin, this.confCamera.param.pitch)
+        );
     }
 
     //#################################

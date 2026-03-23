@@ -11,20 +11,19 @@ import { objV3Get } from "../../../../helper/ThreeHelper";
 import { Hero } from "../Hero/Hero";
 import PlaneGeometry from "../../../../helper/PLaneGeometry";
 import options from "../../options";
-import { HeightParams, heightValue } from "./heightField";
-
-
+import { HeightParams } from "./heightField";
+import { WorldField } from "../WorldField/WorldField";
+import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 // console.log(THREE.ShaderChunk.meshphysical_vert)
 // console.log(THREE.ShaderChunk.defaultnormal_vertex)
 
 export class MorphMesh extends THREE.Group {
     get shaderMat() { return this.mesh.material as ShaderMaterial };
     boxDebug: Mesh | null = null
+    readonly worldField: WorldField
 
-    private readonly _noisePeriod = 289
-    dPosMap_time = new THREE.Vector2()
-    fieldOffset = new THREE.Vector2()
-    private _tmpFieldPhase = new THREE.Vector2()
+    dPosMap_time: THREE.Vector2
+    fieldOffset: THREE.Vector2
     private smoothShader = {
         amplitude: 0,
         frequency: 0,
@@ -84,40 +83,40 @@ export class MorphMesh extends THREE.Group {
 
             uniforms: {
                 ...THREE.ShaderLib.physical.uniforms,
+                ...({
+                    time: { value: 0 },
+                    amplitude: { value: this.config.shaderMat.amplitude },
+                    frequency: { value: this.config.shaderMat.frequency },
+                    speed: { value: this.config.shaderMat.speed },
+                    uFieldOffset: { value: new THREE.Vector2() },
+                    uDPosMap_time: { value: new THREE.Vector2() },
+                    confCamera_target: { value: new Vector3() },
+                    uDpos: { value: new Vector3(-5, -0.02, 0) },
+                } as WorldFieldUniforms),
+                ...({
+                    uTexture_height: { value: null },
+                    uTexture_size: { value: 0 },
+                    uTexture_px: { value: 0 },
+                } as WorldFieldHeightTextureUniforms),
                 // ...THREE.ShaderLib.lambert.uniforms,
                 // ...controls.toUniforms,
                 // ...controls.noise.toUniforms,
                 // noiseMap:{value:textureLoader.load("/assets/")}
                 diffuse: { value: new Color(this.config.shaderMat.diffuse) },
                 roughness: { value: this.config.shaderMat.roughness },
-                amplitude: { value: this.config.shaderMat.amplitude },
-                frequency: { value: this.config.shaderMat.frequency },// { max: 2 }),
-                speed: { value: this.config.shaderMat.speed },// { max: 2 }),
-
-                uDpos: { value: new Vector3(-5, -0.02, 0) },
 
                 cameraDens: { value: this.config.shaderMat.cameraDens },
                 cameraDensDepth: { value: this.config.shaderMat.cameraDensDepth },
                 cameraDensSize: { value: this.config.shaderMat.cameraDensSize },
                 cameraRad: { value: this.config.shaderMat.cameraRad },
                 cameraPos: { value: new Vector3() },
-                time: { value: 0 },
                 target: { value: new Vector3() },
-                confCamera_target: { value: new Vector3() },
 
 
                 uDistortionFrequency: { value: this.config.shaderMat.uDistortionFrequency },
                 uDistortionStrength: { value: this.config.shaderMat.uDistortionStrength },
                 uDisplacementFrequency: { value: this.config.shaderMat.uDisplacementFrequency },
                 uDisplacementStrength: { value: this.config.shaderMat.uDisplacementStrength },
-
-
-                uTexture_height: { value: null },
-                uTexture_size: { value: 0 },
-                uTexture_px: { value: 0 },
-
-                uDPosMap_time: { value: new THREE.Vector2() },
-                uFieldOffset: { value: new THREE.Vector2() },
 
             },
 
@@ -276,8 +275,12 @@ float displaceLight(vec3 pos){
         this.config = options.Set('morphMesh_config', this.config);
     }
 
-    constructor() {
+    constructor(worldField: WorldField | null = null) {
         super()
+        this.worldField = worldField ?? new WorldField();
+        // На этапе 2 оставляем старые публичные поля MorphMesh как ссылки на состояние WorldField.
+        this.fieldOffset = this.worldField.fieldOffset;
+        this.dPosMap_time = this.worldField.dPosMapTime;
         // this.saveConfig();
         this.config = options.Get('morphMesh_config', this.config);
         // Normalize vector configs that may have been de-serialized into plain objects
@@ -361,6 +364,8 @@ float displaceLight(vec3 pos){
         this.boxDebug.visible = false;
         this.add(this.boxDebug);
         // this.select(boxDebug, { force: true });
+
+        this.syncFieldState();
     }
 
     _line: THREE.Line | null = null;
@@ -432,9 +437,7 @@ float displaceLight(vec3 pos){
     half_count_sector = Math.round(this.count_sector * 0.5)
     getPosInMeshOne(pos: Vector3, renderer: THREE.WebGLRenderer = this._prevRenderer) {
         // CPU-вычисление повторяет displace.glsl; для одной точки быстрее, чем чтение RT.
-        const params = this._heightParams();
-        const y = heightValue(pos.x - this.position.x, pos.z - this.position.z, params) + this.position.y;
-        return new Vector3(pos.x, y, pos.z);
+        return this.worldField.samplePoint(pos, this.position);
     }
 
     _raycaster = new THREE.Raycaster();
@@ -504,137 +507,67 @@ float displaceLight(vec3 pos){
     }
 
     sampleHeight(posWorld: Vector3): number {
-        // CPU-путь должен полностью повторять displace(): X/Z в мировых координатах относительно mesh origin.
-        const localX = posWorld.x - this.position.x;
-        const localZ = posWorld.z - this.position.z;
-        const params = this._heightParams();
-        const h = heightValue(localX, localZ, params);
-        return this.position.y + h;
+        return this.worldField.sampleHeight(posWorld, this.position);
     }
 
     sampleNormal(posWorld: Vector3, eps = 0.5): Vector3 {
-        const p = posWorld.clone();
-        const h = this.sampleHeight(p);
-        const hx = this.sampleHeight(p.clone().add(new Vector3(eps, 0, 0)));
-        const hz = this.sampleHeight(p.clone().add(new Vector3(0, 0, eps)));
-        const dx = hx - h;
-        const dz = hz - h;
-        const normal = new Vector3(-dx, 1, -dz).normalize();
-        return normal;
-    }
-
-    private _wrapField(v: number, half: number): number {
-        const size = half * 2;
-        if (size <= 0) return 0;
-        return ((((v + half) % size) + size) % size) - half;
-    }
-
-    private _fieldWrapHalf(): number {
-        // Период шума в домене perlin3d равен 289.
-        // В мировых координатах период = 289 / frequency.
-        const frequency = Number(this.shaderMat.uniforms.frequency.value);
-        const freq = Math.max(0.00001, Number.isFinite(frequency) ? frequency : this.config.shaderMat.frequency || 1);
-        return (this._noisePeriod / freq) * 0.5;
+        return this.worldField.sampleNormal(posWorld, this.position, eps);
     }
 
     wrapFieldOffset() {
-        const half = this._fieldWrapHalf();
-        this.fieldOffset.set(
-            this._wrapField(this.fieldOffset.x, half),
-            this._wrapField(this.fieldOffset.y, half),
-        );
+        this.worldField.wrapFieldOffset();
     }
 
     applyScroll(move: Vector3) {
-        this.fieldOffset.x -= move.x;
-        this.fieldOffset.y -= move.z;
-        this.wrapFieldOffset();
+        this.worldField.applyScroll(move);
         this.syncFieldState();
-    }
-
-    private _setDPosMapTime(
-        out: THREE.Vector2,
-        time = Number(this.shaderMat.uniforms.time.value) || 0,
-        confCameraTarget = ((this.shaderMat.uniforms.confCamera_target.value as THREE.Vector3) ?? new THREE.Vector3()),
-    ): THREE.Vector2 {
-        const speed = (this.shaderMat.uniforms.speed.value as THREE.Vector2) ?? this.config.shaderMat.speed;
-        const frequency = Number(this.shaderMat.uniforms.frequency.value);
-        const freq = Number.isFinite(frequency) ? frequency : this.config.shaderMat.frequency;
-
-        return out.set(
-            time * speed.x + confCameraTarget.x - this.fieldOffset.x * freq,
-            time * speed.y + confCameraTarget.z + this.fieldOffset.y * freq
-        );
     }
 
     syncFieldState() {
         // Держим фазу поля в одном месте, чтобы CPU/GPU и все объекты читали одно состояние.
-        this._setDPosMapTime(this.dPosMap_time);
-        this.shaderMat.uniforms.uFieldOffset.value = this.fieldOffset;
-        this.shaderMat.uniforms.uDPosMap_time.value = this.dPosMap_time;
+        this._syncWorldFieldState();
+        this.worldField.bindMaterialUniforms(this.shaderMat);
     }
 
     getFieldShiftWorld(mult = 1): Vector3 {
-        const frequency = Number(this.shaderMat.uniforms.frequency.value);
-        const freq = Math.max(0.00001, Number.isFinite(frequency) ? frequency : this.config.shaderMat.frequency || 1);
-        const phase = this._setDPosMapTime(this._tmpFieldPhase);
-        this.dPosMap_time.copy(phase);
-
-        return new Vector3(
-            (-phase.x / freq) * mult,
-            0,
-            (+phase.y / freq) * mult
-        );
+        return this.worldField.getFieldShiftWorld(mult);
     }
 
     private _heightParams(): HeightParams {
-        const speedUniform = this.shaderMat.uniforms.speed.value as THREE.Vector2;
-        const speed = speedUniform?.clone?.() ?? this.config.shaderMat.speed.clone();
+        return this.worldField.getHeightParams();
+    }
+
+    private _syncWorldFieldState() {
         const amplitudeUniform = Number(this.shaderMat.uniforms.amplitude.value);
         const frequencyUniform = Number(this.shaderMat.uniforms.frequency.value);
         const timeUniform = Number(this.shaderMat.uniforms.time.value);
-        const confTarget = this.shaderMat.uniforms.confCamera_target.value;
+        const speedUniform = (this.shaderMat.uniforms.speed.value as THREE.Vector2) ?? this.config.shaderMat.speed;
+        const confTarget = (this.shaderMat.uniforms.confCamera_target.value as THREE.Vector3) ?? new THREE.Vector3();
 
-        return {
+        this.worldField.sync({
             amplitude: Number.isFinite(amplitudeUniform) ? amplitudeUniform : this.config.shaderMat.amplitude,
             frequency: Number.isFinite(frequencyUniform) ? frequencyUniform : this.config.shaderMat.frequency,
-            speed,
+            speed: speedUniform,
             time: Number.isFinite(timeUniform) ? timeUniform : 0,
-            confCameraTarget: (confTarget as THREE.Vector3).clone?.() ?? new THREE.Vector3(),
-            fieldOffset: this.fieldOffset.clone(),
-        }
+            confCameraTarget: confTarget,
+            fieldOffset: this.fieldOffset,
+            origin: this.position,
+        });
     }
 
     tmpCameraPos = new Vector3()
 
-
-    
-    draw(renderer: THREE.WebGLRenderer, elapsed: number, hero: Hero, camera: Camera) {
-        
+    prepareFrameState(elapsed: number, hero: Hero, camera: Camera, renderer: THREE.WebGLRenderer = this._prevRenderer) {
         this.mesh.visible = this.config.enable;
 
         this._prevRenderer = renderer;
         this.shaderMat.uniforms.confCamera_target.value = objV3Get(hero?.confCamera.target).clone();
         this.shaderMat.uniforms.time.value = this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : elapsed;
 
-        // this.offset.spherical.phi = ((Math.sin(offsetTime * 0.001) * Math.sin(offsetTime * 0.00321)) * 0.5 + 0.5) * Math.PI
-        // this.offset.spherical.theta = ((Math.sin(offsetTime * 0.0001) * Math.sin(offsetTime * 0.000321)) * 0.5 + 0.5) * Math.PI * 2
-        // this.offset.direction.setFromSpherical(this.offset.spherical)
-        // this.offset.direction.multiplyScalar(this.timeFrequency * 2)
-
-        // if (this.boxDebug) {
-        // console.log(this.boxDebug.position, hero.posCamera.clone().add(this.position))
-
-
         // this.shaderMat.uniforms.cameraPos.value = new Vector3(this.boxDebug.position.x, -this.boxDebug.position.z, this.boxDebug.position.y)
         this.shaderMat.uniforms.cameraPos.value = this.tmpCameraPos
-        // this.shaderMat.uniforms.cameraPos.value = new Vector3(camera.position.x, -camera.position.z, camera.position.y)
-        // } else {
-        //     this.shaderMat.uniforms.cameraPos.value = keyboard.helperBox.from.position.clone()
-        // }
 
         this.config.shaderMat.amplitude = this.shaderMat.uniforms.amplitude.value;
-
         this.config.shaderMat.diffuse = "#" + this.shaderMat.uniforms.diffuse.value.getHexString();
 
         this.shaderMat.uniforms.roughness.value = this.config.shaderMat.roughness;
@@ -650,9 +583,12 @@ float displaceLight(vec3 pos){
         this.shaderMat.uniforms.uDisplacementFrequency.value = this.config.shaderMat.uDisplacementFrequency;
         this.shaderMat.uniforms.uDisplacementStrength.value = this.config.shaderMat.uDisplacementStrength;
         this.syncFieldState();
+    }
 
 
-
+    
+    draw(renderer: THREE.WebGLRenderer, elapsed: number, hero: Hero, camera: Camera) {
+        this.prepareFrameState(elapsed, hero, camera, renderer);
 
         if (this.rtTexture == null) return
         // return;
@@ -660,9 +596,6 @@ float displaceLight(vec3 pos){
         renderer.setRenderTarget(this.rtTexture);
         renderer.render(this.sceneRTT, this.cameraRTT);
 
-
-
-        this.shaderMat.uniforms.uDpos.value = this.position.clone();
         this.shaderMat.uniforms.uTexture_height.value = this.rtTexture.texture;
         this.shaderMat.uniforms.uTexture_size.value = conf_many.width_plane;
         this.shaderMat.uniforms.uTexture_px.value = conf_many.px;

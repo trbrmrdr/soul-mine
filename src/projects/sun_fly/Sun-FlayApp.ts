@@ -61,6 +61,7 @@ export default class SunFlyApp extends BaseApp {
 		]
 	}
 	morph_mesh: MorphMesh | null;
+	worldField: WorldField | null;
 	particle: Particle | null;
 	particle2: Particle | null;
 	hero: Hero | null;
@@ -487,15 +488,20 @@ export default class SunFlyApp extends BaseApp {
 		}
 
 		this.skyBox?.update(this.delta);
-		this.morph_mesh?.draw(this.webGLRenderer, elapsed, this.hero, this.camera)
 
-		if (this.hero) {
+		if (this.morph_mesh) {
+			this.morph_mesh.prepareFrameState(elapsed, this.hero, this.camera, this.webGLRenderer);
+		}
+
+		if (this.hero && this.morph_mesh) {
 			this.hero.update(this.morph_mesh, this.camera, this.delta);
 			if (this.hero.confCamera.enable ||
 				this.hero.hasShift) {
 				this.keyboard.controlEnabled = false;
 			}
 		}
+
+		this.morph_mesh?.draw(this.webGLRenderer, elapsed, this.hero, this.camera)
 
 		this.threes?.update(this.delta, elapsed, this.morph_mesh);
 		this.grass?.update(this.morph_mesh);

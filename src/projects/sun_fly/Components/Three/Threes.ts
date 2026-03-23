@@ -22,13 +22,15 @@ import { fract, PI_HALF, PI_TWO, RandFT } from "../../../../helper/Math";
 import { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
 import { smootherstep, smoothstep } from "three/src/math/MathUtils";
 import Three from "./Three";
+import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 
 
 
 
 var _config_three = {
 	tree: {
-		// 1.0 = точная синхронизация со сдвигом поля, >1 ускоряет параллакс.
+		// Legacy-параметр. Для CPU-привязки деревьев к полю больше не используется,
+		// потому что любой множитель ломает синхрон с поверхностью.
 		speed: 1.0,
 		scale: 1,
 		w: 0.005, h: 0.37,
@@ -118,9 +120,6 @@ class Threes extends Group {
 			title: "Threes",
 			expanded: false
 		});
-		gui.addInput(_config_three.tree, "speed", { label: "parallax", min: 0, max: 10.0, step: 0.0001 }).on('change', (ev) => {
-			this.saveConfig()
-		})
 		gui.addInput(_config_three.tree, "scale", { min: 0, max: 5.0, step: 0.0001 }).on('change', (ev) => {
 			this.saveConfig()
 		})
@@ -131,28 +130,28 @@ class Threes extends Group {
 		// lights: true,
 		side: DoubleSide,
 		uniforms: {
+			...({
+				time: { value: 0.0 },
+				amplitude: { value: 0 },
+				frequency: { value: 0 },
+				speed: { value: new Vector2() },
+				uFieldOffset: { value: new Vector2() },
+				uDPosMap_time: { value: null },
+				confCamera_target: { value: new Vector3() },
+				uDpos: { value: new Vector3(-5, -0.02, 0) },
+			} as WorldFieldUniforms),
+
+			...({
+				uTexture_height: { value: null },
+				uTexture_size: { value: 0 },
+				uTexture_px: { value: 0 },
+			} as WorldFieldHeightTextureUniforms),
+
 			// ...ShaderLib.physical.uniforms,
 
 			map: { value: addTexture("./assets/grass/weed.png") },
 			alphaMap: { value: addTexture("./assets/grass/weed_alpha.png") },
-			time: { value: 0.0 },
 			_h: { value: _config_three.tree.h },
-
-			uTexture_height: { value: null },
-			uTexture_size: { value: 0 },
-			uTexture_px: { value: 0 },
-
-
-
-			confCamera_target: { value: new Vector3() },
-
-			// time: { value: 0 },
-			amplitude: { value: 0 },
-			speed: { value: new Vector2() },
-			frequency: { value: 0 },
-			uFieldOffset: { value: new Vector2() },
-
-			uDpos: { value: new Vector3(-5, -0.02, 0) },
 
 			uColor_1: { value: hexToVec4Color(_config_three.tree.color_1) },
 			uColor_2: { value: hexToVec4Color(_config_three.tree.color_2) },
@@ -346,19 +345,12 @@ ${require('./../shaders/MorphMesh/displace.glsl')}
 
 	update(delta: number, elapsed: number, morphMesh: MorphMesh) {
 
-		this._threes.forEach(three => three.update(delta, morphMesh, _config_three.tree.speed, _config_three.tree.scale));
+		this._threes.forEach(three => three.update(delta, morphMesh, _config_three.tree.scale));
 
-		this.material.uniforms.confCamera_target.value = morphMesh.mesh.material.uniforms.confCamera_target.value;
-		this.material.uniforms.time.value = morphMesh.mesh.material.uniforms.time.value;
-		this.material.uniforms.amplitude.value = morphMesh.mesh.material.uniforms.amplitude.value;
-		this.material.uniforms.speed.value = morphMesh.mesh.material.uniforms.speed.value;
-		this.material.uniforms.frequency.value = morphMesh.mesh.material.uniforms.frequency.value;
-		this.material.uniforms.uDpos.value = morphMesh.position.clone();
-
+		morphMesh.worldField.bindMaterialUniforms(this.material);
 		this.material.uniforms.uTexture_height.value = morphMesh.rtTexture.texture;
 		this.material.uniforms.uTexture_size.value = conf_many.width_plane;
 		this.material.uniforms.uTexture_px.value = conf_many.px;
-		this.material.uniforms.uFieldOffset.value = morphMesh.fieldOffset;
 
 		// this.green_mat.uniforms.uColor_1.value = hexToVec4Color(this.config.tree.color_1);
 		// this.green_mat.uniforms.uColor_2.value = hexToVec4Color(this.config.tree.color_2);

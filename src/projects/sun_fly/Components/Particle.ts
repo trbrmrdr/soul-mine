@@ -10,7 +10,7 @@ import { PI_HALF } from '../../../helper/Math';
 import { easeOutCirc, sinft } from '../../../helper/Easing';
 import { Hero } from './Hero/Hero';
 import { objV3Get } from '../../../helper/ThreeHelper';
-
+import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from './WorldField/WorldFieldTypes';
 
 export default class Particle extends Group {
 
@@ -40,28 +40,27 @@ export default class Particle extends Group {
         depthTest: true,
         depthWrite: false,
 
-        uniforms:
-        {
+        uniforms: {
+            ...({
+                time: { value: 0 },
+                amplitude: { value: 0 },
+                frequency: { value: 0 },
+                speed: { value: new THREE.Vector2() },
+                uFieldOffset: { value: new THREE.Vector2() },
+                uDPosMap_time: { value: null },
+                confCamera_target: { value: new THREE.Vector3() },
+                uDpos: { value: new THREE.Vector3(-5, -0.02, 0) },
+            } as WorldFieldUniforms),
+
+            ...({
+                uTexture_height: { value: null },
+                uTexture_size: { value: 0 },
+                uTexture_px: { value: 0 },
+            } as WorldFieldHeightTextureUniforms),
 
             uSize: { value: this.config.particle.size },
             uProgressSpeed: { value: this.config.particle.progressSpeed },
             uMask: { value: addTexture("particleMask", "assets/sun_fly/particleMask.png") },
-
-            uTexture_height: { value: null },
-            uTexture_size: { value: 0 },
-            uTexture_px: { value: 0 },
-
-
-
-            confCamera_target: { value: new THREE.Vector3() },
-
-            time: { value: 0 },
-            amplitude: { value: 0 },
-            speed: { value: new THREE.Vector2() },
-            frequency: { value: 0 },
-            uFieldOffset: { value: new THREE.Vector2() },
-
-            uDpos: { value: new THREE.Vector3(-5, -0.02, 0) },
 
             uDpos_hero: { value: new THREE.Vector3(-5, -0.02, 0) },
 
@@ -314,16 +313,7 @@ export default class Particle extends Group {
         this.material.uniforms.uScaleHeight.value = this.config.particle.ScaleHeight;
 
 
-        this.material.uniforms.confCamera_target.value = morphMesh.mesh.material.uniforms.confCamera_target.value;
-        this.material.uniforms.time.value = morphMesh.mesh.material.uniforms.time.value;
-        this.material.uniforms.amplitude.value = morphMesh.mesh.material.uniforms.amplitude.value;
-        this.material.uniforms.speed.value = morphMesh.mesh.material.uniforms.speed.value;
-        // this.material.uniforms.speed2.value = morphMesh.mesh.material.uniforms.speed2.value;
-        this.material.uniforms.frequency.value = morphMesh.mesh.material.uniforms.frequency.value;
-        this.material.uniforms.uFieldOffset.value = morphMesh.fieldOffset;
-        // this.material.uniforms.uScaleHeight.value = morphMesh.mesh.material.uniforms.frequency.value;
-
-        this.material.uniforms.uDpos.value = morphMesh.position.clone();
+        morphMesh.worldField.bindMaterialUniforms(this.material);
 
 
         this.material.uniforms.uTexture_height.value = morphMesh.rtTexture.texture;

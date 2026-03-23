@@ -216,12 +216,12 @@ export default class Three extends Group {
 		}
 	}
 
-	update(delta, morphMesh: MorphMesh, speed, scale) {
+	update(delta, morphMesh: MorphMesh, scale) {
 		this.mixer?.update(delta);
 
-		// Берём тот же сдвиг поля, что и у поверхности (в мировых единицах).
-		// `speed` здесь — визуальный множитель параллакса (1.0 = полная синхронизация с поверхностью).
-		let pos = this.dPos.clone().add(morphMesh.getFieldShiftWorld(speed))
+		// Дерево должно быть жёстко привязано к полю поверхности.
+		// Любой множитель параллакса на CPU-позиции даёт рассинхрон с MorphMesh.
+		let pos = this.dPos.clone().add(morphMesh.getFieldShiftWorld())
 
 		let prc_plane = fract((pos.x + conf_many.width_plane_half) / conf_many.width_plane);
 		pos.x = prc_plane * conf_many.width_plane - conf_many.width_plane_half
