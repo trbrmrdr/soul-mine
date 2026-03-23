@@ -8,7 +8,7 @@ import { conf_many } from '../config';
 
 import { PI_HALF } from '../../../helper/Math';
 import { easeOutCirc, sinft } from '../../../helper/Easing';
-import { Hero } from './Hero';
+import { Hero } from './Hero/Hero';
 import { objV3Get } from '../../../helper/ThreeHelper';
 
 

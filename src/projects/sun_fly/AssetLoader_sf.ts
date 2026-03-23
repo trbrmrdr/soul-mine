@@ -77,15 +77,6 @@ export default class AssetLoader_sf extends BaseAssetLoader {
 
     public static load(callback: () => void, traverseObj = () => { }, no_traverse = true) {
         Object.keys(AssetLoader_sf.three_map).forEach(name => {
-
-            // const conf = AssetLoader_sf.three_map[name]
-            // // var textures = {};
-            // Object.keys(conf.textures).forEach(text_name => {
-            //     // textures[text_name] =
-            //     addTexture(text_name, conf.textures[text_name]);
-            // })
-            return;
-
             AssetLoader_sf.sources.push({
                 name: name,
                 src: AssetLoader_sf.three_map[name].src

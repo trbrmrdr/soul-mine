@@ -8,7 +8,7 @@ import { conf_many, } from "../../config";
 import { monkeyPatch } from "../../../../helper/ShaderHelpers";
 import { ft } from "../../../../helper/Easing";
 import { objV3Get } from "../../../../helper/ThreeHelper";
-import { Hero } from "../Hero";
+import { Hero } from "../Hero/Hero";
 import PlaneGeometry from "../../../../helper/PLaneGeometry";
 import options from "../../options";
 import { HeightParams, heightValue } from "./heightField";

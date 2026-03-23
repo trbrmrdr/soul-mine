@@ -61,37 +61,15 @@ class Threes extends Group {
 	loadModel() {
 
 		const var_three = {}
-		const load_three = (name, proc: (object: Object3D) => any = null) => {
-			const object: GLTF = AssetLoader_sf.assets[name]
-			if (!object) return;
-
-			var_three[name] = object;
-
-
-			Object.values(object.parser.json.images).forEach((obj_uri: { uri: "" }) => {
-				const uri = obj_uri.uri;
-				addTexture(uri, object.parser.options.path + uri)
-			})
-
-
-			// console.log()
-			object.scene.traverse((obj_trav) => {
-				// console.log(name, obj_trav)
-				obj_trav = proc ? proc(obj_trav) : obj_trav;
-				apply_KHR_Material(obj_trav, object.parser.json.images, textures,
-					{
-						// depthTest: true,
-						// depthWrite: true,
-					}
-				);
-			})
-
-		}
+		
 
 		Object.keys(AssetLoader_sf.three_map).forEach(name => {
-			load_three(name, (object) => {
-				return Three.CheckObject(name, object);
-
+			const object: GLTF = AssetLoader_sf.assets[name]
+			if (!object) return;
+			var_three[name] = object;
+			
+			object.scene.traverse((obj_trav) => {
+				Three.CheckObject(name, obj_trav)
 			})
 		})
 

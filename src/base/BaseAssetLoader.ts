@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader";
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader';
 import { addTexture, textures } from './TextureLoader';
+import { apply_KHR_Material_GLTF, KHRMaterialProfileName } from '../helper/ThreeHelper';
 
 
 
@@ -57,6 +58,21 @@ export default class BaseAssetLoader {
                 const mesh = gltf.scene.children[0];
                 // // @ts-ignore
                 // mesh.modelGameName = item.name;
+
+                // Единая точка совместимости для KHR_materials_pbrSpecularGlossiness:
+                // подгружаем текстуры и патчим материалы сразу после загрузки GLTF.
+                const sourceNoQuery = typeof src === "string" ? src.split("?")[0].toLowerCase() : "";
+                let profileName: KHRMaterialProfileName = "default";
+
+                if (/kingfisher|common\.kingfisher|glb_common_kingfisher/.test(sourceNoQuery)) {
+                    profileName = "kingfisher";
+                } else if (/whale|humpback/.test(sourceNoQuery)) {
+                    profileName = "whale";
+                }
+
+                apply_KHR_Material_GLTF(gltf, textures, addTexture, undefined, {
+                    profile: profileName
+                });
 
                 if (!no_traverse) {
                     // console.log(gltf.scene.children)

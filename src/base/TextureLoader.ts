@@ -11,14 +11,49 @@ export var textures = {
 	// mouse: textureLoader.load("assets/mouse_icon_2.png")
 }
 
+const textureSourceByKey: Record<string, string> = {};
+const hasOwn = Object.prototype.hasOwnProperty;
+
 
 export function addTexture(key, path = null): THREE.Texture {
 	if (Object.keys(textures).includes(key)) return textures[key];
+	// if (path && hasOwn.call(textures, path)) return textures[path];
+
+	// if (hasOwn.call(textures, key)) {
+	// 	const existing = textures[key] as THREE.Texture;
+	// 	const sourcePath = textureSourceByKey[key];
+
+	// 	if (!path || !sourcePath || sourcePath === path) {
+	// 		if (path && !hasOwn.call(textures, path)) {
+	// 			// Путь и ключ могут отличаться (uri vs абсолютный путь), поэтому создаем алиас.
+	// 			textures[path] = existing;
+	// 		}
+	// 		return existing;
+	// 	}
+	// 	// Коллизия ключа uri у разных моделей: загружаем по полному пути как отдельную текстуру.
+	// 	const scopedTexture = textureLoader.load(path, (data: THREE.Texture) => {
+	// 		data.flipY = false;
+	// 		data.needsUpdate = true;
+	// 	});
+	// 	scopedTexture.flipY = false;
+	// 	scopedTexture.needsUpdate = true;
+	// 	textures[path] = scopedTexture;
+	// 	return scopedTexture;
+	// }
+
 	if (!path) return null;
-	textures[key] = textureLoader.load(path, (data: THREE.Texture) => {
+	const texture = textureLoader.load(path, (data: THREE.Texture) => {
 		data.flipY = false;
+		data.needsUpdate = true;
 	});
-	return textures[key];
+	texture.flipY = false;
+	texture.needsUpdate = true;
+	textures[key] = texture;
+	textureSourceByKey[key] = path;
+	if (!hasOwn.call(textures, path)) {
+		textures[path] = texture;
+	}
+	return texture;
 }
 
 
