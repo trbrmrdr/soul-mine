@@ -154,11 +154,12 @@ interface ConfMany {
 var conf_many = {
     width_plane: 100,
     RESOLUTION: 100 * 50,
+
     CNT_PARTICLES_t: 100 * 100,
     CNT_PARTICLES_b: 100 * 100,
     CNT_PARTICLES_GRASS: 100 * 100 * 14,
 
-    px: -1,
+    
     DR: 200,
     width_plane_half: -1
 }
@@ -178,7 +179,7 @@ export function setSizeMany(conf: ConfMany = null) {
 
     conf_many.width_plane_half = conf_many.width_plane * 0.5;
 
-    conf_many.px = conf_many.width_plane / conf_many.RESOLUTION;
+    
     conf_many = options.Set("-conf_many", conf_many);
 }
 setSizeMany()

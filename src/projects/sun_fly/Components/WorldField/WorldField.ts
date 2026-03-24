@@ -10,7 +10,7 @@ import { conf_many } from "../../config";
 
 
 let world_chunk_config: WorldChunkConfig = {
-    enabled:true,
+    enabled: true,
     windowMode: "1x1",
     chunkSize: conf_many.width_plane,
     chunkResolution: 128,
@@ -74,7 +74,8 @@ export class WorldField {
     }[] = [];
 
     constructor(input: Partial<WorldFieldSyncInput> | null = null) {
-        this.chunkConfig = options.Read("-world_chunk_config", world_chunk_config, true);;
+        this.chunkConfig = options.Read("-world_chunk_config", world_chunk_config, true);
+
         if (input) {
             this.sync({
                 amplitude: input.amplitude ?? this.amplitude,
@@ -140,13 +141,15 @@ export class WorldField {
             expanded: false,
         });
 
-        const saveAndRebuild = () => {
+        const _save = (rebuild = false) => {
             this.saveWorldChunkConfig();
-            this.rebuildChunkWindow();
+            if (rebuild) {
+                this.rebuildChunkWindow();
+            }
         };
 
-        folder.addInput(this.chunkConfig, "enabled", { label: "enable" }).on("change", saveAndRebuild);
-        
+        folder.addInput(this.chunkConfig, "enabled", { label: "enable" }).on("change", () => _save(true));
+
         folder.addInput(this.chunkConfig, "windowMode", {
             label: "window",
             options: {
@@ -154,19 +157,17 @@ export class WorldField {
                 "3x3": "3x3",
                 "5x5": "5x5",
             },
-        }).on("change", saveAndRebuild);
-        folder.addInput(this.chunkConfig, "chunkSize", { label: "chunk size", min: 5, max: 1000, step: 1 }).on("change", saveAndRebuild);
-        folder.addInput(this.chunkConfig, "chunkResolution", { label: "chunk res", min: 8, max: 512, step: 1 }).on("change", saveAndRebuild);
+        }).on("change", () => _save(true));
+        folder.addInput(this.chunkConfig, "chunkSize", { label: "chunk size", min: 5, max: 1000, step: 1 }).on("change", () => _save(true));
+        folder.addInput(this.chunkConfig, "chunkResolution", { label: "chunk res", min: 8, max: 512, step: 1 }).on("change", () => _save(true));
 
-        folder.addInput(this.chunkConfig, "debugShowGrid", { label: "show grid" }).on("change", () => { this.saveWorldChunkConfig(); });
-        folder.addInput(this.chunkConfig, "debugShowCenterChunk", { label: "show center" }).on("change", () => { this.saveWorldChunkConfig(); });
-        folder.addInput(this.chunkConfig, "debugShowLocalBounds", { label: "show local" }).on("change", () => { this.saveWorldChunkConfig(); });
-        folder.addInput(this.chunkConfig, "debugShowSamples", { label: "show samples" }).on("change", () => { this.saveWorldChunkConfig(); });
-        folder.addInput(this.chunkConfig, "debugShowStartPoints", { label: "show starts" }).on("change", () => { this.saveWorldChunkConfig(); });
-        folder.addInput(this.chunkConfig, "debugShowTexture", { label: "show texture" }).on("change", () => { this.saveWorldChunkConfig(); });
-        folder.addButton({ title: "rebuild chunks" }).on("click", () => {
-            this.rebuildChunkWindow();
-        });
+        folder.addInput(this.chunkConfig, "debugShowGrid", { label: "show grid" }).on("change", () => _save());
+        folder.addInput(this.chunkConfig, "debugShowCenterChunk", { label: "show center" }).on("change", () => _save());
+        folder.addInput(this.chunkConfig, "debugShowLocalBounds", { label: "show local" }).on("change", () => _save());
+        folder.addInput(this.chunkConfig, "debugShowSamples", { label: "show samples" }).on("change", () => _save());
+        folder.addInput(this.chunkConfig, "debugShowStartPoints", { label: "show starts" }).on("change", () => _save());
+        folder.addInput(this.chunkConfig, "debugShowTexture", { label: "show texture" }).on("change", () => _save());
+        folder.addButton({ title: "rebuild chunks" }).on("click", () => { this.rebuildChunkWindow(); });
 
         folder.addMonitor(this.chunkDebug, "activeChunkCount", { label: "active", readonly: true });
         folder.addMonitor(this.chunkDebug, "windowSize", { label: "window n", readonly: true });
@@ -707,7 +708,7 @@ export class WorldField {
     }
 
     saveWorldChunkConfig() {
-        world_chunk_config = options.Set("-world_chunk_config", world_chunk_config);
+        world_chunk_config = options.Set("-world_chunk_config", this.chunkConfig);
         return world_chunk_config;
     }
 

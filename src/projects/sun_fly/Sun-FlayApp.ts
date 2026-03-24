@@ -40,6 +40,7 @@ import { addTexture, textures } from '../../base/TextureLoader';
 import Grass from './Components/Grass';
 import { Threes } from './Components/Three/Threes';
 import { WorldField } from './Components/WorldField/WorldField';
+import { WorldFieldDebugView } from './Components/WorldField/WorldFieldDebugView';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass';
 import { fullScreen } from '../../helper/WebFunc';
 import { throws } from 'assert';
@@ -495,10 +496,9 @@ export default class SunFlyApp extends BaseApp {
 
 		this.skyBox?.update(this.delta);
 
-		if (this.morph_mesh) {
-			this.morph_mesh.prepareFrameState(elapsed, this.hero, this.camera, this.webGLRenderer);
-		}
 
+		// Единый батч surface-query на кадр:
+		// сначала клиенты ставят точки в очередь, потом WorldField решает их одним проходом.
 		this.worldField?.beginFramePointQueries();
 
 		if (this.hero && this.morph_mesh) {
