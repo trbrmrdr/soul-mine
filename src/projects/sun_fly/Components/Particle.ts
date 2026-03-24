@@ -322,10 +322,6 @@ export default class Particle extends Group {
         this.material.uniforms.uFlowOffset.value.copy(this._flowOffset);
         this.position.copy(morphMesh.position);
 
-
-        this.material.uniforms.uTexture_height.value = morphMesh.rtTexture.texture;
-        this.material.uniforms.uTexture_size.value = conf_many.width_plane;
-        this.material.uniforms.uTexture_px.value = conf_many.px;
         this.material.uniforms.uHeight.value = this.config.particle.Height;
 
 

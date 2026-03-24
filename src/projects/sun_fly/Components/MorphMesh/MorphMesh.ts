@@ -134,8 +134,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 float displaceLight(vec3 pos){
     // return displace(pos);
 
-    _flipY = false;
-    return getPosInMesh(vec2(pos.x, -pos.z));
+    return getPosInMesh(vec2(pos.x, pos.z));
 
     // vec2 cord_in_texture = (pos.xy
     //             // - vec2(uDpos.x, uDpos.z)
@@ -437,11 +436,11 @@ float displaceLight(vec3 pos){
     count_sector = 4
     half_count_sector = Math.round(this.count_sector * 0.5)
     getPosInMeshOne(pos: Vector3, renderer: THREE.WebGLRenderer = this._prevRenderer) {
-        return this.worldField.samplePoint(pos, this.position);
+        return this.worldField.samplePointWorld(pos);
     }
 
     getPosInMeshBatch(points: Vector3[], renderer: THREE.WebGLRenderer = this._prevRenderer) {
-        return points.map(point => this.worldField.samplePoint(point, this.position));
+        return points.map(point => this.worldField.samplePointWorld(point));
     }
 
     _raycaster = new THREE.Raycaster();
@@ -452,11 +451,11 @@ float displaceLight(vec3 pos){
     }
 
     sampleHeight(posWorld: Vector3): number {
-        return this.worldField.sampleHeight(posWorld, this.position);
+        return this.worldField.sampleHeightWorld(posWorld);
     }
 
     sampleNormal(posWorld: Vector3, eps = 0.5): Vector3 {
-        return this.worldField.sampleNormal(posWorld, this.position, eps);
+        return this.worldField.sampleNormalWorld(posWorld, eps);
     }
 
     wrapFieldOffset() {
@@ -471,6 +470,7 @@ float displaceLight(vec3 pos){
     syncFieldState() {
         // Держим фазу поля в одном месте, чтобы CPU/GPU и все объекты читали одно состояние.
         this._syncWorldFieldState();
+        this.worldField.updateSurfaceTexture(conf_many.width_plane);
         this.worldField.bindMaterialUniforms(this.shaderMat);
     }
 

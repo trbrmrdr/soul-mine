@@ -1,9 +1,16 @@
-import { Texture, Vector2, Vector3, WebGLRenderer } from "three";
+import { ClampToEdgeWrapping, DataTexture, LinearFilter, RGBAFormat, Texture, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
+import { FolderApi } from "tweakpane";
+import options from "../../options";
+import { conf_many, saveWorldChunkConfig, world_chunk_config } from "../../config";
 import { HeightParams, heightAtWorld } from "../MorphMesh/heightField";
-import { AnyUniformMap, WorldFieldState, WorldFieldSyncInput, WorldFieldUniformTarget } from "./WorldFieldTypes";
+import { WorldFieldChunk } from "./WorldFieldChunk";
+import { WorldFieldGenerator } from "./WorldFieldGenerator";
+import { AnyUniformMap, WorldFieldState, WorldChunkConfig, WorldFieldSyncInput, WorldFieldUniformTarget } from "./WorldFieldTypes";
 
 export class WorldField {
     readonly noisePeriod = 289;
+    static guiFolder: FolderApi | null = null;
+    readonly chunkConfig: WorldChunkConfig
 
     origin = new Vector3();
     fieldOffset = new Vector2();
@@ -13,10 +20,29 @@ export class WorldField {
     heightTexture: Texture | null = null;
     heightTextureSize = 0;
     heightTexturePx = 0;
+    private _surfaceTextureData: Uint8Array | null = null;
+    private _surfaceTextureResolution = 0;
+    private _surfaceTextureStateKey = "";
+    private _surfaceTextureSample = new Vector3();
 
     time = 0;
     amplitude = 0;
     frequency = 1;
+    readonly generator = new WorldFieldGenerator();
+    readonly activeChunks = new Map<string, WorldFieldChunk>();
+    chunkDebug = {
+        activeChunkCount: 0,
+        windowSize: 1,
+        centerChunkX: 0,
+        centerChunkZ: 0,
+        centerFieldX: 0,
+        centerFieldZ: 0,
+        chunkSize: 0,
+        chunkResolution: 0,
+        px: 0,
+        hasCenterChunk: false,
+    }
+    private _chunkBuildStateKey = "";
     private _framePointQueries: {
         points: Vector3[];
         origin: Vector3;
@@ -24,6 +50,7 @@ export class WorldField {
     }[] = [];
 
     constructor(input: Partial<WorldFieldSyncInput> | null = null) {
+        this.chunkConfig = world_chunk_config;
         if (input) {
             this.sync({
                 amplitude: input.amplitude ?? this.amplitude,
@@ -35,6 +62,7 @@ export class WorldField {
                 origin: input.origin ?? this.origin,
             });
         }
+        this.rebuildChunkWindow();
     }
 
     sync(input: WorldFieldSyncInput) {
@@ -48,6 +76,7 @@ export class WorldField {
         this.origin.copy(input.origin);
 
         this.updatePhase();
+        this._rebuildChunksIfNeeded();
         return this;
     }
 
@@ -76,6 +105,198 @@ export class WorldField {
             origin: this.origin.clone(),
             dPosMapTime: this.dPosMapTime.clone(),
         };
+    }
+
+    initGUI() {
+        if (WorldField.guiFolder) return WorldField.guiFolder;
+
+        const folder = WorldField.guiFolder = options.gui.addFolder({
+            title: "World chunks",
+            expanded: false,
+        });
+
+        const saveAndRebuild = () => {
+            saveWorldChunkConfig();
+            this.rebuildChunkWindow();
+        };
+
+        folder.addInput(this.chunkConfig, "enabled", { label: "enable" }).on("change", saveAndRebuild);
+        folder.addInput(this.chunkConfig, "windowMode", {
+            label: "window",
+            options: {
+                "1x1": "1x1",
+                "3x3": "3x3",
+                "5x5": "5x5",
+            },
+        }).on("change", saveAndRebuild);
+        folder.addInput(this.chunkConfig, "chunkSize", { label: "chunk size", min: 5, max: 1000, step: 1 }).on("change", saveAndRebuild);
+        folder.addInput(this.chunkConfig, "chunkResolution", { label: "chunk res", min: 8, max: 512, step: 1 }).on("change", saveAndRebuild);
+        folder.addInput(this.chunkConfig, "autoRebuild", { label: "auto" }).on("change", () => {
+            saveWorldChunkConfig();
+            this._rebuildChunksIfNeeded(true);
+        });
+        folder.addInput(this.chunkConfig, "debugShowGrid", { label: "show grid" }).on("change", () => { saveWorldChunkConfig(); });
+        folder.addInput(this.chunkConfig, "debugShowCenterChunk", { label: "show center" }).on("change", () => { saveWorldChunkConfig(); });
+        folder.addInput(this.chunkConfig, "debugShowLocalBounds", { label: "show local" }).on("change", () => { saveWorldChunkConfig(); });
+        folder.addButton({ title: "rebuild chunks" }).on("click", () => {
+            this.rebuildChunkWindow();
+        });
+
+        folder.addMonitor(this.chunkDebug, "activeChunkCount", { label: "active", readonly: true });
+        folder.addMonitor(this.chunkDebug, "windowSize", { label: "window n", readonly: true });
+        folder.addMonitor(this.chunkDebug, "centerChunkX", { label: "center x", readonly: true });
+        folder.addMonitor(this.chunkDebug, "centerChunkZ", { label: "center z", readonly: true });
+        folder.addMonitor(this.chunkDebug, "centerFieldX", { label: "field x", readonly: true, format: (v: number) => v.toFixed(4) });
+        folder.addMonitor(this.chunkDebug, "centerFieldZ", { label: "field z", readonly: true, format: (v: number) => v.toFixed(4) });
+        folder.addMonitor(this.chunkDebug, "chunkSize", { label: "size", readonly: true });
+        folder.addMonitor(this.chunkDebug, "chunkResolution", { label: "res", readonly: true });
+        folder.addMonitor(this.chunkDebug, "px", { label: "px", readonly: true, format: (v: number) => v.toFixed(4) });
+        folder.addMonitor(this.chunkDebug, "hasCenterChunk", { label: "has center", readonly: true });
+
+        this._syncChunkDebug();
+        return folder;
+    }
+
+    rebuildChunkWindow(centerWorld: Vector3 = this.origin) {
+        this.activeChunks.clear();
+
+        if (!this.chunkConfig.enabled) {
+            this._syncChunkDebug();
+            return this.activeChunks;
+        }
+
+        const centerField = this._getFieldCenterPosition();
+        const windowData = this.generator.buildWindow(
+            centerField,
+            this.amplitude,
+            this.frequency,
+            this.chunkConfig,
+        );
+
+        windowData.chunks.forEach(chunk => {
+            this.activeChunks.set(chunk.key, chunk);
+        });
+
+        this.chunkDebug.centerChunkX = windowData.centerChunkX;
+        this.chunkDebug.centerChunkZ = windowData.centerChunkZ;
+        this.chunkDebug.centerFieldX = centerField.x;
+        this.chunkDebug.centerFieldZ = centerField.y;
+        this._chunkBuildStateKey = this._getChunkBuildStateKey();
+        this._syncChunkDebug();
+        return this.activeChunks;
+    }
+
+    updateSurfaceTexture(surfaceSize = conf_many.width_plane) {
+        const resolution = Math.max(8, Math.floor(this.chunkConfig.chunkResolution));
+        const size = Math.max(1, Number(surfaceSize) || 1);
+        const stateKey = this._getSurfaceTextureStateKey(size, resolution);
+
+        if (this._surfaceTextureStateKey === stateKey && this.heightTexture) {
+            return this.heightTexture;
+        }
+
+        const width = resolution + 1;
+        const dataLength = width * width * 4;
+        if (!this._surfaceTextureData || this._surfaceTextureData.length !== dataLength) {
+            this._surfaceTextureData = new Uint8Array(dataLength);
+        }
+
+        const px = size / resolution;
+        const half = size * 0.5;
+        const safeAmplitude = Math.max(0.00001, Math.abs(this.amplitude));
+        const sampleWorld = this._surfaceTextureSample;
+
+        for (let iz = 0; iz <= resolution; iz++) {
+            const localZ = -half + iz * px;
+            for (let ix = 0; ix <= resolution; ix++) {
+                const localX = -half + ix * px;
+                sampleWorld.set(
+                    this.origin.x + localX,
+                    this.origin.y,
+                    this.origin.z + localZ,
+                );
+                const height = this.sampleHeightWorld(sampleWorld) - this.origin.y;
+                const encoded = Math.max(0, Math.min(1, height / (safeAmplitude * 2.0) + 0.5));
+                const stride = (iz * width + ix) * 4;
+                this._surfaceTextureData[stride] = 0;
+                this._surfaceTextureData[stride + 1] = 0;
+                this._surfaceTextureData[stride + 2] = Math.round(encoded * 255);
+                this._surfaceTextureData[stride + 3] = 255;
+            }
+        }
+
+        if (!(this.heightTexture instanceof DataTexture) || this._surfaceTextureResolution !== resolution) {
+            if (this.heightTexture instanceof DataTexture) {
+                this.heightTexture.dispose();
+            }
+
+            const texture = new DataTexture(
+                this._surfaceTextureData,
+                width,
+                width,
+                RGBAFormat,
+                UnsignedByteType,
+            );
+            texture.wrapS = ClampToEdgeWrapping;
+            texture.wrapT = ClampToEdgeWrapping;
+            texture.magFilter = LinearFilter;
+            texture.minFilter = LinearFilter;
+            texture.flipY = false;
+            texture.generateMipmaps = false;
+            texture.needsUpdate = true;
+
+            this.heightTexture = texture;
+            this._surfaceTextureResolution = resolution;
+        } else {
+            this.heightTexture.image.data = this._surfaceTextureData;
+            this.heightTexture.needsUpdate = true;
+        }
+
+        this.heightTextureSize = size;
+        this.heightTexturePx = 1 / resolution;
+        this._surfaceTextureStateKey = stateKey;
+        return this.heightTexture;
+    }
+
+    getChunkAtWorld(x: number, z: number) {
+        const fieldPos = this._getFieldPosition(x, z);
+        for (const chunk of this.activeChunks.values()) {
+            if (chunk.containsWorld(fieldPos.x, fieldPos.y)) return chunk;
+        }
+        return null;
+    }
+
+    getCenterChunk() {
+        return this.activeChunks.get(
+            this.generator.getChunkKey(this.chunkDebug.centerChunkX, this.chunkDebug.centerChunkZ)
+        ) ?? null;
+    }
+
+    fieldToWorldPosition(fieldX: number, fieldZ: number, y = this.origin.y) {
+        const shift = this.getFieldShiftWorld();
+        return new Vector3(
+            this.origin.x + fieldX + shift.x,
+            y,
+            this.origin.z + fieldZ + shift.z,
+        );
+    }
+
+    sampleHeightWorld(posWorld: Vector3) {
+        const chunk = this.getChunkAtWorld(posWorld.x, posWorld.z);
+        if (!chunk) return this.sampleHeight(posWorld, this.origin);
+        const fieldPos = this._getFieldPosition(posWorld.x, posWorld.z);
+        return chunk.sampleHeightWorld(fieldPos.x, fieldPos.y) + this.origin.y;
+    }
+
+    samplePointWorld(posWorld: Vector3) {
+        return new Vector3(posWorld.x, this.sampleHeightWorld(posWorld), posWorld.z);
+    }
+
+    sampleNormalWorld(posWorld: Vector3, eps = 0.5) {
+        const chunk = this.getChunkAtWorld(posWorld.x, posWorld.z);
+        if (!chunk) return this.sampleNormal(posWorld, this.origin, eps);
+        const fieldPos = this._getFieldPosition(posWorld.x, posWorld.z);
+        return chunk.sampleNormalWorld(fieldPos.x, fieldPos.y, eps);
     }
 
     setHeightTextureSource(texture: Texture | null, size: number, px: number) {
@@ -120,7 +341,7 @@ export class WorldField {
     }
 
     queryNormal1xN(points: Vector3[], origin: Vector3 = this.origin, eps = 0.5) {
-        return points.map(point => this.sampleNormal(point, origin, eps));
+        return points.map(point => this.sampleNormalWorld(point, eps));
     }
 
     sampleHeight(posWorld: Vector3, origin: Vector3 = this.origin): number {
@@ -202,7 +423,80 @@ export class WorldField {
     }
 
     private _queryHeightCpu(points: Vector3[], origin: Vector3) {
-        return points.map(point => this.sampleHeight(point, origin));
+        return points.map(point => this.sampleHeightWorld(point));
+    }
+
+    private _rebuildChunksIfNeeded(force = false) {
+        if (!this.chunkConfig.enabled) {
+            this.activeChunks.clear();
+            this._syncChunkDebug();
+            return;
+        }
+
+        const nextKey = this._getChunkBuildStateKey();
+        if (!force && this._chunkBuildStateKey === nextKey) return;
+        this.rebuildChunkWindow();
+    }
+
+    private _getChunkBuildStateKey() {
+        const centerField = this._getFieldCenterPosition();
+        const centerChunkX = this.generator.getChunkIndex(centerField.x, this.chunkConfig.chunkSize);
+        const centerChunkZ = this.generator.getChunkIndex(centerField.y, this.chunkConfig.chunkSize);
+        const key = [
+            String(this.chunkConfig.enabled ? 1 : 0),
+            String(this.chunkConfig.windowMode),
+            String(this.chunkConfig.chunkSize),
+            String(this.chunkConfig.chunkResolution),
+            String(centerChunkX),
+            String(centerChunkZ),
+        ];
+
+        // Если autoRebuild выключен, изменения параметров поверхности не триггерят пересборку чанков.
+        // При этом переход героя/мира через границу чанка всё равно должен перестраивать окно автоматически.
+        if (this.chunkConfig.autoRebuild) {
+            key.push(
+                this.amplitude.toFixed(6),
+                this.frequency.toFixed(6),
+            );
+        }
+
+        return key.join("|");
+    }
+
+    private _syncChunkDebug() {
+        this.chunkDebug.activeChunkCount = this.activeChunks.size;
+        this.chunkDebug.windowSize = this.generator.getWindowSize(this.chunkConfig.windowMode);
+        this.chunkDebug.chunkSize = this.chunkConfig.chunkSize;
+        this.chunkDebug.chunkResolution = this.chunkConfig.chunkResolution;
+        this.chunkDebug.px = this.chunkConfig.chunkSize / Math.max(1, this.chunkConfig.chunkResolution);
+        this.chunkDebug.hasCenterChunk = this.activeChunks.has(this.generator.getChunkKey(this.chunkDebug.centerChunkX, this.chunkDebug.centerChunkZ));
+    }
+
+    private _getSurfaceTextureStateKey(size: number, resolution: number) {
+        const centerField = this._getFieldCenterPosition();
+        return [
+            this._chunkBuildStateKey,
+            size.toFixed(4),
+            resolution,
+            centerField.x.toFixed(4),
+            centerField.y.toFixed(4),
+            this.amplitude.toFixed(6),
+        ].join("|");
+    }
+
+    private _getFieldPosition(worldX: number, worldZ: number) {
+        this.updatePhase();
+        const freq = Math.max(0.00001, Number.isFinite(this.frequency) ? this.frequency : 1);
+        const localX = worldX - this.origin.x;
+        const localZ = worldZ - this.origin.z;
+        return new Vector2(
+            localX + this.dPosMapTime.x / freq,
+            localZ - this.dPosMapTime.y / freq,
+        );
+    }
+
+    private _getFieldCenterPosition() {
+        return this._getFieldPosition(this.origin.x, this.origin.z);
     }
 
     private _wrapField(v: number, half: number): number {

@@ -64,6 +64,7 @@ export default class SunFlyApp extends BaseApp {
 	}
 	morph_mesh: MorphMesh | null;
 	worldField: WorldField | null;
+	worldFieldDebug: WorldFieldDebugView | null;
 	particle: Particle | null;
 	particle2: Particle | null;
 	hero: Hero | null;
@@ -112,6 +113,7 @@ export default class SunFlyApp extends BaseApp {
 			this._make_object();
 
 			this.morph_mesh && this.mainGroup.add(this.morph_mesh);
+			this.worldFieldDebug && this.mainGroup.add(this.worldFieldDebug);
 			this.hero && this.mainGroup.add(this.hero.init(this.mainGroup, this.canvas, this.perspectCamera));
 			this.skyBox && this.mainGroup.add(this.skyBox);
 			this.grass && this.mainGroup.add(this.grass.initWeed());
@@ -218,6 +220,7 @@ export default class SunFlyApp extends BaseApp {
 
 		// if (this.meshSun) {
 		this.morph_mesh.initGUI()
+		this.worldField?.initGUI();
 		this.grass?.initGUI();
 
 
@@ -256,29 +259,30 @@ export default class SunFlyApp extends BaseApp {
 				visibleLoader(false, `${msg}\nrefresh after ${duration}ms`)
 			}, del)
 		}
-		options.gui.addInput(conf_many, "RESOLUTION", { min: 5, max: 1000, step: 1 }).on('change', (ev) => {
+		const folderMesh = options.gui.addFolder({title:"MP",expanded:false});
+		folderMesh.addInput(conf_many, "RESOLUTION", { min: 5, max: 1000, step: 1 }).on('change', (ev) => {
 			visibleLoader(false, `Set RESOLUTION ${ev.value}`)
 			setSizeMany();
 			startRealod(1500, `Set RESOLUTION ${ev.value}`);
 		})
 
 
-		options.gui.addInput(conf_many, "width_plane", { min: 5, max: 1000, step: 1 }).on('change', (ev) => {
+		folderMesh.addInput(conf_many, "width_plane", { min: 5, max: 1000, step: 1 }).on('change', (ev) => {
 			visibleLoader(false, `Set width_plane ${ev.value}`)
 			setSizeMany();
 			startRealod(1500, `Set width_plane ${ev.value}`);
 		})
-		options.gui.addInput(conf_many, "CNT_PARTICLES_t", { label: "partic-t", min: 100, max: 1e+5, step: 1 }).on('change', (ev) => {
+		folderMesh.addInput(conf_many, "CNT_PARTICLES_t", { label: "partic-t", min: 100, max: 1e+5, step: 1 }).on('change', (ev) => {
 			visibleLoader(false, `Set CNT_PARTICLES_t ${ev.value}`)
 			setSizeMany();
 			startRealod(1500, `Set CNT_PARTICLES_t ${ev.value}`);
 		})
-		options.gui.addInput(conf_many, "CNT_PARTICLES_b", { label: "partic_b", min: 100, max: 1e+5, step: 1 }).on('change', (ev) => {
+		folderMesh.addInput(conf_many, "CNT_PARTICLES_b", { label: "partic_b", min: 100, max: 1e+5, step: 1 }).on('change', (ev) => {
 			visibleLoader(false, `Set CNT_PARTICLES_b ${ev.value}`)
 			setSizeMany();
 			startRealod(1500, `Set CNT_PARTICLES_b ${ev.value}`);
 		})
-		options.gui.addInput(conf_many, "CNT_PARTICLES_GRASS", { label: "prt_grass", min: 100, max: 1e+6, step: 1 }).on('change', (ev) => {
+		folderMesh.addInput(conf_many, "CNT_PARTICLES_GRASS", { label: "prt_grass", min: 100, max: 1e+6, step: 1 }).on('change', (ev) => {
 			visibleLoader(false, `Set CNT_PARTICLES_GRASS ${ev.value}`)
 			setSizeMany();
 			startRealod(1500, `Set CNT_PARTICLES_GRASS ${ev.value}`);
@@ -512,6 +516,7 @@ export default class SunFlyApp extends BaseApp {
 		}
 
 		this.morph_mesh?.draw(this.webGLRenderer, elapsed, this.hero, this.camera)
+		this.worldFieldDebug?.update();
 
 		this.threes?.update(this.delta, elapsed, this.morph_mesh);
 		this.grass?.update(this.morph_mesh);

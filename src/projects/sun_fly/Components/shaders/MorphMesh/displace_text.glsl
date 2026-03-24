@@ -4,7 +4,7 @@ uniform float uTexture_px;
 
 uniform vec3 uDpos;
 
-bool _flipY = true;
+bool _flipY = false;
 float get_one_pos(vec2 pos) {
     vec2 cord_in_texture = (pos
                 // - vec2(uDpos.x, uDpos.z)
@@ -18,27 +18,7 @@ float get_one_pos(vec2 pos) {
 }
 
 float getPosInMesh(vec2 b_pos) {
-    // vec2 pos = b_pos;
-    // return get_one_pos(pos);
-    vec2 pos = (b_pos + vec2(uTexture_size / 2., uTexture_size / 2.)) / uTexture_size;
-
-    if(_flipY){
-        pos.y = 1. - pos.y;
-    }
-    pos = pos * uTexture_size - vec2(uTexture_size / 2., uTexture_size / 2.);
-
-    return displace(vec3(pos.x, pos.y, 0.));
-
-    float tl = get_one_pos(pos - vec2(uTexture_px*uTexture_size, .0));
-    float tr = get_one_pos(pos + vec2(uTexture_px*uTexture_size, .0));
-
-    float tt = get_one_pos(pos - vec2(.0, uTexture_px*uTexture_size));
-    float tb = get_one_pos(pos + vec2(.0, uTexture_px*uTexture_size));
-
-    float th = tl - (tr - tl) / 2.;
-    // return th;
-    float tv = tt - (tb - tt) / 2.;
-    return th - (tv - th) / 2.;
+    return get_one_pos(b_pos);
 }
 
 float sm_path(float pos, float d_pos /* = uTexture_size*0.5 */) {

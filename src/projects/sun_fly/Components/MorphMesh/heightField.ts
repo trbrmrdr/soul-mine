@@ -100,6 +100,13 @@ export type HeightParams = {
   fieldOffset: Vector2
 }
 
+// Статическая версия высоты без временных и scroll-смещений.
+// Нужна для chunk-генератора, который хранит мир в координатах поля.
+export function heightValueStatic(fieldX: number, fieldZ: number, amplitude: number, frequency: number): number {
+  const n = perlin3d([fieldX * frequency, 0.0, (-fieldZ) * frequency])
+  return n * amplitude
+}
+
 /**
  * CPU-вычисление высоты, полностью совпадающее с displace.glsl.
  * localX/localZ задаются в мировой XZ, но относительно origin поверхности.

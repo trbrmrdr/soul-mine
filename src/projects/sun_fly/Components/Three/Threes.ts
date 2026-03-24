@@ -349,9 +349,6 @@ ${require('./../shaders/MorphMesh/displace.glsl')}
 		this._threes.forEach(three => three.update(delta, morphMesh, _config_three.tree.scale));
 
 		morphMesh.worldField.bindMaterialUniforms(this.material);
-		this.material.uniforms.uTexture_height.value = morphMesh.rtTexture.texture;
-		this.material.uniforms.uTexture_size.value = conf_many.width_plane;
-		this.material.uniforms.uTexture_px.value = conf_many.px;
 
 		// this.green_mat.uniforms.uColor_1.value = hexToVec4Color(this.config.tree.color_1);
 		// this.green_mat.uniforms.uColor_2.value = hexToVec4Color(this.config.tree.color_2);

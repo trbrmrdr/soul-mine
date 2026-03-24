@@ -268,9 +268,6 @@ ${require('./shaders/MorphMesh/displace_text.glsl')}
 
 	update(morphMesh: MorphMesh) {
 		morphMesh.worldField.bindMaterialUniforms(this.green_mat);
-		this.green_mat.uniforms.uTexture_height.value = morphMesh.rtTexture.texture;
-		this.green_mat.uniforms.uTexture_size.value = conf_many.width_plane;
-		this.green_mat.uniforms.uTexture_px.value = conf_many.px;
 
 		this.green_mat.uniforms.uColor_1.value = hexToVec4Color(this.config.tree.color_1);
 		this.green_mat.uniforms.uColor_2.value = hexToVec4Color(this.config.tree.color_2);
