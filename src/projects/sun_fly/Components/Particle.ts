@@ -57,6 +57,7 @@ export default class Particle extends Group {
                 uTexture_height: { value: null },
                 uTexture_size: { value: 0 },
                 uTexture_px: { value: 0 },
+                uTexture_offset: { value: new THREE.Vector2() },
             } as WorldFieldHeightTextureUniforms),
 
             uSize: { value: this.config.particle.size },

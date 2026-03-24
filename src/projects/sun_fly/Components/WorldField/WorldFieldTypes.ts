@@ -11,35 +11,6 @@ export type WorldFieldState = WorldFieldSyncInput & {
 
 export type AnyUniformMap = Record<string, IUniform>;
 
-export type WorldChunkWindowMode = "1x1" | "3x3" | "5x5";
-
-export interface WorldChunkConfig {
-    enabled: boolean;
-    windowMode: WorldChunkWindowMode;
-    chunkSize: number;
-    chunkResolution: number;
-    autoRebuild: boolean;
-    debugShowGrid: boolean;
-    debugShowCenterChunk: boolean;
-    debugShowLocalBounds: boolean;
-    debugShowSamples: boolean;
-    debugShowStartPoints: boolean;
-}
-
-export interface WorldFieldChunkData {
-    key: string;
-    chunkX: number;
-    chunkZ: number;
-    centerX: number;
-    centerZ: number;
-    size: number;
-    resolution: number;
-    px: number;
-    heights: Float32Array;
-    ready: boolean;
-    revision: number;
-}
-
 // Базовый набор uniform поля, который повторяется во всех клиентах WorldField.
 export interface WorldFieldUniforms extends AnyUniformMap {
     time: IUniform<number>;
@@ -57,6 +28,7 @@ export interface WorldFieldHeightTextureUniforms extends AnyUniformMap {
     uTexture_height: IUniform<Texture | null>;
     uTexture_size: IUniform<number>;
     uTexture_px: IUniform<number>;
+    uTexture_offset: IUniform<Vector2>;
 }
 
 export type WorldFieldUniformTarget<T extends AnyUniformMap = WorldFieldUniforms> = ShaderMaterial | T;

@@ -4,8 +4,6 @@ import { LineMaterial } from "three/examples/jsm/lines/LineMaterial";
 import { makeGradientAndLight } from "./Effects/Graidents/andLight";
 import { addTexture } from "../../base/TextureLoader";
 import options from "./options";
-import { WorldChunkConfig } from "./Components/WorldField/WorldFieldGenerator";
-
 
 // import vertexSource from './../Effects/vertex.glsl';
 // import fragmentSource from './../Effects/fragment.glsl';
@@ -160,31 +158,14 @@ var conf_many = {
     CNT_PARTICLES_b: 100 * 100,
     CNT_PARTICLES_GRASS: 100 * 100 * 14,
 
-
     px: -1,
     DR: 200,
     width_plane_half: -1
 }
 
-let world_chunk_config: WorldChunkConfig = {
-    enabled: true,
-    windowMode: "1x1",
-    chunkSize: conf_many.width_plane,
-    chunkResolution: 128,
-    autoRebuild: false,
-    debugShowGrid: false,
-    debugShowCenterChunk: true,
-    debugShowLocalBounds: true,
-    debugShowSamples: false,
-    debugShowStartPoints: false,
-}
-
 
 //@ts-ignore
 conf_many = options.init().Read("-conf_many", conf_many, true);
-//@ts-ignore
-world_chunk_config = options.init().Read("-world_chunk_config", world_chunk_config, true);
-
 export function setSizeMany(conf: ConfMany = null) {
 
     console.log("-set size plane", conf);
@@ -200,13 +181,6 @@ export function setSizeMany(conf: ConfMany = null) {
     conf_many.px = conf_many.width_plane / conf_many.RESOLUTION;
     conf_many = options.Set("-conf_many", conf_many);
 }
-
-export function saveWorldChunkConfig() {
-    world_chunk_config = options.Set("-world_chunk_config", world_chunk_config);
-    return world_chunk_config;
-}
-
-
 setSizeMany()
 // const width_plane = 30;
 // const RESOLUTION = 300
@@ -214,11 +188,4 @@ setSizeMany()
 // const width_plane = 40;
 // const RESOLUTION = 600;
 
-
-
-
-
-
-
 export { conf_many, material };
-export { world_chunk_config };

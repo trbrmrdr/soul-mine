@@ -1,29 +1,40 @@
 import { Vector2 } from "three";
 import { heightValueStatic } from "../MorphMesh/heightField";
 import { WorldFieldChunk } from "./WorldFieldChunk";
-import { WorldChunkConfig, WorldChunkWindowMode } from "./WorldFieldTypes";
+
+export type WorldChunkWindowMode = "1x1" | "3x3" | "5x5";
+
+export interface WorldChunkConfig {
+    windowMode: WorldChunkWindowMode;
+    chunkSize: number;
+    chunkResolution: number;
+
+    enabled: boolean;
+    debugShowGrid: boolean;
+    debugShowCenterChunk: boolean;
+    debugShowLocalBounds: boolean;
+    debugShowSamples: boolean;
+    debugShowStartPoints: boolean;
+    debugShowTexture: boolean;
+}
+
 
 export class WorldFieldGenerator {
     private _revision = 0;
 
-    buildWindow(centerField: Vector2, amplitude: number, frequency: number, config: WorldChunkConfig) {
+    getWindowLayout(centerField: Vector2, config: WorldChunkConfig) {
         const windowSize = this.getWindowSize(config.windowMode);
         const radius = Math.floor(windowSize * 0.5);
         const centerChunkX = this.getChunkIndex(centerField.x, config.chunkSize);
         const centerChunkZ = this.getChunkIndex(centerField.y, config.chunkSize);
-        const chunks: WorldFieldChunk[] = [];
+        const coords: { chunkX: number; chunkZ: number; }[] = [];
 
         for (let z = -radius; z <= radius; z++) {
             for (let x = -radius; x <= radius; x++) {
-                chunks.push(
-                    this.buildChunk(
-                        centerChunkX + x,
-                        centerChunkZ + z,
-                        amplitude,
-                        frequency,
-                        config,
-                    )
-                );
+                coords.push({
+                    chunkX: centerChunkX + x,
+                    chunkZ: centerChunkZ + z,
+                });
             }
         }
 
@@ -31,6 +42,30 @@ export class WorldFieldGenerator {
             centerChunkX,
             centerChunkZ,
             windowSize,
+            coords,
+        };
+    }
+
+    buildWindow(centerField: Vector2, amplitude: number, frequency: number, config: WorldChunkConfig) {
+        const layout = this.getWindowLayout(centerField, config);
+        const chunks: WorldFieldChunk[] = [];
+
+        layout.coords.forEach(coord => {
+            chunks.push(
+                this.buildChunk(
+                    coord.chunkX,
+                    coord.chunkZ,
+                    amplitude,
+                    frequency,
+                    config,
+                )
+            );
+        });
+
+        return {
+            centerChunkX: layout.centerChunkX,
+            centerChunkZ: layout.centerChunkZ,
+            windowSize: layout.windowSize,
             chunks,
         };
     }
@@ -62,7 +97,6 @@ export class WorldFieldGenerator {
             resolution,
             px,
             heights,
-            ready: true,
             revision: ++this._revision,
         });
     }

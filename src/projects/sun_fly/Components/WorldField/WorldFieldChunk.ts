@@ -1,5 +1,4 @@
 import { Vector3 } from "three";
-import { WorldFieldChunkData } from "./WorldFieldTypes";
 
 export class WorldFieldChunk {
     readonly key: string
@@ -11,10 +10,20 @@ export class WorldFieldChunk {
     readonly resolution: number
     readonly px: number
     readonly heights: Float32Array
-    readonly ready: boolean
     readonly revision: number
 
-    constructor(data: WorldFieldChunkData) {
+    constructor(data: {
+        key: string;
+        chunkX: number;
+        chunkZ: number;
+        centerX: number;
+        centerZ: number;
+        size: number;
+        resolution: number;
+        px: number;
+        heights: Float32Array;
+        revision: number;
+    }) {
         this.key = data.key;
         this.chunkX = data.chunkX;
         this.chunkZ = data.chunkZ;
@@ -24,7 +33,6 @@ export class WorldFieldChunk {
         this.resolution = data.resolution;
         this.px = data.px;
         this.heights = data.heights;
-        this.ready = data.ready;
         this.revision = data.revision;
     }
 
@@ -39,7 +47,7 @@ export class WorldFieldChunk {
     }
 
     sampleHeightWorld(x: number, z: number) {
-        if (!this.ready || this.heights.length === 0) return 0;
+        if (this.heights.length === 0) return 0;
 
         const half = this.size * 0.5;
         const localX = x - (this.centerX - half);

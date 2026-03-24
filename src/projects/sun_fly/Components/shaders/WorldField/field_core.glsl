@@ -9,9 +9,11 @@ vec2 sampleWorldFieldPhase(
     vec2 fieldOffset,
     float fieldFrequency
 ) {
+    // Держим scroll в мировых единицах и только потом переводим его в домен шума.
+    // Так изменение frequency меняет spatial scale поля, но не world speed движения.
     return vec2(
-        fieldTime * fieldSpeed.x + fieldTarget.x - fieldOffset.x * fieldFrequency,
-        fieldTime * fieldSpeed.y + fieldTarget.z + fieldOffset.y * fieldFrequency
+        (fieldTime * fieldSpeed.x + fieldTarget.x - fieldOffset.x) * fieldFrequency,
+        (fieldTime * fieldSpeed.y + fieldTarget.z + fieldOffset.y) * fieldFrequency
     );
 }
 

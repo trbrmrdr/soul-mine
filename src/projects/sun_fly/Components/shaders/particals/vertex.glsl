@@ -50,7 +50,7 @@ void main() {
     tpos.z = tmp.y;
 
     vec4 modelPosition = modelMatrix * vec4(tpos, 1.0);
-    float pos_in_mesh = getPosInMesh(modelPosition.xz);
+    float pos_in_mesh = getPosInMesh(tpos.xz);
 
     float top_pos = amplitude * 0.9;
     float top_pos_to = amplitude * 0.9;

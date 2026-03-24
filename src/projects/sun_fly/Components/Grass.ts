@@ -219,6 +219,7 @@ export default class Grass extends Group {
 					uTexture_height: { value: null },
 					uTexture_size: { value: 0 },
 					uTexture_px: { value: 0 },
+					uTexture_offset: { value: new Vector2() },
 				} as WorldFieldHeightTextureUniforms),
 
 				map: { value: addTexture("grass/weed", "./assets/grass/weed.png") },

@@ -113,8 +113,11 @@ export function heightValueStatic(fieldX: number, fieldZ: number, amplitude: num
  * Ось Z инвертируется, чтобы совпасть с доменом getPosInMesh().
  */
 export function heightValue(localX: number, localZ: number, params: HeightParams): number {
-  const shiftX = params.time * params.speed.x + params.confCameraTarget.x - params.fieldOffset.x * params.frequency
-  const shiftZ = params.time * params.speed.y + params.confCameraTarget.z + params.fieldOffset.y * params.frequency
+  // Scroll живёт в мировых единицах.
+  // В noise-domain переводим его только одним умножением на frequency,
+  // чтобы frequency меняла форму шума, но не скорость движения мира.
+  const shiftX = (params.time * params.speed.x + params.confCameraTarget.x - params.fieldOffset.x) * params.frequency
+  const shiftZ = (params.time * params.speed.y + params.confCameraTarget.z + params.fieldOffset.y) * params.frequency
   const n = perlin3d([localX * params.frequency + shiftX, 0.0, (-localZ) * params.frequency + shiftZ])
   return n * params.amplitude
 }

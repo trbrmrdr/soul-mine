@@ -145,6 +145,7 @@ class Threes extends Group {
 				uTexture_height: { value: null },
 				uTexture_size: { value: 0 },
 				uTexture_px: { value: 0 },
+				uTexture_offset: { value: new Vector2() },
 			} as WorldFieldHeightTextureUniforms),
 
 			// ...ShaderLib.physical.uniforms,

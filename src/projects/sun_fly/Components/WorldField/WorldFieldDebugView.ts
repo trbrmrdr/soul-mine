@@ -2,10 +2,12 @@ import {
     Color,
     ColorRepresentation,
     CylinderGeometry,
+    DoubleSide,
     Group,
     Mesh,
     MeshBasicMaterial,
     Object3D,
+    PlaneGeometry,
     SphereGeometry,
     Vector3,
 } from "three";
@@ -18,6 +20,9 @@ export class WorldFieldDebugView extends Group {
     private readonly _gridGroup = new Group();
     private readonly _centerGroup = new Group();
     private readonly _localGroup = new Group();
+    private readonly _sampleGroup = new Group();
+    private readonly _startGroup = new Group();
+    private readonly _textureGroup = new Group();
     private readonly _tmpCorners = [
         new Vector3(),
         new Vector3(),
@@ -29,12 +34,12 @@ export class WorldFieldDebugView extends Group {
         super();
         this.name = "WorldFieldDebugView";
         this.worldField = worldField;
-        this.add(this._gridGroup, this._centerGroup, this._localGroup);
+        this.add(this._gridGroup, this._centerGroup, this._localGroup, this._sampleGroup, this._startGroup, this._textureGroup);
     }
 
     update() {
-        const { debugShowGrid, debugShowCenterChunk, debugShowLocalBounds, enabled } = this.worldField.chunkConfig;
-        const isVisible = enabled && (debugShowGrid || debugShowCenterChunk || debugShowLocalBounds);
+        const { debugShowGrid, debugShowCenterChunk, debugShowLocalBounds, debugShowSamples, debugShowStartPoints, debugShowTexture, enabled } = this.worldField.chunkConfig;
+        const isVisible = enabled && (debugShowGrid || debugShowCenterChunk || debugShowLocalBounds || debugShowSamples || debugShowStartPoints || debugShowTexture);
 
         this.visible = isVisible;
         if (!isVisible) return;
@@ -46,6 +51,9 @@ export class WorldFieldDebugView extends Group {
         this._clearGroup(this._gridGroup);
         this._clearGroup(this._centerGroup);
         this._clearGroup(this._localGroup);
+        this._clearGroup(this._sampleGroup);
+        this._clearGroup(this._startGroup);
+        this._clearGroup(this._textureGroup);
 
         const baseY = this.worldField.origin.y + Math.abs(this.worldField.amplitude) + 0.08;
 
@@ -56,6 +64,17 @@ export class WorldFieldDebugView extends Group {
                     this.worldField.fieldToWorldPosition(chunk.centerX, chunk.centerZ, baseY),
                     0.05,
                     "#2fd0ff"
+                ));
+            });
+        }
+
+        if (this.worldField.chunkConfig.debugShowStartPoints) {
+            this.worldField.activeChunks.forEach(chunk => {
+                const half = chunk.size * 0.5;
+                this._startGroup.add(this._make_sphere(
+                    this.worldField.fieldToWorldPosition(chunk.centerX - half, chunk.centerZ - half, baseY + 0.12),
+                    0.045,
+                    "#ff4477"
                 ));
             });
         }
@@ -82,6 +101,33 @@ export class WorldFieldDebugView extends Group {
                 "#43ff6a",
                 0.014
             ));
+        }
+
+        if (this.worldField.chunkConfig.debugShowSamples) {
+            const centerChunk = this.worldField.getCenterChunk();
+            if (centerChunk) {
+                this._buildChunkSamples(centerChunk, baseY + 0.16);
+            }
+        }
+
+        if (this.worldField.chunkConfig.debugShowTexture && this.worldField.heightTexture) {
+            const textureSize = Math.max(1, this.worldField.heightTextureSize);
+            const previewCenter = this.worldField.getHeightTextureCenterWorld(
+                this.worldField.origin.y + Math.abs(this.worldField.amplitude) * 2.5 + 0.35,
+            );
+            const preview = new Mesh(
+                new PlaneGeometry(textureSize, textureSize, 1, 1),
+                new MeshBasicMaterial({
+                    map: this.worldField.heightTexture,
+                    transparent: true,
+                    opacity: 0.9,
+                    side: DoubleSide,
+                    depthTest: false,
+                })
+            );
+            preview.rotateX(-Math.PI * 0.5);
+            preview.position.copy(previewCenter);
+            this._textureGroup.add(preview);
         }
     }
 
@@ -133,6 +179,24 @@ export class WorldFieldDebugView extends Group {
         );
         mesh.position.copy(pos);
         return mesh;
+    }
+
+    private _buildChunkSamples(chunk: WorldFieldChunk, y: number) {
+        const step = Math.max(1, Math.floor(chunk.resolution / 16));
+        const half = chunk.size * 0.5;
+
+        for (let iz = 0; iz <= chunk.resolution; iz += step) {
+            for (let ix = 0; ix <= chunk.resolution; ix += step) {
+                const fieldX = chunk.centerX - half + ix * chunk.px;
+                const fieldZ = chunk.centerZ - half + iz * chunk.px;
+                const worldY = this.worldField.origin.y + chunk.sampleHeightWorld(fieldX, fieldZ) + 0.04;
+                this._sampleGroup.add(this._make_sphere(
+                    this.worldField.fieldToWorldPosition(fieldX, fieldZ, worldY),
+                    0.018,
+                    "#ffffff"
+                ));
+            }
+        }
     }
 
     private _clearGroup(group: Group) {

@@ -545,15 +545,15 @@ export class BaseApp {
             lineCount: 2,
         });
 
-        this.options.cubicbezier = this.options.gui.addBlade({
-            view: 'cubicbezier',
-            value: [0.50, 0.5, 0.5, 0.5],
-            // cubic-bezier()
+        // this.options.cubicbezier = this.options.gui.addBlade({
+        //     view: 'cubicbezier',
+        //     value: [0.50, 0.5, 0.5, 0.5],
+        //     // cubic-bezier()
 
-            expanded: false,
-            label: 'cubicbezier',
-            // picker: 'inline',
-        });
+        //     expanded: false,
+        //     label: 'cubicbezier',
+        //     // picker: 'inline',
+        // });
 
 
         this.options.gui.addButton({ title: "console.log" }).on("click", () => {

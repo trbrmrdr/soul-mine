@@ -95,6 +95,7 @@ export class MorphMesh extends THREE.Group {
                     uTexture_height: { value: null },
                     uTexture_size: { value: 0 },
                     uTexture_px: { value: 0 },
+                    uTexture_offset: { value: new THREE.Vector2() },
                 } as WorldFieldHeightTextureUniforms),
                 // ...THREE.ShaderLib.lambert.uniforms,
                 // ...controls.toUniforms,
@@ -285,7 +286,7 @@ float displaceLight(vec3 pos){
         this.config = options.Get('morphMesh_config', this.config);
         // Normalize vector configs that may have been de-serialized into plain objects
         this.config.shaderMat.speed = new THREE.Vector2(
-            //@ts-ignore
+            
             this.config.shaderMat.speed.x ?? 0,
             //@ts-ignore
             this.config.shaderMat.speed.y ?? 0
@@ -470,7 +471,7 @@ float displaceLight(vec3 pos){
     syncFieldState() {
         // Держим фазу поля в одном месте, чтобы CPU/GPU и все объекты читали одно состояние.
         this._syncWorldFieldState();
-        this.worldField.updateSurfaceTexture(conf_many.width_plane);
+        this.worldField.updateSurfaceTexture();
         this.worldField.bindMaterialUniforms(this.shaderMat);
     }
 
@@ -530,30 +531,9 @@ float displaceLight(vec3 pos){
     
     draw(renderer: THREE.WebGLRenderer, elapsed: number, hero: Hero, camera: Camera) {
         this.prepareFrameState(elapsed, hero, camera, renderer);
-
-        if (this.rtTexture == null) return
-        // return;
-        // renderer.clear();
-        renderer.setRenderTarget(this.rtTexture);
-        renderer.render(this.sceneRTT, this.cameraRTT);
-
-        this.shaderMat.uniforms.uTexture_height.value = this.rtTexture.texture;
-        this.shaderMat.uniforms.uTexture_size.value = conf_many.width_plane;
-        this.shaderMat.uniforms.uTexture_px.value = conf_many.px;
-        // this.toImage(renderer);
-
-        // if (!this.read)
-        //     this.read = new Uint8Array(4 * this.rtTexture.width * this.rtTexture.height);
-
-        // renderer.readRenderTargetPixels(this.rtTexture, 0, 0, this.rtTexture.width, this.rtTexture.height, this.read);
-
-
-        // const from = new Vector3(keyboard.helperBox.from.position.x, this.config.sahderMat.amplitude * 2, keyboard.helperBox.from.position.z);
-        // const to = from.clone().add(new Vector3(0, -this.config.sahderMat.amplitude * 4, 0));
-
-        //##########
-        // this.rtMesh.position.setY(this.config.sahderMat.amplitude * 0.5)
-        // this.rtMesh.position.setY(-this.config.sahderMat.amplitude)
+        // Основная поверхность больше не должна подменять terrain texture
+        // старым RT-проходом. Источник высоты в runtime теперь только WorldField.
+        // Legacy RT оставляем в коде как временный debug-инструмент, но не в hot path.
     }
 
 

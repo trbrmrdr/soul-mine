@@ -617,6 +617,7 @@ export class Hero extends BaseHero {
         this._surfaceAlignRoot.quaternion.copy(this._surfaceTiltCurrent);
     }
 
+    // Фаза 1: двигаем героя и ставим запросы к поверхности в очередь кадра.
     prepareFrame(morphMesh: MorphMesh, camera: Camera, delta: number) {
 
         this.mixer?.update(delta);
@@ -671,6 +672,7 @@ export class Hero extends BaseHero {
         );
     }
 
+    // Фаза 2: читаем уже готовые выборки поверхности и применяем их к герою/камере.
     finishFrame(morphMesh: MorphMesh, camera: Camera, delta: number) {
         const surfacePoints = morphMesh.worldField.getResolvedFramePointQuery(this._surfaceQueryId)
             ?? morphMesh.worldField.queryPoint1xN(this._buildSurfaceQueryPoints(), null, morphMesh.position);
@@ -694,13 +696,6 @@ export class Hero extends BaseHero {
         this._chageHero()
         this._updateSurfaceDebug(camera, delta, posInMesh, surfaceNormal);
         this._surfaceQueryId = -1;
-    }
-
-    update(morphMesh: MorphMesh, camera: Camera, delta: number) {
-        this.prepareFrame(morphMesh, camera, delta);
-        morphMesh.worldField.resolveFramePointQueries();
-        this.finishFrame(morphMesh, camera, delta);
-
     }
 
     protected onDown() {
