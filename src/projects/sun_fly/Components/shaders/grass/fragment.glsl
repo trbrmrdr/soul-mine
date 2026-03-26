@@ -3,28 +3,77 @@ uniform sampler2D map;
 uniform sampler2D alphaMap;
 varying vec2 vUv;
 varying float frc;
+varying float vAnimationPulse;
 
-uniform vec4 uColor_1;
-uniform vec4 uColor_2;
+uniform vec4 uColor_B;
+uniform vec4 uColor_T;
+uniform float uFillEnabled;
+uniform float uOutlineEnabled;
+uniform float uOutlineWidth;
+uniform vec4 uOutlineColor;
+uniform vec4 uOutlineGlowColor;
+uniform float uAnimationEnabled;
+uniform vec4 uAnimationColor;
+uniform float uAnimationMix;
 
 void main() {
-    // Get transparency information from alpha map
     float alpha = texture2D(alphaMap, vUv).r;
-    if(alpha < 0.15) {
+    float alphaCutoff = 0.15;
+    float alphaSoftness = 0.02;
+    float fillMask = smoothstep(alphaCutoff - alphaSoftness, alphaCutoff + alphaSoftness, alpha);
+
+    if(fillMask <= 0.001) {
         discard;
     }
-    //---------
-    
-    vec4 col = vec4(texture2D(map, vUv));
-    // Add more green towards root
-    // col = mix(vec4(0.0, 0.6, 0.0, 1.0), col, frc);
-    col = mix(uColor_1, col, frc);
-    // Add a shadow towards root
-    // col = mix(vec4(0.0, 0.1, 0.0, 1.0), col, frc);
-    // col = mix(uColor_2, col, frc);
-    col = mix(uColor_2, col, frc);
-    
-    // col = 
-    
-    gl_FragColor = col*0.45;
+
+    float outlineWidth = max(uOutlineWidth, 0.001);
+    float outlineInnerMask = smoothstep(
+        alphaCutoff + outlineWidth - alphaSoftness,
+        alphaCutoff + outlineWidth + alphaSoftness,
+        alpha
+    );
+    float outlineMask = clamp(fillMask - outlineInnerMask, 0.0, 1.0);
+
+    bool outlineEnabled = uOutlineEnabled > 0.5;
+    if(outlineEnabled) {
+        if(outlineMask <= 0.001) {
+            discard;
+        }
+    } else if(fillMask <= 0.001) {
+        discard;
+    }
+
+    vec3 finalRgb;
+    if(outlineEnabled) {
+        float edgeDepth = clamp((alpha - alphaCutoff) / max(outlineWidth, 0.0001), 0.0, 1.0);
+        float coreMask = smoothstep(0.08, 0.65, edgeDepth);
+        vec3 outlineRgb = mix(uOutlineGlowColor.rgb * 1.4, uOutlineColor.rgb, coreMask);
+        finalRgb = outlineRgb * outlineMask;
+    } else {
+        vec3 texRgb = texture2D(map, vUv).rgb;
+        if(uFillEnabled > 0.5) {
+            float texDetail = dot(texRgb, vec3(0.299, 0.587, 0.114));
+            texDetail = mix(0.35, 1.0, texDetail);
+
+            float bladeMix = clamp(frc, 0.0, 1.0);
+            vec3 gradientRgb = mix(uColor_B.rgb, uColor_T.rgb, bladeMix);
+            finalRgb = gradientRgb * texDetail;
+        } else {
+            finalRgb = texRgb;
+        }
+    }
+
+    if(uAnimationEnabled > 0.5) {
+        float animationPulse = clamp(vAnimationPulse, 0.0, 1.0);
+        if(animationPulse > 0.001) {
+            float animationCore = smoothstep(0.12, 0.92, animationPulse);
+            float animationMask = outlineEnabled ? outlineMask : fillMask;
+            vec3 animationRgb = uAnimationColor.rgb * (0.35 + animationCore * 0.85);
+            float animationMix = clamp(uAnimationMix, 0.0, 1.0);
+            float animationStrength = clamp(animationMask * max(0.08, animationPulse) * animationMix, 0.0, 1.0);
+            finalRgb = mix(finalRgb, animationRgb, animationStrength);
+        }
+    }
+
+    gl_FragColor = vec4(finalRgb, 1.0);
 }

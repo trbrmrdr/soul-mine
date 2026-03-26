@@ -58,7 +58,7 @@ export default class SunFlyApp extends BaseApp {
 			this.particle = new Particle(),
 			this.particle2 = new Particle("2", true),
 			this.hero = new Hero(),
-			// this.skyBox = new SkyBox(),
+			this.skyBox = new SkyBox(),
 			this.grass = new Grass(),
 			this.threes = new Threes(),
 		]
@@ -210,6 +210,7 @@ export default class SunFlyApp extends BaseApp {
 		// 	this.secondView?.onWindowResize();
 		// });
 		this.hero?.initGUI()
+		this.skyBox?.initGUI()
 
 		/* 	this.baseGroup.addInput(options.base, 'opacity').on('change', (ev) => {
 				options.saveBase();
@@ -457,9 +458,6 @@ export default class SunFlyApp extends BaseApp {
 			this.secondView.renderer.domElement.style.visibility = options.gui.expanded ? "visible" : "hidden";
 		}
 
-		this.skyBox?.update(this.delta);
-
-
 		if (this.hero && this.morph_mesh) {
 			this.hero.prepareFrame(this.morph_mesh, this.camera, this.delta);
 			if (this.hero.confCamera.enable ||
@@ -472,11 +470,15 @@ export default class SunFlyApp extends BaseApp {
 			this.hero.finishFrame(this.morph_mesh, this.camera, this.delta);
 		}
 
+		this.skyBox?.update(this.delta, this.hero, this.camera, this.morph_mesh);
+
 		this.morph_mesh?.draw(this.webGLRenderer, elapsed, this.hero, this.camera)
 		this.worldFieldDebug?.update();
 
 		this.threes?.update(this.delta, elapsed, this.morph_mesh);
-		this.grass?.update(this.morph_mesh);
+		// Для травы передаём только реальную точку касания героя,
+		// а не весь Hero-group, иначе trail-field начинает жить в другой системе координат.
+		this.grass?.update(this.webGLRenderer, this.delta, elapsed, this.morph_mesh, this.hero?.posHero ?? null);
 
 		this.particle?.update(this.webGLRenderer, elapsed, this.morph_mesh, this.hero);
 		this.particle2?.update(this.webGLRenderer, elapsed, this.morph_mesh, this.hero);

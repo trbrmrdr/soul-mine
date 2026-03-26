@@ -12,10 +12,19 @@ uniform float _h;
 // uniform float time;
 varying vec2 vUv;
 varying float frc;
+varying float vAnimationPulse;
 
 uniform vec4 uColor;
 uniform vec2 uFlowOffset;
 uniform float uGrassWindowSize;
+uniform sampler2D uInteractionMap;
+uniform float uInteractionEnabled;
+uniform float uInteractionMaxTilt;
+uniform float uInteractionWindowSize;
+uniform float uAnimationDuration;
+uniform float uAnimationPause;
+uniform float uAnimationSoftness;
+uniform float uAnimationScatter;
 
 uniform float uTest_1/* =0.5 */;
 uniform float uTest_2/* =1.2 */;
@@ -25,6 +34,17 @@ uniform float uTest_3/* =0.44 */;
 // https://www.geeks3d.com/20141201/how-to-rotate-a-vertex-by-a-quaternion-in-glsl/
 vec3 rotateVectorByQuaternion(vec3 v, vec4 q) {
     return 2.0 * cross(q.xyz, v * q.w + cross(q.xyz, v)) + v;
+}
+
+float hash11(float n) {
+    return fract(sin(n) * 43758.5453123);
+}
+
+vec2 hash21(float n) {
+    return vec2(
+        hash11(n + 0.173),
+        hash11(n + 4.731)
+    );
 }
 
 // https://en.wikipedia.org/wiki/Slerp
@@ -82,6 +102,46 @@ void main() {
     vec2 tOffset = sm_path(offset.xz + uFlowOffset, vec2(grassWindowSize * 0.5) );
 
     float tTime = time * uTest_1;
+    float pulseDuration = max(0.1, uAnimationDuration);
+    float pulsePause = max(0.0, uAnimationPause);
+    float pulseCycleDuration = max(0.1, pulseDuration * 2.0 + pulsePause);
+    float pulseCycle = floor(tTime / pulseCycleDuration);
+    float pulseTime = mod(tTime, pulseCycleDuration);
+    float fillProgress = clamp(pulseTime / pulseDuration, 0.0, 1.0);
+    float clearProgress = clamp((pulseTime - pulseDuration) / pulseDuration, 0.0, 1.0);
+    float fillPhase = 1.0 - step(pulseDuration, pulseTime);
+    float clearPhase = step(pulseDuration, pulseTime) * (1.0 - step(pulseDuration * 2.0, pulseTime));
+
+    vec2 pulseOriginRnd = hash21(pulseCycle * 1.173 + 0.37);
+    vec2 pulseOrigin = (pulseOriginRnd - 0.5) * grassWindowSize;
+    float maxRadius = grassWindowSize * 0.95;
+    float distNorm = distance(tOffset, pulseOrigin) / max(maxRadius, 0.0001);
+    float spreadNoise = snoise(
+        vec2(
+            tOffset.x * 0.075 + pulseCycle * 0.41,
+            tOffset.y * 0.075 - pulseCycle * 0.29
+        )
+    );
+    float activationThreshold = clamp(distNorm + spreadNoise * uAnimationScatter, 0.0, 1.0);
+    float pulseSoftness = max(0.001, uAnimationSoftness);
+
+    // Первая фаза: волна из случайной точки постепенно включает анимационный слой.
+    float fillState = 1.0 - smoothstep(
+        fillProgress - pulseSoftness,
+        fillProgress + pulseSoftness,
+        activationThreshold
+    );
+
+    // Вторая фаза: из той же точки слой плавно снимается наружу.
+    float clearState = smoothstep(
+        clearProgress - pulseSoftness,
+        clearProgress + pulseSoftness,
+        activationThreshold
+    );
+
+    vAnimationPulse =
+        fillPhase * fillState +
+        clearPhase * clearState;
     // Get wind data from simplex noise
     float noise = uTest_2 - (snoise(
         vec2(
@@ -106,6 +166,28 @@ void main() {
     // Apply wind
     float angle = noise * uTest_3 * frc;
     vPosition = rotateVectorByQuaternion(vPosition, normalize(vec4(sin(angle / 2.0), 0.0, -sin(angle / 2.0), cos(angle / 1.0))));
+
+    if(uInteractionEnabled > 0.5) {
+        float interactionWindowSize = max(grassWindowSize, uInteractionWindowSize);
+        vec2 interactionUv = clamp(tOffset / interactionWindowSize + 0.5, 0.0, 1.0);
+        vec4 interactionSample = texture2D(uInteractionMap, interactionUv);
+        vec2 interactionDir = interactionSample.xy * 2.0 - 1.0;
+        float interactionDirLen = length(interactionDir);
+
+        if(interactionDirLen > 0.01) {
+            interactionDir /= interactionDirLen;
+        } else {
+            interactionDir = vec2(0.0);
+        }
+
+        // Карта следа хранит целевую силу изгиба, а вершины получают её с усилением к кончику травинки.
+        float interactionStrength = clamp(interactionSample.z, 0.0, 1.0);
+        float bendByHeight = interactionStrength * pow(clamp(frc, 0.0, 1.0), 1.35);
+
+        vPosition.x += interactionDir.x * uInteractionMaxTilt * bendByHeight;
+        vPosition.z += interactionDir.y * uInteractionMaxTilt * bendByHeight;
+        vPosition.y -= uInteractionMaxTilt * 0.18 * bendByHeight;
+    }
 
 //_____position
     vec3 d_pos = vec3(tOffset.x, 0., tOffset.y)

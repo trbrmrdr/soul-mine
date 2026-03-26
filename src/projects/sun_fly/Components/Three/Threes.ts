@@ -211,9 +211,14 @@ class Threes extends Group {
 			map: { value: addTexture("./assets/grass/weed.png") },
 			alphaMap: { value: addTexture("./assets/grass/weed_alpha.png") },
 			_h: { value: _config_three.tree.h },
+			uFlowOffset: { value: new Vector2() },
+			uGrassWindowSize: { value: 1.0 },
 
 			uColor_1: { value: hexToVec4Color(_config_three.tree.color_1) },
 			uColor_2: { value: hexToVec4Color(_config_three.tree.color_2) },
+			uTest_1: { value: 0.5 },
+			uTest_2: { value: 1.2 },
+			uTest_3: { value: 0.44 },
 
 		},
 		vertexShader: `
@@ -226,9 +231,9 @@ ${require('./../shaders/WorldField/field_core.glsl')}
 ${require('./../shaders/MorphMesh/displace.glsl')}
 
 
-		${require("./../shaders/grass/vertex.glsl")}
+		${require("./../shaders/threes/vertex.glsl")}
 		`,
-		fragmentShader: require("./../shaders/grass/fragment.glsl"),
+		fragmentShader: require("./../shaders/threes/fragment.glsl"),
 		// side: DoubleSide
 	});
 

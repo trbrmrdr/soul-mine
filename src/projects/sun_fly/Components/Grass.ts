@@ -1,4 +1,4 @@
-import { Box3, DoubleSide, Group, ImageUtils, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, MeshPhongMaterial, RawShaderMaterial, ShaderLib, Sphere, TextureLoader, Vector2, Vector3, Vector4 } from "three";
+import { Box3, DoubleSide, Group, ImageUtils, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, MeshPhongMaterial, RawShaderMaterial, ShaderLib, Sphere, TextureLoader, Vector2, Vector3, Vector4, WebGLRenderer } from "three";
 import { EditsPlaneGeometry } from "./EditsPlaneGeometry";
 
 
@@ -19,6 +19,7 @@ import { hexToVec4Color } from "../../../helper/ThreeHelper";
 import { addTexture } from "../../../base/TextureLoader";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "./WorldField/WorldFieldTypes";
 import { getChunkWindowWidth } from "./ChunkHelper";
+import { GrassInteractionField } from "./GrassInteractionField";
 
 export default class Grass extends Group {
 
@@ -38,8 +39,40 @@ export default class Grass extends Group {
 			enabled: true,
 			ch_size: 1,
 			w: 0.005, h: 0.37,
-			color_1: "#290271",
-			color_2: "#290271",
+			fill: true,
+			color_b: "#290271",
+			color_t: "#290271",
+			outline: {
+				enabled: false,
+				width: 0.18,
+				color: "#a8f3ff",
+				glowColor: "#37f5ff",
+			},
+			animation: {
+				enabled: false,
+				color: "#b2fbff",
+				mix: 0.55,
+				duration: 2.6,
+				pause: 1.1,
+				softness: 0.08,
+				scatter: 0.12,
+			},
+			interaction: {
+				enabled: true,
+				ch_size: 3,
+				resolution: 256,
+				radius: 0.8,
+				softness: 0.2,
+				scatter: 0.12,
+				maxTilt: 0.18,
+				openSpeed: 8.0,
+				closeSpeed: 1.35,
+				preview: false,
+				previewHeight: 1.25,
+				previewOpacity: 0.92,
+				trailLength: 3.5,
+				eraseSpeed: 1.0,
+			},
 			flowMul: 1.0,
 			uTest_1: 0.5,
 			uTest_2: 1.2,
@@ -47,14 +80,129 @@ export default class Grass extends Group {
 		}
 	};
 
-	saveConfig() { options.Set('gras_config', this.config); }
+	saveConfig() {
+		this._normalizeConfig();
+		options.Set('gras_config', this.config);
+	}
+
+	private _normalizeConfig() {
+		this.config.tree.enabled = this.config.tree.enabled !== false;
+		this.config.tree.ch_size = normalizeChSize(this.config.tree.ch_size, 1);
+		this.config.tree.fill = this.config.tree.fill !== false;
+		const treeAny = this.config.tree as any;
+		if (treeAny.color_b == null) treeAny.color_b = treeAny.color_1 ?? "#290271";
+		if (treeAny.color_t == null) treeAny.color_t = treeAny.color_2 ?? "#290271";
+		delete treeAny.color_1;
+		delete treeAny.color_2;
+
+		const outline = this.config.tree.outline ?? (this.config.tree.outline = {
+			enabled: false,
+			width: 0.18,
+			color: "#a8f3ff",
+			glowColor: "#37f5ff",
+		});
+		const animation = this.config.tree.animation ?? (this.config.tree.animation = {
+			enabled: false,
+			color: "#b2fbff",
+			mix: 0.55,
+			duration: 2.6,
+			pause: 1.1,
+			softness: 0.08,
+			scatter: 0.12,
+		});
+		const interaction = this.config.tree.interaction ?? (this.config.tree.interaction = {
+			enabled: true,
+			ch_size: 3,
+			resolution: 256,
+			radius: 0.8,
+			softness: 0.2,
+			scatter: 0.12,
+			maxTilt: 0.18,
+			openSpeed: 8.0,
+			closeSpeed: 1.35,
+			preview: false,
+			previewHeight: 1.25,
+			previewOpacity: 0.92,
+			trailLength: 3.5,
+			eraseSpeed: 1.0,
+		});
+
+		outline.enabled = outline.enabled === true;
+		const width = Number(outline.width);
+		outline.width = Number.isFinite(width)
+			? Math.max(0.01, Math.min(0.95, width))
+			: 0.18;
+		outline.color = outline.color ?? "#a8f3ff";
+		outline.glowColor = outline.glowColor ?? "#37f5ff";
+
+		animation.enabled = animation.enabled === true;
+		animation.color = animation.color ?? "#b2fbff";
+		animation.mix = Number.isFinite(Number(animation.mix))
+			? Math.max(0.0, Math.min(1.0, Number(animation.mix)))
+			: 0.55;
+		animation.duration = Number.isFinite(Number(animation.duration))
+			? Math.max(0.1, Math.min(60, Number(animation.duration)))
+			: 2.6;
+		animation.pause = Number.isFinite(Number(animation.pause))
+			? Math.max(0.0, Math.min(60, Number(animation.pause)))
+			: 1.1;
+		animation.softness = Number.isFinite(Number(animation.softness))
+			? Math.max(0.001, Math.min(0.45, Number(animation.softness)))
+			: 0.08;
+		animation.scatter = Number.isFinite(Number(animation.scatter))
+			? Math.max(0.0, Math.min(1.0, Number(animation.scatter)))
+			: 0.12;
+
+		interaction.enabled = interaction.enabled !== false;
+		interaction.ch_size = Math.max(
+			this.config.tree.ch_size,
+			normalizeChSize(
+				interaction.ch_size ?? this.config.tree.ch_size,
+				this.config.tree.ch_size
+			)
+		);
+		interaction.resolution = Number.isFinite(Number(interaction.resolution))
+			? Math.max(32, Math.min(1024, Math.round(Number(interaction.resolution))))
+			: 256;
+		interaction.radius = Number.isFinite(Number(interaction.radius))
+			? Math.max(0.01, Math.min(10, Number(interaction.radius)))
+			: 0.8;
+		interaction.softness = Number.isFinite(Number(interaction.softness))
+			? Math.max(0.001, Math.min(10, Number(interaction.softness)))
+			: 0.2;
+		interaction.scatter = Number.isFinite(Number(interaction.scatter))
+			? Math.max(0.0, Math.min(1.0, Number(interaction.scatter)))
+			: 0.12;
+		interaction.maxTilt = Number.isFinite(Number(interaction.maxTilt))
+			? Math.max(0.0, Math.min(2.5, Number(interaction.maxTilt)))
+			: 0.18;
+		interaction.openSpeed = Number.isFinite(Number(interaction.openSpeed))
+			? Math.max(0.0, Math.min(50, Number(interaction.openSpeed)))
+			: 8.0;
+		interaction.closeSpeed = Number.isFinite(Number(interaction.closeSpeed))
+			? Math.max(0.0, Math.min(50, Number(interaction.closeSpeed)))
+			: 1.35;
+		interaction.preview = interaction.preview === true;
+		interaction.previewHeight = Number.isFinite(Number(interaction.previewHeight))
+			? Math.max(0.1, Math.min(10, Number(interaction.previewHeight)))
+			: 1.25;
+		interaction.previewOpacity = Number.isFinite(Number(interaction.previewOpacity))
+			? Math.max(0.05, Math.min(1.0, Number(interaction.previewOpacity)))
+			: 0.92;
+		interaction.trailLength = Number.isFinite(Number(interaction.trailLength))
+			? Math.max(0.05, Math.min(60, Number(interaction.trailLength)))
+			: 3.5;
+		interaction.eraseSpeed = Number.isFinite(Number(interaction.eraseSpeed))
+			? Math.max(0.01, Math.min(20, Number(interaction.eraseSpeed)))
+			: 1.0;
+	}
 
 	constructor() {
 		super()
 		// this.saveConfig();
 		this.config = options.Read('gras_config', this.config);
-		this.config.tree.enabled = this.config.tree.enabled !== false;
-		this.config.tree.ch_size = normalizeChSize(this.config.tree.ch_size, 1);
+		this._normalizeConfig();
+		this._interactionField = new GrassInteractionField(this);
 	}
 
 	public changeSizeWeed(w = this.config.tree.w, h = this.config.tree.h) {
@@ -74,6 +222,7 @@ export default class Grass extends Group {
 	private _grassMesh: Mesh | null = null;
 	private _spawnWidth = 100;
 	private _layoutKey = "";
+	private _interactionField: GrassInteractionField;
 
 	initGUI() {
 		var gui = Grass.guiFolder = options.gui.addFolder({
@@ -104,8 +253,110 @@ export default class Grass extends Group {
 			this.changeSizeWeed();
 		})
 
-		gui.addInput(this.config.tree, 'color_1').on('change', (ev) => { this.saveConfig(); });
-		gui.addInput(this.config.tree, 'color_2').on('change', (ev) => { this.saveConfig(); });
+		gui.addInput(this.config.tree, 'fill', { label: 'fill' }).on('change', () => { this.saveConfig(); });
+		gui.addInput(this.config.tree, 'color_b', { label: 'bottom' }).on('change', () => { this.saveConfig(); });
+		gui.addInput(this.config.tree, 'color_t', { label: 'top' }).on('change', () => { this.saveConfig(); });
+
+		const outlineFolder = gui.addFolder({
+			title: "Outline",
+			expanded: false
+		});
+		outlineFolder.addInput(this.config.tree.outline, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
+		outlineFolder.addInput(this.config.tree.outline, 'width', { min: 0.01, max: 0.95, step: 0.001 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		outlineFolder.addInput(this.config.tree.outline, 'color').on('change', () => { this.saveConfig(); });
+		outlineFolder.addInput(this.config.tree.outline, 'glowColor', { label: 'glow' }).on('change', () => { this.saveConfig(); });
+
+		const animationFolder = gui.addFolder({
+			title: "Animation",
+			expanded: false
+		});
+		animationFolder.addInput(this.config.tree.animation, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
+		animationFolder.addInput(this.config.tree.animation, 'color').on('change', () => { this.saveConfig(); });
+		animationFolder.addInput(this.config.tree.animation, 'mix', { label: 'mix', min: 0, max: 1, step: 0.001 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		animationFolder.addInput(this.config.tree.animation, 'duration', { label: 'dur', min: 0.1, max: 20, step: 0.01 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		animationFolder.addInput(this.config.tree.animation, 'pause', { label: 'pause', min: 0, max: 20, step: 0.01 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		animationFolder.addInput(this.config.tree.animation, 'softness', { label: 'soft', min: 0.001, max: 0.45, step: 0.001 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		animationFolder.addInput(this.config.tree.animation, 'scatter', { label: 'scatter', min: 0, max: 1, step: 0.001 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+
+		const interactionFolder = gui.addFolder({
+			title: "Interaction",
+			expanded: false
+		});
+		interactionFolder.addInput(this.config.tree.interaction, 'enabled', { label: 'enable' }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		interactionFolder.addInput(this.config.tree.interaction, 'ch_size', { label: 'ch_size', min: 1, max: 31, step: 2 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		interactionFolder.addInput(this.config.tree.interaction, 'resolution', { min: 32, max: 1024, step: 1 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		interactionFolder.addInput(this.config.tree.interaction, 'radius', { min: 0.01, max: 10, step: 0.001 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		interactionFolder.addInput(this.config.tree.interaction, 'softness', { min: 0.001, max: 10, step: 0.001 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		interactionFolder.addInput(this.config.tree.interaction, 'scatter', { min: 0, max: 1, step: 0.001 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		interactionFolder.addInput(this.config.tree.interaction, 'maxTilt', { label: 'tilt', min: 0, max: 2.5, step: 0.001 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		interactionFolder.addInput(this.config.tree.interaction, 'openSpeed', { label: 'open', min: 0, max: 50, step: 0.01 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		interactionFolder.addInput(this.config.tree.interaction, 'closeSpeed', { label: 'close', min: 0, max: 50, step: 0.01 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		interactionFolder.addInput(this.config.tree.interaction, 'preview', { label: 'preview' }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		interactionFolder.addInput(this.config.tree.interaction, 'previewHeight', { label: 'p_height', min: 0.1, max: 10, step: 0.01 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		interactionFolder.addInput(this.config.tree.interaction, 'previewOpacity', { label: 'p_opacity', min: 0.05, max: 1, step: 0.01 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		interactionFolder.addInput(this.config.tree.interaction, 'trailLength', { label: 'length', min: 0.05, max: 60, step: 0.01 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		interactionFolder.addInput(this.config.tree.interaction, 'eraseSpeed', { label: 'erase', min: 0.01, max: 20, step: 0.01 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+
 		gui.addInput(this.config.tree, 'flowMul', { label: "flow", min: 0, max: 5, step: 0.001 }).on('change', (ev) => { this.saveConfig(); });
 
 		gui.addInput(this.config.tree, 'uTest_1').on('change', (ev) => { this.saveConfig(); });
@@ -279,8 +530,24 @@ export default class Grass extends Group {
 
 				uFlowOffset: { value: new Vector2() },
 
-				uColor_1: { value: hexToVec4Color(this.config.tree.color_1) },
-				uColor_2: { value: hexToVec4Color(this.config.tree.color_2) },
+				uColor_B: { value: hexToVec4Color(this.config.tree.color_b) },
+				uColor_T: { value: hexToVec4Color(this.config.tree.color_t) },
+				uFillEnabled: { value: this.config.tree.fill ? 1 : 0 },
+				uOutlineEnabled: { value: this.config.tree.outline.enabled ? 1 : 0 },
+				uOutlineWidth: { value: this.config.tree.outline.width },
+				uOutlineColor: { value: hexToVec4Color(this.config.tree.outline.color) },
+				uOutlineGlowColor: { value: hexToVec4Color(this.config.tree.outline.glowColor) },
+				uAnimationEnabled: { value: this.config.tree.animation.enabled ? 1 : 0 },
+				uAnimationColor: { value: hexToVec4Color(this.config.tree.animation.color) },
+				uAnimationMix: { value: this.config.tree.animation.mix },
+				uAnimationDuration: { value: this.config.tree.animation.duration },
+				uAnimationPause: { value: this.config.tree.animation.pause },
+				uAnimationSoftness: { value: this.config.tree.animation.softness },
+				uAnimationScatter: { value: this.config.tree.animation.scatter },
+				uInteractionMap: { value: this._interactionField.texture },
+				uInteractionEnabled: { value: this.config.tree.interaction.enabled ? 1 : 0 },
+				uInteractionMaxTilt: { value: this.config.tree.interaction.maxTilt },
+				uInteractionWindowSize: { value: nextSpawnWidth },
 
 				uTest_1: { value: this.config.tree.uTest_1 },
 				uTest_2: { value: this.config.tree.uTest_2 },
@@ -327,14 +594,24 @@ ${require('./shaders/MorphMesh/displace_text.glsl')}
 		return getChunkWindowWidth(morphMesh.worldField, this.config.tree.ch_size, 1);
 	}
 
-	update(morphMesh: MorphMesh) {
+	private _getInteractionWindowWidth(morphMesh: MorphMesh) {
+		return Math.max(
+			this._getWindowWidth(morphMesh),
+			getChunkWindowWidth(morphMesh.worldField, this.config.tree.interaction.ch_size, 1)
+		);
+	}
+
+	update(renderer: WebGLRenderer, delta: number, elapsed: number, morphMesh: MorphMesh, heroPos: Vector3 | null) {
+		this._normalizeConfig();
 		const enabled = this._isEnabled();
 		this.visible = enabled;
 		if (!enabled) {
+			this._interactionField.reset();
 			return;
 		}
 
 		const nextSpawnWidth = this._getWindowWidth(morphMesh);
+		const nextInteractionWidth = this._getInteractionWindowWidth(morphMesh);
 		const nextLayoutKey = `${conf_many.CNT_PARTICLES_GRASS}|${nextSpawnWidth.toFixed(6)}`;
 		if (!this.green_mat || this._layoutKey !== nextLayoutKey) {
 			try {
@@ -348,9 +625,44 @@ ${require('./shaders/MorphMesh/displace_text.glsl')}
 
 		if (!this.green_mat) return;
 		morphMesh.worldField.bindMaterialUniforms(this.green_mat);
+		this.position.copy(morphMesh.position);
 
-		this.green_mat.uniforms.uColor_1.value = hexToVec4Color(this.config.tree.color_1);
-		this.green_mat.uniforms.uColor_2.value = hexToVec4Color(this.config.tree.color_2);
+		const flow = morphMesh.worldField.getFieldShiftWorld(this.config.tree.flowMul);
+		this._flowOffset.set(flow.x, flow.z);
+		this.green_mat.uniforms.uFlowOffset.value.copy(this._flowOffset);
+
+		if (this.config.tree.interaction.enabled && heroPos) {
+			this._interactionField.update(
+				renderer,
+				delta,
+				elapsed,
+				heroPos,
+				this._flowOffset,
+				nextInteractionWidth,
+				this.config.tree.interaction,
+			);
+		} else {
+			this._interactionField.reset();
+		}
+
+		this.green_mat.uniforms.uColor_B.value = hexToVec4Color(this.config.tree.color_b);
+		this.green_mat.uniforms.uColor_T.value = hexToVec4Color(this.config.tree.color_t);
+		this.green_mat.uniforms.uFillEnabled.value = this.config.tree.fill ? 1 : 0;
+		this.green_mat.uniforms.uOutlineEnabled.value = this.config.tree.outline.enabled ? 1 : 0;
+		this.green_mat.uniforms.uOutlineWidth.value = this.config.tree.outline.width;
+		this.green_mat.uniforms.uOutlineColor.value = hexToVec4Color(this.config.tree.outline.color);
+		this.green_mat.uniforms.uOutlineGlowColor.value = hexToVec4Color(this.config.tree.outline.glowColor);
+		this.green_mat.uniforms.uAnimationEnabled.value = this.config.tree.animation.enabled ? 1 : 0;
+		this.green_mat.uniforms.uAnimationColor.value = hexToVec4Color(this.config.tree.animation.color);
+		this.green_mat.uniforms.uAnimationMix.value = this.config.tree.animation.mix;
+		this.green_mat.uniforms.uAnimationDuration.value = this.config.tree.animation.duration;
+		this.green_mat.uniforms.uAnimationPause.value = this.config.tree.animation.pause;
+		this.green_mat.uniforms.uAnimationSoftness.value = this.config.tree.animation.softness;
+		this.green_mat.uniforms.uAnimationScatter.value = this.config.tree.animation.scatter;
+		this.green_mat.uniforms.uInteractionMap.value = this._interactionField.texture;
+		this.green_mat.uniforms.uInteractionEnabled.value = (this.config.tree.interaction.enabled && heroPos) ? 1 : 0;
+		this.green_mat.uniforms.uInteractionMaxTilt.value = this.config.tree.interaction.maxTilt;
+		this.green_mat.uniforms.uInteractionWindowSize.value = nextInteractionWidth;
 
 		this.green_mat.uniforms.uTest_1.value = this.config.tree.uTest_1;
 		this.green_mat.uniforms.uTest_2.value = this.config.tree.uTest_2;
@@ -358,12 +670,6 @@ ${require('./shaders/MorphMesh/displace_text.glsl')}
 
 		this.green_mat.uniforms._h.value = this.config.tree.h;
 		this.green_mat.uniforms.uGrassWindowSize.value = nextSpawnWidth;
-		const flow = morphMesh.worldField.getFieldShiftWorld(this.config.tree.flowMul);
-		this._flowOffset.set(flow.x, flow.z);
-		this.green_mat.uniforms.uFlowOffset.value.copy(this._flowOffset);
-
-
-		this.position.copy(morphMesh.position);
 		// this.time += 1 / 100;
 		// this.green_mat.uniforms.time.value = this.time;
 
