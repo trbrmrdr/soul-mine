@@ -110,6 +110,8 @@ export default class SunFlyApp extends BaseApp {
 		this.groupHelpers.add(new THREE.GridHelper(400));
 		this.groupHelpers.visible = false;
 		this.scene.add(this.groupHelpers);
+
+		const mainChunkSize = Math.max(1, Number(this.worldField?.chunkConfig?.chunkSize ?? getChunkMainSize()) || 1);
 		try {
 			this._make_object();
 
@@ -117,15 +119,16 @@ export default class SunFlyApp extends BaseApp {
 			this.worldFieldDebug && this.mainGroup.add(this.worldFieldDebug);
 			this.hero && this.mainGroup.add(this.hero.init(this.mainGroup, this.canvas, this.perspectCamera));
 			this.skyBox && this.mainGroup.add(this.skyBox);
-			this.grass && this.mainGroup.add(this.grass.initWeed());
+			this.grass && this.mainGroup.add(this.grass.initWeed(mainChunkSize));
 			
 		} catch (ex) {
 			console.log(ex);
-
-			setSizeMany({
-				RESOLUTION: conf_many.RESOLUTION - conf_many.DR
-			})
-			throw new Error(`${ex} \n set conf_many.RESOLUTION ${conf_many.RESOLUTION}`);
+			const errorText = String(ex);
+			if (/out of memory|allocation|gl_out_of_memory/i.test(errorText)) {
+				const fallback = applyLowMemoryWorldFallback();
+				throw new Error(`${errorText} \n low memory fallback: ${fallback.reason}`);
+			}
+			throw ex;
 		}
 
 
@@ -145,9 +148,9 @@ export default class SunFlyApp extends BaseApp {
 		this.updateGlobalSizeCamera();
 
 
-		this.particle && this.mainGroup.add(this.particle.init(this.morph_mesh, conf_many.CNT_PARTICLES_t));
+		this.particle && this.mainGroup.add(this.particle.init(this.morph_mesh, conf_many.CNT_PARTICLES_t, mainChunkSize));
 		this.particle?.initGUI();
-		this.particle2 && this.mainGroup.add(this.particle2.init(this.morph_mesh, conf_many.CNT_PARTICLES_t));
+		this.particle2 && this.mainGroup.add(this.particle2.init(this.morph_mesh, conf_many.CNT_PARTICLES_t, mainChunkSize));
 		this.particle2?.initGUI("Particle bot");
 
 
@@ -261,18 +264,6 @@ export default class SunFlyApp extends BaseApp {
 			}, del)
 		}
 		const folderMesh = options.gui.addFolder({title:"MP",expanded:false});
-		folderMesh.addInput(conf_many, "RESOLUTION", { min: 5, max: 1000, step: 1 }).on('change', (ev) => {
-			visibleLoader(false, `Set RESOLUTION ${ev.value}`)
-			setSizeMany();
-			startRealod(1500, `Set RESOLUTION ${ev.value}`);
-		})
-
-
-		folderMesh.addInput(conf_many, "width_plane", { min: 5, max: 1000, step: 1 }).on('change', (ev) => {
-			visibleLoader(false, `Set width_plane ${ev.value}`)
-			setSizeMany();
-			startRealod(1500, `Set width_plane ${ev.value}`);
-		})
 		folderMesh.addInput(conf_many, "CNT_PARTICLES_t", { label: "partic-t", min: 100, max: 1e+5, step: 1 }).on('change', (ev) => {
 			visibleLoader(false, `Set CNT_PARTICLES_t ${ev.value}`)
 			setSizeMany();
@@ -557,9 +548,10 @@ export default class SunFlyApp extends BaseApp {
 
 var exampleRect: Mesh;
 function addTextureRect(textureName = "./assets/example.jpeg"): THREE.Object3D {
+	const mainSize = getChunkMainSize();
 	exampleRect = new Mesh(
 
-		new PlaneGeometry(conf_many.width_plane, (800 / 1280) * conf_many.width_plane),
+		new PlaneGeometry(mainSize, (800 / 1280) * mainSize),
 		new MeshBasicMaterial({
 			// color: 0x004500,
 

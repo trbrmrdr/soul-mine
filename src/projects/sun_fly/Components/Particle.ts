@@ -58,6 +58,7 @@ export default class Particle extends Group {
                 uTexture_size: { value: 0 },
                 uTexture_px: { value: 0 },
                 uTexture_offset: { value: new THREE.Vector2() },
+                uMeshFieldOffset: { value: new THREE.Vector2() },
             } as WorldFieldHeightTextureUniforms),
 
             uSize: { value: this.config.particle.size },
@@ -110,11 +111,13 @@ export default class Particle extends Group {
     count: number /* = CNT_PARTICLES */
     count_fedge: number /* = Math.floor(Math.sqrt(this.count / 2)); */
 
-    init(morpMesh: MorphMesh, count = conf_many.CNT_PARTICLES_t) {
+    spawnWidth = 100
+    init(morpMesh: MorphMesh, count = conf_many.CNT_PARTICLES_t, spawnWidth: number | null = null) {
         if (this.cameraRTT) {
             // this.cameraRTT.dispose();
         }
         this.count = count;
+        this.spawnWidth = Math.max(1, Number(spawnWidth ?? morpMesh?.worldField?.chunkConfig?.chunkSize ?? this.spawnWidth) || 1);
         this.count_fedge = Math.floor(Math.sqrt(this.count / 2));
         this.cameraRTT = new THREE.OrthographicCamera(-this.count_fedge / 2, this.count_fedge / 2, this.count_fedge / 2, -this.count_fedge / 2, 2000, -2000);
 
@@ -250,9 +253,9 @@ export default class Particle extends Group {
         const idArray = new Uint32Array(this.count)
 
         for (let i = 0; i < this.count; i++) {
-            positionArray[i * 3 + 0] = (Math.random() - 0.5) * conf_many.width_plane
+            positionArray[i * 3 + 0] = (Math.random() - 0.5) * this.spawnWidth
             positionArray[i * 3 + 1] = Math.random();
-            positionArray[i * 3 + 2] = (Math.random() - 0.5) * conf_many.width_plane
+            positionArray[i * 3 + 2] = (Math.random() - 0.5) * this.spawnWidth
 
             progressArray[i] = Math.random()
 

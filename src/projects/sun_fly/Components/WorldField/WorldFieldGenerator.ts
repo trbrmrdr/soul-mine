@@ -1,8 +1,8 @@
 import { Vector2 } from "three";
 import { heightValueStatic } from "../MorphMesh/heightField";
 import { WorldFieldChunk } from "./WorldFieldChunk";
+import { windowModeToSize, WorldChunkWindowMode } from "../../config";
 
-export type WorldChunkWindowMode = "1x1" | "3x3" | "5x5";
 
 export interface WorldChunkConfig {
     windowMode: WorldChunkWindowMode;
@@ -23,7 +23,7 @@ export class WorldFieldGenerator {
     private _revision = 0;
 
     getWindowLayout(centerField: Vector2, config: WorldChunkConfig) {
-        const windowSize = this.getWindowSize(config.windowMode);
+        const windowSize = windowModeToSize(config.windowMode);
         const radius = Math.floor(windowSize * 0.5);
         const centerChunkX = this.getChunkIndex(centerField.x, config.chunkSize);
         const centerChunkZ = this.getChunkIndex(centerField.y, config.chunkSize);
@@ -105,12 +105,7 @@ export class WorldFieldGenerator {
         return `${chunkX}:${chunkZ}`;
     }
 
-    getWindowSize(mode: WorldChunkWindowMode) {
-        if (mode === "3x3") return 3;
-        if (mode === "5x5") return 5;
-        return 1;
-    }
-
+    
     getChunkIndex(worldAxis: number, chunkSize: number) {
         return Math.round(worldAxis / chunkSize);
     }

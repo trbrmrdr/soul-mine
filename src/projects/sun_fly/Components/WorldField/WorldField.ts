@@ -6,13 +6,13 @@ import { HeightParams, heightAtWorld } from "../MorphMesh/heightField";
 import { WorldFieldChunk } from "./WorldFieldChunk";
 import { WorldChunkConfig, WorldFieldGenerator } from "./WorldFieldGenerator";
 import { AnyUniformMap, WorldFieldState, WorldFieldSyncInput, WorldFieldUniformTarget } from "./WorldFieldTypes";
-import { conf_many } from "../../config";
+import { getChunkMainSize, windowModeToSize } from "../../config";
 
 
 let world_chunk_config: WorldChunkConfig = {
     enabled: true,
     windowMode: "1x1",
-    chunkSize: conf_many.width_plane,
+    chunkSize: getChunkMainSize(),
     chunkResolution: 128,
     debugShowGrid: false,
     debugShowCenterChunk: true,
@@ -156,6 +156,7 @@ export class WorldField {
                 "1x1": "1x1",
                 "3x3": "3x3",
                 "5x5": "5x5",
+                "7x7": "7x7",
             },
         }).on("change", () => _save(true));
         folder.addInput(this.chunkConfig, "chunkSize", { label: "chunk size", min: 5, max: 1000, step: 1 }).on("change", () => _save(true));
@@ -231,7 +232,7 @@ export class WorldField {
     }
 
     updateSurfaceTexture() {
-        const windowSize = this.generator.getWindowSize(this.chunkConfig.windowMode);
+        const windowSize = windowModeToSize(this.chunkConfig.windowMode);
         const chunkResolution = Math.max(8, Math.floor(this.chunkConfig.chunkResolution));
         const resolution = Math.max(1, windowSize * chunkResolution);
         const size = Math.max(1, windowSize * this.chunkConfig.chunkSize);
@@ -257,7 +258,13 @@ export class WorldField {
         const zeroHeight = this.origin.y;
         const zeroEncoded = Math.round(0.5 * 255.0);
         this._surfaceHeightValues.fill(zeroHeight);
-        this._surfaceTextureData.fill(zeroEncoded);
+        for (let i = 0; i < width * width; i++) {
+            const stride = i * 4;
+            this._surfaceTextureData[stride] = zeroEncoded;
+            this._surfaceTextureData[stride + 1] = zeroEncoded;
+            this._surfaceTextureData[stride + 2] = zeroEncoded;
+            this._surfaceTextureData[stride + 3] = 255;
+        }
 
         const gridRadius = Math.floor(windowSize * 0.5);
         this.activeChunks.forEach(chunk => {
@@ -583,7 +590,7 @@ export class WorldField {
 
     private _syncChunkDebug() {
         this.chunkDebug.activeChunkCount = this.activeChunks.size;
-        this.chunkDebug.windowSize = this.generator.getWindowSize(this.chunkConfig.windowMode);
+        this.chunkDebug.windowSize = windowModeToSize(this.chunkConfig.windowMode);
         this.chunkDebug.windowWorldSize = this.chunkDebug.windowSize * this.chunkConfig.chunkSize;
         this.chunkDebug.chunkSize = this.chunkConfig.chunkSize;
         this.chunkDebug.chunkResolution = this.chunkConfig.chunkResolution;
@@ -702,7 +709,7 @@ export class WorldField {
                 this._surfaceTextureData![stride] = packed;
                 this._surfaceTextureData![stride + 1] = packed;
                 this._surfaceTextureData![stride + 2] = packed;
-                this._surfaceTextureData![stride + 3] = packed;
+                this._surfaceTextureData![stride + 3] = 255;
             }
         }
     }

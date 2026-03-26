@@ -11,7 +11,6 @@ import {
     SphereGeometry,
     Vector3,
 } from "three";
-import { conf_many } from "../../config";
 import { WorldField } from "./WorldField";
 import { WorldFieldChunk } from "./WorldFieldChunk";
 
@@ -97,7 +96,7 @@ export class WorldFieldDebugView extends Group {
         if (this.worldField.chunkConfig.debugShowLocalBounds) {
             this._localGroup.add(this._makeRectByCenter(
                 this.worldField.origin.clone().setY(baseY + 0.03),
-                conf_many.width_plane,
+                this.worldField.chunkConfig.chunkSize,
                 "#43ff6a",
                 0.014
             ));

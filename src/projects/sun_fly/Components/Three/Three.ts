@@ -11,7 +11,6 @@ import { multiplyQuaternions } from "../../../../helper/GeometryMath";
 import options from "../../options";
 import { FolderApi } from "tweakpane";
 import { dE, easeInCubic, easeInOutExpo, easeInOutQuad, easeInQuad, easeInSine, easeOutBack, easeOutCirc, easeOutElastic, easeOutSine, ftHalf, normalizePercent } from "../../../../helper/Easing";
-import { conf_many } from "../../config";
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { Box } from "../../../../../Resources/ExamplePencilLines/src/pencil-lines/Box";
 import { hexToVec4Color } from "../../../../helper/ThreeHelper";
@@ -24,15 +23,16 @@ import { smootherstep, smoothstep } from "three/src/math/MathUtils";
 
 
 export default class Three extends Group {
+	static readonly DEFAULT_FIELD_SIZE = 100;
 	activeAction: AnimationAction = null
 	animationActions: Map<string, AnimationAction> = new Map();
 	lastAction: AnimationAction = null
 
 
 	dPos = new Vector3(
-		(Math.random() - 0.5) * conf_many.width_plane,
+		(Math.random() - 0.5) * Three.DEFAULT_FIELD_SIZE,
 		0,
-		conf_many.width_plane * RandFT(-0.25, 0.25),
+		Three.DEFAULT_FIELD_SIZE * RandFT(-0.25, 0.25),
 	)
 
 	base_scale = 0.4
@@ -218,16 +218,18 @@ export default class Three extends Group {
 
 	update(delta, morphMesh: MorphMesh, scale) {
 		this.mixer?.update(delta);
+		const fieldSize = Math.max(1, Number(morphMesh.worldField.chunkConfig.chunkSize) || 1);
+		const halfField = fieldSize * 0.5;
 
 		// Дерево должно быть жёстко привязано к полю поверхности.
 		// Любой множитель параллакса на CPU-позиции даёт рассинхрон с MorphMesh.
 		let pos = this.dPos.clone().add(morphMesh.getFieldShiftWorld())
 
-		let prc_plane = fract((pos.x + conf_many.width_plane_half) / conf_many.width_plane);
-		pos.x = prc_plane * conf_many.width_plane - conf_many.width_plane_half
-		pos.z = fract((pos.z + conf_many.width_plane_half) / conf_many.width_plane) * conf_many.width_plane - conf_many.width_plane_half
+		let prc_plane = fract((pos.x + halfField) / fieldSize);
+		pos.x = prc_plane * fieldSize - halfField
+		pos.z = fract((pos.z + halfField) / fieldSize) * fieldSize - halfField
 
-		// pos.x = conf_many.width_plane_half-0.1;
+		// pos.x = halfField - 0.1;
 		if (this.name == "dreamweaver_tree-yellow") {
 			// console.log(prc_plane)
 		}
@@ -254,7 +256,7 @@ export default class Three extends Group {
 		// this.scene.scale.set(scale_y,scale_y,scale_y)
 
 		// if (prc_plane >= 0.999) {
-		// 	this.dPos.x = (Math.random() - 0.5) * conf_many.width_plane;
+		// 	this.dPos.x = (Math.random() - 0.5) * fieldSize;
 		// }
 
 		this.position.copy(pos);

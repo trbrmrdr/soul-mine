@@ -29,6 +29,9 @@ export interface WorldFieldHeightTextureUniforms extends AnyUniformMap {
     uTexture_size: IUniform<number>;
     uTexture_px: IUniform<number>;
     uTexture_offset: IUniform<Vector2>;
+    // Смещение локального сектора относительно центра surface texture.
+    // Для grass/particle остаётся нулевым.
+    uMeshFieldOffset: IUniform<Vector2>;
 }
 
 export type WorldFieldUniformTarget<T extends AnyUniformMap = WorldFieldUniforms> = ShaderMaterial | T;

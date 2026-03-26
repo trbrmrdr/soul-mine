@@ -146,6 +146,7 @@ class Threes extends Group {
 				uTexture_size: { value: 0 },
 				uTexture_px: { value: 0 },
 				uTexture_offset: { value: new Vector2() },
+				uMeshFieldOffset: { value: new Vector2() },
 			} as WorldFieldHeightTextureUniforms),
 
 			// ...ShaderLib.physical.uniforms,
@@ -175,7 +176,7 @@ ${require('./../shaders/MorphMesh/displace.glsl')}
 	});
 
 
-	initWeed(width = conf_many.width_plane, particles = conf_many.CNT_PARTICLES_GRASS): Group {
+	initWeed(width = 100, particles = conf_many.CNT_PARTICLES_GRASS): Group {
 		//Define base geometry that will be instanced. We use a plane for an individual blade of grass
 		var base_geometry = new EditsPlaneGeometry(_config_three.tree.w, _config_three.tree.h, 1, joints);
 		this.base_geometry = base_geometry;
@@ -285,7 +286,7 @@ ${require('./../shaders/MorphMesh/displace.glsl')}
 		//Show base geometry
 		this.add(base_blade);
 
-		let half_w3 = new Vector3(conf_many.width_plane * 0.5, conf_many.width_plane * 0.5, conf_many.width_plane * 0.5)
+		let half_w3 = new Vector3(width * 0.5, width * 0.5, width * 0.5)
 		mesh.geometry.boundingBox = new Box3(half_w3.clone().multiplyScalar(-1), half_w3.clone());
 		mesh.geometry.boundingSphere = new Sphere(new Vector3(), half_w3.x * 2)
 		return this;
