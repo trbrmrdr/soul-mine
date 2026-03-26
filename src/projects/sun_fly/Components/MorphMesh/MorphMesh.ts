@@ -1,14 +1,14 @@
-import { Camera, Color, DoubleSide, Mesh, ShaderMaterial, Vector2, Vector3 } from "three";
+import { Camera, Color, Mesh, ShaderMaterial, Vector2, Vector3 } from "three";
 import * as THREE from 'three';
 
-import { normalizeMorphMeshSurfaceConfig, windowModeToSize, WorldChunkWindowMode } from "../../config";
+import { normalizeMorphMeshSurfaceConfig, windowModeToSize } from "../../config";
 import { monkeyPatch } from "../../../../helper/ShaderHelpers";
 import { objV3Get } from "../../../../helper/ThreeHelper";
 import { Hero } from "../Hero/Hero";
-import PlaneGeometry from "../../../../helper/PLaneGeometry";
 import options from "../../options";
 import { WorldField } from "../WorldField/WorldField";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
+import { CustomPlaneGeometry } from "./CustomPlaneGeometry";
 
 
 export class MorphMesh extends THREE.Group {
@@ -28,8 +28,8 @@ export class MorphMesh extends THREE.Group {
     private _surfaceStateKey = ""
     private _surfaceDirty = true
     private _lastChunkSize = -1
-    private _lastChunkWindowMode: WorldChunkWindowMode | null = null
-    private _lastSurfaceWindowMode: WorldChunkWindowMode | null = null
+    private _lastChunkWindowMode: number | null = null
+    private _lastSurfaceWindowMode: number | null = null
 
     config = {
         enable: true,
@@ -57,6 +57,7 @@ export class MorphMesh extends THREE.Group {
     };
 
      saveConfig() {
+        this._normalizeSurfaceConfigInPlace();
         options.Set('morphMesh_config', this.config);
     }
 
@@ -117,8 +118,8 @@ export class MorphMesh extends THREE.Group {
     }
 
     private _getRenderWindowSize() {
-        const wanted = windowModeToSize(this.config.surface.renderWindowMode);
-        const available = windowModeToSize(this.worldField.chunkConfig.windowMode);
+        const wanted = windowModeToSize(this.config.surface.ch_size);
+        const available = windowModeToSize(this.worldField.chunkConfig.ch_size);
         return Math.max(1, Math.min(wanted, available));
     }
 
@@ -126,132 +127,10 @@ export class MorphMesh extends THREE.Group {
         return [
             this._getMainChunkSize().toFixed(6),
             this._getRenderWindowSize(),
+            this.config.surface.ch_size,
             this.config.surface.centerResolution,
             this.config.surface.outerResolution,
         ].join("|");
-    }
-
-    private _getTransitionEdge(x: number, z: number) {
-        if (x === 1 && z === 0) return "left" as const;
-        if (x === -1 && z === 0) return "right" as const;
-        if (x === 0 && z === 1) return "bottom" as const;
-        if (x === 0 && z === -1) return "top" as const;
-        return null;
-    }
-
-    private _getRegularNormalStep(chunkSize: number, resolution: number) {
-        const step = chunkSize / Math.max(1, resolution);
-        return new Vector2(step, step);
-    }
-
-    private _transformTransitionPoint(x: number, z: number, edge: "left" | "right" | "top" | "bottom") {
-        if (edge === "right") return { x: -x, z };
-        if (edge === "top") return { x: z, z: -x };
-        if (edge === "bottom") return { x: -z, z: x };
-        return { x, z };
-    }
-
-    private _buildAxisSamples(size: number, segments: number) {
-        const safeSegments = Math.max(1, Math.floor(segments));
-        const half = size * 0.5;
-        const ret: number[] = [];
-        for (let i = 0; i <= safeSegments; i++) {
-            ret.push(-half + (size * i) / safeSegments);
-        }
-        return ret;
-    }
-
-    private _appendTransitionStripIndices(
-        indices: number[],
-        denseAxis: number[],
-        denseIndices: number[],
-        coarseAxis: number[],
-        coarseIndices: number[],
-    ) {
-        const eps = 0.000001;
-        let denseI = 0;
-        let coarseI = 0;
-
-        while (denseI < denseAxis.length - 1 || coarseI < coarseAxis.length - 1) {
-            const nextDense = denseI < denseAxis.length - 1 ? denseAxis[denseI + 1] : Number.POSITIVE_INFINITY;
-            const nextCoarse = coarseI < coarseAxis.length - 1 ? coarseAxis[coarseI + 1] : Number.POSITIVE_INFINITY;
-
-            if (Math.abs(nextDense - nextCoarse) <= eps) {
-                indices.push(denseIndices[denseI], denseIndices[denseI + 1], coarseIndices[coarseI]);
-                indices.push(denseIndices[denseI + 1], coarseIndices[coarseI + 1], coarseIndices[coarseI]);
-                denseI++;
-                coarseI++;
-                continue;
-            }
-
-            if (nextDense < nextCoarse) {
-                indices.push(denseIndices[denseI], denseIndices[denseI + 1], coarseIndices[coarseI]);
-                denseI++;
-                continue;
-            }
-
-            indices.push(denseIndices[denseI], coarseIndices[coarseI + 1], coarseIndices[coarseI]);
-            coarseI++;
-        }
-    }
-
-    private _createTransitionSectorGeometry(
-        chunkSize: number,
-        outerResolution: number,
-        centerResolution: number,
-        edge: "left" | "right" | "top" | "bottom",
-    ) {
-        const half = chunkSize * 0.5;
-        const coarseSegments = Math.max(1, Math.floor(outerResolution));
-        const denseSegments = Math.max(coarseSegments, Math.floor(centerResolution));
-        const coarseStep = chunkSize / coarseSegments;
-        const denseAxis = this._buildAxisSamples(chunkSize, denseSegments);
-        const coarseAxis = this._buildAxisSamples(chunkSize, coarseSegments);
-
-        const geometry = new THREE.BufferGeometry();
-        const positions: number[] = [];
-        const normals: number[] = [];
-        const uvs: number[] = [];
-        const indices: number[] = [];
-
-        const pushVertex = (baseX: number, baseZ: number) => {
-            const { x, z } = this._transformTransitionPoint(baseX, baseZ, edge);
-            positions.push(x, 0, z);
-            normals.push(0, 1, 0);
-            uvs.push((x + half) / chunkSize, 1.0 - ((z + half) / chunkSize));
-            return positions.length / 3 - 1;
-        };
-
-        const denseEdge = denseAxis.map(axis => pushVertex(-half, axis));
-        const coarseColumns: number[][] = [];
-
-        for (let column = 1; column <= coarseSegments; column++) {
-            const x = -half + column * coarseStep;
-            coarseColumns.push(coarseAxis.map(axis => pushVertex(x, axis)));
-        }
-
-        this._appendTransitionStripIndices(indices, denseAxis, denseEdge, coarseAxis, coarseColumns[0]);
-
-        for (let column = 0; column < coarseColumns.length - 1; column++) {
-            const leftColumn = coarseColumns[column];
-            const rightColumn = coarseColumns[column + 1];
-            for (let row = 0; row < coarseSegments; row++) {
-                const a = leftColumn[row];
-                const b = leftColumn[row + 1];
-                const c = rightColumn[row + 1];
-                const d = rightColumn[row];
-                indices.push(a, b, d);
-                indices.push(b, c, d);
-            }
-        }
-
-        geometry.setIndex(indices);
-        geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-        geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
-        geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-        geometry.computeBoundingBox();
-        geometry.computeBoundingSphere();
-        return geometry;
     }
 
     private _disposeSurfaceMeshes() {
@@ -278,35 +157,22 @@ export class MorphMesh extends THREE.Group {
         const radius = Math.floor(windowSize * 0.5);
         const centerResolution = Math.max(2, Math.floor(this.config.surface.centerResolution));
         const outerResolution = Math.max(2, Math.floor(this.config.surface.outerResolution));
-        const centerStep = chunkSize / centerResolution;
-        const outerStep = chunkSize / outerResolution;
         this.position.x = chunkSize * 0.3;
 
         for (let z = -radius; z <= radius; z++) {
             for (let x = -radius; x <= radius; x++) {
                 const isCenter = x === 0 && z === 0;
                 const fieldOffset = new Vector2(x * chunkSize, z * chunkSize);
-                const transitionEdge = !isCenter && centerResolution !== outerResolution ? this._getTransitionEdge(x, z) : null;
-
-                let geometry: THREE.BufferGeometry;
-                let normalStep: Vector2;
-
-                if (isCenter) {
-                    geometry = new PlaneGeometry(chunkSize, chunkSize, centerResolution, centerResolution, true);
-                    normalStep = this._getRegularNormalStep(chunkSize, centerResolution);
-                } else if (transitionEdge) {
-                    geometry = this._createTransitionSectorGeometry(chunkSize, outerResolution, centerResolution, transitionEdge);
-                    if (transitionEdge === "left" || transitionEdge === "right") {
-                        normalStep = new Vector2(Math.min(centerStep, outerStep), outerStep);
-                    } else {
-                        normalStep = new Vector2(outerStep, Math.min(centerStep, outerStep));
-                    }
-                } else {
-                    geometry = new PlaneGeometry(chunkSize, chunkSize, outerResolution, outerResolution, true);
-                    normalStep = this._getRegularNormalStep(chunkSize, outerResolution);
-                }
-
-                const material = this._createSurfaceMaterial(normalStep, fieldOffset);
+                const transitionEdge = !isCenter && centerResolution !== outerResolution
+                    ? CustomPlaneGeometry.getTransitionEdge(x, z)
+                    : null;
+                const geometry = new CustomPlaneGeometry({
+                    chunkSize,
+                    resolution: isCenter ? centerResolution : outerResolution,
+                    denseResolution: transitionEdge ? centerResolution : undefined,
+                    transitionEdge,
+                });
+                const material = this._createSurfaceMaterial(geometry.normalStep.clone(), fieldOffset);
                 const sectorMesh = new Mesh(geometry, material);
                 sectorMesh.position.set(fieldOffset.x, 0, fieldOffset.y);
                 sectorMesh.visible = this.config.enable;
@@ -328,14 +194,14 @@ export class MorphMesh extends THREE.Group {
         this._surfaceStateKey = nextStateKey;
         this._surfaceDirty = false;
         this._lastChunkSize = this._getMainChunkSize();
-        this._lastChunkWindowMode = this.worldField.chunkConfig.windowMode;
-        this._lastSurfaceWindowMode = this.config.surface.renderWindowMode;
+        this._lastChunkWindowMode = this.worldField.chunkConfig.ch_size;
+        this._lastSurfaceWindowMode = this.config.surface.ch_size;
     }
 
     private _ensureSurfaceLayout() {
         const chunkSize = this._getMainChunkSize();
-        const chunkWindowMode = this.worldField.chunkConfig.windowMode;
-        const surfaceWindowMode = this.config.surface.renderWindowMode;
+        const chunkWindowMode = this.worldField.chunkConfig.ch_size;
+        const surfaceWindowMode = this.config.surface.ch_size;
         const nextStateKey = this._getSurfaceStateKey();
         if (nextStateKey !== this._surfaceStateKey) {
             this._surfaceDirty = true;
@@ -391,7 +257,7 @@ export class MorphMesh extends THREE.Group {
 
         return new ShaderMaterial({
             lights: true,
-            side: DoubleSide,
+            side: THREE.FrontSide,
             wireframe: shader.wirframe === true,
             defines: {
                 STANDARD: '',
@@ -413,16 +279,26 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 float displaceLight(vec3 pos){
     return getPosInMesh(vec2(pos.x, pos.z));
 }
+
+vec2 getSurfaceNormalStep() {
+    float textureStep = uTexture_px * uTexture_size;
+    if (textureStep > 0.0) {
+        return vec2(textureStep);
+    }
+    return uNormalSampleStep;
+}
 `,
                 main: `
-    vec3 displacedPosition = position + normal * displaceLight(position);
-    vec3 neighbourX = position + vec3(uNormalSampleStep.x, 0.0, 0.0);
-    vec3 neighbourZ = position + vec3(0.0, 0.0, uNormalSampleStep.y);
-    vec3 displacedNeighbourX = neighbourX + normal * displaceLight(neighbourX);
-    vec3 displacedNeighbourZ = neighbourZ + normal * displaceLight(neighbourZ);
+    vec2 normalStep = getSurfaceNormalStep();
+    float centerHeight = displaceLight(position);
+    float heightLeft = displaceLight(position - vec3(normalStep.x, 0.0, 0.0));
+    float heightRight = displaceLight(position + vec3(normalStep.x, 0.0, 0.0));
+    float heightBack = displaceLight(position - vec3(0.0, 0.0, normalStep.y));
+    float heightFront = displaceLight(position + vec3(0.0, 0.0, normalStep.y));
 
-    vec3 displacedTangent = displacedNeighbourX - displacedPosition;
-    vec3 displacedBitangent = displacedNeighbourZ - displacedPosition;
+    vec3 displacedPosition = position + vec3(0.0, centerHeight, 0.0);
+    vec3 displacedTangent = vec3(normalStep.x * 2.0, heightRight - heightLeft, 0.0);
+    vec3 displacedBitangent = vec3(0.0, heightFront - heightBack, normalStep.y * 2.0);
     vec3 displacedNormal = normalize(cross(displacedBitangent, displacedTangent));
 `,
                 '#include <defaultnormal_vertex>': THREE.ShaderChunk.defaultnormal_vertex.replace(
@@ -671,15 +547,7 @@ float displaceLight(vec3 pos){
             update_uniform();
         });
 
-        folderWaver.addInput(this.config.surface, 'renderWindowMode', {
-            label: "surface window",
-            options: {
-                "1x1": "1x1",
-                "3x3": "3x3",
-                "5x5": "5x5",
-                "7x7": "7x7",
-            },
-        }).on('change', rebuildSurfaceGeometry);
+        folderWaver.addInput(this.config.surface, 'ch_size', { label: "ch_size", min: 1, max: 31, step: 2 }).on('change', rebuildSurfaceGeometry);
         folderWaver.addInput(this.config.surface, 'centerResolution', {
             label: "center res",
             min: 8,

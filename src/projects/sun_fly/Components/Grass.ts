@@ -12,12 +12,13 @@ import { multiplyQuaternions } from "../../../helper/GeometryMath";
 import options from "../options";
 import { FolderApi } from "tweakpane";
 import { easeInOutExpo, easeOutCirc, ftHalf } from "../../../helper/Easing";
-import { conf_many } from "../config";
+import { conf_many, normalizeChSize, setSizeMany } from "../config";
 import { MorphMesh } from "./MorphMesh/MorphMesh";
 import { Box } from "../../../../Resources/ExamplePencilLines/src/pencil-lines/Box";
 import { hexToVec4Color } from "../../../helper/ThreeHelper";
 import { addTexture } from "../../../base/TextureLoader";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "./WorldField/WorldFieldTypes";
+import { getChunkWindowWidth } from "./ChunkHelper";
 
 export default class Grass extends Group {
 
@@ -34,6 +35,8 @@ export default class Grass extends Group {
 
 	config = {
 		tree: {
+			enabled: true,
+			ch_size: 1,
 			w: 0.005, h: 0.37,
 			color_1: "#290271",
 			color_2: "#290271",
@@ -50,10 +53,16 @@ export default class Grass extends Group {
 		super()
 		// this.saveConfig();
 		this.config = options.Read('gras_config', this.config);
+		this.config.tree.enabled = this.config.tree.enabled !== false;
+		this.config.tree.ch_size = normalizeChSize(this.config.tree.ch_size, 1);
 	}
 
 	public changeSizeWeed(w = this.config.tree.w, h = this.config.tree.h) {
 		// console.log("changeSizeWeed");
+		if (!this.base_geometry || !this.instanced_geometry) {
+			this._layoutKey = "";
+			return;
+		}
 		this.base_geometry.setAttributes(w, h);
 
 		this.instanced_geometry.setIndex(this.base_geometry.index);
@@ -62,11 +71,27 @@ export default class Grass extends Group {
 	}
 
 	static guiFolder: FolderApi | null = null
+	private _grassMesh: Mesh | null = null;
+	private _spawnWidth = 100;
+	private _layoutKey = "";
 
 	initGUI() {
 		var gui = Grass.guiFolder = options.gui.addFolder({
 			title: "Grass",
 			expanded: false
+		});
+		gui.addInput(this.config.tree, "enabled").on('change', () => {
+			this.config.tree.enabled = this.config.tree.enabled !== false;
+			this.visible = this.config.tree.enabled;
+			this.saveConfig();
+			if (this.config.tree.enabled) {
+				this._layoutKey = "";
+			}
+		});
+		gui.addInput(this.config.tree, "ch_size", { label: "ch_size", min: 1, max: 31, step: 2 }).on('change', () => {
+			this.config.tree.ch_size = normalizeChSize(this.config.tree.ch_size, 1);
+			this.saveConfig();
+			this._layoutKey = "";
 		});
 		gui.addInput(this.config.tree, "w", { min: 0, max: 0.05, step: 0.0001 }).on('change', (ev) => {
 			this.saveConfig()
@@ -87,14 +112,39 @@ export default class Grass extends Group {
 		gui.addInput(this.config.tree, 'uTest_2').on('change', (ev) => { this.saveConfig(); });
 		gui.addInput(this.config.tree, 'uTest_3').on('change', (ev) => { this.saveConfig(); });
 
+		gui.addInput(conf_many, "CNT_PARTICLES_GRASS", { label: "prt_grass", min: 100, max: 1e+6, step: 1 }).on('change', (ev) => {
+			setSizeMany({ CNT_PARTICLES_GRASS: ev.value });
+			this._layoutKey = "";
+		})
+
 	}
 
+	private _isEnabled() {
+		return this.config.tree.enabled !== false;
+	}
+
+	private _disposeCurrentGrass() {
+		this._grassMesh?.removeFromParent();
+		this._grassMesh?.geometry?.dispose();
+		this.base_geometry?.dispose();
+		this.instanced_geometry?.dispose();
+		this.green_mat?.dispose();
+		this._grassMesh = null;
+	}
 
 	offsets_start = [];
 	initWeed(width = 100, particles = conf_many.CNT_PARTICLES_GRASS): Group {
+		const nextSpawnWidth = Math.max(1, Number(width) || 1);
+		const nextLayoutKey = `${particles}|${nextSpawnWidth.toFixed(6)}`;
+		this._spawnWidth = nextSpawnWidth;
+		this._layoutKey = nextLayoutKey;
+		this.visible = this._isEnabled();
+		if (!this._isEnabled()) {
+			return this;
+		}
+
 		//Define base geometry that will be instanced. We use a plane for an individual blade of grass
 		var base_geometry = new EditsPlaneGeometry(this.config.tree.w, this.config.tree.h, 1, joints);
-		this.base_geometry = base_geometry;
 		// this.base_geometry.translateY(options.tree.h / 2);
 		// var base_material = new MeshPhongMaterial({ color: "#ff0000", side: DoubleSide });
 		// var base_blade = new Mesh(base_geometry, base_material);
@@ -104,7 +154,6 @@ export default class Grass extends Group {
 		var instanced_geometry = new InstancedBufferGeometry();
 
 		//----------ATTRIBUTES----------//
-		this.instanced_geometry = instanced_geometry;
 		instanced_geometry.setIndex(base_geometry.index);
 		instanced_geometry.attributes.position = base_geometry.attributes.position;
 		instanced_geometry.attributes.uv = base_geometry.attributes.uv;
@@ -129,8 +178,8 @@ export default class Grass extends Group {
 		//For each instance of the grass blade
 		for (var i = 0; i < particles; i++) {
 			//Offset of the roots
-			x = Math.random() * width - width / 2;
-			z = Math.random() * width - width / 2;
+			x = Math.random() * nextSpawnWidth - nextSpawnWidth / 2;
+			z = Math.random() * nextSpawnWidth - nextSpawnWidth / 2;
 			// y = this.getYPosition(x, z);
 			this.offsets_start.push(x, y, z);
 
@@ -196,7 +245,7 @@ export default class Grass extends Group {
 		instanced_geometry.setAttribute('halfRootAngleCos', halfRootAngleCosAttribute);
 
 
-		this.green_mat = new RawShaderMaterial({
+		const green_mat = new RawShaderMaterial({
 			// wireframe:true,
 			// lights: true,
 
@@ -222,6 +271,7 @@ export default class Grass extends Group {
 					uTexture_offset: { value: new Vector2() },
 					uMeshFieldOffset: { value: new Vector2() },
 				} as WorldFieldHeightTextureUniforms),
+				uGrassWindowSize: { value: nextSpawnWidth },
 
 				map: { value: addTexture("grass/weed", "./assets/grass/weed.png") },
 				alphaMap: { value: addTexture("grass/weed_alpha", "./assets/grass/weed_alpha.png") },
@@ -254,21 +304,49 @@ ${require('./shaders/MorphMesh/displace_text.glsl')}
 		});
 
 
-		var mesh = new Mesh(instanced_geometry, this.green_mat);
+		var mesh = new Mesh(instanced_geometry, green_mat);
+
+		this._disposeCurrentGrass();
+		this.base_geometry = base_geometry;
+		this.instanced_geometry = instanced_geometry;
+		this.green_mat = green_mat;
+		this._grassMesh = mesh;
 		this.add(mesh);
 
 		//Show base geometry
 		// this.add(base_blade);
 
-		let half_w3 = new Vector3(width * 0.5, width * 0.5, width * 0.5)
+		let half_w3 = new Vector3(nextSpawnWidth * 0.5, nextSpawnWidth * 0.5, nextSpawnWidth * 0.5)
 		mesh.geometry.boundingBox = new Box3(half_w3.clone().multiplyScalar(-1), half_w3.clone());
 		mesh.geometry.boundingSphere = new Sphere(new Vector3(), half_w3.x * 2)
 		return this;
 	}
 
 	_flowOffset = new Vector2()
+	private _getWindowWidth(morphMesh: MorphMesh) {
+		return getChunkWindowWidth(morphMesh.worldField, this.config.tree.ch_size, 1);
+	}
 
 	update(morphMesh: MorphMesh) {
+		const enabled = this._isEnabled();
+		this.visible = enabled;
+		if (!enabled) {
+			return;
+		}
+
+		const nextSpawnWidth = this._getWindowWidth(morphMesh);
+		const nextLayoutKey = `${conf_many.CNT_PARTICLES_GRASS}|${nextSpawnWidth.toFixed(6)}`;
+		if (!this.green_mat || this._layoutKey !== nextLayoutKey) {
+			try {
+				this.initWeed(nextSpawnWidth, conf_many.CNT_PARTICLES_GRASS);
+			} catch (ex) {
+				console.error("Grass rebuild failed", ex);
+				this._layoutKey = nextLayoutKey;
+				return;
+			}
+		}
+
+		if (!this.green_mat) return;
 		morphMesh.worldField.bindMaterialUniforms(this.green_mat);
 
 		this.green_mat.uniforms.uColor_1.value = hexToVec4Color(this.config.tree.color_1);
@@ -279,9 +357,10 @@ ${require('./shaders/MorphMesh/displace_text.glsl')}
 		this.green_mat.uniforms.uTest_3.value = this.config.tree.uTest_3;
 
 		this.green_mat.uniforms._h.value = this.config.tree.h;
+		this.green_mat.uniforms.uGrassWindowSize.value = nextSpawnWidth;
 		const flow = morphMesh.worldField.getFieldShiftWorld(this.config.tree.flowMul);
 		this._flowOffset.set(flow.x, flow.z);
-		this.green_mat.uniforms.uFlowOffset.value = this._flowOffset;
+		this.green_mat.uniforms.uFlowOffset.value.copy(this._flowOffset);
 
 
 		this.position.copy(morphMesh.position);

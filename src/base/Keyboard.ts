@@ -1,25 +1,16 @@
-import { Camera, OrthographicCamera, Vector3 } from "three";
-import { OrbitControls } from "../helper/OrbitControls";
+import { Camera, Vector3 } from "three";
+import { ControlCamera, ControlCameraStateCache } from "./ControlCamera";
 import BaseOptions from "./BaseOptions";
-import { objV3Get } from "../helper/ThreeHelper";
-import { PointerLockControls } from "three/examples/jsm/controls/PointerLockControls";
 
-
-function hasKeys(keys: string[], keysCode: string[]) {
-    var retKey = []
-    keys.forEach(key => {
-        if (keysCode.indexOf(key) != -1)
-            retKey.push(key);
-    });
-    // console.log(retKey, keysCode)
-    return retKey.length == keysCode.length;
+function hasKeys(keys: Set<string>, keysCode: string[]) {
+    return keysCode.every(key => keys.has(key));
 }
 export class Keyboard {
 
     reload = false;
     forceUpdate: boolean = false
 
-    controls: OrbitControls | null
+    controls: ControlCamera | null
     domElement: HTMLElement
     options = BaseOptions
     constructor(domElement: HTMLElement, options: any) {
@@ -28,8 +19,9 @@ export class Keyboard {
 
         document.addEventListener('keydown', this.onKeyDown);
         document.addEventListener('keyup', this.onKeyUp);
-        document.addEventListener("mousemove", this.mouseMove)
-
+        document.addEventListener("mousemove", this.mouseMove);
+        document.addEventListener("visibilitychange", this.onVisibilityChange);
+        window.addEventListener("blur", this.resetInputState);
 
     }
 
@@ -37,12 +29,28 @@ export class Keyboard {
         document.removeEventListener('keydown', this.onKeyDown);
         document.removeEventListener('keyup', this.onKeyUp);
         document.removeEventListener("mousemove", this.mouseMove);
+        document.removeEventListener("visibilitychange", this.onVisibilityChange);
+        window.removeEventListener("blur", this.resetInputState);
         this.controls?.dispose();
     }
 
-    _keys: string[] = [];
+    _keys = new Set<string>();
+    private _controlStateCache: ControlCameraStateCache = {};
     static hasShift = false;
-    onKeyDown = event => {
+    resetInputState = () => {
+        this._keys.clear();
+        Keyboard.hasShift = false;
+        this.stopMove();
+        this.forceUpdate = true;
+    }
+
+    onVisibilityChange = () => {
+        if (document.visibilityState !== "visible") {
+            this.resetInputState();
+        }
+    }
+
+    onKeyDown = (event: KeyboardEvent) => {
         if (event.target !== document.body) return;
         // console.log(event.code)
 
@@ -80,22 +88,24 @@ export class Keyboard {
 
         }
 
-        this._keys = this._keys.filter((value) => { return value != event.code });
-        this._keys.push(event.code);
+        this._keys.add(event.code);
 
-
-        if (hasKeys(this._keys, ['ControlLeft', 'KeyC'])) {
-            this._keys = [];
+        if (!event.repeat && event.code === 'KeyC' && (event.ctrlKey /* || event.metaKey */)) {
+            event.preventDefault();
+            this.resetInputState();
             if (this.options.clearCache()) {
                 this.reload = true
                 location.reload();
             }
+            return;
         }
 
         // console.log(this._keys)
         if (
-            hasKeys(this._keys, ['KeyD', 'KeyE', 'KeyB', 'KeyU', 'KeyG'])
-            || hasKeys(this._keys, ['KeyI'])
+            !event.repeat && (
+                hasKeys(this._keys, ['KeyD', 'KeyE', 'KeyB', 'KeyU', 'KeyG'])
+                || event.code === 'KeyI'
+            )
         ) {
             this.options.setDebugMode(!this.options.hasDebug);
         }
@@ -110,7 +120,7 @@ export class Keyboard {
         // }
 
     }
-    onKeyUp = event => {
+    onKeyUp = (event: KeyboardEvent) => {
         switch (event.code) {
             case 'ArrowUp':
             case 'KeyW':
@@ -148,13 +158,13 @@ export class Keyboard {
         }
         // }
 
-        this._keys = this._keys.filter((value) => { return value != event.code });
+        this._keys.delete(event.code);
         // console.log(this._keys, "up")
     };
 
 
     public stopMove() {
-        this._direction = new Vector3();
+        this._direction.set(0, 0, 0);
         // this.isMoving = false;
     }
 
@@ -163,6 +173,9 @@ export class Keyboard {
     get controlEnabled() { return this._cEnable }
     set controlEnabled(value) {
         this._cEnable = value
+        if (!value) {
+            this.resetInputState();
+        }
         if (this.controls)
             this.controls.enabled = value;
     }
@@ -178,12 +191,13 @@ export class Keyboard {
 
         if (this.controls) {
             if (this.controls.object === camera) return;
+            this.controls.rememberOrbitState(this.controls.object as Camera);
+            this._controlStateCache = this.controls.exportStateCache();
             this.controls.dispose();
             this.controls = null;
         }
         if (!this.controlEnabled) return;
-        this.controls = new OrbitControls(camera, this.domElement);
-        // this.controls = new PointerLockControls(camera, this.domElement);
+        this.controls = new ControlCamera(camera, this.domElement, this.options, this._controlStateCache);
 
         //this.controls.enableDamping = true;
         //this.controls.minDistance = 0.1;
@@ -193,22 +207,24 @@ export class Keyboard {
         // camera.position.copy(objV3Get(options.base.cameraPersp.position))
     }
 
-    initPos() {
-        this.controls.zoomSpeed = 0.1
+    initPos(position: Vector3 | null = null, target: Vector3 | null = null, zoom: number | null = null) {
+        this.controls?.initPos(position, target, zoom);
+    }
 
-        this.controls.reset(
-            objV3Get(this.options.base.cameraPersp.targetOrbit),
-            objV3Get(this.options.base.cameraPersp.position)
-        );
+    focusOrigin(distance: number | null = null) {
+        this.controls?.focusOrigin(distance);
     }
     _vector = new Vector3();
     update(camera: Camera, delta: number) {
         if (!this.controlEnabled) return;
         this.setCamera(camera);
+        this.controls?.syncToExternalCamera(camera);
 
 
         if (camera.type === "OrthographicCamera") {
             this.controls.enableRotate = false;
+        } else if (this.controls) {
+            this.controls.enableRotate = true;
         }
         this.controls.update();
 
@@ -254,5 +270,9 @@ export class Keyboard {
         // camera.getWorldDirection(tmp);
         // console.log(tmp)
 
+        this.controls?.rememberOrbitState(camera);
+        if (this.controls) {
+            this._controlStateCache = this.controls.exportStateCache();
+        }
     }
 }

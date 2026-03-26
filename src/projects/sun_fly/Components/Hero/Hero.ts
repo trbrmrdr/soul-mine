@@ -71,7 +71,6 @@ export class Hero extends BaseHero {
         focusOffset: new Vector3(0, 0, 0),
     }
     private readonly _surfaceProbeDistance = 0.18;
-    private _surfaceQueryId = -1;
     private readonly _surfaceQueryPoints = [
         new Vector3(),
         new Vector3(),
@@ -617,7 +616,7 @@ export class Hero extends BaseHero {
         this._surfaceAlignRoot.quaternion.copy(this._surfaceTiltCurrent);
     }
 
-    // Фаза 1: двигаем героя и ставим запросы к поверхности в очередь кадра.
+    // Фаза 1: двигаем героя и обновляем положение до чтения поверхности.
     prepareFrame(morphMesh: MorphMesh, camera: Camera, delta: number) {
 
         this.mixer?.update(delta);
@@ -665,17 +664,11 @@ export class Hero extends BaseHero {
                 _addScaledVector(this._vector, _dist);
             }
         }
-
-        this._surfaceQueryId = morphMesh.worldField.pushFramePointQuery(
-            this._buildSurfaceQueryPoints(),
-            morphMesh.position
-        );
     }
 
-    // Фаза 2: читаем уже готовые выборки поверхности и применяем их к герою/камере.
+    // Фаза 2: читаем текущую поверхность напрямую из WorldField и применяем её к герою/камере.
     finishFrame(morphMesh: MorphMesh, camera: Camera, delta: number) {
-        const surfacePoints = morphMesh.worldField.getResolvedFramePointQuery(this._surfaceQueryId)
-            ?? morphMesh.worldField.queryPoint1xN(this._buildSurfaceQueryPoints(), null, morphMesh.position);
+        const surfacePoints = morphMesh.worldField.queryPoint1xN(this._buildSurfaceQueryPoints());
         const posInMesh: Vector3 = surfacePoints[0];
         const surfaceNormal = this._resolveSurfaceNormal(surfacePoints, morphMesh);
 
@@ -695,7 +688,6 @@ export class Hero extends BaseHero {
 
         this._chageHero()
         this._updateSurfaceDebug(camera, delta, posInMesh, surfaceNormal);
-        this._surfaceQueryId = -1;
     }
 
     protected onDown() {

@@ -12,7 +12,7 @@ import { multiplyQuaternions } from "../../../../helper/GeometryMath";
 import options from "../../options";
 import { FolderApi } from "tweakpane";
 import { dE, easeInOutExpo, easeInQuad, easeOutCirc, easeOutElastic, easeOutSine, ftHalf, normalizePercent } from "../../../../helper/Easing";
-import { conf_many, } from "../../config";
+import { conf_many, normalizeChSize } from "../../config";
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { Box } from "../../../../../Resources/ExamplePencilLines/src/pencil-lines/Box";
 import { apply_KHR_Material, hexToVec4Color } from "../../../../helper/ThreeHelper";
@@ -23,12 +23,16 @@ import { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
 import { smootherstep, smoothstep } from "three/src/math/MathUtils";
 import Three from "./Three";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
+import { getChunkWindowWidth } from "../ChunkHelper";
 
 
 
 
 var _config_three = {
 	tree: {
+		enabled: true,
+		ch_size: 1,
+		count: Object.keys(AssetLoader_sf.three_map).length * 2,
 		// Legacy-параметр. Для CPU-привязки деревьев к полю больше не используется,
 		// потому что любой множитель ломает синхрон с поверхностью.
 		speed: 1.0,
@@ -44,6 +48,8 @@ class Threes extends Group {
 	name: string = "Threes"
 	base_geometry: EditsPlaneGeometry
 	instanced_geometry: InstancedBufferGeometry
+	private _layoutKey = "";
+	private _loadedModels: Array<{ name: string; object: GLTF }> = [];
 
 	saveConfig() { options.Set('three_config_three', _config_three); }
 
@@ -51,6 +57,9 @@ class Threes extends Group {
 		super()
 		// this.saveConfig();
 		_config_three = options.Read('three_config_three', _config_three);
+		_config_three.tree.enabled = _config_three.tree.enabled !== false;
+		_config_three.tree.ch_size = normalizeChSize(_config_three.tree.ch_size, 1);
+		_config_three.tree.count = this._normalizeCount(_config_three.tree.count, this._getDefaultCount());
 	}
 
 
@@ -58,46 +67,76 @@ class Threes extends Group {
 	_keys: string[] = [];
 	hasShift = false;
 
+	private _getDefaultCount() {
+		return Math.max(1, Object.keys(AssetLoader_sf.three_map).length * 2);
+	}
 
+	private _normalizeCount(value: unknown, fallback = this._getDefaultCount()) {
+		const n = Number(value);
+		if (!Number.isFinite(n)) return fallback;
+		return Math.max(1, Math.floor(n));
+	}
 
-	loadModel() {
+	private _isEnabled() {
+		return _config_three.tree.enabled !== false;
+	}
 
-		const var_three = {}
-		
+	private _getWindowWidth(morphMesh: MorphMesh) {
+		return getChunkWindowWidth(morphMesh.worldField, _config_three.tree.ch_size, 1);
+	}
 
+	private _collectLoadedModels() {
+		const expectedCount = Object.keys(AssetLoader_sf.three_map).length;
+		if (this._loadedModels.length >= expectedCount) return this._loadedModels;
+		const loaded: Array<{ name: string; object: GLTF }> = [];
 		Object.keys(AssetLoader_sf.three_map).forEach(name => {
-			const object: GLTF = AssetLoader_sf.assets[name]
+			const object = AssetLoader_sf.assets[name] as GLTF;
 			if (!object) return;
-			var_three[name] = object;
-			
 			object.scene.traverse((obj_trav) => {
 				Three.CheckObject(name, obj_trav)
 			})
+			loaded.push({ name, object });
 		})
+		if (loaded.length >= expectedCount) {
+			this._loadedModels = loaded;
+		}
+		return loaded;
+	}
 
+	private _clearForest() {
+		this._threes.forEach(three => three.removeFromParent());
+		this._threes.length = 0;
+	}
 
-		const obj_names = Object.keys(var_three)
-		const count_three = obj_names.length * 2
-		// const count_three = 1
-		// for (let i = 0; i < CNT_THREE; i++) {
-		// 	let rand_id = obj_names[Math.floor(Math.random() * obj_names.length)]
-		for (let i = 0; i < count_three; i++) {
+	private _rebuildForest(morphMesh: MorphMesh) {
+		const loadedModels = this._collectLoadedModels();
+		if (!loadedModels.length) return;
+		const nextCount = this._normalizeCount(_config_three.tree.count, this._getDefaultCount());
+		const nextWidth = this._getWindowWidth(morphMesh);
+		const nextTrees: Three[] = [];
 
-			let rand_id = obj_names[i % obj_names.length]
-
-			// console.log(rand_id,obj_name[rand_id])
-			// const object = var_three[obj_name[rand_id]];
-			// rand_id = obj_name[1];
-			const object = var_three[rand_id];
-
-			const three = new Three(object, rand_id, i);
-			this.add(three);
-			this._threes.push(three);
+		for (let i = 0; i < nextCount; i++) {
+			const model = loadedModels[i % loadedModels.length];
+			const localX = (Math.random() - 0.5) * nextWidth;
+			const localZ = (Math.random() - 0.5) * nextWidth;
+			const three = new Three(model.object, model.name, i)
+				.setSpawnWindow(nextWidth)
+				.setLocalPosition(localX, localZ);
+			nextTrees.push(three);
 		}
 
+		this._clearForest();
+		nextTrees.forEach(three => this.add(three));
+		this._threes = nextTrees;
+		this._layoutKey = `${nextCount}|${nextWidth.toFixed(6)}`;
+	}
 
-
-
+	loadModel(morphMesh?: MorphMesh) {
+		this._collectLoadedModels();
+		this.visible = this._isEnabled();
+		if (morphMesh && this._isEnabled()) {
+			this._rebuildForest(morphMesh);
+		}
 		return this;
 	}
 
@@ -120,6 +159,24 @@ class Threes extends Group {
 			title: "Threes",
 			expanded: false
 		});
+		gui.addInput(_config_three.tree, "enabled").on('change', () => {
+			_config_three.tree.enabled = _config_three.tree.enabled !== false;
+			this.visible = _config_three.tree.enabled;
+			this.saveConfig();
+			if (_config_three.tree.enabled) {
+				this._layoutKey = "";
+			}
+		})
+		gui.addInput(_config_three.tree, "ch_size", { min: 1, max: 31, step: 2 }).on('change', () => {
+			_config_three.tree.ch_size = normalizeChSize(_config_three.tree.ch_size, 1);
+			this.saveConfig();
+			this._layoutKey = "";
+		})
+		gui.addInput(_config_three.tree, "count", { min: 1, max: 1000, step: 1 }).on('change', () => {
+			_config_three.tree.count = this._normalizeCount(_config_three.tree.count, this._getDefaultCount());
+			this.saveConfig()
+			this._layoutKey = "";
+		})
 		gui.addInput(_config_three.tree, "scale", { min: 0, max: 5.0, step: 0.0001 }).on('change', (ev) => {
 			this.saveConfig()
 		})
@@ -347,6 +404,24 @@ ${require('./../shaders/MorphMesh/displace.glsl')}
 
 
 	update(delta: number, elapsed: number, morphMesh: MorphMesh) {
+		const enabled = this._isEnabled();
+		this.visible = enabled;
+		if (!enabled) {
+			return;
+		}
+
+		const nextWidth = this._getWindowWidth(morphMesh);
+		const nextCount = this._normalizeCount(_config_three.tree.count, this._getDefaultCount());
+		const nextLayoutKey = `${nextCount}|${nextWidth.toFixed(6)}`;
+		if (!this._threes.length || this._layoutKey !== nextLayoutKey) {
+			try {
+				this._rebuildForest(morphMesh);
+			} catch (ex) {
+				console.error("Tree rebuild failed", ex);
+				this._layoutKey = nextLayoutKey;
+				return;
+			}
+		}
 
 		this._threes.forEach(three => three.update(delta, morphMesh, _config_three.tree.scale));
 

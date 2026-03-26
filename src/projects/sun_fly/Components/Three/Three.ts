@@ -16,7 +16,7 @@ import { Box } from "../../../../../Resources/ExamplePencilLines/src/pencil-line
 import { hexToVec4Color } from "../../../../helper/ThreeHelper";
 import { addTexture, textures } from "../../../../base/TextureLoader";
 import AssetLoader_sf from "../../AssetLoader_sf.js";
-import { fract, PI_HALF, PI_TWO, RandFT } from "../../../../helper/Math";
+import { fract, PI_HALF, PI_TWO } from "../../../../helper/Math";
 import { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
 import { smootherstep, smoothstep } from "three/src/math/MathUtils";
 
@@ -28,12 +28,8 @@ export default class Three extends Group {
 	animationActions: Map<string, AnimationAction> = new Map();
 	lastAction: AnimationAction = null
 
-
-	dPos = new Vector3(
-		(Math.random() - 0.5) * Three.DEFAULT_FIELD_SIZE,
-		0,
-		Three.DEFAULT_FIELD_SIZE * RandFT(-0.25, 0.25),
-	)
+	dPos = new Vector3()
+	private _windowSize = Three.DEFAULT_FIELD_SIZE;
 
 	base_scale = 0.4
 	// sizeArray[i] = Math.random()
@@ -216,9 +212,19 @@ export default class Three extends Group {
 		}
 	}
 
+	setSpawnWindow(size: number) {
+		this._windowSize = Math.max(1, Number(size) || 1);
+		return this;
+	}
+
+	setLocalPosition(x: number, z: number) {
+		this.dPos.set(x, 0, z);
+		return this;
+	}
+
 	update(delta, morphMesh: MorphMesh, scale) {
 		this.mixer?.update(delta);
-		const fieldSize = Math.max(1, Number(morphMesh.worldField.chunkConfig.chunkSize) || 1);
+		const fieldSize = Math.max(1, Number(this._windowSize) || Number(morphMesh.worldField.chunkConfig.chunkSize) || 1);
 		const halfField = fieldSize * 0.5;
 
 		// Дерево должно быть жёстко привязано к полю поверхности.

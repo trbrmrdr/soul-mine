@@ -3,7 +3,7 @@ import { BufferGeometry, Group } from "three"
 import { addTexture, textures } from "../../../base/TextureLoader"
 import options from "../options"
 import { MorphMesh } from './MorphMesh/MorphMesh';
-import { conf_many } from '../config';
+import { conf_many, normalizeChSize } from '../config';
 
 
 import { PI_HALF } from '../../../helper/Math';
@@ -11,6 +11,7 @@ import { easeOutCirc, sinft } from '../../../helper/Easing';
 import { Hero } from './Hero/Hero';
 import { objV3Get } from '../../../helper/ThreeHelper';
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from './WorldField/WorldFieldTypes';
+import { getChunkWindowWidth } from './ChunkHelper';
 
 export default class Particle extends Group {
 
@@ -21,6 +22,9 @@ export default class Particle extends Group {
 
     config = {
         particle: {
+            enabled: true,
+            ch_size: 1,
+            count: conf_many.CNT_PARTICLES_t,
             size: 50,
             progressSpeed: 0.0005,
 
@@ -74,6 +78,7 @@ export default class Particle extends Group {
             uHeight: { value: this.config.particle.Height },
 
             uScaleHeight: { value: this.config.particle.ScaleHeight },
+            uParticleWindowSize: { value: 100 },
 
             uTypeBottom: { value: false }
 
@@ -104,7 +109,11 @@ export default class Particle extends Group {
         this.has_bottom = type_bottom;
         // this.saveConfig();
         this._key += id;
+        this.config.particle.count = this._getDefaultCount();
         this.config = options.Read(this._key, this.config);
+        this.config.particle.enabled = this.config.particle.enabled !== false;
+        this.config.particle.ch_size = normalizeChSize(this.config.particle.ch_size, 1);
+        this.config.particle.count = this._normalizeCount(this.config.particle.count, this._getDefaultCount());
 
     }
 
@@ -112,17 +121,99 @@ export default class Particle extends Group {
     count_fedge: number /* = Math.floor(Math.sqrt(this.count / 2)); */
 
     spawnWidth = 100
-    init(morpMesh: MorphMesh, count = conf_many.CNT_PARTICLES_t, spawnWidth: number | null = null) {
-        if (this.cameraRTT) {
-            // this.cameraRTT.dispose();
-        }
-        this.count = count;
-        this.spawnWidth = Math.max(1, Number(spawnWidth ?? morpMesh?.worldField?.chunkConfig?.chunkSize ?? this.spawnWidth) || 1);
-        this.count_fedge = Math.floor(Math.sqrt(this.count / 2));
-        this.cameraRTT = new THREE.OrthographicCamera(-this.count_fedge / 2, this.count_fedge / 2, this.count_fedge / 2, -this.count_fedge / 2, 2000, -2000);
+    private _layoutKey = "";
 
-        this.initRTTexture(morpMesh)
-        this.initGeometry()
+    private _getDefaultCount() {
+        return this._normalizeCount(this.has_bottom ? conf_many.CNT_PARTICLES_b : conf_many.CNT_PARTICLES_t, 1000);
+    }
+
+    private _normalizeCount(value: unknown, fallback = 1000) {
+        const n = Number(value);
+        if (!Number.isFinite(n)) return fallback;
+        return Math.max(1, Math.floor(n));
+    }
+
+    private _isEnabled() {
+        return this.config.particle.enabled !== false;
+    }
+
+    private _getWindowWidth(morphMesh: MorphMesh) {
+        return getChunkWindowWidth(morphMesh.worldField, this.config.particle.ch_size, 1);
+    }
+
+    private _disposeCurrentGeometry() {
+        this.geometry?.dispose();
+        this.points?.removeFromParent();
+        this.geometry = null;
+        this.points = null;
+    }
+
+    private _applyGeometry(nextGeometry: BufferGeometry, nextPoints: THREE.Points, nextCount: number, nextSpawnWidth: number) {
+        this._disposeCurrentGeometry();
+        this.geometry = nextGeometry;
+        this.points = nextPoints;
+        this.count = nextCount;
+        this.spawnWidth = nextSpawnWidth;
+        this.count_fedge = Math.max(1, Math.floor(Math.sqrt(this.count / 2)));
+        this.cameraRTT = new THREE.OrthographicCamera(-this.count_fedge / 2, this.count_fedge / 2, this.count_fedge / 2, -this.count_fedge / 2, 2000, -2000);
+        this.add(this.points);
+    }
+
+    private _buildGeometry(count: number, spawnWidth: number) {
+        const geometry = new THREE.BufferGeometry()
+
+        const positionArray = new Float32Array(count * 3)
+        const progressArray = new Float32Array(count)
+        const sizeArray = new Float32Array(count)
+        const alphaArray = new Float32Array(count)
+        const idArray = new Uint32Array(count)
+
+        for (let i = 0; i < count; i++) {
+            positionArray[i * 3 + 0] = (Math.random() - 0.5) * spawnWidth
+            positionArray[i * 3 + 1] = Math.random();
+            positionArray[i * 3 + 2] = (Math.random() - 0.5) * spawnWidth
+
+            progressArray[i] = Math.random()
+
+            sizeArray[i] = Math.random()
+
+            alphaArray[i] = easeOutCirc(sizeArray[i])
+            idArray[i] = i;
+        }
+
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positionArray, 3))
+        geometry.setAttribute('aProgress', new THREE.Float32BufferAttribute(progressArray, 1))
+        geometry.setAttribute('aSize', new THREE.Float32BufferAttribute(sizeArray, 1))
+        geometry.setAttribute('aAlpha', new THREE.Float32BufferAttribute(alphaArray, 1))
+        geometry.setAttribute('aId', new THREE.Uint32BufferAttribute(idArray, 1))
+
+        return {
+            geometry,
+            points: new THREE.Points(geometry, this.material)
+        };
+    }
+
+    private _rebuildGeometry(morphMesh: MorphMesh) {
+        const nextCount = this._normalizeCount(this.config.particle.count, this._getDefaultCount());
+        const nextSpawnWidth = this._getWindowWidth(morphMesh);
+        const nextLayoutKey = `${nextCount}|${nextSpawnWidth.toFixed(6)}`;
+        const built = this._buildGeometry(nextCount, nextSpawnWidth);
+        this._applyGeometry(built.geometry, built.points, nextCount, nextSpawnWidth);
+        this._layoutKey = nextLayoutKey;
+    }
+
+    init(morpMesh: MorphMesh, count: number | null = null) {
+        if (count != null) {
+            this.config.particle.count = this._normalizeCount(count, this.config.particle.count);
+        }
+        this.config.particle.enabled = this.config.particle.enabled !== false;
+        this.config.particle.ch_size = normalizeChSize(this.config.particle.ch_size, 1);
+        this.config.particle.count = this._normalizeCount(this.config.particle.count, this._getDefaultCount());
+        this.visible = this._isEnabled();
+        this._layoutKey = "";
+        if (this._isEnabled()) {
+            this._rebuildGeometry(morpMesh);
+        }
         return this;
     }
 
@@ -238,47 +329,6 @@ export default class Particle extends Group {
         // this.sceneRTT.add(this.rtMesh_particleProc);
     }
 
-    initGeometry() {
-        if (this.geometry) {
-            this.geometry.dispose()
-            this.points.removeFromParent();
-        }
-
-        this.geometry = new THREE.BufferGeometry()
-
-        const positionArray = new Float32Array(this.count * 3)
-        const progressArray = new Float32Array(this.count)
-        const sizeArray = new Float32Array(this.count)
-        const alphaArray = new Float32Array(this.count)
-        const idArray = new Uint32Array(this.count)
-
-        for (let i = 0; i < this.count; i++) {
-            positionArray[i * 3 + 0] = (Math.random() - 0.5) * this.spawnWidth
-            positionArray[i * 3 + 1] = Math.random();
-            positionArray[i * 3 + 2] = (Math.random() - 0.5) * this.spawnWidth
-
-            progressArray[i] = Math.random()
-
-            sizeArray[i] = Math.random()
-
-            alphaArray[i] = easeOutCirc(sizeArray[i])//Math.random()
-            idArray[i] = i;
-        }
-
-        this.geometry.setAttribute('position', new THREE.Float32BufferAttribute(positionArray, 3))
-        this.geometry.setAttribute('aProgress', new THREE.Float32BufferAttribute(progressArray, 1))
-        this.geometry.setAttribute('aSize', new THREE.Float32BufferAttribute(sizeArray, 1))
-        this.geometry.setAttribute('aAlpha', new THREE.Float32BufferAttribute(alphaArray, 1))
-
-        this.geometry.setAttribute('aId', new THREE.Uint32BufferAttribute(idArray, 1))
-
-        // this.test_mesh = new THREE.Line(this.geometry, this.material);
-        // this.add(this.test_mesh)
-
-        this.points = new THREE.Points(this.geometry, this.material)
-        this.add(this.points)
-    }
-
     test_mesh: THREE.Object3D = null
 
     initGUI(name = "Particle") {
@@ -288,6 +338,24 @@ export default class Particle extends Group {
             expanded: false
         });
 
+        folderWaver.addInput(this.config.particle, 'enabled').on('change', () => {
+            this.config.particle.enabled = this.config.particle.enabled !== false;
+            this.visible = this.config.particle.enabled;
+            this.saveConfig();
+            if (this.config.particle.enabled) {
+                this._layoutKey = "";
+            }
+        })
+        folderWaver.addInput(this.config.particle, 'ch_size', { min: 1, max: 31, step: 2 }).on('change', () => {
+            this.config.particle.ch_size = normalizeChSize(this.config.particle.ch_size, 1);
+            this.saveConfig();
+            this._layoutKey = "";
+        })
+        folderWaver.addInput(this.config.particle, 'count', { min: 1, max: 1e6, step: 1 }).on('change', () => {
+            this.config.particle.count = this._normalizeCount(this.config.particle.count, this._getDefaultCount());
+            this.saveConfig();
+            this._layoutKey = "";
+        })
 
         folderWaver.addInput(this.config.particle, 'size', { min: 0, max: 200, step: 0.1 }).on('change', () => { this.saveConfig() })
         folderWaver.addInput(this.config.boom, 'duration', { min: 0, max: 10, step: 0.1 }).on('change', () => {
@@ -311,6 +379,24 @@ export default class Particle extends Group {
     uTimeStart_prc = -1;
     _flowOffset = new THREE.Vector2()
     update(renderer: THREE.WebGLRenderer, elapsed: number, morphMesh: MorphMesh, hero: Hero) {
+        const enabled = this._isEnabled();
+        this.visible = enabled;
+        if (!enabled) {
+            return;
+        }
+
+        const nextSpawnWidth = this._getWindowWidth(morphMesh);
+        const nextCount = this._normalizeCount(this.config.particle.count, this._getDefaultCount());
+        const nextLayoutKey = `${nextCount}|${nextSpawnWidth.toFixed(6)}`;
+        if (!this.points || this._layoutKey !== nextLayoutKey) {
+            try {
+                this._rebuildGeometry(morphMesh);
+            } catch (ex) {
+                console.error("Particle rebuild failed", ex);
+                this._layoutKey = nextLayoutKey;
+                return;
+            }
+        }
 
         this.material.uniforms.uTypeBottom.value = this.has_bottom;
 
@@ -327,6 +413,7 @@ export default class Particle extends Group {
         this.position.copy(morphMesh.position);
 
         this.material.uniforms.uHeight.value = this.config.particle.Height;
+        this.material.uniforms.uParticleWindowSize.value = this.spawnWidth;
 
 
         // let now = Date.now();

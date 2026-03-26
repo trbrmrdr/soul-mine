@@ -9,6 +9,7 @@ uniform float uPerlinFrequency;
 uniform float uPerlinMultiplier;
 uniform bool uTypeBottom;
 uniform vec2 uFlowOffset;
+uniform float uParticleWindowSize;
 
 uniform float uScaleHeight;
 
@@ -45,7 +46,8 @@ vec3 hsb2rgb(vec3 c) {
 
 void main() {
     vec3 tpos = position;
-    vec2 tmp = sm_path(tpos.xz + uFlowOffset, vec2(uTexture_size * 0.5));
+    float particleWindowSize = max(1.0, uParticleWindowSize);
+    vec2 tmp = sm_path(tpos.xz + uFlowOffset, vec2(particleWindowSize * 0.5));
     tpos.x = tmp.x;
     tpos.z = tmp.y;
 
@@ -104,14 +106,14 @@ void main() {
 
     vec2 dPosMap_time = dPosMap_time();
 
-    vec3 pos_star = getRandPos(-vec3(uTexture_size * 0.5, amplitude, uTexture_size * 0.5), vec3(uTexture_size * 0.5, amplitude, uTexture_size * 0.5), uTimeStart_prc) + vec3(dPosMap_time.x, 0, dPosMap_time.y);
+    vec3 pos_star = getRandPos(-vec3(particleWindowSize * 0.5, amplitude, particleWindowSize * 0.5), vec3(particleWindowSize * 0.5, amplitude, particleWindowSize * 0.5), uTimeStart_prc) + vec3(dPosMap_time.x, 0, dPosMap_time.y);
 
     pos_star = uDpos_hero;
 
     float dist = distance(modelPosition.xyz, pos_star);
 
     float percent_cst = (time - uTimeStart_prc) / uTimeStart_prc_dur;
-    float cur_pos = percent_cst * uTexture_size * 2.;
+    float cur_pos = percent_cst * particleWindowSize * 2.;
     float d_line = uTimeStart_prc_h;
     float fill = smoothstep(cur_pos - d_line, cur_pos, dist) - smoothstep(cur_pos, cur_pos + d_line, dist);
     // fill = percent_cst;

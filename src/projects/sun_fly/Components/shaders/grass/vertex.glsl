@@ -15,6 +15,7 @@ varying float frc;
 
 uniform vec4 uColor;
 uniform vec2 uFlowOffset;
+uniform float uGrassWindowSize;
 
 uniform float uTest_1/* =0.5 */;
 uniform float uTest_2/* =1.2 */;
@@ -77,14 +78,15 @@ void main() {
     // frc = 1.;
 
     // Flow transport of grass roots (keeps count fixed and gives endless motion).
-    vec2 tOffset = sm_path(offset.xz + uFlowOffset, vec2(uTexture_size*0.5) );
+    float grassWindowSize = max(1.0, uGrassWindowSize);
+    vec2 tOffset = sm_path(offset.xz + uFlowOffset, vec2(grassWindowSize * 0.5) );
 
     float tTime = time * uTest_1;
     // Get wind data from simplex noise
     float noise = uTest_2 - (snoise(
         vec2(
-        (tTime - tOffset.x / uTexture_size), 
-        (tTime - tOffset.y / uTexture_size)
+        (tTime - tOffset.x / grassWindowSize), 
+        (tTime - tOffset.y / grassWindowSize)
         )));
 
     // Define the direction of an unbent blade of grass rotated around the Y axis

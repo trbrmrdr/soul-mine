@@ -67,8 +67,14 @@ export default class PlaneGeometry extends BufferGeometry {
 				const c = (ix + 1) + gridX1 * (iy + 1);
 				const d = (ix + 1) + gridX1 * iy;
 
-				indices.push(a, b, d);
-				indices.push(b, c, d);
+				if (fromXZ) {
+					// Для XZ-плоскости держим фронт-фейс направленным вверх по +Y.
+					indices.push(a, d, b);
+					indices.push(b, d, c);
+				} else {
+					indices.push(a, b, d);
+					indices.push(b, c, d);
+				}
 
 			}
 

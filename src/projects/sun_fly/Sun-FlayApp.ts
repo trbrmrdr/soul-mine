@@ -30,7 +30,7 @@ import { MountainsGUI } from '../mountains/Mountain/MountainsGUI';
 import { MountainLine } from '../mountains/Mountain/MountainLine';
 
 import { BaseApp } from '../../base/BaseApp';
-import { conf_many, setSizeMany } from './config';
+import { applyLowMemoryWorldFallback, getChunkMainSize } from './config';
 import { Lights } from '../../base/Lights';
 import { objV3Get } from '../../helper/ThreeHelper';
 import { Keyboard } from '../../base/Keyboard';
@@ -44,7 +44,6 @@ import { WorldFieldDebugView } from './Components/WorldField/WorldFieldDebugView
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass';
 import { fullScreen } from '../../helper/WebFunc';
 import { throws } from 'assert';
-import { visibleLoader } from '../..';
 
 
 
@@ -55,10 +54,11 @@ export default class SunFlyApp extends BaseApp {
 		this.worldField = new WorldField();
 		return [
 			this.morph_mesh = new MorphMesh(this.worldField),
+			this.worldFieldDebug = new WorldFieldDebugView(this.worldField),
 			this.particle = new Particle(),
 			this.particle2 = new Particle("2", true),
 			this.hero = new Hero(),
-			this.skyBox = new SkyBox(),
+			// this.skyBox = new SkyBox(),
 			this.grass = new Grass(),
 			this.threes = new Threes(),
 		]
@@ -72,7 +72,7 @@ export default class SunFlyApp extends BaseApp {
 	skyBox: SkyBox | null;
 	grass: Grass | null;
 	threes: Threes | null;
-	
+
 
 
 	groupLines: Group | null;
@@ -120,7 +120,7 @@ export default class SunFlyApp extends BaseApp {
 			this.hero && this.mainGroup.add(this.hero.init(this.mainGroup, this.canvas, this.perspectCamera));
 			this.skyBox && this.mainGroup.add(this.skyBox);
 			this.grass && this.mainGroup.add(this.grass.initWeed(mainChunkSize));
-			
+
 		} catch (ex) {
 			console.log(ex);
 			const errorText = String(ex);
@@ -148,9 +148,9 @@ export default class SunFlyApp extends BaseApp {
 		this.updateGlobalSizeCamera();
 
 
-		this.particle && this.mainGroup.add(this.particle.init(this.morph_mesh, conf_many.CNT_PARTICLES_t, mainChunkSize));
+		this.particle && this.mainGroup.add(this.particle.init(this.morph_mesh));
 		this.particle?.initGUI();
-		this.particle2 && this.mainGroup.add(this.particle2.init(this.morph_mesh, conf_many.CNT_PARTICLES_t, mainChunkSize));
+		this.particle2 && this.mainGroup.add(this.particle2.init(this.morph_mesh));
 		this.particle2?.initGUI("Particle bot");
 
 
@@ -160,7 +160,7 @@ export default class SunFlyApp extends BaseApp {
 			let gltf_bird = AssetLoader_sf.assets["bird"];
 			this.hero?.loadModel(gltf_bird)
 
-			this.threes && this.mainGroup.add(this.threes.loadModel());
+			this.threes && this.mainGroup.add(this.threes.loadModel(this.morph_mesh));
 
 			// this.scene.traverse((obj) => {
 			// 	//@ts-ignore
@@ -251,34 +251,6 @@ export default class SunFlyApp extends BaseApp {
 		// 	this.options.saveBase();
 		// })
 
-		const startRealod = (duration = 1500, msg) => {
-			var del = 100;
-			var timeout = setInterval(() => {
-				duration -= del;
-				if (duration <= 0) {
-					clearInterval(timeout);
-					location.reload()
-					return
-				}
-				visibleLoader(false, `${msg}\nrefresh after ${duration}ms`)
-			}, del)
-		}
-		const folderMesh = options.gui.addFolder({title:"MP",expanded:false});
-		folderMesh.addInput(conf_many, "CNT_PARTICLES_t", { label: "partic-t", min: 100, max: 1e+5, step: 1 }).on('change', (ev) => {
-			visibleLoader(false, `Set CNT_PARTICLES_t ${ev.value}`)
-			setSizeMany();
-			startRealod(1500, `Set CNT_PARTICLES_t ${ev.value}`);
-		})
-		folderMesh.addInput(conf_many, "CNT_PARTICLES_b", { label: "partic_b", min: 100, max: 1e+5, step: 1 }).on('change', (ev) => {
-			visibleLoader(false, `Set CNT_PARTICLES_b ${ev.value}`)
-			setSizeMany();
-			startRealod(1500, `Set CNT_PARTICLES_b ${ev.value}`);
-		})
-		folderMesh.addInput(conf_many, "CNT_PARTICLES_GRASS", { label: "prt_grass", min: 100, max: 1e+6, step: 1 }).on('change', (ev) => {
-			visibleLoader(false, `Set CNT_PARTICLES_GRASS ${ev.value}`)
-			setSizeMany();
-			startRealod(1500, `Set CNT_PARTICLES_GRASS ${ev.value}`);
-		})
 		this.initGUIEnd()
 	}
 
@@ -488,10 +460,6 @@ export default class SunFlyApp extends BaseApp {
 		this.skyBox?.update(this.delta);
 
 
-		// Единый батч surface-query на кадр:
-		// сначала клиенты ставят точки в очередь, потом WorldField решает их одним проходом.
-		this.worldField?.beginFramePointQueries();
-
 		if (this.hero && this.morph_mesh) {
 			this.hero.prepareFrame(this.morph_mesh, this.camera, this.delta);
 			if (this.hero.confCamera.enable ||
@@ -499,8 +467,6 @@ export default class SunFlyApp extends BaseApp {
 				this.keyboard.controlEnabled = false;
 			}
 		}
-
-		this.worldField?.resolveFramePointQueries(this.webGLRenderer);
 
 		if (this.hero && this.morph_mesh) {
 			this.hero.finishFrame(this.morph_mesh, this.camera, this.delta);
@@ -514,7 +480,7 @@ export default class SunFlyApp extends BaseApp {
 
 		this.particle?.update(this.webGLRenderer, elapsed, this.morph_mesh, this.hero);
 		this.particle2?.update(this.webGLRenderer, elapsed, this.morph_mesh, this.hero);
-		
+
 
 
 		this.webGLRenderer.setRenderTarget(null);

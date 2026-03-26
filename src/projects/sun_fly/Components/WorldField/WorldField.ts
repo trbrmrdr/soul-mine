@@ -1,4 +1,4 @@
-import { ClampToEdgeWrapping, DataTexture, LinearFilter, RGBAFormat, Texture, UnsignedByteType, Vector2, Vector3, WebGLRenderer } from "three";
+import { ClampToEdgeWrapping, DataTexture, LinearFilter, RGBAFormat, Texture, UnsignedByteType, Vector2, Vector3 } from "three";
 import { FolderApi } from "tweakpane";
 import options from "../../options";
 
@@ -6,12 +6,12 @@ import { HeightParams, heightAtWorld } from "../MorphMesh/heightField";
 import { WorldFieldChunk } from "./WorldFieldChunk";
 import { WorldChunkConfig, WorldFieldGenerator } from "./WorldFieldGenerator";
 import { AnyUniformMap, WorldFieldState, WorldFieldSyncInput, WorldFieldUniformTarget } from "./WorldFieldTypes";
-import { getChunkMainSize, windowModeToSize } from "../../config";
+import { getChunkMainSize, normalizeChSize, windowModeToSize } from "../../config";
 
 
 let world_chunk_config: WorldChunkConfig = {
     enabled: true,
-    windowMode: "1x1",
+    ch_size: 1,
     chunkSize: getChunkMainSize(),
     chunkResolution: 128,
     debugShowGrid: false,
@@ -67,14 +67,9 @@ export class WorldField {
     }
     private _chunkBuildStateKey = "";
     private _chunkDataStateKey = "";
-    private _framePointQueries: {
-        points: Vector3[];
-        origin: Vector3;
-        results: Vector3[] | null;
-    }[] = [];
-
     constructor(input: Partial<WorldFieldSyncInput> | null = null) {
         this.chunkConfig = options.Read("-world_chunk_config", world_chunk_config, true);
+        this.chunkConfig.ch_size = normalizeChSize(this.chunkConfig.ch_size, world_chunk_config.ch_size);
 
         if (input) {
             this.sync({
@@ -150,15 +145,7 @@ export class WorldField {
 
         folder.addInput(this.chunkConfig, "enabled", { label: "enable" }).on("change", () => _save(true));
 
-        folder.addInput(this.chunkConfig, "windowMode", {
-            label: "window",
-            options: {
-                "1x1": "1x1",
-                "3x3": "3x3",
-                "5x5": "5x5",
-                "7x7": "7x7",
-            },
-        }).on("change", () => _save(true));
+        folder.addInput(this.chunkConfig, "ch_size", { label: "ch_size", min: 1, max: 31, step: 2 }).on("change", () => _save(true));
         folder.addInput(this.chunkConfig, "chunkSize", { label: "chunk size", min: 5, max: 1000, step: 1 }).on("change", () => _save(true));
         folder.addInput(this.chunkConfig, "chunkResolution", { label: "chunk res", min: 8, max: 512, step: 1 }).on("change", () => _save(true));
 
@@ -170,20 +157,20 @@ export class WorldField {
         folder.addInput(this.chunkConfig, "debugShowTexture", { label: "show texture" }).on("change", () => _save());
         folder.addButton({ title: "rebuild chunks" }).on("click", () => { this.rebuildChunkWindow(); });
 
-        folder.addMonitor(this.chunkDebug, "activeChunkCount", { label: "active", readonly: true });
-        folder.addMonitor(this.chunkDebug, "windowSize", { label: "window n", readonly: true });
-        folder.addMonitor(this.chunkDebug, "windowWorldSize", { label: "window size", readonly: true, format: (v: number) => v.toFixed(2) });
-        folder.addMonitor(this.chunkDebug, "centerChunkX", { label: "center x", readonly: true });
-        folder.addMonitor(this.chunkDebug, "centerChunkZ", { label: "center z", readonly: true });
-        folder.addMonitor(this.chunkDebug, "centerFieldX", { label: "field x", readonly: true, format: (v: number) => v.toFixed(4) });
-        folder.addMonitor(this.chunkDebug, "centerFieldZ", { label: "field z", readonly: true, format: (v: number) => v.toFixed(4) });
-        folder.addMonitor(this.chunkDebug, "chunkSize", { label: "size", readonly: true });
-        folder.addMonitor(this.chunkDebug, "chunkResolution", { label: "res", readonly: true });
-        folder.addMonitor(this.chunkDebug, "px", { label: "sample step", readonly: true, format: (v: number) => v.toFixed(4) });
-        folder.addMonitor(this.chunkDebug, "samplePointCount", { label: "points/edge", readonly: true });
-        folder.addMonitor(this.chunkDebug, "surfaceMin", { label: "surface min", readonly: true, format: (v: number) => v.toFixed(4) });
-        folder.addMonitor(this.chunkDebug, "surfaceMax", { label: "surface max", readonly: true, format: (v: number) => v.toFixed(4) });
-        folder.addMonitor(this.chunkDebug, "hasCenterChunk", { label: "has center", readonly: true });
+        // folder.addMonitor(this.chunkDebug, "activeChunkCount", { label: "active", readonly: true });
+        // folder.addMonitor(this.chunkDebug, "windowSize", { label: "window n", readonly: true });
+        // folder.addMonitor(this.chunkDebug, "windowWorldSize", { label: "window size", readonly: true, format: (v: number) => v.toFixed(2) });
+        // folder.addMonitor(this.chunkDebug, "centerChunkX", { label: "center x", readonly: true });
+        // folder.addMonitor(this.chunkDebug, "centerChunkZ", { label: "center z", readonly: true });
+        // folder.addMonitor(this.chunkDebug, "centerFieldX", { label: "field x", readonly: true, format: (v: number) => v.toFixed(4) });
+        // folder.addMonitor(this.chunkDebug, "centerFieldZ", { label: "field z", readonly: true, format: (v: number) => v.toFixed(4) });
+        // folder.addMonitor(this.chunkDebug, "chunkSize", { label: "size", readonly: true });
+        // folder.addMonitor(this.chunkDebug, "chunkResolution", { label: "res", readonly: true });
+        // folder.addMonitor(this.chunkDebug, "px", { label: "sample step", readonly: true, format: (v: number) => v.toFixed(4) });
+        // folder.addMonitor(this.chunkDebug, "samplePointCount", { label: "points/edge", readonly: true });
+        // folder.addMonitor(this.chunkDebug, "surfaceMin", { label: "surface min", readonly: true, format: (v: number) => v.toFixed(4) });
+        // folder.addMonitor(this.chunkDebug, "surfaceMax", { label: "surface max", readonly: true, format: (v: number) => v.toFixed(4) });
+        // folder.addMonitor(this.chunkDebug, "hasCenterChunk", { label: "has center", readonly: true });
 
         this._syncChunkDebug();
         return folder;
@@ -232,7 +219,7 @@ export class WorldField {
     }
 
     updateSurfaceTexture() {
-        const windowSize = windowModeToSize(this.chunkConfig.windowMode);
+        const windowSize = windowModeToSize(this.chunkConfig.ch_size);
         const chunkResolution = Math.max(8, Math.floor(this.chunkConfig.chunkResolution));
         const resolution = Math.max(1, windowSize * chunkResolution);
         const size = Math.max(1, windowSize * this.chunkConfig.chunkSize);
@@ -384,42 +371,17 @@ export class WorldField {
         this.heightTexturePx = px;
     }
 
-    beginFramePointQueries() {
-        this._framePointQueries.length = 0;
-    }
-
-    pushFramePointQuery(points: Vector3[], origin: Vector3 = this.origin) {
-        const id = this._framePointQueries.length;
-        this._framePointQueries.push({
-            points: points.map(point => point.clone()),
-            origin: origin.clone(),
-            results: null,
-        });
-        return id;
-    }
-
-    resolveFramePointQueries(renderer: WebGLRenderer | null = null) {
-        for (const query of this._framePointQueries) {
-            query.results = this.queryPoint1xN(query.points, renderer, query.origin);
-        }
-    }
-
-    getResolvedFramePointQuery(id: number) {
-        if (id < 0 || id >= this._framePointQueries.length) return null;
-        return this._framePointQueries[id].results;
-    }
-
-    queryHeight1xN(points: Vector3[], renderer: WebGLRenderer | null = null, origin: Vector3 = this.origin) {
+    queryHeight1xN(points: Vector3[]) {
         if (!points.length) return [];
-        return this._queryHeightCpu(points, origin);
+        return this._queryHeightCpu(points);
     }
 
-    queryPoint1xN(points: Vector3[], renderer: WebGLRenderer | null = null, origin: Vector3 = this.origin) {
-        const heights = this.queryHeight1xN(points, renderer, origin);
+    queryPoint1xN(points: Vector3[]) {
+        const heights = this.queryHeight1xN(points);
         return points.map((point, index) => new Vector3(point.x, heights[index], point.z));
     }
 
-    queryNormal1xN(points: Vector3[], origin: Vector3 = this.origin, eps = 0.5) {
+    queryNormal1xN(points: Vector3[], eps = 0.5) {
         return points.map(point => this.sampleNormalWorld(point, eps));
     }
 
@@ -501,7 +463,7 @@ export class WorldField {
         this._setVector3(uniforms, "confCamera_target", this.confCameraTarget);
     }
 
-    private _queryHeightCpu(points: Vector3[], origin: Vector3) {
+    private _queryHeightCpu(points: Vector3[]) {
         return points.map(point => this.sampleHeightWorld(point));
     }
 
@@ -561,7 +523,7 @@ export class WorldField {
         const centerChunkX = this.generator.getChunkIndex(centerField.x, this.chunkConfig.chunkSize);
         const centerChunkZ = this.generator.getChunkIndex(centerField.y, this.chunkConfig.chunkSize);
         const key = [
-            String(this.chunkConfig.windowMode),
+            String(this.chunkConfig.ch_size),
             String(this.chunkConfig.chunkSize),
             String(this.chunkConfig.chunkResolution),
             String(centerChunkX),
@@ -580,7 +542,7 @@ export class WorldField {
 
     private _getChunkDataStateKey() {
         return [
-            String(this.chunkConfig.windowMode),
+            String(this.chunkConfig.ch_size),
             String(this.chunkConfig.chunkSize),
             String(this.chunkConfig.chunkResolution),
             this.amplitude.toFixed(6),
@@ -590,7 +552,7 @@ export class WorldField {
 
     private _syncChunkDebug() {
         this.chunkDebug.activeChunkCount = this.activeChunks.size;
-        this.chunkDebug.windowSize = windowModeToSize(this.chunkConfig.windowMode);
+        this.chunkDebug.windowSize = windowModeToSize(this.chunkConfig.ch_size);
         this.chunkDebug.windowWorldSize = this.chunkDebug.windowSize * this.chunkConfig.chunkSize;
         this.chunkDebug.chunkSize = this.chunkConfig.chunkSize;
         this.chunkDebug.chunkResolution = this.chunkConfig.chunkResolution;
@@ -715,6 +677,7 @@ export class WorldField {
     }
 
     saveWorldChunkConfig() {
+        this.chunkConfig.ch_size = normalizeChSize(this.chunkConfig.ch_size, world_chunk_config.ch_size);
         world_chunk_config = options.Set("-world_chunk_config", this.chunkConfig);
         return world_chunk_config;
     }

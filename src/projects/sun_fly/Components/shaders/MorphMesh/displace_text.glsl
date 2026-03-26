@@ -24,7 +24,8 @@ float getPosInMesh(vec2 b_pos) {
 }
 
 float sm_path(float pos, float d_pos /* = uTexture_size*0.5 */) {
-    return fract((pos + d_pos) / uTexture_size) * uTexture_size - d_pos;
+    float path_size = max(0.0001, abs(d_pos) * 2.0);
+    return fract((pos + d_pos) / path_size) * path_size - d_pos;
     // return fract(pos / uTexture_size )*uTexture_size;
 }
 
