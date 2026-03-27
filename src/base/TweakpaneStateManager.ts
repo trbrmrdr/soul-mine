@@ -55,6 +55,12 @@ export default class TweakpaneStateManager {
     private endedSession = false;
     private persistTimer: number | null = null;
     private state: TweakpaneStateStore;
+    private readonly endSession = () => {
+        if (this.endedSession) return;
+        this.endedSession = true;
+        this.sweepMissingEntries();
+        this.flushPersist();
+    };
 
     private constructor(pane: Pane, config: TweakpaneStateManagerConfig) {
         this.config = config;
@@ -74,15 +80,18 @@ export default class TweakpaneStateManager {
     }
 
     private attachLifecycle() {
-        const endSession = () => {
-            if (this.endedSession) return;
-            this.endedSession = true;
-            this.sweepMissingEntries();
-            this.flushPersist();
-        };
+        window.addEventListener("beforeunload", this.endSession);
+        window.addEventListener("pagehide", this.endSession);
+    }
 
-        window.addEventListener("beforeunload", endSession);
-        window.addEventListener("pagehide", endSession);
+    dispose() {
+        window.removeEventListener("beforeunload", this.endSession);
+        window.removeEventListener("pagehide", this.endSession);
+        if (this.persistTimer !== null) {
+            window.clearTimeout(this.persistTimer);
+            this.persistTimer = null;
+        }
+        this.endSession();
     }
 
     private normalizeState(raw: unknown): TweakpaneStateStore {

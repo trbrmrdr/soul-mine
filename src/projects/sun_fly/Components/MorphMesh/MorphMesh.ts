@@ -30,6 +30,9 @@ export class MorphMesh extends THREE.Group {
     private _lastChunkSize = -1
     private _lastChunkWindowMode: number | null = null
     private _lastSurfaceWindowMode: number | null = null
+    private _materialConfigDirty = true
+    private _lastMaterialConfigKey = ""
+    private readonly _tmpFrameTarget = new Vector3()
 
     config = {
         enable: true,
@@ -171,6 +174,8 @@ export class MorphMesh extends THREE.Group {
         this._surfaceMeshes = [];
         this._surfaceMaterials = [];
         this.mesh = null;
+        this._materialConfigDirty = true;
+        this._lastMaterialConfigKey = "";
     }
 
     private _rebuildSurfaceMeshes(force = false) {
@@ -226,6 +231,7 @@ export class MorphMesh extends THREE.Group {
         this._lastChunkSize = this._getMainChunkSize();
         this._lastChunkWindowMode = this.worldField.chunkConfig.ch_size;
         this._lastSurfaceWindowMode = this.config.surface.ch_size;
+        this._materialConfigDirty = true;
     }
 
     private _ensureSurfaceLayout() {
@@ -352,17 +358,28 @@ vec2 getSurfaceNormalStep() {
         this._surfaceMaterials.forEach(mat => cb(mat));
     }
 
-    private _copyVector2Uniform(uniformValue: any, value: Vector2) {
-        if (!uniformValue) return;
-        if (uniformValue.copy) {
-            uniformValue.copy(value);
-            return;
-        }
-        uniformValue.x = value.x;
-        uniformValue.y = value.y;
+    private _getMaterialConfigKey() {
+        const shader = this.config.shaderMat;
+        return [
+            shader.wirframe ? 1 : 0,
+            shader.diffuse,
+            shader.roughness.toFixed(6),
+            shader.metalness.toFixed(6),
+            shader.cameraDens.toFixed(6),
+            shader.cameraDensDepth.toFixed(6),
+            shader.cameraDensSize.toFixed(6),
+            shader.cameraRad.toFixed(6),
+            shader.uDistortionFrequency.toFixed(6),
+            shader.uDistortionStrength.toFixed(6),
+            shader.uDisplacementFrequency.toFixed(6),
+            shader.uDisplacementStrength.toFixed(6),
+        ].join("|");
     }
 
-    private _applyShaderConfigToMaterials() {
+    private _applyShaderConfigToMaterials(force = false) {
+        const nextKey = this._getMaterialConfigKey();
+        if (!force && !this._materialConfigDirty && this._lastMaterialConfigKey === nextKey) return;
+
         this._forEachSurfaceMaterial(material => {
             if (material.wireframe !== this.config.shaderMat.wirframe) {
                 material.wireframe = this.config.shaderMat.wirframe;
@@ -373,9 +390,6 @@ vec2 getSurfaceNormalStep() {
             uniforms.diffuse.value.set(this.config.shaderMat.diffuse);
             uniforms.roughness.value = this.config.shaderMat.roughness;
             if (uniforms.metalness) uniforms.metalness.value = this.config.shaderMat.metalness;
-            uniforms.amplitude.value = this.config.shaderMat.amplitude;
-            uniforms.frequency.value = this.config.shaderMat.frequency;
-            this._copyVector2Uniform(uniforms.speed.value, this.config.shaderMat.speed);
 
             uniforms.cameraDens.value = this.config.shaderMat.cameraDens;
             uniforms.cameraDensDepth.value = this.config.shaderMat.cameraDensDepth;
@@ -387,6 +401,9 @@ vec2 getSurfaceNormalStep() {
             uniforms.uDisplacementFrequency.value = this.config.shaderMat.uDisplacementFrequency;
             uniforms.uDisplacementStrength.value = this.config.shaderMat.uDisplacementStrength;
         });
+
+        this._lastMaterialConfigKey = nextKey;
+        this._materialConfigDirty = false;
     }
 
     private _readShaderConfigFromMaterial() {
@@ -489,12 +506,11 @@ vec2 getSurfaceNormalStep() {
 
     applyScroll(move: Vector3) {
         this.worldField.applyScroll(move);
-        this.syncFieldState();
     }
 
-    syncFieldState() {
+    syncFieldState(time = this.worldField.time, target: Vector3 = this.worldField.confCameraTarget) {
         this._ensureSurfaceLayout();
-        this._syncWorldFieldState();
+        this._syncWorldFieldState(time, target);
         this.worldField.updateSurfaceTexture();
         this._forEachSurfaceMaterial(material => this.worldField.bindMaterialUniforms(material));
     }
@@ -503,22 +519,13 @@ vec2 getSurfaceNormalStep() {
         return this.worldField.getFieldShiftWorld(mult);
     }
 
-    private _syncWorldFieldState() {
-        const mat = this.shaderMat;
-        if (!mat) return;
-
-        const amplitudeUniform = Number(mat.uniforms.amplitude.value);
-        const frequencyUniform = Number(mat.uniforms.frequency.value);
-        const timeUniform = Number(mat.uniforms.time.value);
-        const speedUniform = (mat.uniforms.speed.value as THREE.Vector2) ?? this.config.shaderMat.speed;
-        const confTarget = (mat.uniforms.confCamera_target.value as THREE.Vector3) ?? new THREE.Vector3();
-
+    private _syncWorldFieldState(time = this.worldField.time, target: Vector3 = this.worldField.confCameraTarget) {
         this.worldField.sync({
-            amplitude: Number.isFinite(amplitudeUniform) ? amplitudeUniform : this.config.shaderMat.amplitude,
-            frequency: Number.isFinite(frequencyUniform) ? frequencyUniform : this.config.shaderMat.frequency,
-            speed: speedUniform,
-            time: Number.isFinite(timeUniform) ? timeUniform : 0,
-            confCameraTarget: confTarget,
+            amplitude: this.config.shaderMat.amplitude,
+            frequency: this.config.shaderMat.frequency,
+            speed: this.config.shaderMat.speed,
+            time,
+            confCameraTarget: target,
             fieldOffset: this.fieldOffset,
             origin: this.position,
         });
@@ -531,17 +538,15 @@ vec2 getSurfaceNormalStep() {
         this._ensureSurfaceLayout();
         this._setMeshesVisible(this.config.enable);
 
-        const target = objV3Get(hero?.confCamera.target).clone();
+        const target = this._tmpFrameTarget.copy(objV3Get(hero?.confCamera.target));
         const time = this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : elapsed;
-
+        this._applyShaderConfigToMaterials();
+        this._syncWorldFieldState(time, target);
+        this.worldField.updateSurfaceTexture();
         this._forEachSurfaceMaterial(material => {
-            material.uniforms.confCamera_target.value.copy(target);
-            material.uniforms.time.value = time;
+            this.worldField.bindMaterialUniforms(material);
             material.uniforms.cameraPos.value.copy(this.tmpCameraPos);
         });
-
-        this._applyShaderConfigToMaterials();
-        this.syncFieldState();
     }
 
     draw(renderer: THREE.WebGLRenderer, elapsed: number, hero: Hero, camera: Camera) {
@@ -549,9 +554,21 @@ vec2 getSurfaceNormalStep() {
     }
 
     update_uniform() {
+        this._materialConfigDirty = true;
         this._applyShaderConfigToMaterials();
         this.syncFieldState();
         this.saveConfig();
+    }
+
+    dispose() {
+        this._disposeSurfaceMeshes();
+        if (this.boxDebug) {
+            this.boxDebug.removeFromParent();
+            this.boxDebug.geometry?.dispose();
+            const mat = this.boxDebug.material as THREE.Material;
+            mat?.dispose?.();
+            this.boxDebug = null;
+        }
     }
 
     initGUI() {
@@ -560,22 +577,34 @@ vec2 getSurfaceNormalStep() {
             expanded: false
         });
 
-        const update_uniform = () => { this.update_uniform() };
+        const updateMaterialOnly = () => {
+            this._materialConfigDirty = true;
+            this._applyShaderConfigToMaterials();
+            this.saveConfig();
+        };
+        const updateWorldRuntime = () => {
+            this._materialConfigDirty = true;
+            this._applyShaderConfigToMaterials();
+            this.syncFieldState(
+                this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : this.worldField.time,
+                this.worldField.confCameraTarget
+            );
+            this.saveConfig();
+        };
         const rebuildSurfaceGeometry = () => {
             this._surfaceDirty = true;
             this._ensureSurfaceLayout();
+            this._materialConfigDirty = true;
             this._applyShaderConfigToMaterials();
             this.syncFieldState();
             this.saveConfig();
         };
 
-        folderWaver.addInput(this.config, 'enable').on('change', update_uniform);
-        folderWaver.addInput(this.config.shaderMat, 'wirframe').on('change', () => {
-            this._forEachSurfaceMaterial(material => {
-                material.wireframe = this.config.shaderMat.wirframe;
-            });
-            update_uniform();
+        folderWaver.addInput(this.config, 'enable').on('change', () => {
+            this._setMeshesVisible(this.config.enable);
+            this.saveConfig();
         });
+        folderWaver.addInput(this.config.shaderMat, 'wirframe').on('change', updateMaterialOnly);
 
         folderWaver.addInput(this.config.surface, 'ch_size', { label: "ch_size", min: 1, max: 31, step: 2 }).on('change', rebuildSurfaceGeometry);
         folderWaver.addInput(this.config.surface, 'ch_size_c', { label: "ch_size_c", min: 1, max: 31, step: 2 }).on('change', rebuildSurfaceGeometry);
@@ -592,11 +621,11 @@ vec2 getSurfaceNormalStep() {
             step: 1,
         }).on('change', rebuildSurfaceGeometry);
 
-        folderWaver.addInput(this.config.shaderMat, 'dTime', { step: 0.001, min: -1, max: 100, }).on('change', update_uniform);
-        folderWaver.addInput(this.config.shaderMat, 'metalness', { label: 'metalness', min: 0, max: 1 }).on('change', update_uniform);
-        folderWaver.addInput(this.config.shaderMat, 'roughness', { label: 'roughness', min: 0, max: 1 }).on('change', update_uniform);
-        folderWaver.addInput(this.config.shaderMat, 'amplitude', { label: 'amplitude', min: 0, max: 3 }).on('change', update_uniform);
-        folderWaver.addInput(this.config.shaderMat, 'frequency', { label: 'frequency', min: 0, max: 1.25 }).on('change', update_uniform);
-        folderWaver.addInput(this.config.shaderMat, 'speed', { label: 'speed', min: 0, max: 2 }).on('change', update_uniform);
+        folderWaver.addInput(this.config.shaderMat, 'dTime', { step: 0.001, min: -1, max: 100, }).on('change', updateWorldRuntime);
+        folderWaver.addInput(this.config.shaderMat, 'metalness', { label: 'metalness', min: 0, max: 1 }).on('change', updateMaterialOnly);
+        folderWaver.addInput(this.config.shaderMat, 'roughness', { label: 'roughness', min: 0, max: 1 }).on('change', updateMaterialOnly);
+        folderWaver.addInput(this.config.shaderMat, 'amplitude', { label: 'amplitude', min: 0, max: 3 }).on('change', updateWorldRuntime);
+        folderWaver.addInput(this.config.shaderMat, 'frequency', { label: 'frequency', min: 0, max: 0.5 }).on('change', updateWorldRuntime);
+        folderWaver.addInput(this.config.shaderMat, 'speed', { label: 'speed', min: 0, max: 2 }).on('change', updateWorldRuntime);
     }
 }

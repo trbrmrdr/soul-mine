@@ -43,6 +43,8 @@ export class WorldField {
     private _surfaceTextureStateKey = "";
     private readonly _surfaceTextureFieldCenter = new Vector2();
     private readonly _surfaceTextureOffset = new Vector2();
+    private readonly _tmpFieldShiftWorld = new Vector3();
+    private readonly _tmpHeightTextureCenterField = new Vector2();
 
     time = 0;
     amplitude = 0;
@@ -320,12 +322,17 @@ export class WorldField {
         return this.heightTexture;
     }
 
+    getChunkAtField(fieldX: number, fieldZ: number) {
+        const chunkX = this.generator.getChunkIndex(fieldX, this.chunkConfig.chunkSize);
+        const chunkZ = this.generator.getChunkIndex(fieldZ, this.chunkConfig.chunkSize);
+        const chunk = this.activeChunks.get(this.generator.getChunkKey(chunkX, chunkZ)) ?? null;
+        if (chunk?.containsWorld(fieldX, fieldZ)) return chunk;
+        return null;
+    }
+
     getChunkAtWorld(x: number, z: number) {
         const fieldPos = this._getFieldPosition(x, z);
-        for (const chunk of this.activeChunks.values()) {
-            if (chunk.containsWorld(fieldPos.x, fieldPos.y)) return chunk;
-        }
-        return null;
+        return this.getChunkAtField(fieldPos.x, fieldPos.y);
     }
 
     getCenterChunk() {
@@ -334,17 +341,22 @@ export class WorldField {
         ) ?? null;
     }
 
-    fieldToWorldPosition(fieldX: number, fieldZ: number, y = this.origin.y) {
-        const shift = this.getFieldShiftWorld();
-        return new Vector3(
+    fieldToWorldPosition(fieldX: number, fieldZ: number, y = this.origin.y, out: Vector3 = new Vector3()) {
+        const shift = this.getFieldShiftWorld(1, this._tmpFieldShiftWorld);
+        return out.set(
             this.origin.x + fieldX + shift.x,
             y,
             this.origin.z + fieldZ + shift.z,
         );
     }
 
-    getHeightTextureCenterWorld(y = this.origin.y) {
-        return this.fieldToWorldPosition(this._surfaceTextureFieldCenter.x, this._surfaceTextureFieldCenter.y, y);
+    getHeightTextureCenterField(out: Vector2 = new Vector2()) {
+        return out.copy(this._surfaceTextureFieldCenter);
+    }
+
+    getHeightTextureCenterWorld(y = this.origin.y, out: Vector3 = new Vector3()) {
+        const centerField = this.getHeightTextureCenterField(this._tmpHeightTextureCenterField);
+        return this.fieldToWorldPosition(centerField.x, centerField.y, y, out);
     }
 
     sampleHeightWorld(posWorld: Vector3) {
@@ -418,10 +430,10 @@ export class WorldField {
         return this.fieldOffset;
     }
 
-    getFieldShiftWorld(mult = 1): Vector3 {
+    getFieldShiftWorld(mult = 1, out: Vector3 = new Vector3()): Vector3 {
         const phaseWorld = this._getPhaseWorld(this._worldPhase);
 
-        return new Vector3(
+        return out.set(
             (-phaseWorld.x) * mult,
             0,
             (+phaseWorld.y) * mult
@@ -680,6 +692,23 @@ export class WorldField {
         this.chunkConfig.ch_size = normalizeChSize(this.chunkConfig.ch_size, world_chunk_config.ch_size);
         world_chunk_config = options.Set("-world_chunk_config", this.chunkConfig);
         return world_chunk_config;
+    }
+
+    dispose() {
+        if (this.heightTexture instanceof DataTexture) {
+            this.heightTexture.dispose();
+        }
+        this.heightTexture = null;
+        this.heightTextureSize = 0;
+        this.heightTexturePx = 0;
+        this._surfaceTextureData = null;
+        this._surfaceHeightValues = null;
+        this._surfaceTextureResolution = 0;
+        this._surfaceTextureWidth = 0;
+        this._surfaceTextureStateKey = "";
+        this._chunkBuildStateKey = "";
+        this._chunkDataStateKey = "";
+        this.activeChunks.clear();
     }
 
 }

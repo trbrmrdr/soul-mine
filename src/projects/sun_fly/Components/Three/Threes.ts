@@ -444,6 +444,11 @@ ${require('./../shaders/MorphMesh/displace.glsl')}
 
 	}
 
+	dispose() {
+		this._clearForest();
+		this.removeFromParent();
+	}
+
 }
 
 

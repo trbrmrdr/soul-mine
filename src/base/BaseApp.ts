@@ -68,10 +68,18 @@ export class BaseApp {
     secondView: SecondView | null
 
     options = BaseOptions;
+    private readonly _ownsRenderer: boolean
+    private _rafId: number | null = null
+    private _hasStartedDraw = false
+    private readonly _onResize = () => { this.onWindowResize(); }
+    private readonly _onMouseMove = (event: MouseEvent) => { this.mouseMove(event); }
+    private readonly _onMouseDown = (event: MouseEvent) => { this.mouseMove(event, true); }
+    private readonly _onMouseUp = (event: MouseEvent) => { this.mouseMove(event, false); }
 
     param: AppParam
     constructor(param: AppParam) {
         this.param = param;
+        this._ownsRenderer = !param.render;
         this.div_click = param.div_click;
         //@ts-ignore
         this.options = param.options;
@@ -157,13 +165,53 @@ export class BaseApp {
 
     dispose() {
         this.enableRender = false;
+        if (this._rafId != null) {
+            cancelAnimationFrame(this._rafId);
+            this._rafId = null;
+        }
+        if (this._hasStartedDraw) {
+            window.removeEventListener('resize', this._onResize, false);
+            window.removeEventListener('mousemove', this._onMouseMove);
+            window.removeEventListener('mousedown', this._onMouseDown);
+            window.removeEventListener('mouseup', this._onMouseUp);
+            this._hasStartedDraw = false;
+        }
 
+        this.transformControls?.getHelper()?.removeFromParent();
+        this.transformControls?.dispose();
+        this.transformControls = null;
+
+        if (this.passPencil && this.composer) this.composer.removePass(this.passPencil);
+        this.passPencil?.dispose?.();
+        this.passPencil = null;
+
+        if (this.acvaEffect && this.composer) this.composer.removePass(this.acvaEffect);
+        this.acvaEffect?.dispose?.();
+        this.acvaEffect = null;
+
+        if (this.mainEffect && this.composer) this.composer.removePass(this.mainEffect);
+        this.mainEffect?.dispose?.();
+        this.mainEffect = null;
+
+        if (this.bloomPass && this.composer) this.composer.removePass(this.bloomPass);
+        this.bloomPass?.dispose?.();
+        this.bloomPass = null;
+
+        this.secondView?.dispose?.();
+        this.secondView = null;
+
+        this.scene.clear();
         this.scene.removeFromParent();
         //@ts-ignore
-        if (this.renderer.dispose) this.renderer.dispose();
+        this.composer?.dispose?.();
+        this.composer = null;
+        const rendererAny = this.renderer as any;
+        if (this._ownsRenderer && rendererAny?.dispose) rendererAny.dispose();
         this.keyboard?.dispose();
         // this.scene.add(new THREE.AxesHelper(5))
 
+        this.options.tweakpaneStateManager?.dispose?.();
+        this.options.tweakpaneStateManager = null;
         this.options.gui?.dispose();
     }
 
@@ -301,6 +349,8 @@ export class BaseApp {
     }
 
     startDraw() {
+        if (this._hasStartedDraw) return;
+        this._hasStartedDraw = true;
         this.initGUI();
 
         /* 		this.options.gui.expanded = false;
@@ -317,10 +367,10 @@ export class BaseApp {
         // this.mainGroup.scale.set(0.1,0.1,0.1);
 
 
-        window.addEventListener('resize', () => { this.onWindowResize(); }, false);
-        window.addEventListener('mousemove', (event) => { this.mouseMove(event); })
-        window.addEventListener('mousedown', (event) => { this.mouseMove(event, true); })
-        window.addEventListener('mouseup', (event) => { this.mouseMove(event, false); })
+        window.addEventListener('resize', this._onResize, false);
+        window.addEventListener('mousemove', this._onMouseMove)
+        window.addEventListener('mousedown', this._onMouseDown)
+        window.addEventListener('mouseup', this._onMouseUp)
         this.onWindowResize();
 
 
@@ -703,18 +753,19 @@ export class BaseApp {
         // }
 
         if (skipAnimation) return;
-        requestAnimationFrame(() => this._draw());
+        this._rafId = requestAnimationFrame(() => this._draw());
 
     }
 
     _draw(skipAnimation = false) {
+        this._rafId = null;
         if (this.keyboard?.reload) return;
         if (Safety.check() && this.enableRender) {
 
             this.delta = this.timer.getDelta();
-            this.fpsGraph.begin();
+            this.fpsGraph?.begin?.();
             this.draw(this.timer.elapsedTime, skipAnimation)
-            this.fpsGraph.end();
+            this.fpsGraph?.end?.();
         }
     }
 }

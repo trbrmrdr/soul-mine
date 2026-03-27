@@ -271,4 +271,11 @@ export class SkyBox extends Group {
 
     }
 
+    dispose() {
+        this.skyboxMesh.removeFromParent();
+        this.skyboxMesh.geometry?.dispose?.();
+        this.shaderMat.dispose();
+        this.removeFromParent();
+    }
+
 }

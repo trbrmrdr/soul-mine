@@ -587,4 +587,10 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
 	}
 
+	dispose() {
+		this._interactionField.dispose();
+		this._disposeCurrentGrass();
+		this.removeFromParent();
+	}
+
 }

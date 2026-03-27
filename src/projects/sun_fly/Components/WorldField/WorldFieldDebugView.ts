@@ -9,6 +9,7 @@ import {
     Object3D,
     PlaneGeometry,
     SphereGeometry,
+    Vector2,
     Vector3,
 } from "three";
 import { WorldField } from "./WorldField";
@@ -28,6 +29,9 @@ export class WorldFieldDebugView extends Group {
         new Vector3(),
         new Vector3(),
     ];
+    private readonly _tmpRootShift = new Vector3();
+    private readonly _tmpTextureCenterField = new Vector2();
+    private _rebuildStateKey = "";
 
     constructor(worldField: WorldField) {
         super();
@@ -43,7 +47,13 @@ export class WorldFieldDebugView extends Group {
         this.visible = isVisible;
         if (!isVisible) return;
 
-        this._rebuild();
+        this._updateRootTransform();
+
+        const nextStateKey = this._getStateKey();
+        if (nextStateKey !== this._rebuildStateKey) {
+            this._rebuild();
+            this._rebuildStateKey = nextStateKey;
+        }
     }
 
     private _rebuild() {
@@ -54,13 +64,13 @@ export class WorldFieldDebugView extends Group {
         this._clearGroup(this._startGroup);
         this._clearGroup(this._textureGroup);
 
-        const baseY = this.worldField.origin.y + Math.abs(this.worldField.amplitude) + 0.08;
+        const baseY = Math.abs(this.worldField.amplitude) + 0.08;
 
         if (this.worldField.chunkConfig.debugShowGrid) {
             this.worldField.activeChunks.forEach(chunk => {
                 this._gridGroup.add(this._makeChunkRect(chunk, baseY, "#2fd0ff", 0.012));
                 this._gridGroup.add(this._make_sphere(
-                    this.worldField.fieldToWorldPosition(chunk.centerX, chunk.centerZ, baseY),
+                    this._fieldToLocalPosition(chunk.centerX, chunk.centerZ, baseY),
                     0.05,
                     "#2fd0ff"
                 ));
@@ -71,7 +81,7 @@ export class WorldFieldDebugView extends Group {
             this.worldField.activeChunks.forEach(chunk => {
                 const half = chunk.size * 0.5;
                 this._startGroup.add(this._make_sphere(
-                    this.worldField.fieldToWorldPosition(chunk.centerX - half, chunk.centerZ - half, baseY + 0.12),
+                    this._fieldToLocalPosition(chunk.centerX - half, chunk.centerZ - half, baseY + 0.12),
                     0.045,
                     "#ff4477"
                 ));
@@ -81,7 +91,7 @@ export class WorldFieldDebugView extends Group {
         if (this.worldField.chunkConfig.debugShowCenterChunk) {
             const centerChunk = this.worldField.getCenterChunk();
             if (centerChunk) {
-                const centerPos = this.worldField.fieldToWorldPosition(centerChunk.centerX, centerChunk.centerZ, baseY);
+                const centerPos = this._fieldToLocalPosition(centerChunk.centerX, centerChunk.centerZ, baseY);
                 this._centerGroup.add(this._makeChunkRect(centerChunk, baseY + 0.015, "#ff9a1f", 0.018));
                 this._centerGroup.add(this._make_fline(
                     centerPos,
@@ -95,7 +105,7 @@ export class WorldFieldDebugView extends Group {
 
         if (this.worldField.chunkConfig.debugShowLocalBounds) {
             this._localGroup.add(this._makeRectByCenter(
-                this.worldField.origin.clone().setY(baseY + 0.03),
+                new Vector3(0, baseY + 0.03, 0),
                 this.worldField.chunkConfig.chunkSize,
                 "#43ff6a",
                 0.014
@@ -111,8 +121,11 @@ export class WorldFieldDebugView extends Group {
 
         if (this.worldField.chunkConfig.debugShowTexture && this.worldField.heightTexture) {
             const textureSize = Math.max(1, this.worldField.heightTextureSize);
-            const previewCenter = this.worldField.getHeightTextureCenterWorld(
-                this.worldField.origin.y + Math.abs(this.worldField.amplitude) * 2.5 + 0.35,
+            const previewCenterField = this.worldField.getHeightTextureCenterField(this._tmpTextureCenterField);
+            const previewCenter = this._fieldToLocalPosition(
+                previewCenterField.x,
+                previewCenterField.y,
+                Math.abs(this.worldField.amplitude) * 2.5 + 0.35,
             );
             const preview = new Mesh(
                 new PlaneGeometry(textureSize, textureSize, 1, 1),
@@ -131,8 +144,43 @@ export class WorldFieldDebugView extends Group {
     }
 
     private _makeChunkRect(chunk: WorldFieldChunk, y: number, color: ColorRepresentation, radius: number) {
-        const center = this.worldField.fieldToWorldPosition(chunk.centerX, chunk.centerZ, y);
+        const center = this._fieldToLocalPosition(chunk.centerX, chunk.centerZ, y);
         return this._makeRectByCenter(center, chunk.size, color, radius);
+    }
+
+    private _updateRootTransform() {
+        const shift = this.worldField.getFieldShiftWorld(1, this._tmpRootShift);
+        this.position.set(
+            this.worldField.origin.x + shift.x,
+            this.worldField.origin.y,
+            this.worldField.origin.z + shift.z,
+        );
+    }
+
+    private _fieldToLocalPosition(fieldX: number, fieldZ: number, y = 0) {
+        return new Vector3(fieldX, y, fieldZ);
+    }
+
+    private _getStateKey() {
+        const cfg = this.worldField.chunkConfig;
+        const chunkKey = Array.from(this.worldField.activeChunks.values())
+            .map(chunk => `${chunk.key}:${chunk.revision}`)
+            .join(",");
+        return [
+            cfg.enabled ? 1 : 0,
+            cfg.debugShowGrid ? 1 : 0,
+            cfg.debugShowCenterChunk ? 1 : 0,
+            cfg.debugShowLocalBounds ? 1 : 0,
+            cfg.debugShowSamples ? 1 : 0,
+            cfg.debugShowStartPoints ? 1 : 0,
+            cfg.debugShowTexture ? 1 : 0,
+            cfg.chunkSize,
+            cfg.chunkResolution,
+            this.worldField.amplitude.toFixed(6),
+            this.worldField.heightTexture?.uuid ?? "no-texture",
+            this.worldField.heightTextureSize.toFixed(6),
+            chunkKey,
+        ].join("|");
     }
 
     private _makeRectByCenter(center: Vector3, size: number, color: ColorRepresentation, radius: number) {
@@ -188,9 +236,9 @@ export class WorldFieldDebugView extends Group {
             for (let ix = 0; ix <= chunk.resolution; ix += step) {
                 const fieldX = chunk.centerX - half + ix * chunk.px;
                 const fieldZ = chunk.centerZ - half + iz * chunk.px;
-                const worldY = this.worldField.origin.y + chunk.sampleHeightWorld(fieldX, fieldZ) + 0.04;
+                const worldY = chunk.sampleHeightWorld(fieldX, fieldZ) + 0.04;
                 this._sampleGroup.add(this._make_sphere(
-                    this.worldField.fieldToWorldPosition(fieldX, fieldZ, worldY),
+                    this._fieldToLocalPosition(fieldX, fieldZ, worldY),
                     0.018,
                     "#ffffff"
                 ));
@@ -219,5 +267,16 @@ export class WorldFieldDebugView extends Group {
             //@ts-ignore
             it.material?.dispose?.();
         });
+    }
+
+    dispose() {
+        this._clearGroup(this._gridGroup);
+        this._clearGroup(this._centerGroup);
+        this._clearGroup(this._localGroup);
+        this._clearGroup(this._sampleGroup);
+        this._clearGroup(this._startGroup);
+        this._clearGroup(this._textureGroup);
+        this.removeFromParent();
+        this._rebuildStateKey = "";
     }
 }

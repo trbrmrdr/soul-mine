@@ -196,6 +196,27 @@ export default class SunFlyApp extends BaseApp {
 		this.mainGroup.add(this.transformControls.getHelper())
 	}
 
+	override dispose() {
+		this.hero?.dispose?.();
+		this.morph_mesh?.dispose?.();
+		this.worldFieldDebug?.dispose?.();
+		this.particle?.dispose?.();
+		this.particle2?.dispose?.();
+		this.grass?.dispose?.();
+		this.skyBox?.dispose?.();
+		this.threes?.dispose?.();
+		this.worldField?.dispose?.();
+
+		Hero.guiFolder = null;
+		SkyBox.guiFolder = null;
+		Grass.guiFolder = null;
+		Threes.guiFolder = null;
+		WorldField.guiFolder = null;
+		options._inited = false;
+
+		super.dispose();
+	}
+
 	// scaleWindowGui: dat.GUI
 	// skyGui: dat.GUI
 	// folderWeed: dat.GUI

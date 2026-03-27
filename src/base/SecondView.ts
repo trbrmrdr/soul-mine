@@ -11,6 +11,8 @@ export class SecondView {
 
 
     renderer: THREE.WebGLRenderer = new THREE.WebGLRenderer({ antialias: true });
+    private readonly _onResize = () => { this.onWindowResize() };
+    private readonly _onOrientationChange = () => { this.onWindowResize() };
 
     domContainer: HTMLElement
     camera: THREE.OrthographicCamera
@@ -30,11 +32,9 @@ export class SecondView {
         this.onWindowResize();
 
 
-        window.addEventListener('resize', (e) => { this.onWindowResize() });
+        window.addEventListener('resize', this._onResize);
         if (screen && screen.orientation) {
-            screen.orientation.addEventListener("change", (e) => {
-                this.onWindowResize();
-            })
+            screen.orientation.addEventListener("change", this._onOrientationChange)
         }
     }
 
@@ -65,5 +65,14 @@ export class SecondView {
         }
         this.renderer.domElement.style.opacity = "1";
         this.renderer.render(this.scene, this.camera);
+    }
+
+    dispose() {
+        window.removeEventListener('resize', this._onResize);
+        if (screen && screen.orientation) {
+            screen.orientation.removeEventListener("change", this._onOrientationChange);
+        }
+        this.renderer.domElement.remove();
+        this.renderer.dispose();
     }
 }

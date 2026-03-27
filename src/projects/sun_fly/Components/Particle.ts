@@ -438,4 +438,20 @@ export default class Particle extends Group {
             renderer.render(this.sceneRTT, this.cameraRTT);
         }
     }
+
+    dispose() {
+        this._disposeCurrentGeometry();
+        this.rtTexture?.dispose();
+        this.rtTexture = null;
+        this.rtMesh_debug?.removeFromParent();
+        this.rtMesh_debug?.geometry?.dispose?.();
+        //@ts-ignore
+        this.rtMesh_debug?.material?.dispose?.();
+        this.rtMesh_particleProc?.removeFromParent();
+        this.rtMesh_particleProc?.geometry?.dispose?.();
+        //@ts-ignore
+        this.rtMesh_particleProc?.material?.dispose?.();
+        this.material.dispose();
+        this.removeFromParent();
+    }
 }
