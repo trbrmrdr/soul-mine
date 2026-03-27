@@ -163,6 +163,33 @@ export class BaseApp {
         elem.style.height = '100%';
     }
 
+    private disposeTransformControlsSafely() {
+        if (!this.transformControls) return;
+
+        const controls = this.transformControls;
+        const helper = controls.getHelper?.();
+
+        controls.detach?.();
+        controls.disconnect?.();
+
+        helper?.traverse?.((child: THREE.Object3D & {
+            geometry?: { dispose?: () => void };
+            material?: { dispose?: () => void } | { dispose?: () => void }[];
+        }) => {
+            child.geometry?.dispose?.();
+
+            const material = child.material;
+            if (Array.isArray(material)) {
+                material.forEach((entry) => entry?.dispose?.());
+            } else {
+                material?.dispose?.();
+            }
+        });
+
+        helper?.removeFromParent();
+        this.transformControls = null;
+    }
+
     dispose() {
         this.enableRender = false;
         if (this._rafId != null) {
@@ -177,9 +204,7 @@ export class BaseApp {
             this._hasStartedDraw = false;
         }
 
-        this.transformControls?.getHelper()?.removeFromParent();
-        this.transformControls?.dispose();
-        this.transformControls = null;
+        this.disposeTransformControlsSafely();
 
         if (this.passPencil && this.composer) this.composer.removePass(this.passPencil);
         this.passPencil?.dispose?.();
