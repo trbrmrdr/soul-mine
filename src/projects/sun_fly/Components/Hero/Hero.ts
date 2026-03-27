@@ -74,6 +74,8 @@ export class Hero extends BaseHero {
     };
     private readonly _desiredMoveVelocity = new Vector3();
     private readonly _moveVelocity = new Vector3();
+    private readonly _surfaceFlowVelocity = new Vector3();
+    private readonly _effectiveMoveVelocity = new Vector3();
     private readonly _tmpRight = new Vector3();
     private readonly _tmpForward = new Vector3();
     private readonly _tmpMoveStep = new Vector3();
@@ -354,15 +356,13 @@ export class Hero extends BaseHero {
         });
     }
 
-    _calcMoveVector(camera: Camera, delta: number) {
-        const move = this._moveVelocity.lengthSq() > 0.0000001
-            ? this._moveVelocity.clone()
-            : this._calcDesiredMoveVelocity(camera).clone();
+    _calcMoveVector(morphMesh: MorphMesh, camera: Camera, delta: number) {
+        const move = this._getEffectiveMoveVelocity(morphMesh, camera, true).clone();
         return move.multiplyScalar(delta);
     }
 
     _surfaceDebugObj: Group | null = null
-    _updateSurfaceDebug(camera: Camera, delta: number, intersection: Vector3, normal: Vector3) {
+    _updateSurfaceDebug(morphMesh: MorphMesh, camera: Camera, delta: number, intersection: Vector3, normal: Vector3) {
         if (!this._isDebugExpanded()) {
             if (this._surfaceDebugObj) {
                 this._surfaceDebugObj.removeFromParent();
@@ -385,7 +385,7 @@ export class Hero extends BaseHero {
         const heroTop = heroPos.clone().add(new Vector3(0, 0.18, 0));
         const interactionPoint = this.getGrassInteractionPoint(camera);
         this.helperBox.interaction.position.copy(interactionPoint);
-        const moveVector = this._calcMoveVector(camera, delta).multiplyScalar(32);
+        const moveVector = this._calcMoveVector(morphMesh, camera, delta).multiplyScalar(32);
         const moveTo = heroTop.clone().add(moveVector);
 
         this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(intersection, 0.045, "#30e3ff")));
@@ -462,6 +462,36 @@ export class Hero extends BaseHero {
         }
 
         return this._moveVelocity;
+    }
+
+    private _getSurfaceFlowVelocity(morphMesh: MorphMesh) {
+        const speed = morphMesh.worldField?.speed ?? morphMesh.config.shaderMat.speed;
+        const x = Number(speed?.x) || 0;
+        const z = Number(speed?.y) || 0;
+
+        // WorldField двигает поверхность в мировом сдвиге (-speed.x, +speed.y).
+        // Для yaw героя берём то же направление движения поверхности.
+        this._surfaceFlowVelocity.set(x, 0, z);
+        return this._surfaceFlowVelocity;
+    }
+
+    private _getEffectiveMoveVelocity(
+        morphMesh: MorphMesh,
+        camera: Camera | null = null,
+        includeDesiredFallback = false
+    ) {
+        this._effectiveMoveVelocity.copy(this._moveVelocity);
+
+        if (
+            includeDesiredFallback &&
+            camera &&
+            this._effectiveMoveVelocity.lengthSq() <= 0.0000001
+        ) {
+            this._effectiveMoveVelocity.copy(this._calcDesiredMoveVelocity(camera));
+        }
+
+        this._effectiveMoveVelocity.add(this._getSurfaceFlowVelocity(morphMesh));
+        return this._effectiveMoveVelocity;
     }
 
     _cur_posYRt
@@ -585,8 +615,8 @@ export class Hero extends BaseHero {
         this._surfaceAlignRoot.quaternion.copy(this._surfaceTiltCurrent);
     }
 
-    private _updateModelYaw(delta: number) {
-        this._tmpMoveStep.copy(this._moveVelocity);
+    private _updateModelYaw(morphMesh: MorphMesh, delta: number) {
+        this._tmpMoveStep.copy(this._getEffectiveMoveVelocity(morphMesh));
         this._tmpMoveStep.y = 0;
 
         if (this._tmpMoveStep.lengthSq() > 0.000001) {
@@ -632,7 +662,7 @@ export class Hero extends BaseHero {
 
         this._smooth_update(delta);
         this._applySurfaceTilt(surfaceNormal, delta);
-        this._updateModelYaw(delta);
+        this._updateModelYaw(morphMesh, delta);
         const focus = this._getFocusPoint();
         this._heroCamera.update(
             morphMesh,
@@ -651,7 +681,7 @@ export class Hero extends BaseHero {
         }
 
         this._chageHero()
-        this._updateSurfaceDebug(camera, delta, posInMesh, surfaceNormal);
+        this._updateSurfaceDebug(morphMesh, camera, delta, posInMesh, surfaceNormal);
     }
 
     protected onDown() {

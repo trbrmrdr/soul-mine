@@ -142,6 +142,7 @@ const material = {
 
 export interface MorphMeshSurfaceConfig {
     ch_size: number;
+    ch_size_c: number;
     centerResolution: number;
     outerResolution: number;
 }
@@ -220,6 +221,7 @@ export const normalizeMorphMeshSurfaceConfig = (input: Partial<MorphMeshSurfaceC
         const outerResolution = normalizeInt(Math.round(centerResolution * 0.45), 96, MORPH_RES_LIMITS.outerMin, centerResolution);
         return {
             ch_size: CH_SIZE_LIMITS.fallback,
+            ch_size_c: 1,
             centerResolution,
             outerResolution,
         };
@@ -239,6 +241,7 @@ export const normalizeMorphMeshSurfaceConfig = (input: Partial<MorphMeshSurfaceC
     );
     return {
         ch_size: normalizeChSize(input?.ch_size, defaults.ch_size),
+        ch_size_c: normalizeChSize(input?.ch_size_c, defaults.ch_size_c),
         centerResolution,
         outerResolution,
     };
@@ -263,6 +266,7 @@ export const getMorphSurfaceConfigFromStore = (): MorphMeshSurfaceConfig => {
     const hasDiff =
         !morphConfig.surface ||
         morphConfig.surface.ch_size !== normalized.ch_size ||
+        morphConfig.surface.ch_size_c !== normalized.ch_size_c ||
         morphConfig.surface.centerResolution !== normalized.centerResolution ||
         morphConfig.surface.outerResolution !== normalized.outerResolution;
     if (hasDiff) {

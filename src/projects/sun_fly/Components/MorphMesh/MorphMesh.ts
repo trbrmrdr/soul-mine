@@ -8,7 +8,7 @@ import { Hero } from "../Hero/Hero";
 import options from "../../options";
 import { WorldField } from "../WorldField/WorldField";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
-import { CustomPlaneGeometry } from "./CustomPlaneGeometry";
+import { CustomPlaneGeometry, type CustomPlaneTransitionEdge } from "./CustomPlaneGeometry";
 
 
 export class MorphMesh extends THREE.Group {
@@ -123,11 +123,39 @@ export class MorphMesh extends THREE.Group {
         return Math.max(1, Math.min(wanted, available));
     }
 
+    private _getCenterWindowSize() {
+        const wanted = windowModeToSize(this.config.surface.ch_size_c);
+        const available = this._getRenderWindowSize();
+        return Math.max(1, Math.min(wanted, available));
+    }
+
+    private _isCenterSector(x: number, z: number, centerRadius: number) {
+        return Math.abs(x) <= centerRadius && Math.abs(z) <= centerRadius;
+    }
+
+    private _getCenterTransitionEdge(x: number, z: number, centerRadius: number): CustomPlaneTransitionEdge | null {
+        if (this._isCenterSector(x, z, centerRadius)) return null;
+
+        const boundary = centerRadius + 1;
+        if (Math.abs(z) <= centerRadius) {
+            if (x === boundary) return "left";
+            if (x === -boundary) return "right";
+        }
+        if (Math.abs(x) <= centerRadius) {
+            if (z === boundary) return "bottom";
+            if (z === -boundary) return "top";
+        }
+
+        return null;
+    }
+
     private _getSurfaceStateKey() {
         return [
             this._getMainChunkSize().toFixed(6),
             this._getRenderWindowSize(),
+            this._getCenterWindowSize(),
             this.config.surface.ch_size,
+            this.config.surface.ch_size_c,
             this.config.surface.centerResolution,
             this.config.surface.outerResolution,
         ].join("|");
@@ -155,16 +183,18 @@ export class MorphMesh extends THREE.Group {
         const chunkSize = this._getMainChunkSize();
         const windowSize = this._getRenderWindowSize();
         const radius = Math.floor(windowSize * 0.5);
+        const centerWindowSize = this._getCenterWindowSize();
+        const centerRadius = Math.floor(centerWindowSize * 0.5);
         const centerResolution = Math.max(2, Math.floor(this.config.surface.centerResolution));
         const outerResolution = Math.max(2, Math.floor(this.config.surface.outerResolution));
         this.position.x = chunkSize * 0.3;
 
         for (let z = -radius; z <= radius; z++) {
             for (let x = -radius; x <= radius; x++) {
-                const isCenter = x === 0 && z === 0;
+                const isCenter = this._isCenterSector(x, z, centerRadius);
                 const fieldOffset = new Vector2(x * chunkSize, z * chunkSize);
                 const transitionEdge = !isCenter && centerResolution !== outerResolution
-                    ? CustomPlaneGeometry.getTransitionEdge(x, z)
+                    ? this._getCenterTransitionEdge(x, z, centerRadius)
                     : null;
                 const geometry = new CustomPlaneGeometry({
                     chunkSize,
@@ -548,6 +578,7 @@ vec2 getSurfaceNormalStep() {
         });
 
         folderWaver.addInput(this.config.surface, 'ch_size', { label: "ch_size", min: 1, max: 31, step: 2 }).on('change', rebuildSurfaceGeometry);
+        folderWaver.addInput(this.config.surface, 'ch_size_c', { label: "ch_size_c", min: 1, max: 31, step: 2 }).on('change', rebuildSurfaceGeometry);
         folderWaver.addInput(this.config.surface, 'centerResolution', {
             label: "center res",
             min: 8,

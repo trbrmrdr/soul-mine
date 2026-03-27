@@ -256,6 +256,7 @@ export default class Grass extends Group {
 		interactionFolder.addInput(trail, 'radius', { min: 0.01, max: 3, step: 0.001 }).on('change', saveTrail);
 		interactionFolder.addInput(trail, 'softness', { min: 0.001, max: 3, step: 0.001 }).on('change', saveTrail);
 		interactionFolder.addInput(trail, 'scatter', { min: 0, max: 1, step: 0.001 }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'center_back', { label: 'c_back', min: 0, max: 0.95, step: 0.001 }).on('change', saveTrail);
 		interactionFolder.addInput(trail, 'tilt', { min: 0, max: 2.5, step: 0.001 }).on('change', saveTrail);
 		interactionFolder.addInput(trail, 'open', { label: 'open', min: 0, max: 10, step: 0.01 }).on('change', saveTrail);
 		interactionFolder.addInput(trail, 'close', { label: 'close', min: 0, max: 60, step: 0.01 }).on('change', saveTrail);

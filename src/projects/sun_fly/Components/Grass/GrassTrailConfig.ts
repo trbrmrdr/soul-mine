@@ -13,6 +13,7 @@ export type GrassTrailConfig = {
     radius: number;
     softness: number;
     scatter: number;
+    center_back: number;
     tilt: number;
     open: number;
     close: number;
@@ -40,6 +41,7 @@ export class GrassTrailConfigModel {
             radius: 0.8,
             softness: 0.2,
             scatter: 0.12,
+            center_back: 0.015,
             tilt: 0.18,
             open: 0.18,
             close: 3.5,
@@ -89,6 +91,7 @@ export class GrassTrailConfigModel {
             radius: clampNumber(raw.radius, defaults.radius, 0.01, 10.0),
             softness: clampNumber(raw.softness, defaults.softness, 0.001, 10.0),
             scatter: clampNumber(raw.scatter, defaults.scatter, 0.0, 1.0),
+            center_back: clampNumber(raw.center_back, defaults.center_back, 0.0, 0.95),
             tilt: clampNumber(raw.tilt ?? raw.maxTilt, defaults.tilt, 0.0, 2.5),
             open: clampNumber(open, defaults.open, 0.0, 10.0),
             close: clampNumber(close, defaults.close, 0.0, 60.0),

@@ -13,6 +13,7 @@ uniform float uCloseTime;
 uniform float uRadius;
 uniform float uSoftness;
 uniform float uScatter;
+uniform float uCenterBack;
 uniform float uTime;
 
 float hash12(vec2 p) {
@@ -90,7 +91,19 @@ vec3 sampleStroke(vec2 pos, vec2 from, vec2 to) {
     float frontMask = smoothstep(0.0, max(0.001, uSoftness * 0.9), localX);
     float tipMask = 1.0 - smoothstep(forwardLen, forwardLen + max(0.001, uSoftness), localX);
     float mask = sideMask * frontMask * tipMask;
-    vec2 side = localY >= 0.0 ? right : -right;
+    float centerBackWidth = max(0.001, maxHalfWidth * clamp(uCenterBack, 0.0, 0.95));
+    float lateralBlend = smoothstep(
+        centerBackWidth,
+        centerBackWidth + max(0.001, maxHalfWidth * 0.18),
+        abs(localY)
+    );
+    vec2 side = -forward;
+    if (lateralBlend > 0.0001) {
+        vec2 lateralDir = localY >= 0.0 ? right : -right;
+        vec2 mixedDir = mix(-forward, lateralDir, lateralBlend);
+        float mixedLen = length(mixedDir);
+        side = mixedLen > 0.0001 ? mixedDir / mixedLen : -forward;
+    }
 
     // Клин односторонний: широкая база у текущей точки контакта, остриё впереди.
     // Позади героя active-mask вообще не пишет в trail-карту.

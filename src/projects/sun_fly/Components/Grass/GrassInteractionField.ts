@@ -52,6 +52,7 @@ export class GrassInteractionField {
             uRadius: { value: 0.65 },
             uSoftness: { value: 0.22 },
             uScatter: { value: 0.12 },
+            uCenterBack: { value: 0.015 },
             uTime: { value: 0 },
         },
         vertexShader: `
@@ -246,6 +247,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._updateMaterial.uniforms.uRadius.value = interactionConfig.radius;
         this._updateMaterial.uniforms.uSoftness.value = interactionConfig.softness;
         this._updateMaterial.uniforms.uScatter.value = interactionConfig.scatter;
+        this._updateMaterial.uniforms.uCenterBack.value = interactionConfig.center_back;
         this._updateMaterial.uniforms.uTime.value = Math.max(0.0, Number(elapsed) || 0.0);
 
         const prevTarget = renderer.getRenderTarget();
