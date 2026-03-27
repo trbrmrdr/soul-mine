@@ -171,8 +171,8 @@ var conf_many = {
 }
 
 const MORPH_RES_LIMITS = {
-    centerMin: 24,
-    outerMin: 8,
+    centerMin: 2,
+    outerMin: 2,
     max: 4096,
 };
 

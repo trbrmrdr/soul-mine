@@ -4,6 +4,11 @@ import { Mesh } from 'three';
 export const line = (x) => {
 	return x
 }
+
+export function clamp01(x: number) {
+	return Math.max(0, Math.min(1, x));
+}
+
 export const easeOutQuart = (x) => {
 	// x = x + 0.1
 	return 1 - Math.pow(1 - x, 4);
@@ -15,6 +20,16 @@ export function easeOutCubic(x) {
 
 export function easeInCubic(x) {
 	return x * x * x;
+}
+
+export function inverseEaseOutCubic(x: number) {
+	x = clamp01(x);
+	return 1 - Math.pow(1 - x, 1 / 3);
+}
+
+export function smoothStep01(x: number) {
+	x = clamp01(x);
+	return x * x * (3 - 2 * x);
 }
 
 export const easeOutSine = (x) => {
@@ -332,7 +347,6 @@ export function normalizePercent(start, duration, param: NormalPrcParam = null) 
 	if (param?.smoothFx) percent = param.smoothFx(percent);
 	return percent;
 }
-
 
 
 

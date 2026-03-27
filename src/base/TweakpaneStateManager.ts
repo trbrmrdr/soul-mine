@@ -1,0 +1,408 @@
+import { FolderApi, Pane, TabApi, TabPageApi } from "tweakpane";
+
+type FolderStateEntry = {
+    expanded: boolean;
+    missingCount: number;
+    updatedAt: number;
+};
+
+type TabStateEntry = {
+    missingCount: number;
+    pageTitles: string[];
+    selectedIndex: number;
+    selectedTitle: string | null;
+    updatedAt: number;
+};
+
+type TweakpaneStateStore = {
+    folders: Record<string, FolderStateEntry>;
+    tabs: Record<string, TabStateEntry>;
+    version: number;
+};
+
+type TweakpaneStateManagerConfig = {
+    namespace: string;
+    read: () => unknown;
+    write: (state: TweakpaneStateStore | null) => void;
+};
+
+type ContainerApi = Pane | FolderApi | TabPageApi;
+
+type ApiMeta = {
+    localKey: string;
+    path: string;
+};
+
+const STORE_VERSION = 1;
+const MAX_MISSING_SESSIONS = 2;
+
+export const TWEAKPANE_STATE_STORAGE_KEY = "__tweakpane_ui_state__";
+
+export default class TweakpaneStateManager {
+
+    static attach(pane: Pane, config: TweakpaneStateManagerConfig) {
+        return new TweakpaneStateManager(pane, config);
+    }
+
+    private readonly config: TweakpaneStateManagerConfig;
+    private readonly meta = new WeakMap<object, ApiMeta>();
+    private readonly patchedContainers = new WeakSet<object>();
+    private readonly patchedTabs = new WeakSet<object>();
+    private readonly patchedDisposables = new WeakSet<object>();
+    private readonly rootPath: string;
+    private readonly seenFolders = new Set<string>();
+    private readonly seenTabs = new Set<string>();
+    private endedSession = false;
+    private persistTimer: number | null = null;
+    private state: TweakpaneStateStore;
+
+    private constructor(pane: Pane, config: TweakpaneStateManagerConfig) {
+        this.config = config;
+        // Состояние валидируем отдельно, чтобы старые/битые записи не ломали GUI.
+        this.state = this.normalizeState(config.read());
+        this.rootPath = `pane:${this.encodePart(config.namespace || "default")}`;
+
+        this.meta.set(pane, {
+            localKey: "root",
+            path: this.rootPath,
+        });
+
+        this.patchContainer(pane);
+        this.patchDisposable(pane);
+        this.attachLifecycle();
+        this.schedulePersist();
+    }
+
+    private attachLifecycle() {
+        const endSession = () => {
+            if (this.endedSession) return;
+            this.endedSession = true;
+            this.sweepMissingEntries();
+            this.flushPersist();
+        };
+
+        window.addEventListener("beforeunload", endSession);
+        window.addEventListener("pagehide", endSession);
+    }
+
+    private normalizeState(raw: unknown): TweakpaneStateStore {
+        const state: TweakpaneStateStore = {
+            folders: {},
+            tabs: {},
+            version: STORE_VERSION,
+        };
+
+        if (!raw || typeof raw !== "object") {
+            return state;
+        }
+
+        const source = raw as Partial<TweakpaneStateStore>;
+
+        if (source.folders && typeof source.folders === "object") {
+            Object.keys(source.folders).forEach((path) => {
+                const entry = source.folders?.[path];
+                if (!entry || typeof entry !== "object") return;
+                const expanded = (entry as Partial<FolderStateEntry>).expanded;
+                if (typeof expanded !== "boolean") return;
+
+                state.folders[path] = {
+                    expanded,
+                    missingCount: this.readNumber((entry as Partial<FolderStateEntry>).missingCount),
+                    updatedAt: this.readNumber((entry as Partial<FolderStateEntry>).updatedAt),
+                };
+            });
+        }
+
+        if (source.tabs && typeof source.tabs === "object") {
+            Object.keys(source.tabs).forEach((path) => {
+                const entry = source.tabs?.[path];
+                if (!entry || typeof entry !== "object") return;
+
+                const pageTitles = Array.isArray((entry as Partial<TabStateEntry>).pageTitles)
+                    ? ((entry as Partial<TabStateEntry>).pageTitles as unknown[]).filter((value) => typeof value === "string") as string[]
+                    : [];
+
+                state.tabs[path] = {
+                    missingCount: this.readNumber((entry as Partial<TabStateEntry>).missingCount),
+                    pageTitles,
+                    selectedIndex: this.readNumber((entry as Partial<TabStateEntry>).selectedIndex, -1),
+                    selectedTitle: typeof (entry as Partial<TabStateEntry>).selectedTitle === "string"
+                        ? (entry as Partial<TabStateEntry>).selectedTitle as string
+                        : null,
+                    updatedAt: this.readNumber((entry as Partial<TabStateEntry>).updatedAt),
+                };
+            });
+        }
+
+        return state;
+    }
+
+    private readNumber(value: unknown, fallback = 0) {
+        return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+    }
+
+    private patchContainer(container: ContainerApi) {
+        if (this.patchedContainers.has(container)) return;
+        this.patchedContainers.add(container);
+
+        const originalAddFolder = container.addFolder.bind(container);
+        container.addFolder = ((params) => {
+            const folderParams = params ?? { title: "" };
+            const localKey = this.makeFolderKey(folderParams.title);
+            const path = this.makeChildPath(container, localKey);
+            const folder = originalAddFolder(folderParams);
+
+            this.registerFolder(folder, path);
+            return folder;
+        }) as typeof container.addFolder;
+
+        const originalAddTab = container.addTab.bind(container);
+        container.addTab = ((params) => {
+            const tabParams = params ?? { pages: [] };
+            const localKey = this.makeTabKey(tabParams.pages);
+            const path = this.makeChildPath(container, localKey);
+            const tab = originalAddTab(tabParams);
+
+            this.registerTab(tab, path, tabParams.pages ?? []);
+            return tab;
+        }) as typeof container.addTab;
+    }
+
+    private patchTab(tab: TabApi, path: string) {
+        if (this.patchedTabs.has(tab)) return;
+        this.patchedTabs.add(tab);
+
+        const originalAddPage = tab.addPage.bind(tab);
+        tab.addPage = ((params) => {
+            const page = originalAddPage(params);
+            const pagePath = this.makePagePath(path, params?.title ?? page.title, tab.pages, page);
+
+            this.registerPage(page, pagePath);
+            this.writeTabState(path, tab);
+            return page;
+        }) as typeof tab.addPage;
+
+        const originalRemovePage = tab.removePage.bind(tab);
+        tab.removePage = ((index) => {
+            originalRemovePage(index);
+            this.writeTabState(path, tab);
+        }) as typeof tab.removePage;
+    }
+
+    private patchDisposable(target: { dispose: () => void }) {
+        if (this.patchedDisposables.has(target)) return;
+        this.patchedDisposables.add(target);
+
+        const originalDispose = target.dispose.bind(target);
+        target.dispose = (() => {
+            originalDispose();
+            this.schedulePersist();
+        }) as typeof target.dispose;
+    }
+
+    private registerFolder(folder: FolderApi, path: string) {
+        this.meta.set(folder, {
+            localKey: this.lastPathPart(path),
+            path,
+        });
+
+        this.patchContainer(folder);
+        this.patchDisposable(folder);
+
+        const saved = this.state.folders[path];
+        if (saved) {
+            folder.expanded = saved.expanded;
+        }
+
+        this.writeFolderState(path, folder.expanded);
+        folder.on("fold", (event) => {
+            this.writeFolderState(path, event.expanded);
+        });
+    }
+
+    private registerTab(tab: TabApi, path: string, pageParams: Array<{ title?: string }>) {
+        this.meta.set(tab, {
+            localKey: this.lastPathPart(path),
+            path,
+        });
+
+        this.patchDisposable(tab);
+        this.patchTab(tab, path);
+
+        tab.pages.forEach((page, index) => {
+            const pageTitle = pageParams[index]?.title ?? page.title;
+            const pagePath = this.makePagePath(path, pageTitle, tab.pages, page);
+            this.registerPage(page, pagePath);
+        });
+
+        this.applyTabState(path, tab);
+        this.writeTabState(path, tab);
+        tab.on("select", () => {
+            this.writeTabState(path, tab);
+        });
+    }
+
+    private registerPage(page: TabPageApi, path: string) {
+        this.meta.set(page, {
+            localKey: this.lastPathPart(path),
+            path,
+        });
+
+        this.patchContainer(page);
+    }
+
+    private applyTabState(path: string, tab: TabApi) {
+        const saved = this.state.tabs[path];
+        if (!saved || tab.pages.length === 0) return;
+
+        let targetIndex = -1;
+
+        if (saved.selectedTitle) {
+            targetIndex = tab.pages.findIndex((page) => page.title === saved.selectedTitle);
+        }
+
+        if (targetIndex < 0 && saved.selectedIndex >= 0 && saved.selectedIndex < tab.pages.length) {
+            targetIndex = saved.selectedIndex;
+        }
+
+        if (targetIndex < 0 || targetIndex >= tab.pages.length) return;
+        tab.pages[targetIndex].selected = true;
+    }
+
+    private writeFolderState(path: string, expanded: boolean) {
+        this.seenFolders.add(path);
+        this.state.folders[path] = {
+            expanded,
+            missingCount: 0,
+            updatedAt: Date.now(),
+        };
+        this.schedulePersist();
+    }
+
+    private writeTabState(path: string, tab: TabApi) {
+        const selectedIndex = tab.pages.findIndex((page) => page.selected);
+        const selectedPage = selectedIndex >= 0 ? tab.pages[selectedIndex] : null;
+
+        this.seenTabs.add(path);
+        this.state.tabs[path] = {
+            missingCount: 0,
+            pageTitles: tab.pages.map((page) => page.title),
+            selectedIndex,
+            selectedTitle: selectedPage?.title ?? null,
+            updatedAt: Date.now(),
+        };
+        this.schedulePersist();
+    }
+
+    private sweepMissingEntries() {
+        // Не удаляем запись сразу, чтобы временно исчезающие блоки GUI не теряли своё состояние.
+        Object.keys(this.state.folders).forEach((path) => {
+            if (this.seenFolders.has(path)) {
+                this.state.folders[path].missingCount = 0;
+                return;
+            }
+
+            const nextMissingCount = (this.state.folders[path].missingCount ?? 0) + 1;
+            if (nextMissingCount >= MAX_MISSING_SESSIONS) {
+                delete this.state.folders[path];
+                return;
+            }
+            this.state.folders[path].missingCount = nextMissingCount;
+        });
+
+        Object.keys(this.state.tabs).forEach((path) => {
+            if (this.seenTabs.has(path)) {
+                this.state.tabs[path].missingCount = 0;
+                return;
+            }
+
+            const nextMissingCount = (this.state.tabs[path].missingCount ?? 0) + 1;
+            if (nextMissingCount >= MAX_MISSING_SESSIONS) {
+                delete this.state.tabs[path];
+                return;
+            }
+            this.state.tabs[path].missingCount = nextMissingCount;
+        });
+    }
+
+    private schedulePersist() {
+        if (this.persistTimer !== null) return;
+        this.persistTimer = window.setTimeout(() => {
+            this.persistTimer = null;
+            this.flushPersist();
+        }, 0);
+    }
+
+    private flushPersist() {
+        const hasFolders = Object.keys(this.state.folders).length > 0;
+        const hasTabs = Object.keys(this.state.tabs).length > 0;
+
+        if (!hasFolders && !hasTabs) {
+            this.config.write(null);
+            return;
+        }
+
+        this.config.write({
+            folders: this.state.folders,
+            tabs: this.state.tabs,
+            version: STORE_VERSION,
+        });
+    }
+
+    private makeChildPath(parent: ContainerApi, localKey: string) {
+        const parentMeta = this.meta.get(parent);
+        if (!parentMeta) {
+            return `${this.rootPath}/${localKey}#0`;
+        }
+
+        let siblingIndex = 0;
+        parent.children.forEach((child) => {
+            const childMeta = this.meta.get(child);
+            if (!childMeta) return;
+            if (childMeta.localKey !== localKey) return;
+            siblingIndex += 1;
+        });
+
+        // Путь строим от фактической структуры GUI, а не от текущего title,
+        // потому что title может меняться уже после создания папки.
+        return `${parentMeta.path}/${localKey}#${siblingIndex}`;
+    }
+
+    private makePagePath(tabPath: string, title: string | undefined, pages: TabPageApi[], targetPage: TabPageApi) {
+        const localKeyBase = `page:${this.encodePart(this.readTitle(title))}`;
+        let siblingIndex = 0;
+
+        pages.forEach((page) => {
+            if (page === targetPage) return;
+            const meta = this.meta.get(page);
+            if (!meta) return;
+            if (meta.localKey !== localKeyBase) return;
+            siblingIndex += 1;
+        });
+
+        return `${tabPath}/${localKeyBase}#${siblingIndex}`;
+    }
+
+    private makeFolderKey(title: string | undefined) {
+        return `folder:${this.encodePart(this.readTitle(title))}`;
+    }
+
+    private makeTabKey(pages: Array<{ title?: string }> = []) {
+        const pageTitles = pages.map((page) => this.encodePart(this.readTitle(page?.title)));
+        return `tab:${pageTitles.join("|") || "default"}`;
+    }
+
+    private readTitle(title: string | undefined) {
+        const safeTitle = String(title ?? "").trim();
+        return safeTitle.length > 0 ? safeTitle : "untitled";
+    }
+
+    private encodePart(value: string) {
+        return encodeURIComponent(value);
+    }
+
+    private lastPathPart(path: string) {
+        const parts = path.split("/");
+        return parts[parts.length - 1] || path;
+    }
+}

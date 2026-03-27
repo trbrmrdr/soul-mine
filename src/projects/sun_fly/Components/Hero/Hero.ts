@@ -1,74 +1,53 @@
-import { AnimationAction, AnimationMixer, Camera, Group, Mesh, MeshStandardMaterial, Object3D, PerspectiveCamera, Quaternion, SphereGeometry, Vector2, Vector3 } from "three";
+import { Camera, Group, Mesh, MeshStandardMaterial, Object3D, PerspectiveCamera, Quaternion, SphereGeometry, Vector3 } from "three";
 
 import { options } from "../../options";
 import { FolderApi } from "tweakpane";
 
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { BaseHero } from "./BaseHero";
+import { HeroCamera } from "./HeroCamera";
+import { HeroModel } from "./HeroModel";
 
 
-import { OrbitControls } from "../../../../helper/OrbitControls";
-import { apply_KHR_Material, objV3Get } from "../../../../helper/ThreeHelper";
-import { PI_HALF } from "../../../../helper/Math";
-// import { USDZLoader } from "../../../../libs-extend/three-usdz-loader-main/src/USDZLoader";
-// import { USDZInstance } from "../../../../libs-extend/three-usdz-loader-main/src/USDZInstance";
-
-import { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
-import { addTexture, textures } from "../../../../base/TextureLoader";
+import { objV3Get } from "../../../../helper/ThreeHelper";
 
 export type MotionMode = "HERO_MOVE" | "WORLD_SCROLL";
+export type GrassInteractionState = {
+    position: Vector3;
+    forward: Vector3;
+    up: Vector3;
+};
 
 export class Hero extends BaseHero {
 
     name: string = "Hero"
     reload = false;
 
-    //чисто пример кода - неиспользуется
-    orbitControl: OrbitControls | null
     canvas: HTMLElement
     camera: PerspectiveCamera
 
     helperBox: {
         from: Mesh,
         to: Mesh;
+        interaction: Mesh;
     }
 
     confHero = {
-        world_motion: "WORLD_SCROLL" as MotionMode,
-        // world_motion: "HERO_MOVE" as MotionMode,
-
-
-        speed: new Vector3(0.3, 10., 0.3),
-
-        // fromPos: new Vector3(2, 0, 5),
-        fromPos: new Vector3(),
-        toPos: new Vector3(22, 0, -22)
-    }
-    confCamera = {
-        enable: false,
-        radius: 1.2,
-        // Техническое поле для совместимости с MorphMesh.uniforms.confCamera_target.
-        target: new Vector3(),
-        param: {
-            yaw: Math.PI * 0.2,
-            pitch: 0.18,
+        movement: {
+            world_motion: "WORLD_SCROLL" as MotionMode,
+            speed: new Vector3(0.3, 10., 0.3),
+            air: {
+                accelTime: 0.35,
+                decayTime: 0.55,
+            }
+        },
+        debug: {
+            fromPos: new Vector3(),
+            toPos: new Vector3(22, 0, -22),
+        },
+        interaction: {
+            dpos: new Vector3(0, -0.02, 0.16),
         }
-    }
-    readonly confCameraConst = {
-        rotateSpeed: 2.2,
-        pitchMin: -0.7,
-        pitchMax: 1.2,
-        followSpeed: 10,
-        radiusStep: 0.15,
-        radiusMin: 0.1,
-        radiusMax: 24,
-    } as const
-
-    confModel = {
-        position: new Vector3(0, 0.5, 0),
-        rotation: new Vector3(0, PI_HALF, 0),
-        scale: 4,
-        focusOffset: new Vector3(0, 0, 0),
     }
     private readonly _surfaceProbeDistance = 0.18;
     private readonly _surfaceQueryPoints = [
@@ -84,20 +63,29 @@ export class Hero extends BaseHero {
     private readonly _surfaceTiltCurrent = new Quaternion();
     private readonly _surfaceAlignRoot = new Group();
     private readonly _surfaceTiltSmooth = 10;
+    private readonly _modelTurnSmooth = 8;
+    private readonly _interactionPoint = new Vector3();
+    private readonly _interactionForward = new Vector3();
+    private readonly _interactionRight = new Vector3();
+    private readonly _grassInteractionState: GrassInteractionState = {
+        position: new Vector3(),
+        forward: new Vector3(0, 0, 1),
+        up: new Vector3(0, 1, 0),
+    };
+    private readonly _desiredMoveVelocity = new Vector3();
+    private readonly _moveVelocity = new Vector3();
+    private readonly _tmpRight = new Vector3();
+    private readonly _tmpForward = new Vector3();
+    private readonly _tmpMoveStep = new Vector3();
+    private _modelYaw = 0;
+    private _modelYawTarget = 0;
+    private readonly _heroCamera: HeroCamera;
+    private readonly _heroModel: HeroModel;
 
-    
-
-    private _cameraIsDragging = false;
-    private _cameraDragPoint = new Vector2();
-    
-    private _isWheelBound = false;
-    private _modelScene: Object3D | null = null;
-
-    // heroModel: USDZInstance = null;
     init(group: Group, canvas: HTMLElement, camera: PerspectiveCamera) {
         this.parent = group;
         this.initInput(canvas, camera);
-        this._bindWheel();
+        this._heroCamera.init();
 
         this._initLight()
 
@@ -105,59 +93,27 @@ export class Hero extends BaseHero {
         return this;
     }
 
-    mixer: AnimationMixer
-    object: Object3D
-    loadModel(object: Object3D) {
-        // return;
-        this.object = object;
-
-        //@ts-ignore
-        this._modelScene = object.scene;
-        this._applyModelTransform();
-
-        //@ts-ignore
-        this._surfaceAlignRoot.add(object.scene);
-
-        this.mixer = new AnimationMixer(this.object);
-        this.object.animations.forEach(anim => {
-            this.animationActions[anim.name] = this.mixer.clipAction(anim, this.helperBox.from);
-        })
-
-        this.setAction()
-
-        // // console.log(object.animations)
-        // var action = this.mixer.clipAction(object.animations[1], this.helperBox.from);
-        // action.play();
-
-        // const loader = new USDZLoader();
-
-        // new FileLoader().load("assets/Common_Kingfisher.usdz", async (data) => {
-        //     // const blob = new Blob([data], { type: 'application/octet-stream' });
-
-        //     // // Создаем URL для Blob
-        //     // const url = URL.createObjectURL(blob);
-
-        //     //@ts-ignore
-        //     this.heroModel = await loader.loadFile("Common_Kingfisher.usdz", data, this.parent as Group);
-        // })
+    loadModel(object: any) {
+        this._heroModel.load(object);
+        this._heroCamera.refresh({
+            save: false,
+            focus: this._getFocusPoint(),
+            targetOffset: this.confModel.focusOffset,
+            debugVisible: this._isDebugExpanded(),
+        });
     }
 
 
     constructor() {
         super()
-
-        this.confCamera = options.Read('confCamera', this.confCamera, true);
         this.confHero = options.Read('confHero', this.confHero, true);
+        this._normalizeHeroConfig();
         this.light_param = options.Read('hero_light_param', this.light_param, true);
-        this.confModel = options.Read('hero_confModel', this.confModel, true);
-        this.confCamera.radius = Math.min(this.confCameraConst.radiusMax, Math.max(this.confCameraConst.radiusMin, Number(this.confCamera.radius) || 1.2));
-        this.confCamera.target = objV3Get(this.confCamera.target);
-        this.confCamera.param = {
-            yaw: Number.isFinite(Number(this.confCamera?.param?.yaw)) ? Number(this.confCamera.param.yaw) : Math.PI * 0.2,
-            pitch: Number.isFinite(Number(this.confCamera?.param?.pitch)) ? Number(this.confCamera.param.pitch) : 0.18,
-        };
-
-
+        this._heroModel = new HeroModel();
+        this._heroCamera = new HeroCamera(this, {
+            makeLine: (from, to, color, radius = 0.01) => this._make_fline(from, to, color, radius),
+            makeSphere: (pos, radius, color) => this._make_sphere(pos, radius, color),
+        });
 
         this.helperBox = {
             from: new Mesh(
@@ -173,22 +129,33 @@ export class Hero extends BaseHero {
                     color: "#4800ff",
                     transparent: true
                 })
+            ),
+            interaction: new Mesh(
+                new SphereGeometry(0.03),
+                new MeshStandardMaterial({
+                    color: "#ffd047",
+                    transparent: true
+                })
             )
         };
-        // this.position.set(this.confHero.fromPos.x, this.confHero.fromPos.y, this.confHero.fromPos.z)
+        // this.position.set(this.confHero.debug.fromPos.x, this.confHero.debug.fromPos.y, this.confHero.debug.fromPos.z)
 
         this.helperBox.from.name = "helperBox_from"
         this.helperBox.from.castShadow = true;
 
-        this.helperBox.from.position.set(this.confHero.fromPos.x, this.confHero.fromPos.y, this.confHero.fromPos.z)
+        this.helperBox.from.position.set(this.confHero.debug.fromPos.x, this.confHero.debug.fromPos.y, this.confHero.debug.fromPos.z)
         //@ts-ignore
         this.helperBox.from.avail = true;
 
         this.helperBox.to.name = "helperBox_to"
         this.helperBox.to.castShadow = true;
-        this.helperBox.to.position.set(this.confHero.toPos.x, this.confHero.toPos.y, this.confHero.toPos.z)
+        this.helperBox.to.position.set(this.confHero.debug.toPos.x, this.confHero.debug.toPos.y, this.confHero.debug.toPos.z)
         //@ts-ignore
         this.helperBox.to.avail = true;
+        this.helperBox.interaction.name = "helperBox_interaction"
+        this.helperBox.interaction.castShadow = true;
+        //@ts-ignore
+        this.helperBox.interaction.avail = true;
 
         // console.log(this.confHero)
         // debugger
@@ -197,47 +164,67 @@ export class Hero extends BaseHero {
 
         this.add(
             this.helperBox.from,
-            this.helperBox.to
+            this.helperBox.to,
+            this.helperBox.interaction
         );
         // Отдельный контейнер нужен, чтобы наклонять модель по нормали поверхности,
         // не вращая сам helper и привязанный к нему debug/light.
+        this._surfaceAlignRoot.add(this._heroModel.root);
         this.helperBox.from.add(this._surfaceAlignRoot);
 
         this._chageHero()
-        this._changeCamera()
+        this._heroCamera.refresh({
+            save: false,
+            focus: this._getFocusPoint(),
+            targetOffset: this.confModel.focusOffset,
+            debugVisible: this._isDebugExpanded(),
+        })
         this._syncDebugVisibility();
 
     }
 
+    private _normalizeHeroConfig() {
+        const heroAny = this.confHero as any;
+        const movement = heroAny.movement ?? {
+            world_motion: heroAny.world_motion ?? "WORLD_SCROLL",
+            speed: heroAny.speed ?? new Vector3(0.3, 10., 0.3),
+            air: {
+                accelTime: 0.35,
+                decayTime: 0.55,
+            }
+        };
+        const debug = heroAny.debug ?? {
+            fromPos: heroAny.fromPos ?? new Vector3(),
+            toPos: heroAny.toPos ?? new Vector3(22, 0, -22),
+        };
+        const interaction = heroAny.interaction ?? {
+            dpos: heroAny.dpos ?? new Vector3(0, -0.02, 0.16),
+        };
+
+        this.confHero = {
+            movement: {
+                world_motion: movement.world_motion === "HERO_MOVE" ? "HERO_MOVE" : "WORLD_SCROLL",
+                speed: objV3Get(movement.speed),
+                air: {
+                    accelTime: Math.max(0.001, Number(movement?.air?.accelTime) || 0.35),
+                    decayTime: Math.max(0.001, Number(movement?.air?.decayTime) || 0.55),
+                }
+            },
+            debug: {
+                fromPos: objV3Get(debug.fromPos),
+                toPos: objV3Get(debug.toPos),
+            },
+            interaction: {
+                dpos: objV3Get(interaction.dpos),
+            }
+        };
+    }
+
     dispose() {
-        this._unbindWheel();
+        this._heroCamera.dispose();
+        this._heroModel.dispose();
         super.dispose();
-        // this.heroModel?.clear()
     }
-
-    private _bindWheel() {
-        if (this._isWheelBound) return;
-        this._isWheelBound = true;
-        window.addEventListener("wheel", this._onWheelCamera, { passive: false });
-    }
-
-    private _unbindWheel() {
-        if (!this._isWheelBound) return;
-        this._isWheelBound = false;
-        window.removeEventListener("wheel", this._onWheelCamera);
-    }
-
-    private readonly _onWheelCamera = (event: WheelEvent) => {
-        if (!this.confCamera.enable) return;
-
-        const delta = Math.sign(event.deltaY);
-        if (delta === 0) return;
-
-        const next = this.confCamera.radius + delta * this.confCameraConst.radiusStep;
-        this.confCamera.radius = Math.min(this.confCameraConst.radiusMax, Math.max(this.confCameraConst.radiusMin, next));
-        this._changeCamera();
-        event.preventDefault();
-    };
 
     private _getFocusPoint() {
         return this.posHero.clone().add(objV3Get(this.confModel.focusOffset));
@@ -255,24 +242,15 @@ export class Hero extends BaseHero {
         this.helperBox.to.visible = show;
         //@ts-ignore
         this.helperBox.to.material.opacity = show ? 1 : 0;
-        if (this._tmpMesh) {
-            this._tmpMesh.visible = show;
-        }
+        this.helperBox.interaction.visible = show;
+        //@ts-ignore
+        this.helperBox.interaction.material.opacity = show ? 0.95 : 0;
+        this._heroCamera.setDebugVisible(show);
+        this._heroModel.setDebugVisible(show);
         if (!show && this._surfaceDebugObj) {
             this._surfaceDebugObj.removeFromParent();
             this._surfaceDebugObj = null;
         }
-    }
-
-    private _applyModelTransform() {
-        if (!this._modelScene) return;
-        const pos = objV3Get(this.confModel.position);
-        const rot = objV3Get(this.confModel.rotation);
-        const scale = Math.max(0.001, Number(this.confModel.scale) || 1);
-
-        this._modelScene.position.copy(pos);
-        this._modelScene.rotation.set(rot.x, rot.y, rot.z);
-        this._modelScene.scale.set(scale, scale, scale);
     }
 
 
@@ -294,81 +272,54 @@ export class Hero extends BaseHero {
             this._initLight()
             this._syncDebugVisibility();
         });
-        // Hero.guiFolder.addButton({ title: "copy in hero pos" }).on("click", () => {
-        //     this.confCamera.enable = true;
-        //     setTimeout(() => {
-        //         options.base.cameraPersp.position = this.camera.position.clone();
-        //         options.base.cameraPersp.target = new Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
-        //         options.saveBase()
 
-        //     }, 400);
-        //     setTimeout(() => {
-        //     }, 500);
-        // })
+        const cameraGuiContext = {
+            getSceneCamera: () => this.camera,
+            modelConfig: this.confModel,
+            getFocusPoint: () => this._getFocusPoint(),
+            onModelChange: this._changeModel,
+        };
 
-
-        Hero.guiFolder.addButton({ title: "setCamero to Hero" }).on("click", () => {
-
-            this.camera.zoom = 1;
-            const focus = this._getFocusPoint();
-            const posCamera = this.posCameraPhys ?? this.posCamera ?? this._calcOrbitCameraPos(focus);
-            this.camera.position.copy(posCamera);
-            this.camera.lookAt(focus);
-            // this.camera.lookAt(this.helperBox.from.localToWorld(new Vector3()));
-
-            // this.camera.position.copy(this.posHero.clone().add(new Vector3(-1, 1, 0)));
-            // this.camera.lookAt(this.posHero);
-            // this.camera.zoom=1;
-
-            // options.base.cameraPersp.position = this.posCameraPhys.clone();
-            // options.base.cameraPersp.target = new Vector3(0, 0, -1).applyQuaternion(this.posCameraPhys.tar);
-
-            // if (this.keyboard.orbitControl) {
-            //     options.base.cameraPersp.target = this.keyboard.orbitControl.target.clone();
-            // } else {
-            //     options.base.cameraPersp.target = new Vector3(0, 0, -1).applyQuaternion(this.perspectCamera.quaternion);
-            // }
-
-        })
+        this._heroCamera.initRootGUI(Hero.guiFolder, cameraGuiContext);
         // Hero.guiFolder.addInput(this.confHero, 'direction', { min: 0, step: 0.001 }).on('change', this._chageHero);
-        Hero.guiFolder.addInput(this.confHero, 'world_motion', {
+        
+        Hero.guiFolder.addInput(this.confHero.movement, 'world_motion', {
             options: {
                 HERO_MOVE: "HERO_MOVE",
                 WORLD_SCROLL: "WORLD_SCROLL",
             }
-        }).on('change', () => this._chageHero);
+        }).on('change', this._chageHero);
+        Hero.guiFolder.addInput(this.confHero.movement, 'speed', { min: 0, step: 0.001 }).on('change', this._chageHero);
+        Hero.guiFolder.addInput(this.confHero.movement.air, 'accelTime', { min: 0.001, max: 4, step: 0.001 }).on('change', this._chageHero);
+        Hero.guiFolder.addInput(this.confHero.movement.air, 'decayTime', { min: 0.001, max: 6, step: 0.001 }).on('change', this._chageHero);
 
-        Hero.guiFolder.addInput(this.confHero, 'speed', { min: 0, step: 0.001 }).on('change', this._chageHero);
-
-
-
-        Hero.guiFolder.addInput(this.confCamera, 'enable').on('change', (event) => {
-            if (event.value == false) {
-                this._cameraIsDragging = false;
-            }
-            this._changeCamera()
+        const interactionFolder = Hero.guiFolder.addFolder({
+            title: "Interaction",
+            expanded: false
         });
-        Hero.guiFolder.addInput(this.confCamera, 'radius', {
-            min: this.confCameraConst.radiusMin,
-            max: this.confCameraConst.radiusMax,
-            step: 0.01
-        }).on('change', () => this._changeCamera());
-        Hero.guiFolder.addInput(this.confModel, 'focusOffset', { step: 0.01 }).on('change', this._changeModel);
+        interactionFolder.addInput(this.confHero.interaction, 'dpos', { step: 0.01 }).on('change', this._chageHero);
+        this._heroCamera.initGUI(Hero.guiFolder, cameraGuiContext);
+        this._heroModel.initGUI(Hero.guiFolder, this._changeModel);
 
-        Hero.guiFolder.addSeparator();
-        Hero.guiFolder.addInput(this.confModel, 'position', { step: 0.01 }).on('change', this._changeModel);
-        Hero.guiFolder.addInput(this.confModel, 'rotation', { step: 0.01 }).on('change', this._changeModel);
-        Hero.guiFolder.addInput(this.confModel, 'scale', { min: 0.001, step: 0.01 }).on('change', this._changeModel);
+        const debugFolder = Hero.guiFolder.addFolder({
+            title: "Debug",
+            expanded: false
+        });
+        debugFolder.addInput(this.confHero.debug, 'fromPos', { step: 0.01 }).on('change', this._chageHero);
+        debugFolder.addInput(this.confHero.debug, 'toPos', { step: 0.01 }).on('change', this._chageHero);
 
-        Hero.guiFolder.addSeparator();
+        const lightFolder = Hero.guiFolder.addFolder({
+            title: "Light",
+            expanded: false
+        });
         const _light = () => {
             options.Set('hero_light_param', this.light_param);
             this._initLight()
         }
-        Hero.guiFolder.addInput(this.light_param, 'enable').on('change', _light);
-        Hero.guiFolder.addInput(this.light_param, 'plane', { min: 0, step: 0.01 }).on('change', _light);
-        Hero.guiFolder.addInput(this.light_param, 'colI', { min: 0, step: 0.01 }).on('change', _light);
-        Hero.guiFolder.addInput(this.light_param, 'colD', { min: 0, step: 1 }).on('change', _light);
+        lightFolder.addInput(this.light_param, 'enable').on('change', _light);
+        lightFolder.addInput(this.light_param, 'plane', { min: 0, step: 0.01 }).on('change', _light);
+        lightFolder.addInput(this.light_param, 'colI', { min: 0, step: 0.01 }).on('change', _light);
+        lightFolder.addInput(this.light_param, 'colD', { min: 0, step: 1 }).on('change', _light);
 
         // options.gui.expanded = true;
         // options.gui.addMonitor(this.graf, 'valA', {
@@ -387,40 +338,27 @@ export class Hero extends BaseHero {
 
     _chageHero = () => {
         // debugger
-        this.confHero.fromPos = this.posHero
+        this.confHero.debug.fromPos.copy(this.posHero)
+        this.helperBox.from.position.copy(this.confHero.debug.fromPos);
+        this.helperBox.to.position.copy(this.confHero.debug.toPos);
         this.confHero = options.Set('confHero', this.confHero);
     }
 
     _changeModel = () => {
-        this.confModel.scale = Math.max(0.001, Number(this.confModel.scale) || 1);
-        this.confModel = options.Set('hero_confModel', this.confModel);
-        this._applyModelTransform();
-        this._changeCamera();
+        this._heroModel.refresh(true);
+        this._heroCamera.refresh({
+            save: true,
+            focus: this._getFocusPoint(),
+            targetOffset: this.confModel.focusOffset,
+            debugVisible: this._isDebugExpanded(),
+        });
     }
 
     _calcMoveVector(camera: Camera, delta: number) {
-        const now = Date.now();
-        const move = new Vector3();
-        const dist = objV3Get(this.confHero.speed).multiplyScalar(delta);
-
-        if (this._dir_s.x != -1) {
-            const right = new Vector3().setFromMatrixColumn(camera.matrix, 0);
-            const d = dist.x * (this._dir.x * this.dir_prc(this._dir_s.x, now));
-            move.addScaledVector(right, d);
-        }
-
-        if (this._dir_s.z != -1) {
-            const forward = new Vector3().setFromMatrixColumn(camera.matrix, 0);
-            forward.crossVectors(camera.up, forward);
-            const d = dist.z * (this._dir.z * this.dir_prc(this._dir_s.z, now));
-            move.addScaledVector(forward, d);
-        }
-
-        if (this._dir.y != 0) {
-            move.y += dist.y * this._dir.y;
-        }
-
-        return move;
+        const move = this._moveVelocity.lengthSq() > 0.0000001
+            ? this._moveVelocity.clone()
+            : this._calcDesiredMoveVelocity(camera).clone();
+        return move.multiplyScalar(delta);
     }
 
     _surfaceDebugObj: Group | null = null
@@ -445,6 +383,8 @@ export class Hero extends BaseHero {
 
         const heroPos = this.posHero.clone();
         const heroTop = heroPos.clone().add(new Vector3(0, 0.18, 0));
+        const interactionPoint = this.getGrassInteractionPoint(camera);
+        this.helperBox.interaction.position.copy(interactionPoint);
         const moveVector = this._calcMoveVector(camera, delta).multiplyScalar(32);
         const moveTo = heroTop.clone().add(moveVector);
 
@@ -452,6 +392,8 @@ export class Hero extends BaseHero {
         this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, intersection.clone().add(new Vector3(0, 0.3, 0)), "#30e3ff", 0.0055)));
         this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, heroTop, "#3afc78", 0.006)));
         this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(heroTop, 0.022, "#3afc78")));
+        this._surfaceDebugObj.add(this._forceVisible(this._make_fline(heroPos, interactionPoint, "#ffd047", 0.007)));
+        this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(interactionPoint, 0.028, "#ffd047")));
 
         if (moveVector.lengthSq() > 0.0000001) {
             this._surfaceDebugObj.add(this._forceVisible(this._make_fline(heroTop, moveTo, "#ffd047", 0.0085)));
@@ -466,47 +408,60 @@ export class Hero extends BaseHero {
         this.add(this._surfaceDebugObj);
     }
 
-    _changeCamera = (save = true) => {
-        this.confCamera.radius = Math.min(this.confCameraConst.radiusMax, Math.max(this.confCameraConst.radiusMin, Number(this.confCamera.radius) || 1.2));
-        this.confCamera.target = objV3Get(this.confModel.focusOffset);
-        if (save) {
-            this.confCamera = options.Set('confCamera', this.confCamera);
+    private _getCameraRight(camera: Camera) {
+        this._tmpRight.setFromMatrixColumn(camera.matrix, 0);
+        this._tmpRight.y = 0;
+        if (this._tmpRight.lengthSq() <= 0.000001) {
+            this._tmpRight.set(1, 0, 0);
+        } else {
+            this._tmpRight.normalize();
         }
-
-        if (!this.confCamera.enable) {
-            this._cameraIsDragging = false;
-        }
-
-        if (!this._tmpMesh) {
-            this._tmpMesh = new Group();
-            this.add(this._tmpMesh);
-        }
-        this._tmpMesh.clear();
-
-        const focus = this._getFocusPoint();
-        const cameraPos = this._calcOrbitCameraPos(focus);
-        this.posCamera.copy(cameraPos);
-
-        this._tmpMesh.add(this._make_fline(focus, cameraPos, "#55ff44", 0.01));
-        this._tmpMesh.add(this._make_sphere(focus, 0.015, "#3afc78"));
-        this._tmpMesh.add(this._make_sphere(cameraPos, 0.02, "#b744ff"));
-        this._tmpMesh.visible = this._isDebugExpanded();
+        return this._tmpRight;
     }
 
-    private _calcOrbitCameraPos(focus: Vector3) {
-        const radius = Math.max(this.confCameraConst.radiusMin, this.confCamera.radius);
-        const cosPitch = Math.cos(this.confCamera.param.pitch);
-        const sinPitch = Math.sin(this.confCamera.param.pitch);
-        const cosYaw = Math.cos(this.confCamera.param.yaw);
-        const sinYaw = Math.sin(this.confCamera.param.yaw);
+    private _getCameraForward(camera: Camera) {
+        this._tmpForward.crossVectors(camera.up, this._getCameraRight(camera));
+        this._tmpForward.y = 0;
+        if (this._tmpForward.lengthSq() <= 0.000001) {
+            this._tmpForward.set(0, 0, 1);
+        } else {
+            this._tmpForward.normalize();
+        }
+        return this._tmpForward;
+    }
 
-        return focus.clone().add(
-            new Vector3(
-                cosYaw * cosPitch * radius,
-                sinPitch * radius,
-                sinYaw * cosPitch * radius
-            )
-        );
+    private _calcDesiredMoveVelocity(camera: Camera) {
+        this._desiredMoveVelocity.set(0, 0, 0);
+        if (!this.hasShift) return this._desiredMoveVelocity;
+
+        const speed = objV3Get(this.confHero.movement.speed);
+        if (this._dir.x !== 0) {
+            this._desiredMoveVelocity.addScaledVector(this._getCameraRight(camera), this._dir.x * speed.x);
+        }
+        if (this._dir.z !== 0) {
+            this._desiredMoveVelocity.addScaledVector(this._getCameraForward(camera), this._dir.z * speed.z);
+        }
+        if (this._dir.y !== 0) {
+            this._desiredMoveVelocity.y += this._dir.y * speed.y;
+        }
+
+        return this._desiredMoveVelocity;
+    }
+
+    private _updateMovementVelocity(camera: Camera, delta: number) {
+        const desired = this._calcDesiredMoveVelocity(camera);
+        const hasDesired = desired.lengthSq() > 0.0000001;
+        const time = hasDesired
+            ? Math.max(0.001, Number(this.confHero.movement.air.accelTime) || 0.35)
+            : Math.max(0.001, Number(this.confHero.movement.air.decayTime) || 0.55);
+        const blend = 1 - Math.exp(-delta / time);
+
+        this._moveVelocity.lerp(desired, blend);
+        if (!hasDesired && this._moveVelocity.lengthSq() < 0.0000001) {
+            this._moveVelocity.set(0, 0, 0);
+        }
+
+        return this._moveVelocity;
     }
 
     _cur_posYRt
@@ -547,33 +502,47 @@ export class Hero extends BaseHero {
 
     get posHero(): Vector3 { return this.helperBox.from.position }
 
-    _updateCamera(mesh: MorphMesh, camera: Camera, delta: number) {
-        const focus = this._getFocusPoint();
-        const cameraPosTarget = this._calcOrbitCameraPos(focus);
-        this.posCamera.copy(cameraPosTarget);
-
-        if (!this.posCameraPhys) {
-            this.posCameraPhys = cameraPosTarget.clone();
+    getGrassInteractionState() {
+        const dpos = objV3Get(this.confHero.interaction.dpos);
+        this._grassInteractionState.forward.set(
+            Math.sin(this._modelYaw),
+            0,
+            Math.cos(this._modelYaw),
+        );
+        if (this._grassInteractionState.forward.lengthSq() <= 0.000001) {
+            this._grassInteractionState.forward.set(0, 0, 1);
+        } else {
+            this._grassInteractionState.forward.normalize();
         }
 
-        const lerpK = Math.min(1, delta * this.confCameraConst.followSpeed);
-        this.posCameraPhys.lerp(cameraPosTarget, lerpK);
+        this._grassInteractionState.up.copy(this._surfaceUp);
+        if (this._grassInteractionState.up.lengthSq() <= 0.000001) {
+            this._grassInteractionState.up.set(0, 1, 0);
+        } else {
+            this._grassInteractionState.up.normalize();
+        }
 
-        if (!this.confCamera.enable) return;
-        camera.position.copy(this.posCameraPhys);
-        camera.lookAt(focus);
+        this._interactionRight.crossVectors(
+            this._grassInteractionState.up,
+            this._grassInteractionState.forward
+        );
+        if (this._interactionRight.lengthSq() <= 0.000001) {
+            this._interactionRight.set(1, 0, 0);
+        } else {
+            this._interactionRight.normalize();
+        }
+
+        this._grassInteractionState.position.copy(this.posHero)
+            .addScaledVector(this._interactionRight, dpos.x)
+            .addScaledVector(this._grassInteractionState.up, dpos.y)
+            .addScaledVector(this._grassInteractionState.forward, dpos.z);
+
+        return this._grassInteractionState;
     }
-    _teamplteObj: Group | null = null
 
-    posCamera = new Vector3();
-    posCameraPhys: Vector3 | null = null;
-
-
-
-    _tmpMesh: Group | null = null;
-    _tmp_mask: Group = null;
-    _tmp_iter = 0;
-    _delay = Date.now()
+    getGrassInteractionPoint(_camera: Camera | null = this.camera) {
+        return this.getGrassInteractionState().position;
+    }
 
     _start_work = Date.now()
     private _buildSurfaceQueryPoints() {
@@ -616,52 +585,39 @@ export class Hero extends BaseHero {
         this._surfaceAlignRoot.quaternion.copy(this._surfaceTiltCurrent);
     }
 
+    private _updateModelYaw(delta: number) {
+        this._tmpMoveStep.copy(this._moveVelocity);
+        this._tmpMoveStep.y = 0;
+
+        if (this._tmpMoveStep.lengthSq() > 0.000001) {
+            this._modelYawTarget = Math.atan2(this._tmpMoveStep.x, this._tmpMoveStep.z);
+        }
+
+        let deltaYaw = this._modelYawTarget - this._modelYaw;
+        while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
+        while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
+
+        const lerpK = Math.min(1, delta * this._modelTurnSmooth);
+        this._modelYaw += deltaYaw * lerpK;
+        this._heroModel.setMotionYaw(this._modelYaw);
+    }
+
     // Фаза 1: двигаем героя и обновляем положение до чтения поверхности.
     prepareFrame(morphMesh: MorphMesh, camera: Camera, delta: number) {
 
-        this.mixer?.update(delta);
+        this._heroModel.update(delta);
         //todo del
         this.light_group?.rotation.set(0, ((Date.now() - this._start_work) * 0.0005), 0);
 
         this._syncDebugVisibility();
 
-        if (this.hasShift) {
-
-            var now = Date.now();
-            var dist_earth = objV3Get(this.confHero.speed).multiplyScalar(delta);
-
-            const _addScaledVector = (vector: Vector3, distance) => {
-                //  if (!this.confCamera.enable) return;
-                // camera.position.addScaledVector(vector, distance);
-                // this.orbitControl.target.addScaledVector(vector, distance);
-
-
-                if (this.confHero.world_motion === "WORLD_SCROLL") {
-                    const move = vector.clone().multiplyScalar(distance);
-                    morphMesh.applyScroll(move);
-                    return;
-                }
-
-                this.posHero.addScaledVector(vector, distance);
-            };
-
-            // if (this._dir.x != 0) {
-            if (this._dir_s.x != -1) {
-                const _dist = dist_earth.x * (this._dir.x * this.dir_prc(this._dir_s.x, now));
-                this._vector.setFromMatrixColumn(camera.matrix, 0);
-                _addScaledVector(this._vector, _dist);
-            }
-
-            // if (this._dir.z != 0) {
-            if (this._dir_s.z != -1) {
-
-                const _dist = dist_earth.z * (this._dir.z * this.dir_prc(this._dir_s.z, now));
-
-                this._vector.setFromMatrixColumn(camera.matrix, 0);
-                this._vector.crossVectors(camera.up, this._vector);
-
-
-                _addScaledVector(this._vector, _dist);
+        this._updateMovementVelocity(camera, delta);
+        this._tmpMoveStep.copy(this._moveVelocity).multiplyScalar(delta);
+        if (this._tmpMoveStep.lengthSq() > 0.0000001) {
+            if (this.confHero.movement.world_motion === "WORLD_SCROLL") {
+                morphMesh.applyScroll(this._tmpMoveStep);
+            } else {
+                this.posHero.add(this._tmpMoveStep);
             }
         }
     }
@@ -676,12 +632,20 @@ export class Hero extends BaseHero {
 
         this._smooth_update(delta);
         this._applySurfaceTilt(surfaceNormal, delta);
-        this._changeCamera(false)
-        this._updateCamera(morphMesh, camera, delta);
+        this._updateModelYaw(delta);
+        const focus = this._getFocusPoint();
+        this._heroCamera.update(
+            morphMesh,
+            camera,
+            delta,
+            focus,
+            this.confModel.focusOffset,
+            this._isDebugExpanded()
+        );
 
         if (this.posCameraPhys) {
             // Перед рендером поверхности держим позицию камеры в том же кадре.
-            const cameraPos = this.posCamera.clone()
+            const cameraPos = (this.posCameraPhys ?? this.posCamera).clone()
             morphMesh.tmpCameraPos = new Vector3(-cameraPos.x, -cameraPos.z, cameraPos.y).add(this.position)
             morphMesh.tmpCameraPos = morphMesh.worldToLocal(morphMesh.tmpCameraPos)
         }
@@ -691,53 +655,35 @@ export class Hero extends BaseHero {
     }
 
     protected onDown() {
-        if (!this.confCamera.enable) return;
-        this._cameraIsDragging = true;
-        this._cameraDragPoint.copy(this._cPoint);
+        this._heroCamera.onDown(this._cPoint);
     }
 
     protected onUp() {
-        this._cameraIsDragging = false;
+        this._heroCamera.onUp();
     }
 
     protected onMove() {
-        if (!this.confCamera.enable || !this._cameraIsDragging) return;
-
-        const delta = this._cPoint.clone().sub(this._cameraDragPoint);
-        this._cameraDragPoint.copy(this._cPoint);
-
-        // Вращение камеры по орбите вокруг героя при зажатой ЛКМ.
-        this.confCamera.param.yaw += delta.x * Math.PI * this.confCameraConst.rotateSpeed;
-        this.confCamera.param.pitch += delta.y * Math.PI * this.confCameraConst.rotateSpeed;
-        this.confCamera.param.pitch = Math.min(
-            this.confCameraConst.pitchMax,
-            Math.max(this.confCameraConst.pitchMin, this.confCamera.param.pitch)
-        );
+        this._heroCamera.onMove(this._cPoint);
     }
 
-    //#################################
-    activeAction: AnimationAction = null
-    animationActions: Map<string, AnimationAction> = new Map();
-    lastAction: AnimationAction = null
+    get confCamera() {
+        return this._heroCamera.conf;
+    }
 
+    get posCamera() {
+        return this._heroCamera.pos;
+    }
+
+    get posCameraPhys() {
+        return this._heroCamera.posPhys;
+    }
+
+    get confModel() {
+        return this._heroModel.conf;
+    }
 
     setAction(name = "Bird|fly_B2") {
-        // console.log(this.object.animations)
-        var toAction = this.animationActions[name];
-        if (!toAction)
-            toAction = this.animationActions[Object.keys(this.animationActions)[0]]
-        // var action = this.mixer.clipAction(this.object.animations[1], this.helperBox.from);
-        //         action.play();
-
-        if (toAction != this.activeAction) {
-            this.lastAction = this.activeAction
-            this.activeAction = toAction
-            //lastAction.stop()
-            this.lastAction?.fadeOut(1)
-            this.activeAction?.reset()
-            this.activeAction?.fadeIn(1)
-            this.activeAction?.play()
-        }
+        this._heroModel.setAction(name);
     }
 
     protected onTurnLeft() {

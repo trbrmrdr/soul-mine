@@ -257,7 +257,7 @@ export class MorphMesh extends THREE.Group {
 
         return new ShaderMaterial({
             lights: true,
-            side: THREE.FrontSide,
+            side: THREE.DoubleSide,
             wireframe: shader.wirframe === true,
             defines: {
                 STANDARD: '',

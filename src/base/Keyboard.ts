@@ -37,6 +37,22 @@ export class Keyboard {
     _keys = new Set<string>();
     private _controlStateCache: ControlCameraStateCache = {};
     static hasShift = false;
+
+    private _shouldIgnoreKeyEvent(target: EventTarget | null) {
+        const el = target instanceof HTMLElement ? target : null;
+        if (!el) return false;
+
+        if (el.isContentEditable) return true;
+        if (el instanceof HTMLTextAreaElement) return true;
+        if (el instanceof HTMLSelectElement) return true;
+        if (el instanceof HTMLInputElement) {
+            const type = (el.type || "text").toLowerCase();
+            return !["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"].includes(type);
+        }
+
+        return false;
+    }
+
     resetInputState = () => {
         this._keys.clear();
         Keyboard.hasShift = false;
@@ -51,7 +67,7 @@ export class Keyboard {
     }
 
     onKeyDown = (event: KeyboardEvent) => {
-        if (event.target !== document.body) return;
+        if (this._shouldIgnoreKeyEvent(event.target)) return;
         // console.log(event.code)
 
         switch (event.code) {
@@ -79,10 +95,12 @@ export class Keyboard {
                 break;
 
             case 'ControlLeft':
+            case 'ControlRight':
                 this._direction.y = -1;
                 break;
 
             case 'ShiftLeft':
+            case 'ShiftRight':
                 Keyboard.hasShift = true;
                 break;
 
@@ -121,6 +139,8 @@ export class Keyboard {
 
     }
     onKeyUp = (event: KeyboardEvent) => {
+        if (this._shouldIgnoreKeyEvent(event.target)) return;
+
         switch (event.code) {
             case 'ArrowUp':
             case 'KeyW':
@@ -142,6 +162,7 @@ export class Keyboard {
                 this._direction.x = 0;
                 break;
             case 'ShiftLeft':
+            case 'ShiftRight':
                 Keyboard.hasShift = false;
                 break;
         }
@@ -153,6 +174,7 @@ export class Keyboard {
                 break;
 
             case 'ControlLeft':
+            case 'ControlRight':
                 this._direction.y = 0;
                 break;
         }
@@ -172,6 +194,9 @@ export class Keyboard {
     _cEnable = true;
     get controlEnabled() { return this._cEnable }
     set controlEnabled(value) {
+        if (this._cEnable === value) {
+            return;
+        }
         this._cEnable = value
         if (!value) {
             this.resetInputState();

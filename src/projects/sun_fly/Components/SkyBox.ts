@@ -93,8 +93,10 @@ export class SkyBox extends Group {
         this._directionAngle = MathUtils.degToRad(sky.angle);
         this._animTime = Number(this.shaderMat.uniforms.uTime.value) || 4.5;
 
+        this.renderOrder = -1000;
         this.skyboxMesh.userData.bloom = false;
         this.skyboxMesh.frustumCulled = false;
+        this.skyboxMesh.renderOrder = -1000;
 
         this.add(this.skyboxMesh);
         this.materials.push(this.shaderMat);
@@ -221,7 +223,7 @@ export class SkyBox extends Group {
             ? null
             : Math.atan2(rightAmount, Math.max(0.0001, forwardAmount)) * followDelta;
 
-        const baseSpeed = objV3Get(hero.confHero.speed);
+        const baseSpeed = objV3Get(hero.confHero.movement.speed);
         const maxForwardSpeed = Math.max(0.0001, Math.abs(baseSpeed.z));
         const maxHorizontalSpeed = Math.max(0.0001, Math.hypot(baseSpeed.x, baseSpeed.z));
         const signedForwardPrc = MathUtils.clamp(extraForwardSpeed / maxForwardSpeed, -1, 1);

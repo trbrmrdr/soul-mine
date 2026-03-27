@@ -37,7 +37,7 @@ import { Keyboard } from '../../base/Keyboard';
 import Particle from './Components/Particle';
 import AssetLoader_sf from './AssetLoader_sf';
 import { addTexture, textures } from '../../base/TextureLoader';
-import Grass from './Components/Grass';
+import Grass from './Components/Grass/Grass';
 import { Threes } from './Components/Three/Threes';
 import { WorldField } from './Components/WorldField/WorldField';
 import { WorldFieldDebugView } from './Components/WorldField/WorldFieldDebugView';
@@ -439,9 +439,10 @@ export default class SunFlyApp extends BaseApp {
 	override draw(elapsed, skipAnimation) {
 
 		this.updateGlobalSizeCamera();
-		if (this.hasEditor) { this.keyboard.controlEnabled = false } else {
+		let allowBaseCameraControl = false;
+		if (!this.hasEditor) {
 			this.makeTransformKontrol()
-			this.keyboard.controlEnabled = !this._helperDragEnabled();
+			allowBaseCameraControl = !this._helperDragEnabled();
 		}
 
 		if (this.randerPass) this.randerPass.camera = this.targetCamera;
@@ -460,11 +461,12 @@ export default class SunFlyApp extends BaseApp {
 
 		if (this.hero && this.morph_mesh) {
 			this.hero.prepareFrame(this.morph_mesh, this.camera, this.delta);
-			if (this.hero.confCamera.enable ||
-				this.hero.hasShift) {
-				this.keyboard.controlEnabled = false;
+			if (this.hero.confCamera.enable || this.hero.hasShift) {
+				allowBaseCameraControl = false;
 			}
 		}
+
+		this.keyboard.controlEnabled = allowBaseCameraControl;
 
 		if (this.hero && this.morph_mesh) {
 			this.hero.finishFrame(this.morph_mesh, this.camera, this.delta);
@@ -476,9 +478,9 @@ export default class SunFlyApp extends BaseApp {
 		this.worldFieldDebug?.update();
 
 		this.threes?.update(this.delta, elapsed, this.morph_mesh);
-		// Для травы передаём только реальную точку касания героя,
-		// а не весь Hero-group, иначе trail-field начинает жить в другой системе координат.
-		this.grass?.update(this.webGLRenderer, this.delta, elapsed, this.morph_mesh, this.hero?.posHero ?? null);
+		// Для травы передаём стабильные world-данные героя:
+		// позицию контакта и forward самого персонажа, без зависимости от орбиты камеры.
+		this.grass?.update(this.webGLRenderer, this.delta, elapsed, this.morph_mesh, this.hero?.getGrassInteractionState() ?? null);
 
 		this.particle?.update(this.webGLRenderer, elapsed, this.morph_mesh, this.hero);
 		this.particle2?.update(this.webGLRenderer, elapsed, this.morph_mesh, this.hero);

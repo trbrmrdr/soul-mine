@@ -3,6 +3,7 @@ import { Pane } from "tweakpane";
 import SS from "../helper/SS_localStorage";
 import S from "../helper/S_Cookies";
 import options from "../projects/letaiz/options";
+import TweakpaneStateManager, { TWEAKPANE_STATE_STORAGE_KEY } from "./TweakpaneStateManager";
 
 export default class BaseOptions {
 
@@ -12,6 +13,7 @@ export default class BaseOptions {
     static hasDebug = false
     static hasLocal = location.host.includes("localhost")
     static gui: Pane
+    static tweakpaneStateManager = null
 
     static camera = null
     static cubicbezier = null
@@ -61,6 +63,11 @@ export default class BaseOptions {
         this.hasDebug = this.SGet('hasDebug', this.hasLocal, true);
 
         this.gui = new Pane({ title: this.name_versiones, expanded: this.SGet("expanded", this.hasDebug) })
+        this.tweakpaneStateManager = TweakpaneStateManager.attach(this.gui, {
+            namespace: String(this.mainKey || this.name_versiones || "default"),
+            read: () => this.Get(TWEAKPANE_STATE_STORAGE_KEY, null),
+            write: (state) => this.Set(TWEAKPANE_STATE_STORAGE_KEY, state),
+        });
 
 
         // console.log("init", this.hasDebug)

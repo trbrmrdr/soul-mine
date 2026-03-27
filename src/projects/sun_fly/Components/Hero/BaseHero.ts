@@ -57,6 +57,22 @@ export class BaseHero extends Group {
 
     private _isInputBound = false;
 
+    private _shouldIgnoreKeyEvent(target: EventTarget | null) {
+        
+        const el = target instanceof HTMLElement ? target : null;
+        if (!el) return false;
+
+        if (el.isContentEditable) return true;
+        if (el instanceof HTMLTextAreaElement) return true;
+        if (el instanceof HTMLSelectElement) return true;
+        if (el instanceof HTMLInputElement) {
+            const type = (el.type || "text").toLowerCase();
+            return !["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"].includes(type);
+        }
+
+        return false;
+    }
+
     private readonly _onWindowMouseMove = (event: MouseEvent) => {
         this.mouseMove(event.target, event.clientX, event.clientY);
     };
@@ -256,7 +272,7 @@ export class BaseHero extends Group {
     protected onMove(pos: Vector2, target?: EventTarget | null) { }
 
     protected onKeyDown = (event: KeyboardEvent) => {
-        if (event.target !== document.body) return;
+        if (this._shouldIgnoreKeyEvent(event.target)) return;
 
         switch (event.code) {
             case "ArrowUp":
@@ -290,10 +306,12 @@ export class BaseHero extends Group {
                 break;
 
             case "ControlLeft":
+            case "ControlRight":
                 this._dir.y = -1;
                 break;
 
             case "ShiftLeft":
+            case "ShiftRight":
                 this.hasShift = true;
                 break;
         }
@@ -302,6 +320,8 @@ export class BaseHero extends Group {
     };
 
     protected onKeyUp = (event: KeyboardEvent) => {
+        if (this._shouldIgnoreKeyEvent(event.target)) return;
+
         switch (event.code) {
             case "ArrowUp":
             case "KeyW":
@@ -342,12 +362,14 @@ export class BaseHero extends Group {
                 break;
 
             case "ControlLeft":
+            case "ControlRight":
                 if (this._dir.y === -1) {
                     this._dir.y = 0;
                 }
                 break;
 
             case "ShiftLeft":
+            case "ShiftRight":
                 this.hasShift = false;
                 break;
         }

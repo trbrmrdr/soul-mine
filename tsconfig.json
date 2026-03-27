@@ -3,6 +3,7 @@
         "./libs/"
     ], */
     "compilerOptions": {
+        "allowUnreachableCode": true,
         "noImplicitAny": false,
         // "target": "es5",
         "moduleResolution": "node",

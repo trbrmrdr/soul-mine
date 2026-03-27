@@ -1,5 +1,5 @@
 import { Box3, DoubleSide, Group, ImageUtils, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, MeshPhongMaterial, RawShaderMaterial, ShaderLib, Sphere, TextureLoader, Vector2, Vector3, Vector4, WebGLRenderer } from "three";
-import { EditsPlaneGeometry } from "./EditsPlaneGeometry";
+import { EditsPlaneGeometry } from "../EditsPlaneGeometry";
 
 
 
@@ -7,19 +7,21 @@ import { EditsPlaneGeometry } from "./EditsPlaneGeometry";
 var joints = 10;
 
 
-import * as noise from '../../_grass/helper/perlin.js';
-import { multiplyQuaternions } from "../../../helper/GeometryMath";
-import options from "../options";
+import * as noise from '../../../_grass/helper/perlin.js';
+import { multiplyQuaternions } from "../../../../helper/GeometryMath";
+import options from "../../options";
 import { FolderApi } from "tweakpane";
-import { easeInOutExpo, easeOutCirc, ftHalf } from "../../../helper/Easing";
-import { conf_many, normalizeChSize, setSizeMany } from "../config";
-import { MorphMesh } from "./MorphMesh/MorphMesh";
-import { Box } from "../../../../Resources/ExamplePencilLines/src/pencil-lines/Box";
-import { hexToVec4Color } from "../../../helper/ThreeHelper";
-import { addTexture } from "../../../base/TextureLoader";
-import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "./WorldField/WorldFieldTypes";
-import { getChunkWindowWidth } from "./ChunkHelper";
+import { easeInOutExpo, easeOutCirc, ftHalf } from "../../../../helper/Easing";
+import { conf_many, normalizeChSize, setSizeMany } from "../../config";
+import { MorphMesh } from "../MorphMesh/MorphMesh";
+import { Box } from "../../../../../Resources/ExamplePencilLines/src/pencil-lines/Box";
+import { hexToVec4Color } from "../../../../helper/ThreeHelper";
+import { addTexture } from "../../../../base/TextureLoader";
+import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
+import { getChunkWindowWidth } from "../ChunkHelper";
 import { GrassInteractionField } from "./GrassInteractionField";
+import type { GrassInteractionState } from "../Hero/Hero";
+import { GrassTrailConfigModel } from "./GrassTrailConfig";
 
 export default class Grass extends Group {
 
@@ -58,20 +60,7 @@ export default class Grass extends Group {
 				scatter: 0.12,
 			},
 			interaction: {
-				enabled: true,
-				ch_size: 3,
-				resolution: 256,
-				radius: 0.8,
-				softness: 0.2,
-				scatter: 0.12,
-				maxTilt: 0.18,
-				openSpeed: 8.0,
-				closeSpeed: 1.35,
-				preview: false,
-				previewHeight: 1.25,
-				previewOpacity: 0.92,
-				trailLength: 3.5,
-				eraseSpeed: 1.0,
+				...GrassTrailConfigModel.createDefaults(),
 			},
 			flowMul: 1.0,
 			uTest_1: 0.5,
@@ -110,22 +99,19 @@ export default class Grass extends Group {
 			softness: 0.08,
 			scatter: 0.12,
 		});
-		const interaction = this.config.tree.interaction ?? (this.config.tree.interaction = {
-			enabled: true,
-			ch_size: 3,
-			resolution: 256,
-			radius: 0.8,
-			softness: 0.2,
-			scatter: 0.12,
-			maxTilt: 0.18,
-			openSpeed: 8.0,
-			closeSpeed: 1.35,
-			preview: false,
-			previewHeight: 1.25,
-			previewOpacity: 0.92,
-			trailLength: 3.5,
-			eraseSpeed: 1.0,
-		});
+		const nextInteraction = GrassTrailConfigModel.normalize(
+			this.config.tree.interaction,
+			this.config.tree.ch_size
+		);
+		const interaction = (this.config.tree.interaction ??= GrassTrailConfigModel.createDefaults());
+		const interactionPreview = (
+			interaction.preview && typeof interaction.preview === "object"
+				? interaction.preview
+				: { ...nextInteraction.preview }
+		);
+		Object.assign(interactionPreview, nextInteraction.preview);
+		Object.assign(interaction, nextInteraction);
+		interaction.preview = interactionPreview;
 
 		outline.enabled = outline.enabled === true;
 		const width = Number(outline.width);
@@ -153,48 +139,6 @@ export default class Grass extends Group {
 			? Math.max(0.0, Math.min(1.0, Number(animation.scatter)))
 			: 0.12;
 
-		interaction.enabled = interaction.enabled !== false;
-		interaction.ch_size = Math.max(
-			this.config.tree.ch_size,
-			normalizeChSize(
-				interaction.ch_size ?? this.config.tree.ch_size,
-				this.config.tree.ch_size
-			)
-		);
-		interaction.resolution = Number.isFinite(Number(interaction.resolution))
-			? Math.max(32, Math.min(1024, Math.round(Number(interaction.resolution))))
-			: 256;
-		interaction.radius = Number.isFinite(Number(interaction.radius))
-			? Math.max(0.01, Math.min(10, Number(interaction.radius)))
-			: 0.8;
-		interaction.softness = Number.isFinite(Number(interaction.softness))
-			? Math.max(0.001, Math.min(10, Number(interaction.softness)))
-			: 0.2;
-		interaction.scatter = Number.isFinite(Number(interaction.scatter))
-			? Math.max(0.0, Math.min(1.0, Number(interaction.scatter)))
-			: 0.12;
-		interaction.maxTilt = Number.isFinite(Number(interaction.maxTilt))
-			? Math.max(0.0, Math.min(2.5, Number(interaction.maxTilt)))
-			: 0.18;
-		interaction.openSpeed = Number.isFinite(Number(interaction.openSpeed))
-			? Math.max(0.0, Math.min(50, Number(interaction.openSpeed)))
-			: 8.0;
-		interaction.closeSpeed = Number.isFinite(Number(interaction.closeSpeed))
-			? Math.max(0.0, Math.min(50, Number(interaction.closeSpeed)))
-			: 1.35;
-		interaction.preview = interaction.preview === true;
-		interaction.previewHeight = Number.isFinite(Number(interaction.previewHeight))
-			? Math.max(0.1, Math.min(10, Number(interaction.previewHeight)))
-			: 1.25;
-		interaction.previewOpacity = Number.isFinite(Number(interaction.previewOpacity))
-			? Math.max(0.05, Math.min(1.0, Number(interaction.previewOpacity)))
-			: 0.92;
-		interaction.trailLength = Number.isFinite(Number(interaction.trailLength))
-			? Math.max(0.05, Math.min(60, Number(interaction.trailLength)))
-			: 3.5;
-		interaction.eraseSpeed = Number.isFinite(Number(interaction.eraseSpeed))
-			? Math.max(0.01, Math.min(20, Number(interaction.eraseSpeed)))
-			: 1.0;
 	}
 
 	constructor() {
@@ -300,63 +244,24 @@ export default class Grass extends Group {
 			title: "Interaction",
 			expanded: false
 		});
-		interactionFolder.addInput(this.config.tree.interaction, 'enabled', { label: 'enable' }).on('change', () => {
+		const trail = this.config.tree.interaction;
+		const trailPreview = trail.preview;
+		const saveTrail = () => {
 			this._normalizeConfig();
 			this.saveConfig();
-		});
-		interactionFolder.addInput(this.config.tree.interaction, 'ch_size', { label: 'ch_size', min: 1, max: 31, step: 2 }).on('change', () => {
-			this._normalizeConfig();
-			this.saveConfig();
-		});
-		interactionFolder.addInput(this.config.tree.interaction, 'resolution', { min: 32, max: 1024, step: 1 }).on('change', () => {
-			this._normalizeConfig();
-			this.saveConfig();
-		});
-		interactionFolder.addInput(this.config.tree.interaction, 'radius', { min: 0.01, max: 10, step: 0.001 }).on('change', () => {
-			this._normalizeConfig();
-			this.saveConfig();
-		});
-		interactionFolder.addInput(this.config.tree.interaction, 'softness', { min: 0.001, max: 10, step: 0.001 }).on('change', () => {
-			this._normalizeConfig();
-			this.saveConfig();
-		});
-		interactionFolder.addInput(this.config.tree.interaction, 'scatter', { min: 0, max: 1, step: 0.001 }).on('change', () => {
-			this._normalizeConfig();
-			this.saveConfig();
-		});
-		interactionFolder.addInput(this.config.tree.interaction, 'maxTilt', { label: 'tilt', min: 0, max: 2.5, step: 0.001 }).on('change', () => {
-			this._normalizeConfig();
-			this.saveConfig();
-		});
-		interactionFolder.addInput(this.config.tree.interaction, 'openSpeed', { label: 'open', min: 0, max: 50, step: 0.01 }).on('change', () => {
-			this._normalizeConfig();
-			this.saveConfig();
-		});
-		interactionFolder.addInput(this.config.tree.interaction, 'closeSpeed', { label: 'close', min: 0, max: 50, step: 0.01 }).on('change', () => {
-			this._normalizeConfig();
-			this.saveConfig();
-		});
-		interactionFolder.addInput(this.config.tree.interaction, 'preview', { label: 'preview' }).on('change', () => {
-			this._normalizeConfig();
-			this.saveConfig();
-		});
-		interactionFolder.addInput(this.config.tree.interaction, 'previewHeight', { label: 'p_height', min: 0.1, max: 10, step: 0.01 }).on('change', () => {
-			this._normalizeConfig();
-			this.saveConfig();
-		});
-		interactionFolder.addInput(this.config.tree.interaction, 'previewOpacity', { label: 'p_opacity', min: 0.05, max: 1, step: 0.01 }).on('change', () => {
-			this._normalizeConfig();
-			this.saveConfig();
-		});
-		interactionFolder.addInput(this.config.tree.interaction, 'trailLength', { label: 'length', min: 0.05, max: 60, step: 0.01 }).on('change', () => {
-			this._normalizeConfig();
-			this.saveConfig();
-		});
-		interactionFolder.addInput(this.config.tree.interaction, 'eraseSpeed', { label: 'erase', min: 0.01, max: 20, step: 0.01 }).on('change', () => {
-			this._normalizeConfig();
-			this.saveConfig();
-		});
-
+		};
+		interactionFolder.addInput(trail, 'enabled', { label: 'enable' }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'ch_size', { label: 'ch_size', min: 1, max: 31, step: 2 }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'resolution', { min: 10, max: 512, step: 1 }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'radius', { min: 0.01, max: 3, step: 0.001 }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'softness', { min: 0.001, max: 3, step: 0.001 }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'scatter', { min: 0, max: 1, step: 0.001 }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'tilt', { min: 0, max: 2.5, step: 0.001 }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'open', { label: 'open', min: 0, max: 10, step: 0.01 }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'close', { label: 'close', min: 0, max: 60, step: 0.01 }).on('change', saveTrail);
+		interactionFolder.addInput(trailPreview, 'enabled', { label: 'preview' }).on('change', saveTrail);
+		interactionFolder.addInput(trailPreview, 'height', { label: 'p_height', min: 0.1, max: 10, step: 0.01 }).on('change', saveTrail);
+		interactionFolder.addInput(trailPreview, 'opacity', { label: 'p_opacity', min: 0.05, max: 1, step: 0.01 }).on('change', saveTrail);
 		gui.addInput(this.config.tree, 'flowMul', { label: "flow", min: 0, max: 5, step: 0.001 }).on('change', (ev) => { this.saveConfig(); });
 
 		gui.addInput(this.config.tree, 'uTest_1').on('change', (ev) => { this.saveConfig(); });
@@ -546,7 +451,9 @@ export default class Grass extends Group {
 				uAnimationScatter: { value: this.config.tree.animation.scatter },
 				uInteractionMap: { value: this._interactionField.texture },
 				uInteractionEnabled: { value: this.config.tree.interaction.enabled ? 1 : 0 },
-				uInteractionMaxTilt: { value: this.config.tree.interaction.maxTilt },
+				uInteractionMaxTilt: { value: this.config.tree.interaction.tilt },
+				uInteractionOpenTime: { value: this.config.tree.interaction.open },
+				uInteractionCloseTime: { value: this.config.tree.interaction.close },
 				uInteractionWindowSize: { value: nextSpawnWidth },
 
 				uTest_1: { value: this.config.tree.uTest_1 },
@@ -555,18 +462,18 @@ export default class Grass extends Group {
 			},
 			vertexShader: `
 
-${require('./shaders/MorphMesh/noise.glsl')}
-${require('./shaders/helper/ease.glsl')}
-${require('./shaders/partials/perlin3d.glsl')}
-${require('./shaders/partials/perlin4d.glsl')}
-${require('./shaders/WorldField/field_core.glsl')}
+${require('./../shaders/MorphMesh/noise.glsl')}
+${require('./../shaders/helper/ease.glsl')}
+${require('./../shaders/partials/perlin3d.glsl')}
+${require('./../shaders/partials/perlin4d.glsl')}
+${require('./../shaders/WorldField/field_core.glsl')}
 
-${require('./shaders/MorphMesh/displace.glsl')}
-${require('./shaders/MorphMesh/displace_text.glsl')}
+${require('./../shaders/MorphMesh/displace.glsl')}
+${require('./../shaders/MorphMesh/displace_text.glsl')}
 
-			${require("./shaders/grass/vertex.glsl")}
+			${require("./../shaders/grass/vertex.glsl")}
 			`,
-			fragmentShader: require("./shaders/grass/fragment.glsl"),
+			fragmentShader: require("./../shaders/grass/fragment.glsl"),
 			// side: DoubleSide
 		});
 
@@ -601,7 +508,7 @@ ${require('./shaders/MorphMesh/displace_text.glsl')}
 		);
 	}
 
-	update(renderer: WebGLRenderer, delta: number, elapsed: number, morphMesh: MorphMesh, heroPos: Vector3 | null) {
+	update(renderer: WebGLRenderer, delta: number, elapsed: number, morphMesh: MorphMesh, heroInteraction: GrassInteractionState | null) {
 		this._normalizeConfig();
 		const enabled = this._isEnabled();
 		this.visible = enabled;
@@ -631,12 +538,12 @@ ${require('./shaders/MorphMesh/displace_text.glsl')}
 		this._flowOffset.set(flow.x, flow.z);
 		this.green_mat.uniforms.uFlowOffset.value.copy(this._flowOffset);
 
-		if (this.config.tree.interaction.enabled && heroPos) {
+		if (this.config.tree.interaction.enabled && heroInteraction) {
 			this._interactionField.update(
 				renderer,
 				delta,
 				elapsed,
-				heroPos,
+				heroInteraction,
 				this._flowOffset,
 				nextInteractionWidth,
 				this.config.tree.interaction,
@@ -660,8 +567,10 @@ ${require('./shaders/MorphMesh/displace_text.glsl')}
 		this.green_mat.uniforms.uAnimationSoftness.value = this.config.tree.animation.softness;
 		this.green_mat.uniforms.uAnimationScatter.value = this.config.tree.animation.scatter;
 		this.green_mat.uniforms.uInteractionMap.value = this._interactionField.texture;
-		this.green_mat.uniforms.uInteractionEnabled.value = (this.config.tree.interaction.enabled && heroPos) ? 1 : 0;
-		this.green_mat.uniforms.uInteractionMaxTilt.value = this.config.tree.interaction.maxTilt;
+		this.green_mat.uniforms.uInteractionEnabled.value = (this.config.tree.interaction.enabled && heroInteraction) ? 1 : 0;
+		this.green_mat.uniforms.uInteractionMaxTilt.value = this.config.tree.interaction.tilt;
+		this.green_mat.uniforms.uInteractionOpenTime.value = this.config.tree.interaction.open;
+		this.green_mat.uniforms.uInteractionCloseTime.value = this.config.tree.interaction.close;
 		this.green_mat.uniforms.uInteractionWindowSize.value = nextInteractionWidth;
 
 		this.green_mat.uniforms.uTest_1.value = this.config.tree.uTest_1;

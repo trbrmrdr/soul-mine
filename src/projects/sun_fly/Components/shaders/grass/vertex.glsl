@@ -1,4 +1,4 @@
-precision mediump float;
+precision highp float;
 uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
 attribute vec3 position;
@@ -20,6 +20,8 @@ uniform float uGrassWindowSize;
 uniform sampler2D uInteractionMap;
 uniform float uInteractionEnabled;
 uniform float uInteractionMaxTilt;
+uniform float uInteractionOpenTime;
+uniform float uInteractionCloseTime;
 uniform float uInteractionWindowSize;
 uniform float uAnimationDuration;
 uniform float uAnimationPause;
@@ -29,6 +31,8 @@ uniform float uAnimationScatter;
 uniform float uTest_1/* =0.5 */;
 uniform float uTest_2/* =1.2 */;
 uniform float uTest_3/* =0.44 */;
+
+const float PI = 3.14159265358979323846;
 
 
 // https://www.geeks3d.com/20141201/how-to-rotate-a-vertex-by-a-quaternion-in-glsl/
@@ -45,6 +49,21 @@ vec2 hash21(float n) {
         hash11(n + 0.173),
         hash11(n + 4.731)
     );
+}
+
+float interactionPhaseProgress(float age, float duration) {
+    if (duration <= 0.00001) {
+        return 1.0;
+    }
+    return saturate01(age / duration);
+}
+
+float interactionBendFromState(vec4 state) {
+    return max(0.0, state.z);
+}
+
+vec2 interactionDirFromState(vec4 state) {
+    return state.xy * 2.0 - 1.0;
 }
 
 // https://en.wikipedia.org/wiki/Slerp
@@ -170,9 +189,10 @@ void main() {
     if(uInteractionEnabled > 0.5) {
         float interactionWindowSize = max(grassWindowSize, uInteractionWindowSize);
         vec2 interactionUv = clamp(tOffset / interactionWindowSize + 0.5, 0.0, 1.0);
-        vec4 interactionSample = texture2D(uInteractionMap, interactionUv);
-        vec2 interactionDir = interactionSample.xy * 2.0 - 1.0;
+        vec4 interactionState = texture2D(uInteractionMap, interactionUv);
+        vec2 interactionDir = interactionDirFromState(interactionState);
         float interactionDirLen = length(interactionDir);
+        float interactionDirConfidence = smoothstep(0.02, 0.16, interactionDirLen);
 
         if(interactionDirLen > 0.01) {
             interactionDir /= interactionDirLen;
@@ -180,13 +200,30 @@ void main() {
             interactionDir = vec2(0.0);
         }
 
-        // Карта следа хранит целевую силу изгиба, а вершины получают её с усилением к кончику травинки.
-        float interactionStrength = clamp(interactionSample.z, 0.0, 1.0);
-        float bendByHeight = interactionStrength * pow(clamp(frc, 0.0, 1.0), 1.35);
+        // Карта trail теперь хранит стабильное состояние пикселя,
+        // а текущая сила изгиба вычисляется из возраста фазы open/close через easeInOut.
+        float interactionStrength = clamp(interactionBendFromState(interactionState), 0.0, 1.0);
+        // В местах, где направление поля почти зануляется фильтрацией,
+        // не даём нормализации превращать его в случайный рывок.
+        interactionStrength *= interactionDirConfidence;
+        // Короткая трава не должна уезжать так же сильно, как высокая.
+        // Поэтому максимальный tip-shift ограничиваем длиной самой травинки
+        // и сгибаем её поворотом вокруг корня, а не линейным растягиванием.
+        float bladeHeight = max(0.0001, _h * (1.0 + stretch));
+        float bladeHeightFactor = clamp(bladeHeight / 0.35, 0.12, 1.0);
+        float maxTipShift = min(uInteractionMaxTilt * bladeHeightFactor, bladeHeight * 0.82);
+        float bendAngle = atan(maxTipShift / bladeHeight) * interactionStrength;
+        vec3 bendAxis = vec3(interactionDir.y, 0.0, -interactionDir.x);
+        float bendAxisLen = length(bendAxis);
 
-        vPosition.x += interactionDir.x * uInteractionMaxTilt * bendByHeight;
-        vPosition.z += interactionDir.y * uInteractionMaxTilt * bendByHeight;
-        vPosition.y -= uInteractionMaxTilt * 0.18 * bendByHeight;
+        if(bendAxisLen > 0.0001 && bendAngle > 0.0001) {
+            bendAxis /= bendAxisLen;
+            vec4 interactionQuat = normalize(vec4(
+                bendAxis * sin(bendAngle * 0.5),
+                cos(bendAngle * 0.5)
+            ));
+            vPosition = rotateVectorByQuaternion(vPosition, interactionQuat);
+        }
     }
 
 //_____position
