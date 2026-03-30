@@ -73,7 +73,12 @@ float heightReactFactor(float heightAboveSurface, float reactHeight) {
     if (reactHeight <= 0.00001) {
         return height <= 0.00001 ? 1.0 : 0.0;
     }
-    return 1.0 - smoothstep(0.0, reactHeight, height);
+    // reactHeight is the full-strength contact height.
+    // We keep trail writing stable up to that altitude and only then
+    // start fading it out, otherwise jumps and small vertical motion
+    // kill the trail too aggressively.
+    float fadeSpan = max(0.12, reactHeight * 0.65);
+    return 1.0 - smoothstep(reactHeight, reactHeight + fadeSpan, height);
 }
 
 vec3 sampleStroke(vec2 pos, vec2 from, vec2 to) {

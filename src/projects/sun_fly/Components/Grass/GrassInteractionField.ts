@@ -176,6 +176,13 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             this._rebuildTargets(safeResolution);
         }
 
+        if (this._targets) {
+            for (const target of this._targets) {
+                target.texture.minFilter = LinearFilter;
+                target.texture.magFilter = LinearFilter;
+            }
+        }
+
         if (Math.abs(this._windowSize - safeWindow) > 0.0001) {
             this._windowSize = safeWindow;
             this._hasFrame = false;
