@@ -237,6 +237,32 @@ export class BaseHero extends Group {
         this.unbindInput();
     }
 
+    protected _disposeObjectTree(obj: Object3D | null, removeFromParent = true) {
+        if (!obj) return;
+
+        if (removeFromParent) {
+            obj.removeFromParent();
+        }
+
+        obj.traverse((it: Object3D) => {
+            //@ts-ignore
+            it.geometry?.dispose?.();
+
+            //@ts-ignore
+            const mat = it.material as Material | Material[] | undefined;
+            if (!mat) return;
+
+            if (Array.isArray(mat)) {
+                mat.forEach((material) => material?.dispose?.());
+                return;
+            }
+
+            mat.dispose?.();
+        });
+
+        obj.clear();
+    }
+
     protected mouseMove(target: EventTarget | null, cX: number, cY: number, down: boolean | null = null) {
         if (!this.canvas?.parentElement || !this.camera) return;
 

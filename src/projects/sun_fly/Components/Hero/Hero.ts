@@ -41,9 +41,8 @@ export class Hero extends BaseHero {
                 decayTime: 0.55,
             }
         },
-        debug: {
-            fromPos: new Vector3(),
-            toPos: new Vector3(22, 0, -22),
+        state: {
+            position: new Vector3(),
         },
         interaction: {
             dpos: new Vector3(0, -0.02, 0.16),
@@ -83,6 +82,8 @@ export class Hero extends BaseHero {
     private _modelYawTarget = 0;
     private readonly _heroCamera: HeroCamera;
     private readonly _heroModel: HeroModel;
+    private _interactionFolder: FolderApi | null = null;
+    private _lightFolder: FolderApi | null = null;
 
     init(group: Group, canvas: HTMLElement, camera: PerspectiveCamera) {
         this.parent = group;
@@ -100,7 +101,7 @@ export class Hero extends BaseHero {
         this._heroCamera.refresh({
             save: false,
             focus: this._getFocusPoint(),
-            targetOffset: this.confModel.focusOffset,
+            targetOffset: this.confModel.camera.focusOffset,
             debugVisible: this._isDebugExpanded(),
         });
     }
@@ -140,29 +141,22 @@ export class Hero extends BaseHero {
                 })
             )
         };
-        // this.position.set(this.confHero.debug.fromPos.x, this.confHero.debug.fromPos.y, this.confHero.debug.fromPos.z)
-
         this.helperBox.from.name = "helperBox_from"
         this.helperBox.from.castShadow = true;
 
-        this.helperBox.from.position.set(this.confHero.debug.fromPos.x, this.confHero.debug.fromPos.y, this.confHero.debug.fromPos.z)
+        this.helperBox.from.position.copy(this.confHero.state.position)
         //@ts-ignore
         this.helperBox.from.avail = true;
 
         this.helperBox.to.name = "helperBox_to"
         this.helperBox.to.castShadow = true;
-        this.helperBox.to.position.set(this.confHero.debug.toPos.x, this.confHero.debug.toPos.y, this.confHero.debug.toPos.z)
+        this.helperBox.to.position.copy(this.confHero.state.position)
         //@ts-ignore
         this.helperBox.to.avail = true;
         this.helperBox.interaction.name = "helperBox_interaction"
         this.helperBox.interaction.castShadow = true;
         //@ts-ignore
         this.helperBox.interaction.avail = true;
-
-        // console.log(this.confHero)
-        // debugger
-
-
 
         this.add(
             this.helperBox.from,
@@ -174,11 +168,11 @@ export class Hero extends BaseHero {
         this._surfaceAlignRoot.add(this._heroModel.root);
         this.helperBox.from.add(this._surfaceAlignRoot);
 
-        this._chageHero()
+        this._syncHeroState();
         this._heroCamera.refresh({
             save: false,
             focus: this._getFocusPoint(),
-            targetOffset: this.confModel.focusOffset,
+            targetOffset: this.confModel.camera.focusOffset,
             debugVisible: this._isDebugExpanded(),
         })
         this._syncDebugVisibility();
@@ -195,9 +189,8 @@ export class Hero extends BaseHero {
                 decayTime: 0.55,
             }
         };
-        const debug = heroAny.debug ?? {
-            fromPos: heroAny.fromPos ?? new Vector3(),
-            toPos: heroAny.toPos ?? new Vector3(22, 0, -22),
+        const state = heroAny.state ?? {
+            position: heroAny?.debug?.fromPos ?? heroAny.fromPos ?? new Vector3(),
         };
         const interaction = heroAny.interaction ?? {
             dpos: heroAny.dpos ?? new Vector3(0, -0.02, 0.16),
@@ -212,9 +205,8 @@ export class Hero extends BaseHero {
                     decayTime: Math.max(0.001, Number(movement?.air?.decayTime) || 0.55),
                 }
             },
-            debug: {
-                fromPos: objV3Get(debug.fromPos),
-                toPos: objV3Get(debug.toPos),
+            state: {
+                position: objV3Get(state.position),
             },
             interaction: {
                 dpos: objV3Get(interaction.dpos),
@@ -223,35 +215,50 @@ export class Hero extends BaseHero {
     }
 
     dispose() {
+        this._clearSurfaceDebug();
         this._heroCamera.dispose();
         this._heroModel.dispose();
         super.dispose();
     }
 
+    private _clearSurfaceDebug() {
+        if (!this._surfaceDebugObj) return;
+        this._disposeObjectTree(this._surfaceDebugObj);
+        this._surfaceDebugObj = null;
+    }
+
     private _getFocusPoint() {
-        return this.posHero.clone().add(objV3Get(this.confModel.focusOffset));
+        return this.posHero.clone().add(objV3Get(this.confModel.camera.focusOffset));
     }
 
     private _isDebugExpanded() {
         return !!Hero.guiFolder?.expanded;
     }
 
+    private _isInteractionDebugExpanded() {
+        return this._isDebugExpanded() && !!this._interactionFolder?.expanded;
+    }
+
+    private _isLightDebugExpanded() {
+        return this._isDebugExpanded() && !!this._lightFolder?.expanded;
+    }
+
     private _syncDebugVisibility() {
         const show = this._isDebugExpanded();
+        const showInteraction = this._isInteractionDebugExpanded();
         this.helperBox.from.visible = true;
         //@ts-ignore
         this.helperBox.from.material.opacity = show ? 1 : 0;
-        this.helperBox.to.visible = show;
+        this.helperBox.to.visible = showInteraction;
         //@ts-ignore
-        this.helperBox.to.material.opacity = show ? 1 : 0;
-        this.helperBox.interaction.visible = show;
+        this.helperBox.to.material.opacity = showInteraction ? 1 : 0;
+        this.helperBox.interaction.visible = showInteraction;
         //@ts-ignore
-        this.helperBox.interaction.material.opacity = show ? 0.95 : 0;
+        this.helperBox.interaction.material.opacity = showInteraction ? 0.95 : 0;
         this._heroCamera.setDebugVisible(show);
         this._heroModel.setDebugVisible(show);
-        if (!show && this._surfaceDebugObj) {
-            this._surfaceDebugObj.removeFromParent();
-            this._surfaceDebugObj = null;
+        if (!showInteraction) {
+            this._clearSurfaceDebug();
         }
     }
 
@@ -261,7 +268,7 @@ export class Hero extends BaseHero {
     }
 
     protected isLightHelperVisible(): boolean {
-        return !!Hero.guiFolder?.expanded;
+        return this._isLightDebugExpanded();
     }
 
     static guiFolder: FolderApi | null = null
@@ -277,42 +284,39 @@ export class Hero extends BaseHero {
 
         const cameraGuiContext = {
             getSceneCamera: () => this.camera,
-            modelConfig: this.confModel,
             getFocusPoint: () => this._getFocusPoint(),
-            onModelChange: this._changeModel,
         };
 
         this._heroCamera.initRootGUI(Hero.guiFolder, cameraGuiContext);
-        // Hero.guiFolder.addInput(this.confHero, 'direction', { min: 0, step: 0.001 }).on('change', this._chageHero);
-        
         Hero.guiFolder.addInput(this.confHero.movement, 'world_motion', {
             options: {
                 HERO_MOVE: "HERO_MOVE",
                 WORLD_SCROLL: "WORLD_SCROLL",
             }
-        }).on('change', this._chageHero);
-        Hero.guiFolder.addInput(this.confHero.movement, 'speed', { min: 0, step: 0.001 }).on('change', this._chageHero);
-        Hero.guiFolder.addInput(this.confHero.movement.air, 'accelTime', { min: 0.001, max: 4, step: 0.001 }).on('change', this._chageHero);
-        Hero.guiFolder.addInput(this.confHero.movement.air, 'decayTime', { min: 0.001, max: 6, step: 0.001 }).on('change', this._chageHero);
+        }).on('change', this._saveHeroConfig);
+        Hero.guiFolder.addInput(this.confHero.movement, 'speed', { min: 0, step: 0.001 }).on('change', this._saveHeroConfig);
+        Hero.guiFolder.addInput(this.confHero.movement.air, 'accelTime', { min: 0.001, max: 4, step: 0.001 }).on('change', this._saveHeroConfig);
+        Hero.guiFolder.addInput(this.confHero.movement.air, 'decayTime', { min: 0.001, max: 6, step: 0.001 }).on('change', this._saveHeroConfig);
 
-        const interactionFolder = Hero.guiFolder.addFolder({
+        const interactionFolder = this._interactionFolder = Hero.guiFolder.addFolder({
             title: "Interaction",
             expanded: false
+        }).on("fold", () => {
+            this._syncDebugVisibility();
         });
-        interactionFolder.addInput(this.confHero.interaction, 'dpos', { step: 0.01 }).on('change', this._chageHero);
+        interactionFolder.addInput(this.confHero.interaction, 'dpos', { step: 0.01 }).on('change', this._saveHeroConfig);
         this._heroCamera.initGUI(Hero.guiFolder, cameraGuiContext);
-        this._heroModel.initGUI(Hero.guiFolder, this._changeModel);
-
-        const debugFolder = Hero.guiFolder.addFolder({
-            title: "Debug",
-            expanded: false
+        this._heroModel.initGUI(Hero.guiFolder, {
+            onMountChange: this._changeModelMount,
+            onCameraChange: this._changeModelCamera,
         });
-        debugFolder.addInput(this.confHero.debug, 'fromPos', { step: 0.01 }).on('change', this._chageHero);
-        debugFolder.addInput(this.confHero.debug, 'toPos', { step: 0.01 }).on('change', this._chageHero);
 
-        const lightFolder = Hero.guiFolder.addFolder({
+        const lightFolder = this._lightFolder = Hero.guiFolder.addFolder({
             title: "Light",
             expanded: false
+        }).on("fold", () => {
+            this._initLight()
+            this._syncDebugVisibility();
         });
         const _light = () => {
             options.Set('hero_light_param', this.light_param);
@@ -338,20 +342,24 @@ export class Hero extends BaseHero {
     }
 
 
-    _chageHero = () => {
-        // debugger
-        this.confHero.debug.fromPos.copy(this.posHero)
-        this.helperBox.from.position.copy(this.confHero.debug.fromPos);
-        this.helperBox.to.position.copy(this.confHero.debug.toPos);
-        this.confHero = options.Set('confHero', this.confHero);
+    private _syncHeroState() {
+        this.confHero.state.position.copy(this.posHero);
     }
 
-    _changeModel = () => {
+    private _saveHeroConfig = () => {
+        options.Set('confHero', this.confHero);
+    }
+
+    private _changeModelMount = () => {
         this._heroModel.refresh(true);
+    }
+
+    private _changeModelCamera = () => {
+        this._heroModel.save();
         this._heroCamera.refresh({
             save: true,
             focus: this._getFocusPoint(),
-            targetOffset: this.confModel.focusOffset,
+            targetOffset: this.confModel.camera.focusOffset,
             debugVisible: this._isDebugExpanded(),
         });
     }
@@ -363,17 +371,12 @@ export class Hero extends BaseHero {
 
     _surfaceDebugObj: Group | null = null
     _updateSurfaceDebug(morphMesh: MorphMesh, camera: Camera, delta: number, intersection: Vector3, normal: Vector3) {
-        if (!this._isDebugExpanded()) {
-            if (this._surfaceDebugObj) {
-                this._surfaceDebugObj.removeFromParent();
-                this._surfaceDebugObj = null;
-            }
+        if (!this._isInteractionDebugExpanded()) {
+            this._clearSurfaceDebug();
             return;
         }
 
-        if (this._surfaceDebugObj) {
-            this._surfaceDebugObj.removeFromParent();
-        }
+        this._clearSurfaceDebug();
         this._surfaceDebugObj = new Group();
 
         // Показываем точку пересечения героя с поверхностью через helperBox
@@ -669,7 +672,7 @@ export class Hero extends BaseHero {
             camera,
             delta,
             focus,
-            this.confModel.focusOffset,
+            this.confModel.camera.focusOffset,
             this._isDebugExpanded()
         );
 
@@ -680,7 +683,7 @@ export class Hero extends BaseHero {
             morphMesh.tmpCameraPos = morphMesh.worldToLocal(morphMesh.tmpCameraPos)
         }
 
-        this._chageHero()
+        this._syncHeroState();
         this._updateSurfaceDebug(morphMesh, camera, delta, posInMesh, surfaceNormal);
     }
 

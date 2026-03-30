@@ -1,23 +1,49 @@
-import { AnimationAction, AnimationMixer, AxesHelper, Group, Object3D, Vector3 } from "three";
+import {
+    AnimationAction,
+    AnimationMixer,
+    AxesHelper,
+    BufferGeometry,
+    Group,
+    Line,
+    LineBasicMaterial,
+    Mesh,
+    MeshBasicMaterial,
+    Object3D,
+    SkeletonHelper,
+    SphereGeometry,
+    Vector3
+} from "three";
 import { FolderApi } from "tweakpane";
 
 import { options } from "../../options";
 import { objV3Get } from "../../../../helper/ThreeHelper";
 import { PI_HALF } from "../../../../helper/Math";
 
-export type HeroModelConfig = {
+export type HeroModelMountConfig = {
     position: Vector3;
     rotation: Vector3;
     scale: number;
+};
+
+export type HeroModelCameraConfig = {
     focusOffset: Vector3;
+};
+
+export type HeroModelConfig = {
+    mount: HeroModelMountConfig;
+    camera: HeroModelCameraConfig;
 };
 
 export class HeroModel {
     conf: HeroModelConfig = {
-        position: new Vector3(0, 0.5, 0),
-        rotation: new Vector3(0, PI_HALF, 0),
-        scale: 4,
-        focusOffset: new Vector3(0, 0, 0),
+        mount: {
+            position: new Vector3(0, 0.5, 0),
+            rotation: new Vector3(0, PI_HALF, 0),
+            scale: 4,
+        },
+        camera: {
+            focusOffset: new Vector3(0, 0, 0),
+        }
     };
 
     readonly root = new Group();
@@ -25,13 +51,31 @@ export class HeroModel {
     object: any = null;
     mixer: AnimationMixer | null = null;
 
-    private readonly _offsetRoot = new Group();
-    private readonly _baseAxesRoot = new Group();
-    private readonly _modelRoot = new Group();
-    private readonly _rawAxes = new AxesHelper(0.18);
-    private readonly _baseAxes = new AxesHelper(0.32);
+    private readonly _debugRoot = new Group();
+    private readonly _mountRoot = new Group();
+    private readonly _baseRotationRoot = new Group();
+    private readonly _scaleRoot = new Group();
+    private readonly _sceneRoot = new Group();
+    private readonly _zeroAxes = new AxesHelper(0.18);
+    private readonly _mountAxes = new AxesHelper(0.28);
+    private readonly _rawAxes = new AxesHelper(0.22);
+    private readonly _baseAxes = new AxesHelper(0.26);
+    private readonly _scaledAxes = new AxesHelper(0.22);
+    private readonly _mountLine = new Line(
+        new BufferGeometry().setFromPoints([new Vector3(), new Vector3()]),
+        new LineBasicMaterial({ color: "#ffd047" })
+    );
+    private readonly _zeroPoint = new Mesh(
+        new SphereGeometry(0.022),
+        new MeshBasicMaterial({ color: "#00d2ff" })
+    );
+    private readonly _mountPoint = new Mesh(
+        new SphereGeometry(0.026),
+        new MeshBasicMaterial({ color: "#ff8f40" })
+    );
 
     private _modelScene: Object3D | null = null;
+    private _skeletonHelper: SkeletonHelper | null = null;
     private _motionYaw = 0;
     private _activeAction: AnimationAction | null = null;
     private _lastAction: AnimationAction | null = null;
@@ -40,31 +84,60 @@ export class HeroModel {
     private _modelFolder: FolderApi | null = null;
 
     constructor() {
-        this.conf = options.Read("hero_confModel", this.conf, true);
-        this._normalizeConfig();
+        this.conf = this._createNormalizedConfig(
+            options.Read("hero_confModel", this.conf, true),
+        );
 
-        this._rawAxes.name = "hero_model_axes_raw";
-        this._baseAxes.name = "hero_model_axes_base";
+        this._zeroAxes.name = "hero_model_zero_axes";
+        this._mountAxes.name = "hero_model_mount_axes";
+        this._rawAxes.name = "hero_model_raw_axes";
+        this._baseAxes.name = "hero_model_base_axes";
+        this._scaledAxes.name = "hero_model_scaled_axes";
+        this._mountLine.name = "hero_model_mount_line";
+        this._zeroPoint.name = "hero_model_zero_point";
+        this._mountPoint.name = "hero_model_mount_point";
 
-        this.root.name = "hero_model_yaw_root";
-        this._offsetRoot.name = "hero_model_offset_root";
-        this._baseAxesRoot.name = "hero_model_base_axes_root";
-        this._modelRoot.name = "hero_model_root";
+        this.root.name = "hero_model_motion_yaw_root";
+        this._debugRoot.name = "hero_model_debug_root";
+        this._mountRoot.name = "hero_model_mount_root";
+        this._baseRotationRoot.name = "hero_model_base_rotation_root";
+        this._scaleRoot.name = "hero_model_scale_root";
+        this._sceneRoot.name = "hero_model_scene_root";
 
-        // Две системы осей:
-        // rawAxes показывают исходную ось загруженной модели,
-        // baseAxes показывают ось после наших базовых правок rotation/scale.
-        this.root.add(this._offsetRoot);
-        this._offsetRoot.add(this._rawAxes);
-        this._offsetRoot.add(this._baseAxesRoot);
-        this._offsetRoot.add(this._modelRoot);
-        this._baseAxesRoot.add(this._baseAxes);
+        // В debug показываем:
+        // zero point — локальный ноль героя,
+        // mount point — базовую точку привязки модели,
+        // raw axes — исходные оси загруженной сцены,
+        // skeleton — кости модели.
+        this.root.add(this._debugRoot);
+        this.root.add(this._mountRoot);
+        this._mountRoot.add(this._baseRotationRoot);
+        this._baseRotationRoot.add(this._scaleRoot);
+        this._scaleRoot.add(this._sceneRoot);
+
+        this._debugRoot.add(this._mountLine);
+        this._debugRoot.add(this._zeroAxes);
+        this._debugRoot.add(this._zeroPoint);
+        this._mountRoot.add(this._mountAxes);
+        this._mountRoot.add(this._mountPoint);
+        this._mountRoot.add(this._rawAxes);
+        this._baseRotationRoot.add(this._baseAxes);
+        this._scaleRoot.add(this._scaledAxes);
 
         this._syncAxesVisible();
         this._applyTransform();
     }
 
-    initGUI(rootFolder: FolderApi, onChange: () => void) {
+    initGUI(
+        rootFolder: FolderApi,
+        {
+            onMountChange,
+            onCameraChange,
+        }: {
+            onMountChange: () => void;
+            onCameraChange: () => void;
+        }
+    ) {
         this._modelFolder = rootFolder.addFolder({
             title: "Model",
             expanded: false
@@ -72,15 +145,19 @@ export class HeroModel {
             this._syncAxesVisible();
         });
 
-        this._modelFolder.addInput(this.conf, "position", { step: 0.01 }).on("change", () => {
-            onChange();
+        const mountFolder = this._modelFolder.addFolder({
+            title: "Mount",
+            expanded: true
         });
-        this._modelFolder.addInput(this.conf, "rotation", { step: 0.01 }).on("change", () => {
-            onChange();
+        mountFolder.addInput(this.conf.mount, "position", { step: 0.01 }).on("change", onMountChange);
+        mountFolder.addInput(this.conf.mount, "rotation", { step: 0.01 }).on("change", onMountChange);
+        mountFolder.addInput(this.conf.mount, "scale", { min: 0.001, step: 0.01 }).on("change", onMountChange);
+
+        const cameraFolder = this._modelFolder.addFolder({
+            title: "Camera",
+            expanded: false
         });
-        this._modelFolder.addInput(this.conf, "scale", { min: 0.001, step: 0.01 }).on("change", () => {
-            onChange();
-        });
+        cameraFolder.addInput(this.conf.camera, "focusOffset", { step: 0.01 }).on("change", onCameraChange);
     }
 
     load(object: any) {
@@ -89,8 +166,8 @@ export class HeroModel {
         const scene = (object as any).scene as Object3D | undefined;
         this._modelScene = scene ?? object;
         this._modelScene.removeFromParent();
-        this._modelRoot.clear();
-        this._modelRoot.add(this._modelScene);
+        this._sceneRoot.clear();
+        this._sceneRoot.add(this._modelScene);
 
         this.mixer = new AnimationMixer(this.root);
         this._animationActions.clear();
@@ -102,6 +179,7 @@ export class HeroModel {
             this._animationActions.set(anim.name, this.mixer!.clipAction(anim, this.root));
         });
 
+        this._rebuildSkeletonHelper();
         this._applyTransform();
         this.setAction();
         this._syncAxesVisible();
@@ -118,20 +196,24 @@ export class HeroModel {
         this.mixer = null;
         this.object = null;
         this._modelScene = null;
-        this._modelRoot.clear();
+        this._removeSkeletonHelper();
+        this._sceneRoot.clear();
     }
 
     refresh(save = true) {
-        this._normalizeConfig();
+        this._normalizeConfigInPlace();
         this._applyTransform();
 
         if (save) {
-            this.conf = options.Set("hero_confModel", this.conf);
-            this._normalizeConfig();
-            this._applyTransform();
+            this._saveConfig();
         }
 
         this._syncAxesVisible();
+    }
+
+    save() {
+        this._normalizeConfigInPlace();
+        this._saveConfig();
     }
 
     setDebugVisible(show: boolean) {
@@ -161,34 +243,95 @@ export class HeroModel {
         this._activeAction.play();
     }
 
-    private _normalizeConfig() {
-        this.conf = {
-            position: objV3Get(this.conf.position),
-            rotation: objV3Get(this.conf.rotation),
-            scale: Math.max(0.001, Number(this.conf.scale) || 1),
-            focusOffset: objV3Get(this.conf.focusOffset),
+    private _createNormalizedConfig(source: any): HeroModelConfig {
+        const mount = source?.mount ?? source ?? {};
+        const camera = source?.camera ?? source ?? {};
+
+        return {
+            mount: {
+                position: objV3Get(mount.position ?? source?.position ?? new Vector3(0, 0.5, 0)),
+                rotation: objV3Get(mount.rotation ?? source?.rotation ?? new Vector3(0, PI_HALF, 0)),
+                scale: Math.max(0.001, Number(mount.scale ?? source?.scale) || 4),
+            },
+            camera: {
+                focusOffset: objV3Get(camera.focusOffset ?? source?.focusOffset ?? new Vector3()),
+            }
         };
     }
 
-    private _applyTransform() {
-        const pos = objV3Get(this.conf.position);
-        const rot = objV3Get(this.conf.rotation);
-        const scale = Math.max(0.001, Number(this.conf.scale) || 1);
+    private _normalizeConfigInPlace() {
+        const next = this._createNormalizedConfig(this.conf);
+        this.conf.mount.position.copy(next.mount.position);
+        this.conf.mount.rotation.copy(next.mount.rotation);
+        this.conf.mount.scale = next.mount.scale;
+        this.conf.camera.focusOffset.copy(next.camera.focusOffset);
+    }
 
-        this._offsetRoot.position.copy(pos);
-        this._baseAxesRoot.rotation.set(rot.x, 0, rot.z);
-        this._modelRoot.rotation.set(rot.x, 0, rot.z);
-        this._modelRoot.scale.set(scale, scale, scale);
+    private _applyTransform() {
+        const pos = objV3Get(this.conf.mount.position);
+        const rot = objV3Get(this.conf.mount.rotation);
+        const scale = Math.max(0.001, Number(this.conf.mount.scale) || 1);
+
+        this._mountRoot.position.copy(pos);
+        this._baseRotationRoot.rotation.set(rot.x, 0, rot.z);
+        this._scaleRoot.scale.set(scale, scale, scale);
+        this._syncDebugGeometry();
         this._applyYaw();
     }
 
     private _applyYaw() {
-        this.root.rotation.set(0, this._motionYaw + this.conf.rotation.y, 0);
+        this.root.rotation.set(0, this._motionYaw + this.conf.mount.rotation.y, 0);
+    }
+
+    private _syncDebugGeometry() {
+        const points = [
+            new Vector3(),
+            objV3Get(this.conf.mount.position),
+        ];
+        this._mountLine.geometry.setFromPoints(points);
+    }
+
+    private _removeSkeletonHelper() {
+        if (!this._skeletonHelper) return;
+        this._skeletonHelper.removeFromParent();
+        this._skeletonHelper = null;
+    }
+
+    private _rebuildSkeletonHelper() {
+        this._removeSkeletonHelper();
+        if (!this._modelScene) return;
+
+        let hasSkinnedMesh = false;
+        this._modelScene.traverse((child) => {
+            if ((child as any).isSkinnedMesh) {
+                hasSkinnedMesh = true;
+            }
+        });
+
+        if (!hasSkinnedMesh) return;
+
+        this._skeletonHelper = new SkeletonHelper(this._modelScene);
+        this._skeletonHelper.name = "hero_model_skeleton_helper";
+        this._debugRoot.add(this._skeletonHelper);
+    }
+
+    private _saveConfig() {
+        options.Set("hero_confModel", this.conf);
     }
 
     private _syncAxesVisible() {
         const show = this._rootDebugVisible && !!this._modelFolder?.expanded;
+        this._debugRoot.visible = show;
         this._rawAxes.visible = show;
         this._baseAxes.visible = show;
+        this._scaledAxes.visible = show;
+        this._zeroAxes.visible = show;
+        this._mountAxes.visible = show;
+        this._mountLine.visible = show;
+        this._zeroPoint.visible = show;
+        this._mountPoint.visible = show;
+        if (this._skeletonHelper) {
+            this._skeletonHelper.visible = show;
+        }
     }
 }

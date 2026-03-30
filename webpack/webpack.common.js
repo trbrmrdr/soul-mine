@@ -69,6 +69,7 @@ module.exports = {
         // clean: true,
 
         filename: 'bundle.js',
+        chunkFilename: 'assets_gen/chunks/[name].js',
         // filename: '[name].js',
         path: path.resolve(__dirname, './../public/'),
     },  

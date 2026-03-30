@@ -8,11 +8,7 @@ import { MorphMesh } from "../MorphMesh/MorphMesh";
 
 type HeroCameraGuiContext = {
     getSceneCamera: () => PerspectiveCamera;
-    modelConfig: {
-        focusOffset: Vector3;
-    };
     getFocusPoint: () => Vector3;
-    onModelChange: () => void;
 };
 
 type HeroCameraDebugFactory = {
@@ -61,6 +57,8 @@ export class HeroCamera {
     private readonly _tmpOcclusionProbe = new Vector3();
     private _cameraIsDragging = false;
     private _isWheelBound = false;
+    private _rootDebugVisible = false;
+    private _cameraFolder: FolderApi | null = null;
     private _liftTween = {
         active: false,
         fromY: 0,
@@ -84,8 +82,8 @@ export class HeroCamera {
 
     dispose() {
         this._unbindWheel();
+        this._clearDebugGroup();
         this._debugGroup.removeFromParent();
-        this._debugGroup.clear();
     }
 
     initRootGUI(rootFolder: FolderApi, context: HeroCameraGuiContext) {
@@ -95,16 +93,18 @@ export class HeroCamera {
     }
 
     initGUI(rootFolder: FolderApi, context: HeroCameraGuiContext) {
-        const cameraFolder = rootFolder.addFolder({
+        const cameraFolder = this._cameraFolder = rootFolder.addFolder({
             title: "Camera",
             expanded: false
+        }).on("fold", () => {
+            this.setDebugVisible(this._rootDebugVisible);
         });
 
         const onCameraChange = () => {
             this.refresh({
                 save: true,
                 focus: context.getFocusPoint(),
-                targetOffset: context.modelConfig.focusOffset,
+                targetOffset: this.conf.target,
                 debugVisible: rootFolder.expanded,
             });
         };
@@ -115,7 +115,6 @@ export class HeroCamera {
             max: this.confConst.radiusMax,
             step: 0.01
         }).on("change", onCameraChange);
-        cameraFolder.addInput(context.modelConfig, "focusOffset", { step: 0.01 }).on("change", context.onModelChange);
 
         const cameraCollisionFolder = cameraFolder.addFolder({
             title: "Collision",
@@ -150,20 +149,31 @@ export class HeroCamera {
             this._saveConfig();
         }
 
+        this._rootDebugVisible = debugVisible;
+
         if (!this.conf.enable) {
             this._cameraIsDragging = false;
             this._resetLiftTween();
         }
 
+        const showDebug = this._isDebugVisible(debugVisible);
         if (focus) {
-            this._syncDebugPreview(focus, debugVisible);
+            this._syncDebugPreview(focus, showDebug);
         } else {
-            this._debugGroup.visible = debugVisible;
+            this._debugGroup.visible = showDebug;
+            if (!showDebug) {
+                this._clearDebugGroup();
+            }
         }
     }
 
     setDebugVisible(show: boolean) {
-        this._debugGroup.visible = show;
+        this._rootDebugVisible = show;
+        const visible = this._isDebugVisible(show);
+        this._debugGroup.visible = visible;
+        if (!visible) {
+            this._clearDebugGroup();
+        }
     }
 
     onDown(point: Vector2) {
@@ -339,7 +349,7 @@ export class HeroCamera {
 
         const cameraPos = (cameraPosCurrent ?? this.posPhys ?? this.pos ?? this._calcOrbitCameraPos(focus)).clone();
         const orbitPos = (cameraPosOrbit ?? this._calcOrbitCameraPos(focus)).clone();
-        this._debugGroup.clear();
+        this._clearDebugGroup();
         this._debugGroup.add(this._debugFactory.makeLine(focus, cameraPos, "#55ff44", 0.01));
         this._debugGroup.add(this._debugFactory.makeSphere(focus, 0.015, "#3afc78"));
         this._debugGroup.add(this._debugFactory.makeSphere(cameraPos, 0.02, "#b744ff"));
@@ -347,6 +357,40 @@ export class HeroCamera {
             this._debugGroup.add(this._debugFactory.makeLine(cameraPos, orbitPos, "#ffd047", 0.006));
             this._debugGroup.add(this._debugFactory.makeSphere(orbitPos, 0.014, "#ffd047"));
         }
+    }
+
+    private _isDebugVisible(rootVisible = this._rootDebugVisible) {
+        return !!rootVisible && !!this._cameraFolder?.expanded;
+    }
+
+    private _clearDebugGroup() {
+        while (this._debugGroup.children.length) {
+            const child = this._debugGroup.children[this._debugGroup.children.length - 1];
+            this._debugGroup.remove(child);
+            this._disposeDebugObject(child);
+        }
+    }
+
+    private _disposeDebugObject(obj: Object3D | null) {
+        if (!obj) return;
+
+        obj.traverse((it: Object3D) => {
+            //@ts-ignore
+            it.geometry?.dispose?.();
+
+            //@ts-ignore
+            const mat = it.material;
+            if (!mat) return;
+
+            if (Array.isArray(mat)) {
+                mat.forEach((material) => material?.dispose?.());
+                return;
+            }
+
+            mat.dispose?.();
+        });
+
+        obj.clear();
     }
 
     private _calcOrbitCameraPos(focus: Vector3) {
