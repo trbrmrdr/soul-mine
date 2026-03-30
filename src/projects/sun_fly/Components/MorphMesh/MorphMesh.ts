@@ -2,6 +2,7 @@ import { Camera, Color, Mesh, ShaderMaterial, Vector2, Vector3 } from "three";
 import * as THREE from 'three';
 
 import { normalizeMorphMeshSurfaceConfig, windowModeToSize } from "../../config";
+import { addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
 import { monkeyPatch } from "../../../../helper/ShaderHelpers";
 import { objV3Get } from "../../../../helper/ThreeHelper";
 import { Hero } from "../Hero/Hero";
@@ -400,6 +401,7 @@ vec2 getSurfaceNormalStep() {
             uniforms.uDistortionStrength.value = this.config.shaderMat.uDistortionStrength;
             uniforms.uDisplacementFrequency.value = this.config.shaderMat.uDisplacementFrequency;
             uniforms.uDisplacementStrength.value = this.config.shaderMat.uDisplacementStrength;
+            uniforms.speed.value.copy(this.config.shaderMat.speed);
         });
 
         this._lastMaterialConfigKey = nextKey;
@@ -415,7 +417,7 @@ vec2 getSurfaceNormalStep() {
         this.config.shaderMat.metalness = mat.uniforms.metalness?.value ?? this.config.shaderMat.metalness;
         this.config.shaderMat.amplitude = mat.uniforms.amplitude.value;
         this.config.shaderMat.frequency = mat.uniforms.frequency.value;
-        this.config.shaderMat.speed.copy((mat.uniforms.speed.value as Vector2));
+        this.config.shaderMat.speed.copy(mat.uniforms.speed.value);
 
         this.config.shaderMat.cameraDens = mat.uniforms.cameraDens.value;
         this.config.shaderMat.cameraDensDepth = mat.uniforms.cameraDensDepth.value;
@@ -508,6 +510,35 @@ vec2 getSurfaceNormalStep() {
         this.worldField.applyScroll(move);
     }
 
+    private _preserveFieldPhaseOnSpeedChange(prevSpeed: Vector2, nextSpeed: Vector2, time: number) {
+        const t = Number(time) || 0;
+        if (Math.abs(t) <= 0.000001) return;
+
+        // Компенсация фазы шума: при смене speed сохраняем текущий phaseWorld,
+        // чтобы поверхность не телепортировалась.
+        this.fieldOffset.x += t * (nextSpeed.x - prevSpeed.x);
+        this.fieldOffset.y -= t * (nextSpeed.y - prevSpeed.y);
+        this.worldField.wrapFieldOffset();
+    }
+
+    setFlowDirectionWorld(directionWorld: Vector3) {
+        const speedVec = this.config.shaderMat.speed;
+        const mag = speedVec.length();
+        if (mag <= 0.000001) return;
+
+        const dx = Number(directionWorld.x) || 0;
+        const dz = Number(directionWorld.z) || 0;
+        const len = Math.hypot(dx, dz);
+        if (len <= 0.000001) return;
+
+        const prevSpeed = speedVec.clone();
+        speedVec.set((dx / len) * mag, (dz / len) * mag);
+        this._preserveFieldPhaseOnSpeedChange(prevSpeed, speedVec, this.worldField.time);
+        this._forEachSurfaceMaterial(material => {
+            material.uniforms.speed.value.copy(speedVec);
+        });
+    }
+
     syncFieldState(time = this.worldField.time, target: Vector3 = this.worldField.confCameraTarget) {
         this._ensureSurfaceLayout();
         this._syncWorldFieldState(time, target);
@@ -583,6 +614,12 @@ vec2 getSurfaceNormalStep() {
             this.saveConfig();
         };
         const updateWorldRuntime = () => {
+            const prevSpeed = this.worldField.speed.clone();
+            this._preserveFieldPhaseOnSpeedChange(
+                prevSpeed,
+                this.config.shaderMat.speed,
+                this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : this.worldField.time,
+            );
             this._materialConfigDirty = true;
             this._applyShaderConfigToMaterials();
             this.syncFieldState(
@@ -620,6 +657,40 @@ vec2 getSurfaceNormalStep() {
             max: 200,
             step: 1,
         }).on('change', rebuildSurfaceGeometry);
+        addConfigDescriptionList({
+            folder: folderWaver,
+            expanded: false,
+            items: [
+                {
+                    name: "enable",
+                    desc: "Включает или скрывает всю поверхность MorphMesh.",
+                },
+                {
+                    name: "wirframe",
+                    desc: "Показывает материал поверхности в wireframe для отладки сетки.",
+                },
+                {
+                    name: "ch_size",
+                    desc: "Полный размер окна поверхности в чанках. Это весь квадрат, который реально строится вокруг героя.",
+                },
+                {
+                    name: "ch_size_c",
+                    desc: "Размер центральной зоны в чанках. Внутри неё используется повышенная детализация center res.",
+                },
+                {
+                    name: "center res",
+                    desc: "Разрешение геометрии центральных чанков. Больше = плотнее сетка и дороже построение.",
+                },
+                {
+                    name: "outer res",
+                    desc: "Разрешение внешнего кольца чанков. Обычно ниже center res, чтобы удешевить дальнюю поверхность.",
+                },
+                {
+                    name: "Правило center/outer",
+                    desc: "Сначала строится полный квадрат ch_size, затем внутри него выделяется центральный квадрат ch_size_c. На границе между ними используется transition-геометрия.",
+                },
+            ],
+        });
 
         folderWaver.addInput(this.config.shaderMat, 'dTime', { step: 0.001, min: -1, max: 100, }).on('change', updateWorldRuntime);
         folderWaver.addInput(this.config.shaderMat, 'metalness', { label: 'metalness', min: 0, max: 1 }).on('change', updateMaterialOnly);

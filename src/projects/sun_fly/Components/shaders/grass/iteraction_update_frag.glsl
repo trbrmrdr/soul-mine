@@ -14,6 +14,8 @@ uniform float uRadius;
 uniform float uSoftness;
 uniform float uScatter;
 uniform float uCenterBack;
+uniform float uReactHeight;
+uniform float uHeightAboveSurface;
 uniform float uTime;
 
 float hash12(vec2 p) {
@@ -64,6 +66,14 @@ float riseValue(float current, float target, float timeSec, float deltaTime) {
     }
     float stepT = min(deltaTime / timeSec, 1.0);
     return min(target, mix(current, target, easeOutCubic01(stepT)));
+}
+
+float heightReactFactor(float heightAboveSurface, float reactHeight) {
+    float height = max(0.0, heightAboveSurface);
+    if (reactHeight <= 0.00001) {
+        return height <= 0.00001 ? 1.0 : 0.0;
+    }
+    return 1.0 - smoothstep(0.0, reactHeight, height);
 }
 
 vec3 sampleStroke(vec2 pos, vec2 from, vec2 to) {
@@ -145,6 +155,7 @@ void main() {
     }
 
     float stamp = bestStroke.z;
+    stamp *= heightReactFactor(uHeightAboveSurface, uReactHeight);
     vec2 stampDir = bestStroke.xy;
     float stampDirLen = length(stampDir);
     if (stampDirLen > 0.01) {

@@ -22,6 +22,7 @@ export type GrassInteractionState = {
     position: Vector3;
     forward: Vector3;
     up: Vector3;
+    heightAboveSurface: number;
 };
 
 export type HeroMotionDebugVector = {
@@ -37,6 +38,9 @@ export type HeroMotionConfig = {
     };
     can_fly: boolean;
     slope_lift: number;
+    surface: {
+        align_h: number;
+    };
     move: {
         world_motion: MotionMode;
         move_speed: number;
@@ -126,6 +130,7 @@ export class HeroMotion {
         position: new Vector3(),
         forward: new Vector3(0, 0, 1),
         up: new Vector3(0, 1, 0),
+        heightAboveSurface: 0,
     };
     private readonly _interactionRight = new Vector3();
 
@@ -166,6 +171,7 @@ export class HeroMotion {
     private _modelYawTarget = 0;
     private _surfaceCarryVelocity = 0;
     private _lastSurfaceHeight = Number.NaN;
+    private _lastInteractionSurfaceHeight = Number.NaN;
     private _lastTakeoffPressId = 0;
     private _nextAirJumpAt = 0;
     private _jumpCount = 0;
@@ -183,7 +189,6 @@ export class HeroMotion {
     private readonly _modelTurnSmooth = 8;
     private readonly _surfaceTiltSmooth = 10;
     private readonly _groundAttachEpsilon = 0.01;
-    private readonly _airAlignDistance = 0.7;
 
     constructor() {
         const source = options.Read("confHero", this.conf, true);
@@ -204,6 +209,7 @@ export class HeroMotion {
 
         this._motionFolder.addInput(this.conf, "can_fly", { label: "can_fly" }).on("change", onChange);
         this._motionFolder.addInput(this.conf, "slope_lift", { label: "slope_lift", min: 0, max: 4, step: 0.001 }).on("change", onChange);
+        this._motionFolder.addInput(this.conf.surface, "align_h", { label: "align_h", min: 0.001, max: 8, step: 0.001 }).on("change", onChange);
         addConfigDescriptionList({
             folder: this._motionFolder,
             expanded: false,
@@ -215,6 +221,10 @@ export class HeroMotion {
                 {
                     name: "slope_lift",
                     desc: "Коэффициент автоматического подброса при сходе с восходящего склона.",
+                },
+                {
+                    name: "align_h",
+                    desc: "Высота (h), в пределах которой наклон героя плавно смешивается: у земли 100% нормали поверхности, выше h — 0%.",
                 },
             ],
         });
@@ -435,6 +445,7 @@ export class HeroMotion {
         const intersection = surfacePoints[0];
         const normal = this._resolveSurfaceNormal(surfacePoints, morphMesh, heroPos);
         const surfaceHeight = intersection.y;
+        this._lastInteractionSurfaceHeight = surfaceHeight;
 
         this._updateSurfaceCarry(surfaceHeight, delta);
 
@@ -497,6 +508,9 @@ export class HeroMotion {
             .addScaledVector(this._interactionRight, dpos.x)
             .addScaledVector(this._interactionState.up, dpos.y)
             .addScaledVector(this._interactionState.forward, dpos.z);
+        this._interactionState.heightAboveSurface = Number.isFinite(this._lastInteractionSurfaceHeight)
+            ? Math.max(0, this._interactionState.position.y - this._lastInteractionSurfaceHeight)
+            : 0;
 
         return this._interactionState;
     }
@@ -508,6 +522,9 @@ export class HeroMotion {
             },
             can_fly: true,
             slope_lift: 0.9,
+            surface: {
+                align_h: 0.7,
+            },
             move: {
                 world_motion: "WORLD_SCROLL",
                 move_speed: 0.3,
@@ -548,6 +565,14 @@ export class HeroMotion {
         }
         if (source?.slope_lift != null) {
             this.conf.slope_lift = Number(source.slope_lift);
+        }
+        if (source?.surface && typeof source.surface === "object") {
+            if (source.surface.align_h != null) {
+                this.conf.surface.align_h = Number(source.surface.align_h);
+            }
+        }
+        if (source?.align_h != null) {
+            this.conf.surface.align_h = Number(source.align_h);
         }
 
         if (source?.move && typeof source.move === "object") {
@@ -637,6 +662,7 @@ export class HeroMotion {
         this.conf.spawn.position.copy(objV3Get(this.conf.spawn.position));
         this.conf.can_fly = !!this.conf.can_fly;
         this.conf.slope_lift = Math.max(0, this._readNumber(this.conf.slope_lift, 0.9));
+        this.conf.surface.align_h = Math.max(0.001, this._readNumber(this.conf.surface?.align_h, 0.7));
 
         this.conf.move.world_motion = this.conf.move.world_motion === "HERO_MOVE" ? "HERO_MOVE" : "WORLD_SCROLL";
         this.conf.move.move_speed = Math.max(0, this._readNumber(this.conf.move.move_speed, 0.3));
@@ -917,7 +943,8 @@ export class HeroMotion {
         if (this._isGrounded) {
             this._surfaceBlendNormal.copy(normal);
         } else {
-            const t = 1 - Math.min(1, Math.max(0, (heroY - surfaceHeight) / this._airAlignDistance));
+            const alignH = Math.max(0.001, this._readNumber(this.conf.surface?.align_h, 0.7));
+            const t = 1 - Math.min(1, Math.max(0, (heroY - surfaceHeight) / alignH));
             this._surfaceBlendNormal.copy(this._worldUp).lerp(normal, t);
             if (this._surfaceBlendNormal.lengthSq() <= 0.000001) {
                 this._surfaceBlendNormal.copy(this._worldUp);
