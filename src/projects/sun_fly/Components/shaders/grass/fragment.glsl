@@ -4,6 +4,7 @@ uniform sampler2D alphaMap;
 varying vec2 vUv;
 varying float frc;
 varying float vAnimationPulse;
+varying float vInteractionStrength;
 
 uniform vec4 uColor_B;
 uniform vec4 uColor_T;
@@ -15,12 +16,16 @@ uniform vec4 uOutlineGlowColor;
 uniform float uAnimationEnabled;
 uniform vec4 uAnimationColor;
 uniform float uAnimationMix;
+uniform float uInteractionThin;
 
 void main() {
     float alpha = texture2D(alphaMap, vUv).r;
     float alphaCutoff = 0.15;
     float alphaSoftness = 0.02;
-    float fillMask = smoothstep(alphaCutoff - alphaSoftness, alphaCutoff + alphaSoftness, alpha);
+    float interactionThin = clamp(vInteractionStrength * uInteractionThin, 0.0, 0.75);
+    float thinBias = mix(1.0, 0.58, clamp(frc, 0.0, 1.0));
+    float dynamicCutoff = alphaCutoff + interactionThin * 0.32 * thinBias;
+    float fillMask = smoothstep(dynamicCutoff - alphaSoftness, dynamicCutoff + alphaSoftness, alpha);
 
     if(fillMask <= 0.001) {
         discard;
@@ -28,8 +33,8 @@ void main() {
 
     float outlineWidth = max(uOutlineWidth, 0.001);
     float outlineInnerMask = smoothstep(
-        alphaCutoff + outlineWidth - alphaSoftness,
-        alphaCutoff + outlineWidth + alphaSoftness,
+        dynamicCutoff + outlineWidth - alphaSoftness,
+        dynamicCutoff + outlineWidth + alphaSoftness,
         alpha
     );
     float outlineMask = clamp(fillMask - outlineInnerMask, 0.0, 1.0);

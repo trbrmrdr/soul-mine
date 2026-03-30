@@ -11,8 +11,8 @@ import * as noise from '../../../_grass/helper/perlin.js';
 import { multiplyQuaternions } from "../../../../helper/GeometryMath";
 import options from "../../options";
 import { FolderApi } from "tweakpane";
-import { easeInOutExpo, easeOutCirc, ftHalf } from "../../../../helper/Easing";
-import { conf_many, normalizeChSize, setSizeMany } from "../../config";
+import { easeInOutExpo, easeOutCirc, ftHalf, smoothStep01 } from "../../../../helper/Easing";
+import { conf_many, normalizeChSize } from "../../config";
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { Box } from "../../../../../Resources/ExamplePencilLines/src/pencil-lines/Box";
 import { hexToVec4Color } from "../../../../helper/ThreeHelper";
@@ -22,7 +22,7 @@ import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldFie
 import { getChunkWindowWidth } from "../ChunkHelper";
 import { GrassInteractionField } from "./GrassInteractionField";
 import type { GrassInteractionState } from "../Hero/Hero";
-import { GrassTrailConfigModel } from "./GrassTrailConfig";
+import { GRASS_TRAIL_LIMITS, GrassTrailConfigModel } from "./GrassTrailConfig";
 
 export default class Grass extends Group {
 
@@ -41,6 +41,9 @@ export default class Grass extends Group {
 		tree: {
 			enabled: true,
 			ch_size: 1,
+			ch_size_c: 1,
+			prt_grass: conf_many.CNT_PARTICLES_GRASS ?? 100 * 100 * 14,
+			prt_grass_out: conf_many.CNT_PARTICLES_GRASS_OUT ?? 100 * 100 * 4,
 			w: 0.005, h: 0.37,
 			fill: true,
 			color_b: "#290271",
@@ -75,11 +78,22 @@ export default class Grass extends Group {
 		options.Set('gras_config', this.config);
 	}
 
+	private _normalizeParticleCount(value: unknown, fallback: number, min = 0) {
+		const n = Number(value);
+		if (!Number.isFinite(n)) return Math.max(min, Math.floor(fallback));
+		return Math.max(min, Math.floor(n));
+	}
+
 	private _normalizeConfig() {
 		this.config.tree.enabled = this.config.tree.enabled !== false;
 		this.config.tree.ch_size = normalizeChSize(this.config.tree.ch_size, 1);
+		this.config.tree.ch_size_c = normalizeChSize(this.config.tree.ch_size_c, 1);
 		this.config.tree.fill = this.config.tree.fill !== false;
 		const treeAny = this.config.tree as any;
+		if (treeAny.prt_grass == null) treeAny.prt_grass = conf_many.CNT_PARTICLES_GRASS ?? 100 * 100 * 14;
+		if (treeAny.prt_grass_out == null) treeAny.prt_grass_out = conf_many.CNT_PARTICLES_GRASS_OUT ?? 100 * 100 * 4;
+		treeAny.prt_grass = this._normalizeParticleCount(treeAny.prt_grass, conf_many.CNT_PARTICLES_GRASS ?? 1000, 0);
+		treeAny.prt_grass_out = this._normalizeParticleCount(treeAny.prt_grass_out, conf_many.CNT_PARTICLES_GRASS_OUT ?? 0, 0);
 		if (treeAny.color_b == null) treeAny.color_b = treeAny.color_1 ?? "#290271";
 		if (treeAny.color_t == null) treeAny.color_t = treeAny.color_2 ?? "#290271";
 		delete treeAny.color_1;
@@ -166,6 +180,8 @@ export default class Grass extends Group {
 	static guiFolder: FolderApi | null = null
 	private _grassMesh: Mesh | null = null;
 	private _spawnWidth = 100;
+	private _centerSpawnWidth = 100;
+	private _chunkWorldSize = 1;
 	private _layoutKey = "";
 	private _interactionField: GrassInteractionField;
 
@@ -184,6 +200,11 @@ export default class Grass extends Group {
 		});
 		gui.addInput(this.config.tree, "ch_size", { label: "ch_size", min: 1, max: 31, step: 2 }).on('change', () => {
 			this.config.tree.ch_size = normalizeChSize(this.config.tree.ch_size, 1);
+			this.saveConfig();
+			this._layoutKey = "";
+		});
+		gui.addInput(this.config.tree, "ch_size_c", { label: "ch_size_c", min: 1, max: 31, step: 2 }).on('change', () => {
+			this.config.tree.ch_size_c = normalizeChSize(this.config.tree.ch_size_c, 1);
 			this.saveConfig();
 			this._layoutKey = "";
 		});
@@ -214,6 +235,10 @@ export default class Grass extends Group {
 					desc: "Размер окна чанка травы. Чем больше значение, тем шире область инстансов вокруг героя.",
 				},
 				{
+					name: "ch_size_c",
+					desc: "Размер центральной зоны травы. Между центром и outer кольцом автоматически строится overlap-band для более мягкого перехода плотности.",
+				},
+				{
 					name: "w / h",
 					desc: "Ширина и базовая высота одной травинки до шейдерных изгибов.",
 				},
@@ -231,7 +256,11 @@ export default class Grass extends Group {
 				},
 				{
 					name: "prt_grass",
-					desc: "Количество инстансов травы в текущем окне. Больше = плотнее слой и выше нагрузка.",
+					desc: "Количество инстансов травы в центральной зоне ch_size_c.",
+				},
+				{
+					name: "prt_grass_out",
+					desc: "Количество инстансов травы во внешнем кольце между ch_size_c и ch_size.",
 				},
 				{
 					name: "uTest_1 / uTest_2 / uTest_3",
@@ -346,19 +375,19 @@ export default class Grass extends Group {
 			this.saveConfig();
 		};
 		interactionFolder.addInput(trail, 'enabled', { label: 'enable' }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'ch_size', { label: 'ch_size', min: 1, max: 31, step: 2 }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'resolution', { min: 10, max: 512, step: 1 }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'radius', { min: 0.01, max: 3, step: 0.001 }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'softness', { min: 0.001, max: 3, step: 0.001 }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'scatter', { min: 0, max: 1, step: 0.001 }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'center_back', { label: 'c_back', min: 0, max: 0.95, step: 0.001 }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'react_height', { label: 'r_height', min: 0, max: 10, step: 0.01 }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'tilt', { min: 0, max: 2.5, step: 0.001 }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'open', { label: 'open', min: 0, max: 10, step: 0.01 }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'close', { label: 'close', min: 0, max: 60, step: 0.01 }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'ch_size', { label: 'ch_size', min: GRASS_TRAIL_LIMITS.ch_size.min, max: GRASS_TRAIL_LIMITS.ch_size.max, step: GRASS_TRAIL_LIMITS.ch_size.step }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'resolution', { min: GRASS_TRAIL_LIMITS.resolution.min, max: GRASS_TRAIL_LIMITS.resolution.max, step: GRASS_TRAIL_LIMITS.resolution.step }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'radius', { min: GRASS_TRAIL_LIMITS.radius.min, max: GRASS_TRAIL_LIMITS.radius.max, step: GRASS_TRAIL_LIMITS.radius.step }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'softness', { min: GRASS_TRAIL_LIMITS.softness.min, max: GRASS_TRAIL_LIMITS.softness.max, step: GRASS_TRAIL_LIMITS.softness.step }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'scatter', { min: GRASS_TRAIL_LIMITS.scatter.min, max: GRASS_TRAIL_LIMITS.scatter.max, step: GRASS_TRAIL_LIMITS.scatter.step }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'center_back', { label: 'c_back', min: GRASS_TRAIL_LIMITS.center_back.min, max: GRASS_TRAIL_LIMITS.center_back.max, step: GRASS_TRAIL_LIMITS.center_back.step }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'react_height', { label: 'r_height', min: GRASS_TRAIL_LIMITS.react_height.min, max: GRASS_TRAIL_LIMITS.react_height.max, step: GRASS_TRAIL_LIMITS.react_height.step }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'tilt', { min: GRASS_TRAIL_LIMITS.tilt.min, max: GRASS_TRAIL_LIMITS.tilt.max, step: GRASS_TRAIL_LIMITS.tilt.step }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'open', { label: 'open', min: GRASS_TRAIL_LIMITS.open.min, max: GRASS_TRAIL_LIMITS.open.max, step: GRASS_TRAIL_LIMITS.open.step }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'close', { label: 'close', min: GRASS_TRAIL_LIMITS.close.min, max: GRASS_TRAIL_LIMITS.close.max, step: GRASS_TRAIL_LIMITS.close.step }).on('change', saveTrail);
 		interactionFolder.addInput(trailPreview, 'enabled', { label: 'preview' }).on('change', saveTrail);
-		interactionFolder.addInput(trailPreview, 'height', { label: 'p_height', min: 0.1, max: 10, step: 0.01 }).on('change', saveTrail);
-		interactionFolder.addInput(trailPreview, 'opacity', { label: 'p_opacity', min: 0.05, max: 1, step: 0.01 }).on('change', saveTrail);
+		interactionFolder.addInput(trailPreview, 'height', { label: 'p_height', min: GRASS_TRAIL_LIMITS.previewHeight.min, max: GRASS_TRAIL_LIMITS.previewHeight.max, step: GRASS_TRAIL_LIMITS.previewHeight.step }).on('change', saveTrail);
+		interactionFolder.addInput(trailPreview, 'opacity', { label: 'p_opacity', min: GRASS_TRAIL_LIMITS.previewOpacity.min, max: GRASS_TRAIL_LIMITS.previewOpacity.max, step: GRASS_TRAIL_LIMITS.previewOpacity.step }).on('change', saveTrail);
 		addConfigDescriptionList({
 			folder: interactionFolder,
 			expanded: false,
@@ -393,7 +422,7 @@ export default class Grass extends Group {
 				},
 				{
 					name: "r_height",
-					desc: "Максимальная высота реакции trail. Чем выше герой над поверхностью относительно этого порога, тем слабее новый след пишется в карту.",
+					desc: "Высота полного контакта. До этого порога новый trail пишется в карту с полной силой, выше начинает плавно затухать.",
 				},
 				{
 					name: "tilt",
@@ -419,8 +448,14 @@ export default class Grass extends Group {
 		gui.addInput(this.config.tree, 'uTest_2').on('change', (ev) => { this.saveConfig(); });
 		gui.addInput(this.config.tree, 'uTest_3').on('change', (ev) => { this.saveConfig(); });
 
-		gui.addInput(conf_many, "CNT_PARTICLES_GRASS", { label: "prt_grass", min: 100, max: 1e+6, step: 1 }).on('change', (ev) => {
-			setSizeMany({ CNT_PARTICLES_GRASS: ev.value });
+		gui.addInput(this.config.tree, "prt_grass", { label: "prt_grass", min: 0, max: 1e+6, step: 1 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+			this._layoutKey = "";
+		})
+		gui.addInput(this.config.tree, "prt_grass_out", { label: "prt_grass_out", min: 0, max: 1e+6, step: 1 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
 			this._layoutKey = "";
 		})
 
@@ -440,10 +475,16 @@ export default class Grass extends Group {
 	}
 
 	offsets_start = [];
-	initWeed(width = 100, particles = conf_many.CNT_PARTICLES_GRASS): Group {
+	initWeed(
+		width = 100,
+		particlesCenter = this.config.tree.prt_grass,
+		particlesOuter = this.config.tree.prt_grass_out
+	): Group {
 		const nextSpawnWidth = Math.max(1, Number(width) || 1);
-		const nextLayoutKey = `${particles}|${nextSpawnWidth.toFixed(6)}`;
+		const centerSpawnWidth = Math.min(nextSpawnWidth, Math.max(1, Number(this._centerSpawnWidth) || 1));
+		const nextLayoutKey = `${particlesCenter}|${particlesOuter}|${nextSpawnWidth.toFixed(6)}|${centerSpawnWidth.toFixed(6)}`;
 		this._spawnWidth = nextSpawnWidth;
+		this._centerSpawnWidth = centerSpawnWidth;
 		this._layoutKey = nextLayoutKey;
 		this.visible = this._isEnabled();
 		if (!this._isEnabled()) {
@@ -469,6 +510,7 @@ export default class Grass extends Group {
 
 		this.offsets_start = [];
 		var orientations = [];
+		var regionRects = [];
 		var stretches = [];
 		var halfRootAngleSin = [];
 		var halfRootAngleCos = [];
@@ -481,14 +523,49 @@ export default class Grass extends Group {
 		//The min and max angle for the growth direction (in radians)
 		var min = -0.35;
 		var max = 0.35;
+		const safeCenterParticles = Math.max(0, Math.floor(Number(particlesCenter) || 0));
+		const rawOuterParticles = Math.max(0, Math.floor(Number(particlesOuter) || 0));
+		const fullHalf = nextSpawnWidth * 0.5;
+		const centerHalf = Math.min(fullHalf, centerSpawnWidth * 0.5);
+		const hasOuterRing = centerHalf < fullHalf - 0.0001;
+		const safeOuterParticles = hasOuterRing ? rawOuterParticles : 0;
+		const totalParticles = safeCenterParticles + safeOuterParticles;
+		// Center and outer ring must stay spatially stable inside the same grass window.
+		// Overlapping wrap regions make those zones visibly drift as separate sectors,
+		// so each region keeps its own non-overlapping wrap bounds.
+		const sideStripHalfX = Math.max(0.0001, (fullHalf - centerHalf) * 0.5);
+		const sideStripHalfZ = Math.max(0.0001, fullHalf);
+		const sideStripCenterOffsetX = centerHalf + sideStripHalfX;
+		const topBottomStripHalfX = Math.max(0.0001, centerHalf);
+		const topBottomStripHalfZ = Math.max(0.0001, (fullHalf - centerHalf) * 0.5);
+		const topBottomStripCenterOffsetZ = centerHalf + topBottomStripHalfZ;
+		const verticalStripWeight = fullHalf / Math.max(fullHalf + centerHalf, 0.0001);
 
 		//For each instance of the grass blade
-		for (var i = 0; i < particles; i++) {
+		for (var i = 0; i < totalParticles; i++) {
 			//Offset of the roots
-			x = Math.random() * nextSpawnWidth - nextSpawnWidth / 2;
-			z = Math.random() * nextSpawnWidth - nextSpawnWidth / 2;
+			if (i < safeCenterParticles) {
+				x = Math.random() * centerSpawnWidth - centerSpawnWidth / 2;
+				z = Math.random() * centerSpawnWidth - centerSpawnWidth / 2;
+				regionRects.push(0, 0, centerHalf, centerHalf);
+			} else {
+				const useVerticalStrip = Math.random() < verticalStripWeight;
+				if (useVerticalStrip) {
+					const isLeft = Math.random() < 0.5;
+					const centerX = isLeft ? -sideStripCenterOffsetX : sideStripCenterOffsetX;
+					x = centerX + (Math.random() * 2 - 1) * sideStripHalfX;
+					z = (Math.random() * 2 - 1) * sideStripHalfZ;
+					regionRects.push(centerX, 0, sideStripHalfX, sideStripHalfZ);
+				} else {
+					const isTop = Math.random() < 0.5;
+					const centerZ = isTop ? -topBottomStripCenterOffsetZ : topBottomStripCenterOffsetZ;
+					x = (Math.random() * 2 - 1) * topBottomStripHalfX;
+					z = centerZ + (Math.random() * 2 - 1) * topBottomStripHalfZ;
+					regionRects.push(0, centerZ, topBottomStripHalfX, topBottomStripHalfZ);
+				}
+			}
 			// y = this.getYPosition(x, z);
-			this.offsets_start.push(x, y, z);
+			this.offsets_start.push(x, 0, z);
 
 			//@ts-checkDefine random growth directions
 			//Rotate around Y
@@ -540,12 +617,14 @@ export default class Grass extends Group {
 		}
 
 		var offsetAttribute = new InstancedBufferAttribute(new Float32Array(this.offsets_start), 3);
+		var regionRectAttribute = new InstancedBufferAttribute(new Float32Array(regionRects), 4);
 		var stretchAttribute = new InstancedBufferAttribute(new Float32Array(stretches), 1);
 		var halfRootAngleSinAttribute = new InstancedBufferAttribute(new Float32Array(halfRootAngleSin), 1);
 		var halfRootAngleCosAttribute = new InstancedBufferAttribute(new Float32Array(halfRootAngleCos), 1);
 		var orientationAttribute = new InstancedBufferAttribute(new Float32Array(orientations), 4);
 
 		instanced_geometry.setAttribute('offset', offsetAttribute);
+		instanced_geometry.setAttribute('regionRect', regionRectAttribute);
 		instanced_geometry.setAttribute('orientation', orientationAttribute);
 		instanced_geometry.setAttribute('stretch', stretchAttribute);
 		instanced_geometry.setAttribute('halfRootAngleSin', halfRootAngleSinAttribute);
@@ -605,6 +684,7 @@ export default class Grass extends Group {
 				uInteractionMaxTilt: { value: this.config.tree.interaction.tilt },
 				uInteractionOpenTime: { value: this.config.tree.interaction.open },
 				uInteractionCloseTime: { value: this.config.tree.interaction.close },
+				uInteractionThin: { value: 0.0 },
 				uInteractionWindowSize: { value: nextSpawnWidth },
 
 				uTest_1: { value: this.config.tree.uTest_1 },
@@ -648,8 +728,33 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 	}
 
 	_flowOffset = new Vector2()
+	_interactionScrollOffset = new Vector2()
 	private _getWindowWidth(morphMesh: MorphMesh) {
 		return getChunkWindowWidth(morphMesh.worldField, this.config.tree.ch_size, 1);
+	}
+
+	private _getCenterWindowWidth(morphMesh: MorphMesh) {
+		return Math.min(
+			this._getWindowWidth(morphMesh),
+			getChunkWindowWidth(morphMesh.worldField, this.config.tree.ch_size_c, 1)
+		);
+	}
+
+	private _getGrassMaxDensity(windowWidth: number, centerWidth: number) {
+		const safeWindowWidth = Math.max(0.0001, Number(windowWidth) || 0.0001);
+		const safeCenterWidth = Math.min(safeWindowWidth, Math.max(0.0001, Number(centerWidth) || 0.0001));
+		const centerArea = Math.max(0.0001, safeCenterWidth * safeCenterWidth);
+		const fullArea = Math.max(0.0001, safeWindowWidth * safeWindowWidth);
+		const outerArea = Math.max(0.0001, fullArea - centerArea);
+		const centerDensity = this.config.tree.prt_grass / centerArea;
+		const outerDensity = this.config.tree.prt_grass_out / outerArea;
+		return Math.max(centerDensity, outerDensity);
+	}
+
+	private _getInteractionThin(windowWidth: number, centerWidth: number) {
+		const density = this._getGrassMaxDensity(windowWidth, centerWidth);
+		const t = smoothStep01((density - 18) / (92 - 18));
+		return Math.min(0.34, t * 0.34);
 	}
 
 	private _getInteractionWindowWidth(morphMesh: MorphMesh) {
@@ -668,12 +773,16 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 			return;
 		}
 
+		this._chunkWorldSize = Math.max(1, Number(morphMesh.worldField.chunkConfig.chunkSize) || 1);
 		const nextSpawnWidth = this._getWindowWidth(morphMesh);
+		const nextCenterSpawnWidth = this._getCenterWindowWidth(morphMesh);
 		const nextInteractionWidth = this._getInteractionWindowWidth(morphMesh);
-		const nextLayoutKey = `${conf_many.CNT_PARTICLES_GRASS}|${nextSpawnWidth.toFixed(6)}`;
+		const nextInteractionThin = this._getInteractionThin(nextSpawnWidth, nextCenterSpawnWidth);
+		const nextLayoutKey = `${this.config.tree.prt_grass}|${this.config.tree.prt_grass_out}|${nextSpawnWidth.toFixed(6)}|${nextCenterSpawnWidth.toFixed(6)}`;
+		this._centerSpawnWidth = nextCenterSpawnWidth;
 		if (!this.green_mat || this._layoutKey !== nextLayoutKey) {
 			try {
-				this.initWeed(nextSpawnWidth, conf_many.CNT_PARTICLES_GRASS);
+				this.initWeed(nextSpawnWidth, this.config.tree.prt_grass, this.config.tree.prt_grass_out);
 			} catch (ex) {
 				console.error("Grass rebuild failed", ex);
 				this._layoutKey = nextLayoutKey;
@@ -689,13 +798,18 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		this._flowOffset.set(flow.x, flow.z);
 		this.green_mat.uniforms.uFlowOffset.value.copy(this._flowOffset);
 
+		// Trail must follow real environment motion:
+		// autonomous world flow + hero scroll, but without camera-target anchoring.
+		const interactionShift = morphMesh.worldField.getEnvironmentShiftWorld(this.config.tree.flowMul);
+		this._interactionScrollOffset.set(interactionShift.x, interactionShift.z);
+
 		if (this.config.tree.interaction.enabled && heroInteraction) {
 			this._interactionField.update(
 				renderer,
 				delta,
 				elapsed,
 				heroInteraction,
-				this._flowOffset,
+				this._interactionScrollOffset,
 				nextInteractionWidth,
 				this.config.tree.interaction,
 			);
@@ -722,6 +836,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		this.green_mat.uniforms.uInteractionMaxTilt.value = this.config.tree.interaction.tilt;
 		this.green_mat.uniforms.uInteractionOpenTime.value = this.config.tree.interaction.open;
 		this.green_mat.uniforms.uInteractionCloseTime.value = this.config.tree.interaction.close;
+		this.green_mat.uniforms.uInteractionThin.value = nextInteractionThin;
 		this.green_mat.uniforms.uInteractionWindowSize.value = nextInteractionWidth;
 
 		this.green_mat.uniforms.uTest_1.value = this.config.tree.uTest_1;

@@ -3,6 +3,7 @@ uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
 attribute vec3 position;
 attribute vec3 offset;
+attribute vec4 regionRect;
 attribute vec2 uv;
 attribute vec4 orientation;
 attribute float halfRootAngleSin;
@@ -13,6 +14,7 @@ uniform float _h;
 varying vec2 vUv;
 varying float frc;
 varying float vAnimationPulse;
+varying float vInteractionStrength;
 
 uniform vec4 uColor;
 uniform vec2 uFlowOffset;
@@ -115,10 +117,13 @@ void main() {
     // frc = easeOutSine(frc);
 
     // frc = 1.;
+    vInteractionStrength = 0.0;
 
     // Flow transport of grass roots (keeps count fixed and gives endless motion).
     float grassWindowSize = max(1.0, uGrassWindowSize);
-    vec2 tOffset = sm_path(offset.xz + uFlowOffset, vec2(grassWindowSize * 0.5) );
+    vec2 regionCenter = regionRect.xy;
+    vec2 regionHalfSize = max(regionRect.zw, vec2(0.0001));
+    vec2 tOffset = sm_path(offset.xz + uFlowOffset - regionCenter, regionHalfSize) + regionCenter;
 
     float tTime = time * uTest_1;
     float pulseDuration = max(0.1, uAnimationDuration);
@@ -192,27 +197,28 @@ void main() {
         vec4 interactionState = texture2D(uInteractionMap, interactionUv);
         vec2 interactionDir = interactionDirFromState(interactionState);
         float interactionDirLen = length(interactionDir);
-        float interactionDirConfidence = smoothstep(0.02, 0.16, interactionDirLen);
+        float interactionDirConfidence = smoothstep(0.0005, 0.05, interactionDirLen);
 
-        if(interactionDirLen > 0.01) {
+        if(interactionDirLen > 0.0001) {
             interactionDir /= interactionDirLen;
         } else {
-            interactionDir = vec2(0.0);
+            interactionDir = vec2(0.0, -1.0);
         }
 
         // Карта trail теперь хранит стабильное состояние пикселя,
         // а текущая сила изгиба вычисляется из возраста фазы open/close через easeInOut.
         float interactionStrength = clamp(interactionBendFromState(interactionState), 0.0, 1.0);
-        // В местах, где направление поля почти зануляется фильтрацией,
-        // не даём нормализации превращать его в случайный рывок.
-        interactionStrength *= interactionDirConfidence;
+        // Большой radius и плотная трава не должны визуально "съедать" силу trail.
+        // Поэтому слабая уверенность в направлении больше не обнуляет bend,
+        // а только слегка смягчает его.
+        interactionStrength *= mix(0.72, 1.0, interactionDirConfidence);
+        vInteractionStrength = interactionStrength;
         // Короткая трава не должна уезжать так же сильно, как высокая.
-        // Поэтому максимальный tip-shift ограничиваем длиной самой травинки
-        // и сгибаем её поворотом вокруг корня, а не линейным растягиванием.
+        // Поэтому силу отклонения масштабируем по высоте травинки,
+        // но tilt должен оставаться реальной непрерывной силой, а не почти bool-порогом.
         float bladeHeight = max(0.0001, _h * (1.0 + stretch));
         float bladeHeightFactor = clamp(bladeHeight / 0.35, 0.12, 1.0);
-        float maxTipShift = min(uInteractionMaxTilt * bladeHeightFactor, bladeHeight * 0.82);
-        float bendAngle = atan(maxTipShift / bladeHeight) * interactionStrength;
+        float bendAngle = min(1.35, uInteractionMaxTilt * bladeHeightFactor) * interactionStrength;
         vec3 bendAxis = vec3(interactionDir.y, 0.0, -interactionDir.x);
         float bendAxisLen = length(bendAxis);
 

@@ -155,6 +155,7 @@ interface ConfMany {
     CNT_PARTICLES_t?: number | null;
     CNT_PARTICLES_b?: number | null;
     CNT_PARTICLES_GRASS?: number | null;
+    CNT_PARTICLES_GRASS_OUT?: number | null;
     px?: number | null;
     DR?: number | null;
     width_plane_half?: number | null;
@@ -166,6 +167,7 @@ var conf_many = {
     CNT_PARTICLES_t: 100 * 100,
     CNT_PARTICLES_b: 100 * 100,
     CNT_PARTICLES_GRASS: 100 * 100 * 14,
+    CNT_PARTICLES_GRASS_OUT: 100 * 100 * 4,
 
     DR: 200,
     width_plane_half: -1
@@ -349,6 +351,7 @@ export function setSizeMany(conf: ConfMany = null) {
     if (conf?.CNT_PARTICLES_t != null) conf_many.CNT_PARTICLES_t = normalizeInt(conf.CNT_PARTICLES_t, conf_many.CNT_PARTICLES_t, 1, 100000000);
     if (conf?.CNT_PARTICLES_b != null) conf_many.CNT_PARTICLES_b = normalizeInt(conf.CNT_PARTICLES_b, conf_many.CNT_PARTICLES_b, 1, 100000000);
     if (conf?.CNT_PARTICLES_GRASS != null) conf_many.CNT_PARTICLES_GRASS = normalizeInt(conf.CNT_PARTICLES_GRASS, conf_many.CNT_PARTICLES_GRASS, 1, 100000000);
+    if (conf?.CNT_PARTICLES_GRASS_OUT != null) conf_many.CNT_PARTICLES_GRASS_OUT = normalizeInt(conf.CNT_PARTICLES_GRASS_OUT, conf_many.CNT_PARTICLES_GRASS_OUT, 0, 100000000);
     if (conf?.DR != null) conf_many.DR = normalizeInt(conf.DR, conf_many.DR, 1, 100000000);
 
     // Legacy bridge: старые вызовы setSizeMany({ width_plane / RESOLUTION }) остаются рабочими,

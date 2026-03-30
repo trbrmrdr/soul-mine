@@ -440,6 +440,20 @@ export class WorldField {
         );
     }
 
+    getEnvironmentShiftWorld(mult = 1, out: Vector3 = new Vector3()): Vector3 {
+        // For history/trail layers we need real environment motion only:
+        // autonomous world flow + scroll from hero movement.
+        // Camera target anchoring is a rendering concern and must not advect history maps.
+        const phaseX = this.time * this.speed.x - this.fieldOffset.x;
+        const phaseY = this.time * this.speed.y + this.fieldOffset.y;
+
+        return out.set(
+            (-phaseX) * mult,
+            0,
+            (+phaseY) * mult
+        );
+    }
+
     getWorldPeriod() {
         return this._fieldWrapHalf() * 2;
     }
