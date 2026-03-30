@@ -25,13 +25,8 @@ export type HeroModelMountConfig = {
     scale: number;
 };
 
-export type HeroModelCameraConfig = {
-    focusOffset: Vector3;
-};
-
 export type HeroModelConfig = {
     mount: HeroModelMountConfig;
-    camera: HeroModelCameraConfig;
 };
 
 export class HeroModel {
@@ -41,9 +36,6 @@ export class HeroModel {
             rotation: new Vector3(0, PI_HALF, 0),
             scale: 4,
         },
-        camera: {
-            focusOffset: new Vector3(0, 0, 0),
-        }
     };
 
     readonly root = new Group();
@@ -132,10 +124,8 @@ export class HeroModel {
         rootFolder: FolderApi,
         {
             onMountChange,
-            onCameraChange,
         }: {
             onMountChange: () => void;
-            onCameraChange: () => void;
         }
     ) {
         this._modelFolder = rootFolder.addFolder({
@@ -152,12 +142,6 @@ export class HeroModel {
         mountFolder.addInput(this.conf.mount, "position", { step: 0.01 }).on("change", onMountChange);
         mountFolder.addInput(this.conf.mount, "rotation", { step: 0.01 }).on("change", onMountChange);
         mountFolder.addInput(this.conf.mount, "scale", { min: 0.001, step: 0.01 }).on("change", onMountChange);
-
-        const cameraFolder = this._modelFolder.addFolder({
-            title: "Camera",
-            expanded: false
-        });
-        cameraFolder.addInput(this.conf.camera, "focusOffset", { step: 0.01 }).on("change", onCameraChange);
     }
 
     load(object: any) {
@@ -245,7 +229,6 @@ export class HeroModel {
 
     private _createNormalizedConfig(source: any): HeroModelConfig {
         const mount = source?.mount ?? source ?? {};
-        const camera = source?.camera ?? source ?? {};
 
         return {
             mount: {
@@ -253,9 +236,6 @@ export class HeroModel {
                 rotation: objV3Get(mount.rotation ?? source?.rotation ?? new Vector3(0, PI_HALF, 0)),
                 scale: Math.max(0.001, Number(mount.scale ?? source?.scale) || 4),
             },
-            camera: {
-                focusOffset: objV3Get(camera.focusOffset ?? source?.focusOffset ?? new Vector3()),
-            }
         };
     }
 
@@ -264,7 +244,6 @@ export class HeroModel {
         this.conf.mount.position.copy(next.mount.position);
         this.conf.mount.rotation.copy(next.mount.rotation);
         this.conf.mount.scale = next.mount.scale;
-        this.conf.camera.focusOffset.copy(next.camera.focusOffset);
     }
 
     private _applyTransform() {

@@ -1,6 +1,4 @@
-
 import "./../styles/style.scss";
-
 
 import * as THREE from 'three';
 import { BaseApp } from "./base/BaseApp";
@@ -43,130 +41,218 @@ window['apps']['WorkAtr'] = WorkAtr;
 // window['apps']['Octopus'] = Octopus;
 window['apps']['Sun-Flye'] = SunFlyApp;
 
-const div_root_proj = document.querySelector(".projects")
-const div_root_btns = document.querySelector(".buttons-proj")
+const div_root_proj = document.querySelector(".projects") as HTMLElement;
+const div_root_btns = document.querySelector(".buttons-proj") as HTMLElement;
+const appKeys = Object.keys(window['apps']);
 
-// S.clear();
+const TRANSITION_HIDE_MS = 420;
+let transitionCanvas: HTMLCanvasElement | null = null;
+let transitionHideTm: number | null = null;
+let switchingProject = false;
 
-var name_ruun_proj = S.Get("name_ruun_proj", "Letaiz")
-if (name_ruun_proj == "ShadowFluid") {
-    name_ruun_proj = "Letaiz";
+function getTransitionCanvas() {
+    if (transitionCanvas) return transitionCanvas;
+
+    transitionCanvas = document.createElement('canvas');
+    transitionCanvas.className = 'project-switch-overlay';
+    document.body.appendChild(transitionCanvas);
+    return transitionCanvas;
 }
-// name_ruun_proj = "Work";
 
-// (div_root_btns as HTMLElement).style.display = "none";
+function showCanvasTransition(sourceCanvas: HTMLCanvasElement | null) {
+    if (!(sourceCanvas instanceof HTMLCanvasElement)) return;
+
+    try {
+        const overlay = getTransitionCanvas();
+        const ctx = overlay.getContext('2d', { alpha: true });
+        if (!ctx) return;
+
+        const width = Math.max(window.innerWidth, 1);
+        const height = Math.max(window.innerHeight, 1);
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        overlay.width = Math.max(1, Math.floor(width * dpr));
+        overlay.height = Math.max(1, Math.floor(height * dpr));
+        overlay.style.width = `${width}px`;
+        overlay.style.height = `${height}px`;
+
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+        ctx.drawImage(sourceCanvas, 0, 0, width, height);
+
+        if (transitionHideTm != null) {
+            clearTimeout(transitionHideTm);
+            transitionHideTm = null;
+        }
+
+        overlay.classList.remove('fade-out');
+        overlay.classList.add('show');
+    } catch (ex) {
+        console.log(ex);
+    }
+}
+
+function hideCanvasTransition() {
+    if (!transitionCanvas) return;
+
+    const overlay = transitionCanvas;
+    if (transitionHideTm != null) {
+        clearTimeout(transitionHideTm);
+    }
+
+    overlay.classList.add('fade-out');
+    transitionHideTm = window.setTimeout(() => {
+        const ctx = overlay.getContext('2d');
+        ctx?.clearRect(0, 0, overlay.width, overlay.height);
+        overlay.classList.remove('show');
+        overlay.classList.remove('fade-out');
+        transitionHideTm = null;
+    }, TRANSITION_HIDE_MS);
+}
+
+function applyAppTheme(application: BaseApp | null | undefined) {
+    if (!application) return;
+
+    document.body.style.backgroundColor = application.backColor;
+
+    //@ts-ignore
+    document.body.style.scrollbarColor = application.scrollColor;
+    //@ts-ignore
+    document.body.style.scrollbarFaceColor = application.scrollColor;
+    //@ts-ignore
+    document.body.style.scrollbarArrowColor = application.scrollColor;
+    //@ts-ignore
+    document.body.style.scrollbarTrackColor = application.scrollColor;
+    //@ts-ignore
+    document.body.style.scrollbarShadowColor = application.scrollColor;
+    //@ts-ignore
+    document.body.style.scrollbarHighlightColor = application.scrollColor;
+    //@ts-ignore
+    document.body.style.scrollbar3dlightColor = application.scrollColor;
+    //@ts-ignore
+    document.body.style.scrollbarDarkshadowColor = application.scrollColor;
+}
+
+var name_ruun_proj = S.Get("name_ruun_proj", appKeys[0] || "Sun-Flye");
+if (name_ruun_proj == "ShadowFluid" || !window['apps'][name_ruun_proj]) {
+    name_ruun_proj = appKeys[0] || name_ruun_proj;
+}
+
 class BtnProj {
-    name = ""
-    hasStart = false
-    application: BaseApp
-    canvas: HTMLElement
-    projHtmlEl: HTMLElement
+    name = "";
+    hasStart = false;
+    application: BaseApp | null = null;
+    canvas: HTMLCanvasElement | null = null;
+    projHtmlEl: HTMLElement;
+    div_btn: HTMLElement | null = null;
+    proc = false;
+
     constructor(projHtmlEl: HTMLElement) {
         this.projHtmlEl = projHtmlEl;
-        this.name = projHtmlEl.dataset['name']
-        // this.hasStart =  projHtmlEl.dataset['start'] == 'true'
+        this.name = projHtmlEl.dataset['name'] || "";
         this.hasStart = this.name == name_ruun_proj;
-        this.canvas = projHtmlEl.querySelectorAll("canvas")[0] as HTMLElement
-        // console.log(this.name, name_ruun_proj, projHtmlEl, this.canvas)
-        // if (!this.canvas) {
-        //     debugger
-        // }
+        this.canvas = projHtmlEl.querySelector("canvas") as HTMLCanvasElement | null;
+
         if (this.hasStart) {
-            this.start()
+            this.start();
         } else {
             projHtmlEl.style.display = "none";
         }
     }
+
     stop() {
         this.projHtmlEl.style.display = "none";
         this.application?.dispose();
-        this.div_btn?.classList.remove("sel")
-
+        this.application = null;
+        this.div_btn?.classList.remove("sel");
     }
-    div_btn: HTMLElement
-    proc = false;
+
     start() {
-        if (this.proc) return;
-        this.proc = true
-        this.div_btn = document.querySelector(`.buttons-proj [data-name="${this.name}"]`)
+        if (this.proc || switchingProject || curr === this || !this.canvas) return;
 
-        // console.log(this.div_btn)
+        this.div_btn = document.querySelector(`.buttons-proj [data-name="${this.name}"]`);
 
-        // debugger
         if (this.name == "ShadowFluid") {
             window.location.href = '/shadow_fluid/';
             return;
         }
-        const _tcurr = this;
-        setTimeout(() => {
-            try {
-                curr?.stop();
-                // visibleLoader(true)
-                this.projHtmlEl.style.display = "";
 
-                // var click_div = div_root_proj
-                var click_div = this.canvas.parentElement?.parentElement || this.canvas.parentElement || this.canvas
+        this.proc = true;
+        switchingProject = true;
 
-                // this.canvas
-                // debugger
-                // console.log(this.name,this.canvas,click_div)
-                this.application = new window['apps'][this.name](click_div, this.canvas, (isFinish, process, canvas) => {
-                    if (canvas && this.canvas != canvas) {
-                        canvas.classList.add("canvas")
-                        this.canvas.parentElement.appendChild(canvas)
-                        this.canvas.parentElement.removeChild(this.canvas)
-                        this.canvas = canvas;
-                    }
-                    const hasProcess = isFinish !== true
-                    visibleLoader(hasProcess)
-                });
+        let hasLoaderSignal = false;
+        let finished = false;
 
-                document.body.style.backgroundColor = this.application.backColor
+        showCanvasTransition(curr?.canvas || null);
+        visibleLoader(true);
 
+        try {
+            curr?.stop();
+            this.projHtmlEl.style.display = "";
 
-                //@ts-ignore
-                document.body.style.scrollbarColor = this.application.scrollColor;
-                //@ts-ignore
-                document.body.style.scrollbarFaceColor = this.application.scrollColor;
-                //@ts-ignore
-                document.body.style.scrollbarArrowColor = this.application.scrollColor
-                //@ts-ignore;
-                document.body.style.scrollbarTrackColor = this.application.scrollColor;
-                //@ts-ignore
-                document.body.style.scrollbarShadowColor = this.application.scrollColor;
-                //@ts-ignore
-                document.body.style.scrollbarHighlightColor = this.application.scrollColor
-                //@ts-ignoreor;
-                document.body.style.scrollbar3dlightColor = this.application.scrollColor;
-                //@ts-ignore
-                document.body.style.scrollbarDarkshadowColor = this.application.scrollColor;
-                name_ruun_proj = S.Set("name_ruun_proj", this.name);
+            const click_div = this.canvas.parentElement?.parentElement || this.canvas.parentElement || this.canvas;
+            this.application = new window['apps'][this.name](click_div, this.canvas, (isFinish, process, canvas) => {
+                hasLoaderSignal = true;
 
-                this.div_btn?.classList.add("sel")
-                this.proc = false
-                curr = _tcurr;
-            } catch (ex) {
-                visibleLoader(false, ex)
-                console.log(ex)
-                debugger
-                curr = null;
-                name_ruun_proj = S.Set("name_ruun_proj", this.name);
-                setTimeout(() => { location.reload() }, 500)
-            }
-        }, 500)
+                if (canvas && canvas !== this.canvas && canvas instanceof HTMLCanvasElement && this.canvas?.parentElement) {
+                    canvas.classList.add("canvas");
+                    this.canvas.parentElement.appendChild(canvas);
+                    this.canvas.parentElement.removeChild(this.canvas);
+                    this.canvas = canvas;
+                }
 
+                const hasProcess = isFinish !== true;
+                visibleLoader(hasProcess);
 
+                if (isFinish === true) {
+                    finished = true;
+                    this.proc = false;
+                    switchingProject = false;
+                    hideCanvasTransition();
+                }
+            });
+
+            applyAppTheme(this.application);
+            name_ruun_proj = S.Set("name_ruun_proj", this.name);
+            this.div_btn?.classList.add("sel");
+            curr = this;
+
+            window.setTimeout(() => {
+                if (this.proc && !hasLoaderSignal) {
+                    this.proc = false;
+                    switchingProject = false;
+                    visibleLoader(false);
+                    hideCanvasTransition();
+                    return;
+                }
+
+                if (finished) {
+                    this.proc = false;
+                    switchingProject = false;
+                }
+            }, 120);
+        } catch (ex) {
+            visibleLoader(false, ex);
+            hideCanvasTransition();
+            console.log(ex);
+            curr = null;
+            switchingProject = false;
+            this.proc = false;
+            name_ruun_proj = S.Set("name_ruun_proj", this.name);
+            setTimeout(() => { location.reload(); }, 500);
+        }
     }
 }
-var project: BtnProj[] = [];
-var curr: BtnProj = null
 
-var first_name = null
-var finded_name = false
+var project: BtnProj[] = [];
+var curr: BtnProj | null = null;
+
+var first_name: string | null = null;
+var finded_name = false;
 if (location.pathname == "/") {
     try {
-        //INIT BTN APPS
-        Object.keys(window['apps']).forEach(key => {
+        div_root_btns.innerHTML = "";
+        appKeys.forEach(key => {
             if (!first_name) first_name = key;
             finded_name = finded_name || key == name_ruun_proj;
             var button_div = createElementFromHTML(`<div class="_btn" data-name="${key}">
@@ -175,100 +261,88 @@ if (location.pathname == "/") {
             <div class="stroke"></div>
             <div class="blur"></div>
         </div>`);
-            div_root_btns.appendChild(button_div)
-        })
-        if (!finded_name) {
-            name_ruun_proj = S.Set("name_ruun_proj", first_name)
+            div_root_btns.appendChild(button_div);
+        });
+        if (!finded_name && first_name) {
+            name_ruun_proj = S.Set("name_ruun_proj", first_name);
         }
-    } catch (ex) { console.log(ex) }
+    } catch (ex) { console.log(ex); }
 }
 
 export function visibleLoader(visible = true, error_text = null) {
     const div_loader = document.getElementById("loader") as HTMLElement;
 
     const desc_err = document.getElementById("desc_err") as HTMLElement;
-    desc_err.style.display = 'none'
+    desc_err.style.display = 'none';
     if (error_text) {
         //@ts-ignore
         desc_err.children[0].innerText = error_text;
-        desc_err.style.display = 'block'
+        desc_err.style.display = 'block';
     }
 
     if (visible) {
         if (div_loader.classList.contains("hide")) {
-            div_loader.classList.remove("hide")
+            div_loader.classList.remove("hide");
         }
-        if (div_loader.classList.contains("show")) { } else {
-            div_loader.style.display = 'block'
-            div_loader.classList.add("show")
+        if (!div_loader.classList.contains("show")) {
+            div_loader.style.display = 'block';
+            div_loader.classList.add("show");
         }
 
     } else {
         if (div_loader.classList.contains("show")) {
-            div_loader.classList.remove("show")
+            div_loader.classList.remove("show");
         }
-        if (div_loader.classList.contains("hide")) {
-        } else {
-            div_loader.classList.add("hide")
-            if (!visible) setTimeout(() => { div_loader.style.display = 'none' }, 800)
+        if (!div_loader.classList.contains("hide")) {
+            div_loader.classList.add("hide");
+            setTimeout(() => { div_loader.style.display = 'none'; }, 800);
         }
     }
-    div_loader.style.animationDuration = "800ms"
+    div_loader.style.animationDuration = "800ms";
 
 }
-//INIT Loader View
 
 //@ts-ignore
 window.initApp = (name = null) => {
-    // debugger
     if (name) {
         //@ts-ignore
-        window['apps'][name].singleInit()
+        window['apps'][name].singleInit();
         return;
     }
+
+    project = [];
     document.querySelectorAll(".projects > div").forEach((projHtmlEl: HTMLElement) => {
-        // console.log(projHtmlEl)
-        project.push(new BtnProj(projHtmlEl))
-        // attr-name="Letaiz" attr-start="true"
-        // if (start)
-        // window.application = new Application();
-    })
+        const projName = projHtmlEl.dataset['name'] || "";
+        if (!window['apps'][projName]) {
+            projHtmlEl.style.display = 'none';
+            return;
+        }
+        project.push(new BtnProj(projHtmlEl));
+    });
 
     document.querySelectorAll(".buttons-proj > div").forEach((div: HTMLElement) => {
-        const name = div.dataset['name']
-        var tm_single = null
+        const name = div.dataset['name'];
+        let tm_single: number | null = null;
+
         div.ondblclick = () => {
-            if (window['apps'][name].singleInit) {
-                openLink('assets/' + name.toLowerCase())
-                // clearTimeout(tm_single);
+            if (tm_single != null) {
+                clearTimeout(tm_single);
+                tm_single = null;
             }
-        }
+            if (window['apps'][name].singleInit) {
+                openLink('assets/' + name.toLowerCase());
+            }
+        };
+
         div.onclick = () => {
-            clearTimeout(tm_single);
-            tm_single = setTimeout(() => {
-                console.log('-single cl ', name)
-                project.filter(proj => proj.name == name)[0]?.start()
-            }, 1000)
-        }
-    })
-}
-
-//@ts-ignore
-// window.initApp();
-
-// import { initializeApp } from "firebase/app";
-// import { getAnalytics } from "firebase/analytics";
-// const firebaseConfig = {
-//   apiKey: "AIzaSyB9B-SabOBbhLxxOc04koWQXdPw9mJas-I",
-//   authDomain: "mountains-sun.firebaseapp.com",
-//   projectId: "mountains-sun",
-//   storageBucket: "mountains-sun.appspot.com",
-//   messagingSenderId: "496573136324",
-//   appId: "1:496573136324:web:2cd6b62fa5a3ae47a23891",
-//   measurementId: "G-JXE63P2TPR"
-// };
-// const app = initializeApp(firebaseConfig);
-
-
-// // Initialize Analytics and get a reference to the service
-// const analytics = getAnalytics(app);
+            if (switchingProject) return;
+            if (tm_single != null) {
+                clearTimeout(tm_single);
+            }
+            tm_single = window.setTimeout(() => {
+                tm_single = null;
+                project.find(proj => proj.name == name)?.start();
+            }, 220);
+        };
+    });
+};

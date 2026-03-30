@@ -17,6 +17,7 @@ import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { Box } from "../../../../../Resources/ExamplePencilLines/src/pencil-lines/Box";
 import { hexToVec4Color } from "../../../../helper/ThreeHelper";
 import { addTexture } from "../../../../base/TextureLoader";
+import { addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 import { getChunkWindowWidth } from "../ChunkHelper";
 import { GrassInteractionField } from "./GrassInteractionField";
@@ -200,6 +201,44 @@ export default class Grass extends Group {
 		gui.addInput(this.config.tree, 'fill', { label: 'fill' }).on('change', () => { this.saveConfig(); });
 		gui.addInput(this.config.tree, 'color_b', { label: 'bottom' }).on('change', () => { this.saveConfig(); });
 		gui.addInput(this.config.tree, 'color_t', { label: 'top' }).on('change', () => { this.saveConfig(); });
+		addConfigDescriptionList({
+			folder: gui,
+			expanded: false,
+			items: [
+				{
+					name: "enabled",
+					desc: "Включает или скрывает весь слой травы.",
+				},
+				{
+					name: "ch_size",
+					desc: "Размер окна чанка травы. Чем больше значение, тем шире область инстансов вокруг героя.",
+				},
+				{
+					name: "w / h",
+					desc: "Ширина и базовая высота одной травинки до шейдерных изгибов.",
+				},
+				{
+					name: "fill",
+					desc: "Если включено, трава красится градиентом bottom -> top. Если выключено, берётся исходная цветная текстура.",
+				},
+				{
+					name: "bottom / top",
+					desc: "Нижний и верхний цвета градиентной заливки травы.",
+				},
+				{
+					name: "flow",
+					desc: "Множитель движения мира в шейдере травы. Влияет на то, как трава следует за прокруткой пространства.",
+				},
+				{
+					name: "prt_grass",
+					desc: "Количество инстансов травы в текущем окне. Больше = плотнее слой и выше нагрузка.",
+				},
+				{
+					name: "uTest_1 / uTest_2 / uTest_3",
+					desc: "Технические шейдерные параметры для тонкой отладки анимации и формы. Менять только осознанно.",
+				},
+			],
+		});
 
 		const outlineFolder = gui.addFolder({
 			title: "Outline",
@@ -212,6 +251,28 @@ export default class Grass extends Group {
 		});
 		outlineFolder.addInput(this.config.tree.outline, 'color').on('change', () => { this.saveConfig(); });
 		outlineFolder.addInput(this.config.tree.outline, 'glowColor', { label: 'glow' }).on('change', () => { this.saveConfig(); });
+		addConfigDescriptionList({
+			folder: outlineFolder,
+			expanded: false,
+			items: [
+				{
+					name: "enable",
+					desc: "Включает режим окантовки травы.",
+				},
+				{
+					name: "width",
+					desc: "Толщина линии окантовки по alpha-маске травинки.",
+				},
+				{
+					name: "color",
+					desc: "Основной цвет контура.",
+				},
+				{
+					name: "glow",
+					desc: "Цвет свечения вдоль контура. Используется поверх обычного цвета окантовки.",
+				},
+			],
+		});
 
 		const animationFolder = gui.addFolder({
 			title: "Animation",
@@ -239,6 +300,40 @@ export default class Grass extends Group {
 			this._normalizeConfig();
 			this.saveConfig();
 		});
+		addConfigDescriptionList({
+			folder: animationFolder,
+			expanded: false,
+			items: [
+				{
+					name: "enable",
+					desc: "Включает отдельную световую анимацию поверх травы или окантовки.",
+				},
+				{
+					name: "color",
+					desc: "Цвет анимируемого свечения.",
+				},
+				{
+					name: "mix",
+					desc: "Сила подмешивания анимационного цвета к текущему виду травы.",
+				},
+				{
+					name: "dur",
+					desc: "Длительность одной волны анимации.",
+				},
+				{
+					name: "pause",
+					desc: "Пауза между волнами анимации.",
+				},
+				{
+					name: "soft",
+					desc: "Мягкость фронта анимационной волны.",
+				},
+				{
+					name: "scatter",
+					desc: "Неровность и шумность распространения анимации по полю.",
+				},
+			],
+		});
 
 		const interactionFolder = gui.addFolder({
 			title: "Interaction",
@@ -263,6 +358,56 @@ export default class Grass extends Group {
 		interactionFolder.addInput(trailPreview, 'enabled', { label: 'preview' }).on('change', saveTrail);
 		interactionFolder.addInput(trailPreview, 'height', { label: 'p_height', min: 0.1, max: 10, step: 0.01 }).on('change', saveTrail);
 		interactionFolder.addInput(trailPreview, 'opacity', { label: 'p_opacity', min: 0.05, max: 1, step: 0.01 }).on('change', saveTrail);
+		addConfigDescriptionList({
+			folder: interactionFolder,
+			expanded: false,
+			items: [
+				{
+					name: "enable",
+					desc: "Включает смятие травы от героя и хранение trail-карты.",
+				},
+				{
+					name: "ch_size",
+					desc: "Размер области памяти trail. Больше значение дольше хранит хвост позади, но требует больше карты.",
+				},
+				{
+					name: "resolution",
+					desc: "Разрешение trail-карты взаимодействия. Больше = чище след, но дороже по GPU.",
+				},
+				{
+					name: "radius",
+					desc: "Ширина зоны контакта героя с травой.",
+				},
+				{
+					name: "softness",
+					desc: "Мягкость краёв trail-маски. Малое значение даёт более жёсткий срез.",
+				},
+				{
+					name: "scatter",
+					desc: "Шум по краю trail, чтобы след не выглядел идеально геометрическим.",
+				},
+				{
+					name: "c_back",
+					desc: "Ширина центральной полосы, которая складывает траву назад. Чем меньше, тем сильнее трава расходится влево и вправо.",
+				},
+				{
+					name: "tilt",
+					desc: "Максимальная сила отклонения травы от trail-поля.",
+				},
+				{
+					name: "open",
+					desc: "Скорость набора силы под текущим клином контакта. Используется как мягкий ease-in.",
+				},
+				{
+					name: "close",
+					desc: "Время затухания хвоста после ухода героя. Чем больше, тем дольше trail держится позади.",
+				},
+				{
+					name: "preview / p_height / p_opacity",
+					desc: "Отладочный показ trail-карты над травой: включение, высота плоскости и её прозрачность.",
+				},
+			],
+		});
 		gui.addInput(this.config.tree, 'flowMul', { label: "flow", min: 0, max: 5, step: 0.001 }).on('change', (ev) => { this.saveConfig(); });
 
 		gui.addInput(this.config.tree, 'uTest_1').on('change', (ev) => { this.saveConfig(); });

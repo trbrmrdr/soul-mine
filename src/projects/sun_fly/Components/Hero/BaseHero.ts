@@ -20,6 +20,15 @@ import {
 import { vec3ToVec2 } from "../../../../helper/ThreeHelper";
 import { easeInSine, normalizePercent } from "../../../../helper/Easing";
 
+export type HeroInputPulseState = {
+    takeoffPressId: number;
+    takeoffPressTime: number;
+    takeoffPressWithShift: boolean;
+    divePressId: number;
+    divePressTime: number;
+    divePressWithShift: boolean;
+};
+
 export class BaseHero extends Group {
     canvas: HTMLElement;
     camera: PerspectiveCamera;
@@ -54,6 +63,14 @@ export class BaseHero extends Group {
     protected _cPoint_prev = new Vector2();
 
     protected _vector = new Vector3();
+    protected readonly _inputPulseState: HeroInputPulseState = {
+        takeoffPressId: 0,
+        takeoffPressTime: -1,
+        takeoffPressWithShift: false,
+        divePressId: 0,
+        divePressTime: -1,
+        divePressWithShift: false,
+    };
 
     private _isInputBound = false;
 
@@ -296,9 +313,13 @@ export class BaseHero extends Group {
     protected onUp(pos: Vector2, target?: EventTarget | null) { }
     protected onDown(pos: Vector2, target?: EventTarget | null) { }
     protected onMove(pos: Vector2, target?: EventTarget | null) { }
+    protected getInputPulseState() {
+        return this._inputPulseState;
+    }
 
     protected onKeyDown = (event: KeyboardEvent) => {
         if (this._shouldIgnoreKeyEvent(event.target)) return;
+        if (event.repeat) return;
 
         switch (event.code) {
             case "ArrowUp":
@@ -329,11 +350,17 @@ export class BaseHero extends Group {
 
             case "Space":
                 this._dir.y = 1;
+                this._inputPulseState.takeoffPressId += 1;
+                this._inputPulseState.takeoffPressTime = Date.now();
+                this._inputPulseState.takeoffPressWithShift = this.hasShift || event.shiftKey;
                 break;
 
             case "ControlLeft":
             case "ControlRight":
                 this._dir.y = -1;
+                this._inputPulseState.divePressId += 1;
+                this._inputPulseState.divePressTime = Date.now();
+                this._inputPulseState.divePressWithShift = this.hasShift || event.shiftKey;
                 break;
 
             case "ShiftLeft":
@@ -342,7 +369,9 @@ export class BaseHero extends Group {
                 break;
         }
 
-        this._keys.push(event.code);
+        if (!this._keys.includes(event.code)) {
+            this._keys.push(event.code);
+        }
     };
 
     protected onKeyUp = (event: KeyboardEvent) => {

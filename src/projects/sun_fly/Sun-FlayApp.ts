@@ -441,12 +441,7 @@ export default class SunFlyApp extends BaseApp {
 
 		if (this.hero) {
 			if (this._prevEnable != this.hero.confCamera.enable) {
-				this.keyboard.initPos()
 				this._prevEnable = this.hero.confCamera.enable;
-				// if (this.hero.confCamera.enable == false) {
-				// console.log("--init")
-				this.initCamera()
-				// }
 			}
 
 			if (this.hero.confCamera.enable) {

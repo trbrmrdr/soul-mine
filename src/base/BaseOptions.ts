@@ -3,7 +3,7 @@ import { Pane } from "tweakpane";
 import SS from "../helper/SS_localStorage";
 import S from "../helper/S_Cookies";
 import options from "../projects/letaiz/options";
-import TweakpaneStateManager, { TWEAKPANE_STATE_STORAGE_KEY } from "./TweakpaneStateManager";
+import TweakpaneStateManager, { TWEAKPANE_STATE_STORAGE_KEY } from "./tweakpane/TweakpaneStateManager";
 
 export default class BaseOptions {
 

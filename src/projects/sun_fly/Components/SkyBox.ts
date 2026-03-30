@@ -223,9 +223,15 @@ export class SkyBox extends Group {
             ? null
             : Math.atan2(rightAmount, Math.max(0.0001, forwardAmount)) * followDelta;
 
-        const baseSpeed = objV3Get(hero.confHero.movement.speed);
-        const maxForwardSpeed = Math.max(0.0001, Math.abs(baseSpeed.z));
-        const maxHorizontalSpeed = Math.max(0.0001, Math.hypot(baseSpeed.x, baseSpeed.z));
+        const confHeroAny = hero.confHero as any;
+        const moveSpeed = Math.max(
+            0.0001,
+            Number(confHeroAny?.move?.move_speed)
+            || Number(confHeroAny?.movement?.speed?.z)
+            || 0.3
+        );
+        const maxForwardSpeed = moveSpeed;
+        const maxHorizontalSpeed = moveSpeed;
         const signedForwardPrc = MathUtils.clamp(extraForwardSpeed / maxForwardSpeed, -1, 1);
         const speedPrc = MathUtils.clamp(currentHorizontalSpeed / maxHorizontalSpeed, 0, 1);
         const timeMul = MathUtils.clamp(
