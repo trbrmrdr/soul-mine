@@ -22,13 +22,6 @@ float hash12(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
 }
 
-float phaseProgress(float age, float duration) {
-    if (duration <= 0.00001) {
-        return 1.0;
-    }
-    return saturate01(age / duration);
-}
-
 vec2 encodeDir(vec2 dir) {
     return dir * 0.5 + 0.5;
 }
@@ -44,17 +37,6 @@ vec4 samplePrevState(vec2 uv) {
     return texture2D(uPrevTexture, uv);
 }
 
-float decayValue(float value, float timeSec, float deltaTime) {
-    value = max(0.0, value);
-    if (value <= 0.00001) {
-        return 0.0;
-    }
-    if (timeSec <= 0.00001) {
-        return 0.0;
-    }
-    return max(0.0, value - deltaTime / timeSec);
-}
-
 float riseValue(float current, float target, float timeSec, float deltaTime) {
     current = clamp(current, 0.0, 1.0);
     target = clamp(target, 0.0, 1.0);
@@ -66,6 +48,27 @@ float riseValue(float current, float target, float timeSec, float deltaTime) {
     }
     float stepT = min(deltaTime / timeSec, 1.0);
     return min(target, mix(current, target, easeOutCubic01(stepT)));
+}
+
+float fadeFromAge(float age, float closeTime) {
+    age = max(0.0, age);
+    if (closeTime <= 0.00001) {
+        return age <= 0.00001 ? 1.0 : 0.0;
+    }
+    return 1.0 - easeInOutSine01(age / closeTime);
+}
+
+float strengthFromPeakAge(float peak, float age, float closeTime) {
+    peak = max(0.0, peak);
+    if (peak <= 0.00001) {
+        return 0.0;
+    }
+    return peak * fadeFromAge(age, closeTime);
+}
+
+float refreshFromStamp(float stamp) {
+    stamp = clamp(stamp, 0.0, 1.0);
+    return smoothstep(0.04, 0.82, stamp);
 }
 
 float heightReactFactor(float heightAboveSurface, float reactHeight) {
@@ -138,8 +141,8 @@ void main() {
         : vec2(0.0);
     vec4 prev = samplePrevState(vUv - flowUv);
     vec2 prevDir = decodeDir(prev.xy);
-    float prevStrength = max(0.0, prev.z);
-    float prevRecent = max(0.0, prev.w);
+    float prevPeak = max(0.0, prev.z);
+    float prevAge = max(0.0, prev.w);
     float deltaTime = max(0.0, uDelta);
 
     if (length(prevDir) > 0.01) {
@@ -149,8 +152,8 @@ void main() {
     }
 
     vec2 pos = (vUv - 0.5) * uWindowSize;
-    float carriedPrevStrength = decayValue(prevStrength, uCloseTime, deltaTime);
-    float carriedPrevRecent = decayValue(prevRecent, uCloseTime, deltaTime);
+    float carriedPrevAge = prevPeak > 0.00001 ? prevAge + deltaTime : 0.0;
+    float carriedPrevStrength = strengthFromPeakAge(prevPeak, carriedPrevAge, uCloseTime);
     vec2 carriedPrevDir = carriedPrevStrength > 0.00001 ? prevDir : vec2(0.0);
 
     vec3 bestStroke = vec3(0.0, 1.0, 0.0);
@@ -169,42 +172,40 @@ void main() {
         stampDir = vec2(0.0, 0.0);
     }
 
-    vec2 nextDir = vec2(0.0);
-    float nextStrength = 0.0;
-    float nextRecent = 0.0;
+    vec2 nextDir = carriedPrevDir;
+    float nextPeak = carriedPrevStrength > 0.00001 ? prevPeak : 0.0;
+    float nextAge = carriedPrevStrength > 0.00001 ? carriedPrevAge : 0.0;
 
     if (stamp > 0.001) {
-        float targetStrength = max(carriedPrevStrength, stamp);
-        nextStrength = riseValue(carriedPrevStrength, targetStrength, uOpenTime, deltaTime);
-        nextRecent = 1.0;
+        float targetPeak = max(prevPeak, stamp);
+        float openedPeak = riseValue(prevPeak, targetPeak, uOpenTime, deltaTime);
+        float refreshWeight = refreshFromStamp(stamp);
+        float refreshedAge = mix(carriedPrevAge, 0.0, refreshWeight);
 
-        nextDir = stampDir;
-        if (length(carriedPrevDir) > 0.01 && carriedPrevStrength > 0.00001) {
-            vec2 mixedDir = mix(
-                carriedPrevDir,
-                stampDir,
-                clamp(stamp / max(stamp + carriedPrevStrength, 0.0001), 0.0, 1.0)
-            );
-            float mixedLen = length(mixedDir);
-            nextDir = mixedLen > 0.0001 ? mixedDir / mixedLen : stampDir;
-        }
-    } else if (carriedPrevStrength > 0.00001) {
-        nextDir = carriedPrevDir;
-        nextStrength = carriedPrevStrength;
-        nextRecent = carriedPrevRecent;
-    }
+        nextPeak = max(openedPeak, stamp);
+        nextAge = refreshedAge;
 
-    if (length(nextDir) <= 0.01) {
-        if (nextStrength <= 0.00001) {
-            nextDir = vec2(0.0);
-            nextStrength = 0.0;
-            nextRecent = 0.0;
-        } else if (length(prevDir) > 0.01) {
-            nextDir = prevDir;
+        vec2 mixedDir = stampDir * stamp + carriedPrevDir * carriedPrevStrength;
+        float mixedDirLen = length(mixedDir);
+        if (mixedDirLen > 0.0001) {
+            nextDir = mixedDir / mixedDirLen;
         } else if (length(stampDir) > 0.01) {
             nextDir = stampDir;
         }
     }
 
-    gl_FragColor = vec4(encodeDir(nextDir), nextStrength, nextRecent);
+    float nextStrength = strengthFromPeakAge(nextPeak, nextAge, uCloseTime);
+    if (nextStrength <= 0.00001) {
+        nextDir = vec2(0.0);
+        nextPeak = 0.0;
+        nextAge = 0.0;
+    } else if (length(nextDir) <= 0.01) {
+        if (length(stampDir) > 0.01) {
+            nextDir = stampDir;
+        } else if (length(prevDir) > 0.01) {
+            nextDir = prevDir;
+        }
+    }
+
+    gl_FragColor = vec4(encodeDir(nextDir), clamp(nextPeak, 0.0, 1.0), max(0.0, nextAge));
 }

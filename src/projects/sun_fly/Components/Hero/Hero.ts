@@ -366,7 +366,20 @@ export class Hero extends BaseHero {
     }
 
     setAction(name = "Bird|fly_B2") {
+        // "Bird|fly_B1" - разгон - полэт -полёт
+        // "Bird|fly_B2" - лет и клювом гар и полёт - и разгон
+        // "Bird|fly_B3" - летит и летит - планирует
+        // "Bird|fly_B4" - летит и разгон - и доелтает чукта
+        // "Bird|fly_A1" - летит и клюв открыт
         this._heroModel.setAction(name);
+        //"Bird|idle_A1" - просто стоит на пне и открыл ключ
+        //"Bird|idle_A2" - просто стоит на пне и открыл ключ
+        //"Bird|idle_С1" - просто стоит на пне  - закрыт клюв
+        //"Bird|idle_С2" - просто стоит на пне - закрыл открыл ключ
+
+        // "Bird|fly_start_C" - взлетает с колышка
+
+        // "Bird|fly_end_A" - останаливается и на колышек - но нужно удалить модлеь из клюва
     }
 
     protected onTurnLeft() {

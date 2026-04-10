@@ -51,6 +51,7 @@ type HeroCameraDebugState = {
 export class HeroCamera {
     conf = {
         enable: false,
+        log_spikes: false,
         radius: 1.2,
         focusOffset: new Vector3(),
         // Техническое поле для совместимости с MorphMesh.uniforms.confCamera_target.
@@ -80,6 +81,11 @@ export class HeroCamera {
         radiusStep: 0.15,
         radiusMin: 0.1,
         radiusMax: 24,
+        collisionSolveIterations: 14,
+        spikeLogCooldownMs: 250,
+        spikePosDelta: 0.35,
+        spikeViewAngleDeg: 35,
+        spikeClampDelta: 0.25,
     } as const;
 
     readonly pos = new Vector3();
@@ -91,17 +97,28 @@ export class HeroCamera {
     private readonly _cameraDragPoint = new Vector2();
     private readonly _tmpFollowCamera = new Vector3();
     private readonly _tmpCollisionPoint = new Vector3();
+    private readonly _tmpCollisionStart = new Vector3();
     private readonly _tmpOcclusionProbe = new Vector3();
+    private readonly _tmpCollisionTarget = new Vector3();
     private readonly _collisionDebugSamples: HeroCameraCollisionDebugSample[] = [];
     private readonly _debugForward = new Vector3();
     private readonly _debugRight = new Vector3();
     private readonly _debugUp = new Vector3();
+    private readonly _prevFocus = new Vector3();
+    private readonly _prevOrbitFollow = new Vector3();
+    private readonly _prevFinalCamera = new Vector3();
+    private readonly _tmpPrevViewDir = new Vector3();
+    private readonly _tmpCurrViewDir = new Vector3();
     private _lastScenePerspective: PerspectiveCamera | null = null;
     private _cameraIsDragging = false;
     private _isWheelBound = false;
     private _rootDebugVisible = false;
     private _cameraFolder: FolderApi | null = null;
     private _followCurveControl: CustomBezierControl | null = null;
+    private _collisionTPhys: number | null = null;
+    private _lastResolvedCollisionT = 1;
+    private _hasSpikePrevState = false;
+    private _lastSpikeLogAt = 0;
     private _liftTween = {
         active: false,
         fromY: 0,
@@ -155,6 +172,7 @@ export class HeroCamera {
         };
 
         cameraFolder.addInput(this.conf, "enable").on("change", onCameraChange);
+        cameraFolder.addInput(this.conf, "log_spikes", { label: "log_spikes" }).on("change", onCameraChange);
         cameraFolder.addInput(this.conf, "radius", {
             min: this.confConst.radiusMin,
             max: this.confConst.radiusMax,
@@ -202,6 +220,10 @@ export class HeroCamera {
                 {
                     name: "enable",
                     desc: "Включает режим орбитальной камеры персонажа.",
+                },
+                {
+                    name: "log_spikes",
+                    desc: "Пишет короткий console.warn при резком скачке камеры, чтобы можно было поймать баг и скопировать лог.",
                 },
                 {
                     name: "radius",
@@ -426,38 +448,43 @@ export class HeroCamera {
         let hasRayCollision = false;
 
         if (this.conf.collision.enable) {
-            groundMinY = this._getGroundMinY(mesh, this.orbitPosPhys);
-            const baseY = Math.max(this.orbitPosPhys.y, groundMinY);
-            hasGroundClamp = groundMinY > this.orbitPosPhys.y + 0.00001;
-            groundClampPoint = new Vector3(this.orbitPosPhys.x, groundMinY, this.orbitPosPhys.z);
-            this._tmpOcclusionProbe.copy(this.orbitPosPhys);
-            this._tmpOcclusionProbe.y = baseY;
-            occlusionMinY = this._getOcclusionMinY(mesh, focus, this._tmpOcclusionProbe);
-            hasRayCollision = occlusionMinY > baseY + 0.00001;
-            occlusionCameraPoint = new Vector3(this.orbitPosPhys.x, occlusionMinY, this.orbitPosPhys.z);
-
-            this.posPhys.x = this.orbitPosPhys.x;
-            this.posPhys.z = this.orbitPosPhys.z;
-
-            if (hasRayCollision) {
-                const startY = Math.max(this.posPhys.y, baseY);
-                this.posPhys.y = Math.max(baseY, this._updateLiftTween(startY, occlusionMinY, delta));
-            } else {
-                this._resetLiftTween();
-                if (this.posPhys.y <= baseY + 0.00001) {
-                    this.posPhys.y = baseY;
-                } else {
-                    const nextY = this.posPhys.y + (baseY - this.posPhys.y) * followT;
-                    this.posPhys.y = nextY < baseY ? baseY : nextY;
-                }
+            const collisionTarget = this._tmpCollisionTarget.copy(this.orbitPosPhys);
+            groundMinY = this._getGroundMinY(mesh, collisionTarget);
+            if (collisionTarget.y < groundMinY) {
+                collisionTarget.y = groundMinY;
+                hasGroundClamp = true;
             }
+            groundClampPoint = hasGroundClamp
+                ? collisionTarget.clone()
+                : new Vector3(this.orbitPosPhys.x, groundMinY, this.orbitPosPhys.z);
+            occlusionMinY = null;
+            occlusionCameraPoint = null;
+            hasRayCollision = false;
+            this._collisionDebugSamples.length = 0;
+            const collisionFollowT = Math.max(followT, 0.35);
+            this._lastResolvedCollisionT = hasGroundClamp ? 0 : 1;
+            this._collisionTPhys = this._lastResolvedCollisionT;
+            this.posPhys.lerp(collisionTarget, collisionFollowT);
+            this._resetLiftTween();
         } else {
             this._collisionDebugSamples.length = 0;
             this._resetLiftTween();
+            this._collisionTPhys = 1;
+            this._lastResolvedCollisionT = 1;
             this.posPhys.copy(this.orbitPosPhys);
         }
 
         this.pos.copy(this.posPhys);
+        this._logCameraSpike({
+            delta,
+            focus,
+            orbitTarget,
+            orbitFollow: this.orbitPosPhys,
+            finalCamera: this.posPhys,
+            groundClampPoint,
+            groundMinY,
+            hasGroundClamp,
+        });
 
         this._syncDebugPreview({
             focus: focus.clone(),
@@ -496,6 +523,7 @@ export class HeroCamera {
         if (!this.conf.param) {
             this.conf.param = { yaw: Math.PI * 0.2, pitch: 0.18 };
         }
+        this.conf.log_spikes = !!this.conf?.log_spikes;
         this.conf.param.yaw = this._readNumber(this.conf?.param?.yaw, Math.PI * 0.2);
         this.conf.param.pitch = this._readNumber(this.conf?.param?.pitch, 0.18);
         this.conf.cam_follow_t = Math.max(0, this._readNumber(this.conf?.cam_follow_t, 0.12));
@@ -760,14 +788,24 @@ export class HeroCamera {
     }
 
     private _applyCollisionPriorToOrbitState(mesh: MorphMesh, focus: Vector3, orbitPos: Vector3) {
-        if (!this.conf.collision.enable || !this.conf.collision.collision_prior) {
+        if (!this.conf.collision.enable) {
             return;
         }
 
         const limits = this._getCollisionLimits(mesh, focus, orbitPos, false);
-        if (limits.requiredMinY > orbitPos.y + 0.00001) {
-            orbitPos.y = limits.requiredMinY;
+        if (limits.requiredMinY <= orbitPos.y + 0.00001) {
+            return;
         }
+
+        const toCamera = orbitPos.clone().sub(focus);
+        const radius = Math.max(this.confConst.radiusMin, toCamera.length());
+        if (radius <= 0.000001) return;
+
+        const currentYaw = Math.atan2(toCamera.z, toCamera.x);
+        const safeRatio = MathUtils.clamp((limits.requiredMinY - focus.y) / radius, -1, 1);
+        const safePitch = Math.asin(safeRatio);
+
+        orbitPos.copy(this._calcOrbitCameraPos(focus, safePitch, currentYaw, radius));
     }
 
     private _drawDebugFrustum(cameraPos: Vector3, focus: Vector3) {
@@ -847,15 +885,12 @@ export class HeroCamera {
     ) {
         const groundMinY = this._getGroundMinY(mesh, cameraPos);
         const baseY = Math.max(cameraPos.y, groundMinY);
-        this._tmpOcclusionProbe.copy(cameraPos);
-        this._tmpOcclusionProbe.y = baseY;
-        const occlusionMinY = this._getOcclusionMinY(mesh, focus, this._tmpOcclusionProbe, captureSamples);
 
         return {
             groundMinY,
             baseY,
-            occlusionMinY,
-            requiredMinY: Math.max(groundMinY, occlusionMinY),
+            occlusionMinY: null,
+            requiredMinY: groundMinY,
         };
     }
 
@@ -865,6 +900,47 @@ export class HeroCamera {
             this._readNumber(this.conf.collision.minGroundDistance, 0.18),
         );
         return mesh.sampleHeight(cameraPos) + minGroundDistance;
+    }
+
+    private _resolveGroundCollisionTarget(
+        mesh: MorphMesh,
+        focus: Vector3,
+        desiredCameraPos: Vector3,
+        out: Vector3,
+        startOut: Vector3 = this._tmpCollisionStart,
+    ) {
+        startOut.copy(focus);
+        const focusGroundMinY = this._getGroundMinY(mesh, startOut);
+        if (startOut.y < focusGroundMinY) {
+            startOut.y = focusGroundMinY;
+        }
+
+        out.copy(startOut);
+        let bestT = 0;
+
+        let low = 0;
+        let high = 1;
+        for (let i = 0; i < this.confConst.collisionSolveIterations; i++) {
+            const t = (low + high) * 0.5;
+            this._tmpCollisionPoint.lerpVectors(startOut, desiredCameraPos, t);
+            const pointGroundMinY = this._getGroundMinY(mesh, this._tmpCollisionPoint);
+            if (this._tmpCollisionPoint.y >= pointGroundMinY - 0.00001) {
+                out.copy(this._tmpCollisionPoint);
+                bestT = t;
+                low = t;
+            } else {
+                high = t;
+            }
+        }
+
+        if (bestT >= 1 - 0.0001) {
+            out.copy(desiredCameraPos);
+            bestT = 1;
+        }
+
+        this._lastResolvedCollisionT = bestT;
+
+        return out;
     }
 
     private _getOcclusionMinY(mesh: MorphMesh, focus: Vector3, cameraPos: Vector3, captureSamples = true) {
@@ -945,6 +1021,105 @@ export class HeroCamera {
         options.Set("confCamera", this.conf);
     }
 
+    private _logCameraSpike({
+        delta,
+        focus,
+        orbitTarget,
+        orbitFollow,
+        finalCamera,
+        groundClampPoint,
+        groundMinY,
+        hasGroundClamp,
+    }: {
+        delta: number;
+        focus: Vector3;
+        orbitTarget: Vector3;
+        orbitFollow: Vector3;
+        finalCamera: Vector3;
+        groundClampPoint: Vector3 | null;
+        groundMinY: number | null;
+        hasGroundClamp: boolean;
+    }) {
+        if (!this.conf.log_spikes) {
+            this._prevFocus.copy(focus);
+            this._prevOrbitFollow.copy(orbitFollow);
+            this._prevFinalCamera.copy(finalCamera);
+            this._hasSpikePrevState = true;
+            return;
+        }
+
+        if (!this._hasSpikePrevState) {
+            this._prevFocus.copy(focus);
+            this._prevOrbitFollow.copy(orbitFollow);
+            this._prevFinalCamera.copy(finalCamera);
+            this._hasSpikePrevState = true;
+            return;
+        }
+
+        const now = performance.now();
+        const cameraJump = finalCamera.distanceTo(this._prevFinalCamera);
+        const orbitJump = orbitFollow.distanceTo(this._prevOrbitFollow);
+        const focusJump = focus.distanceTo(this._prevFocus);
+        const clampOffset = groundClampPoint ? groundClampPoint.distanceTo(orbitFollow) : 0;
+
+        const prevViewLenSq = this._tmpPrevViewDir.copy(this._prevFocus).sub(this._prevFinalCamera).lengthSq();
+        const currViewLenSq = this._tmpCurrViewDir.copy(focus).sub(finalCamera).lengthSq();
+        let viewAngleDeg = 0;
+        if (prevViewLenSq > 0.000001 && currViewLenSq > 0.000001) {
+            viewAngleDeg = MathUtils.radToDeg(
+                this._tmpPrevViewDir.normalize().angleTo(this._tmpCurrViewDir.normalize())
+            );
+        }
+
+        const reasons: string[] = [];
+        if (cameraJump >= this.confConst.spikePosDelta) reasons.push("camera_jump");
+        if (viewAngleDeg >= this.confConst.spikeViewAngleDeg) reasons.push("view_angle");
+        if (clampOffset >= this.confConst.spikeClampDelta) reasons.push("ground_clamp");
+
+        if (
+            reasons.length &&
+            now - this._lastSpikeLogAt >= this.confConst.spikeLogCooldownMs
+        ) {
+            this._lastSpikeLogAt = now;
+            const payload = {
+                reason: reasons.join(","),
+                dt: Number(delta.toFixed(4)),
+                cameraJump: Number(cameraJump.toFixed(4)),
+                orbitJump: Number(orbitJump.toFixed(4)),
+                focusJump: Number(focusJump.toFixed(4)),
+                viewAngleDeg: Number(viewAngleDeg.toFixed(2)),
+                clampOffset: Number(clampOffset.toFixed(4)),
+                groundMinY: groundMinY == null ? null : Number(groundMinY.toFixed(4)),
+                hasGroundClamp,
+                resolvedCollisionT: Number(this._lastResolvedCollisionT.toFixed(4)),
+                collisionTPhys: this._collisionTPhys == null ? null : Number(this._collisionTPhys.toFixed(4)),
+                focus: this._toXYZ(focus),
+                orbitTarget: this._toXYZ(orbitTarget),
+                orbitFollow: this._toXYZ(orbitFollow),
+                finalCamera: this._toXYZ(finalCamera),
+                groundClampPoint: this._toXYZ(groundClampPoint),
+                conf: {
+                    enable: this.conf.enable,
+                    collision: this.conf.collision.enable,
+                    collision_prior: this.conf.collision.collision_prior,
+                    yaw: Number(this.conf.param.yaw.toFixed(4)),
+                    pitch: Number(this.conf.param.pitch.toFixed(4)),
+                    radius: Number(this.conf.radius.toFixed(4)),
+                    cam_follow_t: Number(this.conf.cam_follow_t.toFixed(4)),
+                },
+            };
+
+            console.warn("[HeroCamera spike]", payload);
+            if (cameraJump >= 0.2 || viewAngleDeg >= 20) {
+                console.warn("[HeroCamera spike json]", JSON.stringify(payload));
+            }
+        }
+
+        this._prevFocus.copy(focus);
+        this._prevOrbitFollow.copy(orbitFollow);
+        this._prevFinalCamera.copy(finalCamera);
+    }
+
     private _getFollowT(delta: number) {
         const followTime = Math.max(0, this._readNumber(this.conf.cam_follow_t, 0));
         if (followTime <= 0.000001) {
@@ -954,5 +1129,14 @@ export class HeroCamera {
         // Время задаётся в секундах как "инерция подтягивания" камеры к целевой точке.
         const linearT = clamp01(1 - Math.exp(-delta / followTime));
         return evalCurve(this.conf.cam_follow_curve, linearT);
+    }
+
+    private _toXYZ(v: Vector3 | null) {
+        if (!v) return null;
+        return {
+            x: Number(v.x.toFixed(4)),
+            y: Number(v.y.toFixed(4)),
+            z: Number(v.z.toFixed(4)),
+        };
     }
 }

@@ -454,7 +454,13 @@ export class HeroMotion {
 
         this._lastTakeoffForce = 0;
         if (wasGrounded && !this._isGrounded && this._surfaceCarryVelocity > this._getSlopeMinVelocity()) {
-            const takeoff = this._surfaceCarryVelocity * Math.max(0, this.conf.slope_lift);
+            // Автономный flow поверхности не должен разгонять героя как катапульта.
+            // В slope-lift допускаем только управляемое движение игрока,
+            // а сам импульс ограничиваем масштабом обычного прыжка.
+            const takeoff = Math.min(
+                this._surfaceCarryVelocity * Math.max(0, this.conf.slope_lift),
+                this._getMaxSlopeTakeoffVelocity(),
+            );
             this._verticalVelocity = Math.max(this._verticalVelocity, takeoff);
             this._lastTakeoffForce = takeoff;
         }
@@ -830,6 +836,13 @@ export class HeroMotion {
         return Math.max(0.18, this.conf.slope_lift * 0.32);
     }
 
+    private _getMaxSlopeTakeoffVelocity() {
+        return Math.max(
+            0,
+            this.conf.jump.jump_1_h / Math.max(0.01, this.conf.jump.jump_up_t) * 0.35,
+        );
+    }
+
     private _getCameraRight(camera: Camera) {
         this._tmpRight.setFromMatrixColumn(camera.matrix, 0);
         this._tmpRight.y = 0;
@@ -928,6 +941,12 @@ export class HeroMotion {
             return;
         }
 
+        if (!this._hasActivePlayerGroundMotion()) {
+            this._surfaceCarryVelocity = 0;
+            this._lastSurfaceHeight = surfaceHeight;
+            return;
+        }
+
         const surfaceDelta = surfaceHeight - this._lastSurfaceHeight;
         const surfaceVelocity = surfaceDelta / Math.max(0.000001, delta);
         if (surfaceVelocity > 0) {
@@ -937,6 +956,11 @@ export class HeroMotion {
         }
 
         this._lastSurfaceHeight = surfaceHeight;
+    }
+
+    private _hasActivePlayerGroundMotion() {
+        return this._desiredMoveVelocity.lengthSq() > 0.0000001
+            || this._moveVelocity.lengthSq() > 0.0000001;
     }
 
     private _updateSurfaceTilt(normal: Vector3, surfaceHeight: number, heroY: number, delta: number) {

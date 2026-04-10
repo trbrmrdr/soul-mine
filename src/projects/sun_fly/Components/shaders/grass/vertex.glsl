@@ -53,15 +53,21 @@ vec2 hash21(float n) {
     );
 }
 
-float interactionPhaseProgress(float age, float duration) {
-    if (duration <= 0.00001) {
-        return 1.0;
+float interactionFadeFromAge(float age, float closeTime) {
+    age = max(0.0, age);
+    if (closeTime <= 0.00001) {
+        return age <= 0.00001 ? 1.0 : 0.0;
     }
-    return saturate01(age / duration);
+    return 1.0 - easeInOutSine01(age / closeTime);
 }
 
-float interactionBendFromState(vec4 state) {
-    return max(0.0, state.z);
+float interactionBendFromState(vec4 state, float closeTime) {
+    float peak = max(0.0, state.z);
+    float age = max(0.0, state.w);
+    if (peak <= 0.00001) {
+        return 0.0;
+    }
+    return peak * interactionFadeFromAge(age, closeTime);
 }
 
 vec2 interactionDirFromState(vec4 state) {
@@ -207,7 +213,7 @@ void main() {
 
         // Карта trail теперь хранит стабильное состояние пикселя,
         // а текущая сила изгиба вычисляется из возраста фазы open/close через easeInOut.
-        float interactionStrength = clamp(interactionBendFromState(interactionState), 0.0, 1.0);
+        float interactionStrength = clamp(interactionBendFromState(interactionState, uInteractionCloseTime), 0.0, 1.0);
         // Большой radius и плотная трава не должны визуально "съедать" силу trail.
         // Поэтому слабая уверенность в направлении больше не обнуляет bend,
         // а только слегка смягчает его.
@@ -218,7 +224,7 @@ void main() {
         // но tilt должен оставаться реальной непрерывной силой, а не почти bool-порогом.
         float bladeHeight = max(0.0001, _h * (1.0 + stretch));
         float bladeHeightFactor = clamp(bladeHeight / 0.35, 0.12, 1.0);
-        float bendAngle = min(1.35, uInteractionMaxTilt * bladeHeightFactor) * interactionStrength;
+        float bendAngle = min(1.45, uInteractionMaxTilt * interactionStrength * bladeHeightFactor);
         vec3 bendAxis = vec3(interactionDir.y, 0.0, -interactionDir.x);
         float bendAxisLen = length(bendAxis);
 

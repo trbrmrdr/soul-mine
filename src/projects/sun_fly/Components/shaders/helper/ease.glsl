@@ -22,6 +22,11 @@ float easeInOutSoft01(float x) {
     return smoothstep(0.0, 1.0, saturate01(x));
 }
 
+float easeInOutSine01(float x) {
+    x = saturate01(x);
+    return -(cos(3.14159265358979323846 * x) - 1.0) * 0.5;
+}
+
 float easeInSine(float x) {
     return 1. - cos((x * 3.14) / 2.);
 }

@@ -6,22 +6,38 @@ uniform float uOpacity;
 uniform float uOpenTime;
 uniform float uCloseTime;
 
-float phaseProgress(float age, float duration) {
-    if (duration <= 0.00001) {
-        return 1.0;
-    }
-    return saturate01(age / duration);
-}
-
 vec2 decodeDir(vec2 encoded) {
     return encoded * 2.0 - 1.0;
+}
+
+float fadeFromAge(float age, float closeTime) {
+    age = max(0.0, age);
+    if (closeTime <= 0.00001) {
+        return age <= 0.00001 ? 1.0 : 0.0;
+    }
+    return 1.0 - easeInOutSine01(age / closeTime);
+}
+
+float strengthFromState(vec4 data) {
+    float peak = clamp(data.z, 0.0, 1.0);
+    float age = max(0.0, data.w);
+    return peak * fadeFromAge(age, uCloseTime);
+}
+
+float recentFromState(vec4 data) {
+    float age = max(0.0, data.w);
+    float freshWindow = max(0.15, uOpenTime + min(uCloseTime * 0.25, 1.5));
+    if (freshWindow <= 0.00001) {
+        return age <= 0.00001 ? 1.0 : 0.0;
+    }
+    return 1.0 - easeInOutSine01(age / freshWindow);
 }
 
 void main() {
     vec4 data = texture2D(uTexture, vUv);
     vec2 dir = decodeDir(data.xy);
-    float strength = clamp(data.z, 0.0, 1.0);
-    float recent = clamp(data.w, 0.0, 1.0);
+    float strength = strengthFromState(data);
+    float recent = recentFromState(data);
     float bend = strength;
     float trail = strength;
 
