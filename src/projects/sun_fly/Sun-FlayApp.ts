@@ -44,6 +44,7 @@ import { WorldFieldDebugView } from './Components/WorldField/WorldFieldDebugView
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass';
 import { fullScreen } from '../../helper/WebFunc';
 import { throws } from 'assert';
+import { SimTimeline, SimTimelineConfig } from './Debug/SimTimeline';
 
 
 
@@ -78,6 +79,22 @@ export default class SunFlyApp extends BaseApp {
 	groupLines: Group | null;
 	groupHelpers = new Group();
 	randerPass: RenderPass
+	private _simTimelineConfig: SimTimelineConfig = options.Read("-sim_timeline", {
+		enable: false,
+		paused: false,
+		time_scale: 1,
+		seek_t: 0,
+		warmup_steps: 8,
+		warmup_dt: 1 / 120,
+		auto_pause_seek: true,
+		current_t: 0,
+		ui_enable: true,
+		ui_seek_min: 0,
+		ui_seek_max: 120,
+		ui_scrub_step: 1,
+	}, true);
+	private readonly _simTimeline: SimTimeline | null = null;
+	// private readonly _simTimeline = new SimTimeline(this._simTimelineConfig);
 
 	layerBloom = new THREE.Layers()
 	constructor(div_root_proj, canvas, loaderCb = null) {
@@ -206,6 +223,7 @@ export default class SunFlyApp extends BaseApp {
 		this.skyBox?.dispose?.();
 		this.threes?.dispose?.();
 		this.worldField?.dispose?.();
+		this._simTimeline?.disposeUI();
 
 		Hero.guiFolder = null;
 		SkyBox.guiFolder = null;
@@ -251,6 +269,14 @@ export default class SunFlyApp extends BaseApp {
 
 
 		this.threes?.initGUI();
+		this._simTimeline?.initGUI({
+			gui: this.options.gui,
+			canvasParent: this.canvas?.parentElement ?? null,
+			onSaveConfig: () => {
+				options.Set("-sim_timeline", this._simTimelineConfig);
+			},
+			getGuiExpanded: () => this.options.gui?.expanded === true,
+		});
 		// } else {
 		// 	MountainsGUI.initGUI()
 		// }
@@ -454,6 +480,19 @@ export default class SunFlyApp extends BaseApp {
 
 	override draw(elapsed, skipAnimation) {
 
+		const simFrame = this._simTimeline?.beginFrame(elapsed, this.delta) ||
+		{
+			elapsed: elapsed,
+			delta: this.delta,
+			warmupSteps: 0,
+			warmupDelta: 0,
+		}
+			;
+		const frameElapsed = simFrame.elapsed;
+		const frameDelta = simFrame.delta;
+		this._simTimeline?.syncUI();
+
+
 		this.updateGlobalSizeCamera();
 		let allowBaseCameraControl = false;
 		if (!this.hasEditor) {
@@ -476,7 +515,7 @@ export default class SunFlyApp extends BaseApp {
 		}
 
 		if (this.hero && this.morph_mesh) {
-			this.hero.prepareFrame(this.morph_mesh, this.camera, this.delta);
+			this.hero.prepareFrame(this.morph_mesh, this.camera, frameDelta);
 			if (this.hero.confCamera.enable || this.hero.hasShift) {
 				allowBaseCameraControl = false;
 			}
@@ -485,21 +524,34 @@ export default class SunFlyApp extends BaseApp {
 		this.keyboard.controlEnabled = allowBaseCameraControl;
 
 		if (this.hero && this.morph_mesh) {
-			this.hero.finishFrame(this.morph_mesh, this.camera, this.delta);
+			this.hero.finishFrame(this.morph_mesh, this.camera, frameDelta);
 		}
 
-		this.skyBox?.update(this.delta, this.hero, this.camera, this.morph_mesh);
+		this.skyBox?.update(frameDelta, this.hero, this.camera, this.morph_mesh);
 
-		this.morph_mesh?.draw(this.webGLRenderer, elapsed, this.hero, this.camera)
+		this.morph_mesh?.draw(this.webGLRenderer, frameElapsed, this.hero, this.camera)
 		this.worldFieldDebug?.update();
 
-		this.threes?.update(this.delta, elapsed, this.morph_mesh);
+		this.threes?.update(frameDelta, frameElapsed, this.morph_mesh);
+		if (simFrame.warmupSteps > 0 && this.hero && this.morph_mesh && this.grass) {
+			const warmCount = Math.max(0, Math.floor(simFrame.warmupSteps));
+			for (let i = 0; i < warmCount; i++) {
+				const warmTime = Math.max(0, frameElapsed - (warmCount - i) * simFrame.warmupDelta);
+				this.grass.update(
+					this.webGLRenderer,
+					simFrame.warmupDelta,
+					warmTime,
+					this.morph_mesh,
+					this.hero.getGrassInteractionState(),
+				);
+			}
+		}
 		// Для травы передаём стабильные world-данные героя:
 		// позицию контакта и forward самого персонажа, без зависимости от орбиты камеры.
-		this.grass?.update(this.webGLRenderer, this.delta, elapsed, this.morph_mesh, this.hero?.getGrassInteractionState() ?? null);
+		this.grass?.update(this.webGLRenderer, frameDelta, frameElapsed, this.morph_mesh, this.hero?.getGrassInteractionState() ?? null);
 
-		this.particle?.update(this.webGLRenderer, elapsed, this.morph_mesh, this.hero);
-		this.particle2?.update(this.webGLRenderer, elapsed, this.morph_mesh, this.hero);
+		this.particle?.update(this.webGLRenderer, frameElapsed, this.morph_mesh, this.hero);
+		this.particle2?.update(this.webGLRenderer, frameElapsed, this.morph_mesh, this.hero);
 
 
 

@@ -9,10 +9,12 @@ import {
     Curve4,
     CurvePresetName,
     CURVE_PRESETS,
+    cloneCurve,
     curveFromUnknown,
     evalCurve,
 } from "../../../../base/tweakpane/MotionCurve";
 import { addConfigDescriptionList, addCustomBezierControl, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
+import type { HeroCameraMotionState } from "./HeroMotion";
 
 type HeroCameraGuiContext = {
     getSceneCamera: () => PerspectiveCamera;
@@ -32,6 +34,27 @@ type HeroCameraCollisionDebugSample = {
     blocksRay: boolean;
 };
 
+type HeroCameraForceFollowChannelConfig = {
+    gain: number;
+    max_offset: number;
+    follow_t: number;
+    curve: Curve4;
+    curve_preset: CurvePresetName;
+};
+
+type HeroCameraForceFollowDebugState = {
+    orbitBase: Vector3;
+    intent: Vector3;
+    assist: Vector3;
+    brake: Vector3;
+    impact: Vector3;
+    intentOffset: Vector3;
+    assistOffset: Vector3;
+    brakeOffset: Vector3;
+    impactOffset: Vector3;
+    totalOffset: Vector3;
+};
+
 type HeroCameraDebugState = {
     focus: Vector3;
     orbitDesired: Vector3;
@@ -46,6 +69,7 @@ type HeroCameraDebugState = {
     collisionEnabled: boolean;
     samples: HeroCameraCollisionDebugSample[];
     sceneCamera: Camera;
+    forceFollow: HeroCameraForceFollowDebugState | null;
 };
 
 export class HeroCamera {
@@ -63,6 +87,39 @@ export class HeroCamera {
         cam_follow_t: 0.12,
         cam_follow_curve: [...CURVE_PRESETS.linear] as Curve4,
         cam_follow_curve_preset: "linear" as CurvePresetName,
+        force_follow: {
+            enable: true,
+            debug: false,
+            vector_scale: 0.08,
+            self: {
+                gain: 0.055,
+                max_offset: 0.52,
+                follow_t: 0.06,
+                curve: cloneCurve(CURVE_PRESETS.ease_out),
+                curve_preset: "ease_out" as CurvePresetName,
+            },
+            assist: {
+                gain: 0.04,
+                max_offset: 0.36,
+                follow_t: 0.12,
+                curve: cloneCurve(CURVE_PRESETS.ease_in_out),
+                curve_preset: "ease_in_out" as CurvePresetName,
+            },
+            brake: {
+                gain: 0.028,
+                max_offset: 0.28,
+                follow_t: 0.18,
+                curve: cloneCurve(CURVE_PRESETS.ease_in_out),
+                curve_preset: "ease_in_out" as CurvePresetName,
+            },
+            impact: {
+                gain: 0.018,
+                max_offset: 0.42,
+                follow_t: 0.24,
+                curve: cloneCurve(CURVE_PRESETS.ease_in),
+                curve_preset: "ease_in" as CurvePresetName,
+            },
+        },
         collision: {
             enable: false,
             collision_prior: false,
@@ -100,10 +157,43 @@ export class HeroCamera {
     private readonly _tmpCollisionStart = new Vector3();
     private readonly _tmpOcclusionProbe = new Vector3();
     private readonly _tmpCollisionTarget = new Vector3();
+    private readonly _tmpForceOrbit = new Vector3();
+    private readonly _tmpForceTarget = new Vector3();
     private readonly _collisionDebugSamples: HeroCameraCollisionDebugSample[] = [];
     private readonly _debugForward = new Vector3();
     private readonly _debugRight = new Vector3();
     private readonly _debugUp = new Vector3();
+    private readonly _forceIntentOffset = new Vector3();
+    private readonly _forceAssistOffset = new Vector3();
+    private readonly _forceBrakeOffset = new Vector3();
+    private readonly _forceImpactOffset = new Vector3();
+    private readonly _forceTotalOffset = new Vector3();
+    private readonly _forceIntentSource = new Vector3();
+    private readonly _forceAssistSource = new Vector3();
+    private readonly _forceBrakeSource = new Vector3();
+    private readonly _forceImpactSource = new Vector3();
+    private readonly _forceFollowDebug = {
+        intent_mag: 0,
+        assist_mag: 0,
+        brake_mag: 0,
+        impact_mag: 0,
+        offset_mag: 0,
+        intent_x: 0,
+        intent_y: 0,
+        intent_z: 0,
+        assist_x: 0,
+        assist_y: 0,
+        assist_z: 0,
+        brake_x: 0,
+        brake_y: 0,
+        brake_z: 0,
+        impact_x: 0,
+        impact_y: 0,
+        impact_z: 0,
+        offset_x: 0,
+        offset_y: 0,
+        offset_z: 0,
+    };
     private readonly _prevFocus = new Vector3();
     private readonly _prevOrbitFollow = new Vector3();
     private readonly _prevFinalCamera = new Vector3();
@@ -115,6 +205,10 @@ export class HeroCamera {
     private _rootDebugVisible = false;
     private _cameraFolder: FolderApi | null = null;
     private _followCurveControl: CustomBezierControl | null = null;
+    private _forceSelfCurveControl: CustomBezierControl | null = null;
+    private _forceAssistCurveControl: CustomBezierControl | null = null;
+    private _forceBrakeCurveControl: CustomBezierControl | null = null;
+    private _forceImpactCurveControl: CustomBezierControl | null = null;
     private _collisionTPhys: number | null = null;
     private _lastResolvedCollisionT = 1;
     private _hasSpikePrevState = false;
@@ -248,6 +342,8 @@ export class HeroCamera {
             ],
         });
 
+        this._initForceFollowGUI(cameraFolder, onCameraChange);
+
         const cameraCollisionFolder = cameraFolder.addFolder({
             title: "Collision",
             expanded: false
@@ -310,6 +406,150 @@ export class HeroCamera {
         });
     }
 
+    private _initForceFollowGUI(cameraFolder: FolderApi, onCameraChange: () => void) {
+        const forceFolder = cameraFolder.addFolder({
+            title: "Force follow",
+            expanded: false,
+        });
+
+        forceFolder.addInput(this.conf.force_follow, "enable", { label: "enable" }).on("change", onCameraChange);
+        forceFolder.addInput(this.conf.force_follow, "debug", { label: "debug" }).on("change", onCameraChange);
+        forceFolder.addInput(this.conf.force_follow, "vector_scale", {
+            label: "vector_scale",
+            min: 0,
+            max: 0.4,
+            step: 0.001,
+        }).on("change", onCameraChange);
+
+        addConfigDescriptionList({
+            folder: forceFolder,
+            expanded: false,
+            items: [
+                {
+                    name: "enable",
+                    desc: "Включает отдельную реакцию камеры на наши силы, помощь среды, торможение и ударные импульсы.",
+                },
+                {
+                    name: "debug",
+                    desc: "Показывает debug-векторы force-follow прямо в сцене, когда папка Camera раскрыта.",
+                },
+                {
+                    name: "vector_scale",
+                    desc: "Масштаб world-space debug-векторов каналов камеры.",
+                },
+            ],
+        });
+
+        this._forceSelfCurveControl = this._initForceChannelGUI(forceFolder, "Self", this.conf.force_follow.self, "self", onCameraChange, [
+            { name: "gain", desc: "Сколько нашего собственного движения/прыжка переводится в смещение камеры." },
+            { name: "max_offset", desc: "Предел смещения камеры от self-канала." },
+            { name: "follow_t", desc: "Время подтягивания self-канала к целевому смещению." },
+        ]);
+        this._forceAssistCurveControl = this._initForceChannelGUI(forceFolder, "Assist", this.conf.force_follow.assist, "assist", onCameraChange, [
+            { name: "gain", desc: "Насколько помощь среды подталкивает камеру в ту же сторону." },
+            { name: "max_offset", desc: "Предел смещения assist-канала." },
+            { name: "follow_t", desc: "Время подтягивания assist-канала." },
+        ]);
+        this._forceBrakeCurveControl = this._initForceChannelGUI(forceFolder, "Brake", this.conf.force_follow.brake, "brake", onCameraChange, [
+            { name: "gain", desc: "Насколько тормозящие силы оставляют камеру инертной и не дают ей резко уехать за героем." },
+            { name: "max_offset", desc: "Предел смещения brake-канала." },
+            { name: "follow_t", desc: "Время подтягивания brake-канала." },
+        ]);
+        this._forceImpactCurveControl = this._initForceChannelGUI(forceFolder, "Impact", this.conf.force_follow.impact, "impact", onCameraChange, [
+            { name: "gain", desc: "Насколько контактный импульс, отскок и launch доходят до камеры." },
+            { name: "max_offset", desc: "Предел смещения impact-канала." },
+            { name: "follow_t", desc: "Время подтягивания impact-канала." },
+        ]);
+
+        this._initForceFollowDebugGUI(forceFolder);
+    }
+
+    private _initForceChannelGUI(
+        parent: FolderApi,
+        title: string,
+        channel: HeroCameraForceFollowChannelConfig,
+        key: string,
+        onCameraChange: () => void,
+        descItems: Array<{ name: string; desc: string; }>,
+    ) {
+        const folder = parent.addFolder({
+            title,
+            expanded: false,
+        });
+
+        folder.addInput(channel, "gain", {
+            label: "gain",
+            min: 0,
+            max: 0.5,
+            step: 0.001,
+        }).on("change", onCameraChange);
+        folder.addInput(channel, "max_offset", {
+            label: "max_offset",
+            min: 0,
+            max: 2,
+            step: 0.001,
+        }).on("change", onCameraChange);
+        folder.addInput(channel, "follow_t", {
+            label: "follow_t",
+            min: 0,
+            max: 2,
+            step: 0.001,
+        }).on("change", onCameraChange);
+
+        const curveControl = addCustomBezierControl({
+            folder,
+            model: channel as unknown as Record<string, any>,
+            curveKey: "curve",
+            presetKey: "curve_preset",
+            labelPreset: `${key}_curve`,
+            labelCurve: `${key}_curve4`,
+            onChange: onCameraChange,
+        });
+
+        addConfigDescriptionList({
+            folder,
+            expanded: false,
+            items: [
+                ...descItems,
+                {
+                    name: `${key}_curve / ${key}_curve4`,
+                    desc: "Bezier-профиль того, как канал добирается до своего смещения.",
+                },
+            ],
+        });
+
+        return curveControl;
+    }
+
+    private _initForceFollowDebugGUI(forceFolder: FolderApi) {
+        const debugFolder = forceFolder.addFolder({
+            title: "Debug",
+            expanded: false,
+        });
+
+        debugFolder.addMonitor(this._forceFollowDebug, "intent_mag", { label: "self_mag", view: "graph", min: 0, max: 20 });
+        debugFolder.addMonitor(this._forceFollowDebug, "assist_mag", { label: "assist_mag", view: "graph", min: 0, max: 20 });
+        debugFolder.addMonitor(this._forceFollowDebug, "brake_mag", { label: "brake_mag", view: "graph", min: 0, max: 20 });
+        debugFolder.addMonitor(this._forceFollowDebug, "impact_mag", { label: "impact_mag", view: "graph", min: 0, max: 20 });
+        debugFolder.addMonitor(this._forceFollowDebug, "offset_mag", { label: "offset_mag", view: "graph", min: 0, max: 2 });
+
+        debugFolder.addMonitor(this._forceFollowDebug, "intent_x", { label: "self_x", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "intent_y", { label: "self_y", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "intent_z", { label: "self_z", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "assist_x", { label: "assist_x", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "assist_y", { label: "assist_y", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "assist_z", { label: "assist_z", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "brake_x", { label: "brake_x", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "brake_y", { label: "brake_y", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "brake_z", { label: "brake_z", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "impact_x", { label: "impact_x", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "impact_y", { label: "impact_y", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "impact_z", { label: "impact_z", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "offset_x", { label: "offset_x", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "offset_y", { label: "offset_y", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "offset_z", { label: "offset_z", readonly: true, format: (v: number) => v.toFixed(3) });
+    }
+
     refresh({
         save = true,
         focus = null,
@@ -321,7 +561,15 @@ export class HeroCamera {
     } = {}) {
         this._normalizeConfig();
         this._followCurveControl?.sync();
+        this._forceSelfCurveControl?.sync();
+        this._forceAssistCurveControl?.sync();
+        this._forceBrakeCurveControl?.sync();
+        this._forceImpactCurveControl?.sync();
         this.conf.target.copy(this.conf.focusOffset);
+        if (!this.conf.force_follow.enable) {
+            this._resetForceFollowOffsets();
+            this._updateForceFollowDebug(null);
+        }
 
         if (save) {
             this._saveConfig();
@@ -336,7 +584,8 @@ export class HeroCamera {
 
         const showDebug = this._isDebugVisible(debugVisible);
         if (focus) {
-            const previewDesired = this._calcOrbitCameraPos(focus);
+            const previewBaseOrbit = this._calcOrbitCameraPos(focus);
+            const previewDesired = previewBaseOrbit.clone().add(this._forceTotalOffset);
             const previewOrbit = (this.orbitPosPhys ?? previewDesired).clone();
             const previewFinal = (this.posPhys ?? previewOrbit).clone();
             this._syncDebugPreview({
@@ -353,6 +602,7 @@ export class HeroCamera {
                 collisionEnabled: this.conf.collision.enable,
                 samples: [],
                 sceneCamera: this._debugPreviewCamera,
+                forceFollow: this._buildForceFollowDebugState(previewBaseOrbit),
             }, showDebug);
         } else {
             this._debugGroup.visible = showDebug;
@@ -419,6 +669,7 @@ export class HeroCamera {
         camera: Camera,
         delta: number,
         focus: Vector3,
+        motionState: HeroCameraMotionState | null,
         debugVisible: boolean
     ) {
         if (camera instanceof PerspectiveCamera) {
@@ -426,19 +677,21 @@ export class HeroCamera {
         }
         this.conf.target.copy(this.conf.focusOffset);
 
-        const desiredCameraPos = this._calcOrbitCameraPos(focus);
-        const orbitTarget = this._applyCollisionPrior(mesh, focus, desiredCameraPos);
+        const baseOrbitDesired = this._calcOrbitCameraPos(focus);
+        const baseOrbitTarget = this._applyCollisionPrior(mesh, focus, baseOrbitDesired);
         if (!this.orbitPosPhys) {
-            this.orbitPosPhys = orbitTarget.clone();
+            this.orbitPosPhys = baseOrbitTarget.clone();
         }
         if (!this.posPhys) {
-            this.posPhys = orbitTarget.clone();
+            this.posPhys = baseOrbitTarget.clone();
         }
 
         const followT = this._getFollowT(delta);
-        this._tmpFollowCamera.copy(this.orbitPosPhys).lerp(orbitTarget, followT);
+        this._tmpFollowCamera.copy(this.orbitPosPhys).lerp(baseOrbitTarget, followT);
         this.orbitPosPhys.copy(this._tmpFollowCamera);
         this._applyCollisionPriorToOrbitState(mesh, focus, this.orbitPosPhys);
+        const forceOffset = this._applyForceFollow(motionState, delta);
+        const orbitTarget = this._tmpForceOrbit.copy(this.orbitPosPhys).add(forceOffset);
 
         let groundMinY: number | null = null;
         let groundClampPoint: Vector3 | null = null;
@@ -448,7 +701,7 @@ export class HeroCamera {
         let hasRayCollision = false;
 
         if (this.conf.collision.enable) {
-            const collisionTarget = this._tmpCollisionTarget.copy(this.orbitPosPhys);
+            const collisionTarget = this._tmpCollisionTarget.copy(orbitTarget);
             groundMinY = this._getGroundMinY(mesh, collisionTarget);
             if (collisionTarget.y < groundMinY) {
                 collisionTarget.y = groundMinY;
@@ -456,12 +709,12 @@ export class HeroCamera {
             }
             groundClampPoint = hasGroundClamp
                 ? collisionTarget.clone()
-                : new Vector3(this.orbitPosPhys.x, groundMinY, this.orbitPosPhys.z);
+                : new Vector3(orbitTarget.x, groundMinY, orbitTarget.z);
             occlusionMinY = null;
             occlusionCameraPoint = null;
             hasRayCollision = false;
             this._collisionDebugSamples.length = 0;
-            const collisionFollowT = Math.max(followT, 0.35);
+            const collisionFollowT = hasGroundClamp ? Math.max(followT, 0.35) : 1;
             this._lastResolvedCollisionT = hasGroundClamp ? 0 : 1;
             this._collisionTPhys = this._lastResolvedCollisionT;
             this.posPhys.lerp(collisionTarget, collisionFollowT);
@@ -471,7 +724,7 @@ export class HeroCamera {
             this._resetLiftTween();
             this._collisionTPhys = 1;
             this._lastResolvedCollisionT = 1;
-            this.posPhys.copy(this.orbitPosPhys);
+            this.posPhys.copy(orbitTarget);
         }
 
         this.pos.copy(this.posPhys);
@@ -489,7 +742,7 @@ export class HeroCamera {
         this._syncDebugPreview({
             focus: focus.clone(),
             orbitDesired: orbitTarget.clone(),
-            orbitFollow: this.orbitPosPhys.clone(),
+            orbitFollow: orbitTarget.clone(),
             finalCamera: this.posPhys.clone(),
             groundMinY,
             groundClampPoint,
@@ -500,6 +753,7 @@ export class HeroCamera {
             collisionEnabled: this.conf.collision.enable,
             samples: this._collisionDebugSamples,
             sceneCamera: camera,
+            forceFollow: this._buildForceFollowDebugState(this.orbitPosPhys.clone()),
         }, this._isDebugVisible(debugVisible));
 
         if (!this.conf.enable) return;
@@ -529,6 +783,24 @@ export class HeroCamera {
         this.conf.cam_follow_t = Math.max(0, this._readNumber(this.conf?.cam_follow_t, 0.12));
         this.conf.cam_follow_curve = curveFromUnknown(this.conf?.cam_follow_curve, CURVE_PRESETS.linear);
         this.conf.cam_follow_curve_preset = this._normalizePreset(this.conf?.cam_follow_curve_preset);
+        if (!this.conf.force_follow) {
+            this.conf.force_follow = {
+                enable: true,
+                debug: false,
+                vector_scale: 0.08,
+                self: this._makeForceChannelDefaults(0.055, 0.52, 0.06, "ease_out"),
+                assist: this._makeForceChannelDefaults(0.04, 0.36, 0.12, "ease_in_out"),
+                brake: this._makeForceChannelDefaults(0.028, 0.28, 0.18, "ease_in_out"),
+                impact: this._makeForceChannelDefaults(0.018, 0.42, 0.24, "ease_in"),
+            };
+        }
+        this.conf.force_follow.enable = !!this.conf?.force_follow?.enable;
+        this.conf.force_follow.debug = !!this.conf?.force_follow?.debug;
+        this.conf.force_follow.vector_scale = Math.max(0, this._readNumber(this.conf?.force_follow?.vector_scale, 0.08));
+        this.conf.force_follow.self = this._normalizeForceChannel(this.conf.force_follow.self, this._makeForceChannelDefaults(0.055, 0.52, 0.06, "ease_out"));
+        this.conf.force_follow.assist = this._normalizeForceChannel(this.conf.force_follow.assist, this._makeForceChannelDefaults(0.04, 0.36, 0.12, "ease_in_out"));
+        this.conf.force_follow.brake = this._normalizeForceChannel(this.conf.force_follow.brake, this._makeForceChannelDefaults(0.028, 0.28, 0.18, "ease_in_out"));
+        this.conf.force_follow.impact = this._normalizeForceChannel(this.conf.force_follow.impact, this._makeForceChannelDefaults(0.018, 0.42, 0.24, "ease_in"));
         if (!this.conf.collision) {
             this.conf.collision = {
                 enable: false,
@@ -565,6 +837,130 @@ export class HeroCamera {
             return key;
         }
         return "custom";
+    }
+
+    private _makeForceChannelDefaults(
+        gain: number,
+        maxOffset: number,
+        followT: number,
+        preset: CurvePresetName,
+    ): HeroCameraForceFollowChannelConfig {
+        return {
+            gain,
+            max_offset: maxOffset,
+            follow_t: followT,
+            curve: cloneCurve(CURVE_PRESETS[preset] ?? CURVE_PRESETS.linear),
+            curve_preset: preset,
+        };
+    }
+
+    private _normalizeForceChannel(channel: HeroCameraForceFollowChannelConfig | null | undefined, fallback: HeroCameraForceFollowChannelConfig) {
+        if (!channel) {
+            return fallback;
+        }
+
+        channel.gain = Math.max(0, this._readNumber(channel.gain, fallback.gain));
+        channel.max_offset = Math.max(0, this._readNumber(channel.max_offset, fallback.max_offset));
+        channel.follow_t = Math.max(0, this._readNumber(channel.follow_t, fallback.follow_t));
+        channel.curve = curveFromUnknown(channel.curve, fallback.curve);
+        channel.curve_preset = this._normalizePreset(channel.curve_preset ?? fallback.curve_preset);
+        return channel;
+    }
+
+    private _applyForceFollow(motionState: HeroCameraMotionState | null, delta: number) {
+        if (!this.conf.force_follow.enable || !motionState) {
+            this._resetForceFollowOffsets();
+            this._updateForceFollowDebug(null);
+            return this._forceTotalOffset;
+        }
+
+        this._forceIntentSource.copy(motionState.intentVelocity);
+        this._forceAssistSource.copy(motionState.assistVelocity);
+        this._forceBrakeSource.copy(motionState.brakeVelocity);
+        this._forceImpactSource.copy(motionState.impactVelocity);
+
+        this._updateForceChannel(this._forceIntentOffset, this._forceIntentSource, this.conf.force_follow.self, delta);
+        this._updateForceChannel(this._forceAssistOffset, this._forceAssistSource, this.conf.force_follow.assist, delta);
+        this._updateForceChannel(this._forceBrakeOffset, this._forceBrakeSource, this.conf.force_follow.brake, delta);
+        this._updateForceChannel(this._forceImpactOffset, this._forceImpactSource, this.conf.force_follow.impact, delta);
+
+        this._forceTotalOffset
+            .copy(this._forceIntentOffset)
+            .add(this._forceAssistOffset)
+            .add(this._forceBrakeOffset)
+            .add(this._forceImpactOffset);
+
+        this._updateForceFollowDebug(motionState);
+        return this._forceTotalOffset;
+    }
+
+    private _updateForceChannel(
+        current: Vector3,
+        source: Vector3,
+        channel: HeroCameraForceFollowChannelConfig,
+        delta: number,
+    ) {
+        this._tmpForceTarget.copy(source).multiplyScalar(channel.gain);
+        const maxOffset = Math.max(0, channel.max_offset);
+        if (maxOffset > 0 && this._tmpForceTarget.length() > maxOffset) {
+            this._tmpForceTarget.normalize().multiplyScalar(maxOffset);
+        }
+
+        const followT = this._getCurveFollowT(delta, channel.follow_t, channel.curve);
+        current.lerp(this._tmpForceTarget, followT);
+        if (current.lengthSq() <= 0.0000001 && this._tmpForceTarget.lengthSq() <= 0.0000001) {
+            current.set(0, 0, 0);
+        }
+        return current;
+    }
+
+    private _resetForceFollowOffsets() {
+        this._forceIntentOffset.set(0, 0, 0);
+        this._forceAssistOffset.set(0, 0, 0);
+        this._forceBrakeOffset.set(0, 0, 0);
+        this._forceImpactOffset.set(0, 0, 0);
+        this._forceTotalOffset.set(0, 0, 0);
+        this._forceIntentSource.set(0, 0, 0);
+        this._forceAssistSource.set(0, 0, 0);
+        this._forceBrakeSource.set(0, 0, 0);
+        this._forceImpactSource.set(0, 0, 0);
+    }
+
+    private _updateForceFollowDebug(motionState: HeroCameraMotionState | null) {
+        this._copyVectorToDebug("intent", motionState?.intentVelocity ?? null);
+        this._copyVectorToDebug("assist", motionState?.assistVelocity ?? null);
+        this._copyVectorToDebug("brake", motionState?.brakeVelocity ?? null);
+        this._copyVectorToDebug("impact", motionState?.impactVelocity ?? null);
+        this._copyVectorToDebug("offset", this._forceTotalOffset);
+    }
+
+    private _copyVectorToDebug(prefix: "intent" | "assist" | "brake" | "impact" | "offset", value: Vector3 | null) {
+        const x = value?.x ?? 0;
+        const y = value?.y ?? 0;
+        const z = value?.z ?? 0;
+        (this._forceFollowDebug as any)[`${prefix}_x`] = Number(x.toFixed(4));
+        (this._forceFollowDebug as any)[`${prefix}_y`] = Number(y.toFixed(4));
+        (this._forceFollowDebug as any)[`${prefix}_z`] = Number(z.toFixed(4));
+        (this._forceFollowDebug as any)[`${prefix}_mag`] = Number((value ? value.length() : 0).toFixed(4));
+    }
+
+    private _buildForceFollowDebugState(orbitBase: Vector3) {
+        if (!this.conf.force_follow.enable && !this.conf.force_follow.debug) {
+            return null;
+        }
+
+        return {
+            orbitBase: orbitBase.clone(),
+            intent: this._forceIntentSource.clone(),
+            assist: this._forceAssistSource.clone(),
+            brake: this._forceBrakeSource.clone(),
+            impact: this._forceImpactSource.clone(),
+            intentOffset: this._forceIntentOffset.clone(),
+            assistOffset: this._forceAssistOffset.clone(),
+            brakeOffset: this._forceBrakeOffset.clone(),
+            impactOffset: this._forceImpactOffset.clone(),
+            totalOffset: this._forceTotalOffset.clone(),
+        };
     }
 
     private _bindWheel() {
@@ -637,6 +1033,28 @@ export class HeroCamera {
             this._debugGroup.add(this._debugFactory.makeLine(orbitFollow, orbitDesired, "#ff9a2f", 0.004));
         }
 
+        if (state.forceFollow) {
+            const vectorScale = this.conf.force_follow.vector_scale;
+            const forceFollow = state.forceFollow;
+            if (forceFollow.orbitBase.distanceToSquared(orbitDesired) > 0.000001) {
+                this._debugGroup.add(this._debugFactory.makeSphere(forceFollow.orbitBase, 0.0105, "#8de2ff"));
+                this._debugGroup.add(this._debugFactory.makeLine(forceFollow.orbitBase, orbitDesired, "#8de2ff", 0.0035));
+            }
+
+            if (vectorScale > 0) {
+                this._drawDebugVector(focus, forceFollow.intent, "#30e3ff", vectorScale, 0.0042);
+                this._drawDebugVector(focus, forceFollow.assist, "#7dd3fc", vectorScale, 0.004);
+                this._drawDebugVector(focus, forceFollow.brake, "#ffb347", vectorScale, 0.004);
+                this._drawDebugVector(focus, forceFollow.impact, "#ff5c5c", vectorScale, 0.0045);
+            }
+
+            this._drawDebugVector(forceFollow.orbitBase, forceFollow.intentOffset, "#30e3ff", 1, 0.0042);
+            this._drawDebugVector(forceFollow.orbitBase, forceFollow.assistOffset, "#7dd3fc", 1, 0.004);
+            this._drawDebugVector(forceFollow.orbitBase, forceFollow.brakeOffset, "#ffb347", 1, 0.004);
+            this._drawDebugVector(forceFollow.orbitBase, forceFollow.impactOffset, "#ff5c5c", 1, 0.0045);
+            this._drawDebugVector(forceFollow.orbitBase, forceFollow.totalOffset, "#ffffff", 1, 0.005);
+        }
+
         const lensSource = state.sceneCamera instanceof PerspectiveCamera
             ? state.sceneCamera
             : this._lastScenePerspective;
@@ -696,7 +1114,24 @@ export class HeroCamera {
     }
 
     private _isDebugVisible(rootVisible = this._rootDebugVisible) {
-        return !!rootVisible && !!this._cameraFolder?.expanded && !this.conf.enable;
+        if (!rootVisible || !this._cameraFolder?.expanded) {
+            return false;
+        }
+        return !this.conf.enable || this.conf.force_follow.enable || this.conf.force_follow.debug;
+    }
+
+    private _drawDebugVector(origin: Vector3, vector: Vector3, color: string, scale: number, radius = 0.004) {
+        if (scale <= 0 || vector.lengthSq() <= 0.0000001) {
+            return;
+        }
+
+        const target = origin.clone().add(vector.clone().multiplyScalar(scale));
+        if (target.distanceToSquared(origin) <= 0.0000001) {
+            return;
+        }
+
+        this._debugGroup.add(this._debugFactory.makeLine(origin, target, color, radius));
+        this._debugGroup.add(this._debugFactory.makeSphere(target, Math.max(0.008, radius * 1.8), color));
     }
 
     private _clearDebugGroup() {
@@ -1121,14 +1556,18 @@ export class HeroCamera {
     }
 
     private _getFollowT(delta: number) {
-        const followTime = Math.max(0, this._readNumber(this.conf.cam_follow_t, 0));
-        if (followTime <= 0.000001) {
+        return this._getCurveFollowT(delta, this.conf.cam_follow_t, this.conf.cam_follow_curve);
+    }
+
+    private _getCurveFollowT(delta: number, followTime: number, curve: Curve4) {
+        const safeFollowTime = Math.max(0, this._readNumber(followTime, 0));
+        if (safeFollowTime <= 0.000001) {
             return 1;
         }
 
         // Время задаётся в секундах как "инерция подтягивания" камеры к целевой точке.
-        const linearT = clamp01(1 - Math.exp(-delta / followTime));
-        return evalCurve(this.conf.cam_follow_curve, linearT);
+        const linearT = clamp01(1 - Math.exp(-delta / safeFollowTime));
+        return evalCurve(curve, linearT);
     }
 
     private _toXYZ(v: Vector3 | null) {

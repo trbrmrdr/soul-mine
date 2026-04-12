@@ -7,11 +7,11 @@ import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { BaseHero } from "./BaseHero";
 import { HeroCamera } from "./HeroCamera";
 import { HeroModel } from "./HeroModel";
-import { GrassInteractionState, HeroMotion, HeroMotionDebugVector } from "./HeroMotion";
+import { GrassInteractionState, HeroMotion, HeroMotionDebugVector, HeroMotionPredictionSample } from "./HeroMotion";
 
 import { objV3Get } from "../../../../helper/ThreeHelper";
 
-export type { MotionMode, GrassInteractionState } from "./HeroMotion";
+export type { MotionMode, GrassInteractionState, HeroCameraMotionState } from "./HeroMotion";
 
 export class Hero extends BaseHero {
 
@@ -239,14 +239,16 @@ export class Hero extends BaseHero {
 
         const heroPos = this.posHero.clone();
         const heroTop = heroPos.clone().add(new Vector3(0, 0.18, 0));
+        const lineW = Math.max(0.1, Number(this.confHero?.debug?.line_w) || 1);
+        const scaleR = (radius: number, min = 0.0018) => Math.max(min, radius * lineW);
         if (showMotion) {
             this.helperBox.to.position.copy(intersection);
             //@ts-ignore
             this.helperBox.to.material.opacity = 0.95;
 
             this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(intersection, 0.045, "#30e3ff")));
-            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, intersection.clone().add(new Vector3(0, 0.3, 0)), "#30e3ff", 0.0055)));
-            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, heroTop, "#3afc78", 0.006)));
+            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, intersection.clone().add(new Vector3(0, 0.3, 0)), "#30e3ff", scaleR(0.0055))));
+            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, heroTop, "#3afc78", scaleR(0.006))));
             this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(heroTop, 0.022, "#3afc78")));
 
             const surfaceNormal = normal.clone().multiplyScalar(0.4);
@@ -258,15 +260,53 @@ export class Hero extends BaseHero {
             vectors.forEach((item: HeroMotionDebugVector) => {
                 if (item.vector.lengthSq() <= 0.0000001) return;
                 const target = heroTop.clone().add(item.vector);
-                this._surfaceDebugObj.add(this._forceVisible(this._make_fline(heroTop, target, item.color, item.radius)));
-                this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(target, Math.max(item.radius * 1.8, 0.012), item.color)));
+                this._surfaceDebugObj.add(this._forceVisible(this._make_fline(heroTop, target, item.color, scaleR(item.radius))));
+                this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(target, Math.max(scaleR(item.radius * 1.8, 0.004), 0.012), item.color)));
             });
+
+            const prediction = this._heroMotion.getPredictionSamples();
+            if (prediction.length > 0) {
+                const stride = Math.max(1, Math.floor(Number(this.confHero.debug.pred_stride) || 1));
+                const forceScale = Math.max(0, Number(this.confHero.debug.pred_force_scale) || 0);
+                const forceMul = forceScale * 0.08;
+                let prevPoint = heroTop.clone();
+                prediction.forEach((sample: HeroMotionPredictionSample, index: number) => {
+                    const point = sample.position.clone().add(new Vector3(0, 0.12, 0));
+                    const pathColor = index % stride === 0 ? "#8be9fd" : "#4cc9f0";
+                    const pathRadius = index % stride === 0 ? 0.0028 : 0.0018;
+                    this._surfaceDebugObj.add(this._forceVisible(
+                        this._make_fline(prevPoint, point, pathColor, scaleR(pathRadius))
+                    ));
+                    if (index % (stride * 2) === 0) {
+                        this._surfaceDebugObj.add(this._forceVisible(
+                            this._make_sphere(point, 0.01, "#8be9fd")
+                        ));
+                    }
+
+                    if (forceMul > 0 && index % stride === 0) {
+                        const forceList = [
+                            { v: sample.forceTotal, c: "#ffffff", r: 0.0019 },
+                            { v: sample.forceGravity, c: "#ff5c5c", r: 0.0017 },
+                            { v: sample.forceLift, c: "#ffe69b", r: 0.0016 },
+                            { v: sample.forceDrag, c: "#ff79c6", r: 0.0016 },
+                            { v: sample.forceContact, c: "#fbbf24", r: 0.0017 },
+                        ];
+                        forceList.forEach((item) => {
+                            if (item.v.lengthSq() <= 0.0000001) return;
+                            const target = point.clone().add(item.v.clone().multiplyScalar(forceMul));
+                            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(point, target, item.c, scaleR(item.r))));
+                        });
+                    }
+
+                    prevPoint = point;
+                });
+            }
         }
 
         if (showInteraction) {
             const interactionPoint = this.getGrassInteractionPoint();
             this.helperBox.interaction.position.copy(interactionPoint);
-            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(heroPos, interactionPoint, "#ffd047", 0.007)));
+            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(heroPos, interactionPoint, "#ffd047", scaleR(0.007))));
             this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(interactionPoint, 0.028, "#ffd047")));
         }
 
@@ -316,11 +356,13 @@ export class Hero extends BaseHero {
         this._heroModel.setMotionYaw(this._heroMotion.modelYaw);
 
         const focus = this._getFocusPoint();
+        const cameraMotionState = this._heroMotion.getCameraMotionState();
         this._heroCamera.update(
             morphMesh,
             camera,
             delta,
             focus,
+            cameraMotionState,
             this._isDebugExpanded(),
         );
 

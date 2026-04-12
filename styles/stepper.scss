@@ -28,7 +28,11 @@
 
 @import 'vars.scss';
 
-input[type="range"].vertical {
+// Legacy stepper styles.
+// ВАЖНО: не должны применяться к глобальным range-контролам (например timeline player).
+// Применяем только к историческим id-контролам.
+#range-1-control,
+#range-2-control {
     appearance: slider-vertical;
     -webkit-appearance: slider-vertical;
     writing-mode: bt-lr;
@@ -38,14 +42,16 @@ input[type="range"].vertical {
     height: 0px;
 }
 
-input[type="range"]:not(.vertical) {
+#range-1,
+#range-2 {
     appearance: none;
     background-color: transparent;
     width: $height_stepper;
-    
+
 }
 
-input[type="range"]:not(.vertical)::-webkit-slider-runnable-track {
+#range-1::-webkit-slider-runnable-track,
+#range-2::-webkit-slider-runnable-track {
     position: relative;
     height: 8px;
     background-color: rgb(54, 165, 54);
@@ -53,7 +59,8 @@ input[type="range"]:not(.vertical)::-webkit-slider-runnable-track {
     border: 1px solid green;
 }
 
-input[type="range"]:not(.vertical)::-moz-range-track {
+#range-1::-moz-range-track,
+#range-2::-moz-range-track {
     position: relative;
     height: 8px;
     background-color: rgb(54, 165, 54);
@@ -61,7 +68,8 @@ input[type="range"]:not(.vertical)::-moz-range-track {
     border: 1px solid green;
 }
 
-input[type="range"]:not(.vertical)::-webkit-slider-thumb {
+#range-1::-webkit-slider-thumb,
+#range-2::-webkit-slider-thumb {
     box-sizing: border-box;
     appearance: none;
     position: relative;
@@ -76,7 +84,8 @@ input[type="range"]:not(.vertical)::-webkit-slider-thumb {
     cursor: pointer;
 }
 
-input[type="range"]:not(.vertical)::-moz-range-thumb {
+#range-1::-moz-range-thumb,
+#range-2::-moz-range-thumb {
     box-sizing: border-box;
     // appearance: none;
     position: relative;
@@ -89,13 +98,15 @@ input[type="range"]:not(.vertical)::-moz-range-thumb {
     cursor: pointer;
 }
 
-input[type="range"]:not(.vertical)::-moz-range-progress {
+#range-1::-moz-range-progress,
+#range-2::-moz-range-progress {
     height: 8px;
     background-color: orangered;
     border-radius: 8px;
 }
 
-input[type="range"]:not(.vertical) {
+#range-1,
+#range-2 {
     rotate: -90deg;
     grid: 1/1/1/1;
     position: absolute;
