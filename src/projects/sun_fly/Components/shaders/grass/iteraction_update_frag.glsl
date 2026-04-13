@@ -4,7 +4,6 @@ varying vec2 vUv;
 uniform sampler2D uPrevTexture;
 uniform vec2 uSegmentStart;
 uniform vec2 uSegmentEnd;
-uniform vec2 uFlowDelta;
 uniform float uHasSegment;
 uniform float uWindowSize;
 uniform float uDelta;
@@ -50,6 +49,19 @@ float riseValue(float current, float target, float timeSec, float deltaTime) {
     return min(target, mix(current, target, easeOutCubic01(stepT)));
 }
 
+float approachValue(float current, float target, float timeSec, float deltaTime) {
+    current = clamp(current, 0.0, 1.0);
+    target = clamp(target, 0.0, 1.0);
+    if (abs(target - current) <= 0.00001) {
+        return target;
+    }
+    if (timeSec <= 0.00001) {
+        return target;
+    }
+    float stepT = min(deltaTime / timeSec, 1.0);
+    return mix(current, target, easeOutCubic01(stepT));
+}
+
 float fadeFromAge(float age, float closeTime) {
     age = max(0.0, age);
     if (closeTime <= 0.00001) {
@@ -66,9 +78,11 @@ float strengthFromPeakAge(float peak, float age, float closeTime) {
     return peak * fadeFromAge(age, closeTime);
 }
 
-float refreshFromStamp(float stamp) {
-    stamp = clamp(stamp, 0.0, 1.0);
-    return smoothstep(0.04, 0.82, stamp);
+float revisitBlendFromAge(float age, float openTime, float closeTime) {
+    age = max(0.0, age);
+    float start = max(0.03, openTime * 0.35);
+    float end = max(start + 0.05, min(max(start + 0.05, closeTime * 0.16), 0.45));
+    return smoothstep(start, end, age);
 }
 
 float heightReactFactor(float heightAboveSurface, float reactHeight) {
@@ -85,34 +99,32 @@ float heightReactFactor(float heightAboveSurface, float reactHeight) {
 }
 
 vec3 sampleStroke(vec2 pos, vec2 from, vec2 to) {
-    vec2 forward = to - from;
-    float forwardLen = length(forward);
-    if (forwardLen <= 0.000001) {
+    vec2 segment = to - from;
+    float segmentLen = length(segment);
+    vec2 forward = segment;
+    if (segmentLen <= 0.000001) {
         forward = vec2(0.0, 1.0);
-        forwardLen = 0.0001;
+        segmentLen = 0.0001;
     } else {
-        forward /= forwardLen;
+        forward /= segmentLen;
     }
 
     vec2 right = vec2(forward.y, -forward.x);
-    vec2 local = pos - from;
-    float localX = dot(local, forward);
+    float localAlong = clamp(dot(pos - from, forward), 0.0, segmentLen);
+    vec2 closest = from + forward * localAlong;
+    vec2 local = pos - closest;
     float localY = dot(local, right);
+    float radial = length(local);
 
     // Шум края должен быть стабильным, иначе карта и трава будут дрожать каждый кадр.
     float jitter = (hash12(pos * 0.21 + vec2(17.31, -9.17)) - 0.5) * 2.0;
-    float maxHalfWidth = max(0.001, uRadius + jitter * uRadius * uScatter);
-    float noseHalfWidth = max(maxHalfWidth * 0.12, uSoftness * 0.35);
-    float x01 = clamp(localX / max(forwardLen, 0.0001), 0.0, 1.0);
-    float halfWidth = mix(maxHalfWidth, noseHalfWidth, easeInOutSoft01(x01));
-    float sideMask = 1.0 - smoothstep(halfWidth, halfWidth + max(0.001, uSoftness), abs(localY));
-    float frontMask = smoothstep(0.0, max(0.001, uSoftness * 0.9), localX);
-    float tipMask = 1.0 - smoothstep(forwardLen, forwardLen + max(0.001, uSoftness), localX);
-    float mask = sideMask * frontMask * tipMask;
-    float centerBackWidth = max(0.001, maxHalfWidth * clamp(uCenterBack, 0.0, 0.95));
+    float radius = max(0.001, uRadius + jitter * uRadius * uScatter);
+    float edgeSoftness = max(0.001, uSoftness);
+    float mask = 1.0 - smoothstep(radius, radius + edgeSoftness, radial);
+    float centerBackWidth = max(0.001, radius * clamp(uCenterBack, 0.0, 0.95));
     float lateralBlend = smoothstep(
         centerBackWidth,
-        centerBackWidth + max(0.001, maxHalfWidth * 0.18),
+        centerBackWidth + max(0.001, radius * 0.18),
         abs(localY)
     );
     vec2 side = -forward;
@@ -123,23 +135,14 @@ vec3 sampleStroke(vec2 pos, vec2 from, vec2 to) {
         side = mixedLen > 0.0001 ? mixedDir / mixedLen : -forward;
     }
 
-    // Клин односторонний: широкая база у текущей точки контакта, остриё впереди.
-    // Позади героя active-mask вообще не пишет в trail-карту.
-    if (localX <= 0.0) {
-        mask = 0.0;
-    }
-
     return vec3(side, max(0.0, mask));
 }
 
 void main() {
-    // Trail-карта живёт в собственном interaction-окне и не циклическая.
-    // Сначала переносим предыдущий кадр на дельту прокрутки мира,
-    // а затем добавляем новый штамп героя.
-    vec2 flowUv = abs(uWindowSize) > 0.0001
-        ? uFlowDelta / uWindowSize
-        : vec2(0.0);
-    vec4 prev = samplePrevState(vUv - flowUv);
+    // Trail-state уже хранится в surface field coords.
+    // Поэтому предыдущий кадр читаем без общего advection-сдвига:
+    // движение по миру теперь приходит через сам путь contact point в том же домене.
+    vec4 prev = samplePrevState(vUv);
     vec2 prevDir = decodeDir(prev.xy);
     float prevPeak = max(0.0, prev.z);
     float prevAge = max(0.0, prev.w);
@@ -177,20 +180,27 @@ void main() {
     float nextAge = carriedPrevStrength > 0.00001 ? carriedPrevAge : 0.0;
 
     if (stamp > 0.001) {
-        float targetPeak = max(prevPeak, stamp);
-        float openedPeak = riseValue(prevPeak, targetPeak, uOpenTime, deltaTime);
-        float refreshWeight = refreshFromStamp(stamp);
-        float refreshedAge = mix(carriedPrevAge, 0.0, refreshWeight);
+        // Continuous contact should hold the pressure mask itself.
+        // Only a real revisit after some time is allowed to deepen the imprint.
+        float holdTarget = clamp(stamp, 0.0, 1.0);
+        float revisitBlend = revisitBlendFromAge(carriedPrevAge, uOpenTime, uCloseTime);
+        float additiveTarget = clamp(carriedPrevStrength + stamp, 0.0, 1.0);
+        float targetPeak = mix(holdTarget, additiveTarget, revisitBlend);
+        float openedPeak = approachValue(carriedPrevStrength, targetPeak, uOpenTime, deltaTime);
 
-        nextPeak = max(openedPeak, stamp);
-        nextAge = refreshedAge;
+        nextPeak = clamp(openedPeak, 0.0, 1.0);
+        nextAge = 0.0;
 
-        vec2 mixedDir = stampDir * stamp + carriedPrevDir * carriedPrevStrength;
-        float mixedDirLen = length(mixedDir);
-        if (mixedDirLen > 0.0001) {
-            nextDir = mixedDir / mixedDirLen;
-        } else if (length(stampDir) > 0.01) {
+        if (carriedPrevStrength <= 0.00001 || length(carriedPrevDir) <= 0.01) {
             nextDir = stampDir;
+        } else if (length(stampDir) > 0.01) {
+            float turnAmount = 0.5 - 0.5 * clamp(dot(carriedPrevDir, stampDir), -1.0, 1.0);
+            float turnBlend = revisitBlend * smoothstep(0.02, 0.98, turnAmount);
+            vec2 approxDir = mix(carriedPrevDir, stampDir, turnBlend);
+            float approxDirLen = length(approxDir);
+            if (approxDirLen > 0.0001) {
+                nextDir = approxDir / approxDirLen;
+            }
         }
     }
 

@@ -359,6 +359,20 @@ export class WorldField {
         return this.fieldToWorldPosition(centerField.x, centerField.y, y, out);
     }
 
+    worldToFieldPosition(posWorld: Vector3, out: Vector2 = new Vector2()) {
+        return this.worldToFieldXZ(posWorld.x, posWorld.z, out);
+    }
+
+    worldToFieldXZ(worldX: number, worldZ: number, out: Vector2 = new Vector2()) {
+        const phaseWorld = this._getPhaseWorld(this._worldPhase);
+        const localX = worldX - this.origin.x;
+        const localZ = worldZ - this.origin.z;
+        return out.set(
+            localX + phaseWorld.x,
+            localZ - phaseWorld.y,
+        );
+    }
+
     sampleHeightWorld(posWorld: Vector3) {
         const surfaceHeight = this._sampleHeightFromSurfaceGrid(posWorld);
         if (surfaceHeight != null) return surfaceHeight;
@@ -596,13 +610,7 @@ export class WorldField {
     }
 
     private _getFieldPosition(worldX: number, worldZ: number) {
-        const phaseWorld = this._getPhaseWorld(this._worldPhase);
-        const localX = worldX - this.origin.x;
-        const localZ = worldZ - this.origin.z;
-        return new Vector2(
-            localX + phaseWorld.x,
-            localZ - phaseWorld.y,
-        );
+        return this.worldToFieldXZ(worldX, worldZ);
     }
 
     private _getPhaseWorld(out: Vector2 = new Vector2()) {

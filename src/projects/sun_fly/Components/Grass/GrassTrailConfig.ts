@@ -4,7 +4,17 @@ export type GrassTrailPreviewConfig = {
     enabled: boolean;
     height: number;
     opacity: number;
+    mode: GrassTrailPreviewMode;
 };
+
+export type GrassTrailPreviewMode =
+    | "applied"
+    | "direction"
+    | "stored"
+    | "peak"
+    | "age"
+    | "time_left"
+    | "raw";
 
 export type GrassTrailConfig = {
     enabled: boolean;
@@ -52,6 +62,7 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
         enabled: false,
         height: 1.25,
         opacity: 0.92,
+        mode: "applied",
     },
 };
 
@@ -70,6 +81,22 @@ const asRecord = (value: unknown): Record<string, unknown> => {
         return {};
     }
     return value as Record<string, unknown>;
+};
+
+const PREVIEW_MODES: GrassTrailPreviewMode[] = [
+    "applied",
+    "direction",
+    "stored",
+    "peak",
+    "age",
+    "time_left",
+    "raw",
+];
+
+const readPreviewMode = (value: unknown, fallback: GrassTrailPreviewMode): GrassTrailPreviewMode => {
+    return typeof value === "string" && PREVIEW_MODES.includes(value as GrassTrailPreviewMode)
+        ? value as GrassTrailPreviewMode
+        : fallback;
 };
 
 export class GrassTrailConfigModel {
@@ -106,6 +133,7 @@ export class GrassTrailConfigModel {
                 enabled: previewRaw.enabled === true || raw.preview === true,
                 height: readNumber(previewRaw.height ?? raw.previewHeight, defaults.preview.height),
                 opacity: readNumber(previewRaw.opacity ?? raw.previewOpacity, defaults.preview.opacity),
+                mode: readPreviewMode(previewRaw.mode ?? raw.previewMode, defaults.preview.mode),
             },
         };
     }

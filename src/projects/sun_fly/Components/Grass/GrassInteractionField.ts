@@ -19,7 +19,8 @@ import {
     WebGLRenderer,
 } from "three";
 import type { GrassInteractionState } from "../Hero/Hero";
-import type { GrassTrailConfig } from "./GrassTrailConfig";
+import type { WorldField } from "../WorldField/WorldField";
+import type { GrassTrailConfig, GrassTrailPreviewMode } from "./GrassTrailConfig";
 
 
 const makeEmptyTexture = () => {
@@ -34,6 +35,16 @@ const makeEmptyTexture = () => {
     return texture;
 };
 
+const PREVIEW_MODE_INDEX: Record<GrassTrailPreviewMode, number> = {
+    applied: 0,
+    direction: 1,
+    stored: 2,
+    peak: 2,
+    age: 3,
+    time_left: 4,
+    raw: 5,
+};
+
 export class GrassInteractionField {
     private readonly _emptyTexture = makeEmptyTexture();
     private readonly _scene = new Scene();
@@ -43,7 +54,6 @@ export class GrassInteractionField {
             uPrevTexture: { value: this._emptyTexture as Texture },
             uSegmentStart: { value: new Vector2() },
             uSegmentEnd: { value: new Vector2() },
-            uFlowDelta: { value: new Vector2() },
             uHasSegment: { value: 0 },
             uWindowSize: { value: 1 },
             uDelta: { value: 0 },
@@ -77,9 +87,11 @@ ${require("./../shaders/grass/iteraction_update_frag.glsl")}`,
     private readonly _previewMaterial = new ShaderMaterial({
         uniforms: {
             uTexture: { value: this._emptyTexture as Texture },
+            uTexelSize: { value: new Vector2(1, 1) },
             uOpacity: { value: 1.0 },
             uOpenTime: { value: 0.18 },
             uCloseTime: { value: 3.5 },
+            uMode: { value: 0 },
         },
         vertexShader: `
 varying vec2 vUv;
@@ -100,14 +112,13 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         side: DoubleSide,
     });
     private readonly _previewMesh = new Mesh(new PlaneGeometry(1, 1, 1, 1), this._previewMaterial);
+    private readonly _tmpPreviewShift = new Vector3();
     private readonly _tmpCurrent = new Vector2();
+    private readonly _tmpCurrentWrapped = new Vector2();
     private readonly _tmpPrev = new Vector2();
     private readonly _tmpSegmentStart = new Vector2();
     private readonly _tmpSegmentEnd = new Vector2();
     private readonly _tmpSegmentDir = new Vector2(0, 1);
-    private readonly _tmpFlow = new Vector2();
-    private readonly _tmpFlowPrev = new Vector2();
-    private readonly _tmpFlowDelta = new Vector2();
 
     private _targets: [WebGLRenderTarget, WebGLRenderTarget] | null = null;
     private _activeIndex = 0;
@@ -115,7 +126,6 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     private _resolution = 0;
     private _windowSize = 1;
     private _prevHeroLocal: Vector2 | null = null;
-    private _prevFlowLocal: Vector2 | null = null;
     private _lastContactDir = new Vector2(0, 1);
 
     constructor(private readonly _host: Group) {
@@ -139,7 +149,6 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     reset() {
         this._hasFrame = false;
         this._prevHeroLocal = null;
-        this._prevFlowLocal = null;
         this._lastContactDir.set(0, 1);
         this._previewMesh.visible = false;
     }
@@ -160,7 +169,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         delta: number,
         elapsed: number,
         interactionState: GrassInteractionState | null,
-        flowOffsetWorld: Vector2,
+        worldField: WorldField,
         windowSize: number,
         interactionConfig: GrassTrailConfig,
     ) {
@@ -181,27 +190,20 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             this._windowSize = safeWindow;
             this._hasFrame = false;
             this._prevHeroLocal = null;
-            this._prevFlowLocal = null;
         }
 
-        this._toVisibleLocal(interactionState.position, this._tmpCurrent);
-        this._wrapVectorToWindow(flowOffsetWorld, this._windowSize, this._tmpFlow);
+        this._toFieldLocal(worldField, interactionState.position, this._tmpCurrentWrapped);
 
         if (!this._prevHeroLocal) {
-            this._prevHeroLocal = this._tmpCurrent.clone();
-        }
-        if (!this._prevFlowLocal) {
-            this._prevFlowLocal = this._tmpFlow.clone();
+            this._prevHeroLocal = this._tmpCurrentWrapped.clone();
         }
 
-        this._tmpFlowPrev.copy(this._prevFlowLocal);
-        this._tmpFlowDelta.copy(this._tmpFlow);
-        this._unwrapSegment(this._tmpFlowPrev, this._tmpFlowDelta, this._windowSize);
-        this._tmpFlowDelta.sub(this._tmpFlowPrev);
-        // Предыдущую точку контакта переносим в текущее окно вместе с миром.
-        // Так линия взаимодействия остаётся направленной даже в режиме WORLD_SCROLL,
-        // когда визуально двигается пространство, а не сам герой.
-        this._tmpPrev.copy(this._prevHeroLocal).add(this._tmpFlowDelta);
+        // Trail-state хранится в surface field coords, а не в "видимом локальном окне".
+        // Поэтому нам больше не нужно адвектить весь кадр единой flow-дельтой:
+        // достаточно связать предыдущую и текущую точки контакта в одном и том же домене поля.
+        this._tmpPrev.copy(this._prevHeroLocal);
+        this._tmpCurrent.copy(this._tmpCurrentWrapped);
+        this._unwrapSegment(this._tmpPrev, this._tmpCurrent, this._windowSize);
 
         const motionLen = this._tmpCurrent.distanceTo(this._tmpPrev);
         const hasMotion = motionLen > 0.0001;
@@ -221,12 +223,17 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         }
 
         const contactRadius = Math.max(0.01, Number(interactionConfig.radius) || 0.01);
-        const frontLen = Math.max(0.18, contactRadius * 1.45 + Math.min(motionLen, contactRadius * 0.55));
+        const holdHalfLen = Math.max(0.04, contactRadius * 0.32);
 
-        // Active contact снова задаём обычным направленным trail-сегментом:
-        // текущая точка является головой, а хвост дальше живёт уже в history-карте.
-        this._tmpSegmentStart.copy(this._tmpCurrent);
-        this._tmpSegmentEnd.copy(this._tmpCurrent).addScaledVector(this._tmpSegmentDir, frontLen);
+        // Пока герой движется, пишем именно swept path между прошлым и текущим contact point.
+        // Если герой стоит, вместо "клина вперёд" держим компактный footprint давления под маской.
+        if (hasMotion) {
+            this._tmpSegmentStart.copy(this._tmpPrev);
+            this._tmpSegmentEnd.copy(this._tmpCurrent);
+        } else {
+            this._tmpSegmentStart.copy(this._tmpCurrent).addScaledVector(this._tmpSegmentDir, -holdHalfLen);
+            this._tmpSegmentEnd.copy(this._tmpCurrent).addScaledVector(this._tmpSegmentDir, holdHalfLen);
+        }
 
         const sourceTexture = (!this._targets || !this._hasFrame)
             ? this._emptyTexture
@@ -236,12 +243,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._updateMaterial.uniforms.uPrevTexture.value = sourceTexture;
         this._updateMaterial.uniforms.uSegmentStart.value.copy(this._tmpSegmentStart);
         this._updateMaterial.uniforms.uSegmentEnd.value.copy(this._tmpSegmentEnd);
-        this._updateMaterial.uniforms.uFlowDelta.value.copy(this._tmpFlowDelta);
-        // Контакт с травой должен существовать и в покое:
-        // если птица остановилась, под ней всё равно остаётся точка давления,
-        // а хвост позади должен доживать свою close-фазу.
-        // Поэтому штампуем сегмент всегда, пока есть heroPos.
-        // При нулевой длине сегмента shader сам сведёт его к точечному отпечатку.
+        // Контакт существует и в покое: трава под текущей маской должна оставаться примятой,
+        // но вне этой маски пиксели обязаны жить только по своему real-time age.
         this._updateMaterial.uniforms.uHasSegment.value = 1;
         this._updateMaterial.uniforms.uWindowSize.value = this._windowSize;
         this._updateMaterial.uniforms.uDelta.value = Math.max(0.0, Number(delta) || 0.0);
@@ -262,15 +265,13 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
 
         this._activeIndex = 1 - this._activeIndex;
         this._hasFrame = true;
-        // Сохраняем предыдущую точку уже в локально-циклическом пространстве окна травы,
-        // чтобы путь продолжал рисоваться корректно даже при WORLD_SCROLL и wrap поля.
-        this._prevHeroLocal.copy(this._tmpCurrent);
-        this._prevFlowLocal.copy(this._tmpFlow);
+        // Следующий кадр начинается из wrapped field-coord текущего контакта.
+        this._prevHeroLocal.copy(this._tmpCurrentWrapped);
 
-        this._syncPreview(interactionState.position, interactionConfig, this._windowSize);
+        this._syncPreview(worldField, interactionState.position, interactionConfig, this._windowSize);
     }
 
-    private _syncPreview(heroPos: Vector3, interactionConfig: GrassTrailConfig, windowSize: number) {
+    private _syncPreview(worldField: WorldField, heroPos: Vector3, interactionConfig: GrassTrailConfig, windowSize: number) {
         const showPreview = interactionConfig.preview.enabled === true;
         if (!showPreview) {
             this._previewMesh.visible = false;
@@ -278,16 +279,22 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         }
 
         this._previewMaterial.uniforms.uTexture.value = this.texture;
+        this._previewMaterial.uniforms.uTexelSize.value.set(
+            1 / Math.max(1, this._resolution),
+            1 / Math.max(1, this._resolution),
+        );
         this._previewMaterial.uniforms.uOpacity.value = interactionConfig.preview.opacity;
         this._previewMaterial.uniforms.uOpenTime.value = interactionConfig.open;
         this._previewMaterial.uniforms.uCloseTime.value = interactionConfig.close;
+        this._previewMaterial.uniforms.uMode.value = PREVIEW_MODE_INDEX[interactionConfig.preview.mode] ?? 0;
 
+        worldField.getFieldShiftWorld(1, this._tmpPreviewShift);
         this._previewMesh.visible = true;
         this._previewMesh.scale.set(windowSize, windowSize, 1);
         this._previewMesh.position.set(
-            0,
+            this._tmpPreviewShift.x,
             heroPos.y + interactionConfig.preview.height - this._host.position.y,
-            0,
+            this._tmpPreviewShift.z,
         );
     }
 
@@ -320,15 +327,12 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._activeIndex = 0;
         this._hasFrame = false;
         this._prevHeroLocal = null;
-        this._prevFlowLocal = null;
         this._lastContactDir.set(0, 1);
     }
 
-    private _toVisibleLocal(posWorld: Vector3, target: Vector2) {
-        target.set(
-            posWorld.x - this._host.position.x,
-            posWorld.z - this._host.position.z,
-        );
+    private _toFieldLocal(worldField: WorldField, posWorld: Vector3, target: Vector2) {
+        worldField.worldToFieldPosition(posWorld, target);
+        this._wrapVectorToWindow(target, this._windowSize, target);
         return target;
     }
 

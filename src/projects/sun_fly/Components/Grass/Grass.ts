@@ -388,6 +388,17 @@ export default class Grass extends Group {
 		interactionFolder.addInput(trailPreview, 'enabled', { label: 'preview' }).on('change', saveTrail);
 		interactionFolder.addInput(trailPreview, 'height', { label: 'p_height', min: GRASS_TRAIL_LIMITS.previewHeight.min, max: GRASS_TRAIL_LIMITS.previewHeight.max, step: GRASS_TRAIL_LIMITS.previewHeight.step }).on('change', saveTrail);
 		interactionFolder.addInput(trailPreview, 'opacity', { label: 'p_opacity', min: GRASS_TRAIL_LIMITS.previewOpacity.min, max: GRASS_TRAIL_LIMITS.previewOpacity.max, step: GRASS_TRAIL_LIMITS.previewOpacity.step }).on('change', saveTrail);
+		interactionFolder.addInput(trailPreview, 'mode', {
+			label: 'p_mode',
+				options: {
+					applied: "applied",
+					direction: "direction",
+					stored: "stored",
+					age: "age",
+					time_left: "time_left",
+					raw: "raw",
+			},
+		}).on('change', saveTrail);
 		addConfigDescriptionList({
 			folder: interactionFolder,
 			expanded: false,
@@ -437,8 +448,8 @@ export default class Grass extends Group {
 					desc: "Время затухания хвоста после ухода героя. Чем больше, тем дольше trail держится позади.",
 				},
 				{
-					name: "preview / p_height / p_opacity",
-					desc: "Отладочный показ trail-карты над травой: включение, высота плоскости и её прозрачность.",
+					name: "preview / p_height / p_opacity / p_mode",
+					desc: "Отладочный показ trail-карты над травой: включение, высота плоскости, прозрачность и режим просмотра packed-state (applied, direction, stored, age, time_left, raw).",
 				},
 			],
 		});
@@ -661,11 +672,12 @@ export default class Grass extends Group {
 
 				map: { value: addTexture("grass/weed", "./assets/grass/weed.png") },
 				alphaMap: { value: addTexture("grass/weed_alpha", "./assets/grass/weed_alpha.png") },
-				_h: { value: this.config.tree.h },
+					_h: { value: this.config.tree.h },
 
-				uFlowOffset: { value: new Vector2() },
+					uFlowOffset: { value: new Vector2() },
+					uInteractionFieldShift: { value: new Vector2() },
 
-				uColor_B: { value: hexToVec4Color(this.config.tree.color_b) },
+					uColor_B: { value: hexToVec4Color(this.config.tree.color_b) },
 				uColor_T: { value: hexToVec4Color(this.config.tree.color_t) },
 				uFillEnabled: { value: this.config.tree.fill ? 1 : 0 },
 				uOutlineEnabled: { value: this.config.tree.outline.enabled ? 1 : 0 },
@@ -728,7 +740,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 	}
 
 	_flowOffset = new Vector2()
-	_interactionScrollOffset = new Vector2()
+	_interactionFieldShift = new Vector2()
 	private _getWindowWidth(morphMesh: MorphMesh) {
 		return getChunkWindowWidth(morphMesh.worldField, this.config.tree.ch_size, 1);
 	}
@@ -794,22 +806,20 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		morphMesh.worldField.bindMaterialUniforms(this.green_mat);
 		this.position.copy(morphMesh.position);
 
-		const flow = morphMesh.worldField.getFieldShiftWorld(this.config.tree.flowMul);
-		this._flowOffset.set(flow.x, flow.z);
-		this.green_mat.uniforms.uFlowOffset.value.copy(this._flowOffset);
+			const flow = morphMesh.worldField.getFieldShiftWorld(this.config.tree.flowMul);
+			this._flowOffset.set(flow.x, flow.z);
+			this.green_mat.uniforms.uFlowOffset.value.copy(this._flowOffset);
+			const interactionFieldShift = morphMesh.worldField.getFieldShiftWorld(1.0);
+			this._interactionFieldShift.set(interactionFieldShift.x, interactionFieldShift.z);
+			this.green_mat.uniforms.uInteractionFieldShift.value.copy(this._interactionFieldShift);
 
-		// Trail must follow real environment motion:
-		// autonomous world flow + hero scroll, but without camera-target anchoring.
-		const interactionShift = morphMesh.worldField.getEnvironmentShiftWorld(this.config.tree.flowMul);
-		this._interactionScrollOffset.set(interactionShift.x, interactionShift.z);
-
-		if (this.config.tree.interaction.enabled && heroInteraction) {
-			this._interactionField.update(
+			if (this.config.tree.interaction.enabled && heroInteraction) {
+				this._interactionField.update(
 				renderer,
 				delta,
 				elapsed,
 				heroInteraction,
-				this._interactionScrollOffset,
+				morphMesh.worldField,
 				nextInteractionWidth,
 				this.config.tree.interaction,
 			);

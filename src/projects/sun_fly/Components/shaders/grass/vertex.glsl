@@ -18,6 +18,7 @@ varying float vInteractionStrength;
 
 uniform vec4 uColor;
 uniform vec2 uFlowOffset;
+uniform vec2 uInteractionFieldShift;
 uniform float uGrassWindowSize;
 uniform sampler2D uInteractionMap;
 uniform float uInteractionEnabled;
@@ -199,7 +200,11 @@ void main() {
 
     if(uInteractionEnabled > 0.5) {
         float interactionWindowSize = max(grassWindowSize, uInteractionWindowSize);
-        vec2 interactionUv = clamp(tOffset / interactionWindowSize + 0.5, 0.0, 1.0);
+        vec2 interactionFieldPos = sm_path(
+            tOffset - uInteractionFieldShift,
+            vec2(interactionWindowSize * 0.5)
+        );
+        vec2 interactionUv = clamp(interactionFieldPos / interactionWindowSize + 0.5, 0.0, 1.0);
         vec4 interactionState = texture2D(uInteractionMap, interactionUv);
         vec2 interactionDir = interactionDirFromState(interactionState);
         float interactionDirLen = length(interactionDir);
