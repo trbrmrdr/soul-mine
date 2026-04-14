@@ -181,7 +181,6 @@ export default class Grass extends Group {
 	private _grassMesh: Mesh | null = null;
 	private _spawnWidth = 100;
 	private _centerSpawnWidth = 100;
-	private _chunkWorldSize = 1;
 	private _layoutKey = "";
 	private _interactionField: GrassInteractionField;
 
@@ -695,7 +694,6 @@ export default class Grass extends Group {
 					uInteractionTexelSize: { value: new Vector2(1, 1) },
 					uInteractionEnabled: { value: this.config.tree.interaction.enabled ? 1 : 0 },
 				uInteractionMaxTilt: { value: this.config.tree.interaction.tilt },
-				uInteractionOpenTime: { value: this.config.tree.interaction.open },
 				uInteractionCloseTime: { value: this.config.tree.interaction.close },
 				uInteractionThin: { value: 0.0 },
 				uInteractionWindowSize: { value: nextSpawnWidth },
@@ -745,8 +743,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 	_interactionWindowCenter = new Vector2()
 	_interactionTexelSize = new Vector2(1, 1)
 	_meshFieldCenter = new Vector2()
-	_prevDebugFlowOffset = new Vector2()
-	_hasPrevDebugFlowOffset = false
 	private _getWindowWidth(morphMesh: MorphMesh) {
 		return getChunkWindowWidth(morphMesh.worldField, this.config.tree.ch_size, 1);
 	}
@@ -791,7 +787,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 			return;
 		}
 
-		this._chunkWorldSize = Math.max(1, Number(morphMesh.worldField.chunkConfig.chunkSize) || 1);
 		const nextSpawnWidth = this._getWindowWidth(morphMesh);
 		const nextCenterSpawnWidth = this._getCenterWindowWidth(morphMesh);
 		const nextInteractionWidth = this._getInteractionWindowWidth(morphMesh);
@@ -814,7 +809,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
 			const flow = morphMesh.worldField.getFieldShiftWorld(1.0);
 			this._flowOffset.set(flow.x, flow.z);
-			this._debugLogFlowJump(elapsed);
 			this.green_mat.uniforms.uFlowOffset.value.copy(this._flowOffset);
 			const interactionRootOffset = morphMesh.worldField.getFieldShiftWorld(1.0);
 			this._interactionRootOffset.set(interactionRootOffset.x, interactionRootOffset.z);
@@ -858,7 +852,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		this.green_mat.uniforms.uInteractionMap.value = this._interactionField.texture;
 		this.green_mat.uniforms.uInteractionEnabled.value = this.config.tree.interaction.enabled ? 1 : 0;
 		this.green_mat.uniforms.uInteractionMaxTilt.value = this.config.tree.interaction.tilt;
-		this.green_mat.uniforms.uInteractionOpenTime.value = this.config.tree.interaction.open;
 		this.green_mat.uniforms.uInteractionCloseTime.value = this.config.tree.interaction.close;
 		this.green_mat.uniforms.uInteractionThin.value = nextInteractionThin;
 		this.green_mat.uniforms.uInteractionWindowSize.value = nextInteractionWidth;
@@ -874,35 +867,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
 		// this.updateWeed(morphMesh);
 
-	}
-
-	private _debugLogFlowJump(elapsed: number) {
-		if (!this._hasPrevDebugFlowOffset) {
-			this._prevDebugFlowOffset.copy(this._flowOffset);
-			this._hasPrevDebugFlowOffset = true;
-			return;
-		}
-
-		const dx = this._flowOffset.x - this._prevDebugFlowOffset.x;
-		const dz = this._flowOffset.y - this._prevDebugFlowOffset.y;
-		const jump = Math.hypot(dx, dz);
-		const threshold = Math.max(0.25, this._chunkWorldSize * 0.45);
-
-		if (jump > threshold) {
-			console.warn("[Grass][flow_jump]", {
-				time: Number(elapsed.toFixed(3)),
-				prevX: Number(this._prevDebugFlowOffset.x.toFixed(3)),
-				prevZ: Number(this._prevDebugFlowOffset.y.toFixed(3)),
-				nextX: Number(this._flowOffset.x.toFixed(3)),
-				nextZ: Number(this._flowOffset.y.toFixed(3)),
-				dx: Number(dx.toFixed(3)),
-				dz: Number(dz.toFixed(3)),
-				jump: Number(jump.toFixed(3)),
-				threshold: Number(threshold.toFixed(3)),
-			});
-		}
-
-		this._prevDebugFlowOffset.copy(this._flowOffset);
 	}
 
 	dispose() {

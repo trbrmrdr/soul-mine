@@ -44,13 +44,11 @@ type HeroCameraForceFollowChannelConfig = {
 
 type HeroCameraForceFollowDebugState = {
     orbitBase: Vector3;
-    intent: Vector3;
-    assist: Vector3;
-    brake: Vector3;
+    self: Vector3;
+    external: Vector3;
     impact: Vector3;
-    intentOffset: Vector3;
-    assistOffset: Vector3;
-    brakeOffset: Vector3;
+    selfOffset: Vector3;
+    externalOffset: Vector3;
     impactOffset: Vector3;
     totalOffset: Vector3;
 };
@@ -98,17 +96,10 @@ export class HeroCamera {
                 curve: cloneCurve(CURVE_PRESETS.ease_out),
                 curve_preset: "ease_out" as CurvePresetName,
             },
-            assist: {
-                gain: 0.04,
-                max_offset: 0.36,
-                follow_t: 0.12,
-                curve: cloneCurve(CURVE_PRESETS.ease_in_out),
-                curve_preset: "ease_in_out" as CurvePresetName,
-            },
-            brake: {
-                gain: 0.028,
-                max_offset: 0.28,
-                follow_t: 0.18,
+            external: {
+                gain: 0.034,
+                max_offset: 0.34,
+                follow_t: 0.16,
                 curve: cloneCurve(CURVE_PRESETS.ease_in_out),
                 curve_preset: "ease_in_out" as CurvePresetName,
             },
@@ -163,30 +154,24 @@ export class HeroCamera {
     private readonly _debugForward = new Vector3();
     private readonly _debugRight = new Vector3();
     private readonly _debugUp = new Vector3();
-    private readonly _forceIntentOffset = new Vector3();
-    private readonly _forceAssistOffset = new Vector3();
-    private readonly _forceBrakeOffset = new Vector3();
+    private readonly _forceSelfOffset = new Vector3();
+    private readonly _forceExternalOffset = new Vector3();
     private readonly _forceImpactOffset = new Vector3();
     private readonly _forceTotalOffset = new Vector3();
-    private readonly _forceIntentSource = new Vector3();
-    private readonly _forceAssistSource = new Vector3();
-    private readonly _forceBrakeSource = new Vector3();
+    private readonly _forceSelfSource = new Vector3();
+    private readonly _forceExternalSource = new Vector3();
     private readonly _forceImpactSource = new Vector3();
     private readonly _forceFollowDebug = {
-        intent_mag: 0,
-        assist_mag: 0,
-        brake_mag: 0,
+        self_mag: 0,
+        external_mag: 0,
         impact_mag: 0,
         offset_mag: 0,
-        intent_x: 0,
-        intent_y: 0,
-        intent_z: 0,
-        assist_x: 0,
-        assist_y: 0,
-        assist_z: 0,
-        brake_x: 0,
-        brake_y: 0,
-        brake_z: 0,
+        self_x: 0,
+        self_y: 0,
+        self_z: 0,
+        external_x: 0,
+        external_y: 0,
+        external_z: 0,
         impact_x: 0,
         impact_y: 0,
         impact_z: 0,
@@ -206,8 +191,7 @@ export class HeroCamera {
     private _cameraFolder: FolderApi | null = null;
     private _followCurveControl: CustomBezierControl | null = null;
     private _forceSelfCurveControl: CustomBezierControl | null = null;
-    private _forceAssistCurveControl: CustomBezierControl | null = null;
-    private _forceBrakeCurveControl: CustomBezierControl | null = null;
+    private _forceExternalCurveControl: CustomBezierControl | null = null;
     private _forceImpactCurveControl: CustomBezierControl | null = null;
     private _collisionTPhys: number | null = null;
     private _lastResolvedCollisionT = 1;
@@ -342,8 +326,6 @@ export class HeroCamera {
             ],
         });
 
-        this._initForceFollowGUI(cameraFolder, onCameraChange);
-
         const cameraCollisionFolder = cameraFolder.addFolder({
             title: "Collision",
             expanded: false
@@ -404,6 +386,8 @@ export class HeroCamera {
                 },
             ],
         });
+
+        this._initForceFollowGUI(cameraFolder, onCameraChange);
     }
 
     private _initForceFollowGUI(cameraFolder: FolderApi, onCameraChange: () => void) {
@@ -427,7 +411,11 @@ export class HeroCamera {
             items: [
                 {
                     name: "enable",
-                    desc: "Включает отдельную реакцию камеры на наши силы, помощь среды, торможение и ударные импульсы.",
+                    desc: "Включает отдельную реакцию камеры на наши действия, внешние силы среды и ударные импульсы.",
+                },
+                {
+                    name: "model",
+                    desc: "Self = наше управление, прыжок и пике. External = инерция, поле и внешние подталкивания. Impact = контактные импульсы поверхности.",
                 },
                 {
                     name: "debug",
@@ -441,19 +429,14 @@ export class HeroCamera {
         });
 
         this._forceSelfCurveControl = this._initForceChannelGUI(forceFolder, "Self", this.conf.force_follow.self, "self", onCameraChange, [
-            { name: "gain", desc: "Сколько нашего собственного движения/прыжка переводится в смещение камеры." },
+            { name: "gain", desc: "Сколько нашего собственного движения, прыжка и пике переводится в смещение камеры." },
             { name: "max_offset", desc: "Предел смещения камеры от self-канала." },
             { name: "follow_t", desc: "Время подтягивания self-канала к целевому смещению." },
         ]);
-        this._forceAssistCurveControl = this._initForceChannelGUI(forceFolder, "Assist", this.conf.force_follow.assist, "assist", onCameraChange, [
-            { name: "gain", desc: "Насколько помощь среды подталкивает камеру в ту же сторону." },
-            { name: "max_offset", desc: "Предел смещения assist-канала." },
-            { name: "follow_t", desc: "Время подтягивания assist-канала." },
-        ]);
-        this._forceBrakeCurveControl = this._initForceChannelGUI(forceFolder, "Brake", this.conf.force_follow.brake, "brake", onCameraChange, [
-            { name: "gain", desc: "Насколько тормозящие силы оставляют камеру инертной и не дают ей резко уехать за героем." },
-            { name: "max_offset", desc: "Предел смещения brake-канала." },
-            { name: "follow_t", desc: "Время подтягивания brake-канала." },
+        this._forceExternalCurveControl = this._initForceChannelGUI(forceFolder, "External", this.conf.force_follow.external, "external", onCameraChange, [
+            { name: "gain", desc: "Насколько внешние силы, инерция и среда смещают камеру." },
+            { name: "max_offset", desc: "Предел смещения external-канала." },
+            { name: "follow_t", desc: "Время подтягивания external-канала." },
         ]);
         this._forceImpactCurveControl = this._initForceChannelGUI(forceFolder, "Impact", this.conf.force_follow.impact, "impact", onCameraChange, [
             { name: "gain", desc: "Насколько контактный импульс, отскок и launch доходят до камеры." },
@@ -527,21 +510,17 @@ export class HeroCamera {
             expanded: false,
         });
 
-        debugFolder.addMonitor(this._forceFollowDebug, "intent_mag", { label: "self_mag", view: "graph", min: 0, max: 20 });
-        debugFolder.addMonitor(this._forceFollowDebug, "assist_mag", { label: "assist_mag", view: "graph", min: 0, max: 20 });
-        debugFolder.addMonitor(this._forceFollowDebug, "brake_mag", { label: "brake_mag", view: "graph", min: 0, max: 20 });
+        debugFolder.addMonitor(this._forceFollowDebug, "self_mag", { label: "self_mag", view: "graph", min: 0, max: 20 });
+        debugFolder.addMonitor(this._forceFollowDebug, "external_mag", { label: "ext_mag", view: "graph", min: 0, max: 20 });
         debugFolder.addMonitor(this._forceFollowDebug, "impact_mag", { label: "impact_mag", view: "graph", min: 0, max: 20 });
         debugFolder.addMonitor(this._forceFollowDebug, "offset_mag", { label: "offset_mag", view: "graph", min: 0, max: 2 });
 
-        debugFolder.addMonitor(this._forceFollowDebug, "intent_x", { label: "self_x", readonly: true, format: (v: number) => v.toFixed(3) });
-        debugFolder.addMonitor(this._forceFollowDebug, "intent_y", { label: "self_y", readonly: true, format: (v: number) => v.toFixed(3) });
-        debugFolder.addMonitor(this._forceFollowDebug, "intent_z", { label: "self_z", readonly: true, format: (v: number) => v.toFixed(3) });
-        debugFolder.addMonitor(this._forceFollowDebug, "assist_x", { label: "assist_x", readonly: true, format: (v: number) => v.toFixed(3) });
-        debugFolder.addMonitor(this._forceFollowDebug, "assist_y", { label: "assist_y", readonly: true, format: (v: number) => v.toFixed(3) });
-        debugFolder.addMonitor(this._forceFollowDebug, "assist_z", { label: "assist_z", readonly: true, format: (v: number) => v.toFixed(3) });
-        debugFolder.addMonitor(this._forceFollowDebug, "brake_x", { label: "brake_x", readonly: true, format: (v: number) => v.toFixed(3) });
-        debugFolder.addMonitor(this._forceFollowDebug, "brake_y", { label: "brake_y", readonly: true, format: (v: number) => v.toFixed(3) });
-        debugFolder.addMonitor(this._forceFollowDebug, "brake_z", { label: "brake_z", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "self_x", { label: "self_x", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "self_y", { label: "self_y", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "self_z", { label: "self_z", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "external_x", { label: "ext_x", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "external_y", { label: "ext_y", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "external_z", { label: "ext_z", readonly: true, format: (v: number) => v.toFixed(3) });
         debugFolder.addMonitor(this._forceFollowDebug, "impact_x", { label: "impact_x", readonly: true, format: (v: number) => v.toFixed(3) });
         debugFolder.addMonitor(this._forceFollowDebug, "impact_y", { label: "impact_y", readonly: true, format: (v: number) => v.toFixed(3) });
         debugFolder.addMonitor(this._forceFollowDebug, "impact_z", { label: "impact_z", readonly: true, format: (v: number) => v.toFixed(3) });
@@ -562,8 +541,7 @@ export class HeroCamera {
         this._normalizeConfig();
         this._followCurveControl?.sync();
         this._forceSelfCurveControl?.sync();
-        this._forceAssistCurveControl?.sync();
-        this._forceBrakeCurveControl?.sync();
+        this._forceExternalCurveControl?.sync();
         this._forceImpactCurveControl?.sync();
         this.conf.target.copy(this.conf.focusOffset);
         if (!this.conf.force_follow.enable) {
@@ -704,7 +682,14 @@ export class HeroCamera {
             const collisionTarget = this._tmpCollisionTarget.copy(orbitTarget);
             groundMinY = this._getGroundMinY(mesh, collisionTarget);
             if (collisionTarget.y < groundMinY) {
+                // Не даём force-follow каждый кадр заново заталкивать камеру под нижний предел:
+                // сначала режем вертикальный оффсет, потом уже применяем общий clamp collision.
+                const minForceOffsetY = groundMinY - this.orbitPosPhys.y;
+                if (forceOffset.y < minForceOffsetY) {
+                    forceOffset.y = minForceOffsetY;
+                }
                 collisionTarget.y = groundMinY;
+                orbitTarget.y = groundMinY;
                 hasGroundClamp = true;
             }
             groundClampPoint = hasGroundClamp
@@ -789,8 +774,7 @@ export class HeroCamera {
                 debug: false,
                 vector_scale: 0.08,
                 self: this._makeForceChannelDefaults(0.055, 0.52, 0.06, "ease_out"),
-                assist: this._makeForceChannelDefaults(0.04, 0.36, 0.12, "ease_in_out"),
-                brake: this._makeForceChannelDefaults(0.028, 0.28, 0.18, "ease_in_out"),
+                external: this._makeForceChannelDefaults(0.034, 0.34, 0.16, "ease_in_out"),
                 impact: this._makeForceChannelDefaults(0.018, 0.42, 0.24, "ease_in"),
             };
         }
@@ -798,9 +782,17 @@ export class HeroCamera {
         this.conf.force_follow.debug = !!this.conf?.force_follow?.debug;
         this.conf.force_follow.vector_scale = Math.max(0, this._readNumber(this.conf?.force_follow?.vector_scale, 0.08));
         this.conf.force_follow.self = this._normalizeForceChannel(this.conf.force_follow.self, this._makeForceChannelDefaults(0.055, 0.52, 0.06, "ease_out"));
-        this.conf.force_follow.assist = this._normalizeForceChannel(this.conf.force_follow.assist, this._makeForceChannelDefaults(0.04, 0.36, 0.12, "ease_in_out"));
-        this.conf.force_follow.brake = this._normalizeForceChannel(this.conf.force_follow.brake, this._makeForceChannelDefaults(0.028, 0.28, 0.18, "ease_in_out"));
+        const legacyForce = this.conf.force_follow as typeof this.conf.force_follow & {
+            assist?: HeroCameraForceFollowChannelConfig;
+            brake?: HeroCameraForceFollowChannelConfig;
+        };
+        this.conf.force_follow.external = this._normalizeForceChannel(
+            this.conf.force_follow.external ?? legacyForce.assist ?? legacyForce.brake,
+            this._makeForceChannelDefaults(0.034, 0.34, 0.16, "ease_in_out"),
+        );
         this.conf.force_follow.impact = this._normalizeForceChannel(this.conf.force_follow.impact, this._makeForceChannelDefaults(0.018, 0.42, 0.24, "ease_in"));
+        delete legacyForce.assist;
+        delete legacyForce.brake;
         if (!this.conf.collision) {
             this.conf.collision = {
                 enable: false,
@@ -874,20 +866,17 @@ export class HeroCamera {
             return this._forceTotalOffset;
         }
 
-        this._forceIntentSource.copy(motionState.intentVelocity);
-        this._forceAssistSource.copy(motionState.assistVelocity);
-        this._forceBrakeSource.copy(motionState.brakeVelocity);
+        this._forceSelfSource.copy(motionState.selfVelocity);
+        this._forceExternalSource.copy(motionState.externalVelocity);
         this._forceImpactSource.copy(motionState.impactVelocity);
 
-        this._updateForceChannel(this._forceIntentOffset, this._forceIntentSource, this.conf.force_follow.self, delta);
-        this._updateForceChannel(this._forceAssistOffset, this._forceAssistSource, this.conf.force_follow.assist, delta);
-        this._updateForceChannel(this._forceBrakeOffset, this._forceBrakeSource, this.conf.force_follow.brake, delta);
+        this._updateForceChannel(this._forceSelfOffset, this._forceSelfSource, this.conf.force_follow.self, delta);
+        this._updateForceChannel(this._forceExternalOffset, this._forceExternalSource, this.conf.force_follow.external, delta);
         this._updateForceChannel(this._forceImpactOffset, this._forceImpactSource, this.conf.force_follow.impact, delta);
 
         this._forceTotalOffset
-            .copy(this._forceIntentOffset)
-            .add(this._forceAssistOffset)
-            .add(this._forceBrakeOffset)
+            .copy(this._forceSelfOffset)
+            .add(this._forceExternalOffset)
             .add(this._forceImpactOffset);
 
         this._updateForceFollowDebug(motionState);
@@ -915,26 +904,23 @@ export class HeroCamera {
     }
 
     private _resetForceFollowOffsets() {
-        this._forceIntentOffset.set(0, 0, 0);
-        this._forceAssistOffset.set(0, 0, 0);
-        this._forceBrakeOffset.set(0, 0, 0);
+        this._forceSelfOffset.set(0, 0, 0);
+        this._forceExternalOffset.set(0, 0, 0);
         this._forceImpactOffset.set(0, 0, 0);
         this._forceTotalOffset.set(0, 0, 0);
-        this._forceIntentSource.set(0, 0, 0);
-        this._forceAssistSource.set(0, 0, 0);
-        this._forceBrakeSource.set(0, 0, 0);
+        this._forceSelfSource.set(0, 0, 0);
+        this._forceExternalSource.set(0, 0, 0);
         this._forceImpactSource.set(0, 0, 0);
     }
 
     private _updateForceFollowDebug(motionState: HeroCameraMotionState | null) {
-        this._copyVectorToDebug("intent", motionState?.intentVelocity ?? null);
-        this._copyVectorToDebug("assist", motionState?.assistVelocity ?? null);
-        this._copyVectorToDebug("brake", motionState?.brakeVelocity ?? null);
+        this._copyVectorToDebug("self", motionState?.selfVelocity ?? null);
+        this._copyVectorToDebug("external", motionState?.externalVelocity ?? null);
         this._copyVectorToDebug("impact", motionState?.impactVelocity ?? null);
         this._copyVectorToDebug("offset", this._forceTotalOffset);
     }
 
-    private _copyVectorToDebug(prefix: "intent" | "assist" | "brake" | "impact" | "offset", value: Vector3 | null) {
+    private _copyVectorToDebug(prefix: "self" | "external" | "impact" | "offset", value: Vector3 | null) {
         const x = value?.x ?? 0;
         const y = value?.y ?? 0;
         const z = value?.z ?? 0;
@@ -951,13 +937,11 @@ export class HeroCamera {
 
         return {
             orbitBase: orbitBase.clone(),
-            intent: this._forceIntentSource.clone(),
-            assist: this._forceAssistSource.clone(),
-            brake: this._forceBrakeSource.clone(),
+            self: this._forceSelfSource.clone(),
+            external: this._forceExternalSource.clone(),
             impact: this._forceImpactSource.clone(),
-            intentOffset: this._forceIntentOffset.clone(),
-            assistOffset: this._forceAssistOffset.clone(),
-            brakeOffset: this._forceBrakeOffset.clone(),
+            selfOffset: this._forceSelfOffset.clone(),
+            externalOffset: this._forceExternalOffset.clone(),
             impactOffset: this._forceImpactOffset.clone(),
             totalOffset: this._forceTotalOffset.clone(),
         };
@@ -1042,15 +1026,13 @@ export class HeroCamera {
             }
 
             if (vectorScale > 0) {
-                this._drawDebugVector(focus, forceFollow.intent, "#30e3ff", vectorScale, 0.0042);
-                this._drawDebugVector(focus, forceFollow.assist, "#7dd3fc", vectorScale, 0.004);
-                this._drawDebugVector(focus, forceFollow.brake, "#ffb347", vectorScale, 0.004);
+                this._drawDebugVector(focus, forceFollow.self, "#30e3ff", vectorScale, 0.0042);
+                this._drawDebugVector(focus, forceFollow.external, "#7dd3fc", vectorScale, 0.0042);
                 this._drawDebugVector(focus, forceFollow.impact, "#ff5c5c", vectorScale, 0.0045);
             }
 
-            this._drawDebugVector(forceFollow.orbitBase, forceFollow.intentOffset, "#30e3ff", 1, 0.0042);
-            this._drawDebugVector(forceFollow.orbitBase, forceFollow.assistOffset, "#7dd3fc", 1, 0.004);
-            this._drawDebugVector(forceFollow.orbitBase, forceFollow.brakeOffset, "#ffb347", 1, 0.004);
+            this._drawDebugVector(forceFollow.orbitBase, forceFollow.selfOffset, "#30e3ff", 1, 0.0042);
+            this._drawDebugVector(forceFollow.orbitBase, forceFollow.externalOffset, "#7dd3fc", 1, 0.0042);
             this._drawDebugVector(forceFollow.orbitBase, forceFollow.impactOffset, "#ff5c5c", 1, 0.0045);
             this._drawDebugVector(forceFollow.orbitBase, forceFollow.totalOffset, "#ffffff", 1, 0.005);
         }

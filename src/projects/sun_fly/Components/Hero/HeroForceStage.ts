@@ -17,7 +17,6 @@ export type HeroVerticalStepResult = {
     diveHeldTime: number;
     jumpLiftVelocity: number;
     liftAccel: number;
-    gravityAccel: number;
     diveAccel: number;
     dragAccel: number;
     groundedIdle: boolean;
@@ -32,7 +31,6 @@ export function createHeroVerticalStepResult(): HeroVerticalStepResult {
         diveHeldTime: 0,
         jumpLiftVelocity: 0,
         liftAccel: 0,
-        gravityAccel: 0,
         diveAccel: 0,
         dragAccel: 0,
         groundedIdle: false,
@@ -84,7 +82,7 @@ export function updateHorizontalMotionState(
         state.moveVelocity.set(0, 0, 0);
     }
 
-    const inertiaTime = Math.max(0.001, conf.physics.inertia_t * conf.physics.mass);
+    const inertiaTime = Math.max(0.001, conf.body.inertia_t * conf.body.mass);
     const inertiaBlendBase = 1 - Math.exp(-delta / inertiaTime);
     const mediumDragBlend = clamp01(conf.field.drag_k * delta);
     const inertiaBlend = Math.max(inertiaBlendBase, mediumDragBlend);
@@ -114,7 +112,7 @@ export function stepVerticalMotion(
     out: HeroVerticalStepResult = createHeroVerticalStepResult(),
 ) {
     const safeDelta = Math.max(0.0001, delta);
-    const mass = Math.max(0.01, conf.physics.mass);
+    const mass = Math.max(0.01, conf.body.mass);
     const jumpDeltaY = updateJumpImpulseDelta(conf, flightImpulses, delta);
     const jumpLiftVelocity = jumpDeltaY / safeDelta;
 
@@ -124,7 +122,6 @@ export function stepVerticalMotion(
         out.diveHeldTime = 0;
         out.jumpLiftVelocity = 0;
         out.liftAccel = 0;
-        out.gravityAccel = conf.fall.gravity;
         out.diveAccel = 0;
         out.dragAccel = 0;
         out.groundedIdle = true;
@@ -136,22 +133,22 @@ export function stepVerticalMotion(
     let diveForce = 0;
     if (diveHeld) {
         const diveT = clamp01(nextDiveHeldTime / Math.max(0.01, conf.fall.dive_t));
-        const diveMul = evalCurve(conf.fall.fall_curve, diveT);
+        const diveMul = evalCurve(conf.fall.dive_curve, diveT);
         diveForce = -conf.fall.dive_acc * diveMul * mass;
     }
 
-    const gravityForce = -conf.fall.gravity * mass;
+    const gravityForce = -conf.field.gravity * mass;
     let liftForce = 0;
     if (conf.can_fly && !diveHeld) {
-        liftForce += conf.fall.gravity * mass * conf.fall.air_drag;
+        liftForce += conf.field.gravity * mass * conf.fall.hover_k;
         const hoverTime = 0.22;
         const dampingAcc = (0 - verticalVelocity) / Math.max(0.01, hoverTime);
-        liftForce += dampingAcc * mass * conf.fall.air_drag;
+        liftForce += dampingAcc * mass * conf.fall.hover_k;
     }
 
     const dragK = conf.can_fly && !diveHeld
-        ? conf.fall.air_drag * 2.0 + conf.field.drag_k
-        : conf.fall.air_drag * 0.6 + conf.field.drag_k;
+        ? conf.fall.hover_k * 2.0 + conf.field.drag_k
+        : conf.fall.hover_k * 0.6 + conf.field.drag_k;
     const dragForce = -verticalVelocity * dragK * mass;
     const accelY = (gravityForce + liftForce + diveForce + dragForce) / mass;
     const nextVerticalVelocity = verticalVelocity + accelY * delta;
@@ -161,7 +158,6 @@ export function stepVerticalMotion(
     out.diveHeldTime = nextDiveHeldTime;
     out.jumpLiftVelocity = jumpLiftVelocity;
     out.liftAccel = liftForce / mass;
-    out.gravityAccel = Math.max(0, -gravityForce / mass);
     out.diveAccel = Math.max(0, -diveForce / mass);
     out.dragAccel = dragForce / mass;
     out.groundedIdle = false;

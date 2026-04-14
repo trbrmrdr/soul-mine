@@ -109,6 +109,7 @@ export class HeroMotion {
         jump: new Vector3(),
         lift: new Vector3(),
         gravity: new Vector3(),
+        slope: new Vector3(),
         dive: new Vector3(),
         drag: new Vector3(),
         boundary: new Vector3(),
@@ -129,6 +130,7 @@ export class HeroMotion {
         { key: "jump", vector: this._debugVectors.jump, color: "#ffd047", radius: 0.0019 },
         { key: "lift", vector: this._debugVectors.lift, color: "#ffe69b", radius: 0.0018 },
         { key: "gravity", vector: this._debugVectors.gravity, color: "#ff5c5c", radius: 0.0019 },
+        { key: "slope", vector: this._debugVectors.slope, color: "#70e000", radius: 0.0019 },
         { key: "dive", vector: this._debugVectors.dive, color: "#ff8a2b", radius: 0.0018 },
         { key: "drag", vector: this._debugVectors.drag, color: "#ff79c6", radius: 0.0016 },
         { key: "boundary", vector: this._debugVectors.boundary, color: "#fbbf24", radius: 0.0020 },
@@ -141,22 +143,19 @@ export class HeroMotion {
     private readonly _predictionSamples: HeroMotionPredictionSample[] = [];
 
     private readonly _cameraMotionState: HeroCameraMotionState = {
-        intentVelocity: new Vector3(),
-        assistVelocity: new Vector3(),
-        brakeVelocity: new Vector3(),
+        selfVelocity: new Vector3(),
+        externalVelocity: new Vector3(),
         impactVelocity: new Vector3(),
         totalVelocity: new Vector3(),
     };
     private readonly _cameraMotionExternal = new Vector3();
-    private readonly _cameraMotionRef = new Vector3();
-    private readonly _cameraMotionParallel = new Vector3();
 
     private _motionFolder: FolderApi | null = null;
     private _interactionFolder: FolderApi | null = null;
     private _debugFolder: FolderApi | null = null;
 
     private _jumpCurveControl: CustomBezierControl | null = null;
-    private _fallCurveControl: CustomBezierControl | null = null;
+    private _diveCurveControl: CustomBezierControl | null = null;
 
     private _modelYaw = 0;
     private _modelYawTarget = 0;
@@ -181,11 +180,12 @@ export class HeroMotion {
 
     private _lastJumpLiftV = 0;
     private _lastLiftAccel = 0;
-    private _lastGravityAccel = 0;
+    private readonly _lastGravityVector = new Vector3(0, -1, 0);
     private _lastDiveAccel = 0;
     private _lastDragAccel = 0;
     private readonly _lastBoundaryAccel = new Vector3();
     private readonly _lastStickAccel = new Vector3();
+    private readonly _lastSlopeAccel = new Vector3();
     private readonly _lastContactNormalAccel = new Vector3();
     private readonly _lastContactTangentAccel = new Vector3();
     private readonly _verticalStepResult = createHeroVerticalStepResult();
@@ -227,10 +227,37 @@ export class HeroMotion {
             ],
         });
 
+          const bodyFolder = this._motionFolder.addFolder({
+            title: "Body",
+            expanded: false,
+        });
+        bodyFolder.addInput(this.conf.body, "mass", { label: "mass", min: 0.01, max: 100, step: 0.001 }).on("change", onChange);
+        bodyFolder.addInput(this.conf.body, "contact_t", { label: "contact_t", min: 0.001, max: 2, step: 0.001 }).on("change", onChange);
+        bodyFolder.addInput(this.conf.body, "inertia_t", { label: "inertia_t", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
+        addConfigDescriptionList({
+            folder: bodyFolder,
+            expanded: false,
+            items: [
+                {
+                    name: "mass",
+                    desc: "Масса героя. Все силы пересчитываются через a=F/m.",
+                },
+                {
+                    name: "contact_t",
+                    desc: "Время сглаживания контактного ответа тела при входе в границу поля.",
+                },
+                {
+                    name: "inertia_t",
+                    desc: "Время затухания инерционного горизонтального вектора.",
+                },
+            ],
+        });
+        
         const fieldFolder = this._motionFolder.addFolder({
             title: "Field",
             expanded: false,
         });
+        fieldFolder.addInput(this.conf.field, "gravity", { label: "gravity", min: 0, max: 30, step: 0.001 }).on("change", onChange);
         fieldFolder.addInput(this.conf.field, "block_k", { label: "block_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
         fieldFolder.addInput(this.conf.field, "soft_depth", { label: "soft_depth", min: 0, max: 5, step: 0.001 }).on("change", onChange);
         fieldFolder.addInput(this.conf.field, "stick_k", { label: "stick_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
@@ -240,6 +267,10 @@ export class HeroMotion {
             folder: fieldFolder,
             expanded: false,
             items: [
+                {
+                    name: "gravity",
+                    desc: "Сила гравитации текущего поля. Для земли сейчас направлена вниз, позже будет приходить из sampler-а пространства.",
+                },
                 {
                     name: "block_k",
                     desc: "Жесткость барьера поля. 1 = поверхность почти не пропускает внутрь, 0 = барьер выключен.",
@@ -348,17 +379,16 @@ export class HeroMotion {
             title: "Fall",
             expanded: false,
         });
-        fallFolder.addInput(this.conf.fall, "gravity", { label: "gravity", min: 0, max: 30, step: 0.001 }).on("change", onChange);
-        fallFolder.addInput(this.conf.fall, "air_drag", { label: "air_drag", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        fallFolder.addInput(this.conf.fall, "hover_k", { label: "hover_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
         fallFolder.addInput(this.conf.fall, "dive_acc", { label: "dive_acc", min: 0, max: 30, step: 0.001 }).on("change", onChange);
         fallFolder.addInput(this.conf.fall, "dive_t", { label: "dive_t", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
-        this._fallCurveControl = addCustomBezierControl({
+        this._diveCurveControl = addCustomBezierControl({
             folder: fallFolder,
             model: this.conf.fall as unknown as Record<string, any>,
-            curveKey: "fall_curve",
-            presetKey: "fall_curve_preset",
-            labelPreset: "fall_curve",
-            labelCurve: "fall_curve4",
+            curveKey: "dive_curve",
+            presetKey: "dive_curve_preset",
+            labelPreset: "dive_curve",
+            labelCurve: "dive_curve4",
             onChange,
         });
         addConfigDescriptionList({
@@ -366,12 +396,8 @@ export class HeroMotion {
             expanded: false,
             items: [
                 {
-                    name: "gravity",
-                    desc: "Базовое ускорение вниз.",
-                },
-                {
-                    name: "air_drag",
-                    desc: "Воздушное торможение. Для летающих героев уменьшает фактическое падение.",
+                    name: "hover_k",
+                    desc: "Насколько герой сам удерживает себя в воздухе и компенсирует падение, когда не делает dive.",
                 },
                 {
                     name: "dive_acc",
@@ -382,42 +408,13 @@ export class HeroMotion {
                     desc: "Время нарастания силы пике.",
                 },
                 {
-                    name: "fall_curve / fall_curve4",
+                    name: "dive_curve / dive_curve4",
                     desc: "Кривая набора силы пике по времени удержания.",
                 },
             ],
         });
 
-        const physicsFolder = this._motionFolder.addFolder({
-            title: "Physics",
-            expanded: false,
-        });
-        physicsFolder.addInput(this.conf.physics, "mass", { label: "mass", min: 0.01, max: 100, step: 0.001 }).on("change", onChange);
-        physicsFolder.addInput(this.conf.physics, "restitution", { label: "restitution", min: 0, max: 1, step: 0.001 }).on("change", onChange);
-        physicsFolder.addInput(this.conf.physics, "impact_t", { label: "impact_t", min: 0.001, max: 2, step: 0.001 }).on("change", onChange);
-        physicsFolder.addInput(this.conf.physics, "inertia_t", { label: "inertia_t", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
-        addConfigDescriptionList({
-            folder: physicsFolder,
-            expanded: false,
-            items: [
-                {
-                    name: "mass",
-                    desc: "Масса героя. Все силы пересчитываются через a=F/m.",
-                },
-                {
-                    name: "restitution",
-                    desc: "Коэффициент отскока при ударе о поверхность.",
-                },
-                {
-                    name: "impact_t",
-                    desc: "Время сглаживания контактного импульса.",
-                },
-                {
-                    name: "inertia_t",
-                    desc: "Время затухания инерционного горизонтального вектора.",
-                },
-            ],
-        });
+      
 
         this._debugFolder = this._motionFolder.addFolder({
             title: "Debug",
@@ -459,13 +456,13 @@ export class HeroMotion {
             title: "Interaction",
             expanded: false,
         });
-        this._interactionFolder.addInput(this.conf.interaction, "dpos", { label: "offset", step: 0.01 }).on("change", onChange);
+        this._interactionFolder.addInput(this.conf.interaction, "dpos", { label: "offset", step: 0.001 }).on("change", onChange);
     }
 
     refresh(save = true) {
         this._normalizeConfigInPlace();
         this._jumpCurveControl?.sync();
-        this._fallCurveControl?.sync();
+        this._diveCurveControl?.sync();
         if (save) {
             this._saveConfig();
         }
@@ -548,6 +545,7 @@ export class HeroMotion {
         );
         fieldSample.normal.copy(normal);
         this._surfaceFlowVelocity.copy(fieldSample.flow_v);
+        this._lastGravityVector.copy(fieldSample.gravity_v);
         const surfaceHeight = intersection.y;
         this._lastInteractionSurfaceHeight = surfaceHeight;
 
@@ -620,6 +618,7 @@ export class HeroMotion {
                 align_h: 0.7,
             },
             field: {
+                gravity: 3.8,
                 block_k: 1,
                 soft_depth: 0,
                 stick_k: 0.18,
@@ -641,17 +640,15 @@ export class HeroMotion {
                 jump_curve_preset: "jump_arc",
             },
             fall: {
-                gravity: 3.8,
-                air_drag: 0.55,
+                hover_k: 0.55,
                 dive_acc: 0.92,
                 dive_t: 0.22,
-                fall_curve: cloneCurve(CURVE_PRESETS.dive_arc),
-                fall_curve_preset: "dive_arc",
+                dive_curve: cloneCurve(CURVE_PRESETS.dive_arc),
+                dive_curve_preset: "dive_arc",
             },
-            physics: {
+            body: {
                 mass: 1,
-                restitution: 0.28,
-                impact_t: 0.08,
+                contact_t: 0.08,
                 inertia_t: 0.65,
             },
             debug: {
@@ -684,6 +681,9 @@ export class HeroMotion {
         }
 
         if (source?.field && typeof source.field === "object") {
+            if (source.field.gravity != null) {
+                this.conf.field.gravity = Number(source.field.gravity);
+            }
             if (source.field.block_k != null) {
                 this.conf.field.block_k = Number(source.field.block_k);
             }
@@ -754,10 +754,13 @@ export class HeroMotion {
 
         if (source?.fall && typeof source.fall === "object") {
             if (source.fall.gravity != null) {
-                this.conf.fall.gravity = Number(source.fall.gravity);
+                this.conf.field.gravity = Number(source.fall.gravity);
+            }
+            if (source.fall.hover_k != null) {
+                this.conf.fall.hover_k = Number(source.fall.hover_k);
             }
             if (source.fall.air_drag != null) {
-                this.conf.fall.air_drag = Number(source.fall.air_drag);
+                this.conf.fall.hover_k = Number(source.fall.air_drag);
             }
             if (source.fall.dive_acc != null) {
                 this.conf.fall.dive_acc = Number(source.fall.dive_acc);
@@ -765,26 +768,44 @@ export class HeroMotion {
             if (source.fall.dive_t != null) {
                 this.conf.fall.dive_t = Number(source.fall.dive_t);
             }
+            if (source.fall.dive_curve != null) {
+                this.conf.fall.dive_curve = curveFromUnknown(source.fall.dive_curve, this.conf.fall.dive_curve);
+            }
             if (source.fall.fall_curve != null) {
-                this.conf.fall.fall_curve = curveFromUnknown(source.fall.fall_curve, this.conf.fall.fall_curve);
+                this.conf.fall.dive_curve = curveFromUnknown(source.fall.fall_curve, this.conf.fall.dive_curve);
+            }
+            if (source.fall.dive_curve_preset != null) {
+                this.conf.fall.dive_curve_preset = String(source.fall.dive_curve_preset) as CurvePresetName;
             }
             if (source.fall.fall_curve_preset != null) {
-                this.conf.fall.fall_curve_preset = String(source.fall.fall_curve_preset) as CurvePresetName;
+                this.conf.fall.dive_curve_preset = String(source.fall.fall_curve_preset) as CurvePresetName;
+            }
+        }
+
+        if (source?.body && typeof source.body === "object") {
+            if (source.body.mass != null) {
+                this.conf.body.mass = Number(source.body.mass);
+            }
+            if (source.body.contact_t != null) {
+                this.conf.body.contact_t = Number(source.body.contact_t);
+            }
+            if (source.body.inertia_t != null) {
+                this.conf.body.inertia_t = Number(source.body.inertia_t);
             }
         }
 
         if (source?.physics && typeof source.physics === "object") {
             if (source.physics.mass != null) {
-                this.conf.physics.mass = Number(source.physics.mass);
-            }
-            if (source.physics.restitution != null) {
-                this.conf.physics.restitution = Number(source.physics.restitution);
+                this.conf.body.mass = Number(source.physics.mass);
             }
             if (source.physics.impact_t != null) {
-                this.conf.physics.impact_t = Number(source.physics.impact_t);
+                this.conf.body.contact_t = Number(source.physics.impact_t);
+            }
+            if (source.physics.contact_t != null) {
+                this.conf.body.contact_t = Number(source.physics.contact_t);
             }
             if (source.physics.inertia_t != null) {
-                this.conf.physics.inertia_t = Number(source.physics.inertia_t);
+                this.conf.body.inertia_t = Number(source.physics.inertia_t);
             }
             if (source.physics.friction != null) {
                 this.conf.field.friction_k = Number(source.physics.friction);
@@ -818,6 +839,7 @@ export class HeroMotion {
         this.conf.spawn.position.copy(objV3Get(this.conf.spawn.position));
         this.conf.can_fly = !!this.conf.can_fly;
         this.conf.surface.align_h = Math.max(0.001, this._readNumber(this.conf.surface?.align_h, 0.7));
+        this.conf.field.gravity = Math.max(0, this._readNumber(this.conf.field?.gravity, 3.8));
         this.conf.field.block_k = clamp01(this._readNumber(this.conf.field?.block_k, 1));
         this.conf.field.soft_depth = Math.max(0, this._readNumber(this.conf.field?.soft_depth, 0));
         this.conf.field.stick_k = clamp01(this._readNumber(this.conf.field?.stick_k, 0.18));
@@ -836,17 +858,15 @@ export class HeroMotion {
         this.conf.jump.jump_curve = curveFromUnknown(this.conf.jump.jump_curve, CURVE_PRESETS.jump_arc);
         this.conf.jump.jump_curve_preset = this._normalizePreset(this.conf.jump.jump_curve_preset);
 
-        this.conf.fall.gravity = Math.max(0, this._readNumber(this.conf.fall.gravity, 3.8));
-        this.conf.fall.air_drag = clamp01(this._readNumber(this.conf.fall.air_drag, 0.55));
+        this.conf.fall.hover_k = clamp01(this._readNumber(this.conf.fall.hover_k, 0.55));
         this.conf.fall.dive_acc = Math.max(0, this._readNumber(this.conf.fall.dive_acc, 0.92));
         this.conf.fall.dive_t = Math.max(0.01, this._readNumber(this.conf.fall.dive_t, 0.22));
-        this.conf.fall.fall_curve = curveFromUnknown(this.conf.fall.fall_curve, CURVE_PRESETS.dive_arc);
-        this.conf.fall.fall_curve_preset = this._normalizePreset(this.conf.fall.fall_curve_preset);
+        this.conf.fall.dive_curve = curveFromUnknown(this.conf.fall.dive_curve, CURVE_PRESETS.dive_arc);
+        this.conf.fall.dive_curve_preset = this._normalizePreset(this.conf.fall.dive_curve_preset);
 
-        this.conf.physics.mass = Math.max(0.01, this._readNumber(this.conf.physics?.mass, 1));
-        this.conf.physics.restitution = clamp01(this._readNumber(this.conf.physics?.restitution, 0.28));
-        this.conf.physics.impact_t = Math.max(0.001, this._readNumber(this.conf.physics?.impact_t, 0.08));
-        this.conf.physics.inertia_t = Math.max(0.001, this._readNumber(this.conf.physics?.inertia_t, 0.65));
+        this.conf.body.mass = Math.max(0.01, this._readNumber(this.conf.body?.mass, 1));
+        this.conf.body.contact_t = Math.max(0.001, this._readNumber(this.conf.body?.contact_t, 0.08));
+        this.conf.body.inertia_t = Math.max(0.001, this._readNumber(this.conf.body?.inertia_t, 0.65));
 
         this.conf.debug.pred_enable = this.conf.debug.pred_enable === true;
         this.conf.debug.pred_t = Math.max(0.1, this._readNumber(this.conf.debug.pred_t, 2.2));
@@ -924,13 +944,13 @@ export class HeroMotion {
         this._diveHeldTime = result.diveHeldTime;
         this._lastJumpLiftV = result.jumpLiftVelocity;
         this._lastLiftAccel = result.liftAccel;
-        this._lastGravityAccel = result.gravityAccel;
         this._lastDiveAccel = result.diveAccel;
         this._lastDragAccel = result.dragAccel;
 
         if (result.groundedIdle) {
             this._lastBoundaryAccel.set(0, 0, 0);
             this._lastStickAccel.set(0, 0, 0);
+            this._lastSlopeAccel.set(0, 0, 0);
             this._lastContactNormalAccel.set(0, 0, 0);
             this._lastContactTangentAccel.set(0, 0, 0);
             return;
@@ -945,9 +965,8 @@ export class HeroMotion {
             fieldSample,
             delta,
             {
-                mass: this.conf.physics.mass,
-                restitution: this.conf.physics.restitution,
-                impact_t: this.conf.physics.impact_t,
+                mass: this.conf.body.mass,
+                contact_t: this.conf.body.contact_t,
             },
             this._contactState,
         );
@@ -961,6 +980,7 @@ export class HeroMotion {
 
         this._lastBoundaryAccel.copy(this._contactState.boundary_acc);
         this._lastStickAccel.copy(this._contactState.stick_acc);
+        this._lastSlopeAccel.copy(this._contactState.slope_acc);
         this._lastContactNormalAccel.copy(this._contactState.contact_normal_acc);
         this._lastContactTangentAccel.copy(this._contactState.contact_tangent_acc);
 
@@ -1051,7 +1071,7 @@ export class HeroMotion {
     }
 
     private _getSurfaceFieldProfile() {
-        this._surfaceFieldProfile.gravity_v.set(0, -Math.max(0, this.conf.fall.gravity), 0);
+        this._surfaceFieldProfile.gravity_v.set(0, -Math.max(0, this.conf.field.gravity), 0);
         this._surfaceFieldProfile.block_k = this.conf.field.block_k;
         this._surfaceFieldProfile.soft_depth = this.conf.field.soft_depth;
         this._surfaceFieldProfile.stick_k = this.conf.field.stick_k;
@@ -1140,7 +1160,8 @@ export class HeroMotion {
 
         this._debugVectors.jump.copy(this._worldUp).multiplyScalar(this._lastJumpLiftV * scale);
         this._debugVectors.lift.copy(this._worldUp).multiplyScalar(this._lastLiftAccel * scale);
-        this._debugVectors.gravity.copy(this._worldUp).multiplyScalar(-this._lastGravityAccel * scale);
+        this._debugVectors.gravity.copy(this._lastGravityVector).multiplyScalar(scale);
+        this._debugVectors.slope.copy(this._lastSlopeAccel).multiplyScalar(scale);
         this._debugVectors.dive.copy(this._worldUp).multiplyScalar(-this._lastDiveAccel * scale);
         this._debugVectors.drag.copy(this._worldUp).multiplyScalar(this._lastDragAccel * scale);
         this._debugVectors.boundary.copy(this._lastBoundaryAccel).multiplyScalar(scale);
@@ -1172,6 +1193,7 @@ export class HeroMotion {
         const contactVelocity = new Vector3();
         const fieldProfile = this._getSurfaceFieldProfile();
         const gravityVec = new Vector3();
+        const slopeVec = new Vector3();
         const liftVec = new Vector3();
         const dragVec = new Vector3();
         const diveVec = new Vector3();
@@ -1227,9 +1249,8 @@ export class HeroMotion {
                 fieldSample,
                 step,
                 {
-                    mass: this.conf.physics.mass,
-                    restitution: this.conf.physics.restitution,
-                    impact_t: this.conf.physics.impact_t,
+                    mass: this.conf.body.mass,
+                    contact_t: this.conf.body.contact_t,
                 },
                 contactState,
             );
@@ -1245,13 +1266,15 @@ export class HeroMotion {
                 diveHeldTime = 0;
             }
 
-            gravityVec.set(0, -verticalStep.gravityAccel, 0);
+            gravityVec.copy(fieldSample.gravity_v);
+            slopeVec.copy(contactState.slope_acc);
             liftVec.set(0, verticalStep.liftAccel, 0);
             dragVec.set(0, verticalStep.dragAccel, 0);
             diveVec.set(0, -verticalStep.diveAccel, 0);
             contactAcc.copy(contactState.contact_normal_acc).add(contactState.contact_tangent_acc);
             totalVel.set(contactVelocity.x, contactVelocity.y, contactVelocity.z);
             totalAcc.copy(gravityVec)
+                .add(slopeVec)
                 .add(liftVec)
                 .add(dragVec)
                 .add(diveVec)
@@ -1264,6 +1287,7 @@ export class HeroMotion {
                 velocity: totalVel.clone(),
                 forceTotal: totalAcc.clone(),
                 forceGravity: gravityVec.clone(),
+                forceSlope: slopeVec.clone(),
                 forceLift: liftVec.clone(),
                 forceDrag: dragVec.clone().add(diveVec),
                 forceContact: contactAcc.clone(),
@@ -1274,54 +1298,32 @@ export class HeroMotion {
     }
 
     private _updateCameraMotionState() {
-        const intent = this._cameraMotionState.intentVelocity;
-        const assist = this._cameraMotionState.assistVelocity;
-        const brake = this._cameraMotionState.brakeVelocity;
+        const self = this._cameraMotionState.selfVelocity;
+        const external = this._cameraMotionState.externalVelocity;
         const impact = this._cameraMotionState.impactVelocity;
         const total = this._cameraMotionState.totalVelocity;
 
         total.copy(this._totalVelocity);
 
-        intent.copy(this._moveVelocity);
+        self.copy(this._moveVelocity);
         if (this._flightImpulses.length > 0 || this._lastJumpLiftV > 0.0001) {
-            intent.y = Math.max(intent.y, Math.max(0, this._verticalVelocity + this._lastJumpLiftV));
+            self.y = Math.max(self.y, Math.max(0, this._verticalVelocity + this._lastJumpLiftV));
         } else if (this._diveHeld && this._verticalVelocity < -0.0001) {
-            intent.y = Math.min(intent.y, this._verticalVelocity);
+            self.y = Math.min(self.y, this._verticalVelocity);
         } else {
-            intent.y = 0;
+            self.y = 0;
         }
 
-        this._cameraMotionExternal.copy(this._surfaceFlowVelocity).add(this._environmentVelocity);
-        assist.set(0, 0, 0);
-        brake.set(0, 0, 0);
-
-        this._cameraMotionRef.copy(this._moveVelocity);
-        this._cameraMotionRef.y = 0;
-        if (this._cameraMotionRef.lengthSq() <= 0.000001) {
-            this._cameraMotionRef.copy(this._appliedMoveVelocity);
-            this._cameraMotionRef.y = 0;
-        }
-
-        if (this._cameraMotionRef.lengthSq() <= 0.000001) {
-            assist.copy(this._cameraMotionExternal);
-        } else {
-            this._cameraMotionRef.normalize();
-            const parallelAmount = this._cameraMotionExternal.dot(this._cameraMotionRef);
-            this._cameraMotionParallel.copy(this._cameraMotionRef).multiplyScalar(parallelAmount);
-
-            assist.copy(this._cameraMotionExternal).sub(this._cameraMotionParallel);
-            if (parallelAmount >= 0) {
-                assist.add(this._cameraMotionParallel);
-            } else {
-                brake.add(this._cameraMotionParallel);
-            }
-        }
-
+        this._cameraMotionExternal
+            .copy(this._surfaceFlowVelocity)
+            .add(this._environmentVelocity)
+            .add(this._inertiaVelocity);
+        external.copy(this._cameraMotionExternal);
         if (!this._diveHeld && this._verticalVelocity < -0.000001) {
-            brake.y += this._verticalVelocity;
+            external.y += this._verticalVelocity;
         }
 
-        const impactScale = Math.max(0.001, this.conf.physics.impact_t);
+        const impactScale = Math.max(0.001, this.conf.body.contact_t);
         impact.copy(this._lastContactNormalAccel)
             .add(this._lastContactTangentAccel)
             .add(this._lastBoundaryAccel)

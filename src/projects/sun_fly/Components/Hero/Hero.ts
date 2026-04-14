@@ -296,6 +296,7 @@ export class Hero extends BaseHero {
                         const forceList = [
                             { v: sample.forceTotal, c: "#ffffff", r: 0.0019 },
                             { v: sample.forceGravity, c: "#ff5c5c", r: 0.0017 },
+                            { v: sample.forceSlope, c: "#70e000", r: 0.0017 },
                             { v: sample.forceLift, c: "#ffe69b", r: 0.0016 },
                             { v: sample.forceDrag, c: "#ff79c6", r: 0.0016 },
                             { v: sample.forceBoundary, c: "#f59e0b", r: 0.0017 },

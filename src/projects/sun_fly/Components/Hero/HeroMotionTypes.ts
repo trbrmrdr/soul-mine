@@ -23,6 +23,7 @@ export type HeroMotionPredictionSample = {
     velocity: Vector3;
     forceTotal: Vector3;
     forceGravity: Vector3;
+    forceSlope: Vector3;
     forceLift: Vector3;
     forceDrag: Vector3;
     forceContact: Vector3;
@@ -31,9 +32,8 @@ export type HeroMotionPredictionSample = {
 };
 
 export type HeroCameraMotionState = {
-    intentVelocity: Vector3;
-    assistVelocity: Vector3;
-    brakeVelocity: Vector3;
+    selfVelocity: Vector3;
+    externalVelocity: Vector3;
     impactVelocity: Vector3;
     totalVelocity: Vector3;
 };
@@ -47,6 +47,7 @@ export type HeroMotionConfig = {
         align_h: number;
     };
     field: {
+        gravity: number;
         block_k: number;
         soft_depth: number;
         stick_k: number;
@@ -68,17 +69,15 @@ export type HeroMotionConfig = {
         jump_curve_preset: CurvePresetName;
     };
     fall: {
-        gravity: number;
-        air_drag: number;
+        hover_k: number;
         dive_acc: number;
         dive_t: number;
-        fall_curve: Curve4;
-        fall_curve_preset: CurvePresetName;
+        dive_curve: Curve4;
+        dive_curve_preset: CurvePresetName;
     };
-    physics: {
+    body: {
         mass: number;
-        restitution: number;
-        impact_t: number;
+        contact_t: number;
         inertia_t: number;
     };
     debug: {

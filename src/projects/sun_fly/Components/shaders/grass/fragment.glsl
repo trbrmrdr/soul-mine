@@ -22,7 +22,10 @@ void main() {
     float alpha = texture2D(alphaMap, vUv).r;
     float alphaCutoff = 0.15;
     float alphaSoftness = 0.02;
-    float interactionThin = clamp(vInteractionStrength * uInteractionThin, 0.0, 0.75);
+    // В хвосте close-фазы bend ещё должен плавно доживать,
+    // но thinning уже не должен дёргать alpha/discard на последнем кадре.
+    float interactionThinFade = smoothstep(0.08, 0.24, clamp(vInteractionStrength, 0.0, 1.0));
+    float interactionThin = clamp(interactionThinFade * uInteractionThin, 0.0, 0.75);
     float thinBias = mix(1.0, 0.58, clamp(frc, 0.0, 1.0));
     float dynamicCutoff = alphaCutoff + interactionThin * 0.32 * thinBias;
     float fillMask = smoothstep(dynamicCutoff - alphaSoftness, dynamicCutoff + alphaSoftness, alpha);

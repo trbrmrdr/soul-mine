@@ -25,7 +25,6 @@ uniform sampler2D uInteractionMap;
 uniform vec2 uInteractionTexelSize;
 uniform float uInteractionEnabled;
 uniform float uInteractionMaxTilt;
-uniform float uInteractionOpenTime;
 uniform float uInteractionCloseTime;
 uniform float uInteractionWindowSize;
 uniform float uAnimationDuration;
@@ -236,15 +235,12 @@ void main() {
             : (interactionCenterDirLen > 0.0001
                 ? interactionCenterDirVec / interactionCenterDirLen
                 : vec2(0.0, -1.0));
-        float interactionDirConfidence = smoothstep(
-            0.0005,
-            0.05,
-            max(interactionDirLen, interactionCenterDirLen)
-        );
-
-        // trail texture хранит состояние следа, а не готовый bend.
-        // Процент применения к траве считаем только по времени жизни.
-        float interactionStrength = interactionMixK;// * mix(0.72, 1.0, interactionDirConfidence);
+        float dirMetric = max(interactionDirLen, interactionCenterDirLen);
+        // В самом конце life-tail scalar mixK ещё может быть ненулевым,
+        // но direction уже почти исчезает из RG. Жёсткий cutoff убирает
+        // мусорный кадр, а этот узкий smoothstep делает то же самое плавно.
+        float directionPresence = smoothstep(0.00035, 0.0016, dirMetric);
+        float interactionStrength = interactionMixK * directionPresence;
 
         // Большой radius и плотная трава не должны визуально "съедать" силу trail.
         // Поэтому слабая уверенность в направлении больше не обнуляет bend,
