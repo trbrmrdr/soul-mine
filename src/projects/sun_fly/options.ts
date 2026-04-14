@@ -33,6 +33,12 @@ export default class options extends BaseOptions {
 
 		speed: 10,
 
+		debugDraw: {
+			line_w: 1,
+			vec_scale: 1,
+			circle_s: 1,
+		},
+
 		objectColor: '#93deea',
 		backColor: '#928282',
 

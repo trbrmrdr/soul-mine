@@ -18,7 +18,7 @@ export default class BaseOptions {
     static camera = null
     static cubicbezier = null
 
-    static base = {
+    static base: any = {
         hasOrthographicCamera: true,
         secondViewScale: 0.25,
         scaleResolution: 1,
@@ -36,6 +36,12 @@ export default class BaseOptions {
         },
 
         speed: 10,
+
+        debugDraw: {
+            line_w: 1,
+            vec_scale: 1,
+            circle_s: 1,
+        },
 
         objectColor: '#93deea',
         backColor: '#928282',
@@ -59,6 +65,16 @@ export default class BaseOptions {
         this.SSet("versionName", this.name_versiones);
         this.base = this.Read("base", this.base, true);
         this.ambLight = this.Read("ambLight", this.ambLight, true);
+        if (!this.base.debugDraw || typeof this.base.debugDraw !== "object") {
+            this.base.debugDraw = {
+                line_w: 1,
+                vec_scale: 1,
+                circle_s: 1,
+            };
+        }
+        this.base.debugDraw.line_w = Math.max(0.05, Number(this.base.debugDraw.line_w) || 1);
+        this.base.debugDraw.vec_scale = Math.max(0, Number(this.base.debugDraw.vec_scale) || 1);
+        this.base.debugDraw.circle_s = Math.max(0.05, Number(this.base.debugDraw.circle_s) || 1);
 
         this.hasDebug = this.SGet('hasDebug', this.hasLocal, true);
 

@@ -78,7 +78,7 @@ export class HeroCamera {
         log_spikes: false,
         radius: 1.2,
         focusOffset: new Vector3(),
-        // Техническое поле для совместимости с MorphMesh.uniforms.confCamera_target.
+        // Фокус камеры хранится здесь как точка слежения за героем.
         target: new Vector3(),
         param: {
             yaw: Math.PI * 0.2,

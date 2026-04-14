@@ -53,7 +53,6 @@ export default class Particle extends Group {
                 uFlowOffset: { value: new THREE.Vector2() },
                 uFieldOffset: { value: new THREE.Vector2() },
                 uDPosMap_time: { value: null },
-                confCamera_target: { value: new THREE.Vector3() },
                 uDpos: { value: new THREE.Vector3(-5, -0.02, 0) },
             } as WorldFieldUniforms),
 

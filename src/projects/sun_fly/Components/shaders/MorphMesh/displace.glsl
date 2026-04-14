@@ -63,7 +63,6 @@ uniform float cameraDens;
 
 uniform float cameraDensDepth;
 uniform float cameraDensSize;
-uniform vec3 confCamera_target;
 uniform vec2 uFieldOffset;
 
 uniform vec2 uDPosMap_time;
@@ -73,7 +72,6 @@ vec2 dPosMap_time() {
     return sampleWorldFieldPhase(
         time,
         speed,
-        confCamera_target,
         uFieldOffset,
         frequency
     );

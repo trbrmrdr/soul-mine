@@ -17,7 +17,9 @@ float fadeFromAge(float age, float closeTime) {
     if (closeTime <= 0.00001) {
         return age <= 0.00001 ? 1.0 : 0.0;
     }
-    return 1.0 - easeInOutSine01(age / closeTime);
+    float closeTail = max(0.22, min(1.5, closeTime * 0.04));
+    float effectiveCloseTime = closeTime + closeTail;
+    return 1.0 - easeInOutSine01(age / effectiveCloseTime);
 }
 
 float strengthFromState(vec4 data) {
@@ -43,34 +45,24 @@ vec4 sampleStateAtCenter(vec2 uv) {
     return texture2D(uTexture, centerUv);
 }
 
-float decodedBilinearStrengthAt(vec2 uv) {
-    vec2 texel = max(uTexelSize, vec2(0.000001));
-    vec2 grid = uv / texel - 0.5;
-    vec2 base = floor(grid);
-    vec2 f = fract(grid);
-
-    vec2 uv00 = clamp((base + vec2(0.5, 0.5)) * texel, texel * 0.5, vec2(1.0) - texel * 0.5);
-    vec2 uv10 = clamp((base + vec2(1.5, 0.5)) * texel, texel * 0.5, vec2(1.0) - texel * 0.5);
-    vec2 uv01 = clamp((base + vec2(0.5, 1.5)) * texel, texel * 0.5, vec2(1.0) - texel * 0.5);
-    vec2 uv11 = clamp((base + vec2(1.5, 1.5)) * texel, texel * 0.5, vec2(1.0) - texel * 0.5);
-
-    float s00 = strengthFromState(texture2D(uTexture, uv00));
-    float s10 = strengthFromState(texture2D(uTexture, uv10));
-    float s01 = strengthFromState(texture2D(uTexture, uv01));
-    float s11 = strengthFromState(texture2D(uTexture, uv11));
-
-    return mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
-}
-
 void main() {
+    vec4 linearData = texture2D(uTexture, vUv);
     vec4 data = sampleStateAtCenter(vUv);
-    vec2 dir = decodeDir(data.xy);
+    vec2 weightedDir = decodeDir(linearData.xy);
+    vec2 centerDir = decodeDir(data.xy);
+    float weightedDirLen = length(weightedDir);
+    float centerDirLen = length(centerDir);
+    float strength = clamp(max(0.0, linearData.z) * fadeFromAge(max(0.0, linearData.w), uCloseTime), 0.0, 1.0);
+    vec2 dir = weightedDirLen > 0.0001
+        ? weightedDir / weightedDirLen
+        : (centerDirLen > 0.0001 ? centerDir / centerDirLen : vec2(0.0));
     float peak = clamp(data.z, 0.0, 1.0);
     float age = max(0.0, data.w);
-    float strength = decodedBilinearStrengthAt(vUv);
     float recent = recentFromState(data);
-    float ageNorm = uCloseTime > 0.00001 ? clamp(age / uCloseTime, 0.0, 1.0) : step(0.00001, age);
-    float timeLeft = uCloseTime > 0.00001 ? max(0.0, 1.0 - ageNorm) : (age <= 0.00001 ? 1.0 : 0.0);
+    float closeTail = uCloseTime > 0.00001 ? max(0.22, min(1.5, uCloseTime * 0.04)) : 0.0;
+    float effectiveCloseTime = uCloseTime + closeTail;
+    float ageNorm = effectiveCloseTime > 0.00001 ? clamp(age / effectiveCloseTime, 0.0, 1.0) : step(0.00001, age);
+    float timeLeft = effectiveCloseTime > 0.00001 ? max(0.0, 1.0 - ageNorm) : (age <= 0.00001 ? 1.0 : 0.0);
 
     vec3 color = vec3(0.0);
     float alpha = 0.0;

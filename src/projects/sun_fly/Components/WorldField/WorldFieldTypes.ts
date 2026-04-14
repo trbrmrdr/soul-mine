@@ -17,7 +17,6 @@ export interface WorldFieldUniforms extends AnyUniformMap {
     amplitude: IUniform<number>;
     frequency: IUniform<number>;
     speed: IUniform<Vector2>;
-    confCamera_target: IUniform<Vector3>;
     uFieldOffset: IUniform<Vector2>;
     uDPosMap_time: IUniform<Vector2 | null>;
     uDpos: IUniform<Vector3>;

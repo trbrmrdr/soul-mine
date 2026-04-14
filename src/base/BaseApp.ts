@@ -442,6 +442,20 @@ export class BaseApp {
             this.options.saveBase();
         });
 
+        const debugDrawFolder = this.baseGroup.addFolder({
+            title: "DebugDraw",
+            expanded: false,
+        });
+        debugDrawFolder.addInput(this.options.base.debugDraw, 'line_w', { label: "line_w", min: 0.05, max: 20, step: 0.01 }).on('change', () => {
+            this.options.saveBase();
+        });
+        debugDrawFolder.addInput(this.options.base.debugDraw, 'vec_scale', { label: "vec_scale", min: 0, max: 20, step: 0.001 }).on('change', () => {
+            this.options.saveBase();
+        });
+        debugDrawFolder.addInput(this.options.base.debugDraw, 'circle_s', { label: "circle_s", min: 0.05, max: 20, step: 0.01 }).on('change', () => {
+            this.options.saveBase();
+        });
+
         // this.baseGroup.addInput(this.options.base, 'opacity').on('change', (ev) => {
         // 	this.options.saveBase();
         // 	if (exampleRect) {

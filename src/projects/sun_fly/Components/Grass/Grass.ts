@@ -658,7 +658,6 @@ export default class Grass extends Group {
 					speed: { value: new Vector2() },
 					uFieldOffset: { value: new Vector2() },
 					uDPosMap_time: { value: null },
-					confCamera_target: { value: new Vector3() },
 					uDpos: { value: new Vector3(-5, -0.02, 0) },
 				} as WorldFieldUniforms),
 				...({
@@ -692,8 +691,9 @@ export default class Grass extends Group {
 				uAnimationPause: { value: this.config.tree.animation.pause },
 				uAnimationSoftness: { value: this.config.tree.animation.softness },
 				uAnimationScatter: { value: this.config.tree.animation.scatter },
-				uInteractionMap: { value: this._interactionField.texture },
-				uInteractionEnabled: { value: this.config.tree.interaction.enabled ? 1 : 0 },
+					uInteractionMap: { value: this._interactionField.texture },
+					uInteractionTexelSize: { value: new Vector2(1, 1) },
+					uInteractionEnabled: { value: this.config.tree.interaction.enabled ? 1 : 0 },
 				uInteractionMaxTilt: { value: this.config.tree.interaction.tilt },
 				uInteractionOpenTime: { value: this.config.tree.interaction.open },
 				uInteractionCloseTime: { value: this.config.tree.interaction.close },
@@ -743,6 +743,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 	_flowOffset = new Vector2()
 	_interactionRootOffset = new Vector2()
 	_interactionWindowCenter = new Vector2()
+	_interactionTexelSize = new Vector2(1, 1)
 	_meshFieldCenter = new Vector2()
 	_prevDebugFlowOffset = new Vector2()
 	_hasPrevDebugFlowOffset = false
@@ -837,6 +838,8 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		this._interactionField.getWindowCenterField(this._interactionWindowCenter);
 		this._interactionWindowCenter.sub(this._meshFieldCenter);
 		this.green_mat.uniforms.uInteractionWindowCenter.value.copy(this._interactionWindowCenter);
+		this._interactionField.getTexelSize(this._interactionTexelSize);
+		this.green_mat.uniforms.uInteractionTexelSize.value.copy(this._interactionTexelSize);
 
 		this.green_mat.uniforms.uColor_B.value = hexToVec4Color(this.config.tree.color_b);
 		this.green_mat.uniforms.uColor_T.value = hexToVec4Color(this.config.tree.color_t);

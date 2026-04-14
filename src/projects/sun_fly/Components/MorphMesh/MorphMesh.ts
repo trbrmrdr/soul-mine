@@ -4,7 +4,6 @@ import * as THREE from 'three';
 import { normalizeMorphMeshSurfaceConfig, windowModeToSize } from "../../config";
 import { addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
 import { monkeyPatch } from "../../../../helper/ShaderHelpers";
-import { objV3Get } from "../../../../helper/ThreeHelper";
 import { Hero } from "../Hero/Hero";
 import options from "../../options";
 import { WorldField } from "../WorldField/WorldField";
@@ -33,7 +32,6 @@ export class MorphMesh extends THREE.Group {
     private _lastSurfaceWindowMode: number | null = null
     private _materialConfigDirty = true
     private _lastMaterialConfigKey = ""
-    private readonly _tmpFrameTarget = new Vector3()
 
     config = {
         enable: true,
@@ -291,7 +289,6 @@ export class MorphMesh extends THREE.Group {
                 speed: { value: shader.speed.clone() },
                 uFieldOffset: { value: new THREE.Vector2() },
                 uDPosMap_time: { value: new THREE.Vector2() },
-                confCamera_target: { value: new Vector3() },
                 uDpos: { value: new Vector3(-5, -0.02, 0) },
             } as WorldFieldUniforms),
             ...({
@@ -565,9 +562,9 @@ vec2 getSurfaceNormalStep() {
         });
     }
 
-    syncFieldState(time = this.worldField.time, target: Vector3 = this.worldField.confCameraTarget) {
+    syncFieldState(time = this.worldField.time) {
         this._ensureSurfaceLayout();
-        this._syncWorldFieldState(time, target);
+        this._syncWorldFieldState(time);
         this.worldField.updateSurfaceTexture();
         this._forEachSurfaceMaterial(material => this.worldField.bindMaterialUniforms(material));
     }
@@ -576,13 +573,12 @@ vec2 getSurfaceNormalStep() {
         return this.worldField.getFieldShiftWorld(mult);
     }
 
-    private _syncWorldFieldState(time = this.worldField.time, target: Vector3 = this.worldField.confCameraTarget) {
+    private _syncWorldFieldState(time = this.worldField.time) {
         this.worldField.sync({
             amplitude: this.config.shaderMat.amplitude,
             frequency: this.config.shaderMat.frequency,
             speed: this.config.shaderMat.speed,
             time,
-            confCameraTarget: target,
             fieldOffset: this.fieldOffset,
             origin: this.position,
         });
@@ -595,10 +591,9 @@ vec2 getSurfaceNormalStep() {
         this._ensureSurfaceLayout();
         this._setMeshesVisible(this.config.enable);
 
-        const target = this._tmpFrameTarget.copy(objV3Get(hero?.confCamera.target));
         const time = this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : elapsed;
         this._applyShaderConfigToMaterials();
-        this._syncWorldFieldState(time, target);
+        this._syncWorldFieldState(time);
         this.worldField.updateSurfaceTexture();
         this._forEachSurfaceMaterial(material => {
             this.worldField.bindMaterialUniforms(material);
@@ -650,7 +645,6 @@ vec2 getSurfaceNormalStep() {
             this._applyShaderConfigToMaterials();
             this.syncFieldState(
                 this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : this.worldField.time,
-                this.worldField.confCameraTarget
             );
             this.saveConfig();
         };

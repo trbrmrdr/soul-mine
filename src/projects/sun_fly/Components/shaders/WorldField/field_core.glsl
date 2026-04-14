@@ -5,13 +5,11 @@
 vec2 sampleWorldFieldPhase(
     float fieldTime,
     vec2 fieldSpeed,
-    vec3 fieldTarget,
     vec2 fieldOffset,
     float fieldFrequency
 ) {
-    // Field phase должна описывать сам мир, а не камеру.
-    // fieldTarget остаётся отдельным uniform для других эффектов,
-    // но в сдвиг шума не входит.
+    // Phase поля описывает только сам мир:
+    // время, базовую скорость потока и scroll смещение.
     return vec2(
         (fieldTime * fieldSpeed.x - fieldOffset.x) * fieldFrequency,
         (fieldTime * fieldSpeed.y + fieldOffset.y) * fieldFrequency

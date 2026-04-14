@@ -77,12 +77,22 @@ const hash12 = (x: number, y: number) => {
     return ((Math.sin(dot) * 43758.5453123) % 1 + 1) % 1;
 };
 
+const closeTailFromTime = (closeTime: number) => {
+    if (closeTime <= EPS) return 0.0;
+    return Math.max(0.22, Math.min(1.5, closeTime * 0.04));
+};
+
+const effectiveCloseDuration = (closeTime: number) => {
+    if (closeTime <= EPS) return 0.0;
+    return closeTime + closeTailFromTime(closeTime);
+};
+
 const fadeFromAge = (age: number, closeTime: number) => {
     const safeAge = Math.max(0, age);
     if (closeTime <= EPS) {
         return safeAge <= EPS ? 1.0 : 0.0;
     }
-    return 1.0 - easeInOutSine01(safeAge / closeTime);
+    return 1.0 - easeInOutSine01(safeAge / effectiveCloseDuration(closeTime));
 };
 
 const strengthFromPeakAge = (peak: number, age: number, closeTime: number) => {
@@ -120,8 +130,8 @@ const heightReactFactor = (heightAboveSurface: number, reactHeight: number) => {
     return 1.0 - smoothstep01(reactHeight, reactHeight + fadeSpan, height);
 };
 
-const encodeDirX = (dirX: number) => dirX * 0.5 + 0.5;
-const encodeDirY = (dirY: number) => dirY * 0.5 + 0.5;
+const encodeVecX = (value: number) => value * 0.5 + 0.5;
+const encodeVecY = (value: number) => value * 0.5 + 0.5;
 
 export class GrassInteractionField {
     private readonly _emptyTexture = makeEmptyTexture();
@@ -195,6 +205,11 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             return out.set(0, 0);
         }
         return out.copy(this._windowCenterField);
+    }
+
+    getTexelSize(out: Vector2 = new Vector2()) {
+        const texel = 1 / Math.max(1, this._textureResolution || 1);
+        return out.set(texel, texel);
     }
 
     reset() {
@@ -334,6 +349,16 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._rebuildAtlasTexture(resolution);
     }
 
+    private _clearAtlasTextureData() {
+        if (!this._trailTextureData) return;
+        for (let i = 0; i < this._trailTextureData.length; i += 4) {
+            this._trailTextureData[i] = 0.5;
+            this._trailTextureData[i + 1] = 0.5;
+            this._trailTextureData[i + 2] = 0.0;
+            this._trailTextureData[i + 3] = 0.0;
+        }
+    }
+
     private _rebuildAtlasTexture(resolution: number) {
         if (this._trailTexture instanceof DataTexture && this._trailTexture !== this._emptyTexture) {
             this._trailTexture.dispose();
@@ -341,6 +366,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
 
         this._textureResolution = Math.max(1, resolution);
         this._trailTextureData = new Float32Array(this._textureResolution * this._textureResolution * 4);
+        this._clearAtlasTextureData();
         const texture = new DataTexture(
             this._trailTextureData,
             this._textureResolution,
@@ -639,7 +665,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         }
 
         const data = this._trailTextureData;
-        data.fill(0);
+        this._clearAtlasTextureData();
 
         const radius = Math.floor(this._windowChunks * 0.5);
         const width = this._textureResolution;
@@ -664,10 +690,13 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                         const age = Math.max(0.0, elapsed - chunk.data[srcIndex + 3]);
                         const strength = strengthFromPeakAge(peak, age, closeTime);
                         if (strength <= EPS) {
-                            chunk.data[srcIndex] = 0;
-                            chunk.data[srcIndex + 1] = 0;
-                            chunk.data[srcIndex + 2] = 0;
-                            chunk.data[srcIndex + 3] = 0;
+                            const cleanupAge = effectiveCloseDuration(closeTime) + closeTailFromTime(closeTime);
+                            if (age > cleanupAge) {
+                                chunk.data[srcIndex] = 0;
+                                chunk.data[srcIndex + 1] = 0;
+                                chunk.data[srcIndex + 2] = 0;
+                                chunk.data[srcIndex + 3] = 0;
+                            }
                             continue;
                         }
 
@@ -678,15 +707,18 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                         const normDirX = dirLen > EPS ? dirX / dirLen : 0.0;
                         const normDirY = dirLen > EPS ? dirY / dirLen : 0.0;
 
-                        data[dstIndex] = encodeDirX(normDirX);
-                        data[dstIndex + 1] = encodeDirY(normDirY);
+                        // RG храним как мягкий вектор направления, уже взвешенный текущей живой силой.
+                        // Это даёт дешёвую bilinear-плавность на границе, но сама сила всё равно
+                        // читается из peak/age, так что timing close остаётся корректным.
+                        data[dstIndex] = encodeVecX(normDirX * strength);
+                        data[dstIndex + 1] = encodeVecY(normDirY * strength);
                         data[dstIndex + 2] = peak;
                         data[dstIndex + 3] = age;
                         hasAlivePixel = true;
                     }
                 }
 
-                if (!hasAlivePixel && chunk.lastTouchedTime < elapsed - closeTime - 1.0) {
+                if (!hasAlivePixel && chunk.lastTouchedTime < elapsed - effectiveCloseDuration(closeTime) - closeTailFromTime(closeTime) - 1.0) {
                     this._trailChunks.delete(chunk.key);
                 }
             }
@@ -698,7 +730,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     }
 
     private _pruneExpiredChunks(elapsed: number, closeTime: number) {
-        const expireBefore = elapsed - Math.max(1.0, closeTime + 1.0);
+        const expireBefore = elapsed - Math.max(1.0, effectiveCloseDuration(closeTime) + closeTailFromTime(closeTime) + 1.0);
         this._trailChunks.forEach(chunk => {
             if (chunk.lastTouchedTime > expireBefore) return;
             this._trailChunks.delete(chunk.key);

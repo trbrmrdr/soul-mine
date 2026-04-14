@@ -3,7 +3,6 @@ import { FolderApi } from "tweakpane";
 import options from "../../options";
 
 import { HeightParams, heightAtWorld } from "../MorphMesh/heightField";
-import { createFieldSample, FieldProfile, FieldSample } from "../../Physics/FieldSample";
 import { WorldFieldChunk } from "./WorldFieldChunk";
 import { WorldChunkConfig, WorldFieldGenerator } from "./WorldFieldGenerator";
 import { AnyUniformMap, WorldFieldState, WorldFieldSyncInput, WorldFieldUniformTarget } from "./WorldFieldTypes";
@@ -31,7 +30,6 @@ export class WorldField {
     origin = new Vector3();
     fieldOffset = new Vector2();
     speed = new Vector2();
-    confCameraTarget = new Vector3();
     dPosMapTime = new Vector2();
     private readonly _worldPhase = new Vector2();
     heightTexture: Texture | null = null;
@@ -46,23 +44,6 @@ export class WorldField {
     private readonly _surfaceTextureOffset = new Vector2();
     private readonly _tmpFieldShiftWorld = new Vector3();
     private readonly _tmpHeightTextureCenterField = new Vector2();
-    private readonly _debugPrevTextureOffset = new Vector2();
-    private readonly _debugPrevTextureCenter = new Vector2();
-    private _debugHasTextureOffset = false;
-    private _debugHasTextureCenter = false;
-    private _debugConsoleEnabled = true;
-    private _debugPendingRebuildProbe: null | {
-        time: number;
-        worldX: number;
-        worldZ: number;
-        prevChunkHeight: number | null;
-        nextChunkHeight: number | null;
-        analyticHeight: number;
-        prevTextureCenterX: number;
-        prevTextureCenterZ: number;
-        nextTextureCenterX: number;
-        nextTextureCenterZ: number;
-    } = null;
 
     time = 0;
     amplitude = 0;
@@ -97,7 +78,6 @@ export class WorldField {
                 frequency: input.frequency ?? this.frequency,
                 speed: input.speed ?? this.speed,
                 time: input.time ?? this.time,
-                confCameraTarget: input.confCameraTarget ?? this.confCameraTarget,
                 fieldOffset: input.fieldOffset ?? this.fieldOffset,
                 origin: input.origin ?? this.origin,
             });
@@ -112,7 +92,6 @@ export class WorldField {
 
         this.speed.copy(input.speed);
         this.fieldOffset.copy(input.fieldOffset);
-        this.confCameraTarget.copy(input.confCameraTarget);
         this.origin.copy(input.origin);
 
         this.updatePhase();
@@ -135,7 +114,6 @@ export class WorldField {
             frequency: this.frequency,
             speed: this.speed.clone(),
             time: this.time,
-            confCameraTarget: this.confCameraTarget.clone(),
             fieldOffset: this.fieldOffset.clone(),
         };
     }
@@ -196,14 +174,8 @@ export class WorldField {
         return folder;
     }
 
-    rebuildChunkWindow(centerWorld: Vector3 = this.origin) {
+    rebuildChunkWindow() {
         const prevChunkMap = new Map(this.activeChunks);
-        const prevCenterChunkX = this.chunkDebug.centerChunkX;
-        const prevCenterChunkZ = this.chunkDebug.centerChunkZ;
-        const prevTextureCenter = this._debugPrevTextureCenter.clone();
-        const probeWorldX = centerWorld.x;
-        const probeWorldZ = centerWorld.z;
-        const prevChunkHeight = this._sampleHeightFromChunkMap(prevChunkMap, probeWorldX, probeWorldZ);
 
         if (!this.chunkConfig.enabled) {
             this.activeChunks.clear();
@@ -238,24 +210,6 @@ export class WorldField {
             layout.centerChunkX * this.chunkConfig.chunkSize,
             layout.centerChunkZ * this.chunkConfig.chunkSize,
         );
-        this._debugLogRebuild(
-            centerField,
-            prevCenterChunkX,
-            prevCenterChunkZ,
-            prevTextureCenter,
-        );
-        this._debugPendingRebuildProbe = {
-            time: this.time,
-            worldX: probeWorldX,
-            worldZ: probeWorldZ,
-            prevChunkHeight,
-            nextChunkHeight: this._sampleHeightFromChunkMap(this.activeChunks, probeWorldX, probeWorldZ),
-            analyticHeight: this.sampleHeight(new Vector3(probeWorldX, this.origin.y, probeWorldZ), this.origin),
-            prevTextureCenterX: prevTextureCenter.x,
-            prevTextureCenterZ: prevTextureCenter.y,
-            nextTextureCenterX: this._surfaceTextureFieldCenter.x,
-            nextTextureCenterZ: this._surfaceTextureFieldCenter.y,
-        };
         this._chunkDataStateKey = nextChunkDataKey;
         this._chunkBuildStateKey = this._getChunkBuildStateKey();
         this._syncChunkDebug();
@@ -359,8 +313,6 @@ export class WorldField {
         this._surfaceTextureWidth = width;
         this._surfaceTextureStateKey = stateKey;
         this._getSurfaceTextureOffset(this._surfaceTextureOffset);
-        this._debugLogTextureOffsetJump();
-        this._debugLogRebuildProbe();
         this.chunkDebug.surfaceMin = Number.isFinite(minHeight) ? minHeight : this.origin.y;
         this.chunkDebug.surfaceMax = Number.isFinite(maxHeight) ? maxHeight : this.origin.y;
         return this.heightTexture;
@@ -427,25 +379,6 @@ export class WorldField {
         return new Vector3(posWorld.x, this.sampleHeightWorld(posWorld), posWorld.z);
     }
 
-    sampleSurfaceField(
-        posWorld: Vector3,
-        profile: FieldProfile,
-        out: FieldSample = createFieldSample(),
-    ) {
-        const boundaryY = this.sampleHeightWorld(posWorld);
-        out.phi = posWorld.y - boundaryY;
-        out.boundary_point.set(posWorld.x, boundaryY, posWorld.z);
-        out.normal.copy(this.sampleNormalWorld(posWorld));
-        out.flow_v.set(this.speed.x, 0, this.speed.y);
-        out.gravity_v.copy(profile.gravity_v);
-        out.block_k = profile.block_k;
-        out.soft_depth = profile.soft_depth;
-        out.stick_k = profile.stick_k;
-        out.drag_k = profile.drag_k;
-        out.friction_k = profile.friction_k;
-        return out;
-    }
-
     sampleNormalWorld(posWorld: Vector3, eps = 0.5) {
         const safeEps = Math.max(0.0001, eps);
         const h = this.sampleHeightWorld(posWorld);
@@ -491,15 +424,12 @@ export class WorldField {
     }
 
     wrapFieldOffset() {
-        const prevX = this.fieldOffset.x;
-        const prevY = this.fieldOffset.y;
         const half = this._fieldWrapHalf();
         this.fieldOffset.set(
             this._wrapField(this.fieldOffset.x, half),
             this._wrapField(this.fieldOffset.y, half),
         );
         this.updatePhase();
-        this._debugLogFieldOffsetWrap(prevX, prevY, half);
         return this.fieldOffset;
     }
 
@@ -566,7 +496,6 @@ export class WorldField {
         this._setVector2(uniforms, "speed", this.speed);
         this._setVector2(uniforms, "uFieldOffset", this.fieldOffset);
         this._setVector2(uniforms, "uDPosMap_time", this.dPosMapTime);
-        this._setVector3(uniforms, "confCamera_target", this.confCameraTarget);
     }
 
     private _queryHeightCpu(points: Vector3[]) {
@@ -700,139 +629,6 @@ export class WorldField {
 
     private _getFieldCenterPosition() {
         return this._getFieldPosition(this.origin.x, this.origin.z);
-    }
-
-    private _debugLogRebuild(
-        centerField: Vector2,
-        prevCenterChunkX: number,
-        prevCenterChunkZ: number,
-        prevTextureCenter: Vector2,
-    ) {
-        if (!this._debugConsoleEnabled) return;
-
-        const centerChanged =
-            prevCenterChunkX !== this.chunkDebug.centerChunkX ||
-            prevCenterChunkZ !== this.chunkDebug.centerChunkZ;
-
-        if (!centerChanged && this._debugHasTextureCenter) return;
-
-        const payload = {
-            time: Number(this.time.toFixed(3)),
-            centerFieldX: Number(centerField.x.toFixed(3)),
-            centerFieldZ: Number(centerField.y.toFixed(3)),
-            prevCenterChunk: `${prevCenterChunkX}:${prevCenterChunkZ}`,
-            nextCenterChunk: `${this.chunkDebug.centerChunkX}:${this.chunkDebug.centerChunkZ}`,
-            prevTextureCenterX: Number(prevTextureCenter.x.toFixed(3)),
-            prevTextureCenterZ: Number(prevTextureCenter.y.toFixed(3)),
-            nextTextureCenterX: Number(this._surfaceTextureFieldCenter.x.toFixed(3)),
-            nextTextureCenterZ: Number(this._surfaceTextureFieldCenter.y.toFixed(3)),
-            chunkSize: Number(this.chunkConfig.chunkSize),
-        };
-
-        console.warn("[WorldField][rebuild]", payload);
-        this._debugPrevTextureCenter.copy(this._surfaceTextureFieldCenter);
-        this._debugHasTextureCenter = true;
-    }
-
-    private _debugLogTextureOffsetJump() {
-        if (!this._debugConsoleEnabled) return;
-
-        if (!this._debugHasTextureOffset) {
-            this._debugPrevTextureOffset.copy(this._surfaceTextureOffset);
-            this._debugHasTextureOffset = true;
-            return;
-        }
-
-        const dx = this._surfaceTextureOffset.x - this._debugPrevTextureOffset.x;
-        const dz = this._surfaceTextureOffset.y - this._debugPrevTextureOffset.y;
-        const jump = Math.hypot(dx, dz);
-        const jumpThreshold = Math.max(0.25, Number(this.chunkConfig.chunkSize) * 0.45);
-
-        if (jump > jumpThreshold) {
-            console.warn("[WorldField][texture_offset_jump]", {
-                time: Number(this.time.toFixed(3)),
-                prevX: Number(this._debugPrevTextureOffset.x.toFixed(3)),
-                prevZ: Number(this._debugPrevTextureOffset.y.toFixed(3)),
-                nextX: Number(this._surfaceTextureOffset.x.toFixed(3)),
-                nextZ: Number(this._surfaceTextureOffset.y.toFixed(3)),
-                dx: Number(dx.toFixed(3)),
-                dz: Number(dz.toFixed(3)),
-                jump: Number(jump.toFixed(3)),
-                threshold: Number(jumpThreshold.toFixed(3)),
-            });
-        }
-
-        this._debugPrevTextureOffset.copy(this._surfaceTextureOffset);
-    }
-
-    private _debugLogFieldOffsetWrap(prevX: number, prevY: number, half: number) {
-        if (!this._debugConsoleEnabled) return;
-
-        const dx = this.fieldOffset.x - prevX;
-        const dy = this.fieldOffset.y - prevY;
-        const wrapped = Math.abs(dx) > 0.0001 || Math.abs(dy) > 0.0001;
-
-        if (!wrapped) return;
-
-        console.warn("[WorldField][field_wrap]", {
-            time: Number(this.time.toFixed(3)),
-            half: Number(half.toFixed(3)),
-            prevX: Number(prevX.toFixed(3)),
-            prevY: Number(prevY.toFixed(3)),
-            nextX: Number(this.fieldOffset.x.toFixed(3)),
-            nextY: Number(this.fieldOffset.y.toFixed(3)),
-            dx: Number(dx.toFixed(3)),
-            dy: Number(dy.toFixed(3)),
-        });
-    }
-
-    private _debugLogRebuildProbe() {
-        if (!this._debugConsoleEnabled || !this._debugPendingRebuildProbe) return;
-
-        const probe = this._debugPendingRebuildProbe;
-        const probeWorld = new Vector3(probe.worldX, this.origin.y, probe.worldZ);
-        const surfaceGridHeight = this._sampleHeightFromSurfaceGrid(probeWorld);
-        const nextChunkHeight = this._sampleHeightFromChunksOrFallback(probeWorld);
-
-        console.warn("[WorldField][rebuild_probe]", {
-            time: Number(probe.time.toFixed(3)),
-            worldX: Number(probe.worldX.toFixed(3)),
-            worldZ: Number(probe.worldZ.toFixed(3)),
-            prevChunkHeight: probe.prevChunkHeight == null ? null : Number(probe.prevChunkHeight.toFixed(6)),
-            nextChunkHeight: probe.nextChunkHeight == null ? null : Number(probe.nextChunkHeight.toFixed(6)),
-            nextChunkHeightNow: Number(nextChunkHeight.toFixed(6)),
-            surfaceGridHeight: surfaceGridHeight == null ? null : Number(surfaceGridHeight.toFixed(6)),
-            analyticHeight: Number(probe.analyticHeight.toFixed(6)),
-            deltaPrevNext: probe.prevChunkHeight == null || probe.nextChunkHeight == null
-                ? null
-                : Number((probe.nextChunkHeight - probe.prevChunkHeight).toFixed(6)),
-            deltaSurfaceChunk: surfaceGridHeight == null
-                ? null
-                : Number((surfaceGridHeight - nextChunkHeight).toFixed(6)),
-            deltaSurfaceAnalytic: surfaceGridHeight == null
-                ? null
-                : Number((surfaceGridHeight - probe.analyticHeight).toFixed(6)),
-            prevTextureCenterX: Number(probe.prevTextureCenterX.toFixed(3)),
-            prevTextureCenterZ: Number(probe.prevTextureCenterZ.toFixed(3)),
-            nextTextureCenterX: Number(probe.nextTextureCenterX.toFixed(3)),
-            nextTextureCenterZ: Number(probe.nextTextureCenterZ.toFixed(3)),
-            textureOffsetX: Number(this._surfaceTextureOffset.x.toFixed(3)),
-            textureOffsetZ: Number(this._surfaceTextureOffset.y.toFixed(3)),
-        });
-
-        this._debugPendingRebuildProbe = null;
-    }
-
-    private _sampleHeightFromChunkMap(chunkMap: Map<string, WorldFieldChunk>, worldX: number, worldZ: number) {
-        if (chunkMap.size === 0) return null;
-
-        const fieldPos = this._getFieldPosition(worldX, worldZ);
-        const chunkX = this.generator.getChunkIndex(fieldPos.x, this.chunkConfig.chunkSize);
-        const chunkZ = this.generator.getChunkIndex(fieldPos.y, this.chunkConfig.chunkSize);
-        const chunk = chunkMap.get(this.generator.getChunkKey(chunkX, chunkZ)) ?? null;
-        if (!chunk) return null;
-
-        return chunk.sampleHeightWorld(fieldPos.x, fieldPos.y) + this.origin.y;
     }
 
     private _wrapField(v: number, half: number): number {

@@ -7,7 +7,8 @@ import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { BaseHero } from "./BaseHero";
 import { HeroCamera } from "./HeroCamera";
 import { HeroModel } from "./HeroModel";
-import { GrassInteractionState, HeroMotion, HeroMotionDebugVector, HeroMotionPredictionSample } from "./HeroMotion";
+import { HeroMotion } from "./HeroMotion";
+import { GrassInteractionState, HeroMotionDebugVector, HeroMotionPredictionSample } from "./HeroMotionTypes";
 
 import { objV3Get } from "../../../../helper/ThreeHelper";
 
@@ -22,12 +23,13 @@ export class Hero extends BaseHero {
     camera: PerspectiveCamera
 
     helperBox: {
-        from: Mesh,
+        from: Group,
         to: Mesh;
         interaction: Mesh;
     }
 
     private readonly _surfaceAlignRoot = new Group();
+    private readonly _helperFromMarker: Mesh;
     private readonly _heroCamera: HeroCamera;
     private readonly _heroModel: HeroModel;
     private readonly _heroMotion: HeroMotion;
@@ -54,15 +56,18 @@ export class Hero extends BaseHero {
             makeLine: (from, to, color, radius = 0.01) => this._make_fline(from, to, color, radius),
             makeSphere: (pos, radius, color) => this._make_sphere(pos, radius, color),
         });
+        this._helperFromMarker = new Mesh(
+            new SphereGeometry(0.015),
+            new MeshStandardMaterial({
+                color: "#ff0059",
+                transparent: true
+            })
+        );
+        const fromAnchor = new Group();
+        fromAnchor.add(this._helperFromMarker);
 
         this.helperBox = {
-            from: new Mesh(
-                new SphereGeometry(0.015),
-                new MeshStandardMaterial({
-                    color: "#ff0059",
-                    transparent: true
-                })
-            ),
+            from: fromAnchor,
             to: new Mesh(
                 new SphereGeometry(0.05),
                 new MeshStandardMaterial({
@@ -158,14 +163,19 @@ export class Hero extends BaseHero {
         const showMotion = this._isMotionDebugExpanded();
         const showInteraction = this._isInteractionDebugExpanded();
         const showSurface = showMotion || showInteraction;
+        const circleScale = Math.max(0.05, Number(options.base?.debugDraw?.circle_s) || 1);
 
         this.helperBox.from.visible = true;
+        this._helperFromMarker.scale.setScalar(circleScale);
+        this._helperFromMarker.visible = show;
         //@ts-ignore
-        this.helperBox.from.material.opacity = show ? 1 : 0;
+        this._helperFromMarker.material.opacity = show ? 1 : 0;
         this.helperBox.to.visible = showSurface;
+        this.helperBox.to.scale.setScalar(circleScale);
         //@ts-ignore
         this.helperBox.to.material.opacity = showSurface ? 1 : 0;
         this.helperBox.interaction.visible = showInteraction;
+        this.helperBox.interaction.scale.setScalar(circleScale);
         //@ts-ignore
         this.helperBox.interaction.material.opacity = showInteraction ? 0.95 : 0;
 
@@ -239,16 +249,15 @@ export class Hero extends BaseHero {
 
         const heroPos = this.posHero.clone();
         const heroTop = heroPos.clone().add(new Vector3(0, 0.18, 0));
-        const lineW = Math.max(0.1, Number(this.confHero?.debug?.line_w) || 1);
-        const scaleR = (radius: number, min = 0.0018) => Math.max(min, radius * lineW);
+        const lineRadius = (radius: number, min = 0.0018) => Math.max(min, radius);
         if (showMotion) {
             this.helperBox.to.position.copy(intersection);
             //@ts-ignore
             this.helperBox.to.material.opacity = 0.95;
 
             this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(intersection, 0.045, "#30e3ff")));
-            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, intersection.clone().add(new Vector3(0, 0.3, 0)), "#30e3ff", scaleR(0.0055))));
-            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, heroTop, "#3afc78", scaleR(0.006))));
+            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, intersection.clone().add(new Vector3(0, 0.3, 0)), "#30e3ff", lineRadius(0.0055))));
+            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, heroTop, "#3afc78", lineRadius(0.006))));
             this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(heroTop, 0.022, "#3afc78")));
 
             const surfaceNormal = normal.clone().multiplyScalar(0.4);
@@ -260,8 +269,8 @@ export class Hero extends BaseHero {
             vectors.forEach((item: HeroMotionDebugVector) => {
                 if (item.vector.lengthSq() <= 0.0000001) return;
                 const target = heroTop.clone().add(item.vector);
-                this._surfaceDebugObj.add(this._forceVisible(this._make_fline(heroTop, target, item.color, scaleR(item.radius))));
-                this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(target, Math.max(scaleR(item.radius * 1.8, 0.004), 0.012), item.color)));
+                this._surfaceDebugObj.add(this._forceVisible(this._make_fline(heroTop, target, item.color, lineRadius(item.radius))));
+                this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(target, Math.max(item.radius * 1.8, 0.012), item.color)));
             });
 
             const prediction = this._heroMotion.getPredictionSamples();
@@ -275,7 +284,7 @@ export class Hero extends BaseHero {
                     const pathColor = index % stride === 0 ? "#8be9fd" : "#4cc9f0";
                     const pathRadius = index % stride === 0 ? 0.0028 : 0.0018;
                     this._surfaceDebugObj.add(this._forceVisible(
-                        this._make_fline(prevPoint, point, pathColor, scaleR(pathRadius))
+                        this._make_fline(prevPoint, point, pathColor, lineRadius(pathRadius))
                     ));
                     if (index % (stride * 2) === 0) {
                         this._surfaceDebugObj.add(this._forceVisible(
@@ -296,7 +305,7 @@ export class Hero extends BaseHero {
                         forceList.forEach((item) => {
                             if (item.v.lengthSq() <= 0.0000001) return;
                             const target = point.clone().add(item.v.clone().multiplyScalar(forceMul));
-                            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(point, target, item.c, scaleR(item.r))));
+                            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(point, target, item.c, lineRadius(item.r))));
                         });
                     }
 
@@ -308,7 +317,7 @@ export class Hero extends BaseHero {
         if (showInteraction) {
             const interactionPoint = this.getGrassInteractionPoint();
             this.helperBox.interaction.position.copy(interactionPoint);
-            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(heroPos, interactionPoint, "#ffd047", scaleR(0.007))));
+            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(heroPos, interactionPoint, "#ffd047", lineRadius(0.007))));
             this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(interactionPoint, 0.028, "#ffd047")));
         }
 

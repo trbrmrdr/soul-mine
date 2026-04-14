@@ -19,6 +19,7 @@ import {
 
 import { vec3ToVec2 } from "../../../../helper/ThreeHelper";
 import { easeInSine, normalizePercent } from "../../../../helper/Easing";
+import { options } from "../../options";
 
 export type HeroInputPulseState = {
     takeoffPressId: number;
@@ -448,11 +449,13 @@ export class BaseHero extends Group {
     ) {
         const from = dPos ? _from.clone().add(dPos) : _from;
         const to = dPos ? _to.clone().add(dPos) : _to;
+        const lineScale = Math.max(0.05, Number(options.base?.debugDraw?.line_w) || 1);
+        const finalRadius = radius * lineScale;
 
         const direction = new Vector3().copy(to).sub(from);
         const position = new Vector3().copy(from).add(direction.clone().multiplyScalar(0.5));
 
-        const geometry = new CylinderGeometry(radius, radius, direction.length(), 6);
+        const geometry = new CylinderGeometry(finalRadius, finalRadius, direction.length(), 6);
         const material = new MeshBasicMaterial({
             visible: true,
             color
@@ -470,11 +473,13 @@ export class BaseHero extends Group {
         color: ColorRepresentation,
         left: boolean | null = null
     ) {
+        const circleScale = Math.max(0.05, Number(options.base?.debugDraw?.circle_s) || 1);
+        const finalRadius = radius * circleScale;
         const geometry = left == null
-            ? new SphereGeometry(radius)
+            ? new SphereGeometry(finalRadius)
             : left
-                ? new SphereGeometry(radius, 8, 6, Math.PI * 0.5, Math.PI, 0, Math.PI)
-                : new SphereGeometry(radius, 8, 6, Math.PI * 1.5, Math.PI, 0, Math.PI);
+                ? new SphereGeometry(finalRadius, 8, 6, Math.PI * 0.5, Math.PI, 0, Math.PI)
+                : new SphereGeometry(finalRadius, 8, 6, Math.PI * 1.5, Math.PI, 0, Math.PI);
 
         const mesh = new Mesh(
             geometry,

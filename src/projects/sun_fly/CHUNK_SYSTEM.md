@@ -50,7 +50,6 @@
    - `frequency`
    - `speed`
    - `time`
-   - `confCameraTarget`
    - `fieldOffset`
    - `origin`
 3. `WorldField.sync()` обновляет фазу мира и при необходимости перестраивает окно чанков.

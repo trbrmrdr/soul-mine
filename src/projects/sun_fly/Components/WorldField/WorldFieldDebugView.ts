@@ -12,6 +12,7 @@ import {
     Vector2,
     Vector3,
 } from "three";
+import { options } from "../../options";
 import { WorldField } from "./WorldField";
 import { WorldFieldChunk } from "./WorldFieldChunk";
 
@@ -163,6 +164,8 @@ export class WorldFieldDebugView extends Group {
 
     private _getStateKey() {
         const cfg = this.worldField.chunkConfig;
+        const lineScale = Math.max(0.05, Number(options.base?.debugDraw?.line_w) || 1);
+        const circleScale = Math.max(0.05, Number(options.base?.debugDraw?.circle_s) || 1);
         const chunkKey = Array.from(this.worldField.activeChunks.values())
             .map(chunk => `${chunk.key}:${chunk.revision}`)
             .join(",");
@@ -179,6 +182,8 @@ export class WorldFieldDebugView extends Group {
             this.worldField.amplitude.toFixed(6),
             this.worldField.heightTexture?.uuid ?? "no-texture",
             this.worldField.heightTextureSize.toFixed(6),
+            lineScale.toFixed(6),
+            circleScale.toFixed(6),
             chunkKey,
         ].join("|");
     }
@@ -199,9 +204,11 @@ export class WorldFieldDebugView extends Group {
     }
 
     private _make_fline(from: Vector3, to: Vector3, color: ColorRepresentation, radius = 0.01) {
+        const lineScale = Math.max(0.05, Number(options.base?.debugDraw?.line_w) || 1);
+        const finalRadius = radius * lineScale;
         const direction = new Vector3().copy(to).sub(from);
         const position = new Vector3().copy(from).add(direction.clone().multiplyScalar(0.5));
-        const geometry = new CylinderGeometry(radius, radius, direction.length(), 6);
+        const geometry = new CylinderGeometry(finalRadius, finalRadius, direction.length(), 6);
         const material = new MeshBasicMaterial({
             color,
             depthTest: false,
@@ -215,8 +222,9 @@ export class WorldFieldDebugView extends Group {
     }
 
     private _make_sphere(pos: Vector3, radius: number, color: ColorRepresentation) {
+        const circleScale = Math.max(0.05, Number(options.base?.debugDraw?.circle_s) || 1);
         const mesh = new Mesh(
-            new SphereGeometry(radius, 10, 8),
+            new SphereGeometry(radius * circleScale, 10, 8),
             new MeshBasicMaterial({
                 color: new Color(color),
                 depthTest: false,

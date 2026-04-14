@@ -194,7 +194,6 @@ class Threes extends Group {
 				speed: { value: new Vector2() },
 				uFieldOffset: { value: new Vector2() },
 				uDPosMap_time: { value: null },
-				confCamera_target: { value: new Vector3() },
 				uDpos: { value: new Vector3(-5, -0.02, 0) },
 			} as WorldFieldUniforms),
 

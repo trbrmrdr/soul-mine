@@ -22,6 +22,7 @@ uniform vec2 uInteractionRootOffset;
 uniform vec2 uInteractionWindowCenter;
 uniform float uGrassWindowSize;
 uniform sampler2D uInteractionMap;
+uniform vec2 uInteractionTexelSize;
 uniform float uInteractionEnabled;
 uniform float uInteractionMaxTilt;
 uniform float uInteractionOpenTime;
@@ -60,7 +61,9 @@ float interactionFadeFromAge(float age, float closeTime) {
     if (closeTime <= 0.00001) {
         return age <= 0.00001 ? 1.0 : 0.0;
     }
-    return 1.0 - easeInOutSine01(age / closeTime);
+    float closeTail = max(0.22, min(1.5, closeTime * 0.04));
+    float effectiveCloseTime = closeTime + closeTail;
+    return 1.0 - easeInOutSine01(age / effectiveCloseTime);
 }
 
 float interactionBendFromState(vec4 state, float closeTime) {
@@ -72,8 +75,16 @@ float interactionBendFromState(vec4 state, float closeTime) {
     return peak * interactionFadeFromAge(age, closeTime);
 }
 
-vec2 interactionDirFromState(vec4 state) {
+vec2 interactionDirVectorFromState(vec4 state) {
     return state.xy * 2.0 - 1.0;
+}
+
+vec4 interactionSampleStateAtCenter(vec2 uv) {
+    vec2 texel = max(uInteractionTexelSize, vec2(0.000001));
+    vec2 pixel = floor(uv / texel);
+    vec2 centerUv = (pixel + 0.5) * texel;
+    centerUv = clamp(centerUv, texel * 0.5, vec2(1.0) - texel * 0.5);
+    return texture2D(uInteractionMap, centerUv);
 }
 
 // https://en.wikipedia.org/wiki/Slerp
@@ -210,23 +221,34 @@ void main() {
         vec4 interactionState = interactionInside
             ? texture2D(uInteractionMap, interactionUv)
             : vec4(0.5, 0.5, 0.0, 0.0);
-        vec2 interactionDir = interactionDirFromState(interactionState);
-        float interactionDirLen = length(interactionDir);
-        float interactionDirConfidence = smoothstep(0.0005, 0.05, interactionDirLen);
+        vec4 interactionStateCenter = interactionInside
+            ? interactionSampleStateAtCenter(interactionUv)
+            : interactionState;
+        vec2 interactionDirVec = interactionDirVectorFromState(interactionState);
+        vec2 interactionCenterDirVec = interactionDirVectorFromState(interactionStateCenter);
+        float interactionDirLen = length(interactionDirVec);
+        float interactionCenterDirLen = length(interactionCenterDirVec);
+        float interactionMixK = interactionInside
+            ? clamp(interactionBendFromState(interactionState, uInteractionCloseTime), 0.0, 1.0)
+            : 0.0;
+        vec2 interactionDir = interactionDirLen > 0.0001
+            ? interactionDirVec / interactionDirLen
+            : (interactionCenterDirLen > 0.0001
+                ? interactionCenterDirVec / interactionCenterDirLen
+                : vec2(0.0, -1.0));
+        float interactionDirConfidence = smoothstep(
+            0.0005,
+            0.05,
+            max(interactionDirLen, interactionCenterDirLen)
+        );
 
-        if(interactionDirLen > 0.0001) {
-            interactionDir /= interactionDirLen;
-        } else {
-            interactionDir = vec2(0.0, -1.0);
-        }
+        // trail texture хранит состояние следа, а не готовый bend.
+        // Процент применения к траве считаем только по времени жизни.
+        float interactionStrength = interactionMixK;// * mix(0.72, 1.0, interactionDirConfidence);
 
-        // Карта trail теперь хранит стабильное состояние пикселя,
-        // а текущая сила изгиба вычисляется из возраста фазы open/close через easeInOut.
-        float interactionStrength = clamp(interactionBendFromState(interactionState, uInteractionCloseTime), 0.0, 1.0);
         // Большой radius и плотная трава не должны визуально "съедать" силу trail.
         // Поэтому слабая уверенность в направлении больше не обнуляет bend,
         // а только слегка смягчает его.
-        interactionStrength *= mix(0.72, 1.0, interactionDirConfidence);
         vInteractionStrength = interactionStrength;
         // Короткая трава не должна уезжать так же сильно, как высокая.
         // Поэтому силу отклонения масштабируем по высоте травинки,

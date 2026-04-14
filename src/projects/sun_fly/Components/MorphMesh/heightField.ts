@@ -96,7 +96,6 @@ export type HeightParams = {
   frequency: number
   speed: Vector2
   time: number
-  confCameraTarget: Vector3
   fieldOffset: Vector2
 }
 
