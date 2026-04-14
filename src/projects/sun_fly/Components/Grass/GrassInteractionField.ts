@@ -572,10 +572,15 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         const prevAge = prevPeak > EPS ? Math.max(0.0, elapsed - prevTime) : 0.0;
         const prevStrength = strengthFromPeakAge(prevPeak, prevAge, interactionConfig.close);
 
-        const holdTarget = clamp01(stamp);
+        // Непрерывный контакт не должен просаживать пиксель только потому,
+        // что в этом кадре на него попал более слабый край маски.
+        // Поэтому удержание считаем от уже видимой силы, а не от сырого stamp.
+        const holdTarget = Math.max(prevStrength, clamp01(stamp));
         const revisitBlend = revisitBlendFromAge(prevAge, interactionConfig.open, interactionConfig.close);
-        const additiveTarget = clamp01(prevStrength + stamp);
-        const targetPeak = holdTarget + (additiveTarget - holdTarget) * revisitBlend;
+        // Реальный повторный заход может углубить след поверх уже лежащей травы,
+        // но это усиление должно быть bounded и не переписывать старую силу мгновенно.
+        const additiveTarget = clamp01(holdTarget + stamp * revisitBlend);
+        const targetPeak = Math.max(holdTarget, additiveTarget);
         const nextPeak = approachValue(prevStrength, targetPeak, interactionConfig.open, Math.max(0.0, delta));
 
         let nextDirX = stampDirX;
@@ -589,15 +594,26 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             const normPrevY = prevDirY / prevDirLen;
             const normStampX = stampDirX / stampDirLen;
             const normStampY = stampDirY / stampDirLen;
-            const dot = Math.max(-1.0, Math.min(1.0, normPrevX * normStampX + normPrevY * normStampY));
-            const turnAmount = 0.5 - 0.5 * dot;
-            const turnBlend = revisitBlend * smoothstep01(0.02, 0.98, turnAmount);
-            const approxX = normPrevX + (normStampX - normPrevX) * turnBlend;
-            const approxY = normPrevY + (normStampY - normPrevY) * turnBlend;
-            const approxLen = Math.hypot(approxX, approxY);
-            if (approxLen > EPS) {
-                nextDirX = approxX / approxLen;
-                nextDirY = approxY / approxLen;
+            const openStep = interactionConfig.open <= EPS
+                ? 1.0
+                : easeOutCubic01(Math.min(Math.max(0.0, delta) / interactionConfig.open, 1.0));
+            const weightedTargetX = normPrevX * prevStrength + normStampX * stamp;
+            const weightedTargetY = normPrevY * prevStrength + normStampY * stamp;
+            const weightedTargetLen = Math.hypot(weightedTargetX, weightedTargetY);
+
+            if (weightedTargetLen > EPS) {
+                const targetDirX = weightedTargetX / weightedTargetLen;
+                const targetDirY = weightedTargetY / weightedTargetLen;
+                const mixedDirX = normPrevX + (targetDirX - normPrevX) * openStep;
+                const mixedDirY = normPrevY + (targetDirY - normPrevY) * openStep;
+                const mixedDirLen = Math.hypot(mixedDirX, mixedDirY);
+                if (mixedDirLen > EPS) {
+                    nextDirX = mixedDirX / mixedDirLen;
+                    nextDirY = mixedDirY / mixedDirLen;
+                } else {
+                    nextDirX = normPrevX;
+                    nextDirY = normPrevY;
+                }
             } else {
                 nextDirX = normPrevX;
                 nextDirY = normPrevY;

@@ -98,6 +98,7 @@ export class MorphMesh extends THREE.Group {
         const storedConfig = options.Read('morphMesh_config', this.config, true);
         this._applyStoredConfigInPlace(storedConfig);
         this._normalizeSurfaceConfigInPlace();
+        this._warnIfWorldFieldWindowTooSmall();
 
         this.position.x = this._getMainChunkSize() * 0.3;
         this._rebuildSurfaceMeshes(true);
@@ -119,6 +120,30 @@ export class MorphMesh extends THREE.Group {
 
     private _getMainChunkSize() {
         return Math.max(1, Number(this.worldField.chunkConfig.chunkSize) || 1);
+    }
+
+    private _getRecommendedWorldWindowMode() {
+        const surfaceWindow = windowModeToSize(this.config.surface.ch_size);
+        // Рекомендация только для диагностики.
+        // Автоматически менять размер окна мира нельзя: глобальная чанковая схема уже стабильна.
+        return surfaceWindow + 2;
+    }
+
+    private _warnIfWorldFieldWindowTooSmall() {
+        const surfaceWindow = windowModeToSize(this.config.surface.ch_size);
+        const worldWindow = windowModeToSize(this.worldField.chunkConfig.ch_size);
+        const recommendedWindow = this._getRecommendedWorldWindowMode();
+
+        if (worldWindow >= recommendedWindow) {
+            return;
+        }
+
+        console.warn("[MorphMesh][window_too_small]", {
+            surfaceWindow,
+            worldWindow,
+            recommendedWindow,
+            reason: "runtime world window has no safe padding around visible surface; rebuild hitch may appear on field window boundary",
+        });
     }
 
     private _getRenderWindowSize() {
@@ -236,6 +261,7 @@ export class MorphMesh extends THREE.Group {
     }
 
     private _ensureSurfaceLayout() {
+        this._warnIfWorldFieldWindowTooSmall();
         const chunkSize = this._getMainChunkSize();
         const chunkWindowMode = this.worldField.chunkConfig.ch_size;
         const surfaceWindowMode = this.config.surface.ch_size;
@@ -629,6 +655,7 @@ vec2 getSurfaceNormalStep() {
             this.saveConfig();
         };
         const rebuildSurfaceGeometry = () => {
+            this._warnIfWorldFieldWindowTooSmall();
             this._surfaceDirty = true;
             this._ensureSurfaceLayout();
             this._materialConfigDirty = true;

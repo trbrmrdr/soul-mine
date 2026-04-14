@@ -15,6 +15,8 @@ import {
     evalCurve,
 } from "../../../../base/tweakpane/MotionCurve";
 import { addConfigDescriptionList, addCustomBezierControl, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
+import { createContactSolverState, solveFieldContact } from "../../Physics/ContactSolver";
+import { createFieldSample, FieldProfile, FieldSample } from "../../Physics/FieldSample";
 
 export type MotionMode = "HERO_MOVE" | "WORLD_SCROLL";
 
@@ -40,6 +42,8 @@ export type HeroMotionPredictionSample = {
     forceLift: Vector3;
     forceDrag: Vector3;
     forceContact: Vector3;
+    forceBoundary: Vector3;
+    forceStick: Vector3;
 };
 
 export type HeroCameraMotionState = {
@@ -57,7 +61,13 @@ export type HeroMotionConfig = {
     can_fly: boolean;
     surface: {
         align_h: number;
-        takeoff_v: number;
+    };
+    field: {
+        block_k: number;
+        soft_depth: number;
+        stick_k: number;
+        drag_k: number;
+        friction_k: number;
     };
     move: {
         world_motion: MotionMode;
@@ -84,11 +94,8 @@ export type HeroMotionConfig = {
     physics: {
         mass: number;
         restitution: number;
-        friction: number;
         impact_t: number;
         inertia_t: number;
-        launch_k: number;
-        launch_v_max: number;
     };
     debug: {
         vec_scale: number;
@@ -182,9 +189,10 @@ export class HeroMotion {
         gravity: new Vector3(),
         dive: new Vector3(),
         drag: new Vector3(),
+        boundary: new Vector3(),
+        stick: new Vector3(),
         contactN: new Vector3(),
         contactT: new Vector3(),
-        launch: new Vector3(),
         env: new Vector3(),
         total: new Vector3(),
     };
@@ -201,9 +209,10 @@ export class HeroMotion {
         { key: "gravity", vector: this._debugVectors.gravity, color: "#ff5c5c", radius: 0.0019 },
         { key: "dive", vector: this._debugVectors.dive, color: "#ff8a2b", radius: 0.0018 },
         { key: "drag", vector: this._debugVectors.drag, color: "#ff79c6", radius: 0.0016 },
+        { key: "boundary", vector: this._debugVectors.boundary, color: "#fbbf24", radius: 0.0020 },
+        { key: "stick", vector: this._debugVectors.stick, color: "#ffd166", radius: 0.0018 },
         { key: "contact_n", vector: this._debugVectors.contactN, color: "#fff38d", radius: 0.0019 },
         { key: "contact_t", vector: this._debugVectors.contactT, color: "#ffe57a", radius: 0.0018 },
-        { key: "launch", vector: this._debugVectors.launch, color: "#fbbf24", radius: 0.0020 },
         { key: "env", vector: this._debugVectors.env, color: "#7dd3fc", radius: 0.0016 },
         { key: "total", vector: this._debugVectors.total, color: "#ffffff", radius: 0.0022 },
     ];
@@ -237,21 +246,30 @@ export class HeroMotion {
     private _diveHeld = false;
     private _diveHeldTime = 0;
     private _verticalVelocity = 0;
+    private readonly _surfaceFieldProfile: FieldProfile = {
+        gravity_v: new Vector3(0, -1, 0),
+        block_k: 1,
+        soft_depth: 0,
+        stick_k: 0,
+        drag_k: 0,
+        friction_k: 0,
+    };
+    private readonly _surfaceFieldSample = createFieldSample();
+    private readonly _contactState = createContactSolverState();
 
     private _lastJumpLiftV = 0;
     private _lastLiftAccel = 0;
     private _lastGravityAccel = 0;
     private _lastDiveAccel = 0;
     private _lastDragAccel = 0;
+    private readonly _lastBoundaryAccel = new Vector3();
+    private readonly _lastStickAccel = new Vector3();
     private readonly _lastContactNormalAccel = new Vector3();
     private readonly _lastContactTangentAccel = new Vector3();
-    private readonly _lastLaunchAccel = new Vector3();
 
     private readonly _flightImpulses: HeroFlightImpulse[] = [];
     private readonly _modelTurnSmooth = 8;
     private readonly _surfaceTiltSmooth = 10;
-    private readonly _groundAttachEpsilon = 0.01;
-
     constructor() {
         const source = options.Read("confHero", this.conf, true);
         this.conf = this._createDefaultConfig();
@@ -271,7 +289,6 @@ export class HeroMotion {
 
         this._motionFolder.addInput(this.conf, "can_fly", { label: "can_fly" }).on("change", onChange);
         this._motionFolder.addInput(this.conf.surface, "align_h", { label: "align_h", min: 0.001, max: 8, step: 0.001 }).on("change", onChange);
-        this._motionFolder.addInput(this.conf.surface, "takeoff_v", { label: "takeoff_v", min: 0, max: 20, step: 0.001 }).on("change", onChange);
         addConfigDescriptionList({
             folder: this._motionFolder,
             expanded: false,
@@ -284,9 +301,41 @@ export class HeroMotion {
                     name: "align_h",
                     desc: "Высота (h), в пределах которой наклон героя плавно смешивается: у земли 100% нормали поверхности, выше h — 0%.",
                 },
+            ],
+        });
+
+        const fieldFolder = this._motionFolder.addFolder({
+            title: "Field",
+            expanded: false,
+        });
+        fieldFolder.addInput(this.conf.field, "block_k", { label: "block_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        fieldFolder.addInput(this.conf.field, "soft_depth", { label: "soft_depth", min: 0, max: 5, step: 0.001 }).on("change", onChange);
+        fieldFolder.addInput(this.conf.field, "stick_k", { label: "stick_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        fieldFolder.addInput(this.conf.field, "drag_k", { label: "drag_k", min: 0, max: 5, step: 0.001 }).on("change", onChange);
+        fieldFolder.addInput(this.conf.field, "friction_k", { label: "friction_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        addConfigDescriptionList({
+            folder: fieldFolder,
+            expanded: false,
+            items: [
                 {
-                    name: "takeoff_v",
-                    desc: "Порог скорости удара/скольжения для автоматического отрыва от поверхности при контакте.",
+                    name: "block_k",
+                    desc: "Жесткость барьера поля. 1 = поверхность почти не пропускает внутрь, 0 = барьер выключен.",
+                },
+                {
+                    name: "soft_depth",
+                    desc: "Допустимая глубина мягкого входа внутрь границы поля до жесткого выталкивания.",
+                },
+                {
+                    name: "stick_k",
+                    desc: "Насколько поле удерживает героя около своей границы и гасит отрыв от нее.",
+                },
+                {
+                    name: "drag_k",
+                    desc: "Сопротивление среды для накопленной инерции и вертикальной скорости относительно поля.",
+                },
+                {
+                    name: "friction_k",
+                    desc: "Контактное трение по касательной поверхности во время соприкосновения.",
                 },
             ],
         });
@@ -422,11 +471,8 @@ export class HeroMotion {
         });
         physicsFolder.addInput(this.conf.physics, "mass", { label: "mass", min: 0.01, max: 100, step: 0.001 }).on("change", onChange);
         physicsFolder.addInput(this.conf.physics, "restitution", { label: "restitution", min: 0, max: 1, step: 0.001 }).on("change", onChange);
-        physicsFolder.addInput(this.conf.physics, "friction", { label: "friction", min: 0, max: 1, step: 0.001 }).on("change", onChange);
         physicsFolder.addInput(this.conf.physics, "impact_t", { label: "impact_t", min: 0.001, max: 2, step: 0.001 }).on("change", onChange);
         physicsFolder.addInput(this.conf.physics, "inertia_t", { label: "inertia_t", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
-        physicsFolder.addInput(this.conf.physics, "launch_k", { label: "launch_k", min: 0, max: 4, step: 0.001 }).on("change", onChange);
-        physicsFolder.addInput(this.conf.physics, "launch_v_max", { label: "launch_v_max", min: 0, max: 60, step: 0.001 }).on("change", onChange);
         addConfigDescriptionList({
             folder: physicsFolder,
             expanded: false,
@@ -440,24 +486,12 @@ export class HeroMotion {
                     desc: "Коэффициент отскока при ударе о поверхность.",
                 },
                 {
-                    name: "friction",
-                    desc: "Потеря скорости по касательной поверхности при контакте.",
-                },
-                {
                     name: "impact_t",
                     desc: "Время сглаживания контактного импульса.",
                 },
                 {
                     name: "inertia_t",
                     desc: "Время затухания инерционного горизонтального вектора.",
-                },
-                {
-                    name: "launch_k",
-                    desc: "Коэффициент перевода ударной скорости в касательный launch-импульс по склону.",
-                },
-                {
-                    name: "launch_v_max",
-                    desc: "Ограничитель максимальной касательной скорости после контактного launch.",
                 },
             ],
         });
@@ -587,13 +621,23 @@ export class HeroMotion {
     }
 
     finishFrame({ heroPos, morphMesh, delta }: HeroMotionFinishArgs): HeroMotionFrameState {
-        const surfacePoints = morphMesh.worldField.queryPoint1xN(this._buildSurfaceQueryPoints(heroPos));
-        const intersection = surfacePoints[0];
-        const normal = this._resolveSurfaceNormal(surfacePoints, morphMesh, heroPos);
+        const fieldSample = morphMesh.worldField.sampleSurfaceField(
+            heroPos,
+            this._getSurfaceFieldProfile(),
+            this._surfaceFieldSample,
+        );
+        const intersection = fieldSample.boundary_point;
+        const normal = this._resolveSurfaceNormal(
+            morphMesh.worldField.queryPoint1xN(this._buildSurfaceQueryPoints(heroPos)),
+            morphMesh,
+            heroPos,
+        );
+        fieldSample.normal.copy(normal);
+        this._surfaceFlowVelocity.copy(fieldSample.flow_v);
         const surfaceHeight = intersection.y;
         this._lastInteractionSurfaceHeight = surfaceHeight;
 
-        this._resolveGroundContact(heroPos, surfaceHeight, normal, delta);
+        this._resolveFieldContact(heroPos, fieldSample, delta);
 
         this._updateSurfaceTilt(normal, surfaceHeight, heroPos.y, delta);
         this._updateModelYaw(morphMesh, delta);
@@ -660,7 +704,13 @@ export class HeroMotion {
             can_fly: true,
             surface: {
                 align_h: 0.7,
-                takeoff_v: 0.35,
+            },
+            field: {
+                block_k: 1,
+                soft_depth: 0,
+                stick_k: 0.18,
+                drag_k: 0.08,
+                friction_k: 0.18,
             },
             move: {
                 world_motion: "WORLD_SCROLL",
@@ -687,11 +737,8 @@ export class HeroMotion {
             physics: {
                 mass: 1,
                 restitution: 0.28,
-                friction: 0.18,
                 impact_t: 0.08,
                 inertia_t: 0.65,
-                launch_k: 0.9,
-                launch_v_max: 2.2,
             },
             debug: {
                 vec_scale: 0.4,
@@ -719,17 +766,27 @@ export class HeroMotion {
             if (source.surface.align_h != null) {
                 this.conf.surface.align_h = Number(source.surface.align_h);
             }
-            if (source.surface.takeoff_v != null) {
-                this.conf.surface.takeoff_v = Number(source.surface.takeoff_v);
-            }
         }
         if (source?.align_h != null) {
             this.conf.surface.align_h = Number(source.align_h);
         }
-        if (source?.slope_lift != null) {
-            // Легаси-алиас: раньше slope_lift задавал подброс от склона.
-            // Теперь это порог контактного отрыва по скорости.
-            this.conf.surface.takeoff_v = Number(source.slope_lift);
+
+        if (source?.field && typeof source.field === "object") {
+            if (source.field.block_k != null) {
+                this.conf.field.block_k = Number(source.field.block_k);
+            }
+            if (source.field.soft_depth != null) {
+                this.conf.field.soft_depth = Number(source.field.soft_depth);
+            }
+            if (source.field.stick_k != null) {
+                this.conf.field.stick_k = Number(source.field.stick_k);
+            }
+            if (source.field.drag_k != null) {
+                this.conf.field.drag_k = Number(source.field.drag_k);
+            }
+            if (source.field.friction_k != null) {
+                this.conf.field.friction_k = Number(source.field.friction_k);
+            }
         }
 
         if (source?.move && typeof source.move === "object") {
@@ -811,20 +868,14 @@ export class HeroMotion {
             if (source.physics.restitution != null) {
                 this.conf.physics.restitution = Number(source.physics.restitution);
             }
-            if (source.physics.friction != null) {
-                this.conf.physics.friction = Number(source.physics.friction);
-            }
             if (source.physics.impact_t != null) {
                 this.conf.physics.impact_t = Number(source.physics.impact_t);
             }
             if (source.physics.inertia_t != null) {
                 this.conf.physics.inertia_t = Number(source.physics.inertia_t);
             }
-            if (source.physics.launch_k != null) {
-                this.conf.physics.launch_k = Number(source.physics.launch_k);
-            }
-            if (source.physics.launch_v_max != null) {
-                this.conf.physics.launch_v_max = Number(source.physics.launch_v_max);
+            if (source.physics.friction != null) {
+                this.conf.field.friction_k = Number(source.physics.friction);
             }
         }
 
@@ -861,7 +912,11 @@ export class HeroMotion {
         this.conf.spawn.position.copy(objV3Get(this.conf.spawn.position));
         this.conf.can_fly = !!this.conf.can_fly;
         this.conf.surface.align_h = Math.max(0.001, this._readNumber(this.conf.surface?.align_h, 0.7));
-        this.conf.surface.takeoff_v = Math.max(0, this._readNumber(this.conf.surface?.takeoff_v, 0.35));
+        this.conf.field.block_k = clamp01(this._readNumber(this.conf.field?.block_k, 1));
+        this.conf.field.soft_depth = Math.max(0, this._readNumber(this.conf.field?.soft_depth, 0));
+        this.conf.field.stick_k = clamp01(this._readNumber(this.conf.field?.stick_k, 0.18));
+        this.conf.field.drag_k = Math.max(0, this._readNumber(this.conf.field?.drag_k, 0.08));
+        this.conf.field.friction_k = clamp01(this._readNumber(this.conf.field?.friction_k, 0.18));
 
         this.conf.move.world_motion = this.conf.move.world_motion === "HERO_MOVE" ? "HERO_MOVE" : "WORLD_SCROLL";
         this.conf.move.move_speed = Math.max(0, this._readNumber(this.conf.move.move_speed, 0.3));
@@ -884,11 +939,8 @@ export class HeroMotion {
 
         this.conf.physics.mass = Math.max(0.01, this._readNumber(this.conf.physics?.mass, 1));
         this.conf.physics.restitution = clamp01(this._readNumber(this.conf.physics?.restitution, 0.28));
-        this.conf.physics.friction = clamp01(this._readNumber(this.conf.physics?.friction, 0.18));
         this.conf.physics.impact_t = Math.max(0.001, this._readNumber(this.conf.physics?.impact_t, 0.08));
         this.conf.physics.inertia_t = Math.max(0.001, this._readNumber(this.conf.physics?.inertia_t, 0.65));
-        this.conf.physics.launch_k = Math.max(0, this._readNumber(this.conf.physics?.launch_k, 0.9));
-        this.conf.physics.launch_v_max = Math.max(0, this._readNumber(this.conf.physics?.launch_v_max, 2.2));
 
         this.conf.debug.vec_scale = Math.max(0, this._readNumber(this.conf.debug.vec_scale, 0.4));
         this.conf.debug.line_w = Math.max(0.1, this._readNumber(this.conf.debug.line_w, 1));
@@ -986,9 +1038,10 @@ export class HeroMotion {
             this._lastDiveAccel = 0;
             this._lastGravityAccel = this.conf.fall.gravity;
             this._lastDragAccel = 0;
+            this._lastBoundaryAccel.set(0, 0, 0);
+            this._lastStickAccel.set(0, 0, 0);
             this._lastContactNormalAccel.set(0, 0, 0);
             this._lastContactTangentAccel.set(0, 0, 0);
-            this._lastLaunchAccel.set(0, 0, 0);
             return;
         }
 
@@ -1014,8 +1067,8 @@ export class HeroMotion {
         }
 
         const dragK = this.conf.can_fly && !this._diveHeld
-            ? this.conf.fall.air_drag * 2.0
-            : this.conf.fall.air_drag * 0.6;
+            ? this.conf.fall.air_drag * 2.0 + this.conf.field.drag_k
+            : this.conf.fall.air_drag * 0.6 + this.conf.field.drag_k;
         const dragForce = -this._verticalVelocity * dragK * mass;
 
         const totalForceY = gravityForce + liftForce + diveForce + dragForce;
@@ -1030,25 +1083,42 @@ export class HeroMotion {
         this._lastDragAccel = dragForce / mass;
     }
 
-    private _resolveGroundContact(heroPos: Vector3, surfaceHeight: number, surfaceNormal: Vector3, delta: number) {
-        const gap = heroPos.y - surfaceHeight;
-        if (gap <= this._groundAttachEpsilon) {
-            heroPos.y = surfaceHeight;
-            this._applyContactImpulse(surfaceNormal, delta);
+    private _resolveFieldContact(heroPos: Vector3, fieldSample: FieldSample, delta: number) {
+        const velocity = this._tmpRight.set(this._appliedMoveVelocity.x, this._verticalVelocity, this._appliedMoveVelocity.z);
+        solveFieldContact(
+            heroPos,
+            velocity,
+            fieldSample,
+            delta,
+            {
+                mass: this.conf.physics.mass,
+                restitution: this.conf.physics.restitution,
+                impact_t: this.conf.physics.impact_t,
+            },
+            this._contactState,
+        );
 
+        this._verticalVelocity = velocity.y;
+        this._inertiaVelocity.set(
+            velocity.x - this._moveVelocity.x,
+            0,
+            velocity.z - this._moveVelocity.z,
+        );
+
+        this._lastBoundaryAccel.copy(this._contactState.boundary_acc);
+        this._lastStickAccel.copy(this._contactState.stick_acc);
+        this._lastContactNormalAccel.copy(this._contactState.contact_normal_acc);
+        this._lastContactTangentAccel.copy(this._contactState.contact_tangent_acc);
+
+        this._isGrounded = this._contactState.grounded;
+        if (this._isGrounded) {
             if (this._verticalVelocity < 0.000001) {
                 this._verticalVelocity = 0;
             }
-            this._isGrounded = true;
             this._jumpCount = 0;
             this._diveHeldTime = 0;
             return;
         }
-
-        this._lastContactNormalAccel.set(0, 0, 0);
-        this._lastContactTangentAccel.set(0, 0, 0);
-        this._lastLaunchAccel.set(0, 0, 0);
-        this._isGrounded = false;
     }
 
     private _getCameraRight(camera: Camera) {
@@ -1108,7 +1178,9 @@ export class HeroMotion {
         }
 
         const inertiaTime = Math.max(0.001, this.conf.physics.inertia_t * this.conf.physics.mass);
-        const inertiaBlend = 1 - Math.exp(-delta / inertiaTime);
+        const inertiaBlendBase = 1 - Math.exp(-delta / inertiaTime);
+        const mediumDragBlend = clamp01(this.conf.field.drag_k * delta);
+        const inertiaBlend = Math.max(inertiaBlendBase, mediumDragBlend);
         this._tmpMoveStep.set(0, 0, 0);
         this._inertiaVelocity.lerp(this._tmpMoveStep, inertiaBlend);
         if (this._inertiaVelocity.lengthSq() < 0.0000001) {
@@ -1137,6 +1209,16 @@ export class HeroMotion {
         return this._environmentVelocity;
     }
 
+    private _getSurfaceFieldProfile() {
+        this._surfaceFieldProfile.gravity_v.set(0, -Math.max(0, this.conf.fall.gravity), 0);
+        this._surfaceFieldProfile.block_k = this.conf.field.block_k;
+        this._surfaceFieldProfile.soft_depth = this.conf.field.soft_depth;
+        this._surfaceFieldProfile.stick_k = this.conf.field.stick_k;
+        this._surfaceFieldProfile.drag_k = this.conf.field.drag_k;
+        this._surfaceFieldProfile.friction_k = this.conf.field.friction_k;
+        return this._surfaceFieldProfile;
+    }
+
     private _buildSurfaceQueryPoints(heroPos: Vector3) {
         const d = this._surfaceProbeDistance;
         this._surfaceQueryPoints[0].copy(heroPos);
@@ -1159,77 +1241,6 @@ export class HeroMotion {
 
         this._surfaceNormal.set(-dhdx, 1, -dhdz).normalize();
         return this._surfaceNormal;
-    }
-
-    private _applyContactImpulse(surfaceNormal: Vector3, delta: number) {
-        const normal = this._tmpForward.copy(surfaceNormal);
-        if (normal.lengthSq() <= 0.000001) {
-            normal.set(0, 1, 0);
-        } else {
-            normal.normalize();
-        }
-
-        this._tmpMoveStep.copy(this._appliedMoveVelocity);
-        const velocity = this._tmpRight.set(this._tmpMoveStep.x, this._verticalVelocity, this._tmpMoveStep.z);
-        const prevVelocity = velocity.clone();
-        const vn = velocity.dot(normal);
-        if (vn >= 0) {
-            this._lastContactNormalAccel.set(0, 0, 0);
-            this._lastContactTangentAccel.set(0, 0, 0);
-            this._lastLaunchAccel.set(0, 0, 0);
-            return;
-        }
-
-        const impactSpeed = -vn;
-        const takeoffV = Math.max(0, this.conf.surface.takeoff_v);
-        const restitution = impactSpeed >= takeoffV ? this.conf.physics.restitution : 0;
-        const reflected = velocity.clone().addScaledVector(normal, -(1 + restitution) * vn);
-
-        const tangent = reflected.clone().addScaledVector(
-            normal,
-            -reflected.dot(normal),
-        );
-        tangent.multiplyScalar(Math.max(0, 1 - this.conf.physics.friction));
-
-        const launchDir = tangent.lengthSq() > 0.000001
-            ? tangent.clone().normalize()
-            : (() => {
-                const downhill = this._worldUp.clone()
-                    .negate()
-                    .addScaledVector(normal, this._worldUp.dot(normal));
-                if (downhill.lengthSq() <= 0.000001) {
-                    return new Vector3();
-                }
-                return downhill.normalize();
-            })();
-        let launchAmount = 0;
-        if (impactSpeed > takeoffV && launchDir.lengthSq() > 0.000001) {
-            launchAmount = (impactSpeed - takeoffV) * Math.max(0, this.conf.physics.launch_k);
-            tangent.addScaledVector(launchDir, launchAmount);
-        }
-        const launchVMax = Math.max(0, this.conf.physics.launch_v_max);
-        if (launchVMax > 0 && tangent.length() > launchVMax) {
-            tangent.normalize().multiplyScalar(launchVMax);
-        }
-
-        const normalOut = normal.clone().multiplyScalar(Math.max(0, reflected.dot(normal)));
-        const targetVelocity = tangent.add(normalOut);
-
-        const impactTime = Math.max(0.001, this.conf.physics.impact_t * this.conf.physics.mass);
-        const impactBlend = 1 - Math.exp(-delta / impactTime);
-        const targetInertia = new Vector3(targetVelocity.x, 0, targetVelocity.z).sub(this._moveVelocity);
-        this._inertiaVelocity.lerp(targetInertia, impactBlend);
-
-        this._verticalVelocity = targetVelocity.y;
-
-        const nextVelocity = new Vector3(targetVelocity.x, this._verticalVelocity, targetVelocity.z);
-        const accel = nextVelocity.sub(prevVelocity).multiplyScalar(1 / Math.max(0.0001, delta));
-        const accelNormal = normal.clone().multiplyScalar(accel.dot(normal));
-        const accelTangent = accel.clone().sub(accelNormal);
-
-        this._lastContactNormalAccel.copy(accelNormal);
-        this._lastContactTangentAccel.copy(accelTangent);
-        this._lastLaunchAccel.copy(launchDir.multiplyScalar(launchAmount / Math.max(0.0001, delta)));
     }
 
     private _updateSurfaceTilt(normal: Vector3, surfaceHeight: number, heroY: number, delta: number) {
@@ -1291,9 +1302,10 @@ export class HeroMotion {
         this._debugVectors.gravity.copy(this._worldUp).multiplyScalar(-this._lastGravityAccel * scale);
         this._debugVectors.dive.copy(this._worldUp).multiplyScalar(-this._lastDiveAccel * scale);
         this._debugVectors.drag.copy(this._worldUp).multiplyScalar(this._lastDragAccel * scale);
+        this._debugVectors.boundary.copy(this._lastBoundaryAccel).multiplyScalar(scale);
+        this._debugVectors.stick.copy(this._lastStickAccel).multiplyScalar(scale);
         this._debugVectors.contactN.copy(this._lastContactNormalAccel).multiplyScalar(scale);
         this._debugVectors.contactT.copy(this._lastContactTangentAccel).multiplyScalar(scale);
-        this._debugVectors.launch.copy(this._lastLaunchAccel).multiplyScalar(scale);
         this._debugVectors.env.copy(this._environmentVelocity).multiplyScalar(scale);
 
         this._totalVelocity.copy(this._effectiveMoveVelocity);
@@ -1315,6 +1327,18 @@ export class HeroMotion {
         const flow = this._surfaceFlowVelocity.clone().add(this._environmentVelocity);
         const zero = new Vector3();
         const pos = heroPos.clone();
+        const fieldSample = createFieldSample();
+        const contactState = createContactSolverState();
+        const contactVelocity = new Vector3();
+        const fieldProfile = this._getSurfaceFieldProfile();
+        const gravityVec = new Vector3();
+        const liftVec = new Vector3();
+        const dragVec = new Vector3();
+        const diveVec = new Vector3();
+        const horizVel = new Vector3();
+        const totalVel = new Vector3();
+        const totalAcc = new Vector3();
+        const contactAcc = new Vector3();
         let verticalVel = this._verticalVelocity + this._lastJumpLiftV;
         let grounded = this._isGrounded;
 
@@ -1326,7 +1350,7 @@ export class HeroMotion {
             inertia.lerp(zero, 1 - Math.exp(-step / inertiaTime));
             if (inertia.lengthSq() < 0.0000001) inertia.set(0, 0, 0);
 
-            const horizVel = move.clone().add(inertia).add(flow);
+            horizVel.copy(move).add(inertia).add(flow);
 
             let gravityAcc = -this.conf.fall.gravity;
             let liftAcc = 0;
@@ -1347,73 +1371,55 @@ export class HeroMotion {
             pos.addScaledVector(horizVel, step);
             pos.y += verticalVel * step;
 
-            const contactAcc = new Vector3();
-            const surfaceHeight = morphMesh.worldField.sampleHeightWorld(pos);
-            if (pos.y <= surfaceHeight + this._groundAttachEpsilon) {
-                pos.y = surfaceHeight;
-                const normal = morphMesh.worldField.sampleNormalWorld(pos);
-                if (normal.lengthSq() <= 0.000001) {
-                    normal.set(0, 1, 0);
-                } else {
-                    normal.normalize();
-                }
+            morphMesh.worldField.sampleSurfaceField(pos, fieldProfile, fieldSample);
+            fieldSample.normal.copy(morphMesh.worldField.sampleNormalWorld(pos));
 
-                const prev = new Vector3(horizVel.x, verticalVel, horizVel.z);
-                const vn = prev.dot(normal);
-                let next = prev.clone();
-                if (vn < 0) {
-                    const impactSpeed = -vn;
-                    const takeoffV = Math.max(0, this.conf.surface.takeoff_v);
-                    const restitution = impactSpeed >= takeoffV ? this.conf.physics.restitution : 0;
-                    const reflected = prev.clone().addScaledVector(normal, -(1 + restitution) * vn);
-                    const tangent = reflected.clone().addScaledVector(
-                        normal,
-                        -reflected.dot(normal),
-                    ).multiplyScalar(Math.max(0, 1 - this.conf.physics.friction));
+            contactVelocity.set(horizVel.x, verticalVel, horizVel.z);
+            solveFieldContact(
+                pos,
+                contactVelocity,
+                fieldSample,
+                step,
+                {
+                    mass: this.conf.physics.mass,
+                    restitution: this.conf.physics.restitution,
+                    impact_t: this.conf.physics.impact_t,
+                },
+                contactState,
+            );
 
-                    if (impactSpeed > takeoffV) {
-                        const downhill = this._worldUp.clone()
-                            .negate()
-                            .addScaledVector(normal, this._worldUp.dot(normal));
-                        if (downhill.lengthSq() > 0.000001) {
-                            downhill.normalize();
-                            tangent.addScaledVector(
-                                downhill,
-                                (impactSpeed - takeoffV) * Math.max(0, this.conf.physics.launch_k),
-                            );
-                        }
-                    }
+            inertia.set(
+                contactVelocity.x - move.x,
+                0,
+                contactVelocity.z - move.z,
+            );
+            verticalVel = contactVelocity.y;
+            grounded = contactState.grounded;
 
-                    const launchVMax = Math.max(0, this.conf.physics.launch_v_max);
-                    if (launchVMax > 0 && tangent.length() > launchVMax) {
-                        tangent.normalize().multiplyScalar(launchVMax);
-                    }
+            gravityVec.set(0, gravityAcc, 0);
+            liftVec.set(0, liftAcc, 0);
+            dragVec.set(0, dragAcc, 0);
+            diveVec.set(0, diveAcc, 0);
+            contactAcc.copy(contactState.contact_normal_acc).add(contactState.contact_tangent_acc);
+            totalVel.set(contactVelocity.x, contactVelocity.y, contactVelocity.z);
+            totalAcc.copy(gravityVec)
+                .add(liftVec)
+                .add(dragVec)
+                .add(diveVec)
+                .add(contactState.boundary_acc)
+                .add(contactState.stick_acc)
+                .add(contactAcc);
 
-                    const normalOut = normal.clone().multiplyScalar(Math.max(0, reflected.dot(normal)));
-                    next = tangent.add(normalOut);
-                }
-
-                const impactTime = Math.max(0.001, this.conf.physics.impact_t * mass);
-                const blend = 1 - Math.exp(-step / impactTime);
-                const targetInertia = new Vector3(next.x, 0, next.z).sub(move);
-                inertia.lerp(targetInertia, blend);
-                verticalVel = Math.max(0, next.y);
-                contactAcc.copy(next.sub(prev)).multiplyScalar(1 / Math.max(0.0001, step));
-                grounded = verticalVel <= 0.0001;
-            } else {
-                grounded = false;
-            }
-
-            const totalVel = new Vector3(horizVel.x, verticalVel, horizVel.z);
-            const totalAcc = new Vector3(0, totalAccY, 0).add(contactAcc);
             this._predictionSamples.push({
                 position: pos.clone(),
-                velocity: totalVel,
-                forceTotal: totalAcc,
-                forceGravity: new Vector3(0, gravityAcc, 0),
-                forceLift: new Vector3(0, liftAcc, 0),
-                forceDrag: new Vector3(0, dragAcc + diveAcc, 0),
+                velocity: totalVel.clone(),
+                forceTotal: totalAcc.clone(),
+                forceGravity: gravityVec.clone(),
+                forceLift: liftVec.clone(),
+                forceDrag: dragVec.clone().add(diveVec),
                 forceContact: contactAcc.clone(),
+                forceBoundary: contactState.boundary_acc.clone(),
+                forceStick: contactState.stick_acc.clone(),
             });
         }
     }
@@ -1469,7 +1475,8 @@ export class HeroMotion {
         const impactScale = Math.max(0.001, this.conf.physics.impact_t);
         impact.copy(this._lastContactNormalAccel)
             .add(this._lastContactTangentAccel)
-            .add(this._lastLaunchAccel)
+            .add(this._lastBoundaryAccel)
+            .add(this._lastStickAccel)
             .multiplyScalar(impactScale);
     }
 }

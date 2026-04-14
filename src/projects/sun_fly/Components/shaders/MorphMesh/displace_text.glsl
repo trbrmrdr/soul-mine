@@ -9,9 +9,14 @@ uniform vec3 uDpos;
 bool _flipY = false;
 
 float get_one_pos(vec2 pos) {
-    vec2 cord_in_texture = (pos + uMeshFieldOffset + uTexture_offset
-    + vec2(uTexture_size / 2., uTexture_size / 2.)) / (uTexture_size);
+    vec2 fieldPos = pos + uMeshFieldOffset + uTexture_offset + vec2(uTexture_size * 0.5);
+    float resolution = max(1.0, floor(1.0 / max(uTexture_px, 0.000001) + 0.5));
+    float textureWidth = resolution + 1.0;
+    vec2 gridPos = clamp(fieldPos / max(uTexture_size, 0.000001), vec2(0.0), vec2(1.0)) * resolution;
+    vec2 cord_in_texture = (gridPos + vec2(0.5)) / textureWidth;
 
+    // vec2 cord_in_texture = (pos + uMeshFieldOffset + uTexture_offset
+    // + vec2(uTexture_size / 2., uTexture_size / 2.)) / (uTexture_size);
     if(_flipY) {
         cord_in_texture.y = 1. - cord_in_texture.y;
     }

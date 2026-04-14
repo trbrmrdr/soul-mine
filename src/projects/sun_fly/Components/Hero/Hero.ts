@@ -289,7 +289,9 @@ export class Hero extends BaseHero {
                             { v: sample.forceGravity, c: "#ff5c5c", r: 0.0017 },
                             { v: sample.forceLift, c: "#ffe69b", r: 0.0016 },
                             { v: sample.forceDrag, c: "#ff79c6", r: 0.0016 },
-                            { v: sample.forceContact, c: "#fbbf24", r: 0.0017 },
+                            { v: sample.forceBoundary, c: "#f59e0b", r: 0.0017 },
+                            { v: sample.forceStick, c: "#ffd166", r: 0.0016 },
+                            { v: sample.forceContact, c: "#fff38d", r: 0.0017 },
                         ];
                         forceList.forEach((item) => {
                             if (item.v.lengthSq() <= 0.0000001) return;

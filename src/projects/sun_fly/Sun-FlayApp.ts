@@ -513,6 +513,13 @@ export default class SunFlyApp extends BaseApp {
 			this.secondView.renderer.domElement.style.visibility = options.gui.expanded ? "visible" : "hidden";
 		}
 
+		if (this.morph_mesh) {
+			// Сначала синхронизируем runtime-поле на текущий кадр для CPU-клиентов.
+			// После отвязки phase от camera target это безопасно: Hero читает тот же мир,
+			// который потом будет нарисован в MorphMesh.draw().
+			this.morph_mesh.syncFieldState(frameElapsed);
+		}
+
 		if (this.hero && this.morph_mesh) {
 			this.hero.prepareFrame(this.morph_mesh, this.camera, frameDelta);
 			if (this.hero.confCamera.enable || this.hero.hasShift) {
