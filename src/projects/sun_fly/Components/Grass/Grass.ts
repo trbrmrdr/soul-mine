@@ -675,7 +675,8 @@ export default class Grass extends Group {
 					_h: { value: this.config.tree.h },
 
 					uFlowOffset: { value: new Vector2() },
-					uInteractionFieldShift: { value: new Vector2() },
+					uInteractionRootOffset: { value: new Vector2() },
+					uInteractionWindowCenter: { value: new Vector2() },
 
 					uColor_B: { value: hexToVec4Color(this.config.tree.color_b) },
 				uColor_T: { value: hexToVec4Color(this.config.tree.color_t) },
@@ -740,7 +741,11 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 	}
 
 	_flowOffset = new Vector2()
-	_interactionFieldShift = new Vector2()
+	_interactionRootOffset = new Vector2()
+	_interactionWindowCenter = new Vector2()
+	_meshFieldCenter = new Vector2()
+	_prevDebugFlowOffset = new Vector2()
+	_hasPrevDebugFlowOffset = false
 	private _getWindowWidth(morphMesh: MorphMesh) {
 		return getChunkWindowWidth(morphMesh.worldField, this.config.tree.ch_size, 1);
 	}
@@ -806,14 +811,15 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		morphMesh.worldField.bindMaterialUniforms(this.green_mat);
 		this.position.copy(morphMesh.position);
 
-			const flow = morphMesh.worldField.getFieldShiftWorld(this.config.tree.flowMul);
+			const flow = morphMesh.worldField.getFieldShiftWorld(1.0);
 			this._flowOffset.set(flow.x, flow.z);
+			this._debugLogFlowJump(elapsed);
 			this.green_mat.uniforms.uFlowOffset.value.copy(this._flowOffset);
-			const interactionFieldShift = morphMesh.worldField.getFieldShiftWorld(1.0);
-			this._interactionFieldShift.set(interactionFieldShift.x, interactionFieldShift.z);
-			this.green_mat.uniforms.uInteractionFieldShift.value.copy(this._interactionFieldShift);
+			const interactionRootOffset = morphMesh.worldField.getFieldShiftWorld(1.0);
+			this._interactionRootOffset.set(interactionRootOffset.x, interactionRootOffset.z);
+			this.green_mat.uniforms.uInteractionRootOffset.value.copy(this._interactionRootOffset);
 
-			if (this.config.tree.interaction.enabled && heroInteraction) {
+			if (this.config.tree.interaction.enabled) {
 				this._interactionField.update(
 				renderer,
 				delta,
@@ -826,6 +832,11 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		} else {
 			this._interactionField.reset();
 		}
+
+		morphMesh.worldField.worldToFieldPosition(morphMesh.position, this._meshFieldCenter);
+		this._interactionField.getWindowCenterField(this._interactionWindowCenter);
+		this._interactionWindowCenter.sub(this._meshFieldCenter);
+		this.green_mat.uniforms.uInteractionWindowCenter.value.copy(this._interactionWindowCenter);
 
 		this.green_mat.uniforms.uColor_B.value = hexToVec4Color(this.config.tree.color_b);
 		this.green_mat.uniforms.uColor_T.value = hexToVec4Color(this.config.tree.color_t);
@@ -842,7 +853,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		this.green_mat.uniforms.uAnimationSoftness.value = this.config.tree.animation.softness;
 		this.green_mat.uniforms.uAnimationScatter.value = this.config.tree.animation.scatter;
 		this.green_mat.uniforms.uInteractionMap.value = this._interactionField.texture;
-		this.green_mat.uniforms.uInteractionEnabled.value = (this.config.tree.interaction.enabled && heroInteraction) ? 1 : 0;
+		this.green_mat.uniforms.uInteractionEnabled.value = this.config.tree.interaction.enabled ? 1 : 0;
 		this.green_mat.uniforms.uInteractionMaxTilt.value = this.config.tree.interaction.tilt;
 		this.green_mat.uniforms.uInteractionOpenTime.value = this.config.tree.interaction.open;
 		this.green_mat.uniforms.uInteractionCloseTime.value = this.config.tree.interaction.close;
@@ -860,6 +871,35 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
 		// this.updateWeed(morphMesh);
 
+	}
+
+	private _debugLogFlowJump(elapsed: number) {
+		if (!this._hasPrevDebugFlowOffset) {
+			this._prevDebugFlowOffset.copy(this._flowOffset);
+			this._hasPrevDebugFlowOffset = true;
+			return;
+		}
+
+		const dx = this._flowOffset.x - this._prevDebugFlowOffset.x;
+		const dz = this._flowOffset.y - this._prevDebugFlowOffset.y;
+		const jump = Math.hypot(dx, dz);
+		const threshold = Math.max(0.25, this._chunkWorldSize * 0.45);
+
+		if (jump > threshold) {
+			console.warn("[Grass][flow_jump]", {
+				time: Number(elapsed.toFixed(3)),
+				prevX: Number(this._prevDebugFlowOffset.x.toFixed(3)),
+				prevZ: Number(this._prevDebugFlowOffset.y.toFixed(3)),
+				nextX: Number(this._flowOffset.x.toFixed(3)),
+				nextZ: Number(this._flowOffset.y.toFixed(3)),
+				dx: Number(dx.toFixed(3)),
+				dz: Number(dz.toFixed(3)),
+				jump: Number(jump.toFixed(3)),
+				threshold: Number(threshold.toFixed(3)),
+			});
+		}
+
+		this._prevDebugFlowOffset.copy(this._flowOffset);
 	}
 
 	dispose() {

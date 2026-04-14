@@ -2,20 +2,17 @@ import {
     ClampToEdgeWrapping,
     DataTexture,
     DoubleSide,
+    FloatType,
     Group,
-    HalfFloatType,
     LinearFilter,
     Mesh,
-    OrthographicCamera,
     PlaneGeometry,
     RGBAFormat,
-    Scene,
     ShaderMaterial,
     Texture,
     UnsignedByteType,
     Vector2,
     Vector3,
-    WebGLRenderTarget,
     WebGLRenderer,
 } from "three";
 import type { GrassInteractionState } from "../Hero/Hero";
@@ -23,9 +20,22 @@ import type { WorldField } from "../WorldField/WorldField";
 import type { GrassTrailConfig, GrassTrailPreviewMode } from "./GrassTrailConfig";
 
 
+type TrailChunkState = {
+    key: string;
+    chunkX: number;
+    chunkZ: number;
+    centerX: number;
+    centerZ: number;
+    size: number;
+    resolution: number;
+    px: number;
+    data: Float32Array;
+    lastTouchedTime: number;
+};
+
+const EPS = 0.00001;
+
 const makeEmptyTexture = () => {
-    // Нулевая карта кодирует отсутствие следа:
-    // направление по центру (0.5, 0.5), сила и возраст события = 0.
     const texture = new DataTexture(new Uint8Array([128, 128, 0, 0]), 1, 1, RGBAFormat, UnsignedByteType);
     texture.needsUpdate = true;
     texture.wrapS = ClampToEdgeWrapping;
@@ -45,45 +55,76 @@ const PREVIEW_MODE_INDEX: Record<GrassTrailPreviewMode, number> = {
     raw: 5,
 };
 
+const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+
+const smoothstep01 = (edge0: number, edge1: number, x: number) => {
+    if (Math.abs(edge1 - edge0) <= EPS) {
+        return x >= edge1 ? 1 : 0;
+    }
+    const t = clamp01((x - edge0) / (edge1 - edge0));
+    return t * t * (3 - 2 * t);
+};
+
+const easeOutCubic01 = (t: number) => {
+    const c = 1 - clamp01(t);
+    return 1 - c * c * c;
+};
+
+const easeInOutSine01 = (t: number) => 0.5 - 0.5 * Math.cos(Math.PI * clamp01(t));
+
+const hash12 = (x: number, y: number) => {
+    const dot = x * 127.1 + y * 311.7;
+    return ((Math.sin(dot) * 43758.5453123) % 1 + 1) % 1;
+};
+
+const fadeFromAge = (age: number, closeTime: number) => {
+    const safeAge = Math.max(0, age);
+    if (closeTime <= EPS) {
+        return safeAge <= EPS ? 1.0 : 0.0;
+    }
+    return 1.0 - easeInOutSine01(safeAge / closeTime);
+};
+
+const strengthFromPeakAge = (peak: number, age: number, closeTime: number) => {
+    const safePeak = Math.max(0, peak);
+    if (safePeak <= EPS) return 0.0;
+    return safePeak * fadeFromAge(age, closeTime);
+};
+
+const revisitBlendFromAge = (age: number, openTime: number, closeTime: number) => {
+    const safeAge = Math.max(0.0, age);
+    const start = Math.max(0.03, openTime * 0.35);
+    const end = Math.max(start + 0.05, Math.min(Math.max(start + 0.05, closeTime * 0.16), 0.45));
+    return smoothstep01(start, end, safeAge);
+};
+
+const approachValue = (current: number, target: number, timeSec: number, deltaTime: number) => {
+    const safeCurrent = clamp01(current);
+    const safeTarget = clamp01(target);
+    if (Math.abs(safeTarget - safeCurrent) <= EPS) {
+        return safeTarget;
+    }
+    if (timeSec <= EPS) {
+        return safeTarget;
+    }
+    const stepT = Math.min(deltaTime / timeSec, 1.0);
+    return safeCurrent + (safeTarget - safeCurrent) * easeOutCubic01(stepT);
+};
+
+const heightReactFactor = (heightAboveSurface: number, reactHeight: number) => {
+    const height = Math.max(0.0, heightAboveSurface);
+    if (reactHeight <= EPS) {
+        return height <= EPS ? 1.0 : 0.0;
+    }
+    const fadeSpan = Math.max(0.12, reactHeight * 0.65);
+    return 1.0 - smoothstep01(reactHeight, reactHeight + fadeSpan, height);
+};
+
+const encodeDirX = (dirX: number) => dirX * 0.5 + 0.5;
+const encodeDirY = (dirY: number) => dirY * 0.5 + 0.5;
+
 export class GrassInteractionField {
     private readonly _emptyTexture = makeEmptyTexture();
-    private readonly _scene = new Scene();
-    private readonly _camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
-    private readonly _updateMaterial = new ShaderMaterial({
-        uniforms: {
-            uPrevTexture: { value: this._emptyTexture as Texture },
-            uSegmentStart: { value: new Vector2() },
-            uSegmentEnd: { value: new Vector2() },
-            uHasSegment: { value: 0 },
-            uWindowSize: { value: 1 },
-            uDelta: { value: 0 },
-            uOpenTime: { value: 0.18 },
-            uCloseTime: { value: 3.5 },
-            uRadius: { value: 0.65 },
-            uSoftness: { value: 0.22 },
-            uScatter: { value: 0.12 },
-            uCenterBack: { value: 0.015 },
-            uReactHeight: { value: 0.35 },
-            uHeightAboveSurface: { value: 0 },
-            uTime: { value: 0 },
-        },
-        vertexShader: `
-        varying vec2 vUv;
-
-void main() {
-    vUv = uv;
-    gl_Position = vec4(position.xy, 0.0, 1.0);
-}`,
-        fragmentShader: `
-precision highp float;
-
-${require("./../shaders/helper/ease.glsl")}
-
-${require("./../shaders/grass/iteraction_update_frag.glsl")}`,
-        depthTest: false,
-        depthWrite: false,
-    });
-    private readonly _quad = new Mesh(new PlaneGeometry(2, 2, 1, 1), this._updateMaterial);
     private readonly _previewMaterial = new ShaderMaterial({
         uniforms: {
             uTexture: { value: this._emptyTexture as Texture },
@@ -112,60 +153,79 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         side: DoubleSide,
     });
     private readonly _previewMesh = new Mesh(new PlaneGeometry(1, 1, 1, 1), this._previewMaterial);
-    private readonly _tmpPreviewShift = new Vector3();
+    private readonly _tmpPreviewWorld = new Vector3();
     private readonly _tmpCurrent = new Vector2();
-    private readonly _tmpCurrentWrapped = new Vector2();
     private readonly _tmpPrev = new Vector2();
     private readonly _tmpSegmentStart = new Vector2();
     private readonly _tmpSegmentEnd = new Vector2();
     private readonly _tmpSegmentDir = new Vector2(0, 1);
+    private readonly _tmpWindowMin = new Vector2();
+    private readonly _tmpWindowMax = new Vector2();
+    private readonly _tmpClosest = new Vector2();
+    private readonly _tmpLocal = new Vector2();
+    private readonly _tmpMixedDir = new Vector2();
 
-    private _targets: [WebGLRenderTarget, WebGLRenderTarget] | null = null;
-    private _activeIndex = 0;
-    private _hasFrame = false;
-    private _resolution = 0;
+    private _trailTexture: DataTexture | Texture = this._emptyTexture;
+    private _trailTextureData: Float32Array | null = null;
+    private _textureResolution = 0;
     private _windowSize = 1;
-    private _prevHeroLocal: Vector2 | null = null;
+    private _windowChunks = 1;
+    private _chunkResolution = 0;
+    private _chunkSize = 1;
+    private _prevHeroField: Vector2 | null = null;
+    private _windowCenterField: Vector2 | null = null;
+    private _windowCenterChunkX: number | null = null;
+    private _windowCenterChunkZ: number | null = null;
     private _lastContactDir = new Vector2(0, 1);
+    private readonly _trailChunks = new Map<string, TrailChunkState>();
 
     constructor(private readonly _host: Group) {
-        this._quad.frustumCulled = false;
-        this._scene.add(this._quad);
-
         this._previewMesh.visible = false;
         this._previewMesh.frustumCulled = false;
-        // Для debug-plane держим ту же ориентацию оси Z, что и у локального окна травы.
         this._previewMesh.rotation.x = Math.PI * 0.5;
         this._host.add(this._previewMesh);
     }
 
     get texture() {
-        if (!this._targets || !this._hasFrame) {
-            return this._emptyTexture;
+        return this._trailTexture;
+    }
+
+    getWindowCenterField(out: Vector2 = new Vector2()) {
+        if (!this._windowCenterField) {
+            return out.set(0, 0);
         }
-        return this._targets[this._activeIndex].texture;
+        return out.copy(this._windowCenterField);
     }
 
     reset() {
-        this._hasFrame = false;
-        this._prevHeroLocal = null;
+        this._prevHeroField = null;
+        this._windowCenterField = null;
+        this._windowCenterChunkX = null;
+        this._windowCenterChunkZ = null;
         this._lastContactDir.set(0, 1);
         this._previewMesh.visible = false;
+        this._trailChunks.clear();
+        this._trailTexture = this._emptyTexture;
+        this._trailTextureData = null;
+        this._textureResolution = 0;
+        this._windowSize = 1;
+        this._windowChunks = 1;
+        this._chunkResolution = 0;
     }
 
     dispose() {
-        this._targets?.[0].dispose();
-        this._targets?.[1].dispose();
-        this._quad.geometry.dispose();
+        if (this._trailTexture instanceof DataTexture && this._trailTexture !== this._emptyTexture) {
+            this._trailTexture.dispose();
+        }
         this._previewMesh.geometry.dispose();
-        this._updateMaterial.dispose();
         this._previewMaterial.dispose();
         this._previewMesh.removeFromParent();
         this._emptyTexture.dispose();
+        this._trailChunks.clear();
     }
 
     update(
-        renderer: WebGLRenderer,
+        _renderer: WebGLRenderer,
         delta: number,
         elapsed: number,
         interactionState: GrassInteractionState | null,
@@ -175,127 +235,91 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     ) {
         const safeWindow = Math.max(1, Number(windowSize) || 1);
         const safeResolution = this._normalizeResolution(interactionConfig?.resolution);
+        const chunkSize = Math.max(1, Number(worldField.chunkConfig.chunkSize) || 1);
+        const windowChunks = Math.max(1, Math.round(safeWindow / chunkSize));
+        const chunkResolution = Math.max(8, Math.round(safeResolution / windowChunks));
 
-        if (!interactionConfig?.enabled || !interactionState) {
+        if (!interactionConfig?.enabled) {
             this.reset();
             return;
         }
 
-        if (!this._targets || this._resolution !== safeResolution) {
-            this._rebuildTargets(safeResolution);
-        }
-
-
-        if (Math.abs(this._windowSize - safeWindow) > 0.0001) {
+        if (
+            this._windowChunks !== windowChunks ||
+            Math.abs(this._windowSize - safeWindow) > EPS ||
+            this._chunkResolution !== chunkResolution ||
+            Math.abs(this._chunkSize - chunkSize) > EPS
+        ) {
             this._windowSize = safeWindow;
-            this._hasFrame = false;
-            this._prevHeroLocal = null;
-        }
-
-        this._toFieldLocal(worldField, interactionState.position, this._tmpCurrentWrapped);
-
-        if (!this._prevHeroLocal) {
-            this._prevHeroLocal = this._tmpCurrentWrapped.clone();
-        }
-
-        // Trail-state хранится в surface field coords, а не в "видимом локальном окне".
-        // Поэтому нам больше не нужно адвектить весь кадр единой flow-дельтой:
-        // достаточно связать предыдущую и текущую точки контакта в одном и том же домене поля.
-        this._tmpPrev.copy(this._prevHeroLocal);
-        this._tmpCurrent.copy(this._tmpCurrentWrapped);
-        this._unwrapSegment(this._tmpPrev, this._tmpCurrent, this._windowSize);
-
-        const motionLen = this._tmpCurrent.distanceTo(this._tmpPrev);
-        const hasMotion = motionLen > 0.0001;
-        this._tmpSegmentDir.set(interactionState.forward.x, interactionState.forward.z);
-        if (this._tmpSegmentDir.lengthSq() > 0.0000001) {
-            this._tmpSegmentDir.normalize();
-            this._lastContactDir.copy(this._tmpSegmentDir);
-        } else if (hasMotion) {
-            this._tmpSegmentDir.copy(this._tmpCurrent).sub(this._tmpPrev).normalize();
-            this._lastContactDir.copy(this._tmpSegmentDir);
+            this._windowChunks = windowChunks;
+            this._chunkResolution = chunkResolution;
+            this._chunkSize = chunkSize;
+            this._prevHeroField = null;
+            this._windowCenterField = null;
+            this._windowCenterChunkX = null;
+            this._windowCenterChunkZ = null;
+            this._rebuildAtlasTexture(chunkResolution * windowChunks);
+            this._trailChunks.clear();
         } else {
-            this._tmpSegmentDir.copy(this._lastContactDir);
-            if (this._tmpSegmentDir.lengthSq() <= 0.0000001) {
-                this._tmpSegmentDir.set(0, 1);
-                this._lastContactDir.copy(this._tmpSegmentDir);
+            this._ensureAtlasTexture(chunkResolution * windowChunks);
+        }
+
+        if (interactionState) {
+            worldField.worldToFieldPosition(interactionState.position, this._tmpCurrent);
+            this._updateWindowCenter(worldField, this._tmpCurrent);
+
+            if (!this._prevHeroField) {
+                this._prevHeroField = this._tmpCurrent.clone();
             }
-        }
 
-        const contactRadius = Math.max(0.01, Number(interactionConfig.radius) || 0.01);
-        const holdHalfLen = Math.max(0.04, contactRadius * 0.32);
+            this._tmpPrev.copy(this._prevHeroField);
+            const motionLen = this._tmpCurrent.distanceTo(this._tmpPrev);
+            const hasMotion = motionLen > 0.0001;
 
-        // Пока герой движется, пишем именно swept path между прошлым и текущим contact point.
-        // Если герой стоит, вместо "клина вперёд" держим компактный footprint давления под маской.
-        if (hasMotion) {
-            this._tmpSegmentStart.copy(this._tmpPrev);
-            this._tmpSegmentEnd.copy(this._tmpCurrent);
+            this._tmpSegmentDir.set(interactionState.forward.x, interactionState.forward.z);
+            if (this._tmpSegmentDir.lengthSq() > EPS) {
+                this._tmpSegmentDir.normalize();
+                this._lastContactDir.copy(this._tmpSegmentDir);
+            } else if (hasMotion) {
+                this._tmpSegmentDir.copy(this._tmpCurrent).sub(this._tmpPrev).normalize();
+                this._lastContactDir.copy(this._tmpSegmentDir);
+            } else {
+                this._tmpSegmentDir.copy(this._lastContactDir);
+                if (this._tmpSegmentDir.lengthSq() <= EPS) {
+                    this._tmpSegmentDir.set(0, 1);
+                    this._lastContactDir.copy(this._tmpSegmentDir);
+                }
+            }
+
+            const contactRadius = Math.max(0.01, Number(interactionConfig.radius) || 0.01);
+            const holdHalfLen = Math.max(0.04, contactRadius * 0.32);
+
+            if (hasMotion) {
+                this._tmpSegmentStart.copy(this._tmpPrev);
+                this._tmpSegmentEnd.copy(this._tmpCurrent);
+            } else {
+                this._tmpSegmentStart.copy(this._tmpCurrent).addScaledVector(this._tmpSegmentDir, -holdHalfLen);
+                this._tmpSegmentEnd.copy(this._tmpCurrent).addScaledVector(this._tmpSegmentDir, holdHalfLen);
+            }
+
+            this._stampSegment(
+                this._tmpSegmentStart,
+                this._tmpSegmentEnd,
+                interactionState.heightAboveSurface,
+                delta,
+                elapsed,
+                interactionConfig,
+                worldField,
+            );
+
+            this._prevHeroField.copy(this._tmpCurrent);
         } else {
-            this._tmpSegmentStart.copy(this._tmpCurrent).addScaledVector(this._tmpSegmentDir, -holdHalfLen);
-            this._tmpSegmentEnd.copy(this._tmpCurrent).addScaledVector(this._tmpSegmentDir, holdHalfLen);
+            this._prevHeroField = null;
         }
 
-        const sourceTexture = (!this._targets || !this._hasFrame)
-            ? this._emptyTexture
-            : this._targets[this._activeIndex].texture;
-        const target = this._targets![1 - this._activeIndex];
-
-        this._updateMaterial.uniforms.uPrevTexture.value = sourceTexture;
-        this._updateMaterial.uniforms.uSegmentStart.value.copy(this._tmpSegmentStart);
-        this._updateMaterial.uniforms.uSegmentEnd.value.copy(this._tmpSegmentEnd);
-        // Контакт существует и в покое: трава под текущей маской должна оставаться примятой,
-        // но вне этой маски пиксели обязаны жить только по своему real-time age.
-        this._updateMaterial.uniforms.uHasSegment.value = 1;
-        this._updateMaterial.uniforms.uWindowSize.value = this._windowSize;
-        this._updateMaterial.uniforms.uDelta.value = Math.max(0.0, Number(delta) || 0.0);
-        this._updateMaterial.uniforms.uOpenTime.value = interactionConfig.open;
-        this._updateMaterial.uniforms.uCloseTime.value = interactionConfig.close;
-        this._updateMaterial.uniforms.uRadius.value = interactionConfig.radius;
-        this._updateMaterial.uniforms.uSoftness.value = interactionConfig.softness;
-        this._updateMaterial.uniforms.uScatter.value = interactionConfig.scatter;
-        this._updateMaterial.uniforms.uCenterBack.value = interactionConfig.center_back;
-        this._updateMaterial.uniforms.uReactHeight.value = interactionConfig.react_height;
-        this._updateMaterial.uniforms.uHeightAboveSurface.value = Math.max(0, Number(interactionState.heightAboveSurface) || 0);
-        this._updateMaterial.uniforms.uTime.value = Math.max(0.0, Number(elapsed) || 0.0);
-
-        const prevTarget = renderer.getRenderTarget();
-        renderer.setRenderTarget(target);
-        renderer.render(this._scene, this._camera);
-        renderer.setRenderTarget(prevTarget);
-
-        this._activeIndex = 1 - this._activeIndex;
-        this._hasFrame = true;
-        // Следующий кадр начинается из wrapped field-coord текущего контакта.
-        this._prevHeroLocal.copy(this._tmpCurrentWrapped);
-
-        this._syncPreview(worldField, interactionState.position, interactionConfig, this._windowSize);
-    }
-
-    private _syncPreview(worldField: WorldField, heroPos: Vector3, interactionConfig: GrassTrailConfig, windowSize: number) {
-        const showPreview = interactionConfig.preview.enabled === true;
-        if (!showPreview) {
-            this._previewMesh.visible = false;
-            return;
-        }
-
-        this._previewMaterial.uniforms.uTexture.value = this.texture;
-        this._previewMaterial.uniforms.uTexelSize.value.set(
-            1 / Math.max(1, this._resolution),
-            1 / Math.max(1, this._resolution),
-        );
-        this._previewMaterial.uniforms.uOpacity.value = interactionConfig.preview.opacity;
-        this._previewMaterial.uniforms.uOpenTime.value = interactionConfig.open;
-        this._previewMaterial.uniforms.uCloseTime.value = interactionConfig.close;
-        this._previewMaterial.uniforms.uMode.value = PREVIEW_MODE_INDEX[interactionConfig.preview.mode] ?? 0;
-
-        worldField.getFieldShiftWorld(1, this._tmpPreviewShift);
-        this._previewMesh.visible = true;
-        this._previewMesh.scale.set(windowSize, windowSize, 1);
-        this._previewMesh.position.set(
-            this._tmpPreviewShift.x,
-            heroPos.y + interactionConfig.preview.height - this._host.position.y,
-            this._tmpPreviewShift.z,
-        );
+        this._composeAtlas(elapsed, interactionConfig.close);
+        this._pruneExpiredChunks(elapsed, interactionConfig.close);
+        this._syncPreview(worldField, interactionState?.position ?? this._host.position, interactionConfig, this._windowSize);
     }
 
     private _normalizeResolution(value: unknown) {
@@ -303,63 +327,397 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         return Math.max(32, Math.min(1024, n));
     }
 
-    private _rebuildTargets(resolution: number) {
-        this._targets?.[0].dispose();
-        this._targets?.[1].dispose();
+    private _ensureAtlasTexture(resolution: number) {
+        if (this._textureResolution === resolution && this._trailTextureData) {
+            return;
+        }
+        this._rebuildAtlasTexture(resolution);
+    }
 
-        const createTarget = () => {
-            const target = new WebGLRenderTarget(resolution, resolution, {
-                format: RGBAFormat,
-                type: HalfFloatType,
-                depthBuffer: false,
-                stencilBuffer: false,
-            });
-            target.texture.wrapS = ClampToEdgeWrapping;
-            target.texture.wrapT = ClampToEdgeWrapping;
-            target.texture.minFilter = LinearFilter;
-            target.texture.magFilter = LinearFilter;
-            target.texture.generateMipmaps = false;
-            return target;
+    private _rebuildAtlasTexture(resolution: number) {
+        if (this._trailTexture instanceof DataTexture && this._trailTexture !== this._emptyTexture) {
+            this._trailTexture.dispose();
+        }
+
+        this._textureResolution = Math.max(1, resolution);
+        this._trailTextureData = new Float32Array(this._textureResolution * this._textureResolution * 4);
+        const texture = new DataTexture(
+            this._trailTextureData,
+            this._textureResolution,
+            this._textureResolution,
+            RGBAFormat,
+            FloatType,
+        );
+        texture.wrapS = ClampToEdgeWrapping;
+        texture.wrapT = ClampToEdgeWrapping;
+        texture.minFilter = LinearFilter;
+        texture.magFilter = LinearFilter;
+        texture.flipY = false;
+        texture.generateMipmaps = false;
+        texture.needsUpdate = true;
+        this._trailTexture = texture;
+    }
+
+    private _updateWindowCenter(worldField: WorldField, currentField: Vector2) {
+        const chunkX = worldField.generator.getChunkIndex(currentField.x, this._chunkSize);
+        const chunkZ = worldField.generator.getChunkIndex(currentField.y, this._chunkSize);
+
+        if (this._windowCenterChunkX == null || this._windowCenterChunkZ == null) {
+            this._windowCenterChunkX = chunkX;
+            this._windowCenterChunkZ = chunkZ;
+        } else {
+            const centerFieldX = this._windowCenterChunkX * this._chunkSize;
+            const centerFieldZ = this._windowCenterChunkZ * this._chunkSize;
+            if (Math.abs(currentField.x - centerFieldX) >= this._chunkSize) {
+                this._windowCenterChunkX = chunkX;
+            }
+            if (Math.abs(currentField.y - centerFieldZ) >= this._chunkSize) {
+                this._windowCenterChunkZ = chunkZ;
+            }
+        }
+
+        if (!this._windowCenterField) {
+            this._windowCenterField = new Vector2();
+        }
+        this._windowCenterField.set(
+            this._windowCenterChunkX * this._chunkSize,
+            this._windowCenterChunkZ * this._chunkSize,
+        );
+    }
+
+    private _stampSegment(
+        from: Vector2,
+        to: Vector2,
+        heightAboveSurface: number,
+        delta: number,
+        elapsed: number,
+        interactionConfig: GrassTrailConfig,
+        worldField: WorldField,
+    ) {
+        const margin = Math.max(0.02, interactionConfig.radius + interactionConfig.softness + interactionConfig.radius * interactionConfig.scatter);
+        const minX = Math.min(from.x, to.x) - margin;
+        const maxX = Math.max(from.x, to.x) + margin;
+        const minZ = Math.min(from.y, to.y) - margin;
+        const maxZ = Math.max(from.y, to.y) + margin;
+
+        const chunkMinX = worldField.generator.getChunkIndex(minX, this._chunkSize);
+        const chunkMaxX = worldField.generator.getChunkIndex(maxX, this._chunkSize);
+        const chunkMinZ = worldField.generator.getChunkIndex(minZ, this._chunkSize);
+        const chunkMaxZ = worldField.generator.getChunkIndex(maxZ, this._chunkSize);
+
+        for (let chunkZ = chunkMinZ; chunkZ <= chunkMaxZ; chunkZ++) {
+            for (let chunkX = chunkMinX; chunkX <= chunkMaxX; chunkX++) {
+                const chunk = this._getOrCreateTrailChunk(chunkX, chunkZ);
+                this._stampIntoChunk(chunk, from, to, heightAboveSurface, delta, elapsed, interactionConfig);
+            }
+        }
+    }
+
+    private _getOrCreateTrailChunk(chunkX: number, chunkZ: number) {
+        const key = `${chunkX}:${chunkZ}`;
+        const prev = this._trailChunks.get(key);
+        if (prev && prev.resolution === this._chunkResolution && Math.abs(prev.size - this._chunkSize) <= EPS) {
+            return prev;
+        }
+
+        const half = this._chunkSize * 0.5;
+        const chunk: TrailChunkState = {
+            key,
+            chunkX,
+            chunkZ,
+            centerX: chunkX * this._chunkSize,
+            centerZ: chunkZ * this._chunkSize,
+            size: this._chunkSize,
+            resolution: this._chunkResolution,
+            px: this._chunkSize / this._chunkResolution,
+            data: new Float32Array(this._chunkResolution * this._chunkResolution * 4),
+            lastTouchedTime: 0,
         };
 
-        this._targets = [createTarget(), createTarget()];
-        this._resolution = resolution;
-        this._activeIndex = 0;
-        this._hasFrame = false;
-        this._prevHeroLocal = null;
-        this._lastContactDir.set(0, 1);
+        this._trailChunks.set(key, chunk);
+        return chunk;
     }
 
-    private _toFieldLocal(worldField: WorldField, posWorld: Vector3, target: Vector2) {
-        worldField.worldToFieldPosition(posWorld, target);
-        this._wrapVectorToWindow(target, this._windowSize, target);
-        return target;
+    private _stampIntoChunk(
+        chunk: TrailChunkState,
+        from: Vector2,
+        to: Vector2,
+        heightAboveSurface: number,
+        delta: number,
+        elapsed: number,
+        interactionConfig: GrassTrailConfig,
+    ) {
+        const half = chunk.size * 0.5;
+        const chunkMinX = chunk.centerX - half;
+        const chunkMinZ = chunk.centerZ - half;
+
+        const margin = Math.max(0.02, interactionConfig.radius + interactionConfig.softness + interactionConfig.radius * interactionConfig.scatter);
+        const bboxMinX = Math.max(chunkMinX, Math.min(from.x, to.x) - margin);
+        const bboxMaxX = Math.min(chunkMinX + chunk.size, Math.max(from.x, to.x) + margin);
+        const bboxMinZ = Math.max(chunkMinZ, Math.min(from.y, to.y) - margin);
+        const bboxMaxZ = Math.min(chunkMinZ + chunk.size, Math.max(from.y, to.y) + margin);
+
+        const startX = Math.max(0, Math.floor((bboxMinX - chunkMinX) / chunk.px));
+        const endX = Math.min(chunk.resolution - 1, Math.ceil((bboxMaxX - chunkMinX) / chunk.px));
+        const startZ = Math.max(0, Math.floor((bboxMinZ - chunkMinZ) / chunk.px));
+        const endZ = Math.min(chunk.resolution - 1, Math.ceil((bboxMaxZ - chunkMinZ) / chunk.px));
+
+        const heightFactor = heightReactFactor(heightAboveSurface, interactionConfig.react_height);
+        if (heightFactor <= EPS) return;
+
+        let touched = false;
+        for (let iz = startZ; iz <= endZ; iz++) {
+            const fieldZ = chunkMinZ + (iz + 0.5) * chunk.px;
+            for (let ix = startX; ix <= endX; ix++) {
+                const fieldX = chunkMinX + (ix + 0.5) * chunk.px;
+                const sample = this._sampleStroke(fieldX, fieldZ, from, to, interactionConfig);
+                const stamp = sample.strength * heightFactor;
+                if (stamp <= EPS) continue;
+                const dataIndex = (iz * chunk.resolution + ix) * 4;
+                this._applyStampToPixel(chunk.data, dataIndex, stamp, sample.dirX, sample.dirY, delta, elapsed, interactionConfig);
+                touched = true;
+            }
+        }
+
+        if (touched) {
+            chunk.lastTouchedTime = Math.max(chunk.lastTouchedTime, elapsed);
+        }
     }
 
-    private _wrapVectorToWindow(value: Vector2, windowSize: number, target: Vector2) {
-        target.set(
-            this._wrapToWindow(value.x, windowSize),
-            this._wrapToWindow(value.y, windowSize),
+    private _sampleStroke(
+        x: number,
+        z: number,
+        from: Vector2,
+        to: Vector2,
+        interactionConfig: GrassTrailConfig,
+    ) {
+        let segX = to.x - from.x;
+        let segY = to.y - from.y;
+        let segLen = Math.hypot(segX, segY);
+        if (segLen <= EPS) {
+            segX = 0.0;
+            segY = 1.0;
+            segLen = 0.0001;
+        } else {
+            segX /= segLen;
+            segY /= segLen;
+        }
+
+        const rightX = segY;
+        const rightY = -segX;
+        const relX = x - from.x;
+        const relY = z - from.y;
+        const localAlong = Math.max(0.0, Math.min(segLen, relX * segX + relY * segY));
+
+        this._tmpClosest.set(
+            from.x + segX * localAlong,
+            from.y + segY * localAlong,
         );
-        return target;
+        this._tmpLocal.set(x - this._tmpClosest.x, z - this._tmpClosest.y);
+        const localY = this._tmpLocal.x * rightX + this._tmpLocal.y * rightY;
+        const radial = this._tmpLocal.length();
+
+        const jitter = (hash12(x * 0.21 + 17.31, z * 0.21 - 9.17) - 0.5) * 2.0;
+        const radius = Math.max(0.001, interactionConfig.radius + jitter * interactionConfig.radius * interactionConfig.scatter);
+        const edgeSoftness = Math.max(0.001, interactionConfig.softness);
+        const mask = 1.0 - smoothstep01(radius, radius + edgeSoftness, radial);
+        if (mask <= EPS) {
+            return { dirX: 0, dirY: 0, strength: 0 };
+        }
+
+        const centerBackWidth = Math.max(0.001, radius * clamp01(interactionConfig.center_back));
+        const lateralBlend = smoothstep01(
+            centerBackWidth,
+            centerBackWidth + Math.max(0.001, radius * 0.18),
+            Math.abs(localY)
+        );
+
+        let dirX = -segX;
+        let dirY = -segY;
+        if (lateralBlend > EPS) {
+            const lateralDirX = localY >= 0.0 ? rightX : -rightX;
+            const lateralDirY = localY >= 0.0 ? rightY : -rightY;
+            this._tmpMixedDir.set(
+                dirX + (lateralDirX - dirX) * lateralBlend,
+                dirY + (lateralDirY - dirY) * lateralBlend,
+            );
+            const mixedLen = this._tmpMixedDir.length();
+            if (mixedLen > EPS) {
+                dirX = this._tmpMixedDir.x / mixedLen;
+                dirY = this._tmpMixedDir.y / mixedLen;
+            }
+        }
+
+        return {
+            dirX,
+            dirY,
+            strength: Math.max(0, mask),
+        };
     }
 
-    private _wrapToWindow(value: number, windowSize: number) {
-        const size = Math.max(0.0001, windowSize);
-        const half = size * 0.5;
-        return ((((value + half) % size) + size) % size) - half;
+    private _applyStampToPixel(
+        data: Float32Array,
+        index: number,
+        stamp: number,
+        stampDirX: number,
+        stampDirY: number,
+        delta: number,
+        elapsed: number,
+        interactionConfig: GrassTrailConfig,
+    ) {
+        const prevDirX = data[index];
+        const prevDirY = data[index + 1];
+        const prevPeak = Math.max(0.0, data[index + 2]);
+        const prevTime = data[index + 3];
+        const prevAge = prevPeak > EPS ? Math.max(0.0, elapsed - prevTime) : 0.0;
+        const prevStrength = strengthFromPeakAge(prevPeak, prevAge, interactionConfig.close);
+
+        const holdTarget = clamp01(stamp);
+        const revisitBlend = revisitBlendFromAge(prevAge, interactionConfig.open, interactionConfig.close);
+        const additiveTarget = clamp01(prevStrength + stamp);
+        const targetPeak = holdTarget + (additiveTarget - holdTarget) * revisitBlend;
+        const nextPeak = approachValue(prevStrength, targetPeak, interactionConfig.open, Math.max(0.0, delta));
+
+        let nextDirX = stampDirX;
+        let nextDirY = stampDirY;
+
+        const prevDirLen = Math.hypot(prevDirX, prevDirY);
+        const stampDirLen = Math.hypot(stampDirX, stampDirY);
+
+        if (prevStrength > EPS && prevDirLen > EPS && stampDirLen > EPS) {
+            const normPrevX = prevDirX / prevDirLen;
+            const normPrevY = prevDirY / prevDirLen;
+            const normStampX = stampDirX / stampDirLen;
+            const normStampY = stampDirY / stampDirLen;
+            const dot = Math.max(-1.0, Math.min(1.0, normPrevX * normStampX + normPrevY * normStampY));
+            const turnAmount = 0.5 - 0.5 * dot;
+            const turnBlend = revisitBlend * smoothstep01(0.02, 0.98, turnAmount);
+            const approxX = normPrevX + (normStampX - normPrevX) * turnBlend;
+            const approxY = normPrevY + (normStampY - normPrevY) * turnBlend;
+            const approxLen = Math.hypot(approxX, approxY);
+            if (approxLen > EPS) {
+                nextDirX = approxX / approxLen;
+                nextDirY = approxY / approxLen;
+            } else {
+                nextDirX = normPrevX;
+                nextDirY = normPrevY;
+            }
+        } else if (prevStrength > EPS && prevDirLen > EPS) {
+            nextDirX = prevDirX / prevDirLen;
+            nextDirY = prevDirY / prevDirLen;
+        }
+
+        data[index] = nextDirX;
+        data[index + 1] = nextDirY;
+        data[index + 2] = clamp01(nextPeak);
+        data[index + 3] = elapsed;
     }
 
-    private _unwrapSegment(from: Vector2, to: Vector2, windowSize: number) {
-        const half = windowSize * 0.5;
-        let dx = to.x - from.x;
-        let dy = to.y - from.y;
+    private _composeAtlas(elapsed: number, closeTime: number) {
+        if (
+            !this._trailTextureData ||
+            this._windowCenterChunkX == null ||
+            this._windowCenterChunkZ == null
+        ) {
+            return;
+        }
 
-        if (dx > half) dx -= windowSize;
-        if (dx < -half) dx += windowSize;
-        if (dy > half) dy -= windowSize;
-        if (dy < -half) dy += windowSize;
+        const data = this._trailTextureData;
+        data.fill(0);
 
-        to.set(from.x + dx, from.y + dy);
+        const radius = Math.floor(this._windowChunks * 0.5);
+        const width = this._textureResolution;
+
+        for (let gz = 0; gz < this._windowChunks; gz++) {
+            for (let gx = 0; gx < this._windowChunks; gx++) {
+                const chunkX = this._windowCenterChunkX - radius + gx;
+                const chunkZ = this._windowCenterChunkZ - radius + gz;
+                const chunk = this._trailChunks.get(`${chunkX}:${chunkZ}`);
+                if (!chunk) continue;
+
+                const dstStartX = gx * this._chunkResolution;
+                const dstStartZ = gz * this._chunkResolution;
+                let hasAlivePixel = false;
+
+                for (let iz = 0; iz < chunk.resolution; iz++) {
+                    for (let ix = 0; ix < chunk.resolution; ix++) {
+                        const srcIndex = (iz * chunk.resolution + ix) * 4;
+                        const peak = Math.max(0.0, chunk.data[srcIndex + 2]);
+                        if (peak <= EPS) continue;
+
+                        const age = Math.max(0.0, elapsed - chunk.data[srcIndex + 3]);
+                        const strength = strengthFromPeakAge(peak, age, closeTime);
+                        if (strength <= EPS) {
+                            chunk.data[srcIndex] = 0;
+                            chunk.data[srcIndex + 1] = 0;
+                            chunk.data[srcIndex + 2] = 0;
+                            chunk.data[srcIndex + 3] = 0;
+                            continue;
+                        }
+
+                        const dstIndex = ((dstStartZ + iz) * width + (dstStartX + ix)) * 4;
+                        const dirX = chunk.data[srcIndex];
+                        const dirY = chunk.data[srcIndex + 1];
+                        const dirLen = Math.hypot(dirX, dirY);
+                        const normDirX = dirLen > EPS ? dirX / dirLen : 0.0;
+                        const normDirY = dirLen > EPS ? dirY / dirLen : 0.0;
+
+                        data[dstIndex] = encodeDirX(normDirX);
+                        data[dstIndex + 1] = encodeDirY(normDirY);
+                        data[dstIndex + 2] = peak;
+                        data[dstIndex + 3] = age;
+                        hasAlivePixel = true;
+                    }
+                }
+
+                if (!hasAlivePixel && chunk.lastTouchedTime < elapsed - closeTime - 1.0) {
+                    this._trailChunks.delete(chunk.key);
+                }
+            }
+        }
+
+        if (this._trailTexture instanceof DataTexture) {
+            this._trailTexture.needsUpdate = true;
+        }
+    }
+
+    private _pruneExpiredChunks(elapsed: number, closeTime: number) {
+        const expireBefore = elapsed - Math.max(1.0, closeTime + 1.0);
+        this._trailChunks.forEach(chunk => {
+            if (chunk.lastTouchedTime > expireBefore) return;
+            this._trailChunks.delete(chunk.key);
+        });
+    }
+
+    private _syncPreview(worldField: WorldField, heroPos: Vector3, interactionConfig: GrassTrailConfig, windowSize: number) {
+        const showPreview = interactionConfig.preview.enabled === true;
+        if (!showPreview || !this._windowCenterField) {
+            this._previewMesh.visible = false;
+            return;
+        }
+
+        this._previewMaterial.uniforms.uTexture.value = this.texture;
+        this._previewMaterial.uniforms.uTexelSize.value.set(
+            1 / Math.max(1, this._textureResolution),
+            1 / Math.max(1, this._textureResolution),
+        );
+        this._previewMaterial.uniforms.uOpacity.value = interactionConfig.preview.opacity;
+        this._previewMaterial.uniforms.uOpenTime.value = interactionConfig.open;
+        this._previewMaterial.uniforms.uCloseTime.value = interactionConfig.close;
+        this._previewMaterial.uniforms.uMode.value = PREVIEW_MODE_INDEX[interactionConfig.preview.mode] ?? 0;
+
+        worldField.fieldToWorldPosition(
+            this._windowCenterField.x,
+            this._windowCenterField.y,
+            heroPos.y + interactionConfig.preview.height,
+            this._tmpPreviewWorld,
+        );
+        this._previewMesh.visible = true;
+        this._previewMesh.scale.set(windowSize, windowSize, 1);
+        this._previewMesh.position.set(
+            this._tmpPreviewWorld.x - this._host.position.x,
+            this._tmpPreviewWorld.y - this._host.position.y,
+            this._tmpPreviewWorld.z - this._host.position.z,
+        );
     }
 }

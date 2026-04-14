@@ -18,7 +18,8 @@ varying float vInteractionStrength;
 
 uniform vec4 uColor;
 uniform vec2 uFlowOffset;
-uniform vec2 uInteractionFieldShift;
+uniform vec2 uInteractionRootOffset;
+uniform vec2 uInteractionWindowCenter;
 uniform float uGrassWindowSize;
 uniform sampler2D uInteractionMap;
 uniform float uInteractionEnabled;
@@ -131,6 +132,7 @@ void main() {
     vec2 regionCenter = regionRect.xy;
     vec2 regionHalfSize = max(regionRect.zw, vec2(0.0001));
     vec2 tOffset = sm_path(offset.xz + uFlowOffset - regionCenter, regionHalfSize) + regionCenter;
+    vec2 interactionRoot = sm_path(offset.xz + uInteractionRootOffset - regionCenter, regionHalfSize) + regionCenter;
 
     float tTime = time * uTest_1;
     float pulseDuration = max(0.1, uAnimationDuration);
@@ -200,12 +202,14 @@ void main() {
 
     if(uInteractionEnabled > 0.5) {
         float interactionWindowSize = max(grassWindowSize, uInteractionWindowSize);
-        vec2 interactionFieldPos = sm_path(
-            tOffset - uInteractionFieldShift,
-            vec2(interactionWindowSize * 0.5)
-        );
-        vec2 interactionUv = clamp(interactionFieldPos / interactionWindowSize + 0.5, 0.0, 1.0);
-        vec4 interactionState = texture2D(uInteractionMap, interactionUv);
+        vec2 interactionLocal = interactionRoot - uInteractionWindowCenter;
+        vec2 interactionUv = interactionLocal / interactionWindowSize + 0.5;
+        bool interactionInside =
+            interactionUv.x >= 0.0 && interactionUv.x <= 1.0 &&
+            interactionUv.y >= 0.0 && interactionUv.y <= 1.0;
+        vec4 interactionState = interactionInside
+            ? texture2D(uInteractionMap, interactionUv)
+            : vec4(0.5, 0.5, 0.0, 0.0);
         vec2 interactionDir = interactionDirFromState(interactionState);
         float interactionDirLen = length(interactionDir);
         float interactionDirConfidence = smoothstep(0.0005, 0.05, interactionDirLen);

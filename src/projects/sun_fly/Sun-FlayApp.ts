@@ -32,7 +32,6 @@ import { MountainLine } from '../mountains/Mountain/MountainLine';
 import { BaseApp } from '../../base/BaseApp';
 import { applyLowMemoryWorldFallback, getChunkMainSize } from './config';
 import { Lights } from '../../base/Lights';
-import { objV3Get } from '../../helper/ThreeHelper';
 import { Keyboard } from '../../base/Keyboard';
 import Particle from './Components/Particle';
 import AssetLoader_sf from './AssetLoader_sf';

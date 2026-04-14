@@ -4,6 +4,7 @@ varying vec2 vUv;
 uniform sampler2D uPrevTexture;
 uniform vec2 uSegmentStart;
 uniform vec2 uSegmentEnd;
+uniform vec2 uWindowDelta;
 uniform float uHasSegment;
 uniform float uWindowSize;
 uniform float uDelta;
@@ -139,10 +140,12 @@ vec3 sampleStroke(vec2 pos, vec2 from, vec2 to) {
 }
 
 void main() {
-    // Trail-state уже хранится в surface field coords.
-    // Поэтому предыдущий кадр читаем без общего advection-сдвига:
-    // движение по миру теперь приходит через сам путь contact point в том же домене.
-    vec4 prev = samplePrevState(vUv);
+    // Карта trail живёт как скользящее окно памяти, а не как тор.
+    // Когда центр окна сдвинулся, подтягиваем старый кадр из прошлого UV,
+    // а всё, что вышло за границы, автоматически обнуляется.
+    float safeWindowSize = max(0.0001, uWindowSize);
+    vec2 prevUv = vUv + uWindowDelta / safeWindowSize;
+    vec4 prev = samplePrevState(prevUv);
     vec2 prevDir = decodeDir(prev.xy);
     float prevPeak = max(0.0, prev.z);
     float prevAge = max(0.0, prev.w);
