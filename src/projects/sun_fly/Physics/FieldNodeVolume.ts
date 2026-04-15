@@ -1,4 +1,4 @@
-import { Vector2, Vector3 } from "three";
+import { Vector3 } from "three";
 
 import { WorldField } from "../Components/WorldField/WorldField";
 import { createFieldSample, FieldProfile } from "./FieldSample";
@@ -6,7 +6,11 @@ import { sampleSurfaceField } from "./SurfaceFieldAdapter";
 
 export type FieldNodeVolumeConfig = {
     local_chunk_size: number;
-    cube_resolution: number;
+    sample_resolution: number;
+    target_center_field_x: number;
+    target_center_local_y: number;
+    target_center_field_z: number;
+    stream_batch_layers: number;
 };
 
 export type FieldNodeLayerAxis = "x" | "y" | "z";
@@ -39,12 +43,6 @@ export type FieldNodeSample = {
     total_v: Vector3;
 };
 
-type LayerShift = {
-    axis: FieldNodeLayerAxis;
-    dir: -1 | 1;
-};
-
-const _tmpAnchorField = new Vector2();
 const _tmpProbeWorld = new Vector3();
 const _tmpSafeNormal = new Vector3();
 const _tmpGravityNormal = new Vector3();
@@ -69,9 +67,9 @@ export class FieldNodeVolume {
     readonly worldField: WorldField;
 
     private readonly _profileProvider: () => FieldProfile | null | undefined;
-    private readonly _anchorProvider: () => Vector3 | null | undefined;
     private readonly _fallbackProfile: FieldProfile = {
         gravity_v: new Vector3(0, -1, 0),
+        near_h: 0.4,
         block_k: 1,
         soft_depth: 0,
         stick_k: 0,
@@ -103,26 +101,28 @@ export class FieldNodeVolume {
     constructor(
         worldField: WorldField,
         profileProvider: () => FieldProfile | null | undefined,
-        anchorProvider: () => Vector3 | null | undefined = () => null,
+        _anchorProvider: () => Vector3 | null | undefined = () => null,
     ) {
         this.worldField = worldField;
         this._profileProvider = profileProvider;
-        this._anchorProvider = anchorProvider;
     }
 
     update(config: FieldNodeVolumeConfig) {
         const size = Math.max(0.1, Number(config.local_chunk_size) || 0.1);
-        const resolution = Math.max(1, Math.floor(Number(config.cube_resolution) || 1));
+        const resolution = Math.max(1, Math.floor(Number(config.sample_resolution) || 1));
         const cellSize = size / resolution;
-        const anchor = this._resolveAnchor();
         const profile = this._resolveFieldProfile();
         const nextLayoutKey = this._getLayoutKey(size, resolution);
         const nextSampleKey = this._getSampleKey(profile);
+        const targetCenterFieldX = Number(config.target_center_field_x) || 0;
+        const targetCenterLocalY = Number(config.target_center_local_y) || 0;
+        const targetCenterFieldZ = Number(config.target_center_field_z) || 0;
+        const streamBatchLayers = Math.max(1, Math.floor(Number(config.stream_batch_layers) || 1));
 
         let changed = false;
 
         if (!this._hasVolume || nextLayoutKey !== this._layoutKey) {
-            this._initializeVolume(size, resolution, cellSize, anchor, profile);
+            this._initializeVolume(size, resolution, cellSize, targetCenterFieldX, targetCenterLocalY, targetCenterFieldZ, profile);
             this._layoutKey = nextLayoutKey;
             this._sampleKey = nextSampleKey;
             changed = true;
@@ -133,9 +133,14 @@ export class FieldNodeVolume {
                 changed = true;
             }
 
-            const shift = this._resolveLayerShift(anchor);
-            if (shift) {
-                this._applyLayerShift(shift, profile);
+            const changedByStreaming = this._streamTowardsTarget({
+                targetCenterFieldX,
+                targetCenterLocalY,
+                targetCenterFieldZ,
+                streamBatchLayers,
+                profile,
+            });
+            if (changedByStreaming) {
                 changed = true;
             } else {
                 this._chunkState.pending_layers = 0;
@@ -162,11 +167,6 @@ export class FieldNodeVolume {
         return this._chunkState;
     }
 
-    private _resolveAnchor() {
-        const anchor = this._anchorProvider?.();
-        return anchor ?? this.worldField.origin;
-    }
-
     private _resolveFieldProfile() {
         return this._profileProvider?.() ?? this._fallbackProfile;
     }
@@ -183,6 +183,7 @@ export class FieldNodeVolume {
             profile.gravity_v.x.toFixed(6),
             profile.gravity_v.y.toFixed(6),
             profile.gravity_v.z.toFixed(6),
+            profile.near_h.toFixed(6),
             profile.block_k.toFixed(6),
             profile.soft_depth.toFixed(6),
             profile.stick_k.toFixed(6),
@@ -206,11 +207,11 @@ export class FieldNodeVolume {
         size: number,
         resolution: number,
         cellSize: number,
-        anchor: Vector3,
+        targetCenterFieldX: number,
+        targetCenterLocalY: number,
+        targetCenterFieldZ: number,
         profile: FieldProfile,
     ) {
-        this.worldField.worldToFieldXZ(anchor.x, anchor.z, _tmpAnchorField);
-
         this._resolution = resolution;
         this._hasVolume = true;
         this._grid.length = resolution * resolution * resolution;
@@ -218,9 +219,9 @@ export class FieldNodeVolume {
 
         this._chunkState.size = size;
         this._chunkState.cell_size = cellSize;
-        this._chunkState.chunk_index_x = snapToCellIndex(_tmpAnchorField.x, cellSize);
-        this._chunkState.chunk_index_y = snapToCellIndex(anchor.y - this.worldField.origin.y, cellSize);
-        this._chunkState.chunk_index_z = snapToCellIndex(_tmpAnchorField.y, cellSize);
+        this._chunkState.chunk_index_x = snapToCellIndex(targetCenterFieldX, cellSize);
+        this._chunkState.chunk_index_y = snapToCellIndex(targetCenterLocalY, cellSize);
+        this._chunkState.chunk_index_z = snapToCellIndex(targetCenterFieldZ, cellSize);
         this._chunkState.center_field_x = this._chunkState.chunk_index_x * cellSize;
         this._chunkState.center_local_y = this._chunkState.chunk_index_y * cellSize;
         this._chunkState.center_field_z = this._chunkState.chunk_index_z * cellSize;
@@ -248,55 +249,59 @@ export class FieldNodeVolume {
         this._syncNodeListFromGrid();
     }
 
-    private _resolveLayerShift(anchor: Vector3): LayerShift | null {
-        const half = this._chunkState.size * 0.5;
-        this.worldField.worldToFieldXZ(anchor.x, anchor.z, _tmpAnchorField);
+    private _streamTowardsTarget({
+        targetCenterFieldX,
+        targetCenterLocalY,
+        targetCenterFieldZ,
+        streamBatchLayers,
+        profile,
+    }: {
+        targetCenterFieldX: number;
+        targetCenterLocalY: number;
+        targetCenterFieldZ: number;
+        streamBatchLayers: number;
+        profile: FieldProfile;
+    }) {
+        const targetIndexX = snapToCellIndex(targetCenterFieldX, this._chunkState.cell_size);
+        const targetIndexY = snapToCellIndex(targetCenterLocalY, this._chunkState.cell_size);
+        const targetIndexZ = snapToCellIndex(targetCenterFieldZ, this._chunkState.cell_size);
 
-        const overflowX = this._getAxisOverflow(_tmpAnchorField.x - this._chunkState.center_field_x, half);
-        const overflowY = this._getAxisOverflow((anchor.y - this.worldField.origin.y) - this._chunkState.center_local_y, half);
-        const overflowZ = this._getAxisOverflow(_tmpAnchorField.y - this._chunkState.center_field_z, half);
+        const deltaX = targetIndexX - this._chunkState.chunk_index_x;
+        const deltaY = targetIndexY - this._chunkState.chunk_index_y;
+        const deltaZ = targetIndexZ - this._chunkState.chunk_index_z;
 
-        const absX = Math.abs(overflowX);
-        const absY = Math.abs(overflowY);
-        const absZ = Math.abs(overflowZ);
-
-        this._chunkState.pending_layers =
-            this._getPendingAxisLayers(absX) +
-            this._getPendingAxisLayers(absY) +
-            this._getPendingAxisLayers(absZ);
-
-        if (absX <= 0 && absY <= 0 && absZ <= 0) {
-            return null;
+        this._chunkState.pending_layers = Math.abs(deltaX) + Math.abs(deltaY) + Math.abs(deltaZ);
+        if (this._chunkState.pending_layers <= 0) {
+            return false;
         }
 
-        if (absX >= absZ && absX >= absY) {
-            this._chunkState.stream_axis = "x";
-            return { axis: "x", dir: toSignedDir(overflowX) };
+        let changed = false;
+        changed = this._applyAxisShiftBatch("x", deltaX, streamBatchLayers, profile) || changed;
+        changed = this._applyAxisShiftBatch("y", deltaY, streamBatchLayers, profile) || changed;
+        changed = this._applyAxisShiftBatch("z", deltaZ, streamBatchLayers, profile) || changed;
+
+        if (changed) {
+            this._syncNodeListFromGrid();
         }
-        if (absZ >= absX && absZ >= absY) {
-            this._chunkState.stream_axis = "z";
-            return { axis: "z", dir: toSignedDir(overflowZ) };
+        return changed;
+    }
+
+    private _applyAxisShiftBatch(
+        axis: FieldNodeLayerAxis,
+        delta: number,
+        streamBatchLayers: number,
+        profile: FieldProfile,
+    ) {
+        if (delta === 0) return false;
+        const dir = toSignedDir(delta);
+        const steps = Math.min(Math.abs(delta), streamBatchLayers);
+        this._chunkState.stream_axis = axis;
+        for (let i = 0; i < steps; i++) {
+            this._shiftGrid(axis, dir);
+            this._moveWindow(axis, dir);
+            this._fillIncomingLayer(axis, dir, profile);
         }
-        this._chunkState.stream_axis = "y";
-        return { axis: "y", dir: toSignedDir(overflowY) };
-    }
-
-    private _getAxisOverflow(offsetFromCenter: number, half: number) {
-        if (offsetFromCenter > half) return offsetFromCenter - half;
-        if (offsetFromCenter < -half) return offsetFromCenter + half;
-        return 0;
-    }
-
-    private _getPendingAxisLayers(overflow: number) {
-        if (overflow <= 0) return 0;
-        return Math.ceil(overflow / this._chunkState.cell_size);
-    }
-
-    private _applyLayerShift(shift: LayerShift, profile: FieldProfile) {
-        this._shiftGrid(shift.axis, shift.dir);
-        this._moveWindow(shift.axis, shift.dir);
-        this._fillIncomingLayer(shift.axis, shift.dir, profile);
-        this._syncNodeListFromGrid();
+        return steps > 0;
     }
 
     private _shiftGrid(axis: FieldNodeLayerAxis, dir: -1 | 1) {

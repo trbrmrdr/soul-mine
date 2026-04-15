@@ -12,7 +12,7 @@ import { multiplyQuaternions } from "../../../../helper/GeometryMath";
 import options from "../../options";
 import { FolderApi } from "tweakpane";
 import { easeInOutExpo, easeOutCirc, ftHalf, smoothStep01 } from "../../../../helper/Easing";
-import { conf_many, normalizeChSize } from "../../config";
+import { normalizeChSize } from "../../config";
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { Box } from "../../../../../Resources/ExamplePencilLines/src/pencil-lines/Box";
 import { hexToVec4Color } from "../../../../helper/ThreeHelper";
@@ -22,7 +22,20 @@ import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldFie
 import { getChunkWindowWidth } from "../ChunkHelper";
 import { GrassInteractionField } from "./GrassInteractionField";
 import type { GrassInteractionState } from "../Hero/Hero";
-import { GRASS_TRAIL_LIMITS, GrassTrailConfigModel } from "./GrassTrailConfig";
+import { GRASS_TRAIL_LIMITS } from "./GrassTrailConfig";
+import { createGrassConfigDefaults, normalizeGrassConfig, type GrassConfigRoot } from "./GrassConfig";
+import {
+	GRASS_ANIMATION_INFO,
+	GRASS_DEBUG_INFO_MONITORS,
+	GRASS_DENSITY_INFO,
+	GRASS_FIELD_INFO,
+	GRASS_INTERACTION_INFO,
+	GRASS_OUTLINE_INFO,
+	GRASS_RESPONSE_GRAPH_MONITORS,
+	GRASS_ROOT_INFO,
+	GRASS_SHAPE_GRAPH_MONITORS,
+	GRASS_WIND_INTERNALS_INFO,
+} from "./GrassGuiMeta";
 
 export default class Grass extends Group {
 
@@ -37,136 +50,40 @@ export default class Grass extends Group {
 		return y;
 	};
 
-	config = {
-		tree: {
-			enabled: true,
-			ch_size: 1,
-			ch_size_c: 1,
-			prt_grass: conf_many.CNT_PARTICLES_GRASS ?? 100 * 100 * 14,
-			prt_grass_out: conf_many.CNT_PARTICLES_GRASS_OUT ?? 100 * 100 * 4,
-			w: 0.005, h: 0.37,
-			fill: true,
-			color_b: "#290271",
-			color_t: "#290271",
-			outline: {
-				enabled: false,
-				width: 0.18,
-				color: "#a8f3ff",
-				glowColor: "#37f5ff",
-			},
-			animation: {
-				enabled: false,
-				color: "#b2fbff",
-				mix: 0.55,
-				duration: 2.6,
-				pause: 1.1,
-				softness: 0.08,
-				scatter: 0.12,
-			},
-			interaction: {
-				...GrassTrailConfigModel.createDefaults(),
-			},
-			flowMul: 1.0,
-			uTest_1: 0.5,
-			uTest_2: 1.2,
-			uTest_3: 0.44,
-		}
-	};
+	config: GrassConfigRoot = createGrassConfigDefaults();
 
 	saveConfig() {
 		this._normalizeConfig();
 		options.Set('gras_config', this.config);
 	}
 
-	private _normalizeParticleCount(value: unknown, fallback: number, min = 0) {
-		const n = Number(value);
-		if (!Number.isFinite(n)) return Math.max(min, Math.floor(fallback));
-		return Math.max(min, Math.floor(n));
-	}
-
 	private _normalizeConfig() {
-		this.config.tree.enabled = this.config.tree.enabled !== false;
-		this.config.tree.ch_size = normalizeChSize(this.config.tree.ch_size, 1);
-		this.config.tree.ch_size_c = normalizeChSize(this.config.tree.ch_size_c, 1);
-		this.config.tree.fill = this.config.tree.fill !== false;
-		const treeAny = this.config.tree as any;
-		if (treeAny.prt_grass == null) treeAny.prt_grass = conf_many.CNT_PARTICLES_GRASS ?? 100 * 100 * 14;
-		if (treeAny.prt_grass_out == null) treeAny.prt_grass_out = conf_many.CNT_PARTICLES_GRASS_OUT ?? 100 * 100 * 4;
-		treeAny.prt_grass = this._normalizeParticleCount(treeAny.prt_grass, conf_many.CNT_PARTICLES_GRASS ?? 1000, 0);
-		treeAny.prt_grass_out = this._normalizeParticleCount(treeAny.prt_grass_out, conf_many.CNT_PARTICLES_GRASS_OUT ?? 0, 0);
-		if (treeAny.color_b == null) treeAny.color_b = treeAny.color_1 ?? "#290271";
-		if (treeAny.color_t == null) treeAny.color_t = treeAny.color_2 ?? "#290271";
-		delete treeAny.color_1;
-		delete treeAny.color_2;
+		const next = normalizeGrassConfig(this.config);
+		const tree = this.config.tree;
+		const nextTree = next.tree;
+		const outline = tree.outline;
+		const animation = tree.animation;
+		const interaction = tree.interaction;
+		const interactionApplication = interaction.application;
+		const interactionPreview = interaction.preview;
 
-		const outline = this.config.tree.outline ?? (this.config.tree.outline = {
-			enabled: false,
-			width: 0.18,
-			color: "#a8f3ff",
-			glowColor: "#37f5ff",
-		});
-		const animation = this.config.tree.animation ?? (this.config.tree.animation = {
-			enabled: false,
-			color: "#b2fbff",
-			mix: 0.55,
-			duration: 2.6,
-			pause: 1.1,
-			softness: 0.08,
-			scatter: 0.12,
-		});
-		const nextInteraction = GrassTrailConfigModel.normalize(
-			this.config.tree.interaction,
-			this.config.tree.ch_size
-		);
-		const interaction = (this.config.tree.interaction ??= GrassTrailConfigModel.createDefaults());
-		const interactionApplication = (
-			interaction.application && typeof interaction.application === "object"
-				? interaction.application
-				: { ...nextInteraction.application }
-		);
-		const interactionPreview = (
-			interaction.preview && typeof interaction.preview === "object"
-				? interaction.preview
-				: { ...nextInteraction.preview }
-		);
-		Object.assign(interactionApplication, nextInteraction.application);
-		Object.assign(interactionPreview, nextInteraction.preview);
-		Object.assign(interaction, nextInteraction);
+		Object.assign(tree, nextTree);
+		Object.assign(outline, nextTree.outline);
+		tree.outline = outline;
+		Object.assign(animation, nextTree.animation);
+		tree.animation = animation;
+		Object.assign(interactionApplication, nextTree.interaction.application);
+		Object.assign(interactionPreview, nextTree.interaction.preview);
+		Object.assign(interaction, nextTree.interaction);
 		interaction.application = interactionApplication;
 		interaction.preview = interactionPreview;
-
-		outline.enabled = outline.enabled === true;
-		const width = Number(outline.width);
-		outline.width = Number.isFinite(width)
-			? Math.max(0.01, Math.min(0.95, width))
-			: 0.18;
-		outline.color = outline.color ?? "#a8f3ff";
-		outline.glowColor = outline.glowColor ?? "#37f5ff";
-
-		animation.enabled = animation.enabled === true;
-		animation.color = animation.color ?? "#b2fbff";
-		animation.mix = Number.isFinite(Number(animation.mix))
-			? Math.max(0.0, Math.min(1.0, Number(animation.mix)))
-			: 0.55;
-		animation.duration = Number.isFinite(Number(animation.duration))
-			? Math.max(0.1, Math.min(60, Number(animation.duration)))
-			: 2.6;
-		animation.pause = Number.isFinite(Number(animation.pause))
-			? Math.max(0.0, Math.min(60, Number(animation.pause)))
-			: 1.1;
-		animation.softness = Number.isFinite(Number(animation.softness))
-			? Math.max(0.001, Math.min(0.45, Number(animation.softness)))
-			: 0.08;
-		animation.scatter = Number.isFinite(Number(animation.scatter))
-			? Math.max(0.0, Math.min(1.0, Number(animation.scatter)))
-			: 0.12;
-
+		tree.interaction = interaction;
 	}
 
 	constructor() {
 		super()
 		// this.saveConfig();
-		this.config = options.Read('gras_config', this.config);
+		this.config = normalizeGrassConfig(options.Read('gras_config', createGrassConfigDefaults()));
 		this._normalizeConfig();
 		this._interactionField = new GrassInteractionField(this);
 	}
@@ -190,6 +107,7 @@ export default class Grass extends Group {
 	private _centerSpawnWidth = 100;
 	private _layoutKey = "";
 	private _interactionField: GrassInteractionField;
+	private _interactionShapeInfoFolder: FolderApi | null = null;
 
 	initGUI() {
 		var gui = Grass.guiFolder = options.gui.addFolder({
@@ -199,6 +117,12 @@ export default class Grass extends Group {
 		gui.addInput(this.config.tree, "enabled").on('change', () => {
 			this.config.tree.enabled = this.config.tree.enabled !== false;
 			this.visible = this.config.tree.enabled;
+			if (this._grassMesh) {
+				this._grassMesh.visible = this.config.tree.enabled;
+			}
+			if (!this.config.tree.enabled) {
+				this._interactionField.reset();
+			}
 			this.saveConfig();
 			if (this.config.tree.enabled) {
 				this._layoutKey = "";
@@ -228,52 +152,7 @@ export default class Grass extends Group {
 		gui.addInput(this.config.tree, 'fill', { label: 'fill' }).on('change', () => { this.saveConfig(); });
 		gui.addInput(this.config.tree, 'color_b', { label: 'bottom' }).on('change', () => { this.saveConfig(); });
 		gui.addInput(this.config.tree, 'color_t', { label: 'top' }).on('change', () => { this.saveConfig(); });
-		addConfigDescriptionList({
-			folder: gui,
-			expanded: false,
-			items: [
-				{
-					name: "enabled",
-					desc: "Включает или скрывает весь слой травы.",
-				},
-				{
-					name: "ch_size",
-					desc: "Размер окна чанка травы. Чем больше значение, тем шире область инстансов вокруг героя.",
-				},
-				{
-					name: "ch_size_c",
-					desc: "Размер центральной зоны травы. Между центром и outer кольцом автоматически строится overlap-band для более мягкого перехода плотности.",
-				},
-				{
-					name: "w / h",
-					desc: "Ширина и базовая высота одной травинки до шейдерных изгибов.",
-				},
-				{
-					name: "fill",
-					desc: "Если включено, трава красится градиентом bottom -> top. Если выключено, берётся исходная цветная текстура.",
-				},
-				{
-					name: "bottom / top",
-					desc: "Нижний и верхний цвета градиентной заливки травы.",
-				},
-				{
-					name: "flow",
-					desc: "Множитель движения мира в шейдере травы. Влияет на то, как трава следует за прокруткой пространства.",
-				},
-				{
-					name: "prt_grass",
-					desc: "Количество инстансов травы в центральной зоне ch_size_c.",
-				},
-				{
-					name: "prt_grass_out",
-					desc: "Количество инстансов травы во внешнем кольце между ch_size_c и ch_size.",
-				},
-				{
-					name: "uTest_1 / uTest_2 / uTest_3",
-					desc: "Технические шейдерные параметры для тонкой отладки анимации и формы. Менять только осознанно.",
-				},
-			],
-		});
+		addConfigDescriptionList({ folder: gui, expanded: false, items: GRASS_ROOT_INFO });
 
 		const outlineFolder = gui.addFolder({
 			title: "Outline",
@@ -286,28 +165,7 @@ export default class Grass extends Group {
 		});
 		outlineFolder.addInput(this.config.tree.outline, 'color').on('change', () => { this.saveConfig(); });
 		outlineFolder.addInput(this.config.tree.outline, 'glowColor', { label: 'glow' }).on('change', () => { this.saveConfig(); });
-		addConfigDescriptionList({
-			folder: outlineFolder,
-			expanded: false,
-			items: [
-				{
-					name: "enable",
-					desc: "Включает режим окантовки травы.",
-				},
-				{
-					name: "width",
-					desc: "Толщина линии окантовки по alpha-маске травинки.",
-				},
-				{
-					name: "color",
-					desc: "Основной цвет контура.",
-				},
-				{
-					name: "glow",
-					desc: "Цвет свечения вдоль контура. Используется поверх обычного цвета окантовки.",
-				},
-			],
-		});
+		addConfigDescriptionList({ folder: outlineFolder, expanded: false, items: GRASS_OUTLINE_INFO });
 
 		const animationFolder = gui.addFolder({
 			title: "Animation",
@@ -335,40 +193,7 @@ export default class Grass extends Group {
 			this._normalizeConfig();
 			this.saveConfig();
 		});
-		addConfigDescriptionList({
-			folder: animationFolder,
-			expanded: false,
-			items: [
-				{
-					name: "enable",
-					desc: "Включает отдельную световую анимацию поверх травы или окантовки.",
-				},
-				{
-					name: "color",
-					desc: "Цвет анимируемого свечения.",
-				},
-				{
-					name: "mix",
-					desc: "Сила подмешивания анимационного цвета к текущему виду травы.",
-				},
-				{
-					name: "dur",
-					desc: "Длительность одной волны анимации.",
-				},
-				{
-					name: "pause",
-					desc: "Пауза между волнами анимации.",
-				},
-				{
-					name: "soft",
-					desc: "Мягкость фронта анимационной волны.",
-				},
-				{
-					name: "scatter",
-					desc: "Неровность и шумность распространения анимации по полю.",
-				},
-			],
-		});
+		addConfigDescriptionList({ folder: animationFolder, expanded: false, items: GRASS_ANIMATION_INFO });
 
 		const interactionFolder = gui.addFolder({
 			title: "Interaction",
@@ -387,22 +212,42 @@ export default class Grass extends Group {
 			this.saveConfig();
 		};
 		interactionFolder.addInput(trail, 'enabled', { label: 'enable' }).on('change', saveTrail);
+		addConfigDescriptionList({ folder: interactionFolder, expanded: false, items: GRASS_INTERACTION_INFO.root });
 		interactionSpaceFolder.addInput(trail, 'ch_size', { label: 'ch_size', min: GRASS_TRAIL_LIMITS.ch_size.min, max: GRASS_TRAIL_LIMITS.ch_size.max, step: GRASS_TRAIL_LIMITS.ch_size.step }).on('change', saveTrail);
 		interactionSpaceFolder.addInput(trail, 'resolution', { min: GRASS_TRAIL_LIMITS.resolution.min, max: GRASS_TRAIL_LIMITS.resolution.max, step: GRASS_TRAIL_LIMITS.resolution.step }).on('change', saveTrail);
+		addConfigDescriptionList({ folder: interactionSpaceFolder, expanded: false, items: GRASS_INTERACTION_INFO.space });
 		interactionShapeFolder.addInput(trail, 'radius', { min: GRASS_TRAIL_LIMITS.radius.min, max: GRASS_TRAIL_LIMITS.radius.max, step: GRASS_TRAIL_LIMITS.radius.step }).on('change', saveTrail);
 		interactionShapeFolder.addInput(trail, 'softness', { min: GRASS_TRAIL_LIMITS.softness.min, max: GRASS_TRAIL_LIMITS.softness.max, step: GRASS_TRAIL_LIMITS.softness.step }).on('change', saveTrail);
 		interactionShapeFolder.addInput(trail, 'scatter', { min: GRASS_TRAIL_LIMITS.scatter.min, max: GRASS_TRAIL_LIMITS.scatter.max, step: GRASS_TRAIL_LIMITS.scatter.step }).on('change', saveTrail);
 		interactionShapeFolder.addInput(trail, 'center_back', { label: 'c_back', min: GRASS_TRAIL_LIMITS.center_back.min, max: GRASS_TRAIL_LIMITS.center_back.max, step: GRASS_TRAIL_LIMITS.center_back.step }).on('change', saveTrail);
+		interactionShapeFolder.addInput(trail, 'spread', { label: 'spread', min: GRASS_TRAIL_LIMITS.spread.min, max: GRASS_TRAIL_LIMITS.spread.max, step: GRASS_TRAIL_LIMITS.spread.step }).on('change', saveTrail);
+		interactionShapeFolder.addInput(trail, 'thinness', { label: 'thin', min: GRASS_TRAIL_LIMITS.thinness.min, max: GRASS_TRAIL_LIMITS.thinness.max, step: GRASS_TRAIL_LIMITS.thinness.step }).on('change', saveTrail);
 		interactionShapeFolder.addInput(trail, 'react_height', { label: 'r_height', min: GRASS_TRAIL_LIMITS.react_height.min, max: GRASS_TRAIL_LIMITS.react_height.max, step: GRASS_TRAIL_LIMITS.react_height.step }).on('change', saveTrail);
+		this._interactionShapeInfoFolder = addConfigDescriptionList({
+			folder: interactionShapeFolder,
+			expanded: false,
+			items: GRASS_INTERACTION_INFO.shape,
+			model: this._interactionField.debugState,
+			monitors: GRASS_SHAPE_GRAPH_MONITORS,
+		});
 		interactionResponseFolder.addInput(trail, 'pressure', { label: 'pressure', min: GRASS_TRAIL_LIMITS.pressure.min, max: GRASS_TRAIL_LIMITS.pressure.max, step: GRASS_TRAIL_LIMITS.pressure.step }).on('change', saveTrail);
 		interactionResponseFolder.addInput(trail, 'open', { label: 'open', min: GRASS_TRAIL_LIMITS.open.min, max: GRASS_TRAIL_LIMITS.open.max, step: GRASS_TRAIL_LIMITS.open.step }).on('change', saveTrail);
 		interactionResponseFolder.addInput(trail, 'turn', { label: 'turn', min: GRASS_TRAIL_LIMITS.turn.min, max: GRASS_TRAIL_LIMITS.turn.max, step: GRASS_TRAIL_LIMITS.turn.step }).on('change', saveTrail);
 		interactionResponseFolder.addInput(trail, 'close', { label: 'close', min: GRASS_TRAIL_LIMITS.close.min, max: GRASS_TRAIL_LIMITS.close.max, step: GRASS_TRAIL_LIMITS.close.step }).on('change', saveTrail);
+		interactionResponseFolder.addInput(trail, 'speed_start', { label: 'spd_from', min: GRASS_TRAIL_LIMITS.speed.min, max: GRASS_TRAIL_LIMITS.speed.max, step: GRASS_TRAIL_LIMITS.speed.step }).on('change', saveTrail);
+		interactionResponseFolder.addInput(trail, 'speed_end', { label: 'spd_to', min: GRASS_TRAIL_LIMITS.speed.min, max: GRASS_TRAIL_LIMITS.speed.max, step: GRASS_TRAIL_LIMITS.speed.step }).on('change', saveTrail);
+		addConfigDescriptionList({
+			folder: interactionResponseFolder,
+			expanded: false,
+			items: GRASS_INTERACTION_INFO.response,
+			model: this._interactionField.debugState,
+			monitors: GRASS_RESPONSE_GRAPH_MONITORS,
+		});
 		interactionApplicationFolder.addInput(trail, 'tilt', { min: GRASS_TRAIL_LIMITS.tilt.min, max: GRASS_TRAIL_LIMITS.tilt.max, step: GRASS_TRAIL_LIMITS.tilt.step }).on('change', saveTrail);
-		interactionApplicationFolder.addInput(trail, 'curve', { label: 'curve', min: GRASS_TRAIL_LIMITS.curve.min, max: GRASS_TRAIL_LIMITS.curve.max, step: GRASS_TRAIL_LIMITS.curve.step }).on('change', saveTrail);
 		interactionApplicationFolder.addInput(trailApplication, 'mix_override_enabled', { label: 'mix_dbg' }).on('change', saveTrail);
 		interactionApplicationFolder.addInput(trailApplication, 'mix_override', { label: 'mix', min: GRASS_TRAIL_LIMITS.applicationMix.min, max: GRASS_TRAIL_LIMITS.applicationMix.max, step: GRASS_TRAIL_LIMITS.applicationMix.step }).on('change', saveTrail);
 		interactionApplicationFolder.addInput(trailApplication, 'trail_only', { label: 'trail_only' }).on('change', saveTrail);
+		addConfigDescriptionList({ folder: interactionApplicationFolder, expanded: false, items: GRASS_INTERACTION_INFO.application });
 		interactionDebugFolder.addInput(trailPreview, 'enabled', { label: 'preview' }).on('change', saveTrail);
 		interactionDebugFolder.addInput(trailPreview, 'height', { label: 'p_height', min: GRASS_TRAIL_LIMITS.previewHeight.min, max: GRASS_TRAIL_LIMITS.previewHeight.max, step: GRASS_TRAIL_LIMITS.previewHeight.step }).on('change', saveTrail);
 		interactionDebugFolder.addInput(trailPreview, 'opacity', { label: 'p_opacity', min: GRASS_TRAIL_LIMITS.previewOpacity.min, max: GRASS_TRAIL_LIMITS.previewOpacity.max, step: GRASS_TRAIL_LIMITS.previewOpacity.step }).on('change', saveTrail);
@@ -418,91 +263,35 @@ export default class Grass extends Group {
 			},
 		}).on('change', saveTrail);
 		addConfigDescriptionList({
-			folder: interactionFolder,
+			folder: interactionDebugFolder,
 			expanded: false,
-			items: [
-				{
-					name: "enable",
-					desc: "Включает смятие травы от героя и хранение trail-карты.",
-				},
-				{
-					name: "ch_size",
-					desc: "Размер области памяти trail. Больше значение дольше хранит хвост позади, но требует больше карты.",
-				},
-				{
-					name: "resolution",
-					desc: "Разрешение trail-карты взаимодействия. Больше = чище след, но дороже по GPU.",
-				},
-				{
-					name: "radius",
-					desc: "Ширина зоны контакта героя с травой.",
-				},
-				{
-					name: "softness",
-					desc: "Мягкость краёв trail-маски. Малое значение даёт более жёсткий срез.",
-				},
-				{
-					name: "scatter",
-					desc: "Шум по краю trail, чтобы след не выглядел идеально геометрическим.",
-				},
-				{
-					name: "c_back",
-					desc: "Ширина центральной полосы, которая складывает траву назад. Чем меньше, тем сильнее трава расходится влево и вправо.",
-				},
-				{
-					name: "r_height",
-					desc: "Высота полного контакта. До этого порога новый trail пишется в карту с полной силой, выше начинает плавно затухать.",
-				},
-				{
-					name: "pressure",
-					desc: "Сила записи следа в trail-memory. Управляет тем, насколько сильно контакт вообще записывается в карту.",
-				},
-				{
-					name: "tilt",
-					desc: "Максимальный угол отклонения consumer-травы от trail-поля.",
-				},
-				{
-					name: "curve",
-					desc: "Профиль применения bend вдоль длины травинки. Чем больше, тем мягче и позже bend входит от корня к кончику.",
-				},
-				{
-					name: "open",
-					desc: "Скорость набора силы под текущим клином контакта. Используется как мягкий ease-in.",
-				},
-				{
-					name: "turn",
-					desc: "Время мягкого разворота уже примятой травы к новому направлению trail. Нужно для поворота на месте без мигания.",
-				},
-				{
-					name: "close",
-					desc: "Время затухания хвоста после ухода героя. Чем больше, тем дольше trail держится позади.",
-				},
-				{
-					name: "mix_dbg / mix / trail_only",
-					desc: "Application-debug. Позволяет вручную задавать процент применения trail и смотреть чистую trail-позу без ветра.",
-				},
-				{
-					name: "preview / p_height / p_opacity / p_mode",
-					desc: "Отладочный показ trail-карты над травой: включение, высота плоскости, прозрачность и режим просмотра packed-state (applied, direction, stored, age, time_left, raw).",
-				},
-			],
+			items: GRASS_INTERACTION_INFO.debug,
+			model: this._interactionField.debugState,
+			monitors: GRASS_DEBUG_INFO_MONITORS,
 		});
-		gui.addInput(this.config.tree, 'flowMul', { label: "flow", min: 0, max: 5, step: 0.001 }).on('change', (ev) => { this.saveConfig(); });
 
-		gui.addInput(this.config.tree, 'uTest_1').on('change', (ev) => { this.saveConfig(); });
-		gui.addInput(this.config.tree, 'uTest_2').on('change', (ev) => { this.saveConfig(); });
-		gui.addInput(this.config.tree, 'uTest_3').on('change', (ev) => { this.saveConfig(); });
+		const fieldFolder = gui.addFolder({ title: "Field", expanded: false });
+		fieldFolder.addInput(this.config.tree, 'flowMul', { label: "flow_follow", min: 0, max: 5, step: 0.001 }).on('change', () => { this.saveConfig(); });
+		addConfigDescriptionList({ folder: fieldFolder, expanded: false, items: GRASS_FIELD_INFO });
 
-		gui.addInput(this.config.tree, "prt_grass", { label: "prt_grass", min: 0, max: 1e+6, step: 1 }).on('change', () => {
+		const windInternalsFolder = gui.addFolder({ title: "Wind Internals", expanded: false });
+		windInternalsFolder.addInput(this.config.tree, 'uTest_1', { label: "time_scale" }).on('change', () => { this.saveConfig(); });
+		windInternalsFolder.addInput(this.config.tree, 'uTest_2', { label: "noise_bias" }).on('change', () => { this.saveConfig(); });
+		windInternalsFolder.addInput(this.config.tree, 'uTest_3', { label: "wind_amp" }).on('change', () => { this.saveConfig(); });
+		addConfigDescriptionList({ folder: windInternalsFolder, expanded: false, items: GRASS_WIND_INTERNALS_INFO });
+
+		const densityFolder = gui.addFolder({ title: "Density", expanded: false });
+		densityFolder.addInput(this.config.tree, "prt_grass", { label: "center_count", min: 0, max: 1e+6, step: 1 }).on('change', () => {
 			this._normalizeConfig();
 			this.saveConfig();
 			this._layoutKey = "";
 		})
-		gui.addInput(this.config.tree, "prt_grass_out", { label: "prt_grass_out", min: 0, max: 1e+6, step: 1 }).on('change', () => {
+		densityFolder.addInput(this.config.tree, "prt_grass_out", { label: "outer_count", min: 0, max: 1e+6, step: 1 }).on('change', () => {
 			this._normalizeConfig();
 			this.saveConfig();
 			this._layoutKey = "";
 		})
+		addConfigDescriptionList({ folder: densityFolder, expanded: false, items: GRASS_DENSITY_INFO });
 
 	}
 
@@ -727,9 +516,8 @@ export default class Grass extends Group {
 				uAnimationScatter: { value: this.config.tree.animation.scatter },
 					uInteractionMap: { value: this._interactionField.texture },
 					uInteractionTexelSize: { value: new Vector2(1, 1) },
-					uInteractionEnabled: { value: this.config.tree.interaction.enabled ? 1 : 0 },
+				uInteractionEnabled: { value: this.config.tree.interaction.enabled ? 1 : 0 },
 				uInteractionMaxTilt: { value: this.config.tree.interaction.tilt },
-				uInteractionBendCurve: { value: this.config.tree.interaction.curve },
 				uInteractionCloseTime: { value: this.config.tree.interaction.close },
 				uInteractionDebugMixEnabled: { value: this.config.tree.interaction.application.mix_override_enabled ? 1 : 0 },
 				uInteractionDebugMix: { value: this.config.tree.interaction.application.mix_override },
@@ -821,6 +609,9 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		this._normalizeConfig();
 		const enabled = this._isEnabled();
 		this.visible = enabled;
+		if (this._grassMesh) {
+			this._grassMesh.visible = enabled;
+		}
 		if (!enabled) {
 			this._interactionField.reset();
 			return;
@@ -830,6 +621,9 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		const nextCenterSpawnWidth = this._getCenterWindowWidth(morphMesh);
 		const nextInteractionWidth = this._getInteractionWindowWidth(morphMesh);
 		const nextInteractionThin = this._getInteractionThin(nextSpawnWidth, nextCenterSpawnWidth);
+		this._interactionField.setDebugUiState({
+			showHeightMeter: this._interactionShapeInfoFolder?.expanded === true,
+		});
 		const nextLayoutKey = `${this.config.tree.prt_grass}|${this.config.tree.prt_grass_out}|${nextSpawnWidth.toFixed(6)}|${nextCenterSpawnWidth.toFixed(6)}`;
 		this._centerSpawnWidth = nextCenterSpawnWidth;
 		if (!this.green_mat || this._layoutKey !== nextLayoutKey) {
@@ -846,7 +640,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		morphMesh.worldField.bindMaterialUniforms(this.green_mat);
 		this.position.copy(morphMesh.position);
 
-			const flow = morphMesh.worldField.getFieldShiftWorld(1.0);
+			const flow = morphMesh.worldField.getFieldShiftWorld(this.config.tree.flowMul);
 			this._flowOffset.set(flow.x, flow.z);
 			this.green_mat.uniforms.uFlowOffset.value.copy(this._flowOffset);
 			const interactionRootOffset = morphMesh.worldField.getFieldShiftWorld(1.0);
@@ -891,7 +685,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		this.green_mat.uniforms.uInteractionMap.value = this._interactionField.texture;
 		this.green_mat.uniforms.uInteractionEnabled.value = this.config.tree.interaction.enabled ? 1 : 0;
 		this.green_mat.uniforms.uInteractionMaxTilt.value = this.config.tree.interaction.tilt;
-		this.green_mat.uniforms.uInteractionBendCurve.value = this.config.tree.interaction.curve;
 		this.green_mat.uniforms.uInteractionCloseTime.value = this.config.tree.interaction.close;
 		this.green_mat.uniforms.uInteractionDebugMixEnabled.value = this.config.tree.interaction.application.mix_override_enabled ? 1 : 0;
 		this.green_mat.uniforms.uInteractionDebugMix.value = this.config.tree.interaction.application.mix_override;

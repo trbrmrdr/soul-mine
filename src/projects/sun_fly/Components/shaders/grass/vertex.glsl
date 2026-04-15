@@ -25,7 +25,6 @@ uniform sampler2D uInteractionMap;
 uniform vec2 uInteractionTexelSize;
 uniform float uInteractionEnabled;
 uniform float uInteractionMaxTilt;
-uniform float uInteractionBendCurve;
 uniform float uInteractionCloseTime;
 uniform float uInteractionDebugMixEnabled;
 uniform float uInteractionDebugMix;
@@ -276,14 +275,12 @@ void main() {
             0.0,
             1.0
         );
-        float bladeCurveT = easeInOutSine01(clamp(frc, 0.0, 1.0));
-        float bladeCurveMix = mix(clamp(frc, 0.0, 1.0), bladeCurveT, clamp(uInteractionBendCurve, 0.0, 1.0));
         float interactionVisualStrength = clamp(
             (uInteractionMaxTilt * interactionApply * bladeHeightFactor) / 1.45,
             0.0,
             1.0
         );
-        float interactionPoseMix = interactionVisualStrength * bladeCurveMix;
+        float interactionPoseMix = interactionVisualStrength;
         vInteractionStrength = interactionPoseMix;
         finalBladePosition = mix(
             uInteractionDebugTrailOnly > 0.5 ? restPosition : windPosition,

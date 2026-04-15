@@ -20,8 +20,7 @@ export type HeroMotionDebugVector = {
 
 export type HeroCameraMotionState = {
     selfVelocity: Vector3;
-    externalVelocity: Vector3;
-    impactVelocity: Vector3;
+    worldVelocity: Vector3;
     totalVelocity: Vector3;
 };
 
@@ -35,6 +34,7 @@ export type HeroMotionConfig = {
     };
     field: {
         gravity: number;
+        near_h: number;
         block_k: number;
         soft_depth: number;
         stick_k: number;

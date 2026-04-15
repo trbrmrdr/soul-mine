@@ -6,6 +6,7 @@ import {
     Group,
     LinearFilter,
     Mesh,
+    MeshBasicMaterial,
     PlaneGeometry,
     RGBAFormat,
     ShaderMaterial,
@@ -31,6 +32,15 @@ type TrailChunkState = {
     px: number;
     data: Float32Array;
     lastTouchedTime: number;
+};
+
+type TrailDebugState = {
+    speed: number;
+    speed_blend: number;
+    height_above: number;
+    height_factor: number;
+    stamp_force: number;
+    static_hold: number;
 };
 
 const EPS = 0.00001;
@@ -159,10 +169,7 @@ const heightReactFactor = (heightAboveSurface: number, reactHeight: number) => {
     if (reactHeight <= EPS) {
         return height <= EPS ? 1.0 : 0.0;
     }
-    // Реакция по высоте должна нарастать постепенно по мере снижения к поверхности,
-    // а не включаться почти полным весом сразу после пересечения reactHeight.
-    const t = 1.0 - clamp01(height / reactHeight);
-    return easeInOutSine01(t);
+    return 1.0 - clamp01(height / reactHeight);
 };
 
 const encodeVecX = (value: number) => value * 0.5 + 0.5;
@@ -198,7 +205,40 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         side: DoubleSide,
     });
     private readonly _previewMesh = new Mesh(new PlaneGeometry(1, 1, 1, 1), this._previewMaterial);
+    private readonly _heightMeterRoot = new Group();
+    private readonly _heightMeterBack = new Mesh(
+        new PlaneGeometry(0.065, 1, 1, 1),
+        new MeshBasicMaterial({
+            color: 0x10141a,
+            transparent: true,
+            opacity: 0.58,
+            depthWrite: false,
+            side: DoubleSide,
+        }),
+    );
+    private readonly _heightMeterFill = new Mesh(
+        new PlaneGeometry(0.038, 1, 1, 1),
+        new MeshBasicMaterial({
+            color: 0x24d7ff,
+            transparent: true,
+            opacity: 0.82,
+            depthWrite: false,
+            side: DoubleSide,
+        }),
+    );
+    private readonly _heightMeterMarker = new Mesh(
+        new PlaneGeometry(0.11, 0.028, 1, 1),
+        new MeshBasicMaterial({
+            color: 0xffffff,
+            transparent: true,
+            opacity: 0.92,
+            depthWrite: false,
+            side: DoubleSide,
+        }),
+    );
     private readonly _tmpPreviewWorld = new Vector3();
+    private readonly _tmpPreviewGround = new Vector3();
+    private readonly _tmpMeterRight = new Vector3();
     private readonly _tmpCurrent = new Vector2();
     private readonly _tmpPrev = new Vector2();
     private readonly _tmpSegmentStart = new Vector2();
@@ -223,12 +263,33 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     private _windowCenterChunkZ: number | null = null;
     private _lastContactDir = new Vector2(0, 1);
     private readonly _trailChunks = new Map<string, TrailChunkState>();
+    private _showHeightMeter = false;
+    readonly debugState: TrailDebugState = {
+        speed: 0,
+        speed_blend: 0,
+        height_above: 0,
+        height_factor: 0,
+        stamp_force: 0,
+        static_hold: 0,
+    };
 
     constructor(private readonly _host: Group) {
         this._previewMesh.visible = false;
         this._previewMesh.frustumCulled = false;
         this._previewMesh.rotation.x = Math.PI * 0.5;
         this._host.add(this._previewMesh);
+
+        this._heightMeterRoot.visible = false;
+        this._heightMeterRoot.frustumCulled = false;
+        this._heightMeterBack.renderOrder = 8;
+        this._heightMeterFill.renderOrder = 9;
+        this._heightMeterMarker.renderOrder = 10;
+        this._heightMeterBack.position.y = 0.5;
+        this._heightMeterFill.position.y = 0.5;
+        this._heightMeterRoot.add(this._heightMeterBack);
+        this._heightMeterRoot.add(this._heightMeterFill);
+        this._heightMeterRoot.add(this._heightMeterMarker);
+        this._host.add(this._heightMeterRoot);
     }
 
     get texture() {
@@ -247,6 +308,10 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         return out.set(texel, texel);
     }
 
+    setDebugUiState(state: { showHeightMeter?: boolean }) {
+        this._showHeightMeter = state.showHeightMeter === true;
+    }
+
     reset() {
         this._prevHeroField = null;
         this._windowCenterField = null;
@@ -254,6 +319,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._windowCenterChunkZ = null;
         this._lastContactDir.set(0, 1);
         this._previewMesh.visible = false;
+        this._heightMeterRoot.visible = false;
         this._trailChunks.clear();
         this._trailTexture = this._emptyTexture;
         this._trailTextureData = null;
@@ -270,6 +336,13 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._previewMesh.geometry.dispose();
         this._previewMaterial.dispose();
         this._previewMesh.removeFromParent();
+        this._heightMeterBack.geometry.dispose();
+        (this._heightMeterBack.material as MeshBasicMaterial).dispose();
+        this._heightMeterFill.geometry.dispose();
+        (this._heightMeterFill.material as MeshBasicMaterial).dispose();
+        this._heightMeterMarker.geometry.dispose();
+        (this._heightMeterMarker.material as MeshBasicMaterial).dispose();
+        this._heightMeterRoot.removeFromParent();
         this._emptyTexture.dispose();
         this._trailChunks.clear();
     }
@@ -314,6 +387,13 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             this._ensureAtlasTexture(chunkResolution * windowChunks);
         }
 
+        this.debugState.speed = 0;
+        this.debugState.speed_blend = 0;
+        this.debugState.height_above = 0;
+        this.debugState.height_factor = 0;
+        this.debugState.stamp_force = 0;
+        this.debugState.static_hold = 0;
+
         if (interactionState) {
             worldField.worldToFieldPosition(interactionState.position, this._tmpCurrent);
             this._updateWindowCenter(worldField, this._tmpCurrent);
@@ -325,6 +405,16 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             this._tmpPrev.copy(this._prevHeroField);
             const motionLen = this._tmpCurrent.distanceTo(this._tmpPrev);
             const hasMotion = motionLen > 0.0001;
+            const motionSpeed = hasMotion && delta > EPS ? motionLen / delta : 0.0;
+            const speedBlend = smoothstep01(
+                interactionConfig.speed_start,
+                Math.max(interactionConfig.speed_start + EPS, interactionConfig.speed_end),
+                motionSpeed
+            );
+            this.debugState.speed = motionSpeed;
+            this.debugState.speed_blend = speedBlend;
+            this.debugState.height_above = Math.max(0.0, interactionState.heightAboveSurface);
+            this.debugState.static_hold = hasMotion ? 0 : 1;
 
             this._tmpSegmentDir.set(interactionState.forward.x, interactionState.forward.z);
             if (this._tmpSegmentDir.lengthSq() > EPS) {
@@ -369,6 +459,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                 this._tmpSegmentDir.x,
                 this._tmpSegmentDir.y,
                 !hasMotion,
+                speedBlend,
                 interactionState.heightAboveSurface,
                 delta,
                 elapsed,
@@ -383,7 +474,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
 
         this._composeAtlas(elapsed, interactionConfig.close);
         this._pruneExpiredChunks(elapsed, interactionConfig.close);
-        this._syncPreview(worldField, interactionState?.position ?? this._host.position, interactionConfig, this._windowSize);
+        this._syncPreview(worldField, interactionState, interactionConfig, this._windowSize);
     }
 
     private _normalizeResolution(value: unknown) {
@@ -466,6 +557,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         staticDirX: number,
         staticDirY: number,
         isStaticHold: boolean,
+        speedBlend: number,
         heightAboveSurface: number,
         delta: number,
         elapsed: number,
@@ -486,7 +578,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         for (let chunkZ = chunkMinZ; chunkZ <= chunkMaxZ; chunkZ++) {
             for (let chunkX = chunkMinX; chunkX <= chunkMaxX; chunkX++) {
                 const chunk = this._getOrCreateTrailChunk(chunkX, chunkZ);
-                this._stampIntoChunk(chunk, from, to, staticDirX, staticDirY, isStaticHold, heightAboveSurface, delta, elapsed, interactionConfig);
+                this._stampIntoChunk(chunk, from, to, staticDirX, staticDirY, isStaticHold, speedBlend, heightAboveSurface, delta, elapsed, interactionConfig);
             }
         }
     }
@@ -523,6 +615,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         staticDirX: number,
         staticDirY: number,
         isStaticHold: boolean,
+        speedBlend: number,
         heightAboveSurface: number,
         delta: number,
         elapsed: number,
@@ -544,6 +637,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         const endZ = Math.min(chunk.resolution - 1, Math.ceil((bboxMaxZ - chunkMinZ) / chunk.px));
 
         const heightFactor = heightReactFactor(heightAboveSurface, interactionConfig.react_height);
+        this.debugState.height_factor = Math.max(this.debugState.height_factor, heightFactor);
         if (heightFactor <= EPS) return;
 
         let touched = false;
@@ -551,10 +645,11 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             const fieldZ = chunkMinZ + (iz + 0.5) * chunk.px;
             for (let ix = startX; ix <= endX; ix++) {
                 const fieldX = chunkMinX + (ix + 0.5) * chunk.px;
-                const sample = this._sampleStroke(fieldX, fieldZ, from, to, staticDirX, staticDirY, isStaticHold, interactionConfig);
+                const sample = this._sampleStroke(fieldX, fieldZ, from, to, staticDirX, staticDirY, isStaticHold, speedBlend, interactionConfig);
                 const pressure = Math.max(0.0, Number(interactionConfig.pressure) || 0.0);
                 const stamp = clamp01(sample.strength * heightFactor * pressure);
                 if (stamp <= EPS) continue;
+                this.debugState.stamp_force = Math.max(this.debugState.stamp_force, stamp);
                 const dataIndex = (iz * chunk.resolution + ix) * 4;
                 this._applyStampToPixel(chunk.data, dataIndex, stamp, sample.dirX, sample.dirY, isStaticHold, delta, elapsed, interactionConfig);
                 touched = true;
@@ -574,6 +669,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         staticDirX: number,
         staticDirY: number,
         isStaticHold: boolean,
+        speedBlend: number,
         interactionConfig: GrassTrailConfig,
     ) {
         let segX = to.x - from.x;
@@ -621,32 +717,47 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             return { dirX: 0, dirY: 0, strength: 0 };
         }
 
-        const centerBackWidth = Math.max(0.001, radius * clamp01(interactionConfig.center_back));
-        const lateralBlend = smoothstep01(
-            centerBackWidth,
-            centerBackWidth + Math.max(0.001, radius * 0.18),
+        const lateralDirX = localY >= 0.0 ? rightX : -rightX;
+        const lateralDirY = localY >= 0.0 ? rightY : -rightY;
+        const classicCenterWidth = Math.max(0.001, radius * clamp01(interactionConfig.center_back));
+        const classicLateralBlend = smoothstep01(
+            classicCenterWidth,
+            classicCenterWidth + Math.max(0.001, radius * 0.18),
             Math.abs(localY)
         );
+        const classicBaseX = -segX;
+        const classicBaseY = -segY;
+        this._tmpMixedDir.set(
+            classicBaseX + (lateralDirX - classicBaseX) * classicLateralBlend,
+            classicBaseY + (lateralDirY - classicBaseY) * classicLateralBlend,
+        );
+        const classicLen = this._tmpMixedDir.length();
+        const classicDirX = classicLen > EPS ? this._tmpMixedDir.x / classicLen : classicBaseX;
+        const classicDirY = classicLen > EPS ? this._tmpMixedDir.y / classicLen : classicBaseY;
 
-        let dirX = -segX;
-        let dirY = -segY;
-        if (lateralBlend > EPS) {
-            const lateralDirX = localY >= 0.0 ? rightX : -rightX;
-            const lateralDirY = localY >= 0.0 ? rightY : -rightY;
-            this._tmpMixedDir.set(
-                dirX + (lateralDirX - dirX) * lateralBlend,
-                dirY + (lateralDirY - dirY) * lateralBlend,
-            );
-            const mixedLen = this._tmpMixedDir.length();
-            if (mixedLen > EPS) {
-                dirX = this._tmpMixedDir.x / mixedLen;
-                dirY = this._tmpMixedDir.y / mixedLen;
-            }
-        }
+        const splitBlend = clamp01(interactionConfig.spread) * clamp01(speedBlend);
+        const splitThinness = clamp01(interactionConfig.thinness);
+        const splitCenterWidth = Math.max(0.001, radius * (0.30 + (0.04 - 0.30) * splitThinness));
+        const splitLateralBlend = smoothstep01(
+            splitCenterWidth,
+            splitCenterWidth + Math.max(0.001, radius * 0.08),
+            Math.abs(localY)
+        );
+        this._tmpMixedDir.set(
+            -segX * 0.18 + lateralDirX * 0.98 * splitLateralBlend,
+            -segY * 0.18 + lateralDirY * 0.98 * splitLateralBlend,
+        );
+        const splitLen = this._tmpMixedDir.length();
+        const splitDirX = splitLen > EPS ? this._tmpMixedDir.x / splitLen : classicDirX;
+        const splitDirY = splitLen > EPS ? this._tmpMixedDir.y / splitLen : classicDirY;
+
+        const dirX = classicDirX + (splitDirX - classicDirX) * splitBlend;
+        const dirY = classicDirY + (splitDirY - classicDirY) * splitBlend;
+        const dirLen = Math.hypot(dirX, dirY);
 
         return {
-            dirX,
-            dirY,
+            dirX: dirLen > EPS ? dirX / dirLen : classicDirX,
+            dirY: dirLen > EPS ? dirY / dirLen : classicDirY,
             strength: Math.max(0, mask),
         };
     }
@@ -812,10 +923,11 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         });
     }
 
-    private _syncPreview(worldField: WorldField, heroPos: Vector3, interactionConfig: GrassTrailConfig, windowSize: number) {
+    private _syncPreview(worldField: WorldField, interactionState: GrassInteractionState | null, interactionConfig: GrassTrailConfig, windowSize: number) {
         const showPreview = interactionConfig.preview.enabled === true;
         if (!showPreview || !this._windowCenterField) {
             this._previewMesh.visible = false;
+            this._heightMeterRoot.visible = false;
             return;
         }
 
@@ -832,9 +944,10 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         worldField.fieldToWorldPosition(
             this._windowCenterField.x,
             this._windowCenterField.y,
-            heroPos.y + interactionConfig.preview.height,
+            worldField.origin.y,
             this._tmpPreviewWorld,
         );
+        this._tmpPreviewWorld.y = worldField.sampleHeightWorld(this._tmpPreviewWorld) + interactionConfig.preview.height;
         this._previewMesh.visible = true;
         this._previewMesh.scale.set(windowSize, windowSize, 1);
         this._previewMesh.position.set(
@@ -842,5 +955,49 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             this._tmpPreviewWorld.y - this._host.position.y,
             this._tmpPreviewWorld.z - this._host.position.z,
         );
+
+        this._syncHeightMeter(worldField, interactionState, interactionConfig);
+    }
+
+    private _syncHeightMeter(worldField: WorldField, interactionState: GrassInteractionState | null, interactionConfig: GrassTrailConfig) {
+        const showMeter = this._showHeightMeter && !!interactionState && interactionConfig.react_height > EPS;
+        if (!showMeter || !interactionState) {
+            this._heightMeterRoot.visible = false;
+            return;
+        }
+
+        const groundY = worldField.sampleHeightWorld(interactionState.position);
+        const clampedHeight = Math.min(Math.max(0.0, this.debugState.height_above), interactionConfig.react_height);
+        const fillHeight = Math.max(0.0001, clampedHeight);
+        const pressureK = clamp01(this.debugState.height_factor);
+        const safeForwardLen = Math.hypot(interactionState.forward.x, interactionState.forward.z);
+        const rightX = safeForwardLen > EPS ? interactionState.forward.z / safeForwardLen : 1.0;
+        const rightZ = safeForwardLen > EPS ? -interactionState.forward.x / safeForwardLen : 0.0;
+
+        this._tmpMeterRight.set(rightX, 0.0, rightZ).multiplyScalar(0.42);
+        this._tmpPreviewGround.copy(interactionState.position);
+        this._tmpPreviewGround.y = groundY;
+        this._tmpPreviewGround.add(this._tmpMeterRight);
+
+        this._heightMeterRoot.visible = true;
+        this._heightMeterRoot.position.set(
+            this._tmpPreviewGround.x - this._host.position.x,
+            this._tmpPreviewGround.y - this._host.position.y,
+            this._tmpPreviewGround.z - this._host.position.z,
+        );
+        this._heightMeterRoot.rotation.set(0.0, 0.0, 0.0);
+
+        this._heightMeterBack.scale.set(1.0, interactionConfig.react_height, 1.0);
+        this._heightMeterBack.position.y = interactionConfig.react_height * 0.5;
+
+        this._heightMeterFill.scale.set(1.0, fillHeight, 1.0);
+        this._heightMeterFill.position.y = fillHeight * 0.5;
+        (this._heightMeterFill.material as MeshBasicMaterial).color.setRGB(
+            1.0 - pressureK * 0.82,
+            0.25 + pressureK * 0.68,
+            0.18 + pressureK * 0.72,
+        );
+
+        this._heightMeterMarker.position.set(0.0, clampedHeight, 0.002);
     }
 }

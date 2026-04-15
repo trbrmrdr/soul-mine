@@ -13,7 +13,7 @@ import {
     curveFromUnknown,
 } from "../../../../base/tweakpane/MotionCurve";
 import { addConfigDescriptionList, addCustomBezierControl, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
-import { createContactSolverState, solveFieldContact } from "../../Physics/ContactSolver";
+import { createNearFieldResponseState, solveNearFieldResponse } from "../../Physics/NearFieldResponse";
 import { createFieldSample, FieldProfile, FieldSample } from "../../Physics/FieldSample";
 import { sampleSurfaceField } from "../../Physics/SurfaceFieldAdapter";
 import {
@@ -110,6 +110,7 @@ export class HeroMotion {
         slope: new Vector3(),
         dive: new Vector3(),
         drag: new Vector3(),
+        penetration: new Vector3(),
         boundary: new Vector3(),
         stick: new Vector3(),
         contactN: new Vector3(),
@@ -131,6 +132,7 @@ export class HeroMotion {
         { key: "slope", vector: this._debugVectors.slope, color: "#70e000", radius: 0.0019 },
         { key: "dive", vector: this._debugVectors.dive, color: "#ff8a2b", radius: 0.0018 },
         { key: "drag", vector: this._debugVectors.drag, color: "#ff79c6", radius: 0.0016 },
+        { key: "penetration", vector: this._debugVectors.penetration, color: "#ff4d6d", radius: 0.0018 },
         { key: "boundary", vector: this._debugVectors.boundary, color: "#fbbf24", radius: 0.0020 },
         { key: "stick", vector: this._debugVectors.stick, color: "#ffd166", radius: 0.0018 },
         { key: "contact_n", vector: this._debugVectors.contactN, color: "#fff38d", radius: 0.0019 },
@@ -141,11 +143,10 @@ export class HeroMotion {
 
     private readonly _cameraMotionState: HeroCameraMotionState = {
         selfVelocity: new Vector3(),
-        externalVelocity: new Vector3(),
-        impactVelocity: new Vector3(),
+        worldVelocity: new Vector3(),
         totalVelocity: new Vector3(),
     };
-    private readonly _cameraMotionExternal = new Vector3();
+    private readonly _cameraMotionWorld = new Vector3();
 
     private _motionFolder: FolderApi | null = null;
     private _interactionFolder: FolderApi | null = null;
@@ -165,6 +166,7 @@ export class HeroMotion {
     private _verticalVelocity = 0;
     private readonly _surfaceFieldProfile: FieldProfile = {
         gravity_v: new Vector3(0, -1, 0),
+        near_h: 0.4,
         block_k: 1,
         soft_depth: 0,
         stick_k: 0,
@@ -172,13 +174,14 @@ export class HeroMotion {
         friction_k: 0,
     };
     private readonly _surfaceFieldSample = createFieldSample();
-    private readonly _contactState = createContactSolverState();
+    private readonly _contactState = createNearFieldResponseState();
 
     private _lastJumpLiftV = 0;
     private _lastLiftAccel = 0;
     private readonly _lastGravityVector = new Vector3(0, -1, 0);
     private _lastDiveAccel = 0;
     private _lastDragAccel = 0;
+    private readonly _lastPenetrationAccel = new Vector3();
     private readonly _lastBoundaryAccel = new Vector3();
     private readonly _lastStickAccel = new Vector3();
     private readonly _lastSlopeAccel = new Vector3();
@@ -254,6 +257,7 @@ export class HeroMotion {
             expanded: false,
         });
         fieldFolder.addInput(this.conf.field, "gravity", { label: "gravity", min: 0, max: 30, step: 0.001 }).on("change", onChange);
+        fieldFolder.addInput(this.conf.field, "near_h", { label: "near_h", min: 0.001, max: 5, step: 0.001 }).on("change", onChange);
         fieldFolder.addInput(this.conf.field, "block_k", { label: "block_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
         fieldFolder.addInput(this.conf.field, "soft_depth", { label: "soft_depth", min: 0, max: 5, step: 0.001 }).on("change", onChange);
         fieldFolder.addInput(this.conf.field, "stick_k", { label: "stick_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
@@ -266,6 +270,10 @@ export class HeroMotion {
                 {
                     name: "gravity",
                     desc: "Сила гравитации текущего поля. Для земли сейчас направлена вниз, позже будет приходить из sampler-а пространства.",
+                },
+                {
+                    name: "near_h",
+                    desc: "Ширина near-field зоны над границей. В этой зоне поле уже начинает влиять на тело ещё до жёсткого контакта.",
                 },
                 {
                     name: "block_k",
@@ -571,6 +579,7 @@ export class HeroMotion {
             },
             field: {
                 gravity: 3.8,
+                near_h: 0.4,
                 block_k: 1,
                 soft_depth: 0,
                 stick_k: 0.18,
@@ -628,6 +637,12 @@ export class HeroMotion {
         if (source?.field && typeof source.field === "object") {
             if (source.field.gravity != null) {
                 this.conf.field.gravity = Number(source.field.gravity);
+            }
+            if (source.field.near_h != null) {
+                this.conf.field.near_h = Number(source.field.near_h);
+            }
+            if (source.field.boundary_h != null) {
+                this.conf.field.near_h = Number(source.field.boundary_h);
             }
             if (source.field.block_k != null) {
                 this.conf.field.block_k = Number(source.field.block_k);
@@ -767,6 +782,7 @@ export class HeroMotion {
         this.conf.can_fly = !!this.conf.can_fly;
         this.conf.surface.align_h = Math.max(0.001, this._readNumber(this.conf.surface?.align_h, 0.7));
         this.conf.field.gravity = Math.max(0, this._readNumber(this.conf.field?.gravity, 3.8));
+        this.conf.field.near_h = Math.max(0.001, this._readNumber(this.conf.field?.near_h, 0.4));
         this.conf.field.block_k = clamp01(this._readNumber(this.conf.field?.block_k, 1));
         this.conf.field.soft_depth = Math.max(0, this._readNumber(this.conf.field?.soft_depth, 0));
         this.conf.field.stick_k = clamp01(this._readNumber(this.conf.field?.stick_k, 0.18));
@@ -869,6 +885,7 @@ export class HeroMotion {
         this._lastDragAccel = result.dragAccel;
 
         if (result.groundedIdle) {
+            this._lastPenetrationAccel.set(0, 0, 0);
             this._lastBoundaryAccel.set(0, 0, 0);
             this._lastStickAccel.set(0, 0, 0);
             this._lastSlopeAccel.set(0, 0, 0);
@@ -880,7 +897,7 @@ export class HeroMotion {
 
     private _resolveFieldContact(heroPos: Vector3, fieldSample: FieldSample, delta: number) {
         const velocity = this._tmpRight.set(this._appliedMoveVelocity.x, this._verticalVelocity, this._appliedMoveVelocity.z);
-        solveFieldContact(
+        solveNearFieldResponse(
             heroPos,
             velocity,
             fieldSample,
@@ -899,6 +916,7 @@ export class HeroMotion {
             velocity.z - this._moveVelocity.z,
         );
 
+        this._lastPenetrationAccel.copy(this._contactState.penetration_acc);
         this._lastBoundaryAccel.copy(this._contactState.boundary_acc);
         this._lastStickAccel.copy(this._contactState.stick_acc);
         this._lastSlopeAccel.copy(this._contactState.slope_acc);
@@ -993,6 +1011,7 @@ export class HeroMotion {
 
     private _getSurfaceFieldProfile() {
         this._surfaceFieldProfile.gravity_v.set(0, -Math.max(0, this.conf.field.gravity), 0);
+        this._surfaceFieldProfile.near_h = this.conf.field.near_h;
         this._surfaceFieldProfile.block_k = this.conf.field.block_k;
         this._surfaceFieldProfile.soft_depth = this.conf.field.soft_depth;
         this._surfaceFieldProfile.stick_k = this.conf.field.stick_k;
@@ -1085,6 +1104,7 @@ export class HeroMotion {
         this._debugVectors.slope.copy(this._lastSlopeAccel).multiplyScalar(scale);
         this._debugVectors.dive.copy(this._worldUp).multiplyScalar(-this._lastDiveAccel * scale);
         this._debugVectors.drag.copy(this._worldUp).multiplyScalar(this._lastDragAccel * scale);
+        this._debugVectors.penetration.copy(this._lastPenetrationAccel).multiplyScalar(scale);
         this._debugVectors.boundary.copy(this._lastBoundaryAccel).multiplyScalar(scale);
         this._debugVectors.stick.copy(this._lastStickAccel).multiplyScalar(scale);
         this._debugVectors.contactN.copy(this._lastContactNormalAccel).multiplyScalar(scale);
@@ -1103,8 +1123,7 @@ export class HeroMotion {
 
     private _updateCameraMotionState() {
         const self = this._cameraMotionState.selfVelocity;
-        const external = this._cameraMotionState.externalVelocity;
-        const impact = this._cameraMotionState.impactVelocity;
+        const world = this._cameraMotionState.worldVelocity;
         const total = this._cameraMotionState.totalVelocity;
 
         total.copy(this._totalVelocity);
@@ -1118,20 +1137,10 @@ export class HeroMotion {
             self.y = 0;
         }
 
-        this._cameraMotionExternal
-            .copy(this._surfaceFlowVelocity)
-            .add(this._environmentVelocity)
-            .add(this._inertiaVelocity);
-        external.copy(this._cameraMotionExternal);
-        if (!this._diveHeld && this._verticalVelocity < -0.000001) {
-            external.y += this._verticalVelocity;
+        this._cameraMotionWorld.copy(total).sub(self);
+        if (this._cameraMotionWorld.lengthSq() <= 0.0000001) {
+            this._cameraMotionWorld.set(0, 0, 0);
         }
-
-        const impactScale = Math.max(0.001, this.conf.body.contact_t);
-        impact.copy(this._lastContactNormalAccel)
-            .add(this._lastContactTangentAccel)
-            .add(this._lastBoundaryAccel)
-            .add(this._lastStickAccel)
-            .multiplyScalar(impactScale);
+        world.copy(this._cameraMotionWorld);
     }
 }

@@ -98,3 +98,105 @@
    - inertia transfer,
    - другие пространственные каналы.
 4. Только после стабилизации этого carrier идти в более глубокую unified near-field physics.
+
+## Новое разделение работы
+
+Дальнейшая работа разделяется на два независимых потока:
+
+1. Physics core
+- `FieldSample / FieldProfile`
+- `SurfaceFieldAdapter`
+- `ContactSolver -> NearFieldResponse`
+- `HeroMotion` field response
+
+2. Field render/debug
+- отдельные render objects для field debug;
+- chunk-based surface layers;
+- buffer vectors / axes / node bounds;
+- later particles / instancing.
+
+Подробный split-plan:
+
+- `src/projects/sun_fly/PHYSICS_FIELD_WORK_SPLIT_PLAN.md`
+
+## Что уже сделано в потоке B
+
+- Добавлен `FieldDebugLayout`:
+  - держит main chunk и внутренний `sub_chunk_size = 0.5 * main chunk`.
+- Добавлен `FieldVectorBufferRenderer`:
+  - chunk bounds,
+  - sub-chunk bounds,
+  - axes,
+  - vectors через буферный path.
+- Добавлен `FieldSurfaceLayerRenderer`:
+  - локальный debug chunk вокруг героя,
+  - chunk polygons,
+  - временно CPU-local surface sampling как carrier поверхности,
+  - layered offset вдоль нормали по `field_extent`.
+- `FieldDebugSystem` теперь только координирует эти объекты и GUI.
+- `FieldDebugLayout` дополнительно перестроен под blockfield-привязку:
+  - центр layout двигается относительно героя,
+  - шаг привязки теперь равен `sub_chunk_size = 0.5 * main chunk`,
+  - blockfield-layout отделён от внутреннего sample-resolution.
+- Debug field больше не использует один `cube_resolution` для всех ролей:
+  - `sample_resolution` управляет только volumetric nodes и vector-sampling;
+  - `surface_resolution` управляет только полигональностью layered surface;
+  - `stream_batch_layers` управляет количеством slab-updates за кадр;
+  - `vector_band` ограничивает векторный debug зоной около boundary.
+- `FieldSurfaceLayerRenderer` больше не пересобирает carrier-полигоны на каждый сдвиг центра:
+  - rebuild идёт только при смене chunk size / surface resolution / layer count / extent;
+  - движение героя обновляет только carrier-position и vertex data.
+- Layered surface debug перестроен ближе к физическому near-field:
+  - offsets вдоль normal больше не линейные;
+  - слои уплотняются ближе к boundary и читаются плотнее около середины поля.
+- `FieldNodeVolume` стримится пакетами:
+  - target-center приходит от `FieldDebugLayout`,
+  - update может сдвигать volume сразу по нескольким осям,
+  - за кадр можно достраивать несколько входящих sample-layers вместо одного.
+- `FieldDebug` оформлен по схеме `Config + GuiMeta`:
+  - `src/projects/sun_fly/Physics/FieldDebugConfig.ts`
+  - `src/projects/sun_fly/Physics/FieldDebugGuiMeta.ts`
+- GUI больше не является одним длинным flat-блоком:
+  - `Chunk` группа хранит chunk-oriented настройки и monitors,
+  - `Surface` группа хранит layered surface carrier,
+  - `Vectors` группа хранит временный sample-volume debug.
+- В `Chunk` группе field debug теперь опирается на четыре основных параметра:
+  - `mesh_size` как read-only размер одного world/render chunk-а,
+  - `render_chunk_resolution` как полигональность render chunk-а,
+  - `render_chunk_window` как количество chunk-ов, которые постоянно занимает объект field debug,
+  - `render_chunk_padding` как preload/max shift при переходе через центр.
+- `FieldSurfaceLayerRenderer` больше не строит один local patch:
+  - он держит reusable chunk-slot pool,
+  - источник chunk-координат — `WorldField.activeChunks`,
+  - видимое окно выбирается вокруг `render center chunk`,
+  - размер окна задаётся `render_chunk_window`,
+  - preload ограничивается радиусом этого окна и доступным world window.
+- Для layered surface carrier введён `surface_wireframe`:
+  - можно читать саму сетку полигона поверх field layers,
+  - это приближает debug carrier к чтению `MorphMesh` как chunk-based surface.
+- Толщина layered field debug теперь связана с физикой:
+  - `near_h` остаётся физическим размером near-field зоны,
+  - `extend` — только визуальный множитель debug carrier-а,
+  - итоговый debug extent считается как `near_h * extend`.
+- Для текущего debug surface carrier уточнена semantics mesh:
+  - `extend` не должен менять footprint самой surface mesh-формы;
+  - layered mesh сохраняет форму surface carrier-а;
+  - `extend` меняет только вертикальный разлёт слоёв по `y`.
+- Специальный случай:
+  - при `extend = 0` debug carrier всё равно использует базовый физический размер `near_h`,
+  - то есть `0` читается как “без дополнительного debug-растяжения”, а не как нулевая толщина поля.
+- Surface carrier больше не читает шумный глобальный CPU/path через `sampleHeightWorld()`:
+  - chunk mesh заполняется напрямую из `WorldFieldChunk.heights`,
+  - это делает reusable chunk-slot surface стабильнее при смене assigned chunk key.
+- `axes / nodes / total` временно убраны из активного GUI:
+  - они не считаются текущими основными каналами чтения near-field surface,
+  - но внутренняя поддержка пока не удалена окончательно.
+
+## Что ещё остаётся в потоке B
+
+- vector/node debug всё ещё сидит на временном `FieldNodeVolume`;
+- убрать временную зависимость vector/node debug от `FieldNodeVolume`;
+- перевести spatial/vector sampling на прямое чтение существующих field carriers;
+- добавить `FieldParticleDebugRenderer`;
+- расширить layered surface debug до более полного объёмного field view.
+- вернуть `FieldSurfaceLayerRenderer` с временного CPU-local path на texture/buffer-driven carrier после стабилизации видимого debug.

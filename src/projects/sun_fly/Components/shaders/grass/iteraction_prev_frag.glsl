@@ -73,11 +73,12 @@ void main() {
         vec3 closeColor = vec3(1.0, 0.52, 0.12);
         vec3 peakColor = vec3(1.0, 0.95, 0.58);
         vec3 dirTint = 0.5 + 0.5 * vec3(dir.x, 0.0, dir.y);
+        float debugStrength = pow(clamp(strength, 0.0, 1.0), 0.55);
 
-        color = mix(base, mix(closeColor, openColor, recent), strength);
-        color = mix(color, peakColor, strength * 0.8);
-        color += dirTint * strength * 0.45;
-        alpha = strength * uOpacity;
+        color = mix(base, mix(closeColor, openColor, recent), debugStrength);
+        color = mix(color, peakColor, debugStrength * 0.8);
+        color += dirTint * debugStrength * 0.45;
+        alpha = max(debugStrength, peak * 0.18) * uOpacity;
     } else if (uMode < 1.5) {
         vec2 safeDir = length(dir) > 0.0001 ? normalize(dir) : vec2(0.0);
         color = 0.5 + 0.5 * vec3(safeDir.x, 0.0, safeDir.y);
@@ -95,6 +96,12 @@ void main() {
         color = vec3(data.x, data.y, data.z);
         alpha = max(peak, ageNorm) * uOpacity;
     }
+
+    float frameX = 1.0 - smoothstep(0.0, 0.012, min(vUv.x, 1.0 - vUv.x));
+    float frameY = 1.0 - smoothstep(0.0, 0.012, min(vUv.y, 1.0 - vUv.y));
+    float frameMask = max(frameX, frameY);
+    color = mix(color, vec3(0.18, 0.22, 0.28), frameMask * 0.32);
+    alpha = max(alpha, frameMask * uOpacity * 0.18);
 
     if (alpha <= 0.001) {
         discard;

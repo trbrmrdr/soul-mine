@@ -185,3 +185,173 @@
   - один debug-chunk,
   - внутри него sub-chunk lattice,
   - переход не всем chunk-объёмом, а одним слоем sub-chunks.
+- Зафиксировано новое разделение дальнейшей работы:
+  - отдельный поток `physics core`,
+  - отдельный поток `field render/debug`.
+- Для этого добавлен отдельный план:
+  - `src/projects/sun_fly/PHYSICS_FIELD_WORK_SPLIT_PLAN.md`
+- В split-plan зафиксировано:
+  - physics ведёт `NearFieldResponse` и unified field contract;
+  - render/debug ведёт chunk-based surface layers, buffer vectors и будущие particles;
+  - оба потока должны читать один и тот же field contract, не создавая две разные модели поля.
+- Запущен первый рабочий этап потока `B: field render/debug`.
+- Вынесены отдельные render/data объекты:
+  - `src/projects/sun_fly/Physics/FieldDebugLayout.ts`
+  - `src/projects/sun_fly/Physics/FieldVectorBufferRenderer.ts`
+  - `src/projects/sun_fly/Physics/FieldSurfaceLayerRenderer.ts`
+- `FieldDebugSystem` больше не рисует debug напрямую сам:
+  - он стал координатором GUI и update,
+  - layout / vectors / surface layers теперь отдельные объекты.
+- Для потока B зафиксирован `sub_chunk_size = 0.5 * main chunk`:
+  - layout держит main chunk,
+  - внутренние debug sub-chunks теперь равны половине world chunk size.
+- Первый buffer-path уже включён:
+  - границы chunk/sub-chunk рисуются через `LineSegments + BufferGeometry`,
+  - оси рисуются через отдельный буферный path,
+  - vectors `gravity / flow / boundary / slope / total` больше не создаются как отдельные cylinder/sphere mesh-объекты.
+- Добавлен первый `surface layer` renderer поверх active world chunks:
+  - использует height texture и uniform-контракт `WorldField`,
+  - строит polygon layers по chunk-геометрии,
+  - смещает слои вдоль нормали поверхности,
+  - визуализирует толщину поля через `field_extent` и `surface_layer_count`.
+- На этом шаге heavy mesh-debug убран из main render-path `FieldDebugSystem`, но `FieldNodeVolume` пока ещё остаётся временным data-source для vector/node debug.
+- После первой проверки debug surface-path перестроен:
+  - surface layers теперь рисуются не по всему окну active world chunks,
+  - а по одному локальному debug-chunk вокруг героя.
+- Центр debug layout теперь:
+  - не сидит на старом main-chunk snap,
+  - а двигается блочно по шагу `main_chunk_size / cube_resolution`,
+  - тем самым сетка и surface layers подстраиваются относительно позиции героя.
+- Визуальный carrier поля теперь читается так:
+  - один локальный debug chunk,
+  - внутри него sub-chunk grid,
+  - layered surfaces по `field_extent`,
+  - все эти элементы двигаются вместе с локальной блочной привязкой героя.
+- Для стабилизации видимого debug surface `FieldSurfaceLayerRenderer` временно переведён на CPU-local polygon path:
+  - локальный chunk остаётся отдельным render object,
+  - высота и нормаль читаются из текущего `WorldField`,
+  - layered surfaces строятся как реальные полигоны вокруг boundary,
+  - смещение слоёв идёт вдоль normal.
+- Это временный шаг потока B, чтобы surface debug был гарантированно видим до следующего возврата к texture/buffer-driven carrier path.
+- Поток B перестроен под blockfield-схему:
+  - один `cube_resolution` больше не управляет сразу всем debug;
+  - введены раздельные параметры:
+    - `sample_resolution` для volumetric node-sampling,
+    - `surface_resolution` для полигональности layered surface,
+    - `stream_batch_layers` для пакетного slab-streaming,
+    - `vector_band` для ограничения видимых векторов near-boundary зоной.
+- `FieldDebugLayout` больше не снапается по `sample_resolution`:
+  - шаг привязки layout теперь равен `sub_chunk_size = 0.5 * main chunk`,
+  - это выравнивает carrier-debug по blockfield-сетке, а не по внутренним sample-cell.
+- `FieldSurfaceLayerRenderer` больше не rebuild-ится на каждый сдвиг центра героя:
+  - rebuild теперь зависит только от размеров/разрешения/числа слоёв,
+  - при движении обновляются только carrier-позиция и vertex data.
+- Layer offsets поля больше не распределяются линейно:
+  - слои уплотняются ближе к boundary,
+  - это делает `field_extent` визуально ближе к физическому near-field, а не к далёким “колпакам” сверху и снизу.
+- `FieldNodeVolume` больше не стримится только по одной доминирующей оси и по одному слою:
+  - update получает target-center от `FieldDebugLayout`,
+  - slab-streaming теперь идёт пакетами по `x / y / z`,
+  - за один кадр можно дозалить несколько входящих sample-layers.
+- Векторный debug теперь можно ограничивать зоной около границы:
+  - `vector_band` отсекает дальние nodes по `abs(phi)`,
+  - визуально это помогает читать именно те силы, которые реально влияют на героя в near-field.
+- `FieldDebug` переведён на `Config + GuiMeta` оформление под новые правила tweakpane:
+  - добавлен `src/projects/sun_fly/Physics/FieldDebugConfig.ts`,
+  - добавлен `src/projects/sun_fly/Physics/FieldDebugGuiMeta.ts`,
+  - runtime `FieldDebugSystem` больше не хранит inline descriptions и defaults.
+- GUI `Field debug` разбит на локальные группы с `Info`:
+  - `Chunk`,
+  - `Surface`,
+  - `Vectors`.
+- В `Chunk` группе добавлены chunk-oriented настройки и live info:
+  - `project_chunk_size` как monitor размера базового world chunk,
+  - `render_chunk_resolution` как полигональность debug render chunk,
+  - `render_chunk_padding` как preload-радиус render-window вокруг центрального чанка.
+- `FieldSurfaceLayerRenderer` перестроен с одного local chunk patch на persistent chunk-slot pool:
+  - источник теперь `WorldField.activeChunks`,
+  - видимое окно выбирается по `render_chunk_padding`,
+  - число видимых debug chunks ограничивается доступным world window,
+  - surface slots переиспользуются без полного rebuild при каждом переходе центра.
+- Для surface debug добавлен `surface_wireframe`:
+  - layered field surface теперь можно смотреть как сетку полигона carrier-а,
+  - это помогает читать плотность меша и ширину field layers рядом с `MorphMesh`.
+- Сборка проекта после chunk-slot и GUI-рефакторинга проходит:
+  - `npm run build` завершился успешно.
+- `FieldDebug` уточнён под реальные текущие требования render/debug:
+  - добавлен `render_chunk_window` как число chunk-ов, которые постоянно занимает сам debug object (`1 / 3 / 5 / ...`);
+  - `render_chunk_padding` больше не трактуется как размер видимого окна, а как preload / max chunk-step при переходе через центр;
+  - эффективный preload жёстко ограничивается радиусом `render_chunk_window`.
+- В `Chunk` группе tweakpane теперь читаются именно нужные пользователю величины:
+  - `mesh_size` — размер одного mesh chunk из общей chunk-системы проекта;
+  - `mesh_chunks` — сколько chunk-ов занимает сам field debug object;
+  - `preload` — сколько chunk-слоёв можно продвинуть за переход из центра без полной пересборки carrier-а.
+- `FieldSurfaceLayerRenderer` перестроен ещё раз:
+  - surface slots по-прежнему переиспользуются, но окно теперь выбирается по `render_chunk_window`,
+  - render center движется к world center chunk step-by-step с ограничением по preload,
+  - это приближает поведение chunk-surface к chunk streaming, а не к мгновенному full-window jump.
+- Шумный surface carrier path исправлен:
+  - layered surface больше не читает высоту через глобальный `sampleHeightWorld()`/surface texture carrier,
+  - chunk mesh теперь заполняется напрямую из стабильных `WorldFieldChunk.heights`,
+  - normal тоже считается от chunk-local sample path,
+  - это убирает лишний шум при переassign reusable chunk slots.
+- Толщина debug surface теперь привязана к физике:
+  - `near_h` из `HeroMotion.field` показывается в `Surface` группе как read-only monitor,
+  - `extend` теперь работает как визуальный множитель,
+  - итоговая debug-толщина поля считается как `near_h * extend`.
+- Из активного GUI временно убраны:
+  - `axes`,
+  - `nodes`,
+  - `total`.
+  Эти каналы оставлены в коде как fallback/debug internals, но не торчат в основном tweakpane потока B.
+- Важно: задача
+  - `Перевести vector/node debug с временного FieldNodeVolume на прямое чтение world field carriers / textures / buffers`
+  по-прежнему не выполнена.
+  Сейчас surface carrier уже читает world chunks напрямую, но vector/node debug всё ещё сидит на временном `FieldNodeVolume`.
+- Исправлена текущая semantics `extend` и surface mesh:
+  - `extend` больше не меняет footprint/форму самого layered mesh;
+  - теперь `extend` влияет только на вертикальный разлёт слоёв вокруг surface carrier.
+- Базовый размер field debug по высоте теперь идёт от физического `near_h`:
+  - при `extend = 0` debug всё равно использует базовый физический размер `near_h`,
+  - при `extend != 0` итоговая толщина считается как `near_h * extend`.
+- `FieldSurfaceLayerRenderer` больше не смещает vertices по `x / z` через normal-offset:
+  - каждый слой сохраняет ту же mesh-форму поверхности,
+  - меняется только `y`-смещение слоя относительно chunk-local height.
+- Это исправляет текущую проблему:
+  - при увеличении `extend` слои должны расходиться,
+  - но сам mesh carrier поверхности не должен визуально “ломаться” и менять свою форму.
+- Запущен поток `A: physics core`.
+- В field contract добавлены:
+  - `near_h` — ширина активной near-field зоны у границы;
+  - `boundary_w` — текущий вес близости к границе, считаемый от `phi`.
+- `SurfaceFieldAdapter` теперь заполняет `near_h` и `boundary_w` прямо в `FieldSample`.
+- Введён новый runtime solver:
+  - `src/projects/sun_fly/Physics/NearFieldResponse.ts`
+- `NearFieldResponse` сейчас уже делает первый рабочий near-field шаг:
+  - response начинается не только при пересечении поверхности,
+  - normal-block, stick, slope и drag масштабируются весом `boundary_w`,
+  - глубокая пенетрация всё ещё стабилизируется отдельной численной correction.
+- `src/projects/sun_fly/Physics/ContactSolver.ts` оставлен как compatibility-layer и переадресует старые импорты в `NearFieldResponse`.
+- `HeroMotion` переведён на `NearFieldResponse`:
+  - добавлен GUI/конфиг `field.near_h`,
+  - сохранено legacy-чтение `field.boundary_h`,
+  - runtime героя теперь читает active near-field zone из field profile.
+- Это ещё не финальная unified near-field модель, но это уже первый рабочий runtime-переход от чистого contact solver к response от `phi`.
+- Сборка проекта после этого шага проходит:
+  - `npm run build` завершился успешно.
+
+## 2026-04-15 — поток A: уточнение NearFieldResponse semantics
+
+- `src/projects/sun_fly/Physics/NearFieldResponse.ts`
+- `src/projects/sun_fly/Components/Hero/HeroMotion.ts`
+- `NearFieldResponse` уточнён как более честный runtime-контракт:
+  - добавлены отдельные state-флаги `near / in_contact / inside / on_surface / penetrating`,
+  - добавлены `penetration_depth` и `support_w`,
+  - deep penetration correction вынесена в отдельный `penetration_acc`, чтобы не смешивать численную стабилизацию с обычным boundary-response.
+- Нормальный block у границы теперь считается по относительной скорости тела к `flow_v`, а не только по абсолютной world-скорости.
+- `grounded` теперь завязан не просто на `contact_w`, а на support-semantics:
+  - контакт должен реально поддерживать тело со стороны поля,
+  - проверка идёт через `support_w` и relative normal velocity.
+- В `HeroMotion` добавлен отдельный debug-вектор `penetration`:
+  - теперь видно, где тело реально толкнул near-field response,
+  - а где была только численная коррекция глубокой пенетрации.

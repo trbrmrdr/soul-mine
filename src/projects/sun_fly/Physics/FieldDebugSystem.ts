@@ -1,50 +1,58 @@
-import {
-    Color,
-    ColorRepresentation,
-    CylinderGeometry,
-    Group,
-    Mesh,
-    MeshBasicMaterial,
-    Object3D,
-    SphereGeometry,
-    Vector3,
-} from "three";
+import { Group, Vector3 } from "three";
 import { FolderApi } from "tweakpane";
 
+import { addConfigDescriptionList } from "../../../base/tweakpane/TweakpaneTools";
 import { WorldField } from "../Components/WorldField/WorldField";
+import { FieldDebugConfig, createFieldDebugConfig, normalizeFieldDebugConfig, saveFieldDebugConfig } from "./FieldDebugConfig";
+import {
+    FIELD_DEBUG_CHUNK_INFO,
+    FIELD_DEBUG_CHUNK_MONITORS,
+    FIELD_DEBUG_ROOT_INFO,
+    FIELD_DEBUG_SURFACE_INFO,
+    FIELD_DEBUG_VECTOR_INFO,
+} from "./FieldDebugGuiMeta";
 import { options } from "../options";
+import { FieldDebugLayout } from "./FieldDebugLayout";
 import { FieldProfile } from "./FieldSample";
-import { FieldNodeSample, FieldNodeVolume } from "./FieldNodeVolume";
+import { FieldNodeVolume } from "./FieldNodeVolume";
+import { FieldSurfaceLayerRenderer } from "./FieldSurfaceLayerRenderer";
+import { FieldVectorBufferRenderer } from "./FieldVectorBufferRenderer";
 
-export type FieldDebugConfig = {
-    enable: boolean;
-    cube_resolution: number;
-    vector_scale: number;
-    point_size: number;
-    show_chunk_bounds: boolean;
-    show_gravity: boolean;
-    show_flow: boolean;
-    show_boundary: boolean;
-    show_slope: boolean;
-    show_total: boolean;
+type FieldDebugChunkRuntime = {
+    mesh_chunk_size: number;
+    world_window_size: number;
+    mesh_window_size: number;
+    effective_padding: number;
+    visible_chunk_count: number;
 };
 
-const _outsideColor = new Color("#4cc9f0");
-const _insideColor = new Color("#ff8a65");
-const _surfaceColor = new Color("#fff3b0");
-const _nodeColor = new Color();
+type FieldDebugSurfaceRuntime = {
+    near_h: number;
+    debug_extent: number;
+};
 
 export class FieldDebugSystem extends Group {
     readonly worldField: WorldField;
     readonly config: FieldDebugConfig;
 
-    private readonly _pointGroup = new Group();
-    private readonly _vectorGroup = new Group();
-    private readonly _chunkGroup = new Group();
+    private readonly _layout: FieldDebugLayout;
     private readonly _volume: FieldNodeVolume;
+    private readonly _surfaceRenderer: FieldSurfaceLayerRenderer;
+    private readonly _vectorRenderer = new FieldVectorBufferRenderer();
     private readonly _tmpRootShift = new Vector3();
+    private readonly _chunkRuntime: FieldDebugChunkRuntime = {
+        mesh_chunk_size: 0,
+        world_window_size: 0,
+        mesh_window_size: 0,
+        effective_padding: 0,
+        visible_chunk_count: 0,
+    };
+    private readonly _surfaceRuntime: FieldDebugSurfaceRuntime = {
+        near_h: 0.4,
+        debug_extent: 0.4,
+    };
     private _folder: FolderApi | null = null;
-    private _renderStateKey = "";
+    private readonly _profileProvider: () => FieldProfile | null | undefined;
 
     constructor(
         worldField: WorldField,
@@ -54,14 +62,13 @@ export class FieldDebugSystem extends Group {
         super();
         this.name = "FieldDebugSystem";
         this.worldField = worldField;
-        this.config = this._readConfig();
-        this._normalizeConfig();
-        this._volume = new FieldNodeVolume(
-            worldField,
-            profileProvider,
-            anchorProvider,
-        );
-        this.add(this._chunkGroup, this._pointGroup, this._vectorGroup);
+        this.config = createFieldDebugConfig(worldField);
+        this._profileProvider = profileProvider;
+        this._layout = new FieldDebugLayout(worldField, anchorProvider);
+        this._volume = new FieldNodeVolume(worldField, profileProvider, anchorProvider);
+        this._surfaceRenderer = new FieldSurfaceLayerRenderer(worldField);
+
+        this.add(this._surfaceRenderer, this._vectorRenderer);
     }
 
     initGUI() {
@@ -72,20 +79,97 @@ export class FieldDebugSystem extends Group {
             expanded: false,
         });
         const onChange = () => {
-            this._normalizeConfig();
-            options.Set("-field_debug_config", this.config);
+            normalizeFieldDebugConfig(this.worldField, this.config);
+            saveFieldDebugConfig(this.worldField, this.config);
         };
 
         folder.addInput(this.config, "enable", { label: "enable" }).on("change", onChange);
-        folder.addInput(this.config, "cube_resolution", { label: "cube_res", min: 1, max: 24, step: 1 }).on("change", onChange);
-        folder.addInput(this.config, "vector_scale", { label: "vec_scale", min: 0, max: 4, step: 0.001 }).on("change", onChange);
-        folder.addInput(this.config, "point_size", { label: "point_size", min: 0.001, max: 0.2, step: 0.001 }).on("change", onChange);
-        folder.addInput(this.config, "show_chunk_bounds", { label: "chunk" }).on("change", onChange);
-        folder.addInput(this.config, "show_gravity", { label: "gravity" }).on("change", onChange);
-        folder.addInput(this.config, "show_flow", { label: "flow" }).on("change", onChange);
-        folder.addInput(this.config, "show_boundary", { label: "boundary" }).on("change", onChange);
-        folder.addInput(this.config, "show_slope", { label: "slope" }).on("change", onChange);
-        folder.addInput(this.config, "show_total", { label: "total" }).on("change", onChange);
+        addConfigDescriptionList({
+            folder,
+            expanded: false,
+            items: FIELD_DEBUG_ROOT_INFO,
+        });
+
+        const chunkFolder = folder.addFolder({
+            title: "Chunk",
+            expanded: false,
+        });
+        chunkFolder.addMonitor(this._chunkRuntime, "mesh_chunk_size", {
+            label: "mesh_size",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(3),
+        });
+        chunkFolder.addInput(this.config, "render_chunk_resolution", {
+            label: "chunk_res",
+            min: 2,
+            max: 256,
+            step: 1,
+        }).on("change", onChange);
+        chunkFolder.addInput(this.config, "render_chunk_window", {
+            label: "mesh_chunks",
+            min: 1,
+            max: 31,
+            step: 2,
+        }).on("change", onChange);
+        chunkFolder.addInput(this.config, "render_chunk_padding", {
+            label: "preload",
+            min: 0,
+            max: 8,
+            step: 1,
+        }).on("change", onChange);
+        chunkFolder.addInput(this.config, "show_chunk_bounds", { label: "chunk" }).on("change", onChange);
+        chunkFolder.addInput(this.config, "show_sub_chunks", { label: "sub_chunks" }).on("change", onChange);
+        addConfigDescriptionList({
+            folder: chunkFolder,
+            expanded: false,
+            items: FIELD_DEBUG_CHUNK_INFO,
+            model: this._chunkRuntime,
+            monitors: FIELD_DEBUG_CHUNK_MONITORS,
+        });
+
+        const surfaceFolder = folder.addFolder({
+            title: "Surface",
+            expanded: false,
+        });
+        surfaceFolder.addInput(this.config, "show_surface_layers", { label: "surface" }).on("change", onChange);
+        surfaceFolder.addInput(this.config, "surface_wireframe", { label: "wireframe" }).on("change", onChange);
+        surfaceFolder.addInput(this.config, "surface_layer_count", { label: "layers", min: 1, max: 12, step: 1 }).on("change", onChange);
+        surfaceFolder.addMonitor(this._surfaceRuntime, "near_h", {
+            label: "near_h",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(3),
+        });
+        surfaceFolder.addInput(this.config, "field_extent_mul", { label: "extend", min: 0.01, max: 20, step: 0.01 }).on("change", onChange);
+        surfaceFolder.addMonitor(this._surfaceRuntime, "debug_extent", {
+            label: "mesh_h",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(3),
+        });
+        surfaceFolder.addInput(this.config, "surface_opacity", { label: "surface_op", min: 0.01, max: 1, step: 0.01 }).on("change", onChange);
+        addConfigDescriptionList({
+            folder: surfaceFolder,
+            expanded: false,
+            items: FIELD_DEBUG_SURFACE_INFO,
+        });
+
+        const vectorFolder = folder.addFolder({
+            title: "Vectors",
+            expanded: false,
+        });
+        vectorFolder.addInput(this.config, "sample_resolution", { label: "sample_res", min: 1, max: 32, step: 1 }).on("change", onChange);
+        vectorFolder.addInput(this.config, "vector_scale", { label: "vec_scale", min: 0, max: 4, step: 0.001 }).on("change", onChange);
+        vectorFolder.addInput(this.config, "vector_band", { label: "vec_band", min: 0, max: 10, step: 0.01 }).on("change", onChange);
+        vectorFolder.addInput(this.config, "point_size", { label: "point_size", min: 0.001, max: 0.2, step: 0.001 }).on("change", onChange);
+        vectorFolder.addInput(this.config, "show_gravity", { label: "gravity" }).on("change", onChange);
+        vectorFolder.addInput(this.config, "show_flow", { label: "flow" }).on("change", onChange);
+        vectorFolder.addInput(this.config, "show_boundary", { label: "boundary" }).on("change", onChange);
+        vectorFolder.addInput(this.config, "show_slope", { label: "slope" }).on("change", onChange);
+        addConfigDescriptionList({
+            folder: vectorFolder,
+            expanded: false,
+            items: FIELD_DEBUG_VECTOR_INFO,
+        });
+
         return folder;
     }
 
@@ -95,59 +179,51 @@ export class FieldDebugSystem extends Group {
         if (!isVisible) return;
 
         this._updateRootTransform();
+        this._layout.update();
+        this._updateChunkRuntime();
+        this._updateSurfaceRuntime();
+
+        const layout = this._layout.getState();
         this._volume.update({
-            local_chunk_size: this._getInnerSectorChunkSize(),
-            cube_resolution: this.config.cube_resolution,
+            local_chunk_size: layout.main_chunk_size,
+            sample_resolution: this.config.sample_resolution,
+            target_center_field_x: layout.center_field_x,
+            target_center_local_y: layout.center_local_y,
+            target_center_field_z: layout.center_field_z,
+            stream_batch_layers: Math.max(1, (this._chunkRuntime.effective_padding + 1) * 2),
         });
 
-        const nextStateKey = this._getRenderStateKey();
-        if (nextStateKey !== this._renderStateKey) {
-            this._rebuild();
-            this._renderStateKey = nextStateKey;
-        }
+        this._surfaceRenderer.updateFromWorld({
+            show_surface_layers: this.config.show_surface_layers,
+            render_chunk_resolution: this.config.render_chunk_resolution,
+            render_chunk_window: this.config.render_chunk_window,
+            render_chunk_padding: this.config.render_chunk_padding,
+            surface_wireframe: this.config.surface_wireframe,
+            surface_layer_count: this.config.surface_layer_count,
+            field_extent: this._surfaceRuntime.debug_extent,
+            surface_opacity: this.config.surface_opacity,
+        });
+
+        this._vectorRenderer.update(layout, this._volume, {
+            point_size: this.config.point_size,
+            vector_scale: this.config.vector_scale,
+            vector_band: this.config.vector_band,
+            show_chunk_bounds: this.config.show_chunk_bounds,
+            show_sub_chunks: this.config.show_sub_chunks,
+            show_axes: this.config.show_axes,
+            show_nodes: this.config.show_nodes,
+            show_gravity: this.config.show_gravity,
+            show_flow: this.config.show_flow,
+            show_boundary: this.config.show_boundary,
+            show_slope: this.config.show_slope,
+            show_total: this.config.show_total,
+        });
     }
 
     dispose() {
-        this._clearGroup(this._chunkGroup);
-        this._clearGroup(this._pointGroup);
-        this._clearGroup(this._vectorGroup);
+        this._surfaceRenderer.dispose();
+        this._vectorRenderer.dispose();
         this.removeFromParent();
-        this._renderStateKey = "";
-    }
-
-    private _readConfig(): FieldDebugConfig {
-        const stored = options.Read("-field_debug_config", null, true) ?? {};
-        return {
-            enable: stored.enable === true,
-            cube_resolution: Number.isFinite(Number(stored.cube_resolution))
-                ? Number(stored.cube_resolution)
-                : 4,
-            vector_scale: Number.isFinite(Number(stored.vector_scale))
-                ? Number(stored.vector_scale)
-                : 0.18,
-            point_size: Number.isFinite(Number(stored.point_size))
-                ? Number(stored.point_size)
-                : 0.02,
-            show_chunk_bounds: stored.show_chunk_bounds !== false,
-            show_gravity: stored.show_gravity !== false,
-            show_flow: stored.show_flow === true,
-            show_boundary: stored.show_boundary === true || stored.show_boundary == null,
-            show_slope: stored.show_slope === true,
-            show_total: stored.show_total === true,
-        };
-    }
-
-    private _normalizeConfig() {
-        this.config.enable = this.config.enable === true;
-        this.config.cube_resolution = Math.max(1, Math.floor(Number(this.config.cube_resolution) || 1));
-        this.config.vector_scale = Math.max(0, Number(this.config.vector_scale) || 0);
-        this.config.point_size = Math.max(0.001, Number(this.config.point_size) || 0.02);
-        this.config.show_chunk_bounds = this.config.show_chunk_bounds !== false;
-        this.config.show_gravity = this.config.show_gravity === true;
-        this.config.show_flow = this.config.show_flow === true;
-        this.config.show_boundary = this.config.show_boundary === true;
-        this.config.show_slope = this.config.show_slope === true;
-        this.config.show_total = this.config.show_total === true;
     }
 
     private _updateRootTransform() {
@@ -159,188 +235,34 @@ export class FieldDebugSystem extends Group {
         );
     }
 
-    private _getRenderStateKey() {
-        const chunk = this._volume.getChunkState();
-        return [
-            this._volume.getStateKey(),
-            this._getInnerSectorChunkSize().toFixed(6),
-            this.config.vector_scale.toFixed(6),
-            this.config.point_size.toFixed(6),
-            this.config.show_chunk_bounds ? 1 : 0,
-            this.config.show_gravity ? 1 : 0,
-            this.config.show_flow ? 1 : 0,
-            this.config.show_boundary ? 1 : 0,
-            this.config.show_slope ? 1 : 0,
-            this.config.show_total ? 1 : 0,
-            chunk.chunk_index_x,
-            chunk.chunk_index_y,
-            chunk.chunk_index_z,
-        ].join("|");
-    }
-
-    private _getInnerSectorChunkSize() {
-        // Field debug volume is anchored to one inner 1x1 sector of the same base grid
-        // that MorphMesh uses for its center square.
-        return Math.max(0.25, Number(this.worldField.chunkConfig.chunkSize) || 1);
-    }
-
-    private _rebuild() {
-        this._clearGroup(this._chunkGroup);
-        this._clearGroup(this._pointGroup);
-        this._clearGroup(this._vectorGroup);
-
-        const chunk = this._volume.getChunkState();
-        if (this.config.show_chunk_bounds) {
-            this._chunkGroup.add(
-                this._makeBoxByCenter(
-                    new Vector3(chunk.center_field_x, chunk.center_local_y, chunk.center_field_z),
-                    chunk.size,
-                    "#2fd0ff",
-                    0.0016,
-                )
-            );
-        }
-
-        this._volume.getNodes().forEach((node) => {
-            this._pointGroup.add(this._makeNodePoint(node));
-            if (this.config.show_gravity) {
-                this._pushVector(node.position_local, node.gravity_v, "#ff5c5c");
-            }
-            if (this.config.show_flow) {
-                this._pushVector(node.position_local, node.flow_v, "#b744ff");
-            }
-            if (this.config.show_boundary) {
-                this._pushVector(node.position_local, node.boundary_v, "#ffd166");
-            }
-            if (this.config.show_slope) {
-                this._pushVector(node.position_local, node.slope_v, "#70e000");
-            }
-            if (this.config.show_total) {
-                this._pushVector(node.position_local, node.total_v, "#ffffff");
+    private _updateChunkRuntime() {
+        const worldWindowSize = Math.max(1, Number(this.worldField.chunkDebug.windowSize) || 1);
+        const worldPadding = Math.max(0, Math.floor((worldWindowSize - 1) * 0.5));
+        const meshWindowSize = Math.max(1, Number(this.config.render_chunk_window) || 1);
+        const meshPadding = Math.max(0, Math.floor((meshWindowSize - 1) * 0.5));
+        const effectivePadding = Math.min(worldPadding, meshPadding, Math.max(0, this.config.render_chunk_padding));
+        let visibleChunkCount = 0;
+        this.worldField.activeChunks.forEach((chunk) => {
+            if (
+                Math.abs(chunk.chunkX - this.worldField.chunkDebug.centerChunkX) <= meshPadding &&
+                Math.abs(chunk.chunkZ - this.worldField.chunkDebug.centerChunkZ) <= meshPadding
+            ) {
+                visibleChunkCount++;
             }
         });
+
+        this._chunkRuntime.mesh_chunk_size = Math.max(0.25, Number(this.worldField.chunkConfig.chunkSize) || 1);
+        this._chunkRuntime.world_window_size = worldWindowSize;
+        this._chunkRuntime.mesh_window_size = meshWindowSize;
+        this._chunkRuntime.effective_padding = effectivePadding;
+        this._chunkRuntime.visible_chunk_count = visibleChunkCount;
     }
 
-    private _makeNodePoint(node: FieldNodeSample) {
-        _nodeColor.copy(node.inside ? _insideColor : _outsideColor).lerp(_surfaceColor, node.surface_w);
-        const circleScale = Math.max(0.05, Number(options.base?.debugDraw?.circle_s) || 1);
-        const radius = this.config.point_size * circleScale * (0.35 + node.surface_w * 1.35);
-        const opacity = 0.12 + node.surface_w * 0.78;
-
-        const point = new Mesh(
-            new SphereGeometry(radius, 8, 6),
-            new MeshBasicMaterial({
-                color: _nodeColor.clone(),
-                depthTest: false,
-                transparent: true,
-                opacity,
-            }),
-        );
-        point.position.copy(node.position_local);
-        return point;
-    }
-
-    private _pushVector(origin: Vector3, vector: Vector3, color: ColorRepresentation) {
-        if (vector.lengthSq() <= 0.0000001 || this.config.vector_scale <= 0) return;
-        const target = origin.clone().add(vector.clone().multiplyScalar(this.config.vector_scale));
-        this._vectorGroup.add(this._makeVectorCarrier(origin, target, color));
-    }
-
-    private _makeBoxByCenter(center: Vector3, size: number, color: ColorRepresentation, radius: number) {
-        const half = size * 0.5;
-        const corners = [
-            new Vector3(center.x - half, center.y - half, center.z - half),
-            new Vector3(center.x + half, center.y - half, center.z - half),
-            new Vector3(center.x + half, center.y - half, center.z + half),
-            new Vector3(center.x - half, center.y - half, center.z + half),
-            new Vector3(center.x - half, center.y + half, center.z - half),
-            new Vector3(center.x + half, center.y + half, center.z - half),
-            new Vector3(center.x + half, center.y + half, center.z + half),
-            new Vector3(center.x - half, center.y + half, center.z + half),
-        ];
-        const edges: [number, number][] = [
-            [0, 1], [1, 2], [2, 3], [3, 0],
-            [4, 5], [5, 6], [6, 7], [7, 4],
-            [0, 4], [1, 5], [2, 6], [3, 7],
-        ];
-
-        const group = new Group();
-        edges.forEach(([fromIndex, toIndex]) => {
-            group.add(this._makeVectorCarrier(corners[fromIndex], corners[toIndex], color, radius, 0));
-        });
-        return group;
-    }
-
-    private _makeVectorCarrier(
-        from: Vector3,
-        to: Vector3,
-        color: ColorRepresentation,
-        radiusOverride?: number,
-        tipScale = 1,
-    ) {
-        const group = new Group();
-        const lineScale = Math.max(0.05, Number(options.base?.debugDraw?.line_w) || 1);
-        const pointScale = Math.max(0.05, Number(options.base?.debugDraw?.circle_s) || 1);
-        const direction = to.clone().sub(from);
-        const length = direction.length();
-        if (length <= 0.000001) {
-            return group;
-        }
-
-        const radius = radiusOverride != null
-            ? Math.max(0.0005, radiusOverride * lineScale)
-            : Math.max(0.0008, this.config.point_size * 0.24 * lineScale);
-        const center = from.clone().add(direction.clone().multiplyScalar(0.5));
-        const line = new Mesh(
-            new CylinderGeometry(radius, radius, length, 6),
-            new MeshBasicMaterial({
-                color,
-                depthTest: false,
-                transparent: true,
-                opacity: 0.92,
-            }),
-        );
-        line.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), direction.normalize());
-        line.position.copy(center);
-        group.add(line);
-
-        if (tipScale > 0) {
-            const tip = new Mesh(
-                new SphereGeometry(Math.max(0.0015, this.config.point_size * 0.45 * pointScale * tipScale), 8, 6),
-                new MeshBasicMaterial({
-                    color: new Color(color),
-                    depthTest: false,
-                    transparent: true,
-                    opacity: 0.95,
-                }),
-            );
-            tip.position.copy(to);
-            group.add(tip);
-        }
-
-        return group;
-    }
-
-    private _clearGroup(group: Group) {
-        while (group.children.length) {
-            const child = group.children[group.children.length - 1];
-            group.remove(child);
-            this._disposeObject(child);
-        }
-    }
-
-    private _disposeObject(obj: Object3D) {
-        obj.traverse((it: Object3D) => {
-            //@ts-ignore
-            it.geometry?.dispose?.();
-            //@ts-ignore
-            if (Array.isArray(it.material)) {
-                //@ts-ignore
-                it.material.forEach(material => material?.dispose?.());
-                return;
-            }
-            //@ts-ignore
-            it.material?.dispose?.();
-        });
+    private _updateSurfaceRuntime() {
+        const nearH = Math.max(0.001, Number(this._profileProvider?.()?.near_h) || 0.001);
+        this._surfaceRuntime.near_h = nearH;
+        const extend = Number(this.config.field_extent_mul) || 0;
+        const extentScale = Math.abs(extend) <= 0.000001 ? 1 : Math.max(0, extend);
+        this._surfaceRuntime.debug_extent = nearH * extentScale;
     }
 }

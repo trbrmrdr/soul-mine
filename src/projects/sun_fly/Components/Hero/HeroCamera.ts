@@ -35,8 +35,7 @@ type HeroCameraCollisionDebugSample = {
 };
 
 type HeroCameraForceFollowChannelConfig = {
-    gain: number;
-    max_offset: number;
+    react_k: number;
     follow_t: number;
     curve: Curve4;
     curve_preset: CurvePresetName;
@@ -45,11 +44,9 @@ type HeroCameraForceFollowChannelConfig = {
 type HeroCameraForceFollowDebugState = {
     orbitBase: Vector3;
     self: Vector3;
-    external: Vector3;
-    impact: Vector3;
+    world: Vector3;
     selfOffset: Vector3;
-    externalOffset: Vector3;
-    impactOffset: Vector3;
+    worldOffset: Vector3;
     totalOffset: Vector3;
 };
 
@@ -90,25 +87,16 @@ export class HeroCamera {
             debug: false,
             vector_scale: 0.08,
             self: {
-                gain: 0.055,
-                max_offset: 0.52,
+                react_k: 1,
                 follow_t: 0.06,
                 curve: cloneCurve(CURVE_PRESETS.ease_out),
                 curve_preset: "ease_out" as CurvePresetName,
             },
-            external: {
-                gain: 0.034,
-                max_offset: 0.34,
-                follow_t: 0.16,
+            world: {
+                react_k: 0.5,
+                follow_t: 0.18,
                 curve: cloneCurve(CURVE_PRESETS.ease_in_out),
                 curve_preset: "ease_in_out" as CurvePresetName,
-            },
-            impact: {
-                gain: 0.018,
-                max_offset: 0.42,
-                follow_t: 0.24,
-                curve: cloneCurve(CURVE_PRESETS.ease_in),
-                curve_preset: "ease_in" as CurvePresetName,
             },
         },
         collision: {
@@ -155,26 +143,20 @@ export class HeroCamera {
     private readonly _debugRight = new Vector3();
     private readonly _debugUp = new Vector3();
     private readonly _forceSelfOffset = new Vector3();
-    private readonly _forceExternalOffset = new Vector3();
-    private readonly _forceImpactOffset = new Vector3();
+    private readonly _forceWorldOffset = new Vector3();
     private readonly _forceTotalOffset = new Vector3();
     private readonly _forceSelfSource = new Vector3();
-    private readonly _forceExternalSource = new Vector3();
-    private readonly _forceImpactSource = new Vector3();
+    private readonly _forceWorldSource = new Vector3();
     private readonly _forceFollowDebug = {
         self_mag: 0,
-        external_mag: 0,
-        impact_mag: 0,
+        world_mag: 0,
         offset_mag: 0,
         self_x: 0,
         self_y: 0,
         self_z: 0,
-        external_x: 0,
-        external_y: 0,
-        external_z: 0,
-        impact_x: 0,
-        impact_y: 0,
-        impact_z: 0,
+        world_x: 0,
+        world_y: 0,
+        world_z: 0,
         offset_x: 0,
         offset_y: 0,
         offset_z: 0,
@@ -191,8 +173,7 @@ export class HeroCamera {
     private _cameraFolder: FolderApi | null = null;
     private _followCurveControl: CustomBezierControl | null = null;
     private _forceSelfCurveControl: CustomBezierControl | null = null;
-    private _forceExternalCurveControl: CustomBezierControl | null = null;
-    private _forceImpactCurveControl: CustomBezierControl | null = null;
+    private _forceWorldCurveControl: CustomBezierControl | null = null;
     private _collisionTPhys: number | null = null;
     private _lastResolvedCollisionT = 1;
     private _hasSpikePrevState = false;
@@ -234,6 +215,7 @@ export class HeroCamera {
     }
 
     initGUI(rootFolder: FolderApi, context: HeroCameraGuiContext) {
+        this._normalizeConfig();
         const cameraFolder = this._cameraFolder = rootFolder.addFolder({
             title: "Camera",
             expanded: false
@@ -391,6 +373,14 @@ export class HeroCamera {
     }
 
     private _initForceFollowGUI(cameraFolder: FolderApi, onCameraChange: () => void) {
+        const selfChannel = this.conf.force_follow.self = this._normalizeForceChannel(
+            this.conf.force_follow.self,
+            this._makeForceChannelDefaults(1, 0.06, "ease_out"),
+        );
+        const worldChannel = this.conf.force_follow.world = this._normalizeForceChannel(
+            this.conf.force_follow.world,
+            this._makeForceChannelDefaults(0.5, 0.18, "ease_in_out"),
+        );
         const forceFolder = cameraFolder.addFolder({
             title: "Force follow",
             expanded: false,
@@ -411,11 +401,11 @@ export class HeroCamera {
             items: [
                 {
                     name: "enable",
-                    desc: "Включает отдельную реакцию камеры на наши действия, внешние силы среды и ударные импульсы.",
+                    desc: "Включает отдельную реакцию камеры на наши действия и на то, как мир изменил итоговое движение героя.",
                 },
                 {
                     name: "model",
-                    desc: "Self = наше управление, прыжок и пике. External = инерция, поле и внешние подталкивания. Impact = контактные импульсы поверхности.",
+                    desc: "Self = наше собственное действие. World = разница между итоговым движением героя и self после взаимодействия с поверхностью и полем.",
                 },
                 {
                     name: "debug",
@@ -428,20 +418,13 @@ export class HeroCamera {
             ],
         });
 
-        this._forceSelfCurveControl = this._initForceChannelGUI(forceFolder, "Self", this.conf.force_follow.self, "self", onCameraChange, [
-            { name: "gain", desc: "Сколько нашего собственного движения, прыжка и пике переводится в смещение камеры." },
-            { name: "max_offset", desc: "Предел смещения камеры от self-канала." },
+        this._forceSelfCurveControl = this._initForceChannelGUI(forceFolder, "Self", selfChannel, "self", onCameraChange, [
+            { name: "react_k", desc: "Доля реакции self-канала: 1 = полностью, 0.5 = половина." },
             { name: "follow_t", desc: "Время подтягивания self-канала к целевому смещению." },
         ]);
-        this._forceExternalCurveControl = this._initForceChannelGUI(forceFolder, "External", this.conf.force_follow.external, "external", onCameraChange, [
-            { name: "gain", desc: "Насколько внешние силы, инерция и среда смещают камеру." },
-            { name: "max_offset", desc: "Предел смещения external-канала." },
-            { name: "follow_t", desc: "Время подтягивания external-канала." },
-        ]);
-        this._forceImpactCurveControl = this._initForceChannelGUI(forceFolder, "Impact", this.conf.force_follow.impact, "impact", onCameraChange, [
-            { name: "gain", desc: "Насколько контактный импульс, отскок и launch доходят до камеры." },
-            { name: "max_offset", desc: "Предел смещения impact-канала." },
-            { name: "follow_t", desc: "Время подтягивания impact-канала." },
+        this._forceWorldCurveControl = this._initForceChannelGUI(forceFolder, "World", worldChannel, "world", onCameraChange, [
+            { name: "react_k", desc: "Доля реакции world-канала: 1 = полностью, 0.5 = половина." },
+            { name: "follow_t", desc: "Время подтягивания world-канала." },
         ]);
 
         this._initForceFollowDebugGUI(forceFolder);
@@ -460,16 +443,10 @@ export class HeroCamera {
             expanded: false,
         });
 
-        folder.addInput(channel, "gain", {
-            label: "gain",
+        folder.addInput(channel, "react_k", {
+            label: "react_k",
             min: 0,
-            max: 0.5,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        folder.addInput(channel, "max_offset", {
-            label: "max_offset",
-            min: 0,
-            max: 2,
+            max: 1,
             step: 0.001,
         }).on("change", onCameraChange);
         folder.addInput(channel, "follow_t", {
@@ -511,19 +488,15 @@ export class HeroCamera {
         });
 
         debugFolder.addMonitor(this._forceFollowDebug, "self_mag", { label: "self_mag", view: "graph", min: 0, max: 20 });
-        debugFolder.addMonitor(this._forceFollowDebug, "external_mag", { label: "ext_mag", view: "graph", min: 0, max: 20 });
-        debugFolder.addMonitor(this._forceFollowDebug, "impact_mag", { label: "impact_mag", view: "graph", min: 0, max: 20 });
+        debugFolder.addMonitor(this._forceFollowDebug, "world_mag", { label: "world_mag", view: "graph", min: 0, max: 20 });
         debugFolder.addMonitor(this._forceFollowDebug, "offset_mag", { label: "offset_mag", view: "graph", min: 0, max: 2 });
 
         debugFolder.addMonitor(this._forceFollowDebug, "self_x", { label: "self_x", readonly: true, format: (v: number) => v.toFixed(3) });
         debugFolder.addMonitor(this._forceFollowDebug, "self_y", { label: "self_y", readonly: true, format: (v: number) => v.toFixed(3) });
         debugFolder.addMonitor(this._forceFollowDebug, "self_z", { label: "self_z", readonly: true, format: (v: number) => v.toFixed(3) });
-        debugFolder.addMonitor(this._forceFollowDebug, "external_x", { label: "ext_x", readonly: true, format: (v: number) => v.toFixed(3) });
-        debugFolder.addMonitor(this._forceFollowDebug, "external_y", { label: "ext_y", readonly: true, format: (v: number) => v.toFixed(3) });
-        debugFolder.addMonitor(this._forceFollowDebug, "external_z", { label: "ext_z", readonly: true, format: (v: number) => v.toFixed(3) });
-        debugFolder.addMonitor(this._forceFollowDebug, "impact_x", { label: "impact_x", readonly: true, format: (v: number) => v.toFixed(3) });
-        debugFolder.addMonitor(this._forceFollowDebug, "impact_y", { label: "impact_y", readonly: true, format: (v: number) => v.toFixed(3) });
-        debugFolder.addMonitor(this._forceFollowDebug, "impact_z", { label: "impact_z", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "world_x", { label: "world_x", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "world_y", { label: "world_y", readonly: true, format: (v: number) => v.toFixed(3) });
+        debugFolder.addMonitor(this._forceFollowDebug, "world_z", { label: "world_z", readonly: true, format: (v: number) => v.toFixed(3) });
         debugFolder.addMonitor(this._forceFollowDebug, "offset_x", { label: "offset_x", readonly: true, format: (v: number) => v.toFixed(3) });
         debugFolder.addMonitor(this._forceFollowDebug, "offset_y", { label: "offset_y", readonly: true, format: (v: number) => v.toFixed(3) });
         debugFolder.addMonitor(this._forceFollowDebug, "offset_z", { label: "offset_z", readonly: true, format: (v: number) => v.toFixed(3) });
@@ -541,8 +514,7 @@ export class HeroCamera {
         this._normalizeConfig();
         this._followCurveControl?.sync();
         this._forceSelfCurveControl?.sync();
-        this._forceExternalCurveControl?.sync();
-        this._forceImpactCurveControl?.sync();
+        this._forceWorldCurveControl?.sync();
         this.conf.target.copy(this.conf.focusOffset);
         if (!this.conf.force_follow.enable) {
             this._resetForceFollowOffsets();
@@ -747,6 +719,12 @@ export class HeroCamera {
     }
 
     private _normalizeConfig() {
+        const confUnknown = this.conf as {
+            force_follow?: unknown;
+            collision?: unknown;
+        };
+        const rawForceFollow = confUnknown.force_follow;
+        const forceFollowIsObject = !!rawForceFollow && typeof rawForceFollow === "object" && !Array.isArray(rawForceFollow);
         this.conf.radius = Math.min(this.confConst.radiusMax, Math.max(this.confConst.radiusMin, this._readNumber(this.conf.radius, 1.2)));
         if (!(this.conf.focusOffset instanceof Vector3)) {
             this.conf.focusOffset = objV3Get(this.conf.focusOffset ?? this.conf.target ?? new Vector3());
@@ -768,32 +746,46 @@ export class HeroCamera {
         this.conf.cam_follow_t = Math.max(0, this._readNumber(this.conf?.cam_follow_t, 0.12));
         this.conf.cam_follow_curve = curveFromUnknown(this.conf?.cam_follow_curve, CURVE_PRESETS.linear);
         this.conf.cam_follow_curve_preset = this._normalizePreset(this.conf?.cam_follow_curve_preset);
-        if (!this.conf.force_follow) {
+        if (!forceFollowIsObject) {
             this.conf.force_follow = {
                 enable: true,
                 debug: false,
                 vector_scale: 0.08,
-                self: this._makeForceChannelDefaults(0.055, 0.52, 0.06, "ease_out"),
-                external: this._makeForceChannelDefaults(0.034, 0.34, 0.16, "ease_in_out"),
-                impact: this._makeForceChannelDefaults(0.018, 0.42, 0.24, "ease_in"),
+                self: this._makeForceChannelDefaults(1, 0.06, "ease_out"),
+                world: this._makeForceChannelDefaults(0.5, 0.18, "ease_in_out"),
             };
         }
         this.conf.force_follow.enable = !!this.conf?.force_follow?.enable;
         this.conf.force_follow.debug = !!this.conf?.force_follow?.debug;
         this.conf.force_follow.vector_scale = Math.max(0, this._readNumber(this.conf?.force_follow?.vector_scale, 0.08));
-        this.conf.force_follow.self = this._normalizeForceChannel(this.conf.force_follow.self, this._makeForceChannelDefaults(0.055, 0.52, 0.06, "ease_out"));
-        const legacyForce = this.conf.force_follow as typeof this.conf.force_follow & {
+        this.conf.force_follow.self = this._normalizeForceChannel(this.conf.force_follow.self, this._makeForceChannelDefaults(1, 0.06, "ease_out"));
+        const legacyForce = this.conf.force_follow as {
+            enable: boolean;
+            debug: boolean;
+            vector_scale: number;
+            self: HeroCameraForceFollowChannelConfig;
+            world?: HeroCameraForceFollowChannelConfig;
+            external?: HeroCameraForceFollowChannelConfig;
+            impact?: HeroCameraForceFollowChannelConfig;
             assist?: HeroCameraForceFollowChannelConfig;
             brake?: HeroCameraForceFollowChannelConfig;
         };
-        this.conf.force_follow.external = this._normalizeForceChannel(
-            this.conf.force_follow.external ?? legacyForce.assist ?? legacyForce.brake,
-            this._makeForceChannelDefaults(0.034, 0.34, 0.16, "ease_in_out"),
+        this.conf.force_follow.world = this._normalizeForceChannel(
+            this.conf.force_follow.world
+                ?? legacyForce.world
+                ?? legacyForce.external
+                ?? legacyForce.impact
+                ?? legacyForce.assist
+                ?? legacyForce.brake,
+            this._makeForceChannelDefaults(0.5, 0.18, "ease_in_out"),
         );
-        this.conf.force_follow.impact = this._normalizeForceChannel(this.conf.force_follow.impact, this._makeForceChannelDefaults(0.018, 0.42, 0.24, "ease_in"));
+        delete legacyForce.external;
+        delete legacyForce.impact;
         delete legacyForce.assist;
         delete legacyForce.brake;
-        if (!this.conf.collision) {
+        const rawCollision = confUnknown.collision;
+        const collisionIsObject = !!rawCollision && typeof rawCollision === "object" && !Array.isArray(rawCollision);
+        if (!collisionIsObject) {
             this.conf.collision = {
                 enable: false,
                 collision_prior: false,
@@ -831,15 +823,9 @@ export class HeroCamera {
         return "custom";
     }
 
-    private _makeForceChannelDefaults(
-        gain: number,
-        maxOffset: number,
-        followT: number,
-        preset: CurvePresetName,
-    ): HeroCameraForceFollowChannelConfig {
+    private _makeForceChannelDefaults(reactK: number, followT: number, preset: CurvePresetName): HeroCameraForceFollowChannelConfig {
         return {
-            gain,
-            max_offset: maxOffset,
+            react_k: reactK,
             follow_t: followT,
             curve: cloneCurve(CURVE_PRESETS[preset] ?? CURVE_PRESETS.linear),
             curve_preset: preset,
@@ -847,15 +833,17 @@ export class HeroCamera {
     }
 
     private _normalizeForceChannel(channel: HeroCameraForceFollowChannelConfig | null | undefined, fallback: HeroCameraForceFollowChannelConfig) {
-        if (!channel) {
+        if (!channel || typeof channel !== "object" || Array.isArray(channel)) {
             return fallback;
         }
 
-        channel.gain = Math.max(0, this._readNumber(channel.gain, fallback.gain));
-        channel.max_offset = Math.max(0, this._readNumber(channel.max_offset, fallback.max_offset));
+        const legacyChannel = channel as HeroCameraForceFollowChannelConfig & { gain?: number; max_offset?: number; };
+        channel.react_k = clamp01(this._readNumber(channel.react_k ?? legacyChannel.gain, fallback.react_k));
         channel.follow_t = Math.max(0, this._readNumber(channel.follow_t, fallback.follow_t));
         channel.curve = curveFromUnknown(channel.curve, fallback.curve);
         channel.curve_preset = this._normalizePreset(channel.curve_preset ?? fallback.curve_preset);
+        delete legacyChannel.gain;
+        delete legacyChannel.max_offset;
         return channel;
     }
 
@@ -867,17 +855,14 @@ export class HeroCamera {
         }
 
         this._forceSelfSource.copy(motionState.selfVelocity);
-        this._forceExternalSource.copy(motionState.externalVelocity);
-        this._forceImpactSource.copy(motionState.impactVelocity);
+        this._forceWorldSource.copy(motionState.worldVelocity);
 
         this._updateForceChannel(this._forceSelfOffset, this._forceSelfSource, this.conf.force_follow.self, delta);
-        this._updateForceChannel(this._forceExternalOffset, this._forceExternalSource, this.conf.force_follow.external, delta);
-        this._updateForceChannel(this._forceImpactOffset, this._forceImpactSource, this.conf.force_follow.impact, delta);
+        this._updateForceChannel(this._forceWorldOffset, this._forceWorldSource, this.conf.force_follow.world, delta);
 
         this._forceTotalOffset
             .copy(this._forceSelfOffset)
-            .add(this._forceExternalOffset)
-            .add(this._forceImpactOffset);
+            .add(this._forceWorldOffset);
 
         this._updateForceFollowDebug(motionState);
         return this._forceTotalOffset;
@@ -889,11 +874,8 @@ export class HeroCamera {
         channel: HeroCameraForceFollowChannelConfig,
         delta: number,
     ) {
-        this._tmpForceTarget.copy(source).multiplyScalar(channel.gain);
-        const maxOffset = Math.max(0, channel.max_offset);
-        if (maxOffset > 0 && this._tmpForceTarget.length() > maxOffset) {
-            this._tmpForceTarget.normalize().multiplyScalar(maxOffset);
-        }
+        const horizonT = Math.max(0.001, channel.follow_t);
+        this._tmpForceTarget.copy(source).multiplyScalar(channel.react_k * horizonT);
 
         const followT = this._getCurveFollowT(delta, channel.follow_t, channel.curve);
         current.lerp(this._tmpForceTarget, followT);
@@ -905,22 +887,19 @@ export class HeroCamera {
 
     private _resetForceFollowOffsets() {
         this._forceSelfOffset.set(0, 0, 0);
-        this._forceExternalOffset.set(0, 0, 0);
-        this._forceImpactOffset.set(0, 0, 0);
+        this._forceWorldOffset.set(0, 0, 0);
         this._forceTotalOffset.set(0, 0, 0);
         this._forceSelfSource.set(0, 0, 0);
-        this._forceExternalSource.set(0, 0, 0);
-        this._forceImpactSource.set(0, 0, 0);
+        this._forceWorldSource.set(0, 0, 0);
     }
 
     private _updateForceFollowDebug(motionState: HeroCameraMotionState | null) {
         this._copyVectorToDebug("self", motionState?.selfVelocity ?? null);
-        this._copyVectorToDebug("external", motionState?.externalVelocity ?? null);
-        this._copyVectorToDebug("impact", motionState?.impactVelocity ?? null);
+        this._copyVectorToDebug("world", motionState?.worldVelocity ?? null);
         this._copyVectorToDebug("offset", this._forceTotalOffset);
     }
 
-    private _copyVectorToDebug(prefix: "self" | "external" | "impact" | "offset", value: Vector3 | null) {
+    private _copyVectorToDebug(prefix: "self" | "world" | "offset", value: Vector3 | null) {
         const x = value?.x ?? 0;
         const y = value?.y ?? 0;
         const z = value?.z ?? 0;
@@ -938,11 +917,9 @@ export class HeroCamera {
         return {
             orbitBase: orbitBase.clone(),
             self: this._forceSelfSource.clone(),
-            external: this._forceExternalSource.clone(),
-            impact: this._forceImpactSource.clone(),
+            world: this._forceWorldSource.clone(),
             selfOffset: this._forceSelfOffset.clone(),
-            externalOffset: this._forceExternalOffset.clone(),
-            impactOffset: this._forceImpactOffset.clone(),
+            worldOffset: this._forceWorldOffset.clone(),
             totalOffset: this._forceTotalOffset.clone(),
         };
     }
@@ -1027,13 +1004,11 @@ export class HeroCamera {
 
             if (vectorScale > 0) {
                 this._drawDebugVector(focus, forceFollow.self, "#30e3ff", vectorScale, 0.0042);
-                this._drawDebugVector(focus, forceFollow.external, "#7dd3fc", vectorScale, 0.0042);
-                this._drawDebugVector(focus, forceFollow.impact, "#ff5c5c", vectorScale, 0.0045);
+                this._drawDebugVector(focus, forceFollow.world, "#7dd3fc", vectorScale, 0.0042);
             }
 
             this._drawDebugVector(forceFollow.orbitBase, forceFollow.selfOffset, "#30e3ff", 1, 0.0042);
-            this._drawDebugVector(forceFollow.orbitBase, forceFollow.externalOffset, "#7dd3fc", 1, 0.0042);
-            this._drawDebugVector(forceFollow.orbitBase, forceFollow.impactOffset, "#ff5c5c", 1, 0.0045);
+            this._drawDebugVector(forceFollow.orbitBase, forceFollow.worldOffset, "#7dd3fc", 1, 0.0042);
             this._drawDebugVector(forceFollow.orbitBase, forceFollow.totalOffset, "#ffffff", 1, 0.005);
         }
 

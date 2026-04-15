@@ -29,7 +29,20 @@ export type ConfigDescriptionItem = {
     desc: string;
 };
 
+export type MonitorListItem = {
+    key: string;
+    label?: string;
+    format?: (value: any) => string;
+    view?: "graph";
+    min?: number;
+    max?: number;
+};
+
 const DESC_MODULE_STYLE_ID = "tp-desc-module-style";
+const DESC_INLINE_PARENT_CLASS = "tp-desc-parent-inline";
+const DESC_INLINE_TOGGLE_CLASS = "tp-desc-inline-toggle";
+const DESC_INLINE_TOGGLE_ACTIVE_CLASS = "tp-desc-inline-toggle-active";
+const DESC_INLINE_FOLDER_CLASS = "tp-desc-inline-folder";
 
 function ensureDescModuleStyle() {
     if (typeof document === "undefined") return;
@@ -82,8 +95,135 @@ function ensureDescModuleStyle() {
     max-width: 100% !important;
     flex: 1 1 auto !important;
 }
+.tp-desc-parent-inline {
+    position: relative;
+}
+.tp-desc-parent-inline > .tp-fldv_b > .tp-fldv_t {
+    padding-right: 42px;
+}
+.tp-desc-inline-toggle {
+    position: absolute;
+    top: 3px;
+    right: 18px;
+    z-index: 2;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--tp-label-foreground-color, rgba(187, 188, 196, 0.75));
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
+    cursor: pointer;
+    opacity: 0.78;
+    transition:
+        opacity 0.15s ease,
+        background-color 0.15s ease,
+        color 0.15s ease;
+}
+.tp-desc-inline-toggle:hover,
+.tp-desc-inline-toggle:focus-visible {
+    background: var(--tp-button-background-color, rgba(255, 255, 255, 0.08));
+    color: var(--tp-button-foreground-color, rgba(255, 255, 255, 0.95));
+    opacity: 1;
+    outline: none;
+}
+.tp-desc-inline-toggle-active {
+    background: var(--tp-button-background-color, rgba(255, 255, 255, 0.08));
+    color: var(--tp-button-foreground-color, rgba(255, 255, 255, 0.95));
+    opacity: 1;
+}
+.tp-desc-inline-folder > .tp-fldv_b,
+.tp-desc-inline-folder > .tp-fldv_i {
+    display: none !important;
+}
+.tp-desc-inline-folder > .tp-fldv_c {
+    padding-left: 0 !important;
+}
 `;
     document.head.appendChild(style);
+}
+
+function getFolderRootElement(folder: FolderApi) {
+    const rootEl = folder.element;
+    return rootEl instanceof HTMLElement ? rootEl : null;
+}
+
+function getFolderHeaderButton(folder: FolderApi) {
+    const buttonEl = (folder as any)?.controller_?.view?.buttonElement;
+    return buttonEl instanceof HTMLButtonElement ? buttonEl : null;
+}
+
+function attachInlineDescriptionToggle({
+    folder,
+    infoFolder,
+    title,
+}: {
+    folder: FolderApi;
+    infoFolder: FolderApi;
+    title: string;
+}) {
+    if (typeof document === "undefined") return false;
+
+    const parentRootEl = getFolderRootElement(folder);
+    const parentButtonEl = getFolderHeaderButton(folder);
+    const infoRootEl = getFolderRootElement(infoFolder);
+    if (!parentRootEl || !parentButtonEl || !infoRootEl) {
+        return false;
+    }
+
+    parentRootEl.classList.add(DESC_INLINE_PARENT_CLASS);
+    infoRootEl.classList.add(DESC_INLINE_FOLDER_CLASS);
+
+    const existingToggle = Array.from(parentRootEl.children).find((child) => {
+        return child instanceof HTMLButtonElement && child.classList.contains(DESC_INLINE_TOGGLE_CLASS);
+    }) as HTMLButtonElement | undefined;
+    if (existingToggle) {
+        existingToggle.remove();
+    }
+
+    const toggleEl = document.createElement("button");
+    toggleEl.type = "button";
+    toggleEl.className = DESC_INLINE_TOGGLE_CLASS;
+    toggleEl.textContent = title;
+    toggleEl.title = "Toggle description";
+    toggleEl.setAttribute("aria-label", "Toggle description");
+
+    const syncToggleState = () => {
+        const expanded = infoFolder.expanded === true;
+        toggleEl.classList.toggle(DESC_INLINE_TOGGLE_ACTIVE_CLASS, expanded);
+        toggleEl.setAttribute("aria-pressed", expanded ? "true" : "false");
+    };
+
+    const stopHeaderToggle = (ev: Event) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+    };
+
+    toggleEl.addEventListener("mousedown", stopHeaderToggle);
+    toggleEl.addEventListener("dblclick", stopHeaderToggle);
+    toggleEl.addEventListener("click", (ev) => {
+        stopHeaderToggle(ev);
+        infoFolder.expanded = !infoFolder.expanded;
+        syncToggleState();
+    });
+    toggleEl.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        stopHeaderToggle(ev);
+        infoFolder.expanded = !infoFolder.expanded;
+        syncToggleState();
+    });
+
+    infoFolder.on("fold", () => {
+        syncToggleState();
+    });
+
+    syncToggleState();
+    parentRootEl.appendChild(toggleEl);
+    return true;
 }
 
 function toBladeValue(curve: Curve4Like, bladeApi: any) {
@@ -194,11 +334,15 @@ export function addCustomBezierControl({
 export function addConfigDescriptionList({
     folder,
     items,
+    model,
+    monitors,
     title = "ⓘ",
     expanded = false,
 }: {
     folder: FolderApi;
     items: ConfigDescriptionItem[];
+    model?: Record<string, any>;
+    monitors?: MonitorListItem[];
     title?: string;
     expanded?: boolean;
 }) {
@@ -206,6 +350,7 @@ export function addConfigDescriptionList({
         // Компактный сворачиваемый модуль описания.
         title,
         expanded,
+        index: 0,
     });
 
     ensureDescModuleStyle();
@@ -256,5 +401,46 @@ export function addConfigDescriptionList({
 
     valueHost.appendChild(body);
 
+    if (model && monitors && monitors.length > 0) {
+        addMonitorList({
+            folder: infoFolder,
+            model,
+            items: monitors,
+        });
+    }
+
+    attachInlineDescriptionToggle({
+        folder,
+        infoFolder,
+        title,
+    });
+
     return infoFolder;
+}
+
+export function addMonitorList({
+    folder,
+    model,
+    items,
+}: {
+    folder: FolderApi;
+    model: Record<string, any>;
+    items: MonitorListItem[];
+}) {
+    items.forEach((item) => {
+        const params: Record<string, any> = {
+            label: item.label ?? item.key,
+        };
+        if (item.view === "graph") {
+            params.view = "graph";
+            if (typeof item.min === "number") params.min = item.min;
+            if (typeof item.max === "number") params.max = item.max;
+        } else {
+            params.readonly = true;
+            if (typeof item.format === "function") {
+                params.format = item.format;
+            }
+        }
+        folder.addMonitor(model, item.key as any, params as any);
+    });
 }

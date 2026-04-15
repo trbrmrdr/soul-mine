@@ -1,0 +1,125 @@
+import { options } from "../options";
+import { WorldField } from "../Components/WorldField/WorldField";
+
+export type FieldDebugConfig = {
+    enable: boolean;
+    sample_resolution: number;
+    render_chunk_resolution: number;
+    render_chunk_window: number;
+    render_chunk_padding: number;
+    vector_scale: number;
+    vector_band: number;
+    point_size: number;
+    show_chunk_bounds: boolean;
+    show_sub_chunks: boolean;
+    show_axes: boolean;
+    show_nodes: boolean;
+    show_surface_layers: boolean;
+    surface_wireframe: boolean;
+    surface_layer_count: number;
+    field_extent_mul: number;
+    surface_opacity: number;
+    show_gravity: boolean;
+    show_flow: boolean;
+    show_boundary: boolean;
+    show_slope: boolean;
+    show_total: boolean;
+};
+
+export function createFieldDebugConfig(worldField: WorldField): FieldDebugConfig {
+    const stored = options.Read("-field_debug_config", null, true) ?? {};
+    const mainChunkSize = Math.max(0.25, Number(worldField.chunkConfig.chunkSize) || 1);
+    const morphSurfaceStored = options.Read("morphMesh_config", null, true) ?? {};
+    const morphCenterResolution = Math.max(
+        2,
+        Math.floor(Number(morphSurfaceStored?.surface?.centerResolution) || Number(worldField.chunkConfig.chunkResolution) || 32),
+    );
+    const legacyCubeResolution = Number.isFinite(Number(stored.cube_resolution))
+        ? Number(stored.cube_resolution)
+        : 4;
+
+    return normalizeFieldDebugConfig(worldField, {
+        enable: stored.enable === true,
+        sample_resolution: Number.isFinite(Number(stored.sample_resolution))
+            ? Number(stored.sample_resolution)
+            : legacyCubeResolution,
+        render_chunk_resolution: Number.isFinite(Number(stored.render_chunk_resolution))
+            ? Number(stored.render_chunk_resolution)
+            : (Number.isFinite(Number(stored.surface_resolution)) ? Number(stored.surface_resolution) : morphCenterResolution),
+        render_chunk_window: Number.isFinite(Number(stored.render_chunk_window))
+            ? Number(stored.render_chunk_window)
+            : 3,
+        render_chunk_padding: Number.isFinite(Number(stored.render_chunk_padding))
+            ? Number(stored.render_chunk_padding)
+            : 1,
+        vector_scale: Number.isFinite(Number(stored.vector_scale))
+            ? Number(stored.vector_scale)
+            : 0.18,
+        vector_band: Number.isFinite(Number(stored.vector_band))
+            ? Number(stored.vector_band)
+            : Math.max(0.05, mainChunkSize * 0.16),
+        point_size: Number.isFinite(Number(stored.point_size))
+            ? Number(stored.point_size)
+            : 0.02,
+        show_chunk_bounds: stored.show_chunk_bounds !== false,
+        show_sub_chunks: stored.show_sub_chunks !== false,
+        show_axes: false,
+        show_nodes: false,
+        show_surface_layers: stored.show_surface_layers !== false,
+        surface_wireframe: stored.surface_wireframe === true,
+        surface_layer_count: Number.isFinite(Number(stored.surface_layer_count))
+            ? Number(stored.surface_layer_count)
+            : 5,
+        field_extent_mul: Number.isFinite(Number(stored.field_extent_mul))
+            ? Number(stored.field_extent_mul)
+            : (
+                Number.isFinite(Number(stored.field_extent))
+                    ? Math.max(0.01, Number(stored.field_extent) / Math.max(0.001, 0.4))
+                    : 1
+            ),
+        surface_opacity: Number.isFinite(Number(stored.surface_opacity))
+            ? Number(stored.surface_opacity)
+            : 0.36,
+        show_gravity: stored.show_gravity !== false,
+        show_flow: stored.show_flow === true,
+        show_boundary: stored.show_boundary === true || stored.show_boundary == null,
+        show_slope: stored.show_slope === true,
+        show_total: false,
+    });
+}
+
+export function normalizeFieldDebugConfig(worldField: WorldField, source: FieldDebugConfig): FieldDebugConfig {
+    source.enable = source.enable === true;
+    source.sample_resolution = Math.max(1, Math.floor(Number(source.sample_resolution) || 1));
+    source.render_chunk_resolution = Math.max(2, Math.floor(Number(source.render_chunk_resolution) || 2));
+    source.render_chunk_window = normalizeOddWindow(Number(source.render_chunk_window) || 3);
+    source.render_chunk_padding = Math.max(0, Math.floor(Number(source.render_chunk_padding) || 0));
+    source.vector_scale = Math.max(0, Number(source.vector_scale) || 0);
+    source.vector_band = Math.max(0, Number(source.vector_band) || 0);
+    source.point_size = Math.max(0.001, Number(source.point_size) || 0.02);
+    source.show_chunk_bounds = source.show_chunk_bounds !== false;
+    source.show_sub_chunks = source.show_sub_chunks !== false;
+    source.show_axes = false;
+    source.show_nodes = false;
+    source.show_surface_layers = source.show_surface_layers !== false;
+    source.surface_wireframe = source.surface_wireframe === true;
+    source.surface_layer_count = Math.max(1, Math.floor(Number(source.surface_layer_count) || 1));
+    source.field_extent_mul = Math.max(0, Number(source.field_extent_mul) || 0);
+    source.surface_opacity = Math.max(0.01, Math.min(1, Number(source.surface_opacity) || 0.36));
+    source.show_gravity = source.show_gravity === true;
+    source.show_flow = source.show_flow === true;
+    source.show_boundary = source.show_boundary === true;
+    source.show_slope = source.show_slope === true;
+    source.show_total = false;
+    return source;
+}
+
+export function saveFieldDebugConfig(worldField: WorldField, config: FieldDebugConfig) {
+    options.Set("-field_debug_config", normalizeFieldDebugConfig(worldField, config));
+}
+
+function normalizeOddWindow(value: number) {
+    let next = Math.max(1, Math.floor(Number(value) || 1));
+    if (next % 2 === 0) next += 1;
+    return next;
+}

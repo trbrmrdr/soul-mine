@@ -30,13 +30,16 @@ export type GrassTrailConfig = {
     softness: number;
     scatter: number;
     center_back: number;
+    spread: number;
+    thinness: number;
     react_height: number;
     pressure: number;
     tilt: number;
-    curve: number;
     open: number;
     turn: number;
     close: number;
+    speed_start: number;
+    speed_end: number;
     application: GrassTrailApplicationConfig;
     preview: GrassTrailPreviewConfig;
 };
@@ -48,13 +51,15 @@ export const GRASS_TRAIL_LIMITS = {
     softness: { min: 0.005, max: 1.5, step: 0.005 },
     scatter: { min: 0.0, max: 0.5, step: 0.005 },
     center_back: { min: 0.0, max: 0.95, step: 0.01 },
+    spread: { min: 0.0, max: 1.0, step: 0.01 },
+    thinness: { min: 0.0, max: 1.0, step: 0.01 },
     react_height: { min: 0.0, max: 3.0, step: 0.02 },
     pressure: { min: 0.0, max: 2.0, step: 0.01 },
     tilt: { min: 0.0, max: 3.0, step: 0.01 },
-    curve: { min: 0.0, max: 1.0, step: 0.01 },
     open: { min: 0.0, max: 2.0, step: 0.01 },
     turn: { min: 0.0, max: 3.0, step: 0.01 },
     close: { min: 0.0, max: 60.0, step: 0.1 },
+    speed: { min: 0.0, max: 6.0, step: 0.01 },
     applicationMix: { min: 0.0, max: 1.0, step: 0.001 },
     previewHeight: { min: 0.1, max: 10.0, step: 0.05 },
     previewOpacity: { min: 0.05, max: 1.0, step: 0.01 },
@@ -68,13 +73,16 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
     softness: 0.2,
     scatter: 0.12,
     center_back: 0.015,
+    spread: 0.65,
+    thinness: 0.55,
     react_height: 0.35,
     pressure: 1.0,
     tilt: 0.18,
-    curve: 0.6,
     open: 0.18,
     turn: 0.42,
     close: 3.5,
+    speed_start: 0.2,
+    speed_end: 1.2,
     application: {
         mix_override_enabled: false,
         mix_override: 1.0,
@@ -146,13 +154,16 @@ export class GrassTrailConfigModel {
             softness: clampNumber(raw.softness, defaults.softness, GRASS_TRAIL_LIMITS.softness.min, GRASS_TRAIL_LIMITS.softness.max),
             scatter: clampNumber(raw.scatter, defaults.scatter, GRASS_TRAIL_LIMITS.scatter.min, GRASS_TRAIL_LIMITS.scatter.max),
             center_back: clampNumber(raw.center_back, defaults.center_back, GRASS_TRAIL_LIMITS.center_back.min, GRASS_TRAIL_LIMITS.center_back.max),
+            spread: clampNumber(raw.spread ?? raw.split, defaults.spread, GRASS_TRAIL_LIMITS.spread.min, GRASS_TRAIL_LIMITS.spread.max),
+            thinness: clampNumber(raw.thinness ?? raw.split_thin ?? raw.splitThin, defaults.thinness, GRASS_TRAIL_LIMITS.thinness.min, GRASS_TRAIL_LIMITS.thinness.max),
             react_height: clampNumber(raw.react_height ?? raw.height_react ?? raw.reactHeight, defaults.react_height, GRASS_TRAIL_LIMITS.react_height.min, GRASS_TRAIL_LIMITS.react_height.max),
             pressure: clampNumber(raw.pressure ?? raw.force, defaults.pressure, GRASS_TRAIL_LIMITS.pressure.min, GRASS_TRAIL_LIMITS.pressure.max),
             tilt: clampNumber(raw.tilt ?? raw.maxTilt, defaults.tilt, GRASS_TRAIL_LIMITS.tilt.min, GRASS_TRAIL_LIMITS.tilt.max),
-            curve: clampNumber(raw.curve ?? raw.tiltCurve ?? raw.bendCurve, defaults.curve, GRASS_TRAIL_LIMITS.curve.min, GRASS_TRAIL_LIMITS.curve.max),
             open: clampNumber(raw.open, defaults.open, GRASS_TRAIL_LIMITS.open.min, GRASS_TRAIL_LIMITS.open.max),
             turn: clampNumber(raw.turn ?? raw.turnTime, defaults.turn, GRASS_TRAIL_LIMITS.turn.min, GRASS_TRAIL_LIMITS.turn.max),
             close: clampNumber(raw.close, defaults.close, GRASS_TRAIL_LIMITS.close.min, GRASS_TRAIL_LIMITS.close.max),
+            speed_start: clampNumber(raw.speed_start ?? raw.speedStart, defaults.speed_start, GRASS_TRAIL_LIMITS.speed.min, GRASS_TRAIL_LIMITS.speed.max),
+            speed_end: clampNumber(raw.speed_end ?? raw.speedEnd, defaults.speed_end, GRASS_TRAIL_LIMITS.speed.min, GRASS_TRAIL_LIMITS.speed.max),
             application: {
                 mix_override_enabled: applicationRaw.mix_override_enabled === true || raw.mixOverrideEnabled === true,
                 mix_override: clampNumber(applicationRaw.mix_override ?? raw.mixOverride, defaults.application.mix_override, GRASS_TRAIL_LIMITS.applicationMix.min, GRASS_TRAIL_LIMITS.applicationMix.max),

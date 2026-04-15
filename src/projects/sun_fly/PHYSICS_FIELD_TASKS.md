@@ -29,8 +29,55 @@
 - [x] Перевести перемещение локального field volume с полного пересоздания chunk-а на sliding window по одному входящему слою sub-chunks.
 - [ ] Перевести `FieldNodeVolume` с mesh-debug на buffer/instanced particle path.
 - [ ] Ввести отдельный surface-band render поверх `FieldNodeVolume`.
-- [ ] Перестроить текущий `ContactSolver` в единую модель `NearFieldResponse`, где контакт является частным случаем near-field влияния.
-- [ ] Ввести параметр активной зоны поля у границы и считать `boundary_w` через `phi`, а не через отдельное событие касания.
+- [x] Перестроить текущий `ContactSolver` в первый рабочий runtime-шаг `NearFieldResponse`, где контакт начинает становиться частным случаем near-field влияния.
+- [x] Ввести параметр активной зоны поля у границы и считать `boundary_w` через `phi`, а не через отдельное событие касания.
+- [ ] Довести `NearFieldResponse` до финальной unified-модели:
+  - отделить near-field influence от численной коррекции глубокой пенетрации,
+  - уточнить grounded/contact semantics,
+  - подготовить signed/two-sided поведение без возврата к отдельному contact-mode.
+- [ ] Разделить работу на два независимых трека:
+  - physics core
+  - field render/debug
+- [x] Для render/debug зафиксировать отдельные объекты:
+  - `FieldDebugLayout`
+  - `FieldVectorBufferRenderer`
+  - `FieldSurfaceLayerRenderer`
+  - позже `FieldParticleDebugRenderer`
+- [x] Для render/debug зафиксировать `sub_chunk_size = 0.5 * main chunk`.
+- [x] Убрать heavy mesh-debug как основной путь и перевести первый field visual debug на chunk buffers / textures.
+- [x] Добавить первый buffer renderer для:
+  - chunk/sub-chunk bounds,
+  - axes,
+  - field vectors.
+- [x] Добавить первый surface-layer renderer на active world chunks с offset вдоль нормали.
+- [x] Перевести первый surface-layer renderer с общего active-window на локальный debug chunk вокруг героя.
+- [x] Привязать debug layout к позиции героя с блочным шагом `sub_chunk_size = 0.5 * main chunk`.
+- [x] Разделить blockfield-конфиг debug на:
+  - `sample_resolution`,
+  - `surface_resolution`,
+  - `stream_batch_layers`,
+  - `vector_band`.
+- [x] Перевести `FieldDebugLayout` со snap по sample-cell на snap по `sub_chunk_size = 0.5 * main chunk`.
+- [x] Убрать rebuild `FieldSurfaceLayerRenderer` на каждый сдвиг центра и оставить только update carrier-позиции и vertex data.
+- [x] Уплотнить layered surface offsets ближе к boundary вместо линейного распределения по `field_extent`.
+- [x] Перевести streaming `FieldNodeVolume` с single-axis single-layer на batched slab updates по нескольким осям.
+- [x] Перевести `FieldDebug` на пару файлов `FieldDebugConfig + FieldDebugGuiMeta`.
+- [x] Разбить GUI `Field debug` на локальные группы `Chunk / Surface / Vectors` и добавить локальные `Info`.
+- [x] Добавить в `Chunk` группу:
+  - `project_chunk_size`,
+  - `render_chunk_resolution`,
+  - `render_chunk_padding`.
+- [x] Добавить `surface_wireframe` для layered field surface.
+- [x] Перестроить surface debug с local patch на reusable chunk-slot pool поверх `WorldField.activeChunks`.
+- [x] Добавить `render_chunk_window` как число chunk-ов, которые постоянно занимает field debug object.
+- [x] Развести `render_chunk_window` и `render_chunk_padding`:
+  - `render_chunk_window` задаёт видимое mesh-окно,
+  - `render_chunk_padding` задаёт preload/max shift, а не размер окна.
+- [x] Привязать debug surface thickness к физическому `near_h` через визуальный множитель `extend`.
+- [x] Убрать шумный surface sampling path и читать layered chunk mesh напрямую из `WorldFieldChunk.heights`.
+- [x] Убрать `axes / nodes / total` из активного tweakpane GUI потока B.
+- [ ] Перевести vector/node debug с временного `FieldNodeVolume` на прямое чтение world field carriers / textures / buffers.
+- [ ] Добавить `FieldParticleDebugRenderer` как следующий render object потока B.
 
 ## План конфигов
 

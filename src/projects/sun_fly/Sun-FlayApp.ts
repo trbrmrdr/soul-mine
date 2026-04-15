@@ -26,6 +26,7 @@ import { EffectPass } from './Effects/AquaEffect/EffectPass';
 import { MainEffectPass } from './Effects/MainEffect/MainEffectPass';
 import { MorphMesh } from './Components/MorphMesh/MorphMesh';
 import { SkyBox } from './Components/SkyBox';
+import { CloudSkyBox } from './Components/CloudSkyBox';
 import { MountainsGUI } from '../mountains/Mountain/MountainsGUI';
 import { MountainLine } from '../mountains/Mountain/MountainLine';
 
@@ -65,6 +66,7 @@ export default class SunFlyApp extends BaseApp {
 			this.particle = new Particle(),
 			this.particle2 = new Particle("2", true),
 			this.skyBox = new SkyBox(),
+			this.cloudSkyBox = new CloudSkyBox(),
 			this.grass = new Grass(),
 			this.threes = new Threes(),
 		]
@@ -77,6 +79,7 @@ export default class SunFlyApp extends BaseApp {
 	particle2: Particle | null;
 	hero: Hero | null;
 	skyBox: SkyBox | null;
+	cloudSkyBox: CloudSkyBox | null;
 	grass: Grass | null;
 	threes: Threes | null;
 
@@ -143,6 +146,7 @@ export default class SunFlyApp extends BaseApp {
 			this.fieldDebug && this.mainGroup.add(this.fieldDebug);
 			this.hero && this.mainGroup.add(this.hero.init(this.mainGroup, this.canvas, this.perspectCamera));
 			this.skyBox && this.mainGroup.add(this.skyBox);
+			this.cloudSkyBox && this.mainGroup.add(this.cloudSkyBox);
 			this.grass && this.mainGroup.add(this.grass.initWeed(mainChunkSize));
 
 		} catch (ex) {
@@ -229,12 +233,14 @@ export default class SunFlyApp extends BaseApp {
 		this.particle2?.dispose?.();
 		this.grass?.dispose?.();
 		this.skyBox?.dispose?.();
+		this.cloudSkyBox?.dispose?.();
 		this.threes?.dispose?.();
 		this.worldField?.dispose?.();
 		this._simTimeline?.disposeUI();
 
 		Hero.guiFolder = null;
 		SkyBox.guiFolder = null;
+		CloudSkyBox.guiFolder = null;
 		Grass.guiFolder = null;
 		Threes.guiFolder = null;
 		WorldField.guiFolder = null;
@@ -258,6 +264,7 @@ export default class SunFlyApp extends BaseApp {
 		// });
 		this.hero?.initGUI()
 		this.skyBox?.initGUI()
+		this.cloudSkyBox?.initGUI()
 
 		/* 	this.baseGroup.addInput(options.base, 'opacity').on('change', (ev) => {
 				options.saveBase();
@@ -544,6 +551,7 @@ export default class SunFlyApp extends BaseApp {
 		}
 
 		this.skyBox?.update(frameDelta, this.hero, this.camera, this.morph_mesh);
+		this.cloudSkyBox?.update(frameDelta, this.camera);
 
 		this.morph_mesh?.draw(this.webGLRenderer, frameElapsed, this.hero, this.camera)
 		this.worldFieldDebug?.update();
