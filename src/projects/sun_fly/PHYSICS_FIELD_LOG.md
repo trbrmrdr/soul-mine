@@ -115,9 +115,73 @@
   - обновляется в draw-loop,
   - имеет собственный GUI-раздел,
   - берёт текущий `FieldProfile` из героя, чтобы debug поля и текущая surface-физика читали один и тот же профиль среды.
+- `FieldDebugSystem` больше не рисует один плоский слой:
+  - debug переведён на объёмную chunked-сетку по `x / y / z`,
+  - добавлены вертикальные debug-chunks,
+  - добавлены внутренние слои `layers_per_chunk`,
+  - добавлены volume-границы `show_chunk_bounds`.
+- Вертикальное окно debug теперь:
+  - не приклеено к герою,
+  - центрируется по `Y` через chunk-индекс текущей позиции героя,
+  - остаётся привязанным к мировой сетке и перескакивает только по chunk-границам, а не каждый кадр.
+- Конфиг `FieldDebugSystem` после упрощения сведён к двум главным spatial-параметрам:
+  - `grid_span` — полный размер world-окна кубами по `x / y / z`,
+  - `cube_resolution` — одинаковая внутренняя размерность одного куба по всем трём осям.
+- Из debug-конфига убраны отдельные осевые размеры:
+  - больше нет раздельных `chunks_radius_x / chunks_radius_y / chunks_radius_z`,
+  - больше нет раздельных `cells_per_chunk / layers_per_chunk`.
+- Это приближает `FieldDebugSystem` к будущей particle-volume схеме:
+  - один world-cube,
+  - равномерная node-сетка внутри куба,
+  - каждый node позже сможет стать частицей/элементом buffer-массива.
 - Сборка проекта проходит:
   - `npm run build` завершился успешно на этом шаге.
 - Следующий изолированный этап после этой точки:
   - перестроить `ContactSolver` в `NearFieldResponse`,
   - ввести активную near-field зону у границы,
   - перевести `boundary/slide/stick` на одну весовую модель от `phi`.
+- Debug поля перестроен ещё раз под локальную volume-схему:
+  - глобальные world-chunks больше не используются как spatial carrier для field debug,
+  - вместо этого введён один локальный field chunk вокруг героя.
+- Введён отдельный data-layer:
+  - `src/projects/sun_fly/Physics/FieldNodeVolume.ts`
+- `FieldNodeVolume` теперь:
+  - считает один локальный объём поля,
+  - хранит volumetric nodes независимо от debug renderer,
+  - сдвигается только при пересечении героем границы локального chunk.
+- `FieldDebugSystem` теперь работает как renderer поверх `FieldNodeVolume`, а не как источник spatial-данных.
+- Spatial-конфиг field debug ещё раз упрощён и окончательно сведен к:
+  - `local_chunk_size`,
+  - `cube_resolution`.
+- Внутри node-buffer уже считаются и хранятся:
+  - `phi`,
+  - `boundary_point_local`,
+  - `normal`,
+  - `gravity_v`,
+  - `flow_v`,
+  - `slope_v`,
+  - `boundary_v`,
+  - `total_v`,
+  - `surface_w`,
+  - `inside / on_surface`.
+- Это зафиксировано как carrier для будущих particles / instanced render / non-debug field visuals.
+- Добавлен отдельный system note:
+  - `src/projects/sun_fly/PHYSICS_FIELD_SYSTEM_NOTE.md`
+- Локальный field chunk больше не задаётся произвольным `chunk_size` из debug GUI.
+- Теперь размер carrier-volume фиксирован к одному внутреннему сектору `1x1`:
+  - размер сектора берётся из базового `worldField.chunkConfig.chunkSize`,
+  - `cube_resolution` управляет только внутренней плотностью nodes внутри этого одного сектора.
+- Это выравнивает field debug с центральным квадратом `MorphMesh` и убирает лишнюю вторую spatial-схему размера поверх уже существующей секторной сетки.
+- `FieldNodeVolume` перестроен ещё раз:
+  - большой carrier-chunk остаётся одним сектором,
+  - внутри него volume делится на равномерные sub-chunks через `cube_resolution`,
+  - при выходе героя за границу carrier-окна больше не пересоздаётся весь объём.
+- Вместо полного прыжка carrier-volume теперь работает как sliding window:
+  - сохраняются уже существующие внутренние sub-chunks,
+  - сдвиг идёт на один `cell_size` за update,
+  - достраивается только один входящий слой по `x` / `y` / `z`,
+  - остальные sub-chunks остаются на месте.
+- Это соответствует целевой схеме:
+  - один debug-chunk,
+  - внутри него sub-chunk lattice,
+  - переход не всем chunk-объёмом, а одним слоем sub-chunks.

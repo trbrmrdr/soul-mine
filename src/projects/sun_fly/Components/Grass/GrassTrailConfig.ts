@@ -31,7 +31,9 @@ export type GrassTrailConfig = {
     scatter: number;
     center_back: number;
     react_height: number;
+    pressure: number;
     tilt: number;
+    curve: number;
     open: number;
     turn: number;
     close: number;
@@ -47,7 +49,9 @@ export const GRASS_TRAIL_LIMITS = {
     scatter: { min: 0.0, max: 0.5, step: 0.005 },
     center_back: { min: 0.0, max: 0.95, step: 0.01 },
     react_height: { min: 0.0, max: 3.0, step: 0.02 },
+    pressure: { min: 0.0, max: 2.0, step: 0.01 },
     tilt: { min: 0.0, max: 3.0, step: 0.01 },
+    curve: { min: 0.0, max: 1.0, step: 0.01 },
     open: { min: 0.0, max: 2.0, step: 0.01 },
     turn: { min: 0.0, max: 3.0, step: 0.01 },
     close: { min: 0.0, max: 60.0, step: 0.1 },
@@ -65,7 +69,9 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
     scatter: 0.12,
     center_back: 0.015,
     react_height: 0.35,
+    pressure: 1.0,
     tilt: 0.18,
+    curve: 0.6,
     open: 0.18,
     turn: 0.42,
     close: 3.5,
@@ -141,7 +147,9 @@ export class GrassTrailConfigModel {
             scatter: clampNumber(raw.scatter, defaults.scatter, GRASS_TRAIL_LIMITS.scatter.min, GRASS_TRAIL_LIMITS.scatter.max),
             center_back: clampNumber(raw.center_back, defaults.center_back, GRASS_TRAIL_LIMITS.center_back.min, GRASS_TRAIL_LIMITS.center_back.max),
             react_height: clampNumber(raw.react_height ?? raw.height_react ?? raw.reactHeight, defaults.react_height, GRASS_TRAIL_LIMITS.react_height.min, GRASS_TRAIL_LIMITS.react_height.max),
+            pressure: clampNumber(raw.pressure ?? raw.force, defaults.pressure, GRASS_TRAIL_LIMITS.pressure.min, GRASS_TRAIL_LIMITS.pressure.max),
             tilt: clampNumber(raw.tilt ?? raw.maxTilt, defaults.tilt, GRASS_TRAIL_LIMITS.tilt.min, GRASS_TRAIL_LIMITS.tilt.max),
+            curve: clampNumber(raw.curve ?? raw.tiltCurve ?? raw.bendCurve, defaults.curve, GRASS_TRAIL_LIMITS.curve.min, GRASS_TRAIL_LIMITS.curve.max),
             open: clampNumber(raw.open, defaults.open, GRASS_TRAIL_LIMITS.open.min, GRASS_TRAIL_LIMITS.open.max),
             turn: clampNumber(raw.turn ?? raw.turnTime, defaults.turn, GRASS_TRAIL_LIMITS.turn.min, GRASS_TRAIL_LIMITS.turn.max),
             close: clampNumber(raw.close, defaults.close, GRASS_TRAIL_LIMITS.close.min, GRASS_TRAIL_LIMITS.close.max),

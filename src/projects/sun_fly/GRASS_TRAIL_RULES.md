@@ -187,16 +187,19 @@ Atlas texture, которую читает трава, имеет такой к�
 - `radius`
 - `softness`
 - `scatter`
+- `pressure`
 - `open`
 - `turn`
 - `close`
 
 Для потребителя травы дополнительно нужен:
 - `tilt`
+- `curve`
 
 Где:
-- `tilt` не часть trail-memory
-- `tilt` только говорит, насколько consumer-трава может отклониться при `mixK = 1`
+- `pressure` управляет силой записи следа в trail-memory
+- `tilt` не часть trail-memory и задаёт только максимальный угол bend
+- `curve` не часть trail-memory и задаёт профиль применения bend вдоль длины травинки
 
 ## 11. Что нельзя ломать
 

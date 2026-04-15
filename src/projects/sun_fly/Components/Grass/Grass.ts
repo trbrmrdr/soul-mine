@@ -394,10 +394,12 @@ export default class Grass extends Group {
 		interactionShapeFolder.addInput(trail, 'scatter', { min: GRASS_TRAIL_LIMITS.scatter.min, max: GRASS_TRAIL_LIMITS.scatter.max, step: GRASS_TRAIL_LIMITS.scatter.step }).on('change', saveTrail);
 		interactionShapeFolder.addInput(trail, 'center_back', { label: 'c_back', min: GRASS_TRAIL_LIMITS.center_back.min, max: GRASS_TRAIL_LIMITS.center_back.max, step: GRASS_TRAIL_LIMITS.center_back.step }).on('change', saveTrail);
 		interactionShapeFolder.addInput(trail, 'react_height', { label: 'r_height', min: GRASS_TRAIL_LIMITS.react_height.min, max: GRASS_TRAIL_LIMITS.react_height.max, step: GRASS_TRAIL_LIMITS.react_height.step }).on('change', saveTrail);
+		interactionResponseFolder.addInput(trail, 'pressure', { label: 'pressure', min: GRASS_TRAIL_LIMITS.pressure.min, max: GRASS_TRAIL_LIMITS.pressure.max, step: GRASS_TRAIL_LIMITS.pressure.step }).on('change', saveTrail);
 		interactionResponseFolder.addInput(trail, 'open', { label: 'open', min: GRASS_TRAIL_LIMITS.open.min, max: GRASS_TRAIL_LIMITS.open.max, step: GRASS_TRAIL_LIMITS.open.step }).on('change', saveTrail);
 		interactionResponseFolder.addInput(trail, 'turn', { label: 'turn', min: GRASS_TRAIL_LIMITS.turn.min, max: GRASS_TRAIL_LIMITS.turn.max, step: GRASS_TRAIL_LIMITS.turn.step }).on('change', saveTrail);
 		interactionResponseFolder.addInput(trail, 'close', { label: 'close', min: GRASS_TRAIL_LIMITS.close.min, max: GRASS_TRAIL_LIMITS.close.max, step: GRASS_TRAIL_LIMITS.close.step }).on('change', saveTrail);
 		interactionApplicationFolder.addInput(trail, 'tilt', { min: GRASS_TRAIL_LIMITS.tilt.min, max: GRASS_TRAIL_LIMITS.tilt.max, step: GRASS_TRAIL_LIMITS.tilt.step }).on('change', saveTrail);
+		interactionApplicationFolder.addInput(trail, 'curve', { label: 'curve', min: GRASS_TRAIL_LIMITS.curve.min, max: GRASS_TRAIL_LIMITS.curve.max, step: GRASS_TRAIL_LIMITS.curve.step }).on('change', saveTrail);
 		interactionApplicationFolder.addInput(trailApplication, 'mix_override_enabled', { label: 'mix_dbg' }).on('change', saveTrail);
 		interactionApplicationFolder.addInput(trailApplication, 'mix_override', { label: 'mix', min: GRASS_TRAIL_LIMITS.applicationMix.min, max: GRASS_TRAIL_LIMITS.applicationMix.max, step: GRASS_TRAIL_LIMITS.applicationMix.step }).on('change', saveTrail);
 		interactionApplicationFolder.addInput(trailApplication, 'trail_only', { label: 'trail_only' }).on('change', saveTrail);
@@ -452,8 +454,16 @@ export default class Grass extends Group {
 					desc: "Высота полного контакта. До этого порога новый trail пишется в карту с полной силой, выше начинает плавно затухать.",
 				},
 				{
+					name: "pressure",
+					desc: "Сила записи следа в trail-memory. Управляет тем, насколько сильно контакт вообще записывается в карту.",
+				},
+				{
 					name: "tilt",
-					desc: "Максимальная сила отклонения consumer-травы от trail-поля.",
+					desc: "Максимальный угол отклонения consumer-травы от trail-поля.",
+				},
+				{
+					name: "curve",
+					desc: "Профиль применения bend вдоль длины травинки. Чем больше, тем мягче и позже bend входит от корня к кончику.",
 				},
 				{
 					name: "open",
@@ -719,6 +729,7 @@ export default class Grass extends Group {
 					uInteractionTexelSize: { value: new Vector2(1, 1) },
 					uInteractionEnabled: { value: this.config.tree.interaction.enabled ? 1 : 0 },
 				uInteractionMaxTilt: { value: this.config.tree.interaction.tilt },
+				uInteractionBendCurve: { value: this.config.tree.interaction.curve },
 				uInteractionCloseTime: { value: this.config.tree.interaction.close },
 				uInteractionDebugMixEnabled: { value: this.config.tree.interaction.application.mix_override_enabled ? 1 : 0 },
 				uInteractionDebugMix: { value: this.config.tree.interaction.application.mix_override },
@@ -880,6 +891,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		this.green_mat.uniforms.uInteractionMap.value = this._interactionField.texture;
 		this.green_mat.uniforms.uInteractionEnabled.value = this.config.tree.interaction.enabled ? 1 : 0;
 		this.green_mat.uniforms.uInteractionMaxTilt.value = this.config.tree.interaction.tilt;
+		this.green_mat.uniforms.uInteractionBendCurve.value = this.config.tree.interaction.curve;
 		this.green_mat.uniforms.uInteractionCloseTime.value = this.config.tree.interaction.close;
 		this.green_mat.uniforms.uInteractionDebugMixEnabled.value = this.config.tree.interaction.application.mix_override_enabled ? 1 : 0;
 		this.green_mat.uniforms.uInteractionDebugMix.value = this.config.tree.interaction.application.mix_override;

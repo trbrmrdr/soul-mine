@@ -552,7 +552,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             for (let ix = startX; ix <= endX; ix++) {
                 const fieldX = chunkMinX + (ix + 0.5) * chunk.px;
                 const sample = this._sampleStroke(fieldX, fieldZ, from, to, staticDirX, staticDirY, isStaticHold, interactionConfig);
-                const stamp = sample.strength * heightFactor;
+                const pressure = Math.max(0.0, Number(interactionConfig.pressure) || 0.0);
+                const stamp = clamp01(sample.strength * heightFactor * pressure);
                 if (stamp <= EPS) continue;
                 const dataIndex = (iz * chunk.resolution + ix) * 4;
                 this._applyStampToPixel(chunk.data, dataIndex, stamp, sample.dirX, sample.dirY, isStaticHold, delta, elapsed, interactionConfig);

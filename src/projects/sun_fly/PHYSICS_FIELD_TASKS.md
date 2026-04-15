@@ -19,6 +19,16 @@
 - [x] Удалить `prediction-path` из текущего debug героя и оставить только живые вектора тела.
 - [x] Вынести debug поля в отдельный `FieldDebugSystem`, не держать его внутри `Hero` или `HeroMotion`.
 - [x] Привязать debug-сетку поля к мировым чанкам и добавить под-сетку внутри world-chunk через отдельный множитель плотности.
+- [x] Убрать плоский layer-debug поля и перевести `FieldDebugSystem` на объёмную chunked-сетку по `x / y / z`.
+- [x] Свести spatial-конфиг `FieldDebugSystem` к двум параметрам:
+  - размер world-окна кубами,
+  - одинаковая внутренняя размерность одного куба.
+- [x] Убрать зависимость field debug от глобальной chunk-схемы мира и ввести один локальный field chunk вокруг героя.
+- [x] Ввести отдельный data-layer `FieldNodeVolume` для volumetric nodes поля.
+- [x] Зафиксировать размер локального field chunk по внутреннему сектору `1x1`, а не по отдельному произвольному debug `chunk_size`.
+- [x] Перевести перемещение локального field volume с полного пересоздания chunk-а на sliding window по одному входящему слою sub-chunks.
+- [ ] Перевести `FieldNodeVolume` с mesh-debug на buffer/instanced particle path.
+- [ ] Ввести отдельный surface-band render поверх `FieldNodeVolume`.
 - [ ] Перестроить текущий `ContactSolver` в единую модель `NearFieldResponse`, где контакт является частным случаем near-field влияния.
 - [ ] Ввести параметр активной зоны поля у границы и считать `boundary_w` через `phi`, а не через отдельное событие касания.
 

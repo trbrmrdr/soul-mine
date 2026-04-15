@@ -57,7 +57,11 @@ export default class SunFlyApp extends BaseApp {
 			this.morph_mesh = new MorphMesh(this.worldField),
 			this.worldFieldDebug = new WorldFieldDebugView(this.worldField),
 			this.hero = new Hero(),
-			this.fieldDebug = new FieldDebugSystem(this.worldField, () => this.hero?.getFieldProfile() ?? null),
+			this.fieldDebug = new FieldDebugSystem(
+				this.worldField,
+				() => this.hero?.getFieldProfile() ?? null,
+				() => this.hero?.posHero ?? null,
+			),
 			this.particle = new Particle(),
 			this.particle2 = new Particle("2", true),
 			this.skyBox = new SkyBox(),
