@@ -27,7 +27,6 @@ import {
     HeroFlightImpulse,
     HeroMotionConfig,
     HeroMotionDebugVector,
-    HeroMotionPredictionSample,
 } from "./HeroMotionTypes";
 
 export type {
@@ -35,7 +34,6 @@ export type {
     HeroCameraMotionState,
     HeroMotionConfig,
     HeroMotionDebugVector,
-    HeroMotionPredictionSample,
     MotionMode,
 } from "./HeroMotionTypes";
 
@@ -140,7 +138,6 @@ export class HeroMotion {
         { key: "env", vector: this._debugVectors.env, color: "#7dd3fc", radius: 0.0016 },
         { key: "total", vector: this._debugVectors.total, color: "#ffffff", radius: 0.0022 },
     ];
-    private readonly _predictionSamples: HeroMotionPredictionSample[] = [];
 
     private readonly _cameraMotionState: HeroCameraMotionState = {
         selfVelocity: new Vector3(),
@@ -152,7 +149,6 @@ export class HeroMotion {
 
     private _motionFolder: FolderApi | null = null;
     private _interactionFolder: FolderApi | null = null;
-    private _debugFolder: FolderApi | null = null;
 
     private _jumpCurveControl: CustomBezierControl | null = null;
     private _diveCurveControl: CustomBezierControl | null = null;
@@ -413,45 +409,6 @@ export class HeroMotion {
                 },
             ],
         });
-
-      
-
-        this._debugFolder = this._motionFolder.addFolder({
-            title: "Debug",
-            expanded: false,
-        });
-        this._debugFolder.addInput(this.conf.debug, "pred_enable", { label: "pred_en" }).on("change", onChange);
-        this._debugFolder.addInput(this.conf.debug, "pred_t", { label: "pred_t", min: 0.1, max: 12, step: 0.01 }).on("change", onChange);
-        this._debugFolder.addInput(this.conf.debug, "pred_dt", { label: "pred_dt", min: 0.01, max: 0.5, step: 0.001 }).on("change", onChange);
-        this._debugFolder.addInput(this.conf.debug, "pred_stride", { label: "pred_step", min: 1, max: 16, step: 1 }).on("change", onChange);
-        this._debugFolder.addInput(this.conf.debug, "pred_force_scale", { label: "pred_force_s", min: 0, max: 20, step: 0.001 }).on("change", onChange);
-        addConfigDescriptionList({
-            folder: this._debugFolder,
-            expanded: false,
-            items: [
-                {
-                    name: "pred_en",
-                    desc: "Включает прогноз движения вперёд при отпущенном управлении.",
-                },
-                {
-                    name: "pred_t",
-                    desc: "Горизонт прогноза в секундах.",
-                },
-                {
-                    name: "pred_dt",
-                    desc: "Шаг симуляции прогноза.",
-                },
-                {
-                    name: "pred_step",
-                    desc: "Частота отрисовки силовых векторов вдоль прогнозной траектории.",
-                },
-                {
-                    name: "pred_force_s",
-                    desc: "Масштаб силовых векторов прогноза.",
-                },
-            ],
-        });
-
         this._interactionFolder = rootFolder.addFolder({
             title: "Interaction",
             expanded: false,
@@ -508,10 +465,6 @@ export class HeroMotion {
         return this._debugVectorList;
     }
 
-    getPredictionSamples() {
-        return this._predictionSamples;
-    }
-
     prepareFrame({ heroPos, morphMesh, camera, delta, inputDir, hasShift, inputPulse }: HeroMotionPrepareArgs) {
         this._handleJumpInput(inputPulse);
         this._diveHeld = hasShift && inputDir.y < 0;
@@ -554,7 +507,6 @@ export class HeroMotion {
         this._updateSurfaceTilt(normal, surfaceHeight, heroPos.y, delta);
         this._updateModelYaw(morphMesh, delta);
         this._updateDebugVectors();
-        this._updatePrediction(heroPos, morphMesh);
 
         return {
             intersection,
@@ -650,13 +602,6 @@ export class HeroMotion {
                 mass: 1,
                 contact_t: 0.08,
                 inertia_t: 0.65,
-            },
-            debug: {
-                pred_enable: false,
-                pred_t: 2.2,
-                pred_dt: 0.05,
-                pred_stride: 3,
-                pred_force_scale: 0.35,
             },
             interaction: {
                 dpos: new Vector3(0, -0.02, 0.16),
@@ -812,24 +757,6 @@ export class HeroMotion {
             }
         }
 
-        if (source?.debug && typeof source.debug === "object") {
-            if (source.debug.pred_enable != null) {
-                this.conf.debug.pred_enable = !!source.debug.pred_enable;
-            }
-            if (source.debug.pred_t != null) {
-                this.conf.debug.pred_t = Number(source.debug.pred_t);
-            }
-            if (source.debug.pred_dt != null) {
-                this.conf.debug.pred_dt = Number(source.debug.pred_dt);
-            }
-            if (source.debug.pred_stride != null) {
-                this.conf.debug.pred_stride = Number(source.debug.pred_stride);
-            }
-            if (source.debug.pred_force_scale != null) {
-                this.conf.debug.pred_force_scale = Number(source.debug.pred_force_scale);
-            }
-        }
-
         if (source?.interaction && typeof source.interaction === "object") {
             this.conf.interaction.dpos.copy(objV3Get(source.interaction.dpos ?? this.conf.interaction.dpos));
         }
@@ -867,12 +794,6 @@ export class HeroMotion {
         this.conf.body.mass = Math.max(0.01, this._readNumber(this.conf.body?.mass, 1));
         this.conf.body.contact_t = Math.max(0.001, this._readNumber(this.conf.body?.contact_t, 0.08));
         this.conf.body.inertia_t = Math.max(0.001, this._readNumber(this.conf.body?.inertia_t, 0.65));
-
-        this.conf.debug.pred_enable = this.conf.debug.pred_enable === true;
-        this.conf.debug.pred_t = Math.max(0.1, this._readNumber(this.conf.debug.pred_t, 2.2));
-        this.conf.debug.pred_dt = Math.max(0.01, this._readNumber(this.conf.debug.pred_dt, 0.05));
-        this.conf.debug.pred_stride = Math.max(1, Math.floor(this._readNumber(this.conf.debug.pred_stride, 3)));
-        this.conf.debug.pred_force_scale = Math.max(0, this._readNumber(this.conf.debug.pred_force_scale, 0.35));
 
         this.conf.interaction.dpos.copy(objV3Get(this.conf.interaction.dpos));
     }
@@ -1176,125 +1097,8 @@ export class HeroMotion {
         this._debugVectors.total.copy(this._totalVelocity).multiplyScalar(scale);
     }
 
-    private _updatePrediction(heroPos: Vector3, morphMesh: MorphMesh) {
-        this._predictionSamples.length = 0;
-        if (!this.conf.debug.pred_enable) return;
-
-        const step = Math.max(0.01, this.conf.debug.pred_dt);
-        const totalTime = Math.max(step, this.conf.debug.pred_t);
-        const steps = Math.max(1, Math.floor(totalTime / step));
-        const move = this._moveVelocity.clone();
-        const inertia = this._inertiaVelocity.clone();
-        const flow = this._surfaceFlowVelocity.clone().add(this._environmentVelocity);
-        const zero = new Vector3();
-        const pos = heroPos.clone();
-        const fieldSample = createFieldSample();
-        const contactState = createContactSolverState();
-        const contactVelocity = new Vector3();
-        const fieldProfile = this._getSurfaceFieldProfile();
-        const gravityVec = new Vector3();
-        const slopeVec = new Vector3();
-        const liftVec = new Vector3();
-        const dragVec = new Vector3();
-        const diveVec = new Vector3();
-        const horizVel = new Vector3();
-        const totalVel = new Vector3();
-        const totalAcc = new Vector3();
-        const contactAcc = new Vector3();
-        const verticalStep = createHeroVerticalStepResult();
-        const predictionFlightImpulses: HeroFlightImpulse[] = [];
-        let verticalVel = this._verticalVelocity + this._lastJumpLiftV;
-        let diveHeldTime = this._isGrounded ? 0 : this._diveHeldTime;
-        let grounded = this._isGrounded;
-
-        for (let i = 0; i < steps; i++) {
-            updateHorizontalMotionState(
-                this.conf,
-                zero,
-                flow,
-                zero,
-                step,
-                {
-                    moveVelocity: move,
-                    inertiaVelocity: inertia,
-                    appliedMoveVelocity: horizVel,
-                    effectiveMoveVelocity: totalVel,
-                },
-            );
-
-            horizVel.copy(totalVel);
-            pos.addScaledVector(horizVel, step);
-
-            stepVerticalMotion(
-                this.conf,
-                predictionFlightImpulses,
-                step,
-                grounded,
-                false,
-                verticalVel,
-                diveHeldTime,
-                verticalStep,
-            );
-            pos.y += verticalStep.positionDeltaY;
-            verticalVel = verticalStep.verticalVelocity;
-            diveHeldTime = verticalStep.diveHeldTime;
-
-            sampleSurfaceField(morphMesh.worldField, pos, fieldProfile, fieldSample);
-            fieldSample.normal.copy(morphMesh.worldField.sampleNormalWorld(pos));
-
-            contactVelocity.set(horizVel.x, verticalVel, horizVel.z);
-            solveFieldContact(
-                pos,
-                contactVelocity,
-                fieldSample,
-                step,
-                {
-                    mass: this.conf.body.mass,
-                    contact_t: this.conf.body.contact_t,
-                },
-                contactState,
-            );
-
-            inertia.set(
-                contactVelocity.x - move.x,
-                0,
-                contactVelocity.z - move.z,
-            );
-            verticalVel = contactVelocity.y;
-            grounded = contactState.grounded;
-            if (grounded) {
-                diveHeldTime = 0;
-            }
-
-            gravityVec.copy(fieldSample.gravity_v);
-            slopeVec.copy(contactState.slope_acc);
-            liftVec.set(0, verticalStep.liftAccel, 0);
-            dragVec.set(0, verticalStep.dragAccel, 0);
-            diveVec.set(0, -verticalStep.diveAccel, 0);
-            contactAcc.copy(contactState.contact_normal_acc).add(contactState.contact_tangent_acc);
-            totalVel.set(contactVelocity.x, contactVelocity.y, contactVelocity.z);
-            totalAcc.copy(gravityVec)
-                .add(slopeVec)
-                .add(liftVec)
-                .add(dragVec)
-                .add(diveVec)
-                .add(contactState.boundary_acc)
-                .add(contactState.stick_acc)
-                .add(contactAcc);
-
-            this._predictionSamples.push({
-                position: pos.clone(),
-                velocity: totalVel.clone(),
-                forceTotal: totalAcc.clone(),
-                forceGravity: gravityVec.clone(),
-                forceSlope: slopeVec.clone(),
-                forceLift: liftVec.clone(),
-                forceDrag: dragVec.clone().add(diveVec),
-                forceContact: contactAcc.clone(),
-                forceBoundary: contactState.boundary_acc.clone(),
-                forceStick: contactState.stick_acc.clone(),
-            });
-        }
+    getFieldProfile() {
+        return this._getSurfaceFieldProfile();
     }
 
     private _updateCameraMotionState() {

@@ -40,6 +40,7 @@ import Grass from './Components/Grass/Grass';
 import { Threes } from './Components/Three/Threes';
 import { WorldField } from './Components/WorldField/WorldField';
 import { WorldFieldDebugView } from './Components/WorldField/WorldFieldDebugView';
+import { FieldDebugSystem } from './Physics/FieldDebugSystem';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass';
 import { fullScreen } from '../../helper/WebFunc';
 import { throws } from 'assert';
@@ -55,9 +56,10 @@ export default class SunFlyApp extends BaseApp {
 		return [
 			this.morph_mesh = new MorphMesh(this.worldField),
 			this.worldFieldDebug = new WorldFieldDebugView(this.worldField),
+			this.hero = new Hero(),
+			this.fieldDebug = new FieldDebugSystem(this.worldField, () => this.hero?.getFieldProfile() ?? null),
 			this.particle = new Particle(),
 			this.particle2 = new Particle("2", true),
-			this.hero = new Hero(),
 			this.skyBox = new SkyBox(),
 			this.grass = new Grass(),
 			this.threes = new Threes(),
@@ -66,6 +68,7 @@ export default class SunFlyApp extends BaseApp {
 	morph_mesh: MorphMesh | null;
 	worldField: WorldField | null;
 	worldFieldDebug: WorldFieldDebugView | null;
+	fieldDebug: FieldDebugSystem | null;
 	particle: Particle | null;
 	particle2: Particle | null;
 	hero: Hero | null;
@@ -133,6 +136,7 @@ export default class SunFlyApp extends BaseApp {
 
 			this.morph_mesh && this.mainGroup.add(this.morph_mesh);
 			this.worldFieldDebug && this.mainGroup.add(this.worldFieldDebug);
+			this.fieldDebug && this.mainGroup.add(this.fieldDebug);
 			this.hero && this.mainGroup.add(this.hero.init(this.mainGroup, this.canvas, this.perspectCamera));
 			this.skyBox && this.mainGroup.add(this.skyBox);
 			this.grass && this.mainGroup.add(this.grass.initWeed(mainChunkSize));
@@ -216,6 +220,7 @@ export default class SunFlyApp extends BaseApp {
 		this.hero?.dispose?.();
 		this.morph_mesh?.dispose?.();
 		this.worldFieldDebug?.dispose?.();
+		this.fieldDebug?.dispose?.();
 		this.particle?.dispose?.();
 		this.particle2?.dispose?.();
 		this.grass?.dispose?.();
@@ -264,6 +269,7 @@ export default class SunFlyApp extends BaseApp {
 		// if (this.meshSun) {
 		this.morph_mesh.initGUI()
 		this.worldField?.initGUI();
+		this.fieldDebug?.initGUI();
 		this.grass?.initGUI();
 
 
@@ -537,6 +543,7 @@ export default class SunFlyApp extends BaseApp {
 
 		this.morph_mesh?.draw(this.webGLRenderer, frameElapsed, this.hero, this.camera)
 		this.worldFieldDebug?.update();
+		this.fieldDebug?.update();
 
 		this.threes?.update(frameDelta, frameElapsed, this.morph_mesh);
 		if (simFrame.warmupSteps > 0 && this.hero && this.morph_mesh && this.grass) {

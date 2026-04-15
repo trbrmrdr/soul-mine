@@ -4,11 +4,12 @@ import { options } from "../../options";
 import { FolderApi } from "tweakpane";
 
 import { MorphMesh } from "../MorphMesh/MorphMesh";
+import { FieldProfile } from "../../Physics/FieldSample";
 import { BaseHero } from "./BaseHero";
 import { HeroCamera } from "./HeroCamera";
 import { HeroModel } from "./HeroModel";
 import { HeroMotion } from "./HeroMotion";
-import { GrassInteractionState, HeroMotionDebugVector, HeroMotionPredictionSample } from "./HeroMotionTypes";
+import { GrassInteractionState, HeroMotionDebugVector } from "./HeroMotionTypes";
 
 import { objV3Get } from "../../../../helper/ThreeHelper";
 
@@ -273,46 +274,6 @@ export class Hero extends BaseHero {
                 this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(target, Math.max(item.radius * 1.8, 0.012), item.color)));
             });
 
-            const prediction = this._heroMotion.getPredictionSamples();
-            if (prediction.length > 0) {
-                const stride = Math.max(1, Math.floor(Number(this.confHero.debug.pred_stride) || 1));
-                const forceScale = Math.max(0, Number(this.confHero.debug.pred_force_scale) || 0);
-                const forceMul = forceScale * 0.08;
-                let prevPoint = heroTop.clone();
-                prediction.forEach((sample: HeroMotionPredictionSample, index: number) => {
-                    const point = sample.position.clone().add(new Vector3(0, 0.12, 0));
-                    const pathColor = index % stride === 0 ? "#8be9fd" : "#4cc9f0";
-                    const pathRadius = index % stride === 0 ? 0.0028 : 0.0018;
-                    this._surfaceDebugObj.add(this._forceVisible(
-                        this._make_fline(prevPoint, point, pathColor, lineRadius(pathRadius))
-                    ));
-                    if (index % (stride * 2) === 0) {
-                        this._surfaceDebugObj.add(this._forceVisible(
-                            this._make_sphere(point, 0.01, "#8be9fd")
-                        ));
-                    }
-
-                    if (forceMul > 0 && index % stride === 0) {
-                        const forceList = [
-                            { v: sample.forceTotal, c: "#ffffff", r: 0.0019 },
-                            { v: sample.forceGravity, c: "#ff5c5c", r: 0.0017 },
-                            { v: sample.forceSlope, c: "#70e000", r: 0.0017 },
-                            { v: sample.forceLift, c: "#ffe69b", r: 0.0016 },
-                            { v: sample.forceDrag, c: "#ff79c6", r: 0.0016 },
-                            { v: sample.forceBoundary, c: "#f59e0b", r: 0.0017 },
-                            { v: sample.forceStick, c: "#ffd166", r: 0.0016 },
-                            { v: sample.forceContact, c: "#fff38d", r: 0.0017 },
-                        ];
-                        forceList.forEach((item) => {
-                            if (item.v.lengthSq() <= 0.0000001) return;
-                            const target = point.clone().add(item.v.clone().multiplyScalar(forceMul));
-                            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(point, target, item.c, lineRadius(item.r))));
-                        });
-                    }
-
-                    prevPoint = point;
-                });
-            }
         }
 
         if (showInteraction) {
@@ -339,6 +300,10 @@ export class Hero extends BaseHero {
 
     getGrassInteractionPoint() {
         return this.getGrassInteractionState().position;
+    }
+
+    getFieldProfile(): FieldProfile {
+        return this._heroMotion.getFieldProfile();
     }
 
     prepareFrame(morphMesh: MorphMesh, camera: Camera, delta: number) {

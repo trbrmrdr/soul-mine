@@ -121,13 +121,48 @@ const approachValue = (current: number, target: number, timeSec: number, deltaTi
     return safeCurrent + (safeTarget - safeCurrent) * easeOutCubic01(stepT);
 };
 
+const approachDirection = (
+    currentX: number,
+    currentY: number,
+    targetX: number,
+    targetY: number,
+    timeSec: number,
+    deltaTime: number,
+) => {
+    const currentLen = Math.hypot(currentX, currentY);
+    const targetLen = Math.hypot(targetX, targetY);
+    if (targetLen <= EPS) {
+        return currentLen > EPS
+            ? { x: currentX / currentLen, y: currentY / currentLen }
+            : { x: 0.0, y: -1.0 };
+    }
+    const normTargetX = targetX / targetLen;
+    const normTargetY = targetY / targetLen;
+    if (currentLen <= EPS || timeSec <= EPS) {
+        return { x: normTargetX, y: normTargetY };
+    }
+
+    const normCurrentX = currentX / currentLen;
+    const normCurrentY = currentY / currentLen;
+    const stepT = easeInOutSine01(Math.min(Math.max(0.0, deltaTime) / timeSec, 1.0));
+    const currentAngle = Math.atan2(normCurrentY, normCurrentX);
+    const targetAngle = Math.atan2(normTargetY, normTargetX);
+    let deltaAngle = targetAngle - currentAngle;
+    while (deltaAngle > Math.PI) deltaAngle -= Math.PI * 2.0;
+    while (deltaAngle < -Math.PI) deltaAngle += Math.PI * 2.0;
+    const nextAngle = currentAngle + deltaAngle * stepT;
+    return { x: Math.cos(nextAngle), y: Math.sin(nextAngle) };
+};
+
 const heightReactFactor = (heightAboveSurface: number, reactHeight: number) => {
     const height = Math.max(0.0, heightAboveSurface);
     if (reactHeight <= EPS) {
         return height <= EPS ? 1.0 : 0.0;
     }
-    const fadeSpan = Math.max(0.12, reactHeight * 0.65);
-    return 1.0 - smoothstep01(reactHeight, reactHeight + fadeSpan, height);
+    // Реакция по высоте должна нарастать постепенно по мере снижения к поверхности,
+    // а не включаться почти полным весом сразу после пересечения reactHeight.
+    const t = 1.0 - clamp01(height / reactHeight);
+    return easeInOutSine01(t);
 };
 
 const encodeVecX = (value: number) => value * 0.5 + 0.5;
@@ -294,32 +329,46 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             this._tmpSegmentDir.set(interactionState.forward.x, interactionState.forward.z);
             if (this._tmpSegmentDir.lengthSq() > EPS) {
                 this._tmpSegmentDir.normalize();
-                this._lastContactDir.copy(this._tmpSegmentDir);
             } else if (hasMotion) {
                 this._tmpSegmentDir.copy(this._tmpCurrent).sub(this._tmpPrev).normalize();
-                this._lastContactDir.copy(this._tmpSegmentDir);
             } else {
                 this._tmpSegmentDir.copy(this._lastContactDir);
                 if (this._tmpSegmentDir.lengthSq() <= EPS) {
                     this._tmpSegmentDir.set(0, 1);
-                    this._lastContactDir.copy(this._tmpSegmentDir);
                 }
             }
 
-            const contactRadius = Math.max(0.01, Number(interactionConfig.radius) || 0.01);
-            const holdHalfLen = Math.max(0.04, contactRadius * 0.32);
+            if (hasMotion) {
+                this._lastContactDir.copy(this._tmpSegmentDir);
+            } else if (this._lastContactDir.lengthSq() <= EPS) {
+                this._lastContactDir.copy(this._tmpSegmentDir);
+            } else {
+                const staticTurnTime = Math.max(0.18, interactionConfig.open * 2.0 + 0.12);
+                const turnT = staticTurnTime <= EPS
+                    ? 1.0
+                    : easeOutCubic01(Math.min(Math.max(0.0, delta) / staticTurnTime, 1.0));
+                this._tmpMixedDir.copy(this._lastContactDir).lerp(this._tmpSegmentDir, turnT);
+                if (this._tmpMixedDir.lengthSq() > EPS) {
+                    this._tmpMixedDir.normalize();
+                    this._lastContactDir.copy(this._tmpMixedDir);
+                }
+            }
+            this._tmpSegmentDir.copy(this._lastContactDir);
 
             if (hasMotion) {
                 this._tmpSegmentStart.copy(this._tmpPrev);
                 this._tmpSegmentEnd.copy(this._tmpCurrent);
             } else {
-                this._tmpSegmentStart.copy(this._tmpCurrent).addScaledVector(this._tmpSegmentDir, -holdHalfLen);
-                this._tmpSegmentEnd.copy(this._tmpCurrent).addScaledVector(this._tmpSegmentDir, holdHalfLen);
+                this._tmpSegmentStart.copy(this._tmpCurrent);
+                this._tmpSegmentEnd.copy(this._tmpCurrent);
             }
 
             this._stampSegment(
                 this._tmpSegmentStart,
                 this._tmpSegmentEnd,
+                this._tmpSegmentDir.x,
+                this._tmpSegmentDir.y,
+                !hasMotion,
                 interactionState.heightAboveSurface,
                 delta,
                 elapsed,
@@ -414,6 +463,9 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     private _stampSegment(
         from: Vector2,
         to: Vector2,
+        staticDirX: number,
+        staticDirY: number,
+        isStaticHold: boolean,
         heightAboveSurface: number,
         delta: number,
         elapsed: number,
@@ -434,7 +486,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         for (let chunkZ = chunkMinZ; chunkZ <= chunkMaxZ; chunkZ++) {
             for (let chunkX = chunkMinX; chunkX <= chunkMaxX; chunkX++) {
                 const chunk = this._getOrCreateTrailChunk(chunkX, chunkZ);
-                this._stampIntoChunk(chunk, from, to, heightAboveSurface, delta, elapsed, interactionConfig);
+                this._stampIntoChunk(chunk, from, to, staticDirX, staticDirY, isStaticHold, heightAboveSurface, delta, elapsed, interactionConfig);
             }
         }
     }
@@ -468,6 +520,9 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         chunk: TrailChunkState,
         from: Vector2,
         to: Vector2,
+        staticDirX: number,
+        staticDirY: number,
+        isStaticHold: boolean,
         heightAboveSurface: number,
         delta: number,
         elapsed: number,
@@ -496,11 +551,11 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             const fieldZ = chunkMinZ + (iz + 0.5) * chunk.px;
             for (let ix = startX; ix <= endX; ix++) {
                 const fieldX = chunkMinX + (ix + 0.5) * chunk.px;
-                const sample = this._sampleStroke(fieldX, fieldZ, from, to, interactionConfig);
+                const sample = this._sampleStroke(fieldX, fieldZ, from, to, staticDirX, staticDirY, isStaticHold, interactionConfig);
                 const stamp = sample.strength * heightFactor;
                 if (stamp <= EPS) continue;
                 const dataIndex = (iz * chunk.resolution + ix) * 4;
-                this._applyStampToPixel(chunk.data, dataIndex, stamp, sample.dirX, sample.dirY, delta, elapsed, interactionConfig);
+                this._applyStampToPixel(chunk.data, dataIndex, stamp, sample.dirX, sample.dirY, isStaticHold, delta, elapsed, interactionConfig);
                 touched = true;
             }
         }
@@ -515,18 +570,35 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         z: number,
         from: Vector2,
         to: Vector2,
+        staticDirX: number,
+        staticDirY: number,
+        isStaticHold: boolean,
         interactionConfig: GrassTrailConfig,
     ) {
         let segX = to.x - from.x;
         let segY = to.y - from.y;
         let segLen = Math.hypot(segX, segY);
-        if (segLen <= EPS) {
-            segX = 0.0;
-            segY = 1.0;
-            segLen = 0.0001;
-        } else {
+        if (segLen > EPS) {
             segX /= segLen;
             segY /= segLen;
+        }
+
+        const jitter = (hash12(x * 0.21 + 17.31, z * 0.21 - 9.17) - 0.5) * 2.0;
+        const radius = Math.max(0.001, interactionConfig.radius + jitter * interactionConfig.radius * interactionConfig.scatter);
+        const edgeSoftness = Math.max(0.001, interactionConfig.softness);
+
+        if (isStaticHold || segLen <= EPS) {
+            const pointDx = x - from.x;
+            const pointDz = z - from.y;
+            const radial = Math.hypot(pointDx, pointDz);
+            const mask = 1.0 - smoothstep01(radius, radius + edgeSoftness, radial);
+            if (mask <= EPS) {
+                return { dirX: 0, dirY: 0, strength: 0 };
+            }
+            const staticLen = Math.hypot(staticDirX, staticDirY);
+            const dirX = staticLen > EPS ? -staticDirX / staticLen : 0.0;
+            const dirY = staticLen > EPS ? -staticDirY / staticLen : -1.0;
+            return { dirX, dirY, strength: Math.max(0, mask) };
         }
 
         const rightX = segY;
@@ -543,9 +615,6 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         const localY = this._tmpLocal.x * rightX + this._tmpLocal.y * rightY;
         const radial = this._tmpLocal.length();
 
-        const jitter = (hash12(x * 0.21 + 17.31, z * 0.21 - 9.17) - 0.5) * 2.0;
-        const radius = Math.max(0.001, interactionConfig.radius + jitter * interactionConfig.radius * interactionConfig.scatter);
-        const edgeSoftness = Math.max(0.001, interactionConfig.softness);
         const mask = 1.0 - smoothstep01(radius, radius + edgeSoftness, radial);
         if (mask <= EPS) {
             return { dirX: 0, dirY: 0, strength: 0 };
@@ -587,6 +656,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         stamp: number,
         stampDirX: number,
         stampDirY: number,
+        isStaticHold: boolean,
         delta: number,
         elapsed: number,
         interactionConfig: GrassTrailConfig,
@@ -620,9 +690,6 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             const normPrevY = prevDirY / prevDirLen;
             const normStampX = stampDirX / stampDirLen;
             const normStampY = stampDirY / stampDirLen;
-            const openStep = interactionConfig.open <= EPS
-                ? 1.0
-                : easeOutCubic01(Math.min(Math.max(0.0, delta) / interactionConfig.open, 1.0));
             const weightedTargetX = normPrevX * prevStrength + normStampX * stamp;
             const weightedTargetY = normPrevY * prevStrength + normStampY * stamp;
             const weightedTargetLen = Math.hypot(weightedTargetX, weightedTargetY);
@@ -630,16 +697,23 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             if (weightedTargetLen > EPS) {
                 const targetDirX = weightedTargetX / weightedTargetLen;
                 const targetDirY = weightedTargetY / weightedTargetLen;
-                const mixedDirX = normPrevX + (targetDirX - normPrevX) * openStep;
-                const mixedDirY = normPrevY + (targetDirY - normPrevY) * openStep;
-                const mixedDirLen = Math.hypot(mixedDirX, mixedDirY);
-                if (mixedDirLen > EPS) {
-                    nextDirX = mixedDirX / mixedDirLen;
-                    nextDirY = mixedDirY / mixedDirLen;
-                } else {
-                    nextDirX = normPrevX;
-                    nextDirY = normPrevY;
-                }
+                const staticHoldBias = isStaticHold ? smoothstep01(0.18, 0.92, prevStrength) : 0.0;
+                const turnTime = Math.max(
+                    EPS,
+                    isStaticHold
+                        ? Math.max(interactionConfig.turn, interactionConfig.open * (1.0 + staticHoldBias))
+                        : Math.max(interactionConfig.open, interactionConfig.turn * 0.45)
+                );
+                const nextDir = approachDirection(
+                    normPrevX,
+                    normPrevY,
+                    targetDirX,
+                    targetDirY,
+                    turnTime,
+                    delta
+                );
+                nextDirX = nextDir.x;
+                nextDirY = nextDir.y;
             } else {
                 nextDirX = normPrevX;
                 nextDirY = normPrevY;

@@ -18,19 +18,6 @@ export type HeroMotionDebugVector = {
     radius: number;
 };
 
-export type HeroMotionPredictionSample = {
-    position: Vector3;
-    velocity: Vector3;
-    forceTotal: Vector3;
-    forceGravity: Vector3;
-    forceSlope: Vector3;
-    forceLift: Vector3;
-    forceDrag: Vector3;
-    forceContact: Vector3;
-    forceBoundary: Vector3;
-    forceStick: Vector3;
-};
-
 export type HeroCameraMotionState = {
     selfVelocity: Vector3;
     externalVelocity: Vector3;
@@ -79,13 +66,6 @@ export type HeroMotionConfig = {
         mass: number;
         contact_t: number;
         inertia_t: number;
-    };
-    debug: {
-        pred_enable: boolean;
-        pred_t: number;
-        pred_dt: number;
-        pred_stride: number;
-        pred_force_scale: number;
     };
     interaction: {
         dpos: Vector3;

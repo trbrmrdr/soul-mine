@@ -26,6 +26,9 @@ uniform vec2 uInteractionTexelSize;
 uniform float uInteractionEnabled;
 uniform float uInteractionMaxTilt;
 uniform float uInteractionCloseTime;
+uniform float uInteractionDebugMixEnabled;
+uniform float uInteractionDebugMix;
+uniform float uInteractionDebugTrailOnly;
 uniform float uInteractionWindowSize;
 uniform float uAnimationDuration;
 uniform float uAnimationPause;
@@ -199,16 +202,14 @@ void main() {
     // Using the relative location of the vertex along the Y axis as the weight, we get a smooth bend
     direction = slerp(direction, orientation, frc);
 
-    vec3 vPosition = vec3(position.x, position.y + position.y * stretch, position.z);
+    vec3 bladeLocal = vec3(position.x, position.y + position.y * stretch, position.z);
+    vec3 restPosition = rotateVectorByQuaternion(bladeLocal, direction);
 
-    // vec2 dPosMap_time=dPosMap_time();
-    // vPosition.x +=dPosMap_time.x;
-    // vPosition.y +=dPosMap_time.y;
-    vPosition = rotateVectorByQuaternion(vPosition, direction);
-
-    // Apply wind
     float angle = noise * uTest_3 * frc;
-    vPosition = rotateVectorByQuaternion(vPosition, normalize(vec4(sin(angle / 2.0), 0.0, -sin(angle / 2.0), cos(angle / 1.0))));
+    vec4 windQuat = normalize(vec4(sin(angle / 2.0), 0.0, -sin(angle / 2.0), cos(angle / 1.0)));
+    vec3 windPosition = rotateVectorByQuaternion(restPosition, windQuat);
+    vec3 trailPosition = restPosition;
+    vec3 finalBladePosition = windPosition;
 
     if(uInteractionEnabled > 0.5) {
         float interactionWindowSize = max(grassWindowSize, uInteractionWindowSize);
@@ -227,25 +228,30 @@ void main() {
         vec2 interactionCenterDirVec = interactionDirVectorFromState(interactionStateCenter);
         float interactionDirLen = length(interactionDirVec);
         float interactionCenterDirLen = length(interactionCenterDirVec);
-        float interactionMixK = interactionInside
+        float interactionMixLinear = interactionInside
             ? clamp(interactionBendFromState(interactionState, uInteractionCloseTime), 0.0, 1.0)
             : 0.0;
-        vec2 interactionDir = interactionDirLen > 0.0001
-            ? interactionDirVec / interactionDirLen
-            : (interactionCenterDirLen > 0.0001
-                ? interactionCenterDirVec / interactionCenterDirLen
-                : vec2(0.0, -1.0));
-        float dirMetric = max(interactionDirLen, interactionCenterDirLen);
-        // В самом конце life-tail scalar mixK ещё может быть ненулевым,
-        // но direction уже почти исчезает из RG. Жёсткий cutoff убирает
-        // мусорный кадр, а этот узкий smoothstep делает то же самое плавно.
-        float directionPresence = smoothstep(0.00035, 0.0016, dirMetric);
-        float interactionStrength = interactionMixK * directionPresence;
+        float interactionMixCenter = interactionInside
+            ? clamp(interactionBendFromState(interactionStateCenter, uInteractionCloseTime), 0.0, 1.0)
+            : 0.0;
+        float tailSampleBlend = smoothstep(0.015, 0.08, interactionMixLinear);
+        float interactionMixK = mix(interactionMixCenter, interactionMixLinear, tailSampleBlend);
 
-        // Большой radius и плотная трава не должны визуально "съедать" силу trail.
-        // Поэтому слабая уверенность в направлении больше не обнуляет bend,
-        // а только слегка смягчает его.
-        vInteractionStrength = interactionStrength;
+        vec2 linearDir = interactionDirLen > 0.0001
+            ? interactionDirVec / interactionDirLen
+            : vec2(0.0, -1.0);
+        vec2 centerDir = interactionCenterDirLen > 0.0001
+            ? interactionCenterDirVec / interactionCenterDirLen
+            : linearDir;
+        float dirBlend = smoothstep(0.0006, 0.01, interactionDirLen);
+        vec2 mixedDir = mix(centerDir, linearDir, dirBlend);
+        float mixedDirLen = length(mixedDir);
+        vec2 interactionDir = mixedDirLen > 0.0001
+            ? mixedDir / mixedDirLen
+            : vec2(0.0, -1.0);
+        float dirMetric = max(interactionDirLen, interactionCenterDirLen);
+        float directionPresence = smoothstep(0.00025, 0.0022, dirMetric);
+        float interactionStrength = interactionMixK * directionPresence;
         // Короткая трава не должна уезжать так же сильно, как высокая.
         // Поэтому силу отклонения масштабируем по высоте травинки,
         // но tilt должен оставаться реальной непрерывной силой, а не почти bool-порогом.
@@ -261,13 +267,30 @@ void main() {
                 bendAxis * sin(bendAngle * 0.5),
                 cos(bendAngle * 0.5)
             ));
-            vPosition = rotateVectorByQuaternion(vPosition, interactionQuat);
+            trailPosition = rotateVectorByQuaternion(restPosition, interactionQuat);
         }
+
+        float interactionApply = clamp(
+            uInteractionDebugMixEnabled > 0.5 ? uInteractionDebugMix : interactionStrength,
+            0.0,
+            1.0
+        );
+        float interactionVisualStrength = clamp(
+            (uInteractionMaxTilt * interactionApply * bladeHeightFactor) / 1.45,
+            0.0,
+            1.0
+        );
+        vInteractionStrength = interactionVisualStrength;
+        finalBladePosition = mix(
+            uInteractionDebugTrailOnly > 0.5 ? restPosition : windPosition,
+            trailPosition,
+            interactionApply
+        );
     }
 
 //_____position
     vec3 d_pos = vec3(tOffset.x, 0., tOffset.y)
-                + vPosition ;
+                + finalBladePosition ;
     
     float pos_in_mesh_y = getPosInMesh(tOffset);
     d_pos.y += pos_in_mesh_y;

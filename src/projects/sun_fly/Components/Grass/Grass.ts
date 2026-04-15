@@ -119,13 +119,20 @@ export default class Grass extends Group {
 			this.config.tree.ch_size
 		);
 		const interaction = (this.config.tree.interaction ??= GrassTrailConfigModel.createDefaults());
+		const interactionApplication = (
+			interaction.application && typeof interaction.application === "object"
+				? interaction.application
+				: { ...nextInteraction.application }
+		);
 		const interactionPreview = (
 			interaction.preview && typeof interaction.preview === "object"
 				? interaction.preview
 				: { ...nextInteraction.preview }
 		);
+		Object.assign(interactionApplication, nextInteraction.application);
 		Object.assign(interactionPreview, nextInteraction.preview);
 		Object.assign(interaction, nextInteraction);
+		interaction.application = interactionApplication;
 		interaction.preview = interactionPreview;
 
 		outline.enabled = outline.enabled === true;
@@ -367,27 +374,37 @@ export default class Grass extends Group {
 			title: "Interaction",
 			expanded: false
 		});
+		const interactionSpaceFolder = interactionFolder.addFolder({ title: "Space", expanded: false });
+		const interactionShapeFolder = interactionFolder.addFolder({ title: "Shape", expanded: false });
+		const interactionResponseFolder = interactionFolder.addFolder({ title: "Response", expanded: false });
+		const interactionApplicationFolder = interactionFolder.addFolder({ title: "Application", expanded: false });
+		const interactionDebugFolder = interactionFolder.addFolder({ title: "Debug", expanded: false });
 		const trail = this.config.tree.interaction;
+		const trailApplication = trail.application;
 		const trailPreview = trail.preview;
 		const saveTrail = () => {
 			this._normalizeConfig();
 			this.saveConfig();
 		};
 		interactionFolder.addInput(trail, 'enabled', { label: 'enable' }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'ch_size', { label: 'ch_size', min: GRASS_TRAIL_LIMITS.ch_size.min, max: GRASS_TRAIL_LIMITS.ch_size.max, step: GRASS_TRAIL_LIMITS.ch_size.step }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'resolution', { min: GRASS_TRAIL_LIMITS.resolution.min, max: GRASS_TRAIL_LIMITS.resolution.max, step: GRASS_TRAIL_LIMITS.resolution.step }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'radius', { min: GRASS_TRAIL_LIMITS.radius.min, max: GRASS_TRAIL_LIMITS.radius.max, step: GRASS_TRAIL_LIMITS.radius.step }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'softness', { min: GRASS_TRAIL_LIMITS.softness.min, max: GRASS_TRAIL_LIMITS.softness.max, step: GRASS_TRAIL_LIMITS.softness.step }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'scatter', { min: GRASS_TRAIL_LIMITS.scatter.min, max: GRASS_TRAIL_LIMITS.scatter.max, step: GRASS_TRAIL_LIMITS.scatter.step }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'center_back', { label: 'c_back', min: GRASS_TRAIL_LIMITS.center_back.min, max: GRASS_TRAIL_LIMITS.center_back.max, step: GRASS_TRAIL_LIMITS.center_back.step }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'react_height', { label: 'r_height', min: GRASS_TRAIL_LIMITS.react_height.min, max: GRASS_TRAIL_LIMITS.react_height.max, step: GRASS_TRAIL_LIMITS.react_height.step }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'tilt', { min: GRASS_TRAIL_LIMITS.tilt.min, max: GRASS_TRAIL_LIMITS.tilt.max, step: GRASS_TRAIL_LIMITS.tilt.step }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'open', { label: 'open', min: GRASS_TRAIL_LIMITS.open.min, max: GRASS_TRAIL_LIMITS.open.max, step: GRASS_TRAIL_LIMITS.open.step }).on('change', saveTrail);
-		interactionFolder.addInput(trail, 'close', { label: 'close', min: GRASS_TRAIL_LIMITS.close.min, max: GRASS_TRAIL_LIMITS.close.max, step: GRASS_TRAIL_LIMITS.close.step }).on('change', saveTrail);
-		interactionFolder.addInput(trailPreview, 'enabled', { label: 'preview' }).on('change', saveTrail);
-		interactionFolder.addInput(trailPreview, 'height', { label: 'p_height', min: GRASS_TRAIL_LIMITS.previewHeight.min, max: GRASS_TRAIL_LIMITS.previewHeight.max, step: GRASS_TRAIL_LIMITS.previewHeight.step }).on('change', saveTrail);
-		interactionFolder.addInput(trailPreview, 'opacity', { label: 'p_opacity', min: GRASS_TRAIL_LIMITS.previewOpacity.min, max: GRASS_TRAIL_LIMITS.previewOpacity.max, step: GRASS_TRAIL_LIMITS.previewOpacity.step }).on('change', saveTrail);
-		interactionFolder.addInput(trailPreview, 'mode', {
+		interactionSpaceFolder.addInput(trail, 'ch_size', { label: 'ch_size', min: GRASS_TRAIL_LIMITS.ch_size.min, max: GRASS_TRAIL_LIMITS.ch_size.max, step: GRASS_TRAIL_LIMITS.ch_size.step }).on('change', saveTrail);
+		interactionSpaceFolder.addInput(trail, 'resolution', { min: GRASS_TRAIL_LIMITS.resolution.min, max: GRASS_TRAIL_LIMITS.resolution.max, step: GRASS_TRAIL_LIMITS.resolution.step }).on('change', saveTrail);
+		interactionShapeFolder.addInput(trail, 'radius', { min: GRASS_TRAIL_LIMITS.radius.min, max: GRASS_TRAIL_LIMITS.radius.max, step: GRASS_TRAIL_LIMITS.radius.step }).on('change', saveTrail);
+		interactionShapeFolder.addInput(trail, 'softness', { min: GRASS_TRAIL_LIMITS.softness.min, max: GRASS_TRAIL_LIMITS.softness.max, step: GRASS_TRAIL_LIMITS.softness.step }).on('change', saveTrail);
+		interactionShapeFolder.addInput(trail, 'scatter', { min: GRASS_TRAIL_LIMITS.scatter.min, max: GRASS_TRAIL_LIMITS.scatter.max, step: GRASS_TRAIL_LIMITS.scatter.step }).on('change', saveTrail);
+		interactionShapeFolder.addInput(trail, 'center_back', { label: 'c_back', min: GRASS_TRAIL_LIMITS.center_back.min, max: GRASS_TRAIL_LIMITS.center_back.max, step: GRASS_TRAIL_LIMITS.center_back.step }).on('change', saveTrail);
+		interactionShapeFolder.addInput(trail, 'react_height', { label: 'r_height', min: GRASS_TRAIL_LIMITS.react_height.min, max: GRASS_TRAIL_LIMITS.react_height.max, step: GRASS_TRAIL_LIMITS.react_height.step }).on('change', saveTrail);
+		interactionResponseFolder.addInput(trail, 'open', { label: 'open', min: GRASS_TRAIL_LIMITS.open.min, max: GRASS_TRAIL_LIMITS.open.max, step: GRASS_TRAIL_LIMITS.open.step }).on('change', saveTrail);
+		interactionResponseFolder.addInput(trail, 'turn', { label: 'turn', min: GRASS_TRAIL_LIMITS.turn.min, max: GRASS_TRAIL_LIMITS.turn.max, step: GRASS_TRAIL_LIMITS.turn.step }).on('change', saveTrail);
+		interactionResponseFolder.addInput(trail, 'close', { label: 'close', min: GRASS_TRAIL_LIMITS.close.min, max: GRASS_TRAIL_LIMITS.close.max, step: GRASS_TRAIL_LIMITS.close.step }).on('change', saveTrail);
+		interactionApplicationFolder.addInput(trail, 'tilt', { min: GRASS_TRAIL_LIMITS.tilt.min, max: GRASS_TRAIL_LIMITS.tilt.max, step: GRASS_TRAIL_LIMITS.tilt.step }).on('change', saveTrail);
+		interactionApplicationFolder.addInput(trailApplication, 'mix_override_enabled', { label: 'mix_dbg' }).on('change', saveTrail);
+		interactionApplicationFolder.addInput(trailApplication, 'mix_override', { label: 'mix', min: GRASS_TRAIL_LIMITS.applicationMix.min, max: GRASS_TRAIL_LIMITS.applicationMix.max, step: GRASS_TRAIL_LIMITS.applicationMix.step }).on('change', saveTrail);
+		interactionApplicationFolder.addInput(trailApplication, 'trail_only', { label: 'trail_only' }).on('change', saveTrail);
+		interactionDebugFolder.addInput(trailPreview, 'enabled', { label: 'preview' }).on('change', saveTrail);
+		interactionDebugFolder.addInput(trailPreview, 'height', { label: 'p_height', min: GRASS_TRAIL_LIMITS.previewHeight.min, max: GRASS_TRAIL_LIMITS.previewHeight.max, step: GRASS_TRAIL_LIMITS.previewHeight.step }).on('change', saveTrail);
+		interactionDebugFolder.addInput(trailPreview, 'opacity', { label: 'p_opacity', min: GRASS_TRAIL_LIMITS.previewOpacity.min, max: GRASS_TRAIL_LIMITS.previewOpacity.max, step: GRASS_TRAIL_LIMITS.previewOpacity.step }).on('change', saveTrail);
+		interactionDebugFolder.addInput(trailPreview, 'mode', {
 			label: 'p_mode',
 				options: {
 					applied: "applied",
@@ -436,15 +453,23 @@ export default class Grass extends Group {
 				},
 				{
 					name: "tilt",
-					desc: "Максимальная сила отклонения травы от trail-поля.",
+					desc: "Максимальная сила отклонения consumer-травы от trail-поля.",
 				},
 				{
 					name: "open",
 					desc: "Скорость набора силы под текущим клином контакта. Используется как мягкий ease-in.",
 				},
 				{
+					name: "turn",
+					desc: "Время мягкого разворота уже примятой травы к новому направлению trail. Нужно для поворота на месте без мигания.",
+				},
+				{
 					name: "close",
 					desc: "Время затухания хвоста после ухода героя. Чем больше, тем дольше trail держится позади.",
+				},
+				{
+					name: "mix_dbg / mix / trail_only",
+					desc: "Application-debug. Позволяет вручную задавать процент применения trail и смотреть чистую trail-позу без ветра.",
 				},
 				{
 					name: "preview / p_height / p_opacity / p_mode",
@@ -695,6 +720,9 @@ export default class Grass extends Group {
 					uInteractionEnabled: { value: this.config.tree.interaction.enabled ? 1 : 0 },
 				uInteractionMaxTilt: { value: this.config.tree.interaction.tilt },
 				uInteractionCloseTime: { value: this.config.tree.interaction.close },
+				uInteractionDebugMixEnabled: { value: this.config.tree.interaction.application.mix_override_enabled ? 1 : 0 },
+				uInteractionDebugMix: { value: this.config.tree.interaction.application.mix_override },
+				uInteractionDebugTrailOnly: { value: this.config.tree.interaction.application.trail_only ? 1 : 0 },
 				uInteractionThin: { value: 0.0 },
 				uInteractionWindowSize: { value: nextSpawnWidth },
 
@@ -853,6 +881,9 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		this.green_mat.uniforms.uInteractionEnabled.value = this.config.tree.interaction.enabled ? 1 : 0;
 		this.green_mat.uniforms.uInteractionMaxTilt.value = this.config.tree.interaction.tilt;
 		this.green_mat.uniforms.uInteractionCloseTime.value = this.config.tree.interaction.close;
+		this.green_mat.uniforms.uInteractionDebugMixEnabled.value = this.config.tree.interaction.application.mix_override_enabled ? 1 : 0;
+		this.green_mat.uniforms.uInteractionDebugMix.value = this.config.tree.interaction.application.mix_override;
+		this.green_mat.uniforms.uInteractionDebugTrailOnly.value = this.config.tree.interaction.application.trail_only ? 1 : 0;
 		this.green_mat.uniforms.uInteractionThin.value = nextInteractionThin;
 		this.green_mat.uniforms.uInteractionWindowSize.value = nextInteractionWidth;
 

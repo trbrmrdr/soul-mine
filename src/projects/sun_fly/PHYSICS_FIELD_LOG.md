@@ -68,3 +68,56 @@
 - Для читаемого дебага добавлен отдельный `forceSlope / slope`:
   - slope больше не растворяется визуально в общем `contact`,
   - можно отдельно видеть, когда склон сам толкает героя вдоль поверхности.
+- Добавлен отдельный архитектурный документ:
+  - `src/projects/sun_fly/PHYSICS_FIELD_ARCHITECTURE.md`
+- В архитектурном документе зафиксировано:
+  - поле как первичная сущность мира,
+  - герой как тело внутри поля,
+  - `contact` как частный случай near-field response,
+  - отказ от `prediction-path` как главного debug-инструмента,
+  - переход к отдельной world-anchored debug-сетке поля,
+  - необходимость вынести будущий `FieldDebugSystem` в отдельный объект,
+  - использование одной физики поля для земли, воздуха, космоса и будущих объёмных sampler-ов.
+
+## 2026-04-15
+
+- `prediction-path` удалён из hero debug:
+  - из `src/projects/sun_fly/Components/Hero/Hero.ts`,
+  - из `src/projects/sun_fly/Components/Hero/HeroMotion.ts`,
+  - из `src/projects/sun_fly/Components/Hero/HeroMotionTypes.ts`.
+- Внутри hero debug оставлены только live-векторы тела и field response текущего кадра.
+- Из `HeroMotion` удалён prediction-конфиг и связанный GUI-блок:
+  - больше нет `pred_enable / pred_t / pred_dt / pred_stride / pred_force_scale`,
+  - legacy `source.debug.pred_*` из старых сохранений больше не участвует в runtime.
+- Добавлен отдельный `src/projects/sun_fly/Physics/FieldDebugSystem.ts`.
+- `FieldDebugSystem` сейчас:
+  - живёт отдельно от `Hero` и `HeroMotion`,
+  - привязан к мировому пространству через тот же `field shift`, что и мир,
+  - читает те же активные world-chunks, что и runtime,
+  - делит каждый chunk на под-сетку через `cells_per_chunk`,
+  - рисует particle-like debug-носители:
+    - точки центров ячеек,
+    - короткие векторы `gravity / flow / boundary / slope / total`.
+- Для `FieldDebugSystem` добавлен отдельный GUI-конфиг `-field_debug_config`:
+  - `enable`,
+  - `cells_per_chunk`,
+  - `chunks_radius_x`,
+  - `chunks_radius_z`,
+  - `vector_scale`,
+  - `point_size`,
+  - `show_gravity`,
+  - `show_flow`,
+  - `show_boundary`,
+  - `show_slope`,
+  - `show_total`.
+- `FieldDebugSystem` подключён в `src/projects/sun_fly/Sun-FlayApp.ts`:
+  - создаётся рядом с `WorldFieldDebugView`,
+  - обновляется в draw-loop,
+  - имеет собственный GUI-раздел,
+  - берёт текущий `FieldProfile` из героя, чтобы debug поля и текущая surface-физика читали один и тот же профиль среды.
+- Сборка проекта проходит:
+  - `npm run build` завершился успешно на этом шаге.
+- Следующий изолированный этап после этой точки:
+  - перестроить `ContactSolver` в `NearFieldResponse`,
+  - ввести активную near-field зону у границы,
+  - перевести `boundary/slide/stick` на одну весовую модель от `phi`.

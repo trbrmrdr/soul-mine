@@ -7,6 +7,12 @@ export type GrassTrailPreviewConfig = {
     mode: GrassTrailPreviewMode;
 };
 
+export type GrassTrailApplicationConfig = {
+    mix_override_enabled: boolean;
+    mix_override: number;
+    trail_only: boolean;
+};
+
 export type GrassTrailPreviewMode =
     | "applied"
     | "direction"
@@ -27,22 +33,26 @@ export type GrassTrailConfig = {
     react_height: number;
     tilt: number;
     open: number;
+    turn: number;
     close: number;
+    application: GrassTrailApplicationConfig;
     preview: GrassTrailPreviewConfig;
 };
 
 export const GRASS_TRAIL_LIMITS = {
     ch_size: { min: 1, max: 31, step: 2 },
     resolution: { min: 32, max: 1024, step: 1 },
-    radius: { min: 0.01, max: 10.0, step: 0.001 },
-    softness: { min: 0.001, max: 10.0, step: 0.001 },
-    scatter: { min: 0.0, max: 1.0, step: 0.001 },
-    center_back: { min: 0.0, max: 0.95, step: 0.001 },
-    react_height: { min: 0.0, max: 10.0, step: 0.01 },
-    tilt: { min: 0.0, max: 5.0, step: 0.001 },
-    open: { min: 0.0, max: 10.0, step: 0.01 },
-    close: { min: 0.0, max: 60.0, step: 0.01 },
-    previewHeight: { min: 0.1, max: 10.0, step: 0.01 },
+    radius: { min: 0.01, max: 2.0, step: 0.005 },
+    softness: { min: 0.005, max: 1.5, step: 0.005 },
+    scatter: { min: 0.0, max: 0.5, step: 0.005 },
+    center_back: { min: 0.0, max: 0.95, step: 0.01 },
+    react_height: { min: 0.0, max: 3.0, step: 0.02 },
+    tilt: { min: 0.0, max: 3.0, step: 0.01 },
+    open: { min: 0.0, max: 2.0, step: 0.01 },
+    turn: { min: 0.0, max: 3.0, step: 0.01 },
+    close: { min: 0.0, max: 60.0, step: 0.1 },
+    applicationMix: { min: 0.0, max: 1.0, step: 0.001 },
+    previewHeight: { min: 0.1, max: 10.0, step: 0.05 },
     previewOpacity: { min: 0.05, max: 1.0, step: 0.01 },
 } as const;
 
@@ -57,7 +67,13 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
     react_height: 0.35,
     tilt: 0.18,
     open: 0.18,
+    turn: 0.42,
     close: 3.5,
+    application: {
+        mix_override_enabled: false,
+        mix_override: 1.0,
+        trail_only: false,
+    },
     preview: {
         enabled: false,
         height: 1.25,
@@ -69,11 +85,6 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
 const clampNumber = (value: unknown, fallback: number, min: number, max: number) => {
     const n = Number(value);
     return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
-};
-
-const readNumber = (value: unknown, fallback: number) => {
-    const n = Number(value);
-    return Number.isFinite(n) ? n : fallback;
 };
 
 const asRecord = (value: unknown): Record<string, unknown> => {
@@ -103,6 +114,9 @@ export class GrassTrailConfigModel {
     static createDefaults(): GrassTrailConfig {
         return {
             ...GRASS_TRAIL_DEFAULTS,
+            application: {
+                ...GRASS_TRAIL_DEFAULTS.application,
+            },
             preview: {
                 ...GRASS_TRAIL_DEFAULTS.preview,
             },
@@ -112,6 +126,7 @@ export class GrassTrailConfigModel {
     static normalize(value: unknown, minChunkSize: number): GrassTrailConfig {
         const defaults = GrassTrailConfigModel.createDefaults();
         const raw = asRecord(value);
+        const applicationRaw = asRecord(raw.application);
         const previewRaw = asRecord(raw.preview);
 
         return {
@@ -121,18 +136,24 @@ export class GrassTrailConfigModel {
                 normalizeChSize(raw.ch_size ?? defaults.ch_size, minChunkSize)
             ),
             resolution: Math.round(clampNumber(raw.resolution, defaults.resolution, GRASS_TRAIL_LIMITS.resolution.min, GRASS_TRAIL_LIMITS.resolution.max)),
-            radius: readNumber(raw.radius, defaults.radius),
-            softness: readNumber(raw.softness, defaults.softness),
-            scatter: readNumber(raw.scatter, defaults.scatter),
-            center_back: readNumber(raw.center_back, defaults.center_back),
-            react_height: readNumber(raw.react_height ?? raw.height_react ?? raw.reactHeight, defaults.react_height),
-            tilt: readNumber(raw.tilt ?? raw.maxTilt, defaults.tilt),
-            open: readNumber(raw.open, defaults.open),
-            close: readNumber(raw.close, defaults.close),
+            radius: clampNumber(raw.radius, defaults.radius, GRASS_TRAIL_LIMITS.radius.min, GRASS_TRAIL_LIMITS.radius.max),
+            softness: clampNumber(raw.softness, defaults.softness, GRASS_TRAIL_LIMITS.softness.min, GRASS_TRAIL_LIMITS.softness.max),
+            scatter: clampNumber(raw.scatter, defaults.scatter, GRASS_TRAIL_LIMITS.scatter.min, GRASS_TRAIL_LIMITS.scatter.max),
+            center_back: clampNumber(raw.center_back, defaults.center_back, GRASS_TRAIL_LIMITS.center_back.min, GRASS_TRAIL_LIMITS.center_back.max),
+            react_height: clampNumber(raw.react_height ?? raw.height_react ?? raw.reactHeight, defaults.react_height, GRASS_TRAIL_LIMITS.react_height.min, GRASS_TRAIL_LIMITS.react_height.max),
+            tilt: clampNumber(raw.tilt ?? raw.maxTilt, defaults.tilt, GRASS_TRAIL_LIMITS.tilt.min, GRASS_TRAIL_LIMITS.tilt.max),
+            open: clampNumber(raw.open, defaults.open, GRASS_TRAIL_LIMITS.open.min, GRASS_TRAIL_LIMITS.open.max),
+            turn: clampNumber(raw.turn ?? raw.turnTime, defaults.turn, GRASS_TRAIL_LIMITS.turn.min, GRASS_TRAIL_LIMITS.turn.max),
+            close: clampNumber(raw.close, defaults.close, GRASS_TRAIL_LIMITS.close.min, GRASS_TRAIL_LIMITS.close.max),
+            application: {
+                mix_override_enabled: applicationRaw.mix_override_enabled === true || raw.mixOverrideEnabled === true,
+                mix_override: clampNumber(applicationRaw.mix_override ?? raw.mixOverride, defaults.application.mix_override, GRASS_TRAIL_LIMITS.applicationMix.min, GRASS_TRAIL_LIMITS.applicationMix.max),
+                trail_only: applicationRaw.trail_only === true || raw.trailOnly === true,
+            },
             preview: {
                 enabled: previewRaw.enabled === true || raw.preview === true,
-                height: readNumber(previewRaw.height ?? raw.previewHeight, defaults.preview.height),
-                opacity: readNumber(previewRaw.opacity ?? raw.previewOpacity, defaults.preview.opacity),
+                height: clampNumber(previewRaw.height ?? raw.previewHeight, defaults.preview.height, GRASS_TRAIL_LIMITS.previewHeight.min, GRASS_TRAIL_LIMITS.previewHeight.max),
+                opacity: clampNumber(previewRaw.opacity ?? raw.previewOpacity, defaults.preview.opacity, GRASS_TRAIL_LIMITS.previewOpacity.min, GRASS_TRAIL_LIMITS.previewOpacity.max),
                 mode: readPreviewMode(previewRaw.mode ?? raw.previewMode, defaults.preview.mode),
             },
         };
