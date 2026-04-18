@@ -18,7 +18,6 @@ export type HeroCameraForceFollowChannelConfig = {
 
 export type HeroCameraConfig = {
     enable: boolean;
-    log_spikes: boolean;
     radius: number;
     focusOffset: Vector3;
     target: Vector3;
@@ -39,6 +38,7 @@ export type HeroCameraConfig = {
     collision: {
         enable: boolean;
         collision_prior: boolean;
+        collision_prior_t: number;
         surfaceOffset: number;
         minGroundDistance: number;
         obstacleMargin: number;
@@ -88,7 +88,6 @@ export function createHeroCameraForceChannelDefaults(
 export function createHeroCameraConfigDefaults(): HeroCameraConfig {
     return {
         enable: false,
-        log_spikes: false,
         radius: 1.2,
         focusOffset: new Vector3(),
         target: new Vector3(),
@@ -109,6 +108,7 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
         collision: {
             enable: false,
             collision_prior: false,
+            collision_prior_t: 0.45,
             surfaceOffset: 0.08,
             minGroundDistance: 0.18,
             obstacleMargin: 0.12,
@@ -158,7 +158,6 @@ export function normalizeHeroCameraConfig(
 
     return {
         enable: !!raw.enable,
-        log_spikes: !!raw.log_spikes,
         radius: Math.min(range.radiusMax, Math.max(range.radiusMin, readNumber(raw.radius, defaults.radius))),
         focusOffset,
         target: focusOffset.clone(),
@@ -182,6 +181,10 @@ export function normalizeHeroCameraConfig(
         collision: {
             enable: !!collisionRaw.enable,
             collision_prior: !!collisionRaw.collision_prior,
+            collision_prior_t: Math.max(
+                0.001,
+                readNumber(collisionRaw.collision_prior_t ?? collisionRaw.prior_commit_t, defaults.collision.collision_prior_t),
+            ),
             surfaceOffset: Math.max(0.001, readNumber(collisionRaw.surfaceOffset, defaults.collision.surfaceOffset)),
             minGroundDistance: Math.max(0.001, readNumber(collisionRaw.minGroundDistance, defaults.collision.minGroundDistance)),
             obstacleMargin: Math.max(0, readNumber(collisionRaw.obstacleMargin, defaults.collision.obstacleMargin)),

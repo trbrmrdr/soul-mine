@@ -5,10 +5,6 @@ export const HERO_CAMERA_ROOT_INFO: ConfigDescriptionItem[] = [
         name: "enable",
         desc: "Включает орбитальную камеру героя. Когда false, работа идёт через внешнюю базовую камеру проекта.",
     },
-    {
-        name: "log_spikes",
-        desc: "Пишет предупреждение в console при резких скачках камеры, чтобы ловить баги в runtime.",
-    },
 ];
 
 export const HERO_CAMERA_FOLLOW_INFO: ConfigDescriptionItem[] = [
@@ -41,7 +37,11 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "collision_prior",
-        desc: "Предварительно поднимает базовую орбиту до безопасного pitch, если текущий угол уводит камеру под рельеф.",
+        desc: "Оператор безопасной орбиты: если базовая камера уводится под рельеф, строится safe-орбита поверх базовой.",
+    },
+    {
+        name: "collision_prior_t",
+        desc: "Время, за которое оператор Collision Prior притягивает базовую орбиту к safe-орбите. Это не жёсткий commit.",
     },
     {
         name: "surfaceOffset",
@@ -63,6 +63,19 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
         name: "approachTime",
         desc: "Время плавного автоподъёма камеры по collision, когда луч режет рельеф.",
     },
+    {
+        name: "cam_y / ground_gap / prior_lift",
+        desc: "Debug-измерения collision: текущая высота камеры, зазор до поверхности, требуемый минимум и насколько Collision Prior поднял базовую орбиту.",
+    },
+];
+
+export const HERO_CAMERA_COLLISION_MONITORS: MonitorListItem[] = [
+    { key: "cam_y", label: "cam_y", format: (v: number) => v.toFixed(3) },
+    { key: "ground_y", label: "ground_y", format: (v: number) => v.toFixed(3) },
+    { key: "ground_gap", label: "ground_gap", view: "graph", min: -0.5, max: 4 },
+    { key: "required_min_y", label: "required_min_y", format: (v: number) => v.toFixed(3) },
+    { key: "prior_lift", label: "prior_lift", view: "graph", min: 0, max: 4 },
+    { key: "collision_lift", label: "collision_lift", view: "graph", min: 0, max: 4 },
 ];
 
 export const HERO_CAMERA_FORCE_INFO: ConfigDescriptionItem[] = [

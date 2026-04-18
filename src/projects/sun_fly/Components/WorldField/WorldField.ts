@@ -375,8 +375,21 @@ export class WorldField {
         return this._sampleHeightFromChunksOrFallback(posWorld);
     }
 
+    sampleHeightField(fieldX: number, fieldZ: number) {
+        const chunk = this.getChunkAtField(fieldX, fieldZ);
+        if (chunk) return chunk.sampleHeightWorld(fieldX, fieldZ);
+        const worldPos = this.fieldToWorldPosition(fieldX, fieldZ, this.origin.y, this._tmpFieldShiftWorld);
+        return this.sampleHeight(worldPos, this.origin) - this.origin.y;
+    }
+
     samplePointWorld(posWorld: Vector3) {
         return new Vector3(posWorld.x, this.sampleHeightWorld(posWorld), posWorld.z);
+    }
+
+    samplePointField(fieldX: number, fieldZ: number, out: Vector3 = new Vector3()) {
+        const world = this.fieldToWorldPosition(fieldX, fieldZ, this.origin.y, this._tmpFieldShiftWorld);
+        const localY = this.sampleHeightField(fieldX, fieldZ);
+        return out.set(world.x, this.origin.y + localY, world.z);
     }
 
     sampleNormalWorld(posWorld: Vector3, eps = 0.5) {
@@ -385,6 +398,14 @@ export class WorldField {
         const hx = this.sampleHeightWorld(posWorld.clone().add(new Vector3(safeEps, 0, 0)));
         const hz = this.sampleHeightWorld(posWorld.clone().add(new Vector3(0, 0, safeEps)));
         return new Vector3(-(hx - h), safeEps, -(hz - h)).normalize();
+    }
+
+    sampleNormalField(fieldX: number, fieldZ: number, eps = 0.5, out: Vector3 = new Vector3()) {
+        const safeEps = Math.max(0.0001, eps);
+        const h = this.sampleHeightField(fieldX, fieldZ);
+        const hx = this.sampleHeightField(fieldX + safeEps, fieldZ);
+        const hz = this.sampleHeightField(fieldX, fieldZ + safeEps);
+        return out.set(-(hx - h), safeEps, -(hz - h)).normalize();
     }
 
     setHeightTextureSource(texture: Texture | null, size: number, px: number) {
