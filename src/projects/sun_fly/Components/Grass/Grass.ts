@@ -568,8 +568,13 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 	_flowOffset = new Vector2()
 	_interactionRootOffset = new Vector2()
 	_interactionWindowCenter = new Vector2()
+	_interactionWindowFieldCenter = new Vector2()
 	_interactionTexelSize = new Vector2(1, 1)
 	_meshFieldCenter = new Vector2()
+	_interactionContactField = new Vector2()
+	_interactionCarrierContact = new Vector2()
+	_interactionLegacyCenter = new Vector2()
+	_interactionCarrierCenter = new Vector2()
 	private _getWindowWidth(morphMesh: MorphMesh) {
 		return getChunkWindowWidth(morphMesh.worldField, this.config.tree.ch_size, 1);
 	}
@@ -662,11 +667,56 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		}
 
 		morphMesh.worldField.worldToFieldPosition(morphMesh.position, this._meshFieldCenter);
-		this._interactionField.getWindowCenterField(this._interactionWindowCenter);
-		this._interactionWindowCenter.sub(this._meshFieldCenter);
+		this._interactionField.getWindowCenterField(this._interactionWindowFieldCenter);
+		this._interactionWindowCenter
+			.copy(this._interactionWindowFieldCenter)
+			.sub(this._meshFieldCenter);
 		this.green_mat.uniforms.uInteractionWindowCenter.value.copy(this._interactionWindowCenter);
 		this._interactionField.getTexelSize(this._interactionTexelSize);
 		this.green_mat.uniforms.uInteractionTexelSize.value.copy(this._interactionTexelSize);
+
+		const debugState = this._interactionField.debugState;
+		if (heroInteraction) {
+			morphMesh.worldField.worldToFieldPosition(heroInteraction.position, this._interactionContactField);
+			debugState.contact_field_x = this._interactionContactField.x;
+			debugState.contact_field_z = this._interactionContactField.y;
+		} else {
+			this._interactionContactField.set(0, 0);
+			debugState.contact_field_x = 0;
+			debugState.contact_field_z = 0;
+		}
+		debugState.mesh_field_x = this._meshFieldCenter.x;
+		debugState.mesh_field_z = this._meshFieldCenter.y;
+		debugState.window_field_x = this._interactionWindowFieldCenter.x;
+		debugState.window_field_z = this._interactionWindowFieldCenter.y;
+		debugState.flow_x = this._flowOffset.x;
+		debugState.flow_z = this._flowOffset.y;
+		debugState.interaction_root_x = this._interactionRootOffset.x;
+		debugState.interaction_root_z = this._interactionRootOffset.y;
+		this._interactionCarrierContact.copy(this._interactionContactField).sub(this._meshFieldCenter).add(this._flowOffset);
+		this._interactionLegacyCenter.copy(this._interactionWindowFieldCenter).sub(this._meshFieldCenter);
+		this._interactionCarrierCenter
+			.copy(this._interactionWindowFieldCenter)
+			.sub(this._meshFieldCenter);
+		debugState.carrier_contact_x = this._interactionCarrierContact.x;
+		debugState.carrier_contact_z = this._interactionCarrierContact.y;
+		debugState.center_legacy_x = this._interactionLegacyCenter.x;
+		debugState.center_legacy_z = this._interactionLegacyCenter.y;
+		debugState.center_carrier_x = this._interactionCarrierCenter.x;
+		debugState.center_carrier_z = this._interactionCarrierCenter.y;
+		debugState.local_legacy_x = this._interactionCarrierContact.x - this._interactionLegacyCenter.x;
+		debugState.local_legacy_z = this._interactionCarrierContact.y - this._interactionLegacyCenter.y;
+		debugState.local_carrier_x = this._interactionCarrierContact.x - this._interactionCarrierCenter.x;
+		debugState.local_carrier_z = this._interactionCarrierContact.y - this._interactionCarrierCenter.y;
+		debugState.root_delta_x = this._flowOffset.x - this._interactionRootOffset.x;
+		debugState.root_delta_z = this._flowOffset.y - this._interactionRootOffset.y;
+		debugState.root_delta_len = Math.hypot(debugState.root_delta_x, debugState.root_delta_z);
+		debugState.center_delta_x = this._interactionCarrierCenter.x - this._interactionLegacyCenter.x;
+		debugState.center_delta_z = this._interactionCarrierCenter.y - this._interactionLegacyCenter.y;
+		debugState.center_delta_len = Math.hypot(debugState.center_delta_x, debugState.center_delta_z);
+		debugState.grass_window = nextSpawnWidth;
+		debugState.trail_window = nextInteractionWidth;
+		debugState.window_ratio = nextInteractionWidth > 0.000001 ? nextSpawnWidth / nextInteractionWidth : 1;
 
 		this.green_mat.uniforms.uColor_B.value = hexToVec4Color(this.config.tree.color_b);
 		this.green_mat.uniforms.uColor_T.value = hexToVec4Color(this.config.tree.color_t);

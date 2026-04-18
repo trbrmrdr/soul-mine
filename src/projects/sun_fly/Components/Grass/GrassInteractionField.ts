@@ -41,6 +41,35 @@ type TrailDebugState = {
     height_factor: number;
     stamp_force: number;
     static_hold: number;
+    contact_field_x: number;
+    contact_field_z: number;
+    mesh_field_x: number;
+    mesh_field_z: number;
+    window_field_x: number;
+    window_field_z: number;
+    flow_x: number;
+    flow_z: number;
+    carrier_contact_x: number;
+    carrier_contact_z: number;
+    center_legacy_x: number;
+    center_legacy_z: number;
+    center_carrier_x: number;
+    center_carrier_z: number;
+    local_legacy_x: number;
+    local_legacy_z: number;
+    local_carrier_x: number;
+    local_carrier_z: number;
+    interaction_root_x: number;
+    interaction_root_z: number;
+    root_delta_x: number;
+    root_delta_z: number;
+    root_delta_len: number;
+    center_delta_x: number;
+    center_delta_z: number;
+    center_delta_len: number;
+    grass_window: number;
+    trail_window: number;
+    window_ratio: number;
 };
 
 const EPS = 0.00001;
@@ -271,6 +300,35 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         height_factor: 0,
         stamp_force: 0,
         static_hold: 0,
+        contact_field_x: 0,
+        contact_field_z: 0,
+        mesh_field_x: 0,
+        mesh_field_z: 0,
+        window_field_x: 0,
+        window_field_z: 0,
+        flow_x: 0,
+        flow_z: 0,
+        carrier_contact_x: 0,
+        carrier_contact_z: 0,
+        center_legacy_x: 0,
+        center_legacy_z: 0,
+        center_carrier_x: 0,
+        center_carrier_z: 0,
+        local_legacy_x: 0,
+        local_legacy_z: 0,
+        local_carrier_x: 0,
+        local_carrier_z: 0,
+        interaction_root_x: 0,
+        interaction_root_z: 0,
+        root_delta_x: 0,
+        root_delta_z: 0,
+        root_delta_len: 0,
+        center_delta_x: 0,
+        center_delta_z: 0,
+        center_delta_len: 0,
+        grass_window: 0,
+        trail_window: 0,
+        window_ratio: 1,
     };
 
     constructor(private readonly _host: Group) {
@@ -532,14 +590,12 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             this._windowCenterChunkX = chunkX;
             this._windowCenterChunkZ = chunkZ;
         } else {
-            // WorldField chunks are selected via rounded chunk index.
-            // If we wait for a full chunkSize distance here, the interaction atlas
-            // lags behind the actual visible/world chunk window after crossing the
-            // chunk boundary, which shows up as a hidden trail offset on grass.
-            if (chunkX !== this._windowCenterChunkX) {
+            const centerFieldX = this._windowCenterChunkX * this._chunkSize;
+            const centerFieldZ = this._windowCenterChunkZ * this._chunkSize;
+            if (Math.abs(currentField.x - centerFieldX) >= this._chunkSize) {
                 this._windowCenterChunkX = chunkX;
             }
-            if (chunkZ !== this._windowCenterChunkZ) {
+            if (Math.abs(currentField.y - centerFieldZ) >= this._chunkSize) {
                 this._windowCenterChunkZ = chunkZ;
             }
         }

@@ -145,7 +145,7 @@ void main() {
     vec2 regionCenter = regionRect.xy;
     vec2 regionHalfSize = max(regionRect.zw, vec2(0.0001));
     vec2 tOffset = sm_path(offset.xz + uFlowOffset - regionCenter, regionHalfSize) + regionCenter;
-    vec2 interactionRoot = sm_path(offset.xz + uInteractionRootOffset - regionCenter, regionHalfSize) + regionCenter;
+    vec2 rootOffset = sm_path(offset.xz + uInteractionRootOffset - regionCenter, regionHalfSize) + regionCenter;
 
     float tTime = time * uTest_1;
     float pulseDuration = max(0.1, uAnimationDuration);
@@ -213,7 +213,7 @@ void main() {
 
     if(uInteractionEnabled > 0.5) {
         float interactionWindowSize = max(grassWindowSize, uInteractionWindowSize);
-        vec2 interactionLocal = interactionRoot - uInteractionWindowCenter;
+        vec2 interactionLocal = rootOffset - uInteractionWindowCenter;
         vec2 interactionUv = interactionLocal / interactionWindowSize + 0.5;
         bool interactionInside =
             interactionUv.x >= 0.0 && interactionUv.x <= 1.0 &&
@@ -290,10 +290,10 @@ void main() {
     }
 
 //_____position
-    vec3 d_pos = vec3(tOffset.x, 0., tOffset.y)
+    vec3 d_pos = vec3(rootOffset.x, 0., rootOffset.y)
                 + finalBladePosition ;
     
-    float pos_in_mesh_y = getPosInMesh(tOffset);
+    float pos_in_mesh_y = getPosInMesh(rootOffset);
     d_pos.y += pos_in_mesh_y;
     //###########
     // frc = ( pos_in_mesh_y) / _h;
