@@ -532,12 +532,14 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             this._windowCenterChunkX = chunkX;
             this._windowCenterChunkZ = chunkZ;
         } else {
-            const centerFieldX = this._windowCenterChunkX * this._chunkSize;
-            const centerFieldZ = this._windowCenterChunkZ * this._chunkSize;
-            if (Math.abs(currentField.x - centerFieldX) >= this._chunkSize) {
+            // WorldField chunks are selected via rounded chunk index.
+            // If we wait for a full chunkSize distance here, the interaction atlas
+            // lags behind the actual visible/world chunk window after crossing the
+            // chunk boundary, which shows up as a hidden trail offset on grass.
+            if (chunkX !== this._windowCenterChunkX) {
                 this._windowCenterChunkX = chunkX;
             }
-            if (Math.abs(currentField.y - centerFieldZ) >= this._chunkSize) {
+            if (chunkZ !== this._windowCenterChunkZ) {
                 this._windowCenterChunkZ = chunkZ;
             }
         }
