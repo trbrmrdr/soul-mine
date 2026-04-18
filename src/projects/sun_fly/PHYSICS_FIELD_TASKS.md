@@ -75,8 +75,42 @@
   - `render_chunk_padding` задаёт preload/max shift, а не размер окна.
 - [x] Привязать debug surface thickness к физическому `near_h` через визуальный множитель `extend`.
 - [x] Убрать шумный surface sampling path и читать layered chunk mesh напрямую из `WorldFieldChunk.heights`.
+- [x] Финализировать surface carrier потока B:
+  - разрешить `extend = 0` как честный базовый физический режим без скрытого clamp,
+  - развести `half_h` и полную `thickness`,
+  - ввести reusable chunk-surface cache и открыть visible surface snapshots для следующих render-object-ов.
+- [x] Синхронизировать `surface` и `vectors` по общему spatial center:
+  - vectors теперь берут тот же render-center chunk, что и surface,
+  - vector volume больше не сидит на жёстком `0.5 * chunk` cube,
+  - vector chunk window настраивается отдельно и остаётся в общей мировой координатной системе.
+- [x] Перевести vector volume с cube на box-volume:
+  - `x/z` размер задаётся `vector_chunks`,
+  - `y` размер покрывает текущую толщину `surface` carrier-а,
+  - vectors теперь пронизывают всё debug-space поля по высоте, а не обрываются раньше surface.
 - [x] Убрать `axes / nodes / total` из активного tweakpane GUI потока B.
-- [ ] Перевести vector/node debug с временного `FieldNodeVolume` на прямое чтение world field carriers / textures / buffers.
+- [x] Добавить временный compare-stage `temporary / release` для проверки data-path и затем убрать его из активного runtime.
+- [x] Перевести vector/node debug на один direct carrier path:
+  - `FieldNodeVolume` остаётся только local view/cache,
+  - direct sample идёт через `WorldField.sampleHeightField / sampleNormalField`,
+  - старый `sampleSurfaceField(...)` path удалён из активной архитектуры.
+- [x] Добавить focus-debug для героя:
+  - отдельная группа `Focus` в field debug GUI,
+  - подсветка текущего chunk/sector,
+  - подсветка двух ближайших surface layers, между которыми находится герой,
+  - приглушение дальних field vectors,
+  - overlay реальных hero runtime-векторов `gravity / flow / slope / boundary / contact`.
+- [x] Добавить history fade для focus-debug:
+  - storage-buffer недавно активных internal sectors,
+  - `fade_t` как время затухания debug-памяти,
+  - отдельное применение к surface и vectors без изменения физики поля.
+- [x] Упростить focus-visual:
+  - `surface_r` работает по внутренним sector patches, а не как общая тонировка,
+  - текущий sector box сделан отключаемым,
+  - active/result hero vectors сохраняются в sector history и плавно затухают.
+- [x] Заменить fake-thickness sector vectors на sector mini-map:
+  - один вектор на смысловой канал,
+  - фиксированный anchor внутри sector-а,
+  - fade только по brightness/length, без геометрического схлопывания пачки линий.
 - [ ] Добавить `FieldParticleDebugRenderer` как следующий render object потока B.
 
 ## План конфигов

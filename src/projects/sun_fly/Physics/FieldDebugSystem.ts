@@ -1,4 +1,4 @@
-import { Group, Vector3 } from "three";
+import { Group, Vector2, Vector3 } from "three";
 import { FolderApi } from "tweakpane";
 
 import { addConfigDescriptionList } from "../../../base/tweakpane/TweakpaneTools";
@@ -7,16 +7,20 @@ import { FieldDebugConfig, createFieldDebugConfig, normalizeFieldDebugConfig, sa
 import {
     FIELD_DEBUG_CHUNK_INFO,
     FIELD_DEBUG_CHUNK_MONITORS,
+    FIELD_DEBUG_FOCUS_INFO,
+    FIELD_DEBUG_FOCUS_MONITORS,
     FIELD_DEBUG_ROOT_INFO,
     FIELD_DEBUG_SURFACE_INFO,
     FIELD_DEBUG_VECTOR_INFO,
 } from "./FieldDebugGuiMeta";
 import { options } from "../options";
 import { FieldDebugLayout } from "./FieldDebugLayout";
+import { FieldFocusHistoryVolume } from "./FieldFocusHistoryVolume";
 import { FieldProfile } from "./FieldSample";
-import { FieldNodeVolume } from "./FieldNodeVolume";
-import { FieldSurfaceLayerRenderer } from "./FieldSurfaceLayerRenderer";
+import { FieldNodeChunkState, FieldNodeVolume } from "./FieldNodeVolume";
+import { FieldSurfaceChunkSnapshot, FieldSurfaceLayerRenderer } from "./FieldSurfaceLayerRenderer";
 import { FieldVectorBufferRenderer } from "./FieldVectorBufferRenderer";
+import { HeroFieldDebugFocusState } from "../Components/Hero/HeroMotionTypes";
 
 type FieldDebugChunkRuntime = {
     mesh_chunk_size: number;
@@ -29,7 +33,29 @@ type FieldDebugChunkRuntime = {
 type FieldDebugSurfaceRuntime = {
     near_h: number;
     debug_extent: number;
+    debug_thickness: number;
 };
+
+type FieldDebugFocusRuntime = {
+    sector_x: number;
+    sector_y: number;
+    sector_z: number;
+    layer_a: number;
+    layer_b: number;
+    phi: number;
+    boundary_w: number;
+    support_w: number;
+};
+
+type FieldDebugFocusState = {
+    hero_local: Vector3;
+    hero_local_y: number;
+    boundary_local_y: number;
+    vectors: HeroFieldDebugFocusState["vectors"];
+};
+
+const _tmpHeroField = new Vector2();
+const _tmpHeroLocal = new Vector3();
 
 export class FieldDebugSystem extends Group {
     readonly worldField: WorldField;
@@ -39,6 +65,7 @@ export class FieldDebugSystem extends Group {
     private readonly _volume: FieldNodeVolume;
     private readonly _surfaceRenderer: FieldSurfaceLayerRenderer;
     private readonly _vectorRenderer = new FieldVectorBufferRenderer();
+    private readonly _focusHistory = new FieldFocusHistoryVolume();
     private readonly _tmpRootShift = new Vector3();
     private readonly _chunkRuntime: FieldDebugChunkRuntime = {
         mesh_chunk_size: 0,
@@ -50,20 +77,36 @@ export class FieldDebugSystem extends Group {
     private readonly _surfaceRuntime: FieldDebugSurfaceRuntime = {
         near_h: 0.4,
         debug_extent: 0.4,
+        debug_thickness: 0.8,
+    };
+    private readonly _focusRuntime: FieldDebugFocusRuntime = {
+        sector_x: 0,
+        sector_y: 0,
+        sector_z: 0,
+        layer_a: 0,
+        layer_b: 0,
+        phi: 0,
+        boundary_w: 0,
+        support_w: 0,
     };
     private _folder: FolderApi | null = null;
     private readonly _profileProvider: () => FieldProfile | null | undefined;
+    private readonly _focusProvider: () => HeroFieldDebugFocusState | null | undefined;
+    private readonly _anchorProvider: () => Vector3 | null | undefined;
 
     constructor(
         worldField: WorldField,
         profileProvider: () => FieldProfile | null | undefined,
         anchorProvider: () => Vector3 | null | undefined = () => null,
+        focusProvider: () => HeroFieldDebugFocusState | null | undefined = () => null,
     ) {
         super();
         this.name = "FieldDebugSystem";
         this.worldField = worldField;
         this.config = createFieldDebugConfig(worldField);
         this._profileProvider = profileProvider;
+        this._focusProvider = focusProvider;
+        this._anchorProvider = anchorProvider;
         this._layout = new FieldDebugLayout(worldField, anchorProvider);
         this._volume = new FieldNodeVolume(worldField, profileProvider, anchorProvider);
         this._surfaceRenderer = new FieldSurfaceLayerRenderer(worldField);
@@ -90,6 +133,29 @@ export class FieldDebugSystem extends Group {
             items: FIELD_DEBUG_ROOT_INFO,
         });
 
+        const focusFolder = folder.addFolder({
+            title: "Focus",
+            expanded: false,
+        });
+        focusFolder.addInput(this.config, "focus_enable", { label: "enable" }).on("change", onChange);
+        focusFolder.addInput(this.config, "focus_layer", { label: "layer" }).on("change", onChange);
+        focusFolder.addInput(this.config, "focus_vectors", { label: "vectors" }).on("change", onChange);
+        focusFolder.addInput(this.config, "focus_hero_vectors", { label: "hero_vecs" }).on("change", onChange);
+        focusFolder.addInput(this.config, "focus_sector_box", { label: "sector_box" }).on("change", onChange);
+        focusFolder.addInput(this.config, "focus_dim", { label: "dim", min: 0.02, max: 1, step: 0.01 }).on("change", onChange);
+        focusFolder.addInput(this.config, "focus_fade_t", { label: "fade_t", min: 0, max: 5, step: 0.01 }).on("change", onChange);
+        focusFolder.addInput(this.config, "focus_surface_opacity", { label: "surf_op", min: 0.02, max: 1, step: 0.01 }).on("change", onChange);
+        focusFolder.addInput(this.config, "focus_surface_radius", { label: "surface_r", min: 0, max: 8, step: 1 }).on("change", onChange);
+        focusFolder.addInput(this.config, "focus_vector_radius", { label: "vector_r", min: 0, max: 8, step: 1 }).on("change", onChange);
+        focusFolder.addInput(this.config, "focus_vector_thickness", { label: "vec_thick", min: 0.25, max: 8, step: 0.05 }).on("change", onChange);
+        addConfigDescriptionList({
+            folder: focusFolder,
+            expanded: false,
+            items: FIELD_DEBUG_FOCUS_INFO,
+            model: this._focusRuntime,
+            monitors: FIELD_DEBUG_FOCUS_MONITORS,
+        });
+
         const chunkFolder = folder.addFolder({
             title: "Chunk",
             expanded: false,
@@ -99,12 +165,6 @@ export class FieldDebugSystem extends Group {
             readonly: true,
             format: (v: number) => Number(v || 0).toFixed(3),
         });
-        chunkFolder.addInput(this.config, "render_chunk_resolution", {
-            label: "chunk_res",
-            min: 2,
-            max: 256,
-            step: 1,
-        }).on("change", onChange);
         chunkFolder.addInput(this.config, "render_chunk_window", {
             label: "mesh_chunks",
             min: 1,
@@ -132,6 +192,12 @@ export class FieldDebugSystem extends Group {
             expanded: false,
         });
         surfaceFolder.addInput(this.config, "show_surface_layers", { label: "surface" }).on("change", onChange);
+        surfaceFolder.addInput(this.config, "render_chunk_resolution", {
+            label: "chunk_res",
+            min: 2,
+            max: 256,
+            step: 1,
+        }).on("change", onChange);
         surfaceFolder.addInput(this.config, "surface_wireframe", { label: "wireframe" }).on("change", onChange);
         surfaceFolder.addInput(this.config, "surface_layer_count", { label: "layers", min: 1, max: 12, step: 1 }).on("change", onChange);
         surfaceFolder.addMonitor(this._surfaceRuntime, "near_h", {
@@ -139,9 +205,14 @@ export class FieldDebugSystem extends Group {
             readonly: true,
             format: (v: number) => Number(v || 0).toFixed(3),
         });
-        surfaceFolder.addInput(this.config, "field_extent_mul", { label: "extend", min: 0.01, max: 20, step: 0.01 }).on("change", onChange);
+        surfaceFolder.addInput(this.config, "field_extent_mul", { label: "extend", min: 0, max: 20, step: 0.01 }).on("change", onChange);
         surfaceFolder.addMonitor(this._surfaceRuntime, "debug_extent", {
-            label: "mesh_h",
+            label: "half_h",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(3),
+        });
+        surfaceFolder.addMonitor(this._surfaceRuntime, "debug_thickness", {
+            label: "thickness",
             readonly: true,
             format: (v: number) => Number(v || 0).toFixed(3),
         });
@@ -157,6 +228,7 @@ export class FieldDebugSystem extends Group {
             expanded: false,
         });
         vectorFolder.addInput(this.config, "sample_resolution", { label: "sample_res", min: 1, max: 32, step: 1 }).on("change", onChange);
+        vectorFolder.addInput(this.config, "vector_chunk_window", { label: "vector_chunks", min: 1, max: 15, step: 2 }).on("change", onChange);
         vectorFolder.addInput(this.config, "vector_scale", { label: "vec_scale", min: 0, max: 4, step: 0.001 }).on("change", onChange);
         vectorFolder.addInput(this.config, "vector_band", { label: "vec_band", min: 0, max: 10, step: 0.01 }).on("change", onChange);
         vectorFolder.addInput(this.config, "point_size", { label: "point_size", min: 0.001, max: 0.2, step: 0.001 }).on("change", onChange);
@@ -179,19 +251,8 @@ export class FieldDebugSystem extends Group {
         if (!isVisible) return;
 
         this._updateRootTransform();
-        this._layout.update();
         this._updateChunkRuntime();
         this._updateSurfaceRuntime();
-
-        const layout = this._layout.getState();
-        this._volume.update({
-            local_chunk_size: layout.main_chunk_size,
-            sample_resolution: this.config.sample_resolution,
-            target_center_field_x: layout.center_field_x,
-            target_center_local_y: layout.center_local_y,
-            target_center_field_z: layout.center_field_z,
-            stream_batch_layers: Math.max(1, (this._chunkRuntime.effective_padding + 1) * 2),
-        });
 
         this._surfaceRenderer.updateFromWorld({
             show_surface_layers: this.config.show_surface_layers,
@@ -202,6 +263,85 @@ export class FieldDebugSystem extends Group {
             surface_layer_count: this.config.surface_layer_count,
             field_extent: this._surfaceRuntime.debug_extent,
             surface_opacity: this.config.surface_opacity,
+            focus_enable: false,
+            focus_layer: false,
+            focus_dim: this.config.focus_dim,
+            focus_surface_opacity: this.config.focus_surface_opacity,
+            focus_surface_radius: 0,
+            focus_chunk_x: 0,
+            focus_chunk_z: 0,
+            focus_sector_size: 0,
+            focus_sector_x: 0,
+            focus_sector_z: 0,
+            focus_sector_min_x: 0,
+            focus_sector_min_z: 0,
+            focus_hero_local_y: 0,
+            focus_boundary_local_y: 0,
+            focus_layer_a: 0,
+            focus_layer_b: 0,
+            focus_sector_resolution: 2,
+        });
+
+        const centerChunkX = this.config.show_surface_layers
+            ? this._surfaceRenderer.getRenderCenterChunkX()
+            : this.worldField.chunkDebug.centerChunkX;
+        const centerChunkZ = this.config.show_surface_layers
+            ? this._surfaceRenderer.getRenderCenterChunkZ()
+            : this.worldField.chunkDebug.centerChunkZ;
+
+        this._layout.update({
+            center_chunk_x: centerChunkX,
+            center_chunk_z: centerChunkZ,
+            vector_chunk_window: this.config.vector_chunk_window,
+            vector_debug_thickness: this._surfaceRuntime.debug_thickness,
+        });
+        const layout = this._layout.getState();
+        this._volume.update({
+            chunk_size: layout.vector_chunk_size,
+            chunk_window_xz: layout.vector_chunk_window,
+            volume_size_y: layout.vector_size_y,
+            sample_resolution: this.config.sample_resolution,
+            target_center_field_x: layout.center_field_x,
+            target_center_local_y: layout.center_local_y,
+            target_center_field_z: layout.center_field_z,
+            stream_batch_layers: Math.max(1, (this._chunkRuntime.effective_padding + 1) * 2),
+        });
+
+        const focus = this._updateFocusRuntime(this._volume.getChunkState());
+        this._focusHistory.update({
+            enabled: this.config.focus_enable,
+            time: this.worldField.time,
+            fade_t: this.config.focus_fade_t,
+            sector_x: this._focusRuntime.sector_x,
+            sector_y: this._focusRuntime.sector_y,
+            sector_z: this._focusRuntime.sector_z,
+            layer_a: this._focusRuntime.layer_a,
+            layer_b: this._focusRuntime.layer_b,
+            hero_vectors: focus?.vectors ?? [],
+        });
+        const surfaceHistory = this._focusHistory.getSurfaceEntries(this.worldField.time, this.config.focus_fade_t);
+        const vectorHistory = this._focusHistory.getVectorEntries(this.worldField.time, this.config.focus_fade_t);
+        this._surfaceRenderer.applyFocus({
+            focus_enable: this.config.focus_enable,
+            focus_layer: this.config.focus_layer,
+            focus_dim: this.config.focus_dim,
+            focus_surface_opacity: this.config.focus_surface_opacity,
+            focus_surface_radius: this.config.focus_surface_radius,
+            focus_chunk_x: centerChunkX,
+            focus_chunk_z: centerChunkZ,
+            focus_sector_size: this._volume.getChunkState().cell_size,
+            focus_sector_x: this._focusRuntime.sector_x,
+            focus_sector_z: this._focusRuntime.sector_z,
+            focus_sector_min_x: this._volume.getChunkState().center_field_x - this._volume.getChunkState().size_x * 0.5,
+            focus_sector_min_z: this._volume.getChunkState().center_field_z - this._volume.getChunkState().size_z * 0.5,
+            focus_hero_local_y: focus?.hero_local_y ?? 0,
+            focus_boundary_local_y: focus?.boundary_local_y ?? 0,
+            surface_layer_count: this.config.surface_layer_count,
+            field_extent: this._surfaceRuntime.debug_extent,
+            focus_layer_a: this._focusRuntime.layer_a,
+            focus_layer_b: this._focusRuntime.layer_b,
+            focus_sector_resolution: Math.max(2, Math.ceil(this.config.render_chunk_resolution / Math.max(1, this.config.sample_resolution))),
+            focus_sector_history: surfaceHistory,
         });
 
         this._vectorRenderer.update(layout, this._volume, {
@@ -217,6 +357,20 @@ export class FieldDebugSystem extends Group {
             show_boundary: this.config.show_boundary,
             show_slope: this.config.show_slope,
             show_total: this.config.show_total,
+            focus_enable: this.config.focus_enable,
+            focus_vectors: this.config.focus_vectors,
+            focus_hero_vectors: this.config.focus_hero_vectors,
+            focus_sector_box: this.config.focus_sector_box,
+            focus_dim: this.config.focus_dim,
+            focus_vector_radius: this.config.focus_vector_radius,
+            focus_vector_thickness: this.config.focus_vector_thickness,
+            focus_position_local: focus?.hero_local ?? null,
+            focus_sector_size: this._volume.getChunkState().cell_size,
+            focus_sector_x: this._focusRuntime.sector_x,
+            focus_sector_y: this._focusRuntime.sector_y,
+            focus_sector_z: this._focusRuntime.sector_z,
+            focus_sector_history: vectorHistory,
+            hero_vectors: focus?.vectors ?? [],
         });
     }
 
@@ -224,6 +378,10 @@ export class FieldDebugSystem extends Group {
         this._surfaceRenderer.dispose();
         this._vectorRenderer.dispose();
         this.removeFromParent();
+    }
+
+    getVisibleSurfaceChunks(): FieldSurfaceChunkSnapshot[] {
+        return this._surfaceRenderer.getVisibleChunkSnapshots();
     }
 
     private _updateRootTransform() {
@@ -264,5 +422,92 @@ export class FieldDebugSystem extends Group {
         const extend = Number(this.config.field_extent_mul) || 0;
         const extentScale = Math.abs(extend) <= 0.000001 ? 1 : Math.max(0, extend);
         this._surfaceRuntime.debug_extent = nearH * extentScale;
+        this._surfaceRuntime.debug_thickness = this._surfaceRuntime.debug_extent * 2;
     }
+
+    private _updateFocusRuntime(chunkState: FieldNodeChunkState): FieldDebugFocusState | null {
+        const focus = this._focusProvider?.() ?? null;
+        return this._computeFocusState(focus, chunkState);
+    }
+
+    private _computeFocusState(focus: HeroFieldDebugFocusState | null, chunkState: FieldNodeChunkState): FieldDebugFocusState | null {
+        const anchor = this._anchorProvider?.() ?? this.worldField.origin;
+        this.worldField.worldToFieldXZ(anchor.x, anchor.z, _tmpHeroField);
+        _tmpHeroLocal.set(
+            _tmpHeroField.x,
+            anchor.y - this.worldField.origin.y,
+            _tmpHeroField.y,
+        );
+
+        const step = chunkState.cell_size;
+        this._focusRuntime.sector_x = Math.floor(_tmpHeroLocal.x / Math.max(0.0001, step));
+        this._focusRuntime.sector_y = Math.floor(_tmpHeroLocal.y / Math.max(0.0001, step));
+        this._focusRuntime.sector_z = Math.floor(_tmpHeroLocal.z / Math.max(0.0001, step));
+
+        const phi = focus?.field.phi ?? 0;
+        const boundaryW = focus?.contact.boundary_w ?? focus?.field.boundary_w ?? 0;
+        const supportW = focus?.contact.support_w ?? 0;
+        this._focusRuntime.phi = phi;
+        this._focusRuntime.boundary_w = boundaryW;
+        this._focusRuntime.support_w = supportW;
+
+        const layerInfo = this._resolveFocusedLayers(
+            this.config.surface_layer_count,
+            this._surfaceRuntime.debug_extent,
+            _tmpHeroLocal.y,
+            (focus?.field.boundary_point.y ?? anchor.y) - this.worldField.origin.y,
+        );
+        this._focusRuntime.layer_a = layerInfo.layer_a;
+        this._focusRuntime.layer_b = layerInfo.layer_b;
+
+        return {
+            hero_local: _tmpHeroLocal.clone(),
+            hero_local_y: _tmpHeroLocal.y,
+            boundary_local_y: (focus?.field.boundary_point.y ?? anchor.y) - this.worldField.origin.y,
+            vectors: focus?.vectors ?? [],
+        };
+    }
+
+    private _resolveFocusedLayers(layerCount: number, extent: number, heroLocalY: number, boundaryLocalY: number) {
+        const safeCount = Math.max(1, Math.floor(layerCount));
+        const offsets: number[] = [];
+        for (let layerIndex = 0; layerIndex < safeCount; layerIndex++) {
+            offsets.push(computeFieldLayerOffset(layerIndex, safeCount, extent));
+        }
+        const relativeY = heroLocalY - boundaryLocalY;
+
+        let nearestA = 0;
+        let nearestB = 0;
+        let bestDistA = Number.POSITIVE_INFINITY;
+        let bestDistB = Number.POSITIVE_INFINITY;
+
+        offsets.forEach((offset, index) => {
+            const dist = Math.abs(relativeY - offset);
+            if (dist < bestDistA) {
+                bestDistB = bestDistA;
+                nearestB = nearestA;
+                bestDistA = dist;
+                nearestA = index;
+                return;
+            }
+            if (dist < bestDistB) {
+                bestDistB = dist;
+                nearestB = index;
+            }
+        });
+
+        return {
+            layer_a: nearestA,
+            layer_b: safeCount <= 1 ? nearestA : nearestB,
+        };
+    }
+}
+
+function computeFieldLayerOffset(layerIndex: number, layerCount: number, extent: number) {
+    if (layerCount <= 1) return 0;
+    const t = layerIndex / Math.max(1, layerCount - 1);
+    const signed = -1 + t * 2;
+    const clustered = Math.sign(signed) * Math.pow(Math.abs(signed), 1.8);
+    const offset = clustered * extent;
+    return Math.abs(offset) < 0.0001 ? 0 : offset;
 }

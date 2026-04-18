@@ -12,7 +12,9 @@ import {
 
 import options from "../options";
 import { FieldDebugLayoutState } from "./FieldDebugLayout";
+import { FieldFocusVectorHistoryEntry } from "./FieldFocusHistoryVolume";
 import { FieldNodeSample, FieldNodeVolume } from "./FieldNodeVolume";
+import { HeroMotionDebugVector } from "../Components/Hero/HeroMotionTypes";
 
 export type FieldVectorBufferConfig = {
     point_size: number;
@@ -27,6 +29,20 @@ export type FieldVectorBufferConfig = {
     show_boundary: boolean;
     show_slope: boolean;
     show_total: boolean;
+    focus_enable: boolean;
+    focus_vectors: boolean;
+    focus_hero_vectors: boolean;
+    focus_sector_box: boolean;
+    focus_dim: number;
+    focus_vector_radius: number;
+    focus_vector_thickness: number;
+    focus_position_local: Vector3 | null;
+    focus_sector_size: number;
+    focus_sector_x: number;
+    focus_sector_y: number;
+    focus_sector_z: number;
+    focus_sector_history?: FieldFocusVectorHistoryEntry[];
+    hero_vectors: HeroMotionDebugVector[];
 };
 
 const _outsideColor = new Color("#4cc9f0");
@@ -38,6 +54,19 @@ const _colorFlow = new Color("#b744ff");
 const _colorBoundary = new Color("#ffd166");
 const _colorSlope = new Color("#70e000");
 const _colorTotal = new Color("#ffffff");
+const _tintedColor = new Color();
+
+type SectorFieldSummary = {
+    sector_x: number;
+    sector_y: number;
+    sector_z: number;
+    count: number;
+    gravity_v: Vector3;
+    flow_v: Vector3;
+    boundary_v: Vector3;
+    slope_v: Vector3;
+    total_v: Vector3;
+};
 
 export class FieldVectorBufferRenderer extends Group {
     private readonly _boundsGeometry = new BufferGeometry();
@@ -70,6 +99,46 @@ export class FieldVectorBufferRenderer extends Group {
             depthTest: false,
         }),
     );
+    private readonly _focusGeometry = new BufferGeometry();
+    private readonly _focusBounds = new LineSegments(
+        this._focusGeometry,
+        new LineBasicMaterial({
+            color: "#ffffff",
+            transparent: true,
+            opacity: 0.95,
+            depthTest: false,
+        }),
+    );
+    private readonly _heroVectorGeometry = new BufferGeometry();
+    private readonly _heroVectors = new LineSegments(
+        this._heroVectorGeometry,
+        new LineBasicMaterial({
+            vertexColors: true,
+            transparent: true,
+            opacity: 0.98,
+            depthTest: false,
+        }),
+    );
+    private readonly _focusVectorGeometry = new BufferGeometry();
+    private readonly _focusVectors = new LineSegments(
+        this._focusVectorGeometry,
+        new LineBasicMaterial({
+            vertexColors: true,
+            transparent: true,
+            opacity: 1,
+            depthTest: false,
+        }),
+    );
+    private readonly _sectorResultVectorGeometry = new BufferGeometry();
+    private readonly _sectorResultVectors = new LineSegments(
+        this._sectorResultVectorGeometry,
+        new LineBasicMaterial({
+            vertexColors: true,
+            transparent: true,
+            opacity: 0.96,
+            depthTest: false,
+        }),
+    );
     private readonly _pointGeometry = new BufferGeometry();
     private readonly _points = new Points(
         this._pointGeometry,
@@ -87,7 +156,7 @@ export class FieldVectorBufferRenderer extends Group {
     constructor() {
         super();
         this.name = "FieldVectorBufferRenderer";
-        this.add(this._bounds, this._axes, this._vectors, this._points);
+        this.add(this._bounds, this._focusBounds, this._axes, this._vectors, this._focusVectors, this._sectorResultVectors, this._heroVectors, this._points);
     }
 
     update(
@@ -100,7 +169,12 @@ export class FieldVectorBufferRenderer extends Group {
             layout.center_local_y.toFixed(6),
             layout.center_field_z.toFixed(6),
             layout.main_chunk_size.toFixed(6),
-            layout.sub_chunk_size.toFixed(6),
+            layout.vector_chunk_size.toFixed(6),
+            layout.vector_chunk_window,
+            layout.vector_chunk_window_y,
+            layout.vector_size_x.toFixed(6),
+            layout.vector_size_y.toFixed(6),
+            layout.vector_size_z.toFixed(6),
             volume.getStateKey(),
             config.point_size.toFixed(6),
             config.vector_scale.toFixed(6),
@@ -114,20 +188,46 @@ export class FieldVectorBufferRenderer extends Group {
             config.show_boundary ? 1 : 0,
             config.show_slope ? 1 : 0,
             config.show_total ? 1 : 0,
+            config.focus_enable ? 1 : 0,
+            config.focus_vectors ? 1 : 0,
+            config.focus_hero_vectors ? 1 : 0,
+            config.focus_sector_box ? 1 : 0,
+            config.focus_dim.toFixed(6),
+            config.focus_vector_radius,
+            config.focus_vector_thickness.toFixed(6),
+            config.focus_position_local?.x?.toFixed(6) ?? "none",
+            config.focus_position_local?.y?.toFixed(6) ?? "none",
+            config.focus_position_local?.z?.toFixed(6) ?? "none",
+            config.focus_sector_size.toFixed(6),
+            config.focus_sector_x,
+            config.focus_sector_y,
+            config.focus_sector_z,
+            (config.focus_sector_history ?? []).map((entry) => `${entry.sector_x}:${entry.sector_y}:${entry.sector_z}:${entry.strength.toFixed(3)}:${entry.hero_vectors.map((it) => `${it.key}:${it.vector.lengthSq().toFixed(5)}`).join(",")}`).join("|"),
+            config.hero_vectors.map((it) => `${it.key}:${it.vector.lengthSq().toFixed(6)}`).join("|"),
         ].join("|");
 
         if (nextKey === this._stateKey) return false;
 
         this._stateKey = nextKey;
         this._bounds.visible = config.show_chunk_bounds || config.show_sub_chunks;
+        this._focusBounds.visible = config.focus_enable && config.focus_sector_box && config.focus_position_local != null;
         this._axes.visible = config.show_axes;
         this._vectors.visible = config.show_gravity || config.show_flow || config.show_boundary || config.show_slope || config.show_total;
+        this._focusVectors.visible = config.focus_enable && config.focus_vectors && config.focus_position_local != null;
+        this._sectorResultVectors.visible = config.focus_enable && config.focus_vectors && (config.focus_sector_history?.some((entry) => entry.hero_vectors.length > 0) ?? false);
+        this._heroVectors.visible = config.focus_enable && config.focus_hero_vectors && config.focus_position_local != null;
         this._points.visible = config.show_nodes;
 
         if (this._bounds.visible) {
             this._updateBounds(layout, config.show_chunk_bounds, config.show_sub_chunks);
         } else {
             this._boundsGeometry.setAttribute("position", new Float32BufferAttribute([], 3));
+        }
+
+        if (this._focusBounds.visible) {
+            this._updateFocusBounds(layout, config);
+        } else {
+            this._focusGeometry.setAttribute("position", new Float32BufferAttribute([], 3));
         }
 
         if (this._axes.visible) {
@@ -138,10 +238,31 @@ export class FieldVectorBufferRenderer extends Group {
         }
 
         if (this._vectors.visible) {
-            this._updateVectors(volume.getNodes(), config);
+            this._updateVectors(layout, volume.getNodes(), config);
         } else {
             this._vectorGeometry.setAttribute("position", new Float32BufferAttribute([], 3));
             this._vectorGeometry.setAttribute("color", new Float32BufferAttribute([], 3));
+        }
+
+        if (this._focusVectors.visible) {
+            this._updateFocusVectors(layout, volume.getNodes(), config);
+        } else {
+            this._focusVectorGeometry.setAttribute("position", new Float32BufferAttribute([], 3));
+            this._focusVectorGeometry.setAttribute("color", new Float32BufferAttribute([], 3));
+        }
+
+        if (this._sectorResultVectors.visible) {
+            this._updateSectorResultVectors(layout, config);
+        } else {
+            this._sectorResultVectorGeometry.setAttribute("position", new Float32BufferAttribute([], 3));
+            this._sectorResultVectorGeometry.setAttribute("color", new Float32BufferAttribute([], 3));
+        }
+
+        if (this._heroVectors.visible) {
+            this._updateHeroVectors(config);
+        } else {
+            this._heroVectorGeometry.setAttribute("position", new Float32BufferAttribute([], 3));
+            this._heroVectorGeometry.setAttribute("color", new Float32BufferAttribute([], 3));
         }
 
         if (this._points.visible) {
@@ -158,43 +279,55 @@ export class FieldVectorBufferRenderer extends Group {
         this._boundsGeometry.dispose();
         this._axesGeometry.dispose();
         this._vectorGeometry.dispose();
+        this._focusGeometry.dispose();
+        this._heroVectorGeometry.dispose();
+        this._focusVectorGeometry.dispose();
+        this._sectorResultVectorGeometry.dispose();
         this._pointGeometry.dispose();
         this._disposeMaterial(this._bounds.material);
+        this._disposeMaterial(this._focusBounds.material);
         this._disposeMaterial(this._axes.material);
         this._disposeMaterial(this._vectors.material);
+        this._disposeMaterial(this._focusVectors.material);
+        this._disposeMaterial(this._sectorResultVectors.material);
+        this._disposeMaterial(this._heroVectors.material);
         this._disposeMaterial(this._points.material);
         this.removeFromParent();
     }
 
     private _updateBounds(layout: FieldDebugLayoutState, showOuter: boolean, showSubChunks: boolean) {
         const positions: number[] = [];
-        const half = layout.main_chunk_size * 0.5;
-        const minX = layout.center_field_x - half;
-        const maxX = layout.center_field_x + half;
-        const minY = layout.center_local_y - half;
-        const maxY = layout.center_local_y + half;
-        const minZ = layout.center_field_z - half;
-        const maxZ = layout.center_field_z + half;
+        const halfX = layout.vector_size_x * 0.5;
+        const halfY = layout.vector_size_y * 0.5;
+        const halfZ = layout.vector_size_z * 0.5;
+        const minX = layout.center_field_x - halfX;
+        const maxX = layout.center_field_x + halfX;
+        const minY = layout.center_local_y - halfY;
+        const maxY = layout.center_local_y + halfY;
+        const minZ = layout.center_field_z - halfZ;
+        const maxZ = layout.center_field_z + halfZ;
 
         if (showOuter) {
             this._pushBoxEdges(positions, minX, minY, minZ, maxX, maxY, maxZ);
         }
 
         if (showSubChunks) {
-            const step = layout.sub_chunk_size;
-            for (let x = minX + step; x < maxX - 0.000001; x += step) {
+            const stepX = layout.vector_chunk_size;
+            const stepY = layout.vector_chunk_size;
+            const stepZ = layout.vector_chunk_size;
+            for (let x = minX + stepX; x < maxX - 0.000001; x += stepX) {
                 this._pushLine(positions, x, minY, minZ, x, maxY, minZ);
                 this._pushLine(positions, x, minY, maxZ, x, maxY, maxZ);
                 this._pushLine(positions, x, minY, minZ, x, minY, maxZ);
                 this._pushLine(positions, x, maxY, minZ, x, maxY, maxZ);
             }
-            for (let y = minY + step; y < maxY - 0.000001; y += step) {
+            for (let y = minY + stepY; y < maxY - 0.000001; y += stepY) {
                 this._pushLine(positions, minX, y, minZ, maxX, y, minZ);
                 this._pushLine(positions, minX, y, maxZ, maxX, y, maxZ);
                 this._pushLine(positions, minX, y, minZ, minX, y, maxZ);
                 this._pushLine(positions, maxX, y, minZ, maxX, y, maxZ);
             }
-            for (let z = minZ + step; z < maxZ - 0.000001; z += step) {
+            for (let z = minZ + stepZ; z < maxZ - 0.000001; z += stepZ) {
                 this._pushLine(positions, minX, minY, z, maxX, minY, z);
                 this._pushLine(positions, minX, maxY, z, maxX, maxY, z);
                 this._pushLine(positions, minX, minY, z, minX, maxY, z);
@@ -206,10 +339,23 @@ export class FieldVectorBufferRenderer extends Group {
         this._boundsGeometry.computeBoundingSphere();
     }
 
+    private _updateFocusBounds(layout: FieldDebugLayoutState, config: FieldVectorBufferConfig) {
+        if (!config.focus_position_local) return;
+        const positions: number[] = [];
+        const step = Math.max(0.0001, Number(config.focus_sector_size) || layout.vector_chunk_size);
+
+        const chunkMinX = config.focus_sector_x * step;
+        const chunkMinY = config.focus_sector_y * step;
+        const chunkMinZ = config.focus_sector_z * step;
+        this._pushBoxEdges(positions, chunkMinX, chunkMinY, chunkMinZ, chunkMinX + step, chunkMinY + step, chunkMinZ + step);
+        this._focusGeometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+        this._focusGeometry.computeBoundingSphere();
+    }
+
     private _updateAxes(layout: FieldDebugLayoutState) {
         const positions: number[] = [];
         const colors: number[] = [];
-        const axisLen = layout.main_chunk_size * 0.65;
+        const axisLen = Math.max(layout.vector_size_x, layout.vector_size_y, layout.vector_size_z) * 0.35;
         const x = layout.center_field_x;
         const y = layout.center_local_y;
         const z = layout.center_field_z;
@@ -223,33 +369,141 @@ export class FieldVectorBufferRenderer extends Group {
         this._axesGeometry.computeBoundingSphere();
     }
 
-    private _updateVectors(nodes: FieldNodeSample[], config: FieldVectorBufferConfig) {
+    private _updateVectors(layout: FieldDebugLayoutState, nodes: FieldNodeSample[], config: FieldVectorBufferConfig) {
         const positions: number[] = [];
         const colors: number[] = [];
         const vectorBand = Math.max(0, Number(config.vector_band) || 0);
+        const focusRadius = Math.max(0, Math.floor(Number(config.focus_vector_radius) || 0));
+        const focusSectorSize = Math.max(0.0001, Number(config.focus_sector_size) || layout.vector_chunk_size);
 
         nodes.forEach((node) => {
             if (vectorBand > 0 && Math.abs(node.phi) > vectorBand) return;
+            let brightness = 1;
+            if (config.focus_enable && config.focus_vectors && config.focus_position_local) {
+                const nodeChunkX = Math.floor(node.position_local.x / focusSectorSize);
+                const nodeChunkY = Math.floor(node.position_local.y / focusSectorSize);
+                const nodeChunkZ = Math.floor(node.position_local.z / focusSectorSize);
+                const ring = Math.max(
+                    Math.abs(nodeChunkX - config.focus_sector_x),
+                    Math.abs(nodeChunkY - config.focus_sector_y),
+                    Math.abs(nodeChunkZ - config.focus_sector_z),
+                );
+                brightness = ring <= focusRadius
+                    ? Math.max(config.focus_dim, 1 - (ring / Math.max(1, focusRadius + 1)) * (1 - config.focus_dim))
+                    : config.focus_dim;
+            }
             if (config.show_gravity) {
-                this._pushVector(positions, colors, node.position_local, node.gravity_v, config.vector_scale, _colorGravity);
+                this._pushVector(positions, colors, node.position_local, node.gravity_v, config.vector_scale, _colorGravity, brightness);
             }
             if (config.show_flow) {
-                this._pushVector(positions, colors, node.position_local, node.flow_v, config.vector_scale, _colorFlow);
+                this._pushVector(positions, colors, node.position_local, node.flow_v, config.vector_scale, _colorFlow, brightness);
             }
             if (config.show_boundary) {
-                this._pushVector(positions, colors, node.position_local, node.boundary_v, config.vector_scale, _colorBoundary);
+                this._pushVector(positions, colors, node.position_local, node.boundary_v, config.vector_scale, _colorBoundary, brightness);
             }
             if (config.show_slope) {
-                this._pushVector(positions, colors, node.position_local, node.slope_v, config.vector_scale, _colorSlope);
+                this._pushVector(positions, colors, node.position_local, node.slope_v, config.vector_scale, _colorSlope, brightness);
             }
             if (config.show_total) {
-                this._pushVector(positions, colors, node.position_local, node.total_v, config.vector_scale, _colorTotal);
+                this._pushVector(positions, colors, node.position_local, node.total_v, config.vector_scale, _colorTotal, brightness);
             }
         });
 
         this._vectorGeometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
         this._vectorGeometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
         this._vectorGeometry.computeBoundingSphere();
+    }
+
+    private _updateHeroVectors(config: FieldVectorBufferConfig) {
+        if (!config.focus_position_local) return;
+        const positions: number[] = [];
+        const colors: number[] = [];
+        const heroArrowMaxLength = Math.max(0.08, config.focus_sector_size * 0.28);
+        config.hero_vectors.forEach((entry) => {
+            if (!this._shouldRenderHeroVector(entry.key, config)) return;
+            this._pushArrowVector(
+                positions,
+                colors,
+                config.focus_position_local as Vector3,
+                entry.vector,
+                1,
+                new Color(entry.color),
+                1,
+                heroArrowMaxLength,
+            );
+        });
+        this._heroVectorGeometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+        this._heroVectorGeometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
+        this._heroVectorGeometry.computeBoundingSphere();
+    }
+
+    private _updateFocusVectors(layout: FieldDebugLayoutState, nodes: FieldNodeSample[], config: FieldVectorBufferConfig) {
+        const positions: number[] = [];
+        const colors: number[] = [];
+        const focusSectorSize = Math.max(0.0001, Number(config.focus_sector_size) || layout.vector_chunk_size);
+        const focusRadius = Math.max(0, Math.floor(Number(config.focus_vector_radius) || 0));
+        const summaries = this._collectSectorSummaries(layout, nodes, config);
+        summaries.forEach((summary) => {
+            const ring = Math.max(
+                Math.abs(summary.sector_x - config.focus_sector_x),
+                Math.abs(summary.sector_y - config.focus_sector_y),
+                Math.abs(summary.sector_z - config.focus_sector_z),
+            );
+            const historyStrength = this._getHistoryStrength(summary.sector_x, summary.sector_y, summary.sector_z, config.focus_sector_history);
+            const currentStrength = ring <= focusRadius
+                ? Math.max(0, 1 - (ring / Math.max(1, focusRadius + 1)))
+                : 0;
+            const strength = Math.max(historyStrength, currentStrength);
+            if (strength <= 0) return;
+            const anchor = this._getSectorMiniMapAnchor(summary.sector_x, summary.sector_y, summary.sector_z, focusSectorSize);
+            if (config.show_gravity) {
+                this._pushMiniMapVector(positions, colors, anchor, summary.gravity_v, config.vector_scale, _colorGravity, strength, focusSectorSize);
+            }
+            if (config.show_flow) {
+                this._pushMiniMapVector(positions, colors, anchor, summary.flow_v, config.vector_scale, _colorFlow, strength, focusSectorSize);
+            }
+            if (config.show_boundary) {
+                this._pushMiniMapVector(positions, colors, anchor, summary.boundary_v, config.vector_scale, _colorBoundary, strength, focusSectorSize);
+            }
+            if (config.show_slope) {
+                this._pushMiniMapVector(positions, colors, anchor, summary.slope_v, config.vector_scale, _colorSlope, strength, focusSectorSize);
+            }
+            if (config.show_total) {
+                this._pushMiniMapVector(positions, colors, anchor, summary.total_v, config.vector_scale, _colorTotal, strength, focusSectorSize);
+            }
+        });
+
+        this._focusVectorGeometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+        this._focusVectorGeometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
+        this._focusVectorGeometry.computeBoundingSphere();
+    }
+
+    private _updateSectorResultVectors(layout: FieldDebugLayoutState, config: FieldVectorBufferConfig) {
+        const positions: number[] = [];
+        const colors: number[] = [];
+        const focusSectorSize = Math.max(0.0001, Number(config.focus_sector_size) || layout.vector_chunk_size);
+
+        (config.focus_sector_history ?? []).forEach((entry) => {
+            if (entry.hero_vectors.length <= 0) return;
+            const origin = this._getSectorMiniMapAnchor(entry.sector_x, entry.sector_y, entry.sector_z, focusSectorSize);
+            entry.hero_vectors.forEach((heroVector) => {
+                if (!this._shouldRenderHeroVector(heroVector.key, config)) return;
+                this._pushMiniMapVector(
+                    positions,
+                    colors,
+                    origin,
+                    heroVector.vector,
+                    1,
+                    new Color(heroVector.color),
+                    entry.strength,
+                    focusSectorSize,
+                );
+            });
+        });
+
+        this._sectorResultVectorGeometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+        this._sectorResultVectorGeometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
+        this._sectorResultVectorGeometry.computeBoundingSphere();
     }
 
     private _updatePoints(nodes: FieldNodeSample[], pointSize: number) {
@@ -277,11 +531,181 @@ export class FieldVectorBufferRenderer extends Group {
         vector: Vector3,
         scale: number,
         color: Color,
+        brightness = 1,
     ) {
         if (scale <= 0 || vector.lengthSq() <= 0.0000001) return;
         const target = origin.clone().add(vector.clone().multiplyScalar(scale));
         positions.push(origin.x, origin.y, origin.z, target.x, target.y, target.z);
-        colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
+        _tintedColor.copy(color).multiplyScalar(Math.max(0.02, brightness));
+        colors.push(_tintedColor.r, _tintedColor.g, _tintedColor.b, _tintedColor.r, _tintedColor.g, _tintedColor.b);
+    }
+
+    private _pushMiniMapVector(
+        positions: number[],
+        colors: number[],
+        anchor: Vector3,
+        vector: Vector3,
+        scale: number,
+        color: Color,
+        strength: number,
+        sectorSize: number,
+    ) {
+        if (scale <= 0 || vector.lengthSq() <= 0.0000001) return;
+        const maxLength = sectorSize * 0.22;
+        const fadeLength = maxLength * Math.max(0.25, 0.45 + strength * 0.55);
+        this._pushArrowVector(
+            positions,
+            colors,
+            anchor,
+            vector,
+            scale,
+            color,
+            strength,
+            fadeLength,
+        );
+    }
+
+    private _pushArrowVector(
+        positions: number[],
+        colors: number[],
+        origin: Vector3,
+        vector: Vector3,
+        scale: number,
+        color: Color,
+        strength: number,
+        maxLength: number,
+    ) {
+        const vectorScaled = vector.clone().multiplyScalar(scale);
+        const rawLength = vectorScaled.length();
+        if (rawLength <= 0.0000001) return;
+
+        const length = Math.min(rawLength, Math.max(0.0001, maxLength));
+        if (length <= 0.0000001) return;
+
+        const dir = vectorScaled.normalize();
+        const target = origin.clone().addScaledVector(dir, length);
+        const headLength = Math.min(length * 0.28, Math.max(0.01, maxLength * 0.32));
+        const side = new Vector3(0, 1, 0).cross(dir);
+        if (side.lengthSq() <= 0.000001) {
+            side.set(1, 0, 0).cross(dir);
+        }
+        side.normalize().multiplyScalar(headLength * 0.45);
+        const headBase = target.clone().addScaledVector(dir, -headLength);
+        const headA = headBase.clone().add(side);
+        const headB = headBase.clone().sub(side);
+
+        const brightness = Math.max(0.1, strength);
+        this._pushColoredVectorLine(positions, colors, origin, target, color, brightness);
+        this._pushColoredVectorLine(positions, colors, target, headA, color, brightness);
+        this._pushColoredVectorLine(positions, colors, target, headB, color, brightness);
+    }
+
+    private _collectSectorSummaries(
+        layout: FieldDebugLayoutState,
+        nodes: FieldNodeSample[],
+        config: FieldVectorBufferConfig,
+    ) {
+        const summaries = new Map<string, SectorFieldSummary>();
+        const vectorBand = Math.max(0, Number(config.vector_band) || 0);
+        const focusSectorSize = Math.max(0.0001, Number(config.focus_sector_size) || layout.vector_chunk_size);
+        const focusRadius = Math.max(0, Math.floor(Number(config.focus_vector_radius) || 0));
+        const allowedSectors = new Set<string>();
+
+        for (let dz = -focusRadius; dz <= focusRadius; dz++) {
+            for (let dy = -focusRadius; dy <= focusRadius; dy++) {
+                for (let dx = -focusRadius; dx <= focusRadius; dx++) {
+                    const ring = Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz));
+                    if (ring > focusRadius) continue;
+                    allowedSectors.add(`${config.focus_sector_x + dx}|${config.focus_sector_y + dy}|${config.focus_sector_z + dz}`);
+                }
+            }
+        }
+        (config.focus_sector_history ?? []).forEach((entry) => {
+            allowedSectors.add(`${entry.sector_x}|${entry.sector_y}|${entry.sector_z}`);
+        });
+
+        nodes.forEach((node) => {
+            if (vectorBand > 0 && Math.abs(node.phi) > vectorBand) return;
+            const sectorX = Math.floor(node.position_local.x / focusSectorSize);
+            const sectorY = Math.floor(node.position_local.y / focusSectorSize);
+            const sectorZ = Math.floor(node.position_local.z / focusSectorSize);
+            const key = `${sectorX}|${sectorY}|${sectorZ}`;
+            if (!allowedSectors.has(key)) return;
+
+            let summary = summaries.get(key);
+            if (!summary) {
+                summary = {
+                    sector_x: sectorX,
+                    sector_y: sectorY,
+                    sector_z: sectorZ,
+                    count: 0,
+                    gravity_v: new Vector3(),
+                    flow_v: new Vector3(),
+                    boundary_v: new Vector3(),
+                    slope_v: new Vector3(),
+                    total_v: new Vector3(),
+                };
+                summaries.set(key, summary);
+            }
+            summary.count += 1;
+            summary.gravity_v.add(node.gravity_v);
+            summary.flow_v.add(node.flow_v);
+            summary.boundary_v.add(node.boundary_v);
+            summary.slope_v.add(node.slope_v);
+            summary.total_v.add(node.total_v);
+        });
+
+        summaries.forEach((summary) => {
+            const invCount = summary.count > 0 ? 1 / summary.count : 0;
+            summary.gravity_v.multiplyScalar(invCount);
+            summary.flow_v.multiplyScalar(invCount);
+            summary.boundary_v.multiplyScalar(invCount);
+            summary.slope_v.multiplyScalar(invCount);
+            summary.total_v.multiplyScalar(invCount);
+        });
+        return summaries;
+    }
+
+    private _getHistoryStrength(
+        sectorX: number,
+        sectorY: number,
+        sectorZ: number,
+        history: FieldFocusVectorHistoryEntry[] | undefined,
+    ) {
+        for (const entry of history ?? []) {
+            if (entry.sector_x === sectorX && entry.sector_y === sectorY && entry.sector_z === sectorZ) {
+                return Math.max(0, Math.min(1, entry.strength));
+            }
+        }
+        return 0;
+    }
+
+    private _getSectorMiniMapAnchor(
+        sectorX: number,
+        sectorY: number,
+        sectorZ: number,
+        sectorSize: number,
+    ) {
+        const minX = sectorX * sectorSize;
+        const minY = sectorY * sectorSize;
+        const minZ = sectorZ * sectorSize;
+        const x = minX + sectorSize * 0.5;
+        const y = minY + sectorSize * 0.5;
+        const z = minZ + sectorSize * 0.5;
+        return new Vector3(x, y, z);
+    }
+
+    private _pushColoredVectorLine(
+        positions: number[],
+        colors: number[],
+        start: Vector3,
+        end: Vector3,
+        color: Color,
+        brightness: number,
+    ) {
+        positions.push(start.x, start.y, start.z, end.x, end.y, end.z);
+        _tintedColor.copy(color).multiplyScalar(Math.max(0.02, brightness));
+        colors.push(_tintedColor.r, _tintedColor.g, _tintedColor.b, _tintedColor.r, _tintedColor.g, _tintedColor.b);
     }
 
     private _pushBoxEdges(
@@ -334,6 +758,17 @@ export class FieldVectorBufferRenderer extends Group {
     ) {
         positions.push(x0, y0, z0, x1, y1, z1);
         colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
+    }
+
+    private _shouldRenderHeroVector(key: string, config: FieldVectorBufferConfig) {
+        if (key === "gravity") return config.show_gravity;
+        if (key === "flow" || key === "env") return config.show_flow;
+        if (key === "slope") return config.show_slope;
+        if (key === "boundary" || key === "stick" || key === "contact_n" || key === "contact_t" || key === "penetration") {
+            return config.show_boundary;
+        }
+        if (key === "total") return config.show_total;
+        return false;
     }
 
     private _disposeMaterial(material: unknown) {

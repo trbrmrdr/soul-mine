@@ -7,6 +7,48 @@ export const FIELD_DEBUG_ROOT_INFO: ConfigDescriptionItem[] = [
     },
 ];
 
+export const FIELD_DEBUG_FOCUS_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enable",
+        desc: "Включает режим чтения текущей ситуации героя: активный sector/chunk, ближайшие field layers и локально влияющие vectors.",
+    },
+    {
+        name: "surface_r / vector_r",
+        desc: "Радиусы focus-системы в единицах внутренних sector-ов. `surface_r` подсвечивает sector-патчи на surface, `vector_r` усиливает ближайшие vector sectors.",
+    },
+    {
+        name: "layer / vectors / hero_vecs",
+        desc: "Подсвечивает nearby field vectors около героя и добавляет overlay реальных runtime-векторов героя `gravity / slope / boundary / contact / flow`.",
+    },
+    {
+        name: "sector_box / vec_thick",
+        desc: "Переключает box текущего внутреннего sector-а и управляет толщиной active/result vectors, чтобы текущая ситуация читалась без белого шумного патча.",
+    },
+    {
+        name: "dim",
+        desc: "`dim` управляет, насколько сильно приглушаются дальние carrier-элементы вне текущего focus-радиуса.",
+    },
+    {
+        name: "fade_t",
+        desc: "Время мягкого затухания недавно пройденных internal sectors. Это память focus-debug, а не изменение физики поля.",
+    },
+    {
+        name: "surf_op",
+        desc: "Прозрачность sector-overlay поверх surface layers. Нужна, чтобы отдельно настраивать читаемость текущего слоя поля без изменения прозрачности всего carrier-а.",
+    },
+];
+
+export const FIELD_DEBUG_FOCUS_MONITORS: MonitorListItem[] = [
+    { key: "sector_x", label: "sector_x" },
+    { key: "sector_y", label: "sector_y" },
+    { key: "sector_z", label: "sector_z" },
+    { key: "layer_a", label: "layer_a" },
+    { key: "layer_b", label: "layer_b" },
+    { key: "phi", label: "phi", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "boundary_w", label: "boundary_w", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "support_w", label: "support_w", format: (v: number) => Number(v || 0).toFixed(3) },
+];
+
 export const FIELD_DEBUG_CHUNK_INFO: ConfigDescriptionItem[] = [
     {
         name: "mesh_size",
@@ -57,7 +99,11 @@ export const FIELD_DEBUG_SURFACE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "extend",
-        desc: "Визуальный множитель field thickness относительно `near_h`. Итоговый debug extent считается как `near_h * extend`.",
+        desc: "Визуальный множитель field thickness относительно `near_h`. `extend = 0` означает базовый физический размер без дополнительного растяжения, дальше `half_h = near_h * extend`, а полная толщина читается в `thickness = half_h * 2`.",
+    },
+    {
+        name: "half_h / thickness",
+        desc: "`half_h` показывает полуразмах от boundary до верхнего/нижнего слоя. `thickness` показывает полную толщину carrier-а от нижнего слоя до верхнего.",
     },
     {
         name: "surface_op",
@@ -68,7 +114,11 @@ export const FIELD_DEBUG_SURFACE_INFO: ConfigDescriptionItem[] = [
 export const FIELD_DEBUG_VECTOR_INFO: ConfigDescriptionItem[] = [
     {
         name: "sample_res",
-        desc: "Плотность временной volumetric sample-сетки для nodes и vectors. Это debug sampler, а не полигональность surface chunk-ов.",
+        desc: "Плотность volumetric sample-сетки внутри одного vector chunk-а. Итоговая плотность по всему окну считается как `sample_res * vector_chunks`.",
+    },
+    {
+        name: "vector_chunks",
+        desc: "Сколько world-sized vector chunk-ов занимает vector carrier. Surface и vectors могут иметь разные окна, но оба читаются из одного общего center/sector.",
     },
     {
         name: "vec_scale",

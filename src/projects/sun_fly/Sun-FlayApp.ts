@@ -62,6 +62,7 @@ export default class SunFlyApp extends BaseApp {
 				this.worldField,
 				() => this.hero?.getFieldProfile() ?? null,
 				() => this.hero?.posHero ?? null,
+				() => this.hero?.getFieldDebugFocusState() ?? null,
 			),
 			this.particle = new Particle(),
 			this.particle2 = new Particle("2", true),

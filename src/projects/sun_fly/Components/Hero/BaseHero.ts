@@ -72,7 +72,6 @@ export class BaseHero extends Group {
         divePressTime: -1,
         divePressWithShift: false,
     };
-
     private _isInputBound = false;
 
     private _shouldIgnoreKeyEvent(target: EventTarget | null) {
@@ -283,6 +282,10 @@ export class BaseHero extends Group {
 
     protected mouseMove(target: EventTarget | null, cX: number, cY: number, down: boolean | null = null) {
         if (!this.canvas?.parentElement || !this.camera) return;
+        if (options.isGuiTarget(target)) {
+            this._releasePointerInput(target);
+            return;
+        }
 
         const w = this.canvas.parentElement.clientWidth;
         const h = this.canvas.parentElement.clientHeight;
@@ -302,10 +305,12 @@ export class BaseHero extends Group {
         const posS = vec3ToVec2(vector.unproject(this.camera));
 
         if (down === false) {
+            this.prevDown = false;
             this.onUp(posS, target);
         }
 
         if (down === true) {
+            this.prevDown = true;
             this.onDown(posS, target);
         }
         this.onMove(posS, target);
@@ -316,6 +321,12 @@ export class BaseHero extends Group {
     protected onMove(pos: Vector2, target?: EventTarget | null) { }
     protected getInputPulseState() {
         return this._inputPulseState;
+    }
+
+    private _releasePointerInput(target: EventTarget | null = null) {
+        if (!this.prevDown) return;
+        this.prevDown = false;
+        this.onUp(this.mousePoint.clone(), target);
     }
 
     protected onKeyDown = (event: KeyboardEvent) => {

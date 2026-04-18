@@ -1,5 +1,81 @@
 # Physics Field Log
 
+## 2026-04-16
+
+- В `FieldDebug` добавлен явный scaffold-переключатель vector-source:
+  - `Vectors > release`
+  - запрос временного `temporary` path или будущего `release` carrier path.
+- Для этого обновлены:
+  - `src/projects/sun_fly/Physics/FieldDebugConfig.ts`
+  - `src/projects/sun_fly/Physics/FieldDebugGuiMeta.ts`
+  - `src/projects/sun_fly/Physics/FieldDebugSystem.ts`
+- В `Vectors` группе добавлены live-мониторы source-state:
+  - `src_req`
+  - `src_live`
+  - `rel_ready`
+- Сейчас direct `release` path ещё не реализован:
+  - при включённой галке `release` runtime честно показывает `temp_fallback`,
+  - это сделано специально, чтобы не маскировать незакрытую задачу по переводу `FieldNodeVolume` на прямой carrier/buffer path.
+- Дочищены типы focus-пути для vectors:
+  - `FieldVectorBufferRenderer` теперь принимает `focus_sector_size / focus_sector_x / focus_sector_y / focus_sector_z`,
+  - то есть focus-box и ring-brightness уже считают внутренние sector-координаты, а не старые `focus_chunk_*`.
+- `FieldSurfaceLayerRenderer` расширен до нового focus-контракта по sector-полям:
+  - это пока ещё не финальный sector-highlight surface,
+  - но runtime и types больше не расходятся между `FieldDebugSystem` и renderer-ами.
+- `temporary / release` для vectors доведён до рабочего сравнения:
+  - `temporary` остаётся старым path через `sampleSurfaceField(...)`,
+  - `release` теперь читает поле напрямую из `WorldFieldChunk / activeChunks` carrier-данных.
+- Для этого `FieldNodeVolume` больше не жёстко привязан к одному источнику:
+  - в `src/projects/sun_fly/Physics/FieldNodeVolume.ts` введён `source_mode`,
+  - `release` sampling берёт boundary/normal прямо из `WorldFieldChunk.sampleHeightWorld / sampleNormalWorld`,
+  - при отсутствии активного chunk-а используется fallback в `WorldField.sample*`.
+- `FieldDebugSystem` теперь реально переключает source-mode vectors:
+  - `Vectors > release`
+  - `src_live = release`
+  - `rel_ready = true`
+- На этом шаге задача
+  - `Перевести vector/node debug с временного FieldNodeVolume на прямое чтение world field carriers / textures / buffers`
+  считается закрытой по main debug-path.
+- Временный path не удалён:
+  - он оставлен только для A/B сравнения через GUI.
+- Для `release` sampling убран seam на границах carrier/chunk:
+  - в `src/projects/sun_fly/Components/WorldField/WorldField.ts` добавлены `sampleHeightField(...) / sampleNormalField(...)`,
+  - `FieldNodeVolume.release` теперь читает normal/height через общий field carrier, а не через локальный clamped chunk normal на краю.
+- Тот же carrier-path протянут в `FieldSurfaceLayerRenderer`:
+  - cached surface chunk geometry теперь тоже читает height/normal через `WorldField.sample*Field(...)`,
+  - surface и release-vectors больше не расходятся по источнику данных на seams.
+- Focus surface перестроен:
+  - базовый layered mesh больше не пытается выделять world chunks кольцами,
+  - поверх него введены отдельные internal-sector overlays по `layer_a/layer_b`,
+  - при смене focus-sector старые overlay-патчи скрываются и не должны оставаться хвостом в сцене.
+- Focus vectors усилены:
+  - введён отдельный active-vector overlay для текущего sector-а,
+  - он рисует более толстое выделение через дублированные line offsets и яркие point-маркеры,
+  - это сделано как debug-акцент поверх общего vector carrier-а.
+- Focus internal sectors отвязаны от sliding local window:
+  - текущий sector теперь считается в абсолютной внутренней сетке поля,
+  - а не по локальному `min + local index` окна `FieldNodeVolume`,
+  - это должно убирать эффект, когда focus-блок добегает до края окна и резко возвращается после re-center carrier-а.
+- Для surface focus добавлена отдельная прозрачность:
+  - `Focus > surf_op`
+  - это opacity только для sector-overlay поверх layered field surface,
+  - базовый carrier `surface_op` остаётся отдельной настройкой.
+- Для focus-debug введён отдельный history-buffer:
+  - `src/projects/sun_fly/Physics/FieldFocusHistoryVolume.ts`
+  - хранит память недавно активных internal sectors,
+  - отдельно отдаёт history для vectors и для surface layers.
+- В `Focus` добавлен параметр:
+  - `fade_t`
+  - это время мягкого затухания только для debug-подсветки, без вмешательства в физику поля.
+- Surface focus больше не рисует яркий белый patch:
+  - overlay теперь использует тот же цвет слоя поля,
+  - рисуется wireframe-сеткой по geometry сектора,
+  - базовый carrier остаётся самим полем, а overlay только подчёркивает внутренний sector.
+- Белый central square из vector focus убран:
+  - active vectors теперь выделяются только толстыми линиями,
+  - память пройденного сектора читается через history fade, без отдельной белой point-заливки.
+- После этих правок `npm run build` снова проходит успешно.
+
 ## 2026-04-13
 
 - Введён общий контракт `FieldSample / FieldProfile` в `src/projects/sun_fly/Physics/FieldSample.ts`.
@@ -260,6 +336,74 @@
   - добавлен `src/projects/sun_fly/Physics/FieldDebugConfig.ts`,
   - добавлен `src/projects/sun_fly/Physics/FieldDebugGuiMeta.ts`,
   - runtime `FieldDebugSystem` больше не хранит inline descriptions и defaults.
+- Для layered surface carrier закрыта путаница с `extend`:
+  - tweakpane больше не зажимает `extend` снизу значением `0.01`,
+  - `extend = 0` теперь действительно означает базовый физический режим `near_h`,
+  - в `Surface` группе добавлены отдельные monitors:
+    - `half_h` как полуразмах от boundary,
+    - `thickness` как полная толщина carrier-а.
+- `FieldSurfaceLayerRenderer` доведён до reusable surface-carrier шага:
+  - введён chunk-surface cache по `chunk.key / revision / render resolution`,
+  - geometry слоёв больше не пересэмплируется каждый кадр для неизменившегося chunk-а,
+  - текущие visible chunk surfaces теперь можно читать наружу как snapshots через `FieldDebugSystem`.
+- Это фиксирует surface как отдельный carrier потока B:
+  - дальше другие debug/non-debug объекты могут читать уже готовые chunk-surface snapshots,
+  - не нужно снова строить собственный surface sampler поверх тех же world chunks.
+- `surface` и `vectors` синхронизированы по общему spatial center:
+  - vectors больше не центрируются отдельно от surface,
+  - `FieldDebugLayout` теперь берёт текущий render-center chunk у `FieldSurfaceLayerRenderer`,
+  - оба carrier-а читаются в одной мировой секторной системе.
+- В vectors добавлен отдельный параметр окна:
+  - `vector_chunks`
+  - это число world-sized vector chunk-ов вокруг общего center.
+- `FieldNodeVolume` перестроен с cube-volume на box-volume:
+  - `x/z` размер теперь определяется `vector_chunks`,
+  - `y` размер автоматически покрывает текущую debug-thickness surface carrier-а,
+  - sample-density остаётся привязанной к `sample_res` на один vector chunk.
+- Это устраняет текущую визуальную проблему:
+  - vectors больше не обрываются высоко/низко раньше layered surface,
+  - surface и vectors теперь читаются как разные debug-режимы одного поля, а не как два несвязанных окна.
+- Добавлен отдельный focus-debug слой для чтения текущей ситуации героя:
+  - в `Field debug` появилась отдельная группа `Focus`,
+  - можно отдельно включать:
+    - current chunk/sector highlight,
+    - current layer highlight,
+    - nearby vectors highlight,
+    - hero runtime vectors overlay.
+- `FieldDebugSystem` теперь принимает focus-state героя из `HeroMotion`:
+  - `HeroMotion` отдаёт текущий `FieldSample`,
+  - текущий `NearFieldResponseState`,
+  - и список live debug-векторов героя.
+- Surface carrier теперь умеет focus-style:
+  - текущий world chunk героя выделяется ярче,
+  - два ближайших слоя поля подсвечиваются сильнее,
+  - остальные surface layers остаются видимыми, но приглушёнными через `focus_dim`.
+- Vector carrier теперь умеет current-situation overlay:
+  - выделяется текущий vector sector box вокруг героя,
+  - дальние vectors приглушаются,
+  - nearby vectors вокруг героя читаются ярче,
+  - поверх них рисуются реальные hero runtime vectors `gravity / flow / slope / boundary / contact`.
+- В focus runtime добавлены live monitors:
+  - текущий `chunk_x / chunk_y / chunk_z`,
+  - текущая пара `layer_a / layer_b`,
+  - `phi`,
+  - `boundary_w`,
+  - `support_w`.
+- Focus debug уточнён под chunk-ring семантику:
+  - ручной toggle `chunk` убран из GUI,
+  - `chunk_res` перенесён из общей `Chunk` группы в `Surface`,
+  - `radius` больше не читается как world-distance.
+- Вместо одного общего радиуса введены два chunk-based радиуса:
+  - `surface_r` — радиус подсветки в mesh chunk-ах surface carrier-а,
+  - `vector_r` — радиус подсветки во внутренних vector chunk-ах.
+- Подсветка теперь читается по кольцам chunk-distance:
+  - текущий chunk/sector самый яркий,
+  - ближайшие chunk rings постепенно тускнеют,
+  - дальние carrier-элементы уходят к `focus_dim`.
+- Причина слабой читаемости прошлого шага была в том, что focus работал слишком мягко:
+  - surface и vectors в основном только слегка тонировались по цвету/opacity,
+  - общий `radius` был недостаточно выразительным и не совпадал с chunk-логикой.
+- После этого уточнения focus опирается не на общий soft fade, а на отдельные ring-радиусы surface/vector carrier-а.
 - GUI `Field debug` разбит на локальные группы с `Info`:
   - `Chunk`,
   - `Surface`,
@@ -355,3 +499,71 @@
 - В `HeroMotion` добавлен отдельный debug-вектор `penetration`:
   - теперь видно, где тело реально толкнул near-field response,
   - а где была только численная коррекция глубокой пенетрации.
+
+## 2026-04-17 — поток B: единый carrier-path и упрощение focus-visual
+
+- `FieldDebug` больше не держит compare-mode `temporary / release` в активном runtime:
+  - из GUI убран `Vectors > release`,
+  - из `FieldNodeVolume` убран старый `sampleSurfaceField(...)` path,
+  - активным источником для vector/node debug остаётся только direct carrier path через `WorldField.sampleHeightField / sampleNormalField`.
+- Это закрывает технический долг по data-path:
+  - `FieldNodeVolume` остаётся как local view/cache sampled sectors,
+  - но больше не является вторым альтернативным источником истины.
+- Focus-debug упрощён под чтение текущей ситуации:
+  - добавлен `Focus > sector_box` как отдельный toggle текущего внутреннего sector box,
+  - добавлен `Focus > vec_thick` для толщины active/result vectors.
+- Surface focus больше не должен выглядеть как белый чужой patch:
+  - overlay строится по внутренним sectors текущего `surface_r`,
+  - поверх активных `layer_a/layer_b`,
+  - тем же цветом, что и сам слой поля,
+  - с history fade поверх уже существующего mesh carrier-а.
+- `surface_r` теперь реально работает по внутренним секторам:
+  - вокруг текущего sector-а создаётся ring-based подсветка,
+  - плюс накладывается fade-history по уже пройденным секторам.
+- Vector focus тоже упрощён:
+  - static field vectors остаются тонкими,
+  - active field vectors усиливаются отдельно,
+  - current hero vectors рисуются толще,
+  - для уже пройденных sectors теперь сохраняются hero/result vectors и затухают по `fade_t`.
+- Для этого `FieldFocusHistoryVolume` расширен:
+  - хранит не только sector/layer факт,
+  - но и снимок ненулевых hero debug vectors для этого sector-а.
+- В результате появляется два разных режима чтения:
+  - что поле статически делает в этом секторе,
+  - что герой получил/породил в этом секторе и что осталось в памяти после пролёта.
+- Белый центральный квадрат больше не обязателен:
+  - current sector box теперь можно полностью выключить,
+  - focus остаётся читаемым за счёт mesh/wire highlight и thick vectors.
+- Сборка проекта после этого шага снова проходит:
+  - `npm run build` завершился успешно.
+
+## 2026-04-17 — поток B: sector mini-map вместо fake thickness
+
+- Убран старый sector/result vector visual, который имитировал толщину через пачку из нескольких параллельных линий.
+- Причина:
+  - один смысловой вектор читался как 5 отдельных следов,
+  - при fade это выглядело как схлопывание/сдвиг линий друг к другу,
+  - секторный debug переставал быть понятным.
+- `FieldVectorBufferRenderer` переведён на новый режим:
+  - `focusVectors` теперь строятся как sector mini-map,
+  - в каждом sector-е рисуется по одному вектору на канал,
+  - anchor mini-map фиксирован внутри sector-а, а не плавает по sampled nodes.
+- Static field mini-map сейчас показывает:
+  - `gravity`
+  - `flow`
+  - `boundary`
+  - `slope`
+  - при необходимости `total`
+- Hero/result mini-map тоже переведён на один вектор на канал:
+  - берётся из `FieldFocusHistoryVolume`,
+  - хранит snapshot ненулевых hero-векторов sector-а,
+  - затухает по `fade_t`,
+  - origin не сдвигается во время fade.
+- Для live hero overlay рядом с персонажем тоже убран fake thickness:
+  - вместо пачки линий теперь используется arrow-style line с наконечником.
+- Визуальный смысл после этого шага:
+  - field vectors остаются spatial carrier-ом в объёме,
+  - sector mini-map показывает компактную карту сил внутри sector-а,
+  - history показывает, что герой реально получил/передал в этом sector-е.
+- Сборка проекта после этого шага проходит:
+  - `npm run build` завершился успешно.

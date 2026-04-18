@@ -14,6 +14,8 @@ export default class BaseOptions {
     static hasLocal = location.host.includes("localhost")
     static gui: Pane
     static tweakpaneStateManager = null
+    static _guiPointerActive = false
+    static _guiInteractionCleanup: (() => void) | null = null
 
     static camera = null
     static cubicbezier = null
@@ -79,6 +81,7 @@ export default class BaseOptions {
         this.hasDebug = this.SGet('hasDebug', this.hasLocal, true);
 
         this.gui = new Pane({ title: this.name_versiones, expanded: this.SGet("expanded", this.hasDebug) })
+        this.bindGuiInteractionTracking();
         this.tweakpaneStateManager = TweakpaneStateManager.attach(this.gui, {
             namespace: String(this.mainKey || this.name_versiones || "default"),
             read: () => this.Get(TWEAKPANE_STATE_STORAGE_KEY, null),
@@ -152,5 +155,66 @@ export default class BaseOptions {
         S.clear(mainKey)
 
         return true;
+    }
+
+    static isGuiTarget(target: EventTarget | null) {
+        const guiRoot = this.gui?.element;
+        if (!guiRoot) return false;
+        return target instanceof Node && guiRoot.contains(target);
+    }
+
+    static isGuiFocused() {
+        return this.isGuiTarget(document.activeElement);
+    }
+
+    static isGuiInteracting(target: EventTarget | null = null) {
+        return this._guiPointerActive || this.isGuiTarget(target) || this.isGuiFocused();
+    }
+
+    static bindGuiInteractionTracking() {
+        this._guiInteractionCleanup?.();
+        this._guiInteractionCleanup = null;
+        this._guiPointerActive = false;
+
+        const guiRoot = this.gui?.element;
+        if (!guiRoot) return;
+
+        const owner = this;
+        const onPointerStart = (event: Event) => {
+            if (!owner.isGuiTarget(event.target)) return;
+            owner._guiPointerActive = true;
+        };
+        const onPointerEnd = () => {
+            owner._guiPointerActive = false;
+        };
+        const onVisibilityChange = () => {
+            if (document.visibilityState !== "visible") {
+                owner._guiPointerActive = false;
+            }
+        };
+
+        guiRoot.addEventListener("pointerdown", onPointerStart, true);
+        guiRoot.addEventListener("mousedown", onPointerStart, true);
+        guiRoot.addEventListener("touchstart", onPointerStart, true);
+
+        window.addEventListener("pointerup", onPointerEnd, true);
+        window.addEventListener("mouseup", onPointerEnd, true);
+        window.addEventListener("touchend", onPointerEnd, true);
+        window.addEventListener("touchcancel", onPointerEnd, true);
+        window.addEventListener("blur", onPointerEnd);
+        document.addEventListener("visibilitychange", onVisibilityChange);
+
+        this._guiInteractionCleanup = () => {
+            guiRoot.removeEventListener("pointerdown", onPointerStart, true);
+            guiRoot.removeEventListener("mousedown", onPointerStart, true);
+            guiRoot.removeEventListener("touchstart", onPointerStart, true);
+
+            window.removeEventListener("pointerup", onPointerEnd, true);
+            window.removeEventListener("mouseup", onPointerEnd, true);
+            window.removeEventListener("touchend", onPointerEnd, true);
+            window.removeEventListener("touchcancel", onPointerEnd, true);
+            window.removeEventListener("blur", onPointerEnd);
+            document.removeEventListener("visibilitychange", onVisibilityChange);
+        };
     }
 }

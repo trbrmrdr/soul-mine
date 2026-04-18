@@ -132,7 +132,6 @@ export class Keyboard {
     _direction = new Vector3();
 
     mouseMove = event => {
-
         // if (this.controls.isLocked) {
         this.forceUpdate = true
         // }

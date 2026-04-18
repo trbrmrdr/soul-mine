@@ -1,11 +1,12 @@
 import { Vector3 } from "three";
 
 import { WorldField } from "../Components/WorldField/WorldField";
-import { createFieldSample, FieldProfile } from "./FieldSample";
-import { sampleSurfaceField } from "./SurfaceFieldAdapter";
+import { computeNearFieldWeight, createFieldSample, FieldProfile } from "./FieldSample";
 
 export type FieldNodeVolumeConfig = {
-    local_chunk_size: number;
+    chunk_size: number;
+    chunk_window_xz: number;
+    volume_size_y: number;
     sample_resolution: number;
     target_center_field_x: number;
     target_center_local_y: number;
@@ -22,8 +23,13 @@ export type FieldNodeChunkState = {
     center_field_x: number;
     center_local_y: number;
     center_field_z: number;
-    size: number;
+    size_x: number;
+    size_y: number;
+    size_z: number;
     cell_size: number;
+    resolution_x: number;
+    resolution_y: number;
+    resolution_z: number;
     stream_axis: FieldNodeLayerAxis;
     pending_layers: number;
 };
@@ -86,12 +92,16 @@ export class FieldNodeVolume {
         center_field_x: 0,
         center_local_y: 0,
         center_field_z: 0,
-        size: 1,
+        size_x: 1,
+        size_y: 1,
+        size_z: 1,
         cell_size: 1,
+        resolution_x: 1,
+        resolution_y: 1,
+        resolution_z: 1,
         stream_axis: "x",
         pending_layers: 0,
     };
-    private _resolution = 0;
     private _layoutKey = "";
     private _sampleKey = "";
     private _stateKey = "";
@@ -108,11 +118,18 @@ export class FieldNodeVolume {
     }
 
     update(config: FieldNodeVolumeConfig) {
-        const size = Math.max(0.1, Number(config.local_chunk_size) || 0.1);
-        const resolution = Math.max(1, Math.floor(Number(config.sample_resolution) || 1));
-        const cellSize = size / resolution;
+        const chunkSize = Math.max(0.1, Number(config.chunk_size) || 0.1);
+        const chunkWindowXZ = Math.max(1, Math.floor(Number(config.chunk_window_xz) || 1));
+        const sampleResolution = Math.max(1, Math.floor(Number(config.sample_resolution) || 1));
+        const cellSize = chunkSize / sampleResolution;
+        const sizeX = chunkSize * chunkWindowXZ;
+        const sizeZ = chunkSize * chunkWindowXZ;
+        const sizeY = Math.max(chunkSize, Number(config.volume_size_y) || chunkSize);
+        const resolutionX = Math.max(1, Math.round(sizeX / cellSize));
+        const resolutionY = Math.max(1, Math.round(sizeY / cellSize));
+        const resolutionZ = Math.max(1, Math.round(sizeZ / cellSize));
         const profile = this._resolveFieldProfile();
-        const nextLayoutKey = this._getLayoutKey(size, resolution);
+        const nextLayoutKey = this._getLayoutKey(sizeX, sizeY, sizeZ, cellSize, resolutionX, resolutionY, resolutionZ);
         const nextSampleKey = this._getSampleKey(profile);
         const targetCenterFieldX = Number(config.target_center_field_x) || 0;
         const targetCenterLocalY = Number(config.target_center_local_y) || 0;
@@ -122,7 +139,19 @@ export class FieldNodeVolume {
         let changed = false;
 
         if (!this._hasVolume || nextLayoutKey !== this._layoutKey) {
-            this._initializeVolume(size, resolution, cellSize, targetCenterFieldX, targetCenterLocalY, targetCenterFieldZ, profile);
+            this._initializeVolume({
+                sizeX,
+                sizeY,
+                sizeZ,
+                cellSize,
+                resolutionX,
+                resolutionY,
+                resolutionZ,
+                targetCenterFieldX,
+                targetCenterLocalY,
+                targetCenterFieldZ,
+                profile,
+            });
             this._layoutKey = nextLayoutKey;
             this._sampleKey = nextSampleKey;
             changed = true;
@@ -171,8 +200,24 @@ export class FieldNodeVolume {
         return this._profileProvider?.() ?? this._fallbackProfile;
     }
 
-    private _getLayoutKey(size: number, resolution: number) {
-        return [size.toFixed(6), resolution].join("|");
+    private _getLayoutKey(
+        sizeX: number,
+        sizeY: number,
+        sizeZ: number,
+        cellSize: number,
+        resolutionX: number,
+        resolutionY: number,
+        resolutionZ: number,
+    ) {
+        return [
+            sizeX.toFixed(6),
+            sizeY.toFixed(6),
+            sizeZ.toFixed(6),
+            cellSize.toFixed(6),
+            resolutionX,
+            resolutionY,
+            resolutionZ,
+        ].join("|");
     }
 
     private _getSampleKey(profile: FieldProfile) {
@@ -203,35 +248,43 @@ export class FieldNodeVolume {
         ].join("|");
     }
 
-    private _initializeVolume(
-        size: number,
-        resolution: number,
-        cellSize: number,
-        targetCenterFieldX: number,
-        targetCenterLocalY: number,
-        targetCenterFieldZ: number,
-        profile: FieldProfile,
-    ) {
-        this._resolution = resolution;
+    private _initializeVolume(args: {
+        sizeX: number;
+        sizeY: number;
+        sizeZ: number;
+        cellSize: number;
+        resolutionX: number;
+        resolutionY: number;
+        resolutionZ: number;
+        targetCenterFieldX: number;
+        targetCenterLocalY: number;
+        targetCenterFieldZ: number;
+        profile: FieldProfile;
+    }) {
         this._hasVolume = true;
-        this._grid.length = resolution * resolution * resolution;
-        this._grid.fill(null);
-
-        this._chunkState.size = size;
-        this._chunkState.cell_size = cellSize;
-        this._chunkState.chunk_index_x = snapToCellIndex(targetCenterFieldX, cellSize);
-        this._chunkState.chunk_index_y = snapToCellIndex(targetCenterLocalY, cellSize);
-        this._chunkState.chunk_index_z = snapToCellIndex(targetCenterFieldZ, cellSize);
-        this._chunkState.center_field_x = this._chunkState.chunk_index_x * cellSize;
-        this._chunkState.center_local_y = this._chunkState.chunk_index_y * cellSize;
-        this._chunkState.center_field_z = this._chunkState.chunk_index_z * cellSize;
+        this._chunkState.size_x = args.sizeX;
+        this._chunkState.size_y = args.sizeY;
+        this._chunkState.size_z = args.sizeZ;
+        this._chunkState.cell_size = args.cellSize;
+        this._chunkState.resolution_x = args.resolutionX;
+        this._chunkState.resolution_y = args.resolutionY;
+        this._chunkState.resolution_z = args.resolutionZ;
+        this._chunkState.chunk_index_x = snapToCellIndex(args.targetCenterFieldX, args.cellSize);
+        this._chunkState.chunk_index_y = snapToCellIndex(args.targetCenterLocalY, args.cellSize);
+        this._chunkState.chunk_index_z = snapToCellIndex(args.targetCenterFieldZ, args.cellSize);
+        this._chunkState.center_field_x = this._chunkState.chunk_index_x * args.cellSize;
+        this._chunkState.center_local_y = this._chunkState.chunk_index_y * args.cellSize;
+        this._chunkState.center_field_z = this._chunkState.chunk_index_z * args.cellSize;
         this._chunkState.stream_axis = "x";
         this._chunkState.pending_layers = 0;
 
-        for (let iy = 0; iy < resolution; iy++) {
-            for (let iz = 0; iz < resolution; iz++) {
-                for (let ix = 0; ix < resolution; ix++) {
-                    this._grid[this._getNodeIndex(ix, iy, iz)] = this._buildNode(ix, iy, iz, profile);
+        this._grid.length = args.resolutionX * args.resolutionY * args.resolutionZ;
+        this._grid.fill(null);
+
+        for (let iy = 0; iy < args.resolutionY; iy++) {
+            for (let iz = 0; iz < args.resolutionZ; iz++) {
+                for (let ix = 0; ix < args.resolutionX; ix++) {
+                    this._grid[this._getNodeIndex(ix, iy, iz)] = this._buildNode(ix, iy, iz, args.profile);
                 }
             }
         }
@@ -239,9 +292,9 @@ export class FieldNodeVolume {
     }
 
     private _resampleAll(profile: FieldProfile) {
-        for (let iy = 0; iy < this._resolution; iy++) {
-            for (let iz = 0; iz < this._resolution; iz++) {
-                for (let ix = 0; ix < this._resolution; ix++) {
+        for (let iy = 0; iy < this._chunkState.resolution_y; iy++) {
+            for (let iz = 0; iz < this._chunkState.resolution_z; iz++) {
+                for (let ix = 0; ix < this._chunkState.resolution_x; ix++) {
                     this._grid[this._getNodeIndex(ix, iy, iz)] = this._buildNode(ix, iy, iz, profile);
                 }
             }
@@ -305,18 +358,20 @@ export class FieldNodeVolume {
     }
 
     private _shiftGrid(axis: FieldNodeLayerAxis, dir: -1 | 1) {
-        const last = this._resolution - 1;
+        const lastX = this._chunkState.resolution_x - 1;
+        const lastY = this._chunkState.resolution_y - 1;
+        const lastZ = this._chunkState.resolution_z - 1;
 
         if (axis === "x") {
-            for (let iy = 0; iy < this._resolution; iy++) {
-                for (let iz = 0; iz < this._resolution; iz++) {
+            for (let iy = 0; iy < this._chunkState.resolution_y; iy++) {
+                for (let iz = 0; iz < this._chunkState.resolution_z; iz++) {
                     if (dir > 0) {
-                        for (let ix = 0; ix < last; ix++) {
+                        for (let ix = 0; ix < lastX; ix++) {
                             this._grid[this._getNodeIndex(ix, iy, iz)] = this._grid[this._getNodeIndex(ix + 1, iy, iz)];
                         }
-                        this._grid[this._getNodeIndex(last, iy, iz)] = null;
+                        this._grid[this._getNodeIndex(lastX, iy, iz)] = null;
                     } else {
-                        for (let ix = last; ix > 0; ix--) {
+                        for (let ix = lastX; ix > 0; ix--) {
                             this._grid[this._getNodeIndex(ix, iy, iz)] = this._grid[this._getNodeIndex(ix - 1, iy, iz)];
                         }
                         this._grid[this._getNodeIndex(0, iy, iz)] = null;
@@ -327,15 +382,15 @@ export class FieldNodeVolume {
         }
 
         if (axis === "y") {
-            for (let iz = 0; iz < this._resolution; iz++) {
-                for (let ix = 0; ix < this._resolution; ix++) {
+            for (let iz = 0; iz < this._chunkState.resolution_z; iz++) {
+                for (let ix = 0; ix < this._chunkState.resolution_x; ix++) {
                     if (dir > 0) {
-                        for (let iy = 0; iy < last; iy++) {
+                        for (let iy = 0; iy < lastY; iy++) {
                             this._grid[this._getNodeIndex(ix, iy, iz)] = this._grid[this._getNodeIndex(ix, iy + 1, iz)];
                         }
-                        this._grid[this._getNodeIndex(ix, last, iz)] = null;
+                        this._grid[this._getNodeIndex(ix, lastY, iz)] = null;
                     } else {
-                        for (let iy = last; iy > 0; iy--) {
+                        for (let iy = lastY; iy > 0; iy--) {
                             this._grid[this._getNodeIndex(ix, iy, iz)] = this._grid[this._getNodeIndex(ix, iy - 1, iz)];
                         }
                         this._grid[this._getNodeIndex(ix, 0, iz)] = null;
@@ -345,15 +400,15 @@ export class FieldNodeVolume {
             return;
         }
 
-        for (let iy = 0; iy < this._resolution; iy++) {
-            for (let ix = 0; ix < this._resolution; ix++) {
+        for (let iy = 0; iy < this._chunkState.resolution_y; iy++) {
+            for (let ix = 0; ix < this._chunkState.resolution_x; ix++) {
                 if (dir > 0) {
-                    for (let iz = 0; iz < last; iz++) {
+                    for (let iz = 0; iz < lastZ; iz++) {
                         this._grid[this._getNodeIndex(ix, iy, iz)] = this._grid[this._getNodeIndex(ix, iy, iz + 1)];
                     }
-                    this._grid[this._getNodeIndex(ix, iy, last)] = null;
+                    this._grid[this._getNodeIndex(ix, iy, lastZ)] = null;
                 } else {
-                    for (let iz = last; iz > 0; iz--) {
+                    for (let iz = lastZ; iz > 0; iz--) {
                         this._grid[this._getNodeIndex(ix, iy, iz)] = this._grid[this._getNodeIndex(ix, iy, iz - 1)];
                     }
                     this._grid[this._getNodeIndex(ix, iy, 0)] = null;
@@ -381,11 +436,10 @@ export class FieldNodeVolume {
     }
 
     private _fillIncomingLayer(axis: FieldNodeLayerAxis, dir: -1 | 1, profile: FieldProfile) {
-        const incomingIndex = dir > 0 ? this._resolution - 1 : 0;
-
         if (axis === "x") {
-            for (let iy = 0; iy < this._resolution; iy++) {
-                for (let iz = 0; iz < this._resolution; iz++) {
+            const incomingIndex = dir > 0 ? this._chunkState.resolution_x - 1 : 0;
+            for (let iy = 0; iy < this._chunkState.resolution_y; iy++) {
+                for (let iz = 0; iz < this._chunkState.resolution_z; iz++) {
                     this._grid[this._getNodeIndex(incomingIndex, iy, iz)] = this._buildNode(incomingIndex, iy, iz, profile);
                 }
             }
@@ -393,33 +447,36 @@ export class FieldNodeVolume {
         }
 
         if (axis === "y") {
-            for (let iz = 0; iz < this._resolution; iz++) {
-                for (let ix = 0; ix < this._resolution; ix++) {
+            const incomingIndex = dir > 0 ? this._chunkState.resolution_y - 1 : 0;
+            for (let iz = 0; iz < this._chunkState.resolution_z; iz++) {
+                for (let ix = 0; ix < this._chunkState.resolution_x; ix++) {
                     this._grid[this._getNodeIndex(ix, incomingIndex, iz)] = this._buildNode(ix, incomingIndex, iz, profile);
                 }
             }
             return;
         }
 
-        for (let iy = 0; iy < this._resolution; iy++) {
-            for (let ix = 0; ix < this._resolution; ix++) {
+        const incomingIndex = dir > 0 ? this._chunkState.resolution_z - 1 : 0;
+        for (let iy = 0; iy < this._chunkState.resolution_y; iy++) {
+            for (let ix = 0; ix < this._chunkState.resolution_x; ix++) {
                 this._grid[this._getNodeIndex(ix, iy, incomingIndex)] = this._buildNode(ix, iy, incomingIndex, profile);
             }
         }
     }
 
     private _buildNode(ix: number, iy: number, iz: number, profile: FieldProfile) {
-        const size = this._chunkState.size;
-        const half = size * 0.5;
+        const halfX = this._chunkState.size_x * 0.5;
+        const halfY = this._chunkState.size_y * 0.5;
+        const halfZ = this._chunkState.size_z * 0.5;
         const cellSize = this._chunkState.cell_size;
         const surfaceBand = Math.max(cellSize * 0.75, 0.0001);
 
-        const fieldX = this._chunkState.center_field_x - half + (ix + 0.5) * cellSize;
-        const localY = this._chunkState.center_local_y - half + (iy + 0.5) * cellSize;
-        const fieldZ = this._chunkState.center_field_z - half + (iz + 0.5) * cellSize;
+        const fieldX = this._chunkState.center_field_x - halfX + (ix + 0.5) * cellSize;
+        const localY = this._chunkState.center_local_y - halfY + (iy + 0.5) * cellSize;
+        const fieldZ = this._chunkState.center_field_z - halfZ + (iz + 0.5) * cellSize;
         const worldY = this.worldField.origin.y + localY;
         const probeWorld = this.worldField.fieldToWorldPosition(fieldX, fieldZ, worldY, _tmpProbeWorld);
-        const sample = sampleSurfaceField(this.worldField, probeWorld, profile, this._sample);
+        const sample = this._sampleCarrierField(fieldX, fieldZ, probeWorld, profile);
 
         _tmpSafeNormal.copy(sample.normal);
         if (_tmpSafeNormal.lengthSq() <= 0.000001) {
@@ -460,8 +517,34 @@ export class FieldNodeVolume {
         };
     }
 
+    private _sampleCarrierField(fieldX: number, fieldZ: number, probeWorld: Vector3, profile: FieldProfile) {
+        const sample = this._sample;
+        const boundaryLocalY = this.worldField.sampleHeightField(fieldX, fieldZ);
+        const boundaryWorldY = this.worldField.origin.y + boundaryLocalY;
+
+        sample.phi = probeWorld.y - boundaryWorldY;
+        sample.boundary_point.set(probeWorld.x, boundaryWorldY, probeWorld.z);
+        sample.normal.copy(this._sampleCarrierNormal(fieldX, fieldZ));
+        sample.flow_v.set(this.worldField.speed.x, 0, this.worldField.speed.y);
+        sample.gravity_v.copy(profile.gravity_v);
+        sample.near_h = profile.near_h;
+        sample.boundary_w = computeNearFieldWeight(sample.phi, sample.near_h);
+        sample.block_k = profile.block_k;
+        sample.soft_depth = profile.soft_depth;
+        sample.stick_k = profile.stick_k;
+        sample.drag_k = profile.drag_k;
+        sample.friction_k = profile.friction_k;
+        return sample;
+    }
+
+    private _sampleCarrierNormal(fieldX: number, fieldZ: number) {
+        return this.worldField.sampleNormalField(fieldX, fieldZ);
+    }
+
     private _getNodeIndex(ix: number, iy: number, iz: number) {
-        return iy * this._resolution * this._resolution + iz * this._resolution + ix;
+        return iy * this._chunkState.resolution_z * this._chunkState.resolution_x
+            + iz * this._chunkState.resolution_x
+            + ix;
     }
 
     private _syncNodeListFromGrid() {

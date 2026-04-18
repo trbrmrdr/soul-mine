@@ -3,7 +3,19 @@ import { WorldField } from "../Components/WorldField/WorldField";
 
 export type FieldDebugConfig = {
     enable: boolean;
+    focus_enable: boolean;
+    focus_layer: boolean;
+    focus_vectors: boolean;
+    focus_hero_vectors: boolean;
+    focus_sector_box: boolean;
+    focus_dim: number;
+    focus_fade_t: number;
+    focus_surface_opacity: number;
+    focus_surface_radius: number;
+    focus_vector_radius: number;
+    focus_vector_thickness: number;
     sample_resolution: number;
+    vector_chunk_window: number;
     render_chunk_resolution: number;
     render_chunk_window: number;
     render_chunk_padding: number;
@@ -40,9 +52,35 @@ export function createFieldDebugConfig(worldField: WorldField): FieldDebugConfig
 
     return normalizeFieldDebugConfig(worldField, {
         enable: stored.enable === true,
+        focus_enable: stored.focus_enable === true,
+        focus_layer: stored.focus_layer !== false,
+        focus_vectors: stored.focus_vectors !== false,
+        focus_hero_vectors: stored.focus_hero_vectors !== false,
+        focus_sector_box: stored.focus_sector_box === true,
+        focus_dim: Number.isFinite(Number(stored.focus_dim))
+            ? Number(stored.focus_dim)
+            : 0.22,
+        focus_fade_t: Number.isFinite(Number(stored.focus_fade_t))
+            ? Number(stored.focus_fade_t)
+            : 0.7,
+        focus_surface_opacity: Number.isFinite(Number(stored.focus_surface_opacity))
+            ? Number(stored.focus_surface_opacity)
+            : 0.52,
+        focus_surface_radius: Number.isFinite(Number(stored.focus_surface_radius))
+            ? Number(stored.focus_surface_radius)
+            : (Number.isFinite(Number(stored.focus_radius)) ? Number(stored.focus_radius) : 1),
+        focus_vector_radius: Number.isFinite(Number(stored.focus_vector_radius))
+            ? Number(stored.focus_vector_radius)
+            : (Number.isFinite(Number(stored.focus_radius)) ? Number(stored.focus_radius) : 1),
+        focus_vector_thickness: Number.isFinite(Number(stored.focus_vector_thickness))
+            ? Number(stored.focus_vector_thickness)
+            : 1.6,
         sample_resolution: Number.isFinite(Number(stored.sample_resolution))
             ? Number(stored.sample_resolution)
             : legacyCubeResolution,
+        vector_chunk_window: Number.isFinite(Number(stored.vector_chunk_window))
+            ? Number(stored.vector_chunk_window)
+            : 3,
         render_chunk_resolution: Number.isFinite(Number(stored.render_chunk_resolution))
             ? Number(stored.render_chunk_resolution)
             : (Number.isFinite(Number(stored.surface_resolution)) ? Number(stored.surface_resolution) : morphCenterResolution),
@@ -90,7 +128,19 @@ export function createFieldDebugConfig(worldField: WorldField): FieldDebugConfig
 
 export function normalizeFieldDebugConfig(worldField: WorldField, source: FieldDebugConfig): FieldDebugConfig {
     source.enable = source.enable === true;
+    source.focus_enable = source.focus_enable === true;
+    source.focus_layer = source.focus_layer !== false;
+    source.focus_vectors = source.focus_vectors !== false;
+    source.focus_hero_vectors = source.focus_hero_vectors !== false;
+    source.focus_sector_box = source.focus_sector_box === true;
+    source.focus_dim = Math.max(0.02, Math.min(1, Number(source.focus_dim) || 0.22));
+    source.focus_fade_t = Math.max(0, Number(source.focus_fade_t) || 0);
+    source.focus_surface_opacity = Math.max(0.02, Math.min(1, Number(source.focus_surface_opacity) || 0.52));
+    source.focus_surface_radius = Math.max(0, Math.floor(Number(source.focus_surface_radius) || 0));
+    source.focus_vector_radius = Math.max(0, Math.floor(Number(source.focus_vector_radius) || 0));
+    source.focus_vector_thickness = Math.max(0.25, Math.min(8, Number(source.focus_vector_thickness) || 1.6));
     source.sample_resolution = Math.max(1, Math.floor(Number(source.sample_resolution) || 1));
+    source.vector_chunk_window = normalizeOddWindow(Number(source.vector_chunk_window) || 3);
     source.render_chunk_resolution = Math.max(2, Math.floor(Number(source.render_chunk_resolution) || 2));
     source.render_chunk_window = normalizeOddWindow(Number(source.render_chunk_window) || 3);
     source.render_chunk_padding = Math.max(0, Math.floor(Number(source.render_chunk_padding) || 0));

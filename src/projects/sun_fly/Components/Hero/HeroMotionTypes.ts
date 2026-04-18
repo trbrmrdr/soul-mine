@@ -1,6 +1,8 @@
 import { Vector3 } from "three";
 
 import { Curve4, CurvePresetName } from "../../../../base/tweakpane/MotionCurve";
+import { FieldSample } from "../../Physics/FieldSample";
+import { NearFieldResponseState } from "../../Physics/NearFieldResponse";
 
 export type MotionMode = "HERO_MOVE" | "WORLD_SCROLL";
 
@@ -16,6 +18,12 @@ export type HeroMotionDebugVector = {
     vector: Vector3;
     color: string;
     radius: number;
+};
+
+export type HeroFieldDebugFocusState = {
+    field: FieldSample;
+    contact: NearFieldResponseState;
+    vectors: HeroMotionDebugVector[];
 };
 
 export type HeroCameraMotionState = {

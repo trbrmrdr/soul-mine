@@ -147,6 +147,8 @@ export class HeroMotion {
         totalVelocity: new Vector3(),
     };
     private readonly _cameraMotionWorld = new Vector3();
+    private readonly _cameraMotionSelfPrepared = new Vector3();
+    private readonly _cameraMotionWorldPrepared = new Vector3();
 
     private _motionFolder: FolderApi | null = null;
     private _interactionFolder: FolderApi | null = null;
@@ -471,6 +473,14 @@ export class HeroMotion {
 
     getMotionDebugVectors() {
         return this._debugVectorList;
+    }
+
+    getFieldDebugFocusState() {
+        return {
+            field: this._surfaceFieldSample,
+            contact: this._contactState,
+            vectors: this._debugVectorList,
+        };
     }
 
     prepareFrame({ heroPos, morphMesh, camera, delta, inputDir, hasShift, inputPulse }: HeroMotionPrepareArgs) {
@@ -1141,6 +1151,43 @@ export class HeroMotion {
         if (this._cameraMotionWorld.lengthSq() <= 0.0000001) {
             this._cameraMotionWorld.set(0, 0, 0);
         }
-        world.copy(this._cameraMotionWorld);
+
+        this._prepareCameraReactionSignal(this._cameraMotionSelfPrepared, self, this._getCameraSelfSignalLimit());
+        self.copy(this._cameraMotionSelfPrepared);
+        this._prepareCameraReactionSignal(this._cameraMotionWorldPrepared, this._cameraMotionWorld, this._getCameraWorldSignalLimit());
+        world.copy(this._cameraMotionWorldPrepared);
+    }
+
+    private _getCameraSelfSignalLimit() {
+        const moveLimit = Math.max(0.25, this.conf.move.move_speed);
+        const jumpLimit = Math.max(0.25, this.conf.jump.jump_1_h / Math.max(0.05, this.conf.jump.jump_up_t));
+        const diveLimit = Math.max(0.25, this.conf.fall.dive_acc * Math.max(0.1, this.conf.fall.dive_t));
+        return Math.max(moveLimit, jumpLimit, diveLimit);
+    }
+
+    private _getCameraWorldSignalLimit() {
+        const base = this._getCameraSelfSignalLimit();
+        const gravityLimit = Math.max(0.25, this.conf.field.gravity * 0.35);
+        return Math.max(base * 1.15, gravityLimit);
+    }
+
+    private _prepareCameraReactionSignal(target: Vector3, source: Vector3, limit: number) {
+        target.copy(source);
+
+        const safeLimit = Math.max(0.001, limit);
+        const len = target.length();
+        if (len <= 0.0000001) {
+            target.set(0, 0, 0);
+            return target;
+        }
+
+        const limitedLen = safeLimit * Math.tanh(len / safeLimit);
+        if (limitedLen <= 0.0000001) {
+            target.set(0, 0, 0);
+            return target;
+        }
+
+        target.multiplyScalar(limitedLen / len);
+        return target;
     }
 }

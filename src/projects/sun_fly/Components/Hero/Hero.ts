@@ -9,7 +9,7 @@ import { BaseHero } from "./BaseHero";
 import { HeroCamera } from "./HeroCamera";
 import { HeroModel } from "./HeroModel";
 import { HeroMotion } from "./HeroMotion";
-import { GrassInteractionState, HeroMotionDebugVector } from "./HeroMotionTypes";
+import { GrassInteractionState, HeroFieldDebugFocusState, HeroMotionDebugVector } from "./HeroMotionTypes";
 
 import { objV3Get } from "../../../../helper/ThreeHelper";
 
@@ -304,6 +304,10 @@ export class Hero extends BaseHero {
 
     getFieldProfile(): FieldProfile {
         return this._heroMotion.getFieldProfile();
+    }
+
+    getFieldDebugFocusState(): HeroFieldDebugFocusState {
+        return this._heroMotion.getFieldDebugFocusState();
     }
 
     prepareFrame(morphMesh: MorphMesh, camera: Camera, delta: number) {
