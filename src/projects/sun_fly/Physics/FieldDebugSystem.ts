@@ -4,6 +4,7 @@ import { FolderApi } from "tweakpane";
 import { addConfigDescriptionList } from "../../../base/tweakpane/TweakpaneTools";
 import { WorldField } from "../Components/WorldField/WorldField";
 import { FieldDebugConfig, createFieldDebugConfig, normalizeFieldDebugConfig, saveFieldDebugConfig } from "./FieldDebugConfig";
+import { computeFieldLayerOffset, computeFieldLayerStep } from "./FieldDebugLayerMath";
 import {
     FIELD_DEBUG_CHUNK_INFO,
     FIELD_DEBUG_CHUNK_MONITORS,
@@ -34,6 +35,7 @@ type FieldDebugSurfaceRuntime = {
     near_h: number;
     debug_extent: number;
     debug_thickness: number;
+    layer_step: number;
 };
 
 type FieldDebugFocusRuntime = {
@@ -78,6 +80,7 @@ export class FieldDebugSystem extends Group {
         near_h: 0.4,
         debug_extent: 0.4,
         debug_thickness: 0.8,
+        layer_step: 0,
     };
     private readonly _focusRuntime: FieldDebugFocusRuntime = {
         sector_x: 0,
@@ -213,6 +216,11 @@ export class FieldDebugSystem extends Group {
         });
         surfaceFolder.addMonitor(this._surfaceRuntime, "debug_thickness", {
             label: "thickness",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(3),
+        });
+        surfaceFolder.addMonitor(this._surfaceRuntime, "layer_step", {
+            label: "step_h",
             readonly: true,
             format: (v: number) => Number(v || 0).toFixed(3),
         });
@@ -423,6 +431,7 @@ export class FieldDebugSystem extends Group {
         const extentScale = Math.abs(extend) <= 0.000001 ? 1 : Math.max(0, extend);
         this._surfaceRuntime.debug_extent = nearH * extentScale;
         this._surfaceRuntime.debug_thickness = this._surfaceRuntime.debug_extent * 2;
+        this._surfaceRuntime.layer_step = computeFieldLayerStep(this.config.surface_layer_count, this._surfaceRuntime.debug_extent);
     }
 
     private _updateFocusRuntime(chunkState: FieldNodeChunkState): FieldDebugFocusState | null {
@@ -501,13 +510,4 @@ export class FieldDebugSystem extends Group {
             layer_b: safeCount <= 1 ? nearestA : nearestB,
         };
     }
-}
-
-function computeFieldLayerOffset(layerIndex: number, layerCount: number, extent: number) {
-    if (layerCount <= 1) return 0;
-    const t = layerIndex / Math.max(1, layerCount - 1);
-    const signed = -1 + t * 2;
-    const clustered = Math.sign(signed) * Math.pow(Math.abs(signed), 1.8);
-    const offset = clustered * extent;
-    return Math.abs(offset) < 0.0001 ? 0 : offset;
 }

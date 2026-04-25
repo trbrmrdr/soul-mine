@@ -271,19 +271,19 @@ export class HeroCamera {
         cameraCollisionFolder.addInput(this.conf.collision, "collision_prior", { label: "collision_prior" }).on("change", onCameraChange);
         cameraCollisionFolder.addInput(this.conf.collision, "collision_prior_t", {
             label: "collision_prior_t",
-            min: 0.001, max: 3, step: 0.001
+            min: 0.001, max: 1.5, step: 0.001
         }).on("change", onCameraChange);
         cameraCollisionFolder.addInput(this.conf.collision, "surfaceOffset", {
             label: "surfaceOffset",
-            min: 0.001, max: 2, step: 0.001
+            min: 0.001, max: 1, step: 0.001
         }).on("change", onCameraChange);
         cameraCollisionFolder.addInput(this.conf.collision, "minGroundDistance", {
             label: "minGroundDistance",
-            min: 0.001, max: 4, step: 0.001
+            min: 0.001, max: 2, step: 0.001
         }).on("change", onCameraChange);
         cameraCollisionFolder.addInput(this.conf.collision, "obstacleMargin", {
             label: "obstacleMargin",
-            min: 0, max: 3, step: 0.001
+            min: 0, max: 1, step: 0.001
         }).on("change", onCameraChange);
         cameraCollisionFolder.addInput(this.conf.collision, "raySamples", {
             label: "raySamples",
@@ -291,7 +291,7 @@ export class HeroCamera {
         }).on("change", onCameraChange);
         cameraCollisionFolder.addInput(this.conf.collision, "approachTime", {
             label: "approachTime",
-            min: 0.001, max: 2, step: 0.001
+            min: 0.001, max: 1, step: 0.001
         }).on("change", onCameraChange);
         addConfigDescriptionList({
             folder: cameraCollisionFolder,

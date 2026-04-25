@@ -59,7 +59,7 @@
   - `vector_band`.
 - [x] Перевести `FieldDebugLayout` со snap по sample-cell на snap по `sub_chunk_size = 0.5 * main chunk`.
 - [x] Убрать rebuild `FieldSurfaceLayerRenderer` на каждый сдвиг центра и оставить только update carrier-позиции и vertex data.
-- [x] Уплотнить layered surface offsets ближе к boundary вместо линейного распределения по `field_extent`.
+- [x] Перевести layered surface offsets на равномерное мировое распределение по полной thickness, чтобы `layers` читались как плотность carrier-а.
 - [x] Перевести streaming `FieldNodeVolume` с single-axis single-layer на batched slab updates по нескольким осям.
 - [x] Перевести `FieldDebug` на пару файлов `FieldDebugConfig + FieldDebugGuiMeta`.
 - [x] Разбить GUI `Field debug` на локальные группы `Chunk / Surface / Vectors` и добавить локальные `Info`.

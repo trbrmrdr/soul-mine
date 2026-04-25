@@ -14,7 +14,9 @@ export class CloudSkyBox extends Group {
         cloudSky: {
             enabled: false,
             followCamera: true,
+            skyAlpha: 1.0,
             opacity: 0.78,
+            sunAlpha: 1.0,
             brightness: 1.0,
             coverage: 0.52,
             softness: 0.16,
@@ -32,13 +34,16 @@ export class CloudSkyBox extends Group {
 
     shaderMat = new ShaderMaterial({
         side: BackSide,
+        transparent: true,
         depthWrite: false,
-        depthTest: false,
+        depthTest: true,
         toneMapped: false,
         uniforms: {
             uMainColor: { value: new THREE.Vector4() },
             uTime: { value: 0.0 },
+            uSkyAlpha: { value: 1.0 },
             uOpacity: { value: 0.78 },
+            uSunAlpha: { value: 1.0 },
             uBrightness: { value: 1.0 },
             uCoverage: { value: 0.52 },
             uSoftness: { value: 0.16 },
@@ -82,7 +87,9 @@ export class CloudSkyBox extends Group {
         const cloudSky = this.config.cloudSky;
         cloudSky.enabled = cloudSky.enabled === true;
         cloudSky.followCamera = cloudSky.followCamera !== false;
+        cloudSky.skyAlpha = this._readNumber(cloudSky.skyAlpha, defaults.cloudSky.skyAlpha);
         cloudSky.opacity = this._readNumber(cloudSky.opacity, defaults.cloudSky.opacity);
+        cloudSky.sunAlpha = this._readNumber(cloudSky.sunAlpha, defaults.cloudSky.sunAlpha);
         cloudSky.brightness = this._readNumber(cloudSky.brightness, defaults.cloudSky.brightness);
         cloudSky.coverage = this._readNumber(cloudSky.coverage, defaults.cloudSky.coverage);
         cloudSky.softness = this._readNumber(cloudSky.softness, defaults.cloudSky.softness);
@@ -119,7 +126,9 @@ export class CloudSkyBox extends Group {
             this.saveConfig();
         });
         gui.addInput(this.config.cloudSky, "followCamera", { label: "follow camera" }).on("change", () => this.saveConfig());
+        gui.addInput(this.config.cloudSky, "skyAlpha", { label: "sky alpha", min: 0, max: 1, step: 0.01 }).on("change", () => this.saveConfig());
         gui.addInput(this.config.cloudSky, "opacity", { min: 0, max: 1, step: 0.01 }).on("change", () => this.saveConfig());
+        gui.addInput(this.config.cloudSky, "sunAlpha", { label: "sun alpha", min: 0, max: 1, step: 0.01 }).on("change", () => this.saveConfig());
         gui.addInput(this.config.cloudSky, "brightness", { min: 0, max: 3, step: 0.01 }).on("change", () => this.saveConfig());
         gui.addInput(this.config.cloudSky, "coverage", { min: 0, max: 1, step: 0.01 }).on("change", () => this.saveConfig());
         gui.addInput(this.config.cloudSky, "softness", { min: 0.01, max: 0.5, step: 0.01 }).on("change", () => this.saveConfig());
@@ -149,7 +158,9 @@ export class CloudSkyBox extends Group {
 
         this.shaderMat.uniforms.uMainColor.value = hexToVec4Color(options.base.backColor, 1.0);
         this.shaderMat.uniforms.uTime.value = this._animTime;
+        this.shaderMat.uniforms.uSkyAlpha.value = MathUtils.clamp(this.config.cloudSky.skyAlpha, 0, 1);
         this.shaderMat.uniforms.uOpacity.value = MathUtils.clamp(this.config.cloudSky.opacity, 0, 1);
+        this.shaderMat.uniforms.uSunAlpha.value = MathUtils.clamp(this.config.cloudSky.sunAlpha, 0, 1);
         this.shaderMat.uniforms.uBrightness.value = Math.max(0, this.config.cloudSky.brightness);
         this.shaderMat.uniforms.uCoverage.value = MathUtils.clamp(this.config.cloudSky.coverage, 0, 1);
         this.shaderMat.uniforms.uSoftness.value = Math.max(0.001, this.config.cloudSky.softness);

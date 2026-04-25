@@ -178,9 +178,14 @@
   - `near_h` остаётся физическим размером near-field зоны,
   - `extend` — только визуальный множитель debug carrier-а,
   - итоговый debug extent считается как `near_h * extend`.
+- Плотность layered surface теперь читается напрямую от числа слоёв:
+  - `layers` задаёт число carrier-слоёв по всей толщине,
+  - слои равномерно распределяются между `-half_h` и `+half_h`,
+  - отдельный monitor `step_h` показывает мировой шаг между соседними слоями.
 - Семантика debug-thickness уточнена:
   - `half_h` — полуразмах carrier-а от boundary вверх/вниз,
   - `thickness` — полная толщина carrier-а,
+  - `step_h` — мировой шаг между соседними слоями carrier-а,
   - `extend = 0` теперь честно читается как базовый физический размер `near_h`, без скрытого минимального clamp из GUI.
 - Для текущего debug surface carrier уточнена semantics mesh:
   - `extend` не должен менять footprint самой surface mesh-формы;

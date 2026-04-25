@@ -270,11 +270,10 @@ void main() {
             trailPosition = rotateVectorByQuaternion(restPosition, interactionQuat);
         }
 
-        float interactionApply = clamp(
-            uInteractionDebugMixEnabled > 0.5 ? uInteractionDebugMix : interactionStrength,
-            0.0,
-            1.0
-        );
+        float interactionApply = interactionStrength;
+        if (uInteractionDebugMixEnabled > 0.5) {
+            interactionApply *= clamp(uInteractionDebugMix, 0.0, 1.0);
+        }
         float interactionVisualStrength = clamp(
             (uInteractionMaxTilt * interactionApply * bladeHeightFactor) / 1.45,
             0.0,

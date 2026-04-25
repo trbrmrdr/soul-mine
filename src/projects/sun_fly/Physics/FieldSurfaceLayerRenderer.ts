@@ -11,6 +11,7 @@ import { WorldField } from "../Components/WorldField/WorldField";
 import { WorldFieldChunk } from "../Components/WorldField/WorldFieldChunk";
 import { CustomPlaneGeometry } from "../Components/MorphMesh/CustomPlaneGeometry";
 import { FieldFocusSurfaceHistoryEntry } from "./FieldFocusHistoryVolume";
+import { computeFieldLayerOffset, createFieldLayerOffsets } from "./FieldDebugLayerMath";
 
 export type FieldSurfaceLayerConfig = {
     show_surface_layers: boolean;
@@ -415,20 +416,11 @@ export class FieldSurfaceLayerRenderer extends Group {
     }
 
     private _getLayerOffsets(layerCount: number, extent: number) {
-        const offsets = new Float32Array(layerCount);
-        for (let layerIndex = 0; layerIndex < layerCount; layerIndex++) {
-            offsets[layerIndex] = this._getLayerOffset(layerIndex, layerCount, extent);
-        }
-        return offsets;
+        return createFieldLayerOffsets(layerCount, extent);
     }
 
     private _getLayerOffset(layerIndex: number, layerCount: number, extent: number) {
-        if (layerCount <= 1) return 0;
-        const t = layerIndex / Math.max(1, layerCount - 1);
-        const signed = -1 + t * 2;
-        const clustered = Math.sign(signed) * Math.pow(Math.abs(signed), 1.8);
-        const offset = clustered * extent;
-        return Math.abs(offset) < 0.0001 ? 0 : offset;
+        return computeFieldLayerOffset(layerIndex, layerCount, extent);
     }
 
     private _getLayerColor(offset: number, extent: number) {
@@ -441,7 +433,8 @@ export class FieldSurfaceLayerRenderer extends Group {
 
     private _getLayerOpacity(offset: number, extent: number, baseOpacity: number) {
         const normalized = Math.max(0, 1 - Math.abs(offset) / Math.max(0.0001, extent));
-        return Math.max(0.05, normalized * Math.max(0.01, baseOpacity));
+        const visibility = 0.35 + normalized * 0.65;
+        return Math.max(0.08, visibility * Math.max(0.01, baseOpacity));
     }
 
     private _applyFocusStyles(config: FieldSurfaceLayerConfig) {

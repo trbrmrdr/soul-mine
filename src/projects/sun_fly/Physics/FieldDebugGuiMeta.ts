@@ -91,7 +91,7 @@ export const FIELD_DEBUG_SURFACE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "layers",
-        desc: "Количество полигональных слоёв вокруг boundary. Слои сгущаются ближе к середине поля, чтобы near-field читался плотнее.",
+        desc: "Количество полигональных слоёв по полной толщине поля. Это плотность carrier-а: слои равномерно распределяются между нижней и верхней границей.",
     },
     {
         name: "near_h",
@@ -103,7 +103,7 @@ export const FIELD_DEBUG_SURFACE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "half_h / thickness",
-        desc: "`half_h` показывает полуразмах от boundary до верхнего/нижнего слоя. `thickness` показывает полную толщину carrier-а от нижнего слоя до верхнего.",
+        desc: "`half_h` показывает полуразмах от boundary до верхнего/нижнего слоя. `thickness` показывает полную толщину carrier-а, а `step_h` — мировой шаг между соседними слоями при текущем числе `layers`.",
     },
     {
         name: "surface_op",

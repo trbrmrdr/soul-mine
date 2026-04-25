@@ -6,7 +6,9 @@ uniform vec4 uCloudColorA;
 uniform vec4 uCloudColorB;
 
 uniform float uTime;
+uniform float uSkyAlpha;
 uniform float uOpacity;
+uniform float uSunAlpha;
 uniform float uBrightness;
 uniform float uCoverage;
 uniform float uSoftness;
@@ -49,16 +51,13 @@ float fbm(vec2 p) {
     return value;
 }
 
-vec3 skyBackground(vec3 rd, vec3 sunDir) {
+vec3 skyBackgroundBase(vec3 rd, vec3 sunDir) {
     float sunDot = clamp(dot(rd, sunDir), 0.0, 1.0);
     float up = clamp(rd.y * 0.5 + 0.5, 0.0, 1.0);
 
     vec3 base = mix(vec3(0.10, 0.14, 0.24), vec3(0.45, 0.66, 0.92), up);
     base = mix(base, vec3(0.82, 0.58, 0.40), pow(sunDot, 3.0) * 0.28);
     base = mix(base, uMainColor.rgb * 0.35 + base, 0.65);
-    base += vec3(1.0, 0.95, 0.88) * exp2(sunDot * 160.0 - 160.0) * (1.1 * uSunGlow);
-    base += vec3(1.0, 0.72, 0.25) * exp2(sunDot * 36.0 - 36.0) * (0.40 * uSunGlow);
-
     return base;
 }
 
@@ -70,7 +69,8 @@ void main() {
         sin(uSunAzimuth) * cos(uSunElevation)
     ));
 
-    vec3 col = skyBackground(rd, sunDir);
+    vec3 skyBase = skyBackgroundBase(rd, sunDir);
+    float skyAlpha = clamp(uSkyAlpha, 0.0, 1.0);
 
     // Для первого этапа облака работают как дешёвый sky-dome эффект:
     // без raymarch, только проекция направления взгляда в UV домен купола.
@@ -89,10 +89,30 @@ void main() {
     float lightMix = clamp(0.25 + sunDot * 0.75, 0.0, 1.0);
     vec3 cloudCol = mix(uCloudColorB.rgb, uCloudColorA.rgb, lightMix);
     cloudCol += vec3(1.0, 0.88, 0.66) * pow(sunDot, 6.0) * cloudMask * 0.18 * uSunGlow;
+    float cloudAlpha = clamp(cloudMask * uOpacity, 0.0, 1.0);
 
-    col = mix(col, cloudCol * uBrightness, cloudMask * uOpacity);
-    col = clamp(col, 0.0, 1.0);
-    col = col * 0.6 + 0.4 * col * col * (3.0 - 2.0 * col);
+    // Солнце собираем отдельно от фона неба, чтобы его можно было оставить
+    // видимым даже при полностью прозрачном sky background.
+    float sunCore = exp2(sunDot * 160.0 - 160.0) * (1.1 * uSunGlow);
+    float sunHalo = exp2(sunDot * 36.0 - 36.0) * (0.40 * uSunGlow);
+    vec3 sunCol = vec3(1.0, 0.95, 0.88) * sunCore;
+    sunCol += vec3(1.0, 0.72, 0.25) * sunHalo;
 
-    gl_FragColor = vec4(col, 1.0);
+    float sunMask = clamp(pow(sunDot, 64.0) + pow(sunDot, 12.0) * 0.65, 0.0, 1.0);
+    float sunAlpha = clamp(sunMask * uSunAlpha, 0.0, 1.0);
+
+    float outAlpha = 1.0 - (1.0 - skyAlpha) * (1.0 - cloudAlpha) * (1.0 - sunAlpha);
+    vec3 outColor = vec3(0.0);
+
+    if (outAlpha > 0.000001) {
+        vec3 accum = skyBase * skyAlpha;
+        accum += cloudCol * uBrightness * cloudAlpha;
+        accum += sunCol * sunAlpha;
+        outColor = accum / outAlpha;
+    }
+
+    outColor = clamp(outColor, 0.0, 1.0);
+    outColor = outColor * 0.6 + 0.4 * outColor * outColor * (3.0 - 2.0 * outColor);
+
+    gl_FragColor = vec4(outColor, outAlpha);
 }
