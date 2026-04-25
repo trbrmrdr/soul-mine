@@ -13,6 +13,10 @@ export const HERO_CAMERA_FOLLOW_INFO: ConfigDescriptionItem[] = [
         desc: "Базовый радиус орбиты: расстояние от камеры до фокуса героя.",
     },
     {
+        name: "radius_min / radius_max",
+        desc: "Допустимый коридор радиуса. Collision-слои не могут увести камеру ближе или дальше этих пределов.",
+    },
+    {
         name: "yaw / pitch",
         desc: "Базовые углы оператора орбиты вокруг героя.",
     },
@@ -36,36 +40,48 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
         desc: "Включает safety-слой камеры: не даёт провалиться под поверхность и удерживает безопасную позицию.",
     },
     {
-        name: "collision_prior",
-        desc: "Оператор безопасной орбиты: если базовая камера уводится под рельеф, строится safe-орбита поверх базовой.",
+        name: "surface_enable",
+        desc: "Включает проверку самой позиции камеры относительно поверхности без проверки луча до героя.",
     },
     {
-        name: "collision_prior_t",
-        desc: "Время, за которое оператор Collision Prior притягивает базовую орбиту к safe-орбите. Это не жёсткий commit.",
+        name: "ray_enable",
+        desc: "Включает проверку луча focus->camera. Это отдельный слой видимости, не сама surface-коллизия камеры.",
     },
     {
-        name: "surfaceOffset",
-        desc: "Базовый зазор луча hero->camera над поверхностью при проверке пересечений.",
+        name: "ray_mode",
+        desc: "ORBIT_CLEAR очищает луч поворотом орбиты в том же радиусе. PULL_TO_FOCUS подтягивает камеру по лучу к герою только как диагностический fallback.",
     },
     {
-        name: "minGroundDistance",
-        desc: "Минимальная высота самой камеры над поверхностью в world-space.",
+        name: "ray_fallback_pull",
+        desc: "Если ORBIT_CLEAR не нашёл безопасную позицию, разрешает запасной pull-to-focus.",
     },
     {
-        name: "obstacleMargin",
-        desc: "Дополнительный запас над препятствиями. Чем больше значение, тем раньше камера поднимается над горой.",
+        name: "collision_adopt_t",
+        desc: "Время плавной адаптации внутренней орбиты к safe-орбите, пока collision давит на камеру.",
+    },
+    {
+        name: "debug_draw_mode",
+        desc: "PANEL_ONLY не рисует world debug. WORLD_WHEN_CAMERA_OFF рисует только при выключенной hero-camera. WORLD_ALWAYS рисует всегда.",
+    },
+    {
+        name: "margin",
+        desc: "Единый зазор collision: минимальная дистанция камеры и проверочного луча до поверхности.",
     },
     {
         name: "raySamples",
         desc: "Количество проверок по лучу от фокуса к камере. Больше = точнее, но дороже.",
     },
     {
-        name: "approachTime",
-        desc: "Время плавного автоподъёма камеры по collision, когда луч режет рельеф.",
+        name: "cam_y / ground_gap / base_lift",
+        desc: "Debug-измерения collision: текущая высота камеры, зазор до поверхности, требуемый минимум и насколько collision поднял базовую орбиту.",
     },
     {
-        name: "cam_y / ground_gap / prior_lift",
-        desc: "Debug-измерения collision: текущая высота камеры, зазор до поверхности, требуемый минимум и насколько Collision Prior поднял базовую орбиту.",
+        name: "r0 / r1 / r_lift / r_pull / r_ray / r2",
+        desc: "Радиусы Camera 0, Camera 1, вспомогательных ray-кандидатов, выбранной raw ray-камеры и Camera 2.",
+    },
+    {
+        name: "ray_hit_t / ray_pull / ray_depth",
+        desc: "Debug луча focus->camera: где найдено пересечение, насколько pull-кандидат подтянулся к фокусу и насколько глубоко луч вошёл в margin.",
     },
 ];
 
@@ -74,8 +90,20 @@ export const HERO_CAMERA_COLLISION_MONITORS: MonitorListItem[] = [
     { key: "ground_y", label: "ground_y", format: (v: number) => v.toFixed(3) },
     { key: "ground_gap", label: "ground_gap", view: "graph", min: -0.5, max: 4 },
     { key: "required_min_y", label: "required_min_y", format: (v: number) => v.toFixed(3) },
-    { key: "prior_lift", label: "prior_lift", view: "graph", min: 0, max: 4 },
+    { key: "base_lift", label: "base_lift", view: "graph", min: 0, max: 4 },
     { key: "collision_lift", label: "collision_lift", view: "graph", min: 0, max: 4 },
+    { key: "adopt_t", label: "adopt_t", view: "graph", min: 0, max: 1 },
+    { key: "adopt_dist", label: "adopt_dist", view: "graph", min: 0, max: 4 },
+    { key: "r0", label: "r0", format: (v: number) => v.toFixed(3) },
+    { key: "r1", label: "r1", format: (v: number) => v.toFixed(3) },
+    { key: "r_lift", label: "r_lift", format: (v: number) => v.toFixed(3) },
+    { key: "r_pull", label: "r_pull", format: (v: number) => v.toFixed(3) },
+    { key: "r_ray", label: "r_ray", format: (v: number) => v.toFixed(3) },
+    { key: "r2", label: "r2", format: (v: number) => v.toFixed(3) },
+    { key: "ray_hit_t", label: "ray_hit_t", view: "graph", min: 0, max: 1 },
+    { key: "ray_safe_t", label: "ray_safe_t", format: (v: number) => v.toFixed(3) },
+    { key: "ray_pull", label: "ray_pull", view: "graph", min: 0, max: 4 },
+    { key: "ray_depth", label: "ray_depth", view: "graph", min: 0, max: 1 },
 ];
 
 export const HERO_CAMERA_FORCE_INFO: ConfigDescriptionItem[] = [

@@ -16,9 +16,14 @@ export type HeroCameraForceFollowChannelConfig = {
     curve_preset: CurvePresetName;
 };
 
+export type HeroCameraRayMode = "ORBIT_CLEAR" | "PULL_TO_FOCUS";
+export type HeroCameraDebugDrawMode = "PANEL_ONLY" | "WORLD_WHEN_CAMERA_OFF" | "WORLD_ALWAYS";
+
 export type HeroCameraConfig = {
     enable: boolean;
     radius: number;
+    radius_min: number;
+    radius_max: number;
     focusOffset: Vector3;
     target: Vector3;
     param: {
@@ -37,13 +42,14 @@ export type HeroCameraConfig = {
     };
     collision: {
         enable: boolean;
-        collision_prior: boolean;
-        collision_prior_t: number;
-        surfaceOffset: number;
-        minGroundDistance: number;
-        obstacleMargin: number;
+        surface_enable: boolean;
+        ray_enable: boolean;
+        ray_mode: HeroCameraRayMode;
+        ray_fallback_pull: boolean;
+        collision_adopt_t: number;
+        debug_draw_mode: HeroCameraDebugDrawMode;
+        margin: number;
         raySamples: number;
-        approachTime: number;
     };
 };
 
@@ -63,6 +69,10 @@ function readNumber(value: unknown, fallback: number) {
     return Number.isFinite(n) ? n : fallback;
 }
 
+function readBoolean(value: unknown, fallback: boolean) {
+    return typeof value === "boolean" ? value : fallback;
+}
+
 function normalizePreset(value: unknown): CurvePresetName {
     const key = String(value || "custom") as CurvePresetName;
     if (key === "custom") return key;
@@ -70,6 +80,17 @@ function normalizePreset(value: unknown): CurvePresetName {
         return key;
     }
     return "custom";
+}
+
+function normalizeRayMode(value: unknown): HeroCameraRayMode {
+    return value === "PULL_TO_FOCUS" ? "PULL_TO_FOCUS" : "ORBIT_CLEAR";
+}
+
+function normalizeDebugDrawMode(value: unknown): HeroCameraDebugDrawMode {
+    if (value === "PANEL_ONLY" || value === "WORLD_ALWAYS") {
+        return value;
+    }
+    return "WORLD_WHEN_CAMERA_OFF";
 }
 
 export function createHeroCameraForceChannelDefaults(
@@ -89,6 +110,8 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
     return {
         enable: false,
         radius: 1.2,
+        radius_min: 0.35,
+        radius_max: 3,
         focusOffset: new Vector3(),
         target: new Vector3(),
         param: {
@@ -107,13 +130,14 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
         },
         collision: {
             enable: false,
-            collision_prior: false,
-            collision_prior_t: 0.45,
-            surfaceOffset: 0.08,
-            minGroundDistance: 0.18,
-            obstacleMargin: 0.12,
+            surface_enable: true,
+            ray_enable: true,
+            ray_mode: "ORBIT_CLEAR",
+            ray_fallback_pull: false,
+            collision_adopt_t: 1,
+            debug_draw_mode: "WORLD_WHEN_CAMERA_OFF",
+            margin: 0.18,
             raySamples: 20,
-            approachTime: 0.12,
         },
     };
 }
@@ -155,10 +179,21 @@ export function normalizeHeroCameraConfig(
         ?? forceRaw.brake;
 
     const focusOffset = objV3Get(raw.focusOffset ?? raw.target ?? defaults.focusOffset);
+    const legacyCollisionMargin = Math.max(
+        readNumber(collisionRaw.minGroundDistance, defaults.collision.margin),
+        readNumber(collisionRaw.surfaceOffset, defaults.collision.margin) + readNumber(collisionRaw.obstacleMargin, 0),
+    );
+
+    const rawRadiusMin = readNumber(raw.radius_min ?? raw.radiusMin, defaults.radius_min);
+    const radius_min = Math.min(range.radiusMax, Math.max(range.radiusMin, rawRadiusMin));
+    const rawRadiusMax = readNumber(raw.radius_max ?? raw.radiusMax, defaults.radius_max);
+    const radius_max = Math.min(range.radiusMax, Math.max(radius_min, rawRadiusMax));
 
     return {
         enable: !!raw.enable,
-        radius: Math.min(range.radiusMax, Math.max(range.radiusMin, readNumber(raw.radius, defaults.radius))),
+        radius: Math.min(radius_max, Math.max(radius_min, readNumber(raw.radius, defaults.radius))),
+        radius_min,
+        radius_max,
         focusOffset,
         target: focusOffset.clone(),
         param: {
@@ -180,16 +215,14 @@ export function normalizeHeroCameraConfig(
         },
         collision: {
             enable: !!collisionRaw.enable,
-            collision_prior: !!collisionRaw.collision_prior,
-            collision_prior_t: Math.max(
-                0.001,
-                readNumber(collisionRaw.collision_prior_t ?? collisionRaw.prior_commit_t, defaults.collision.collision_prior_t),
-            ),
-            surfaceOffset: Math.max(0.001, readNumber(collisionRaw.surfaceOffset, defaults.collision.surfaceOffset)),
-            minGroundDistance: Math.max(0.001, readNumber(collisionRaw.minGroundDistance, defaults.collision.minGroundDistance)),
-            obstacleMargin: Math.max(0, readNumber(collisionRaw.obstacleMargin, defaults.collision.obstacleMargin)),
+            surface_enable: readBoolean(collisionRaw.surface_enable, defaults.collision.surface_enable),
+            ray_enable: readBoolean(collisionRaw.ray_enable, defaults.collision.ray_enable),
+            ray_mode: normalizeRayMode(collisionRaw.ray_mode ?? collisionRaw.rayMode),
+            ray_fallback_pull: readBoolean(collisionRaw.ray_fallback_pull, defaults.collision.ray_fallback_pull),
+            collision_adopt_t: Math.max(0, readNumber(collisionRaw.collision_adopt_t, defaults.collision.collision_adopt_t)),
+            debug_draw_mode: normalizeDebugDrawMode(collisionRaw.debug_draw_mode),
+            margin: Math.max(0.001, readNumber(collisionRaw.margin, legacyCollisionMargin)),
             raySamples: Math.max(2, Math.round(readNumber(collisionRaw.raySamples, defaults.collision.raySamples))),
-            approachTime: Math.max(0.001, readNumber(collisionRaw.approachTime, defaults.collision.approachTime)),
         },
     };
 }
