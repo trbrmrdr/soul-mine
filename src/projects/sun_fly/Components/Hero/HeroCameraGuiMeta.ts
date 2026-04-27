@@ -44,6 +44,14 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
         desc: "Включает проверку луча focus->camera. Это отдельный слой видимости, не сама surface-коллизия камеры.",
     },
     {
+        name: "collision_response_t",
+        desc: "Время реакции collision-safe камеры на новый raw collision target. Гасит шум поверхности до применения camera2.",
+    },
+    {
+        name: "response_curve / response_curve4",
+        desc: "Bezier-кривая сглаживания collision target. Это не adopt, а реакция самой collision-камеры.",
+    },
+    {
         name: "collision_adopt_t",
         desc: "Время плавной адаптации внутренней орбиты к safe-орбите, пока collision давит на камеру.",
     },
@@ -60,12 +68,8 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
         desc: "Количество проверок по лучу от фокуса к камере. Больше = точнее, но дороже.",
     },
     {
-        name: "cam_y / ground_gap / base_lift",
-        desc: "Debug-измерения collision: текущая высота камеры, зазор до поверхности, требуемый минимум и насколько collision поднял базовую орбиту.",
-    },
-    {
-        name: "r0 / r1 / r_lift / r_ray / r2",
-        desc: "Радиусы Camera 0, Camera 1, orbit-clear ray-кандидата, выбранной raw ray-камеры и Camera 2.",
+        name: "ground_gap / base_lift / collision_lift",
+        desc: "Короткие debug-измерения collision: зазор до поверхности и насколько surface/ray подняли камеру.",
     },
     {
         name: "ray_hit_t / ray_depth",
@@ -74,22 +78,49 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const HERO_CAMERA_COLLISION_MONITORS: MonitorListItem[] = [
-    { key: "cam_y", label: "cam_y", format: (v: number) => v.toFixed(3) },
-    { key: "ground_y", label: "ground_y", format: (v: number) => v.toFixed(3) },
     { key: "ground_gap", label: "ground_gap", view: "graph", min: -0.5, max: 4 },
-    { key: "required_min_y", label: "required_min_y", format: (v: number) => v.toFixed(3) },
     { key: "base_lift", label: "base_lift", view: "graph", min: 0, max: 4 },
     { key: "collision_lift", label: "collision_lift", view: "graph", min: 0, max: 4 },
     { key: "adopt_t", label: "adopt_t", view: "graph", min: 0, max: 1 },
     { key: "adopt_dist", label: "adopt_dist", view: "graph", min: 0, max: 4 },
-    { key: "r0", label: "r0", format: (v: number) => v.toFixed(3) },
-    { key: "r1", label: "r1", format: (v: number) => v.toFixed(3) },
-    { key: "r_lift", label: "r_lift", format: (v: number) => v.toFixed(3) },
-    { key: "r_ray", label: "r_ray", format: (v: number) => v.toFixed(3) },
-    { key: "r2", label: "r2", format: (v: number) => v.toFixed(3) },
     { key: "ray_hit_t", label: "ray_hit_t", view: "graph", min: 0, max: 1 },
-    { key: "ray_safe_t", label: "ray_safe_t", format: (v: number) => v.toFixed(3) },
     { key: "ray_depth", label: "ray_depth", view: "graph", min: 0, max: 1 },
+];
+
+export const HERO_CAMERA_COLLISION_DIAG_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "diag_enable",
+        desc: "Включает лёгкую числовую диагностику скачков камеры без добавления world-геометрии.",
+    },
+    {
+        name: "diag_log",
+        desc: "Пишет в console только события выше diag_threshold или reset состояния. Включать временно.",
+    },
+    {
+        name: "diag_threshold",
+        desc: "Порог скачка в world-space, после которого событие считается подозрительным.",
+    },
+    {
+        name: "raw / response / final",
+        desc: "raw - сырой collision target, response - сглаженный target, final - итоговая камера после follow/clamp.",
+    },
+];
+
+export const HERO_CAMERA_COLLISION_DIAG_MONITORS: MonitorListItem[] = [
+    { key: "raw_jump", label: "raw_jump", view: "graph", min: 0, max: 1 },
+    { key: "response_jump", label: "response_jump", view: "graph", min: 0, max: 1 },
+    { key: "final_jump", label: "final_jump", view: "graph", min: 0, max: 1 },
+    { key: "raw_to_response", label: "raw_to_response", view: "graph", min: 0, max: 1 },
+    { key: "response_to_final", label: "response_to_final", view: "graph", min: 0, max: 1 },
+    { key: "reset", label: "reset", view: "graph", min: 0, max: 1 },
+    { key: "response_reset", label: "response_reset", view: "graph", min: 0, max: 1 },
+    { key: "adopt_reset", label: "adopt_reset", view: "graph", min: 0, max: 1 },
+    { key: "constrained", label: "constrained", view: "graph", min: 0, max: 1 },
+    { key: "solver_c", label: "solver_c", view: "graph", min: 0, max: 1 },
+    { key: "hold_t", label: "hold_t", view: "graph", min: 0, max: 0.2 },
+    { key: "base_c", label: "base_c", view: "graph", min: 0, max: 1 },
+    { key: "ground_c", label: "ground_c", view: "graph", min: 0, max: 1 },
+    { key: "ray_c", label: "ray_c", view: "graph", min: 0, max: 1 },
 ];
 
 export const HERO_CAMERA_FORCE_INFO: ConfigDescriptionItem[] = [

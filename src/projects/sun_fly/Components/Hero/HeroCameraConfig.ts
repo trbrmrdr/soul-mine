@@ -38,10 +38,16 @@ export type HeroCameraConfig = {
         enable: boolean;
         surface_enable: boolean;
         ray_enable: boolean;
+        collision_response_t: number;
+        collision_response_curve: Curve4;
+        collision_response_curve_preset: CurvePresetName;
         collision_adopt_t: number;
         debug_draw_mode: HeroCameraDebugDrawMode;
         margin: number;
         raySamples: number;
+        diag_enable: boolean;
+        diag_log: boolean;
+        diag_threshold: number;
     };
 };
 
@@ -118,10 +124,16 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
             enable: false,
             surface_enable: true,
             ray_enable: true,
+            collision_response_t: 0.18,
+            collision_response_curve: cloneCurve(CURVE_PRESETS.linear),
+            collision_response_curve_preset: "linear",
             collision_adopt_t: 1,
             debug_draw_mode: "WORLD_WHEN_CAMERA_OFF",
             margin: 0.18,
             raySamples: 20,
+            diag_enable: false,
+            diag_log: false,
+            diag_threshold: 0.08,
         },
     };
 }
@@ -198,10 +210,16 @@ export function normalizeHeroCameraConfig(
             enable: !!collisionRaw.enable,
             surface_enable: readBoolean(collisionRaw.surface_enable, defaults.collision.surface_enable),
             ray_enable: readBoolean(collisionRaw.ray_enable, defaults.collision.ray_enable),
+            collision_response_t: Math.max(0, readNumber(collisionRaw.collision_response_t, defaults.collision.collision_response_t)),
+            collision_response_curve: curveFromUnknown(collisionRaw.collision_response_curve, defaults.collision.collision_response_curve),
+            collision_response_curve_preset: normalizePreset(collisionRaw.collision_response_curve_preset ?? defaults.collision.collision_response_curve_preset),
             collision_adopt_t: Math.max(0, readNumber(collisionRaw.collision_adopt_t, defaults.collision.collision_adopt_t)),
             debug_draw_mode: normalizeDebugDrawMode(collisionRaw.debug_draw_mode),
             margin: Math.max(0.001, readNumber(collisionRaw.margin, legacyCollisionMargin)),
             raySamples: Math.max(2, Math.round(readNumber(collisionRaw.raySamples, defaults.collision.raySamples))),
+            diag_enable: readBoolean(collisionRaw.diag_enable, defaults.collision.diag_enable),
+            diag_log: readBoolean(collisionRaw.diag_log, defaults.collision.diag_log),
+            diag_threshold: Math.max(0.001, readNumber(collisionRaw.diag_threshold, defaults.collision.diag_threshold)),
         },
     };
 }

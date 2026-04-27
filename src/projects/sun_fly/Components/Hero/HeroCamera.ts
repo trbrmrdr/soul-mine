@@ -8,7 +8,7 @@ import {
     Curve4,
     evalCurve,
 } from "../../../../base/tweakpane/MotionCurve";
-import { addConfigDescriptionList, addCustomBezierControl, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addCustomBezierControl, addMonitorList, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
 import type { HeroCameraMotionState } from "./HeroMotion";
 import {
     HeroCameraCollisionDebugSample,
@@ -25,6 +25,8 @@ import {
     normalizeHeroCameraForceChannelConfig,
 } from "./HeroCameraConfig";
 import {
+    HERO_CAMERA_COLLISION_DIAG_INFO,
+    HERO_CAMERA_COLLISION_DIAG_MONITORS,
     HERO_CAMERA_COLLISION_MONITORS,
     HERO_CAMERA_COLLISION_INFO,
     HERO_CAMERA_FOLLOW_INFO,
@@ -108,9 +110,16 @@ export class HeroCamera {
     private readonly _tmpFollowCamera = new Vector3();
     private readonly _tmpCollisionTarget = new Vector3();
     private readonly _tmpCollisionDesired = new Vector3();
+    private readonly _tmpCollisionRawTarget = new Vector3();
     private readonly _tmpGroundCamera = new Vector3();
     private readonly _tmpRayCameraRaw = new Vector3();
+    private readonly _collisionResponsePos = new Vector3();
+    private readonly _collisionResponseOffset = new Vector3();
+    private readonly _tmpCollisionResponseTargetOffset = new Vector3();
     private readonly _tmpCollisionAdoptTarget = new Vector3();
+    private readonly _tmpCollisionAdoptPos = new Vector3();
+    private readonly _collisionAdoptFrom = new Vector3();
+    private readonly _tmpCollisionAdoptFromWorld = new Vector3();
     private readonly _tmpSelfCamera = new Vector3();
     private readonly _tmpWorldCamera = new Vector3();
     private readonly _tmpTotalCamera = new Vector3();
@@ -156,6 +165,31 @@ export class HeroCamera {
         r_ray: 0,
         r2: 0,
     };
+    private readonly _collisionDiag = {
+        raw_jump: 0,
+        response_jump: 0,
+        final_jump: 0,
+        raw_to_response: 0,
+        response_to_final: 0,
+        reset: 0,
+        response_reset: 0,
+        adopt_reset: 0,
+        constrained: 0,
+        solver_c: 0,
+        hold_t: 0,
+        base_c: 0,
+        ground_c: 0,
+        ray_c: 0,
+    };
+    private readonly _diagPrevRawCollision = new Vector3();
+    private readonly _diagPrevResponseCollision = new Vector3();
+    private readonly _diagPrevFinalCamera = new Vector3();
+    private _diagPrevRawValid = false;
+    private _diagPrevResponseValid = false;
+    private _diagPrevFinalValid = false;
+    private _collisionDiagResponseReset = 0;
+    private _collisionDiagAdoptReset = 0;
+    private _collisionDiagLastLogAt = 0;
     private _lastScenePerspective: PerspectiveCamera | null = null;
     private _cameraIsDragging = false;
     private _isWheelBound = false;
@@ -163,14 +197,20 @@ export class HeroCamera {
     private _cameraFolder: FolderApi | null = null;
     private _followFolder: FolderApi | null = null;
     private _collisionFolder: FolderApi | null = null;
+    private _collisionDiagFolder: FolderApi | null = null;
     private _forceFolder: FolderApi | null = null;
     private _forceSelfFolder: FolderApi | null = null;
     private _forceWorldFolder: FolderApi | null = null;
     private _forceDebugFolder: FolderApi | null = null;
     private _followCurveControl: CustomBezierControl | null = null;
+    private _collisionResponseCurveControl: CustomBezierControl | null = null;
     private _forceSelfCurveControl: CustomBezierControl | null = null;
     private _forceWorldCurveControl: CustomBezierControl | null = null;
     private _wasCollisionConstrained = false;
+    private _collisionResponseActive = false;
+    private _collisionAdoptActive = false;
+    private _collisionAdoptElapsed = 0;
+    private _collisionConstraintHoldT = 0;
 
     constructor(
         owner: Group,
@@ -292,6 +332,28 @@ export class HeroCamera {
         cameraCollisionFolder.addInput(this.conf.collision, "enable", { label: "enable" }).on("change", onCameraChange);
         cameraCollisionFolder.addInput(this.conf.collision, "surface_enable", { label: "surface" }).on("change", onCameraChange);
         cameraCollisionFolder.addInput(this.conf.collision, "ray_enable", { label: "ray" }).on("change", onCameraChange);
+        cameraCollisionFolder.addInput(this.conf.collision, "collision_response_t", {
+            label: "response_t",
+            min: 0,
+            max: 3,
+            step: 0.001,
+        }).on("change", onCameraChange);
+        this._collisionResponseCurveControl = addCustomBezierControl({
+            folder: cameraCollisionFolder,
+            model: this.conf.collision as unknown as Record<string, any>,
+            curveKey: "collision_response_curve",
+            presetKey: "collision_response_curve_preset",
+            labelPreset: "response_curve",
+            labelCurve: "response_curve4",
+            curveOptions: {
+                linear: "linear",
+                ease_in_out: "ease_in_out",
+                ease_out: "ease_out",
+                ease_in: "ease_in",
+                custom: "custom",
+            },
+            onChange: onCameraChange,
+        });
         cameraCollisionFolder.addInput(this.conf.collision, "collision_adopt_t", {
             label: "adopt_t",
             min: 0,
@@ -320,6 +382,29 @@ export class HeroCamera {
             items: HERO_CAMERA_COLLISION_INFO,
             model: this._collisionDebug,
             monitors: HERO_CAMERA_COLLISION_MONITORS,
+        });
+
+        const collisionDiagFolder = this._collisionDiagFolder = cameraCollisionFolder.addFolder({
+            title: "Diagnostics",
+            expanded: false,
+        });
+        collisionDiagFolder.addInput(this.conf.collision, "diag_enable", { label: "enable" }).on("change", onCameraChange);
+        collisionDiagFolder.addInput(this.conf.collision, "diag_log", { label: "log" }).on("change", onCameraChange);
+        collisionDiagFolder.addInput(this.conf.collision, "diag_threshold", {
+            label: "threshold",
+            min: 0.001,
+            max: 1,
+            step: 0.001,
+        }).on("change", onCameraChange);
+        addConfigDescriptionList({
+            folder: collisionDiagFolder,
+            expanded: false,
+            items: HERO_CAMERA_COLLISION_DIAG_INFO,
+        });
+        addMonitorList({
+            folder: collisionDiagFolder,
+            model: this._collisionDiag,
+            items: HERO_CAMERA_COLLISION_DIAG_MONITORS,
         });
 
         this._initForceFollowGUI(cameraFolder, onCameraChange);
@@ -452,13 +537,16 @@ export class HeroCamera {
         save = true,
         focus = null,
         debugVisible = false,
+        resetCollision = true,
     }: {
         save?: boolean;
         focus?: Vector3 | null;
         debugVisible?: boolean;
+        resetCollision?: boolean;
     } = {}) {
         this._normalizeConfig();
         this._followCurveControl?.sync();
+        this._collisionResponseCurveControl?.sync();
         this._forceSelfCurveControl?.sync();
         this._forceWorldCurveControl?.sync();
         if (!this.conf.force_follow.enable) {
@@ -471,7 +559,9 @@ export class HeroCamera {
         }
 
         this._rootDebugVisible = debugVisible;
-        this._resetCollisionState();
+        if (resetCollision) {
+            this._resetCollisionState();
+        }
 
         if (!this.conf.enable) {
             this._cameraIsDragging = false;
@@ -531,7 +621,7 @@ export class HeroCamera {
     onUp() {
         if (!this._cameraIsDragging) return;
         this._cameraIsDragging = false;
-        this.refresh({ save: true });
+        this.refresh({ save: true, resetCollision: false });
     }
 
     onMove(point: Vector2) {
@@ -539,7 +629,6 @@ export class HeroCamera {
 
         const delta = point.clone().sub(this._cameraDragPoint);
         this._cameraDragPoint.copy(point);
-        this._resetCollisionState();
 
         // Вращение камеры по орбите вокруг героя при зажатой ЛКМ.
         this.conf.param.yaw += delta.x * Math.PI * this.confConst.rotateSpeed;
@@ -579,6 +668,7 @@ export class HeroCamera {
         }
         const baseOrbitDesired = this._calcOrbitCameraPos(focus);
         const baseOrbitTarget = this._applyCollisionToOrbit(mesh, focus, baseOrbitDesired);
+        const baseOrbitConstrained = baseOrbitTarget.distanceToSquared(baseOrbitDesired) > 0.000001;
         if (!this.orbitPosPhys) {
             this.orbitPosPhys = baseOrbitTarget.clone();
         }
@@ -599,11 +689,13 @@ export class HeroCamera {
         let occlusionCameraPoint: Vector3 | null = null;
         let hasGroundClamp = false;
         let hasRayCollision = false;
+        let collisionConstrained = false;
         let collisionLift = 0;
         const collisionDebugExpanded = !!this._collisionFolder?.expanded;
         let camera1 = orbitTarget;
         let rayLiftCamera: Vector3 | null = null;
         let rayRawCamera = orbitTarget;
+        let rawCollisionTarget = orbitTarget;
         let camera2 = orbitTarget;
 
         if (this.conf.collision.enable) {
@@ -627,6 +719,11 @@ export class HeroCamera {
             if (this.conf.collision.surface_enable) {
                 hasGroundClamp = this._resolveGroundCollisionTarget(mesh, focus, collisionTarget, collisionTarget) || hasGroundClamp;
             }
+            rawCollisionTarget = this._tmpCollisionRawTarget.copy(collisionTarget);
+            const solverConstrained = baseOrbitConstrained || hasGroundClamp || hasRayCollision;
+            const constrained = this._applyCollisionConstraintHold(solverConstrained, delta);
+            collisionConstrained = constrained;
+            this._smoothCollisionTarget(mesh, focus, collisionTarget, constrained, delta);
             camera2 = collisionTarget;
 
             groundMinY = this._getGroundMinY(mesh, collisionTarget);
@@ -643,9 +740,14 @@ export class HeroCamera {
                 : new Vector3(groundTarget.x, groundMinY, groundTarget.z);
             occlusionMinY = null;
             occlusionCameraPoint = null;
-            const constrained = hasGroundClamp || hasRayCollision;
             if (constrained) {
-                this._adoptCollisionOrbitState(mesh, focus, collisionTarget, forceOffset, delta);
+                const adoptFrom = baseOrbitConstrained ? baseOrbitDesired : this.orbitPosPhys;
+                const adoptTarget = baseOrbitConstrained
+                    ? baseOrbitTarget
+                    : this._tmpCollisionAdoptTarget.copy(collisionTarget).sub(forceOffset);
+                this._adoptCollisionOrbitState(mesh, focus, adoptFrom, adoptTarget, delta);
+            } else {
+                this._resetCollisionAdoptState();
             }
             this.posPhys.lerp(collisionTarget, followT);
             this._clampCameraRadius(focus, this.posPhys);
@@ -657,6 +759,8 @@ export class HeroCamera {
         } else {
             this._collisionSolver.samples.length = 0;
             this._resetCollisionRayDebug();
+            this._resetCollisionResponseState();
+            this._resetCollisionAdoptState();
             this.posPhys.copy(orbitTarget);
             this._wasCollisionConstrained = false;
         }
@@ -675,6 +779,16 @@ export class HeroCamera {
             collisionOrbit: baseOrbitTarget,
             baseDesired: baseOrbitDesired,
             collisionLift,
+        });
+        this._updateCollisionDiag({
+            rawTarget: rawCollisionTarget,
+            responseTarget: camera2,
+            finalCamera: this.posPhys,
+            constrained: collisionConstrained,
+            solverConstrained: baseOrbitConstrained || hasGroundClamp || hasRayCollision,
+            baseOrbitConstrained,
+            hasGroundClamp,
+            hasRayCollision,
         });
 
         this._syncDebugPreview({
@@ -737,10 +851,16 @@ export class HeroCamera {
         conf.collision.enable = normalized.collision.enable;
         conf.collision.surface_enable = normalized.collision.surface_enable;
         conf.collision.ray_enable = normalized.collision.ray_enable;
+        conf.collision.collision_response_t = normalized.collision.collision_response_t;
+        this._copyCurve(conf.collision.collision_response_curve, normalized.collision.collision_response_curve);
+        conf.collision.collision_response_curve_preset = normalized.collision.collision_response_curve_preset;
         conf.collision.collision_adopt_t = normalized.collision.collision_adopt_t;
         conf.collision.debug_draw_mode = normalized.collision.debug_draw_mode;
         conf.collision.margin = normalized.collision.margin;
         conf.collision.raySamples = normalized.collision.raySamples;
+        conf.collision.diag_enable = normalized.collision.diag_enable;
+        conf.collision.diag_log = normalized.collision.diag_log;
+        conf.collision.diag_threshold = normalized.collision.diag_threshold;
     }
 
     private _applyNormalizedForceChannel(
@@ -1274,39 +1394,84 @@ export class HeroCamera {
         return this._collisionSolver.getCollisionMargin();
     }
 
+    private _smoothCollisionTarget(mesh: MorphMesh, focus: Vector3, collisionTarget: Vector3, constrained: boolean, delta: number) {
+        if (!constrained && !this._collisionResponseActive) {
+            return collisionTarget;
+        }
+
+        if (!this._collisionResponseActive) {
+            this._collisionResponseActive = true;
+            this._collisionResponseOffset
+                .copy(this.posPhys ?? collisionTarget)
+                .sub(focus);
+        }
+
+        this._tmpCollisionResponseTargetOffset
+            .copy(collisionTarget)
+            .sub(focus);
+        const responseT = this._getCollisionResponseT(delta);
+        this._collisionResponseOffset.lerp(this._tmpCollisionResponseTargetOffset, responseT);
+        this._collisionResponsePos.copy(focus).add(this._collisionResponseOffset);
+        this._clampCameraRadius(focus, this._collisionResponsePos);
+        if (this.conf.collision.surface_enable) {
+            this._resolveGroundCollisionTarget(mesh, focus, this._collisionResponsePos, this._collisionResponsePos);
+        }
+        this._collisionResponseOffset.copy(this._collisionResponsePos).sub(focus);
+        const responseDone = !constrained && this._collisionResponsePos.distanceToSquared(collisionTarget) <= 0.000001;
+
+        collisionTarget.copy(this._collisionResponsePos);
+        if (responseDone) {
+            this._resetCollisionResponseState();
+        }
+        return collisionTarget;
+    }
+
+    private _getCollisionResponseT(delta: number) {
+        return this._getCurveFollowT(
+            delta,
+            this.conf.collision.collision_response_t,
+            this.conf.collision.collision_response_curve,
+        );
+    }
+
+    private _resetCollisionResponseState() {
+        if (this._collisionResponseActive) {
+            this._collisionDiagResponseReset = 1;
+        }
+        this._collisionResponseActive = false;
+    }
+
     private _adoptCollisionOrbitState(
         mesh: MorphMesh,
         focus: Vector3,
-        collisionTarget: Vector3,
-        forceOffset: Vector3,
+        adoptFromSource: Vector3,
+        adoptTargetSource: Vector3,
         delta: number,
     ) {
         if (!this.orbitPosPhys) {
             return;
         }
 
-        const adoptT = this._getCollisionAdoptT(delta);
-        if (adoptT <= 0) {
-            return;
-        }
-
         const adoptTarget = this._tmpCollisionAdoptTarget
-            .copy(collisionTarget)
-            .sub(forceOffset);
+            .copy(adoptTargetSource);
         this._clampCameraRadius(focus, adoptTarget);
         if (this.conf.collision.surface_enable) {
             this._resolveGroundCollisionTarget(mesh, focus, adoptTarget, adoptTarget);
         }
 
-        const adoptDist = this.orbitPosPhys.distanceTo(adoptTarget);
-        this.orbitPosPhys.lerp(adoptTarget, adoptT);
+        const adoptPhase = this._getCollisionAdoptPhase(delta, focus, adoptFromSource);
+        const adoptFromWorld = this._tmpCollisionAdoptFromWorld
+            .copy(focus)
+            .add(this._collisionAdoptFrom);
+        const adoptDist = adoptFromWorld.distanceTo(adoptTarget);
+        this._tmpCollisionAdoptPos
+            .copy(adoptFromWorld)
+            .lerp(adoptTarget, adoptPhase);
+        this.orbitPosPhys.copy(this._tmpCollisionAdoptPos);
         this._clampCameraRadius(focus, this.orbitPosPhys);
-        if (this.conf.collision.surface_enable) {
-            this._resolveGroundCollisionTarget(mesh, focus, this.orbitPosPhys, this.orbitPosPhys);
-        }
         this._adoptOrbitConfigFromPosition(focus, this.orbitPosPhys);
 
-        this._collisionDebug.adopt_t = Number(adoptT.toFixed(4));
+        this._collisionDebug.adopt_t = Number(adoptPhase.toFixed(4));
         this._collisionDebug.adopt_dist = Number(adoptDist.toFixed(4));
     }
 
@@ -1327,13 +1492,33 @@ export class HeroCamera {
         );
     }
 
-    private _getCollisionAdoptT(delta: number) {
+    private _getCollisionAdoptPhase(delta: number, focus: Vector3, adoptFromSource: Vector3) {
         const adoptTime = Math.max(0, this._readNumber(this.conf.collision.collision_adopt_t, 0));
         if (adoptTime <= 0.000001) {
+            if (!this._collisionAdoptActive) {
+                this._collisionAdoptFrom.copy(adoptFromSource).sub(focus);
+            }
+            this._collisionAdoptActive = true;
+            this._collisionAdoptElapsed = adoptTime;
             return 1;
         }
 
-        return clamp01(1 - Math.exp(-delta / adoptTime));
+        if (!this._collisionAdoptActive) {
+            this._collisionAdoptActive = true;
+            this._collisionAdoptElapsed = 0;
+            this._collisionAdoptFrom.copy(adoptFromSource).sub(focus);
+        }
+
+        this._collisionAdoptElapsed = Math.min(adoptTime, this._collisionAdoptElapsed + Math.max(0, delta));
+        return clamp01(this._collisionAdoptElapsed / adoptTime);
+    }
+
+    private _resetCollisionAdoptState() {
+        if (this._collisionAdoptActive) {
+            this._collisionDiagAdoptReset = 1;
+        }
+        this._collisionAdoptActive = false;
+        this._collisionAdoptElapsed = 0;
     }
 
     private _resolveGroundCollisionTarget(mesh: MorphMesh, focus: Vector3, desiredCameraPos: Vector3, out: Vector3) {
@@ -1367,7 +1552,9 @@ export class HeroCamera {
     }
 
     private _resetCollisionState() {
-        // Collision is resolved geometrically from the current focus and surface.
+        this._resetCollisionResponseState();
+        this._resetCollisionAdoptState();
+        this._collisionConstraintHoldT = 0;
     }
 
     private _updateCollisionDebug({
@@ -1412,6 +1599,154 @@ export class HeroCamera {
         this._collisionDebug.r_lift = Number((rayLiftCamera?.distanceTo(focus) ?? 0).toFixed(4));
         this._collisionDebug.r_ray = Number(rayRawCamera.distanceTo(focus).toFixed(4));
         this._collisionDebug.r2 = Number(camera2.distanceTo(focus).toFixed(4));
+    }
+
+    private _updateCollisionDiag({
+        rawTarget,
+        responseTarget,
+        finalCamera,
+        constrained,
+        solverConstrained,
+        baseOrbitConstrained,
+        hasGroundClamp,
+        hasRayCollision,
+    }: {
+        rawTarget: Vector3;
+        responseTarget: Vector3;
+        finalCamera: Vector3;
+        constrained: boolean;
+        solverConstrained: boolean;
+        baseOrbitConstrained: boolean;
+        hasGroundClamp: boolean;
+        hasRayCollision: boolean;
+    }) {
+        if (!this.conf.collision.diag_enable) {
+            if (
+                this._diagPrevRawValid ||
+                this._diagPrevResponseValid ||
+                this._diagPrevFinalValid ||
+                this._collisionDiag.reset !== 0 ||
+                this._collisionDiag.raw_jump !== 0 ||
+                this._collisionDiag.response_jump !== 0 ||
+                this._collisionDiag.final_jump !== 0
+            ) {
+                this._resetCollisionDiagState();
+            }
+            return;
+        }
+
+        const rawJump = this._diagPrevRawValid
+            ? rawTarget.distanceTo(this._diagPrevRawCollision)
+            : 0;
+        const responseJump = this._diagPrevResponseValid
+            ? responseTarget.distanceTo(this._diagPrevResponseCollision)
+            : 0;
+        const finalJump = this._diagPrevFinalValid
+            ? finalCamera.distanceTo(this._diagPrevFinalCamera)
+            : 0;
+        const reset = Math.max(this._collisionDiagResponseReset, this._collisionDiagAdoptReset);
+
+        this._collisionDiag.raw_jump = this._roundDiag(rawJump);
+        this._collisionDiag.response_jump = this._roundDiag(responseJump);
+        this._collisionDiag.final_jump = this._roundDiag(finalJump);
+        this._collisionDiag.raw_to_response = this._roundDiag(rawTarget.distanceTo(responseTarget));
+        this._collisionDiag.response_to_final = this._roundDiag(responseTarget.distanceTo(finalCamera));
+        this._collisionDiag.reset = reset;
+        this._collisionDiag.response_reset = this._collisionDiagResponseReset;
+        this._collisionDiag.adopt_reset = this._collisionDiagAdoptReset;
+        this._collisionDiag.constrained = constrained ? 1 : 0;
+        this._collisionDiag.solver_c = solverConstrained ? 1 : 0;
+        this._collisionDiag.hold_t = this._roundDiag(this._collisionConstraintHoldT);
+        this._collisionDiag.base_c = baseOrbitConstrained ? 1 : 0;
+        this._collisionDiag.ground_c = hasGroundClamp ? 1 : 0;
+        this._collisionDiag.ray_c = hasRayCollision ? 1 : 0;
+
+        this._logCollisionDiagIfNeeded(rawJump, responseJump, finalJump, reset);
+
+        this._diagPrevRawCollision.copy(rawTarget);
+        this._diagPrevResponseCollision.copy(responseTarget);
+        this._diagPrevFinalCamera.copy(finalCamera);
+        this._diagPrevRawValid = true;
+        this._diagPrevResponseValid = true;
+        this._diagPrevFinalValid = true;
+        this._collisionDiagResponseReset = 0;
+        this._collisionDiagAdoptReset = 0;
+    }
+
+    private _resetCollisionDiagState() {
+        this._diagPrevRawValid = false;
+        this._diagPrevResponseValid = false;
+        this._diagPrevFinalValid = false;
+        this._collisionDiagResponseReset = 0;
+        this._collisionDiagAdoptReset = 0;
+        this._collisionDiag.raw_jump = 0;
+        this._collisionDiag.response_jump = 0;
+        this._collisionDiag.final_jump = 0;
+        this._collisionDiag.raw_to_response = 0;
+        this._collisionDiag.response_to_final = 0;
+        this._collisionDiag.reset = 0;
+        this._collisionDiag.response_reset = 0;
+        this._collisionDiag.adopt_reset = 0;
+        this._collisionDiag.constrained = 0;
+        this._collisionDiag.solver_c = 0;
+        this._collisionDiag.hold_t = 0;
+        this._collisionDiag.base_c = 0;
+        this._collisionDiag.ground_c = 0;
+        this._collisionDiag.ray_c = 0;
+    }
+
+    private _logCollisionDiagIfNeeded(rawJump: number, responseJump: number, finalJump: number, reset: number) {
+        if (!this.conf.collision.diag_log) {
+            return;
+        }
+
+        const threshold = Math.max(0.001, this._readNumber(this.conf.collision.diag_threshold, 0.08));
+        const hasSpike = rawJump >= threshold || responseJump >= threshold || finalJump >= threshold || reset > 0;
+        if (!hasSpike) {
+            return;
+        }
+
+        const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+        if (now - this._collisionDiagLastLogAt < 160) {
+            return;
+        }
+        this._collisionDiagLastLogAt = now;
+
+        console.info("[HeroCamera][collision_diag]", {
+            raw_jump: this._collisionDiag.raw_jump,
+            response_jump: this._collisionDiag.response_jump,
+            final_jump: this._collisionDiag.final_jump,
+            raw_to_response: this._collisionDiag.raw_to_response,
+            response_to_final: this._collisionDiag.response_to_final,
+            reset: this._collisionDiag.reset,
+            response_reset: this._collisionDiag.response_reset,
+            adopt_reset: this._collisionDiag.adopt_reset,
+            constrained: this._collisionDiag.constrained,
+            solver_c: this._collisionDiag.solver_c,
+            hold_t: this._collisionDiag.hold_t,
+            base_c: this._collisionDiag.base_c,
+            ground_c: this._collisionDiag.ground_c,
+            ray_c: this._collisionDiag.ray_c,
+        });
+    }
+
+    private _applyCollisionConstraintHold(solverConstrained: boolean, delta: number) {
+        if (solverConstrained) {
+            this._collisionConstraintHoldT = this._getCollisionConstraintHoldDuration();
+            return true;
+        }
+
+        this._collisionConstraintHoldT = Math.max(0, this._collisionConstraintHoldT - Math.max(0, delta));
+        return this._collisionConstraintHoldT > 0.000001;
+    }
+
+    private _getCollisionConstraintHoldDuration() {
+        const responseTime = Math.max(0, this._readNumber(this.conf.collision.collision_response_t, 0.18));
+        return MathUtils.clamp(Math.max(0.06, responseTime * 0.5), 0.06, 0.18);
+    }
+
+    private _roundDiag(value: number) {
+        return Number(value.toFixed(4));
     }
 
     private _saveConfig() {

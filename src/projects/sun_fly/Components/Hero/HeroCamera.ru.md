@@ -14,7 +14,8 @@
   - Луч очищается только через orbit-clear: камера поднимается/поворачивается в пределах радиуса, а не подтягивается к герою.
 - `PULL_TO_FOCUS` и `ray_fallback` удалены, потому что они путали схему и тянули камеру к минимальному радиусу.
 - `cam_follow_t` теперь тянет внутреннюю orbit-камеру к collision-safe target, а не к сырой орбите, которая могла быть под землёй.
-- Добавлен `collision_adopt_t`: внутренняя orbit-камера и базовая орбита оператора дополнительно адаптируются к safe-состоянию, пока collision давит.
+- `collision_response_t` и `collision_response_curve` сглаживают сам collision target, чтобы ступеньки поверхности не дёргали camera2 напрямую.
+- `collision_adopt_t` работает как линейное время принятия collision-камеры: за это время процент адаптации идёт от `0` до `1`.
 - Добавлен `debug_draw_mode`:
   - `PANEL_ONLY` - только GUI-мониторы.
   - `WORLD_WHEN_CAMERA_OFF` - world debug только при выключенной hero-camera.
@@ -48,6 +49,7 @@ final camera резко возвращается к накопленной пл�
 raw orbit camera0
 -> collision constraints
 -> collision-safe target
+-> collision_response_t сглаживает safe target
 -> cam_follow_t тянет внутреннюю orbitFollow к safe target
 -> final camera
 ```
@@ -56,11 +58,13 @@ raw orbit camera0
 
 ## Collision adopt
 
-`collision_adopt_t` не работает как жёсткий таймер "подождали и сразу приняли safe-камеру".
+`collision_adopt_t` не работает как жёсткий таймер "подождали и сразу приняли safe-камеру" и не работает как экспоненциальный магнит.
 
 Правильная модель:
 
 - Пока collision давит на камеру, базовое orbit-состояние постепенно адаптируется к safe-состоянию.
+- Процент адаптации считается линейно: `phase = elapsed / collision_adopt_t`.
+- Collision target может двигаться каждый кадр, но `phase` не сбрасывается.
 - Если collision длился мало времени, базовая орбита адаптируется чуть-чуть и камера мягко вернётся назад.
 - Если collision длился долго, базовая орбита оператора почти полностью станет safe-состоянием.
 - Когда герой съезжает с горы, камера не должна падать в старую глубокую позицию.
@@ -70,7 +74,9 @@ raw orbit camera0
 Минимальная схема без раздувания кода:
 
 - `cam_follow_t` - базовая скорость слежения внутренней orbit-камеры за collision-safe target.
-- `collision_adopt_t` - дополнительная скорость адаптации внутренней орбиты и операторских `radius/yaw/pitch` к safe-орбите, когда collision активен.
+- `collision_response_t` - скорость реакции самой collision-камеры на новый safe target; хранится как offset от focus, чтобы не тормозить движение героя.
+- `collision_response_curve` - кривая сглаживания collision target.
+- `collision_adopt_t` - линейное время принятия safe-орбиты внутренней камерой и операторскими `radius/yaw/pitch`.
 - Force Follow пока не трогать.
 
 Не надо заводить отдельное время на каждую debug-камеру. Это быстро сделает систему неуправляемой.
@@ -105,9 +111,10 @@ raw orbit camera0
 
 1. Проверить в игре, что при включённом collision `orbitFollow` идёт к safe-камере через `cam_follow_t`.
 2. Проверить, что raw Camera 0 может показывать запрос ниже поверхности только как debug, но рабочая камера не возвращается к ней скачком.
-3. Настроить `collision_adopt_t`: маленькое значение быстрее принимает safe-орбиту, большое значение мягче возвращает.
-4. Если orbit-clear не очищает луч в крайних случаях, править именно orbit-clear, а не возвращать pull-to-focus.
-5. После стабилизации вынести world debug draw из `HeroCamera.ts` в отдельный `HeroCameraDebugDraw.ts`.
+3. Настроить `collision_response_t`: большее значение должно гасить секторные скачки поверхности.
+4. Настроить `collision_adopt_t`: маленькое значение быстрее принимает safe-орбиту, большое значение медленнее принимает её.
+5. Если orbit-clear не очищает луч в крайних случаях, править именно orbit-clear, а не возвращать pull-to-focus.
+6. После стабилизации вынести world debug draw из `HeroCamera.ts` в отдельный `HeroCameraDebugDraw.ts`.
 
 ## Главный принцип
 
