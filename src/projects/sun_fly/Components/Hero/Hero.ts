@@ -11,8 +11,6 @@ import { HeroModel } from "./HeroModel";
 import { HeroMotion } from "./HeroMotion";
 import { GrassInteractionState, HeroFieldDebugFocusState, HeroMotionDebugVector } from "./HeroMotionTypes";
 
-import { objV3Get } from "../../../../helper/ThreeHelper";
-
 export type { MotionMode, GrassInteractionState, HeroCameraMotionState } from "./HeroMotion";
 
 export class Hero extends BaseHero {
@@ -134,7 +132,7 @@ export class Hero extends BaseHero {
     }
 
     private _getFocusPoint() {
-        return this.posHero.clone().add(objV3Get(this.confCamera.focusOffset));
+        return this.posHero.clone();
     }
 
     private _clearSurfaceDebug() {

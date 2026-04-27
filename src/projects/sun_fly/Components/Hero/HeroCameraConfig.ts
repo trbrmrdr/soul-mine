@@ -1,6 +1,3 @@
-import { Vector3 } from "three";
-
-import { objV3Get } from "../../../../helper/ThreeHelper";
 import {
     Curve4,
     CurvePresetName,
@@ -16,7 +13,6 @@ export type HeroCameraForceFollowChannelConfig = {
     curve_preset: CurvePresetName;
 };
 
-export type HeroCameraRayMode = "ORBIT_CLEAR" | "PULL_TO_FOCUS";
 export type HeroCameraDebugDrawMode = "PANEL_ONLY" | "WORLD_WHEN_CAMERA_OFF" | "WORLD_ALWAYS";
 
 export type HeroCameraConfig = {
@@ -24,8 +20,6 @@ export type HeroCameraConfig = {
     radius: number;
     radius_min: number;
     radius_max: number;
-    focusOffset: Vector3;
-    target: Vector3;
     param: {
         yaw: number;
         pitch: number;
@@ -44,8 +38,6 @@ export type HeroCameraConfig = {
         enable: boolean;
         surface_enable: boolean;
         ray_enable: boolean;
-        ray_mode: HeroCameraRayMode;
-        ray_fallback_pull: boolean;
         collision_adopt_t: number;
         debug_draw_mode: HeroCameraDebugDrawMode;
         margin: number;
@@ -82,10 +74,6 @@ function normalizePreset(value: unknown): CurvePresetName {
     return "custom";
 }
 
-function normalizeRayMode(value: unknown): HeroCameraRayMode {
-    return value === "PULL_TO_FOCUS" ? "PULL_TO_FOCUS" : "ORBIT_CLEAR";
-}
-
 function normalizeDebugDrawMode(value: unknown): HeroCameraDebugDrawMode {
     if (value === "PANEL_ONLY" || value === "WORLD_ALWAYS") {
         return value;
@@ -112,8 +100,6 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
         radius: 1.2,
         radius_min: 0.35,
         radius_max: 3,
-        focusOffset: new Vector3(),
-        target: new Vector3(),
         param: {
             yaw: Math.PI * 0.2,
             pitch: 0.18,
@@ -132,8 +118,6 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
             enable: false,
             surface_enable: true,
             ray_enable: true,
-            ray_mode: "ORBIT_CLEAR",
-            ray_fallback_pull: false,
             collision_adopt_t: 1,
             debug_draw_mode: "WORLD_WHEN_CAMERA_OFF",
             margin: 0.18,
@@ -178,7 +162,6 @@ export function normalizeHeroCameraConfig(
         ?? forceRaw.assist
         ?? forceRaw.brake;
 
-    const focusOffset = objV3Get(raw.focusOffset ?? raw.target ?? defaults.focusOffset);
     const legacyCollisionMargin = Math.max(
         readNumber(collisionRaw.minGroundDistance, defaults.collision.margin),
         readNumber(collisionRaw.surfaceOffset, defaults.collision.margin) + readNumber(collisionRaw.obstacleMargin, 0),
@@ -194,8 +177,6 @@ export function normalizeHeroCameraConfig(
         radius: Math.min(radius_max, Math.max(radius_min, readNumber(raw.radius, defaults.radius))),
         radius_min,
         radius_max,
-        focusOffset,
-        target: focusOffset.clone(),
         param: {
             yaw: readNumber(paramRaw.yaw, defaults.param.yaw),
             pitch: Math.min(
@@ -217,8 +198,6 @@ export function normalizeHeroCameraConfig(
             enable: !!collisionRaw.enable,
             surface_enable: readBoolean(collisionRaw.surface_enable, defaults.collision.surface_enable),
             ray_enable: readBoolean(collisionRaw.ray_enable, defaults.collision.ray_enable),
-            ray_mode: normalizeRayMode(collisionRaw.ray_mode ?? collisionRaw.rayMode),
-            ray_fallback_pull: readBoolean(collisionRaw.ray_fallback_pull, defaults.collision.ray_fallback_pull),
             collision_adopt_t: Math.max(0, readNumber(collisionRaw.collision_adopt_t, defaults.collision.collision_adopt_t)),
             debug_draw_mode: normalizeDebugDrawMode(collisionRaw.debug_draw_mode),
             margin: Math.max(0.001, readNumber(collisionRaw.margin, legacyCollisionMargin)),

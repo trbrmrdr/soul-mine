@@ -11,12 +11,16 @@ import {
 import { addConfigDescriptionList, addCustomBezierControl, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
 import type { HeroCameraMotionState } from "./HeroMotion";
 import {
+    HeroCameraCollisionDebugSample,
+    HeroCameraCollisionSolver,
+    HeroCameraRayResolveResult,
+} from "./HeroCameraCollision";
+import {
     createHeroCameraConfigDefaults,
     createHeroCameraForceChannelDefaults,
     HeroCameraConfig,
     HeroCameraDebugDrawMode,
     HeroCameraForceFollowChannelConfig,
-    HeroCameraRayMode,
     normalizeHeroCameraConfig,
     normalizeHeroCameraForceChannelConfig,
 } from "./HeroCameraConfig";
@@ -44,27 +48,6 @@ type HeroCameraDebugFactory = {
     makeSphere: (pos: Vector3, radius: number, color: string) => Object3D;
 };
 
-type HeroCameraCollisionDebugSample = {
-    t: number;
-    rayPoint: Vector3;
-    groundPoint: Vector3;
-    marginPoint: Vector3;
-    requiredCameraPoint: Vector3;
-    blocksRay: boolean;
-};
-
-type HeroCameraRayBlockInfo = {
-    blockedT: number;
-    lastSafeT: number;
-    blockedDepth: number;
-};
-
-type HeroCameraRayResolveResult = {
-    hasCollision: boolean;
-    hasLift: boolean;
-    hasPull: boolean;
-};
-
 type HeroCameraForceFollowDebugState = {
     orbitBase: Vector3;
     collisionOrbit: Vector3;
@@ -83,7 +66,6 @@ type HeroCameraDebugState = {
     camera0: Vector3;
     camera1: Vector3;
     rayLiftCamera: Vector3 | null;
-    rayPullCamera: Vector3 | null;
     rayRawCamera: Vector3;
     camera2: Vector3;
     baseDesired: Vector3;
@@ -119,25 +101,21 @@ export class HeroCamera {
     posPhys: Vector3 | null = null;
     orbitPosPhys: Vector3 | null = null;
 
+    private readonly _collisionSolver = new HeroCameraCollisionSolver(this.conf, this.confConst);
     private readonly _debugGroup = new Group();
     private readonly _debugPreviewCamera = new PerspectiveCamera(50, 1, 0.01, 200);
     private readonly _cameraDragPoint = new Vector2();
     private readonly _tmpFollowCamera = new Vector3();
-    private readonly _tmpCollisionPoint = new Vector3();
     private readonly _tmpCollisionTarget = new Vector3();
     private readonly _tmpCollisionDesired = new Vector3();
     private readonly _tmpGroundCamera = new Vector3();
     private readonly _tmpRayCameraRaw = new Vector3();
-    private readonly _tmpRayPullCamera = new Vector3();
-    private readonly _tmpRayLiftCamera = new Vector3();
-    private readonly _tmpRayLiftTest = new Vector3();
     private readonly _tmpCollisionAdoptTarget = new Vector3();
     private readonly _tmpSelfCamera = new Vector3();
     private readonly _tmpWorldCamera = new Vector3();
     private readonly _tmpTotalCamera = new Vector3();
     private readonly _tmpForceOrbit = new Vector3();
     private readonly _tmpForceTarget = new Vector3();
-    private readonly _collisionDebugSamples: HeroCameraCollisionDebugSample[] = [];
     private readonly _debugForward = new Vector3();
     private readonly _debugRight = new Vector3();
     private readonly _debugUp = new Vector3();
@@ -171,12 +149,10 @@ export class HeroCamera {
         adopt_dist: 0,
         ray_hit_t: 0,
         ray_safe_t: 1,
-        ray_pull: 0,
         ray_depth: 0,
         r0: 0,
         r1: 0,
         r_lift: 0,
-        r_pull: 0,
         r_ray: 0,
         r2: 0,
     };
@@ -281,9 +257,6 @@ export class HeroCamera {
             max: this.confConst.pitchMax,
             step: 0.001
         }).on("change", onCameraChange);
-        followFolder.addInput(this.conf, "focusOffset", {
-            step: 0.01,
-        }).on("change", onCameraChange);
         followFolder.addInput(this.conf, "cam_follow_t", {
             label: "cam_follow_t",
             min: 0,
@@ -319,14 +292,6 @@ export class HeroCamera {
         cameraCollisionFolder.addInput(this.conf.collision, "enable", { label: "enable" }).on("change", onCameraChange);
         cameraCollisionFolder.addInput(this.conf.collision, "surface_enable", { label: "surface" }).on("change", onCameraChange);
         cameraCollisionFolder.addInput(this.conf.collision, "ray_enable", { label: "ray" }).on("change", onCameraChange);
-        cameraCollisionFolder.addInput(this.conf.collision, "ray_mode", {
-            label: "ray_mode",
-            options: {
-                ORBIT_CLEAR: "ORBIT_CLEAR",
-                PULL_TO_FOCUS: "PULL_TO_FOCUS",
-            },
-        }).on("change", onCameraChange);
-        cameraCollisionFolder.addInput(this.conf.collision, "ray_fallback_pull", { label: "ray_fallback" }).on("change", onCameraChange);
         cameraCollisionFolder.addInput(this.conf.collision, "collision_adopt_t", {
             label: "adopt_t",
             min: 0,
@@ -496,7 +461,6 @@ export class HeroCamera {
         this._followCurveControl?.sync();
         this._forceSelfCurveControl?.sync();
         this._forceWorldCurveControl?.sync();
-        this.conf.target.copy(this.conf.focusOffset);
         if (!this.conf.force_follow.enable) {
             this._resetForceFollowOffsets();
             this._updateForceFollowDebug(null);
@@ -524,7 +488,6 @@ export class HeroCamera {
                 camera0: previewBaseOrbit.clone(),
                 camera1: previewCollisionOrbit.clone(),
                 rayLiftCamera: null,
-                rayPullCamera: null,
                 rayRawCamera: previewCollisionOrbit.clone(),
                 camera2: previewFinal.clone(),
                 baseDesired: previewBaseOrbit.clone(),
@@ -614,8 +577,6 @@ export class HeroCamera {
         if (camera instanceof PerspectiveCamera) {
             this._lastScenePerspective = camera;
         }
-        this.conf.target.copy(this.conf.focusOffset);
-
         const baseOrbitDesired = this._calcOrbitCameraPos(focus);
         const baseOrbitTarget = this._applyCollisionToOrbit(mesh, focus, baseOrbitDesired);
         if (!this.orbitPosPhys) {
@@ -642,7 +603,6 @@ export class HeroCamera {
         const collisionDebugExpanded = !!this._collisionFolder?.expanded;
         let camera1 = orbitTarget;
         let rayLiftCamera: Vector3 | null = null;
-        let rayPullCamera: Vector3 | null = null;
         let rayRawCamera = orbitTarget;
         let camera2 = orbitTarget;
 
@@ -659,8 +619,7 @@ export class HeroCamera {
             if (this.conf.collision.ray_enable) {
                 const rayResult = this._resolveRayCollisionTarget(mesh, focus, desiredCollisionTarget, collisionTarget, collisionDebugExpanded);
                 hasRayCollision = rayResult.hasCollision;
-                rayLiftCamera = rayResult.hasLift ? this._tmpRayLiftCamera : null;
-                rayPullCamera = rayResult.hasPull ? this._tmpRayPullCamera : null;
+                rayLiftCamera = rayResult.hasLift ? this._collisionSolver.getRayLiftCamera() : null;
             }
             this._tmpRayCameraRaw.copy(collisionTarget);
             rayRawCamera = this._tmpRayCameraRaw;
@@ -688,10 +647,7 @@ export class HeroCamera {
             if (constrained) {
                 this._adoptCollisionOrbitState(mesh, focus, collisionTarget, forceOffset, delta);
             }
-            const collisionFollowT = constrained || this._wasCollisionConstrained
-                ? Math.max(followT, 0.35)
-                : 1;
-            this.posPhys.lerp(collisionTarget, collisionFollowT);
+            this.posPhys.lerp(collisionTarget, followT);
             this._clampCameraRadius(focus, this.posPhys);
             if (this.conf.collision.surface_enable) {
                 hasGroundClamp = this._resolveGroundCollisionTarget(mesh, focus, this.posPhys, this.posPhys) || hasGroundClamp;
@@ -699,7 +655,7 @@ export class HeroCamera {
             groundMinY = this._getGroundMinY(mesh, this.posPhys);
             this._wasCollisionConstrained = constrained || this.posPhys.distanceToSquared(collisionTarget) > 0.000001;
         } else {
-            this._collisionDebugSamples.length = 0;
+            this._collisionSolver.samples.length = 0;
             this._resetCollisionRayDebug();
             this.posPhys.copy(orbitTarget);
             this._wasCollisionConstrained = false;
@@ -711,7 +667,6 @@ export class HeroCamera {
             camera0: baseOrbitDesired,
             camera1,
             rayLiftCamera,
-            rayPullCamera,
             rayRawCamera,
             camera2,
             cameraPos: this.posPhys,
@@ -727,7 +682,6 @@ export class HeroCamera {
             camera0: baseOrbitDesired.clone(),
             camera1: camera1.clone(),
             rayLiftCamera: rayLiftCamera?.clone() ?? null,
-            rayPullCamera: rayPullCamera?.clone() ?? null,
             rayRawCamera: rayRawCamera.clone(),
             camera2: camera2.clone(),
             baseDesired: baseOrbitDesired.clone(),
@@ -741,7 +695,7 @@ export class HeroCamera {
             hasGroundClamp,
             hasRayCollision,
             collisionEnabled: this.conf.collision.enable,
-            samples: this._collisionDebugSamples,
+            samples: this._collisionSolver.samples,
             sceneCamera: camera,
             forceFollow: this._buildForceFollowDebugState(this.orbitPosPhys.clone(), baseOrbitTarget.clone()),
         }, this._isDebugVisible(debugVisible));
@@ -768,8 +722,6 @@ export class HeroCamera {
         conf.radius = normalized.radius;
         conf.radius_min = normalized.radius_min;
         conf.radius_max = normalized.radius_max;
-        conf.focusOffset.copy(normalized.focusOffset);
-        conf.target.copy(normalized.target);
         conf.param.yaw = normalized.param.yaw;
         conf.param.pitch = normalized.param.pitch;
         conf.cam_follow_t = normalized.cam_follow_t;
@@ -785,8 +737,6 @@ export class HeroCamera {
         conf.collision.enable = normalized.collision.enable;
         conf.collision.surface_enable = normalized.collision.surface_enable;
         conf.collision.ray_enable = normalized.collision.ray_enable;
-        conf.collision.ray_mode = normalized.collision.ray_mode;
-        conf.collision.ray_fallback_pull = normalized.collision.ray_fallback_pull;
         conf.collision.collision_adopt_t = normalized.collision.collision_adopt_t;
         conf.collision.debug_draw_mode = normalized.collision.debug_draw_mode;
         conf.collision.margin = normalized.collision.margin;
@@ -961,7 +911,6 @@ export class HeroCamera {
         const camera0 = state.camera0;
         const camera1 = state.camera1;
         const rayLiftCamera = state.rayLiftCamera;
-        const rayPullCamera = state.rayPullCamera;
         const rayRawCamera = state.rayRawCamera;
         const camera2 = state.camera2;
         const baseDesired = state.baseDesired;
@@ -998,10 +947,6 @@ export class HeroCamera {
             if (rayLiftCamera) {
                 this._debugGroup.add(this._debugFactory.makeSphere(rayLiftCamera, 0.0115, "#2df7a3"));
                 this._debugGroup.add(this._debugFactory.makeLine(camera1, rayLiftCamera, "#2df7a3", 0.0035));
-            }
-            if (rayPullCamera) {
-                this._debugGroup.add(this._debugFactory.makeSphere(rayPullCamera, 0.0115, "#ff5c5c"));
-                this._debugGroup.add(this._debugFactory.makeLine(camera1, rayPullCamera, "#ff5c5c", 0.0035));
             }
             if (rayRawCamera.distanceToSquared(camera1) > 0.000001 || state.hasRayCollision) {
                 this._debugGroup.add(this._debugFactory.makeSphere(rayRawCamera, 0.012, "#ffffff"));
@@ -1221,77 +1166,31 @@ export class HeroCamera {
         yaw = this.conf.param.yaw,
         radius = this.conf.radius,
     ) {
-        const safeRadius = this._clampRadiusValue(radius);
-        const cosPitch = Math.cos(pitch);
-        const sinPitch = Math.sin(pitch);
-        const cosYaw = Math.cos(yaw);
-        const sinYaw = Math.sin(yaw);
-
-        return focus.clone().add(
-            new Vector3(
-                cosYaw * cosPitch * safeRadius,
-                sinPitch * safeRadius,
-                sinYaw * cosPitch * safeRadius
-            )
-        );
+        return this._collisionSolver.calcOrbitCameraPos(focus, pitch, yaw, radius);
     }
 
     private _clampRadiusValue(radius: number) {
-        return MathUtils.clamp(radius, this._getRadiusMin(), this._getRadiusMax());
+        return this._collisionSolver.clampRadiusValue(radius);
     }
 
     private _getRadiusMin() {
-        return MathUtils.clamp(
-            this._readNumber(this.conf.radius_min, 0.35),
-            this.confConst.radiusMin,
-            this.confConst.radiusMax,
-        );
+        return this._collisionSolver.getRadiusMin();
     }
 
     private _getRadiusMax() {
-        return MathUtils.clamp(
-            this._readNumber(this.conf.radius_max, this.confConst.radiusMax),
-            this._getRadiusMin(),
-            this.confConst.radiusMax,
-        );
+        return this._collisionSolver.getRadiusMax();
     }
 
     private _clampCameraRadius(focus: Vector3, cameraPos: Vector3) {
-        const toCamera = cameraPos.clone().sub(focus);
-        const len = toCamera.length();
-        const minRadius = this._getRadiusMin();
-        const maxRadius = this._getRadiusMax();
-
-        if (len <= 0.000001) {
-            cameraPos.copy(this._calcOrbitCameraPos(focus, this.conf.param.pitch, this.conf.param.yaw, minRadius));
-            return cameraPos;
-        }
-
-        const clamped = MathUtils.clamp(len, minRadius, maxRadius);
-        if (Math.abs(clamped - len) > 0.000001) {
-            toCamera.multiplyScalar(clamped / len);
-        }
-        cameraPos.copy(focus).add(toCamera);
-        return cameraPos;
+        return this._collisionSolver.clampCameraRadius(focus, cameraPos);
     }
 
     private _applyCollisionToOrbit(mesh: MorphMesh, focus: Vector3, desiredCameraPos: Vector3) {
-        if (!this.conf.collision.enable || !this.conf.collision.surface_enable) {
-            return desiredCameraPos;
-        }
-
-        const safePos = desiredCameraPos.clone();
-        return this._resolveGroundCollisionTarget(mesh, focus, desiredCameraPos, safePos)
-            ? safePos
-            : desiredCameraPos;
+        return this._collisionSolver.applyCollisionToOrbit(mesh, focus, desiredCameraPos);
     }
 
     private _applyCollisionToOrbitState(mesh: MorphMesh, focus: Vector3, orbitPos: Vector3) {
-        if (!this.conf.collision.enable || !this.conf.collision.surface_enable) {
-            return;
-        }
-
-        this._resolveGroundCollisionTarget(mesh, focus, orbitPos, orbitPos);
+        this._collisionSolver.applyCollisionToOrbitState(mesh, focus, orbitPos);
     }
 
     private _drawDebugFrustum(cameraPos: Vector3, focus: Vector3) {
@@ -1364,11 +1263,15 @@ export class HeroCamera {
     }
 
     private _getGroundMinY(mesh: MorphMesh, cameraPos: Vector3) {
-        return mesh.sampleHeight(cameraPos) + this._getCollisionMargin();
+        return this._collisionSolver.getGroundMinY(mesh, cameraPos);
+    }
+
+    private _getSurfaceY(mesh: MorphMesh, cameraPos: Vector3) {
+        return this._collisionSolver.getSurfaceY(mesh, cameraPos);
     }
 
     private _getCollisionMargin() {
-        return Math.max(0.001, this._readNumber(this.conf.collision.margin, 0.18));
+        return this._collisionSolver.getCollisionMargin();
     }
 
     private _adoptCollisionOrbitState(
@@ -1401,9 +1304,27 @@ export class HeroCamera {
         if (this.conf.collision.surface_enable) {
             this._resolveGroundCollisionTarget(mesh, focus, this.orbitPosPhys, this.orbitPosPhys);
         }
+        this._adoptOrbitConfigFromPosition(focus, this.orbitPosPhys);
 
         this._collisionDebug.adopt_t = Number(adoptT.toFixed(4));
         this._collisionDebug.adopt_dist = Number(adoptDist.toFixed(4));
+    }
+
+    private _adoptOrbitConfigFromPosition(focus: Vector3, cameraPos: Vector3) {
+        const toCamera = cameraPos.clone().sub(focus);
+        const radius = this._clampRadiusValue(toCamera.length());
+        if (radius <= 0.000001) {
+            return;
+        }
+
+        const horizontal = Math.hypot(toCamera.x, toCamera.z);
+        this.conf.radius = radius;
+        this.conf.param.yaw = Math.atan2(toCamera.z, toCamera.x);
+        this.conf.param.pitch = MathUtils.clamp(
+            Math.atan2(toCamera.y, Math.max(0.000001, horizontal)),
+            this.confConst.pitchMin,
+            this.confConst.pitchMax,
+        );
     }
 
     private _getCollisionAdoptT(delta: number) {
@@ -1416,42 +1337,7 @@ export class HeroCamera {
     }
 
     private _resolveGroundCollisionTarget(mesh: MorphMesh, focus: Vector3, desiredCameraPos: Vector3, out: Vector3) {
-        const toCamera = desiredCameraPos.clone().sub(focus);
-        const rawRadius = toCamera.length();
-        const radius = this._clampRadiusValue(rawRadius);
-        if (rawRadius <= 0.000001) {
-            out.copy(this._calcOrbitCameraPos(focus, this.conf.param.pitch, this.conf.param.yaw, radius));
-            return true;
-        }
-
-        const yaw = Math.atan2(toCamera.z, toCamera.x);
-        let pitch = Math.asin(MathUtils.clamp(toCamera.y / Math.max(radius, 0.000001), -1, 1));
-        pitch = MathUtils.clamp(pitch, this.confConst.pitchMin, this.confConst.pitchMax);
-        out.copy(this._calcOrbitCameraPos(focus, pitch, yaw, radius));
-        let changed = false;
-
-        if (out.distanceToSquared(desiredCameraPos) > 0.000001) {
-            changed = true;
-        }
-
-        for (let i = 0; i < 4; i++) {
-            const groundMinY = this._getGroundMinY(mesh, out);
-            if (out.y >= groundMinY - 0.00001) {
-                return changed;
-            }
-
-            const safeRatio = MathUtils.clamp((groundMinY - focus.y) / Math.max(radius, 0.000001), -1, 1);
-            const safePitch = MathUtils.clamp(Math.max(pitch, Math.asin(safeRatio)), this.confConst.pitchMin, this.confConst.pitchMax);
-            if (Math.abs(safePitch - pitch) <= 0.000001) {
-                return true;
-            }
-
-            pitch = safePitch;
-            out.copy(this._calcOrbitCameraPos(focus, pitch, yaw, radius));
-            changed = true;
-        }
-
-        return changed;
+        return this._collisionSolver.resolveGroundCollisionTarget(mesh, focus, desiredCameraPos, out);
     }
 
     private _resolveRayCollisionTarget(
@@ -1461,168 +1347,23 @@ export class HeroCamera {
         out: Vector3,
         captureSamples: boolean,
     ): HeroCameraRayResolveResult {
-        out.copy(desiredCameraPos);
-        this._collisionDebugSamples.length = 0;
-
-        const block = this._findRayBlock(mesh, focus, desiredCameraPos, captureSamples);
-        if (!block) {
-            return { hasCollision: false, hasLift: false, hasPull: false };
-        }
-
-        const hasPull = this._resolveRayPullTarget(mesh, focus, desiredCameraPos, block, this._tmpRayPullCamera);
-        const hasLift = this._resolveRayLiftTarget(mesh, focus, desiredCameraPos, this._tmpRayLiftCamera);
-        const mode = this.conf.collision.ray_mode as HeroCameraRayMode;
-
-        if (mode === "ORBIT_CLEAR" && hasLift) {
-            out.copy(this._tmpRayLiftCamera);
-        } else if (mode === "PULL_TO_FOCUS" && hasPull) {
-            out.copy(this._tmpRayPullCamera);
-        } else if (mode === "ORBIT_CLEAR" && this.conf.collision.ray_fallback_pull && hasPull) {
-            out.copy(this._tmpRayPullCamera);
-        } else {
-            out.copy(desiredCameraPos);
-        }
-
-        this._collisionDebug.ray_hit_t = Number(block.blockedT.toFixed(4));
-        this._collisionDebug.ray_depth = Number(block.blockedDepth.toFixed(4));
-        return { hasCollision: true, hasLift, hasPull };
+        const result = this._collisionSolver.resolveRayCollisionTarget(mesh, focus, desiredCameraPos, out, captureSamples);
+        this._syncCollisionSolverMetrics();
+        return result;
     }
 
-    private _findRayBlock(
-        mesh: MorphMesh,
-        focus: Vector3,
-        desiredCameraPos: Vector3,
-        captureSamples: boolean,
-    ): HeroCameraRayBlockInfo | null {
-        const rayLength = focus.distanceTo(desiredCameraPos);
-        const radiusMin = this._getRadiusMin();
-        if (rayLength <= radiusMin + 0.000001) {
-            return null;
-        }
-
-        const samples = Math.max(2, Math.round(this._readNumber(this.conf.collision.raySamples, 20)));
-        const minT = Math.max(0.25, radiusMin / rayLength);
-        const hitEpsilon = Math.max(0.015, this._getCollisionMargin() * 0.12);
-        let lastSafeT = minT;
-
-        for (let i = 1; i <= samples; i++) {
-            const t = minT + (1 - minT) * (i / samples);
-            this._tmpCollisionPoint.lerpVectors(focus, desiredCameraPos, t);
-            const groundY = this._getSurfaceY(mesh, this._tmpCollisionPoint);
-            const marginY = groundY + this._getCollisionMargin();
-            const depth = marginY - this._tmpCollisionPoint.y;
-            const blocksRay = depth > hitEpsilon;
-
-            if (captureSamples) {
-                this._collisionDebugSamples.push({
-                    t,
-                    rayPoint: this._tmpCollisionPoint.clone(),
-                    groundPoint: new Vector3(this._tmpCollisionPoint.x, groundY, this._tmpCollisionPoint.z),
-                    marginPoint: new Vector3(this._tmpCollisionPoint.x, marginY, this._tmpCollisionPoint.z),
-                    requiredCameraPoint: focus.clone().lerp(desiredCameraPos, lastSafeT),
-                    blocksRay,
-                });
-            }
-
-            if (blocksRay) {
-                return {
-                    blockedT: t,
-                    lastSafeT,
-                    blockedDepth: depth,
-                };
-            }
-
-            lastSafeT = t;
-        }
-
-        return null;
-    }
-
-    private _resolveRayPullTarget(
-        mesh: MorphMesh,
-        focus: Vector3,
-        desiredCameraPos: Vector3,
-        block: HeroCameraRayBlockInfo,
-        out: Vector3,
-    ) {
-        let low = block.lastSafeT;
-        let high = block.blockedT;
-        for (let i = 0; i < this.confConst.collisionSolveIterations; i++) {
-            const t = (low + high) * 0.5;
-            this._tmpCollisionPoint.lerpVectors(focus, desiredCameraPos, t);
-            const surfaceY = this._getGroundMinY(mesh, this._tmpCollisionPoint);
-
-            if (this._tmpCollisionPoint.y >= surfaceY - 0.00001) {
-                low = t;
-            } else {
-                high = t;
-            }
-        }
-
-        out.lerpVectors(focus, desiredCameraPos, low);
-        this._collisionDebug.ray_safe_t = Number(low.toFixed(4));
-        this._collisionDebug.ray_pull = Number(desiredCameraPos.distanceTo(out).toFixed(4));
-        return true;
-    }
-
-    private _resolveRayLiftTarget(mesh: MorphMesh, focus: Vector3, desiredCameraPos: Vector3, out: Vector3) {
-        const toCamera = desiredCameraPos.clone().sub(focus);
-        const rawRadius = toCamera.length();
-        const radius = this._clampRadiusValue(rawRadius);
-        if (rawRadius <= 0.000001) {
-            return false;
-        }
-
-        const yaw = Math.atan2(toCamera.z, toCamera.x);
-        const startPitch = MathUtils.clamp(
-            Math.asin(MathUtils.clamp(toCamera.y / Math.max(radius, 0.000001), -1, 1)),
-            this.confConst.pitchMin,
-            this.confConst.pitchMax,
-        );
-        const highPitch = this.confConst.pitchMax;
-        if (highPitch <= startPitch + 0.000001) {
-            return false;
-        }
-
-        const buildCandidate = (pitch: number, target: Vector3) => {
-            target.copy(this._calcOrbitCameraPos(focus, pitch, yaw, radius));
-            if (this.conf.collision.surface_enable) {
-                this._resolveGroundCollisionTarget(mesh, focus, target, target);
-            }
-            return target;
-        };
-
-        buildCandidate(highPitch, out);
-        if (this._findRayBlock(mesh, focus, out, false)) {
-            return false;
-        }
-
-        let low: number = startPitch;
-        let high: number = highPitch;
-        for (let i = 0; i < this.confConst.collisionSolveIterations; i++) {
-            const mid = (low + high) * 0.5;
-            buildCandidate(mid, this._tmpRayLiftTest);
-
-            if (this._findRayBlock(mesh, focus, this._tmpRayLiftTest, false)) {
-                low = mid;
-            } else {
-                high = mid;
-                out.copy(this._tmpRayLiftTest);
-            }
-        }
-
-        return true;
+    private _syncCollisionSolverMetrics() {
+        this._collisionDebug.ray_hit_t = this._collisionSolver.metrics.ray_hit_t;
+        this._collisionDebug.ray_safe_t = this._collisionSolver.metrics.ray_safe_t;
+        this._collisionDebug.ray_depth = this._collisionSolver.metrics.ray_depth;
     }
 
     private _resetCollisionRayDebug() {
+        this._collisionSolver.resetRayDebug();
         this._collisionDebug.adopt_t = 0;
         this._collisionDebug.adopt_dist = 0;
-        this._collisionDebug.ray_hit_t = 0;
-        this._collisionDebug.ray_safe_t = 1;
-        this._collisionDebug.ray_pull = 0;
-        this._collisionDebug.ray_depth = 0;
+        this._syncCollisionSolverMetrics();
         this._collisionDebug.r_lift = 0;
-        this._collisionDebug.r_pull = 0;
     }
 
     private _resetCollisionState() {
@@ -1634,7 +1375,6 @@ export class HeroCamera {
         camera0,
         camera1,
         rayLiftCamera,
-        rayPullCamera,
         rayRawCamera,
         camera2,
         cameraPos,
@@ -1648,7 +1388,6 @@ export class HeroCamera {
         camera0: Vector3;
         camera1: Vector3;
         rayLiftCamera: Vector3 | null;
-        rayPullCamera: Vector3 | null;
         rayRawCamera: Vector3;
         camera2: Vector3;
         cameraPos: Vector3;
@@ -1671,7 +1410,6 @@ export class HeroCamera {
         this._collisionDebug.r0 = Number(camera0.distanceTo(focus).toFixed(4));
         this._collisionDebug.r1 = Number(camera1.distanceTo(focus).toFixed(4));
         this._collisionDebug.r_lift = Number((rayLiftCamera?.distanceTo(focus) ?? 0).toFixed(4));
-        this._collisionDebug.r_pull = Number((rayPullCamera?.distanceTo(focus) ?? 0).toFixed(4));
         this._collisionDebug.r_ray = Number(rayRawCamera.distanceTo(focus).toFixed(4));
         this._collisionDebug.r2 = Number(camera2.distanceTo(focus).toFixed(4));
     }
