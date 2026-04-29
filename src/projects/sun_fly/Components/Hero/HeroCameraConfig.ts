@@ -29,8 +29,6 @@ export type HeroCameraConfig = {
     cam_follow_curve_preset: CurvePresetName;
     force_follow: {
         enable: boolean;
-        debug: boolean;
-        vector_scale: number;
         self: HeroCameraForceFollowChannelConfig;
         world: HeroCameraForceFollowChannelConfig;
     };
@@ -93,7 +91,7 @@ export function createHeroCameraForceChannelDefaults(
     preset: CurvePresetName,
 ): HeroCameraForceFollowChannelConfig {
     return {
-        react_k: Math.max(-1, Math.min(1, reactK)),
+        react_k: Math.max(-3, Math.min(3, reactK)),
         follow_t: Math.max(0, followT),
         curve: cloneCurve(CURVE_PRESETS[preset] ?? CURVE_PRESETS.linear),
         curve_preset: preset,
@@ -115,8 +113,6 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
         cam_follow_curve_preset: "linear",
         force_follow: {
             enable: true,
-            debug: false,
-            vector_scale: 0.08,
             self: createHeroCameraForceChannelDefaults(1, 0.06, "ease_out"),
             world: createHeroCameraForceChannelDefaults(0.5, 0.18, "ease_in_out"),
         },
@@ -146,7 +142,7 @@ export function normalizeHeroCameraForceChannelConfig(
         return createHeroCameraForceChannelDefaults(fallback.react_k, fallback.follow_t, fallback.curve_preset);
     }
 
-    const react_k = Math.max(-1, Math.min(1, readNumber(channel.react_k ?? channel.gain, fallback.react_k)));
+    const react_k = Math.max(-3, Math.min(3, readNumber(channel.react_k ?? channel.gain, fallback.react_k)));
     const follow_t = Math.max(0, readNumber(channel.follow_t, fallback.follow_t));
     const curve = curveFromUnknown(channel.curve, fallback.curve);
     const curve_preset = normalizePreset(channel.curve_preset ?? fallback.curve_preset);
@@ -201,8 +197,6 @@ export function normalizeHeroCameraConfig(
         cam_follow_curve_preset: normalizePreset(raw.cam_follow_curve_preset ?? defaults.cam_follow_curve_preset),
         force_follow: {
             enable: !!forceRaw.enable,
-            debug: !!forceRaw.debug,
-            vector_scale: Math.max(0, readNumber(forceRaw.vector_scale, defaults.force_follow.vector_scale)),
             self: normalizeHeroCameraForceChannelConfig(forceRaw.self, defaults.force_follow.self),
             world: normalizeHeroCameraForceChannelConfig(worldForceRaw, defaults.force_follow.world),
         },

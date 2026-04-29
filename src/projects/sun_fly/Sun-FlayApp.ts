@@ -17,6 +17,7 @@ import { options } from './options';
 
 import { AmbientLight, CircleGeometry, Clock, Color, DirectionalLight, DoubleSide, Group, Light, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Raycaster, Scene, ShaderMaterial, SpotLight, TextureLoader, Vector2, Vector3, Vector4 } from 'three';
 import { Hero } from './Components/Hero/Hero';
+import { createHeroByCharacter } from './Components/Characters/CharacterRegistry';
 import { TabApi } from 'tweakpane';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
 import { PencilLinesPass } from './Effects/PencilLines/PencilLinesPass';
@@ -38,9 +39,9 @@ import Particle from './Components/Particle';
 import AssetLoader_sf from './AssetLoader_sf';
 import { addTexture, textures } from '../../base/TextureLoader';
 import Grass from './Components/Grass/Grass';
-import { Threes } from './Components/Three/Threes';
 import { WorldField } from './Components/WorldField/WorldField';
 import { WorldFieldDebugView } from './Components/WorldField/WorldFieldDebugView';
+import { WorldVisualLab } from './Components/WorldVisualLab/WorldVisualLab';
 import { FieldDebugSystem } from './Physics/FieldDebugSystem';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass';
 import { fullScreen } from '../../helper/WebFunc';
@@ -57,7 +58,7 @@ export default class SunFlyApp extends BaseApp {
 		return [
 			this.morph_mesh = new MorphMesh(this.worldField),
 			this.worldFieldDebug = new WorldFieldDebugView(this.worldField),
-			this.hero = new Hero(),
+			this.hero = createHeroByCharacter(),
 			this.fieldDebug = new FieldDebugSystem(
 				this.worldField,
 				() => this.hero?.getFieldProfile() ?? null,
@@ -69,7 +70,7 @@ export default class SunFlyApp extends BaseApp {
 			this.skyBox = new SkyBox(),
 			this.cloudSkyBox = new CloudSkyBox(),
 			this.grass = new Grass(),
-			this.threes = new Threes(),
+			this.worldVisualLab = new WorldVisualLab(this.worldField),
 		]
 	}
 	morph_mesh: MorphMesh | null;
@@ -82,7 +83,7 @@ export default class SunFlyApp extends BaseApp {
 	skyBox: SkyBox | null;
 	cloudSkyBox: CloudSkyBox | null;
 	grass: Grass | null;
-	threes: Threes | null;
+	worldVisualLab: WorldVisualLab | null;
 
 
 
@@ -149,6 +150,7 @@ export default class SunFlyApp extends BaseApp {
 			this.skyBox && this.mainGroup.add(this.skyBox);
 			this.cloudSkyBox && this.mainGroup.add(this.cloudSkyBox);
 			this.grass && this.mainGroup.add(this.grass.initWeed(mainChunkSize));
+			this.worldVisualLab && this.mainGroup.add(this.worldVisualLab);
 
 		} catch (ex) {
 			console.log(ex);
@@ -186,10 +188,13 @@ export default class SunFlyApp extends BaseApp {
 
 		this.param.processLoader();
 		AssetLoader_sf.load(() => {
-			let gltf_bird = AssetLoader_sf.assets["bird"];
-			this.hero?.loadModel(gltf_bird)
-
-			this.threes && this.mainGroup.add(this.threes.loadModel(this.morph_mesh));
+			const assetName = this.hero?.getCharacterAssetName() ?? "bird";
+			const characterAsset = AssetLoader_sf.assets[assetName] ?? AssetLoader_sf.assets["bird"];
+			if (characterAsset) {
+				this.hero?.loadModel(characterAsset);
+			} else {
+				console.warn(`[SunFlyApp] character asset is not loaded: ${assetName}`);
+			}
 
 			// this.scene.traverse((obj) => {
 			// 	//@ts-ignore
@@ -204,6 +209,7 @@ export default class SunFlyApp extends BaseApp {
 
 
 			this.param.processLoader(true);
+			AssetLoader_sf.preloadBackground();
 		})
 
 
@@ -235,7 +241,7 @@ export default class SunFlyApp extends BaseApp {
 		this.grass?.dispose?.();
 		this.skyBox?.dispose?.();
 		this.cloudSkyBox?.dispose?.();
-		this.threes?.dispose?.();
+		this.worldVisualLab?.dispose?.();
 		this.worldField?.dispose?.();
 		this._simTimeline?.disposeUI();
 
@@ -243,7 +249,7 @@ export default class SunFlyApp extends BaseApp {
 		SkyBox.guiFolder = null;
 		CloudSkyBox.guiFolder = null;
 		Grass.guiFolder = null;
-		Threes.guiFolder = null;
+		WorldVisualLab.guiFolder = null;
 		WorldField.guiFolder = null;
 		options._inited = false;
 
@@ -285,7 +291,7 @@ export default class SunFlyApp extends BaseApp {
 		this.grass?.initGUI();
 
 
-		this.threes?.initGUI();
+		this.worldVisualLab?.initGUI();
 		this._simTimeline?.initGUI({
 			gui: this.options.gui,
 			canvasParent: this.canvas?.parentElement ?? null,
@@ -558,7 +564,13 @@ export default class SunFlyApp extends BaseApp {
 		this.worldFieldDebug?.update();
 		this.fieldDebug?.update();
 
-		this.threes?.update(frameDelta, frameElapsed, this.morph_mesh);
+		this.worldVisualLab?.update(
+			frameDelta,
+			frameElapsed,
+			this.morph_mesh,
+			this.hero?.posHero ?? null,
+			this.hero?.getSkyMotionVelocity?.() ?? null,
+		);
 		if (simFrame.warmupSteps > 0 && this.hero && this.morph_mesh && this.grass) {
 			const warmCount = Math.max(0, Math.floor(simFrame.warmupSteps));
 			for (let i = 0; i < warmCount; i++) {

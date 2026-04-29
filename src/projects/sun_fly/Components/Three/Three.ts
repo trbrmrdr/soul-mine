@@ -30,6 +30,7 @@ export default class Three extends Group {
 
 	dPos = new Vector3()
 	private _windowSize = Three.DEFAULT_FIELD_SIZE;
+	private _fullScaleWindowSize = Three.DEFAULT_FIELD_SIZE;
 
 	base_scale = 0.4
 	// sizeArray[i] = Math.random()
@@ -217,22 +218,28 @@ export default class Three extends Group {
 		return this;
 	}
 
+	setFullScaleWindow(size: number) {
+		this._fullScaleWindowSize = Math.max(1, Number(size) || 1);
+		return this;
+	}
+
 	setLocalPosition(x: number, z: number) {
 		this.dPos.set(x, 0, z);
 		return this;
 	}
 
-	update(delta, morphMesh: MorphMesh, scale) {
+	update(delta, morphMesh: MorphMesh, scale, rootOffset = 0) {
 		this.mixer?.update(delta);
 		const fieldSize = Math.max(1, Number(this._windowSize) || Number(morphMesh.worldField.chunkConfig.chunkSize) || 1);
+		const fullScaleSize = Math.max(1, Math.min(Number(this._fullScaleWindowSize) || fieldSize, fieldSize));
 		const halfField = fieldSize * 0.5;
+		const halfFullScale = fullScaleSize * 0.5;
 
 		// Дерево должно быть жёстко привязано к полю поверхности.
 		// Любой множитель параллакса на CPU-позиции даёт рассинхрон с MorphMesh.
 		let pos = this.dPos.clone().add(morphMesh.getFieldShiftWorld())
 
-		let prc_plane = fract((pos.x + halfField) / fieldSize);
-		pos.x = prc_plane * fieldSize - halfField
+		pos.x = fract((pos.x + halfField) / fieldSize) * fieldSize - halfField
 		pos.z = fract((pos.z + halfField) / fieldSize) * fieldSize - halfField
 
 		// pos.x = halfField - 0.1;
@@ -247,18 +254,16 @@ export default class Three extends Group {
 		// console.log(pos_1, pos, morphMesh.position, this.oxy_three)
 
 		pos = pos.sub(this.oxy_three)
+		pos.y += rootOffset;
 
-
-		const prc_plane_sm = smoothstep(1. - prc_plane, 0, 0.07);
-		var scale_y = easeInCubic(prc_plane_sm);
-		// console.log(1. - prc_plane, prc_plane_sm, scale_y)
+		const edgeDistance = Math.max(Math.abs(pos.x - morphMesh.position.x), Math.abs(pos.z - morphMesh.position.z));
+		const fadeSpan = Math.max(0.0001, halfField - halfFullScale);
+		const edgeFade = smoothstep((halfField - edgeDistance) / fadeSpan, 0, 1);
+		const scaleEase = easeInCubic(edgeFade);
 
 		this.base_scale = scale;
 		// @ts-ignore
-		this.scene.scale.set(scale, scale, scale)
-
-		scale_y = this.base_scale * scale_y;
-		this.scene.scale.setY(scale_y)
+		this.scene.scale.set(scale * scaleEase, scale * scaleEase, scale * scaleEase)
 		// this.scene.scale.set(scale_y,scale_y,scale_y)
 
 		// if (prc_plane >= 0.999) {

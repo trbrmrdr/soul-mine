@@ -32,6 +32,24 @@ export type HeroCameraMotionState = {
     totalVelocity: Vector3;
 };
 
+export type HeroMotionAnimationState = {
+    grounded: boolean;
+    flying: boolean;
+    takingOff: boolean;
+    airImpulse: boolean;
+    rising: boolean;
+    diving: boolean;
+    braking: boolean;
+    movingForward: boolean;
+    movingBackward: boolean;
+    strafeLeft: boolean;
+    strafeRight: boolean;
+    turnLeft: boolean;
+    turnRight: boolean;
+    speed01: number;
+    airTime: number;
+};
+
 export type HeroMotionConfig = {
     spawn: {
         position: Vector3;

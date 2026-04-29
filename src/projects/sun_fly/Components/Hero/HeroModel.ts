@@ -13,6 +13,7 @@ import {
     SphereGeometry,
     Vector3
 } from "three";
+import { LoopOnce, LoopRepeat } from "three";
 import { FolderApi } from "tweakpane";
 
 import { options } from "../../options";
@@ -195,6 +196,33 @@ export class HeroModel {
         this._syncAxesVisible();
     }
 
+    loadConfigFromOptions() {
+        const next = this._createNormalizedConfig(
+            options.Read("hero_confModel", this.conf, true),
+        );
+        this.conf.mount.position.copy(next.mount.position);
+        this.conf.mount.rotation.copy(next.mount.rotation);
+        this.conf.mount.scale = next.mount.scale;
+        this._applyTransform();
+        this._syncAxesVisible();
+    }
+
+    applyMountConfig(source: Partial<HeroModelMountConfig> | null | undefined, save = false) {
+        if (!source) return;
+
+        if (source.position) {
+            this.conf.mount.position.copy(objV3Get(source.position));
+        }
+        if (source.rotation) {
+            this.conf.mount.rotation.copy(objV3Get(source.rotation));
+        }
+        if (source.scale != null) {
+            this.conf.mount.scale = Math.max(0.001, Number(source.scale) || this.conf.mount.scale);
+        }
+
+        this.refresh(save);
+    }
+
     save() {
         this._normalizeConfigInPlace();
         this._saveConfig();
@@ -210,20 +238,34 @@ export class HeroModel {
         this._applyYaw();
     }
 
-    setAction(name = "Bird|fly_B2") {
-        let nextAction = this._animationActions.get(name) ?? null;
+    setAction(name = "", fade = 0.35, reset = false, loop = true) {
+        let nextAction = name ? this._animationActions.get(name) ?? null : null;
         if (!nextAction) {
             const first = this._animationActions.values().next();
             nextAction = first.done ? null : first.value;
         }
 
-        if (!nextAction || nextAction === this._activeAction) return;
+        if (!nextAction) return;
+        if (nextAction === this._activeAction) {
+            if (!reset) return;
+            this._activeAction.enabled = true;
+            this._activeAction.setLoop(loop ? LoopRepeat : LoopOnce, loop ? Infinity : 1);
+            this._activeAction.clampWhenFinished = !loop;
+            this._activeAction.reset();
+            this._activeAction.play();
+            return;
+        }
 
         this._lastAction = this._activeAction;
         this._activeAction = nextAction;
-        this._lastAction?.fadeOut(1);
-        this._activeAction.reset();
-        this._activeAction.fadeIn(1);
+        this._lastAction?.fadeOut(fade);
+        this._activeAction.enabled = true;
+        this._activeAction.setLoop(loop ? LoopRepeat : LoopOnce, loop ? Infinity : 1);
+        this._activeAction.clampWhenFinished = !loop;
+        if (reset) {
+            this._activeAction.reset();
+        }
+        this._activeAction.fadeIn(fade);
         this._activeAction.play();
     }
 

@@ -16,6 +16,16 @@ export default class BaseOptions {
     static tweakpaneStateManager = null
     static _guiPointerActive = false
     static _guiInteractionCleanup: (() => void) | null = null
+    static characterConfigId: string | null = null
+    static readonly characterConfigStorageKey = "character_skin"
+    static readonly characterScopedStorageKeys = new Set<string>([
+        "confHero",
+        "confCamera",
+        "hero_confModel",
+        "hero_light_param",
+        "character_animation_config",
+        TWEAKPANE_STATE_STORAGE_KEY,
+    ])
 
     static camera = null
     static cubicbezier = null
@@ -121,26 +131,104 @@ export default class BaseOptions {
     }
 
     static SGet(key, defVal: any = null, global = false) {
-        return S.Get(key, defVal, global ? null : this.mainKey);
+        return S.Get(key, defVal, global ? null : this.getStorageMainKey(key));
     }
     static SSet(key: any, defVal: any, global = false) {
-        return S.Set(key, defVal, global ? null : this.mainKey);
+        return S.Set(key, defVal, global ? null : this.getStorageMainKey(key));
     }
 
     static Set(key, val: any, global = false) {
-        return SS.Set(key, val, global ? null : this.mainKey)
+        return SS.Set(key, val, global ? null : this.getStorageMainKey(key))
     }
     static Get(key, val: any, global = false) {
-        return SS.Get(key, val, global ? null : this.mainKey)
+        return SS.Get(key, val, global ? null : this.getStorageMainKey(key))
     }
     static Read(key: string, defObj: Object, resave = false, global = false): any {
-        return SS.Read(key, defObj, resave, global ? null : this.mainKey)
+        return SS.Read(key, defObj, resave, global ? null : this.getStorageMainKey(key))
     }
     static writeLocalStorage(data) {
         SS.writeLocalStorage(data, this.mainKey);
     }
     static getSaves() {
         return SS.getLocalStorage(this.mainKey)
+    }
+
+    static getCharacterConfigId(defaultId = "bird") {
+        if (this.characterConfigId) return this.characterConfigId;
+        return String(SS.Get(this.characterConfigStorageKey, defaultId, this.mainKey) || defaultId);
+    }
+
+    static useCharacterConfig(id: string, seed: Record<string, any> = {}) {
+        const nextId = this.normalizeCharacterConfigId(id);
+        this.seedCharacterConfig(nextId, seed);
+        this.characterConfigId = nextId;
+        SS.Set(this.characterConfigStorageKey, nextId, this.mainKey);
+        return nextId;
+    }
+
+    static getStorageMainKey(key: string) {
+        if (!this.characterConfigId || !this.characterScopedStorageKeys.has(String(key))) {
+            return this.mainKey;
+        }
+        return this.getCharacterStorageMainKey(this.characterConfigId);
+    }
+
+    static getCharacterStorageMainKey(id = this.characterConfigId || "bird") {
+        return `${this.mainKey}-character-${this.normalizeCharacterConfigId(id)}`;
+    }
+
+    private static normalizeCharacterConfigId(id: string) {
+        const raw = String(id || "bird").trim().toLowerCase();
+        return raw.replace(/[^a-z0-9_-]+/g, "_") || "bird";
+    }
+
+    private static seedCharacterConfig(id: string, seed: Record<string, any> = {}) {
+        const targetMainKey = this.getCharacterStorageMainKey(id);
+        const keys = new Set<string>([
+            ...Array.from(this.characterScopedStorageKeys),
+            ...Object.keys(seed),
+        ]);
+
+        keys.forEach((key) => {
+            if (this.hasLocalStorageKey(key, targetMainKey)) return;
+
+            const activeMainKey = this.characterConfigId
+                ? this.getCharacterStorageMainKey(this.characterConfigId)
+                : null;
+            const activeValue = activeMainKey && activeMainKey !== targetMainKey
+                ? this.getRawLocalStorageValue(key, activeMainKey)
+                : null;
+            if (activeValue != null) {
+                this.setRawLocalStorageValue(key, activeValue, targetMainKey);
+                return;
+            }
+
+            const baseValue = this.getRawLocalStorageValue(key, this.mainKey);
+            if (baseValue != null) {
+                this.setRawLocalStorageValue(key, baseValue, targetMainKey);
+                return;
+            }
+
+            if (Object.prototype.hasOwnProperty.call(seed, key)) {
+                SS.Set(key, seed[key], targetMainKey);
+            }
+        });
+    }
+
+    private static makeStorageKey(key: string, mainKey = this.mainKey) {
+        return mainKey ? `${mainKey}-${key}` : key;
+    }
+
+    private static hasLocalStorageKey(key: string, mainKey = this.mainKey) {
+        return localStorage.getItem(this.makeStorageKey(key, mainKey)) !== null;
+    }
+
+    private static getRawLocalStorageValue(key: string, mainKey = this.mainKey) {
+        return localStorage.getItem(this.makeStorageKey(key, mainKey));
+    }
+
+    private static setRawLocalStorageValue(key: string, value: string, mainKey = this.mainKey) {
+        localStorage.setItem(this.makeStorageKey(key, mainKey), value);
     }
 
     static clearCache(force: boolean = false, mainKey = this.mainKey) {

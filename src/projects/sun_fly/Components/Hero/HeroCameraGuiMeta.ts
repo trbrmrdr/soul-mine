@@ -22,7 +22,7 @@ export const HERO_CAMERA_FOLLOW_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "cam_follow_t",
-        desc: "Время реакции базового оператора. Это основной follow, Force Follow его не заменяет, а только добавляет поверх.",
+        desc: "Время реакции базового оператора и финального camera-flow. Итоговая камера идёт к уже посчитанной позиции через эту плавность.",
     },
     {
         name: "cam_curve / cam_curve4",
@@ -94,11 +94,11 @@ export const HERO_CAMERA_COLLISION_DIAG_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "diag_log",
-        desc: "Пишет в console только события выше diag_threshold или reset состояния. Включать временно.",
+        desc: "Пишет в console только крупные события выше diag_threshold. Графики продолжают обновляться каждый кадр.",
     },
     {
         name: "diag_threshold",
-        desc: "Порог скачка в world-space, после которого событие считается подозрительным.",
+        desc: "Порог скачка в world-space для console-log. Для защиты FPS console не пишет события ниже 0.02.",
     },
     {
         name: "raw / response / final",
@@ -110,6 +110,7 @@ export const HERO_CAMERA_COLLISION_DIAG_MONITORS: MonitorListItem[] = [
     { key: "raw_jump", label: "raw_jump", view: "graph", min: 0, max: 1 },
     { key: "response_jump", label: "response_jump", view: "graph", min: 0, max: 1 },
     { key: "final_jump", label: "final_jump", view: "graph", min: 0, max: 1 },
+    { key: "final_clamp_jump", label: "final_clamp", view: "graph", min: 0, max: 1 },
     { key: "raw_to_response", label: "raw_to_response", view: "graph", min: 0, max: 1 },
     { key: "response_to_final", label: "response_to_final", view: "graph", min: 0, max: 1 },
     { key: "reset", label: "reset", view: "graph", min: 0, max: 1 },
@@ -126,30 +127,22 @@ export const HERO_CAMERA_COLLISION_DIAG_MONITORS: MonitorListItem[] = [
 export const HERO_CAMERA_FORCE_INFO: ConfigDescriptionItem[] = [
     {
         name: "enable",
-        desc: "Включает дополнительный слой реакции камеры поверх базового Follow.",
-    },
-    {
-        name: "debug",
-        desc: "Показывает debug-векторы force-follow в сцене, когда раскрыта группа Camera.",
-    },
-    {
-        name: "vector_scale",
-        desc: "Масштаб debug-векторов force-follow в world-space.",
+        desc: "Старый Force Follow временно отключён в runtime. Переключатель сохранён, чтобы не ломать конфиги и GUI.",
     },
     {
         name: "model",
-        desc: "Base Follow остаётся главным оператором. Self и World только добавляют временное смещение поверх базовой орбиты.",
+        desc: "Следующая версия будет новым overlay-оператором: source -> target offset -> current offset, без жёстких скачков.",
     },
 ];
 
 export const HERO_CAMERA_FORCE_SELF_INFO: ConfigDescriptionItem[] = [
     {
         name: "react_k",
-        desc: "Доля реакции на собственное действие героя в диапазоне -1..1. Плюс тянет по движению, минус даёт обратную фазу.",
+        desc: "Коэффициент реакции на собственное действие героя в диапазоне -3..3. Плюс тянет по движению, минус даёт обратную фазу.",
     },
     {
         name: "follow_t",
-        desc: "Время, за которое self-канал догоняет уже вычисленное смещение. На амплитуду не влияет.",
+        desc: "Время затухания self-импульса. На амплитуду не влияет.",
     },
     {
         name: "self_curve / self_curve4",
@@ -160,11 +153,11 @@ export const HERO_CAMERA_FORCE_SELF_INFO: ConfigDescriptionItem[] = [
 export const HERO_CAMERA_FORCE_WORLD_INFO: ConfigDescriptionItem[] = [
     {
         name: "react_k",
-        desc: "Доля реакции на изменение движения героя от мира и поверхности в диапазоне -1..1. Минус даёт задержку в противофазе.",
+        desc: "Коэффициент реакции на изменение движения героя от мира и поверхности в диапазоне -3..3. Минус даёт задержку в противофазе.",
     },
     {
         name: "follow_t",
-        desc: "Время, за которое world-канал догоняет своё смещение. На амплитуду не влияет.",
+        desc: "Время затухания world-импульса. На амплитуду не влияет.",
     },
     {
         name: "world_curve / world_curve4",
@@ -172,7 +165,7 @@ export const HERO_CAMERA_FORCE_WORLD_INFO: ConfigDescriptionItem[] = [
     },
 ];
 
-export const HERO_CAMERA_FORCE_DEBUG_INFO: ConfigDescriptionItem[] = [
+export const HERO_CAMERA_FORCE_TOTAL_INFO: ConfigDescriptionItem[] = [
     {
         name: "self_*",
         desc: "Текущее значение входного self-вектора и его амплитуда.",
@@ -201,7 +194,7 @@ export const HERO_CAMERA_FORCE_WORLD_MONITORS: MonitorListItem[] = [
     { key: "world_z", label: "world_z", format: (v: number) => v.toFixed(3) },
 ];
 
-export const HERO_CAMERA_FORCE_DEBUG_MONITORS: MonitorListItem[] = [
+export const HERO_CAMERA_FORCE_TOTAL_MONITORS: MonitorListItem[] = [
     { key: "offset_mag", label: "offset_mag", view: "graph", min: 0, max: 2 },
     { key: "offset_x", label: "offset_x", format: (v: number) => v.toFixed(3) },
     { key: "offset_y", label: "offset_y", format: (v: number) => v.toFixed(3) },

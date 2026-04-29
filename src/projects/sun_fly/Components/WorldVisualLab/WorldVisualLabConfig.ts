@@ -1,0 +1,276 @@
+import { normalizeChSize } from "../../config";
+
+export type WorldVisualLabConfig = {
+    enabled: boolean;
+    debug: boolean;
+    space: {
+        follow_flow: boolean;
+    };
+    clouds: {
+        enabled: boolean;
+        surface_enabled: boolean;
+        ch_size: number;
+        fade_ch_size: number;
+        count: number;
+        surface_resolution: number;
+        min_height: number;
+        max_height: number;
+        spread: number;
+        size: number;
+        opacity: number;
+        surface_opacity: number;
+        noise_scale: number;
+        speed: number;
+        cover: number;
+        softness: number;
+        detail: number;
+        warp: number;
+        volume_steps: number;
+        light: number;
+        shadow: number;
+        edge_softness: number;
+    };
+    dust: {
+        enabled: boolean;
+        ch_size: number;
+        fade_ch_size: number;
+        count: number;
+        min_height: number;
+        max_height: number;
+        spread: number;
+        size: number;
+        opacity: number;
+        drift: number;
+        react_radius: number;
+        react_strength: number;
+        burst_strength: number;
+        rise: number;
+        color_mix: number;
+        near_light: number;
+        near_size: number;
+        ion_size: number;
+    };
+    jellyfish: {
+        enabled: boolean;
+        ch_size: number;
+        fade_ch_size: number;
+        count: number;
+        min_height: number;
+        max_height: number;
+        spread: number;
+        scale: number;
+        speed: number;
+        bob: number;
+        flow_follow: number;
+        opacity: number;
+        alpha_test: number;
+        depth_write: boolean;
+        physical_glass: boolean;
+        purple: boolean;
+        moon: boolean;
+    };
+    trees: {
+        enabled: boolean;
+        ch_size: number;
+        fade_ch_size: number;
+        count: number;
+        spread: number;
+        scale: number;
+        root_offset: number;
+    };
+};
+
+const clampNumber = (value: unknown, fallback: number, min: number, max: number) => {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, n));
+};
+
+const clampInt = (value: unknown, fallback: number, min: number, max: number) => {
+    return Math.floor(clampNumber(value, fallback, min, max));
+};
+
+const clampFadeChSize = (value: unknown, fallback: number) => clampInt(value, fallback, 0, 31);
+
+export function createWorldVisualLabConfig(): WorldVisualLabConfig {
+    return {
+        enabled: false,
+        debug: true,
+        space: {
+            follow_flow: true,
+        },
+        clouds: {
+            enabled: true,
+            surface_enabled: true,
+            ch_size: 3,
+            fade_ch_size: 2,
+            count: 96,
+            surface_resolution: 28,
+            min_height: 4,
+            max_height: 16,
+            spread: 0.92,
+            size: 2.8,
+            opacity: 0.42,
+            surface_opacity: 0.18,
+            noise_scale: 42,
+            speed: 0.026,
+            cover: 0.42,
+            softness: 0.24,
+            detail: 0.38,
+            warp: 0.55,
+            volume_steps: 5,
+            light: 0.72,
+            shadow: 0.42,
+            edge_softness: 0.22,
+        },
+        dust: {
+            enabled: true,
+            ch_size: 3,
+            fade_ch_size: 2,
+            count: 1200,
+            min_height: 1.2,
+            max_height: 12,
+            spread: 1,
+            size: 0.34,
+            opacity: 0.58,
+            drift: 0.48,
+            react_radius: 18,
+            react_strength: 1.35,
+            burst_strength: 1.6,
+            rise: 1.2,
+            color_mix: 1,
+            near_light: 0.72,
+            near_size: 0.35,
+            ion_size: 2.8,
+        },
+        jellyfish: {
+            enabled: false,
+            ch_size: 3,
+            fade_ch_size: 2,
+            count: 8,
+            min_height: 2.5,
+            max_height: 18,
+            spread: 0.9,
+            scale: 2.2,
+            speed: 0.16,
+            bob: 0.65,
+            flow_follow: 0.05,
+            opacity: 0.72,
+            alpha_test: 0.02,
+            depth_write: false,
+            physical_glass: false,
+            purple: true,
+            moon: true,
+        },
+        trees: {
+            enabled: true,
+            ch_size: 3,
+            fade_ch_size: 2,
+            count: 20,
+            spread: 1,
+            scale: 1,
+            root_offset: 0,
+        },
+    };
+}
+
+export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfig> | null | undefined): WorldVisualLabConfig {
+    const defaults = createWorldVisualLabConfig();
+    const source = (input ?? {}) as any;
+    const space = (source.space ?? {}) as any;
+    const clouds = (source.clouds ?? {}) as any;
+    const dust = (source.dust ?? {}) as any;
+    const jellyfish = (source.jellyfish ?? {}) as any;
+    const trees = (source.trees ?? {}) as any;
+    const legacyCloudMin = clouds.min_height ?? Math.max(0, Number(clouds.height ?? defaults.clouds.min_height) - Number(clouds.height_variation ?? 0));
+    const legacyCloudMax = clouds.max_height ?? Number(clouds.height ?? defaults.clouds.max_height) + Number(clouds.height_variation ?? 0);
+    const legacyDustMin = dust.min_height ?? Math.max(0, Number(dust.height ?? defaults.dust.min_height));
+    const legacyDustMax = dust.max_height ?? Number(dust.height ?? defaults.dust.max_height) + Number(dust.height_variation ?? 0);
+    const cloudMin = clampNumber(legacyCloudMin, defaults.clouds.min_height, 0, 300);
+    const cloudMax = Math.max(cloudMin, clampNumber(legacyCloudMax, defaults.clouds.max_height, 0, 300));
+    const dustMin = clampNumber(legacyDustMin, defaults.dust.min_height, 0, 300);
+    const dustMax = Math.max(dustMin, clampNumber(legacyDustMax, defaults.dust.max_height, 0, 300));
+
+    return {
+        enabled: source.enabled === true,
+        debug: source.debug !== false,
+        space: {
+            follow_flow: space.follow_flow !== false,
+        },
+        clouds: {
+            enabled: clouds.enabled !== false,
+            surface_enabled: clouds.surface_enabled !== false,
+            ch_size: normalizeChSize(clouds.ch_size, defaults.clouds.ch_size),
+            fade_ch_size: clampFadeChSize(clouds.fade_ch_size, defaults.clouds.fade_ch_size),
+            count: clampInt(clouds.count, defaults.clouds.count, 1, 5000),
+            surface_resolution: clampInt(clouds.surface_resolution, defaults.clouds.surface_resolution, 2, 160),
+            min_height: cloudMin,
+            max_height: cloudMax,
+            spread: clampNumber(clouds.spread, defaults.clouds.spread, 0.05, 1),
+            size: clampNumber(clouds.size, defaults.clouds.size, 0.01, 100),
+            opacity: clampNumber(clouds.opacity, defaults.clouds.opacity, 0, 1),
+            surface_opacity: clampNumber(clouds.surface_opacity, defaults.clouds.surface_opacity, 0, 1),
+            noise_scale: clampNumber(clouds.noise_scale, defaults.clouds.noise_scale, 1, 500),
+            speed: clampNumber(clouds.speed, defaults.clouds.speed, 0, 3),
+            cover: clampNumber(clouds.cover, defaults.clouds.cover, 0, 1),
+            softness: clampNumber(clouds.softness, defaults.clouds.softness, 0.001, 1),
+            detail: clampNumber(clouds.detail, defaults.clouds.detail, 0, 2),
+            warp: clampNumber(clouds.warp, defaults.clouds.warp, 0, 5),
+            volume_steps: clampInt(clouds.volume_steps, defaults.clouds.volume_steps, 1, 7),
+            light: clampNumber(clouds.light, defaults.clouds.light, 0, 3),
+            shadow: clampNumber(clouds.shadow, defaults.clouds.shadow, 0, 2),
+            edge_softness: clampNumber(clouds.edge_softness, defaults.clouds.edge_softness, 0.001, 1),
+        },
+        dust: {
+            enabled: dust.enabled !== false,
+            ch_size: normalizeChSize(dust.ch_size, defaults.dust.ch_size),
+            fade_ch_size: clampFadeChSize(dust.fade_ch_size, defaults.dust.fade_ch_size),
+            count: clampInt(dust.count, defaults.dust.count, 1, 20000),
+            min_height: dustMin,
+            max_height: dustMax,
+            spread: clampNumber(dust.spread, defaults.dust.spread, 0.05, 1),
+            size: clampNumber(dust.size, defaults.dust.size, 0.01, 20),
+            opacity: clampNumber(dust.opacity, defaults.dust.opacity, 0, 1),
+            drift: clampNumber(dust.drift, defaults.dust.drift, 0, 5),
+            react_radius: clampNumber(dust.react_radius, defaults.dust.react_radius, 0, 200),
+            react_strength: clampNumber(dust.react_strength, defaults.dust.react_strength, 0, 10),
+            burst_strength: clampNumber(dust.burst_strength, defaults.dust.burst_strength, 0, 10),
+            rise: clampNumber(dust.rise, defaults.dust.rise, 0, 10),
+            color_mix: clampNumber(dust.color_mix, defaults.dust.color_mix, 0, 1),
+            near_light: clampNumber(dust.near_light, defaults.dust.near_light, 0, 3),
+            near_size: clampNumber(dust.near_size, defaults.dust.near_size, 0, 10),
+            ion_size: clampNumber(dust.ion_size, defaults.dust.ion_size, 0, 10),
+        },
+        jellyfish: {
+            enabled: jellyfish.enabled === true,
+            ch_size: normalizeChSize(jellyfish.ch_size, defaults.jellyfish.ch_size),
+            fade_ch_size: clampFadeChSize(jellyfish.fade_ch_size, defaults.jellyfish.fade_ch_size),
+            count: clampInt(jellyfish.count, defaults.jellyfish.count, 0, 64),
+            min_height: clampNumber(jellyfish.min_height, defaults.jellyfish.min_height, 0, 300),
+            max_height: Math.max(
+                clampNumber(jellyfish.min_height, defaults.jellyfish.min_height, 0, 300),
+                clampNumber(jellyfish.max_height, defaults.jellyfish.max_height, 0, 300)
+            ),
+            spread: clampNumber(jellyfish.spread, defaults.jellyfish.spread, 0.05, 1),
+            scale: clampNumber(jellyfish.scale, defaults.jellyfish.scale, 0.001, 100),
+            speed: clampNumber(jellyfish.speed, defaults.jellyfish.speed, 0, 10),
+            bob: clampNumber(jellyfish.bob, defaults.jellyfish.bob, 0, 20),
+            flow_follow: clampNumber(jellyfish.flow_follow, defaults.jellyfish.flow_follow, 0, 5),
+            opacity: clampNumber(jellyfish.opacity, defaults.jellyfish.opacity, 0, 1),
+            alpha_test: clampNumber(jellyfish.alpha_test, defaults.jellyfish.alpha_test, 0, 1),
+            depth_write: jellyfish.depth_write === true,
+            physical_glass: jellyfish.physical_glass === true,
+            purple: jellyfish.purple !== false,
+            moon: jellyfish.moon !== false,
+        },
+        trees: {
+            enabled: trees.enabled !== false,
+            ch_size: normalizeChSize(trees.ch_size, defaults.trees.ch_size),
+            fade_ch_size: clampFadeChSize(trees.fade_ch_size, defaults.trees.fade_ch_size),
+            count: clampInt(trees.count, defaults.trees.count, 0, 1000),
+            spread: clampNumber(trees.spread, defaults.trees.spread, 0.05, 1),
+            scale: clampNumber(trees.scale, defaults.trees.scale, 0, 5),
+            root_offset: clampNumber(trees.root_offset, defaults.trees.root_offset, -2, 2),
+        },
+    };
+}

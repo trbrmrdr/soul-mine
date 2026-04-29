@@ -9,7 +9,8 @@ import { BaseHero } from "./BaseHero";
 import { HeroCamera } from "./HeroCamera";
 import { HeroModel } from "./HeroModel";
 import { HeroMotion } from "./HeroMotion";
-import { GrassInteractionState, HeroFieldDebugFocusState, HeroMotionDebugVector } from "./HeroMotionTypes";
+import { CharacterProfile } from "../Characters/CharacterProfile";
+import { GrassInteractionState, HeroFieldDebugFocusState, HeroMotionAnimationState, HeroMotionDebugVector } from "./HeroMotionTypes";
 
 export type { MotionMode, GrassInteractionState, HeroCameraMotionState } from "./HeroMotion";
 
@@ -35,6 +36,7 @@ export class Hero extends BaseHero {
     private _surfaceDebugObj: Group | null = null;
     private _lightFolder: FolderApi | null = null;
     private _startWork = Date.now();
+    protected _characterProfile: CharacterProfile | null = null;
 
     static guiFolder: FolderApi | null = null
 
@@ -124,6 +126,45 @@ export class Hero extends BaseHero {
         });
     }
 
+    setCharacterProfile(profile: CharacterProfile) {
+        this._characterProfile = profile;
+    }
+
+    getCharacterAssetName() {
+        return this._characterProfile?.assetName ?? "bird";
+    }
+
+    saveCharacterConfig() {
+        this._heroModel.save();
+        this._heroMotion.refresh(true);
+        this._heroCamera.refresh({
+            save: true,
+            focus: this._getFocusPoint(),
+            debugVisible: this._isDebugExpanded(),
+            resetCollision: false,
+        });
+        options.Set('hero_light_param', this.light_param);
+    }
+
+    loadCharacterConfigFromOptions() {
+        this.light_param = options.Read('hero_light_param', this.light_param, true);
+        this._heroModel.loadConfigFromOptions();
+        this._heroMotion.loadConfigFromOptions();
+        this._heroCamera.loadConfigFromOptions({
+            focus: this._getFocusPoint(),
+            debugVisible: this._isDebugExpanded(),
+        });
+        this.helperBox.from.position.copy(this.confHero.spawn.position);
+        this.helperBox.to.position.copy(this.confHero.spawn.position);
+        this._initLight();
+        this._heroCamera.refresh({
+            save: false,
+            focus: this._getFocusPoint(),
+            debugVisible: this._isDebugExpanded(),
+        });
+        options.gui?.refresh();
+    }
+
     dispose() {
         this._clearSurfaceDebug();
         this._heroCamera.dispose();
@@ -155,6 +196,10 @@ export class Hero extends BaseHero {
 
     private _isLightDebugExpanded() {
         return this._isDebugExpanded() && !!this._lightFolder?.expanded;
+    }
+
+    private _syncHeroCameraRemoteControl() {
+        this._heroCamera.setRemoteControlEnabled(!this.confCamera.enable && this.hasShift, this._cPoint, this.prevDown);
     }
 
     private _syncDebugVisibility() {
@@ -208,6 +253,7 @@ export class Hero extends BaseHero {
             getFocusPoint: () => this._getFocusPoint(),
         };
 
+        this.initCharacterGUI(Hero.guiFolder);
         this._heroCamera.initRootGUI(Hero.guiFolder, cameraGuiContext);
         this._heroMotion.initGUI(Hero.guiFolder);
         this._heroCamera.initGUI(Hero.guiFolder, cameraGuiContext);
@@ -230,6 +276,8 @@ export class Hero extends BaseHero {
 
         this._syncDebugVisibility();
     }
+
+    protected initCharacterGUI(_rootFolder: FolderApi) { }
 
     private _changeModelMount = () => {
         this._heroModel.refresh(true);
@@ -312,6 +360,7 @@ export class Hero extends BaseHero {
         this._heroModel.update(delta);
         this.light_group?.rotation.set(0, ((Date.now() - this._startWork) * 0.0005), 0);
         this._syncDebugVisibility();
+        this._syncHeroCameraRemoteControl();
 
         this._heroMotion.prepareFrame({
             heroPos: this.posHero,
@@ -352,17 +401,23 @@ export class Hero extends BaseHero {
         }
 
         this._updateSurfaceDebug(delta, frame.intersection, frame.normal);
+        this.updateCharacterAnimation(this._heroMotion.getAnimationState(), delta);
     }
 
+    protected updateCharacterAnimation(_state: HeroMotionAnimationState, _delta: number) { }
+
     protected onDown() {
+        this._syncHeroCameraRemoteControl();
         this._heroCamera.onDown(this._cPoint);
     }
 
     protected onUp() {
+        this._syncHeroCameraRemoteControl();
         this._heroCamera.onUp();
     }
 
     protected onMove() {
+        this._syncHeroCameraRemoteControl();
         this._heroCamera.onMove(this._cPoint);
     }
 
@@ -386,28 +441,11 @@ export class Hero extends BaseHero {
         return this._heroModel.conf;
     }
 
-    setAction(name = "Bird|fly_B2") {
-        // "Bird|fly_B1" - разгон - полэт -полёт
-        // "Bird|fly_B2" - лет и клювом гар и полёт - и разгон
-        // "Bird|fly_B3" - летит и летит - планирует
-        // "Bird|fly_B4" - летит и разгон - и доелтает чукта
-        // "Bird|fly_A1" - летит и клюв открыт
-        this._heroModel.setAction(name);
-        //"Bird|idle_A1" - просто стоит на пне и открыл ключ
-        //"Bird|idle_A2" - просто стоит на пне и открыл ключ
-        //"Bird|idle_С1" - просто стоит на пне  - закрыт клюв
-        //"Bird|idle_С2" - просто стоит на пне - закрыл открыл ключ
-
-        // "Bird|fly_start_C" - взлетает с колышка
-
-        // "Bird|fly_end_A" - останаливается и на колышек - но нужно удалить модлеь из клюва
+    setAction(name = "", fade?: number, reset?: boolean, loop?: boolean) {
+        this._heroModel.setAction(name, fade, reset, loop);
     }
 
-    protected onTurnLeft() {
-        this.setAction("Bird|fly_B_turn_L");
-    }
+    protected onTurnLeft() { }
 
-    protected onTurnRight() {
-        this.setAction("Bird|fly_B_turn_R");
-    }
+    protected onTurnRight() { }
 }

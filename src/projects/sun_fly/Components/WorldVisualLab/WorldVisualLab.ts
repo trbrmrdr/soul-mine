@@ -1,0 +1,1505 @@
+import {
+    AdditiveBlending,
+    AnimationMixer,
+    BackSide,
+    Box3,
+    Box3Helper,
+    BufferGeometry,
+    CanvasTexture,
+    DataTexture,
+    DoubleSide,
+    Float32BufferAttribute,
+    FrontSide,
+    Group,
+    LinearFilter,
+    Material,
+    Mesh,
+    MeshPhysicalMaterial,
+    Object3D,
+    Points,
+    PointsMaterial,
+    RepeatWrapping,
+    RGBAFormat,
+    ShaderMaterial,
+    Texture,
+    UnsignedByteType,
+    Vector3,
+} from "three";
+import { FolderApi } from "tweakpane";
+import { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
+import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils";
+
+import { addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
+import options from "../../options";
+import AssetLoader_sf from "../../AssetLoader_sf";
+import { normalizeChSize } from "../../config";
+import { getChunkWindowWidth } from "../ChunkHelper";
+import { MorphMesh } from "../MorphMesh/MorphMesh";
+import TreeObject from "../Three/Three";
+import { WorldField } from "../WorldField/WorldField";
+import {
+    createWorldVisualLabConfig,
+    normalizeWorldVisualLabConfig,
+    WorldVisualLabConfig,
+} from "./WorldVisualLabConfig";
+import {
+    WORLD_VISUAL_LAB_CLOUD_INFO,
+    WORLD_VISUAL_LAB_DUST_INFO,
+    WORLD_VISUAL_LAB_JELLYFISH_INFO,
+    WORLD_VISUAL_LAB_ROOT_INFO,
+    WORLD_VISUAL_LAB_SPACE_INFO,
+    WORLD_VISUAL_LAB_TREE_INFO,
+} from "./WorldVisualLabGuiMeta";
+
+const CONFIG_KEY = "world_visual_lab_config";
+
+function hash01(index: number, salt: number) {
+    const x = Math.sin(index * 127.1 + salt * 311.7) * 43758.5453123;
+    return x - Math.floor(x);
+}
+
+function softNoise2(x: number, z: number) {
+    const a = Math.sin(x * 0.071 + z * 0.043);
+    const b = Math.sin(x * 0.151 - z * 0.097 + 1.7) * 0.5;
+    const c = Math.cos(x * 0.031 + z * 0.179 + 4.1) * 0.25;
+    return (a + b + c) / 1.75;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number) {
+    const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(0.00001, edge1 - edge0)));
+    return t * t * (3 - 2 * t);
+}
+
+type JellyfishInstance = {
+    root: Object3D;
+    mixer: AnimationMixer | null;
+    baseX: number;
+    baseZ: number;
+    heightOffset: number;
+    bottomOffset: number;
+    baseScale: number;
+    seed: number;
+};
+
+type VisualLayerWindow = {
+    innerWidth: number;
+    outerWidth: number;
+    fadeWidth: number;
+};
+
+export class WorldVisualLab extends Group {
+    static guiFolder: FolderApi | null = null;
+    private static _softPointTexture: Texture | null = null;
+    private static _cloudNoiseTexture: Texture | null = null;
+    private static _cloudDitherTexture: Texture | null = null;
+
+    readonly worldField: WorldField;
+    config: WorldVisualLabConfig;
+
+    private _cloudPoints: Points | null = null;
+    private _cloudSurface: Mesh | null = null;
+    private _dustPoints: Points | null = null;
+    private readonly _jellyfishRoot = new Group();
+    private _jellyfish: JellyfishInstance[] = [];
+    private readonly _treeRoot = new Group();
+    private _trees: TreeObject[] = [];
+    private _treeModels: Array<{ name: string; gltf: GLTF }> = [];
+    private _boundsHelper: Box3Helper | null = null;
+    private _cloudLayoutKey = "";
+    private _dustLayoutKey = "";
+    private _jellyfishLayoutKey = "";
+    private _treeLayoutKey = "";
+    private readonly _tmpFlow = new Vector3();
+    private readonly _tmpPos = new Vector3();
+    private readonly _tmpHeroLocal = new Vector3();
+    private readonly _tmpAway = new Vector3();
+    private readonly _tmpColorA = new Vector3();
+    private readonly _tmpColorB = new Vector3();
+    private readonly _tmpColorC = new Vector3();
+    private readonly _tmpColorHot = new Vector3();
+    private readonly _prevHeroPos = new Vector3();
+    private readonly _heroVelocity = new Vector3();
+    private _hasPrevHeroPos = false;
+
+    constructor(worldField: WorldField) {
+        super();
+        this.name = "WorldVisualLab";
+        this.worldField = worldField;
+        this.config = normalizeWorldVisualLabConfig(options.Read(CONFIG_KEY, createWorldVisualLabConfig(), true));
+        this.visible = this.config.enabled || this.config.trees.enabled;
+        this._jellyfishRoot.name = "world_visual_lab_jellyfish";
+        this._treeRoot.name = "world_visual_lab_trees";
+        this.add(this._treeRoot);
+        this.add(this._jellyfishRoot);
+    }
+
+    saveConfig() {
+        this._normalizeConfigInPlace();
+        options.Set(CONFIG_KEY, this.config);
+    }
+
+    private _normalizeConfigInPlace() {
+        const next = normalizeWorldVisualLabConfig(this.config);
+        this.config.enabled = next.enabled;
+        this.config.debug = next.debug;
+        if (!this.config.space) this.config.space = next.space;
+        if (!this.config.clouds) this.config.clouds = next.clouds;
+        if (!this.config.dust) this.config.dust = next.dust;
+        if (!this.config.jellyfish) this.config.jellyfish = next.jellyfish;
+        if (!this.config.trees) this.config.trees = next.trees;
+        Object.assign(this.config.space, next.space);
+        Object.assign(this.config.clouds, next.clouds);
+        Object.assign(this.config.dust, next.dust);
+        Object.assign(this.config.jellyfish, next.jellyfish);
+        Object.assign(this.config.trees, next.trees);
+        this._dropLegacyConfigKeys();
+    }
+
+    private _dropLegacyConfigKeys() {
+        delete (this.config.space as any).width;
+        delete (this.config.clouds as any).width;
+        delete (this.config.clouds as any).height;
+        delete (this.config.clouds as any).height_variation;
+        delete (this.config.dust as any).width;
+        delete (this.config.dust as any).height;
+        delete (this.config.dust as any).height_variation;
+        delete (this.config.jellyfish as any).width;
+        delete (this.config.jellyfish as any).double_side;
+        delete (this.config.trees as any).width;
+    }
+
+    initGUI() {
+        if (WorldVisualLab.guiFolder) return WorldVisualLab.guiFolder;
+
+        const folder = WorldVisualLab.guiFolder = options.gui.addFolder({
+            title: "World Visual Lab",
+            expanded: false,
+        });
+        const onChange = (rebuild = false) => {
+            this.saveConfig();
+            this.visible = this.config.enabled || this.config.trees.enabled;
+            if (rebuild) {
+                this._markLayoutDirty();
+            }
+            this._syncVisible();
+        };
+
+        folder.addInput(this.config, "enabled", { label: "enable" }).on("change", () => onChange());
+        folder.addInput(this.config, "debug", { label: "debug" }).on("change", () => onChange());
+        addConfigDescriptionList({ folder, expanded: false, items: WORLD_VISUAL_LAB_ROOT_INFO });
+
+        const spaceFolder = folder.addFolder({ title: "Flow", expanded: false });
+        spaceFolder.addInput(this.config.space, "follow_flow", { label: "follow_flow" }).on("change", () => onChange());
+        addConfigDescriptionList({ folder: spaceFolder, expanded: false, items: WORLD_VISUAL_LAB_SPACE_INFO });
+
+        const cloudFolder = folder.addFolder({ title: "Cloud anchors", expanded: false });
+        cloudFolder.addInput(this.config.clouds, "enabled", { label: "enable" }).on("change", () => onChange(true));
+        cloudFolder.addInput(this.config.clouds, "surface_enabled", { label: "surface" }).on("change", () => onChange(true));
+        cloudFolder.addInput(this.config.clouds, "ch_size", { label: "inner_ch", min: 1, max: 31, step: 2 }).on("change", () => onChange(true));
+        cloudFolder.addInput(this.config.clouds, "fade_ch_size", { label: "fade_ch", min: 0, max: 31, step: 1 }).on("change", () => onChange(true));
+        cloudFolder.addInput(this.config.clouds, "count", { min: 1, max: 5000, step: 1 }).on("change", () => onChange(true));
+        cloudFolder.addInput(this.config.clouds, "surface_resolution", { label: "surface_res", min: 2, max: 160, step: 1 }).on("change", () => onChange(true));
+        cloudFolder.addInput(this.config.clouds, "min_height", { label: "min_h", min: 0, max: 300, step: 0.1 }).on("change", () => onChange(true));
+        cloudFolder.addInput(this.config.clouds, "max_height", { label: "max_h", min: 0, max: 300, step: 0.1 }).on("change", () => onChange(true));
+        cloudFolder.addInput(this.config.clouds, "spread", { label: "compact", min: 0.05, max: 1, step: 0.01 }).on("change", () => onChange(true));
+        cloudFolder.addInput(this.config.clouds, "size", { min: 0.01, max: 100, step: 0.01 }).on("change", () => onChange());
+        cloudFolder.addInput(this.config.clouds, "opacity", { min: 0, max: 1, step: 0.01 }).on("change", () => onChange());
+        cloudFolder.addInput(this.config.clouds, "surface_opacity", { label: "surf_op", min: 0, max: 1, step: 0.01 }).on("change", () => onChange());
+        cloudFolder.addInput(this.config.clouds, "noise_scale", { label: "noise_s", min: 1, max: 500, step: 0.1 }).on("change", () => onChange());
+        cloudFolder.addInput(this.config.clouds, "speed", { min: 0, max: 3, step: 0.001 }).on("change", () => onChange());
+        cloudFolder.addInput(this.config.clouds, "cover", { min: 0, max: 1, step: 0.001 }).on("change", () => onChange());
+        cloudFolder.addInput(this.config.clouds, "softness", { label: "soft", min: 0.001, max: 1, step: 0.001 }).on("change", () => onChange());
+        cloudFolder.addInput(this.config.clouds, "detail", { min: 0, max: 2, step: 0.001 }).on("change", () => onChange());
+        cloudFolder.addInput(this.config.clouds, "warp", { min: 0, max: 5, step: 0.001 }).on("change", () => onChange());
+        cloudFolder.addInput(this.config.clouds, "volume_steps", { label: "steps", min: 1, max: 7, step: 1 }).on("change", () => onChange());
+        cloudFolder.addInput(this.config.clouds, "light", { min: 0, max: 3, step: 0.01 }).on("change", () => onChange());
+        cloudFolder.addInput(this.config.clouds, "shadow", { min: 0, max: 2, step: 0.01 }).on("change", () => onChange());
+        cloudFolder.addInput(this.config.clouds, "edge_softness", { label: "edge", min: 0.001, max: 1, step: 0.001 }).on("change", () => onChange());
+        addConfigDescriptionList({ folder: cloudFolder, expanded: false, items: WORLD_VISUAL_LAB_CLOUD_INFO });
+
+        const dustFolder = folder.addFolder({ title: "Float dust", expanded: false });
+        dustFolder.addInput(this.config.dust, "enabled", { label: "enable" }).on("change", () => onChange(true));
+        dustFolder.addInput(this.config.dust, "ch_size", { label: "inner_ch", min: 1, max: 31, step: 2 }).on("change", () => onChange(true));
+        dustFolder.addInput(this.config.dust, "fade_ch_size", { label: "fade_ch", min: 0, max: 31, step: 1 }).on("change", () => onChange(true));
+        dustFolder.addInput(this.config.dust, "count", { min: 1, max: 20000, step: 1 }).on("change", () => onChange(true));
+        dustFolder.addInput(this.config.dust, "min_height", { label: "min_h", min: 0, max: 300, step: 0.1 }).on("change", () => onChange(true));
+        dustFolder.addInput(this.config.dust, "max_height", { label: "max_h", min: 0, max: 300, step: 0.1 }).on("change", () => onChange(true));
+        dustFolder.addInput(this.config.dust, "spread", { label: "compact", min: 0.05, max: 1, step: 0.01 }).on("change", () => onChange(true));
+        dustFolder.addInput(this.config.dust, "size", { min: 0.01, max: 20, step: 0.01 }).on("change", () => onChange());
+        dustFolder.addInput(this.config.dust, "opacity", { min: 0, max: 1, step: 0.01 }).on("change", () => onChange());
+        dustFolder.addInput(this.config.dust, "drift", { min: 0, max: 5, step: 0.01 }).on("change", () => onChange());
+        dustFolder.addInput(this.config.dust, "react_radius", { label: "react_r", min: 0, max: 200, step: 0.1 }).on("change", () => onChange());
+        dustFolder.addInput(this.config.dust, "react_strength", { label: "react", min: 0, max: 10, step: 0.01 }).on("change", () => onChange());
+        dustFolder.addInput(this.config.dust, "burst_strength", { label: "burst", min: 0, max: 10, step: 0.01 }).on("change", () => onChange());
+        dustFolder.addInput(this.config.dust, "rise", { min: 0, max: 10, step: 0.01 }).on("change", () => onChange());
+        dustFolder.addInput(this.config.dust, "color_mix", { label: "color", min: 0, max: 1, step: 0.01 }).on("change", () => onChange());
+        dustFolder.addInput(this.config.dust, "near_light", { label: "near_l", min: 0, max: 3, step: 0.01 }).on("change", () => onChange());
+        dustFolder.addInput(this.config.dust, "near_size", { label: "near_sz", min: 0, max: 10, step: 0.01 }).on("change", () => onChange());
+        dustFolder.addInput(this.config.dust, "ion_size", { label: "ion_sz", min: 0, max: 10, step: 0.01 }).on("change", () => onChange());
+        addConfigDescriptionList({ folder: dustFolder, expanded: false, items: WORLD_VISUAL_LAB_DUST_INFO });
+
+        const jellyfishFolder = folder.addFolder({ title: "Jellyfish", expanded: false });
+        jellyfishFolder.addInput(this.config.jellyfish, "enabled", { label: "enable" }).on("change", () => onChange(true));
+        jellyfishFolder.addInput(this.config.jellyfish, "purple", { label: "purple" }).on("change", () => onChange(true));
+        jellyfishFolder.addInput(this.config.jellyfish, "moon", { label: "moon" }).on("change", () => onChange(true));
+        jellyfishFolder.addInput(this.config.jellyfish, "count", { min: 0, max: 64, step: 1 }).on("change", () => onChange(true));
+        jellyfishFolder.addInput(this.config.jellyfish, "ch_size", { label: "inner_ch", min: 1, max: 31, step: 2 }).on("change", () => onChange(true));
+        jellyfishFolder.addInput(this.config.jellyfish, "fade_ch_size", { label: "fade_ch", min: 0, max: 31, step: 1 }).on("change", () => onChange(true));
+        jellyfishFolder.addInput(this.config.jellyfish, "min_height", { label: "min_h", min: 0, max: 300, step: 0.1 }).on("change", () => onChange(true));
+        jellyfishFolder.addInput(this.config.jellyfish, "max_height", { label: "max_h", min: 0, max: 300, step: 0.1 }).on("change", () => onChange(true));
+        jellyfishFolder.addInput(this.config.jellyfish, "spread", { label: "compact", min: 0.05, max: 1, step: 0.01 }).on("change", () => onChange(true));
+        jellyfishFolder.addInput(this.config.jellyfish, "scale", { min: 0.001, max: 100, step: 0.01 }).on("change", () => onChange(true));
+        jellyfishFolder.addInput(this.config.jellyfish, "speed", { min: 0, max: 10, step: 0.01 }).on("change", () => onChange());
+        jellyfishFolder.addInput(this.config.jellyfish, "bob", { min: 0, max: 20, step: 0.01 }).on("change", () => onChange());
+        jellyfishFolder.addInput(this.config.jellyfish, "flow_follow", { label: "flow", min: 0, max: 5, step: 0.01 }).on("change", () => onChange());
+        jellyfishFolder.addInput(this.config.jellyfish, "opacity", { min: 0, max: 1, step: 0.01 }).on("change", () => onChange());
+        jellyfishFolder.addInput(this.config.jellyfish, "alpha_test", { label: "alpha", min: 0, max: 1, step: 0.001 }).on("change", () => onChange());
+        jellyfishFolder.addInput(this.config.jellyfish, "depth_write", { label: "depth_w" }).on("change", () => onChange());
+        jellyfishFolder.addInput(this.config.jellyfish, "physical_glass", { label: "glass" }).on("change", () => onChange(true));
+        addConfigDescriptionList({ folder: jellyfishFolder, expanded: false, items: WORLD_VISUAL_LAB_JELLYFISH_INFO });
+
+        const treeFolder = folder.addFolder({ title: "Trees", expanded: false });
+        treeFolder.addInput(this.config.trees, "enabled", { label: "enable" }).on("change", () => onChange(true));
+        treeFolder.addInput(this.config.trees, "count", { min: 0, max: 1000, step: 1 }).on("change", () => onChange(true));
+        treeFolder.addInput(this.config.trees, "ch_size", { label: "inner_ch", min: 1, max: 31, step: 2 }).on("change", () => onChange(true));
+        treeFolder.addInput(this.config.trees, "fade_ch_size", { label: "fade_ch", min: 0, max: 31, step: 1 }).on("change", () => onChange(true));
+        treeFolder.addInput(this.config.trees, "spread", { label: "compact", min: 0.05, max: 1, step: 0.01 }).on("change", () => onChange(true));
+        treeFolder.addInput(this.config.trees, "scale", { min: 0, max: 5.0, step: 0.0001 }).on("change", () => onChange());
+        treeFolder.addInput(this.config.trees, "root_offset", { label: "root_y", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
+        addConfigDescriptionList({ folder: treeFolder, expanded: false, items: WORLD_VISUAL_LAB_TREE_INFO });
+
+        return folder;
+    }
+
+    update(delta: number, elapsed: number, morphMesh: MorphMesh, heroPos: Vector3 | null = null, heroVelocity: Vector3 | null = null) {
+        this.visible = this.config.enabled || this.config.trees.enabled;
+        if (!this.visible) return;
+
+        this._ensureTrees(morphMesh);
+        this._updateTrees(delta, morphMesh);
+
+        if (!this.config.enabled) {
+            this._syncVisible();
+            return;
+        }
+
+        const resolvedHeroVelocity = this._resolveHeroVelocity(delta, heroPos, heroVelocity);
+
+        this._ensureClouds(morphMesh);
+        this._ensureDust(morphMesh);
+        this._ensureJellyfish(morphMesh);
+        this._updateCloudHeights(morphMesh);
+        this._applyRuntimeVisuals(elapsed);
+        this._syncBounds(morphMesh);
+        this._syncVisible();
+
+        const flow = this.config.space.follow_flow
+            ? this.worldField.getFieldShiftWorld(1, this._tmpFlow)
+            : this._tmpFlow.set(0, 0, 0);
+        if (this._dustPoints) {
+            this._dustPoints.position.copy(morphMesh.position);
+            this._updateDustPositions(morphMesh, elapsed, flow, heroPos, resolvedHeroVelocity);
+        }
+        if (this._cloudPoints) {
+            this._cloudPoints.position.copy(morphMesh.position);
+        }
+        if (this._cloudSurface) {
+            this._cloudSurface.position.copy(morphMesh.position);
+        }
+        this._updateJellyfish(delta, elapsed, morphMesh, flow);
+    }
+
+    dispose() {
+        this._disposeClouds();
+        this._disposeDust();
+        this._disposeJellyfish();
+        this._disposeTrees();
+        this._boundsHelper?.removeFromParent();
+        this._boundsHelper?.dispose?.();
+        this._boundsHelper = null;
+        this.removeFromParent();
+    }
+
+    private _getCloudLayoutKey(morphMesh: MorphMesh) {
+        const window = this._getCloudWindow(morphMesh);
+        return [
+            this.config.clouds.enabled ? 1 : 0,
+            this.config.clouds.surface_enabled ? 1 : 0,
+            this.config.clouds.count,
+            this.config.clouds.surface_resolution,
+            window.innerWidth.toFixed(4),
+            window.outerWidth.toFixed(4),
+            this.config.clouds.min_height.toFixed(4),
+            this.config.clouds.max_height.toFixed(4),
+            this.config.clouds.spread.toFixed(4),
+        ].join("|");
+    }
+
+    private _getDustLayoutKey(morphMesh: MorphMesh) {
+        const window = this._getDustWindow(morphMesh);
+        return [
+            this.config.dust.enabled ? 1 : 0,
+            this.config.dust.count,
+            window.innerWidth.toFixed(4),
+            window.outerWidth.toFixed(4),
+            this.config.dust.min_height.toFixed(4),
+            this.config.dust.max_height.toFixed(4),
+        ].join("|");
+    }
+
+    private _ensureClouds(morphMesh: MorphMesh) {
+        const key = this._getCloudLayoutKey(morphMesh);
+        if (this._cloudPoints && this._cloudLayoutKey === key) return;
+
+        this._disposeClouds();
+        if (!this.config.clouds.enabled) {
+            this._cloudLayoutKey = key;
+            return;
+        }
+
+        const window = this._getCloudWindow(morphMesh);
+        const width = window.outerWidth;
+        const half = width * 0.5;
+        const positions: number[] = [];
+        const colors: number[] = [];
+
+        for (let i = 0; i < this.config.clouds.count; i++) {
+            const x = hash01(i, 1) * width - half;
+            const z = hash01(i, 2) * width - half;
+            const fade = this._getWindowFade(x, z, window);
+            const heightK = hash01(i, 3);
+            this._tmpPos.set(x + morphMesh.position.x, 0, z + morphMesh.position.z);
+            const surfaceY = this.worldField.sampleHeightWorld(this._tmpPos);
+            const y = surfaceY + this._range(this.config.clouds.min_height, this.config.clouds.max_height, heightK);
+            positions.push(x, y - morphMesh.position.y, z);
+
+            const cool = 0.7 + hash01(i, 4) * 0.3;
+            colors.push(cool * 0.68 * fade, cool * 0.82 * fade, cool * fade);
+        }
+
+        const geometry = new BufferGeometry();
+        geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+        geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
+
+        const material = new PointsMaterial({
+            size: this.config.clouds.size,
+            transparent: true,
+            opacity: this.config.clouds.opacity,
+            vertexColors: true,
+            depthWrite: false,
+            map: this._getSoftPointTexture(),
+            blending: AdditiveBlending,
+        });
+
+        this._cloudPoints = new Points(geometry, material);
+        this._cloudPoints.name = "world_visual_lab_cloud_anchors";
+        this.add(this._cloudPoints);
+        this._cloudSurface = this._createCloudSurface(morphMesh, window);
+        if (this._cloudSurface) {
+            this.add(this._cloudSurface);
+        }
+        this._cloudLayoutKey = key;
+    }
+
+    private _createCloudSurface(morphMesh: MorphMesh, window: VisualLayerWindow) {
+        if (!this.config.clouds.surface_enabled) return null;
+
+        const resolution = Math.max(2, Math.floor(this.config.clouds.surface_resolution));
+        const width = window.outerWidth;
+        const half = width * 0.5;
+        const positions: number[] = [];
+        const colors: number[] = [];
+        const indices: number[] = [];
+        const cloudCenter = (this.config.clouds.min_height + this.config.clouds.max_height) * 0.5;
+        const cloudRange = Math.max(0, (this.config.clouds.max_height - this.config.clouds.min_height) * 0.5);
+
+        for (let z = 0; z <= resolution; z++) {
+            const nz = z / resolution;
+            const localZ = nz * width - half;
+            for (let x = 0; x <= resolution; x++) {
+                const nx = x / resolution;
+                const localX = nx * width - half;
+                const edgeFade = this._getWindowFade(localX, localZ, window);
+                const noise = softNoise2(localX, localZ);
+                const cellIndex = z * (resolution + 1) + x;
+                const tiny = (hash01(cellIndex, 30) - 0.5) * 0.18;
+
+                this._tmpPos.set(localX + morphMesh.position.x, 0, localZ + morphMesh.position.z);
+                const surfaceY = this.worldField.sampleHeightWorld(this._tmpPos);
+                const cloudY = surfaceY
+                    + cloudCenter
+                    + (noise + tiny) * Math.min(1.5, cloudRange * 0.18);
+
+                positions.push(localX, cloudY - morphMesh.position.y, localZ);
+
+                const cool = 0.75 + edgeFade * 0.25;
+                colors.push(0.42 + cool * 0.20, 0.58 + cool * 0.22, 0.78 + cool * 0.18);
+            }
+        }
+
+        for (let z = 0; z < resolution; z++) {
+            for (let x = 0; x < resolution; x++) {
+                const a = z * (resolution + 1) + x;
+                const b = a + 1;
+                const c = a + resolution + 1;
+                const d = c + 1;
+                indices.push(a, c, b, b, c, d);
+            }
+        }
+
+        const geometry = new BufferGeometry();
+        geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+        geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
+        geometry.setIndex(indices);
+        geometry.computeVertexNormals();
+
+        const material = new ShaderMaterial({
+            transparent: true,
+            vertexColors: true,
+            side: DoubleSide,
+            depthWrite: false,
+            blending: AdditiveBlending,
+            uniforms: {
+                uOpacity: { value: this.config.clouds.surface_opacity },
+                uTime: { value: 0 },
+                uWidth: { value: width },
+                uInnerWidth: { value: window.innerWidth },
+                uNoiseScale: { value: this.config.clouds.noise_scale },
+                uSpeed: { value: this.config.clouds.speed },
+                uCover: { value: this.config.clouds.cover },
+                uSoftness: { value: this.config.clouds.softness },
+                uDetail: { value: this.config.clouds.detail },
+                uWarp: { value: this.config.clouds.warp },
+                uVolumeSteps: { value: this.config.clouds.volume_steps },
+                uLight: { value: this.config.clouds.light },
+                uShadow: { value: this.config.clouds.shadow },
+                uEdgeSoftness: { value: this.config.clouds.edge_softness },
+                uCloudNoise: { value: this._getCloudNoiseTexture() },
+                uCloudDither: { value: this._getCloudDitherTexture() },
+            },
+            vertexShader: `
+                varying vec3 vColor;
+                varying vec2 vCloudUv;
+                varying vec2 vCloudPos;
+                varying float vWindowFade;
+                uniform float uWidth;
+                uniform float uInnerWidth;
+                void main() {
+                    vColor = color;
+                    vCloudPos = position.xz;
+                    vCloudUv = position.xz / max(0.0001, uWidth) + 0.5;
+                    float edgeDistance = max(abs(position.x), abs(position.z));
+                    float fadeSpan = max(0.0001, (uWidth - uInnerWidth) * 0.5);
+                    vWindowFade = smoothstep(0.0, 1.0, (uWidth * 0.5 - edgeDistance) / fadeSpan);
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+            `,
+            fragmentShader: `
+                uniform float uOpacity;
+                uniform float uTime;
+                uniform float uNoiseScale;
+                uniform float uSpeed;
+                uniform float uCover;
+                uniform float uSoftness;
+                uniform float uDetail;
+                uniform float uWarp;
+                uniform float uVolumeSteps;
+                uniform float uLight;
+                uniform float uShadow;
+                uniform float uEdgeSoftness;
+                uniform sampler2D uCloudNoise;
+                uniform sampler2D uCloudDither;
+                varying vec3 vColor;
+                varying vec2 vCloudUv;
+                varying vec2 vCloudPos;
+                varying float vWindowFade;
+
+                float channelNoise(vec3 p) {
+                    vec3 ip = floor(p);
+                    vec3 fp = fract(p);
+                    fp = fp * fp * (3.0 - 2.0 * fp);
+                    vec2 uv = (ip.xy + vec2(37.0, 239.0) * ip.z) + fp.xy;
+                    vec2 rg = texture2D(uCloudNoise, (uv + 0.5) / 256.0).yx;
+                    return mix(rg.x, rg.y, fp.z) * 2.0 - 1.0;
+                }
+
+                float fbm3(vec3 p, float octaves) {
+                    float f = 0.0;
+                    float amp = 0.5;
+                    for (int i = 0; i < 5; i++) {
+                        if (float(i) >= octaves) break;
+                        f += amp * channelNoise(p);
+                        p = p * vec3(2.02, 2.07, 2.13) + vec3(17.17, 31.73, 11.31);
+                        amp *= 0.52;
+                    }
+                    return f * 0.5 + 0.5;
+                }
+
+                float cloudDensity(vec3 p) {
+                    vec3 q = p;
+                    vec3 wind = vec3(0.22, 0.06, -0.31) * uTime * uSpeed;
+                    float warpA = fbm3(q * 0.72 + wind, 3.0);
+                    float warpB = fbm3(q * 1.08 - wind.yzx * 0.7 + 4.2, 3.0);
+                    q += (vec3(warpA, warpB, warpA - warpB) - 0.5) * uWarp;
+                    float body = fbm3(q + wind, 5.0);
+                    float detail = fbm3(q * 3.15 - wind * 1.8, 4.0);
+                    float vertical = smoothstep(0.0, 0.22, p.y) * smoothstep(1.0, 0.64, p.y);
+                    return (body + (detail - 0.5) * uDetail) * vertical;
+                }
+
+                void main() {
+                    vec2 edge = min(vCloudUv, 1.0 - vCloudUv) * 2.0;
+                    float edgeFade = smoothstep(0.0, uEdgeSoftness, min(edge.x, edge.y)) * vWindowFade;
+
+                    vec2 ditherUv = fract(vCloudUv * 61.0 + vec2(uTime * 0.013, -uTime * 0.017));
+                    float dither = texture2D(uCloudDither, ditherUv).x - 0.5;
+
+                    vec2 base = vCloudPos / max(1.0, uNoiseScale);
+                    vec4 sum = vec4(0.0);
+                    float steps = clamp(uVolumeSteps, 1.0, 7.0);
+                    for (int i = 0; i < 7; i++) {
+                        if (float(i) >= steps || sum.a > 0.96) break;
+                        float layer = (float(i) + 0.5 + dither * 0.35) / steps;
+                        vec3 p = vec3(base, layer * 2.2 + dither * 0.12);
+                        float den = cloudDensity(p);
+                        float litDen = cloudDensity(p + normalize(vec3(-0.45, 0.28, 0.72)) * 0.32);
+                        float lightK = clamp((den - litDen) * 2.8 + 0.52, 0.0, 1.0);
+                        den = smoothstep(uCover, uCover + uSoftness, den);
+                        den *= edgeFade;
+                        float alpha = den * uOpacity * (0.36 + 0.12 * layer);
+                        vec3 shade = mix(vec3(0.20, 0.30, 0.48), vec3(0.88, 0.94, 1.0), lightK * uLight);
+                        shade = mix(shade, vec3(0.08, 0.11, 0.18), den * uShadow * (1.0 - layer));
+                        vec4 col = vec4(shade * vColor, alpha);
+                        col.rgb *= col.a;
+                        sum += col * (1.0 - sum.a);
+                    }
+                    if (sum.a <= 0.01) discard;
+                    gl_FragColor = vec4(sum.rgb, sum.a);
+                }
+            `,
+        });
+
+        const mesh = new Mesh(geometry, material);
+        mesh.name = "world_visual_lab_cloud_surface";
+        mesh.renderOrder = 2;
+        return mesh;
+    }
+
+    private _ensureDust(morphMesh: MorphMesh) {
+        const key = this._getDustLayoutKey(morphMesh);
+        if (this._dustPoints && this._dustLayoutKey === key) return;
+
+        this._disposeDust();
+        if (!this.config.dust.enabled) {
+            this._dustLayoutKey = key;
+            return;
+        }
+
+        const window = this._getDustWindow(morphMesh);
+        const width = window.outerWidth;
+        const half = width * 0.5;
+        const positions: number[] = [];
+        const seeds: number[] = [];
+        const colors: number[] = [];
+        const sizes: number[] = [];
+        const energies: number[] = [];
+        const nearValues: number[] = [];
+        const fadeValues: number[] = [];
+
+        for (let i = 0; i < this.config.dust.count; i++) {
+            const x = hash01(i, 11) * width - half;
+            const z = hash01(i, 12) * width - half;
+            const fade = this._getWindowFade(x, z, window);
+            this._tmpPos.set(x + morphMesh.position.x, 0, z + morphMesh.position.z);
+            const surfaceY = this.worldField.sampleHeightWorld(this._tmpPos);
+            const y = surfaceY + this._range(this.config.dust.min_height, this.config.dust.max_height, hash01(i, 13));
+            positions.push(x, y - morphMesh.position.y, z);
+            const seed = hash01(i, 14);
+            seeds.push(seed);
+            sizes.push(0.55 + hash01(i, 15) * 1.45);
+            energies.push(0);
+            nearValues.push(0);
+            fadeValues.push(fade);
+            this._pushDustColor(colors, seed, 0, 0);
+        }
+
+        const geometry = new BufferGeometry();
+        geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+        geometry.setAttribute("aSeed", new Float32BufferAttribute(seeds, 1));
+        geometry.setAttribute("aSize", new Float32BufferAttribute(sizes, 1));
+        geometry.setAttribute("aEnergy", new Float32BufferAttribute(energies, 1));
+        geometry.setAttribute("aNear", new Float32BufferAttribute(nearValues, 1));
+        geometry.setAttribute("aWindowFade", new Float32BufferAttribute(fadeValues, 1));
+        geometry.setAttribute("aColor", new Float32BufferAttribute(colors, 3));
+        geometry.computeBoundingSphere();
+        const material = new ShaderMaterial({
+            transparent: true,
+            depthWrite: false,
+            blending: AdditiveBlending,
+            uniforms: {
+                uTime: { value: 0 },
+                uSize: { value: this.config.dust.size },
+                uOpacity: { value: this.config.dust.opacity },
+                uWidth: { value: width },
+                uDrift: { value: this.config.dust.drift },
+                uNearSize: { value: this.config.dust.near_size },
+                uIonSize: { value: this.config.dust.ion_size },
+            },
+            vertexShader: `
+                attribute float aSeed;
+                uniform float uTime;
+                uniform float uSize;
+                uniform float uWidth;
+                uniform float uDrift;
+                uniform float uNearSize;
+                uniform float uIonSize;
+                attribute float aSize;
+                attribute float aEnergy;
+                attribute float aNear;
+                attribute float aWindowFade;
+                attribute vec3 aColor;
+                varying float vSeed;
+                varying float vEnergy;
+                varying float vNear;
+                varying float vWindowFade;
+                varying vec3 vColor;
+                void main() {
+                    vSeed = aSeed;
+                    vEnergy = aEnergy;
+                    vNear = aNear;
+                    vWindowFade = aWindowFade;
+                    vColor = aColor;
+                    vec3 p = position;
+                    float t = uTime * (0.18 + aSeed * 0.24);
+                    p.x += sin(t + aSeed * 19.17) * uWidth * 0.025 * uDrift;
+                    p.z += cos(t * 0.73 + aSeed * 31.41) * uWidth * 0.025 * uDrift;
+                    p.x = mod(p.x + uWidth * 0.5, uWidth) - uWidth * 0.5;
+                    p.z = mod(p.z + uWidth * 0.5, uWidth) - uWidth * 0.5;
+                    vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
+                    float energySize = 1.0 + aNear * uNearSize + aEnergy * uIonSize;
+                    gl_PointSize = max(0.1, uSize * aSize * energySize * max(0.02, aWindowFade) * 64.0 * (110.0 / max(20.0, -mvPosition.z)));
+                    gl_Position = projectionMatrix * mvPosition;
+                }
+            `,
+            fragmentShader: `
+                uniform float uOpacity;
+                varying float vSeed;
+                varying float vEnergy;
+                varying float vNear;
+                varying float vWindowFade;
+                varying vec3 vColor;
+                void main() {
+                    vec2 p = gl_PointCoord * 2.0 - 1.0;
+                    float r = dot(p, p);
+                    float core = smoothstep(0.34, 0.0, r);
+                    float halo = smoothstep(1.0, 0.04, r);
+                    float alpha = (halo * (0.58 + vNear * 0.46) + core * (0.8 + vEnergy * 1.8)) * uOpacity * (0.45 + vSeed * 0.55) * vWindowFade;
+                    if (alpha <= 0.01) discard;
+                    vec3 hot = mix(vec3(0.28, 0.78, 1.0), vec3(1.0, 0.72, 0.26), smoothstep(0.08, 1.0, vEnergy));
+                    vec3 nearLight = vec3(0.86, 0.96, 1.0);
+                    vec3 color = mix(vColor, nearLight, vNear * 0.42);
+                    color = mix(color, hot, vEnergy * 0.86);
+                    gl_FragColor = vec4(color, alpha);
+                }
+            `,
+        });
+
+        this._dustPoints = new Points(geometry, material);
+        this._dustPoints.name = "world_visual_lab_float_dust";
+        this.add(this._dustPoints);
+        this._dustLayoutKey = key;
+    }
+
+    private _applyRuntimeVisuals(elapsed: number) {
+        if (this._cloudPoints) {
+            const mat = this._cloudPoints.material as PointsMaterial;
+            mat.size = this.config.clouds.size * (1 + Math.sin(elapsed * 0.35) * 0.06);
+            mat.opacity = this.config.clouds.opacity;
+            this._cloudPoints.rotation.y = Math.sin(elapsed * 0.08) * 0.015;
+        }
+        if (this._cloudSurface) {
+            const mat = this._cloudSurface.material as ShaderMaterial;
+            mat.uniforms.uOpacity.value = this.config.clouds.surface_opacity * (0.92 + Math.sin(elapsed * 0.18) * 0.08);
+            mat.uniforms.uTime.value = elapsed;
+            mat.uniforms.uNoiseScale.value = this.config.clouds.noise_scale;
+            mat.uniforms.uSpeed.value = this.config.clouds.speed;
+            mat.uniforms.uCover.value = this.config.clouds.cover;
+            mat.uniforms.uSoftness.value = this.config.clouds.softness;
+            mat.uniforms.uDetail.value = this.config.clouds.detail;
+            mat.uniforms.uWarp.value = this.config.clouds.warp;
+            mat.uniforms.uVolumeSteps.value = this.config.clouds.volume_steps;
+            mat.uniforms.uLight.value = this.config.clouds.light;
+            mat.uniforms.uShadow.value = this.config.clouds.shadow;
+            mat.uniforms.uEdgeSoftness.value = this.config.clouds.edge_softness;
+        }
+        if (this._dustPoints) {
+            const mat = this._dustPoints.material as ShaderMaterial;
+            mat.uniforms.uTime.value = elapsed;
+            mat.uniforms.uSize.value = this.config.dust.size;
+            mat.uniforms.uOpacity.value = this.config.dust.opacity;
+            mat.uniforms.uDrift.value = this.config.dust.drift;
+            mat.uniforms.uNearSize.value = this.config.dust.near_size;
+            mat.uniforms.uIonSize.value = this.config.dust.ion_size;
+            this._dustPoints.rotation.y = 0;
+        }
+        this._applyJellyfishMaterialRuntime();
+    }
+
+    private _updateDustPositions(
+        morphMesh: MorphMesh,
+        elapsed: number,
+        flow: Vector3,
+        heroPos: Vector3 | null,
+        heroVelocity: Vector3,
+    ) {
+        if (!this._dustPoints) return;
+
+        const attr = this._dustPoints.geometry.getAttribute("position") as Float32BufferAttribute | undefined;
+        const energyAttr = this._dustPoints.geometry.getAttribute("aEnergy") as Float32BufferAttribute | undefined;
+        const nearAttr = this._dustPoints.geometry.getAttribute("aNear") as Float32BufferAttribute | undefined;
+        const fadeAttr = this._dustPoints.geometry.getAttribute("aWindowFade") as Float32BufferAttribute | undefined;
+        const colorAttr = this._dustPoints.geometry.getAttribute("aColor") as Float32BufferAttribute | undefined;
+        if (!attr) return;
+
+        const array = attr.array as Float32Array;
+        const energyArray = energyAttr?.array as Float32Array | undefined;
+        const nearArray = nearAttr?.array as Float32Array | undefined;
+        const fadeArray = fadeAttr?.array as Float32Array | undefined;
+        const colorArray = colorAttr?.array as Float32Array | undefined;
+        const count = Math.min(this.config.dust.count, Math.floor(array.length / 3));
+        const window = this._getDustWindow(morphMesh);
+        const width = window.outerWidth;
+        const half = width * 0.5;
+        const flowX = flow.x * this.config.dust.drift;
+        const flowZ = flow.z * this.config.dust.drift;
+        const timeX = elapsed * 0.11;
+        const timeZ = elapsed * 0.07;
+        const heroLocal = heroPos
+            ? this._tmpHeroLocal.copy(heroPos).sub(morphMesh.position)
+            : null;
+        const heroSpeed = Math.min(1, (heroVelocity?.length?.() ?? 0) / 12);
+        const speedIon = smoothstep(0.08, 0.55, heroSpeed);
+        const reactRadius = Math.max(0.0001, this.config.dust.react_radius);
+
+        for (let i = 0; i < count; i++) {
+            const baseX = hash01(i, 11) * width - half;
+            const baseZ = hash01(i, 12) * width - half;
+            const x = this._wrapCentered(baseX + flowX + Math.sin(elapsed * 0.13 + i * 0.17) * width * 0.01 * this.config.dust.drift, width);
+            const z = this._wrapCentered(baseZ + flowZ + Math.cos(elapsed * 0.09 + i * 0.11) * width * 0.01 * this.config.dust.drift, width);
+            const density = softNoise2(x + timeX * 12 + i * 0.013, z - timeZ * 12);
+            const heightK = Math.max(0, Math.min(1, hash01(i, 13) + density * 0.16));
+
+            this._tmpPos.set(x + morphMesh.position.x, 0, z + morphMesh.position.z);
+            const surfaceY = this.worldField.sampleHeightWorld(this._tmpPos);
+            let near = 0;
+            let energy = 0;
+            let pushX = 0;
+            let pushZ = 0;
+            if (heroLocal) {
+                const dx = x - heroLocal.x;
+                const dz = z - heroLocal.z;
+                const dist = Math.hypot(dx, dz);
+                const proximity = 1 - Math.min(1, dist / reactRadius);
+                near = smoothstep(0, 1, proximity) * this.config.dust.near_light;
+                near = Math.min(1, near);
+                const wave = Math.max(0, Math.sin(elapsed * (1.3 + hash01(i, 20) * 2.2) + hash01(i, 21) * Math.PI * 2));
+                energy = smoothstep(0, 1, proximity) * speedIon * (0.74 + wave * 0.26) * this.config.dust.react_strength;
+                energy = Math.min(1, energy);
+                if (dist > 0.0001) {
+                    const push = energy * this.config.dust.burst_strength;
+                    pushX = (dx / dist) * push;
+                    pushZ = (dz / dist) * push;
+                }
+            }
+            const risePulse = Math.max(0, Math.sin(elapsed * (0.9 + hash01(i, 16) * 1.7) + hash01(i, 17) * Math.PI * 2));
+            const lift = energy * this.config.dust.rise * (1.2 + risePulse);
+            const y = surfaceY + this._range(this.config.dust.min_height, this.config.dust.max_height, heightK) + lift;
+
+            const stride = i * 3;
+            const finalX = this._wrapCentered(x + pushX, width);
+            const finalZ = this._wrapCentered(z + pushZ, width);
+            array[stride] = finalX;
+            array[stride + 1] = y - morphMesh.position.y;
+            array[stride + 2] = finalZ;
+            if (energyArray) {
+                energyArray[i] = energy;
+            }
+            if (nearArray) {
+                nearArray[i] = near;
+            }
+            if (fadeArray) {
+                fadeArray[i] = this._getWindowFade(finalX, finalZ, window);
+            }
+            if (colorArray) {
+                this._setDustColor(colorArray, i, hash01(i, 14), near, energy);
+            }
+        }
+
+        attr.needsUpdate = true;
+        if (energyAttr) energyAttr.needsUpdate = true;
+        if (nearAttr) nearAttr.needsUpdate = true;
+        if (fadeAttr) fadeAttr.needsUpdate = true;
+        if (colorAttr) colorAttr.needsUpdate = true;
+        this._dustPoints.geometry.computeBoundingSphere();
+    }
+
+    private _updateCloudHeights(morphMesh: MorphMesh) {
+        if (this._cloudPoints) {
+            const attr = this._cloudPoints.geometry.getAttribute("position") as Float32BufferAttribute | undefined;
+            if (attr) {
+                const array = attr.array as Float32Array;
+                const count = Math.min(this.config.clouds.count, Math.floor(array.length / 3));
+                for (let i = 0; i < count; i++) {
+                    const stride = i * 3;
+                    const x = array[stride];
+                    const z = array[stride + 2];
+                    this._tmpPos.set(x + morphMesh.position.x, 0, z + morphMesh.position.z);
+                    const surfaceY = this.worldField.sampleHeightWorld(this._tmpPos);
+                    const y = surfaceY + this._range(this.config.clouds.min_height, this.config.clouds.max_height, hash01(i, 3));
+                    array[stride + 1] = y - morphMesh.position.y;
+                }
+                attr.needsUpdate = true;
+                this._cloudPoints.geometry.computeBoundingSphere();
+            }
+        }
+
+        if (this._cloudSurface) {
+            const attr = this._cloudSurface.geometry.getAttribute("position") as Float32BufferAttribute | undefined;
+            if (!attr) return;
+            const array = attr.array as Float32Array;
+            const cloudCenter = (this.config.clouds.min_height + this.config.clouds.max_height) * 0.5;
+            const cloudRange = Math.max(0, (this.config.clouds.max_height - this.config.clouds.min_height) * 0.5);
+            const count = Math.floor(array.length / 3);
+            for (let i = 0; i < count; i++) {
+                const stride = i * 3;
+                const localX = array[stride];
+                const localZ = array[stride + 2];
+                const noise = softNoise2(localX, localZ);
+                const tiny = (hash01(i, 30) - 0.5) * 0.18;
+                this._tmpPos.set(localX + morphMesh.position.x, 0, localZ + morphMesh.position.z);
+                const surfaceY = this.worldField.sampleHeightWorld(this._tmpPos);
+                array[stride + 1] = surfaceY
+                    + cloudCenter
+                    + (noise + tiny) * Math.min(1.5, cloudRange * 0.18)
+                    - morphMesh.position.y;
+            }
+            attr.needsUpdate = true;
+            this._cloudSurface.geometry.computeBoundingSphere();
+        }
+    }
+
+    private _syncBounds(morphMesh: MorphMesh) {
+        if (!this.config.debug) {
+            this._boundsHelper?.removeFromParent();
+            return;
+        }
+
+        const width = Math.max(
+            this.config.clouds.enabled ? this._getCloudWidth(morphMesh) : 0,
+            this.config.dust.enabled ? this._getDustWidth(morphMesh) : 0,
+            this.config.jellyfish.enabled ? this._getJellyfishWidth(morphMesh) : 0,
+            this.config.trees.enabled ? this._getTreeWidth(morphMesh) : 0,
+            1,
+        );
+        const height = Math.max(
+            this.config.clouds.enabled ? this.config.clouds.max_height : 0,
+            this.config.dust.enabled ? this.config.dust.max_height : 0,
+            this.config.jellyfish.enabled ? this.config.jellyfish.max_height : 0,
+            this.config.trees.enabled ? 8 * this.config.trees.scale : 0,
+        );
+        const box = new Box3(
+            new Vector3(morphMesh.position.x - width * 0.5, morphMesh.position.y, morphMesh.position.z - width * 0.5),
+            new Vector3(morphMesh.position.x + width * 0.5, morphMesh.position.y + height, morphMesh.position.z + width * 0.5)
+        );
+
+        if (!this._boundsHelper) {
+            this._boundsHelper = new Box3Helper(box, "#88d9ff");
+            this._boundsHelper.name = "world_visual_lab_bounds";
+            this.add(this._boundsHelper);
+        } else {
+            this._boundsHelper.box.copy(box);
+        }
+    }
+
+    private _syncVisible() {
+        if (this._cloudPoints) this._cloudPoints.visible = this.config.enabled && this.config.clouds.enabled;
+        if (this._cloudSurface) this._cloudSurface.visible = this.config.enabled && this.config.clouds.enabled && this.config.clouds.surface_enabled;
+        if (this._dustPoints) this._dustPoints.visible = this.config.enabled && this.config.dust.enabled;
+        this._jellyfishRoot.visible = this.config.enabled && this.config.jellyfish.enabled;
+        this._treeRoot.visible = this.config.trees.enabled;
+        if (this._boundsHelper) this._boundsHelper.visible = this.config.enabled && this.config.debug;
+    }
+
+    private _disposeClouds() {
+        if (this._cloudPoints) {
+            this._cloudPoints.removeFromParent();
+            this._cloudPoints.geometry.dispose();
+            (this._cloudPoints.material as PointsMaterial).dispose();
+            this._cloudPoints = null;
+        }
+        if (this._cloudSurface) {
+            this._cloudSurface.removeFromParent();
+            this._cloudSurface.geometry.dispose();
+            (this._cloudSurface.material as ShaderMaterial).dispose();
+            this._cloudSurface = null;
+        }
+    }
+
+    private _disposeDust() {
+        if (!this._dustPoints) return;
+        this._dustPoints.removeFromParent();
+        this._dustPoints.geometry.dispose();
+        (this._dustPoints.material as ShaderMaterial).dispose();
+        this._dustPoints = null;
+    }
+
+    private _getTreeLayoutKey(morphMesh: MorphMesh) {
+        const window = this._getTreeWindow(morphMesh);
+        return [
+            this.config.trees.enabled ? 1 : 0,
+            this.config.trees.count,
+            window.innerWidth.toFixed(4),
+            window.outerWidth.toFixed(4),
+            this.config.trees.spread.toFixed(4),
+        ].join("|");
+    }
+
+    private _getTreeModels() {
+        const names = Object.keys(AssetLoader_sf.three_map);
+        if (this._treeModels.length >= names.length && names.length > 0) return this._treeModels;
+
+        const models: Array<{ name: string; gltf: GLTF }> = [];
+        names.forEach(name => {
+            const gltf = AssetLoader_sf.assets[name] as GLTF | undefined;
+            if (!gltf) return;
+            gltf.scene.traverse(obj => {
+                TreeObject.CheckObject(name, obj);
+            });
+            models.push({ name, gltf });
+        });
+        if (models.length >= names.length && names.length > 0) {
+            this._treeModels = models;
+        }
+        return models;
+    }
+
+    private _ensureTrees(morphMesh: MorphMesh) {
+        const key = this._getTreeLayoutKey(morphMesh);
+        if (this._treeLayoutKey === key && this._trees.length === this.config.trees.count) return;
+
+        this._disposeTrees();
+        this._treeLayoutKey = key;
+        if (!this.config.trees.enabled || this.config.trees.count <= 0) return;
+
+        const models = this._getTreeModels();
+        if (!models.length) {
+            this._treeLayoutKey = "";
+            return;
+        }
+
+        const window = this._getTreeWindow(morphMesh);
+        const width = window.outerWidth;
+        const half = width * 0.5;
+        for (let i = 0; i < this.config.trees.count; i++) {
+            const model = models[i % models.length];
+            const localX = hash01(i, 61) * width - half;
+            const localZ = hash01(i, 62) * width - half;
+            const tree = new TreeObject(model.gltf, model.name, i)
+                .setSpawnWindow(window.outerWidth)
+                .setFullScaleWindow(window.innerWidth)
+                .setLocalPosition(localX, localZ);
+            tree.name = `world_visual_lab_${model.name}_${i}`;
+            this._treeRoot.add(tree);
+            this._trees.push(tree);
+        }
+    }
+
+    private _updateTrees(delta: number, morphMesh: MorphMesh) {
+        this._treeRoot.visible = this.config.trees.enabled;
+        if (!this._treeRoot.visible) return;
+
+        const window = this._getTreeWindow(morphMesh);
+        this._trees.forEach(tree => {
+            tree
+                .setSpawnWindow(window.outerWidth)
+                .setFullScaleWindow(window.innerWidth)
+                .update(delta, morphMesh, this.config.trees.scale, this.config.trees.root_offset);
+        });
+    }
+
+    private _disposeTrees() {
+        this._trees.forEach(tree => {
+            tree.mixer?.stopAllAction();
+            tree.removeFromParent();
+        });
+        this._trees = [];
+        this._treeRoot.clear();
+    }
+
+    private _getJellyfishLayoutKey(morphMesh: MorphMesh) {
+        const window = this._getJellyfishWindow(morphMesh);
+        return [
+            this.config.jellyfish.enabled ? 1 : 0,
+            this.config.jellyfish.count,
+            this.config.jellyfish.purple ? 1 : 0,
+            this.config.jellyfish.moon ? 1 : 0,
+            this.config.jellyfish.physical_glass ? 1 : 0,
+            window.innerWidth.toFixed(4),
+            window.outerWidth.toFixed(4),
+            this.config.jellyfish.min_height.toFixed(4),
+            this.config.jellyfish.max_height.toFixed(4),
+        ].join("|");
+    }
+
+    private _getJellyfishModels() {
+        const models: Array<{ name: string; gltf: GLTF }> = [];
+        if (this.config.jellyfish.purple) {
+            const purple = AssetLoader_sf.assets["purple_jellyfish"] as GLTF | undefined;
+            if (purple) models.push({ name: "purple_jellyfish", gltf: purple });
+        }
+        if (this.config.jellyfish.moon) {
+            const moon = AssetLoader_sf.assets["moon_jellyfish"] as GLTF | undefined;
+            if (moon) models.push({ name: "moon_jellyfish", gltf: moon });
+        }
+        return models;
+    }
+
+    private _createJellyfishMaterial(source: Material): Material {
+        const src = source as any;
+        const policy = this._getJellyfishMaterialPolicy(source);
+        if (!this.config.jellyfish.physical_glass) {
+            const material = source.clone?.() ?? source;
+            this._applyJellyfishSourceFixes(material, policy);
+            this._configureJellyfishMaterial(material);
+            return material;
+        }
+
+        const material = new MeshPhysicalMaterial({
+            name: `${source.name || "jellyfish"}_glass`,
+            color: src.color?.clone?.() ?? 0xffffff,
+            map: src.map ?? null,
+            alphaMap: src.alphaMap ?? null,
+            normalMap: policy.stripPbrMaps ? null : src.normalMap ?? null,
+            roughnessMap: policy.stripPbrMaps ? null : src.roughnessMap ?? null,
+            metalnessMap: policy.stripPbrMaps ? null : src.metalnessMap ?? null,
+            emissiveMap: src.emissiveMap ?? null,
+            aoMap: src.aoMap ?? null,
+            emissive: src.emissive?.clone?.() ?? 0x101833,
+            emissiveIntensity: policy.emissiveIntensity,
+            roughness: policy.roughness,
+            metalness: Math.max(0, Math.min(0.12, Number(src.metalness ?? 0))),
+            transmission: 0.54,
+            thickness: 0.28,
+            ior: 1.12,
+            specularIntensity: 0.42,
+            transparent: true,
+        } as any);
+
+        if (src.normalScale?.clone) {
+            (material as any).normalScale = src.normalScale.clone();
+        }
+        this._configureJellyfishMaterial(material);
+        return material;
+    }
+
+    private _getJellyfishMaterialPolicy(material: Material) {
+        const name = (material.name || "").toLowerCase();
+        const isSkin = name.includes("jf_skin");
+        const isInside = name.includes("skin_in");
+        const isOuter = name.includes("skin_out");
+        const isArm = name.includes("arms");
+        const isTentacle = name.includes("tentacles");
+        const isHeart = name.includes("heart");
+
+        return {
+            alphaTest: isHeart ? 0 : this.config.jellyfish.alpha_test,
+            emissiveIntensity: isSkin ? 0.34 : 0.08,
+            forceSinglePass: isArm || isTentacle,
+            opacityScale: isHeart ? 0.58 : isTentacle ? 0.78 : 1,
+            roughness: isSkin ? 0.74 : 0.42,
+            side: isInside ? BackSide : isArm || isTentacle ? DoubleSide : FrontSide,
+            stripPbrMaps: isSkin || isOuter || isInside || isArm || isTentacle,
+        };
+    }
+
+    private _applyJellyfishSourceFixes(material: Material, policy: ReturnType<WorldVisualLab["_getJellyfishMaterialPolicy"]>) {
+        const mat = material as any;
+        if (policy.stripPbrMaps) {
+            mat.normalMap = null;
+            mat.roughnessMap = null;
+            mat.metalnessMap = null;
+            mat.metalness = 0;
+            mat.roughness = policy.roughness;
+        }
+        if (mat.emissiveIntensity !== undefined) {
+            mat.emissiveIntensity = policy.emissiveIntensity;
+        }
+    }
+
+    private _configureJellyfishMaterial(material: Material) {
+        const mat = material as any;
+        const policy = this._getJellyfishMaterialPolicy(material);
+        mat.transparent = true;
+        mat.opacity = this.config.jellyfish.opacity * policy.opacityScale;
+        mat.alphaTest = policy.alphaTest;
+        mat.depthWrite = this.config.jellyfish.depth_write;
+        mat.depthTest = true;
+        mat.side = policy.side;
+        mat.forceSinglePass = policy.forceSinglePass;
+        mat.premultipliedAlpha = false;
+        mat.needsUpdate = true;
+    }
+
+    private _getJellyfishRenderOrder(material: Material | Material[]) {
+        const materials = Array.isArray(material) ? material : [material];
+        return Math.min(...materials.map(item => {
+            const name = (item.name || "").toLowerCase();
+            if (name.includes("skin_in")) return 0;
+            if (name.includes("heart")) return 1;
+            if (name.includes("arms") || name.includes("tentacles")) return 2;
+            if (name.includes("skin_out")) return 3;
+            return 2;
+        }));
+    }
+
+    private _getJellyfishSurfaceLocalY(item: JellyfishInstance, localX: number, localZ: number, waveY: number, scaleFade: number) {
+        this._tmpPos.set(
+            this._jellyfishRoot.position.x + localX,
+            0,
+            this._jellyfishRoot.position.z + localZ,
+        );
+        const surfaceY = this.worldField.sampleHeightWorld(this._tmpPos);
+        const groupY = this._jellyfishRoot.position.y;
+        const bottomOffset = item.bottomOffset * scaleFade;
+        const minLocalY = surfaceY + this.config.jellyfish.min_height - groupY - bottomOffset;
+        const targetLocalY = surfaceY + item.heightOffset + waveY - groupY - bottomOffset;
+        return Math.max(minLocalY, targetLocalY);
+    }
+
+    private _applyJellyfishMaterialRuntime() {
+        if (!this._jellyfish.length) return;
+        this._jellyfish.forEach(item => {
+            item.root.traverse((obj: any) => {
+                if (!obj.material) return;
+                if (Array.isArray(obj.material)) {
+                    obj.material.forEach((material: Material) => this._configureJellyfishMaterial(material));
+                } else {
+                    this._configureJellyfishMaterial(obj.material);
+                }
+            });
+        });
+    }
+
+    private _ensureJellyfish(morphMesh: MorphMesh) {
+        const key = this._getJellyfishLayoutKey(morphMesh);
+        if (this._jellyfishLayoutKey === key && this._jellyfish.length === this.config.jellyfish.count) return;
+
+        this._disposeJellyfish();
+        this._jellyfishLayoutKey = key;
+        if (!this.config.jellyfish.enabled || this.config.jellyfish.count <= 0) return;
+
+        const models = this._getJellyfishModels();
+        if (!models.length) return;
+
+        const window = this._getJellyfishWindow(morphMesh);
+        const width = window.outerWidth;
+        const half = width * 0.5;
+        for (let i = 0; i < this.config.jellyfish.count; i++) {
+            const model = models[i % models.length];
+            const root = cloneSkeleton(model.gltf.scene);
+            root.name = `world_visual_lab_${model.name}_${i}`;
+            root.traverse((obj: any) => {
+                if (!obj.material) return;
+                obj.material = Array.isArray(obj.material)
+                    ? obj.material.map((material: Material) => this._createJellyfishMaterial(material))
+                    : this._createJellyfishMaterial(obj.material);
+                obj.renderOrder = 30 + this._getJellyfishRenderOrder(obj.material) + i * 0.001;
+            });
+
+            const box = new Box3().setFromObject(root);
+            const size = box.getSize(new Vector3());
+            const maxSize = Math.max(0.0001, size.x, size.y, size.z);
+            const baseScale = this.config.jellyfish.scale / maxSize;
+            root.scale.setScalar(baseScale * (0.75 + hash01(i, 42) * 0.65));
+            const scaledBox = new Box3().setFromObject(root);
+            const bottomOffset = scaledBox.min.y;
+
+            const baseX = hash01(i, 31) * width - half;
+            const baseZ = hash01(i, 32) * width - half;
+            this._tmpPos.set(baseX + morphMesh.position.x, 0, baseZ + morphMesh.position.z);
+            const surfaceY = this.worldField.sampleHeightWorld(this._tmpPos);
+            const heightOffset = this._range(this.config.jellyfish.min_height, this.config.jellyfish.max_height, hash01(i, 33));
+            const baseY = surfaceY + heightOffset - morphMesh.position.y - bottomOffset;
+            root.position.set(baseX, baseY, baseZ);
+            root.rotation.y = hash01(i, 34) * Math.PI * 2;
+            this._jellyfishRoot.add(root);
+
+            const mixer = model.gltf.animations?.length ? new AnimationMixer(root) : null;
+            if (mixer) {
+                const clip = model.gltf.animations[i % model.gltf.animations.length];
+                mixer.clipAction(clip).reset().play();
+            }
+
+            this._jellyfish.push({
+                root,
+                mixer,
+                baseX,
+                baseZ,
+                heightOffset,
+                bottomOffset,
+                baseScale: root.scale.x,
+                seed: hash01(i, 35),
+            });
+        }
+    }
+
+    private _updateJellyfish(delta: number, elapsed: number, morphMesh: MorphMesh, flow: Vector3) {
+        this._jellyfishRoot.visible = this.config.enabled && this.config.jellyfish.enabled;
+        if (!this._jellyfishRoot.visible) return;
+
+        const flowK = this.config.jellyfish.flow_follow;
+        this._jellyfishRoot.position.set(morphMesh.position.x + flow.x * flowK, morphMesh.position.y, morphMesh.position.z + flow.z * flowK);
+        const window = this._getJellyfishWindow(morphMesh);
+        const width = Math.max(1, window.outerWidth);
+
+        this._jellyfish.forEach((item, index) => {
+            item.mixer?.update(delta * this.config.jellyfish.speed);
+            const phase = elapsed * (0.22 + item.seed * 0.31) + item.seed * Math.PI * 2;
+            const swimX = Math.sin(phase * 0.61 + index) * width * 0.018;
+            const swimZ = Math.cos(phase * 0.47 + index * 0.37) * width * 0.018;
+            const localX = this._wrapCentered(item.baseX + swimX, width);
+            const localZ = this._wrapCentered(item.baseZ + swimZ, width);
+            const waveY = Math.sin(phase) * this.config.jellyfish.bob;
+            const scaleFade = this._getWindowFade(localX, localZ, window);
+            item.root.position.x = localX;
+            item.root.position.z = localZ;
+            item.root.position.y = this._getJellyfishSurfaceLocalY(item, localX, localZ, waveY, scaleFade);
+            item.root.visible = scaleFade > 0.002;
+            item.root.scale.setScalar(item.baseScale * Math.max(0.001, scaleFade));
+            item.root.rotation.y += delta * (0.018 + item.seed * 0.035);
+        });
+    }
+
+    private _disposeJellyfish() {
+        this._jellyfish.forEach(item => {
+            item.mixer?.stopAllAction();
+            item.root.traverse((obj: any) => {
+                if (!obj.material) return;
+                const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+                materials.forEach((material: Material) => material.dispose?.());
+            });
+            item.root.removeFromParent();
+        });
+        this._jellyfish = [];
+        this._jellyfishRoot.clear();
+    }
+
+    private _getSoftPointTexture() {
+        if (WorldVisualLab._softPointTexture) return WorldVisualLab._softPointTexture;
+        if (typeof document === "undefined") return null;
+
+        const canvas = document.createElement("canvas");
+        canvas.width = 64;
+        canvas.height = 64;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return null;
+
+        const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 31);
+        gradient.addColorStop(0, "rgba(255,255,255,1)");
+        gradient.addColorStop(0.32, "rgba(255,255,255,0.75)");
+        gradient.addColorStop(0.72, "rgba(255,255,255,0.16)");
+        gradient.addColorStop(1, "rgba(255,255,255,0)");
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0, 0, 64, 64);
+
+        WorldVisualLab._softPointTexture = new CanvasTexture(canvas);
+        return WorldVisualLab._softPointTexture;
+    }
+
+    private _getCloudNoiseTexture() {
+        if (WorldVisualLab._cloudNoiseTexture) return WorldVisualLab._cloudNoiseTexture;
+
+        const size = 256;
+        const data = new Uint8Array(size * size * 4);
+        for (let y = 0; y < size; y++) {
+            for (let x = 0; x < size; x++) {
+                const index = (y * size + x) * 4;
+                const base = x + y * size;
+                const n0 = hash01(base, 101);
+                const n1 = hash01(base, 211);
+                const n2 = hash01(base, 307);
+                const n3 = hash01(base, 419);
+                data[index] = Math.floor(n0 * 255);
+                data[index + 1] = Math.floor(n1 * 255);
+                data[index + 2] = Math.floor(n2 * 255);
+                data[index + 3] = Math.floor(n3 * 255);
+            }
+        }
+
+        const texture = new DataTexture(data, size, size, RGBAFormat, UnsignedByteType);
+        texture.wrapS = RepeatWrapping;
+        texture.wrapT = RepeatWrapping;
+        texture.minFilter = LinearFilter;
+        texture.magFilter = LinearFilter;
+        texture.needsUpdate = true;
+        WorldVisualLab._cloudNoiseTexture = texture;
+        return texture;
+    }
+
+    private _getCloudDitherTexture() {
+        if (WorldVisualLab._cloudDitherTexture) return WorldVisualLab._cloudDitherTexture;
+
+        const size = 64;
+        const data = new Uint8Array(size * size * 4);
+        for (let y = 0; y < size; y++) {
+            for (let x = 0; x < size; x++) {
+                const index = (y * size + x) * 4;
+                const checker = ((x & 1) ^ (y & 1)) * 0.21;
+                const n = Math.max(0, Math.min(1, hash01(x + y * size, 733) * 0.79 + checker));
+                const v = Math.floor(n * 255);
+                data[index] = v;
+                data[index + 1] = v;
+                data[index + 2] = v;
+                data[index + 3] = 255;
+            }
+        }
+
+        const texture = new DataTexture(data, size, size, RGBAFormat, UnsignedByteType);
+        texture.wrapS = RepeatWrapping;
+        texture.wrapT = RepeatWrapping;
+        texture.minFilter = LinearFilter;
+        texture.magFilter = LinearFilter;
+        texture.needsUpdate = true;
+        WorldVisualLab._cloudDitherTexture = texture;
+        return texture;
+    }
+
+    private _markLayoutDirty() {
+        this._cloudLayoutKey = "";
+        this._dustLayoutKey = "";
+        this._jellyfishLayoutKey = "";
+        this._treeLayoutKey = "";
+    }
+
+    private _getChunkSize() {
+        return Math.max(1, Number(this.worldField.chunkConfig.chunkSize) || 1);
+    }
+
+    private _getFadeChSize(value: unknown) {
+        const n = Number(value);
+        if (!Number.isFinite(n)) return 0;
+        return Math.max(0, Math.min(31, Math.floor(n)));
+    }
+
+    private _getLayerWindow(chSize: number, fadeChSize: number, spread: number): VisualLayerWindow {
+        const spreadK = Math.max(0.01, Math.min(1, Number(spread) || 1));
+        const innerChSize = normalizeChSize(chSize, 1);
+        const fadeCh = this._getFadeChSize(fadeChSize);
+        const chunkSize = this._getChunkSize();
+        const innerWidth = Math.max(1, getChunkWindowWidth(this.worldField, innerChSize, 1) * spreadK);
+        const effectiveInnerChSize = Math.max(1, innerWidth / Math.max(0.0001, chunkSize * spreadK));
+        const outerWidth = Math.max(innerWidth, chunkSize * (effectiveInnerChSize + fadeCh) * spreadK);
+        return {
+            innerWidth,
+            outerWidth,
+            fadeWidth: Math.max(0.0001, (outerWidth - innerWidth) * 0.5),
+        };
+    }
+
+    private _getWindowFade(localX: number, localZ: number, window: VisualLayerWindow) {
+        const edgeDistance = Math.max(Math.abs(localX), Math.abs(localZ));
+        const innerHalf = window.innerWidth * 0.5;
+        const outerHalf = window.outerWidth * 0.5;
+        if (edgeDistance <= innerHalf) return 1;
+        if (edgeDistance >= outerHalf) return 0;
+        return smoothstep(0, 1, (outerHalf - edgeDistance) / window.fadeWidth);
+    }
+
+    private _getCloudWidth(morphMesh: MorphMesh) {
+        return this._getCloudWindow(morphMesh).outerWidth;
+    }
+
+    private _getDustWidth(morphMesh: MorphMesh) {
+        return this._getDustWindow(morphMesh).outerWidth;
+    }
+
+    private _getJellyfishWidth(morphMesh: MorphMesh) {
+        return this._getJellyfishWindow(morphMesh).outerWidth;
+    }
+
+    private _getTreeWidth(morphMesh: MorphMesh) {
+        return this._getTreeWindow(morphMesh).outerWidth;
+    }
+
+    private _getCloudWindow(_morphMesh: MorphMesh) {
+        return this._getLayerWindow(this.config.clouds.ch_size, this.config.clouds.fade_ch_size, this.config.clouds.spread);
+    }
+
+    private _getDustWindow(_morphMesh: MorphMesh) {
+        return this._getLayerWindow(this.config.dust.ch_size, this.config.dust.fade_ch_size, this.config.dust.spread);
+    }
+
+    private _getJellyfishWindow(_morphMesh: MorphMesh) {
+        return this._getLayerWindow(this.config.jellyfish.ch_size, this.config.jellyfish.fade_ch_size, this.config.jellyfish.spread);
+    }
+
+    private _getTreeWindow(_morphMesh: MorphMesh) {
+        return this._getLayerWindow(this.config.trees.ch_size, this.config.trees.fade_ch_size, this.config.trees.spread);
+    }
+
+    private _range(min: number, max: number, k: number) {
+        const lo = Math.min(min, max);
+        const hi = Math.max(min, max);
+        return lo + (hi - lo) * Math.max(0, Math.min(1, k));
+    }
+
+    private _wrapCentered(value: number, size: number) {
+        const safeSize = Math.max(0.0001, size);
+        return ((value + safeSize * 0.5) % safeSize + safeSize) % safeSize - safeSize * 0.5;
+    }
+
+    private _resolveHeroVelocity(delta: number, heroPos: Vector3 | null, heroVelocity: Vector3 | null) {
+        if (heroVelocity) {
+            this._heroVelocity.copy(heroVelocity);
+        } else if (heroPos && this._hasPrevHeroPos && delta > 0.000001) {
+            this._heroVelocity.copy(heroPos).sub(this._prevHeroPos).multiplyScalar(1 / delta);
+        } else {
+            this._heroVelocity.set(0, 0, 0);
+        }
+
+        if (heroPos) {
+            this._prevHeroPos.copy(heroPos);
+            this._hasPrevHeroPos = true;
+        } else {
+            this._hasPrevHeroPos = false;
+        }
+
+        return this._heroVelocity;
+    }
+
+    private _pushDustColor(target: number[], seed: number, near: number, energy: number) {
+        const color = this._dustColor(seed, near, energy);
+        target.push(color.x, color.y, color.z);
+    }
+
+    private _setDustColor(target: Float32Array, index: number, seed: number, near: number, energy: number) {
+        const color = this._dustColor(seed, near, energy);
+        const stride = index * 3;
+        target[stride] = color.x;
+        target[stride + 1] = color.y;
+        target[stride + 2] = color.z;
+    }
+
+    private _dustColor(seed: number, near: number, energy: number) {
+        const colorMix = this.config.dust.color_mix;
+        const paletteA = this._tmpColorA.set(0.35, 0.88, 1.0);
+        const paletteB = this._tmpColorB.set(0.98, 0.72, 0.32);
+        const paletteC = this._tmpColorC.set(0.72, 0.48, 1.0);
+        const k1 = smoothstep(0.05, 0.62, seed);
+        const k2 = smoothstep(0.45, 1.0, seed);
+        paletteA.lerp(paletteB, k1 * colorMix).lerp(paletteC, k2 * 0.55 * colorMix);
+        paletteA.lerp(this._tmpColorHot.set(0.88, 0.97, 1.0), Math.min(1, near) * 0.42);
+        paletteA.lerp(this._tmpColorHot.set(1.0, 0.72, 0.28), Math.min(1, energy) * 0.52);
+        return paletteA;
+    }
+}

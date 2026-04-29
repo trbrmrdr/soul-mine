@@ -1,0 +1,53 @@
+export type CharacterAnimationRole =
+    | "idle"
+    | "idle_alt"
+    | "takeoff"
+    | "takeoff_alt"
+    | "fly_forward"
+    | "fly_forward_fast"
+    | "fly_glide"
+    | "fly_long"
+    | "fly_impulse"
+    | "turn_left"
+    | "turn_left_alt"
+    | "turn_right"
+    | "turn_right_alt"
+    | "strafe_left"
+    | "strafe_right"
+    | "rise"
+    | "dive"
+    | "brake"
+    | "land";
+
+export type CharacterAnimationMap = Partial<Record<CharacterAnimationRole, string[]>>;
+
+export type CharacterAnimationRule = {
+    loop?: boolean;
+    oneShot?: boolean;
+    minDuration?: number;
+    fade?: number;
+    retriggerCooldown?: number;
+};
+
+export type CharacterAnimationProfile = {
+    defaultRole: CharacterAnimationRole;
+    roleMap: CharacterAnimationMap;
+    rules?: Partial<Record<CharacterAnimationRole, CharacterAnimationRule>>;
+    idleVariantEvery?: number;
+    roleVariantEvery?: Partial<Record<CharacterAnimationRole, number>>;
+    flyLongAfter?: number;
+    fastSpeed01?: number;
+    defaultFade?: number;
+    defaultMinDuration?: number;
+};
+
+export type CharacterConfigSeed = Record<string, unknown>;
+
+export type CharacterProfile = {
+    id: string;
+    label: string;
+    assetName: string;
+    assetSrc: string;
+    configSeed?: CharacterConfigSeed;
+    animations: CharacterAnimationProfile;
+};

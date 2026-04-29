@@ -68,6 +68,12 @@ export default class BaseAssetLoader {
                     profileName = "kingfisher";
                 } else if (/whale|humpback/.test(sourceNoQuery)) {
                     profileName = "whale";
+                } else if (/sparrow|eurasian\.tree\.sparrow|treesparrow/.test(sourceNoQuery)) {
+                    profileName = "sparrow";
+                } else if (/platypus/.test(sourceNoQuery)) {
+                    profileName = "platypus";
+                } else if (/cheetah/.test(sourceNoQuery)) {
+                    profileName = "cheetah";
                 }
 
                 apply_KHR_Material_GLTF(gltf, textures, addTexture, undefined, {

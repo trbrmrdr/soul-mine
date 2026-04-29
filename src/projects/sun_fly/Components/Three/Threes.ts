@@ -32,11 +32,13 @@ var _config_three = {
 	tree: {
 		enabled: true,
 		ch_size: 1,
+		fade_ch_size: 2,
 		count: Object.keys(AssetLoader_sf.three_map).length * 2,
 		// Legacy-параметр. Для CPU-привязки деревьев к полю больше не используется,
 		// потому что любой множитель ломает синхрон с поверхностью.
 		speed: 1.0,
 		scale: 1,
+		root_offset: 0,
 		w: 0.005, h: 0.37,
 		color_1: "#290271",
 		color_2: "#290271",
@@ -59,6 +61,7 @@ class Threes extends Group {
 		_config_three = options.Read('three_config_three', _config_three);
 		_config_three.tree.enabled = _config_three.tree.enabled !== false;
 		_config_three.tree.ch_size = normalizeChSize(_config_three.tree.ch_size, 1);
+		_config_three.tree.fade_ch_size = this._normalizeFadeChSize(_config_three.tree.fade_ch_size);
 		_config_three.tree.count = this._normalizeCount(_config_three.tree.count, this._getDefaultCount());
 	}
 
@@ -77,11 +80,24 @@ class Threes extends Group {
 		return Math.max(1, Math.floor(n));
 	}
 
+	private _normalizeFadeChSize(value: unknown) {
+		const n = Number(value);
+		if (!Number.isFinite(n)) return 2;
+		return Math.max(0, Math.min(31, Math.floor(n)));
+	}
+
 	private _isEnabled() {
 		return _config_three.tree.enabled !== false;
 	}
 
 	private _getWindowWidth(morphMesh: MorphMesh) {
+		const chunkSize = Math.max(1, Number(morphMesh.worldField.chunkConfig.chunkSize) || 1);
+		const innerChSize = normalizeChSize(_config_three.tree.ch_size, 1);
+		const fadeChSize = this._normalizeFadeChSize(_config_three.tree.fade_ch_size);
+		return chunkSize * Math.max(1, innerChSize + fadeChSize);
+	}
+
+	private _getFullScaleWindowWidth(morphMesh: MorphMesh) {
 		return getChunkWindowWidth(morphMesh.worldField, _config_three.tree.ch_size, 1);
 	}
 
@@ -113,6 +129,7 @@ class Threes extends Group {
 		if (!loadedModels.length) return;
 		const nextCount = this._normalizeCount(_config_three.tree.count, this._getDefaultCount());
 		const nextWidth = this._getWindowWidth(morphMesh);
+		const nextFullScaleWidth = this._getFullScaleWindowWidth(morphMesh);
 		const nextTrees: Three[] = [];
 
 		for (let i = 0; i < nextCount; i++) {
@@ -121,6 +138,7 @@ class Threes extends Group {
 			const localZ = (Math.random() - 0.5) * nextWidth;
 			const three = new Three(model.object, model.name, i)
 				.setSpawnWindow(nextWidth)
+				.setFullScaleWindow(nextFullScaleWidth)
 				.setLocalPosition(localX, localZ);
 			nextTrees.push(three);
 		}
@@ -128,7 +146,7 @@ class Threes extends Group {
 		this._clearForest();
 		nextTrees.forEach(three => this.add(three));
 		this._threes = nextTrees;
-		this._layoutKey = `${nextCount}|${nextWidth.toFixed(6)}`;
+		this._layoutKey = `${nextCount}|${nextWidth.toFixed(6)}|${nextFullScaleWidth.toFixed(6)}`;
 	}
 
 	loadModel(morphMesh?: MorphMesh) {
@@ -172,12 +190,20 @@ class Threes extends Group {
 			this.saveConfig();
 			this._layoutKey = "";
 		})
+		gui.addInput(_config_three.tree, "fade_ch_size", { label: "fade_ch", min: 0, max: 31, step: 1 }).on('change', () => {
+			_config_three.tree.fade_ch_size = this._normalizeFadeChSize(_config_three.tree.fade_ch_size);
+			this.saveConfig();
+			this._layoutKey = "";
+		})
 		gui.addInput(_config_three.tree, "count", { min: 1, max: 1000, step: 1 }).on('change', () => {
 			_config_three.tree.count = this._normalizeCount(_config_three.tree.count, this._getDefaultCount());
 			this.saveConfig()
 			this._layoutKey = "";
 		})
 		gui.addInput(_config_three.tree, "scale", { min: 0, max: 5.0, step: 0.0001 }).on('change', (ev) => {
+			this.saveConfig()
+		})
+		gui.addInput(_config_three.tree, "root_offset", { label: "root_y", min: -2, max: 2, step: 0.001 }).on('change', () => {
 			this.saveConfig()
 		})
 	}
@@ -415,8 +441,9 @@ ${require('./../shaders/MorphMesh/displace.glsl')}
 		}
 
 		const nextWidth = this._getWindowWidth(morphMesh);
+		const nextFullScaleWidth = this._getFullScaleWindowWidth(morphMesh);
 		const nextCount = this._normalizeCount(_config_three.tree.count, this._getDefaultCount());
-		const nextLayoutKey = `${nextCount}|${nextWidth.toFixed(6)}`;
+		const nextLayoutKey = `${nextCount}|${nextWidth.toFixed(6)}|${nextFullScaleWidth.toFixed(6)}`;
 		if (!this._threes.length || this._layoutKey !== nextLayoutKey) {
 			try {
 				this._rebuildForest(morphMesh);
@@ -427,7 +454,10 @@ ${require('./../shaders/MorphMesh/displace.glsl')}
 			}
 		}
 
-		this._threes.forEach(three => three.update(delta, morphMesh, _config_three.tree.scale));
+		this._threes.forEach(three => {
+			three.setSpawnWindow(nextWidth).setFullScaleWindow(nextFullScaleWidth);
+			three.update(delta, morphMesh, _config_three.tree.scale, _config_three.tree.root_offset);
+		});
 
 		morphMesh.worldField.bindMaterialUniforms(this.material);
 

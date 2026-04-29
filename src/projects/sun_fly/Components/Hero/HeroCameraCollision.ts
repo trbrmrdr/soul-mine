@@ -1,6 +1,11 @@
 import { MathUtils, Vector3 } from "three";
 
 import { MorphMesh } from "../MorphMesh/MorphMesh";
+import { FieldProfile } from "../../Physics/FieldSample";
+import {
+    createSurfaceBoundarySample,
+    sampleSurfaceBoundary,
+} from "../../Physics/SurfaceFieldAdapter";
 import { HeroCameraConfig } from "./HeroCameraConfig";
 
 export type HeroCameraCollisionConst = {
@@ -44,6 +49,17 @@ export class HeroCameraCollisionSolver {
     private readonly _tmpCollisionTarget = new Vector3();
     private readonly _tmpRayLiftCamera = new Vector3();
     private readonly _tmpRayLiftTest = new Vector3();
+    private readonly _surfaceProfile: FieldProfile = {
+        gravity_v: new Vector3(0, -1, 0),
+        near_h: 0.4,
+        block_k: 1,
+        soft_depth: 0,
+        stick_k: 0,
+        drag_k: 0,
+        friction_k: 0,
+    };
+    private readonly _surfaceBoundary = createSurfaceBoundarySample();
+    private readonly _rayBoundary = createSurfaceBoundarySample();
 
     constructor(
         private readonly _conf: HeroCameraConfig,
@@ -157,11 +173,11 @@ export class HeroCameraCollisionSolver {
     }
 
     getGroundMinY(mesh: MorphMesh, cameraPos: Vector3) {
-        return this.getSurfaceY(mesh, cameraPos) + this.getCollisionMargin();
+        return this._sampleBoundary(mesh, cameraPos, this._surfaceBoundary).margin_y;
     }
 
     getSurfaceY(mesh: MorphMesh, cameraPos: Vector3) {
-        return mesh.sampleHeight(cameraPos);
+        return this._sampleBoundary(mesh, cameraPos, this._surfaceBoundary).field.boundary_point.y;
     }
 
     getCollisionMargin() {
@@ -259,8 +275,9 @@ export class HeroCameraCollisionSolver {
         for (let i = 1; i <= samples; i++) {
             const t = minT + (1 - minT) * (i / samples);
             this._tmpCollisionPoint.lerpVectors(focus, desiredCameraPos, t);
-            const groundY = this.getSurfaceY(mesh, this._tmpCollisionPoint);
-            const marginY = groundY + this.getCollisionMargin();
+            const boundary = this._sampleBoundary(mesh, this._tmpCollisionPoint, this._rayBoundary);
+            const groundY = boundary.field.boundary_point.y;
+            const marginY = boundary.margin_y;
             const depth = marginY - this._tmpCollisionPoint.y;
             const blocksRay = depth > hitEpsilon;
 
@@ -341,5 +358,16 @@ export class HeroCameraCollisionSolver {
     private _readNumber(value: unknown, fallback: number) {
         const n = Number(value);
         return Number.isFinite(n) ? n : fallback;
+    }
+
+    private _sampleBoundary(mesh: MorphMesh, posWorld: Vector3, out = this._surfaceBoundary) {
+        this._surfaceProfile.near_h = Math.max(this.getCollisionMargin(), 0.0001);
+        return sampleSurfaceBoundary(
+            mesh.worldField,
+            posWorld,
+            this._surfaceProfile,
+            this.getCollisionMargin(),
+            out,
+        );
     }
 }
