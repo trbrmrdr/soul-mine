@@ -3,7 +3,11 @@ import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tw
 export const HERO_CAMERA_ROOT_INFO: ConfigDescriptionItem[] = [
     {
         name: "enable",
-        desc: "Включает орбитальную камеру героя. Когда false, работа идёт через внешнюю базовую камеру проекта.",
+        desc: "Включает игровую орбитальную камеру героя со всеми слоями follow/collision. Когда false, работает внешняя базовая камера проекта.",
+    },
+    {
+        name: "debug_orbit",
+        desc: "Когда HeroCamera выключена, debug/scene камера сохраняет текущий offset до фокуса героя, движется вместе с ним и вращается вокруг него.",
     },
 ];
 
@@ -17,16 +21,16 @@ export const HERO_CAMERA_FOLLOW_INFO: ConfigDescriptionItem[] = [
         desc: "Допустимый коридор радиуса. Collision-слои не могут увести камеру ближе или дальше этих пределов.",
     },
     {
+        name: "focus_offset",
+        desc: "Смещение точки взгляда относительно позиции героя. Это статический offset под конкретную модель персонажа, без сглаживания фокуса.",
+    },
+    {
         name: "yaw / pitch",
         desc: "Базовые углы оператора орбиты вокруг героя.",
     },
     {
         name: "cam_follow_t",
-        desc: "Время реакции базового оператора и финального camera-flow. Итоговая камера идёт к уже посчитанной позиции через эту плавность.",
-    },
-    {
-        name: "cam_curve / cam_curve4",
-        desc: "Bezier-кривая базового follow. Пресет сразу переписывает точки графика.",
+        desc: "Время реакции финального camera-flow. Камера идёт к safe target через damping-state без старой per-frame curve.",
     },
 ];
 
@@ -46,10 +50,6 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
     {
         name: "collision_response_t",
         desc: "Время реакции collision-safe камеры на новый raw collision target. Гасит шум поверхности до применения camera2.",
-    },
-    {
-        name: "response_curve / response_curve4",
-        desc: "Bezier-кривая сглаживания collision target. Это не adopt, а реакция самой collision-камеры.",
     },
     {
         name: "collision_adopt_t",
@@ -104,9 +104,14 @@ export const HERO_CAMERA_COLLISION_DIAG_INFO: ConfigDescriptionItem[] = [
         name: "raw / response / final",
         desc: "raw - сырой collision target, response - сглаженный target, final - итоговая камера после follow/clamp.",
     },
+    {
+        name: "view_angle",
+        desc: "Угловой рывок кадра относительно финальной позиции камеры. Помогает отличить видимый рывок от обычного движения позиции.",
+    },
 ];
 
 export const HERO_CAMERA_COLLISION_DIAG_MONITORS: MonitorListItem[] = [
+    { key: "view_angle", label: "view_angle", view: "graph", min: 0, max: 8 },
     { key: "raw_jump", label: "raw_jump", view: "graph", min: 0, max: 1 },
     { key: "response_jump", label: "response_jump", view: "graph", min: 0, max: 1 },
     { key: "final_jump", label: "final_jump", view: "graph", min: 0, max: 1 },
@@ -127,7 +132,7 @@ export const HERO_CAMERA_COLLISION_DIAG_MONITORS: MonitorListItem[] = [
 export const HERO_CAMERA_FORCE_INFO: ConfigDescriptionItem[] = [
     {
         name: "enable",
-        desc: "Старый Force Follow временно отключён в runtime. Переключатель сохранён, чтобы не ломать конфиги и GUI.",
+        desc: "Старый Force Follow заблокирован в панели и отключён в runtime. Конфиги сохранены для будущего overlay-оператора.",
     },
     {
         name: "model",

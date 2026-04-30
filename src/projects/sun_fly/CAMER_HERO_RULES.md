@@ -52,10 +52,12 @@ TransformControls включаем только при options.hasDebug && gui.e
 - если emergency correction всё же сработал, внутреннее состояние камеры нужно синхронизировать, иначе будет обратный рывок;
 - пользовательская орбита `yaw / pitch / radius` принадлежит только пользователю, GUI и явному capture camera;
 - collision, adopt, force, debug и field response не должны писать в пользовательские `yaw / pitch / radius` в обычном runtime;
+- debug-camera/frustum - только визуальная отрисовка состояния камеры и не должна управлять реальной scene camera;
+- если `enable=false`, реальная scene camera остаётся внешней базовой камерой проекта;
 - `adopt_t` не двигает финальную камеру напрямую;
 - `adopt_t` постепенно адаптирует внутренний anchor/base-orbit к safe-орбите, чтобы камера перестала помнить плохую позицию под землёй/внутри горы;
 - финальная камера должна двигаться к уже посчитанной safe/overlay позиции через damping по `cam_follow_t`;
-- точка взгляда камеры должна иметь отдельный лёгкий damping по `focus_t`, иначе мелкий скачок героя превращается в угловой рывок на близком радиусе;
+- фокус базовой камеры всегда остаётся на `hero.pos + focus_offset`; `focus_offset` статичен для модели персонажа, а сглаживать нужно позицию оператора, иначе появляется качение и двойное запаздывание;
 - hard clamp/projection нужен как safety math, но он должен происходить до финального flow, а не после него;
 - если clamp виден глазами как скачок, это баг порядка операторов.
 
@@ -79,7 +81,7 @@ memory = collisionAdoptOperator(collision, dt)
 reacted = forceOverlayOperator(memory, heroSignal, fieldSignal, dt)
 projected = safetyOperator(reacted, field)
 camera = finalFlowOperator(camera, projected, dt)
-view = focusDampingOperator(rawHeroFocus, dt)
+view = rawHeroFocus + focus_offset
 ```
 
 Правило для Force Follow:
@@ -99,9 +101,9 @@ view = focusDampingOperator(rawHeroFocus, dt)
 - damping нужен для collision response, final camera flow, будущего Force Follow, ударов, бомб, потоков и реакций пространства;
 - damping не нужен для чистой геометрии, debug-отрисовки и разового расчёта safe target;
 - continuous input/constraint не должен превращаться в серию новых событий после окончания таймера;
-- response-state нельзя сбрасывать мгновенно при кратком исчезновении collision, иначе удержание Ctrl/dive даст циклический рывок;
+- response-state нельзя запускать от обычного отставания камеры без реальной collision, иначе удержание Ctrl/dive даёт циклический reset-рывок;
 - final damping velocity нельзя обнулять только потому, что камера почти догнала target; при прыжке/падении target продолжает двигаться и такой snap даёт заикание;
-- look/focus damping нужен даже при плавной позиции камеры: близкий радиус усиливает любой микроскачок точки взгляда в заметный поворот;
+- look/focus damping не участвует в базовой позиции камеры; разрешён только статический `focus_offset`, а если позже нужен Aim-слой, он должен быть отдельным и не менять orbit/collision target;
 - damping-helper для камеры по умолчанию не должен делать overshoot snap к target, потому что target героя движется каждый кадр;
 - `response_curve` не должна применяться к микрошагу каждого кадра, иначе ease-in кривые превращаются в залипание;
 - старые `cam_curve` и `response_curve` могут оставаться в конфиге для совместимости, но не должны показываться как рабочие настройки, если runtime их не использует;
@@ -116,7 +118,7 @@ view = focusDampingOperator(rawHeroFocus, dt)
 
 Debug камеры:
 - debug обязан разделять `input/source`, `target`, `applied/current`, `final`;
-- diagnostics должны показывать `focus_jump`, `view_focus_jump`, `focus_lag`, `view_angle`, чтобы отличать рывок героя от рывка камеры;
+- diagnostics должны показывать `view_angle`, чтобы видеть реальный угловой рывок кадра без отдельного графика скачка фокуса;
 - input/source рисуется серым и не означает применённую силу;
 - applied/current рисуется цветом и показывает реальный вклад оператора;
 - минимальный world debug: `camera0` base orbit, `camera1` collision safe target, `camera2` response/adopt target, `final` real camera, radius min/max, surface/ray contacts;
@@ -142,8 +144,10 @@ Debug камеры:
 - [x] `collision_response` больше не сбрасывает velocity сразу при кратком исчезновении collision;
 - [x] финальный ход камеры переведён на damping по `cam_follow_t`;
 - [x] финальный damping больше не делает snap-to-target и не обнуляет velocity при движущемся target;
-- [x] добавлен `focus_t` для сглаживания точки взгляда камеры;
-- [x] diagnostics дополнены графиками `focus_jump`, `view_focus_jump`, `focus_lag`, `view_angle`;
+- [x] `focus_t` удалён из runtime базовой камеры: фокус снова всегда на `hero.pos + focus_offset`;
+- [x] добавлен `focus_offset` в Follow-настройки камеры для разных моделей персонажей без возврата к сглаживанию фокуса;
+- [x] debug-camera оставлена как независимая отрисовка/превью; она не подменяет реальную scene camera;
+- [x] diagnostics оставляют `view_angle` без сглаженного focus-state и без лишнего графика скачка фокуса;
 - [x] `smoothDampVector3` по умолчанию отключает overshoot snap, чтобы движущийся camera target не заикался;
 - [x] старый Force Follow отключён из runtime;
 - [x] старый Force Follow заблокирован в Tweakpane, но конфиги не удалены;

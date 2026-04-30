@@ -2,6 +2,21 @@
 
 Date: 2026-04-29
 
+## 2026-04-30 UV2 / Fur Coordinate Boundary
+
+Decision:
+- Do not extract UV coordinates from Sketchfab/browser memory for a model that is visible online but not available to us as an authorized source package.
+- Local assets remain the source of truth until the original purchased/downloaded package is provided.
+
+Tooling:
+- Added `scripts/sun_fly/inspect_character_uvs.js`.
+- It reads local GLTF/GLB files and reports which mesh primitives have `TEXCOORD_0`, `TEXCOORD_1`, plus UV ranges and UV2/detail-looking image names.
+
+Current finding:
+- The Cheetah runtime file has the UV2-named texture image, but the mesh primitives do not carry `TEXCOORD_1`.
+- Synthetic UV2 guessing was removed because it produced wrong coordinates.
+- The next valid path for correct Cheetah fur is to obtain the original source package/export that contains the real secondary UV set, then re-export the runtime model from that source.
+
 ## Goal
 
 Build a character layer over the existing hero system so the current bird can have its own animation map, model setup, and movement tuning without hard-coding bird-specific behavior into the base `Hero`.
@@ -328,6 +343,204 @@ Next tuning:
 - If the fur becomes too sparse, lower `alphaTest` or `cutoutThreshold`.
 - If square card backgrounds are still visible, raise `alphaTest` or make the generated mask more aggressive.
 - If the card UV direction is wrong, the next step is a runtime GLTF script that writes a synthetic `TEXCOORD_1` accessor for `cheetah_skin_fur_fur_0`.
+
+## Animal Detail Shader Conflict Fix
+
+Issue:
+- Sparrow `feather` material is shared by multiple meshes.
+- `applyAnimalDetailOverlay()` could patch the same material more than once.
+- That produced duplicate `animalDetail*` uniform and local variable declarations in the generated fragment shader.
+
+Fix:
+- `applyAnimalDetailOverlay()` is now idempotent per material.
+- It stores the applied overlay key in `material.userData` and skips repeated patching of the same material.
+
+Verification:
+- `npm run build`: passed after the shared-material shader fix.
+
+## Cheetah Fur Alpha Correction
+
+Issue:
+- First generated Cheetah fur alpha mask put the useful mask mainly into PNG alpha while RGB stayed white.
+- Three.js `alphaMap` samples texture intensity, so white RGB made the fur cards remain mostly opaque.
+- The extra shader discard then cut the wrong values and produced large broken square/triangle artifacts.
+
+Fix:
+- Regenerated `cheetah_fur_alpha_from_uv2.png` from the source texture alpha channel.
+- The generated mask now stores the same cutout value in RGB and alpha, so `alphaMap` can sample it correctly.
+- Disabled the extra Cheetah shader cutout and left alpha cutting to `alphaMap + alphaTest`.
+
+Verification:
+- `npm run build`: passed after the corrected Cheetah alpha mask.
+
+## Cheetah Synthetic UV2 Runtime Asset
+
+Goal:
+- Create the first real generated UV2 pass for Cheetah instead of relying only on body UV/shader overlay.
+
+Finding:
+- `cheetah_skin_fur_fur_0` is a separate fur-card mesh.
+- It has 48,969 vertices and its triangle strip indices follow a repeated 6-vertex card pattern.
+- That makes it possible to synthesize card-local UVs automatically.
+
+Implementation:
+- Added `scripts/sun_fly/generate_cheetah_fur_uv2.js`.
+- The script reads `cheetah_runtime.gltf`, generates a new `TEXCOORD_1` accessor for `cheetah_skin_fur_fur_0`, and writes:
+  - `public/assets/sun_fly/08- Cheetah/runtime/cheetah_runtime_uv2.gltf`
+- Each 6-vertex fur card receives local UVs:
+  - left/right across U;
+  - three rows down the hair strand across V.
+- `CheetahProfile.assetSrc` now points to `cheetah_runtime_uv2.gltf`.
+- Cheetah fur detail/alpha textures now sample `channel=1`, so they use generated UV2 while the base diffuse atlas keeps UV0.
+
+Verification:
+- Static check confirms `cheetah_skin_fur_fur_0` now has `TEXCOORD_1`.
+- `npm run build`: passed after switching Cheetah to the generated UV2 asset.
+
+Next tuning:
+- If hair direction is flipped, swap V from `0..1` to `1..0` in the generator.
+- If cards still look too sparse/dense, tune `alphaTest` and the generated alpha mask.
+
+## Cheetah Fur Alpha Inversion Fix
+
+User feedback:
+- Generated UV2 direction appears correct.
+- Transparency was inverted: fur card background stayed filled while hair strokes were transparent.
+
+Fix:
+- Regenerated `cheetah_fur_alpha_from_uv2.png` with inverted source alpha.
+- The alpha map now targets Three.js convention: bright mask keeps fur strokes, dark mask cuts card background.
+
+Verification:
+- `npm run build`: passed after alpha inversion.
+
+## Cheetah UV2 Strand-Rect Remap
+
+Issue:
+- Generated UV2 existed and direction looked correct, but every fur card sampled the whole 512x512 fur texture.
+- That made each card show atlas fragments/hatching instead of one hair strand or one small strand group.
+
+Fix:
+- Updated `generate_cheetah_fur_uv2.js`.
+- The generator now splits the source fur sheet into narrow vertical strand rectangles:
+  - top-left strand panel;
+  - top-right strand panel;
+  - lower strand panel.
+- Each 6-vertex fur card now receives one narrow strand rectangle instead of the full texture range.
+- Regenerated `cheetah_runtime_uv2.gltf` with 35 deterministic strand source rectangles distributed over the 8,162 cards.
+- Regenerated `cheetah_fur_alpha_from_uv2.png` from the source alpha and verified it on a checker preview: white hair strokes, transparent/dark background.
+
+Verification:
+- `npm run build`: passed after the strand-rect remap.
+
+## Cheetah Material Texture Interpretation Fix
+
+User correction:
+- The generated UV2 direction was usable, but the source texture itself was not the problem.
+- The problem was material interpretation: Three.js `alphaMap` does not read the PNG alpha channel in the way this Cheetah fur texture needs.
+
+Fix:
+- Stopped using the generated `cheetah_fur_alpha_from_uv2.png` mask.
+- Cheetah fur now uses the original `R_uv2_Cheetah_bump.png` as `alphaMap` on generated UV2.
+- Added shader patch option `alphaMapFromTextureAlpha`, which overrides Three's default alpha-map sampling and reads `texture2D(alphaMap, vAlphaMapUv).a`.
+- Removed the generated alpha mask from runtime assets to avoid confusion.
+
+Verification:
+- `npm run build`: passed after switching back to original texture alpha interpretation.
+
+## Cheetah Dedicated Fur Shader
+
+User correction:
+- The Cheetah source fur texture should not be replaced or regenerated.
+- The failure was that the material interpreted the Cheetah fur texture like a generic feather/detail overlay.
+- Cheetah fur alpha is intentionally inverted compared with feather-style assets.
+
+Fix:
+- Removed Cheetah from the generic `applyAnimalDetailOverlay()` path.
+- Added a dedicated `applyCheetahFurAlpha()` shader patch.
+- Cheetah fur now:
+  - uses original `R_uv2_Cheetah_bump.png`;
+  - samples it through generated `TEXCOORD_1`;
+  - reads the PNG alpha channel directly;
+  - inverts that alpha in shader;
+  - does not recolor or detail-mix the fur through the feather overlay logic.
+
+Verification:
+- `npm run build`: passed after separating the Cheetah fur shader.
+
+## Cheetah Fur Alpha Toggle
+
+User request:
+- Test the opposite interpretation of the hair transparency.
+
+Change:
+- `applyCheetahFurAlpha(fur, furBump, false)` now reads the original texture alpha without shader inversion.
+- UV2 and the source texture remain unchanged.
+
+Verification:
+- `npm run build`: passed after toggling Cheetah fur alpha inversion off.
+
+## Cheetah UV2 Rotation Variants
+
+User request:
+- Try rotating the generated Cheetah fur UV2 by 90 degrees and keep cycling through the four orientations if needed.
+
+Implementation:
+- `generate_cheetah_fur_uv2.js` now supports `--rotation=0|90|180|270`.
+- Generated runtime variants:
+  - `cheetah_runtime_uv2.gltf`
+  - `cheetah_runtime_uv2_rot90.gltf`
+  - `cheetah_runtime_uv2_rot180.gltf`
+  - `cheetah_runtime_uv2_rot270.gltf`
+- `CheetahProfile.assetSrc` now points to `cheetah_runtime_uv2_rot90.gltf` for the current visual test.
+
+Verification:
+- `npm run build`: passed with the active `rot90` Cheetah runtime asset.
+
+## Cheetah Fur Runtime Switcher
+
+Issue:
+- Color/diffuse atlas and fur alpha/detail texture can have different UV orientation and alpha interpretation.
+- Checking one hard-coded combination at a time is too slow.
+
+Fix:
+- Added `Cheetah Fur Lab` under the active Cheetah character settings.
+- Runtime controls:
+  - `uv2`: `0`, `90`, `180`, `270`;
+  - `invert alpha`: toggles the Cheetah alpha interpretation in shader;
+  - `reload fur`: reloads the selected combination.
+- Generated all four runtime GLTF UV2 variants and the UI loads them by variant asset name, so cached combinations can be revisited quickly.
+- Cheetah default profile points to `cheetah_runtime_uv2_rot90.gltf`.
+
+Verification:
+- `npm run build`: passed after adding the Cheetah Fur Lab switcher.
+
+## Cheetah UV2 Experiment Reset
+
+User decision:
+- The generated UV2 variants did not match the authored fur texture coordinates.
+- Remove the experimental generated Cheetah models and reset Cheetah to the stable runtime asset.
+
+Cleanup:
+- Removed generated Cheetah UV2 runtime assets:
+  - `cheetah_runtime_uv2.gltf`
+  - `cheetah_runtime_uv2_rot90.gltf`
+  - `cheetah_runtime_uv2_rot180.gltf`
+  - `cheetah_runtime_uv2_rot270.gltf`
+- Removed `scripts/sun_fly/generate_cheetah_fur_uv2.js`.
+- Removed `Cheetah Fur Lab` from Character UI.
+- `CheetahProfile.assetSrc` now points back to `cheetah_runtime.gltf`.
+- Removed dedicated Cheetah alpha runtime switching code.
+
+Finding Across Characters:
+- Kingfisher bird runtime has authored `TEXCOORD_1` and `TEXCOORD_2` on feather/wings meshes.
+- Sparrow runtime has UV2-named textures but no `TEXCOORD_1` attributes in geometry.
+- Platypus has UV2-named textures but no `TEXCOORD_1` attributes in geometry.
+- Cheetah has UV2-named fur texture but no `TEXCOORD_1` attributes in geometry.
+- Whale has no fur/feather UV2 case.
+
+Verification:
+- `npm run build`: passed after resetting the Cheetah UV2 experiment.
 
 ## Character Config Scope Fix
 

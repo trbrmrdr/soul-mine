@@ -2,7 +2,8 @@
 
 ## Что уже сделано
 
-- Камера строится от одной точки взгляда: позиция героя. Отдельный `focusOffset` убран из GUI и из рабочего конфига.
+- Камера строится от одной точки взгляда: `hero.pos + focus_offset`. Это статическое смещение под конкретную модель персонажа, без сглаживания фокуса.
+- Debug-камера/frustum - только отдельная отрисовка состояния камеры; она не подменяет реальную scene camera.
 - Камера разделена на базовую орбиту и collision-слой.
 - Collision-математика вынесена в `HeroCameraCollision.ts`, чтобы `HeroCamera.ts` не разрастался дальше.
 - В `Follow` есть `radius`, `radius_min` и `radius_max`.
@@ -13,8 +14,11 @@
   - `ray` проверяет луч от героя к камере.
   - Луч очищается только через orbit-clear: камера поднимается/поворачивается в пределах радиуса, а не подтягивается к герою.
 - `PULL_TO_FOCUS` и `ray_fallback` удалены, потому что они путали схему и тянули камеру к минимальному радиусу.
-- `cam_follow_t` теперь тянет внутреннюю orbit-камеру к collision-safe target, а не к сырой орбите, которая могла быть под землёй.
-- `collision_response_t` и `collision_response_curve` сглаживают сам collision target, чтобы ступеньки поверхности не дёргали camera2 напрямую.
+- `cam_follow_t` теперь тянет финальную камеру к уже посчитанному safe target через damping-state.
+- Фокус базовой камеры снова всегда смотрит прямо в `hero.pos + focus_offset`; сглаживание делается позицией оператора, а не точкой взгляда.
+- Старый `cam_curve` скрыт из GUI: base/orbit больше не делает отдельный lerp, чтобы не было двойного сглаживания.
+- `collision_response_t` сглаживает сам collision target через damping-state, чтобы ступеньки поверхности не дёргали camera2 напрямую.
+- Старый `collision_response_curve` скрыт из GUI и сохранён только в конфиге для совместимости.
 - `collision_adopt_t` работает как линейное время принятия collision-камеры: за это время процент адаптации идёт от `0` до `1`.
 - Добавлен `debug_draw_mode`:
   - `PANEL_ONLY` - только GUI-мониторы.
@@ -30,9 +34,17 @@
   - `r1` - surface-safe Camera 1.
   - `r_lift` - orbit-clear кандидат очистки луча.
   - `r_ray` - выбранная raw ray-камера.
-  - `r2` - финальная Camera 2 после radius clamp.
+- `r2` - финальная Camera 2 после radius clamp.
+- Старый `Force Follow` заблокирован в GUI и отключён в runtime; конфиги сохранены под будущий overlay-оператор.
+- В diagnostics оставлен `view_angle`, чтобы видеть угловой рывок кадра без отдельного focus-state и лишнего графика скачка фокуса.
 
 ## Главная логика
+
+`enable` управляет только игровой камерой:
+
+- `enable=true` - работает игровая камера со всеми слоями: follow, collision, adopt, будущий force overlay.
+- `enable=false` - работает внешняя базовая камера проекта.
+- debug-камера остаётся независимой world-отрисовкой и не двигает реальную камеру.
 
 Неверная схема:
 
@@ -50,11 +62,13 @@ raw orbit camera0
 -> collision constraints
 -> collision-safe target
 -> collision_response_t сглаживает safe target
--> cam_follow_t тянет внутреннюю orbitFollow к safe target
+-> collision_adopt_t адаптирует внутренний anchor/base-orbit
+-> cam_follow_t тянет финальную камеру к safe target
+-> lookAt всегда смотрит в `hero.pos + focus_offset`
 -> final camera
 ```
 
-То есть если collision включён, рабочий follow больше не должен копить нижнюю/невалидную орбиту. Сырая Camera 0 может рисоваться в debug как запрос пользователя, но внутренняя `orbitFollow` должна двигаться к safe-камере.
+То есть если collision включён, рабочее состояние больше не должно копить нижнюю/невалидную орбиту. Сырая Camera 0 может рисоваться в debug как запрос пользователя, но финальная камера должна двигаться только к safe-камере.
 
 ## Collision adopt
 
@@ -74,10 +88,11 @@ raw orbit camera0
 Минимальная схема без раздувания кода:
 
 - `cam_follow_t` - базовая скорость слежения внутренней orbit-камеры за collision-safe target.
+- фокус - всегда сырой `hero.pos + focus_offset`; базовая камера не сглаживает точку взгляда.
 - `collision_response_t` - скорость реакции самой collision-камеры на новый safe target; хранится как offset от focus, чтобы не тормозить движение героя.
-- `collision_response_curve` - кривая сглаживания collision target.
+- `cam_curve` и `collision_response_curve` - legacy-конфиги, сейчас не показываются в GUI и не управляют runtime.
 - `collision_adopt_t` - линейное время принятия safe-орбиты внутренней камерой и операторскими `radius/yaw/pitch`.
-- Force Follow пока не трогать.
+- Force Follow пока заблокирован: следующая версия должна быть overlay-оператором после collision/adopt.
 
 Не надо заводить отдельное время на каждую debug-камеру. Это быстро сделает систему неуправляемой.
 
@@ -109,9 +124,9 @@ raw orbit camera0
 
 ## Следующий план работы
 
-1. Проверить в игре, что при включённом collision `orbitFollow` идёт к safe-камере через `cam_follow_t`.
+1. Проверить в игре, что при включённом collision финальная камера идёт к safe-камере через `cam_follow_t`.
 2. Проверить, что raw Camera 0 может показывать запрос ниже поверхности только как debug, но рабочая камера не возвращается к ней скачком.
-3. Настроить `collision_response_t`: большее значение должно гасить секторные скачки поверхности.
+3. Настроить `collision_response_t`: большее значение должно гасить секторные скачки поверхности без `response_curve`.
 4. Настроить `collision_adopt_t`: маленькое значение быстрее принимает safe-орбиту, большое значение медленнее принимает её.
 5. Если orbit-clear не очищает луч в крайних случаях, править именно orbit-clear, а не возвращать pull-to-focus.
 6. После стабилизации вынести world debug draw из `HeroCamera.ts` в отдельный `HeroCameraDebugDraw.ts`.

@@ -5,6 +5,7 @@ import {
     cloneCurve,
     curveFromUnknown,
 } from "../../../../base/tweakpane/MotionCurve";
+import { Vector3 } from "three";
 
 export type HeroCameraForceFollowChannelConfig = {
     react_k: number;
@@ -17,9 +18,11 @@ export type HeroCameraDebugDrawMode = "PANEL_ONLY" | "WORLD_WHEN_CAMERA_OFF" | "
 
 export type HeroCameraConfig = {
     enable: boolean;
+    debug_orbit: boolean;
     radius: number;
     radius_min: number;
     radius_max: number;
+    focus_offset: Vector3;
     param: {
         yaw: number;
         pitch: number;
@@ -69,6 +72,20 @@ function readBoolean(value: unknown, fallback: boolean) {
     return typeof value === "boolean" ? value : fallback;
 }
 
+function readVector3(value: unknown, fallback: Vector3) {
+    if (value instanceof Vector3) {
+        return value.clone();
+    }
+    if (!isRecord(value)) {
+        return fallback.clone();
+    }
+    return new Vector3(
+        readNumber(value.x, fallback.x),
+        readNumber(value.y, fallback.y),
+        readNumber(value.z, fallback.z),
+    );
+}
+
 function normalizePreset(value: unknown): CurvePresetName {
     const key = String(value || "custom") as CurvePresetName;
     if (key === "custom") return key;
@@ -101,9 +118,11 @@ export function createHeroCameraForceChannelDefaults(
 export function createHeroCameraConfigDefaults(): HeroCameraConfig {
     return {
         enable: false,
+        debug_orbit: false,
         radius: 1.2,
         radius_min: 0.35,
         radius_max: 3,
+        focus_offset: new Vector3(0, 0, 0),
         param: {
             yaw: Math.PI * 0.2,
             pitch: 0.18,
@@ -182,9 +201,11 @@ export function normalizeHeroCameraConfig(
 
     return {
         enable: !!raw.enable,
+        debug_orbit: readBoolean(raw.debug_orbit ?? raw.debugOrbit, defaults.debug_orbit),
         radius: Math.min(radius_max, Math.max(radius_min, readNumber(raw.radius, defaults.radius))),
         radius_min,
         radius_max,
+        focus_offset: readVector3(raw.focus_offset ?? raw.focusOffset, defaults.focus_offset),
         param: {
             yaw: readNumber(paramRaw.yaw, defaults.param.yaw),
             pitch: Math.min(

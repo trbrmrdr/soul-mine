@@ -144,6 +144,7 @@ export class BirdHero extends Hero {
             this._preview.enabled = false;
             this._animationController.reset();
         });
+
     }
 
     private _playPreviewClip() {
