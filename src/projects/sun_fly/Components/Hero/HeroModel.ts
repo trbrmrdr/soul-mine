@@ -269,6 +269,17 @@ export class HeroModel {
         this._activeAction.play();
     }
 
+    getActionState() {
+        if (!this._activeAction) return null;
+        const clip = this._activeAction.getClip();
+        return {
+            name: clip.name,
+            time: this._activeAction.time,
+            duration: clip.duration,
+            loop: this._activeAction.loop === LoopRepeat,
+        };
+    }
+
     private _createNormalizedConfig(source: any): HeroModelConfig {
         const mount = source?.mount ?? source ?? {};
 

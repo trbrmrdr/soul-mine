@@ -54,6 +54,8 @@ TransformControls включаем только при options.hasDebug && gui.e
 - collision, adopt, force, debug и field response не должны писать в пользовательские `yaw / pitch / radius` в обычном runtime;
 - debug-camera/frustum - только визуальная отрисовка состояния камеры и не должна управлять реальной scene camera;
 - если `enable=false`, реальная scene camera остаётся внешней базовой камерой проекта;
+- `debug_orbit` работает только при `enable=false`: debug/scene камера сохраняет свой offset/дистанцию до `hero.pos + focus_offset`, движется вместе с фокусом и держит orbit-control target на этом фокусе;
+- `debug_orbit` не включает HeroCamera и не применяет collision/adopt/force к реальной scene camera;
 - `adopt_t` не двигает финальную камеру напрямую;
 - `adopt_t` постепенно адаптирует внутренний anchor/base-orbit к safe-орбите, чтобы камера перестала помнить плохую позицию под землёй/внутри горы;
 - финальная камера должна двигаться к уже посчитанной safe/overlay позиции через damping по `cam_follow_t`;
@@ -146,6 +148,8 @@ Debug камеры:
 - [x] финальный damping больше не делает snap-to-target и не обнуляет velocity при движущемся target;
 - [x] `focus_t` удалён из runtime базовой камеры: фокус снова всегда на `hero.pos + focus_offset`;
 - [x] добавлен `focus_offset` в Follow-настройки камеры для разных моделей персонажей без возврата к сглаживанию фокуса;
+- [x] добавлен `debug_orbit`: при выключенной HeroCamera debug/scene камера держит текущую дистанцию до фокуса героя;
+- [x] `adopt_t` переведён на внутренний `orbit anchor`: collision/adopt больше не должен возвращать ручной поворот к старому углу под землёй;
 - [x] debug-camera оставлена как независимая отрисовка/превью; она не подменяет реальную scene camera;
 - [x] diagnostics оставляют `view_angle` без сглаженного focus-state и без лишнего графика скачка фокуса;
 - [x] `smoothDampVector3` по умолчанию отключает overshoot snap, чтобы движущийся camera target не заикался;

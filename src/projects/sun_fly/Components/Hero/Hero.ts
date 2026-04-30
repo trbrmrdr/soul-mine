@@ -445,6 +445,10 @@ export class Hero extends BaseHero {
         this._heroModel.setAction(name, fade, reset, loop);
     }
 
+    getActionState() {
+        return this._heroModel.getActionState();
+    }
+
     protected onTurnLeft() { }
 
     protected onTurnRight() { }

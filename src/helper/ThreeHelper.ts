@@ -1,4 +1,4 @@
-import { Color, DoubleSide, Mesh, MeshBasicMaterial, MeshBasicMaterialParameters, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, SRGBColorSpace, Texture, Vector2, Vector3, Vector4 } from "three";
+import { Color, DoubleSide, Mesh, MeshBasicMaterial, MeshBasicMaterialParameters, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, RepeatWrapping, SRGBColorSpace, Texture, Vector2, Vector3, Vector4 } from "three";
 import * as THREE from 'three';
 import { lerp } from "three/src/math/MathUtils";
 
@@ -114,7 +114,7 @@ export function PosInScreen(event, camera, distance) {
 
 const KHR_MATERIALS_PBR_SPEC_GLOSS = "KHR_materials_pbrSpecularGlossiness";
 
-export type KHRMaterialProfileName = "default" | "kingfisher" | "whale";
+export type KHRMaterialProfileName = "default" | "kingfisher" | "whale" | "sparrow" | "platypus" | "cheetah";
 
 type KHRMaterialRuleOverrides = {
   color?: Color | string | number | [number, number, number];
@@ -215,6 +215,18 @@ const KHR_MATERIAL_PROFILE_CONFIG: Record<KHRMaterialProfileName, KHRMaterialPro
       },
     ],
   },
+  sparrow: {
+    excludeSame: false,
+    rules: [],
+  },
+  platypus: {
+    excludeSame: false,
+    rules: [],
+  },
+  cheetah: {
+    excludeSame: false,
+    rules: [],
+  },
 };
 
 function toRuleColor(val: any): Color | null {
@@ -258,6 +270,406 @@ function applyProfileRules(target: any, materialName: string, profileName: KHRMa
     applied++;
   });
   return applied;
+}
+
+function configureAnimalTexture(texture: Texture | null, color = false): Texture | null {
+  if (!texture) return null;
+  texture.flipY = false;
+  if (color) texture.colorSpace = SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+type AnimalDetailOverlayOptions = {
+  strength?: number;
+  alphaStrength?: number;
+  alphaFloor?: number;
+  alphaCeil?: number;
+  darken?: number;
+  brighten?: number;
+  invert?: boolean;
+  repeat?: [number, number];
+  cutout?: boolean;
+  cutoutThreshold?: number;
+  alphaMapFromTextureAlpha?: boolean;
+};
+
+function applyAnimalDetailOverlay(
+  material: any,
+  overlayMap: Texture | null,
+  key: string,
+  options: AnimalDetailOverlayOptions = {},
+) {
+  if (!material || !overlayMap) return;
+
+  const strength = options.strength ?? 0.45;
+  const alphaStrength = options.alphaStrength ?? 0.0;
+  const alphaFloor = options.alphaFloor ?? 0.05;
+  const alphaCeil = options.alphaCeil ?? 0.85;
+  const darken = options.darken ?? 0.22;
+  const brighten = options.brighten ?? 0.48;
+  const invert = options.invert === true ? 1.0 : 0.0;
+  const repeat = options.repeat || [1, 1];
+  const cutout = options.cutout === true ? 1.0 : 0.0;
+  const cutoutThreshold = options.cutoutThreshold ?? 0.18;
+  const alphaMapFromTextureAlpha = options.alphaMapFromTextureAlpha === true;
+  const patchKey = `${key}:${strength}:${alphaStrength}:${alphaFloor}:${alphaCeil}:${darken}:${brighten}:${invert}:${repeat[0]}:${repeat[1]}:${cutout}:${cutoutThreshold}:${alphaMapFromTextureAlpha}`;
+
+  material.userData = material.userData || {};
+  if (material.userData.animalDetailOverlayKey === patchKey) {
+    return;
+  }
+  if (material.userData.animalDetailOverlayApplied) {
+    material.needsUpdate = true;
+    return;
+  }
+
+  const previousOnBeforeCompile = material.onBeforeCompile;
+  const previousCacheKey = material.customProgramCacheKey;
+
+  overlayMap.wrapS = RepeatWrapping;
+  overlayMap.wrapT = RepeatWrapping;
+  overlayMap.needsUpdate = true;
+
+  material.onBeforeCompile = (shader, renderer) => {
+    shader.uniforms.animalDetailMap = { value: overlayMap };
+    shader.uniforms.animalDetailStrength = { value: strength };
+    shader.uniforms.animalDetailAlphaStrength = { value: alphaStrength };
+    shader.uniforms.animalDetailAlphaFloor = { value: alphaFloor };
+    shader.uniforms.animalDetailAlphaCeil = { value: alphaCeil };
+    shader.uniforms.animalDetailDarken = { value: darken };
+    shader.uniforms.animalDetailBrighten = { value: brighten };
+    shader.uniforms.animalDetailInvert = { value: invert };
+    shader.uniforms.animalDetailRepeat = { value: new Vector2(repeat[0], repeat[1]) };
+    shader.uniforms.animalDetailCutout = { value: cutout };
+    shader.uniforms.animalDetailCutoutThreshold = { value: cutoutThreshold };
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      `#include <map_pars_fragment>`,
+      `
+      #include <map_pars_fragment>
+      uniform sampler2D animalDetailMap;
+      uniform float animalDetailStrength;
+      uniform float animalDetailAlphaStrength;
+      uniform float animalDetailAlphaFloor;
+      uniform float animalDetailAlphaCeil;
+      uniform float animalDetailDarken;
+      uniform float animalDetailBrighten;
+      uniform float animalDetailInvert;
+      uniform vec2 animalDetailRepeat;
+      uniform float animalDetailCutout;
+      uniform float animalDetailCutoutThreshold;
+      `
+    );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      `#include <map_fragment>`,
+      `
+      #include <map_fragment>
+      #ifdef USE_MAP
+        vec4 animalDetailTexel = texture2D( animalDetailMap, fract(vMapUv * animalDetailRepeat) );
+        float animalDetailLuma = dot(animalDetailTexel.rgb, vec3(0.299, 0.587, 0.114));
+        float animalDetailSource = mix(max(animalDetailLuma, animalDetailTexel.a), 1.0 - animalDetailLuma, animalDetailInvert);
+        float animalDetailMask = max(animalDetailSource, animalDetailTexel.a * (1.0 - animalDetailInvert));
+        float animalDetailLine = smoothstep(animalDetailAlphaFloor, animalDetailAlphaCeil, animalDetailMask);
+        if (animalDetailCutout > 0.5 && animalDetailLine < animalDetailCutoutThreshold) discard;
+        float animalDetailShade = mix(1.0 - animalDetailDarken, 1.0 + animalDetailBrighten, animalDetailLine);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * animalDetailShade, animalDetailStrength);
+        diffuseColor.a *= mix(1.0, animalDetailLine, animalDetailAlphaStrength);
+      #endif
+      `
+    );
+
+    if (alphaMapFromTextureAlpha) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        `#include <alphamap_fragment>`,
+        `
+        #ifdef USE_ALPHAMAP
+          diffuseColor.a *= texture2D( alphaMap, vAlphaMapUv ).a;
+        #endif
+        `
+      );
+    }
+
+    if (typeof previousOnBeforeCompile === "function") {
+      previousOnBeforeCompile(shader, renderer);
+    }
+  };
+
+  material.customProgramCacheKey = () => {
+    const base = typeof previousCacheKey === "function" ? previousCacheKey.call(material) : "";
+    return `${base}|animal-detail:${patchKey}`;
+  };
+  material.userData.animalDetailOverlayApplied = true;
+  material.userData.animalDetailOverlayKey = patchKey;
+  material.needsUpdate = true;
+}
+
+function applyCheetahProceduralFur(material: any) {
+  if (!material) return;
+
+  material.userData = material.userData || {};
+  if (material.userData.cheetahProceduralFurApplied) return;
+
+  const previousOnBeforeCompile = material.onBeforeCompile;
+  const previousCacheKey = material.customProgramCacheKey;
+
+  material.onBeforeCompile = (shader, renderer) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      `#include <map_fragment>`,
+      `
+      #include <map_fragment>
+      #ifdef USE_MAP
+        vec2 cheetahFurUv = vMapUv;
+        float cheetahFurWobble = sin(cheetahFurUv.y * 92.0 + sin(cheetahFurUv.x * 31.0) * 2.2) * 0.018;
+        float cheetahFurColumn = fract((cheetahFurUv.x + cheetahFurWobble) * 76.0);
+        float cheetahFurLine = 1.0 - smoothstep(0.035, 0.18, abs(cheetahFurColumn - 0.5));
+        float cheetahFurBreak = fract(sin(dot(floor(cheetahFurUv * vec2(120.0, 180.0)), vec2(12.9898, 78.233))) * 43758.5453);
+        float cheetahFurLength = smoothstep(0.12, 0.86, cheetahFurBreak);
+        float cheetahFurVeil = smoothstep(0.36, 0.78, sin(cheetahFurUv.y * 420.0 + cheetahFurUv.x * 18.0) * 0.5 + 0.5);
+        float cheetahFurMask = max(cheetahFurLine * cheetahFurLength, cheetahFurVeil * 0.18);
+
+        diffuseColor.rgb *= mix(1.18, 0.48, cheetahFurLine);
+        diffuseColor.a *= clamp(cheetahFurMask * 0.72, 0.035, 0.62);
+        if (diffuseColor.a < 0.045) discard;
+      #endif
+      `
+    );
+
+    if (typeof previousOnBeforeCompile === "function") {
+      previousOnBeforeCompile(shader, renderer);
+    }
+  };
+
+  material.customProgramCacheKey = () => {
+    const base = typeof previousCacheKey === "function" ? previousCacheKey.call(material) : "";
+    return `${base}|cheetah-procedural-fur-v1`;
+  };
+  material.userData.cheetahProceduralFurApplied = true;
+  material.needsUpdate = true;
+}
+
+function applyAnimalMaterialProfiles(
+  scene: Object3D,
+  profileName: KHRMaterialProfileName,
+  basePath: string,
+  addTexture?: (key: string, path?: string) => Texture | null,
+) {
+  if (!addTexture) return 0;
+  if (profileName !== "sparrow" && profileName !== "platypus" && profileName !== "cheetah") return 0;
+
+  const tex = (uri: string, color = false) => {
+    return configureAnimalTexture(addTexture(uri, `${basePath}${uri}`), color);
+  };
+
+  let patched = 0;
+  const assign = (object: any, material: MeshPhysicalMaterial) => {
+    if (!object?.isMesh) return;
+    object.material = material;
+    object.castShadow = true;
+    object.receiveShadow = true;
+    patched++;
+  };
+  const tuneExisting = (object: any, tune: (material: any) => void) => {
+    if (!object?.isMesh || !object.material) return;
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    materials.forEach((material) => {
+      tune(material);
+      material.side = DoubleSide;
+      material.needsUpdate = true;
+    });
+    object.castShadow = true;
+    object.receiveShadow = true;
+    patched++;
+  };
+
+  if (profileName === "sparrow") {
+    const featherAlpha = tex("89b17bf3d6db4409890e7d6c7b06bb55_A_UV2_TreeSparrow_subsur.png");
+    const featherNormal = tex("5b8932fb560a4674bb04d9f34b58b167_N_UV2_TreeSparrow_normal.png");
+
+    scene.traverse((object: any) => {
+      const name = `${object?.name || ""}`.toLowerCase();
+      if (!object?.isMesh) return;
+      if (/cylinder|plane/.test(name)) {
+        object.visible = false;
+        return;
+      }
+      if (/eyelens/.test(name)) {
+        return tuneExisting(object, (material) => {
+          material.transparent = true;
+          material.opacity = 0.22;
+          material.depthWrite = false;
+          material.roughness = 0.02;
+          material.metalness = 0;
+        });
+      }
+      if (/feather|fur|wings/.test(name)) {
+        return tuneExisting(object, (material) => {
+          // У Sparrow цвет перьев уже лежит в baseColor atlas.
+          // A_UV2_subsur используем только как cutout/micro-feather mask, не как цвет.
+          material.alphaMap = featherAlpha || material.alphaMap || null;
+          material.normalMap = featherNormal || material.normalMap || null;
+          material.transparent = false;
+          material.alphaTest = 0.08;
+          material.depthWrite = true;
+          material.roughness = 0.88;
+          material.metalness = 0;
+          if ("specularIntensity" in material) material.specularIntensity = 0.2;
+          applyAnimalDetailOverlay(material, featherAlpha || featherNormal, "sparrow-feather", {
+            strength: 0.32,
+            alphaStrength: 0.18,
+            alphaFloor: 0.12,
+            alphaCeil: 0.82,
+            darken: 0.16,
+            brighten: 0.28,
+          });
+        });
+      }
+      tuneExisting(object, (material) => {
+        material.transparent = false;
+        material.alphaTest = 0;
+        material.depthWrite = true;
+        material.roughness = /eyes/.test(name) ? 0.24 : 0.72;
+        material.metalness = 0;
+      });
+    });
+  }
+
+  if (profileName === "platypus") {
+    const diff = tex("188cb3be773748c7beb837682a9616e5_RGB_UV1_Platypus_diff.png", true);
+    const bump = tex("0cb45b3cc8ea422a860b6cc9327a7853_R_UV1_Platypus_bump.png");
+    const spec = tex("3dfe60deade74d9ea938ffe677e94903_RGB_UV1_Platypus_spec.png");
+    const sheen = tex("59fca56951e3485a8e041cecff0423d2_RGB_Uv2_Platypus_sheen.png", true);
+    const furMask = tex("70e7793585174ed0a9d85654934da483_A_Uv2_Platypus_bump.png");
+
+    const body = new MeshPhysicalMaterial({
+      name: "runtime_platypus_body",
+      side: DoubleSide,
+      map: diff,
+      normalMap: bump,
+      roughnessMap: bump,
+      specularColorMap: spec,
+      roughness: 0.68,
+      metalness: 0,
+      specularIntensity: 0.34,
+    });
+    const fur = new MeshPhysicalMaterial({
+      name: "runtime_platypus_fur",
+      side: DoubleSide,
+      map: diff,
+      normalMap: bump,
+      roughnessMap: sheen || bump,
+      alphaMap: furMask,
+      specularColorMap: spec,
+      sheenColorMap: sheen,
+      transparent: false,
+      alphaTest: 0.28,
+      depthWrite: true,
+      roughness: 0.92,
+      metalness: 0,
+      specularIntensity: 0.18,
+      sheen: 1.0,
+      sheenRoughness: 0.72,
+    } as any);
+    applyAnimalDetailOverlay(fur, furMask || sheen, "platypus-fur", {
+      strength: 0.72,
+      alphaStrength: 0.62,
+      alphaFloor: 0.04,
+      alphaCeil: 0.72,
+      darken: 0.34,
+      brighten: 0.72,
+    });
+    const eye = new MeshPhysicalMaterial({
+      name: "runtime_platypus_eye",
+      side: DoubleSide,
+      map: diff,
+      roughness: 0.22,
+      metalness: 0,
+      specularIntensity: 0.75,
+      clearcoat: 0.55,
+      clearcoatRoughness: 0.1,
+    } as any);
+
+    scene.traverse((object: any) => {
+      const name = `${object?.name || ""}`.toLowerCase();
+      if (!object?.isMesh) return;
+      if (/fur/.test(name)) return assign(object, fur);
+      if (/eyeballs|eyes/.test(name)) return assign(object, eye);
+      assign(object, body);
+    });
+  }
+
+  if (profileName === "cheetah") {
+    const diff = tex("24584539b30a4af3bddcc4823ffa3de3_RGB_uv1_Cheetah_diff.png", true);
+    const bodyBump = tex("b1ca565ba1964b64886bbbcb0ce2e205_R_uv1_Cheetah_bump.png");
+    const furBump = tex("4620b94082854d33bcfa4884cd1b6af4_R_uv2_Cheetah_bump.png");
+    const spec = tex("e8b847ddc0e6444aba02116e13089ee9_RGB_uv1_Cheetah_spec.png");
+
+    const body = new MeshPhysicalMaterial({
+      name: "runtime_cheetah_body",
+      side: DoubleSide,
+      map: diff,
+      normalMap: bodyBump,
+      roughnessMap: bodyBump,
+      specularColorMap: spec,
+      roughness: 0.82,
+      metalness: 0,
+      specularIntensity: 0.28,
+    });
+    const fur = new MeshPhysicalMaterial({
+      name: "runtime_cheetah_fur",
+      side: DoubleSide,
+      map: diff,
+      normalMap: furBump || bodyBump,
+      roughnessMap: furBump || bodyBump,
+      specularColorMap: spec,
+      roughness: 0.94,
+      metalness: 0,
+      specularIntensity: 0.16,
+      sheen: 0.65,
+      sheenRoughness: 0.8,
+      transparent: true,
+      opacity: 0.82,
+      alphaTest: 0.04,
+      depthWrite: false,
+    } as any);
+    applyCheetahProceduralFur(fur);
+    const eye = new MeshPhysicalMaterial({
+      name: "runtime_cheetah_eye",
+      side: DoubleSide,
+      map: diff,
+      normalMap: furBump || bodyBump,
+      roughness: 0.2,
+      metalness: 0,
+      specularIntensity: 0.8,
+      clearcoat: 0.75,
+      clearcoatRoughness: 0.08,
+    } as any);
+    const lens = new MeshPhysicalMaterial({
+      name: "runtime_cheetah_lens",
+      color: new Color(1, 1, 1),
+      side: DoubleSide,
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false,
+      roughness: 0.02,
+      metalness: 0,
+      transmission: 0.2,
+      clearcoat: 1,
+      clearcoatRoughness: 0.02,
+    } as any);
+
+    scene.traverse((object: any) => {
+      const name = `${object?.name || ""}`.toLowerCase();
+      if (!object?.isMesh) return;
+      if (/eyelens/.test(name)) return assign(object, lens);
+      if (/eyes/.test(name)) return assign(object, eye);
+      if (/fur/.test(name)) return assign(object, fur);
+      assign(object, body);
+    });
+  }
+
+  return patched;
 }
 
 export function apply_KHR_Material_GLTF(
@@ -323,6 +735,8 @@ export function apply_KHR_Material_GLTF(
       patchedMaterials++;
     }
   });
+
+  patchedMaterials += applyAnimalMaterialProfiles(scene, profileName, basePath, addTexture);
 
   return patchedMaterials;
 }

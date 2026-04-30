@@ -52,6 +52,7 @@ import { SimTimeline, SimTimelineConfig } from './Debug/SimTimeline';
 
 
 export default class SunFlyApp extends BaseApp {
+	private readonly _tmpDebugOrbitFocus = new Vector3();
 
 	_make_object = () => {
 		this.worldField = new WorldField();
@@ -493,12 +494,24 @@ export default class SunFlyApp extends BaseApp {
 				this._prevEnable = this.hero.confCamera.enable;
 			}
 
-			if (this.hero.confCamera.enable) {
+			if (this.hero.confCamera.enable || this.hero.confCamera.debug_orbit) {
 				return;
 			}
 		}
 
 		super.saveCamera()
+	}
+
+	private _syncDebugOrbitControlTarget() {
+		if (!this.hero || this.hero.confCamera.enable || !this.hero.confCamera.debug_orbit) return;
+		if (!this.keyboard?.controlEnabled) return;
+		this.keyboard.setCamera(this.camera);
+		const controls = this.keyboard.controls;
+		if (!controls) return;
+
+		this._tmpDebugOrbitFocus.copy(this.hero.posHero).add(this.hero.confCamera.focus_offset);
+		controls.target.copy(this._tmpDebugOrbitFocus);
+		controls.rememberOrbitState(this.camera);
 	}
 
 	override draw(elapsed, skipAnimation) {
@@ -555,6 +568,7 @@ export default class SunFlyApp extends BaseApp {
 
 		if (this.hero && this.morph_mesh) {
 			this.hero.finishFrame(this.morph_mesh, this.camera, frameDelta);
+			this._syncDebugOrbitControlTarget();
 		}
 
 		this.skyBox?.update(frameDelta, this.hero, this.camera, this.morph_mesh);

@@ -24,7 +24,6 @@ export type CharacterAnimationMap = Partial<Record<CharacterAnimationRole, strin
 export type CharacterAnimationRule = {
     loop?: boolean;
     oneShot?: boolean;
-    minDuration?: number;
     fade?: number;
     retriggerCooldown?: number;
 };
@@ -38,7 +37,6 @@ export type CharacterAnimationProfile = {
     flyLongAfter?: number;
     fastSpeed01?: number;
     defaultFade?: number;
-    defaultMinDuration?: number;
 };
 
 export type CharacterConfigSeed = Record<string, unknown>;

@@ -152,6 +152,7 @@ export class HeroMotion {
     private readonly _animationState: HeroMotionAnimationState = {
         grounded: true,
         flying: false,
+        canFly: true,
         takingOff: false,
         airImpulse: false,
         rising: false,
@@ -1186,6 +1187,7 @@ export class HeroMotion {
 
         this._animationState.grounded = this._isGrounded;
         this._animationState.flying = !this._isGrounded;
+        this._animationState.canFly = !!this.conf.can_fly;
         this._animationState.takingOff = !this._isGrounded && this._takeoffAnimTime > 0;
         this._animationState.airImpulse = !this._isGrounded && this._airImpulseAnimTime > 0;
         this._animationState.rising = !this._isGrounded && verticalSignal > 0.08;

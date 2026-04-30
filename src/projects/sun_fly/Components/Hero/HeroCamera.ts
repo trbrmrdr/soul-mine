@@ -124,6 +124,10 @@ export class HeroCamera {
     private readonly _collisionResponseVelocity = new Vector3();
     private readonly _finalCameraVelocity = new Vector3();
     private readonly _tmpDiagViewDir = new Vector3();
+    private readonly _debugOrbitOffset = new Vector3();
+    private readonly _debugOrbitLastCamera = new Vector3();
+    private readonly _lastCameraFocus = new Vector3();
+    private readonly _tmpOrbitRead = new Vector3();
     private readonly _tmpSelfCamera = new Vector3();
     private readonly _tmpWorldCamera = new Vector3();
     private readonly _tmpTotalCamera = new Vector3();
@@ -227,9 +231,15 @@ export class HeroCamera {
     private _collisionConstraintHoldT = 0;
     private _forceSelfHasPrevSource = false;
     private _forceWorldHasPrevSource = false;
+    private _debugOrbitActive = false;
     private _remoteControlEnabled = false;
     private _cameraDragStartYaw = 0;
     private _cameraDragStartPitch = 0;
+    private _orbitAnchorRadius = 0;
+    private _orbitAnchorYaw = 0;
+    private _orbitAnchorPitch = 0;
+    private _hasOrbitAnchor = false;
+    private _hasLastCameraFocus = false;
 
     constructor(
         owner: Group,
@@ -279,6 +289,9 @@ export class HeroCamera {
         };
 
         cameraFolder.addInput(this.conf, "enable").on("change", onCameraChange);
+        cameraFolder.addInput(this.conf, "debug_orbit", {
+            label: "debug_orbit",
+        }).on("change", onCameraChange);
         addConfigDescriptionList({
             folder: cameraFolder,
             expanded: false,
@@ -542,6 +555,8 @@ export class HeroCamera {
         const showDebug = this._isDebugVisible(debugVisible);
         if (focus) {
             const cameraFocus = this._getCameraFocus(focus);
+            this._lastCameraFocus.copy(cameraFocus);
+            this._hasLastCameraFocus = true;
             const previewBaseOrbit = this._calcOrbitCameraPos(cameraFocus);
             const previewCollisionOrbit = previewBaseOrbit.clone();
             const previewOrbit = (this.orbitPosPhys ?? previewCollisionOrbit).clone();
@@ -663,13 +678,16 @@ export class HeroCamera {
             this.confConst.pitchMax,
             Math.max(this.confConst.pitchMin, this.conf.param.pitch)
         );
+        this._syncOrbitAnchorFromConfig();
     }
 
     private _beginCameraDrag(point: Vector2) {
         this._cameraIsDragging = true;
         this._cameraDragPoint.copy(point);
-        this._cameraDragStartYaw = this.conf.param.yaw;
-        this._cameraDragStartPitch = this.conf.param.pitch;
+        this._syncConfigFromEffectiveCamera();
+        this._cameraDragStartYaw = this._orbitAnchorYaw;
+        this._cameraDragStartPitch = this._orbitAnchorPitch;
+        this._resetCollisionAdoptState();
     }
 
     private _endCameraDrag(save: boolean) {
@@ -686,6 +704,97 @@ export class HeroCamera {
 
     private _getCameraFocus(focus: Vector3) {
         return this._tmpCameraFocus.copy(focus).add(this.conf.focus_offset);
+    }
+
+    // Collision/adopt меняет runtime anchor, а не пользовательский conf.
+    // Conf синхронизируется с anchor только перед явным ручным вводом камеры.
+    private _syncOrbitAnchorFromConfig() {
+        this._orbitAnchorRadius = this._clampRadiusValue(this.conf.radius);
+        this._orbitAnchorYaw = this.conf.param.yaw;
+        this._orbitAnchorPitch = MathUtils.clamp(
+            this.conf.param.pitch,
+            this.confConst.pitchMin,
+            this.confConst.pitchMax,
+        );
+        this._hasOrbitAnchor = true;
+    }
+
+    private _ensureOrbitAnchor() {
+        if (!this._hasOrbitAnchor) {
+            this._syncOrbitAnchorFromConfig();
+        }
+    }
+
+    private _syncConfigFromOrbitAnchor() {
+        this._ensureOrbitAnchor();
+        this.conf.radius = this._orbitAnchorRadius;
+        this.conf.param.yaw = this._orbitAnchorYaw;
+        this.conf.param.pitch = this._orbitAnchorPitch;
+    }
+
+    private _setOrbitAnchorFromPosition(focus: Vector3, cameraPos: Vector3) {
+        const toCamera = this._tmpOrbitRead.copy(cameraPos).sub(focus);
+        const radius = this._clampRadiusValue(toCamera.length());
+        if (radius <= 0.000001) {
+            return;
+        }
+
+        const horizontal = Math.hypot(toCamera.x, toCamera.z);
+        this._orbitAnchorRadius = radius;
+        this._orbitAnchorYaw = Math.atan2(toCamera.z, toCamera.x);
+        this._orbitAnchorPitch = MathUtils.clamp(
+            Math.atan2(toCamera.y, Math.max(0.000001, horizontal)),
+            this.confConst.pitchMin,
+            this.confConst.pitchMax,
+        );
+        this._hasOrbitAnchor = true;
+    }
+
+    private _syncConfigFromEffectiveCamera() {
+        if (this._hasLastCameraFocus) {
+            const cameraPos = this.posPhys ?? this.orbitPosPhys ?? null;
+            if (cameraPos) {
+                this._setOrbitAnchorFromPosition(this._lastCameraFocus, cameraPos);
+            } else {
+                this._ensureOrbitAnchor();
+            }
+        } else {
+            this._ensureOrbitAnchor();
+        }
+        this._syncConfigFromOrbitAnchor();
+    }
+
+    private _calcOrbitAnchorCameraPos(focus: Vector3) {
+        this._ensureOrbitAnchor();
+        return this._collisionSolver.calcOrbitCameraPos(
+            focus,
+            this._orbitAnchorPitch,
+            this._orbitAnchorYaw,
+            this._orbitAnchorRadius,
+        );
+    }
+
+    private _applyDebugOrbit(camera: Camera, focus: Vector3) {
+        if (!this._debugOrbitActive) {
+            this._debugOrbitActive = true;
+            this._debugOrbitOffset.copy(camera.position).sub(focus);
+        } else {
+            const cameraWasMovedExternally = camera.position.distanceToSquared(this._debugOrbitLastCamera) > 0.000001;
+            if (cameraWasMovedExternally) {
+                this._debugOrbitOffset.copy(camera.position).sub(focus);
+            }
+        }
+
+        if (this._debugOrbitOffset.lengthSq() <= 0.000001) {
+            this._debugOrbitOffset.copy(this._calcOrbitCameraPos(focus)).sub(focus);
+        }
+        camera.position.copy(focus).add(this._debugOrbitOffset);
+        camera.lookAt(focus);
+        this._debugOrbitLastCamera.copy(camera.position);
+    }
+
+    private _resetDebugOrbitState() {
+        this._debugOrbitActive = false;
     }
 
     snapSceneCamera(camera: PerspectiveCamera, focus: Vector3) {
@@ -718,7 +827,9 @@ export class HeroCamera {
             this._lastScenePerspective = camera;
         }
         const cameraFocus = this._getCameraFocus(focus);
-        const baseOrbitDesired = this._calcOrbitCameraPos(cameraFocus);
+        this._lastCameraFocus.copy(cameraFocus);
+        this._hasLastCameraFocus = true;
+        const baseOrbitDesired = this._calcOrbitAnchorCameraPos(cameraFocus);
         const baseOrbitTarget = this._applyCollisionToOrbit(mesh, cameraFocus, baseOrbitDesired);
         const baseOrbitConstrained = baseOrbitTarget.distanceToSquared(baseOrbitDesired) > 0.000001;
         if (!this.orbitPosPhys) {
@@ -863,7 +974,15 @@ export class HeroCamera {
             forceFollow: this._buildForceFollowDebugState(this.orbitPosPhys.clone(), baseOrbitTarget.clone()),
         }, this._isDebugVisible(debugVisible));
 
-        if (!this.conf.enable) return;
+        if (!this.conf.enable) {
+            if (this.conf.debug_orbit) {
+                this._applyDebugOrbit(camera, cameraFocus);
+            } else {
+                this._resetDebugOrbitState();
+            }
+            return;
+        }
+        this._resetDebugOrbitState();
         camera.position.copy(this.posPhys);
         camera.lookAt(cameraFocus);
     }
@@ -882,6 +1001,7 @@ export class HeroCamera {
 
         const conf = this.conf;
         conf.enable = normalized.enable;
+        conf.debug_orbit = normalized.debug_orbit;
         conf.radius = normalized.radius;
         conf.radius_min = normalized.radius_min;
         conf.radius_max = normalized.radius_max;
@@ -909,6 +1029,8 @@ export class HeroCamera {
         conf.collision.diag_enable = normalized.collision.diag_enable;
         conf.collision.diag_log = normalized.collision.diag_log;
         conf.collision.diag_threshold = normalized.collision.diag_threshold;
+
+        this._syncOrbitAnchorFromConfig();
     }
 
     private _applyNormalizedForceChannel(
@@ -1146,8 +1268,10 @@ export class HeroCamera {
         const delta = Math.sign(rawDelta);
         if (delta === 0) return;
 
+        this._syncConfigFromEffectiveCamera();
         const next = this.conf.radius + delta * this.confConst.radiusStep;
         this.conf.radius = Math.min(this._getRadiusMax(), Math.max(this._getRadiusMin(), next));
+        this._syncOrbitAnchorFromConfig();
         this._resetCollisionState();
         this.refresh({ save: true });
         event.preventDefault();
@@ -1511,6 +1635,7 @@ export class HeroCamera {
         );
 
         this._resetCollisionState();
+        this._syncOrbitAnchorFromConfig();
         this.orbitPosPhys = camera.position.clone();
         this.posPhys = camera.position.clone();
         this.pos.copy(camera.position);
@@ -1640,27 +1765,10 @@ export class HeroCamera {
             .lerp(adoptTarget, adoptPhase);
         this.orbitPosPhys.copy(this._tmpCollisionAdoptPos);
         this._clampCameraRadius(focus, this.orbitPosPhys);
-        this._adoptOrbitConfigFromPosition(focus, this.orbitPosPhys);
+        this._setOrbitAnchorFromPosition(focus, this.orbitPosPhys);
 
         this._collisionDebug.adopt_t = Number(adoptPhase.toFixed(4));
         this._collisionDebug.adopt_dist = Number(adoptDist.toFixed(4));
-    }
-
-    private _adoptOrbitConfigFromPosition(focus: Vector3, cameraPos: Vector3) {
-        const toCamera = cameraPos.clone().sub(focus);
-        const radius = this._clampRadiusValue(toCamera.length());
-        if (radius <= 0.000001) {
-            return;
-        }
-
-        const horizontal = Math.hypot(toCamera.x, toCamera.z);
-        this.conf.radius = radius;
-        this.conf.param.yaw = Math.atan2(toCamera.z, toCamera.x);
-        this.conf.param.pitch = MathUtils.clamp(
-            Math.atan2(toCamera.y, Math.max(0.000001, horizontal)),
-            this.confConst.pitchMin,
-            this.confConst.pitchMax,
-        );
     }
 
     private _getCollisionAdoptPhase(delta: number, focus: Vector3, adoptFromSource: Vector3) {

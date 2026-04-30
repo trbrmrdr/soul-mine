@@ -149,10 +149,14 @@ export default class options extends BaseOptions {
 		// debugger
 		var force_clear = false;
 		// force_clear = true;
+		let characterId = this.getCharacterConfigId("bird");
+		this.characterConfigId = characterId;
 
 		super.init(force_clear, () => {
 			// SS.writeLocalStorage(require('./../Base/base_setup_og.json'));
 			debugger
+			characterId = "bird";
+			this.characterConfigId = characterId;
 			this.clearCache(true);
 			// SS.writeLocalStorage(require('./../Base/base_setup_test.json'));
 			// this.writeLocalStorage(require('./saves/light.json'));
@@ -160,6 +164,7 @@ export default class options extends BaseOptions {
 			this.writeLocalStorage(require('./saves/last.json'));
 		})
 
+		this.useCharacterConfig(characterId);
 
 		options.dirLight = this.Read("dirLight", options.dirLight, true);
 		options.dirLight2 = this.Read("dirLight2", options.dirLight2, true);

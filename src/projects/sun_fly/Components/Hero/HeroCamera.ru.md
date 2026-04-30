@@ -4,7 +4,9 @@
 
 - Камера строится от одной точки взгляда: `hero.pos + focus_offset`. Это статическое смещение под конкретную модель персонажа, без сглаживания фокуса.
 - Debug-камера/frustum - только отдельная отрисовка состояния камеры; она не подменяет реальную scene camera.
+- `debug_orbit` работает только при выключенной HeroCamera: debug/scene камера сохраняет текущую дистанцию/offset до фокуса героя, движется вместе с ним и держит orbit-control target на этом фокусе.
 - Камера разделена на базовую орбиту и collision-слой.
+- `adopt_t` меняет внутренний orbit anchor, а не напрямую пользовательский `yaw/pitch/radius`; ручной поворот стартует от текущей видимой safe-камеры.
 - Collision-математика вынесена в `HeroCameraCollision.ts`, чтобы `HeroCamera.ts` не разрастался дальше.
 - В `Follow` есть `radius`, `radius_min` и `radius_max`.
 - `radius_min` и `radius_max` рисуются полупрозрачными сферами, когда раскрыт `Camera > Follow`.
@@ -44,6 +46,7 @@
 
 - `enable=true` - работает игровая камера со всеми слоями: follow, collision, adopt, будущий force overlay.
 - `enable=false` - работает внешняя базовая камера проекта.
+- `enable=false` и `debug_orbit=true` - debug/scene камера держит текущую дистанцию до `hero.pos + focus_offset`, смотрит в него и вращается вокруг него.
 - debug-камера остаётся независимой world-отрисовкой и не двигает реальную камеру.
 
 Неверная схема:
@@ -91,7 +94,7 @@ raw orbit camera0
 - фокус - всегда сырой `hero.pos + focus_offset`; базовая камера не сглаживает точку взгляда.
 - `collision_response_t` - скорость реакции самой collision-камеры на новый safe target; хранится как offset от focus, чтобы не тормозить движение героя.
 - `cam_curve` и `collision_response_curve` - legacy-конфиги, сейчас не показываются в GUI и не управляют runtime.
-- `collision_adopt_t` - линейное время принятия safe-орбиты внутренней камерой и операторскими `radius/yaw/pitch`.
+- `collision_adopt_t` - линейное время принятия safe-орбиты внутренним `orbit anchor`; пользовательские `radius/yaw/pitch` обновляются от anchor только при явном ручном вводе камеры.
 - Force Follow пока заблокирован: следующая версия должна быть overlay-оператором после collision/adopt.
 
 Не надо заводить отдельное время на каждую debug-камеру. Это быстро сделает систему неуправляемой.

@@ -20,7 +20,7 @@ import { EffectPass } from "../projects/sun_fly/Effects/AquaEffect/EffectPass";
 import { MainEffectPass } from "../projects/sun_fly/Effects/MainEffect/MainEffectPass";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass";
 import { PencilLinesPass } from "../projects/sun_fly/Effects/PencilLines/PencilLinesPass";
-import { initEditor } from "./Editor";
+// import { initEditor } from "./Editor";
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
 
 
@@ -247,7 +247,7 @@ export class BaseApp {
 
     initEditor() {
 
-        initEditor(this.scene, this.camera);
+        // initEditor(this.scene, this.camera);
 
         //@ts-ignore
         var editor: Editor = window.editor;

@@ -199,13 +199,13 @@ export default class BaseOptions {
                 ? this.getRawLocalStorageValue(key, activeMainKey)
                 : null;
             if (activeValue != null) {
-                this.setRawLocalStorageValue(key, activeValue, targetMainKey);
+                this.setSeededRawLocalStorageValue(key, activeValue, seed, targetMainKey);
                 return;
             }
 
             const baseValue = this.getRawLocalStorageValue(key, this.mainKey);
             if (baseValue != null) {
-                this.setRawLocalStorageValue(key, baseValue, targetMainKey);
+                this.setSeededRawLocalStorageValue(key, baseValue, seed, targetMainKey);
                 return;
             }
 
@@ -229,6 +229,52 @@ export default class BaseOptions {
 
     private static setRawLocalStorageValue(key: string, value: string, mainKey = this.mainKey) {
         localStorage.setItem(this.makeStorageKey(key, mainKey), value);
+    }
+
+    private static setSeededRawLocalStorageValue(
+        key: string,
+        inheritedRawValue: string,
+        seed: Record<string, any>,
+        mainKey = this.mainKey,
+    ) {
+        if (!Object.prototype.hasOwnProperty.call(seed, key)) {
+            this.setRawLocalStorageValue(key, inheritedRawValue, mainKey);
+            return;
+        }
+
+        const inheritedValue = this.parseRawLocalStorageValue(inheritedRawValue);
+        if (inheritedValue == null) {
+            SS.Set(key, seed[key], mainKey);
+            return;
+        }
+
+        SS.Set(key, this.deepMergeSeed(inheritedValue, seed[key]), mainKey);
+    }
+
+    private static parseRawLocalStorageValue(value: string) {
+        try {
+            return JSON.parse(value);
+        } catch (err) {
+            return value;
+        }
+    }
+
+    private static isPlainObject(value: any): boolean {
+        if (value == null || typeof value !== "object" || Array.isArray(value)) return false;
+        const proto = Object.getPrototypeOf(value);
+        return proto === Object.prototype || proto === null;
+    }
+
+    private static deepMergeSeed(base: any, seed: any): any {
+        if (!this.isPlainObject(base) || !this.isPlainObject(seed)) {
+            return seed;
+        }
+
+        const out = { ...base };
+        Object.keys(seed).forEach((key) => {
+            out[key] = this.deepMergeSeed(base[key], seed[key]);
+        });
+        return out;
     }
 
     static clearCache(force: boolean = false, mainKey = this.mainKey) {

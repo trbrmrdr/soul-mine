@@ -23,7 +23,6 @@ export class BirdHero extends Hero {
     };
     private readonly _characterSettings = {
         fade: BirdProfile.animations.defaultFade ?? 0.35,
-        minDuration: BirdProfile.animations.defaultMinDuration ?? 0.35,
     };
     private _characterFolder: FolderApi | null = null;
     private _characterSettingsFolder: FolderApi | null = null;
@@ -98,19 +97,6 @@ export class BirdHero extends Hero {
             this._animationController.setFadeOverride(this._characterSettings.fade);
             options.Set("character_animation_config", {
                 fade: this._characterSettings.fade,
-                minDuration: this._characterSettings.minDuration,
-            });
-        });
-        animationFolder.addInput(this._characterSettings, "minDuration", {
-            label: "hold",
-            min: 0,
-            max: 6,
-            step: 0.05,
-        }).on("change", () => {
-            this._activeProfile.animations.defaultMinDuration = this._characterSettings.minDuration;
-            options.Set("character_animation_config", {
-                fade: this._characterSettings.fade,
-                minDuration: this._characterSettings.minDuration,
             });
         });
 
@@ -196,12 +182,9 @@ export class BirdHero extends Hero {
     private _syncCharacterSettingsFromProfile() {
         const stored = options.Read("character_animation_config", {
             fade: this._activeProfile.animations.defaultFade ?? 0.35,
-            minDuration: this._activeProfile.animations.defaultMinDuration ?? 0.35,
         }, true);
         this._characterSettings.fade = Number(stored.fade ?? this._activeProfile.animations.defaultFade ?? 0.35);
-        this._characterSettings.minDuration = Number(stored.minDuration ?? this._activeProfile.animations.defaultMinDuration ?? 0.35);
         this._activeProfile.animations.defaultFade = this._characterSettings.fade;
-        this._activeProfile.animations.defaultMinDuration = this._characterSettings.minDuration;
         this._animationController.setFadeOverride(this._characterSettings.fade);
     }
 

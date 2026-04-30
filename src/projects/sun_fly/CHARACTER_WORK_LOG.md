@@ -17,6 +17,70 @@ Current finding:
 - Synthetic UV2 guessing was removed because it produced wrong coordinates.
 - The next valid path for correct Cheetah fur is to obtain the original source package/export that contains the real secondary UV set, then re-export the runtime model from that source.
 
+## 2026-04-30 Cheetah Procedural Fur Prototype
+
+Reference:
+- User provided a visual target showing the intended big-cat fur: translucent fur cards with thin strand cutouts over the spotted body texture.
+
+Implementation:
+- Kept `cheetah_runtime.gltf`; no generated UV2 assets were restored.
+- Added a Cheetah-only procedural fur shader patch on `runtime_cheetah_fur`.
+- The fur layer still uses UV0 for body color, but alpha is now generated procedurally into thin broken hair lines instead of treating each fur card as an opaque square.
+- Cheetah fur material is now transparent with low alpha cutout and disabled depth write to behave more like layered fur cards.
+
+Limitation:
+- This is an approximation for the current incomplete local asset. It should visually read closer to fur, but the author-correct result still requires the original model package with real secondary fur UVs.
+
+## 2026-04-30 Cheetah Ground Locomotion Animation Fix
+
+Issue:
+- The animation controller treated every grounded character as `idle`.
+- That was acceptable for the flying bird prototype, but wrong for Cheetah: while grounded and moving, the controller kept resolving back to idle/start/stop style clips.
+- Cheetah turn roles also included `_run_turnL_start_cheetah` and `_run_turnR_start_cheetah` first, so held turns could look like one-shot starts instead of continuous turns.
+
+Fix:
+- Removed the separate `locomotionMode` profile flag.
+- Animation now reads the existing motion config through `HeroMotionAnimationState.canFly`.
+- When `can_fly=false`:
+  - grounded + no movement = `idle`;
+  - grounded + movement = `fly_forward` / `fly_forward_fast` as semantic walk/run roles;
+  - grounded + side input = continuous turn loop;
+  - airborne jump/fall keeps a temporary action, then returns to walk/run if horizontal movement continues.
+- Cheetah profile now uses:
+  - walk loop: `_walk_cheetah`;
+  - run loops: `_run1_cheetah`, `_run2_cheetah`;
+  - turn loops: `_run_turnL_cheetah`, `_run_turnR_cheetah`;
+  - start/end clips only for short one-shot transition candidates.
+- Cheetah config seed now sets `confHero.can_fly = false` and uses grounded movement/jump defaults instead of the inherited flying bird motion.
+
+Follow-up:
+- Removed the temporary `Hero.setCharacterProfile()` override that forced `can_fly=false` for every ground-locomotion profile.
+- The issue was in `BaseOptions.seedCharacterConfig()`: first-time character config creation copied active/base scoped config before applying profile seed, so explicit profile fields like Cheetah `confHero.can_fly=false` could be ignored.
+- New first-time character configs now inherit active/base settings and then deep-merge the profile seed over them.
+- Existing saved character configs are not overwritten, so `can_fly` remains user-editable per character in the Motion controls.
+
+## 2026-04-30 Loop Animation Reset Fix
+
+Issue:
+- Whale `fly_forward` has multiple loop clips (`swim1`, `swim2`) and `roleVariantEvery: 12`.
+- The animation controller rotated the loop variant after the timer and passed `reset=true`.
+- That made the next loop start from frame 0, so the whale visibly looked like the animation restarted.
+- A temporary phase-sync attempt (`40% -> 40%`) was rejected because it is only valid for technically identical cycles, not different authored clips.
+
+Fix:
+- Character animation switching now uses a pending transition queue.
+- When the controller wants a different clip, it stores that clip as pending and lets the current clip finish first.
+- Loop clips finish the current loop cycle before switching.
+- Non-loop clips finish the full clip before switching.
+- The next clip starts from frame 0 only after the previous clip has finished its allowed playback segment.
+- `hold`/`minDuration` no longer drives automatic switching; the real `AnimationClip` duration does.
+- The character settings UI no longer exposes `hold`.
+
+Expected result:
+- Whale `swim1` plays from 0% to 100%, then `swim2` starts from 0%.
+- The same rule applies to all characters.
+- Future forced interrupts should be added as explicit per-character/per-role rules, not as the default behavior.
+
 ## Goal
 
 Build a character layer over the existing hero system so the current bird can have its own animation map, model setup, and movement tuning without hard-coding bird-specific behavior into the base `Hero`.

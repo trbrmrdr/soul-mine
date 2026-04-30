@@ -35,6 +35,7 @@ export type HeroCameraMotionState = {
 export type HeroMotionAnimationState = {
     grounded: boolean;
     flying: boolean;
+    canFly: boolean;
     takingOff: boolean;
     airImpulse: boolean;
     rising: boolean;
