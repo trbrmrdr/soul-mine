@@ -74,10 +74,9 @@ module.exports = {
         path: path.resolve(__dirname, './../public/'),
     },  
 
-    optimization: {
-        minimize: false,
-        // runtimeChunk: 'single',
-    },
+    // optimization: {
+    //     runtimeChunk: 'single',
+    // },
     // optimization: {
     //     runtimeChunk: true
     //     // splitChunks: {

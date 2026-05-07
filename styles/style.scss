@@ -52,6 +52,14 @@ body {
   position: absolute;
 }
 
+.project-switch-overlay {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 18;
+  opacity: 0;
+}
+
 #example {
   z-index: -1;
   position: absolute;

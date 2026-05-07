@@ -10,6 +10,11 @@
      top: 0px;
  }
 
+ #loader {
+     pointer-events: none;
+     z-index: 20;
+ }
+
  #desc_err {
 
      .desc {

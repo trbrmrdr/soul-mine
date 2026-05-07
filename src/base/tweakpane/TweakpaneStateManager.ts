@@ -94,6 +94,14 @@ export default class TweakpaneStateManager {
         this.endSession();
     }
 
+    flush() {
+        if (this.persistTimer !== null) {
+            window.clearTimeout(this.persistTimer);
+            this.persistTimer = null;
+        }
+        this.flushPersist();
+    }
+
     private normalizeState(raw: unknown): TweakpaneStateStore {
         const state: TweakpaneStateStore = {
             folders: {},

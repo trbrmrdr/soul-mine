@@ -35,4 +35,7 @@ module.exports = merge(common, {
     // devtool: 'eval-source-map',
     
     devtool: 'source-map',
+    optimization: {
+        minimize: false,
+    },
 })

@@ -118,6 +118,7 @@ export default class BaseOptions {
         this.Set('ambLight', this.ambLight);
         this.SSet("expanded", this.gui?.expanded == true);
         this.SSet('hasDebug', this.hasDebug, true);
+        this.tweakpaneStateManager?.flush?.();
         if (guiRefresh) this.gui.refresh();
     }
 

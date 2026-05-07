@@ -16,7 +16,7 @@ import SunFlyApp from "./projects/sun_fly/Sun-FlayApp";
 import WorkAtr from "./projects/workAtr/WorkAtr";
 // import GalleryApp from "./projects/gallery/GalleyApp";
 // import MountainsApp from "./projects/mountains/MountainsApp";
-// import LetaizApp from "./projects/letaiz/LetaizApp";
+import LetaizApp from "./projects/letaiz/LetaizApp";
 // import Octopus from "./projects/octopus/Octopus";
 // import ShadowFluid from "./projects/shadow_fluid/ShadowFluid";
 
@@ -34,7 +34,7 @@ window['apps']['WorkAtr'] = WorkAtr;
 
 // window['apps']['GalleryApp'] = GalleryApp;
 // window['apps']['Mountains'] = MountainsApp;
-// window['apps']['Letaiz'] = LetaizApp;
+window['apps']['Letaiz'] = LetaizApp;
 // // window['apps']['Letaiz'] = LetaizApp_2;
 
 
@@ -49,6 +49,7 @@ const TRANSITION_HIDE_MS = 420;
 let transitionCanvas: HTMLCanvasElement | null = null;
 let transitionHideTm: number | null = null;
 let switchingProject = false;
+let switchToken = 0;
 
 function getTransitionCanvas() {
     if (transitionCanvas) return transitionCanvas;
@@ -133,10 +134,12 @@ function applyAppTheme(application: BaseApp | null | undefined) {
     document.body.style.scrollbarDarkshadowColor = application.scrollColor;
 }
 
-var name_ruun_proj = S.Get("name_ruun_proj", appKeys[0] || "Sun-Flye");
-if (name_ruun_proj == "ShadowFluid" || !window['apps'][name_ruun_proj]) {
-    name_ruun_proj = appKeys[0] || name_ruun_proj;
-}
+const START_PROJECT_NAME = "Letaiz";
+// var name_ruun_proj = window['apps'][START_PROJECT_NAME]
+//     ? START_PROJECT_NAME
+//     : S.Get("name_ruun_proj", appKeys[0] || "Letaiz");
+var name_ruun_proj = S.Get("name_ruun_proj", appKeys[0] || START_PROJECT_NAME);
+
 
 class BtnProj {
     name = "";
@@ -165,10 +168,12 @@ class BtnProj {
         this.application?.dispose();
         this.application = null;
         this.div_btn?.classList.remove("sel");
+        this.proc = false;
     }
 
     start() {
-        if (this.proc || switchingProject || curr === this || !this.canvas) return;
+        if (this.proc || curr === this || !this.canvas) return;
+        const localSwitchToken = ++switchToken;
 
         this.div_btn = document.querySelector(`.buttons-proj [data-name="${this.name}"]`);
 
@@ -192,6 +197,8 @@ class BtnProj {
 
             const click_div = this.canvas.parentElement?.parentElement || this.canvas.parentElement || this.canvas;
             this.application = new window['apps'][this.name](click_div, this.canvas, (isFinish, process, canvas) => {
+                if (localSwitchToken !== switchToken || curr !== this) return;
+
                 hasLoaderSignal = true;
 
                 if (canvas && canvas !== this.canvas && canvas instanceof HTMLCanvasElement && this.canvas?.parentElement) {
@@ -218,6 +225,8 @@ class BtnProj {
             curr = this;
 
             window.setTimeout(() => {
+                if (localSwitchToken !== switchToken || curr !== this) return;
+
                 if (this.proc && !hasLoaderSignal) {
                     this.proc = false;
                     switchingProject = false;
@@ -335,7 +344,6 @@ window.initApp = (name = null) => {
         };
 
         div.onclick = () => {
-            if (switchingProject) return;
             if (tm_single != null) {
                 clearTimeout(tm_single);
             }
