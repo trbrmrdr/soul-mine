@@ -241,8 +241,8 @@
   - `surface_w`,
   - `inside / on_surface`.
 - Это зафиксировано как carrier для будущих particles / instanced render / non-debug field visuals.
-- Добавлен отдельный system note:
-  - `src/projects/sun_fly/PHYSICS_FIELD_SYSTEM_NOTE.md`
+- System note по field debug больше не хранится отдельным файлом:
+  - устойчивый итог перенесён в `PHYSICS_FIELD_ARCHITECTURE.md`.
 - Локальный field chunk больше не задаётся произвольным `chunk_size` из debug GUI.
 - Теперь размер carrier-volume фиксирован к одному внутреннему сектору `1x1`:
   - размер сектора берётся из базового `worldField.chunkConfig.chunkSize`,
@@ -264,9 +264,9 @@
 - Зафиксировано новое разделение дальнейшей работы:
   - отдельный поток `physics core`,
   - отдельный поток `field render/debug`.
-- Для этого добавлен отдельный план:
-  - `src/projects/sun_fly/PHYSICS_FIELD_WORK_SPLIT_PLAN.md`
-- В split-plan зафиксировано:
+- Отдельный split-plan больше не хранится как самостоятельный файл:
+  - устойчивый итог перенесён в `PHYSICS_FIELD_ARCHITECTURE.md`.
+- В разделении потоков зафиксировано:
   - physics ведёт `NearFieldResponse` и unified field contract;
   - render/debug ведёт chunk-based surface layers, buffer vectors и будущие particles;
   - оба потока должны читать один и тот же field contract, не создавая две разные модели поля.

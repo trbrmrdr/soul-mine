@@ -580,17 +580,106 @@
 - `dive_t`
 - `dive_curve`
 
+## Текущая debug/render архитектура поля
+
+Старые отдельные заметки `PHYSICS_FIELD_SYSTEM_NOTE.md` и `PHYSICS_FIELD_WORK_SPLIT_PLAN.md` сведены в этот раздел.
+
+### Data layer
+
+- `FieldSample / FieldProfile` остаются базовым контрактом поля.
+- `SurfaceFieldAdapter` превращает текущую карту высот в field sample.
+- `FieldNodeVolume` хранит локальное view/cache для volumetric nodes.
+- Direct sampling поля идёт через `WorldField.sampleHeightField / sampleNormalField`.
+- `FieldNodeVolume` не должен становиться второй физикой поля.
+
+### Render/debug layer
+
+Текущий debug поля разделён на отдельные render objects:
+
+- `FieldDebugLayout`
+- `FieldVectorBufferRenderer`
+- `FieldSurfaceLayerRenderer`
+- будущий `FieldParticleDebugRenderer`
+
+`FieldDebugSystem` должен только координировать эти объекты, GUI и связь с runtime state.
+
+### Spatial model
+
+- Surface и vectors используют один spatial center.
+- Surface берёт center от render-center chunk.
+- Vector volume больше не является жёстким cube-carrier.
+- `x/z` окно vectors задаётся через `vector_chunks`.
+- `y` окно покрывает текущую толщину surface carrier.
+- Debug surface читает chunk mesh напрямую из `WorldFieldChunk.heights`, а не через шумный CPU fallback.
+
+### Surface carrier
+
+- Layered surface строится поверх reusable chunk-slot pool.
+- Visible chunks приходят из `WorldField.activeChunks`.
+- Chunk snapshots кешируются по `chunk.key / revision / render resolution`.
+- `near_h` остаётся физическим размером near-field зоны.
+- `extend` является только визуальным множителем debug carrier-а.
+- `half_h`, `thickness` и `step_h` должны читаться как явные разные величины.
+- `extend = 0` означает базовую физическую толщину `near_h`, а не нулевую толщину поля.
+
+### Focus debug героя
+
+- `FieldDebugSystem` читает текущие `FieldSample`, `NearFieldResponseState` и runtime-векторы героя из `HeroMotion`.
+- Surface подсвечивает current chunk и ближайшие слои поля.
+- Vectors выделяют текущий sector и nearby vectors.
+- Поверх field vectors рисуются реальные hero runtime vectors.
+- Focus history хранит недавно активные sectors и затухает через `fade_t`.
+
+## Разделение потоков работы
+
+Дальнейшая работа делится на два независимых направления.
+
+### Physics core
+
+Зона ответственности:
+
+- `FieldSample`
+- `FieldProfile`
+- `SurfaceFieldAdapter`
+- `NearFieldResponse`
+- `HeroMotion` и force-stage
+
+Что делать здесь:
+
+- unified near-field response вместо отдельной contact-схемы;
+- `boundary_w` и active field band от `phi`;
+- slope / stick / slide / impact через единый response;
+- signed / two-sided field;
+- перенос той же модели на `air / space / anomalies`.
+
+### Field render/debug
+
+Зона ответственности:
+
+- отдельные render objects field debug;
+- chunk-based visual layers;
+- buffer vectors / axes / node bounds;
+- surface layers вдоль normal;
+- будущие particles / instanced carriers.
+
+Что важно:
+
+- render/debug не пересчитывает отдельную field physics;
+- render/debug не держит альтернативную геометрию мира;
+- physics можно менять без переписывания debug renderer;
+- render можно улучшать без правки `HeroMotion` и field response;
+- оба потока читают один field contract.
+
 ## Что нужно сделать дальше
 
 ### Ближайшие шаги
 
-1. Удалить `prediction-path` из героя и из текущего debug.
-2. Вынести debug поля в отдельный объект.
-3. Привязать debug-сетку к мировым чанкам.
-4. Сделать subdivide внутри world-chunk через отдельный множитель плотности.
-5. Перестроить текущий `ContactSolver` в единую Near-Field модель.
-6. Ввести параметр активной зоны near-field у границы.
-7. Довести скольжение и перенос импульса через одну модель поля.
+1. Довести `NearFieldResponse` до финальной unified-модели.
+2. Отделить near-field influence от численной коррекции глубокой пенетрации.
+3. Уточнить grounded/contact semantics.
+4. Подготовить signed/two-sided поведение без возврата к отдельному contact-mode.
+5. Добавить `FieldParticleDebugRenderer` как следующий render object.
+6. Довести скольжение и перенос импульса через одну модель поля.
 
 ### После этого
 

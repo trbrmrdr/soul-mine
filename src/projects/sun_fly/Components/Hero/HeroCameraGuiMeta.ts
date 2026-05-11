@@ -45,7 +45,7 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "ray_enable",
-        desc: "Включает проверку луча focus->camera. Это отдельный слой видимости, не сама surface-коллизия камеры.",
+        desc: "Включает проверку луча focus->camera. Луч ищет прямое пересечение с terrain без margin-отступа.",
     },
     {
         name: "collision_response_t",
@@ -61,7 +61,7 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "margin",
-        desc: "Единый зазор collision: минимальная дистанция камеры и проверочного луча до поверхности.",
+        desc: "Зазор только для позиции камеры: минимальный уровень камеры считается от земли под персонажем.",
     },
     {
         name: "raySamples",
@@ -73,7 +73,7 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "ray_hit_t / ray_depth",
-        desc: "Debug луча focus->camera: где найдено пересечение и насколько глубоко луч вошёл в margin.",
+        desc: "Debug луча focus->camera: где найдено пересечение и насколько ray sample оказался ниже поверхности.",
     },
 ];
 

@@ -585,15 +585,15 @@ export class BaseApp {
             this.options.saveBase();
             applyBloom(ev.value)
         });
-        effectGroup.addInput(options.bloomEffect, 'radius', { min: 0, max: 10, step: 0.0001 }).on('change', (ev) => {
+        effectGroup.addInput(options.bloomEffect, 'radius', { min: 0, max: 2, step: 0.0001 }).on('change', (ev) => {
             this.options.saveBase();
             applyBloom(ev.value)
         });
-        effectGroup.addInput(options.bloomEffect, 'strength', { min: 0, max: 10, step: 0.0001 }).on('change', (ev) => {
+        effectGroup.addInput(options.bloomEffect, 'strength', { min: 0, max: 2, step: 0.0001 }).on('change', (ev) => {
             this.options.saveBase();
             applyBloom(ev.value)
         });
-        effectGroup.addInput(options.bloomEffect, 'threshold', { min: 0, max: 1, step: 0.0001 }).on('change', (ev) => {
+        effectGroup.addInput(options.bloomEffect, 'threshold', { min: 0, max: 0.5, step: 0.0001 }).on('change', (ev) => {
             this.options.saveBase();
             applyBloom(ev.value)
         });

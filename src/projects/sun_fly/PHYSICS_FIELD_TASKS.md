@@ -35,7 +35,7 @@
   - отделить near-field influence от численной коррекции глубокой пенетрации,
   - уточнить grounded/contact semantics,
   - подготовить signed/two-sided поведение без возврата к отдельному contact-mode.
-- [ ] Разделить работу на два независимых трека:
+- [x] Разделить работу на два независимых трека:
   - physics core
   - field render/debug
 - [x] Для render/debug зафиксировать отдельные объекты:
