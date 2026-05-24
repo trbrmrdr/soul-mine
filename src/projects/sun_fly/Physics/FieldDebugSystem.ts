@@ -45,6 +45,7 @@ type FieldDebugFocusRuntime = {
     layer_a: number;
     layer_b: number;
     phi: number;
+    field_w: number;
     boundary_w: number;
     support_w: number;
 };
@@ -89,6 +90,7 @@ export class FieldDebugSystem extends Group {
         layer_a: 0,
         layer_b: 0,
         phi: 0,
+        field_w: 0,
         boundary_w: 0,
         support_w: 0,
     };
@@ -454,9 +456,11 @@ export class FieldDebugSystem extends Group {
         this._focusRuntime.sector_z = Math.floor(_tmpHeroLocal.z / Math.max(0.0001, step));
 
         const phi = focus?.field.phi ?? 0;
+        const fieldW = focus?.contact.field_w ?? focus?.field.field_w ?? 0;
         const boundaryW = focus?.contact.boundary_w ?? focus?.field.boundary_w ?? 0;
         const supportW = focus?.contact.support_w ?? 0;
         this._focusRuntime.phi = phi;
+        this._focusRuntime.field_w = fieldW;
         this._focusRuntime.boundary_w = boundaryW;
         this._focusRuntime.support_w = supportW;
 

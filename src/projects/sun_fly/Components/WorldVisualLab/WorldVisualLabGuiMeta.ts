@@ -3,7 +3,7 @@ import { ConfigDescriptionItem } from "../../../../base/tweakpane/TweakpaneTools
 export const WORLD_VISUAL_LAB_ROOT_INFO: ConfigDescriptionItem[] = [
     {
         name: "enabled",
-        desc: "Включает экспериментальную визуальную группу целиком, не влияя на физику героя.",
+        desc: "Включает общие экспериментальные слои Cloud/Dust; отдельные GLTF-блоки могут работать по своему enabled.",
     },
     {
         name: "debug",
@@ -107,7 +107,11 @@ export const WORLD_VISUAL_LAB_JELLYFISH_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "min_h / max_h",
-        desc: "Диапазон высоты медуз над sampled surface.",
+        desc: "Диапазон высоты нижней точки медузы относительно sampled surface; отрицательные значения опускают ниже поверхности.",
+    },
+    {
+        name: "min_size / max_size",
+        desc: "Диапазон итогового размера GLTF-медуз; конкретный размер выбирается на rebuild для каждой медузы.",
     },
     {
         name: "compact",

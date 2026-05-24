@@ -14,7 +14,7 @@ import {
 } from "../../../../base/tweakpane/MotionCurve";
 import { addConfigDescriptionList, addCustomBezierControl, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
 import { createNearFieldResponseState, solveNearFieldResponse } from "../../Physics/NearFieldResponse";
-import { createFieldSample, FieldProfile, FieldSample } from "../../Physics/FieldSample";
+import { createFieldSample, FieldCurveMode, FieldProfile, FieldSample } from "../../Physics/FieldSample";
 import { sampleSurfaceField } from "../../Physics/SurfaceFieldAdapter";
 import {
     createHeroVerticalStepResult,
@@ -113,12 +113,19 @@ export class HeroMotion {
         dive: new Vector3(),
         drag: new Vector3(),
         penetration: new Vector3(),
+        hold: new Vector3(),
         boundary: new Vector3(),
         stick: new Vector3(),
         contactN: new Vector3(),
         contactT: new Vector3(),
         env: new Vector3(),
         total: new Vector3(),
+    };
+    private readonly _fieldInfoRuntime = {
+        phi: 0,
+        field_w: 0,
+        boundary_w: 0,
+        hold_acc: 0,
     };
 
     private readonly _debugVectorList: HeroMotionDebugVector[] = [
@@ -135,6 +142,7 @@ export class HeroMotion {
         { key: "dive", vector: this._debugVectors.dive, color: "#ff8a2b", radius: 0.0018 },
         { key: "drag", vector: this._debugVectors.drag, color: "#ff79c6", radius: 0.0016 },
         { key: "penetration", vector: this._debugVectors.penetration, color: "#ff4d6d", radius: 0.0018 },
+        { key: "hold", vector: this._debugVectors.hold, color: "#facc15", radius: 0.0019 },
         { key: "boundary", vector: this._debugVectors.boundary, color: "#fbbf24", radius: 0.0020 },
         { key: "stick", vector: this._debugVectors.stick, color: "#ffd166", radius: 0.0018 },
         { key: "contact_n", vector: this._debugVectors.contactN, color: "#fff38d", radius: 0.0019 },
@@ -174,6 +182,7 @@ export class HeroMotion {
     private _motionFolder: FolderApi | null = null;
     private _interactionFolder: FolderApi | null = null;
 
+    private _fieldCurveControl: CustomBezierControl | null = null;
     private _jumpCurveControl: CustomBezierControl | null = null;
     private _diveCurveControl: CustomBezierControl | null = null;
 
@@ -192,7 +201,12 @@ export class HeroMotion {
     private _verticalVelocity = 0;
     private readonly _surfaceFieldProfile: FieldProfile = {
         gravity_v: new Vector3(0, -1, 0),
+        field_h: 0.4,
+        field_curve_mode: "CURVE",
+        field_curve: cloneCurve(CURVE_PRESETS.linear),
         near_h: 0.4,
+        hold_k: 0.18,
+        hold_target_phi: 0,
         block_k: 1,
         soft_depth: 0,
         stick_k: 0,
@@ -208,6 +222,7 @@ export class HeroMotion {
     private _lastDiveAccel = 0;
     private _lastDragAccel = 0;
     private readonly _lastPenetrationAccel = new Vector3();
+    private readonly _lastHoldAccel = new Vector3();
     private readonly _lastBoundaryAccel = new Vector3();
     private readonly _lastStickAccel = new Vector3();
     private readonly _lastSlopeAccel = new Vector3();
@@ -283,7 +298,25 @@ export class HeroMotion {
             expanded: false,
         });
         fieldFolder.addInput(this.conf.field, "gravity", { label: "gravity", min: 0, max: 30, step: 0.001 }).on("change", onChange);
-        fieldFolder.addInput(this.conf.field, "near_h", { label: "near_h", min: 0.001, max: 5, step: 0.001 }).on("change", onChange);
+        fieldFolder.addInput(this.conf.field, "field_h", { label: "field_h", min: 0.001, max: 5, step: 0.001 }).on("change", onChange);
+        fieldFolder.addInput(this.conf.field, "field_curve_mode", {
+            label: "field_mode",
+            options: {
+                CONSTANT: "CONSTANT",
+                CURVE: "CURVE",
+            },
+        }).on("change", onChange);
+        this._fieldCurveControl = addCustomBezierControl({
+            folder: fieldFolder,
+            model: this.conf.field as unknown as Record<string, any>,
+            curveKey: "field_curve",
+            presetKey: "field_curve_preset",
+            labelPreset: "field_curve",
+            labelCurve: "field_curve4",
+            onChange,
+        });
+        fieldFolder.addInput(this.conf.field, "hold_k", { label: "hold_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        fieldFolder.addInput(this.conf.field, "hold_target_phi", { label: "hold_phi", min: -5, max: 5, step: 0.001 }).on("change", onChange);
         fieldFolder.addInput(this.conf.field, "block_k", { label: "block_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
         fieldFolder.addInput(this.conf.field, "soft_depth", { label: "soft_depth", min: 0, max: 5, step: 0.001 }).on("change", onChange);
         fieldFolder.addInput(this.conf.field, "stick_k", { label: "stick_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
@@ -292,14 +325,38 @@ export class HeroMotion {
         addConfigDescriptionList({
             folder: fieldFolder,
             expanded: false,
+            model: this._fieldInfoRuntime,
+            monitors: [
+                { key: "phi", label: "phi", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "field_w", label: "field_w", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "field_w", label: "field_w graph", view: "graph", min: 0, max: 1 },
+                { key: "boundary_w", label: "boundary_w", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "hold_acc", label: "hold_acc", format: (v: number) => Number(v || 0).toFixed(3) },
+            ],
             items: [
                 {
                     name: "gravity",
                     desc: "Сила гравитации текущего поля. Для земли сейчас направлена вниз, позже будет приходить из sampler-а пространства.",
                 },
                 {
-                    name: "near_h",
-                    desc: "Ширина near-field зоны над границей. В этой зоне поле уже начинает влиять на тело ещё до жёсткого контакта.",
+                    name: "field_h",
+                    desc: "Высота/толщина активного поля вокруг границы. Этот размер управляет тем, на каком расстоянии поле ещё действует.",
+                },
+                {
+                    name: "field_mode",
+                    desc: "CONSTANT делает field_w равным 1 внутри высоты поля и 0 за её краем. CURVE включает график field_curve4: вход t=1-|phi-hold_target_phi|/field_h, выход field_w.",
+                },
+                {
+                    name: "field_curve / field_curve4",
+                    desc: "График плавности по высоте поля. X — нормированная близость к целевому слою, Y — итоговый field_w для hold/drag реакции.",
+                },
+                {
+                    name: "hold_k",
+                    desc: "Коэффициент удержания в слое поля. Работает через field_h и field_curve, отдельно от жёсткости границы.",
+                },
+                {
+                    name: "hold_phi",
+                    desc: "Центр слоя удержания в signed-distance. 0 = поверхность, положительное значение = слой выше поверхности по нормали, отрицательное = слой внутри поля.",
                 },
                 {
                     name: "block_k",
@@ -311,7 +368,7 @@ export class HeroMotion {
                 },
                 {
                     name: "stick_k",
-                    desc: "Насколько поле удерживает героя около своей границы и гасит отрыв от нее.",
+                    desc: "Legacy-гашение скорости отрыва от границы. Основное удержание слоя теперь задаёт hold_k.",
                 },
                 {
                     name: "drag_k",
@@ -452,6 +509,7 @@ export class HeroMotion {
 
     refresh(save = true) {
         this._normalizeConfigInPlace();
+        this._fieldCurveControl?.sync();
         this._jumpCurveControl?.sync();
         this._diveCurveControl?.sync();
         if (save) {
@@ -633,7 +691,13 @@ export class HeroMotion {
             },
             field: {
                 gravity: 3.8,
+                field_h: 0.4,
+                field_curve_mode: "CURVE",
+                field_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
+                field_curve_preset: "ease_in_out",
                 near_h: 0.4,
+                hold_k: 0.18,
+                hold_target_phi: 0,
                 block_k: 1,
                 soft_depth: 0,
                 stick_k: 0.18,
@@ -692,11 +756,42 @@ export class HeroMotion {
             if (source.field.gravity != null) {
                 this.conf.field.gravity = Number(source.field.gravity);
             }
+            if (source.field.field_h != null) {
+                this.conf.field.field_h = Number(source.field.field_h);
+                this.conf.field.near_h = Number(source.field.field_h);
+            }
+            if (source.field.field_curve_mode != null) {
+                this.conf.field.field_curve_mode = this._normalizeFieldCurveMode(source.field.field_curve_mode);
+            }
+            if (source.field.field_mode != null) {
+                this.conf.field.field_curve_mode = this._normalizeFieldCurveMode(source.field.field_mode);
+            }
+            if (source.field.field_curve != null) {
+                this._applyFieldCurveSource(source.field.field_curve);
+            }
+            if (source.field.field_curve_preset != null) {
+                this.conf.field.field_curve_preset = this._normalizePreset(source.field.field_curve_preset);
+                if (this.conf.field.field_curve_preset !== "custom") {
+                    this.conf.field.field_curve = cloneCurve(CURVE_PRESETS[this.conf.field.field_curve_preset]);
+                }
+            }
             if (source.field.near_h != null) {
                 this.conf.field.near_h = Number(source.field.near_h);
+                if (source.field.field_h == null) {
+                    this.conf.field.field_h = Number(source.field.near_h);
+                }
             }
             if (source.field.boundary_h != null) {
                 this.conf.field.near_h = Number(source.field.boundary_h);
+                if (source.field.field_h == null) {
+                    this.conf.field.field_h = Number(source.field.boundary_h);
+                }
+            }
+            if (source.field.hold_k != null) {
+                this.conf.field.hold_k = Number(source.field.hold_k);
+            }
+            if (source.field.hold_target_phi != null) {
+                this.conf.field.hold_target_phi = Number(source.field.hold_target_phi);
             }
             if (source.field.block_k != null) {
                 this.conf.field.block_k = Number(source.field.block_k);
@@ -836,7 +931,20 @@ export class HeroMotion {
         this.conf.can_fly = !!this.conf.can_fly;
         this.conf.surface.align_h = Math.max(0.001, this._readNumber(this.conf.surface?.align_h, 0.7));
         this.conf.field.gravity = Math.max(0, this._readNumber(this.conf.field?.gravity, 3.8));
-        this.conf.field.near_h = Math.max(0.001, this._readNumber(this.conf.field?.near_h, 0.4));
+        this.conf.field.field_h = Math.max(0.001, this._readNumber(this.conf.field?.field_h ?? this.conf.field?.near_h, 0.4));
+        this.conf.field.field_curve_mode = this._normalizeFieldCurveMode(this.conf.field?.field_curve_mode);
+        if (typeof (this.conf.field as any)?.field_curve === "string") {
+            this._applyFieldCurveSource((this.conf.field as any).field_curve);
+        } else {
+            this.conf.field.field_curve = curveFromUnknown(this.conf.field?.field_curve, CURVE_PRESETS.ease_in_out);
+        }
+        this.conf.field.field_curve_preset = this._normalizePreset(this.conf.field?.field_curve_preset);
+        if (this.conf.field.field_curve_preset !== "custom") {
+            this.conf.field.field_curve = cloneCurve(CURVE_PRESETS[this.conf.field.field_curve_preset]);
+        }
+        this.conf.field.near_h = this.conf.field.field_h;
+        this.conf.field.hold_k = clamp01(this._readNumber(this.conf.field?.hold_k, 0.18));
+        this.conf.field.hold_target_phi = this._readNumber(this.conf.field?.hold_target_phi, 0);
         this.conf.field.block_k = clamp01(this._readNumber(this.conf.field?.block_k, 1));
         this.conf.field.soft_depth = Math.max(0, this._readNumber(this.conf.field?.soft_depth, 0));
         this.conf.field.stick_k = clamp01(this._readNumber(this.conf.field?.stick_k, 0.18));
@@ -880,6 +988,39 @@ export class HeroMotion {
             return key;
         }
         return "custom";
+    }
+
+    private _normalizeFieldCurveMode(value: unknown): FieldCurveMode {
+        return value === "CONSTANT" ? "CONSTANT" : "CURVE";
+    }
+
+    private _applyFieldCurveSource(value: unknown) {
+        const legacyKey = typeof value === "string" ? value.toUpperCase() : "";
+
+        if (legacyKey === "CONSTANT") {
+            this.conf.field.field_curve_mode = "CONSTANT";
+            this.conf.field.field_curve = cloneCurve(CURVE_PRESETS.linear);
+            this.conf.field.field_curve_preset = "linear";
+            return;
+        }
+
+        if (legacyKey === "LINEAR") {
+            this.conf.field.field_curve_mode = "CURVE";
+            this.conf.field.field_curve = cloneCurve(CURVE_PRESETS.linear);
+            this.conf.field.field_curve_preset = "linear";
+            return;
+        }
+
+        if (legacyKey === "SMOOTH") {
+            this.conf.field.field_curve_mode = "CURVE";
+            this.conf.field.field_curve = cloneCurve(CURVE_PRESETS.ease_in_out);
+            this.conf.field.field_curve_preset = "ease_in_out";
+            return;
+        }
+
+        this.conf.field.field_curve_mode = this._normalizeFieldCurveMode(this.conf.field.field_curve_mode);
+        this.conf.field.field_curve = curveFromUnknown(value, this.conf.field.field_curve ?? CURVE_PRESETS.ease_in_out);
+        this.conf.field.field_curve_preset = "custom";
     }
 
     private _saveConfig() {
@@ -942,6 +1083,7 @@ export class HeroMotion {
 
         if (result.groundedIdle) {
             this._lastPenetrationAccel.set(0, 0, 0);
+            this._lastHoldAccel.set(0, 0, 0);
             this._lastBoundaryAccel.set(0, 0, 0);
             this._lastStickAccel.set(0, 0, 0);
             this._lastSlopeAccel.set(0, 0, 0);
@@ -973,11 +1115,16 @@ export class HeroMotion {
         );
 
         this._lastPenetrationAccel.copy(this._contactState.penetration_acc);
+        this._lastHoldAccel.copy(this._contactState.hold_acc);
         this._lastBoundaryAccel.copy(this._contactState.boundary_acc);
         this._lastStickAccel.copy(this._contactState.stick_acc);
         this._lastSlopeAccel.copy(this._contactState.slope_acc);
         this._lastContactNormalAccel.copy(this._contactState.contact_normal_acc);
         this._lastContactTangentAccel.copy(this._contactState.contact_tangent_acc);
+        this._fieldInfoRuntime.phi = fieldSample.phi;
+        this._fieldInfoRuntime.field_w = this._contactState.field_w;
+        this._fieldInfoRuntime.boundary_w = this._contactState.boundary_w;
+        this._fieldInfoRuntime.hold_acc = this._contactState.hold_acc.length();
 
         this._isGrounded = this._contactState.grounded;
         if (this._isGrounded) {
@@ -1067,7 +1214,12 @@ export class HeroMotion {
 
     private _getSurfaceFieldProfile() {
         this._surfaceFieldProfile.gravity_v.set(0, -Math.max(0, this.conf.field.gravity), 0);
-        this._surfaceFieldProfile.near_h = this.conf.field.near_h;
+        this._surfaceFieldProfile.field_h = this.conf.field.field_h;
+        this._surfaceFieldProfile.field_curve_mode = this.conf.field.field_curve_mode;
+        this._surfaceFieldProfile.field_curve = this.conf.field.field_curve;
+        this._surfaceFieldProfile.near_h = this.conf.field.field_h;
+        this._surfaceFieldProfile.hold_k = this.conf.field.hold_k;
+        this._surfaceFieldProfile.hold_target_phi = this.conf.field.hold_target_phi;
         this._surfaceFieldProfile.block_k = this.conf.field.block_k;
         this._surfaceFieldProfile.soft_depth = this.conf.field.soft_depth;
         this._surfaceFieldProfile.stick_k = this.conf.field.stick_k;
@@ -1161,6 +1313,7 @@ export class HeroMotion {
         this._debugVectors.dive.copy(this._worldUp).multiplyScalar(-this._lastDiveAccel * scale);
         this._debugVectors.drag.copy(this._worldUp).multiplyScalar(this._lastDragAccel * scale);
         this._debugVectors.penetration.copy(this._lastPenetrationAccel).multiplyScalar(scale);
+        this._debugVectors.hold.copy(this._lastHoldAccel).multiplyScalar(scale);
         this._debugVectors.boundary.copy(this._lastBoundaryAccel).multiplyScalar(scale);
         this._debugVectors.stick.copy(this._lastStickAccel).multiplyScalar(scale);
         this._debugVectors.contactN.copy(this._lastContactNormalAccel).multiplyScalar(scale);

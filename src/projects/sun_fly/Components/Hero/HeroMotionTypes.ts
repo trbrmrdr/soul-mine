@@ -1,7 +1,7 @@
 import { Vector3 } from "three";
 
 import { Curve4, CurvePresetName } from "../../../../base/tweakpane/MotionCurve";
-import { FieldSample } from "../../Physics/FieldSample";
+import { FieldCurveMode, FieldSample } from "../../Physics/FieldSample";
 import { NearFieldResponseState } from "../../Physics/NearFieldResponse";
 
 export type MotionMode = "HERO_MOVE" | "WORLD_SCROLL";
@@ -61,7 +61,13 @@ export type HeroMotionConfig = {
     };
     field: {
         gravity: number;
+        field_h: number;
+        field_curve_mode: FieldCurveMode;
+        field_curve: Curve4;
+        field_curve_preset: CurvePresetName;
         near_h: number;
+        hold_k: number;
+        hold_target_phi: number;
         block_k: number;
         soft_depth: number;
         stick_k: number;

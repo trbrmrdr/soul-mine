@@ -1,7 +1,7 @@
 import { Vector3 } from "three";
 
 import { WorldField } from "../Components/WorldField/WorldField";
-import { computeNearFieldWeight, createFieldSample, FieldProfile, FieldSample } from "./FieldSample";
+import { computeFieldHeightWeight, computeNearFieldWeight, createFieldSample, FieldProfile, FieldSample } from "./FieldSample";
 
 export type SurfaceBoundarySample = {
     field: FieldSample;
@@ -34,8 +34,19 @@ export function sampleSurfaceField(
     out.normal.copy(worldField.sampleNormalWorld(posWorld));
     out.flow_v.set(worldField.speed.x, 0, worldField.speed.y);
     out.gravity_v.copy(profile.gravity_v);
-    out.near_h = profile.near_h;
+    out.field_h = Math.max(0.0001, Number(profile.field_h ?? profile.near_h) || profile.near_h || 0.0001);
+    out.field_curve_mode = profile.field_curve_mode ?? "CURVE";
+    out.field_curve = profile.field_curve;
+    out.field_w = computeFieldHeightWeight(
+        out.phi - (profile.hold_target_phi ?? 0),
+        out.field_h,
+        out.field_curve,
+        out.field_curve_mode,
+    );
+    out.near_h = Math.max(0.0001, Number(profile.near_h ?? out.field_h) || out.field_h);
     out.boundary_w = computeNearFieldWeight(out.phi, out.near_h);
+    out.hold_k = profile.hold_k;
+    out.hold_target_phi = profile.hold_target_phi;
     out.block_k = profile.block_k;
     out.soft_depth = profile.soft_depth;
     out.stick_k = profile.stick_k;

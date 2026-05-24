@@ -1,5 +1,31 @@
 # Physics Field Tasks
 
+## Активный этап: field height / hold integration
+
+- [x] Зафиксировать модель `поле -> field_h -> field_curve4 -> field_w -> реакции поля`.
+- [x] Добавить в `FieldSample / FieldProfile` общие параметры `field_h`, `field_curve_mode`, `field_curve`, `field_w`, `hold_k`, `hold_target_phi`.
+- [x] Оставить `near_h` как legacy-алиас для старого debug/render carrier-а, но считать основной физический размер через `field_h`.
+- [x] Перевести `SurfaceFieldAdapter` на вычисление `field_w` по signed-distance `phi` и высоте поля.
+- [x] Добавить первичный `hold_acc` в `NearFieldResponse`: удержание работает внутри всего поля через `field_w`, а не только при пересечении границы.
+- [x] Развести удержание поля и границу:
+  - `hold_k` тянет тело к `hold_target_phi`;
+  - `block_k / soft_depth` остаются численной непроницаемостью границы;
+  - `stick_k` пока оставлен как legacy-гашение отрыва от границы.
+- [x] Протянуть `field_h / field_mode / field_curve4 / hold_k` в GUI героя.
+- [x] Добавить debug-вектор `hold`, monitor `field_w` и graph monitor по правилам `TWEAKPANE_INFO_RULES.md`.
+- [x] Проверить production-сборку после первого runtime-этапа.
+- [ ] Ручная визуальная проверка:
+  - герой на спуске должен подтягиваться к поверхности без старого зависания над формой;
+  - при `field_mode = CONSTANT` и `hold_k = 1` поле должно действовать внутри `field_h` как постоянный слой и выключаться за его краем;
+  - при `field_mode = CURVE` график `field_curve4` должен менять `field_w` внутри `field_h`;
+  - при `hold_phi > 0` герой должен удерживаться в слое выше поверхности и плавно обходить подъём рельефа по нормали;
+  - при `hold_k = 0` поведение должно быть близко к старому contact/block режиму;
+  - прыжок должен всё ещё отрываться, но сильный `hold_k` должен заметно тянуть обратно к слою.
+- [ ] Следующий runtime-этап после визуальной проверки:
+  - перевести камеру с отдельного ground-clamp на тот же field-response point/body path;
+  - оставить ray collision камеры только как occlusion-защиту;
+  - добавить режим прозрачной/вязкой границы для signed/two-sided теста.
+
 - [x] Ввести общий контракт `FieldSample / FieldProfile` для поверхности и будущих объёмных полей.
 - [x] Ввести общий `ContactSolver`, который работает только с `FieldSample`.
 - [x] Перевести `HeroMotion` на чтение поля и убрать старые slope-launch параметры.

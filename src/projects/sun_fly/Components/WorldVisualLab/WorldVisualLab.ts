@@ -109,6 +109,7 @@ export class WorldVisualLab extends Group {
     private _dustLayoutKey = "";
     private _jellyfishLayoutKey = "";
     private _treeLayoutKey = "";
+    private readonly _jellyfishLoadRequested = new Set<string>();
     private readonly _tmpFlow = new Vector3();
     private readonly _tmpPos = new Vector3();
     private readonly _tmpHeroLocal = new Vector3();
@@ -126,7 +127,7 @@ export class WorldVisualLab extends Group {
         this.name = "WorldVisualLab";
         this.worldField = worldField;
         this.config = normalizeWorldVisualLabConfig(options.Read(CONFIG_KEY, createWorldVisualLabConfig(), true));
-        this.visible = this.config.enabled || this.config.trees.enabled;
+        this.visible = this._isRuntimeVisible();
         this._jellyfishRoot.name = "world_visual_lab_jellyfish";
         this._treeRoot.name = "world_visual_lab_trees";
         this.add(this._treeRoot);
@@ -165,6 +166,7 @@ export class WorldVisualLab extends Group {
         delete (this.config.dust as any).height_variation;
         delete (this.config.jellyfish as any).width;
         delete (this.config.jellyfish as any).double_side;
+        delete (this.config.jellyfish as any).scale;
         delete (this.config.trees as any).width;
     }
 
@@ -177,7 +179,7 @@ export class WorldVisualLab extends Group {
         });
         const onChange = (rebuild = false) => {
             this.saveConfig();
-            this.visible = this.config.enabled || this.config.trees.enabled;
+            this.visible = this._isRuntimeVisible();
             if (rebuild) {
                 this._markLayoutDirty();
             }
@@ -245,10 +247,11 @@ export class WorldVisualLab extends Group {
         jellyfishFolder.addInput(this.config.jellyfish, "count", { min: 0, max: 64, step: 1 }).on("change", () => onChange(true));
         jellyfishFolder.addInput(this.config.jellyfish, "ch_size", { label: "inner_ch", min: 1, max: 31, step: 2 }).on("change", () => onChange(true));
         jellyfishFolder.addInput(this.config.jellyfish, "fade_ch_size", { label: "fade_ch", min: 0, max: 31, step: 1 }).on("change", () => onChange(true));
-        jellyfishFolder.addInput(this.config.jellyfish, "min_height", { label: "min_h", min: 0, max: 300, step: 0.1 }).on("change", () => onChange(true));
-        jellyfishFolder.addInput(this.config.jellyfish, "max_height", { label: "max_h", min: 0, max: 300, step: 0.1 }).on("change", () => onChange(true));
+        jellyfishFolder.addInput(this.config.jellyfish, "min_height", { label: "min_h", min: -3, max: 3, step: 0.1 }).on("change", () => onChange(true));
+        jellyfishFolder.addInput(this.config.jellyfish, "max_height", { label: "max_h", min: -3, max: 3, step: 0.1 }).on("change", () => onChange(true));
         jellyfishFolder.addInput(this.config.jellyfish, "spread", { label: "compact", min: 0.05, max: 1, step: 0.01 }).on("change", () => onChange(true));
-        jellyfishFolder.addInput(this.config.jellyfish, "scale", { min: 0.001, max: 100, step: 0.01 }).on("change", () => onChange(true));
+        jellyfishFolder.addInput(this.config.jellyfish, "min_scale", { label: "min_size", min: 0.001, max: 100, step: 0.01 }).on("change", () => onChange(true));
+        jellyfishFolder.addInput(this.config.jellyfish, "max_scale", { label: "max_size", min: 0.001, max: 100, step: 0.01 }).on("change", () => onChange(true));
         jellyfishFolder.addInput(this.config.jellyfish, "speed", { min: 0, max: 10, step: 0.01 }).on("change", () => onChange());
         jellyfishFolder.addInput(this.config.jellyfish, "bob", { min: 0, max: 20, step: 0.01 }).on("change", () => onChange());
         jellyfishFolder.addInput(this.config.jellyfish, "flow_follow", { label: "flow", min: 0, max: 5, step: 0.01 }).on("change", () => onChange());
@@ -272,23 +275,25 @@ export class WorldVisualLab extends Group {
     }
 
     update(delta: number, elapsed: number, morphMesh: MorphMesh, heroPos: Vector3 | null = null, heroVelocity: Vector3 | null = null) {
-        this.visible = this.config.enabled || this.config.trees.enabled;
+        this.visible = this._isRuntimeVisible();
         if (!this.visible) return;
 
         this._ensureTrees(morphMesh);
         this._updateTrees(delta, morphMesh);
 
-        if (!this.config.enabled) {
+        if (!this.config.enabled && !this._isJellyfishRuntimeEnabled()) {
             this._syncVisible();
             return;
         }
 
         const resolvedHeroVelocity = this._resolveHeroVelocity(delta, heroPos, heroVelocity);
 
-        this._ensureClouds(morphMesh);
-        this._ensureDust(morphMesh);
+        if (this.config.enabled) {
+            this._ensureClouds(morphMesh);
+            this._ensureDust(morphMesh);
+            this._updateCloudHeights(morphMesh);
+        }
         this._ensureJellyfish(morphMesh);
-        this._updateCloudHeights(morphMesh);
         this._applyRuntimeVisuals(elapsed);
         this._syncBounds(morphMesh);
         this._syncVisible();
@@ -296,14 +301,14 @@ export class WorldVisualLab extends Group {
         const flow = this.config.space.follow_flow
             ? this.worldField.getFieldShiftWorld(1, this._tmpFlow)
             : this._tmpFlow.set(0, 0, 0);
-        if (this._dustPoints) {
+        if (this.config.enabled && this._dustPoints) {
             this._dustPoints.position.copy(morphMesh.position);
             this._updateDustPositions(morphMesh, elapsed, flow, heroPos, resolvedHeroVelocity);
         }
-        if (this._cloudPoints) {
+        if (this.config.enabled && this._cloudPoints) {
             this._cloudPoints.position.copy(morphMesh.position);
         }
-        if (this._cloudSurface) {
+        if (this.config.enabled && this._cloudSurface) {
             this._cloudSurface.position.copy(morphMesh.position);
         }
         this._updateJellyfish(delta, elapsed, morphMesh, flow);
@@ -895,16 +900,16 @@ export class WorldVisualLab extends Group {
         }
 
         const width = Math.max(
-            this.config.clouds.enabled ? this._getCloudWidth(morphMesh) : 0,
-            this.config.dust.enabled ? this._getDustWidth(morphMesh) : 0,
-            this.config.jellyfish.enabled ? this._getJellyfishWidth(morphMesh) : 0,
+            this.config.enabled && this.config.clouds.enabled ? this._getCloudWidth(morphMesh) : 0,
+            this.config.enabled && this.config.dust.enabled ? this._getDustWidth(morphMesh) : 0,
+            this._isJellyfishRuntimeEnabled() ? this._getJellyfishWidth(morphMesh) : 0,
             this.config.trees.enabled ? this._getTreeWidth(morphMesh) : 0,
             1,
         );
         const height = Math.max(
-            this.config.clouds.enabled ? this.config.clouds.max_height : 0,
-            this.config.dust.enabled ? this.config.dust.max_height : 0,
-            this.config.jellyfish.enabled ? this.config.jellyfish.max_height : 0,
+            this.config.enabled && this.config.clouds.enabled ? this.config.clouds.max_height : 0,
+            this.config.enabled && this.config.dust.enabled ? this.config.dust.max_height : 0,
+            this._isJellyfishRuntimeEnabled() ? this.config.jellyfish.max_height : 0,
             this.config.trees.enabled ? 8 * this.config.trees.scale : 0,
         );
         const box = new Box3(
@@ -925,9 +930,9 @@ export class WorldVisualLab extends Group {
         if (this._cloudPoints) this._cloudPoints.visible = this.config.enabled && this.config.clouds.enabled;
         if (this._cloudSurface) this._cloudSurface.visible = this.config.enabled && this.config.clouds.enabled && this.config.clouds.surface_enabled;
         if (this._dustPoints) this._dustPoints.visible = this.config.enabled && this.config.dust.enabled;
-        this._jellyfishRoot.visible = this.config.enabled && this.config.jellyfish.enabled;
+        this._jellyfishRoot.visible = this._isJellyfishRuntimeEnabled();
         this._treeRoot.visible = this.config.trees.enabled;
-        if (this._boundsHelper) this._boundsHelper.visible = this.config.enabled && this.config.debug;
+        if (this._boundsHelper) this._boundsHelper.visible = (this.config.enabled || this._isJellyfishRuntimeEnabled()) && this.config.debug;
     }
 
     private _disposeClouds() {
@@ -1048,6 +1053,8 @@ export class WorldVisualLab extends Group {
             window.outerWidth.toFixed(4),
             this.config.jellyfish.min_height.toFixed(4),
             this.config.jellyfish.max_height.toFixed(4),
+            this.config.jellyfish.min_scale.toFixed(4),
+            this.config.jellyfish.max_scale.toFixed(4),
         ].join("|");
     }
 
@@ -1056,12 +1063,30 @@ export class WorldVisualLab extends Group {
         if (this.config.jellyfish.purple) {
             const purple = AssetLoader_sf.assets["purple_jellyfish"] as GLTF | undefined;
             if (purple) models.push({ name: "purple_jellyfish", gltf: purple });
+            else this._requestJellyfishModel("purple_jellyfish");
         }
         if (this.config.jellyfish.moon) {
             const moon = AssetLoader_sf.assets["moon_jellyfish"] as GLTF | undefined;
             if (moon) models.push({ name: "moon_jellyfish", gltf: moon });
+            else this._requestJellyfishModel("moon_jellyfish");
         }
         return models;
+    }
+
+    private _requestJellyfishModel(name: string) {
+        if (this._jellyfishLoadRequested.has(name)) return;
+        const source = AssetLoader_sf.creature_map[name];
+        if (!source) return;
+
+        this._jellyfishLoadRequested.add(name);
+        AssetLoader_sf.loadAsset({ name, src: source.src }, null, true)
+            .then(() => {
+                this._jellyfishLayoutKey = "";
+            })
+            .catch((err) => {
+                this._jellyfishLoadRequested.delete(name);
+                console.warn(`[WorldVisualLab] jellyfish asset failed: ${name}`, err);
+            });
     }
 
     private _createJellyfishMaterial(source: Material): Material {
@@ -1196,10 +1221,13 @@ export class WorldVisualLab extends Group {
 
         this._disposeJellyfish();
         this._jellyfishLayoutKey = key;
-        if (!this.config.jellyfish.enabled || this.config.jellyfish.count <= 0) return;
+        if (!this._isJellyfishRuntimeEnabled()) return;
 
         const models = this._getJellyfishModels();
-        if (!models.length) return;
+        if (!models.length) {
+            this._jellyfishLayoutKey = "";
+            return;
+        }
 
         const window = this._getJellyfishWindow(morphMesh);
         const width = window.outerWidth;
@@ -1219,8 +1247,9 @@ export class WorldVisualLab extends Group {
             const box = new Box3().setFromObject(root);
             const size = box.getSize(new Vector3());
             const maxSize = Math.max(0.0001, size.x, size.y, size.z);
-            const baseScale = this.config.jellyfish.scale / maxSize;
-            root.scale.setScalar(baseScale * (0.75 + hash01(i, 42) * 0.65));
+            const targetSize = this._range(this.config.jellyfish.min_scale, this.config.jellyfish.max_scale, hash01(i, 42));
+            const baseScale = targetSize / maxSize;
+            root.scale.setScalar(baseScale);
             const scaledBox = new Box3().setFromObject(root);
             const bottomOffset = scaledBox.min.y;
 
@@ -1254,7 +1283,7 @@ export class WorldVisualLab extends Group {
     }
 
     private _updateJellyfish(delta: number, elapsed: number, morphMesh: MorphMesh, flow: Vector3) {
-        this._jellyfishRoot.visible = this.config.enabled && this.config.jellyfish.enabled;
+        this._jellyfishRoot.visible = this._isJellyfishRuntimeEnabled();
         if (!this._jellyfishRoot.visible) return;
 
         const flowK = this.config.jellyfish.flow_follow;
@@ -1379,6 +1408,16 @@ export class WorldVisualLab extends Group {
         this._dustLayoutKey = "";
         this._jellyfishLayoutKey = "";
         this._treeLayoutKey = "";
+    }
+
+    private _isJellyfishRuntimeEnabled() {
+        return this.config.jellyfish.enabled
+            && this.config.jellyfish.count > 0
+            && (this.config.jellyfish.purple || this.config.jellyfish.moon);
+    }
+
+    private _isRuntimeVisible() {
+        return this.config.enabled || this.config.trees.enabled || this._isJellyfishRuntimeEnabled();
     }
 
     private _getChunkSize() {

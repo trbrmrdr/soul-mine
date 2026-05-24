@@ -681,6 +681,26 @@ export class HeroCamera {
         this._syncOrbitAnchorFromConfig();
     }
 
+    applyOrbitDelta(yawDelta: number, pitchDelta: number, save = false) {
+        const safeYaw = Number(yawDelta);
+        const safePitch = Number(pitchDelta);
+        if (!Number.isFinite(safeYaw) && !Number.isFinite(safePitch)) return;
+
+        this._syncConfigFromEffectiveCamera();
+        this.conf.param.yaw += Number.isFinite(safeYaw) ? safeYaw : 0;
+        this.conf.param.pitch += Number.isFinite(safePitch) ? safePitch : 0;
+        this.conf.param.pitch = Math.min(
+            this.confConst.pitchMax,
+            Math.max(this.confConst.pitchMin, this.conf.param.pitch)
+        );
+        this._syncOrbitAnchorFromConfig();
+        this._resetCollisionAdoptState();
+
+        if (save) {
+            this.refresh({ save: true, resetCollision: false });
+        }
+    }
+
     private _beginCameraDrag(point: Vector2) {
         this._cameraIsDragging = true;
         this._cameraDragPoint.copy(point);

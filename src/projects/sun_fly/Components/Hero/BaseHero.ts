@@ -30,6 +30,13 @@ export type HeroInputPulseState = {
     divePressWithShift: boolean;
 };
 
+export type HeroExternalInputState = {
+    moveX?: number;
+    moveZ?: number;
+    downHeld?: boolean;
+    jumpPressed?: boolean;
+};
+
 export class BaseHero extends Group {
     canvas: HTMLElement;
     camera: PerspectiveCamera;
@@ -55,6 +62,9 @@ export class BaseHero extends Group {
     hasShift = false;
     protected _dir = new Vector3();
     protected _dir_s = new Vector3(-1, -1, -1);
+    protected _externalDir = new Vector3();
+    protected _frameInputDir = new Vector3();
+    protected _externalInputActive = false;
 
     mousePoint = new Vector2();
     prevDown = false;
@@ -319,6 +329,46 @@ export class BaseHero extends Group {
     protected onUp(pos: Vector2, target?: EventTarget | null) { }
     protected onDown(pos: Vector2, target?: EventTarget | null) { }
     protected onMove(pos: Vector2, target?: EventTarget | null) { }
+    public setExternalInput(input: HeroExternalInputState | null) {
+        if (!input) {
+            this._externalDir.set(0, 0, 0);
+            this._externalInputActive = false;
+            return;
+        }
+
+        const moveX = Math.max(-1, Math.min(1, Number(input.moveX) || 0));
+        const moveZ = Math.max(-1, Math.min(1, Number(input.moveZ) || 0));
+        const downHeld = input.downHeld === true;
+
+        this._externalDir.set(moveX, downHeld ? -1 : 0, moveZ);
+        this._externalInputActive = Math.abs(moveX) > 0.0001
+            || Math.abs(moveZ) > 0.0001
+            || downHeld;
+
+        if (input.jumpPressed === true) {
+            this._inputPulseState.takeoffPressId += 1;
+            this._inputPulseState.takeoffPressTime = Date.now();
+            this._inputPulseState.takeoffPressWithShift = true;
+            this._externalInputActive = true;
+        }
+    }
+
+    get hasExternalInput() {
+        return this._externalInputActive;
+    }
+
+    protected getFrameInputDir() {
+        this._frameInputDir.copy(this._dir).add(this._externalDir);
+        this._frameInputDir.x = Math.max(-1, Math.min(1, this._frameInputDir.x));
+        this._frameInputDir.y = Math.max(-1, Math.min(1, this._frameInputDir.y));
+        this._frameInputDir.z = Math.max(-1, Math.min(1, this._frameInputDir.z));
+        return this._frameInputDir;
+    }
+
+    protected getFrameHasShift() {
+        return this.hasShift || this._externalInputActive;
+    }
+
     protected getInputPulseState() {
         return this._inputPulseState;
     }

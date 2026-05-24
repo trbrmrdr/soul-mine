@@ -58,7 +58,8 @@ export type WorldVisualLabConfig = {
         min_height: number;
         max_height: number;
         spread: number;
-        scale: number;
+        min_scale: number;
+        max_scale: number;
         speed: number;
         bob: number;
         flow_follow: number;
@@ -151,7 +152,8 @@ export function createWorldVisualLabConfig(): WorldVisualLabConfig {
             min_height: 2.5,
             max_height: 18,
             spread: 0.9,
-            scale: 2.2,
+            min_scale: 1.6,
+            max_scale: 3.0,
             speed: 0.16,
             bob: 0.65,
             flow_follow: 0.05,
@@ -190,6 +192,14 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
     const cloudMax = Math.max(cloudMin, clampNumber(legacyCloudMax, defaults.clouds.max_height, 0, 300));
     const dustMin = clampNumber(legacyDustMin, defaults.dust.min_height, 0, 300);
     const dustMax = Math.max(dustMin, clampNumber(legacyDustMax, defaults.dust.max_height, 0, 300));
+    const legacyJellyfishScale = clampNumber(jellyfish.scale, defaults.jellyfish.max_scale, 0.001, 100);
+    const jellyfishMinHeight = clampNumber(jellyfish.min_height, defaults.jellyfish.min_height, -300, 300);
+    const jellyfishMinScale = clampNumber(
+        jellyfish.min_scale,
+        legacyJellyfishScale * 0.75,
+        0.001,
+        100
+    );
 
     return {
         enabled: source.enabled === true,
@@ -211,7 +221,7 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
             opacity: clampNumber(clouds.opacity, defaults.clouds.opacity, 0, 1),
             surface_opacity: clampNumber(clouds.surface_opacity, defaults.clouds.surface_opacity, 0, 1),
             noise_scale: clampNumber(clouds.noise_scale, defaults.clouds.noise_scale, 1, 500),
-            speed: clampNumber(clouds.speed, defaults.clouds.speed, 0, 3),
+            speed: clampNumber(clouds.speed, defaults.clouds.speed, -3, 3),
             cover: clampNumber(clouds.cover, defaults.clouds.cover, 0, 1),
             softness: clampNumber(clouds.softness, defaults.clouds.softness, 0.001, 1),
             detail: clampNumber(clouds.detail, defaults.clouds.detail, 0, 2),
@@ -246,13 +256,17 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
             ch_size: normalizeChSize(jellyfish.ch_size, defaults.jellyfish.ch_size),
             fade_ch_size: clampFadeChSize(jellyfish.fade_ch_size, defaults.jellyfish.fade_ch_size),
             count: clampInt(jellyfish.count, defaults.jellyfish.count, 0, 64),
-            min_height: clampNumber(jellyfish.min_height, defaults.jellyfish.min_height, 0, 300),
+            min_height: jellyfishMinHeight,
             max_height: Math.max(
-                clampNumber(jellyfish.min_height, defaults.jellyfish.min_height, 0, 300),
-                clampNumber(jellyfish.max_height, defaults.jellyfish.max_height, 0, 300)
+                jellyfishMinHeight,
+                clampNumber(jellyfish.max_height, defaults.jellyfish.max_height, -300, 300)
             ),
             spread: clampNumber(jellyfish.spread, defaults.jellyfish.spread, 0.05, 1),
-            scale: clampNumber(jellyfish.scale, defaults.jellyfish.scale, 0.001, 100),
+            min_scale: jellyfishMinScale,
+            max_scale: Math.max(
+                jellyfishMinScale,
+                clampNumber(jellyfish.max_scale, legacyJellyfishScale * 1.4, 0.001, 100)
+            ),
             speed: clampNumber(jellyfish.speed, defaults.jellyfish.speed, 0, 10),
             bob: clampNumber(jellyfish.bob, defaults.jellyfish.bob, 0, 20),
             flow_follow: clampNumber(jellyfish.flow_follow, defaults.jellyfish.flow_follow, 0, 5),

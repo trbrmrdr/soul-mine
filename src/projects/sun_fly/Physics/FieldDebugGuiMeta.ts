@@ -45,6 +45,7 @@ export const FIELD_DEBUG_FOCUS_MONITORS: MonitorListItem[] = [
     { key: "layer_a", label: "layer_a" },
     { key: "layer_b", label: "layer_b" },
     { key: "phi", label: "phi", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "field_w", label: "field_w", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "boundary_w", label: "boundary_w", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "support_w", label: "support_w", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
@@ -94,12 +95,12 @@ export const FIELD_DEBUG_SURFACE_INFO: ConfigDescriptionItem[] = [
         desc: "Количество полигональных слоёв по полной толщине поля. Это плотность carrier-а: слои равномерно распределяются между нижней и верхней границей.",
     },
     {
-        name: "near_h",
-        desc: "Физическая ширина активной near-field зоны. Это реальный размер поля, который приходит из `HeroMotion.field.near_h`.",
+        name: "field_h / near_h",
+        desc: "`field_h` является основной высотой/толщиной активного поля. `near_h` пока остаётся legacy-алиасом для debug carrier-а и берётся из того же значения.",
     },
     {
         name: "extend",
-        desc: "Визуальный множитель field thickness относительно `near_h`. `extend = 0` означает базовый физический размер без дополнительного растяжения, дальше `half_h = near_h * extend`, а полная толщина читается в `thickness = half_h * 2`.",
+        desc: "Визуальный множитель field thickness относительно `field_h`. `extend = 0` означает базовый физический размер без дополнительного растяжения, дальше `half_h = field_h * extend`, а полная толщина читается в `thickness = half_h * 2`.",
     },
     {
         name: "half_h / thickness",

@@ -50,7 +50,12 @@ export class HeroCameraCollisionSolver {
     private readonly _tmpRayLiftTest = new Vector3();
     private readonly _surfaceProfile: FieldProfile = {
         gravity_v: new Vector3(0, -1, 0),
+        field_h: 0.4,
+        field_curve_mode: "CONSTANT",
+        field_curve: [0, 0, 1, 1],
         near_h: 0.4,
+        hold_k: 0,
+        hold_target_phi: 0,
         block_k: 1,
         soft_depth: 0,
         stick_k: 0,
@@ -371,7 +376,8 @@ export class HeroCameraCollisionSolver {
     }
 
     private _sampleBoundary(mesh: MorphMesh, posWorld: Vector3, out = this._surfaceBoundary) {
-        this._surfaceProfile.near_h = Math.max(this.getCollisionMargin(), 0.0001);
+        this._surfaceProfile.field_h = Math.max(this.getCollisionMargin(), 0.0001);
+        this._surfaceProfile.near_h = this._surfaceProfile.field_h;
         return sampleSurfaceBoundary(
             mesh.worldField,
             posWorld,

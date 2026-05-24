@@ -36,6 +36,8 @@
 - `CONFIG_META_RULES.md` - схема `Config + GuiMeta`.
 - `TWEAKPANE_INFO_RULES.md` - правила Tweakpane info/debug описаний.
 - `Components/Hero/HeroCamera.ru.md` - текущая модель камеры героя.
+- `QUEST_3S_WEBXR_TASK.ru.md` - Quest Browser/WebXR адаптация Sun-Flye.
+- `../../base/XR/QUEST_LINK_PC_WEBXR_TASK.ru.md` - общая PC WebXR ветка для Meta Quest Link.
 - `CHARACTER_WORK_LOG.md` - рабочий лог персонажей; новые записи вести на русском.
 
 ## Рабочие инварианты SunFly

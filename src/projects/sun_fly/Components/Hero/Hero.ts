@@ -362,13 +362,14 @@ export class Hero extends BaseHero {
         this._syncDebugVisibility();
         this._syncHeroCameraRemoteControl();
 
+        const inputDir = this.getFrameInputDir();
         this._heroMotion.prepareFrame({
             heroPos: this.posHero,
             morphMesh,
             camera,
             delta,
-            inputDir: this._dir,
-            hasShift: this.hasShift,
+            inputDir,
+            hasShift: this.getFrameHasShift(),
             inputPulse: this.getInputPulseState(),
         });
     }
@@ -419,6 +420,10 @@ export class Hero extends BaseHero {
     protected onMove() {
         this._syncHeroCameraRemoteControl();
         this._heroCamera.onMove(this._cPoint);
+    }
+
+    applyCameraLookDelta(yawDelta: number, pitchDelta: number) {
+        this._heroCamera.applyOrbitDelta(yawDelta, pitchDelta);
     }
 
     get confHero() {

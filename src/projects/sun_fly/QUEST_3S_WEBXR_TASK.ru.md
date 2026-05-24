@@ -118,7 +118,14 @@ ngrok http 3379
 Для запуска нужного проекта на деплое можно использовать:
 
 ```text
-https://your-domain/?project=Sun-Flye
+https://soul-mine.web.app/?project=Sun-Flye
 ```
 
 Параметр `project=Sun-Flye` принудительно открывает нужный проект и не зависит от последнего сохранённого проекта в браузере.
+
+## Деплой 2026-05-20
+
+- `npm run build` прошёл успешно.
+- `npm run do` выполнил deploy only для Firebase Hosting.
+- Актуальная ссылка: `https://soul-mine.web.app/?project=Sun-Flye`.
+- В deployed bundle есть WebXR-интеграция и нет временных debug-сцен.

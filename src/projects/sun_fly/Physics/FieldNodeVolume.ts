@@ -1,7 +1,7 @@
 import { Vector3 } from "three";
 
 import { WorldField } from "../Components/WorldField/WorldField";
-import { computeNearFieldWeight, createFieldSample, FieldProfile } from "./FieldSample";
+import { computeFieldHeightWeight, computeNearFieldWeight, createFieldSample, FieldProfile } from "./FieldSample";
 
 export type FieldNodeVolumeConfig = {
     chunk_size: number;
@@ -75,7 +75,12 @@ export class FieldNodeVolume {
     private readonly _profileProvider: () => FieldProfile | null | undefined;
     private readonly _fallbackProfile: FieldProfile = {
         gravity_v: new Vector3(0, -1, 0),
+        field_h: 0.4,
+        field_curve_mode: "CURVE",
+        field_curve: [0, 0, 1, 1],
         near_h: 0.4,
+        hold_k: 0,
+        hold_target_phi: 0,
         block_k: 1,
         soft_depth: 0,
         stick_k: 0,
@@ -228,7 +233,12 @@ export class FieldNodeVolume {
             profile.gravity_v.x.toFixed(6),
             profile.gravity_v.y.toFixed(6),
             profile.gravity_v.z.toFixed(6),
+            profile.field_h.toFixed(6),
+            profile.field_curve_mode,
+            profile.field_curve.map(v => v.toFixed(6)).join(","),
             profile.near_h.toFixed(6),
+            profile.hold_k.toFixed(6),
+            profile.hold_target_phi.toFixed(6),
             profile.block_k.toFixed(6),
             profile.soft_depth.toFixed(6),
             profile.stick_k.toFixed(6),
@@ -527,8 +537,19 @@ export class FieldNodeVolume {
         sample.normal.copy(this._sampleCarrierNormal(fieldX, fieldZ));
         sample.flow_v.set(this.worldField.speed.x, 0, this.worldField.speed.y);
         sample.gravity_v.copy(profile.gravity_v);
+        sample.field_h = profile.field_h;
+        sample.field_curve_mode = profile.field_curve_mode;
+        sample.field_curve = profile.field_curve;
+        sample.field_w = computeFieldHeightWeight(
+            sample.phi - profile.hold_target_phi,
+            sample.field_h,
+            sample.field_curve,
+            sample.field_curve_mode,
+        );
         sample.near_h = profile.near_h;
         sample.boundary_w = computeNearFieldWeight(sample.phi, sample.near_h);
+        sample.hold_k = profile.hold_k;
+        sample.hold_target_phi = profile.hold_target_phi;
         sample.block_k = profile.block_k;
         sample.soft_depth = profile.soft_depth;
         sample.stick_k = profile.stick_k;
