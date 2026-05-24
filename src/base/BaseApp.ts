@@ -71,10 +71,16 @@ export class BaseApp {
     private readonly _ownsRenderer: boolean
     private _rafId: number | null = null
     private _hasStartedDraw = false
+    private _usesRendererAnimationLoop = false
+    private _lastAnimationLoopElapsed: number | null = null
     private readonly _onResize = () => { this.onWindowResize(); }
     private readonly _onMouseMove = (event: MouseEvent) => { this.mouseMove(event); }
     private readonly _onMouseDown = (event: MouseEvent) => { this.mouseMove(event, true); }
     private readonly _onMouseUp = (event: MouseEvent) => { this.mouseMove(event, false); }
+    private readonly _onAnimationLoop = (time?: number) => {
+        const elapsed = Number.isFinite(time) ? Number(time) * 0.001 : undefined;
+        this._draw(true, elapsed);
+    }
 
     param: AppParam
     constructor(param: AppParam) {
@@ -192,6 +198,11 @@ export class BaseApp {
 
     dispose() {
         this.enableRender = false;
+        if (this._usesRendererAnimationLoop) {
+            const rendererAny = this.renderer as any;
+            rendererAny?.setAnimationLoop?.(null);
+            this._usesRendererAnimationLoop = false;
+        }
         if (this._rafId != null) {
             cancelAnimationFrame(this._rafId);
             this._rafId = null;
@@ -315,12 +326,14 @@ export class BaseApp {
     }
 
     get width(): number {
-        if (this.hasEditor) return this.canvas_editor.offsetWidth;
-        return this.canvas.parentElement.clientWidth;
+        if (this.hasEditor) return this.canvas_editor?.offsetWidth || window.innerWidth || 1;
+        const target = this.canvas?.parentElement || this.div_click || this.canvas;
+        return target?.clientWidth || window.innerWidth || 1;
     }
     get height(): number {
-        if (this.hasEditor) return this.canvas_editor.offsetHeight;
-        return this.canvas.parentElement.clientHeight;
+        if (this.hasEditor) return this.canvas_editor?.offsetHeight || window.innerHeight || 1;
+        const target = this.canvas?.parentElement || this.div_click || this.canvas;
+        return target?.clientHeight || window.innerHeight || 1;
     }
     get FOV(): number {
         // return 60
@@ -401,7 +414,14 @@ export class BaseApp {
 
         this.updateDPos();
         if (!this.hasEditor) {
-            this.draw();
+            const rendererAny = this.renderer as any;
+            if (rendererAny?.setAnimationLoop) {
+                this._usesRendererAnimationLoop = true;
+                this._lastAnimationLoopElapsed = null;
+                rendererAny.setAnimationLoop(this._onAnimationLoop);
+            } else {
+                this.draw();
+            }
         }
     }
 
@@ -792,18 +812,31 @@ export class BaseApp {
         // }
 
         if (skipAnimation) return;
+        if (this._usesRendererAnimationLoop) return;
         this._rafId = requestAnimationFrame(() => this._draw());
 
     }
 
-    _draw(skipAnimation = false) {
+    _draw(skipAnimation = false, animationElapsed?: number) {
         this._rafId = null;
         if (this.keyboard?.reload) return;
         if (Safety.check() && this.enableRender) {
 
-            this.delta = this.timer.getDelta();
+            const hasAnimationElapsed = Number.isFinite(animationElapsed);
+            if (hasAnimationElapsed) {
+                const elapsed = animationElapsed as number;
+                if (this._lastAnimationLoopElapsed === null) {
+                    this.timer.getDelta();
+                    this.delta = 0;
+                } else {
+                    this.delta = Math.min(0.1, Math.max(0, elapsed - this._lastAnimationLoopElapsed));
+                }
+                this._lastAnimationLoopElapsed = elapsed;
+            } else {
+                this.delta = this.timer.getDelta();
+            }
             this.fpsGraph?.begin?.();
-            this.draw(this.timer.elapsedTime, skipAnimation)
+            this.draw(hasAnimationElapsed ? animationElapsed : this.timer.elapsedTime, skipAnimation)
             this.fpsGraph?.end?.();
         }
     }

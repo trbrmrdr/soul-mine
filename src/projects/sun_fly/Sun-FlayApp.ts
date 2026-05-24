@@ -47,12 +47,15 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { fullScreen } from '../../helper/WebFunc';
 import { throws } from 'assert';
 import { SimTimeline, SimTimelineConfig } from './Debug/SimTimeline';
+import { SunFlyXRBridge, SunFlyXRFrameInput } from './XR/SunFlyXRBridge';
 
 
 
 
 export default class SunFlyApp extends BaseApp {
 	private readonly _tmpDebugOrbitFocus = new Vector3();
+	private _xrBridge: SunFlyXRBridge | null = null;
+	private _xrPrevHeroCameraEnable: boolean | null = null;
 
 	_make_object = () => {
 		this.worldField = new WorldField();
@@ -132,6 +135,12 @@ export default class SunFlyApp extends BaseApp {
 		this.composer = new EffectComposer(this.webGLRenderer);
 		this.randerPass = new RenderPass(this.scene, this.targetCamera);
 		this.composer.addPass(this.randerPass);
+		this._xrBridge = new SunFlyXRBridge({
+			renderer: this.webGLRenderer,
+			scene: this.scene,
+			camera: this.perspectCamera,
+			buttonParent: this.div_click,
+		});
 		// this.composer.addPass(new PencilLinesPass(this.scene, this.width, this.height))
 		// this.composer.addPass(new EffectPass())
 
@@ -233,6 +242,10 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	override dispose() {
+		this._syncXrHeroCameraMode(false);
+		this.hero?.setExternalInput(null);
+		this._xrBridge?.dispose();
+		this._xrBridge = null;
 		this.hero?.dispose?.();
 		this.morph_mesh?.dispose?.();
 		this.worldFieldDebug?.dispose?.();
@@ -488,6 +501,9 @@ export default class SunFlyApp extends BaseApp {
 
 	_prevEnable = false
 	override saveCamera() {
+		if (this._xrBridge?.isActive) {
+			return;
+		}
 
 		if (this.hero) {
 			if (this._prevEnable != this.hero.confCamera.enable) {
@@ -500,6 +516,45 @@ export default class SunFlyApp extends BaseApp {
 		}
 
 		super.saveCamera()
+	}
+
+	private _syncXrHeroCameraMode(active: boolean) {
+		if (!this.hero) return;
+
+		if (active) {
+			if (this._xrPrevHeroCameraEnable === null) {
+				this._xrPrevHeroCameraEnable = this.hero.confCamera.enable;
+			}
+			this.hero.confCamera.enable = true;
+			if (this.targetCamera !== this.perspectCamera) {
+				this.options.base.hasOrthographicCamera = false;
+				this.initCamera(false);
+				this.onWindowResize();
+			}
+			return;
+		}
+
+		if (this._xrPrevHeroCameraEnable !== null) {
+			this.hero.confCamera.enable = this._xrPrevHeroCameraEnable;
+			this._xrPrevHeroCameraEnable = null;
+		}
+	}
+
+	private _applyXrInput(input: SunFlyXRFrameInput | null) {
+		if (!this.hero) return;
+
+		if (!input?.active) {
+			this.hero.setExternalInput(null);
+			return;
+		}
+
+		this.hero.setExternalInput({
+			moveX: input.moveX,
+			moveZ: input.moveZ,
+			downHeld: input.downHeld,
+			jumpPressed: input.jumpPressed,
+		});
+		this.hero.applyCameraLookDelta(input.lookYawDelta, input.lookPitchDelta);
 	}
 
 	private _syncDebugOrbitControlTarget() {
@@ -528,6 +583,15 @@ export default class SunFlyApp extends BaseApp {
 		const frameDelta = simFrame.delta;
 		this._simTimeline?.syncUI();
 
+		const xrInput = this._xrBridge?.update(frameDelta) ?? null;
+		const xrActive = xrInput?.active === true;
+		this._syncXrHeroCameraMode(xrActive);
+		this._xrBridge?.syncAnchorProjection(this.perspectCamera);
+		this._applyXrInput(xrInput);
+		const frameCamera = xrActive
+			? this._xrBridge?.getGameCamera(this.perspectCamera) ?? this.perspectCamera
+			: this.camera;
+		const frameRenderTarget = xrActive ? this.webGLRenderer.getRenderTarget() : null;
 
 		this.updateGlobalSizeCamera();
 		let allowBaseCameraControl = false;
@@ -558,8 +622,8 @@ export default class SunFlyApp extends BaseApp {
 		}
 
 		if (this.hero && this.morph_mesh) {
-			this.hero.prepareFrame(this.morph_mesh, this.camera, frameDelta);
-			if (this.hero.confCamera.enable || this.hero.hasShift) {
+			this.hero.prepareFrame(this.morph_mesh, frameCamera, frameDelta);
+			if (xrActive || this.hero.confCamera.enable || this.hero.hasShift || this.hero.hasExternalInput) {
 				allowBaseCameraControl = false;
 			}
 		}
@@ -567,14 +631,14 @@ export default class SunFlyApp extends BaseApp {
 		this.keyboard.controlEnabled = allowBaseCameraControl;
 
 		if (this.hero && this.morph_mesh) {
-			this.hero.finishFrame(this.morph_mesh, this.camera, frameDelta);
-			this._syncDebugOrbitControlTarget();
+			this.hero.finishFrame(this.morph_mesh, frameCamera, frameDelta);
+			if (!xrActive) this._syncDebugOrbitControlTarget();
 		}
 
-		this.skyBox?.update(frameDelta, this.hero, this.camera, this.morph_mesh);
-		this.cloudSkyBox?.update(frameDelta, this.camera);
+		this.skyBox?.update(frameDelta, this.hero, frameCamera, this.morph_mesh);
+		this.cloudSkyBox?.update(frameDelta, frameCamera);
 
-		this.morph_mesh?.draw(this.webGLRenderer, frameElapsed, this.hero, this.camera)
+		this.morph_mesh?.draw(this.webGLRenderer, frameElapsed, this.hero, frameCamera)
 		this.worldFieldDebug?.update();
 		this.fieldDebug?.update();
 
@@ -607,7 +671,7 @@ export default class SunFlyApp extends BaseApp {
 
 
 
-		this.webGLRenderer.setRenderTarget(null);
+		this.webGLRenderer.setRenderTarget(frameRenderTarget);
 		this.webGLRenderer.clear();
 
 		// if (this.composer) {
@@ -631,7 +695,13 @@ export default class SunFlyApp extends BaseApp {
 		// 	//_______bloom layer
 		// }
 
+		this._xrBridge?.syncRigFromAnchor();
+		const prevComposer = this.composer;
+		if (xrActive) {
+			this.composer = null;
+		}
 		super.draw(elapsed, skipAnimation);
+		this.composer = prevComposer;
 
 	}
 }

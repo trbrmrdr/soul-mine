@@ -133,7 +133,7 @@ export class CloudSkyBox extends Group {
         gui.addInput(this.config.cloudSky, "coverage", { min: 0, max: 1, step: 0.01 }).on("change", () => this.saveConfig());
         gui.addInput(this.config.cloudSky, "softness", { min: 0.01, max: 0.5, step: 0.01 }).on("change", () => this.saveConfig());
         gui.addInput(this.config.cloudSky, "scale", { min: 0.1, max: 4, step: 0.01 }).on("change", () => this.saveConfig());
-        gui.addInput(this.config.cloudSky, "speed", { min: 0, max: 0.4, step: 0.001 }).on("change", () => this.saveConfig());
+        gui.addInput(this.config.cloudSky, "speed", { min: -0.4, max: 0.4, step: 0.001 }).on("change", () => this.saveConfig());
         gui.addInput(this.config.cloudSky, "sunElevation", { label: "sun elevation", min: -15, max: 85, step: 0.1 }).on("change", () => this.saveConfig());
         gui.addInput(this.config.cloudSky, "sunAzimuth", { label: "sun azimuth", min: -180, max: 180, step: 0.1 }).on("change", () => this.saveConfig());
         gui.addInput(this.config.cloudSky, "sunGlow", { min: 0, max: 4, step: 0.01 }).on("change", () => this.saveConfig());
@@ -165,7 +165,7 @@ export class CloudSkyBox extends Group {
         this.shaderMat.uniforms.uCoverage.value = MathUtils.clamp(this.config.cloudSky.coverage, 0, 1);
         this.shaderMat.uniforms.uSoftness.value = Math.max(0.001, this.config.cloudSky.softness);
         this.shaderMat.uniforms.uScale.value = Math.max(0.01, this.config.cloudSky.scale);
-        this.shaderMat.uniforms.uSpeed.value = Math.max(0, this.config.cloudSky.speed);
+        this.shaderMat.uniforms.uSpeed.value =  this.config.cloudSky.speed;
         this.shaderMat.uniforms.uSunElevation.value = MathUtils.degToRad(this.config.cloudSky.sunElevation);
         this.shaderMat.uniforms.uSunAzimuth.value = MathUtils.degToRad(this.config.cloudSky.sunAzimuth);
         this.shaderMat.uniforms.uSunGlow.value = Math.max(0, this.config.cloudSky.sunGlow);

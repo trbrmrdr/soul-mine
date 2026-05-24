@@ -138,7 +138,20 @@ const START_PROJECT_NAME = "Letaiz";
 // var name_ruun_proj = window['apps'][START_PROJECT_NAME]
 //     ? START_PROJECT_NAME
 //     : S.Get("name_ruun_proj", appKeys[0] || "Letaiz");
-var name_ruun_proj = S.Get("name_ruun_proj", appKeys[0] || START_PROJECT_NAME);
+function getProjectNameFromUrl() {
+    const params = new URLSearchParams(window.location.search);
+    const rawName = params.get("project") || params.get("app");
+    if (!rawName) return null;
+
+    const normalizedName = rawName.trim().toLowerCase();
+    return appKeys.find((key) => key.toLowerCase() === normalizedName) || null;
+}
+
+const urlProjectName = getProjectNameFromUrl();
+var name_ruun_proj = urlProjectName || S.Get("name_ruun_proj", appKeys[0] || START_PROJECT_NAME);
+if (urlProjectName) {
+    S.Set("name_ruun_proj", urlProjectName);
+}
 
 
 class BtnProj {
@@ -197,7 +210,7 @@ class BtnProj {
 
             const click_div = this.canvas.parentElement?.parentElement || this.canvas.parentElement || this.canvas;
             this.application = new window['apps'][this.name](click_div, this.canvas, (isFinish, process, canvas) => {
-                if (localSwitchToken !== switchToken || curr !== this) return;
+                if (localSwitchToken !== switchToken) return;
 
                 hasLoaderSignal = true;
 
