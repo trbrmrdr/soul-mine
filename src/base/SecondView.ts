@@ -1,8 +1,9 @@
 
 
 import * as THREE from "three";
-import { options } from "../projects/mountains/options";
-import { ContextExclusionPlugin } from "webpack";
+import BaseOptions from "./BaseOptions";
+
+const options = BaseOptions;
 
 
 export class SecondView {

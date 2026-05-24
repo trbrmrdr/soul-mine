@@ -2,7 +2,9 @@ import { Trimesh } from "cannon-es";
 import { BufferGeometry, Euler, Line3, Mesh, Object3D, Quaternion, Vector2, Vector3, Vector4 } from "three";
 import { ShapeType } from "three-to-cannon";
 
-import { Point } from "../projects/mountains/Mountain/Point";
+type Point = {
+    position: Vector3;
+};
 
 
 export function multiplyQuaternions(q1, q2) {

@@ -14,7 +14,6 @@ import { FolderApi } from "tweakpane";
 import { dE, easeInOutExpo, easeInQuad, easeOutCirc, easeOutElastic, easeOutSine, ftHalf, normalizePercent } from "../../../../helper/Easing";
 import { conf_many, normalizeChSize } from "../../config";
 import { MorphMesh } from "../MorphMesh/MorphMesh";
-import { Box } from "../../../../../Resources/ExamplePencilLines/src/pencil-lines/Box";
 import { apply_KHR_Material, hexToVec4Color } from "../../../../helper/ThreeHelper";
 import { addTexture, textures } from "../../../../base/TextureLoader";
 import AssetLoader_sf from "../../AssetLoader_sf";

@@ -4,41 +4,12 @@ import * as THREE from 'three';
 import { BaseApp } from "./base/BaseApp";
 import S from "./helper/S_Cookies";
 import { createElementFromHTML, extractUppercaseLetters, openLink } from "./helper/WebFunc";
-// import Work from "./projects/work/Work";
 import SunFlyApp from "./projects/sun_fly/Sun-FlayApp";
-
-// // import LetaizApp_2 from "./projects/letaiz_2/LetaizApp_2";
-// import RSpaceApp from "./projects/room_space/Application";
-// import Models from "./projects/Models/Models";
-// import Work from "./projects/work/Work";
-// import WorkParticles from "./projects/work_particle/WorkParticles";
-
-import WorkAtr from "./projects/workAtr/WorkAtr";
-// import GalleryApp from "./projects/gallery/GalleyApp";
-// import MountainsApp from "./projects/mountains/MountainsApp";
-import LetaizApp from "./projects/letaiz/LetaizApp";
-// import Octopus from "./projects/octopus/Octopus";
-// import ShadowFluid from "./projects/shadow_fluid/ShadowFluid";
 
 //@ts-ignore
 window.THREE = THREE;
 
 window['apps'] = {};
-//@ts-ignore
-// window['apps']['ShadowFluid'] = ShadowFluid;
-
-window['apps']['WorkAtr'] = WorkAtr;
-// window['apps']['RSpace'] = RSpaceApp;
-// window['apps']['Models'] = Models;
-// window['apps']['WorkParticles'] = WorkParticles;
-
-// window['apps']['GalleryApp'] = GalleryApp;
-// window['apps']['Mountains'] = MountainsApp;
-window['apps']['Letaiz'] = LetaizApp;
-// // window['apps']['Letaiz'] = LetaizApp_2;
-
-
-// window['apps']['Octopus'] = Octopus;
 window['apps']['Sun-Flye'] = SunFlyApp;
 
 const div_root_proj = document.querySelector(".projects") as HTMLElement;
@@ -134,7 +105,7 @@ function applyAppTheme(application: BaseApp | null | undefined) {
     document.body.style.scrollbarDarkshadowColor = application.scrollColor;
 }
 
-const START_PROJECT_NAME = "Letaiz";
+const START_PROJECT_NAME = "Sun-Flye";
 // var name_ruun_proj = window['apps'][START_PROJECT_NAME]
 //     ? START_PROJECT_NAME
 //     : S.Get("name_ruun_proj", appKeys[0] || "Letaiz");
@@ -148,7 +119,7 @@ function getProjectNameFromUrl() {
 }
 
 const urlProjectName = getProjectNameFromUrl();
-var name_ruun_proj = urlProjectName || S.Get("name_ruun_proj", appKeys[0] || START_PROJECT_NAME);
+var name_ruun_proj = urlProjectName || S.Get("name_ruun_proj", START_PROJECT_NAME);
 if (urlProjectName) {
     S.Set("name_ruun_proj", urlProjectName);
 }

@@ -28,8 +28,6 @@ import { MainEffectPass } from './Effects/MainEffect/MainEffectPass';
 import { MorphMesh } from './Components/MorphMesh/MorphMesh';
 import { SkyBox } from './Components/SkyBox';
 import { CloudSkyBox } from './Components/CloudSkyBox';
-import { MountainsGUI } from '../mountains/Mountain/MountainsGUI';
-import { MountainLine } from '../mountains/Mountain/MountainLine';
 
 import { BaseApp } from '../../base/BaseApp';
 import { applyLowMemoryWorldFallback, getChunkMainSize } from './config';
@@ -49,7 +47,15 @@ import { throws } from 'assert';
 import { SimTimeline, SimTimelineConfig } from './Debug/SimTimeline';
 import { SunFlyXRBridge, SunFlyXRFrameInput } from './XR/SunFlyXRBridge';
 
-
+type MountainLine = any;
+const MountainsGUI = {
+	redraw: () => { },
+	draw: () => { },
+	setSizeCameraBox: (_width: number, _height: number, _zOrder: number) => { },
+	setCallback: (_onClear: () => void, _onSelect: (object: Object3D | null) => void) => { },
+	select: (_object: Object3D | null) => { },
+	addPoint: () => { },
+};
 
 
 export default class SunFlyApp extends BaseApp {

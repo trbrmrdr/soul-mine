@@ -2,7 +2,6 @@ import { Vector3 } from "three";
 import { Pane } from "tweakpane";
 import SS from "../helper/SS_localStorage";
 import S from "../helper/S_Cookies";
-import options from "../projects/letaiz/options";
 import TweakpaneStateManager, { TWEAKPANE_STATE_STORAGE_KEY } from "./tweakpane/TweakpaneStateManager";
 
 export default class BaseOptions {
@@ -64,7 +63,7 @@ export default class BaseOptions {
         intensity: 0.4
     }
 
-    static init(force_clear = false, init_data_cb = () => { this.clearCache(true); }): options {
+    static init(force_clear = false, init_data_cb = () => { this.clearCache(true); }): any {
         if (
             force_clear ||
             this.SGet("versionName", true) == true ||

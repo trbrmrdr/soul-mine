@@ -1,5 +1,4 @@
 node_modules
-package-lock.json
 .firebase
 public/*.ttf
 public/*.svg
@@ -15,6 +14,14 @@ public/BLOGEMA.zip
 public/assets_gen
 public/assets/sun_fly/_backups/
 public/*.bundle*
-package-lock.json
 infinite-world-master
 infinite-world-master.zip
+
+# Lite branch: keep runtime assets only. Full source assets stay outside Git.
+Resources/Models
+public/assets/space_room/
+public/assets/sun_fly/bird/glb_common_kingfisher/
+public/assets/sun_fly/05- Common.Kingfisher/
+public/assets/sun_fly/09- Ruddy.Kingfisher/
+public/assets/sun_fly/three/
+public/assets/sun_fly/three_yf/
