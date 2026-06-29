@@ -45,14 +45,21 @@ export type FieldNodeSample = {
     gravity_v: Vector3;
     flow_v: Vector3;
     slope_v: Vector3;
+    hold_v: Vector3;
+    drag_v: Vector3;
     boundary_v: Vector3;
     total_v: Vector3;
+    field_w: number;
+    hold_w: number;
+    drag_w: number;
 };
 
 const _tmpProbeWorld = new Vector3();
 const _tmpSafeNormal = new Vector3();
 const _tmpGravityNormal = new Vector3();
 const _tmpGravityTangent = new Vector3();
+const _tmpHold = new Vector3();
+const _tmpDrag = new Vector3();
 const _tmpBoundaryBase = new Vector3();
 const _tmpBoundary = new Vector3();
 const _tmpTotal = new Vector3();
@@ -506,8 +513,24 @@ export class FieldNodeVolume {
             fieldZ,
         ).sub(_tmpBoundaryBase);
 
+        const fieldW = clamp01(sample.field_w);
+        const holdW = clamp01(fieldW * sample.hold_k);
+        const dragW = clamp01(fieldW * sample.drag_k);
+        const fieldDistance = sample.phi - sample.hold_target_phi;
+        _tmpHold.set(0, 0, 0);
+        if (holdW > 0.000001 && Math.abs(fieldDistance) > 0.000001) {
+            _tmpHold.copy(_tmpSafeNormal).multiplyScalar(-toSignedDir(fieldDistance) * holdW);
+        }
+
+        _tmpDrag.set(0, 0, 0);
+        if (dragW > 0.000001 && sample.flow_v.lengthSq() > 0.000001) {
+            _tmpDrag.copy(sample.flow_v).normalize().multiplyScalar(dragW);
+        }
+
         _tmpTotal.copy(sample.gravity_v)
             .add(sample.flow_v)
+            .add(_tmpHold)
+            .add(_tmpDrag)
             .add(_tmpBoundary);
 
         const surfaceW = clamp01(1 - Math.abs(sample.phi) / surfaceBand);
@@ -522,8 +545,13 @@ export class FieldNodeVolume {
             gravity_v: sample.gravity_v.clone(),
             flow_v: sample.flow_v.clone(),
             slope_v: _tmpGravityTangent.clone(),
+            hold_v: _tmpHold.clone(),
+            drag_v: _tmpDrag.clone(),
             boundary_v: _tmpBoundary.clone(),
             total_v: _tmpTotal.clone(),
+            field_w: fieldW,
+            hold_w: holdW,
+            drag_w: dragW,
         };
     }
 

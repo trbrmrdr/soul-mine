@@ -107,6 +107,7 @@ export function stepVerticalMotion(
     delta: number,
     grounded: boolean,
     diveHeld: boolean,
+    flightMotionSpeed: number,
     verticalVelocity: number,
     diveHeldTime: number,
     out: HeroVerticalStepResult = createHeroVerticalStepResult(),
@@ -139,15 +140,20 @@ export function stepVerticalMotion(
 
     const gravityForce = -conf.field.gravity * mass;
     let liftForce = 0;
-    if (conf.can_fly && !diveHeld) {
-        liftForce += conf.field.gravity * mass * conf.fall.hover_k;
+    const idleSpeed = Math.max(0, Number(conf.animation?.idle_speed) || 0);
+    const liftSpeedRange = Math.max(0.001, Math.max(idleSpeed, conf.move.move_speed) - idleSpeed);
+    const flightLift01 = conf.can_fly && !diveHeld
+        ? clamp01((Math.max(0, flightMotionSpeed) - idleSpeed) / liftSpeedRange)
+        : 0;
+    if (flightLift01 > 0) {
+        liftForce += conf.field.gravity * mass * conf.fall.hover_k * flightLift01;
         const hoverTime = 0.22;
         const dampingAcc = (0 - verticalVelocity) / Math.max(0.01, hoverTime);
-        liftForce += dampingAcc * mass * conf.fall.hover_k;
+        liftForce += dampingAcc * mass * conf.fall.hover_k * flightLift01;
     }
 
-    const dragK = conf.can_fly && !diveHeld
-        ? conf.fall.hover_k * 2.0 + conf.field.drag_k
+    const dragK = flightLift01 > 0
+        ? conf.fall.hover_k * (0.6 + 1.4 * flightLift01) + conf.field.drag_k
         : conf.fall.hover_k * 0.6 + conf.field.drag_k;
     const dragForce = -verticalVelocity * dragK * mass;
     const accelY = (gravityForce + liftForce + diveForce + dragForce) / mass;

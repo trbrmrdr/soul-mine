@@ -2,6 +2,22 @@
 
 Новые записи в этом логе вести на русском языке. Старые англоязычные записи не переписывать механически: при закрытии задачи переносить итог в русские правила или профильный md.
 
+## 2026-06-26 Bird Animation Transition Pass
+
+Задача:
+- Сделать Bird более игровым: старт движения должен включать стартовый клип, loop-переходы не должны ломаться, а поворот модели должен сохранять последний угол при отсутствии горизонтального вектора.
+
+Изменения:
+- `HeroMotionAnimationState` получил edge-сигналы `startedMoving`, `stoppedMoving`, `releasedMove`.
+- `HeroMotion._updateModelYaw` теперь читает единый effective-вектор движения; если горизонтального вектора нет, yaw не обновляется и остаётся последний игровой угол.
+- `CharacterAnimationController` получил явное `interrupt`-правило для ролей, которым разрешён немедленный вход.
+- В controller добавлен authoring-режим fast finish: при включённой настройке pending-переход не режет loop, а ускоряет доигрывание текущего цикла.
+- В Bird-профиле immediate-вход включён для `takeoff`, `fly_impulse`, `dive`, `turn_left`, `turn_right`.
+- В настройках `Hero / Character / Animation` добавлены сохраняемые параметры `fast_finish`, `finish_speed`, `min_remain`.
+
+Проверка:
+- Требуется runtime-проверка Bird в сцене: старт с idle, переход в loop, dive/turn, включение/выключение `fast_finish`.
+
 Date: 2026-04-29
 
 ## 2026-04-30 UV2 / Fur Coordinate Boundary
@@ -632,3 +648,188 @@ Fix:
 
 Verification:
 - `npm run build`: passed.
+
+## Bird Animation Speed Gate
+
+Issue:
+- Bird could leave idle and rotate back toward a default direction from tiny effective movement caused by contact/slope/field drift.
+- The previous transition pass improved clip continuity but still used raw effective velocity as the animation/yaw signal.
+
+Fix:
+- Added `confHero.animation.idle_speed` as the minimum horizontal speed for leaving idle.
+- `HeroMotion` now exposes live animation runtime metrics: `anim_speed`, `idle_speed`, `moving`, and `speed01`.
+- Bird `Character / Bird Settings / Animation` shows `idle_speed`, `anim_speed`, an `anim_speed` graph, and the current `moving` state.
+- Model yaw target updates only when `anim_speed` is above `idle_speed`; below the limiter, the last yaw target is preserved.
+
+Verification:
+- `npm run build`: passed.
+
+## Bird Animation Role/Yaw Fix
+
+Проблема:
+- `oneShot` был прописан в профилях, но контроллер запускал клип как loop, если у роли стоял `loop: true`.
+- Из-за этого Bird `takeoff` мог повторяться при удержании Space или при смене состояния.
+- Когда герой на кадр терял `grounded` от слабой физики земли, `canFly`-ветка могла выбрать `fly_forward` даже при `anim_speed < idle_speed`.
+- Yaw считался от полного `_effectiveMoveVelocity`, куда попадали инерция и мелкие остаточные сдвиги.
+
+Правка:
+- `CharacterAnimationController` теперь запускает `oneShot` как `LoopOnce`, даже если в старом профиле осталось `loop: true`.
+- Попытка защититься от ложного air-state через low-speed `idle` в airborne-ветке оказалась неверной; финальная схема описана в следующей записи через animation-grounded grace.
+- В Bird-профиле `takeoff` оставлен настоящим `oneShot`, а rise/dive/turn/fly_impulse возвращены в loop-роли.
+- `idle` у Bird получил interrupt-переход, чтобы не ждать длинный полётный loop, когда состояние уже ниже `idle_speed`.
+- Yaw теперь берёт направление только из явного input или surface/world flow выше `idle_speed`; при `none` последний угол сохраняется.
+- В Bird Animation GUI добавлена диагностика `role`, `clip`, `pending`, `one_shot`, `loop`, `clip_t`, `yaw_src`.
+
+Проверка:
+- `npm run build`: прошёл.
+- `http://localhost:3379/`: страница перезагружена, новых console error нет.
+
+## Airborne Animation Grounding Fix
+
+Проблема:
+- После предыдущей правки airborne-ветка могла вернуть `idle`, если горизонтальная скорость была ниже `idle_speed`.
+- Это ломало базовое игровое правило: если персонаж уже в полёте и ещё не коснулся земли, анимация не должна становиться idle только из-за остановки управления.
+
+Правка:
+- `CharacterAnimationController` больше не выбирает `idle` в airborne-ветках для can-fly и non-fly персонажей.
+- `HeroMotion` получил короткий animation-grounded grace: единичный прыгающий кадр контакта не переключает стоящего персонажа в полёт, но настоящий takeoff/rise/dive/fall сразу считается воздухом.
+- В Bird Animation GUI добавлен монитор `grounded`.
+
+Проверка:
+- `npm run build`: прошёл.
+- `npm run dev`: поднят на `http://localhost:3379/`.
+- Страница перезагружена; новых runtime error нет.
+
+## Bird Landing Animation Fix
+
+Проблема:
+- При касании земли контроллер сразу выбирал `idle`, поэтому Bird перескакивала из полёта в стоячую анимацию.
+- В профиле Bird уже есть `land` клипы (`Bird|fly_end_A`, `Bird|fly_end_B`), но роль `land` не выбиралась на событии приземления.
+- `idle` имел `interrupt: true` и мог срезать активный полётный/посадочный клип.
+
+Правка:
+- `HeroMotionAnimationState` получил edge-сигналы `landed` и `leftGround`.
+- `CharacterAnimationController` выбирает `land` на кадре `landed`, если роль есть в профиле.
+- Pending `land` не перетирается на следующем кадре обычным `idle`, поэтому посадка ждёт конец текущего loop-а и затем проигрывается.
+- В Bird-профиле `land` настроен как `loop: false, oneShot: true`, а `idle` больше не interrupt.
+- В Bird Animation GUI добавлен монитор `landed`.
+
+Проверка:
+- `npm run build`: прошёл.
+- Dev-сервер на `http://localhost:3379/` перекомпилировался успешно.
+- Страница перезагружена; новых runtime error нет.
+
+## Bird Physical Flight State Fix
+
+Проблема:
+- `can_fly` давал вертикальный hover без проверки фактической скорости, поэтому Bird могла висеть или проигрывать полёт на месте.
+- На земле can-fly ветка контроллера могла выбрать `fly_forward` только из-за горизонтального движения/дрожания поверхности.
+- `diveHeld` выключал surface hold даже на земле, из-за чего модификатор мог ломать контакт с поверхностью до настоящего отрыва.
+
+Правка:
+- `stepVerticalMotion` теперь масштабирует hover по фактической горизонтальной скорости: ниже `animation.idle_speed` подъём не включается, герой падает и должен приземляться.
+- В эту скорость входит не только управление персонажем, но и surface/world flow, поэтому движущееся пространство остаётся валидным источником полёта.
+- Если Bird физически `grounded`, `CharacterAnimationController` больше не выбирает `fly_forward`/`fly_forward_fast`; наземное состояние остаётся `idle` или `land`.
+- Surface hold теперь отключается от dive только после реального отрыва от земли.
+- В Bird Animation GUI добавлены мониторы `vertical_v` и `height` для проверки физического состояния.
+
+Проверка:
+- `npm run build`: прошёл.
+- `npm run dev`: поднят на `http://localhost:3379/`, webpack compiled successfully.
+
+## Bird Speed-State Animation Fix
+
+Проблема:
+- Предыдущая схема всё ещё смешивала speed-порог с физическими `grounded/leftGround/landed`.
+- `takeoff` мог выбираться от потери контакта с поверхностью, хотя для Bird основным сигналом должен быть рост горизонтальной скорости.
+- `idle_speed` работал как монитор `moving`, но не был единственным входом для start/stop анимаций.
+
+Правка:
+- `HeroMotion` получил простое анимационное состояние `idle | takeoff | fly | land`.
+- Основной сигнал состояния: горизонтальная `anim_speed = hero movement + inertia + surface/world flow + environment`.
+- Вертикальная скорость не входит в `anim_speed`; она только помогает выбрать rise/dive loop уже внутри активного полётного состояния.
+- `takeoff` теперь запускается от перехода скорости выше `idle_speed` или от отдельного вертикального jump/takeoff-сценария.
+- `land` запускается от падения скорости ниже `idle_speed` после реального speed-flight, либо от возвращения на поверхность после вертикального тестового взлёта без скорости.
+- Can-fly ветка `CharacterAnimationController` больше не выбирает `takeoff` по `leftGround`; контакт с землёй перестал быть главным триггером Bird анимаций.
+- В Bird Animation GUI добавлен монитор `state`.
+
+Проверка:
+- `npm run build`: прошёл.
+
+## Bird Stop-On-Ground Cleanup
+
+Проблема:
+- После speed-state правки `land` мог появиться сразу при падении скорости ниже `idle_speed`, даже если Bird ещё была над поверхностью.
+- Pending `land` был слишком жёстко защищён и мог доиграться, даже если до фактического включения stop-клипа скорость снова выросла.
+- Bird Animation GUI содержал много временной диагностики и общий fade override, из-за чего профиль ролей становился менее понятным.
+
+Правка:
+- `HeroMotion` теперь удерживает `fly`, если скорость ниже `idle_speed`, но физический контакт с поверхностью ещё не восстановлен.
+- `land` появляется только когда speed-flight уже был активен, скорость ниже порога и физический `_isGrounded` снова true.
+- Pending `land` можно заменить новым `takeoff/fly`, если скорость выросла до включения stop-клипа.
+- Bird Animation GUI сокращён до `idle_speed`, `state`, `anim_speed`, графика скорости, `role`, `pending`, `clip_t`, `clip_len` и fast-finish настроек.
+- Общий fade override убран из GUI; переходы снова используют `fade` из правил ролей профиля.
+
+Проверка:
+- `npm run build`: прошёл.
+- `http://localhost:3379/`: отвечает 200.
+
+## Bird Velocity Yaw And Bank
+
+Проблема:
+- Визуальный yaw Bird брался от `_desiredMoveVelocity`, то есть от почти мгновенного input/camera direction.
+- Debug-вектор движения уже был сглаженным, а модель могла резко целиться в новую сторону.
+- `turn_left/right` запускались через keydown и имели `interrupt`, из-за чего могли резать текущий loop и давать стыки.
+
+Правка:
+- `HeroMotion` теперь разворачивает модель к `_effectiveMoveVelocity`, то есть к фактическому сглаженному вектору движения героя/flow.
+- Скорость yaw адаптивная: маленький угол поворачивает мягко, большой угол ускоряет разворот до `animation.turn_fast_speed`.
+- Добавлен отдельный visual bank/крен модели через `HeroModel.setMotionBank`.
+- Настройки `turn_speed`, `turn_fast_speed`, `turn_fast_angle`, `bank_angle`, `bank_smooth` добавлены в `confHero.animation` и Bird Animation GUI.
+- Ручной запуск `turn_left/right` из `BirdHero.onTurnLeft/onTurnRight` удалён.
+- Bird `turn_left/right`, `dive`, `fly_impulse` больше не имеют `interrupt`, чтобы переходы снова шли через pending и границы loop.
+
+Проверка:
+- `npm run build`: прошёл.
+
+## Bird Animation GUI Description Restore
+
+Проблема:
+- При чистке Bird Animation GUI был удалён стандартный `addConfigDescriptionList`, хотя правила проекта требуют оставлять `ⓘ` описание для группы настроек.
+
+Правка:
+- В `Character / Bird Settings / Animation` возвращён компактный `ⓘ` блок описаний.
+- Описаны только оставшиеся поля: `idle_speed`, `rotate`, `fast_rotate`, `fast_angle`, `bank`, `bank_smooth`, `state`, `anim_speed`, `role / pending`, `clip_t / clip_len`, `fast_finish`, `finish_speed`, `min_remain`.
+
+Проверка:
+- `npm run build`: прошёл.
+
+## Bird Landing Height Gate
+
+Проблема:
+- При развороте в воздухе горизонтальная скорость могла падать ниже `idle_speed`.
+- Анимационная логика считала это остановкой/посадкой, если физический contact solver уже отдавал `grounded`, даже когда Bird визуально ещё была выше поверхности.
+
+Правка:
+- В `confHero.animation` добавлен `land_height`.
+- `land` теперь разрешён только если текущая высота `height` не выше `land_height`.
+- Если скорость упала в воздухе, но `height > land_height`, Bird остаётся в состоянии полёта/падения и не запускает посадку.
+- В Bird Animation GUI добавлены `land_h` и монитор `height`, оба описаны в `ⓘ` блоке.
+
+Проверка:
+- `npm run build`: прошёл.
+
+## Bird Pending Land Cancel Fix
+
+Проблема:
+- `CharacterAnimationController` сначала проверял границу loop-а и мог включить старый `pending land`.
+- Только после этого контроллер сверял pending с новым состоянием героя.
+- Поэтому при повторном подъёме сразу после замедления мог проигрываться `land`, а затем новый старт/подъём.
+
+Правка:
+- Pending-цель теперь пересчитывается по свежему `HeroMotionAnimationState` до проверки границы loop-а.
+- Если герой снова летит, поднимается или получает воздушный импульс, старый `pending land` больше не успевает активироваться.
+- В `HeroMotion` ground `takeoff` отделён от air impulse: повторный подъём в воздухе остаётся в полётной ветке, а не обязательно превращается в новый старт с поверхности.
+
+Проверка:
+- `npm run build`: прошёл.

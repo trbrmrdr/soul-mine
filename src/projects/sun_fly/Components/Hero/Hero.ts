@@ -344,6 +344,14 @@ export class Hero extends BaseHero {
         return this._heroMotion.getTotalVelocity(out);
     }
 
+    protected getMotionAnimationRuntime() {
+        return this._heroMotion.getAnimationRuntime();
+    }
+
+    protected refreshHeroMotionConfig(save = true) {
+        this._heroMotion.refresh(save);
+    }
+
     getGrassInteractionPoint() {
         return this.getGrassInteractionState().position;
     }
@@ -383,6 +391,7 @@ export class Hero extends BaseHero {
 
         this._surfaceAlignRoot.quaternion.copy(this._heroMotion.surfaceAlignQuaternion);
         this._heroModel.setMotionYaw(this._heroMotion.modelYaw);
+        this._heroModel.setMotionBank(this._heroMotion.modelBank);
 
         const focus = this._getFocusPoint();
         const cameraMotionState = this._heroMotion.getCameraMotionState();
@@ -448,6 +457,10 @@ export class Hero extends BaseHero {
 
     setAction(name = "", fade?: number, reset?: boolean, loop?: boolean) {
         this._heroModel.setAction(name, fade, reset, loop);
+    }
+
+    setActionTimeScale(scale: number) {
+        this._heroModel.setActionTimeScale(scale);
     }
 
     getActionState() {

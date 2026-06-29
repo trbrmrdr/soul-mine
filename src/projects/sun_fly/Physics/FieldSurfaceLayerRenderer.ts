@@ -188,6 +188,9 @@ export class FieldSurfaceLayerRenderer extends Group {
             this._renderCenterChunkX = targetCenterChunkX;
             this._renderCenterChunkZ = targetCenterChunkZ;
             this._hasRenderCenter = true;
+        } else if (this._shouldSnapRenderCenter(targetCenterChunkX, targetCenterChunkZ, meshRadius, effectivePadding)) {
+            this._renderCenterChunkX = targetCenterChunkX;
+            this._renderCenterChunkZ = targetCenterChunkZ;
         } else {
             this._renderCenterChunkX = stepToward(this._renderCenterChunkX, targetCenterChunkX, Math.max(1, effectivePadding || 1));
             this._renderCenterChunkZ = stepToward(this._renderCenterChunkZ, targetCenterChunkZ, Math.max(1, effectivePadding || 1));
@@ -205,6 +208,16 @@ export class FieldSurfaceLayerRenderer extends Group {
                 if (dz !== 0) return dz;
                 return a.chunkX - b.chunkX;
             });
+    }
+
+    private _shouldSnapRenderCenter(targetCenterChunkX: number, targetCenterChunkZ: number, meshRadius: number, effectivePadding: number) {
+        const dx = Math.abs(targetCenterChunkX - this._renderCenterChunkX);
+        const dz = Math.abs(targetCenterChunkZ - this._renderCenterChunkZ);
+        const hardSnapDistance = Math.max(2, meshRadius + effectivePadding + 1);
+        if (dx > hardSnapDistance || dz > hardSnapDistance) return true;
+
+        const centerKey = this.worldField.generator.getChunkKey(this._renderCenterChunkX, this._renderCenterChunkZ);
+        return (dx > 0 || dz > 0) && !this.worldField.activeChunks.has(centerKey);
     }
 
     private _clearChunkSlots() {

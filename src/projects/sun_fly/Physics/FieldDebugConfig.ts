@@ -33,6 +33,8 @@ export type FieldDebugConfig = {
     surface_opacity: number;
     show_gravity: boolean;
     show_flow: boolean;
+    show_hold: boolean;
+    show_drag: boolean;
     show_boundary: boolean;
     show_slope: boolean;
     show_total: boolean;
@@ -102,7 +104,7 @@ export function createFieldDebugConfig(worldField: WorldField): FieldDebugConfig
         show_chunk_bounds: stored.show_chunk_bounds !== false,
         show_sub_chunks: stored.show_sub_chunks !== false,
         show_axes: false,
-        show_nodes: false,
+        show_nodes: stored.show_nodes !== false,
         show_surface_layers: stored.show_surface_layers !== false,
         surface_wireframe: stored.surface_wireframe === true,
         surface_layer_count: Number.isFinite(Number(stored.surface_layer_count))
@@ -120,6 +122,8 @@ export function createFieldDebugConfig(worldField: WorldField): FieldDebugConfig
             : 0.36,
         show_gravity: stored.show_gravity !== false,
         show_flow: stored.show_flow === true,
+        show_hold: stored.show_hold !== false,
+        show_drag: stored.show_drag === true,
         show_boundary: stored.show_boundary === true || stored.show_boundary == null,
         show_slope: stored.show_slope === true,
         show_total: false,
@@ -150,7 +154,7 @@ export function normalizeFieldDebugConfig(worldField: WorldField, source: FieldD
     source.show_chunk_bounds = source.show_chunk_bounds !== false;
     source.show_sub_chunks = source.show_sub_chunks !== false;
     source.show_axes = false;
-    source.show_nodes = false;
+    source.show_nodes = source.show_nodes !== false;
     source.show_surface_layers = source.show_surface_layers !== false;
     source.surface_wireframe = source.surface_wireframe === true;
     source.surface_layer_count = Math.max(1, Math.floor(Number(source.surface_layer_count) || 1));
@@ -158,6 +162,8 @@ export function normalizeFieldDebugConfig(worldField: WorldField, source: FieldD
     source.surface_opacity = Math.max(0.01, Math.min(1, Number(source.surface_opacity) || 0.36));
     source.show_gravity = source.show_gravity === true;
     source.show_flow = source.show_flow === true;
+    source.show_hold = source.show_hold !== false;
+    source.show_drag = source.show_drag === true;
     source.show_boundary = source.show_boundary === true;
     source.show_slope = source.show_slope === true;
     source.show_total = false;

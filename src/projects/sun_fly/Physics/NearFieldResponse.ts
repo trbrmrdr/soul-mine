@@ -63,6 +63,7 @@ const _gravityNormal = new Vector3();
 const _gravityTangent = new Vector3();
 const _frictionDir = new Vector3();
 const _relativeVelocity = new Vector3();
+const _holdVelocityDelta = new Vector3();
 
 function clamp(value: number, min: number, max: number) {
     return Math.min(max, Math.max(min, value));
@@ -89,6 +90,7 @@ export function solveNearFieldResponse(
     const safeDelta = Math.max(0.0001, delta);
     const safeMass = Math.max(0.01, config.mass);
     const nearH = Math.max(0.0001, field.near_h);
+    const fieldH = Math.max(0.0001, Number(field.field_h) || nearH);
     const allowedDepth = Math.max(0, field.soft_depth);
     const blockK = clamp01(field.block_k);
     const holdK = clamp01(field.hold_k);
@@ -104,6 +106,7 @@ export function solveNearFieldResponse(
     const groundedRestBand = Math.max(0.002, Math.min(nearH * 0.04, 0.016));
     const targetPhi = Number.isFinite(field.hold_target_phi) ? field.hold_target_phi : 0;
     const fieldDistance = field.phi - targetPhi;
+    const boundaryDistance = field.phi;
 
     _safeNormal.copy(field.normal);
     if (_safeNormal.lengthSq() <= 0.000001) {
@@ -119,7 +122,7 @@ export function solveNearFieldResponse(
     out.near = boundaryW > 0.000001 || fieldW > 0.000001;
     out.in_contact = contactW > 0.000001 || penetrationDepth > 0.000001;
     out.inside = field.phi < 0;
-    out.on_surface = Math.abs(fieldDistance) <= allowedDepth + groundedBand;
+    out.on_surface = Math.abs(boundaryDistance) <= allowedDepth + groundedBand;
     out.penetrating = penetrationDepth > 0.000001;
     out.grounded = false;
     out.penetration_depth = penetrationDepth;
@@ -137,6 +140,7 @@ export function solveNearFieldResponse(
 
     _prevVelocity.copy(velocity);
     _targetVelocity.copy(_prevVelocity);
+    _holdVelocityDelta.set(0, 0, 0);
 
     if (penetrationDepth > 0 && blockK > 0) {
         // Глубокое проникновение остаётся только численной стабилизацией.
@@ -158,14 +162,22 @@ export function solveNearFieldResponse(
         }
 
         if (holdK > 0 && fieldW > 0.000001) {
-            const holdTime = Math.max(0.035, config.contact_t * safeMass);
-            const maxHoldSpeed = Math.max(0.08, nearH / holdTime);
+            const holdTime = Math.max(0.035, config.contact_t);
+            const maxHoldSpeed = Math.max(0.08, fieldH / holdTime);
             const desiredNormalSpeed = clamp(-fieldDistance / holdTime, -maxHoldSpeed, maxHoldSpeed);
             const currentNormalSpeed = _relativeVelocity.dot(_safeNormal);
-            const holdDelta = (desiredNormalSpeed - currentNormalSpeed) * holdK * fieldW;
-            if (Math.abs(holdDelta) > 0.000001) {
-                _targetVelocity.addScaledVector(_safeNormal, holdDelta);
-                out.hold_acc.copy(_safeNormal).multiplyScalar(holdDelta / safeDelta);
+            const normalWakeSpeed = Math.max(0.015, Math.min(0.04, fieldH * 0.02));
+            const idleBoundaryLift =
+                fieldDistance < -0.000001 &&
+                boundaryDistance <= allowedDepth + groundedBand &&
+                Math.abs(currentNormalSpeed) < normalWakeSpeed;
+
+            if (!idleBoundaryLift) {
+                const holdDelta = (desiredNormalSpeed - currentNormalSpeed) * holdK * fieldW;
+                if (Math.abs(holdDelta) > 0.000001) {
+                    _targetVelocity.addScaledVector(_safeNormal, holdDelta);
+                    _holdVelocityDelta.addScaledVector(_safeNormal, holdDelta);
+                }
             }
         }
 
@@ -220,8 +232,11 @@ export function solveNearFieldResponse(
 
     const contactTime = Math.max(0.001, config.contact_t * safeMass);
     const baseBlend = 1 - Math.exp(-safeDelta / contactTime);
-    const fieldResponseW = Math.max(boundaryW, fieldW * Math.max(holdK, clamp01(dragK)));
-    let blend = baseBlend * fieldResponseW;
+    const fieldTime = Math.max(0.001, config.contact_t);
+    const fieldBlend = fieldW > 0.000001 && (holdK > 0.000001 || dragK > 0.000001)
+        ? 1 - Math.exp(-safeDelta / fieldTime)
+        : 0;
+    let blend = Math.max(baseBlend * boundaryW, fieldBlend);
     if (contactW > 0) {
         blend = Math.max(blend, baseBlend * contactW);
     }
@@ -229,6 +244,7 @@ export function solveNearFieldResponse(
         blend = Math.max(blend, baseBlend);
     }
     velocity.lerp(_targetVelocity, clamp01(blend));
+    out.hold_acc.copy(_holdVelocityDelta).multiplyScalar(clamp01(blend) / safeDelta);
 
     _accel.copy(velocity).sub(_prevVelocity).multiplyScalar(1 / safeDelta);
     out.contact_normal_acc.copy(_safeNormal).multiplyScalar(_accel.dot(_safeNormal));
@@ -238,7 +254,7 @@ export function solveNearFieldResponse(
     out.support_w = computeSupportWeight(contactW, gravityDotNormal, gravityLen);
     out.grounded = out.support_w > 0.05
         && out.in_contact
-        && Math.abs(fieldDistance) <= allowedDepth + groundedRestBand
+        && Math.abs(boundaryDistance) <= allowedDepth + groundedRestBand
         && _relativeVelocity.dot(_safeNormal) <= 0.0001;
     return out;
 }

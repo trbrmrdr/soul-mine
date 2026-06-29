@@ -45,7 +45,10 @@ export const FIELD_DEBUG_FOCUS_MONITORS: MonitorListItem[] = [
     { key: "layer_a", label: "layer_a" },
     { key: "layer_b", label: "layer_b" },
     { key: "phi", label: "phi", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "field_d", label: "field_d", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "field_w", label: "field_w", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "hold_w", label: "hold_w", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "drag_w", label: "drag_w", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "boundary_w", label: "boundary_w", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "support_w", label: "support_w", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
@@ -131,10 +134,18 @@ export const FIELD_DEBUG_VECTOR_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "point_size",
-        desc: "Размер debug nodes временного sample-volume.",
+        desc: "Размер debug nodes sample-volume. Цвет nodes теперь показывает попадание в поток: чем выше `field_w`, тем ближе цвет к cyan/yellow.",
     },
     {
-        name: "gravity / flow / boundary / slope",
-        desc: "Переключатели sampled каналов поля, которые сейчас нужны для отладки near-field поведения. `axes / nodes / total` временно убраны из активного GUI.",
+        name: "nodes",
+        desc: "Показывает sample-точки поля. Это самый быстрый способ увидеть вязкую зону: яркая cyan/yellow область означает высокий `field_w / hold_w`.",
+    },
+    {
+        name: "gravity / flow / hold / drag",
+        desc: "`hold` показывает направление гравитационного колодца к центру слоя `hold_phi`. `drag` показывает вязкий поток среды только когда у поля есть `drag_k` и ненулевой `flow_v`.",
+    },
+    {
+        name: "boundary / slope",
+        desc: "`boundary` показывает расстояние до поверхности/границы, `slope` — касательную часть гравитации вдоль рельефа.",
     },
 ];

@@ -32,7 +32,10 @@ export type HeroCameraMotionState = {
     totalVelocity: Vector3;
 };
 
+export type HeroAnimationSpeedState = "idle" | "takeoff" | "fly" | "land";
+
 export type HeroMotionAnimationState = {
+    speedState: HeroAnimationSpeedState;
     grounded: boolean;
     flying: boolean;
     canFly: boolean;
@@ -47,6 +50,17 @@ export type HeroMotionAnimationState = {
     strafeRight: boolean;
     turnLeft: boolean;
     turnRight: boolean;
+    landed: boolean;
+    leftGround: boolean;
+    moving: boolean;
+    startedMoving: boolean;
+    stoppedMoving: boolean;
+    releasedMove: boolean;
+    motionSpeed: number;
+    horizontalSpeed: number;
+    verticalSpeed: number;
+    heightAboveSurface: number;
+    idleSpeed: number;
     speed01: number;
     airTime: number;
 };
@@ -79,6 +93,9 @@ export type HeroMotionConfig = {
         move_speed: number;
         acc_time: number;
         dec_time: number;
+    };
+    animation: {
+        idle_speed: number;
     };
     jump: {
         jump_1_h: number;

@@ -70,6 +70,7 @@ export class HeroModel {
     private _modelScene: Object3D | null = null;
     private _skeletonHelper: SkeletonHelper | null = null;
     private _motionYaw = 0;
+    private _motionBank = 0;
     private _activeAction: AnimationAction | null = null;
     private _lastAction: AnimationAction | null = null;
     private readonly _animationActions = new Map<string, AnimationAction>();
@@ -238,6 +239,20 @@ export class HeroModel {
         this._applyYaw();
     }
 
+    setMotionBank(bank: number) {
+        this._motionBank = Number.isFinite(Number(bank)) ? Number(bank) : 0;
+        this._applyBaseRotation();
+    }
+
+    setActionTimeScale(scale: number) {
+        const safeScale = Number.isFinite(Number(scale)) && Number(scale) > 0
+            ? Number(scale)
+            : 1;
+        if (this._activeAction) {
+            this._activeAction.timeScale = safeScale;
+        }
+    }
+
     setAction(name = "", fade = 0.35, reset = false, loop = true) {
         let nextAction = name ? this._animationActions.get(name) ?? null : null;
         if (!nextAction) {
@@ -249,6 +264,7 @@ export class HeroModel {
         if (nextAction === this._activeAction) {
             if (!reset) return;
             this._activeAction.enabled = true;
+            this._activeAction.timeScale = 1;
             this._activeAction.setLoop(loop ? LoopRepeat : LoopOnce, loop ? Infinity : 1);
             this._activeAction.clampWhenFinished = !loop;
             this._activeAction.reset();
@@ -258,6 +274,10 @@ export class HeroModel {
 
         this._lastAction = this._activeAction;
         this._activeAction = nextAction;
+        if (this._lastAction) {
+            this._lastAction.timeScale = 1;
+        }
+        this._activeAction.timeScale = 1;
         this._lastAction?.fadeOut(fade);
         this._activeAction.enabled = true;
         this._activeAction.setLoop(loop ? LoopRepeat : LoopOnce, loop ? Infinity : 1);
@@ -277,6 +297,7 @@ export class HeroModel {
             time: this._activeAction.time,
             duration: clip.duration,
             loop: this._activeAction.loop === LoopRepeat,
+            timeScale: this._activeAction.timeScale,
         };
     }
 
@@ -301,14 +322,18 @@ export class HeroModel {
 
     private _applyTransform() {
         const pos = objV3Get(this.conf.mount.position);
-        const rot = objV3Get(this.conf.mount.rotation);
         const scale = Math.max(0.001, Number(this.conf.mount.scale) || 1);
 
         this._mountRoot.position.copy(pos);
-        this._baseRotationRoot.rotation.set(rot.x, 0, rot.z);
+        this._applyBaseRotation();
         this._scaleRoot.scale.set(scale, scale, scale);
         this._syncDebugGeometry();
         this._applyYaw();
+    }
+
+    private _applyBaseRotation() {
+        const rot = objV3Get(this.conf.mount.rotation);
+        this._baseRotationRoot.rotation.set(rot.x, 0, rot.z + this._motionBank);
     }
 
     private _applyYaw() {

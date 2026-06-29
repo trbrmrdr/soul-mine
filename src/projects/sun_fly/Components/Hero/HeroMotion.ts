@@ -25,6 +25,7 @@ import {
     GrassInteractionState,
     HeroCameraMotionState,
     HeroFlightImpulse,
+    HeroAnimationSpeedState,
     HeroMotionAnimationState,
     HeroMotionConfig,
     HeroMotionDebugVector,
@@ -91,6 +92,7 @@ export class HeroMotion {
     private readonly _tmpRight = new Vector3();
     private readonly _tmpForward = new Vector3();
     private readonly _tmpMoveStep = new Vector3();
+    private readonly _yawCommandVelocity = new Vector3();
     private readonly _interactionState: GrassInteractionState = {
         position: new Vector3(),
         forward: new Vector3(0, 0, 1),
@@ -156,8 +158,24 @@ export class HeroMotion {
         worldVelocity: new Vector3(),
         totalVelocity: new Vector3(),
     };
+    private readonly _animationRuntime = {
+        state: "idle" as HeroAnimationSpeedState,
+        speed: 0,
+        idle_speed: 0,
+        moving: 0,
+        speed01: 0,
+        horizontal_speed: 0,
+        vertical_speed: 0,
+        height: 0,
+        yaw_speed: 0,
+        yaw_source: "none",
+        grounded: 1,
+        landed: 0,
+        left_ground: 0,
+    };
     private readonly _animationInputDir = new Vector3();
     private readonly _animationState: HeroMotionAnimationState = {
+        speedState: "idle",
         grounded: true,
         flying: false,
         canFly: true,
@@ -172,6 +190,17 @@ export class HeroMotion {
         strafeRight: false,
         turnLeft: false,
         turnRight: false,
+        landed: false,
+        leftGround: false,
+        moving: false,
+        startedMoving: false,
+        stoppedMoving: false,
+        releasedMove: false,
+        motionSpeed: 0,
+        horizontalSpeed: 0,
+        verticalSpeed: 0,
+        heightAboveSurface: 0,
+        idleSpeed: 0,
         speed01: 0,
         airTime: 0,
     };
@@ -195,6 +224,11 @@ export class HeroMotion {
     private _takeoffAnimTime = 0;
     private _airImpulseAnimTime = 0;
     private _airTime = 0;
+    private _prevAnimationMoving = false;
+    private _prevAnimationHasInput = false;
+    private _prevAnimationFlightActive = false;
+    private _prevAnimationVerticalFlightActive = false;
+    private _animationVerticalFlightActive = false;
     private _isGrounded = true;
     private _diveHeld = false;
     private _diveHeldTime = 0;
@@ -569,6 +603,10 @@ export class HeroMotion {
         return this._animationState;
     }
 
+    getAnimationRuntime() {
+        return this._animationRuntime;
+    }
+
     getMotionDebugVectors() {
         return this._debugVectorList;
     }
@@ -710,6 +748,9 @@ export class HeroMotion {
                 acc_time: 0.35,
                 dec_time: 0.55,
             },
+            animation: {
+                idle_speed: 0.18,
+            },
             jump: {
                 jump_1_h: 0.9,
                 jump_2_h: 0.78,
@@ -834,6 +875,12 @@ export class HeroMotion {
             }
         }
 
+        if (source?.animation && typeof source.animation === "object") {
+            if (source.animation.idle_speed != null) {
+                this.conf.animation.idle_speed = Number(source.animation.idle_speed);
+            }
+        }
+
         if (source?.jump && typeof source.jump === "object") {
             if (source.jump.jump_1_h != null) {
                 this.conf.jump.jump_1_h = Number(source.jump.jump_1_h);
@@ -955,6 +1002,7 @@ export class HeroMotion {
         this.conf.move.move_speed = Math.max(0, this._readNumber(this.conf.move.move_speed, 0.3));
         this.conf.move.acc_time = Math.max(0.001, this._readNumber(this.conf.move.acc_time, 0.35));
         this.conf.move.dec_time = Math.max(0.001, this._readNumber(this.conf.move.dec_time, 0.55));
+        this.conf.animation.idle_speed = Math.max(0, this._readNumber(this.conf.animation?.idle_speed, 0.18));
 
         this.conf.jump.jump_1_h = Math.max(0, this._readNumber(this.conf.jump.jump_1_h, 0.9));
         this.conf.jump.jump_2_h = Math.max(0, this._readNumber(this.conf.jump.jump_2_h, 0.78));
@@ -1068,6 +1116,7 @@ export class HeroMotion {
             delta,
             this._isGrounded,
             this._diveHeld,
+            this._effectiveMoveVelocity.length(),
             this._verticalVelocity,
             this._diveHeldTime,
             this._verticalStepResult,
@@ -1218,7 +1267,9 @@ export class HeroMotion {
         this._surfaceFieldProfile.field_curve_mode = this.conf.field.field_curve_mode;
         this._surfaceFieldProfile.field_curve = this.conf.field.field_curve;
         this._surfaceFieldProfile.near_h = this.conf.field.field_h;
-        this._surfaceFieldProfile.hold_k = this.conf.field.hold_k;
+        this._surfaceFieldProfile.hold_k = this._diveHeld && !this._isGrounded
+            ? 0
+            : this.conf.field.hold_k;
         this._surfaceFieldProfile.hold_target_phi = this.conf.field.hold_target_phi;
         this._surfaceFieldProfile.block_k = this.conf.field.block_k;
         this._surfaceFieldProfile.soft_depth = this.conf.field.soft_depth;
@@ -1278,14 +1329,9 @@ export class HeroMotion {
     }
 
     private _updateModelYaw(morphMesh: MorphMesh, delta: number) {
-        this._tmpMoveStep
-            .copy(this._appliedMoveVelocity)
-            .add(this._getSurfaceFlowVelocity(morphMesh))
-            .add(this._sampleEnvironmentVelocity());
-        this._tmpMoveStep.y = 0;
-
-        if (this._tmpMoveStep.lengthSq() > 0.000001) {
-            this._modelYawTarget = Math.atan2(this._tmpMoveStep.x, this._tmpMoveStep.z);
+        const source = this._resolveModelYawCommand(morphMesh);
+        if (source !== "none") {
+            this._modelYawTarget = Math.atan2(this._yawCommandVelocity.x, this._yawCommandVelocity.z);
         }
 
         let deltaYaw = this._modelYawTarget - this._modelYaw;
@@ -1294,6 +1340,32 @@ export class HeroMotion {
 
         const lerpK = Math.min(1, delta * this._modelTurnSmooth);
         this._modelYaw += deltaYaw * lerpK;
+    }
+
+    private _resolveModelYawCommand(morphMesh: MorphMesh) {
+        const minSpeed = this._getAnimationIdleSpeed();
+        this._yawCommandVelocity.copy(this._desiredMoveVelocity);
+        this._yawCommandVelocity.y = 0;
+        if (this._yawCommandVelocity.length() > minSpeed) {
+            this._animationRuntime.yaw_speed = this._yawCommandVelocity.length();
+            this._animationRuntime.yaw_source = "input";
+            return "input";
+        }
+
+        this._yawCommandVelocity
+            .copy(this._getSurfaceFlowVelocity(morphMesh))
+            .add(this._sampleEnvironmentVelocity());
+        this._yawCommandVelocity.y = 0;
+        if (this._yawCommandVelocity.length() > minSpeed) {
+            this._animationRuntime.yaw_speed = this._yawCommandVelocity.length();
+            this._animationRuntime.yaw_source = "flow";
+            return "flow";
+        }
+
+        this._yawCommandVelocity.set(0, 0, 0);
+        this._animationRuntime.yaw_speed = 0;
+        this._animationRuntime.yaw_source = "none";
+        return "none";
     }
 
     private _updateDebugVectors() {
@@ -1327,33 +1399,110 @@ export class HeroMotion {
     }
 
     private _updateAnimationState(delta: number) {
-        if (this._isGrounded) {
+        const maxSpeed = Math.max(0.001, this.conf.move.move_speed);
+        const appliedHorizontalSpeed = Math.max(0, this._appliedMoveVelocity.length());
+        const horizontalSpeed = Math.max(0, this._effectiveMoveVelocity.length());
+        const heightAboveSurface = Math.max(0, Number(this._fieldInfoRuntime.phi) || 0);
+        const animationSpeed = horizontalSpeed;
+        const idleSpeed = this._getAnimationIdleSpeed();
+        const verticalSignal = this._verticalVelocity + this._lastJumpLiftV;
+        const hasHorizontalInput = Math.abs(this._animationInputDir.x) > 0.001 || Math.abs(this._animationInputDir.z) > 0.001;
+        const moving = animationSpeed > idleSpeed;
+        const speed01 = Math.min(1, animationSpeed / maxSpeed);
+        const verticalTakeoffSignal = this._takeoffAnimTime > 0 || this._airImpulseAnimTime > 0;
+
+        if (verticalTakeoffSignal) {
+            this._animationVerticalFlightActive = true;
+        }
+
+        const verticalLanded = this._prevAnimationVerticalFlightActive
+            && this._animationVerticalFlightActive
+            && this._isGrounded
+            && !moving
+            && !verticalTakeoffSignal;
+        if (verticalLanded) {
+            this._animationVerticalFlightActive = false;
+        }
+
+        const startedMoving = moving && !this._prevAnimationMoving;
+        const stoppedMoving = !moving && this._prevAnimationMoving;
+        const verticalStarted = this._animationVerticalFlightActive && !this._prevAnimationVerticalFlightActive;
+        const airborneFlightHold = this._prevAnimationFlightActive && !moving && !this._isGrounded;
+        const flightActive = moving || this._animationVerticalFlightActive || airborneFlightHold;
+        const startedFlight = startedMoving || verticalStarted;
+        const speedStoppedFlight = stoppedMoving
+            && this._prevAnimationFlightActive
+            && this._isGrounded
+            && !verticalTakeoffSignal;
+        const groundedSpeedStop = this._prevAnimationFlightActive
+            && !moving
+            && this._isGrounded
+            && !verticalTakeoffSignal;
+        const stoppedFlight = speedStoppedFlight || groundedSpeedStop || verticalLanded;
+        const animationFlying = flightActive && !stoppedFlight;
+        const animationGrounded = !animationFlying;
+        const speedState: HeroAnimationSpeedState = stoppedFlight
+            ? "land"
+            : startedFlight
+                ? "takeoff"
+                : animationFlying
+                    ? "fly"
+                    : "idle";
+
+        if (!animationFlying) {
             this._airTime = 0;
         } else {
             this._airTime += Math.max(0, delta);
         }
 
-        const horizontalSpeed = Math.max(0, this._moveVelocity.length());
-        const maxSpeed = Math.max(0.001, this.conf.move.move_speed);
-        const verticalSignal = this._verticalVelocity + this._lastJumpLiftV;
-        const hasHorizontalInput = Math.abs(this._animationInputDir.x) > 0.001 || Math.abs(this._animationInputDir.z) > 0.001;
-
-        this._animationState.grounded = this._isGrounded;
-        this._animationState.flying = !this._isGrounded;
+        this._animationState.speedState = speedState;
+        this._animationState.grounded = animationGrounded;
+        this._animationState.flying = animationFlying;
         this._animationState.canFly = !!this.conf.can_fly;
-        this._animationState.takingOff = !this._isGrounded && this._takeoffAnimTime > 0;
-        this._animationState.airImpulse = !this._isGrounded && this._airImpulseAnimTime > 0;
-        this._animationState.rising = !this._isGrounded && verticalSignal > 0.08;
-        this._animationState.diving = !this._isGrounded && (this._diveHeld || verticalSignal < -0.16);
-        this._animationState.braking = !this._isGrounded && !hasHorizontalInput && horizontalSpeed > maxSpeed * 0.22;
+        this._animationState.takingOff = startedFlight;
+        this._animationState.airImpulse = animationFlying && this._airImpulseAnimTime > 0;
+        this._animationState.rising = animationFlying && verticalSignal > 0.08;
+        this._animationState.diving = animationFlying && (this._diveHeld || verticalSignal < -0.16);
+        this._animationState.braking = animationFlying && !hasHorizontalInput && appliedHorizontalSpeed > maxSpeed * 0.22;
         this._animationState.movingForward = this._animationInputDir.z > 0.001;
         this._animationState.movingBackward = this._animationInputDir.z < -0.001;
         this._animationState.strafeLeft = this._animationInputDir.x < -0.001;
         this._animationState.strafeRight = this._animationInputDir.x > 0.001;
         this._animationState.turnLeft = this._animationState.strafeLeft;
         this._animationState.turnRight = this._animationState.strafeRight;
-        this._animationState.speed01 = Math.min(1, horizontalSpeed / maxSpeed);
+        this._animationState.landed = stoppedFlight;
+        this._animationState.leftGround = startedFlight;
+        this._animationState.moving = moving;
+        this._animationState.startedMoving = startedMoving;
+        this._animationState.stoppedMoving = stoppedMoving;
+        this._animationState.releasedMove = !hasHorizontalInput && this._prevAnimationHasInput;
+        this._animationState.motionSpeed = animationSpeed;
+        this._animationState.horizontalSpeed = horizontalSpeed;
+        this._animationState.verticalSpeed = verticalSignal;
+        this._animationState.heightAboveSurface = heightAboveSurface;
+        this._animationState.idleSpeed = idleSpeed;
+        this._animationState.speed01 = speed01;
         this._animationState.airTime = this._airTime;
+        this._animationRuntime.state = speedState;
+        this._animationRuntime.speed = animationSpeed;
+        this._animationRuntime.horizontal_speed = horizontalSpeed;
+        this._animationRuntime.vertical_speed = verticalSignal;
+        this._animationRuntime.height = heightAboveSurface;
+        this._animationRuntime.idle_speed = idleSpeed;
+        this._animationRuntime.moving = moving ? 1 : 0;
+        this._animationRuntime.speed01 = speed01;
+        this._animationRuntime.grounded = animationGrounded ? 1 : 0;
+        this._animationRuntime.landed = stoppedFlight ? 1 : 0;
+        this._animationRuntime.left_ground = startedFlight ? 1 : 0;
+
+        this._prevAnimationMoving = moving;
+        this._prevAnimationHasInput = hasHorizontalInput;
+        this._prevAnimationFlightActive = animationFlying;
+        this._prevAnimationVerticalFlightActive = this._animationVerticalFlightActive;
+    }
+
+    private _getAnimationIdleSpeed() {
+        return Math.max(0, this._readNumber(this.conf.animation?.idle_speed, 0.18));
     }
 
     getFieldProfile() {

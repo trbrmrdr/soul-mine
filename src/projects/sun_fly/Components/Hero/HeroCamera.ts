@@ -229,6 +229,7 @@ export class HeroCamera {
     private _collisionAdoptActive = false;
     private _collisionAdoptElapsed = 0;
     private _collisionConstraintHoldT = 0;
+    private _wasCollisionTargetConstrained = false;
     private _forceSelfHasPrevSource = false;
     private _forceWorldHasPrevSource = false;
     private _debugOrbitActive = false;
@@ -938,9 +939,11 @@ export class HeroCamera {
             } else {
                 this._resetCollisionAdoptState();
             }
+            this._stabilizeFinalCameraVelocityOnCollisionRelease(collisionTarget, constrained);
             this._applyFinalCameraFlow(collisionTarget, delta);
             groundMinY = this._getGroundMinY(mesh, focus);
             this._wasCollisionConstrained = constrained || this.posPhys.distanceToSquared(collisionTarget) > 0.000001;
+            this._wasCollisionTargetConstrained = constrained;
         } else {
             this._collisionSolver.samples.length = 0;
             this._resetCollisionRayDebug();
@@ -948,6 +951,7 @@ export class HeroCamera {
             this._resetCollisionAdoptState();
             this._applyFinalCameraFlow(orbitTarget, delta);
             this._wasCollisionConstrained = false;
+            this._wasCollisionTargetConstrained = false;
         }
 
         this.pos.copy(this.posPhys);
@@ -1751,6 +1755,18 @@ export class HeroCamera {
         smoothDampVector3(this.posPhys, target, this._finalCameraVelocity, followTime, delta);
     }
 
+    private _stabilizeFinalCameraVelocityOnCollisionRelease(target: Vector3, constrained: boolean) {
+        if (!this.posPhys || !this._wasCollisionTargetConstrained || constrained) return;
+
+        const targetDeltaY = target.y - this.posPhys.y;
+        const velocityY = this._finalCameraVelocity.y;
+        if (Math.abs(targetDeltaY) <= 0.000001 || Math.abs(velocityY) <= 0.000001) return;
+
+        if (Math.sign(targetDeltaY) === Math.sign(velocityY)) {
+            this._finalCameraVelocity.y = 0;
+        }
+    }
+
     private _getCollisionResponseTime() {
         return Math.max(0, this._readNumber(this.conf.collision.collision_response_t, 0));
     }
@@ -1881,6 +1897,7 @@ export class HeroCamera {
         this._resetCollisionResponseState();
         this._resetCollisionAdoptState();
         this._collisionConstraintHoldT = 0;
+        this._wasCollisionTargetConstrained = false;
     }
 
     private _updateCollisionDebug({

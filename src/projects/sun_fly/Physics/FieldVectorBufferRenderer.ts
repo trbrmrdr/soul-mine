@@ -26,6 +26,8 @@ export type FieldVectorBufferConfig = {
     show_nodes: boolean;
     show_gravity: boolean;
     show_flow: boolean;
+    show_hold: boolean;
+    show_drag: boolean;
     show_boundary: boolean;
     show_slope: boolean;
     show_total: boolean;
@@ -49,8 +51,11 @@ const _outsideColor = new Color("#4cc9f0");
 const _insideColor = new Color("#ff8a65");
 const _surfaceColor = new Color("#fff3b0");
 const _nodeColor = new Color();
+const _fieldWeightColor = new Color("#00ffd5");
 const _colorGravity = new Color("#ff5c5c");
 const _colorFlow = new Color("#b744ff");
+const _colorHold = new Color("#facc15");
+const _colorDrag = new Color("#ff79c6");
 const _colorBoundary = new Color("#ffd166");
 const _colorSlope = new Color("#70e000");
 const _colorTotal = new Color("#ffffff");
@@ -63,10 +68,16 @@ type SectorFieldSummary = {
     count: number;
     gravity_v: Vector3;
     flow_v: Vector3;
+    hold_v: Vector3;
+    drag_v: Vector3;
     boundary_v: Vector3;
     slope_v: Vector3;
     total_v: Vector3;
 };
+
+function clamp01(v: number) {
+    return Math.min(1, Math.max(0, v));
+}
 
 export class FieldVectorBufferRenderer extends Group {
     private readonly _boundsGeometry = new BufferGeometry();
@@ -185,6 +196,8 @@ export class FieldVectorBufferRenderer extends Group {
             config.show_nodes ? 1 : 0,
             config.show_gravity ? 1 : 0,
             config.show_flow ? 1 : 0,
+            config.show_hold ? 1 : 0,
+            config.show_drag ? 1 : 0,
             config.show_boundary ? 1 : 0,
             config.show_slope ? 1 : 0,
             config.show_total ? 1 : 0,
@@ -212,7 +225,7 @@ export class FieldVectorBufferRenderer extends Group {
         this._bounds.visible = config.show_chunk_bounds || config.show_sub_chunks;
         this._focusBounds.visible = config.focus_enable && config.focus_sector_box && config.focus_position_local != null;
         this._axes.visible = config.show_axes;
-        this._vectors.visible = config.show_gravity || config.show_flow || config.show_boundary || config.show_slope || config.show_total;
+        this._vectors.visible = config.show_gravity || config.show_flow || config.show_hold || config.show_drag || config.show_boundary || config.show_slope || config.show_total;
         this._focusVectors.visible = config.focus_enable && config.focus_vectors && config.focus_position_local != null;
         this._sectorResultVectors.visible = config.focus_enable && config.focus_vectors && (config.focus_sector_history?.some((entry) => entry.hero_vectors.length > 0) ?? false);
         this._heroVectors.visible = config.focus_enable && config.focus_hero_vectors && config.focus_position_local != null;
@@ -377,7 +390,7 @@ export class FieldVectorBufferRenderer extends Group {
         const focusSectorSize = Math.max(0.0001, Number(config.focus_sector_size) || layout.vector_chunk_size);
 
         nodes.forEach((node) => {
-            if (vectorBand > 0 && Math.abs(node.phi) > vectorBand) return;
+            if (!this._isNodeInVectorBand(node, vectorBand, config)) return;
             let brightness = 1;
             if (config.focus_enable && config.focus_vectors && config.focus_position_local) {
                 const nodeChunkX = Math.floor(node.position_local.x / focusSectorSize);
@@ -397,6 +410,12 @@ export class FieldVectorBufferRenderer extends Group {
             }
             if (config.show_flow) {
                 this._pushVector(positions, colors, node.position_local, node.flow_v, config.vector_scale, _colorFlow, brightness);
+            }
+            if (config.show_hold) {
+                this._pushVector(positions, colors, node.position_local, node.hold_v, config.vector_scale, _colorHold, brightness);
+            }
+            if (config.show_drag) {
+                this._pushVector(positions, colors, node.position_local, node.drag_v, config.vector_scale, _colorDrag, brightness);
             }
             if (config.show_boundary) {
                 this._pushVector(positions, colors, node.position_local, node.boundary_v, config.vector_scale, _colorBoundary, brightness);
@@ -462,6 +481,12 @@ export class FieldVectorBufferRenderer extends Group {
             if (config.show_flow) {
                 this._pushMiniMapVector(positions, colors, anchor, summary.flow_v, config.vector_scale, _colorFlow, strength, focusSectorSize);
             }
+            if (config.show_hold) {
+                this._pushMiniMapVector(positions, colors, anchor, summary.hold_v, config.vector_scale, _colorHold, strength, focusSectorSize);
+            }
+            if (config.show_drag) {
+                this._pushMiniMapVector(positions, colors, anchor, summary.drag_v, config.vector_scale, _colorDrag, strength, focusSectorSize);
+            }
             if (config.show_boundary) {
                 this._pushMiniMapVector(positions, colors, anchor, summary.boundary_v, config.vector_scale, _colorBoundary, strength, focusSectorSize);
             }
@@ -511,7 +536,12 @@ export class FieldVectorBufferRenderer extends Group {
         const colors: number[] = [];
 
         nodes.forEach((node) => {
-            _nodeColor.copy(node.inside ? _insideColor : _outsideColor).lerp(_surfaceColor, node.surface_w);
+            const fieldW = clamp01(node.field_w);
+            const holdW = clamp01(node.hold_w);
+            _nodeColor.copy(node.inside ? _insideColor : _outsideColor)
+                .lerp(_surfaceColor, node.surface_w)
+                .lerp(_fieldWeightColor, fieldW * 0.85)
+                .lerp(_colorHold, holdW * 0.35);
             positions.push(node.position_local.x, node.position_local.y, node.position_local.z);
             colors.push(_nodeColor.r, _nodeColor.g, _nodeColor.b);
         });
@@ -625,7 +655,7 @@ export class FieldVectorBufferRenderer extends Group {
         });
 
         nodes.forEach((node) => {
-            if (vectorBand > 0 && Math.abs(node.phi) > vectorBand) return;
+            if (!this._isNodeInVectorBand(node, vectorBand, config)) return;
             const sectorX = Math.floor(node.position_local.x / focusSectorSize);
             const sectorY = Math.floor(node.position_local.y / focusSectorSize);
             const sectorZ = Math.floor(node.position_local.z / focusSectorSize);
@@ -641,6 +671,8 @@ export class FieldVectorBufferRenderer extends Group {
                     count: 0,
                     gravity_v: new Vector3(),
                     flow_v: new Vector3(),
+                    hold_v: new Vector3(),
+                    drag_v: new Vector3(),
                     boundary_v: new Vector3(),
                     slope_v: new Vector3(),
                     total_v: new Vector3(),
@@ -650,6 +682,8 @@ export class FieldVectorBufferRenderer extends Group {
             summary.count += 1;
             summary.gravity_v.add(node.gravity_v);
             summary.flow_v.add(node.flow_v);
+            summary.hold_v.add(node.hold_v);
+            summary.drag_v.add(node.drag_v);
             summary.boundary_v.add(node.boundary_v);
             summary.slope_v.add(node.slope_v);
             summary.total_v.add(node.total_v);
@@ -659,11 +693,20 @@ export class FieldVectorBufferRenderer extends Group {
             const invCount = summary.count > 0 ? 1 / summary.count : 0;
             summary.gravity_v.multiplyScalar(invCount);
             summary.flow_v.multiplyScalar(invCount);
+            summary.hold_v.multiplyScalar(invCount);
+            summary.drag_v.multiplyScalar(invCount);
             summary.boundary_v.multiplyScalar(invCount);
             summary.slope_v.multiplyScalar(invCount);
             summary.total_v.multiplyScalar(invCount);
         });
         return summaries;
+    }
+
+    private _isNodeInVectorBand(node: FieldNodeSample, vectorBand: number, config: FieldVectorBufferConfig) {
+        if (vectorBand <= 0) return true;
+        if (Math.abs(node.phi) <= vectorBand) return true;
+        if ((config.show_hold || config.show_drag) && node.field_w > 0.000001) return true;
+        return false;
     }
 
     private _getHistoryStrength(
@@ -763,6 +806,8 @@ export class FieldVectorBufferRenderer extends Group {
     private _shouldRenderHeroVector(key: string, config: FieldVectorBufferConfig) {
         if (key === "gravity") return config.show_gravity;
         if (key === "flow" || key === "env") return config.show_flow;
+        if (key === "hold") return config.show_hold;
+        if (key === "drag") return config.show_drag;
         if (key === "slope") return config.show_slope;
         if (key === "boundary" || key === "stick" || key === "contact_n" || key === "contact_t" || key === "penetration") {
             return config.show_boundary;

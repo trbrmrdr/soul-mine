@@ -46,6 +46,9 @@ type FieldDebugFocusRuntime = {
     layer_b: number;
     phi: number;
     field_w: number;
+    hold_w: number;
+    drag_w: number;
+    field_d: number;
     boundary_w: number;
     support_w: number;
 };
@@ -91,6 +94,9 @@ export class FieldDebugSystem extends Group {
         layer_b: 0,
         phi: 0,
         field_w: 0,
+        hold_w: 0,
+        drag_w: 0,
+        field_d: 0,
         boundary_w: 0,
         support_w: 0,
     };
@@ -241,9 +247,12 @@ export class FieldDebugSystem extends Group {
         vectorFolder.addInput(this.config, "vector_chunk_window", { label: "vector_chunks", min: 1, max: 15, step: 2 }).on("change", onChange);
         vectorFolder.addInput(this.config, "vector_scale", { label: "vec_scale", min: 0, max: 4, step: 0.001 }).on("change", onChange);
         vectorFolder.addInput(this.config, "vector_band", { label: "vec_band", min: 0, max: 10, step: 0.01 }).on("change", onChange);
+        vectorFolder.addInput(this.config, "show_nodes", { label: "nodes" }).on("change", onChange);
         vectorFolder.addInput(this.config, "point_size", { label: "point_size", min: 0.001, max: 0.2, step: 0.001 }).on("change", onChange);
         vectorFolder.addInput(this.config, "show_gravity", { label: "gravity" }).on("change", onChange);
         vectorFolder.addInput(this.config, "show_flow", { label: "flow" }).on("change", onChange);
+        vectorFolder.addInput(this.config, "show_hold", { label: "hold" }).on("change", onChange);
+        vectorFolder.addInput(this.config, "show_drag", { label: "drag" }).on("change", onChange);
         vectorFolder.addInput(this.config, "show_boundary", { label: "boundary" }).on("change", onChange);
         vectorFolder.addInput(this.config, "show_slope", { label: "slope" }).on("change", onChange);
         addConfigDescriptionList({
@@ -364,6 +373,8 @@ export class FieldDebugSystem extends Group {
             show_nodes: this.config.show_nodes,
             show_gravity: this.config.show_gravity,
             show_flow: this.config.show_flow,
+            show_hold: this.config.show_hold,
+            show_drag: this.config.show_drag,
             show_boundary: this.config.show_boundary,
             show_slope: this.config.show_slope,
             show_total: this.config.show_total,
@@ -457,10 +468,16 @@ export class FieldDebugSystem extends Group {
 
         const phi = focus?.field.phi ?? 0;
         const fieldW = focus?.contact.field_w ?? focus?.field.field_w ?? 0;
+        const holdK = focus?.field.hold_k ?? 0;
+        const dragK = focus?.field.drag_k ?? 0;
+        const holdPhi = focus?.field.hold_target_phi ?? 0;
         const boundaryW = focus?.contact.boundary_w ?? focus?.field.boundary_w ?? 0;
         const supportW = focus?.contact.support_w ?? 0;
         this._focusRuntime.phi = phi;
         this._focusRuntime.field_w = fieldW;
+        this._focusRuntime.hold_w = fieldW * holdK;
+        this._focusRuntime.drag_w = fieldW * dragK;
+        this._focusRuntime.field_d = phi - holdPhi;
         this._focusRuntime.boundary_w = boundaryW;
         this._focusRuntime.support_w = supportW;
 
