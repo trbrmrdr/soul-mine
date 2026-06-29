@@ -36,6 +36,8 @@
     "exclude": [
         // "Resources/ExamplePencilLines",
         "helper_mounth",
+        "src/base/Editor.ts",
+        "src/base/Spline.ts",
         "src/projects/_*",
         "./../libs",
         // "extLibs"

@@ -4,7 +4,7 @@
   "shader grass": "https://codepen.io/mjurczyk/pen/KKLKrrR",
   "description": "",
   "scripts": {
-    "build": "export RELEASE='true' && webpack --config ./webpack/webpack.prod.js",
+    "build": "webpack --config ./webpack/webpack.prod.js",
     "dev": "webpack serve --config ./webpack/webpack.dev.js --no-client-overlay-warnings ",
     "do": "firebase deploy --only hosting",
     "deploy": "npm run build && node ./up_version.js && npm run do"

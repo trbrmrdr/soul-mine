@@ -104,6 +104,34 @@ ngrok http 3379
 - [x] Local dev server HTTP smoke
 - [x] Browser smoke test
 - [x] Quest smoke test
+- [x] Quest camera head-origin config: отдельный recenter/offset для очков без записи временной HMD-позы в `confCamera`
+
+## Настройка камеры в очках
+
+Для VR добавлена отдельная группа Tweakpane `Quest / XR`.
+
+Схема теперь такая:
+
+```text
+HeroCamera safe anchor
+-> XR rig
+-> Quest / XR Head origin
+-> HMD local pose
+```
+
+`HeroCamera` остаётся игровой камерой с collision/follow-логикой и не получает временную локальную позу шлема. Слой `Head origin` вычитает стартовую local-floor позу OpenXR, чтобы высота головы и физический сдвиг в комнате не смещали игровую камеру относительно anchor.
+
+Сохраняемые параметры лежат в `sun_fly_xr_config` и сбрасываются обычным механизмом версии проекта вместе с остальным localStorage.
+
+Основные поля:
+
+- `recenter_on_session_start` - при входе в VR текущая поза шлема становится нулём относительно HeroCamera.
+- `recenter_position` - убирает стартовый физический сдвиг и высоту local-floor.
+- `recenter_yaw` - делает текущий взгляд при входе forward-направлением игровой камеры.
+- `position_offset` / `yaw_offset` - ручная подстройка только для очков.
+- `stick_look_speed` / `stick_deadzone` - скорость и deadzone Quest-контроллеров.
+
+Кнопка `recenter now` перекалибровывает текущую позу шлема без изменения обычного `confCamera`.
 
 ## Диагностика 2026-05-11
 

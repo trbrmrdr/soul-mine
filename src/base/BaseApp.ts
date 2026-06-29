@@ -97,9 +97,9 @@ export class BaseApp {
         this.scene.add(this.mainGroup);
         // this.scene.add(new THREE.AxesHelper(5))
 
-        this.renderer = param.render ?? new THREE.WebGLRenderer({
+        this.renderer = param.render ?? this.createWebGLRenderer({
             antialias: param.antialias ?? true,
-            canvas: this.canvas
+            canvas: this.canvas,
         });
 
 
@@ -167,6 +167,35 @@ export class BaseApp {
         }
         elem.style.width = '100%';
         elem.style.height = '100%';
+    }
+
+    private createWebGLRenderer(param: { antialias: boolean; canvas: HTMLElement }) {
+        const canvas = param.canvas as HTMLCanvasElement;
+        const rendererParams: THREE.WebGLRendererParameters = {
+            antialias: param.antialias,
+            canvas,
+        };
+
+        if (canvas instanceof HTMLCanvasElement) {
+            const context = canvas.getContext("webgl2", {
+                alpha: true,
+                antialias: param.antialias,
+                depth: true,
+                failIfMajorPerformanceCaveat: false,
+                powerPreference: "high-performance",
+                premultipliedAlpha: true,
+                preserveDrawingBuffer: false,
+                stencil: false,
+                xrCompatible: true,
+            } as WebGLContextAttributes);
+
+            if (context) {
+                (rendererParams as any).context = context;
+                console.info("[BaseApp][webgl_context]", context.getContextAttributes());
+            }
+        }
+
+        return new THREE.WebGLRenderer(rendererParams);
     }
 
     private disposeTransformControlsSafely() {

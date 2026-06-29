@@ -46,6 +46,14 @@ import { fullScreen } from '../../helper/WebFunc';
 import { throws } from 'assert';
 import { SimTimeline, SimTimelineConfig } from './Debug/SimTimeline';
 import { SunFlyXRBridge, SunFlyXRFrameInput } from './XR/SunFlyXRBridge';
+import {
+	SUN_FLY_XR_CONFIG_KEY,
+	SunFlyXRConfig,
+	createSunFlyXRConfigDefaults,
+	normalizeSunFlyXRConfig,
+} from './XR/SunFlyXRConfig';
+import { SUN_FLY_XR_CAMERA_INFO, SUN_FLY_XR_CAMERA_MONITORS } from './XR/SunFlyXRGuiMeta';
+import { addConfigDescriptionList } from '../../base/tweakpane/TweakpaneTools';
 
 type MountainLine = any;
 const MountainsGUI = {
@@ -62,6 +70,25 @@ export default class SunFlyApp extends BaseApp {
 	private readonly _tmpDebugOrbitFocus = new Vector3();
 	private _xrBridge: SunFlyXRBridge | null = null;
 	private _xrPrevHeroCameraEnable: boolean | null = null;
+	private _xrConfig: SunFlyXRConfig = normalizeSunFlyXRConfig(options.Read(
+		SUN_FLY_XR_CONFIG_KEY,
+		createSunFlyXRConfigDefaults(),
+		true,
+	));
+	private readonly _xrCameraDebug: Record<string, number | string | boolean> = {
+		active: 0,
+		calibrated: 0,
+		local_x: 0,
+		local_y: 0,
+		local_z: 0,
+		origin_x: 0,
+		origin_y: 0,
+		origin_z: 0,
+		start_x: 0,
+		start_y: 0,
+		start_z: 0,
+		yaw_offset: 0,
+	};
 
 	_make_object = () => {
 		this.worldField = new WorldField();
@@ -147,6 +174,7 @@ export default class SunFlyApp extends BaseApp {
 			camera: this.perspectCamera,
 			buttonParent: this.div_click,
 		});
+		this._applyXrConfigToBridge();
 		// this.composer.addPass(new PencilLinesPass(this.scene, this.width, this.height))
 		// this.composer.addPass(new EffectPass())
 
@@ -290,6 +318,7 @@ export default class SunFlyApp extends BaseApp {
 		// 	this.secondView?.onWindowResize();
 		// });
 		this.hero?.initGUI()
+		this._initXrGUI();
 		this.skyBox?.initGUI()
 		this.cloudSkyBox?.initGUI()
 
@@ -708,7 +737,98 @@ export default class SunFlyApp extends BaseApp {
 		}
 		super.draw(elapsed, skipAnimation);
 		this.composer = prevComposer;
+		if (xrActive) {
+			this._xrBridge?.renderObserver(this.scene, frameCamera);
+		}
+		this._syncXrCameraDebug();
 
+	}
+
+	private _initXrGUI() {
+		const cameraConfig = this._xrConfig.camera;
+		const folder = options.gui.addFolder({
+			title: "Quest / XR",
+			expanded: false,
+		});
+		const onChange = () => {
+			this._saveXrConfig();
+		};
+
+		folder.addInput(cameraConfig, "enabled", { label: "enable" }).on("change", onChange);
+		folder.addInput(cameraConfig, "recenter_on_session_start", { label: "recenter_start" }).on("change", onChange);
+		folder.addButton({ title: "recenter now" }).on("click", () => {
+			this._xrBridge?.requestHeadRecenter();
+			this._syncXrCameraDebug();
+		});
+		addConfigDescriptionList({
+			folder,
+			expanded: false,
+			items: SUN_FLY_XR_CAMERA_INFO,
+			model: this._xrCameraDebug,
+			monitors: SUN_FLY_XR_CAMERA_MONITORS,
+		});
+
+		const originFolder = folder.addFolder({
+			title: "Head origin",
+			expanded: false,
+		});
+		originFolder.addInput(cameraConfig, "recenter_position", { label: "position" }).on("change", onChange);
+		originFolder.addInput(cameraConfig, "recenter_yaw", { label: "yaw" }).on("change", onChange);
+		originFolder.addInput(cameraConfig, "position_offset", {
+			label: "offset",
+			step: 0.01,
+		}).on("change", onChange);
+		originFolder.addInput(cameraConfig, "yaw_offset", {
+			label: "yaw_offset",
+			min: -Math.PI,
+			max: Math.PI,
+			step: 0.001,
+		}).on("change", onChange);
+
+		const inputFolder = folder.addFolder({
+			title: "Controllers",
+			expanded: false,
+		});
+		inputFolder.addInput(cameraConfig, "stick_look_speed", {
+			label: "look_speed",
+			min: 0,
+			max: 8,
+			step: 0.01,
+		}).on("change", onChange);
+		inputFolder.addInput(cameraConfig, "stick_deadzone", {
+			label: "deadzone",
+			min: 0,
+			max: 0.95,
+			step: 0.01,
+		}).on("change", onChange);
+	}
+
+	private _normalizeXrConfigInPlace() {
+		const next = normalizeSunFlyXRConfig(this._xrConfig);
+		const camera = this._xrConfig.camera;
+		camera.enabled = next.camera.enabled;
+		camera.recenter_on_session_start = next.camera.recenter_on_session_start;
+		camera.recenter_position = next.camera.recenter_position;
+		camera.recenter_yaw = next.camera.recenter_yaw;
+		camera.position_offset.copy(next.camera.position_offset);
+		camera.yaw_offset = next.camera.yaw_offset;
+		camera.stick_look_speed = next.camera.stick_look_speed;
+		camera.stick_deadzone = next.camera.stick_deadzone;
+	}
+
+	private _applyXrConfigToBridge() {
+		this._normalizeXrConfigInPlace();
+		this._xrBridge?.setCameraRigConfig(this._xrConfig.camera);
+	}
+
+	private _saveXrConfig() {
+		this._applyXrConfigToBridge();
+		options.Set(SUN_FLY_XR_CONFIG_KEY, this._xrConfig);
+		this._syncXrCameraDebug();
+	}
+
+	private _syncXrCameraDebug() {
+		this._xrBridge?.copyCameraRigDebugState(this._xrCameraDebug);
 	}
 }
 
