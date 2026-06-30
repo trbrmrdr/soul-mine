@@ -50,6 +50,7 @@ export type FieldNodeSample = {
     boundary_v: Vector3;
     total_v: Vector3;
     field_w: number;
+    flow_w: number;
     hold_w: number;
     drag_w: number;
 };
@@ -88,6 +89,7 @@ export class FieldNodeVolume {
         near_h: 0.4,
         hold_k: 0,
         hold_target_phi: 0,
+        flow_k: 0,
         block_k: 1,
         soft_depth: 0,
         stick_k: 0,
@@ -246,6 +248,7 @@ export class FieldNodeVolume {
             profile.near_h.toFixed(6),
             profile.hold_k.toFixed(6),
             profile.hold_target_phi.toFixed(6),
+            profile.flow_k.toFixed(6),
             profile.block_k.toFixed(6),
             profile.soft_depth.toFixed(6),
             profile.stick_k.toFixed(6),
@@ -514,6 +517,7 @@ export class FieldNodeVolume {
         ).sub(_tmpBoundaryBase);
 
         const fieldW = clamp01(sample.field_w);
+        const flowW = clamp01(fieldW * sample.flow_k);
         const holdW = clamp01(fieldW * sample.hold_k);
         const dragW = clamp01(fieldW * sample.drag_k);
         const fieldDistance = sample.phi - sample.hold_target_phi;
@@ -550,6 +554,7 @@ export class FieldNodeVolume {
             boundary_v: _tmpBoundary.clone(),
             total_v: _tmpTotal.clone(),
             field_w: fieldW,
+            flow_w: flowW,
             hold_w: holdW,
             drag_w: dragW,
         };
@@ -578,6 +583,7 @@ export class FieldNodeVolume {
         sample.boundary_w = computeNearFieldWeight(sample.phi, sample.near_h);
         sample.hold_k = profile.hold_k;
         sample.hold_target_phi = profile.hold_target_phi;
+        sample.flow_k = profile.flow_k;
         sample.block_k = profile.block_k;
         sample.soft_depth = profile.soft_depth;
         sample.stick_k = profile.stick_k;

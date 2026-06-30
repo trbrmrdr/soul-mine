@@ -56,6 +56,7 @@ export class HeroCameraCollisionSolver {
         near_h: 0.4,
         hold_k: 0,
         hold_target_phi: 0,
+        flow_k: 0,
         block_k: 1,
         soft_depth: 0,
         stick_k: 0,

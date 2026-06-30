@@ -71,10 +71,11 @@ export function updateHorizontalMotionState(
     delta: number,
     state: HeroHorizontalMotionState,
 ) {
+    const arcadeMove = conf.field.controller === "ARCADE_FLOW" ? conf.field.arcade.move : null;
     const hasDesired = desiredVelocity.lengthSq() > 0.0000001;
     const responseTime = hasDesired
-        ? Math.max(0.001, conf.move.acc_time)
-        : Math.max(0.001, conf.move.dec_time);
+        ? Math.max(0.001, arcadeMove?.acc_time ?? conf.move.acc_time)
+        : Math.max(0.001, arcadeMove?.dec_time ?? conf.move.dec_time);
     const moveBlend = 1 - Math.exp(-delta / responseTime);
 
     state.moveVelocity.lerp(desiredVelocity, moveBlend);
@@ -82,9 +83,11 @@ export function updateHorizontalMotionState(
         state.moveVelocity.set(0, 0, 0);
     }
 
-    const inertiaTime = Math.max(0.001, conf.body.inertia_t * conf.body.mass);
+    const inertiaTime = Math.max(0.001, (arcadeMove?.inertia_t ?? conf.body.inertia_t) * conf.body.mass);
     const inertiaBlendBase = 1 - Math.exp(-delta / inertiaTime);
-    const mediumDragBlend = clamp01(conf.field.drag_k * delta);
+    const mediumDragBlend = clamp01((conf.field.controller === "ARCADE_FLOW"
+        ? conf.field.arcade.surface.flow_drag_k
+        : conf.field.drag_k) * delta);
     const inertiaBlend = Math.max(inertiaBlendBase, mediumDragBlend);
 
     state.inertiaVelocity.lerp(_zeroVelocity, inertiaBlend);

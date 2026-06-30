@@ -1,0 +1,348 @@
+import { Vector3 } from "three";
+
+import { computeFieldHeightWeight, computeNearFieldWeight, FieldSample } from "./FieldSample";
+import type { NearFieldResponseState } from "./NearFieldResponse";
+
+export type ArcadeFlowResponseConfig = {
+    move: {
+        cruise_speed: number;
+        acc_time: number;
+        dec_time: number;
+        inertia_t: number;
+    };
+    capture: {
+        enter_speed: number;
+        full_speed: number;
+        capture_t: number;
+        release_t: number;
+        support_k: number;
+    };
+    layer: {
+        capture_layer: boolean;
+        target_phi: number;
+        hold_k: number;
+        hold_t: number;
+        acc_max: number;
+        escape_up_k: number;
+        escape_down_k: number;
+    };
+    surface: {
+        follow_k: number;
+        follow_t: number;
+        follow_acc_max: number;
+        slope_k: number;
+        boundary_k: number;
+        soft_depth: number;
+        pass_through_k: number;
+        flow_drag_k: number;
+        rest_speed: number;
+    };
+};
+
+export type ArcadeFlowResponseDebugState = {
+    active: boolean;
+    layer_active: boolean;
+    target_phi: number;
+    speed: number;
+    speed_w: number;
+    capture_w: number;
+    field_w: number;
+    flow_w: number;
+    normal_w: number;
+    field_d: number;
+    support_acc: number;
+    layer_acc: number;
+    follow_acc: number;
+    slope_acc: Vector3;
+    flow_acc: Vector3;
+    normal_acc: Vector3;
+    flow_v: Vector3;
+};
+
+export function createArcadeFlowResponseDebugState(): ArcadeFlowResponseDebugState {
+    return {
+        active: false,
+        layer_active: false,
+        target_phi: 0,
+        speed: 0,
+        speed_w: 0,
+        capture_w: 0,
+        field_w: 0,
+        flow_w: 0,
+        normal_w: 0,
+        field_d: 0,
+        support_acc: 0,
+        layer_acc: 0,
+        follow_acc: 0,
+        slope_acc: new Vector3(),
+        flow_acc: new Vector3(),
+        normal_acc: new Vector3(),
+        flow_v: new Vector3(),
+    };
+}
+
+const _normal = new Vector3();
+const _gravityNormal = new Vector3();
+const _gravityTangent = new Vector3();
+const _prevVelocity = new Vector3();
+const _nextVelocity = new Vector3();
+const _accel = new Vector3();
+const _flowDelta = new Vector3();
+const _normalDelta = new Vector3();
+const _slopeDelta = new Vector3();
+
+function clamp01(v: number) {
+    return Math.min(1, Math.max(0, v));
+}
+
+function clamp(value: number, min: number, max: number) {
+    return Math.min(max, Math.max(min, value));
+}
+
+function smoothstep(edge0: number, edge1: number, value: number) {
+    if (edge1 <= edge0) return value >= edge1 ? 1 : 0;
+    const t = clamp01((value - edge0) / (edge1 - edge0));
+    return t * t * (3 - 2 * t);
+}
+
+function expBlend(delta: number, responseTime: number, weight = 1) {
+    return clamp01((1 - Math.exp(-Math.max(0, delta) / Math.max(0.001, responseTime))) * clamp01(weight));
+}
+
+function computeContactWeight(phi: number, near_h: number, soft_depth: number) {
+    const contactBand = Math.max(0.01, Math.min(Math.max(0.0001, near_h) * 0.25, 0.08));
+    return clamp01(1 - Math.max(0, phi - Math.max(0, soft_depth)) / contactBand);
+}
+
+function clearResponseState(out: NearFieldResponseState) {
+    out.near = false;
+    out.in_contact = false;
+    out.inside = false;
+    out.on_surface = false;
+    out.penetrating = false;
+    out.grounded = false;
+    out.penetration_depth = 0;
+    out.boundary_w = 0;
+    out.contact_w = 0;
+    out.support_w = 0;
+    out.field_w = 0;
+    out.penetration_acc.set(0, 0, 0);
+    out.hold_acc.set(0, 0, 0);
+    out.boundary_acc.set(0, 0, 0);
+    out.stick_acc.set(0, 0, 0);
+    out.slope_acc.set(0, 0, 0);
+    out.contact_normal_acc.set(0, 0, 0);
+    out.contact_tangent_acc.set(0, 0, 0);
+}
+
+export function clearArcadeFlowDebugState(debug: ArcadeFlowResponseDebugState) {
+    debug.active = false;
+    debug.layer_active = false;
+    debug.target_phi = 0;
+    debug.speed = 0;
+    debug.speed_w = 0;
+    debug.capture_w = 0;
+    debug.field_w = 0;
+    debug.flow_w = 0;
+    debug.normal_w = 0;
+    debug.field_d = 0;
+    debug.support_acc = 0;
+    debug.layer_acc = 0;
+    debug.follow_acc = 0;
+    debug.slope_acc.set(0, 0, 0);
+    debug.flow_acc.set(0, 0, 0);
+    debug.normal_acc.set(0, 0, 0);
+    debug.flow_v.set(0, 0, 0);
+}
+
+export function solveArcadeFlowResponse(
+    position: Vector3,
+    velocity: Vector3,
+    field: FieldSample,
+    delta: number,
+    config: ArcadeFlowResponseConfig,
+    out: NearFieldResponseState,
+    debug: ArcadeFlowResponseDebugState,
+    motionVelocity: Vector3 = velocity,
+) {
+    const safeDelta = Math.max(0.0001, delta);
+    const nearH = Math.max(0.0001, field.near_h);
+    const fieldH = Math.max(0.0001, Number(field.field_h) || nearH);
+    const boundaryW = clamp01(
+        Number.isFinite(field.boundary_w) ? field.boundary_w : computeNearFieldWeight(field.phi, nearH),
+    );
+    const contactW = computeContactWeight(field.phi, nearH, config.surface.soft_depth);
+    const horizontalSpeed = Math.sqrt(motionVelocity.x * motionVelocity.x + motionVelocity.z * motionVelocity.z);
+    const speedW = smoothstep(
+        Math.max(0, config.capture.enter_speed),
+        Math.max(config.capture.enter_speed, config.capture.full_speed),
+        horizontalSpeed,
+    );
+
+    const ridePhi = Number.isFinite(field.hold_target_phi)
+        ? field.hold_target_phi
+        : config.layer.target_phi;
+    const fieldW = computeFieldHeightWeight(
+        field.phi,
+        fieldH,
+        field.field_curve,
+        field.field_curve_mode,
+    );
+    const captureTarget = fieldW * speedW;
+    const captureTime = captureTarget >= debug.capture_w
+        ? config.capture.capture_t
+        : config.capture.release_t;
+    const captureBlend = expBlend(safeDelta, captureTime);
+    debug.capture_w += (captureTarget - debug.capture_w) * captureBlend;
+    debug.capture_w = clamp01(debug.capture_w);
+
+    const flowW = debug.capture_w;
+    const layerHoldK = Math.max(0, config.layer.hold_k);
+    const normalW = clamp01(flowW * Math.min(1, layerHoldK));
+    const rideDistance = field.phi - ridePhi;
+    const boundaryK = clamp01(config.surface.boundary_k) * (1 - clamp01(config.surface.pass_through_k));
+    const dynamicSoftDepth = Math.max(0, config.surface.soft_depth)
+        + clamp01(config.surface.pass_through_k) * fieldH;
+    const penetrationDepth = Math.max(0, -dynamicSoftDepth - field.phi);
+
+    clearResponseState(out);
+    debug.active = flowW > 0.000001;
+    debug.layer_active = config.layer.capture_layer && debug.active;
+    debug.target_phi = ridePhi;
+    debug.speed = horizontalSpeed;
+    debug.speed_w = speedW;
+    debug.field_w = fieldW;
+    debug.flow_w = flowW;
+    debug.normal_w = normalW;
+    debug.field_d = rideDistance;
+    debug.support_acc = 0;
+    debug.layer_acc = 0;
+    debug.follow_acc = 0;
+    debug.slope_acc.set(0, 0, 0);
+    debug.flow_acc.set(0, 0, 0);
+    debug.normal_acc.set(0, 0, 0);
+    debug.flow_v.set(motionVelocity.x, 0, motionVelocity.z);
+
+    out.near = boundaryW > 0.000001 || fieldW > 0.000001;
+    out.in_contact = contactW > 0.000001 || penetrationDepth > 0.000001;
+    out.inside = field.phi < 0;
+    out.on_surface = Math.abs(field.phi) <= dynamicSoftDepth + Math.max(0.01, Math.min(nearH * 0.15, 0.05));
+    out.penetrating = penetrationDepth > 0.000001;
+    out.penetration_depth = penetrationDepth;
+    out.boundary_w = boundaryW;
+    out.contact_w = contactW;
+    out.support_w = flowW;
+    out.field_w = fieldW;
+
+    _prevVelocity.copy(velocity);
+    _nextVelocity.copy(velocity);
+    _flowDelta.set(0, 0, 0);
+    _normalDelta.set(0, 0, 0);
+    _slopeDelta.set(0, 0, 0);
+
+    _normal.copy(field.normal);
+    if (_normal.lengthSq() <= 0.000001) {
+        _normal.set(0, 1, 0);
+    } else {
+        _normal.normalize();
+    }
+
+    const normalY = Math.abs(_normal.y) > 0.05 ? _normal.y : (_normal.y < 0 ? -0.05 : 0.05);
+    const surfaceVerticalSpeed = -(
+        motionVelocity.x * _normal.x
+        + motionVelocity.z * _normal.z
+    ) / normalY;
+    debug.flow_v.y = surfaceVerticalSpeed;
+
+    if (flowW > 0.000001 && config.surface.follow_k > 0) {
+        let followDelta = (surfaceVerticalSpeed - _nextVelocity.y)
+            * expBlend(safeDelta, config.surface.follow_t, config.surface.follow_k * flowW);
+        if (followDelta < 0 && _nextVelocity.y > 0) {
+            followDelta *= 1 - clamp01(config.layer.escape_up_k);
+        } else if (followDelta > 0 && _nextVelocity.y < 0) {
+            followDelta *= 1 - clamp01(config.layer.escape_down_k);
+        }
+        const maxFollowDelta = Math.max(0, config.surface.follow_acc_max) * safeDelta;
+        followDelta = clamp(followDelta, -maxFollowDelta, maxFollowDelta);
+        _nextVelocity.y += followDelta;
+        _flowDelta.set(0, followDelta, 0);
+        debug.follow_acc = followDelta / safeDelta;
+    }
+
+    const gravityLen = field.gravity_v.length();
+    if (flowW > 0.000001 && gravityLen > 0.000001 && config.capture.support_k > 0) {
+        const upwardAcc = Math.max(0, -field.gravity_v.y) * Math.max(0, config.capture.support_k) * flowW;
+        if (upwardAcc > 0) {
+            const supportDelta = upwardAcc * safeDelta;
+            _nextVelocity.y += supportDelta;
+            _normalDelta.y += supportDelta;
+            debug.support_acc = upwardAcc;
+        }
+    }
+
+    if (normalW > 0.000001) {
+        const holdTime = Math.max(0.01, config.layer.hold_t);
+        const desiredNormalSpeed = clamp(
+            (-rideDistance * Math.max(0.001, layerHoldK)) / holdTime,
+            -Math.max(0.001, config.layer.acc_max),
+            Math.max(0.001, config.layer.acc_max),
+        );
+        let layerDelta = (desiredNormalSpeed - _nextVelocity.y) * expBlend(safeDelta, holdTime, normalW);
+        const maxLayerDelta = Math.max(0, config.layer.acc_max) * safeDelta;
+        layerDelta = clamp(layerDelta, -maxLayerDelta, maxLayerDelta);
+        if (layerDelta < 0 && _nextVelocity.y > 0) {
+            layerDelta *= 1 - clamp01(config.layer.escape_up_k);
+        } else if (layerDelta > 0 && _nextVelocity.y < 0) {
+            layerDelta *= 1 - clamp01(config.layer.escape_down_k);
+        }
+        _nextVelocity.y += layerDelta;
+        _normalDelta.y += layerDelta;
+        debug.layer_acc = layerDelta / safeDelta;
+    }
+
+    _gravityNormal.copy(_normal).multiplyScalar(field.gravity_v.dot(_normal));
+    _gravityTangent.copy(field.gravity_v).sub(_gravityNormal);
+    if (config.surface.slope_k > 0 && fieldW > 0.000001 && _gravityTangent.lengthSq() > 0.0000001) {
+        _slopeDelta.copy(_gravityTangent).multiplyScalar(
+            Math.max(0, config.surface.slope_k) * fieldW * safeDelta,
+        );
+        _nextVelocity.add(_slopeDelta);
+    }
+
+    if (flowW > 0.000001 && config.surface.flow_drag_k > 0) {
+        const dragBlend = clamp01(Math.max(0, config.surface.flow_drag_k) * flowW * safeDelta);
+        _nextVelocity.x += (field.flow_v.x - _nextVelocity.x) * dragBlend;
+        _nextVelocity.z += (field.flow_v.z - _nextVelocity.z) * dragBlend;
+    }
+
+    if (boundaryW > 0.000001 && boundaryK > 0 && field.phi <= dynamicSoftDepth && _nextVelocity.y < 0) {
+        const cancelDelta = -_nextVelocity.y * boundaryK * boundaryW;
+        _nextVelocity.y += cancelDelta;
+        out.boundary_acc.set(0, cancelDelta / safeDelta, 0);
+    }
+
+    if (penetrationDepth > 0 && boundaryK > 0) {
+        const correction = penetrationDepth * boundaryK;
+        position.y += correction;
+        out.penetration_acc.set(0, correction / safeDelta, 0);
+    }
+
+    velocity.copy(_nextVelocity);
+
+    debug.flow_acc.copy(_flowDelta).multiplyScalar(1 / safeDelta);
+    debug.normal_acc.copy(_normalDelta).multiplyScalar(1 / safeDelta);
+    debug.slope_acc.copy(_slopeDelta).multiplyScalar(1 / safeDelta);
+    out.hold_acc.copy(debug.normal_acc);
+    out.slope_acc.copy(debug.slope_acc);
+
+    _accel.copy(velocity).sub(_prevVelocity).multiplyScalar(1 / safeDelta);
+    out.contact_normal_acc.set(0, _accel.y, 0);
+    out.contact_tangent_acc.copy(_accel).sub(out.contact_normal_acc);
+
+    const groundedRestBand = Math.max(0.002, Math.min(nearH * 0.04, 0.016));
+    out.grounded = boundaryK > 0
+        && out.in_contact
+        && Math.abs(field.phi) <= dynamicSoftDepth + groundedRestBand
+        && Math.abs(velocity.y) <= Math.max(0.0001, config.surface.rest_speed);
+    return out;
+}

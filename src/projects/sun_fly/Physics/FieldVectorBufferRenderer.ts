@@ -537,10 +537,12 @@ export class FieldVectorBufferRenderer extends Group {
 
         nodes.forEach((node) => {
             const fieldW = clamp01(node.field_w);
+            const flowW = clamp01(node.flow_w);
             const holdW = clamp01(node.hold_w);
             _nodeColor.copy(node.inside ? _insideColor : _outsideColor)
                 .lerp(_surfaceColor, node.surface_w)
                 .lerp(_fieldWeightColor, fieldW * 0.85)
+                .lerp(_colorFlow, flowW * 0.5)
                 .lerp(_colorHold, holdW * 0.35);
             positions.push(node.position_local.x, node.position_local.y, node.position_local.z);
             colors.push(_nodeColor.r, _nodeColor.g, _nodeColor.b);
@@ -705,7 +707,7 @@ export class FieldVectorBufferRenderer extends Group {
     private _isNodeInVectorBand(node: FieldNodeSample, vectorBand: number, config: FieldVectorBufferConfig) {
         if (vectorBand <= 0) return true;
         if (Math.abs(node.phi) <= vectorBand) return true;
-        if ((config.show_hold || config.show_drag) && node.field_w > 0.000001) return true;
+        if ((config.show_flow || config.show_hold || config.show_drag) && node.field_w > 0.000001) return true;
         return false;
     }
 
@@ -805,8 +807,8 @@ export class FieldVectorBufferRenderer extends Group {
 
     private _shouldRenderHeroVector(key: string, config: FieldVectorBufferConfig) {
         if (key === "gravity") return config.show_gravity;
-        if (key === "flow" || key === "env") return config.show_flow;
-        if (key === "hold") return config.show_hold;
+        if (key === "flow" || key === "env" || key === "field_flow") return config.show_flow;
+        if (key === "hold" || key === "field_normal") return config.show_hold;
         if (key === "drag") return config.show_drag;
         if (key === "slope") return config.show_slope;
         if (key === "boundary" || key === "stick" || key === "contact_n" || key === "contact_t" || key === "penetration") {

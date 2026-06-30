@@ -15,6 +15,7 @@ export type FieldProfile = {
     near_h: number;
     hold_k: number;
     hold_target_phi: number;
+    flow_k: number;
     block_k: number;
     soft_depth: number;
     stick_k: number;
@@ -36,6 +37,7 @@ export type FieldSample = {
     boundary_w: number;
     hold_k: number;
     hold_target_phi: number;
+    flow_k: number;
     block_k: number;
     soft_depth: number;
     stick_k: number;
@@ -80,6 +82,7 @@ export function createFieldSample(): FieldSample {
         boundary_w: 1,
         hold_k: 0,
         hold_target_phi: 0,
+        flow_k: 0,
         block_k: 1,
         soft_depth: 0,
         stick_k: 0,

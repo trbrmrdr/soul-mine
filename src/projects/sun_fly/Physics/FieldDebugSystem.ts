@@ -46,6 +46,8 @@ type FieldDebugFocusRuntime = {
     layer_b: number;
     phi: number;
     field_w: number;
+    flow_w: number;
+    normal_w: number;
     hold_w: number;
     drag_w: number;
     field_d: number;
@@ -94,6 +96,8 @@ export class FieldDebugSystem extends Group {
         layer_b: 0,
         phi: 0,
         field_w: 0,
+        flow_w: 0,
+        normal_w: 0,
         hold_w: 0,
         drag_w: 0,
         field_d: 0,
@@ -469,14 +473,17 @@ export class FieldDebugSystem extends Group {
         const phi = focus?.field.phi ?? 0;
         const fieldW = focus?.contact.field_w ?? focus?.field.field_w ?? 0;
         const holdK = focus?.field.hold_k ?? 0;
+        const flowK = focus?.field.flow_k ?? 0;
         const dragK = focus?.field.drag_k ?? 0;
         const holdPhi = focus?.field.hold_target_phi ?? 0;
         const boundaryW = focus?.contact.boundary_w ?? focus?.field.boundary_w ?? 0;
         const supportW = focus?.contact.support_w ?? 0;
         this._focusRuntime.phi = phi;
         this._focusRuntime.field_w = fieldW;
-        this._focusRuntime.hold_w = fieldW * holdK;
-        this._focusRuntime.drag_w = fieldW * dragK;
+        this._focusRuntime.flow_w = focus?.runtime?.flow_w ?? fieldW * flowK;
+        this._focusRuntime.normal_w = focus?.runtime?.normal_w ?? fieldW * holdK;
+        this._focusRuntime.hold_w = focus?.runtime?.hold_w ?? fieldW * holdK;
+        this._focusRuntime.drag_w = focus?.runtime?.drag_w ?? fieldW * dragK;
         this._focusRuntime.field_d = phi - holdPhi;
         this._focusRuntime.boundary_w = boundaryW;
         this._focusRuntime.support_w = supportW;

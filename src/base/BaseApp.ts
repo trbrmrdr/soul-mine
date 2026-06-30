@@ -72,11 +72,36 @@ export class BaseApp {
     private _rafId: number | null = null
     private _hasStartedDraw = false
     private _usesRendererAnimationLoop = false
+    private _renderLoopPausedForInactivity = false
+    private _windowFocused = true
+    private _documentVisible = true
     private _lastAnimationLoopElapsed: number | null = null
     private readonly _onResize = () => { this.onWindowResize(); }
     private readonly _onMouseMove = (event: MouseEvent) => { this.mouseMove(event); }
     private readonly _onMouseDown = (event: MouseEvent) => { this.mouseMove(event, true); }
     private readonly _onMouseUp = (event: MouseEvent) => { this.mouseMove(event, false); }
+    private readonly _onVisibilityChange = () => {
+        this._documentVisible = this.readDocumentVisible();
+        this.syncRenderLoopActivity();
+    }
+    private readonly _onWindowFocus = () => {
+        this._windowFocused = true;
+        this.syncRenderLoopActivity();
+    }
+    private readonly _onWindowBlur = () => {
+        this._windowFocused = false;
+        this.keyboard?.resetInputState?.();
+        this.syncRenderLoopActivity();
+    }
+    private readonly _onPageShow = () => {
+        this._documentVisible = this.readDocumentVisible();
+        this._windowFocused = this.readWindowFocused();
+        this.syncRenderLoopActivity();
+    }
+    private readonly _onPageHide = () => {
+        this._documentVisible = false;
+        this.syncRenderLoopActivity();
+    }
     private readonly _onAnimationLoop = (time?: number) => {
         const elapsed = Number.isFinite(time) ? Number(time) * 0.001 : undefined;
         this._draw(true, elapsed);
@@ -212,6 +237,11 @@ export class BaseApp {
             window.removeEventListener('mousemove', this._onMouseMove);
             window.removeEventListener('mousedown', this._onMouseDown);
             window.removeEventListener('mouseup', this._onMouseUp);
+            document.removeEventListener('visibilitychange', this._onVisibilityChange);
+            window.removeEventListener('focus', this._onWindowFocus);
+            window.removeEventListener('blur', this._onWindowBlur);
+            window.removeEventListener('pageshow', this._onPageShow);
+            window.removeEventListener('pagehide', this._onPageHide);
             this._hasStartedDraw = false;
         }
 
@@ -344,6 +374,96 @@ export class BaseApp {
     }
 
     enableRender = true;
+    private readDocumentVisible() {
+        return document.visibilityState !== "hidden";
+    }
+
+    private readWindowFocused() {
+        return typeof document.hasFocus === "function" ? document.hasFocus() : true;
+    }
+
+    private getRenderLifecycleOptions() {
+        const lifecycle = this.options?.base?.renderLifecycle ?? {};
+        return {
+            pauseWhenHidden: lifecycle.pauseWhenHidden !== false,
+            pauseWhenBlurred: lifecycle.pauseWhenBlurred !== false,
+        };
+    }
+
+    protected isExternalAnimationSessionActive() {
+        return (this.renderer as any)?.xr?.isPresenting === true;
+    }
+
+    protected shouldPauseForPageInactivity() {
+        if (this.hasEditor) return false;
+        if (this.isExternalAnimationSessionActive()) return false;
+
+        const lifecycle = this.getRenderLifecycleOptions();
+        if (lifecycle.pauseWhenHidden && !this._documentVisible) return true;
+        if (lifecycle.pauseWhenBlurred && !this._windowFocused) return true;
+
+        return false;
+    }
+
+    private resetFrameClock() {
+        this._lastAnimationLoopElapsed = null;
+        this.delta = 0;
+        this.timer.getDelta();
+    }
+
+    private startRenderLoop() {
+        if (this.hasEditor || !this.enableRender) return;
+
+        const rendererAny = this.renderer as any;
+        if (rendererAny?.setAnimationLoop) {
+            if (this._usesRendererAnimationLoop) return;
+            this._usesRendererAnimationLoop = true;
+            this.resetFrameClock();
+            rendererAny.setAnimationLoop(this._onAnimationLoop);
+            return;
+        }
+
+        if (this._rafId == null) {
+            this.resetFrameClock();
+            this._rafId = requestAnimationFrame(() => this._draw());
+        }
+    }
+
+    private stopRenderLoopForInactivity() {
+        if (this._renderLoopPausedForInactivity) return;
+
+        this._renderLoopPausedForInactivity = true;
+        this.keyboard?.resetInputState?.();
+        this.resetFrameClock();
+
+        if (this._usesRendererAnimationLoop) {
+            const rendererAny = this.renderer as any;
+            rendererAny?.setAnimationLoop?.(null);
+            this._usesRendererAnimationLoop = false;
+        }
+
+        if (this._rafId != null) {
+            cancelAnimationFrame(this._rafId);
+            this._rafId = null;
+        }
+    }
+
+    private syncRenderLoopActivity() {
+        if (!this._hasStartedDraw || !this.enableRender) return;
+
+        if (this.shouldPauseForPageInactivity()) {
+            this.stopRenderLoopForInactivity();
+            return;
+        }
+
+        if (!this._renderLoopPausedForInactivity && (this._usesRendererAnimationLoop || this._rafId != null)) {
+            return;
+        }
+
+        this._renderLoopPausedForInactivity = false;
+        this.startRenderLoop();
+    }
+
     onWindowResize() {
         if (this.hasEditor) {
             const rect = this.canvas_editor.getBoundingClientRect();
@@ -409,19 +529,19 @@ export class BaseApp {
         window.addEventListener('mousemove', this._onMouseMove)
         window.addEventListener('mousedown', this._onMouseDown)
         window.addEventListener('mouseup', this._onMouseUp)
+        document.addEventListener('visibilitychange', this._onVisibilityChange);
+        window.addEventListener('focus', this._onWindowFocus);
+        window.addEventListener('blur', this._onWindowBlur);
+        window.addEventListener('pageshow', this._onPageShow);
+        window.addEventListener('pagehide', this._onPageHide);
         this.onWindowResize();
 
 
         this.updateDPos();
         if (!this.hasEditor) {
-            const rendererAny = this.renderer as any;
-            if (rendererAny?.setAnimationLoop) {
-                this._usesRendererAnimationLoop = true;
-                this._lastAnimationLoopElapsed = null;
-                rendererAny.setAnimationLoop(this._onAnimationLoop);
-            } else {
-                this.draw();
-            }
+            this._documentVisible = this.readDocumentVisible();
+            this._windowFocused = this.readWindowFocused();
+            this.syncRenderLoopActivity();
         }
     }
 
@@ -820,6 +940,10 @@ export class BaseApp {
     _draw(skipAnimation = false, animationElapsed?: number) {
         this._rafId = null;
         if (this.keyboard?.reload) return;
+        if (this.shouldPauseForPageInactivity()) {
+            this.stopRenderLoopForInactivity();
+            return;
+        }
         if (Safety.check() && this.enableRender) {
 
             const hasAnimationElapsed = Number.isFinite(animationElapsed);

@@ -1,6 +1,11 @@
 .tp-dfwv {
   z-index: 99999;
   position: fixed !important;
+  width: min(420px, calc(100vw - 16px)) !important;
+}
+
+.tp-dfwv .tp-lblv_v {
+  width: 190px;
 }
 
 ///Light

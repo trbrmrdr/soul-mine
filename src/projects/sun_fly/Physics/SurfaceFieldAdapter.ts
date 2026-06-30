@@ -47,6 +47,7 @@ export function sampleSurfaceField(
     out.boundary_w = computeNearFieldWeight(out.phi, out.near_h);
     out.hold_k = profile.hold_k;
     out.hold_target_phi = profile.hold_target_phi;
+    out.flow_k = profile.flow_k;
     out.block_k = profile.block_k;
     out.soft_depth = profile.soft_depth;
     out.stick_k = profile.stick_k;

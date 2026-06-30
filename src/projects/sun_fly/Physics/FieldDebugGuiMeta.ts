@@ -47,6 +47,8 @@ export const FIELD_DEBUG_FOCUS_MONITORS: MonitorListItem[] = [
     { key: "phi", label: "phi", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "field_d", label: "field_d", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "field_w", label: "field_w", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "flow_w", label: "flow_w", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "normal_w", label: "normal_w", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "hold_w", label: "hold_w", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "drag_w", label: "drag_w", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "boundary_w", label: "boundary_w", format: (v: number) => Number(v || 0).toFixed(3) },
@@ -134,15 +136,15 @@ export const FIELD_DEBUG_VECTOR_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "point_size",
-        desc: "Размер debug nodes sample-volume. Цвет nodes теперь показывает попадание в поток: чем выше `field_w`, тем ближе цвет к cyan/yellow.",
+        desc: "Размер debug nodes sample-volume. Цвет nodes показывает попадание в поле: cyan = `field_w`, purple = `flow_w`, yellow = `hold_w / normal_w`.",
     },
     {
         name: "nodes",
-        desc: "Показывает sample-точки поля. Это самый быстрый способ увидеть вязкую зону: яркая cyan/yellow область означает высокий `field_w / hold_w`.",
+        desc: "Показывает sample-точки поля. В ARCADE_FLOW область показывает потенциальную толщину поля, а фактический захват смотри по focus `flow_w / normal_w` и hero-векторам.",
     },
     {
         name: "gravity / flow / hold / drag",
-        desc: "`hold` показывает направление гравитационного колодца к центру слоя `hold_phi`. `drag` показывает вязкий поток среды только когда у поля есть `drag_k` и ненулевой `flow_v`.",
+        desc: "`flow` показывает carrier-flow и ARCADE surface-follow, `hold` показывает возврат к runtime-слою `ride_phi`, `drag` — вязкость среды.",
     },
     {
         name: "boundary / slope",

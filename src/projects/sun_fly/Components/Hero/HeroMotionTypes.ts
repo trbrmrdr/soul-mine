@@ -1,10 +1,12 @@
 import { Vector3 } from "three";
 
 import { Curve4, CurvePresetName } from "../../../../base/tweakpane/MotionCurve";
+import type { ArcadeFlowResponseConfig } from "../../Physics/ArcadeFlowResponse";
 import { FieldCurveMode, FieldSample } from "../../Physics/FieldSample";
 import { NearFieldResponseState } from "../../Physics/NearFieldResponse";
 
 export type MotionMode = "HERO_MOVE" | "WORLD_SCROLL";
+export type FieldControllerMode = "NEAR_FIELD" | "ARCADE_FLOW";
 
 export type GrassInteractionState = {
     position: Vector3;
@@ -24,6 +26,13 @@ export type HeroFieldDebugFocusState = {
     field: FieldSample;
     contact: NearFieldResponseState;
     vectors: HeroMotionDebugVector[];
+    runtime?: {
+        field_w: number;
+        flow_w: number;
+        normal_w: number;
+        hold_w: number;
+        drag_w: number;
+    };
 };
 
 export type HeroCameraMotionState = {
@@ -74,6 +83,7 @@ export type HeroMotionConfig = {
         align_h: number;
     };
     field: {
+        controller: FieldControllerMode;
         gravity: number;
         field_h: number;
         field_curve_mode: FieldCurveMode;
@@ -87,6 +97,7 @@ export type HeroMotionConfig = {
         stick_k: number;
         drag_k: number;
         friction_k: number;
+        arcade: ArcadeFlowResponseConfig;
     };
     move: {
         world_motion: MotionMode;
@@ -96,6 +107,12 @@ export type HeroMotionConfig = {
     };
     animation: {
         idle_speed: number;
+        land_height: number;
+        turn_speed: number;
+        turn_fast_speed: number;
+        turn_fast_angle: number;
+        bank_angle: number;
+        bank_smooth: number;
     };
     jump: {
         jump_1_h: number;

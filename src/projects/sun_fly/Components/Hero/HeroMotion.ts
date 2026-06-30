@@ -14,7 +14,18 @@ import {
 } from "../../../../base/tweakpane/MotionCurve";
 import { addConfigDescriptionList, addCustomBezierControl, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
 import { createNearFieldResponseState, solveNearFieldResponse } from "../../Physics/NearFieldResponse";
-import { createFieldSample, FieldCurveMode, FieldProfile, FieldSample } from "../../Physics/FieldSample";
+import {
+    clearArcadeFlowDebugState,
+    createArcadeFlowResponseDebugState,
+    solveArcadeFlowResponse,
+} from "../../Physics/ArcadeFlowResponse";
+import {
+    computeFieldHeightWeight,
+    createFieldSample,
+    FieldCurveMode,
+    FieldProfile,
+    FieldSample,
+} from "../../Physics/FieldSample";
 import { sampleSurfaceField } from "../../Physics/SurfaceFieldAdapter";
 import {
     createHeroVerticalStepResult,
@@ -29,6 +40,7 @@ import {
     HeroMotionAnimationState,
     HeroMotionConfig,
     HeroMotionDebugVector,
+    FieldControllerMode,
 } from "./HeroMotionTypes";
 
 export type {
@@ -37,6 +49,7 @@ export type {
     HeroMotionAnimationState,
     HeroMotionConfig,
     HeroMotionDebugVector,
+    FieldControllerMode,
     MotionMode,
 } from "./HeroMotionTypes";
 
@@ -112,6 +125,8 @@ export class HeroMotion {
         lift: new Vector3(),
         gravity: new Vector3(),
         slope: new Vector3(),
+        fieldFlow: new Vector3(),
+        fieldNormal: new Vector3(),
         dive: new Vector3(),
         drag: new Vector3(),
         penetration: new Vector3(),
@@ -125,9 +140,21 @@ export class HeroMotion {
     };
     private readonly _fieldInfoRuntime = {
         phi: 0,
+        target_phi: 0,
+        field_d: 0,
         field_w: 0,
+        flow_w: 0,
+        normal_w: 0,
         boundary_w: 0,
         hold_acc: 0,
+        flow_acc: 0,
+        speed: 0,
+        speed_w: 0,
+        capture_w: 0,
+        support_acc: 0,
+        layer_acc: 0,
+        follow_acc: 0,
+        slope_acc: 0,
     };
 
     private readonly _debugVectorList: HeroMotionDebugVector[] = [
@@ -141,6 +168,8 @@ export class HeroMotion {
         { key: "lift", vector: this._debugVectors.lift, color: "#ffe69b", radius: 0.0018 },
         { key: "gravity", vector: this._debugVectors.gravity, color: "#ff5c5c", radius: 0.0019 },
         { key: "slope", vector: this._debugVectors.slope, color: "#70e000", radius: 0.0019 },
+        { key: "field_flow", vector: this._debugVectors.fieldFlow, color: "#b744ff", radius: 0.0021 },
+        { key: "field_normal", vector: this._debugVectors.fieldNormal, color: "#facc15", radius: 0.0021 },
         { key: "dive", vector: this._debugVectors.dive, color: "#ff8a2b", radius: 0.0018 },
         { key: "drag", vector: this._debugVectors.drag, color: "#ff79c6", radius: 0.0016 },
         { key: "penetration", vector: this._debugVectors.penetration, color: "#ff4d6d", radius: 0.0018 },
@@ -162,11 +191,15 @@ export class HeroMotion {
         state: "idle" as HeroAnimationSpeedState,
         speed: 0,
         idle_speed: 0,
+        land_height: 0,
         moving: 0,
         speed01: 0,
         horizontal_speed: 0,
         vertical_speed: 0,
         height: 0,
+        turn_angle: 0,
+        turn_speed: 0,
+        bank: 0,
         yaw_speed: 0,
         yaw_source: "none",
         grounded: 1,
@@ -210,6 +243,9 @@ export class HeroMotion {
 
     private _motionFolder: FolderApi | null = null;
     private _interactionFolder: FolderApi | null = null;
+    private _nearFieldFolder: FolderApi | null = null;
+    private _legacyMoveFolder: FolderApi | null = null;
+    private _arcadeFlowFolder: FolderApi | null = null;
 
     private _fieldCurveControl: CustomBezierControl | null = null;
     private _jumpCurveControl: CustomBezierControl | null = null;
@@ -217,6 +253,9 @@ export class HeroMotion {
 
     private _modelYaw = 0;
     private _modelYawTarget = 0;
+    private _modelYawRate = 0;
+    private _modelTurnAngle = 0;
+    private _modelBank = 0;
     private _lastInteractionSurfaceHeight = Number.NaN;
     private _lastTakeoffPressId = 0;
     private _nextAirJumpAt = 0;
@@ -233,6 +272,8 @@ export class HeroMotion {
     private _diveHeld = false;
     private _diveHeldTime = 0;
     private _verticalVelocity = 0;
+    private _arcadeLayerActive = false;
+    private _arcadeLayerTargetPhi = 0;
     private readonly _surfaceFieldProfile: FieldProfile = {
         gravity_v: new Vector3(0, -1, 0),
         field_h: 0.4,
@@ -241,6 +282,7 @@ export class HeroMotion {
         near_h: 0.4,
         hold_k: 0.18,
         hold_target_phi: 0,
+        flow_k: 0,
         block_k: 1,
         soft_depth: 0,
         stick_k: 0,
@@ -249,6 +291,7 @@ export class HeroMotion {
     };
     private readonly _surfaceFieldSample = createFieldSample();
     private readonly _contactState = createNearFieldResponseState();
+    private readonly _arcadeFlowDebug = createArcadeFlowResponseDebugState();
 
     private _lastJumpLiftV = 0;
     private _lastLiftAccel = 0;
@@ -257,6 +300,8 @@ export class HeroMotion {
     private _lastDragAccel = 0;
     private readonly _lastPenetrationAccel = new Vector3();
     private readonly _lastHoldAccel = new Vector3();
+    private readonly _lastFieldFlowAccel = new Vector3();
+    private readonly _lastFieldNormalAccel = new Vector3();
     private readonly _lastBoundaryAccel = new Vector3();
     private readonly _lastStickAccel = new Vector3();
     private readonly _lastSlopeAccel = new Vector3();
@@ -265,7 +310,6 @@ export class HeroMotion {
     private readonly _verticalStepResult = createHeroVerticalStepResult();
 
     private readonly _flightImpulses: HeroFlightImpulse[] = [];
-    private readonly _modelTurnSmooth = 8;
     private readonly _surfaceTiltSmooth = 10;
     constructor() {
         const source = options.Read("confHero", this.conf, true);
@@ -331,6 +375,13 @@ export class HeroMotion {
             title: "Field",
             expanded: false,
         });
+        fieldFolder.addInput(this.conf.field, "controller", {
+            label: "controller",
+            options: {
+                NEAR_FIELD: "NEAR_FIELD",
+                ARCADE_FLOW: "ARCADE_FLOW",
+            },
+        }).on("change", onChange);
         fieldFolder.addInput(this.conf.field, "gravity", { label: "gravity", min: 0, max: 30, step: 0.001 }).on("change", onChange);
         fieldFolder.addInput(this.conf.field, "field_h", { label: "field_h", min: 0.001, max: 5, step: 0.001 }).on("change", onChange);
         fieldFolder.addInput(this.conf.field, "field_curve_mode", {
@@ -349,25 +400,30 @@ export class HeroMotion {
             labelCurve: "field_curve4",
             onChange,
         });
-        fieldFolder.addInput(this.conf.field, "hold_k", { label: "hold_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
-        fieldFolder.addInput(this.conf.field, "hold_target_phi", { label: "hold_phi", min: -5, max: 5, step: 0.001 }).on("change", onChange);
-        fieldFolder.addInput(this.conf.field, "block_k", { label: "block_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
-        fieldFolder.addInput(this.conf.field, "soft_depth", { label: "soft_depth", min: 0, max: 5, step: 0.001 }).on("change", onChange);
-        fieldFolder.addInput(this.conf.field, "stick_k", { label: "stick_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
-        fieldFolder.addInput(this.conf.field, "drag_k", { label: "drag_k", min: 0, max: 5, step: 0.001 }).on("change", onChange);
-        fieldFolder.addInput(this.conf.field, "friction_k", { label: "friction_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
         addConfigDescriptionList({
             folder: fieldFolder,
             expanded: false,
             model: this._fieldInfoRuntime,
             monitors: [
                 { key: "phi", label: "phi", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "target_phi", label: "target_phi", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "field_d", label: "field_d", format: (v: number) => Number(v || 0).toFixed(3) },
                 { key: "field_w", label: "field_w", format: (v: number) => Number(v || 0).toFixed(3) },
                 { key: "field_w", label: "field_w graph", view: "graph", min: 0, max: 1 },
+                { key: "flow_w", label: "flow_w", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "normal_w", label: "normal_w", format: (v: number) => Number(v || 0).toFixed(3) },
                 { key: "boundary_w", label: "boundary_w", format: (v: number) => Number(v || 0).toFixed(3) },
                 { key: "hold_acc", label: "hold_acc", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "flow_acc", label: "flow_acc", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "speed", label: "arcade_speed", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "speed_w", label: "speed_w", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "capture_w", label: "capture_w", format: (v: number) => Number(v || 0).toFixed(3) },
             ],
             items: [
+                {
+                    name: "controller",
+                    desc: "Выбор runtime-ответа поля. ARCADE_FLOW — основной казуальный поток у поверхности, NEAR_FIELD — простая legacy-модель.",
+                },
                 {
                     name: "gravity",
                     desc: "Сила гравитации текущего поля. Для земли сейчас направлена вниз, позже будет приходить из sampler-а пространства.",
@@ -384,41 +440,199 @@ export class HeroMotion {
                     name: "field_curve / field_curve4",
                     desc: "График плавности по высоте поля. X — нормированная близость к целевому слою, Y — итоговый field_w для hold/drag реакции.",
                 },
+            ],
+        });
+
+        this._nearFieldFolder = this._motionFolder.addFolder({
+            title: "Near field legacy",
+            expanded: false,
+        });
+        this._nearFieldFolder.addInput(this.conf.field, "hold_k", { label: "hold_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        this._nearFieldFolder.addInput(this.conf.field, "hold_target_phi", { label: "hold_phi", min: -5, max: 5, step: 0.001 }).on("change", onChange);
+        this._nearFieldFolder.addInput(this.conf.field, "block_k", { label: "block_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        this._nearFieldFolder.addInput(this.conf.field, "soft_depth", { label: "soft_depth", min: 0, max: 5, step: 0.001 }).on("change", onChange);
+        this._nearFieldFolder.addInput(this.conf.field, "stick_k", { label: "stick_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        this._nearFieldFolder.addInput(this.conf.field, "drag_k", { label: "drag_k", min: 0, max: 5, step: 0.001 }).on("change", onChange);
+        this._nearFieldFolder.addInput(this.conf.field, "friction_k", { label: "friction_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        addConfigDescriptionList({
+            folder: this._nearFieldFolder,
+            expanded: false,
+            items: [
                 {
-                    name: "hold_k",
-                    desc: "Коэффициент удержания в слое поля. Работает через field_h и field_curve, отдельно от жёсткости границы.",
+                    name: "hold_k / hold_phi",
+                    desc: "Legacy-удержание NEAR_FIELD: возврат к signed-distance слою. В ARCADE_FLOW не используется.",
                 },
                 {
-                    name: "hold_phi",
-                    desc: "Центр слоя удержания в signed-distance. 0 = поверхность, положительное значение = слой выше поверхности по нормали, отрицательное = слой внутри поля.",
+                    name: "block_k / soft_depth",
+                    desc: "Legacy-барьер поверхности. В ARCADE_FLOW есть отдельные `boundary_k`, `soft_depth`, `pass_through_k`.",
                 },
                 {
-                    name: "block_k",
-                    desc: "Жесткость барьера поля. 1 = поверхность почти не пропускает внутрь, 0 = барьер выключен.",
+                    name: "stick_k / drag_k / friction_k",
+                    desc: "Legacy-вязкость, прилипание и трение NEAR_FIELD. В ARCADE_FLOW заменены arcade surface-параметрами.",
+                },
+            ],
+        });
+
+        this._arcadeFlowFolder = this._motionFolder.addFolder({
+            title: "Arcade flow",
+            expanded: true,
+        });
+        const arcadeMoveFolder = this._arcadeFlowFolder.addFolder({
+            title: "Arcade move",
+            expanded: false,
+        });
+        arcadeMoveFolder.addInput(this.conf.field.arcade.move, "cruise_speed", { label: "cruise_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+        arcadeMoveFolder.addInput(this.conf.field.arcade.move, "acc_time", { label: "acc_time", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
+        arcadeMoveFolder.addInput(this.conf.field.arcade.move, "dec_time", { label: "dec_time", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
+        arcadeMoveFolder.addInput(this.conf.field.arcade.move, "inertia_t", { label: "inertia_t", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
+        addConfigDescriptionList({
+            folder: arcadeMoveFolder,
+            expanded: false,
+            items: [
+                {
+                    name: "cruise_speed",
+                    desc: "Горизонтальная скорость управления в ARCADE_FLOW. Именно она набирает `speed_w` для входа в поток.",
                 },
                 {
-                    name: "soft_depth",
-                    desc: "Допустимая глубина мягкого входа внутрь границы поля до жесткого выталкивания.",
+                    name: "acc_time / dec_time",
+                    desc: "Время разгона и отпускания arcade-скорости. Эти значения заменяют legacy Move acc/dec в режиме ARCADE_FLOW.",
                 },
                 {
-                    name: "stick_k",
-                    desc: "Legacy-гашение скорости отрыва от границы. Основное удержание слоя теперь задаёт hold_k.",
+                    name: "inertia_t",
+                    desc: "Время затухания накопленной горизонтальной инерции в ARCADE_FLOW.",
+                },
+            ],
+        });
+
+        const arcadeCaptureFolder = this._arcadeFlowFolder.addFolder({
+            title: "Arcade capture",
+            expanded: true,
+        });
+        arcadeCaptureFolder.addInput(this.conf.field.arcade.capture, "enter_speed", { label: "enter_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+        arcadeCaptureFolder.addInput(this.conf.field.arcade.capture, "full_speed", { label: "full_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+        arcadeCaptureFolder.addInput(this.conf.field.arcade.capture, "capture_t", { label: "capture_t", min: 0.001, max: 3, step: 0.001 }).on("change", onChange);
+        arcadeCaptureFolder.addInput(this.conf.field.arcade.capture, "release_t", { label: "release_t", min: 0.001, max: 3, step: 0.001 }).on("change", onChange);
+        arcadeCaptureFolder.addInput(this.conf.field.arcade.capture, "support_k", { label: "support_k", min: 0, max: 3, step: 0.001 }).on("change", onChange);
+        addConfigDescriptionList({
+            folder: arcadeCaptureFolder,
+            expanded: true,
+            model: this._fieldInfoRuntime,
+            monitors: [
+                { key: "speed", label: "speed", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "speed_w", label: "speed_w", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "capture_w", label: "capture_w", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "flow_w", label: "flow_w", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "support_acc", label: "support_acc", format: (v: number) => Number(v || 0).toFixed(3) },
+            ],
+            items: [
+                {
+                    name: "enter_speed / full_speed",
+                    desc: "Диапазон скорости, где птица входит в поток: ниже enter_speed поток почти не держит, к full_speed `speed_w` становится 1.",
                 },
                 {
-                    name: "drag_k",
-                    desc: "Сопротивление среды для накопленной инерции и вертикальной скорости относительно поля.",
+                    name: "capture_t / release_t",
+                    desc: "Сглаживание включения/выключения потока. Больше release_t — птицу дольше несёт после выхода из скорости или слоя.",
                 },
                 {
-                    name: "friction_k",
-                    desc: "Контактное трение по касательной поверхности во время соприкосновения.",
+                    name: "support_k",
+                    desc: "Поддержка против гравитации внутри потока. 1 примерно компенсирует gravity при полном `flow_w`, но не является жёстким потолком.",
+                },
+            ],
+        });
+
+        const arcadeLayerFolder = this._arcadeFlowFolder.addFolder({
+            title: "Arcade layer",
+            expanded: true,
+        });
+        arcadeLayerFolder.addInput(this.conf.field.arcade.layer, "capture_layer", { label: "capture_layer" }).on("change", onChange);
+        arcadeLayerFolder.addInput(this.conf.field.arcade.layer, "target_phi", { label: "target_phi", min: -5, max: 5, step: 0.001 }).on("change", onChange);
+        arcadeLayerFolder.addInput(this.conf.field.arcade.layer, "hold_k", { label: "hold_k", min: 0, max: 4, step: 0.001 }).on("change", onChange);
+        arcadeLayerFolder.addInput(this.conf.field.arcade.layer, "hold_t", { label: "hold_t", min: 0.01, max: 3, step: 0.001 }).on("change", onChange);
+        arcadeLayerFolder.addInput(this.conf.field.arcade.layer, "acc_max", { label: "acc_max", min: 0, max: 30, step: 0.001 }).on("change", onChange);
+        arcadeLayerFolder.addInput(this.conf.field.arcade.layer, "escape_up_k", { label: "escape_up", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        arcadeLayerFolder.addInput(this.conf.field.arcade.layer, "escape_down_k", { label: "escape_down", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        addConfigDescriptionList({
+            folder: arcadeLayerFolder,
+            expanded: true,
+            model: this._fieldInfoRuntime,
+            monitors: [
+                { key: "target_phi", label: "target_phi", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "field_d", label: "field_d", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "field_w", label: "field_w", view: "graph", min: 0, max: 1 },
+                { key: "normal_w", label: "normal_w", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "layer_acc", label: "layer_acc", format: (v: number) => Number(v || 0).toFixed(3) },
+            ],
+            items: [
+                {
+                    name: "capture_layer",
+                    desc: "Если включено, поток запоминает слой входа: птица летит по текущему offset над/под поверхностью. Если выключено, держится fixed `target_phi`.",
+                },
+                {
+                    name: "target_phi",
+                    desc: "Фиксированный центр слоя, если capture_layer выключен. 0 = граница поверхности, положительное значение = выше поверхности.",
+                },
+                {
+                    name: "hold_k / hold_t / acc_max",
+                    desc: "Мягкий возврат к выбранному слою. Это не барьер и не потолок: `acc_max` ограничивает силу, чтобы не было пружины.",
+                },
+                {
+                    name: "escape_up / escape_down",
+                    desc: "Насколько легко вырываться вверх или вниз из слоя. 1 = почти не мешать выходу, 0 = слой сильно возвращает.",
+                },
+            ],
+        });
+
+        const arcadeSurfaceFolder = this._arcadeFlowFolder.addFolder({
+            title: "Arcade surface",
+            expanded: true,
+        });
+        arcadeSurfaceFolder.addInput(this.conf.field.arcade.surface, "follow_k", { label: "follow_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        arcadeSurfaceFolder.addInput(this.conf.field.arcade.surface, "follow_t", { label: "follow_t", min: 0.01, max: 3, step: 0.001 }).on("change", onChange);
+        arcadeSurfaceFolder.addInput(this.conf.field.arcade.surface, "follow_acc_max", { label: "follow_acc_max", min: 0, max: 30, step: 0.001 }).on("change", onChange);
+        arcadeSurfaceFolder.addInput(this.conf.field.arcade.surface, "slope_k", { label: "slope_k", min: 0, max: 4, step: 0.001 }).on("change", onChange);
+        arcadeSurfaceFolder.addInput(this.conf.field.arcade.surface, "boundary_k", { label: "boundary_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        arcadeSurfaceFolder.addInput(this.conf.field.arcade.surface, "soft_depth", { label: "soft_depth", min: 0, max: 5, step: 0.001 }).on("change", onChange);
+        arcadeSurfaceFolder.addInput(this.conf.field.arcade.surface, "pass_through_k", { label: "pass_through", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        arcadeSurfaceFolder.addInput(this.conf.field.arcade.surface, "flow_drag_k", { label: "flow_drag", min: 0, max: 5, step: 0.001 }).on("change", onChange);
+        arcadeSurfaceFolder.addInput(this.conf.field.arcade.surface, "rest_speed", { label: "rest_speed", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        addConfigDescriptionList({
+            folder: arcadeSurfaceFolder,
+            expanded: true,
+            model: this._fieldInfoRuntime,
+            monitors: [
+                { key: "follow_acc", label: "follow_acc", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "slope_acc", label: "slope_acc", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "boundary_w", label: "boundary_w", format: (v: number) => Number(v || 0).toFixed(3) },
+            ],
+            items: [
+                {
+                    name: "follow_k / follow_t",
+                    desc: "Главная аркадная часть: скорость по XZ превращается в вертикальное следование форме горы. Это даёт ощущение полёта в потоке вдоль поверхности.",
+                },
+                {
+                    name: "follow_acc_max",
+                    desc: "Лимит ускорения follow-части. Уменьшай, если птицу колбасит на резких горках.",
+                },
+                {
+                    name: "slope_k",
+                    desc: "Касательный разгон от гравитации вдоль склона. Это будущая инерция спуска/подъёма, но мягкая и не обязательная.",
+                },
+                {
+                    name: "boundary_k / soft_depth / pass_through",
+                    desc: "Граница поля для Arcade. boundary_k=1 и pass_through=0 делают землю жёсткой; pass_through=1 готовит облака/планеты, через которые можно проходить.",
+                },
+                {
+                    name: "flow_drag / rest_speed",
+                    desc: "Вязкость потока и порог покоя у границы. Слишком большой flow_drag будет останавливать птицу.",
                 },
             ],
         });
 
         const moveFolder = this._motionFolder.addFolder({
-            title: "Move",
+            title: "Move legacy",
             expanded: false,
         });
+        this._legacyMoveFolder = moveFolder;
         moveFolder.addInput(this.conf.move, "world_motion", {
             label: "world_mode",
             options: {
@@ -539,6 +753,7 @@ export class HeroMotion {
             expanded: false,
         });
         this._interactionFolder.addInput(this.conf.interaction, "dpos", { label: "offset", step: 0.001 }).on("change", onChange);
+        this._syncControllerGuiVisibility();
     }
 
     refresh(save = true) {
@@ -546,8 +761,24 @@ export class HeroMotion {
         this._fieldCurveControl?.sync();
         this._jumpCurveControl?.sync();
         this._diveCurveControl?.sync();
+        this._syncControllerGuiVisibility();
         if (save) {
             this._saveConfig();
+        }
+    }
+
+    private _syncControllerGuiVisibility() {
+        if (this._nearFieldFolder) {
+            this._nearFieldFolder.hidden = this.conf.field.controller !== "NEAR_FIELD";
+            this._nearFieldFolder.disabled = this.conf.field.controller !== "NEAR_FIELD";
+        }
+        if (this._legacyMoveFolder) {
+            this._legacyMoveFolder.hidden = this.conf.field.controller === "ARCADE_FLOW";
+            this._legacyMoveFolder.disabled = this.conf.field.controller === "ARCADE_FLOW";
+        }
+        if (this._arcadeFlowFolder) {
+            this._arcadeFlowFolder.hidden = this.conf.field.controller !== "ARCADE_FLOW";
+            this._arcadeFlowFolder.disabled = this.conf.field.controller !== "ARCADE_FLOW";
         }
     }
 
@@ -577,6 +808,10 @@ export class HeroMotion {
 
     get modelYaw() {
         return this._modelYaw;
+    }
+
+    get modelBank() {
+        return this._modelBank;
     }
 
     get surfaceAlignQuaternion() {
@@ -616,6 +851,13 @@ export class HeroMotion {
             field: this._surfaceFieldSample,
             contact: this._contactState,
             vectors: this._debugVectorList,
+            runtime: this.conf.field.controller === "ARCADE_FLOW" ? {
+                field_w: this._fieldInfoRuntime.field_w,
+                flow_w: this._fieldInfoRuntime.flow_w,
+                normal_w: this._fieldInfoRuntime.normal_w,
+                hold_w: this._fieldInfoRuntime.normal_w,
+                drag_w: this._fieldInfoRuntime.flow_w * this.conf.field.arcade.surface.flow_drag_k,
+            } : undefined,
         };
     }
 
@@ -662,7 +904,7 @@ export class HeroMotion {
         this._resolveFieldContact(heroPos, fieldSample, delta);
 
         this._updateSurfaceTilt(normal, surfaceHeight, heroPos.y, delta);
-        this._updateModelYaw(morphMesh, delta);
+        this._updateModelYaw(delta);
         this._updateDebugVectors();
         this._updateAnimationState(delta);
 
@@ -728,6 +970,7 @@ export class HeroMotion {
                 align_h: 0.7,
             },
             field: {
+                controller: "NEAR_FIELD",
                 gravity: 3.8,
                 field_h: 0.4,
                 field_curve_mode: "CURVE",
@@ -741,6 +984,41 @@ export class HeroMotion {
                 stick_k: 0.18,
                 drag_k: 0.08,
                 friction_k: 0.18,
+                arcade: {
+                    move: {
+                        cruise_speed: 0.34,
+                        acc_time: 0.28,
+                        dec_time: 0.42,
+                        inertia_t: 0.72,
+                    },
+                    capture: {
+                        enter_speed: 0.12,
+                        full_speed: 0.32,
+                        capture_t: 0.16,
+                        release_t: 0.38,
+                        support_k: 0.92,
+                    },
+                    layer: {
+                        capture_layer: true,
+                        target_phi: 0.16,
+                        hold_k: 0.42,
+                        hold_t: 0.24,
+                        acc_max: 3.2,
+                        escape_up_k: 0.72,
+                        escape_down_k: 0.45,
+                    },
+                    surface: {
+                        follow_k: 0.7,
+                        follow_t: 0.16,
+                        follow_acc_max: 4.8,
+                        slope_k: 0.26,
+                        boundary_k: 1,
+                        soft_depth: 0,
+                        pass_through_k: 0,
+                        flow_drag_k: 0.05,
+                        rest_speed: 0.035,
+                    },
+                },
             },
             move: {
                 world_motion: "WORLD_SCROLL",
@@ -750,6 +1028,12 @@ export class HeroMotion {
             },
             animation: {
                 idle_speed: 0.18,
+                land_height: 0.12,
+                turn_speed: 2.6,
+                turn_fast_speed: 8.5,
+                turn_fast_angle: 2.1,
+                bank_angle: 0.28,
+                bank_smooth: 7,
             },
             jump: {
                 jump_1_h: 0.9,
@@ -794,6 +1078,9 @@ export class HeroMotion {
         }
 
         if (source?.field && typeof source.field === "object") {
+            if (source.field.controller != null) {
+                this.conf.field.controller = this._normalizeFieldControllerMode(source.field.controller);
+            }
             if (source.field.gravity != null) {
                 this.conf.field.gravity = Number(source.field.gravity);
             }
@@ -849,6 +1136,9 @@ export class HeroMotion {
             if (source.field.friction_k != null) {
                 this.conf.field.friction_k = Number(source.field.friction_k);
             }
+            if (source.field.arcade && typeof source.field.arcade === "object") {
+                this._applyArcadeFlowConfig(source.field.arcade);
+            }
         }
 
         if (source?.move && typeof source.move === "object") {
@@ -878,6 +1168,24 @@ export class HeroMotion {
         if (source?.animation && typeof source.animation === "object") {
             if (source.animation.idle_speed != null) {
                 this.conf.animation.idle_speed = Number(source.animation.idle_speed);
+            }
+            if (source.animation.land_height != null) {
+                this.conf.animation.land_height = Number(source.animation.land_height);
+            }
+            if (source.animation.turn_speed != null) {
+                this.conf.animation.turn_speed = Number(source.animation.turn_speed);
+            }
+            if (source.animation.turn_fast_speed != null) {
+                this.conf.animation.turn_fast_speed = Number(source.animation.turn_fast_speed);
+            }
+            if (source.animation.turn_fast_angle != null) {
+                this.conf.animation.turn_fast_angle = Number(source.animation.turn_fast_angle);
+            }
+            if (source.animation.bank_angle != null) {
+                this.conf.animation.bank_angle = Number(source.animation.bank_angle);
+            }
+            if (source.animation.bank_smooth != null) {
+                this.conf.animation.bank_smooth = Number(source.animation.bank_smooth);
             }
         }
 
@@ -977,6 +1285,7 @@ export class HeroMotion {
         this.conf.spawn.position.copy(objV3Get(this.conf.spawn.position));
         this.conf.can_fly = !!this.conf.can_fly;
         this.conf.surface.align_h = Math.max(0.001, this._readNumber(this.conf.surface?.align_h, 0.7));
+        this.conf.field.controller = this._normalizeFieldControllerMode(this.conf.field?.controller);
         this.conf.field.gravity = Math.max(0, this._readNumber(this.conf.field?.gravity, 3.8));
         this.conf.field.field_h = Math.max(0.001, this._readNumber(this.conf.field?.field_h ?? this.conf.field?.near_h, 0.4));
         this.conf.field.field_curve_mode = this._normalizeFieldCurveMode(this.conf.field?.field_curve_mode);
@@ -997,12 +1306,22 @@ export class HeroMotion {
         this.conf.field.stick_k = clamp01(this._readNumber(this.conf.field?.stick_k, 0.18));
         this.conf.field.drag_k = Math.max(0, this._readNumber(this.conf.field?.drag_k, 0.08));
         this.conf.field.friction_k = clamp01(this._readNumber(this.conf.field?.friction_k, 0.18));
+        this._normalizeArcadeFlowConfigInPlace();
 
         this.conf.move.world_motion = this.conf.move.world_motion === "HERO_MOVE" ? "HERO_MOVE" : "WORLD_SCROLL";
         this.conf.move.move_speed = Math.max(0, this._readNumber(this.conf.move.move_speed, 0.3));
         this.conf.move.acc_time = Math.max(0.001, this._readNumber(this.conf.move.acc_time, 0.35));
         this.conf.move.dec_time = Math.max(0.001, this._readNumber(this.conf.move.dec_time, 0.55));
         this.conf.animation.idle_speed = Math.max(0, this._readNumber(this.conf.animation?.idle_speed, 0.18));
+        this.conf.animation.land_height = Math.max(0, this._readNumber(this.conf.animation?.land_height, 0.12));
+        this.conf.animation.turn_speed = Math.max(0.01, this._readNumber(this.conf.animation?.turn_speed, 2.6));
+        this.conf.animation.turn_fast_speed = Math.max(
+            this.conf.animation.turn_speed,
+            this._readNumber(this.conf.animation?.turn_fast_speed, 8.5),
+        );
+        this.conf.animation.turn_fast_angle = Math.max(0.01, this._readNumber(this.conf.animation?.turn_fast_angle, 2.1));
+        this.conf.animation.bank_angle = Math.max(-1.2, Math.min(1.2, this._readNumber(this.conf.animation?.bank_angle, 0.28)));
+        this.conf.animation.bank_smooth = Math.max(0.01, this._readNumber(this.conf.animation?.bank_smooth, 7));
 
         this.conf.jump.jump_1_h = Math.max(0, this._readNumber(this.conf.jump.jump_1_h, 0.9));
         this.conf.jump.jump_2_h = Math.max(0, this._readNumber(this.conf.jump.jump_2_h, 0.78));
@@ -1027,6 +1346,121 @@ export class HeroMotion {
     private _readNumber(value: unknown, fallback: number) {
         const n = Number(value);
         return Number.isFinite(n) ? n : fallback;
+    }
+
+    private _normalizeFieldControllerMode(value: unknown): FieldControllerMode {
+        if (value === "ARCADE_FLOW") return "ARCADE_FLOW";
+        return "NEAR_FIELD";
+    }
+
+    private _applyArcadeFlowConfig(source: any) {
+        if (!source || typeof source !== "object") return;
+        const target = this.conf.field.arcade;
+        if (source.move && typeof source.move === "object") {
+            if (source.move.cruise_speed != null) target.move.cruise_speed = Number(source.move.cruise_speed);
+            if (source.move.acc_time != null) target.move.acc_time = Number(source.move.acc_time);
+            if (source.move.acc_t != null) target.move.acc_time = Number(source.move.acc_t);
+            if (source.move.dec_time != null) target.move.dec_time = Number(source.move.dec_time);
+            if (source.move.dec_t != null) target.move.dec_time = Number(source.move.dec_t);
+            if (source.move.inertia_t != null) target.move.inertia_t = Number(source.move.inertia_t);
+        }
+        if (source.capture && typeof source.capture === "object") {
+            if (source.capture.enter_speed != null) target.capture.enter_speed = Number(source.capture.enter_speed);
+            if (source.capture.full_speed != null) target.capture.full_speed = Number(source.capture.full_speed);
+            if (source.capture.capture_t != null) target.capture.capture_t = Number(source.capture.capture_t);
+            if (source.capture.release_t != null) target.capture.release_t = Number(source.capture.release_t);
+            if (source.capture.support_k != null) target.capture.support_k = Number(source.capture.support_k);
+        }
+        if (source.layer && typeof source.layer === "object") {
+            if (source.layer.capture_layer != null) target.layer.capture_layer = source.layer.capture_layer === true;
+            if (source.layer.target_phi != null) target.layer.target_phi = Number(source.layer.target_phi);
+            if (source.layer.hold_k != null) target.layer.hold_k = Number(source.layer.hold_k);
+            if (source.layer.hold_t != null) target.layer.hold_t = Number(source.layer.hold_t);
+            if (source.layer.acc_max != null) target.layer.acc_max = Number(source.layer.acc_max);
+            if (source.layer.escape_up_k != null) target.layer.escape_up_k = Number(source.layer.escape_up_k);
+            if (source.layer.escape_down_k != null) target.layer.escape_down_k = Number(source.layer.escape_down_k);
+        }
+        if (source.surface && typeof source.surface === "object") {
+            if (source.surface.follow_k != null) target.surface.follow_k = Number(source.surface.follow_k);
+            if (source.surface.follow_t != null) target.surface.follow_t = Number(source.surface.follow_t);
+            if (source.surface.follow_acc_max != null) target.surface.follow_acc_max = Number(source.surface.follow_acc_max);
+            if (source.surface.slope_k != null) target.surface.slope_k = Number(source.surface.slope_k);
+            if (source.surface.boundary_k != null) target.surface.boundary_k = Number(source.surface.boundary_k);
+            if (source.surface.soft_depth != null) target.surface.soft_depth = Number(source.surface.soft_depth);
+            if (source.surface.pass_through_k != null) target.surface.pass_through_k = Number(source.surface.pass_through_k);
+            if (source.surface.flow_drag_k != null) target.surface.flow_drag_k = Number(source.surface.flow_drag_k);
+            if (source.surface.rest_speed != null) target.surface.rest_speed = Number(source.surface.rest_speed);
+        }
+    }
+
+    private _normalizeArcadeFlowConfigInPlace() {
+        const arcade = this.conf.field.arcade ?? (this.conf.field.arcade = {
+            move: {
+                cruise_speed: 0.34,
+                acc_time: 0.28,
+                dec_time: 0.42,
+                inertia_t: 0.72,
+            },
+            capture: {
+                enter_speed: 0.12,
+                full_speed: 0.32,
+                capture_t: 0.16,
+                release_t: 0.38,
+                support_k: 0.92,
+            },
+            layer: {
+                capture_layer: true,
+                target_phi: 0.16,
+                hold_k: 0.42,
+                hold_t: 0.24,
+                acc_max: 3.2,
+                escape_up_k: 0.72,
+                escape_down_k: 0.45,
+            },
+            surface: {
+                follow_k: 0.7,
+                follow_t: 0.16,
+                follow_acc_max: 4.8,
+                slope_k: 0.26,
+                boundary_k: 1,
+                soft_depth: 0,
+                pass_through_k: 0,
+                flow_drag_k: 0.05,
+                rest_speed: 0.035,
+            },
+        });
+        arcade.move ??= {} as any;
+        arcade.move.cruise_speed = Math.max(0, this._readNumber(arcade.move.cruise_speed, 0.34));
+        arcade.move.acc_time = Math.max(0.001, this._readNumber(arcade.move.acc_time, 0.28));
+        arcade.move.dec_time = Math.max(0.001, this._readNumber(arcade.move.dec_time, 0.42));
+        arcade.move.inertia_t = Math.max(0.001, this._readNumber(arcade.move.inertia_t, 0.72));
+
+        arcade.capture ??= {} as any;
+        arcade.capture.enter_speed = Math.max(0, this._readNumber(arcade.capture.enter_speed, 0.12));
+        arcade.capture.full_speed = Math.max(arcade.capture.enter_speed, this._readNumber(arcade.capture.full_speed, 0.32));
+        arcade.capture.capture_t = Math.max(0.001, this._readNumber(arcade.capture.capture_t, 0.16));
+        arcade.capture.release_t = Math.max(0.001, this._readNumber(arcade.capture.release_t, 0.38));
+        arcade.capture.support_k = Math.max(0, this._readNumber(arcade.capture.support_k, 0.92));
+
+        arcade.layer ??= {} as any;
+        arcade.layer.capture_layer = arcade.layer.capture_layer !== false;
+        arcade.layer.target_phi = this._readNumber(arcade.layer.target_phi, 0.16);
+        arcade.layer.hold_k = Math.max(0, this._readNumber(arcade.layer.hold_k, 0.42));
+        arcade.layer.hold_t = Math.max(0.01, this._readNumber(arcade.layer.hold_t, 0.24));
+        arcade.layer.acc_max = Math.max(0, this._readNumber(arcade.layer.acc_max, 3.2));
+        arcade.layer.escape_up_k = clamp01(this._readNumber(arcade.layer.escape_up_k, 0.72));
+        arcade.layer.escape_down_k = clamp01(this._readNumber(arcade.layer.escape_down_k, 0.45));
+
+        arcade.surface ??= {} as any;
+        arcade.surface.follow_k = clamp01(this._readNumber(arcade.surface.follow_k, 0.7));
+        arcade.surface.follow_t = Math.max(0.01, this._readNumber(arcade.surface.follow_t, 0.16));
+        arcade.surface.follow_acc_max = Math.max(0, this._readNumber(arcade.surface.follow_acc_max, 4.8));
+        arcade.surface.slope_k = Math.max(0, this._readNumber(arcade.surface.slope_k, 0.26));
+        arcade.surface.boundary_k = clamp01(this._readNumber(arcade.surface.boundary_k, 1));
+        arcade.surface.soft_depth = Math.max(0, this._readNumber(arcade.surface.soft_depth, 0));
+        arcade.surface.pass_through_k = clamp01(this._readNumber(arcade.surface.pass_through_k, 0));
+        arcade.surface.flow_drag_k = Math.max(0, this._readNumber(arcade.surface.flow_drag_k, 0.05));
+        arcade.surface.rest_speed = Math.max(0, this._readNumber(arcade.surface.rest_speed, 0.035));
     }
 
     private _normalizePreset(value: unknown): CurvePresetName {
@@ -1133,6 +1567,8 @@ export class HeroMotion {
         if (result.groundedIdle) {
             this._lastPenetrationAccel.set(0, 0, 0);
             this._lastHoldAccel.set(0, 0, 0);
+            this._lastFieldFlowAccel.set(0, 0, 0);
+            this._lastFieldNormalAccel.set(0, 0, 0);
             this._lastBoundaryAccel.set(0, 0, 0);
             this._lastStickAccel.set(0, 0, 0);
             this._lastSlopeAccel.set(0, 0, 0);
@@ -1144,17 +1580,31 @@ export class HeroMotion {
 
     private _resolveFieldContact(heroPos: Vector3, fieldSample: FieldSample, delta: number) {
         const velocity = this._tmpRight.set(this._appliedMoveVelocity.x, this._verticalVelocity, this._appliedMoveVelocity.z);
-        solveNearFieldResponse(
-            heroPos,
-            velocity,
-            fieldSample,
-            delta,
-            {
-                mass: this.conf.body.mass,
-                contact_t: this.conf.body.contact_t,
-            },
-            this._contactState,
-        );
+        if (this.conf.field.controller === "ARCADE_FLOW") {
+            this._updateArcadeLayerTarget(fieldSample);
+            solveArcadeFlowResponse(
+                heroPos,
+                velocity,
+                fieldSample,
+                delta,
+                this.conf.field.arcade,
+                this._contactState,
+                this._arcadeFlowDebug,
+            );
+        } else {
+            solveNearFieldResponse(
+                heroPos,
+                velocity,
+                fieldSample,
+                delta,
+                {
+                    mass: this.conf.body.mass,
+                    contact_t: this.conf.body.contact_t,
+                },
+                this._contactState,
+            );
+            clearArcadeFlowDebugState(this._arcadeFlowDebug);
+        }
 
         this._verticalVelocity = velocity.y;
         this._inertiaVelocity.set(
@@ -1162,18 +1612,48 @@ export class HeroMotion {
             0,
             velocity.z - this._moveVelocity.z,
         );
+        this._appliedMoveVelocity.set(velocity.x, 0, velocity.z);
+        this._effectiveMoveVelocity
+            .copy(this._appliedMoveVelocity)
+            .add(this._surfaceFlowVelocity)
+            .add(this._environmentVelocity);
 
         this._lastPenetrationAccel.copy(this._contactState.penetration_acc);
         this._lastHoldAccel.copy(this._contactState.hold_acc);
+        if (this.conf.field.controller === "ARCADE_FLOW") {
+            this._lastFieldFlowAccel.copy(this._arcadeFlowDebug.flow_v);
+            this._lastFieldNormalAccel.copy(this._arcadeFlowDebug.normal_acc);
+        } else {
+            this._lastFieldFlowAccel.set(0, 0, 0);
+            this._lastFieldNormalAccel.copy(this._contactState.hold_acc);
+        }
         this._lastBoundaryAccel.copy(this._contactState.boundary_acc);
         this._lastStickAccel.copy(this._contactState.stick_acc);
         this._lastSlopeAccel.copy(this._contactState.slope_acc);
         this._lastContactNormalAccel.copy(this._contactState.contact_normal_acc);
         this._lastContactTangentAccel.copy(this._contactState.contact_tangent_acc);
         this._fieldInfoRuntime.phi = fieldSample.phi;
+        this._fieldInfoRuntime.target_phi = fieldSample.hold_target_phi;
+        this._fieldInfoRuntime.field_d = fieldSample.phi - fieldSample.hold_target_phi;
         this._fieldInfoRuntime.field_w = this._contactState.field_w;
+        this._fieldInfoRuntime.flow_w = this.conf.field.controller === "ARCADE_FLOW"
+            ? this._arcadeFlowDebug.flow_w
+            : 0;
+        this._fieldInfoRuntime.normal_w = this.conf.field.controller === "ARCADE_FLOW"
+            ? this._arcadeFlowDebug.normal_w
+            : this._contactState.field_w * this.conf.field.hold_k;
         this._fieldInfoRuntime.boundary_w = this._contactState.boundary_w;
         this._fieldInfoRuntime.hold_acc = this._contactState.hold_acc.length();
+        this._fieldInfoRuntime.flow_acc = this.conf.field.controller === "ARCADE_FLOW"
+            ? this._arcadeFlowDebug.flow_acc.length()
+            : 0;
+        this._fieldInfoRuntime.speed = this._arcadeFlowDebug.speed;
+        this._fieldInfoRuntime.speed_w = this._arcadeFlowDebug.speed_w;
+        this._fieldInfoRuntime.capture_w = this._arcadeFlowDebug.capture_w;
+        this._fieldInfoRuntime.support_acc = this._arcadeFlowDebug.support_acc;
+        this._fieldInfoRuntime.layer_acc = this._arcadeFlowDebug.layer_acc;
+        this._fieldInfoRuntime.follow_acc = this._arcadeFlowDebug.follow_acc;
+        this._fieldInfoRuntime.slope_acc = this._arcadeFlowDebug.slope_acc.length();
 
         this._isGrounded = this._contactState.grounded;
         if (this._isGrounded) {
@@ -1212,7 +1692,9 @@ export class HeroMotion {
         this._desiredMoveVelocity.set(0, 0, 0);
         if (!hasShift) return this._desiredMoveVelocity;
 
-        const speed = Math.max(0, this.conf.move.move_speed);
+        const speed = Math.max(0, this.conf.field.controller === "ARCADE_FLOW"
+            ? this.conf.field.arcade.move.cruise_speed
+            : this.conf.move.move_speed);
         if (inputDir.x !== 0) {
             this._desiredMoveVelocity.addScaledVector(this._getCameraRight(camera), inputDir.x * speed);
         }
@@ -1261,21 +1743,83 @@ export class HeroMotion {
         return this._environmentVelocity;
     }
 
+    private _getArcadeLayerTargetPhi() {
+        if (this.conf.field.controller !== "ARCADE_FLOW" || !this.conf.field.arcade.layer.capture_layer) {
+            return this.conf.field.arcade.layer.target_phi;
+        }
+        return this._arcadeLayerActive
+            ? this._arcadeLayerTargetPhi
+            : this.conf.field.arcade.layer.target_phi;
+    }
+
+    private _updateArcadeLayerTarget(fieldSample: FieldSample) {
+        const layer = this.conf.field.arcade.layer;
+        if (this.conf.field.controller !== "ARCADE_FLOW" || !layer.capture_layer) {
+            this._arcadeLayerActive = false;
+            this._arcadeLayerTargetPhi = layer.target_phi;
+            this._applyArcadeLayerTargetToSample(fieldSample, this._arcadeLayerTargetPhi);
+            return;
+        }
+
+        const speed = this._appliedMoveVelocity.length();
+        const speedReady = speed >= Math.max(0, this.conf.field.arcade.capture.enter_speed) * 0.75;
+        const fieldH = Math.max(0.0001, this.conf.field.field_h);
+        const inFieldBand = Math.abs(fieldSample.phi) <= fieldH || fieldSample.field_w > 0.000001;
+        if (!this._arcadeLayerActive && speedReady && inFieldBand) {
+            this._arcadeLayerTargetPhi = Math.max(-fieldH, Math.min(fieldH, fieldSample.phi));
+            this._arcadeLayerActive = true;
+        }
+
+        this._applyArcadeLayerTargetToSample(fieldSample, this._arcadeLayerTargetPhi);
+
+        if (
+            this._arcadeLayerActive
+            && this._arcadeFlowDebug.capture_w <= 0.000001
+            && !inFieldBand
+        ) {
+            this._arcadeLayerActive = false;
+            this._arcadeLayerTargetPhi = layer.target_phi;
+            this._applyArcadeLayerTargetToSample(fieldSample, this._arcadeLayerTargetPhi);
+        }
+    }
+
+    private _applyArcadeLayerTargetToSample(fieldSample: FieldSample, targetPhi: number) {
+        fieldSample.hold_target_phi = targetPhi;
+        fieldSample.field_w = computeFieldHeightWeight(
+            fieldSample.phi - targetPhi,
+            fieldSample.field_h,
+            fieldSample.field_curve,
+            fieldSample.field_curve_mode,
+        );
+    }
+
     private _getSurfaceFieldProfile() {
         this._surfaceFieldProfile.gravity_v.set(0, -Math.max(0, this.conf.field.gravity), 0);
         this._surfaceFieldProfile.field_h = this.conf.field.field_h;
         this._surfaceFieldProfile.field_curve_mode = this.conf.field.field_curve_mode;
         this._surfaceFieldProfile.field_curve = this.conf.field.field_curve;
         this._surfaceFieldProfile.near_h = this.conf.field.field_h;
-        this._surfaceFieldProfile.hold_k = this._diveHeld && !this._isGrounded
-            ? 0
-            : this.conf.field.hold_k;
-        this._surfaceFieldProfile.hold_target_phi = this.conf.field.hold_target_phi;
-        this._surfaceFieldProfile.block_k = this.conf.field.block_k;
-        this._surfaceFieldProfile.soft_depth = this.conf.field.soft_depth;
-        this._surfaceFieldProfile.stick_k = this.conf.field.stick_k;
-        this._surfaceFieldProfile.drag_k = this.conf.field.drag_k;
-        this._surfaceFieldProfile.friction_k = this.conf.field.friction_k;
+        if (this.conf.field.controller === "ARCADE_FLOW") {
+            this._surfaceFieldProfile.hold_k = this.conf.field.arcade.layer.hold_k;
+            this._surfaceFieldProfile.hold_target_phi = this._getArcadeLayerTargetPhi();
+            this._surfaceFieldProfile.flow_k = 1;
+            this._surfaceFieldProfile.block_k = this.conf.field.arcade.surface.boundary_k;
+            this._surfaceFieldProfile.soft_depth = this.conf.field.arcade.surface.soft_depth;
+            this._surfaceFieldProfile.stick_k = 0;
+            this._surfaceFieldProfile.drag_k = this.conf.field.arcade.surface.flow_drag_k;
+            this._surfaceFieldProfile.friction_k = 0;
+        } else {
+            this._surfaceFieldProfile.hold_k = this._diveHeld && !this._isGrounded
+                ? 0
+                : this.conf.field.hold_k;
+            this._surfaceFieldProfile.hold_target_phi = this.conf.field.hold_target_phi;
+            this._surfaceFieldProfile.flow_k = 0;
+            this._surfaceFieldProfile.block_k = this.conf.field.block_k;
+            this._surfaceFieldProfile.soft_depth = this.conf.field.soft_depth;
+            this._surfaceFieldProfile.stick_k = this.conf.field.stick_k;
+            this._surfaceFieldProfile.drag_k = this.conf.field.drag_k;
+            this._surfaceFieldProfile.friction_k = this.conf.field.friction_k;
+        }
         return this._surfaceFieldProfile;
     }
 
@@ -1328,8 +1872,8 @@ export class HeroMotion {
         this._currentUp.copy(this._worldUp).applyQuaternion(this._surfaceAlignQuaternion).normalize();
     }
 
-    private _updateModelYaw(morphMesh: MorphMesh, delta: number) {
-        const source = this._resolveModelYawCommand(morphMesh);
+    private _updateModelYaw(delta: number) {
+        const source = this._resolveModelYawCommand();
         if (source !== "none") {
             this._modelYawTarget = Math.atan2(this._yawCommandVelocity.x, this._yawCommandVelocity.z);
         }
@@ -1338,28 +1882,37 @@ export class HeroMotion {
         while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
         while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
 
-        const lerpK = Math.min(1, delta * this._modelTurnSmooth);
-        this._modelYaw += deltaYaw * lerpK;
+        const safeDelta = Math.max(0.0001, delta);
+        const absYaw = Math.abs(deltaYaw);
+        const fastAngle = Math.max(0.01, this.conf.animation.turn_fast_angle);
+        const turnT = clamp01(absYaw / fastAngle);
+        const turnSpeed = this.conf.animation.turn_speed
+            + (this.conf.animation.turn_fast_speed - this.conf.animation.turn_speed) * turnT;
+        const maxStep = Math.max(0.0001, turnSpeed) * safeDelta;
+        const yawStep = Math.max(-maxStep, Math.min(maxStep, deltaYaw));
+        this._modelYaw += yawStep;
+        this._modelYawRate = yawStep / safeDelta;
+        this._modelTurnAngle = deltaYaw;
+
+        const bankMax = this.conf.animation.bank_angle;
+        const bankT = Math.max(-1, Math.min(1, this._modelYawRate / Math.max(0.001, this.conf.animation.turn_fast_speed)));
+        const bankTarget = source === "none" ? 0 : -bankT * bankMax;
+        const bankBlend = 1 - Math.exp(-safeDelta * this.conf.animation.bank_smooth);
+        this._modelBank += (bankTarget - this._modelBank) * bankBlend;
+
+        this._animationRuntime.turn_angle = this._modelTurnAngle;
+        this._animationRuntime.turn_speed = this._modelYawRate;
+        this._animationRuntime.bank = this._modelBank;
     }
 
-    private _resolveModelYawCommand(morphMesh: MorphMesh) {
+    private _resolveModelYawCommand() {
         const minSpeed = this._getAnimationIdleSpeed();
-        this._yawCommandVelocity.copy(this._desiredMoveVelocity);
+        this._yawCommandVelocity.copy(this._effectiveMoveVelocity);
         this._yawCommandVelocity.y = 0;
         if (this._yawCommandVelocity.length() > minSpeed) {
             this._animationRuntime.yaw_speed = this._yawCommandVelocity.length();
-            this._animationRuntime.yaw_source = "input";
-            return "input";
-        }
-
-        this._yawCommandVelocity
-            .copy(this._getSurfaceFlowVelocity(morphMesh))
-            .add(this._sampleEnvironmentVelocity());
-        this._yawCommandVelocity.y = 0;
-        if (this._yawCommandVelocity.length() > minSpeed) {
-            this._animationRuntime.yaw_speed = this._yawCommandVelocity.length();
-            this._animationRuntime.yaw_source = "flow";
-            return "flow";
+            this._animationRuntime.yaw_source = "velocity";
+            return "velocity";
         }
 
         this._yawCommandVelocity.set(0, 0, 0);
@@ -1382,6 +1935,8 @@ export class HeroMotion {
         this._debugVectors.lift.copy(this._worldUp).multiplyScalar(this._lastLiftAccel * scale);
         this._debugVectors.gravity.copy(this._lastGravityVector).multiplyScalar(scale);
         this._debugVectors.slope.copy(this._lastSlopeAccel).multiplyScalar(scale);
+        this._debugVectors.fieldFlow.copy(this._lastFieldFlowAccel).multiplyScalar(scale);
+        this._debugVectors.fieldNormal.copy(this._lastFieldNormalAccel).multiplyScalar(scale);
         this._debugVectors.dive.copy(this._worldUp).multiplyScalar(-this._lastDiveAccel * scale);
         this._debugVectors.drag.copy(this._worldUp).multiplyScalar(this._lastDragAccel * scale);
         this._debugVectors.penetration.copy(this._lastPenetrationAccel).multiplyScalar(scale);
@@ -1399,17 +1954,23 @@ export class HeroMotion {
     }
 
     private _updateAnimationState(delta: number) {
-        const maxSpeed = Math.max(0.001, this.conf.move.move_speed);
+        const maxSpeed = Math.max(0.001, this.conf.field.controller === "ARCADE_FLOW"
+            ? this.conf.field.arcade.move.cruise_speed
+            : this.conf.move.move_speed);
         const appliedHorizontalSpeed = Math.max(0, this._appliedMoveVelocity.length());
         const horizontalSpeed = Math.max(0, this._effectiveMoveVelocity.length());
         const heightAboveSurface = Math.max(0, Number(this._fieldInfoRuntime.phi) || 0);
         const animationSpeed = horizontalSpeed;
         const idleSpeed = this._getAnimationIdleSpeed();
+        const landHeight = this._getAnimationLandHeight();
+        const withinLandingHeight = heightAboveSurface <= landHeight;
         const verticalSignal = this._verticalVelocity + this._lastJumpLiftV;
         const hasHorizontalInput = Math.abs(this._animationInputDir.x) > 0.001 || Math.abs(this._animationInputDir.z) > 0.001;
         const moving = animationSpeed > idleSpeed;
         const speed01 = Math.min(1, animationSpeed / maxSpeed);
-        const verticalTakeoffSignal = this._takeoffAnimTime > 0 || this._airImpulseAnimTime > 0;
+        const groundTakeoffSignal = this._takeoffAnimTime > 0;
+        const airImpulseSignal = this._airImpulseAnimTime > 0;
+        const verticalTakeoffSignal = groundTakeoffSignal || airImpulseSignal;
 
         if (verticalTakeoffSignal) {
             this._animationVerticalFlightActive = true;
@@ -1417,7 +1978,7 @@ export class HeroMotion {
 
         const verticalLanded = this._prevAnimationVerticalFlightActive
             && this._animationVerticalFlightActive
-            && this._isGrounded
+            && withinLandingHeight
             && !moving
             && !verticalTakeoffSignal;
         if (verticalLanded) {
@@ -1427,16 +1988,18 @@ export class HeroMotion {
         const startedMoving = moving && !this._prevAnimationMoving;
         const stoppedMoving = !moving && this._prevAnimationMoving;
         const verticalStarted = this._animationVerticalFlightActive && !this._prevAnimationVerticalFlightActive;
-        const airborneFlightHold = this._prevAnimationFlightActive && !moving && !this._isGrounded;
+        const airborneFlightHold = this._prevAnimationFlightActive && !moving && !withinLandingHeight;
         const flightActive = moving || this._animationVerticalFlightActive || airborneFlightHold;
-        const startedFlight = startedMoving || verticalStarted;
+        const speedStartedFlight = startedMoving && (!this._prevAnimationFlightActive || withinLandingHeight);
+        const groundVerticalStarted = verticalStarted && groundTakeoffSignal && withinLandingHeight;
+        const startedFlight = speedStartedFlight || groundVerticalStarted;
         const speedStoppedFlight = stoppedMoving
             && this._prevAnimationFlightActive
-            && this._isGrounded
+            && withinLandingHeight
             && !verticalTakeoffSignal;
         const groundedSpeedStop = this._prevAnimationFlightActive
             && !moving
-            && this._isGrounded
+            && withinLandingHeight
             && !verticalTakeoffSignal;
         const stoppedFlight = speedStoppedFlight || groundedSpeedStop || verticalLanded;
         const animationFlying = flightActive && !stoppedFlight;
@@ -1468,8 +2031,9 @@ export class HeroMotion {
         this._animationState.movingBackward = this._animationInputDir.z < -0.001;
         this._animationState.strafeLeft = this._animationInputDir.x < -0.001;
         this._animationState.strafeRight = this._animationInputDir.x > 0.001;
-        this._animationState.turnLeft = this._animationState.strafeLeft;
-        this._animationState.turnRight = this._animationState.strafeRight;
+        const turnRoleSpeed = Math.max(0.15, this.conf.animation.turn_speed * 0.35);
+        this._animationState.turnLeft = animationFlying && this._modelYawRate < -turnRoleSpeed;
+        this._animationState.turnRight = animationFlying && this._modelYawRate > turnRoleSpeed;
         this._animationState.landed = stoppedFlight;
         this._animationState.leftGround = startedFlight;
         this._animationState.moving = moving;
@@ -1485,6 +2049,7 @@ export class HeroMotion {
         this._animationState.airTime = this._airTime;
         this._animationRuntime.state = speedState;
         this._animationRuntime.speed = animationSpeed;
+        this._animationRuntime.land_height = landHeight;
         this._animationRuntime.horizontal_speed = horizontalSpeed;
         this._animationRuntime.vertical_speed = verticalSignal;
         this._animationRuntime.height = heightAboveSurface;
@@ -1503,6 +2068,10 @@ export class HeroMotion {
 
     private _getAnimationIdleSpeed() {
         return Math.max(0, this._readNumber(this.conf.animation?.idle_speed, 0.18));
+    }
+
+    private _getAnimationLandHeight() {
+        return Math.max(0, this._readNumber(this.conf.animation?.land_height, 0.12));
     }
 
     getFieldProfile() {

@@ -54,6 +54,11 @@ export default class BaseOptions {
             circle_s: 1,
         },
 
+        renderLifecycle: {
+            pauseWhenHidden: true,
+            pauseWhenBlurred: true,
+        },
+
         objectColor: '#93deea',
         backColor: '#928282',
     }
