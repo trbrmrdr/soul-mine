@@ -1,0 +1,574 @@
+import { FolderApi } from "tweakpane";
+
+import { addConfigDebugToggle, addConfigDescriptionList, addCustomBezierControl, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
+import { HeroMotionConfig } from "./HeroMotionTypes";
+
+type HeroMotionGuiRuntime = Record<string, any>;
+
+type InitHeroMotionGuiArgs = {
+    rootFolder: FolderApi;
+    worldModeFolder?: FolderApi;
+    conf: HeroMotionConfig;
+    fieldInfoRuntime: HeroMotionGuiRuntime;
+    speedInfoRuntime: HeroMotionGuiRuntime;
+    onChange: () => void;
+};
+
+export type HeroMotionGuiHandles = {
+    motionFolder: FolderApi;
+    fieldRootFolder: FolderApi;
+    interactionFolder: FolderApi;
+    bodyFolder: FolderApi;
+    nearFieldFolder: FolderApi;
+    legacyMoveFolder: FolderApi;
+    arcadeFlowFolder: FolderApi;
+    speedFolder: FolderApi;
+    worldModeFolder: FolderApi;
+    fieldCurveControl: CustomBezierControl;
+    jumpCurveControl: CustomBezierControl;
+    diveCurveControl: CustomBezierControl;
+};
+
+export function initHeroMotionGui({
+    rootFolder,
+    worldModeFolder,
+    conf,
+    fieldInfoRuntime,
+    speedInfoRuntime,
+    onChange,
+}: InitHeroMotionGuiArgs): HeroMotionGuiHandles {
+    const motionFolder = rootFolder.addFolder({
+        title: "Character motion",
+        expanded: false,
+    });
+    const fieldRootFolder = rootFolder.addFolder({
+        title: "Space field",
+        expanded: false,
+    });
+
+    const addSeparator = (target: FolderApi) => {
+        (target as any).addSeparator?.();
+    };
+
+    addConfigDescriptionList({
+        folder: motionFolder,
+        expanded: false,
+        items: [
+            {
+                name: "D",
+                desc: "Header-кнопка debug preview. Показывает surface probe и motion-векторы героя в сцене, состояние сохраняется в confHero.debug.motion.",
+            },
+        ],
+    });
+    addConfigDebugToggle({
+        folder: motionFolder,
+        model: conf.debug as unknown as Record<string, any>,
+        key: "motion",
+        title: "D",
+        tooltip: "Motion debug vectors",
+        onChange,
+    });
+
+    const capabilityFolder = motionFolder.addFolder({
+        title: "Capability",
+        expanded: false,
+    });
+    capabilityFolder.addInput(conf, "can_fly", { label: "can_fly" }).on("change", onChange);
+    capabilityFolder.addInput(conf.surface, "align_h", { label: "align_h", min: 0.001, max: 8, step: 0.001 }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: capabilityFolder,
+        expanded: false,
+        items: [
+            {
+                name: "can_fly",
+                desc: "Временный capability-флаг птицы: разрешает воздушный повторный подъём и hover. Позже заменим на locomotion mode для разных персонажей.",
+            },
+            {
+                name: "align_h",
+                desc: "Высота (h), в пределах которой наклон героя плавно смешивается: у земли 100% нормали поверхности, выше h — 0%.",
+            },
+        ],
+    });
+
+    const speedFolder = motionFolder.addFolder({
+        title: "Speed",
+        expanded: true,
+    });
+    speedFolder.addInput(conf.field.arcade.move, "cruise_speed", { label: "cruise_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+    speedFolder.addInput(conf.field.arcade.move, "acc_time", { label: "acc_time", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
+    speedFolder.addInput(conf.field.arcade.move, "dec_time", { label: "dec_time", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
+    speedFolder.addInput(conf.field.arcade.move, "inertia_t", { label: "inertia_t", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: speedFolder,
+        expanded: false,
+        model: speedInfoRuntime,
+        monitors: [
+            { key: "target_speed", label: "target", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "input_speed", label: "input", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "inertia_speed", label: "inertia", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "self_speed", label: "self", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "carrier_speed", label: "carrier", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "effective_speed", label: "effective", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "effective_speed", label: "effective graph", view: "graph", min: 0, max: 2 },
+            { key: "speed01", label: "speed01", format: (v: number) => Number(v || 0).toFixed(3) },
+        ],
+        items: [
+            {
+                name: "cruise_speed",
+                desc: "Целевая горизонтальная скорость собственного input-движения героя. Поле и MorphMesh только читают итоговую скорость, но не задают этот параметр.",
+            },
+            {
+                name: "acc_time / dec_time",
+                desc: "Время разгона к target и отпускания к нулю после снятия input. Эти значения сейчас используются основным ARCADE_FLOW движением.",
+            },
+            {
+                name: "inertia_t",
+                desc: "Время затухания накопленной горизонтальной инерции после реакции поля/контакта.",
+            },
+            {
+                name: "target/input/self/carrier/effective",
+                desc: "target — желаемая скорость от input; input — сглаженная команда; self — собственная скорость героя; carrier — скорость MorphMesh/WorldField; effective — self + carrier + environment.",
+            },
+        ],
+    });
+
+    const bodyFolder = fieldRootFolder.addFolder({
+        title: "Body legacy",
+        expanded: false,
+    });
+    bodyFolder.addInput(conf.body, "mass", { label: "mass", min: 0.01, max: 100, step: 0.001 }).on("change", onChange);
+    bodyFolder.addInput(conf.body, "contact_t", { label: "contact_t", min: 0.001, max: 2, step: 0.001 }).on("change", onChange);
+    bodyFolder.addInput(conf.body, "inertia_t", { label: "inertia_t", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: bodyFolder,
+        expanded: false,
+        items: [
+            {
+                name: "mass",
+                desc: "Legacy-параметр тела для NEAR_FIELD. В ARCADE_FLOW почти не управляет ощущением веса птицы.",
+            },
+            {
+                name: "contact_t",
+                desc: "Legacy-время сглаживания контактного ответа NEAR_FIELD.",
+            },
+            {
+                name: "inertia_t",
+                desc: "Fallback legacy-инерция. В ARCADE_FLOW используется `Motion / Speed / inertia_t`.",
+            },
+        ],
+    });
+
+    initWorldModeGUI(worldModeFolder ?? motionFolder, conf, onChange);
+
+    const fieldFolder = fieldRootFolder.addFolder({
+        title: "Field",
+        expanded: false,
+    });
+    fieldFolder.addInput(conf.field, "controller", {
+        label: "controller",
+        options: {
+            NEAR_FIELD: "NEAR_FIELD",
+            ARCADE_FLOW: "ARCADE_FLOW",
+        },
+    }).on("change", onChange);
+    fieldFolder.addInput(conf.field, "gravity", { label: "gravity", min: 0, max: 30, step: 0.001 }).on("change", onChange);
+    fieldFolder.addInput(conf.field, "field_h", { label: "field_h", min: 0.001, max: 5, step: 0.001 }).on("change", onChange);
+    fieldFolder.addInput(conf.field, "field_curve_mode", {
+        label: "field_mode",
+        options: {
+            CONSTANT: "CONSTANT",
+            CURVE: "CURVE",
+        },
+    }).on("change", onChange);
+    const fieldCurveControl = addCustomBezierControl({
+        folder: fieldFolder,
+        model: conf.field as unknown as Record<string, any>,
+        curveKey: "field_curve",
+        presetKey: "field_curve_preset",
+        labelPreset: "field_curve",
+        labelCurve: "field_curve4",
+        onChange,
+    });
+    addConfigDescriptionList({
+        folder: fieldFolder,
+        expanded: false,
+        model: fieldInfoRuntime,
+        monitors: [
+            { key: "phi", label: "phi", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "target_phi", label: "ride_phi", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "field_d", label: "ride_d", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "field_w", label: "field_w", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "field_w", label: "field_w graph", view: "graph", min: 0, max: 1 },
+            { key: "flow_w", label: "flow_w", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "normal_w", label: "normal_w", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "boundary_w", label: "boundary_w", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "hold_acc", label: "hold_acc", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "flow_acc", label: "flow_acc", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "speed", label: "arcade_rel_speed", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "speed_w", label: "speed_w", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "capture_w", label: "capture_w", format: (v: number) => Number(v || 0).toFixed(3) },
+        ],
+        items: [
+            {
+                name: "controller",
+                desc: "Выбор runtime-ответа поля. ARCADE_FLOW — основной казуальный поток у поверхности, NEAR_FIELD — простая legacy-модель.",
+            },
+            {
+                name: "gravity",
+                desc: "Сила гравитации текущего поля. Для земли сейчас направлена вниз, позже будет приходить из sampler-а пространства.",
+            },
+            {
+                name: "field_h",
+                desc: "Высота/толщина активного поля вокруг границы. Если на подъезде к горе поток ловит поздно, первым проверяй `field_h`: вне этой высоты `field_w=0` и Arcade не ведёт по поверхности.",
+            },
+            {
+                name: "field_mode",
+                desc: "CONSTANT делает field_w равным 1 внутри высоты поля и 0 за её краем. В ARCADE_FLOW поле считается от поверхности: t=1-|phi|/field_h. Runtime-слой смотри по ride_phi/ride_d.",
+            },
+            {
+                name: "field_curve / field_curve4",
+                desc: "График плавности по высоте поля. X — нормированная близость к поверхности внутри field_h, Y — итоговый field_w для реакции поля.",
+            },
+        ],
+    });
+
+    const nearFieldFolder = fieldRootFolder.addFolder({
+        title: "Near field legacy",
+        expanded: false,
+    });
+    nearFieldFolder.addInput(conf.field, "hold_k", { label: "hold_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+    nearFieldFolder.addInput(conf.field, "hold_target_phi", { label: "hold_phi", min: -5, max: 5, step: 0.001 }).on("change", onChange);
+    nearFieldFolder.addInput(conf.field, "block_k", { label: "block_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+    nearFieldFolder.addInput(conf.field, "soft_depth", { label: "soft_depth", min: 0, max: 5, step: 0.001 }).on("change", onChange);
+    nearFieldFolder.addInput(conf.field, "stick_k", { label: "stick_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+    nearFieldFolder.addInput(conf.field, "drag_k", { label: "drag_k", min: 0, max: 5, step: 0.001 }).on("change", onChange);
+    nearFieldFolder.addInput(conf.field, "friction_k", { label: "friction_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: nearFieldFolder,
+        expanded: false,
+        items: [
+            {
+                name: "hold_k / hold_phi",
+                desc: "Legacy-удержание NEAR_FIELD: возврат к signed-distance слою. В ARCADE_FLOW не используется.",
+            },
+            {
+                name: "block_k / soft_depth",
+                desc: "Legacy-барьер поверхности. В ARCADE_FLOW есть отдельные `boundary_k`, `soft_depth`, `pass_through_k`.",
+            },
+            {
+                name: "stick_k / drag_k / friction_k",
+                desc: "Legacy-вязкость, прилипание и трение NEAR_FIELD. В ARCADE_FLOW заменены arcade surface-параметрами.",
+            },
+        ],
+    });
+
+    const arcadeFlowFolder = fieldRootFolder.addFolder({
+        title: "Arcade flow",
+        expanded: true,
+    });
+    const arcadeCaptureFolder = arcadeFlowFolder.addFolder({
+        title: "Arcade capture",
+        expanded: true,
+    });
+    arcadeCaptureFolder.addInput(conf.field.arcade.capture, "enter_speed", { label: "enter_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+    arcadeCaptureFolder.addInput(conf.field.arcade.capture, "full_speed", { label: "full_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+    addSeparator(arcadeCaptureFolder);
+    arcadeCaptureFolder.addInput(conf.field.arcade.capture, "capture_t", { label: "capture_t", min: 0.001, max: 3, step: 0.001 }).on("change", onChange);
+    arcadeCaptureFolder.addInput(conf.field.arcade.capture, "release_t", { label: "release_t", min: 0.001, max: 3, step: 0.001 }).on("change", onChange);
+    addSeparator(arcadeCaptureFolder);
+    arcadeCaptureFolder.addInput(conf.field.arcade.capture, "support_k", { label: "support_k", min: 0, max: 3, step: 0.001 }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: arcadeCaptureFolder,
+        expanded: true,
+        model: fieldInfoRuntime,
+        monitors: [
+            { key: "field_w", label: "field_w", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "field_w", label: "field_w graph", view: "graph", min: 0, max: 1 },
+            { key: "speed", label: "rel_speed", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "speed_w", label: "speed_w", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "capture_w", label: "capture_w", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "capture_w", label: "capture_w graph", view: "graph", min: 0, max: 1 },
+            { key: "flow_w", label: "flow_w", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "support_acc", label: "support_acc", format: (v: number) => Number(v || 0).toFixed(3) },
+        ],
+        items: [
+            {
+                name: "enter_speed / full_speed",
+                desc: "`speed_w = smoothstep(enter_speed, full_speed, rel_speed)`. Считается не только input птицы, но и `MorphMesh / WorldField speed`.",
+            },
+            {
+                name: "capture_t / release_t",
+                desc: "`capture_w` сглаженно идёт к `field_w * speed_w`. Больше release_t — птицу дольше несёт после выхода из скорости или слоя.",
+            },
+            {
+                name: "support_k",
+                desc: "Поддержка против падения внутри потока. Гасит текущую отрицательную vertical velocity, но сама не создаёт подъём из нулевой скорости.",
+            },
+        ],
+    });
+
+    const arcadeLayerFolder = arcadeFlowFolder.addFolder({
+        title: "Arcade layer",
+        expanded: true,
+    });
+    arcadeLayerFolder.addInput(conf.field.arcade.layer, "capture_layer", { label: "capture_layer" }).on("change", onChange);
+    addSeparator(arcadeLayerFolder);
+    arcadeLayerFolder.addInput(conf.field.arcade.layer, "hold_k", { label: "hold_k", min: 0, max: 4, step: 0.001 }).on("change", onChange);
+    arcadeLayerFolder.addInput(conf.field.arcade.layer, "hold_t", { label: "hold_t", min: 0.01, max: 3, step: 0.001 }).on("change", onChange);
+    arcadeLayerFolder.addInput(conf.field.arcade.layer, "acc_max", { label: "acc_max", min: 0, max: 30, step: 0.001 }).on("change", onChange);
+    addSeparator(arcadeLayerFolder);
+    arcadeLayerFolder.addInput(conf.field.arcade.layer, "escape_up_k", { label: "escape_up", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+    arcadeLayerFolder.addInput(conf.field.arcade.layer, "escape_down_k", { label: "escape_down", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: arcadeLayerFolder,
+        expanded: true,
+        model: fieldInfoRuntime,
+        monitors: [
+            { key: "target_phi", label: "ride_phi", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "field_d", label: "ride_d", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "field_w", label: "field_w", view: "graph", min: 0, max: 1 },
+            { key: "normal_w", label: "normal_w", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "layer_acc", label: "layer_acc", format: (v: number) => Number(v || 0).toFixed(3) },
+        ],
+        items: [
+            {
+                name: "capture_layer",
+                desc: "Если включено, поток запоминает текущую высоту входа `ride_phi`. Прыжок/нырок сдвигают этот runtime-слой; это не ручная настройка желаемой высоты.",
+            },
+            {
+                name: "hold_k / hold_t / acc_max",
+                desc: "Мягкий возврат к набранному runtime-слою `ride_phi`. Это не барьер и не потолок: `acc_max` ограничивает силу, чтобы не было пружины.",
+            },
+            {
+                name: "escape_up / escape_down",
+                desc: "Насколько легко вырываться вверх или вниз из слоя. 1 = почти не мешать выходу, 0 = слой сильно возвращает.",
+            },
+        ],
+    });
+
+    const arcadeSurfaceFolder = arcadeFlowFolder.addFolder({
+        title: "Arcade surface",
+        expanded: true,
+    });
+    arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "follow_k", { label: "follow_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+    arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "follow_t", { label: "follow_t", min: 0.01, max: 3, step: 0.001 }).on("change", onChange);
+    arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "follow_acc_max", { label: "follow_acc_max", min: 0, max: 30, step: 0.001 }).on("change", onChange);
+    addSeparator(arcadeSurfaceFolder);
+    arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "slope_k", { label: "slope_k", min: 0, max: 4, step: 0.001 }).on("change", onChange);
+    addSeparator(arcadeSurfaceFolder);
+    arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "boundary_k", { label: "boundary_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+    arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "soft_depth", { label: "soft_depth", min: 0, max: 5, step: 0.001 }).on("change", onChange);
+    arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "pass_through_k", { label: "pass_through", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+    addSeparator(arcadeSurfaceFolder);
+    arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "flow_drag_k", { label: "flow_drag", min: 0, max: 5, step: 0.001 }).on("change", onChange);
+    arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "rest_speed", { label: "rest_speed", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: arcadeSurfaceFolder,
+        expanded: true,
+        model: fieldInfoRuntime,
+        monitors: [
+            { key: "surface_v_y", label: "surface_v_y", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "follow_acc", label: "follow_acc", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "follow_acc", label: "follow_acc graph", view: "graph", min: -30, max: 30 },
+            { key: "slope_acc", label: "slope_acc", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "boundary_w", label: "boundary_w", format: (v: number) => Number(v || 0).toFixed(3) },
+        ],
+        items: [
+            {
+                name: "follow_k / follow_t",
+                desc: "Главная аркадная часть: скорость по XZ превращается в вертикальное следование форме горы. `surface_v_y` показывает, какую вертикальную скорость просит текущая форма.",
+            },
+            {
+                name: "follow_acc_max",
+                desc: "Лимит ускорения follow-части. Если `surface_v_y` просит вверх, но `follow_acc` упирается в лимит и птица врезается, увеличивай это значение или field_h.",
+            },
+            {
+                name: "slope_k",
+                desc: "Касательный разгон от гравитации вдоль склона. В Arcade применяется только при активном `flow_w`, чтобы остановившийся герой не сползал сам.",
+            },
+            {
+                name: "boundary_k / soft_depth / pass_through",
+                desc: "Граница поля для Arcade. boundary_k=1 и pass_through=0 делают землю жёсткой; pass_through=1 готовит облака/планеты, через которые можно проходить.",
+            },
+            {
+                name: "flow_drag / rest_speed",
+                desc: "Вязкость потока и порог покоя у границы. Слишком большой flow_drag будет останавливать птицу.",
+            },
+        ],
+    });
+
+    const moveFolder = motionFolder.addFolder({
+        title: "Move legacy",
+        expanded: false,
+    });
+    moveFolder.addInput(conf.move, "move_speed", { label: "move_speed", min: 0, step: 0.001 }).on("change", onChange);
+    moveFolder.addInput(conf.move, "acc_time", { label: "acc_time", min: 0.001, max: 6, step: 0.001 }).on("change", onChange);
+    moveFolder.addInput(conf.move, "dec_time", { label: "dec_time", min: 0.001, max: 6, step: 0.001 }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: moveFolder,
+        expanded: false,
+        items: [
+            {
+                name: "move_speed",
+                desc: "Legacy-максимальная горизонтальная скорость управляющего вектора. В ARCADE_FLOW используется `Motion / Speed / cruise_speed`.",
+            },
+            {
+                name: "acc_time",
+                desc: "Legacy-время разгона до целевой скорости при нажатых клавишах.",
+            },
+            {
+                name: "dec_time",
+                desc: "Legacy-время затухания скорости после отпускания клавиш.",
+            },
+        ],
+    });
+
+    const jumpFolder = motionFolder.addFolder({
+        title: "Jump",
+        expanded: false,
+    });
+    jumpFolder.addInput(conf.jump, "jump_1_h", { label: "jump_1_h", min: 0, max: 10, step: 0.001 }).on("change", onChange);
+    jumpFolder.addInput(conf.jump, "jump_2_h", { label: "jump_2_h", min: 0, max: 10, step: 0.001 }).on("change", onChange);
+    jumpFolder.addInput(conf.jump, "jump_up_t", { label: "jump_up_t", min: 0.01, max: 2, step: 0.001 }).on("change", onChange);
+    jumpFolder.addInput(conf.jump, "jump_2_cd", { label: "jump_2_cd", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
+    const jumpCurveControl = addCustomBezierControl({
+        folder: jumpFolder,
+        model: conf.jump as unknown as Record<string, any>,
+        curveKey: "jump_curve",
+        presetKey: "jump_curve_preset",
+        labelPreset: "jump_curve",
+        labelCurve: "jump_curve4",
+        onChange,
+    });
+    addConfigDescriptionList({
+        folder: jumpFolder,
+        expanded: false,
+        items: [
+            {
+                name: "jump_1_h",
+                desc: "Подъём первого прыжка в world units. Это именно высота, которую jump-канал пытается набрать за jump_up_t по jump_curve, до смешивания с gravity и другими силами.",
+            },
+            {
+                name: "jump_2_h",
+                desc: "Подъём повторного прыжка в воздухе в world units.",
+            },
+            {
+                name: "jump_up_t",
+                desc: "Время, за которое jump-канал набирает свою высоту.",
+            },
+            {
+                name: "jump_2_cd",
+                desc: "Кулдаун между воздушными повторными прыжками.",
+            },
+            {
+                name: "jump_curve / jump_curve4",
+                desc: "Кривая профиля подъёма. Пресет сразу записывается в bezier-график.",
+            },
+        ],
+    });
+
+    const fallFolder = motionFolder.addFolder({
+        title: "Fall",
+        expanded: false,
+    });
+    fallFolder.addInput(conf.fall, "hover_k", { label: "hover_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+    fallFolder.addInput(conf.fall, "dive_acc", { label: "dive_acc", min: 0, max: 30, step: 0.001 }).on("change", onChange);
+    fallFolder.addInput(conf.fall, "dive_t", { label: "dive_t", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
+    const diveCurveControl = addCustomBezierControl({
+        folder: fallFolder,
+        model: conf.fall as unknown as Record<string, any>,
+        curveKey: "dive_curve",
+        presetKey: "dive_curve_preset",
+        labelPreset: "dive_curve",
+        labelCurve: "dive_curve4",
+        onChange,
+    });
+    addConfigDescriptionList({
+        folder: fallFolder,
+        expanded: false,
+        items: [
+            {
+                name: "hover_k",
+                desc: "Насколько герой сам удерживает себя в воздухе и компенсирует падение, когда не делает dive.",
+            },
+            {
+                name: "dive_acc",
+                desc: "Дополнительное ускорение вниз при удержании пике.",
+            },
+            {
+                name: "dive_t",
+                desc: "Время нарастания силы пике.",
+            },
+            {
+                name: "dive_curve / dive_curve4",
+                desc: "Кривая набора силы пике по времени удержания.",
+            },
+        ],
+    });
+    const interactionFolder = motionFolder.addFolder({
+        title: "Interaction",
+        expanded: false,
+    });
+    interactionFolder.addInput(conf.interaction, "dpos", { label: "offset", step: 0.001 }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: interactionFolder,
+        expanded: false,
+        items: [
+            {
+                name: "D",
+                desc: "Header-кнопка debug preview. Показывает точку взаимодействия героя с травой/средой, состояние сохраняется в confHero.debug.interaction.",
+            },
+            {
+                name: "offset",
+                desc: "Локальное смещение точки взаимодействия относительно героя.",
+            },
+        ],
+    });
+    addConfigDebugToggle({
+        folder: interactionFolder,
+        model: conf.debug as unknown as Record<string, any>,
+        key: "interaction",
+        title: "D",
+        tooltip: "Interaction debug point",
+        onChange,
+    });
+
+    return {
+        motionFolder,
+        fieldRootFolder,
+        interactionFolder,
+        bodyFolder,
+        nearFieldFolder,
+        legacyMoveFolder: moveFolder,
+        arcadeFlowFolder,
+        speedFolder,
+        worldModeFolder: worldModeFolder ?? motionFolder,
+        fieldCurveControl,
+        jumpCurveControl,
+        diveCurveControl,
+    };
+}
+
+function initWorldModeGUI(folder: FolderApi, conf: HeroMotionConfig, onChange: () => void) {
+folder.addInput(conf.move, "world_motion", {
+    label: "world_mode",
+    options: {
+        WORLD_SCROLL: "WORLD_SCROLL",
+        HERO_MOVE: "HERO_MOVE",
+    },
+}).on("change", onChange);
+addConfigDescriptionList({
+    folder,
+    expanded: false,
+    items: [
+        {
+            name: "world_mode",
+            desc: "WORLD_SCROLL двигает поверхность/пространство вокруг героя и подходит для MorphMesh speed тестов. HERO_MOVE двигает самого героя внутри мира.",
+        },
+        {
+            name: "camera buttons",
+            desc: "Кнопки Set Camera/Hero синхронизируют позицию камеры и героя после смены режима или ручного debug-перемещения.",
+        },
+    ],
+});
+}

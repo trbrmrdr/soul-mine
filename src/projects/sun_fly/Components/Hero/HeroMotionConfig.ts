@@ -1,0 +1,758 @@
+import { Vector3 } from "three";
+
+import { objV3Get } from "../../../../helper/ThreeHelper";
+import { clamp01 } from "../../../../helper/Easing";
+import {
+    CurvePresetName,
+    CURVE_PRESETS,
+    cloneCurve,
+    curveFromUnknown,
+} from "../../../../base/tweakpane/MotionCurve";
+import { FieldCurveMode } from "../../Physics/FieldSample";
+import { FieldControllerMode, HeroMotionConfig, HeroMotionRange } from "./HeroMotionTypes";
+
+export function createHeroMotionDefaultConfig(): HeroMotionConfig {
+    return {
+        spawn: {
+            position: new Vector3(),
+        },
+        debug: {
+            motion: false,
+            interaction: false,
+        },
+        can_fly: true,
+        surface: {
+            align_h: 0.7,
+        },
+        field: {
+            controller: "NEAR_FIELD",
+            gravity: 3.8,
+            field_h: 0.4,
+            field_curve_mode: "CURVE",
+            field_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
+            field_curve_preset: "ease_in_out",
+            near_h: 0.4,
+            hold_k: 0.18,
+            hold_target_phi: 0,
+            block_k: 1,
+            soft_depth: 0,
+            stick_k: 0.18,
+            drag_k: 0.08,
+            friction_k: 0.18,
+            arcade: {
+                move: {
+                    cruise_speed: 0.34,
+                    acc_time: 0.28,
+                    dec_time: 0.42,
+                    inertia_t: 0.72,
+                },
+                capture: {
+                    enter_speed: 0.12,
+                    full_speed: 0.32,
+                    capture_t: 0.16,
+                    release_t: 0.38,
+                    support_k: 0.92,
+                },
+                layer: {
+                    capture_layer: true,
+                    target_phi: 0,
+                    hold_k: 0.42,
+                    hold_t: 0.24,
+                    acc_max: 3.2,
+                    escape_up_k: 0.72,
+                    escape_down_k: 0.45,
+                },
+                surface: {
+                    follow_k: 0.7,
+                    follow_t: 0.16,
+                    follow_acc_max: 4.8,
+                    slope_k: 0.26,
+                    boundary_k: 1,
+                    soft_depth: 0,
+                    pass_through_k: 0,
+                    flow_drag_k: 0.05,
+                    rest_speed: 0.035,
+                },
+            },
+        },
+        move: {
+            world_motion: "WORLD_SCROLL",
+            move_speed: 0.3,
+            acc_time: 0.35,
+            dec_time: 0.55,
+        },
+        animation: {
+            idle_speed: 0.18,
+            land_height: 0.12,
+            auto_landing: {
+                predict_t: { min: 0, max: 2.4 },
+            },
+            y_angle_range: { min: 0.08, max: 1.2 },
+            y_speed_range: { min: 2.63, max: 5.54 },
+            y_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
+            y_curve_preset: "ease_in_out",
+            z_turn_angle_range: { min: 0.05, max: 1.2 },
+            z_turn_roll: 1.2,
+            z_turn_t: 0.084,
+            z_turn_curve: cloneCurve(CURVE_PRESETS.jump_arc),
+            z_turn_curve_preset: "jump_arc",
+            horizontal_pose: {
+                enabled: true,
+                z_strafe: true,
+                z_strafe_hold_min: 0.05,
+                z_strafe_release_t: 0.35,
+            },
+            vertical_pose: {
+                enabled: true,
+                x_up: -0.95,
+                x_down: 0.76,
+                x_speed_range: { min: 0.08, max: 0.905 },
+                x_in: 0.031,
+                x_out: 0.3,
+                x_ground_h: 0.42,
+                x_curve: cloneCurve(CURVE_PRESETS.linear),
+                x_curve_preset: "linear",
+            },
+        },
+        jump: {
+            jump_1_h: 0.9,
+            jump_2_h: 0.78,
+            jump_up_t: 0.22,
+            jump_2_cd: 0.42,
+            jump_curve: cloneCurve(CURVE_PRESETS.jump_arc),
+            jump_curve_preset: "jump_arc",
+        },
+        fall: {
+            hover_k: 0.55,
+            dive_acc: 0.92,
+            dive_t: 0.22,
+            dive_curve: cloneCurve(CURVE_PRESETS.dive_arc),
+            dive_curve_preset: "dive_arc",
+        },
+        body: {
+            mass: 1,
+            contact_t: 0.08,
+            inertia_t: 0.65,
+        },
+        interaction: {
+            dpos: new Vector3(0, -0.02, 0.16),
+        },
+    };
+}
+
+export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
+    if (!source || typeof source !== "object") return;
+
+    conf.spawn.position.copy(objV3Get(source?.spawn?.position ?? conf.spawn.position));
+    if (source?.can_fly != null) {
+        conf.can_fly = !!source.can_fly;
+    }
+    if (source?.debug && typeof source.debug === "object") {
+        if (source.debug.motion != null) {
+            conf.debug.motion = source.debug.motion === true;
+        }
+        if (source.debug.interaction != null) {
+            conf.debug.interaction = source.debug.interaction === true;
+        }
+    }
+    if (source?.surface && typeof source.surface === "object") {
+        if (source.surface.align_h != null) {
+            conf.surface.align_h = Number(source.surface.align_h);
+        }
+    }
+    if (source?.align_h != null) {
+        conf.surface.align_h = Number(source.align_h);
+    }
+
+    if (source?.field && typeof source.field === "object") {
+        if (source.field.controller != null) {
+            conf.field.controller = normalizeFieldControllerMode(source.field.controller);
+        }
+        if (source.field.gravity != null) {
+            conf.field.gravity = Number(source.field.gravity);
+        }
+        if (source.field.field_h != null) {
+            conf.field.field_h = Number(source.field.field_h);
+            conf.field.near_h = Number(source.field.field_h);
+        }
+        if (source.field.field_curve_mode != null) {
+            conf.field.field_curve_mode = normalizeFieldCurveMode(source.field.field_curve_mode);
+        }
+        if (source.field.field_mode != null) {
+            conf.field.field_curve_mode = normalizeFieldCurveMode(source.field.field_mode);
+        }
+        if (source.field.field_curve != null) {
+            applyFieldCurveSource(conf, source.field.field_curve);
+        }
+        if (source.field.field_curve_preset != null) {
+            conf.field.field_curve_preset = normalizePreset(source.field.field_curve_preset);
+            if (conf.field.field_curve_preset !== "custom") {
+                conf.field.field_curve = cloneCurve(CURVE_PRESETS[conf.field.field_curve_preset]);
+            }
+        }
+        if (source.field.near_h != null) {
+            conf.field.near_h = Number(source.field.near_h);
+            if (source.field.field_h == null) {
+                conf.field.field_h = Number(source.field.near_h);
+            }
+        }
+        if (source.field.boundary_h != null) {
+            conf.field.near_h = Number(source.field.boundary_h);
+            if (source.field.field_h == null) {
+                conf.field.field_h = Number(source.field.boundary_h);
+            }
+        }
+        if (source.field.hold_k != null) {
+            conf.field.hold_k = Number(source.field.hold_k);
+        }
+        if (source.field.hold_target_phi != null) {
+            conf.field.hold_target_phi = Number(source.field.hold_target_phi);
+        }
+        if (source.field.block_k != null) {
+            conf.field.block_k = Number(source.field.block_k);
+        }
+        if (source.field.soft_depth != null) {
+            conf.field.soft_depth = Number(source.field.soft_depth);
+        }
+        if (source.field.stick_k != null) {
+            conf.field.stick_k = Number(source.field.stick_k);
+        }
+        if (source.field.drag_k != null) {
+            conf.field.drag_k = Number(source.field.drag_k);
+        }
+        if (source.field.friction_k != null) {
+            conf.field.friction_k = Number(source.field.friction_k);
+        }
+        if (source.field.arcade && typeof source.field.arcade === "object") {
+            applyArcadeFlowConfig(conf, source.field.arcade);
+        }
+    }
+
+    if (source?.move && typeof source.move === "object") {
+        if (source.move.world_motion != null) {
+            conf.move.world_motion = source.move.world_motion === "HERO_MOVE" ? "HERO_MOVE" : "WORLD_SCROLL";
+        }
+        if (source.move.world_mode != null) {
+            conf.move.world_motion = source.move.world_mode === "HERO_MOVE" ? "HERO_MOVE" : "WORLD_SCROLL";
+        }
+        if (source.move.move_speed != null) {
+            conf.move.move_speed = Number(source.move.move_speed);
+        }
+        if (source.move.acc_time != null) {
+            conf.move.acc_time = Number(source.move.acc_time);
+        }
+        if (source.move.acc_t != null) {
+            conf.move.acc_time = Number(source.move.acc_t);
+        }
+        if (source.move.dec_time != null) {
+            conf.move.dec_time = Number(source.move.dec_time);
+        }
+        if (source.move.dec_t != null) {
+            conf.move.dec_time = Number(source.move.dec_t);
+        }
+    }
+
+    if (source?.animation && typeof source.animation === "object") {
+        if (source.animation.idle_speed != null) {
+            conf.animation.idle_speed = Number(source.animation.idle_speed);
+        }
+        if (source.animation.land_height != null) {
+            conf.animation.land_height = Number(source.animation.land_height);
+        }
+        if (source.animation.auto_landing && typeof source.animation.auto_landing === "object") {
+            const autoLanding = source.animation.auto_landing;
+            if (autoLanding.predict_t != null) {
+                applyRangeSource(conf.animation.auto_landing.predict_t, autoLanding.predict_t);
+            }
+        }
+        if (source.animation.y_angle_range != null) {
+            applyRangeSource(conf.animation.y_angle_range, source.animation.y_angle_range);
+        }
+        if (source.animation.y_speed_range != null) {
+            applyRangeSource(conf.animation.y_speed_range, source.animation.y_speed_range);
+        }
+        if (source.animation.y_curve != null) {
+            conf.animation.y_curve = curveFromUnknown(source.animation.y_curve, conf.animation.y_curve);
+        }
+        if (source.animation.y_curve_preset != null) {
+            conf.animation.y_curve_preset = normalizePreset(source.animation.y_curve_preset);
+            if (conf.animation.y_curve_preset !== "custom") {
+                conf.animation.y_curve = cloneCurve(CURVE_PRESETS[conf.animation.y_curve_preset]);
+            }
+        }
+        if (source.animation.z_turn_angle_range != null) {
+            applyRangeSource(conf.animation.z_turn_angle_range, source.animation.z_turn_angle_range);
+        }
+        if (source.animation.z_turn_roll != null) {
+            conf.animation.z_turn_roll = Number(source.animation.z_turn_roll);
+        }
+        if (source.animation.z_turn_t != null) {
+            conf.animation.z_turn_t = Number(source.animation.z_turn_t);
+        }
+        if (source.animation.z_turn_curve != null) {
+            conf.animation.z_turn_curve = curveFromUnknown(source.animation.z_turn_curve, conf.animation.z_turn_curve);
+        }
+        if (source.animation.z_turn_curve_preset != null) {
+            conf.animation.z_turn_curve_preset = normalizePreset(source.animation.z_turn_curve_preset);
+            if (conf.animation.z_turn_curve_preset !== "custom") {
+                conf.animation.z_turn_curve = cloneCurve(CURVE_PRESETS[conf.animation.z_turn_curve_preset]);
+            }
+        }
+        if (source.animation.horizontal_pose && typeof source.animation.horizontal_pose === "object") {
+            const horizontalPose = source.animation.horizontal_pose;
+            if (horizontalPose.enabled != null) {
+                conf.animation.horizontal_pose.enabled = horizontalPose.enabled !== false;
+            }
+            if (horizontalPose.z_strafe != null) {
+                conf.animation.horizontal_pose.z_strafe = horizontalPose.z_strafe !== false;
+            }
+            if (horizontalPose.z_strafe_hold_min != null) {
+                conf.animation.horizontal_pose.z_strafe_hold_min = Number(horizontalPose.z_strafe_hold_min);
+            }
+            if (horizontalPose.z_strafe_release_t != null) {
+                conf.animation.horizontal_pose.z_strafe_release_t = Number(horizontalPose.z_strafe_release_t);
+            }
+        }
+        if (source.animation.vertical_pose && typeof source.animation.vertical_pose === "object") {
+            const verticalPose = source.animation.vertical_pose;
+            if (verticalPose.enabled != null) {
+                conf.animation.vertical_pose.enabled = verticalPose.enabled !== false;
+            }
+            if (verticalPose.x_up != null) {
+                conf.animation.vertical_pose.x_up = Number(verticalPose.x_up);
+            }
+            if (verticalPose.x_down != null) {
+                conf.animation.vertical_pose.x_down = Number(verticalPose.x_down);
+            }
+            if (verticalPose.x_speed_range != null) {
+                applyRangeSource(conf.animation.vertical_pose.x_speed_range, verticalPose.x_speed_range);
+            }
+            if (verticalPose.x_in != null) {
+                conf.animation.vertical_pose.x_in = Number(verticalPose.x_in);
+            }
+            if (verticalPose.x_out != null) {
+                conf.animation.vertical_pose.x_out = Number(verticalPose.x_out);
+            }
+            if (verticalPose.x_ground_h != null) {
+                conf.animation.vertical_pose.x_ground_h = Number(verticalPose.x_ground_h);
+            }
+            if (verticalPose.x_curve != null) {
+                conf.animation.vertical_pose.x_curve = curveFromUnknown(
+                    verticalPose.x_curve,
+                    conf.animation.vertical_pose.x_curve,
+                );
+            }
+            if (verticalPose.x_curve_preset != null) {
+                conf.animation.vertical_pose.x_curve_preset = normalizePreset(verticalPose.x_curve_preset);
+                if (conf.animation.vertical_pose.x_curve_preset !== "custom") {
+                    conf.animation.vertical_pose.x_curve = cloneCurve(CURVE_PRESETS[conf.animation.vertical_pose.x_curve_preset]);
+                }
+            }
+        }
+    }
+
+    if (source?.jump && typeof source.jump === "object") {
+        if (source.jump.jump_1_h != null) {
+            conf.jump.jump_1_h = Number(source.jump.jump_1_h);
+        }
+        if (source.jump.jump_2_h != null) {
+            conf.jump.jump_2_h = Number(source.jump.jump_2_h);
+        }
+        if (source.jump.jump_up_t != null) {
+            conf.jump.jump_up_t = Number(source.jump.jump_up_t);
+        }
+        if (source.jump.jump_t != null) {
+            conf.jump.jump_up_t = Number(source.jump.jump_t);
+        }
+        if (source.jump.jump_2_cd != null) {
+            conf.jump.jump_2_cd = Number(source.jump.jump_2_cd);
+        }
+        if (source.jump.jump_cd != null) {
+            conf.jump.jump_2_cd = Number(source.jump.jump_cd);
+        }
+        if (source.jump.jump_curve != null) {
+            conf.jump.jump_curve = curveFromUnknown(source.jump.jump_curve, conf.jump.jump_curve);
+        }
+        if (source.jump.jump_curve_preset != null) {
+            conf.jump.jump_curve_preset = String(source.jump.jump_curve_preset) as CurvePresetName;
+        }
+    }
+
+    if (source?.fall && typeof source.fall === "object") {
+        if (source.fall.gravity != null) {
+            conf.field.gravity = Number(source.fall.gravity);
+        }
+        if (source.fall.hover_k != null) {
+            conf.fall.hover_k = Number(source.fall.hover_k);
+        }
+        if (source.fall.air_drag != null) {
+            conf.fall.hover_k = Number(source.fall.air_drag);
+        }
+        if (source.fall.dive_acc != null) {
+            conf.fall.dive_acc = Number(source.fall.dive_acc);
+        }
+        if (source.fall.dive_t != null) {
+            conf.fall.dive_t = Number(source.fall.dive_t);
+        }
+        if (source.fall.dive_curve != null) {
+            conf.fall.dive_curve = curveFromUnknown(source.fall.dive_curve, conf.fall.dive_curve);
+        }
+        if (source.fall.fall_curve != null) {
+            conf.fall.dive_curve = curveFromUnknown(source.fall.fall_curve, conf.fall.dive_curve);
+        }
+        if (source.fall.dive_curve_preset != null) {
+            conf.fall.dive_curve_preset = String(source.fall.dive_curve_preset) as CurvePresetName;
+        }
+        if (source.fall.fall_curve_preset != null) {
+            conf.fall.dive_curve_preset = String(source.fall.fall_curve_preset) as CurvePresetName;
+        }
+    }
+
+    if (source?.body && typeof source.body === "object") {
+        if (source.body.mass != null) {
+            conf.body.mass = Number(source.body.mass);
+        }
+        if (source.body.contact_t != null) {
+            conf.body.contact_t = Number(source.body.contact_t);
+        }
+        if (source.body.inertia_t != null) {
+            conf.body.inertia_t = Number(source.body.inertia_t);
+        }
+    }
+
+    if (source?.physics && typeof source.physics === "object") {
+        if (source.physics.mass != null) {
+            conf.body.mass = Number(source.physics.mass);
+        }
+        if (source.physics.impact_t != null) {
+            conf.body.contact_t = Number(source.physics.impact_t);
+        }
+        if (source.physics.contact_t != null) {
+            conf.body.contact_t = Number(source.physics.contact_t);
+        }
+        if (source.physics.inertia_t != null) {
+            conf.body.inertia_t = Number(source.physics.inertia_t);
+        }
+        if (source.physics.friction != null) {
+            conf.field.friction_k = Number(source.physics.friction);
+        }
+    }
+
+    if (source?.interaction && typeof source.interaction === "object") {
+        conf.interaction.dpos.copy(objV3Get(source.interaction.dpos ?? conf.interaction.dpos));
+    }
+}
+
+export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
+    conf.spawn.position.copy(objV3Get(conf.spawn.position));
+    conf.debug = conf.debug ?? { motion: false, interaction: false };
+    conf.debug.motion = conf.debug.motion === true;
+    conf.debug.interaction = conf.debug.interaction === true;
+    conf.can_fly = !!conf.can_fly;
+    conf.surface.align_h = Math.max(0.001, readNumber(conf.surface?.align_h, 0.7));
+    conf.field.controller = normalizeFieldControllerMode(conf.field?.controller);
+    conf.field.gravity = Math.max(0, readNumber(conf.field?.gravity, 3.8));
+    conf.field.field_h = Math.max(0.001, readNumber(conf.field?.field_h ?? conf.field?.near_h, 0.4));
+    conf.field.field_curve_mode = normalizeFieldCurveMode(conf.field?.field_curve_mode);
+    if (typeof (conf.field as any)?.field_curve === "string") {
+        applyFieldCurveSource(conf, (conf.field as any).field_curve);
+    } else {
+        conf.field.field_curve = curveFromUnknown(conf.field?.field_curve, CURVE_PRESETS.ease_in_out);
+    }
+    conf.field.field_curve_preset = normalizePreset(conf.field?.field_curve_preset);
+    if (conf.field.field_curve_preset !== "custom") {
+        conf.field.field_curve = cloneCurve(CURVE_PRESETS[conf.field.field_curve_preset]);
+    }
+    conf.field.near_h = conf.field.field_h;
+    conf.field.hold_k = clamp01(readNumber(conf.field?.hold_k, 0.18));
+    conf.field.hold_target_phi = readNumber(conf.field?.hold_target_phi, 0);
+    conf.field.block_k = clamp01(readNumber(conf.field?.block_k, 1));
+    conf.field.soft_depth = Math.max(0, readNumber(conf.field?.soft_depth, 0));
+    conf.field.stick_k = clamp01(readNumber(conf.field?.stick_k, 0.18));
+    conf.field.drag_k = Math.max(0, readNumber(conf.field?.drag_k, 0.08));
+    conf.field.friction_k = clamp01(readNumber(conf.field?.friction_k, 0.18));
+    normalizeArcadeFlowConfigInPlace(conf);
+
+    conf.move.world_motion = conf.move.world_motion === "HERO_MOVE" ? "HERO_MOVE" : "WORLD_SCROLL";
+    conf.move.move_speed = Math.max(0, readNumber(conf.move.move_speed, 0.3));
+    conf.move.acc_time = Math.max(0.001, readNumber(conf.move.acc_time, 0.35));
+    conf.move.dec_time = Math.max(0.001, readNumber(conf.move.dec_time, 0.55));
+    conf.animation.idle_speed = Math.max(0, readNumber(conf.animation?.idle_speed, 0.18));
+    conf.animation.land_height = Math.max(0, readNumber(conf.animation?.land_height, 0.12));
+    conf.animation.auto_landing = conf.animation.auto_landing ?? {
+        predict_t: { min: 0, max: 2.4 },
+    };
+    conf.animation.auto_landing.predict_t = normalizeRange(
+        conf.animation.auto_landing.predict_t,
+        0,
+        2.4,
+        0,
+        10,
+    );
+    conf.animation.y_angle_range = normalizeRange(conf.animation?.y_angle_range, 0.08, 1.2, 0, Math.PI);
+    conf.animation.y_speed_range = normalizeRange(conf.animation?.y_speed_range, 2.63, 5.54, 0.01, 30);
+    normalizeCurveConfig(conf.animation as unknown as Record<string, any>, "y_curve", "y_curve_preset", CURVE_PRESETS.ease_in_out);
+    conf.animation.z_turn_angle_range = normalizeRange(conf.animation?.z_turn_angle_range, 0.05, 1.2, 0, Math.PI);
+    conf.animation.z_turn_roll = Math.max(-1.2, Math.min(1.2, readNumber(conf.animation?.z_turn_roll, 1.2)));
+    conf.animation.z_turn_t = Math.max(0.001, readNumber(conf.animation?.z_turn_t, 0.084));
+    normalizeCurveConfig(conf.animation as unknown as Record<string, any>, "z_turn_curve", "z_turn_curve_preset", CURVE_PRESETS.jump_arc);
+    conf.animation.horizontal_pose = conf.animation.horizontal_pose ?? {
+        enabled: true,
+        z_strafe: true,
+        z_strafe_hold_min: 0.05,
+        z_strafe_release_t: 0.35,
+    };
+    conf.animation.horizontal_pose.enabled = conf.animation.horizontal_pose.enabled !== false;
+    conf.animation.horizontal_pose.z_strafe = conf.animation.horizontal_pose.z_strafe !== false;
+    conf.animation.horizontal_pose.z_strafe_hold_min = Math.max(0, Math.min(1.2, readNumber(conf.animation.horizontal_pose.z_strafe_hold_min, 0.05)));
+    conf.animation.horizontal_pose.z_strafe_release_t = Math.max(0.001, readNumber(conf.animation.horizontal_pose.z_strafe_release_t, 0.35));
+    conf.animation.vertical_pose = conf.animation.vertical_pose ?? {
+        enabled: true,
+        x_up: -0.95,
+        x_down: 0.76,
+        x_speed_range: { min: 0.08, max: 0.905 },
+        x_in: 0.031,
+        x_out: 0.3,
+        x_ground_h: 0.42,
+        x_curve: cloneCurve(CURVE_PRESETS.linear),
+        x_curve_preset: "linear",
+    };
+    conf.animation.vertical_pose.enabled = conf.animation.vertical_pose.enabled !== false;
+    conf.animation.vertical_pose.x_up = Math.max(-1.2, Math.min(1.2, readNumber(conf.animation.vertical_pose.x_up, -0.95)));
+    conf.animation.vertical_pose.x_down = Math.max(-1.2, Math.min(1.2, readNumber(conf.animation.vertical_pose.x_down, 0.76)));
+    conf.animation.vertical_pose.x_speed_range = normalizeRange(conf.animation.vertical_pose.x_speed_range, 0.08, 0.905, 0, 8);
+    conf.animation.vertical_pose.x_in = Math.max(0.001, readNumber(conf.animation.vertical_pose.x_in, 0.031));
+    conf.animation.vertical_pose.x_out = Math.max(0.001, readNumber(conf.animation.vertical_pose.x_out, 0.3));
+    conf.animation.vertical_pose.x_ground_h = Math.max(
+        conf.animation.land_height,
+        readNumber(conf.animation.vertical_pose.x_ground_h, 0.42),
+    );
+    normalizeCurveConfig(conf.animation.vertical_pose as unknown as Record<string, any>, "x_curve", "x_curve_preset", CURVE_PRESETS.linear);
+
+    conf.jump.jump_1_h = Math.max(0, readNumber(conf.jump.jump_1_h, 0.9));
+    conf.jump.jump_2_h = Math.max(0, readNumber(conf.jump.jump_2_h, 0.78));
+    conf.jump.jump_up_t = Math.max(0.01, readNumber(conf.jump.jump_up_t, 0.22));
+    conf.jump.jump_2_cd = Math.max(0.01, readNumber(conf.jump.jump_2_cd, 0.42));
+    conf.jump.jump_curve = curveFromUnknown(conf.jump.jump_curve, CURVE_PRESETS.jump_arc);
+    conf.jump.jump_curve_preset = normalizePreset(conf.jump.jump_curve_preset);
+
+    conf.fall.hover_k = clamp01(readNumber(conf.fall.hover_k, 0.55));
+    conf.fall.dive_acc = Math.max(0, readNumber(conf.fall.dive_acc, 0.92));
+    conf.fall.dive_t = Math.max(0.01, readNumber(conf.fall.dive_t, 0.22));
+    conf.fall.dive_curve = curveFromUnknown(conf.fall.dive_curve, CURVE_PRESETS.dive_arc);
+    conf.fall.dive_curve_preset = normalizePreset(conf.fall.dive_curve_preset);
+
+    conf.body.mass = Math.max(0.01, readNumber(conf.body?.mass, 1));
+    conf.body.contact_t = Math.max(0.001, readNumber(conf.body?.contact_t, 0.08));
+    conf.body.inertia_t = Math.max(0.001, readNumber(conf.body?.inertia_t, 0.65));
+
+    conf.interaction.dpos.copy(objV3Get(conf.interaction.dpos));
+}
+
+export function readNumber(value: unknown, fallback: number) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : fallback;
+}
+
+function applyRangeSource(target: HeroMotionRange, source: unknown) {
+    if (!source || typeof source !== "object") return;
+    const src = source as Partial<HeroMotionRange>;
+    if (src.min != null) target.min = Number(src.min);
+    if (src.max != null) target.max = Number(src.max);
+}
+
+export function normalizeRange(
+    value: unknown,
+    fallbackMin: number,
+    fallbackMax: number,
+    minLimit = -Infinity,
+    maxLimit = Infinity,
+): HeroMotionRange {
+    const src = value && typeof value === "object" ? value as Partial<HeroMotionRange> : {};
+    const rawMin = readNumber(src.min, fallbackMin);
+    const rawMax = readNumber(src.max, fallbackMax);
+    const a = Math.max(minLimit, Math.min(maxLimit, rawMin));
+    const b = Math.max(minLimit, Math.min(maxLimit, rawMax));
+    return a <= b ? { min: a, max: b } : { min: b, max: a };
+}
+
+export function heroMotionRangeT(value: number, range: HeroMotionRange) {
+    const min = readNumber(range?.min, 0);
+    const max = readNumber(range?.max, min + 1);
+    const span = Math.max(0.000001, max - min);
+    return clamp01((value - min) / span);
+}
+
+function normalizeCurveConfig(
+    model: Record<string, any>,
+    curveKey: string,
+    presetKey: string,
+    fallback: [number, number, number, number],
+) {
+    model[curveKey] = curveFromUnknown(model[curveKey], fallback);
+    model[presetKey] = normalizePreset(model[presetKey]);
+    if (model[presetKey] !== "custom") {
+        const preset = model[presetKey] as keyof typeof CURVE_PRESETS;
+        const presetCurve = CURVE_PRESETS[preset];
+        if (presetCurve) {
+            model[curveKey] = cloneCurve(presetCurve);
+        }
+    }
+}
+
+function normalizeFieldControllerMode(value: unknown): FieldControllerMode {
+    if (value === "ARCADE_FLOW") return "ARCADE_FLOW";
+    return "NEAR_FIELD";
+}
+
+function applyArcadeFlowConfig(conf: HeroMotionConfig, source: any) {
+    if (!source || typeof source !== "object") return;
+    const target = conf.field.arcade;
+    if (source.move && typeof source.move === "object") {
+        if (source.move.cruise_speed != null) target.move.cruise_speed = Number(source.move.cruise_speed);
+        if (source.move.acc_time != null) target.move.acc_time = Number(source.move.acc_time);
+        if (source.move.acc_t != null) target.move.acc_time = Number(source.move.acc_t);
+        if (source.move.dec_time != null) target.move.dec_time = Number(source.move.dec_time);
+        if (source.move.dec_t != null) target.move.dec_time = Number(source.move.dec_t);
+        if (source.move.inertia_t != null) target.move.inertia_t = Number(source.move.inertia_t);
+    }
+    if (source.capture && typeof source.capture === "object") {
+        if (source.capture.enter_speed != null) target.capture.enter_speed = Number(source.capture.enter_speed);
+        if (source.capture.full_speed != null) target.capture.full_speed = Number(source.capture.full_speed);
+        if (source.capture.capture_t != null) target.capture.capture_t = Number(source.capture.capture_t);
+        if (source.capture.release_t != null) target.capture.release_t = Number(source.capture.release_t);
+        if (source.capture.support_k != null) target.capture.support_k = Number(source.capture.support_k);
+    }
+    if (source.layer && typeof source.layer === "object") {
+        if (source.layer.capture_layer != null) target.layer.capture_layer = source.layer.capture_layer === true;
+        if (source.layer.target_phi != null) target.layer.target_phi = Number(source.layer.target_phi);
+        if (source.layer.hold_k != null) target.layer.hold_k = Number(source.layer.hold_k);
+        if (source.layer.hold_t != null) target.layer.hold_t = Number(source.layer.hold_t);
+        if (source.layer.acc_max != null) target.layer.acc_max = Number(source.layer.acc_max);
+        if (source.layer.escape_up_k != null) target.layer.escape_up_k = Number(source.layer.escape_up_k);
+        if (source.layer.escape_down_k != null) target.layer.escape_down_k = Number(source.layer.escape_down_k);
+    }
+    if (source.surface && typeof source.surface === "object") {
+        if (source.surface.follow_k != null) target.surface.follow_k = Number(source.surface.follow_k);
+        if (source.surface.follow_t != null) target.surface.follow_t = Number(source.surface.follow_t);
+        if (source.surface.follow_acc_max != null) target.surface.follow_acc_max = Number(source.surface.follow_acc_max);
+        if (source.surface.slope_k != null) target.surface.slope_k = Number(source.surface.slope_k);
+        if (source.surface.boundary_k != null) target.surface.boundary_k = Number(source.surface.boundary_k);
+        if (source.surface.soft_depth != null) target.surface.soft_depth = Number(source.surface.soft_depth);
+        if (source.surface.pass_through_k != null) target.surface.pass_through_k = Number(source.surface.pass_through_k);
+        if (source.surface.flow_drag_k != null) target.surface.flow_drag_k = Number(source.surface.flow_drag_k);
+        if (source.surface.rest_speed != null) target.surface.rest_speed = Number(source.surface.rest_speed);
+    }
+}
+
+function normalizeArcadeFlowConfigInPlace(conf: HeroMotionConfig) {
+    const arcade = conf.field.arcade ?? (conf.field.arcade = {
+        move: {
+            cruise_speed: 0.34,
+            acc_time: 0.28,
+            dec_time: 0.42,
+            inertia_t: 0.72,
+        },
+        capture: {
+            enter_speed: 0.12,
+            full_speed: 0.32,
+            capture_t: 0.16,
+            release_t: 0.38,
+            support_k: 0.92,
+        },
+        layer: {
+            capture_layer: true,
+            target_phi: 0,
+            hold_k: 0.42,
+            hold_t: 0.24,
+            acc_max: 3.2,
+            escape_up_k: 0.72,
+            escape_down_k: 0.45,
+        },
+        surface: {
+            follow_k: 0.7,
+            follow_t: 0.16,
+            follow_acc_max: 4.8,
+            slope_k: 0.26,
+            boundary_k: 1,
+            soft_depth: 0,
+            pass_through_k: 0,
+            flow_drag_k: 0.05,
+            rest_speed: 0.035,
+        },
+    });
+    arcade.move ??= {} as any;
+    arcade.move.cruise_speed = Math.max(0, readNumber(arcade.move.cruise_speed, 0.34));
+    arcade.move.acc_time = Math.max(0.001, readNumber(arcade.move.acc_time, 0.28));
+    arcade.move.dec_time = Math.max(0.001, readNumber(arcade.move.dec_time, 0.42));
+    arcade.move.inertia_t = Math.max(0.001, readNumber(arcade.move.inertia_t, 0.72));
+
+    arcade.capture ??= {} as any;
+    arcade.capture.enter_speed = Math.max(0, readNumber(arcade.capture.enter_speed, 0.12));
+    arcade.capture.full_speed = Math.max(arcade.capture.enter_speed, readNumber(arcade.capture.full_speed, 0.32));
+    arcade.capture.capture_t = Math.max(0.001, readNumber(arcade.capture.capture_t, 0.16));
+    arcade.capture.release_t = Math.max(0.001, readNumber(arcade.capture.release_t, 0.38));
+    arcade.capture.support_k = Math.max(0, readNumber(arcade.capture.support_k, 0.92));
+
+    arcade.layer ??= {} as any;
+    arcade.layer.capture_layer = arcade.layer.capture_layer !== false;
+    arcade.layer.target_phi = readNumber(arcade.layer.target_phi, 0);
+    arcade.layer.hold_k = Math.max(0, readNumber(arcade.layer.hold_k, 0.42));
+    arcade.layer.hold_t = Math.max(0.01, readNumber(arcade.layer.hold_t, 0.24));
+    arcade.layer.acc_max = Math.max(0, readNumber(arcade.layer.acc_max, 3.2));
+    arcade.layer.escape_up_k = clamp01(readNumber(arcade.layer.escape_up_k, 0.72));
+    arcade.layer.escape_down_k = clamp01(readNumber(arcade.layer.escape_down_k, 0.45));
+
+    arcade.surface ??= {} as any;
+    arcade.surface.follow_k = clamp01(readNumber(arcade.surface.follow_k, 0.7));
+    arcade.surface.follow_t = Math.max(0.01, readNumber(arcade.surface.follow_t, 0.16));
+    arcade.surface.follow_acc_max = Math.max(0, readNumber(arcade.surface.follow_acc_max, 4.8));
+    arcade.surface.slope_k = Math.max(0, readNumber(arcade.surface.slope_k, 0.26));
+    arcade.surface.boundary_k = clamp01(readNumber(arcade.surface.boundary_k, 1));
+    arcade.surface.soft_depth = Math.max(0, readNumber(arcade.surface.soft_depth, 0));
+    arcade.surface.pass_through_k = clamp01(readNumber(arcade.surface.pass_through_k, 0));
+    arcade.surface.flow_drag_k = Math.max(0, readNumber(arcade.surface.flow_drag_k, 0.05));
+    arcade.surface.rest_speed = Math.max(0, readNumber(arcade.surface.rest_speed, 0.035));
+}
+
+function normalizePreset(value: unknown): CurvePresetName {
+    const key = String(value || "custom") as CurvePresetName;
+    if (key === "custom") return key;
+    if (Object.prototype.hasOwnProperty.call(CURVE_PRESETS, key)) {
+        return key;
+    }
+    return "custom";
+}
+
+function normalizeFieldCurveMode(value: unknown): FieldCurveMode {
+    return value === "CONSTANT" ? "CONSTANT" : "CURVE";
+}
+
+function applyFieldCurveSource(conf: HeroMotionConfig, value: unknown) {
+    const legacyKey = typeof value === "string" ? value.toUpperCase() : "";
+
+    if (legacyKey === "CONSTANT") {
+        conf.field.field_curve_mode = "CONSTANT";
+        conf.field.field_curve = cloneCurve(CURVE_PRESETS.linear);
+        conf.field.field_curve_preset = "linear";
+        return;
+    }
+
+    if (legacyKey === "LINEAR") {
+        conf.field.field_curve_mode = "CURVE";
+        conf.field.field_curve = cloneCurve(CURVE_PRESETS.linear);
+        conf.field.field_curve_preset = "linear";
+        return;
+    }
+
+    if (legacyKey === "SMOOTH") {
+        conf.field.field_curve_mode = "CURVE";
+        conf.field.field_curve = cloneCurve(CURVE_PRESETS.ease_in_out);
+        conf.field.field_curve_preset = "ease_in_out";
+        return;
+    }
+
+    conf.field.field_curve_mode = normalizeFieldCurveMode(conf.field.field_curve_mode);
+    conf.field.field_curve = curveFromUnknown(value, conf.field.field_curve ?? CURVE_PRESETS.ease_in_out);
+    conf.field.field_curve_preset = "custom";
+}
