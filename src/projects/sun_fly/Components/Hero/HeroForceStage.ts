@@ -22,6 +22,12 @@ export type HeroVerticalStepResult = {
     groundedIdle: boolean;
 };
 
+export type HeroVerticalAirSupport = {
+    weight: number;
+    holdError: number;
+    holdT: number;
+};
+
 const _zeroVelocity = new Vector3();
 
 export function createHeroVerticalStepResult(): HeroVerticalStepResult {
@@ -46,13 +52,14 @@ export function updateJumpImpulseDelta(
 
     for (let i = flightImpulses.length - 1; i >= 0; i--) {
         const impulse = flightImpulses[i];
+        const curve = impulse.curve ?? conf.jump.jump_curve;
         const prevT = Math.min(1, impulse.elapsed / impulse.duration);
-        const prevValue = impulse.amplitude * evalCurve(conf.jump.jump_curve, prevT);
+        const prevValue = impulse.amplitude * evalCurve(curve, prevT);
 
         impulse.elapsed = Math.min(impulse.duration, impulse.elapsed + delta);
 
         const nextT = Math.min(1, impulse.elapsed / impulse.duration);
-        const nextValue = impulse.amplitude * evalCurve(conf.jump.jump_curve, nextT);
+        const nextValue = impulse.amplitude * evalCurve(curve, nextT);
         deltaY += nextValue - prevValue;
 
         if (impulse.elapsed >= impulse.duration - 0.000001) {
@@ -72,10 +79,11 @@ export function updateHorizontalMotionState(
     state: HeroHorizontalMotionState,
 ) {
     const arcadeMove = conf.field.controller === "ARCADE_FLOW" ? conf.field.arcade.move : null;
+    const cruise = conf.motion?.cruise;
     const hasDesired = desiredVelocity.lengthSq() > 0.0000001;
     const responseTime = hasDesired
-        ? Math.max(0.001, arcadeMove?.acc_time ?? conf.move.acc_time)
-        : Math.max(0.001, arcadeMove?.dec_time ?? conf.move.dec_time);
+        ? Math.max(0.001, cruise?.acc_time ?? arcadeMove?.acc_time ?? conf.move.acc_time)
+        : Math.max(0.001, cruise?.dec_time ?? arcadeMove?.dec_time ?? conf.move.dec_time);
     const moveBlend = 1 - Math.exp(-delta / responseTime);
 
     state.moveVelocity.lerp(desiredVelocity, moveBlend);
@@ -113,6 +121,7 @@ export function stepVerticalMotion(
     flightMotionSpeed: number,
     verticalVelocity: number,
     diveHeldTime: number,
+    airSupport: HeroVerticalAirSupport | null = null,
     out: HeroVerticalStepResult = createHeroVerticalStepResult(),
 ) {
     const safeDelta = Math.max(0.0001, delta);
@@ -143,21 +152,30 @@ export function stepVerticalMotion(
 
     const gravityForce = -conf.field.gravity * mass;
     let liftForce = 0;
+    const supportWeight = airSupport
+        ? clamp01(airSupport.weight)
+        : 0;
     const idleSpeed = Math.max(0, Number(conf.animation?.idle_speed) || 0);
-    const liftSpeedRange = Math.max(0.001, Math.max(idleSpeed, conf.move.move_speed) - idleSpeed);
-    const flightLift01 = conf.can_fly && !diveHeld
+    const liftSpeedRange = Math.max(0.001, Math.max(idleSpeed, conf.motion?.cruise?.max_speed ?? conf.move.move_speed) - idleSpeed);
+    const legacyFlightLift01 = conf.can_fly && !diveHeld
         ? clamp01((Math.max(0, flightMotionSpeed) - idleSpeed) / liftSpeedRange)
         : 0;
+    const flightLift01 = Math.max(supportWeight, legacyFlightLift01);
     if (flightLift01 > 0) {
-        liftForce += conf.field.gravity * mass * conf.fall.hover_k * flightLift01;
-        const hoverTime = 0.22;
+        const supportK = conf.motion?.air_support?.support_k ?? conf.fall.hover_k;
+        liftForce += conf.field.gravity * mass * supportK * flightLift01;
+        const hoverTime = Math.max(0.01, airSupport?.holdT ?? conf.motion?.air_support?.hold_t ?? 0.22);
         const dampingAcc = (0 - verticalVelocity) / Math.max(0.01, hoverTime);
-        liftForce += dampingAcc * mass * conf.fall.hover_k * flightLift01;
+        liftForce += dampingAcc * mass * supportK * flightLift01;
+        if (airSupport) {
+            const holdAcc = (airSupport.holdError / Math.max(0.01, airSupport.holdT)) * supportK * flightLift01;
+            liftForce += holdAcc * mass;
+        }
     }
 
     const dragK = flightLift01 > 0
-        ? conf.fall.hover_k * (0.6 + 1.4 * flightLift01) + conf.field.drag_k
-        : conf.fall.hover_k * 0.6 + conf.field.drag_k;
+        ? (conf.motion?.air_support?.support_k ?? conf.fall.hover_k) * (0.6 + 1.4 * flightLift01) + conf.field.drag_k
+        : (conf.motion?.air_support?.support_k ?? conf.fall.hover_k) * 0.6 + conf.field.drag_k;
     const dragForce = -verticalVelocity * dragK * mass;
     const accelY = (gravityForce + liftForce + diveForce + dragForce) / mass;
     const nextVerticalVelocity = verticalVelocity + accelY * delta;

@@ -11,6 +11,7 @@ export type HeroProceduralPoseFrame = {
     yawAngle: number;
     yawSpeed: number;
     yawSource: "disabled" | "velocity" | "none";
+    yawK: number;
     bank: number;
     turnBank: number;
     rollHoldNow: number;
@@ -21,6 +22,7 @@ export type HeroProceduralPoseFrame = {
     pitchTarget: number;
     pitchK: number;
     pitchGroundK: number;
+    poseK: number;
 };
 
 type HeroProceduralPoseUpdateArgs = {
@@ -42,6 +44,7 @@ export class HeroProceduralPose {
         yawAngle: 0,
         yawSpeed: 0,
         yawSource: "none",
+        yawK: 0,
         bank: 0,
         turnBank: 0,
         rollHoldNow: 0,
@@ -52,6 +55,7 @@ export class HeroProceduralPose {
         pitchTarget: 0,
         pitchK: 0,
         pitchGroundK: 1,
+        poseK: 0,
     };
 
     yaw = 0;
@@ -72,8 +76,12 @@ export class HeroProceduralPose {
     private _rollHoldCaptureBlockSign = 0;
     private _pitchTarget = 0;
     private _pitchGroundFactor = 1;
+    private _poseK = 1;
+    private _yawK = 1;
 
     update(args: HeroProceduralPoseUpdateArgs) {
+        this._poseK = this._getMotionPoseK(args.conf, args.phi, args.landHeight);
+        this._yawK = this._getMotionYawK(args.conf, args.phi, args.landHeight);
         this._updateHorizontal(args);
         this._updateVertical(args);
         return this._syncFrame();
@@ -88,8 +96,10 @@ export class HeroProceduralPose {
     }: HeroProceduralPoseUpdateArgs) {
         const safeDelta = Math.max(0.0001, delta);
         const horizontalPose = conf.animation.horizontal_pose;
+        const poseK = this._poseK;
+        const yawK = this._yawK;
 
-        if (horizontalPose?.enabled === false) {
+        if (horizontalPose?.enabled === false || yawK <= 0.0001) {
             const bankBlend = 1 - Math.exp(-safeDelta / conf.animation.z_turn_t);
             this._yawTarget = this.yaw;
             this.yawRate = 0;
@@ -105,7 +115,8 @@ export class HeroProceduralPose {
         this._yawCommandVelocity.copy(effectiveMoveVelocity);
         this._yawCommandVelocity.y = 0;
         this._yawSpeed = this._yawCommandVelocity.length();
-        this._yawSource = this._yawSpeed > idleSpeed ? "velocity" : "none";
+        const yawSpeedThreshold = Math.max(0.01, idleSpeed * 0.25);
+        this._yawSource = this._yawSpeed > yawSpeedThreshold ? "velocity" : "none";
 
         if (this._yawSource !== "none") {
             this._yawTarget = Math.atan2(this._yawCommandVelocity.x, this._yawCommandVelocity.z);
@@ -119,7 +130,7 @@ export class HeroProceduralPose {
         const turnT = evalCurve(conf.animation.y_curve, heroMotionRangeT(absYaw, conf.animation.y_angle_range));
         const turnSpeed = conf.animation.y_speed_range.min
             + (conf.animation.y_speed_range.max - conf.animation.y_speed_range.min) * turnT;
-        const maxStep = Math.max(0.0001, turnSpeed) * safeDelta;
+        const maxStep = Math.max(0.0001, turnSpeed) * safeDelta * yawK;
         const yawStep = Math.max(-maxStep, Math.min(maxStep, deltaYaw));
         this.yaw += yawStep;
         this.yawRate = yawStep / safeDelta;
@@ -128,7 +139,7 @@ export class HeroProceduralPose {
         const turnRollT = evalCurve(conf.animation.z_turn_curve, heroMotionRangeT(absYaw, conf.animation.z_turn_angle_range));
         const bankTarget = this._yawSource === "none" || absYaw <= 0.0001
             ? 0
-            : -Math.sign(deltaYaw) * conf.animation.z_turn_roll * turnRollT;
+            : -Math.sign(deltaYaw) * conf.animation.z_turn_roll * turnRollT * poseK;
         const bankBlend = 1 - Math.exp(-safeDelta / conf.animation.z_turn_t);
         this._turnBank += (bankTarget - this._turnBank) * bankBlend;
         this._updateRollHold({
@@ -251,6 +262,7 @@ export class HeroProceduralPose {
     }: HeroProceduralPoseUpdateArgs) {
         const pose = conf.animation.vertical_pose;
         const safeDelta = Math.max(0.0001, delta);
+        const poseK = this._poseK;
         const speedT = heroMotionRangeT(Math.abs(verticalSignal), pose.x_speed_range);
         const v01 = evalCurve(pose.x_curve, speedT);
         let target = 0;
@@ -266,6 +278,7 @@ export class HeroProceduralPose {
                 groundFactor = this._smooth01((Math.max(0, Number(phi) || 0) - landHeight) / (groundH - landHeight));
                 target *= groundFactor;
             }
+            target *= poseK;
         }
 
         this._pitchTarget = target;
@@ -284,7 +297,18 @@ export class HeroProceduralPose {
         }
 
         this._pitchGroundFactor = groundFactor;
-        this._frame.pitchK = v01;
+        this._frame.pitchK = v01 * poseK;
+    }
+
+    private _getMotionPoseK(conf: HeroMotionConfig, phi: number, landHeight: number) {
+        if (!conf.can_fly) return 1;
+        const poseH = Math.max(landHeight + 0.001, Number(conf.surface?.align_h) || landHeight + 0.001);
+        return this._smooth01((Math.max(0, Number(phi) || 0) - landHeight) / (poseH - landHeight));
+    }
+
+    private _getMotionYawK(conf: HeroMotionConfig, phi: number, landHeight: number) {
+        if (!conf.can_fly) return 1;
+        return Math.max(0, Number(phi) || 0) >= landHeight ? 1 : 0;
     }
 
     private _beginRollReleaseIfNeeded(holdMin: number) {
@@ -316,6 +340,7 @@ export class HeroProceduralPose {
         this._frame.yawAngle = this._yawAngle;
         this._frame.yawSpeed = this._yawSource === "velocity" ? this._yawSpeed : 0;
         this._frame.yawSource = this._yawSource;
+        this._frame.yawK = this._yawK;
         this._frame.bank = this.bank;
         this._frame.turnBank = this._turnBank;
         this._frame.rollHoldNow = this._rollHoldPeak;
@@ -325,6 +350,7 @@ export class HeroProceduralPose {
         this._frame.pitch = this.pitch;
         this._frame.pitchTarget = this._pitchTarget;
         this._frame.pitchGroundK = this._pitchGroundFactor;
+        this._frame.poseK = this._poseK;
         return this._frame;
     }
 

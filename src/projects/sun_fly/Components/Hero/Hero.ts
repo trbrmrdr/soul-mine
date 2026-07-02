@@ -281,8 +281,8 @@ export class Hero extends BaseHero {
             expanded: false,
             items: [
                 {
-                    name: "D",
-                    desc: "Header-кнопка debug preview для корневых helper-ов героя. Состояние сохраняется в hero_debug_config.root.",
+                    name: "debug colors",
+                    desc: "Root helper показывает базовые helper-объекты героя; motion/interaction/auto-motion имеют свои отдельные цветовые описания в своих группах.",
                 },
             ],
         });
@@ -328,10 +328,6 @@ export class Hero extends BaseHero {
             expanded: false,
             items: [
                 {
-                    name: "D",
-                    desc: "Header-кнопка debug preview для point-light helpers. Состояние сохраняется в hero_debug_config.light.",
-                },
-                {
                     name: "enable",
                     desc: "Legacy-точечные источники вокруг героя. По умолчанию выключены, потому что основной свет должен жить в мире/сцене.",
                 },
@@ -375,30 +371,47 @@ export class Hero extends BaseHero {
 
         const heroPos = this.posHero.clone();
         const heroTop = heroPos.clone().add(new Vector3(0, 0.18, 0));
-        const lineRadius = (radius: number, min = 0.0018) => Math.max(min, radius);
+        const lineRadius = (radius: number, min = 0.0012) => Math.max(min, radius);
         const drawVectors = (vectors: HeroMotionDebugVector[]) => {
             vectors.forEach((item: HeroMotionDebugVector) => {
                 if (item.vector.lengthSq() <= 0.0000001) return;
                 const target = heroTop.clone().add(item.vector);
                 this._surfaceDebugObj?.add(this._forceVisible(this._make_fline(heroTop, target, item.color, lineRadius(item.radius))));
-                this._surfaceDebugObj?.add(this._forceVisible(this._make_sphere(target, Math.max(item.radius * 1.8, 0.012), item.color)));
+                this._surfaceDebugObj?.add(this._forceVisible(this._make_sphere(target, Math.max(item.radius * 1.6, 0.006), item.color)));
             });
         };
 
         if (showMotion) {
-            this.helperBox.to.position.copy(intersection);
-            //@ts-ignore
-            this.helperBox.to.material.opacity = 0.95;
+            const showCapabilityDebug = this.confHero.debug.motion_capability !== false;
+            const showStartDebug = this.confHero.debug.motion_start !== false;
+            const alignH = Math.max(0, Number(this.confHero.surface?.align_h) || 0);
+            const liftH = Math.max(0, Number(this.confHero.animation?.land_height) || 0);
+            const alignTop = intersection.clone().add(new Vector3(0, alignH, 0));
+            const liftTop = intersection.clone().add(new Vector3(0, liftH, 0));
 
-            this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(intersection, 0.045, "#30e3ff")));
-            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, intersection.clone().add(new Vector3(0, 0.3, 0)), "#30e3ff", lineRadius(0.0055))));
-            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, heroTop, "#3afc78", lineRadius(0.006))));
-            this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(heroTop, 0.022, "#3afc78")));
+            if (showCapabilityDebug || showStartDebug) {
+                this.helperBox.to.position.copy(intersection);
+                //@ts-ignore
+                this.helperBox.to.material.opacity = 0.45;
+                this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(intersection, 0.018, "#30e3ff")));
+            }
 
-            const surfaceNormal = normal.clone().multiplyScalar(0.4);
-            this._surfaceDebugObj.add(this._forceVisible(
-                this._make_line(intersection, intersection.clone().add(surfaceNormal), "#2f62ff")
-            ));
+            if (showCapabilityDebug) {
+                this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, alignTop, "#60a5fa", lineRadius(0.0022))));
+                this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(alignTop, 0.009, "#60a5fa")));
+                this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, heroTop, "#3afc78", lineRadius(0.0028))));
+                this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(heroTop, 0.012, "#3afc78")));
+
+                const surfaceNormal = normal.clone().multiplyScalar(0.4);
+                this._surfaceDebugObj.add(this._forceVisible(
+                    this._make_line(intersection, intersection.clone().add(surfaceNormal), "#2f62ff")
+                ));
+            }
+
+            if (showStartDebug) {
+                this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, liftTop, "#38bdf8", lineRadius(0.0028))));
+                this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(liftTop, 0.011, "#38bdf8")));
+            }
 
             drawVectors(this._heroMotion.getMotionDebugVectors());
         }

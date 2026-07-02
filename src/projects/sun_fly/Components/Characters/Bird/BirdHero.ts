@@ -87,26 +87,6 @@ export class BirdHero extends Hero {
             expanded: true,
         });
         const autoLanding = this.confHero.animation.auto_landing;
-        const addSeparator = (target: FolderApi) => {
-            (target as any).addSeparator?.();
-        };
-        animationFolder.addInput(this.confHero.animation, "idle_speed", {
-            label: "idle_speed",
-            min: 0,
-            max: 6,
-            step: 0.001,
-        }).on("change", () => {
-            this.refreshHeroMotionConfig(true);
-        });
-        animationFolder.addInput(this.confHero.animation, "land_height", {
-            label: "land_h",
-            min: 0,
-            max: 1,
-            step: 0.001,
-        }).on("change", () => {
-            this.refreshHeroMotionConfig(true);
-        });
-        addSeparator(animationFolder);
         const motionRuntime = this.getMotionAnimationRuntime();
         const animationRuntime = this._animationController.getRuntime();
         animationFolder.addInput(this._characterSettings, "transitionFastFinishEnabled", {
@@ -145,16 +125,8 @@ export class BirdHero extends Hero {
             ],
             items: [
                 {
-                    name: "idle_speed",
-                    desc: "Горизонтальная скорость, ниже которой Bird считается остановившейся. Для land дополнительно нужна высота не выше land_h.",
-                },
-                {
-                    name: "land_h",
-                    desc: "Высота над поверхностью, с которой разрешено запускать land. Если скорость упала, но height выше этого значения, Bird остаётся в полёте/падении и не включает посадку.",
-                },
-                {
                     name: "height",
-                    desc: "Текущая высота над поверхностью из field/phi. Используется вместе с land_h, чтобы посадка не включалась в воздухе.",
+                    desc: "Текущая высота над поверхностью из field/phi. Порог посадки настраивается только в `Character motion / Start / land_h`.",
                 },
                 {
                     name: "state",

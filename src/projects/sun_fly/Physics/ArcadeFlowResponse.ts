@@ -198,7 +198,6 @@ export function solveArcadeFlowResponse(
     if (
         contactW > 0.5
         && horizontalSpeed <= Math.max(config.surface.rest_speed, config.capture.enter_speed * 0.25)
-        && Math.abs(velocity.y) <= Math.max(0.001, config.surface.rest_speed)
     ) {
         debug.capture_w = 0;
     }

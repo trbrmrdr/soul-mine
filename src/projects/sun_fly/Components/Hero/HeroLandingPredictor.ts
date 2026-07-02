@@ -41,9 +41,11 @@ export function estimateHeroTimeToIdleSpeed(
     if (speed <= idleSpeed) return 0;
     if (hasHorizontalInput) return Infinity;
 
-    const responseTime = conf.field.controller === "ARCADE_FLOW"
-        ? conf.field.arcade.move.dec_time
-        : conf.move.dec_time;
+    const responseTime = conf.motion?.cruise?.dec_time ?? (
+        conf.field.controller === "ARCADE_FLOW"
+            ? conf.field.arcade.move.dec_time
+            : conf.move.dec_time
+    );
     const targetSpeed = Math.max(0.001, idleSpeed);
     return Math.max(0, Math.max(0.001, responseTime) * Math.log(Math.max(targetSpeed, speed) / targetSpeed));
 }

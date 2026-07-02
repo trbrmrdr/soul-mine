@@ -28,6 +28,7 @@ import { MainEffectPass } from './Effects/MainEffect/MainEffectPass';
 import { MorphMesh } from './Components/MorphMesh/MorphMesh';
 import { SkyBox } from './Components/SkyBox';
 import { CloudSkyBox } from './Components/CloudSkyBox';
+import { CloudField } from './Components/CloudField/CloudField';
 
 import { BaseApp } from '../../base/BaseApp';
 import { applyLowMemoryWorldFallback, getChunkMainSize } from './config';
@@ -79,6 +80,7 @@ export default class SunFlyApp extends BaseApp {
 			this.particle2 = new Particle("2", true),
 			this.skyBox = new SkyBox(),
 			this.cloudSkyBox = new CloudSkyBox(),
+			this.cloudField = new CloudField(this.worldField),
 			this.grass = new Grass(),
 			this.worldVisualLab = new WorldVisualLab(this.worldField),
 		]
@@ -92,6 +94,7 @@ export default class SunFlyApp extends BaseApp {
 	hero: Hero | null;
 	skyBox: SkyBox | null;
 	cloudSkyBox: CloudSkyBox | null;
+	cloudField: CloudField | null;
 	grass: Grass | null;
 	worldVisualLab: WorldVisualLab | null;
 
@@ -165,6 +168,8 @@ export default class SunFlyApp extends BaseApp {
 			this.hero && this.mainGroup.add(this.hero.init(this.mainGroup, this.canvas, this.perspectCamera));
 			this.skyBox && this.mainGroup.add(this.skyBox);
 			this.cloudSkyBox && this.mainGroup.add(this.cloudSkyBox);
+			this.cloudField && this.mainGroup.add(this.cloudField);
+			this.cloudField?.attachPreview(this.canvas?.parentElement ?? null);
 			this.grass && this.mainGroup.add(this.grass.initWeed(mainChunkSize));
 			this.worldVisualLab && this.mainGroup.add(this.worldVisualLab);
 
@@ -261,6 +266,7 @@ export default class SunFlyApp extends BaseApp {
 		this.grass?.dispose?.();
 		this.skyBox?.dispose?.();
 		this.cloudSkyBox?.dispose?.();
+		this.cloudField?.dispose?.();
 		this.worldVisualLab?.dispose?.();
 		this.worldField?.dispose?.();
 		this._simTimeline?.disposeUI();
@@ -268,6 +274,7 @@ export default class SunFlyApp extends BaseApp {
 		Hero.guiFolder = null;
 		SkyBox.guiFolder = null;
 		CloudSkyBox.guiFolder = null;
+		CloudField.guiFolder = null;
 		Grass.guiFolder = null;
 		WorldVisualLab.guiFolder = null;
 		WorldField.guiFolder = null;
@@ -292,6 +299,7 @@ export default class SunFlyApp extends BaseApp {
 		this.hero?.initGUI()
 		this.skyBox?.initGUI()
 		this.cloudSkyBox?.initGUI()
+		this.cloudField?.initGUI()
 
 		/* 	this.baseGroup.addInput(options.base, 'opacity').on('change', (ev) => {
 				options.saveBase();
@@ -643,6 +651,7 @@ export default class SunFlyApp extends BaseApp {
 
 		this.skyBox?.update(frameDelta, this.hero, frameCamera, this.morph_mesh);
 		this.cloudSkyBox?.update(frameDelta, frameCamera);
+		this.cloudField?.update(frameDelta, this.hero?.posHero ?? null);
 
 		this.morph_mesh?.draw(this.webGLRenderer, frameElapsed, this.hero, frameCamera)
 		this.worldFieldDebug?.update();

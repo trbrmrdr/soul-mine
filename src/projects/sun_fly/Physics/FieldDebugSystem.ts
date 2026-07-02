@@ -1,7 +1,7 @@
 import { Group, Vector2, Vector3 } from "three";
 import { FolderApi } from "tweakpane";
 
-import { addConfigDescriptionList } from "../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList } from "../../../base/tweakpane/TweakpaneTools";
 import { WorldField } from "../Components/WorldField/WorldField";
 import { FieldDebugConfig, createFieldDebugConfig, normalizeFieldDebugConfig, saveFieldDebugConfig } from "./FieldDebugConfig";
 import { computeFieldLayerOffset, computeFieldLayerStep } from "./FieldDebugLayerMath";
@@ -147,6 +147,14 @@ export class FieldDebugSystem extends Group {
             expanded: false,
             items: FIELD_DEBUG_ROOT_INFO,
         });
+        addConfigDebugToggle({
+            folder,
+            model: this.config as unknown as Record<string, any>,
+            key: "enable",
+            title: "D",
+            tooltip: "Field debug root",
+            onChange,
+        });
 
         const focusFolder = folder.addFolder({
             title: "Focus",
@@ -163,12 +171,25 @@ export class FieldDebugSystem extends Group {
         focusFolder.addInput(this.config, "focus_surface_radius", { label: "surface_r", min: 0, max: 8, step: 1 }).on("change", onChange);
         focusFolder.addInput(this.config, "focus_vector_radius", { label: "vector_r", min: 0, max: 8, step: 1 }).on("change", onChange);
         focusFolder.addInput(this.config, "focus_vector_thickness", { label: "vec_thick", min: 0.25, max: 8, step: 0.05 }).on("change", onChange);
+        focusFolder.addButton({ title: "arcade focus" }).on("click", () => {
+            this._applyArcadeFocusPreset();
+            onChange();
+            options.gui?.refresh();
+        });
         addConfigDescriptionList({
             folder: focusFolder,
             expanded: false,
             items: FIELD_DEBUG_FOCUS_INFO,
             model: this._focusRuntime,
             monitors: FIELD_DEBUG_FOCUS_MONITORS,
+        });
+        addConfigDebugToggle({
+            folder: focusFolder,
+            model: this.config as unknown as Record<string, any>,
+            key: "focus_enable",
+            title: "D",
+            tooltip: "Field focus debug",
+            onChange,
         });
 
         const chunkFolder = folder.addFolder({
@@ -200,6 +221,14 @@ export class FieldDebugSystem extends Group {
             items: FIELD_DEBUG_CHUNK_INFO,
             model: this._chunkRuntime,
             monitors: FIELD_DEBUG_CHUNK_MONITORS,
+        });
+        addConfigDebugToggle({
+            folder: chunkFolder,
+            model: this.config as unknown as Record<string, any>,
+            key: "show_chunk_bounds",
+            title: "D",
+            tooltip: "Field chunk bounds debug",
+            onChange,
         });
 
         const surfaceFolder = folder.addFolder({
@@ -242,6 +271,14 @@ export class FieldDebugSystem extends Group {
             expanded: false,
             items: FIELD_DEBUG_SURFACE_INFO,
         });
+        addConfigDebugToggle({
+            folder: surfaceFolder,
+            model: this.config as unknown as Record<string, any>,
+            key: "show_surface_layers",
+            title: "D",
+            tooltip: "Field surface layers debug",
+            onChange,
+        });
 
         const vectorFolder = folder.addFolder({
             title: "Vectors",
@@ -264,8 +301,40 @@ export class FieldDebugSystem extends Group {
             expanded: false,
             items: FIELD_DEBUG_VECTOR_INFO,
         });
+        addConfigDebugToggle({
+            folder: vectorFolder,
+            model: this.config as unknown as Record<string, any>,
+            key: "show_nodes",
+            title: "D",
+            tooltip: "Field vector nodes debug",
+            onChange,
+        });
 
         return folder;
+    }
+
+    private _applyArcadeFocusPreset() {
+        this.config.enable = true;
+        this.config.focus_enable = true;
+        this.config.focus_layer = true;
+        this.config.focus_vectors = false;
+        this.config.focus_hero_vectors = true;
+        this.config.focus_sector_box = false;
+        this.config.focus_surface_radius = 2;
+        this.config.focus_vector_radius = 0;
+        this.config.focus_vector_thickness = 2;
+        this.config.show_nodes = false;
+        this.config.show_gravity = false;
+        this.config.show_flow = true;
+        this.config.show_hold = true;
+        this.config.show_drag = false;
+        this.config.show_boundary = false;
+        this.config.show_slope = true;
+        this.config.show_total = false;
+        this.config.show_surface_layers = true;
+        this.config.surface_layer_count = Math.max(3, this.config.surface_layer_count);
+        this.config.sample_resolution = Math.min(2, Math.max(1, this.config.sample_resolution));
+        this.config.vector_chunk_window = 1;
     }
 
     update() {

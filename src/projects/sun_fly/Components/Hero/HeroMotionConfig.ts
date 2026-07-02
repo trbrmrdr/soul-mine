@@ -18,14 +18,54 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
         },
         debug: {
             motion: false,
+            motion_capability: true,
+            motion_start: true,
+            motion_cruise: true,
+            motion_jump: true,
+            motion_dive: true,
+            motion_air_support: true,
             interaction: false,
         },
         can_fly: true,
         surface: {
             align_h: 0.7,
         },
+        motion: {
+            start: {
+                duration: 0.65,
+                start_speed: 0.18,
+                lift_h: 0.12,
+                speed_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
+                speed_curve_preset: "ease_in_out",
+                lift_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
+                lift_curve_preset: "ease_in_out",
+            },
+            cruise: {
+                base_speed: 0.18,
+                max_speed: 0.34,
+                acc_time: 0.28,
+                dec_time: 0.42,
+                acc_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
+                acc_curve_preset: "ease_in_out",
+                dec_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
+                dec_curve_preset: "ease_in_out",
+            },
+            air_support: {
+                support_k: 0.55,
+                speed_min: 0.08,
+                speed_full: 0.34,
+                hold_t: 0.22,
+                grace_t: 0.85,
+                decay_t: 1.15,
+                decay_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
+                decay_curve_preset: "ease_in_out",
+            },
+            camera: {
+                jump_t: 0.18,
+            },
+        },
         field: {
-            controller: "NEAR_FIELD",
+            controller: "ARCADE_FLOW",
             gravity: 3.8,
             field_h: 0.4,
             field_curve_mode: "CURVE",
@@ -119,6 +159,8 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
             jump_2_h: 0.78,
             jump_up_t: 0.22,
             jump_2_cd: 0.42,
+            jump_2_window_t: 0.42,
+            air_repeat_t: 0.42,
             jump_curve: cloneCurve(CURVE_PRESETS.jump_arc),
             jump_curve_preset: "jump_arc",
         },
@@ -151,6 +193,24 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
         if (source.debug.motion != null) {
             conf.debug.motion = source.debug.motion === true;
         }
+        if (source.debug.motion_capability != null) {
+            conf.debug.motion_capability = source.debug.motion_capability !== false;
+        }
+        if (source.debug.motion_start != null) {
+            conf.debug.motion_start = source.debug.motion_start !== false;
+        }
+        if (source.debug.motion_cruise != null) {
+            conf.debug.motion_cruise = source.debug.motion_cruise !== false;
+        }
+        if (source.debug.motion_jump != null) {
+            conf.debug.motion_jump = source.debug.motion_jump !== false;
+        }
+        if (source.debug.motion_dive != null) {
+            conf.debug.motion_dive = source.debug.motion_dive !== false;
+        }
+        if (source.debug.motion_air_support != null) {
+            conf.debug.motion_air_support = source.debug.motion_air_support !== false;
+        }
         if (source.debug.interaction != null) {
             conf.debug.interaction = source.debug.interaction === true;
         }
@@ -162,6 +222,70 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
     }
     if (source?.align_h != null) {
         conf.surface.align_h = Number(source.align_h);
+    }
+
+    if (source?.motion && typeof source.motion === "object") {
+        const motion = source.motion;
+        if (motion.start && typeof motion.start === "object") {
+            const start = motion.start;
+            if (start.duration != null) conf.motion.start.duration = Number(start.duration);
+            if (start.start_speed != null) conf.motion.start.start_speed = Number(start.start_speed);
+            if (start.lift_h != null) conf.motion.start.lift_h = Number(start.lift_h);
+            if (start.speed_curve != null) conf.motion.start.speed_curve = curveFromUnknown(start.speed_curve, conf.motion.start.speed_curve);
+            if (start.speed_curve_preset != null) {
+                conf.motion.start.speed_curve_preset = normalizePreset(start.speed_curve_preset);
+                if (conf.motion.start.speed_curve_preset !== "custom") {
+                    conf.motion.start.speed_curve = cloneCurve(CURVE_PRESETS[conf.motion.start.speed_curve_preset]);
+                }
+            }
+            if (start.lift_curve != null) conf.motion.start.lift_curve = curveFromUnknown(start.lift_curve, conf.motion.start.lift_curve);
+            if (start.lift_curve_preset != null) {
+                conf.motion.start.lift_curve_preset = normalizePreset(start.lift_curve_preset);
+                if (conf.motion.start.lift_curve_preset !== "custom") {
+                    conf.motion.start.lift_curve = cloneCurve(CURVE_PRESETS[conf.motion.start.lift_curve_preset]);
+                }
+            }
+        }
+        if (motion.cruise && typeof motion.cruise === "object") {
+            const cruise = motion.cruise;
+            if (cruise.base_speed != null) conf.motion.cruise.base_speed = Number(cruise.base_speed);
+            if (cruise.max_speed != null) conf.motion.cruise.max_speed = Number(cruise.max_speed);
+            if (cruise.acc_time != null) conf.motion.cruise.acc_time = Number(cruise.acc_time);
+            if (cruise.dec_time != null) conf.motion.cruise.dec_time = Number(cruise.dec_time);
+            if (cruise.acc_curve != null) conf.motion.cruise.acc_curve = curveFromUnknown(cruise.acc_curve, conf.motion.cruise.acc_curve);
+            if (cruise.acc_curve_preset != null) {
+                conf.motion.cruise.acc_curve_preset = normalizePreset(cruise.acc_curve_preset);
+                if (conf.motion.cruise.acc_curve_preset !== "custom") {
+                    conf.motion.cruise.acc_curve = cloneCurve(CURVE_PRESETS[conf.motion.cruise.acc_curve_preset]);
+                }
+            }
+            if (cruise.dec_curve != null) conf.motion.cruise.dec_curve = curveFromUnknown(cruise.dec_curve, conf.motion.cruise.dec_curve);
+            if (cruise.dec_curve_preset != null) {
+                conf.motion.cruise.dec_curve_preset = normalizePreset(cruise.dec_curve_preset);
+                if (conf.motion.cruise.dec_curve_preset !== "custom") {
+                    conf.motion.cruise.dec_curve = cloneCurve(CURVE_PRESETS[conf.motion.cruise.dec_curve_preset]);
+                }
+            }
+        }
+        if (motion.air_support && typeof motion.air_support === "object") {
+            const support = motion.air_support;
+            if (support.support_k != null) conf.motion.air_support.support_k = Number(support.support_k);
+            if (support.speed_min != null) conf.motion.air_support.speed_min = Number(support.speed_min);
+            if (support.speed_full != null) conf.motion.air_support.speed_full = Number(support.speed_full);
+            if (support.hold_t != null) conf.motion.air_support.hold_t = Number(support.hold_t);
+            if (support.grace_t != null) conf.motion.air_support.grace_t = Number(support.grace_t);
+            if (support.decay_t != null) conf.motion.air_support.decay_t = Number(support.decay_t);
+            if (support.decay_curve != null) conf.motion.air_support.decay_curve = curveFromUnknown(support.decay_curve, conf.motion.air_support.decay_curve);
+            if (support.decay_curve_preset != null) {
+                conf.motion.air_support.decay_curve_preset = normalizePreset(support.decay_curve_preset);
+                if (conf.motion.air_support.decay_curve_preset !== "custom") {
+                    conf.motion.air_support.decay_curve = cloneCurve(CURVE_PRESETS[conf.motion.air_support.decay_curve_preset]);
+                }
+            }
+        }
+        if (motion.camera && typeof motion.camera === "object") {
+            if (motion.camera.jump_t != null) conf.motion.camera.jump_t = Number(motion.camera.jump_t);
+        }
     }
 
     if (source?.field && typeof source.field === "object") {
@@ -370,6 +494,12 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
         if (source.jump.jump_cd != null) {
             conf.jump.jump_2_cd = Number(source.jump.jump_cd);
         }
+        if (source.jump.jump_2_window_t != null) {
+            conf.jump.jump_2_window_t = Number(source.jump.jump_2_window_t);
+        }
+        if (source.jump.air_repeat_t != null) {
+            conf.jump.air_repeat_t = Number(source.jump.air_repeat_t);
+        }
         if (source.jump.jump_curve != null) {
             conf.jump.jump_curve = curveFromUnknown(source.jump.jump_curve, conf.jump.jump_curve);
         }
@@ -445,11 +575,50 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
 
 export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.spawn.position.copy(objV3Get(conf.spawn.position));
-    conf.debug = conf.debug ?? { motion: false, interaction: false };
+    conf.debug = conf.debug ?? {
+        motion: false,
+        motion_capability: true,
+        motion_start: true,
+        motion_cruise: true,
+        motion_jump: true,
+        motion_dive: true,
+        motion_air_support: true,
+        interaction: false,
+    };
     conf.debug.motion = conf.debug.motion === true;
+    conf.debug.motion_capability = conf.debug.motion_capability !== false;
+    conf.debug.motion_start = conf.debug.motion_start !== false;
+    conf.debug.motion_cruise = conf.debug.motion_cruise !== false;
+    conf.debug.motion_jump = conf.debug.motion_jump !== false;
+    conf.debug.motion_dive = conf.debug.motion_dive !== false;
+    conf.debug.motion_air_support = conf.debug.motion_air_support !== false;
     conf.debug.interaction = conf.debug.interaction === true;
     conf.can_fly = !!conf.can_fly;
     conf.surface.align_h = Math.max(0.001, readNumber(conf.surface?.align_h, 0.7));
+    conf.motion = conf.motion ?? createHeroMotionDefaultConfig().motion;
+    conf.motion.start = conf.motion.start ?? createHeroMotionDefaultConfig().motion.start;
+    conf.motion.start.duration = Math.max(0.01, readNumber(conf.motion.start.duration, 0.65));
+    conf.motion.start.start_speed = Math.max(0, readNumber(conf.motion.start.start_speed, 0.18));
+    conf.motion.start.lift_h = Math.max(0, readNumber(conf.motion.start.lift_h, 0.12));
+    normalizeCurveConfig(conf.motion.start as unknown as Record<string, any>, "speed_curve", "speed_curve_preset", CURVE_PRESETS.ease_in_out);
+    normalizeCurveConfig(conf.motion.start as unknown as Record<string, any>, "lift_curve", "lift_curve_preset", CURVE_PRESETS.ease_in_out);
+    conf.motion.cruise = conf.motion.cruise ?? createHeroMotionDefaultConfig().motion.cruise;
+    conf.motion.cruise.base_speed = Math.max(0, readNumber(conf.motion.cruise.base_speed, conf.motion.start.start_speed));
+    conf.motion.cruise.max_speed = Math.max(conf.motion.cruise.base_speed, readNumber(conf.motion.cruise.max_speed, 0.34));
+    conf.motion.cruise.acc_time = Math.max(0.001, readNumber(conf.motion.cruise.acc_time, 0.28));
+    conf.motion.cruise.dec_time = Math.max(0.001, readNumber(conf.motion.cruise.dec_time, 0.42));
+    normalizeCurveConfig(conf.motion.cruise as unknown as Record<string, any>, "acc_curve", "acc_curve_preset", CURVE_PRESETS.ease_in_out);
+    normalizeCurveConfig(conf.motion.cruise as unknown as Record<string, any>, "dec_curve", "dec_curve_preset", CURVE_PRESETS.ease_in_out);
+    conf.motion.air_support = conf.motion.air_support ?? createHeroMotionDefaultConfig().motion.air_support;
+    conf.motion.air_support.support_k = clamp01(readNumber(conf.motion.air_support.support_k, readNumber(conf.fall?.hover_k, 0.55)));
+    conf.motion.air_support.speed_min = Math.max(0, readNumber(conf.motion.air_support.speed_min, 0.08));
+    conf.motion.air_support.speed_full = Math.max(conf.motion.air_support.speed_min + 0.001, readNumber(conf.motion.air_support.speed_full, conf.motion.cruise.max_speed));
+    conf.motion.air_support.hold_t = Math.max(0.01, readNumber(conf.motion.air_support.hold_t, 0.22));
+    conf.motion.air_support.grace_t = Math.max(0, readNumber(conf.motion.air_support.grace_t, 0.85));
+    conf.motion.air_support.decay_t = Math.max(0.01, readNumber(conf.motion.air_support.decay_t, 1.15));
+    normalizeCurveConfig(conf.motion.air_support as unknown as Record<string, any>, "decay_curve", "decay_curve_preset", CURVE_PRESETS.ease_in_out);
+    conf.motion.camera = conf.motion.camera ?? createHeroMotionDefaultConfig().motion.camera;
+    conf.motion.camera.jump_t = Math.max(0.001, readNumber(conf.motion.camera.jump_t, 0.18));
     conf.field.controller = normalizeFieldControllerMode(conf.field?.controller);
     conf.field.gravity = Math.max(0, readNumber(conf.field?.gravity, 3.8));
     conf.field.field_h = Math.max(0.001, readNumber(conf.field?.field_h ?? conf.field?.near_h, 0.4));
@@ -472,6 +641,9 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.field.drag_k = Math.max(0, readNumber(conf.field?.drag_k, 0.08));
     conf.field.friction_k = clamp01(readNumber(conf.field?.friction_k, 0.18));
     normalizeArcadeFlowConfigInPlace(conf);
+    conf.field.arcade.move.cruise_speed = conf.motion.cruise.max_speed;
+    conf.field.arcade.move.acc_time = conf.motion.cruise.acc_time;
+    conf.field.arcade.move.dec_time = conf.motion.cruise.dec_time;
 
     conf.move.world_motion = conf.move.world_motion === "HERO_MOVE" ? "HERO_MOVE" : "WORLD_SCROLL";
     conf.move.move_speed = Math.max(0, readNumber(conf.move.move_speed, 0.3));
@@ -479,6 +651,10 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.move.dec_time = Math.max(0.001, readNumber(conf.move.dec_time, 0.55));
     conf.animation.idle_speed = Math.max(0, readNumber(conf.animation?.idle_speed, 0.18));
     conf.animation.land_height = Math.max(0, readNumber(conf.animation?.land_height, 0.12));
+    conf.motion.start.start_speed = conf.animation.idle_speed;
+    conf.motion.start.lift_h = conf.animation.land_height;
+    conf.motion.cruise.base_speed = Math.max(conf.animation.idle_speed, conf.motion.cruise.base_speed);
+    conf.motion.cruise.max_speed = Math.max(conf.motion.cruise.base_speed, conf.motion.cruise.max_speed);
     conf.animation.auto_landing = conf.animation.auto_landing ?? {
         predict_t: { min: 0, max: 2.4 },
     };
@@ -533,10 +709,12 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.jump.jump_2_h = Math.max(0, readNumber(conf.jump.jump_2_h, 0.78));
     conf.jump.jump_up_t = Math.max(0.01, readNumber(conf.jump.jump_up_t, 0.22));
     conf.jump.jump_2_cd = Math.max(0.01, readNumber(conf.jump.jump_2_cd, 0.42));
+    conf.jump.jump_2_window_t = Math.max(0.01, readNumber(conf.jump.jump_2_window_t, conf.jump.jump_2_cd));
+    conf.jump.air_repeat_t = Math.max(0.01, readNumber(conf.jump.air_repeat_t, conf.jump.jump_2_cd));
     conf.jump.jump_curve = curveFromUnknown(conf.jump.jump_curve, CURVE_PRESETS.jump_arc);
     conf.jump.jump_curve_preset = normalizePreset(conf.jump.jump_curve_preset);
 
-    conf.fall.hover_k = clamp01(readNumber(conf.fall.hover_k, 0.55));
+    conf.fall.hover_k = conf.motion.air_support.support_k;
     conf.fall.dive_acc = Math.max(0, readNumber(conf.fall.dive_acc, 0.92));
     conf.fall.dive_t = Math.max(0.01, readNumber(conf.fall.dive_t, 0.22));
     conf.fall.dive_curve = curveFromUnknown(conf.fall.dive_curve, CURVE_PRESETS.dive_arc);
@@ -602,18 +780,34 @@ function normalizeCurveConfig(
 
 function normalizeFieldControllerMode(value: unknown): FieldControllerMode {
     if (value === "ARCADE_FLOW") return "ARCADE_FLOW";
-    return "NEAR_FIELD";
+    if (value === "NEAR_FIELD") return "NEAR_FIELD";
+    return "ARCADE_FLOW";
 }
 
 function applyArcadeFlowConfig(conf: HeroMotionConfig, source: any) {
     if (!source || typeof source !== "object") return;
     const target = conf.field.arcade;
     if (source.move && typeof source.move === "object") {
-        if (source.move.cruise_speed != null) target.move.cruise_speed = Number(source.move.cruise_speed);
-        if (source.move.acc_time != null) target.move.acc_time = Number(source.move.acc_time);
-        if (source.move.acc_t != null) target.move.acc_time = Number(source.move.acc_t);
-        if (source.move.dec_time != null) target.move.dec_time = Number(source.move.dec_time);
-        if (source.move.dec_t != null) target.move.dec_time = Number(source.move.dec_t);
+        if (source.move.cruise_speed != null) {
+            target.move.cruise_speed = Number(source.move.cruise_speed);
+            conf.motion.cruise.max_speed = Number(source.move.cruise_speed);
+        }
+        if (source.move.acc_time != null) {
+            target.move.acc_time = Number(source.move.acc_time);
+            conf.motion.cruise.acc_time = Number(source.move.acc_time);
+        }
+        if (source.move.acc_t != null) {
+            target.move.acc_time = Number(source.move.acc_t);
+            conf.motion.cruise.acc_time = Number(source.move.acc_t);
+        }
+        if (source.move.dec_time != null) {
+            target.move.dec_time = Number(source.move.dec_time);
+            conf.motion.cruise.dec_time = Number(source.move.dec_time);
+        }
+        if (source.move.dec_t != null) {
+            target.move.dec_time = Number(source.move.dec_t);
+            conf.motion.cruise.dec_time = Number(source.move.dec_t);
+        }
         if (source.move.inertia_t != null) target.move.inertia_t = Number(source.move.inertia_t);
     }
     if (source.capture && typeof source.capture === "object") {

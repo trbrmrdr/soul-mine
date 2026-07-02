@@ -20,6 +20,7 @@ export type HeroMotionDebugVector = {
     vector: Vector3;
     color: string;
     radius: number;
+    group?: "start" | "cruise" | "jump" | "dive" | "air_support" | "surface" | "field";
 };
 
 export type HeroFieldDebugFocusState = {
@@ -91,17 +92,59 @@ export type HeroMotionRange = {
     max: number;
 };
 
+export type HeroMotionLocomotionState = "idle" | "start" | "cruise" | "brake" | "landing";
+
 export type HeroMotionConfig = {
     spawn: {
         position: Vector3;
     };
     debug: {
         motion: boolean;
+        motion_capability: boolean;
+        motion_start: boolean;
+        motion_cruise: boolean;
+        motion_jump: boolean;
+        motion_dive: boolean;
+        motion_air_support: boolean;
         interaction: boolean;
     };
     can_fly: boolean;
     surface: {
         align_h: number;
+    };
+    motion: {
+        start: {
+            duration: number;
+            start_speed: number;
+            lift_h: number;
+            speed_curve: Curve4;
+            speed_curve_preset: CurvePresetName;
+            lift_curve: Curve4;
+            lift_curve_preset: CurvePresetName;
+        };
+        cruise: {
+            base_speed: number;
+            max_speed: number;
+            acc_time: number;
+            dec_time: number;
+            acc_curve: Curve4;
+            acc_curve_preset: CurvePresetName;
+            dec_curve: Curve4;
+            dec_curve_preset: CurvePresetName;
+        };
+        air_support: {
+            support_k: number;
+            speed_min: number;
+            speed_full: number;
+            hold_t: number;
+            grace_t: number;
+            decay_t: number;
+            decay_curve: Curve4;
+            decay_curve_preset: CurvePresetName;
+        };
+        camera: {
+            jump_t: number;
+        };
     };
     field: {
         controller: FieldControllerMode;
@@ -164,6 +207,8 @@ export type HeroMotionConfig = {
         jump_2_h: number;
         jump_up_t: number;
         jump_2_cd: number;
+        jump_2_window_t: number;
+        air_repeat_t: number;
         jump_curve: Curve4;
         jump_curve_preset: CurvePresetName;
     };
@@ -188,4 +233,6 @@ export type HeroFlightImpulse = {
     amplitude: number;
     duration: number;
     elapsed: number;
+    curve?: Curve4;
+    kind?: "start" | "ground" | "air";
 };

@@ -91,6 +91,9 @@ export class SkyBoxLabProbe extends Group implements SkyBoxMotionSource {
     private _speedT = 0;
     private _targetSpeed = 0;
     private _turnTime = 0;
+    private _hadMoveInput = false;
+    private _decelStartSpeed = 0;
+    private _decelStartK = 1;
     readonly posHero = this.position;
     readonly debug = {
         input_x: 0,
@@ -233,18 +236,23 @@ export class SkyBoxLabProbe extends Group implements SkyBoxMotionSource {
 
         this._desiredVelocity.set(0, 0, 0);
         const inputLen = Math.min(1, Math.hypot(this._input.x, this._input.z));
-        const targetSpeedT = inputLen > 0.0001 ? 1 : 0;
+        const hasMoveInput = inputLen > 0.0001;
+        if (!hasMoveInput && this._hadMoveInput) {
+            this._decelStartSpeed = Math.max(this.velocity.length(), this._targetSpeed);
+            this._decelStartK = Math.max(0.0001, evalCurve(this.config.speedCurve, this._speedT));
+        }
+        this._hadMoveInput = hasMoveInput;
+
+        const targetSpeedT = hasMoveInput ? 1 : 0;
         const speedTime = targetSpeedT > this._speedT ? this.config.accelTime : this.config.decelTime;
         const speedStep = dt / Math.max(0.001, speedTime);
         this._speedT = targetSpeedT > this._speedT
             ? Math.min(targetSpeedT, this._speedT + speedStep)
             : Math.max(targetSpeedT, this._speedT - speedStep);
         const speedK = evalCurve(this.config.speedCurve, this._speedT);
-        this._targetSpeed = inputLen > 0.0001
-            ? MathUtils.lerp(this.config.speedRange.min, this.config.speedRange.max, speedK) * inputLen
-            : 0;
 
-        if (inputLen > 0.0001) {
+        if (hasMoveInput) {
+            this._targetSpeed = MathUtils.lerp(this.config.speedRange.min, this.config.speedRange.max, speedK) * inputLen;
             this._targetMoveDirection
                 .set(0, 0, 0)
                 .addScaledVector(this._tmpRight, this._input.x)
@@ -260,7 +268,12 @@ export class SkyBoxLabProbe extends Group implements SkyBoxMotionSource {
             }
             this._desiredVelocity.copy(this._moveDirection).multiplyScalar(this._targetSpeed);
         } else {
+            const decelK = MathUtils.clamp(speedK / this._decelStartK, 0, 1);
+            this._targetSpeed = this._decelStartSpeed * decelK;
             this._turnTime = MathUtils.lerp(this.config.turnTimeRange.min, this.config.turnTimeRange.max, this._speedT);
+            if (this._speedT > 0.0001 && this._moveDirection.lengthSq() > 0.000001) {
+                this._desiredVelocity.copy(this._moveDirection).multiplyScalar(this._targetSpeed);
+            }
         }
 
         const blend = 1 - Math.exp(-Math.max(0.001, this.config.acceleration) * dt);

@@ -149,8 +149,8 @@ export class HeroModel {
             expanded: false,
             items: [
                 {
-                    name: "D",
-                    desc: "Header-кнопка debug preview. Показывает оси, mount point, zero point и skeleton helper модели, состояние сохраняется в hero_confModel.debug.",
+                    name: "debug colors",
+                    desc: "Model mount debug показывает оси, mount point, zero point и skeleton helper модели; это debug геометрии модели, не motion-векторы.",
                 },
             ],
         });

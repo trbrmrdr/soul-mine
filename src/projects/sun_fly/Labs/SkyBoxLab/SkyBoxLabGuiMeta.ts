@@ -30,7 +30,7 @@ export const SKY_BOX_PROBE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "accel_t / decel_t",
-        desc: "Время набора speed_t к 1 и спада к 0. Именно эта инерция делает SkyBox ближе к игровому движению, а не мгновенному input.",
+        desc: "Время набора speed_t к 1 и спада к 0. На отпускании input скорость продолжает идти по последнему направлению и гасится через ту же speed curve.",
     },
     {
         name: "turn_t",

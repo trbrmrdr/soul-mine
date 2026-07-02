@@ -52,14 +52,37 @@ export function initHeroMotionGui({
     const addSeparator = (target: FolderApi) => {
         (target as any).addSeparator?.();
     };
+    const addMotionGroupDebugToggle = (folder: FolderApi, key: string, tooltip: string) => {
+        addConfigDebugToggle({
+            folder,
+            model: conf.debug as unknown as Record<string, any>,
+            key,
+            title: "D",
+            tooltip,
+            onChange: (enabled) => {
+                if (enabled) {
+                    conf.debug.motion = true;
+                }
+                onChange();
+            },
+        });
+    };
 
     addConfigDescriptionList({
         folder: motionFolder,
         expanded: false,
         items: [
             {
-                name: "D",
-                desc: "Header-кнопка debug preview. Показывает surface probe и motion-векторы героя в сцене, состояние сохраняется в confHero.debug.motion.",
+                name: "debug",
+                desc: "Сценовый debug движения включается общей кнопкой `Character motion / D`; локальные кнопки категорий включают общий слой автоматически.",
+            },
+            {
+                name: "colors",
+                desc: "surface #30e3ff, align_h #60a5fa, land/start_h #38bdf8, hero height #3afc78, normal #2f62ff, total #ffffff.",
+            },
+            {
+                name: "groups",
+                desc: "Start #38bdf8, Cruise cyan/violet/green/white, Air support lime/yellow/red/pink, Jump yellow, Dive orange.",
             },
         ],
     });
@@ -76,6 +99,7 @@ export function initHeroMotionGui({
         title: "Capability",
         expanded: false,
     });
+    addMotionGroupDebugToggle(capabilityFolder, "motion_capability", "Capability surface markers");
     capabilityFolder.addInput(conf, "can_fly", { label: "can_fly" }).on("change", onChange);
     capabilityFolder.addInput(conf.surface, "align_h", { label: "align_h", min: 0.001, max: 8, step: 0.001 }).on("change", onChange);
     addConfigDescriptionList({
@@ -90,22 +114,112 @@ export function initHeroMotionGui({
                 name: "align_h",
                 desc: "Высота (h), в пределах которой наклон героя плавно смешивается: у земли 100% нормали поверхности, выше h — 0%.",
             },
+            {
+                name: "debug colors",
+                desc: "Capability-маркеры: surface #30e3ff, align_h #60a5fa, hero height #3afc78, surface normal #2f62ff.",
+            },
+        ],
+    });
+
+    const motionCurveControls: CustomBezierControl[] = [];
+    const startFolder = motionFolder.addFolder({
+        title: "Start",
+        expanded: true,
+    });
+    addMotionGroupDebugToggle(startFolder, "motion_start", "Start debug vectors");
+    startFolder.addInput(conf.motion.start, "duration", { label: "duration", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
+    startFolder.addInput(conf.animation, "idle_speed", { label: "idle_speed", min: 0, max: 6, step: 0.001 }).on("change", onChange);
+    startFolder.addInput(conf.animation, "land_height", { label: "land_h", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+    motionCurveControls.push(addCustomBezierControl({
+        folder: startFolder,
+        model: conf.motion.start as unknown as Record<string, any>,
+        curveKey: "speed_curve",
+        presetKey: "speed_curve_preset",
+        labelPreset: "speed_curve",
+        labelCurve: "speed_curve4",
+        onChange,
+    }));
+    motionCurveControls.push(addCustomBezierControl({
+        folder: startFolder,
+        model: conf.motion.start as unknown as Record<string, any>,
+        curveKey: "lift_curve",
+        presetKey: "lift_curve_preset",
+        labelPreset: "lift_curve",
+        labelCurve: "lift_curve4",
+        onChange,
+    }));
+    addConfigDescriptionList({
+        folder: startFolder,
+        expanded: false,
+        model: speedInfoRuntime,
+        monitors: [
+            { key: "state", label: "state" },
+            { key: "start_k", label: "start_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "start_speed", label: "idle/start_v", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "start_lift_h", label: "land/start_h", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "target_speed", label: "target", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "jump_raw_v", label: "jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "jump_camera_v", label: "cam_jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
+        ],
+        items: [
+            {
+                name: "duration",
+                desc: "Длительность нулевой стадии старта. За это время стартовая скорость и стартовый подъём набираются по своим графикам.",
+            },
+            {
+                name: "idle_speed",
+                desc: "Общий порог скорости старта и остановки. Start набирает эту скорость по speed_curve; land ждёт замедления до этого порога.",
+            },
+            {
+                name: "land_h",
+                desc: "Общая высота стартового подъёма и завершения посадки. Start набирает её по lift_curve; land завершается только в этой зоне.",
+            },
+            {
+                name: "speed_curve / lift_curve",
+                desc: "Графики нулевой стадии: скорость вперёд и высота подъёма могут иметь разную плавность, чтобы анимация старта не дёргала камеру.",
+            },
+            {
+                name: "debug colors",
+                desc: "Start vector #38bdf8 виден во время start-фазы; land/start_h marker #38bdf8 показывает высоту старта/посадки над поверхностью.",
+            },
         ],
     });
 
     const speedFolder = motionFolder.addFolder({
-        title: "Speed",
+        title: "Cruise",
         expanded: true,
     });
-    speedFolder.addInput(conf.field.arcade.move, "cruise_speed", { label: "cruise_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
-    speedFolder.addInput(conf.field.arcade.move, "acc_time", { label: "acc_time", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
-    speedFolder.addInput(conf.field.arcade.move, "dec_time", { label: "dec_time", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
+    addMotionGroupDebugToggle(speedFolder, "motion_cruise", "Cruise debug vectors");
+    speedFolder.addInput(conf.motion.cruise, "base_speed", { label: "base_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+    speedFolder.addInput(conf.motion.cruise, "max_speed", { label: "max_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+    speedFolder.addInput(conf.motion.cruise, "acc_time", { label: "acc_time", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
+    speedFolder.addInput(conf.motion.cruise, "dec_time", { label: "dec_time", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
+    motionCurveControls.push(addCustomBezierControl({
+        folder: speedFolder,
+        model: conf.motion.cruise as unknown as Record<string, any>,
+        curveKey: "acc_curve",
+        presetKey: "acc_curve_preset",
+        labelPreset: "acc_curve",
+        labelCurve: "acc_curve4",
+        onChange,
+    }));
+    motionCurveControls.push(addCustomBezierControl({
+        folder: speedFolder,
+        model: conf.motion.cruise as unknown as Record<string, any>,
+        curveKey: "dec_curve",
+        presetKey: "dec_curve_preset",
+        labelPreset: "dec_curve",
+        labelCurve: "dec_curve4",
+        onChange,
+    }));
     speedFolder.addInput(conf.field.arcade.move, "inertia_t", { label: "inertia_t", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
     addConfigDescriptionList({
         folder: speedFolder,
         expanded: false,
         model: speedInfoRuntime,
         monitors: [
+            { key: "state", label: "state" },
+            { key: "cruise_k", label: "cruise_k", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "target_speed", label: "target", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "input_speed", label: "input", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "inertia_speed", label: "inertia", format: (v: number) => Number(v || 0).toFixed(3) },
@@ -117,20 +231,84 @@ export function initHeroMotionGui({
         ],
         items: [
             {
-                name: "cruise_speed",
-                desc: "Целевая горизонтальная скорость собственного input-движения героя. Поле и MorphMesh только читают итоговую скорость, но не задают этот параметр.",
+                name: "base_speed / max_speed",
+                desc: "Диапазон собственной скорости героя при удержании движения. base_speed — первый устойчивый полёт, max_speed — предел разгона без boost.",
             },
             {
                 name: "acc_time / dec_time",
-                desc: "Время разгона к target и отпускания к нулю после снятия input. Эти значения сейчас используются основным ARCADE_FLOW движением.",
+                desc: "Интервалы накопления и сброса cruise_k. Графики acc_curve/dec_curve управляют плавностью, а не реакция поля.",
             },
             {
                 name: "inertia_t",
-                desc: "Время затухания накопленной горизонтальной инерции после реакции поля/контакта.",
+                desc: "Затухание горизонтальной инерции после контакта/потока. Временно живёт в Arcade Flow config, но отображается здесь как часть ощущения героя.",
             },
             {
                 name: "target/input/self/carrier/effective",
-                desc: "target — желаемая скорость от input; input — сглаженная команда; self — собственная скорость героя; carrier — скорость MorphMesh/WorldField; effective — self + carrier + environment.",
+                desc: "target — желаемая скорость от input/start; input — сглаженная команда; self — собственная скорость героя; carrier — MorphMesh/WorldField; effective — self + carrier + environment.",
+            },
+            {
+                name: "debug colors",
+                desc: "Cruise: input_target #35b3ff, flow #b744ff, input #30e3ff, inertia #3afc78, applied #00f5b8, effective #00ffd5, env #7dd3fc, total #ffffff.",
+            },
+        ],
+    });
+
+    const airSupportFolder = motionFolder.addFolder({
+        title: "Air support",
+        expanded: true,
+    });
+    addMotionGroupDebugToggle(airSupportFolder, "motion_air_support", "Air support debug vectors");
+    airSupportFolder.addInput(conf.motion.air_support, "support_k", { label: "support_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+    airSupportFolder.addInput(conf.motion.air_support, "speed_min", { label: "speed_min", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+    airSupportFolder.addInput(conf.motion.air_support, "speed_full", { label: "speed_full", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+    airSupportFolder.addInput(conf.motion.air_support, "hold_t", { label: "hold_t", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
+    airSupportFolder.addInput(conf.motion.air_support, "grace_t", { label: "grace_t", min: 0, max: 6, step: 0.001 }).on("change", onChange);
+    airSupportFolder.addInput(conf.motion.air_support, "decay_t", { label: "decay_t", min: 0.01, max: 6, step: 0.001 }).on("change", onChange);
+    motionCurveControls.push(addCustomBezierControl({
+        folder: airSupportFolder,
+        model: conf.motion.air_support as unknown as Record<string, any>,
+        curveKey: "decay_curve",
+        presetKey: "decay_curve_preset",
+        labelPreset: "decay_curve",
+        labelCurve: "decay_curve4",
+        onChange,
+    }));
+    airSupportFolder.addInput(conf.motion.camera, "jump_t", { label: "camera_jump_t", min: 0.001, max: 2, step: 0.001 }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: airSupportFolder,
+        expanded: false,
+        model: speedInfoRuntime,
+        monitors: [
+            { key: "support_speed_k", label: "speed_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "air_support_w", label: "support_w", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "air_support_w", label: "support graph", view: "graph", min: 0, max: 1 },
+            { key: "air_hold_h", label: "hold_y", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "jump_camera_v", label: "cam_jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
+        ],
+        items: [
+            {
+                name: "support_k",
+                desc: "Сколько собственной гравитации герой компенсирует в воздухе. Это не Space Field: поле отдельно ведёт по поверхности.",
+            },
+            {
+                name: "speed_min / speed_full",
+                desc: "Диапазон скорости, где герой начинает держать набранную высоту. Учитывает собственную скорость, MorphMesh carrier speed и внешний поток.",
+            },
+            {
+                name: "hold_t",
+                desc: "Время мягкого возврата к набранной высоте полёта. Чем меньше, тем жёстче удержание и выше риск пружины.",
+            },
+            {
+                name: "grace_t / decay_t",
+                desc: "После отпускания движения герой ещё держится grace_t, затем поддержка уходит по decay_curve и он начинает садиться.",
+            },
+            {
+                name: "camera_jump_t",
+                desc: "Сглаживание jump-сигнала, который получает камера. Увеличивай, если камера дёргается при повторном подлёте.",
+            },
+            {
+                name: "debug colors",
+                desc: "Air support: air_support #a3e635, lift #ffe69b, gravity #ff5c5c, drag #ff79c6.",
             },
         ],
     });
@@ -432,10 +610,12 @@ export function initHeroMotionGui({
         title: "Jump",
         expanded: false,
     });
+    addMotionGroupDebugToggle(jumpFolder, "motion_jump", "Jump debug vectors");
     jumpFolder.addInput(conf.jump, "jump_1_h", { label: "jump_1_h", min: 0, max: 10, step: 0.001 }).on("change", onChange);
     jumpFolder.addInput(conf.jump, "jump_2_h", { label: "jump_2_h", min: 0, max: 10, step: 0.001 }).on("change", onChange);
     jumpFolder.addInput(conf.jump, "jump_up_t", { label: "jump_up_t", min: 0.01, max: 2, step: 0.001 }).on("change", onChange);
-    jumpFolder.addInput(conf.jump, "jump_2_cd", { label: "jump_2_cd", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
+    jumpFolder.addInput(conf.jump, "jump_2_window_t", { label: "jump_window", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
+    jumpFolder.addInput(conf.jump, "air_repeat_t", { label: "air_repeat", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
     const jumpCurveControl = addCustomBezierControl({
         folder: jumpFolder,
         model: conf.jump as unknown as Record<string, any>,
@@ -448,35 +628,49 @@ export function initHeroMotionGui({
     addConfigDescriptionList({
         folder: jumpFolder,
         expanded: false,
+        model: speedInfoRuntime,
+        monitors: [
+            { key: "jump_window", label: "jump_window", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "jump_raw_v", label: "jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "jump_camera_v", label: "cam_jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
+        ],
         items: [
             {
                 name: "jump_1_h",
-                desc: "Подъём первого прыжка в world units. Это именно высота, которую jump-канал пытается набрать за jump_up_t по jump_curve, до смешивания с gravity и другими силами.",
+                desc: "Legacy/fallback высота первого ground jump. Для птицы стартовый подлёт сейчас задаёт общий `Character motion / Start / land_h`.",
             },
             {
                 name: "jump_2_h",
-                desc: "Подъём повторного прыжка в воздухе в world units.",
+                desc: "Высота повторного подлёта в воздухе. У летающего героя может повторяться через air_repeat, у нелетающего срабатывает как double jump в окне jump_window.",
             },
             {
                 name: "jump_up_t",
                 desc: "Время, за которое jump-канал набирает свою высоту.",
             },
             {
-                name: "jump_2_cd",
-                desc: "Кулдаун между воздушными повторными прыжками.",
+                name: "jump_window",
+                desc: "Окно для второго нажатия у нелетающих персонажей. Если не попал в окно, double jump не сработает.",
+            },
+            {
+                name: "air_repeat",
+                desc: "Минимальный интервал между повторными воздушными подлётами у летающего героя.",
             },
             {
                 name: "jump_curve / jump_curve4",
                 desc: "Кривая профиля подъёма. Пресет сразу записывается в bezier-график.",
             },
+            {
+                name: "debug colors",
+                desc: "Jump: jump #ffd047, camera-smoothed jump #fff06a.",
+            },
         ],
     });
 
     const fallFolder = motionFolder.addFolder({
-        title: "Fall",
+        title: "Dive",
         expanded: false,
     });
-    fallFolder.addInput(conf.fall, "hover_k", { label: "hover_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+    addMotionGroupDebugToggle(fallFolder, "motion_dive", "Dive debug vectors");
     fallFolder.addInput(conf.fall, "dive_acc", { label: "dive_acc", min: 0, max: 30, step: 0.001 }).on("change", onChange);
     fallFolder.addInput(conf.fall, "dive_t", { label: "dive_t", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
     const diveCurveControl = addCustomBezierControl({
@@ -493,12 +687,8 @@ export function initHeroMotionGui({
         expanded: false,
         items: [
             {
-                name: "hover_k",
-                desc: "Насколько герой сам удерживает себя в воздухе и компенсирует падение, когда не делает dive.",
-            },
-            {
                 name: "dive_acc",
-                desc: "Дополнительное ускорение вниз при удержании пике.",
+                desc: "Дополнительное ускорение вниз при удержании пике. Ввод сейчас: Shift + Control.",
             },
             {
                 name: "dive_t",
@@ -507,6 +697,10 @@ export function initHeroMotionGui({
             {
                 name: "dive_curve / dive_curve4",
                 desc: "Кривая набора силы пике по времени удержания.",
+            },
+            {
+                name: "debug colors",
+                desc: "Dive vector #ff8a2b.",
             },
         ],
     });
@@ -520,12 +714,12 @@ export function initHeroMotionGui({
         expanded: false,
         items: [
             {
-                name: "D",
-                desc: "Header-кнопка debug preview. Показывает точку взаимодействия героя с травой/средой, состояние сохраняется в confHero.debug.interaction.",
-            },
-            {
                 name: "offset",
                 desc: "Локальное смещение точки взаимодействия относительно героя.",
+            },
+            {
+                name: "debug colors",
+                desc: "Interaction point and line #ffd047.",
             },
         ],
     });
@@ -551,7 +745,7 @@ export function initHeroMotionGui({
         fieldCurveControl,
         jumpCurveControl,
         diveCurveControl,
-        proceduralPoseCurveControls,
+        proceduralPoseCurveControls: [...motionCurveControls, ...proceduralPoseCurveControls],
     };
 }
 
@@ -650,6 +844,8 @@ function initProceduralPoseGUI(
         expanded: false,
         model: animationRuntime,
         monitors: [
+            { key: "yaw_k", label: "yaw_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "pose_k", label: "pose_k", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "y_src", label: "y_src" },
             { key: "y_speed", label: "y_speed", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "y_angle", label: "y_angle", format: (v: number) => Number(v || 0).toFixed(3) },
@@ -668,8 +864,16 @@ function initProceduralPoseGUI(
                 desc: "Включает процедурный Y-разворот и Z-крен модели от фактического velocity-вектора. Если выключено, Y не пересчитывается, а Z возвращается к 0.",
             },
             {
+                name: "pose_k",
+                desc: "Множитель X/Z позы для летающих героев. У `land_h` он 0, к `align_h` становится 1, чтобы крен и pitch не ломали старт у поверхности.",
+            },
+            {
+                name: "yaw_k",
+                desc: "Отдельный gate для Y-разворота. Он становится 1 после достижения `Start / land_h`, поэтому птица может поворачиваться раньше, чем включатся Z/X крены.",
+            },
+            {
                 name: "y_speed",
-                desc: "Interval-диапазон скорости Y-разворота. min — медленный поворот при малом угле, max — быстрый поворот при полном угле.",
+                desc: "Interval-диапазон скорости Y-разворота. min — медленный поворот при малом угле, max — быстрый поворот при полном угле. Если поворот медленный, первым увеличивай y_speed.max.",
             },
             {
                 name: "y_angle",
@@ -681,7 +885,7 @@ function initProceduralPoseGUI(
             },
             {
                 name: "z_turn_angle / z_turn_roll",
-                desc: "Z-крен от фактического Y-разворота к velocity-вектору. z_turn_angle задаёт диапазон угла Y-ошибки, z_turn_roll — максимальный Z-крен от этого разворота.",
+                desc: "Z-крен от фактического Y-разворота к velocity-вектору. Он умножается на pose_k, поэтому может быть выключен у стартовой высоты, пока Y-разворот уже работает.",
             },
             {
                 name: "z_turn_t / z_turn_curve",
@@ -766,6 +970,7 @@ function initProceduralPoseGUI(
         expanded: false,
         model: animationRuntime,
         monitors: [
+            { key: "pose_k", label: "pose_k", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "vertical_speed", label: "x_vertical_v", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "x_k", label: "x_k", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "x_target", label: "x_target", format: (v: number) => Number(v || 0).toFixed(3) },
@@ -777,6 +982,10 @@ function initProceduralPoseGUI(
             {
                 name: "enabled",
                 desc: "Включает процедурный X-наклон модели от фактической вертикальной скорости. Это не переключает clips, а добавляет позу поверх текущей анимации.",
+            },
+            {
+                name: "pose_k",
+                desc: "Множитель X/Z позы для летающих героев. У `land_h` он 0, к `align_h` становится 1, поэтому X-наклон не должен ломать старт у поверхности.",
             },
             {
                 name: "x_up / x_down",

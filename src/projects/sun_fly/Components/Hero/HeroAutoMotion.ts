@@ -136,10 +136,6 @@ export class HeroAutoMotion {
                     desc: "Включает авто-ввод героя. Это не MorphMesh speed: слой генерирует команду управления, а скорость берется из Hero/Motion.",
                 },
                 {
-                    name: "D",
-                    desc: "Header-кнопка debug preview. Включает отрисовку auto/manual/final input-векторов над героем и сохраняется в настройках.",
-                },
-                {
                     name: "mix_manual",
                     desc: "Если включено, ручной input складывается с auto input. Итоговый final input дальше ограничивает и превращает в скорость Hero/Motion.",
                 },
@@ -149,7 +145,7 @@ export class HeroAutoMotion {
                 },
                 {
                     name: "auto/manual/final",
-                    desc: "Debug-значения: auto создаёт Auto Motion, manual приходит с клавиатуры/внешнего input, final уходит в HeroMotion.",
+                    desc: "Debug-значения: auto создаёт Auto Motion, manual приходит с клавиатуры/внешнего input, final уходит в HeroMotion. Цвета в сцене: auto #5eead4, manual #facc15, final #ffffff.",
                 },
                 {
                     name: "auto_z",
@@ -157,7 +153,7 @@ export class HeroAutoMotion {
                 },
                 {
                     name: "speed",
-                    desc: "Оценка целевой скорости команды. Значение считается из текущего move_speed или arcade cruise_speed.",
+                    desc: "Оценка целевой скорости команды. Значение считается из `Character motion / Cruise / max_speed`.",
                 },
             ],
         });
@@ -350,10 +346,7 @@ export class HeroAutoMotion {
     }
 
     private _getMotionCruiseSpeed(config: HeroMotionConfig) {
-        if (config.field.controller === "ARCADE_FLOW") {
-            return Math.max(0, Number(config.field.arcade.move.cruise_speed) || 0);
-        }
-        return Math.max(0, Number(config.move.move_speed) || 0);
+        return Math.max(0, Number(config.motion?.cruise?.max_speed ?? config.move.move_speed) || 0);
     }
 
     private _getRampK(elapsed: number, interval: HeroAutoMotionInterval) {

@@ -62,6 +62,8 @@ export class SkyBoxLabSkyBox extends Group {
             motionCurve: cloneCurve(CURVE_PRESETS.ease_in_out),
             motionCurvePreset: "ease_in_out" as CurvePresetName,
             directionFollowTime: 0.85,
+            directionCurve: cloneCurve(CURVE_PRESETS.ease_in_out),
+            directionCurvePreset: "ease_in_out" as CurvePresetName,
             rgbSpread: 1.0,
             rgbSpreadRange: { min: 0.0, max: 1.0 },
             idleFlow: 0.0,
@@ -124,6 +126,14 @@ export class SkyBoxLabSkyBox extends Group {
         sky.count = sky.countRange.max;
         sky.rgbSpreadRange = this._normalizeInterval(sky.rgbSpreadRange, 0, this._readFinite(sky.rgbSpread, 1.0), 0, 3);
         sky.rgbSpread = sky.rgbSpreadRange.max;
+        sky.directionCurve = curveFromUnknown(sky.directionCurve, CURVE_PRESETS.ease_in_out);
+        sky.directionCurvePreset = this._getCurvePreset(sky.directionCurvePreset, "ease_in_out");
+        if (sky.directionCurvePreset !== "custom") {
+            const presetCurve = CURVE_PRESETS[sky.directionCurvePreset];
+            if (presetCurve) {
+                sky.directionCurve = cloneCurve(presetCurve);
+            }
+        }
     }
 
     saveConfig() {
@@ -137,12 +147,11 @@ export class SkyBoxLabSkyBox extends Group {
         depthTest: false,
         toneMapped: false,
         uniforms: {
-            uTime: { value: 4.5 },
+            uTime: { value: 0.0 },
             uMainColor: { value: new THREE.Vector4() },
             uGlow: { value: 2.4 },
             uLineCount: { value: 420.0 },
             uStarDensity: { value: 1.0 },
-            uFlowTime: { value: 0.0 },
             uSaturation: { value: 1.6 },
             uLineSpeed: { value: 1.0 },
             uLineLength: { value: 1.4 },
@@ -206,6 +215,8 @@ export class SkyBoxLabSkyBox extends Group {
         sky.motionTimeRange = sky.motionTimeRange ?? defaults.sky.motionTimeRange;
         sky.motionCurve = curveFromUnknown(sky.motionCurve, defaults.sky.motionCurve);
         sky.motionCurvePreset = this._getCurvePreset(sky.motionCurvePreset, defaults.sky.motionCurvePreset);
+        sky.directionCurve = curveFromUnknown(sky.directionCurve, defaults.sky.directionCurve);
+        sky.directionCurvePreset = this._getCurvePreset(sky.directionCurvePreset, defaults.sky.directionCurvePreset);
         this._normalizeMotionConfigInPlace();
         sky.directionFollowTime = Number.isFinite(Number(sky.directionFollowTime)) ? Number(sky.directionFollowTime) : defaults.sky.directionFollowTime;
         sky.rgbSpread = Number.isFinite(Number(sky.rgbSpread)) ? Number(sky.rgbSpread) : defaults.sky.rgbSpread;
@@ -213,7 +224,9 @@ export class SkyBoxLabSkyBox extends Group {
         sky.idleFlow = Number.isFinite(Number(sky.idleFlow)) ? Number(sky.idleFlow) : defaults.sky.idleFlow;
         sky.debugMode = MathUtils.clamp(Math.floor(Number.isFinite(Number(sky.debugMode)) ? Number(sky.debugMode) : defaults.sky.debugMode), 0, 3);
         this._directionAngle = MathUtils.degToRad(sky.angle);
-        this._animTime = Number(this.shaderMat.uniforms.uTime.value) || 4.5;
+        this._animTime = Number.isFinite(Number(this.shaderMat.uniforms.uTime.value))
+            ? Number(this.shaderMat.uniforms.uTime.value)
+            : 0;
 
         this.renderOrder = -1000;
         this.skyboxMesh.userData.bloom = false;
@@ -280,20 +293,20 @@ export class SkyBoxLabSkyBox extends Group {
             sky.followHero = sky.followHero === true;
             this.saveConfig();
         });
-        motionFolder.addInput(sky, "speed", { label: "manual", min: 0, max: 1, step: 0.001 }).on('change', () => {
+        motionFolder.addInput(sky, "speed", { label: "manual effect", min: 0, max: 1, step: 0.001 }).on('change', () => {
             this.config.sky.speed = MathUtils.clamp(Number(this.config.sky.speed) || 0, 0, 1);
             this.saveConfig();
         });
-        motionFolder.addInput(sky, "flowSpeed", { label: "flow speed", min: 0, max: 8, step: 0.01 }).on('change', save);
-        motionFolder.addInput(sky, "motionScale", { label: "motion scale", min: 0, max: 2, step: 0.001 }).on('change', save);
-        motionFolder.addInput(sky, "motionSpeedRange", { label: "speed_range", min: 0, max: 10, step: 0.001 }).on('change', save);
+        motionFolder.addInput(sky, "flowSpeed", { label: "trail gain", min: 0, max: 8, step: 0.01 }).on('change', save);
+        motionFolder.addInput(sky, "motionScale", { label: "input scale", min: 0, max: 2, step: 0.001 }).on('change', save);
+        motionFolder.addInput(sky, "motionSpeedRange", { label: "effect_speed", min: 0, max: 10, step: 0.001 }).on('change', save);
         addCustomBezierControl({
             folder: motionFolder,
             model: sky,
             curveKey: "motionCurve",
             presetKey: "motionCurvePreset",
-            labelPreset: "curve",
-            labelCurve: "motion curve",
+            labelPreset: "effect curve",
+            labelCurve: "effect ramp",
             onChange: save,
         });
         addSeparator(motionFolder);
@@ -314,8 +327,17 @@ export class SkyBoxLabSkyBox extends Group {
             title: "Direction / Time",
             expanded: false,
         });
-        responseFolder.addInput(sky, "motionTimeRange", { label: "motion_t", min: 0.01, max: 6, step: 0.01 }).on('change', save);
+        responseFolder.addInput(sky, "motionTimeRange", { label: "effect_t", min: 0.01, max: 6, step: 0.01 }).on('change', save);
         responseFolder.addInput(sky, "directionFollowTime", { label: "direction_t", min: 0.01, max: 6, step: 0.01 }).on('change', save);
+        addCustomBezierControl({
+            folder: responseFolder,
+            model: sky,
+            curveKey: "directionCurve",
+            presetKey: "directionCurvePreset",
+            labelPreset: "direction curve",
+            labelCurve: "direction ramp",
+            onChange: save,
+        });
         addSeparator(responseFolder);
         responseFolder.addInput(sky, "angle", { min: -180, max: 180, step: 0.1 }).on('change', save);
         responseFolder.addInput(sky, "directionStrength", { label: "direction", min: 0, max: 2, step: 0.001 }).on('change', save);
@@ -332,8 +354,7 @@ export class SkyBoxLabSkyBox extends Group {
     private _tmpRight = new Vector3();
     private _tmpForward = new Vector3();
     private _directionAngle = 0;
-    private _animTime = 4.5;
-    private _flowTime = 0;
+    private _animTime = 0;
     private _motionAmount = 0;
     private _motionRuntime = {
         speed_raw: 0,
@@ -341,10 +362,14 @@ export class SkyBoxLabSkyBox extends Group {
         speed_t: 0,
         motion_target: 0,
         motion: 0,
+        manual: 0,
         star_count: 0,
         rgb_spread: 0,
         direction_angle_deg: 0,
         time_mul: 0,
+        flow_rate: 0,
+        shader_length: 0,
+        shader_width: 0,
     };
     private _prevHeroPos = new Vector3();
     private _prevWorldShift = new Vector3();
@@ -472,20 +497,36 @@ export class SkyBoxLabSkyBox extends Group {
         this.shaderMat.uniforms.uDebugMode.value = MathUtils.clamp(Math.floor(Number(this.config.sky.debugMode) || 0), 0, 3);
         const baseAngle = MathUtils.degToRad(this.config.sky.angle);
         const followState = this._resolveFollowState(hero, camera, morphMesh, delta);
-        const manualMotionAmount = this.config.sky.followHero
-            ? 0
-            : MathUtils.clamp(Number(this.config.sky.speed) || 0, 0, 1);
+        const manualMotionAmount = MathUtils.clamp(Number(this.config.sky.speed) || 0, 0, 1);
         if (!this.config.sky.followHero) {
             this._motionRuntime.speed_t = manualMotionAmount;
             this._motionRuntime.motion_target = manualMotionAmount;
             this._motionRuntime.motion = manualMotionAmount;
         }
-        const motionAmount = followState?.motionAmount ?? manualMotionAmount;
+        const motionAmount = this.config.sky.followHero
+            ? (followState?.motionAmount ?? 0)
+            : manualMotionAmount;
+        const idleFlow = MathUtils.clamp(Number(this.config.sky.idleFlow) || 0, 0, 1);
+        const manualTimeMul = MathUtils.clamp(
+            idleFlow + Math.max(0, manualMotionAmount) * Math.max(0, this.config.sky.followSpeedDelta),
+            0,
+            8
+        );
+        const flowTimeMul = this.config.sky.followHero
+            ? (followState?.timeMul ?? idleFlow)
+            : manualTimeMul;
+        const flowRate = flowTimeMul * Math.max(0, Number(this.config.sky.flowSpeed) || 0);
+        this._motionRuntime.manual = manualMotionAmount;
+        this._motionRuntime.motion = motionAmount;
+        this._motionRuntime.time_mul = flowTimeMul;
+        this._motionRuntime.flow_rate = flowRate;
+        this._motionRuntime.shader_length = this.config.sky.length;
+        this._motionRuntime.shader_width = this.config.sky.width;
         const countRange = this._normalizeInterval(this.config.sky.countRange, 420, this.config.sky.count, 16, 2048);
         this.config.sky.countRange = countRange;
         const maxStarCount = Math.max(16, countRange.max);
         const minDensity = MathUtils.clamp(countRange.min / maxStarCount, 0.01, 1);
-        const starDensity = MathUtils.lerp(minDensity, 1, MathUtils.clamp(motionAmount, 0, 1));
+        const starDensity = minDensity;
         this._motionRuntime.star_count = maxStarCount * starDensity;
         const rgbSpreadRange = this._normalizeInterval(this.config.sky.rgbSpreadRange, 0, this.config.sky.rgbSpread, 0, 3);
         this.config.sky.rgbSpreadRange = rgbSpreadRange;
@@ -499,14 +540,12 @@ export class SkyBoxLabSkyBox extends Group {
             ? (followState.angle != null ? baseAngle + followState.angle : this._directionAngle)
             : baseAngle;
         const directionFollowTime = Math.max(0.01, Number(this.config.sky.directionFollowTime) || 0.85);
-        const directionBlend = 1 - Math.exp(-Math.max(delta, 0) / directionFollowTime);
-        this._directionAngle = this._lerpAngle(this._directionAngle, targetAngle, MathUtils.clamp(directionBlend, 0, 1));
+        const directionLinearBlend = 1 - Math.exp(-Math.max(delta, 0) / directionFollowTime);
+        const directionBlend = evalCurve(this.config.sky.directionCurve, MathUtils.clamp(directionLinearBlend, 0, 1));
+        this._directionAngle = this._lerpAngle(this._directionAngle, targetAngle, directionBlend);
         this.shaderMat.uniforms.uDirectionAngle.value = this._directionAngle;
-        const flowTimeMul = followState?.timeMul ?? manualMotionAmount;
-        this._animTime += delta;
-        this._flowTime += delta * Math.max(0, flowTimeMul);
+        this._animTime += Math.max(0, delta) * flowTimeMul;
         this.shaderMat.uniforms.uTime.value = this._animTime;
-        this.shaderMat.uniforms.uFlowTime.value = this._flowTime;
         this.shaderMat.uniforms.uGlow.value = this.config.sky.glow + (followState?.glowAdd ?? 0);
 
         // this.skyboxMesh.rotation.x += 0.05 * delta;
