@@ -29,9 +29,9 @@ float cellStar(vec2 coord, float len, float width, float density) {
     local.y /= max(0.01, width);
 
     float rnd = hash21(cellId);
-    float active = step(rnd, clamp(density, 0.01, 0.16));
+    float visibleMask = step(rnd, clamp(density, 0.01, 0.16));
     float core = max(0.0, 1.0 - length(local));
-    return active * core * (0.7 + rnd * 0.8);
+    return visibleMask * core * (0.7 + rnd * 0.8);
 }
 
 void main() {
