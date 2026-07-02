@@ -39,6 +39,9 @@ export class CubicBezierGraphView implements View {
 	private vectorElems_: [Element, Element];
 	private value_: Value<CubicBezier>;
 	private sel_: Value<number>;
+	private needsRefresh_ = false;
+	private rafId_: number | null = null;
+	private resizeObserver_: ResizeObserver | null = null;
 
 	constructor(doc: Document, config: Config) {
 		this.element = doc.createElement('div');
@@ -96,7 +99,21 @@ export class CubicBezierGraphView implements View {
 		});
 
 		waitToBeAddedToDom(this.element, () => {
-			this.refresh();
+			this.queueRefresh_();
+		});
+
+		if (typeof ResizeObserver !== 'undefined') {
+			this.resizeObserver_ = new ResizeObserver(() => {
+				if (!this.needsRefresh_ && !this.hasDrawableBounds_()) {
+					return;
+				}
+				this.queueRefresh_();
+			});
+			this.resizeObserver_.observe(this.element);
+		}
+
+		config.viewProps.handleDispose(() => {
+			this.dispose_();
 		});
 	}
 
@@ -127,6 +144,12 @@ export class CubicBezierGraphView implements View {
 	}
 
 	public refresh(): void {
+		if (!this.hasDrawableBounds_()) {
+			this.needsRefresh_ = true;
+			return;
+		}
+
+		this.needsRefresh_ = false;
 		this.guideElem_.setAttributeNS(
 			null,
 			'd',
@@ -169,5 +192,30 @@ export class CubicBezierGraphView implements View {
 
 	private onValueChange_() {
 		this.refresh();
+	}
+
+	private hasDrawableBounds_(): boolean {
+		const bounds = this.element.getBoundingClientRect();
+		return bounds.width > 0 && bounds.height > 0;
+	}
+
+	private queueRefresh_(): void {
+		if (this.rafId_ !== null) {
+			return;
+		}
+
+		this.rafId_ = requestAnimationFrame(() => {
+			this.rafId_ = null;
+			this.refresh();
+		});
+	}
+
+	private dispose_(): void {
+		if (this.rafId_ !== null) {
+			cancelAnimationFrame(this.rafId_);
+			this.rafId_ = null;
+		}
+		this.resizeObserver_?.disconnect();
+		this.resizeObserver_ = null;
 	}
 }

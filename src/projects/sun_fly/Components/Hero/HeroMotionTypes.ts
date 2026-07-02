@@ -41,6 +41,12 @@ export type HeroCameraMotionState = {
     totalVelocity: Vector3;
 };
 
+export type HeroMotionControlFrame = {
+    right: Vector3;
+    forward: Vector3;
+    source: "hero_camera" | "scene_camera";
+};
+
 export type HeroAnimationSpeedState = "idle" | "takeoff" | "fly" | "land";
 
 export type HeroMotionAnimationState = {

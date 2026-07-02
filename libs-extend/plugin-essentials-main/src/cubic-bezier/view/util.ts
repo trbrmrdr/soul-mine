@@ -2,14 +2,22 @@ export function waitToBeAddedToDom(
 	elem: HTMLElement,
 	callback: () => void,
 ): void {
+	if (elem.isConnected) {
+		callback();
+		return;
+	}
+
 	const ob = new MutationObserver((ml) => {
 		for (const m of ml) {
 			if (m.type !== 'childList') {
 				continue;
 			}
 
-			m.addedNodes.forEach((elem) => {
-				if (!elem.contains(elem)) {
+			m.addedNodes.forEach((addedNode) => {
+				if (
+					addedNode !== elem &&
+					!(addedNode instanceof Node && addedNode.contains(elem))
+				) {
 					return;
 				}
 				callback();

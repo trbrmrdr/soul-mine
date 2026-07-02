@@ -10,7 +10,7 @@ import {
     evalCurve,
 } from "../../../../base/tweakpane/MotionCurve";
 import { addConfigDebugToggle, addConfigDescriptionList, addCustomBezierControl, addMonitorList, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
-import type { HeroCameraMotionState } from "./HeroMotion";
+import type { HeroCameraMotionState, HeroMotionControlFrame } from "./HeroMotionTypes";
 import {
     HeroCameraCollisionDebugSample,
     HeroCameraCollisionSolver,
@@ -136,6 +136,13 @@ export class HeroCamera {
     private readonly _debugForward = new Vector3();
     private readonly _debugRight = new Vector3();
     private readonly _debugUp = new Vector3();
+    private readonly _controlForward = new Vector3(0, 0, 1);
+    private readonly _controlRight = new Vector3(1, 0, 0);
+    private readonly _controlFrame: HeroMotionControlFrame = {
+        right: this._controlRight,
+        forward: this._controlForward,
+        source: "hero_camera",
+    };
     private readonly _forceVectorDrawScale = 0.08;
     private readonly _forceReactionWindow = 0.32;
     private readonly _forceFollowRuntimeEnabled = false;
@@ -740,6 +747,16 @@ export class HeroCamera {
         if (save) {
             this.refresh({ save: true, resetCollision: false });
         }
+    }
+
+    getControlFrame(): HeroMotionControlFrame {
+        this._ensureOrbitAnchor();
+
+        const yaw = this._orbitAnchorYaw;
+        this._controlForward.set(-Math.cos(yaw), 0, -Math.sin(yaw)).normalize();
+        this._controlRight.set(Math.sin(yaw), 0, -Math.cos(yaw)).normalize();
+
+        return this._controlFrame;
     }
 
     private _beginCameraDrag(point: Vector2) {

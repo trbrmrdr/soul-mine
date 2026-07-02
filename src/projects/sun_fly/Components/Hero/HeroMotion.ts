@@ -1,4 +1,4 @@
-import { Camera, Quaternion, Vector3 } from "three";
+import { Quaternion, Vector3 } from "three";
 import { FolderApi } from "tweakpane";
 
 import { options } from "../../options";
@@ -40,6 +40,7 @@ import {
     HeroAnimationSpeedState,
     HeroMotionAnimationState,
     HeroMotionConfig,
+    HeroMotionControlFrame,
     HeroMotionDebugVector,
     HeroMotionRange,
     FieldControllerMode,
@@ -50,6 +51,7 @@ export type {
     HeroCameraMotionState,
     HeroMotionAnimationState,
     HeroMotionConfig,
+    HeroMotionControlFrame,
     HeroMotionDebugVector,
     FieldControllerMode,
     MotionMode,
@@ -58,7 +60,7 @@ export type {
 type HeroMotionPrepareArgs = {
     heroPos: Vector3;
     morphMesh: MorphMesh;
-    camera: Camera;
+    controlFrame: HeroMotionControlFrame;
     delta: number;
     inputDir: Vector3;
     hasShift: boolean;
@@ -164,6 +166,7 @@ export class HeroMotion {
         support_acc: 0,
         layer_acc: 0,
         follow_acc: 0,
+        surface_v_y: 0,
         slope_acc: 0,
     };
 
@@ -366,6 +369,9 @@ export class HeroMotion {
         const onChange = () => {
             this.refresh(true);
         };
+        const addSeparator = (target: FolderApi) => {
+            (target as any).addSeparator?.();
+        };
 
         this._motionFolder.addInput(this.conf, "can_fly", { label: "can_fly" }).on("change", onChange);
         this._motionFolder.addInput(this.conf.surface, "align_h", { label: "align_h", min: 0.001, max: 8, step: 0.001 }).on("change", onChange);
@@ -481,7 +487,7 @@ export class HeroMotion {
                 },
                 {
                     name: "field_h",
-                    desc: "Высота/толщина активного поля вокруг границы. Этот размер управляет тем, на каком расстоянии поле ещё действует.",
+                    desc: "Высота/толщина активного поля вокруг границы. Если на подъезде к горе поток ловит поздно, первым проверяй `field_h`: вне этой высоты `field_w=0` и Arcade не ведёт по поверхности.",
                 },
                 {
                     name: "field_mode",
@@ -561,28 +567,33 @@ export class HeroMotion {
         });
         arcadeCaptureFolder.addInput(this.conf.field.arcade.capture, "enter_speed", { label: "enter_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
         arcadeCaptureFolder.addInput(this.conf.field.arcade.capture, "full_speed", { label: "full_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+        addSeparator(arcadeCaptureFolder);
         arcadeCaptureFolder.addInput(this.conf.field.arcade.capture, "capture_t", { label: "capture_t", min: 0.001, max: 3, step: 0.001 }).on("change", onChange);
         arcadeCaptureFolder.addInput(this.conf.field.arcade.capture, "release_t", { label: "release_t", min: 0.001, max: 3, step: 0.001 }).on("change", onChange);
+        addSeparator(arcadeCaptureFolder);
         arcadeCaptureFolder.addInput(this.conf.field.arcade.capture, "support_k", { label: "support_k", min: 0, max: 3, step: 0.001 }).on("change", onChange);
         addConfigDescriptionList({
             folder: arcadeCaptureFolder,
             expanded: true,
             model: this._fieldInfoRuntime,
             monitors: [
+                { key: "field_w", label: "field_w", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "field_w", label: "field_w graph", view: "graph", min: 0, max: 1 },
                 { key: "speed", label: "rel_speed", format: (v: number) => Number(v || 0).toFixed(3) },
                 { key: "speed_w", label: "speed_w", format: (v: number) => Number(v || 0).toFixed(3) },
                 { key: "capture_w", label: "capture_w", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "capture_w", label: "capture_w graph", view: "graph", min: 0, max: 1 },
                 { key: "flow_w", label: "flow_w", format: (v: number) => Number(v || 0).toFixed(3) },
                 { key: "support_acc", label: "support_acc", format: (v: number) => Number(v || 0).toFixed(3) },
             ],
             items: [
                 {
                     name: "enter_speed / full_speed",
-                    desc: "Диапазон относительной скорости, где птица входит в поток. Считается не только input птицы, но и `MorphMesh / WorldField speed`.",
+                    desc: "`speed_w = smoothstep(enter_speed, full_speed, rel_speed)`. Считается не только input птицы, но и `MorphMesh / WorldField speed`.",
                 },
                 {
                     name: "capture_t / release_t",
-                    desc: "Сглаживание включения/выключения потока. Больше release_t — птицу дольше несёт после выхода из скорости или слоя.",
+                    desc: "`capture_w` сглаженно идёт к `field_w * speed_w`. Больше release_t — птицу дольше несёт после выхода из скорости или слоя.",
                 },
                 {
                     name: "support_k",
@@ -596,9 +607,11 @@ export class HeroMotion {
             expanded: true,
         });
         arcadeLayerFolder.addInput(this.conf.field.arcade.layer, "capture_layer", { label: "capture_layer" }).on("change", onChange);
+        addSeparator(arcadeLayerFolder);
         arcadeLayerFolder.addInput(this.conf.field.arcade.layer, "hold_k", { label: "hold_k", min: 0, max: 4, step: 0.001 }).on("change", onChange);
         arcadeLayerFolder.addInput(this.conf.field.arcade.layer, "hold_t", { label: "hold_t", min: 0.01, max: 3, step: 0.001 }).on("change", onChange);
         arcadeLayerFolder.addInput(this.conf.field.arcade.layer, "acc_max", { label: "acc_max", min: 0, max: 30, step: 0.001 }).on("change", onChange);
+        addSeparator(arcadeLayerFolder);
         arcadeLayerFolder.addInput(this.conf.field.arcade.layer, "escape_up_k", { label: "escape_up", min: 0, max: 1, step: 0.001 }).on("change", onChange);
         arcadeLayerFolder.addInput(this.conf.field.arcade.layer, "escape_down_k", { label: "escape_down", min: 0, max: 1, step: 0.001 }).on("change", onChange);
         addConfigDescriptionList({
@@ -635,10 +648,13 @@ export class HeroMotion {
         arcadeSurfaceFolder.addInput(this.conf.field.arcade.surface, "follow_k", { label: "follow_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
         arcadeSurfaceFolder.addInput(this.conf.field.arcade.surface, "follow_t", { label: "follow_t", min: 0.01, max: 3, step: 0.001 }).on("change", onChange);
         arcadeSurfaceFolder.addInput(this.conf.field.arcade.surface, "follow_acc_max", { label: "follow_acc_max", min: 0, max: 30, step: 0.001 }).on("change", onChange);
+        addSeparator(arcadeSurfaceFolder);
         arcadeSurfaceFolder.addInput(this.conf.field.arcade.surface, "slope_k", { label: "slope_k", min: 0, max: 4, step: 0.001 }).on("change", onChange);
+        addSeparator(arcadeSurfaceFolder);
         arcadeSurfaceFolder.addInput(this.conf.field.arcade.surface, "boundary_k", { label: "boundary_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
         arcadeSurfaceFolder.addInput(this.conf.field.arcade.surface, "soft_depth", { label: "soft_depth", min: 0, max: 5, step: 0.001 }).on("change", onChange);
         arcadeSurfaceFolder.addInput(this.conf.field.arcade.surface, "pass_through_k", { label: "pass_through", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        addSeparator(arcadeSurfaceFolder);
         arcadeSurfaceFolder.addInput(this.conf.field.arcade.surface, "flow_drag_k", { label: "flow_drag", min: 0, max: 5, step: 0.001 }).on("change", onChange);
         arcadeSurfaceFolder.addInput(this.conf.field.arcade.surface, "rest_speed", { label: "rest_speed", min: 0, max: 1, step: 0.001 }).on("change", onChange);
         addConfigDescriptionList({
@@ -646,18 +662,20 @@ export class HeroMotion {
             expanded: true,
             model: this._fieldInfoRuntime,
             monitors: [
+                { key: "surface_v_y", label: "surface_v_y", format: (v: number) => Number(v || 0).toFixed(3) },
                 { key: "follow_acc", label: "follow_acc", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "follow_acc", label: "follow_acc graph", view: "graph", min: -30, max: 30 },
                 { key: "slope_acc", label: "slope_acc", format: (v: number) => Number(v || 0).toFixed(3) },
                 { key: "boundary_w", label: "boundary_w", format: (v: number) => Number(v || 0).toFixed(3) },
             ],
             items: [
                 {
                     name: "follow_k / follow_t",
-                    desc: "Главная аркадная часть: скорость по XZ превращается в вертикальное следование форме горы. Это даёт ощущение полёта в потоке вдоль поверхности.",
+                    desc: "Главная аркадная часть: скорость по XZ превращается в вертикальное следование форме горы. `surface_v_y` показывает, какую вертикальную скорость просит текущая форма.",
                 },
                 {
                     name: "follow_acc_max",
-                    desc: "Лимит ускорения follow-части. Уменьшай, если птицу колбасит на резких горках.",
+                    desc: "Лимит ускорения follow-части. Если `surface_v_y` просит вверх, но `follow_acc` упирается в лимит и птица врезается, увеличивай это значение или field_h.",
                 },
                 {
                     name: "slope_k",
@@ -933,14 +951,14 @@ export class HeroMotion {
         };
     }
 
-    prepareFrame({ heroPos, morphMesh, camera, delta, inputDir, hasShift, inputPulse }: HeroMotionPrepareArgs) {
+    prepareFrame({ heroPos, morphMesh, controlFrame, delta, inputDir, hasShift, inputPulse }: HeroMotionPrepareArgs) {
         this._handleJumpInput(inputPulse);
         this._diveHeld = hasShift && inputDir.y < 0;
         this._animationInputDir.copy(inputDir);
         this._takeoffAnimTime = Math.max(0, this._takeoffAnimTime - Math.max(0, delta));
         this._airImpulseAnimTime = Math.max(0, this._airImpulseAnimTime - Math.max(0, delta));
 
-        this._updateMovementVelocity(morphMesh, camera, inputDir, hasShift, delta);
+        this._updateMovementVelocity(morphMesh, controlFrame, inputDir, hasShift, delta);
 
         this._tmpMoveStep.copy(this._appliedMoveVelocity).multiplyScalar(delta);
         if (this._tmpMoveStep.lengthSq() > 0.0000001) {
@@ -1951,6 +1969,9 @@ export class HeroMotion {
         this._fieldInfoRuntime.support_acc = this._arcadeFlowDebug.support_acc;
         this._fieldInfoRuntime.layer_acc = this._arcadeFlowDebug.layer_acc;
         this._fieldInfoRuntime.follow_acc = this._arcadeFlowDebug.follow_acc;
+        this._fieldInfoRuntime.surface_v_y = this.conf.field.controller === "ARCADE_FLOW"
+            ? this._arcadeFlowDebug.flow_v.y
+            : 0;
         this._fieldInfoRuntime.slope_acc = this._arcadeFlowDebug.slope_acc.length();
 
         this._isGrounded = this._contactState.grounded;
@@ -1964,8 +1985,8 @@ export class HeroMotion {
         }
     }
 
-    private _getCameraRight(camera: Camera) {
-        this._tmpRight.setFromMatrixColumn(camera.matrix, 0);
+    private _getControlRight(controlFrame: HeroMotionControlFrame) {
+        this._tmpRight.copy(controlFrame.right);
         this._tmpRight.y = 0;
         if (this._tmpRight.lengthSq() <= 0.000001) {
             this._tmpRight.set(1, 0, 0);
@@ -1975,8 +1996,8 @@ export class HeroMotion {
         return this._tmpRight;
     }
 
-    private _getCameraForward(camera: Camera) {
-        this._tmpForward.crossVectors(camera.up, this._getCameraRight(camera));
+    private _getControlForward(controlFrame: HeroMotionControlFrame) {
+        this._tmpForward.copy(controlFrame.forward);
         this._tmpForward.y = 0;
         if (this._tmpForward.lengthSq() <= 0.000001) {
             this._tmpForward.set(0, 0, 1);
@@ -1986,7 +2007,7 @@ export class HeroMotion {
         return this._tmpForward;
     }
 
-    private _calcDesiredMoveVelocity(camera: Camera, inputDir: Vector3, hasShift: boolean) {
+    private _calcDesiredMoveVelocity(controlFrame: HeroMotionControlFrame, inputDir: Vector3, hasShift: boolean) {
         this._desiredMoveVelocity.set(0, 0, 0);
         if (!hasShift) return this._desiredMoveVelocity;
 
@@ -1994,10 +2015,10 @@ export class HeroMotion {
             ? this.conf.field.arcade.move.cruise_speed
             : this.conf.move.move_speed);
         if (inputDir.x !== 0) {
-            this._desiredMoveVelocity.addScaledVector(this._getCameraRight(camera), inputDir.x * speed);
+            this._desiredMoveVelocity.addScaledVector(this._getControlRight(controlFrame), inputDir.x * speed);
         }
         if (inputDir.z !== 0) {
-            this._desiredMoveVelocity.addScaledVector(this._getCameraForward(camera), inputDir.z * speed);
+            this._desiredMoveVelocity.addScaledVector(this._getControlForward(controlFrame), inputDir.z * speed);
         }
 
         return this._desiredMoveVelocity;
@@ -2005,12 +2026,12 @@ export class HeroMotion {
 
     private _updateMovementVelocity(
         morphMesh: MorphMesh,
-        camera: Camera,
+        controlFrame: HeroMotionControlFrame,
         inputDir: Vector3,
         hasShift: boolean,
         delta: number
     ) {
-        const desired = this._calcDesiredMoveVelocity(camera, inputDir, hasShift);
+        const desired = this._calcDesiredMoveVelocity(controlFrame, inputDir, hasShift);
         updateHorizontalMotionState(
             this.conf,
             desired,

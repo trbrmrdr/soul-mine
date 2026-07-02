@@ -129,6 +129,10 @@ export class CubicBezierController
 	private onButtonClick_(): void {
 		this.foldable_.set('expanded', !this.foldable_.get('expanded'));
 		if (this.foldable_.get('expanded')) {
+			this.pickerC_.refresh();
+			requestAnimationFrame(() => {
+				this.pickerC_.refresh();
+			});
 			this.pickerC_.allFocusableElements[0].focus();
 		}
 	}
