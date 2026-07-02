@@ -11,7 +11,7 @@ export const SKY_BOX_LOOK_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "count_range",
-        desc: "Interval количества активных звезд: min используется в спокойном поле, max подключается по motion при разгоне.",
+        desc: "Interval количества активных звезд без пересчета карты: max задает постоянную сетку звезд, min оставляет стабильный subset в покое.",
     },
     {
         name: "saturation",
@@ -35,6 +35,10 @@ export const SKY_BOX_MOTION_INFO: ConfigDescriptionItem[] = [
     {
         name: "speed",
         desc: "Ручная сила эффекта, когда follow hero выключен. При follow hero движение приходит от точки/героя.",
+    },
+    {
+        name: "flow speed",
+        desc: "Скорость визуального пролета звезд внутри shader. В отличие от manual, работает и при follow hero.",
     },
     {
         name: "follow hero",

@@ -25,8 +25,20 @@ export const SKY_BOX_PROBE_INFO: ConfigDescriptionItem[] = [
         desc: "Двигает мир под точкой вместо самой точки. Для этой лаборатории выключено: мир должен стоять.",
     },
     {
-        name: "speed",
-        desc: "Скорость ручного движения от WASD или стрелок. Именно она подается в SkyBox как motion source.",
+        name: "speed_range",
+        desc: "Interval скорости Probe: min — стартовая скорость после input, max — скорость после разгона.",
+    },
+    {
+        name: "accel_t / decel_t",
+        desc: "Время набора speed_t к 1 и спада к 0. Именно эта инерция делает SkyBox ближе к игровому движению, а не мгновенному input.",
+    },
+    {
+        name: "turn_t",
+        desc: "Interval инерции поворота направления Probe: min около нулевой скорости, max на speed_t=1. Чем выше скорость, тем медленнее вектор может сменить сторону.",
+    },
+    {
+        name: "speed curve",
+        desc: "Функция плавности speed_t -> target_speed внутри speed_range.",
     },
     {
         name: "height",
@@ -58,6 +70,21 @@ export const SKY_BOX_PROBE_MONITORS: MonitorListItem[] = [
         format: (v: number) => Number(v || 0).toFixed(2),
     },
     {
+        key: "speed_t",
+        label: "speed_t",
+        format: (v: number) => Number(v || 0).toFixed(3),
+    },
+    {
+        key: "target_speed",
+        label: "target",
+        format: (v: number) => Number(v || 0).toFixed(3),
+    },
+    {
+        key: "turn_t",
+        label: "turn_t",
+        format: (v: number) => Number(v || 0).toFixed(3),
+    },
+    {
         key: "speed",
         label: "velocity",
         format: (v: number) => Number(v || 0).toFixed(3),
@@ -66,5 +93,12 @@ export const SKY_BOX_PROBE_MONITORS: MonitorListItem[] = [
         key: "sky_speed",
         label: "sky speed",
         format: (v: number) => Number(v || 0).toFixed(3),
+    },
+    {
+        key: "speed_t",
+        label: "speed_t graph",
+        view: "graph",
+        min: 0,
+        max: 1,
     },
 ];

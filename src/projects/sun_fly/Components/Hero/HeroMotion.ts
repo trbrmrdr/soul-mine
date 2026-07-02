@@ -1,4 +1,4 @@
-import { Quaternion, Vector3 } from "three";
+import { Vector3 } from "three";
 import { FolderApi } from "tweakpane";
 
 import { options } from "../../options";
@@ -44,6 +44,7 @@ import {
     createHeroMotionDebugVectors,
 } from "./HeroMotionDebug";
 import { HeroProceduralPose } from "./HeroProceduralPose";
+import { HeroSurfaceAlign } from "./HeroSurfaceAlign";
 import {
     GrassInteractionState,
     HeroCameraMotionState,
@@ -91,21 +92,15 @@ type HeroMotionFrameState = {
 export class HeroMotion {
     conf: HeroMotionConfig = this._createDefaultConfig();
 
-    private readonly _surfaceProbeDistance = 0.18;
-    private readonly _surfaceQueryPoints = [
-        new Vector3(),
-        new Vector3(),
-        new Vector3(),
-        new Vector3(),
-        new Vector3(),
-    ];
-    private readonly _surfaceNormal = new Vector3(0, 1, 0);
-    private readonly _worldUp = new Vector3(0, 1, 0);
-    private readonly _currentUp = new Vector3(0, 1, 0);
-    private readonly _surfaceTiltTarget = new Quaternion();
-    private readonly _surfaceTiltCurrent = new Quaternion();
-    private readonly _surfaceAlignQuaternion = new Quaternion();
-    private readonly _surfaceBlendNormal = new Vector3(0, 1, 0);
+    private readonly _surfaceAlign = new HeroSurfaceAlign();
+    readonly surfaceAlignQuaternion = this._surfaceAlign.quaternion;
+    readonly surfaceNormal = this._surfaceAlign.normal;
+    readonly surfaceUp = this._surfaceAlign.up;
+    readonly modelPose = {
+        yaw: 0,
+        bank: 0,
+        pitch: 0,
+    };
 
     private readonly _desiredMoveVelocity = new Vector3();
     private readonly _moveVelocity = new Vector3();
@@ -314,7 +309,6 @@ export class HeroMotion {
     private readonly _verticalStepResult = createHeroVerticalStepResult();
 
     private readonly _flightImpulses: HeroFlightImpulse[] = [];
-    private readonly _surfaceTiltSmooth = 10;
     constructor() {
         const source = options.Read("confHero", this.conf, true);
         this.conf = this._createDefaultConfig();
@@ -406,34 +400,6 @@ export class HeroMotion {
         return this.conf.debug.interaction === true;
     }
 
-    get spawnPosition() {
-        return this.conf.spawn.position;
-    }
-
-    get modelYaw() {
-        return this._proceduralPose.yaw;
-    }
-
-    get modelBank() {
-        return this._proceduralPose.bank;
-    }
-
-    get modelPitch() {
-        return this._proceduralPose.pitch;
-    }
-
-    get surfaceAlignQuaternion() {
-        return this._surfaceAlignQuaternion;
-    }
-
-    get surfaceNormal() {
-        return this._surfaceNormal;
-    }
-
-    get surfaceUp() {
-        return this._currentUp;
-    }
-
     getTotalVelocity(out: Vector3 = new Vector3()) {
         return out.copy(this._totalVelocity);
     }
@@ -498,8 +464,8 @@ export class HeroMotion {
             this._surfaceFieldSample,
         );
         const intersection = fieldSample.boundary_point;
-        const normal = this._resolveSurfaceNormal(
-            morphMesh.worldField.queryPoint1xN(this._buildSurfaceQueryPoints(heroPos)),
+        const normal = this._surfaceAlign.resolveNormal(
+            morphMesh.worldField.queryPoint1xN(this._surfaceAlign.buildQueryPoints(heroPos)),
             morphMesh,
             heroPos,
         );
@@ -511,7 +477,14 @@ export class HeroMotion {
 
         this._resolveFieldContact(heroPos, fieldSample, delta);
 
-        this._updateSurfaceTilt(normal, surfaceHeight, heroPos.y, delta);
+        this._surfaceAlign.updateTilt({
+            normal,
+            surfaceHeight,
+            heroY: heroPos.y,
+            delta,
+            isGrounded: this._isGrounded,
+            alignH: this._readNumber(this.conf.surface?.align_h, 0.7),
+        });
         this._updateProceduralPose(delta);
         this._updateDebugVectors();
         this._updateAnimationState(delta);
@@ -540,7 +513,7 @@ export class HeroMotion {
             this._interactionState.forward.normalize();
         }
 
-        this._interactionState.up.copy(this._currentUp);
+        this._interactionState.up.copy(this.surfaceUp);
         if (this._interactionState.up.lengthSq() <= 0.000001) {
             this._interactionState.up.set(0, 1, 0);
         } else {
@@ -951,55 +924,6 @@ export class HeroMotion {
         return this._arcadeMotionVelocity;
     }
 
-    private _buildSurfaceQueryPoints(heroPos: Vector3) {
-        const d = this._surfaceProbeDistance;
-        this._surfaceQueryPoints[0].copy(heroPos);
-        this._surfaceQueryPoints[1].copy(heroPos).add(new Vector3(d, 0, 0));
-        this._surfaceQueryPoints[2].copy(heroPos).add(new Vector3(-d, 0, 0));
-        this._surfaceQueryPoints[3].copy(heroPos).add(new Vector3(0, 0, d));
-        this._surfaceQueryPoints[4].copy(heroPos).add(new Vector3(0, 0, -d));
-        return this._surfaceQueryPoints;
-    }
-
-    private _resolveSurfaceNormal(points: Vector3[] | null, morphMesh: MorphMesh, heroPos: Vector3) {
-        if (!points || points.length < 5) {
-            this._surfaceNormal.copy(morphMesh.sampleNormal(heroPos));
-            return this._surfaceNormal;
-        }
-
-        const d = Math.max(0.0001, this._surfaceProbeDistance * 2);
-        const dhdx = (points[1].y - points[2].y) / d;
-        const dhdz = (points[3].y - points[4].y) / d;
-
-        this._surfaceNormal.set(-dhdx, 1, -dhdz).normalize();
-        return this._surfaceNormal;
-    }
-
-    private _updateSurfaceTilt(normal: Vector3, surfaceHeight: number, heroY: number, delta: number) {
-        if (this._isGrounded) {
-            this._surfaceBlendNormal.copy(normal);
-        } else {
-            const alignH = Math.max(0.001, this._readNumber(this.conf.surface?.align_h, 0.7));
-            const t = 1 - Math.min(1, Math.max(0, (heroY - surfaceHeight) / alignH));
-            this._surfaceBlendNormal.copy(this._worldUp).lerp(normal, t);
-            if (this._surfaceBlendNormal.lengthSq() <= 0.000001) {
-                this._surfaceBlendNormal.copy(this._worldUp);
-            } else {
-                this._surfaceBlendNormal.normalize();
-            }
-        }
-
-        this._surfaceTiltTarget.setFromUnitVectors(this._worldUp, this._surfaceBlendNormal);
-        const lerpK = Math.min(1, delta * this._surfaceTiltSmooth);
-        this._surfaceTiltCurrent.slerpQuaternions(
-            this._surfaceAlignQuaternion,
-            this._surfaceTiltTarget,
-            lerpK,
-        );
-        this._surfaceAlignQuaternion.copy(this._surfaceTiltCurrent);
-        this._currentUp.copy(this._worldUp).applyQuaternion(this._surfaceAlignQuaternion).normalize();
-    }
-
     private _updateProceduralPose(delta: number) {
         const frame = this._proceduralPose.update({
             conf: this.conf,
@@ -1026,6 +950,9 @@ export class HeroMotion {
         this._animationRuntime.x_target = frame.pitchTarget;
         this._animationRuntime.x_k = frame.pitchK;
         this._animationRuntime.x_ground_k = frame.pitchGroundK;
+        this.modelPose.yaw = frame.yaw;
+        this.modelPose.bank = frame.bank;
+        this.modelPose.pitch = frame.pitch;
     }
 
     private _updateDebugVectors() {
@@ -1038,14 +965,14 @@ export class HeroMotion {
         this._debugVectors.applied.copy(this._appliedMoveVelocity).multiplyScalar(scale);
         this._debugVectors.effective.copy(this._effectiveMoveVelocity).multiplyScalar(scale);
 
-        this._debugVectors.jump.copy(this._worldUp).multiplyScalar(this._lastJumpLiftV * scale);
-        this._debugVectors.lift.copy(this._worldUp).multiplyScalar(this._lastLiftAccel * scale);
+        this._debugVectors.jump.copy(this._surfaceAlign.worldUp).multiplyScalar(this._lastJumpLiftV * scale);
+        this._debugVectors.lift.copy(this._surfaceAlign.worldUp).multiplyScalar(this._lastLiftAccel * scale);
         this._debugVectors.gravity.copy(this._lastGravityVector).multiplyScalar(scale);
         this._debugVectors.slope.copy(this._lastSlopeAccel).multiplyScalar(scale);
         this._debugVectors.fieldFlow.copy(this._lastFieldFlowAccel).multiplyScalar(scale);
         this._debugVectors.fieldNormal.copy(this._lastFieldNormalAccel).multiplyScalar(scale);
-        this._debugVectors.dive.copy(this._worldUp).multiplyScalar(-this._lastDiveAccel * scale);
-        this._debugVectors.drag.copy(this._worldUp).multiplyScalar(this._lastDragAccel * scale);
+        this._debugVectors.dive.copy(this._surfaceAlign.worldUp).multiplyScalar(-this._lastDiveAccel * scale);
+        this._debugVectors.drag.copy(this._surfaceAlign.worldUp).multiplyScalar(this._lastDragAccel * scale);
         this._debugVectors.penetration.copy(this._lastPenetrationAccel).multiplyScalar(scale);
         this._debugVectors.hold.copy(this._lastHoldAccel).multiplyScalar(scale);
         this._debugVectors.boundary.copy(this._lastBoundaryAccel).multiplyScalar(scale);

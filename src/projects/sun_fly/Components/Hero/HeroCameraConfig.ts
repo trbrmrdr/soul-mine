@@ -60,7 +60,7 @@ export type HeroCameraConfig = {
     };
 };
 
-type HeroCameraNormalizeRange = {
+export type HeroCameraNormalizeRange = {
     radiusMin: number;
     radiusMax: number;
     pitchMin: number;
@@ -262,4 +262,67 @@ export function normalizeHeroCameraConfig(
             diag_threshold: Math.max(0.001, readNumber(collisionRaw.diag_threshold, defaults.collision.diag_threshold)),
         },
     };
+}
+
+export function copyHeroCameraCurve(target: Curve4, source: Curve4) {
+    target[0] = source[0];
+    target[1] = source[1];
+    target[2] = source[2];
+    target[3] = source[3];
+}
+
+export function applyHeroCameraForceChannelConfig(
+    target: HeroCameraForceFollowChannelConfig,
+    source: HeroCameraForceFollowChannelConfig,
+) {
+    target.react_k = source.react_k;
+    target.follow_t = source.follow_t;
+    copyHeroCameraCurve(target.curve, source.curve);
+    target.curve_preset = source.curve_preset;
+}
+
+export function applyHeroCameraConfig(
+    target: HeroCameraConfig,
+    source: unknown,
+    range: HeroCameraNormalizeRange,
+) {
+    const normalized = normalizeHeroCameraConfig(source, range);
+
+    target.enable = normalized.enable;
+    target.debug_orbit = normalized.debug_orbit;
+    target.debug.camera = normalized.debug.camera;
+    target.debug.follow = normalized.debug.follow;
+    target.debug.collision = normalized.debug.collision;
+    target.debug.force = normalized.debug.force;
+    target.debug.force_self = normalized.debug.force_self;
+    target.debug.force_world = normalized.debug.force_world;
+    target.radius = normalized.radius;
+    target.radius_min = normalized.radius_min;
+    target.radius_max = normalized.radius_max;
+    target.focus_offset.copy(normalized.focus_offset);
+    target.param.yaw = normalized.param.yaw;
+    target.param.pitch = normalized.param.pitch;
+    target.cam_follow_t = normalized.cam_follow_t;
+    copyHeroCameraCurve(target.cam_follow_curve, normalized.cam_follow_curve);
+    target.cam_follow_curve_preset = normalized.cam_follow_curve_preset;
+
+    target.force_follow.enable = normalized.force_follow.enable;
+    applyHeroCameraForceChannelConfig(target.force_follow.self, normalized.force_follow.self);
+    applyHeroCameraForceChannelConfig(target.force_follow.world, normalized.force_follow.world);
+
+    target.collision.enable = normalized.collision.enable;
+    target.collision.surface_enable = normalized.collision.surface_enable;
+    target.collision.ray_enable = normalized.collision.ray_enable;
+    target.collision.collision_response_t = normalized.collision.collision_response_t;
+    copyHeroCameraCurve(target.collision.collision_response_curve, normalized.collision.collision_response_curve);
+    target.collision.collision_response_curve_preset = normalized.collision.collision_response_curve_preset;
+    target.collision.collision_adopt_t = normalized.collision.collision_adopt_t;
+    target.collision.debug_draw_mode = normalized.collision.debug_draw_mode;
+    target.collision.margin = normalized.collision.margin;
+    target.collision.raySamples = normalized.collision.raySamples;
+    target.collision.diag_enable = normalized.collision.diag_enable;
+    target.collision.diag_log = normalized.collision.diag_log;
+    target.collision.diag_threshold = normalized.collision.diag_threshold;
+
+    return target;
 }

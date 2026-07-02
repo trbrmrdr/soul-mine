@@ -4,7 +4,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls";
 import options from "../../options";
 import { MorphMesh } from "../../Components/MorphMesh/MorphMesh";
 import { WorldField } from "../../Components/WorldField/WorldField";
-import { addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addCustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
 import { SkyBoxLabProbe, SkyBoxLabProbeConfig, SkyBoxLabProbeState } from "./SkyBoxLabProbe";
 import { SkyBoxLabSkyBox } from "./SkyBoxLabSkyBox";
 import { SKY_BOX_LAB_INFO, SKY_BOX_PROBE_INFO, SKY_BOX_PROBE_MONITORS } from "./SkyBoxLabGuiMeta";
@@ -250,6 +250,7 @@ export class SkyBoxLabApp {
                     countRange: { min: 420, max: 1100 },
                     saturation: 1.08,
                     speed: 1.0,
+                    flowSpeed: 1.35,
                     length: 1.15,
                     width: 1.05,
                     angle: 0,
@@ -305,6 +306,12 @@ export class SkyBoxLabApp {
             auto: false,
             worldScroll: false,
             speed: 1.2,
+            speedRange: { min: 0.18, max: 1.2 },
+            accelTime: 1.2,
+            decelTime: 0.75,
+            turnTimeRange: { min: 0.18, max: 0.95 },
+            speedCurve: [0.42, 0.0, 0.58, 1.0],
+            speedCurvePreset: "ease_in_out",
             acceleration: 10.0,
             height: 0.55,
             verticalSpeed: 0.8,
@@ -363,6 +370,7 @@ export class SkyBoxLabApp {
     }
 
     private _saveProbeConfig = () => {
+        this._probe.normalizeConfigInPlace();
         options.Set(PROBE_CONFIG_KEY, this._probe.config);
     };
 
@@ -433,7 +441,20 @@ export class SkyBoxLabApp {
         const probe = options.gui.addFolder({ title: "Probe", expanded: true });
         probe.addInput(this._probe.config, "auto").on("change", this._saveProbeConfig);
         probe.addInput(this._probe.config, "worldScroll", { label: "world scroll" }).on("change", this._saveProbeConfig);
-        probe.addInput(this._probe.config, "speed", { min: 0, max: 4, step: 0.01 }).on("change", this._saveProbeConfig);
+        probe.addInput(this._probe.config, "speedRange", { label: "speed_range", min: 0, max: 8, step: 0.01 }).on("change", this._saveProbeConfig);
+        probe.addInput(this._probe.config, "accelTime", { label: "accel_t", min: 0.01, max: 8, step: 0.01 }).on("change", this._saveProbeConfig);
+        probe.addInput(this._probe.config, "decelTime", { label: "decel_t", min: 0.01, max: 8, step: 0.01 }).on("change", this._saveProbeConfig);
+        probe.addInput(this._probe.config, "turnTimeRange", { label: "turn_t", min: 0.01, max: 8, step: 0.01 }).on("change", this._saveProbeConfig);
+        addCustomBezierControl({
+            folder: probe,
+            model: this._probe.config,
+            curveKey: "speedCurve",
+            presetKey: "speedCurvePreset",
+            labelPreset: "speed curve",
+            labelCurve: "speed ramp",
+            onChange: this._saveProbeConfig,
+        });
+        (probe as any).addSeparator?.();
         probe.addInput(this._probe.config, "height", { min: 0, max: 8, step: 0.01 }).on("change", this._saveProbeConfig);
         probe.addInput(this._probe.config, "radius", { min: 0.01, max: 0.6, step: 0.005 }).on("change", this._saveProbeConfig);
         probe.addInput(this._probe.config, "showVectors", { label: "show vectors" }).on("change", this._saveProbeConfig);

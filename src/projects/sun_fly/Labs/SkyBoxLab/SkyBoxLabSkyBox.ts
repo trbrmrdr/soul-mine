@@ -42,6 +42,7 @@ export class SkyBoxLabSkyBox extends Group {
             countRange: { min: 420, max: 1100 },
             saturation: 1.6,
             speed: 1.0,
+            flowSpeed: 1.35,
             length: 1.4,
             width: 1.15,
             angle: 90,
@@ -140,6 +141,8 @@ export class SkyBoxLabSkyBox extends Group {
             uMainColor: { value: new THREE.Vector4() },
             uGlow: { value: 2.4 },
             uLineCount: { value: 420.0 },
+            uStarDensity: { value: 1.0 },
+            uFlowTime: { value: 0.0 },
             uSaturation: { value: 1.6 },
             uLineSpeed: { value: 1.0 },
             uLineLength: { value: 1.4 },
@@ -184,6 +187,7 @@ export class SkyBoxLabSkyBox extends Group {
         sky.countRange = sky.countRange ?? defaults.sky.countRange;
         sky.saturation = Number.isFinite(Number(sky.saturation)) ? Number(sky.saturation) : defaults.sky.saturation;
         sky.speed = MathUtils.clamp(Number.isFinite(Number(sky.speed)) ? Number(sky.speed) : defaults.sky.speed, 0, 1);
+        sky.flowSpeed = MathUtils.clamp(Number.isFinite(Number(sky.flowSpeed)) ? Number(sky.flowSpeed) : defaults.sky.flowSpeed, 0, 8);
         sky.length = Number.isFinite(Number(sky.length)) ? Number(sky.length) : defaults.sky.length;
         sky.width = Number.isFinite(Number(sky.width)) ? Number(sky.width) : defaults.sky.width;
         sky.angle = Number.isFinite(Number(sky.angle)) ? Number(sky.angle) : defaults.sky.angle;
@@ -280,6 +284,7 @@ export class SkyBoxLabSkyBox extends Group {
             this.config.sky.speed = MathUtils.clamp(Number(this.config.sky.speed) || 0, 0, 1);
             this.saveConfig();
         });
+        motionFolder.addInput(sky, "flowSpeed", { label: "flow speed", min: 0, max: 8, step: 0.01 }).on('change', save);
         motionFolder.addInput(sky, "motionScale", { label: "motion scale", min: 0, max: 2, step: 0.001 }).on('change', save);
         motionFolder.addInput(sky, "motionSpeedRange", { label: "speed_range", min: 0, max: 10, step: 0.001 }).on('change', save);
         addCustomBezierControl({
@@ -328,6 +333,7 @@ export class SkyBoxLabSkyBox extends Group {
     private _tmpForward = new Vector3();
     private _directionAngle = 0;
     private _animTime = 4.5;
+    private _flowTime = 0;
     private _motionAmount = 0;
     private _motionRuntime = {
         speed_raw: 0,
@@ -460,7 +466,7 @@ export class SkyBoxLabSkyBox extends Group {
 
         this.shaderMat.uniforms.uMainColor.value = hexToVec4Color(options.base.backColor, 1.);
         this.shaderMat.uniforms.uSaturation.value = this.config.sky.saturation;
-        this.shaderMat.uniforms.uLineSpeed.value = this.config.sky.speed;
+        this.shaderMat.uniforms.uLineSpeed.value = Math.max(0, Number(this.config.sky.flowSpeed) || 0);
         this.shaderMat.uniforms.uLineLength.value = this.config.sky.length;
         this.shaderMat.uniforms.uLineWidth.value = this.config.sky.width;
         this.shaderMat.uniforms.uDebugMode.value = MathUtils.clamp(Math.floor(Number(this.config.sky.debugMode) || 0), 0, 3);
@@ -477,14 +483,17 @@ export class SkyBoxLabSkyBox extends Group {
         const motionAmount = followState?.motionAmount ?? manualMotionAmount;
         const countRange = this._normalizeInterval(this.config.sky.countRange, 420, this.config.sky.count, 16, 2048);
         this.config.sky.countRange = countRange;
-        const starCount = MathUtils.lerp(countRange.min, countRange.max, MathUtils.clamp(motionAmount, 0, 1));
-        this._motionRuntime.star_count = starCount;
+        const maxStarCount = Math.max(16, countRange.max);
+        const minDensity = MathUtils.clamp(countRange.min / maxStarCount, 0.01, 1);
+        const starDensity = MathUtils.lerp(minDensity, 1, MathUtils.clamp(motionAmount, 0, 1));
+        this._motionRuntime.star_count = maxStarCount * starDensity;
         const rgbSpreadRange = this._normalizeInterval(this.config.sky.rgbSpreadRange, 0, this.config.sky.rgbSpread, 0, 3);
         this.config.sky.rgbSpreadRange = rgbSpreadRange;
         const rgbSpread = MathUtils.lerp(rgbSpreadRange.min, rgbSpreadRange.max, MathUtils.clamp(motionAmount, 0, 1));
         this._motionRuntime.rgb_spread = rgbSpread;
         this.shaderMat.uniforms.uRgbSpread.value = rgbSpread;
-        this.shaderMat.uniforms.uLineCount.value = starCount;
+        this.shaderMat.uniforms.uLineCount.value = maxStarCount;
+        this.shaderMat.uniforms.uStarDensity.value = starDensity;
         this.shaderMat.uniforms.uMotionAmount.value = motionAmount;
         const targetAngle = followState
             ? (followState.angle != null ? baseAngle + followState.angle : this._directionAngle)
@@ -493,8 +502,11 @@ export class SkyBoxLabSkyBox extends Group {
         const directionBlend = 1 - Math.exp(-Math.max(delta, 0) / directionFollowTime);
         this._directionAngle = this._lerpAngle(this._directionAngle, targetAngle, MathUtils.clamp(directionBlend, 0, 1));
         this.shaderMat.uniforms.uDirectionAngle.value = this._directionAngle;
-        this._animTime += delta * (followState?.timeMul ?? 1);
+        const flowTimeMul = followState?.timeMul ?? manualMotionAmount;
+        this._animTime += delta;
+        this._flowTime += delta * Math.max(0, flowTimeMul);
         this.shaderMat.uniforms.uTime.value = this._animTime;
+        this.shaderMat.uniforms.uFlowTime.value = this._flowTime;
         this.shaderMat.uniforms.uGlow.value = this.config.sky.glow + (followState?.glowAdd ?? 0);
 
         // this.skyboxMesh.rotation.x += 0.05 * delta;

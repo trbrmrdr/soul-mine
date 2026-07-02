@@ -54,13 +54,15 @@ export class HeroProceduralPose {
         pitchGroundK: 1,
     };
 
-    private _yaw = 0;
+    yaw = 0;
+    yawRate = 0;
+    bank = 0;
+    pitch = 0;
+
     private _yawTarget = 0;
-    private _yawRate = 0;
     private _yawAngle = 0;
     private _yawSpeed = 0;
     private _yawSource: "disabled" | "velocity" | "none" = "none";
-    private _bank = 0;
     private _turnBank = 0;
     private _rollHoldPeak = 0;
     private _rollHoldSign = 0;
@@ -68,25 +70,8 @@ export class HeroProceduralPose {
     private _rollHoldApplied = false;
     private _rollReleaseActive = false;
     private _rollHoldCaptureBlockSign = 0;
-    private _pitch = 0;
     private _pitchTarget = 0;
     private _pitchGroundFactor = 1;
-
-    get yaw() {
-        return this._yaw;
-    }
-
-    get yawRate() {
-        return this._yawRate;
-    }
-
-    get bank() {
-        return this._bank;
-    }
-
-    get pitch() {
-        return this._pitch;
-    }
 
     update(args: HeroProceduralPoseUpdateArgs) {
         this._updateHorizontal(args);
@@ -106,14 +91,14 @@ export class HeroProceduralPose {
 
         if (horizontalPose?.enabled === false) {
             const bankBlend = 1 - Math.exp(-safeDelta / conf.animation.z_turn_t);
-            this._yawTarget = this._yaw;
-            this._yawRate = 0;
+            this._yawTarget = this.yaw;
+            this.yawRate = 0;
             this._yawAngle = 0;
             this._yawSpeed = 0;
             this._yawSource = "disabled";
             this._turnBank += (0 - this._turnBank) * bankBlend;
             this._resetRollHold();
-            this._bank = this._clampBank(this._turnBank);
+            this.bank = this._clampBank(this._turnBank);
             return;
         }
 
@@ -126,7 +111,7 @@ export class HeroProceduralPose {
             this._yawTarget = Math.atan2(this._yawCommandVelocity.x, this._yawCommandVelocity.z);
         }
 
-        let deltaYaw = this._yawTarget - this._yaw;
+        let deltaYaw = this._yawTarget - this.yaw;
         while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
         while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
 
@@ -136,8 +121,8 @@ export class HeroProceduralPose {
             + (conf.animation.y_speed_range.max - conf.animation.y_speed_range.min) * turnT;
         const maxStep = Math.max(0.0001, turnSpeed) * safeDelta;
         const yawStep = Math.max(-maxStep, Math.min(maxStep, deltaYaw));
-        this._yaw += yawStep;
-        this._yawRate = yawStep / safeDelta;
+        this.yaw += yawStep;
+        this.yawRate = yawStep / safeDelta;
         this._yawAngle = deltaYaw;
 
         const turnRollT = evalCurve(conf.animation.z_turn_curve, heroMotionRangeT(absYaw, conf.animation.z_turn_angle_range));
@@ -194,12 +179,12 @@ export class HeroProceduralPose {
                     && this._rollHoldSign !== 0
                     && this._rollHoldSign !== holdIntent;
                 const resumesRelease = !this._rollHoldSessionActive && this._rollReleaseActive;
-                const blockedSign = Math.sign(this._rollHoldPeak || this._bank || this._turnBank);
+                const blockedSign = Math.sign(this._rollHoldPeak || this.bank || this._turnBank);
                 const hadHeldRoll = this._rollHoldApplied
                     || Math.abs(this._rollHoldPeak) >= holdMin
-                    || Math.abs(this._bank - this._turnBank) > 0.0001;
+                    || Math.abs(this.bank - this._turnBank) > 0.0001;
                 if ((sideChanged || resumesRelease) && hadHeldRoll) {
-                    this._turnBank = this._bank;
+                    this._turnBank = this.bank;
                 }
                 this._rollHoldSessionActive = true;
                 this._rollHoldPeak = 0;
@@ -240,18 +225,18 @@ export class HeroProceduralPose {
         }
 
         if (holdApplied) {
-            this._bank = targetBank;
+            this.bank = targetBank;
             this._turnBank = targetBank;
             this._rollReleaseActive = false;
         } else if (this._rollReleaseActive) {
             const blend = 1 - Math.exp(-delta / Math.max(0.001, horizontalPose.z_roll_release_t));
-            this._bank += (targetBank - this._bank) * blend;
-            if (Math.abs(this._bank - targetBank) <= 0.0001) {
-                this._bank = targetBank;
+            this.bank += (targetBank - this.bank) * blend;
+            if (Math.abs(this.bank - targetBank) <= 0.0001) {
+                this.bank = targetBank;
                 this._rollReleaseActive = false;
             }
         } else {
-            this._bank = targetBank;
+            this.bank = targetBank;
         }
 
         this._rollHoldApplied = holdApplied;
@@ -286,16 +271,16 @@ export class HeroProceduralPose {
         this._pitchTarget = target;
 
         const targetAbs = Math.abs(target);
-        const currentAbs = Math.abs(this._pitch);
+        const currentAbs = Math.abs(this.pitch);
         const signFlip = target !== 0
-            && this._pitch !== 0
-            && Math.sign(target) !== Math.sign(this._pitch);
+            && this.pitch !== 0
+            && Math.sign(target) !== Math.sign(this.pitch);
         const entering = targetAbs > currentAbs && !signFlip;
         const responseTime = entering ? pose.x_in : pose.x_out;
         const blend = 1 - Math.exp(-safeDelta / Math.max(0.001, responseTime));
-        this._pitch += (this._pitchTarget - this._pitch) * blend;
-        if (Math.abs(this._pitch) < 0.000001 && Math.abs(this._pitchTarget) < 0.000001) {
-            this._pitch = 0;
+        this.pitch += (this._pitchTarget - this.pitch) * blend;
+        if (Math.abs(this.pitch) < 0.000001 && Math.abs(this._pitchTarget) < 0.000001) {
+            this.pitch = 0;
         }
 
         this._pitchGroundFactor = groundFactor;
@@ -326,18 +311,18 @@ export class HeroProceduralPose {
     }
 
     private _syncFrame() {
-        this._frame.yaw = this._yaw;
-        this._frame.yawRate = this._yawRate;
+        this._frame.yaw = this.yaw;
+        this._frame.yawRate = this.yawRate;
         this._frame.yawAngle = this._yawAngle;
         this._frame.yawSpeed = this._yawSource === "velocity" ? this._yawSpeed : 0;
         this._frame.yawSource = this._yawSource;
-        this._frame.bank = this._bank;
+        this._frame.bank = this.bank;
         this._frame.turnBank = this._turnBank;
         this._frame.rollHoldNow = this._rollHoldPeak;
         this._frame.rollHoldRawX = this._rollHoldSign;
         this._frame.rollHoldSign = this._rollHoldSign;
         this._frame.rollHoldOn = this._rollHoldApplied ? 1 : 0;
-        this._frame.pitch = this._pitch;
+        this._frame.pitch = this.pitch;
         this._frame.pitchTarget = this._pitchTarget;
         this._frame.pitchGroundK = this._pitchGroundFactor;
         return this._frame;

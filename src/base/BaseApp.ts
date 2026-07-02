@@ -281,8 +281,6 @@ export class BaseApp {
         this.options.gui?.dispose();
     }
 
-    //@ts-ignore
-    get editor() { return window.editor; }
     canvas_editor: HTMLCanvasElement
     hasEditor = false;
 

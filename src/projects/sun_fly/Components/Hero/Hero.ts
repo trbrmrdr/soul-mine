@@ -36,6 +36,10 @@ export class Hero extends BaseHero {
     private readonly _heroModel: HeroModel;
     private readonly _heroAutoMotion: HeroAutoMotion;
     private readonly _heroMotion: HeroMotion;
+    readonly confHero: HeroMotion["conf"];
+    readonly confCamera: HeroCamera["conf"];
+    readonly posHero: Vector3;
+    readonly posCamera: Vector3;
     private _surfaceDebugObj: Group | null = null;
     private _lightFolder: FolderApi | null = null;
     private readonly _heroDebug = options.Read("hero_debug_config", {
@@ -65,6 +69,9 @@ export class Hero extends BaseHero {
             makeLine: (from, to, color, radius = 0.01) => this._make_fline(from, to, color, radius),
             makeSphere: (pos, radius, color) => this._make_sphere(pos, radius, color),
         });
+        this.confHero = this._heroMotion.conf;
+        this.confCamera = this._heroCamera.conf;
+        this.posCamera = this._heroCamera.pos;
         this._helperFromMarker = new Mesh(
             new SphereGeometry(0.015),
             new MeshStandardMaterial({
@@ -92,6 +99,7 @@ export class Hero extends BaseHero {
                 })
             )
         };
+        this.posHero = this.helperBox.from.position;
 
         this.helperBox.from.name = "helperBox_from";
         this.helperBox.from.position.copy(this.confHero.spawn.position);
@@ -409,10 +417,6 @@ export class Hero extends BaseHero {
         this.add(this._surfaceDebugObj);
     }
 
-    get posHero(): Vector3 {
-        return this.helperBox.from.position;
-    }
-
     getGrassInteractionState(): GrassInteractionState {
         return this._heroMotion.getGrassInteractionState(this.posHero);
     }
@@ -484,10 +488,11 @@ export class Hero extends BaseHero {
             delta,
         });
 
+        const modelPose = this._heroMotion.modelPose;
         this._surfaceAlignRoot.quaternion.copy(this._heroMotion.surfaceAlignQuaternion);
-        this._heroModel.setMotionYaw(this._heroMotion.modelYaw);
-        this._heroModel.setMotionBank(this._heroMotion.modelBank);
-        this._heroModel.setMotionPitch(this._heroMotion.modelPitch);
+        this._heroModel.setMotionYaw(modelPose.yaw);
+        this._heroModel.setMotionBank(modelPose.bank);
+        this._heroModel.setMotionPitch(modelPose.pitch);
 
         const focus = this._getFocusPoint();
         const cameraMotionState = this._heroMotion.getCameraMotionState();
@@ -500,8 +505,9 @@ export class Hero extends BaseHero {
             true,
         );
 
-        if (this.posCameraPhys) {
-            const cameraPos = (this.posCameraPhys ?? this.posCamera).clone();
+        const cameraPhys = this._heroCamera.posPhys;
+        if (cameraPhys) {
+            const cameraPos = cameraPhys.clone();
             morphMesh.tmpCameraPos = new Vector3(-cameraPos.x, -cameraPos.z, cameraPos.y).add(this.position);
             morphMesh.tmpCameraPos = morphMesh.worldToLocal(morphMesh.tmpCameraPos);
         }
@@ -529,26 +535,6 @@ export class Hero extends BaseHero {
 
     applyCameraLookDelta(yawDelta: number, pitchDelta: number) {
         this._heroCamera.applyOrbitDelta(yawDelta, pitchDelta);
-    }
-
-    get confHero() {
-        return this._heroMotion.conf;
-    }
-
-    get confCamera() {
-        return this._heroCamera.conf;
-    }
-
-    get posCamera() {
-        return this._heroCamera.pos;
-    }
-
-    get posCameraPhys() {
-        return this._heroCamera.posPhys;
-    }
-
-    get confModel() {
-        return this._heroModel.conf;
     }
 
     setAction(name = "", fade?: number, reset?: boolean, loop?: boolean) {
