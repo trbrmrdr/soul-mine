@@ -19,6 +19,14 @@ export type HeroCameraDebugDrawMode = "PANEL_ONLY" | "WORLD_WHEN_CAMERA_OFF" | "
 export type HeroCameraConfig = {
     enable: boolean;
     debug_orbit: boolean;
+    debug: {
+        camera: boolean;
+        follow: boolean;
+        collision: boolean;
+        force: boolean;
+        force_self: boolean;
+        force_world: boolean;
+    };
     radius: number;
     radius_min: number;
     radius_max: number;
@@ -119,6 +127,14 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
     return {
         enable: false,
         debug_orbit: false,
+        debug: {
+            camera: false,
+            follow: false,
+            collision: false,
+            force: false,
+            force_self: false,
+            force_world: false,
+        },
         radius: 1.2,
         radius_min: 0.35,
         radius_max: 3,
@@ -183,6 +199,7 @@ export function normalizeHeroCameraConfig(
     const paramRaw = isRecord(raw.param) ? raw.param : {};
     const forceRaw = isRecord(raw.force_follow) ? raw.force_follow : {};
     const collisionRaw = isRecord(raw.collision) ? raw.collision : {};
+    const debugRaw = isRecord(raw.debug) ? raw.debug : {};
     const worldForceRaw = forceRaw.world
         ?? forceRaw.external
         ?? forceRaw.impact
@@ -202,6 +219,14 @@ export function normalizeHeroCameraConfig(
     return {
         enable: !!raw.enable,
         debug_orbit: readBoolean(raw.debug_orbit ?? raw.debugOrbit, defaults.debug_orbit),
+        debug: {
+            camera: readBoolean(debugRaw.camera, defaults.debug.camera),
+            follow: readBoolean(debugRaw.follow, defaults.debug.follow),
+            collision: readBoolean(debugRaw.collision, defaults.debug.collision),
+            force: readBoolean(debugRaw.force, defaults.debug.force),
+            force_self: readBoolean(debugRaw.force_self, defaults.debug.force_self),
+            force_world: readBoolean(debugRaw.force_world, defaults.debug.force_world),
+        },
         radius: Math.min(radius_max, Math.max(radius_min, readNumber(raw.radius, defaults.radius))),
         radius_min,
         radius_max,

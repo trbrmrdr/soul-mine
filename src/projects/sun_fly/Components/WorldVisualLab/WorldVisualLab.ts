@@ -29,7 +29,7 @@ import { FolderApi } from "tweakpane";
 import { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils";
 
-import { addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
 import { normalizeChSize } from "../../config";
@@ -189,6 +189,14 @@ export class WorldVisualLab extends Group {
         folder.addInput(this.config, "enabled", { label: "enable" }).on("change", () => onChange());
         folder.addInput(this.config, "debug", { label: "debug" }).on("change", () => onChange());
         addConfigDescriptionList({ folder, expanded: false, items: WORLD_VISUAL_LAB_ROOT_INFO });
+        addConfigDebugToggle({
+            folder,
+            model: this.config as unknown as Record<string, any>,
+            key: "debug",
+            title: "D",
+            tooltip: "World Visual Lab debug helpers",
+            onChange: () => onChange(),
+        });
 
         const spaceFolder = folder.addFolder({ title: "Flow", expanded: false });
         spaceFolder.addInput(this.config.space, "follow_flow", { label: "follow_flow" }).on("change", () => onChange());

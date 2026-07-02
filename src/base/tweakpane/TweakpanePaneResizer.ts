@@ -1,0 +1,130 @@
+import { Pane } from "tweakpane";
+
+type TweakpanePaneResizerConfig = {
+    initialWidth?: number | null;
+    onWidthChange?: (width: number) => void;
+};
+
+type TweakpanePaneResizer = {
+    dispose: () => void;
+};
+
+const RESIZABLE_CLASS = "soulmine-tp-resizable";
+const RESIZING_CLASS = "soulmine-tp-resizing";
+const HANDLE_CLASS = "soulmine-tp-resize-handle";
+const WIDTH_VAR = "--soulmine-tp-width";
+const DEFAULT_WIDTH = 420;
+const MIN_WIDTH = 320;
+const VIEWPORT_MARGIN = 16;
+
+function getPaneWrapper(pane: Pane) {
+    const wrapper = pane.element?.parentElement;
+    return wrapper instanceof HTMLElement ? wrapper : null;
+}
+
+function getViewportMaxWidth() {
+    return Math.max(MIN_WIDTH, window.innerWidth - VIEWPORT_MARGIN);
+}
+
+function clampWidth(width: number) {
+    const safeWidth = Number.isFinite(width) ? width : DEFAULT_WIDTH;
+    return Math.round(Math.min(getViewportMaxWidth(), Math.max(MIN_WIDTH, safeWidth)));
+}
+
+export function attachTweakpanePaneResizer(
+    pane: Pane,
+    config: TweakpanePaneResizerConfig = {},
+): TweakpanePaneResizer {
+    const wrapper = getPaneWrapper(pane);
+    if (!wrapper) {
+        return { dispose: () => { } };
+    }
+
+    const handle = document.createElement("div");
+    handle.className = HANDLE_CLASS;
+    handle.setAttribute("aria-hidden", "true");
+
+    let dragPointerId: number | null = null;
+    let startX = 0;
+    let startWidth = 0;
+    const initialWidth = config.initialWidth ?? wrapper.getBoundingClientRect().width;
+    let preferredWidth = initialWidth || DEFAULT_WIDTH;
+    let currentWidth = clampWidth(preferredWidth);
+
+    const applyWidth = (width: number, persist = false) => {
+        preferredWidth = Number.isFinite(width) ? width : DEFAULT_WIDTH;
+        currentWidth = clampWidth(preferredWidth);
+        wrapper.style.setProperty(WIDTH_VAR, `${currentWidth}px`);
+        if (persist) config.onWidthChange?.(currentWidth);
+    };
+
+    const stopDrag = (event?: PointerEvent) => {
+        if (dragPointerId === null) return;
+
+        if (event && handle.hasPointerCapture?.(dragPointerId)) {
+            handle.releasePointerCapture(dragPointerId);
+        }
+        dragPointerId = null;
+        wrapper.classList.remove(RESIZING_CLASS);
+        document.body.classList.remove(RESIZING_CLASS);
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+        config.onWidthChange?.(currentWidth);
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+        if (event.button !== 0) return;
+
+        dragPointerId = event.pointerId;
+        startX = event.clientX;
+        startWidth = wrapper.getBoundingClientRect().width;
+        wrapper.classList.add(RESIZING_CLASS);
+        document.body.classList.add(RESIZING_CLASS);
+        handle.setPointerCapture?.(event.pointerId);
+        window.addEventListener("pointermove", onPointerMove, { passive: false });
+        window.addEventListener("pointerup", onPointerUp);
+        window.addEventListener("pointercancel", onPointerUp);
+        event.preventDefault();
+        event.stopPropagation();
+    };
+
+    function onPointerMove(event: PointerEvent) {
+        if (dragPointerId !== event.pointerId) return;
+
+        applyWidth(startWidth + startX - event.clientX, true);
+        event.preventDefault();
+        event.stopPropagation();
+    }
+
+    function onPointerUp(event: PointerEvent) {
+        if (dragPointerId !== event.pointerId) return;
+
+        stopDrag(event);
+        event.preventDefault();
+        event.stopPropagation();
+    }
+
+    const onWindowResize = () => {
+        applyWidth(preferredWidth);
+    };
+
+    wrapper.classList.add(RESIZABLE_CLASS);
+    wrapper.appendChild(handle);
+    applyWidth(preferredWidth);
+    handle.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("resize", onWindowResize);
+
+    return {
+        dispose: () => {
+            stopDrag();
+            window.removeEventListener("resize", onWindowResize);
+            handle.removeEventListener("pointerdown", onPointerDown);
+            handle.remove();
+            wrapper.classList.remove(RESIZABLE_CLASS);
+            wrapper.classList.remove(RESIZING_CLASS);
+            document.body.classList.remove(RESIZING_CLASS);
+            wrapper.style.removeProperty(WIDTH_VAR);
+        },
+    };
+}

@@ -11,8 +11,9 @@ import {
     CURVE_PRESETS,
     cloneCurve,
     curveFromUnknown,
+    evalCurve,
 } from "../../../../base/tweakpane/MotionCurve";
-import { addConfigDescriptionList, addCustomBezierControl, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addCustomBezierControl, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
 import { createNearFieldResponseState, solveNearFieldResponse } from "../../Physics/NearFieldResponse";
 import {
     clearArcadeFlowDebugState,
@@ -20,6 +21,7 @@ import {
     solveArcadeFlowResponse,
 } from "../../Physics/ArcadeFlowResponse";
 import {
+    computeFieldHeightWeight,
     createFieldSample,
     FieldCurveMode,
     FieldProfile,
@@ -39,6 +41,7 @@ import {
     HeroMotionAnimationState,
     HeroMotionConfig,
     HeroMotionDebugVector,
+    HeroMotionRange,
     FieldControllerMode,
 } from "./HeroMotionTypes";
 
@@ -71,6 +74,13 @@ type HeroMotionFinishArgs = {
 type HeroMotionFrameState = {
     intersection: Vector3;
     normal: Vector3;
+};
+
+type HeroLandingEstimate = {
+    time: number;
+    blocked: boolean;
+    source: string;
+    reason: string;
 };
 
 export class HeroMotion {
@@ -193,6 +203,13 @@ export class HeroMotion {
         idle_speed: 0,
         land_height: 0,
         landing_predicted: 0,
+        landing_blocked: 0,
+        landing_source: "none",
+        landing_reason: "none",
+        landing_window_min: 0,
+        landing_window_max: 0,
+        landing_flow_w: 0,
+        landing_capture_w: 0,
         time_to_land: Infinity,
         time_to_idle: Infinity,
         moving: 0,
@@ -200,15 +217,19 @@ export class HeroMotion {
         horizontal_speed: 0,
         vertical_speed: 0,
         height: 0,
-        turn_angle: 0,
-        turn_speed: 0,
-        bank: 0,
-        pitch: 0,
-        pitch_target: 0,
-        pitch_v01: 0,
-        pitch_ground: 1,
-        yaw_speed: 0,
-        yaw_source: "none",
+        y_angle: 0,
+        y_turn_speed: 0,
+        y_speed: 0,
+        y_src: "none",
+        z_roll_now: 0,
+        z_turn_now: 0,
+        z_strafe_now: 0,
+        z_strafe_x: 0,
+        z_strafe_k: 0,
+        x_now: 0,
+        x_target: 0,
+        x_k: 0,
+        x_ground_k: 1,
         grounded: 1,
         landed: 0,
         left_ground: 0,
@@ -244,6 +265,9 @@ export class HeroMotion {
         speed01: 0,
         airTime: 0,
         landingPredicted: false,
+        landingBlocked: false,
+        landingPredictSource: "none",
+        landingBlockReason: "none",
         timeToLanding: Infinity,
         timeToIdleSpeed: Infinity,
     };
@@ -266,6 +290,8 @@ export class HeroMotion {
     private _modelYawRate = 0;
     private _modelTurnAngle = 0;
     private _modelBank = 0;
+    private _modelTurnBank = 0;
+    private _modelStrafeBank = 0;
     private _modelPitch = 0;
     private _modelPitchTarget = 0;
     private _modelPitchGroundFactor = 1;
@@ -348,6 +374,10 @@ export class HeroMotion {
             expanded: false,
             items: [
                 {
+                    name: "D",
+                    desc: "Header-кнопка debug preview. Показывает surface probe и motion-векторы героя в сцене, состояние сохраняется в confHero.debug.motion.",
+                },
+                {
                     name: "can_fly",
                     desc: "Если true, герой в воздухе падает мягче и может делать повторный подъём.",
                 },
@@ -356,6 +386,14 @@ export class HeroMotion {
                     desc: "Высота (h), в пределах которой наклон героя плавно смешивается: у земли 100% нормали поверхности, выше h — 0%.",
                 },
             ],
+        });
+        addConfigDebugToggle({
+            folder: this._motionFolder,
+            model: this.conf.debug as unknown as Record<string, any>,
+            key: "motion",
+            title: "D",
+            tooltip: "Motion debug vectors",
+            onChange,
         });
 
           const bodyFolder = this._motionFolder.addFolder({
@@ -548,7 +586,7 @@ export class HeroMotion {
                 },
                 {
                     name: "support_k",
-                    desc: "Поддержка против гравитации внутри потока. 1 примерно компенсирует gravity при полном `flow_w`, но не является жёстким потолком.",
+                    desc: "Поддержка против падения внутри потока. Гасит текущую отрицательную vertical velocity, но сама не создаёт подъём из нулевой скорости.",
                 },
             ],
         });
@@ -623,7 +661,7 @@ export class HeroMotion {
                 },
                 {
                     name: "slope_k",
-                    desc: "Касательный разгон от гравитации вдоль склона. Это будущая инерция спуска/подъёма, но мягкая и не обязательная.",
+                    desc: "Касательный разгон от гравитации вдоль склона. В Arcade применяется только при активном `flow_w`, чтобы остановившийся герой не сползал сам.",
                 },
                 {
                     name: "boundary_k / soft_depth / pass_through",
@@ -761,6 +799,28 @@ export class HeroMotion {
             expanded: false,
         });
         this._interactionFolder.addInput(this.conf.interaction, "dpos", { label: "offset", step: 0.001 }).on("change", onChange);
+        addConfigDescriptionList({
+            folder: this._interactionFolder,
+            expanded: false,
+            items: [
+                {
+                    name: "D",
+                    desc: "Header-кнопка debug preview. Показывает точку взаимодействия героя с травой/средой, состояние сохраняется в confHero.debug.interaction.",
+                },
+                {
+                    name: "offset",
+                    desc: "Локальное смещение точки взаимодействия относительно героя.",
+                },
+            ],
+        });
+        addConfigDebugToggle({
+            folder: this._interactionFolder,
+            model: this.conf.debug as unknown as Record<string, any>,
+            key: "interaction",
+            title: "D",
+            tooltip: "Interaction debug point",
+            onChange,
+        });
         this._syncControllerGuiVisibility();
     }
 
@@ -802,12 +862,12 @@ export class HeroMotion {
         this.refresh(false);
     }
 
-    isMotionDebugExpanded(rootExpanded: boolean) {
-        return rootExpanded && !!this._motionFolder?.expanded;
+    isMotionDebugExpanded(_rootExpanded: boolean) {
+        return this.conf.debug.motion === true;
     }
 
-    isInteractionDebugExpanded(rootExpanded: boolean) {
-        return rootExpanded && !!this._interactionFolder?.expanded;
+    isInteractionDebugExpanded(_rootExpanded: boolean) {
+        return this.conf.debug.interaction === true;
     }
 
     get spawnPosition() {
@@ -978,6 +1038,10 @@ export class HeroMotion {
             spawn: {
                 position: new Vector3(),
             },
+            debug: {
+                motion: false,
+                interaction: false,
+            },
             can_fly: true,
             surface: {
                 align_h: 0.7,
@@ -1042,22 +1106,37 @@ export class HeroMotion {
             animation: {
                 idle_speed: 0.18,
                 land_height: 0.12,
-                turn_speed: 2.6,
-                turn_fast_speed: 8.5,
-                turn_fast_angle: 2.1,
-                bank_angle: 0.28,
-                bank_smooth: 7,
+                auto_landing: {
+                    predict_t: { min: 0, max: 2.4 },
+                },
+                y_angle_range: { min: 0.08, max: 1.2 },
+                y_speed_range: { min: 2.63, max: 5.54 },
+                y_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
+                y_curve_preset: "ease_in_out",
+                z_turn_angle_range: { min: 0.05, max: 1.2 },
+                z_turn_roll: 1.2,
+                z_turn_t: 0.084,
+                z_turn_curve: cloneCurve(CURVE_PRESETS.jump_arc),
+                z_turn_curve_preset: "jump_arc",
                 horizontal_pose: {
                     enabled: true,
+                    z_strafe: true,
+                    z_strafe_range: { min: 0.05, max: 1 },
+                    z_strafe_roll: -1.14,
+                    z_strafe_t: 0.316,
+                    z_strafe_curve: cloneCurve(CURVE_PRESETS.jump_arc),
+                    z_strafe_curve_preset: "jump_arc",
                 },
                 vertical_pose: {
                     enabled: true,
-                    up_angle: -0.24,
-                    down_angle: 0.18,
-                    full_v: 2.4,
-                    in_t: 0.12,
-                    out_t: 0.28,
-                    ground_h: 0.42,
+                    x_up: -0.95,
+                    x_down: 0.76,
+                    x_speed_range: { min: 0.08, max: 0.905 },
+                    x_in: 0.031,
+                    x_out: 0.3,
+                    x_ground_h: 0.42,
+                    x_curve: cloneCurve(CURVE_PRESETS.linear),
+                    x_curve_preset: "linear",
                 },
             },
             jump: {
@@ -1092,6 +1171,14 @@ export class HeroMotion {
         this.conf.spawn.position.copy(objV3Get(source?.spawn?.position ?? this.conf.spawn.position));
         if (source?.can_fly != null) {
             this.conf.can_fly = !!source.can_fly;
+        }
+        if (source?.debug && typeof source.debug === "object") {
+            if (source.debug.motion != null) {
+                this.conf.debug.motion = source.debug.motion === true;
+            }
+            if (source.debug.interaction != null) {
+                this.conf.debug.interaction = source.debug.interaction === true;
+            }
         }
         if (source?.surface && typeof source.surface === "object") {
             if (source.surface.align_h != null) {
@@ -1197,25 +1284,73 @@ export class HeroMotion {
             if (source.animation.land_height != null) {
                 this.conf.animation.land_height = Number(source.animation.land_height);
             }
-            if (source.animation.turn_speed != null) {
-                this.conf.animation.turn_speed = Number(source.animation.turn_speed);
+            if (source.animation.auto_landing && typeof source.animation.auto_landing === "object") {
+                const autoLanding = source.animation.auto_landing;
+                if (autoLanding.predict_t != null) {
+                    this._applyRangeSource(this.conf.animation.auto_landing.predict_t, autoLanding.predict_t);
+                }
             }
-            if (source.animation.turn_fast_speed != null) {
-                this.conf.animation.turn_fast_speed = Number(source.animation.turn_fast_speed);
+            if (source.animation.y_angle_range != null) {
+                this._applyRangeSource(this.conf.animation.y_angle_range, source.animation.y_angle_range);
             }
-            if (source.animation.turn_fast_angle != null) {
-                this.conf.animation.turn_fast_angle = Number(source.animation.turn_fast_angle);
+            if (source.animation.y_speed_range != null) {
+                this._applyRangeSource(this.conf.animation.y_speed_range, source.animation.y_speed_range);
             }
-            if (source.animation.bank_angle != null) {
-                this.conf.animation.bank_angle = Number(source.animation.bank_angle);
+            if (source.animation.y_curve != null) {
+                this.conf.animation.y_curve = curveFromUnknown(source.animation.y_curve, this.conf.animation.y_curve);
             }
-            if (source.animation.bank_smooth != null) {
-                this.conf.animation.bank_smooth = Number(source.animation.bank_smooth);
+            if (source.animation.y_curve_preset != null) {
+                this.conf.animation.y_curve_preset = this._normalizePreset(source.animation.y_curve_preset);
+                if (this.conf.animation.y_curve_preset !== "custom") {
+                    this.conf.animation.y_curve = cloneCurve(CURVE_PRESETS[this.conf.animation.y_curve_preset]);
+                }
+            }
+            if (source.animation.z_turn_angle_range != null) {
+                this._applyRangeSource(this.conf.animation.z_turn_angle_range, source.animation.z_turn_angle_range);
+            }
+            if (source.animation.z_turn_roll != null) {
+                this.conf.animation.z_turn_roll = Number(source.animation.z_turn_roll);
+            }
+            if (source.animation.z_turn_t != null) {
+                this.conf.animation.z_turn_t = Number(source.animation.z_turn_t);
+            }
+            if (source.animation.z_turn_curve != null) {
+                this.conf.animation.z_turn_curve = curveFromUnknown(source.animation.z_turn_curve, this.conf.animation.z_turn_curve);
+            }
+            if (source.animation.z_turn_curve_preset != null) {
+                this.conf.animation.z_turn_curve_preset = this._normalizePreset(source.animation.z_turn_curve_preset);
+                if (this.conf.animation.z_turn_curve_preset !== "custom") {
+                    this.conf.animation.z_turn_curve = cloneCurve(CURVE_PRESETS[this.conf.animation.z_turn_curve_preset]);
+                }
             }
             if (source.animation.horizontal_pose && typeof source.animation.horizontal_pose === "object") {
                 const horizontalPose = source.animation.horizontal_pose;
                 if (horizontalPose.enabled != null) {
                     this.conf.animation.horizontal_pose.enabled = horizontalPose.enabled !== false;
+                }
+                if (horizontalPose.z_strafe != null) {
+                    this.conf.animation.horizontal_pose.z_strafe = horizontalPose.z_strafe !== false;
+                }
+                if (horizontalPose.z_strafe_range != null) {
+                    this._applyRangeSource(this.conf.animation.horizontal_pose.z_strafe_range, horizontalPose.z_strafe_range);
+                }
+                if (horizontalPose.z_strafe_roll != null) {
+                    this.conf.animation.horizontal_pose.z_strafe_roll = Number(horizontalPose.z_strafe_roll);
+                }
+                if (horizontalPose.z_strafe_t != null) {
+                    this.conf.animation.horizontal_pose.z_strafe_t = Number(horizontalPose.z_strafe_t);
+                }
+                if (horizontalPose.z_strafe_curve != null) {
+                    this.conf.animation.horizontal_pose.z_strafe_curve = curveFromUnknown(
+                        horizontalPose.z_strafe_curve,
+                        this.conf.animation.horizontal_pose.z_strafe_curve,
+                    );
+                }
+                if (horizontalPose.z_strafe_curve_preset != null) {
+                    this.conf.animation.horizontal_pose.z_strafe_curve_preset = this._normalizePreset(horizontalPose.z_strafe_curve_preset);
+                    if (this.conf.animation.horizontal_pose.z_strafe_curve_preset !== "custom") {
+                        this.conf.animation.horizontal_pose.z_strafe_curve = cloneCurve(CURVE_PRESETS[this.conf.animation.horizontal_pose.z_strafe_curve_preset]);
+                    }
                 }
             }
             if (source.animation.vertical_pose && typeof source.animation.vertical_pose === "object") {
@@ -1223,23 +1358,35 @@ export class HeroMotion {
                 if (verticalPose.enabled != null) {
                     this.conf.animation.vertical_pose.enabled = verticalPose.enabled !== false;
                 }
-                if (verticalPose.up_angle != null) {
-                    this.conf.animation.vertical_pose.up_angle = Number(verticalPose.up_angle);
+                if (verticalPose.x_up != null) {
+                    this.conf.animation.vertical_pose.x_up = Number(verticalPose.x_up);
                 }
-                if (verticalPose.down_angle != null) {
-                    this.conf.animation.vertical_pose.down_angle = Number(verticalPose.down_angle);
+                if (verticalPose.x_down != null) {
+                    this.conf.animation.vertical_pose.x_down = Number(verticalPose.x_down);
                 }
-                if (verticalPose.full_v != null) {
-                    this.conf.animation.vertical_pose.full_v = Number(verticalPose.full_v);
+                if (verticalPose.x_speed_range != null) {
+                    this._applyRangeSource(this.conf.animation.vertical_pose.x_speed_range, verticalPose.x_speed_range);
                 }
-                if (verticalPose.in_t != null) {
-                    this.conf.animation.vertical_pose.in_t = Number(verticalPose.in_t);
+                if (verticalPose.x_in != null) {
+                    this.conf.animation.vertical_pose.x_in = Number(verticalPose.x_in);
                 }
-                if (verticalPose.out_t != null) {
-                    this.conf.animation.vertical_pose.out_t = Number(verticalPose.out_t);
+                if (verticalPose.x_out != null) {
+                    this.conf.animation.vertical_pose.x_out = Number(verticalPose.x_out);
                 }
-                if (verticalPose.ground_h != null) {
-                    this.conf.animation.vertical_pose.ground_h = Number(verticalPose.ground_h);
+                if (verticalPose.x_ground_h != null) {
+                    this.conf.animation.vertical_pose.x_ground_h = Number(verticalPose.x_ground_h);
+                }
+                if (verticalPose.x_curve != null) {
+                    this.conf.animation.vertical_pose.x_curve = curveFromUnknown(
+                        verticalPose.x_curve,
+                        this.conf.animation.vertical_pose.x_curve,
+                    );
+                }
+                if (verticalPose.x_curve_preset != null) {
+                    this.conf.animation.vertical_pose.x_curve_preset = this._normalizePreset(verticalPose.x_curve_preset);
+                    if (this.conf.animation.vertical_pose.x_curve_preset !== "custom") {
+                        this.conf.animation.vertical_pose.x_curve = cloneCurve(CURVE_PRESETS[this.conf.animation.vertical_pose.x_curve_preset]);
+                    }
                 }
             }
         }
@@ -1338,6 +1485,9 @@ export class HeroMotion {
 
     private _normalizeConfigInPlace() {
         this.conf.spawn.position.copy(objV3Get(this.conf.spawn.position));
+        this.conf.debug = this.conf.debug ?? { motion: false, interaction: false };
+        this.conf.debug.motion = this.conf.debug.motion === true;
+        this.conf.debug.interaction = this.conf.debug.interaction === true;
         this.conf.can_fly = !!this.conf.can_fly;
         this.conf.surface.align_h = Math.max(0.001, this._readNumber(this.conf.surface?.align_h, 0.7));
         this.conf.field.controller = this._normalizeFieldControllerMode(this.conf.field?.controller);
@@ -1369,37 +1519,60 @@ export class HeroMotion {
         this.conf.move.dec_time = Math.max(0.001, this._readNumber(this.conf.move.dec_time, 0.55));
         this.conf.animation.idle_speed = Math.max(0, this._readNumber(this.conf.animation?.idle_speed, 0.18));
         this.conf.animation.land_height = Math.max(0, this._readNumber(this.conf.animation?.land_height, 0.12));
-        this.conf.animation.turn_speed = Math.max(0.01, this._readNumber(this.conf.animation?.turn_speed, 2.6));
-        this.conf.animation.turn_fast_speed = Math.max(
-            this.conf.animation.turn_speed,
-            this._readNumber(this.conf.animation?.turn_fast_speed, 8.5),
+        this.conf.animation.auto_landing = this.conf.animation.auto_landing ?? {
+            predict_t: { min: 0, max: 2.4 },
+        };
+        this.conf.animation.auto_landing.predict_t = this._normalizeRange(
+            this.conf.animation.auto_landing.predict_t,
+            0,
+            2.4,
+            0,
+            10,
         );
-        this.conf.animation.turn_fast_angle = Math.max(0.01, this._readNumber(this.conf.animation?.turn_fast_angle, 2.1));
-        this.conf.animation.bank_angle = Math.max(-1.2, Math.min(1.2, this._readNumber(this.conf.animation?.bank_angle, 0.28)));
-        this.conf.animation.bank_smooth = Math.max(0.01, this._readNumber(this.conf.animation?.bank_smooth, 7));
+        this.conf.animation.y_angle_range = this._normalizeRange(this.conf.animation?.y_angle_range, 0.08, 1.2, 0, Math.PI);
+        this.conf.animation.y_speed_range = this._normalizeRange(this.conf.animation?.y_speed_range, 2.63, 5.54, 0.01, 30);
+        this._normalizeCurveConfig(this.conf.animation as unknown as Record<string, any>, "y_curve", "y_curve_preset", CURVE_PRESETS.ease_in_out);
+        this.conf.animation.z_turn_angle_range = this._normalizeRange(this.conf.animation?.z_turn_angle_range, 0.05, 1.2, 0, Math.PI);
+        this.conf.animation.z_turn_roll = Math.max(-1.2, Math.min(1.2, this._readNumber(this.conf.animation?.z_turn_roll, 1.2)));
+        this.conf.animation.z_turn_t = Math.max(0.001, this._readNumber(this.conf.animation?.z_turn_t, 0.084));
+        this._normalizeCurveConfig(this.conf.animation as unknown as Record<string, any>, "z_turn_curve", "z_turn_curve_preset", CURVE_PRESETS.jump_arc);
         this.conf.animation.horizontal_pose = this.conf.animation.horizontal_pose ?? {
             enabled: true,
+            z_strafe: true,
+            z_strafe_range: { min: 0.05, max: 1 },
+            z_strafe_roll: -1.14,
+            z_strafe_t: 0.316,
+            z_strafe_curve: cloneCurve(CURVE_PRESETS.jump_arc),
+            z_strafe_curve_preset: "jump_arc",
         };
         this.conf.animation.horizontal_pose.enabled = this.conf.animation.horizontal_pose.enabled !== false;
+        this.conf.animation.horizontal_pose.z_strafe = this.conf.animation.horizontal_pose.z_strafe !== false;
+        this.conf.animation.horizontal_pose.z_strafe_range = this._normalizeRange(this.conf.animation.horizontal_pose.z_strafe_range, 0.05, 1, 0, 1);
+        this.conf.animation.horizontal_pose.z_strafe_roll = Math.max(-1.2, Math.min(1.2, this._readNumber(this.conf.animation.horizontal_pose.z_strafe_roll, -1.14)));
+        this.conf.animation.horizontal_pose.z_strafe_t = Math.max(0.001, this._readNumber(this.conf.animation.horizontal_pose.z_strafe_t, 0.316));
+        this._normalizeCurveConfig(this.conf.animation.horizontal_pose as unknown as Record<string, any>, "z_strafe_curve", "z_strafe_curve_preset", CURVE_PRESETS.jump_arc);
         this.conf.animation.vertical_pose = this.conf.animation.vertical_pose ?? {
             enabled: true,
-            up_angle: -0.24,
-            down_angle: 0.18,
-            full_v: 2.4,
-            in_t: 0.12,
-            out_t: 0.28,
-            ground_h: 0.42,
+            x_up: -0.95,
+            x_down: 0.76,
+            x_speed_range: { min: 0.08, max: 0.905 },
+            x_in: 0.031,
+            x_out: 0.3,
+            x_ground_h: 0.42,
+            x_curve: cloneCurve(CURVE_PRESETS.linear),
+            x_curve_preset: "linear",
         };
         this.conf.animation.vertical_pose.enabled = this.conf.animation.vertical_pose.enabled !== false;
-        this.conf.animation.vertical_pose.up_angle = Math.max(-1.2, Math.min(1.2, this._readNumber(this.conf.animation.vertical_pose.up_angle, -0.24)));
-        this.conf.animation.vertical_pose.down_angle = Math.max(-1.2, Math.min(1.2, this._readNumber(this.conf.animation.vertical_pose.down_angle, 0.18)));
-        this.conf.animation.vertical_pose.full_v = Math.max(0.001, this._readNumber(this.conf.animation.vertical_pose.full_v, 2.4));
-        this.conf.animation.vertical_pose.in_t = Math.max(0.001, this._readNumber(this.conf.animation.vertical_pose.in_t, 0.12));
-        this.conf.animation.vertical_pose.out_t = Math.max(0.001, this._readNumber(this.conf.animation.vertical_pose.out_t, 0.28));
-        this.conf.animation.vertical_pose.ground_h = Math.max(
+        this.conf.animation.vertical_pose.x_up = Math.max(-1.2, Math.min(1.2, this._readNumber(this.conf.animation.vertical_pose.x_up, -0.95)));
+        this.conf.animation.vertical_pose.x_down = Math.max(-1.2, Math.min(1.2, this._readNumber(this.conf.animation.vertical_pose.x_down, 0.76)));
+        this.conf.animation.vertical_pose.x_speed_range = this._normalizeRange(this.conf.animation.vertical_pose.x_speed_range, 0.08, 0.905, 0, 8);
+        this.conf.animation.vertical_pose.x_in = Math.max(0.001, this._readNumber(this.conf.animation.vertical_pose.x_in, 0.031));
+        this.conf.animation.vertical_pose.x_out = Math.max(0.001, this._readNumber(this.conf.animation.vertical_pose.x_out, 0.3));
+        this.conf.animation.vertical_pose.x_ground_h = Math.max(
             this.conf.animation.land_height,
-            this._readNumber(this.conf.animation.vertical_pose.ground_h, 0.42),
+            this._readNumber(this.conf.animation.vertical_pose.x_ground_h, 0.42),
         );
+        this._normalizeCurveConfig(this.conf.animation.vertical_pose as unknown as Record<string, any>, "x_curve", "x_curve_preset", CURVE_PRESETS.linear);
 
         this.conf.jump.jump_1_h = Math.max(0, this._readNumber(this.conf.jump.jump_1_h, 0.9));
         this.conf.jump.jump_2_h = Math.max(0, this._readNumber(this.conf.jump.jump_2_h, 0.78));
@@ -1424,6 +1597,52 @@ export class HeroMotion {
     private _readNumber(value: unknown, fallback: number) {
         const n = Number(value);
         return Number.isFinite(n) ? n : fallback;
+    }
+
+    private _applyRangeSource(target: HeroMotionRange, source: unknown) {
+        if (!source || typeof source !== "object") return;
+        const src = source as Partial<HeroMotionRange>;
+        if (src.min != null) target.min = Number(src.min);
+        if (src.max != null) target.max = Number(src.max);
+    }
+
+    private _normalizeRange(
+        value: unknown,
+        fallbackMin: number,
+        fallbackMax: number,
+        minLimit = -Infinity,
+        maxLimit = Infinity,
+    ): HeroMotionRange {
+        const src = value && typeof value === "object" ? value as Partial<HeroMotionRange> : {};
+        const rawMin = this._readNumber(src.min, fallbackMin);
+        const rawMax = this._readNumber(src.max, fallbackMax);
+        const a = Math.max(minLimit, Math.min(maxLimit, rawMin));
+        const b = Math.max(minLimit, Math.min(maxLimit, rawMax));
+        return a <= b ? { min: a, max: b } : { min: b, max: a };
+    }
+
+    private _rangeT(value: number, range: HeroMotionRange) {
+        const min = this._readNumber(range?.min, 0);
+        const max = this._readNumber(range?.max, min + 1);
+        const span = Math.max(0.000001, max - min);
+        return clamp01((value - min) / span);
+    }
+
+    private _normalizeCurveConfig(
+        model: Record<string, any>,
+        curveKey: string,
+        presetKey: string,
+        fallback: [number, number, number, number],
+    ) {
+        model[curveKey] = curveFromUnknown(model[curveKey], fallback);
+        model[presetKey] = this._normalizePreset(model[presetKey]);
+        if (model[presetKey] !== "custom") {
+            const preset = model[presetKey] as keyof typeof CURVE_PRESETS;
+            const presetCurve = CURVE_PRESETS[preset];
+            if (presetCurve) {
+                model[curveKey] = cloneCurve(presetCurve);
+            }
+        }
     }
 
     private _normalizeFieldControllerMode(value: unknown): FieldControllerMode {
@@ -1840,6 +2059,23 @@ export class HeroMotion {
         const fieldH = Math.max(0.0001, this.conf.field.field_h);
         const inFieldBand = Math.abs(fieldSample.phi) <= fieldH || fieldSample.field_w > 0.000001;
         const currentRidePhi = Math.max(-fieldH, Math.min(fieldH, fieldSample.phi));
+        const restSpeed = Math.max(
+            this.conf.field.arcade.surface.rest_speed,
+            this.conf.field.arcade.capture.enter_speed * 0.25,
+        );
+        const restBand = Math.max(0.01, Math.min(fieldH * 0.04, 0.08));
+        if (
+            this._arcadeRideActive
+            && Math.abs(fieldSample.phi) <= restBand
+            && speed <= restSpeed
+            && Math.abs(this._verticalVelocity) <= Math.max(0.001, restSpeed)
+        ) {
+            this._arcadeRidePhi = currentRidePhi;
+            this._arcadeRideActive = false;
+            this._applyArcadeRidePhiToSample(fieldSample, this._arcadeRidePhi);
+            return;
+        }
+
         if (!this._arcadeRideActive && speedReady && inFieldBand) {
             this._arcadeRidePhi = currentRidePhi;
             this._arcadeRideActive = true;
@@ -1970,17 +2206,23 @@ export class HeroMotion {
     private _updateModelYaw(delta: number) {
         const safeDelta = Math.max(0.0001, delta);
         if (this.conf.animation.horizontal_pose?.enabled === false) {
-            const bankBlend = 1 - Math.exp(-safeDelta * this.conf.animation.bank_smooth);
+            const bankBlend = 1 - Math.exp(-safeDelta / this.conf.animation.z_turn_t);
             this._modelYawTarget = this._modelYaw;
             this._modelYawRate = 0;
             this._modelTurnAngle = 0;
-            this._modelBank += (0 - this._modelBank) * bankBlend;
+            this._modelTurnBank += (0 - this._modelTurnBank) * bankBlend;
+            this._modelStrafeBank += (0 - this._modelStrafeBank) * bankBlend;
+            this._modelBank = this._combineModelBank(this._modelTurnBank, this._modelStrafeBank);
             this._yawCommandVelocity.set(0, 0, 0);
-            this._animationRuntime.yaw_speed = 0;
-            this._animationRuntime.yaw_source = "disabled";
-            this._animationRuntime.turn_angle = 0;
-            this._animationRuntime.turn_speed = 0;
-            this._animationRuntime.bank = this._modelBank;
+            this._animationRuntime.y_speed = 0;
+            this._animationRuntime.y_src = "disabled";
+            this._animationRuntime.y_angle = 0;
+            this._animationRuntime.y_turn_speed = 0;
+            this._animationRuntime.z_roll_now = this._modelBank;
+            this._animationRuntime.z_turn_now = this._modelTurnBank;
+            this._animationRuntime.z_strafe_now = this._modelStrafeBank;
+            this._animationRuntime.z_strafe_x = 0;
+            this._animationRuntime.z_strafe_k = 0;
             return;
         }
 
@@ -1994,43 +2236,85 @@ export class HeroMotion {
         while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
 
         const absYaw = Math.abs(deltaYaw);
-        const fastAngle = Math.max(0.01, this.conf.animation.turn_fast_angle);
-        const turnT = clamp01(absYaw / fastAngle);
-        const turnSpeed = this.conf.animation.turn_speed
-            + (this.conf.animation.turn_fast_speed - this.conf.animation.turn_speed) * turnT;
+        const turnT = evalCurve(this.conf.animation.y_curve, this._rangeT(absYaw, this.conf.animation.y_angle_range));
+        const turnSpeed = this.conf.animation.y_speed_range.min
+            + (this.conf.animation.y_speed_range.max - this.conf.animation.y_speed_range.min) * turnT;
         const maxStep = Math.max(0.0001, turnSpeed) * safeDelta;
         const yawStep = Math.max(-maxStep, Math.min(maxStep, deltaYaw));
         this._modelYaw += yawStep;
         this._modelYawRate = yawStep / safeDelta;
         this._modelTurnAngle = deltaYaw;
 
-        const bankMax = this.conf.animation.bank_angle;
-        const bankT = Math.max(-1, Math.min(1, this._modelYawRate / Math.max(0.001, this.conf.animation.turn_fast_speed)));
-        const bankTarget = source === "none" ? 0 : -bankT * bankMax;
-        const bankBlend = 1 - Math.exp(-safeDelta * this.conf.animation.bank_smooth);
-        this._modelBank += (bankTarget - this._modelBank) * bankBlend;
+        const turnRollT = evalCurve(this.conf.animation.z_turn_curve, this._rangeT(absYaw, this.conf.animation.z_turn_angle_range));
+        const bankTarget = source === "none" || absYaw <= 0.0001
+            ? 0
+            : -Math.sign(deltaYaw) * this.conf.animation.z_turn_roll * turnRollT;
+        const bankBlend = 1 - Math.exp(-safeDelta / this.conf.animation.z_turn_t);
+        this._modelTurnBank += (bankTarget - this._modelTurnBank) * bankBlend;
 
-        this._animationRuntime.turn_angle = this._modelTurnAngle;
-        this._animationRuntime.turn_speed = this._modelYawRate;
-        this._animationRuntime.bank = this._modelBank;
+        const horizontalPose = this.conf.animation.horizontal_pose;
+        const horizontalSpeed = Math.sqrt(
+            this._effectiveMoveVelocity.x * this._effectiveMoveVelocity.x
+            + this._effectiveMoveVelocity.z * this._effectiveMoveVelocity.z,
+        );
+        const inputX = Math.max(-1, Math.min(1, this._animationInputDir.x));
+        const inputZ = Math.max(-1, Math.min(1, this._animationInputDir.z));
+        const inputHorizontal = Math.min(1, Math.sqrt(inputX * inputX + inputZ * inputZ));
+        const strafe01 = horizontalSpeed > Math.max(0.0001, this._getAnimationIdleSpeed()) && inputHorizontal > 0.0001
+            ? Math.min(1, Math.abs(inputX) / inputHorizontal)
+            : 0;
+        const strafeRollT = evalCurve(horizontalPose.z_strafe_curve, this._rangeT(strafe01, horizontalPose.z_strafe_range));
+        const strafeRollTarget = horizontalPose.z_strafe === false
+            ? 0
+            : -Math.sign(inputX) * horizontalPose.z_strafe_roll * strafeRollT;
+        const strafeRollBlend = 1 - Math.exp(-safeDelta / horizontalPose.z_strafe_t);
+        this._modelStrafeBank += (strafeRollTarget - this._modelStrafeBank) * strafeRollBlend;
+        this._modelBank = this._combineModelBank(this._modelTurnBank, this._modelStrafeBank);
+
+        this._animationRuntime.y_angle = this._modelTurnAngle;
+        this._animationRuntime.y_turn_speed = this._modelYawRate;
+        this._animationRuntime.z_roll_now = this._modelBank;
+        this._animationRuntime.z_turn_now = this._modelTurnBank;
+        this._animationRuntime.z_strafe_now = this._modelStrafeBank;
+        this._animationRuntime.z_strafe_x = inputX;
+        this._animationRuntime.z_strafe_k = strafe01;
+    }
+
+    private _combineModelBank(turnBank: number, strafeBank: number) {
+        const turnAbs = Math.abs(turnBank);
+        const strafeAbs = Math.abs(strafeBank);
+        if (turnAbs <= 0.000001) return Math.max(-1.2, Math.min(1.2, strafeBank));
+        if (strafeAbs <= 0.000001) return Math.max(-1.2, Math.min(1.2, turnBank));
+
+        const turnSign = Math.sign(turnBank);
+        const strafeSign = Math.sign(strafeBank);
+        if (turnSign === strafeSign) {
+            return Math.max(-1.2, Math.min(1.2, turnSign * Math.max(turnAbs, strafeAbs)));
+        }
+
+        const mixed = turnAbs >= strafeAbs * 0.5
+            ? turnBank
+            : strafeBank + turnBank * 0.25;
+        return Math.max(-1.2, Math.min(1.2, mixed));
     }
 
     private _updateModelPitch(delta: number) {
         const conf = this.conf.animation.vertical_pose;
         const safeDelta = Math.max(0.0001, delta);
         const verticalSignal = this._verticalVelocity + this._lastJumpLiftV;
-        const v01 = clamp01(Math.abs(verticalSignal) / Math.max(0.001, conf.full_v));
+        const speedT = this._rangeT(Math.abs(verticalSignal), conf.x_speed_range);
+        const v01 = evalCurve(conf.x_curve, speedT);
         let target = 0;
         let groundFactor = 1;
 
         if (conf.enabled && v01 > 0.0001) {
             target = verticalSignal > 0
-                ? conf.up_angle * v01
-                : conf.down_angle * v01;
+                ? conf.x_up * v01
+                : conf.x_down * v01;
 
             if (verticalSignal < 0) {
                 const landHeight = this._getAnimationLandHeight();
-                const groundH = Math.max(landHeight + 0.0001, conf.ground_h);
+                const groundH = Math.max(landHeight + 0.0001, conf.x_ground_h);
                 groundFactor = this._smooth01((Math.max(0, Number(this._fieldInfoRuntime.phi) || 0) - landHeight) / (groundH - landHeight));
                 target *= groundFactor;
             }
@@ -2040,8 +2324,11 @@ export class HeroMotion {
 
         const targetAbs = Math.abs(target);
         const currentAbs = Math.abs(this._modelPitch);
-        const entering = targetAbs > currentAbs || (target !== 0 && Math.sign(target) !== Math.sign(this._modelPitch));
-        const responseTime = entering ? conf.in_t : conf.out_t;
+        const signFlip = target !== 0
+            && this._modelPitch !== 0
+            && Math.sign(target) !== Math.sign(this._modelPitch);
+        const entering = targetAbs > currentAbs && !signFlip;
+        const responseTime = entering ? conf.x_in : conf.x_out;
         const blend = 1 - Math.exp(-safeDelta / Math.max(0.001, responseTime));
         this._modelPitch += (this._modelPitchTarget - this._modelPitch) * blend;
         if (Math.abs(this._modelPitch) < 0.000001 && Math.abs(this._modelPitchTarget) < 0.000001) {
@@ -2049,10 +2336,10 @@ export class HeroMotion {
         }
 
         this._modelPitchGroundFactor = groundFactor;
-        this._animationRuntime.pitch = this._modelPitch;
-        this._animationRuntime.pitch_target = this._modelPitchTarget;
-        this._animationRuntime.pitch_v01 = v01;
-        this._animationRuntime.pitch_ground = this._modelPitchGroundFactor;
+        this._animationRuntime.x_now = this._modelPitch;
+        this._animationRuntime.x_target = this._modelPitchTarget;
+        this._animationRuntime.x_k = v01;
+        this._animationRuntime.x_ground_k = this._modelPitchGroundFactor;
     }
 
     private _resolveModelYawCommand() {
@@ -2060,20 +2347,25 @@ export class HeroMotion {
         this._yawCommandVelocity.copy(this._effectiveMoveVelocity);
         this._yawCommandVelocity.y = 0;
         if (this._yawCommandVelocity.length() > minSpeed) {
-            this._animationRuntime.yaw_speed = this._yawCommandVelocity.length();
-            this._animationRuntime.yaw_source = "velocity";
+            this._animationRuntime.y_speed = this._yawCommandVelocity.length();
+            this._animationRuntime.y_src = "velocity";
             return "velocity";
         }
 
         this._yawCommandVelocity.set(0, 0, 0);
-        this._animationRuntime.yaw_speed = 0;
-        this._animationRuntime.yaw_source = "none";
+        this._animationRuntime.y_speed = 0;
+        this._animationRuntime.y_src = "none";
         return "none";
     }
 
     private _smooth01(value: number) {
         const t = clamp01(value);
         return t * t * (3 - 2 * t);
+    }
+
+    private _smoothstep(edge0: number, edge1: number, value: number) {
+        if (edge1 <= edge0) return value >= edge1 ? 1 : 0;
+        return this._smooth01((value - edge0) / (edge1 - edge0));
     }
 
     private _updateDebugVectors() {
@@ -2131,44 +2423,54 @@ export class HeroMotion {
             this._animationVerticalFlightActive = true;
         }
 
-        const verticalLanded = this._prevAnimationVerticalFlightActive
-            && this._animationVerticalFlightActive
-            && withinLandingHeight
-            && !moving
-            && !verticalTakeoffSignal;
-        if (verticalLanded) {
-            this._animationVerticalFlightActive = false;
-        }
-
         const startedMoving = moving && !this._prevAnimationMoving;
         const stoppedMoving = !moving && this._prevAnimationMoving;
         const verticalStarted = this._animationVerticalFlightActive && !this._prevAnimationVerticalFlightActive;
         const airborneFlightHold = this._prevAnimationFlightActive && !moving && !withinLandingHeight;
         const flightActive = moving || this._animationVerticalFlightActive || airborneFlightHold;
         const timeToIdleSpeed = this._estimateTimeToIdleSpeed(animationSpeed, idleSpeed, hasHorizontalInput);
-        const timeToLanding = this._estimateTimeToLanding(
+        const landingEstimate = this._estimateTimeToLanding(
             heightAboveSurface,
             landHeight,
             verticalSignal,
-            moving,
             verticalTakeoffSignal,
+            hasHorizontalInput,
+            animationSpeed,
         );
+        const timeToLanding = landingEstimate.time;
+        const predictWindow = this._getAutoLandingPredictRange();
+        const timeInsideLandingWindow = Number.isFinite(timeToLanding)
+            && timeToLanding >= predictWindow.min
+            && timeToLanding <= predictWindow.max;
+        const commandLandingBlocked = hasHorizontalInput && moving && !withinLandingHeight;
+        const landingBlocked = verticalTakeoffSignal || commandLandingBlocked || landingEstimate.blocked;
+        const landingBlockReason = verticalTakeoffSignal
+            ? "takeoff"
+            : commandLandingBlocked
+                ? "input"
+                : landingEstimate.reason;
         const landingPredicted = flightActive
-            && !moving
             && !withinLandingHeight
+            && !landingBlocked
+            && timeInsideLandingWindow;
+        const canFinishLanding = withinLandingHeight
             && !verticalTakeoffSignal
-            && Number.isFinite(timeToLanding);
+            && (!hasHorizontalInput || !moving);
+        const verticalLanded = this._prevAnimationVerticalFlightActive
+            && this._animationVerticalFlightActive
+            && canFinishLanding;
+        if (verticalLanded) {
+            this._animationVerticalFlightActive = false;
+        }
         const speedStartedFlight = startedMoving && (!this._prevAnimationFlightActive || withinLandingHeight);
         const groundVerticalStarted = verticalStarted && groundTakeoffSignal && withinLandingHeight;
         const startedFlight = speedStartedFlight || groundVerticalStarted;
         const speedStoppedFlight = stoppedMoving
             && this._prevAnimationFlightActive
-            && withinLandingHeight
-            && !verticalTakeoffSignal;
+            && canFinishLanding;
         const groundedSpeedStop = this._prevAnimationFlightActive
             && !moving
-            && withinLandingHeight
-            && !verticalTakeoffSignal;
+            && canFinishLanding;
         const stoppedFlight = speedStoppedFlight || groundedSpeedStop || verticalLanded;
         const animationFlying = flightActive && !stoppedFlight;
         const animationGrounded = !animationFlying;
@@ -2199,7 +2501,7 @@ export class HeroMotion {
         this._animationState.movingBackward = this._animationInputDir.z < -0.001;
         this._animationState.strafeLeft = this._animationInputDir.x < -0.001;
         this._animationState.strafeRight = this._animationInputDir.x > 0.001;
-        const turnRoleSpeed = Math.max(0.15, this.conf.animation.turn_speed * 0.35);
+        const turnRoleSpeed = Math.max(0.15, this.conf.animation.y_speed_range.min * 0.35);
         this._animationState.turnLeft = animationFlying && this._modelYawRate < -turnRoleSpeed;
         this._animationState.turnRight = animationFlying && this._modelYawRate > turnRoleSpeed;
         this._animationState.landed = stoppedFlight;
@@ -2216,12 +2518,22 @@ export class HeroMotion {
         this._animationState.speed01 = speed01;
         this._animationState.airTime = this._airTime;
         this._animationState.landingPredicted = landingPredicted;
+        this._animationState.landingBlocked = landingBlocked;
+        this._animationState.landingPredictSource = landingEstimate.source;
+        this._animationState.landingBlockReason = landingBlockReason;
         this._animationState.timeToLanding = timeToLanding;
         this._animationState.timeToIdleSpeed = timeToIdleSpeed;
         this._animationRuntime.state = speedState;
         this._animationRuntime.speed = animationSpeed;
         this._animationRuntime.land_height = landHeight;
         this._animationRuntime.landing_predicted = landingPredicted ? 1 : 0;
+        this._animationRuntime.landing_blocked = landingBlocked ? 1 : 0;
+        this._animationRuntime.landing_source = landingEstimate.source;
+        this._animationRuntime.landing_reason = landingBlockReason;
+        this._animationRuntime.landing_window_min = predictWindow.min;
+        this._animationRuntime.landing_window_max = predictWindow.max;
+        this._animationRuntime.landing_flow_w = this._fieldInfoRuntime.flow_w;
+        this._animationRuntime.landing_capture_w = this._fieldInfoRuntime.capture_w;
         this._animationRuntime.time_to_land = timeToLanding;
         this._animationRuntime.time_to_idle = timeToIdleSpeed;
         this._animationRuntime.horizontal_speed = horizontalSpeed;
@@ -2248,6 +2560,10 @@ export class HeroMotion {
         return Math.max(0, this._readNumber(this.conf.animation?.land_height, 0.12));
     }
 
+    private _getAutoLandingPredictRange() {
+        return this._normalizeRange(this.conf.animation?.auto_landing?.predict_t, 0, 2.4, 0, 10);
+    }
+
     private _estimateTimeToIdleSpeed(speed: number, idleSpeed: number, hasHorizontalInput: boolean) {
         if (speed <= idleSpeed) return 0;
         if (hasHorizontalInput) return Infinity;
@@ -2263,16 +2579,175 @@ export class HeroMotion {
         heightAboveSurface: number,
         landHeight: number,
         verticalSpeed: number,
-        moving: boolean,
         verticalTakeoffSignal: boolean,
-    ) {
+        hasHorizontalInput: boolean,
+        horizontalSpeed: number,
+    ): HeroLandingEstimate {
         const distance = Math.max(0, heightAboveSurface - landHeight);
-        if (distance <= 0) return 0;
-        if (moving || verticalTakeoffSignal) return Infinity;
+        if (distance <= 0) {
+            return { time: 0, blocked: false, source: "contact", reason: "within_land_h" };
+        }
+        if (verticalTakeoffSignal) {
+            return { time: Infinity, blocked: true, source: "takeoff", reason: "takeoff" };
+        }
+
+        if (this.conf.field.controller === "ARCADE_FLOW") {
+            return this._estimateArcadeFlowTimeToLanding(
+                heightAboveSurface,
+                landHeight,
+                verticalSpeed,
+                hasHorizontalInput,
+                horizontalSpeed,
+            );
+        }
 
         const gravity = Math.max(0.001, this.conf.field.gravity);
         const speed = Number.isFinite(verticalSpeed) ? verticalSpeed : 0;
-        return Math.max(0, (speed + Math.sqrt(speed * speed + 2 * gravity * distance)) / gravity);
+        return {
+            time: Math.max(0, (speed + Math.sqrt(speed * speed + 2 * gravity * distance)) / gravity),
+            blocked: false,
+            source: "gravity",
+            reason: "falling",
+        };
+    }
+
+    private _estimateArcadeFlowTimeToLanding(
+        heightAboveSurface: number,
+        landHeight: number,
+        verticalSpeed: number,
+        hasHorizontalInput: boolean,
+        horizontalSpeed: number,
+    ): HeroLandingEstimate {
+        const window = this._getAutoLandingPredictRange();
+        const horizon = Math.max(0, window.max);
+        if (horizon <= 0) {
+            return { time: Infinity, blocked: false, source: "arcade_flow", reason: "window_zero" };
+        }
+
+        const arcade = this.conf.field.arcade;
+        const gravity = Math.max(0.001, this.conf.field.gravity);
+        const fieldH = Math.max(0.001, this.conf.field.field_h);
+        const restSpeed = Math.max(0.001, arcade.surface.rest_speed);
+        const targetPhi = Number.isFinite(this._fieldInfoRuntime.target_phi)
+            ? this._fieldInfoRuntime.target_phi
+            : arcade.layer.target_phi;
+
+        let height = Math.max(0, heightAboveSurface);
+        let velocityY = Number.isFinite(verticalSpeed) ? verticalSpeed : 0;
+        let captureW = clamp01(this._fieldInfoRuntime.capture_w);
+        let speed = Math.max(0, Number.isFinite(horizontalSpeed) ? horizontalSpeed : this._fieldInfoRuntime.speed);
+        const heldSpeed = speed;
+        const dt = Math.min(1 / 30, Math.max(1 / 120, horizon / 90));
+        let time = 0;
+        let supportObserved = false;
+        let descendingObserved = velocityY < -restSpeed;
+
+        while (time < horizon) {
+            if (height <= landHeight) {
+                return { time, blocked: false, source: "arcade_flow", reason: "predicted" };
+            }
+
+            const fieldW = computeFieldHeightWeight(
+                height,
+                fieldH,
+                this.conf.field.field_curve,
+                this.conf.field.field_curve_mode,
+            );
+            if (!hasHorizontalInput) {
+                speed += (0 - speed) * this._expBlend(dt, arcade.move.dec_time);
+            } else {
+                speed = heldSpeed;
+            }
+            const speedW = this._smoothstep(
+                Math.max(0, arcade.capture.enter_speed),
+                Math.max(arcade.capture.enter_speed, arcade.capture.full_speed),
+                speed,
+            );
+            const captureTarget = fieldW * speedW;
+            const captureTime = captureTarget >= captureW
+                ? arcade.capture.capture_t
+                : arcade.capture.release_t;
+            captureW += (captureTarget - captureW) * this._expBlend(dt, captureTime);
+            captureW = clamp01(captureW);
+
+            const flowW = captureW;
+            const normalW = clamp01(flowW * Math.min(1, Math.max(0, arcade.layer.hold_k)));
+            let nextVelocityY = velocityY - gravity * dt;
+
+            if (flowW > 0.000001) {
+                const followDelta = this._estimateArcadeFollowDelta(nextVelocityY, flowW, dt);
+                nextVelocityY += followDelta;
+
+                if (arcade.capture.support_k > 0 && nextVelocityY < 0) {
+                    const upwardAcc = gravity * Math.max(0, arcade.capture.support_k) * flowW;
+                    nextVelocityY += Math.min(upwardAcc * dt, -nextVelocityY);
+                }
+
+                if (normalW > 0.000001 && arcade.layer.capture_layer) {
+                    const holdTime = Math.max(0.01, arcade.layer.hold_t);
+                    const holdK = Math.max(0.001, arcade.layer.hold_k);
+                    const accMax = Math.max(0.001, arcade.layer.acc_max);
+                    const rideDistance = height - targetPhi;
+                    const desiredNormalSpeed = this._clamp((-rideDistance * holdK) / holdTime, -accMax, accMax);
+                    let layerDelta = (desiredNormalSpeed - nextVelocityY) * this._expBlend(dt, holdTime, normalW);
+                    layerDelta = this._clamp(layerDelta, -accMax * dt, accMax * dt);
+                    if (layerDelta < 0 && nextVelocityY > 0) {
+                        layerDelta *= 1 - clamp01(arcade.layer.escape_up_k);
+                    } else if (layerDelta > 0 && nextVelocityY < 0) {
+                        layerDelta *= 1 - clamp01(arcade.layer.escape_down_k);
+                    }
+                    nextVelocityY += layerDelta;
+                }
+            }
+
+            const boundaryK = clamp01(arcade.surface.boundary_k) * (1 - clamp01(arcade.surface.pass_through_k));
+            const dynamicSoftDepth = Math.max(0, arcade.surface.soft_depth)
+                + clamp01(arcade.surface.pass_through_k) * fieldH;
+            if (boundaryK > 0 && height <= dynamicSoftDepth && nextVelocityY < 0) {
+                nextVelocityY += -nextVelocityY * boundaryK;
+            }
+
+            if (nextVelocityY < -restSpeed) {
+                descendingObserved = true;
+            }
+            if (flowW > 0.12 && Math.abs(nextVelocityY) <= restSpeed && height > landHeight + 0.02) {
+                supportObserved = true;
+            }
+
+            height += nextVelocityY * dt;
+            velocityY = nextVelocityY;
+            time += dt;
+        }
+
+        if (supportObserved && !descendingObserved) {
+            return { time: Infinity, blocked: true, source: "arcade_flow", reason: "flow_support" };
+        }
+        return { time: Infinity, blocked: false, source: "arcade_flow", reason: "horizon" };
+    }
+
+    private _estimateArcadeFollowDelta(velocityY: number, flowW: number, delta: number) {
+        const arcade = this.conf.field.arcade;
+        if (arcade.surface.follow_k <= 0 || flowW <= 0) return 0;
+
+        const followAcc = this._readNumber(this._fieldInfoRuntime.follow_acc, 0);
+        if (Math.abs(followAcc) <= 0.000001) return 0;
+
+        const maxFollowDelta = Math.max(0, arcade.surface.follow_acc_max) * delta;
+        let followDelta = this._clamp(followAcc * delta * flowW, -maxFollowDelta, maxFollowDelta);
+        if (followDelta < 0 && velocityY > 0) {
+            followDelta *= 1 - clamp01(arcade.layer.escape_up_k);
+        } else if (followDelta > 0 && velocityY < 0) {
+            followDelta *= 1 - clamp01(arcade.layer.escape_down_k);
+        }
+        return followDelta;
+    }
+
+    private _expBlend(delta: number, responseTime: number, weight = 1) {
+        return clamp01((1 - Math.exp(-Math.max(0, delta) / Math.max(0.001, responseTime))) * clamp01(weight));
+    }
+
+    private _clamp(value: number, min: number, max: number) {
+        return Math.min(max, Math.max(min, value));
     }
 
     getFieldProfile() {

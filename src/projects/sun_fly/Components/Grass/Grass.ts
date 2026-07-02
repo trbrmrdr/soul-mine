@@ -16,7 +16,7 @@ import { normalizeChSize } from "../../config";
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { hexToVec4Color } from "../../../../helper/ThreeHelper";
 import { addTexture } from "../../../../base/TextureLoader";
-import { addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 import { getChunkWindowWidth } from "../ChunkHelper";
 import { GrassInteractionField } from "./GrassInteractionField";
@@ -267,6 +267,14 @@ export default class Grass extends Group {
 			items: GRASS_INTERACTION_INFO.debug,
 			model: this._interactionField.debugState,
 			monitors: GRASS_DEBUG_INFO_MONITORS,
+		});
+		addConfigDebugToggle({
+			folder: interactionDebugFolder,
+			model: trailPreview as unknown as Record<string, any>,
+			key: "enabled",
+			title: "D",
+			tooltip: "Grass interaction preview",
+			onChange: saveTrail,
 		});
 
 		const fieldFolder = gui.addFolder({ title: "Field", expanded: false });
@@ -626,7 +634,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		const nextInteractionWidth = this._getInteractionWindowWidth(morphMesh);
 		const nextInteractionThin = this._getInteractionThin(nextSpawnWidth, nextCenterSpawnWidth);
 		this._interactionField.setDebugUiState({
-			showHeightMeter: this._interactionShapeInfoFolder?.expanded === true,
+			showHeightMeter: this.config.tree.interaction.preview.enabled === true,
 		});
 		const nextLayoutKey = `${this.config.tree.prt_grass}|${this.config.tree.prt_grass_out}|${nextSpawnWidth.toFixed(6)}|${nextCenterSpawnWidth.toFixed(6)}`;
 		this._centerSpawnWidth = nextCenterSpawnWidth;

@@ -43,6 +43,9 @@ const DESC_INLINE_PARENT_CLASS = "tp-desc-parent-inline";
 const DESC_INLINE_TOGGLE_CLASS = "tp-desc-inline-toggle";
 const DESC_INLINE_TOGGLE_ACTIVE_CLASS = "tp-desc-inline-toggle-active";
 const DESC_INLINE_FOLDER_CLASS = "tp-desc-inline-folder";
+const DEBUG_INLINE_PARENT_CLASS = "tp-debug-parent-inline";
+const DEBUG_INLINE_TOGGLE_CLASS = "tp-debug-inline-toggle";
+const DEBUG_INLINE_TOGGLE_ACTIVE_CLASS = "tp-debug-inline-toggle-active";
 
 function ensureDescModuleStyle() {
     if (typeof document === "undefined") return;
@@ -101,6 +104,12 @@ function ensureDescModuleStyle() {
 .tp-desc-parent-inline > .tp-fldv_b > .tp-fldv_t {
     padding-right: 42px;
 }
+.tp-debug-parent-inline > .tp-fldv_b > .tp-fldv_t {
+    padding-right: 42px;
+}
+.tp-desc-parent-inline.tp-debug-parent-inline > .tp-fldv_b > .tp-fldv_t {
+    padding-right: 66px;
+}
 .tp-desc-inline-toggle {
     position: absolute;
     top: 3px;
@@ -124,8 +133,36 @@ function ensureDescModuleStyle() {
         background-color 0.15s ease,
         color 0.15s ease;
 }
+.tp-debug-inline-toggle {
+    position: absolute;
+    top: 3px;
+    right: 40px;
+    z-index: 2;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--tp-label-foreground-color, rgba(187, 188, 196, 0.75));
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
+    cursor: pointer;
+    opacity: 0.78;
+    transition:
+        opacity 0.15s ease,
+        background-color 0.15s ease,
+        color 0.15s ease;
+}
+.tp-debug-parent-inline:not(.tp-desc-parent-inline) .tp-debug-inline-toggle {
+    right: 18px;
+}
 .tp-desc-inline-toggle:hover,
-.tp-desc-inline-toggle:focus-visible {
+.tp-desc-inline-toggle:focus-visible,
+.tp-debug-inline-toggle:hover,
+.tp-debug-inline-toggle:focus-visible {
     background: var(--tp-button-background-color, rgba(255, 255, 255, 0.08));
     color: var(--tp-button-foreground-color, rgba(255, 255, 255, 0.95));
     opacity: 1;
@@ -134,6 +171,11 @@ function ensureDescModuleStyle() {
 .tp-desc-inline-toggle-active {
     background: var(--tp-button-background-color, rgba(255, 255, 255, 0.08));
     color: var(--tp-button-foreground-color, rgba(255, 255, 255, 0.95));
+    opacity: 1;
+}
+.tp-debug-inline-toggle-active {
+    background: var(--tp-button-background-color, rgba(255, 255, 255, 0.08));
+    color: #30e3ff;
     opacity: 1;
 }
 .tp-desc-inline-folder > .tp-fldv_b,
@@ -189,8 +231,8 @@ function attachInlineDescriptionToggle({
     toggleEl.type = "button";
     toggleEl.className = DESC_INLINE_TOGGLE_CLASS;
     toggleEl.textContent = title;
-    toggleEl.title = "Toggle description";
-    toggleEl.setAttribute("aria-label", "Toggle description");
+    toggleEl.title = "Description";
+    toggleEl.setAttribute("aria-label", "Description");
 
     const syncToggleState = () => {
         const expanded = infoFolder.expanded === true;
@@ -220,6 +262,99 @@ function attachInlineDescriptionToggle({
     infoFolder.on("fold", () => {
         syncToggleState();
     });
+
+    syncToggleState();
+    parentRootEl.appendChild(toggleEl);
+    return true;
+}
+
+export function addConfigDebugToggle({
+    folder,
+    model,
+    key,
+    title = "D",
+    tooltip = "Debug preview",
+    onChange,
+}: {
+    folder: FolderApi;
+    model: Record<string, any>;
+    key: string;
+    title?: string;
+    tooltip?: string;
+    onChange?: (enabled: boolean) => void;
+}) {
+    ensureDescModuleStyle();
+    if (typeof document === "undefined") {
+        return false;
+    }
+
+    const parentRootEl = getFolderRootElement(folder);
+    const parentButtonEl = getFolderHeaderButton(folder);
+    if (!parentRootEl || !parentButtonEl) {
+        return false;
+    }
+
+    parentRootEl.classList.add(DEBUG_INLINE_PARENT_CLASS);
+
+    const existingToggle = Array.from(parentRootEl.children).find((child) => {
+        return child instanceof HTMLButtonElement && child.classList.contains(DEBUG_INLINE_TOGGLE_CLASS);
+    }) as HTMLButtonElement | undefined;
+    if (existingToggle) {
+        existingToggle.remove();
+    }
+
+    const toggleEl = document.createElement("button");
+    toggleEl.type = "button";
+    toggleEl.className = DEBUG_INLINE_TOGGLE_CLASS;
+    toggleEl.textContent = title;
+    toggleEl.title = tooltip;
+    toggleEl.setAttribute("aria-label", tooltip);
+
+    const syncToggleState = () => {
+        const enabled = model[key] === true;
+        toggleEl.classList.toggle(DEBUG_INLINE_TOGGLE_ACTIVE_CLASS, enabled);
+        toggleEl.setAttribute("aria-pressed", enabled ? "true" : "false");
+    };
+
+    const refreshFolder = () => {
+        try {
+            (folder as any)?.refresh?.();
+        } catch (_) {
+            // noop
+        }
+    };
+
+    const toggle = () => {
+        model[key] = model[key] !== true;
+        onChange?.(model[key] === true);
+        refreshFolder();
+        syncToggleState();
+    };
+
+    const stopHeaderToggle = (ev: Event) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+    };
+
+    toggleEl.addEventListener("mousedown", stopHeaderToggle);
+    toggleEl.addEventListener("dblclick", stopHeaderToggle);
+    toggleEl.addEventListener("click", (ev) => {
+        stopHeaderToggle(ev);
+        toggle();
+    });
+    toggleEl.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        stopHeaderToggle(ev);
+        toggle();
+    });
+
+    try {
+        (folder as any)?.on?.("change", () => {
+            syncToggleState();
+        });
+    } catch (_) {
+        // noop
+    }
 
     syncToggleState();
     parentRootEl.appendChild(toggleEl);

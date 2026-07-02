@@ -19,6 +19,7 @@ import { FolderApi } from "tweakpane";
 import { options } from "../../options";
 import { objV3Get } from "../../../../helper/ThreeHelper";
 import { PI_HALF } from "../../../../helper/Math";
+import { addConfigDebugToggle, addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
 
 export type HeroModelMountConfig = {
     position: Vector3;
@@ -27,11 +28,13 @@ export type HeroModelMountConfig = {
 };
 
 export type HeroModelConfig = {
+    debug: boolean;
     mount: HeroModelMountConfig;
 };
 
 export class HeroModel {
     conf: HeroModelConfig = {
+        debug: false,
         mount: {
             position: new Vector3(0, 0.5, 0),
             rotation: new Vector3(0, PI_HALF, 0),
@@ -136,6 +139,28 @@ export class HeroModel {
             expanded: false
         }).on("fold", () => {
             this._syncAxesVisible();
+        });
+        const onDebugChange = () => {
+            this._saveConfig();
+            this._syncAxesVisible();
+        };
+        addConfigDescriptionList({
+            folder: this._modelFolder,
+            expanded: false,
+            items: [
+                {
+                    name: "D",
+                    desc: "Header-кнопка debug preview. Показывает оси, mount point, zero point и skeleton helper модели, состояние сохраняется в hero_confModel.debug.",
+                },
+            ],
+        });
+        addConfigDebugToggle({
+            folder: this._modelFolder,
+            model: this.conf as unknown as Record<string, any>,
+            key: "debug",
+            title: "D",
+            tooltip: "Model debug axes",
+            onChange: onDebugChange,
         });
 
         const mountFolder = this._modelFolder.addFolder({
@@ -316,6 +341,7 @@ export class HeroModel {
         const mount = source?.mount ?? source ?? {};
 
         return {
+            debug: source?.debug === true,
             mount: {
                 position: objV3Get(mount.position ?? source?.position ?? new Vector3(0, 0.5, 0)),
                 rotation: objV3Get(mount.rotation ?? source?.rotation ?? new Vector3(0, PI_HALF, 0)),
@@ -388,7 +414,7 @@ export class HeroModel {
     }
 
     private _syncAxesVisible() {
-        const show = this._rootDebugVisible && !!this._modelFolder?.expanded;
+        const show = this.conf.debug === true;
         this._debugRoot.visible = show;
         this._rawAxes.visible = show;
         this._baseAxes.visible = show;

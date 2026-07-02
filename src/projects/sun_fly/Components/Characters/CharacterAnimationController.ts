@@ -322,6 +322,11 @@ export class CharacterAnimationController {
     }
 
     private _updatePendingTarget(state: HeroMotionAnimationState) {
+        if (this._pending && this._shouldCancelLandingTarget(this._pending.role, state)) {
+            this._pending = null;
+            this._target.setActionTimeScale?.(1);
+        }
+
         if (
             this._pending?.role === this._getMotionSyncLandRole()
             && this._rule(this._pending.role).oneShot === true
@@ -404,10 +409,51 @@ export class CharacterAnimationController {
     }
 
     private _shouldInterrupt(role: CharacterAnimationRole) {
+        if (this._shouldInterruptLandingBeforeContact(role)) return true;
+
         const interrupt = this._rule(role).interrupt;
         if (interrupt === "immediate") return true;
         if (interrupt !== true) return false;
         return !this._isActiveOneShot();
+    }
+
+    private _shouldInterruptLandingBeforeContact(role: CharacterAnimationRole) {
+        const landRole = this._getMotionSyncLandRole();
+        if (this._activeRole !== landRole || role === landRole || !this._isFlightMotionRole(role)) return false;
+        if (!this._shouldCancelLandingTarget(landRole, this._lastMotionState)) return false;
+
+        const action = this._target.getActionState?.() ?? null;
+        if (!action || action.name !== this._activeClip) return true;
+
+        const duration = Math.max(0.0001, action.duration);
+        const contactTime = this._getLandLeadTime(landRole);
+        const actionTime = action.loop ? action.time % duration : Math.min(action.time, duration);
+        return actionTime < contactTime;
+    }
+
+    private _shouldCancelLandingTarget(role: CharacterAnimationRole, state: HeroMotionAnimationState | null) {
+        if (role !== this._getMotionSyncLandRole() || !state) return false;
+        if (state.landingPredicted || state.landed) return false;
+        return state.takingOff || state.airImpulse || state.rising || state.moving || state.flying;
+    }
+
+    private _isFlightMotionRole(role: CharacterAnimationRole) {
+        return role === "takeoff"
+            || role === "takeoff_alt"
+            || role === "fly_forward"
+            || role === "fly_forward_fast"
+            || role === "fly_glide"
+            || role === "fly_long"
+            || role === "fly_impulse"
+            || role === "turn_left"
+            || role === "turn_left_alt"
+            || role === "turn_right"
+            || role === "turn_right_alt"
+            || role === "strafe_left"
+            || role === "strafe_right"
+            || role === "rise"
+            || role === "dive"
+            || role === "brake";
     }
 
     private _isActiveOneShot() {

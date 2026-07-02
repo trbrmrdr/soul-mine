@@ -195,6 +195,13 @@ export function solveArcadeFlowResponse(
     const captureBlend = expBlend(safeDelta, captureTime);
     debug.capture_w += (captureTarget - debug.capture_w) * captureBlend;
     debug.capture_w = clamp01(debug.capture_w);
+    if (
+        contactW > 0.5
+        && horizontalSpeed <= Math.max(config.surface.rest_speed, config.capture.enter_speed * 0.25)
+        && Math.abs(velocity.y) <= Math.max(0.001, config.surface.rest_speed)
+    ) {
+        debug.capture_w = 0;
+    }
 
     const flowW = debug.capture_w;
     const layerHoldK = Math.max(0, config.layer.hold_k);
@@ -273,10 +280,10 @@ export function solveArcadeFlowResponse(
     if (flowW > 0.000001 && gravityLen > 0.000001 && config.capture.support_k > 0) {
         const upwardAcc = Math.max(0, -field.gravity_v.y) * Math.max(0, config.capture.support_k) * flowW;
         if (upwardAcc > 0) {
-            const supportDelta = upwardAcc * safeDelta;
+            const supportDelta = Math.min(upwardAcc * safeDelta, Math.max(0, -_nextVelocity.y));
             _nextVelocity.y += supportDelta;
             _normalDelta.y += supportDelta;
-            debug.support_acc = upwardAcc;
+            debug.support_acc = supportDelta / safeDelta;
         }
     }
 
@@ -302,9 +309,9 @@ export function solveArcadeFlowResponse(
 
     _gravityNormal.copy(_normal).multiplyScalar(field.gravity_v.dot(_normal));
     _gravityTangent.copy(field.gravity_v).sub(_gravityNormal);
-    if (config.surface.slope_k > 0 && fieldW > 0.000001 && _gravityTangent.lengthSq() > 0.0000001) {
+    if (config.surface.slope_k > 0 && flowW > 0.000001 && _gravityTangent.lengthSq() > 0.0000001) {
         _slopeDelta.copy(_gravityTangent).multiplyScalar(
-            Math.max(0, config.surface.slope_k) * fieldW * safeDelta,
+            Math.max(0, config.surface.slope_k) * flowW * safeDelta,
         );
         _nextVelocity.add(_slopeDelta);
     }

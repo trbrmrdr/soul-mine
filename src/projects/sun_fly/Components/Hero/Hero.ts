@@ -2,6 +2,7 @@ import { Camera, Group, Mesh, MeshStandardMaterial, Object3D, PerspectiveCamera,
 
 import { options } from "../../options";
 import { FolderApi } from "tweakpane";
+import { addConfigDebugToggle, addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
 
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { FieldProfile } from "../../Physics/FieldSample";
@@ -9,6 +10,7 @@ import { BaseHero } from "./BaseHero";
 import { HeroCamera } from "./HeroCamera";
 import { HeroModel } from "./HeroModel";
 import { HeroMotion } from "./HeroMotion";
+import { HeroAutoMotion } from "./HeroAutoMotion";
 import { CharacterProfile } from "../Characters/CharacterProfile";
 import { GrassInteractionState, HeroFieldDebugFocusState, HeroMotionAnimationState, HeroMotionDebugVector } from "./HeroMotionTypes";
 
@@ -32,9 +34,14 @@ export class Hero extends BaseHero {
     private readonly _helperFromMarker: Mesh;
     private readonly _heroCamera: HeroCamera;
     private readonly _heroModel: HeroModel;
+    private readonly _heroAutoMotion: HeroAutoMotion;
     private readonly _heroMotion: HeroMotion;
     private _surfaceDebugObj: Group | null = null;
     private _lightFolder: FolderApi | null = null;
+    private readonly _heroDebug = options.Read("hero_debug_config", {
+        root: false,
+        light: false,
+    }, true);
     private _startWork = Date.now();
     protected _characterProfile: CharacterProfile | null = null;
 
@@ -52,6 +59,7 @@ export class Hero extends BaseHero {
         super();
         this.light_param = options.Read('hero_light_param', this.light_param, true);
         this._heroModel = new HeroModel();
+        this._heroAutoMotion = new HeroAutoMotion();
         this._heroMotion = new HeroMotion();
         this._heroCamera = new HeroCamera(this, {
             makeLine: (from, to, color, radius = 0.01) => this._make_fline(from, to, color, radius),
@@ -112,7 +120,7 @@ export class Hero extends BaseHero {
         this._heroCamera.refresh({
             save: false,
             focus: this._getFocusPoint(),
-            debugVisible: this._isDebugExpanded(),
+            debugVisible: true,
         });
         this._syncDebugVisibility();
     }
@@ -122,7 +130,7 @@ export class Hero extends BaseHero {
         this._heroCamera.refresh({
             save: false,
             focus: this._getFocusPoint(),
-            debugVisible: this._isDebugExpanded(),
+            debugVisible: true,
         });
     }
 
@@ -136,23 +144,26 @@ export class Hero extends BaseHero {
 
     saveCharacterConfig() {
         this._heroModel.save();
+        this._heroAutoMotion.refresh(true);
         this._heroMotion.refresh(true);
         this._heroCamera.refresh({
             save: true,
             focus: this._getFocusPoint(),
-            debugVisible: this._isDebugExpanded(),
+            debugVisible: true,
             resetCollision: false,
         });
+        options.Set("hero_debug_config", this._heroDebug);
         options.Set('hero_light_param', this.light_param);
     }
 
     loadCharacterConfigFromOptions() {
         this.light_param = options.Read('hero_light_param', this.light_param, true);
         this._heroModel.loadConfigFromOptions();
+        this._heroAutoMotion.loadConfigFromOptions();
         this._heroMotion.loadConfigFromOptions();
         this._heroCamera.loadConfigFromOptions({
             focus: this._getFocusPoint(),
-            debugVisible: this._isDebugExpanded(),
+            debugVisible: true,
         });
         this.helperBox.from.position.copy(this.confHero.spawn.position);
         this.helperBox.to.position.copy(this.confHero.spawn.position);
@@ -160,7 +171,7 @@ export class Hero extends BaseHero {
         this._heroCamera.refresh({
             save: false,
             focus: this._getFocusPoint(),
-            debugVisible: this._isDebugExpanded(),
+            debugVisible: true,
         });
         options.gui?.refresh();
     }
@@ -183,7 +194,7 @@ export class Hero extends BaseHero {
     }
 
     private _isDebugExpanded() {
-        return !!Hero.guiFolder?.expanded;
+        return this._heroDebug.root === true;
     }
 
     private _isInteractionDebugExpanded() {
@@ -194,8 +205,12 @@ export class Hero extends BaseHero {
         return this._heroMotion.isMotionDebugExpanded(this._isDebugExpanded());
     }
 
+    private _isAutoMotionDebugVisible() {
+        return this._heroAutoMotion.isDebugVisible();
+    }
+
     private _isLightDebugExpanded() {
-        return this._isDebugExpanded() && !!this._lightFolder?.expanded;
+        return this._heroDebug.light === true;
     }
 
     private _syncHeroCameraRemoteControl() {
@@ -223,8 +238,8 @@ export class Hero extends BaseHero {
         //@ts-ignore
         this.helperBox.interaction.material.opacity = showInteraction ? 0.95 : 0;
 
-        this._heroCamera.setDebugVisible(show);
-        this._heroModel.setDebugVisible(show);
+        this._heroCamera.setDebugVisible(true);
+        this._heroModel.setDebugVisible(true);
 
         if (!showSurface) {
             this._clearSurfaceDebug();
@@ -253,8 +268,31 @@ export class Hero extends BaseHero {
             getFocusPoint: () => this._getFocusPoint(),
         };
 
+        addConfigDescriptionList({
+            folder: Hero.guiFolder,
+            expanded: false,
+            items: [
+                {
+                    name: "D",
+                    desc: "Header-кнопка debug preview для корневых helper-ов героя. Состояние сохраняется в hero_debug_config.root.",
+                },
+            ],
+        });
+        addConfigDebugToggle({
+            folder: Hero.guiFolder,
+            model: this._heroDebug,
+            key: "root",
+            title: "D",
+            tooltip: "Hero root debug",
+            onChange: () => {
+                options.Set("hero_debug_config", this._heroDebug);
+                this._syncDebugVisibility();
+            },
+        });
+
         this.initCharacterGUI(Hero.guiFolder);
         this._heroCamera.initRootGUI(Hero.guiFolder, cameraGuiContext);
+        this._heroAutoMotion.initGUI(Hero.guiFolder);
         this._heroMotion.initGUI(Hero.guiFolder);
         this._heroCamera.initGUI(Hero.guiFolder, cameraGuiContext);
         this._heroModel.initGUI(Hero.guiFolder, {
@@ -273,6 +311,28 @@ export class Hero extends BaseHero {
         this._lightFolder.addInput(this.light_param, 'plane', { min: 0, step: 0.01 }).on('change', onLightChange);
         this._lightFolder.addInput(this.light_param, 'colI', { min: 0, step: 0.01 }).on('change', onLightChange);
         this._lightFolder.addInput(this.light_param, 'colD', { min: 0, step: 1 }).on('change', onLightChange);
+        addConfigDescriptionList({
+            folder: this._lightFolder,
+            expanded: false,
+            items: [
+                {
+                    name: "D",
+                    desc: "Header-кнопка debug preview для point-light helpers. Состояние сохраняется в hero_debug_config.light.",
+                },
+            ],
+        });
+        addConfigDebugToggle({
+            folder: this._lightFolder,
+            model: this._heroDebug,
+            key: "light",
+            title: "D",
+            tooltip: "Light helpers debug",
+            onChange: () => {
+                options.Set("hero_debug_config", this._heroDebug);
+                this._initLight();
+                this._syncDebugVisibility();
+            },
+        });
 
         this._syncDebugVisibility();
     }
@@ -283,10 +343,11 @@ export class Hero extends BaseHero {
         this._heroModel.refresh(true);
     }
 
-    private _updateSurfaceDebug(delta: number, intersection: Vector3, normal: Vector3) {
+    private _updateSurfaceDebug(delta: number, intersection: Vector3, normal: Vector3, camera: Camera) {
         const showInteraction = this._isInteractionDebugExpanded();
         const showMotion = this._isMotionDebugExpanded();
-        if (!showInteraction && !showMotion) {
+        const showAutoMotion = this._isAutoMotionDebugVisible();
+        if (!showInteraction && !showMotion && !showAutoMotion) {
             this._clearSurfaceDebug();
             return;
         }
@@ -297,6 +358,15 @@ export class Hero extends BaseHero {
         const heroPos = this.posHero.clone();
         const heroTop = heroPos.clone().add(new Vector3(0, 0.18, 0));
         const lineRadius = (radius: number, min = 0.0018) => Math.max(min, radius);
+        const drawVectors = (vectors: HeroMotionDebugVector[]) => {
+            vectors.forEach((item: HeroMotionDebugVector) => {
+                if (item.vector.lengthSq() <= 0.0000001) return;
+                const target = heroTop.clone().add(item.vector);
+                this._surfaceDebugObj?.add(this._forceVisible(this._make_fline(heroTop, target, item.color, lineRadius(item.radius))));
+                this._surfaceDebugObj?.add(this._forceVisible(this._make_sphere(target, Math.max(item.radius * 1.8, 0.012), item.color)));
+            });
+        };
+
         if (showMotion) {
             this.helperBox.to.position.copy(intersection);
             //@ts-ignore
@@ -312,14 +382,11 @@ export class Hero extends BaseHero {
                 this._make_line(intersection, intersection.clone().add(surfaceNormal), "#2f62ff")
             ));
 
-            const vectors = this._heroMotion.getMotionDebugVectors();
-            vectors.forEach((item: HeroMotionDebugVector) => {
-                if (item.vector.lengthSq() <= 0.0000001) return;
-                const target = heroTop.clone().add(item.vector);
-                this._surfaceDebugObj.add(this._forceVisible(this._make_fline(heroTop, target, item.color, lineRadius(item.radius))));
-                this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(target, Math.max(item.radius * 1.8, 0.012), item.color)));
-            });
+            drawVectors(this._heroMotion.getMotionDebugVectors());
+        }
 
+        if (showAutoMotion) {
+            drawVectors(this._heroAutoMotion.getDebugVectors(camera));
         }
 
         if (showInteraction) {
@@ -370,16 +437,34 @@ export class Hero extends BaseHero {
         this._syncDebugVisibility();
         this._syncHeroCameraRemoteControl();
 
-        const inputDir = this.getFrameInputDir();
+        const manualInputDir = this.getFrameInputDir();
+        const autoMotionFrame = this._heroAutoMotion.update({
+            delta,
+            manualInputDir,
+            manualHasShift: this.getFrameHasShift(),
+            heroMotionConfig: this.confHero,
+        });
+        if (autoMotionFrame.takeoffPressed) {
+            this._emitAutoTakeoffPulse();
+        }
+
+        const inputDir = autoMotionFrame.active ? autoMotionFrame.inputDir : manualInputDir;
+        const hasShift = autoMotionFrame.active ? autoMotionFrame.hasShift : this.getFrameHasShift();
         this._heroMotion.prepareFrame({
             heroPos: this.posHero,
             morphMesh,
             camera,
             delta,
             inputDir,
-            hasShift: this.getFrameHasShift(),
+            hasShift,
             inputPulse: this.getInputPulseState(),
         });
+    }
+
+    private _emitAutoTakeoffPulse() {
+        this._inputPulseState.takeoffPressId += 1;
+        this._inputPulseState.takeoffPressTime = Date.now();
+        this._inputPulseState.takeoffPressWithShift = true;
     }
 
     finishFrame(morphMesh: MorphMesh, camera: Camera, delta: number) {
@@ -402,7 +487,7 @@ export class Hero extends BaseHero {
             delta,
             focus,
             cameraMotionState,
-            this._isDebugExpanded(),
+            true,
         );
 
         if (this.posCameraPhys) {
@@ -411,7 +496,7 @@ export class Hero extends BaseHero {
             morphMesh.tmpCameraPos = morphMesh.worldToLocal(morphMesh.tmpCameraPos);
         }
 
-        this._updateSurfaceDebug(delta, frame.intersection, frame.normal);
+        this._updateSurfaceDebug(delta, frame.intersection, frame.normal, camera);
         this.updateCharacterAnimation(this._heroMotion.getAnimationState(), delta);
     }
 

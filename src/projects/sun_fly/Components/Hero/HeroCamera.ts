@@ -9,7 +9,7 @@ import {
     Curve4,
     evalCurve,
 } from "../../../../base/tweakpane/MotionCurve";
-import { addConfigDescriptionList, addCustomBezierControl, addMonitorList, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addCustomBezierControl, addMonitorList, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
 import type { HeroCameraMotionState } from "./HeroMotion";
 import {
     HeroCameraCollisionDebugSample,
@@ -285,7 +285,7 @@ export class HeroCamera {
             this.refresh({
                 save: true,
                 focus: context.getFocusPoint(),
-                debugVisible: rootFolder.expanded,
+                debugVisible: true,
             });
         };
 
@@ -297,6 +297,14 @@ export class HeroCamera {
             folder: cameraFolder,
             expanded: false,
             items: HERO_CAMERA_ROOT_INFO,
+        });
+        addConfigDebugToggle({
+            folder: cameraFolder,
+            model: this.conf.debug as unknown as Record<string, any>,
+            key: "camera",
+            title: "D",
+            tooltip: "Camera debug preview",
+            onChange: onCameraChange,
         });
 
         const followFolder = this._followFolder = cameraFolder.addFolder({
@@ -345,6 +353,14 @@ export class HeroCamera {
             expanded: false,
             items: HERO_CAMERA_FOLLOW_INFO,
         });
+        addConfigDebugToggle({
+            folder: followFolder,
+            model: this.conf.debug as unknown as Record<string, any>,
+            key: "follow",
+            title: "D",
+            tooltip: "Camera follow debug",
+            onChange: onCameraChange,
+        });
 
         const cameraCollisionFolder = this._collisionFolder = cameraFolder.addFolder({
             title: "Collision",
@@ -387,6 +403,14 @@ export class HeroCamera {
             items: HERO_CAMERA_COLLISION_INFO,
             model: this._collisionDebug,
             monitors: HERO_CAMERA_COLLISION_MONITORS,
+        });
+        addConfigDebugToggle({
+            folder: cameraCollisionFolder,
+            model: this.conf.debug as unknown as Record<string, any>,
+            key: "collision",
+            title: "D",
+            tooltip: "Camera collision debug",
+            onChange: onCameraChange,
         });
 
         const collisionDiagFolder = this._collisionDiagFolder = cameraCollisionFolder.addFolder({
@@ -441,6 +465,14 @@ export class HeroCamera {
             ],
             model: this._forceFollowDebug,
             monitors: HERO_CAMERA_FORCE_TOTAL_MONITORS,
+        });
+        addConfigDebugToggle({
+            folder: forceFolder,
+            model: this.conf.debug as unknown as Record<string, any>,
+            key: "force",
+            title: "D",
+            tooltip: "Camera force total debug",
+            onChange: onCameraChange,
         });
 
         const selfFolder = this._initForceChannelGUI(
@@ -513,6 +545,14 @@ export class HeroCamera {
             items: descItems,
             model: descModel,
             monitors: descMonitors,
+        });
+        addConfigDebugToggle({
+            folder,
+            model: this.conf.debug as unknown as Record<string, any>,
+            key: key === "self" ? "force_self" : "force_world",
+            title: "D",
+            tooltip: `Camera ${key} force debug`,
+            onChange: onCameraChange,
         });
 
         return {
@@ -874,7 +914,7 @@ export class HeroCamera {
         let collisionConstrained = false;
         let collisionLift = 0;
         let finalClampJump = 0;
-        const collisionDebugExpanded = !!this._collisionFolder?.expanded;
+        const collisionDebugExpanded = this._isCollisionDebugVisible();
         let camera1 = orbitTarget;
         let rayLiftCamera: Vector3 | null = null;
         let rayRawCamera = orbitTarget;
@@ -1033,6 +1073,12 @@ export class HeroCamera {
         const conf = this.conf;
         conf.enable = normalized.enable;
         conf.debug_orbit = normalized.debug_orbit;
+        conf.debug.camera = normalized.debug.camera;
+        conf.debug.follow = normalized.debug.follow;
+        conf.debug.collision = normalized.debug.collision;
+        conf.debug.force = normalized.debug.force;
+        conf.debug.force_self = normalized.debug.force_self;
+        conf.debug.force_world = normalized.debug.force_world;
         conf.radius = normalized.radius;
         conf.radius_min = normalized.radius_min;
         conf.radius_max = normalized.radius_max;
@@ -1325,12 +1371,13 @@ export class HeroCamera {
         const baseDesired = state.baseDesired;
         const collisionOrbit = state.collisionOrbit;
         const orbitFollow = state.orbitFollow;
-        const showFollow = !!this._followFolder?.expanded;
-        const showCollision = !!this._collisionFolder?.expanded;
-        const showForce = !!this._forceFolder?.expanded;
-        const showSelf = !!this._forceSelfFolder?.expanded;
-        const showWorld = !!this._forceWorldFolder?.expanded;
-        const showFinal = !this.conf.enable || showFollow || showCollision || showForce || showSelf || showWorld;
+        const showCamera = this.conf.debug.camera === true;
+        const showFollow = this.conf.debug.follow === true;
+        const showCollision = this._isCollisionDebugVisible();
+        const showForce = this.conf.debug.force === true;
+        const showSelf = this.conf.debug.force_self === true;
+        const showWorld = this.conf.debug.force_world === true;
+        const showFinal = showCamera || showFollow || showCollision || showForce || showSelf || showWorld;
 
         this._clearDebugGroup();
 
@@ -1467,8 +1514,17 @@ export class HeroCamera {
         });
     }
 
-    private _isDebugVisible(rootVisible = this._rootDebugVisible) {
-        if (!rootVisible || !this._cameraFolder?.expanded) {
+    private _isDebugVisible(_rootVisible = this._rootDebugVisible) {
+        return this.conf.debug.camera === true
+            || this.conf.debug.follow === true
+            || this._isCollisionDebugVisible()
+            || this.conf.debug.force === true
+            || this.conf.debug.force_self === true
+            || this.conf.debug.force_world === true;
+    }
+
+    private _isCollisionDebugVisible() {
+        if (this.conf.debug.collision !== true) {
             return false;
         }
 
@@ -1479,15 +1535,7 @@ export class HeroCamera {
         if (debugDrawMode === "WORLD_WHEN_CAMERA_OFF" && this.conf.enable) {
             return false;
         }
-
-        return (
-            !this.conf.enable ||
-            !!this._followFolder?.expanded ||
-            !!this._collisionFolder?.expanded ||
-            !!this._forceFolder?.expanded ||
-            !!this._forceSelfFolder?.expanded ||
-            !!this._forceWorldFolder?.expanded
-        );
+        return true;
     }
 
     private _drawDebugVector(origin: Vector3, vector: Vector3, color: string, scale: number, radius = 0.004) {

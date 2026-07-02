@@ -9,6 +9,10 @@ export const WORLD_VISUAL_LAB_ROOT_INFO: ConfigDescriptionItem[] = [
         name: "debug",
         desc: "Показывает технические якоря и границы тестовых visual layers.",
     },
+    {
+        name: "D",
+        desc: "Header-кнопка debug preview для тех же технических якорей. Состояние сохраняется в world_visual_lab_config.debug.",
+    },
 ];
 
 export const WORLD_VISUAL_LAB_SPACE_INFO: ConfigDescriptionItem[] = [

@@ -7,7 +7,7 @@ import { CharacterProfile } from "../CharacterProfile";
 import { CharacterProfiles, getCharacterProfile } from "../CharacterProfiles";
 import AssetLoader_sf from "../../../AssetLoader_sf";
 import { options } from "../../../options";
-import { addConfigDescriptionList } from "../../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addCustomBezierControl } from "../../../../../base/tweakpane/TweakpaneTools";
 
 export class BirdHero extends Hero {
     private _activeProfile: CharacterProfile = BirdProfile;
@@ -87,6 +87,10 @@ export class BirdHero extends Hero {
         });
         const horizontalPose = this.confHero.animation.horizontal_pose;
         const verticalPose = this.confHero.animation.vertical_pose;
+        const autoLanding = this.confHero.animation.auto_landing;
+        const addSeparator = (target: FolderApi) => {
+            (target as any).addSeparator?.();
+        };
         animationFolder.addInput(this.confHero.animation, "idle_speed", {
             label: "idle_speed",
             min: 0,
@@ -103,6 +107,7 @@ export class BirdHero extends Hero {
         }).on("change", () => {
             this.refreshHeroMotionConfig(true);
         });
+        addSeparator(animationFolder);
         const motionRuntime = this.getMotionAnimationRuntime();
         animationFolder.addMonitor(motionRuntime, "state", {
             label: "state",
@@ -113,17 +118,12 @@ export class BirdHero extends Hero {
             readonly: true,
             format: (v: number) => Number(v || 0).toFixed(3),
         });
-        animationFolder.addMonitor(motionRuntime, "speed", {
-            label: "anim_speed graph",
-            view: "graph",
-            min: 0,
-            max: 6,
-        });
         animationFolder.addMonitor(motionRuntime, "height", {
             label: "height",
             readonly: true,
             format: (v: number) => Number(v || 0).toFixed(3),
         });
+        addSeparator(animationFolder);
         const animationRuntime = this._animationController.getRuntime();
         animationFolder.addMonitor(animationRuntime, "active_role", {
             label: "role",
@@ -143,6 +143,7 @@ export class BirdHero extends Hero {
             readonly: true,
             format: (v: number) => Number(v || 0).toFixed(2),
         });
+        addSeparator(animationFolder);
         animationFolder.addInput(this._characterSettings, "transitionFastFinishEnabled", {
             label: "fast_finish",
         }).on("change", () => {
@@ -170,6 +171,10 @@ export class BirdHero extends Hero {
         addConfigDescriptionList({
             folder: animationFolder,
             expanded: false,
+            model: motionRuntime,
+            monitors: [
+                { key: "speed", label: "anim_speed graph", view: "graph", min: 0, max: 6 },
+            ],
             items: [
                 {
                     name: "idle_speed",
@@ -213,23 +218,9 @@ export class BirdHero extends Hero {
                 },
             ],
         });
+        // addSeparator(animationFolder);
 
-        const proceduralMotionFolder = animationFolder.addFolder({
-            title: "Procedural motion",
-            expanded: false,
-        });
-        addConfigDescriptionList({
-            folder: proceduralMotionFolder,
-            expanded: false,
-            items: [
-                {
-                    name: "Horizontal / Vertical",
-                    desc: "Процедурная поза модели поверх текущих clips. Horizontal отвечает за yaw/bank от движения, Vertical — за pitch от подъёма и снижения.",
-                },
-            ],
-        });
-
-        const horizontalFolder = proceduralMotionFolder.addFolder({
+        const horizontalFolder = folder.addFolder({
             title: "Horizontal",
             expanded: true,
         });
@@ -238,112 +229,168 @@ export class BirdHero extends Hero {
         }).on("change", () => {
             this.refreshHeroMotionConfig(true);
         });
-        horizontalFolder.addInput(this.confHero.animation, "turn_speed", {
-            label: "rotate",
-            min: 0.01,
-            max: 20,
-            step: 0.01,
-        }).on("change", () => {
-            this.refreshHeroMotionConfig(true);
-        });
-        horizontalFolder.addInput(this.confHero.animation, "turn_fast_speed", {
-            label: "fast_rotate",
+        addSeparator(horizontalFolder);
+        horizontalFolder.addInput(this.confHero.animation, "y_speed_range", {
+            label: "y_speed",
             min: 0.01,
             max: 30,
             step: 0.01,
         }).on("change", () => {
             this.refreshHeroMotionConfig(true);
         });
-        horizontalFolder.addInput(this.confHero.animation, "turn_fast_angle", {
-            label: "fast_angle",
-            min: 0.01,
+        horizontalFolder.addInput(this.confHero.animation, "y_angle_range", {
+            label: "y_angle",
+            min: 0,
             max: Math.PI,
             step: 0.01,
         }).on("change", () => {
             this.refreshHeroMotionConfig(true);
         });
-        horizontalFolder.addInput(this.confHero.animation, "bank_angle", {
-            label: "bank",
+        addCustomBezierControl({
+            folder: horizontalFolder,
+            model: this.confHero.animation as unknown as Record<string, any>,
+            curveKey: "y_curve",
+            presetKey: "y_curve_preset",
+            labelPreset: "y_curve",
+            labelCurve: "y_curve4",
+            onChange: () => {
+                this.refreshHeroMotionConfig(true);
+            },
+        });
+        addSeparator(horizontalFolder);
+        horizontalFolder.addInput(this.confHero.animation, "z_turn_angle_range", {
+            label: "z_turn_angle",
+            min: 0,
+            max: Math.PI,
+            step: 0.01,
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        horizontalFolder.addInput(this.confHero.animation, "z_turn_roll", {
+            label: "z_turn_roll",
             min: -1.2,
             max: 1.2,
             step: 0.01,
         }).on("change", () => {
             this.refreshHeroMotionConfig(true);
         });
-        horizontalFolder.addInput(this.confHero.animation, "bank_smooth", {
-            label: "bank_smooth",
-            min: 0.01,
-            max: 20,
+        horizontalFolder.addInput(this.confHero.animation, "z_turn_t", {
+            label: "z_turn_t",
+            min: 0.001,
+            max: 2,
+            step: 0.001,
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        addCustomBezierControl({
+            folder: horizontalFolder,
+            model: this.confHero.animation as unknown as Record<string, any>,
+            curveKey: "z_turn_curve",
+            presetKey: "z_turn_curve_preset",
+            labelPreset: "z_turn_curve",
+            labelCurve: "z_turn_curve4",
+            onChange: () => {
+                this.refreshHeroMotionConfig(true);
+            },
+        });
+        addSeparator(horizontalFolder);
+        horizontalFolder.addInput(horizontalPose, "z_strafe", {
+            label: "z_strafe",
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        horizontalFolder.addInput(horizontalPose, "z_strafe_range", {
+            label: "z_strafe_range",
+            min: 0,
+            max: 1,
             step: 0.01,
         }).on("change", () => {
             this.refreshHeroMotionConfig(true);
         });
-        horizontalFolder.addMonitor(motionRuntime, "yaw_source", {
-            label: "yaw_src",
-            readonly: true,
-        });
-        horizontalFolder.addMonitor(motionRuntime, "yaw_speed", {
-            label: "yaw_speed",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(3),
-        });
-        horizontalFolder.addMonitor(motionRuntime, "turn_angle", {
-            label: "turn_angle",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(3),
-        });
-        horizontalFolder.addMonitor(motionRuntime, "turn_speed", {
-            label: "turn_speed",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(3),
-        });
-        horizontalFolder.addMonitor(motionRuntime, "bank", {
-            label: "bank_now",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(3),
-        });
-        horizontalFolder.addMonitor(motionRuntime, "bank", {
-            label: "bank graph",
-            view: "graph",
+        horizontalFolder.addInput(horizontalPose, "z_strafe_roll", {
+            label: "z_strafe_roll",
             min: -1.2,
             max: 1.2,
+            step: 0.01,
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        horizontalFolder.addInput(horizontalPose, "z_strafe_t", {
+            label: "z_strafe_t",
+            min: 0.001,
+            max: 2,
+            step: 0.001,
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        addCustomBezierControl({
+            folder: horizontalFolder,
+            model: horizontalPose as unknown as Record<string, any>,
+            curveKey: "z_strafe_curve",
+            presetKey: "z_strafe_curve_preset",
+            labelPreset: "z_strafe_curve",
+            labelCurve: "z_strafe_curve4",
+            onChange: () => {
+                this.refreshHeroMotionConfig(true);
+            },
         });
         addConfigDescriptionList({
             folder: horizontalFolder,
             expanded: false,
+            model: motionRuntime,
+            monitors: [
+                { key: "y_src", label: "y_src" },
+                { key: "y_speed", label: "y_speed", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "y_angle", label: "y_angle", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "y_turn_speed", label: "y_turn_speed", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "z_turn_now", label: "z_turn_now", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "z_strafe_now", label: "z_strafe_now", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "z_strafe_x", label: "z_strafe_x", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "z_strafe_k", label: "z_strafe_k", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "z_roll_now", label: "z_roll_now", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "z_roll_now", label: "z_roll graph", view: "graph", min: -0.6, max: 0.6 },
+            ],
             items: [
                 {
                     name: "enabled",
-                    desc: "Включает процедурный горизонтальный разворот и крен модели от фактического velocity-вектора. Если выключено, yaw не пересчитывается, а bank плавно возвращается к 0.",
+                    desc: "Включает процедурный горизонтальный разворот и крен модели от фактического velocity-вектора. Если выключено, Y не пересчитывается, а Z плавно возвращается к 0.",
                 },
                 {
-                    name: "rotate",
-                    desc: "Базовая скорость визуального разворота модели к фактическому velocity-вектору. Малые углы используют в основном это значение.",
+                    name: "y_speed",
+                    desc: "Interval-диапазон скорости Y-разворота. min — медленный поворот при малом угле, max — быстрый поворот при полном угле.",
                 },
                 {
-                    name: "fast_rotate",
-                    desc: "Максимальная скорость разворота при большом угле между текущим направлением модели и velocity-вектором.",
+                    name: "y_angle",
+                    desc: "Interval-диапазон угла между текущим направлением и velocity-вектором. Ниже min скорость остаётся минимальной, на max достигается y_speed.max.",
                 },
                 {
-                    name: "fast_angle",
-                    desc: "Угол в радианах, на котором разворот достигает fast_rotate. Чем меньше значение, тем раньше модель начинает разворачиваться быстро.",
+                    name: "y_curve / y_curve4",
+                    desc: "Форма реакции Y-разворота внутри y_angle: X — нормированный угол, Y — доля скорости между y_speed.min и y_speed.max.",
                 },
                 {
-                    name: "bank",
-                    desc: "Максимальный визуальный крен модели при повороте. Отрицательное значение меняет сторону крена.",
+                    name: "z_turn_angle / z_turn_roll",
+                    desc: "Z-крен от фактического Y-разворота к velocity-вектору. z_turn_angle задаёт диапазон угла Y-ошибки, z_turn_roll — максимальный Z-крен от этого разворота.",
                 },
                 {
-                    name: "bank_smooth",
-                    desc: "Скорость сглаживания крена. Больше значение быстрее догоняет целевой крен, меньше значение делает крен тяжелее и мягче.",
+                    name: "z_turn_t / z_turn_curve",
+                    desc: "z_turn_t — время реакции Z-крена от Y-разворота, z_turn_curve — форма набора крена внутри z_turn_angle. Это не меняет скорость Y-поворота.",
                 },
                 {
-                    name: "yaw_src / yaw_speed / turn_angle / bank_now",
-                    desc: "Debug текущего источника разворота, скорости yaw, остаточного угла до цели и фактического крена модели.",
+                    name: "z_strafe / z_strafe_range / z_strafe_roll / z_strafe_t",
+                    desc: "Удерживаемый Z-крен от боковой части управляющего input-вектора. z_strafe_range задаёт dead-zone и полный крен по z_strafe_k = abs(input.x) / length(input.xz). Поворот камеры сам по себе не включает этот крен.",
+                },
+                {
+                    name: "z_strafe_curve / z_strafe_curve4",
+                    desc: "Форма реакции Z-крена от strafe-намерения внутри z_strafe_range. W+D или D удерживают крен, W и поворот камеры оставляют его выключенным.",
+                },
+                {
+                    name: "y_src / y_speed / y_angle / z_strafe_k / z_roll_now",
+                    desc: "Debug внутри этого Info: источник Y-разворота, скорость/угол Y, боковая доля input-вектора, Z-крен от Y-turn, Z-крен от strafe и итоговый Z roll модели.",
                 },
             ],
         });
 
-        const verticalFolder = proceduralMotionFolder.addFolder({
+        const verticalFolder = folder.addFolder({
             title: "Vertical",
             expanded: true,
         });
@@ -352,119 +399,115 @@ export class BirdHero extends Hero {
         }).on("change", () => {
             this.refreshHeroMotionConfig(true);
         });
-        verticalFolder.addInput(verticalPose, "up_angle", {
-            label: "pitch_up",
+        addSeparator(verticalFolder);
+        verticalFolder.addInput(verticalPose, "x_up", {
+            label: "x_up",
             min: -1.2,
             max: 1.2,
             step: 0.01,
         }).on("change", () => {
             this.refreshHeroMotionConfig(true);
         });
-        verticalFolder.addInput(verticalPose, "down_angle", {
-            label: "pitch_down",
+        verticalFolder.addInput(verticalPose, "x_down", {
+            label: "x_down",
             min: -1.2,
             max: 1.2,
             step: 0.01,
         }).on("change", () => {
             this.refreshHeroMotionConfig(true);
         });
-        verticalFolder.addInput(verticalPose, "full_v", {
-            label: "pitch_v",
-            min: 0.001,
+        addSeparator(verticalFolder);
+        verticalFolder.addInput(verticalPose, "x_speed_range", {
+            label: "x_speed",
+            min: 0,
             max: 8,
             step: 0.001,
         }).on("change", () => {
             this.refreshHeroMotionConfig(true);
         });
-        verticalFolder.addInput(verticalPose, "in_t", {
-            label: "pitch_in",
+        addCustomBezierControl({
+            folder: verticalFolder,
+            model: verticalPose as unknown as Record<string, any>,
+            curveKey: "x_curve",
+            presetKey: "x_curve_preset",
+            labelPreset: "x_curve",
+            labelCurve: "x_curve4",
+            onChange: () => {
+                this.refreshHeroMotionConfig(true);
+            },
+        });
+        addSeparator(verticalFolder);
+        verticalFolder.addInput(verticalPose, "x_in", {
+            label: "x_in",
             min: 0.001,
             max: 2,
             step: 0.001,
         }).on("change", () => {
             this.refreshHeroMotionConfig(true);
         });
-        verticalFolder.addInput(verticalPose, "out_t", {
-            label: "pitch_out",
+        verticalFolder.addInput(verticalPose, "x_out", {
+            label: "x_out",
             min: 0.001,
             max: 3,
             step: 0.001,
         }).on("change", () => {
             this.refreshHeroMotionConfig(true);
         });
-        verticalFolder.addInput(verticalPose, "ground_h", {
-            label: "pitch_ground_h",
+        verticalFolder.addInput(verticalPose, "x_ground_h", {
+            label: "x_ground_h",
             min: 0,
             max: 3,
             step: 0.001,
         }).on("change", () => {
             this.refreshHeroMotionConfig(true);
         });
-        verticalFolder.addMonitor(motionRuntime, "vertical_speed", {
-            label: "vertical_v",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(3),
-        });
-        verticalFolder.addMonitor(motionRuntime, "pitch_v01", {
-            label: "pitch_k",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(3),
-        });
-        verticalFolder.addMonitor(motionRuntime, "pitch_target", {
-            label: "pitch_t",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(3),
-        });
-        verticalFolder.addMonitor(motionRuntime, "pitch", {
-            label: "pitch_now",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(3),
-        });
-        verticalFolder.addMonitor(motionRuntime, "pitch", {
-            label: "pitch graph",
-            view: "graph",
-            min: -1.2,
-            max: 1.2,
-        });
-        verticalFolder.addMonitor(motionRuntime, "pitch_ground", {
-            label: "ground_k",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(3),
-        });
         addConfigDescriptionList({
             folder: verticalFolder,
             expanded: false,
+            model: motionRuntime,
+            monitors: [
+                { key: "vertical_speed", label: "x_vertical_v", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "x_k", label: "x_k", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "x_target", label: "x_target", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "x_now", label: "x_now", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "x_now", label: "x graph", view: "graph", min: -1.2, max: 1.2 },
+                { key: "x_ground_k", label: "x_ground_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            ],
             items: [
                 {
                     name: "enabled",
-                    desc: "Включает процедурный вертикальный наклон модели от фактической vertical_v. Это не переключает clips, а добавляет позу поверх текущей анимации.",
+                    desc: "Включает процедурный X-наклон модели от фактической вертикальной скорости. Это не переключает clips, а добавляет позу поверх текущей анимации.",
                 },
                 {
-                    name: "pitch_up / pitch_down",
-                    desc: "Максимальные углы модели при подъёме и снижении. Для Bird обычно pitch_up отрицательный, а pitch_down положительный.",
+                    name: "x_up / x_down",
+                    desc: "Максимальные углы вокруг оси X: нос вверх при подъёме и нос вниз при снижении. Для Bird обычно x_up отрицательный, а x_down положительный.",
                 },
                 {
-                    name: "pitch_v / pitch_k",
-                    desc: "Вертикальная скорость полного наклона и текущий множитель: pitch_k = abs(vertical_v) / pitch_v.",
+                    name: "x_speed / x_k",
+                    desc: "Interval-диапазон вертикальной скорости. Ниже min X-наклон почти не включается, на max достигается полный x_up/x_down. x_k показывает результат после x_curve.",
                 },
                 {
-                    name: "pitch_in / pitch_out",
-                    desc: "Время входа в наклон и время возврата к горизонту. Вход обычно быстрее, выход мягче.",
+                    name: "x_curve / x_curve4",
+                    desc: "Форма реакции X-наклона: вертикальная скорость превращается в силу наклона между 0 и x_up/x_down. Время перехода задают x_in/x_out.",
                 },
                 {
-                    name: "pitch_ground_h / ground_k",
-                    desc: "Защита у поверхности: при снижении down-pitch гасится от land_h до pitch_ground_h, чтобы нормаль земли оставалась приоритетом.",
+                    name: "x_in / x_out",
+                    desc: "Время входа в усиление наклона и время мягкого выхода/смены знака. При вверх→вниз модель идёт напрямую от текущего X к новому target через x_out.",
                 },
                 {
-                    name: "vertical_v / pitch_t / pitch_now",
-                    desc: "Debug: вертикальная скорость, целевой процедурный угол и фактический сглаженный угол модели.",
+                    name: "x_ground_h / x_ground_k",
+                    desc: "Защита у поверхности: при снижении X-наклон вниз гасится от land_h до x_ground_h, чтобы нормаль земли оставалась приоритетом.",
+                },
+                {
+                    name: "x_vertical_v / x_target / x_now",
+                    desc: "Debug: вертикальная скорость, целевой процедурный X-угол и фактический сглаженный X-угол модели.",
                 },
             ],
         });
 
         const formatSeconds = (v: number) => Number.isFinite(Number(v)) ? Number(v).toFixed(2) : "inf";
         const motionSyncFolder = folder.addFolder({
-            title: "Motion sync",
+            title: "Auto Landing",
             expanded: true,
         });
         motionSyncFolder.addInput(this._characterSettings, "motionSyncEnabled", {
@@ -509,8 +552,29 @@ export class BirdHero extends Hero {
             this._syncAnimationControllerSettings();
             this._saveCharacterAnimationSettings();
         });
+        (motionSyncFolder as any).addInput(autoLanding, "predict_t", {
+            label: "predict_t",
+            min: 0,
+            max: 10,
+            step: 0.01,
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        addSeparator(motionSyncFolder);
         motionSyncFolder.addMonitor(motionRuntime, "landing_predicted", {
             label: "predict_land",
+            readonly: true,
+        });
+        motionSyncFolder.addMonitor(motionRuntime, "landing_blocked", {
+            label: "blocked",
+            readonly: true,
+        });
+        motionSyncFolder.addMonitor(motionRuntime, "landing_source", {
+            label: "source",
+            readonly: true,
+        });
+        motionSyncFolder.addMonitor(motionRuntime, "landing_reason", {
+            label: "reason",
             readonly: true,
         });
         motionSyncFolder.addMonitor(motionRuntime, "time_to_land", {
@@ -523,6 +587,17 @@ export class BirdHero extends Hero {
             readonly: true,
             format: formatSeconds,
         });
+        motionSyncFolder.addMonitor(motionRuntime, "landing_flow_w", {
+            label: "flow_w",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(3),
+        });
+        motionSyncFolder.addMonitor(motionRuntime, "landing_capture_w", {
+            label: "capture_w",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(3),
+        });
+        addSeparator(motionSyncFolder);
         motionSyncFolder.addMonitor(animationRuntime, "sync_landing", {
             label: "sync_land",
             readonly: true,
@@ -572,8 +647,20 @@ export class BirdHero extends Hero {
                     desc: "Дополнительный запас в секундах для раннего решения о pending land.",
                 },
                 {
+                    name: "predict_t",
+                    desc: "Interval-окно автоприземления в секундах. Если прогноз time_to_land попал между min и max, CharacterAnimationController может заранее поставить land в pending.",
+                },
+                {
+                    name: "blocked / source / reason",
+                    desc: "Debug причины: blocked=1 запрещает ранний land; source показывает способ прогноза (contact, gravity, arcade_flow), reason показывает блокировку или результат расчета.",
+                },
+                {
                     name: "time_to_land",
-                    desc: "Прогноз HeroMotion: через сколько секунд текущая высота дойдёт до land_h при текущей вертикальной скорости и gravity.",
+                    desc: "Прогноз HeroMotion: через сколько секунд текущая высота дойдёт до land_h. Для ARCADE_FLOW учитывается поле захвата/поддержки, а не только gravity.",
+                },
+                {
+                    name: "flow_w / capture_w",
+                    desc: "Вес Arcade Flow и вес захвата слоя. Если они удерживают героя над поверхностью, автоприземление может быть заблокировано reason=flow_support.",
                 },
                 {
                     name: "loop_left / land_lead",

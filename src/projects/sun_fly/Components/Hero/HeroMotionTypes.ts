@@ -73,13 +73,25 @@ export type HeroMotionAnimationState = {
     speed01: number;
     airTime: number;
     landingPredicted: boolean;
+    landingBlocked: boolean;
+    landingPredictSource: string;
+    landingBlockReason: string;
     timeToLanding: number;
     timeToIdleSpeed: number;
+};
+
+export type HeroMotionRange = {
+    min: number;
+    max: number;
 };
 
 export type HeroMotionConfig = {
     spawn: {
         position: Vector3;
+    };
+    debug: {
+        motion: boolean;
+        interaction: boolean;
     };
     can_fly: boolean;
     surface: {
@@ -111,22 +123,37 @@ export type HeroMotionConfig = {
     animation: {
         idle_speed: number;
         land_height: number;
-        turn_speed: number;
-        turn_fast_speed: number;
-        turn_fast_angle: number;
-        bank_angle: number;
-        bank_smooth: number;
+        auto_landing: {
+            predict_t: HeroMotionRange;
+        };
+        y_angle_range: HeroMotionRange;
+        y_speed_range: HeroMotionRange;
+        y_curve: Curve4;
+        y_curve_preset: CurvePresetName;
+        z_turn_angle_range: HeroMotionRange;
+        z_turn_roll: number;
+        z_turn_t: number;
+        z_turn_curve: Curve4;
+        z_turn_curve_preset: CurvePresetName;
         horizontal_pose: {
             enabled: boolean;
+            z_strafe: boolean;
+            z_strafe_range: HeroMotionRange;
+            z_strafe_roll: number;
+            z_strafe_t: number;
+            z_strafe_curve: Curve4;
+            z_strafe_curve_preset: CurvePresetName;
         };
         vertical_pose: {
             enabled: boolean;
-            up_angle: number;
-            down_angle: number;
-            full_v: number;
-            in_t: number;
-            out_t: number;
-            ground_h: number;
+            x_up: number;
+            x_down: number;
+            x_speed_range: HeroMotionRange;
+            x_in: number;
+            x_out: number;
+            x_ground_h: number;
+            x_curve: Curve4;
+            x_curve_preset: CurvePresetName;
         };
     };
     jump: {

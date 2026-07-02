@@ -1,4 +1,5 @@
 import { FolderApi, Pane, TabApi, TabPageApi } from "tweakpane";
+import { attachTweakpanePaneResizer } from "./TweakpanePaneResizer";
 
 type FolderStateEntry = {
     expanded: boolean;
@@ -14,8 +15,16 @@ type TabStateEntry = {
     updatedAt: number;
 };
 
+type PaneWidthStateEntry = {
+    width: number;
+    updatedAt: number;
+};
+
 type TweakpaneStateStore = {
     folders: Record<string, FolderStateEntry>;
+    layout: {
+        paneWidth: PaneWidthStateEntry | null;
+    };
     tabs: Record<string, TabStateEntry>;
     version: number;
 };
@@ -52,6 +61,7 @@ export default class TweakpaneStateManager {
     private readonly rootPath: string;
     private readonly seenFolders = new Set<string>();
     private readonly seenTabs = new Set<string>();
+    private paneResizeCleanup: (() => void) | null = null;
     private endedSession = false;
     private persistTimer: number | null = null;
     private state: TweakpaneStateStore;
@@ -75,6 +85,7 @@ export default class TweakpaneStateManager {
 
         this.patchContainer(pane);
         this.patchDisposable(pane);
+        this.attachPaneResizer(pane);
         this.attachLifecycle();
         this.schedulePersist();
     }
@@ -87,6 +98,8 @@ export default class TweakpaneStateManager {
     dispose() {
         window.removeEventListener("beforeunload", this.endSession);
         window.removeEventListener("pagehide", this.endSession);
+        this.paneResizeCleanup?.();
+        this.paneResizeCleanup = null;
         if (this.persistTimer !== null) {
             window.clearTimeout(this.persistTimer);
             this.persistTimer = null;
@@ -105,6 +118,9 @@ export default class TweakpaneStateManager {
     private normalizeState(raw: unknown): TweakpaneStateStore {
         const state: TweakpaneStateStore = {
             folders: {},
+            layout: {
+                paneWidth: null,
+            },
             tabs: {},
             version: STORE_VERSION,
         };
@@ -130,6 +146,20 @@ export default class TweakpaneStateManager {
             });
         }
 
+        const layout = (source as Partial<TweakpaneStateStore>).layout;
+        if (layout && typeof layout === "object") {
+            const paneWidth = layout.paneWidth;
+            if (paneWidth && typeof paneWidth === "object") {
+                const width = this.readNumber((paneWidth as Partial<PaneWidthStateEntry>).width, Number.NaN);
+                if (width > 0) {
+                    state.layout.paneWidth = {
+                        width,
+                        updatedAt: this.readNumber((paneWidth as Partial<PaneWidthStateEntry>).updatedAt),
+                    };
+                }
+            }
+        }
+
         if (source.tabs && typeof source.tabs === "object") {
             Object.keys(source.tabs).forEach((path) => {
                 const entry = source.tabs?.[path];
@@ -152,6 +182,16 @@ export default class TweakpaneStateManager {
         }
 
         return state;
+    }
+
+    private attachPaneResizer(pane: Pane) {
+        const resizer = attachTweakpanePaneResizer(pane, {
+            initialWidth: this.state.layout.paneWidth?.width ?? null,
+            onWidthChange: (width) => {
+                this.writePaneWidth(width);
+            },
+        });
+        this.paneResizeCleanup = resizer.dispose;
     }
 
     private readNumber(value: unknown, fallback = 0) {
@@ -311,6 +351,16 @@ export default class TweakpaneStateManager {
         this.schedulePersist();
     }
 
+    private writePaneWidth(width: number) {
+        if (!(width > 0)) return;
+
+        this.state.layout.paneWidth = {
+            width: Math.round(width),
+            updatedAt: Date.now(),
+        };
+        this.schedulePersist();
+    }
+
     private sweepMissingEntries() {
         // Не удаляем запись сразу, чтобы временно исчезающие блоки GUI не теряли своё состояние.
         Object.keys(this.state.folders).forEach((path) => {
@@ -352,15 +402,17 @@ export default class TweakpaneStateManager {
 
     private flushPersist() {
         const hasFolders = Object.keys(this.state.folders).length > 0;
+        const hasLayout = this.state.layout.paneWidth !== null;
         const hasTabs = Object.keys(this.state.tabs).length > 0;
 
-        if (!hasFolders && !hasTabs) {
+        if (!hasFolders && !hasLayout && !hasTabs) {
             this.config.write(null);
             return;
         }
 
         this.config.write({
             folders: this.state.folders,
+            layout: this.state.layout,
             tabs: this.state.tabs,
             version: STORE_VERSION,
         });
