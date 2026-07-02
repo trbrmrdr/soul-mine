@@ -392,6 +392,7 @@ export class Hero extends BaseHero {
         this._surfaceAlignRoot.quaternion.copy(this._heroMotion.surfaceAlignQuaternion);
         this._heroModel.setMotionYaw(this._heroMotion.modelYaw);
         this._heroModel.setMotionBank(this._heroMotion.modelBank);
+        this._heroModel.setMotionPitch(this._heroMotion.modelPitch);
 
         const focus = this._getFocusPoint();
         const cameraMotionState = this._heroMotion.getCameraMotionState();
@@ -465,6 +466,10 @@ export class Hero extends BaseHero {
 
     getActionState() {
         return this._heroModel.getActionState();
+    }
+
+    getActionDuration(name: string) {
+        return this._heroModel.getActionDuration(name);
     }
 
     protected onTurnLeft() { }

@@ -72,6 +72,9 @@ export type HeroMotionAnimationState = {
     idleSpeed: number;
     speed01: number;
     airTime: number;
+    landingPredicted: boolean;
+    timeToLanding: number;
+    timeToIdleSpeed: number;
 };
 
 export type HeroMotionConfig = {
@@ -113,6 +116,18 @@ export type HeroMotionConfig = {
         turn_fast_angle: number;
         bank_angle: number;
         bank_smooth: number;
+        horizontal_pose: {
+            enabled: boolean;
+        };
+        vertical_pose: {
+            enabled: boolean;
+            up_angle: number;
+            down_angle: number;
+            full_v: number;
+            in_t: number;
+            out_t: number;
+            ground_h: number;
+        };
     };
     jump: {
         jump_1_h: number;

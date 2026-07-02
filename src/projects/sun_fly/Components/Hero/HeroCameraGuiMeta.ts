@@ -30,7 +30,7 @@ export const HERO_CAMERA_FOLLOW_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "cam_follow_t",
-        desc: "Время реакции финального camera-flow. Камера идёт к safe target через damping-state без старой per-frame curve.",
+        desc: "Время реакции финального camera-flow. В обычном полёте камера идёт к safe target с этим временем, а во время collision/release не быстрее защитного минимума от response_t.",
     },
 ];
 

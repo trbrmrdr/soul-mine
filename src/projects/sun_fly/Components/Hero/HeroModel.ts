@@ -70,6 +70,7 @@ export class HeroModel {
     private _modelScene: Object3D | null = null;
     private _skeletonHelper: SkeletonHelper | null = null;
     private _motionYaw = 0;
+    private _motionPitch = 0;
     private _motionBank = 0;
     private _activeAction: AnimationAction | null = null;
     private _lastAction: AnimationAction | null = null;
@@ -244,6 +245,11 @@ export class HeroModel {
         this._applyBaseRotation();
     }
 
+    setMotionPitch(pitch: number) {
+        this._motionPitch = Number.isFinite(Number(pitch)) ? Number(pitch) : 0;
+        this._applyBaseRotation();
+    }
+
     setActionTimeScale(scale: number) {
         const safeScale = Number.isFinite(Number(scale)) && Number(scale) > 0
             ? Number(scale)
@@ -301,6 +307,11 @@ export class HeroModel {
         };
     }
 
+    getActionDuration(name: string) {
+        const clip = this._animationActions.get(name)?.getClip();
+        return clip ? clip.duration : null;
+    }
+
     private _createNormalizedConfig(source: any): HeroModelConfig {
         const mount = source?.mount ?? source ?? {};
 
@@ -333,7 +344,7 @@ export class HeroModel {
 
     private _applyBaseRotation() {
         const rot = objV3Get(this.conf.mount.rotation);
-        this._baseRotationRoot.rotation.set(rot.x, 0, rot.z + this._motionBank);
+        this._baseRotationRoot.rotation.set(rot.x + this._motionPitch, 0, rot.z + this._motionBank);
     }
 
     private _applyYaw() {

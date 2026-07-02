@@ -27,10 +27,16 @@ export class BirdHero extends Hero {
         transitionFastFinishEnabled: false,
         transitionFastFinishSpeed: 2,
         transitionFastFinishMinRemaining: 0.18,
+        motionSyncEnabled: BirdProfile.animations.motionSync?.enabled === true,
+        motionSyncLandContactAt: BirdProfile.animations.motionSync?.landContactAt ?? 0.58,
+        motionSyncStartMotionAt: BirdProfile.animations.motionSync?.startMotionAt ?? 0.42,
+        motionSyncTimeScaleMax: BirdProfile.animations.motionSync?.syncTimeScaleMax ?? 1.22,
+        motionSyncLeadMargin: BirdProfile.animations.motionSync?.leadMargin ?? 0.08,
     };
     private _characterFolder: FolderApi | null = null;
     private _characterSettingsFolder: FolderApi | null = null;
     private _assetRequestId = 0;
+    private _lastAnimationState: HeroMotionAnimationState | null = null;
 
     constructor(initialProfile: CharacterProfile = BirdProfile) {
         super();
@@ -40,11 +46,11 @@ export class BirdHero extends Hero {
 
     override loadModel(object: any) {
         super.loadModel(object);
-        this._animationController.reset();
-        this._animationController.playRole("idle");
+        this._resumeAutoAnimation();
     }
 
     protected override updateCharacterAnimation(state: HeroMotionAnimationState, delta: number) {
+        this._lastAnimationState = state;
         if (this._preview.enabled) return;
         this._animationController.update(state, delta);
     }
@@ -79,6 +85,8 @@ export class BirdHero extends Hero {
             title: "Animation",
             expanded: true,
         });
+        const horizontalPose = this.confHero.animation.horizontal_pose;
+        const verticalPose = this.confHero.animation.vertical_pose;
         animationFolder.addInput(this.confHero.animation, "idle_speed", {
             label: "idle_speed",
             min: 0,
@@ -92,46 +100,6 @@ export class BirdHero extends Hero {
             min: 0,
             max: 1,
             step: 0.001,
-        }).on("change", () => {
-            this.refreshHeroMotionConfig(true);
-        });
-        animationFolder.addInput(this.confHero.animation, "turn_speed", {
-            label: "rotate",
-            min: 0.01,
-            max: 20,
-            step: 0.01,
-        }).on("change", () => {
-            this.refreshHeroMotionConfig(true);
-        });
-        animationFolder.addInput(this.confHero.animation, "turn_fast_speed", {
-            label: "fast_rotate",
-            min: 0.01,
-            max: 30,
-            step: 0.01,
-        }).on("change", () => {
-            this.refreshHeroMotionConfig(true);
-        });
-        animationFolder.addInput(this.confHero.animation, "turn_fast_angle", {
-            label: "fast_angle",
-            min: 0.01,
-            max: Math.PI,
-            step: 0.01,
-        }).on("change", () => {
-            this.refreshHeroMotionConfig(true);
-        });
-        animationFolder.addInput(this.confHero.animation, "bank_angle", {
-            label: "bank",
-            min: -1.2,
-            max: 1.2,
-            step: 0.01,
-        }).on("change", () => {
-            this.refreshHeroMotionConfig(true);
-        });
-        animationFolder.addInput(this.confHero.animation, "bank_smooth", {
-            label: "bank_smooth",
-            min: 0.01,
-            max: 20,
-            step: 0.01,
         }).on("change", () => {
             this.refreshHeroMotionConfig(true);
         });
@@ -216,26 +184,6 @@ export class BirdHero extends Hero {
                     desc: "Текущая высота над поверхностью из field/phi. Используется вместе с land_h, чтобы посадка не включалась в воздухе.",
                 },
                 {
-                    name: "rotate",
-                    desc: "Базовая скорость визуального разворота модели к фактическому velocity-вектору. Малые углы используют в основном это значение.",
-                },
-                {
-                    name: "fast_rotate",
-                    desc: "Максимальная скорость разворота при большом угле между текущим направлением модели и velocity-вектором.",
-                },
-                {
-                    name: "fast_angle",
-                    desc: "Угол в радианах, на котором разворот достигает fast_rotate. Чем меньше значение, тем раньше модель начинает разворачиваться быстро.",
-                },
-                {
-                    name: "bank",
-                    desc: "Максимальный визуальный крен модели при повороте. Отрицательное значение меняет сторону крена.",
-                },
-                {
-                    name: "bank_smooth",
-                    desc: "Скорость сглаживания крена. Больше значение быстрее догоняет целевой крен, меньше значение делает крен тяжелее и мягче.",
-                },
-                {
                     name: "state",
                     desc: "Текущее animation speed-state: idle, takeoff, fly или land. Это результат скорости и высоты, а не прямое состояние клавиш.",
                 },
@@ -266,6 +214,374 @@ export class BirdHero extends Hero {
             ],
         });
 
+        const proceduralMotionFolder = animationFolder.addFolder({
+            title: "Procedural motion",
+            expanded: false,
+        });
+        addConfigDescriptionList({
+            folder: proceduralMotionFolder,
+            expanded: false,
+            items: [
+                {
+                    name: "Horizontal / Vertical",
+                    desc: "Процедурная поза модели поверх текущих clips. Horizontal отвечает за yaw/bank от движения, Vertical — за pitch от подъёма и снижения.",
+                },
+            ],
+        });
+
+        const horizontalFolder = proceduralMotionFolder.addFolder({
+            title: "Horizontal",
+            expanded: true,
+        });
+        horizontalFolder.addInput(horizontalPose, "enabled", {
+            label: "enabled",
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        horizontalFolder.addInput(this.confHero.animation, "turn_speed", {
+            label: "rotate",
+            min: 0.01,
+            max: 20,
+            step: 0.01,
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        horizontalFolder.addInput(this.confHero.animation, "turn_fast_speed", {
+            label: "fast_rotate",
+            min: 0.01,
+            max: 30,
+            step: 0.01,
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        horizontalFolder.addInput(this.confHero.animation, "turn_fast_angle", {
+            label: "fast_angle",
+            min: 0.01,
+            max: Math.PI,
+            step: 0.01,
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        horizontalFolder.addInput(this.confHero.animation, "bank_angle", {
+            label: "bank",
+            min: -1.2,
+            max: 1.2,
+            step: 0.01,
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        horizontalFolder.addInput(this.confHero.animation, "bank_smooth", {
+            label: "bank_smooth",
+            min: 0.01,
+            max: 20,
+            step: 0.01,
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        horizontalFolder.addMonitor(motionRuntime, "yaw_source", {
+            label: "yaw_src",
+            readonly: true,
+        });
+        horizontalFolder.addMonitor(motionRuntime, "yaw_speed", {
+            label: "yaw_speed",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(3),
+        });
+        horizontalFolder.addMonitor(motionRuntime, "turn_angle", {
+            label: "turn_angle",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(3),
+        });
+        horizontalFolder.addMonitor(motionRuntime, "turn_speed", {
+            label: "turn_speed",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(3),
+        });
+        horizontalFolder.addMonitor(motionRuntime, "bank", {
+            label: "bank_now",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(3),
+        });
+        horizontalFolder.addMonitor(motionRuntime, "bank", {
+            label: "bank graph",
+            view: "graph",
+            min: -1.2,
+            max: 1.2,
+        });
+        addConfigDescriptionList({
+            folder: horizontalFolder,
+            expanded: false,
+            items: [
+                {
+                    name: "enabled",
+                    desc: "Включает процедурный горизонтальный разворот и крен модели от фактического velocity-вектора. Если выключено, yaw не пересчитывается, а bank плавно возвращается к 0.",
+                },
+                {
+                    name: "rotate",
+                    desc: "Базовая скорость визуального разворота модели к фактическому velocity-вектору. Малые углы используют в основном это значение.",
+                },
+                {
+                    name: "fast_rotate",
+                    desc: "Максимальная скорость разворота при большом угле между текущим направлением модели и velocity-вектором.",
+                },
+                {
+                    name: "fast_angle",
+                    desc: "Угол в радианах, на котором разворот достигает fast_rotate. Чем меньше значение, тем раньше модель начинает разворачиваться быстро.",
+                },
+                {
+                    name: "bank",
+                    desc: "Максимальный визуальный крен модели при повороте. Отрицательное значение меняет сторону крена.",
+                },
+                {
+                    name: "bank_smooth",
+                    desc: "Скорость сглаживания крена. Больше значение быстрее догоняет целевой крен, меньше значение делает крен тяжелее и мягче.",
+                },
+                {
+                    name: "yaw_src / yaw_speed / turn_angle / bank_now",
+                    desc: "Debug текущего источника разворота, скорости yaw, остаточного угла до цели и фактического крена модели.",
+                },
+            ],
+        });
+
+        const verticalFolder = proceduralMotionFolder.addFolder({
+            title: "Vertical",
+            expanded: true,
+        });
+        verticalFolder.addInput(verticalPose, "enabled", {
+            label: "enabled",
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        verticalFolder.addInput(verticalPose, "up_angle", {
+            label: "pitch_up",
+            min: -1.2,
+            max: 1.2,
+            step: 0.01,
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        verticalFolder.addInput(verticalPose, "down_angle", {
+            label: "pitch_down",
+            min: -1.2,
+            max: 1.2,
+            step: 0.01,
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        verticalFolder.addInput(verticalPose, "full_v", {
+            label: "pitch_v",
+            min: 0.001,
+            max: 8,
+            step: 0.001,
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        verticalFolder.addInput(verticalPose, "in_t", {
+            label: "pitch_in",
+            min: 0.001,
+            max: 2,
+            step: 0.001,
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        verticalFolder.addInput(verticalPose, "out_t", {
+            label: "pitch_out",
+            min: 0.001,
+            max: 3,
+            step: 0.001,
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        verticalFolder.addInput(verticalPose, "ground_h", {
+            label: "pitch_ground_h",
+            min: 0,
+            max: 3,
+            step: 0.001,
+        }).on("change", () => {
+            this.refreshHeroMotionConfig(true);
+        });
+        verticalFolder.addMonitor(motionRuntime, "vertical_speed", {
+            label: "vertical_v",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(3),
+        });
+        verticalFolder.addMonitor(motionRuntime, "pitch_v01", {
+            label: "pitch_k",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(3),
+        });
+        verticalFolder.addMonitor(motionRuntime, "pitch_target", {
+            label: "pitch_t",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(3),
+        });
+        verticalFolder.addMonitor(motionRuntime, "pitch", {
+            label: "pitch_now",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(3),
+        });
+        verticalFolder.addMonitor(motionRuntime, "pitch", {
+            label: "pitch graph",
+            view: "graph",
+            min: -1.2,
+            max: 1.2,
+        });
+        verticalFolder.addMonitor(motionRuntime, "pitch_ground", {
+            label: "ground_k",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(3),
+        });
+        addConfigDescriptionList({
+            folder: verticalFolder,
+            expanded: false,
+            items: [
+                {
+                    name: "enabled",
+                    desc: "Включает процедурный вертикальный наклон модели от фактической vertical_v. Это не переключает clips, а добавляет позу поверх текущей анимации.",
+                },
+                {
+                    name: "pitch_up / pitch_down",
+                    desc: "Максимальные углы модели при подъёме и снижении. Для Bird обычно pitch_up отрицательный, а pitch_down положительный.",
+                },
+                {
+                    name: "pitch_v / pitch_k",
+                    desc: "Вертикальная скорость полного наклона и текущий множитель: pitch_k = abs(vertical_v) / pitch_v.",
+                },
+                {
+                    name: "pitch_in / pitch_out",
+                    desc: "Время входа в наклон и время возврата к горизонту. Вход обычно быстрее, выход мягче.",
+                },
+                {
+                    name: "pitch_ground_h / ground_k",
+                    desc: "Защита у поверхности: при снижении down-pitch гасится от land_h до pitch_ground_h, чтобы нормаль земли оставалась приоритетом.",
+                },
+                {
+                    name: "vertical_v / pitch_t / pitch_now",
+                    desc: "Debug: вертикальная скорость, целевой процедурный угол и фактический сглаженный угол модели.",
+                },
+            ],
+        });
+
+        const formatSeconds = (v: number) => Number.isFinite(Number(v)) ? Number(v).toFixed(2) : "inf";
+        const motionSyncFolder = folder.addFolder({
+            title: "Motion sync",
+            expanded: true,
+        });
+        motionSyncFolder.addInput(this._characterSettings, "motionSyncEnabled", {
+            label: "sync",
+        }).on("change", () => {
+            this._syncAnimationControllerSettings();
+            this._saveCharacterAnimationSettings();
+        });
+        motionSyncFolder.addInput(this._characterSettings, "motionSyncLandContactAt", {
+            label: "land_at",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        }).on("change", () => {
+            this._syncAnimationControllerSettings();
+            this._saveCharacterAnimationSettings();
+        });
+        motionSyncFolder.addInput(this._characterSettings, "motionSyncStartMotionAt", {
+            label: "start_at",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        }).on("change", () => {
+            this._syncAnimationControllerSettings();
+            this._saveCharacterAnimationSettings();
+        });
+        motionSyncFolder.addInput(this._characterSettings, "motionSyncTimeScaleMax", {
+            label: "max_scale",
+            min: 1,
+            max: 3,
+            step: 0.01,
+        }).on("change", () => {
+            this._syncAnimationControllerSettings();
+            this._saveCharacterAnimationSettings();
+        });
+        motionSyncFolder.addInput(this._characterSettings, "motionSyncLeadMargin", {
+            label: "lead_margin",
+            min: 0,
+            max: 2,
+            step: 0.01,
+        }).on("change", () => {
+            this._syncAnimationControllerSettings();
+            this._saveCharacterAnimationSettings();
+        });
+        motionSyncFolder.addMonitor(motionRuntime, "landing_predicted", {
+            label: "predict_land",
+            readonly: true,
+        });
+        motionSyncFolder.addMonitor(motionRuntime, "time_to_land", {
+            label: "time_to_land",
+            readonly: true,
+            format: formatSeconds,
+        });
+        motionSyncFolder.addMonitor(motionRuntime, "time_to_idle", {
+            label: "time_to_idle",
+            readonly: true,
+            format: formatSeconds,
+        });
+        motionSyncFolder.addMonitor(animationRuntime, "sync_landing", {
+            label: "sync_land",
+            readonly: true,
+        });
+        motionSyncFolder.addMonitor(animationRuntime, "sync_land_duration", {
+            label: "land_len",
+            readonly: true,
+            format: formatSeconds,
+        });
+        motionSyncFolder.addMonitor(animationRuntime, "sync_land_lead", {
+            label: "land_lead",
+            readonly: true,
+            format: formatSeconds,
+        });
+        motionSyncFolder.addMonitor(animationRuntime, "sync_active_remain", {
+            label: "loop_left",
+            readonly: true,
+            format: formatSeconds,
+        });
+        motionSyncFolder.addMonitor(animationRuntime, "sync_scale", {
+            label: "sync_scale",
+            readonly: true,
+            format: (v: number) => Number(v || 0).toFixed(2),
+        });
+        addConfigDescriptionList({
+            folder: motionSyncFolder,
+            expanded: false,
+            items: [
+                {
+                    name: "sync",
+                    desc: "Включает раннюю подготовку land по прогнозу движения. Физика только отдаёт time_to_land, клип выбирает CharacterAnimationController.",
+                },
+                {
+                    name: "land_at",
+                    desc: "Нормализованная точка land-клипа, где ожидается касание поверхности. 0.58 значит контакт примерно на 58% длины land.",
+                },
+                {
+                    name: "start_at",
+                    desc: "Нормализованная точка takeoff-клипа, от которой в будущем можно синхронизировать старт физического движения вперёд.",
+                },
+                {
+                    name: "max_scale",
+                    desc: "Максимальное мягкое ускорение текущего loop-а, если до земли осталось меньше, чем loop_left + land_lead.",
+                },
+                {
+                    name: "lead_margin",
+                    desc: "Дополнительный запас в секундах для раннего решения о pending land.",
+                },
+                {
+                    name: "time_to_land",
+                    desc: "Прогноз HeroMotion: через сколько секунд текущая высота дойдёт до land_h при текущей вертикальной скорости и gravity.",
+                },
+                {
+                    name: "loop_left / land_lead",
+                    desc: "Контроллер сравнивает остаток текущего loop-а и lead land-клипа с time_to_land, чтобы не запускать лишний fly loop перед посадкой.",
+                },
+            ],
+        });
+
         const previewFolder = folder.addFolder({
             title: "Animation preview",
             expanded: true,
@@ -276,7 +592,7 @@ export class BirdHero extends Hero {
             if (this._preview.enabled) {
                 this._playPreviewClip();
             } else {
-                this._animationController.reset();
+                this._resumeAutoAnimation();
             }
         });
         previewFolder.addInput(this._preview, "clip", {
@@ -294,9 +610,15 @@ export class BirdHero extends Hero {
         });
         previewFolder.addButton({ title: "resume auto" }).on("click", () => {
             this._preview.enabled = false;
-            this._animationController.reset();
+            this._resumeAutoAnimation();
         });
 
+    }
+
+    private _resumeAutoAnimation() {
+        this._animationController.reset();
+        if (this._preview.enabled || !this._lastAnimationState) return;
+        this._animationController.update(this._lastAnimationState, 0);
     }
 
     private _playPreviewClip() {
@@ -350,6 +672,11 @@ export class BirdHero extends Hero {
             transitionFastFinishEnabled: false,
             transitionFastFinishSpeed: 2,
             transitionFastFinishMinRemaining: 0.18,
+            motionSyncEnabled: this._activeProfile.animations.motionSync?.enabled === true,
+            motionSyncLandContactAt: this._activeProfile.animations.motionSync?.landContactAt ?? 0.58,
+            motionSyncStartMotionAt: this._activeProfile.animations.motionSync?.startMotionAt ?? 0.42,
+            motionSyncTimeScaleMax: this._activeProfile.animations.motionSync?.syncTimeScaleMax ?? 1.22,
+            motionSyncLeadMargin: this._activeProfile.animations.motionSync?.leadMargin ?? 0.08,
         }, true);
         this._characterSettings.fade = this._activeProfile.animations.defaultFade ?? 0.35;
         this._characterSettings.transitionFastFinishEnabled = stored.transitionFastFinishEnabled === true;
@@ -365,6 +692,32 @@ export class BirdHero extends Hero {
             0,
             2,
         );
+        this._characterSettings.motionSyncEnabled = stored.motionSyncEnabled !== false
+            && this._activeProfile.animations.motionSync?.enabled === true;
+        this._characterSettings.motionSyncLandContactAt = this._readNumberInRange(
+            stored.motionSyncLandContactAt,
+            this._activeProfile.animations.motionSync?.landContactAt ?? 0.58,
+            0,
+            1,
+        );
+        this._characterSettings.motionSyncStartMotionAt = this._readNumberInRange(
+            stored.motionSyncStartMotionAt,
+            this._activeProfile.animations.motionSync?.startMotionAt ?? 0.42,
+            0,
+            1,
+        );
+        this._characterSettings.motionSyncTimeScaleMax = this._readNumberInRange(
+            stored.motionSyncTimeScaleMax,
+            this._activeProfile.animations.motionSync?.syncTimeScaleMax ?? 1.22,
+            1,
+            3,
+        );
+        this._characterSettings.motionSyncLeadMargin = this._readNumberInRange(
+            stored.motionSyncLeadMargin,
+            this._activeProfile.animations.motionSync?.leadMargin ?? 0.08,
+            0,
+            2,
+        );
         this._syncAnimationControllerSettings();
     }
 
@@ -374,6 +727,11 @@ export class BirdHero extends Hero {
             fastFinishEnabled: this._characterSettings.transitionFastFinishEnabled,
             fastFinishSpeed: this._characterSettings.transitionFastFinishSpeed,
             fastFinishMinRemaining: this._characterSettings.transitionFastFinishMinRemaining,
+            motionSyncEnabled: this._characterSettings.motionSyncEnabled,
+            motionSyncLandContactAt: this._characterSettings.motionSyncLandContactAt,
+            motionSyncStartMotionAt: this._characterSettings.motionSyncStartMotionAt,
+            motionSyncTimeScaleMax: this._characterSettings.motionSyncTimeScaleMax,
+            motionSyncLeadMargin: this._characterSettings.motionSyncLeadMargin,
         });
     }
 
@@ -382,6 +740,11 @@ export class BirdHero extends Hero {
             transitionFastFinishEnabled: this._characterSettings.transitionFastFinishEnabled,
             transitionFastFinishSpeed: this._characterSettings.transitionFastFinishSpeed,
             transitionFastFinishMinRemaining: this._characterSettings.transitionFastFinishMinRemaining,
+            motionSyncEnabled: this._characterSettings.motionSyncEnabled,
+            motionSyncLandContactAt: this._characterSettings.motionSyncLandContactAt,
+            motionSyncStartMotionAt: this._characterSettings.motionSyncStartMotionAt,
+            motionSyncTimeScaleMax: this._characterSettings.motionSyncTimeScaleMax,
+            motionSyncLeadMargin: this._characterSettings.motionSyncLeadMargin,
         });
     }
 

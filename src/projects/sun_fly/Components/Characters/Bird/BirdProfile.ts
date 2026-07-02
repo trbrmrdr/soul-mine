@@ -26,6 +26,15 @@ export const BirdProfile: CharacterProfile = {
         flyLongAfter: 4.8,
         fastSpeed01: 0.82,
         startRoleOnMove: true,
+        motionSync: {
+            enabled: true,
+            landRole: "land",
+            takeoffRole: "takeoff",
+            landContactAt: 0.58,
+            startMotionAt: 0.42,
+            syncTimeScaleMax: 1.22,
+            leadMargin: 0.08,
+        },
         rules: {
             idle: { loop: true, fade: 0.32 },
             takeoff: { loop: false, oneShot: true, interrupt: true, fade: 0.28, retriggerCooldown: 0.55 },

@@ -1705,6 +1705,10 @@ export class HeroCamera {
         this._tmpCollisionResponseTargetOffset
             .copy(collisionTarget)
             .sub(focus);
+        this._stabilizeCollisionResponseVelocityOnCollisionRelease(
+            this._tmpCollisionResponseTargetOffset,
+            constrained,
+        );
         const responseTime = this._getCollisionResponseTime();
         if (responseTime <= 0.000001) {
             this._collisionResponseOffset.copy(this._tmpCollisionResponseTargetOffset);
@@ -1745,7 +1749,7 @@ export class HeroCamera {
             return;
         }
 
-        const followTime = Math.max(0, this._readNumber(this.conf.cam_follow_t, 0));
+        const followTime = this._getFinalCameraFollowTime();
         if (followTime <= 0.000001) {
             this.posPhys.copy(target);
             this._finalCameraVelocity.set(0, 0, 0);
@@ -1753,6 +1757,33 @@ export class HeroCamera {
         }
 
         smoothDampVector3(this.posPhys, target, this._finalCameraVelocity, followTime, delta);
+    }
+
+    private _getFinalCameraFollowTime() {
+        const followTime = Math.max(0, this._readNumber(this.conf.cam_follow_t, 0));
+        if (!this.conf.collision.enable || (!this._collisionResponseActive && !this._wasCollisionTargetConstrained)) {
+            return followTime;
+        }
+
+        const responseTime = this._getCollisionResponseTime();
+        if (responseTime <= 0.000001) {
+            return followTime;
+        }
+
+        const collisionFollowFloor = MathUtils.clamp(responseTime * 0.5, 0.08, 0.24);
+        return Math.max(followTime, collisionFollowFloor);
+    }
+
+    private _stabilizeCollisionResponseVelocityOnCollisionRelease(targetOffset: Vector3, constrained: boolean) {
+        if (!this._collisionResponseActive || !this._wasCollisionTargetConstrained || constrained) return;
+
+        const targetDeltaY = targetOffset.y - this._collisionResponseOffset.y;
+        const velocityY = this._collisionResponseVelocity.y;
+        if (Math.abs(targetDeltaY) <= 0.000001 || Math.abs(velocityY) <= 0.000001) return;
+
+        if (Math.sign(targetDeltaY) === Math.sign(velocityY)) {
+            this._collisionResponseVelocity.y = 0;
+        }
     }
 
     private _stabilizeFinalCameraVelocityOnCollisionRelease(target: Vector3, constrained: boolean) {

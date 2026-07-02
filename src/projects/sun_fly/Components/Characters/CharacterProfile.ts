@@ -30,10 +30,21 @@ export type CharacterAnimationRule = {
     retriggerCooldown?: number;
 };
 
+export type CharacterMotionSyncProfile = {
+    enabled?: boolean;
+    landRole?: CharacterAnimationRole;
+    takeoffRole?: CharacterAnimationRole;
+    landContactAt?: number;
+    startMotionAt?: number;
+    syncTimeScaleMax?: number;
+    leadMargin?: number;
+};
+
 export type CharacterAnimationProfile = {
     defaultRole: CharacterAnimationRole;
     roleMap: CharacterAnimationMap;
     rules?: Partial<Record<CharacterAnimationRole, CharacterAnimationRule>>;
+    motionSync?: CharacterMotionSyncProfile;
     idleVariantEvery?: number;
     roleVariantEvery?: Partial<Record<CharacterAnimationRole, number>>;
     flyLongAfter?: number;

@@ -5,6 +5,7 @@ export type CharacterAnimationTarget = {
     setAction(name: string, fade?: number, reset?: boolean, loop?: boolean): void;
     setActionTimeScale?(scale: number): void;
     getActionState?(): CharacterAnimationActionState | null;
+    getActionDuration?(name: string): number | null;
 };
 
 export type CharacterAnimationActionState = {
@@ -25,6 +26,11 @@ export type CharacterAnimationTransitionOptions = {
     fastFinishEnabled?: boolean;
     fastFinishSpeed?: number;
     fastFinishMinRemaining?: number;
+    motionSyncEnabled?: boolean;
+    motionSyncLandContactAt?: number;
+    motionSyncStartMotionAt?: number;
+    motionSyncTimeScaleMax?: number;
+    motionSyncLeadMargin?: number;
 };
 
 export type CharacterAnimationRuntime = {
@@ -37,6 +43,12 @@ export type CharacterAnimationRuntime = {
     clip_time: number;
     clip_duration: number;
     time_scale: number;
+    sync_landing: number;
+    sync_time_to_land: number;
+    sync_land_lead: number;
+    sync_active_remain: number;
+    sync_land_duration: number;
+    sync_scale: number;
 };
 
 export class CharacterAnimationController {
@@ -49,10 +61,16 @@ export class CharacterAnimationController {
     private _lastTriggerAt = new Map<CharacterAnimationRole, number>();
     private _pending: PendingAnimation | null = null;
     private _lastActionCycleTime = 0;
+    private _lastMotionState: HeroMotionAnimationState | null = null;
     private _transitionOptions: Required<CharacterAnimationTransitionOptions> = {
         fastFinishEnabled: false,
         fastFinishSpeed: 1,
         fastFinishMinRemaining: 0.18,
+        motionSyncEnabled: true,
+        motionSyncLandContactAt: 0.58,
+        motionSyncStartMotionAt: 0.42,
+        motionSyncTimeScaleMax: 1.22,
+        motionSyncLeadMargin: 0.08,
     };
     private readonly _runtime: CharacterAnimationRuntime = {
         active_role: "",
@@ -64,6 +82,12 @@ export class CharacterAnimationController {
         clip_time: 0,
         clip_duration: 0,
         time_scale: 1,
+        sync_landing: 0,
+        sync_time_to_land: Infinity,
+        sync_land_lead: 0,
+        sync_active_remain: 0,
+        sync_land_duration: 0,
+        sync_scale: 1,
     };
 
     constructor(
@@ -84,6 +108,10 @@ export class CharacterAnimationController {
     setTransitionOptions(options: CharacterAnimationTransitionOptions) {
         const speed = Number(options.fastFinishSpeed);
         const minRemaining = Number(options.fastFinishMinRemaining);
+        const landContactAt = Number(options.motionSyncLandContactAt);
+        const startMotionAt = Number(options.motionSyncStartMotionAt);
+        const timeScaleMax = Number(options.motionSyncTimeScaleMax);
+        const leadMargin = Number(options.motionSyncLeadMargin);
         this._transitionOptions.fastFinishEnabled = options.fastFinishEnabled === true;
         this._transitionOptions.fastFinishSpeed = Number.isFinite(speed)
             ? Math.max(1, Math.min(8, speed))
@@ -91,6 +119,19 @@ export class CharacterAnimationController {
         this._transitionOptions.fastFinishMinRemaining = Number.isFinite(minRemaining)
             ? Math.max(0, Math.min(5, minRemaining))
             : 0.18;
+        this._transitionOptions.motionSyncEnabled = options.motionSyncEnabled !== false;
+        this._transitionOptions.motionSyncLandContactAt = Number.isFinite(landContactAt)
+            ? Math.max(0, Math.min(1, landContactAt))
+            : Math.max(0, Math.min(1, this._profile.motionSync?.landContactAt ?? 0.58));
+        this._transitionOptions.motionSyncStartMotionAt = Number.isFinite(startMotionAt)
+            ? Math.max(0, Math.min(1, startMotionAt))
+            : Math.max(0, Math.min(1, this._profile.motionSync?.startMotionAt ?? 0.42));
+        this._transitionOptions.motionSyncTimeScaleMax = Number.isFinite(timeScaleMax)
+            ? Math.max(1, Math.min(3, timeScaleMax))
+            : Math.max(1, Math.min(3, this._profile.motionSync?.syncTimeScaleMax ?? 1.22));
+        this._transitionOptions.motionSyncLeadMargin = Number.isFinite(leadMargin)
+            ? Math.max(0, Math.min(2, leadMargin))
+            : Math.max(0, Math.min(2, this._profile.motionSync?.leadMargin ?? 0.08));
     }
 
     getRuntime() {
@@ -103,6 +144,7 @@ export class CharacterAnimationController {
         this._roleElapsed = 0;
         this._time = 0;
         this._pending = null;
+        this._lastMotionState = null;
         this._lastActionCycleTime = 0;
         this._variantCursor.clear();
         this._lastTriggerAt.clear();
@@ -114,6 +156,7 @@ export class CharacterAnimationController {
         const dt = Math.max(0, delta);
         this._time += dt;
         this._roleElapsed += dt;
+        this._lastMotionState = state;
 
         if (this._pending) {
             this._updatePendingTarget(state);
@@ -162,7 +205,10 @@ export class CharacterAnimationController {
             return this._resolveGroundRole(state);
         }
 
-        if (state.landed && this._hasReadyRole("land")) return "land";
+        const landRole = this._getMotionSyncLandRole();
+        if (state.landed && this._hasReadyRole(landRole)) return landRole;
+        const syncedLandRole = this._resolveLandingSyncRole(state);
+        if (syncedLandRole) return syncedLandRole;
         if (state.takingOff && this._hasReadyRole("takeoff")) return "takeoff";
 
         if (!state.flying && !state.moving) {
@@ -210,7 +256,10 @@ export class CharacterAnimationController {
             return this._hasRole("idle") ? "idle" : this._profile.defaultRole;
         }
 
-        if (state.landed && this._hasReadyRole("land")) return "land";
+        const landRole = this._getMotionSyncLandRole();
+        if (state.landed && this._hasReadyRole(landRole)) return landRole;
+        const syncedLandRole = this._resolveLandingSyncRole(state);
+        if (syncedLandRole) return syncedLandRole;
         if (!isMoving) {
             return this._hasRole("idle") ? "idle" : this._profile.defaultRole;
         }
@@ -274,8 +323,8 @@ export class CharacterAnimationController {
 
     private _updatePendingTarget(state: HeroMotionAnimationState) {
         if (
-            this._pending?.role === "land"
-            && this._rule("land").oneShot === true
+            this._pending?.role === this._getMotionSyncLandRole()
+            && this._rule(this._pending.role).oneShot === true
             && !state.moving
             && !state.takingOff
             && !state.flying
@@ -371,6 +420,8 @@ export class CharacterAnimationController {
     }
 
     private _applyPendingFastFinish(state: CharacterAnimationActionState, duration: number, cycleTime: number) {
+        if (this._applyLandingSyncTimeScale(state, duration, cycleTime)) return;
+
         if (!this._pending || !state.loop || !this._transitionOptions.fastFinishEnabled) {
             this._target.setActionTimeScale?.(1);
             return;
@@ -395,6 +446,80 @@ export class CharacterAnimationController {
         this._target.setActionTimeScale?.(speed);
     }
 
+    private _resolveLandingSyncRole(state: HeroMotionAnimationState): CharacterAnimationRole | null {
+        if (!this._isMotionSyncEnabled()) return null;
+        if (!state.landingPredicted || !Number.isFinite(state.timeToLanding)) return null;
+        if (state.takingOff || state.airImpulse || state.rising) return null;
+
+        const role = this._getMotionSyncLandRole();
+        if (!this._hasReadyRole(role)) return null;
+
+        const action = this._target.getActionState?.() ?? null;
+        const activeRemaining = this._getActionRemaining(action);
+        const landLead = this._getLandLeadTime(role);
+        const leadMargin = this._transitionOptions.motionSyncLeadMargin;
+        return state.timeToLanding <= activeRemaining + landLead + leadMargin ? role : null;
+    }
+
+    private _applyLandingSyncTimeScale(
+        action: CharacterAnimationActionState,
+        duration: number,
+        cycleTime: number,
+    ) {
+        const motionState = this._lastMotionState;
+        if (!motionState || !this._pending || this._pending.role !== this._getMotionSyncLandRole()) return false;
+        if (!this._isMotionSyncEnabled() || !motionState.landingPredicted || !Number.isFinite(motionState.timeToLanding)) return false;
+
+        const landLead = this._getLandLeadTime(this._pending.role);
+        const activeRemaining = action.loop ? Math.max(0, duration - cycleTime) : this._getActionRemaining(action);
+        const desiredActiveTime = Math.max(0.04, motionState.timeToLanding - landLead);
+        const maxScale = this._transitionOptions.motionSyncTimeScaleMax;
+        const scale = activeRemaining > desiredActiveTime
+            ? Math.max(1, Math.min(maxScale, activeRemaining / desiredActiveTime))
+            : 1;
+
+        this._target.setActionTimeScale?.(scale);
+        this._runtime.sync_scale = scale;
+        return scale > 1.0001;
+    }
+
+    private _getMotionSyncLandRole(): CharacterAnimationRole {
+        return this._profile.motionSync?.landRole ?? "land";
+    }
+
+    private _isMotionSyncEnabled() {
+        return this._transitionOptions.motionSyncEnabled && this._profile.motionSync?.enabled === true;
+    }
+
+    private _getLandLeadTime(role: CharacterAnimationRole) {
+        const duration = this._getRoleDuration(role);
+        return duration * this._transitionOptions.motionSyncLandContactAt;
+    }
+
+    private _getRoleDuration(role: CharacterAnimationRole) {
+        const next = this._resolveClip(role, false);
+        if (next.clip) {
+            const duration = this._target.getActionDuration?.(next.clip);
+            if (Number.isFinite(duration) && Number(duration) > 0) return Number(duration);
+        }
+
+        const clips = this._profile.roleMap[role] ?? [];
+        for (const clip of clips) {
+            const duration = this._target.getActionDuration?.(clip);
+            if (Number.isFinite(duration) && Number(duration) > 0) return Number(duration);
+        }
+        return 0;
+    }
+
+    private _getActionRemaining(state: CharacterAnimationActionState | null) {
+        if (!state) return 0;
+        const duration = Math.max(0.0001, state.duration);
+        if (!state.loop) return Math.max(0, duration - state.time);
+
+        const cycleTime = state.time % duration;
+        return Math.max(0, duration - cycleTime);
+    }
+
     private _roleVariantEvery(role: CharacterAnimationRole) {
         const value = this._profile.roleVariantEvery?.[role];
         return Number.isFinite(value) && Number(value) > 0 ? Number(value) : Infinity;
@@ -410,5 +535,13 @@ export class CharacterAnimationController {
         this._runtime.clip_time = state?.time ?? 0;
         this._runtime.clip_duration = state?.duration ?? 0;
         this._runtime.time_scale = state?.timeScale ?? 1;
+        const syncRole = this._getMotionSyncLandRole();
+        const motionState = this._lastMotionState;
+        this._runtime.sync_time_to_land = motionState?.timeToLanding ?? Infinity;
+        this._runtime.sync_land_duration = this._getRoleDuration(syncRole);
+        this._runtime.sync_land_lead = this._getLandLeadTime(syncRole);
+        this._runtime.sync_active_remain = this._getActionRemaining(state);
+        this._runtime.sync_landing = this._isMotionSyncEnabled() && motionState?.landingPredicted ? 1 : 0;
+        this._runtime.sync_scale = state?.timeScale ?? this._runtime.sync_scale;
     }
 }
