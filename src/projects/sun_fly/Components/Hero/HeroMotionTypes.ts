@@ -144,11 +144,8 @@ export type HeroMotionConfig = {
         horizontal_pose: {
             enabled: boolean;
             z_strafe: boolean;
-            z_strafe_range: HeroMotionRange;
-            z_strafe_roll: number;
-            z_strafe_t: number;
-            z_strafe_curve: Curve4;
-            z_strafe_curve_preset: CurvePresetName;
+            z_strafe_hold_min: number;
+            z_strafe_release_t: number;
         };
         vertical_pose: {
             enabled: boolean;

@@ -7,7 +7,7 @@ import { CharacterProfile } from "../CharacterProfile";
 import { CharacterProfiles, getCharacterProfile } from "../CharacterProfiles";
 import AssetLoader_sf from "../../../AssetLoader_sf";
 import { options } from "../../../options";
-import { addConfigDescriptionList, addCustomBezierControl } from "../../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addCustomBezierControl, addMonitorList } from "../../../../../base/tweakpane/TweakpaneTools";
 
 export class BirdHero extends Hero {
     private _activeProfile: CharacterProfile = BirdProfile;
@@ -55,7 +55,7 @@ export class BirdHero extends Hero {
         this._animationController.update(state, delta);
     }
 
-    protected override initCharacterGUI(rootFolder: FolderApi) {
+    protected override initCharacterGUI(rootFolder: FolderApi): FolderApi | null {
         this._characterFolder = rootFolder.addFolder({
             title: "Character",
             expanded: true,
@@ -68,6 +68,7 @@ export class BirdHero extends Hero {
         });
 
         this._rebuildCharacterSettingsGUI();
+        return this._characterFolder;
     }
 
     private _rebuildCharacterSettingsGUI() {
@@ -77,7 +78,7 @@ export class BirdHero extends Hero {
         this._syncCharacterSettingsFromProfile();
 
         const folder = this._characterSettingsFolder = this._characterFolder.addFolder({
-            title: `${this._activeProfile.label} Settings`,
+            title: "Hero settings",
             expanded: true,
         });
 
@@ -109,41 +110,7 @@ export class BirdHero extends Hero {
         });
         addSeparator(animationFolder);
         const motionRuntime = this.getMotionAnimationRuntime();
-        animationFolder.addMonitor(motionRuntime, "state", {
-            label: "state",
-            readonly: true,
-        });
-        animationFolder.addMonitor(motionRuntime, "speed", {
-            label: "anim_speed",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(3),
-        });
-        animationFolder.addMonitor(motionRuntime, "height", {
-            label: "height",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(3),
-        });
-        addSeparator(animationFolder);
         const animationRuntime = this._animationController.getRuntime();
-        animationFolder.addMonitor(animationRuntime, "active_role", {
-            label: "role",
-            readonly: true,
-        });
-        animationFolder.addMonitor(animationRuntime, "pending_role", {
-            label: "pending",
-            readonly: true,
-        });
-        animationFolder.addMonitor(animationRuntime, "clip_time", {
-            label: "clip_t",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(2),
-        });
-        animationFolder.addMonitor(animationRuntime, "clip_duration", {
-            label: "clip_len",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(2),
-        });
-        addSeparator(animationFolder);
         animationFolder.addInput(this._characterSettings, "transitionFastFinishEnabled", {
             label: "fast_finish",
         }).on("change", () => {
@@ -168,11 +135,14 @@ export class BirdHero extends Hero {
             this._syncAnimationControllerSettings();
             this._saveCharacterAnimationSettings();
         });
-        addConfigDescriptionList({
+        const animationInfoFolder = addConfigDescriptionList({
             folder: animationFolder,
             expanded: false,
             model: motionRuntime,
             monitors: [
+                { key: "state", label: "state" },
+                { key: "speed", label: "anim_speed", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "height", label: "height", format: (v: number) => Number(v || 0).toFixed(3) },
                 { key: "speed", label: "anim_speed graph", view: "graph", min: 0, max: 6 },
             ],
             items: [
@@ -216,6 +186,16 @@ export class BirdHero extends Hero {
                     name: "min_remain",
                     desc: "Минимальный остаток loop-а в секундах. Если до конца осталось меньше, fast_finish не ускоряет клип.",
                 },
+            ],
+        });
+        addMonitorList({
+            folder: animationInfoFolder,
+            model: animationRuntime,
+            items: [
+                { key: "active_role", label: "role" },
+                { key: "pending_role", label: "pending" },
+                { key: "clip_time", label: "clip_t", format: (v: number) => Number(v || 0).toFixed(2) },
+                { key: "clip_duration", label: "clip_len", format: (v: number) => Number(v || 0).toFixed(2) },
             ],
         });
         // addSeparator(animationFolder);
@@ -299,40 +279,21 @@ export class BirdHero extends Hero {
         }).on("change", () => {
             this.refreshHeroMotionConfig(true);
         });
-        horizontalFolder.addInput(horizontalPose, "z_strafe_range", {
-            label: "z_strafe_range",
+        horizontalFolder.addInput(horizontalPose, "z_strafe_hold_min", {
+            label: "z_hold_min",
             min: 0,
-            max: 1,
-            step: 0.01,
-        }).on("change", () => {
-            this.refreshHeroMotionConfig(true);
-        });
-        horizontalFolder.addInput(horizontalPose, "z_strafe_roll", {
-            label: "z_strafe_roll",
-            min: -1.2,
             max: 1.2,
             step: 0.01,
         }).on("change", () => {
             this.refreshHeroMotionConfig(true);
         });
-        horizontalFolder.addInput(horizontalPose, "z_strafe_t", {
-            label: "z_strafe_t",
+        horizontalFolder.addInput(horizontalPose, "z_strafe_release_t", {
+            label: "z_release_t",
             min: 0.001,
-            max: 2,
+            max: 3,
             step: 0.001,
         }).on("change", () => {
             this.refreshHeroMotionConfig(true);
-        });
-        addCustomBezierControl({
-            folder: horizontalFolder,
-            model: horizontalPose as unknown as Record<string, any>,
-            curveKey: "z_strafe_curve",
-            presetKey: "z_strafe_curve_preset",
-            labelPreset: "z_strafe_curve",
-            labelCurve: "z_strafe_curve4",
-            onChange: () => {
-                this.refreshHeroMotionConfig(true);
-            },
         });
         addConfigDescriptionList({
             folder: horizontalFolder,
@@ -345,8 +306,9 @@ export class BirdHero extends Hero {
                 { key: "y_turn_speed", label: "y_turn_speed", format: (v: number) => Number(v || 0).toFixed(3) },
                 { key: "z_turn_now", label: "z_turn_now", format: (v: number) => Number(v || 0).toFixed(3) },
                 { key: "z_strafe_now", label: "z_strafe_now", format: (v: number) => Number(v || 0).toFixed(3) },
-                { key: "z_strafe_x", label: "z_strafe_x", format: (v: number) => Number(v || 0).toFixed(3) },
-                { key: "z_strafe_k", label: "z_strafe_k", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "z_strafe_raw_x", label: "z_strafe_raw", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "z_strafe_x", label: "z_hold_sign", format: (v: number) => Number(v || 0).toFixed(0) },
+                { key: "z_strafe_k", label: "z_hold_on", format: (v: number) => Number(v || 0).toFixed(0) },
                 { key: "z_roll_now", label: "z_roll_now", format: (v: number) => Number(v || 0).toFixed(3) },
                 { key: "z_roll_now", label: "z_roll graph", view: "graph", min: -0.6, max: 0.6 },
             ],
@@ -376,16 +338,20 @@ export class BirdHero extends Hero {
                     desc: "z_turn_t — время реакции Z-крена от Y-разворота, z_turn_curve — форма набора крена внутри z_turn_angle. Это не меняет скорость Y-поворота.",
                 },
                 {
-                    name: "z_strafe / z_strafe_range / z_strafe_roll / z_strafe_t",
-                    desc: "Удерживаемый Z-крен от боковой части управляющего input-вектора. z_strafe_range задаёт dead-zone и полный крен по z_strafe_k = abs(input.x) / length(input.xz). Поворот камеры сам по себе не включает этот крен.",
+                    name: "z_strafe",
+                    desc: "Hold-режим для бокового input. Не создаёт новый крен: пока A/D удерживается, запоминает максимальный z_turn_now, который уже появился от реального Y-разворота.",
                 },
                 {
-                    name: "z_strafe_curve / z_strafe_curve4",
-                    desc: "Форма реакции Z-крена от strafe-намерения внутри z_strafe_range. W+D или D удерживают крен, W и поворот камеры оставляют его выключенным.",
+                    name: "z_hold_min",
+                    desc: "Минимальный модуль z_turn_now, который можно захолдить. Нужен, чтобы не сохранять микродрожь вокруг нуля.",
                 },
                 {
-                    name: "y_src / y_speed / y_angle / z_strafe_k / z_roll_now",
-                    desc: "Debug внутри этого Info: источник Y-разворота, скорость/угол Y, боковая доля input-вектора, Z-крен от Y-turn, Z-крен от strafe и итоговый Z roll модели.",
+                    name: "z_release_t",
+                    desc: "Время плавного возврата held z_strafe_now к нулю после отпускания A/D или выключения бокового input.",
+                },
+                {
+                    name: "z_strafe_raw / z_hold_sign / z_hold_on",
+                    desc: "Debug внутри этого Info: raw — текущий боковой input (-1/0/1), sign — сохранённая сторона hold, on — удерживается ли крен выше z_hold_min.",
                 },
             ],
         });
@@ -560,71 +526,20 @@ export class BirdHero extends Hero {
         }).on("change", () => {
             this.refreshHeroMotionConfig(true);
         });
-        addSeparator(motionSyncFolder);
-        motionSyncFolder.addMonitor(motionRuntime, "landing_predicted", {
-            label: "predict_land",
-            readonly: true,
-        });
-        motionSyncFolder.addMonitor(motionRuntime, "landing_blocked", {
-            label: "blocked",
-            readonly: true,
-        });
-        motionSyncFolder.addMonitor(motionRuntime, "landing_source", {
-            label: "source",
-            readonly: true,
-        });
-        motionSyncFolder.addMonitor(motionRuntime, "landing_reason", {
-            label: "reason",
-            readonly: true,
-        });
-        motionSyncFolder.addMonitor(motionRuntime, "time_to_land", {
-            label: "time_to_land",
-            readonly: true,
-            format: formatSeconds,
-        });
-        motionSyncFolder.addMonitor(motionRuntime, "time_to_idle", {
-            label: "time_to_idle",
-            readonly: true,
-            format: formatSeconds,
-        });
-        motionSyncFolder.addMonitor(motionRuntime, "landing_flow_w", {
-            label: "flow_w",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(3),
-        });
-        motionSyncFolder.addMonitor(motionRuntime, "landing_capture_w", {
-            label: "capture_w",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(3),
-        });
-        addSeparator(motionSyncFolder);
-        motionSyncFolder.addMonitor(animationRuntime, "sync_landing", {
-            label: "sync_land",
-            readonly: true,
-        });
-        motionSyncFolder.addMonitor(animationRuntime, "sync_land_duration", {
-            label: "land_len",
-            readonly: true,
-            format: formatSeconds,
-        });
-        motionSyncFolder.addMonitor(animationRuntime, "sync_land_lead", {
-            label: "land_lead",
-            readonly: true,
-            format: formatSeconds,
-        });
-        motionSyncFolder.addMonitor(animationRuntime, "sync_active_remain", {
-            label: "loop_left",
-            readonly: true,
-            format: formatSeconds,
-        });
-        motionSyncFolder.addMonitor(animationRuntime, "sync_scale", {
-            label: "sync_scale",
-            readonly: true,
-            format: (v: number) => Number(v || 0).toFixed(2),
-        });
-        addConfigDescriptionList({
+        const motionSyncInfoFolder = addConfigDescriptionList({
             folder: motionSyncFolder,
             expanded: false,
+            model: motionRuntime,
+            monitors: [
+                { key: "landing_predicted", label: "predict_land" },
+                { key: "landing_blocked", label: "blocked" },
+                { key: "landing_source", label: "source" },
+                { key: "landing_reason", label: "reason" },
+                { key: "time_to_land", label: "time_to_land", format: formatSeconds },
+                { key: "time_to_idle", label: "time_to_idle", format: formatSeconds },
+                { key: "landing_flow_w", label: "flow_w", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "landing_capture_w", label: "capture_w", format: (v: number) => Number(v || 0).toFixed(3) },
+            ],
             items: [
                 {
                     name: "sync",
@@ -666,6 +581,17 @@ export class BirdHero extends Hero {
                     name: "loop_left / land_lead",
                     desc: "Контроллер сравнивает остаток текущего loop-а и lead land-клипа с time_to_land, чтобы не запускать лишний fly loop перед посадкой.",
                 },
+            ],
+        });
+        addMonitorList({
+            folder: motionSyncInfoFolder,
+            model: animationRuntime,
+            items: [
+                { key: "sync_landing", label: "sync_land" },
+                { key: "sync_land_duration", label: "land_len", format: formatSeconds },
+                { key: "sync_land_lead", label: "land_lead", format: formatSeconds },
+                { key: "sync_active_remain", label: "loop_left", format: formatSeconds },
+                { key: "sync_scale", label: "sync_scale", format: (v: number) => Number(v || 0).toFixed(2) },
             ],
         });
 

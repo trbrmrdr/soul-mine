@@ -169,6 +169,15 @@ export class HeroMotion {
         surface_v_y: 0,
         slope_acc: 0,
     };
+    private readonly _speedInfoRuntime = {
+        target_speed: 0,
+        input_speed: 0,
+        inertia_speed: 0,
+        self_speed: 0,
+        carrier_speed: 0,
+        effective_speed: 0,
+        speed01: 0,
+    };
 
     private readonly _debugVectorList: HeroMotionDebugVector[] = [
         { key: "input_target", vector: this._debugVectors.inputTarget, color: "#35b3ff", radius: 0.0014 },
@@ -227,6 +236,7 @@ export class HeroMotion {
         z_roll_now: 0,
         z_turn_now: 0,
         z_strafe_now: 0,
+        z_strafe_raw_x: 0,
         z_strafe_x: 0,
         z_strafe_k: 0,
         x_now: 0,
@@ -279,10 +289,14 @@ export class HeroMotion {
     private readonly _cameraMotionWorldPrepared = new Vector3();
 
     private _motionFolder: FolderApi | null = null;
+    private _fieldRootFolder: FolderApi | null = null;
     private _interactionFolder: FolderApi | null = null;
+    private _bodyFolder: FolderApi | null = null;
     private _nearFieldFolder: FolderApi | null = null;
     private _legacyMoveFolder: FolderApi | null = null;
     private _arcadeFlowFolder: FolderApi | null = null;
+    private _speedFolder: FolderApi | null = null;
+    private _worldModeFolder: FolderApi | null = null;
 
     private _fieldCurveControl: CustomBezierControl | null = null;
     private _jumpCurveControl: CustomBezierControl | null = null;
@@ -295,6 +309,8 @@ export class HeroMotion {
     private _modelBank = 0;
     private _modelTurnBank = 0;
     private _modelStrafeBank = 0;
+    private _modelStrafeHoldSign = 0;
+    private _modelStrafeChangingSide = false;
     private _modelPitch = 0;
     private _modelPitchTarget = 0;
     private _modelPitchGroundFactor = 1;
@@ -360,9 +376,13 @@ export class HeroMotion {
         this.refresh(false);
     }
 
-    initGUI(rootFolder: FolderApi) {
+    initGUI(rootFolder: FolderApi, worldModeFolder?: FolderApi) {
         this._motionFolder = rootFolder.addFolder({
-            title: "Motion",
+            title: "Character motion",
+            expanded: false,
+        });
+        const fieldRootFolder = this._fieldRootFolder = rootFolder.addFolder({
+            title: "Space field",
             expanded: false,
         });
 
@@ -373,8 +393,6 @@ export class HeroMotion {
             (target as any).addSeparator?.();
         };
 
-        this._motionFolder.addInput(this.conf, "can_fly", { label: "can_fly" }).on("change", onChange);
-        this._motionFolder.addInput(this.conf.surface, "align_h", { label: "align_h", min: 0.001, max: 8, step: 0.001 }).on("change", onChange);
         addConfigDescriptionList({
             folder: this._motionFolder,
             expanded: false,
@@ -382,14 +400,6 @@ export class HeroMotion {
                 {
                     name: "D",
                     desc: "Header-кнопка debug preview. Показывает surface probe и motion-векторы героя в сцене, состояние сохраняется в confHero.debug.motion.",
-                },
-                {
-                    name: "can_fly",
-                    desc: "Если true, герой в воздухе падает мягче и может делать повторный подъём.",
-                },
-                {
-                    name: "align_h",
-                    desc: "Высота (h), в пределах которой наклон героя плавно смешивается: у земли 100% нормали поверхности, выше h — 0%.",
                 },
             ],
         });
@@ -402,8 +412,71 @@ export class HeroMotion {
             onChange,
         });
 
-          const bodyFolder = this._motionFolder.addFolder({
-            title: "Body",
+        const capabilityFolder = this._motionFolder.addFolder({
+            title: "Capability",
+            expanded: false,
+        });
+        capabilityFolder.addInput(this.conf, "can_fly", { label: "can_fly" }).on("change", onChange);
+        capabilityFolder.addInput(this.conf.surface, "align_h", { label: "align_h", min: 0.001, max: 8, step: 0.001 }).on("change", onChange);
+        addConfigDescriptionList({
+            folder: capabilityFolder,
+            expanded: false,
+            items: [
+                {
+                    name: "can_fly",
+                    desc: "Временный capability-флаг птицы: разрешает воздушный повторный подъём и hover. Позже заменим на locomotion mode для разных персонажей.",
+                },
+                {
+                    name: "align_h",
+                    desc: "Высота (h), в пределах которой наклон героя плавно смешивается: у земли 100% нормали поверхности, выше h — 0%.",
+                },
+            ],
+        });
+
+        const speedFolder = this._speedFolder = this._motionFolder.addFolder({
+            title: "Speed",
+            expanded: true,
+        });
+        speedFolder.addInput(this.conf.field.arcade.move, "cruise_speed", { label: "cruise_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+        speedFolder.addInput(this.conf.field.arcade.move, "acc_time", { label: "acc_time", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
+        speedFolder.addInput(this.conf.field.arcade.move, "dec_time", { label: "dec_time", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
+        speedFolder.addInput(this.conf.field.arcade.move, "inertia_t", { label: "inertia_t", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
+        addConfigDescriptionList({
+            folder: speedFolder,
+            expanded: false,
+            model: this._speedInfoRuntime,
+            monitors: [
+                { key: "target_speed", label: "target", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "input_speed", label: "input", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "inertia_speed", label: "inertia", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "self_speed", label: "self", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "carrier_speed", label: "carrier", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "effective_speed", label: "effective", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "effective_speed", label: "effective graph", view: "graph", min: 0, max: 2 },
+                { key: "speed01", label: "speed01", format: (v: number) => Number(v || 0).toFixed(3) },
+            ],
+            items: [
+                {
+                    name: "cruise_speed",
+                    desc: "Целевая горизонтальная скорость собственного input-движения героя. Поле и MorphMesh только читают итоговую скорость, но не задают этот параметр.",
+                },
+                {
+                    name: "acc_time / dec_time",
+                    desc: "Время разгона к target и отпускания к нулю после снятия input. Эти значения сейчас используются основным ARCADE_FLOW движением.",
+                },
+                {
+                    name: "inertia_t",
+                    desc: "Время затухания накопленной горизонтальной инерции после реакции поля/контакта.",
+                },
+                {
+                    name: "target/input/self/carrier/effective",
+                    desc: "target — желаемая скорость от input; input — сглаженная команда; self — собственная скорость героя; carrier — скорость MorphMesh/WorldField; effective — self + carrier + environment.",
+                },
+            ],
+        });
+
+        const bodyFolder = this._bodyFolder = fieldRootFolder.addFolder({
+            title: "Body legacy",
             expanded: false,
         });
         bodyFolder.addInput(this.conf.body, "mass", { label: "mass", min: 0.01, max: 100, step: 0.001 }).on("change", onChange);
@@ -415,20 +488,22 @@ export class HeroMotion {
             items: [
                 {
                     name: "mass",
-                    desc: "Масса героя. Все силы пересчитываются через a=F/m.",
+                    desc: "Legacy-параметр тела для NEAR_FIELD. В ARCADE_FLOW почти не управляет ощущением веса птицы.",
                 },
                 {
                     name: "contact_t",
-                    desc: "Время сглаживания контактного ответа тела при входе в границу поля.",
+                    desc: "Legacy-время сглаживания контактного ответа NEAR_FIELD.",
                 },
                 {
                     name: "inertia_t",
-                    desc: "Время затухания инерционного горизонтального вектора.",
+                    desc: "Fallback legacy-инерция. В ARCADE_FLOW используется `Motion / Speed / inertia_t`.",
                 },
             ],
         });
+
+        this._initWorldModeGUI(worldModeFolder ?? this._motionFolder, onChange);
         
-        const fieldFolder = this._motionFolder.addFolder({
+        const fieldFolder = fieldRootFolder.addFolder({
             title: "Field",
             expanded: false,
         });
@@ -500,7 +575,7 @@ export class HeroMotion {
             ],
         });
 
-        this._nearFieldFolder = this._motionFolder.addFolder({
+        this._nearFieldFolder = fieldRootFolder.addFolder({
             title: "Near field legacy",
             expanded: false,
         });
@@ -530,37 +605,10 @@ export class HeroMotion {
             ],
         });
 
-        this._arcadeFlowFolder = this._motionFolder.addFolder({
+        this._arcadeFlowFolder = fieldRootFolder.addFolder({
             title: "Arcade flow",
             expanded: true,
         });
-        const arcadeMoveFolder = this._arcadeFlowFolder.addFolder({
-            title: "Arcade move",
-            expanded: false,
-        });
-        arcadeMoveFolder.addInput(this.conf.field.arcade.move, "cruise_speed", { label: "cruise_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
-        arcadeMoveFolder.addInput(this.conf.field.arcade.move, "acc_time", { label: "acc_time", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
-        arcadeMoveFolder.addInput(this.conf.field.arcade.move, "dec_time", { label: "dec_time", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
-        arcadeMoveFolder.addInput(this.conf.field.arcade.move, "inertia_t", { label: "inertia_t", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
-        addConfigDescriptionList({
-            folder: arcadeMoveFolder,
-            expanded: false,
-            items: [
-                {
-                    name: "cruise_speed",
-                    desc: "Горизонтальная скорость input-управления в ARCADE_FLOW. `speed_w` считается шире: input/inertia + carrier-speed пространства.",
-                },
-                {
-                    name: "acc_time / dec_time",
-                    desc: "Время разгона и отпускания arcade-скорости. Эти значения заменяют legacy Move acc/dec в режиме ARCADE_FLOW.",
-                },
-                {
-                    name: "inertia_t",
-                    desc: "Время затухания накопленной горизонтальной инерции в ARCADE_FLOW.",
-                },
-            ],
-        });
-
         const arcadeCaptureFolder = this._arcadeFlowFolder.addFolder({
             title: "Arcade capture",
             expanded: true,
@@ -697,13 +745,6 @@ export class HeroMotion {
             expanded: false,
         });
         this._legacyMoveFolder = moveFolder;
-        moveFolder.addInput(this.conf.move, "world_motion", {
-            label: "world_mode",
-            options: {
-                HERO_MOVE: "HERO_MOVE",
-                WORLD_SCROLL: "WORLD_SCROLL",
-            }
-        }).on("change", onChange);
         moveFolder.addInput(this.conf.move, "move_speed", { label: "move_speed", min: 0, step: 0.001 }).on("change", onChange);
         moveFolder.addInput(this.conf.move, "acc_time", { label: "acc_time", min: 0.001, max: 6, step: 0.001 }).on("change", onChange);
         moveFolder.addInput(this.conf.move, "dec_time", { label: "dec_time", min: 0.001, max: 6, step: 0.001 }).on("change", onChange);
@@ -712,20 +753,16 @@ export class HeroMotion {
             expanded: false,
             items: [
                 {
-                    name: "world_mode",
-                    desc: "Checkpoint режима: HERO_MOVE двигает героя, WORLD_SCROLL двигает поверхность как единый базовый поток.",
-                },
-                {
                     name: "move_speed",
-                    desc: "Максимальная горизонтальная скорость управляющего вектора.",
+                    desc: "Legacy-максимальная горизонтальная скорость управляющего вектора. В ARCADE_FLOW используется `Motion / Speed / cruise_speed`.",
                 },
                 {
                     name: "acc_time",
-                    desc: "Время разгона до целевой скорости при нажатых клавишах.",
+                    desc: "Legacy-время разгона до целевой скорости при нажатых клавишах.",
                 },
                 {
                     name: "dec_time",
-                    desc: "Время затухания скорости после отпускания клавиш.",
+                    desc: "Legacy-время затухания скорости после отпускания клавиш.",
                 },
             ],
         });
@@ -812,7 +849,7 @@ export class HeroMotion {
                 },
             ],
         });
-        this._interactionFolder = rootFolder.addFolder({
+        this._interactionFolder = this._motionFolder.addFolder({
             title: "Interaction",
             expanded: false,
         });
@@ -842,6 +879,31 @@ export class HeroMotion {
         this._syncControllerGuiVisibility();
     }
 
+    private _initWorldModeGUI(folder: FolderApi, onChange: () => void) {
+        this._worldModeFolder = folder;
+        folder.addInput(this.conf.move, "world_motion", {
+            label: "world_mode",
+            options: {
+                WORLD_SCROLL: "WORLD_SCROLL",
+                HERO_MOVE: "HERO_MOVE",
+            },
+        }).on("change", onChange);
+        addConfigDescriptionList({
+            folder,
+            expanded: false,
+            items: [
+                {
+                    name: "world_mode",
+                    desc: "WORLD_SCROLL двигает поверхность/пространство вокруг героя и подходит для MorphMesh speed тестов. HERO_MOVE двигает самого героя внутри мира.",
+                },
+                {
+                    name: "camera buttons",
+                    desc: "Кнопки Set Camera/Hero синхронизируют позицию камеры и героя после смены режима или ручного debug-перемещения.",
+                },
+            ],
+        });
+    }
+
     refresh(save = true) {
         this._normalizeConfigInPlace();
         this._fieldCurveControl?.sync();
@@ -854,6 +916,14 @@ export class HeroMotion {
     }
 
     private _syncControllerGuiVisibility() {
+        if (this._speedFolder) {
+            this._speedFolder.hidden = this.conf.field.controller !== "ARCADE_FLOW";
+            this._speedFolder.disabled = this.conf.field.controller !== "ARCADE_FLOW";
+        }
+        if (this._bodyFolder) {
+            this._bodyFolder.hidden = this.conf.field.controller !== "NEAR_FIELD";
+            this._bodyFolder.disabled = this.conf.field.controller !== "NEAR_FIELD";
+        }
         if (this._nearFieldFolder) {
             this._nearFieldFolder.hidden = this.conf.field.controller !== "NEAR_FIELD";
             this._nearFieldFolder.disabled = this.conf.field.controller !== "NEAR_FIELD";
@@ -1139,11 +1209,8 @@ export class HeroMotion {
                 horizontal_pose: {
                     enabled: true,
                     z_strafe: true,
-                    z_strafe_range: { min: 0.05, max: 1 },
-                    z_strafe_roll: -1.14,
-                    z_strafe_t: 0.316,
-                    z_strafe_curve: cloneCurve(CURVE_PRESETS.jump_arc),
-                    z_strafe_curve_preset: "jump_arc",
+                    z_strafe_hold_min: 0.05,
+                    z_strafe_release_t: 0.35,
                 },
                 vertical_pose: {
                     enabled: true,
@@ -1349,26 +1416,11 @@ export class HeroMotion {
                 if (horizontalPose.z_strafe != null) {
                     this.conf.animation.horizontal_pose.z_strafe = horizontalPose.z_strafe !== false;
                 }
-                if (horizontalPose.z_strafe_range != null) {
-                    this._applyRangeSource(this.conf.animation.horizontal_pose.z_strafe_range, horizontalPose.z_strafe_range);
+                if (horizontalPose.z_strafe_hold_min != null) {
+                    this.conf.animation.horizontal_pose.z_strafe_hold_min = Number(horizontalPose.z_strafe_hold_min);
                 }
-                if (horizontalPose.z_strafe_roll != null) {
-                    this.conf.animation.horizontal_pose.z_strafe_roll = Number(horizontalPose.z_strafe_roll);
-                }
-                if (horizontalPose.z_strafe_t != null) {
-                    this.conf.animation.horizontal_pose.z_strafe_t = Number(horizontalPose.z_strafe_t);
-                }
-                if (horizontalPose.z_strafe_curve != null) {
-                    this.conf.animation.horizontal_pose.z_strafe_curve = curveFromUnknown(
-                        horizontalPose.z_strafe_curve,
-                        this.conf.animation.horizontal_pose.z_strafe_curve,
-                    );
-                }
-                if (horizontalPose.z_strafe_curve_preset != null) {
-                    this.conf.animation.horizontal_pose.z_strafe_curve_preset = this._normalizePreset(horizontalPose.z_strafe_curve_preset);
-                    if (this.conf.animation.horizontal_pose.z_strafe_curve_preset !== "custom") {
-                        this.conf.animation.horizontal_pose.z_strafe_curve = cloneCurve(CURVE_PRESETS[this.conf.animation.horizontal_pose.z_strafe_curve_preset]);
-                    }
+                if (horizontalPose.z_strafe_release_t != null) {
+                    this.conf.animation.horizontal_pose.z_strafe_release_t = Number(horizontalPose.z_strafe_release_t);
                 }
             }
             if (source.animation.vertical_pose && typeof source.animation.vertical_pose === "object") {
@@ -1557,18 +1609,13 @@ export class HeroMotion {
         this.conf.animation.horizontal_pose = this.conf.animation.horizontal_pose ?? {
             enabled: true,
             z_strafe: true,
-            z_strafe_range: { min: 0.05, max: 1 },
-            z_strafe_roll: -1.14,
-            z_strafe_t: 0.316,
-            z_strafe_curve: cloneCurve(CURVE_PRESETS.jump_arc),
-            z_strafe_curve_preset: "jump_arc",
+            z_strafe_hold_min: 0.05,
+            z_strafe_release_t: 0.35,
         };
         this.conf.animation.horizontal_pose.enabled = this.conf.animation.horizontal_pose.enabled !== false;
         this.conf.animation.horizontal_pose.z_strafe = this.conf.animation.horizontal_pose.z_strafe !== false;
-        this.conf.animation.horizontal_pose.z_strafe_range = this._normalizeRange(this.conf.animation.horizontal_pose.z_strafe_range, 0.05, 1, 0, 1);
-        this.conf.animation.horizontal_pose.z_strafe_roll = Math.max(-1.2, Math.min(1.2, this._readNumber(this.conf.animation.horizontal_pose.z_strafe_roll, -1.14)));
-        this.conf.animation.horizontal_pose.z_strafe_t = Math.max(0.001, this._readNumber(this.conf.animation.horizontal_pose.z_strafe_t, 0.316));
-        this._normalizeCurveConfig(this.conf.animation.horizontal_pose as unknown as Record<string, any>, "z_strafe_curve", "z_strafe_curve_preset", CURVE_PRESETS.jump_arc);
+        this.conf.animation.horizontal_pose.z_strafe_hold_min = Math.max(0, Math.min(1.2, this._readNumber(this.conf.animation.horizontal_pose.z_strafe_hold_min, 0.05)));
+        this.conf.animation.horizontal_pose.z_strafe_release_t = Math.max(0.001, this._readNumber(this.conf.animation.horizontal_pose.z_strafe_release_t, 0.35));
         this.conf.animation.vertical_pose = this.conf.animation.vertical_pose ?? {
             enabled: true,
             x_up: -0.95,
@@ -1973,6 +2020,7 @@ export class HeroMotion {
             ? this._arcadeFlowDebug.flow_v.y
             : 0;
         this._fieldInfoRuntime.slope_acc = this._arcadeFlowDebug.slope_acc.length();
+        this._syncSpeedInfoRuntime();
 
         this._isGrounded = this._contactState.grounded;
         if (this._isGrounded) {
@@ -2045,7 +2093,18 @@ export class HeroMotion {
                 effectiveMoveVelocity: this._effectiveMoveVelocity,
             },
         );
+        this._syncSpeedInfoRuntime();
         return this._moveVelocity;
+    }
+
+    private _syncSpeedInfoRuntime() {
+        this._speedInfoRuntime.target_speed = this._desiredMoveVelocity.length();
+        this._speedInfoRuntime.input_speed = this._moveVelocity.length();
+        this._speedInfoRuntime.inertia_speed = this._inertiaVelocity.length();
+        this._speedInfoRuntime.self_speed = this._appliedMoveVelocity.length();
+        this._speedInfoRuntime.carrier_speed = this._surfaceFlowVelocity.length();
+        this._speedInfoRuntime.effective_speed = this._effectiveMoveVelocity.length();
+        this._speedInfoRuntime.speed01 = this._animationRuntime.speed01;
     }
 
     private _getSurfaceFlowVelocity(morphMesh: MorphMesh) {
@@ -2233,7 +2292,9 @@ export class HeroMotion {
             this._modelTurnAngle = 0;
             this._modelTurnBank += (0 - this._modelTurnBank) * bankBlend;
             this._modelStrafeBank += (0 - this._modelStrafeBank) * bankBlend;
-            this._modelBank = this._combineModelBank(this._modelTurnBank, this._modelStrafeBank);
+            this._modelStrafeHoldSign = 0;
+            this._modelStrafeChangingSide = false;
+            this._modelBank = this._clampModelBank(this._modelTurnBank);
             this._yawCommandVelocity.set(0, 0, 0);
             this._animationRuntime.y_speed = 0;
             this._animationRuntime.y_src = "disabled";
@@ -2242,6 +2303,7 @@ export class HeroMotion {
             this._animationRuntime.z_roll_now = this._modelBank;
             this._animationRuntime.z_turn_now = this._modelTurnBank;
             this._animationRuntime.z_strafe_now = this._modelStrafeBank;
+            this._animationRuntime.z_strafe_raw_x = 0;
             this._animationRuntime.z_strafe_x = 0;
             this._animationRuntime.z_strafe_k = 0;
             return;
@@ -2279,44 +2341,66 @@ export class HeroMotion {
             + this._effectiveMoveVelocity.z * this._effectiveMoveVelocity.z,
         );
         const inputX = Math.max(-1, Math.min(1, this._animationInputDir.x));
-        const inputZ = Math.max(-1, Math.min(1, this._animationInputDir.z));
-        const inputHorizontal = Math.min(1, Math.sqrt(inputX * inputX + inputZ * inputZ));
-        const strafe01 = horizontalSpeed > Math.max(0.0001, this._getAnimationIdleSpeed()) && inputHorizontal > 0.0001
-            ? Math.min(1, Math.abs(inputX) / inputHorizontal)
+        const strafeEnabled = horizontalPose.z_strafe !== false;
+        const strafeIntent = strafeEnabled
+            && horizontalSpeed > Math.max(0.0001, this._getAnimationIdleSpeed())
+            && Math.abs(inputX) > 0.0001
+            ? Math.sign(inputX)
             : 0;
-        const strafeRollT = evalCurve(horizontalPose.z_strafe_curve, this._rangeT(strafe01, horizontalPose.z_strafe_range));
-        const strafeRollTarget = horizontalPose.z_strafe === false
-            ? 0
-            : -Math.sign(inputX) * horizontalPose.z_strafe_roll * strafeRollT;
-        const strafeRollBlend = 1 - Math.exp(-safeDelta / horizontalPose.z_strafe_t);
-        this._modelStrafeBank += (strafeRollTarget - this._modelStrafeBank) * strafeRollBlend;
-        this._modelBank = this._combineModelBank(this._modelTurnBank, this._modelStrafeBank);
+        const holdMin = Math.max(0, horizontalPose.z_strafe_hold_min);
+        if (!strafeEnabled) {
+            this._modelStrafeBank = 0;
+            this._modelStrafeHoldSign = 0;
+            this._modelStrafeChangingSide = false;
+        } else if (strafeIntent === 0) {
+            const releaseBlend = 1 - Math.exp(-safeDelta / Math.max(0.001, horizontalPose.z_strafe_release_t));
+            this._modelStrafeBank += (0 - this._modelStrafeBank) * releaseBlend;
+            if (Math.abs(this._modelStrafeBank) <= 0.0001) {
+                this._modelStrafeBank = 0;
+            }
+            this._modelStrafeHoldSign = 0;
+            this._modelStrafeChangingSide = false;
+        } else {
+            const turnAbs = Math.abs(this._modelTurnBank);
+            const turnSign = Math.sign(this._modelTurnBank);
+            const holdAbs = Math.abs(this._modelStrafeBank);
+            const holdSign = Math.sign(this._modelStrafeBank);
+            this._modelStrafeHoldSign = strafeIntent;
+            if (turnAbs >= holdMin) {
+                if (holdAbs <= 0.0001) {
+                    this._modelStrafeBank = this._modelTurnBank;
+                    this._modelStrafeChangingSide = false;
+                } else if (this._modelStrafeChangingSide || turnSign !== holdSign) {
+                    this._modelStrafeChangingSide = true;
+                    const turnBlend = 1 - Math.exp(-safeDelta / Math.max(0.001, this.conf.animation.z_turn_t));
+                    this._modelStrafeBank += (this._modelTurnBank - this._modelStrafeBank) * turnBlend;
+                    if (Math.abs(this._modelStrafeBank - this._modelTurnBank) <= 0.0001) {
+                        this._modelStrafeBank = this._modelTurnBank;
+                        this._modelStrafeChangingSide = false;
+                    }
+                } else {
+                    if (turnAbs > holdAbs) {
+                        this._modelStrafeBank = this._modelTurnBank;
+                    }
+                }
+            }
+        }
+        this._modelBank = strafeEnabled && Math.abs(this._modelStrafeBank) > 0.000001
+            ? this._clampModelBank(this._modelStrafeBank)
+            : this._clampModelBank(this._modelTurnBank);
 
         this._animationRuntime.y_angle = this._modelTurnAngle;
         this._animationRuntime.y_turn_speed = this._modelYawRate;
         this._animationRuntime.z_roll_now = this._modelBank;
         this._animationRuntime.z_turn_now = this._modelTurnBank;
         this._animationRuntime.z_strafe_now = this._modelStrafeBank;
-        this._animationRuntime.z_strafe_x = inputX;
-        this._animationRuntime.z_strafe_k = strafe01;
+        this._animationRuntime.z_strafe_raw_x = strafeIntent;
+        this._animationRuntime.z_strafe_x = this._modelStrafeHoldSign;
+        this._animationRuntime.z_strafe_k = Math.abs(this._modelStrafeBank) >= holdMin ? 1 : 0;
     }
 
-    private _combineModelBank(turnBank: number, strafeBank: number) {
-        const turnAbs = Math.abs(turnBank);
-        const strafeAbs = Math.abs(strafeBank);
-        if (turnAbs <= 0.000001) return Math.max(-1.2, Math.min(1.2, strafeBank));
-        if (strafeAbs <= 0.000001) return Math.max(-1.2, Math.min(1.2, turnBank));
-
-        const turnSign = Math.sign(turnBank);
-        const strafeSign = Math.sign(strafeBank);
-        if (turnSign === strafeSign) {
-            return Math.max(-1.2, Math.min(1.2, turnSign * Math.max(turnAbs, strafeAbs)));
-        }
-
-        const mixed = turnAbs >= strafeAbs * 0.5
-            ? turnBank
-            : strafeBank + turnBank * 0.25;
-        return Math.max(-1.2, Math.min(1.2, mixed));
+    private _clampModelBank(bank: number) {
+        return Math.max(-1.2, Math.min(1.2, bank));
     }
 
     private _updateModelPitch(delta: number) {
@@ -2563,6 +2647,7 @@ export class HeroMotion {
         this._animationRuntime.idle_speed = idleSpeed;
         this._animationRuntime.moving = moving ? 1 : 0;
         this._animationRuntime.speed01 = speed01;
+        this._syncSpeedInfoRuntime();
         this._animationRuntime.grounded = animationGrounded ? 1 : 0;
         this._animationRuntime.landed = stoppedFlight ? 1 : 0;
         this._animationRuntime.left_ground = startedFlight ? 1 : 0;

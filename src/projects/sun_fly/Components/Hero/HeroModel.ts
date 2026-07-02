@@ -135,7 +135,7 @@ export class HeroModel {
         }
     ) {
         this._modelFolder = rootFolder.addFolder({
-            title: "Model",
+            title: "Model mount",
             expanded: false
         }).on("fold", () => {
             this._syncAxesVisible();
@@ -163,13 +163,9 @@ export class HeroModel {
             onChange: onDebugChange,
         });
 
-        const mountFolder = this._modelFolder.addFolder({
-            title: "Mount",
-            expanded: true
-        });
-        mountFolder.addInput(this.conf.mount, "position", { step: 0.01 }).on("change", onMountChange);
-        mountFolder.addInput(this.conf.mount, "rotation", { step: 0.01 }).on("change", onMountChange);
-        mountFolder.addInput(this.conf.mount, "scale", { min: 0.001, step: 0.01 }).on("change", onMountChange);
+        this._modelFolder.addInput(this.conf.mount, "position", { step: 0.01 }).on("change", onMountChange);
+        this._modelFolder.addInput(this.conf.mount, "rotation", { step: 0.01 }).on("change", onMountChange);
+        this._modelFolder.addInput(this.conf.mount, "scale", { min: 0.001, step: 0.01 }).on("change", onMountChange);
     }
 
     load(object: any) {

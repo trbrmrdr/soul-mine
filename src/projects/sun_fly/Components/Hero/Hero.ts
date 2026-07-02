@@ -290,17 +290,21 @@ export class Hero extends BaseHero {
             },
         });
 
-        this.initCharacterGUI(Hero.guiFolder);
-        this._heroCamera.initRootGUI(Hero.guiFolder, cameraGuiContext);
+        const characterFolder = this.initCharacterGUI(Hero.guiFolder) ?? Hero.guiFolder;
+        const worldModeFolder = Hero.guiFolder.addFolder({
+            title: "World Mode",
+            expanded: false,
+        });
+        this._heroCamera.initRootGUI(worldModeFolder, cameraGuiContext);
         this._heroAutoMotion.initGUI(Hero.guiFolder);
-        this._heroMotion.initGUI(Hero.guiFolder);
+        this._heroMotion.initGUI(Hero.guiFolder, worldModeFolder);
         this._heroCamera.initGUI(Hero.guiFolder, cameraGuiContext);
-        this._heroModel.initGUI(Hero.guiFolder, {
+        this._heroModel.initGUI(characterFolder, {
             onMountChange: this._changeModelMount,
         });
 
         this._lightFolder = Hero.guiFolder.addFolder({
-            title: "Light",
+            title: "Local light legacy",
             expanded: false
         });
         const onLightChange = () => {
@@ -318,6 +322,10 @@ export class Hero extends BaseHero {
                 {
                     name: "D",
                     desc: "Header-кнопка debug preview для point-light helpers. Состояние сохраняется в hero_debug_config.light.",
+                },
+                {
+                    name: "enable",
+                    desc: "Legacy-точечные источники вокруг героя. По умолчанию выключены, потому что основной свет должен жить в мире/сцене.",
                 },
             ],
         });
@@ -337,7 +345,9 @@ export class Hero extends BaseHero {
         this._syncDebugVisibility();
     }
 
-    protected initCharacterGUI(_rootFolder: FolderApi) { }
+    protected initCharacterGUI(_rootFolder: FolderApi): FolderApi | null {
+        return null;
+    }
 
     private _changeModelMount = () => {
         this._heroModel.refresh(true);

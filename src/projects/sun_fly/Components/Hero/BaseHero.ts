@@ -51,7 +51,7 @@ export class BaseHero extends Group {
     light_group: Group | null = null;
     light_group_help: Group | null = null;
     light_param = {
-        enable: true,
+        enable: false,
         plane: new Vector3(10, 5, 10),
         col: 3,
         colI: 2.6,

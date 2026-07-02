@@ -270,7 +270,7 @@ export class HeroCamera {
     }
 
     initRootGUI(rootFolder: FolderApi, context: HeroCameraGuiContext) {
-        rootFolder.addButton({ title: "setCamero to Hero" }).on("click", () => {
+        rootFolder.addButton({ title: "set Camera to Hero" }).on("click", () => {
             this.snapSceneCamera(context.getSceneCamera(), context.getFocusPoint());
         });
         rootFolder.addButton({ title: "set Hero to Camera" }).on("click", () => {
