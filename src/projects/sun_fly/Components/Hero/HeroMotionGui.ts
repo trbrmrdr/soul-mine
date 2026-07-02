@@ -11,6 +11,7 @@ type InitHeroMotionGuiArgs = {
     conf: HeroMotionConfig;
     fieldInfoRuntime: HeroMotionGuiRuntime;
     speedInfoRuntime: HeroMotionGuiRuntime;
+    animationRuntime: HeroMotionGuiRuntime;
     onChange: () => void;
 };
 
@@ -27,6 +28,7 @@ export type HeroMotionGuiHandles = {
     fieldCurveControl: CustomBezierControl;
     jumpCurveControl: CustomBezierControl;
     diveCurveControl: CustomBezierControl;
+    proceduralPoseCurveControls: CustomBezierControl[];
 };
 
 export function initHeroMotionGui({
@@ -35,6 +37,7 @@ export function initHeroMotionGui({
     conf,
     fieldInfoRuntime,
     speedInfoRuntime,
+    animationRuntime,
     onChange,
 }: InitHeroMotionGuiArgs): HeroMotionGuiHandles {
     const motionFolder = rootFolder.addFolder({
@@ -131,6 +134,8 @@ export function initHeroMotionGui({
             },
         ],
     });
+
+    const proceduralPoseCurveControls = initProceduralPoseGUI(motionFolder, conf, animationRuntime, onChange);
 
     const bodyFolder = fieldRootFolder.addFolder({
         title: "Body legacy",
@@ -546,7 +551,261 @@ export function initHeroMotionGui({
         fieldCurveControl,
         jumpCurveControl,
         diveCurveControl,
+        proceduralPoseCurveControls,
     };
+}
+
+function initProceduralPoseGUI(
+    motionFolder: FolderApi,
+    conf: HeroMotionConfig,
+    animationRuntime: HeroMotionGuiRuntime,
+    onChange: () => void,
+) {
+    const addSeparator = (target: FolderApi) => {
+        (target as any).addSeparator?.();
+    };
+    const controls: CustomBezierControl[] = [];
+    const poseFolder = motionFolder.addFolder({
+        title: "Procedural pose",
+        expanded: false,
+    });
+    const horizontalPose = conf.animation.horizontal_pose;
+    const verticalPose = conf.animation.vertical_pose;
+
+    const horizontalFolder = poseFolder.addFolder({
+        title: "Horizontal",
+        expanded: true,
+    });
+    horizontalFolder.addInput(horizontalPose, "enabled", {
+        label: "enabled",
+    }).on("change", onChange);
+    addSeparator(horizontalFolder);
+    horizontalFolder.addInput(conf.animation, "y_speed_range", {
+        label: "y_speed",
+        min: 0.01,
+        max: 30,
+        step: 0.01,
+    }).on("change", onChange);
+    horizontalFolder.addInput(conf.animation, "y_angle_range", {
+        label: "y_angle",
+        min: 0,
+        max: Math.PI,
+        step: 0.01,
+    }).on("change", onChange);
+    controls.push(addCustomBezierControl({
+        folder: horizontalFolder,
+        model: conf.animation as unknown as Record<string, any>,
+        curveKey: "y_curve",
+        presetKey: "y_curve_preset",
+        labelPreset: "y_curve",
+        labelCurve: "y_curve4",
+        onChange,
+    }));
+    addSeparator(horizontalFolder);
+    horizontalFolder.addInput(conf.animation, "z_turn_angle_range", {
+        label: "z_turn_angle",
+        min: 0,
+        max: Math.PI,
+        step: 0.01,
+    }).on("change", onChange);
+    horizontalFolder.addInput(conf.animation, "z_turn_roll", {
+        label: "z_turn_roll",
+        min: -1.2,
+        max: 1.2,
+        step: 0.01,
+    }).on("change", onChange);
+    horizontalFolder.addInput(conf.animation, "z_turn_t", {
+        label: "z_turn_t",
+        min: 0.001,
+        max: 2,
+        step: 0.001,
+    }).on("change", onChange);
+    controls.push(addCustomBezierControl({
+        folder: horizontalFolder,
+        model: conf.animation as unknown as Record<string, any>,
+        curveKey: "z_turn_curve",
+        presetKey: "z_turn_curve_preset",
+        labelPreset: "z_turn_curve",
+        labelCurve: "z_turn_curve4",
+        onChange,
+    }));
+    addSeparator(horizontalFolder);
+    horizontalFolder.addInput(horizontalPose, "z_roll_hold", {
+        label: "z_roll_hold",
+    }).on("change", onChange);
+    horizontalFolder.addInput(horizontalPose, "z_roll_hold_min", {
+        label: "z_hold_min",
+        min: 0,
+        max: 1.2,
+        step: 0.01,
+    }).on("change", onChange);
+    horizontalFolder.addInput(horizontalPose, "z_roll_release_t", {
+        label: "z_release_t",
+        min: 0.001,
+        max: 3,
+        step: 0.001,
+    }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: horizontalFolder,
+        expanded: false,
+        model: animationRuntime,
+        monitors: [
+            { key: "y_src", label: "y_src" },
+            { key: "y_speed", label: "y_speed", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "y_angle", label: "y_angle", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "y_turn_speed", label: "y_turn_speed", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "z_turn_now", label: "z_turn_now", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "z_roll_hold_now", label: "z_hold_now", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "z_roll_hold_raw_x", label: "z_hold_raw", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "z_roll_hold_x", label: "z_hold_sign", format: (v: number) => Number(v || 0).toFixed(0) },
+            { key: "z_roll_hold_k", label: "z_hold_on", format: (v: number) => Number(v || 0).toFixed(0) },
+            { key: "z_roll_now", label: "z_roll_now", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "z_roll_now", label: "z_roll graph", view: "graph", min: -0.6, max: 0.6 },
+        ],
+        items: [
+            {
+                name: "enabled",
+                desc: "Включает процедурный Y-разворот и Z-крен модели от фактического velocity-вектора. Если выключено, Y не пересчитывается, а Z возвращается к 0.",
+            },
+            {
+                name: "y_speed",
+                desc: "Interval-диапазон скорости Y-разворота. min — медленный поворот при малом угле, max — быстрый поворот при полном угле.",
+            },
+            {
+                name: "y_angle",
+                desc: "Interval-диапазон угла между текущим направлением и velocity-вектором. Ниже min скорость остаётся минимальной, на max достигается y_speed.max.",
+            },
+            {
+                name: "y_curve / y_curve4",
+                desc: "Форма реакции Y-разворота внутри y_angle: X — нормированный угол, Y — доля скорости между y_speed.min и y_speed.max.",
+            },
+            {
+                name: "z_turn_angle / z_turn_roll",
+                desc: "Z-крен от фактического Y-разворота к velocity-вектору. z_turn_angle задаёт диапазон угла Y-ошибки, z_turn_roll — максимальный Z-крен от этого разворота.",
+            },
+            {
+                name: "z_turn_t / z_turn_curve",
+                desc: "z_turn_t — время реакции live Z-крена от Y-разворота, z_turn_curve — форма набора крена внутри z_turn_angle.",
+            },
+            {
+                name: "z_roll_hold",
+                desc: "Hold-режим Z-крена. Он не создаёт новый крен и не дотягивает модель к peak: пока A/D удерживается, блокирует спад уже набранного roll к нулю.",
+            },
+            {
+                name: "z_hold_min",
+                desc: "Минимальный модуль z_turn_now, который можно захолдить. Это deadzone против микродрожи вокруг нуля.",
+            },
+            {
+                name: "z_release_t",
+                desc: "Время мягкого снятия удержанного Z-roll после отпускания A/D или пропажи бокового input. При смене A/D внутренний live-roll подхватывает текущий видимый угол, чтобы не стартовать из скрытого нуля.",
+            },
+            {
+                name: "z_hold_raw / z_hold_sign / z_hold_on",
+                desc: "Debug: raw/sign — удерживаемое боковое направление (-1/0/1), on — сейчас итоговый z_roll_now ограничен сохранённым peak.",
+            },
+        ],
+    });
+
+    const verticalFolder = poseFolder.addFolder({
+        title: "Vertical",
+        expanded: true,
+    });
+    verticalFolder.addInput(verticalPose, "enabled", {
+        label: "enabled",
+    }).on("change", onChange);
+    addSeparator(verticalFolder);
+    verticalFolder.addInput(verticalPose, "x_up", {
+        label: "x_up",
+        min: -1.2,
+        max: 1.2,
+        step: 0.01,
+    }).on("change", onChange);
+    verticalFolder.addInput(verticalPose, "x_down", {
+        label: "x_down",
+        min: -1.2,
+        max: 1.2,
+        step: 0.01,
+    }).on("change", onChange);
+    addSeparator(verticalFolder);
+    verticalFolder.addInput(verticalPose, "x_speed_range", {
+        label: "x_speed",
+        min: 0,
+        max: 8,
+        step: 0.001,
+    }).on("change", onChange);
+    controls.push(addCustomBezierControl({
+        folder: verticalFolder,
+        model: verticalPose as unknown as Record<string, any>,
+        curveKey: "x_curve",
+        presetKey: "x_curve_preset",
+        labelPreset: "x_curve",
+        labelCurve: "x_curve4",
+        onChange,
+    }));
+    addSeparator(verticalFolder);
+    verticalFolder.addInput(verticalPose, "x_in", {
+        label: "x_in",
+        min: 0.001,
+        max: 2,
+        step: 0.001,
+    }).on("change", onChange);
+    verticalFolder.addInput(verticalPose, "x_out", {
+        label: "x_out",
+        min: 0.001,
+        max: 3,
+        step: 0.001,
+    }).on("change", onChange);
+    verticalFolder.addInput(verticalPose, "x_ground_h", {
+        label: "x_ground_h",
+        min: 0,
+        max: 3,
+        step: 0.001,
+    }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: verticalFolder,
+        expanded: false,
+        model: animationRuntime,
+        monitors: [
+            { key: "vertical_speed", label: "x_vertical_v", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "x_k", label: "x_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "x_target", label: "x_target", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "x_now", label: "x_now", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "x_now", label: "x graph", view: "graph", min: -1.2, max: 1.2 },
+            { key: "x_ground_k", label: "x_ground_k", format: (v: number) => Number(v || 0).toFixed(3) },
+        ],
+        items: [
+            {
+                name: "enabled",
+                desc: "Включает процедурный X-наклон модели от фактической вертикальной скорости. Это не переключает clips, а добавляет позу поверх текущей анимации.",
+            },
+            {
+                name: "x_up / x_down",
+                desc: "Максимальные углы вокруг оси X: нос вверх при подъёме и нос вниз при снижении. Для Bird обычно x_up отрицательный, а x_down положительный.",
+            },
+            {
+                name: "x_speed / x_k",
+                desc: "Interval-диапазон вертикальной скорости. Ниже min X-наклон почти не включается, на max достигается полный x_up/x_down. x_k показывает результат после x_curve.",
+            },
+            {
+                name: "x_curve / x_curve4",
+                desc: "Форма реакции X-наклона: вертикальная скорость превращается в силу наклона между 0 и x_up/x_down. Время перехода задают x_in/x_out.",
+            },
+            {
+                name: "x_in / x_out",
+                desc: "Время входа в усиление наклона и время мягкого выхода/смены знака. При вверх-вниз модель идёт напрямую от текущего X к новому target через x_out.",
+            },
+            {
+                name: "x_ground_h / x_ground_k",
+                desc: "Защита у поверхности: при снижении X-наклон вниз гасится от land_h до x_ground_h, чтобы нормаль земли оставалась приоритетом.",
+            },
+            {
+                name: "x_vertical_v / x_target / x_now",
+                desc: "Debug: вертикальная скорость, целевой процедурный X-угол и фактический сглаженный X-угол модели.",
+            },
+        ],
+    });
+
+    return controls;
 }
 
 function initWorldModeGUI(folder: FolderApi, conf: HeroMotionConfig, onChange: () => void) {

@@ -3,15 +3,13 @@ import { FolderApi } from "tweakpane";
 
 import { options } from "../../options";
 import { objV3Get } from "../../../../helper/ThreeHelper";
-import { clamp01 } from "../../../../helper/Easing";
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { HeroInputPulseState } from "./BaseHero";
 import {
     CURVE_PRESETS,
     cloneCurve,
-    evalCurve,
 } from "../../../../base/tweakpane/MotionCurve";
-import { addConfigDebugToggle, addConfigDescriptionList, addCustomBezierControl, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
+import { CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
 import { createNearFieldResponseState, solveNearFieldResponse } from "../../Physics/NearFieldResponse";
 import {
     clearArcadeFlowDebugState,
@@ -32,9 +30,7 @@ import {
 import {
     applyHeroMotionConfig,
     createHeroMotionDefaultConfig,
-    heroMotionRangeT,
     normalizeHeroMotionConfigInPlace,
-    normalizeRange as normalizeHeroMotionRange,
     readNumber as readHeroMotionNumber,
 } from "./HeroMotionConfig";
 import {
@@ -47,6 +43,7 @@ import {
     createHeroMotionDebugVectorList,
     createHeroMotionDebugVectors,
 } from "./HeroMotionDebug";
+import { HeroProceduralPose } from "./HeroProceduralPose";
 import {
     GrassInteractionState,
     HeroCameraMotionState,
@@ -56,7 +53,6 @@ import {
     HeroMotionConfig,
     HeroMotionControlFrame,
     HeroMotionDebugVector,
-    HeroMotionRange,
     FieldControllerMode,
 } from "./HeroMotionTypes";
 
@@ -124,7 +120,6 @@ export class HeroMotion {
     private readonly _tmpRight = new Vector3();
     private readonly _tmpForward = new Vector3();
     private readonly _tmpMoveStep = new Vector3();
-    private readonly _yawCommandVelocity = new Vector3();
     private readonly _interactionState: GrassInteractionState = {
         position: new Vector3(),
         forward: new Vector3(0, 0, 1),
@@ -196,10 +191,10 @@ export class HeroMotion {
         y_src: "none",
         z_roll_now: 0,
         z_turn_now: 0,
-        z_strafe_now: 0,
-        z_strafe_raw_x: 0,
-        z_strafe_x: 0,
-        z_strafe_k: 0,
+        z_roll_hold_now: 0,
+        z_roll_hold_raw_x: 0,
+        z_roll_hold_x: 0,
+        z_roll_hold_k: 0,
         x_now: 0,
         x_target: 0,
         x_k: 0,
@@ -262,19 +257,9 @@ export class HeroMotion {
     private _fieldCurveControl: CustomBezierControl | null = null;
     private _jumpCurveControl: CustomBezierControl | null = null;
     private _diveCurveControl: CustomBezierControl | null = null;
+    private _proceduralPoseCurveControls: CustomBezierControl[] = [];
 
-    private _modelYaw = 0;
-    private _modelYawTarget = 0;
-    private _modelYawRate = 0;
-    private _modelTurnAngle = 0;
-    private _modelBank = 0;
-    private _modelTurnBank = 0;
-    private _modelStrafePeak = 0;
-    private _modelStrafeHoldSign = 0;
-    private _modelStrafeSessionActive = false;
-    private _modelPitch = 0;
-    private _modelPitchTarget = 0;
-    private _modelPitchGroundFactor = 1;
+    private readonly _proceduralPose = new HeroProceduralPose();
     private _lastInteractionSurfaceHeight = Number.NaN;
     private _lastTakeoffPressId = 0;
     private _nextAirJumpAt = 0;
@@ -344,6 +329,7 @@ export class HeroMotion {
             conf: this.conf,
             fieldInfoRuntime: this._fieldInfoRuntime,
             speedInfoRuntime: this._speedInfoRuntime,
+            animationRuntime: this._animationRuntime,
             onChange: () => {
                 this.refresh(true);
             },
@@ -361,6 +347,7 @@ export class HeroMotion {
         this._fieldCurveControl = gui.fieldCurveControl;
         this._jumpCurveControl = gui.jumpCurveControl;
         this._diveCurveControl = gui.diveCurveControl;
+        this._proceduralPoseCurveControls = gui.proceduralPoseCurveControls;
         this._syncControllerGuiVisibility();
     }
 
@@ -369,6 +356,7 @@ export class HeroMotion {
         this._fieldCurveControl?.sync();
         this._jumpCurveControl?.sync();
         this._diveCurveControl?.sync();
+        this._proceduralPoseCurveControls.forEach((control) => control.sync());
         this._syncControllerGuiVisibility();
         if (save) {
             this._saveConfig();
@@ -423,15 +411,15 @@ export class HeroMotion {
     }
 
     get modelYaw() {
-        return this._modelYaw;
+        return this._proceduralPose.yaw;
     }
 
     get modelBank() {
-        return this._modelBank;
+        return this._proceduralPose.bank;
     }
 
     get modelPitch() {
-        return this._modelPitch;
+        return this._proceduralPose.pitch;
     }
 
     get surfaceAlignQuaternion() {
@@ -524,8 +512,7 @@ export class HeroMotion {
         this._resolveFieldContact(heroPos, fieldSample, delta);
 
         this._updateSurfaceTilt(normal, surfaceHeight, heroPos.y, delta);
-        this._updateModelYaw(delta);
-        this._updateModelPitch(delta);
+        this._updateProceduralPose(delta);
         this._updateDebugVectors();
         this._updateAnimationState(delta);
 
@@ -542,9 +529,9 @@ export class HeroMotion {
     getGrassInteractionState(heroPos: Vector3) {
         const dpos = objV3Get(this.conf.interaction.dpos);
         this._interactionState.forward.set(
-            Math.sin(this._modelYaw),
+            Math.sin(this._proceduralPose.yaw),
             0,
-            Math.cos(this._modelYaw),
+            Math.cos(this._proceduralPose.yaw),
         );
 
         if (this._interactionState.forward.lengthSq() <= 0.000001) {
@@ -593,22 +580,8 @@ export class HeroMotion {
         normalizeHeroMotionConfigInPlace(this.conf);
     }
 
-    private _rangeT(value: number, range: HeroMotionRange) {
-        return heroMotionRangeT(value, range);
-    }
-
     private _readNumber(value: unknown, fallback: number) {
         return readHeroMotionNumber(value, fallback);
-    }
-
-    private _normalizeRange(
-        value: unknown,
-        fallbackMin: number,
-        fallbackMax: number,
-        minLimit = -Infinity,
-        maxLimit = Infinity,
-    ): HeroMotionRange {
-        return normalizeHeroMotionRange(value, fallbackMin, fallbackMax, minLimit, maxLimit);
     }
 
     private _saveConfig() {
@@ -1027,185 +1000,32 @@ export class HeroMotion {
         this._currentUp.copy(this._worldUp).applyQuaternion(this._surfaceAlignQuaternion).normalize();
     }
 
-    private _updateModelYaw(delta: number) {
-        const safeDelta = Math.max(0.0001, delta);
-        if (this.conf.animation.horizontal_pose?.enabled === false) {
-            const bankBlend = 1 - Math.exp(-safeDelta / this.conf.animation.z_turn_t);
-            this._modelYawTarget = this._modelYaw;
-            this._modelYawRate = 0;
-            this._modelTurnAngle = 0;
-            this._modelTurnBank += (0 - this._modelTurnBank) * bankBlend;
-            this._modelStrafePeak = 0;
-            this._modelStrafeHoldSign = 0;
-            this._modelStrafeSessionActive = false;
-            this._modelBank = this._clampModelBank(this._modelTurnBank);
-            this._yawCommandVelocity.set(0, 0, 0);
-            this._animationRuntime.y_speed = 0;
-            this._animationRuntime.y_src = "disabled";
-            this._animationRuntime.y_angle = 0;
-            this._animationRuntime.y_turn_speed = 0;
-            this._animationRuntime.z_roll_now = this._modelBank;
-            this._animationRuntime.z_turn_now = this._modelTurnBank;
-            this._animationRuntime.z_strafe_now = this._modelStrafePeak;
-            this._animationRuntime.z_strafe_raw_x = 0;
-            this._animationRuntime.z_strafe_x = 0;
-            this._animationRuntime.z_strafe_k = 0;
-            return;
-        }
+    private _updateProceduralPose(delta: number) {
+        const frame = this._proceduralPose.update({
+            conf: this.conf,
+            delta,
+            effectiveMoveVelocity: this._effectiveMoveVelocity,
+            inputDir: this._animationInputDir,
+            idleSpeed: this._getAnimationIdleSpeed(),
+            verticalSignal: this._verticalVelocity + this._lastJumpLiftV,
+            phi: Number(this._fieldInfoRuntime.phi) || 0,
+            landHeight: this._getAnimationLandHeight(),
+        });
 
-        const source = this._resolveModelYawCommand();
-        if (source !== "none") {
-            this._modelYawTarget = Math.atan2(this._yawCommandVelocity.x, this._yawCommandVelocity.z);
-        }
-
-        let deltaYaw = this._modelYawTarget - this._modelYaw;
-        while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
-        while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
-
-        const absYaw = Math.abs(deltaYaw);
-        const turnT = evalCurve(this.conf.animation.y_curve, this._rangeT(absYaw, this.conf.animation.y_angle_range));
-        const turnSpeed = this.conf.animation.y_speed_range.min
-            + (this.conf.animation.y_speed_range.max - this.conf.animation.y_speed_range.min) * turnT;
-        const maxStep = Math.max(0.0001, turnSpeed) * safeDelta;
-        const yawStep = Math.max(-maxStep, Math.min(maxStep, deltaYaw));
-        this._modelYaw += yawStep;
-        this._modelYawRate = yawStep / safeDelta;
-        this._modelTurnAngle = deltaYaw;
-
-        const turnRollT = evalCurve(this.conf.animation.z_turn_curve, this._rangeT(absYaw, this.conf.animation.z_turn_angle_range));
-        const bankTarget = source === "none" || absYaw <= 0.0001
-            ? 0
-            : -Math.sign(deltaYaw) * this.conf.animation.z_turn_roll * turnRollT;
-        const bankBlend = 1 - Math.exp(-safeDelta / this.conf.animation.z_turn_t);
-        this._modelTurnBank += (bankTarget - this._modelTurnBank) * bankBlend;
-
-        const horizontalPose = this.conf.animation.horizontal_pose;
-        const horizontalSpeed = Math.sqrt(
-            this._effectiveMoveVelocity.x * this._effectiveMoveVelocity.x
-            + this._effectiveMoveVelocity.z * this._effectiveMoveVelocity.z,
-        );
-        const inputX = Math.max(-1, Math.min(1, this._animationInputDir.x));
-        const strafeEnabled = horizontalPose.z_strafe !== false;
-        const strafeIntent = strafeEnabled
-            && horizontalSpeed > Math.max(0.0001, this._getAnimationIdleSpeed())
-            && Math.abs(inputX) > 0.0001
-            ? Math.sign(inputX)
-            : 0;
-        const holdMin = Math.max(0, horizontalPose.z_strafe_hold_min);
-        if (!strafeEnabled) {
-            this._modelStrafePeak = 0;
-            this._modelStrafeHoldSign = 0;
-            this._modelStrafeSessionActive = false;
-        } else if (strafeIntent === 0) {
-            const releaseBlend = 1 - Math.exp(-safeDelta / Math.max(0.001, horizontalPose.z_strafe_release_t));
-            this._modelStrafePeak += (0 - this._modelStrafePeak) * releaseBlend;
-            if (Math.abs(this._modelStrafePeak) <= 0.0001) {
-                this._modelStrafePeak = 0;
-            }
-            this._modelStrafeHoldSign = 0;
-            this._modelStrafeSessionActive = false;
-        } else {
-            const turnAbs = Math.abs(this._modelTurnBank);
-            if (!this._modelStrafeSessionActive || this._modelStrafeHoldSign !== strafeIntent) {
-                this._modelStrafeSessionActive = true;
-                this._modelStrafePeak = 0;
-            }
-            this._modelStrafeHoldSign = strafeIntent;
-            const bankTargetSign = Math.sign(bankTarget);
-            const canCapturePeak = bankTargetSign !== 0
-                && Math.sign(this._modelTurnBank) === bankTargetSign;
-            if (canCapturePeak && turnAbs >= holdMin && turnAbs > Math.abs(this._modelStrafePeak)) {
-                this._modelStrafePeak = this._modelTurnBank;
-            }
-        }
-        let nextBank = this._modelTurnBank;
-        if (strafeEnabled && Math.abs(this._modelStrafePeak) >= holdMin) {
-            const turnSign = Math.sign(this._modelTurnBank);
-            const peakSign = Math.sign(this._modelStrafePeak);
-            const sameSide = turnSign === 0 || turnSign === peakSign;
-            if (sameSide && Math.abs(this._modelTurnBank) < Math.abs(this._modelStrafePeak)) {
-                nextBank = this._modelStrafePeak;
-            }
-        }
-        this._modelBank = this._clampModelBank(nextBank);
-
-        this._animationRuntime.y_angle = this._modelTurnAngle;
-        this._animationRuntime.y_turn_speed = this._modelYawRate;
-        this._animationRuntime.z_roll_now = this._modelBank;
-        this._animationRuntime.z_turn_now = this._modelTurnBank;
-        this._animationRuntime.z_strafe_now = this._modelStrafePeak;
-        this._animationRuntime.z_strafe_raw_x = strafeIntent;
-        this._animationRuntime.z_strafe_x = this._modelStrafeHoldSign;
-        this._animationRuntime.z_strafe_k = Math.abs(this._modelStrafePeak) >= holdMin ? 1 : 0;
-    }
-
-    private _clampModelBank(bank: number) {
-        return Math.max(-1.2, Math.min(1.2, bank));
-    }
-
-    private _updateModelPitch(delta: number) {
-        const conf = this.conf.animation.vertical_pose;
-        const safeDelta = Math.max(0.0001, delta);
-        const verticalSignal = this._verticalVelocity + this._lastJumpLiftV;
-        const speedT = this._rangeT(Math.abs(verticalSignal), conf.x_speed_range);
-        const v01 = evalCurve(conf.x_curve, speedT);
-        let target = 0;
-        let groundFactor = 1;
-
-        if (conf.enabled && v01 > 0.0001) {
-            target = verticalSignal > 0
-                ? conf.x_up * v01
-                : conf.x_down * v01;
-
-            if (verticalSignal < 0) {
-                const landHeight = this._getAnimationLandHeight();
-                const groundH = Math.max(landHeight + 0.0001, conf.x_ground_h);
-                groundFactor = this._smooth01((Math.max(0, Number(this._fieldInfoRuntime.phi) || 0) - landHeight) / (groundH - landHeight));
-                target *= groundFactor;
-            }
-        }
-
-        this._modelPitchTarget = target;
-
-        const targetAbs = Math.abs(target);
-        const currentAbs = Math.abs(this._modelPitch);
-        const signFlip = target !== 0
-            && this._modelPitch !== 0
-            && Math.sign(target) !== Math.sign(this._modelPitch);
-        const entering = targetAbs > currentAbs && !signFlip;
-        const responseTime = entering ? conf.x_in : conf.x_out;
-        const blend = 1 - Math.exp(-safeDelta / Math.max(0.001, responseTime));
-        this._modelPitch += (this._modelPitchTarget - this._modelPitch) * blend;
-        if (Math.abs(this._modelPitch) < 0.000001 && Math.abs(this._modelPitchTarget) < 0.000001) {
-            this._modelPitch = 0;
-        }
-
-        this._modelPitchGroundFactor = groundFactor;
-        this._animationRuntime.x_now = this._modelPitch;
-        this._animationRuntime.x_target = this._modelPitchTarget;
-        this._animationRuntime.x_k = v01;
-        this._animationRuntime.x_ground_k = this._modelPitchGroundFactor;
-    }
-
-    private _resolveModelYawCommand() {
-        const minSpeed = this._getAnimationIdleSpeed();
-        this._yawCommandVelocity.copy(this._effectiveMoveVelocity);
-        this._yawCommandVelocity.y = 0;
-        if (this._yawCommandVelocity.length() > minSpeed) {
-            this._animationRuntime.y_speed = this._yawCommandVelocity.length();
-            this._animationRuntime.y_src = "velocity";
-            return "velocity";
-        }
-
-        this._yawCommandVelocity.set(0, 0, 0);
-        this._animationRuntime.y_speed = 0;
-        this._animationRuntime.y_src = "none";
-        return "none";
-    }
-
-    private _smooth01(value: number) {
-        const t = clamp01(value);
-        return t * t * (3 - 2 * t);
+        this._animationRuntime.y_angle = frame.yawAngle;
+        this._animationRuntime.y_turn_speed = frame.yawRate;
+        this._animationRuntime.y_speed = frame.yawSpeed;
+        this._animationRuntime.y_src = frame.yawSource;
+        this._animationRuntime.z_roll_now = frame.bank;
+        this._animationRuntime.z_turn_now = frame.turnBank;
+        this._animationRuntime.z_roll_hold_now = frame.rollHoldNow;
+        this._animationRuntime.z_roll_hold_raw_x = frame.rollHoldRawX;
+        this._animationRuntime.z_roll_hold_x = frame.rollHoldSign;
+        this._animationRuntime.z_roll_hold_k = frame.rollHoldOn;
+        this._animationRuntime.x_now = frame.pitch;
+        this._animationRuntime.x_target = frame.pitchTarget;
+        this._animationRuntime.x_k = frame.pitchK;
+        this._animationRuntime.x_ground_k = frame.pitchGroundK;
     }
 
     private _updateDebugVectors() {
@@ -1344,8 +1164,8 @@ export class HeroMotion {
         this._animationState.strafeLeft = this._animationInputDir.x < -0.001;
         this._animationState.strafeRight = this._animationInputDir.x > 0.001;
         const turnRoleSpeed = Math.max(0.15, this.conf.animation.y_speed_range.min * 0.35);
-        this._animationState.turnLeft = animationFlying && this._modelYawRate < -turnRoleSpeed;
-        this._animationState.turnRight = animationFlying && this._modelYawRate > turnRoleSpeed;
+        this._animationState.turnLeft = animationFlying && this._proceduralPose.yawRate < -turnRoleSpeed;
+        this._animationState.turnRight = animationFlying && this._proceduralPose.yawRate > turnRoleSpeed;
         this._animationState.landed = stoppedFlight;
         this._animationState.leftGround = startedFlight;
         this._animationState.moving = moving;

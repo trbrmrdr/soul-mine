@@ -143,9 +143,9 @@ export type HeroMotionConfig = {
         z_turn_curve_preset: CurvePresetName;
         horizontal_pose: {
             enabled: boolean;
-            z_strafe: boolean;
-            z_strafe_hold_min: number;
-            z_strafe_release_t: number;
+            z_roll_hold: boolean;
+            z_roll_hold_min: number;
+            z_roll_release_t: number;
         };
         vertical_pose: {
             enabled: boolean;

@@ -98,9 +98,9 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
             z_turn_curve_preset: "jump_arc",
             horizontal_pose: {
                 enabled: true,
-                z_strafe: true,
-                z_strafe_hold_min: 0.05,
-                z_strafe_release_t: 0.35,
+                z_roll_hold: true,
+                z_roll_hold_min: 0.05,
+                z_roll_release_t: 0.35,
             },
             vertical_pose: {
                 enabled: true,
@@ -303,14 +303,14 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
             if (horizontalPose.enabled != null) {
                 conf.animation.horizontal_pose.enabled = horizontalPose.enabled !== false;
             }
-            if (horizontalPose.z_strafe != null) {
-                conf.animation.horizontal_pose.z_strafe = horizontalPose.z_strafe !== false;
+            if (horizontalPose.z_roll_hold != null) {
+                conf.animation.horizontal_pose.z_roll_hold = horizontalPose.z_roll_hold !== false;
             }
-            if (horizontalPose.z_strafe_hold_min != null) {
-                conf.animation.horizontal_pose.z_strafe_hold_min = Number(horizontalPose.z_strafe_hold_min);
+            if (horizontalPose.z_roll_hold_min != null) {
+                conf.animation.horizontal_pose.z_roll_hold_min = Number(horizontalPose.z_roll_hold_min);
             }
-            if (horizontalPose.z_strafe_release_t != null) {
-                conf.animation.horizontal_pose.z_strafe_release_t = Number(horizontalPose.z_strafe_release_t);
+            if (horizontalPose.z_roll_release_t != null) {
+                conf.animation.horizontal_pose.z_roll_release_t = Number(horizontalPose.z_roll_release_t);
             }
         }
         if (source.animation.vertical_pose && typeof source.animation.vertical_pose === "object") {
@@ -498,14 +498,14 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     normalizeCurveConfig(conf.animation as unknown as Record<string, any>, "z_turn_curve", "z_turn_curve_preset", CURVE_PRESETS.jump_arc);
     conf.animation.horizontal_pose = conf.animation.horizontal_pose ?? {
         enabled: true,
-        z_strafe: true,
-        z_strafe_hold_min: 0.05,
-        z_strafe_release_t: 0.35,
+        z_roll_hold: true,
+        z_roll_hold_min: 0.05,
+        z_roll_release_t: 0.35,
     };
     conf.animation.horizontal_pose.enabled = conf.animation.horizontal_pose.enabled !== false;
-    conf.animation.horizontal_pose.z_strafe = conf.animation.horizontal_pose.z_strafe !== false;
-    conf.animation.horizontal_pose.z_strafe_hold_min = Math.max(0, Math.min(1.2, readNumber(conf.animation.horizontal_pose.z_strafe_hold_min, 0.05)));
-    conf.animation.horizontal_pose.z_strafe_release_t = Math.max(0.001, readNumber(conf.animation.horizontal_pose.z_strafe_release_t, 0.35));
+    conf.animation.horizontal_pose.z_roll_hold = conf.animation.horizontal_pose.z_roll_hold !== false;
+    conf.animation.horizontal_pose.z_roll_hold_min = Math.max(0, Math.min(1.2, readNumber(conf.animation.horizontal_pose.z_roll_hold_min, 0.05)));
+    conf.animation.horizontal_pose.z_roll_release_t = Math.max(0.001, readNumber(conf.animation.horizontal_pose.z_roll_release_t, 0.35));
     conf.animation.vertical_pose = conf.animation.vertical_pose ?? {
         enabled: true,
         x_up: -0.95,

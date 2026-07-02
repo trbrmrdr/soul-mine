@@ -4,12 +4,12 @@ import * as THREE from 'three';
 import { normalizeMorphMeshSurfaceConfig, windowModeToSize } from "../../config";
 import { addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
 import { monkeyPatch } from "../../../../helper/ShaderHelpers";
-import { Hero } from "../Hero/Hero";
 import options from "../../options";
 import { WorldField } from "../WorldField/WorldField";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 import { CustomPlaneGeometry, type CustomPlaneTransitionEdge } from "./CustomPlaneGeometry";
 
+type MorphMeshHeroLike = unknown;
 
 export class MorphMesh extends THREE.Group {
     get shaderMat() {
@@ -61,6 +61,12 @@ export class MorphMesh extends THREE.Group {
      saveConfig() {
         this._normalizeSurfaceConfigInPlace();
         options.Set('morphMesh_config', this.config);
+    }
+
+    applyMaterialConfig(force = false) {
+        this._materialConfigDirty = true;
+        this._applyShaderConfigToMaterials(force);
+        this.saveConfig();
     }
 
     private _normalizeSurfaceConfigInPlace(surface = this.config.surface) {
@@ -586,7 +592,7 @@ vec2 getSurfaceNormalStep() {
 
     tmpCameraPos = new Vector3()
 
-    prepareFrameState(elapsed: number, hero: Hero, camera: Camera, renderer: THREE.WebGLRenderer = this._prevRenderer) {
+    prepareFrameState(elapsed: number, hero: MorphMeshHeroLike, camera: Camera, renderer: THREE.WebGLRenderer = this._prevRenderer) {
         this._prevRenderer = renderer;
         this._ensureSurfaceLayout();
         this._setMeshesVisible(this.config.enable);
@@ -601,7 +607,7 @@ vec2 getSurfaceNormalStep() {
         });
     }
 
-    draw(renderer: THREE.WebGLRenderer, elapsed: number, hero: Hero, camera: Camera) {
+    draw(renderer: THREE.WebGLRenderer, elapsed: number, hero: MorphMeshHeroLike, camera: Camera) {
         this.prepareFrameState(elapsed, hero, camera, renderer);
     }
 

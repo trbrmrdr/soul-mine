@@ -339,7 +339,7 @@ export class BirdHero extends Hero {
                 },
                 {
                     name: "z_strafe",
-                    desc: "Hold-режим для бокового input. Не создаёт новый крен: пока A/D удерживается, запоминает максимальный z_turn_now, который уже появился от реального Y-разворота.",
+                    desc: "Hold-режим для бокового input. Не создаёт новый крен: пока A/D удерживается, запоминает signed peak от уже появившегося z_turn_now и ограничивает возврат к нулю.",
                 },
                 {
                     name: "z_hold_min",
@@ -351,7 +351,7 @@ export class BirdHero extends Hero {
                 },
                 {
                     name: "z_strafe_raw / z_hold_sign / z_hold_on",
-                    desc: "Debug внутри этого Info: raw — текущий боковой input (-1/0/1), sign — сохранённая сторона hold, on — удерживается ли крен выше z_hold_min.",
+                    desc: "Debug внутри этого Info: raw — текущий боковой input (-1/0/1), sign — удерживаемая кнопка, on — ограничивает ли signed peak возврат к нулю.",
                 },
             ],
         });

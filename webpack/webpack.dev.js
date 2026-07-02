@@ -3,8 +3,23 @@ const common = require('./webpack.common.js')
 const path = require('path');
 const webpack = require('webpack');
 
+const publicRoot = path.join(__dirname, './../public');
+const skyBoxLabRoot = path.resolve(__dirname, './../src/projects/sun_fly/Labs/SkyBoxLab');
 
-module.exports = merge(common, {
+const limitTsLoaderToBundle = (config) => {
+    for (const rule of config.module?.rules || []) {
+        if (String(rule.test) !== String(/\.tsx?$/)) continue;
+        rule.use = {
+            loader: 'ts-loader',
+            options: {
+                onlyCompileBundledFiles: true,
+            },
+        };
+    }
+    return config;
+};
+
+const config = merge(common, {
     mode: 'development',
 
     
@@ -17,7 +32,15 @@ module.exports = merge(common, {
         port: 3379,
         // disableHostCheck:true,
         static: {
-            directory: path.join(__dirname, './../public'),
+            directory: publicRoot,
+            watch: {
+                ignored: [
+                    path.join(publicRoot, 'skybox-lab.html'),
+                    path.join(publicRoot, 'skybox-lab.js'),
+                    path.join(publicRoot, 'skybox-lab.js.map'),
+                    path.join(publicRoot, 'skybox-lab.js.LICENSE.txt'),
+                ],
+            },
         },
         hot: false,
 
@@ -38,4 +61,13 @@ module.exports = merge(common, {
     optimization: {
         minimize: false,
     },
+    watchOptions: {
+        ignored: [
+            '**/node_modules/**',
+            `${skyBoxLabRoot}/**`,
+            path.join(publicRoot, 'skybox-lab.*'),
+        ],
+    },
 })
+
+module.exports = limitTsLoaderToBundle(config);
