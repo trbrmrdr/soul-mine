@@ -191,7 +191,7 @@ export function initHeroMotionGui({
     });
     addMotionGroupDebugToggle(speedFolder, "motion_cruise", "Cruise debug vectors");
     speedFolder.addInput(conf.motion.cruise, "base_speed", { label: "base_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
-    speedFolder.addInput(conf.motion.cruise, "max_speed", { label: "max_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+    speedFolder.addInput(conf.motion.cruise, "max_speed", { label: "max_speed", min: 0, max: 10, step: 0.001 }).on("change", onChange);
     speedFolder.addInput(conf.motion.cruise, "acc_time", { label: "acc_time", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
     speedFolder.addInput(conf.motion.cruise, "dec_time", { label: "dec_time", min: 0.001, max: 4, step: 0.001 }).on("change", onChange);
     motionCurveControls.push(addCustomBezierControl({
@@ -249,6 +249,37 @@ export function initHeroMotionGui({
             {
                 name: "debug colors",
                 desc: "Cruise: input_target #35b3ff, flow #b744ff, input #30e3ff, inertia #3afc78, applied #00f5b8, effective #00ffd5, env #7dd3fc, total #ffffff.",
+            },
+        ],
+    });
+
+    const boostFolder = motionFolder.addFolder({
+        title: "Boost",
+        expanded: false,
+    });
+    boostFolder.addInput(conf.boost, "double_tap_t", { label: "double_tap_t", min: 0.05, max: 1, step: 0.01 }).on("change", onChange);
+    boostFolder.addInput(conf.boost, "active_t", { label: "active_t", min: 0.1, max: 6, step: 0.01 }).on("change", onChange);
+    boostFolder.addInput(conf.boost, "speed_mul", { label: "speed_mul", min: 1, max: 4, step: 0.01 }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: boostFolder,
+        expanded: false,
+        model: speedInfoRuntime,
+        monitors: [
+            { key: "boost_t", label: "boost_t", format: (v: number) => Number(v || 0).toFixed(2) },
+            { key: "boost_k", label: "boost_k", format: (v: number) => Number(v || 0).toFixed(2) },
+        ],
+        items: [
+            {
+                name: "double_tap_t",
+                desc: "Окно двойного нажатия вперёд (KeyW/ArrowUp) в секундах. Второй тап внутри окна включает boost.",
+            },
+            {
+                name: "active_t",
+                desc: "Длительность boost после двойного тапа. Ctrl/down снимает boost сразу.",
+            },
+            {
+                name: "speed_mul",
+                desc: "Множитель cruise-скорости во время boost. Анимация при boost сразу берёт `fly_forward_fast` через fastIntent, не дожидаясь speed01.",
             },
         ],
     });
@@ -616,6 +647,8 @@ export function initHeroMotionGui({
     jumpFolder.addInput(conf.jump, "jump_up_t", { label: "jump_up_t", min: 0.01, max: 2, step: 0.001 }).on("change", onChange);
     jumpFolder.addInput(conf.jump, "jump_2_window_t", { label: "jump_window", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
     jumpFolder.addInput(conf.jump, "air_repeat_t", { label: "air_repeat", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
+    jumpFolder.addInput(conf.jump, "requires_shift", { label: "requires_shift" }).on("change", onChange);
+    jumpFolder.addInput(conf.jump, "ground_jump_visual_t", { label: "jump_visual_t", min: 0, max: 3, step: 0.01 }).on("change", onChange);
     const jumpCurveControl = addCustomBezierControl({
         folder: jumpFolder,
         model: conf.jump as unknown as Record<string, any>,
@@ -633,8 +666,25 @@ export function initHeroMotionGui({
             { key: "jump_window", label: "jump_window", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "jump_raw_v", label: "jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "jump_camera_v", label: "cam_jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "jump_requested", label: "jump_requested", format: (v: number) => Number(v || 0).toFixed(0) },
+            { key: "ground_jump", label: "ground_jump", format: (v: number) => Number(v || 0).toFixed(0) },
+            { key: "air_jump", label: "air_jump", format: (v: number) => Number(v || 0).toFixed(0) },
+            { key: "jump_visual_t", label: "jump_visual_t", format: (v: number) => Number(v || 0).toFixed(2) },
+            { key: "takeoff_anim_t", label: "takeoff_anim_t", format: (v: number) => Number(v || 0).toFixed(2) },
         ],
         items: [
+            {
+                name: "requires_shift",
+                desc: "Совместимость: если включено, Space требует Shift. Для Bird по умолчанию выключено — Space у земли всегда запускает jump/takeoff.",
+            },
+            {
+                name: "jump_visual_t",
+                desc: "Минимальное время удержания takeoff-сигнала после ground jump, чтобы jump/takeoff клип был виден от самой поверхности.",
+            },
+            {
+                name: "jump_requested / ground_jump / air_jump",
+                desc: "Debug: свежий запрос Space, активное визуальное окно наземного прыжка и активный воздушный импульс.",
+            },
             {
                 name: "jump_1_h",
                 desc: "Legacy/fallback высота первого ground jump. Для птицы стартовый подлёт сейчас задаёт общий `Character motion / Start / land_h`.",
@@ -704,6 +754,53 @@ export function initHeroMotionGui({
             },
         ],
     });
+    const landingFolder = motionFolder.addFolder({
+        title: "Landing assist",
+        expanded: false,
+    });
+    landingFolder.addInput(conf.landing, "assist_h", { label: "assist_h", min: 0, max: 5, step: 0.01 }).on("change", onChange);
+    landingFolder.addInput(conf.landing, "decel_t", { label: "decel_t", min: 0.01, max: 3, step: 0.01 }).on("change", onChange);
+    landingFolder.addInput(conf.landing, "drag_k", { label: "drag_k", min: 0, max: 10, step: 0.01 }).on("change", onChange);
+    landingFolder.addInput(conf.landing, "down_acc", { label: "down_acc", min: 0, max: 10, step: 0.01 }).on("change", onChange);
+    landingFolder.addInput(conf.landing, "cancel_speed", { label: "cancel_speed", min: 0, max: 3, step: 0.01 }).on("change", onChange);
+    landingFolder.addInput(conf.landing, "anti_bounce_t", { label: "anti_bounce_t", min: 0, max: 3, step: 0.01 }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: landingFolder,
+        expanded: false,
+        model: speedInfoRuntime,
+        monitors: [
+            { key: "land_assist", label: "land_assist", format: (v: number) => Number(v || 0).toFixed(0) },
+            { key: "land_brake", label: "land_brake", format: (v: number) => Number(v || 0).toFixed(0) },
+            { key: "anti_bounce_t", label: "anti_bounce_t", format: (v: number) => Number(v || 0).toFixed(2) },
+        ],
+        items: [
+            {
+                name: "assist_h",
+                desc: "Высота над поверхностью, ниже которой Ctrl/down означает команду посадки (brakeToLand). Выше — обычный dive/descent.",
+            },
+            {
+                name: "decel_t / drag_k",
+                desc: "Скорость гашения горизонтального движения при команде посадки: decel_t гасит управляющую скорость, drag_k — остаточную инерцию.",
+            },
+            {
+                name: "down_acc",
+                desc: "Дополнительное мягкое ускорение вниз при активной команде посадки у земли.",
+            },
+            {
+                name: "cancel_speed",
+                desc: "Если при команде посадки удерживается forward и скорость выше этого порога, торможение посадки снимается — игрок явно улетает.",
+            },
+            {
+                name: "anti_bounce_t",
+                desc: "После касания остаточная скорость не может сама вернуть полёт в течение этого времени. Явный Space/forward/boost снимает блокировку сразу.",
+            },
+            {
+                name: "land_assist / land_brake",
+                desc: "Debug: land_assist — Ctrl/down у земли активен; land_brake — торможение реально применяется в этом кадре.",
+            },
+        ],
+    });
+
     const interactionFolder = motionFolder.addFolder({
         title: "Interaction",
         expanded: false,
@@ -765,6 +862,70 @@ function initProceduralPoseGUI(
     });
     const horizontalPose = conf.animation.horizontal_pose;
     const verticalPose = conf.animation.vertical_pose;
+    const yzPose = conf.animation.yz_pose;
+
+    const yzFolder = poseFolder.addFolder({
+        title: "YZ damping",
+        expanded: true,
+    });
+    yzFolder.addInput(yzPose, "min_speed", { label: "min_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+    yzFolder.addInput(yzPose, "full_speed", { label: "full_speed", min: 0, max: 3, step: 0.001 }).on("change", onChange);
+    yzFolder.addInput(yzPose, "min_height", { label: "min_height", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+    yzFolder.addInput(yzPose, "full_height", { label: "full_height", min: 0, max: 3, step: 0.001 }).on("change", onChange);
+    yzFolder.addInput(yzPose, "takeoff_delay", { label: "takeoff_delay", min: 0, max: 2, step: 0.01 }).on("change", onChange);
+    yzFolder.addInput(yzPose, "in_t", { label: "in_t", min: 0.001, max: 2, step: 0.001 }).on("change", onChange);
+    yzFolder.addInput(yzPose, "out_t", { label: "out_t", min: 0.001, max: 2, step: 0.001 }).on("change", onChange);
+    controls.push(addCustomBezierControl({
+        folder: yzFolder,
+        model: yzPose as unknown as Record<string, any>,
+        curveKey: "curve",
+        presetKey: "curve_preset",
+        labelPreset: "curve",
+        labelCurve: "curve4",
+        onChange,
+    }));
+    addConfigDescriptionList({
+        folder: yzFolder,
+        expanded: false,
+        model: animationRuntime,
+        monitors: [
+            { key: "yz_speed_k", label: "yz_speed_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "yz_height_k", label: "yz_height_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "yz_takeoff_k", label: "yz_takeoff_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "yz_motion_k", label: "yz_motion_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "yz_motion_k", label: "yz_motion graph", view: "graph", min: 0, max: 1 },
+            { key: "y_angle_raw", label: "y_angle_raw", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "y_angle_final", label: "y_angle_final", format: (v: number) => Number(v || 0).toFixed(4) },
+            { key: "z_roll_raw", label: "z_roll_raw", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "z_roll_final", label: "z_roll_final", format: (v: number) => Number(v || 0).toFixed(3) },
+        ],
+        items: [
+            {
+                name: "yz_motion_k",
+                desc: "Итоговое гашение Y-разворота и Z-крена: yz_motion_k = speed_k * height_k * takeoff_k, сглаженное через in_t/out_t и curve. X-pitch не гасится: он отвечает за вверх/вниз, прыжок и пике.",
+            },
+            {
+                name: "min_speed / full_speed",
+                desc: "Диапазон горизонтальной скорости: ниже min Y/Z выключены, к full включаются полностью.",
+            },
+            {
+                name: "min_height / full_height",
+                desc: "Диапазон высоты над поверхностью: у земли Y/Z гасятся, к full_height работают полностью.",
+            },
+            {
+                name: "takeoff_delay",
+                desc: "Задержка после начала полёта: первые takeoff_delay секунд Y/Z остаются выключенными, затем включаются через in_t.",
+            },
+            {
+                name: "in_t / out_t",
+                desc: "Времена плавного включения и выключения yz_motion_k. out_t меньше, чтобы у земли гашение срабатывало быстро.",
+            },
+            {
+                name: "y_angle_raw / final, z_roll_raw / final",
+                desc: "Debug: raw — запрошенный поворот/крен до гашения, final — фактический шаг yaw за кадр и итоговый Z-roll модели.",
+            },
+        ],
+    });
 
     const horizontalFolder = poseFolder.addFolder({
         title: "Horizontal",

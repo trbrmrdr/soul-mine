@@ -651,7 +651,7 @@ export default class SunFlyApp extends BaseApp {
 
 		this.skyBox?.update(frameDelta, this.hero, frameCamera, this.morph_mesh);
 		this.cloudSkyBox?.update(frameDelta, frameCamera);
-		this.cloudField?.update(frameDelta, this.hero?.posHero ?? null);
+		this.cloudField?.update(frameDelta, this.hero?.posHero ?? null, this.hero?.getCloudInteractionRadius?.() ?? null);
 
 		this.morph_mesh?.draw(this.webGLRenderer, frameElapsed, this.hero, frameCamera)
 		this.worldFieldDebug?.update();

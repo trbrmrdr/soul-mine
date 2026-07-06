@@ -2,6 +2,7 @@ import {
     AnimationAction,
     AnimationMixer,
     AxesHelper,
+    Box3,
     BufferGeometry,
     Group,
     Line,
@@ -71,6 +72,10 @@ export class HeroModel {
     );
 
     private _modelScene: Object3D | null = null;
+    private _boundingRadius = 0;
+    private _boundingRadiusScale = 0;
+    private readonly _boundingBox = new Box3();
+    private readonly _boundingSize = new Vector3();
     private _skeletonHelper: SkeletonHelper | null = null;
     private _motionYaw = 0;
     private _motionPitch = 0;
@@ -191,10 +196,27 @@ export class HeroModel {
         this._applyTransform();
         this.setAction();
         this._syncAxesVisible();
+        this._boundingRadius = 0;
     }
 
     update(delta: number) {
         this.mixer?.update(delta);
+    }
+
+    // Половина максимального габарита модели в world units (после mount.scale).
+    // Считается лениво один раз на модель/scale; используется визуальными слоями
+    // (cloud wake и т.п.), физику героя не трогает.
+    getBoundingRadius(): number {
+        if (!this._modelScene) return 0;
+        const scale = Math.max(0.001, Number(this.conf.mount.scale) || 1);
+        if (this._boundingRadius <= 0 || this._boundingRadiusScale !== scale) {
+            this._boundingBox.setFromObject(this._modelScene);
+            if (this._boundingBox.isEmpty()) return 0;
+            this._boundingBox.getSize(this._boundingSize);
+            this._boundingRadius = Math.max(this._boundingSize.x, this._boundingSize.y, this._boundingSize.z) * 0.5;
+            this._boundingRadiusScale = scale;
+        }
+        return this._boundingRadius;
     }
 
     dispose() {

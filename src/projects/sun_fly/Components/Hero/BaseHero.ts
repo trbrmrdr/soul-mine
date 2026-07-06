@@ -28,6 +28,8 @@ export type HeroInputPulseState = {
     divePressId: number;
     divePressTime: number;
     divePressWithShift: boolean;
+    forwardPressId: number;
+    forwardPressTime: number;
 };
 
 export type HeroExternalInputState = {
@@ -81,6 +83,8 @@ export class BaseHero extends Group {
         divePressId: 0,
         divePressTime: -1,
         divePressWithShift: false,
+        forwardPressId: 0,
+        forwardPressTime: -1,
     };
     private _isInputBound = false;
 
@@ -388,6 +392,8 @@ export class BaseHero extends Group {
             case "KeyW":
                 this._dir.z = 1;
                 if (this._dir_s.z === -1) this._dir_s.z = Date.now();
+                this._inputPulseState.forwardPressId += 1;
+                this._inputPulseState.forwardPressTime = Date.now();
                 break;
 
             case "ArrowLeft":

@@ -434,6 +434,12 @@ export class Hero extends BaseHero {
         return this._heroMotion.getGrassInteractionState(this.posHero);
     }
 
+    // Радиус визуального взаимодействия с облачным слоем: реальный габарит модели героя.
+    // Только чтение, физику не трогает; 0 = модель ещё не загружена (слой возьмёт fallback).
+    getCloudInteractionRadius(): number {
+        return this._heroModel.getBoundingRadius();
+    }
+
     getSkyMotionVelocity(out = new Vector3()) {
         return this._heroMotion.getTotalVelocity(out);
     }

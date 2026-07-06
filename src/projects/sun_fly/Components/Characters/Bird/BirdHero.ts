@@ -166,6 +166,7 @@ export class BirdHero extends Hero {
                 { key: "pending_role", label: "pending" },
                 { key: "clip_time", label: "clip_t", format: (v: number) => Number(v || 0).toFixed(2) },
                 { key: "clip_duration", label: "clip_len", format: (v: number) => Number(v || 0).toFixed(2) },
+                { key: "time_scale", label: "time_scale", format: (v: number) => Number(v || 0).toFixed(2) },
             ],
         });
         const formatSeconds = (v: number) => Number.isFinite(Number(v)) ? Number(v).toFixed(2) : "inf";
@@ -248,7 +249,7 @@ export class BirdHero extends Hero {
                 },
                 {
                     name: "start_at",
-                    desc: "Нормализованная точка takeoff-клипа, от которой в будущем можно синхронизировать старт физического движения вперёд.",
+                    desc: "Нормализованная точка takeoff-клипа, где начинается активное движение. Активный takeoff мягко масштабируется, чтобы эта точка совпала с концом стадии Character motion / Start.",
                 },
                 {
                     name: "max_scale",
@@ -285,6 +286,7 @@ export class BirdHero extends Hero {
             model: animationRuntime,
             items: [
                 { key: "sync_landing", label: "sync_land" },
+                { key: "sync_time_to_motion", label: "time_to_motion_start", format: formatSeconds },
                 { key: "sync_land_duration", label: "land_len", format: formatSeconds },
                 { key: "sync_land_lead", label: "land_lead", format: formatSeconds },
                 { key: "sync_active_remain", label: "loop_left", format: formatSeconds },

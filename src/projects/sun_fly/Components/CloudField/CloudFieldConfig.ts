@@ -1,6 +1,33 @@
+export type CloudFieldVolumeMode = "field_mesh" | "debug_lobes";
+export type CloudFieldVolumeQuality = "low" | "medium" | "high";
+
 export type CloudFieldConfig = {
     enabled: boolean;
     mesh_enabled: boolean;
+    volume_enabled: boolean;
+    volume_mode: CloudFieldVolumeMode;
+    volume_quality: CloudFieldVolumeQuality;
+    volume_res: number;
+    volume_segments: number;
+    volume_puff: number;
+    volume_noise: number;
+    volume_edge_soft: number;
+    volume_opacity: number;
+    volume_light: number;
+    volume_fog: number;
+    volume_wireframe: boolean;
+    volume_solid_debug: boolean;
+    volume_bounds_debug: boolean;
+    hero_radius: number;
+    hero_radius_k: number;
+    hero_wake: number;
+    soft_enabled: boolean;
+    soft_layers: number;
+    soft_detail: number;
+    soft_warp: number;
+    soft_drift: number;
+    soft_light: number;
+    soft_opacity: number;
     cluster_enabled: boolean;
     preview_enabled: boolean;
     wireframe: boolean;
@@ -46,7 +73,31 @@ const CLUSTER_MESH_EXPERIMENT_ACTIVE = false;
 export function createCloudFieldConfig(): CloudFieldConfig {
     return {
         enabled: false,
-        mesh_enabled: true,
+        mesh_enabled: false,
+        volume_enabled: true,
+        volume_mode: "field_mesh" as CloudFieldVolumeMode,
+        volume_quality: "medium" as CloudFieldVolumeQuality,
+        volume_res: 10,
+        volume_segments: 10,
+        volume_puff: 0.5,
+        volume_noise: 0.55,
+        volume_edge_soft: 0.35,
+        volume_opacity: 0.82,
+        volume_light: 1,
+        volume_fog: 0.35,
+        volume_wireframe: false,
+        volume_solid_debug: false,
+        volume_bounds_debug: false,
+        hero_radius: 2.2,
+        hero_radius_k: 2.5,
+        hero_wake: 1,
+        soft_enabled: false,
+        soft_layers: 4,
+        soft_detail: 0.55,
+        soft_warp: 0.65,
+        soft_drift: 0.12,
+        soft_light: 0.85,
+        soft_opacity: 0.62,
         cluster_enabled: false,
         preview_enabled: true,
         wireframe: false,
@@ -115,6 +166,32 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
 
     config.enabled = readBoolean(config.enabled, defaults.enabled);
     config.mesh_enabled = readBoolean(config.mesh_enabled, defaults.mesh_enabled);
+    config.volume_enabled = readBoolean(config.volume_enabled, defaults.volume_enabled);
+    config.volume_mode = config.volume_mode === "debug_lobes" ? "debug_lobes" : "field_mesh";
+    config.volume_quality = config.volume_quality === "low" || config.volume_quality === "high"
+        ? config.volume_quality
+        : "medium";
+    config.volume_res = clamp(Math.floor(readNumber(config.volume_res, defaults.volume_res)), 2, 24);
+    config.volume_segments = clamp(Math.floor(readNumber(config.volume_segments, defaults.volume_segments)), 6, 20);
+    config.volume_puff = clamp(readNumber(config.volume_puff, defaults.volume_puff), 0, 1.5);
+    config.volume_noise = clamp(readNumber(config.volume_noise, defaults.volume_noise), 0.01, 4);
+    config.volume_edge_soft = clamp(readNumber(config.volume_edge_soft, defaults.volume_edge_soft), 0.02, 1);
+    config.volume_opacity = clamp(readNumber(config.volume_opacity, defaults.volume_opacity), 0, 1);
+    config.volume_light = clamp(readNumber(config.volume_light, defaults.volume_light), 0, 2);
+    config.volume_fog = clamp(readNumber(config.volume_fog, defaults.volume_fog), 0, 1);
+    config.volume_wireframe = readBoolean(config.volume_wireframe, defaults.volume_wireframe);
+    config.volume_solid_debug = readBoolean(config.volume_solid_debug, defaults.volume_solid_debug);
+    config.volume_bounds_debug = readBoolean(config.volume_bounds_debug, defaults.volume_bounds_debug);
+    config.hero_radius = clamp(readNumber(config.hero_radius, defaults.hero_radius), 0, 20);
+    config.hero_radius_k = clamp(readNumber(config.hero_radius_k, defaults.hero_radius_k), 0.1, 10);
+    config.hero_wake = clamp(readNumber(config.hero_wake, defaults.hero_wake), 0, 3);
+    config.soft_enabled = readBoolean(config.soft_enabled, defaults.soft_enabled);
+    config.soft_layers = clamp(Math.floor(readNumber(config.soft_layers, defaults.soft_layers)), 1, 7);
+    config.soft_detail = clamp(readNumber(config.soft_detail, defaults.soft_detail), 0, 2);
+    config.soft_warp = clamp(readNumber(config.soft_warp, defaults.soft_warp), 0, 3);
+    config.soft_drift = clamp(readNumber(config.soft_drift, defaults.soft_drift), 0, 2);
+    config.soft_light = clamp(readNumber(config.soft_light, defaults.soft_light), 0, 2);
+    config.soft_opacity = clamp(readNumber(config.soft_opacity, defaults.soft_opacity), 0, 1);
     config.cluster_enabled = CLUSTER_MESH_EXPERIMENT_ACTIVE && readBoolean(config.cluster_enabled, defaults.cluster_enabled);
     config.preview_enabled = readBoolean(config.preview_enabled, defaults.preview_enabled);
     config.wireframe = readBoolean(config.wireframe, defaults.wireframe);

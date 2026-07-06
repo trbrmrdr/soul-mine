@@ -6,8 +6,10 @@
   "scripts": {
     "build": "export RELEASE='true' && webpack --config ./webpack/webpack.prod.js",
     "build:skybox": "export RELEASE='true' && webpack --config ./webpack/webpack.skybox-lab.js",
+    "build:intro": "export RELEASE='true' && webpack --config ./webpack/webpack.intro-lab.js",
     "dev": "webpack serve --config ./webpack/webpack.dev.js --no-client-overlay-warnings ",
     "dev:skybox": "webpack serve --config ./webpack/webpack.skybox-lab.js --no-client-overlay-warnings",
+    "dev:intro": "webpack serve --config ./webpack/webpack.intro-lab.js --no-client-overlay-warnings",
     "do": "firebase deploy --only hosting",
     "deploy": "npm run build && node ./up_version.js && npm run do"
   },

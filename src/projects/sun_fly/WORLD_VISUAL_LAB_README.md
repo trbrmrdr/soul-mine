@@ -91,6 +91,21 @@
 
 ## Последняя реализация
 
+Дата: 2026-07-06
+
+- Cloud surface / стабильность:
+  - noise-паттерн cloud surface больше не сэмплится от локальных координат окна: во fragment добавлен `uFlowOffset` из `WorldField.getFieldShiftWorld()`, паттерн прибит к field-space и едет вместе с миром (окно движется через облако, а не облако «генерируется» на краях);
+  - cloud surface стала плоской shader-подложкой на центре `min_h/max_h`: убран горбатый terrain-вид и per-frame пересборка высот всей сетки (`sampleHeightWorld` + `computeBoundingSphere` на каждый кадр);
+  - debug-anchors по-прежнему следуют за surface каждый кадр, но без `computeBoundingSphere` (у Points выставлен `frustumCulled = false`);
+  - dust тоже избавлен от per-frame `computeBoundingSphere`.
+- Роли слоёв:
+  - основным слоем неба выбран `CloudField` (`Cloud field -> Soft layer`): это gameplay-carrier по MOVEMENT_RULES 4.1, его карта живёт в field-space и её же показывает честный preview;
+  - clouds в World Visual Lab остаются экспериментальной подложкой для гипотез.
+- Проверка:
+  - `npm run build` прошёл успешно.
+
+## Предыдущая реализация
+
 Дата: 2026-04-29
 
 - Chunk-window / fade:

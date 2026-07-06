@@ -24,6 +24,10 @@ export const WORLD_VISUAL_LAB_SPACE_INFO: ConfigDescriptionItem[] = [
 
 export const WORLD_VISUAL_LAB_CLOUD_INFO: ConfigDescriptionItem[] = [
     {
+        name: "legacy",
+        desc: "Экспериментальный legacy-слой, default off. Активное игровое небо рисует Cloud field (Volume mesh); этот блок включать только для сравнения/отладки.",
+    },
+    {
         name: "inner_ch / fade_ch",
         desc: "`inner_ch` - окно полного масштаба, `fade_ch` - внешняя chunk-граница плавного появления/ухода.",
     },
@@ -33,11 +37,11 @@ export const WORLD_VISUAL_LAB_CLOUD_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "surface",
-        desc: "Полупрозрачная псевдо-поверхность облака, построенная по sampled surface и мягкому noise.",
+        desc: "Плоская shader-подложка на центре min_h/max_h: форма облака идёт из FBM/noise во fragment, noise-паттерн прибит к field-space через uFlowOffset и едет вместе с миром.",
     },
     {
         name: "surface_res",
-        desc: "Плотность сетки cloud surface; rebuild происходит только при изменении параметра.",
+        desc: "Плотность сетки cloud surface; rebuild только при изменении layout-параметров, per-frame пересборки высот нет.",
     },
     {
         name: "noise",

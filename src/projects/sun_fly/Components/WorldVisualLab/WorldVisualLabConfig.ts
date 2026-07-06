@@ -101,7 +101,8 @@ export function createWorldVisualLabConfig(): WorldVisualLabConfig {
             follow_flow: true,
         },
         clouds: {
-            enabled: true,
+            // Legacy: игровое небо теперь рисует CloudField volume mesh.
+            enabled: false,
             surface_enabled: true,
             ch_size: 3,
             fade_ch_size: 2,
@@ -208,7 +209,8 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
             follow_flow: space.follow_flow !== false,
         },
         clouds: {
-            enabled: clouds.enabled !== false,
+            // Legacy-слой: активное игровое небо — CloudField, поэтому default off.
+            enabled: clouds.enabled === true,
             surface_enabled: clouds.surface_enabled !== false,
             ch_size: normalizeChSize(clouds.ch_size, defaults.clouds.ch_size),
             fade_ch_size: clampFadeChSize(clouds.fade_ch_size, defaults.clouds.fade_ch_size),

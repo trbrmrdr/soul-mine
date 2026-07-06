@@ -23,6 +23,14 @@ export type HeroProceduralPoseFrame = {
     pitchK: number;
     pitchGroundK: number;
     poseK: number;
+    yzSpeedK: number;
+    yzHeightK: number;
+    yzTakeoffK: number;
+    yzMotionK: number;
+    yawAngleRaw: number;
+    yawStepFinal: number;
+    zRollRaw: number;
+    zRollFinal: number;
 };
 
 type HeroProceduralPoseUpdateArgs = {
@@ -34,6 +42,7 @@ type HeroProceduralPoseUpdateArgs = {
     verticalSignal: number;
     phi: number;
     landHeight: number;
+    flightAirTime: number;
 };
 
 export class HeroProceduralPose {
@@ -56,6 +65,14 @@ export class HeroProceduralPose {
         pitchK: 0,
         pitchGroundK: 1,
         poseK: 0,
+        yzSpeedK: 1,
+        yzHeightK: 1,
+        yzTakeoffK: 1,
+        yzMotionK: 1,
+        yawAngleRaw: 0,
+        yawStepFinal: 0,
+        zRollRaw: 0,
+        zRollFinal: 0,
     };
 
     yaw = 0;
@@ -67,6 +84,7 @@ export class HeroProceduralPose {
     private _yawAngle = 0;
     private _yawSpeed = 0;
     private _yawSource: "disabled" | "velocity" | "none" = "none";
+    private _yawTurnDir = 0;
     private _turnBank = 0;
     private _rollHoldPeak = 0;
     private _rollHoldSign = 0;
@@ -78,13 +96,55 @@ export class HeroProceduralPose {
     private _pitchGroundFactor = 1;
     private _poseK = 1;
     private _yawK = 1;
+    private _yzSpeedK = 1;
+    private _yzHeightK = 1;
+    private _yzTakeoffK = 1;
+    private _yzMotionK = 1;
+    private _yawStepFinal = 0;
+    private _bankTargetRaw = 0;
 
     update(args: HeroProceduralPoseUpdateArgs) {
         this._poseK = this._getMotionPoseK(args.conf, args.phi, args.landHeight);
-        this._yawK = this._getMotionYawK(args.conf, args.phi, args.landHeight);
+        this._yawK = 1;
+        this._updateYzMotionK(args);
         this._updateHorizontal(args);
         this._updateVertical(args);
         return this._syncFrame();
+    }
+
+    // Тестируемое казуальное гашение Y/Z: yz_motion_k = speed_k * height_k * takeoff_k.
+    // X-pitch этой функцией не гасится: он отвечает за вверх/вниз, прыжок и пике.
+    private _updateYzMotionK({ conf, delta, effectiveMoveVelocity, phi, flightAirTime }: HeroProceduralPoseUpdateArgs) {
+        const yz = conf.animation.yz_pose;
+        if (!conf.can_fly) {
+            this._yzSpeedK = 1;
+            this._yzHeightK = 1;
+            this._yzTakeoffK = 1;
+            this._yzMotionK = 1;
+            return;
+        }
+
+        const speed = Math.sqrt(
+            effectiveMoveVelocity.x * effectiveMoveVelocity.x
+            + effectiveMoveVelocity.z * effectiveMoveVelocity.z,
+        );
+        const height = Math.max(0, Number(phi) || 0);
+        this._yzSpeedK = this._smoothstepRange(yz.min_speed, yz.full_speed, speed);
+        this._yzHeightK = this._smoothstepRange(yz.min_height, yz.full_height, height);
+        this._yzTakeoffK = flightAirTime >= Math.max(0, yz.takeoff_delay) ? 1 : 0;
+
+        const target = evalCurve(yz.curve, clamp01(this._yzSpeedK * this._yzHeightK * this._yzTakeoffK));
+        const responseT = target > this._yzMotionK ? yz.in_t : yz.out_t;
+        const blend = 1 - Math.exp(-Math.max(0.0001, delta) / Math.max(0.001, responseT));
+        this._yzMotionK += (target - this._yzMotionK) * blend;
+        if (this._yzMotionK < 0.0001 && target <= 0.0001) {
+            this._yzMotionK = 0;
+        }
+    }
+
+    private _smoothstepRange(edge0: number, edge1: number, value: number) {
+        if (edge1 <= edge0) return value >= edge1 ? 1 : 0;
+        return this._smooth01((value - edge0) / (edge1 - edge0));
     }
 
     private _updateHorizontal({
@@ -106,6 +166,9 @@ export class HeroProceduralPose {
             this._yawAngle = 0;
             this._yawSpeed = 0;
             this._yawSource = "disabled";
+            this._yawTurnDir = 0;
+            this._yawStepFinal = 0;
+            this._bankTargetRaw = 0;
             this._turnBank += (0 - this._turnBank) * bankBlend;
             this._resetRollHold();
             this.bank = this._clampBank(this._turnBank);
@@ -115,8 +178,14 @@ export class HeroProceduralPose {
         this._yawCommandVelocity.copy(effectiveMoveVelocity);
         this._yawCommandVelocity.y = 0;
         this._yawSpeed = this._yawCommandVelocity.length();
-        const yawSpeedThreshold = Math.max(0.01, idleSpeed * 0.25);
-        this._yawSource = this._yawSpeed > yawSpeedThreshold ? "velocity" : "none";
+        // Гистерезис источника: у порога скорость шумит, target не должен каждый кадр
+        // прыгать между live-направлением и сохранённым углом.
+        const yawEnterSpeed = Math.max(0.01, idleSpeed * 0.25);
+        const yawExitSpeed = yawEnterSpeed * 0.6;
+        const yawActive = this._yawSource === "velocity"
+            ? this._yawSpeed > yawExitSpeed
+            : this._yawSpeed > yawEnterSpeed;
+        this._yawSource = yawActive ? "velocity" : "none";
 
         if (this._yawSource !== "none") {
             this._yawTarget = Math.atan2(this._yawCommandVelocity.x, this._yawCommandVelocity.z);
@@ -126,20 +195,36 @@ export class HeroProceduralPose {
         while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
         while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
 
+        // Разворот около 180°: знак wrap-остатка шумит и может каждый кадр менять сторону
+        // поворота, из-за чего yaw застревает, а Z-крен щёлкает влево/вправо.
+        // Пока остаток внутри reverse-band, сторона разворота удерживается латчем.
+        const reverseBand = Math.PI - 0.35;
+        if (Math.abs(deltaYaw) >= reverseBand) {
+            if (this._yawTurnDir === 0) {
+                this._yawTurnDir = deltaYaw >= 0 ? 1 : -1;
+            }
+            deltaYaw = this._yawTurnDir * Math.abs(deltaYaw);
+        } else {
+            this._yawTurnDir = 0;
+        }
+
         const absYaw = Math.abs(deltaYaw);
         const turnT = evalCurve(conf.animation.y_curve, heroMotionRangeT(absYaw, conf.animation.y_angle_range));
         const turnSpeed = conf.animation.y_speed_range.min
             + (conf.animation.y_speed_range.max - conf.animation.y_speed_range.min) * turnT;
-        const maxStep = Math.max(0.0001, turnSpeed) * safeDelta * yawK;
+        // Y-разворот гасится общим yz_motion_k: у земли и на малой скорости птица не крутится.
+        const maxStep = Math.max(0.0001, turnSpeed) * safeDelta * yawK * this._yzMotionK;
         const yawStep = Math.max(-maxStep, Math.min(maxStep, deltaYaw));
         this.yaw += yawStep;
         this.yawRate = yawStep / safeDelta;
         this._yawAngle = deltaYaw;
+        this._yawStepFinal = yawStep;
 
         const turnRollT = evalCurve(conf.animation.z_turn_curve, heroMotionRangeT(absYaw, conf.animation.z_turn_angle_range));
-        const bankTarget = this._yawSource === "none" || absYaw <= 0.0001
+        this._bankTargetRaw = this._yawSource === "none" || absYaw <= 0.0001
             ? 0
             : -Math.sign(deltaYaw) * conf.animation.z_turn_roll * turnRollT * poseK;
+        const bankTarget = this._bankTargetRaw * this._yzMotionK;
         const bankBlend = 1 - Math.exp(-safeDelta / conf.animation.z_turn_t);
         this._turnBank += (bankTarget - this._turnBank) * bankBlend;
         this._updateRollHold({
@@ -205,6 +290,12 @@ export class HeroProceduralPose {
             this._rollHoldSign = holdIntent;
 
             const bankTargetSign = Math.sign(bankTarget);
+            const heldPeakSign = Math.sign(this._rollHoldPeak);
+            if (bankTargetSign !== 0 && heldPeakSign !== 0 && bankTargetSign !== heldPeakSign) {
+                // Поворот камерой сменил сторону live-крена: peak прежней стороны
+                // не должен через ноль возвращать модель в старый правый/левый угол.
+                this._rollHoldPeak = 0;
+            }
             if (bankTargetSign !== 0 && bankTargetSign !== this._rollHoldCaptureBlockSign) {
                 this._rollHoldCaptureBlockSign = 0;
             }
@@ -306,11 +397,6 @@ export class HeroProceduralPose {
         return this._smooth01((Math.max(0, Number(phi) || 0) - landHeight) / (poseH - landHeight));
     }
 
-    private _getMotionYawK(conf: HeroMotionConfig, phi: number, landHeight: number) {
-        if (!conf.can_fly) return 1;
-        return Math.max(0, Number(phi) || 0) >= landHeight ? 1 : 0;
-    }
-
     private _beginRollReleaseIfNeeded(holdMin: number) {
         if (this._rollHoldApplied || Math.abs(this._rollHoldPeak) >= holdMin) {
             this._rollReleaseActive = true;
@@ -351,6 +437,14 @@ export class HeroProceduralPose {
         this._frame.pitchTarget = this._pitchTarget;
         this._frame.pitchGroundK = this._pitchGroundFactor;
         this._frame.poseK = this._poseK;
+        this._frame.yzSpeedK = this._yzSpeedK;
+        this._frame.yzHeightK = this._yzHeightK;
+        this._frame.yzTakeoffK = this._yzTakeoffK;
+        this._frame.yzMotionK = this._yzMotionK;
+        this._frame.yawAngleRaw = this._yawAngle;
+        this._frame.yawStepFinal = this._yawStepFinal;
+        this._frame.zRollRaw = this._bankTargetRaw;
+        this._frame.zRollFinal = this.bank;
         return this._frame;
     }
 

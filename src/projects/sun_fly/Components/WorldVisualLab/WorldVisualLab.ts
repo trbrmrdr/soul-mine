@@ -23,6 +23,7 @@ import {
     ShaderMaterial,
     Texture,
     UnsignedByteType,
+    Vector2,
     Vector3,
 } from "three";
 import { FolderApi } from "tweakpane";
@@ -202,7 +203,8 @@ export class WorldVisualLab extends Group {
         spaceFolder.addInput(this.config.space, "follow_flow", { label: "follow_flow" }).on("change", () => onChange());
         addConfigDescriptionList({ folder: spaceFolder, expanded: false, items: WORLD_VISUAL_LAB_SPACE_INFO });
 
-        const cloudFolder = folder.addFolder({ title: "Cloud anchors", expanded: false });
+        // Legacy visual lab: активный игровой слой неба — Cloud field (volume mesh).
+        const cloudFolder = folder.addFolder({ title: "Cloud anchors (legacy)", expanded: false });
         cloudFolder.addInput(this.config.clouds, "enabled", { label: "enable" }).on("change", () => onChange(true));
         cloudFolder.addInput(this.config.clouds, "surface_enabled", { label: "surface" }).on("change", () => onChange(true));
         cloudFolder.addInput(this.config.clouds, "ch_size", { label: "inner_ch", min: 1, max: 31, step: 2 }).on("change", () => onChange(true));
@@ -318,6 +320,8 @@ export class WorldVisualLab extends Group {
         }
         if (this.config.enabled && this._cloudSurface) {
             this._cloudSurface.position.copy(morphMesh.position);
+            const mat = this._cloudSurface.material as ShaderMaterial;
+            (mat.uniforms.uFlowOffset.value as Vector2).set(flow.x, flow.z);
         }
         this._updateJellyfish(delta, elapsed, morphMesh, flow);
     }
@@ -406,15 +410,16 @@ export class WorldVisualLab extends Group {
 
         this._cloudPoints = new Points(geometry, material);
         this._cloudPoints.name = "world_visual_lab_cloud_anchors";
+        this._cloudPoints.frustumCulled = false;
         this.add(this._cloudPoints);
-        this._cloudSurface = this._createCloudSurface(morphMesh, window);
+        this._cloudSurface = this._createCloudSurface(window);
         if (this._cloudSurface) {
             this.add(this._cloudSurface);
         }
         this._cloudLayoutKey = key;
     }
 
-    private _createCloudSurface(morphMesh: MorphMesh, window: VisualLayerWindow) {
+    private _createCloudSurface(window: VisualLayerWindow) {
         if (!this.config.clouds.surface_enabled) return null;
 
         const resolution = Math.max(2, Math.floor(this.config.clouds.surface_resolution));
@@ -423,8 +428,9 @@ export class WorldVisualLab extends Group {
         const positions: number[] = [];
         const colors: number[] = [];
         const indices: number[] = [];
+        // Плоская подложка на центре высотного диапазона: форма облака идёт из fragment shader,
+        // а не из горбатой terrain-геометрии; per-frame пересборка высот не нужна.
         const cloudCenter = (this.config.clouds.min_height + this.config.clouds.max_height) * 0.5;
-        const cloudRange = Math.max(0, (this.config.clouds.max_height - this.config.clouds.min_height) * 0.5);
 
         for (let z = 0; z <= resolution; z++) {
             const nz = z / resolution;
@@ -433,17 +439,7 @@ export class WorldVisualLab extends Group {
                 const nx = x / resolution;
                 const localX = nx * width - half;
                 const edgeFade = this._getWindowFade(localX, localZ, window);
-                const noise = softNoise2(localX, localZ);
-                const cellIndex = z * (resolution + 1) + x;
-                const tiny = (hash01(cellIndex, 30) - 0.5) * 0.18;
-
-                this._tmpPos.set(localX + morphMesh.position.x, 0, localZ + morphMesh.position.z);
-                const surfaceY = this.worldField.sampleHeightWorld(this._tmpPos);
-                const cloudY = surfaceY
-                    + cloudCenter
-                    + (noise + tiny) * Math.min(1.5, cloudRange * 0.18);
-
-                positions.push(localX, cloudY - morphMesh.position.y, localZ);
+                positions.push(localX, cloudCenter, localZ);
 
                 const cool = 0.75 + edgeFade * 0.25;
                 colors.push(0.42 + cool * 0.20, 0.58 + cool * 0.22, 0.78 + cool * 0.18);
@@ -464,7 +460,6 @@ export class WorldVisualLab extends Group {
         geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
         geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
         geometry.setIndex(indices);
-        geometry.computeVertexNormals();
 
         const material = new ShaderMaterial({
             transparent: true,
@@ -475,6 +470,7 @@ export class WorldVisualLab extends Group {
             uniforms: {
                 uOpacity: { value: this.config.clouds.surface_opacity },
                 uTime: { value: 0 },
+                uFlowOffset: { value: new Vector2() },
                 uWidth: { value: width },
                 uInnerWidth: { value: window.innerWidth },
                 uNoiseScale: { value: this.config.clouds.noise_scale },
@@ -510,6 +506,7 @@ export class WorldVisualLab extends Group {
             fragmentShader: `
                 uniform float uOpacity;
                 uniform float uTime;
+                uniform vec2 uFlowOffset;
                 uniform float uNoiseScale;
                 uniform float uSpeed;
                 uniform float uCover;
@@ -567,7 +564,8 @@ export class WorldVisualLab extends Group {
                     vec2 ditherUv = fract(vCloudUv * 61.0 + vec2(uTime * 0.013, -uTime * 0.017));
                     float dither = texture2D(uCloudDither, ditherUv).x - 0.5;
 
-                    vec2 base = vCloudPos / max(1.0, uNoiseScale);
+                    // Паттерн прибит к field-space: окно едет через облако, а не облако рисуется в окне.
+                    vec2 base = (vCloudPos - uFlowOffset) / max(1.0, uNoiseScale);
                     vec4 sum = vec4(0.0);
                     float steps = clamp(uVolumeSteps, 1.0, 7.0);
                     for (int i = 0; i < 7; i++) {
@@ -595,6 +593,7 @@ export class WorldVisualLab extends Group {
         const mesh = new Mesh(geometry, material);
         mesh.name = "world_visual_lab_cloud_surface";
         mesh.renderOrder = 2;
+        mesh.frustumCulled = false;
         return mesh;
     }
 
@@ -719,6 +718,7 @@ export class WorldVisualLab extends Group {
 
         this._dustPoints = new Points(geometry, material);
         this._dustPoints.name = "world_visual_lab_float_dust";
+        this._dustPoints.frustumCulled = false;
         this.add(this._dustPoints);
         this._dustLayoutKey = key;
     }
@@ -853,52 +853,26 @@ export class WorldVisualLab extends Group {
         if (nearAttr) nearAttr.needsUpdate = true;
         if (fadeAttr) fadeAttr.needsUpdate = true;
         if (colorAttr) colorAttr.needsUpdate = true;
-        this._dustPoints.geometry.computeBoundingSphere();
     }
 
     private _updateCloudHeights(morphMesh: MorphMesh) {
-        if (this._cloudPoints) {
-            const attr = this._cloudPoints.geometry.getAttribute("position") as Float32BufferAttribute | undefined;
-            if (attr) {
-                const array = attr.array as Float32Array;
-                const count = Math.min(this.config.clouds.count, Math.floor(array.length / 3));
-                for (let i = 0; i < count; i++) {
-                    const stride = i * 3;
-                    const x = array[stride];
-                    const z = array[stride + 2];
-                    this._tmpPos.set(x + morphMesh.position.x, 0, z + morphMesh.position.z);
-                    const surfaceY = this.worldField.sampleHeightWorld(this._tmpPos);
-                    const y = surfaceY + this._range(this.config.clouds.min_height, this.config.clouds.max_height, hash01(i, 3));
-                    array[stride + 1] = y - morphMesh.position.y;
-                }
-                attr.needsUpdate = true;
-                this._cloudPoints.geometry.computeBoundingSphere();
-            }
+        // Только debug-anchors следуют за surface; cloud surface остаётся плоской shader-подложкой
+        // и не пересобирает геометрию каждый кадр.
+        if (!this._cloudPoints) return;
+        const attr = this._cloudPoints.geometry.getAttribute("position") as Float32BufferAttribute | undefined;
+        if (!attr) return;
+        const array = attr.array as Float32Array;
+        const count = Math.min(this.config.clouds.count, Math.floor(array.length / 3));
+        for (let i = 0; i < count; i++) {
+            const stride = i * 3;
+            const x = array[stride];
+            const z = array[stride + 2];
+            this._tmpPos.set(x + morphMesh.position.x, 0, z + morphMesh.position.z);
+            const surfaceY = this.worldField.sampleHeightWorld(this._tmpPos);
+            const y = surfaceY + this._range(this.config.clouds.min_height, this.config.clouds.max_height, hash01(i, 3));
+            array[stride + 1] = y - morphMesh.position.y;
         }
-
-        if (this._cloudSurface) {
-            const attr = this._cloudSurface.geometry.getAttribute("position") as Float32BufferAttribute | undefined;
-            if (!attr) return;
-            const array = attr.array as Float32Array;
-            const cloudCenter = (this.config.clouds.min_height + this.config.clouds.max_height) * 0.5;
-            const cloudRange = Math.max(0, (this.config.clouds.max_height - this.config.clouds.min_height) * 0.5);
-            const count = Math.floor(array.length / 3);
-            for (let i = 0; i < count; i++) {
-                const stride = i * 3;
-                const localX = array[stride];
-                const localZ = array[stride + 2];
-                const noise = softNoise2(localX, localZ);
-                const tiny = (hash01(i, 30) - 0.5) * 0.18;
-                this._tmpPos.set(localX + morphMesh.position.x, 0, localZ + morphMesh.position.z);
-                const surfaceY = this.worldField.sampleHeightWorld(this._tmpPos);
-                array[stride + 1] = surfaceY
-                    + cloudCenter
-                    + (noise + tiny) * Math.min(1.5, cloudRange * 0.18)
-                    - morphMesh.position.y;
-            }
-            attr.needsUpdate = true;
-            this._cloudSurface.geometry.computeBoundingSphere();
-        }
+        attr.needsUpdate = true;
     }
 
     private _syncBounds(morphMesh: MorphMesh) {

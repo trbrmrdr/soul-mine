@@ -2,6 +2,109 @@
 
 Новые записи в этом логе вести на русском языке. Старые англоязычные записи не переписывать механически: при закрытии задачи переносить итог в русские правила или профильный md.
 
+## 2026-07-06 Bird Casual Pass: YZ Damping, Ground Jump, Landing Assist, Boost
+
+Задача:
+- Сделать Bird более казуальной и тестируемой: явная плавная посадка с мгновенной отменой, отсутствие резких Y/Z разворотов у земли, понятный jump по Space без Shift, стык-в-стык timing takeoff/land, boost по двойному forward.
+
+Правки:
+- `HeroProceduralPose`: добавлена тестируемая функция `yz_motion_k = speed_k * height_k * takeoff_k` (конфиг `animation.yz_pose`: `min/full_speed`, `min/full_height`, `takeoff_delay`, `in_t/out_t`, `curve`). Гасится только Y-разворот и Z-крен; X-pitch не гасится, он отвечает за вверх/вниз, прыжок и пике. Debug: `yz_speed_k`, `yz_height_k`, `yz_takeoff_k`, `yz_motion_k`, `y_angle_raw/final`, `z_roll_raw/final` в `Procedural pose / YZ damping`.
+- `BaseHero`: forward press pulse (`forwardPressId/Time`) для KeyW/ArrowUp.
+- `HeroMotion`: Space работает без Shift (`jump.requires_shift`, default false); `jump.ground_jump_visual_t` держит takeoff-сигнал, чтобы jump/takeoff клип был виден от поверхности; debug `jump_requested/ground_jump/air_jump/jump_visual_t/takeoff_anim_t`.
+- `HeroMotion`: Ctrl/down работает без Shift и стал `landingCommand`: высоко это dive/descent, ниже `landing.assist_h` — brakeToLand. Конфиг `landing`: `assist_h`, `decel_t`, `drag_k`, `down_acc`, `cancel_speed`, `anti_bounce_t`. Left/Right при Ctrl не блокируют посадку (блокирует только forward). Anti-bounce: после касания остаточная скорость не возвращает полёт `anti_bounce_t` секунд, но явный Space/forward/boost снимает блок сразу; жёсткого lock до конца land-клипа нет.
+- `HeroMotion`: boost по двойному forward: `boost.double_tap_t`, `boost.active_t`, `boost.speed_mul`; `boosting/fastIntent` в `HeroMotionAnimationState`; Ctrl снимает boost.
+- `HeroAutoMotion`: ручной Ctrl/down ослабляет auto-forward (`manual_down_k` в runtime), чтобы автополёт не боролся с посадкой.
+- `CharacterAnimationController`: `fastIntent` включает `fly_forward_fast` до достижения `fastSpeed01`; явная команда (Space/air impulse/boost/forward+moving) отменяет активный land сразу, без ожидания контактной точки и конца клипа; в runtime добавлен `sync_time_to_motion`, в Bird GUI — мониторы `time_scale` и `time_to_motion_start`.
+- `HeroMotionGui`: новые группы `Boost`, `Landing assist`, `Procedural pose / YZ damping`; в `Jump` добавлены `requires_shift`, `jump_visual_t` и debug-мониторы.
+
+Проверка:
+- `npm run build`: см. итог задачи.
+- Ручные сценарии: Space у земли без Shift даёт takeoff-клип; у земли на малой скорости Y/Z не крутят птицу, в полёте работают; Ctrl у земли тормозит и сажает; Shift+Ctrl+Left продолжает посадку; Space/forward во время landing сразу отменяет и стартует; двойной W включает boost и `fly_forward_fast`; при Auto Motion ручной Ctrl ослабляет auto forward.
+
+## 2026-07-06 Bird Yaw Latch And Motion Sync Takeoff/Land
+
+Проблема:
+- При повороте камерой со сменой направления остаток yaw-угла около 180° менял знак каждый кадр из-за wrap-нормализации: yaw застревал, а Z-крен щёлкал влево/вправо.
+- В roll-hold при смене стороны live-крена (камерой, при удержанном A/D) старый `_rollHoldPeak` прежней стороны оставался и «через ноль» возвращал модель в старый правый/левый угол.
+- `motionSync.takeoffRole/startMotionAt` читались в опции контроллера, но нигде не применялись; sync без pending был невозможен, потому что `update()` сбрасывал timeScale в 1 при пустом pending.
+- Активный land-клип после активации играл со scale=1, поэтому его точка контакта (`land_at`) не совпадала с реальным касанием.
+- Ранний предсказанный land мог доиграться до касания, вернуться в fly и на физическом `landed` проиграться второй раз.
+
+Правка:
+- `HeroProceduralPose`: латч направления разворота внутри reverse-band (остаток ≥ PI-0.35) — сторона выбирается один раз и держится до выхода из band; гистерезис порога yaw-источника (вход `idle_speed*0.25`, выход 60% от входа); при смене знака live bank target peak roll-hold прежней стороны сбрасывается.
+- `HeroMotionAnimationState` получил `timeToMotionStart` — остаток физической стадии `Character motion / Start`.
+- `CharacterAnimationController`: роль взлёта берётся из `motionSync.takeoffRole`; добавлен `_applyTakeoffSyncTimeScale` — активный takeoff масштабируется так, чтобы точка `start_at` совпала с концом стадии Start; добавлен `_applyLandContactTimeScale` — активный land масштабируется так, чтобы точка `land_at` совпала с `time_to_land`; scale ограничен `[1/max_scale, max_scale]`; timeScale сбрасывается в 1 только когда sync в кадре не активен.
+- В Bird-профиле `land` получил `retriggerCooldown: 0.9`, чтобы после раннего предсказанного land физический `landed` не запускал второй land подряд.
+
+Проверка:
+- `npm run build`: см. итог задачи.
+- Ручная проверка: разворот камерой на 180° при полёте вперёд (yaw не должен застревать, крен не должен щёлкать), удержание A/D с поворотом камеры (roll-hold не возвращает старую сторону), Auto Motion takeoff (takeoff-клип попадает в стартовую стадию), снижение до `land_h` (контакт land-клипа совпадает с касанием), повторный взлёт при pending land (land отменяется без двойного перехода).
+
+## 2026-07-03 Character Motion Start/Cruise/Air Support Pass
+
+Задача:
+- Начать перенос движения героя в отдельную аркадную модель, чтобы удержание высоты героя, старт, накопление скорости и реакция поля не смешивались в одной группе параметров.
+
+Изменения:
+- Добавлен `confHero.motion` с группами `start`, `cruise`, `air_support`, `camera`.
+- `Character motion / Start` управляет нулевой стадией: `duration`, `speed_curve`, `lift_curve`; скорость и высота берутся из общих `Animation / idle_speed` и `Animation / land_h`.
+- `Character motion / Cruise` управляет собственной скоростью героя: `base_speed`, `max_speed`, `acc_time`, `dec_time`, `acc_curve`, `dec_curve`, `inertia_t`.
+- `Character motion / Air support` заменяет ручной `fall.hover_k`: герой удерживает набранную высоту по скорости и grace/decay таймерам, а Space Field остаётся отдельной реакцией поверхности.
+- `Jump` получил отдельные `jump_window` для double jump у нелетающих персонажей и `air_repeat` для повторного подлёта у летающих.
+- Стартовый подъём теперь может идти по отдельной `Start / lift_curve`, а не по общей `Jump / jump_curve`.
+- Камера получает сглаженный jump-сигнал через `camera_jump_t`, чтобы повторный подлёт меньше дёргал follow.
+- Debug-векторы расширены: `start`, `jump`, `jump_camera`, `air_support`; в Info-модулях добавлены runtime-мониторы `state`, `start_k`, `cruise_k`, `support_w`, `jump_window`, `jump_v`, `cam_jump_v`.
+- Default `field.controller` для чистого конфига теперь `ARCADE_FLOW`; сохранённый пользовательский выбор не перезаписывается.
+
+Проверка:
+- `npm run build`: прошёл.
+- Ручная проверка: включить `Hero / Character motion / D`, смотреть векторы `start`, `air_support`, `jump_camera`; в `Start/Cruise/Air support` смотреть графики и runtime-мониторы во время старта, набора скорости, повторного подлёта и отпускания управления.
+
+Дополнение по стабилизации:
+- `Air support` больше не включается от одного `field_w`, чтобы птица не подпрыгивала у земли как мяч без скорости/потока.
+- При спокойном контакте с поверхностью `ARCADE_FLOW capture_w` сбрасывается сразу, чтобы старый runtime-слой не подбрасывал героя после посадки.
+- Первый forward-input на земле у летающего героя запускает ту же `Start`-стадию, что и Space/takeoff.
+- Procedural pose теперь разделён: `yaw_k` включает Y-разворот у `land_h`, а `pose_k` плавно включает Z/X позу до `align_h`.
+- `Character motion / D` отделён от field-векторов: character debug показывает input/start/jump/air-support, а field-векторы остаются в `Field debug / hero_vecs`.
+- Во время dive текущая высота становится новой `Air support` hold-height, чтобы после отпускания пике не было резкого возврата наверх.
+
+## 2026-07-02 Motion GUI Ownership Pass
+
+Задача:
+- Развести настройки героя, движения, режима мира и legacy-физики, чтобы ARCADE_FLOW не смешивался с NEAR_FIELD и старым Body.
+
+Изменения:
+- `Hero / World Mode` стал отдельной группой для `WORLD_SCROLL / HERO_MOVE` и кнопок синхронизации камеры/героя.
+- `Hero / Character motion / Speed` стал единым местом для текущих arcade-скоростей `cruise_speed`, `acc_time`, `dec_time`, `inertia_t`.
+- В `Speed` добавлены runtime-мониторы `target`, `input`, `inertia`, `self`, `carrier`, `effective`, `speed01`, чтобы видеть вклад input и MorphMesh/WorldField speed.
+- `Speed` виден только в `ARCADE_FLOW`; `Body` переименован в `Body legacy` и виден только для `NEAR_FIELD`.
+- `Hero / Space field` стал отдельной группой для реакции героя на поле поверхности: `Field`, `Arcade flow`, `Near field legacy`, `Body legacy`.
+- `Arcade flow` больше не содержит дублирующую группу `Arcade move`; внутри остались capture/layer/surface.
+- `Model / Mount` заменён на `Character / Model mount`, потому что scale/position модели относятся к выбранному персонажу и не требуют вложенной группы.
+- `Bird Settings` переименован в нейтральный `Hero settings`.
+- Локальный свет героя переименован в `Local light legacy` и выключен по умолчанию; основной свет должен жить в сцене/мире.
+
+Проверка:
+- Нужно проверить в UI: раскрыть `Hero`, убедиться, что `Character / Model mount`, `World Mode`, `Character motion / Speed`, `Space field / Field`, `Space field / Arcade flow` читаются без дублей.
+- В ARCADE_FLOW `Body legacy`, `Near field legacy`, `Move legacy` должны не мешать активной настройке.
+
+## 2026-07-02 HeroMotion File Split Pass
+
+Задача:
+- Уменьшить `HeroMotion.ts`, не меняя поведение движения, поля и анимационных сигналов.
+
+Изменения:
+- `HeroMotionConfig.ts`: вынесены defaults, legacy migration, normalize и общие helper-ы диапазонов/чисел.
+- `HeroMotionGui.ts`: вынесена вся Tweakpane-структура `Character motion`, `Space field`, `World Mode`, curve controls и visibility handles.
+- `HeroLandingPredictor.ts`: вынесен прогноз `time_to_land`, `time_to_idle` и ArcadeFlow landing simulation для `Auto Landing`.
+- `HeroMotionDebug.ts`: вынесено создание debug-векторов и списка отображения.
+- `HeroMotion.ts` стал фасадом runtime-кадра и сократился примерно с 2922 до 1460 строк.
+
+Проверка:
+- `npm run build`: прошёл.
+- `git diff --check`: прошёл.
+- Поведение должно остаться прежним; визуально проверить нужно только, что GUI-группы и debug-векторы не пропали.
+
 ## 2026-06-26 Bird Animation Transition Pass
 
 Задача:
@@ -682,7 +785,24 @@ Verification:
 
 Проверка:
 - `npm run build`: прошёл.
-- `http://localhost:3379/`: страница перезагружена, новых console error нет.
+
+## Bird Procedural Curve And Interval Fix
+
+Проблема:
+- `IntervalInputPlugin` был зарегистрирован, но его Sass не импортировался в общий `styles/style.scss`, поэтому interval binding мог отображаться не как полноценный range-slider.
+- В `HeroMotion` `x_curve` применялась дважды: к переводу вертикальной скорости в X-target и к temporal blend. Для `ease_in_out` это делало старт носа слишком медленным; `linear` визуально работал лучше.
+
+Правка:
+- В `styles/style.scss` добавлен импорт `libs-extend/plugin-essentials-main/src/sass/_interval.scss`.
+- `x_curve` теперь отвечает только за форму реакции вертикальная скорость -> X-наклон.
+- Временной переход X идёт напрямую от текущего угла к target через `x_in/x_out`, без повторного применения curve.
+- Дефолт `x_curve` сменён на `linear`; горизонтальные `y_curve`, `z_turn_curve`, `z_input_curve` сменены на более быстрый стартовый `ease_out`.
+- В локальном `_interval.scss` убраны устаревшие Sass-деления, которые появились после подключения interval-стилей.
+
+Проверка:
+- `npm run build`: прошёл.
+- `git diff --check`: прошёл.
+- `http://localhost:3379/`: отвечает 200.
 
 ## Airborne Animation Grounding Fix
 
@@ -773,6 +893,21 @@ Verification:
 Проверка:
 - `npm run build`: прошёл.
 - `http://localhost:3379/`: отвечает 200.
+
+## Bird Axis Config Cleanup
+
+Проблема:
+- После переименования GUI старые config-ключи всё ещё оставались внутри `HeroMotionConfig` и `HeroMotion`.
+- Это создавало двойной язык: в панели были `x/y/z`, а в исходниках и сохранении — `turn_speed`, `bank_angle`, `side_roll_angle`, `up_angle`.
+- Совместимость со старой схемой для текущего проекта не нужна.
+
+Правка:
+- Config и runtime-поля procedural motion переименованы в реальные осевые ключи: `y_rotate`, `y_fast`, `y_fast_angle`, `z_turn_roll`, `z_turn_t`, `z_input`, `z_input_roll`, `z_input_t`, `x_up`, `x_down`, `x_speed`, `x_in`, `x_out`, `x_ground_h`.
+- Чтение старых ключей из сохранённого `confHero.animation` удалено; после reload старые значения не переносятся и берутся новые тестовые defaults.
+- Для Bird выставлены стартовые тестовые значения: `y_rotate=2.2`, `y_fast=6.5`, `y_fast_angle=1.2`, `z_turn_roll=0.42`, `z_input_roll=0.35`, `x_up=-0.32`, `x_down=0.22`.
+
+Проверка:
+- `npm run build`: прошёл.
 
 ## Bird Velocity Yaw And Bank
 
@@ -866,3 +1001,290 @@ Verification:
 Проверка:
 - `npm run build`: прошёл.
 - `http://localhost:3379/`: отвечает 200.
+
+## Bird Procedural Vertical Pitch
+
+Проблема:
+- У Bird нет отдельной качественной clip-анимации для подъёма/снижения, а роли `rise/dive` используют те же fly-клипы.
+- При вертикальном движении модель оставалась почти горизонтальной, поэтому подъём/пике визуально не читались.
+- Рядом с землёй down-pitch нельзя применять напрямую: surface normal должен оставаться приоритетом, чтобы модель не клевала носом в поверхность.
+
+Правка:
+- В `confHero.animation.vertical_pose` добавлен процедурный pitch модели: `enabled`, `up_angle`, `down_angle`, `full_v`, `in_t`, `out_t`, `ground_h`.
+- `HeroMotion` считает target pitch от фактического `vertical_v`, сглаживает вход/выход разными временами и отдаёт `modelPitch`.
+- Down-pitch гасится по высоте от `land_h` до `pitch_ground_h`; у самой земли множитель `ground_k` становится 0.
+- `HeroModel` применяет pitch вместе с mount rotation и bank, поверх текущих animation clips.
+- В Bird Animation GUI добавлены настройки, live monitors/graph и `ⓘ` описания.
+
+Проверка:
+- `npm run dev`: прошёл, сервер поднят на `http://localhost:3379/`.
+- `http://localhost:3379/`: отвечает 200.
+
+## Bird Procedural Motion GUI Split
+
+Проблема:
+- Параметры procedural pitch были добавлены прямо в основную группу `Animation` рядом с `idle_speed`, `land_h`, clip-state и fast finish.
+- Из-за этого настройки clip-переходов смешались с визуальной процедурной позой модели.
+
+Правка:
+- Внутри `Character / Bird Settings / Animation` добавлена отдельная группа `Procedural motion`.
+- Горизонтальная поза вынесена в `Procedural motion / Horizontal`: `enabled`, yaw/rotate, fast rotate, fast angle, bank и debug-мониторы.
+- Вертикальная поза вынесена в `Procedural motion / Vertical`: `enabled`, pitch angles, speed/time/ground настройки и debug-мониторы.
+- Для horizontal pose добавлен config-флаг `confHero.animation.horizontal_pose.enabled`; если он выключен, yaw не пересчитывается, а bank плавно возвращается к 0.
+- У каждой новой подгруппы есть отдельный `ⓘ` description.
+
+Проверка:
+- `npm run dev`: hot-reload прошёл, финальная пересборка webpack успешна.
+
+## Bird Axis Labels And Z Input Roll
+
+Проблема:
+- В GUI использовались термины `yaw`, `pitch`, `bank`, которые сложно быстро связать с осями модели.
+- `bank` был только креном от скорости Y-разворота, поэтому при боковом input график мог почти не двигаться.
+
+Правка:
+- В `Procedural motion` описаны оси: `Y` — разворот носа, `X` — нос вверх/вниз, `Z` — крен крыла.
+- Horizontal GUI переименован в осевые labels: `y_rotate`, `y_fast`, `y_fast_angle`, `z_turn_roll`, `z_turn_t`.
+- Добавлен отдельный Z-крен от бокового input: `z_input`, `z_input_roll`, `z_input_t`.
+- Runtime показывает `z_turn_now`, `z_input_now` и итоговый `z_roll_now`.
+- `z_roll graph` сжат до диапазона `-0.6..0.6`, чтобы малые углы крена были видны в графике.
+- Vertical GUI переименован в `x_up`, `x_down`, `x_speed`, `x_in`, `x_out`, `x_ground_h`.
+
+Проверка:
+- `npm run build`: прошёл.
+- `http://localhost:3379/`: отвечает 200.
+
+## Bird Z Roll From Turn Angle
+
+Проблема:
+- `z_input_roll` работал только от бокового input, поэтому поворот камеры при полёте вперёд почти не создавал Z-крен.
+- `z_turn_roll` считался от мгновенной скорости Y-разворота; при быстром догоне направления крен был коротким и визуально слабым.
+- `z_turn_smooth` / `z_input_smooth` воспринимались как плавность, но технически были скоростью реакции: большое значение делало крен резким.
+
+Правка:
+- `z_turn_roll` теперь берётся от оставшегося угла до velocity-вектора: маленький угол даёт слабый крен, большой угол выходит на полный крен.
+- Поворот камерой и боковой input теперь оба видны через общий velocity/Y target.
+- `z_turn_smooth` и `z_input_smooth` заменены на времена реакции `z_turn_t` и `z_input_t`: больше значение мягче, меньше значение резче.
+- Для Bird снижена резкость Y-разворота и усилен видимый Z-крен: `y_rotate=2.2`, `y_fast=6.5`, `y_fast_angle=1.2`, `z_turn_roll=0.42`, `z_turn_t=0.18`, `z_input_roll=0.35`, `z_input_t=0.16`.
+
+Проверка:
+- `npm run build`: прошёл.
+
+## Bird X Pitch Test Defaults
+
+Проблема:
+- Vertical X-pitch работал математически, но при дефолтах `x_down=0.22` и `x_speed=2.4` обычное падение `x_vertical_v≈-0.9` давало только `x_target≈0.085` рад.
+- Такой угол меньше 5 градусов и визуально почти не читается, поэтому создавалось ощущение, что X-поворот при прыжке/падении не работает.
+
+Правка:
+- Для теста X-позы усилены значения: `x_up=-0.9`, `x_down=0.75`, `x_speed=0.85`, `x_in=0.08`, `x_out=0.22`.
+- Horizontal defaults приведены ближе к текущему ручному тесту Bird: `y_rotate=3.2`, `y_fast=10`, `y_fast_angle=2.35`, `z_turn_roll=1`, `z_turn_t=0.45`, `z_input_roll=-1`, `z_input_t=0.5`.
+
+Проверка:
+- `npm run build`: прошёл.
+
+## Hero Auto Motion
+
+Проблема:
+- Для теста полёта без клавиатуры использовался `MorphMesh / WorldField speed`, но это скорость carrier-а среды, а не команда управления героем.
+- Удалять или обнулять эту скорость нельзя: на ней держится общая система движения пространства и field-flow.
+
+Правка:
+- В `Hero` добавлен отдельный слой `Auto Motion` выше `Motion`.
+- `Auto Motion` генерирует нормализованный input героя, а не записывает скорость напрямую и не меняет MorphMesh speed.
+- Первый режим: `Forward` с interval-параметром `ramp_t` и bezier-кривой набора `input_z`.
+- При включении можно отправить один `takeoff` pulse, чтобы птица после перезагрузки сразу входила в летное состояние.
+- В GUI добавлены `ⓘ` descriptions и runtime-мониторы: `input_z`, `speed`, `ramp_k`, `pulse`.
+
+Правило:
+- `Hero / Auto Motion` использовать для автопути/автолета персонажа.
+- `MorphMesh / WorldField speed` оставлять как carrier-flow среды и не смешивать с прямой настройкой скорости героя.
+
+## Hero Auto Motion Mix And Debug
+
+Проблема:
+- Первая версия `Auto Motion` заменяла manual input, поэтому при автополёте нельзя было добавлять left/right/down/back вручную.
+- Numeric monitors в Tweakpane не заменяют сценовый debug: для input-направлений нужны вектора над героем.
+
+Правка:
+- Добавлен `mix_manual`: auto input складывается с manual input, а итоговый `final` уходит в `HeroMotion`.
+- Clamp и физическая скорость остаются в `HeroMotion`; `Auto Motion` хранит только нормализованные команды.
+- Добавлена header-кнопка `D` через общий `addConfigDebugToggle(...)`; состояние сохраняется в `hero_auto_motion.debug`.
+- В сцене рисуются три вектора: `auto_input`, `manual_input`, `final_input`.
+- `TWEAKPANE_INFO_RULES.md` дополнен правилами для `D`, interval input и `MotionCurve`.
+
+## Bird Procedural Motion Ranges And Curves
+
+Проблема:
+- Procedural motion разросся набором одиночных чисел: `y_rotate`, `y_fast`, `y_fast_angle`, `x_speed`.
+- При резкой смене вертикального направления вверх-вниз X-pitch считал смену знака быстрым входом через `x_in`, из-за чего нос мог дёргаться.
+
+Правка:
+- Старые одиночные ключи procedural motion удалены из активной схемы конфига.
+- Y-разворот переведён на `y_speed_range`, `y_angle_range` и `y_curve`.
+- Z-крен от разворота переведён на `z_turn_angle_range`, `z_turn_roll`, `z_turn_t` и `z_turn_curve`.
+- Z-крен от бокового input переведён на `z_input_range`, `z_input_roll`, `z_input_t` и `z_input_curve`.
+- X-наклон переведён на `x_speed_range`, `x_up`, `x_down`, `x_in`, `x_out`, `x_ground_h` и `x_curve`.
+- При смене X-направления модель больше не возвращается через 0: текущий X-угол напрямую сглаживается к новому target через curve, а смена знака использует мягкий `x_out`.
+- В Bird GUI подключены существующие `Interval` inputs и `addCustomBezierControl`; описания `ⓘ` обновлены под диапазоны и кривые.
+
+Дефолты:
+- Horizontal: `y_speed_range=2.63..5.54`, `y_angle_range=0.08..1.2`, `z_turn_angle_range=0.05..1.2`, `z_turn_roll=-1.1`, `z_turn_t=0.245`, `z_input_roll=-1.01`, `z_input_t=0.477`.
+- Vertical: `x_up=-0.95`, `x_down=0.76`, `x_speed_range=0.08..0.905`, `x_in=0.031`, `x_out=0.3`, `x_ground_h=0.42`.
+
+Проверка:
+- `npm run build`: прошёл.
+
+## Bird Animation GUI Separators And Z Side Roll
+
+Проблема:
+- В `Animation / Procedural motion` основные параметры, runtime monitors и graph-мониторы были смешаны в одном списке, поэтому панель стала шумной.
+- `z_input` назывался как input от клавиш, но визуально ожидался крен от фактического бокового движения птицы относительно камеры.
+- Из-за сырого `inputDir.x` крен мог щёлкать от кнопки и быстро пропадать, даже если птица продолжала лететь боком относительно камеры.
+
+Правка:
+- В длинные Tweakpane-группы Animation добавлены стандартные `folder.addSeparator()` между смысловыми блоками.
+- Graph/runtime monitors перенесены в локальные `ⓘ` description-блоки: основной вид теперь содержит только часто редактируемые параметры.
+- `z_input_*` удалён из активной схемы и заменён на `z_side_*`.
+- `z_side` считается не от сырой клавиши, а от фактической боковой доли velocity относительно камеры: `z_side_k = abs(z_side_speed) / horizontal_speed`.
+- В `ⓘ` добавлены `z_side_speed` и `z_side_k`, чтобы было видно, от чего работает `z_side_range`.
+
+Правило:
+- `z_turn_*` отвечает за Z-крен от Y-разворота к velocity-вектору.
+- `z_side_*` отвечает за Z-крен от бокового полёта относительно камеры.
+- Если нужен диагностический graph, сначала прятать его в `ⓘ`, а не оставлять постоянно в основной группе.
+
+## Bird Z Strafe Roll Source
+
+Проблема:
+- `z_side` брал боковую долю от `effectiveVelocity` относительно текущей камеры.
+- При резком повороте или переключении камеры сама камера меняла `cameraRight`, и удерживаемый Z-крен мог включаться без реального strafe-намерения.
+- `z_turn` и `z_side` складывались напрямую, поэтому при совпадающих источниках крен мог становиться слишком сильным, а при разных знаках возникал визуальный конфликт.
+
+Правка:
+- `z_side_*` заменён на `z_strafe_*`.
+- `z_strafe` считается от управляющего input-вектора: `z_strafe_k = abs(input.x) / length(input.xz)`.
+- Поворот камеры сам по себе больше не включает удерживаемый strafe-крен; его включает только A/D, W+D или другой боковой input.
+- Итоговый `z_roll` больше не является простой суммой: при одном знаке берётся сильнейший крен, при конфликте знаков приоритет получает `z_turn`.
+- В `saves/last.json` для `character-bird-confHero.animation` записана новая активная схема `y/z_turn/z_strafe/x` с текущими тестовыми значениями.
+
+Правило:
+- `z_turn_*` использовать для короткого динамического крена от разворота к velocity-вектору.
+- `z_strafe_*` использовать для удерживаемого крена от бокового управляющего направления.
+- Камера не должна быть источником удерживаемого strafe-крена; она может только менять velocity-направление, которое уже обработает `z_turn`.
+
+## Tweakpane Header Debug Buttons
+
+Проблема:
+- Сценовые helper-ы и debug-вектора включались разными способами: часть через раскрытие Tweakpane-группы, часть через checkbox.
+- После перезагрузки было неочевидно, какие world-preview активны, потому что fold-state и debug-state смешивались.
+
+Правка:
+- Добавлен общий `addConfigDebugToggle(...)` для header-кнопки `D` рядом с `ⓘ`.
+- Hero root/light, Hero Motion/Interaction/Auto Motion, Hero Model, Hero Camera, Field debug, Grass Interaction preview, Cloud field preview и World Visual Lab debug используют сохранённые config-флаги.
+- Сценовые helper-ы больше не зависят от `folder.expanded`; раскрытие группы теперь только раскрывает UI.
+
+Проверка:
+- `npm run build`: прошёл.
+- `localhost:3379` отдаёт обновлённый bundle с `tp-debug-inline-toggle`.
+
+## Hero Procedural Pose Runtime
+
+Проблема:
+- Процедурная поза героя (Y-разворот, Z-крен, X-наклон) жила внутри `HeroMotion.ts`, рядом с физикой, surface field и animation state.
+- GUI для общей процедурной позы находился в `BirdHero.ts`, из-за чего Bird-профиль отвечал за настройки, которые должны применяться и к другим летающим персонажам.
+- Название `z_strafe` путало смысл: фактически нужна не отдельная strafe-анимация, а удержание последнего удачного Z-roll.
+
+Правка:
+- Runtime процедурной позы вынесен в `Components/Hero/HeroProceduralPose.ts`.
+- `HeroMotion.ts` теперь отдаёт в procedural pose уже готовые `effectiveMoveVelocity`, `inputDir`, `verticalSignal`, `phi/land_h`, а получает `yaw/bank/pitch` и debug runtime.
+- GUI `Horizontal` и `Vertical` перенесён из `BirdHero.ts` в общий `HeroMotionGui.ts` в группу `Character motion / Procedural pose`.
+- `z_strafe_*` заменён на `z_roll_hold`, `z_roll_hold_min`, `z_roll_release_t`.
+
+Правило:
+- `z_turn_*` создаёт live Z-крен от Y-разворота к velocity-вектору.
+- `z_roll_hold` не создаёт новый крен и не замедляет обычный набор крена. Он только удерживает уже пойманный signed peak `z_turn_now`, пока A/D удерживается.
+- При отпускании A/D или смене стороны удержанный roll мягко снимается через `z_roll_release_t`, чтобы модель не прыгала из сохранённого угла в live-угол.
+
+Проверка:
+- `npm run build`: прошёл.
+
+## Character Motion Debug And Landing Gate
+
+Проблема:
+- После перехода на Start/Cruise/Air Support landing predictor мог запускать посадочную анимацию раньше фактического касания поверхности: скорость уже падала, но air support ещё удерживал высоту.
+- Общий `Character motion / D` показывал все motion-векторы сразу, из-за чего Start, Cruise, Jump, Dive и Air Support смешивались в один шум.
+- В Arcade layer пике мог конфликтовать с запомненным runtime-слоем `ride_phi`: слой продолжал тянуть героя к старой высоте, пока игрок явно давит вниз.
+
+Правка:
+- Landing predictor теперь блокируется, пока `air_support_w > 0.08` и герой ещё выше `land_h`; в runtime причина видна как `landing_block_reason=air_support`.
+- Motion-векторы получили группы: `start`, `cruise`, `jump`, `dive`, `air_support`.
+- В папках `Start`, `Cruise`, `Air support`, `Jump`, `Dive` добавлены локальные header-кнопки `D`. Они фильтруют векторы внутри общего `Character motion / D`.
+- При удержании пике Arcade layer обновляет `ride_phi` от текущей высоты, чтобы поток не работал как невидимый потолок.
+
+Правило:
+- `Character motion / D` включает сам debug-слой, а локальные `D` в подпапках выбирают, какие группы векторов сейчас видны.
+- Посадочная анимация не должна предугадываться, пока любой активный motion-слой реально держит героя в воздухе.
+- Пике имеет приоритет над удержанием runtime-слоя поля: поле может замедлять выход по своим коэффициентам, но не должно блокировать явную команду вниз.
+
+Проверка:
+- `npm run build`: прошёл.
+- `git diff --check`: чисто.
+
+## Shared Start And Land Thresholds
+
+Проблема:
+- `Start / start_speed` и `Start / lift_h` были отдельными от `Animation / idle_speed` и `Animation / land_h`.
+- Из-за этого старт мог использовать одну скорость/высоту, а остановка и предсказание посадки — другую.
+- `time_to_idle` считался, но планирование land могло ориентироваться на контакт с поверхностью раньше, чем птица реально замедлилась до idle-порога.
+
+Правка:
+- Runtime старта теперь берёт стартовую скорость из `animation.idle_speed`.
+- Runtime стартового подъёма теперь берёт высоту из `animation.land_height`.
+- Normalize зеркалит legacy `motion.start.start_speed/lift_h` в общие animation-пороги, чтобы старые сохранения не расходили модель.
+- `Start` в Tweakpane больше не редактирует отдельные `start_speed/lift_h`; вместо этого показывает read-only `idle/start_v` и `land/start_h`.
+- Планируемое `time_to_land` для анимации теперь берёт максимум из времени контакта и времени замедления до `idle_speed`.
+- Procedural pose больше не использует `Start / lift_h` как fade-границу; для fade используется `land_h -> align_h`.
+
+Правило:
+- `idle_speed` — единый порог скорости для старта и остановки.
+- `land_h` — единая высота для стартового подъёма и завершения посадки.
+- `Start` управляет только длительностью и кривыми входа в эти общие пороги, но не создаёт отдельные значения скорости/высоты.
+
+## Character Motion Debug Categories And Colors
+
+Проблема:
+- В `ⓘ` описаниях были строки `name: "D"`, которые объясняли саму кнопку, но не помогали понять, что реально рисуется в сцене.
+- Локальные `Start/Cruise/Air support/Jump/Dive` debug-кнопки работали как фильтры, но не включали общий `Character motion / D`, поэтому по ним можно было нажимать и не увидеть результата.
+- Surface markers рисовались без отдельной категории, поэтому при выключенных локальных категориях всё равно оставались линии/точки.
+
+Правка:
+- Из Hero/Character Motion описаний удалены строки `name: "D"`.
+- Локальные motion-кнопки теперь при включении сами включают общий `conf.debug.motion`.
+- Добавлена категория `motion_capability` для surface-маркеров: `surface`, `align_h`, `hero height`, `surface normal`.
+- `Start` получил прямые настройки `idle_speed` и `land_h`, потому что это общие пороги старта/остановки и высоты старта/посадки.
+- Дублирующие controls `idle_speed` и `land_h` удалены из `Hero settings / Animation`; единственное место редактирования теперь `Character motion / Start`.
+- В описания добавлены цвета debug-векторов: Start #38bdf8, Cruise cyan/violet/green/white, Air support lime/yellow/red/pink, Jump yellow, Dive orange.
+
+Правило:
+- В `ⓘ` не описывать, зачем нужна кнопка `D`; описывать, какие runtime-данные и какие цвета в сцене она показывает.
+- Если category-debug рисует marker/vector, у него должен быть локальный toggle и описание цвета.
+- `idle_speed` и `land_h` редактируются только в `Character motion / Start`, потому что это пороги старта и посадки одновременно.
+
+## Procedural Pose Yaw Gate
+
+Проблема:
+- Один `pose_k` управлял всем procedural pose: Y-разворотом, Z-креном и X-наклоном.
+- У летающей птицы `pose_k` плавно растёт от `land_h` к `align_h`, поэтому у стартовой высоты Y-разворот тоже был почти выключен.
+- Y-разворот ещё требовал скорость строго выше `idle_speed`; стартовая скорость равна `idle_speed`, поэтому на старте птица могла уже двигаться, но не поворачиваться.
+
+Правка:
+- Добавлен отдельный `yaw_k`: для летающего героя он становится 1 после достижения `Character motion / Start / land_h`.
+- Y-разворот теперь умножается на `yaw_k`, а не на `pose_k`.
+- Z-крен и X-наклон остаются на `pose_k`, который плавно растёт от `land_h` до `align_h`.
+- Порог скорости для Y-target снижен до `max(0.01, idle_speed * 0.25)`, чтобы поворот работал на стартовой скорости.
+- В `Procedural pose / Horizontal` добавлен monitor `yaw_k`.
+
+Правило:
+- Y-разворот модели — базовое направление полёта и должен включаться у стартовой высоты.
+- Z/X поза — визуальная добавка, её можно задерживать до `align_h`, чтобы птица не кренилась и не клевала носом у земли.

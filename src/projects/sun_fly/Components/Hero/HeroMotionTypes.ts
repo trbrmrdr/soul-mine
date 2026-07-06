@@ -69,6 +69,10 @@ export type HeroMotionAnimationState = {
     landed: boolean;
     leftGround: boolean;
     moving: boolean;
+    boosting: boolean;
+    fastIntent: boolean;
+    hasMoveInput: boolean;
+    landingCommand: boolean;
     startedMoving: boolean;
     stoppedMoving: boolean;
     releasedMove: boolean;
@@ -85,6 +89,7 @@ export type HeroMotionAnimationState = {
     landingBlockReason: string;
     timeToLanding: number;
     timeToIdleSpeed: number;
+    timeToMotionStart: number;
 };
 
 export type HeroMotionRange = {
@@ -175,6 +180,17 @@ export type HeroMotionConfig = {
         auto_landing: {
             predict_t: HeroMotionRange;
         };
+        yz_pose: {
+            min_speed: number;
+            full_speed: number;
+            min_height: number;
+            full_height: number;
+            takeoff_delay: number;
+            in_t: number;
+            out_t: number;
+            curve: Curve4;
+            curve_preset: CurvePresetName;
+        };
         y_angle_range: HeroMotionRange;
         y_speed_range: HeroMotionRange;
         y_curve: Curve4;
@@ -209,8 +225,23 @@ export type HeroMotionConfig = {
         jump_2_cd: number;
         jump_2_window_t: number;
         air_repeat_t: number;
+        requires_shift: boolean;
+        ground_jump_visual_t: number;
         jump_curve: Curve4;
         jump_curve_preset: CurvePresetName;
+    };
+    landing: {
+        assist_h: number;
+        decel_t: number;
+        drag_k: number;
+        down_acc: number;
+        cancel_speed: number;
+        anti_bounce_t: number;
+    };
+    boost: {
+        double_tap_t: number;
+        active_t: number;
+        speed_mul: number;
     };
     fall: {
         hover_k: number;

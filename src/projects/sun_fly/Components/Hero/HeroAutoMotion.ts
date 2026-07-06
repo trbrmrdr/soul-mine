@@ -87,6 +87,7 @@ export class HeroAutoMotion {
         ramp_k: 0,
         speed_target: 0,
         takeoff_pulse: 0,
+        manual_down_k: 0,
     };
     private _forwardCurveControl: CustomBezierControl | null = null;
     private _enabledPrev = false;
@@ -193,11 +194,16 @@ export class HeroAutoMotion {
             monitors: [
                 { key: "ramp_k", label: "ramp_k", format: (v: number) => Number(v || 0).toFixed(3) },
                 { key: "takeoff_pulse", label: "pulse", format: (v: number) => Number(v || 0).toFixed(0) },
+                { key: "manual_down_k", label: "down_k", format: (v: number) => Number(v || 0).toFixed(2) },
             ],
             items: [
                 {
                     name: "enabled",
                     desc: "Разрешает автоматическую команду вперед внутри Auto Motion.",
+                },
+                {
+                    name: "down_k",
+                    desc: "Ослабление auto-forward от ручного Ctrl/down: 0 — авто-полёт полный, 1 — auto forward полностью снят ради посадки/снижения.",
                 },
                 {
                     name: "ramp_t",
@@ -239,7 +245,10 @@ export class HeroAutoMotion {
         }
 
         const rampK = this._getRampK(this._elapsed, this.conf.forward.ramp_t);
-        const inputZ = this.conf.forward.enabled ? evalCurve(this.conf.forward.curve, rampK) : 0;
+        let inputZ = this.conf.forward.enabled ? evalCurve(this.conf.forward.curve, rampK) : 0;
+        // Ручной Ctrl/down просит посадку/снижение: авто-forward ослабляется, а не борется с ним.
+        const manualDownK = Math.max(0, Math.min(1, -this._manualInputDir.y));
+        inputZ *= 1 - manualDownK;
         const takeoffPressed = justEnabled && this.conf.takeoff_on_enable === true;
 
         this._autoInputDir.set(0, 0, inputZ);
@@ -250,6 +259,7 @@ export class HeroAutoMotion {
         }
         this._clampInputDir(this._finalInputDir);
         this._syncRuntime(1, rampK, this._getMotionCruiseSpeed(heroMotionConfig), takeoffPressed);
+        this._runtime.manual_down_k = manualDownK;
 
         this._frame.active = true;
         this._frame.hasShift = true;

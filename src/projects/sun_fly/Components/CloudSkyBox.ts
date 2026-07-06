@@ -115,8 +115,9 @@ export class CloudSkyBox extends Group {
     }
 
     initGUI() {
+        // Legacy дальний фон: активный игровой слой неба — Cloud field (volume mesh).
         const gui = CloudSkyBox.guiFolder = options.gui.addFolder({
-            title: "Cloud sky",
+            title: "Cloud sky (legacy)",
             expanded: false,
         });
 

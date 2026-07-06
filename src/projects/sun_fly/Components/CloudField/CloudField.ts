@@ -1,4 +1,6 @@
 import {
+    Box3,
+    Box3Helper,
     BufferGeometry,
     Color,
     DoubleSide,
@@ -9,6 +11,7 @@ import {
     Mesh,
     MeshBasicMaterial,
     Quaternion,
+    ShaderMaterial,
     SphereGeometry,
     Vector2,
     Vector3,
@@ -25,8 +28,11 @@ import {
     CLOUD_FIELD_MAP_INFO,
     CLOUD_FIELD_RENDER_INFO,
     CLOUD_FIELD_ROOT_INFO,
+    CLOUD_FIELD_SOFT_INFO,
+    CLOUD_FIELD_VOLUME_INFO,
 } from "./CloudFieldGuiMeta";
 import { CloudFieldMap, CloudFieldMapState, sampleCloudField2D } from "./CloudFieldMap";
+import { CloudFieldVolumeMesh } from "./CloudFieldVolumeMesh";
 
 const CONFIG_KEY = "cloud_field_config";
 const _identityQuaternion = new Quaternion();
@@ -52,6 +58,103 @@ function normalizeOddWindow(value: number) {
     return n % 2 === 0 ? n + 1 : n;
 }
 
+// Мягкий облачный слой: стопка квадов над density-map.
+// Макро-форма берётся из той же field-space карты (uMap), деталь — собственный value-noise FBM
+// с domain warp; edge fade считается от непрерывной позиции героя, а не от snapped chunk-center.
+const CLOUD_SOFT_VERTEX = `
+    uniform vec2 uFieldCenter;
+    uniform float uHeight;
+    attribute float aLayer;
+    varying vec2 vFieldPos;
+    varying float vLayer;
+    void main() {
+        vLayer = aLayer;
+        vFieldPos = position.xz + uFieldCenter;
+        vec3 p = position;
+        p.y += (aLayer - 0.5) * uHeight;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+    }
+`;
+
+const CLOUD_SOFT_FRAGMENT = `
+    uniform sampler2D uMap;
+    uniform vec2 uMapMin;
+    uniform float uMapSize;
+    uniform vec2 uFadeCenter;
+    uniform float uFadeInner;
+    uniform float uFadeOuter;
+    uniform float uTime;
+    uniform float uOpacity;
+    uniform float uDetail;
+    uniform float uWarp;
+    uniform float uDrift;
+    uniform float uDetailScale;
+    uniform float uSoftness;
+    uniform float uLight;
+    uniform vec3 uColorLow;
+    uniform vec3 uColorMid;
+    uniform vec3 uColorHigh;
+    varying vec2 vFieldPos;
+    varying float vLayer;
+
+    float hash12(vec2 p) {
+        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+        p3 += dot(p3, p3.yzx + 33.33);
+        return fract((p3.x + p3.y) * p3.z);
+    }
+
+    float valueNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash12(i);
+        float b = hash12(i + vec2(1.0, 0.0));
+        float c = hash12(i + vec2(0.0, 1.0));
+        float d = hash12(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    }
+
+    float fbm4(vec2 p) {
+        float v = 0.0;
+        float amp = 0.5;
+        for (int i = 0; i < 4; i++) {
+            v += amp * valueNoise(p);
+            p = p * 2.03 + 11.7;
+            amp *= 0.5;
+        }
+        return v;
+    }
+
+    void main() {
+        float fadeDist = max(abs(vFieldPos.x - uFadeCenter.x), abs(vFieldPos.y - uFadeCenter.y));
+        float windowFade = 1.0 - smoothstep(uFadeInner, uFadeOuter, fadeDist);
+        if (windowFade <= 0.004) discard;
+
+        vec2 uv = (vFieldPos - uMapMin) / max(0.0001, uMapSize);
+        float macro = texture2D(uMap, uv).g;
+        if (macro <= 0.01) discard;
+
+        vec2 wind = uTime * uDrift * vec2(0.9, -0.6);
+        vec2 p = vFieldPos * uDetailScale;
+        vec2 warp = vec2(fbm4(p * 0.5 + wind), fbm4(p * 0.5 + 7.31 - wind)) - 0.5;
+        float detail = fbm4(p + warp * uWarp * 2.0 + wind * 1.6);
+
+        float vertical = 1.0 - abs(vLayer * 2.0 - 1.0);
+        float body = macro * (0.62 + (detail - 0.5) * uDetail);
+        body *= smoothstep(0.05, 0.6, vertical + (detail - 0.5) * 0.5);
+        float alpha = smoothstep(0.12, 0.12 + max(0.02, uSoftness), body);
+        alpha *= windowFade * uOpacity * (0.4 + vertical * 0.35);
+        if (alpha <= 0.008) discard;
+
+        float lit = texture2D(uMap, uv + vec2(-1.5, 1.5) / max(0.0001, uMapSize)).g;
+        float lightK = clamp(0.55 + (macro - lit) * 2.4 * uLight + (vLayer - 0.5) * 0.5, 0.0, 1.0);
+        vec3 col = mix(uColorLow, uColorMid, lightK);
+        col = mix(col, uColorHigh, smoothstep(0.72, 1.0, lightK) * 0.6);
+
+        gl_FragColor = vec4(col, alpha);
+    }
+`;
+
 type CloudCluster = {
     center_x: number;
     center_z: number;
@@ -74,6 +177,24 @@ export class CloudField extends Group {
     private _mesh: InstancedMesh | null = null;
     private _material: MeshBasicMaterial | null = null;
     private _geometry: SphereGeometry | null = null;
+    // Основной визуальный объём облаков; blobs и soft остаются debug/optional-пассами.
+    private readonly _volume = new CloudFieldVolumeMesh();
+    private _volumeBoundsHelper: Box3Helper | null = null;
+    private _wakeSphere: Mesh | null = null;
+    private _wakeSphereMaterial: MeshBasicMaterial | null = null;
+    private readonly _volumeBoundsBox = new Box3();
+    private _softMesh: Mesh | null = null;
+    private _softMaterial: ShaderMaterial | null = null;
+    private _softGeometry: BufferGeometry | null = null;
+    private _softLayoutKey = "";
+    private _visualTime = 0;
+    private _blobCount = 0;
+    // Fade blobs считается в shader от непрерывной field-позиции героя (uniforms общие на материал).
+    private readonly _blobFadeUniforms = {
+        uFadeCenter: { value: new Vector2() },
+        uFadeInner: { value: 0 },
+        uFadeOuter: { value: 1 },
+    };
     private _clusterMesh: Mesh | null = null;
     private _clusterMaterial: MeshBasicMaterial | null = null;
     private _clusterGeometry: BufferGeometry | null = null;
@@ -111,6 +232,13 @@ export class CloudField extends Group {
         center_z: 0,
         map_builds: 0,
         mesh_builds: 0,
+        soft_builds: 0,
+        volume_builds: 0,
+        volume_vertices: 0,
+        volume_triangles: 0,
+        volume_chunks: 0,
+        volume_n: 0,
+        wake_r: 0,
         capacity_n: 0,
         cluster_n: 0,
         cluster_vertices: 0,
@@ -218,6 +346,65 @@ export class CloudField extends Group {
             items: CLOUD_FIELD_MAP_INFO,
         });
 
+        const volumeFolder = folder.addFolder({ title: "Volume mesh (main)", expanded: true });
+        volumeFolder.addInput(this.config, "volume_enabled", { label: "enabled" }).on("change", onChange);
+        volumeFolder.addInput(this.config, "volume_mode", {
+            label: "mode",
+            options: { field_mesh: "field_mesh", debug_lobes: "debug_lobes" },
+        }).on("change", onChange);
+        volumeFolder.addInput(this.config, "volume_quality", {
+            label: "quality",
+            options: { low: "low", medium: "medium", high: "high" },
+        }).on("change", onChange);
+        volumeFolder.addInput(this.config, "volume_res", { label: "res", min: 2, max: 24, step: 1 }).on("change", onChange);
+        volumeFolder.addInput(this.config, "volume_segments", { label: "lobe_segments", min: 6, max: 20, step: 1 }).on("change", onChange);
+        volumeFolder.addInput(this.config, "volume_puff", { label: "puff", min: 0, max: 1.5, step: 0.01 }).on("change", onChange);
+        volumeFolder.addInput(this.config, "volume_noise", { label: "noise", min: 0.01, max: 4, step: 0.01 }).on("change", onChange);
+        volumeFolder.addInput(this.config, "volume_edge_soft", { label: "edge_soft", min: 0.02, max: 1, step: 0.01 }).on("change", onChange);
+        volumeFolder.addInput(this.config, "volume_opacity", { label: "opacity", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        volumeFolder.addInput(this.config, "volume_light", { label: "light", min: 0, max: 2, step: 0.01 }).on("change", onChange);
+        volumeFolder.addInput(this.config, "volume_fog", { label: "fog", min: 0, max: 1, step: 0.01 }).on("change", onChange);
+        volumeFolder.addSeparator();
+        volumeFolder.addInput(this.config, "hero_radius", { label: "hero_r_fallback", min: 0, max: 20, step: 0.01 }).on("change", onChange);
+        volumeFolder.addInput(this.config, "hero_radius_k", { label: "hero_r_k", min: 0.1, max: 10, step: 0.01 }).on("change", onChange);
+        volumeFolder.addInput(this.config, "hero_wake", { label: "hero_wake", min: 0, max: 3, step: 0.01 }).on("change", onChange);
+        volumeFolder.addSeparator();
+        volumeFolder.addInput(this.config, "volume_wireframe", { label: "wireframe" }).on("change", onChange);
+        volumeFolder.addInput(this.config, "volume_solid_debug", { label: "solid_debug" }).on("change", onChange);
+        volumeFolder.addInput(this.config, "volume_bounds_debug", { label: "bounds_debug" }).on("change", onChange);
+        addConfigDescriptionList({
+            folder: volumeFolder,
+            expanded: false,
+            items: CLOUD_FIELD_VOLUME_INFO,
+            model: this._runtime,
+            monitors: [
+                { key: "volume_builds", label: "volume_builds" },
+                { key: "volume_vertices", label: "volume_vertices" },
+                { key: "volume_triangles", label: "volume_triangles" },
+                { key: "volume_chunks", label: "volume_chunks" },
+                { key: "volume_n", label: "volume_n" },
+                { key: "wake_r", label: "wake_r", format: (v: number) => Number(v || 0).toFixed(2) },
+            ],
+        });
+
+        const softFolder = folder.addFolder({ title: "Soft layer (optional)", expanded: false });
+        softFolder.addInput(this.config, "soft_enabled", { label: "enabled" }).on("change", onChange);
+        softFolder.addInput(this.config, "soft_layers", { label: "layers", min: 1, max: 7, step: 1 }).on("change", onChange);
+        softFolder.addInput(this.config, "soft_detail", { label: "detail", min: 0, max: 2, step: 0.01 }).on("change", onChange);
+        softFolder.addInput(this.config, "soft_warp", { label: "warp", min: 0, max: 3, step: 0.01 }).on("change", onChange);
+        softFolder.addInput(this.config, "soft_drift", { label: "drift", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+        softFolder.addInput(this.config, "soft_light", { label: "light", min: 0, max: 2, step: 0.01 }).on("change", onChange);
+        softFolder.addInput(this.config, "soft_opacity", { label: "opacity", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        addConfigDescriptionList({
+            folder: softFolder,
+            expanded: false,
+            items: CLOUD_FIELD_SOFT_INFO,
+            model: this._runtime,
+            monitors: [
+                { key: "soft_builds", label: "soft_builds" },
+            ],
+        });
+
         const renderFolder = folder.addFolder({ title: "Render", expanded: true });
         renderFolder.addInput(this.config, "wireframe", { label: "wireframe" }).on("change", onChange);
         renderFolder.addInput(this.config, "chunk_window", { label: "chunk_window", min: 1, max: 31, step: 2 }).on("change", onChange);
@@ -268,6 +455,12 @@ export class CloudField extends Group {
         debugFolder.addMonitor(this._runtime, "center_z", { label: "center_z", format: (v: number) => Number(v || 0).toFixed(2) });
         debugFolder.addMonitor(this._runtime, "map_builds", { label: "map_builds" });
         debugFolder.addMonitor(this._runtime, "mesh_builds", { label: "mesh_builds" });
+        debugFolder.addMonitor(this._runtime, "soft_builds", { label: "soft_builds" });
+        debugFolder.addMonitor(this._runtime, "volume_builds", { label: "volume_builds" });
+        debugFolder.addMonitor(this._runtime, "volume_vertices", { label: "volume_vertices" });
+        debugFolder.addMonitor(this._runtime, "volume_triangles", { label: "volume_triangles" });
+        debugFolder.addMonitor(this._runtime, "volume_chunks", { label: "volume_chunks" });
+        debugFolder.addMonitor(this._runtime, "volume_n", { label: "volume_n" });
         debugFolder.addMonitor(this._runtime, "capacity_n", { label: "capacity_n" });
         debugFolder.addMonitor(this._runtime, "cluster_n", { label: "cluster_n" });
         debugFolder.addMonitor(this._runtime, "cluster_vertices", { label: "cluster_v" });
@@ -287,13 +480,15 @@ export class CloudField extends Group {
         options.Set(CONFIG_KEY, this.config);
     }
 
-    update(_delta: number, heroWorldPos: Vector3 | null | undefined = null) {
+    update(_delta: number, heroWorldPos: Vector3 | null | undefined = null, heroRadius: number | null = null) {
         this._normalizeConfigInPlace();
         this.visible = this.config.enabled;
         if (!this.config.enabled) {
             this._runtime.visible_n = 0;
             this._syncPreviewVisibility(false);
             if (this._mesh) this._mesh.visible = false;
+            if (this._softMesh) this._softMesh.visible = false;
+            this._volume.setVisible(false);
             if (this._clusterMesh) this._clusterMesh.visible = false;
             return;
         }
@@ -306,12 +501,55 @@ export class CloudField extends Group {
         this._runtime.center_z = mapState.center_field.y;
         this._runtime.map_builds = mapState.build_count;
 
+        // Непрерывная field-позиция героя: общий центр edge fade для volume/blobs/soft.
+        const heroPos = heroWorldPos ?? this.worldField.origin;
+        this.worldField.worldToFieldPosition(heroPos, this._heroField);
+        this._updateFadeUniforms();
+        this._visualTime += Math.max(0, _delta);
+
+        // Радиус wake: из реального размера героя (если передан), config.hero_radius - fallback.
+        const wakeRadius = heroRadius != null && heroRadius > 0
+            ? heroRadius * this.config.hero_radius_k
+            : this.config.hero_radius;
+        this._runtime.wake_r = wakeRadius;
+
+        if (this.config.volume_enabled) {
+            this._volume.update(this, this.worldField, this.config, mapState);
+            const fade = this._getFadeParams();
+            this._volume.updateFrameUniforms(this.config, {
+                time: this._visualTime,
+                heroFieldX: this._heroField.x,
+                heroFieldZ: this._heroField.y,
+                heroLocalY: heroPos.y - this.position.y,
+                heroRadius: wakeRadius,
+                fadeInner: fade.fadeInner,
+                fadeOuter: fade.fadeOuter,
+                fogColor: String(options.base?.backColor ?? "#8fb0d8"),
+            });
+        } else {
+            this._volume.setVisible(false);
+        }
+        this._updateVolumeDebug(mapState, wakeRadius, heroPos.y - this.position.y);
+        this._runtime.volume_builds = this._volume.builds;
+        this._runtime.volume_vertices = this.config.volume_enabled ? this._volume.vertices : 0;
+        this._runtime.volume_triangles = this.config.volume_enabled ? this._volume.triangles : 0;
+        this._runtime.volume_chunks = this.config.volume_enabled ? this._volume.chunks : 0;
+        this._runtime.volume_n = this.config.volume_enabled ? this._volume.count : 0;
+
+        if (this.config.soft_enabled) {
+            this._updateSoftLayer(mapState);
+        } else if (this._softMesh) {
+            this._softMesh.visible = false;
+        }
+
         if (this.config.mesh_enabled) {
             this._updateMesh(mapState.state_key);
         } else if (this._mesh) {
             this._mesh.visible = false;
-            this._runtime.visible_n = 0;
+            this._blobCount = 0;
         }
+        this._runtime.visible_n = (this.config.mesh_enabled ? this._blobCount : 0)
+            + (this.config.volume_enabled ? this._volume.count : 0);
 
         if (this.config.cluster_enabled) {
             this._updateClusterMesh(mapState);
@@ -337,6 +575,18 @@ export class CloudField extends Group {
         this.detachPreview();
         this.map.dispose();
         this._disposeMesh();
+        this._volume.dispose();
+        this._volumeBoundsHelper?.removeFromParent();
+        (this._volumeBoundsHelper as any)?.dispose?.();
+        this._volumeBoundsHelper = null;
+        if (this._wakeSphere) {
+            this._wakeSphere.removeFromParent();
+            this._wakeSphere.geometry.dispose();
+            this._wakeSphereMaterial?.dispose();
+            this._wakeSphere = null;
+            this._wakeSphereMaterial = null;
+        }
+        this._disposeSoftMesh();
         this._disposeClusterMesh();
         this.removeFromParent();
         this._folder = null;
@@ -349,6 +599,194 @@ export class CloudField extends Group {
             this.worldField.origin.y,
             this.worldField.origin.z + shift.z,
         );
+    }
+
+    // Контент гарантирован только до viewHalf - 0.5 chunk от героя (окно snap-ится по чанкам),
+    // поэтому fade обязан дойти до нуля раньше этой границы — иначе новые ряды входят с fade > 0.
+    private _getFadeParams() {
+        const chunkSize = Math.max(0.25, Number(this.worldField.chunkConfig.chunkSize) || 1);
+        const chunkWindow = normalizeOddWindow(this.config.chunk_window);
+        const viewHalf = chunkSize * chunkWindow * 0.5;
+        const fadeOuter = Math.max(chunkSize * 0.25, viewHalf - chunkSize * 0.5);
+        const fadeWidth = Math.min(fadeOuter, Math.max(0.0001, this.config.edge_fade_chunks * chunkSize));
+        return {
+            fadeOuter,
+            fadeInner: fadeOuter - fadeWidth,
+        };
+    }
+
+    private _updateFadeUniforms() {
+        const fade = this._getFadeParams();
+        this._blobFadeUniforms.uFadeCenter.value.copy(this._heroField);
+        this._blobFadeUniforms.uFadeInner.value = fade.fadeInner;
+        this._blobFadeUniforms.uFadeOuter.value = fade.fadeOuter;
+    }
+
+    // Сценовый debug volume-слоя: границы окна объёма и сфера hero wake.
+    // Объекты создаются один раз, per-frame меняются только position/scale/box.
+    private _updateVolumeDebug(mapState: CloudFieldMapState, wakeRadius: number, heroLocalY: number) {
+        const enabled = this.config.volume_enabled && this.config.volume_bounds_debug;
+        if (!enabled) {
+            if (this._volumeBoundsHelper) this._volumeBoundsHelper.visible = false;
+            if (this._wakeSphere) this._wakeSphere.visible = false;
+            return;
+        }
+
+        const chunkSize = Math.max(0.25, Number(this.worldField.chunkConfig.chunkSize) || 1);
+        const chunkWindow = normalizeOddWindow(this.config.chunk_window);
+        const half = chunkSize * chunkWindow * 0.5;
+        const height = Math.max(0.01, this.config.height);
+        this._volumeBoundsBox.min.set(
+            mapState.center_field.x - half,
+            this.config.altitude - height * 0.6,
+            mapState.center_field.y - half,
+        );
+        this._volumeBoundsBox.max.set(
+            mapState.center_field.x + half,
+            this.config.altitude + height * 0.6,
+            mapState.center_field.y + half,
+        );
+
+        if (!this._volumeBoundsHelper) {
+            this._volumeBoundsHelper = new Box3Helper(this._volumeBoundsBox, new Color("#7dd3fc"));
+            this._volumeBoundsHelper.name = "CloudFieldVolumeBounds";
+            this.add(this._volumeBoundsHelper);
+        } else {
+            this._volumeBoundsHelper.box.copy(this._volumeBoundsBox);
+        }
+        this._volumeBoundsHelper.visible = true;
+
+        if (!this._wakeSphere) {
+            this._wakeSphereMaterial = new MeshBasicMaterial({ color: "#f97316", wireframe: true, transparent: true, opacity: 0.55 });
+            this._wakeSphere = new Mesh(new SphereGeometry(1, 12, 8), this._wakeSphereMaterial);
+            this._wakeSphere.name = "CloudFieldWakeDebug";
+            this.add(this._wakeSphere);
+        }
+        this._wakeSphere.visible = true;
+        this._wakeSphere.position.set(this._heroField.x, heroLocalY, this._heroField.y);
+        this._wakeSphere.scale.setScalar(Math.max(0.0001, wakeRadius));
+    }
+
+    private _updateSoftLayer(mapState: CloudFieldMapState) {
+        const chunkSize = Math.max(0.25, Number(this.worldField.chunkConfig.chunkSize) || 1);
+        const chunkWindow = normalizeOddWindow(this.config.chunk_window);
+        const planeHalf = chunkSize * chunkWindow * 0.5;
+        const layers = Math.max(1, Math.floor(this.config.soft_layers));
+        const layoutKey = [layers, planeHalf.toFixed(6)].join("|");
+
+        if (!this._softMesh || this._softLayoutKey !== layoutKey) {
+            this._rebuildSoftMesh(layers, planeHalf);
+            this._softLayoutKey = layoutKey;
+        }
+        if (!this._softMesh || !this._softMaterial) return;
+
+        this._softMesh.visible = true;
+        this._softMesh.position.set(mapState.center_field.x, this.config.altitude, mapState.center_field.y);
+
+        const fade = this._getFadeParams();
+        const uniforms = this._softMaterial.uniforms;
+        uniforms.uMap.value = mapState.texture;
+        (uniforms.uFieldCenter.value as Vector2).copy(mapState.center_field);
+        (uniforms.uMapMin.value as Vector2).set(
+            mapState.center_field.x - mapState.size * 0.5,
+            mapState.center_field.y - mapState.size * 0.5,
+        );
+        uniforms.uMapSize.value = mapState.size;
+        (uniforms.uFadeCenter.value as Vector2).copy(this._heroField);
+        uniforms.uFadeInner.value = fade.fadeInner;
+        uniforms.uFadeOuter.value = fade.fadeOuter;
+        uniforms.uTime.value = this._visualTime;
+        uniforms.uHeight.value = Math.max(0.01, this.config.height);
+        uniforms.uOpacity.value = this.config.soft_opacity;
+        uniforms.uDetail.value = this.config.soft_detail;
+        uniforms.uWarp.value = this.config.soft_warp;
+        uniforms.uDrift.value = this.config.soft_drift;
+        uniforms.uDetailScale.value = Math.max(0.0005, this.config.frequency * 6);
+        uniforms.uSoftness.value = this.config.softness;
+        uniforms.uLight.value = this.config.soft_light;
+        (uniforms.uColorLow.value as Color).set(this.config.color_low);
+        (uniforms.uColorMid.value as Color).set(this.config.color_mid);
+        (uniforms.uColorHigh.value as Color).set(this.config.color_high);
+    }
+
+    private _rebuildSoftMesh(layers: number, planeHalf: number) {
+        const positions: number[] = [];
+        const layerValues: number[] = [];
+        const indices: number[] = [];
+        for (let layer = 0; layer < layers; layer++) {
+            const aLayer = layers > 1 ? layer / (layers - 1) : 0.5;
+            const base = positions.length / 3;
+            positions.push(
+                -planeHalf, 0, -planeHalf,
+                planeHalf, 0, -planeHalf,
+                -planeHalf, 0, planeHalf,
+                planeHalf, 0, planeHalf,
+            );
+            layerValues.push(aLayer, aLayer, aLayer, aLayer);
+            indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+        }
+
+        const geometry = new BufferGeometry();
+        geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+        geometry.setAttribute("aLayer", new Float32BufferAttribute(layerValues, 1));
+        geometry.setIndex(indices);
+
+        if (!this._softMaterial) {
+            this._softMaterial = new ShaderMaterial({
+                transparent: true,
+                depthWrite: false,
+                side: DoubleSide,
+                uniforms: {
+                    uMap: { value: null },
+                    uFieldCenter: { value: new Vector2() },
+                    uMapMin: { value: new Vector2() },
+                    uMapSize: { value: 1 },
+                    uFadeCenter: { value: new Vector2() },
+                    uFadeInner: { value: 0 },
+                    uFadeOuter: { value: 1 },
+                    uTime: { value: 0 },
+                    uHeight: { value: 1 },
+                    uOpacity: { value: 1 },
+                    uDetail: { value: 0.5 },
+                    uWarp: { value: 0.5 },
+                    uDrift: { value: 0.1 },
+                    uDetailScale: { value: 0.1 },
+                    uSoftness: { value: 0.2 },
+                    uLight: { value: 0.8 },
+                    uColorLow: { value: new Color() },
+                    uColorMid: { value: new Color() },
+                    uColorHigh: { value: new Color() },
+                },
+                vertexShader: CLOUD_SOFT_VERTEX,
+                fragmentShader: CLOUD_SOFT_FRAGMENT,
+            });
+        }
+
+        if (!this._softMesh) {
+            this._softMesh = new Mesh(geometry, this._softMaterial);
+            this._softMesh.name = "CloudFieldSoftLayer";
+            this._softMesh.frustumCulled = false;
+            // Optional pass рисуется после основного volume mesh (-119).
+            this._softMesh.renderOrder = -118;
+            this.add(this._softMesh);
+        } else {
+            this._softMesh.geometry = geometry;
+        }
+        this._softGeometry?.dispose();
+        this._softGeometry = geometry;
+        this._runtime.soft_builds++;
+    }
+
+    private _disposeSoftMesh() {
+        if (this._softMesh) {
+            this.remove(this._softMesh);
+        }
+        this._softGeometry?.dispose();
+        this._softMaterial?.dispose();
+        this._softMesh = null;
+        this._softGeometry = null;
+        this._softMaterial = null;
+        this._softLayoutKey = "";
     }
 
     private _updateMesh(mapStateKey: string) {
@@ -369,7 +807,6 @@ export class CloudField extends Group {
             centerChunkWindow,
             centerResolution,
             lobesPerCell,
-            this.config.edge_fade_chunks.toFixed(6),
             this.config.altitude.toFixed(6),
             this.config.height.toFixed(6),
             this.config.surface_follow.toFixed(6),
@@ -378,8 +815,6 @@ export class CloudField extends Group {
             this.config.lobe_spread.toFixed(6),
             this.config.lobe_scale_jitter.toFixed(6),
             this.config.vertical_scale.toFixed(6),
-            this.config.opacity.toFixed(6),
-            this.config.wireframe ? 1 : 0,
             this.config.color_low,
             this.config.color_mid,
             this.config.color_high,
@@ -406,10 +841,7 @@ export class CloudField extends Group {
 
         const chunkRadius = Math.floor(chunkWindow * 0.5);
         const centerRadius = Math.floor(centerChunkWindow * 0.5);
-        const size = chunkSize * chunkWindow;
-        const half = size * 0.5;
         const hashCell = chunkSize / Math.max(1, Math.max(outerResolution, centerResolution));
-        const fadeWidth = Math.min(half, Math.max(0, this.config.edge_fade_chunks) * chunkSize);
         let count = 0;
 
         for (let chunkZ = -chunkRadius; chunkZ <= chunkRadius; chunkZ++) {
@@ -429,15 +861,14 @@ export class CloudField extends Group {
 
                         const fieldCellX = Math.floor(fieldX / hashCell);
                         const fieldCellZ = Math.floor(fieldZ / hashCell);
-                        const edgeDistance = half - Math.max(Math.abs(fieldX - centerFieldX), Math.abs(fieldZ - centerFieldZ));
-                        const edgeFade = fadeWidth > 0 ? smoothstep(0, fadeWidth, edgeDistance) : 1;
-                        const densityW = sample.density * edgeFade;
-                        if (densityW <= 0.015) continue;
+                        // Edge fade больше не запекается: он считается в shader от позиции героя,
+                        // поэтому blobs стабильны в field-space и не мигают при смене chunk-center.
+                        const densityW = sample.density;
 
                         const jitterX = (hash01(fieldCellX, fieldCellZ, this.config.seed + 1) - 0.5) * cell * 0.62;
                         const jitterZ = (hash01(fieldCellX, fieldCellZ, this.config.seed + 2) - 0.5) * cell * 0.62;
                         const radiusT = clamp01(densityW * 0.7 + sample.variation * 0.3);
-                        const baseRadius = (this.config.radius_min + (this.config.radius_max - this.config.radius_min) * radiusT) * edgeFade;
+                        const baseRadius = this.config.radius_min + (this.config.radius_max - this.config.radius_min) * radiusT;
                         if (baseRadius <= 0.001) continue;
                         const surfaceY = this.worldField.sampleHeightField(fieldX, fieldZ) * this.config.surface_follow;
                         const yJitter = (sample.variation - 0.5) * this.config.height;
@@ -487,7 +918,7 @@ export class CloudField extends Group {
         if (this._mesh.instanceColor) {
             this._mesh.instanceColor.needsUpdate = true;
         }
-        this._runtime.visible_n = count;
+        this._blobCount = count;
         this._runtime.mesh_builds++;
     }
 
@@ -795,6 +1226,27 @@ export class CloudField extends Group {
             depthWrite: false,
             wireframe: this.config.wireframe,
         });
+        // Blob уходит в 0 по scale у границы окна: fade считается от непрерывной позиции героя,
+        // а не запекается на rebuild — иначе полоса fade скачет при смене chunk-center.
+        this._material.onBeforeCompile = (shader) => {
+            shader.uniforms.uFadeCenter = this._blobFadeUniforms.uFadeCenter;
+            shader.uniforms.uFadeInner = this._blobFadeUniforms.uFadeInner;
+            shader.uniforms.uFadeOuter = this._blobFadeUniforms.uFadeOuter;
+            shader.vertexShader = shader.vertexShader
+                .replace(
+                    "#include <common>",
+                    "#include <common>\nuniform vec2 uFadeCenter;\nuniform float uFadeInner;\nuniform float uFadeOuter;",
+                )
+                .replace(
+                    "#include <begin_vertex>",
+                    `#include <begin_vertex>
+#ifdef USE_INSTANCING
+    vec2 cfBlobCenter = vec2(instanceMatrix[3][0], instanceMatrix[3][2]);
+    float cfFadeDist = max(abs(cfBlobCenter.x - uFadeCenter.x), abs(cfBlobCenter.y - uFadeCenter.y));
+    transformed *= 1.0 - smoothstep(uFadeInner, uFadeOuter, cfFadeDist);
+#endif`,
+                );
+        };
         this._mesh = new InstancedMesh(this._geometry, this._material, this._meshCapacity);
         this._mesh.name = "CloudFieldBlobs";
         this._mesh.frustumCulled = false;

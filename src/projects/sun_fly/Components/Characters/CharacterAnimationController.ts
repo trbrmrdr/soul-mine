@@ -45,6 +45,7 @@ export type CharacterAnimationRuntime = {
     time_scale: number;
     sync_landing: number;
     sync_time_to_land: number;
+    sync_time_to_motion: number;
     sync_land_lead: number;
     sync_active_remain: number;
     sync_land_duration: number;
@@ -62,6 +63,7 @@ export class CharacterAnimationController {
     private _pending: PendingAnimation | null = null;
     private _lastActionCycleTime = 0;
     private _lastMotionState: HeroMotionAnimationState | null = null;
+    private _motionSyncScaleActive = false;
     private _transitionOptions: Required<CharacterAnimationTransitionOptions> = {
         fastFinishEnabled: false,
         fastFinishSpeed: 1,
@@ -84,6 +86,7 @@ export class CharacterAnimationController {
         time_scale: 1,
         sync_landing: 0,
         sync_time_to_land: Infinity,
+        sync_time_to_motion: 0,
         sync_land_lead: 0,
         sync_active_remain: 0,
         sync_land_duration: 0,
@@ -146,6 +149,7 @@ export class CharacterAnimationController {
         this._pending = null;
         this._lastMotionState = null;
         this._lastActionCycleTime = 0;
+        this._motionSyncScaleActive = false;
         this._variantCursor.clear();
         this._lastTriggerAt.clear();
         this._target.setActionTimeScale?.(1);
@@ -166,7 +170,11 @@ export class CharacterAnimationController {
             this._syncRuntime();
             return;
         }
-        this._target.setActionTimeScale?.(1);
+        // Motion sync может масштабировать активный takeoff/land и без pending,
+        // поэтому сбрасываем timeScale только когда sync в этом кадре не активен.
+        if (!this._motionSyncScaleActive) {
+            this._target.setActionTimeScale?.(1);
+        }
 
         const role = this._resolveRole(state);
         const shouldRotateIdle = role === "idle"
@@ -209,7 +217,8 @@ export class CharacterAnimationController {
         if (state.landed && this._hasReadyRole(landRole)) return landRole;
         const syncedLandRole = this._resolveLandingSyncRole(state);
         if (syncedLandRole) return syncedLandRole;
-        if (state.takingOff && this._hasReadyRole("takeoff")) return "takeoff";
+        const takeoffRole = this._getMotionSyncTakeoffRole();
+        if (state.takingOff && this._hasReadyRole(takeoffRole)) return takeoffRole;
 
         if (!state.flying && !state.moving) {
             return this._hasRole("idle") ? "idle" : this._profile.defaultRole;
@@ -228,12 +237,18 @@ export class CharacterAnimationController {
             return "fly_long";
         }
 
-        if (state.speed01 >= Math.max(0.05, this._profile.fastSpeed01 ?? 0.68) && this._hasRole("fly_forward_fast")) {
+        if (this._wantsFastForward(state) && this._hasRole("fly_forward_fast")) {
             return "fly_forward_fast";
         }
 
         if (this._hasRole("fly_forward")) return "fly_forward";
         return this._profile.defaultRole;
+    }
+
+    // Boost (double forward) включает fast-роль раньше, чем speed01 дойдёт до fastSpeed01.
+    private _wantsFastForward(state: HeroMotionAnimationState) {
+        return state.fastIntent
+            || state.speed01 >= Math.max(0.05, this._profile.fastSpeed01 ?? 0.68);
     }
 
     private _resolveGroundRole(state: HeroMotionAnimationState): CharacterAnimationRole {
@@ -245,11 +260,12 @@ export class CharacterAnimationController {
             || state.strafeRight;
 
         if (!state.grounded) {
-            if (state.takingOff && this._hasReadyRole("takeoff")) return "takeoff";
+            const takeoffRole = this._getMotionSyncTakeoffRole();
+            if (state.takingOff && this._hasReadyRole(takeoffRole)) return takeoffRole;
             if (state.airImpulse && this._hasReadyRole("fly_impulse")) return "fly_impulse";
             if (state.rising && this._hasReadyRole("rise")) return "rise";
             if (state.diving && this._hasReadyRole("dive")) return "dive";
-            if (state.speed01 >= Math.max(0.05, this._profile.fastSpeed01 ?? 0.68) && this._hasRole("fly_forward_fast")) {
+            if (this._wantsFastForward(state) && this._hasRole("fly_forward_fast")) {
                 return "fly_forward_fast";
             }
             if (this._hasRole("fly_forward")) return "fly_forward";
@@ -267,7 +283,7 @@ export class CharacterAnimationController {
         if (state.turnLeft && this._hasRole("turn_left")) return "turn_left";
         if (state.turnRight && this._hasRole("turn_right")) return "turn_right";
 
-        if (state.speed01 >= Math.max(0.05, this._profile.fastSpeed01 ?? 0.68) && this._hasRole("fly_forward_fast")) {
+        if (this._wantsFastForward(state) && this._hasRole("fly_forward_fast")) {
             return "fly_forward_fast";
         }
 
@@ -377,6 +393,7 @@ export class CharacterAnimationController {
     }
 
     private _updatePendingTransition(delta: number) {
+        this._motionSyncScaleActive = false;
         const state = this._target.getActionState?.();
         if (!state || !this._activeClip || state.name !== this._activeClip) {
             this._lastActionCycleTime = 0;
@@ -420,7 +437,12 @@ export class CharacterAnimationController {
     private _shouldInterruptLandingBeforeContact(role: CharacterAnimationRole) {
         const landRole = this._getMotionSyncLandRole();
         if (this._activeRole !== landRole || role === landRole || !this._isFlightMotionRole(role)) return false;
-        if (!this._shouldCancelLandingTarget(landRole, this._lastMotionState)) return false;
+        const state = this._lastMotionState;
+        if (!this._shouldCancelLandingTarget(landRole, state)) return false;
+
+        // Явная команда игрока (Space/forward/boost) отменяет посадку сразу,
+        // не дожидаясь контактной точки и конца land-клипа.
+        if (state && this._isExplicitFlightCommand(state)) return true;
 
         const action = this._target.getActionState?.() ?? null;
         if (!action || action.name !== this._activeClip) return true;
@@ -431,10 +453,19 @@ export class CharacterAnimationController {
         return actionTime < contactTime;
     }
 
+    private _isExplicitFlightCommand(state: HeroMotionAnimationState) {
+        return state.takingOff
+            || state.airImpulse
+            || state.boosting
+            || (state.hasMoveInput && state.moving);
+    }
+
     private _shouldCancelLandingTarget(role: CharacterAnimationRole, state: HeroMotionAnimationState | null) {
         if (role !== this._getMotionSyncLandRole() || !state) return false;
-        if (state.landingPredicted || state.landed) return false;
-        return state.takingOff || state.airImpulse || state.rising || state.moving || state.flying;
+        if (state.landed) return false;
+        if (this._isExplicitFlightCommand(state)) return true;
+        if (state.landingPredicted) return false;
+        return state.rising || state.moving || state.flying;
     }
 
     private _isFlightMotionRole(role: CharacterAnimationRole) {
@@ -467,6 +498,7 @@ export class CharacterAnimationController {
 
     private _applyPendingFastFinish(state: CharacterAnimationActionState, duration: number, cycleTime: number) {
         if (this._applyLandingSyncTimeScale(state, duration, cycleTime)) return;
+        if (this._applyTakeoffSyncTimeScale(state, duration)) return;
 
         if (!this._pending || !state.loop || !this._transitionOptions.fastFinishEnabled) {
             this._target.setActionTimeScale?.(1);
@@ -513,8 +545,15 @@ export class CharacterAnimationController {
         cycleTime: number,
     ) {
         const motionState = this._lastMotionState;
-        if (!motionState || !this._pending || this._pending.role !== this._getMotionSyncLandRole()) return false;
-        if (!this._isMotionSyncEnabled() || !motionState.landingPredicted || !Number.isFinite(motionState.timeToLanding)) return false;
+        if (!motionState || !this._isMotionSyncEnabled()) return false;
+        const landRole = this._getMotionSyncLandRole();
+
+        if (this._activeRole === landRole && !action.loop) {
+            return this._applyLandContactTimeScale(action, duration, motionState);
+        }
+
+        if (!this._pending || this._pending.role !== landRole) return false;
+        if (!motionState.landingPredicted || !Number.isFinite(motionState.timeToLanding)) return false;
 
         const landLead = this._getLandLeadTime(this._pending.role);
         const activeRemaining = action.loop ? Math.max(0, duration - cycleTime) : this._getActionRemaining(action);
@@ -526,11 +565,62 @@ export class CharacterAnimationController {
 
         this._target.setActionTimeScale?.(scale);
         this._runtime.sync_scale = scale;
-        return scale > 1.0001;
+        this._motionSyncScaleActive = scale > 1.0001;
+        return this._motionSyncScaleActive;
+    }
+
+    // Активный land-клип мягко подгоняется так, чтобы его точка контакта
+    // (land_at) совпала с прогнозом реального касания time_to_land.
+    private _applyLandContactTimeScale(
+        action: CharacterAnimationActionState,
+        duration: number,
+        motionState: HeroMotionAnimationState,
+    ) {
+        if (!motionState.landingPredicted || !Number.isFinite(motionState.timeToLanding)) return false;
+
+        const contactTime = duration * this._transitionOptions.motionSyncLandContactAt;
+        const remainingToContact = contactTime - Math.min(action.time, duration);
+        if (remainingToContact <= 0.001) return false;
+
+        const scale = this._clampSyncScale(remainingToContact / Math.max(0.04, motionState.timeToLanding));
+        this._target.setActionTimeScale?.(scale);
+        this._runtime.sync_scale = scale;
+        this._motionSyncScaleActive = Math.abs(scale - 1) > 0.0001;
+        return this._motionSyncScaleActive;
+    }
+
+    // Стартовый sync: takeoff-клип масштабируется так, чтобы его точка начала
+    // движения (start_at) совпала с концом физической стадии Start.
+    private _applyTakeoffSyncTimeScale(action: CharacterAnimationActionState, duration: number) {
+        const motionState = this._lastMotionState;
+        if (!motionState || !this._isMotionSyncEnabled()) return false;
+        if (this._activeRole !== this._getMotionSyncTakeoffRole() || action.loop) return false;
+
+        const startRemaining = motionState.timeToMotionStart;
+        if (!Number.isFinite(startRemaining) || startRemaining <= 0.001) return false;
+
+        const startMotionTime = duration * this._transitionOptions.motionSyncStartMotionAt;
+        const remainingToMotion = startMotionTime - Math.min(action.time, duration);
+        if (remainingToMotion <= 0.001) return false;
+
+        const scale = this._clampSyncScale(remainingToMotion / Math.max(0.04, startRemaining));
+        this._target.setActionTimeScale?.(scale);
+        this._runtime.sync_scale = scale;
+        this._motionSyncScaleActive = Math.abs(scale - 1) > 0.0001;
+        return this._motionSyncScaleActive;
+    }
+
+    private _clampSyncScale(value: number) {
+        const maxScale = Math.max(1, this._transitionOptions.motionSyncTimeScaleMax);
+        return Math.max(1 / maxScale, Math.min(maxScale, value));
     }
 
     private _getMotionSyncLandRole(): CharacterAnimationRole {
         return this._profile.motionSync?.landRole ?? "land";
+    }
+
+    private _getMotionSyncTakeoffRole(): CharacterAnimationRole {
+        return this._profile.motionSync?.takeoffRole ?? "takeoff";
     }
 
     private _isMotionSyncEnabled() {
@@ -584,6 +674,7 @@ export class CharacterAnimationController {
         const syncRole = this._getMotionSyncLandRole();
         const motionState = this._lastMotionState;
         this._runtime.sync_time_to_land = motionState?.timeToLanding ?? Infinity;
+        this._runtime.sync_time_to_motion = motionState?.timeToMotionStart ?? 0;
         this._runtime.sync_land_duration = this._getRoleDuration(syncRole);
         this._runtime.sync_land_lead = this._getLandLeadTime(syncRole);
         this._runtime.sync_active_remain = this._getActionRemaining(state);

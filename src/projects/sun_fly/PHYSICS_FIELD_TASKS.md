@@ -1,24 +1,109 @@
 # Physics Field Tasks
 
-## Активный этап: field height / hold integration
+## Активный этап: ARCADE_FLOW runtime-stage
+
+- [x] Ввести отдельный runtime-режим `field.controller = ARCADE_FLOW`.
+- [x] Вынести solver в `src/projects/sun_fly/Physics/ArcadeFlowResponse.ts`, не смешивая его с `NearFieldResponse`.
+- [x] Оставить `NEAR_FIELD` как legacy-простую модель.
+- [x] Удалить старый kinematic compare path, чтобы в runtime остались только `ARCADE_FLOW` и `NEAR_FIELD`.
+- [x] Добавить GUI-группу `Motion / Arcade flow` с подгруппами:
+  - `Arcade move`;
+  - `Arcade capture`;
+  - `Arcade layer`;
+  - `Arcade surface`.
+- [x] Скрывать controller-specific группы через Tweakpane `hidden`, чтобы не показывать параметры, которые не влияют на выбранный controller.
+- [x] Расширить `.tp-dfwv` до `min(420px, 100vw - 16px)`, чтобы длинные имена и Info-тексты были читаемыми.
+- [x] Для `ARCADE_FLOW` брать горизонтальную скорость/разгон из `field.arcade.move`, а не из legacy `move`.
+- [x] Добавить speed-based capture:
+  - `enter_speed`;
+  - `full_speed`;
+  - `capture_t`;
+  - `release_t`;
+  - runtime-мониторы `speed / speed_w / capture_w / flow_w`.
+- [x] Зафиксировать carrier-speed правило: `MorphMesh / WorldField speed` считается относительной скоростью для `ARCADE_FLOW speed_w / capture_w / follow`, но не записывается обратно как собственная `_appliedMoveVelocity` героя.
+- [x] Добавить поддержку поля против гравитации через `support_k`, чтобы поток мог держать птицу на скорости без жёсткого потолка.
+- [x] Добавить слой удержания:
+  - `capture_layer`;
+  - runtime `ride_phi`, который запоминается из текущего `phi`;
+  - `hold_k`;
+  - `hold_t`;
+  - `acc_max`;
+  - `escape_up / escape_down`.
+- [x] Развести поверхность и runtime-слой в `ARCADE_FLOW`:
+  - `field_w` считается от поверхности через `field_h / field_curve`;
+  - `ride_phi` хранит набранную птицей высоту внутри поля;
+  - `ride_d = phi - ride_phi` показывает ошибку удержания слоя;
+  - прыжок/нырок обновляют `ride_phi`, а не борются с фиксированным `target_phi`.
+- [x] Убрать idle-энергию из Arcade:
+  - `support_k` гасит падение, но не создаёт подъём из нулевой скорости;
+  - `slope_k` работает только при активном `flow_w`, а не от одного `field_w`;
+  - у поверхности без горизонтальной относительной скорости `capture_w` сбрасывается, чтобы птица не пружинила после остановки.
+  - при спокойной посадке `ride_phi` сбрасывается на текущий `phi`, чтобы следующий старт не возвращал птицу на старый слой.
+- [x] Добавить debug preset `Field debug / Focus / arcade focus`:
+  - выключает объёмный шум nodes/world-vectors;
+  - оставляет focus-layer и hero-вектора `flow / hold / slope`;
+  - нужен для проверки текущего `ride_phi / ride_d / follow_acc / layer_acc`.
+- [x] Добавить surface-follow:
+  - `follow_k`;
+  - `follow_t`;
+  - `follow_acc_max`;
+  - это главный arcade-механизм, который превращает XZ-скорость в вертикальное следование форме горы.
+- [x] Добавить boundary/future-through параметры Arcade:
+  - `boundary_k`;
+  - `soft_depth`;
+  - `pass_through`;
+  - `flow_drag`;
+  - `rest_speed`.
+- [x] Протянуть runtime-веса `flow_w / normal_w` в `FieldDebugSystem`, чтобы debug focus показывал фактический захват потока, зависящий от скорости.
+- [x] Добавить Tweakpane-diagnostics для подъёма/спуска:
+  - `Arcade capture / field_w graph`;
+  - `Arcade capture / capture_w graph`;
+  - `Arcade surface / surface_v_y`;
+  - `Arcade surface / follow_acc graph`.
+- [x] Проверить production-сборку после внедрения `ARCADE_FLOW`.
+- [ ] Ручная визуальная проверка:
+  - выбрать `Motion / Field / controller = ARCADE_FLOW`;
+  - проверить, что видна группа `Arcade flow`, а `Near field legacy / Move legacy` скрыты;
+  - включить `Field debug / Focus / enable`;
+  - включить `Field debug / Focus / hero_vecs`;
+  - включить `Field debug / Vectors / nodes`;
+  - включить `Field debug / Vectors / flow`;
+  - включить `Field debug / Vectors / hold`;
+  - при наборе скорости, включённом `Hero / Auto Motion` или включённом `MorphMesh / WorldField speed` смотреть `Arcade capture / field_w`, `rel_speed`, `speed_w`, `capture_w`, `flow_w`;
+  - на горке смотреть `Arcade surface / surface_v_y` и `follow_acc`: `surface_v_y > 0` означает, что форма просит подъём; `surface_v_y < 0` означает спуск;
+  - если на подъёме птица почти врезается в землю, проверить: `field_w` не должен быть 0, `capture_w` должен успеть вырасти, а `follow_acc` не должен постоянно упираться в `follow_acc_max`;
+  - на слое смотреть `Arcade layer / ride_phi`, `ride_d` и `layer_acc`: `ride_d` около 0 означает, что птица идёт в набранном потоке;
+  - проверить, что прыжок вверх не блокируется жёстким потолком: если мешает, первым увеличивать `escape_up`, затем снижать `hold_k / acc_max`;
+  - проверить, что старт у земли не пружинит: если пружинит, первым снижать `follow_acc_max`, `acc_max`, затем повышать `hold_t`;
+  - после остановки на поверхности проверить, что `capture_w` падает в 0 и птица не прыгает сама;
+  - проверить, что при `gravity = 0` нет скрытого падения от самого Arcade, кроме уже накопленной vertical velocity и layer-return.
+- [ ] После визуальной проверки решить:
+  - оставить `ARCADE_FLOW` как основной controller;
+  - вынести `world_mode` из `Move legacy` в общую группу, если его нужно менять прямо в Arcade;
+  - решить, нужно ли удалять `Move legacy` после переноса `world_mode`.
+
+## Предыдущий этап: field height / hold integration
 
 - [x] Зафиксировать модель `поле -> field_h -> field_curve4 -> field_w -> реакции поля`.
 - [x] Добавить в `FieldSample / FieldProfile` общие параметры `field_h`, `field_curve_mode`, `field_curve`, `field_w`, `hold_k`, `hold_target_phi`.
 - [x] Оставить `near_h` как legacy-алиас для старого debug/render carrier-а, но считать основной физический размер через `field_h`.
 - [x] Перевести `SurfaceFieldAdapter` на вычисление `field_w` по signed-distance `phi` и высоте поля.
 - [x] Добавить первичный `hold_acc` в `NearFieldResponse`: удержание работает внутри всего поля через `field_w`, а не только при пересечении границы.
+- [x] Исправить применение `hold_acc`: удержание больше не гасится вторым `contact_t * mass` blend-ом, а `hold_acc` показывает применённую, а не только желаемую поправку.
 - [x] Развести удержание поля и границу:
   - `hold_k` тянет тело к `hold_target_phi`;
   - `block_k / soft_depth` остаются численной непроницаемостью границы;
   - `stick_k` пока оставлен как legacy-гашение отрыва от границы.
 - [x] Протянуть `field_h / field_mode / field_curve4 / hold_k` в GUI героя.
 - [x] Добавить debug-вектор `hold`, monitor `field_w` и graph monitor по правилам `TWEAKPANE_INFO_RULES.md`.
+- [x] Добавить в `Field debug / Vectors` sampled `hold`-канал и окраску nodes по `field_w / hold_w`, чтобы попадание в поток было видно без чтения цифр.
 - [x] Проверить production-сборку после первого runtime-этапа.
 - [ ] Ручная визуальная проверка:
   - герой на спуске должен подтягиваться к поверхности без старого зависания над формой;
   - при `field_mode = CONSTANT` и `hold_k = 1` поле должно действовать внутри `field_h` как постоянный слой и выключаться за его краем;
   - при `field_mode = CURVE` график `field_curve4` должен менять `field_w` внутри `field_h`;
   - при `hold_phi > 0` герой должен удерживаться в слое выше поверхности и плавно обходить подъём рельефа по нормали;
+  - в `Field debug / Vectors` включить `nodes + hold`: активная зона потока должна читаться cyan/yellow точками и жёлтыми векторами к центру слоя;
   - при `hold_k = 0` поведение должно быть близко к старому contact/block режиму;
   - прыжок должен всё ещё отрываться, но сильный `hold_k` должен заметно тянуть обратно к слою.
 - [ ] Следующий runtime-этап после визуальной проверки:
@@ -86,6 +171,7 @@
 - [x] Перевести `FieldDebugLayout` со snap по sample-cell на snap по `sub_chunk_size = 0.5 * main chunk`.
 - [x] Убрать rebuild `FieldSurfaceLayerRenderer` на каждый сдвиг центра и оставить только update carrier-позиции и vertex data.
 - [x] Перевести layered surface offsets на равномерное мировое распределение по полной thickness, чтобы `layers` читались как плотность carrier-а.
+- [x] Добавить hard-resync render-center для `FieldSurfaceLayerRenderer`, чтобы после сна вкладки/потери фокуса field debug не догонял старый chunk-центр ступеньками и не рассинхронизировался с миром.
 - [x] Перевести streaming `FieldNodeVolume` с single-axis single-layer на batched slab updates по нескольким осям.
 - [x] Перевести `FieldDebug` на пару файлов `FieldDebugConfig + FieldDebugGuiMeta`.
 - [x] Разбить GUI `Field debug` на локальные группы `Chunk / Surface / Vectors` и добавить локальные `Info`.

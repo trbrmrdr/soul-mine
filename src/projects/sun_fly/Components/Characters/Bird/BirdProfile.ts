@@ -48,7 +48,7 @@ export const BirdProfile: CharacterProfile = {
             fly_glide: { loop: true, fade: 0.55 },
             fly_long: { loop: true, fade: 0.6 },
             brake: { loop: true, fade: 0.45 },
-            land: { loop: false, oneShot: true, fade: 0.32 },
+            land: { loop: false, oneShot: true, fade: 0.32, retriggerCooldown: 0.9 },
         },
         roleMap: {
             idle: ["Bird|idle_C1", "Bird|idle_C2"],
