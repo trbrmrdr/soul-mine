@@ -29,6 +29,7 @@ import { MorphMesh } from './Components/MorphMesh/MorphMesh';
 import { SkyBox } from './Components/SkyBox';
 import { CloudSkyBox } from './Components/CloudSkyBox';
 import { CloudField } from './Components/CloudField/CloudField';
+import { CloudScreenPass } from './Components/CloudField/CloudScreenPass';
 
 import { BaseApp } from '../../base/BaseApp';
 import { applyLowMemoryWorldFallback, getChunkMainSize } from './config';
@@ -61,8 +62,11 @@ const MountainsGUI = {
 
 export default class SunFlyApp extends BaseApp {
 	private readonly _tmpDebugOrbitFocus = new Vector3();
+	private readonly _cloudScreenFieldShift = new Vector3();
 	private _xrBridge: SunFlyXRBridge | null = null;
 	private _xrPrevHeroCameraEnable: boolean | null = null;
+	private _cloudScreenPass: CloudScreenPass | null = null;
+	private _cloudComposerScale: number | null = null;
 
 	_make_object = () => {
 		this.worldField = new WorldField();
@@ -144,6 +148,10 @@ export default class SunFlyApp extends BaseApp {
 		this.composer = new EffectComposer(this.webGLRenderer);
 		this.randerPass = new RenderPass(this.scene, this.targetCamera);
 		this.composer.addPass(this.randerPass);
+		this._cloudScreenPass = new CloudScreenPass();
+		this.composer.addPass(this._cloudScreenPass);
+		this.ensureOutputPass();
+		this._ensureCloudComposerDepthTargets();
 		this._xrBridge = new SunFlyXRBridge({
 			renderer: this.webGLRenderer,
 			scene: this.scene,
@@ -165,6 +173,7 @@ export default class SunFlyApp extends BaseApp {
 			this.morph_mesh && this.mainGroup.add(this.morph_mesh);
 			this.worldFieldDebug && this.mainGroup.add(this.worldFieldDebug);
 			this.fieldDebug && this.mainGroup.add(this.fieldDebug);
+			this.hero && (this.hero as any).setRenderer?.(this.webGLRenderer);
 			this.hero && this.mainGroup.add(this.hero.init(this.mainGroup, this.canvas, this.perspectCamera));
 			this.skyBox && this.mainGroup.add(this.skyBox);
 			this.cloudSkyBox && this.mainGroup.add(this.cloudSkyBox);
@@ -238,8 +247,90 @@ export default class SunFlyApp extends BaseApp {
 
 	onWindowResize(): void {
 		super.onWindowResize();
+		this._syncCloudComposerSizePolicy(true);
 		if (!this.morph_mesh)
 			MountainsGUI.redraw();
+	}
+
+	private _syncCloudComposerSizePolicy(force = false) {
+		if (!this.composer) return;
+
+		const scale = Math.max(0.15, Number(this.options.base.scaleResolution) || 1);
+		if (!force && this._cloudComposerScale === scale) {
+			this._ensureCloudComposerDepthTargets();
+			return;
+		}
+
+		this.composer.setSize(this.width * scale, this.height * scale);
+		this._cloudComposerScale = scale;
+		this._ensureCloudComposerDepthTargets();
+		this.syncEffectPassScales();
+	}
+
+	private _ensureCloudComposerDepthTargets() {
+		if (!this.composer) return;
+
+		const ensureTarget = (target: THREE.WebGLRenderTarget | null | undefined) => {
+			if (!target) return;
+			const depthTexture = target.depthTexture;
+			const needsDepthTexture = !depthTexture
+				|| depthTexture.image.width !== target.width
+				|| depthTexture.image.height !== target.height;
+			if (!needsDepthTexture) return;
+
+			depthTexture?.dispose?.();
+			target.depthBuffer = true;
+			target.stencilBuffer = false;
+			target.depthTexture = new THREE.DepthTexture(
+				target.width,
+				target.height,
+				THREE.UnsignedShortType,
+			);
+		};
+
+		ensureTarget(this.composer.renderTarget1);
+		ensureTarget(this.composer.renderTarget2);
+	}
+
+	private _syncCloudScreenPass(camera: THREE.Camera, elapsed: number, disabled = false) {
+		const pass = this._cloudScreenPass;
+		const cloudField = this.cloudField;
+		const worldField = this.worldField;
+		if (!pass || !cloudField || !worldField) return;
+
+		if (disabled) {
+			pass.enabled = false;
+			this._syncCloudComposerSizePolicy();
+			this._syncCloudScreenRuntime();
+			return;
+		}
+
+		this._syncCloudComposerSizePolicy();
+		pass.syncCamera(camera);
+		pass.syncFromField(
+			cloudField.config,
+			worldField,
+			elapsed,
+			String(options.base?.backColor ?? "#8fb0d8"),
+			worldField.getFieldShiftWorld(1, this._cloudScreenFieldShift),
+		);
+		this._syncCloudScreenRuntime();
+	}
+
+	private _syncCloudScreenRuntime() {
+		const pass = this._cloudScreenPass;
+		if (!pass || !this.cloudField) return;
+
+		this.cloudField.syncScreenRuntime({
+			enabled: pass.enabled,
+			mode: pass.activeMode,
+			scale: pass.activeScale,
+			steps: pass.activeSteps,
+			renderWidth: pass.renderWidth,
+			renderHeight: pass.renderHeight,
+			depthOk: pass.depthOk,
+			cloudMs: pass.cloudMs,
+		});
 	}
 
 	makeTransformKontrol() {
@@ -254,6 +345,11 @@ export default class SunFlyApp extends BaseApp {
 
 	override dispose() {
 		this._syncXrHeroCameraMode(false);
+		if (this._cloudScreenPass) {
+			this.composer?.removePass?.(this._cloudScreenPass);
+			this._cloudScreenPass.dispose();
+			this._cloudScreenPass = null;
+		}
 		this.hero?.setExternalInput(null);
 		this._xrBridge?.dispose();
 		this._xrBridge = null;
@@ -524,7 +620,7 @@ export default class SunFlyApp extends BaseApp {
 				this._prevEnable = this.hero.confCamera.enable;
 			}
 
-			if (this.hero.confCamera.enable || this.hero.confCamera.debug_orbit) {
+			if (this.hero.confCamera.enable || this._isHeroCameraDebugOrbitActive()) {
 				return;
 			}
 		}
@@ -572,7 +668,8 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	private _syncDebugOrbitControlTarget() {
-		if (!this.hero || this.hero.confCamera.enable || !this.hero.confCamera.debug_orbit) return;
+		if (!this._isHeroCameraDebugOrbitActive()) return;
+		if (!this.hero) return;
 		if (!this.keyboard?.controlEnabled) return;
 		this.keyboard.setCamera(this.camera);
 		const controls = this.keyboard.controls;
@@ -581,6 +678,14 @@ export default class SunFlyApp extends BaseApp {
 		this._tmpDebugOrbitFocus.copy(this.hero.posHero).add(this.hero.confCamera.focus_offset);
 		controls.target.copy(this._tmpDebugOrbitFocus);
 		controls.rememberOrbitState(this.camera);
+	}
+
+	private _isHeroCameraDebugOrbitActive() {
+		if (!this.hero || this.hero.confCamera.enable) return false;
+		const debug = this.hero.confCamera.debug;
+		if (debug.camera || debug.follow || debug.focus) return true;
+		if (!debug.collision) return false;
+		return this.hero.confCamera.collision.debug_draw_mode !== "PANEL_ONLY";
 	}
 
 	override draw(elapsed, skipAnimation) {
@@ -684,6 +789,7 @@ export default class SunFlyApp extends BaseApp {
 		this.particle?.update(this.webGLRenderer, frameElapsed, this.morph_mesh, this.hero);
 		this.particle2?.update(this.webGLRenderer, frameElapsed, this.morph_mesh, this.hero);
 
+		this._syncCloudScreenPass(frameCamera, frameElapsed, xrActive);
 
 
 		this.webGLRenderer.setRenderTarget(frameRenderTarget);
@@ -717,6 +823,7 @@ export default class SunFlyApp extends BaseApp {
 		}
 		super.draw(elapsed, skipAnimation);
 		this.composer = prevComposer;
+		this._syncCloudScreenRuntime();
 
 	}
 }

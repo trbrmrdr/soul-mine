@@ -112,8 +112,8 @@ export class HeroProceduralPose {
         return this._syncFrame();
     }
 
-    // Тестируемое казуальное гашение Y/Z: yz_motion_k = speed_k * height_k * takeoff_k.
-    // X-pitch этой функцией не гасится: он отвечает за вверх/вниз, прыжок и пике.
+    // Тестируемое казуальное гашение визуального Z-roll/pose: yz_motion_k = speed_k * height_k * takeoff_k.
+    // Yaw и X-pitch этой функцией не гаснут: yaw должен сразу смотреть в desired direction, X отвечает за подъём/пике.
     private _updateYzMotionK({ conf, delta, effectiveMoveVelocity, phi, flightAirTime }: HeroProceduralPoseUpdateArgs) {
         const yz = conf.animation.yz_pose;
         if (!conf.can_fly) {
@@ -212,8 +212,9 @@ export class HeroProceduralPose {
         const turnT = evalCurve(conf.animation.y_curve, heroMotionRangeT(absYaw, conf.animation.y_angle_range));
         const turnSpeed = conf.animation.y_speed_range.min
             + (conf.animation.y_speed_range.max - conf.animation.y_speed_range.min) * turnT;
-        // Y-разворот гасится общим yz_motion_k: у земли и на малой скорости птица не крутится.
-        const maxStep = Math.max(0.0001, turnSpeed) * safeDelta * yawK * this._yzMotionK;
+        // Yaw читает desired/effective-направление даже на старте; YZ damping гасит
+        // только видимый Z-roll, чтобы модель не выглядела приклеенной к земле.
+        const maxStep = Math.max(0.0001, turnSpeed) * safeDelta * yawK;
         const yawStep = Math.max(-maxStep, Math.min(maxStep, deltaYaw));
         this.yaw += yawStep;
         this.yawRate = yawStep / safeDelta;

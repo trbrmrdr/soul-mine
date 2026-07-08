@@ -5,6 +5,7 @@ import {
     Vector2,
     Vector4,
     DepthTexture,
+    LinearFilter,
     NearestFilter,
     WebGLRenderer,
     TextureLoader,
@@ -75,13 +76,27 @@ class EffectPass extends Pass {
 
     fsQuad: FullScreenQuad
     material: ShaderMaterial
+    copyMaterial: ShaderMaterial
+    copyQuad: FullScreenQuad
 
     noiseMap: Texture
     backMap: Texture
+    private readonly _scaledTarget: WebGLRenderTarget
+    private _baseWidth = 1
+    private _baseHeight = 1
+    private _scaleResolution = 1
     constructor() {
         super();
         this.material = new ShaderMaterial(TestShader)
         this.fsQuad = new FullScreenQuad(this.material)
+        this.copyMaterial = new ShaderMaterial(CopyShader)
+        this.copyQuad = new FullScreenQuad(this.copyMaterial)
+        this._scaledTarget = new WebGLRenderTarget(1, 1, {
+            minFilter: LinearFilter,
+            magFilter: LinearFilter,
+            depthBuffer: false,
+            stencilBuffer: false,
+        })
 
         this.noiseMap = textures_old.noise;//new TextureLoader().load("./assets/noise.png");
         this.material.uniforms.noiseRes.value = new Vector2(256., 256.);
@@ -98,6 +113,27 @@ class EffectPass extends Pass {
     dispose() {
         this.material.dispose()
         this.fsQuad.dispose()
+        this.copyMaterial.dispose()
+        this.copyQuad.dispose()
+        this._scaledTarget.dispose()
+    }
+
+    setScaleResolution(scale: number) {
+        this._scaleResolution = Math.max(0.15, Math.min(1, Number(scale) || 1))
+        this._applyScaledSize()
+    }
+
+    override setSize(width: number, height: number) {
+        this._baseWidth = Math.max(1, Math.floor(width))
+        this._baseHeight = Math.max(1, Math.floor(height))
+        this._applyScaledSize()
+    }
+
+    private _applyScaledSize() {
+        this._scaledTarget.setSize(
+            Math.max(1, Math.floor(this._baseWidth * this._scaleResolution)),
+            Math.max(1, Math.floor(this._baseHeight * this._scaleResolution)),
+        )
     }
 
     override  render(renderer: WebGLRenderer,
@@ -106,13 +142,32 @@ class EffectPass extends Pass {
         /* deltaTime: number,
         maskActive: boolean */) {
 
+        const useScaledTarget = this._scaleResolution < 0.999;
+        const outputWidth = useScaledTarget ? this._scaledTarget.width : readBuffer.width;
+        const outputHeight = useScaledTarget ? this._scaledTarget.height : readBuffer.height;
         this.material.uniforms.SampNum.value = options.base.acvaEffect.acvaEffectSampl;
         this.material.uniforms.tDiffuse.value = readBuffer.texture
-        this.material.uniforms.Res.value = new Vector2(readBuffer.width, readBuffer.height)
+        this.material.uniforms.Res.value.set(outputWidth, outputHeight)
 
-        this.material.uniforms.Res0.value = this.material.uniforms.Res.value
+        this.material.uniforms.Res0.value.set(readBuffer.width, readBuffer.height)
         // this.material.uniforms.Res0.value = new Vector2(150,150)
         // this.material.uniforms.Res0.value = new Vector2(readBuffer.width*0.25, readBuffer.height*0.25)
+
+        if (useScaledTarget) {
+            renderer.setRenderTarget(this._scaledTarget)
+            renderer.clear()
+            this.fsQuad.render(renderer)
+            this.copyMaterial.uniforms.tDiffuse.value = this._scaledTarget.texture
+            if (this.renderToScreen) {
+                renderer.setRenderTarget(null)
+                this.copyQuad.render(renderer)
+            } else {
+                renderer.setRenderTarget(writeBuffer)
+                if (this.clear) renderer.clear()
+                this.copyQuad.render(renderer)
+            }
+            return
+        }
 
         if (this.renderToScreen) {
             renderer.setRenderTarget(null)
@@ -122,7 +177,6 @@ class EffectPass extends Pass {
             if (this.clear) renderer.clear()
             this.fsQuad.render(renderer)
         }
-
         /*  const uniforms = this.fsQuad.material.uniforms;
          uniforms.normalEdgeStrength.value = this.normalEdgeStrength;
          uniforms.depthEdgeStrength.value = this.depthEdgeStrength;

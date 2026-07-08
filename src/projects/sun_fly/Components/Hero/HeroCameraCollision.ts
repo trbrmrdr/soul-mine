@@ -194,7 +194,7 @@ export class HeroCameraCollisionSolver {
         focus: Vector3,
         desiredCameraPos: Vector3,
         out: Vector3,
-        heightReference: Vector3 = focus,
+        _heightReference: Vector3 = desiredCameraPos,
     ) {
         const toCamera = desiredCameraPos.clone().sub(focus);
         const rawRadius = toCamera.length();
@@ -214,13 +214,15 @@ export class HeroCameraCollisionSolver {
             changed = true;
         }
 
+        const groundSlack = this._getSurfaceClampSlack();
         for (let i = 0; i < 4; i++) {
-            const groundMinY = this.getGroundMinY(mesh, heightReference);
-            if (out.y >= groundMinY - 0.00001) {
+            const groundMinY = this.getGroundMinY(mesh, out);
+            const safeMinY = groundMinY - groundSlack;
+            if (out.y >= safeMinY) {
                 return changed;
             }
 
-            const safeRatio = MathUtils.clamp((groundMinY - focus.y) / Math.max(radius, 0.000001), -1, 1);
+            const safeRatio = MathUtils.clamp((safeMinY - focus.y) / Math.max(radius, 0.000001), -1, 1);
             const safePitch = MathUtils.clamp(Math.max(pitch, Math.asin(safeRatio)), this._confConst.pitchMin, this._confConst.pitchMax);
             if (Math.abs(safePitch - pitch) <= 0.000001) {
                 return true;
@@ -281,7 +283,7 @@ export class HeroCameraCollisionSolver {
 
         const samples = Math.max(2, Math.round(this._readNumber(this._conf.collision.raySamples, 20)));
         const minT = Math.max(0.25, radiusMin / rayLength);
-        const hitEpsilon = 0.0001;
+        const hitEpsilon = this._getRayHitSlack();
         let lastSafeT = minT;
 
         for (let i = 1; i <= samples; i++) {
@@ -374,6 +376,14 @@ export class HeroCameraCollisionSolver {
     private _readNumber(value: unknown, fallback: number) {
         const n = Number(value);
         return Number.isFinite(n) ? n : fallback;
+    }
+
+    private _getSurfaceClampSlack() {
+        return MathUtils.clamp(this.getCollisionMargin() * 0.08, 0.006, 0.025);
+    }
+
+    private _getRayHitSlack() {
+        return MathUtils.clamp(this.getCollisionMargin() * 0.04, 0.003, 0.012);
     }
 
     private _sampleBoundary(mesh: MorphMesh, posWorld: Vector3, out = this._surfaceBoundary) {

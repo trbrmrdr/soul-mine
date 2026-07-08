@@ -131,6 +131,36 @@ World preview нужен, если параметр относится к:
 Общий helper:
 - `addConfigDescriptionList(...)` - кнопка `ⓘ` и описание;
 - `addConfigDebugToggle(...)` - кнопка `D` и сохранённое состояние debug preview.
+- `addConfigResetButton(...)` - кнопка `↺` и локальный reset группы к явным дефолтам.
+
+## 6.1.1 Header Reset Button
+
+Для групп, где пользователь часто подбирает параметры, допускается header-кнопка reset:
+- стандартный короткий label - `↺`;
+- кнопка ставится в header той группы, которую она сбрасывает;
+- reset должен быть локальным: `Environment` сбрасывает только `environment`, `Shape` - только shape-поля, а не весь родительский config;
+- дефолты передаются явно через `getDefaults`, helper не должен угадывать их из storage;
+- reset меняет существующий config object in-place, потому что `addInput(...)` уже привязан к текущей ссылке объекта;
+- после reset обязательно вызвать локальный `onReset`, который нормализует config, сохраняет его через обычный `options.Set(...)` и обновляет runtime/GUI.
+
+Стандартный вызов:
+```ts
+addConfigResetButton({
+    folder,
+    target: config.group,
+    getDefaults: () => createConfigDefaults().group,
+    onReset: () => {
+        normalizeConfigInPlace();
+        options.Set(storageKey, config);
+        folder.refresh();
+    },
+});
+```
+
+Правило:
+- не делать общий reset родительской группы, если пользователь ожидает сброс только текущей подпапки;
+- для `preset/custom`-логики reset считается ручным изменением и должен переводить preset в `custom`, если так уже работает обычный `onChange`;
+- для renderer/runtime-групп reset должен сбрасывать state keys или пересоздавать ресурсы там же, где это делается при обычном изменении input.
 
 ## 6.2 Interval и MotionCurve
 

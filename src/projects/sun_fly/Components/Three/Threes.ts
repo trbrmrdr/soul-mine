@@ -51,6 +51,7 @@ class Threes extends Group {
 	instanced_geometry: InstancedBufferGeometry
 	private _layoutKey = "";
 	private _loadedModels: Array<{ name: string; object: GLTF }> = [];
+	private readonly _modelLoadRequested = new Set<string>();
 
 	saveConfig() { options.Set('three_config_three', _config_three); }
 
@@ -101,25 +102,46 @@ class Threes extends Group {
 	}
 
 	private _collectLoadedModels() {
-		const expectedCount = Object.keys(AssetLoader_sf.three_map).length;
+		const names = Object.keys(AssetLoader_sf.three_map);
+		const expectedCount = Math.min(names.length, this._normalizeCount(_config_three.tree.count, this._getDefaultCount()));
 		if (this._loadedModels.length >= expectedCount) return this._loadedModels;
 		const loaded: Array<{ name: string; object: GLTF }> = [];
-		Object.keys(AssetLoader_sf.three_map).forEach(name => {
+		names.slice(0, expectedCount).forEach(name => {
 			const object = AssetLoader_sf.assets[name] as GLTF;
-			if (!object) return;
+			if (!object) {
+				this._requestTreeModel(name);
+				return;
+			}
 			object.scene.traverse((obj_trav) => {
 				Three.CheckObject(name, obj_trav)
 			})
 			loaded.push({ name, object });
 		})
-		if (loaded.length >= expectedCount) {
+		if (loaded.length >= expectedCount && expectedCount > 0) {
 			this._loadedModels = loaded;
 		}
 		return loaded;
 	}
 
+	private _requestTreeModel(name: string) {
+		if (this._modelLoadRequested.has(name)) return;
+		this._modelLoadRequested.add(name);
+		AssetLoader_sf.loadTreeModel(name)
+			.then(() => {
+				this._loadedModels = [];
+				this._layoutKey = "";
+			})
+			.catch((err) => {
+				this._modelLoadRequested.delete(name);
+				console.warn(`[Threes] tree asset failed: ${name}`, err);
+			});
+	}
+
 	private _clearForest() {
-		this._threes.forEach(three => three.removeFromParent());
+		this._threes.forEach(three => {
+			three.mixer?.stopAllAction();
+			three.removeFromParent();
+		});
 		this._threes.length = 0;
 	}
 
@@ -179,6 +201,9 @@ class Threes extends Group {
 		gui.addInput(_config_three.tree, "enabled").on('change', () => {
 			_config_three.tree.enabled = _config_three.tree.enabled !== false;
 			this.visible = _config_three.tree.enabled;
+			if (!_config_three.tree.enabled) {
+				this.releaseHeavyResources();
+			}
 			this.saveConfig();
 			if (_config_three.tree.enabled) {
 				this._layoutKey = "";
@@ -436,6 +461,7 @@ ${require('./../shaders/MorphMesh/displace.glsl')}
 		const enabled = this._isEnabled();
 		this.visible = enabled;
 		if (!enabled) {
+			this.releaseHeavyResources();
 			return;
 		}
 
@@ -473,8 +499,14 @@ ${require('./../shaders/MorphMesh/displace.glsl')}
 	}
 
 	dispose() {
-		this._clearForest();
+		this.releaseHeavyResources();
 		this.removeFromParent();
+	}
+
+	public releaseHeavyResources() {
+		this._clearForest();
+		this._layoutKey = "";
+		this.visible = false;
 	}
 
 }

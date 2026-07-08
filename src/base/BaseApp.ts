@@ -20,6 +20,7 @@ import { EffectPass } from "../projects/sun_fly/Effects/AquaEffect/EffectPass";
 import { MainEffectPass } from "../projects/sun_fly/Effects/MainEffect/MainEffectPass";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass";
 import { PencilLinesPass } from "../projects/sun_fly/Effects/PencilLines/PencilLinesPass";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass";
 // import { initEditor } from "./Editor";
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
 
@@ -263,6 +264,10 @@ export class BaseApp {
         this.bloomPass?.dispose?.();
         this.bloomPass = null;
 
+        if (this.outputPass && this.composer) this.composer.removePass(this.outputPass);
+        this.outputPass?.dispose?.();
+        this.outputPass = null;
+
         this.secondView?.dispose?.();
         this.secondView = null;
 
@@ -501,6 +506,7 @@ export class BaseApp {
         this.renderer.setSize(this.width, this.height);
         // this.composer.reset();
         this.composer?.setSize(this.width * this.options.base.scaleResolution, this.height * this.options.base.scaleResolution);
+        this.syncEffectPassScales();
 
     }
 
@@ -604,7 +610,7 @@ export class BaseApp {
         // });
 
 
-        this.options.gui.addInput(this.options.base, 'scaleResolution', { min: 0.15, max: 4.0, step: 0.01 }).on('change', (ev) => {
+        this.options.gui.addInput(this.options.base, 'scaleResolution', { label: 'Canvas scale', min: 0.15, max: 4.0, step: 0.01 }).on('change', () => {
             this.options.saveBase();
             this.onWindowResize()
         })
@@ -637,9 +643,63 @@ export class BaseApp {
     acvaEffect: Pass | null = null;
     mainEffect: Pass | null = null;
     bloomPass: Pass | null = null;
+    outputPass: OutputPass | null = null;
 
     fpsGraph: FpsGraphBladeApi
     effectGroup: FolderApi
+
+    protected syncEffectPassScales() {
+        if (!this.composer) return;
+
+        const baseWidth = Math.max(1, this.composer.renderTarget1?.width || this.width);
+        const baseHeight = Math.max(1, this.composer.renderTarget1?.height || this.height);
+        const effectOptions = this.options.base as any;
+        const readScale = (value: unknown, fallback = 1) => {
+            const scale = Number(value);
+            return Number.isFinite(scale) ? Math.max(0.15, Math.min(1, scale)) : fallback;
+        };
+
+        const bloomScale = readScale(effectOptions.bloomEffect?.scaleResolution, 0.5);
+        (this.bloomPass as any)?.setSize?.(
+            Math.max(1, Math.floor(baseWidth * bloomScale)),
+            Math.max(1, Math.floor(baseHeight * bloomScale)),
+        );
+        (this.passPencil as any)?.setScaleResolution?.(readScale(effectOptions.pencilEffect?.scaleResolution, 1));
+        (this.acvaEffect as any)?.setScaleResolution?.(readScale(effectOptions.acvaEffect?.scaleResolution, 1));
+        (this.mainEffect as any)?.setScaleResolution?.(readScale(effectOptions.mainEffectScaleResolution, 1));
+    }
+
+    protected ensureOutputPass() {
+        if (!this.composer) return null;
+
+        if (!this.outputPass) {
+            this.outputPass = new OutputPass();
+        }
+
+        const passes = this.composer.passes;
+        const currentIndex = passes.indexOf(this.outputPass);
+        if (currentIndex !== -1 && currentIndex !== passes.length - 1) {
+            passes.splice(currentIndex, 1);
+            passes.push(this.outputPass);
+        } else if (currentIndex === -1) {
+            this.composer.addPass(this.outputPass);
+        }
+
+        return this.outputPass;
+    }
+
+    protected addPostProcessingPass(pass: Pass) {
+        if (!this.composer) return;
+
+        const outputPass = this.ensureOutputPass();
+        if (!outputPass) {
+            this.composer.addPass(pass);
+            return;
+        }
+
+        const outputIndex = this.composer.passes.indexOf(outputPass);
+        this.composer.insertPass(pass, outputIndex >= 0 ? outputIndex : this.composer.passes.length);
+    }
 
     addEffect(options = {
         bloomEffect: {
@@ -647,23 +707,40 @@ export class BaseApp {
             strength: 0.5,
             radius: 0.,
             threshold: 0,
+            scaleResolution: 0.5,
         },
 
         enablePencill: false,
+        pencilEffect: {
+            scaleResolution: 1,
+        },
         acvaEffect: {
             enable: false,
             acvaEffectSampl: 2,
+            scaleResolution: 1,
         },
         mainEffect: false,
+        mainEffectScaleResolution: 1,
     },): FolderApi {
 
         if (!this.composer) return null
+        this.ensureOutputPass();
+        const effectOptions = options as any;
+        if (!effectOptions.bloomEffect) effectOptions.bloomEffect = {};
+        if (!effectOptions.pencilEffect) effectOptions.pencilEffect = {};
+        if (!effectOptions.acvaEffect) effectOptions.acvaEffect = {};
+        if (!Number.isFinite(Number(effectOptions.bloomEffect.scaleResolution))) effectOptions.bloomEffect.scaleResolution = 0.5;
+        if (!Number.isFinite(Number(effectOptions.pencilEffect.scaleResolution))) effectOptions.pencilEffect.scaleResolution = 1;
+        if (!Number.isFinite(Number(effectOptions.acvaEffect.scaleResolution))) effectOptions.acvaEffect.scaleResolution = 1;
+        if (!Number.isFinite(Number(effectOptions.mainEffectScaleResolution))) effectOptions.mainEffectScaleResolution = 1;
+
         const applyPencil = (enable) => {
             if (enable) {
                 this.passPencil = new PencilLinesPass(this.scene, this.width, this.height);
                 //@ts-ignore
                 this.passPencil.camera = this.camera
-                this.composer.addPass(this.passPencil);
+                this.addPostProcessingPass(this.passPencil);
+                this.syncEffectPassScales();
             } else {
                 if (this.passPencil)
                     this.composer.removePass(this.passPencil)
@@ -674,7 +751,8 @@ export class BaseApp {
         const applyAqua = (enable) => {
             if (enable) {
                 this.acvaEffect = new EffectPass();
-                this.composer.addPass(this.acvaEffect);
+                this.addPostProcessingPass(this.acvaEffect);
+                this.syncEffectPassScales();
             } else {
                 if (this.acvaEffect)
                     this.composer.removePass(this.acvaEffect)
@@ -685,7 +763,8 @@ export class BaseApp {
         const applyMain = (enable) => {
             if (enable) {
                 this.mainEffect = new MainEffectPass();
-                this.composer.addPass(this.mainEffect);
+                this.addPostProcessingPass(this.mainEffect);
+                this.syncEffectPassScales();
             } else {
                 if (this.mainEffect)
                     this.composer.removePass(this.mainEffect)
@@ -708,7 +787,8 @@ export class BaseApp {
                 bloomPass.strength = options.bloomEffect.strength;
                 bloomPass.radius = options.bloomEffect.radius
                 bloomPass.threshold = options.bloomEffect.threshold;
-                this.composer.addPass(bloomPass);
+                this.addPostProcessingPass(bloomPass);
+                this.syncEffectPassScales();
             } else {
                 if (this.bloomPass)
                     this.composer.removePass(this.bloomPass)
@@ -717,42 +797,57 @@ export class BaseApp {
             }
         }
 
-        const effectGroup = this.options.gui.addFolder({ title: 'effects', expanded: false });
+        const effectGroup = this.options.gui.addFolder({ title: 'Effects', expanded: false });
+        const saveAndSync = () => {
+            this.options.saveBase();
+            this.syncEffectPassScales();
+        };
 
-        effectGroup.addInput(options.bloomEffect, 'enable', { label: 'bloom' }).on('change', (ev) => {
+        const bloomFolder = effectGroup.addFolder({ title: "Bloom", expanded: false });
+        bloomFolder.addInput(options.bloomEffect, 'enable', { label: 'enabled' }).on('change', (ev) => {
             this.options.saveBase();
             applyBloom(ev.value)
         });
-        effectGroup.addInput(options.bloomEffect, 'radius', { min: 0, max: 2, step: 0.0001 }).on('change', (ev) => {
-            this.options.saveBase();
-            applyBloom(ev.value)
+        bloomFolder.addInput(options.bloomEffect, 'scaleResolution', { label: 'scale', min: 0.15, max: 1, step: 0.01 }).on('change', saveAndSync);
+        bloomFolder.addInput(options.bloomEffect, 'radius', { min: 0, max: 2, step: 0.0001 }).on('change', () => {
+            saveAndSync();
+            applyBloom(options.bloomEffect.enable)
         });
-        effectGroup.addInput(options.bloomEffect, 'strength', { min: 0, max: 2, step: 0.0001 }).on('change', (ev) => {
-            this.options.saveBase();
-            applyBloom(ev.value)
+        bloomFolder.addInput(options.bloomEffect, 'strength', { min: 0, max: 2, step: 0.0001 }).on('change', () => {
+            saveAndSync();
+            applyBloom(options.bloomEffect.enable)
         });
-        effectGroup.addInput(options.bloomEffect, 'threshold', { min: 0, max: 0.5, step: 0.0001 }).on('change', (ev) => {
-            this.options.saveBase();
-            applyBloom(ev.value)
+        bloomFolder.addInput(options.bloomEffect, 'threshold', { min: 0, max: 0.5, step: 0.0001 }).on('change', () => {
+            saveAndSync();
+            applyBloom(options.bloomEffect.enable)
         });
 
-        effectGroup.addInput(options, 'enablePencill').on('change', (ev) => {
+        effectGroup.addSeparator();
+        const pencilFolder = effectGroup.addFolder({ title: "Pencil", expanded: false });
+        pencilFolder.addInput(options, 'enablePencill', { label: 'enabled' }).on('change', (ev) => {
             this.options.saveBase();
             applyPencil(ev.value)
         });
+        pencilFolder.addInput(effectOptions.pencilEffect, 'scaleResolution', { label: 'scale', min: 0.15, max: 1, step: 0.01 }).on('change', saveAndSync);
 
-        effectGroup.addInput(options.acvaEffect, 'enable', { label: "acvaEffect" }).on('change', (ev) => {
+        effectGroup.addSeparator();
+        const aquaFolder = effectGroup.addFolder({ title: "Aqua", expanded: false });
+        aquaFolder.addInput(options.acvaEffect, 'enable', { label: "enabled" }).on('change', (ev) => {
             this.options.saveBase();
             applyAqua(ev.value);
         });
-        effectGroup.addInput(options.acvaEffect, 'acvaEffectSampl', { min: 1, max: 30, step: 1 }).on('change', (ev) => {
-            this.options.saveBase();
+        aquaFolder.addInput(options.acvaEffect, 'scaleResolution', { label: 'scale', min: 0.15, max: 1, step: 0.01 }).on('change', saveAndSync);
+        aquaFolder.addInput(options.acvaEffect, 'acvaEffectSampl', { min: 1, max: 30, step: 1 }).on('change', (ev) => {
+            saveAndSync();
         })
 
-        effectGroup.addInput(options, 'mainEffect').on('change', (ev) => {
+        effectGroup.addSeparator();
+        const mainFolder = effectGroup.addFolder({ title: "Main", expanded: false });
+        mainFolder.addInput(options, 'mainEffect', { label: 'enabled' }).on('change', (ev) => {
             this.options.saveBase();
             applyMain(ev.value);
         });
+        mainFolder.addInput(effectOptions, 'mainEffectScaleResolution', { label: 'scale', min: 0.15, max: 1, step: 0.01 }).on('change', saveAndSync);
 
 
 

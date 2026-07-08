@@ -1,16 +1,21 @@
 import * as THREE from "three";
 import { MeshSurfaceSampler } from "three/examples/jsm/math/MeshSurfaceSampler";
 
-// Набор статичных целей на поверхности персонажа в нормализованном intro-пространстве.
+import {
+    IntroCharacterPose,
+    collectIntroSamplableMeshes,
+    makeIntroMeshPoseMatrix,
+    readIntroMeshVertex,
+} from "./IntroCharacterPose";
+
 export type IntroTargetSet = {
     characterId: string;
     count: number;
     targets: Float32Array;
     box: THREE.Box3;
     boundsRadius: number;
-    center: THREE.Vector3;
-    scale: number;
-    yaw: number;
+    pose: IntroCharacterPose;
+    samplingWarning: string;
 };
 
 export function hashStringToInt(str: string): number {
@@ -22,7 +27,6 @@ export function hashStringToInt(str: string): number {
     return h >>> 0;
 }
 
-// Детерминированный PRNG: одинаковый seed всегда дает одинаковую последовательность.
 export function createSeededRandom(seed: number): () => number {
     let a = seed >>> 0;
     return () => {
@@ -39,58 +43,30 @@ type SamplableMesh = THREE.Mesh & {
 };
 
 export class IntroCharacterTargetSampler {
-    // Целевой габарит нормализованной модели в юнитах сцены лаборатории.
     readonly normalizedSize = 3.2;
 
     private readonly _tmpPos = new THREE.Vector3();
+    private readonly _tmpMatrix = new THREE.Matrix4();
 
-    sample(source: THREE.Object3D, characterId: string, count: number, yaw = 0): IntroTargetSet | null {
-        const meshes: SamplableMesh[] = [];
-        source.updateWorldMatrix(true, true);
-        source.traverse((obj) => {
-            const mesh = obj as SamplableMesh;
-            if ((mesh as any).isMesh && mesh.geometry?.attributes?.position) {
-                meshes.push(mesh);
-            }
-        });
+    sample(source: THREE.Object3D, characterId: string, count: number, pose: IntroCharacterPose): IntroTargetSet | null {
+        const meshes = collectIntroSamplableMeshes(source);
         if (!meshes.length || count < 1) return null;
-
-        // Общий bounding box модели в мировых координатах исходной сцены.
-        const rawBox = new THREE.Box3();
-        meshes.forEach((mesh) => {
-            const pos = mesh.geometry.attributes.position;
-            for (let i = 0; i < pos.count; i++) {
-                this._tmpPos.fromBufferAttribute(pos as THREE.BufferAttribute, i).applyMatrix4(mesh.matrixWorld);
-                rawBox.expandByPoint(this._tmpPos);
-            }
-        });
-        if (rawBox.isEmpty()) return null;
-
-        const center = rawBox.getCenter(new THREE.Vector3());
-        const size = rawBox.getSize(new THREE.Vector3());
-        const maxDim = Math.max(size.x, size.y, size.z, 1e-5);
-        const scale = this.normalizedSize / maxDim;
 
         const rng = createSeededRandom(hashStringToInt(characterId) ^ Math.imul(count, 2654435761));
         const targets = new Float32Array(count * 3);
+        const warnings = new Set<string>();
 
-        // Квота точек на mesh пропорциональна числу треугольников.
         const triCounts = meshes.map((mesh) => {
             const index = mesh.geometry.index;
             return Math.max(1, Math.floor((index ? index.count : mesh.geometry.attributes.position.count) / 3));
         });
         const triTotal = triCounts.reduce((acc, v) => acc + v, 0);
 
-        const cosYaw = Math.cos(yaw);
-        const sinYaw = Math.sin(yaw);
         let written = 0;
         const pushPoint = (p: THREE.Vector3) => {
-            const x = (p.x - center.x) * scale;
-            const y = (p.y - center.y) * scale;
-            const z = (p.z - center.z) * scale;
-            targets[written * 3] = cosYaw * x + sinYaw * z;
-            targets[written * 3 + 1] = y;
-            targets[written * 3 + 2] = -sinYaw * x + cosYaw * z;
+            targets[written * 3] = p.x;
+            targets[written * 3 + 1] = p.y;
+            targets[written * 3 + 2] = p.z;
             written++;
         };
 
@@ -102,6 +78,14 @@ export class IntroCharacterTargetSampler {
                 : Math.min(count - written, Math.max(1, Math.round(count * triCounts[meshIndex] / triTotal)));
             if (quota < 1) return;
 
+            this._tmpMatrix.copy(makeIntroMeshPoseMatrix(pose, mesh));
+            const isSkinned = (mesh as any).isSkinnedMesh === true;
+            if (isSkinned) {
+                warnings.add("skinned vertex fallback: MeshSurfaceSampler не семплит деформированную skin-поверхность");
+                this._sampleMeshVertices(mesh, quota, rng, pushPoint);
+                return;
+            }
+
             let sampled = false;
             try {
                 const sampler = new MeshSurfaceSampler(mesh);
@@ -109,26 +93,20 @@ export class IntroCharacterTargetSampler {
                 sampler.build();
                 for (let i = 0; i < quota; i++) {
                     sampler.sample(this._tmpPos);
-                    this._tmpPos.applyMatrix4(mesh.matrixWorld);
+                    this._tmpPos.applyMatrix4(this._tmpMatrix);
                     pushPoint(this._tmpPos);
                 }
                 sampled = true;
             } catch (err) {
+                warnings.add(`surface sampler fallback: ${mesh.name || "mesh"}`);
                 console.warn(`[IntroLab] surface sampler failed for mesh "${mesh.name}", fallback to vertices`, err);
             }
 
             if (!sampled) {
-                // Fallback: детерминированный выбор вершин bind-pose geometry.
-                const pos = mesh.geometry.attributes.position;
-                for (let i = 0; i < quota; i++) {
-                    const idx = Math.min(pos.count - 1, Math.floor(rng() * pos.count));
-                    this._tmpPos.fromBufferAttribute(pos as THREE.BufferAttribute, idx).applyMatrix4(mesh.matrixWorld);
-                    pushPoint(this._tmpPos);
-                }
+                this._sampleMeshVertices(mesh, quota, rng, pushPoint);
             }
         });
 
-        // Если из-за округления квот не добрали точки, дублируем уже готовые.
         while (written < count && written > 0) {
             const src = Math.floor(rng() * written) * 3;
             targets[written * 3] = targets[src];
@@ -150,10 +128,23 @@ export class IntroCharacterTargetSampler {
             count,
             targets,
             box,
-            boundsRadius: Math.max(boundsRadius, 0.1),
-            center,
-            scale,
-            yaw,
+            boundsRadius: Math.max(boundsRadius, pose.boundsRadius, 0.1),
+            pose,
+            samplingWarning: Array.from(warnings).join(" | "),
         };
+    }
+
+    private _sampleMeshVertices(
+        mesh: SamplableMesh,
+        quota: number,
+        rng: () => number,
+        pushPoint: (p: THREE.Vector3) => void,
+    ) {
+        const position = mesh.geometry.attributes.position as THREE.BufferAttribute;
+        for (let i = 0; i < quota; i++) {
+            const idx = Math.min(position.count - 1, Math.floor(rng() * position.count));
+            readIntroMeshVertex(mesh, idx, this._tmpPos).applyMatrix4(this._tmpMatrix);
+            pushPoint(this._tmpPos);
+        }
     }
 }

@@ -46,6 +46,8 @@ const DESC_INLINE_FOLDER_CLASS = "tp-desc-inline-folder";
 const DEBUG_INLINE_PARENT_CLASS = "tp-debug-parent-inline";
 const DEBUG_INLINE_TOGGLE_CLASS = "tp-debug-inline-toggle";
 const DEBUG_INLINE_TOGGLE_ACTIVE_CLASS = "tp-debug-inline-toggle-active";
+const RESET_INLINE_PARENT_CLASS = "tp-reset-parent-inline";
+const RESET_INLINE_TOGGLE_CLASS = "tp-reset-inline-toggle";
 
 function ensureDescModuleStyle() {
     if (typeof document === "undefined") return;
@@ -107,8 +109,18 @@ function ensureDescModuleStyle() {
 .tp-debug-parent-inline > .tp-fldv_b > .tp-fldv_t {
     padding-right: 42px;
 }
+.tp-reset-parent-inline > .tp-fldv_b > .tp-fldv_t {
+    padding-right: 42px;
+}
 .tp-desc-parent-inline.tp-debug-parent-inline > .tp-fldv_b > .tp-fldv_t {
     padding-right: 66px;
+}
+.tp-desc-parent-inline.tp-reset-parent-inline > .tp-fldv_b > .tp-fldv_t,
+.tp-debug-parent-inline.tp-reset-parent-inline > .tp-fldv_b > .tp-fldv_t {
+    padding-right: 66px;
+}
+.tp-desc-parent-inline.tp-debug-parent-inline.tp-reset-parent-inline > .tp-fldv_b > .tp-fldv_t {
+    padding-right: 90px;
 }
 .tp-desc-inline-toggle {
     position: absolute;
@@ -156,13 +168,45 @@ function ensureDescModuleStyle() {
         background-color 0.15s ease,
         color 0.15s ease;
 }
+.tp-reset-inline-toggle {
+    position: absolute;
+    top: 3px;
+    right: 62px;
+    z-index: 2;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--tp-label-foreground-color, rgba(187, 188, 196, 0.75));
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
+    cursor: pointer;
+    opacity: 0.78;
+    transition:
+        opacity 0.15s ease,
+        background-color 0.15s ease,
+        color 0.15s ease;
+}
 .tp-debug-parent-inline:not(.tp-desc-parent-inline) .tp-debug-inline-toggle {
     right: 18px;
+}
+.tp-reset-parent-inline:not(.tp-desc-parent-inline):not(.tp-debug-parent-inline) .tp-reset-inline-toggle {
+    right: 18px;
+}
+.tp-reset-parent-inline.tp-desc-parent-inline:not(.tp-debug-parent-inline) .tp-reset-inline-toggle,
+.tp-reset-parent-inline.tp-debug-parent-inline:not(.tp-desc-parent-inline) .tp-reset-inline-toggle {
+    right: 40px;
 }
 .tp-desc-inline-toggle:hover,
 .tp-desc-inline-toggle:focus-visible,
 .tp-debug-inline-toggle:hover,
-.tp-debug-inline-toggle:focus-visible {
+.tp-debug-inline-toggle:focus-visible,
+.tp-reset-inline-toggle:hover,
+.tp-reset-inline-toggle:focus-visible {
     background: var(--tp-button-background-color, rgba(255, 255, 255, 0.08));
     color: var(--tp-button-foreground-color, rgba(255, 255, 255, 0.95));
     opacity: 1;
@@ -197,6 +241,46 @@ function getFolderRootElement(folder: FolderApi) {
 function getFolderHeaderButton(folder: FolderApi) {
     const buttonEl = (folder as any)?.controller_?.view?.buttonElement;
     return buttonEl instanceof HTMLButtonElement ? buttonEl : null;
+}
+
+function isResettableObject(value: any) {
+    return value != null
+        && typeof value === "object"
+        && !Array.isArray(value)
+        && typeof value.clone !== "function";
+}
+
+function cloneConfigValue(value: any): any {
+    if (Array.isArray(value)) {
+        return value.map((item) => cloneConfigValue(item));
+    }
+    if (value && typeof value.clone === "function") {
+        try {
+            return value.clone();
+        } catch (_) {
+            // noop
+        }
+    }
+    if (isResettableObject(value)) {
+        const out: Record<string, any> = {};
+        Object.keys(value).forEach((key) => {
+            out[key] = cloneConfigValue(value[key]);
+        });
+        return out;
+    }
+    return value;
+}
+
+function resetConfigInPlace(target: Record<string, any>, defaults: Record<string, any>) {
+    Object.keys(defaults).forEach((key) => {
+        const nextValue = defaults[key];
+        const currentValue = target[key];
+        if (isResettableObject(nextValue) && isResettableObject(currentValue)) {
+            resetConfigInPlace(currentValue, nextValue);
+            return;
+        }
+        target[key] = cloneConfigValue(nextValue);
+    });
 }
 
 function attachInlineDescriptionToggle({
@@ -264,6 +348,84 @@ function attachInlineDescriptionToggle({
     });
 
     syncToggleState();
+    parentRootEl.appendChild(toggleEl);
+    return true;
+}
+
+export function addConfigResetButton({
+    folder,
+    target,
+    getDefaults,
+    title = "↺",
+    tooltip = "Reset group to defaults",
+    onReset,
+}: {
+    folder: FolderApi;
+    target: Record<string, any>;
+    getDefaults: () => Record<string, any>;
+    title?: string;
+    tooltip?: string;
+    onReset?: (defaults: Record<string, any>) => void;
+}) {
+    ensureDescModuleStyle();
+    if (typeof document === "undefined") {
+        return false;
+    }
+
+    const parentRootEl = getFolderRootElement(folder);
+    const parentButtonEl = getFolderHeaderButton(folder);
+    if (!parentRootEl || !parentButtonEl) {
+        return false;
+    }
+
+    parentRootEl.classList.add(RESET_INLINE_PARENT_CLASS);
+
+    const existingToggle = Array.from(parentRootEl.children).find((child) => {
+        return child instanceof HTMLButtonElement && child.classList.contains(RESET_INLINE_TOGGLE_CLASS);
+    }) as HTMLButtonElement | undefined;
+    if (existingToggle) {
+        existingToggle.remove();
+    }
+
+    const toggleEl = document.createElement("button");
+    toggleEl.type = "button";
+    toggleEl.className = RESET_INLINE_TOGGLE_CLASS;
+    toggleEl.textContent = title;
+    toggleEl.title = tooltip;
+    toggleEl.setAttribute("aria-label", tooltip);
+
+    const refreshFolder = () => {
+        try {
+            (folder as any)?.refresh?.();
+        } catch (_) {
+            // noop
+        }
+    };
+
+    const reset = () => {
+        const defaults = getDefaults();
+        resetConfigInPlace(target, defaults);
+        onReset?.(defaults);
+        refreshFolder();
+    };
+
+    const stopHeaderToggle = (ev: Event) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+    };
+
+    toggleEl.addEventListener("mousedown", stopHeaderToggle);
+    toggleEl.addEventListener("dblclick", stopHeaderToggle);
+    toggleEl.addEventListener("click", (ev) => {
+        stopHeaderToggle(ev);
+        reset();
+    });
+    toggleEl.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        stopHeaderToggle(ev);
+        reset();
+    });
+
     parentRootEl.appendChild(toggleEl);
     return true;
 }

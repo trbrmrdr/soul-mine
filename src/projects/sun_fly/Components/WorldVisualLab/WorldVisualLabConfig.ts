@@ -101,7 +101,7 @@ export function createWorldVisualLabConfig(): WorldVisualLabConfig {
             follow_flow: true,
         },
         clouds: {
-            // Legacy: игровое небо теперь рисует CloudField volume mesh.
+            // Legacy: игровое небо теперь рисует CloudField Screen pass.
             enabled: false,
             surface_enabled: true,
             ch_size: 3,

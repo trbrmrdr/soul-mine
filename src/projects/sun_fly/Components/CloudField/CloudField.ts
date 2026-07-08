@@ -1,6 +1,4 @@
 import {
-    Box3,
-    Box3Helper,
     BufferGeometry,
     Color,
     DoubleSide,
@@ -18,25 +16,70 @@ import {
 } from "three";
 import { FolderApi } from "tweakpane";
 
-import { addConfigDebugToggle, addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import options from "../../options";
 import { WorldField } from "../WorldField/WorldField";
-import { CloudFieldConfig, createCloudFieldConfig, normalizeCloudFieldConfig } from "./CloudFieldConfig";
 import {
-    CLOUD_FIELD_CLUSTER_INFO,
+    CLOUD_FIELD_SCREEN_QUALITY_STEPS,
+    CloudFieldConfig,
+    createCloudFieldConfig,
+    normalizeCloudFieldConfig
+} from "./CloudFieldConfig";
+import {
     CLOUD_FIELD_DEBUG_INFO,
-    CLOUD_FIELD_MAP_INFO,
-    CLOUD_FIELD_RENDER_INFO,
     CLOUD_FIELD_ROOT_INFO,
-    CLOUD_FIELD_SOFT_INFO,
-    CLOUD_FIELD_VOLUME_INFO,
+    CLOUD_FIELD_SCREEN_INFO,
 } from "./CloudFieldGuiMeta";
 import { CloudFieldMap, CloudFieldMapState, sampleCloudField2D } from "./CloudFieldMap";
-import { CloudFieldVolumeMesh } from "./CloudFieldVolumeMesh";
 
-const CONFIG_KEY = "cloud_field_config";
+const CONFIG_KEY = "cloud_field_config_v2";
 const _identityQuaternion = new Quaternion();
 const PI2 = Math.PI * 2;
+const CLOUD_SCREEN_MAIN_RESET_KEYS: (keyof CloudFieldConfig)[] = [
+    "screen_enabled",
+    "screen_mode",
+    "screen_quality",
+    "screen_steps",
+    "screen_scale",
+    "altitude",
+    "height",
+    "chunk_window",
+    "coverage",
+    "screen_open_sky",
+    "screen_opacity",
+    "screen_wind",
+    "preview_enabled",
+    "screen_debug_view",
+];
+const CLOUD_SCREEN_SHAPE_RESET_KEYS: (keyof CloudFieldConfig)[] = [
+    "screen_height_softness",
+    "center_chunk_window",
+    "edge_fade_chunks",
+    "softness",
+    "frequency",
+    "screen_warp",
+    "screen_detail",
+];
+const CLOUD_SCREEN_LIGHT_RESET_KEYS: (keyof CloudFieldConfig)[] = [
+    "screen_light",
+    "screen_shadow",
+    "screen_fog",
+    "screen_depth_bias",
+    "screen_dither_strength",
+    "screen_edge_fix",
+    "color_low",
+    "color_mid",
+    "color_high",
+];
+
+function pickCloudFieldDefaults(keys: (keyof CloudFieldConfig)[]) {
+    const defaults = createCloudFieldConfig();
+    const out: Partial<CloudFieldConfig> = {};
+    keys.forEach((key) => {
+        (out as any)[key] = defaults[key];
+    });
+    return out as Record<string, any>;
+}
 
 function clamp01(value: number) {
     return Math.min(1, Math.max(0, value));
@@ -167,6 +210,17 @@ type CloudCluster = {
     cells: number;
 };
 
+type CloudScreenRuntimeState = {
+    enabled: boolean;
+    mode: string;
+    scale: number;
+    steps: number;
+    renderWidth: number;
+    renderHeight: number;
+    depthOk: boolean;
+    cloudMs: number;
+};
+
 export class CloudField extends Group {
     static guiFolder: FolderApi | null = null;
 
@@ -177,12 +231,6 @@ export class CloudField extends Group {
     private _mesh: InstancedMesh | null = null;
     private _material: MeshBasicMaterial | null = null;
     private _geometry: SphereGeometry | null = null;
-    // Основной визуальный объём облаков; blobs и soft остаются debug/optional-пассами.
-    private readonly _volume = new CloudFieldVolumeMesh();
-    private _volumeBoundsHelper: Box3Helper | null = null;
-    private _wakeSphere: Mesh | null = null;
-    private _wakeSphereMaterial: MeshBasicMaterial | null = null;
-    private readonly _volumeBoundsBox = new Box3();
     private _softMesh: Mesh | null = null;
     private _softMaterial: ShaderMaterial | null = null;
     private _softGeometry: BufferGeometry | null = null;
@@ -231,14 +279,17 @@ export class CloudField extends Group {
         center_x: 0,
         center_z: 0,
         map_builds: 0,
+        map_build_ms: 0,
         mesh_builds: 0,
         soft_builds: 0,
-        volume_builds: 0,
-        volume_vertices: 0,
-        volume_triangles: 0,
-        volume_chunks: 0,
-        volume_n: 0,
-        wake_r: 0,
+        screen_pass_enabled: false,
+        screen_mode: "fast_field",
+        screen_scale: 0.5,
+        screen_steps: 14,
+        screen_render_w: 0,
+        screen_render_h: 0,
+        screen_depth_ok: false,
+        screen_cloud_ms: 0,
         capacity_n: 0,
         cluster_n: 0,
         cluster_vertices: 0,
@@ -311,8 +362,6 @@ export class CloudField extends Group {
         };
 
         folder.addInput(this.config, "enabled", { label: "enabled" }).on("change", onChange);
-        folder.addInput(this.config, "mesh_enabled", { label: "debug blobs" }).on("change", onChange);
-        folder.addInput(this.config, "preview_enabled", { label: "preview" }).on("change", onChange);
         addConfigDescriptionList({
             folder,
             expanded: false,
@@ -323,149 +372,231 @@ export class CloudField extends Group {
                 { key: "map_size", label: "map_size", format: (v: number) => Number(v || 0).toFixed(2) },
             ],
         });
-        addConfigDebugToggle({
-            folder,
-            model: this.config as unknown as Record<string, any>,
-            key: "preview_enabled",
-            title: "D",
-            tooltip: "Cloud field density preview",
-            onChange,
-        });
 
-        const mapFolder = folder.addFolder({ title: "Map", expanded: true });
-        mapFolder.addInput(this.config, "frequency", { label: "frequency", min: 0.001, max: 0.2, step: 0.001 }).on("change", onChange);
-        mapFolder.addInput(this.config, "octaves", { label: "octaves", min: 1, max: 8, step: 1 }).on("change", onChange);
-        mapFolder.addInput(this.config, "lacunarity", { label: "lacunarity", min: 1.01, max: 4, step: 0.01 }).on("change", onChange);
-        mapFolder.addInput(this.config, "gain", { label: "gain", min: 0.05, max: 0.95, step: 0.01 }).on("change", onChange);
-        mapFolder.addInput(this.config, "coverage", { label: "coverage", min: 0, max: 1, step: 0.001 }).on("change", onChange);
-        mapFolder.addInput(this.config, "softness", { label: "softness", min: 0.001, max: 0.8, step: 0.001 }).on("change", onChange);
-        mapFolder.addInput(this.config, "seed", { label: "seed", min: -1000, max: 1000, step: 1 }).on("change", onChange);
-        addConfigDescriptionList({
-            folder: mapFolder,
-            expanded: false,
-            items: CLOUD_FIELD_MAP_INFO,
-        });
-
-        const volumeFolder = folder.addFolder({ title: "Volume mesh (main)", expanded: true });
-        volumeFolder.addInput(this.config, "volume_enabled", { label: "enabled" }).on("change", onChange);
-        volumeFolder.addInput(this.config, "volume_mode", {
+        const screenFolder = folder.addFolder({ title: "Screen pass (main)", expanded: true });
+        screenFolder.addInput(this.config, "screen_enabled", { label: "enabled" }).on("change", onChange);
+        screenFolder.addInput(this.config, "screen_mode", {
             label: "mode",
-            options: { field_mesh: "field_mesh", debug_lobes: "debug_lobes" },
+            options: {
+                fast_field: "fast_field",
+                flow_volume: "flow_volume",
+                raymarch_debug: "raymarch_debug",
+            },
         }).on("change", onChange);
-        volumeFolder.addInput(this.config, "volume_quality", {
+        const screenStepsInput = screenFolder.addInput(this.config, "screen_steps", { label: "steps", min: 4, max: 32, step: 1 }).on("change", onChange);
+        screenFolder.addInput(this.config, "screen_quality", {
             label: "quality",
             options: { low: "low", medium: "medium", high: "high" },
+        }).on("change", () => {
+            this.config.screen_steps = CLOUD_FIELD_SCREEN_QUALITY_STEPS[this.config.screen_quality];
+            (screenStepsInput as any).refresh?.();
+            onChange();
+        });
+        screenFolder.addInput(this.config, "screen_scale", {
+            label: "scale",
+            options: { "0.5": 0.5, "0.75": 0.75, "1.0": 1.0 },
         }).on("change", onChange);
-        volumeFolder.addInput(this.config, "volume_res", { label: "res", min: 2, max: 24, step: 1 }).on("change", onChange);
-        volumeFolder.addInput(this.config, "volume_segments", { label: "lobe_segments", min: 6, max: 20, step: 1 }).on("change", onChange);
-        volumeFolder.addInput(this.config, "volume_puff", { label: "puff", min: 0, max: 1.5, step: 0.01 }).on("change", onChange);
-        volumeFolder.addInput(this.config, "volume_noise", { label: "noise", min: 0.01, max: 4, step: 0.01 }).on("change", onChange);
-        volumeFolder.addInput(this.config, "volume_edge_soft", { label: "edge_soft", min: 0.02, max: 1, step: 0.01 }).on("change", onChange);
-        volumeFolder.addInput(this.config, "volume_opacity", { label: "opacity", min: 0, max: 1, step: 0.001 }).on("change", onChange);
-        volumeFolder.addInput(this.config, "volume_light", { label: "light", min: 0, max: 2, step: 0.01 }).on("change", onChange);
-        volumeFolder.addInput(this.config, "volume_fog", { label: "fog", min: 0, max: 1, step: 0.01 }).on("change", onChange);
-        volumeFolder.addSeparator();
-        volumeFolder.addInput(this.config, "hero_radius", { label: "hero_r_fallback", min: 0, max: 20, step: 0.01 }).on("change", onChange);
-        volumeFolder.addInput(this.config, "hero_radius_k", { label: "hero_r_k", min: 0.1, max: 10, step: 0.01 }).on("change", onChange);
-        volumeFolder.addInput(this.config, "hero_wake", { label: "hero_wake", min: 0, max: 3, step: 0.01 }).on("change", onChange);
-        volumeFolder.addSeparator();
-        volumeFolder.addInput(this.config, "volume_wireframe", { label: "wireframe" }).on("change", onChange);
-        volumeFolder.addInput(this.config, "volume_solid_debug", { label: "solid_debug" }).on("change", onChange);
-        volumeFolder.addInput(this.config, "volume_bounds_debug", { label: "bounds_debug" }).on("change", onChange);
+        const refreshScreenGui = () => {
+            (screenStepsInput as any).refresh?.();
+            (screenFolder as any).refresh?.();
+            onChange();
+            (options.gui as any)?.refresh?.();
+        };
+        addConfigResetButton({
+            folder: screenFolder,
+            target: this.config as unknown as Record<string, any>,
+            getDefaults: () => pickCloudFieldDefaults(CLOUD_SCREEN_MAIN_RESET_KEYS),
+            tooltip: "Reset Screen pass main defaults",
+            onReset: refreshScreenGui,
+        });
+        const applyScreenPreset = (patch: Partial<CloudFieldConfig>) => {
+            Object.assign(this.config, patch);
+            (screenStepsInput as any).refresh?.();
+            (screenFolder as any).refresh?.();
+            onChange();
+            (options.gui as any)?.refresh?.();
+        };
+        const presetFolder = screenFolder.addFolder({ title: "Presets", expanded: false });
+        addConfigResetButton({
+            folder: presetFolder,
+            target: this.config as unknown as Record<string, any>,
+            getDefaults: () => pickCloudFieldDefaults([
+                ...CLOUD_SCREEN_MAIN_RESET_KEYS,
+                ...CLOUD_SCREEN_SHAPE_RESET_KEYS,
+                ...CLOUD_SCREEN_LIGHT_RESET_KEYS,
+            ]),
+            tooltip: "Reset Screen pass preset defaults",
+            onReset: refreshScreenGui,
+        });
+        presetFolder.addButton({ title: "reset balanced" }).on("click", () => {
+            const keepPreview = this.config.preview_enabled;
+            Object.assign(this.config, createCloudFieldConfig(), { preview_enabled: keepPreview });
+            (screenStepsInput as any).refresh?.();
+            onChange();
+            (options.gui as any)?.refresh?.();
+        });
+        presetFolder.addButton({ title: "performance" }).on("click", () => applyScreenPreset({
+            screen_mode: "fast_field",
+            screen_quality: "low",
+            screen_steps: 8,
+            screen_scale: 0.5,
+            altitude: 14,
+            height: 12,
+            coverage: 0.36,
+            softness: 0.14,
+            frequency: 0.032,
+            screen_warp: 0.95,
+            screen_detail: 0.62,
+            screen_opacity: 0.82,
+            screen_light: 1.25,
+            screen_shadow: 0.36,
+            screen_fog: 0.1,
+            screen_dither_strength: 0.18,
+            screen_edge_fix: 0.035,
+            screen_open_sky: 0.58,
+            screen_height_softness: 0.3,
+            chunk_window: 11,
+            center_chunk_window: 3,
+            edge_fade_chunks: 2.5,
+        }));
+        presetFolder.addButton({ title: "balanced" }).on("click", () => applyScreenPreset({
+            screen_mode: "fast_field",
+            screen_quality: "medium",
+            screen_steps: 14,
+            screen_scale: 0.5,
+            altitude: 14,
+            height: 13,
+            coverage: 0.4,
+            softness: 0.13,
+            frequency: 0.03,
+            screen_warp: 1.1,
+            screen_detail: 0.82,
+            screen_opacity: 0.92,
+            screen_light: 1.45,
+            screen_shadow: 0.42,
+            screen_fog: 0.12,
+            screen_dither_strength: 0.24,
+            screen_edge_fix: 0.05,
+            screen_open_sky: 0.48,
+            screen_height_softness: 0.34,
+            chunk_window: 13,
+            center_chunk_window: 7,
+            edge_fade_chunks: 2.5,
+        }));
+        presetFolder.addButton({ title: "super quality" }).on("click", () => applyScreenPreset({
+            screen_mode: "fast_field",
+            screen_quality: "high",
+            screen_steps: 24,
+            screen_scale: 1,
+            altitude: 15,
+            height: 15,
+            coverage: 0.44,
+            softness: 0.115,
+            frequency: 0.026,
+            screen_warp: 1.24,
+            screen_detail: 1.05,
+            screen_opacity: 1.02,
+            screen_light: 1.65,
+            screen_shadow: 0.48,
+            screen_fog: 0.1,
+            screen_dither_strength: 0.16,
+            screen_edge_fix: 0.035,
+            screen_open_sky: 0.42,
+            screen_height_softness: 0.4,
+            chunk_window: 15,
+            center_chunk_window: 15,
+            edge_fade_chunks: 3,
+        }));
+        presetFolder.addButton({ title: "debug" }).on("click", () => applyScreenPreset({
+            screen_mode: "raymarch_debug",
+            screen_quality: "high",
+            screen_steps: 24,
+            screen_scale: 0.75,
+            coverage: 0.46,
+            softness: 0.16,
+            frequency: 0.026,
+            screen_warp: 1.1,
+            screen_detail: 0.7,
+            screen_opacity: 1.4,
+            screen_dither_strength: 0.35,
+            screen_edge_fix: 0.12,
+            screen_open_sky: 0.25,
+            screen_height_softness: 0.38,
+        }));
+        screenFolder.addSeparator();
+        screenFolder.addInput(this.config, "altitude", { label: "altitude", min: -20, max: 50, step: 0.01 }).on("change", onChange);
+        screenFolder.addInput(this.config, "height", { label: "height", min: 0, max: 20, step: 0.01 }).on("change", onChange);
+        screenFolder.addInput(this.config, "chunk_window", { label: "window_chunks", min: 1, max: 31, step: 2 }).on("change", onChange);
+        screenFolder.addInput(this.config, "coverage", { label: "coverage", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        screenFolder.addInput(this.config, "screen_open_sky", { label: "open_sky", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        screenFolder.addInput(this.config, "screen_opacity", { label: "opacity", min: 0, max: 3, step: 0.001 }).on("change", onChange);
+        screenFolder.addInput(this.config, "screen_wind", { label: "wind", min: 0, max: 3, step: 0.001 }).on("change", onChange);
+        screenFolder.addInput(this.config, "preview_enabled", { label: "map_preview" }).on("change", onChange);
+        screenFolder.addInput(this.config, "screen_debug_view", {
+            label: "debug_view",
+            options: { final: "final", cloud_only: "cloud_only", depth: "depth", density: "density" },
+        }).on("change", onChange);
+
+        const shapeFolder = screenFolder.addFolder({ title: "Shape advanced", expanded: false });
+        addConfigResetButton({
+            folder: shapeFolder,
+            target: this.config as unknown as Record<string, any>,
+            getDefaults: () => pickCloudFieldDefaults(CLOUD_SCREEN_SHAPE_RESET_KEYS),
+            tooltip: "Reset Shape advanced defaults",
+            onReset: refreshScreenGui,
+        });
+        shapeFolder.addInput(this.config, "screen_height_softness", { label: "height_soft", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        shapeFolder.addInput(this.config, "center_chunk_window", { label: "center_chunks", min: 1, max: 31, step: 2 }).on("change", onChange);
+        shapeFolder.addInput(this.config, "edge_fade_chunks", { label: "edge_fade", min: 0, max: 8, step: 0.01 }).on("change", onChange);
+        shapeFolder.addInput(this.config, "softness", { label: "softness", min: 0.001, max: 0.8, step: 0.001 }).on("change", onChange);
+        shapeFolder.addInput(this.config, "frequency", { label: "frequency", min: 0.001, max: 0.2, step: 0.001 }).on("change", onChange);
+        shapeFolder.addInput(this.config, "screen_warp", { label: "warp", min: 0, max: 3, step: 0.01 }).on("change", onChange);
+        shapeFolder.addInput(this.config, "screen_detail", { label: "detail", min: 0, max: 2, step: 0.01 }).on("change", onChange);
+
+        const lightFolder = screenFolder.addFolder({ title: "Light/color advanced", expanded: false });
+        addConfigResetButton({
+            folder: lightFolder,
+            target: this.config as unknown as Record<string, any>,
+            getDefaults: () => pickCloudFieldDefaults(CLOUD_SCREEN_LIGHT_RESET_KEYS),
+            tooltip: "Reset Light/color defaults",
+            onReset: refreshScreenGui,
+        });
+        lightFolder.addInput(this.config, "screen_light", { label: "light", min: 0, max: 4, step: 0.01 }).on("change", onChange);
+        lightFolder.addInput(this.config, "screen_shadow", { label: "shadow", min: 0, max: 1, step: 0.01 }).on("change", onChange);
+        lightFolder.addInput(this.config, "screen_fog", { label: "fog", min: 0, max: 1, step: 0.01 }).on("change", onChange);
+        lightFolder.addInput(this.config, "screen_depth_bias", { label: "depth_bias", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+        lightFolder.addInput(this.config, "screen_dither_strength", { label: "dither", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        lightFolder.addInput(this.config, "screen_edge_fix", { label: "edge_fix", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+        lightFolder.addInput(this.config, "color_low", { label: "shadow_color" }).on("change", onChange);
+        lightFolder.addInput(this.config, "color_mid", { label: "cloud_color" }).on("change", onChange);
+        lightFolder.addInput(this.config, "color_high", { label: "sun_color" }).on("change", onChange);
         addConfigDescriptionList({
-            folder: volumeFolder,
+            folder: screenFolder,
             expanded: false,
-            items: CLOUD_FIELD_VOLUME_INFO,
+            items: CLOUD_FIELD_SCREEN_INFO,
             model: this._runtime,
             monitors: [
-                { key: "volume_builds", label: "volume_builds" },
-                { key: "volume_vertices", label: "volume_vertices" },
-                { key: "volume_triangles", label: "volume_triangles" },
-                { key: "volume_chunks", label: "volume_chunks" },
-                { key: "volume_n", label: "volume_n" },
-                { key: "wake_r", label: "wake_r", format: (v: number) => Number(v || 0).toFixed(2) },
+                { key: "screen_pass_enabled", label: "screen_enabled" },
+                { key: "screen_mode", label: "mode" },
+                { key: "screen_scale", label: "screen_scale", format: (v: number) => Number(v || 0).toFixed(2) },
+                { key: "screen_steps", label: "steps" },
+                { key: "screen_render_w", label: "render_w" },
+                { key: "screen_render_h", label: "render_h" },
+                { key: "screen_depth_ok", label: "depth_ok" },
+                { key: "screen_cloud_ms", label: "cloud_ms", format: (v: number) => Number(v || 0).toFixed(2) },
             ],
-        });
-
-        const softFolder = folder.addFolder({ title: "Soft layer (optional)", expanded: false });
-        softFolder.addInput(this.config, "soft_enabled", { label: "enabled" }).on("change", onChange);
-        softFolder.addInput(this.config, "soft_layers", { label: "layers", min: 1, max: 7, step: 1 }).on("change", onChange);
-        softFolder.addInput(this.config, "soft_detail", { label: "detail", min: 0, max: 2, step: 0.01 }).on("change", onChange);
-        softFolder.addInput(this.config, "soft_warp", { label: "warp", min: 0, max: 3, step: 0.01 }).on("change", onChange);
-        softFolder.addInput(this.config, "soft_drift", { label: "drift", min: 0, max: 2, step: 0.001 }).on("change", onChange);
-        softFolder.addInput(this.config, "soft_light", { label: "light", min: 0, max: 2, step: 0.01 }).on("change", onChange);
-        softFolder.addInput(this.config, "soft_opacity", { label: "opacity", min: 0, max: 1, step: 0.001 }).on("change", onChange);
-        addConfigDescriptionList({
-            folder: softFolder,
-            expanded: false,
-            items: CLOUD_FIELD_SOFT_INFO,
-            model: this._runtime,
-            monitors: [
-                { key: "soft_builds", label: "soft_builds" },
-            ],
-        });
-
-        const renderFolder = folder.addFolder({ title: "Render", expanded: true });
-        renderFolder.addInput(this.config, "wireframe", { label: "wireframe" }).on("change", onChange);
-        renderFolder.addInput(this.config, "chunk_window", { label: "chunk_window", min: 1, max: 31, step: 2 }).on("change", onChange);
-        renderFolder.addInput(this.config, "chunk_resolution", { label: "outer_res", min: 1, max: 32, step: 1 }).on("change", onChange);
-        renderFolder.addInput(this.config, "center_chunk_window", { label: "center_window", min: 1, max: 15, step: 2 }).on("change", onChange);
-        renderFolder.addInput(this.config, "center_chunk_resolution", { label: "center_res", min: 1, max: 40, step: 1 }).on("change", onChange);
-        renderFolder.addInput(this.config, "edge_fade_chunks", { label: "edge_fade", min: 0, max: 8, step: 0.1 }).on("change", onChange);
-        renderFolder.addInput(this.config, "altitude", { label: "altitude", min: -20, max: 50, step: 0.01 }).on("change", onChange);
-        renderFolder.addInput(this.config, "height", { label: "height", min: 0, max: 20, step: 0.01 }).on("change", onChange);
-        renderFolder.addInput(this.config, "surface_follow", { label: "surface_follow", min: 0, max: 1, step: 0.001 }).on("change", onChange);
-        renderFolder.addInput(this.config, "radius_min", { label: "radius_min", min: 0.01, max: 10, step: 0.01 }).on("change", onChange);
-        renderFolder.addInput(this.config, "radius_max", { label: "radius_max", min: 0.01, max: 20, step: 0.01 }).on("change", onChange);
-        renderFolder.addInput(this.config, "lobes_per_cell", { label: "lobes", min: 1, max: 5, step: 1 }).on("change", onChange);
-        renderFolder.addInput(this.config, "lobe_spread", { label: "lobe_spread", min: 0, max: 2, step: 0.01 }).on("change", onChange);
-        renderFolder.addInput(this.config, "lobe_scale_jitter", { label: "lobe_jitter", min: 0, max: 1, step: 0.01 }).on("change", onChange);
-        renderFolder.addInput(this.config, "vertical_scale", { label: "vertical_scale", min: 0.01, max: 4, step: 0.01 }).on("change", onChange);
-        renderFolder.addInput(this.config, "opacity", { label: "opacity", min: 0, max: 1, step: 0.001 }).on("change", onChange);
-        renderFolder.addInput(this.config, "color_low", { label: "color_low" }).on("change", onChange);
-        renderFolder.addInput(this.config, "color_mid", { label: "color_mid" }).on("change", onChange);
-        renderFolder.addInput(this.config, "color_high", { label: "color_high" }).on("change", onChange);
-        addConfigDescriptionList({
-            folder: renderFolder,
-            expanded: false,
-            items: CLOUD_FIELD_RENDER_INFO,
-        });
-
-        const clusterFolder = folder.addFolder({ title: "Cluster mesh paused", expanded: false });
-        clusterFolder.addInput(this.config, "cluster_enabled", { label: "enabled" }).on("change", onChange);
-        clusterFolder.addInput(this.config, "cluster_wireframe", { label: "wireframe" }).on("change", onChange);
-        clusterFolder.addInput(this.config, "cluster_resolution", { label: "cluster_res", min: 8, max: 128, step: 1 }).on("change", onChange);
-        clusterFolder.addInput(this.config, "cluster_threshold", { label: "threshold", min: 0.001, max: 1, step: 0.001 }).on("change", onChange);
-        clusterFolder.addInput(this.config, "cluster_min_cells", { label: "min_cells", min: 1, max: 128, step: 1 }).on("change", onChange);
-        clusterFolder.addInput(this.config, "cluster_max_count", { label: "max_count", min: 1, max: 128, step: 1 }).on("change", onChange);
-        clusterFolder.addInput(this.config, "cluster_segments", { label: "segments", min: 4, max: 24, step: 1 }).on("change", onChange);
-        clusterFolder.addInput(this.config, "cluster_padding", { label: "padding", min: 0.5, max: 3, step: 0.01 }).on("change", onChange);
-        clusterFolder.addInput(this.config, "cluster_vertical_scale", { label: "vertical", min: 0.05, max: 3, step: 0.01 }).on("change", onChange);
-        addConfigDescriptionList({
-            folder: clusterFolder,
-            expanded: false,
-            items: CLOUD_FIELD_CLUSTER_INFO,
         });
 
         const debugFolder = folder.addFolder({ title: "Debug", expanded: false });
-        debugFolder.addInput(this.config, "map_resolution", { label: "map_res", min: 16, max: 512, step: 1 }).on("change", onChange);
-        debugFolder.addInput(this.config, "preview_size", { label: "preview_size", min: 64, max: 320, step: 1 }).on("change", onChange);
-        debugFolder.addMonitor(this._runtime, "map_res", { label: "map_res" });
-        debugFolder.addMonitor(this._runtime, "center_x", { label: "center_x", format: (v: number) => Number(v || 0).toFixed(2) });
-        debugFolder.addMonitor(this._runtime, "center_z", { label: "center_z", format: (v: number) => Number(v || 0).toFixed(2) });
-        debugFolder.addMonitor(this._runtime, "map_builds", { label: "map_builds" });
-        debugFolder.addMonitor(this._runtime, "mesh_builds", { label: "mesh_builds" });
-        debugFolder.addMonitor(this._runtime, "soft_builds", { label: "soft_builds" });
-        debugFolder.addMonitor(this._runtime, "volume_builds", { label: "volume_builds" });
-        debugFolder.addMonitor(this._runtime, "volume_vertices", { label: "volume_vertices" });
-        debugFolder.addMonitor(this._runtime, "volume_triangles", { label: "volume_triangles" });
-        debugFolder.addMonitor(this._runtime, "volume_chunks", { label: "volume_chunks" });
-        debugFolder.addMonitor(this._runtime, "volume_n", { label: "volume_n" });
-        debugFolder.addMonitor(this._runtime, "capacity_n", { label: "capacity_n" });
-        debugFolder.addMonitor(this._runtime, "cluster_n", { label: "cluster_n" });
-        debugFolder.addMonitor(this._runtime, "cluster_vertices", { label: "cluster_v" });
-        debugFolder.addMonitor(this._runtime, "preview_builds", { label: "preview_builds" });
-        debugFolder.addMonitor(this._runtime, "preview_draws", { label: "preview_draws" });
+        debugFolder.addMonitor(this._runtime, "screen_pass_enabled", { label: "screen_on" });
+        debugFolder.addMonitor(this._runtime, "screen_mode", { label: "screen_mode" });
+        debugFolder.addMonitor(this._runtime, "screen_scale", { label: "screen_scale", format: (v: number) => Number(v || 0).toFixed(2) });
+        debugFolder.addMonitor(this._runtime, "screen_steps", { label: "screen_steps" });
+        debugFolder.addMonitor(this._runtime, "screen_render_w", { label: "screen_w" });
+        debugFolder.addMonitor(this._runtime, "screen_render_h", { label: "screen_h" });
+        debugFolder.addMonitor(this._runtime, "screen_depth_ok", { label: "depth_ok" });
+        debugFolder.addMonitor(this._runtime, "screen_cloud_ms", { label: "cloud_ms", format: (v: number) => Number(v || 0).toFixed(2) });
+        debugFolder.addMonitor(this._runtime, "map_build_ms", { label: "map_ms", format: (v: number) => Number(v || 0).toFixed(2) });
         addConfigDescriptionList({
             folder: debugFolder,
             expanded: false,
@@ -480,61 +611,69 @@ export class CloudField extends Group {
         options.Set(CONFIG_KEY, this.config);
     }
 
-    update(_delta: number, heroWorldPos: Vector3 | null | undefined = null, heroRadius: number | null = null) {
+    syncScreenRuntime(state: CloudScreenRuntimeState) {
+        this._runtime.screen_pass_enabled = state.enabled;
+        this._runtime.screen_mode = state.mode;
+        this._runtime.screen_scale = state.scale;
+        this._runtime.screen_steps = state.steps;
+        this._runtime.screen_render_w = state.renderWidth;
+        this._runtime.screen_render_h = state.renderHeight;
+        this._runtime.screen_depth_ok = state.depthOk;
+        this._runtime.screen_cloud_ms = state.cloudMs;
+    }
+
+    update(_delta: number, heroWorldPos: Vector3 | null | undefined = null, _heroRadius: number | null = null) {
         this._normalizeConfigInPlace();
         this.visible = this.config.enabled;
         if (!this.config.enabled) {
             this._runtime.visible_n = 0;
+            this._runtime.screen_pass_enabled = false;
             this._syncPreviewVisibility(false);
             if (this._mesh) this._mesh.visible = false;
             if (this._softMesh) this._softMesh.visible = false;
-            this._volume.setVisible(false);
             if (this._clusterMesh) this._clusterMesh.visible = false;
             return;
         }
 
         this._updateRootTransform();
-        const mapState = this.map.update(this.worldField, this.config);
+        this._visualTime += Math.max(0, _delta);
+
+        const needsCarrierMap = this.config.mesh_enabled
+            || this.config.soft_enabled
+            || this.config.cluster_enabled
+            || this.config.preview_enabled;
+        if (!needsCarrierMap) {
+            this._runtime.visible_n = 0;
+            this._runtime.map_size = 0;
+            this._runtime.map_res = 0;
+            this._runtime.cluster_n = 0;
+            this._runtime.cluster_vertices = 0;
+            if (this._mesh) this._mesh.visible = false;
+            if (this._softMesh) this._softMesh.visible = false;
+            if (this._clusterMesh) this._clusterMesh.visible = false;
+            this._syncPreviewVisibility(false);
+            return;
+        }
+
+        const previewOnly = this.config.preview_enabled
+            && !this.config.mesh_enabled
+            && !this.config.soft_enabled
+            && !this.config.cluster_enabled;
+        const mapState = this.map.update(this.worldField, this.config, {
+            includeTerrain: !previewOnly,
+            maxResolution: previewOnly ? 96 : undefined,
+        });
         this._runtime.map_size = mapState.view_size;
         this._runtime.map_res = mapState.width;
         this._runtime.center_x = mapState.center_field.x;
         this._runtime.center_z = mapState.center_field.y;
         this._runtime.map_builds = mapState.build_count;
+        this._runtime.map_build_ms = mapState.build_ms;
 
-        // Непрерывная field-позиция героя: общий центр edge fade для volume/blobs/soft.
+        // Непрерывная field-позиция героя: общий центр edge fade для optional carrier/soft.
         const heroPos = heroWorldPos ?? this.worldField.origin;
         this.worldField.worldToFieldPosition(heroPos, this._heroField);
         this._updateFadeUniforms();
-        this._visualTime += Math.max(0, _delta);
-
-        // Радиус wake: из реального размера героя (если передан), config.hero_radius - fallback.
-        const wakeRadius = heroRadius != null && heroRadius > 0
-            ? heroRadius * this.config.hero_radius_k
-            : this.config.hero_radius;
-        this._runtime.wake_r = wakeRadius;
-
-        if (this.config.volume_enabled) {
-            this._volume.update(this, this.worldField, this.config, mapState);
-            const fade = this._getFadeParams();
-            this._volume.updateFrameUniforms(this.config, {
-                time: this._visualTime,
-                heroFieldX: this._heroField.x,
-                heroFieldZ: this._heroField.y,
-                heroLocalY: heroPos.y - this.position.y,
-                heroRadius: wakeRadius,
-                fadeInner: fade.fadeInner,
-                fadeOuter: fade.fadeOuter,
-                fogColor: String(options.base?.backColor ?? "#8fb0d8"),
-            });
-        } else {
-            this._volume.setVisible(false);
-        }
-        this._updateVolumeDebug(mapState, wakeRadius, heroPos.y - this.position.y);
-        this._runtime.volume_builds = this._volume.builds;
-        this._runtime.volume_vertices = this.config.volume_enabled ? this._volume.vertices : 0;
-        this._runtime.volume_triangles = this.config.volume_enabled ? this._volume.triangles : 0;
-        this._runtime.volume_chunks = this.config.volume_enabled ? this._volume.chunks : 0;
-        this._runtime.volume_n = this.config.volume_enabled ? this._volume.count : 0;
 
         if (this.config.soft_enabled) {
             this._updateSoftLayer(mapState);
@@ -548,8 +687,7 @@ export class CloudField extends Group {
             this._mesh.visible = false;
             this._blobCount = 0;
         }
-        this._runtime.visible_n = (this.config.mesh_enabled ? this._blobCount : 0)
-            + (this.config.volume_enabled ? this._volume.count : 0);
+        this._runtime.visible_n = this.config.mesh_enabled ? this._blobCount : 0;
 
         if (this.config.cluster_enabled) {
             this._updateClusterMesh(mapState);
@@ -575,17 +713,6 @@ export class CloudField extends Group {
         this.detachPreview();
         this.map.dispose();
         this._disposeMesh();
-        this._volume.dispose();
-        this._volumeBoundsHelper?.removeFromParent();
-        (this._volumeBoundsHelper as any)?.dispose?.();
-        this._volumeBoundsHelper = null;
-        if (this._wakeSphere) {
-            this._wakeSphere.removeFromParent();
-            this._wakeSphere.geometry.dispose();
-            this._wakeSphereMaterial?.dispose();
-            this._wakeSphere = null;
-            this._wakeSphereMaterial = null;
-        }
         this._disposeSoftMesh();
         this._disposeClusterMesh();
         this.removeFromParent();
@@ -620,51 +747,6 @@ export class CloudField extends Group {
         this._blobFadeUniforms.uFadeCenter.value.copy(this._heroField);
         this._blobFadeUniforms.uFadeInner.value = fade.fadeInner;
         this._blobFadeUniforms.uFadeOuter.value = fade.fadeOuter;
-    }
-
-    // Сценовый debug volume-слоя: границы окна объёма и сфера hero wake.
-    // Объекты создаются один раз, per-frame меняются только position/scale/box.
-    private _updateVolumeDebug(mapState: CloudFieldMapState, wakeRadius: number, heroLocalY: number) {
-        const enabled = this.config.volume_enabled && this.config.volume_bounds_debug;
-        if (!enabled) {
-            if (this._volumeBoundsHelper) this._volumeBoundsHelper.visible = false;
-            if (this._wakeSphere) this._wakeSphere.visible = false;
-            return;
-        }
-
-        const chunkSize = Math.max(0.25, Number(this.worldField.chunkConfig.chunkSize) || 1);
-        const chunkWindow = normalizeOddWindow(this.config.chunk_window);
-        const half = chunkSize * chunkWindow * 0.5;
-        const height = Math.max(0.01, this.config.height);
-        this._volumeBoundsBox.min.set(
-            mapState.center_field.x - half,
-            this.config.altitude - height * 0.6,
-            mapState.center_field.y - half,
-        );
-        this._volumeBoundsBox.max.set(
-            mapState.center_field.x + half,
-            this.config.altitude + height * 0.6,
-            mapState.center_field.y + half,
-        );
-
-        if (!this._volumeBoundsHelper) {
-            this._volumeBoundsHelper = new Box3Helper(this._volumeBoundsBox, new Color("#7dd3fc"));
-            this._volumeBoundsHelper.name = "CloudFieldVolumeBounds";
-            this.add(this._volumeBoundsHelper);
-        } else {
-            this._volumeBoundsHelper.box.copy(this._volumeBoundsBox);
-        }
-        this._volumeBoundsHelper.visible = true;
-
-        if (!this._wakeSphere) {
-            this._wakeSphereMaterial = new MeshBasicMaterial({ color: "#f97316", wireframe: true, transparent: true, opacity: 0.55 });
-            this._wakeSphere = new Mesh(new SphereGeometry(1, 12, 8), this._wakeSphereMaterial);
-            this._wakeSphere.name = "CloudFieldWakeDebug";
-            this.add(this._wakeSphere);
-        }
-        this._wakeSphere.visible = true;
-        this._wakeSphere.position.set(this._heroField.x, heroLocalY, this._heroField.y);
-        this._wakeSphere.scale.setScalar(Math.max(0.0001, wakeRadius));
     }
 
     private _updateSoftLayer(mapState: CloudFieldMapState) {
@@ -766,7 +848,7 @@ export class CloudField extends Group {
             this._softMesh = new Mesh(geometry, this._softMaterial);
             this._softMesh.name = "CloudFieldSoftLayer";
             this._softMesh.frustumCulled = false;
-            // Optional pass рисуется после основного volume mesh (-119).
+            // Optional pass остаётся позади screen-space неба и не должен перекрывать gameplay-слои.
             this._softMesh.renderOrder = -118;
             this.add(this._softMesh);
         } else {

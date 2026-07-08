@@ -23,6 +23,7 @@ export default class BaseOptions {
         "hero_confModel",
         "hero_light_param",
         "character_animation_config",
+        "bird_performance_details_config",
         TWEAKPANE_STATE_STORAGE_KEY,
     ])
 

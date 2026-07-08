@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls";
+import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils";
 
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
@@ -7,14 +8,21 @@ import { CharacterProfiles, getCharacterProfile } from "../../Components/Charact
 import { addConfigDebugToggle, addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
 import { SimTimeline, SimTimelineConfig } from "../../Debug/SimTimeline";
 import {
+    INTRO_EASE_OPTIONS,
+    INTRO_LINE_MODES,
+    INTRO_MOUNT_SOURCE_MODES,
     INTRO_PHASE_NAMES,
+    INTRO_POSE_CENTER_MODES,
+    INTRO_LAB_LIMITS,
+    IntroEaseName,
     IntroLabConfig,
+    IntroPhaseName,
     clamp01,
     createIntroLabDefaults,
     getIntroPhaseInfo,
+    getIntroPhaseProgressByName,
     normalizeIntroLabConfig,
     smoothstep01,
-    INTRO_LAB_LIMITS,
 } from "./IntroLabConfig";
 import {
     INTRO_DEBUG_INFO,
@@ -27,6 +35,8 @@ import {
     INTRO_POINTS_INFO,
     INTRO_SCENE_INFO,
 } from "./IntroLabGuiMeta";
+import { createIntroCharacterPose } from "./IntroCharacterPose";
+import { resolveIntroCharacterMount } from "./IntroCharacterMountResolver";
 import { IntroCharacterTargetSampler, IntroTargetSet } from "./IntroCharacterTargetSampler";
 import { IntroModelReveal } from "./IntroModelReveal";
 import { IntroParticleMorphSystem } from "./IntroParticleMorphSystem";
@@ -43,6 +53,23 @@ type LabViewState = {
     controlsTarget: { x: number; y: number; z: number; };
 };
 
+type IntroIntervalInput = {
+    min: number;
+    max: number;
+};
+
+type IntroSelectedPhaseEditor = {
+    enabled: boolean;
+    interval: IntroIntervalInput;
+    ease: IntroEaseName;
+    pointSize: IntroIntervalInput;
+    boundsStart: { x: number; y: number; z: number; };
+    boundsEnd: { x: number; y: number; z: number; };
+    randomness: number;
+    pulseStrength: number;
+    pulseSpeed: number;
+};
+
 export class IntroLabApp {
     private readonly _canvas: HTMLCanvasElement;
     private readonly _info: HTMLElement | null;
@@ -57,9 +84,25 @@ export class IntroLabApp {
     private readonly _sampler = new IntroCharacterTargetSampler();
     private readonly _particles = new IntroParticleMorphSystem();
     private readonly _reveal = new IntroModelReveal();
-    private readonly _phaseModel = { phase: "origin", phase_t: 0, t01: 0, points: 0, sim_t: 0 };
+    private readonly _phaseModel = {
+        phase: "origin",
+        phase_t: 0,
+        t01: 0,
+        points: 0,
+        sim_t: 0,
+        mountSource: "",
+        mountPosition: "",
+        mountRotation: "",
+        mountScale: "",
+        revealClip: "",
+        mountSourceMode: "",
+        poseCenterMode: "",
+        samplingWarning: "",
+        revealPoseWarning: "",
+    };
 
     private _sourceScene: THREE.Object3D | null = null;
+    private _sourceAnimations: THREE.AnimationClip[] = [];
     private _targetSet: IntroTargetSet | null = null;
     private _loadToken = 0;
     private _loadingCharacterId: string | null = null;
@@ -68,6 +111,8 @@ export class IntroLabApp {
     private _rafId: number | null = null;
     private _lastStateSaveAt = -1;
     private _lastSavedStateKey = "";
+    private _phaseIntervalInputs!: Record<IntroPhaseName, IntroIntervalInput>;
+    private _selectedPhaseEditor!: IntroSelectedPhaseEditor;
 
     constructor(canvas: HTMLCanvasElement, info: HTMLElement | null = null) {
         this._canvas = canvas;
@@ -77,6 +122,11 @@ export class IntroLabApp {
 
         this._config = options.Read(CONFIG_KEY, createIntroLabDefaults(), true);
         normalizeIntroLabConfig(this._config, Object.keys(CharacterProfiles));
+        options.Set(CONFIG_KEY, this._config);
+        this._phaseIntervalInputs = this._createPhaseIntervalInputs();
+        this._selectedPhaseEditor = this._createSelectedPhaseEditor();
+        this._syncPhaseIntervalInputsFromConfig();
+        this._syncSelectedPhaseEditorFromConfig();
 
         this._timelineConfig = options.Read(TIMELINE_KEY, this._getDefaultTimelineConfig(), true);
         this._timeline = new SimTimeline(this._timelineConfig);
@@ -222,8 +272,99 @@ export class IntroLabApp {
         );
     }
 
+    private _createPhaseIntervalInputs() {
+        const inputs = {} as Record<IntroPhaseName, IntroIntervalInput>;
+        INTRO_PHASE_NAMES.forEach((name) => {
+            inputs[name] = { min: 0, max: 1 };
+        });
+        return inputs;
+    }
+
+    private _createSelectedPhaseEditor(): IntroSelectedPhaseEditor {
+        return {
+            enabled: true,
+            interval: { min: 0, max: 1 },
+            ease: "smoothstep",
+            pointSize: { min: 1, max: 2 },
+            boundsStart: { x: 0.01, y: 0.01, z: 0.01 },
+            boundsEnd: { x: 0.1, y: 0.1, z: 0.1 },
+            randomness: 0,
+            pulseStrength: 0,
+            pulseSpeed: 0,
+        };
+    }
+
+    private _syncPhaseIntervalInputsFromConfig() {
+        if (!this._phaseIntervalInputs) return;
+        INTRO_PHASE_NAMES.forEach((name) => {
+            const interval = this._config.phase[name];
+            this._phaseIntervalInputs[name].min = interval.start;
+            this._phaseIntervalInputs[name].max = interval.end;
+        });
+    }
+
+    private _applyPhaseIntervalInput(name: IntroPhaseName) {
+        const input = this._phaseIntervalInputs[name];
+        const interval = this._config.phase[name];
+        interval.start = input.min;
+        interval.end = input.max;
+    }
+
+    private _syncSelectedPhaseEditorFromConfig() {
+        if (!this._selectedPhaseEditor) return;
+        const name = this._config.selectedPhase;
+        const phase = this._config.phase[name];
+        const pointSize = this._config.phasePointSize[name];
+        const motion = this._config.phaseMotion[name];
+        this._selectedPhaseEditor.enabled = phase.enabled;
+        this._selectedPhaseEditor.interval.min = phase.start;
+        this._selectedPhaseEditor.interval.max = phase.end;
+        this._selectedPhaseEditor.ease = phase.ease;
+        this._selectedPhaseEditor.pointSize.min = pointSize.min;
+        this._selectedPhaseEditor.pointSize.max = pointSize.max;
+        this._copyVectorConfig(this._selectedPhaseEditor.boundsStart, motion.boundsStart);
+        this._copyVectorConfig(this._selectedPhaseEditor.boundsEnd, motion.boundsEnd);
+        this._selectedPhaseEditor.randomness = motion.randomness;
+        this._selectedPhaseEditor.pulseStrength = motion.pulseStrength;
+        this._selectedPhaseEditor.pulseSpeed = motion.pulseSpeed;
+    }
+
+    private _applySelectedPhaseEditorToConfig() {
+        const name = this._config.selectedPhase;
+        const phase = this._config.phase[name];
+        const pointSize = this._config.phasePointSize[name];
+        const motion = this._config.phaseMotion[name];
+        phase.enabled = this._selectedPhaseEditor.enabled;
+        phase.start = this._selectedPhaseEditor.interval.min;
+        phase.end = this._selectedPhaseEditor.interval.max;
+        phase.ease = this._selectedPhaseEditor.ease;
+        pointSize.min = this._selectedPhaseEditor.pointSize.min;
+        pointSize.max = this._selectedPhaseEditor.pointSize.max;
+        this._copyVectorConfig(motion.boundsStart, this._selectedPhaseEditor.boundsStart);
+        this._copyVectorConfig(motion.boundsEnd, this._selectedPhaseEditor.boundsEnd);
+        motion.randomness = this._selectedPhaseEditor.randomness;
+        motion.pulseStrength = this._selectedPhaseEditor.pulseStrength;
+        motion.pulseSpeed = this._selectedPhaseEditor.pulseSpeed;
+    }
+
+    private _copyVectorConfig(target: { x: number; y: number; z: number; }, source: { x: number; y: number; z: number; }) {
+        target.x = source.x;
+        target.y = source.y;
+        target.z = source.z;
+    }
+
+    private _refreshGui() {
+        try {
+            (options.gui as any)?.refresh?.();
+        } catch (_) {
+            // noop
+        }
+    }
+
     private _saveConfig = () => {
         normalizeIntroLabConfig(this._config, Object.keys(CharacterProfiles));
+        this._syncPhaseIntervalInputsFromConfig();
+        this._syncSelectedPhaseEditorFromConfig();
         options.Set(CONFIG_KEY, this._config);
     };
 
@@ -286,6 +427,7 @@ export class IntroLabApp {
                     return;
                 }
                 this._sourceScene = scene;
+                this._sourceAnimations = (gltf?.animations ?? []) as THREE.AnimationClip[];
                 this._rebuildFromSource();
             })
             .catch((err) => {
@@ -298,23 +440,207 @@ export class IntroLabApp {
     private _rebuildFromSource() {
         if (!this._sourceScene) return;
         const profile = getCharacterProfile(this._config.selectedCharacterId);
-        const mount = (profile.configSeed as any)?.hero_confModel?.mount;
-        const yaw = Number(mount?.rotation?.y) || 0;
+        const mountResult = resolveIntroCharacterMount(
+            this._config.selectedCharacterId,
+            profile,
+            this._config.mountSourceMode,
+        );
+        this._syncMountDebug(mountResult);
+
+        const clipInfo = this._resolveRevealClip();
+        const posedSource = this._createAnimatedSamplingSource(clipInfo.clipName);
+        const pose = createIntroCharacterPose(
+            posedSource.scene,
+            mountResult.mount,
+            this._sampler.normalizedSize,
+            this._config.poseCenterMode,
+        );
+        if (!pose) {
+            posedSource.dispose();
+            console.error(`[IntroLab] pose build failed for "${this._config.selectedCharacterId}"`);
+            return;
+        }
 
         const targetSet = this._sampler.sample(
-            this._sourceScene,
+            posedSource.scene,
             this._config.selectedCharacterId,
             this._config.pointCount,
-            yaw,
+            pose,
         );
+        posedSource.dispose();
         if (!targetSet) {
             console.error(`[IntroLab] target sampling failed for "${this._config.selectedCharacterId}"`);
             return;
         }
         this._targetSet = targetSet;
         this._particles.rebuild(targetSet, this._config);
-        this._reveal.setModel(this._sourceScene, targetSet);
+        this._reveal.setModel(this._sourceScene, targetSet, {
+            animations: this._sourceAnimations,
+            clipName: clipInfo.clipName,
+            poseTime01: this._config.revealPoseTime01,
+        });
         this._phaseModel.points = targetSet.count;
+        this._phaseModel.revealClip = clipInfo.clipName || "";
+        this._phaseModel.mountSourceMode = this._config.mountSourceMode;
+        this._phaseModel.poseCenterMode = this._config.poseCenterMode;
+        this._phaseModel.samplingWarning = targetSet.samplingWarning || "";
+        this._phaseModel.revealPoseWarning = [
+            clipInfo.warning,
+            posedSource.warning,
+            targetSet.samplingWarning,
+            this._reveal.animationWarning,
+        ].filter(Boolean).join(" | ");
+    }
+
+    private _resolveRevealClip() {
+        const profile = getCharacterProfile(this._config.selectedCharacterId);
+        const role = String(this._config.revealAnimationRole || "fly_forward");
+        const byRole = (profile.animations.roleMap as any)[role]?.[0] as string | undefined;
+        if (byRole) return { clipName: byRole, warning: "" };
+
+        const flyForward = profile.animations.roleMap.fly_forward?.[0];
+        if (flyForward) {
+            return {
+                clipName: flyForward,
+                warning: `role fallback: ${role} -> fly_forward`,
+            };
+        }
+
+        const byDefault = profile.animations.roleMap[profile.animations.defaultRole]?.[0];
+        if (byDefault) {
+            return {
+                clipName: byDefault,
+                warning: `role fallback: ${role} -> ${profile.animations.defaultRole}`,
+            };
+        }
+
+        const first = Object.values(profile.animations.roleMap).find((clips) => !!clips?.length)?.[0] ?? "";
+        return {
+            clipName: first,
+            warning: first ? `role fallback: ${role} -> first clip` : "no reveal animation clip",
+        };
+    }
+
+    private _createAnimatedSamplingSource(clipName: string) {
+        const source = this._sourceScene!;
+        let scene: THREE.Object3D;
+        let warning = "";
+        try {
+            scene = cloneSkeleton(source);
+        } catch (err) {
+            console.warn("[IntroLab] SkeletonUtils.clone failed for sampling, fallback to plain clone", err);
+            scene = source.clone(true);
+            warning = "sampling clone fallback: SkeletonUtils.clone failed";
+        }
+
+        let mixer: THREE.AnimationMixer | null = null;
+        const clip = this._sourceAnimations.find((item) => item.name === clipName) ?? null;
+        if (clip) {
+            mixer = new THREE.AnimationMixer(scene);
+            const action = mixer.clipAction(clip);
+            action.enabled = true;
+            action.reset();
+            action.play();
+            mixer.setTime(clip.duration * clamp01(this._config.revealPoseTime01));
+            scene.updateMatrixWorld(true);
+        } else if (clipName) {
+            warning = [warning, `sampling clip not found: ${clipName}`].filter(Boolean).join(" | ");
+            scene.updateMatrixWorld(true);
+        }
+
+        return {
+            scene,
+            warning,
+            dispose: () => {
+                if (mixer) {
+                    mixer.stopAllAction();
+                    mixer.uncacheRoot(scene);
+                }
+            },
+        };
+    }
+
+    private _syncMountDebug(result: ReturnType<typeof resolveIntroCharacterMount>) {
+        this._phaseModel.mountSource = result.source;
+        this._phaseModel.mountPosition = this._formatVector(result.mount.position);
+        this._phaseModel.mountRotation = this._formatVector(result.mount.rotation);
+        this._phaseModel.mountScale = Number(result.mount.scale || 0).toFixed(4);
+    }
+
+    private _formatVector(v: THREE.Vector3) {
+        return `${v.x.toFixed(3)}, ${v.y.toFixed(3)}, ${v.z.toFixed(3)}`;
+    }
+
+    private _makeRevealRoleOptions() {
+        const roleOptions: Record<string, string> = {};
+        Object.values(CharacterProfiles).forEach((profile) => {
+            Object.keys(profile.animations.roleMap).forEach((role) => {
+                roleOptions[role] = role;
+            });
+        });
+        if (!roleOptions.fly_forward) roleOptions.fly_forward = "fly_forward";
+        return roleOptions;
+    }
+
+    private _seekSelectedPhase(position: "start" | "mid" | "end") {
+        const interval = this._config.phase[this._config.selectedPhase];
+        if (!interval) return;
+        const t01 = position === "start"
+            ? interval.start
+            : position === "end"
+                ? interval.end
+                : (interval.start + interval.end) * 0.5;
+        this._timelineConfig.enable = true;
+        this._timeline.requestSeek(t01 * Math.max(this._config.duration, 0.01));
+        this._saveTimelineConfig();
+    }
+
+    private _selectPhaseRelative(delta: number) {
+        const currentIndex = Math.max(0, INTRO_PHASE_NAMES.indexOf(this._config.selectedPhase));
+        const nextIndex = (currentIndex + delta + INTRO_PHASE_NAMES.length) % INTRO_PHASE_NAMES.length;
+        this._config.selectedPhase = INTRO_PHASE_NAMES[nextIndex];
+        this._saveConfig();
+        this._particles.syncPhaseBoundsDebug(this._config);
+        this._refreshGui();
+    }
+
+    private _previewSelectedPhase() {
+        this._config.soloPhase = this._config.selectedPhase;
+        this._saveConfig();
+        this._particles.syncPhaseBoundsDebug(this._config);
+        this._seekSelectedPhase("start");
+        this._refreshGui();
+    }
+
+    private _enableOnlySelectedPhase() {
+        INTRO_PHASE_NAMES.forEach((name) => {
+            this._config.phase[name].enabled = name === this._config.selectedPhase;
+        });
+        this._config.phase[this._config.selectedPhase].enabled = true;
+        this._config.soloPhase = this._config.selectedPhase;
+        this._saveConfig();
+        this._particles.syncPhaseBoundsDebug(this._config);
+        this._seekSelectedPhase("start");
+        this._refreshGui();
+    }
+
+    private _enableAllPhases() {
+        INTRO_PHASE_NAMES.forEach((name) => {
+            this._config.phase[name].enabled = true;
+        });
+        this._saveConfig();
+        this._particles.syncPhaseBoundsDebug(this._config);
+        this._refreshGui();
+    }
+
+    private _resolveSoloT01(introT: number, duration: number, t01: number) {
+        if (this._config.soloPhase === "off") return t01;
+        const interval = this._config.phase[this._config.soloPhase as IntroPhaseName];
+        if (!interval) return t01;
+        const span = Math.max(interval.end - interval.start, 0.001);
+        const phaseDuration = Math.max(duration * span, 0.001);
+        const local = (introT % phaseDuration) / phaseDuration;
+        return clamp01(interval.start + local * span);
     }
 
     // Debounce на слайдер pointCount: пересборка буферов только после паузы ввода.
@@ -336,6 +662,29 @@ export class IntroLabApp {
         Object.keys(CharacterProfiles).forEach((id) => {
             characterOptions[CharacterProfiles[id].label] = id;
         });
+        const phaseOptions: Record<string, string> = {};
+        const soloPhaseOptions: Record<string, string> = { off: "off" };
+        INTRO_PHASE_NAMES.forEach((name) => {
+            phaseOptions[name] = name;
+            soloPhaseOptions[name] = name;
+        });
+        const easeOptions: Record<string, string> = {};
+        INTRO_EASE_OPTIONS.forEach((name) => {
+            easeOptions[name] = name;
+        });
+        const lineModeOptions: Record<string, string> = {};
+        INTRO_LINE_MODES.forEach((name) => {
+            lineModeOptions[name] = name;
+        });
+        const mountSourceOptions: Record<string, string> = {};
+        INTRO_MOUNT_SOURCE_MODES.forEach((name) => {
+            mountSourceOptions[name] = name;
+        });
+        const poseCenterOptions: Record<string, string> = {};
+        INTRO_POSE_CENTER_MODES.forEach((name) => {
+            poseCenterOptions[name] = name;
+        });
+        const revealRoleOptions = this._makeRevealRoleOptions();
 
         const scene = gui.addFolder({ title: "Intro Lab", expanded: true });
         scene.addInput(this._config, "selectedCharacterId", {
@@ -372,8 +721,6 @@ export class IntroLabApp {
             this._saveConfig();
             this._scheduleTargetsRebuild();
         });
-        points.addInput(this._config, "pointSizeMin", { label: "size_min", min: 0.2, max: 16, step: 0.1 }).on("change", this._saveConfig);
-        points.addInput(this._config, "pointSizeMax", { label: "size_max", min: 0.2, max: 24, step: 0.1 }).on("change", this._saveConfig);
         points.addInput(this._config, "pulseStrength", { label: "pulse", min: 0, max: 3, step: 0.01 }).on("change", this._saveConfig);
         addConfigDescriptionList({
             folder: points,
@@ -392,23 +739,134 @@ export class IntroLabApp {
         });
 
         const phases = gui.addFolder({ title: "Phases", expanded: false });
-        const phaseInput = (key: keyof IntroLabConfig["phase"], label: string) => {
-            phases.addInput(this._config.phase, key, { label, min: 0.01, max: 1, step: 0.001 }).on("change", () => {
-                this._saveConfig();
-                try {
-                    (gui as any).refresh?.();
-                } catch (_) {
-                    // noop
-                }
-            });
+        const savePhaseConfig = () => {
+            this._saveConfig();
+            this._particles.syncPhaseBoundsDebug(this._config);
+            this._refreshGui();
         };
-        phaseInput("originEnd", "origin_end");
-        phaseInput("spread2dEnd", "spread2d_end");
-        phaseInput("spread3dEnd", "spread3d_end");
-        phaseInput("searchEnd", "search_end");
-        phaseInput("settleEnd", "settle_end");
-        phaseInput("revealEnd", "reveal_end");
-        phaseInput("flashEnd", "flash_end");
+        const saveSelectedPhaseEditor = () => {
+            this._applySelectedPhaseEditorToConfig();
+            savePhaseConfig();
+        };
+        const savePhaseInterval = (name: IntroPhaseName) => {
+            this._applyPhaseIntervalInput(name);
+            savePhaseConfig();
+        };
+        phases.addInput(this._config, "selectedPhase", {
+            label: "edit stage",
+            options: phaseOptions,
+        }).on("change", savePhaseConfig);
+        phases.addInput(this._config, "soloPhase", {
+            label: "play only",
+            options: soloPhaseOptions,
+        }).on("change", savePhaseConfig);
+        phases.addButton({ title: "preview edit stage" }).on("click", () => this._previewSelectedPhase());
+        phases.addButton({ title: "enable selected only" }).on("click", () => this._enableOnlySelectedPhase());
+        phases.addButton({ title: "enable all phases" }).on("click", () => this._enableAllPhases());
+        phases.addButton({ title: "seek selected start" }).on("click", () => this._seekSelectedPhase("start"));
+        phases.addButton({ title: "seek selected mid" }).on("click", () => this._seekSelectedPhase("mid"));
+        phases.addButton({ title: "seek selected end" }).on("click", () => this._seekSelectedPhase("end"));
+        phases.addButton({ title: "prev phase" }).on("click", () => this._selectPhaseRelative(-1));
+        phases.addButton({ title: "next phase" }).on("click", () => this._selectPhaseRelative(1));
+        phases.addInput(this._config, "debugShowPhaseBounds", {
+            label: "bounds cubes",
+        }).on("change", savePhaseConfig);
+
+        const selectedStage = phases.addFolder({ title: "Selected Stage", expanded: true });
+        const vector3Params = {
+            x: { min: 0.001, max: 8, step: 0.01 },
+            y: { min: 0.001, max: 8, step: 0.01 },
+            z: { min: 0.001, max: 8, step: 0.01 },
+        };
+        selectedStage.addInput(this._selectedPhaseEditor, "enabled", { label: "enabled" }).on("change", saveSelectedPhaseEditor);
+        (selectedStage as any).addInput(this._selectedPhaseEditor, "interval", {
+            label: "interval",
+            min: 0,
+            max: 1,
+            step: 0.001,
+        }).on("change", saveSelectedPhaseEditor);
+        selectedStage.addInput(this._selectedPhaseEditor, "ease", { label: "ease", options: easeOptions }).on("change", saveSelectedPhaseEditor);
+        (selectedStage as any).addInput(this._selectedPhaseEditor, "pointSize", {
+            label: "point size",
+            min: INTRO_LAB_LIMITS.pointSize.min,
+            max: INTRO_LAB_LIMITS.pointSize.max,
+            step: 0.1,
+        }).on("change", saveSelectedPhaseEditor);
+        (selectedStage as any).addInput(this._selectedPhaseEditor, "boundsStart", {
+            label: "bounds start",
+            ...vector3Params,
+        }).on("change", saveSelectedPhaseEditor);
+        (selectedStage as any).addInput(this._selectedPhaseEditor, "boundsEnd", {
+            label: "bounds end",
+            ...vector3Params,
+        }).on("change", saveSelectedPhaseEditor);
+        selectedStage.addInput(this._selectedPhaseEditor, "randomness", {
+            label: "randomness",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        }).on("change", saveSelectedPhaseEditor);
+        selectedStage.addInput(this._selectedPhaseEditor, "pulseStrength", {
+            label: "pulse",
+            min: 0,
+            max: 4,
+            step: 0.01,
+        }).on("change", saveSelectedPhaseEditor);
+        selectedStage.addInput(this._selectedPhaseEditor, "pulseSpeed", {
+            label: "pulse speed",
+            min: 0,
+            max: 8,
+            step: 0.01,
+        }).on("change", saveSelectedPhaseEditor);
+
+        const allStages = phases.addFolder({ title: "All Stage Details", expanded: false });
+        INTRO_PHASE_NAMES.forEach((name) => {
+            const phaseFolder = allStages.addFolder({
+                title: name,
+                expanded: false,
+            });
+            const phaseMotion = this._config.phaseMotion[name];
+            phaseFolder.addInput(this._config.phase[name], "enabled", { label: "enabled" }).on("change", savePhaseConfig);
+            (phaseFolder as any).addInput(this._phaseIntervalInputs, name, {
+                label: "interval",
+                min: 0,
+                max: 1,
+                step: 0.001,
+            }).on("change", () => savePhaseInterval(name));
+            phaseFolder.addInput(this._config.phase[name], "ease", { label: "ease", options: easeOptions }).on("change", savePhaseConfig);
+            (phaseFolder as any).addInput(this._config.phasePointSize, name, {
+                label: "point size",
+                min: INTRO_LAB_LIMITS.pointSize.min,
+                max: INTRO_LAB_LIMITS.pointSize.max,
+                step: 0.1,
+            }).on("change", savePhaseConfig);
+            (phaseFolder as any).addInput(phaseMotion, "boundsStart", {
+                label: "bounds start",
+                ...vector3Params,
+            }).on("change", savePhaseConfig);
+            (phaseFolder as any).addInput(phaseMotion, "boundsEnd", {
+                label: "bounds end",
+                ...vector3Params,
+            }).on("change", savePhaseConfig);
+            phaseFolder.addInput(phaseMotion, "randomness", {
+                label: "randomness",
+                min: 0,
+                max: 1,
+                step: 0.01,
+            }).on("change", savePhaseConfig);
+            phaseFolder.addInput(phaseMotion, "pulseStrength", {
+                label: "pulse",
+                min: 0,
+                max: 4,
+                step: 0.01,
+            }).on("change", savePhaseConfig);
+            phaseFolder.addInput(phaseMotion, "pulseSpeed", {
+                label: "pulse speed",
+                min: 0,
+                max: 8,
+                step: 0.01,
+            }).on("change", savePhaseConfig);
+        });
         addConfigDescriptionList({
             folder: phases,
             expanded: false,
@@ -417,12 +875,32 @@ export class IntroLabApp {
             monitors: INTRO_PHASE_MONITORS,
         });
 
+        const birth = gui.addFolder({ title: "Birth", expanded: false });
+        birth.addInput(this._config, "birth1Count", { label: "birth1Count", min: 1, max: 20, step: 1 }).on("change", this._saveConfig);
+        birth.addInput(this._config, "birth1At", { label: "birth1At", min: 0, max: 1, step: 0.001 }).on("change", this._saveConfig);
+        birth.addInput(this._config, "birth2Count", { label: "birth2Count", min: 1, max: 40, step: 1 }).on("change", this._saveConfig);
+        birth.addInput(this._config, "birth2At", { label: "birth2At", min: 0, max: 1, step: 0.001 }).on("change", this._saveConfig);
+        birth.addInput(this._config, "birth3Count", { label: "birth3Count", min: 1, max: 80, step: 1 }).on("change", this._saveConfig);
+        birth.addInput(this._config, "birth3At", { label: "birth3At", min: 0, max: 1, step: 0.001 }).on("change", this._saveConfig);
+        birth.addInput(this._config, "birthFullAt", { label: "birthFullAt", min: 0, max: 1, step: 0.001 }).on("change", this._saveConfig);
+        birth.addInput(this._config, "birthSizeBoost", { label: "birthSizeBoost", min: 0, max: 6, step: 0.01 }).on("change", this._saveConfig);
+        birth.addInput(this._config, "birthEase", { label: "birthEase", options: easeOptions }).on("change", this._saveConfig);
+
         const motion = gui.addFolder({ title: "Motion", expanded: false });
         motion.addInput(this._config, "spread2dRadius", { label: "spread2d_radius", min: 0.1, max: 12, step: 0.05 }).on("change", this._saveConfig);
         motion.addInput(this._config, "spread3dDepth", { label: "spread3d_depth", min: 0, max: 12, step: 0.05 }).on("change", this._saveConfig);
-        motion.addInput(this._config, "noiseAmpX", { label: "noise_amp_x", min: 0, max: 4, step: 0.01 }).on("change", this._saveConfig);
-        motion.addInput(this._config, "noiseAmpY", { label: "noise_amp_y", min: 0, max: 4, step: 0.01 }).on("change", this._saveConfig);
-        motion.addInput(this._config, "noiseAmpZ", { label: "noise_amp_z", min: 0, max: 4, step: 0.01 }).on("change", this._saveConfig);
+        (motion as any).addInput(this._config, "noiseAmp", {
+            label: "noiseAmp",
+            x: { min: 0, max: 4, step: 0.01 },
+            y: { min: 0, max: 4, step: 0.01 },
+            z: { min: 0, max: 4, step: 0.01 },
+        }).on("change", this._saveConfig);
+        (motion as any).addInput(this._config, "noiseFrequency", {
+            label: "noiseFrequency",
+            x: { min: 0.01, max: 8, step: 0.01 },
+            y: { min: 0.01, max: 8, step: 0.01 },
+            z: { min: 0.01, max: 8, step: 0.01 },
+        }).on("change", this._saveConfig);
         motion.addInput(this._config, "noiseSpeed", { label: "noise_speed", min: 0, max: 8, step: 0.01 }).on("change", this._saveConfig);
         motion.addInput(this._config, "orbitStrength", { label: "orbit_strength", min: 0, max: 4, step: 0.01 }).on("change", this._saveConfig);
         motion.addInput(this._config, "settleStrength", { label: "settle_strength", min: 0, max: 1, step: 0.01 }).on("change", this._saveConfig);
@@ -432,8 +910,23 @@ export class IntroLabApp {
             items: INTRO_MOTION_INFO,
         });
 
+        const color = gui.addFolder({ title: "Color", expanded: false });
+        color.addInput(this._config, "baseColor", { label: "baseColor" }).on("change", this._saveConfig);
+        color.addInput(this._config, "baseIntensity", { label: "baseIntensity", min: 0, max: 4, step: 0.01 }).on("change", this._saveConfig);
+        color.addInput(this._config, "revealColorA", { label: "revealColorA" }).on("change", this._saveConfig);
+        color.addInput(this._config, "revealColorB", { label: "revealColorB" }).on("change", this._saveConfig);
+        color.addInput(this._config, "colorRevealStart", { label: "colorRevealStart", min: 0, max: 1, step: 0.001 }).on("change", this._saveConfig);
+        color.addInput(this._config, "colorRevealStrength", { label: "colorRevealStrength", min: 0, max: 2, step: 0.01 }).on("change", this._saveConfig);
+        color.addInput(this._config, "whiteCoreStrength", { label: "whiteCoreStrength", min: 0, max: 1, step: 0.01 }).on("change", this._saveConfig);
+
         const lines = gui.addFolder({ title: "Lines", expanded: false });
-        lines.addInput(this._config, "lineEnable", { label: "line_enable" }).on("change", this._saveConfig);
+        lines.addInput(this._config, "lineMode", {
+            label: "lineMode",
+            options: lineModeOptions,
+        }).on("change", () => {
+            this._saveConfig();
+            this._particles.rebuildLines(this._config);
+        });
         lines.addInput(this._config, "lineCount", {
             label: "line_count",
             min: INTRO_LAB_LIMITS.lineCount.min,
@@ -443,7 +936,22 @@ export class IntroLabApp {
             this._saveConfig();
             this._particles.rebuildLines(this._config);
         });
+        lines.addInput(this._config, "lineMaxDistance", { label: "lineMaxDistance", min: 0.02, max: 10, step: 0.01 }).on("change", () => {
+            this._saveConfig();
+            this._particles.rebuildLines(this._config);
+        });
+        lines.addInput(this._config, "lineNeighbors", {
+            label: "lineNeighbors",
+            min: INTRO_LAB_LIMITS.lineNeighbors.min,
+            max: INTRO_LAB_LIMITS.lineNeighbors.max,
+            step: 1,
+        }).on("change", () => {
+            this._saveConfig();
+            this._particles.rebuildLines(this._config);
+        });
         lines.addInput(this._config, "lineOpacity", { label: "line_opacity", min: 0, max: 1, step: 0.01 }).on("change", this._saveConfig);
+        lines.addInput(this._config, "lineIntensity", { label: "line_intensity", min: 0.2, max: 6, step: 0.05 }).on("change", this._saveConfig);
+        lines.addInput(this._config, "lineEarlyStrength", { label: "early_strength", min: 0, max: 1, step: 0.01 }).on("change", this._saveConfig);
         addConfigDescriptionList({
             folder: lines,
             expanded: false,
@@ -453,6 +961,36 @@ export class IntroLabApp {
         const model = gui.addFolder({ title: "Model Reveal", expanded: false });
         model.addInput(this._config, "modelRevealEnable", { label: "reveal_enable" }).on("change", this._saveConfig);
         model.addInput(this._config, "modelOpacity", { label: "model_opacity", min: 0, max: 1, step: 0.01 }).on("change", this._saveConfig);
+        model.addInput(this._config, "mountSourceMode", {
+            label: "mount source",
+            options: mountSourceOptions,
+        }).on("change", () => {
+            this._saveConfig();
+            this._scheduleTargetsRebuild();
+        });
+        model.addInput(this._config, "poseCenterMode", {
+            label: "pose center",
+            options: poseCenterOptions,
+        }).on("change", () => {
+            this._saveConfig();
+            this._scheduleTargetsRebuild();
+        });
+        model.addInput(this._config, "revealAnimationRole", {
+            label: "revealAnimationRole",
+            options: revealRoleOptions,
+        }).on("change", () => {
+            this._saveConfig();
+            this._scheduleTargetsRebuild();
+        });
+        model.addInput(this._config, "revealPoseTime01", {
+            label: "revealPoseTime01",
+            min: 0,
+            max: 1,
+            step: 0.001,
+        }).on("change", () => {
+            this._saveConfig();
+            this._scheduleTargetsRebuild();
+        });
         model.addInput(this._config, "flashStrength", { label: "flash_strength", min: 0, max: 4, step: 0.01 }).on("change", this._saveConfig);
         addConfigDescriptionList({
             folder: model,
@@ -520,7 +1058,8 @@ export class IntroLabApp {
             introT = this._config.loop ? introT % duration : Math.min(introT, duration);
         }
 
-        const t01 = clamp01(introT / duration);
+        const rawT01 = clamp01(introT / duration);
+        const t01 = this._resolveSoloT01(introT, duration, rawT01);
         const phaseInfo = getIntroPhaseInfo(this._config.phase, t01);
 
         this._phaseModel.phase = phaseInfo.name;
@@ -547,8 +1086,8 @@ export class IntroLabApp {
 
         this._particles.updateUniforms(t01, introT, this._config);
 
-        const revealK = smoothstep01(this._config.phase.settleEnd, this._config.phase.revealEnd, t01);
-        const flashK = clamp01((t01 - this._config.phase.revealEnd) / Math.max(this._config.phase.flashEnd - this._config.phase.revealEnd, 1e-4));
+        const revealK = getIntroPhaseProgressByName(this._config.phase, "reveal", t01);
+        const flashK = getIntroPhaseProgressByName(this._config.phase, "flash", t01, false);
         const dissolve = 1 - smoothstep01(0.3, 1, flashK);
         const ghostOpacity = this._config.modelRevealEnable ? this._config.modelOpacity * revealK * dissolve : 0;
         this._reveal.setGhostOpacity(ghostOpacity);

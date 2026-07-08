@@ -117,6 +117,93 @@
   - `bounds_debug` показывает границы окна объёма и оранжевую wireframe-сферу wake; live `wake_r` в `ⓘ`.
 - [x] Debug volume mesh: `volume_wireframe` (реально показывает сетку field_mesh/lobes), `volume_solid_debug` (непрозрачный рендер + depthWrite), `volume_bounds_debug`; monitors `volume_builds / volume_vertices / volume_triangles / volume_chunks / volume_n` в `ⓘ` и `Debug`.
 
+## Этап: screen-space volumetric cloud pass (2026-07-06)
+
+- [x] Sky ownership обновлён: основной визуальный путь теперь `CloudScreenPass`, а `CloudFieldVolumeMesh` оставлен как debug/future carrier.
+- [x] Render path:
+  - `Sun-FlayApp` добавляет `CloudScreenPass` после scene `RenderPass` в `EffectComposer`;
+  - composer render targets получают `DepthTexture`, пересоздаваемый при resize под фактический размер target-а;
+  - XR path пока отключает composer, поэтому screen cloud pass там graceful disabled.
+- [x] Shader path:
+  - fullscreen shader реконструирует world ray из camera matrices;
+  - поддерживает perspective и orthographic ray origin;
+  - марширует только внутри height slab `altitude ± height*0.5` и только до scene depth с `screen_depth_bias`;
+  - density считается напрямую в continuous field-space через собственные FBM/value-noise, domain warp, detail noise, wind/drift и height profile;
+  - lighting использует один дополнительный density sample по sun direction и front-to-back composite.
+- [x] Performance/defaults:
+  - default screen path теперь balanced: `enabled=true`, `screen_enabled=true`, `screen_quality=medium`, `screen_scale=0.75`, `screen_steps=14`;
+  - `preview_enabled=false`, `mesh_enabled=false`, `volume_enabled=false`, `soft_enabled=false`;
+  - если активен только screen pass, `CloudField.update()` не пересобирает carrier density-map и не зависит от chunk-window rebuild.
+- [x] Composer quality fix:
+  - при активном screen pass scene color/depth render target принудительно full scene resolution, чтобы не портить исходную чёткость мира;
+  - `screen_scale` применяется только к cloud march target перед composite;
+  - при выключении screen pass composer возвращается к обычному `Base / scaleResolution`.
+- [x] GUI/debug:
+  - добавлена папка `Screen pass (main)` с controls `screen_enabled / screen_quality / screen_scale / steps / altitude / height / height_soft / window_chunks / center_chunks / edge_fade / coverage / open_sky / softness / frequency / warp / detail / wind / opacity / light / shadow / fog / depth_bias / debug_view`;
+  - debug views: `final / cloud_only / depth / density`;
+  - monitors: `screen_pass_enabled / screen_scale / screen_steps / screen_render_w / screen_render_h / screen_depth_ok / screen_cloud_ms`.
+
+## Корректировка: Canvas scale и чистка старых cloud paths (2026-07-06)
+
+- [x] `Base -> Canvas scale` снова является главным scale всего composer/canvas. Cloud pass больше не форсит full-res composer сам по себе.
+- [x] Внутренний `Cloud field -> Screen pass (main) -> scale` управляет только cloud march target; scene color/depth композитятся через текущий composer buffer.
+- [x] У post-effects появились свои scale-поля:
+  - `Bloom -> scale`;
+  - `Pencil -> scale`;
+  - `Aqua -> scale`;
+  - `Main -> scale`.
+- [x] Default canvas scale в SunFly/Base оставлен `1`, чтобы без явного downscale не мылить исходную картинку.
+- [x] Composer всегда заканчивается `OutputPass`: `CloudScreenPass` и остальные shader effects больше не пишут напрямую в canvas как последний pass, поэтому Bloom не нужен для восстановления color-space/яркости.
+- [x] Старые CloudField carrier/debug paths убраны из активного GUI и runtime:
+  - `mesh_enabled`, `volume_enabled`, `cluster_enabled`, `wireframe`, `cluster_wireframe`, `volume_*debug` принудительно нормализуются в `false`;
+  - `preview_enabled` снова доступен как лёгкий lower-left density preview для проверки field-space карты;
+  - `CloudField` больше не создаёт/обновляет `CloudFieldVolumeMesh`.
+- [x] `Soft layer` оставлен как optional layer, default off. Основной sky visual — только `CloudScreenPass`.
+
+## Корректировка: screen sky modes для выбора базового визуала (2026-07-06)
+
+- [x] Добавлен и затем упрощён `screen_mode`:
+  - `fast_field` - быстрый 2.5D field-space slab, default для проверки FPS;
+  - `flow_volume` - художественный волновой объём с adaptive stepping, без копирования reference shader-кода;
+  - `raymarch_debug` - старый дорогой path для сравнения качества.
+- [x] Убран time-random jitter: dither теперь стабилен по пикселю через `screen_dither_strength`, поэтому low-step шум не должен перескакивать каждый кадр.
+- [x] Добавлен `screen_edge_fix`: расширяет мягкую density-границу, чтобы low-step modes не давали недорендеренные дырки по краям облаков.
+- [x] Добавлены GUI presets `reset balanced / performance / balanced / super quality / debug` для быстрого ручного сравнения mode/steps/scale.
+
+## Корректировка: screen cloud gaps/window/soft altitude (2026-07-06)
+
+- [x] Основной кандидат оставлен `fast_field`; активные режимы GUI сокращены до `fast_field / flow_volume / raymarch_debug`.
+- [x] Добавлены screen controls:
+  - `open_sky` — увеличивает разрывы в cloud-body, чтобы через облака читались будущие sky layers;
+  - `height_soft` — расширяет и смягчает верх/низ slab без ровной обрезанной границы;
+  - `window_chunks / center_chunks / edge_fade` — задают ширину screen cloud window в чанках, детальный центр и более дешёвые края.
+- [x] `CloudScreenPass` использует chunk-size из `WorldField`, но density остаётся continuous field-space: нет geometry rebuild на границе чанков.
+- [x] Lower-left `map_preview` снова можно включить из Screen pass GUI для проверки field-space карты.
+
+## Корректировка: sky reset + moving window + clearer presets (2026-07-06)
+
+- [x] CloudField config key обновлён до `cloud_field_config_v2`, чтобы старые сохранённые ручные значения не ломали новый sky-default.
+- [x] `CloudScreenPass` разделяет absolute field-space noise и moving quality/window center:
+  - pattern остаётся прибитым к continuous field coordinates;
+  - `window_chunks / center_chunks / edge_fade` теперь центрируются на текущем WorldField field-center, поэтому sky window не отстаёт от движения мира.
+- [x] `fast_field` больше не зажат в 10 samples: low/medium/high дают 8/14/24 внутренних samples.
+- [x] Alpha per step ограничен по эффективной толщине slab, чтобы low-step march не заливал весь луч и steps действительно влияли на качество.
+- [x] `open_sky` теперь вырезает крупные cloud-body gaps, а `edge_fix` уменьшен до лёгкой правки края и не должен закрывать просветы.
+- [x] GUI сокращён: основные ручки остались в `Screen pass (main)`, остальное вынесено в `Shape advanced` и `Light/color advanced`.
+
+## Корректировка: cloud performance pass (2026-07-07)
+
+- [x] `fast_field` shader-path оптимизирован:
+  - cheap gate больше не делает полный texture-FBM для warp/gap;
+  - detailed density уменьшен по octaves;
+  - lighting sample теперь использует дешёвый macro-density path вместо повторного texture-FBM gate.
+- [x] Balanced/default cloud target возвращён на `screen_scale=0.5`; общий canvas/scene scale не меняется.
+- [x] `CloudFieldMap` получил preview-only fast path:
+  - lower-left `map_preview` строит flat preview без terrain height sampling;
+  - preview-only resolution ограничен до 96px;
+  - добавлен debug monitor `map_ms`, чтобы видеть редкие preview map rebuild spikes.
+- [x] Composer depth-target policy больше не проверяет/пересинхронизирует depth targets каждый кадр при неизменном canvas scale.
+
 ## Что важно для следующих этапов
 
 - `CloudField` не должен создавать отдельную систему движения мира.

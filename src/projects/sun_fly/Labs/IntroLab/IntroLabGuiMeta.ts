@@ -7,7 +7,7 @@ export const INTRO_SCENE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "duration",
-        desc: "Полная длительность intro в секундах. Все фазовые границы заданы в нормализованном времени 0..1 от duration.",
+        desc: "Полная длительность intro в секундах. Фазы заданы interval-моделью start/end в нормализованном времени 0..1.",
     },
     {
         name: "loop",
@@ -18,54 +18,54 @@ export const INTRO_SCENE_INFO: ConfigDescriptionItem[] = [
 export const INTRO_POINTS_INFO: ConfigDescriptionItem[] = [
     {
         name: "point_count",
-        desc: "Количество точек. CPU собирает seed/target атрибуты только при rebuild (смена персонажа или этого значения); движение считает вершинный шейдер.",
+        desc: "Количество точек. CPU собирает seed/target/spawnRank атрибуты только при rebuild; движение считает вершинный шейдер.",
     },
     {
         name: "size_min / size_max",
-        desc: "Диапазон базового размера точки в px на референсной дистанции: size = mix(min, max, seed.z), дальше перспективное затухание по глубине.",
+        desc: "Глобальные размеры заменены phase point min/max в папке Phases. Первые birth-rank точки дополнительно увеличиваются birthSizeBoost.",
     },
     {
         name: "pulse",
-        desc: "Сила пульсации размера и дыхания на поверхности: множитель 1 + pulse*0.35*sin(t*3.1 + seed). Ноль полностью выключает пульс.",
+        desc: "Сила пульсации размера и дыхания на поверхности. Ноль полностью выключает пульс.",
     },
     {
         name: "D (header)",
-        desc: "Debug-кнопка группы: показывает сырые target-точки на поверхности модели зеленым (без анимации).",
+        desc: "Debug-кнопка группы: показывает сырые target-точки на поверхности модели зеленым.",
     },
 ];
 
 export const INTRO_PHASES_INFO: ConfigDescriptionItem[] = [
     {
-        name: "origin_end",
-        desc: "Конец фазы origin: одна точка в центре, остальные рождаются по seed.w внутри этой фазы (spawnK = smoothstep(bornT, bornT+0.05, t)).",
+        name: "edit stage / play only",
+        desc: "edit stage выбирает фазу для кнопок seek/prev/next и bounds cubes. play only ремапит playback внутрь interval выбранной фазы для изолированного просмотра.",
     },
     {
-        name: "spread2d_end",
-        desc: "Конец 2D-разлета: точки уходят в диск радиуса spread2d_radius в плоскости XY через easeOutCubic.",
+        name: "preview edit stage",
+        desc: "Быстро ставит play only на текущую edit stage и перематывает к началу. enable selected only выключает остальные фазы, enable all phases возвращает общий проход.",
     },
     {
-        name: "spread3d_end",
-        desc: "Конец 3D-фазы: добавляется глубина Z = (seed.z*2-1)*spread3d_depth и включается noise-блуждание.",
+        name: "enabled / interval / ease",
+        desc: "Каждая фаза хранится как start/end interval в конфиге, а в GUI редактируется одним interval input. ease задает локальную кривую 0..1.",
     },
     {
-        name: "search_end",
-        desc: "Конец фазы поиска: орбита вокруг центра (orbit_strength) и стягивание облака к сфере вокруг bounds модели.",
+        name: "point size",
+        desc: "Interval размера точек внутри конкретной фазы. min/max редактируются одной строкой через interval input.",
     },
     {
-        name: "settle_end",
-        desc: "Конец усадки: mix(облако, target, settleK), где settleK стартует с индивидуальной задержкой seed.z и гасит шум.",
+        name: "bounds start / bounds end",
+        desc: "XYZ-объемы распределения выбранной фазы. Они редактируются одной строкой через Point3d input; bounds cubes показывает start/end кубы в сцене.",
     },
     {
-        name: "reveal_end",
-        desc: "Конец проявления ghost-модели: opacity модели растет smoothstep(settle_end, reveal_end, t).",
+        name: "randomness / pulse",
+        desc: "randomness смешивает surface-space распределение с кубическим random. Для graph/settle держите ниже, чтобы ребра не пересекались. pulse задает фазовую пульсацию размера.",
     },
     {
-        name: "flash_end",
-        desc: "Конец вспышки: яркость точек растет с flash_strength, затем альфа растворяется smoothstep(0.3, 1, flashK).",
+        name: "birth",
+        desc: "Birth использует aSpawnRank: сначала одна крупная точка, затем 2, затем 6, затем остальные до birthFullAt. Расхождение в этой стадии управляется bounds/pulse у фазы birth.",
     },
     {
-        name: "монотонность",
-        desc: "Границы нормализуются по возрастанию с минимальным зазором 0.005; live-монитор фазы находится в этом же Info.",
+        name: "graph",
+        desc: "Graph interval открывает line alpha. Геометрия линий строится из target/model-space соседей и движется тем же шейдерным путем, что и точки.",
     },
 ];
 
@@ -79,50 +79,54 @@ export const INTRO_MOTION_INFO: ConfigDescriptionItem[] = [
         desc: "Полуглубина 3D-облака по Z в фазе spread3d.",
     },
     {
-        name: "noise_amp x/y/z",
-        desc: "Амплитуда детерминированного блуждания: сумма sin от sim-времени и фаз seed. Затухает при усадке (умножается на 1-settleK).",
-    },
-    {
-        name: "noise_speed",
-        desc: "Скорость блуждания: nt = sim_time * noise_speed. При скраббинге картина полностью воспроизводится, jitter от кадра к кадру отсутствует.",
+        name: "noiseAmp / noiseFrequency",
+        desc: "3D-векторы амплитуды и частоты детерминированного блуждания. В GUI показаны x/y/z поля, но конфиг хранит единые объекты.",
     },
     {
         name: "orbit_strength",
-        desc: "Сколько оборотов вокруг оси Y делает облако в фазе search: угол = orbit*2PI*searchK*(0.25+0.75*seed.x).",
+        desc: "Сколько оборотов вокруг оси Y делает облако в фазе search.",
     },
     {
         name: "settle_strength",
-        desc: "Резкость усадки на поверхность: степень easing settleK = pow(t, mix(1.7, 0.55, strength)). Больше значение — раньше и мягче прилипание.",
+        desc: "Резкость усадки на поверхность: больше значение — раньше и мягче прилипание.",
     },
 ];
 
 export const INTRO_LINES_INFO: ConfigDescriptionItem[] = [
     {
-        name: "line_enable",
-        desc: "Тонкие линии-связи между случайными (детерминированными) парами точек. Вершины линий двигаются тем же шейдерным путем, что и точки.",
+        name: "lineMode",
+        desc: "off выключает линии; random оставлен для сравнения; nearest/surfaceNearest строят пары ближайших соседей в target/model space.",
     },
     {
-        name: "line_count",
-        desc: "Количество сегментов. Пары выбираются seeded-генератором при rebuild, per-frame пересборки geometry нет.",
+        name: "lineMaxDistance / lineNeighbors",
+        desc: "Ограничение длины ребра и число соседей на точку. surfaceNearest сортирует короткие ребра и ограничивает degree, чтобы убрать дальние перетяжки.",
     },
     {
-        name: "line_opacity",
-        desc: "Базовая альфа линии; итог умножается на альфу фаз (spawn/dissolve) вершин.",
+        name: "early_strength",
+        desc: "Ранняя видимость сетки до graph-фазы. Ребра уже двигаются с точками, но проявляются мягко.",
+    },
+    {
+        name: "line_opacity / line_intensity",
+        desc: "Альфа и яркость линий. Яркость вынесена отдельно, чтобы короткий surface-граф читался без удлинения ребер.",
     },
 ];
 
 export const INTRO_MODEL_INFO: ConfigDescriptionItem[] = [
     {
         name: "reveal_enable",
-        desc: "Включает ghost-модель персонажа. Клон сцены с клонированными материалами: transparent, depthWrite off; оригинальные материалы кэша не трогаются.",
+        desc: "Включает ghost-модель персонажа. Клон использует ту же pose.modelMatrix, что и target sampling.",
     },
     {
-        name: "model_opacity",
-        desc: "Максимальная непрозрачность ghost: итоговая = opacity * smoothstep(settle_end, reveal_end, t) * dissolve вспышки.",
+        name: "revealAnimationRole / revealPoseTime01",
+        desc: "Роль анимации и нормализованное время позы. Та же поза применяется перед target sampling и к reveal-клону через AnimationMixer.",
+    },
+    {
+        name: "mount source / pose center",
+        desc: "mount source позволяет явно выбрать last.json/profile/localStorage. pose center = heroRoot сохраняет game-like root/mount позицию; boundsCenter центрирует по модели.",
     },
     {
         name: "flash_strength",
-        desc: "Сила финальной вспышки: множитель яркости точек и небольшой разлет от поверхности перед растворением.",
+        desc: "Сила финальной белой вспышки: множитель яркости точек и небольшой разлет от поверхности перед растворением.",
     },
     {
         name: "D (header)",
@@ -136,12 +140,12 @@ export const INTRO_DEBUG_INFO: ConfigDescriptionItem[] = [
         desc: "Автопауза таймлайна при входе воспроизведения в выбранную фазу. off — выключено.",
     },
     {
-        name: "show targets / bounds",
-        desc: "Включаются header-кнопками D у групп Points и Model; состояние хранится в конфиге лаборатории.",
+        name: "mountSource",
+        desc: "Источник mount: localStorage character/global, raw saves/last.json, profile.configSeed или fallback.",
     },
     {
-        name: "timeline",
-        desc: "Нижний scrubber (папка Timeline): play/pause, seek по секундам, шкала 0..duration. Скраббинг детерминирован.",
+        name: "warnings",
+        desc: "samplingWarning/revealPoseWarning показывают fallback для skinned sampling или не найденный animation clip.",
     },
 ];
 
@@ -185,5 +189,50 @@ export const INTRO_DEBUG_MONITORS: MonitorListItem[] = [
         key: "sim_t",
         label: "sim_t",
         format: (v: number) => Number(v || 0).toFixed(2),
+    },
+    {
+        key: "mountSource",
+        label: "mountSource",
+        format: (v: any) => String(v ?? ""),
+    },
+    {
+        key: "mountPosition",
+        label: "mountPosition",
+        format: (v: any) => String(v ?? ""),
+    },
+    {
+        key: "mountRotation",
+        label: "mountRotation",
+        format: (v: any) => String(v ?? ""),
+    },
+    {
+        key: "mountScale",
+        label: "mountScale",
+        format: (v: any) => String(v ?? ""),
+    },
+    {
+        key: "revealClip",
+        label: "revealClip",
+        format: (v: any) => String(v ?? ""),
+    },
+    {
+        key: "mountSourceMode",
+        label: "mountSourceMode",
+        format: (v: any) => String(v ?? ""),
+    },
+    {
+        key: "poseCenterMode",
+        label: "poseCenterMode",
+        format: (v: any) => String(v ?? ""),
+    },
+    {
+        key: "samplingWarning",
+        label: "samplingWarning",
+        format: (v: any) => String(v ?? ""),
+    },
+    {
+        key: "revealPoseWarning",
+        label: "revealPoseWarning",
+        format: (v: any) => String(v ?? ""),
     },
 ];

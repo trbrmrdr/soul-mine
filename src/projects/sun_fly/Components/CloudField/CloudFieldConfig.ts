@@ -1,9 +1,36 @@
 export type CloudFieldVolumeMode = "field_mesh" | "debug_lobes";
 export type CloudFieldVolumeQuality = "low" | "medium" | "high";
+export type CloudFieldScreenMode = "fast_field" | "flow_volume" | "raymarch_debug";
+export type CloudFieldScreenDebugView = "final" | "cloud_only" | "depth" | "density";
+
+export const CLOUD_FIELD_SCREEN_QUALITY_STEPS: Record<CloudFieldVolumeQuality, number> = {
+    low: 8,
+    medium: 14,
+    high: 24,
+};
 
 export type CloudFieldConfig = {
     enabled: boolean;
     mesh_enabled: boolean;
+    screen_enabled: boolean;
+    screen_mode: CloudFieldScreenMode;
+    screen_quality: CloudFieldVolumeQuality;
+    screen_scale: number;
+    screen_steps: number;
+    screen_far: number;
+    screen_warp: number;
+    screen_detail: number;
+    screen_wind: number;
+    screen_opacity: number;
+    screen_light: number;
+    screen_shadow: number;
+    screen_fog: number;
+    screen_depth_bias: number;
+    screen_dither_strength: number;
+    screen_edge_fix: number;
+    screen_open_sky: number;
+    screen_height_softness: number;
+    screen_debug_view: CloudFieldScreenDebugView;
     volume_enabled: boolean;
     volume_mode: CloudFieldVolumeMode;
     volume_quality: CloudFieldVolumeQuality;
@@ -68,13 +95,30 @@ export type CloudFieldConfig = {
     color_high: string;
 };
 
-const CLUSTER_MESH_EXPERIMENT_ACTIVE = false;
-
 export function createCloudFieldConfig(): CloudFieldConfig {
     return {
-        enabled: false,
+        enabled: true,
         mesh_enabled: false,
-        volume_enabled: true,
+        screen_enabled: true,
+        screen_mode: "fast_field" as CloudFieldScreenMode,
+        screen_quality: "medium" as CloudFieldVolumeQuality,
+        screen_scale: 0.5,
+        screen_steps: CLOUD_FIELD_SCREEN_QUALITY_STEPS.medium,
+        screen_far: 90,
+        screen_warp: 1.1,
+        screen_detail: 0.82,
+        screen_wind: 0.18,
+        screen_opacity: 0.92,
+        screen_light: 1.45,
+        screen_shadow: 0.42,
+        screen_fog: 0.12,
+        screen_depth_bias: 0.05,
+        screen_dither_strength: 0.24,
+        screen_edge_fix: 0.05,
+        screen_open_sky: 0.48,
+        screen_height_softness: 0.34,
+        screen_debug_view: "final" as CloudFieldScreenDebugView,
+        volume_enabled: false,
         volume_mode: "field_mesh" as CloudFieldVolumeMode,
         volume_quality: "medium" as CloudFieldVolumeQuality,
         volume_res: 10,
@@ -99,14 +143,14 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         soft_light: 0.85,
         soft_opacity: 0.62,
         cluster_enabled: false,
-        preview_enabled: true,
+        preview_enabled: false,
         wireframe: false,
         cluster_wireframe: false,
-        chunk_window: 3,
+        chunk_window: 13,
         chunk_resolution: 5,
-        center_chunk_window: 3,
+        center_chunk_window: 7,
         center_chunk_resolution: 8,
-        edge_fade_chunks: 1.5,
+        edge_fade_chunks: 2.5,
         cluster_resolution: 48,
         cluster_threshold: 0.38,
         cluster_min_cells: 6,
@@ -116,15 +160,15 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         cluster_vertical_scale: 0.55,
         map_resolution: 128,
         preview_size: 168,
-        frequency: 0.018,
+        frequency: 0.032,
         octaves: 4,
         lacunarity: 2.08,
         gain: 0.52,
-        coverage: 0.46,
-        softness: 0.18,
+        coverage: 0.4,
+        softness: 0.13,
         seed: 7,
-        altitude: 2.6,
-        height: 1.8,
+        altitude: 14,
+        height: 13,
         surface_follow: 0.25,
         radius_min: 0.22,
         radius_max: 1.15,
@@ -133,9 +177,9 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         lobe_scale_jitter: 0.38,
         vertical_scale: 0.42,
         opacity: 0.48,
-        color_low: "#7296c9",
-        color_mid: "#e8edf7",
-        color_high: "#ffc7a4",
+        color_low: "#6686bd",
+        color_mid: "#edf3ff",
+        color_high: "#ffd1ab",
     };
 }
 
@@ -159,14 +203,47 @@ function clamp(value: number, min: number, max: number) {
 
 export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | null | undefined): CloudFieldConfig {
     const defaults = createCloudFieldConfig();
+    const raw = source ?? {};
     const config = {
         ...defaults,
-        ...(source ?? {}),
+        ...raw,
     };
 
     config.enabled = readBoolean(config.enabled, defaults.enabled);
-    config.mesh_enabled = readBoolean(config.mesh_enabled, defaults.mesh_enabled);
-    config.volume_enabled = readBoolean(config.volume_enabled, defaults.volume_enabled);
+    config.mesh_enabled = false;
+    config.screen_enabled = readBoolean(config.screen_enabled, defaults.screen_enabled);
+    config.screen_mode = config.screen_mode === "flow_volume"
+        || config.screen_mode === "raymarch_debug"
+        ? config.screen_mode
+        : "fast_field";
+    config.screen_quality = config.screen_quality === "low" || config.screen_quality === "high"
+        ? config.screen_quality
+        : "medium";
+    config.screen_scale = config.screen_scale === 0.75 || config.screen_scale === 1 ? config.screen_scale : 0.5;
+    config.screen_steps = clamp(
+        Math.floor(readNumber(raw.screen_steps, CLOUD_FIELD_SCREEN_QUALITY_STEPS[config.screen_quality])),
+        4,
+        32
+    );
+    config.screen_far = clamp(readNumber(config.screen_far, defaults.screen_far), 10, 400);
+    config.screen_warp = clamp(readNumber(config.screen_warp, defaults.screen_warp), 0, 3);
+    config.screen_detail = clamp(readNumber(config.screen_detail, defaults.screen_detail), 0, 2);
+    config.screen_wind = clamp(readNumber(config.screen_wind, defaults.screen_wind), 0, 3);
+    config.screen_opacity = clamp(readNumber(config.screen_opacity, defaults.screen_opacity), 0, 3);
+    config.screen_light = clamp(readNumber(config.screen_light, defaults.screen_light), 0, 4);
+    config.screen_shadow = clamp(readNumber(config.screen_shadow, defaults.screen_shadow), 0, 1);
+    config.screen_fog = clamp(readNumber(config.screen_fog, defaults.screen_fog), 0, 1);
+    config.screen_depth_bias = clamp(readNumber(config.screen_depth_bias, defaults.screen_depth_bias), 0, 2);
+    config.screen_dither_strength = clamp(readNumber(config.screen_dither_strength, defaults.screen_dither_strength), 0, 1);
+    config.screen_edge_fix = clamp(readNumber(config.screen_edge_fix, defaults.screen_edge_fix), 0, 1);
+    config.screen_open_sky = clamp(readNumber(config.screen_open_sky, defaults.screen_open_sky), 0, 1);
+    config.screen_height_softness = clamp(readNumber(config.screen_height_softness, defaults.screen_height_softness), 0, 1);
+    config.screen_debug_view = config.screen_debug_view === "cloud_only"
+        || config.screen_debug_view === "depth"
+        || config.screen_debug_view === "density"
+        ? config.screen_debug_view
+        : "final";
+    config.volume_enabled = false;
     config.volume_mode = config.volume_mode === "debug_lobes" ? "debug_lobes" : "field_mesh";
     config.volume_quality = config.volume_quality === "low" || config.volume_quality === "high"
         ? config.volume_quality
@@ -179,23 +256,23 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     config.volume_opacity = clamp(readNumber(config.volume_opacity, defaults.volume_opacity), 0, 1);
     config.volume_light = clamp(readNumber(config.volume_light, defaults.volume_light), 0, 2);
     config.volume_fog = clamp(readNumber(config.volume_fog, defaults.volume_fog), 0, 1);
-    config.volume_wireframe = readBoolean(config.volume_wireframe, defaults.volume_wireframe);
-    config.volume_solid_debug = readBoolean(config.volume_solid_debug, defaults.volume_solid_debug);
-    config.volume_bounds_debug = readBoolean(config.volume_bounds_debug, defaults.volume_bounds_debug);
+    config.volume_wireframe = false;
+    config.volume_solid_debug = false;
+    config.volume_bounds_debug = false;
     config.hero_radius = clamp(readNumber(config.hero_radius, defaults.hero_radius), 0, 20);
     config.hero_radius_k = clamp(readNumber(config.hero_radius_k, defaults.hero_radius_k), 0.1, 10);
     config.hero_wake = clamp(readNumber(config.hero_wake, defaults.hero_wake), 0, 3);
-    config.soft_enabled = readBoolean(config.soft_enabled, defaults.soft_enabled);
+    config.soft_enabled = false;
     config.soft_layers = clamp(Math.floor(readNumber(config.soft_layers, defaults.soft_layers)), 1, 7);
     config.soft_detail = clamp(readNumber(config.soft_detail, defaults.soft_detail), 0, 2);
     config.soft_warp = clamp(readNumber(config.soft_warp, defaults.soft_warp), 0, 3);
     config.soft_drift = clamp(readNumber(config.soft_drift, defaults.soft_drift), 0, 2);
     config.soft_light = clamp(readNumber(config.soft_light, defaults.soft_light), 0, 2);
     config.soft_opacity = clamp(readNumber(config.soft_opacity, defaults.soft_opacity), 0, 1);
-    config.cluster_enabled = CLUSTER_MESH_EXPERIMENT_ACTIVE && readBoolean(config.cluster_enabled, defaults.cluster_enabled);
+    config.cluster_enabled = false;
     config.preview_enabled = readBoolean(config.preview_enabled, defaults.preview_enabled);
-    config.wireframe = readBoolean(config.wireframe, defaults.wireframe);
-    config.cluster_wireframe = readBoolean(config.cluster_wireframe, defaults.cluster_wireframe);
+    config.wireframe = false;
+    config.cluster_wireframe = false;
     config.chunk_window = clamp(normalizeOddWindow(config.chunk_window, defaults.chunk_window), 1, 51);
     config.chunk_resolution = clamp(Math.floor(readNumber(config.chunk_resolution, defaults.chunk_resolution)), 1, 32);
     config.center_chunk_window = clamp(normalizeOddWindow(config.center_chunk_window, defaults.center_chunk_window), 1, config.chunk_window);

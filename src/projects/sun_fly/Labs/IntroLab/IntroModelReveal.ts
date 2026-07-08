@@ -2,15 +2,28 @@ import * as THREE from "three";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils";
 
 import { IntroTargetSet } from "./IntroCharacterTargetSampler";
+import { clamp01 } from "./IntroLabConfig";
 
-// Ghost-превью персонажа: клон GLTF-сцены с клонированными материалами.
-// Geometry и текстуры остаются shared с кэшем AssetLoader_sf и здесь не dispose-ятся.
+export type IntroRevealPoseOptions = {
+    animations: THREE.AnimationClip[];
+    clipName: string;
+    poseTime01: number;
+};
+
 export class IntroModelReveal extends THREE.Group {
     private _inner: THREE.Group | null = null;
+    private _modelRoot: THREE.Object3D | null = null;
+    private _mixer: THREE.AnimationMixer | null = null;
     private _clonedMaterials: THREE.Material[] = [];
+    private _animationWarning = "";
 
-    setModel(source: THREE.Object3D, targetSet: IntroTargetSet) {
+    get animationWarning() {
+        return this._animationWarning;
+    }
+
+    setModel(source: THREE.Object3D, targetSet: IntroTargetSet, poseOptions: IntroRevealPoseOptions) {
         this.clearModel();
+        this._animationWarning = "";
 
         let model: THREE.Object3D;
         try {
@@ -18,12 +31,14 @@ export class IntroModelReveal extends THREE.Group {
         } catch (err) {
             console.warn("[IntroLab] SkeletonUtils.clone failed, fallback to plain clone", err);
             model = source.clone(true);
+            this._animationWarning = "SkeletonUtils.clone failed; reveal uses plain clone";
         }
+
+        this._applyAnimationPose(model, poseOptions);
 
         model.traverse((obj) => {
             const mesh = obj as THREE.Mesh;
             if (!(mesh as any).isMesh || !mesh.material) return;
-            // Bind-pose скиннед-мешей может выходить за исходный bounding box.
             mesh.frustumCulled = false;
             const src = mesh.material;
             if (Array.isArray(src)) {
@@ -33,14 +48,14 @@ export class IntroModelReveal extends THREE.Group {
             }
         });
 
-        // Тот же transform, что и у target-точек: Ry(yaw) * ((p - center) * scale).
         const inner = new THREE.Group();
+        inner.matrixAutoUpdate = false;
+        inner.matrix.copy(targetSet.pose.modelMatrix);
+        inner.matrixWorldNeedsUpdate = true;
         inner.add(model);
-        inner.scale.setScalar(targetSet.scale);
-        inner.position.copy(targetSet.center).multiplyScalar(-targetSet.scale);
-        this.rotation.y = targetSet.yaw;
         this.add(inner);
         this._inner = inner;
+        this._modelRoot = model;
         this.visible = false;
     }
 
@@ -53,11 +68,17 @@ export class IntroModelReveal extends THREE.Group {
     }
 
     clearModel() {
+        if (this._mixer && this._modelRoot) {
+            this._mixer.stopAllAction();
+            this._mixer.uncacheRoot(this._modelRoot);
+        }
+        this._mixer = null;
+        this._modelRoot = null;
+
         if (this._inner) {
             this.remove(this._inner);
             this._inner = null;
         }
-        // Чистим только созданные клоны материалов; shared geometry/текстуры не трогаем.
         this._clonedMaterials.forEach((mat) => mat.dispose());
         this._clonedMaterials = [];
         this.visible = false;
@@ -67,11 +88,29 @@ export class IntroModelReveal extends THREE.Group {
         this.clearModel();
     }
 
+    private _applyAnimationPose(model: THREE.Object3D, poseOptions: IntroRevealPoseOptions) {
+        const clip = poseOptions.animations.find((item) => item.name === poseOptions.clipName) ?? null;
+        if (!clip) {
+            this._animationWarning = poseOptions.clipName
+                ? `reveal clip not found: ${poseOptions.clipName}`
+                : "reveal clip not selected";
+            model.updateMatrixWorld(true);
+            return;
+        }
+
+        this._mixer = new THREE.AnimationMixer(model);
+        const action = this._mixer.clipAction(clip);
+        action.enabled = true;
+        action.reset();
+        action.play();
+        this._mixer.setTime(clip.duration * clamp01(poseOptions.poseTime01));
+        model.updateMatrixWorld(true);
+    }
+
     private _makeGhostMaterial(sourceMaterial: THREE.Material): THREE.Material {
         const ghost = sourceMaterial.clone();
         ghost.transparent = true;
         ghost.opacity = 0;
-        // depthWrite выключаем только у ghost-клона, оригинал не трогаем.
         ghost.depthWrite = false;
         this._clonedMaterials.push(ghost);
         return ghost;

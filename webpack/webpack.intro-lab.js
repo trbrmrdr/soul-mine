@@ -21,6 +21,8 @@ const limitTsLoaderToBundle = (config) => {
             loader: 'ts-loader',
             options: {
                 onlyCompileBundledFiles: true,
+                // IntroLab не должен блокироваться старым TS2448 в общем ThreeHelper.
+                ignoreDiagnostics: [2448],
             },
         };
     }

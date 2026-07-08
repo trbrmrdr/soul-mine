@@ -122,8 +122,26 @@ export function initHeroMotionGui({
     });
 
     const motionCurveControls: CustomBezierControl[] = [];
-    const startFolder = motionFolder.addFolder({
-        title: "Start",
+    const flightCycleFolder = motionFolder.addFolder({
+        title: "Flight cycle",
+        expanded: true,
+    });
+    addConfigDescriptionList({
+        folder: flightCycleFolder,
+        expanded: false,
+        items: [
+            {
+                name: "thresholds",
+                desc: "idle_speed и land_h задают общий цикл Bird: старт, удержание полёта, снижение и завершение посадки.",
+            },
+            {
+                name: "Start / Air support",
+                desc: "Start даёт стартовый прыжок/подлёт, Air support удерживает уже набранную высоту полёта. Landing assist вынесен отдельно и не является удержанием поверхности.",
+            },
+        ],
+    });
+    const startFolder = flightCycleFolder.addFolder({
+        title: "Start / Takeoff",
         expanded: true,
     });
     addMotionGroupDebugToggle(startFolder, "motion_start", "Start debug vectors");
@@ -137,15 +155,6 @@ export function initHeroMotionGui({
         presetKey: "speed_curve_preset",
         labelPreset: "speed_curve",
         labelCurve: "speed_curve4",
-        onChange,
-    }));
-    motionCurveControls.push(addCustomBezierControl({
-        folder: startFolder,
-        model: conf.motion.start as unknown as Record<string, any>,
-        curveKey: "lift_curve",
-        presetKey: "lift_curve_preset",
-        labelPreset: "lift_curve",
-        labelCurve: "lift_curve4",
         onChange,
     }));
     addConfigDescriptionList({
@@ -172,11 +181,11 @@ export function initHeroMotionGui({
             },
             {
                 name: "land_h",
-                desc: "Общая высота стартового подъёма и завершения посадки. Start набирает её по lift_curve; land завершается только в этой зоне.",
+                desc: "Общая высота стартового подъёма и завершения посадки. Start набирает её по `Jump / jump_1_curve`; land завершается только в этой зоне.",
             },
             {
-                name: "speed_curve / lift_curve",
-                desc: "Графики нулевой стадии: скорость вперёд и высота подъёма могут иметь разную плавность, чтобы анимация старта не дёргала камеру.",
+                name: "speed_curve / jump_1_curve",
+                desc: "speed_curve ведёт горизонтальный старт. Форма первого вертикального подъёма вынесена в `Character motion / Jump / jump_1_curve`.",
             },
             {
                 name: "debug colors",
@@ -185,7 +194,34 @@ export function initHeroMotionGui({
         ],
     });
 
-    const speedFolder = motionFolder.addFolder({
+    const jumpFolder = motionFolder.addFolder({
+        title: "Jump",
+        expanded: false,
+    });
+    const fallFolder = motionFolder.addFolder({
+        title: "Dive",
+        expanded: false,
+    });
+
+    const speedRootFolder = motionFolder.addFolder({
+        title: "Speed",
+        expanded: true,
+    });
+    addConfigDescriptionList({
+        folder: speedRootFolder,
+        expanded: false,
+        items: [
+            {
+                name: "Cruise",
+                desc: "Базовая собственная горизонтальная скорость героя: набор, удержание и сброс через acc/dec curves.",
+            },
+            {
+                name: "Boost",
+                desc: "Короткий импульс поверх cruise: итоговый множитель скорости считается как 1 + (speed_mul - 1) * boost_curve_k.",
+            },
+        ],
+    });
+    const speedFolder = speedRootFolder.addFolder({
         title: "Cruise",
         expanded: true,
     });
@@ -253,20 +289,37 @@ export function initHeroMotionGui({
         ],
     });
 
-    const boostFolder = motionFolder.addFolder({
+    const boostFolder = speedRootFolder.addFolder({
         title: "Boost",
         expanded: false,
     });
     boostFolder.addInput(conf.boost, "double_tap_t", { label: "double_tap_t", min: 0.05, max: 1, step: 0.01 }).on("change", onChange);
     boostFolder.addInput(conf.boost, "active_t", { label: "active_t", min: 0.1, max: 6, step: 0.01 }).on("change", onChange);
     boostFolder.addInput(conf.boost, "speed_mul", { label: "speed_mul", min: 1, max: 4, step: 0.01 }).on("change", onChange);
+    boostFolder.addInput(conf.boost, "requires_cruise_ready", { label: "require_ready" }).on("change", onChange);
+    boostFolder.addInput(conf.boost, "ready_speed", { label: "ready_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+    boostFolder.addInput(conf.boost, "ready_k", { label: "ready_k", min: 0, max: 1, step: 0.01 }).on("change", onChange);
+    motionCurveControls.push(addCustomBezierControl({
+        folder: boostFolder,
+        model: conf.boost as unknown as Record<string, any>,
+        curveKey: "boost_curve",
+        presetKey: "boost_curve_preset",
+        labelPreset: "boost_curve",
+        labelCurve: "boost_curve4",
+        onChange,
+    }));
     addConfigDescriptionList({
         folder: boostFolder,
         expanded: false,
         model: speedInfoRuntime,
         monitors: [
+            { key: "boost_ready", label: "ready", format: (v: number) => Number(v || 0).toFixed(0) },
+            { key: "boost_ready_speed", label: "ready_speed_now", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "boost_ready_k", label: "ready_k_now", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "boost_t", label: "boost_t", format: (v: number) => Number(v || 0).toFixed(2) },
-            { key: "boost_k", label: "boost_k", format: (v: number) => Number(v || 0).toFixed(2) },
+            { key: "boost_curve_k", label: "curve_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "boost_curve_k", label: "curve graph", view: "graph", min: 0, max: 1 },
+            { key: "boost_k", label: "boost_k", format: (v: number) => Number(v || 0).toFixed(3) },
         ],
         items: [
             {
@@ -275,16 +328,24 @@ export function initHeroMotionGui({
             },
             {
                 name: "active_t",
-                desc: "Длительность boost после двойного тапа. Ctrl/down снимает boost сразу.",
+                desc: "Длительность всего boost-импульса после двойного тапа: вход к пику и спад обратно к 0 укладываются в это время.",
             },
             {
                 name: "speed_mul",
-                desc: "Множитель cruise-скорости во время boost. Анимация при boost сразу берёт `fly_forward_fast` через fastIntent, не дожидаясь speed01.",
+                desc: "Пиковый множитель cruise-скорости. Runtime формула: boost_k = 1 + (speed_mul - 1) * boost_curve_k.",
+            },
+            {
+                name: "require_ready / ready_speed / ready_k",
+                desc: "Если require_ready включён, double tap запускает boost только когда cruise_k и собственная скорость вошли в вилку ready_speed и достигли ready_k. Если выключен, boost можно включать сразу.",
+            },
+            {
+                name: "boost_curve / boost_curve4",
+                desc: "Кривая формы импульса. Runtime применяет её к pulse-фазе: быстрый вход к пику, затем мягкий спад; Ctrl/down переводит остаток в плавный release.",
             },
         ],
     });
 
-    const airSupportFolder = motionFolder.addFolder({
+    const airSupportFolder = flightCycleFolder.addFolder({
         title: "Air support",
         expanded: true,
     });
@@ -611,7 +672,7 @@ export function initHeroMotionGui({
         ],
     });
 
-    const moveFolder = motionFolder.addFolder({
+    const moveFolder = speedRootFolder.addFolder({
         title: "Move legacy",
         expanded: false,
     });
@@ -637,10 +698,6 @@ export function initHeroMotionGui({
         ],
     });
 
-    const jumpFolder = motionFolder.addFolder({
-        title: "Jump",
-        expanded: false,
-    });
     addMotionGroupDebugToggle(jumpFolder, "motion_jump", "Jump debug vectors");
     jumpFolder.addInput(conf.jump, "jump_1_h", { label: "jump_1_h", min: 0, max: 10, step: 0.001 }).on("change", onChange);
     jumpFolder.addInput(conf.jump, "jump_2_h", { label: "jump_2_h", min: 0, max: 10, step: 0.001 }).on("change", onChange);
@@ -652,12 +709,21 @@ export function initHeroMotionGui({
     const jumpCurveControl = addCustomBezierControl({
         folder: jumpFolder,
         model: conf.jump as unknown as Record<string, any>,
-        curveKey: "jump_curve",
-        presetKey: "jump_curve_preset",
-        labelPreset: "jump_curve",
-        labelCurve: "jump_curve4",
+        curveKey: "jump_1_curve",
+        presetKey: "jump_1_curve_preset",
+        labelPreset: "jump_1_curve",
+        labelCurve: "jump_1_curve4",
         onChange,
     });
+    motionCurveControls.push(addCustomBezierControl({
+        folder: jumpFolder,
+        model: conf.jump as unknown as Record<string, any>,
+        curveKey: "jump_2_curve",
+        presetKey: "jump_2_curve_preset",
+        labelPreset: "jump_2_curve",
+        labelCurve: "jump_2_curve4",
+        onChange,
+    }));
     addConfigDescriptionList({
         folder: jumpFolder,
         expanded: false,
@@ -695,7 +761,7 @@ export function initHeroMotionGui({
             },
             {
                 name: "jump_up_t",
-                desc: "Время, за которое jump-канал набирает свою высоту.",
+                desc: "Время, за которое jump-канал набирает высоту по jump_1_curve или jump_2_curve. После этого спад ведёт физика и Air support.",
             },
             {
                 name: "jump_window",
@@ -706,8 +772,8 @@ export function initHeroMotionGui({
                 desc: "Минимальный интервал между повторными воздушными подлётами у летающего героя.",
             },
             {
-                name: "jump_curve / jump_curve4",
-                desc: "Кривая профиля подъёма. Пресет сразу записывается в bezier-график.",
+                name: "jump_1_curve / jump_2_curve",
+                desc: "Отдельные кривые подъёма: первая для ground/start impulse, вторая для воздушного повторного подлёта. По умолчанию обе ближе к dive_arc.",
             },
             {
                 name: "debug colors",
@@ -716,10 +782,6 @@ export function initHeroMotionGui({
         ],
     });
 
-    const fallFolder = motionFolder.addFolder({
-        title: "Dive",
-        expanded: false,
-    });
     addMotionGroupDebugToggle(fallFolder, "motion_dive", "Dive debug vectors");
     fallFolder.addInput(conf.fall, "dive_acc", { label: "dive_acc", min: 0, max: 30, step: 0.001 }).on("change", onChange);
     fallFolder.addInput(conf.fall, "dive_t", { label: "dive_t", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
@@ -738,7 +800,7 @@ export function initHeroMotionGui({
         items: [
             {
                 name: "dive_acc",
-                desc: "Дополнительное ускорение вниз при удержании пике. Ввод сейчас: Shift + Control.",
+                desc: "Дополнительное ускорение вниз при удержании пике. Ввод сейчас: Ctrl/down без обязательного Shift.",
             },
             {
                 name: "dive_t",
@@ -771,16 +833,17 @@ export function initHeroMotionGui({
         monitors: [
             { key: "land_assist", label: "land_assist", format: (v: number) => Number(v || 0).toFixed(0) },
             { key: "land_brake", label: "land_brake", format: (v: number) => Number(v || 0).toFixed(0) },
+            { key: "land_brake_h", label: "brake_h", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "anti_bounce_t", label: "anti_bounce_t", format: (v: number) => Number(v || 0).toFixed(2) },
         ],
         items: [
             {
                 name: "assist_h",
-                desc: "Высота над поверхностью, ниже которой Ctrl/down означает команду посадки (brakeToLand). Выше — обычный dive/descent.",
+                desc: "Высота над поверхностью, где Ctrl/down становится посадочной командой. Это landing prediction/assist, не Start/Takeoff и не удержание на поверхности.",
             },
             {
                 name: "decel_t / drag_k",
-                desc: "Скорость гашения горизонтального движения при команде посадки: decel_t гасит управляющую скорость, drag_k — остаточную инерцию.",
+                desc: "Скорость гашения горизонтального движения в near-ground brake-зоне: decel_t гасит управляющую скорость, drag_k — остаточную инерцию.",
             },
             {
                 name: "down_acc",
@@ -796,7 +859,7 @@ export function initHeroMotionGui({
             },
             {
                 name: "land_assist / land_brake",
-                desc: "Debug: land_assist — Ctrl/down у земли активен; land_brake — торможение реально применяется в этом кадре.",
+                desc: "Debug: land_assist — Ctrl/down уже в посадочной зоне; land_brake — торможение реально применяется в этом кадре; brake_h — текущий near-ground порог торможения.",
             },
         ],
     });
@@ -902,7 +965,7 @@ function initProceduralPoseGUI(
         items: [
             {
                 name: "yz_motion_k",
-                desc: "Итоговое гашение Y-разворота и Z-крена: yz_motion_k = speed_k * height_k * takeoff_k, сглаженное через in_t/out_t и curve. X-pitch не гасится: он отвечает за вверх/вниз, прыжок и пике.",
+                desc: "Итоговое гашение визуального Z-крена/позы: yz_motion_k = speed_k * height_k * takeoff_k, сглаженное через in_t/out_t и curve. Yaw не блокируется этим множителем, чтобы takeoff мог сразу смотреть в desired direction.",
             },
             {
                 name: "min_speed / full_speed",
@@ -914,7 +977,7 @@ function initProceduralPoseGUI(
             },
             {
                 name: "takeoff_delay",
-                desc: "Задержка после начала полёта: первые takeoff_delay секунд Y/Z остаются выключенными, затем включаются через in_t.",
+                desc: "Задержка после начала полёта: первые takeoff_delay секунд Z-roll остаётся выключенным, затем включается через in_t. Yaw при этом уже может разворачиваться.",
             },
             {
                 name: "in_t / out_t",
@@ -1022,7 +1085,7 @@ function initProceduralPoseGUI(
         items: [
             {
                 name: "enabled",
-                desc: "Включает процедурный Y-разворот и Z-крен модели от фактического velocity-вектора. Если выключено, Y не пересчитывается, а Z возвращается к 0.",
+                desc: "Включает процедурный Y-разворот и Z-крен модели от desired/effective velocity-вектора. Если выключено, Y не пересчитывается, а Z возвращается к 0.",
             },
             {
                 name: "pose_k",
@@ -1030,7 +1093,7 @@ function initProceduralPoseGUI(
             },
             {
                 name: "yaw_k",
-                desc: "Отдельный gate для Y-разворота. Он становится 1 после достижения `Start / land_h`, поэтому птица может поворачиваться раньше, чем включатся Z/X крены.",
+                desc: "Отдельный gate для Y-разворота. Сейчас держится 1 для Bird takeoff, чтобы модель могла поворачиваться по camera/input даже до набора физической скорости.",
             },
             {
                 name: "y_speed",
@@ -1046,7 +1109,7 @@ function initProceduralPoseGUI(
             },
             {
                 name: "z_turn_angle / z_turn_roll",
-                desc: "Z-крен от фактического Y-разворота к velocity-вектору. Он умножается на pose_k, поэтому может быть выключен у стартовой высоты, пока Y-разворот уже работает.",
+                desc: "Z-крен от фактического Y-разворота к velocity-вектору. Он умножается на pose_k и yz_motion_k, поэтому может быть выключен у стартовой высоты, пока Y-разворот уже работает.",
             },
             {
                 name: "z_turn_t / z_turn_curve",

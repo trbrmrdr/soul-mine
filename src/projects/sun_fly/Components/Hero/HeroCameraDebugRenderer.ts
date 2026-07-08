@@ -19,20 +19,10 @@ export type HeroCameraDebugFactory = {
     makeSphere: (pos: Vector3, radius: number, color: string) => Object3D;
 };
 
-export type HeroCameraForceFollowDebugState = {
-    orbitBase: Vector3;
-    collisionOrbit: Vector3;
-    self: Vector3;
-    world: Vector3;
-    selfOffset: Vector3;
-    worldOffset: Vector3;
-    totalOffset: Vector3;
-    selfCamera: Vector3;
-    worldCamera: Vector3;
-    totalCamera: Vector3;
-};
-
 export type HeroCameraDebugState = {
+    rawFocus: Vector3;
+    visualFocus: Vector3;
+    lookAtFocus: Vector3;
     focus: Vector3;
     camera0: Vector3;
     camera1: Vector3;
@@ -52,7 +42,11 @@ export type HeroCameraDebugState = {
     collisionEnabled: boolean;
     samples: HeroCameraCollisionDebugSample[];
     sceneCamera: Camera;
-    forceFollow: HeroCameraForceFollowDebugState | null;
+    motionSelf: Vector3;
+    motionWorld: Vector3;
+    motionTotal: Vector3;
+    jumpFocusOffset: Vector3;
+    jumpCameraOffset: Vector3;
 };
 
 type HeroCameraDebugRendererSyncArgs = {
@@ -61,7 +55,7 @@ type HeroCameraDebugRendererSyncArgs = {
     collisionDebugVisible: boolean;
     radiusMin: number;
     radiusMax: number;
-    forceVectorDrawScale: number;
+    motionVectorDrawScale: number;
     lastScenePerspective: PerspectiveCamera | null;
 };
 
@@ -93,7 +87,7 @@ export class HeroCameraDebugRenderer {
         collisionDebugVisible,
         radiusMin,
         radiusMax,
-        forceVectorDrawScale,
+        motionVectorDrawScale,
         lastScenePerspective,
     }: HeroCameraDebugRendererSyncArgs) {
         this.group.visible = show;
@@ -103,6 +97,9 @@ export class HeroCameraDebugRenderer {
         }
 
         const focus = state.focus;
+        const rawFocus = state.rawFocus;
+        const visualFocus = state.visualFocus;
+        const lookAtFocus = state.lookAtFocus;
         const cameraPos = state.finalCamera;
         const camera0 = state.camera0;
         const camera1 = state.camera1;
@@ -114,23 +111,35 @@ export class HeroCameraDebugRenderer {
         const orbitFollow = state.orbitFollow;
         const showCamera = conf.debug.camera === true;
         const showFollow = conf.debug.follow === true;
+        const showFocus = conf.debug.focus === true;
         const showCollision = collisionDebugVisible;
-        const showForce = conf.debug.force === true;
-        const showSelf = conf.debug.force_self === true;
-        const showWorld = conf.debug.force_world === true;
-        const showFinal = showCamera || showFollow || showCollision || showForce || showSelf || showWorld;
+        const showFinal = showCamera || showFollow || showFocus || showCollision;
 
         this.clear();
 
         this.group.add(this._debugFactory.makeSphere(focus, 0.016, "#3afc78"));
+        if (showFocus) {
+            this.group.add(this._debugFactory.makeSphere(rawFocus, 0.013, "#ff0059"));
+            this.group.add(this._debugFactory.makeSphere(visualFocus, 0.017, "#3afc78"));
+            this.group.add(this._debugFactory.makeSphere(lookAtFocus, 0.014, "#fff06a"));
+            this.group.add(this._debugFactory.makeLine(rawFocus, visualFocus, "#3afc78", 0.0035));
+            this.group.add(this._debugFactory.makeLine(visualFocus, lookAtFocus, "#fff06a", 0.0035));
+            if (motionVectorDrawScale > 0) {
+                this._drawDebugVector(rawFocus, state.motionSelf, "#30e3ff", motionVectorDrawScale, 0.0035);
+                this._drawDebugVector(rawFocus, state.motionWorld, "#7dd3fc", motionVectorDrawScale, 0.0035);
+                this._drawDebugVector(rawFocus, state.motionTotal, "#ffffff", motionVectorDrawScale, 0.004);
+                this._drawDebugVector(visualFocus, state.jumpFocusOffset, "#ffb347", 1, 0.004);
+            }
+        }
         if (showFinal) {
             this.group.add(this._debugFactory.makeSphere(cameraPos, 0.02, "#b744ff"));
-            this.group.add(this._debugFactory.makeLine(focus, cameraPos, "#55ff44", 0.01));
+            this.group.add(this._debugFactory.makeLine(lookAtFocus, cameraPos, "#55ff44", 0.01));
         }
 
         if (showFollow) {
             this.group.add(this._debugFactory.makeSphere(camera0, 0.014, "#ffd047"));
             this.group.add(this._debugFactory.makeLine(focus, camera0, "#ffd047", 0.006));
+            this._drawDebugVector(camera0.clone().sub(state.jumpCameraOffset), state.jumpCameraOffset, "#ffb347", 1, 0.004);
             this._drawRadiusBounds(focus, camera0, radiusMin, radiusMax);
         }
 
@@ -163,37 +172,6 @@ export class HeroCameraDebugRenderer {
             this.group.add(this._debugFactory.makeLine(orbitFollow, collisionOrbit, "#ff9a2f", 0.004));
         }
 
-        if (state.forceFollow) {
-            const forceFollow = state.forceFollow;
-            if (showCollision && forceFollow.orbitBase.distanceToSquared(forceFollow.collisionOrbit) > 0.000001) {
-                this.group.add(this._debugFactory.makeSphere(forceFollow.collisionOrbit, 0.0105, "#ff69d4"));
-                this.group.add(this._debugFactory.makeLine(forceFollow.orbitBase, forceFollow.collisionOrbit, "#ff69d4", 0.0035));
-            }
-
-            if (showSelf && forceVectorDrawScale > 0) {
-                this._drawDebugVector(focus, forceFollow.self, "#30e3ff", forceVectorDrawScale, 0.0042);
-            }
-            if (showWorld && forceVectorDrawScale > 0) {
-                this._drawDebugVector(focus, forceFollow.world, "#7dd3fc", forceVectorDrawScale, 0.0042);
-            }
-
-            if (showSelf) {
-                this.group.add(this._debugFactory.makeSphere(forceFollow.selfCamera, 0.0105, "#30e3ff"));
-                this.group.add(this._debugFactory.makeLine(forceFollow.orbitBase, forceFollow.selfCamera, "#30e3ff", 0.0035));
-                this._drawDebugVector(forceFollow.orbitBase, forceFollow.selfOffset, "#30e3ff", 1, 0.0042);
-            }
-            if (showWorld) {
-                this.group.add(this._debugFactory.makeSphere(forceFollow.worldCamera, 0.0105, "#7dd3fc"));
-                this.group.add(this._debugFactory.makeLine(forceFollow.orbitBase, forceFollow.worldCamera, "#7dd3fc", 0.0035));
-                this._drawDebugVector(forceFollow.orbitBase, forceFollow.worldOffset, "#7dd3fc", 1, 0.0042);
-            }
-            if (showForce) {
-                this.group.add(this._debugFactory.makeSphere(forceFollow.totalCamera, 0.011, "#ffffff"));
-                this.group.add(this._debugFactory.makeLine(forceFollow.orbitBase, forceFollow.totalCamera, "#ffffff", 0.004));
-                this._drawDebugVector(forceFollow.orbitBase, forceFollow.totalOffset, "#ffffff", 1, 0.005);
-            }
-        }
-
         if (showFinal) {
             const lensSource = state.sceneCamera instanceof PerspectiveCamera
                 ? state.sceneCamera
@@ -207,18 +185,18 @@ export class HeroCameraDebugRenderer {
             }
             this.previewCamera.position.copy(cameraPos);
             this.previewCamera.up.set(0, 1, 0);
-            this.previewCamera.lookAt(focus);
+            this.previewCamera.lookAt(lookAtFocus);
             this.previewCamera.updateProjectionMatrix();
             this.previewCamera.updateMatrixWorld(true);
 
-            const viewDir = focus.clone().sub(cameraPos);
+            const viewDir = lookAtFocus.clone().sub(cameraPos);
             const viewLen = Math.max(0.2, viewDir.length() * 0.25);
             if (viewDir.lengthSq() > 0.000001) {
                 this.previewCamera.getWorldDirection(this._debugForward).normalize();
                 this._debugRight.setFromMatrixColumn(this.previewCamera.matrixWorld, 0).normalize();
                 this._debugUp.setFromMatrixColumn(this.previewCamera.matrixWorld, 1).normalize();
 
-                this._drawDebugFrustum(cameraPos, focus, conf.radius);
+                this._drawDebugFrustum(cameraPos, lookAtFocus, conf.radius);
 
                 this.group.add(this._debugFactory.makeLine(cameraPos, cameraPos.clone().add(this._debugForward.clone().multiplyScalar(viewLen)), "#ff6bf2", 0.006));
                 this.group.add(this._debugFactory.makeLine(cameraPos, cameraPos.clone().add(this._debugRight.clone().multiplyScalar(viewLen * 0.5)), "#30e3ff", 0.004));

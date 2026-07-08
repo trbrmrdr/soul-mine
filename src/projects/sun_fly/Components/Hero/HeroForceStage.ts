@@ -178,7 +178,10 @@ export function stepVerticalMotion(
         : (conf.motion?.air_support?.support_k ?? conf.fall.hover_k) * 0.6 + conf.field.drag_k;
     const dragForce = -verticalVelocity * dragK * mass;
     const accelY = (gravityForce + liftForce + diveForce + dragForce) / mass;
-    const nextVerticalVelocity = verticalVelocity + accelY * delta;
+    let nextVerticalVelocity = verticalVelocity + accelY * delta;
+    if (jumpLiftVelocity > 0.0001 && nextVerticalVelocity < 0) {
+        nextVerticalVelocity = 0;
+    }
 
     out.positionDeltaY = jumpDeltaY + nextVerticalVelocity * delta;
     out.verticalVelocity = nextVerticalVelocity;

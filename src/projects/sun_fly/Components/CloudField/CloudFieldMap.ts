@@ -29,6 +29,12 @@ export type CloudFieldMapState = {
     samples_per_chunk: number;
     state_key: string;
     build_count: number;
+    build_ms: number;
+};
+
+export type CloudFieldMapUpdateOptions = {
+    includeTerrain?: boolean;
+    maxResolution?: number;
 };
 
 function clamp01(value: number) {
@@ -81,9 +87,12 @@ export class CloudFieldMap {
     private readonly _centerField = new Vector2();
     private _stateKey = "";
     private _buildCount = 0;
+    private _lastBuildMs = 0;
 
-    update(worldField: WorldField, config: CloudFieldConfig) {
-        const targetWidth = Math.max(16, Math.floor(config.map_resolution));
+    update(worldField: WorldField, config: CloudFieldConfig, options: CloudFieldMapUpdateOptions = {}) {
+        const maxResolution = Number.isFinite(options.maxResolution) ? Math.max(16, Math.floor(options.maxResolution!)) : Infinity;
+        const targetWidth = Math.max(16, Math.min(maxResolution, Math.floor(config.map_resolution)));
+        const includeTerrain = options.includeTerrain !== false;
         const chunkSize = Math.max(0.25, Number(worldField.chunkConfig.chunkSize) || 1);
         const viewWindow = Math.max(1, Math.floor(config.chunk_window));
         const sourceWindow = viewWindow + 2;
@@ -110,6 +119,7 @@ export class CloudFieldMap {
             config.seed.toFixed(6),
             worldField.amplitude.toFixed(6),
             worldField.frequency.toFixed(6),
+            includeTerrain ? "terrain" : "flat",
         ].join("|");
 
         if (this._texture && this._data && this._stateKey === nextKey) {
@@ -121,6 +131,7 @@ export class CloudFieldMap {
             this._data = new Uint8Array(dataLength);
         }
 
+        const startedAt = typeof performance !== "undefined" ? performance.now() : 0;
         const safeAmplitude = Math.max(0.0001, Math.abs(worldField.amplitude));
         const half = size * 0.5;
         const px = chunkSize / samplesPerChunk;
@@ -130,8 +141,9 @@ export class CloudFieldMap {
             for (let ix = 0; ix < width; ix++) {
                 const fieldX = centerFieldX - half + ix * px;
                 const sample = sampleCloudField2D(fieldX, fieldZ, config);
-                const height = worldField.sampleHeightField(fieldX, fieldZ);
-                const terrain = clamp01(0.5 + height / (safeAmplitude * 2));
+                const terrain = includeTerrain
+                    ? clamp01(0.5 + worldField.sampleHeightField(fieldX, fieldZ) / (safeAmplitude * 2))
+                    : 0.5;
                 const stride = (iz * width + ix) * 4;
                 this._data[stride] = Math.round(terrain * 255);
                 this._data[stride + 1] = Math.round(sample.density * 255);
@@ -156,6 +168,9 @@ export class CloudFieldMap {
         this._texture.needsUpdate = true;
         this._stateKey = nextKey;
         this._buildCount++;
+        this._lastBuildMs = startedAt > 0 && typeof performance !== "undefined"
+            ? performance.now() - startedAt
+            : 0;
         return this.getState(width, size, viewSize, samplesPerChunk, centerFieldX, centerFieldZ);
     }
 
@@ -182,6 +197,7 @@ export class CloudFieldMap {
             samples_per_chunk: samplesPerChunk,
             state_key: this._stateKey,
             build_count: this._buildCount,
+            build_ms: this._lastBuildMs,
         };
     }
 
@@ -191,5 +207,6 @@ export class CloudFieldMap {
         this._data = null;
         this._stateKey = "";
         this._buildCount = 0;
+        this._lastBuildMs = 0;
     }
 }

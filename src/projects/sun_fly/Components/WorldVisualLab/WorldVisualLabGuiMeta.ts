@@ -25,7 +25,7 @@ export const WORLD_VISUAL_LAB_SPACE_INFO: ConfigDescriptionItem[] = [
 export const WORLD_VISUAL_LAB_CLOUD_INFO: ConfigDescriptionItem[] = [
     {
         name: "legacy",
-        desc: "Экспериментальный legacy-слой, default off. Активное игровое небо рисует Cloud field (Volume mesh); этот блок включать только для сравнения/отладки.",
+        desc: "Экспериментальный legacy-слой, default off. Активное игровое небо рисует Cloud field Screen pass; этот блок включать только для сравнения/отладки.",
     },
     {
         name: "inner_ch / fade_ch",

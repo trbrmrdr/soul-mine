@@ -40,6 +40,10 @@ export type HeroCameraMotionState = {
     selfVelocity: Vector3;
     worldVelocity: Vector3;
     totalVelocity: Vector3;
+    heightAboveSurface: number;
+    jumpHeight: number;
+    jumpVelocity: number;
+    jumpActive: number;
 };
 
 export type HeroMotionControlFrame = {
@@ -229,6 +233,10 @@ export type HeroMotionConfig = {
         ground_jump_visual_t: number;
         jump_curve: Curve4;
         jump_curve_preset: CurvePresetName;
+        jump_1_curve: Curve4;
+        jump_1_curve_preset: CurvePresetName;
+        jump_2_curve: Curve4;
+        jump_2_curve_preset: CurvePresetName;
     };
     landing: {
         assist_h: number;
@@ -242,6 +250,11 @@ export type HeroMotionConfig = {
         double_tap_t: number;
         active_t: number;
         speed_mul: number;
+        requires_cruise_ready: boolean;
+        ready_speed: HeroMotionRange;
+        ready_k: number;
+        boost_curve: Curve4;
+        boost_curve_preset: CurvePresetName;
     };
     fall: {
         hover_k: number;

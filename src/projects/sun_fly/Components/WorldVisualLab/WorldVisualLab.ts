@@ -203,7 +203,7 @@ export class WorldVisualLab extends Group {
         spaceFolder.addInput(this.config.space, "follow_flow", { label: "follow_flow" }).on("change", () => onChange());
         addConfigDescriptionList({ folder: spaceFolder, expanded: false, items: WORLD_VISUAL_LAB_SPACE_INFO });
 
-        // Legacy visual lab: активный игровой слой неба — Cloud field (volume mesh).
+        // Legacy visual lab: активный игровой слой неба — Cloud field Screen pass.
         const cloudFolder = folder.addFolder({ title: "Cloud anchors (legacy)", expanded: false });
         cloudFolder.addInput(this.config.clouds, "enabled", { label: "enable" }).on("change", () => onChange(true));
         cloudFolder.addInput(this.config.clouds, "surface_enabled", { label: "surface" }).on("change", () => onChange(true));

@@ -1,4 +1,4 @@
-import { Color, DoubleSide, Mesh, MeshBasicMaterial, MeshBasicMaterialParameters, MeshPhysicalMaterial, MeshStandardMaterial, Object3D, RepeatWrapping, SRGBColorSpace, Texture, Vector2, Vector3, Vector4 } from "three";
+import { Color, DoubleSide, Mesh, MeshBasicMaterial, MeshBasicMaterialParameters, MeshPhysicalMaterial, MeshStandardMaterial, NoColorSpace, Object3D, RepeatWrapping, SRGBColorSpace, Texture, Vector2, Vector3, Vector4 } from "three";
 import * as THREE from 'three';
 import { lerp } from "three/src/math/MathUtils";
 
@@ -160,30 +160,41 @@ const KHR_MATERIAL_PROFILE_CONFIG: Record<KHRMaterialProfileName, KHRMaterialPro
       {
         test: /^kingf.*_eyes$/i,
         overrides: {
-          color: [0.45, 0.45, 0.45],
-          roughness: 0.35,
-          specularIntensity: 0.8,
+          color: [0.09, 0.085, 0.07],
+          roughness: 0.16,
+          specularColor: [1, 1, 1],
+          specularIntensity: 0.95,
+          clearcoat: 0.55,
+          clearcoatRoughness: 0.06,
         },
       },
-      // {
-      //   test: /kingf.*eyelens/i,
-      //   overrides: {
-      //     color: [1, 1, 1],
-      //     opacity: 1.0,
-      //     transparent: true,
-      //     alphaTest: 0.0,
-      //     depthWrite: false,
-      //     roughness: 0.015,
-      //     metalness: 0.0,
-      //     specularColor: [1, 1, 1],
-      //     specularIntensity: 1.0,
-      //     transmission: 1.0,
-      //     ior: 1.45,
-      //     thickness: 0.02,
-      //     clearcoat: 1.0,
-      //     clearcoatRoughness: 0.02,
-      //   },
-      // },
+      {
+        test: /kingf.*eyelens/i,
+        overrides: {
+          color: [1, 1, 1],
+          opacity: 0.22,
+          transparent: true,
+          alphaTest: 0.0,
+          depthWrite: false,
+          roughness: 0.02,
+          metalness: 0.0,
+          specularColor: [1, 1, 1],
+          specularIntensity: 1.0,
+          transmission: 0.0,
+          ior: 1.45,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.02,
+        },
+      },
+      {
+        test: /kingf.*feather/i,
+        overrides: {
+          roughness: 0.56,
+          metalness: 0.0,
+          alphaTest: 0.4,
+          specularIntensity: 0.5,
+        },
+      },
     ],
   },
   whale: {
@@ -755,13 +766,28 @@ export function apply_KHR_Material(
   const keyData: any = key_texture || {};
   const gltfImages: any[] = Array.isArray(keyData) ? keyData : (Array.isArray(keyData.images) ? keyData.images : []);
   const gltfTextures: any[] | null = Array.isArray(keyData?.textures) ? keyData.textures : null;
+  const gltfMaterials: any[] = Array.isArray(keyData?.materials) ? keyData.materials : [];
   const basePath: string = typeof keyData?.__basePath === "string" ? keyData.__basePath : "";
+
+  const markTextureNeedsUpdate = (texture: Texture | null) => {
+    if (!texture) return;
+    const image: any = (texture as any).image;
+    if (!image || image.data || image.width || image.videoWidth || image.complete) {
+      texture.needsUpdate = true;
+    }
+  };
+
+  const configureDataTexture = (texture: Texture | null) => {
+    if (!texture) return texture;
+    texture.colorSpace = NoColorSpace;
+    return texture;
+  };
 
   const applyTexCoord = (texture: Texture | null, texCoord: any): Texture | null => {
     if (!texture) return null;
     if (texture.flipY !== false) {
       texture.flipY = false;
-      texture.needsUpdate = true;
+      markTextureNeedsUpdate(texture);
     }
     if (typeof texCoord !== "number") return texture;
 
@@ -772,7 +798,7 @@ export function apply_KHR_Material(
     const clone = texture.clone();
     clone.flipY = false;
     (clone as any).channel = targetChannel;
-    clone.needsUpdate = true;
+    markTextureNeedsUpdate(clone);
     return clone;
   };
 
@@ -818,10 +844,12 @@ export function apply_KHR_Material(
     const diffuseFactor = Array.isArray(ext.diffuseFactor) ? ext.diffuseFactor : [1, 1, 1, 1];
     const specularFactor = Array.isArray(ext.specularFactor) ? ext.specularFactor : [1, 1, 1];
     const glossinessFactor = typeof ext.glossinessFactor === "number" ? ext.glossinessFactor : 1.0;
+    const materialName = `${(material as any).name || ""}`;
+    const materialDef = gltfMaterials.find((item) => item?.name === materialName) || null;
 
     const diffuseMap = resolveTexture(ext.diffuseTexture, material.map as Texture);
-    const specGlossMap = resolveTexture(ext.specularGlossinessTexture, null);
-    const normalMap = material.normalMap || null;
+    const specGlossMap = configureDataTexture(resolveTexture(ext.specularGlossinessTexture, null));
+    const normalMap = configureDataTexture(resolveTexture(materialDef?.normalTexture, material.normalMap || null));
     const fallbackColorMap = getFallbackTexture(0, 0);
     const fallbackAlphaMap = getFallbackTexture(1, 0);
 
@@ -852,15 +880,19 @@ export function apply_KHR_Material(
 
     if (colorMap && colorMap.colorSpace !== SRGBColorSpace) {
       colorMap.colorSpace = SRGBColorSpace;
-      colorMap.needsUpdate = true;
+      markTextureNeedsUpdate(colorMap);
     }
 
-    if (alphaMap && alphaMap.flipY !== false) {
-      alphaMap.flipY = false;
-      alphaMap.needsUpdate = true;
+    if (alphaMap) {
+      alphaMap.colorSpace = NoColorSpace;
+      if (alphaMap.flipY !== false) {
+        alphaMap.flipY = false;
+        markTextureNeedsUpdate(alphaMap);
+      }
     }
 
     const newParam: THREE.MeshPhysicalMaterialParameters = {
+      name: materialName,
       blending: material.blending,
       side: material.side,
       depthTest: material.depthTest,
@@ -883,7 +915,6 @@ export function apply_KHR_Material(
       specularColorMap: specGlossMap || null,
     };
 
-    const materialName = `${(material as any).name || ""}`;
     applyProfileRules(newParam, materialName, profileName);
 
     Object.assign(newParam, extraParams);

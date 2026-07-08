@@ -20,6 +20,9 @@ export class PencilLinesPass extends Pass {
 
   camera: Camera = options.camera
   scene: Scene
+  private _baseWidth = 1
+  private _baseHeight = 1
+  private _scaleResolution = 1
   constructor(scene: Scene, width: number, height: number, near = 0.01, far = 10000) {
     super()
     this.scene = scene
@@ -81,9 +84,23 @@ export class PencilLinesPass extends Pass {
   dispose() {
     this.material.dispose()
     this.fsQuad.dispose()
+    this.surfaceBuffer.dispose()
+  }
+
+  setScaleResolution(scale: number) {
+    this._scaleResolution = Math.max(0.15, Math.min(1, Number(scale) || 1))
+    this._applyScaledSize()
   }
 
   setSize(width: number, height: number) {
+    this._baseWidth = Math.max(1, Math.floor(width))
+    this._baseHeight = Math.max(1, Math.floor(height))
+    this._applyScaledSize()
+  }
+
+  private _applyScaledSize() {
+    const width = Math.max(1, Math.floor(this._baseWidth * this._scaleResolution))
+    const height = Math.max(1, Math.floor(this._baseHeight * this._scaleResolution))
     this.surfaceBuffer.setSize(width, height)
     this.material.setSize(width, height)
   }

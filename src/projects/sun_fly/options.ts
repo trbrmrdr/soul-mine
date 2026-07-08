@@ -55,15 +55,21 @@ export default class options extends BaseOptions {
 			strength: 0.5,
 			radius: 0.,
 			threshold: 0,
+			scaleResolution: 0.5,
 		},
 
 		enablePencill: false,
+		pencilEffect: {
+			scaleResolution: 1,
+		},
 		acvaEffect: {
 			enable: false,
 			acvaEffectSampl: 2,
+			scaleResolution: 1,
 		},
 		mainEffect: false,
-		scaleResolution: .5,
+		mainEffectScaleResolution: 1,
+		scaleResolution: 1,
 
 		iterFbn: 4,
 		iterFbn_2: 1,

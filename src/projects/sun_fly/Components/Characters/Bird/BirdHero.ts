@@ -3,11 +3,13 @@ import { HeroMotionAnimationState } from "../../Hero/HeroMotionTypes";
 import { CharacterAnimationController } from "../CharacterAnimationController";
 import { BirdProfile } from "./BirdProfile";
 import { FolderApi } from "tweakpane";
+import { WebGLRenderer } from "three";
 import { CharacterProfile } from "../CharacterProfile";
 import { CharacterProfiles, getCharacterProfile } from "../CharacterProfiles";
 import AssetLoader_sf from "../../../AssetLoader_sf";
 import { options } from "../../../options";
 import { addConfigDescriptionList, addMonitorList } from "../../../../../base/tweakpane/TweakpaneTools";
+import { BirdPerformanceDetails } from "./BirdPerformanceDetails";
 
 export class BirdHero extends Hero {
     private _activeProfile: CharacterProfile = BirdProfile;
@@ -15,6 +17,7 @@ export class BirdHero extends Hero {
         this._activeProfile.animations,
         this,
     );
+    private readonly _performanceDetails = new BirdPerformanceDetails();
     private readonly _preview = {
         character: BirdProfile.id,
         enabled: false,
@@ -44,9 +47,29 @@ export class BirdHero extends Hero {
         this._applyActiveProfile(initialProfile, false, false);
     }
 
+    setRenderer(renderer: WebGLRenderer | null) {
+        this._performanceDetails.setRenderer(renderer);
+    }
+
     override loadModel(object: any) {
+        this._performanceDetails.detach();
         super.loadModel(object);
+        if (this._activeProfile.id === BirdProfile.id) {
+            this._performanceDetails.attach(object);
+        }
         this._resumeAutoAnimation();
+    }
+
+    override saveCharacterConfig() {
+        super.saveCharacterConfig();
+        if (this._activeProfile.id === BirdProfile.id) {
+            this._performanceDetails.save();
+        }
+    }
+
+    override dispose() {
+        this._performanceDetails.dispose();
+        super.dispose();
     }
 
     protected override updateCharacterAnimation(state: HeroMotionAnimationState, delta: number) {
@@ -325,6 +348,9 @@ export class BirdHero extends Hero {
             this._resumeAutoAnimation();
         });
 
+        if (this._activeProfile.id === BirdProfile.id) {
+            this._performanceDetails.initGUI(folder);
+        }
     }
 
     private _resumeAutoAnimation() {
@@ -351,6 +377,9 @@ export class BirdHero extends Hero {
 
         this._activeProfile = profile;
         this.setCharacterProfile(profile);
+        if (profile.id === BirdProfile.id) {
+            this._performanceDetails.loadConfigFromOptions();
+        }
         this._preview.character = profile.id;
         this._preview.clip = this._getFirstProfileClip(profile);
         this._preview.enabled = false;
