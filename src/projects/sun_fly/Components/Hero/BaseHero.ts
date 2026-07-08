@@ -387,6 +387,13 @@ export class BaseHero extends Group {
         if (this._shouldIgnoreKeyEvent(event.target)) return;
         if (event.repeat) return;
 
+        if (this.onKeyShortcut(event)) {
+            if (!this._keys.includes(event.code)) {
+                this._keys.push(event.code);
+            }
+            return;
+        }
+
         switch (event.code) {
             case "ArrowUp":
             case "KeyW":
@@ -499,6 +506,10 @@ export class BaseHero extends Group {
 
         this._keys = this._keys.filter((value) => value !== event.code);
     };
+
+    protected onKeyShortcut(_event: KeyboardEvent) {
+        return false;
+    }
 
     protected onTurnLeft() { }
     protected onTurnRight() { }

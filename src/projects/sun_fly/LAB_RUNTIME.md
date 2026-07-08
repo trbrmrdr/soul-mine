@@ -29,7 +29,23 @@
 - Пока визуал активно подбирается, presets можно держать кнопками прямо в runtime-классе.
 - Это нормальный lab-инструмент: кнопка применяет patch, GUI refresh и обычный `options.Set(...)`.
 - Выносить presets в отдельный файл нужно только когда набор стабилен и реально переиспользуется несколькими объектами.
-- Для переноса результата использовать кнопки `copy lab JSON` и `copy Object config`.
+- Для переноса результата использовать нижний `Lab Runtime`: `console.log` копирует lab JSON, дополнительные кнопки копируют Object config.
+
+## FPS и runtime monitors
+
+- У каждой визуальной лаборатории должен быть нижний `Lab Runtime` через `Labs/LabRuntimeFooter.ts`.
+- `Lab Runtime` по умолчанию содержит `fpsgraph`, monitors `fps`, `frame_ms` и кнопку `console.log`.
+- `console.log` должен копировать `options.getSaves()` активной лаборатории и писать тот же payload в browser console.
+- `full_screen` в лаборатории не добавлять: эта кнопка остается только в основном `BaseApp`.
+- Если у объекта есть отдельный runtime cost, добавить monitor в `LabRuntimeFooter` (`cloud_ms`, `draw_ms` или аналог).
+- FPS считать в lab runtime по сглаженному frame time; это практический индикатор просадки, а не точный GPU timer.
+- Для fullscreen shader/pass дополнительно показывать render target size, depth state и active mode.
+
+## Fly probe
+
+- Если объект должен проверяться изнутри или относительно персонажа, lab должен иметь отдельный fly probe без модели персонажа.
+- Базовое управление: `W/A/S/D` вперед/влево/назад/вправо, `Q/E` вниз/вверх, `Space/Ctrl` как дубли вверх/вниз, `Shift` boost.
+- При проверке chunk/window поведения lab должен уметь центрировать runtime-field по probe/camera, чтобы preview marker и chunk window следовали за движением.
 
 ## Минимальный состав lab
 

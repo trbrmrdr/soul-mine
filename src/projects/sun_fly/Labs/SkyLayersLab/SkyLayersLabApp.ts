@@ -7,6 +7,7 @@ import { createCloudFieldConfig, normalizeCloudFieldConfig } from "../../Compone
 import { CloudScreenPass } from "../../Components/CloudField/CloudScreenPass";
 import { WorldField } from "../../Components/WorldField/WorldField";
 import options from "../../options";
+import { LabRuntimeFooter } from "../LabRuntimeFooter";
 import {
     createSkyLayersLabDefaults,
     normalizeSkyLayersLabConfig,
@@ -15,6 +16,7 @@ import {
 } from "./SkyLayersLabConfig";
 import {
     SKY_LAYERS_FIELD_INFO,
+    SKY_LAYERS_FLIGHT_INFO,
     SKY_LAYERS_LAB_INFO,
     SKY_LAYERS_RUNTIME_MONITORS,
     SKY_LAYERS_SCENE_INFO,
@@ -39,11 +41,16 @@ type LabViewState = {
 };
 
 type LabRuntimeState = {
+    fps: number;
+    frameMs: number;
     depthOk: boolean;
     cloudMs: number;
     screenWidth: number;
     screenHeight: number;
     activeChunks: number;
+    probeX: number;
+    probeY: number;
+    probeZ: number;
 };
 
 export class SkyLayersLabApp {
@@ -64,13 +71,24 @@ export class SkyLayersLabApp {
     private readonly _fieldOffset = new THREE.Vector2(0, 0);
     private readonly _fieldSpeed = new THREE.Vector2();
     private readonly _fieldShift = new THREE.Vector3();
+    private readonly _pressedKeys = new Set<string>();
+    private readonly _flightMove = new THREE.Vector3();
+    private readonly _flightForward = new THREE.Vector3();
+    private readonly _flightRight = new THREE.Vector3();
+    private readonly _flightHorizontal = new THREE.Vector3();
     private readonly _axes = new THREE.AxesHelper(22);
+    private readonly _runtimeFooter = new LabRuntimeFooter(options);
     private readonly _runtime: LabRuntimeState = {
+        fps: 60,
+        frameMs: 16.67,
         depthOk: false,
         cloudMs: 0,
         screenWidth: 0,
         screenHeight: 0,
         activeChunks: 0,
+        probeX: 0,
+        probeY: 0,
+        probeZ: 0,
     };
 
     private _grid: THREE.GridHelper | null = null;
@@ -134,6 +152,8 @@ export class SkyLayersLabApp {
         window.addEventListener("resize", this._onResize);
         window.addEventListener("beforeunload", this._saveLabStateNow);
         window.addEventListener("pagehide", this._saveLabStateNow);
+        window.addEventListener("keydown", this._onKeyDown);
+        window.addEventListener("keyup", this._onKeyUp);
     }
 
     start() {
@@ -149,6 +169,8 @@ export class SkyLayersLabApp {
         window.removeEventListener("resize", this._onResize);
         window.removeEventListener("beforeunload", this._saveLabStateNow);
         window.removeEventListener("pagehide", this._saveLabStateNow);
+        window.removeEventListener("keydown", this._onKeyDown);
+        window.removeEventListener("keyup", this._onKeyUp);
         this._saveLabStateNow();
         this._controls.dispose();
         this._cloudField.dispose();
@@ -214,7 +236,7 @@ export class SkyLayersLabApp {
             ...SUN_FLYE_BIRD_CLOUD_FIELD_CONFIG,
             enabled: true,
             screen_enabled: true,
-            screen_mode: "source_reference",
+            screen_mode: "source_world",
             preview_enabled: true,
         });
     }
@@ -345,17 +367,6 @@ export class SkyLayersLabApp {
 
     private _initGui() {
         const lab = options.gui.addFolder({ title: "Cloud Field Sky Lab", expanded: true });
-        lab.addButton({ title: "copy lab JSON" }).on("click", () => {
-            const saves = options.getSaves();
-            console.log(saves);
-            navigator.clipboard?.writeText(saves);
-        });
-        lab.addButton({ title: "copy CloudField config" }).on("click", () => {
-            const cloudConfig = options.Get(CLOUD_FIELD_CONFIG_KEY, null);
-            const json = JSON.stringify(cloudConfig, null, 2);
-            console.log(json);
-            navigator.clipboard?.writeText(json);
-        });
         lab.addButton({ title: "reset Sun-Flye bird seed" }).on("click", () => {
             this._applySunFlyeBirdSeed();
             window.location.reload();
@@ -395,6 +406,24 @@ export class SkyLayersLabApp {
         cameraFolder.addInput(this._config.camera, "autoRotate", { label: "auto_rotate" }).on("change", this._saveConfig);
         cameraFolder.addInput(this._config.camera, "autoRotateSpeed", { label: "rotate_speed", min: -2, max: 2, step: 0.01 }).on("change", this._saveConfig);
 
+        const flightFolder = lab.addFolder({ title: "Flight probe", expanded: true });
+        flightFolder.addInput(this._config.flight, "enabled", { label: "enabled" }).on("change", this._saveConfig);
+        flightFolder.addInput(this._config.flight, "anchorMode", {
+            label: "anchor",
+            options: {
+                fixed_world: "fixed_world",
+                follow_probe: "follow_probe",
+            },
+        }).on("change", this._saveConfig);
+        flightFolder.addInput(this._config.flight, "speed", { label: "speed", min: 0.1, max: 120, step: 0.1 }).on("change", this._saveConfig);
+        flightFolder.addInput(this._config.flight, "verticalSpeed", { label: "vertical", min: 0.1, max: 120, step: 0.1 }).on("change", this._saveConfig);
+        flightFolder.addInput(this._config.flight, "boost", { label: "boost", min: 1, max: 12, step: 0.1 }).on("change", this._saveConfig);
+        flightFolder.addButton({ title: "reset flight view" }).on("click", () => {
+            this._resetFlightView();
+            this._saveLabStateNow();
+        });
+        addConfigDescriptionList({ folder: flightFolder, expanded: false, items: SKY_LAYERS_FLIGHT_INFO });
+
         const debugFolder = lab.addFolder({ title: "Lab debug", expanded: false });
         debugFolder.addInput(this._config.debug, "freezeCloudTime", { label: "freeze_time" }).on("change", this._saveConfig);
         debugFolder.addInput(this._config.debug, "showStats", { label: "stats" }).on("change", this._saveConfig);
@@ -403,9 +432,106 @@ export class SkyLayersLabApp {
         CloudField.guiFolder = null;
         this._worldField.initGUI();
         this._cloudField.initGUI();
+        this._runtimeFooter.initGui({
+            title: "Lab Runtime",
+            expanded: true,
+            copyPayloads: [
+                { title: "copy CloudField config", getValue: () => options.Get(CLOUD_FIELD_CONFIG_KEY, null) },
+                { title: "copy WorldChunk config", getValue: () => options.Get(WORLD_CHUNK_CONFIG_KEY, null) },
+            ],
+            monitors: [
+                { model: this._runtime, key: "cloudMs", label: "cloud_ms", format: (v: number) => Number(v || 0).toFixed(2) },
+                { model: this._runtime, key: "screenWidth", label: "screen_w", format: (v: number) => Number(v || 0).toFixed(0) },
+                { model: this._runtime, key: "screenHeight", label: "screen_h", format: (v: number) => Number(v || 0).toFixed(0) },
+            ],
+        });
+    }
+
+    private _resetFlightView() {
+        const cloudConfig = this._cloudField.config;
+        const bottom = this._worldField.origin.y + cloudConfig.altitude - cloudConfig.height * 0.5;
+        const center = this._worldField.origin.y + cloudConfig.altitude;
+        const cameraY = Math.min(bottom - 2, center - Math.max(4, cloudConfig.height * 0.65));
+        this._camera.position.set(this._worldField.origin.x, cameraY, this._worldField.origin.z - 28);
+        this._controls.target.set(this._worldField.origin.x, center, this._worldField.origin.z + 18);
+        this._camera.lookAt(this._controls.target);
+        this._controls.update();
+    }
+
+    private _isFlightKeyDown(...codes: string[]) {
+        return codes.some((code) => this._pressedKeys.has(code));
+    }
+
+    private _isEditableTarget(target: EventTarget | null) {
+        if (!(target instanceof HTMLElement)) return false;
+        const tag = target.tagName.toLowerCase();
+        return target.isContentEditable || tag === "input" || tag === "textarea" || tag === "select";
+    }
+
+    private _shouldCaptureFlightKey(code: string) {
+        return code === "KeyW"
+            || code === "KeyA"
+            || code === "KeyS"
+            || code === "KeyD"
+            || code === "KeyQ"
+            || code === "KeyE"
+            || code === "Space"
+            || code === "ControlLeft"
+            || code === "ControlRight"
+            || code === "ShiftLeft"
+            || code === "ShiftRight";
+    }
+
+    private _onKeyDown = (event: KeyboardEvent) => {
+        if (this._isEditableTarget(event.target)) return;
+        if (this._config.flight.enabled && this._shouldCaptureFlightKey(event.code)) {
+            event.preventDefault();
+        }
+        this._pressedKeys.add(event.code);
+    };
+
+    private _onKeyUp = (event: KeyboardEvent) => {
+        this._pressedKeys.delete(event.code);
+    };
+
+    private _updateFlight(delta: number) {
+        if (!this._config.flight.enabled) return;
+
+        this._flightHorizontal.set(0, 0, 0);
+        this._flightMove.set(0, 0, 0);
+        this._camera.getWorldDirection(this._flightForward).normalize();
+        this._flightRight.setFromMatrixColumn(this._camera.matrixWorld, 0).normalize();
+
+        if (this._isFlightKeyDown("KeyW")) this._flightHorizontal.add(this._flightForward);
+        if (this._isFlightKeyDown("KeyS")) this._flightHorizontal.addScaledVector(this._flightForward, -1);
+        if (this._isFlightKeyDown("KeyD")) this._flightHorizontal.add(this._flightRight);
+        if (this._isFlightKeyDown("KeyA")) this._flightHorizontal.addScaledVector(this._flightRight, -1);
+        if (this._flightHorizontal.lengthSq() > 0.000001) {
+            const speed = this._config.flight.speed * delta;
+            this._flightMove.add(this._flightHorizontal.normalize().multiplyScalar(speed));
+        }
+
+        const up = this._isFlightKeyDown("KeyE", "Space") ? 1 : 0;
+        const down = this._isFlightKeyDown("KeyQ", "ControlLeft", "ControlRight") ? 1 : 0;
+        const vertical = up - down;
+        if (vertical !== 0) {
+            this._flightMove.y += vertical * this._config.flight.verticalSpeed * delta;
+        }
+
+        if (this._flightMove.lengthSq() <= 0.000001) return;
+        if (this._isFlightKeyDown("ShiftLeft", "ShiftRight")) {
+            this._flightMove.multiplyScalar(this._config.flight.boost);
+        }
+        this._camera.position.add(this._flightMove);
+        this._controls.target.add(this._flightMove);
     }
 
     private _syncWorldField(elapsed: number) {
+        if (this._config.flight.anchorMode === "follow_probe") {
+            this._fieldOrigin.set(this._camera.position.x, 0, this._camera.position.z);
+        } else {
+            this._fieldOrigin.set(0, 0, 0);
+        }
         this._fieldSpeed.set(
             this._config.field.animate ? this._config.field.speedX : 0,
             this._config.field.animate ? this._config.field.speedZ : 0,
@@ -450,6 +576,9 @@ export class SkyLayersLabApp {
         this._runtime.screenWidth = this._cloudPass.renderWidth;
         this._runtime.screenHeight = this._cloudPass.renderHeight;
         this._runtime.activeChunks = this._worldField.chunkDebug.activeChunkCount;
+        this._runtime.probeX = this._camera.position.x;
+        this._runtime.probeY = this._camera.position.y;
+        this._runtime.probeZ = this._camera.position.z;
         this._cloudField.syncScreenRuntime({
             enabled: this._cloudPass.enabled,
             mode: this._cloudPass.activeMode,
@@ -505,10 +634,14 @@ export class SkyLayersLabApp {
 
         const delta = Math.min(this._clock.getDelta(), 0.1);
         const elapsed = this._clock.elapsedTime;
+        const frameStats = this._runtimeFooter.beginFrame(delta);
+        this._runtime.frameMs = frameStats.frameMs;
+        this._runtime.fps = frameStats.fps;
 
+        this._updateFlight(delta);
         this._controls.update();
         this._syncWorldField(elapsed);
-        this._cloudField.update(delta, null, null);
+        this._cloudField.update(delta, this._camera.position, null);
         this._syncCloudPass(elapsed);
 
         if (this._cloudPass.enabled) {
@@ -526,12 +659,16 @@ export class SkyLayersLabApp {
             this._info.textContent = [
                 `CloudField ${this._cloudPass.enabled ? "screen" : "off"}`,
                 `mode ${this._cloudPass.activeMode}`,
+                `fps ${this._runtime.fps.toFixed(0)}`,
+                `frame ${this._runtime.frameMs.toFixed(2)}ms`,
                 `depth ${this._cloudPass.depthOk ? "ok" : "miss"}`,
                 `rt ${this._cloudPass.renderWidth}x${this._cloudPass.renderHeight}`,
                 `cloud ${this._cloudPass.cloudMs.toFixed(2)}ms`,
                 `chunks ${this._worldField.chunkDebug.activeChunkCount}`,
+                `probe ${this._camera.position.x.toFixed(1)},${this._camera.position.y.toFixed(1)},${this._camera.position.z.toFixed(1)}`,
             ].join(" | ");
         }
+        this._runtimeFooter.endFrame();
     };
 
     private _onResize = () => {

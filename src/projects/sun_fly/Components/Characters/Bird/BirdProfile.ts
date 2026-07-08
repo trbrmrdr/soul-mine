@@ -33,7 +33,9 @@ export const BirdProfile: CharacterProfile = {
             landContactAt: 0.58,
             startMotionAt: 0.42,
             syncTimeScaleMax: 1.22,
+            landTimeScaleMax: 1.6,
             leadMargin: 0.08,
+            landNowT: 0.12,
         },
         rules: {
             idle: { loop: true, fade: 0.32 },

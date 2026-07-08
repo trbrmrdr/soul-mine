@@ -2,6 +2,33 @@
 
 Новые записи в этом логе вести на русском языке. Старые англоязычные записи не переписывать механически: при закрытии задачи переносить итог в русские правила или профильный md.
 
+## 2026-07-09 Character Motion HUD And Info Pass
+
+Цель:
+- Сделать Character Motion понятнее в Tweakpane и вынести частые игровые переключатели из debug-панели во внешний HUD.
+
+Итог:
+- Добавлен внешний HUD: кнопка `Q / Cam pitch` внизу слева переключает полный camera-flight preset (`vertical_enable`, `view_forward`, `auto_takeoff`).
+- Добавлен boost-индикатор рядом с `Q`: плитка показывает `boost_ready_k`, `boost_ready`, активный boost и текущую self-speed, но не управляет физикой.
+- `HeroMotion` отдаёт для HUD готовый runtime snapshot, чтобы UI не дублировал boost-логику.
+- Уточнение: HUD показывает визуальную готовность boost от `boost_ready_k`, а не `require_ready=false`; boost-плитка остаётся на экране, но становится почти прозрачной при низкой готовности.
+- Уточнение: boost-импульс не должен сам заполнять `cruise_k`; после импульса скорость возвращается к обычному cruise target через `dec_time`.
+- `Character motion` Info описывает не только диапазоны, но и зачем нужна настройка: Camera control, Start/Takeoff, Air support, Boost и Procedural pose.
+- Reverse Brake не удалён: после отказа от полёта назад он остаётся визуальной защитой от разворота Bird на 180 градусов при `Shift+назад`.
+- В правила добавлен контракт внешних HUD-переключателей и требование писать в `Info`, какой игровой симптом лечит настройка.
+
+## 2026-07-09 Bird Ctrl Descent Contract
+
+Цель:
+- Развести `Ctrl/down`, Landing Assist и остановку Bird: `Ctrl/down` должен снижать птицу, а не гасить горизонтальную скорость.
+
+Итог:
+- `HeroMotion`: `Ctrl/down` больше не сбрасывает `_takeoffCruiseActive` и не переводит boost в release. Boost мягко отпускается только от явной остановки `Shift+назад`.
+- `Landing Assist` больше не применяет horizontal brake к `_moveVelocity/_inertiaVelocity`; near-ground `down_acc` остался вертикальным ассистом снижения.
+- Горизонтальная остановка Bird остаётся в reverse brake (`Shift+назад`) и не создаёт полёт назад.
+- `HeroMotionGui`: из `Landing assist` убраны ручки горизонтального brake (`decel_t`, `drag_k`, `cancel_speed`) и обновлены описания.
+- `MOVEMENT_RULES.md`: добавлен инвариант `Bird / can_fly: вертикальные команды и остановка`.
+
 ## 2026-07-06 Bird Casual Pass: YZ Damping, Ground Jump, Landing Assist, Boost
 
 Задача:
@@ -11,15 +38,15 @@
 - `HeroProceduralPose`: добавлена тестируемая функция `yz_motion_k = speed_k * height_k * takeoff_k` (конфиг `animation.yz_pose`: `min/full_speed`, `min/full_height`, `takeoff_delay`, `in_t/out_t`, `curve`). Гасится только Y-разворот и Z-крен; X-pitch не гасится, он отвечает за вверх/вниз, прыжок и пике. Debug: `yz_speed_k`, `yz_height_k`, `yz_takeoff_k`, `yz_motion_k`, `y_angle_raw/final`, `z_roll_raw/final` в `Procedural pose / YZ damping`.
 - `BaseHero`: forward press pulse (`forwardPressId/Time`) для KeyW/ArrowUp.
 - `HeroMotion`: Space работает без Shift (`jump.requires_shift`, default false); `jump.ground_jump_visual_t` держит takeoff-сигнал, чтобы jump/takeoff клип был виден от поверхности; debug `jump_requested/ground_jump/air_jump/jump_visual_t/takeoff_anim_t`.
-- `HeroMotion`: Ctrl/down работает без Shift и стал `landingCommand`: высоко это dive/descent, ниже `landing.assist_h` — brakeToLand. Конфиг `landing`: `assist_h`, `decel_t`, `drag_k`, `down_acc`, `cancel_speed`, `anti_bounce_t`. Left/Right при Ctrl не блокируют посадку (блокирует только forward). Anti-bounce: после касания остаточная скорость не возвращает полёт `anti_bounce_t` секунд, но явный Space/forward/boost снимает блок сразу; жёсткого lock до конца land-клипа нет.
-- `HeroMotion`: boost по двойному forward: `boost.double_tap_t`, `boost.active_t`, `boost.speed_mul`; `boosting/fastIntent` в `HeroMotionAnimationState`; Ctrl снимает boost.
+- `HeroMotion`: историческая версия 2026-07-06: Ctrl/down работает без Shift и стал `landingCommand`, ниже `landing.assist_h` включал brakeToLand. Устарело после 2026-07-09: актуально `Ctrl/down = descent`, Landing Assist не гасит горизонтальную скорость.
+- `HeroMotion`: boost по двойному forward: `boost.double_tap_t`, `boost.active_t`, `boost.speed_mul`; `boosting/fastIntent` в `HeroMotionAnimationState`. Устарело после 2026-07-09: `Ctrl/down` больше не снимает boost, release идёт от явной остановки `Shift+назад`.
 - `HeroAutoMotion`: ручной Ctrl/down ослабляет auto-forward (`manual_down_k` в runtime), чтобы автополёт не боролся с посадкой.
 - `CharacterAnimationController`: `fastIntent` включает `fly_forward_fast` до достижения `fastSpeed01`; явная команда (Space/air impulse/boost/forward+moving) отменяет активный land сразу, без ожидания контактной точки и конца клипа; в runtime добавлен `sync_time_to_motion`, в Bird GUI — мониторы `time_scale` и `time_to_motion_start`.
 - `HeroMotionGui`: новые группы `Boost`, `Landing assist`, `Procedural pose / YZ damping`; в `Jump` добавлены `requires_shift`, `jump_visual_t` и debug-мониторы.
 
 Проверка:
 - `npm run build`: см. итог задачи.
-- Ручные сценарии: Space у земли без Shift даёт takeoff-клип; у земли на малой скорости Y/Z не крутят птицу, в полёте работают; Ctrl у земли тормозит и сажает; Shift+Ctrl+Left продолжает посадку; Space/forward во время landing сразу отменяет и стартует; двойной W включает boost и `fly_forward_fast`; при Auto Motion ручной Ctrl ослабляет auto forward.
+- Ручные сценарии на 2026-07-06: Space у земли без Shift даёт takeoff-клип; у земли на малой скорости Y/Z не крутят птицу, в полёте работают; Ctrl у земли тормозит и сажает; Shift+Ctrl+Left продолжает посадку; Space/forward во время landing сразу отменяет и стартует; двойной W включает boost и `fly_forward_fast`; при Auto Motion ручной Ctrl ослабляет auto forward. Сценарий `Ctrl у земли тормозит` устарел после 2026-07-09.
 
 ## 2026-07-06 Bird Yaw Latch And Motion Sync Takeoff/Land
 

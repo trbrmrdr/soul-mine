@@ -10,6 +10,7 @@ import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldFie
 import { CustomPlaneGeometry, type CustomPlaneTransitionEdge } from "./CustomPlaneGeometry";
 
 type MorphMeshHeroLike = unknown;
+type MorphMeshSurfaceDisplayMode = "flat" | "wireframe" | "hidden";
 
 export class MorphMesh extends THREE.Group {
     get shaderMat() {
@@ -38,6 +39,8 @@ export class MorphMesh extends THREE.Group {
         surface: normalizeMorphMeshSurfaceConfig(null),
         shaderMat: {
             dTime: -1,
+            display: "flat" as MorphMeshSurfaceDisplayMode,
+            opacity: 1,
             wirframe: false,
             diffuse: '#1978d1',
             roughness: 0.5,
@@ -60,6 +63,7 @@ export class MorphMesh extends THREE.Group {
 
      saveConfig() {
         this._normalizeSurfaceConfigInPlace();
+        this._normalizeShaderConfigInPlace();
         options.Set('morphMesh_config', this.config);
     }
 
@@ -71,6 +75,26 @@ export class MorphMesh extends THREE.Group {
 
     private _normalizeSurfaceConfigInPlace(surface = this.config.surface) {
         Object.assign(this.config.surface, normalizeMorphMeshSurfaceConfig(surface));
+    }
+
+    private _normalizeShaderConfigInPlace() {
+        const shader = this.config.shaderMat as any;
+        const display = shader.display;
+        if (display !== "flat" && display !== "wireframe" && display !== "hidden") {
+            shader.display = shader.wirframe === true ? "wireframe" : "flat";
+        }
+        shader.opacity = Math.max(0, Math.min(1, Number(shader.opacity ?? 1)));
+        shader.wirframe = shader.display === "wireframe";
+    }
+
+    private _getSurfaceDisplayMode(): MorphMeshSurfaceDisplayMode {
+        this._normalizeShaderConfigInPlace();
+        return this.config.shaderMat.display as MorphMeshSurfaceDisplayMode;
+    }
+
+    private _getSurfaceOpacity() {
+        this._normalizeShaderConfigInPlace();
+        return this.config.shaderMat.opacity;
     }
 
     private _applyStoredConfigInPlace(storedConfig: any) {
@@ -88,6 +112,7 @@ export class MorphMesh extends THREE.Group {
             nextShaderConfig.speed?.y ?? speed.y
         );
         this.config.shaderMat.speed = speed;
+        this._normalizeShaderConfigInPlace();
     }
 
 
@@ -272,7 +297,7 @@ export class MorphMesh extends THREE.Group {
                 const material = this._createSurfaceMaterial(geometry.normalStep.clone(), fieldOffset);
                 const sectorMesh = new Mesh(geometry, material);
                 sectorMesh.position.set(fieldOffset.x, 0, fieldOffset.y);
-                sectorMesh.visible = this.config.enable;
+                sectorMesh.visible = this.config.enable && this._getSurfaceDisplayMode() !== "hidden" && this._getSurfaceOpacity() > 0;
 
                 this._surfaceMeshes.push(sectorMesh);
                 this._surfaceMaterials.push(material);
@@ -317,6 +342,7 @@ export class MorphMesh extends THREE.Group {
 
     private _createSurfaceMaterial(normalSampleStep: Vector2, meshFieldOffset: Vector2) {
         const shader = this.config.shaderMat;
+        const opacity = this._getSurfaceOpacity();
 
         const uniforms = {
             ...THREE.UniformsUtils.clone(THREE.ShaderLib.physical.uniforms),
@@ -356,7 +382,10 @@ export class MorphMesh extends THREE.Group {
         return new ShaderMaterial({
             lights: true,
             side: THREE.DoubleSide,
-            wireframe: shader.wirframe === true,
+            wireframe: this._getSurfaceDisplayMode() === "wireframe",
+            transparent: opacity < 1,
+            opacity,
+            depthWrite: opacity >= 1,
             defines: {
                 STANDARD: '',
                 PHYSICAL: '',
@@ -411,8 +440,9 @@ vec2 getSurfaceNormalStep() {
     }
 
     private _setMeshesVisible(value: boolean) {
+        const visible = value && this._getSurfaceDisplayMode() !== "hidden" && this._getSurfaceOpacity() > 0;
         this._surfaceMeshes.forEach(mesh => {
-            mesh.visible = value;
+            mesh.visible = visible;
         });
     }
 
@@ -423,7 +453,8 @@ vec2 getSurfaceNormalStep() {
     private _getMaterialConfigKey() {
         const shader = this.config.shaderMat;
         return [
-            shader.wirframe ? 1 : 0,
+            this._getSurfaceDisplayMode(),
+            this._getSurfaceOpacity().toFixed(6),
             shader.diffuse,
             shader.roughness.toFixed(6),
             shader.metalness.toFixed(6),
@@ -442,13 +473,31 @@ vec2 getSurfaceNormalStep() {
         const nextKey = this._getMaterialConfigKey();
         if (!force && !this._materialConfigDirty && this._lastMaterialConfigKey === nextKey) return;
 
+        const displayMode = this._getSurfaceDisplayMode();
+        const opacity = this._getSurfaceOpacity();
+        const wireframe = displayMode === "wireframe";
+        const transparent = opacity < 1;
+        const depthWrite = opacity >= 1;
         this._forEachSurfaceMaterial(material => {
-            if (material.wireframe !== this.config.shaderMat.wirframe) {
-                material.wireframe = this.config.shaderMat.wirframe;
+            if (material.wireframe !== wireframe) {
+                material.wireframe = wireframe;
+                material.needsUpdate = true;
+            }
+            if (material.transparent !== transparent) {
+                material.transparent = transparent;
+                material.needsUpdate = true;
+            }
+            if (material.depthWrite !== depthWrite) {
+                material.depthWrite = depthWrite;
+                material.needsUpdate = true;
+            }
+            if (material.opacity !== opacity) {
+                material.opacity = opacity;
                 material.needsUpdate = true;
             }
 
             const uniforms = material.uniforms;
+            if (uniforms.opacity) uniforms.opacity.value = opacity;
             uniforms.diffuse.value.set(this.config.shaderMat.diffuse);
             uniforms.roughness.value = this.config.shaderMat.roughness;
             if (uniforms.metalness) uniforms.metalness.value = this.config.shaderMat.metalness;
@@ -641,8 +690,8 @@ vec2 getSurfaceNormalStep() {
         }
 
         this._ensureSurfaceLayout();
-        this._setMeshesVisible(true);
         this._applyShaderConfigToMaterials();
+        this._setMeshesVisible(true);
         this.worldField.updateSurfaceTexture();
         this._forEachSurfaceMaterial(material => {
             this.worldField.bindMaterialUniforms(material);
@@ -679,11 +728,14 @@ vec2 getSurfaceNormalStep() {
         });
 
         const updateMaterialOnly = () => {
+            this._normalizeShaderConfigInPlace();
             this._materialConfigDirty = true;
             this._applyShaderConfigToMaterials();
+            this._setMeshesVisible(this.config.enable);
             this.saveConfig();
         };
         const updateWorldRuntime = () => {
+            this._normalizeShaderConfigInPlace();
             const prevSpeed = this.worldField.speed.clone();
             this._preserveFieldPhaseOnSpeedChange(
                 prevSpeed,
@@ -698,6 +750,7 @@ vec2 getSurfaceNormalStep() {
             this.saveConfig();
         };
         const rebuildSurfaceGeometry = () => {
+            this._normalizeShaderConfigInPlace();
             this._warnIfWorldFieldWindowTooSmall();
             this._surfaceDirty = true;
             if (!this.config.enable) {
@@ -717,7 +770,15 @@ vec2 getSurfaceNormalStep() {
             this.setEnabled(this.config.enable);
             this.saveConfig();
         });
-        folderWaver.addInput(this.config.shaderMat, 'wirframe').on('change', updateMaterialOnly);
+        folderWaver.addInput(this.config.shaderMat, 'display', {
+            label: "display",
+            options: {
+                flat: "flat",
+                wireframe: "wireframe",
+                hidden: "hidden",
+            },
+        }).on('change', updateMaterialOnly);
+        folderWaver.addInput(this.config.shaderMat, 'opacity', { label: 'opacity', min: 0, max: 1, step: 0.01 }).on('change', updateMaterialOnly);
 
         folderWaver.addInput(this.config.surface, 'ch_size', { label: "ch_size", min: 1, max: 31, step: 2 }).on('change', rebuildSurfaceGeometry);
         folderWaver.addInput(this.config.surface, 'ch_size_c', { label: "ch_size_c", min: 1, max: 31, step: 2 }).on('change', rebuildSurfaceGeometry);
@@ -739,11 +800,15 @@ vec2 getSurfaceNormalStep() {
             items: [
                 {
                     name: "enable",
-                    desc: "Включает или скрывает всю поверхность MorphMesh.",
+                    desc: "Включает runtime поверхности. Если выключить, MorphMesh освобождает поверхность и surface texture.",
                 },
                 {
-                    name: "wirframe",
-                    desc: "Показывает материал поверхности в wireframe для отладки сетки.",
+                    name: "display",
+                    desc: "flat показывает закрашенную поверхность, wireframe показывает сетку, hidden оставляет поле активным, но не рисует поверхность.",
+                },
+                {
+                    name: "opacity",
+                    desc: "Прозрачность поверхности в режимах flat/wireframe. Значение 0 также скрывает mesh, не выключая поле.",
                 },
                 {
                     name: "ch_size",

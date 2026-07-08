@@ -1,6 +1,8 @@
 import type { CloudFieldConfig } from "../../Components/CloudField/CloudFieldConfig";
 
-export const SKY_LAYERS_LAB_SEED_VERSION = 4;
+// v9: дефолтный режим лаборатории - source_world (игровые облака поверх сцены),
+// source_reference остаётся отдельным preset "reference 1:1".
+export const SKY_LAYERS_LAB_SEED_VERSION = 9;
 
 export const SUN_FLYE_BIRD_WORLD_CHUNK_CONFIG = {
     enabled: true,
@@ -19,10 +21,10 @@ export const SUN_FLYE_BIRD_CLOUD_FIELD_CONFIG: Partial<CloudFieldConfig> = {
     enabled: false,
     mesh_enabled: false,
     screen_enabled: true,
-    screen_mode: "source_reference",
-    screen_quality: "high",
-    screen_scale: 1,
-    screen_steps: 150,
+    screen_mode: "source_world",
+    screen_quality: "medium",
+    screen_scale: 0.5,
+    screen_steps: 72,
     screen_far: 120,
     screen_warp: 1.35,
     screen_detail: 0.86,
@@ -36,7 +38,14 @@ export const SUN_FLYE_BIRD_CLOUD_FIELD_CONFIG: Partial<CloudFieldConfig> = {
     screen_edge_fix: 0.06,
     screen_open_sky: 0.58,
     screen_height_softness: 0.52,
+    screen_mood: 0.58,
+    screen_exposure: 1,
+    screen_wind_dir: -33,
     screen_debug_view: "final",
+    ref_mouse_x: 0,
+    ref_mouse_y: 0.58,
+    ref_time_scale: 1,
+    ref_pause: false,
     preview_enabled: true,
     chunk_window: 13,
     chunk_resolution: 5,

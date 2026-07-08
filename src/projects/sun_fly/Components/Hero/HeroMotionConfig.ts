@@ -57,6 +57,10 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
                 hold_t: 0.22,
                 grace_t: 0.85,
                 decay_t: 1.15,
+                post_jump_settle_enable: true,
+                post_jump_settle_t: 0.36,
+                post_jump_settle_k: 0.85,
+                post_jump_settle_gap: 0.055,
                 decay_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
                 decay_curve_preset: "ease_in_out",
             },
@@ -71,6 +75,9 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
                 vertical_deadzone: 0.18,
                 vertical_power: 0.75,
                 view_forward_k: 1,
+                fall_guard_enable: true,
+                fall_guard_k: 0.65,
+                fall_recover_t: 0.35,
                 vertical_t: 0.18,
                 ground_takeoff_h: 0.18,
             },
@@ -327,6 +334,12 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
             if (support.hold_t != null) conf.motion.air_support.hold_t = Number(support.hold_t);
             if (support.grace_t != null) conf.motion.air_support.grace_t = Number(support.grace_t);
             if (support.decay_t != null) conf.motion.air_support.decay_t = Number(support.decay_t);
+            if (support.post_jump_settle_enable != null) {
+                conf.motion.air_support.post_jump_settle_enable = support.post_jump_settle_enable === true;
+            }
+            if (support.post_jump_settle_t != null) conf.motion.air_support.post_jump_settle_t = Number(support.post_jump_settle_t);
+            if (support.post_jump_settle_k != null) conf.motion.air_support.post_jump_settle_k = Number(support.post_jump_settle_k);
+            if (support.post_jump_settle_gap != null) conf.motion.air_support.post_jump_settle_gap = Number(support.post_jump_settle_gap);
             if (support.decay_curve != null) conf.motion.air_support.decay_curve = curveFromUnknown(support.decay_curve, conf.motion.air_support.decay_curve);
             if (support.decay_curve_preset != null) {
                 conf.motion.air_support.decay_curve_preset = normalizePreset(support.decay_curve_preset);
@@ -355,6 +368,9 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
             if (control.vertical_deadzone != null) conf.motion.control.vertical_deadzone = Number(control.vertical_deadzone);
             if (control.vertical_power != null) conf.motion.control.vertical_power = Number(control.vertical_power);
             if (control.view_forward_k != null) conf.motion.control.view_forward_k = Number(control.view_forward_k);
+            if (control.fall_guard_enable != null) conf.motion.control.fall_guard_enable = control.fall_guard_enable === true;
+            if (control.fall_guard_k != null) conf.motion.control.fall_guard_k = Number(control.fall_guard_k);
+            if (control.fall_recover_t != null) conf.motion.control.fall_recover_t = Number(control.fall_recover_t);
             if (control.vertical_t != null) conf.motion.control.vertical_t = Number(control.vertical_t);
             if (control.ground_takeoff_h != null) conf.motion.control.ground_takeoff_h = Number(control.ground_takeoff_h);
         }
@@ -794,6 +810,10 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.motion.air_support.hold_t = Math.max(0.01, readNumber(conf.motion.air_support.hold_t, 0.22));
     conf.motion.air_support.grace_t = Math.max(0, readNumber(conf.motion.air_support.grace_t, 0.85));
     conf.motion.air_support.decay_t = Math.max(0.01, readNumber(conf.motion.air_support.decay_t, 1.15));
+    conf.motion.air_support.post_jump_settle_enable = conf.motion.air_support.post_jump_settle_enable !== false;
+    conf.motion.air_support.post_jump_settle_t = Math.max(0.001, readNumber(conf.motion.air_support.post_jump_settle_t, 0.36));
+    conf.motion.air_support.post_jump_settle_k = clamp01(readNumber(conf.motion.air_support.post_jump_settle_k, 0.85));
+    conf.motion.air_support.post_jump_settle_gap = Math.max(0, readNumber(conf.motion.air_support.post_jump_settle_gap, 0.055));
     normalizeCurveConfig(conf.motion.air_support as unknown as Record<string, any>, "decay_curve", "decay_curve_preset", CURVE_PRESETS.ease_in_out);
     conf.motion.camera = conf.motion.camera ?? createHeroMotionDefaultConfig().motion.camera;
     conf.motion.camera.jump_t = Math.max(0.001, readNumber(conf.motion.camera.jump_t, 0.18));
@@ -805,6 +825,9 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.motion.control.vertical_deadzone = clamp01(readNumber(conf.motion.control.vertical_deadzone, 0.18));
     conf.motion.control.vertical_power = Math.max(0, readNumber(conf.motion.control.vertical_power, 0.75));
     conf.motion.control.view_forward_k = Math.max(0, readNumber(conf.motion.control.view_forward_k, 1));
+    conf.motion.control.fall_guard_enable = conf.motion.control.fall_guard_enable !== false;
+    conf.motion.control.fall_guard_k = clamp01(readNumber(conf.motion.control.fall_guard_k, 0.65));
+    conf.motion.control.fall_recover_t = Math.max(0.001, readNumber(conf.motion.control.fall_recover_t, 0.35));
     conf.motion.control.vertical_t = Math.max(0.001, readNumber(conf.motion.control.vertical_t, 0.18));
     conf.motion.control.ground_takeoff_h = Math.max(0, readNumber(conf.motion.control.ground_takeoff_h, 0.18));
     conf.field.controller = normalizeFieldControllerMode(conf.field?.controller);

@@ -28,13 +28,16 @@ import {
 	GRASS_APPEARANCE_INFO,
 	GRASS_DEBUG_INFO_MONITORS,
 	GRASS_DENSITY_INFO,
+	GRASS_DENSITY_MONITORS,
 	GRASS_FIELD_INFO,
 	GRASS_INTERACTION_INFO,
 	GRASS_OUTLINE_INFO,
+	GRASS_RENDER_MODES_INFO,
 	GRASS_RESPONSE_GRAPH_MONITORS,
 	GRASS_ROOT_INFO,
 	GRASS_SHAPE_INFO,
 	GRASS_SHAPE_GRAPH_MONITORS,
+	GRASS_WIND_GLOW_INFO,
 	GRASS_WIND_INTERNALS_INFO,
 } from "./GrassGuiMeta";
 
@@ -64,6 +67,7 @@ export default class Grass extends Group {
 		const nextTree = next.tree;
 		const outline = tree.outline;
 		const animation = tree.animation;
+		const windGlow = tree.wind_glow ?? nextTree.wind_glow;
 		const interaction = tree.interaction;
 		const interactionApplication = interaction.application;
 		const interactionPreview = interaction.preview;
@@ -73,6 +77,8 @@ export default class Grass extends Group {
 		tree.outline = outline;
 		Object.assign(animation, nextTree.animation);
 		tree.animation = animation;
+		Object.assign(windGlow, nextTree.wind_glow);
+		tree.wind_glow = windGlow;
 		Object.assign(interactionApplication, nextTree.interaction.application);
 		Object.assign(interactionPreview, nextTree.interaction.preview);
 		Object.assign(interaction, nextTree.interaction);
@@ -109,6 +115,7 @@ export default class Grass extends Group {
 	private _layoutKey = "";
 	private _interactionField: GrassInteractionField;
 	private _interactionShapeInfoFolder: FolderApi | null = null;
+	private _densityMonitor = { density_c: 0, density_out: 0, density_k: 0 };
 
 	initGUI() {
 		var gui = Grass.guiFolder = options.gui.addFolder({
@@ -131,42 +138,44 @@ export default class Grass extends Group {
 		});
 		addConfigDescriptionList({ folder: gui, expanded: false, items: GRASS_ROOT_INFO });
 
-		const shapeFolder = gui.addFolder({
-			title: "Shape",
+		const bladeRenderFolder = gui.addFolder({
+			title: "Blade Render",
 			expanded: false
 		});
-		shapeFolder.addInput(this.config.tree, "ch_size", { label: "ch_size", min: 1, max: 31, step: 2 }).on('change', () => {
+		bladeRenderFolder.addInput(this.config.tree, "ch_size", { label: "ch_size", min: 1, max: 31, step: 2 }).on('change', () => {
 			this.config.tree.ch_size = normalizeChSize(this.config.tree.ch_size, 1);
 			this.saveConfig();
 			this._layoutKey = "";
 		});
-		shapeFolder.addInput(this.config.tree, "ch_size_c", { label: "ch_size_c", min: 1, max: 31, step: 2 }).on('change', () => {
+		bladeRenderFolder.addInput(this.config.tree, "ch_size_c", { label: "ch_size_c", min: 1, max: 31, step: 2 }).on('change', () => {
 			this.config.tree.ch_size_c = normalizeChSize(this.config.tree.ch_size_c, 1);
 			this.saveConfig();
 			this._layoutKey = "";
 		});
-		shapeFolder.addInput(this.config.tree, "w", { label: "width", min: 0, max: 0.05, step: 0.0001 }).on('change', (ev) => {
+		bladeRenderFolder.addInput(this.config.tree, "w", { label: "blade_w", min: 0, max: 0.05, step: 0.0001 }).on('change', (ev) => {
 			this.saveConfig()
 			this.changeSizeWeed();
 		})
 
 
-		shapeFolder.addInput(this.config.tree, "h", { label: "height", min: 0, max: 2, step: 0.01 }).on('change', (ev) => {
+		bladeRenderFolder.addInput(this.config.tree, "h", { label: "blade_h", min: 0, max: 2, step: 0.01 }).on('change', (ev) => {
 			this.saveConfig();
 			this.changeSizeWeed();
 		})
-		addConfigDescriptionList({ folder: shapeFolder, expanded: false, items: GRASS_SHAPE_INFO });
+		bladeRenderFolder.addInput(this.config.tree, 'fill', { label: 'fill' }).on('change', () => { this.saveConfig(); });
+		bladeRenderFolder.addInput(this.config.tree, 'color_b', { label: 'bottom' }).on('change', () => { this.saveConfig(); });
+		bladeRenderFolder.addInput(this.config.tree, 'color_t', { label: 'top' }).on('change', () => { this.saveConfig(); });
+		addConfigDescriptionList({ folder: bladeRenderFolder, expanded: false, items: [
+			...GRASS_SHAPE_INFO,
+			...GRASS_APPEARANCE_INFO,
+		] });
 
-		const appearanceFolder = gui.addFolder({
-			title: "Appearance",
+		const renderModesFolder = gui.addFolder({
+			title: "Render Modes",
 			expanded: false
 		});
-		appearanceFolder.addInput(this.config.tree, 'fill', { label: 'fill' }).on('change', () => { this.saveConfig(); });
-		appearanceFolder.addInput(this.config.tree, 'color_b', { label: 'bottom' }).on('change', () => { this.saveConfig(); });
-		appearanceFolder.addInput(this.config.tree, 'color_t', { label: 'top' }).on('change', () => { this.saveConfig(); });
-		addConfigDescriptionList({ folder: appearanceFolder, expanded: false, items: GRASS_APPEARANCE_INFO });
-
-		const outlineFolder = gui.addFolder({
+		addConfigDescriptionList({ folder: renderModesFolder, expanded: false, items: GRASS_RENDER_MODES_INFO });
+		const outlineFolder = renderModesFolder.addFolder({
 			title: "Outline",
 			expanded: false
 		});
@@ -179,8 +188,8 @@ export default class Grass extends Group {
 		outlineFolder.addInput(this.config.tree.outline, 'glowColor', { label: 'glow' }).on('change', () => { this.saveConfig(); });
 		addConfigDescriptionList({ folder: outlineFolder, expanded: false, items: GRASS_OUTLINE_INFO });
 
-		const animationFolder = gui.addFolder({
-			title: "Color Animation",
+		const animationFolder = renderModesFolder.addFolder({
+			title: "Color Pulse",
 			expanded: false
 		});
 		animationFolder.addInput(this.config.tree.animation, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
@@ -207,12 +216,41 @@ export default class Grass extends Group {
 		});
 		addConfigDescriptionList({ folder: animationFolder, expanded: false, items: GRASS_ANIMATION_INFO });
 
+		const windGlowFolder = renderModesFolder.addFolder({
+			title: "Wind Glow",
+			expanded: false
+		});
+		windGlowFolder.addInput(this.config.tree.wind_glow, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
+		windGlowFolder.addInput(this.config.tree.wind_glow, 'down_color', { label: 'down' }).on('change', () => { this.saveConfig(); });
+		windGlowFolder.addInput(this.config.tree.wind_glow, 'up_color', { label: 'up' }).on('change', () => { this.saveConfig(); });
+		windGlowFolder.addInput(this.config.tree.wind_glow, 'mix', { label: 'mix', min: 0, max: 1, step: 0.001 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		windGlowFolder.addInput(this.config.tree.wind_glow, 'threshold', { label: 'threshold', min: 0, max: 0.25, step: 0.001 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		windGlowFolder.addInput(this.config.tree.wind_glow, 'softness', { label: 'soft', min: 0.001, max: 0.25, step: 0.001 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		windGlowFolder.addInput(this.config.tree.wind_glow, 'echo', { label: 'echo', min: 0.001, max: 2, step: 0.001 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		windGlowFolder.addInput(this.config.tree.wind_glow, 'tip_start', { label: 'tip', min: 0, max: 0.98, step: 0.001 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		addConfigDescriptionList({ folder: windGlowFolder, expanded: false, items: GRASS_WIND_GLOW_INFO });
+
 		const interactionFolder = gui.addFolder({
 			title: "Interaction",
 			expanded: false
 		});
 		const interactionSpaceFolder = interactionFolder.addFolder({ title: "Space", expanded: false });
-		const interactionShapeFolder = interactionFolder.addFolder({ title: "Legacy Contact", expanded: false });
+		const interactionShapeFolder = interactionFolder.addFolder({ title: "Manual Legacy", expanded: false });
 		const interactionActorFolder = interactionFolder.addFolder({ title: "Actor Auto", expanded: false });
 		const interactionResponseFolder = interactionFolder.addFolder({ title: "Timing", expanded: false });
 		const interactionApplicationFolder = interactionFolder.addFolder({ title: "Bend Application", expanded: false });
@@ -220,9 +258,11 @@ export default class Grass extends Group {
 		const trail = this.config.tree.interaction;
 		const trailApplication = trail.application;
 		const trailPreview = trail.preview;
+		let syncInteractionModeFolders = () => {};
 		const saveTrail = () => {
 			this._normalizeConfig();
 			this.saveConfig();
+			syncInteractionModeFolders();
 		};
 		interactionFolder.addInput(trail, 'enabled', { label: 'enable' }).on('change', saveTrail);
 		interactionFolder.addInput(trail, 'mode', {
@@ -287,11 +327,10 @@ export default class Grass extends Group {
 		interactionApplicationFolder.addInput(trailApplication, 'mix_override', { label: 'mix', min: GRASS_TRAIL_LIMITS.applicationMix.min, max: GRASS_TRAIL_LIMITS.applicationMix.max, step: GRASS_TRAIL_LIMITS.applicationMix.step }).on('change', saveTrail);
 		interactionApplicationFolder.addInput(trailApplication, 'trail_only', { label: 'trail_only' }).on('change', saveTrail);
 		addConfigDescriptionList({ folder: interactionApplicationFolder, expanded: false, items: GRASS_INTERACTION_INFO.application });
-		interactionDebugFolder.addInput(trailPreview, 'enabled', { label: 'debug' }).on('change', saveTrail);
-		interactionDebugFolder.addInput(trailPreview, 'height', { label: 'p_height', min: GRASS_TRAIL_LIMITS.previewHeight.min, max: GRASS_TRAIL_LIMITS.previewHeight.max, step: GRASS_TRAIL_LIMITS.previewHeight.step }).on('change', saveTrail);
-		interactionDebugFolder.addInput(trailPreview, 'opacity', { label: 'p_opacity', min: GRASS_TRAIL_LIMITS.previewOpacity.min, max: GRASS_TRAIL_LIMITS.previewOpacity.max, step: GRASS_TRAIL_LIMITS.previewOpacity.step }).on('change', saveTrail);
+		interactionDebugFolder.addInput(trailPreview, 'height', { label: 'plane_h', min: GRASS_TRAIL_LIMITS.previewHeight.min, max: GRASS_TRAIL_LIMITS.previewHeight.max, step: GRASS_TRAIL_LIMITS.previewHeight.step }).on('change', saveTrail);
+		interactionDebugFolder.addInput(trailPreview, 'opacity', { label: 'opacity', min: GRASS_TRAIL_LIMITS.previewOpacity.min, max: GRASS_TRAIL_LIMITS.previewOpacity.max, step: GRASS_TRAIL_LIMITS.previewOpacity.step }).on('change', saveTrail);
 		interactionDebugFolder.addInput(trailPreview, 'mode', {
-			label: 'p_mode',
+			label: 'view',
 				options: {
 					applied: "applied",
 					direction: "direction",
@@ -308,23 +347,25 @@ export default class Grass extends Group {
 			model: this._interactionField.debugState,
 			monitors: GRASS_DEBUG_INFO_MONITORS,
 		});
-		addConfigDebugToggle({
-			folder: interactionDebugFolder,
-			model: trailPreview as unknown as Record<string, any>,
-			key: "enabled",
-			title: "D",
-			tooltip: "Grass interaction preview",
-			onChange: saveTrail,
-		});
+		syncInteractionModeFolders = () => {
+			const isActorMode = trail.mode === "actor";
+			interactionShapeFolder.disabled = isActorMode;
+			interactionActorFolder.disabled = !isActorMode;
+		};
+		syncInteractionModeFolders();
 
-		const fieldFolder = gui.addFolder({ title: "Field Follow", expanded: false });
+		const fieldFolder = gui.addFolder({ title: "Advanced / World Follow", expanded: false });
 		fieldFolder.addInput(this.config.tree, 'flowMul', { label: "flow_follow", min: 0, max: 5, step: 0.001 }).on('change', () => { this.saveConfig(); });
 		addConfigDescriptionList({ folder: fieldFolder, expanded: false, items: GRASS_FIELD_INFO });
 
 		const windInternalsFolder = gui.addFolder({ title: "Grass Wind", expanded: false });
-		windInternalsFolder.addInput(this.config.tree, 'uTest_1', { label: "time_scale" }).on('change', () => { this.saveConfig(); });
-		windInternalsFolder.addInput(this.config.tree, 'uTest_2', { label: "noise_bias" }).on('change', () => { this.saveConfig(); });
-		windInternalsFolder.addInput(this.config.tree, 'uTest_3', { label: "wind_amp" }).on('change', () => { this.saveConfig(); });
+		windInternalsFolder.addInput(this.config.tree, 'uTest_1', { label: "wind_speed" }).on('change', () => { this.saveConfig(); });
+		windInternalsFolder.addInput(this.config.tree, 'wind_wave_scale', { label: "wind_wave", min: 0.02, max: 8, step: 0.001 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		windInternalsFolder.addInput(this.config.tree, 'uTest_2', { label: "wind_noise" }).on('change', () => { this.saveConfig(); });
+		windInternalsFolder.addInput(this.config.tree, 'uTest_3', { label: "wind_strength" }).on('change', () => { this.saveConfig(); });
 		addConfigDescriptionList({ folder: windInternalsFolder, expanded: false, items: GRASS_WIND_INTERNALS_INFO });
 
 		const densityFolder = gui.addFolder({ title: "Density", expanded: false });
@@ -338,7 +379,17 @@ export default class Grass extends Group {
 			this.saveConfig();
 			this._layoutKey = "";
 		})
-		addConfigDescriptionList({ folder: densityFolder, expanded: false, items: GRASS_DENSITY_INFO });
+		densityFolder.addInput(this.config.tree, "border_blend", { label: "border_blend", min: 0, max: 0.5, step: 0.001 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		})
+		addConfigDescriptionList({
+			folder: densityFolder,
+			expanded: false,
+			items: GRASS_DENSITY_INFO,
+			model: this._densityMonitor,
+			monitors: GRASS_DENSITY_MONITORS,
+		});
 
 	}
 
@@ -568,6 +619,8 @@ export default class Grass extends Group {
 					uMeshFieldOffset: { value: new Vector2() },
 				} as WorldFieldHeightTextureUniforms),
 				uGrassWindowSize: { value: nextSpawnWidth },
+				uCenterHalf: { value: centerHalf },
+				uBorderBlend: { value: 0 },
 
 				map: { value: addTexture("grass/weed", "./assets/grass/weed.png") },
 				alphaMap: { value: addTexture("grass/weed_alpha", "./assets/grass/weed_alpha.png") },
@@ -591,6 +644,14 @@ export default class Grass extends Group {
 				uAnimationPause: { value: this.config.tree.animation.pause },
 				uAnimationSoftness: { value: this.config.tree.animation.softness },
 				uAnimationScatter: { value: this.config.tree.animation.scatter },
+				uWindGlowEnabled: { value: this.config.tree.wind_glow.enabled ? 1 : 0 },
+				uWindGlowDownColor: { value: hexToVec4Color(this.config.tree.wind_glow.down_color) },
+				uWindGlowUpColor: { value: hexToVec4Color(this.config.tree.wind_glow.up_color) },
+				uWindGlowMix: { value: this.config.tree.wind_glow.mix },
+				uWindGlowThreshold: { value: this.config.tree.wind_glow.threshold },
+				uWindGlowSoftness: { value: this.config.tree.wind_glow.softness },
+				uWindGlowEcho: { value: this.config.tree.wind_glow.echo },
+				uWindGlowTipStart: { value: this.config.tree.wind_glow.tip_start },
 					uInteractionMap: { value: this._interactionField.texture },
 					uInteractionTexelSize: { value: new Vector2(1, 1) },
 				uInteractionEnabled: { value: this.config.tree.interaction.enabled ? 1 : 0 },
@@ -605,6 +666,7 @@ export default class Grass extends Group {
 				uTest_1: { value: this.config.tree.uTest_1 },
 				uTest_2: { value: this.config.tree.uTest_2 },
 				uTest_3: { value: this.config.tree.uTest_3 },
+				uWindWaveScale: { value: this.config.tree.wind_wave_scale },
 			},
 			vertexShader: `
 
@@ -664,15 +726,23 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		);
 	}
 
-	private _getGrassMaxDensity(windowWidth: number, centerWidth: number) {
+	private _getZoneDensities(windowWidth: number, centerWidth: number) {
 		const safeWindowWidth = Math.max(0.0001, Number(windowWidth) || 0.0001);
 		const safeCenterWidth = Math.min(safeWindowWidth, Math.max(0.0001, Number(centerWidth) || 0.0001));
 		const centerArea = Math.max(0.0001, safeCenterWidth * safeCenterWidth);
 		const fullArea = Math.max(0.0001, safeWindowWidth * safeWindowWidth);
 		const outerArea = Math.max(0.0001, fullArea - centerArea);
-		const centerDensity = this.config.tree.prt_grass / centerArea;
-		const outerDensity = this.config.tree.prt_grass_out / outerArea;
-		return Math.max(centerDensity, outerDensity);
+		const hasOuterRing = safeCenterWidth < safeWindowWidth - 0.0001;
+		return {
+			center: this.config.tree.prt_grass / centerArea,
+			outer: hasOuterRing ? this.config.tree.prt_grass_out / outerArea : 0,
+			hasOuterRing,
+		};
+	}
+
+	private _getGrassMaxDensity(windowWidth: number, centerWidth: number) {
+		const densities = this._getZoneDensities(windowWidth, centerWidth);
+		return Math.max(densities.center, densities.outer);
 	}
 
 	private _getInteractionThin(windowWidth: number, centerWidth: number) {
@@ -811,6 +881,14 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		this.green_mat.uniforms.uAnimationPause.value = this.config.tree.animation.pause;
 		this.green_mat.uniforms.uAnimationSoftness.value = this.config.tree.animation.softness;
 		this.green_mat.uniforms.uAnimationScatter.value = this.config.tree.animation.scatter;
+		this.green_mat.uniforms.uWindGlowEnabled.value = this.config.tree.wind_glow.enabled ? 1 : 0;
+		this.green_mat.uniforms.uWindGlowDownColor.value = hexToVec4Color(this.config.tree.wind_glow.down_color);
+		this.green_mat.uniforms.uWindGlowUpColor.value = hexToVec4Color(this.config.tree.wind_glow.up_color);
+		this.green_mat.uniforms.uWindGlowMix.value = this.config.tree.wind_glow.mix;
+		this.green_mat.uniforms.uWindGlowThreshold.value = this.config.tree.wind_glow.threshold;
+		this.green_mat.uniforms.uWindGlowSoftness.value = this.config.tree.wind_glow.softness;
+		this.green_mat.uniforms.uWindGlowEcho.value = this.config.tree.wind_glow.echo;
+		this.green_mat.uniforms.uWindGlowTipStart.value = this.config.tree.wind_glow.tip_start;
 		this.green_mat.uniforms.uInteractionMap.value = this._interactionField.texture;
 		this.green_mat.uniforms.uInteractionEnabled.value = this.config.tree.interaction.enabled ? 1 : 0;
 		this.green_mat.uniforms.uInteractionMaxTilt.value = this.config.tree.interaction.tilt;
@@ -824,9 +902,18 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		this.green_mat.uniforms.uTest_1.value = this.config.tree.uTest_1;
 		this.green_mat.uniforms.uTest_2.value = this.config.tree.uTest_2;
 		this.green_mat.uniforms.uTest_3.value = this.config.tree.uTest_3;
+		this.green_mat.uniforms.uWindWaveScale.value = this.config.tree.wind_wave_scale;
 
 		this.green_mat.uniforms._h.value = this.config.tree.h;
 		this.green_mat.uniforms.uGrassWindowSize.value = nextSpawnWidth;
+		const zoneDensities = this._getZoneDensities(nextSpawnWidth, nextCenterSpawnWidth);
+		this._densityMonitor.density_c = zoneDensities.center;
+		this._densityMonitor.density_out = zoneDensities.outer;
+		this._densityMonitor.density_k = zoneDensities.outer > 0.0001 ? zoneDensities.center / zoneDensities.outer : 0;
+		this.green_mat.uniforms.uCenterHalf.value = Math.min(nextSpawnWidth, nextCenterSpawnWidth) * 0.5;
+		this.green_mat.uniforms.uBorderBlend.value = zoneDensities.hasOuterRing
+			? this.config.tree.border_blend * nextCenterSpawnWidth
+			: 0;
 		// this.time += 1 / 100;
 		// this.green_mat.uniforms.time.value = this.time;
 

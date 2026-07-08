@@ -136,12 +136,16 @@ User Orbit
 - `focus.y_deadzone` - мёртвая зона вертикального фокуса без self-сигнала.
 - `focus.vertical_signal_t` - сглаживание входной вертикальной скорости перед lookAt-реакцией.
 - `focus.vertical_t / vertical_hold_t / vertical_release_t / vertical_curve` - вход, удержание и мягкое отпускание реакции lookAt на вертикальную скорость.
-- `zoom_t` - сглаживание wheel zoom: `radius` становится целью, а фактический orbit anchor мягко догоняет её.
-- `orbit_input.enable / yaw_t / pitch_t` - опциональное сглаживание ручного поворота камеры. При `enable=false` yaw/pitch работают как раньше.
+- `zoom_t` - сглаживание zoom: `radius` становится целью, а фактический orbit anchor мягко догоняет её.
+- `zoom_input.sensitivity` - чувствительность wheel/trackpad zoom. Маленькие trackpad-движения больше не превращаются в полный шаг radius.
+- `zoom_input.pinch_k` - множитель pinch-жеста на touch/iPhone поверх общей sensitivity.
+- `orbit_input.enable / mode / yaw_t / pitch_t` - опциональное сглаживание ручного поворота камеры. `mode=TOUCH_ONLY` включает слой только на iPhone/touch-устройствах, чтобы на Mac можно было оставить прямое управление.
 - `collision_response_t` - скорость реакции самой collision-камеры на новый safe target; хранится как offset от focus, чтобы не тормозить движение героя.
 - `cam_curve` и `collision_response_curve` - legacy-конфиги, сейчас не показываются в GUI и не управляют runtime.
 - `collision_adopt_t` - линейное время принятия safe-орбиты внутренним `orbit anchor`; пользовательские `radius/yaw/pitch` обновляются от anchor только при явном ручном вводе камеры.
-- `jump.enable` - опциональный Jump grip для прыжка. Он добавляет единый Y-offset к `cameraFocus` и `lookAtFocus`, чтобы камера мягко держала героя в кадре при резком подлёте. При `enable=false` полностью выключен.
+- `jump.enable` - опциональный Jump grip для прыжка. При `enable=false` полностью выключен и не влияет на старую камеру.
+- `jump.follow_k`, `jump.y_max`, `jump.in_t` - группа `Lift`: задаёт, какую часть `focus_gap` по Y камера забирает в jump-offset во время jump-фазы. `focus_gap` - это разница между реальной Y птицы и сглаженным camera focus.
+- `jump.return_t`, `jump.return_curve`, `jump.return_hold_t` - группа `Return`: отдельно управляет возвратом offset к нулю после окончания jump-фазы. Возврат не зависит от того, остался ли герой выше стартовой Y.
 
 Не надо заводить отдельное время на каждую debug-камеру. Это быстро сделает систему неуправляемой.
 
@@ -149,9 +153,10 @@ User Orbit
 
 Все новые художественные слои выключены по умолчанию. Это важно: базовая камера, collision, focus и zoom должны работать так же, как до включения этих блоков.
 
-- `Camera > Follow > Orbit input` сглаживает любой ручной yaw/pitch input: mouse/touch drag и программный look delta. Это не mobile-only. На touch/iPhone слой полезнее, но при выключении возвращает старую прямую реакцию. В monitor видно target, anchor и error.
-- `Camera > Jump grip` компенсирует часть вертикального отставания `visualFocus` от `rawFocus` только во время jump-фазы. Он двигает весь camera rig вверх одинаково для orbit и lookAt, не меняет угол отдельно и не вмешивается в падение.
-- `Character motion > Camera control` превращает pitch камеры в дополнительный вертикальный intent для героя. Базовый режим работает через Space/Ctrl; отдельный `view_forward_enable` добавляет forward/back по направлению взгляда камеры для touch/iPhone-теста. `shift_gate` ограничивает этот слой Shift/cruise-режимом. Старое управление не меняется, пока `camera_vertical_enable=false`.
+- `Camera > Follow > Zoom input` разделяет чувствительность input и плавность камеры: `sensitivity` меняет размер шага wheel/pinch, `zoom_t` задаёт догон фактического радиуса. Wheel/pinch меняют runtime radius, но не пишут save на каждый жест.
+- `Camera > Follow > Orbit input` сглаживает ручной yaw/pitch input. `mode=TOUCH_ONLY` полезен, если на Mac сглаживание даёт фризы, а на iPhone нужно оставить мягкий поворот. В monitor видно target, anchor и error.
+- `Camera > Jump grip` не запоминает стартовую Y события. Он берёт live `focus_gap` и после final camera flow сдвигает одним offset и render-позицию камеры, и lookAt. Поэтому jump grip не накапливает высокую позицию камеры и не меняет базовый collision/follow state. Когда `jumpK/doubleJumpK` закончились, target становится нулём и offset возвращается через `Return > return_t / return_curve`.
+- `Character motion > Camera control` превращает pitch камеры в дополнительный вертикальный intent для героя. Базовый режим работает через Space/Ctrl; отдельный `view_forward_enable` добавляет forward/back по направлению взгляда камеры для touch/iPhone-теста. `fall_guard` мягко приглушает только положительный forward-by-pitch во время падения/выхода из падения, чтобы forward не давал неожиданный подброс вверх. Старое управление не меняется, пока `camera_vertical_enable=false`; внешний HUD `Q / Cam pitch` переключает полный camera-flight preset: `vertical_enable`, `view_forward`, `auto_takeoff`.
 - `Character motion > Procedural pose > Reverse brake` смягчает только визуальный разворот птицы при резком движении назад. Физическая скорость и вектор движения не меняются.
 
 Практическое правило настройки: сначала добиваемся нормальной базовой камеры с выключенными optional layers, потом включаем один слой за раз. Если после включения слоя появился рывок, его можно отключить без отката всего конфига.
@@ -167,6 +172,7 @@ User Orbit
 - `self_y_t` остаётся fallback-настройкой для self Y.
 - `world_y_t` применяется, когда Y пришёл от поля/потока/поверхности через `motionState.worldVelocity.y`.
 - `ground_y_t` применяется ниже `ground_h` над поверхностью.
+- `y_deadzone` гасит очень мелкий raw Y около текущего `visualFocus`, но не должен скрывать регулярный шум логики движения.
 - `vertical_deadzone` отсекает мелкие вертикальные колебания птицы.
 - `vertical_full_v` задаёт скорость, на которой вертикальная реакция становится полной.
 - `vertical_signal_t` сглаживает сырой вертикальный input, чтобы jump-импульс не дёргал камеру каждый кадр.
@@ -180,6 +186,8 @@ User Orbit
 Практический смысл: у земли можно сделать `ground_y_t` и `world_y_t` медленнее, чем `self_y_t`, а прыжок успокоить через более высокий `rise_y_t`. Падение лучше отпускать через `vertical_hold_t / vertical_release_t`, чтобы камера доезжала по инерции после резкого торможения.
 
 Для быстрого сравнения со старым поведением: поставить `rise_y_t = self_y_t`, `fall_y_t = self_y_t`, `vertical_signal_t = 0`, `vertical_hold_t = 0`, `vertical_release_t = vertical_t`.
+
+Когда включён `Camera > Focus` debug или `Collision > Diagnostics`, доступен лёгкий браузерный trace `window.__sunFlyCameraTrace`. Он хранит последние 600 scalar-сэмплов фокуса и имеет `latest()`, `dump()`, `clear()`. В обычном режиме trace очищен и не пишет буфер каждый кадр.
 
 ## Focus debug
 

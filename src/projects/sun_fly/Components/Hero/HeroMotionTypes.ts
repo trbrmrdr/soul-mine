@@ -56,6 +56,7 @@ export type HeroCameraMotionState = {
     totalVelocity: Vector3;
     jumpK: number;
     doubleJumpK: number;
+    jumpMotionK: number;
     jumpEventId: number;
     jumpEventAge: number;
     jumpEventKind: HeroCameraJumpKind;
@@ -118,6 +119,21 @@ export type HeroMotionAnimationState = {
     timeToMotionStart: number;
 };
 
+export type HeroMotionHudState = {
+    cameraFlightEnabled: boolean;
+    cameraVerticalEnabled: boolean;
+    cameraViewForwardEnabled: boolean;
+    cameraAutoTakeoffEnabled: boolean;
+    boostVisible: boolean;
+    boostReady: boolean;
+    boostLaunchAllowed: boolean;
+    boostReadyK: number;
+    boostActive: boolean;
+    boostCurveK: number;
+    boostMultiplier: number;
+    boostSpeed: number;
+};
+
 export type HeroMotionRange = {
     min: number;
     max: number;
@@ -170,6 +186,10 @@ export type HeroMotionConfig = {
             hold_t: number;
             grace_t: number;
             decay_t: number;
+            post_jump_settle_enable: boolean;
+            post_jump_settle_t: number;
+            post_jump_settle_k: number;
+            post_jump_settle_gap: number;
             decay_curve: Curve4;
             decay_curve_preset: CurvePresetName;
         };
@@ -184,6 +204,9 @@ export type HeroMotionConfig = {
             vertical_deadzone: number;
             vertical_power: number;
             view_forward_k: number;
+            fall_guard_enable: boolean;
+            fall_guard_k: number;
+            fall_recover_t: number;
             vertical_t: number;
             ground_takeoff_h: number;
         };

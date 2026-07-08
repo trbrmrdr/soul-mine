@@ -54,6 +54,7 @@ export default class SkyLayersLabOptions extends BaseOptions {
         this._inited = true;
         super.init(false, () => {
             this.clearCache(true);
+            this.writeLocalStorage(require('./../../saves/lab_sky.json'));
         });
         this.gui.registerPlugin({ plugins });
         return this;

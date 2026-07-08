@@ -18,6 +18,14 @@ export type SkyLayersLabConfig = {
         autoRotate: boolean;
         autoRotateSpeed: number;
     };
+    flight: {
+        enabled: boolean;
+        anchorMode: "fixed_world" | "follow_probe";
+        followChunks: boolean;
+        speed: number;
+        verticalSpeed: number;
+        boost: number;
+    };
     debug: {
         freezeCloudTime: boolean;
         showStats: boolean;
@@ -32,6 +40,10 @@ function clamp(value: unknown, fallback: number, min: number, max: number) {
 
 function readBoolean(value: unknown, fallback: boolean) {
     return typeof value === "boolean" ? value : fallback;
+}
+
+function readAnchorMode(value: unknown, fallback: SkyLayersLabConfig["flight"]["anchorMode"]) {
+    return value === "fixed_world" || value === "follow_probe" ? value : fallback;
 }
 
 function readColor(value: unknown, fallback: string) {
@@ -78,6 +90,14 @@ export function createSkyLayersLabDefaults(): SkyLayersLabConfig {
             autoRotate: false,
             autoRotateSpeed: 0.18,
         },
+        flight: {
+            enabled: true,
+            anchorMode: "fixed_world",
+            followChunks: true,
+            speed: 18,
+            verticalSpeed: 12,
+            boost: 3,
+        },
         debug: {
             freezeCloudTime: false,
             showStats: true,
@@ -106,6 +126,14 @@ export function normalizeSkyLayersLabConfigInPlace(config: SkyLayersLabConfig) {
     config.camera = ensureObject(config.camera, defaults.camera);
     config.camera.autoRotate = readBoolean(config.camera.autoRotate, defaults.camera.autoRotate);
     config.camera.autoRotateSpeed = clamp(config.camera.autoRotateSpeed, defaults.camera.autoRotateSpeed, -2, 2);
+
+    config.flight = ensureObject(config.flight, defaults.flight);
+    config.flight.enabled = readBoolean(config.flight.enabled, defaults.flight.enabled);
+    config.flight.anchorMode = readAnchorMode(config.flight.anchorMode, defaults.flight.anchorMode);
+    config.flight.followChunks = readBoolean(config.flight.followChunks, defaults.flight.followChunks);
+    config.flight.speed = clamp(config.flight.speed, defaults.flight.speed, 0.1, 120);
+    config.flight.verticalSpeed = clamp(config.flight.verticalSpeed, defaults.flight.verticalSpeed, 0.1, 120);
+    config.flight.boost = clamp(config.flight.boost, defaults.flight.boost, 1, 12);
 
     config.debug = ensureObject(config.debug, defaults.debug);
     config.debug.freezeCloudTime = readBoolean(config.debug.freezeCloudTime, defaults.debug.freezeCloudTime);

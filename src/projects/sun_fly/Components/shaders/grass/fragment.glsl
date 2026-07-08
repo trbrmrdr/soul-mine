@@ -4,6 +4,7 @@ uniform sampler2D alphaMap;
 varying vec2 vUv;
 varying float frc;
 varying float vAnimationPulse;
+varying vec2 vWindGlow;
 varying float vInteractionStrength;
 
 uniform vec4 uColor_B;
@@ -16,6 +17,10 @@ uniform vec4 uOutlineGlowColor;
 uniform float uAnimationEnabled;
 uniform vec4 uAnimationColor;
 uniform float uAnimationMix;
+uniform float uWindGlowEnabled;
+uniform vec4 uWindGlowDownColor;
+uniform vec4 uWindGlowUpColor;
+uniform float uWindGlowMix;
 uniform float uInteractionThin;
 
 void main() {
@@ -74,12 +79,25 @@ void main() {
     if(uAnimationEnabled > 0.5) {
         float animationPulse = clamp(vAnimationPulse, 0.0, 1.0);
         if(animationPulse > 0.001) {
-            float animationCore = smoothstep(0.12, 0.92, animationPulse);
+            float animationCore = smoothstep(0.0, 1.0, animationPulse);
             float animationMask = outlineEnabled ? outlineMask : fillMask;
-            vec3 animationRgb = uAnimationColor.rgb * (0.35 + animationCore * 0.85);
+            vec3 animationRgb = uAnimationColor.rgb * (0.28 + animationCore * 0.92);
             float animationMix = clamp(uAnimationMix, 0.0, 1.0);
-            float animationStrength = clamp(animationMask * max(0.08, animationPulse) * animationMix, 0.0, 1.0);
+            float animationStrength = clamp(animationMask * animationPulse * animationMix, 0.0, 1.0);
             finalRgb = mix(finalRgb, animationRgb, animationStrength);
+        }
+    }
+
+    if(uWindGlowEnabled > 0.5) {
+        vec2 windGlow = clamp(vWindGlow, vec2(0.0), vec2(1.0));
+        float windGlowTotal = max(windGlow.x, windGlow.y);
+        if(windGlowTotal > 0.001) {
+            float glowBlend = windGlow.y / max(windGlow.x + windGlow.y, 0.0001);
+            vec3 windGlowRgb = mix(uWindGlowDownColor.rgb, uWindGlowUpColor.rgb, glowBlend);
+            float animationMask = outlineEnabled ? outlineMask : fillMask;
+            float windGlowStrength = clamp(animationMask * windGlowTotal * uWindGlowMix, 0.0, 1.0);
+            windGlowRgb *= 0.35 + windGlowStrength * 1.25;
+            finalRgb = mix(finalRgb, windGlowRgb, windGlowStrength);
         }
     }
 

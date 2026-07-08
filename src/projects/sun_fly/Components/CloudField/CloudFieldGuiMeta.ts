@@ -26,11 +26,19 @@ export const CLOUD_FIELD_SCREEN_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "mode",
-        desc: "source_reference - максимально прямой перенос ShaderToy mainImage без world/depth/slab. source_clouds - production-adapt через текущую камеру и depth. debug_density оставлен только для проверки density.",
+        desc: "world_clouds (source_world) - основной игровой режим: сцена видна, облака композитятся поверх по камере/depth, все Cloud Field настройки работают. reference_1_1 (source_reference) - locked эталон ShaderToy: fullscreen, управляется только Reference lock. density_debug - проверка density. Legacy source_clouds убран из GUI и мигрирует в source_world.",
     },
     {
         name: "presets",
-        desc: "reference 1:1 нужен для сравнения с оригиналом. volume balanced/open sun gaps/mobile volume - рабочие production-adapt пресеты.",
+        desc: "reference 1:1 - эталон оригинала. world lab volume повторяет рабочий вид лаборатории. world large sky расширяет окно и дальность для игры.",
+    },
+    {
+        name: "reference lock",
+        desc: "Единственные ручки source_reference: mouse_x (color grade), mouse_y (mood), time_scale/pause. Дефолты дают эталонный вид 1:1; world-параметры (altitude/coverage/open_sky/wind) на reference не влияют.",
+    },
+    {
+        name: "mood / exposure / wind_dir",
+        desc: "Только для source_world: mood - аналог ShaderToy mouse_y (настроение неба/солнца), exposure - яркость облаков, wind_dir - направление ветра в градусах (wind задаёт скорость).",
     },
     {
         name: "quality / steps / scale",
@@ -41,28 +49,28 @@ export const CLOUD_FIELD_SCREEN_INFO: ConfigDescriptionItem[] = [
         desc: "Cloud slab в world-space: bottom=altitude-height*0.5, top=altitude+height*0.5 относительно WorldField origin.y; height_soft делает верх/низ широкими, без ровной обрезанной границы.",
     },
     {
-        name: "window_chunks / center_chunks / edge_fade",
-        desc: "Размеры screen cloud window в чанках. center_chunks получает более детальный noise, края идут дешевле и мягко исчезают через edge_fade для стабильного FPS.",
+        name: "far / window_chunks / edge_fade",
+        desc: "far ограничивает длину raymarch, window_chunks задаёт размер cloud window вокруг field-space anchor, edge_fade мягко гасит край окна.",
     },
     {
-        name: "frequency / coverage / open_sky / softness",
-        desc: "Coverage задаёт плотность массива, open_sky вырезает крупные просветы под солнце/дальний sky background, softness сглаживает source cloud-body.",
+        name: "frequency / coverage / open_sky",
+        desc: "Coverage задаёт плотность массива. open_sky вырезает крупные просветы; если background тёмный, просвет тоже будет тёмным.",
     },
     {
-        name: "warp / detail / wind",
-        desc: "Domain warp ломает ровные пятна, detail добавляет 3D-структуру внутри slab, wind двигает только внутренний noise/drift без chunk rebuild.",
+        name: "detail / wind",
+        desc: "Detail добавляет внутреннюю source-noise структуру. Wind двигает noise/drift без chunk rebuild.",
     },
     {
-        name: "opacity / light / shadow / fog",
-        desc: "Front-to-back composite: density даёт alpha, gradient sample по sun direction даёт light/shadow ramp, fog подмешивает backColor вдали.",
+        name: "mood / colors / fog",
+        desc: "Mood задаёт reference-настроение, exposure и light поднимают яркость, shadow_color/cloud_color/sun_color подмешиваются в source_world, fog подмешивает backColor вдали.",
     },
     {
         name: "depth_bias / debug_view",
         desc: "depth_bias слегка отодвигает отсечение от scene depth. debug_view: final, cloud_only, depth или density для проверки occlusion и самого shader output.",
     },
     {
-        name: "dither / edge_fix",
-        desc: "Dither теперь берётся из стабильной 1024 noise-карты и не зависит от времени. edge_fix только слегка подчищает low-step край и не должен заливать open_sky просветы.",
+        name: "dither",
+        desc: "Dither берётся из стабильной 1024 noise-карты и сглаживает low-step marching без временного шума.",
     },
     {
         name: "render_w / render_h / cloud_ms",

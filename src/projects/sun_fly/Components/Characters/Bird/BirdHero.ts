@@ -34,7 +34,9 @@ export class BirdHero extends Hero {
         motionSyncLandContactAt: BirdProfile.animations.motionSync?.landContactAt ?? 0.58,
         motionSyncStartMotionAt: BirdProfile.animations.motionSync?.startMotionAt ?? 0.42,
         motionSyncTimeScaleMax: BirdProfile.animations.motionSync?.syncTimeScaleMax ?? 1.22,
+        motionSyncLandTimeScaleMax: BirdProfile.animations.motionSync?.landTimeScaleMax ?? 1.6,
         motionSyncLeadMargin: BirdProfile.animations.motionSync?.leadMargin ?? 0.08,
+        motionSyncLandNowT: BirdProfile.animations.motionSync?.landNowT ?? 0.12,
     };
     private _characterFolder: FolderApi | null = null;
     private _characterSettingsFolder: FolderApi | null = null;
@@ -230,8 +232,26 @@ export class BirdHero extends Hero {
             this._syncAnimationControllerSettings();
             this._saveCharacterAnimationSettings();
         });
+        motionSyncFolder.addInput(this._characterSettings, "motionSyncLandTimeScaleMax", {
+            label: "land_max_scale",
+            min: 1,
+            max: 3,
+            step: 0.01,
+        }).on("change", () => {
+            this._syncAnimationControllerSettings();
+            this._saveCharacterAnimationSettings();
+        });
         motionSyncFolder.addInput(this._characterSettings, "motionSyncLeadMargin", {
             label: "lead_margin",
+            min: 0,
+            max: 2,
+            step: 0.01,
+        }).on("change", () => {
+            this._syncAnimationControllerSettings();
+            this._saveCharacterAnimationSettings();
+        });
+        motionSyncFolder.addInput(this._characterSettings, "motionSyncLandNowT", {
+            label: "land_now_t",
             min: 0,
             max: 2,
             step: 0.01,
@@ -276,11 +296,19 @@ export class BirdHero extends Hero {
                 },
                 {
                     name: "max_scale",
-                    desc: "Максимальное мягкое ускорение текущего loop-а, если до земли осталось меньше, чем loop_left + land_lead.",
+                    desc: "Максимальное мягкое ускорение клипа для takeoff-sync. Landing использует отдельный land_max_scale, чтобы посадку можно было подгонять агрессивнее, не ломая takeoff.",
+                },
+                {
+                    name: "land_max_scale",
+                    desc: "Максимальный time-scale для landing: ускорение текущего fly/brake loop при pending land/brake и подгонка активного land-клипа так, чтобы land_at совпал с реальным касанием.",
                 },
                 {
                     name: "lead_margin",
                     desc: "Дополнительный запас в секундах для раннего решения о pending land.",
+                },
+                {
+                    name: "land_now_t",
+                    desc: "Порог срочной посадки в секундах: если time_to_land <= land_lead + land_now_t (или касание уже произошло), land стартует сразу с обычным fade роли, не дожидаясь конца текущего loop. Debug: sync_land_now.",
                 },
                 {
                     name: "predict_t",
@@ -309,6 +337,7 @@ export class BirdHero extends Hero {
             model: animationRuntime,
             items: [
                 { key: "sync_landing", label: "sync_land" },
+                { key: "sync_land_now", label: "sync_land_now" },
                 { key: "sync_time_to_motion", label: "time_to_motion_start", format: formatSeconds },
                 { key: "sync_land_duration", label: "land_len", format: formatSeconds },
                 { key: "sync_land_lead", label: "land_lead", format: formatSeconds },
@@ -417,7 +446,9 @@ export class BirdHero extends Hero {
             motionSyncLandContactAt: this._activeProfile.animations.motionSync?.landContactAt ?? 0.58,
             motionSyncStartMotionAt: this._activeProfile.animations.motionSync?.startMotionAt ?? 0.42,
             motionSyncTimeScaleMax: this._activeProfile.animations.motionSync?.syncTimeScaleMax ?? 1.22,
+            motionSyncLandTimeScaleMax: this._activeProfile.animations.motionSync?.landTimeScaleMax ?? 1.6,
             motionSyncLeadMargin: this._activeProfile.animations.motionSync?.leadMargin ?? 0.08,
+            motionSyncLandNowT: this._activeProfile.animations.motionSync?.landNowT ?? 0.12,
         }, true);
         this._characterSettings.fade = this._activeProfile.animations.defaultFade ?? 0.35;
         this._characterSettings.transitionFastFinishEnabled = stored.transitionFastFinishEnabled === true;
@@ -453,9 +484,21 @@ export class BirdHero extends Hero {
             1,
             3,
         );
+        this._characterSettings.motionSyncLandTimeScaleMax = this._readNumberInRange(
+            stored.motionSyncLandTimeScaleMax,
+            this._activeProfile.animations.motionSync?.landTimeScaleMax ?? 1.6,
+            1,
+            3,
+        );
         this._characterSettings.motionSyncLeadMargin = this._readNumberInRange(
             stored.motionSyncLeadMargin,
             this._activeProfile.animations.motionSync?.leadMargin ?? 0.08,
+            0,
+            2,
+        );
+        this._characterSettings.motionSyncLandNowT = this._readNumberInRange(
+            stored.motionSyncLandNowT,
+            this._activeProfile.animations.motionSync?.landNowT ?? 0.12,
             0,
             2,
         );
@@ -472,7 +515,9 @@ export class BirdHero extends Hero {
             motionSyncLandContactAt: this._characterSettings.motionSyncLandContactAt,
             motionSyncStartMotionAt: this._characterSettings.motionSyncStartMotionAt,
             motionSyncTimeScaleMax: this._characterSettings.motionSyncTimeScaleMax,
+            motionSyncLandTimeScaleMax: this._characterSettings.motionSyncLandTimeScaleMax,
             motionSyncLeadMargin: this._characterSettings.motionSyncLeadMargin,
+            motionSyncLandNowT: this._characterSettings.motionSyncLandNowT,
         });
     }
 
@@ -485,7 +530,9 @@ export class BirdHero extends Hero {
             motionSyncLandContactAt: this._characterSettings.motionSyncLandContactAt,
             motionSyncStartMotionAt: this._characterSettings.motionSyncStartMotionAt,
             motionSyncTimeScaleMax: this._characterSettings.motionSyncTimeScaleMax,
+            motionSyncLandTimeScaleMax: this._characterSettings.motionSyncLandTimeScaleMax,
             motionSyncLeadMargin: this._characterSettings.motionSyncLeadMargin,
+            motionSyncLandNowT: this._characterSettings.motionSyncLandNowT,
         });
     }
 

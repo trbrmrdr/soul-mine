@@ -176,7 +176,6 @@ export default class SunFlyApp extends BaseApp {
 			this.skyBox && this.mainGroup.add(this.skyBox);
 			this.cloudSkyBox && this.mainGroup.add(this.cloudSkyBox);
 			this.cloudField && this.mainGroup.add(this.cloudField);
-			this.cloudField?.attachPreview(this.canvas?.parentElement ?? null);
 			this.grass && this.mainGroup.add(this.grass.initWeed(mainChunkSize));
 			this.worldVisualLab && this.mainGroup.add(this.worldVisualLab);
 

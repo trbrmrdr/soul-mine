@@ -37,7 +37,32 @@ export const SKY_LAYERS_FIELD_INFO: ConfigDescriptionItem[] = [
     },
 ];
 
+export const SKY_LAYERS_FLIGHT_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enabled",
+        desc: "Lab-only fly probe: WASD двигают камеру вперед/назад/в стороны, Q/E или Ctrl/Space двигают вниз/вверх. Персонаж не создается.",
+    },
+    {
+        name: "anchor",
+        desc: "fixed_world держит Cloud/WorldField в мире и подходит для OrbitControls. follow_probe переносит origin за камерой-пробой и нужен для проверки бесконечного пролета.",
+    },
+    {
+        name: "boost",
+        desc: "Shift временно умножает speed/vertical_speed для быстрого пролета через объем.",
+    },
+];
+
 export const SKY_LAYERS_RUNTIME_MONITORS: MonitorListItem[] = [
+    {
+        key: "fps",
+        label: "fps",
+        format: (v: number) => Number(v || 0).toFixed(0),
+    },
+    {
+        key: "frameMs",
+        label: "frame_ms",
+        format: (v: number) => Number(v || 0).toFixed(2),
+    },
     {
         key: "depthOk",
         label: "depth",
@@ -61,5 +86,20 @@ export const SKY_LAYERS_RUNTIME_MONITORS: MonitorListItem[] = [
         key: "activeChunks",
         label: "chunks",
         format: (v: number) => Number(v || 0).toFixed(0),
+    },
+    {
+        key: "probeX",
+        label: "probe_x",
+        format: (v: number) => Number(v || 0).toFixed(1),
+    },
+    {
+        key: "probeY",
+        label: "probe_y",
+        format: (v: number) => Number(v || 0).toFixed(1),
+    },
+    {
+        key: "probeZ",
+        label: "probe_z",
+        format: (v: number) => Number(v || 0).toFixed(1),
     },
 ];

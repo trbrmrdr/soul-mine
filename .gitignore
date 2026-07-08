@@ -28,3 +28,7 @@ public/assets/sun_fly/three_yf/
 package-lock.json
 Resources/FableVisualRefs/
 Resources/FableVisualRefs
+public/labs/sky-layers/sky-layers-lab.js
+public/skybox-lab.js
+public/intro-lab.js
+*js.LICENSE.txt

@@ -91,6 +91,11 @@ const MARCH_FRAGMENT = `
     uniform float uDitherStrength;
     uniform float uEdgeFix;
     uniform float uDebugView;
+    uniform float uMood;
+    uniform float uExposure;
+    uniform vec2 uWindDir;
+    uniform vec2 uRefMouse;
+    uniform float uRefTime;
     uniform vec3 uFogColor;
     uniform vec3 uSunDir;
     uniform vec3 uColorLow;
@@ -393,8 +398,10 @@ const MARCH_FRAGMENT = `
         return clamp(-sourceMap(p), 0.0, 1.0);
     }
 
+    // Mood world-режимов (аналог ShaderToy mouse_y). Раньше был завязан на uOpenSky,
+    // из-за чего gaps и настроение неба нельзя было крутить независимо.
     float sourceMood() {
-        return clamp(0.32 + uOpenSky * 0.58, 0.0, 1.0);
+        return clamp(0.32 + uMood * 0.58, 0.0, 1.0);
     }
 
     vec3 sourceLightDir() {
@@ -517,8 +524,14 @@ const MARCH_FRAGMENT = `
         float asp = resolution.x / resolution.y;
         p.x *= asp;
 
-        vec2 mo = vec2(0.0, sourceMood());
-        float time = uTime;
+        // Locked reference: только собственные ref-uniforms (аналог iMouse/iTime),
+        // никакие world/GUI параметры (altitude/coverage/open_sky/...) сюда не попадают.
+        // Дефолт uRefMouse.y=0.58 даёт mood=0.6564 — бит-в-бит прежний эталонный вид.
+        vec2 mo = vec2(
+            clamp(uRefMouse.x, 0.0, 1.0),
+            clamp(0.32 + uRefMouse.y * 0.58, 0.0, 1.0)
+        );
+        float time = uRefTime;
         float st = sin(time * 0.3 - 1.3) * 0.2;
         vec3 ro = vec3(0.0, -2.0 + sin(time * 0.3 - 1.0) * 2.0, time * 30.0);
         ro.x = sourcePath(ro.z);
@@ -762,8 +775,92 @@ const MARCH_FRAGMENT = `
         return acc;
     }
 
+    // source_world: тот же source cloud model (sourceMap/sourceFbm/noise-карты), но march
+    // идёт в world-space по лучу камеры внутри slab [uBottom..uTop] и до scene depth.
+    // Паттерн прибит к field-space (uFieldOffset) и едет вместе с WorldField/chunk-движением,
+    // altitude/height реально двигают слой, камера может лететь под/внутри/над облаками.
+    vec3 sourceWorldSpace(vec3 pos) {
+        vec2 fieldXZ = pos.xz - uFieldOffset;
+        vec2 wind = uTime * uWind * uWindDir * 8.0;
+        // s подобран так, чтобы дефолтная frequency=0.032 давала cloud-фичи ~15-30 world units.
+        float s = clamp(uFrequency * 6.0, 0.02, 1.0);
+        vec2 p = (fieldXZ - wind) * s;
+        // slab -> вертикальная полоса source-модели вокруг iso-поверхности sourceMap==0:
+        // узкий диапазон, чтобы низ слоя не был монолитным и структура читалась сверху и снизу.
+        float ySrc = mix(-4.0, 3.0, height01(pos.y));
+        return vec3(p.x, ySrc, p.y);
+    }
+
+    float densitySourceWorld(vec3 pos) {
+        vec2 fieldXZ = pos.xz - uFieldOffset;
+        float win = windowProfile(fieldXZ);
+        if (win <= 0.001) return 0.0;
+        float vertical = heightProfile(pos.y);
+        if (vertical <= 0.001) return 0.0;
+        vec3 p = sourceWorldSpace(pos);
+        // Амплитуда sourceFbm мала (~0..0.47), поэтому body усиливается для контраста,
+        // а coverage двигает iso-порог в рабочем диапазоне модели.
+        float body = -sourceMap(p) + mix(0.08, 0.55, clamp(uCoverage, 0.0, 1.0));
+        // Доп. октава того же sourceFbm: рваный край и внутренняя структура (detail slider).
+        body += (sourceFbm(p * 0.7) - 0.22) * (0.35 + uDetail * 0.65);
+        float gap = texNoise2(p.xz * 0.16 + 43.7);
+        body -= (1.0 - smoothstep(0.3, 0.72, gap)) * clamp(uOpenSky, 0.0, 1.0) * 0.55;
+        return clamp(body * 1.8, 0.0, 1.0) * pow(vertical, 0.75) * win;
+    }
+
+    vec4 renderSourceWorld(vec3 ro, vec3 rd, float tStart, float tEnd) {
+        vec4 acc = vec4(0.0);
+        if (tEnd <= tStart) return acc;
+        float mood = sourceMood();
+        vec3 lgt = sourceLightDir();
+        vec3 bgc = sourceSkyColor(rd);
+        float steps = clamp(uSteps, 8.0, 96.0);
+        float baseStep = (tEnd - tStart) / steps;
+        float t = tStart + baseStep * stableJitter();
+        for (int i = 0; i < 96; i++) {
+            if (float(i) >= steps || acc.a > 0.985 || t > tEnd) break;
+            vec3 pos = ro + rd * t;
+            float den = densitySourceWorld(pos);
+            // adaptive stepping: пусто — шире шаг, плотно — мельче; early exit по alpha выше.
+            float localStep = baseStep * mix(1.6, 0.62, smoothstep(0.02, 0.42, den));
+            if (den > 0.004) {
+                vec3 p = sourceWorldSpace(pos);
+                // Цветовая модель повторяет sourceReferenceMarchV; denCol возвращает
+                // усиленную density к диапазону reference-модели, чтобы тона совпадали.
+                float denCol = den * 0.55;
+                vec3 col = mix(vec3(0.8, 0.75, 0.85), vec3(0.0), denCol);
+                col *= mix(
+                    bgc * bgc * 2.5,
+                    mix(vec3(0.1, 0.2, 0.55), vec3(0.8, 0.85, 0.9), mood * 0.4),
+                    clamp(-(denCol * 40.0) * p.y * 0.03 - mood * 0.5, 0.0, 1.0)
+                );
+                col += clamp((1.0 - denCol * 6.0) + p.y * 0.13 + 0.55, 0.0, 1.0) * 0.35 * mix(bgc, vec3(1.0), 0.7);
+                // Light-сэмпл по world-density (raw sourceMapV здесь почти нулевой и не даёт тени).
+                // uLightK (light slider) управляет глубиной самозатенения.
+                float lightStep = max(1.0, (uTop - uBottom) * 0.4);
+                float denSun = densitySourceWorld(pos + lgt * lightStep);
+                float shade = smoothstep(0.32 + mood * 0.08, 0.0, denSun) * 0.85 + 0.15;
+                shade = mix(1.0, shade, clamp(uShadowK, 0.0, 1.0));
+                float heightLight = clamp(0.18 + height01(pos.y) * 0.68 + den * 0.22, 0.0, 1.0);
+                vec3 artCol = mix(uColorLow, uColorMid, heightLight);
+                artCol = mix(artCol, uColorHigh, smoothstep(0.58, 1.0, heightLight) * 0.42);
+                col = mix(col, artCol, 0.38);
+                col += uColorHigh * smoothstep(0.0, 0.36, 1.0 - denCol) * 0.06;
+                col *= mix(1.0, shade, clamp(uLightK * 0.5, 0.0, 1.0));
+                col *= uExposure;
+                float fogK = uFog * smoothstep(uFar * 0.35, uFar, t);
+                col = mix(col, uFogColor, fogK);
+                float a = 1.0 - exp(-den * uOpacity * localStep * 0.8);
+                acc.rgb += col * a * (1.0 - acc.a);
+                acc.a += a * (1.0 - acc.a);
+            }
+            t += localStep;
+        }
+        return acc;
+    }
+
     void main() {
-        if (uMode > 3.5) {
+        if (uMode > 3.5 && uMode < 4.5) {
             gl_FragColor = renderSourceReference(vUv * uResolution, uResolution);
             return;
         }
@@ -823,8 +920,10 @@ const MARCH_FRAGMENT = `
             acc = renderFlowVolume(rayOrigin, rayDir, tStart, tEnd);
         } else if (uMode < 2.5) {
             acc = renderRaymarchDebug(rayOrigin, rayDir, tStart, tEnd);
-        } else {
+        } else if (uMode < 3.5) {
             acc = renderSourceClouds(rayOrigin, rayDir, tStart, tEnd);
+        } else {
+            acc = renderSourceWorld(rayOrigin, rayDir, tStart, tEnd);
         }
 
         if (uDebugView >= 2.5) {
@@ -874,9 +973,9 @@ export class CloudScreenPass extends Pass {
     renderHeight = 0;
     depthOk = false;
     cloudMs = 0;
-    activeSteps = 150;
-    activeScale = 1;
-    activeMode: CloudFieldScreenMode = "source_reference";
+    activeSteps = 72;
+    activeScale = 0.5;
+    activeMode: CloudFieldScreenMode = "source_world";
 
     private readonly _cloudTarget: WebGLRenderTarget;
     private readonly _marchMaterial: ShaderMaterial;
@@ -889,6 +988,9 @@ export class CloudScreenPass extends Pass {
     private _baseWidth = 1;
     private _baseHeight = 1;
     private _scale = 1;
+    // Собственное время reference-режима: scale/pause не трогают world uTime.
+    private _refTime = 0;
+    private _lastSyncTime: number | null = null;
 
     constructor() {
         super();
@@ -944,6 +1046,11 @@ export class CloudScreenPass extends Pass {
                 uDitherStrength: { value: 0.35 },
                 uEdgeFix: { value: 0.18 },
                 uDebugView: { value: 0 },
+                uMood: { value: 0.58 },
+                uExposure: { value: 1 },
+                uWindDir: { value: new Vector2(0.8387, -0.5446) },
+                uRefMouse: { value: new Vector2(0, 0.58) },
+                uRefTime: { value: 0 },
                 uFogColor: { value: new Color("#8fb0d8") },
                 uSunDir: { value: new Vector3(-0.45, 0.28, 0.72).normalize() },
                 uColorLow: { value: new Color() },
@@ -1000,6 +1107,7 @@ export class CloudScreenPass extends Pass {
         if (!this.enabled) {
             this.depthOk = false;
             this.cloudMs = 0;
+            this._lastSyncTime = null;
             return;
         }
 
@@ -1021,15 +1129,24 @@ export class CloudScreenPass extends Pass {
         u.uCenterChunks.value = config.center_chunk_window;
         u.uEdgeFadeChunks.value = config.edge_fade_chunks;
         u.uTime.value = time;
+        const refDelta = this._lastSyncTime === null ? 0 : Math.max(0, time - this._lastSyncTime);
+        this._lastSyncTime = time;
+        if (!config.ref_pause) {
+            this._refTime += refDelta * config.ref_time_scale;
+        }
+        u.uRefTime.value = this._refTime;
+        (u.uRefMouse.value as Vector2).set(config.ref_mouse_x, config.ref_mouse_y);
         u.uMode.value = config.screen_mode === "source_reference"
             ? 4
-            : config.screen_mode === "flow_volume"
-            ? 1
-            : config.screen_mode === "raymarch_debug"
-                ? 2
-                : config.screen_mode === "source_clouds"
-                    ? 3
-                    : 0;
+            : config.screen_mode === "source_world"
+                ? 5
+                : config.screen_mode === "flow_volume"
+                    ? 1
+                    : config.screen_mode === "raymarch_debug"
+                        ? 2
+                        : config.screen_mode === "source_clouds"
+                            ? 3
+                            : 0;
         u.uBottom.value = worldField.origin.y + config.altitude - config.height * 0.5;
         u.uTop.value = worldField.origin.y + config.altitude + config.height * 0.5;
         u.uHeightSoftness.value = config.screen_height_softness;
@@ -1050,6 +1167,10 @@ export class CloudScreenPass extends Pass {
         u.uDepthBias.value = config.screen_depth_bias;
         u.uDitherStrength.value = config.screen_dither_strength;
         u.uEdgeFix.value = config.screen_edge_fix;
+        u.uMood.value = config.screen_mood;
+        u.uExposure.value = config.screen_exposure;
+        const windRad = (config.screen_wind_dir * Math.PI) / 180;
+        (u.uWindDir.value as Vector2).set(Math.cos(windRad), Math.sin(windRad));
         u.uDebugView.value = config.screen_debug_view === "cloud_only"
             ? 1
             : config.screen_debug_view === "depth"
@@ -1068,7 +1189,7 @@ export class CloudScreenPass extends Pass {
         const startedAt = typeof performance !== "undefined" ? performance.now() : 0;
         const depthTexture = (readBuffer as any).depthTexture ?? null;
         this.depthOk = !!depthTexture;
-        const isReferenceMode = this._marchMaterial.uniforms.uMode.value > 3.5;
+        const isReferenceMode = Math.abs(Number(this._marchMaterial.uniforms.uMode.value) - 4) < 0.5;
         const shouldRenderCloud = !!depthTexture || isReferenceMode;
 
         if (shouldRenderCloud) {

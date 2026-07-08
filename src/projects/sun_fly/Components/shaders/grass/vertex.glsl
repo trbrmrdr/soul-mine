@@ -14,6 +14,7 @@ uniform float _h;
 varying vec2 vUv;
 varying float frc;
 varying float vAnimationPulse;
+varying vec2 vWindGlow;
 varying float vInteractionStrength;
 
 uniform vec4 uColor;
@@ -30,14 +31,22 @@ uniform float uInteractionDebugMixEnabled;
 uniform float uInteractionDebugMix;
 uniform float uInteractionDebugTrailOnly;
 uniform float uInteractionWindowSize;
+uniform float uCenterHalf;
+uniform float uBorderBlend;
 uniform float uAnimationDuration;
 uniform float uAnimationPause;
 uniform float uAnimationSoftness;
 uniform float uAnimationScatter;
+uniform float uWindGlowEnabled;
+uniform float uWindGlowThreshold;
+uniform float uWindGlowSoftness;
+uniform float uWindGlowEcho;
+uniform float uWindGlowTipStart;
 
 uniform float uTest_1/* =0.5 */;
 uniform float uTest_2/* =1.2 */;
 uniform float uTest_3/* =0.44 */;
+uniform float uWindWaveScale;
 
 const float PI = 3.14159265358979323846;
 
@@ -139,13 +148,19 @@ void main() {
 
     // frc = 1.;
     vInteractionStrength = 0.0;
+    vWindGlow = vec2(0.0);
 
     // Flow transport of grass roots (keeps count fixed and gives endless motion).
     float grassWindowSize = max(1.0, uGrassWindowSize);
     vec2 regionCenter = regionRect.xy;
     vec2 regionHalfSize = max(regionRect.zw, vec2(0.0001));
-    vec2 tOffset = sm_path(offset.xz + uFlowOffset - regionCenter, regionHalfSize) + regionCenter;
     vec2 rootOffset = sm_path(offset.xz + uInteractionRootOffset - regionCenter, regionHalfSize) + regionCenter;
+    // Домен ветра/пульса не wrap-ается по регионам: при flowMul != 1 региональный
+    // wrap рвал фазу анимации ровно по границе центра и внешнего кольца.
+    vec2 tOffset = rootOffset + (uFlowOffset - uInteractionRootOffset);
+    // Волне пульса нужны ограниченные координаты окна, но расстояние считаем
+    // torus-метрикой: иначе sm_path даёт прямой квадратный шов в цветовой маске.
+    vec2 pulsePos = sm_path(tOffset, vec2(grassWindowSize * 0.5));
 
     float tTime = time * uTest_1;
     float pulseDuration = max(0.1, uAnimationDuration);
@@ -153,23 +168,32 @@ void main() {
     float pulseCycleDuration = max(0.1, pulseDuration * 2.0 + pulsePause);
     float pulseCycle = floor(tTime / pulseCycleDuration);
     float pulseTime = mod(tTime, pulseCycleDuration);
-    float fillProgress = clamp(pulseTime / pulseDuration, 0.0, 1.0);
-    float clearProgress = clamp((pulseTime - pulseDuration) / pulseDuration, 0.0, 1.0);
+    float fillProgressRaw = clamp(pulseTime / pulseDuration, 0.0, 1.0);
+    float clearProgressRaw = clamp((pulseTime - pulseDuration) / pulseDuration, 0.0, 1.0);
     float fillPhase = 1.0 - step(pulseDuration, pulseTime);
     float clearPhase = step(pulseDuration, pulseTime) * (1.0 - step(pulseDuration * 2.0, pulseTime));
 
     vec2 pulseOriginRnd = hash21(pulseCycle * 1.173 + 0.37);
     vec2 pulseOrigin = (pulseOriginRnd - 0.5) * grassWindowSize;
     float maxRadius = grassWindowSize * 0.95;
-    float distNorm = distance(tOffset, pulseOrigin) / max(maxRadius, 0.0001);
+    vec2 pulseDelta = abs(pulsePos - pulseOrigin);
+    pulseDelta = min(pulseDelta, vec2(grassWindowSize) - pulseDelta);
+    float distNorm = length(pulseDelta) / max(maxRadius, 0.0001);
     float spreadNoise = snoise(
         vec2(
             tOffset.x * 0.075 + pulseCycle * 0.41,
             tOffset.y * 0.075 - pulseCycle * 0.29
         )
     );
-    float activationThreshold = clamp(distNorm + spreadNoise * uAnimationScatter, 0.0, 1.0);
+    float bladeRnd = hash11(offset.x * 12.9898 + offset.z * 78.233 + halfRootAngleSin * 37.73);
+    float bladeDither = (bladeRnd - 0.5) * uAnimationScatter * 0.16;
+    float activationThreshold = clamp(distNorm + spreadNoise * uAnimationScatter + bladeDither, 0.0, 1.0);
     float pulseSoftness = max(0.001, uAnimationSoftness);
+    float clearSoftness = pulseSoftness * 1.35 + 0.015;
+    // Волна проходит чуть за пределы диапазона 0..1. Так крайние зоны
+    // не остаются в полусостоянии и не обрубаются step() в конце цикла.
+    float fillProgress = -pulseSoftness + fillProgressRaw * (1.0 + pulseSoftness * 2.0);
+    float clearProgress = -clearSoftness + clearProgressRaw * (1.0 + clearSoftness * 2.0);
 
     // Первая фаза: волна из случайной точки постепенно включает анимационный слой.
     float fillState = 1.0 - smoothstep(
@@ -180,8 +204,8 @@ void main() {
 
     // Вторая фаза: из той же точки слой плавно снимается наружу.
     float clearState = smoothstep(
-        clearProgress - pulseSoftness,
-        clearProgress + pulseSoftness,
+        clearProgress - clearSoftness,
+        clearProgress + clearSoftness,
         activationThreshold
     );
 
@@ -189,11 +213,25 @@ void main() {
         fillPhase * fillState +
         clearPhase * clearState;
     // Get wind data from simplex noise
-    float noise = uTest_2 - (snoise(
-        vec2(
-        (tTime - tOffset.x / grassWindowSize), 
-        (tTime - tOffset.y / grassWindowSize)
-        )));
+    float windWaveSize = grassWindowSize * max(0.02, uWindWaveScale);
+    vec2 windUv = vec2(
+        (tTime - tOffset.x / windWaveSize),
+        (tTime - tOffset.y / windWaveSize)
+    );
+    float windSample = snoise(windUv);
+    float noise = uTest_2 - windSample;
+
+    if(uWindGlowEnabled > 0.5) {
+        float windSamplePast = snoise(windUv - vec2(max(0.001, uWindGlowEcho)));
+        float noisePast = uTest_2 - windSamplePast;
+        float bendVelocity = (noise - noisePast) * abs(uTest_3);
+        float glowSoftness = max(0.001, uWindGlowSoftness);
+        float glowThreshold = max(0.0, uWindGlowThreshold);
+        float tipMask = smoothstep(clamp(uWindGlowTipStart, 0.0, 0.98), 1.0, clamp(frc, 0.0, 1.0));
+        float downGlow = smoothstep(glowThreshold, glowThreshold + glowSoftness, bendVelocity);
+        float upGlow = smoothstep(glowThreshold, glowThreshold + glowSoftness, -bendVelocity);
+        vWindGlow = vec2(downGlow, upGlow) * tipMask;
+    }
 
     // Define the direction of an unbent blade of grass rotated around the Y axis
     vec4 direction = vec4(0.0, halfRootAngleSin, 0.0, halfRootAngleCos);
@@ -202,7 +240,15 @@ void main() {
     // Using the relative location of the vertex along the Y axis as the weight, we get a smooth bend
     direction = slerp(direction, orientation, frc);
 
-    vec3 bladeLocal = vec3(position.x, position.y + position.y * stretch, position.z);
+    // Переходная полоса высоты вокруг границы центральной зоны:
+    // ступень плотности между ch_size_c и внешним кольцом превращается в пологий склон,
+    // а wrap-попинг травинок на этой линии происходит в зоне укороченной травы.
+    float borderDist = abs(max(abs(rootOffset.x), abs(rootOffset.y)) - uCenterHalf);
+    float borderHeightK = uBorderBlend > 0.0001
+        ? mix(0.35, 1.0, smoothstep(0.0, uBorderBlend, borderDist))
+        : 1.0;
+
+    vec3 bladeLocal = vec3(position.x, (position.y + position.y * stretch) * borderHeightK, position.z);
     vec3 restPosition = rotateVectorByQuaternion(bladeLocal, direction);
 
     float angle = noise * uTest_3 * frc;

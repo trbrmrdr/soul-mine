@@ -32,9 +32,16 @@ export type HeroCameraFocusConfig = {
 };
 
 export type HeroCameraDebugDrawMode = "PANEL_ONLY" | "WORLD_WHEN_CAMERA_OFF" | "WORLD_ALWAYS";
+export type HeroCameraOrbitInputMode = "ALWAYS" | "TOUCH_ONLY" | "DESKTOP_ONLY";
+
+export type HeroCameraZoomInputConfig = {
+    sensitivity: number;
+    pinch_k: number;
+};
 
 export type HeroCameraOrbitInputConfig = {
     enable: boolean;
+    mode: HeroCameraOrbitInputMode;
     yaw_t: number;
     pitch_t: number;
     yaw_max_speed: number;
@@ -43,10 +50,13 @@ export type HeroCameraOrbitInputConfig = {
 
 export type HeroCameraJumpConfig = {
     enable: boolean;
-    y_k: number;
+    follow_k: number;
     y_max: number;
     in_t: number;
-    out_t: number;
+    return_t: number;
+    return_curve: Curve4;
+    return_curve_preset: CurvePresetName;
+    return_hold_t: number;
 };
 
 export type HeroCameraConfig = {
@@ -69,6 +79,7 @@ export type HeroCameraConfig = {
     };
     cam_follow_t: number;
     zoom_t: number;
+    zoom_input: HeroCameraZoomInputConfig;
     orbit_input: HeroCameraOrbitInputConfig;
     jump: HeroCameraJumpConfig;
     cam_follow_curve: Curve4;
@@ -140,6 +151,13 @@ function normalizeDebugDrawMode(value: unknown): HeroCameraDebugDrawMode {
     return "WORLD_WHEN_CAMERA_OFF";
 }
 
+function normalizeOrbitInputMode(value: unknown): HeroCameraOrbitInputMode {
+    if (value === "TOUCH_ONLY" || value === "DESKTOP_ONLY") {
+        return value;
+    }
+    return "ALWAYS";
+}
+
 export function createHeroCameraConfigDefaults(): HeroCameraConfig {
     return {
         enable: false,
@@ -160,9 +178,9 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
             self_y_t: 0.10,
             rise_y_t: 0.18,
             fall_y_t: 0.22,
-            world_y_t: 0.32,
-            ground_y_t: 0.24,
-            y_deadzone: 0.015,
+            world_y_t: 0.70,
+            ground_y_t: 0.65,
+            y_deadzone: 0.028,
             ground_h: 0.42,
             vertical_deadzone: 0.08,
             vertical_full_v: 1,
@@ -183,8 +201,13 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
         },
         cam_follow_t: 0.12,
         zoom_t: 0.18,
+        zoom_input: {
+            sensitivity: 0.06,
+            pinch_k: 4,
+        },
         orbit_input: {
             enable: false,
+            mode: "ALWAYS",
             yaw_t: 0.08,
             pitch_t: 0.10,
             yaw_max_speed: 8,
@@ -192,10 +215,13 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
         },
         jump: {
             enable: false,
-            y_k: 0.65,
-            y_max: 0.18,
-            in_t: 0.08,
-            out_t: 0.22,
+            follow_k: 0.5,
+            y_max: 0.14,
+            in_t: 0.14,
+            return_t: 0.16,
+            return_curve: cloneCurve(CURVE_PRESETS.ease_out ?? CURVE_PRESETS.linear),
+            return_curve_preset: "ease_out",
+            return_hold_t: 0,
         },
         cam_follow_curve: cloneCurve(CURVE_PRESETS.linear),
         cam_follow_curve_preset: "linear",
@@ -225,6 +251,7 @@ export function normalizeHeroCameraConfig(
     const raw = isRecord(source) ? source : {};
     const paramRaw = isRecord(raw.param) ? raw.param : {};
     const focusRaw = isRecord(raw.focus) ? raw.focus : {};
+    const zoomInputRaw = isRecord(raw.zoom_input) ? raw.zoom_input : {};
     const orbitInputRaw = isRecord(raw.orbit_input) ? raw.orbit_input : {};
     const jumpRaw = isRecord(raw.jump) ? raw.jump : {};
     const collisionRaw = isRecord(raw.collision) ? raw.collision : {};
@@ -285,8 +312,16 @@ export function normalizeHeroCameraConfig(
         },
         cam_follow_t: Math.max(0, readNumber(raw.cam_follow_t, defaults.cam_follow_t)),
         zoom_t: Math.max(0, readNumber(raw.zoom_t ?? raw.cam_zoom_t, defaults.zoom_t)),
+        zoom_input: {
+            sensitivity: Math.max(0, readNumber(
+                zoomInputRaw.sensitivity ?? raw.zoom_sensitivity,
+                defaults.zoom_input.sensitivity,
+            )),
+            pinch_k: Math.max(0, readNumber(zoomInputRaw.pinch_k, defaults.zoom_input.pinch_k)),
+        },
         orbit_input: {
             enable: readBoolean(orbitInputRaw.enable, defaults.orbit_input.enable),
+            mode: normalizeOrbitInputMode(orbitInputRaw.mode),
             yaw_t: Math.max(0, readNumber(orbitInputRaw.yaw_t, defaults.orbit_input.yaw_t)),
             pitch_t: Math.max(0, readNumber(orbitInputRaw.pitch_t, defaults.orbit_input.pitch_t)),
             yaw_max_speed: Math.max(0, readNumber(orbitInputRaw.yaw_max_speed, defaults.orbit_input.yaw_max_speed)),
@@ -294,10 +329,17 @@ export function normalizeHeroCameraConfig(
         },
         jump: {
             enable: readBoolean(jumpRaw.enable, defaults.jump.enable),
-            y_k: Math.max(0, readNumber(jumpRaw.y_k, defaults.jump.y_k)),
+            follow_k: Math.max(0, readNumber(jumpRaw.follow_k ?? jumpRaw.y_k, defaults.jump.follow_k)),
             y_max: Math.max(0, readNumber(jumpRaw.y_max, defaults.jump.y_max)),
             in_t: Math.max(0, readNumber(jumpRaw.in_t, defaults.jump.in_t)),
-            out_t: Math.max(0, readNumber(jumpRaw.out_t, defaults.jump.out_t)),
+            return_t: Math.max(0, readNumber(jumpRaw.return_t ?? jumpRaw.out_t, defaults.jump.return_t)),
+            return_curve: curveFromUnknown(jumpRaw.return_curve ?? focusRaw.vertical_curve, defaults.jump.return_curve),
+            return_curve_preset: normalizePreset(
+                jumpRaw.return_curve_preset
+                    ?? focusRaw.vertical_curve_preset
+                    ?? defaults.jump.return_curve_preset,
+            ),
+            return_hold_t: Math.max(0, readNumber(jumpRaw.return_hold_t, defaults.jump.return_hold_t)),
         },
         cam_follow_curve: curveFromUnknown(raw.cam_follow_curve, defaults.cam_follow_curve),
         cam_follow_curve_preset: normalizePreset(raw.cam_follow_curve_preset ?? defaults.cam_follow_curve_preset),
@@ -367,16 +409,22 @@ export function applyHeroCameraConfig(
     target.param.pitch = normalized.param.pitch;
     target.cam_follow_t = normalized.cam_follow_t;
     target.zoom_t = normalized.zoom_t;
+    target.zoom_input.sensitivity = normalized.zoom_input.sensitivity;
+    target.zoom_input.pinch_k = normalized.zoom_input.pinch_k;
     target.orbit_input.enable = normalized.orbit_input.enable;
+    target.orbit_input.mode = normalized.orbit_input.mode;
     target.orbit_input.yaw_t = normalized.orbit_input.yaw_t;
     target.orbit_input.pitch_t = normalized.orbit_input.pitch_t;
     target.orbit_input.yaw_max_speed = normalized.orbit_input.yaw_max_speed;
     target.orbit_input.pitch_max_speed = normalized.orbit_input.pitch_max_speed;
     target.jump.enable = normalized.jump.enable;
-    target.jump.y_k = normalized.jump.y_k;
+    target.jump.follow_k = normalized.jump.follow_k;
     target.jump.y_max = normalized.jump.y_max;
     target.jump.in_t = normalized.jump.in_t;
-    target.jump.out_t = normalized.jump.out_t;
+    target.jump.return_t = normalized.jump.return_t;
+    copyHeroCameraCurve(target.jump.return_curve, normalized.jump.return_curve);
+    target.jump.return_curve_preset = normalized.jump.return_curve_preset;
+    target.jump.return_hold_t = normalized.jump.return_hold_t;
     copyHeroCameraCurve(target.cam_follow_curve, normalized.cam_follow_curve);
     target.cam_follow_curve_preset = normalized.cam_follow_curve_preset;
 

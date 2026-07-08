@@ -189,12 +189,14 @@ class SS {
 
 	static clearLocalStorage(mainKey = null) {
 		if (mainKey) {
+			const keysToRemove = [];
 			for (let i = 0; i < localStorage.length; ++i) {
 				let key = localStorage.key(i);
-				if (key.indexOf(mainKey) == 0) {
-					localStorage.removeItem(key);
+				if (key && key.indexOf(mainKey) == 0) {
+					keysToRemove.push(key);
 				}
 			}
+			keysToRemove.forEach((key) => localStorage.removeItem(key));
 			return;
 		}
 		localStorage.clear();

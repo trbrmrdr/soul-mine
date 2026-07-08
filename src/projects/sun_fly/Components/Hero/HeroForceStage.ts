@@ -81,8 +81,12 @@ export function updateHorizontalMotionState(
     const arcadeMove = conf.field.controller === "ARCADE_FLOW" ? conf.field.arcade.move : null;
     const cruise = conf.motion?.cruise;
     const hasDesired = desiredVelocity.lengthSq() > 0.0000001;
+    const targetSlowerThanCurrent = hasDesired
+        && desiredVelocity.lengthSq() < state.moveVelocity.lengthSq();
     const responseTime = hasDesired
-        ? Math.max(0.001, cruise?.acc_time ?? arcadeMove?.acc_time ?? conf.move.acc_time)
+        ? targetSlowerThanCurrent
+            ? Math.max(0.001, cruise?.dec_time ?? arcadeMove?.dec_time ?? conf.move.dec_time)
+            : Math.max(0.001, cruise?.acc_time ?? arcadeMove?.acc_time ?? conf.move.acc_time)
         : Math.max(0.001, cruise?.dec_time ?? arcadeMove?.dec_time ?? conf.move.dec_time);
     const moveBlend = 1 - Math.exp(-delta / responseTime);
 

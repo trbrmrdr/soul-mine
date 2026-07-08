@@ -22,6 +22,12 @@ export const GRASS_OUTLINE_INFO: ConfigDescriptionItem[] = [
     { name: "glow", desc: "Цвет свечения вдоль контура. Используется поверх обычного цвета окантовки." },
 ];
 
+export const GRASS_RENDER_MODES_INFO: ConfigDescriptionItem[] = [
+    { name: "Outline", desc: "Альтернативный режим рендера травинки: вместо полной заливки виден контур по alpha-маске." },
+    { name: "Color Pulse", desc: "Цветовая волна поверх текущего вида травы. Если Outline включен, pulse применяется к контуру; иначе к обычной заливке." },
+    { name: "Wind Glow", desc: "Подсветка, привязанная к фазе ветрового изгиба: усиление давления красит кончики в down_color, отпускание — в up_color." },
+];
+
 export const GRASS_ANIMATION_INFO: ConfigDescriptionItem[] = [
     { name: "enable", desc: "Включает отдельную световую анимацию поверх травы или окантовки." },
     { name: "color", desc: "Цвет анимируемого свечения." },
@@ -32,23 +38,34 @@ export const GRASS_ANIMATION_INFO: ConfigDescriptionItem[] = [
     { name: "scatter", desc: "Неровность и шумность распространения анимации по полю." },
 ];
 
+export const GRASS_WIND_GLOW_INFO: ConfigDescriptionItem[] = [
+    { name: "enable", desc: "Включает подсветку от ветровой волны. Это отдельный режим и не заменяет Color Pulse." },
+    { name: "down / up", desc: "down_color используется когда ветровое давление на травинку растёт; up_color — когда давление отпускает травинку обратно." },
+    { name: "mix", desc: "Сила подмешивания подсветки к текущему рендеру травы или outline." },
+    { name: "threshold", desc: "Порог активности. Больше значение оставляет подсветку только на сильных фазах ветра; меньше — зажигает чаще." },
+    { name: "soft", desc: "Мягкость входа подсветки вокруг threshold. Больше значение делает реакцию более плавной." },
+    { name: "echo", desc: "Временной лаг сравнения wind wave. Больше значение даёт более длинное цветовое эхо фазы, меньше — более сухую реакцию." },
+    { name: "tip", desc: "С какой высоты травинки начинается подсветка. 0 красит почти всю травинку, 0.7-0.9 оставляет только кончики." },
+];
+
 export const GRASS_INTERACTION_INFO = {
     root: [
         { name: "enable", desc: "Включает trail-memory и применение следа к траве." },
-        { name: "mode", desc: "legacy сохраняет текущую ручную настройку. actor использует размеры героя, но калибруется от legacy-параметров." },
+        { name: "mode", desc: "legacy включает Manual Legacy и выключает Actor Auto. actor включает Actor Auto и блокирует ручную legacy-папку." },
     ] as ConfigDescriptionItem[],
     space: [
         { name: "ch_size", desc: "Размер окна памяти trail вокруг героя. Больше окно дольше удерживает длинный хвост." },
         { name: "resolution", desc: "Разрешение debug/trail-карты. Больше значение даёт чище след, но тяжелее память и sampling." },
     ] as ConfigDescriptionItem[],
     shape: [
-        { name: "radius / softness / scatter", desc: "Legacy-база контактной маски. Actor-режим тоже использует эти значения как художественную опору." },
+        { name: "Manual Legacy", desc: "Ручная настройка контакта. Доступна только в mode = legacy; пока оставляем её как рабочую базовую систему." },
+        { name: "radius / softness / scatter", desc: "Размер, мягкость и шум контактной маски." },
         { name: "c_back", desc: "Ширина центрального канала classic-следа. Меньше значение сильнее разводит траву в стороны." },
         { name: "spread / thin", desc: "Вторая вариация формы. При росте скорости сильнее раскрывает след влево и вправо и сужает центр." },
         { name: "r_height", desc: "Линейная высота входа pressure. На высоте r_height сила 0, на земле сила 1." },
     ] as ConfigDescriptionItem[],
     actor: [
-        { name: "mode = actor", desc: "Включает actor-contact. Размер героя расширяет legacy-форму, но не сбрасывает уже настроенный характер следа." },
+        { name: "Actor Auto", desc: "Автонастройка от actor-profile. Доступна только в mode = actor; legacy-параметры остаются художественной базой." },
         { name: "radius_k / height_k", desc: "Глобально масштабирует ширину и высотный порог actor-contact поверх legacy-базы." },
         { name: "pressure_k / edge_k", desc: "Глобальный gain силы и мягкости края записи. Обычно достаточно трогать только эти четыре actor-поля." },
         { name: "resolved", desc: "resolved_* и overlap ниже показывают реальные значения, которыми этот кадр пишет trail." },
@@ -63,7 +80,10 @@ export const GRASS_INTERACTION_INFO = {
         { name: "mix_dbg / mix / trail_only", desc: "Позволяет вручную смотреть pure trail-pose и процент применения без ветровой анимации." },
     ] as ConfigDescriptionItem[],
     debug: [
-        { name: "debug / p_height / p_opacity / p_mode", desc: "Debug-plane и height-meter показывают trail над поверхностью мира. Включается одной кнопкой D у Interaction или Debug." },
+        { name: "D", desc: "Debug включается кнопкой D на папке Interaction. Внутри этой папки нет отдельного boolean, чтобы не путать режимы." },
+        { name: "plane_h", desc: "Высота debug-plane над поверхностью. Увеличивай, если плоскость пересекается с рельефом." },
+        { name: "opacity", desc: "Прозрачность debug-plane." },
+        { name: "view", desc: "applied показывает реальную силу влияния на траву; direction — направление; stored/age/time_left/raw нужны для диагностики trail-memory." },
         { name: "dbg_h / dbg_h_k", desc: "Текущая высота героя над поверхностью и линейный коэффициент применения pressure от r_height до земли." },
         { name: "dbg_speed / dbg_spd_k / dbg_force / dbg_hold", desc: "Живые значения скорости, speed-blend, итоговой силы stamp и stationary hold-режима." },
         { name: "field/carry logs", desc: "Числа ниже показывают две конкурирующие системы координат. field_* — запись trail, carrier_* — применение к траве. Если local_* уплывают при стоянии на месте, найден доменный сдвиг." },
@@ -140,12 +160,21 @@ export const GRASS_FIELD_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const GRASS_WIND_INTERNALS_INFO: ConfigDescriptionItem[] = [
-    { name: "time_scale", desc: "Множитель времени ветровой волны в vertex shader." },
-    { name: "noise_bias", desc: "Смещение шума ветра перед вычислением угла изгиба." },
-    { name: "wind_amp", desc: "Амплитуда ветрового изгиба после шума." },
+    { name: "wind_speed", desc: "Скорость движения ветровой волны. Если трава дергается слишком быстро, уменьшай это значение." },
+    { name: "wind_wave", desc: "Масштаб шумового домена ветра. 1 сохраняет старое поведение; 0.1 делает движение чаще и шумнее; 2-3 делает волну шире и спокойнее." },
+    { name: "wind_noise", desc: "Смещение шумового поля перед изгибом. Меняет характер и неоднородность покачивания." },
+    { name: "wind_strength", desc: "Сила ветрового изгиба. Если травинки слишком резко качаются, уменьшай это значение." },
 ];
 
 export const GRASS_DENSITY_INFO: ConfigDescriptionItem[] = [
     { name: "center_count", desc: "Количество инстансов травы в центральной зоне ch_size_c." },
     { name: "outer_count", desc: "Количество инстансов травы во внешнем кольце между ch_size_c и ch_size." },
+    { name: "border_blend", desc: "Ширина переходной полосы высоты на границе центра, в долях ширины ch_size_c. Прячет ступень плотности между зонами. 0 выключает сглаживание." },
+    { name: "density_c / density_out / density_k", desc: "Живые плотности зон (инстансов на кв. единицу) и их отношение. Чем ближе density_k к 1, тем незаметнее граница зон." },
+];
+
+export const GRASS_DENSITY_MONITORS: MonitorListItem[] = [
+    { key: "density_c", label: "density_c", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "density_out", label: "density_out", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "density_k", label: "density_k", format: (v: number) => Number(v || 0).toFixed(3) },
 ];

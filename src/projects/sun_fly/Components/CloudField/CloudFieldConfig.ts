@@ -1,6 +1,6 @@
 export type CloudFieldVolumeMode = "field_mesh" | "debug_lobes";
 export type CloudFieldVolumeQuality = "low" | "medium" | "high";
-export type CloudFieldScreenMode = "source_reference" | "source_clouds" | "fast_field" | "flow_volume" | "raymarch_debug";
+export type CloudFieldScreenMode = "source_reference" | "source_world" | "source_clouds" | "fast_field" | "flow_volume" | "raymarch_debug";
 export type CloudFieldScreenDebugView = "final" | "cloud_only" | "depth" | "density";
 
 export const CLOUD_FIELD_SCREEN_QUALITY_STEPS: Record<CloudFieldVolumeQuality, number> = {
@@ -8,6 +8,7 @@ export const CLOUD_FIELD_SCREEN_QUALITY_STEPS: Record<CloudFieldVolumeQuality, n
     medium: 72,
     high: 96,
 };
+export const CLOUD_FIELD_SCREEN_WINDOW_MAX = 63;
 
 export type CloudFieldConfig = {
     enabled: boolean;
@@ -30,7 +31,16 @@ export type CloudFieldConfig = {
     screen_edge_fix: number;
     screen_open_sky: number;
     screen_height_softness: number;
+    screen_mood: number;
+    screen_exposure: number;
+    screen_wind_dir: number;
     screen_debug_view: CloudFieldScreenDebugView;
+    // Reference lock: параметры только для source_reference, аналог ShaderToy input
+    // (iMouse.x/y + time scale/pause). Дефолты воспроизводят эталонный вид 1:1.
+    ref_mouse_x: number;
+    ref_mouse_y: number;
+    ref_time_scale: number;
+    ref_pause: boolean;
     volume_enabled: boolean;
     volume_mode: CloudFieldVolumeMode;
     volume_quality: CloudFieldVolumeQuality;
@@ -100,10 +110,12 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         enabled: true,
         mesh_enabled: false,
         screen_enabled: true,
-        screen_mode: "source_reference" as CloudFieldScreenMode,
-        screen_quality: "high" as CloudFieldVolumeQuality,
-        screen_scale: 1,
-        screen_steps: 150,
+        // Рабочий игровой режим по умолчанию: облака поверх реальной сцены.
+        // source_reference остаётся отдельным locked-эталоном (preset "reference 1:1").
+        screen_mode: "source_world" as CloudFieldScreenMode,
+        screen_quality: "medium" as CloudFieldVolumeQuality,
+        screen_scale: 0.5,
+        screen_steps: 72,
         screen_far: 120,
         screen_warp: 1.35,
         screen_detail: 0.86,
@@ -117,7 +129,15 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         screen_edge_fix: 0.06,
         screen_open_sky: 0.58,
         screen_height_softness: 0.52,
+        // mood по умолчанию совпадает со старой связкой mood=0.32+open_sky*0.58 при open_sky=0.58.
+        screen_mood: 0.58,
+        screen_exposure: 1,
+        screen_wind_dir: -33,
         screen_debug_view: "final" as CloudFieldScreenDebugView,
+        ref_mouse_x: 0,
+        ref_mouse_y: 0.58,
+        ref_time_scale: 1,
+        ref_pause: false,
         volume_enabled: false,
         volume_mode: "field_mesh" as CloudFieldVolumeMode,
         volume_quality: "medium" as CloudFieldVolumeQuality,
@@ -217,23 +237,60 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
         && readNumber((config as any).screen_steps, 0) <= 24
         && readNumber((config as any).screen_warp, 0) >= 1.8
         && readNumber((config as any).screen_open_sky, 1) < 0.3;
-    config.screen_mode = rawScreenMode === "flow_volume"
-        || rawScreenMode === "fast_field"
-        ? rawScreenMode
-        : rawScreenMode === "raymarch_debug" && !looksLikeOldSourceSeed
-            ? "raymarch_debug"
-            : rawScreenMode === "source_clouds"
-                ? "source_clouds"
-                : "source_reference";
+    const looksLikeThinGameSky = rawScreenMode === "source_world"
+        && readNumber(raw.screen_steps, defaults.screen_steps) <= 24
+        && readNumber(raw.coverage, defaults.coverage) < 0.08
+        && (
+            readNumber(raw.screen_opacity, defaults.screen_opacity) > 1.8
+            || readNumber(raw.screen_fog, defaults.screen_fog) > 0.35
+        );
+    if (looksLikeThinGameSky) {
+        Object.assign(config, {
+            screen_quality: "high",
+            screen_scale: 1,
+            screen_far: 140,
+            screen_warp: 1.35,
+            screen_detail: 0.86,
+            screen_wind: 0.446,
+            screen_opacity: 1.14,
+            screen_light: 2.1,
+            screen_shadow: 0.46,
+            screen_fog: 0.1,
+            screen_depth_bias: 0.08,
+            screen_dither_strength: 0.42,
+            screen_edge_fix: 0.06,
+            screen_open_sky: 0.58,
+            screen_height_softness: 0.52,
+            screen_mood: 0.58,
+            screen_exposure: 1,
+            screen_wind_dir: -33,
+            chunk_window: 31,
+            center_chunk_window: 11,
+            edge_fade_chunks: 2.5,
+            frequency: 0.032,
+            coverage: 0.38,
+            softness: 0.42,
+            altitude: 15,
+            height: 16,
+            color_low: "#526baf",
+            color_mid: "#eef5ff",
+            color_high: "#ffc77e",
+        });
+    }
+    // Основные режимы: source_world (игровой), source_reference (эталон), raymarch_debug.
+    // Legacy source_clouds/flow_volume/fast_field из старых сохранений мигрируют в source_world.
+    config.screen_mode = rawScreenMode === "raymarch_debug" && !looksLikeOldSourceSeed
+        ? "raymarch_debug"
+        : rawScreenMode === "source_reference"
+            ? "source_reference"
+            : "source_world";
     config.screen_quality = config.screen_quality === "low" || config.screen_quality === "high"
         ? config.screen_quality
         : "medium";
     config.screen_scale = config.screen_scale === 0.75 || config.screen_scale === 1 ? config.screen_scale : 0.5;
-    config.screen_steps = clamp(
-        Math.floor(readNumber(raw.screen_steps, CLOUD_FIELD_SCREEN_QUALITY_STEPS[config.screen_quality])),
-        4,
-        150
-    );
+    // Quality owns source_world step count. Older saves could keep "high" with tiny
+    // manual step values, which made the game sky flatter than the lab version.
+    config.screen_steps = CLOUD_FIELD_SCREEN_QUALITY_STEPS[config.screen_quality];
     config.screen_far = clamp(readNumber(config.screen_far, defaults.screen_far), 10, 400);
     config.screen_warp = clamp(readNumber(config.screen_warp, defaults.screen_warp), 0, 3);
     config.screen_detail = clamp(readNumber(config.screen_detail, defaults.screen_detail), 0, 2);
@@ -247,6 +304,13 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     config.screen_edge_fix = clamp(readNumber(config.screen_edge_fix, defaults.screen_edge_fix), 0, 1);
     config.screen_open_sky = clamp(readNumber(config.screen_open_sky, defaults.screen_open_sky), 0, 1);
     config.screen_height_softness = clamp(readNumber(config.screen_height_softness, defaults.screen_height_softness), 0, 1);
+    config.screen_mood = clamp(readNumber(config.screen_mood, defaults.screen_mood), 0, 1);
+    config.screen_exposure = clamp(readNumber(config.screen_exposure, defaults.screen_exposure), 0.1, 3);
+    config.screen_wind_dir = clamp(readNumber(config.screen_wind_dir, defaults.screen_wind_dir), -180, 180);
+    config.ref_mouse_x = clamp(readNumber(config.ref_mouse_x, defaults.ref_mouse_x), 0, 1);
+    config.ref_mouse_y = clamp(readNumber(config.ref_mouse_y, defaults.ref_mouse_y), 0, 1);
+    config.ref_time_scale = clamp(readNumber(config.ref_time_scale, defaults.ref_time_scale), 0, 4);
+    config.ref_pause = readBoolean(config.ref_pause, defaults.ref_pause);
     config.screen_debug_view = config.screen_debug_view === "cloud_only"
         || config.screen_debug_view === "depth"
         || config.screen_debug_view === "density"
@@ -282,7 +346,7 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     config.preview_enabled = readBoolean(config.preview_enabled, defaults.preview_enabled);
     config.wireframe = false;
     config.cluster_wireframe = false;
-    config.chunk_window = clamp(normalizeOddWindow(config.chunk_window, defaults.chunk_window), 1, 51);
+    config.chunk_window = clamp(normalizeOddWindow(config.chunk_window, defaults.chunk_window), 1, CLOUD_FIELD_SCREEN_WINDOW_MAX);
     config.chunk_resolution = clamp(Math.floor(readNumber(config.chunk_resolution, defaults.chunk_resolution)), 1, 32);
     config.center_chunk_window = clamp(normalizeOddWindow(config.center_chunk_window, defaults.center_chunk_window), 1, config.chunk_window);
     config.center_chunk_resolution = clamp(Math.floor(readNumber(config.center_chunk_resolution, defaults.center_chunk_resolution)), 1, 40);

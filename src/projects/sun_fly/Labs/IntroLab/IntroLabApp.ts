@@ -40,6 +40,7 @@ import { resolveIntroCharacterMount } from "./IntroCharacterMountResolver";
 import { IntroCharacterTargetSampler, IntroTargetSet } from "./IntroCharacterTargetSampler";
 import { IntroModelReveal } from "./IntroModelReveal";
 import { IntroParticleMorphSystem } from "./IntroParticleMorphSystem";
+import { LabRuntimeFooter } from "../LabRuntimeFooter";
 
 const LAB_STORAGE_KEY = "Sun-Flye-IntroLab";
 const LAB_VERSION = "intro lab 0.1";
@@ -84,6 +85,7 @@ export class IntroLabApp {
     private readonly _sampler = new IntroCharacterTargetSampler();
     private readonly _particles = new IntroParticleMorphSystem();
     private readonly _reveal = new IntroModelReveal();
+    private readonly _runtimeFooter = new LabRuntimeFooter(options);
     private readonly _phaseModel = {
         phase: "origin",
         phase_t: 0,
@@ -1031,6 +1033,14 @@ export class IntroLabApp {
             onSaveConfig: this._saveTimelineConfig,
             getGuiExpanded: () => options.gui?.expanded === true,
         });
+        this._runtimeFooter.initGui({
+            title: "Lab Runtime",
+            expanded: true,
+            copyPayloads: [
+                { title: "copy Intro config", getValue: () => this._config },
+                { title: "copy Timeline config", getValue: () => this._timelineConfig },
+            ],
+        });
     }
 
     // ---------- цикл ----------
@@ -1040,6 +1050,7 @@ export class IntroLabApp {
 
         const delta = Math.min(this._clock.getDelta(), 0.1);
         const elapsed = this._clock.elapsedTime;
+        this._runtimeFooter.beginFrame(delta);
         this._controls.update();
 
         const frame = this._timeline.beginFrame(elapsed, delta);
@@ -1104,6 +1115,7 @@ export class IntroLabApp {
                 + ` · t ${introT.toFixed(2)}/${duration.toFixed(1)}s`
                 + ` · pts ${this._particles.pointCount}${loading}`;
         }
+        this._runtimeFooter.endFrame();
     };
 
     private _onResize = () => {

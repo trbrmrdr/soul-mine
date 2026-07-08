@@ -8,7 +8,7 @@ export const CURVE_PRESETS = {
     ease_in: [0.42, 0.0, 1.00, 1.0] as Curve4,
     linear: [0.00, 0.0, 1.00, 1.0] as Curve4,
     jump_arc: [0.20, 0.8, 0.22, 1.0] as Curve4,
-    dive_arc: [0.35, 0.0, 0.75, 0.9] as Curve4,
+    dive_arc: [0.35, 0.0, 0.75, 1.0] as Curve4,
 } as const;
 
 export type CurvePresetName = keyof typeof CURVE_PRESETS | "custom";

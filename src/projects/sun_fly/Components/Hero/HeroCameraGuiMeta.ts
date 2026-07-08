@@ -28,9 +28,20 @@ export const HERO_CAMERA_FOLLOW_INFO: ConfigDescriptionItem[] = [
         name: "cam_follow_t",
         desc: "Время реакции финального camera-flow. В обычном полёте камера идёт к safe target с этим временем, а во время collision/release не быстрее защитного минимума от response_t.",
     },
+];
+
+export const HERO_CAMERA_ZOOM_INPUT_INFO: ConfigDescriptionItem[] = [
     {
         name: "zoom_t",
-        desc: "Время сглаживания wheel zoom: radius меняется как цель, а фактическая орбита мягко догоняет её.",
+        desc: "Время сглаживания zoom: radius меняется как цель, а фактическая орбита мягко догоняет её.",
+    },
+    {
+        name: "sensitivity",
+        desc: "Чувствительность zoom input. Меньше = точнее trackpad/wheel и меньше скачок радиуса на Mac.",
+    },
+    {
+        name: "pinch_k",
+        desc: "Множитель pinch-жеста на touch/iPhone поверх общей sensitivity.",
     },
 ];
 
@@ -38,6 +49,10 @@ export const HERO_CAMERA_ORBIT_INPUT_INFO: ConfigDescriptionItem[] = [
     {
         name: "enable",
         desc: "Сглаживает любой ручной yaw/pitch input: drag, touch и applyOrbitDelta задают цель, а runtime orbit anchor догоняет её плавно. Если выключено, поведение старое.",
+    },
+    {
+        name: "mode",
+        desc: "ALWAYS включает слой везде. TOUCH_ONLY включает только на iPhone/touch-устройствах. DESKTOP_ONLY включает только на desktop.",
     },
     {
         name: "yaw_t / pitch_t",
@@ -52,19 +67,31 @@ export const HERO_CAMERA_ORBIT_INPUT_INFO: ConfigDescriptionItem[] = [
 export const HERO_CAMERA_JUMP_INFO: ConfigDescriptionItem[] = [
     {
         name: "enable",
-        desc: "Включает простой Jump grip. Если выключено, камера работает как раньше: только обычный Focus/Follow/Collision.",
+        desc: "Включает дополнительный jump-слой. Если выключено, камера работает полностью как раньше.",
     },
     {
-        name: "y_k",
-        desc: "Доля вертикального отставания visualFocus от rawFocus, которую grip компенсирует при прыжке.",
+        name: "follow_k",
+        desc: "Lift: доля focus_gap по Y, которую камера забирает в jump-offset. focus_gap = raw focus птицы минус сглаженный camera focus.",
     },
     {
         name: "y_max",
-        desc: "Верхний предел компенсации по Y, чтобы камера не улетала за высоким прыжком.",
+        desc: "Lift: верхний предел Y-offset, чтобы камера не улетала за высоким или двойным прыжком.",
     },
     {
-        name: "in_t / out_t",
-        desc: "Скорость входа и отпускания компенсации. Grip двигает cameraFocus и lookAtFocus одинаково, не меняя угол взгляда.",
+        name: "in_t",
+        desc: "Lift: скорость входа в jump-offset, когда jump-фаза активна. Сглаживание монотонное, без spring velocity.",
+    },
+    {
+        name: "return_t",
+        desc: "Return: базовое время возврата offset к нулю после окончания jump-фазы. Возврат не зависит от старой event-height.",
+    },
+    {
+        name: "return_curve",
+        desc: "Return: отдельный Bezier-профиль возврата jump-offset. Позволяет менять ощущение посадки без изменения обычной vertical_curve фокуса.",
+    },
+    {
+        name: "return_hold_t",
+        desc: "Return: короткая задержка перед возвратом. Полезна для двойного прыжка, чтобы камера не проседала между двумя jump-событиями.",
     },
 ];
 
@@ -93,7 +120,7 @@ export const HERO_CAMERA_FOCUS_POSITION_INFO: ConfigDescriptionItem[] = [
 export const HERO_CAMERA_FOCUS_GRIP_INFO: ConfigDescriptionItem[] = [
     {
         name: "self_y_t / world_y_t / ground_y_t",
-        desc: "Grip follow по Y: self fallback для ручного движения, world для потока/поверхности, ground для малого движения у земли.",
+        desc: "Y follow для visualFocus: self fallback для ручного движения, world для потока/поверхности, ground для малого движения у земли.",
     },
     {
         name: "rise_y_t / fall_y_t",
@@ -108,23 +135,23 @@ export const HERO_CAMERA_FOCUS_GRIP_INFO: ConfigDescriptionItem[] = [
 export const HERO_CAMERA_FOCUS_REACTION_INFO: ConfigDescriptionItem[] = [
     {
         name: "vertical_deadzone / vertical_full_v",
-        desc: "Порог и полная скорость вертикальной реакции. Мелкая тряска Y не двигает lookAt/radius, сильный прыжок или падение включает полный эффект.",
+        desc: "Signal: порог и полная скорость вертикальной реакции. Мелкая тряска Y не двигает lookAt/radius, сильный прыжок или падение включает полный эффект.",
     },
     {
         name: "vertical_signal_t",
-        desc: "Сглаживает входную вертикальную скорость перед расчётом реакции lookAt/radius, чтобы jump-импульс не дрожал каждый кадр.",
+        desc: "Signal: сглаживает входную вертикальную скорость перед расчётом реакции lookAt/radius, чтобы jump-импульс не дрожал каждый кадр.",
     },
     {
         name: "vertical_t / vertical_hold_t / vertical_release_t",
-        desc: "Attack, удержание и отпускание вертикальной реакции. Release не даёт камере резко остановиться, когда падение резко погасло.",
+        desc: "Flow: attack, удержание и отпускание вертикальной реакции. Release не даёт камере резко остановиться, когда падение резко погасло.",
     },
     {
         name: "vertical_curve",
-        desc: "Bezier-профиль входа/выхода вертикальной реакции. Это не постоянный aim, а мягкая реакция на движение героя вверх/вниз.",
+        desc: "Flow: Bezier-профиль входа/выхода вертикальной реакции. Это не постоянный aim, а мягкая реакция на движение героя вверх/вниз.",
     },
     {
         name: "rise_focus_y / fall_focus_y",
-        desc: "Сдвиг lookAt при подъёме и падении. При нулевой вертикальной реакции сдвиг возвращается к нулю.",
+        desc: "Aim: сдвиг lookAt при подъёме и падении. При нулевой вертикальной реакции сдвиг возвращается к нулю.",
     },
 ];
 
@@ -148,9 +175,13 @@ export const HERO_CAMERA_FOCUS_MONITORS: MonitorListItem[] = [
     { key: "ground_k", label: "ground_k", view: "graph", min: 0, max: 1 },
     { key: "motion_y", label: "motion_y", view: "graph", min: -2, max: 2 },
     { key: "motion_raw_y", label: "raw_motion", view: "graph", min: -2, max: 2 },
+    { key: "reaction_y", label: "reaction_y", view: "graph", min: -1, max: 1 },
     { key: "motion_k", label: "motion_k", view: "graph", min: -1, max: 1 },
     { key: "motion_hold", label: "hold", view: "graph", min: 0, max: 0.5 },
     { key: "look_y_offset", label: "look_y", view: "graph", min: -0.5, max: 0.5 },
+    { key: "raw_dy", label: "raw_dy", view: "graph", min: -0.03, max: 0.03 },
+    { key: "visual_dy", label: "visual_dy", view: "graph", min: -0.03, max: 0.03 },
+    { key: "look_dy", label: "look_dy", view: "graph", min: -0.03, max: 0.03 },
     { key: "self_y", label: "self_y", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "world_y", label: "world_y", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "pitch_floor", label: "pitch_floor", format: (v: number) => Number(v || 0).toFixed(3) },
@@ -230,6 +261,14 @@ export const HERO_CAMERA_COLLISION_DIAG_INFO: ConfigDescriptionItem[] = [
         name: "view_angle",
         desc: "Угловой рывок кадра относительно финальной позиции камеры. Помогает отличить видимый рывок от обычного движения позиции.",
     },
+    {
+        name: "final_v / target_step / final_dist",
+        desc: "Диагностика final camera flow: сохранённая velocity, движение target за кадр и расстояние камеры до target.",
+    },
+    {
+        name: "look_target_step / look_step / look_dist",
+        desc: "Диагностика render lookAt: движение сырой точки взгляда, фактический шаг сглаженной точки и остаточная дистанция до target.",
+    },
 ];
 
 export const HERO_CAMERA_COLLISION_DIAG_MONITORS: MonitorListItem[] = [
@@ -240,6 +279,12 @@ export const HERO_CAMERA_COLLISION_DIAG_MONITORS: MonitorListItem[] = [
     { key: "final_clamp_jump", label: "final_clamp", view: "graph", min: 0, max: 1 },
     { key: "raw_to_response", label: "raw_to_response", view: "graph", min: 0, max: 1 },
     { key: "response_to_final", label: "response_to_final", view: "graph", min: 0, max: 1 },
+    { key: "final_v", label: "final_v", view: "graph", min: 0, max: 1 },
+    { key: "target_step", label: "target_step", view: "graph", min: 0, max: 0.2 },
+    { key: "final_dist", label: "final_dist", view: "graph", min: 0, max: 0.5 },
+    { key: "look_target_step", label: "look_target", view: "graph", min: 0, max: 0.2 },
+    { key: "look_step", label: "look_step", view: "graph", min: 0, max: 0.2 },
+    { key: "look_dist", label: "look_dist", view: "graph", min: 0, max: 0.5 },
     { key: "reset", label: "reset", view: "graph", min: 0, max: 1 },
     { key: "response_reset", label: "response_reset", view: "graph", min: 0, max: 1 },
     { key: "adopt_reset", label: "adopt_reset", view: "graph", min: 0, max: 1 },

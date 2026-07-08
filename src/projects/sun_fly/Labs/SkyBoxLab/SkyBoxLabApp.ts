@@ -8,6 +8,7 @@ import { addConfigDescriptionList, addCustomBezierControl } from "../../../../ba
 import { SkyBoxLabProbe, SkyBoxLabProbeConfig, SkyBoxLabProbeState } from "./SkyBoxLabProbe";
 import { SkyBoxLabSkyBox } from "./SkyBoxLabSkyBox";
 import { SKY_BOX_LAB_INFO, SKY_BOX_PROBE_INFO, SKY_BOX_PROBE_MONITORS } from "./SkyBoxLabGuiMeta";
+import { LabRuntimeFooter } from "../LabRuntimeFooter";
 
 const LAB_STORAGE_KEY = "Sun-Flye-SkyBoxLab";
 const LAB_VERSION = "skybox lab 0.1";
@@ -42,6 +43,7 @@ export class SkyBoxLabApp {
     private readonly _probe: SkyBoxLabProbe;
     private readonly _grid = new THREE.GridHelper(120, 24, 0x27485f, 0x172536);
     private readonly _runtimeConfig: LabRuntimeConfig;
+    private readonly _runtimeFooter = new LabRuntimeFooter(options);
 
     private _rafId: number | null = null;
     private _lastStateSaveAt = -1;
@@ -473,6 +475,15 @@ export class SkyBoxLabApp {
         });
 
         this._skyBox.initGUI();
+        this._runtimeFooter.initGui({
+            title: "Lab Runtime",
+            expanded: true,
+            copyPayloads: [
+                { title: "copy SkyBox config", getValue: () => this._skyBox.config },
+                { title: "copy Probe config", getValue: () => this._probe.config },
+                { title: "copy Probe state", getValue: () => this._probe.getPersistentState() },
+            ],
+        });
     }
 
     private _syncRuntimeVisibility() {
@@ -486,6 +497,7 @@ export class SkyBoxLabApp {
 
         const delta = Math.min(this._clock.getDelta(), 0.1);
         const elapsed = this._clock.elapsedTime;
+        this._runtimeFooter.beginFrame(delta);
 
         this._controls.update();
         this._probe.update(delta, elapsed, this._camera, this._morphMesh);
@@ -499,6 +511,7 @@ export class SkyBoxLabApp {
         if (this._info) {
             this._info.textContent = this._probe.getDebugText();
         }
+        this._runtimeFooter.endFrame();
     };
 
     private _onResize = () => {

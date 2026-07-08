@@ -15,12 +15,14 @@ import {
 import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader";
 import { FolderApi } from "tweakpane";
 
+import { addTexture } from "../../../../../base/TextureLoader";
 import { addConfigDescriptionList, addConfigResetButton, addMonitorList } from "../../../../../base/tweakpane/TweakpaneTools";
 import { options } from "../../../options";
 
-type BirdDetailLayer = "eye" | "lens" | "eyelid" | "feather";
+type BirdDetailLayer = "eye" | "lens" | "eyelid" | "feather" | "body" | "beak" | "legs" | "tongue";
 type BirdDetailPreset = "source" | "balanced" | "quality" | "custom";
-type BirdFeatherDebugMap = "off" | "normal" | "gloss" | "alpha" | "env";
+type BirdFeatherDebugMap = "off" | "normal" | "gloss" | "alpha" | "env" | "bump" | "subsur";
+type BirdHardPartDebugMap = "off" | "gloss" | "env" | "bump";
 
 export type BirdPerformanceDetailsConfig = {
     enabled: boolean;
@@ -63,6 +65,33 @@ export type BirdPerformanceDetailsConfig = {
         relief: number;
         debugMap: BirdFeatherDebugMap;
     };
+    detailMaps: {
+        enabled: boolean;
+        bump: boolean;
+        subsur: boolean;
+        bodyBumpScale: number;
+        hardBumpScale: number;
+        featherBumpStrength: number;
+        subsurStrength: number;
+        subsurContrast: number;
+    };
+    hardParts: {
+        enabled: boolean;
+        beak: boolean;
+        legs: boolean;
+        tongue: boolean;
+        beakRoughness: number;
+        beakSpecular: number;
+        beakEnv: number;
+        beakClearcoat: number;
+        legRoughness: number;
+        legSpecular: number;
+        legEnv: number;
+        tongueRoughness: number;
+        tongueSpecular: number;
+        tongueEnv: number;
+        debugMap: BirdHardPartDebugMap;
+    };
 };
 
 type BirdDetailTarget = {
@@ -76,6 +105,9 @@ type BirdDetailTarget = {
 const STORAGE_KEY = "bird_performance_details_config";
 const LEGACY_ENVIRONMENT_PATH = "assets/sun_fly/bird/environment/mossy_forest_1k.hdr";
 const DEFAULT_ENVIRONMENT_PATH = "assets/sun_fly/bird/environment/sunset_forest_1k.hdr";
+const BIRD_TEXTURE_DIR = "assets/sun_fly/bird/glb_common_kingfisher_runtime/textures";
+const DETAIL_BUMP_PATH = `${BIRD_TEXTURE_DIR}/Kingfiaher_uv1_bump.png`;
+const DETAIL_SUBSUR_PATH = `${BIRD_TEXTURE_DIR}/Kingfiaher_feather_subsur.png`;
 
 const DEFAULT_CONFIG: BirdPerformanceDetailsConfig = {
     enabled: true,
@@ -118,6 +150,33 @@ const DEFAULT_CONFIG: BirdPerformanceDetailsConfig = {
         relief: 0.34,
         debugMap: "off",
     },
+    detailMaps: {
+        enabled: true,
+        bump: true,
+        subsur: true,
+        bodyBumpScale: 0.055,
+        hardBumpScale: 0.04,
+        featherBumpStrength: 0.18,
+        subsurStrength: 0.16,
+        subsurContrast: 1.25,
+    },
+    hardParts: {
+        enabled: true,
+        beak: true,
+        legs: true,
+        tongue: true,
+        beakRoughness: 0.34,
+        beakSpecular: 0.9,
+        beakEnv: 0.72,
+        beakClearcoat: 0.18,
+        legRoughness: 0.92,
+        legSpecular: 0.08,
+        legEnv: 0.02,
+        tongueRoughness: 0.68,
+        tongueSpecular: 0.32,
+        tongueEnv: 0.1,
+        debugMap: "off",
+    },
 };
 
 export class BirdPerformanceDetails {
@@ -131,10 +190,16 @@ export class BirdPerformanceDetails {
         lens: 0,
         eyelids: 0,
         feathers: 0,
+        body: 0,
+        beak: 0,
+        legs: 0,
+        tongue: 0,
         materials: 0,
         normal_maps: 0,
         gloss_maps: 0,
         alpha_maps: 0,
+        bump_maps: 0,
+        subsur_maps: 0,
     };
 
     private _targets: BirdDetailTarget[] = [];
@@ -147,6 +212,8 @@ export class BirdPerformanceDetails {
     private _environmentPath = "";
     private _environmentState: "off" | "idle" | "loading" | "ready" | "error" = "idle";
     private _environmentRequestId = 0;
+    private _detailBumpTexture: Texture | null = null;
+    private _detailSubsurTexture: Texture | null = null;
     private _folder: FolderApi | null = null;
     private _disposed = false;
 
@@ -189,6 +256,10 @@ export class BirdPerformanceDetails {
                 {
                     name: "environment",
                     desc: "Статичная CC0 HDRI-карта леса для отражений. Без cube-camera и без рендера текущего мира.",
+                },
+                {
+                    name: "detail maps",
+                    desc: "Дополнительные карты из активной папки textures: UV1 bump для тела/клюва/лап и UV2 subsur для прожилок перьев.",
                 },
             ],
         });
@@ -384,6 +455,8 @@ export class BirdPerformanceDetails {
                 gloss: "gloss",
                 alpha: "alpha",
                 env: "env",
+                bump: "bump",
+                subsur: "subsur",
             },
         }).on("change", saveAndRefresh);
         addMonitorList({
@@ -394,6 +467,170 @@ export class BirdPerformanceDetails {
                 { key: "normal_maps", label: "normal maps" },
                 { key: "gloss_maps", label: "gloss maps" },
                 { key: "alpha_maps", label: "alpha maps" },
+                { key: "subsur_maps", label: "subsur maps" },
+            ],
+        });
+
+        const detailMapsFolder = folder.addFolder({
+            title: "Detail Maps",
+            expanded: true,
+        });
+        addConfigResetButton({
+            folder: detailMapsFolder,
+            target: this.config.detailMaps as unknown as Record<string, any>,
+            getDefaults: () => this._copyDefaultConfig().detailMaps,
+            tooltip: "Reset Detail Maps defaults",
+            onReset: resetGroupAndRefresh,
+        });
+        detailMapsFolder.addInput(this.config.detailMaps, "enabled", { label: "enabled" }).on("change", saveAndRefresh);
+        detailMapsFolder.addInput(this.config.detailMaps, "bump", { label: "uv1 bump" }).on("change", saveAndRefresh);
+        detailMapsFolder.addInput(this.config.detailMaps, "subsur", { label: "uv2 subsur" }).on("change", saveAndRefresh);
+        detailMapsFolder.addInput(this.config.detailMaps, "bodyBumpScale", {
+            label: "body bump",
+            min: 0,
+            max: 0.18,
+            step: 0.001,
+        }).on("change", saveAndRefresh);
+        detailMapsFolder.addInput(this.config.detailMaps, "hardBumpScale", {
+            label: "hard bump",
+            min: 0,
+            max: 0.18,
+            step: 0.001,
+        }).on("change", saveAndRefresh);
+        detailMapsFolder.addInput(this.config.detailMaps, "featherBumpStrength", {
+            label: "feather bump",
+            min: 0,
+            max: 0.6,
+            step: 0.01,
+        }).on("change", saveAndRefresh);
+        detailMapsFolder.addInput(this.config.detailMaps, "subsurStrength", {
+            label: "subsur",
+            min: 0,
+            max: 0.6,
+            step: 0.01,
+        }).on("change", saveAndRefresh);
+        detailMapsFolder.addInput(this.config.detailMaps, "subsurContrast", {
+            label: "subsur contrast",
+            min: 0.4,
+            max: 3,
+            step: 0.01,
+        }).on("change", saveAndRefresh);
+        addMonitorList({
+            folder: detailMapsFolder,
+            model: this.debug,
+            items: [
+                { key: "body", label: "body meshes" },
+                { key: "bump_maps", label: "bump maps" },
+                { key: "subsur_maps", label: "subsur maps" },
+            ],
+        });
+
+        const hardPartsFolder = folder.addFolder({
+            title: "Beak / Legs",
+            expanded: true,
+        });
+        addConfigResetButton({
+            folder: hardPartsFolder,
+            target: this.config.hardParts as unknown as Record<string, any>,
+            getDefaults: () => this._copyDefaultConfig().hardParts,
+            tooltip: "Reset Beak / Legs defaults",
+            onReset: resetGroupAndRefresh,
+        });
+        hardPartsFolder.addInput(this.config.hardParts, "enabled", { label: "enabled" }).on("change", saveAndRefresh);
+        hardPartsFolder.addInput(this.config.hardParts, "debugMap", {
+            label: "debug",
+            options: {
+                off: "off",
+                gloss: "gloss",
+                env: "env",
+                bump: "bump",
+            },
+        }).on("change", saveAndRefresh);
+
+        const beakFolder = hardPartsFolder.addFolder({
+            title: "Beak",
+            expanded: true,
+        });
+        beakFolder.addInput(this.config.hardParts, "beak", { label: "beak" }).on("change", saveAndRefresh);
+        beakFolder.addInput(this.config.hardParts, "beakRoughness", {
+            label: "rough",
+            min: 0.08,
+            max: 0.9,
+            step: 0.01,
+        }).on("change", saveAndRefresh);
+        beakFolder.addInput(this.config.hardParts, "beakSpecular", {
+            label: "spec",
+            min: 0,
+            max: 1.5,
+            step: 0.01,
+        }).on("change", saveAndRefresh);
+        beakFolder.addInput(this.config.hardParts, "beakEnv", {
+            label: "env",
+            min: 0,
+            max: 2,
+            step: 0.01,
+        }).on("change", saveAndRefresh);
+        beakFolder.addInput(this.config.hardParts, "beakClearcoat", {
+            label: "coat",
+            min: 0,
+            max: 0.6,
+            step: 0.01,
+        }).on("change", saveAndRefresh);
+
+        const legsFolder = hardPartsFolder.addFolder({
+            title: "Legs",
+            expanded: true,
+        });
+        legsFolder.addInput(this.config.hardParts, "legs", { label: "legs" }).on("change", saveAndRefresh);
+        legsFolder.addInput(this.config.hardParts, "legRoughness", {
+            label: "rough",
+            min: 0.35,
+            max: 1,
+            step: 0.01,
+        }).on("change", saveAndRefresh);
+        legsFolder.addInput(this.config.hardParts, "legSpecular", {
+            label: "spec",
+            min: 0,
+            max: 0.8,
+            step: 0.01,
+        }).on("change", saveAndRefresh);
+        legsFolder.addInput(this.config.hardParts, "legEnv", {
+            label: "env",
+            min: 0,
+            max: 0.7,
+            step: 0.01,
+        }).on("change", saveAndRefresh);
+
+        const tongueFolder = hardPartsFolder.addFolder({
+            title: "Tongue",
+            expanded: false,
+        });
+        tongueFolder.addInput(this.config.hardParts, "tongue", { label: "tongue" }).on("change", saveAndRefresh);
+        tongueFolder.addInput(this.config.hardParts, "tongueRoughness", {
+            label: "rough",
+            min: 0.2,
+            max: 1,
+            step: 0.01,
+        }).on("change", saveAndRefresh);
+        tongueFolder.addInput(this.config.hardParts, "tongueSpecular", {
+            label: "spec",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        }).on("change", saveAndRefresh);
+        tongueFolder.addInput(this.config.hardParts, "tongueEnv", {
+            label: "env",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        }).on("change", saveAndRefresh);
+        addMonitorList({
+            folder: hardPartsFolder,
+            model: this.debug,
+            items: [
+                { key: "beak", label: "beak meshes" },
+                { key: "legs", label: "leg meshes" },
+                { key: "tongue", label: "tongue meshes" },
             ],
         });
     }
@@ -487,6 +724,14 @@ export class BirdPerformanceDetails {
                 this._applyRuntimeMaterial(target, (material) => this._tuneEyelidMaterial(material));
             } else if (target.layer === "feather" && this.config.feathers.enabled) {
                 this._applyRuntimeMaterial(target, (material) => this._tuneFeatherMaterial(material, target.mesh));
+            } else if (target.layer === "body" && this.config.detailMaps.enabled) {
+                this._applyRuntimeMaterial(target, (material) => this._tuneBodyMaterial(material));
+            } else if (target.layer === "beak" && this.config.hardParts.enabled && this.config.hardParts.beak) {
+                this._applyRuntimeMaterial(target, (material) => this._tuneBeakMaterial(material));
+            } else if (target.layer === "legs" && this.config.hardParts.enabled && this.config.hardParts.legs) {
+                this._applyRuntimeMaterial(target, (material) => this._tuneLegMaterial(material));
+            } else if (target.layer === "tongue" && this.config.hardParts.enabled && this.config.hardParts.tongue) {
+                this._applyRuntimeMaterial(target, (material) => this._tuneTongueMaterial(material));
             }
         });
 
@@ -506,6 +751,10 @@ export class BirdPerformanceDetails {
         if (/eyelens|object_10/.test(searchName)) return "lens";
         if (/eyelid|object_11/.test(searchName)) return "eyelid";
         if (/kingf.*_eyes|comkf_eyes_kingfiaher_eyes|object_9/.test(searchName)) return "eye";
+        if (/kingfiaher_peck|kingfisher_peck|comkf_body_kingfiaher_peck|peck|beak/.test(searchName)) return "beak";
+        if (/kingfiaher_leg|kingfisher_leg|comkf_body_kingfiaher_leg|\bleg\b|legs/.test(searchName)) return "legs";
+        if (/kingfiaher_tongue|kingfisher_tongue|comkf_body_kingfiaher_tongue|tongue/.test(searchName)) return "tongue";
+        if (/kingfiaher_body|kingfisher_body|comkf_body_kingfiaher_body|\bbody\b/.test(searchName)) return "body";
         if (/main_feather|tail_wing|kingfiaher_feather|comkf_feather|comkf_wings/.test(searchName)) return "feather";
 
         return null;
@@ -622,6 +871,88 @@ export class BirdPerformanceDetails {
         material.needsUpdate = true;
     }
 
+    private _tuneBodyMaterial(material: any) {
+        material.transparent = false;
+        material.opacity = 1;
+        material.alphaTest = 0;
+        material.depthWrite = true;
+        material.metalness = 0;
+        if (material.map) {
+            material.map.colorSpace = SRGBColorSpace;
+            this._markTextureNeedsUpdate(material.map);
+        }
+        this._applyDetailBumpMap(material, this.config.detailMaps.bodyBumpScale);
+        this._applyHardPartDebugShader(material, "body");
+        material.needsUpdate = true;
+    }
+
+    private _tuneBeakMaterial(material: any) {
+        material.transparent = false;
+        material.opacity = 1;
+        material.alphaTest = 0;
+        material.depthWrite = true;
+        material.roughness = this.config.hardParts.beakRoughness;
+        material.metalness = 0;
+        if ("specularIntensity" in material) material.specularIntensity = this.config.hardParts.beakSpecular;
+        if ("specularColor" in material) material.specularColor = new Color(1, 1, 1);
+        if ("clearcoat" in material) material.clearcoat = this.config.hardParts.beakClearcoat;
+        if ("clearcoatRoughness" in material) material.clearcoatRoughness = 0.18;
+        if (material.map) {
+            material.map.colorSpace = SRGBColorSpace;
+            this._markTextureNeedsUpdate(material.map);
+        }
+        this._setSharedTextureChannel(material, ["roughnessMap", "specularColorMap"], 0, NoColorSpace);
+        this._applyDetailBumpMap(material, this.config.detailMaps.hardBumpScale);
+        this._applyEnvironment(material, this.config.hardParts.beakEnv);
+        this._applyHardPartDebugShader(material, "beak");
+        material.needsUpdate = true;
+    }
+
+    private _tuneLegMaterial(material: any) {
+        material.transparent = false;
+        material.opacity = 1;
+        material.alphaTest = 0;
+        material.depthWrite = true;
+        material.roughness = this.config.hardParts.legRoughness;
+        material.metalness = 0;
+        material.roughnessMap = null;
+        material.specularColorMap = null;
+        if ("specularIntensity" in material) material.specularIntensity = this.config.hardParts.legSpecular;
+        if ("specularColor" in material) material.specularColor = new Color(0.12, 0.1, 0.085);
+        if ("clearcoat" in material) material.clearcoat = 0;
+        if ("clearcoatRoughness" in material) material.clearcoatRoughness = 1;
+        if (material.map) {
+            material.map.colorSpace = SRGBColorSpace;
+            this._markTextureNeedsUpdate(material.map);
+        }
+        this._applyDetailBumpMap(material, this.config.detailMaps.hardBumpScale);
+        this._applyEnvironment(material, this.config.hardParts.legEnv);
+        this._applyHardPartDebugShader(material, "legs");
+        material.needsUpdate = true;
+    }
+
+    private _tuneTongueMaterial(material: any) {
+        material.transparent = false;
+        material.opacity = 1;
+        material.alphaTest = 0;
+        material.depthWrite = true;
+        material.roughness = this.config.hardParts.tongueRoughness;
+        material.metalness = 0;
+        if ("specularIntensity" in material) material.specularIntensity = this.config.hardParts.tongueSpecular;
+        if ("specularColor" in material) material.specularColor = new Color(0.8, 0.72, 0.66);
+        if ("clearcoat" in material) material.clearcoat = 0.04;
+        if ("clearcoatRoughness" in material) material.clearcoatRoughness = 0.42;
+        if (material.map) {
+            material.map.colorSpace = SRGBColorSpace;
+            this._markTextureNeedsUpdate(material.map);
+        }
+        this._setSharedTextureChannel(material, ["roughnessMap", "specularColorMap"], 0, NoColorSpace);
+        this._applyDetailBumpMap(material, this.config.detailMaps.hardBumpScale);
+        this._applyEnvironment(material, this.config.hardParts.tongueEnv);
+        this._applyHardPartDebugShader(material, "tongue");
+        material.needsUpdate = true;
+    }
+
     private _ensureAlphaMap(material: any) {
         if (material.alphaMap || !material.map) return;
         material.alphaMap = this._textureWithChannel(material.map, this.config.feathers.alphaUv, true);
@@ -635,6 +966,42 @@ export class BirdPerformanceDetails {
             ? this.config.feathers.normalUv
             : 0;
         this._setTextureChannel(material, "normalMap", targetUv);
+    }
+
+    private _applyDetailBumpMap(material: any, scale: number) {
+        if (!this.config.detailMaps.enabled || !this.config.detailMaps.bump || scale <= 0) return;
+
+        const texture = this._getDetailBumpTexture();
+        if (!texture) return;
+
+        material.bumpMap = this._textureWithChannel(texture, 0);
+        material.bumpMap.colorSpace = NoColorSpace;
+        material.bumpScale = scale;
+        this._markTextureNeedsUpdate(material.bumpMap);
+    }
+
+    private _getDetailBumpTexture() {
+        if (!this._detailBumpTexture) {
+            this._detailBumpTexture = addTexture("bird_kingfisher_uv1_bump", DETAIL_BUMP_PATH);
+            if (this._detailBumpTexture) {
+                this._detailBumpTexture.flipY = false;
+                this._detailBumpTexture.colorSpace = NoColorSpace;
+                this._markTextureNeedsUpdate(this._detailBumpTexture);
+            }
+        }
+        return this._detailBumpTexture;
+    }
+
+    private _getDetailSubsurTexture() {
+        if (!this._detailSubsurTexture) {
+            this._detailSubsurTexture = addTexture("bird_kingfisher_feather_subsur", DETAIL_SUBSUR_PATH);
+            if (this._detailSubsurTexture) {
+                this._detailSubsurTexture.flipY = false;
+                this._detailSubsurTexture.colorSpace = NoColorSpace;
+                this._markTextureNeedsUpdate(this._detailSubsurTexture);
+            }
+        }
+        return this._detailSubsurTexture;
     }
 
     private _setSharedTextureChannel(material: any, keys: string[], channel: number, colorSpace?: any) {
@@ -686,6 +1053,17 @@ export class BirdPerformanceDetails {
         const relief = this.config.feathers.relief;
         const reflection = this.config.feathers.reflection;
         const debugMap = this.config.feathers.debugMap;
+        const detailBumpTexture = this.config.detailMaps.enabled && this.config.detailMaps.bump
+            ? this._getDetailBumpTexture()
+            : null;
+        const detailSubsurTexture = this.config.detailMaps.enabled && this.config.detailMaps.subsur
+            ? this._getDetailSubsurTexture()
+            : null;
+        const useDetailBump = !!detailBumpTexture && this.config.detailMaps.featherBumpStrength > 0;
+        const useDetailSubsur = !!detailSubsurTexture && this.config.detailMaps.subsurStrength > 0;
+        const featherBumpStrength = useDetailBump ? this.config.detailMaps.featherBumpStrength : 0;
+        const subsurStrength = useDetailSubsur ? this.config.detailMaps.subsurStrength : 0;
+        const subsurContrast = this.config.detailMaps.subsurContrast;
         const roughnessMin = Math.min(this.config.feathers.roughnessMin, this.config.feathers.roughnessMax);
         const roughnessMax = Math.max(this.config.feathers.roughnessMin, this.config.feathers.roughnessMax);
         const patchKey = [
@@ -698,6 +1076,11 @@ export class BirdPerformanceDetails {
             roughnessMax.toFixed(3),
             relief.toFixed(3),
             reflection.toFixed(3),
+            featherBumpStrength.toFixed(3),
+            subsurStrength.toFixed(3),
+            subsurContrast.toFixed(3),
+            useDetailBump ? "bump" : "no-bump",
+            useDetailSubsur ? "subsur" : "no-subsur",
             debugMap,
         ].join(":");
         const previousOnBeforeCompile = material.onBeforeCompile;
@@ -716,10 +1099,21 @@ export class BirdPerformanceDetails {
             shader.uniforms.birdFeatherRoughnessMax = { value: roughnessMax };
             shader.uniforms.birdFeatherRelief = { value: relief };
             shader.uniforms.birdFeatherReflection = { value: reflection };
+            shader.uniforms.birdFeatherBumpStrength = { value: featherBumpStrength };
+            shader.uniforms.birdFeatherSubsurStrength = { value: subsurStrength };
+            shader.uniforms.birdFeatherSubsurContrast = { value: subsurContrast };
+            if (useDetailBump) {
+                shader.uniforms.birdFeatherBumpMap = { value: detailBumpTexture };
+            }
+            if (useDetailSubsur) {
+                shader.uniforms.birdFeatherSubsurMap = { value: detailSubsurTexture };
+            }
             shader.fragmentShader = shader.fragmentShader.replace(
                 `#include <map_pars_fragment>`,
                 `
                 #include <map_pars_fragment>
+                ${useDetailBump ? "uniform sampler2D birdFeatherBumpMap;" : ""}
+                ${useDetailSubsur ? "uniform sampler2D birdFeatherSubsurMap;" : ""}
                 uniform float birdFeatherSaturation;
                 uniform float birdFeatherContrast;
                 uniform float birdFeatherBrightness;
@@ -728,6 +1122,9 @@ export class BirdPerformanceDetails {
                 uniform float birdFeatherRoughnessMax;
                 uniform float birdFeatherRelief;
                 uniform float birdFeatherReflection;
+                uniform float birdFeatherBumpStrength;
+                uniform float birdFeatherSubsurStrength;
+                uniform float birdFeatherSubsurContrast;
                 `,
             );
             shader.fragmentShader = shader.fragmentShader.replace(
@@ -755,6 +1152,15 @@ export class BirdPerformanceDetails {
                   diffuseColor.rgb = (diffuseColor.rgb - 0.5) * birdFeatherContrast + 0.5;
                   diffuseColor.rgb = clamp(diffuseColor.rgb * birdFeatherBrightness, 0.0, 1.0);
                 #endif
+                ${useDetailBump ? `
+                  float birdFeatherBumpDetail = texture2D(birdFeatherBumpMap, vMapUv).r;
+                  diffuseColor.rgb *= clamp(1.0 + (birdFeatherBumpDetail - 0.5) * 2.0 * birdFeatherBumpStrength, 0.52, 1.58);
+                ` : ""}
+                ${useDetailSubsur ? `
+                  float birdFeatherSubsur = texture2D(birdFeatherSubsurMap, vNormalMapUv).r;
+                  birdFeatherSubsur = pow(clamp(birdFeatherSubsur, 0.0, 1.0), birdFeatherSubsurContrast);
+                  diffuseColor.rgb *= clamp(1.0 - (1.0 - birdFeatherSubsur) * birdFeatherSubsurStrength, 0.48, 1.0);
+                ` : ""}
                 `,
             );
             shader.fragmentShader = shader.fragmentShader.replace(
@@ -789,7 +1195,7 @@ export class BirdPerformanceDetails {
                 shader.fragmentShader = shader.fragmentShader.replace(
                     `#include <opaque_fragment>`,
                     `
-                    ${this._makeFeatherDebugShader(debugMap)}
+                    ${this._makeFeatherDebugShader(debugMap, useDetailBump, useDetailSubsur)}
                     #include <opaque_fragment>
                     `,
                 );
@@ -802,7 +1208,7 @@ export class BirdPerformanceDetails {
         };
     }
 
-    private _makeFeatherDebugShader(mode: BirdFeatherDebugMap) {
+    private _makeFeatherDebugShader(mode: BirdFeatherDebugMap, useDetailBump = false, useDetailSubsur = false) {
         if (mode === "normal") {
             return `
             #ifdef USE_NORMALMAP
@@ -835,6 +1241,26 @@ export class BirdPerformanceDetails {
             `;
         }
 
+        if (mode === "bump") {
+            return useDetailBump
+                ? `
+                outgoingLight = vec3(texture2D( birdFeatherBumpMap, vMapUv ).r);
+                `
+                : `
+                outgoingLight = vec3(0.0, 0.0, 0.0);
+                `;
+        }
+
+        if (mode === "subsur") {
+            return useDetailSubsur
+                ? `
+                outgoingLight = vec3(texture2D( birdFeatherSubsurMap, vNormalMapUv ).r);
+                `
+                : `
+                outgoingLight = vec3(0.0, 0.0, 0.0);
+                `;
+        }
+
         if (mode === "env") {
             return `
             #if defined( USE_ENVMAP )
@@ -843,6 +1269,71 @@ export class BirdPerformanceDetails {
                 geometryNormal,
                 max(material.roughness * 0.35, 0.02)
               ) * (1.0 + birdFeatherReflection) * 2.4;
+            #else
+              outgoingLight = vec3(0.0, 0.0, 0.0);
+            #endif
+            `;
+        }
+
+        return "";
+    }
+
+    private _applyHardPartDebugShader(material: any, layer: "body" | "beak" | "legs" | "tongue") {
+        const debugMap = this.config.hardParts.debugMap;
+        if (debugMap === "off") return;
+
+        const previousOnBeforeCompile = material.onBeforeCompile;
+        const previousCacheKey = material.customProgramCacheKey;
+
+        material.onBeforeCompile = (shader, renderer) => {
+            if (typeof previousOnBeforeCompile === "function") {
+                previousOnBeforeCompile(shader, renderer);
+            }
+
+            shader.fragmentShader = shader.fragmentShader.replace(
+                `#include <opaque_fragment>`,
+                `
+                ${this._makeHardPartDebugShader(debugMap)}
+                #include <opaque_fragment>
+                `,
+            );
+        };
+
+        material.customProgramCacheKey = () => {
+            const base = typeof previousCacheKey === "function" ? previousCacheKey.call(material) : "";
+            return `${base}|bird-hard-part:${layer}:${debugMap}`;
+        };
+    }
+
+    private _makeHardPartDebugShader(mode: BirdHardPartDebugMap) {
+        if (mode === "gloss") {
+            return `
+            #ifdef USE_ROUGHNESSMAP
+              outgoingLight = vec3(texture2D( roughnessMap, vRoughnessMapUv ).a);
+            #else
+              outgoingLight = vec3(1.0 - material.roughness);
+            #endif
+            `;
+        }
+
+        if (mode === "env") {
+            return `
+            #if defined( USE_ENVMAP )
+              outgoingLight = getIBLRadiance(
+                geometryViewDir,
+                geometryNormal,
+                max(material.roughness * 0.35, 0.025)
+              ) * 2.2;
+            #else
+              outgoingLight = vec3(0.0, 0.0, 0.0);
+            #endif
+            `;
+        }
+
+        if (mode === "bump") {
+            return `
+            #ifdef USE_BUMPMAP
+              outgoingLight = vec3(texture2D( bumpMap, vBumpMapUv ).r);
             #else
               outgoingLight = vec3(0.0, 0.0, 0.0);
             #endif
@@ -974,10 +1465,16 @@ export class BirdPerformanceDetails {
         this.debug.lens = this._targets.filter((target) => target.layer === "lens").length;
         this.debug.eyelids = this._targets.filter((target) => target.layer === "eyelid").length;
         this.debug.feathers = this._targets.filter((target) => target.layer === "feather").length;
+        this.debug.body = this._targets.filter((target) => target.layer === "body").length;
+        this.debug.beak = this._targets.filter((target) => target.layer === "beak").length;
+        this.debug.legs = this._targets.filter((target) => target.layer === "legs").length;
+        this.debug.tongue = this._targets.filter((target) => target.layer === "tongue").length;
         this.debug.materials = this._runtimeMaterials.size;
         this.debug.normal_maps = this._countRuntimeFeatherMaps("normalMap");
         this.debug.gloss_maps = this._countRuntimeFeatherMaps("roughnessMap");
         this.debug.alpha_maps = this._countRuntimeFeatherMaps("alphaMap");
+        this.debug.bump_maps = this._countRuntimeMaps("bumpMap");
+        this.debug.subsur_maps = this._countFeatherSubsurMaps();
     }
 
     private _countRuntimeFeatherMaps(key: string) {
@@ -992,6 +1489,22 @@ export class BirdPerformanceDetails {
         return count;
     }
 
+    private _countRuntimeMaps(key: string) {
+        let count = 0;
+        this._targets.forEach((target) => {
+            const materials = Array.isArray(target.mesh.material) ? target.mesh.material : [target.mesh.material];
+            materials.forEach((material: any) => {
+                if (material?.[key]) count++;
+            });
+        });
+        return count;
+    }
+
+    private _countFeatherSubsurMaps() {
+        if (!this.config.detailMaps.enabled || !this.config.detailMaps.subsur || !this._detailSubsurTexture) return 0;
+        return this._targets.filter((target) => target.layer === "feather").length;
+    }
+
     private _applyPreset(preset: BirdDetailPreset) {
         const nextPreset: BirdDetailPreset = preset === "source" || preset === "balanced" || preset === "quality"
             ? preset
@@ -1003,6 +1516,8 @@ export class BirdPerformanceDetails {
             this.config.environment.enabled = false;
             this.config.eyes.enabled = false;
             this.config.feathers.enabled = false;
+            this.config.detailMaps.enabled = false;
+            this.config.hardParts.enabled = false;
             return;
         }
 
@@ -1012,6 +1527,13 @@ export class BirdPerformanceDetails {
         this.config.eyes.lens = true;
         this.config.eyes.eyelids = true;
         this.config.feathers.enabled = true;
+        this.config.detailMaps.enabled = true;
+        this.config.detailMaps.bump = true;
+        this.config.detailMaps.subsur = true;
+        this.config.hardParts.enabled = true;
+        this.config.hardParts.beak = true;
+        this.config.hardParts.legs = true;
+        this.config.hardParts.tongue = true;
 
         if (nextPreset === "balanced") {
             this.config.environment.intensity = 0.9;
@@ -1034,6 +1556,22 @@ export class BirdPerformanceDetails {
             this.config.feathers.sheen = 0.18;
             this.config.feathers.relief = 0.18;
             this.config.feathers.debugMap = "off";
+            this.config.detailMaps.bodyBumpScale = 0.035;
+            this.config.detailMaps.hardBumpScale = 0.025;
+            this.config.detailMaps.featherBumpStrength = 0.1;
+            this.config.detailMaps.subsurStrength = 0.08;
+            this.config.detailMaps.subsurContrast = 1.1;
+            this.config.hardParts.beakRoughness = 0.42;
+            this.config.hardParts.beakSpecular = 0.72;
+            this.config.hardParts.beakEnv = 0.45;
+            this.config.hardParts.beakClearcoat = 0.1;
+            this.config.hardParts.legRoughness = 0.95;
+            this.config.hardParts.legSpecular = 0.06;
+            this.config.hardParts.legEnv = 0;
+            this.config.hardParts.tongueRoughness = 0.76;
+            this.config.hardParts.tongueSpecular = 0.22;
+            this.config.hardParts.tongueEnv = 0.04;
+            this.config.hardParts.debugMap = "off";
             return;
         }
 
@@ -1058,6 +1596,22 @@ export class BirdPerformanceDetails {
             this.config.feathers.sheen = DEFAULT_CONFIG.feathers.sheen;
             this.config.feathers.relief = DEFAULT_CONFIG.feathers.relief;
             this.config.feathers.debugMap = DEFAULT_CONFIG.feathers.debugMap;
+            this.config.detailMaps.bodyBumpScale = DEFAULT_CONFIG.detailMaps.bodyBumpScale;
+            this.config.detailMaps.hardBumpScale = DEFAULT_CONFIG.detailMaps.hardBumpScale;
+            this.config.detailMaps.featherBumpStrength = DEFAULT_CONFIG.detailMaps.featherBumpStrength;
+            this.config.detailMaps.subsurStrength = DEFAULT_CONFIG.detailMaps.subsurStrength;
+            this.config.detailMaps.subsurContrast = DEFAULT_CONFIG.detailMaps.subsurContrast;
+            this.config.hardParts.beakRoughness = DEFAULT_CONFIG.hardParts.beakRoughness;
+            this.config.hardParts.beakSpecular = DEFAULT_CONFIG.hardParts.beakSpecular;
+            this.config.hardParts.beakEnv = DEFAULT_CONFIG.hardParts.beakEnv;
+            this.config.hardParts.beakClearcoat = DEFAULT_CONFIG.hardParts.beakClearcoat;
+            this.config.hardParts.legRoughness = DEFAULT_CONFIG.hardParts.legRoughness;
+            this.config.hardParts.legSpecular = DEFAULT_CONFIG.hardParts.legSpecular;
+            this.config.hardParts.legEnv = DEFAULT_CONFIG.hardParts.legEnv;
+            this.config.hardParts.tongueRoughness = DEFAULT_CONFIG.hardParts.tongueRoughness;
+            this.config.hardParts.tongueSpecular = DEFAULT_CONFIG.hardParts.tongueSpecular;
+            this.config.hardParts.tongueEnv = DEFAULT_CONFIG.hardParts.tongueEnv;
+            this.config.hardParts.debugMap = DEFAULT_CONFIG.hardParts.debugMap;
         }
     }
 
@@ -1114,6 +1668,33 @@ export class BirdPerformanceDetails {
         config.feathers.sheen = this._clampNumber(config.feathers.sheen, DEFAULT_CONFIG.feathers.sheen, 0, 1);
         config.feathers.relief = this._clampNumber(config.feathers.relief, DEFAULT_CONFIG.feathers.relief, 0, 1);
         config.feathers.debugMap = this._normalizeFeatherDebugMap(config.feathers.debugMap);
+
+        config.detailMaps = config.detailMaps || this._copyDefaultConfig().detailMaps;
+        config.detailMaps.enabled = config.detailMaps.enabled !== false;
+        config.detailMaps.bump = config.detailMaps.bump !== false;
+        config.detailMaps.subsur = config.detailMaps.subsur !== false;
+        config.detailMaps.bodyBumpScale = this._clampNumber(config.detailMaps.bodyBumpScale, DEFAULT_CONFIG.detailMaps.bodyBumpScale, 0, 0.18);
+        config.detailMaps.hardBumpScale = this._clampNumber(config.detailMaps.hardBumpScale, DEFAULT_CONFIG.detailMaps.hardBumpScale, 0, 0.18);
+        config.detailMaps.featherBumpStrength = this._clampNumber(config.detailMaps.featherBumpStrength, DEFAULT_CONFIG.detailMaps.featherBumpStrength, 0, 0.6);
+        config.detailMaps.subsurStrength = this._clampNumber(config.detailMaps.subsurStrength, DEFAULT_CONFIG.detailMaps.subsurStrength, 0, 0.6);
+        config.detailMaps.subsurContrast = this._clampNumber(config.detailMaps.subsurContrast, DEFAULT_CONFIG.detailMaps.subsurContrast, 0.4, 3);
+
+        config.hardParts = config.hardParts || this._copyDefaultConfig().hardParts;
+        config.hardParts.enabled = config.hardParts.enabled !== false;
+        config.hardParts.beak = config.hardParts.beak !== false;
+        config.hardParts.legs = config.hardParts.legs !== false;
+        config.hardParts.tongue = config.hardParts.tongue !== false;
+        config.hardParts.beakRoughness = this._clampNumber(config.hardParts.beakRoughness, DEFAULT_CONFIG.hardParts.beakRoughness, 0.08, 0.9);
+        config.hardParts.beakSpecular = this._clampNumber(config.hardParts.beakSpecular, DEFAULT_CONFIG.hardParts.beakSpecular, 0, 1.5);
+        config.hardParts.beakEnv = this._clampNumber(config.hardParts.beakEnv, DEFAULT_CONFIG.hardParts.beakEnv, 0, 2);
+        config.hardParts.beakClearcoat = this._clampNumber(config.hardParts.beakClearcoat, DEFAULT_CONFIG.hardParts.beakClearcoat, 0, 0.6);
+        config.hardParts.legRoughness = this._clampNumber(config.hardParts.legRoughness, DEFAULT_CONFIG.hardParts.legRoughness, 0.35, 1);
+        config.hardParts.legSpecular = this._clampNumber(config.hardParts.legSpecular, DEFAULT_CONFIG.hardParts.legSpecular, 0, 0.8);
+        config.hardParts.legEnv = this._clampNumber(config.hardParts.legEnv, DEFAULT_CONFIG.hardParts.legEnv, 0, 0.7);
+        config.hardParts.tongueRoughness = this._clampNumber(config.hardParts.tongueRoughness, DEFAULT_CONFIG.hardParts.tongueRoughness, 0.2, 1);
+        config.hardParts.tongueSpecular = this._clampNumber(config.hardParts.tongueSpecular, DEFAULT_CONFIG.hardParts.tongueSpecular, 0, 1);
+        config.hardParts.tongueEnv = this._clampNumber(config.hardParts.tongueEnv, DEFAULT_CONFIG.hardParts.tongueEnv, 0, 1);
+        config.hardParts.debugMap = this._normalizeHardPartDebugMap(config.hardParts.debugMap);
     }
 
     private _normalizePreset(value: unknown): BirdDetailPreset {
@@ -1123,9 +1704,15 @@ export class BirdPerformanceDetails {
     }
 
     private _normalizeFeatherDebugMap(value: unknown): BirdFeatherDebugMap {
-        return value === "normal" || value === "gloss" || value === "alpha" || value === "env" || value === "off"
+        return value === "normal" || value === "gloss" || value === "alpha" || value === "env" || value === "bump" || value === "subsur" || value === "off"
             ? value
             : DEFAULT_CONFIG.feathers.debugMap;
+    }
+
+    private _normalizeHardPartDebugMap(value: unknown): BirdHardPartDebugMap {
+        return value === "gloss" || value === "env" || value === "bump" || value === "off"
+            ? value
+            : DEFAULT_CONFIG.hardParts.debugMap;
     }
 
     private _copyDefaultConfig(): BirdPerformanceDetailsConfig {
@@ -1135,6 +1722,8 @@ export class BirdPerformanceDetails {
             environment: { ...DEFAULT_CONFIG.environment },
             eyes: { ...DEFAULT_CONFIG.eyes },
             feathers: { ...DEFAULT_CONFIG.feathers },
+            detailMaps: { ...DEFAULT_CONFIG.detailMaps },
+            hardParts: { ...DEFAULT_CONFIG.hardParts },
         };
     }
 
@@ -1153,6 +1742,12 @@ export class BirdPerformanceDetails {
         }
         if (source.feathers && typeof source.feathers === "object") {
             Object.assign(target.feathers, source.feathers);
+        }
+        if (source.detailMaps && typeof source.detailMaps === "object") {
+            Object.assign(target.detailMaps, source.detailMaps);
+        }
+        if (source.hardParts && typeof source.hardParts === "object") {
+            Object.assign(target.hardParts, source.hardParts);
         }
     }
 

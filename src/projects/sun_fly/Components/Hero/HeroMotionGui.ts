@@ -155,6 +155,21 @@ export function initHeroMotionGui({
         max: 3,
         step: 0.001,
     }).on("change", onChange);
+    cameraControlFolder.addInput(conf.motion.control, "fall_guard_enable", {
+        label: "fall_guard",
+    }).on("change", onChange);
+    cameraControlFolder.addInput(conf.motion.control, "fall_guard_k", {
+        label: "fall_guard_k",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onChange);
+    cameraControlFolder.addInput(conf.motion.control, "fall_recover_t", {
+        label: "fall_recover_t",
+        min: 0.001,
+        max: 2,
+        step: 0.001,
+    }).on("change", onChange);
     cameraControlFolder.addInput(conf.motion.control, "vertical_t", {
         label: "vertical_t",
         min: 0.001,
@@ -176,6 +191,7 @@ export function initHeroMotionGui({
             { key: "camera_input_y", label: "input_y", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "camera_input_z", label: "input_z", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "camera_target_vertical", label: "target_v", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "camera_fall_guard", label: "fall_guard", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "camera_pitch", label: "camera_pitch", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "vertical_intent", label: "vertical_intent", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "vertical_intent", label: "vertical graph", view: "graph", min: -1, max: 1 },
@@ -183,27 +199,35 @@ export function initHeroMotionGui({
         items: [
             {
                 name: "vertical_enable",
-                desc: "Добавляет мягкий вертикальный intent от pitch камеры к Space/Ctrl. Если выключено, управление работает как раньше.",
+                desc: "Главный переключатель режима, где pitch камеры добавляет вертикальный intent к Space/Ctrl. Нужен для аркадного управления птицей взглядом; если выключен, камера только смотрит и не управляет высотой.",
             },
             {
                 name: "view_forward",
-                desc: "Если включено, forward/back тоже добавляет вертикальный intent по направлению взгляда камеры. Это отдельный тестовый слой для touch/iPhone.",
+                desc: "Если включено, удержание forward/back читает pitch камеры и добавляет вверх/вниз без Space/Ctrl. Это слой для touch/iPhone и автополёта взглядом, не базовое WASD-управление.",
             },
             {
                 name: "shift_gate",
-                desc: "Если включено, forward/back по pitch работает только при Shift или активном cruise/takeoff. На touch обычно оставляется выключенным.",
+                desc: "Ограничивает view_forward режим: pitch от forward/back работает только при Shift или уже активном cruise/takeoff. Включай, если обычный W не должен внезапно поднимать/опускать птицу.",
             },
             {
                 name: "auto_takeoff",
-                desc: "Если включено, положительный vertical_intent у земли запускает обычный Start/Takeoff, а не новую отдельную физику.",
+                desc: "Разрешает pitch-управлению стартовать с земли: положительный vertical_intent у поверхности запускает обычный Start/Takeoff. Если выключено, камера не заменяет Space при старте.",
             },
             {
                 name: "vertical_deadzone / vertical_power / view_forward_k / vertical_t",
-                desc: "Deadzone угла камеры, сила добавочного ускорения, множитель forward-view слоя и время сглаживания intent.",
+                desc: "Настройка ощущения camera-control: deadzone убирает микродрожь pitch, vertical_power задаёт силу вверх/вниз, view_forward_k усиливает только forward/back слой, vertical_t сглаживает вход.",
+            },
+            {
+                name: "fall_guard / fall_guard_k / fall_recover_t",
+                desc: "Защита от странного подброса во время падения: приглушает только положительный forward-by-pitch, пока герой падает или недавно падал. Space/Ctrl не затрагивает.",
             },
             {
                 name: "ground_takeoff_h",
-                desc: "Высота над поверхностью, в которой auto_takeoff_on_up может запустить стартовый подлёт.",
+                desc: "Высотная зона, где auto_takeoff_on_up имеет право превратить pitch-up в Start/Takeoff. Выше этой зоны camera-control не ретриггерит старт.",
+            },
+            {
+                name: "site HUD / Q",
+                desc: "Внешняя кнопка внизу слева и hotkey Q меняют этот же vertical_enable. Tweakpane остаётся редактором чисел, HUD — быстрым игровым переключателем.",
             },
         ],
     });
@@ -219,11 +243,11 @@ export function initHeroMotionGui({
         items: [
             {
                 name: "thresholds",
-                desc: "idle_speed и land_h задают общий цикл Bird: старт, удержание полёта, снижение и завершение посадки.",
+                desc: "idle_speed и land_h задают общий цикл Bird: когда полёт считается начатым, когда можно перейти в посадку и где заканчивается takeoff/land.",
             },
             {
                 name: "Start / Air support",
-                desc: "Start даёт стартовый прыжок/подлёт, Air support удерживает уже набранную высоту полёта. Landing assist вынесен отдельно и не является удержанием поверхности.",
+                desc: "Start создаёт стартовый прыжок/подлёт, Air support удерживает уже набранную высоту при скорости. Landing assist отдельно предугадывает посадку и не является горизонтальным тормозом.",
             },
         ],
     });
@@ -260,19 +284,19 @@ export function initHeroMotionGui({
         items: [
             {
                 name: "duration",
-                desc: "Длительность нулевой стадии старта. За это время стартовая скорость и стартовый подъём набираются по своим графикам.",
+                desc: "Длительность нулевой стадии старта. Увеличивай, если takeoff-клип обрывается слишком рано; уменьшай, если птица долго locked перед управляемым полётом.",
             },
             {
                 name: "idle_speed",
-                desc: "Общий порог скорости старта и остановки. Start набирает эту скорость по speed_curve; land ждёт замедления до этого порога.",
+                desc: "Общий порог скорости старта/остановки для анимации. Ниже него Bird может считаться idle/landing, выше — flight; Start набирает эту скорость по speed_curve.",
             },
             {
                 name: "land_h",
-                desc: "Общая высота стартового подъёма и завершения посадки. Start набирает её по `Jump / jump_1_curve`; land завершается только в этой зоне.",
+                desc: "Общая высота стартового подъёма и завершения посадки. Если landing щёлкает слишком высоко или start выглядит низким, сначала проверяй этот порог.",
             },
             {
                 name: "speed_curve / jump_1_curve",
-                desc: "speed_curve ведёт горизонтальный старт. Форма первого вертикального подъёма вынесена в `Character motion / Jump / jump_1_curve`.",
+                desc: "speed_curve ведёт горизонтальный разгон takeoff, а первый вертикальный подъём живёт в `Jump / jump_1_curve`. Это сделано, чтобы скорость и высоту на старте подбирать отдельно.",
             },
             {
                 name: "debug colors",
@@ -304,7 +328,7 @@ export function initHeroMotionGui({
             },
             {
                 name: "Boost",
-                desc: "Короткий импульс поверх cruise: итоговый множитель скорости считается как 1 + (speed_mul - 1) * boost_curve_k.",
+                desc: "Короткий импульс поверх cruise: итоговый множитель скорости считается как 1 + (speed_mul - 1) * boost_curve_k. Внешняя стрелка возле героя показывает ready/progress.",
             },
         ],
     });
@@ -411,23 +435,23 @@ export function initHeroMotionGui({
         items: [
             {
                 name: "double_tap_t",
-                desc: "Окно двойного нажатия вперёд (KeyW/ArrowUp) в секундах. Второй тап внутри окна включает boost.",
+                desc: "Окно двойного нажатия вперёд (KeyW/ArrowUp). Второй тап внутри окна запускает boost, если ready gate разрешает или require_ready выключен.",
             },
             {
                 name: "active_t",
-                desc: "Длительность всего boost-импульса после двойного тапа: вход к пику и спад обратно к 0 укладываются в это время.",
+                desc: "Длительность всего boost-импульса после двойного тапа. Вход к пику и спад обратно к обычному cruise укладываются в это время.",
             },
             {
                 name: "speed_mul",
-                desc: "Пиковый множитель cruise-скорости. Runtime формула: boost_k = 1 + (speed_mul - 1) * boost_curve_k.",
+                desc: "Пиковый множитель cruise-скорости. Runtime формула: boost_k = 1 + (speed_mul - 1) * boost_curve_k; это множит cruise target, а не teleport speed.",
             },
             {
                 name: "require_ready / ready_speed / ready_k",
-                desc: "Если require_ready включён, double tap запускает boost только когда cruise_k и собственная скорость вошли в вилку ready_speed и достигли ready_k. Если выключен, boost можно включать сразу.",
+                desc: "Ready gate для аркады: если require_ready включён, boost разрешён только когда cruise_k и self-speed вошли в ready_speed и набрали ready_k. Если выключен, double tap работает сразу, но HUD всё равно показывает реальную готовность/заполнение.",
             },
             {
                 name: "boost_curve / boost_curve4",
-                desc: "Кривая формы импульса. Runtime применяет её к pulse-фазе: быстрый вход к пику, затем мягкий спад; Ctrl/down переводит остаток в плавный release.",
+                desc: "Кривая формы импульса. Runtime применяет её к pulse-фазе: быстрый вход к пику, затем мягкий спад; boost не накручивает cruise_k сам по себе. При активном boost Bird просит роль fly_forward_fast.",
             },
         ],
     });
@@ -436,13 +460,35 @@ export function initHeroMotionGui({
         title: "Air support",
         expanded: true,
     });
+    const airSupportSpeedRange = {
+        speed: {
+            min: conf.motion.air_support.speed_min,
+            max: conf.motion.air_support.speed_full,
+        },
+    };
     addMotionGroupDebugToggle(airSupportFolder, "motion_air_support", "Air support debug vectors");
     airSupportFolder.addInput(conf.motion.air_support, "support_k", { label: "support_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
-    airSupportFolder.addInput(conf.motion.air_support, "speed_min", { label: "speed_min", min: 0, max: 2, step: 0.001 }).on("change", onChange);
-    airSupportFolder.addInput(conf.motion.air_support, "speed_full", { label: "speed_full", min: 0, max: 2, step: 0.001 }).on("change", onChange);
+    (airSupportFolder as any).addInput(airSupportSpeedRange, "speed", {
+        label: "speed_range",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", () => {
+        const min = Math.max(0, Number(airSupportSpeedRange.speed.min) || 0);
+        const max = Math.max(min + 0.001, Number(airSupportSpeedRange.speed.max) || min + 0.001);
+        conf.motion.air_support.speed_min = min;
+        conf.motion.air_support.speed_full = max;
+        onChange();
+        airSupportSpeedRange.speed.min = conf.motion.air_support.speed_min;
+        airSupportSpeedRange.speed.max = conf.motion.air_support.speed_full;
+    });
     airSupportFolder.addInput(conf.motion.air_support, "hold_t", { label: "hold_t", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
     airSupportFolder.addInput(conf.motion.air_support, "grace_t", { label: "grace_t", min: 0, max: 6, step: 0.001 }).on("change", onChange);
     airSupportFolder.addInput(conf.motion.air_support, "decay_t", { label: "decay_t", min: 0.01, max: 6, step: 0.001 }).on("change", onChange);
+    airSupportFolder.addInput(conf.motion.air_support, "post_jump_settle_enable", { label: "post_jump_settle" }).on("change", onChange);
+    airSupportFolder.addInput(conf.motion.air_support, "post_jump_settle_t", { label: "settle_t", min: 0.001, max: 2, step: 0.001 }).on("change", onChange);
+    airSupportFolder.addInput(conf.motion.air_support, "post_jump_settle_k", { label: "settle_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+    airSupportFolder.addInput(conf.motion.air_support, "post_jump_settle_gap", { label: "settle_gap", min: 0, max: 0.5, step: 0.001 }).on("change", onChange);
     motionCurveControls.push(addCustomBezierControl({
         folder: airSupportFolder,
         model: conf.motion.air_support as unknown as Record<string, any>,
@@ -462,20 +508,31 @@ export function initHeroMotionGui({
             { key: "air_support_w", label: "support_w", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "air_support_w", label: "support graph", view: "graph", min: 0, max: 1 },
             { key: "air_hold_h", label: "hold_y", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "air_hold_gap", label: "hold_gap", view: "graph", min: -0.5, max: 0.5 },
+            { key: "post_jump_settle", label: "post_jump", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "jump_camera_v", label: "cam_jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "jump_motion_k", label: "jump_motion", format: (v: number) => Number(v || 0).toFixed(3) },
         ],
         items: [
             {
                 name: "support_k",
-                desc: "Сколько собственной гравитации герой компенсирует в воздухе. Это не Space Field: поле отдельно ведёт по поверхности.",
+                desc: "Сколько собственной гравитации Bird компенсирует в воздухе. Это ощущение планирования на скорости, не удержание поверхности и не Landing Assist.",
             },
             {
-                name: "speed_min / speed_full",
-                desc: "Диапазон скорости, где герой начинает держать набранную высоту. Учитывает собственную скорость, MorphMesh carrier speed и внешний поток.",
+                name: "speed_range",
+                desc: "Interval-сектор скорости, где Air support включается: min — начало поддержки, max — полный support_k. Учитывает self-speed, carrier speed и внешний поток.",
             },
             {
                 name: "hold_t",
-                desc: "Время мягкого возврата к набранной высоте полёта. Чем меньше, тем жёстче удержание и выше риск пружины.",
+                desc: "Время мягкого возврата к запомненной высоте полёта. Меньше — более аркадный hover, но выше риск пружины; больше — птица свободнее проседает.",
+            },
+            {
+                name: "hold_y / hold_gap",
+                desc: "Debug удерживаемой высоты. Большой положительный hold_gap после самопадения означает, что air-support ещё помнит старую высоту и может подтолкнуть героя вверх при новом разгоне.",
+            },
+            {
+                name: "post_jump_settle / settle_t / settle_k / settle_gap",
+                desc: "Единый мягкий выход после последнего jump-импульса. На время settle удерживаемая высота air-support отпускается к текущей Y героя, чтобы одиночный и двойной прыжок не заканчивались двумя рывками.",
             },
             {
                 name: "grace_t / decay_t",
@@ -920,10 +977,7 @@ export function initHeroMotionGui({
         expanded: false,
     });
     landingFolder.addInput(conf.landing, "assist_h", { label: "assist_h", min: 0, max: 5, step: 0.01 }).on("change", onChange);
-    landingFolder.addInput(conf.landing, "decel_t", { label: "decel_t", min: 0.01, max: 3, step: 0.01 }).on("change", onChange);
-    landingFolder.addInput(conf.landing, "drag_k", { label: "drag_k", min: 0, max: 10, step: 0.01 }).on("change", onChange);
     landingFolder.addInput(conf.landing, "down_acc", { label: "down_acc", min: 0, max: 10, step: 0.01 }).on("change", onChange);
-    landingFolder.addInput(conf.landing, "cancel_speed", { label: "cancel_speed", min: 0, max: 3, step: 0.01 }).on("change", onChange);
     landingFolder.addInput(conf.landing, "anti_bounce_t", { label: "anti_bounce_t", min: 0, max: 3, step: 0.01 }).on("change", onChange);
     addConfigDescriptionList({
         folder: landingFolder,
@@ -931,34 +985,25 @@ export function initHeroMotionGui({
         model: speedInfoRuntime,
         monitors: [
             { key: "land_assist", label: "land_assist", format: (v: number) => Number(v || 0).toFixed(0) },
-            { key: "land_brake", label: "land_brake", format: (v: number) => Number(v || 0).toFixed(0) },
-            { key: "land_brake_h", label: "brake_h", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "land_brake_h", label: "assist_h_now", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "anti_bounce_t", label: "anti_bounce_t", format: (v: number) => Number(v || 0).toFixed(2) },
         ],
         items: [
             {
                 name: "assist_h",
-                desc: "Высота над поверхностью, где Ctrl/down становится посадочной командой. Это landing prediction/assist, не Start/Takeoff и не удержание на поверхности.",
-            },
-            {
-                name: "decel_t / drag_k",
-                desc: "Скорость гашения горизонтального движения в near-ground brake-зоне: decel_t гасит управляющую скорость, drag_k — остаточную инерцию.",
+                desc: "Высота над поверхностью, где Ctrl/down становится near-ground landing assist. Это prediction/vertical assist, не Start/Takeoff и не горизонтальный brake.",
             },
             {
                 name: "down_acc",
-                desc: "Дополнительное мягкое ускорение вниз при активной команде посадки у земли.",
-            },
-            {
-                name: "cancel_speed",
-                desc: "Если при команде посадки удерживается forward и скорость выше этого порога, торможение посадки снимается — игрок явно улетает.",
+                desc: "Дополнительное мягкое ускорение вниз у земли при Ctrl/down. Forward/cruise/boost скорость при этом сохраняется.",
             },
             {
                 name: "anti_bounce_t",
                 desc: "После касания остаточная скорость не может сама вернуть полёт в течение этого времени. Явный Space/forward/boost снимает блокировку сразу.",
             },
             {
-                name: "land_assist / land_brake",
-                desc: "Debug: land_assist — Ctrl/down уже в посадочной зоне; land_brake — торможение реально применяется в этом кадре; brake_h — текущий near-ground порог торможения.",
+                name: "land_assist / assist_h_now",
+                desc: "Debug: land_assist — Ctrl/down уже в посадочной зоне; assist_h_now — текущий near-ground порог ассиста. Горизонтальное торможение здесь не применяется.",
             },
         ],
     });
@@ -1065,27 +1110,27 @@ function initProceduralPoseGUI(
         items: [
             {
                 name: "yz_motion_k",
-                desc: "Итоговое гашение визуального Z-крена/позы: yz_motion_k = speed_k * height_k * takeoff_k, сглаженное через in_t/out_t и curve. Yaw не блокируется этим множителем, чтобы takeoff мог сразу смотреть в desired direction.",
+                desc: "Итоговый gate для горизонтальной позы: Z-roll/крен включается только при скорости, высоте и после takeoff_delay. Yaw/Y-разворот этим gate не блокируется, чтобы птица сразу смотрела в desired direction.",
             },
             {
                 name: "min_speed / full_speed",
-                desc: "Диапазон горизонтальной скорости: ниже min Y/Z выключены, к full включаются полностью.",
+                desc: "Диапазон горизонтальной скорости для Z-roll: ниже min крен выключен, к full работает полностью. Нужен, чтобы птица у земли и на малой скорости не качалась от микродвижений.",
             },
             {
                 name: "min_height / full_height",
-                desc: "Диапазон высоты над поверхностью: у земли Y/Z гасятся, к full_height работают полностью.",
+                desc: "Диапазон высоты над поверхностью для Z-roll: у земли крен гасится, к full_height включается полностью. Это защита от визуального прилипания/клевков при старте и посадке.",
             },
             {
                 name: "takeoff_delay",
-                desc: "Задержка после начала полёта: первые takeoff_delay секунд Z-roll остаётся выключенным, затем включается через in_t. Yaw при этом уже может разворачиваться.",
+                desc: "Задержка после начала полёта: первые takeoff_delay секунд Z-roll не вмешивается в start/takeoff клип, затем входит через in_t. Yaw при этом уже разворачивается по input/camera.",
             },
             {
                 name: "in_t / out_t",
-                desc: "Времена плавного включения и выключения yz_motion_k. out_t меньше, чтобы у земли гашение срабатывало быстро.",
+                desc: "Время включения и выключения Z-roll gate. Увеличивай in_t/out_t, если на стыках start/land видны щелчки крена.",
             },
             {
                 name: "y_angle_raw / final, z_roll_raw / final",
-                desc: "Debug: raw — запрошенный поворот/крен до гашения, final — фактический шаг yaw за кадр и итоговый Z-roll модели.",
+                desc: "Debug: Y — yaw/поворот вокруг вертикали, Z — bank/roll крылами. raw показывает запрос до gate, final — фактический yaw step и итоговый крен модели.",
             },
         ],
     });
@@ -1171,6 +1216,8 @@ function initProceduralPoseGUI(
             { key: "yaw_k", label: "yaw_k", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "pose_k", label: "pose_k", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "y_src", label: "y_src" },
+            { key: "pose_velocity_src", label: "pose_src" },
+            { key: "pose_yaw_lock", label: "pose_lock", format: (v: number) => Number(v || 0).toFixed(0) },
             { key: "y_speed", label: "y_speed", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "y_angle", label: "y_angle", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "y_turn_speed", label: "y_turn_speed", format: (v: number) => Number(v || 0).toFixed(3) },
@@ -1185,15 +1232,19 @@ function initProceduralPoseGUI(
         items: [
             {
                 name: "enabled",
-                desc: "Включает процедурный Y-разворот и Z-крен модели от desired/effective velocity-вектора. Если выключено, Y не пересчитывается, а Z возвращается к 0.",
+                desc: "Включает процедурный горизонтальный слой: Yaw разворачивает модель к desired/effective velocity, Z-roll наклоняет крылья на повороте. Это не камера и не физика скорости.",
             },
             {
                 name: "pose_k",
-                desc: "Множитель X/Z позы для летающих героев. У `land_h` он 0, к `align_h` становится 1, чтобы крен и pitch не ломали старт у поверхности.",
+                desc: "Общий множитель X/Z позы для летающих героев. У `land_h` он 0, к `align_h` становится 1, чтобы pitch/roll не конфликтовали с normal-align у поверхности.",
             },
             {
                 name: "yaw_k",
                 desc: "Отдельный gate для Y-разворота. Сейчас держится 1 для Bird takeoff, чтобы модель могла поворачиваться по camera/input даже до набора физической скорости.",
+            },
+            {
+                name: "pose_src / pose_lock",
+                desc: "Источник velocity для Yaw: desired — input/camera ещё до набора скорости, self — собственная скорость, effective — self + carrier/flow, locked — удержание последнего направления при brake/near-ground. Это защищает птицу от разворота потоком.",
             },
             {
                 name: "y_speed",
@@ -1209,7 +1260,7 @@ function initProceduralPoseGUI(
             },
             {
                 name: "z_turn_angle / z_turn_roll",
-                desc: "Z-крен от фактического Y-разворота к velocity-вектору. Он умножается на pose_k и yz_motion_k, поэтому может быть выключен у стартовой высоты, пока Y-разворот уже работает.",
+                desc: "Z-крен от фактического Y-разворота к velocity-вектору: чем больше угол поворота, тем сильнее наклон крыла. Умножается на pose_k и yz_motion_k, поэтому может быть выключен у земли.",
             },
             {
                 name: "z_turn_t / z_turn_curve",
@@ -1270,19 +1321,19 @@ function initProceduralPoseGUI(
         items: [
             {
                 name: "enable",
-                desc: "Если включено, резкий input назад сначала визуально тормозит yaw-позу птицы, а не мгновенно разворачивает модель на 180 градусов.",
+                desc: "Оставить включённым для Bird: при `Shift+назад` физика гасит скорость до нуля, а reverse-brake удерживает старый yaw, чтобы модель не разворачивалась на 180 градусов во время остановки.",
             },
             {
                 name: "angle",
-                desc: "Угол между текущим yaw птицы и новым velocity/desired направлением, после которого включается удержание.",
+                desc: "Угол между текущим yaw птицы и новым desired/velocity направлением, после которого включается визуальное удержание. Ниже угла модель поворачивается обычным Horizontal слоем.",
             },
             {
                 name: "release_speed",
-                desc: "Ниже этой скорости reverse-brake отпускается, и птица может спокойно развернуться.",
+                desc: "Self-speed, ниже которого reverse-brake отпускает yaw. Это точка, где птица уже почти остановилась и может спокойно сменить направление без рывка.",
             },
             {
                 name: "hold_k",
-                desc: "Сила удержания старого визуального направления. Сам блок не переписывает скорость; у can_fly физический backward отдельно ограничен до торможения без полёта назад.",
+                desc: "Сила удержания старого визуального направления. Блок не переписывает скорость и не заменяет brake: у can_fly backward отдельно ограничен до торможения без полёта назад.",
             },
         ],
     });
@@ -1358,7 +1409,7 @@ function initProceduralPoseGUI(
         items: [
             {
                 name: "enabled",
-                desc: "Включает процедурный X-наклон модели от фактической вертикальной скорости. Это не переключает clips, а добавляет позу поверх текущей анимации.",
+                desc: "Включает процедурный X-pitch от фактической вертикальной скорости: нос вверх при подъёме и нос вниз при снижении. Это pose overlay поверх текущего clip, не выбор анимации.",
             },
             {
                 name: "pose_k",
@@ -1366,15 +1417,15 @@ function initProceduralPoseGUI(
             },
             {
                 name: "x_up / x_down",
-                desc: "Максимальные углы вокруг оси X: нос вверх при подъёме и нос вниз при снижении. Для Bird обычно x_up отрицательный, а x_down положительный.",
+                desc: "Максимальные углы вокруг оси X: x_up — насколько Bird задирает нос при подъёме, x_down — насколько клюёт носом при снижении/dive. Знак зависит от модели Bird.",
             },
             {
                 name: "x_speed / x_k",
-                desc: "Interval-диапазон вертикальной скорости. Ниже min X-наклон почти не включается, на max достигается полный x_up/x_down. x_k показывает результат после x_curve.",
+                desc: "Interval вертикальной скорости для X-pitch. Ниже min поза почти не включается, на max достигает x_up/x_down; x_k показывает итог после x_curve.",
             },
             {
                 name: "x_curve / x_curve4",
-                desc: "Форма реакции X-наклона: вертикальная скорость превращается в силу наклона между 0 и x_up/x_down. Время перехода задают x_in/x_out.",
+                desc: "Форма реакции X-pitch: вертикальная скорость превращается в силу наклона между 0 и x_up/x_down. Используй, если подъём/снижение должно выглядеть мягче без смены физики.",
             },
             {
                 name: "x_in / x_out",

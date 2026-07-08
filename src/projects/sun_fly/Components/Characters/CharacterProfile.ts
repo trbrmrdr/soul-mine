@@ -37,7 +37,9 @@ export type CharacterMotionSyncProfile = {
     landContactAt?: number;
     startMotionAt?: number;
     syncTimeScaleMax?: number;
+    landTimeScaleMax?: number;
     leadMargin?: number;
+    landNowT?: number;
 };
 
 export type CharacterAnimationProfile = {

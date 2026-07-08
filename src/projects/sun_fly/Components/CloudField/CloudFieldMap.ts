@@ -69,7 +69,11 @@ export function sampleCloudField2D(fieldX: number, fieldZ: number, config: Cloud
     const raw = total > 0 ? clamp01(sum / total) : 0;
     const threshold = 1 - clamp01(config.coverage);
     const halfSoft = Math.max(0.0001, config.softness) * 0.5;
-    const density = smoothstep(threshold - halfSoft, threshold + halfSoft, raw);
+    // open_sky вырезает крупные просветы: CPU-аналог gap-mask из screen shader,
+    // чтобы map preview показывал дыры между облаками (паттерн схематичный, не бит-в-бит GPU).
+    const gapNoise = noise01(fieldX, fieldZ, Math.max(0.0001, config.frequency), config.seed + 77.7);
+    const hole = (1 - smoothstep(0.3, 0.7, gapNoise)) * clamp01(config.screen_open_sky);
+    const density = smoothstep(threshold - halfSoft, threshold + halfSoft, raw - hole * 0.4);
     const edge = density * (1 - density) * 4;
     const variation = noise01(fieldX + 97.31, fieldZ - 41.77, Math.max(0.0001, config.frequency * 2.71), config.seed + 101.5);
 
@@ -116,6 +120,7 @@ export class CloudFieldMap {
             config.gain.toFixed(6),
             config.coverage.toFixed(6),
             config.softness.toFixed(6),
+            config.screen_open_sky.toFixed(6),
             config.seed.toFixed(6),
             worldField.amplitude.toFixed(6),
             worldField.frequency.toFixed(6),

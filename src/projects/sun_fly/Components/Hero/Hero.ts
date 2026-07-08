@@ -10,6 +10,7 @@ import { BaseHero } from "./BaseHero";
 import { HeroCamera } from "./HeroCamera";
 import { HeroModel } from "./HeroModel";
 import { HeroMotion } from "./HeroMotion";
+import { HeroMotionHud } from "./HeroMotionHud";
 import { HeroAutoMotion } from "./HeroAutoMotion";
 import { CharacterProfile } from "../Characters/CharacterProfile";
 import { GrassInteractionState, HeroFieldDebugFocusState, HeroMotionAnimationState, HeroMotionDebugVector } from "./HeroMotionTypes";
@@ -46,6 +47,7 @@ export class Hero extends BaseHero {
     private readonly _heroModel: HeroModel;
     private readonly _heroAutoMotion: HeroAutoMotion;
     private readonly _heroMotion: HeroMotion;
+    private readonly _heroMotionHud: HeroMotionHud;
     private _actorProfile: HeroActorProfileConfig;
     readonly confHero: HeroMotion["conf"];
     readonly confCamera: HeroCamera["conf"];
@@ -95,6 +97,9 @@ export class Hero extends BaseHero {
         this._heroModel = new HeroModel();
         this._heroAutoMotion = new HeroAutoMotion();
         this._heroMotion = new HeroMotion();
+        this._heroMotionHud = new HeroMotionHud({
+            onToggleCameraFlight: () => this.toggleCameraFlightControl(),
+        });
         this._actorProfile = normalizeHeroActorProfileConfig(
             options.Read("hero_actor_profile", createHeroActorProfileDefaults(), true),
         );
@@ -224,6 +229,7 @@ export class Hero extends BaseHero {
 
     dispose() {
         this._clearSurfaceDebug();
+        this._heroMotionHud.dispose();
         this._heroCamera.dispose();
         this._heroModel.dispose();
         super.dispose();
@@ -786,10 +792,43 @@ export class Hero extends BaseHero {
         }
 
         this._updateSurfaceDebug(delta, frame.intersection, frame.normal, camera);
+        this._updateHeroMotionHud();
         this.updateCharacterAnimation(this._heroMotion.getAnimationState(), delta);
     }
 
     protected updateCharacterAnimation(_state: HeroMotionAnimationState, _delta: number) { }
+
+    protected override onKeyShortcut(event: KeyboardEvent) {
+        if (event.code !== "KeyQ") return false;
+        this.toggleCameraFlightControl();
+        return true;
+    }
+
+    setCameraFlightControlEnabled(enabled: boolean, save = true) {
+        const next = enabled === true;
+        const control = this.confHero.motion.control;
+        const changed = control.camera_vertical_enable !== next
+            || control.view_forward_enable !== next
+            || control.auto_takeoff_on_up !== next;
+        if (!changed) return;
+        control.camera_vertical_enable = next;
+        control.view_forward_enable = next;
+        control.auto_takeoff_on_up = next;
+        this.refreshHeroMotionConfig(save);
+        options.gui?.refresh?.();
+    }
+
+    toggleCameraFlightControl() {
+        const control = this.confHero.motion.control;
+        const enabled = control.camera_vertical_enable === true
+            && control.view_forward_enable === true
+            && control.auto_takeoff_on_up === true;
+        this.setCameraFlightControlEnabled(!enabled);
+    }
+
+    private _updateHeroMotionHud() {
+        this._heroMotionHud.update(this._heroMotion.getHudState());
+    }
 
     protected onDown() {
         this._syncHeroCameraRemoteControl();

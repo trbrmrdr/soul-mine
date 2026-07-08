@@ -61,6 +61,192 @@ body {
   opacity: 0;
 }
 
+.sunfly-motion-hud {
+  position: fixed;
+  left: 18px;
+  bottom: 22px;
+  z-index: 100200;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: calc(100vw - 36px);
+  pointer-events: none;
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.sunfly-motion-hud__toggle {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 124px;
+  height: 38px;
+  padding: 0 12px 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  color: rgba(241, 245, 249, 0.88);
+  background: rgba(12, 18, 24, 0.72);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(12px);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+  letter-spacing: 0;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.sunfly-motion-hud__toggle:hover {
+  border-color: rgba(125, 211, 252, 0.55);
+  background: rgba(15, 23, 31, 0.86);
+}
+
+.sunfly-motion-hud__toggle.is-on {
+  color: #e0fbff;
+  border-color: rgba(45, 212, 191, 0.74);
+  background: rgba(12, 45, 52, 0.78);
+}
+
+.sunfly-motion-hud__toggle.is-partial {
+  color: rgba(224, 251, 255, 0.92);
+  border-color: rgba(125, 211, 252, 0.5);
+  background: rgba(12, 31, 45, 0.76);
+}
+
+.sunfly-motion-hud__key {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: #0f172a;
+  background: #e2e8f0;
+  box-shadow: inset 0 -2px 0 rgba(15, 23, 42, 0.22);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.sunfly-motion-hud__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  font-size: 12px;
+  text-transform: uppercase;
+}
+
+.sunfly-motion-hud__state {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.72);
+  box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.12);
+}
+
+.sunfly-motion-hud__toggle.is-on .sunfly-motion-hud__state {
+  background: #2dd4bf;
+  box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.18), 0 0 14px rgba(45, 212, 191, 0.7);
+}
+
+.sunfly-motion-hud__boost {
+  --boost-k: 0;
+  --boost-alpha: 0.28;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  width: 156px;
+  height: 38px;
+  padding: 0 10px 0 8px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 8px;
+  color: rgba(248, 250, 252, 0.92);
+  background: rgba(18, 20, 25, 0.7);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+  backdrop-filter: blur(12px);
+  pointer-events: none;
+  opacity: var(--boost-alpha);
+  transition: border-color 140ms ease, background 140ms ease, opacity 140ms ease;
+}
+
+.sunfly-motion-hud__boost.is-ready {
+  border-color: rgba(45, 212, 191, 0.62);
+  background: rgba(12, 45, 52, 0.76);
+}
+
+.sunfly-motion-hud__boost.is-active {
+  border-color: rgba(248, 225, 108, 0.72);
+  background: rgba(56, 35, 8, 0.78);
+}
+
+.sunfly-motion-hud__boost-icon {
+  position: relative;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 24px;
+  overflow: hidden;
+  clip-path: polygon(48% 0, 100% 50%, 48% 100%, 48% 66%, 0 66%, 0 34%, 48% 34%);
+  background: rgba(15, 23, 42, 0.58);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.24);
+}
+
+.sunfly-motion-hud__boost-icon-fill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: calc(var(--boost-k) * 100%);
+  background: linear-gradient(90deg, #22d3ee 0%, #2dd4bf 58%, #f8e16c 100%);
+  box-shadow: 0 0 16px rgba(34, 211, 238, 0.52);
+}
+
+.sunfly-motion-hud__boost-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sunfly-motion-hud__boost-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: 10px;
+  line-height: 1;
+  text-transform: uppercase;
+  letter-spacing: 0;
+}
+
+.sunfly-motion-hud__boost-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 800;
+}
+
+.sunfly-motion-hud__boost-speed {
+  flex: 0 0 38px;
+  text-align: right;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(226, 232, 240, 0.92);
+}
+
+.sunfly-motion-hud__boost-track {
+  position: relative;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+}
+
+.sunfly-motion-hud__boost-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--boost-k) * 100%);
+  border-radius: inherit;
+  background: linear-gradient(90deg, #22d3ee 0%, #2dd4bf 58%, #f8e16c 100%);
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.52);
+}
+
 #example {
   z-index: -1;
   position: absolute;
