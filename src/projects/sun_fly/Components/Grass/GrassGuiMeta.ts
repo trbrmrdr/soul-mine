@@ -2,9 +2,15 @@ import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tw
 
 export const GRASS_ROOT_INFO: ConfigDescriptionItem[] = [
     { name: "enabled", desc: "Включает или скрывает весь слой травы." },
+];
+
+export const GRASS_SHAPE_INFO: ConfigDescriptionItem[] = [
     { name: "ch_size", desc: "Размер окна чанка травы. Чем больше значение, тем шире область инстансов вокруг героя." },
     { name: "ch_size_c", desc: "Размер центральной зоны травы. Между центром и outer-кольцом строится overlap-band для мягкого перехода плотности." },
     { name: "w / h", desc: "Ширина и базовая высота одной травинки до шейдерных изгибов." },
+];
+
+export const GRASS_APPEARANCE_INFO: ConfigDescriptionItem[] = [
     { name: "fill", desc: "Если включено, трава красится градиентом bottom -> top. Если выключено, берётся исходная цветная текстура." },
     { name: "bottom / top", desc: "Нижний и верхний цвета градиентной заливки травы." },
 ];
@@ -29,16 +35,23 @@ export const GRASS_ANIMATION_INFO: ConfigDescriptionItem[] = [
 export const GRASS_INTERACTION_INFO = {
     root: [
         { name: "enable", desc: "Включает trail-memory и применение следа к траве." },
+        { name: "mode", desc: "legacy сохраняет текущую ручную настройку. actor использует размеры героя, но калибруется от legacy-параметров." },
     ] as ConfigDescriptionItem[],
     space: [
         { name: "ch_size", desc: "Размер окна памяти trail вокруг героя. Больше окно дольше удерживает длинный хвост." },
         { name: "resolution", desc: "Разрешение debug/trail-карты. Больше значение даёт чище след, но тяжелее память и sampling." },
     ] as ConfigDescriptionItem[],
     shape: [
-        { name: "radius / softness / scatter", desc: "Базовый размер, мягкость и шум контактной маски." },
+        { name: "radius / softness / scatter", desc: "Legacy-база контактной маски. Actor-режим тоже использует эти значения как художественную опору." },
         { name: "c_back", desc: "Ширина центрального канала classic-следа. Меньше значение сильнее разводит траву в стороны." },
         { name: "spread / thin", desc: "Вторая вариация формы. При росте скорости сильнее раскрывает след влево и вправо и сужает центр." },
         { name: "r_height", desc: "Линейная высота входа pressure. На высоте r_height сила 0, на земле сила 1." },
+    ] as ConfigDescriptionItem[],
+    actor: [
+        { name: "mode = actor", desc: "Включает actor-contact. Размер героя расширяет legacy-форму, но не сбрасывает уже настроенный характер следа." },
+        { name: "radius_k / height_k", desc: "Глобально масштабирует ширину и высотный порог actor-contact поверх legacy-базы." },
+        { name: "pressure_k / edge_k", desc: "Глобальный gain силы и мягкости края записи. Обычно достаточно трогать только эти четыре actor-поля." },
+        { name: "resolved", desc: "resolved_* и overlap ниже показывают реальные значения, которыми этот кадр пишет trail." },
     ] as ConfigDescriptionItem[],
     response: [
         { name: "pressure", desc: "Сила записи trail в память. Работает вместе с линейным height-factor и повторным проходом." },
@@ -50,13 +63,13 @@ export const GRASS_INTERACTION_INFO = {
         { name: "mix_dbg / mix / trail_only", desc: "Позволяет вручную смотреть pure trail-pose и процент применения без ветровой анимации." },
     ] as ConfigDescriptionItem[],
     debug: [
-        { name: "preview / p_height / p_opacity / p_mode", desc: "Preview-plane стоит от поверхности мира + p_height. Это удобно для неровного рельефа." },
+        { name: "debug / p_height / p_opacity / p_mode", desc: "Debug-plane и height-meter показывают trail над поверхностью мира. Включается одной кнопкой D у Interaction или Debug." },
         { name: "dbg_h / dbg_h_k", desc: "Текущая высота героя над поверхностью и линейный коэффициент применения pressure от r_height до земли." },
         { name: "dbg_speed / dbg_spd_k / dbg_force / dbg_hold", desc: "Живые значения скорости, speed-blend, итоговой силы stamp и stationary hold-режима." },
         { name: "field/carry logs", desc: "Числа ниже показывают две конкурирующие системы координат. field_* — запись trail, carrier_* — применение к траве. Если local_* уплывают при стоянии на месте, найден доменный сдвиг." },
         { name: "root/center drift", desc: "root_delta_* = разница между visual flow и trail root shift. center_delta_* = разница между старой и новой формулой центра окна. Если одна из длин растёт вместе с движением, найден источник scale-сдвига." },
         { name: "window ratio", desc: "grass_win / trail_win показывает, не возникает ли скрытый scale из-за разных размеров окна травы и trail-окна." },
-        { name: "shape meter", desc: "При открытом Shape -> Info рядом с героем рисуется world-space meter от земли до r_height. Он показывает, какой участок высоты уже включает pressure." },
+        { name: "height meter", desc: "При включенном Interaction Debug рядом с героем рисуется world-space meter от земли до активной высоты реакции. Он показывает, какой участок высоты уже включает pressure." },
     ] as ConfigDescriptionItem[],
 } as const;
 
@@ -68,6 +81,11 @@ export const GRASS_RESPONSE_GRAPH_MONITORS: MonitorListItem[] = [
 export const GRASS_SHAPE_GRAPH_MONITORS: MonitorListItem[] = [
     { key: "height_above", label: "h", view: "graph", min: 0, max: 3 },
     { key: "height_factor", label: "h_k", view: "graph", min: 0, max: 1 },
+    { key: "height_overlap", label: "overlap", view: "graph", min: -1, max: 3 },
+    { key: "grass_react_h", label: "grass_h", view: "graph", min: 0, max: 3 },
+    { key: "resolved_radius", label: "radius", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "resolved_softness", label: "soft", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "resolved_pressure", label: "press", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
 
 export const GRASS_DEBUG_INFO_MONITORS: MonitorListItem[] = [
@@ -75,6 +93,15 @@ export const GRASS_DEBUG_INFO_MONITORS: MonitorListItem[] = [
     { key: "speed_blend", label: "dbg_spd_k", view: "graph", min: 0, max: 1 },
     { key: "height_above", label: "dbg_h", view: "graph", min: 0, max: 3 },
     { key: "height_factor", label: "dbg_h_k", view: "graph", min: 0, max: 1 },
+    { key: "actor_bottom_h", label: "actor_bottom", view: "graph", min: 0, max: 3 },
+    { key: "actor_height", label: "actor_h", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "actor_radius", label: "actor_r", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "actor_pressure", label: "actor_p", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "resolved_radius", label: "res_r", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "resolved_softness", label: "res_soft", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "resolved_pressure", label: "res_p", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "grass_react_h", label: "grass_h", view: "graph", min: 0, max: 3 },
+    { key: "height_overlap", label: "overlap", view: "graph", min: -1, max: 3 },
     { key: "stamp_force", label: "dbg_force", view: "graph", min: 0, max: 1 },
     { key: "static_hold", label: "dbg_hold", view: "graph", min: 0, max: 1 },
     { key: "contact_field_x", label: "field_x", format: (v: number) => Number(v || 0).toFixed(3) },
@@ -109,7 +136,7 @@ export const GRASS_DEBUG_INFO_MONITORS: MonitorListItem[] = [
 ];
 
 export const GRASS_FIELD_INFO: ConfigDescriptionItem[] = [
-    { name: "flow_follow", desc: "Множитель следования травы за движением world field. Меняет только визуальный carrier травы, не trail-memory." },
+    { name: "flow_follow", desc: "Множитель следования визуального carrier-поля травы за world field. Это не ветер и не trail-memory." },
 ];
 
 export const GRASS_WIND_INTERNALS_INFO: ConfigDescriptionItem[] = [

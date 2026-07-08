@@ -26,15 +26,15 @@ export const CLOUD_FIELD_SCREEN_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "mode",
-        desc: "fast_field - основной быстрый field-space slab, flow_volume - опциональный волновой объём, raymarch_debug - тяжёлый контрольный режим для сравнения density/lighting.",
+        desc: "source_reference - максимально прямой перенос ShaderToy mainImage без world/depth/slab. source_clouds - production-adapt через текущую камеру и depth. debug_density оставлен только для проверки density.",
     },
     {
         name: "presets",
-        desc: "reset balanced сбрасывает рабочий sky-set. performance/balanced/super quality выставляют полный набор shape/light/scale параметров, debug оставлен для проверки density.",
+        desc: "reference 1:1 нужен для сравнения с оригиналом. volume balanced/open sun gaps/mobile volume - рабочие production-adapt пресеты.",
     },
     {
         name: "quality / steps / scale",
-        desc: "Quality задаёт базовый бюджет: low=8, medium=14, high=24. Scale снижает только cloud target, не общий canvas, поэтому картинка сцены не ломается.",
+        desc: "Quality задаёт базовый budget source volume: low=48, medium=72, high=96. Scale снижает только cloud target, не общий canvas, поэтому картинка сцены не ломается.",
     },
     {
         name: "altitude / height",
@@ -46,7 +46,7 @@ export const CLOUD_FIELD_SCREEN_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "frequency / coverage / open_sky / softness",
-        desc: "Coverage задаёт плотность массива, open_sky принудительно оставляет просветы под будущие слои солнца/звёзд/дальнего неба, softness сглаживает край cloud-body.",
+        desc: "Coverage задаёт плотность массива, open_sky вырезает крупные просветы под солнце/дальний sky background, softness сглаживает source cloud-body.",
     },
     {
         name: "warp / detail / wind",
@@ -62,7 +62,7 @@ export const CLOUD_FIELD_SCREEN_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "dither / edge_fix",
-        desc: "Dither стабилен по пикселю и не зависит от времени. edge_fix теперь только слегка подчищает low-step край и не должен заливать open_sky просветы.",
+        desc: "Dither теперь берётся из стабильной 1024 noise-карты и не зависит от времени. edge_fix только слегка подчищает low-step край и не должен заливать open_sky просветы.",
     },
     {
         name: "render_w / render_h / cloud_ms",

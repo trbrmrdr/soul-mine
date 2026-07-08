@@ -147,6 +147,14 @@ export default class Particle extends Group {
         this.points = null;
     }
 
+    public releaseHeavyResources() {
+        this._disposeCurrentGeometry();
+        this.rtTexture?.dispose();
+        this.rtTexture = null;
+        this._layoutKey = "";
+        this.visible = false;
+    }
+
     private _applyGeometry(nextGeometry: BufferGeometry, nextPoints: THREE.Points, nextCount: number, nextSpawnWidth: number) {
         this._disposeCurrentGeometry();
         this.geometry = nextGeometry;
@@ -340,6 +348,9 @@ export default class Particle extends Group {
         folderWaver.addInput(this.config.particle, 'enabled').on('change', () => {
             this.config.particle.enabled = this.config.particle.enabled !== false;
             this.visible = this.config.particle.enabled;
+            if (!this.config.particle.enabled) {
+                this.releaseHeavyResources();
+            }
             this.saveConfig();
             if (this.config.particle.enabled) {
                 this._layoutKey = "";
@@ -381,6 +392,7 @@ export default class Particle extends Group {
         const enabled = this._isEnabled();
         this.visible = enabled;
         if (!enabled) {
+            this.releaseHeavyResources();
             return;
         }
 
@@ -439,9 +451,7 @@ export default class Particle extends Group {
     }
 
     dispose() {
-        this._disposeCurrentGeometry();
-        this.rtTexture?.dispose();
-        this.rtTexture = null;
+        this.releaseHeavyResources();
         this.rtMesh_debug?.removeFromParent();
         this.rtMesh_debug?.geometry?.dispose?.();
         //@ts-ignore

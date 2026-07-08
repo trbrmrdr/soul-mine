@@ -28,16 +28,50 @@ export const HERO_CAMERA_FOLLOW_INFO: ConfigDescriptionItem[] = [
         name: "cam_follow_t",
         desc: "Время реакции финального camera-flow. В обычном полёте камера идёт к safe target с этим временем, а во время collision/release не быстрее защитного минимума от response_t.",
     },
+    {
+        name: "zoom_t",
+        desc: "Время сглаживания wheel zoom: radius меняется как цель, а фактическая орбита мягко догоняет её.",
+    },
+];
+
+export const HERO_CAMERA_ORBIT_INPUT_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enable",
+        desc: "Сглаживает любой ручной yaw/pitch input: drag, touch и applyOrbitDelta задают цель, а runtime orbit anchor догоняет её плавно. Если выключено, поведение старое.",
+    },
+    {
+        name: "yaw_t / pitch_t",
+        desc: "Время догоняния углов орбиты. Больше = мягче поворот, особенно на touch/iPhone.",
+    },
+    {
+        name: "yaw_max_speed / pitch_max_speed",
+        desc: "Лимит скорости поворота в радианах/сек. 0 = без лимита, только time smoothing.",
+    },
+];
+
+export const HERO_CAMERA_JUMP_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enable",
+        desc: "Включает простой Jump grip. Если выключено, камера работает как раньше: только обычный Focus/Follow/Collision.",
+    },
+    {
+        name: "y_k",
+        desc: "Доля вертикального отставания visualFocus от rawFocus, которую grip компенсирует при прыжке.",
+    },
+    {
+        name: "y_max",
+        desc: "Верхний предел компенсации по Y, чтобы камера не улетала за высоким прыжком.",
+    },
+    {
+        name: "in_t / out_t",
+        desc: "Скорость входа и отпускания компенсации. Grip двигает cameraFocus и lookAtFocus одинаково, не меняя угол взгляда.",
+    },
 ];
 
 export const HERO_CAMERA_FOCUS_INFO: ConfigDescriptionItem[] = [
     {
         name: "enable",
         desc: "Включает отдельный visual focus: камера и lookAt идут за сглаженной точкой, а не за сырым hero.pos каждый кадр.",
-    },
-    {
-        name: "jump_enable",
-        desc: "Включает экспериментальный jump-слой. По умолчанию выключен; сломанный сохранённый ключ из прошлой версии больше не подхватывается.",
     },
     {
         name: "Reset Focus",
@@ -71,25 +105,6 @@ export const HERO_CAMERA_FOCUS_GRIP_INFO: ConfigDescriptionItem[] = [
     },
 ];
 
-export const HERO_CAMERA_FOCUS_JUMP_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "jump_enable",
-        desc: "Главный выключатель находится сразу в Focus. Jump работает только от Space/air jump и не меняет базовый orbit anchor.",
-    },
-    {
-        name: "jump_height_full",
-        desc: "Высота прыжка, на которой jump_k становится 1.0. Чем меньше значение, тем быстрее достигаются focus_y/camera_y/radius_out.",
-    },
-    {
-        name: "jump_signal_t / jump_release_t",
-        desc: "Скорость входа и выхода jump-эффекта. Выключение jump_enable сбрасывает слой сразу.",
-    },
-    {
-        name: "focus_y / camera_y / radius_out",
-        desc: "Максимальные смещения при jump_k=1: точка взгляда вверх, финальная камера вверх, финальная камера назад. Эти смещения не сохраняются в radius/pitch.",
-    },
-];
-
 export const HERO_CAMERA_FOCUS_REACTION_INFO: ConfigDescriptionItem[] = [
     {
         name: "vertical_deadzone / vertical_full_v",
@@ -111,20 +126,16 @@ export const HERO_CAMERA_FOCUS_REACTION_INFO: ConfigDescriptionItem[] = [
         name: "rise_focus_y / fall_focus_y",
         desc: "Сдвиг lookAt при подъёме и падении. При нулевой вертикальной реакции сдвиг возвращается к нулю.",
     },
-    {
-        name: "rise_radius_in / fall_radius_in",
-        desc: "Временное подтягивание камеры внутрь по радиусу при подъёме/падении. Пользовательский radius не перезаписывается.",
-    },
 ];
 
 export const HERO_CAMERA_FOCUS_SAFETY_INFO: ConfigDescriptionItem[] = [
     {
         name: "auto_pitch_floor",
-        desc: "Автоматически поднимает слишком низкий pitch при включённом collision, чтобы камера не жила прямо на margin поверхности.",
+        desc: "Legacy/advisory флаг для расчёта pitch_floor в диагностике. Пользовательский pitch больше не зажимается: surface/ray collision защищают финальную позицию камеры.",
     },
     {
         name: "pitch_clearance",
-        desc: "Дополнительный зазор для расчёта минимального pitch: floor = asin((margin + clearance - focus_offset.y) / radius).",
+        desc: "Дополнительный зазор для диагностического pitch_floor: floor = asin((margin + clearance - focus_offset.y) / radius).",
     },
 ];
 
@@ -139,16 +150,7 @@ export const HERO_CAMERA_FOCUS_MONITORS: MonitorListItem[] = [
     { key: "motion_raw_y", label: "raw_motion", view: "graph", min: -2, max: 2 },
     { key: "motion_k", label: "motion_k", view: "graph", min: -1, max: 1 },
     { key: "motion_hold", label: "hold", view: "graph", min: 0, max: 0.5 },
-    { key: "height_h", label: "height_h", view: "graph", min: 0, max: 4 },
-    { key: "jump_active", label: "jump_on", view: "graph", min: 0, max: 1 },
-    { key: "jump_h", label: "jump_h", view: "graph", min: 0, max: 4 },
-    { key: "jump_grip_h", label: "grip_h", view: "graph", min: 0, max: 4 },
-    { key: "jump_k", label: "jump_k", view: "graph", min: 0, max: 1 },
-    { key: "jump_focus_y", label: "jump_look", view: "graph", min: 0, max: 1 },
-    { key: "jump_camera_y", label: "jump_cam", view: "graph", min: 0, max: 1 },
-    { key: "jump_radius_out", label: "jump_rad", view: "graph", min: 0, max: 1 },
     { key: "look_y_offset", label: "look_y", view: "graph", min: -0.5, max: 0.5 },
-    { key: "radius_in", label: "radius_in", view: "graph", min: 0, max: 0.5 },
     { key: "self_y", label: "self_y", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "world_y", label: "world_y", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "pitch_floor", label: "pitch_floor", format: (v: number) => Number(v || 0).toFixed(3) },

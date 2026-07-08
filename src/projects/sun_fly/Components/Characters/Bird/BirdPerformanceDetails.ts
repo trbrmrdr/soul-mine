@@ -456,19 +456,22 @@ export class BirdPerformanceDetails {
         this._normalizeConfigInPlace(this.config);
         this._restoreTargets();
         this._disposeRuntimeMaterials();
-        this._ensureEnvironmentTexture();
 
         if (!this._targets.length) {
+            this._disposeEnvironmentTexture();
             this._syncDebug("missing");
             if (save) this.save();
             return;
         }
 
         if (!this.config.enabled) {
+            this._disposeEnvironmentTexture();
             this._syncDebug("source");
             if (save) this.save();
             return;
         }
+
+        this._ensureEnvironmentTexture();
 
         this._targets.forEach((target) => {
             if (target.layer === "eye" && this.config.eyes.enabled) {
@@ -860,6 +863,7 @@ export class BirdPerformanceDetails {
 
     private _ensureEnvironmentTexture() {
         if (!this.config.environment.enabled || !this.config.environment.path) {
+            this._disposeEnvironmentTexture();
             this._environmentState = "off";
             return;
         }
@@ -942,11 +946,13 @@ export class BirdPerformanceDetails {
     }
 
     private _disposeEnvironmentTexture() {
+        this._environmentRequestId++;
         this._environmentRenderTarget?.dispose();
         this._environmentRenderTarget = null;
         this._environmentSourceTexture?.dispose();
         this._environmentSourceTexture = null;
         this._environmentTexture = null;
+        this._environmentPath = "";
     }
 
     private _markTextureNeedsUpdate(texture: Texture) {

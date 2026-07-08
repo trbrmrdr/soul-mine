@@ -13,6 +13,8 @@ export type GrassTrailApplicationConfig = {
     trail_only: boolean;
 };
 
+export type GrassTrailInteractionMode = "legacy" | "actor";
+
 export type GrassTrailPreviewMode =
     | "applied"
     | "direction"
@@ -24,11 +26,17 @@ export type GrassTrailPreviewMode =
 
 export type GrassTrailConfig = {
     enabled: boolean;
+    mode: GrassTrailInteractionMode;
     ch_size: number;
     resolution: number;
     radius: number;
     softness: number;
     scatter: number;
+    auto_actor: boolean;
+    actor_radius_scale: number;
+    actor_height_scale: number;
+    actor_pressure_gain: number;
+    actor_softness_scale: number;
     center_back: number;
     spread: number;
     thinness: number;
@@ -50,6 +58,8 @@ export const GRASS_TRAIL_LIMITS = {
     radius: { min: 0.01, max: 2.0, step: 0.005 },
     softness: { min: 0.005, max: 1.5, step: 0.005 },
     scatter: { min: 0.0, max: 0.5, step: 0.005 },
+    actorScale: { min: 0.01, max: 10.0, step: 0.001 },
+    actorPressure: { min: 0.0, max: 10.0, step: 0.001 },
     center_back: { min: 0.0, max: 0.95, step: 0.01 },
     spread: { min: 0.0, max: 1.0, step: 0.01 },
     thinness: { min: 0.0, max: 1.0, step: 0.01 },
@@ -67,11 +77,17 @@ export const GRASS_TRAIL_LIMITS = {
 
 export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
     enabled: true,
+    mode: "legacy",
     ch_size: 3,
     resolution: 256,
     radius: 0.8,
     softness: 0.2,
     scatter: 0.12,
+    auto_actor: false,
+    actor_radius_scale: 1.0,
+    actor_height_scale: 1.0,
+    actor_pressure_gain: 1.0,
+    actor_softness_scale: 1.0,
     center_back: 0.015,
     spread: 0.65,
     thinness: 0.55,
@@ -118,6 +134,12 @@ const PREVIEW_MODES: GrassTrailPreviewMode[] = [
     "raw",
 ];
 
+const readInteractionMode = (value: unknown, fallback: GrassTrailInteractionMode): GrassTrailInteractionMode => {
+    return value === "actor" || value === "legacy"
+        ? value
+        : fallback;
+};
+
 const readPreviewMode = (value: unknown, fallback: GrassTrailPreviewMode): GrassTrailPreviewMode => {
     return typeof value === "string" && PREVIEW_MODES.includes(value as GrassTrailPreviewMode)
         ? value as GrassTrailPreviewMode
@@ -142,9 +164,14 @@ export class GrassTrailConfigModel {
         const raw = asRecord(value);
         const applicationRaw = asRecord(raw.application);
         const previewRaw = asRecord(raw.preview);
+        const mode = readInteractionMode(
+            raw.mode,
+            raw.auto_actor === true || raw.autoActor === true ? "actor" : defaults.mode,
+        );
 
         return {
             enabled: raw.enabled !== false,
+            mode,
             ch_size: Math.max(
                 minChunkSize,
                 normalizeChSize(raw.ch_size ?? defaults.ch_size, minChunkSize)
@@ -153,6 +180,11 @@ export class GrassTrailConfigModel {
             radius: clampNumber(raw.radius, defaults.radius, GRASS_TRAIL_LIMITS.radius.min, GRASS_TRAIL_LIMITS.radius.max),
             softness: clampNumber(raw.softness, defaults.softness, GRASS_TRAIL_LIMITS.softness.min, GRASS_TRAIL_LIMITS.softness.max),
             scatter: clampNumber(raw.scatter, defaults.scatter, GRASS_TRAIL_LIMITS.scatter.min, GRASS_TRAIL_LIMITS.scatter.max),
+            auto_actor: mode === "actor",
+            actor_radius_scale: clampNumber(raw.actor_radius_scale ?? raw.actorRadiusScale, defaults.actor_radius_scale, GRASS_TRAIL_LIMITS.actorScale.min, GRASS_TRAIL_LIMITS.actorScale.max),
+            actor_height_scale: clampNumber(raw.actor_height_scale ?? raw.actorHeightScale, defaults.actor_height_scale, GRASS_TRAIL_LIMITS.actorScale.min, GRASS_TRAIL_LIMITS.actorScale.max),
+            actor_pressure_gain: clampNumber(raw.actor_pressure_gain ?? raw.actorPressureGain, defaults.actor_pressure_gain, GRASS_TRAIL_LIMITS.actorPressure.min, GRASS_TRAIL_LIMITS.actorPressure.max),
+            actor_softness_scale: clampNumber(raw.actor_softness_scale ?? raw.actorSoftnessScale, defaults.actor_softness_scale, GRASS_TRAIL_LIMITS.actorScale.min, GRASS_TRAIL_LIMITS.actorScale.max),
             center_back: clampNumber(raw.center_back, defaults.center_back, GRASS_TRAIL_LIMITS.center_back.min, GRASS_TRAIL_LIMITS.center_back.max),
             spread: clampNumber(raw.spread ?? raw.split, defaults.spread, GRASS_TRAIL_LIMITS.spread.min, GRASS_TRAIL_LIMITS.spread.max),
             thinness: clampNumber(raw.thinness ?? raw.split_thin ?? raw.splitThin, defaults.thinness, GRASS_TRAIL_LIMITS.thinness.min, GRASS_TRAIL_LIMITS.thinness.max),

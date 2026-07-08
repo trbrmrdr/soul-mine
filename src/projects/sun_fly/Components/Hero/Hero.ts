@@ -1,4 +1,4 @@
-import { Camera, Group, Mesh, MeshStandardMaterial, Object3D, PerspectiveCamera, SphereGeometry, Vector3 } from "three";
+import { Box3, Box3Helper, Camera, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, Sphere, SphereGeometry, Vector3 } from "three";
 
 import { options } from "../../options";
 import { FolderApi } from "tweakpane";
@@ -13,6 +13,16 @@ import { HeroMotion } from "./HeroMotion";
 import { HeroAutoMotion } from "./HeroAutoMotion";
 import { CharacterProfile } from "../Characters/CharacterProfile";
 import { GrassInteractionState, HeroFieldDebugFocusState, HeroMotionAnimationState, HeroMotionDebugVector } from "./HeroMotionTypes";
+import {
+    applyMeasuredBoundsToHeroActorProfile,
+    createHeroActorProfileDefaults,
+    normalizeHeroActorProfileConfig,
+    type HeroActorProfileConfig,
+} from "./HeroActorProfileConfig";
+import {
+    HERO_ACTOR_PROFILE_INFO,
+    HERO_ACTOR_PROFILE_MONITORS,
+} from "./HeroActorProfileGuiMeta";
 
 export type { MotionMode, GrassInteractionState, HeroCameraMotionState } from "./HeroMotion";
 
@@ -36,6 +46,7 @@ export class Hero extends BaseHero {
     private readonly _heroModel: HeroModel;
     private readonly _heroAutoMotion: HeroAutoMotion;
     private readonly _heroMotion: HeroMotion;
+    private _actorProfile: HeroActorProfileConfig;
     readonly confHero: HeroMotion["conf"];
     readonly confCamera: HeroCamera["conf"];
     readonly posHero: Vector3;
@@ -46,6 +57,25 @@ export class Hero extends BaseHero {
         root: false,
         light: false,
     }, true);
+    private readonly _actorDebugRuntime = {
+        height: 0,
+        width: 0,
+        depth: 0,
+        radius: 0,
+        sphereRadius: 0,
+        resolvedRadius: 0,
+        resolvedHeight: 0,
+        resolvedPressure: 0,
+        resolvedSoftness: 0,
+    };
+    private readonly _actorBoundsBox = new Box3();
+    private readonly _actorBoundsMin = new Vector3();
+    private readonly _actorBoundsMax = new Vector3();
+    private readonly _actorBoundsCenter = new Vector3();
+    private readonly _actorBoundsSphere = new Sphere();
+    private readonly _actorDebugTop = new Vector3();
+    private readonly _actorDebugBottom = new Vector3();
+    private readonly _actorDebugCocoonCenter = new Vector3();
     private _startWork = Date.now();
     protected _characterProfile: CharacterProfile | null = null;
 
@@ -65,6 +95,9 @@ export class Hero extends BaseHero {
         this._heroModel = new HeroModel();
         this._heroAutoMotion = new HeroAutoMotion();
         this._heroMotion = new HeroMotion();
+        this._actorProfile = normalizeHeroActorProfileConfig(
+            options.Read("hero_actor_profile", createHeroActorProfileDefaults(), true),
+        );
         this._heroCamera = new HeroCamera(this, {
             makeLine: (from, to, color, radius = 0.01) => this._make_fline(from, to, color, radius),
             makeSphere: (pos, radius, color) => this._make_sphere(pos, radius, color),
@@ -154,6 +187,7 @@ export class Hero extends BaseHero {
         this._heroModel.save();
         this._heroAutoMotion.refresh(true);
         this._heroMotion.refresh(true);
+        this._saveActorProfile();
         this._heroCamera.refresh({
             save: true,
             focus: this._getFocusPoint(),
@@ -169,6 +203,10 @@ export class Hero extends BaseHero {
         this._heroModel.loadConfigFromOptions();
         this._heroAutoMotion.loadConfigFromOptions();
         this._heroMotion.loadConfigFromOptions();
+        this._actorProfile = normalizeHeroActorProfileConfig(
+            options.Read("hero_actor_profile", createHeroActorProfileDefaults(), true),
+        );
+        this._syncActorDebugRuntime();
         this._heroCamera.loadConfigFromOptions({
             focus: this._getFocusPoint(),
             debugVisible: true,
@@ -217,6 +255,10 @@ export class Hero extends BaseHero {
         return this._heroAutoMotion.isDebugVisible();
     }
 
+    private _isActorDebugVisible() {
+        return this._actorProfile.debug.enabled === true;
+    }
+
     private _isLightDebugExpanded() {
         return this._heroDebug.light === true;
     }
@@ -229,7 +271,8 @@ export class Hero extends BaseHero {
         const show = this._isDebugExpanded();
         const showMotion = this._isMotionDebugExpanded();
         const showInteraction = this._isInteractionDebugExpanded();
-        const showSurface = showMotion || showInteraction;
+        const showActor = this._isActorDebugVisible();
+        const showSurface = showMotion || showInteraction || showActor;
         const circleScale = Math.max(0.05, Number(options.base?.debugDraw?.circle_s) || 1);
 
         this.helperBox.from.visible = true;
@@ -310,6 +353,7 @@ export class Hero extends BaseHero {
         this._heroModel.initGUI(characterFolder, {
             onMountChange: this._changeModelMount,
         });
+        this._initActorProfileGUI(characterFolder);
 
         this._lightFolder = Hero.guiFolder.addFolder({
             title: "Local light legacy",
@@ -357,11 +401,90 @@ export class Hero extends BaseHero {
         this._heroModel.refresh(true);
     }
 
+    private _saveActorProfile() {
+        this._actorProfile = normalizeHeroActorProfileConfig(this._actorProfile);
+        options.Set("hero_actor_profile", this._actorProfile);
+        this._syncActorDebugRuntime();
+    }
+
+    private _syncActorDebugRuntime() {
+        const bounds = this._actorProfile.bounds;
+        this._actorDebugRuntime.height = bounds.height;
+        this._actorDebugRuntime.width = bounds.width;
+        this._actorDebugRuntime.depth = bounds.depth;
+        this._actorDebugRuntime.radius = bounds.radius;
+        this._actorDebugRuntime.sphereRadius = bounds.sphereRadius;
+        this._actorDebugRuntime.resolvedRadius = this._getActorResolvedRadius();
+        this._actorDebugRuntime.resolvedHeight = this._getActorResolvedHeight();
+        this._actorDebugRuntime.resolvedPressure = this._getActorResolvedPressure();
+        this._actorDebugRuntime.resolvedSoftness = this._getActorResolvedSoftness();
+    }
+
+    private _initActorProfileGUI(rootFolder: FolderApi) {
+        this._syncActorDebugRuntime();
+        const folder = rootFolder.addFolder({
+            title: "Actor profile",
+            expanded: false,
+        });
+        const onChange = () => {
+            this._saveActorProfile();
+            this._syncDebugVisibility();
+        };
+
+        addConfigDebugToggle({
+            folder,
+            model: this._actorProfile.debug as unknown as Record<string, any>,
+            key: "enabled",
+            title: "D",
+            tooltip: "Actor bounds/contact debug",
+            onChange,
+        });
+
+        folder.addButton({ title: "measure bounds" }).on("click", () => {
+            const measured = this._heroModel.measureMountedBounds();
+            if (!measured) {
+                console.warn("[HeroActorProfile] model bounds are not available yet");
+                return;
+            }
+            applyMeasuredBoundsToHeroActorProfile(this._actorProfile, measured);
+            this._saveActorProfile();
+            options.gui?.refresh();
+        });
+
+        folder.addInput(this._actorProfile.interaction, "auto", { label: "auto" }).on("change", onChange);
+        folder.addInput(this._actorProfile.debug, "bounds", { label: "dbg_bounds" }).on("change", onChange);
+        folder.addInput(this._actorProfile.debug, "interaction", { label: "dbg_contact" }).on("change", onChange);
+
+        const boundsFolder = folder.addFolder({ title: "Bounds", expanded: false });
+        boundsFolder.addInput(this._actorProfile.bounds, "height", { label: "height", min: 0.001, max: 100, step: 0.001 }).on("change", onChange);
+        boundsFolder.addInput(this._actorProfile.bounds, "width", { label: "width", min: 0.001, max: 100, step: 0.001 }).on("change", onChange);
+        boundsFolder.addInput(this._actorProfile.bounds, "depth", { label: "depth", min: 0.001, max: 100, step: 0.001 }).on("change", onChange);
+        boundsFolder.addInput(this._actorProfile.bounds, "radius", { label: "radius", min: 0.001, max: 100, step: 0.001 }).on("change", onChange);
+        boundsFolder.addInput(this._actorProfile.bounds, "sphereRadius", { label: "sphere_r", min: 0.001, max: 100, step: 0.001 }).on("change", onChange);
+        boundsFolder.addInput(this._actorProfile.bounds, "center", { label: "center", step: 0.001 }).on("change", onChange);
+
+        const interactionFolder = folder.addFolder({ title: "Surface contact", expanded: true });
+        interactionFolder.addInput(this._actorProfile.interaction, "contactOffset", { label: "offset", step: 0.001 }).on("change", onChange);
+        interactionFolder.addInput(this._actorProfile.interaction, "radiusScale", { label: "radius_k", min: 0.01, max: 10, step: 0.001 }).on("change", onChange);
+        interactionFolder.addInput(this._actorProfile.interaction, "heightScale", { label: "height_k", min: 0.01, max: 10, step: 0.001 }).on("change", onChange);
+        interactionFolder.addInput(this._actorProfile.interaction, "pressureScale", { label: "pressure_k", min: 0, max: 10, step: 0.001 }).on("change", onChange);
+        interactionFolder.addInput(this._actorProfile.interaction, "softnessScale", { label: "softness_k", min: 0, max: 10, step: 0.001 }).on("change", onChange);
+
+        addConfigDescriptionList({
+            folder,
+            expanded: false,
+            items: HERO_ACTOR_PROFILE_INFO,
+            model: this._actorDebugRuntime,
+            monitors: HERO_ACTOR_PROFILE_MONITORS,
+        });
+    }
+
     private _updateSurfaceDebug(delta: number, intersection: Vector3, normal: Vector3, camera: Camera) {
         const showInteraction = this._isInteractionDebugExpanded();
         const showMotion = this._isMotionDebugExpanded();
         const showAutoMotion = this._isAutoMotionDebugVisible();
-        if (!showInteraction && !showMotion && !showAutoMotion) {
+        const showActor = this._isActorDebugVisible();
+        if (!showInteraction && !showMotion && !showAutoMotion && !showActor) {
             this._clearSurfaceDebug();
             return;
         }
@@ -427,17 +550,148 @@ export class Hero extends BaseHero {
             this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(interactionPoint, 0.028, "#ffd047")));
         }
 
+        if (showActor) {
+            this._drawActorDebug(lineRadius);
+        }
+
         this.add(this._surfaceDebugObj);
     }
 
     getGrassInteractionState(): GrassInteractionState {
-        return this._heroMotion.getGrassInteractionState(this.posHero);
+        const state = this._heroMotion.getGrassInteractionState(this.posHero);
+        return this._applyActorInteractionState(state);
+    }
+
+    private _getActorResolvedRadius() {
+        return Math.max(0.001, this._actorProfile.bounds.radius * this._actorProfile.interaction.radiusScale);
+    }
+
+    private _getActorResolvedHeight() {
+        return Math.max(0.001, this._actorProfile.bounds.height * this._actorProfile.interaction.heightScale);
+    }
+
+    private _getActorResolvedPressure() {
+        const mass = Math.max(0.01, Number(this.confHero.body?.mass) || 1);
+        const massK = Math.max(0.5, Math.min(1.75, Math.sqrt(mass / 4.0)));
+        return Math.max(0, this._actorProfile.interaction.pressureScale * massK);
+    }
+
+    private _getActorResolvedSoftness() {
+        return Math.max(0.0001, this._getActorResolvedRadius() * this._actorProfile.interaction.softnessScale);
+    }
+
+    private _applyActorInteractionState(state: GrassInteractionState) {
+        this._syncActorDebugRuntime();
+
+        const offset = this._actorProfile.interaction.contactOffset;
+        if (this._actorProfile.interaction.auto === true && offset.lengthSq() > 0.0000001) {
+            state.position.copy(this.posHero)
+                .addScaledVector(this._heroMotion.surfaceUp.clone().cross(state.forward).normalize(), offset.x)
+                .addScaledVector(state.up, offset.y)
+                .addScaledVector(state.forward, offset.z);
+            state.heightAboveSurface = Math.max(0, state.heightAboveSurface + offset.y);
+        }
+
+        state.bottomHeightAboveSurface = state.heightAboveSurface;
+        state.radius = this._actorDebugRuntime.resolvedRadius;
+        state.height = this._actorDebugRuntime.resolvedHeight;
+        state.pressure = this._actorDebugRuntime.resolvedPressure;
+        state.softness = this._actorDebugRuntime.resolvedSoftness;
+        state.mass = Math.max(0.01, Number(this.confHero.body?.mass) || 1);
+        state.speed = this._heroMotion.getTotalVelocity().length();
+        state.boundsHeight = this._actorProfile.bounds.height;
+        state.boundsWidth = this._actorProfile.bounds.width;
+        state.boundsDepth = this._actorProfile.bounds.depth;
+        state.boundsRadius = this._actorProfile.bounds.radius;
+        state.sphereRadius = this._actorProfile.bounds.sphereRadius;
+        return state;
+    }
+
+    private _makeActorWireSphere(
+        center: Vector3,
+        radius: number,
+        color: string,
+        opacity = 0.32,
+        yScale = 1,
+    ) {
+        const mesh = new Mesh(
+            new SphereGeometry(1, 18, 10),
+            new MeshBasicMaterial({
+                color,
+                transparent: true,
+                opacity,
+                wireframe: true,
+                depthWrite: false,
+            }),
+        );
+        mesh.position.copy(center);
+        mesh.scale.set(
+            Math.max(0.001, radius),
+            Math.max(0.001, radius * yScale),
+            Math.max(0.001, radius),
+        );
+        return mesh;
+    }
+
+    private _drawActorDebug(lineRadius: (radius: number, min?: number) => number) {
+        if (!this._surfaceDebugObj) return;
+
+        const state = this.getGrassInteractionState();
+        const bounds = this._actorProfile.bounds;
+        const showBounds = this._actorProfile.debug.bounds !== false;
+        const showInteraction = this._actorProfile.debug.interaction !== false;
+
+        if (showBounds) {
+            const hasWorldBounds = this._heroModel.getMountedWorldBounds(this._actorBoundsBox, this._actorBoundsSphere);
+            if (!hasWorldBounds) {
+                this._actorBoundsCenter.copy(this.posHero).add(bounds.center);
+                this._actorBoundsMin.set(
+                    this._actorBoundsCenter.x - bounds.width * 0.5,
+                    this._actorBoundsCenter.y - bounds.height * 0.5,
+                    this._actorBoundsCenter.z - bounds.depth * 0.5,
+                );
+                this._actorBoundsMax.set(
+                    this._actorBoundsCenter.x + bounds.width * 0.5,
+                    this._actorBoundsCenter.y + bounds.height * 0.5,
+                    this._actorBoundsCenter.z + bounds.depth * 0.5,
+                );
+                this._actorBoundsBox.set(this._actorBoundsMin, this._actorBoundsMax);
+                this._actorBoundsBox.getBoundingSphere(this._actorBoundsSphere);
+            }
+            const box = new Box3Helper(this._actorBoundsBox, "#9b5cff");
+            this._surfaceDebugObj.add(this._forceVisible(box));
+            this._surfaceDebugObj.add(this._forceVisible(
+                this._makeActorWireSphere(this._actorBoundsSphere.center, this._actorBoundsSphere.radius, "#9b5cff", 0.18),
+            ));
+        }
+
+        if (!showInteraction) return;
+
+        const radius = Math.max(0.001, state.radius ?? this._getActorResolvedRadius());
+        const height = Math.max(0.001, state.height ?? this._getActorResolvedHeight());
+        const pressure = Math.max(0, Math.min(1, (state.pressure ?? this._getActorResolvedPressure()) / 2.5));
+        const color = pressure > 0.66 ? "#ff764a" : pressure > 0.33 ? "#ffd047" : "#24d7ff";
+        this._actorDebugBottom.copy(state.position);
+        this._actorDebugTop.copy(state.position).addScaledVector(state.up, height);
+        this._actorDebugCocoonCenter.copy(state.position).addScaledVector(state.up, height * 0.5);
+
+        this._surfaceDebugObj.add(this._forceVisible(this._make_fline(this._actorDebugBottom, this._actorDebugTop, color, lineRadius(0.0032))));
+        this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(this._actorDebugBottom, 0.016, "#ffd047")));
+        this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(this._actorDebugTop, 0.012, color)));
+        this._surfaceDebugObj.add(this._forceVisible(
+            this._makeActorWireSphere(this._actorDebugBottom, radius, "#ffd047", 0.28),
+        ));
+        this._surfaceDebugObj.add(this._forceVisible(
+            this._makeActorWireSphere(this._actorDebugCocoonCenter, radius, color, 0.22, height / Math.max(radius * 2, 0.001)),
+        ));
     }
 
     // Радиус визуального взаимодействия с облачным слоем: реальный габарит модели героя.
     // Только чтение, физику не трогает; 0 = модель ещё не загружена (слой возьмёт fallback).
     getCloudInteractionRadius(): number {
-        return this._heroModel.getBoundingRadius();
+        return this._actorProfile.bounds.measured
+            ? this._actorProfile.bounds.sphereRadius
+            : this._heroModel.getBoundingRadius();
     }
 
     getSkyMotionVelocity(out = new Vector3()) {

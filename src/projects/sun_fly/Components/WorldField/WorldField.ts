@@ -179,6 +179,7 @@ export class WorldField {
 
         if (!this.chunkConfig.enabled) {
             this.activeChunks.clear();
+            this.disposeSurfaceTexture();
             this._syncChunkDebug();
             return this.activeChunks;
         }
@@ -414,6 +415,23 @@ export class WorldField {
         this.heightTexturePx = px;
     }
 
+    disposeSurfaceTexture() {
+        if (this.heightTexture instanceof DataTexture) {
+            this.heightTexture.dispose();
+        }
+
+        this.heightTexture = null;
+        this.heightTextureSize = 0;
+        this.heightTexturePx = 0;
+        this._surfaceTextureData = null;
+        this._surfaceHeightValues = null;
+        this._surfaceTextureResolution = 0;
+        this._surfaceTextureWidth = 0;
+        this._surfaceTextureStateKey = "";
+        this._surfaceTextureFieldCenter.set(0, 0);
+        this._surfaceTextureOffset.set(0, 0);
+    }
+
     queryHeight1xN(points: Vector3[]) {
         if (!points.length) return [];
         return this._queryHeightCpu(points);
@@ -525,9 +543,16 @@ export class WorldField {
 
     private _sampleHeightFromChunksOrFallback(posWorld: Vector3) {
         const chunk = this.getChunkAtWorld(posWorld.x, posWorld.z);
-        if (!chunk) return this.sampleHeight(posWorld, this.origin);
+        const fallbackHeight = this._sampleFallbackHeightWorld(posWorld);
+        if (!chunk) return fallbackHeight;
         const fieldPos = this._getFieldPosition(posWorld.x, posWorld.z);
-        return chunk.sampleHeightWorld(fieldPos.x, fieldPos.y) + this.origin.y;
+        const chunkHeight = chunk.sampleHeightWorld(fieldPos.x, fieldPos.y) + this.origin.y;
+        return Number.isFinite(chunkHeight) ? chunkHeight : fallbackHeight;
+    }
+
+    private _sampleFallbackHeightWorld(posWorld: Vector3) {
+        const point = this.samplePoint(posWorld, this.origin);
+        return Number.isFinite(point.y) ? point.y : this.origin.y;
     }
 
     private _sampleHeightFromSurfaceGrid(posWorld: Vector3) {
@@ -565,6 +590,7 @@ export class WorldField {
     private _rebuildChunksIfNeeded(force = false) {
         if (!this.chunkConfig.enabled) {
             this.activeChunks.clear();
+            this.disposeSurfaceTexture();
             this._syncChunkDebug();
             return;
         }
@@ -734,17 +760,7 @@ export class WorldField {
     }
 
     dispose() {
-        if (this.heightTexture instanceof DataTexture) {
-            this.heightTexture.dispose();
-        }
-        this.heightTexture = null;
-        this.heightTextureSize = 0;
-        this.heightTexturePx = 0;
-        this._surfaceTextureData = null;
-        this._surfaceHeightValues = null;
-        this._surfaceTextureResolution = 0;
-        this._surfaceTextureWidth = 0;
-        this._surfaceTextureStateKey = "";
+        this.disposeSurfaceTexture();
         this._chunkBuildStateKey = "";
         this._chunkDataStateKey = "";
         this.activeChunks.clear();

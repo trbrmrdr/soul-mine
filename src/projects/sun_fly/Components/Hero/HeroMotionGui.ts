@@ -121,6 +121,93 @@ export function initHeroMotionGui({
         ],
     });
 
+    const cameraControlFolder = motionFolder.addFolder({
+        title: "Camera control",
+        expanded: false,
+    });
+    cameraControlFolder.addInput(conf.motion.control, "camera_vertical_enable", {
+        label: "vertical_enable",
+    }).on("change", onChange);
+    cameraControlFolder.addInput(conf.motion.control, "view_forward_enable", {
+        label: "view_forward",
+    }).on("change", onChange);
+    cameraControlFolder.addInput(conf.motion.control, "view_forward_requires_shift", {
+        label: "shift_gate",
+    }).on("change", onChange);
+    cameraControlFolder.addInput(conf.motion.control, "auto_takeoff_on_up", {
+        label: "auto_takeoff",
+    }).on("change", onChange);
+    cameraControlFolder.addInput(conf.motion.control, "vertical_deadzone", {
+        label: "vertical_deadzone",
+        min: 0,
+        max: 0.95,
+        step: 0.001,
+    }).on("change", onChange);
+    cameraControlFolder.addInput(conf.motion.control, "vertical_power", {
+        label: "vertical_power",
+        min: 0,
+        max: 5,
+        step: 0.001,
+    }).on("change", onChange);
+    cameraControlFolder.addInput(conf.motion.control, "view_forward_k", {
+        label: "view_forward_k",
+        min: 0,
+        max: 3,
+        step: 0.001,
+    }).on("change", onChange);
+    cameraControlFolder.addInput(conf.motion.control, "vertical_t", {
+        label: "vertical_t",
+        min: 0.001,
+        max: 2,
+        step: 0.001,
+    }).on("change", onChange);
+    cameraControlFolder.addInput(conf.motion.control, "ground_takeoff_h", {
+        label: "ground_takeoff_h",
+        min: 0,
+        max: 3,
+        step: 0.001,
+    }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: cameraControlFolder,
+        expanded: false,
+        model: speedInfoRuntime,
+        monitors: [
+            { key: "camera_view_y", label: "view_y", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "camera_input_y", label: "input_y", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "camera_input_z", label: "input_z", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "camera_target_vertical", label: "target_v", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "camera_pitch", label: "camera_pitch", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "vertical_intent", label: "vertical_intent", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "vertical_intent", label: "vertical graph", view: "graph", min: -1, max: 1 },
+        ],
+        items: [
+            {
+                name: "vertical_enable",
+                desc: "Добавляет мягкий вертикальный intent от pitch камеры к Space/Ctrl. Если выключено, управление работает как раньше.",
+            },
+            {
+                name: "view_forward",
+                desc: "Если включено, forward/back тоже добавляет вертикальный intent по направлению взгляда камеры. Это отдельный тестовый слой для touch/iPhone.",
+            },
+            {
+                name: "shift_gate",
+                desc: "Если включено, forward/back по pitch работает только при Shift или активном cruise/takeoff. На touch обычно оставляется выключенным.",
+            },
+            {
+                name: "auto_takeoff",
+                desc: "Если включено, положительный vertical_intent у земли запускает обычный Start/Takeoff, а не новую отдельную физику.",
+            },
+            {
+                name: "vertical_deadzone / vertical_power / view_forward_k / vertical_t",
+                desc: "Deadzone угла камеры, сила добавочного ускорения, множитель forward-view слоя и время сглаживания intent.",
+            },
+            {
+                name: "ground_takeoff_h",
+                desc: "Высота над поверхностью, в которой auto_takeoff_on_up может запустить стартовый подлёт.",
+            },
+        ],
+    });
+
     const motionCurveControls: CustomBezierControl[] = [];
     const flightCycleFolder = motionFolder.addFolder({
         title: "Flight cycle",
@@ -735,6 +822,12 @@ export function initHeroMotionGui({
             { key: "jump_requested", label: "jump_requested", format: (v: number) => Number(v || 0).toFixed(0) },
             { key: "ground_jump", label: "ground_jump", format: (v: number) => Number(v || 0).toFixed(0) },
             { key: "air_jump", label: "air_jump", format: (v: number) => Number(v || 0).toFixed(0) },
+            { key: "jump_event_id", label: "event_id", format: (v: number) => Number(v || 0).toFixed(0) },
+            { key: "jump_event_age", label: "event_age", format: (v: number) => Number.isFinite(v) ? Number(v).toFixed(2) : "inf" },
+            { key: "jump_lift_k", label: "lift_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "jump_k", label: "jump_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "jump_k", label: "jump graph", view: "graph", min: 0, max: 1 },
+            { key: "double_jump_k", label: "double_k", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "jump_visual_t", label: "jump_visual_t", format: (v: number) => Number(v || 0).toFixed(2) },
             { key: "takeoff_anim_t", label: "takeoff_anim_t", format: (v: number) => Number(v || 0).toFixed(2) },
         ],
@@ -797,6 +890,12 @@ export function initHeroMotionGui({
     addConfigDescriptionList({
         folder: fallFolder,
         expanded: false,
+        model: speedInfoRuntime,
+        monitors: [
+            { key: "dive_k", label: "dive_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "fall_k", label: "fall_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "fall_k", label: "fall graph", view: "graph", min: 0, max: 1 },
+        ],
         items: [
             {
                 name: "dive_acc",
@@ -924,6 +1023,7 @@ function initProceduralPoseGUI(
         expanded: false,
     });
     const horizontalPose = conf.animation.horizontal_pose;
+    const reverseBrake = conf.animation.reverse_brake;
     const verticalPose = conf.animation.vertical_pose;
     const yzPose = conf.animation.yz_pose;
 
@@ -1130,6 +1230,59 @@ function initProceduralPoseGUI(
             {
                 name: "z_hold_raw / z_hold_sign / z_hold_on",
                 desc: "Debug: raw/sign — удерживаемое боковое направление (-1/0/1), on — сейчас итоговый z_roll_now ограничен сохранённым peak.",
+            },
+        ],
+    });
+
+    const reverseFolder = poseFolder.addFolder({
+        title: "Reverse brake",
+        expanded: false,
+    });
+    reverseFolder.addInput(reverseBrake, "enable", {
+        label: "enable",
+    }).on("change", onChange);
+    reverseFolder.addInput(reverseBrake, "angle", {
+        label: "angle",
+        min: 0,
+        max: Math.PI,
+        step: 0.01,
+    }).on("change", onChange);
+    reverseFolder.addInput(reverseBrake, "release_speed", {
+        label: "release_speed",
+        min: 0,
+        max: 3,
+        step: 0.001,
+    }).on("change", onChange);
+    reverseFolder.addInput(reverseBrake, "hold_k", {
+        label: "hold_k",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: reverseFolder,
+        expanded: false,
+        model: animationRuntime,
+        monitors: [
+            { key: "reverse_brake_k", label: "reverse_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "reverse_brake_k", label: "reverse graph", view: "graph", min: 0, max: 1 },
+        ],
+        items: [
+            {
+                name: "enable",
+                desc: "Если включено, резкий input назад сначала визуально тормозит yaw-позу птицы, а не мгновенно разворачивает модель на 180 градусов.",
+            },
+            {
+                name: "angle",
+                desc: "Угол между текущим yaw птицы и новым velocity/desired направлением, после которого включается удержание.",
+            },
+            {
+                name: "release_speed",
+                desc: "Ниже этой скорости reverse-brake отпускается, и птица может спокойно развернуться.",
+            },
+            {
+                name: "hold_k",
+                desc: "Сила удержания старого визуального направления. Сам блок не переписывает скорость; у can_fly физический backward отдельно ограничен до торможения без полёта назад.",
             },
         ],
     });

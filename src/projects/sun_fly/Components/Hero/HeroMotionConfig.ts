@@ -63,6 +63,17 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
             camera: {
                 jump_t: 0.18,
             },
+            control: {
+                camera_vertical_enable: false,
+                view_forward_enable: false,
+                view_forward_requires_shift: false,
+                auto_takeoff_on_up: false,
+                vertical_deadzone: 0.18,
+                vertical_power: 0.75,
+                view_forward_k: 1,
+                vertical_t: 0.18,
+                ground_takeoff_h: 0.18,
+            },
         },
         field: {
             controller: "ARCADE_FLOW",
@@ -152,6 +163,12 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
                 z_roll_hold: true,
                 z_roll_hold_min: 0.05,
                 z_roll_release_t: 0.35,
+            },
+            reverse_brake: {
+                enable: false,
+                angle: 2.1,
+                release_speed: 0.16,
+                hold_k: 0.85,
             },
             vertical_pose: {
                 enabled: true,
@@ -321,6 +338,26 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
         if (motion.camera && typeof motion.camera === "object") {
             if (motion.camera.jump_t != null) conf.motion.camera.jump_t = Number(motion.camera.jump_t);
         }
+        if (motion.control && typeof motion.control === "object") {
+            const control = motion.control;
+            if (control.camera_vertical_enable != null) {
+                conf.motion.control.camera_vertical_enable = control.camera_vertical_enable === true;
+            }
+            if (control.view_forward_enable != null) {
+                conf.motion.control.view_forward_enable = control.view_forward_enable === true;
+            }
+            if (control.view_forward_requires_shift != null) {
+                conf.motion.control.view_forward_requires_shift = control.view_forward_requires_shift === true;
+            }
+            if (control.auto_takeoff_on_up != null) {
+                conf.motion.control.auto_takeoff_on_up = control.auto_takeoff_on_up === true;
+            }
+            if (control.vertical_deadzone != null) conf.motion.control.vertical_deadzone = Number(control.vertical_deadzone);
+            if (control.vertical_power != null) conf.motion.control.vertical_power = Number(control.vertical_power);
+            if (control.view_forward_k != null) conf.motion.control.view_forward_k = Number(control.view_forward_k);
+            if (control.vertical_t != null) conf.motion.control.vertical_t = Number(control.vertical_t);
+            if (control.ground_takeoff_h != null) conf.motion.control.ground_takeoff_h = Number(control.ground_takeoff_h);
+        }
     }
 
     if (source?.field && typeof source.field === "object") {
@@ -489,6 +526,21 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
             }
             if (horizontalPose.z_roll_release_t != null) {
                 conf.animation.horizontal_pose.z_roll_release_t = Number(horizontalPose.z_roll_release_t);
+            }
+        }
+        if (source.animation.reverse_brake && typeof source.animation.reverse_brake === "object") {
+            const reverseBrake = source.animation.reverse_brake;
+            if (reverseBrake.enable != null) {
+                conf.animation.reverse_brake.enable = reverseBrake.enable === true;
+            }
+            if (reverseBrake.angle != null) {
+                conf.animation.reverse_brake.angle = Number(reverseBrake.angle);
+            }
+            if (reverseBrake.release_speed != null) {
+                conf.animation.reverse_brake.release_speed = Number(reverseBrake.release_speed);
+            }
+            if (reverseBrake.hold_k != null) {
+                conf.animation.reverse_brake.hold_k = Number(reverseBrake.hold_k);
             }
         }
         if (source.animation.vertical_pose && typeof source.animation.vertical_pose === "object") {
@@ -745,6 +797,16 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     normalizeCurveConfig(conf.motion.air_support as unknown as Record<string, any>, "decay_curve", "decay_curve_preset", CURVE_PRESETS.ease_in_out);
     conf.motion.camera = conf.motion.camera ?? createHeroMotionDefaultConfig().motion.camera;
     conf.motion.camera.jump_t = Math.max(0.001, readNumber(conf.motion.camera.jump_t, 0.18));
+    conf.motion.control = conf.motion.control ?? createHeroMotionDefaultConfig().motion.control;
+    conf.motion.control.camera_vertical_enable = conf.motion.control.camera_vertical_enable === true;
+    conf.motion.control.view_forward_enable = conf.motion.control.view_forward_enable === true;
+    conf.motion.control.view_forward_requires_shift = conf.motion.control.view_forward_requires_shift === true;
+    conf.motion.control.auto_takeoff_on_up = conf.motion.control.auto_takeoff_on_up === true;
+    conf.motion.control.vertical_deadzone = clamp01(readNumber(conf.motion.control.vertical_deadzone, 0.18));
+    conf.motion.control.vertical_power = Math.max(0, readNumber(conf.motion.control.vertical_power, 0.75));
+    conf.motion.control.view_forward_k = Math.max(0, readNumber(conf.motion.control.view_forward_k, 1));
+    conf.motion.control.vertical_t = Math.max(0.001, readNumber(conf.motion.control.vertical_t, 0.18));
+    conf.motion.control.ground_takeoff_h = Math.max(0, readNumber(conf.motion.control.ground_takeoff_h, 0.18));
     conf.field.controller = normalizeFieldControllerMode(conf.field?.controller);
     conf.field.gravity = Math.max(0, readNumber(conf.field?.gravity, 3.8));
     conf.field.field_h = Math.max(0.001, readNumber(conf.field?.field_h ?? conf.field?.near_h, 0.4));
@@ -817,6 +879,11 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.animation.horizontal_pose.z_roll_hold = conf.animation.horizontal_pose.z_roll_hold !== false;
     conf.animation.horizontal_pose.z_roll_hold_min = Math.max(0, Math.min(1.2, readNumber(conf.animation.horizontal_pose.z_roll_hold_min, 0.05)));
     conf.animation.horizontal_pose.z_roll_release_t = Math.max(0.001, readNumber(conf.animation.horizontal_pose.z_roll_release_t, 0.35));
+    conf.animation.reverse_brake = conf.animation.reverse_brake ?? createHeroMotionDefaultConfig().animation.reverse_brake;
+    conf.animation.reverse_brake.enable = conf.animation.reverse_brake.enable === true;
+    conf.animation.reverse_brake.angle = Math.max(0, Math.min(Math.PI, readNumber(conf.animation.reverse_brake.angle, 2.1)));
+    conf.animation.reverse_brake.release_speed = Math.max(0, readNumber(conf.animation.reverse_brake.release_speed, 0.16));
+    conf.animation.reverse_brake.hold_k = clamp01(readNumber(conf.animation.reverse_brake.hold_k, 0.85));
     conf.animation.vertical_pose = conf.animation.vertical_pose ?? {
         enabled: true,
         x_up: -0.95,

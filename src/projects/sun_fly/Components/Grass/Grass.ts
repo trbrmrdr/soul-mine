@@ -25,6 +25,7 @@ import { GRASS_TRAIL_LIMITS } from "./GrassTrailConfig";
 import { createGrassConfigDefaults, normalizeGrassConfig, type GrassConfigRoot } from "./GrassConfig";
 import {
 	GRASS_ANIMATION_INFO,
+	GRASS_APPEARANCE_INFO,
 	GRASS_DEBUG_INFO_MONITORS,
 	GRASS_DENSITY_INFO,
 	GRASS_FIELD_INFO,
@@ -32,15 +33,16 @@ import {
 	GRASS_OUTLINE_INFO,
 	GRASS_RESPONSE_GRAPH_MONITORS,
 	GRASS_ROOT_INFO,
+	GRASS_SHAPE_INFO,
 	GRASS_SHAPE_GRAPH_MONITORS,
 	GRASS_WIND_INTERNALS_INFO,
 } from "./GrassGuiMeta";
 
 export default class Grass extends Group {
 
-	base_geometry: EditsPlaneGeometry
-	instanced_geometry: InstancedBufferGeometry
-	green_mat: RawShaderMaterial
+	base_geometry: EditsPlaneGeometry | null = null
+	instanced_geometry: InstancedBufferGeometry | null = null
+	green_mat: RawShaderMaterial | null = null
 
 	getYPosition(x, z) {
 		var y = 2 * noise.simplex2(x / 50, z / 50);
@@ -120,38 +122,49 @@ export default class Grass extends Group {
 				this._grassMesh.visible = this.config.tree.enabled;
 			}
 			if (!this.config.tree.enabled) {
-				this._interactionField.reset();
+				this.releaseHeavyResources();
 			}
 			this.saveConfig();
 			if (this.config.tree.enabled) {
 				this._layoutKey = "";
 			}
 		});
-		gui.addInput(this.config.tree, "ch_size", { label: "ch_size", min: 1, max: 31, step: 2 }).on('change', () => {
+		addConfigDescriptionList({ folder: gui, expanded: false, items: GRASS_ROOT_INFO });
+
+		const shapeFolder = gui.addFolder({
+			title: "Shape",
+			expanded: false
+		});
+		shapeFolder.addInput(this.config.tree, "ch_size", { label: "ch_size", min: 1, max: 31, step: 2 }).on('change', () => {
 			this.config.tree.ch_size = normalizeChSize(this.config.tree.ch_size, 1);
 			this.saveConfig();
 			this._layoutKey = "";
 		});
-		gui.addInput(this.config.tree, "ch_size_c", { label: "ch_size_c", min: 1, max: 31, step: 2 }).on('change', () => {
+		shapeFolder.addInput(this.config.tree, "ch_size_c", { label: "ch_size_c", min: 1, max: 31, step: 2 }).on('change', () => {
 			this.config.tree.ch_size_c = normalizeChSize(this.config.tree.ch_size_c, 1);
 			this.saveConfig();
 			this._layoutKey = "";
 		});
-		gui.addInput(this.config.tree, "w", { min: 0, max: 0.05, step: 0.0001 }).on('change', (ev) => {
+		shapeFolder.addInput(this.config.tree, "w", { label: "width", min: 0, max: 0.05, step: 0.0001 }).on('change', (ev) => {
 			this.saveConfig()
 			this.changeSizeWeed();
 		})
 
 
-		gui.addInput(this.config.tree, "h", { min: 0, max: 2, step: 0.01 }).on('change', (ev) => {
+		shapeFolder.addInput(this.config.tree, "h", { label: "height", min: 0, max: 2, step: 0.01 }).on('change', (ev) => {
 			this.saveConfig();
 			this.changeSizeWeed();
 		})
+		addConfigDescriptionList({ folder: shapeFolder, expanded: false, items: GRASS_SHAPE_INFO });
 
-		gui.addInput(this.config.tree, 'fill', { label: 'fill' }).on('change', () => { this.saveConfig(); });
-		gui.addInput(this.config.tree, 'color_b', { label: 'bottom' }).on('change', () => { this.saveConfig(); });
-		gui.addInput(this.config.tree, 'color_t', { label: 'top' }).on('change', () => { this.saveConfig(); });
-		addConfigDescriptionList({ folder: gui, expanded: false, items: GRASS_ROOT_INFO });
+		const appearanceFolder = gui.addFolder({
+			title: "Appearance",
+			expanded: false
+		});
+		appearanceFolder.addInput(this.config.tree, 'fill', { label: 'fill' }).on('change', () => { this.saveConfig(); });
+		appearanceFolder.addInput(this.config.tree, 'color_b', { label: 'bottom' }).on('change', () => { this.saveConfig(); });
+		appearanceFolder.addInput(this.config.tree, 'color_t', { label: 'top' }).on('change', () => { this.saveConfig(); });
+		addConfigDescriptionList({ folder: appearanceFolder, expanded: false, items: GRASS_APPEARANCE_INFO });
 
 		const outlineFolder = gui.addFolder({
 			title: "Outline",
@@ -167,7 +180,7 @@ export default class Grass extends Group {
 		addConfigDescriptionList({ folder: outlineFolder, expanded: false, items: GRASS_OUTLINE_INFO });
 
 		const animationFolder = gui.addFolder({
-			title: "Animation",
+			title: "Color Animation",
 			expanded: false
 		});
 		animationFolder.addInput(this.config.tree.animation, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
@@ -199,9 +212,10 @@ export default class Grass extends Group {
 			expanded: false
 		});
 		const interactionSpaceFolder = interactionFolder.addFolder({ title: "Space", expanded: false });
-		const interactionShapeFolder = interactionFolder.addFolder({ title: "Shape", expanded: false });
-		const interactionResponseFolder = interactionFolder.addFolder({ title: "Response", expanded: false });
-		const interactionApplicationFolder = interactionFolder.addFolder({ title: "Application", expanded: false });
+		const interactionShapeFolder = interactionFolder.addFolder({ title: "Legacy Contact", expanded: false });
+		const interactionActorFolder = interactionFolder.addFolder({ title: "Actor Auto", expanded: false });
+		const interactionResponseFolder = interactionFolder.addFolder({ title: "Timing", expanded: false });
+		const interactionApplicationFolder = interactionFolder.addFolder({ title: "Bend Application", expanded: false });
 		const interactionDebugFolder = interactionFolder.addFolder({ title: "Debug", expanded: false });
 		const trail = this.config.tree.interaction;
 		const trailApplication = trail.application;
@@ -211,7 +225,22 @@ export default class Grass extends Group {
 			this.saveConfig();
 		};
 		interactionFolder.addInput(trail, 'enabled', { label: 'enable' }).on('change', saveTrail);
+		interactionFolder.addInput(trail, 'mode', {
+			label: 'mode',
+			options: {
+				legacy: "legacy",
+				actor: "actor",
+			},
+		}).on('change', saveTrail);
 		addConfigDescriptionList({ folder: interactionFolder, expanded: false, items: GRASS_INTERACTION_INFO.root });
+		addConfigDebugToggle({
+			folder: interactionFolder,
+			model: trailPreview as unknown as Record<string, any>,
+			key: "enabled",
+			title: "D",
+			tooltip: "Grass interaction debug",
+			onChange: saveTrail,
+		});
 		interactionSpaceFolder.addInput(trail, 'ch_size', { label: 'ch_size', min: GRASS_TRAIL_LIMITS.ch_size.min, max: GRASS_TRAIL_LIMITS.ch_size.max, step: GRASS_TRAIL_LIMITS.ch_size.step }).on('change', saveTrail);
 		interactionSpaceFolder.addInput(trail, 'resolution', { min: GRASS_TRAIL_LIMITS.resolution.min, max: GRASS_TRAIL_LIMITS.resolution.max, step: GRASS_TRAIL_LIMITS.resolution.step }).on('change', saveTrail);
 		addConfigDescriptionList({ folder: interactionSpaceFolder, expanded: false, items: GRASS_INTERACTION_INFO.space });
@@ -226,6 +255,17 @@ export default class Grass extends Group {
 			folder: interactionShapeFolder,
 			expanded: false,
 			items: GRASS_INTERACTION_INFO.shape,
+			model: this._interactionField.debugState,
+			monitors: GRASS_SHAPE_GRAPH_MONITORS,
+		});
+		interactionActorFolder.addInput(trail, 'actor_radius_scale', { label: 'radius_k', min: GRASS_TRAIL_LIMITS.actorScale.min, max: GRASS_TRAIL_LIMITS.actorScale.max, step: GRASS_TRAIL_LIMITS.actorScale.step }).on('change', saveTrail);
+		interactionActorFolder.addInput(trail, 'actor_height_scale', { label: 'height_k', min: GRASS_TRAIL_LIMITS.actorScale.min, max: GRASS_TRAIL_LIMITS.actorScale.max, step: GRASS_TRAIL_LIMITS.actorScale.step }).on('change', saveTrail);
+		interactionActorFolder.addInput(trail, 'actor_pressure_gain', { label: 'pressure_k', min: GRASS_TRAIL_LIMITS.actorPressure.min, max: GRASS_TRAIL_LIMITS.actorPressure.max, step: GRASS_TRAIL_LIMITS.actorPressure.step }).on('change', saveTrail);
+		interactionActorFolder.addInput(trail, 'actor_softness_scale', { label: 'edge_k', min: GRASS_TRAIL_LIMITS.actorScale.min, max: GRASS_TRAIL_LIMITS.actorScale.max, step: GRASS_TRAIL_LIMITS.actorScale.step }).on('change', saveTrail);
+		addConfigDescriptionList({
+			folder: interactionActorFolder,
+			expanded: false,
+			items: GRASS_INTERACTION_INFO.actor,
 			model: this._interactionField.debugState,
 			monitors: GRASS_SHAPE_GRAPH_MONITORS,
 		});
@@ -247,7 +287,7 @@ export default class Grass extends Group {
 		interactionApplicationFolder.addInput(trailApplication, 'mix_override', { label: 'mix', min: GRASS_TRAIL_LIMITS.applicationMix.min, max: GRASS_TRAIL_LIMITS.applicationMix.max, step: GRASS_TRAIL_LIMITS.applicationMix.step }).on('change', saveTrail);
 		interactionApplicationFolder.addInput(trailApplication, 'trail_only', { label: 'trail_only' }).on('change', saveTrail);
 		addConfigDescriptionList({ folder: interactionApplicationFolder, expanded: false, items: GRASS_INTERACTION_INFO.application });
-		interactionDebugFolder.addInput(trailPreview, 'enabled', { label: 'preview' }).on('change', saveTrail);
+		interactionDebugFolder.addInput(trailPreview, 'enabled', { label: 'debug' }).on('change', saveTrail);
 		interactionDebugFolder.addInput(trailPreview, 'height', { label: 'p_height', min: GRASS_TRAIL_LIMITS.previewHeight.min, max: GRASS_TRAIL_LIMITS.previewHeight.max, step: GRASS_TRAIL_LIMITS.previewHeight.step }).on('change', saveTrail);
 		interactionDebugFolder.addInput(trailPreview, 'opacity', { label: 'p_opacity', min: GRASS_TRAIL_LIMITS.previewOpacity.min, max: GRASS_TRAIL_LIMITS.previewOpacity.max, step: GRASS_TRAIL_LIMITS.previewOpacity.step }).on('change', saveTrail);
 		interactionDebugFolder.addInput(trailPreview, 'mode', {
@@ -277,11 +317,11 @@ export default class Grass extends Group {
 			onChange: saveTrail,
 		});
 
-		const fieldFolder = gui.addFolder({ title: "Field", expanded: false });
+		const fieldFolder = gui.addFolder({ title: "Field Follow", expanded: false });
 		fieldFolder.addInput(this.config.tree, 'flowMul', { label: "flow_follow", min: 0, max: 5, step: 0.001 }).on('change', () => { this.saveConfig(); });
 		addConfigDescriptionList({ folder: fieldFolder, expanded: false, items: GRASS_FIELD_INFO });
 
-		const windInternalsFolder = gui.addFolder({ title: "Wind Internals", expanded: false });
+		const windInternalsFolder = gui.addFolder({ title: "Grass Wind", expanded: false });
 		windInternalsFolder.addInput(this.config.tree, 'uTest_1', { label: "time_scale" }).on('change', () => { this.saveConfig(); });
 		windInternalsFolder.addInput(this.config.tree, 'uTest_2', { label: "noise_bias" }).on('change', () => { this.saveConfig(); });
 		windInternalsFolder.addInput(this.config.tree, 'uTest_3', { label: "wind_amp" }).on('change', () => { this.saveConfig(); });
@@ -307,15 +347,29 @@ export default class Grass extends Group {
 	}
 
 	private _disposeCurrentGrass() {
+		const meshGeometry = this._grassMesh?.geometry;
 		this._grassMesh?.removeFromParent();
-		this._grassMesh?.geometry?.dispose();
+		if (meshGeometry && meshGeometry !== this.instanced_geometry) {
+			meshGeometry.dispose();
+		}
 		this.base_geometry?.dispose();
 		this.instanced_geometry?.dispose();
 		this.green_mat?.dispose();
 		this._grassMesh = null;
+		this.base_geometry = null;
+		this.instanced_geometry = null;
+		this.green_mat = null;
+		this.offsets_start = [];
+		this._layoutKey = "";
 	}
 
-	offsets_start = [];
+	public releaseHeavyResources() {
+		this._disposeCurrentGrass();
+		this._interactionField.reset();
+		this.visible = false;
+	}
+
+	offsets_start: number[] = [];
 	initWeed(
 		width = 100,
 		particlesCenter = this.config.tree.prt_grass,
@@ -349,13 +403,6 @@ export default class Grass extends Group {
 
 		// Each instance has its own data for position, rotation and scale
 
-		this.offsets_start = [];
-		var orientations = [];
-		var regionRects = [];
-		var stretches = [];
-		var halfRootAngleSin = [];
-		var halfRootAngleCos = [];
-
 		//Temp variables
 		var quaternion_0 = new Vector4();
 		var quaternion_1 = new Vector4();
@@ -381,14 +428,26 @@ export default class Grass extends Group {
 		const topBottomStripHalfZ = Math.max(0.0001, (fullHalf - centerHalf) * 0.5);
 		const topBottomStripCenterOffsetZ = centerHalf + topBottomStripHalfZ;
 		const verticalStripWeight = fullHalf / Math.max(fullHalf + centerHalf, 0.0001);
+		const offsetArray = new Float32Array(totalParticles * 3);
+		const orientationArray = new Float32Array(totalParticles * 4);
+		const regionRectArray = new Float32Array(totalParticles * 4);
+		const stretchArray = new Float32Array(totalParticles);
+		const halfRootAngleSinArray = new Float32Array(totalParticles);
+		const halfRootAngleCosArray = new Float32Array(totalParticles);
 
 		//For each instance of the grass blade
 		for (var i = 0; i < totalParticles; i++) {
+			const offsetIndex = i * 3;
+			const rectIndex = i * 4;
+			const orientationIndex = i * 4;
 			//Offset of the roots
 			if (i < safeCenterParticles) {
 				x = Math.random() * centerSpawnWidth - centerSpawnWidth / 2;
 				z = Math.random() * centerSpawnWidth - centerSpawnWidth / 2;
-				regionRects.push(0, 0, centerHalf, centerHalf);
+				regionRectArray[rectIndex + 0] = 0;
+				regionRectArray[rectIndex + 1] = 0;
+				regionRectArray[rectIndex + 2] = centerHalf;
+				regionRectArray[rectIndex + 3] = centerHalf;
 			} else {
 				const useVerticalStrip = Math.random() < verticalStripWeight;
 				if (useVerticalStrip) {
@@ -396,23 +455,31 @@ export default class Grass extends Group {
 					const centerX = isLeft ? -sideStripCenterOffsetX : sideStripCenterOffsetX;
 					x = centerX + (Math.random() * 2 - 1) * sideStripHalfX;
 					z = (Math.random() * 2 - 1) * sideStripHalfZ;
-					regionRects.push(centerX, 0, sideStripHalfX, sideStripHalfZ);
+					regionRectArray[rectIndex + 0] = centerX;
+					regionRectArray[rectIndex + 1] = 0;
+					regionRectArray[rectIndex + 2] = sideStripHalfX;
+					regionRectArray[rectIndex + 3] = sideStripHalfZ;
 				} else {
 					const isTop = Math.random() < 0.5;
 					const centerZ = isTop ? -topBottomStripCenterOffsetZ : topBottomStripCenterOffsetZ;
 					x = (Math.random() * 2 - 1) * topBottomStripHalfX;
 					z = centerZ + (Math.random() * 2 - 1) * topBottomStripHalfZ;
-					regionRects.push(0, centerZ, topBottomStripHalfX, topBottomStripHalfZ);
+					regionRectArray[rectIndex + 0] = 0;
+					regionRectArray[rectIndex + 1] = centerZ;
+					regionRectArray[rectIndex + 2] = topBottomStripHalfX;
+					regionRectArray[rectIndex + 3] = topBottomStripHalfZ;
 				}
 			}
 			// y = this.getYPosition(x, z);
-			this.offsets_start.push(x, 0, z);
+			offsetArray[offsetIndex + 0] = x;
+			offsetArray[offsetIndex + 1] = 0;
+			offsetArray[offsetIndex + 2] = z;
 
 			//@ts-checkDefine random growth directions
 			//Rotate around Y
 			var angle = Math.PI - Math.random() * (2 * Math.PI);
-			halfRootAngleSin.push(Math.sin(0.5 * angle));
-			halfRootAngleCos.push(Math.cos(0.5 * angle));
+			halfRootAngleSinArray[i] = Math.sin(0.5 * angle);
+			halfRootAngleCosArray[i] = Math.cos(0.5 * angle);
 
 			var RotationAxis = new Vector3(0, 1, 0);
 			x = RotationAxis.x * Math.sin(angle / 2.0);
@@ -447,22 +514,25 @@ export default class Grass extends Group {
 			//Combine rotations to a single quaternion
 			quaternion_0 = multiplyQuaternions(quaternion_0, quaternion_1);
 
-			orientations.push(quaternion_0.x, quaternion_0.y, quaternion_0.z, quaternion_0.w);
+			orientationArray[orientationIndex + 0] = quaternion_0.x;
+			orientationArray[orientationIndex + 1] = quaternion_0.y;
+			orientationArray[orientationIndex + 2] = quaternion_0.z;
+			orientationArray[orientationIndex + 3] = quaternion_0.w;
 
 			//Define variety in height
 			// if (i < particles / 3) {
 			// stretches.push(1. );
 			// } else {
-			stretches.push(Math.random());
+			stretchArray[i] = Math.random();
 			// }
 		}
 
-		var offsetAttribute = new InstancedBufferAttribute(new Float32Array(this.offsets_start), 3);
-		var regionRectAttribute = new InstancedBufferAttribute(new Float32Array(regionRects), 4);
-		var stretchAttribute = new InstancedBufferAttribute(new Float32Array(stretches), 1);
-		var halfRootAngleSinAttribute = new InstancedBufferAttribute(new Float32Array(halfRootAngleSin), 1);
-		var halfRootAngleCosAttribute = new InstancedBufferAttribute(new Float32Array(halfRootAngleCos), 1);
-		var orientationAttribute = new InstancedBufferAttribute(new Float32Array(orientations), 4);
+		var offsetAttribute = new InstancedBufferAttribute(offsetArray, 3);
+		var regionRectAttribute = new InstancedBufferAttribute(regionRectArray, 4);
+		var stretchAttribute = new InstancedBufferAttribute(stretchArray, 1);
+		var halfRootAngleSinAttribute = new InstancedBufferAttribute(halfRootAngleSinArray, 1);
+		var halfRootAngleCosAttribute = new InstancedBufferAttribute(halfRootAngleCosArray, 1);
+		var orientationAttribute = new InstancedBufferAttribute(orientationArray, 4);
 
 		instanced_geometry.setAttribute('offset', offsetAttribute);
 		instanced_geometry.setAttribute('regionRect', regionRectAttribute);
@@ -561,6 +631,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		this.instanced_geometry = instanced_geometry;
 		this.green_mat = green_mat;
 		this._grassMesh = mesh;
+		this._layoutKey = nextLayoutKey;
 		this.add(mesh);
 
 		//Show base geometry
@@ -625,7 +696,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 			this._grassMesh.visible = enabled;
 		}
 		if (!enabled) {
-			this._interactionField.reset();
+			this.releaseHeavyResources();
 			return;
 		}
 
@@ -668,6 +739,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 				morphMesh.worldField,
 				nextInteractionWidth,
 				this.config.tree.interaction,
+				this.config.tree.h,
 			);
 		} else {
 			this._interactionField.reset();

@@ -77,6 +77,13 @@ export class BaseApp {
     private _windowFocused = true
     private _documentVisible = true
     private _lastAnimationLoopElapsed: number | null = null
+    private readonly _renderQualityStats = {
+        devicePixelRatio: 1,
+        effectivePixelRatio: 1,
+        canvasScale: 1,
+        renderWidth: 0,
+        renderHeight: 0,
+    }
     private readonly _onResize = () => { this.onWindowResize(); }
     private readonly _onMouseMove = (event: MouseEvent) => { this.mouseMove(event); }
     private readonly _onMouseDown = (event: MouseEvent) => { this.mouseMove(event, true); }
@@ -131,7 +138,7 @@ export class BaseApp {
 
 
         //@ts-ignore
-        if (this.renderer?.setPixelRatio) this.renderer.setPixelRatio(window.devicePixelRatio);
+        this.applyRenderPixelRatio();
 
         // this.render.setSize(window.innerWidth, window.innerHeight);
         // this.render.setClearColor("#000000",1);
@@ -505,6 +512,7 @@ export class BaseApp {
 
         this.renderer.setSize(this.width, this.height);
         // this.composer.reset();
+        this.applyRenderPixelRatio();
         this.composer?.setSize(this.width * this.options.base.scaleResolution, this.height * this.options.base.scaleResolution);
         this.syncEffectPassScales();
 
@@ -600,6 +608,49 @@ export class BaseApp {
             this.options.saveBase();
         });
 
+        const renderQualityFolder = this.baseGroup.addFolder({
+            title: "Render quality",
+            expanded: false,
+        });
+        const saveRenderQuality = () => {
+            this.applyRenderPixelRatio();
+            this.options.saveBase();
+            this.onWindowResize();
+            (renderQualityFolder as any).refresh?.();
+        };
+        const renderQuality = this.getRenderQualityConfig();
+        renderQualityFolder.addInput(renderQuality, "pixelRatioMode", {
+            label: "pixel ratio",
+            options: {
+                auto: "auto",
+                manual: "manual",
+            },
+        }).on("change", saveRenderQuality);
+        renderQualityFolder.addInput(renderQuality, "maxPixelRatio", { label: "auto max", min: 0.5, max: 3, step: 0.05 }).on("change", saveRenderQuality);
+        renderQualityFolder.addInput(renderQuality, "pixelRatio", { label: "manual", min: 0.5, max: 3, step: 0.05 }).on("change", saveRenderQuality);
+        renderQualityFolder.addInput(this.options.base, 'scaleResolution', { label: 'Canvas scale', min: 0.15, max: 4.0, step: 0.01 }).on('change', saveRenderQuality);
+        renderQualityFolder.addMonitor(this._renderQualityStats, "devicePixelRatio", { label: "device DPR", format: (v: number) => v.toFixed(2) });
+        renderQualityFolder.addMonitor(this._renderQualityStats, "effectivePixelRatio", { label: "active DPR", format: (v: number) => v.toFixed(2) });
+        renderQualityFolder.addMonitor(this._renderQualityStats, "canvasScale", { label: "active scale", format: (v: number) => v.toFixed(2) });
+        renderQualityFolder.addMonitor(this._renderQualityStats, "renderWidth", { label: "render W", format: (v: number) => String(Math.round(v)) });
+        renderQualityFolder.addMonitor(this._renderQualityStats, "renderHeight", { label: "render H", format: (v: number) => String(Math.round(v)) });
+
+        const assetPreloadFolder = this.baseGroup.addFolder({
+            title: "Asset preload",
+            expanded: false,
+        });
+        const assetPreload = this.getAssetPreloadConfig();
+        const saveAssetPreload = () => {
+            this.getAssetPreloadConfig();
+            this.options.saveBase();
+            (assetPreloadFolder as any).refresh?.();
+        };
+        assetPreloadFolder.addInput(assetPreload, "enabled", { label: "background" }).on("change", saveAssetPreload);
+        assetPreloadFolder.addInput(assetPreload, "mobile", { label: "mobile" }).on("change", saveAssetPreload);
+        assetPreloadFolder.addInput(assetPreload, "characters", { label: "characters" }).on("change", saveAssetPreload);
+        assetPreloadFolder.addInput(assetPreload, "creatures", { label: "creatures" }).on("change", saveAssetPreload);
+        assetPreloadFolder.addInput(assetPreload, "trees", { label: "trees" }).on("change", saveAssetPreload);
+
         // this.baseGroup.addInput(this.options.base, 'opacity').on('change', (ev) => {
         // 	this.options.saveBase();
         // 	if (exampleRect) {
@@ -608,13 +659,6 @@ export class BaseApp {
         // 		exampleRect.visible = ev.value > 0.;
         // 	}
         // });
-
-
-        this.options.gui.addInput(this.options.base, 'scaleResolution', { label: 'Canvas scale', min: 0.15, max: 4.0, step: 0.01 }).on('change', () => {
-            this.options.saveBase();
-            this.onWindowResize()
-        })
-
 
         /* this.options.gui.addInput(this.options.base, "objectColor").on('change', (ev) => {
             this.options.saveBase();
@@ -667,6 +711,67 @@ export class BaseApp {
         (this.passPencil as any)?.setScaleResolution?.(readScale(effectOptions.pencilEffect?.scaleResolution, 1));
         (this.acvaEffect as any)?.setScaleResolution?.(readScale(effectOptions.acvaEffect?.scaleResolution, 1));
         (this.mainEffect as any)?.setScaleResolution?.(readScale(effectOptions.mainEffectScaleResolution, 1));
+    }
+
+    protected getRenderQualityConfig() {
+        const base = this.options.base as any;
+        const defaultMaxPixelRatio = this.getDefaultMaxPixelRatio();
+        if (!base.renderQuality || typeof base.renderQuality !== "object") {
+            base.renderQuality = {
+                pixelRatioMode: "auto",
+                pixelRatio: 1,
+                maxPixelRatio: defaultMaxPixelRatio,
+            };
+        }
+
+        const config = base.renderQuality;
+        config.pixelRatioMode = config.pixelRatioMode === "manual" ? "manual" : "auto";
+        config.pixelRatio = Math.max(0.5, Math.min(3, Number(config.pixelRatio) || 1));
+        config.maxPixelRatio = Math.max(0.5, Math.min(3, Number(config.maxPixelRatio) || defaultMaxPixelRatio));
+        return config;
+    }
+
+    protected getAssetPreloadConfig() {
+        const base = this.options.base as any;
+        if (!base.assetPreload || typeof base.assetPreload !== "object") {
+            base.assetPreload = {};
+        }
+        const config = base.assetPreload;
+        config.enabled = config.enabled === true;
+        config.mobile = config.mobile === true;
+        config.characters = config.characters !== false;
+        config.creatures = config.creatures !== false;
+        config.trees = config.trees !== false;
+        return config;
+    }
+
+    protected getDefaultMaxPixelRatio() {
+        const userAgent = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
+        return /iPhone|iPad|iPod|Android|Mobile/i.test(userAgent) ? 1 : 2;
+    }
+
+    protected getEffectivePixelRatio() {
+        const config = this.getRenderQualityConfig();
+        const devicePixelRatio = typeof window !== "undefined" ? Number(window.devicePixelRatio) || 1 : 1;
+        const ratio = config.pixelRatioMode === "manual"
+            ? config.pixelRatio
+            : Math.min(devicePixelRatio, config.maxPixelRatio);
+        return Math.max(0.5, Math.min(3, Number(ratio) || 1));
+    }
+
+    protected updateRenderQualityStats() {
+        this._renderQualityStats.devicePixelRatio = typeof window !== "undefined" ? Number(window.devicePixelRatio) || 1 : 1;
+        this._renderQualityStats.effectivePixelRatio = this.getEffectivePixelRatio();
+        this._renderQualityStats.canvasScale = Math.max(0.15, Number(this.options.base.scaleResolution) || 1);
+        this._renderQualityStats.renderWidth = Math.max(1, Math.round(this.width * this._renderQualityStats.canvasScale * this._renderQualityStats.effectivePixelRatio));
+        this._renderQualityStats.renderHeight = Math.max(1, Math.round(this.height * this._renderQualityStats.canvasScale * this._renderQualityStats.effectivePixelRatio));
+    }
+
+    protected applyRenderPixelRatio() {
+        const pixelRatio = this.getEffectivePixelRatio();
+        (this.renderer as any)?.setPixelRatio?.(pixelRatio);
+        this.composer?.setPixelRatio?.(pixelRatio);
+        this.updateRenderQualityStats();
     }
 
     protected ensureOutputPass() {

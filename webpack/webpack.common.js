@@ -2,6 +2,39 @@ const path = require('path');
 const webpack = require('webpack');
 const MiniCssExtractPlugin = require('mini-css-extract-plugin');
 
+const RU_WEEKDAYS = [
+    'воскресенье',
+    'понедельник',
+    'вторник',
+    'среда',
+    'четверг',
+    'пятница',
+    'суббота',
+];
+const RU_MONTHS = [
+    'января',
+    'февраля',
+    'марта',
+    'апреля',
+    'мая',
+    'июня',
+    'июля',
+    'августа',
+    'сентября',
+    'октября',
+    'ноября',
+    'декабря',
+];
+const pad2 = (value) => String(value).padStart(2, '0');
+const createBuildStamp = () => {
+    const date = new Date();
+    return [
+        RU_WEEKDAYS[date.getDay()],
+        `${date.getDate()} ${RU_MONTHS[date.getMonth()]} ${date.getFullYear()}`,
+        `${pad2(date.getHours())}:${pad2(date.getMinutes())}`,
+    ].join(', ');
+};
+
 
 module.exports = {
     entry: [
@@ -93,6 +126,8 @@ module.exports = {
     // }
 
     plugins: [
-        
+        new webpack.DefinePlugin({
+            __SOULMINE_BUILD_STAMP__: JSON.stringify(createBuildStamp()),
+        }),
     ]
 };

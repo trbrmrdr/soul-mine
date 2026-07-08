@@ -105,8 +105,10 @@ export class MorphMesh extends THREE.Group {
         this._warnIfWorldFieldWindowTooSmall();
 
         this.position.x = this._getMainChunkSize() * 0.3;
-        this._rebuildSurfaceMeshes(true);
-        this._applyShaderConfigToMaterials();
+        if (this.config.enable) {
+            this._rebuildSurfaceMeshes(true);
+            this._applyShaderConfigToMaterials();
+        }
 
         this.boxDebug = new Mesh(
             new THREE.BoxGeometry(2, 2, 2),
@@ -119,7 +121,12 @@ export class MorphMesh extends THREE.Group {
         this.boxDebug.visible = false;
         this.add(this.boxDebug);
 
-        this.syncFieldState();
+        if (this.config.enable) {
+            this.syncFieldState();
+        } else {
+            this.releaseSurfaceResources();
+            this._syncWorldFieldState();
+        }
     }
 
     private _getMainChunkSize() {
@@ -206,6 +213,31 @@ export class MorphMesh extends THREE.Group {
         this.mesh = null;
         this._materialConfigDirty = true;
         this._lastMaterialConfigKey = "";
+        this._surfaceStateKey = "";
+        this._surfaceDirty = true;
+    }
+
+    releaseSurfaceResources() {
+        this._disposeSurfaceMeshes();
+        this.worldField.disposeSurfaceTexture();
+        this._lastChunkSize = -1;
+        this._lastChunkWindowMode = null;
+        this._lastSurfaceWindowMode = null;
+    }
+
+    setEnabled(value: boolean) {
+        this.config.enable = value === true;
+        if (!this.config.enable) {
+            this._setMeshesVisible(false);
+            this.releaseSurfaceResources();
+            this._syncWorldFieldState();
+            return;
+        }
+
+        this._surfaceDirty = true;
+        this._ensureSurfaceLayout();
+        this._applyShaderConfigToMaterials(true);
+        this.syncFieldState();
     }
 
     private _rebuildSurfaceMeshes(force = false) {
@@ -569,8 +601,14 @@ vec2 getSurfaceNormalStep() {
     }
 
     syncFieldState(time = this.worldField.time) {
-        this._ensureSurfaceLayout();
         this._syncWorldFieldState(time);
+        if (!this.config.enable) {
+            this._setMeshesVisible(false);
+            this.worldField.disposeSurfaceTexture();
+            return;
+        }
+
+        this._ensureSurfaceLayout();
         this.worldField.updateSurfaceTexture();
         this._forEachSurfaceMaterial(material => this.worldField.bindMaterialUniforms(material));
     }
@@ -594,12 +632,17 @@ vec2 getSurfaceNormalStep() {
 
     prepareFrameState(elapsed: number, hero: MorphMeshHeroLike, camera: Camera, renderer: THREE.WebGLRenderer = this._prevRenderer) {
         this._prevRenderer = renderer;
-        this._ensureSurfaceLayout();
-        this._setMeshesVisible(this.config.enable);
-
         const time = this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : elapsed;
-        this._applyShaderConfigToMaterials();
         this._syncWorldFieldState(time);
+        if (!this.config.enable) {
+            this._setMeshesVisible(false);
+            this.worldField.disposeSurfaceTexture();
+            return;
+        }
+
+        this._ensureSurfaceLayout();
+        this._setMeshesVisible(true);
+        this._applyShaderConfigToMaterials();
         this.worldField.updateSurfaceTexture();
         this._forEachSurfaceMaterial(material => {
             this.worldField.bindMaterialUniforms(material);
@@ -657,6 +700,12 @@ vec2 getSurfaceNormalStep() {
         const rebuildSurfaceGeometry = () => {
             this._warnIfWorldFieldWindowTooSmall();
             this._surfaceDirty = true;
+            if (!this.config.enable) {
+                this.releaseSurfaceResources();
+                this.saveConfig();
+                return;
+            }
+
             this._ensureSurfaceLayout();
             this._materialConfigDirty = true;
             this._applyShaderConfigToMaterials();
@@ -665,7 +714,7 @@ vec2 getSurfaceNormalStep() {
         };
 
         folderWaver.addInput(this.config, 'enable').on('change', () => {
-            this._setMeshesVisible(this.config.enable);
+            this.setEnabled(this.config.enable);
             this.saveConfig();
         });
         folderWaver.addInput(this.config.shaderMat, 'wirframe').on('change', updateMaterialOnly);

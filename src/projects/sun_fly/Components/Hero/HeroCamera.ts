@@ -28,12 +28,13 @@ import {
     HERO_CAMERA_COLLISION_INFO,
     HERO_CAMERA_FOCUS_GRIP_INFO,
     HERO_CAMERA_FOCUS_INFO,
-    HERO_CAMERA_FOCUS_JUMP_INFO,
     HERO_CAMERA_FOCUS_MONITORS,
     HERO_CAMERA_FOCUS_POSITION_INFO,
     HERO_CAMERA_FOCUS_REACTION_INFO,
     HERO_CAMERA_FOCUS_SAFETY_INFO,
     HERO_CAMERA_FOLLOW_INFO,
+    HERO_CAMERA_JUMP_INFO,
+    HERO_CAMERA_ORBIT_INPUT_INFO,
     HERO_CAMERA_ROOT_INFO,
 } from "./HeroCameraGuiMeta";
 import {
@@ -86,9 +87,6 @@ export class HeroCamera {
     private readonly _tmpCollisionAdoptFromWorld = new Vector3();
     private readonly _collisionResponseVelocity = new Vector3();
     private readonly _finalCameraVelocity = new Vector3();
-    private readonly _tmpJumpCameraTarget = new Vector3();
-    private readonly _tmpJumpCameraDir = new Vector3();
-    private readonly _jumpGripCameraOffset = new Vector3();
     private readonly _tmpDiagViewDir = new Vector3();
     private readonly _debugOrbitOffset = new Vector3();
     private readonly _debugOrbitLastCamera = new Vector3();
@@ -96,11 +94,15 @@ export class HeroCamera {
     private readonly _tmpOrbitRead = new Vector3();
     private readonly _controlForward = new Vector3(0, 0, 1);
     private readonly _controlRight = new Vector3(1, 0, 0);
+    private readonly _controlViewForward = new Vector3(0, 0, 1);
     private readonly _controlFrame: HeroMotionControlFrame = {
         right: this._controlRight,
         forward: this._controlForward,
+        viewForward: this._controlViewForward,
         source: "hero_camera",
     };
+    private readonly _jumpGripCameraFocus = new Vector3();
+    private readonly _jumpGripLookAtFocus = new Vector3();
     private readonly _motionVectorDrawScale = 0.08;
     private readonly _collisionDebug = {
         cam_y: 0,
@@ -149,16 +151,7 @@ export class HeroCamera {
         motion_raw_y: 0,
         motion_k: 0,
         motion_hold: 0,
-        height_h: 0,
-        jump_active: 0,
-        jump_h: 0,
-        jump_grip_h: 0,
-        jump_k: 0,
-        jump_focus_y: 0,
-        jump_camera_y: 0,
-        jump_radius_out: 0,
         look_y_offset: 0,
-        radius_in: 0,
         self_y: 0,
         world_y: 0,
         pitch_floor: 0,
@@ -194,12 +187,21 @@ export class HeroCamera {
     private _focusMotionInputY = 0;
     private _focusMotionHoldT = 0;
     private _focusLookYOffset = 0;
-    private _focusRadiusIn = 0;
-    private _jumpGripHeight = 0;
-    private _jumpGripK = 0;
-    private _jumpGripFocusY = 0;
-    private _jumpGripCameraY = 0;
-    private _jumpGripRadiusOut = 0;
+    private _jumpGripOffsetY = 0;
+    private readonly _jumpCameraDebug = {
+        raw_gap_y: 0,
+        target_y: 0,
+        offset_y: 0,
+        jump_k: 0,
+    };
+    private readonly _orbitInputDebug = {
+        yaw_target: 0,
+        yaw_anchor: 0,
+        yaw_error: 0,
+        pitch_target: 0,
+        pitch_anchor: 0,
+        pitch_error: 0,
+    };
     private _debugOrbitActive = false;
     private _remoteControlEnabled = false;
     private _cameraDragStartYaw = 0;
@@ -207,6 +209,7 @@ export class HeroCamera {
     private _orbitAnchorRadius = 0;
     private _orbitAnchorYaw = 0;
     private _orbitAnchorPitch = 0;
+    private _zoomAnchorRadiusTarget: number | null = null;
     private _hasOrbitAnchor = false;
     private _hasLastCameraFocus = false;
     private _hasVisualCameraFocus = false;
@@ -314,10 +317,59 @@ export class HeroCamera {
             max: 3,
             step: 0.001
         }).on("change", onCameraChange);
+        followFolder.addInput(this.conf, "zoom_t", {
+            label: "zoom_t",
+            min: 0,
+            max: 2,
+            step: 0.001
+        }).on("change", onCameraChange);
         addConfigDescriptionList({
             folder: followFolder,
             expanded: false,
             items: HERO_CAMERA_FOLLOW_INFO,
+        });
+        const orbitInputFolder = followFolder.addFolder({
+            title: "Orbit input",
+            expanded: false,
+        });
+        orbitInputFolder.addInput(this.conf.orbit_input, "enable", { label: "enable" }).on("change", onCameraChange);
+        orbitInputFolder.addInput(this.conf.orbit_input, "yaw_t", {
+            label: "yaw_t",
+            min: 0,
+            max: 1,
+            step: 0.001,
+        }).on("change", onCameraChange);
+        orbitInputFolder.addInput(this.conf.orbit_input, "pitch_t", {
+            label: "pitch_t",
+            min: 0,
+            max: 1,
+            step: 0.001,
+        }).on("change", onCameraChange);
+        orbitInputFolder.addInput(this.conf.orbit_input, "yaw_max_speed", {
+            label: "yaw_max_v",
+            min: 0,
+            max: 30,
+            step: 0.01,
+        }).on("change", onCameraChange);
+        orbitInputFolder.addInput(this.conf.orbit_input, "pitch_max_speed", {
+            label: "pitch_max_v",
+            min: 0,
+            max: 30,
+            step: 0.01,
+        }).on("change", onCameraChange);
+        addConfigDescriptionList({
+            folder: orbitInputFolder,
+            expanded: false,
+            model: this._orbitInputDebug,
+            monitors: [
+                { key: "yaw_target", label: "yaw_target", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "yaw_anchor", label: "yaw_anchor", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "yaw_error", label: "yaw_error", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "pitch_target", label: "pitch_target", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "pitch_anchor", label: "pitch_anchor", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "pitch_error", label: "pitch_error", format: (v: number) => Number(v || 0).toFixed(3) },
+            ],
+            items: HERO_CAMERA_ORBIT_INPUT_INFO,
         });
         addConfigDebugToggle({
             folder: followFolder,
@@ -333,7 +385,6 @@ export class HeroCamera {
             expanded: false,
         });
         focusFolder.addInput(this.conf.focus, "enable", { label: "enable" }).on("change", onCameraChange);
-        focusFolder.addInput(this.conf.focus, "jump_enable", { label: "jump_enable" }).on("change", onCameraChange);
         addConfigResetButton({
             folder: focusFolder,
             target: this.conf.focus as unknown as Record<string, any>,
@@ -416,52 +467,6 @@ export class HeroCamera {
             items: HERO_CAMERA_FOCUS_GRIP_INFO,
         });
 
-        const focusJumpFolder = focusYFolder.addFolder({
-            title: "Jump",
-            expanded: false,
-        });
-        focusJumpFolder.addInput(this.conf.focus, "jump_height_full", {
-            label: "height_full",
-            min: 0.05,
-            max: 4,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        focusJumpFolder.addInput(this.conf.focus, "jump_signal_t", {
-            label: "signal_t",
-            min: 0,
-            max: 2,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        focusJumpFolder.addInput(this.conf.focus, "jump_release_t", {
-            label: "release_t",
-            min: 0,
-            max: 3,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        focusJumpFolder.addInput(this.conf.focus, "jump_focus_y_max", {
-            label: "focus_y",
-            min: 0,
-            max: 2,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        focusJumpFolder.addInput(this.conf.focus, "jump_camera_y_max", {
-            label: "camera_y",
-            min: 0,
-            max: 2,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        focusJumpFolder.addInput(this.conf.focus, "jump_radius_out_max", {
-            label: "radius_out",
-            min: 0,
-            max: 2,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        addConfigDescriptionList({
-            folder: focusJumpFolder,
-            expanded: false,
-            items: HERO_CAMERA_FOCUS_JUMP_INFO,
-        });
-
         const focusReactionFolder = focusFolder.addFolder({
             title: "Reaction",
             expanded: false,
@@ -523,18 +528,6 @@ export class HeroCamera {
             max: 1,
             step: 0.001,
         }).on("change", onCameraChange);
-        focusReactionFolder.addInput(this.conf.focus, "rise_radius_in", {
-            label: "rise_radius_in",
-            min: 0,
-            max: 1,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        focusReactionFolder.addInput(this.conf.focus, "fall_radius_in", {
-            label: "fall_radius_in",
-            min: 0,
-            max: 1,
-            step: 0.001,
-        }).on("change", onCameraChange);
         addConfigDescriptionList({
             folder: focusReactionFolder,
             expanded: false,
@@ -573,6 +566,48 @@ export class HeroCamera {
             title: "D",
             tooltip: "Camera focus debug",
             onChange: onCameraChange,
+        });
+
+        const jumpFolder = cameraFolder.addFolder({
+            title: "Jump grip",
+            expanded: false,
+        });
+        jumpFolder.addInput(this.conf.jump, "enable", { label: "enable" }).on("change", onCameraChange);
+        jumpFolder.addInput(this.conf.jump, "y_k", {
+            label: "y_k",
+            min: 0,
+            max: 2,
+            step: 0.001,
+        }).on("change", onCameraChange);
+        jumpFolder.addInput(this.conf.jump, "y_max", {
+            label: "y_max",
+            min: 0,
+            max: 1,
+            step: 0.001,
+        }).on("change", onCameraChange);
+        jumpFolder.addInput(this.conf.jump, "in_t", {
+            label: "in_t",
+            min: 0,
+            max: 1,
+            step: 0.001,
+        }).on("change", onCameraChange);
+        jumpFolder.addInput(this.conf.jump, "out_t", {
+            label: "out_t",
+            min: 0,
+            max: 2,
+            step: 0.001,
+        }).on("change", onCameraChange);
+        addConfigDescriptionList({
+            folder: jumpFolder,
+            expanded: false,
+            model: this._jumpCameraDebug,
+            monitors: [
+                { key: "raw_gap_y", label: "raw_gap_y", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "target_y", label: "target_y", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "offset_y", label: "offset_y", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "jump_k", label: "jump_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            ],
+            items: HERO_CAMERA_JUMP_INFO,
         });
 
         const cameraCollisionFolder = this._collisionFolder = cameraFolder.addFolder({
@@ -717,8 +752,6 @@ export class HeroCamera {
                 motionSelf: new Vector3(),
                 motionWorld: new Vector3(),
                 motionTotal: new Vector3(),
-                jumpFocusOffset: new Vector3(),
-                jumpCameraOffset: new Vector3(),
             }, showDebug);
         } else {
             this._debugRenderer.setVisible(showDebug);
@@ -810,7 +843,11 @@ export class HeroCamera {
             Math.max(this.confConst.pitchMin, this.conf.param.pitch)
         );
         this._applyCameraConfigGuides();
-        this._syncOrbitAnchorFromConfig();
+        if (this.conf.orbit_input.enable) {
+            this._resetCollisionAdoptState();
+        } else {
+            this._syncOrbitAnchorFromConfig();
+        }
     }
 
     applyOrbitDelta(yawDelta: number, pitchDelta: number, save = false) {
@@ -826,7 +863,11 @@ export class HeroCamera {
             Math.max(this.confConst.pitchMin, this.conf.param.pitch)
         );
         this._applyCameraConfigGuides();
-        this._syncOrbitAnchorFromConfig();
+        if (this.conf.orbit_input.enable) {
+            this._resetCollisionAdoptState();
+        } else {
+            this._syncOrbitAnchorFromConfig();
+        }
         this._resetCollisionAdoptState();
 
         if (save) {
@@ -838,8 +879,16 @@ export class HeroCamera {
         this._ensureOrbitAnchor();
 
         const yaw = this._orbitAnchorYaw;
+        const pitch = this._orbitAnchorPitch;
+        const cosPitch = Math.cos(pitch);
+        const sinPitch = Math.sin(pitch);
         this._controlForward.set(-Math.cos(yaw), 0, -Math.sin(yaw)).normalize();
         this._controlRight.set(Math.sin(yaw), 0, -Math.cos(yaw)).normalize();
+        this._controlViewForward.set(
+            -Math.cos(yaw) * cosPitch,
+            -sinPitch,
+            -Math.sin(yaw) * cosPitch,
+        ).normalize();
 
         return this._controlFrame;
     }
@@ -872,14 +921,6 @@ export class HeroCamera {
     private _applyCameraConfigGuides() {
         const pitchFloor = this._getPitchFloor();
         this._focusDebug.pitch_floor = Number(pitchFloor.toFixed(4));
-        if (
-            this.conf.focus.auto_pitch_floor
-            && this.conf.collision.enable
-            && this.conf.collision.surface_enable
-            && this.conf.param.pitch < pitchFloor
-        ) {
-            this.conf.param.pitch = pitchFloor;
-        }
     }
 
     private _getPitchFloor() {
@@ -927,8 +968,8 @@ export class HeroCamera {
             this._smoothFocusAxis("y", targetY, yFollowTime, delta);
         }
 
-        this._buildLookAtFocus(totalY, motionState, delta);
-        this._updateFocusDebug(rawFocus, this._visualCameraFocus, this._lookAtCameraFocus, motionState, selfY, worldY, totalY, yFollowTime, groundK);
+        this._buildLookAtFocus(totalY, delta);
+        this._updateFocusDebug(rawFocus, this._visualCameraFocus, this._lookAtCameraFocus, selfY, worldY, totalY, yFollowTime, groundK);
         return this._visualCameraFocus;
     }
 
@@ -986,20 +1027,17 @@ export class HeroCamera {
         return 1 - MathUtils.clamp(height / groundH, 0, 1);
     }
 
-    private _buildLookAtFocus(totalY: number, motionState: HeroCameraMotionState | null, delta: number) {
+    private _buildLookAtFocus(totalY: number, delta: number) {
         this._lookAtCameraFocus.copy(this._visualCameraFocus);
         if (!this.conf.focus.enable) {
             this._focusMotionK = 0;
             this._focusMotionInputY = 0;
             this._focusMotionHoldT = 0;
             this._focusLookYOffset = 0;
-            this._focusRadiusIn = 0;
-            this._resetJumpGrip();
             return;
         }
         this._updateFocusVerticalReaction(totalY, delta);
-        this._updateJumpGrip(motionState, delta);
-        this._lookAtCameraFocus.y += this._focusLookYOffset + this._jumpGripFocusY;
+        this._lookAtCameraFocus.y += this._focusLookYOffset;
     }
 
     private _updateFocusVerticalReaction(totalY: number, delta: number) {
@@ -1041,56 +1079,14 @@ export class HeroCamera {
 
         const kAbs = Math.abs(this._focusMotionK);
         const rising = this._focusMotionK >= 0;
-        this._focusLookYOffset = (rising ? this.conf.focus.rise_focus_y : this.conf.focus.fall_focus_y) * kAbs;
-        this._focusRadiusIn = Math.max(0, (rising ? this.conf.focus.rise_radius_in : this.conf.focus.fall_radius_in) * kAbs);
-    }
-
-    private _updateJumpGrip(motionState: HeroCameraMotionState | null, delta: number) {
-        if (!this.conf.focus.jump_enable) {
-            this._resetJumpGrip();
-            return;
-        }
-
-        const jumpActive = (motionState?.jumpActive ?? 0) > 0.0001;
-        const targetHeight = jumpActive
-            ? Math.max(0, motionState?.jumpHeight ?? motionState?.heightAboveSurface ?? 0)
-            : 0;
-        const followTime = targetHeight > this._jumpGripHeight
-            ? this.conf.focus.jump_signal_t
-            : this.conf.focus.jump_release_t;
-        const followT = followTime <= 0.000001
-            ? 1
-            : 1 - Math.exp(-Math.max(0, delta) / Math.max(0.001, followTime));
-
-        this._jumpGripHeight += (targetHeight - this._jumpGripHeight) * MathUtils.clamp(followT, 0, 1);
-        if (targetHeight <= 0.000001 && this._jumpGripHeight <= 0.0001) {
-            this._jumpGripHeight = 0;
-        }
-
-        const heightFull = Math.max(0.001, this.conf.focus.jump_height_full);
-        this._jumpGripK = MathUtils.clamp(this._jumpGripHeight / heightFull, 0, 1);
-        this._jumpGripFocusY = this._calcJumpGripOffset(this.conf.focus.jump_focus_y_max);
-        this._jumpGripCameraY = this._calcJumpGripOffset(this.conf.focus.jump_camera_y_max);
-        this._jumpGripRadiusOut = this._calcJumpGripOffset(this.conf.focus.jump_radius_out_max);
-    }
-
-    private _calcJumpGripOffset(maxOffset: number) {
-        return Math.max(0, maxOffset) * this._jumpGripK;
-    }
-
-    private _resetJumpGrip() {
-        this._jumpGripHeight = 0;
-        this._jumpGripK = 0;
-        this._jumpGripFocusY = 0;
-        this._jumpGripCameraY = 0;
-        this._jumpGripRadiusOut = 0;
+        this._focusLookYOffset = (rising ? this.conf.focus.rise_focus_y : this.conf.focus.fall_focus_y)
+            * kAbs;
     }
 
     private _updateFocusDebug(
         rawFocus: Vector3,
         visualFocus: Vector3,
         lookAtFocus: Vector3,
-        motionState: HeroCameraMotionState | null,
         selfY: number,
         worldY: number,
         totalY: number,
@@ -1107,16 +1103,7 @@ export class HeroCamera {
         this._focusDebug.motion_raw_y = Number(totalY.toFixed(4));
         this._focusDebug.motion_k = Number(this._focusMotionK.toFixed(4));
         this._focusDebug.motion_hold = Number(this._focusMotionHoldT.toFixed(4));
-        this._focusDebug.height_h = Number((motionState?.heightAboveSurface ?? 0).toFixed(4));
-        this._focusDebug.jump_active = Number((motionState?.jumpActive ?? 0).toFixed(4));
-        this._focusDebug.jump_h = Number((motionState?.jumpHeight ?? 0).toFixed(4));
-        this._focusDebug.jump_grip_h = Number(this._jumpGripHeight.toFixed(4));
-        this._focusDebug.jump_k = Number(this._jumpGripK.toFixed(4));
-        this._focusDebug.jump_focus_y = Number(this._jumpGripFocusY.toFixed(4));
-        this._focusDebug.jump_camera_y = Number(this._jumpGripCameraY.toFixed(4));
-        this._focusDebug.jump_radius_out = Number(this._jumpGripRadiusOut.toFixed(4));
         this._focusDebug.look_y_offset = Number(this._focusLookYOffset.toFixed(4));
-        this._focusDebug.radius_in = Number(this._focusRadiusIn.toFixed(4));
         this._focusDebug.self_y = Number(selfY.toFixed(4));
         this._focusDebug.world_y = Number(worldY.toFixed(4));
         this._focusDebug.pitch_floor = Number(this._getPitchFloor().toFixed(4));
@@ -1132,6 +1119,7 @@ export class HeroCamera {
             this.confConst.pitchMin,
             this.confConst.pitchMax,
         );
+        this._zoomAnchorRadiusTarget = null;
         this._hasOrbitAnchor = true;
     }
 
@@ -1182,7 +1170,7 @@ export class HeroCamera {
 
     private _calcOrbitAnchorCameraPos(focus: Vector3) {
         this._ensureOrbitAnchor();
-        const radius = this._clampRadiusValue(this._orbitAnchorRadius - this._focusRadiusIn);
+        const radius = this._clampRadiusValue(this._orbitAnchorRadius);
         return this._collisionSolver.calcOrbitCameraPos(
             focus,
             this._orbitAnchorPitch,
@@ -1191,36 +1179,133 @@ export class HeroCamera {
         );
     }
 
-    private _applyJumpGripToFinalTarget(
-        mesh: MorphMesh,
-        focus: Vector3,
-        target: Vector3,
-        out: Vector3,
-        heightReference: Vector3,
-    ) {
-        this._jumpGripCameraOffset.set(0, 0, 0);
-        out.copy(target);
-        if (!this.conf.focus.enable || !this.conf.focus.jump_enable) {
-            return out;
+    private _updateOrbitInputSmoothing(delta: number) {
+        this._ensureOrbitAnchor();
+        if (!this.conf.orbit_input.enable) {
+            this._updateOrbitInputDebug();
+            return;
         }
 
-        if (this._jumpGripRadiusOut > 0.000001) {
-            this._tmpJumpCameraDir
-                .copy(target)
-                .sub(focus);
-            this._tmpJumpCameraDir.y = 0;
-            if (this._tmpJumpCameraDir.lengthSq() > 0.000001) {
-                this._tmpJumpCameraDir.normalize();
-                out.addScaledVector(this._tmpJumpCameraDir, this._jumpGripRadiusOut);
-            }
+        this._orbitAnchorYaw = this._smoothAngle(
+            this._orbitAnchorYaw,
+            this.conf.param.yaw,
+            Math.max(0, delta),
+            this.conf.orbit_input.yaw_t,
+            this.conf.orbit_input.yaw_max_speed,
+        );
+        this._orbitAnchorPitch = this._smoothScalar(
+            this._orbitAnchorPitch,
+            MathUtils.clamp(this.conf.param.pitch, this.confConst.pitchMin, this.confConst.pitchMax),
+            Math.max(0, delta),
+            this.conf.orbit_input.pitch_t,
+            this.conf.orbit_input.pitch_max_speed,
+        );
+        this._updateOrbitInputDebug();
+    }
+
+    private _updateOrbitInputDebug() {
+        this._orbitInputDebug.yaw_target = this.conf.param.yaw;
+        this._orbitInputDebug.yaw_anchor = this._orbitAnchorYaw;
+        this._orbitInputDebug.yaw_error = this._angleDiff(this.conf.param.yaw, this._orbitAnchorYaw);
+        this._orbitInputDebug.pitch_target = this.conf.param.pitch;
+        this._orbitInputDebug.pitch_anchor = this._orbitAnchorPitch;
+        this._orbitInputDebug.pitch_error = this.conf.param.pitch - this._orbitAnchorPitch;
+    }
+
+    private _smoothAngle(current: number, target: number, delta: number, followTime: number, maxSpeed: number) {
+        const diff = this._angleDiff(target, current);
+        return current + this._smoothDelta(diff, delta, followTime, maxSpeed);
+    }
+
+    private _angleDiff(target: number, current: number) {
+        let diff = target - current;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        return diff;
+    }
+
+    private _smoothScalar(current: number, target: number, delta: number, followTime: number, maxSpeed: number) {
+        return current + this._smoothDelta(target - current, delta, followTime, maxSpeed);
+    }
+
+    private _smoothDelta(diff: number, delta: number, followTime: number, maxSpeed: number) {
+        if (Math.abs(diff) <= 0.000001) {
+            return 0;
         }
-        out.y += this._jumpGripCameraY;
-        this._clampCameraRadius(focus, out);
-        if (this.conf.collision.enable && this.conf.collision.surface_enable) {
-            this._resolveGroundCollisionTarget(mesh, focus, out, out, heightReference);
+
+        const safeDelta = Math.max(0, delta);
+        const t = Math.max(0, this._readNumber(followTime, 0));
+        let step = t <= 0.000001
+            ? diff
+            : diff * (1 - Math.exp(-safeDelta / Math.max(0.001, t)));
+        const speed = Math.max(0, this._readNumber(maxSpeed, 0));
+        if (speed > 0 && safeDelta > 0) {
+            const maxStep = speed * safeDelta;
+            step = MathUtils.clamp(step, -maxStep, maxStep);
         }
-        this._jumpGripCameraOffset.copy(out).sub(target);
-        return out;
+        return step;
+    }
+
+    private _updateJumpGripFocus(motionState: HeroCameraMotionState | null, delta: number) {
+        this._jumpGripCameraFocus.copy(this._visualCameraFocus);
+        this._jumpGripLookAtFocus.copy(this._lookAtCameraFocus);
+
+        if (!this.conf.jump.enable) {
+            this._jumpGripOffsetY = 0;
+            this._jumpCameraDebug.raw_gap_y = Math.max(0, this._rawCameraFocus.y - this._visualCameraFocus.y);
+            this._jumpCameraDebug.target_y = 0;
+            this._jumpCameraDebug.offset_y = 0;
+            this._jumpCameraDebug.jump_k = 0;
+            return;
+        }
+
+        const jumpK = MathUtils.clamp(
+            Math.max(motionState?.jumpK ?? 0, motionState?.doubleJumpK ?? 0),
+            0,
+            1,
+        );
+        const rawGapY = Math.max(0, this._rawCameraFocus.y - this._visualCameraFocus.y);
+        const targetY = Math.min(Math.max(0, this.conf.jump.y_max), rawGapY * Math.max(0, this.conf.jump.y_k) * jumpK);
+        const followTime = targetY > this._jumpGripOffsetY
+            ? this.conf.jump.in_t
+            : this.conf.jump.out_t;
+        const blend = followTime <= 0.000001
+            ? 1
+            : 1 - Math.exp(-Math.max(0, delta) / Math.max(0.001, followTime));
+
+        this._jumpGripOffsetY += (targetY - this._jumpGripOffsetY) * MathUtils.clamp(blend, 0, 1);
+        if (this._jumpGripOffsetY <= 0.0001 && targetY <= 0.0001) {
+            this._jumpGripOffsetY = 0;
+        }
+
+        this._jumpGripCameraFocus.y += this._jumpGripOffsetY;
+        this._jumpGripLookAtFocus.y += this._jumpGripOffsetY;
+        this._jumpCameraDebug.raw_gap_y = rawGapY;
+        this._jumpCameraDebug.target_y = targetY;
+        this._jumpCameraDebug.offset_y = this._jumpGripOffsetY;
+        this._jumpCameraDebug.jump_k = jumpK;
+    }
+
+    private _updateOrbitAnchorRadius(delta: number) {
+        this._ensureOrbitAnchor();
+        if (this._zoomAnchorRadiusTarget == null) {
+            return;
+        }
+
+        const targetRadius = this._clampRadiusValue(this._zoomAnchorRadiusTarget);
+        const zoomTime = Math.max(0, this._readNumber(this.conf.zoom_t, 0));
+        if (zoomTime <= 0.000001) {
+            this._orbitAnchorRadius = targetRadius;
+            this._zoomAnchorRadiusTarget = null;
+            return;
+        }
+
+        const blend = 1 - Math.exp(-Math.max(0, delta) / Math.max(0.001, zoomTime));
+        this._orbitAnchorRadius += (targetRadius - this._orbitAnchorRadius) * MathUtils.clamp(blend, 0, 1);
+        if (Math.abs(targetRadius - this._orbitAnchorRadius) <= 0.0001) {
+            this._orbitAnchorRadius = targetRadius;
+            this._zoomAnchorRadiusTarget = null;
+        }
     }
 
     private _applyDebugOrbit(camera: Camera, focus: Vector3, lookAtFocus = focus) {
@@ -1276,11 +1361,14 @@ export class HeroCamera {
             this._lastScenePerspective = camera;
         }
         this._updateCameraFocus(mesh, focus, motionState, delta);
+        this._updateJumpGripFocus(motionState, delta);
         const rawCameraFocus = this._rawCameraFocus;
-        const cameraFocus = this._visualCameraFocus;
-        const lookAtFocus = this._lookAtCameraFocus;
+        const cameraFocus = this._jumpGripCameraFocus;
+        const lookAtFocus = this._jumpGripLookAtFocus;
         this._lastCameraFocus.copy(cameraFocus);
         this._hasLastCameraFocus = true;
+        this._updateOrbitAnchorRadius(delta);
+        this._updateOrbitInputSmoothing(delta);
         const baseOrbitDesired = this._calcOrbitAnchorCameraPos(cameraFocus);
         const baseOrbitTarget = this._applyCollisionToOrbit(mesh, cameraFocus, baseOrbitDesired, focus);
         const baseOrbitConstrained = baseOrbitTarget.distanceToSquared(baseOrbitDesired) > 0.000001;
@@ -1361,19 +1449,17 @@ export class HeroCamera {
             } else {
                 this._resetCollisionAdoptState();
             }
-            const finalTarget = this._applyJumpGripToFinalTarget(mesh, cameraFocus, collisionTarget, this._tmpJumpCameraTarget, focus);
-            this._stabilizeFinalCameraVelocityOnCollisionRelease(finalTarget, constrained);
-            this._applyFinalCameraFlow(finalTarget, delta);
+            this._stabilizeFinalCameraVelocityOnCollisionRelease(collisionTarget, constrained);
+            this._applyFinalCameraFlow(collisionTarget, delta);
             groundMinY = this._getGroundMinY(mesh, collisionTarget);
-            this._wasCollisionConstrained = constrained || this.posPhys.distanceToSquared(finalTarget) > 0.000001;
+            this._wasCollisionConstrained = constrained || this.posPhys.distanceToSquared(collisionTarget) > 0.000001;
             this._wasCollisionTargetConstrained = constrained;
         } else {
             this._collisionSolver.samples.length = 0;
             this._resetCollisionRayDebug();
             this._resetCollisionResponseState();
             this._resetCollisionAdoptState();
-            const finalTarget = this._applyJumpGripToFinalTarget(mesh, cameraFocus, orbitTarget, this._tmpJumpCameraTarget, focus);
-            this._applyFinalCameraFlow(finalTarget, delta);
+            this._applyFinalCameraFlow(orbitTarget, delta);
             this._wasCollisionConstrained = false;
             this._wasCollisionTargetConstrained = false;
         }
@@ -1432,8 +1518,6 @@ export class HeroCamera {
             motionSelf: (motionState?.selfVelocity ?? new Vector3()).clone(),
             motionWorld: (motionState?.worldVelocity ?? new Vector3()).clone(),
             motionTotal: (motionState?.totalVelocity ?? new Vector3()).clone(),
-            jumpFocusOffset: new Vector3(0, this._jumpGripFocusY, 0),
-            jumpCameraOffset: this._jumpGripCameraOffset.clone(),
         }, this._isDebugVisible(debugVisible));
 
         if (!this.conf.enable) {
@@ -1495,12 +1579,17 @@ export class HeroCamera {
         const delta = Math.sign(rawDelta);
         if (delta === 0) return;
 
-        this._syncConfigFromEffectiveCamera();
-        const next = this.conf.radius + delta * this.confConst.radiusStep;
+        this._ensureOrbitAnchor();
+        const radiusTarget = this._zoomAnchorRadiusTarget ?? this.conf.radius;
+        const next = radiusTarget + delta * this.confConst.radiusStep;
         this.conf.radius = Math.min(this._getRadiusMax(), Math.max(this._getRadiusMin(), next));
-        this._syncOrbitAnchorFromConfig();
-        this._resetCollisionState();
-        this.refresh({ save: true });
+        this._zoomAnchorRadiusTarget = this.conf.radius;
+        this._saveConfig();
+        try {
+            (this._followFolder as any)?.refresh?.();
+        } catch (_) {
+            // noop
+        }
         event.preventDefault();
     };
 
@@ -1682,7 +1771,7 @@ export class HeroCamera {
     }
 
     private _getFinalCameraFollowTime() {
-        const followTime = Math.max(0, this._readNumber(this.conf.cam_follow_t, 0));
+        let followTime = Math.max(0, this._readNumber(this.conf.cam_follow_t, 0));
         if (!this.conf.collision.enable || (!this._collisionResponseActive && !this._wasCollisionTargetConstrained)) {
             return followTime;
         }

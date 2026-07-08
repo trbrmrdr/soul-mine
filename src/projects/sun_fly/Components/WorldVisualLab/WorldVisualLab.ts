@@ -111,6 +111,7 @@ export class WorldVisualLab extends Group {
     private _jellyfishLayoutKey = "";
     private _treeLayoutKey = "";
     private readonly _jellyfishLoadRequested = new Set<string>();
+    private readonly _treeLoadRequested = new Set<string>();
     private readonly _tmpFlow = new Vector3();
     private readonly _tmpPos = new Vector3();
     private readonly _tmpHeroLocal = new Vector3();
@@ -184,6 +185,7 @@ export class WorldVisualLab extends Group {
             if (rebuild) {
                 this._markLayoutDirty();
             }
+            this._releaseDisabledLayers();
             this._syncVisible();
         };
 
@@ -285,8 +287,12 @@ export class WorldVisualLab extends Group {
     }
 
     update(delta: number, elapsed: number, morphMesh: MorphMesh, heroPos: Vector3 | null = null, heroVelocity: Vector3 | null = null) {
+        this._releaseDisabledLayers();
         this.visible = this._isRuntimeVisible();
-        if (!this.visible) return;
+        if (!this.visible) {
+            this._syncVisible();
+            return;
+        }
 
         this._ensureTrees(morphMesh);
         this._updateTrees(delta, morphMesh);
@@ -335,6 +341,29 @@ export class WorldVisualLab extends Group {
         this._boundsHelper?.dispose?.();
         this._boundsHelper = null;
         this.removeFromParent();
+    }
+
+    public releaseHeavyResources() {
+        this._disposeClouds();
+        this._disposeDust();
+        this._disposeJellyfish();
+        this._disposeTrees();
+        this.visible = false;
+    }
+
+    private _releaseDisabledLayers() {
+        if (!this.config.enabled || !this.config.clouds.enabled) {
+            this._disposeClouds();
+        }
+        if (!this.config.enabled || !this.config.dust.enabled) {
+            this._disposeDust();
+        }
+        if (!this._isJellyfishRuntimeEnabled()) {
+            this._disposeJellyfish();
+        }
+        if (!this.config.trees.enabled) {
+            this._disposeTrees();
+        }
     }
 
     private _getCloudLayoutKey(morphMesh: MorphMesh) {
@@ -953,21 +982,40 @@ export class WorldVisualLab extends Group {
 
     private _getTreeModels() {
         const names = Object.keys(AssetLoader_sf.three_map);
-        if (this._treeModels.length >= names.length && names.length > 0) return this._treeModels;
+        const targetCount = Math.min(names.length, Math.max(0, Math.floor(Number(this.config.trees.count) || 0)));
+        if (this._treeModels.length >= targetCount && targetCount > 0) return this._treeModels;
 
         const models: Array<{ name: string; gltf: GLTF }> = [];
-        names.forEach(name => {
+        names.slice(0, targetCount).forEach(name => {
             const gltf = AssetLoader_sf.assets[name] as GLTF | undefined;
-            if (!gltf) return;
+            if (!gltf) {
+                this._requestTreeModel(name);
+                return;
+            }
             gltf.scene.traverse(obj => {
                 TreeObject.CheckObject(name, obj);
             });
             models.push({ name, gltf });
         });
-        if (models.length >= names.length && names.length > 0) {
+        if (models.length >= targetCount && targetCount > 0) {
             this._treeModels = models;
         }
         return models;
+    }
+
+    private _requestTreeModel(name: string) {
+        if (this._treeLoadRequested.has(name)) return;
+
+        this._treeLoadRequested.add(name);
+        AssetLoader_sf.loadTreeModel(name)
+            .then(() => {
+                this._treeModels = [];
+                this._treeLayoutKey = "";
+            })
+            .catch((err) => {
+                this._treeLoadRequested.delete(name);
+                console.warn(`[WorldVisualLab] tree asset failed: ${name}`, err);
+            });
     }
 
     private _ensureTrees(morphMesh: MorphMesh) {
@@ -1021,6 +1069,7 @@ export class WorldVisualLab extends Group {
         });
         this._trees = [];
         this._treeRoot.clear();
+        this._treeRoot.visible = false;
     }
 
     private _getJellyfishLayoutKey(morphMesh: MorphMesh) {
@@ -1057,11 +1106,9 @@ export class WorldVisualLab extends Group {
 
     private _requestJellyfishModel(name: string) {
         if (this._jellyfishLoadRequested.has(name)) return;
-        const source = AssetLoader_sf.creature_map[name];
-        if (!source) return;
 
         this._jellyfishLoadRequested.add(name);
-        AssetLoader_sf.loadAsset({ name, src: source.src }, null, true)
+        AssetLoader_sf.loadCreatureModel(name)
             .then(() => {
                 this._jellyfishLayoutKey = "";
             })
@@ -1303,6 +1350,7 @@ export class WorldVisualLab extends Group {
         });
         this._jellyfish = [];
         this._jellyfishRoot.clear();
+        this._jellyfishRoot.visible = false;
     }
 
     private _getSoftPointTexture() {

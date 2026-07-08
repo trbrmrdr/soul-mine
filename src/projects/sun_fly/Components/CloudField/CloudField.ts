@@ -283,9 +283,9 @@ export class CloudField extends Group {
         mesh_builds: 0,
         soft_builds: 0,
         screen_pass_enabled: false,
-        screen_mode: "fast_field",
-        screen_scale: 0.5,
-        screen_steps: 14,
+        screen_mode: "source_reference",
+        screen_scale: 1,
+        screen_steps: 150,
         screen_render_w: 0,
         screen_render_h: 0,
         screen_depth_ok: false,
@@ -359,6 +359,9 @@ export class CloudField extends Group {
             this.saveConfig();
             this._meshStateKey = "";
             this._clusterStateKey = "";
+            if (!this.config.enabled) {
+                this.releaseHeavyResources();
+            }
         };
 
         folder.addInput(this.config, "enabled", { label: "enabled" }).on("change", onChange);
@@ -378,12 +381,12 @@ export class CloudField extends Group {
         screenFolder.addInput(this.config, "screen_mode", {
             label: "mode",
             options: {
-                fast_field: "fast_field",
-                flow_volume: "flow_volume",
-                raymarch_debug: "raymarch_debug",
+                source_reference: "source_reference",
+                source_clouds: "source_clouds",
+                debug_density: "raymarch_debug",
             },
         }).on("change", onChange);
-        const screenStepsInput = screenFolder.addInput(this.config, "screen_steps", { label: "steps", min: 4, max: 32, step: 1 }).on("change", onChange);
+        const screenStepsInput = screenFolder.addInput(this.config, "screen_steps", { label: "steps", min: 4, max: 150, step: 1 }).on("change", onChange);
         screenFolder.addInput(this.config, "screen_quality", {
             label: "quality",
             options: { low: "low", medium: "medium", high: "high" },
@@ -435,93 +438,91 @@ export class CloudField extends Group {
             onChange();
             (options.gui as any)?.refresh?.();
         });
-        presetFolder.addButton({ title: "performance" }).on("click", () => applyScreenPreset({
-            screen_mode: "fast_field",
-            screen_quality: "low",
-            screen_steps: 8,
-            screen_scale: 0.5,
-            altitude: 14,
-            height: 12,
-            coverage: 0.36,
-            softness: 0.14,
-            frequency: 0.032,
-            screen_warp: 0.95,
-            screen_detail: 0.62,
-            screen_opacity: 0.82,
-            screen_light: 1.25,
-            screen_shadow: 0.36,
-            screen_fog: 0.1,
-            screen_dither_strength: 0.18,
-            screen_edge_fix: 0.035,
-            screen_open_sky: 0.58,
-            screen_height_softness: 0.3,
-            chunk_window: 11,
-            center_chunk_window: 3,
-            edge_fade_chunks: 2.5,
-        }));
-        presetFolder.addButton({ title: "balanced" }).on("click", () => applyScreenPreset({
-            screen_mode: "fast_field",
-            screen_quality: "medium",
-            screen_steps: 14,
-            screen_scale: 0.5,
-            altitude: 14,
-            height: 13,
-            coverage: 0.4,
-            softness: 0.13,
-            frequency: 0.03,
-            screen_warp: 1.1,
-            screen_detail: 0.82,
-            screen_opacity: 0.92,
-            screen_light: 1.45,
-            screen_shadow: 0.42,
-            screen_fog: 0.12,
-            screen_dither_strength: 0.24,
-            screen_edge_fix: 0.05,
-            screen_open_sky: 0.48,
-            screen_height_softness: 0.34,
-            chunk_window: 13,
-            center_chunk_window: 7,
-            edge_fade_chunks: 2.5,
-        }));
-        presetFolder.addButton({ title: "super quality" }).on("click", () => applyScreenPreset({
-            screen_mode: "fast_field",
+        presetFolder.addButton({ title: "reference 1:1" }).on("click", () => applyScreenPreset({
+            screen_mode: "source_reference",
             screen_quality: "high",
-            screen_steps: 24,
+            screen_steps: 150,
             screen_scale: 1,
+            screen_open_sky: 0.58,
+            preview_enabled: true,
+        }));
+        presetFolder.addButton({ title: "volume balanced" }).on("click", () => applyScreenPreset({
+            screen_mode: "source_clouds",
+            screen_quality: "medium",
+            screen_steps: 72,
+            screen_scale: 0.5,
+            screen_far: 120,
             altitude: 15,
-            height: 15,
-            coverage: 0.44,
-            softness: 0.115,
-            frequency: 0.026,
-            screen_warp: 1.24,
-            screen_detail: 1.05,
-            screen_opacity: 1.02,
-            screen_light: 1.65,
-            screen_shadow: 0.48,
+            height: 16,
+            coverage: 0.38,
+            softness: 0.42,
+            frequency: 0.032,
+            screen_warp: 1.35,
+            screen_detail: 0.86,
+            screen_wind: 0.16,
+            screen_opacity: 1.14,
+            screen_light: 2.1,
+            screen_shadow: 0.46,
             screen_fog: 0.1,
-            screen_dither_strength: 0.16,
-            screen_edge_fix: 0.035,
-            screen_open_sky: 0.42,
-            screen_height_softness: 0.4,
-            chunk_window: 15,
-            center_chunk_window: 15,
+            screen_dither_strength: 0.42,
+            screen_edge_fix: 0.06,
+            screen_open_sky: 0.58,
+            screen_height_softness: 0.52,
+            chunk_window: 13,
+            center_chunk_window: 11,
+            edge_fade_chunks: 2.5,
+        }));
+        presetFolder.addButton({ title: "open sun gaps" }).on("click", () => applyScreenPreset({
+            screen_mode: "source_clouds",
+            screen_quality: "high",
+            screen_steps: 84,
+            screen_scale: 0.75,
+            screen_far: 140,
+            altitude: 15,
+            height: 17,
+            coverage: 0.28,
+            softness: 0.46,
+            frequency: 0.03,
+            screen_warp: 1.55,
+            screen_detail: 0.92,
+            screen_wind: 0.14,
+            screen_opacity: 1.08,
+            screen_light: 2.45,
+            screen_shadow: 0.4,
+            screen_fog: 0.1,
+            screen_dither_strength: 0.38,
+            screen_edge_fix: 0.05,
+            screen_open_sky: 0.76,
+            screen_height_softness: 0.58,
+            chunk_window: 17,
+            center_chunk_window: 13,
             edge_fade_chunks: 3,
         }));
-        presetFolder.addButton({ title: "debug" }).on("click", () => applyScreenPreset({
-            screen_mode: "raymarch_debug",
-            screen_quality: "high",
-            screen_steps: 24,
-            screen_scale: 0.75,
-            coverage: 0.46,
-            softness: 0.16,
-            frequency: 0.026,
-            screen_warp: 1.1,
-            screen_detail: 0.7,
-            screen_opacity: 1.4,
-            screen_dither_strength: 0.35,
-            screen_edge_fix: 0.12,
-            screen_open_sky: 0.25,
-            screen_height_softness: 0.38,
+        presetFolder.addButton({ title: "mobile volume" }).on("click", () => applyScreenPreset({
+            screen_mode: "source_clouds",
+            screen_quality: "low",
+            screen_steps: 48,
+            screen_scale: 0.5,
+            screen_far: 95,
+            altitude: 15,
+            height: 15,
+            coverage: 0.34,
+            softness: 0.44,
+            frequency: 0.032,
+            screen_warp: 1.05,
+            screen_detail: 0.66,
+            screen_wind: 0.14,
+            screen_opacity: 1.02,
+            screen_light: 1.72,
+            screen_shadow: 0.42,
+            screen_fog: 0.1,
+            screen_dither_strength: 0.52,
+            screen_edge_fix: 0.06,
+            screen_open_sky: 0.66,
+            screen_height_softness: 0.48,
+            chunk_window: 11,
+            center_chunk_window: 9,
+            edge_fade_chunks: 2.5,
         }));
         screenFolder.addSeparator();
         screenFolder.addInput(this.config, "altitude", { label: "altitude", min: -20, max: 50, step: 0.01 }).on("change", onChange);
@@ -622,16 +623,28 @@ export class CloudField extends Group {
         this._runtime.screen_cloud_ms = state.cloudMs;
     }
 
+    releaseHeavyResources() {
+        this.map.dispose();
+        this._disposeMesh();
+        this._disposeSoftMesh();
+        this._disposeClusterMesh();
+        this._blobCount = 0;
+        this._runtime.visible_n = 0;
+        this._runtime.map_size = 0;
+        this._runtime.map_res = 0;
+        this._runtime.cluster_n = 0;
+        this._runtime.cluster_vertices = 0;
+        this._runtime.screen_pass_enabled = false;
+        this._syncPreviewVisibility(false);
+        this._previewImage = null;
+        this._previewSourceKey = "";
+    }
+
     update(_delta: number, heroWorldPos: Vector3 | null | undefined = null, _heroRadius: number | null = null) {
         this._normalizeConfigInPlace();
         this.visible = this.config.enabled;
         if (!this.config.enabled) {
-            this._runtime.visible_n = 0;
-            this._runtime.screen_pass_enabled = false;
-            this._syncPreviewVisibility(false);
-            if (this._mesh) this._mesh.visible = false;
-            if (this._softMesh) this._softMesh.visible = false;
-            if (this._clusterMesh) this._clusterMesh.visible = false;
+            this.releaseHeavyResources();
             return;
         }
 
@@ -643,14 +656,15 @@ export class CloudField extends Group {
             || this.config.cluster_enabled
             || this.config.preview_enabled;
         if (!needsCarrierMap) {
+            this.map.dispose();
+            this._disposeMesh();
+            this._disposeSoftMesh();
+            this._disposeClusterMesh();
             this._runtime.visible_n = 0;
             this._runtime.map_size = 0;
             this._runtime.map_res = 0;
             this._runtime.cluster_n = 0;
             this._runtime.cluster_vertices = 0;
-            if (this._mesh) this._mesh.visible = false;
-            if (this._softMesh) this._softMesh.visible = false;
-            if (this._clusterMesh) this._clusterMesh.visible = false;
             this._syncPreviewVisibility(false);
             return;
         }
@@ -677,22 +691,22 @@ export class CloudField extends Group {
 
         if (this.config.soft_enabled) {
             this._updateSoftLayer(mapState);
-        } else if (this._softMesh) {
-            this._softMesh.visible = false;
+        } else {
+            this._disposeSoftMesh();
         }
 
         if (this.config.mesh_enabled) {
             this._updateMesh(mapState.state_key);
-        } else if (this._mesh) {
-            this._mesh.visible = false;
+        } else {
+            this._disposeMesh();
             this._blobCount = 0;
         }
         this._runtime.visible_n = this.config.mesh_enabled ? this._blobCount : 0;
 
         if (this.config.cluster_enabled) {
             this._updateClusterMesh(mapState);
-        } else if (this._clusterMesh) {
-            this._clusterMesh.visible = false;
+        } else {
+            this._disposeClusterMesh();
             this._runtime.cluster_n = 0;
             this._runtime.cluster_vertices = 0;
         }

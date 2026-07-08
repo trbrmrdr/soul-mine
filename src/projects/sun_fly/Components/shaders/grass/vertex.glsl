@@ -252,12 +252,17 @@ void main() {
         float dirMetric = max(interactionDirLen, interactionCenterDirLen);
         float directionPresence = smoothstep(0.00025, 0.0022, dirMetric);
         float interactionStrength = interactionMixK * directionPresence;
+        float interactionApply = interactionStrength;
+        if (uInteractionDebugMixEnabled > 0.5) {
+            interactionApply *= clamp(uInteractionDebugMix, 0.0, 1.0);
+        }
         // Короткая трава не должна уезжать так же сильно, как высокая.
         // Поэтому силу отклонения масштабируем по высоте травинки,
-        // но tilt должен оставаться реальной непрерывной силой, а не почти bool-порогом.
+        // но tilt остаётся углом bend-позы, а не вторым множителем pose-mix.
         float bladeHeight = max(0.0001, _h * (1.0 + stretch));
-        float bladeHeightFactor = clamp(bladeHeight / 0.35, 0.12, 1.0);
-        float bendAngle = min(1.45, uInteractionMaxTilt * interactionStrength * bladeHeightFactor);
+        float referenceBladeHeight = max(0.0001, _h * 1.35);
+        float bladeHeightFactor = clamp(bladeHeight / referenceBladeHeight, 0.12, 1.0);
+        float bendAngle = min(1.45, uInteractionMaxTilt * bladeHeightFactor);
         vec3 bendAxis = vec3(interactionDir.y, 0.0, -interactionDir.x);
         float bendAxisLen = length(bendAxis);
 
@@ -270,16 +275,7 @@ void main() {
             trailPosition = rotateVectorByQuaternion(restPosition, interactionQuat);
         }
 
-        float interactionApply = interactionStrength;
-        if (uInteractionDebugMixEnabled > 0.5) {
-            interactionApply *= clamp(uInteractionDebugMix, 0.0, 1.0);
-        }
-        float interactionVisualStrength = clamp(
-            (uInteractionMaxTilt * interactionApply * bladeHeightFactor) / 1.45,
-            0.0,
-            1.0
-        );
-        float interactionPoseMix = interactionVisualStrength;
+        float interactionPoseMix = clamp(interactionApply, 0.0, 1.0);
         vInteractionStrength = interactionPoseMix;
         finalBladePosition = mix(
             uInteractionDebugTrailOnly > 0.5 ? restPosition : windPosition,

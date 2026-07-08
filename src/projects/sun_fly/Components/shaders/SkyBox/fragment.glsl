@@ -66,7 +66,7 @@ void main() {
         col = mix(vec3(gray), col, uSaturation);
         col *= edgeFade;
 
-        vec3 back = uMainColor.rgb * 0.12;
+        vec3 back = vec3(0.0);
         vec3 finalColor = back + col * uGlow;
         gl_FragColor = vec4(finalColor, 1.);
 

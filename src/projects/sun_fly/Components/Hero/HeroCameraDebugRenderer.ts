@@ -45,8 +45,6 @@ export type HeroCameraDebugState = {
     motionSelf: Vector3;
     motionWorld: Vector3;
     motionTotal: Vector3;
-    jumpFocusOffset: Vector3;
-    jumpCameraOffset: Vector3;
 };
 
 type HeroCameraDebugRendererSyncArgs = {
@@ -128,7 +126,6 @@ export class HeroCameraDebugRenderer {
                 this._drawDebugVector(rawFocus, state.motionSelf, "#30e3ff", motionVectorDrawScale, 0.0035);
                 this._drawDebugVector(rawFocus, state.motionWorld, "#7dd3fc", motionVectorDrawScale, 0.0035);
                 this._drawDebugVector(rawFocus, state.motionTotal, "#ffffff", motionVectorDrawScale, 0.004);
-                this._drawDebugVector(visualFocus, state.jumpFocusOffset, "#ffb347", 1, 0.004);
             }
         }
         if (showFinal) {
@@ -139,7 +136,6 @@ export class HeroCameraDebugRenderer {
         if (showFollow) {
             this.group.add(this._debugFactory.makeSphere(camera0, 0.014, "#ffd047"));
             this.group.add(this._debugFactory.makeLine(focus, camera0, "#ffd047", 0.006));
-            this._drawDebugVector(camera0.clone().sub(state.jumpCameraOffset), state.jumpCameraOffset, "#ffb347", 1, 0.004);
             this._drawRadiusBounds(focus, camera0, radiusMin, radiusMax);
         }
 

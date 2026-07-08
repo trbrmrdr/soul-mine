@@ -1,12 +1,12 @@
 export type CloudFieldVolumeMode = "field_mesh" | "debug_lobes";
 export type CloudFieldVolumeQuality = "low" | "medium" | "high";
-export type CloudFieldScreenMode = "fast_field" | "flow_volume" | "raymarch_debug";
+export type CloudFieldScreenMode = "source_reference" | "source_clouds" | "fast_field" | "flow_volume" | "raymarch_debug";
 export type CloudFieldScreenDebugView = "final" | "cloud_only" | "depth" | "density";
 
 export const CLOUD_FIELD_SCREEN_QUALITY_STEPS: Record<CloudFieldVolumeQuality, number> = {
-    low: 8,
-    medium: 14,
-    high: 24,
+    low: 48,
+    medium: 72,
+    high: 96,
 };
 
 export type CloudFieldConfig = {
@@ -100,23 +100,23 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         enabled: true,
         mesh_enabled: false,
         screen_enabled: true,
-        screen_mode: "fast_field" as CloudFieldScreenMode,
-        screen_quality: "medium" as CloudFieldVolumeQuality,
-        screen_scale: 0.5,
-        screen_steps: CLOUD_FIELD_SCREEN_QUALITY_STEPS.medium,
-        screen_far: 90,
-        screen_warp: 1.1,
-        screen_detail: 0.82,
-        screen_wind: 0.18,
-        screen_opacity: 0.92,
-        screen_light: 1.45,
-        screen_shadow: 0.42,
-        screen_fog: 0.12,
-        screen_depth_bias: 0.05,
-        screen_dither_strength: 0.24,
-        screen_edge_fix: 0.05,
-        screen_open_sky: 0.48,
-        screen_height_softness: 0.34,
+        screen_mode: "source_reference" as CloudFieldScreenMode,
+        screen_quality: "high" as CloudFieldVolumeQuality,
+        screen_scale: 1,
+        screen_steps: 150,
+        screen_far: 120,
+        screen_warp: 1.35,
+        screen_detail: 0.86,
+        screen_wind: 0.16,
+        screen_opacity: 1.14,
+        screen_light: 2.1,
+        screen_shadow: 0.46,
+        screen_fog: 0.1,
+        screen_depth_bias: 0.08,
+        screen_dither_strength: 0.42,
+        screen_edge_fix: 0.06,
+        screen_open_sky: 0.58,
+        screen_height_softness: 0.52,
         screen_debug_view: "final" as CloudFieldScreenDebugView,
         volume_enabled: false,
         volume_mode: "field_mesh" as CloudFieldVolumeMode,
@@ -143,7 +143,7 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         soft_light: 0.85,
         soft_opacity: 0.62,
         cluster_enabled: false,
-        preview_enabled: false,
+        preview_enabled: true,
         wireframe: false,
         cluster_wireframe: false,
         chunk_window: 13,
@@ -164,11 +164,11 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         octaves: 4,
         lacunarity: 2.08,
         gain: 0.52,
-        coverage: 0.4,
-        softness: 0.13,
+        coverage: 0.38,
+        softness: 0.42,
         seed: 7,
-        altitude: 14,
-        height: 13,
+        altitude: 15,
+        height: 16,
         surface_follow: 0.25,
         radius_min: 0.22,
         radius_max: 1.15,
@@ -177,9 +177,9 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         lobe_scale_jitter: 0.38,
         vertical_scale: 0.42,
         opacity: 0.48,
-        color_low: "#6686bd",
-        color_mid: "#edf3ff",
-        color_high: "#ffd1ab",
+        color_low: "#526baf",
+        color_mid: "#eef5ff",
+        color_high: "#ffc77e",
     };
 }
 
@@ -212,10 +212,19 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     config.enabled = readBoolean(config.enabled, defaults.enabled);
     config.mesh_enabled = false;
     config.screen_enabled = readBoolean(config.screen_enabled, defaults.screen_enabled);
-    config.screen_mode = config.screen_mode === "flow_volume"
-        || config.screen_mode === "raymarch_debug"
-        ? config.screen_mode
-        : "fast_field";
+    const rawScreenMode = String((config as any).screen_mode ?? "");
+    const looksLikeOldSourceSeed = rawScreenMode === "raymarch_debug"
+        && readNumber((config as any).screen_steps, 0) <= 24
+        && readNumber((config as any).screen_warp, 0) >= 1.8
+        && readNumber((config as any).screen_open_sky, 1) < 0.3;
+    config.screen_mode = rawScreenMode === "flow_volume"
+        || rawScreenMode === "fast_field"
+        ? rawScreenMode
+        : rawScreenMode === "raymarch_debug" && !looksLikeOldSourceSeed
+            ? "raymarch_debug"
+            : rawScreenMode === "source_clouds"
+                ? "source_clouds"
+                : "source_reference";
     config.screen_quality = config.screen_quality === "low" || config.screen_quality === "high"
         ? config.screen_quality
         : "medium";
@@ -223,7 +232,7 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     config.screen_steps = clamp(
         Math.floor(readNumber(raw.screen_steps, CLOUD_FIELD_SCREEN_QUALITY_STEPS[config.screen_quality])),
         4,
-        32
+        150
     );
     config.screen_far = clamp(readNumber(config.screen_far, defaults.screen_far), 10, 400);
     config.screen_warp = clamp(readNumber(config.screen_warp, defaults.screen_warp), 0, 3);

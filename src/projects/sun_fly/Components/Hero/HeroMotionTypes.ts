@@ -13,6 +13,18 @@ export type GrassInteractionState = {
     forward: Vector3;
     up: Vector3;
     heightAboveSurface: number;
+    bottomHeightAboveSurface?: number;
+    radius?: number;
+    height?: number;
+    pressure?: number;
+    softness?: number;
+    mass?: number;
+    speed?: number;
+    boundsHeight?: number;
+    boundsWidth?: number;
+    boundsDepth?: number;
+    boundsRadius?: number;
+    sphereRadius?: number;
 };
 
 export type HeroMotionDebugVector = {
@@ -36,19 +48,29 @@ export type HeroFieldDebugFocusState = {
     };
 };
 
+export type HeroCameraJumpKind = "none" | "start" | "ground" | "air";
+
 export type HeroCameraMotionState = {
     selfVelocity: Vector3;
     worldVelocity: Vector3;
     totalVelocity: Vector3;
-    heightAboveSurface: number;
-    jumpHeight: number;
-    jumpVelocity: number;
-    jumpActive: number;
+    jumpK: number;
+    doubleJumpK: number;
+    jumpEventId: number;
+    jumpEventAge: number;
+    jumpEventKind: HeroCameraJumpKind;
+    jumpLiftK: number;
+    diveK: number;
+    fallK: number;
+    cameraPitchIntent: number;
+    verticalIntent: number;
+    posePitch: number;
 };
 
 export type HeroMotionControlFrame = {
     right: Vector3;
     forward: Vector3;
+    viewForward: Vector3;
     source: "hero_camera" | "scene_camera";
 };
 
@@ -154,6 +176,17 @@ export type HeroMotionConfig = {
         camera: {
             jump_t: number;
         };
+        control: {
+            camera_vertical_enable: boolean;
+            view_forward_enable: boolean;
+            view_forward_requires_shift: boolean;
+            auto_takeoff_on_up: boolean;
+            vertical_deadzone: number;
+            vertical_power: number;
+            view_forward_k: number;
+            vertical_t: number;
+            ground_takeoff_h: number;
+        };
     };
     field: {
         controller: FieldControllerMode;
@@ -209,6 +242,12 @@ export type HeroMotionConfig = {
             z_roll_hold: boolean;
             z_roll_hold_min: number;
             z_roll_release_t: number;
+        };
+        reverse_brake: {
+            enable: boolean;
+            angle: number;
+            release_speed: number;
+            hold_k: number;
         };
         vertical_pose: {
             enabled: boolean;

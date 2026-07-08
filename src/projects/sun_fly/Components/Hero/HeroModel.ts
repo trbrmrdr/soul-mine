@@ -11,6 +11,7 @@ import {
     MeshBasicMaterial,
     Object3D,
     SkeletonHelper,
+    Sphere,
     SphereGeometry,
     Vector3
 } from "three";
@@ -21,6 +22,7 @@ import { options } from "../../options";
 import { objV3Get } from "../../../../helper/ThreeHelper";
 import { PI_HALF } from "../../../../helper/Math";
 import { addConfigDebugToggle, addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
+import type { HeroActorMeasuredBounds } from "./HeroActorProfileConfig";
 
 export type HeroModelMountConfig = {
     position: Vector3;
@@ -76,6 +78,11 @@ export class HeroModel {
     private _boundingRadiusScale = 0;
     private readonly _boundingBox = new Box3();
     private readonly _boundingSize = new Vector3();
+    private readonly _measureBox = new Box3();
+    private readonly _measureSize = new Vector3();
+    private readonly _measureCenterWorld = new Vector3();
+    private readonly _measureCenterLocal = new Vector3();
+    private readonly _measureSphere = new Sphere();
     private _skeletonHelper: SkeletonHelper | null = null;
     private _motionYaw = 0;
     private _motionPitch = 0;
@@ -85,6 +92,7 @@ export class HeroModel {
     private readonly _animationActions = new Map<string, AnimationAction>();
     private _rootDebugVisible = false;
     private _modelFolder: FolderApi | null = null;
+    private _modelLoadToken = 0;
 
     constructor() {
         this.conf = this._createNormalizedConfig(
@@ -174,12 +182,19 @@ export class HeroModel {
     }
 
     load(object: any) {
+        const loadToken = ++this._modelLoadToken;
         this.object = object;
 
         const scene = (object as any).scene as Object3D | undefined;
         this._modelScene = scene ?? object;
+        const textureReadyPromise = (object as any)?.userData?.textureReadyPromise
+            ?? (this._modelScene as any)?.userData?.textureReadyPromise;
+        const textureReady = !textureReadyPromise
+            || (object as any)?.userData?.textureReady === true
+            || (this._modelScene as any)?.userData?.textureReady === true;
         this._modelScene.removeFromParent();
         this._sceneRoot.clear();
+        this._sceneRoot.visible = textureReady;
         this._sceneRoot.add(this._modelScene);
 
         this.mixer = new AnimationMixer(this.root);
@@ -197,6 +212,19 @@ export class HeroModel {
         this.setAction();
         this._syncAxesVisible();
         this._boundingRadius = 0;
+
+        if (textureReadyPromise && !textureReady) {
+            Promise.resolve(textureReadyPromise)
+                .then(() => {
+                    if (loadToken !== this._modelLoadToken) return;
+                    this._sceneRoot.visible = true;
+                })
+                .catch((error) => {
+                    if (loadToken !== this._modelLoadToken) return;
+                    this._sceneRoot.visible = false;
+                    console.warn("[HeroModel] character textures are not ready, model stays hidden", error);
+                });
+        }
     }
 
     update(delta: number) {
@@ -219,7 +247,48 @@ export class HeroModel {
         return this._boundingRadius;
     }
 
+    measureMountedBounds(): HeroActorMeasuredBounds | null {
+        if (!this._modelScene) return null;
+
+        this.root.updateWorldMatrix(true, true);
+        this._measureBox.setFromObject(this._sceneRoot);
+        if (this._measureBox.isEmpty()) return null;
+
+        this._measureBox.getSize(this._measureSize);
+        this._measureBox.getCenter(this._measureCenterWorld);
+        this._measureBox.getBoundingSphere(this._measureSphere);
+        this._measureCenterLocal.copy(this._measureCenterWorld);
+        this.root.worldToLocal(this._measureCenterLocal);
+
+        const width = Math.max(0.001, this._measureSize.x);
+        const height = Math.max(0.001, this._measureSize.y);
+        const depth = Math.max(0.001, this._measureSize.z);
+        const radius = Math.max(width, depth) * 0.5;
+
+        return {
+            width,
+            height,
+            depth,
+            radius,
+            sphereRadius: Math.max(0.001, this._measureSphere.radius),
+            center: this._measureCenterLocal.clone(),
+        };
+    }
+
+    getMountedWorldBounds(outBox: Box3, outSphere?: Sphere) {
+        if (!this._modelScene) return false;
+
+        this.root.updateWorldMatrix(true, true);
+        outBox.setFromObject(this._sceneRoot);
+        if (outBox.isEmpty()) return false;
+        if (outSphere) {
+            outBox.getBoundingSphere(outSphere);
+        }
+        return true;
+    }
+
     dispose() {
+        this._modelLoadToken++;
         this._animationActions.clear();
         this._activeAction = null;
         this._lastAction = null;
@@ -228,11 +297,13 @@ export class HeroModel {
         this._modelScene = null;
         this._removeSkeletonHelper();
         this._sceneRoot.clear();
+        this._sceneRoot.visible = true;
     }
 
     refresh(save = true) {
         this._normalizeConfigInPlace();
         this._applyTransform();
+        this._boundingRadius = 0;
 
         if (save) {
             this._saveConfig();

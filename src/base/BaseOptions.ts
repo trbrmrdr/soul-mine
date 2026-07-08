@@ -4,9 +4,12 @@ import SS from "../helper/SS_localStorage";
 import S from "../helper/S_Cookies";
 import TweakpaneStateManager, { TWEAKPANE_STATE_STORAGE_KEY } from "./tweakpane/TweakpaneStateManager";
 
+declare const __SOULMINE_BUILD_STAMP__: string;
+
 export default class BaseOptions {
 
     static name_versiones = null
+    static display_name_versiones = null
     static mainKey = null;
 
     static hasDebug = false
@@ -22,6 +25,7 @@ export default class BaseOptions {
         "confCamera",
         "hero_confModel",
         "hero_light_param",
+        "hero_actor_profile",
         "character_animation_config",
         "bird_performance_details_config",
         TWEAKPANE_STATE_STORAGE_KEY,
@@ -34,6 +38,18 @@ export default class BaseOptions {
         hasOrthographicCamera: true,
         secondViewScale: 0.25,
         scaleResolution: 1,
+        renderQuality: {
+            pixelRatioMode: "auto",
+            pixelRatio: 1,
+            maxPixelRatio: 2,
+        },
+        assetPreload: {
+            enabled: false,
+            mobile: false,
+            characters: true,
+            creatures: true,
+            trees: true,
+        },
 
         cameraOrto: {
             zoom: 4,
@@ -69,6 +85,20 @@ export default class BaseOptions {
         intensity: 0.4
     }
 
+    static getBuildDisplayStamp() {
+        if (typeof __SOULMINE_BUILD_STAMP__ === "string") {
+            return __SOULMINE_BUILD_STAMP__;
+        }
+        return "";
+    }
+
+    static getPaneTitle() {
+        const stableName = String(this.display_name_versiones || this.name_versiones || "");
+        const buildStamp = this.getBuildDisplayStamp();
+        if (!buildStamp) return stableName;
+        return `${stableName} · ${buildStamp}`;
+    }
+
     static init(force_clear = false, init_data_cb = () => { this.clearCache(true); }): any {
         if (
             force_clear ||
@@ -82,20 +112,13 @@ export default class BaseOptions {
         this.SSet("versionName", this.name_versiones);
         this.base = this.Read("base", this.base, true);
         this.ambLight = this.Read("ambLight", this.ambLight, true);
-        if (!this.base.debugDraw || typeof this.base.debugDraw !== "object") {
-            this.base.debugDraw = {
-                line_w: 1,
-                vec_scale: 1,
-                circle_s: 1,
-            };
-        }
-        this.base.debugDraw.line_w = Math.max(0.05, Number(this.base.debugDraw.line_w) || 1);
-        this.base.debugDraw.vec_scale = Math.max(0, Number(this.base.debugDraw.vec_scale) || 1);
-        this.base.debugDraw.circle_s = Math.max(0.05, Number(this.base.debugDraw.circle_s) || 1);
+        this.normalizeBaseRuntimeConfig();
+        this.Set('base', this.base);
+        this.Set('ambLight', this.ambLight);
 
         this.hasDebug = this.SGet('hasDebug', this.hasLocal, true);
 
-        this.gui = new Pane({ title: this.name_versiones, expanded: this.SGet("expanded", this.hasDebug) })
+        this.gui = new Pane({ title: this.getPaneTitle(), expanded: this.SGet("expanded", this.hasDebug) })
         this.bindGuiInteractionTracking();
         this.tweakpaneStateManager = TweakpaneStateManager.attach(this.gui, {
             namespace: String(this.mainKey || this.name_versiones || "default"),
@@ -114,6 +137,51 @@ export default class BaseOptions {
             this.setDebugMode(false, true);
         }
         return this;
+    }
+
+    static normalizeBaseRuntimeConfig() {
+        const base = this.base ?? {};
+        const defaultMaxPixelRatio = this.getDefaultMaxPixelRatio();
+
+        if (!this.base.debugDraw || typeof this.base.debugDraw !== "object") {
+            this.base.debugDraw = {
+                line_w: 1,
+                vec_scale: 1,
+                circle_s: 1,
+            };
+        }
+        this.base.debugDraw.line_w = Math.max(0.05, Number(this.base.debugDraw.line_w) || 1);
+        this.base.debugDraw.vec_scale = Math.max(0, Number(this.base.debugDraw.vec_scale) || 1);
+        this.base.debugDraw.circle_s = Math.max(0.05, Number(this.base.debugDraw.circle_s) || 1);
+
+        if (!base.renderQuality || typeof base.renderQuality !== "object") {
+            base.renderQuality = {};
+        }
+        const renderQuality = base.renderQuality;
+        renderQuality.pixelRatioMode = renderQuality.pixelRatioMode === "manual" ? "manual" : "auto";
+        renderQuality.pixelRatio = Math.max(0.5, Math.min(3, Number(renderQuality.pixelRatio) || 1));
+        renderQuality.maxPixelRatio = Math.max(0.5, Math.min(3, Number(renderQuality.maxPixelRatio) || defaultMaxPixelRatio));
+        base.scaleResolution = Math.max(0.15, Math.min(4, Number(base.scaleResolution) || 1));
+
+        if (!base.assetPreload || typeof base.assetPreload !== "object") {
+            base.assetPreload = {};
+        }
+        base.assetPreload.enabled = base.assetPreload.enabled === true;
+        base.assetPreload.mobile = base.assetPreload.mobile === true;
+        base.assetPreload.characters = base.assetPreload.characters !== false;
+        base.assetPreload.creatures = base.assetPreload.creatures !== false;
+        base.assetPreload.trees = base.assetPreload.trees !== false;
+
+        if (!base.renderLifecycle || typeof base.renderLifecycle !== "object") {
+            base.renderLifecycle = {};
+        }
+        base.renderLifecycle.pauseWhenHidden = base.renderLifecycle.pauseWhenHidden !== false;
+        base.renderLifecycle.pauseWhenBlurred = base.renderLifecycle.pauseWhenBlurred !== false;
+    }
+
+    static getDefaultMaxPixelRatio() {
+        const userAgent = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
+        return /iPhone|iPad|iPod|Android|Mobile/i.test(userAgent) ? 1 : 2;
     }
 
 

@@ -27,20 +27,27 @@ export type HeroCameraFocusConfig = {
     vertical_curve_preset: CurvePresetName;
     rise_focus_y: number;
     fall_focus_y: number;
-    rise_radius_in: number;
-    fall_radius_in: number;
-    jump_enable: boolean;
-    jump_height_full: number;
-    jump_signal_t: number;
-    jump_release_t: number;
-    jump_focus_y_max: number;
-    jump_camera_y_max: number;
-    jump_radius_out_max: number;
     auto_pitch_floor: boolean;
     pitch_clearance: number;
 };
 
 export type HeroCameraDebugDrawMode = "PANEL_ONLY" | "WORLD_WHEN_CAMERA_OFF" | "WORLD_ALWAYS";
+
+export type HeroCameraOrbitInputConfig = {
+    enable: boolean;
+    yaw_t: number;
+    pitch_t: number;
+    yaw_max_speed: number;
+    pitch_max_speed: number;
+};
+
+export type HeroCameraJumpConfig = {
+    enable: boolean;
+    y_k: number;
+    y_max: number;
+    in_t: number;
+    out_t: number;
+};
 
 export type HeroCameraConfig = {
     enable: boolean;
@@ -61,6 +68,9 @@ export type HeroCameraConfig = {
         pitch: number;
     };
     cam_follow_t: number;
+    zoom_t: number;
+    orbit_input: HeroCameraOrbitInputConfig;
+    jump: HeroCameraJumpConfig;
     cam_follow_curve: Curve4;
     cam_follow_curve_preset: CurvePresetName;
     collision: {
@@ -164,15 +174,6 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
             vertical_curve_preset: "ease_out",
             rise_focus_y: 0.08,
             fall_focus_y: -0.10,
-            rise_radius_in: 0.04,
-            fall_radius_in: 0.08,
-            jump_enable: false,
-            jump_height_full: 0.9,
-            jump_signal_t: 0.18,
-            jump_release_t: 0.45,
-            jump_focus_y_max: 0.12,
-            jump_camera_y_max: 0.12,
-            jump_radius_out_max: 0.10,
             auto_pitch_floor: true,
             pitch_clearance: 0.055,
         },
@@ -181,6 +182,21 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
             pitch: 0.18,
         },
         cam_follow_t: 0.12,
+        zoom_t: 0.18,
+        orbit_input: {
+            enable: false,
+            yaw_t: 0.08,
+            pitch_t: 0.10,
+            yaw_max_speed: 8,
+            pitch_max_speed: 6,
+        },
+        jump: {
+            enable: false,
+            y_k: 0.65,
+            y_max: 0.18,
+            in_t: 0.08,
+            out_t: 0.22,
+        },
         cam_follow_curve: cloneCurve(CURVE_PRESETS.linear),
         cam_follow_curve_preset: "linear",
         collision: {
@@ -209,6 +225,8 @@ export function normalizeHeroCameraConfig(
     const raw = isRecord(source) ? source : {};
     const paramRaw = isRecord(raw.param) ? raw.param : {};
     const focusRaw = isRecord(raw.focus) ? raw.focus : {};
+    const orbitInputRaw = isRecord(raw.orbit_input) ? raw.orbit_input : {};
+    const jumpRaw = isRecord(raw.jump) ? raw.jump : {};
     const collisionRaw = isRecord(raw.collision) ? raw.collision : {};
     const debugRaw = isRecord(raw.debug) ? raw.debug : {};
 
@@ -255,15 +273,6 @@ export function normalizeHeroCameraConfig(
             vertical_curve_preset: normalizePreset(focusRaw.vertical_curve_preset ?? defaults.focus.vertical_curve_preset),
             rise_focus_y: readNumber(focusRaw.rise_focus_y, defaults.focus.rise_focus_y),
             fall_focus_y: readNumber(focusRaw.fall_focus_y, defaults.focus.fall_focus_y),
-            rise_radius_in: Math.max(0, readNumber(focusRaw.rise_radius_in, defaults.focus.rise_radius_in)),
-            fall_radius_in: Math.max(0, readNumber(focusRaw.fall_radius_in, defaults.focus.fall_radius_in)),
-            jump_enable: readBoolean(focusRaw.jump_enable, defaults.focus.jump_enable),
-            jump_height_full: Math.max(0.001, readNumber(focusRaw.jump_height_full, defaults.focus.jump_height_full)),
-            jump_signal_t: Math.max(0, readNumber(focusRaw.jump_signal_t, defaults.focus.jump_signal_t)),
-            jump_release_t: Math.max(0, readNumber(focusRaw.jump_release_t, defaults.focus.jump_release_t)),
-            jump_focus_y_max: Math.max(0, readNumber(focusRaw.jump_focus_y_max, defaults.focus.jump_focus_y_max)),
-            jump_camera_y_max: Math.max(0, readNumber(focusRaw.jump_camera_y_max, defaults.focus.jump_camera_y_max)),
-            jump_radius_out_max: Math.max(0, readNumber(focusRaw.jump_radius_out_max, defaults.focus.jump_radius_out_max)),
             auto_pitch_floor: readBoolean(focusRaw.auto_pitch_floor, defaults.focus.auto_pitch_floor),
             pitch_clearance: Math.max(0, readNumber(focusRaw.pitch_clearance, defaults.focus.pitch_clearance)),
         },
@@ -275,6 +284,21 @@ export function normalizeHeroCameraConfig(
             ),
         },
         cam_follow_t: Math.max(0, readNumber(raw.cam_follow_t, defaults.cam_follow_t)),
+        zoom_t: Math.max(0, readNumber(raw.zoom_t ?? raw.cam_zoom_t, defaults.zoom_t)),
+        orbit_input: {
+            enable: readBoolean(orbitInputRaw.enable, defaults.orbit_input.enable),
+            yaw_t: Math.max(0, readNumber(orbitInputRaw.yaw_t, defaults.orbit_input.yaw_t)),
+            pitch_t: Math.max(0, readNumber(orbitInputRaw.pitch_t, defaults.orbit_input.pitch_t)),
+            yaw_max_speed: Math.max(0, readNumber(orbitInputRaw.yaw_max_speed, defaults.orbit_input.yaw_max_speed)),
+            pitch_max_speed: Math.max(0, readNumber(orbitInputRaw.pitch_max_speed, defaults.orbit_input.pitch_max_speed)),
+        },
+        jump: {
+            enable: readBoolean(jumpRaw.enable, defaults.jump.enable),
+            y_k: Math.max(0, readNumber(jumpRaw.y_k, defaults.jump.y_k)),
+            y_max: Math.max(0, readNumber(jumpRaw.y_max, defaults.jump.y_max)),
+            in_t: Math.max(0, readNumber(jumpRaw.in_t, defaults.jump.in_t)),
+            out_t: Math.max(0, readNumber(jumpRaw.out_t, defaults.jump.out_t)),
+        },
         cam_follow_curve: curveFromUnknown(raw.cam_follow_curve, defaults.cam_follow_curve),
         cam_follow_curve_preset: normalizePreset(raw.cam_follow_curve_preset ?? defaults.cam_follow_curve_preset),
         collision: {
@@ -337,20 +361,22 @@ export function applyHeroCameraConfig(
     target.focus.vertical_curve_preset = normalized.focus.vertical_curve_preset;
     target.focus.rise_focus_y = normalized.focus.rise_focus_y;
     target.focus.fall_focus_y = normalized.focus.fall_focus_y;
-    target.focus.rise_radius_in = normalized.focus.rise_radius_in;
-    target.focus.fall_radius_in = normalized.focus.fall_radius_in;
-    target.focus.jump_enable = normalized.focus.jump_enable;
-    target.focus.jump_height_full = normalized.focus.jump_height_full;
-    target.focus.jump_signal_t = normalized.focus.jump_signal_t;
-    target.focus.jump_release_t = normalized.focus.jump_release_t;
-    target.focus.jump_focus_y_max = normalized.focus.jump_focus_y_max;
-    target.focus.jump_camera_y_max = normalized.focus.jump_camera_y_max;
-    target.focus.jump_radius_out_max = normalized.focus.jump_radius_out_max;
     target.focus.auto_pitch_floor = normalized.focus.auto_pitch_floor;
     target.focus.pitch_clearance = normalized.focus.pitch_clearance;
     target.param.yaw = normalized.param.yaw;
     target.param.pitch = normalized.param.pitch;
     target.cam_follow_t = normalized.cam_follow_t;
+    target.zoom_t = normalized.zoom_t;
+    target.orbit_input.enable = normalized.orbit_input.enable;
+    target.orbit_input.yaw_t = normalized.orbit_input.yaw_t;
+    target.orbit_input.pitch_t = normalized.orbit_input.pitch_t;
+    target.orbit_input.yaw_max_speed = normalized.orbit_input.yaw_max_speed;
+    target.orbit_input.pitch_max_speed = normalized.orbit_input.pitch_max_speed;
+    target.jump.enable = normalized.jump.enable;
+    target.jump.y_k = normalized.jump.y_k;
+    target.jump.y_max = normalized.jump.y_max;
+    target.jump.in_t = normalized.jump.in_t;
+    target.jump.out_t = normalized.jump.out_t;
     copyHeroCameraCurve(target.cam_follow_curve, normalized.cam_follow_curve);
     target.cam_follow_curve_preset = normalized.cam_follow_curve_preset;
 

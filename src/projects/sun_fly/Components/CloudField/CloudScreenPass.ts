@@ -1,15 +1,15 @@
 import {
     Camera,
     Color,
-    DataTexture,
     LinearFilter,
     Matrix4,
+    NearestFilter,
     NoBlending,
     RGBAFormat,
     RepeatWrapping,
     ShaderMaterial,
     Texture,
-    UnsignedByteType,
+    TextureLoader,
     Vector2,
     Vector3,
     WebGLRenderer,
@@ -20,31 +20,17 @@ import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass";
 import { WorldField } from "../WorldField/WorldField";
 import { CloudFieldConfig, CloudFieldScreenMode } from "./CloudFieldConfig";
 
-function random01(seed: number) {
-    const v = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
-    return v - Math.floor(v);
-}
+const CLOUD_SOURCE_NOISE_URL = "/assets/noise/source-cloud-noise-256.png";
+const CLOUD_SOURCE_DITHER_URL = "/assets/noise/source-cloud-dither-1024.png";
 
-function createCloudNoiseTexture(size = 256) {
-    const data = new Uint8Array(size * size * 4);
-    for (let y = 0; y < size; y++) {
-        for (let x = 0; x < size; x++) {
-            const i = (y * size + x) * 4;
-            const s = x + y * size;
-            data[i] = Math.floor(random01(s + 11.13) * 255);
-            data[i + 1] = Math.floor(random01(s + 73.91) * 255);
-            data[i + 2] = Math.floor(random01(s + 151.37) * 255);
-            data[i + 3] = Math.floor(random01(s + 269.53) * 255);
-        }
-    }
-
-    const texture = new DataTexture(data, size, size, RGBAFormat, UnsignedByteType);
+function loadCloudNoiseTexture(url: string, nearest = false) {
+    const texture = new TextureLoader().load(url);
     texture.wrapS = RepeatWrapping;
     texture.wrapT = RepeatWrapping;
-    texture.minFilter = LinearFilter;
-    texture.magFilter = LinearFilter;
+    texture.minFilter = nearest ? NearestFilter : LinearFilter;
+    texture.magFilter = nearest ? NearestFilter : LinearFilter;
     texture.generateMipmaps = false;
-    texture.needsUpdate = true;
+    texture.flipY = false;
     return texture;
 }
 
@@ -70,6 +56,8 @@ const MARCH_VERTEX = `
 const MARCH_FRAGMENT = `
     uniform sampler2D uDepth;
     uniform sampler2D uNoiseTex;
+    uniform sampler2D uDitherTex;
+    uniform vec2 uResolution;
     uniform mat4 uInvProj;
     uniform mat4 uCamWorld;
     uniform vec3 uCamPos;
@@ -110,6 +98,7 @@ const MARCH_FRAGMENT = `
     uniform vec3 uColorHigh;
     varying vec2 vUv;
     const float NOISE_TEX_SIZE = 256.0;
+    const float DITHER_TEX_SIZE = 1024.0;
 
     float hash12(vec2 p) {
         vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -223,7 +212,9 @@ const MARCH_FRAGMENT = `
     }
 
     float stableJitter() {
-        return mix(0.5, hash12(floor(gl_FragCoord.xy)), clamp(uDitherStrength, 0.0, 1.0));
+        vec2 uv = fract((floor(gl_FragCoord.xy) + 0.5) / DITHER_TEX_SIZE);
+        float texJitter = texture2D(uDitherTex, uv).r;
+        return mix(0.5, texJitter, clamp(uDitherStrength, 0.0, 1.0));
     }
 
     // Вертикальный профиль slab: мягкий вход снизу и сверху.
@@ -355,6 +346,306 @@ const MARCH_FRAGMENT = `
         return smoothstep(0.0, max(0.02, uSoftness), raw) * heightProfile(pos.y) * win;
     }
 
+    // Source ShaderToy cloud model adapted to the production camera/depth slab.
+    mat2 sourceMm2(in float a) {
+        float c = cos(a);
+        float s = sin(a);
+        return mat2(c, s, -s, c);
+    }
+
+    float sourceNoise1(float t) {
+        return texture2D(uNoiseTex, fract(vec2(t, 0.0) / NOISE_TEX_SIZE)).r;
+    }
+
+    float sourceNoise3(in vec3 p) {
+        vec3 ip = floor(p);
+        vec3 fp = fract(p);
+        fp = fp * fp * (3.0 - 2.0 * fp);
+        vec2 tap = (ip.xy + vec2(37.0, 17.0) * ip.z) + fp.xy;
+        vec2 rz = vec2(texNoise2b(tap), texNoise2(tap));
+        return mix(rz.x, rz.y, fp.z);
+    }
+
+    float sourceFbm(in vec3 x) {
+        float rz = 0.0;
+        float a = 0.35;
+        for (int i = 0; i < 2; i++) {
+            rz += sourceNoise3(x) * a;
+            a *= 0.35;
+            x *= 4.0;
+        }
+        return rz;
+    }
+
+    float sourcePath(in float x) {
+        return sin(x * 0.01 - 3.1415) * 28.0 + 6.5;
+    }
+
+    float sourceMap(vec3 p) {
+        return p.y * 0.07
+            + (sourceFbm(p * 0.3) - 0.1)
+            + sin(p.x * 0.24 + sin(p.z * 0.01) * 7.0) * 0.22
+            + 0.15
+            + sin(p.z * 0.08) * 0.05;
+    }
+
+    float sourceMapV(vec3 p) {
+        return clamp(-sourceMap(p), 0.0, 1.0);
+    }
+
+    float sourceMood() {
+        return clamp(0.32 + uOpenSky * 0.58, 0.0, 1.0);
+    }
+
+    vec3 sourceLightDir() {
+        vec3 shaderToySun = normalize(vec3(-0.3, sourceMood() + 0.1, 1.0));
+        return normalize(mix(shaderToySun, normalize(uSunDir), 0.24));
+    }
+
+    vec3 sourceSkyColor(vec3 rd) {
+        float mood = sourceMood();
+        vec3 lgt = sourceLightDir();
+        float rdl = clamp(dot(rd, lgt), 0.0, 1.0);
+
+        vec3 hor = mix(vec3(0.9, 0.6, 0.7) * 0.35, vec3(0.5, 0.05, 0.05), rdl);
+        hor = mix(hor, vec3(0.5, 0.8, 1.0), mood);
+        vec3 col = mix(
+            vec3(0.2, 0.2, 0.6),
+            hor,
+            exp2(-(1.0 + 3.0 * (1.0 - rdl)) * max(abs(rd.y), 0.0))
+        ) * 0.6;
+
+        col += 0.8 * vec3(1.0, 0.9, 0.9) * exp2(rdl * 650.0 - 650.0);
+        col += 0.3 * vec3(1.0, 1.0, 0.1) * exp2(rdl * 100.0 - 100.0);
+        col += 0.5 * vec3(1.0, 0.7, 0.0) * exp2(rdl * 50.0 - 50.0);
+        col += 0.4 * vec3(1.0, 0.0, 0.05) * exp2(rdl * 10.0 - 10.0);
+        col = mix(col, uFogColor, clamp(uFog * 0.22, 0.0, 0.35));
+        return clamp(col, 0.0, 2.0);
+    }
+
+    float sourceMarch(in vec3 ro, in vec3 rd) {
+        float precis = 0.3;
+        float h = 1.0;
+        float d = 0.0;
+        for (int i = 0; i < 17; i++) {
+            if (abs(h) < precis || d > 70.0) break;
+            d += h;
+            vec3 pos = ro + rd * d;
+            pos.y += 0.5;
+            float res = sourceMap(pos) * 7.0;
+            h = res;
+        }
+        return d;
+    }
+
+    vec4 sourceReferenceMarchV(in vec3 ro, in vec3 rd, in float t, in vec3 bgc, in vec3 lgt, in float mood) {
+        vec4 rz = vec4(0.0);
+
+        for (int i = 0; i < 150; i++) {
+            if (rz.a > 0.99 || t > 200.0) break;
+
+            vec3 pos = ro + t * rd;
+            float den = sourceMapV(pos);
+
+            vec4 col = vec4(mix(vec3(0.8, 0.75, 0.85), vec3(0.0), den), den);
+            col.xyz *= mix(
+                bgc * bgc * 2.5,
+                mix(vec3(0.1, 0.2, 0.55), vec3(0.8, 0.85, 0.9), mood * 0.4),
+                clamp(-(den * 40.0 + 0.0) * pos.y * 0.03 - mood * 0.5, 0.0, 1.0)
+            );
+            col.rgb += clamp((1.0 - den * 6.0) + pos.y * 0.13 + 0.55, 0.0, 1.0)
+                * 0.35
+                * mix(bgc, vec3(1.0), 0.7);
+            col += clamp(den * pos.y * 0.15, -0.02, 0.0);
+            col *= smoothstep(0.2 + mood * 0.05, 0.0, sourceMapV(pos + lgt)) * 0.85 + 0.15;
+
+            col.a *= 0.95;
+            col.rgb *= col.a;
+            rz = rz + col * (1.0 - rz.a);
+
+            t += max(0.3, (2.0 - den * 30.0) * t * 0.011);
+        }
+
+        return clamp(rz, 0.0, 1.0);
+    }
+
+    float sourcePent(in vec2 p) {
+        vec2 q = abs(p);
+        return max(max(q.x * 1.176 - p.y * 0.385, q.x * 0.727 + p.y), -p.y * 1.237);
+    }
+
+    vec3 sourceLensFlare(vec2 p, vec2 pos) {
+        vec2 q = p - pos;
+        vec2 dist = p * length(p) * 0.75;
+        float ang = atan(q.x, q.y);
+        vec2 pp = mix(p, dist, 0.5);
+        float sz = 0.01;
+        float rz = pow(abs(fract(ang * 0.8 + 0.12) - 0.5), 3.0) * sourceNoise1(ang * 15.0) * 0.5;
+        rz *= smoothstep(1.0, 0.0, dot(q, q));
+        rz *= smoothstep(0.0, 0.01, dot(q, q));
+        rz += max(1.0 / (1.0 + 30.0 * sourcePent(dist + 0.8 * pos)), 0.0) * 0.17;
+        rz += clamp(sz - pow(sourcePent(pp + 0.15 * pos), 1.55), 0.0, 1.0) * 5.0;
+        rz += clamp(sz - pow(sourcePent(pp + 0.1 * pos), 2.4), 0.0, 1.0) * 4.0;
+        rz += clamp(sz - pow(sourcePent(pp - 0.05 * pos), 1.2), 0.0, 1.0) * 4.0;
+        rz += clamp(sz - pow(sourcePent(pp + 0.5 * pos), 1.7), 0.0, 1.0) * 4.0;
+        rz += clamp(sz - pow(sourcePent(pp + 0.3 * pos), 1.9), 0.0, 1.0) * 3.0;
+        rz += clamp(sz - pow(sourcePent(pp - 0.2 * pos), 1.3), 0.0, 1.0) * 4.0;
+        return vec3(clamp(rz, 0.0, 1.0));
+    }
+
+    mat3 sourceRotX(float a) {
+        float sa = sin(a);
+        float ca = cos(a);
+        return mat3(1.0, 0.0, 0.0, 0.0, ca, sa, 0.0, -sa, ca);
+    }
+
+    mat3 sourceRotY(float a) {
+        float sa = sin(a);
+        float ca = cos(a);
+        return mat3(ca, 0.0, sa, 0.0, 1.0, 0.0, -sa, 0.0, ca);
+    }
+
+    mat3 sourceRotZ(float a) {
+        float sa = sin(a);
+        float ca = cos(a);
+        return mat3(ca, sa, 0.0, -sa, ca, 0.0, 0.0, 0.0, 1.0);
+    }
+
+    vec4 renderSourceReference(vec2 fragCoord, vec2 resolution) {
+        vec2 q = fragCoord.xy / resolution.xy;
+        vec2 p = q - 0.5;
+        float asp = resolution.x / resolution.y;
+        p.x *= asp;
+
+        vec2 mo = vec2(0.0, sourceMood());
+        float time = uTime;
+        float st = sin(time * 0.3 - 1.3) * 0.2;
+        vec3 ro = vec3(0.0, -2.0 + sin(time * 0.3 - 1.0) * 2.0, time * 30.0);
+        ro.x = sourcePath(ro.z);
+        vec3 ta = ro + vec3(0.0, 0.0, 1.0);
+        vec3 fw = normalize(ta - ro);
+        vec3 uu = normalize(cross(vec3(0.0, 1.0, 0.0), fw));
+        vec3 vv = normalize(cross(fw, uu));
+        const float zoom = 1.0;
+        vec3 rd = normalize(p.x * uu + p.y * vv + -zoom * fw);
+
+        float rox = sin(time * 0.2) * 0.6 + 2.9;
+        rox += smoothstep(0.6, 1.2, sin(time * 0.25)) * 3.5;
+        float roy = sin(time * 0.5) * 0.2;
+        mat3 rotation = sourceRotX(-roy) * sourceRotY(-rox + st * 1.5) * sourceRotZ(st);
+        mat3 invRotation = sourceRotZ(-st) * sourceRotY(rox - st * 1.5) * sourceRotX(roy);
+        rd *= rotation;
+        rd.y -= dot(p, p) * 0.06;
+        rd = normalize(rd);
+
+        vec3 col = vec3(0.0);
+        vec3 lgt = normalize(vec3(-0.3, mo.y + 0.1, 1.0));
+        float rdl = clamp(dot(rd, lgt), 0.0, 1.0);
+
+        vec3 hor = mix(vec3(0.9, 0.6, 0.7) * 0.35, vec3(0.5, 0.05, 0.05), rdl);
+        hor = mix(hor, vec3(0.5, 0.8, 1.0), mo.y);
+        col += mix(
+            vec3(0.2, 0.2, 0.6),
+            hor,
+            exp2(-(1.0 + 3.0 * (1.0 - rdl)) * max(abs(rd.y), 0.0))
+        ) * 0.6;
+        col += 0.8 * vec3(1.0, 0.9, 0.9) * exp2(rdl * 650.0 - 650.0);
+        col += 0.3 * vec3(1.0, 1.0, 0.1) * exp2(rdl * 100.0 - 100.0);
+        col += 0.5 * vec3(1.0, 0.7, 0.0) * exp2(rdl * 50.0 - 50.0);
+        col += 0.4 * vec3(1.0, 0.0, 0.05) * exp2(rdl * 10.0 - 10.0);
+        vec3 bgc = col;
+
+        float rz = sourceMarch(ro, rd);
+        if (rz < 70.0) {
+            vec4 res = sourceReferenceMarchV(ro, rd, rz - 5.0, bgc, lgt, mo.y);
+            col = col * (1.0 - res.w) + res.xyz;
+        }
+
+        vec3 proj = -lgt * invRotation;
+        col += 1.4 * vec3(0.7, 0.7, 0.4) * clamp(sourceLensFlare(p, -proj.xy / proj.z * zoom) * proj.z, 0.0, 1.0);
+
+        float g = smoothstep(0.03, 0.97, mo.x);
+        col = mix(mix(col, col.brg * vec3(1.0, 0.75, 1.0), clamp(g * 2.0, 0.0, 1.0)), col.bgr, clamp((g - 0.5) * 2.0, 0.0, 1.0));
+
+        col = clamp(col, 0.0, 1.0);
+        col = col * 0.5 + 0.5 * col * col * (3.0 - 2.0 * col);
+        col = pow(col, vec3(0.416667)) * 1.055 - 0.055;
+        col *= pow(16.0 * q.x * q.y * (1.0 - q.x) * (1.0 - q.y), 0.12);
+
+        return vec4(clamp(col, 0.0, 1.0), 1.0);
+    }
+
+    vec3 sourceCloudSpace(vec3 pos) {
+        vec2 fieldXZ = pos.xz - uFieldOffset;
+        float h = height01(pos.y);
+        float sourceScale = clamp(uFrequency / 0.032, 0.18, 4.0);
+        vec2 p = fieldXZ * sourceScale;
+        p.y += uTime * uWind * 30.0;
+        p.x += sourcePath(p.y) * 0.018;
+        p += vec2(
+            sourceNoise1(p.x * 0.04 + uTime * 0.03),
+            sourceNoise1(p.y * 0.035 - uTime * 0.02)
+        ) * uWarp * 1.4;
+        p = sourceMm2((sourceNoise1(p.y * 0.02) - 0.5) * 0.18 * clamp(uWarp, 0.0, 2.0)) * p;
+        float vertical = (h - 0.58) * mix(18.0, 10.0, clamp(uHeightSoftness, 0.0, 1.0));
+        return vec3(p.x, vertical, p.y);
+    }
+
+    float sourceGapMask(vec3 p) {
+        float g1 = sourceNoise1(p.z * 0.047 + sourceNoise1(p.x * 0.031) * 19.0);
+        float g2 = sourceNoise1((p.x + p.z) * 0.021 - uTime * uWind * 0.35 + 11.7);
+        return mix(g1, g2, 0.45);
+    }
+
+    float densitySourceClouds(vec3 pos) {
+        vec2 fieldXZ = pos.xz - uFieldOffset;
+        float win = windowProfile(fieldXZ);
+        if (win <= 0.001) return 0.0;
+        float vertical = pow(max(0.0, heightProfile(pos.y)), 0.38);
+        if (vertical <= 0.001) return 0.0;
+        vec3 p = sourceCloudSpace(pos);
+        float base = sourceMapV(p);
+        float detail = sourceFbm(p * (0.72 + uDetail * 0.38) + vec3(uTime * uWind * 0.12, 0.0, -uTime * uWind * 0.08));
+        float bands = 0.5 + 0.5 * sin(p.x * 0.24 + sin(p.z * 0.01) * 7.0);
+        float gap = sourceGapMask(p);
+        float open = smoothstep(0.05, 0.95, clamp(uOpenSky, 0.0, 1.0));
+        float body = base * (0.84 + detail * (0.72 + uDetail * 0.42) + bands * 0.22);
+        body -= mix(0.46, 0.08, clamp(uCoverage, 0.0, 1.0));
+        body -= open * (1.0 - smoothstep(0.28, 0.78, gap)) * 0.48;
+        body += uEdgeFix * 0.06;
+        return smoothstep(0.0, max(0.025, uSoftness * 0.72), body) * vertical * win;
+    }
+
+    vec3 sourceCloudColor(vec3 pos, float dens, float t, vec3 bgc) {
+        vec3 p = sourceCloudSpace(pos);
+        float rawDen = sourceMapV(p);
+        float mood = sourceMood();
+        vec3 lgt = sourceLightDir();
+        vec3 col = mix(vec3(0.8, 0.75, 0.85), vec3(0.0), rawDen);
+        vec3 shadowRamp = mix(vec3(0.1, 0.2, 0.55), vec3(0.8, 0.85, 0.9), mood * 0.4);
+        col *= mix(
+            bgc * bgc * 2.5,
+            shadowRamp,
+            clamp(-(rawDen * 40.0) * p.y * 0.03 - mood * 0.5, 0.0, 1.0)
+        );
+        col += clamp((1.0 - rawDen * 6.0) + p.y * 0.13 + 0.55, 0.0, 1.0)
+            * 0.35
+            * mix(bgc, vec3(1.0), 0.7);
+        col += clamp(rawDen * p.y * 0.15, -0.02, 0.0);
+        float shade = (1.0 - smoothstep(0.0, 0.2 + mood * 0.05, sourceMapV(p + lgt))) * 0.65 + 0.35;
+        col *= shade;
+
+        float heightLight = clamp(0.2 + height01(pos.y) * 0.75 + dens * 0.12, 0.0, 1.0);
+        vec3 artCol = mix(uColorLow, uColorMid, heightLight);
+        artCol = mix(artCol, uColorHigh, smoothstep(0.58, 1.0, heightLight) * 0.38);
+        col = mix(col, artCol, 0.52);
+        col *= mix(0.72, 1.55, clamp(uLightK / 4.0, 0.0, 1.0));
+        col += uColorHigh * smoothstep(0.0, 0.36, 1.0 - rawDen) * 0.08;
+
+        float fogK = uFog * smoothstep(uFar * 0.35, uFar, t);
+        return clamp(mix(col, uFogColor, fogK), 0.0, 2.0);
+    }
+
     vec3 cloudColor(vec3 pos, float dens, float t, float lightStep, float modeK) {
         float densSun = cloudDensityCheap(pos + uSunDir * lightStep);
         float light = clamp((dens - densSun) * uLightK + (1.0 - uShadowK * 0.75), 0.0, 1.0);
@@ -444,7 +735,39 @@ const MARCH_FRAGMENT = `
         return acc;
     }
 
+    vec4 renderSourceClouds(vec3 ro, vec3 rd, float tStart, float tEnd) {
+        vec4 acc = vec4(0.0);
+        if (tEnd <= tStart) return acc;
+        float steps = clamp(uSteps, 12.0, 120.0);
+        float stepSize = (tEnd - tStart) / steps;
+        vec3 sourceRo = sourceCloudSpace(ro);
+        float sourceSurface = sourceMarch(sourceRo, normalize(vec3(rd.x, rd.y * 0.65, rd.z)));
+        float t = max(tStart, min(tEnd, tStart + sourceSurface) - stepSize * 2.0);
+        t += stepSize * stableJitter();
+        vec3 bgc = sourceSkyColor(rd);
+        for (int i = 0; i < 120; i++) {
+            if (float(i) >= steps || acc.a > 0.985 || t > tEnd) break;
+            vec3 pos = ro + rd * t;
+            float dens = densitySourceClouds(pos);
+            if (dens > 0.004) {
+                vec3 col = sourceCloudColor(pos, dens, t, bgc);
+                float effectiveStep = min(stepSize, max(0.35, (uTop - uBottom) * 0.24));
+                float a = 1.0 - exp(-dens * uOpacity * effectiveStep * 0.95);
+                acc.rgb += col * a * (1.0 - acc.a);
+                acc.a += a * (1.0 - acc.a);
+            }
+            float adaptive = mix(1.35, 0.58, smoothstep(0.02, 0.55, dens));
+            t += stepSize * adaptive;
+        }
+        return acc;
+    }
+
     void main() {
+        if (uMode > 3.5) {
+            gl_FragColor = renderSourceReference(vUv * uResolution, uResolution);
+            return;
+        }
+
         vec2 ndc = vUv * 2.0 - 1.0;
         vec4 nearView4 = uInvProj * vec4(ndc, -1.0, 1.0);
         vec4 farView4 = uInvProj * vec4(ndc, 1.0, 1.0);
@@ -459,8 +782,9 @@ const MARCH_FRAGMENT = `
 
         // Depth сцены -> дистанция вдоль луча: горы/герой отсекают облака.
         float zRaw = texture2D(uDepth, vUv).x;
+        bool hasSceneDepth = zRaw < 0.99999;
         float tScene = 1e9;
-        if (zRaw < 0.99999) {
+        if (hasSceneDepth) {
             vec4 clip = vec4(ndc, zRaw * 2.0 - 1.0, 1.0);
             vec4 viewPos = uInvProj * clip;
             viewPos /= viewPos.w;
@@ -497,13 +821,21 @@ const MARCH_FRAGMENT = `
             acc = renderFastField(rayOrigin, rayDir, tStart, tEnd, fastMaxSteps);
         } else if (uMode < 1.5) {
             acc = renderFlowVolume(rayOrigin, rayDir, tStart, tEnd);
-        } else {
+        } else if (uMode < 2.5) {
             acc = renderRaymarchDebug(rayOrigin, rayDir, tStart, tEnd);
+        } else {
+            acc = renderSourceClouds(rayOrigin, rayDir, tStart, tEnd);
         }
 
         if (uDebugView >= 2.5) {
             // density debug: накопленная плотность.
             gl_FragColor = vec4(vec3(acc.a), 1.0);
+            return;
+        }
+
+        if (uMode >= 2.5 && !hasSceneDepth && uDebugView < 0.5) {
+            vec3 sky = sourceSkyColor(rayDir);
+            gl_FragColor = vec4(sky * (1.0 - acc.a) + acc.rgb, 1.0);
             return;
         }
         // premultiplied rgb + alpha; composite: scene*(1-a)+rgb.
@@ -542,9 +874,9 @@ export class CloudScreenPass extends Pass {
     renderHeight = 0;
     depthOk = false;
     cloudMs = 0;
-    activeSteps = 14;
-    activeScale = 0.5;
-    activeMode: CloudFieldScreenMode = "fast_field";
+    activeSteps = 150;
+    activeScale = 1;
+    activeMode: CloudFieldScreenMode = "source_reference";
 
     private readonly _cloudTarget: WebGLRenderTarget;
     private readonly _marchMaterial: ShaderMaterial;
@@ -552,10 +884,11 @@ export class CloudScreenPass extends Pass {
     private readonly _marchQuad: FullScreenQuad;
     private readonly _compositeQuad: FullScreenQuad;
     private readonly _noiseTexture: Texture;
+    private readonly _ditherTexture: Texture;
     private readonly _windowCenter = new Vector2();
     private _baseWidth = 1;
     private _baseHeight = 1;
-    private _scale = 0.5;
+    private _scale = 1;
 
     constructor() {
         super();
@@ -569,12 +902,15 @@ export class CloudScreenPass extends Pass {
             depthBuffer: false,
             stencilBuffer: false,
         });
-        this._noiseTexture = createCloudNoiseTexture();
+        this._noiseTexture = loadCloudNoiseTexture(CLOUD_SOURCE_NOISE_URL);
+        this._ditherTexture = loadCloudNoiseTexture(CLOUD_SOURCE_DITHER_URL, true);
 
         this._marchMaterial = new ShaderMaterial({
             uniforms: {
                 uDepth: { value: null },
                 uNoiseTex: { value: this._noiseTexture },
+                uDitherTex: { value: this._ditherTexture },
+                uResolution: { value: new Vector2(1, 1) },
                 uInvProj: { value: new Matrix4() },
                 uCamWorld: { value: new Matrix4() },
                 uCamPos: { value: new Vector3() },
@@ -590,11 +926,11 @@ export class CloudScreenPass extends Pass {
                 uBottom: { value: 0 },
                 uTop: { value: 1 },
                 uHeightSoftness: { value: 0.42 },
-                uSteps: { value: 14 },
+                uSteps: { value: 150 },
                 uQuality: { value: 1 },
                 uFrequency: { value: 0.02 },
-                uCoverage: { value: 0.45 },
-                uOpenSky: { value: 0.36 },
+                uCoverage: { value: 0.38 },
+                uOpenSky: { value: 0.54 },
                 uSoftness: { value: 0.2 },
                 uWarp: { value: 0.8 },
                 uDetail: { value: 0.6 },
@@ -685,11 +1021,15 @@ export class CloudScreenPass extends Pass {
         u.uCenterChunks.value = config.center_chunk_window;
         u.uEdgeFadeChunks.value = config.edge_fade_chunks;
         u.uTime.value = time;
-        u.uMode.value = config.screen_mode === "flow_volume"
+        u.uMode.value = config.screen_mode === "source_reference"
+            ? 4
+            : config.screen_mode === "flow_volume"
             ? 1
             : config.screen_mode === "raymarch_debug"
                 ? 2
-                : 0;
+                : config.screen_mode === "source_clouds"
+                    ? 3
+                    : 0;
         u.uBottom.value = worldField.origin.y + config.altitude - config.height * 0.5;
         u.uTop.value = worldField.origin.y + config.altitude + config.height * 0.5;
         u.uHeightSoftness.value = config.screen_height_softness;
@@ -728,8 +1068,10 @@ export class CloudScreenPass extends Pass {
         const startedAt = typeof performance !== "undefined" ? performance.now() : 0;
         const depthTexture = (readBuffer as any).depthTexture ?? null;
         this.depthOk = !!depthTexture;
+        const isReferenceMode = this._marchMaterial.uniforms.uMode.value > 3.5;
+        const shouldRenderCloud = !!depthTexture || isReferenceMode;
 
-        if (depthTexture) {
+        if (shouldRenderCloud) {
             // 1. March облаков в уменьшенный RT.
             this._marchMaterial.uniforms.uDepth.value = depthTexture;
             renderer.setRenderTarget(this._cloudTarget);
@@ -739,7 +1081,7 @@ export class CloudScreenPass extends Pass {
         // 2. Композит поверх цвета сцены (или прозрачный blit при отсутствии depth).
         this._compositeMaterial.uniforms.tScene.value = readBuffer.texture;
         this._compositeMaterial.uniforms.tCloud.value = this._cloudTarget.texture;
-        this._compositeMaterial.uniforms.uHasCloud.value = depthTexture ? 1 : 0;
+        this._compositeMaterial.uniforms.uHasCloud.value = shouldRenderCloud ? 1 : 0;
         renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
         this._compositeQuad.render(renderer);
         this.cloudMs = startedAt > 0 && typeof performance !== "undefined"
@@ -750,6 +1092,7 @@ export class CloudScreenPass extends Pass {
     dispose() {
         this._cloudTarget.dispose();
         this._noiseTexture.dispose();
+        this._ditherTexture.dispose();
         this._marchMaterial.dispose();
         this._compositeMaterial.dispose();
         this._marchQuad.dispose();
@@ -760,5 +1103,6 @@ export class CloudScreenPass extends Pass {
         this.renderWidth = Math.max(1, Math.floor(this._baseWidth * this._scale));
         this.renderHeight = Math.max(1, Math.floor(this._baseHeight * this._scale));
         this._cloudTarget.setSize(this.renderWidth, this.renderHeight);
+        (this._marchMaterial.uniforms.uResolution.value as Vector2).set(this.renderWidth, this.renderHeight);
     }
 }

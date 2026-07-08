@@ -1,6 +1,6 @@
 
 import BaseAssetLoader from '../../base/BaseAssetLoader';
-import { addTexture, textures } from '../../base/TextureLoader';
+import { addTexture, getTextureSource, textures, waitForTexturesReady } from '../../base/TextureLoader';
 import options from './options';
 import { BirdProfile } from './Components/Characters/Bird/BirdProfile';
 import { CheetahProfile } from './Components/Characters/Cheetah/CheetahProfile';
@@ -21,6 +21,14 @@ type AssetSource = {
     src: string;
 };
 
+type BackgroundPreloadConfig = {
+    enabled: boolean;
+    mobile: boolean;
+    characters: boolean;
+    creatures: boolean;
+    trees: boolean;
+};
+
 export default class AssetLoader_sf extends BaseAssetLoader {
     private static readonly characterProfiles: CharacterProfile[] = [
         BirdProfile,
@@ -34,6 +42,23 @@ export default class AssetLoader_sf extends BaseAssetLoader {
     private static backgroundPreloadStarted = false;
     private static backgroundPreloadActive = false;
     private static readonly backgroundPreloadDelay = 350;
+    private static readonly materialTextureKeys = [
+        "map",
+        "alphaMap",
+        "normalMap",
+        "roughnessMap",
+        "metalnessMap",
+        "specularMap",
+        "specularColorMap",
+        "emissiveMap",
+        "aoMap",
+        "bumpMap",
+        "displacementMap",
+        "lightMap",
+        "envMap",
+        "sheenColorMap",
+        "transmissionMap",
+    ];
 
 
     static three_map = {
@@ -138,16 +163,32 @@ export default class AssetLoader_sf extends BaseAssetLoader {
     public static preloadBackground() {
         if (AssetLoader_sf.backgroundPreloadStarted) return;
 
+        const preloadConfig = AssetLoader_sf.getBackgroundPreloadConfig();
+        if (!preloadConfig.enabled) return;
+        if (AssetLoader_sf.isMobileRuntime() && !preloadConfig.mobile) return;
+
         AssetLoader_sf.backgroundPreloadStarted = true;
-        AssetLoader_sf.backgroundQueue = AssetLoader_sf.getBackgroundSources()
+        AssetLoader_sf.backgroundQueue = AssetLoader_sf.getBackgroundSources(preloadConfig)
             .filter(item => !AssetLoader_sf.assets[item.name] && !AssetLoader_sf.pendingLoads.has(item.name));
 
         AssetLoader_sf.scheduleNextBackgroundLoad();
     }
 
+    public static loadTreeModel(name: string) {
+        const source = AssetLoader_sf.three_map[name];
+        if (!source) return Promise.reject(new Error(`Unknown tree asset: ${name}`));
+        return AssetLoader_sf.loadAsset({ name, src: source.src }, null, true);
+    }
+
+    public static loadCreatureModel(name: string) {
+        const source = AssetLoader_sf.creature_map[name];
+        if (!source) return Promise.reject(new Error(`Unknown creature asset: ${name}`));
+        return AssetLoader_sf.loadAsset({ name, src: source.src }, null, true);
+    }
+
     public static loadAsset(item: AssetSource, traverseObj = null, no_traverse = true) {
         const cached = AssetLoader_sf.assets[item.name];
-        if (cached) return Promise.resolve(cached);
+        if (cached) return AssetLoader_sf.waitForCachedAssetReady(cached);
 
         const pending = AssetLoader_sf.pendingLoads.get(item.name);
         if (pending) return pending;
@@ -164,6 +205,21 @@ export default class AssetLoader_sf extends BaseAssetLoader {
 
         AssetLoader_sf.pendingLoads.set(item.name, promise);
         return promise;
+    }
+
+    public static unloadAsset(name: string) {
+        const asset = AssetLoader_sf.assets[name];
+        if (!asset) return false;
+
+        const scene = (asset as any).scene ?? asset;
+        AssetLoader_sf.disposeObjectTree(scene);
+
+        Object.keys(AssetLoader_sf.assets).forEach((key) => {
+            if (AssetLoader_sf.assets[key] === asset || AssetLoader_sf.assets[key] === scene) {
+                delete AssetLoader_sf.assets[key];
+            }
+        });
+        return true;
     }
 
     private static scheduleNextBackgroundLoad() {
@@ -211,7 +267,7 @@ export default class AssetLoader_sf extends BaseAssetLoader {
         window.setTimeout(run, AssetLoader_sf.backgroundPreloadDelay);
     }
 
-    private static getBackgroundSources(): AssetSource[] {
+    private static getBackgroundSources(config: BackgroundPreloadConfig): AssetSource[] {
         const seen = new Set<string>();
         const sources: AssetSource[] = [];
         const push = (item: AssetSource) => {
@@ -220,26 +276,87 @@ export default class AssetLoader_sf extends BaseAssetLoader {
             sources.push(item);
         };
 
-        AssetLoader_sf.characterProfiles.forEach(profile => {
-            push({
-                name: profile.assetName,
-                src: AssetLoader_sf.withCache(profile.assetSrc),
+        if (config.characters) {
+            AssetLoader_sf.characterProfiles.forEach(profile => {
+                push({
+                    name: profile.assetName,
+                    src: AssetLoader_sf.withCache(profile.assetSrc),
+                });
             });
-        });
-        Object.keys(AssetLoader_sf.creature_map).forEach(name => {
-            push({
-                name,
-                src: AssetLoader_sf.creature_map[name].src,
+        }
+        if (config.creatures) {
+            Object.keys(AssetLoader_sf.creature_map).forEach(name => {
+                push({
+                    name,
+                    src: AssetLoader_sf.creature_map[name].src,
+                });
             });
-        });
-        Object.keys(AssetLoader_sf.three_map).forEach(name => {
-            push({
-                name,
-                src: AssetLoader_sf.three_map[name].src,
+        }
+        if (config.trees) {
+            Object.keys(AssetLoader_sf.three_map).forEach(name => {
+                push({
+                    name,
+                    src: AssetLoader_sf.three_map[name].src,
+                });
             });
-        });
+        }
 
         return sources;
+    }
+
+    private static getBackgroundPreloadConfig(): BackgroundPreloadConfig {
+        const config = (options.base as any)?.assetPreload ?? {};
+        return {
+            enabled: config.enabled === true,
+            mobile: config.mobile === true,
+            characters: config.characters !== false,
+            creatures: config.creatures !== false,
+            trees: config.trees !== false,
+        };
+    }
+
+    private static isMobileRuntime() {
+        const userAgent = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
+        return /iPhone|iPad|iPod|Android|Mobile/i.test(userAgent);
+    }
+
+    private static disposeObjectTree(root: any) {
+        const disposeMaterial = (material: any) => {
+            if (!material) return;
+            [
+                "map",
+                "alphaMap",
+                "aoMap",
+                "bumpMap",
+                "displacementMap",
+                "emissiveMap",
+                "envMap",
+                "lightMap",
+                "metalnessMap",
+                "normalMap",
+                "roughnessMap",
+                "specularMap",
+                "transmissionMap",
+            ].forEach((key) => {
+                material[key]?.dispose?.();
+            });
+            material.dispose?.();
+        };
+
+        const visit = (object: any) => {
+            object?.geometry?.dispose?.();
+            if (Array.isArray(object?.material)) {
+                object.material.forEach(disposeMaterial);
+            } else {
+                disposeMaterial(object?.material);
+            }
+        };
+
+        if (root?.traverse) {
+            root.traverse(visit);
+        } else {
+            visit(root);
+        }
     }
 
     private static loadSource(item: AssetSource, traverseObj = null, no_traverse = true) {
@@ -249,36 +366,102 @@ export default class AssetLoader_sf extends BaseAssetLoader {
 
         return new Promise((resolve, reject) => {
             loader.load(item.src, (gltf) => {
-                const mesh = gltf.scene.children[0];
-                const profileName = AssetLoader_sf.getMaterialProfileName(item.src);
+                Promise.resolve()
+                    .then(async () => {
+                        const mesh = gltf.scene.children[0];
+                        const profileName = AssetLoader_sf.getMaterialProfileName(item.src);
 
-                apply_KHR_Material_GLTF(gltf, textures, addTexture, undefined, {
-                    profile: profileName
-                });
+                        apply_KHR_Material_GLTF(gltf, textures, addTexture, undefined, {
+                            profile: profileName
+                        });
 
-                if (!no_traverse) {
-                    gltf.scene.traverse((object) => {
-                        //@ts-ignore
-                        if (object.material) {
-                            //@ts-ignore
-                            const material = object.material as THREE.Material;
-                            material.side = THREE.DoubleSide;
+                        if (!no_traverse) {
+                            gltf.scene.traverse((object) => {
+                                //@ts-ignore
+                                if (object.material) {
+                                    //@ts-ignore
+                                    const material = object.material as THREE.Material;
+                                    material.side = THREE.DoubleSide;
+                                }
+                                if (traverseObj) traverseObj(object);
+                            });
                         }
-                        if (traverseObj) traverseObj(object);
-                    });
-                }
 
-                AssetLoader_sf.assets[item.name] = gltf;
-                if (mesh?.name) {
-                    AssetLoader_sf.assets[mesh.name] = gltf.scene;
-                }
-                dracoLoader.dispose();
-                resolve(gltf);
+                        await AssetLoader_sf.waitForAssetTexturesReady(gltf, item.name);
+
+                        AssetLoader_sf.assets[item.name] = gltf;
+                        if (mesh?.name) {
+                            AssetLoader_sf.assets[mesh.name] = gltf.scene;
+                        }
+                        resolve(gltf);
+                    })
+                    .catch(reject)
+                    .finally(() => {
+                        dracoLoader.dispose();
+                    });
             }, undefined, (err) => {
                 dracoLoader.dispose();
                 reject(err);
             });
         });
+    }
+
+    private static waitForCachedAssetReady(asset: any) {
+        const promise = asset?.userData?.textureReadyPromise;
+        if (promise && typeof promise.then === "function") {
+            return promise.then(() => asset);
+        }
+        return Promise.resolve(asset);
+    }
+
+    private static async waitForAssetTexturesReady(gltf: any, assetName: string) {
+        const readyPromise = AssetLoader_sf.createTextureReadyPromise(gltf, assetName);
+        gltf.userData = gltf.userData || {};
+        gltf.scene.userData = gltf.scene.userData || {};
+        gltf.userData.textureReady = false;
+        gltf.scene.userData.textureReady = false;
+        gltf.userData.textureReadyPromise = readyPromise;
+        gltf.scene.userData.textureReadyPromise = readyPromise;
+
+        await readyPromise;
+
+        gltf.userData.textureReady = true;
+        gltf.scene.userData.textureReady = true;
+        return gltf;
+    }
+
+    private static async createTextureReadyPromise(gltf: any, assetName: string) {
+        const materialTextures = AssetLoader_sf.collectMaterialTextures(gltf?.scene);
+        try {
+            await waitForTexturesReady(materialTextures);
+        } catch (error) {
+            const pending = materialTextures
+                .map((texture) => getTextureSource(texture))
+                .filter(Boolean)
+                .join(", ");
+            console.warn(`[AssetLoader_sf] material textures failed before showing asset: ${assetName}${pending ? ` (${pending})` : ""}`, error);
+            throw error;
+        }
+    }
+
+    private static collectMaterialTextures(scene: THREE.Object3D | null | undefined) {
+        const result: THREE.Texture[] = [];
+        const seen = new Set<THREE.Texture>();
+        const add = (texture: any) => {
+            if (!texture?.isTexture || seen.has(texture)) return;
+            seen.add(texture);
+            result.push(texture);
+        };
+
+        scene?.traverse((object: any) => {
+            if (!object?.material) return;
+            const materials = Array.isArray(object.material) ? object.material : [object.material];
+            materials.forEach((material) => {
+                AssetLoader_sf.materialTextureKeys.forEach((key) => add(material?.[key]));
+            });
+        });
+
+        return result;
     }
 
     private static getMaterialProfileName(src: string): KHRMaterialProfileName {

@@ -67,6 +67,7 @@ export default class SunFlyApp extends BaseApp {
 	private _xrPrevHeroCameraEnable: boolean | null = null;
 	private _cloudScreenPass: CloudScreenPass | null = null;
 	private _cloudComposerScale: number | null = null;
+	private _cloudComposerDepthState = "";
 
 	_make_object = () => {
 		this.worldField = new WorldField();
@@ -148,10 +149,7 @@ export default class SunFlyApp extends BaseApp {
 		this.composer = new EffectComposer(this.webGLRenderer);
 		this.randerPass = new RenderPass(this.scene, this.targetCamera);
 		this.composer.addPass(this.randerPass);
-		this._cloudScreenPass = new CloudScreenPass();
-		this.composer.addPass(this._cloudScreenPass);
 		this.ensureOutputPass();
-		this._ensureCloudComposerDepthTargets();
 		this._xrBridge = new SunFlyXRBridge({
 			renderer: this.webGLRenderer,
 			scene: this.scene,
@@ -254,10 +252,14 @@ export default class SunFlyApp extends BaseApp {
 
 	private _syncCloudComposerSizePolicy(force = false) {
 		if (!this.composer) return;
+		if (!this._cloudScreenPass) {
+			this._disposeCloudComposerDepthTargets();
+			this._cloudComposerScale = null;
+			return;
+		}
 
 		const scale = Math.max(0.15, Number(this.options.base.scaleResolution) || 1);
 		if (!force && this._cloudComposerScale === scale) {
-			this._ensureCloudComposerDepthTargets();
 			return;
 		}
 
@@ -267,8 +269,76 @@ export default class SunFlyApp extends BaseApp {
 		this.syncEffectPassScales();
 	}
 
+	private _wantsCloudScreenPass(disabled = false) {
+		if (disabled) return false;
+		const config = this.cloudField?.config;
+		return config?.enabled === true && config.screen_enabled === true;
+	}
+
+	private _ensureCloudScreenPass() {
+		if (!this.composer) return null;
+		if (!this._cloudScreenPass) {
+			this._cloudScreenPass = new CloudScreenPass();
+			this.addPostProcessingPass(this._cloudScreenPass);
+			this._cloudComposerScale = null;
+			this._cloudComposerDepthState = "";
+			return this._cloudScreenPass;
+		}
+
+		if (!this.composer.passes.includes(this._cloudScreenPass)) {
+			this.addPostProcessingPass(this._cloudScreenPass);
+			this._cloudComposerScale = null;
+			this._cloudComposerDepthState = "";
+		}
+		return this._cloudScreenPass;
+	}
+
+	private _removeCloudScreenPass(dispose = true) {
+		if (!this._cloudScreenPass) {
+			this._disposeCloudComposerDepthTargets();
+			return;
+		}
+
+		this.composer?.removePass?.(this._cloudScreenPass);
+		if (dispose) {
+			this._cloudScreenPass.dispose();
+			this._cloudScreenPass = null;
+		} else {
+			this._cloudScreenPass.enabled = false;
+		}
+		this._cloudComposerScale = null;
+		this._disposeCloudComposerDepthTargets();
+	}
+
+	private _disposeCloudComposerDepthTargets() {
+		if (!this.composer) return;
+		const clearTarget = (target: THREE.WebGLRenderTarget | null | undefined) => {
+			if (!target?.depthTexture) return;
+			target.depthTexture.dispose?.();
+			target.depthTexture = null;
+		};
+		clearTarget(this.composer.renderTarget1);
+		clearTarget(this.composer.renderTarget2);
+		this._cloudComposerDepthState = "";
+	}
+
 	private _ensureCloudComposerDepthTargets() {
 		if (!this.composer) return;
+		if (!this._cloudScreenPass) {
+			this._disposeCloudComposerDepthTargets();
+			return;
+		}
+		const state = [
+			this.composer.renderTarget1?.width ?? 0,
+			this.composer.renderTarget1?.height ?? 0,
+			this.composer.renderTarget1?.depthTexture?.image?.width ?? 0,
+			this.composer.renderTarget1?.depthTexture?.image?.height ?? 0,
+			this.composer.renderTarget2?.width ?? 0,
+			this.composer.renderTarget2?.height ?? 0,
+			this.composer.renderTarget2?.depthTexture?.image?.width ?? 0,
+			this.composer.renderTarget2?.depthTexture?.image?.height ?? 0,
+		].join("|");
+		if (this._cloudComposerDepthState === state) return;
 
 		const ensureTarget = (target: THREE.WebGLRenderTarget | null | undefined) => {
 			if (!target) return;
@@ -290,21 +360,31 @@ export default class SunFlyApp extends BaseApp {
 
 		ensureTarget(this.composer.renderTarget1);
 		ensureTarget(this.composer.renderTarget2);
+		this._cloudComposerDepthState = [
+			this.composer.renderTarget1?.width ?? 0,
+			this.composer.renderTarget1?.height ?? 0,
+			this.composer.renderTarget1?.depthTexture?.image?.width ?? 0,
+			this.composer.renderTarget1?.depthTexture?.image?.height ?? 0,
+			this.composer.renderTarget2?.width ?? 0,
+			this.composer.renderTarget2?.height ?? 0,
+			this.composer.renderTarget2?.depthTexture?.image?.width ?? 0,
+			this.composer.renderTarget2?.depthTexture?.image?.height ?? 0,
+		].join("|");
 	}
 
 	private _syncCloudScreenPass(camera: THREE.Camera, elapsed: number, disabled = false) {
-		const pass = this._cloudScreenPass;
 		const cloudField = this.cloudField;
 		const worldField = this.worldField;
-		if (!pass || !cloudField || !worldField) return;
+		if (!cloudField || !worldField) return;
 
-		if (disabled) {
-			pass.enabled = false;
-			this._syncCloudComposerSizePolicy();
+		if (!this._wantsCloudScreenPass(disabled)) {
+			this._removeCloudScreenPass(true);
 			this._syncCloudScreenRuntime();
 			return;
 		}
 
+		const pass = this._ensureCloudScreenPass();
+		if (!pass) return;
 		this._syncCloudComposerSizePolicy();
 		pass.syncCamera(camera);
 		pass.syncFromField(
@@ -319,7 +399,22 @@ export default class SunFlyApp extends BaseApp {
 
 	private _syncCloudScreenRuntime() {
 		const pass = this._cloudScreenPass;
-		if (!pass || !this.cloudField) return;
+		if (!this.cloudField) return;
+
+		if (!pass) {
+			const config = this.cloudField.config;
+			this.cloudField.syncScreenRuntime({
+				enabled: false,
+				mode: config?.screen_mode ?? "fast_field",
+				scale: config?.screen_scale ?? 0,
+				steps: config?.screen_steps ?? 0,
+				renderWidth: 0,
+				renderHeight: 0,
+				depthOk: false,
+				cloudMs: 0,
+			});
+			return;
+		}
 
 		this.cloudField.syncScreenRuntime({
 			enabled: pass.enabled,
@@ -387,6 +482,8 @@ export default class SunFlyApp extends BaseApp {
 	override initGUI() {
 		super.initGUI();
 
+		this._initLabsGUI();
+
 		// MountainsGUI.initGUI()
 		// this.secondView = new SecondView(this.scene, this.orthographicCamera, this.canvas.parentElement)
 		// this.baseGroup.addInput(options.base, 'secondViewScale', { min: 0, max: 1 }).on('change', (ev) => {
@@ -447,6 +544,20 @@ export default class SunFlyApp extends BaseApp {
 		// })
 
 		this.initGUIEnd()
+	}
+
+	private _initLabsGUI() {
+		const folder = this.options.gui.addFolder({
+			title: "Labs",
+			expanded: false,
+		});
+		const openLab = (path: string) => {
+			window.location.href = path;
+		};
+
+		folder.addButton({ title: "SkyBox" }).on("click", () => openLab("/skybox-lab.html"));
+		folder.addButton({ title: "Intro" }).on("click", () => openLab("/intro-lab.html"));
+		folder.addButton({ title: "Cloud Field Sky" }).on("click", () => openLab("/labs/sky-layers/"));
 	}
 
 	selectedObject: Object3D | null;

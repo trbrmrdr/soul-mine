@@ -39,6 +39,16 @@ type TrailDebugState = {
     speed_blend: number;
     height_above: number;
     height_factor: number;
+    actor_radius: number;
+    actor_height: number;
+    actor_bottom_h: number;
+    actor_pressure: number;
+    actor_softness: number;
+    resolved_radius: number;
+    resolved_softness: number;
+    resolved_pressure: number;
+    grass_react_h: number;
+    height_overlap: number;
     stamp_force: number;
     static_hold: number;
     contact_field_x: number;
@@ -70,6 +80,20 @@ type TrailDebugState = {
     grass_window: number;
     trail_window: number;
     window_ratio: number;
+};
+
+type ResolvedInteractionContact = {
+    radius: number;
+    softness: number;
+    pressure: number;
+    heightFactor: number;
+    actorRadius: number;
+    actorHeight: number;
+    actorBottomHeight: number;
+    actorPressure: number;
+    actorSoftness: number;
+    grassReactHeight: number;
+    heightOverlap: number;
 };
 
 const EPS = 0.00001;
@@ -298,6 +322,16 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         speed_blend: 0,
         height_above: 0,
         height_factor: 0,
+        actor_radius: 0,
+        actor_height: 0,
+        actor_bottom_h: 0,
+        actor_pressure: 0,
+        actor_softness: 0,
+        resolved_radius: 0,
+        resolved_softness: 0,
+        resolved_pressure: 0,
+        grass_react_h: 0,
+        height_overlap: 0,
         stamp_force: 0,
         static_hold: 0,
         contact_field_x: 0,
@@ -413,6 +447,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         worldField: WorldField,
         windowSize: number,
         interactionConfig: GrassTrailConfig,
+        grassHeight = 0.35,
     ) {
         const safeWindow = Math.max(1, Number(windowSize) || 1);
         const safeResolution = this._normalizeResolution(interactionConfig?.resolution);
@@ -449,10 +484,21 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this.debugState.speed_blend = 0;
         this.debugState.height_above = 0;
         this.debugState.height_factor = 0;
+        this.debugState.actor_radius = 0;
+        this.debugState.actor_height = 0;
+        this.debugState.actor_bottom_h = 0;
+        this.debugState.actor_pressure = 0;
+        this.debugState.actor_softness = 0;
+        this.debugState.resolved_radius = Math.max(0.001, Number(interactionConfig.radius) || 0);
+        this.debugState.resolved_softness = Math.max(0.001, Number(interactionConfig.softness) || 0);
+        this.debugState.resolved_pressure = Math.max(0.0, Number(interactionConfig.pressure) || 0);
+        this.debugState.grass_react_h = Math.max(0.0, Number(interactionConfig.react_height) || 0);
+        this.debugState.height_overlap = 0;
         this.debugState.stamp_force = 0;
         this.debugState.static_hold = 0;
 
         if (interactionState) {
+            const contactRuntime = this._resolveContactRuntime(interactionState, interactionConfig, grassHeight);
             worldField.worldToFieldPosition(interactionState.position, this._tmpCurrent);
             this._updateWindowCenter(worldField, this._tmpCurrent);
 
@@ -471,7 +517,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             );
             this.debugState.speed = motionSpeed;
             this.debugState.speed_blend = speedBlend;
-            this.debugState.height_above = Math.max(0.0, interactionState.heightAboveSurface);
+            this.debugState.height_above = contactRuntime.actorBottomHeight;
             this.debugState.static_hold = hasMotion ? 0 : 1;
 
             this._tmpSegmentDir.set(interactionState.forward.x, interactionState.forward.z);
@@ -518,7 +564,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                 this._tmpSegmentDir.y,
                 !hasMotion,
                 speedBlend,
-                interactionState.heightAboveSurface,
+                contactRuntime,
                 delta,
                 elapsed,
                 interactionConfig,
@@ -609,6 +655,99 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         );
     }
 
+    private _resolveContactRuntime(
+        interactionState: GrassInteractionState,
+        interactionConfig: GrassTrailConfig,
+        grassHeight: number,
+    ): ResolvedInteractionContact {
+        const actorEnabled = (interactionConfig.mode === "actor" || interactionConfig.auto_actor === true) && interactionState.radius != null;
+        const legacyBottomHeight = Math.max(0.0, Number(interactionState.heightAboveSurface) || 0.0);
+
+        if (!actorEnabled) {
+            const radius = Math.max(0.001, Number(interactionConfig.radius) || 0.001);
+            const softness = Math.max(0.001, Number(interactionConfig.softness) || 0.001);
+            const pressure = Math.max(0.0, Number(interactionConfig.pressure) || 0.0);
+            const reactHeight = Math.max(0.0, Number(interactionConfig.react_height) || 0.0);
+            const heightFactor = heightReactFactor(legacyBottomHeight, reactHeight);
+            const runtime = {
+                radius,
+                softness,
+                pressure,
+                heightFactor,
+                actorRadius: radius,
+                actorHeight: 0,
+                actorBottomHeight: legacyBottomHeight,
+                actorPressure: 1,
+                actorSoftness: softness,
+                grassReactHeight: reactHeight,
+                heightOverlap: reactHeight - legacyBottomHeight,
+            };
+            this._syncContactDebugState(runtime);
+            return runtime;
+        }
+
+        const legacyRadius = Math.max(0.001, Number(interactionConfig.radius) || 0.001);
+        const legacySoftness = Math.max(0.001, Number(interactionConfig.softness) || 0.001);
+        const legacyReactHeight = Math.max(0.001, Number(interactionConfig.react_height) || 0.001);
+        const legacyPressure = Math.max(0.0, Number(interactionConfig.pressure) || 0.0);
+        const actorRadius = Math.max(0.001, Number(interactionState.radius) || legacyRadius);
+        const actorSoftness = Math.max(0.0001, Number(interactionState.softness) || legacySoftness);
+        const actorPressureRaw = Number(interactionState.pressure);
+        const actorPressure = Number.isFinite(actorPressureRaw) ? Math.max(0.0, actorPressureRaw) : 1.0;
+        const radiusScaleRaw = Number(interactionConfig.actor_radius_scale);
+        const heightScaleRaw = Number(interactionConfig.actor_height_scale);
+        const pressureGainRaw = Number(interactionConfig.actor_pressure_gain);
+        const softnessScaleRaw = Number(interactionConfig.actor_softness_scale);
+        const radiusScale = Number.isFinite(radiusScaleRaw) ? Math.max(0.01, radiusScaleRaw) : 1.0;
+        const heightScale = Number.isFinite(heightScaleRaw) ? Math.max(0.01, heightScaleRaw) : 1.0;
+        const pressureGain = Number.isFinite(pressureGainRaw) ? Math.max(0.0, pressureGainRaw) : 1.0;
+        const softnessScale = Number.isFinite(softnessScaleRaw) ? Math.max(0.01, softnessScaleRaw) : 1.0;
+        const actorHeight = Math.max(0.001, Number(interactionState.height) || 0.001)
+            * heightScale;
+        const actorBottomHeight = Math.max(
+            0.0,
+            Number(interactionState.bottomHeightAboveSurface ?? interactionState.heightAboveSurface) || 0.0,
+        );
+        const grassReactHeight = Math.max(
+            0.001,
+            Math.max(Number(grassHeight) || 0.0, legacyReactHeight) * heightScale,
+        );
+        const heightOverlap = grassReactHeight - actorBottomHeight;
+        const heightFactor = heightReactFactor(actorBottomHeight, grassReactHeight);
+        const runtime = {
+            radius: Math.max(0.001, Math.max(legacyRadius, actorRadius) * radiusScale),
+            softness: Math.max(0.0001, Math.max(legacySoftness, actorSoftness) * softnessScale),
+            pressure: Math.max(
+                0.0,
+                legacyPressure * pressureGain * actorPressure,
+            ),
+            heightFactor,
+            actorRadius,
+            actorHeight,
+            actorBottomHeight,
+            actorPressure,
+            actorSoftness,
+            grassReactHeight,
+            heightOverlap,
+        };
+        this._syncContactDebugState(runtime);
+        return runtime;
+    }
+
+    private _syncContactDebugState(runtime: ResolvedInteractionContact) {
+        this.debugState.height_factor = Math.max(this.debugState.height_factor, runtime.heightFactor);
+        this.debugState.actor_radius = runtime.actorRadius;
+        this.debugState.actor_height = runtime.actorHeight;
+        this.debugState.actor_bottom_h = runtime.actorBottomHeight;
+        this.debugState.actor_pressure = runtime.actorPressure;
+        this.debugState.actor_softness = runtime.actorSoftness;
+        this.debugState.resolved_radius = runtime.radius;
+        this.debugState.resolved_softness = runtime.softness;
+        this.debugState.resolved_pressure = runtime.pressure;
+        this.debugState.grass_react_h = runtime.grassReactHeight;
+        this.debugState.height_overlap = runtime.heightOverlap;
+    }
+
     private _stampSegment(
         from: Vector2,
         to: Vector2,
@@ -616,13 +755,13 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         staticDirY: number,
         isStaticHold: boolean,
         speedBlend: number,
-        heightAboveSurface: number,
+        contactRuntime: ResolvedInteractionContact,
         delta: number,
         elapsed: number,
         interactionConfig: GrassTrailConfig,
         worldField: WorldField,
     ) {
-        const margin = Math.max(0.02, interactionConfig.radius + interactionConfig.softness + interactionConfig.radius * interactionConfig.scatter);
+        const margin = Math.max(0.02, contactRuntime.radius + contactRuntime.softness + contactRuntime.radius * interactionConfig.scatter);
         const minX = Math.min(from.x, to.x) - margin;
         const maxX = Math.max(from.x, to.x) + margin;
         const minZ = Math.min(from.y, to.y) - margin;
@@ -636,7 +775,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         for (let chunkZ = chunkMinZ; chunkZ <= chunkMaxZ; chunkZ++) {
             for (let chunkX = chunkMinX; chunkX <= chunkMaxX; chunkX++) {
                 const chunk = this._getOrCreateTrailChunk(chunkX, chunkZ);
-                this._stampIntoChunk(chunk, from, to, staticDirX, staticDirY, isStaticHold, speedBlend, heightAboveSurface, delta, elapsed, interactionConfig);
+                this._stampIntoChunk(chunk, from, to, staticDirX, staticDirY, isStaticHold, speedBlend, contactRuntime, delta, elapsed, interactionConfig);
             }
         }
     }
@@ -674,7 +813,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         staticDirY: number,
         isStaticHold: boolean,
         speedBlend: number,
-        heightAboveSurface: number,
+        contactRuntime: ResolvedInteractionContact,
         delta: number,
         elapsed: number,
         interactionConfig: GrassTrailConfig,
@@ -683,7 +822,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         const chunkMinX = chunk.centerX - half;
         const chunkMinZ = chunk.centerZ - half;
 
-        const margin = Math.max(0.02, interactionConfig.radius + interactionConfig.softness + interactionConfig.radius * interactionConfig.scatter);
+        const margin = Math.max(0.02, contactRuntime.radius + contactRuntime.softness + contactRuntime.radius * interactionConfig.scatter);
         const bboxMinX = Math.max(chunkMinX, Math.min(from.x, to.x) - margin);
         const bboxMaxX = Math.min(chunkMinX + chunk.size, Math.max(from.x, to.x) + margin);
         const bboxMinZ = Math.max(chunkMinZ, Math.min(from.y, to.y) - margin);
@@ -694,7 +833,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         const startZ = Math.max(0, Math.floor((bboxMinZ - chunkMinZ) / chunk.px));
         const endZ = Math.min(chunk.resolution - 1, Math.ceil((bboxMaxZ - chunkMinZ) / chunk.px));
 
-        const heightFactor = heightReactFactor(heightAboveSurface, interactionConfig.react_height);
+        const heightFactor = contactRuntime.heightFactor;
         this.debugState.height_factor = Math.max(this.debugState.height_factor, heightFactor);
         if (heightFactor <= EPS) return;
 
@@ -703,9 +842,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             const fieldZ = chunkMinZ + (iz + 0.5) * chunk.px;
             for (let ix = startX; ix <= endX; ix++) {
                 const fieldX = chunkMinX + (ix + 0.5) * chunk.px;
-                const sample = this._sampleStroke(fieldX, fieldZ, from, to, staticDirX, staticDirY, isStaticHold, speedBlend, interactionConfig);
-                const pressure = Math.max(0.0, Number(interactionConfig.pressure) || 0.0);
-                const stamp = clamp01(sample.strength * heightFactor * pressure);
+                const sample = this._sampleStroke(fieldX, fieldZ, from, to, staticDirX, staticDirY, isStaticHold, speedBlend, contactRuntime, interactionConfig);
+                const stamp = clamp01(sample.strength * heightFactor * contactRuntime.pressure);
                 if (stamp <= EPS) continue;
                 this.debugState.stamp_force = Math.max(this.debugState.stamp_force, stamp);
                 const dataIndex = (iz * chunk.resolution + ix) * 4;
@@ -728,6 +866,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         staticDirY: number,
         isStaticHold: boolean,
         speedBlend: number,
+        contactRuntime: ResolvedInteractionContact,
         interactionConfig: GrassTrailConfig,
     ) {
         let segX = to.x - from.x;
@@ -739,8 +878,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         }
 
         const jitter = (hash12(x * 0.21 + 17.31, z * 0.21 - 9.17) - 0.5) * 2.0;
-        const radius = Math.max(0.001, interactionConfig.radius + jitter * interactionConfig.radius * interactionConfig.scatter);
-        const edgeSoftness = Math.max(0.001, interactionConfig.softness);
+        const radius = Math.max(0.001, contactRuntime.radius + jitter * contactRuntime.radius * interactionConfig.scatter);
+        const edgeSoftness = Math.max(0.001, contactRuntime.softness);
 
         if (isStaticHold || segLen <= EPS) {
             const pointDx = x - from.x;
@@ -1018,16 +1157,18 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     }
 
     private _syncHeightMeter(worldField: WorldField, interactionState: GrassInteractionState | null, interactionConfig: GrassTrailConfig) {
-        const showMeter = this._showHeightMeter && !!interactionState && interactionConfig.react_height > EPS;
+        const reactHeight = Math.max(0.0, this.debugState.grass_react_h || interactionConfig.react_height);
+        const showMeter = this._showHeightMeter && !!interactionState && reactHeight > EPS;
         if (!showMeter || !interactionState) {
             this._heightMeterRoot.visible = false;
             return;
         }
 
         const groundY = worldField.sampleHeightWorld(interactionState.position);
-        const clampedHeight = Math.min(Math.max(0.0, this.debugState.height_above), interactionConfig.react_height);
-        const fillHeight = Math.max(0.0001, clampedHeight);
+        const contactHeight = this.debugState.actor_bottom_h || this.debugState.height_above;
+        const clampedHeight = Math.min(Math.max(0.0, contactHeight), reactHeight);
         const pressureK = clamp01(this.debugState.height_factor);
+        const fillHeight = Math.max(0.0001, reactHeight * pressureK);
         const safeForwardLen = Math.hypot(interactionState.forward.x, interactionState.forward.z);
         const rightX = safeForwardLen > EPS ? interactionState.forward.z / safeForwardLen : 1.0;
         const rightZ = safeForwardLen > EPS ? -interactionState.forward.x / safeForwardLen : 0.0;
@@ -1045,8 +1186,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         );
         this._heightMeterRoot.rotation.set(0.0, 0.0, 0.0);
 
-        this._heightMeterBack.scale.set(1.0, interactionConfig.react_height, 1.0);
-        this._heightMeterBack.position.y = interactionConfig.react_height * 0.5;
+        this._heightMeterBack.scale.set(1.0, reactHeight, 1.0);
+        this._heightMeterBack.position.y = reactHeight * 0.5;
 
         this._heightMeterFill.scale.set(1.0, fillHeight, 1.0);
         this._heightMeterFill.position.y = fillHeight * 0.5;

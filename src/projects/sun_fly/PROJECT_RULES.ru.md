@@ -35,6 +35,7 @@
 - `WORLD_VISUAL_LAB_README.md` - прогресс visual lab и текущие проверки.
 - `CONFIG_META_RULES.md` - схема `Config + GuiMeta`.
 - `TWEAKPANE_INFO_RULES.md` - правила Tweakpane info/debug описаний.
+- `LAB_RUNTIME.md` - короткий контракт лабораторий, storage isolation и visible build version.
 - `Components/Hero/HeroCamera.ru.md` - текущая модель камеры героя.
 - `QUEST_3S_WEBXR_TASK.ru.md` - Quest Browser/WebXR адаптация Sun-Flye.
 - `../../base/XR/QUEST_LINK_PC_WEBXR_TASK.ru.md` - общая PC WebXR ветка для Meta Quest Link.
