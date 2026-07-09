@@ -1142,6 +1142,20 @@ Verification:
 - В сцене рисуются три вектора: `auto_input`, `manual_input`, `final_input`.
 - `TWEAKPANE_INFO_RULES.md` дополнен правилами для `D`, interval input и `MotionCurve`.
 
+## Hero Auto Motion Sequence
+
+Проблема:
+- Для настройки камеры, air lift и затяжного падения нужен повторяемый автосценарий, а не только постоянный forward input.
+- Автосценарий должен симулировать кнопки героя, но не дублировать физику `HeroMotion`.
+
+Правка:
+- В `Hero / Auto Motion` добавлена группа `Sequence` с `cycle_t`, `loop`, `edge_t`.
+- В `Sequence / Vertical` добавлены включаемые действия: `jump_hold`, `double_jump_t`, `dive_hold`, `dive_guard_h`, `dive_full_h`.
+- В `Sequence / Horizontal` добавлены включаемые действия: `left_hold`, `right_hold`, `side_power`.
+- `jump_hold` и `double_jump_t` отправляют те же Space-pulse события, что и ручное управление; double jump остаётся на стороне `HeroMotion`.
+- `dive_hold` удерживает `auto_y=-1`, но гасится по высоте через guard, чтобы автотест не врезал птицу в землю постоянно.
+- Manual input по-прежнему смешивается через `mix_manual`, поэтому во время сценария можно вручную вмешиваться.
+
 ## Bird Procedural Motion Ranges And Curves
 
 Проблема:
