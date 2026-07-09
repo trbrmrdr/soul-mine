@@ -204,7 +204,12 @@ export function solveArcadeFlowResponse(
 
     const flowW = debug.capture_w;
     const layerHoldK = Math.max(0, config.layer.hold_k);
-    const normalW = clamp01(flowW * Math.min(1, layerHoldK));
+    // capture_layer реально гейтит layer hold: раньше флаг выключал только
+    // debug-подпись layer_active, а normalW считался от hold_k и невидимый
+    // hold продолжал тянуть героя к target_phi при выключенной галке.
+    const normalW = config.layer.capture_layer
+        ? clamp01(flowW * Math.min(1, layerHoldK))
+        : 0;
     const rideDistance = field.phi - ridePhi;
     const boundaryK = clamp01(config.surface.boundary_k) * (1 - clamp01(config.surface.pass_through_k));
     const dynamicSoftDepth = Math.max(0, config.surface.soft_depth)

@@ -29,12 +29,26 @@ export type GrassWindGlowConfig = {
     tip_start: number;
 };
 
+// Phase 3 (VisualChunkRuntime plan): прототип per-chunk травы за флагом.
+// Legacy-путь (единый InstancedMesh с wrap) не трогается, пока enabled=false.
+export type GrassPerChunkConfig = {
+    enabled: boolean;
+    // Дополнительная fade-полоса в чанках за пределами окна травы.
+    fade_ch: number;
+    // Множители плотности для LOD-колец (near всегда 1.0).
+    lod_mid_density: number;
+    lod_far_density: number;
+    // Предохранитель на число одновременно живых chunk-мешей.
+    max_chunks: number;
+};
+
 export type GrassTreeConfig = {
     enabled: boolean;
     ch_size: number;
     ch_size_c: number;
     prt_grass: number;
     prt_grass_out: number;
+    per_chunk: GrassPerChunkConfig;
     border_blend: number;
     w: number;
     h: number;
@@ -84,6 +98,14 @@ const DEFAULT_WIND_GLOW: GrassWindGlowConfig = {
     tip_start: 0.46,
 };
 
+const DEFAULT_PER_CHUNK: GrassPerChunkConfig = {
+    enabled: false,
+    fade_ch: 1,
+    lod_mid_density: 0.7,
+    lod_far_density: 0.35,
+    max_chunks: 256,
+};
+
 const normalizeParticleCount = (value: unknown, fallback: number, min = 0) => {
     const n = Number(value);
     if (!Number.isFinite(n)) return Math.max(min, Math.floor(fallback));
@@ -103,6 +125,7 @@ export function createGrassConfigDefaults(): GrassConfigRoot {
             ch_size_c: 1,
             prt_grass: conf_many.CNT_PARTICLES_GRASS ?? 100 * 100 * 14,
             prt_grass_out: conf_many.CNT_PARTICLES_GRASS_OUT ?? 100 * 100 * 4,
+            per_chunk: { ...DEFAULT_PER_CHUNK },
             border_blend: 0.12,
             w: 0.005,
             h: 0.37,
@@ -146,6 +169,26 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
     tree.wind_wave_scale = Number.isFinite(Number(tree.wind_wave_scale))
         ? Math.max(0.02, Math.min(8.0, Number(tree.wind_wave_scale)))
         : defaults.tree.wind_wave_scale;
+
+    // Back-fill per_chunk для старых сейвов (legacy-ключи не трогаем).
+    const perChunkRaw = asRecord(tree.per_chunk);
+    tree.per_chunk = {
+        ...DEFAULT_PER_CHUNK,
+        ...perChunkRaw,
+        enabled: perChunkRaw.enabled === true,
+        fade_ch: Number.isFinite(Number(perChunkRaw.fade_ch))
+            ? Math.max(0, Math.min(8, Math.round(Number(perChunkRaw.fade_ch))))
+            : DEFAULT_PER_CHUNK.fade_ch,
+        lod_mid_density: Number.isFinite(Number(perChunkRaw.lod_mid_density))
+            ? Math.max(0, Math.min(1, Number(perChunkRaw.lod_mid_density)))
+            : DEFAULT_PER_CHUNK.lod_mid_density,
+        lod_far_density: Number.isFinite(Number(perChunkRaw.lod_far_density))
+            ? Math.max(0, Math.min(1, Number(perChunkRaw.lod_far_density)))
+            : DEFAULT_PER_CHUNK.lod_far_density,
+        max_chunks: Number.isFinite(Number(perChunkRaw.max_chunks))
+            ? Math.max(9, Math.min(1024, Math.round(Number(perChunkRaw.max_chunks))))
+            : DEFAULT_PER_CHUNK.max_chunks,
+    } as GrassPerChunkConfig;
 
     if (tree.color_b == null) tree.color_b = tree.color_1 ?? defaults.tree.color_b;
     if (tree.color_t == null) tree.color_t = tree.color_2 ?? defaults.tree.color_t;

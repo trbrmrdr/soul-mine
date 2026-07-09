@@ -48,6 +48,11 @@ uniform float uTest_2/* =1.2 */;
 uniform float uTest_3/* =0.44 */;
 uniform float uWindWaveScale;
 
+// PER_CHUNK (Phase 3): смещение чанка в field-координатах относительно якоря
+// группы травы и fade чанка (0..1). В legacy-режиме не используются.
+uniform vec2 uChunkOffset;
+uniform float uChunkFade;
+
 const float PI = 3.14159265358979323846;
 
 
@@ -150,19 +155,29 @@ void main() {
     vInteractionStrength = 0.0;
     vWindGlow = vec2(0.0);
 
-    // Flow transport of grass roots (keeps count fixed and gives endless motion).
     float grassWindowSize = max(1.0, uGrassWindowSize);
+#ifdef PER_CHUNK
+    // Чанковый режим: корни статичны в field-space, wrap не нужен —
+    // бесконечность обеспечивает стриминг чанков. rootOffset — field-координаты
+    // относительно якоря группы (для высоты/ветра/interaction), а размещение
+    // вершины идёт в chunk-local координатах (см. d_pos ниже).
+    vec2 rootOffset = offset.xz + uChunkOffset;
+    vec2 tOffset = rootOffset;
+#else
+    // Flow transport of grass roots (keeps count fixed and gives endless motion).
     vec2 regionCenter = regionRect.xy;
     vec2 regionHalfSize = max(regionRect.zw, vec2(0.0001));
     vec2 rootOffset = sm_path(offset.xz + uInteractionRootOffset - regionCenter, regionHalfSize) + regionCenter;
     // Домен ветра/пульса не wrap-ается по регионам: при flowMul != 1 региональный
     // wrap рвал фазу анимации ровно по границе центра и внешнего кольца.
     vec2 tOffset = rootOffset + (uFlowOffset - uInteractionRootOffset);
+#endif
     // Волне пульса нужны ограниченные координаты окна, но расстояние считаем
     // torus-метрикой: иначе sm_path даёт прямой квадратный шов в цветовой маске.
     vec2 pulsePos = sm_path(tOffset, vec2(grassWindowSize * 0.5));
 
     float tTime = time * uTest_1;
+#ifndef GRASS_LOD_MINIMAL
     float pulseDuration = max(0.1, uAnimationDuration);
     float pulsePause = max(0.0, uAnimationPause);
     float pulseCycleDuration = max(0.1, pulseDuration * 2.0 + pulsePause);
@@ -212,6 +227,7 @@ void main() {
     vAnimationPulse =
         fillPhase * fillState +
         clearPhase * clearState;
+#endif
     // Get wind data from simplex noise
     float windWaveSize = grassWindowSize * max(0.02, uWindWaveScale);
     vec2 windUv = vec2(
@@ -221,6 +237,7 @@ void main() {
     float windSample = snoise(windUv);
     float noise = uTest_2 - windSample;
 
+#ifndef GRASS_LOD_MINIMAL
     if(uWindGlowEnabled > 0.5) {
         float windSamplePast = snoise(windUv - vec2(max(0.001, uWindGlowEcho)));
         float noisePast = uTest_2 - windSamplePast;
@@ -232,6 +249,7 @@ void main() {
         float upGlow = smoothstep(glowThreshold, glowThreshold + glowSoftness, -bendVelocity);
         vWindGlow = vec2(downGlow, upGlow) * tipMask;
     }
+#endif
 
     // Define the direction of an unbent blade of grass rotated around the Y axis
     vec4 direction = vec4(0.0, halfRootAngleSin, 0.0, halfRootAngleCos);
@@ -247,6 +265,10 @@ void main() {
     float borderHeightK = uBorderBlend > 0.0001
         ? mix(0.35, 1.0, smoothstep(0.0, uBorderBlend, borderDist))
         : 1.0;
+#ifdef PER_CHUNK
+    // Fade чанка через высоту лезвий — появление/уход без alpha и без мигания.
+    borderHeightK *= mix(0.12, 1.0, clamp(uChunkFade, 0.0, 1.0));
+#endif
 
     vec3 bladeLocal = vec3(position.x, (position.y + position.y * stretch) * borderHeightK, position.z);
     vec3 restPosition = rotateVectorByQuaternion(bladeLocal, direction);
@@ -257,6 +279,7 @@ void main() {
     vec3 trailPosition = restPosition;
     vec3 finalBladePosition = windPosition;
 
+#ifndef GRASS_LOD_NO_INTERACTION
     if(uInteractionEnabled > 0.5) {
         float interactionWindowSize = max(grassWindowSize, uInteractionWindowSize);
         vec2 interactionLocal = rootOffset - uInteractionWindowCenter;
@@ -329,11 +352,19 @@ void main() {
             interactionPoseMix
         );
     }
+#endif
 
 //_____position
+#ifdef PER_CHUNK
+    // Размещение в chunk-local координатах: смещение чанка задаёт mesh.position,
+    // поэтому bounding volume меша статичен и нативный frustum culling работает.
+    vec3 d_pos = vec3(offset.x, 0., offset.z)
+                + finalBladePosition ;
+#else
     vec3 d_pos = vec3(rootOffset.x, 0., rootOffset.y)
                 + finalBladePosition ;
-    
+#endif
+
     float pos_in_mesh_y = getPosInMesh(rootOffset);
     d_pos.y += pos_in_mesh_y;
     //###########

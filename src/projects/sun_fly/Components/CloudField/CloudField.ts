@@ -19,6 +19,7 @@ import { FolderApi } from "tweakpane";
 import { addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import options from "../../options";
 import { WorldField } from "../WorldField/WorldField";
+import { perfMonitor } from "../PerfMonitor";
 import {
     CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX,
     CLOUD_FIELD_SCREEN_WINDOW_MAX,
@@ -473,7 +474,8 @@ export class CloudField extends Group {
         presetFolder.addButton({ title: "world current" }).on("click", () => applyScreenPreset({
             screen_mode: "source_world",
             screen_quality: "high",
-            screen_scale: 1,
+            // Phase 5a: игровой пресет не должен включать full-res march.
+            screen_scale: 0.75,
             screen_far: 140,
             screen_far_chunks: 28,
             screen_density_model: "source",
@@ -504,7 +506,7 @@ export class CloudField extends Group {
         presetFolder.addButton({ title: "signed LOD test" }).on("click", () => applyScreenPreset({
             screen_mode: "source_world",
             screen_quality: "high",
-            screen_scale: 1,
+            screen_scale: 0.75,
             screen_far: 140,
             screen_far_chunks: 28,
             screen_density_model: "signed_lod",
@@ -646,6 +648,8 @@ export class CloudField extends Group {
         this._runtime.screen_render_h = state.renderHeight;
         this._runtime.screen_depth_ok = state.depthOk;
         this._runtime.screen_cloud_ms = state.cloudMs;
+        perfMonitor.gauge("cloud_pass_ms", state.cloudMs);
+        perfMonitor.gauge("cloud_pass_scale", state.scale);
     }
 
     releaseHeavyResources() {

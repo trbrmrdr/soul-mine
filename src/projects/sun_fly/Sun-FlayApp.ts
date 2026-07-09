@@ -32,6 +32,9 @@ import { addTexture, textures } from '../../base/TextureLoader';
 import Grass from './Components/Grass/Grass';
 import { WorldField } from './Components/WorldField/WorldField';
 import { WorldFieldDebugView } from './Components/WorldField/WorldFieldDebugView';
+import { VisualChunkRuntime } from './Components/WorldField/VisualChunkRuntime';
+import { VisualChunkRuntimeDebugView } from './Components/WorldField/VisualChunkRuntimeDebugView';
+import { perfMonitor } from './Components/PerfMonitor';
 import { WorldVisualLab } from './Components/WorldVisualLab/WorldVisualLab';
 import { FieldDebugSystem } from './Physics/FieldDebugSystem';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass';
@@ -50,6 +53,10 @@ export default class SunFlyApp extends BaseApp {
 
 	_make_object = () => {
 		this.worldField = new WorldField();
+		// Phase 1: read-only visibility/LOD runtime поверх WorldField.
+		// Потребители (MorphMesh/Grass/CloudField) на него пока НЕ переключены.
+		this.visualChunkRuntime = new VisualChunkRuntime(this.worldField);
+		this.visualChunkRuntimeDebug = new VisualChunkRuntimeDebugView(this.worldField, this.visualChunkRuntime);
 		return [
 			this.morph_mesh = new MorphMesh(this.worldField),
 			this.worldFieldDebug = new WorldFieldDebugView(this.worldField),
@@ -71,6 +78,8 @@ export default class SunFlyApp extends BaseApp {
 	}
 	morph_mesh: MorphMesh | null;
 	worldField: WorldField | null;
+	visualChunkRuntime: VisualChunkRuntime | null;
+	visualChunkRuntimeDebug: VisualChunkRuntimeDebugView | null;
 	worldFieldDebug: WorldFieldDebugView | null;
 	fieldDebug: FieldDebugSystem | null;
 	particle: Particle | null;
@@ -130,6 +139,7 @@ export default class SunFlyApp extends BaseApp {
 
 			this.morph_mesh && this.mainGroup.add(this.morph_mesh);
 			this.worldFieldDebug && this.mainGroup.add(this.worldFieldDebug);
+			this.visualChunkRuntimeDebug && this.mainGroup.add(this.visualChunkRuntimeDebug);
 			this.fieldDebug && this.mainGroup.add(this.fieldDebug);
 			this.hero && (this.hero as any).setRenderer?.(this.webGLRenderer);
 			this.hero && this.mainGroup.add(this.hero.init(this.mainGroup, this.canvas, this.perspectCamera));
@@ -398,6 +408,8 @@ export default class SunFlyApp extends BaseApp {
 		this._xrBridge = null;
 		this.hero?.dispose?.();
 		this.morph_mesh?.dispose?.();
+		this.visualChunkRuntimeDebug?.dispose?.();
+		this.visualChunkRuntime?.dispose?.();
 		this.worldFieldDebug?.dispose?.();
 		this.fieldDebug?.dispose?.();
 		this.particle?.dispose?.();
@@ -416,6 +428,7 @@ export default class SunFlyApp extends BaseApp {
 		Grass.guiFolder = null;
 		WorldVisualLab.guiFolder = null;
 		WorldField.guiFolder = null;
+		VisualChunkRuntime.guiFolder = null;
 		options._inited = false;
 
 		super.dispose();
@@ -445,6 +458,12 @@ export default class SunFlyApp extends BaseApp {
 
 		this.morph_mesh.initGUI()
 		this.worldField?.initGUI();
+		this.visualChunkRuntime?.initGUI();
+		perfMonitor.initGUI(this.options.gui, {
+			sections: ["field_sync", "hero", "vcr", "sky", "cloud_field", "morph_draw", "debug_views", "visual_lab", "grass", "particles", "render"],
+			counters: ["surface_tex_rebuild", "morph_rebuild", "grass_rebuild"],
+			gauges: ["surface_tex_ms", "surface_tex_kb", "grass_atlas_ms", "grass_atlas_kb", "grass_instances", "grass_chunks", "grass_chunk_instances", "cloud_pass_ms", "cloud_pass_scale", "vcr_cpu_ms"],
+		});
 		this.fieldDebug?.initGUI();
 		this.grass?.initGUI();
 
@@ -638,6 +657,8 @@ export default class SunFlyApp extends BaseApp {
 		const frameElapsed = elapsed;
 		const frameDelta = this.delta;
 
+		perfMonitor.frameBegin(this.webGLRenderer);
+
 		const xrInput = this._xrBridge?.update(frameDelta) ?? null;
 		const xrActive = xrInput?.active === true;
 		this._syncXrHeroCameraMode(xrActive);
@@ -666,9 +687,14 @@ export default class SunFlyApp extends BaseApp {
 			// Сначала синхронизируем runtime-поле на текущий кадр для CPU-клиентов.
 			// После отвязки phase от camera target это безопасно: Hero читает тот же мир,
 			// который потом будет нарисован в MorphMesh.draw().
-			this.morph_mesh.syncFieldState(frameElapsed);
+			// prepareFieldState не биндит материалы — это сделает prepareFrameState
+			// перед рендером (Phase 2a: раньше бинд-цикл выполнялся дважды за кадр).
+			perfMonitor.begin("field_sync");
+			this.morph_mesh.prepareFieldState(frameElapsed);
+			perfMonitor.end("field_sync");
 		}
 
+		perfMonitor.begin("hero");
 		if (this.hero && this.morph_mesh) {
 			this.hero.prepareFrame(this.morph_mesh, frameCamera, frameDelta);
 			if (xrActive || this.hero.confCamera.enable || this.hero.hasShift || this.hero.hasExternalInput) {
@@ -682,15 +708,34 @@ export default class SunFlyApp extends BaseApp {
 			this.hero.finishFrame(this.morph_mesh, frameCamera, frameDelta);
 			if (!xrActive) this._syncDebugOrbitControlTarget();
 		}
+		perfMonitor.end("hero");
 
+		// VisualChunkRuntime считает visible set после финального положения
+		// камеры за этот кадр; камера попадает в визуальные слои только здесь.
+		perfMonitor.begin("vcr");
+		this.visualChunkRuntime?.beginFrame(frameCamera, this.hero?.posHero ?? null, frameDelta);
+		this.visualChunkRuntimeDebug?.update();
+		perfMonitor.end("vcr");
+
+		perfMonitor.begin("sky");
 		this.skyBox?.update(frameDelta, this.hero, frameCamera, this.morph_mesh);
 		this.cloudSkyBox?.update(frameDelta, frameCamera);
-		this.cloudField?.update(frameDelta, this.hero?.posHero ?? null, this.hero?.getCloudInteractionRadius?.() ?? null);
+		perfMonitor.end("sky");
 
+		perfMonitor.begin("cloud_field");
+		this.cloudField?.update(frameDelta, this.hero?.posHero ?? null, this.hero?.getCloudInteractionRadius?.() ?? null);
+		perfMonitor.end("cloud_field");
+
+		perfMonitor.begin("morph_draw");
 		this.morph_mesh?.draw(this.webGLRenderer, frameElapsed, this.hero, frameCamera)
+		perfMonitor.end("morph_draw");
+
+		perfMonitor.begin("debug_views");
 		this.worldFieldDebug?.update();
 		this.fieldDebug?.update();
+		perfMonitor.end("debug_views");
 
+		perfMonitor.begin("visual_lab");
 		this.worldVisualLab?.update(
 			frameDelta,
 			frameElapsed,
@@ -698,14 +743,23 @@ export default class SunFlyApp extends BaseApp {
 			this.hero?.posHero ?? null,
 			this.hero?.getSkyMotionVelocity?.() ?? null,
 		);
+		perfMonitor.end("visual_lab");
+
 		// Для травы передаём стабильные world-данные героя:
 		// позицию контакта и forward самого персонажа, без зависимости от орбиты камеры.
-		this.grass?.update(this.webGLRenderer, frameDelta, frameElapsed, this.morph_mesh, this.hero?.getGrassInteractionState() ?? null);
+		// visualChunkRuntime — источник visible chunks/seed/LOD для per-chunk прототипа.
+		perfMonitor.begin("grass");
+		this.grass?.update(this.webGLRenderer, frameDelta, frameElapsed, this.morph_mesh, this.hero?.getGrassInteractionState() ?? null, this.visualChunkRuntime);
+		perfMonitor.end("grass");
 
+		perfMonitor.begin("particles");
 		this.particle?.update(this.webGLRenderer, frameElapsed, this.morph_mesh, this.hero);
 		this.particle2?.update(this.webGLRenderer, frameElapsed, this.morph_mesh, this.hero);
+		perfMonitor.end("particles");
 
+		perfMonitor.begin("cloud_field");
 		this._syncCloudScreenPass(frameCamera, frameElapsed, xrActive);
+		perfMonitor.end("cloud_field");
 
 
 		this.webGLRenderer.setRenderTarget(frameRenderTarget);
@@ -716,9 +770,51 @@ export default class SunFlyApp extends BaseApp {
 		if (xrActive) {
 			this.composer = null;
 		}
+		perfMonitor.begin("render");
 		super.draw(elapsed, skipAnimation);
+		perfMonitor.end("render");
 		this.composer = prevComposer;
 		this._syncCloudScreenRuntime();
 
+		if (!xrActive) {
+			this._renderHeroCameraPreview();
+		}
+
+		perfMonitor.frameEnd(this.webGLRenderer);
+	}
+
+	// Мини-окно в правом нижнем углу с видом игровой камеры: рисуется только
+	// когда включён Camera > debug_preview, hero camera выключена и world
+	// debug виден. Без флага — ни одного лишнего вызова рендера.
+	private readonly _previewSize = new THREE.Vector2();
+	private _renderHeroCameraPreview() {
+		const previewCamera = this.hero?.getCameraDebugPreviewCamera();
+		if (!previewCamera) return;
+
+		const renderer = this.webGLRenderer;
+		renderer.getSize(this._previewSize);
+		const fullW = this._previewSize.x;
+		const fullH = this._previewSize.y;
+		const w = Math.max(64, Math.floor(fullW * 0.25));
+		const h = Math.max(48, Math.floor(fullH * 0.2));
+		const pad = 10;
+		const x = pad;
+		const y = pad;
+
+		if (Math.abs(previewCamera.aspect - w / h) > 0.001) {
+			previewCamera.aspect = w / h;
+			previewCamera.updateProjectionMatrix();
+		}
+
+		const prevAutoClear = renderer.autoClear;
+		renderer.autoClear = true;
+		renderer.setScissorTest(true);
+		renderer.setViewport(x, y, w, h);
+		renderer.setScissor(x, y, w, h);
+		renderer.render(this.scene, previewCamera);
+		renderer.setScissorTest(false);
+		renderer.setViewport(0, 0, fullW, fullH);
+		renderer.setScissor(0, 0, fullW, fullH);
+		renderer.autoClear = prevAutoClear;
 	}
 }

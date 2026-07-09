@@ -56,6 +56,12 @@ export type HeroCameraMotionState = {
     totalVelocity: Vector3;
     jumpRawVelocity: number;
     airLiftSignalVelocity: number;
+    // Контракт полевых фактов для камеры: поле (сейчас ArcadeFlow, потом
+    // Space Field) сообщает, насколько герой подхвачен (rideK 0..1) и какую
+    // вертикальную скорость даёт поверхность/поток. Камера сама решает,
+    // как ехать за этим движением (Vertical Rig / Ride).
+    rideK: number;
+    rideVerticalSpeed: number;
     jumpK: number;
     doubleJumpK: number;
     jumpMotionK: number;

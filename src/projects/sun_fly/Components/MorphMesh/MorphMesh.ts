@@ -51,6 +51,8 @@ export class MorphMesh extends THREE.Group {
             display: "flat" as MorphMeshSurfaceDisplayMode,
             opacity: 1,
             wirframe: false,
+            // false → FrontSide: terrain видно сверху, обратные грани не растеризуем.
+            doubleSide: true,
             diffuse: '#1978d1',
             roughness: 0.5,
             metalness: 0.1,
@@ -94,6 +96,8 @@ export class MorphMesh extends THREE.Group {
         }
         shader.opacity = Math.max(0, Math.min(1, Number(shader.opacity ?? 1)));
         shader.wirframe = shader.display === "wireframe";
+        // Back-fill для старых сейвов: раньше terrain всегда рисовался DoubleSide.
+        shader.doubleSide = shader.doubleSide !== false;
     }
 
     private _getSurfaceDisplayMode(): MorphMeshSurfaceDisplayMode {
@@ -249,6 +253,7 @@ export class MorphMesh extends THREE.Group {
         this._lastMaterialConfigKey = "";
         this._surfaceStateKey = "";
         this._surfaceDirty = true;
+        this._boundsStateKey = "";
     }
 
     releaseSurfaceResources() {
@@ -350,28 +355,56 @@ export class MorphMesh extends THREE.Group {
         }
     }
 
+    // Общие uniform-объекты для всех секторных материалов (Phase 2b).
+    // Все сектора рисуют одно и то же поле, поэтому per-frame значения
+    // (время/фаза/текстура высот/камера) биндятся ОДИН раз в общий объект,
+    // а не в цикле по каждому из ch_size² материалов. Per-sector остаются
+    // только uMeshFieldOffset и uNormalSampleStep.
+    private _sharedFieldUniforms: (WorldFieldUniforms & WorldFieldHeightTextureUniforms & { cameraPos: THREE.IUniform<Vector3> }) | null = null;
+
+    private _ensureSharedFieldUniforms() {
+        if (this._sharedFieldUniforms) return this._sharedFieldUniforms;
+        const shader = this.config.shaderMat;
+        this._sharedFieldUniforms = {
+            time: { value: 0 },
+            amplitude: { value: shader.amplitude },
+            frequency: { value: shader.frequency },
+            speed: { value: shader.speed.clone() },
+            uFieldOffset: { value: new THREE.Vector2() },
+            uDPosMap_time: { value: new THREE.Vector2() },
+            uDpos: { value: new Vector3(-5, -0.02, 0) },
+            uTexture_height: { value: null },
+            uTexture_size: { value: 0 },
+            uTexture_px: { value: 0 },
+            uTexture_offset: { value: new THREE.Vector2() },
+            uMeshFieldOffset: { value: new THREE.Vector2() },
+            cameraPos: { value: new Vector3() },
+        } as WorldFieldUniforms & WorldFieldHeightTextureUniforms & { cameraPos: THREE.IUniform<Vector3> };
+        return this._sharedFieldUniforms;
+    }
+
     private _createSurfaceMaterial(normalSampleStep: Vector2, meshFieldOffset: Vector2) {
         const shader = this.config.shaderMat;
         const opacity = this._getSurfaceOpacity();
+        const shared = this._ensureSharedFieldUniforms();
 
         const uniforms = {
             ...THREE.UniformsUtils.clone(THREE.ShaderLib.physical.uniforms),
-            ...({
-                time: { value: 0 },
-                amplitude: { value: shader.amplitude },
-                frequency: { value: shader.frequency },
-                speed: { value: shader.speed.clone() },
-                uFieldOffset: { value: new THREE.Vector2() },
-                uDPosMap_time: { value: new THREE.Vector2() },
-                uDpos: { value: new Vector3(-5, -0.02, 0) },
-            } as WorldFieldUniforms),
-            ...({
-                uTexture_height: { value: null },
-                uTexture_size: { value: 0 },
-                uTexture_px: { value: 0 },
-                uTexture_offset: { value: new THREE.Vector2() },
-                uMeshFieldOffset: { value: meshFieldOffset.clone() },
-            } as WorldFieldHeightTextureUniforms),
+            // Ссылки на общие IUniform-объекты (одни и те же для всех секторов).
+            time: shared.time,
+            amplitude: shared.amplitude,
+            frequency: shared.frequency,
+            speed: shared.speed,
+            uFieldOffset: shared.uFieldOffset,
+            uDPosMap_time: shared.uDPosMap_time,
+            uDpos: shared.uDpos,
+            uTexture_height: shared.uTexture_height,
+            uTexture_size: shared.uTexture_size,
+            uTexture_px: shared.uTexture_px,
+            uTexture_offset: shared.uTexture_offset,
+            cameraPos: shared.cameraPos,
+            // Per-sector uniforms.
+            uMeshFieldOffset: { value: meshFieldOffset.clone() },
             diffuse: { value: new Color(shader.diffuse) },
             roughness: { value: shader.roughness },
             metalness: { value: shader.metalness },
@@ -379,7 +412,6 @@ export class MorphMesh extends THREE.Group {
             cameraDensDepth: { value: shader.cameraDensDepth },
             cameraDensSize: { value: shader.cameraDensSize },
             cameraRad: { value: shader.cameraRad },
-            cameraPos: { value: new Vector3() },
             target: { value: new Vector3() },
             uDistortionFrequency: { value: shader.uDistortionFrequency },
             uDistortionStrength: { value: shader.uDistortionStrength },
@@ -391,7 +423,8 @@ export class MorphMesh extends THREE.Group {
 
         return new ShaderMaterial({
             lights: true,
-            side: THREE.DoubleSide,
+            // Terrain смотрят сверху; FrontSide экономит растеризацию обратных граней.
+            side: shader.doubleSide !== false ? THREE.DoubleSide : THREE.FrontSide,
             wireframe: this._getSurfaceDisplayMode() === "wireframe",
             transparent: opacity < 1,
             opacity,
@@ -465,6 +498,7 @@ vec2 getSurfaceNormalStep() {
         return [
             this._getSurfaceDisplayMode(),
             this._getSurfaceOpacity().toFixed(6),
+            shader.doubleSide !== false ? "ds" : "fs",
             shader.diffuse,
             shader.roughness.toFixed(6),
             shader.metalness.toFixed(6),
@@ -488,7 +522,12 @@ vec2 getSurfaceNormalStep() {
         const wireframe = displayMode === "wireframe";
         const transparent = opacity < 1;
         const depthWrite = opacity >= 1;
+        const side = this.config.shaderMat.doubleSide !== false ? THREE.DoubleSide : THREE.FrontSide;
         this._forEachSurfaceMaterial(material => {
+            // side — рендер-стейт, перекомпиляция шейдера не требуется.
+            if (material.side !== side) {
+                material.side = side;
+            }
             if (material.wireframe !== wireframe) {
                 material.wireframe = wireframe;
                 material.needsUpdate = true;
@@ -654,9 +693,8 @@ vec2 getSurfaceNormalStep() {
         const prevSpeed = speedVec.clone();
         speedVec.set((dx / len) * mag, (dz / len) * mag);
         this._preserveFieldPhaseOnSpeedChange(prevSpeed, speedVec, this.worldField.time);
-        this._forEachSurfaceMaterial(material => {
-            material.uniforms.speed.value.copy(speedVec);
-        });
+        // speed — общий uniform-объект всех секторов.
+        this._ensureSharedFieldUniforms().speed.value.copy(speedVec);
     }
 
     syncFieldState(time = this.worldField.time) {
@@ -669,7 +707,25 @@ vec2 getSurfaceNormalStep() {
 
         this._ensureSurfaceLayout();
         this.worldField.updateSurfaceTexture();
-        this._forEachSurfaceMaterial(material => this.worldField.bindMaterialUniforms(material));
+        // Uniform-объекты общие для всех секторов — бинд один, а не ch_size² раз.
+        this.worldField.bindMaterialUniforms(this._ensureSharedFieldUniforms());
+    }
+
+    // Лёгкий пер-кадровый sync поля для CPU-клиентов (Hero и др.):
+    // обновляет мир и surface texture, но НЕ трогает материалы —
+    // их всё равно биндит prepareFrameState перед рендером в этом же кадре.
+    // Выбор времени совпадает с prepareFrameState, чтобы Hero читал
+    // ровно тот мир, который будет нарисован.
+    prepareFieldState(elapsed: number) {
+        const time = this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : elapsed;
+        this._syncWorldFieldState(time);
+        if (!this.config.enable) {
+            this.worldField.disposeSurfaceTexture();
+            return;
+        }
+
+        this._ensureSurfaceLayout();
+        this.worldField.updateSurfaceTexture();
     }
 
     getFieldShiftWorld(mult = 1): Vector3 {
@@ -702,11 +758,33 @@ vec2 getSurfaceNormalStep() {
         this._ensureSurfaceLayout();
         this._applyShaderConfigToMaterials();
         this._setMeshesVisible(true);
+        this._syncSectorBounds();
         this.worldField.updateSurfaceTexture();
-        this._forEachSurfaceMaterial(material => {
-            this.worldField.bindMaterialUniforms(material);
-            material.uniforms.cameraPos.value.copy(this.tmpCameraPos);
+        // Один бинд в общие uniform-объекты вместо цикла по ch_size² материалам.
+        const shared = this._ensureSharedFieldUniforms();
+        this.worldField.bindMaterialUniforms(shared);
+        shared.cameraPos.value.copy(this.tmpCameraPos);
+    }
+
+    // Phase 2c: bounding volume секторов считается по плоской геометрии (Y=0),
+    // а displacement живёт в вершинном шейдере — у краёв фрустума сектора
+    // отсекались раньше времени. Расширяем Y-границы на амплитуду поля.
+    private _boundsStateKey = "";
+    private _syncSectorBounds() {
+        const amplitude = Math.abs(Number(this.config.shaderMat.amplitude) || 0);
+        const nextKey = `${amplitude.toFixed(6)}|${this._surfaceStateKey}`;
+        if (nextKey === this._boundsStateKey) return;
+
+        const pad = 0.5;
+        this._surfaceMeshes.forEach(mesh => {
+            const geometry = mesh.geometry;
+            if (!geometry.boundingBox) geometry.computeBoundingBox();
+            geometry.boundingBox.min.y = -amplitude - pad;
+            geometry.boundingBox.max.y = amplitude + pad;
+            if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+            geometry.boundingBox.getBoundingSphere(geometry.boundingSphere);
         });
+        this._boundsStateKey = nextKey;
     }
 
     draw(renderer: THREE.WebGLRenderer, elapsed: number, hero: MorphMeshHeroLike, camera: Camera) {
@@ -799,6 +877,7 @@ vec2 getSurfaceNormalStep() {
             },
         }).on('change', updateMaterialOnly);
         displayFolder.addInput(this.config.shaderMat, 'opacity', { label: 'opacity', min: 0, max: 1, step: 0.01 }).on('change', updateMaterialOnly);
+        displayFolder.addInput(this.config.shaderMat, 'doubleSide', { label: 'double side' }).on('change', updateMaterialOnly);
         addConfigDescriptionList({
             folder: displayFolder,
             expanded: false,

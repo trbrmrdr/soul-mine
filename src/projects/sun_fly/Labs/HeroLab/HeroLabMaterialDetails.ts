@@ -33,6 +33,7 @@ export interface HeroLabMaterialDetails {
     detach(): void;
     dispose(): void;
     refresh(save?: boolean): void;
+    update?(delta: number, elapsed: number): void;
     makePatch(): unknown;
 }
 
@@ -47,6 +48,18 @@ type MaterialTarget<Layer extends string> = {
 
 type WhaleLayer = "body" | "eyes" | "tongue" | "baleen";
 type JellyfishLayer = "skin_in" | "skin_out" | "heart" | "appendage" | "shell";
+type JellyfishShaderMotionConfig = {
+    enabled: boolean;
+    speed: number;
+    glowMin: number;
+    glowMax: number;
+    ridgeMin: number;
+    ridgeMax: number;
+    sparkleMin: number;
+    sparkleMax: number;
+    chromaticMin: number;
+    chromaticMax: number;
+};
 
 export function createHeroLabMaterialDetails(asset: HeroLabAssetProfile): HeroLabMaterialDetails {
     if (asset.id === "bird") return new BirdHeroLabMaterialDetails();
@@ -649,6 +662,7 @@ type JellyfishMaterialDetailsConfig = {
         iridescence: number;
         debugMode: JellyfishLookDebugMode;
     };
+    motion: JellyfishShaderMotionConfig;
     glass: {
         enabled: boolean;
         opacity: number;
@@ -689,6 +703,29 @@ type JellyfishMaterialDetailsConfig = {
     };
 };
 
+type JellyfishShaderPatchConfig = {
+    layer: JellyfishLayer;
+    rim: number;
+    sparkle: number;
+    specular: number;
+    fakeTransmission: number;
+    rimWidth: number;
+    wetEdge: number;
+    rimColor: string;
+    innerColor: string;
+    sparkleColor: string;
+    effectStrength: number;
+    innerGlow: number;
+    ridgeGlow: number;
+    chromatic: number;
+    alphaEdge: number;
+    lightResponse: number;
+    rimSharpness: number;
+    iridescence: number;
+    debugMode: JellyfishLookDebugMode;
+    motion: JellyfishShaderMotionConfig;
+};
+
 const JELLYFISH_STORAGE_KEY = "hero_lab_jellyfish_material_details_config";
 const JELLYFISH_DEFAULT_CONFIG: JellyfishMaterialDetailsConfig = {
     enabled: true,
@@ -707,6 +744,18 @@ const JELLYFISH_DEFAULT_CONFIG: JellyfishMaterialDetailsConfig = {
         rimSharpness: 0.78,
         iridescence: 0.62,
         debugMode: "production",
+    },
+    motion: {
+        enabled: true,
+        speed: 0.72,
+        glowMin: 0.72,
+        glowMax: 1.35,
+        ridgeMin: 0.55,
+        ridgeMax: 1.75,
+        sparkleMin: 0.25,
+        sparkleMax: 2.4,
+        chromaticMin: 0.65,
+        chromaticMax: 1.45,
     },
     glass: {
         enabled: true,
@@ -967,13 +1016,21 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
         const onChange = () => {
             this.config.preset = "custom";
             this.refresh(true);
-            options.gui?.refresh?.();
         };
         const onLookChange = () => {
             this.config.preset = "custom";
             this.config.look.preset = "custom";
+            this._commitLiveConfig(true);
+        };
+        const onDebugModeChange = () => {
+            this.config.preset = "custom";
+            this.config.look.preset = "custom";
             this.refresh(true);
-            options.gui?.refresh?.();
+        };
+        const onMotionChange = () => {
+            this.config.preset = "custom";
+            this.config.look.preset = "custom";
+            this._commitLiveConfig(true);
         };
         const bindInput = (
             folderApi: FolderApi,
@@ -1026,7 +1083,31 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
         bindInput(look, this.config.look, "iridescence", { label: "iridescence", min: 0, max: 3, step: 0.01 }, onLookChange);
         bindInput(look, this.config.look, "chromatic", { label: "chromatic", min: 0, max: 2, step: 0.005 }, onLookChange);
         bindInput(look, this.config.look, "alphaEdge", { label: "edge alpha", min: 0, max: 1, step: 0.005 }, onLookChange);
-        addJellyfishDebugModeSelect(look, this.config, onLookChange);
+        addJellyfishDebugModeSelect(look, this.config, onDebugModeChange);
+
+        const motion = look.addFolder({ title: "Shader Motion", expanded: false });
+        addConfigResetButton({
+            folder: motion,
+            target: this.config.motion as unknown as Record<string, any>,
+            getDefaults: () => cloneConfig(JELLYFISH_DEFAULT_CONFIG.motion) as unknown as Record<string, any>,
+            tooltip: "Reset jellyfish shader motion ranges",
+            onReset: () => {
+                this.config.preset = "custom";
+                this.config.look.preset = "custom";
+                this._commitLiveConfig(true);
+                options.gui?.refresh?.();
+            },
+        });
+        bindInput(motion, this.config.motion as unknown as Record<string, any>, "enabled", { label: "enabled" }, onMotionChange);
+        bindInput(motion, this.config.motion as unknown as Record<string, any>, "speed", { label: "speed", min: 0, max: 5, step: 0.01 }, onMotionChange);
+        bindInput(motion, this.config.motion as unknown as Record<string, any>, "glowMin", { label: "glow from", min: 0, max: 3, step: 0.01 }, onMotionChange);
+        bindInput(motion, this.config.motion as unknown as Record<string, any>, "glowMax", { label: "glow to", min: 0, max: 3, step: 0.01 }, onMotionChange);
+        bindInput(motion, this.config.motion as unknown as Record<string, any>, "ridgeMin", { label: "ridge from", min: 0, max: 3, step: 0.01 }, onMotionChange);
+        bindInput(motion, this.config.motion as unknown as Record<string, any>, "ridgeMax", { label: "ridge to", min: 0, max: 3, step: 0.01 }, onMotionChange);
+        bindInput(motion, this.config.motion as unknown as Record<string, any>, "sparkleMin", { label: "sparkle from", min: 0, max: 4, step: 0.01 }, onMotionChange);
+        bindInput(motion, this.config.motion as unknown as Record<string, any>, "sparkleMax", { label: "sparkle to", min: 0, max: 4, step: 0.01 }, onMotionChange);
+        bindInput(motion, this.config.motion as unknown as Record<string, any>, "chromaticMin", { label: "chroma from", min: 0, max: 3, step: 0.01 }, onMotionChange);
+        bindInput(motion, this.config.motion as unknown as Record<string, any>, "chromaticMax", { label: "chroma to", min: 0, max: 3, step: 0.01 }, onMotionChange);
 
         const glass = folder.addFolder({ title: "Glass / Wet Rim", expanded: true });
         addConfigResetButton({
@@ -1163,6 +1244,16 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
         this._afterRefresh?.();
     }
 
+    update(_delta: number, elapsed: number) {
+        this._runtimeMaterials.forEach((material) => {
+            const userData = (material as any).userData;
+            userData?.heroLabJellyUpdateUniforms?.(elapsed, this.config);
+            if (userData?.heroLabReferenceOverlay) {
+                updateJellyfishOverlayMaterial(material, elapsed, this.config);
+            }
+        });
+    }
+
     makePatch() {
         return {
             profile: "jellyfish",
@@ -1224,28 +1315,16 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
         }
 
         markProfileMaterial(material);
-        patchJellyfishSurface(material, {
-            rim: layer === "heart" ? this.config.glass.rim * 0.25 : this.config.glass.rim,
-            sparkle: this._sparkleForLayer(layer),
-            specular: layer === "appendage" ? this.config.appendage.specular : this.config.glass.specular,
-            fakeTransmission: layer === "heart" ? 0 : this.config.glass.transmission,
-            rimWidth: this.config.glass.thickness,
-            wetEdge: layer === "heart" ? this.config.glass.clearcoat * 0.2 : this.config.glass.clearcoat,
-            rimColor: this.config.look.rimColor,
-            innerColor: this.config.look.innerColor,
-            sparkleColor: this.config.look.sparkleColor,
-            effectStrength: this.config.look.effectStrength,
-            innerGlow: layer === "heart" ? this.config.look.innerGlow * 0.18 : this.config.look.innerGlow,
-            ridgeGlow: layer === "heart" ? this.config.look.ridgeGlow * 0.18 : layer === "appendage" ? this.config.look.ridgeGlow * 0.42 : this.config.look.ridgeGlow,
-            chromatic: layer === "appendage" ? this.config.look.chromatic * 0.4 : this.config.look.chromatic,
-            alphaEdge: layer === "heart" ? 0 : this.config.look.alphaEdge,
-            lightResponse: layer === "heart" ? this.config.look.lightResponse * 0.18 : this.config.look.lightResponse,
-            rimSharpness: this.config.look.rimSharpness,
-            iridescence: layer === "heart" ? this.config.look.iridescence * 0.15 : this.config.look.iridescence,
-            debugMode: layer === "heart" ? "production" : this.config.look.debugMode,
-        });
+        patchJellyfishSurface(material, resolveJellyfishShaderPatchConfig(this.config, layer));
         material.needsUpdate = true;
         return material;
+    }
+
+    private _commitLiveConfig(save = true) {
+        normalizeJellyfishConfig(this.config);
+        this._syncRuntime(this.config.preset);
+        if (save) this._save();
+        this._afterRefresh?.();
     }
 
     private _applyPreset(preset: DetailPreset) {
@@ -1348,13 +1427,6 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
         return this.config.glass.alphaTest * 0.5;
     }
 
-    private _sparkleForLayer(layer: JellyfishLayer) {
-        if (layer === "heart") return this.config.glass.sparkle * 0.16;
-        if (layer === "appendage") return this.config.glass.sparkle * 0.16;
-        if (layer === "skin_in") return this.config.glass.sparkle * 0.55;
-        return this.config.glass.sparkle;
-    }
-
     private _restoreTargets() {
         this._targets.forEach((target) => {
             this._removeDebugOverlay(target);
@@ -1424,8 +1496,11 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
     private _makeShaderKey() {
         const look = this.config.look;
         const glass = this.config.glass;
+        const motion = this.config.motion;
         return [
             look.debugMode,
+            motion.enabled ? "motion" : "still",
+            roundKey(motion.speed),
             look.rimColor,
             look.innerColor,
             look.sparkleColor,
@@ -1443,6 +1518,12 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
             roundKey(glass.transmission),
             roundKey(glass.thickness),
             roundKey(glass.clearcoat),
+            roundKey(motion.glowMin),
+            roundKey(motion.glowMax),
+            roundKey(motion.ridgeMin),
+            roundKey(motion.ridgeMax),
+            roundKey(motion.sparkleMin),
+            roundKey(motion.sparkleMax),
         ].join("|");
     }
 
@@ -1484,6 +1565,40 @@ function jellyfishLayerPolygonOffset(layer: JellyfishLayer) {
     return { factor: 0, units: 0 };
 }
 
+function resolveJellyfishShaderPatchConfig(
+    config: JellyfishMaterialDetailsConfig,
+    layer: JellyfishLayer,
+): JellyfishShaderPatchConfig {
+    const heart = layer === "heart";
+    const appendage = layer === "appendage";
+    return {
+        layer,
+        rim: heart ? config.glass.rim * 0.25 : config.glass.rim,
+        sparkle: heart || appendage
+            ? config.glass.sparkle * 0.16
+            : layer === "skin_in"
+                ? config.glass.sparkle * 0.55
+                : config.glass.sparkle,
+        specular: appendage ? config.appendage.specular : config.glass.specular,
+        fakeTransmission: heart ? 0 : config.glass.transmission,
+        rimWidth: config.glass.thickness,
+        wetEdge: heart ? config.glass.clearcoat * 0.2 : config.glass.clearcoat,
+        rimColor: config.look.rimColor,
+        innerColor: config.look.innerColor,
+        sparkleColor: config.look.sparkleColor,
+        effectStrength: config.look.effectStrength,
+        innerGlow: heart ? config.look.innerGlow * 0.18 : config.look.innerGlow,
+        ridgeGlow: heart ? config.look.ridgeGlow * 0.18 : appendage ? config.look.ridgeGlow * 0.42 : config.look.ridgeGlow,
+        chromatic: appendage ? config.look.chromatic * 0.4 : config.look.chromatic,
+        alphaEdge: heart ? 0 : config.look.alphaEdge,
+        lightResponse: heart ? config.look.lightResponse * 0.18 : config.look.lightResponse,
+        rimSharpness: config.look.rimSharpness,
+        iridescence: heart ? config.look.iridescence * 0.15 : config.look.iridescence,
+        debugMode: heart ? "production" : config.look.debugMode,
+        motion: normalizeJellyfishMotionConfig(config.motion),
+    };
+}
+
 function createJellyfishOverlayMaterial(
     mode: JellyfishLookDebugMode,
     config: JellyfishMaterialDetailsConfig,
@@ -1517,7 +1632,41 @@ function createJellyfishOverlayMaterial(
     material.polygonOffsetFactor = -4;
     material.polygonOffsetUnits = -4;
     material.userData.heroLabReferenceOverlay = mode;
+    material.userData.heroLabReferenceBaseOpacity = opacity;
+    material.userData.heroLabReferenceLayer = layer;
     return material;
+}
+
+function updateJellyfishOverlayMaterial(
+    material: THREE.Material,
+    elapsed: number,
+    config: JellyfishMaterialDetailsConfig,
+) {
+    const mat = material as THREE.MeshBasicMaterial;
+    const userData = mat.userData || {};
+    const mode = userData.heroLabReferenceOverlay as JellyfishLookDebugMode | undefined;
+    if (!mode) return;
+
+    const motion = normalizeJellyfishMotionConfig(config.motion);
+    const speed = motion.enabled ? motion.speed : 0;
+    const pulse = speed > 0
+        ? 0.5 + 0.5 * Math.sin(elapsed * speed * 2.7)
+        : 1;
+    const sparklePulse = speed > 0
+        ? 0.5 + 0.5 * Math.sin(elapsed * speed * 8.5 + 1.7)
+        : 1;
+    const opacityK =
+        mode === "sparkle" ? lerp(motion.sparkleMin, motion.sparkleMax, sparklePulse) :
+            mode === "ridge" ? lerp(motion.ridgeMin, motion.ridgeMax, pulse) :
+                lerp(motion.glowMin, motion.glowMax, pulse);
+    const baseOpacity = Number(userData.heroLabReferenceBaseOpacity ?? mat.opacity ?? 0.2);
+    mat.opacity = Math.max(0.02, Math.min(0.95, baseOpacity * opacityK));
+    const color = mode === "sparkle"
+        ? config.look.sparkleColor
+        : mode === "ridge"
+            ? config.look.innerColor
+            : config.look.rimColor;
+    mat.color.set(normalizeHex(color, JELLYFISH_DEFAULT_CONFIG.look.rimColor));
 }
 
 function clonePhysicalMaterial(source: THREE.Material, overrides: {
@@ -1638,26 +1787,7 @@ function cloneStandardMaterial(source: THREE.Material, overrides: {
     return material;
 }
 
-function patchJellyfishSurface(material: THREE.Material, config: {
-    rim: number;
-    sparkle: number;
-    specular: number;
-    fakeTransmission: number;
-    rimWidth: number;
-    wetEdge: number;
-    rimColor: string;
-    innerColor: string;
-    sparkleColor: string;
-    effectStrength: number;
-    innerGlow: number;
-    ridgeGlow: number;
-    chromatic: number;
-    alphaEdge: number;
-    lightResponse: number;
-    rimSharpness: number;
-    iridescence: number;
-    debugMode: JellyfishLookDebugMode;
-}) {
+function patchJellyfishSurface(material: THREE.Material, config: JellyfishShaderPatchConfig) {
     const mat = material as any;
     const baseCompile = mat.userData?.heroLabJellyBaseOnBeforeCompile || material.onBeforeCompile;
     const baseKey = mat.userData?.heroLabJellyBaseProgramKey || material.customProgramCacheKey;
@@ -1665,31 +1795,84 @@ function patchJellyfishSurface(material: THREE.Material, config: {
     mat.userData.heroLabJellyBaseOnBeforeCompile = baseCompile;
     mat.userData.heroLabJellyBaseProgramKey = baseKey;
 
-    const rimColor = new THREE.Color(normalizeHex(config.rimColor, JELLYFISH_DEFAULT_CONFIG.look.rimColor));
-    const innerColor = new THREE.Color(normalizeHex(config.innerColor, JELLYFISH_DEFAULT_CONFIG.look.innerColor));
-    const sparkleColor = new THREE.Color(normalizeHex(config.sparkleColor, JELLYFISH_DEFAULT_CONFIG.look.sparkleColor));
-    const debugMode = jellyfishDebugModeValue(config.debugMode);
-    const patchKey = `jelly:${config.debugMode}:${config.rim}:${config.sparkle}:${config.specular}:${config.fakeTransmission}:${config.rimWidth}:${config.wetEdge}:${rimColor.getHexString()}:${innerColor.getHexString()}:${sparkleColor.getHexString()}:${config.effectStrength}:${config.innerGlow}:${config.ridgeGlow}:${config.chromatic}:${config.alphaEdge}:${config.lightResponse}:${config.rimSharpness}:${config.iridescence}`;
+    const patchKey = `jelly:${config.layer}:${config.debugMode}`;
     mat.userData.heroLabJellyPatchKey = patchKey;
+    mat.userData.heroLabJellyLayer = config.layer;
+
+    const syncUniforms = (
+        uniforms: Record<string, any>,
+        elapsed = 0,
+        liveConfig?: JellyfishMaterialDetailsConfig,
+    ) => {
+        const source = liveConfig
+            ? resolveJellyfishShaderPatchConfig(liveConfig, config.layer)
+            : config;
+        const motion = normalizeJellyfishMotionConfig(source.motion);
+        uniforms.heroLabJellyRim.value = source.rim;
+        uniforms.heroLabJellySparkle.value = source.sparkle;
+        uniforms.heroLabJellySpecular.value = source.specular;
+        uniforms.heroLabJellyFakeTransmission.value = source.fakeTransmission;
+        uniforms.heroLabJellyRimWidth.value = source.rimWidth;
+        uniforms.heroLabJellyWetEdge.value = source.wetEdge;
+        uniforms.heroLabJellyRimColor.value.set(normalizeHex(source.rimColor, JELLYFISH_DEFAULT_CONFIG.look.rimColor));
+        uniforms.heroLabJellyInnerColor.value.set(normalizeHex(source.innerColor, JELLYFISH_DEFAULT_CONFIG.look.innerColor));
+        uniforms.heroLabJellySparkleColor.value.set(normalizeHex(source.sparkleColor, JELLYFISH_DEFAULT_CONFIG.look.sparkleColor));
+        uniforms.heroLabJellyEffectStrength.value = source.effectStrength;
+        uniforms.heroLabJellyInnerGlow.value = source.innerGlow;
+        uniforms.heroLabJellyRidgeGlow.value = source.ridgeGlow;
+        uniforms.heroLabJellyChromatic.value = source.chromatic;
+        uniforms.heroLabJellyAlphaEdge.value = source.alphaEdge;
+        uniforms.heroLabJellyLightResponse.value = source.lightResponse;
+        uniforms.heroLabJellyRimSharpness.value = source.rimSharpness;
+        uniforms.heroLabJellyIridescence.value = source.iridescence;
+        uniforms.heroLabJellyDebugMode.value = jellyfishDebugModeValue(source.debugMode);
+        uniforms.heroLabJellyTime.value = elapsed;
+        uniforms.heroLabJellyMotionEnabled.value = motion.enabled ? 1 : 0;
+        uniforms.heroLabJellyMotionSpeed.value = motion.speed;
+        uniforms.heroLabJellyGlowMin.value = motion.glowMin;
+        uniforms.heroLabJellyGlowMax.value = motion.glowMax;
+        uniforms.heroLabJellyRidgeMin.value = motion.ridgeMin;
+        uniforms.heroLabJellyRidgeMax.value = motion.ridgeMax;
+        uniforms.heroLabJellySparkleMin.value = motion.sparkleMin;
+        uniforms.heroLabJellySparkleMax.value = motion.sparkleMax;
+        uniforms.heroLabJellyChromaticMin.value = motion.chromaticMin;
+        uniforms.heroLabJellyChromaticMax.value = motion.chromaticMax;
+    };
+
     material.onBeforeCompile = (shader, renderer) => {
-        shader.uniforms.heroLabJellyRim = { value: config.rim };
-        shader.uniforms.heroLabJellySparkle = { value: config.sparkle };
-        shader.uniforms.heroLabJellySpecular = { value: config.specular };
-        shader.uniforms.heroLabJellyFakeTransmission = { value: config.fakeTransmission };
-        shader.uniforms.heroLabJellyRimWidth = { value: config.rimWidth };
-        shader.uniforms.heroLabJellyWetEdge = { value: config.wetEdge };
-        shader.uniforms.heroLabJellyRimColor = { value: rimColor };
-        shader.uniforms.heroLabJellyInnerColor = { value: innerColor };
-        shader.uniforms.heroLabJellySparkleColor = { value: sparkleColor };
-        shader.uniforms.heroLabJellyEffectStrength = { value: config.effectStrength };
-        shader.uniforms.heroLabJellyInnerGlow = { value: config.innerGlow };
-        shader.uniforms.heroLabJellyRidgeGlow = { value: config.ridgeGlow };
-        shader.uniforms.heroLabJellyChromatic = { value: config.chromatic };
-        shader.uniforms.heroLabJellyAlphaEdge = { value: config.alphaEdge };
-        shader.uniforms.heroLabJellyLightResponse = { value: config.lightResponse };
-        shader.uniforms.heroLabJellyRimSharpness = { value: config.rimSharpness };
-        shader.uniforms.heroLabJellyIridescence = { value: config.iridescence };
-        shader.uniforms.heroLabJellyDebugMode = { value: debugMode };
+        shader.uniforms.heroLabJellyRim = { value: 0 };
+        shader.uniforms.heroLabJellySparkle = { value: 0 };
+        shader.uniforms.heroLabJellySpecular = { value: 0 };
+        shader.uniforms.heroLabJellyFakeTransmission = { value: 0 };
+        shader.uniforms.heroLabJellyRimWidth = { value: 0 };
+        shader.uniforms.heroLabJellyWetEdge = { value: 0 };
+        shader.uniforms.heroLabJellyRimColor = { value: new THREE.Color() };
+        shader.uniforms.heroLabJellyInnerColor = { value: new THREE.Color() };
+        shader.uniforms.heroLabJellySparkleColor = { value: new THREE.Color() };
+        shader.uniforms.heroLabJellyEffectStrength = { value: 0 };
+        shader.uniforms.heroLabJellyInnerGlow = { value: 0 };
+        shader.uniforms.heroLabJellyRidgeGlow = { value: 0 };
+        shader.uniforms.heroLabJellyChromatic = { value: 0 };
+        shader.uniforms.heroLabJellyAlphaEdge = { value: 0 };
+        shader.uniforms.heroLabJellyLightResponse = { value: 0 };
+        shader.uniforms.heroLabJellyRimSharpness = { value: 1 };
+        shader.uniforms.heroLabJellyIridescence = { value: 0 };
+        shader.uniforms.heroLabJellyDebugMode = { value: 0 };
+        shader.uniforms.heroLabJellyTime = { value: 0 };
+        shader.uniforms.heroLabJellyMotionEnabled = { value: 0 };
+        shader.uniforms.heroLabJellyMotionSpeed = { value: 0 };
+        shader.uniforms.heroLabJellyGlowMin = { value: 1 };
+        shader.uniforms.heroLabJellyGlowMax = { value: 1 };
+        shader.uniforms.heroLabJellyRidgeMin = { value: 1 };
+        shader.uniforms.heroLabJellyRidgeMax = { value: 1 };
+        shader.uniforms.heroLabJellySparkleMin = { value: 1 };
+        shader.uniforms.heroLabJellySparkleMax = { value: 1 };
+        shader.uniforms.heroLabJellyChromaticMin = { value: 1 };
+        shader.uniforms.heroLabJellyChromaticMax = { value: 1 };
+        syncUniforms(shader.uniforms);
+        mat.userData.heroLabJellyUpdateUniforms = (elapsed: number, liveConfig?: JellyfishMaterialDetailsConfig) => {
+            syncUniforms(shader.uniforms, elapsed, liveConfig);
+        };
         shader.fragmentShader = shader.fragmentShader.replace(
             "#include <map_pars_fragment>",
             `
@@ -1712,6 +1895,17 @@ function patchJellyfishSurface(material: THREE.Material, config: {
             uniform float heroLabJellyRimSharpness;
             uniform float heroLabJellyIridescence;
             uniform float heroLabJellyDebugMode;
+            uniform float heroLabJellyTime;
+            uniform float heroLabJellyMotionEnabled;
+            uniform float heroLabJellyMotionSpeed;
+            uniform float heroLabJellyGlowMin;
+            uniform float heroLabJellyGlowMax;
+            uniform float heroLabJellyRidgeMin;
+            uniform float heroLabJellyRidgeMax;
+            uniform float heroLabJellySparkleMin;
+            uniform float heroLabJellySparkleMax;
+            uniform float heroLabJellyChromaticMin;
+            uniform float heroLabJellyChromaticMax;
             `,
         );
         shader.fragmentShader = shader.fragmentShader.replace(
@@ -1726,21 +1920,29 @@ function patchJellyfishSurface(material: THREE.Material, config: {
             float heroLabRidge = 0.0;
             float heroLabMapLum = 0.0;
             float heroLabUvSpark = 0.0;
+            float heroLabMotionWave = 0.5 + 0.5 * sin(heroLabJellyTime * heroLabJellyMotionSpeed * 2.7 + heroLabFacing * 5.0);
+            float heroLabMotionRidge = 0.5 + 0.5 * sin(heroLabJellyTime * heroLabJellyMotionSpeed * 1.65 + heroLabFacing * 8.0 + 1.4);
+            float heroLabMotionSparkle = 0.5 + 0.5 * sin(heroLabJellyTime * heroLabJellyMotionSpeed * 8.5 + heroLabFacing * 3.0 + 2.1);
+            float heroLabMotionEnabled = step(0.5, heroLabJellyMotionEnabled);
+            float heroLabGlowK = mix(1.0, mix(heroLabJellyGlowMin, heroLabJellyGlowMax, heroLabMotionWave), heroLabMotionEnabled);
+            float heroLabRidgeK = mix(1.0, mix(heroLabJellyRidgeMin, heroLabJellyRidgeMax, heroLabMotionRidge), heroLabMotionEnabled);
+            float heroLabSparkleK = mix(1.0, mix(heroLabJellySparkleMin, heroLabJellySparkleMax, heroLabMotionSparkle), heroLabMotionEnabled);
+            float heroLabChromaticK = mix(1.0, mix(heroLabJellyChromaticMin, heroLabJellyChromaticMax, heroLabMotionWave), heroLabMotionEnabled);
             #ifdef USE_MAP
                 vec2 heroLabUv = vMapUv;
                 vec3 heroLabMapColor = texture2D(map, heroLabUv).rgb;
                 heroLabMapLum = dot(heroLabMapColor, vec3(0.299, 0.587, 0.114));
                 float heroLabWaveA = sin(heroLabUv.x * 46.0 + heroLabUv.y * 11.0);
-                float heroLabWaveB = sin(heroLabUv.y * 39.0 - heroLabUv.x * 8.0);
-                float heroLabWaveC = sin(dot(heroLabUv, vec2(31.0, 43.0)));
+                float heroLabWaveB = sin(heroLabUv.y * 39.0 - heroLabUv.x * 8.0 + heroLabJellyTime * heroLabJellyMotionSpeed * 0.95 * heroLabMotionEnabled);
+                float heroLabWaveC = sin(dot(heroLabUv, vec2(31.0, 43.0)) + heroLabJellyTime * heroLabJellyMotionSpeed * 2.15 * heroLabMotionEnabled);
                 float heroLabCellHash = fract(sin(dot(floor(heroLabUv * 160.0), vec2(12.9898, 78.233))) * 43758.5453);
                 float heroLabFilament = smoothstep(0.9, 1.0, heroLabWaveA * heroLabWaveB * 0.5 + 0.5);
                 float heroLabFine = smoothstep(0.975, 1.0, heroLabWaveC * 0.5 + 0.5);
                 heroLabUvSpark = smoothstep(0.955, 0.998, heroLabCellHash) * (0.25 + heroLabHardEdge * 1.5);
-                heroLabRidge = smoothstep(0.22, 0.72, heroLabMapLum) * (0.35 + heroLabHardEdge * 1.4);
-                heroLabSpark = (heroLabFilament * 0.56 + heroLabFine * 0.26 + heroLabUvSpark * 1.15 + heroLabRidge * 0.72) * smoothstep(0.06, 1.0, heroLabEdge + 0.24);
+                heroLabRidge = smoothstep(0.22, 0.72, heroLabMapLum) * (0.35 + heroLabHardEdge * 1.4) * heroLabRidgeK;
+                heroLabSpark = (heroLabFilament * 0.56 + heroLabFine * 0.26 + heroLabUvSpark * 1.15 + heroLabRidge * 0.72) * smoothstep(0.06, 1.0, heroLabEdge + 0.24) * heroLabSparkleK;
             #endif
-            float heroLabScreenSpark = smoothstep(0.986, 0.999, fract(sin(dot(floor(gl_FragCoord.xy * 0.55), vec2(27.17, 43.31))) * 17321.123)) * heroLabHardEdge;
+            float heroLabScreenSpark = smoothstep(0.986, 0.999, fract(sin(dot(floor(gl_FragCoord.xy * 0.55 + heroLabJellyTime * heroLabJellyMotionSpeed * 8.0 * heroLabMotionEnabled), vec2(27.17, 43.31))) * 17321.123)) * heroLabHardEdge;
             heroLabSpark += heroLabScreenSpark;
             vec3 heroLabDirectLight = reflectedLight.directDiffuse + reflectedLight.directSpecular;
             float heroLabDirectLum = dot(heroLabDirectLight, vec3(0.299, 0.587, 0.114));
@@ -1749,14 +1951,14 @@ function patchJellyfishSurface(material: THREE.Material, config: {
             float heroLabIriBand = 0.5 + 0.5 * sin((1.0 - heroLabFacing) * 16.0 + heroLabMapLum * 9.0);
             vec3 heroLabIriColor = mix(heroLabJellyRimColor, heroLabJellyInnerColor, heroLabIriBand);
             vec3 heroLabChromaticTint = vec3(
-                heroLabHardEdge * heroLabJellyChromatic * 0.42,
-                heroLabRidge * heroLabJellyChromatic * 0.12,
-                heroLabHardEdge * heroLabJellyChromatic * 0.68
+                heroLabHardEdge * heroLabJellyChromatic * heroLabChromaticK * 0.42,
+                heroLabRidge * heroLabJellyChromatic * heroLabChromaticK * 0.12,
+                heroLabHardEdge * heroLabJellyChromatic * heroLabChromaticK * 0.68
             );
             vec3 heroLabLookLight = vec3(0.0);
-            heroLabLookLight += heroLabJellyInnerColor * heroLabSoftInner * heroLabJellyFakeTransmission * heroLabJellyInnerGlow * 0.62;
+            heroLabLookLight += heroLabJellyInnerColor * heroLabSoftInner * heroLabJellyFakeTransmission * heroLabJellyInnerGlow * heroLabGlowK * 0.62;
             heroLabLookLight += mix(heroLabJellyRimColor, heroLabIriColor, heroLabJellyIridescence) * heroLabHardEdge * heroLabLightBoost * (heroLabJellyRim + heroLabJellyWetEdge * 1.15);
-            heroLabLookLight += heroLabJellySparkleColor * (heroLabSpark * heroLabJellySparkle * heroLabJellySpecular + heroLabRidge * heroLabJellyRidgeGlow * 0.34) * heroLabLightBoost;
+            heroLabLookLight += heroLabJellySparkleColor * (heroLabSpark * heroLabJellySparkle * heroLabJellySpecular + heroLabRidge * heroLabJellyRidgeGlow * heroLabRidgeK * 0.34) * heroLabLightBoost;
             heroLabLookLight += heroLabChromaticTint * heroLabLightBoost;
             float heroLabEffect = clamp(heroLabJellyEffectStrength, 0.0, 10.0);
             vec3 heroLabDebugColor = vec3(0.0);
@@ -1773,7 +1975,7 @@ function patchJellyfishSurface(material: THREE.Material, config: {
             diffuseColor.rgb += heroLabIriColor * heroLabHardEdge * heroLabJellyIridescence * heroLabEffect * 0.18;
             diffuseColor.a = clamp(diffuseColor.a + heroLabHardEdge * heroLabJellyFakeTransmission * heroLabJellyAlphaEdge, 0.0, 1.0);
             #include <output_fragment>
-            gl_FragColor.rgb += heroLabJellyInnerColor * heroLabSoftInner * heroLabJellyInnerGlow * heroLabJellyFakeTransmission * (0.08 + heroLabEffect * 0.055);
+            gl_FragColor.rgb += heroLabJellyInnerColor * heroLabSoftInner * heroLabJellyInnerGlow * heroLabGlowK * heroLabJellyFakeTransmission * (0.08 + heroLabEffect * 0.055);
             gl_FragColor.rgb += mix(heroLabJellyRimColor, heroLabIriColor, heroLabJellyIridescence) * heroLabHardEdge * (heroLabJellyRim + heroLabJellyWetEdge) * (0.16 + heroLabEffect * 0.18);
             gl_FragColor.rgb += heroLabLookLight * (0.16 + heroLabEffect * 0.3);
             gl_FragColor.rgb += heroLabJellySparkleColor * heroLabSpark * heroLabJellySparkle * (0.35 + heroLabEffect * 0.55);
@@ -1953,6 +2155,10 @@ function roundKey(value: number) {
     return Number(Number(value).toFixed(3));
 }
 
+function lerp(a: number, b: number, t: number) {
+    return a + (b - a) * Math.max(0, Math.min(1, t));
+}
+
 function readTweakpaneChangeValue(ev: any, currentValue: any) {
     const value = ev && "value" in ev ? ev.value : undefined;
     if (value !== undefined) return value;
@@ -2035,6 +2241,7 @@ function normalizeJellyfishConfig(config: JellyfishMaterialDetailsConfig) {
     next.look.rimSharpness = clamp(next.look.rimSharpness, JELLYFISH_DEFAULT_CONFIG.look.rimSharpness, 0.1, 4);
     next.look.iridescence = clamp(next.look.iridescence, JELLYFISH_DEFAULT_CONFIG.look.iridescence, 0, 3);
     next.look.debugMode = normalizeJellyfishDebugMode(next.look.debugMode, JELLYFISH_DEFAULT_CONFIG.look.debugMode);
+    next.motion = normalizeJellyfishMotionConfig(next.motion);
     next.glass.enabled = next.glass.enabled !== false;
     next.glass.opacity = clamp(next.glass.opacity, JELLYFISH_DEFAULT_CONFIG.glass.opacity, 0, 1);
     next.glass.alphaTest = clamp(next.glass.alphaTest, JELLYFISH_DEFAULT_CONFIG.glass.alphaTest, 0, 0.5);
@@ -2091,6 +2298,25 @@ function normalizeJellyfishDebugMode(value: unknown, fallback: JellyfishLookDebu
         || value === "overdrive"
         ? value
         : fallback;
+}
+
+function normalizeJellyfishMotionConfig(source: Partial<JellyfishShaderMotionConfig> | undefined | null): JellyfishShaderMotionConfig {
+    const def = JELLYFISH_DEFAULT_CONFIG.motion;
+    const next = {
+        ...def,
+        ...(source && typeof source === "object" ? source : {}),
+    };
+    next.enabled = next.enabled !== false;
+    next.speed = clamp(next.speed, def.speed, 0, 5);
+    next.glowMin = clamp(next.glowMin, def.glowMin, 0, 3);
+    next.glowMax = clamp(next.glowMax, def.glowMax, 0, 3);
+    next.ridgeMin = clamp(next.ridgeMin, def.ridgeMin, 0, 3);
+    next.ridgeMax = clamp(next.ridgeMax, def.ridgeMax, 0, 3);
+    next.sparkleMin = clamp(next.sparkleMin, def.sparkleMin, 0, 4);
+    next.sparkleMax = clamp(next.sparkleMax, def.sparkleMax, 0, 4);
+    next.chromaticMin = clamp(next.chromaticMin, def.chromaticMin, 0, 3);
+    next.chromaticMax = clamp(next.chromaticMax, def.chromaticMax, 0, 3);
+    return next;
 }
 
 function cloneConfig<T>(value: T): T {

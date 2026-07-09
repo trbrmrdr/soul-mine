@@ -220,6 +220,7 @@ export class WorldField {
 
     updateSurfaceTexture() {
         const windowSize = windowModeToSize(this.chunkConfig.ch_size);
+        this._guardSurfaceTextureBudget(windowSize);
         const chunkResolution = Math.max(8, Math.floor(this.chunkConfig.chunkResolution));
         const resolution = Math.max(1, windowSize * chunkResolution);
         const size = Math.max(1, windowSize * this.chunkConfig.chunkSize);
@@ -322,6 +323,31 @@ export class WorldField {
         perfMonitor.gauge("surface_tex_kb", dataLength / 1024);
         perfMonitor.gauge("surface_tex_ms", performance.now() - rebuildStart);
         return this.heightTexture;
+    }
+
+    // Phase 2e: размер surface texture раньше не был ограничен — GUI-max
+    // (ch_size=31, chunkResolution=512) давал текстуру ~15873² ≈ 1 GB.
+    // Клампим chunkResolution так, чтобы сторона текстуры не превышала бюджет;
+    // мутация конфига консистентна с normalizeChSize при загрузке.
+    private static readonly MAX_SURFACE_TEXTURE_RESOLUTION = 2048;
+    private _surfaceBudgetWarnedKey = "";
+    private _guardSurfaceTextureBudget(windowSize: number) {
+        const requested = Math.max(8, Math.floor(this.chunkConfig.chunkResolution));
+        const maxChunkResolution = Math.max(8, Math.floor(WorldField.MAX_SURFACE_TEXTURE_RESOLUTION / Math.max(1, windowSize)));
+        if (requested <= maxChunkResolution) return;
+
+        const warnKey = `${windowSize}|${requested}`;
+        if (this._surfaceBudgetWarnedKey !== warnKey) {
+            this._surfaceBudgetWarnedKey = warnKey;
+            console.warn("[WorldField][surface_texture_budget]", {
+                requestedChunkResolution: requested,
+                clampedChunkResolution: maxChunkResolution,
+                windowSize,
+                maxTextureResolution: WorldField.MAX_SURFACE_TEXTURE_RESOLUTION,
+                reason: "windowSize * chunkResolution exceeds surface texture budget; chunkResolution clamped",
+            });
+        }
+        this.chunkConfig.chunkResolution = maxChunkResolution;
     }
 
     getChunkAtField(fieldX: number, fieldZ: number) {

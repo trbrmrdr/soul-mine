@@ -6,12 +6,8 @@ export const HERO_LAB_SCENE_INFO: ConfigDescriptionItem[] = [
         desc: "Выбирает asset для проверки. Character entries читают production CharacterProfile; creature entries нужны для медуз и других моделей без игрового профиля.",
     },
     {
-        name: "fit",
-        desc: "Подгоняет камеру под текущие bounds модели после mount scale/rotation/position.",
-    },
-    {
-        name: "copy profile patch",
-        desc: "Пишет в console JSON-патч с текущим hero_confModel.mount и списком animation clips, чтобы переносить настройки в CharacterProfile.",
+        name: "autosave",
+        desc: "Hero Lab сохраняет camera/display/lights в lab storage, а mount/material/visual details в character-scoped storage выбранного asset. Экспорт делается через нижний Lab Runtime console.log.",
     },
 ];
 

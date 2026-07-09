@@ -270,7 +270,9 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     if (looksLikeThinGameSky || looksLikeOverstretchedGameSky) {
         Object.assign(config, {
             screen_quality: "high",
-            screen_scale: 1,
+            // Не форсируем full-res march: 1.0 давала 4x пикселей против дефолта
+            // и была главным GPU-пожирателем в игровых сейвах (Phase 5a).
+            screen_scale: 0.75,
             screen_far: 140,
             screen_far_chunks: 28,
             screen_warp: 1.35,
@@ -316,6 +318,13 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
         ? config.screen_quality
         : "medium";
     config.screen_scale = config.screen_scale === 0.75 || config.screen_scale === 1 ? config.screen_scale : 0.5;
+    // Phase 5a: full-res march (scale 1) — только для лабораторного
+    // source_reference. В игровом source_world это чистая GPU-регрессия
+    // (~4x пикселей против 0.5) без заметного выигрыша в качестве.
+    if (config.screen_mode === "source_world" && config.screen_scale === 1) {
+        console.warn("[CloudFieldConfig] screen_scale=1 clamped to 0.75 for source_world (perf guard)");
+        config.screen_scale = 0.75;
+    }
     // Quality owns source_world step count. Older saves could keep "high" with tiny
     // manual step values, which made the game sky flatter than the lab version.
     config.screen_steps = CLOUD_FIELD_SCREEN_QUALITY_STEPS[config.screen_quality];

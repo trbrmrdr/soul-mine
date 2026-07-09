@@ -218,6 +218,8 @@ export class HeroMotion {
         totalVelocity: new Vector3(),
         jumpRawVelocity: 0,
         airLiftSignalVelocity: 0,
+        rideK: 0,
+        rideVerticalSpeed: 0,
         jumpK: 0,
         doubleJumpK: 0,
         jumpMotionK: 0,
@@ -2440,6 +2442,15 @@ export class HeroMotion {
         world.copy(this._cameraMotionWorldPrepared);
         this._cameraMotionState.jumpRawVelocity = Math.max(0, this._lastJumpLiftV);
         this._cameraMotionState.airLiftSignalVelocity = Math.max(0, this._getAirLiftSignalVelocity());
+        // Полевые факты для камеры: сейчас источник — ArcadeFlow, при переходе
+        // на Space Field заполняются те же поля из нового поля.
+        if (this.conf.field.controller === "ARCADE_FLOW") {
+            this._cameraMotionState.rideK = Math.min(1, Math.max(0, this._arcadeFlowDebug.flow_w));
+            this._cameraMotionState.rideVerticalSpeed = this._arcadeFlowDebug.flow_v.y;
+        } else {
+            this._cameraMotionState.rideK = 0;
+            this._cameraMotionState.rideVerticalSpeed = 0;
+        }
         this._cameraMotionState.jumpK = this._jumpPhaseK;
         this._cameraMotionState.doubleJumpK = this._doubleJumpPhaseK;
         this._cameraMotionState.jumpMotionK = this._jumpMotionK;

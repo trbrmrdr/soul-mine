@@ -201,11 +201,11 @@ export const HERO_MOTION_AIR_SUPPORT_MONITORS: MonitorListItem[] = [
 export const HERO_MOTION_AIR_SUPPORT_INFO: ConfigDescriptionItem[] = [
     {
         name: "enable",
-        desc: "Включает старый слой Air support. Он компенсирует часть гравитации и удерживает высоту при скорости; позже эту роль должен забрать Space field.",
+        desc: "Включает старый слой Air support. Он компенсирует часть гравитации и удерживает высоту при скорости; позже эту роль должен забрать Space field. Внимание: даже при enable=false support_k/hold_t продолжают питать legacyFlightLift01 в HeroForceStage — базовый flight lift при can_fly. Весь контур уходит вместе с переходом на Space Field.",
     },
     {
         name: "support_k",
-        desc: "Сколько собственной гравитации Bird компенсирует в воздухе. Это legacy-планирование на скорости, не камера и не Landing Assist.",
+        desc: "Сколько собственной гравитации Bird компенсирует в воздухе. Это legacy-планирование на скорости, не камера и не Landing Assist. Читается и при выключенном enable (legacyFlightLift01 + вертикальный drag).",
     },
     {
         name: "speed_range",

@@ -7,7 +7,7 @@ import { FolderApi } from "tweakpane";
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
 import { addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
-import { HeroModel, HeroModelMountConfig } from "../../Components/Hero/HeroModel";
+import { HeroModel } from "../../Components/Hero/HeroModel";
 import { LabRuntimeFooter } from "../LabRuntimeFooter";
 import {
     HERO_LAB_ASSETS,
@@ -46,7 +46,6 @@ const LAB_STORAGE_KEY = "Sun-Flye-HeroLab";
 const LAB_VERSION = "hero lab 0.1";
 const CONFIG_KEY = "hero_lab_config";
 const VIEW_STATE_KEY = "hero_lab_view_state";
-const MOUNT_BY_ASSET_KEY = "hero_lab_mount_by_asset";
 const FLOOR_BASE_RADIUS = 3.2;
 const GRID_BASE_SIZE = 8;
 const CAMERA_DRIVE_KEY_CODES = new Set([
@@ -74,12 +73,6 @@ type MaterialSnapshot = {
 type LoadSelectedAssetOptions = {
     fitAfterLoad?: boolean;
 };
-
-type HeroLabMountByAsset = Record<string, {
-    position?: { x: number; y: number; z: number; };
-    rotation?: { x: number; y: number; z: number; };
-    scale?: number;
-}>;
 
 type StudioLightId = "key" | "fill" | "rim" | "back";
 type StudioLightHandleKind = "source" | "target";
@@ -531,7 +524,7 @@ export class HeroLabApp {
             label: "character",
             options: this._makeAssetOptions(),
         }).on("change", () => {
-            this._saveMountForAsset(this._activeAssetId);
+            this._model.save();
             this._activeAssetId = this._config.selectedAssetId;
             this._saveConfig();
             this._loadSelectedAsset({ fitAfterLoad: this._config.fitOnLoad });
@@ -544,10 +537,6 @@ export class HeroLabApp {
             max: 2,
             step: 0.01,
         }).on("change", onConfigChange);
-        this._rootFolder.addButton({ title: "fit camera" }).on("click", () => this._fitCameraToModel());
-        this._rootFolder.addButton({ title: "save mount asset" }).on("click", () => this._saveMountForAsset(this._config.selectedAssetId));
-        this._rootFolder.addButton({ title: "reset mount seed" }).on("click", () => this._resetModelMountToAssetSeed());
-        this._rootFolder.addButton({ title: "copy profile patch" }).on("click", () => this._copyProfilePatch());
         addConfigDescriptionList({
             folder: this._rootFolder,
             expanded: false,
@@ -576,7 +565,6 @@ export class HeroLabApp {
             onMountChange: () => {
                 this._model.refresh(true);
                 this._syncBounds(true);
-                this._saveMountForAsset(this._config.selectedAssetId);
                 this._saveConfig();
             },
         });
@@ -590,12 +578,6 @@ export class HeroLabApp {
         this._runtimeFooter.initGui({
             title: "Lab Runtime",
             expanded: false,
-            copyPayloads: [
-                {
-                    title: "copy profile patch",
-                    getValue: () => this._makeProfilePatch(),
-                },
-            ],
         });
     }
 
@@ -733,7 +715,6 @@ export class HeroLabApp {
             uv2.addInput(this._visualConfig.uv2Draft, "darken", { label: "darken", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
             uv2.addInput(this._visualConfig.uv2Draft, "brighten", { label: "brighten", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
             uv2.addButton({ title: "reload draft" }).on("click", () => this._scheduleLoadSelectedAsset({ fitAfterLoad: false }));
-            uv2.addButton({ title: "copy uv2 brief" }).on("click", () => this._copyUv2Brief());
         } else {
             this._visualConfig.uv2Draft.enabled = false;
         }
@@ -980,7 +961,6 @@ export class HeroLabApp {
         this._loadVisualConfig(asset);
         this._rebuildVisualGui();
         this._model.loadConfigFromOptions();
-        this._applySavedMountForAsset(asset);
         options.gui?.refresh?.();
 
         const promise = asset.kind === "creature"
@@ -1156,7 +1136,7 @@ export class HeroLabApp {
     private _afterMaterialDetailsRefresh() {
         this._syncMaterialRuntime();
         if (!this._config.paused) {
-            this._model.resumeActiveAction(this._config.loop, this._config.timeScale);
+            this._model.resumeActiveAction(this._config.loop, this._config.timeScale, this._config.clip);
             this._syncActionRuntime();
         }
         this._syncInfo();
@@ -1383,42 +1363,6 @@ export class HeroLabApp {
         this._saveLabStateNow();
     }
 
-    private _resetModelMountToAssetSeed() {
-        const asset = getHeroLabAsset(this._config.selectedAssetId);
-        const mount = (asset.configSeed as any)?.hero_confModel?.mount;
-        if (!mount) return;
-
-        this._model.applyMountConfig(mount, true);
-        this._syncBounds(true);
-        this._saveMountForAsset(asset.id);
-        if (this._config.fitOnLoad) {
-            this._fitCameraToModel();
-        }
-        this._syncInfo();
-        options.gui?.refresh?.();
-    }
-
-    private _applySavedMountForAsset(asset: HeroLabAssetProfile) {
-        const saved = this._getMountByAsset()[asset.id];
-        if (saved) {
-            this._model.applyMountConfig(saved as any, true);
-            return;
-        }
-        this._saveMountForAsset(asset.id);
-    }
-
-    private _saveMountForAsset(assetId: string) {
-        if (!assetId) return;
-        const map = this._getMountByAsset();
-        map[assetId] = mountToPlain(this._model.conf.mount);
-        options.Set(MOUNT_BY_ASSET_KEY, map);
-    }
-
-    private _getMountByAsset(): HeroLabMountByAsset {
-        const raw = options.Read(MOUNT_BY_ASSET_KEY, {}, true) as HeroLabMountByAsset;
-        return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-    }
-
     private _makeAssetOptions() {
         const options: Record<string, string> = {};
         Object.values(HERO_LAB_ASSETS).forEach((asset) => {
@@ -1492,63 +1436,6 @@ export class HeroLabApp {
         }
     }
 
-    private _makeProfilePatch() {
-        const asset = getHeroLabAsset(this._config.selectedAssetId);
-        const mount = this._model.conf.mount;
-        return {
-            id: asset.id,
-            label: asset.label,
-            assetName: asset.assetName,
-            assetSrc: asset.assetSrc,
-            hero_confModel: {
-                mount: {
-                    position: vectorToPlain(mount.position),
-                    rotation: vectorToPlain(mount.rotation),
-                    scale: mount.scale,
-                },
-            },
-            animations: this._sourceAnimations.map((clip) => ({
-                name: clip.name,
-                duration: Number(clip.duration.toFixed(4)),
-            })),
-            visual: this._makeUv2Brief(),
-            materials: this._materialDetails?.makePatch() ?? null,
-        };
-    }
-
-    private _copyProfilePatch() {
-        const patch = this._makeProfilePatch();
-        const text = JSON.stringify(patch, null, 2);
-        console.log("[HeroLab] profile patch", text);
-        navigator.clipboard?.writeText(text);
-    }
-
-    private _makeUv2Brief() {
-        const asset = getHeroLabAsset(this._config.selectedAssetId);
-        return {
-            assetId: asset.id,
-            assetName: asset.assetName,
-            assetSrc: asset.assetSrc,
-            texture: getHeroLabUv2DraftTexturePath(asset.id),
-            uv: {
-                uv0_meshes: this._runtime.uv0_meshes,
-                uv2_meshes: this._runtime.uv2_meshes,
-                uv2_generated: this._runtime.uv2_generated,
-                uv2_targets: this._runtime.uv2_targets,
-                status: this._runtime.uv2_status,
-            },
-            draft: this._visualConfig.uv2Draft,
-            note: "quad_cards maps each 6 vertices as one directed fur card; copy_uv0 duplicates source uv into uv2. This is a lab preview, not a saved GLTF export.",
-        };
-    }
-
-    private _copyUv2Brief() {
-        const brief = this._makeUv2Brief();
-        const text = JSON.stringify(brief, null, 2);
-        console.log("[HeroLab] uv2 brief", text);
-        navigator.clipboard?.writeText(text);
-    }
-
     private _tick = () => {
         this._rafId = requestAnimationFrame(this._tick);
         const delta = Math.min(0.1, this._clock.getDelta());
@@ -1572,6 +1459,7 @@ export class HeroLabApp {
         this._syncBounds();
         this._syncActionRuntime();
         this._syncMaterialRuntime();
+        this._materialDetails?.update?.(delta, this._clock.elapsedTime);
         this._syncInfo();
         this._renderer.render(this._scene, this._camera);
         this._runtimeFooter.endFrame();
@@ -1709,7 +1597,7 @@ export class HeroLabApp {
 
     private _saveLabStateNow = () => {
         options.Set(VIEW_STATE_KEY, this._getViewState());
-        this._saveMountForAsset(this._config.selectedAssetId);
+        this._model.save();
         this._saveConfig();
     };
 
@@ -1732,14 +1620,6 @@ function vectorToPlain(v: THREE.Vector3) {
         x: Number(v.x.toFixed(6)),
         y: Number(v.y.toFixed(6)),
         z: Number(v.z.toFixed(6)),
-    };
-}
-
-function mountToPlain(mount: HeroModelMountConfig) {
-    return {
-        position: vectorToPlain(mount.position),
-        rotation: vectorToPlain(mount.rotation),
-        scale: Number(Number(mount.scale).toFixed(6)),
     };
 }
 

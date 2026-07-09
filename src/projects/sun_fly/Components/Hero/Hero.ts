@@ -732,6 +732,10 @@ export class Hero extends BaseHero {
         return this._heroMotion.getFieldDebugFocusState();
     }
 
+    getCameraDebugPreviewCamera() {
+        return this._heroCamera.getDebugPreviewCamera();
+    }
+
     prepareFrame(morphMesh: MorphMesh, _camera: Camera, delta: number) {
         this._heroModel.update(delta);
         this.light_group?.rotation.set(0, ((Date.now() - this._startWork) * 0.0005), 0);

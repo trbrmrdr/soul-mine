@@ -219,6 +219,8 @@ export class HeroCamera {
         this._applyNormalizedConfig(loadedConfig);
         this._debugRenderer.group.visible = false;
         owner.add(this._debugRenderer.group);
+        // TEMP-DIAG: снять после отладки collision
+        (globalThis as any).__heroCameraDiag = this;
     }
 
     init() {

@@ -884,6 +884,35 @@ const MARCH_FRAGMENT = `
         return smoothstep(lodDistance * 0.55, lodDistance * 1.35, t);
     }
 
+    // Phase 5b: дешёвая плотность для light/shadow-сэмпла.
+    // Самозатенению нужна только макро-форма облака: detail-октава и gap-шум
+    // (внутренняя структура/прорехи) в тени не читаются, а стоили вторую
+    // полную оценку плотности на КАЖДЫЙ принятый сэмпл марша.
+    float densitySourceWorldLight(vec3 pos) {
+        vec2 fieldXZ = sourceWorldFieldXZ(pos);
+        float win = windowProfile(fieldXZ);
+        if (win <= 0.001) return 0.0;
+        float vertical = sourceWorldVerticalProfile(pos.y);
+        if (vertical <= 0.001) return 0.0;
+        vec3 p = sourceWorldSpace(pos);
+        float body = -sourceMap(p) + mix(0.08, 0.55, clamp(uCoverage, 0.0, 1.0));
+        return clamp(body * 1.8, 0.0, 1.0) * vertical * win;
+    }
+
+    float densitySourceWorldSignedLight(vec3 pos) {
+        vec2 fieldXZ = sourceWorldFieldXZ(pos);
+        float win = windowProfile(fieldXZ);
+        if (win <= 0.001) return 0.0;
+        float vertical = sourceWorldVerticalProfile(pos.y);
+        if (vertical <= 0.001) return 0.0;
+        vec3 p = sourceWorldSpace(pos);
+        float f = sourceSignedFbmLod(p * 0.88, 2.0);
+        float body = -0.44 - p.y * 0.34 + f * (0.9 + uDetail * 0.32);
+        body += mix(-0.24, 0.26, clamp(uCoverage, 0.0, 1.0));
+        float edge = max(0.018, uSoftness);
+        return smoothstep(0.0, edge, body) * vertical * win;
+    }
+
     float sourceWorldOctaves(float t) {
         float detailMax = mix(2.5, 5.0, clamp(uDetail * 0.55, 0.0, 1.0));
         return clamp(mix(detailMax, 2.0, sourceWorldLodK(t)), 2.0, 5.0);
@@ -947,13 +976,18 @@ const MARCH_FRAGMENT = `
                 col += clamp((1.0 - denCol * 6.0) + p.y * 0.13 + 0.55, 0.0, 1.0) * 0.35 * mix(bgc, vec3(1.0), 0.7);
                 // Light-сэмпл по world-density (raw sourceMapV здесь почти нулевой и не даёт тени).
                 // uLightK (light slider) управляет глубиной самозатенения.
-                float lightStep = max(1.0, (uTop - uBottom) * 0.4);
-                float denSun = densitySourceWorld(pos + lgt * lightStep);
-                if (uDensityModel > 0.5) {
-                    denSun = densitySourceWorldSigned(pos + lgt * lightStep, t + lightStep);
+                // Phase 5b: дешёвая оценка (без detail/gap) + пропуск для дальних
+                // сэмплов — самозатенение там неразличимо, а второй density-сэмпл
+                // удваивал стоимость плотных участков марша.
+                float shade = 1.0;
+                if (uShadowK > 0.01 && lodK < 0.85) {
+                    float lightStep = max(1.0, (uTop - uBottom) * 0.4);
+                    float denSun = uDensityModel > 0.5
+                        ? densitySourceWorldSignedLight(pos + lgt * lightStep)
+                        : densitySourceWorldLight(pos + lgt * lightStep);
+                    shade = smoothstep(0.32 + mood * 0.08, 0.0, denSun) * 0.85 + 0.15;
+                    shade = mix(1.0, shade, clamp(uShadowK, 0.0, 1.0));
                 }
-                float shade = smoothstep(0.32 + mood * 0.08, 0.0, denSun) * 0.85 + 0.15;
-                shade = mix(1.0, shade, clamp(uShadowK, 0.0, 1.0));
                 float heightLight = clamp(0.18 + height01(pos.y) * 0.68 + den * 0.22, 0.0, 1.0);
                 vec3 artCol = mix(uColorLow, uColorMid, heightLight);
                 artCol = mix(artCol, uColorHigh, smoothstep(0.58, 1.0, heightLight) * 0.42);

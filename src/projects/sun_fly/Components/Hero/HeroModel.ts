@@ -373,6 +373,28 @@ export class HeroModel {
         }
     }
 
+    resumeActiveAction(loop = true, timeScale = 1, name = "") {
+        let action = this._activeAction;
+        if (!action && name) {
+            action = this._animationActions.get(name) ?? null;
+        }
+        if (!action) {
+            const first = this._animationActions.values().next();
+            action = first.done ? null : first.value;
+        }
+        if (!action) return;
+        this._activeAction = action;
+        const safeScale = Number.isFinite(Number(timeScale)) && Number(timeScale) > 0
+            ? Number(timeScale)
+            : 1;
+        action.enabled = true;
+        action.paused = false;
+        action.timeScale = safeScale;
+        action.setLoop(loop ? LoopRepeat : LoopOnce, loop ? Infinity : 1);
+        action.clampWhenFinished = !loop;
+        action.play();
+    }
+
     setAction(name = "", fade = 0.35, reset = false, loop = true) {
         let nextAction = name ? this._animationActions.get(name) ?? null : null;
         if (!nextAction) {

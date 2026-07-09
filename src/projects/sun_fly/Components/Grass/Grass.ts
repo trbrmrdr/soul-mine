@@ -18,8 +18,10 @@ import { hexToVec4Color } from "../../../../helper/ThreeHelper";
 import { addTexture } from "../../../../base/TextureLoader";
 import { addConfigDebugToggle, addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
-import { getChunkWindowWidth } from "../ChunkHelper";
+import { getChunkWindowWidth, getEffectiveWindowChSize } from "../ChunkHelper";
 import { perfMonitor } from "../PerfMonitor";
+import { GrassChunkRenderer } from "./GrassChunkRenderer";
+import type { VisualChunkRuntime } from "../WorldField/VisualChunkRuntime";
 import { GrassInteractionField } from "./GrassInteractionField";
 import type { GrassInteractionState } from "../Hero/Hero";
 import { GRASS_TRAIL_LIMITS } from "./GrassTrailConfig";
@@ -41,6 +43,23 @@ import {
 	GRASS_WIND_GLOW_INFO,
 	GRASS_WIND_INTERNALS_INFO,
 } from "./GrassGuiMeta";
+
+// Общие исходники шейдера травы: legacy green_mat и per-chunk LOD-варианты
+// (GrassChunkRenderer) компилируются из одного текста, различаясь #define'ами.
+const GRASS_VERTEX_SRC = `
+
+${require('./../shaders/MorphMesh/noise.glsl')}
+${require('./../shaders/helper/ease.glsl')}
+${require('./../shaders/partials/perlin3d.glsl')}
+${require('./../shaders/partials/perlin4d.glsl')}
+${require('./../shaders/WorldField/field_core.glsl')}
+
+${require('./../shaders/MorphMesh/displace.glsl')}
+${require('./../shaders/MorphMesh/displace_text.glsl')}
+
+			${require("./../shaders/grass/vertex.glsl")}
+			`;
+const GRASS_FRAGMENT_SRC = require("./../shaders/grass/fragment.glsl");
 
 export default class Grass extends Group {
 
@@ -111,12 +130,14 @@ export default class Grass extends Group {
 
 	static guiFolder: FolderApi | null = null
 	private _grassMesh: Mesh | null = null;
+	private _chunkRenderer: GrassChunkRenderer | null = null;
 	private _spawnWidth = 100;
 	private _centerSpawnWidth = 100;
 	private _layoutKey = "";
 	private _interactionField: GrassInteractionField;
 	private _interactionShapeInfoFolder: FolderApi | null = null;
 	private _densityMonitor = { density_c: 0, density_out: 0, density_k: 0 };
+	private _perChunkMonitor = { chunks: 0, instances: 0, pooled: 0 };
 
 	initGUI() {
 		var gui = Grass.guiFolder = options.gui.addFolder({
@@ -392,6 +413,31 @@ export default class Grass extends Group {
 			monitors: GRASS_DENSITY_MONITORS,
 		});
 
+		const perChunkFolder = gui.addFolder({ title: "Per-chunk (proto)", expanded: false });
+		perChunkFolder.addInput(this.config.tree.per_chunk, "enabled", { label: "enabled" }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		perChunkFolder.addInput(this.config.tree.per_chunk, "fade_ch", { label: "fade_ch", min: 0, max: 8, step: 1 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		perChunkFolder.addInput(this.config.tree.per_chunk, "lod_mid_density", { label: "mid density", min: 0, max: 1, step: 0.05 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		perChunkFolder.addInput(this.config.tree.per_chunk, "lod_far_density", { label: "far density", min: 0, max: 1, step: 0.05 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		perChunkFolder.addInput(this.config.tree.per_chunk, "max_chunks", { label: "max chunks", min: 9, max: 1024, step: 1 }).on('change', () => {
+			this._normalizeConfig();
+			this.saveConfig();
+		});
+		perChunkFolder.addMonitor(this._perChunkMonitor, "chunks", { label: "chunks", format: (v: number) => v.toFixed(0) });
+		perChunkFolder.addMonitor(this._perChunkMonitor, "instances", { label: "instances", format: (v: number) => v.toFixed(0) });
+		perChunkFolder.addMonitor(this._perChunkMonitor, "pooled", { label: "pooled", format: (v: number) => v.toFixed(0) });
+
 	}
 
 	private _isEnabled() {
@@ -407,6 +453,10 @@ export default class Grass extends Group {
 		this.base_geometry?.dispose();
 		this.instanced_geometry?.dispose();
 		this.green_mat?.dispose();
+		// Chunk-материалы шарят uniform-map с green_mat — после его пересоздания
+		// рендерер обязан пересобраться от нового map (лениво в update).
+		this._chunkRenderer?.dispose();
+		this._chunkRenderer = null;
 		this._grassMesh = null;
 		this.base_geometry = null;
 		this.instanced_geometry = null;
@@ -672,20 +722,8 @@ export default class Grass extends Group {
 				uTest_3: { value: this.config.tree.uTest_3 },
 				uWindWaveScale: { value: this.config.tree.wind_wave_scale },
 			},
-			vertexShader: `
-
-${require('./../shaders/MorphMesh/noise.glsl')}
-${require('./../shaders/helper/ease.glsl')}
-${require('./../shaders/partials/perlin3d.glsl')}
-${require('./../shaders/partials/perlin4d.glsl')}
-${require('./../shaders/WorldField/field_core.glsl')}
-
-${require('./../shaders/MorphMesh/displace.glsl')}
-${require('./../shaders/MorphMesh/displace_text.glsl')}
-
-			${require("./../shaders/grass/vertex.glsl")}
-			`,
-			fragmentShader: require("./../shaders/grass/fragment.glsl"),
+			vertexShader: GRASS_VERTEX_SRC,
+			fragmentShader: GRASS_FRAGMENT_SRC,
 			// side: DoubleSide
 		});
 
@@ -762,7 +800,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 		);
 	}
 
-	update(renderer: WebGLRenderer, delta: number, elapsed: number, morphMesh: MorphMesh, heroInteraction: GrassInteractionState | null) {
+	update(renderer: WebGLRenderer, delta: number, elapsed: number, morphMesh: MorphMesh, heroInteraction: GrassInteractionState | null, chunkRuntime: VisualChunkRuntime | null = null) {
 		this._normalizeConfig();
 		const enabled = this._isEnabled();
 		this.visible = enabled;
@@ -923,6 +961,71 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
 		// this.updateWeed(morphMesh);
 
+		this._updatePerChunk(morphMesh, chunkRuntime, zoneDensities);
+	}
+
+	// Phase 3: per-chunk путь за флагом. Legacy-меш скрывается, чанковые меши
+	// живут в той же группе и читают те же uniforms (цвета/ветер/interaction
+	// обновлены выше обычным кодом update).
+	private _updatePerChunk(
+		morphMesh: MorphMesh,
+		chunkRuntime: VisualChunkRuntime | null,
+		zoneDensities: { center: number; outer: number; hasOuterRing: boolean },
+	) {
+		const perChunkCfg = this.config.tree.per_chunk;
+		const active = perChunkCfg.enabled === true && !!chunkRuntime?.frameActive && !!this.green_mat;
+
+		if (!active) {
+			if (this._chunkRenderer) {
+				this._chunkRenderer.visible = false;
+				this._chunkRenderer.releaseAll();
+			}
+			if (this._grassMesh) this._grassMesh.visible = this._isEnabled();
+			return;
+		}
+
+		if (this._grassMesh) this._grassMesh.visible = false;
+		if (!this._chunkRenderer) {
+			this._chunkRenderer = new GrassChunkRenderer({
+				uniforms: this.green_mat!.uniforms,
+				vertexShader: GRASS_VERTEX_SRC,
+				fragmentShader: GRASS_FRAGMENT_SRC,
+			});
+			this.add(this._chunkRenderer);
+		}
+		this._chunkRenderer.visible = true;
+
+		const worldField = morphMesh.worldField;
+		const chunkSize = Math.max(1, Number(worldField.chunkConfig.chunkSize) || 1);
+		const chunkArea = chunkSize * chunkSize;
+		// Плотность per chunk выводится из legacy-тоталов — визуальный паритет
+		// с legacy-режимом без новых обязательных настроек (Phase 4 добавит
+		// явные center_per_chunk/outer_per_chunk).
+		const centerPerChunk = Math.round(zoneDensities.center * chunkArea);
+		const outerPerChunk = Math.round((zoneDensities.hasOuterRing ? zoneDensities.outer : zoneDensities.center) * chunkArea);
+		const grassRadiusCh = Math.floor(getEffectiveWindowChSize(worldField, this.config.tree.ch_size, 1) * 0.5);
+		const centerRadiusCh = Math.floor(getEffectiveWindowChSize(worldField, this.config.tree.ch_size_c, 1) * 0.5);
+
+		this._chunkRenderer.update({
+			runtime: chunkRuntime!,
+			chunkSize,
+			meshFieldCenter: this._meshFieldCenter,
+			amplitude: worldField.amplitude,
+			grassRadiusCh,
+			centerRadiusCh,
+			fadeCh: perChunkCfg.fade_ch,
+			centerPerChunk,
+			outerPerChunk,
+			lodMidDensity: perChunkCfg.lod_mid_density,
+			lodFarDensity: perChunkCfg.lod_far_density,
+			maxChunks: perChunkCfg.max_chunks,
+			bladeW: this.config.tree.w,
+			bladeH: this.config.tree.h,
+		});
+
+		this._perChunkMonitor.chunks = this._chunkRenderer.monitors.chunks;
+		this._perChunkMonitor.instances = this._chunkRenderer.monitors.instances;
+		this._perChunkMonitor.pooled = this._chunkRenderer.monitors.pooled;
 	}
 
 	dispose() {

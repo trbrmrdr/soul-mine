@@ -796,3 +796,28 @@ field_w = abs(phi - hold_target_phi) < field_h ? 1 : 0
 - скольжение, притяжение, инерция, удар, вылет с горы должны рождаться из одной модели;
 - та же архитектура должна без смены ядра перейти на воздух, космос, объёмные поля и частицы;
 - debug должен показывать не только героя, но и само поле как структуру пространства.
+
+## Контракт camera motion facts (граница поле ↔ камера)
+
+Камера героя не знает про ArcadeFlow, air_support или будущее Space Field.
+Единственная граница — `HeroCameraMotionState` (`Components/Hero/HeroMotionTypes.ts`),
+который поле обязано заполнять:
+
+- `selfVelocity` — собственное движение героя (input, прыжок, пике);
+- `worldVelocity` — всё, что делает с героем поле/поток/поверхность;
+- `rideK` (0..1) — насколько герой «подхвачен» полем (сейчас = `flow_w` из ArcadeFlow);
+- `rideVerticalSpeed` — вертикальная скорость, которую поле даёт герою (сейчас = `flow_v.y`);
+- фазы `jumpK/doubleJumpK/jumpMotionK/diveK/fallK`, `verticalIntent`, jump event/signal.
+
+При переходе на Space Field новое поле заполняет те же поля — камера
+(Vertical Rig / режимы) не меняется. Подробности: `Components/Hero/HeroCamera.ru.md`.
+
+Статус уходящих слоёв (2026-07):
+
+- `air_support` — legacy-симуляция полёта до Space Field. Внимание: даже при
+  `enable=false` его `support_k/hold_t` питают `legacyFlightLift01` в
+  `HeroForceStage.stepVerticalMotion` (базовый flight lift при `can_fly`) и
+  вертикальный drag. Контур удаляется целиком вместе с переходом на Space Field.
+- Исправлен дефект ArcadeFlow: `layer.capture_layer=false` раньше выключал
+  только debug-подпись, а layer hold (`normalW` от `hold_k`) продолжал тянуть
+  героя к `target_phi`. Теперь флаг реально гейтит слой.
