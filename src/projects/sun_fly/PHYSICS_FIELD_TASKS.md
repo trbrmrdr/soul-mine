@@ -6,11 +6,10 @@
 - [x] Вынести solver в `src/projects/sun_fly/Physics/ArcadeFlowResponse.ts`, не смешивая его с `NearFieldResponse`.
 - [x] Оставить `NEAR_FIELD` как legacy-простую модель.
 - [x] Удалить старый kinematic compare path, чтобы в runtime остались только `ARCADE_FLOW` и `NEAR_FIELD`.
-- [x] Добавить GUI-группу `Motion / Arcade flow` с подгруппами:
-  - `Arcade move`;
-  - `Arcade capture`;
-  - `Arcade layer`;
-  - `Arcade surface`.
+- [x] Добавить GUI-группу `Space field / Surface arcade response` с подгруппами:
+  - `Capture`;
+  - `Layer hold`;
+  - `Surface follow`.
 - [x] Скрывать controller-specific группы через Tweakpane `hidden`, чтобы не показывать параметры, которые не влияют на выбранный controller.
 - [x] Расширить `.tp-dfwv` до `min(420px, 100vw - 16px)`, чтобы длинные имена и Info-тексты были читаемыми.
 - [x] Для `ARCADE_FLOW` брать горизонтальную скорость/разгон из `field.arcade.move`, а не из legacy `move`.
@@ -56,23 +55,23 @@
   - `rest_speed`.
 - [x] Протянуть runtime-веса `flow_w / normal_w` в `FieldDebugSystem`, чтобы debug focus показывал фактический захват потока, зависящий от скорости.
 - [x] Добавить Tweakpane-diagnostics для подъёма/спуска:
-  - `Arcade capture / field_w graph`;
-  - `Arcade capture / capture_w graph`;
-  - `Arcade surface / surface_v_y`;
-  - `Arcade surface / follow_acc graph`.
+  - `Surface arcade response / Capture / field_w graph`;
+  - `Surface arcade response / Capture / capture_w graph`;
+  - `Surface arcade response / Surface follow / surface_v_y`;
+  - `Surface arcade response / Surface follow / follow_acc graph`.
 - [x] Проверить production-сборку после внедрения `ARCADE_FLOW`.
 - [ ] Ручная визуальная проверка:
-  - выбрать `Motion / Field / controller = ARCADE_FLOW`;
-  - проверить, что видна группа `Arcade flow`, а `Near field legacy / Move legacy` скрыты;
+  - выбрать `Space field / Core field / response = Surface arcade`;
+  - проверить, что видна группа `Surface arcade response`, а `Near response legacy / Move legacy` скрыты;
   - включить `Field debug / Focus / enable`;
   - включить `Field debug / Focus / hero_vecs`;
   - включить `Field debug / Vectors / nodes`;
   - включить `Field debug / Vectors / flow`;
   - включить `Field debug / Vectors / hold`;
-  - при наборе скорости, включённом `Hero / Auto Motion` или включённом `MorphMesh / WorldField speed` смотреть `Arcade capture / field_w`, `rel_speed`, `speed_w`, `capture_w`, `flow_w`;
-  - на горке смотреть `Arcade surface / surface_v_y` и `follow_acc`: `surface_v_y > 0` означает, что форма просит подъём; `surface_v_y < 0` означает спуск;
+  - при наборе скорости, включённом `Hero / Auto Motion` или включённом `MorphMesh / WorldField speed` смотреть `Surface arcade response / Capture / field_w`, `rel_speed`, `speed_w`, `capture_w`, `flow_w`;
+  - на горке смотреть `Surface follow / surface_v_y` и `follow_acc`: `surface_v_y > 0` означает, что форма просит подъём; `surface_v_y < 0` означает спуск;
   - если на подъёме птица почти врезается в землю, проверить: `field_w` не должен быть 0, `capture_w` должен успеть вырасти, а `follow_acc` не должен постоянно упираться в `follow_acc_max`;
-  - на слое смотреть `Arcade layer / ride_phi`, `ride_d` и `layer_acc`: `ride_d` около 0 означает, что птица идёт в набранном потоке;
+  - на слое смотреть `Layer hold / ride_phi`, `ride_d` и `layer_acc`: `ride_d` около 0 означает, что птица идёт в набранном потоке;
   - проверить, что прыжок вверх не блокируется жёстким потолком: если мешает, первым увеличивать `escape_up`, затем снижать `hold_k / acc_max`;
   - проверить, что старт у земли не пружинит: если пружинит, первым снижать `follow_acc_max`, `acc_max`, затем повышать `hold_t`;
   - после остановки на поверхности проверить, что `capture_w` падает в 0 и птица не прыгает сама;

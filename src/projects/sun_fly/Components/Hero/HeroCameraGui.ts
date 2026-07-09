@@ -25,6 +25,8 @@ import {
     HERO_CAMERA_FOCUS_SAFETY_INFO,
     HERO_CAMERA_FOLLOW_INFO,
     HERO_CAMERA_JUMP_INFO,
+    HERO_CAMERA_JUMP_SIGNAL_INFO,
+    HERO_CAMERA_JUMP_SIGNAL_MONITORS,
     HERO_CAMERA_ORBIT_INPUT_INFO,
     HERO_CAMERA_ROOT_INFO,
     HERO_CAMERA_ZOOM_INPUT_INFO,
@@ -51,6 +53,7 @@ export function initHeroCameraGui({
     orbitInputDebug,
     focusDebug,
     jumpCameraDebug,
+    jumpSignalDebug,
     collisionDebug,
     collisionDiag,
     onCameraChange,
@@ -68,6 +71,7 @@ export function initHeroCameraGui({
     orbitInputDebug: Record<string, number>;
     focusDebug: Record<string, number>;
     jumpCameraDebug: Record<string, number>;
+    jumpSignalDebug: Record<string, number>;
     collisionDebug: Record<string, number>;
     collisionDiag: Record<string, number>;
     onCameraChange: () => void;
@@ -108,7 +112,7 @@ export function initHeroCameraGui({
         label: "radius_min",
         min: confConst.radiusMin,
         max: confConst.radiusMax,
-        step: 0.01
+        step: 0.001
     }).on("change", onCameraChange);
     followFolder.addInput(conf, "radius_max", {
         label: "radius_max",
@@ -533,6 +537,26 @@ export function initHeroCameraGui({
         max: 0.5,
         step: 0.001,
     }).on("change", onCameraChange);
+    const jumpSignalFolder = jumpFolder.addFolder({
+        title: "Signal",
+        expanded: false,
+    });
+    jumpSignalFolder.addInput(conf.jump, "signal_enable", {
+        label: "enable",
+    }).on("change", onCameraChange);
+    jumpSignalFolder.addInput(conf.jump, "signal_t", {
+        label: "signal_t",
+        min: 0.001,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: jumpSignalFolder,
+        expanded: false,
+        model: jumpSignalDebug,
+        monitors: HERO_CAMERA_JUMP_SIGNAL_MONITORS,
+        items: HERO_CAMERA_JUMP_SIGNAL_INFO,
+    });
     addConfigDescriptionList({
         folder: jumpFolder,
         expanded: false,

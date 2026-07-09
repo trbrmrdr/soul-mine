@@ -2,6 +2,29 @@
 
 Новые записи в этом логе вести на русском языке. Старые англоязычные записи не переписывать механически: при закрытии задачи переносить итог в русские правила или профильный md.
 
+## 2026-07-09 MorphMesh Visual Ownership Pass
+
+Цель:
+- Развести визуальный слой поверхности и будущий Space field response, чтобы MorphMesh не становился владельцем физики удержания.
+
+Итог:
+- `MorphMesh` Tweakpane разделён на `Display`, `Surface size`, `Material`, `World field motion`, `Shader detail`.
+- Добавлены локальные Info-блоки в `MorphMeshGuiMeta.ts`: роль слоя, размеры mesh, материал, carrier-speed/height sampler и shader-detail.
+- `diffuse` поверхности выведен как `Material / color`.
+- Зафиксировано: `World field motion / speed` остаётся carrier-speed для теста движения пространства, а удержание/поток должны переехать в `Space field`.
+
+## 2026-07-09 Space Field GUI Ownership Pass
+
+Цель:
+- Закрепить новую структуру Tweakpane перед работой над `SpaceField`: движение героя, поле среды и сигнал камеры должны быть в разных смысловых местах.
+
+Итог:
+- `Space field` вынесен в отдельную корневую Tweakpane-группу; `HeroMotion` только наполняет её текущими настройками поля.
+- Внутри `Space field`: `Core field`, `Surface arcade response`, `Near response legacy`, `Body response legacy`.
+- `Jump/Dive/Landing assist` собраны в `Character motion / Flight cycle`, чтобы вертикальный цикл героя читался рядом.
+- Старый `motion.camera.legacy_jump_signal_enable / jump_t` редактируется из `Camera / Jump grip / Legacy signal`; storage-ключи пока не мигрировали, чтобы не ломать сохранённые пресеты.
+- `MOVEMENT_RULES.md` и `PHYSICS_FIELD_TASKS.md` обновлены на новые пути ручной диагностики.
+
 ## 2026-07-09 Character Motion HUD And Info Pass
 
 Цель:

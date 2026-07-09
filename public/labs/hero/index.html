@@ -40,6 +40,28 @@
             white-space: pre-line;
             pointer-events: none;
         }
+
+        #hero-lab-loading {
+            position: fixed;
+            left: 50%;
+            top: 50%;
+            z-index: 2;
+            min-width: min(320px, calc(100vw - 48px));
+            transform: translate(-50%, -50%);
+            padding: 12px 14px;
+            border: 1px solid rgba(150, 190, 255, 0.28);
+            background: rgba(4, 8, 18, 0.72);
+            color: #edf6ff;
+            font-size: 13px;
+            line-height: 1.45;
+            text-align: center;
+            white-space: pre-line;
+            pointer-events: none;
+        }
+
+        #hero-lab-loading[hidden] {
+            display: none;
+        }
     </style>
     <script src="/labs/hero/hero-lab.js" defer></script>
 </head>
@@ -47,6 +69,7 @@
     <main id="hero-lab-root">
         <canvas id="hero-lab-canvas"></canvas>
         <div id="hero-lab-info"></div>
+        <div id="hero-lab-loading" hidden></div>
     </main>
 </body>
 </html>

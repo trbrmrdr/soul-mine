@@ -54,6 +54,8 @@ export type HeroCameraMotionState = {
     selfVelocity: Vector3;
     worldVelocity: Vector3;
     totalVelocity: Vector3;
+    jumpRawVelocity: number;
+    airLiftSignalVelocity: number;
     jumpK: number;
     doubleJumpK: number;
     jumpMotionK: number;
@@ -174,12 +176,14 @@ export type HeroMotionConfig = {
             dec_curve_preset: CurvePresetName;
         };
         air_support: {
+            enable: boolean;
             support_k: number;
             speed_min: number;
             speed_full: number;
             hold_t: number;
             grace_t: number;
             decay_t: number;
+            decay_curve_enable: boolean;
             post_jump_settle_enable: boolean;
             post_jump_settle_t: number;
             post_jump_settle_k: number;
@@ -188,6 +192,7 @@ export type HeroMotionConfig = {
             decay_curve_preset: CurvePresetName;
         };
         camera: {
+            legacy_jump_signal_enable: boolean;
             jump_t: number;
         };
         control: {

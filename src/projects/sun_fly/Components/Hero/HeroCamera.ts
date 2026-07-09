@@ -35,6 +35,26 @@ type HeroCameraGuiContext = {
     getFocusPoint: () => Vector3;
 };
 
+// Режим камеры решается первым, слои focus/reaction/grip подчиняются ему.
+// REST_*: focus зафиксирован, микрошум worldY игнорируется.
+// ACTIVE_VERTICAL: реальное вертикальное действие (jump/dive/fall/intent/selfY).
+// FLOW_DRIFT: устойчивый поток несёт птицу — focus следует медленно.
+// COLLISION_PROTECTED: collision ограничивает камеру в rest — position можно, focus нет.
+export type HeroCameraMode =
+    | "REST_SURFACE"
+    | "REST_AIR"
+    | "ACTIVE_VERTICAL"
+    | "FLOW_DRIFT"
+    | "COLLISION_PROTECTED";
+
+const HERO_CAMERA_MODE_NUM: Record<HeroCameraMode, number> = {
+    REST_SURFACE: 0,
+    REST_AIR: 1,
+    ACTIVE_VERTICAL: 2,
+    FLOW_DRIFT: 3,
+    COLLISION_PROTECTED: 4,
+};
+
 export class HeroCamera {
     conf: HeroCameraConfig = createHeroCameraConfigDefaults();
 
@@ -42,9 +62,18 @@ export class HeroCamera {
         rotateSpeed: 2.2,
         pitchMin: -1.25,
         pitchMax: 1.2,
-        radiusMin: 0.1,
+        radiusMin: 0.001,
         radiusMax: 3,
         collisionSolveIterations: 14,
+        // Camera mode state machine: пороги входа/выхода ACTIVE_VERTICAL
+        // (fallK шумит до ~0.1 в крейсерском полёте — enter выше этого),
+        // фильтр worldY для FLOW_DRIFT и время затухания rest_k.
+        modeEnterK: 0.12,
+        modeExitK: 0.05,
+        modeHoldT: 0.25,
+        flowFilterT: 0.35,
+        flowDeadzoneMin: 0.02,
+        restFadeT: 0.3,
     } as const;
 
     readonly pos = new Vector3();
@@ -90,6 +119,25 @@ export class HeroCamera {
         viewForward: this._controlViewForward,
         source: "hero_camera",
     };
+    private readonly _cameraMotionStateWithJumpSignal: HeroCameraMotionState = {
+        selfVelocity: new Vector3(),
+        worldVelocity: new Vector3(),
+        totalVelocity: new Vector3(),
+        jumpRawVelocity: 0,
+        airLiftSignalVelocity: 0,
+        jumpK: 0,
+        doubleJumpK: 0,
+        jumpMotionK: 0,
+        jumpEventId: 0,
+        jumpEventAge: Infinity,
+        jumpEventKind: "none",
+        jumpLiftK: 0,
+        diveK: 0,
+        fallK: 0,
+        cameraPitchIntent: 0,
+        verticalIntent: 0,
+        posePitch: 0,
+    };
     private readonly _jumpRigOffset = new Vector3();
     private readonly _jumpRigCameraPos = new Vector3();
     private readonly _jumpRigLookAt = new Vector3();
@@ -105,6 +153,13 @@ export class HeroCamera {
     private _focusMotionTargetDir = 0;
     private _focusAnchorY = 0;
     private _hasFocusAnchorY = false;
+    private _cameraMode: HeroCameraMode = "REST_AIR";
+    private _modeHoldT = 0;
+    private _restK = 0;
+    private _surfaceRestK = 0;
+    private _airRestK = 0;
+    private _filteredWorldY = 0;
+    private _meaningfulVerticalK = 0;
     private readonly _motionVectorDrawScale = 0.08;
     private readonly _collisionDebug = {
         cam_y: 0,
@@ -183,6 +238,12 @@ export class HeroCamera {
         dive_k: 0,
         fall_k: 0,
         pitch_floor: 0,
+        camera_mode: 1,
+        rest_k: 0,
+        surface_rest_k: 0,
+        air_rest_k: 0,
+        meaningful_vertical_k: 0,
+        filtered_world_y: 0,
     };
     private readonly _trace = new HeroCameraTrace(this.conf, this._focusDebug, this._collisionDiag);
     private readonly _debugDraw = new HeroCameraDebugDraw(this.conf, this._collisionDebug, this._collisionDiag);
@@ -211,6 +272,7 @@ export class HeroCamera {
     private _focusMotionInputY = 0;
     private _focusMotionHoldT = 0;
     private _focusLookYOffset = 0;
+    private _jumpSignalVelocity = 0;
     private _focusStableYSleep = false;
     private _focusAutoDeadzoneY = 0;
     private _focusStableGapY = 0;
@@ -225,6 +287,12 @@ export class HeroCamera {
         jump_k: 0,
         fall_k: 0,
         return_hold: 0,
+    };
+    private readonly _jumpSignalDebug = {
+        raw_jump_v: 0,
+        air_lift_signal_v: 0,
+        jump_signal_v: 0,
+        jump_motion_k: 0,
     };
     private readonly _orbitInputDebug = {
         yaw_target: 0,
@@ -271,6 +339,20 @@ export class HeroCamera {
         this._bindWheel();
     }
 
+    adoptLegacyJumpSignalConfig(source: unknown) {
+        const raw = source && typeof source === "object" ? source as Record<string, unknown> : null;
+        if (!raw || raw.legacy_jump_signal_enable !== true || this.conf.jump.signal_enable) {
+            return;
+        }
+
+        this.conf.jump.signal_enable = true;
+        const signalT = Number(raw.jump_t);
+        if (Number.isFinite(signalT)) {
+            this.conf.jump.signal_t = signalT;
+        }
+        this._normalizeConfig();
+    }
+
     dispose() {
         this._unbindWheel();
         this._debugRenderer.dispose();
@@ -295,6 +377,7 @@ export class HeroCamera {
             orbitInputDebug: this._orbitInputDebug,
             focusDebug: this._focusDebug,
             jumpCameraDebug: this._jumpCameraDebug,
+            jumpSignalDebug: this._jumpSignalDebug,
             collisionDebug: this._collisionDebug,
             collisionDiag: this._collisionDiag,
             onCameraChange: () => {
@@ -557,6 +640,75 @@ export class HeroCamera {
         return this._tmpCameraFocus.copy(focus).add(this.conf.focus_offset);
     }
 
+    private _prepareCameraMotionState(
+        motionState: HeroCameraMotionState | null,
+        delta: number,
+    ) {
+        const signalVelocity = this._updateJumpSignalVelocity(motionState, delta);
+        if (!motionState) {
+            return null;
+        }
+
+        const prepared = this._cameraMotionStateWithJumpSignal;
+        prepared.selfVelocity.copy(motionState.selfVelocity);
+        prepared.worldVelocity.copy(motionState.worldVelocity);
+        prepared.totalVelocity.copy(motionState.totalVelocity);
+        prepared.jumpRawVelocity = motionState.jumpRawVelocity;
+        prepared.airLiftSignalVelocity = motionState.airLiftSignalVelocity;
+        prepared.jumpK = motionState.jumpK;
+        prepared.doubleJumpK = motionState.doubleJumpK;
+        prepared.jumpMotionK = motionState.jumpMotionK;
+        prepared.jumpEventId = motionState.jumpEventId;
+        prepared.jumpEventAge = motionState.jumpEventAge;
+        prepared.jumpEventKind = motionState.jumpEventKind;
+        prepared.jumpLiftK = motionState.jumpLiftK;
+        prepared.diveK = motionState.diveK;
+        prepared.fallK = motionState.fallK;
+        prepared.cameraPitchIntent = motionState.cameraPitchIntent;
+        prepared.verticalIntent = motionState.verticalIntent;
+        prepared.posePitch = motionState.posePitch;
+
+        if (this.conf.jump.signal_enable && signalVelocity > 0.0001) {
+            const rawJumpVelocity = Math.max(0, motionState.jumpRawVelocity);
+            const baseTotalY = motionState.totalVelocity.y - rawJumpVelocity;
+            const signaledTotalY = baseTotalY + signalVelocity;
+            prepared.totalVelocity.y = signaledTotalY;
+            prepared.selfVelocity.y = Math.max(prepared.selfVelocity.y, Math.max(0, signaledTotalY));
+            prepared.worldVelocity.copy(prepared.totalVelocity).sub(prepared.selfVelocity);
+            const signalK = MathUtils.clamp(signalVelocity / Math.max(0.001, this.conf.focus.vertical_full_v), 0, 1);
+            prepared.jumpMotionK = Math.max(prepared.jumpMotionK, signalK);
+        }
+
+        return prepared;
+    }
+
+    private _updateJumpSignalVelocity(
+        motionState: HeroCameraMotionState | null,
+        delta: number,
+    ) {
+        const rawJumpVelocity = Math.max(0, motionState?.jumpRawVelocity ?? 0);
+        const airLiftVelocity = Math.max(0, motionState?.airLiftSignalVelocity ?? 0);
+        const target = this.conf.jump.signal_enable
+            ? Math.max(rawJumpVelocity, airLiftVelocity)
+            : 0;
+
+        if (!this.conf.jump.signal_enable) {
+            this._jumpSignalVelocity = 0;
+        } else {
+            const blend = 1 - Math.exp(-Math.max(0, delta) / Math.max(0.001, this.conf.jump.signal_t));
+            this._jumpSignalVelocity += (target - this._jumpSignalVelocity) * MathUtils.clamp(blend, 0, 1);
+            if (this._jumpSignalVelocity < 0.0001 && target <= 0.0001) {
+                this._jumpSignalVelocity = 0;
+            }
+        }
+
+        this._jumpSignalDebug.raw_jump_v = Number(rawJumpVelocity.toFixed(4));
+        this._jumpSignalDebug.air_lift_signal_v = Number(airLiftVelocity.toFixed(4));
+        this._jumpSignalDebug.jump_signal_v = Number(this._jumpSignalVelocity.toFixed(4));
+        this._jumpSignalDebug.jump_motion_k = Number((motionState?.jumpMotionK ?? 0).toFixed(4));
+        return this._jumpSignalVelocity;
+    }
+
     private _applyCameraConfigGuides() {
         const pitchFloor = this._getPitchFloor();
         this._focusDebug.pitch_floor = Number(pitchFloor.toFixed(4));
@@ -589,8 +741,10 @@ export class HeroCamera {
         const selfY = motionState?.selfVelocity.y ?? 0;
         const worldY = motionState?.worldVelocity.y ?? 0;
         const rawTotalY = motionState?.totalVelocity.y ?? (selfY + worldY);
-        const reactionY = this._getFocusReactionY(selfY, worldY, rawTotalY, motionState);
         const groundK = this._getFocusGroundK(mesh, heroFocus);
+        // Режим решается ПЕРЕД слоями focus: слои читают готовый _cameraMode.
+        this._updateCameraMode(selfY, worldY, groundK, motionState, delta);
+        const reactionY = this._getFocusReactionY(selfY, worldY, rawTotalY, motionState);
         const yFollowTime = this._getFocusYFollowTime(selfY, worldY, groundK, motionState);
         const anchorFocus = this._anchorCameraFocus.copy(rawFocus);
         anchorFocus.y = this._getCameraAnchorY(rawFocus.y, rawTotalY, delta);
@@ -616,6 +770,81 @@ export class HeroCamera {
         this._buildLookAtFocus(reactionY, delta);
         this._updateFocusDebug(rawFocus, anchorFocus, this._visualCameraFocus, this._lookAtCameraFocus, selfY, worldY, reactionY, rawTotalY, yFollowTime, groundK, delta);
         return this._visualCameraFocus;
+    }
+
+    // worldY (поток/поверхность/скролл) сам по себе НЕ действие: он входит в
+    // режим только через медленный фильтр (FLOW_DRIFT). Действие камеры — это
+    // фазы jump/dive/fall, verticalIntent и собственная вертикаль selfY.
+    private _updateCameraMode(
+        selfY: number,
+        worldY: number,
+        groundK: number,
+        motionState: HeroCameraMotionState | null,
+        delta: number,
+    ) {
+        const dt = Math.max(0, delta);
+        const explicitPhaseK = Math.max(
+            motionState?.jumpK ?? 0,
+            motionState?.doubleJumpK ?? 0,
+            motionState?.jumpMotionK ?? 0,
+            motionState?.diveK ?? 0,
+            motionState?.fallK ?? 0,
+            Math.abs(motionState?.verticalIntent ?? 0),
+        );
+        this._meaningfulVerticalK = Math.max(explicitPhaseK, this._getSelfYExplicitK(selfY));
+
+        const flowBlend = 1 - Math.exp(-dt / Math.max(0.001, this.confConst.flowFilterT));
+        this._filteredWorldY += (worldY - this._filteredWorldY) * MathUtils.clamp(flowBlend, 0, 1);
+        const flowDeadzone = Math.max(this.confConst.flowDeadzoneMin, this.conf.focus.vertical_deadzone * 0.5);
+        const flowActive = Math.abs(this._filteredWorldY) > flowDeadzone;
+
+        const wasActive = this._cameraMode === "ACTIVE_VERTICAL";
+        const activeNow = wasActive
+            ? this._meaningfulVerticalK > this.confConst.modeExitK
+            : this._meaningfulVerticalK > this.confConst.modeEnterK;
+
+        let next: HeroCameraMode;
+        if (activeNow) {
+            next = "ACTIVE_VERTICAL";
+        } else if (flowActive) {
+            next = "FLOW_DRIFT";
+        } else if (this._wasCollisionTargetConstrained) {
+            next = "COLLISION_PROTECTED";
+        } else if (groundK > 0.5) {
+            next = "REST_SURFACE";
+        } else {
+            next = "REST_AIR";
+        }
+
+        // Hold: не дёргать режим чаще, чем раз в modeHoldT; вход в ACTIVE мгновенный.
+        if (next !== this._cameraMode) {
+            if (next === "ACTIVE_VERTICAL" || this._modeHoldT <= 0) {
+                this._cameraMode = next;
+                this._modeHoldT = this.confConst.modeHoldT;
+            }
+        }
+        this._modeHoldT = Math.max(0, this._modeHoldT - dt);
+
+        const isRest = this._cameraMode === "REST_SURFACE"
+            || this._cameraMode === "REST_AIR"
+            || this._cameraMode === "COLLISION_PROTECTED";
+        const restBlend = 1 - Math.exp(-dt / Math.max(0.001, this.confConst.restFadeT));
+        this._restK += ((isRest ? 1 : 0) - this._restK) * MathUtils.clamp(restBlend, 0, 1);
+        this._surfaceRestK += ((this._cameraMode === "REST_SURFACE" ? 1 : 0) - this._surfaceRestK) * MathUtils.clamp(restBlend, 0, 1);
+        this._airRestK += ((this._cameraMode === "REST_AIR" ? 1 : 0) - this._airRestK) * MathUtils.clamp(restBlend, 0, 1);
+
+        this._focusDebug.camera_mode = HERO_CAMERA_MODE_NUM[this._cameraMode];
+        this._focusDebug.rest_k = Number(this._restK.toFixed(4));
+        this._focusDebug.surface_rest_k = Number(this._surfaceRestK.toFixed(4));
+        this._focusDebug.air_rest_k = Number(this._airRestK.toFixed(4));
+        this._focusDebug.meaningful_vertical_k = Number(this._meaningfulVerticalK.toFixed(4));
+        this._focusDebug.filtered_world_y = Number(this._filteredWorldY.toFixed(4));
+    }
+
+    private _isRestMode() {
+        return this._cameraMode === "REST_SURFACE"
+            || this._cameraMode === "REST_AIR"
+            || this._cameraMode === "COLLISION_PROTECTED";
     }
 
     private _getCameraAnchorY(rawY: number, rawTotalY: number, delta: number) {
@@ -690,10 +919,20 @@ export class HeroCamera {
             return rawY;
         }
 
-        const explicitK = this._getFocusAnchorExplicitK(selfY, worldY, motionState);
-        if (explicitK > 0.02) {
+        // Deadband-follow разрешён только режимом: в ACTIVE — от реального
+        // действия (+worldY, т.к. падение с потоком реально), в FLOW — от
+        // фильтрованного worldY. В REST любые мгновенные K игнорируются.
+        let followK = 0;
+        if (this._cameraMode === "ACTIVE_VERTICAL") {
+            followK = Math.max(this._meaningfulVerticalK, this._getWorldYExplicitK(worldY));
+        } else if (this._cameraMode === "FLOW_DRIFT") {
+            followK = this._getWorldYExplicitK(this._filteredWorldY);
+        }
+
+        if (followK > 0.02) {
             this._focusStableYSleep = false;
-            return this._getMotionDeadbandFocusYTarget(rawY, selfY, worldY, motionState, explicitK, delta);
+            const dirWorldY = this._cameraMode === "FLOW_DRIFT" ? this._filteredWorldY : worldY;
+            return this._getMotionDeadbandFocusYTarget(rawY, selfY, dirWorldY, motionState, followK, delta);
         }
 
         this._resetFocusMotionDeadband();
@@ -708,24 +947,15 @@ export class HeroCamera {
             this._focusStableYSleep = false;
         }
 
-        return this._focusStableYSleep ? this._visualCameraFocus.y : rawY;
-    }
+        // Rest-settle: накопленный после действия gap не замораживается на
+        // весь deadzone (до ~7см у земли) — медленно доезжаем к raw, пока gap
+        // не станет визуально нулевым, дальше полная фиксация.
+        if (this._focusStableYSleep) {
+            const settleGap = sleepDeadzone * 0.25;
+            return gapAbs > settleGap ? rawY : this._visualCameraFocus.y;
+        }
 
-    private _getFocusAnchorExplicitK(
-        selfY: number,
-        worldY: number,
-        motionState: HeroCameraMotionState | null,
-    ) {
-        return Math.max(
-            this._getSelfYExplicitK(selfY),
-            this._getWorldYExplicitK(worldY),
-            Math.abs(motionState?.verticalIntent ?? 0),
-            motionState?.jumpK ?? 0,
-            motionState?.doubleJumpK ?? 0,
-            motionState?.jumpMotionK ?? 0,
-            motionState?.diveK ?? 0,
-            motionState?.fallK ?? 0,
-        );
+        return rawY;
     }
 
     private _getSelfYExplicitK(selfY: number) {
@@ -898,22 +1128,18 @@ export class HeroCamera {
     private _getFocusReactionY(
         selfY: number,
         worldY: number,
-        rawTotalY: number,
+        _rawTotalY: number,
         motionState: HeroCameraMotionState | null,
     ) {
-        const preparedY = selfY + worldY;
-        const explicitPhaseK = this._getFocusExplicitPhaseK(motionState);
+        // Debug-поля фаз обновляются всегда, но lookAt-реакция живёт только в
+        // ACTIVE_VERTICAL: rest/flow не должны наклонять взгляд от шума.
+        this._getFocusExplicitPhaseK(motionState);
 
-        if (this._getSelfYExplicitK(selfY) > 0.02 || explicitPhaseK > 0.02) {
-            return preparedY;
-        }
-
-        const deadzone = Math.max(0, this.conf.focus.vertical_deadzone);
-        if (Math.abs(preparedY) <= deadzone || Math.abs(rawTotalY) <= deadzone) {
+        if (this._cameraMode !== "ACTIVE_VERTICAL") {
             return 0;
         }
 
-        return 0;
+        return selfY + worldY;
     }
 
     private _getFocusExplicitPhaseK(motionState: HeroCameraMotionState | null) {
@@ -977,8 +1203,8 @@ export class HeroCamera {
         groundK: number,
         motionState: HeroCameraMotionState | null,
     ) {
-        const explicitK = this._getFocusAnchorExplicitK(selfY, worldY, motionState);
-        if (explicitK > 0.02) {
+        // Тайминг выбирается режимом камеры, а не мгновенными сигналами.
+        if (this._cameraMode === "ACTIVE_VERTICAL") {
             const totalY = selfY + worldY;
             const riseK = Math.max(
                 motionState?.jumpK ?? 0,
@@ -998,13 +1224,14 @@ export class HeroCamera {
                 ? this.conf.focus.rise_y_t
                 : this.conf.focus.fall_y_t;
         }
-        if (groundK > 0.0001) {
-            return this.conf.focus.ground_y_t;
-        }
-        if (Math.abs(worldY) > 0.0001) {
+        if (this._cameraMode === "FLOW_DRIFT") {
             return this.conf.focus.world_y_t;
         }
-        return Math.max(this.conf.focus.self_y_t, Math.min(this.conf.focus.world_y_t, this.conf.focus.ground_y_t));
+        if (this._cameraMode === "REST_SURFACE" || groundK > 0.5) {
+            return this.conf.focus.ground_y_t;
+        }
+        // REST_AIR / COLLISION_PROTECTED: rest-settle идёт самым медленным таймингом
+        return Math.max(this.conf.focus.world_y_t, this.conf.focus.ground_y_t);
     }
 
     private _getFocusGroundK(mesh: MorphMesh, heroFocus: Vector3) {
@@ -1311,15 +1538,17 @@ export class HeroCamera {
         const rawFocusGapY = rawY - this._visualCameraFocus.y;
         const focusGapY = Math.max(0, rawFocusGapY);
         const fallFocusGapY = Math.max(0, -rawFocusGapY);
-        const actualFallActive = actualFallK > 0.0001;
+        const actualFallActive = actualFallK > 0.05;
         const jumpPhaseActive = !actualFallActive
             && (jumpK > 0.0001 || (motionState?.jumpEventAge ?? Infinity) <= 0.05);
-        // fall-grip целиком гейтится на fall_enable: раньше ветка по
-        // fallFocusGapY работала даже с выключенным fall и качала rig вниз
-        // при любом снижении.
+        // fall-grip включается только от реальной fall-фазы в ACTIVE_VERTICAL.
+        // Раньше триггером был любой gap raw↔visual (>0.0001) — stable sleep
+        // легитимно держит gap до deadzone (~7см у земли), и grip тянул камеру
+        // вниз у стоящей птицы. Gap остаётся только в амплитуде.
         const fallPhaseActive = fallGripEnabled
             && !jumpPhaseActive
-            && (actualFallActive || fallFocusGapY > 0.0001);
+            && actualFallActive
+            && this._cameraMode === "ACTIVE_VERTICAL";
 
         if (newJumpEvent || (jumpPhaseActive && focusGapY > 0.0001)) {
             this._jumpRigEventId = eventId;
@@ -1537,8 +1766,9 @@ export class HeroCamera {
         if (camera instanceof PerspectiveCamera) {
             this._lastScenePerspective = camera;
         }
-        this._updateCameraFocus(mesh, focus, motionState, delta);
-        this._updateJumpRigOffset(motionState, delta);
+        const cameraMotionState = this._prepareCameraMotionState(motionState, delta);
+        this._updateCameraFocus(mesh, focus, cameraMotionState, delta);
+        this._updateJumpRigOffset(cameraMotionState, delta);
         const rawCameraFocus = this._rawCameraFocus;
         const cameraFocus = this._visualCameraFocus;
         const lookAtFocus = this._lookAtCameraFocus;
@@ -1697,9 +1927,9 @@ export class HeroCamera {
                 collisionEnabled: this.conf.collision.enable,
                 samples: this._collisionSolver.samples,
                 sceneCamera: camera,
-                motionSelf: (motionState?.selfVelocity ?? new Vector3()).clone(),
-                motionWorld: (motionState?.worldVelocity ?? new Vector3()).clone(),
-                motionTotal: (motionState?.totalVelocity ?? new Vector3()).clone(),
+                motionSelf: (cameraMotionState?.selfVelocity ?? new Vector3()).clone(),
+                motionWorld: (cameraMotionState?.worldVelocity ?? new Vector3()).clone(),
+                motionTotal: (cameraMotionState?.totalVelocity ?? new Vector3()).clone(),
             }, true);
         } else {
             this._debugRenderer.setVisible(false);
@@ -2117,7 +2347,11 @@ export class HeroCamera {
         const lagY = this.posPhys.y - this._lastFinalCameraTarget.y;
         const radius = Math.max(0.05, this._clampRadiusValue(this._orbitAnchorRadius || this.conf.radius));
         const maxLag = radius * 0.3;
-        return MathUtils.clamp(lagY, -maxLag, maxLag);
+        // Soft-knee: микролаг collision/final-flow в idle не переносится на
+        // lookAt (иначе он дышит pitch'ем); meaningful лаг проходит как раньше.
+        const knee = MathUtils.clamp(this._focusAutoDeadzoneY * 0.5, 0.002, 0.02);
+        const softLag = Math.sign(lagY) * Math.max(0, Math.abs(lagY) - knee);
+        return MathUtils.clamp(softLag, -maxLag, maxLag);
     }
 
     private _resetRenderLookAtFocus() {

@@ -178,7 +178,7 @@ export class HeroModel {
 
         this._modelFolder.addInput(this.conf.mount, "position", { step: 0.01 }).on("change", onMountChange);
         this._modelFolder.addInput(this.conf.mount, "rotation", { step: 0.01 }).on("change", onMountChange);
-        this._modelFolder.addInput(this.conf.mount, "scale", { min: 0.001, step: 0.01 }).on("change", onMountChange);
+        this._modelFolder.addInput(this.conf.mount, "scale", { min: 0.001, step: 0.001 }).on("change", onMountChange);
     }
 
     load(object: any) {

@@ -5,6 +5,26 @@ import { CharacterProfiles } from "../../Components/Characters/CharacterProfiles
 
 export type HeroLabAssetKind = "character" | "creature";
 
+export type HeroLabVec3 = {
+    x: number;
+    y: number;
+    z: number;
+};
+
+export type HeroLabLightConfig = {
+    enabled: boolean;
+    color: string;
+    intensity: number;
+    position: HeroLabVec3;
+    target: HeroLabVec3;
+};
+
+export type HeroLabCameraDriveConfig = {
+    enabled: boolean;
+    speed: number;
+    verticalSpeed: number;
+};
+
 export type HeroLabAssetProfile = {
     id: string;
     label: string;
@@ -40,6 +60,7 @@ export type HeroLabConfig = {
     floorRadius: number;
     gridSize: number;
     exposure: number;
+    cameraDrive: HeroLabCameraDriveConfig;
     material: {
         doubleSide: boolean;
         wireframe: boolean;
@@ -51,8 +72,11 @@ export type HeroLabConfig = {
     lights: {
         ambient: number;
         hemi: number;
-        key: number;
-        rim: number;
+        helpers: boolean;
+        key: HeroLabLightConfig;
+        fill: HeroLabLightConfig;
+        rim: HeroLabLightConfig;
+        back: HeroLabLightConfig;
     };
 };
 
@@ -64,6 +88,19 @@ const creatureSeed = (scale: number, y = 0) => ({
             scale,
         },
     },
+});
+
+const lightConfig = (
+    color: string,
+    intensity: number,
+    position: HeroLabVec3,
+    target: HeroLabVec3 = { x: 0, y: 0.45, z: 0 },
+): HeroLabLightConfig => ({
+    enabled: true,
+    color,
+    intensity,
+    position,
+    target,
 });
 
 const HERO_LAB_ACTIVE_CHARACTER_IDS = new Set(["bird", "whale"]);
@@ -129,10 +166,15 @@ export function createHeroLabDefaults(): HeroLabConfig {
         floorRadius: 3.2,
         gridSize: 8,
         exposure: 1,
+        cameraDrive: {
+            enabled: true,
+            speed: 1.25,
+            verticalSpeed: 0.9,
+        },
         material: {
-            doubleSide: true,
+            doubleSide: false,
             wireframe: false,
-            envIntensity: 0.85,
+            envIntensity: 1,
             roughnessMul: 1,
             metalnessAdd: 0,
             emissiveIntensity: 1,
@@ -140,8 +182,11 @@ export function createHeroLabDefaults(): HeroLabConfig {
         lights: {
             ambient: 0.46,
             hemi: 0.82,
-            key: 2.2,
-            rim: 0.7,
+            helpers: false,
+            key: lightConfig("#ffffff", 2.4, { x: -2.8, y: 4.2, z: 3.6 }),
+            fill: lightConfig("#b9dcff", 0.8, { x: 3.2, y: 1.8, z: 2.5 }),
+            rim: lightConfig("#76bbff", 1.15, { x: 3.4, y: 2.4, z: -3.8 }),
+            back: lightConfig("#ffe2b8", 0.55, { x: -2.2, y: 1.4, z: -3.4 }),
         },
     };
 }
@@ -175,8 +220,13 @@ export function normalizeHeroLabConfig(config: HeroLabConfig) {
     config.gridSize = clampNumber(config.gridSize, def.gridSize, 0.2, 200);
     config.exposure = clampNumber(config.exposure, def.exposure, 0.1, 3);
 
+    config.cameraDrive = config.cameraDrive && typeof config.cameraDrive === "object" ? config.cameraDrive : def.cameraDrive;
+    config.cameraDrive.enabled = config.cameraDrive.enabled !== false;
+    config.cameraDrive.speed = clampNumber(config.cameraDrive.speed, def.cameraDrive.speed, 0.05, 20);
+    config.cameraDrive.verticalSpeed = clampNumber(config.cameraDrive.verticalSpeed, def.cameraDrive.verticalSpeed, 0.05, 20);
+
     config.material = config.material && typeof config.material === "object" ? config.material : def.material;
-    config.material.doubleSide = config.material.doubleSide !== false;
+    config.material.doubleSide = config.material.doubleSide === true;
     config.material.wireframe = config.material.wireframe === true;
     config.material.envIntensity = clampNumber(config.material.envIntensity, def.material.envIntensity, 0, 3);
     config.material.roughnessMul = clampNumber(config.material.roughnessMul, def.material.roughnessMul, 0, 3);
@@ -186,8 +236,11 @@ export function normalizeHeroLabConfig(config: HeroLabConfig) {
     config.lights = config.lights && typeof config.lights === "object" ? config.lights : def.lights;
     config.lights.ambient = clampNumber(config.lights.ambient, def.lights.ambient, 0, 4);
     config.lights.hemi = clampNumber(config.lights.hemi, def.lights.hemi, 0, 4);
-    config.lights.key = clampNumber(config.lights.key, def.lights.key, 0, 8);
-    config.lights.rim = clampNumber(config.lights.rim, def.lights.rim, 0, 8);
+    config.lights.helpers = config.lights.helpers === true;
+    config.lights.key = normalizeLightConfig((config.lights as any).key, def.lights.key);
+    config.lights.fill = normalizeLightConfig((config.lights as any).fill, def.lights.fill);
+    config.lights.rim = normalizeLightConfig((config.lights as any).rim, def.lights.rim);
+    config.lights.back = normalizeLightConfig((config.lights as any).back, def.lights.back);
     return config;
 }
 
@@ -203,4 +256,33 @@ function clampNumber(value: unknown, fallback: number, min: number, max: number)
 
 function normalizeHex(value: unknown, fallback: string) {
     return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
+}
+
+function normalizeLightConfig(source: unknown, fallback: HeroLabLightConfig): HeroLabLightConfig {
+    const legacyIntensity = typeof source === "number" ? source : undefined;
+    const target = source && typeof source === "object"
+        ? source as HeroLabLightConfig
+        : {
+            enabled: fallback.enabled,
+            color: fallback.color,
+            intensity: legacyIntensity ?? fallback.intensity,
+            position: { ...fallback.position },
+            target: { ...fallback.target },
+        };
+    target.enabled = target.enabled !== false;
+    target.color = normalizeHex(target.color, fallback.color);
+    target.intensity = clampNumber(target.intensity, legacyIntensity ?? fallback.intensity, 0, 8);
+    target.position = normalizeVec3(target.position, fallback.position);
+    target.target = normalizeVec3(target.target, fallback.target);
+    return target;
+}
+
+function normalizeVec3(source: unknown, fallback: HeroLabVec3): HeroLabVec3 {
+    const target = source && typeof source === "object"
+        ? source as HeroLabVec3
+        : { ...fallback };
+    target.x = clampNumber(target.x, fallback.x, -100, 100);
+    target.y = clampNumber(target.y, fallback.y, -100, 100);
+    target.z = clampNumber(target.z, fallback.z, -100, 100);
+    return target;
 }

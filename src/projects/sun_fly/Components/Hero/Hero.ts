@@ -110,6 +110,7 @@ export class Hero extends BaseHero {
             makeLine: (from, to, color, radius = 0.01) => this._make_fline(from, to, color, radius),
             makeSphere: (pos, radius, color) => this._make_sphere(pos, radius, color),
         });
+        this._heroCamera.adoptLegacyJumpSignalConfig(this._heroMotion.conf.motion.camera);
         this.confHero = this._heroMotion.conf;
         this.confCamera = this._heroCamera.conf;
         this.posCamera = this._heroCamera.pos;
@@ -355,9 +356,13 @@ export class Hero extends BaseHero {
             title: "World Mode",
             expanded: false,
         });
+        const spaceFieldFolder = options.gui.addFolder({
+            title: "Space field",
+            expanded: false,
+        });
         this._heroCamera.initRootGUI(worldModeFolder, cameraGuiContext);
         this._heroAutoMotion.initGUI(Hero.guiFolder);
-        this._heroMotion.initGUI(Hero.guiFolder, worldModeFolder);
+        this._heroMotion.initGUI(Hero.guiFolder, worldModeFolder, spaceFieldFolder);
         this._heroCamera.initGUI(Hero.guiFolder, cameraGuiContext);
         this._heroModel.initGUI(characterFolder, {
             onMountChange: this._changeModelMount,

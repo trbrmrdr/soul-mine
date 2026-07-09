@@ -1,17 +1,19 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls";
+import { TransformControls } from "three/examples/jsm/controls/TransformControls";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils";
 import { FolderApi } from "tweakpane";
 
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
-import { addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import { HeroModel } from "../../Components/Hero/HeroModel";
 import { LabRuntimeFooter } from "../LabRuntimeFooter";
 import {
     HERO_LAB_ASSETS,
     HeroLabAssetProfile,
     HeroLabConfig,
+    HeroLabLightConfig,
     createHeroLabDefaults,
     getHeroLabAsset,
     normalizeHeroLabConfig,
@@ -25,16 +27,20 @@ import {
     HERO_LAB_UV2_ALPHA_OPTIONS,
     HERO_LAB_UV2_MODE_OPTIONS,
     HERO_LAB_VISUAL_CONFIG_KEY,
-    HERO_LAB_VISUAL_PRESET_OPTIONS,
     HeroLabVisualConfig,
     HeroLabVisualRuntime,
-    applyHeroLabPerformancePreset,
     applyHeroLabVisualProfile,
     createHeroLabVisualDefaults,
     createHeroLabVisualRuntime,
     getHeroLabUv2DraftTexturePath,
     normalizeHeroLabVisualConfig,
 } from "./HeroLabVisualProfiles";
+import {
+    HeroLabMaterialDetails,
+    HeroLabMaterialDetailsRuntime,
+    createHeroLabMaterialDetails,
+    createHeroLabMaterialDetailsRuntime,
+} from "./HeroLabMaterialDetails";
 
 const LAB_STORAGE_KEY = "Sun-Flye-HeroLab";
 const LAB_VERSION = "hero lab 0.1";
@@ -42,6 +48,15 @@ const CONFIG_KEY = "hero_lab_config";
 const VIEW_STATE_KEY = "hero_lab_view_state";
 const FLOOR_BASE_RADIUS = 3.2;
 const GRID_BASE_SIZE = 8;
+const CAMERA_DRIVE_KEY_CODES = new Set([
+    "KeyW",
+    "KeyA",
+    "KeyS",
+    "KeyD",
+    "Space",
+    "ControlLeft",
+    "ControlRight",
+]);
 
 type LabViewState = {
     cameraPosition: { x: number; y: number; z: number; };
@@ -57,6 +72,20 @@ type MaterialSnapshot = {
 
 type LoadSelectedAssetOptions = {
     fitAfterLoad?: boolean;
+};
+
+type StudioLightId = "key" | "fill" | "rim" | "back";
+type StudioLightHandleKind = "source" | "target";
+
+type StudioLightRig = {
+    id: StudioLightId;
+    label: string;
+    light: THREE.DirectionalLight;
+    target: THREE.Object3D;
+    helper: THREE.DirectionalLightHelper;
+    sourceHandle: THREE.Mesh;
+    targetHandle: THREE.Mesh;
+    line: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>;
 };
 
 export class HeroLabApp {
@@ -87,10 +116,34 @@ export class HeroLabApp {
     private readonly _ambient = new THREE.AmbientLight(0xffffff, 0.46);
     private readonly _hemi = new THREE.HemisphereLight(0xd8ecff, 0x162033, 0.82);
     private readonly _key = new THREE.DirectionalLight(0xffffff, 2.2);
+    private readonly _fill = new THREE.DirectionalLight(0xb9dcff, 0.8);
     private readonly _rim = new THREE.DirectionalLight(0x76bbff, 0.7);
+    private readonly _back = new THREE.DirectionalLight(0xffe2b8, 0.55);
+    private readonly _keyTarget = new THREE.Object3D();
+    private readonly _fillTarget = new THREE.Object3D();
+    private readonly _rimTarget = new THREE.Object3D();
+    private readonly _backTarget = new THREE.Object3D();
+    private readonly _keyHelper = new THREE.DirectionalLightHelper(this._key, 0.35);
+    private readonly _fillHelper = new THREE.DirectionalLightHelper(this._fill, 0.3);
+    private readonly _rimHelper = new THREE.DirectionalLightHelper(this._rim, 0.3);
+    private readonly _backHelper = new THREE.DirectionalLightHelper(this._back, 0.28);
+    private readonly _lightHandleRoot = new THREE.Group();
+    private readonly _lightHandleRaycaster = new THREE.Raycaster();
+    private readonly _lightHandlePointer = new THREE.Vector2();
+    private readonly _lightHandleTmp = new THREE.Vector3();
+    private readonly _lightDragSourceStart = new THREE.Vector3();
+    private readonly _lightDragTargetStart = new THREE.Vector3();
+    private _lightTransform!: TransformControls;
+    private _lightTransformHelper: THREE.Object3D | null = null;
+    private _lightRigs: StudioLightRig[] = [];
+    private _activeLightRig: StudioLightRig | null = null;
+    private _activeLightHandleKind: StudioLightHandleKind | null = null;
+    private _isShiftDown = false;
     private readonly _config: HeroLabConfig;
     private _visualConfig: HeroLabVisualConfig;
     private _visualRuntime: HeroLabVisualRuntime = createHeroLabVisualRuntime();
+    private _materialDetails: HeroLabMaterialDetails | null = null;
+    private _materialRuntime: HeroLabMaterialDetailsRuntime = createHeroLabMaterialDetailsRuntime();
     private readonly _runtime = {
         status: "idle",
         asset: "",
@@ -115,8 +168,17 @@ export class HeroLabApp {
         bounds_h: 0,
         bounds_d: 0,
         warning: "",
+        material_profile: "source",
+        material_mode: "source",
+        material_targets: 0,
+        material_maps: 0,
     };
     private readonly _materialSnapshots = new WeakMap<THREE.Material, MaterialSnapshot>();
+    private readonly _cameraDriveKeys = new Set<string>();
+    private readonly _cameraDriveForward = new THREE.Vector3();
+    private readonly _cameraDriveRight = new THREE.Vector3();
+    private readonly _cameraDriveMove = new THREE.Vector3();
+    private readonly _cameraDriveDelta = new THREE.Vector3();
 
     private _sourceScene: THREE.Object3D | null = null;
     private _sourceAnimations: THREE.AnimationClip[] = [];
@@ -125,6 +187,7 @@ export class HeroLabApp {
     private _rootFolder: FolderApi | null = null;
     private _animationFolder: FolderApi | null = null;
     private _visualFolder: FolderApi | null = null;
+    private _materialDetailsFolder: FolderApi | null = null;
     private _reloadTimer: number | null = null;
     private _animationRebuildTimer: number | null = null;
     private _visualRebuildTimer: number | null = null;
@@ -165,10 +228,28 @@ export class HeroLabApp {
         this._controls.enableDamping = true;
         this._controls.dampingFactor = 0.08;
         this._applyViewState(options.Read(VIEW_STATE_KEY, this._getDefaultViewState(), true));
+        this._initStudioLightEditor();
 
-        this._key.position.set(-2.8, 4.2, 3.6);
-        this._rim.position.set(3.4, 2.4, -3.8);
-        this._scene.add(this._ambient, this._hemi, this._key, this._rim);
+        this._key.target = this._keyTarget;
+        this._fill.target = this._fillTarget;
+        this._rim.target = this._rimTarget;
+        this._back.target = this._backTarget;
+        this._scene.add(
+            this._ambient,
+            this._hemi,
+            this._key,
+            this._fill,
+            this._rim,
+            this._back,
+            this._keyTarget,
+            this._fillTarget,
+            this._rimTarget,
+            this._backTarget,
+            this._keyHelper,
+            this._fillHelper,
+            this._rimHelper,
+            this._backHelper,
+        );
 
         this._floor.rotation.x = -Math.PI * 0.5;
         this._floor.position.y = -0.01;
@@ -182,6 +263,9 @@ export class HeroLabApp {
         window.addEventListener("resize", this._onResize);
         window.addEventListener("beforeunload", this._saveLabStateNow);
         window.addEventListener("pagehide", this._saveLabStateNow);
+        window.addEventListener("keydown", this._onCameraDriveKeyDown);
+        window.addEventListener("keyup", this._onCameraDriveKeyUp);
+        window.addEventListener("blur", this._clearCameraDriveKeys);
 
         this._loadSelectedAsset();
     }
@@ -212,8 +296,13 @@ export class HeroLabApp {
         window.removeEventListener("resize", this._onResize);
         window.removeEventListener("beforeunload", this._saveLabStateNow);
         window.removeEventListener("pagehide", this._saveLabStateNow);
+        window.removeEventListener("keydown", this._onCameraDriveKeyDown);
+        window.removeEventListener("keyup", this._onCameraDriveKeyUp);
+        window.removeEventListener("blur", this._clearCameraDriveKeys);
+        this._disposeStudioLightEditor();
         this._saveLabStateNow();
         this._controls.dispose();
+        this._disposeMaterialDetails();
         this._model.dispose();
         this._renderer.dispose();
         options.gui?.dispose?.();
@@ -249,6 +338,176 @@ export class HeroLabApp {
         options.gui.expanded = true;
     }
 
+    private _initStudioLightEditor() {
+        this._lightHandleRoot.name = "hero_lab_studio_light_handles";
+        this._lightTransform = new TransformControls(this._camera, this._canvas);
+        this._lightTransform.setMode("translate");
+        this._lightTransform.setSpace("world");
+        this._lightTransform.setSize(0.72);
+        this._lightTransformHelper = this._lightTransform.getHelper?.() ?? this._lightTransform as unknown as THREE.Object3D;
+        this._lightTransformHelper.visible = false;
+        this._lightTransform.addEventListener("dragging-changed", this._onLightTransformDraggingChanged as any);
+        this._lightTransform.addEventListener("objectChange", this._onLightTransformObjectChange as any);
+
+        this._lightRigs = [
+            this._createStudioLightRig("key", "Key", this._key, this._keyTarget, this._keyHelper, "#33ff66", "#4c6cff"),
+            this._createStudioLightRig("fill", "Fill", this._fill, this._fillTarget, this._fillHelper, "#6ee7ff", "#4c6cff"),
+            this._createStudioLightRig("rim", "Rim", this._rim, this._rimTarget, this._rimHelper, "#8ec5ff", "#4c6cff"),
+            this._createStudioLightRig("back", "Back", this._back, this._backTarget, this._backHelper, "#ffd08a", "#4c6cff"),
+        ];
+
+        this._scene.add(this._lightHandleRoot, this._lightTransformHelper);
+        this._canvas.addEventListener("pointerdown", this._onLightHandlePointerDown, true);
+        window.addEventListener("keydown", this._onLightKeyDown);
+        window.addEventListener("keyup", this._onLightKeyUp);
+    }
+
+    private _disposeStudioLightEditor() {
+        this._canvas.removeEventListener("pointerdown", this._onLightHandlePointerDown, true);
+        window.removeEventListener("keydown", this._onLightKeyDown);
+        window.removeEventListener("keyup", this._onLightKeyUp);
+        this._lightTransform?.detach?.();
+        this._lightTransform?.removeEventListener?.("dragging-changed", this._onLightTransformDraggingChanged as any);
+        this._lightTransform?.removeEventListener?.("objectChange", this._onLightTransformObjectChange as any);
+        this._lightTransform?.dispose?.();
+        this._lightTransformHelper?.removeFromParent();
+        this._lightTransformHelper = null;
+        this._lightHandleRoot.removeFromParent();
+        this._lightHandleRoot.traverse((child: any) => {
+            child.geometry?.dispose?.();
+            if (Array.isArray(child.material)) {
+                child.material.forEach((material: THREE.Material) => material.dispose?.());
+            } else {
+                child.material?.dispose?.();
+            }
+        });
+        this._lightRigs = [];
+        this._activeLightRig = null;
+        this._activeLightHandleKind = null;
+    }
+
+    private _createStudioLightRig(
+        id: StudioLightId,
+        label: string,
+        light: THREE.DirectionalLight,
+        target: THREE.Object3D,
+        helper: THREE.DirectionalLightHelper,
+        sourceColor: string,
+        targetColor: string,
+    ): StudioLightRig {
+        const sourceHandle = this._createLightHandle(id, "source", sourceColor);
+        const targetHandle = this._createLightHandle(id, "target", targetColor);
+        const line = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+            new THREE.LineBasicMaterial({
+                color: new THREE.Color(sourceColor),
+                depthTest: false,
+                transparent: true,
+                opacity: 0.55,
+            }),
+        );
+        line.name = `hero_lab_${id}_light_line`;
+        line.renderOrder = 1000;
+        this._lightHandleRoot.add(line, sourceHandle, targetHandle);
+        return { id, label, light, target, helper, sourceHandle, targetHandle, line };
+    }
+
+    private _createLightHandle(id: StudioLightId, kind: StudioLightHandleKind, color: string) {
+        const handle = new THREE.Mesh(
+            new THREE.SphereGeometry(1, 16, 10),
+            new THREE.MeshBasicMaterial({
+                color,
+                depthTest: false,
+                transparent: true,
+                opacity: kind === "source" ? 0.95 : 0.85,
+            }),
+        );
+        handle.name = `hero_lab_${id}_light_${kind}_handle`;
+        handle.renderOrder = 1001;
+        handle.userData.heroLabLightHandle = { id, kind };
+        (handle as any).avail = true;
+        return handle;
+    }
+
+    private _onLightHandlePointerDown = (event: PointerEvent) => {
+        if (!this._config.lights.helpers) return;
+        const rect = this._canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+
+        this._lightHandlePointer.set(
+            ((event.clientX - rect.left) / rect.width) * 2 - 1,
+            -((event.clientY - rect.top) / rect.height) * 2 + 1,
+        );
+        this._lightHandleRaycaster.setFromCamera(this._lightHandlePointer, this._camera);
+        const handles = this._lightRigs
+            .flatMap((rig) => [rig.sourceHandle, rig.targetHandle])
+            .filter((handle) => handle.visible);
+        const hit = this._lightHandleRaycaster.intersectObjects(handles, false)[0];
+        if (!hit) return;
+
+        const handle = hit.object as THREE.Mesh;
+        const meta = handle.userData.heroLabLightHandle as { id: StudioLightId; kind: StudioLightHandleKind; } | undefined;
+        const rig = meta ? this._lightRigs.find((item) => item.id === meta.id) ?? null : null;
+        if (!rig || !meta) return;
+
+        this._selectLightHandle(rig, meta.kind, handle);
+        event.preventDefault();
+        event.stopPropagation();
+    };
+
+    private _selectLightHandle(rig: StudioLightRig, kind: StudioLightHandleKind, handle: THREE.Object3D) {
+        this._activeLightRig = rig;
+        this._activeLightHandleKind = kind;
+        this._lightDragSourceStart.copy(rig.sourceHandle.position);
+        this._lightDragTargetStart.copy(rig.targetHandle.position);
+        this._lightTransform.attach(handle);
+        if (this._lightTransformHelper) {
+            this._lightTransformHelper.visible = this._config.lights.helpers;
+        }
+    }
+
+    private _onLightTransformDraggingChanged = (event: any) => {
+        const dragging = event?.value === true;
+        this._controls.enabled = !dragging;
+        if (dragging && this._activeLightRig) {
+            this._lightDragSourceStart.copy(this._activeLightRig.sourceHandle.position);
+            this._lightDragTargetStart.copy(this._activeLightRig.targetHandle.position);
+            return;
+        }
+        if (!dragging) {
+            this._saveConfig();
+            options.gui?.refresh?.();
+        }
+    };
+
+    private _onLightTransformObjectChange = () => {
+        const rig = this._activeLightRig;
+        if (!rig || !this._activeLightHandleKind) return;
+
+        if (this._activeLightHandleKind === "source" && this._isShiftDown) {
+            const delta = rig.sourceHandle.position.clone().sub(this._lightDragSourceStart);
+            rig.targetHandle.position.copy(this._lightDragTargetStart).add(delta);
+        }
+
+        this._writeLightConfigFromHandles(rig);
+        this._syncStudioLightRig(rig);
+        this._syncInfo();
+    };
+
+    private _writeLightConfigFromHandles(rig: StudioLightRig) {
+        const config = this._getLightConfig(rig.id);
+        copyVectorToConfig(config.position, rig.sourceHandle.position);
+        copyVectorToConfig(config.target, rig.targetHandle.position);
+    }
+
+    private _onLightKeyDown = (event: KeyboardEvent) => {
+        if (event.key === "Shift") this._isShiftDown = true;
+    };
+
+    private _onLightKeyUp = (event: KeyboardEvent) => {
+        if (event.key === "Shift") this._isShiftDown = false;
+    };
+
     private _initGui() {
         this._rootFolder = options.gui.addFolder({
             title: "Hero Lab",
@@ -274,6 +533,7 @@ export class HeroLabApp {
             step: 0.01,
         }).on("change", onConfigChange);
         this._rootFolder.addButton({ title: "fit camera" }).on("click", () => this._fitCameraToModel());
+        this._rootFolder.addButton({ title: "reset mount seed" }).on("click", () => this._resetModelMountToAssetSeed());
         this._rootFolder.addButton({ title: "copy profile patch" }).on("click", () => this._copyProfilePatch());
         addConfigDescriptionList({
             folder: this._rootFolder,
@@ -291,6 +551,8 @@ export class HeroLabApp {
                 { key: "triangles", label: "triangles" },
                 { key: "visual_profile", label: "visual" },
                 { key: "uv2_status", label: "uv2" },
+                { key: "material_profile", label: "materials" },
+                { key: "material_mode", label: "mat mode" },
                 { key: "warning", label: "warning" },
             ],
             items: HERO_LAB_SCENE_INFO,
@@ -308,6 +570,7 @@ export class HeroLabApp {
         this._initDisplayGui();
         this._initMaterialGui();
         this._rebuildVisualGui();
+        this._rebuildMaterialDetailsGui();
         this._initLightGui();
         this._runtimeFooter.initGui({
             title: "Lab Runtime",
@@ -350,6 +613,31 @@ export class HeroLabApp {
         folder.addInput(this._config, "showFloor", { label: "floor" }).on("change", onChange);
         folder.addInput(this._config, "showBounds", { label: "bounds" }).on("change", onChange);
         folder.addInput(this._config, "showSkeleton", { label: "model_debug" }).on("change", onChange);
+
+        const drive = folder.addFolder({
+            title: "Camera Drive",
+            expanded: false,
+        });
+        const onDriveChange = () => {
+            this._saveConfig();
+        };
+        drive.addInput(this._config.cameraDrive, "enabled", { label: "enabled" }).on("change", onDriveChange);
+        drive.addInput(this._config.cameraDrive, "speed", { label: "wasd", min: 0.05, max: 20, step: 0.05 }).on("change", onDriveChange);
+        drive.addInput(this._config.cameraDrive, "verticalSpeed", { label: "space_ctrl", min: 0.05, max: 20, step: 0.05 }).on("change", onDriveChange);
+        addConfigDescriptionList({
+            folder: drive,
+            expanded: false,
+            items: [
+                {
+                    name: "WASD",
+                    desc: "Двигает лабораторную камеру в плоскости взгляда: W/S вперед-назад, A/D влево-вправо.",
+                },
+                {
+                    name: "Space / Ctrl",
+                    desc: "Space поднимает камеру, Ctrl опускает. OrbitControls остается активным для мыши.",
+                },
+            ],
+        });
     }
 
     private _initMaterialGui() {
@@ -385,70 +673,23 @@ export class HeroLabApp {
         const uv2Texture = getHeroLabUv2DraftTexturePath(this._visualConfig.assetId);
 
         const folder = this._visualFolder = this._rootFolder.addFolder({
-            title: "Performance Profile",
+            title: "Source Maps / UV Draft",
             expanded: false,
         });
         const applyVisualLive = () => {
             this._saveVisualConfig();
             this._applyVisualProfile();
-            this._applyMaterialSettings();
             this._collectSceneStats(this._sourceScene);
-            this._syncBounds(true);
             this._syncInfo();
-        };
-        const onVisualChange = () => {
-            if (this._visualConfig.performance.enabled) {
-                this._visualConfig.performance.preset = "custom";
-            }
-            applyVisualLive();
         };
         const onTopologyChange = () => {
             this._saveVisualConfig();
             this._scheduleLoadSelectedAsset({ fitAfterLoad: false });
         };
-        const onPerformanceToggleChange = () => {
-            this._saveVisualConfig();
-            if (!this._visualConfig.enabled || !this._visualConfig.performance.enabled || this._visualConfig.performance.preset === "source") {
-                this._scheduleLoadSelectedAsset({ fitAfterLoad: false });
-            } else {
-                applyVisualLive();
-            }
-        };
-        const onPresetChange = () => {
-            applyHeroLabPerformancePreset(this._visualConfig, this._visualConfig.performance.preset);
-            this._saveVisualConfig();
-            if (!this._visualConfig.enabled || !this._visualConfig.performance.enabled || this._visualConfig.performance.preset === "source") {
-                this._scheduleLoadSelectedAsset({ fitAfterLoad: false });
-            } else {
-                applyVisualLive();
-            }
-            this._scheduleRebuildVisualGui();
-        };
-
-        folder.addInput(this._visualConfig, "enabled", { label: "enabled" }).on("change", onPerformanceToggleChange);
-
-        const perf = folder.addFolder({
-            title: "Material Performance",
-            expanded: true,
-        });
-        perf.addInput(this._visualConfig.performance, "enabled", { label: "enabled" }).on("change", onPerformanceToggleChange);
-        perf.addInput(this._visualConfig.performance, "preset", {
-            label: "preset",
-            options: HERO_LAB_VISUAL_PRESET_OPTIONS,
-        }).on("change", onPresetChange);
-        perf.addInput(this._visualConfig.performance, "opacity", { label: "opacity", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
-        perf.addInput(this._visualConfig.performance, "alphaTest", { label: "alpha_test", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
-        perf.addInput(this._visualConfig.performance, "depthWrite", { label: "depth_write" }).on("change", onVisualChange);
-        perf.addInput(this._visualConfig.performance, "roughness", { label: "roughness", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
-        perf.addInput(this._visualConfig.performance, "specularIntensity", { label: "specular", min: 0, max: 3, step: 0.01 }).on("change", onVisualChange);
-        perf.addInput(this._visualConfig.performance, "emissiveIntensity", { label: "emissive", min: 0, max: 5, step: 0.01 }).on("change", onVisualChange);
-        perf.addInput(this._visualConfig.performance, "transmission", { label: "transmission", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
-        perf.addInput(this._visualConfig.performance, "thickness", { label: "thickness", min: 0, max: 2, step: 0.01 }).on("change", onVisualChange);
-        perf.addInput(this._visualConfig.performance, "bumpScale", { label: "bump", min: 0, max: 0.35, step: 0.001 }).on("change", onVisualChange);
-        perf.addInput(this._visualConfig.performance, "edgeGlow", { label: "edge_glow", min: 0, max: 3, step: 0.01 }).on("change", onVisualChange);
-        perf.addInput(this._visualConfig.performance, "sparkle", { label: "sparkle", min: 0, max: 3, step: 0.01 }).on("change", onVisualChange);
+        const onVisualChange = applyVisualLive;
 
         if (uv2Texture) {
+            folder.addInput(this._visualConfig, "enabled", { label: "uv debug" }).on("change", applyVisualLive);
             const uv2 = folder.addFolder({
                 title: "UV2 / Fur Draft",
                 expanded: true,
@@ -497,30 +738,14 @@ export class HeroLabApp {
             ],
             items: [
                 {
-                    name: "source / balanced / quality / custom",
-                    desc: "source возвращает authored glTF через reload без движения камеры; balanced даёт спокойный материал; quality усиливает стекло, блик, rim/sparkle; custom включается при ручной настройке чисел.",
-                },
-                {
-                    name: "opacity / alpha_test / depth_write",
-                    desc: "Главные ручки для прозрачных медуз. Для shell обычно нужен depth_write off, для плотных частей whale/eyes - on. Слишком высокий alpha_test режет края текстур.",
-                },
-                {
-                    name: "roughness / specular / bump",
-                    desc: "Читаемость поверхности под светом: roughness гасит блик, specular усиливает мокрый отблеск, bump берёт authored normal/bump/roughness map как лёгкий рельеф.",
-                },
-                {
-                    name: "edge_glow / sparkle",
-                    desc: "Лабораторный shader-pass для медуз: Fresnel-свечение по краю и мелкие блики на кончиках/краях без пересборки геометрии.",
-                },
-                {
-                    name: "material performance",
-                    desc: "Лабораторный профиль качества для текущего asset: стекло/светимость для медуз, плотная alpha-логика для whale, мягкая настройка глаз/шерсти/перьев для животных.",
+                    name: "source maps",
+                    desc: "Этот блок больше не меняет production-материалы. Он показывает UV/source stats и оставляет место для draft UV2 на будущих неполных моделях.",
                 },
                 {
                     name: "uv2 draft",
                     desc: uv2Texture
                         ? "Временный экспериментальный слой для моделей без authored TEXCOORD_1. copy uv0 копирует существующую UV0 в uv2, quad cards направляет каждые 6 вершин как одну карточку шерсти."
-                        : "Для выбранных production-моделей этот блок скрыт: bird/whale/jellyfish сейчас не используют лабораторный UV2 fur draft.",
+                        : "Для выбранных production-моделей этот блок скрыт: bird использует authored UV1/UV2 внутри Bird Performance Details, whale/jellyfish используют UV0.",
                 },
                 {
                     name: "texture",
@@ -530,20 +755,96 @@ export class HeroLabApp {
         });
     }
 
+    private _rebuildMaterialDetailsGui() {
+        this._materialDetailsFolder?.dispose?.();
+        this._materialDetailsFolder = null;
+        if (!this._rootFolder || !this._materialDetails) return;
+
+        const folder = this._materialDetailsFolder = this._rootFolder.addFolder({
+            title: "Material Details",
+            expanded: true,
+        });
+        this._materialDetails.initGUI(folder);
+    }
+
     private _initLightGui() {
         if (!this._rootFolder) return;
         const folder = this._rootFolder.addFolder({
-            title: "Lights",
+            title: "Studio Lights",
             expanded: false,
         });
         const onChange = () => {
             this._saveConfig();
             this._applySceneConfig();
         };
+        addConfigResetButton({
+            folder,
+            target: this._config.lights as unknown as Record<string, any>,
+            getDefaults: () => createHeroLabDefaults().lights as unknown as Record<string, any>,
+            tooltip: "Reset all Studio Lights",
+            onReset: () => this._afterLightConfigReset(),
+        });
         folder.addInput(this._config.lights, "ambient", { label: "ambient", min: 0, max: 4, step: 0.01 }).on("change", onChange);
         folder.addInput(this._config.lights, "hemi", { label: "hemi", min: 0, max: 4, step: 0.01 }).on("change", onChange);
-        folder.addInput(this._config.lights, "key", { label: "key", min: 0, max: 8, step: 0.01 }).on("change", onChange);
-        folder.addInput(this._config.lights, "rim", { label: "rim", min: 0, max: 8, step: 0.01 }).on("change", onChange);
+        folder.addInput(this._config.lights, "helpers", { label: "helpers" }).on("change", onChange);
+        folder.addButton({ title: "detach light handle" }).on("click", () => {
+            this._lightTransform.detach();
+            if (this._lightTransformHelper) this._lightTransformHelper.visible = false;
+            this._activeLightRig = null;
+            this._activeLightHandleKind = null;
+        });
+        this._initDirectionalLightGui(folder, "Key", "key", this._config.lights.key, onChange);
+        this._initDirectionalLightGui(folder, "Fill", "fill", this._config.lights.fill, onChange);
+        this._initDirectionalLightGui(folder, "Rim", "rim", this._config.lights.rim, onChange);
+        this._initDirectionalLightGui(folder, "Back", "back", this._config.lights.back, onChange);
+        addConfigDescriptionList({
+            folder,
+            expanded: false,
+            items: [
+                {
+                    name: "studio rig",
+                    desc: "Четыре направленных источника вокруг модели: key/fill/rim/back. Позиция и target нужны для проверки глаз, стекла, bump и мокрого блика.",
+                },
+                {
+                    name: "helpers",
+                    desc: "Включает DirectionalLightHelper и draggable handles: зелёный источник, синий target. Клик по сфере выделяет её TransformControls.",
+                },
+                {
+                    name: "shift drag",
+                    desc: "Если двигать зелёный source handle с Shift, синий target едет вместе, сохраняя направление света относительно модели.",
+                },
+            ],
+        });
+    }
+
+    private _initDirectionalLightGui(parent: FolderApi, title: string, id: StudioLightId, config: HeroLabLightConfig, onChange: () => void) {
+        const folder = parent.addFolder({
+            title,
+            expanded: false,
+        });
+        addConfigResetButton({
+            folder,
+            target: config as unknown as Record<string, any>,
+            getDefaults: () => createHeroLabDefaults().lights[id] as unknown as Record<string, any>,
+            tooltip: `Reset ${title} light`,
+            onReset: () => this._afterLightConfigReset(),
+        });
+        folder.addInput(config, "enabled", { label: "on" }).on("change", onChange);
+        folder.addInput(config, "color", { label: "color" }).on("change", onChange);
+        folder.addInput(config, "intensity", { label: "intensity", min: 0, max: 8, step: 0.01 }).on("change", onChange);
+        folder.addInput(config, "position", { label: "pos", step: 0.01 }).on("change", onChange);
+        folder.addInput(config, "target", { label: "target", step: 0.01 }).on("change", onChange);
+    }
+
+    private _afterLightConfigReset() {
+        normalizeHeroLabConfig(this._config);
+        this._lightTransform.detach();
+        if (this._lightTransformHelper) this._lightTransformHelper.visible = false;
+        this._activeLightRig = null;
+        this._activeLightHandleKind = null;
+        this._saveConfig();
+        this._applySceneConfig();
+        options.gui?.refresh?.();
     }
 
     private _rebuildAnimationGui() {
@@ -632,6 +933,7 @@ export class HeroLabApp {
         const asset = getHeroLabAsset(this._config.selectedAssetId);
         const token = ++this._loadToken;
         const cached = !!(AssetLoader_sf.assets as any)[asset.assetName];
+        this._disposeMaterialDetails();
         this._fitAfterCurrentLoad = loadOptions.fitAfterLoad ?? this._config.fitOnLoad;
         this._loadingStartedAt = performance.now();
         this._sourceScene = null;
@@ -726,7 +1028,6 @@ export class HeroLabApp {
         this._sourceScene = clonedScene;
         this._sourceAnimations = Array.isArray(gltf?.animations) ? gltf.animations : [];
         this._applyVisualProfile(asset);
-        this._collectSceneStats(clonedScene);
 
         const modelObject = {
             ...gltf,
@@ -737,7 +1038,9 @@ export class HeroLabApp {
         this._model.load(modelObject);
         this._model.root.visible = true;
         this._model.setDebugVisible(this._config.showSkeleton);
+        this._attachMaterialDetails(asset, modelObject);
         this._applyMaterialSettings();
+        this._collectSceneStats(clonedScene);
 
         const clip = this._resolveClipForCurrentState(asset);
         this._config.clip = clip;
@@ -814,6 +1117,34 @@ export class HeroLabApp {
         this._runtime.uv2_status = this._visualRuntime.uv2_status;
     }
 
+    private _attachMaterialDetails(asset: HeroLabAssetProfile, object: any) {
+        this._disposeMaterialDetails();
+        this._materialDetails = createHeroLabMaterialDetails(asset);
+        this._materialDetails.setRenderer?.(this._renderer);
+        this._materialDetails.attach(asset, object);
+        this._syncMaterialRuntime();
+        this._rebuildMaterialDetailsGui();
+    }
+
+    private _disposeMaterialDetails() {
+        this._materialDetails?.dispose();
+        this._materialDetails = null;
+        this._materialRuntime = createHeroLabMaterialDetailsRuntime();
+        this._syncMaterialRuntime();
+        this._rebuildMaterialDetailsGui();
+    }
+
+    private _syncMaterialRuntime() {
+        this._materialRuntime = this._materialDetails?.runtime ?? createHeroLabMaterialDetailsRuntime();
+        this._runtime.material_profile = this._materialRuntime.profile;
+        this._runtime.material_mode = this._materialRuntime.mode;
+        this._runtime.material_targets = this._materialRuntime.targets;
+        this._runtime.material_maps = this._materialRuntime.maps;
+        if (this._materialRuntime.warning) {
+            this._runtime.warning = this._materialRuntime.warning;
+        }
+    }
+
     private _playCurrentClip(reset: boolean) {
         const clip = this._config.clip || this._sourceAnimations[0]?.name || "";
         this._config.clip = clip;
@@ -847,21 +1178,79 @@ export class HeroLabApp {
         this._renderer.toneMappingExposure = this._config.exposure;
         this._ambient.intensity = this._config.lights.ambient;
         this._hemi.intensity = this._config.lights.hemi;
-        this._key.intensity = this._config.lights.key;
-        this._rim.intensity = this._config.lights.rim;
+        this._lightRigs.forEach((rig) => this._syncStudioLightRig(rig));
         this._syncInfo();
+    }
+
+    private _syncStudioLightRig(rig: StudioLightRig) {
+        const config = this._getLightConfig(rig.id);
+        rig.light.visible = config.enabled;
+        rig.light.color.set(config.color);
+        rig.light.intensity = config.intensity;
+        rig.light.position.set(config.position.x, config.position.y, config.position.z);
+        rig.target.position.set(config.target.x, config.target.y, config.target.z);
+        rig.target.updateMatrixWorld(true);
+        rig.light.target = rig.target;
+        rig.light.updateMatrixWorld(true);
+
+        const visible = this._config.lights.helpers && config.enabled;
+        rig.helper.visible = visible;
+        rig.helper.update();
+        rig.sourceHandle.visible = visible;
+        rig.targetHandle.visible = visible;
+        rig.line.visible = visible;
+        rig.sourceHandle.position.copy(rig.light.position);
+        rig.targetHandle.position.copy(rig.target.position);
+        this._syncStudioLightLine(rig);
+        this._syncStudioLightHandleScale(rig);
+        if (this._activeLightRig === rig && this._lightTransformHelper) {
+            this._lightTransformHelper.visible = visible;
+            if (!visible) {
+                this._lightTransform.detach();
+                this._activeLightRig = null;
+                this._activeLightHandleKind = null;
+            }
+        }
+    }
+
+    private _getLightConfig(id: StudioLightId): HeroLabLightConfig {
+        return this._config.lights[id];
+    }
+
+    private _syncStudioLightLine(rig: StudioLightRig) {
+        const position = rig.line.geometry.getAttribute("position") as THREE.BufferAttribute;
+        position.setXYZ(0, rig.sourceHandle.position.x, rig.sourceHandle.position.y, rig.sourceHandle.position.z);
+        position.setXYZ(1, rig.targetHandle.position.x, rig.targetHandle.position.y, rig.targetHandle.position.z);
+        position.needsUpdate = true;
+        rig.line.geometry.computeBoundingSphere();
+    }
+
+    private _syncStudioLightHandleScale(rig: StudioLightRig) {
+        [rig.sourceHandle, rig.targetHandle].forEach((handle) => {
+            handle.getWorldPosition(this._lightHandleTmp);
+            const distance = this._lightHandleTmp.distanceTo(this._camera.position);
+            const scale = Math.max(0.035, Math.min(0.18, distance * 0.018));
+            handle.scale.setScalar(scale);
+        });
+        this._lightTransform.setSize(Math.max(0.55, Math.min(0.95, this._camera.position.length() * 0.08)));
     }
 
     private _applyMaterialSettings() {
         const root = this._sourceScene;
         if (!root) return;
         const conf = this._config.material;
+        const productionDetailsActive = this._materialRuntime.profile !== "source";
         root.traverse((child: any) => {
             if (!child?.material) return;
             const materials = Array.isArray(child.material) ? child.material : [child.material];
             materials.forEach((material: THREE.Material) => {
+                const m = material as any;
+                if (productionDetailsActive) {
+                    if ("wireframe" in m) m.wireframe = conf.wireframe;
+                    material.needsUpdate = true;
+                    return;
+                }
                 if (!this._materialSnapshots.has(material)) {
-                    const m = material as any;
                     this._materialSnapshots.set(material, {
                         roughness: m.roughness,
                         metalness: m.metalness,
@@ -870,7 +1259,6 @@ export class HeroLabApp {
                     });
                 }
                 const snapshot = this._materialSnapshots.get(material) ?? {};
-                const m = material as any;
                 if ((material as any).userData?.heroLabPreserveSide) {
                     material.side = (material as any).userData.heroLabProfileSide ?? material.side;
                 } else {
@@ -966,6 +1354,20 @@ export class HeroLabApp {
         this._saveLabStateNow();
     }
 
+    private _resetModelMountToAssetSeed() {
+        const asset = getHeroLabAsset(this._config.selectedAssetId);
+        const mount = (asset.configSeed as any)?.hero_confModel?.mount;
+        if (!mount) return;
+
+        this._model.applyMountConfig(mount, true);
+        this._syncBounds(true);
+        if (this._config.fitOnLoad) {
+            this._fitCameraToModel();
+        }
+        this._syncInfo();
+        options.gui?.refresh?.();
+    }
+
     private _makeAssetOptions() {
         const options: Record<string, string> = {};
         Object.values(HERO_LAB_ASSETS).forEach((asset) => {
@@ -1059,6 +1461,7 @@ export class HeroLabApp {
                 duration: Number(clip.duration.toFixed(4)),
             })),
             visual: this._makeUv2Brief(),
+            materials: this._materialDetails?.makePatch() ?? null,
         };
     }
 
@@ -1112,14 +1515,83 @@ export class HeroLabApp {
             this._runtime.load_ms = performance.now() - this._loadingStartedAt;
             this._setLoadingOverlay(true);
         }
+        this._updateCameraDrive(delta);
         this._controls.update();
+        this._lightRigs.forEach((rig) => this._syncStudioLightHandleScale(rig));
         this._syncBounds();
         this._syncActionRuntime();
+        this._syncMaterialRuntime();
         this._syncInfo();
         this._renderer.render(this._scene, this._camera);
         this._runtimeFooter.endFrame();
         this._saveViewStateThrottled();
     };
+
+    private _onCameraDriveKeyDown = (event: KeyboardEvent) => {
+        if (!CAMERA_DRIVE_KEY_CODES.has(event.code)) return;
+        if (isEditableKeyboardTarget(event.target)) return;
+        this._cameraDriveKeys.add(event.code);
+        if (this._config.cameraDrive.enabled) {
+            event.preventDefault();
+        }
+    };
+
+    private _onCameraDriveKeyUp = (event: KeyboardEvent) => {
+        if (!CAMERA_DRIVE_KEY_CODES.has(event.code)) return;
+        this._cameraDriveKeys.delete(event.code);
+        if (this._config.cameraDrive.enabled && !isEditableKeyboardTarget(event.target)) {
+            event.preventDefault();
+        }
+    };
+
+    private _clearCameraDriveKeys = () => {
+        this._cameraDriveKeys.clear();
+    };
+
+    private _updateCameraDrive(delta: number) {
+        if (!this._config.cameraDrive.enabled || !this._cameraDriveKeys.size || !this._controls.enabled) return;
+
+        this._camera.getWorldDirection(this._cameraDriveForward);
+        this._cameraDriveForward.y = 0;
+        if (this._cameraDriveForward.lengthSq() < 0.000001) {
+            this._cameraDriveForward.set(0, 0, -1);
+        } else {
+            this._cameraDriveForward.normalize();
+        }
+        this._cameraDriveRight.crossVectors(this._cameraDriveForward, this._camera.up);
+        if (this._cameraDriveRight.lengthSq() < 0.000001) {
+            this._cameraDriveRight.set(1, 0, 0);
+        } else {
+            this._cameraDriveRight.normalize();
+        }
+
+        this._cameraDriveMove.set(0, 0, 0);
+        if (this._cameraDriveKeys.has("KeyW")) this._cameraDriveMove.add(this._cameraDriveForward);
+        if (this._cameraDriveKeys.has("KeyS")) this._cameraDriveMove.addScaledVector(this._cameraDriveForward, -1);
+        if (this._cameraDriveKeys.has("KeyD")) this._cameraDriveMove.add(this._cameraDriveRight);
+        if (this._cameraDriveKeys.has("KeyA")) this._cameraDriveMove.addScaledVector(this._cameraDriveRight, -1);
+
+        const modelScale = Math.max(0.65, Math.min(6, (this._boundsSize.length() || 1) * 0.32));
+        this._cameraDriveDelta.set(0, 0, 0);
+        if (this._cameraDriveMove.lengthSq() > 0.000001) {
+            this._cameraDriveMove.normalize();
+            this._cameraDriveDelta.addScaledVector(
+                this._cameraDriveMove,
+                this._config.cameraDrive.speed * modelScale * delta,
+            );
+        }
+
+        const vertical =
+            (this._cameraDriveKeys.has("Space") ? 1 : 0)
+            - (this._cameraDriveKeys.has("ControlLeft") || this._cameraDriveKeys.has("ControlRight") ? 1 : 0);
+        if (vertical !== 0) {
+            this._cameraDriveDelta.y += vertical * this._config.cameraDrive.verticalSpeed * modelScale * delta;
+        }
+
+        if (this._cameraDriveDelta.lengthSq() <= 0.000001) return;
+        this._camera.position.add(this._cameraDriveDelta);
+        this._controls.target.add(this._cameraDriveDelta);
+    }
 
     private _syncInfo() {
         if (!this._info) return;
@@ -1132,6 +1604,7 @@ export class HeroLabApp {
             `clip: ${state?.name ?? "none"} ${state ? `${state.time.toFixed(2)}/${state.duration.toFixed(2)}s` : ""}`,
             `mesh ${this._runtime.mesh_count} · materials ${this._runtime.material_count} · tris ${this._runtime.triangles}`,
             `visual ${this._runtime.visual_profile} · ${this._runtime.uv2_status}`,
+            `materials ${this._runtime.material_profile} · ${this._runtime.material_mode} · targets ${this._runtime.material_targets}`,
             this._runtime.warning ? `warning: ${this._runtime.warning}` : "",
         ].filter(Boolean).join("\n");
     }
@@ -1217,7 +1690,24 @@ function copyVectorLike(target: THREE.Vector3, source: any, fallback: THREE.Vect
     );
 }
 
+function copyVectorToConfig(target: { x: number; y: number; z: number; }, source: THREE.Vector3) {
+    target.x = Number(source.x.toFixed(6));
+    target.y = Number(source.y.toFixed(6));
+    target.z = Number(source.z.toFixed(6));
+}
+
 function numberOr(value: unknown, fallback: number) {
     const n = Number(value);
     return Number.isFinite(n) ? n : fallback;
+}
+
+function isEditableKeyboardTarget(target: EventTarget | null) {
+    const element = target as HTMLElement | null;
+    if (!element) return false;
+    const tag = element.tagName?.toLowerCase?.() ?? "";
+    return tag === "input"
+        || tag === "textarea"
+        || tag === "select"
+        || element.isContentEditable === true
+        || !!element.closest?.("[contenteditable='true']");
 }

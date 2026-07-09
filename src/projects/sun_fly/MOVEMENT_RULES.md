@@ -69,13 +69,13 @@
 
 Правило:
 - air support не должен притворяться удержанием поверхности;
-- Arcade Flow не должен задавать собственную скорость героя;
+- Surface arcade response не должен задавать собственную скорость героя;
 - MorphMesh/WorldField speed участвует в относительной скорости поля, но не записывается обратно в self velocity героя.
 
 Практическая диагностика:
 - если птица держит высоту при скорости, смотреть `Character motion / Air support / support_w`;
-- если птицу ведёт сама гора/поверхность, смотреть `Space field / Arcade flow / capture_w`, `follow_acc`, `layer_acc`, `ride_d`;
-- если камера дёргается от подлёта, сначала смотреть `Camera / Jump grip / signal_t` и debug-вектор `jump_camera`.
+- если птицу ведёт сама гора/поверхность, смотреть `Space field / Surface arcade response / Capture / capture_w`, `Surface follow / follow_acc`, `Layer hold / layer_acc`, `ride_d`;
+- если камера дёргается от подлёта, сначала смотреть `Camera / Jump grip / Legacy signal / signal_t` и debug-вектор `jump_camera`.
 
 ## 1.3 Bird / can_fly: вертикальные команды и остановка
 

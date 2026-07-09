@@ -8,6 +8,14 @@ import options from "../../options";
 import { WorldField } from "../WorldField/WorldField";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 import { CustomPlaneGeometry, type CustomPlaneTransitionEdge } from "./CustomPlaneGeometry";
+import {
+    MORPH_MESH_DISPLAY_INFO,
+    MORPH_MESH_MATERIAL_INFO,
+    MORPH_MESH_ROOT_INFO,
+    MORPH_MESH_SHADER_DETAIL_INFO,
+    MORPH_MESH_SIZE_INFO,
+    MORPH_MESH_WORLD_FIELD_INFO,
+} from "./MorphMeshGuiMeta";
 
 type MorphMeshHeroLike = unknown;
 type MorphMeshSurfaceDisplayMode = "flat" | "wireframe" | "hidden";
@@ -766,11 +774,21 @@ vec2 getSurfaceNormalStep() {
             this.saveConfig();
         };
 
-        folderWaver.addInput(this.config, 'enable').on('change', () => {
+        addConfigDescriptionList({
+            folder: folderWaver,
+            expanded: false,
+            items: MORPH_MESH_ROOT_INFO,
+        });
+
+        const displayFolder = folderWaver.addFolder({
+            title: "Display",
+            expanded: true,
+        });
+        displayFolder.addInput(this.config, 'enable').on('change', () => {
             this.setEnabled(this.config.enable);
             this.saveConfig();
         });
-        folderWaver.addInput(this.config.shaderMat, 'display', {
+        displayFolder.addInput(this.config.shaderMat, 'display', {
             label: "display",
             options: {
                 flat: "flat",
@@ -778,66 +796,80 @@ vec2 getSurfaceNormalStep() {
                 hidden: "hidden",
             },
         }).on('change', updateMaterialOnly);
-        folderWaver.addInput(this.config.shaderMat, 'opacity', { label: 'opacity', min: 0, max: 1, step: 0.01 }).on('change', updateMaterialOnly);
+        displayFolder.addInput(this.config.shaderMat, 'opacity', { label: 'opacity', min: 0, max: 1, step: 0.01 }).on('change', updateMaterialOnly);
+        addConfigDescriptionList({
+            folder: displayFolder,
+            expanded: false,
+            items: MORPH_MESH_DISPLAY_INFO,
+        });
 
-        folderWaver.addInput(this.config.surface, 'ch_size', { label: "ch_size", min: 1, max: 31, step: 2 }).on('change', rebuildSurfaceGeometry);
-        folderWaver.addInput(this.config.surface, 'ch_size_c', { label: "ch_size_c", min: 1, max: 31, step: 2 }).on('change', rebuildSurfaceGeometry);
-        folderWaver.addInput(this.config.surface, 'centerResolution', {
+        const sizeFolder = folderWaver.addFolder({
+            title: "Surface size",
+            expanded: false,
+        });
+        sizeFolder.addInput(this.config.surface, 'ch_size', { label: "ch_size", min: 1, max: 31, step: 2 }).on('change', rebuildSurfaceGeometry);
+        sizeFolder.addInput(this.config.surface, 'ch_size_c', { label: "ch_size_c", min: 1, max: 31, step: 2 }).on('change', rebuildSurfaceGeometry);
+        sizeFolder.addInput(this.config.surface, 'centerResolution', {
             label: "center res",
             min: 8,
             max: 300,
             step: 1,
         }).on('change', rebuildSurfaceGeometry);
-        folderWaver.addInput(this.config.surface, 'outerResolution', {
+        sizeFolder.addInput(this.config.surface, 'outerResolution', {
             label: "outer res",
             min: 1,
             max: 200,
             step: 1,
         }).on('change', rebuildSurfaceGeometry);
         addConfigDescriptionList({
-            folder: folderWaver,
+            folder: sizeFolder,
             expanded: false,
-            items: [
-                {
-                    name: "enable",
-                    desc: "Включает runtime поверхности. Если выключить, MorphMesh освобождает поверхность и surface texture.",
-                },
-                {
-                    name: "display",
-                    desc: "flat показывает закрашенную поверхность, wireframe показывает сетку, hidden оставляет поле активным, но не рисует поверхность.",
-                },
-                {
-                    name: "opacity",
-                    desc: "Прозрачность поверхности в режимах flat/wireframe. Значение 0 также скрывает mesh, не выключая поле.",
-                },
-                {
-                    name: "ch_size",
-                    desc: "Полный размер окна поверхности в чанках. Это весь квадрат, который реально строится вокруг героя.",
-                },
-                {
-                    name: "ch_size_c",
-                    desc: "Размер центральной зоны в чанках. Внутри неё используется повышенная детализация center res.",
-                },
-                {
-                    name: "center res",
-                    desc: "Разрешение геометрии центральных чанков. Больше = плотнее сетка и дороже построение.",
-                },
-                {
-                    name: "outer res",
-                    desc: "Разрешение внешнего кольца чанков. Обычно ниже center res, чтобы удешевить дальнюю поверхность.",
-                },
-                {
-                    name: "Правило center/outer",
-                    desc: "Сначала строится полный квадрат ch_size, затем внутри него выделяется центральный квадрат ch_size_c. На границе между ними используется transition-геометрия.",
-                },
-            ],
+            items: MORPH_MESH_SIZE_INFO,
         });
 
-        folderWaver.addInput(this.config.shaderMat, 'dTime', { step: 0.001, min: -1, max: 100, }).on('change', updateWorldRuntime);
-        folderWaver.addInput(this.config.shaderMat, 'metalness', { label: 'metalness', min: 0, max: 1 }).on('change', updateMaterialOnly);
-        folderWaver.addInput(this.config.shaderMat, 'roughness', { label: 'roughness', min: 0, max: 1 }).on('change', updateMaterialOnly);
-        folderWaver.addInput(this.config.shaderMat, 'amplitude', { label: 'amplitude', min: 0, max: 3 }).on('change', updateWorldRuntime);
-        folderWaver.addInput(this.config.shaderMat, 'frequency', { label: 'frequency', min: 0, max: 0.5 }).on('change', updateWorldRuntime);
-        folderWaver.addInput(this.config.shaderMat, 'speed', { label: 'speed', min: 0, max: 2 }).on('change', updateWorldRuntime);
+        const materialFolder = folderWaver.addFolder({
+            title: "Material",
+            expanded: false,
+        });
+        materialFolder.addInput(this.config.shaderMat, 'diffuse', { label: 'color' }).on('change', updateMaterialOnly);
+        materialFolder.addInput(this.config.shaderMat, 'roughness', { label: 'roughness', min: 0, max: 1 }).on('change', updateMaterialOnly);
+        materialFolder.addInput(this.config.shaderMat, 'metalness', { label: 'metalness', min: 0, max: 1 }).on('change', updateMaterialOnly);
+        addConfigDescriptionList({
+            folder: materialFolder,
+            expanded: false,
+            items: MORPH_MESH_MATERIAL_INFO,
+        });
+
+        const worldFieldFolder = folderWaver.addFolder({
+            title: "World field motion",
+            expanded: false,
+        });
+        worldFieldFolder.addInput(this.config.shaderMat, 'dTime', { step: 0.001, min: -1, max: 100, }).on('change', updateWorldRuntime);
+        worldFieldFolder.addInput(this.config.shaderMat, 'amplitude', { label: 'amplitude', min: 0, max: 3 }).on('change', updateWorldRuntime);
+        worldFieldFolder.addInput(this.config.shaderMat, 'frequency', { label: 'frequency', min: 0, max: 0.5 }).on('change', updateWorldRuntime);
+        worldFieldFolder.addInput(this.config.shaderMat, 'speed', { label: 'speed', min: 0, max: 2 }).on('change', updateWorldRuntime);
+        addConfigDescriptionList({
+            folder: worldFieldFolder,
+            expanded: false,
+            items: MORPH_MESH_WORLD_FIELD_INFO,
+        });
+
+        const shaderDetailFolder = folderWaver.addFolder({
+            title: "Shader detail",
+            expanded: false,
+        });
+        shaderDetailFolder.addInput(this.config.shaderMat, 'cameraDens', { label: 'camera_dens', min: 0, max: 5, step: 0.01 }).on('change', updateMaterialOnly);
+        shaderDetailFolder.addInput(this.config.shaderMat, 'cameraDensDepth', { label: 'dens_depth', min: 0, max: 5, step: 0.01 }).on('change', updateMaterialOnly);
+        shaderDetailFolder.addInput(this.config.shaderMat, 'cameraDensSize', { label: 'dens_size', min: 0, max: 5, step: 0.01 }).on('change', updateMaterialOnly);
+        shaderDetailFolder.addInput(this.config.shaderMat, 'cameraRad', { label: 'camera_rad', min: 0, max: 10, step: 0.01 }).on('change', updateMaterialOnly);
+        shaderDetailFolder.addInput(this.config.shaderMat, 'uDistortionFrequency', { label: 'dist_freq', min: 0, max: 8, step: 0.001 }).on('change', updateMaterialOnly);
+        shaderDetailFolder.addInput(this.config.shaderMat, 'uDistortionStrength', { label: 'dist_strength', min: 0, max: 5, step: 0.001 }).on('change', updateMaterialOnly);
+        shaderDetailFolder.addInput(this.config.shaderMat, 'uDisplacementFrequency', { label: 'disp_freq', min: 0, max: 8, step: 0.001 }).on('change', updateMaterialOnly);
+        shaderDetailFolder.addInput(this.config.shaderMat, 'uDisplacementStrength', { label: 'disp_strength', min: 0, max: 5, step: 0.001 }).on('change', updateMaterialOnly);
+        addConfigDescriptionList({
+            folder: shaderDetailFolder,
+            expanded: false,
+            items: MORPH_MESH_SHADER_DETAIL_INFO,
+        });
     }
 }

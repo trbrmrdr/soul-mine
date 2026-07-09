@@ -111,6 +111,28 @@ export const HERO_CAMERA_JUMP_INFO: ConfigDescriptionItem[] = [
     },
 ];
 
+export const HERO_CAMERA_JUMP_SIGNAL_MONITORS: MonitorListItem[] = [
+    { key: "raw_jump_v", label: "raw_jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "air_lift_signal_v", label: "air_lift_v", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "jump_signal_v", label: "signal_v", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "jump_motion_k", label: "jump_motion", format: (v: number) => Number(v || 0).toFixed(3) },
+];
+
+export const HERO_CAMERA_JUMP_SIGNAL_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enable",
+        desc: "Включает камерный сглаженный jump/air-lift сигнал. Motion отдаёт raw velocity, а камера сама решает, как мягко подмешать его в Focus Reaction и jumpMotion.",
+    },
+    {
+        name: "signal_t",
+        desc: "Время сглаживания jump-сигнала перед расчётом камерной реакции. Больше = мягче, но камера позже понимает резкий подлёт.",
+    },
+    {
+        name: "debug values",
+        desc: "raw_jump_v и air_lift_v приходят из Character motion, signal_v — уже сглаженный сигнал камеры. При выключенном enable signal_v должен быть 0.",
+    },
+];
+
 export const HERO_CAMERA_FOCUS_INFO: ConfigDescriptionItem[] = [
     {
         name: "enable",
@@ -195,6 +217,11 @@ export const HERO_CAMERA_FOCUS_SAFETY_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const HERO_CAMERA_FOCUS_MONITORS: MonitorListItem[] = [
+    // 0=REST_SURFACE 1=REST_AIR 2=ACTIVE_VERTICAL 3=FLOW_DRIFT 4=COLLISION_PROTECTED
+    { key: "camera_mode", label: "mode", view: "graph", min: 0, max: 4 },
+    { key: "rest_k", label: "rest_k", view: "graph", min: 0, max: 1 },
+    { key: "meaningful_vertical_k", label: "meaningful_k", view: "graph", min: 0, max: 1 },
+    { key: "filtered_world_y", label: "flow_y", view: "graph", min: -1, max: 1 },
     { key: "raw_y", label: "raw_y", view: "graph", min: -2, max: 4 },
     { key: "anchor_y", label: "anchor_y", view: "graph", min: -2, max: 4 },
     { key: "visual_y", label: "visual_y", view: "graph", min: -2, max: 4 },

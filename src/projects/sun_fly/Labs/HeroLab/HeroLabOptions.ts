@@ -9,9 +9,18 @@ export default class HeroLabOptions extends BaseOptions {
     static display_name_versiones = "Hero Lab";
     static mainKey = "Sun-Flye-HeroLab";
     static _inited = false;
+    static preferCharacterSeedForNewKeys = true;
+    static readonly isolatedCharacterScopedStorageKeys = new Set<string>([
+        "hero_confModel",
+        HERO_LAB_VISUAL_CONFIG_KEY,
+        "hero_lab_whale_material_details_config",
+        "hero_lab_jellyfish_material_details_config",
+    ]);
     static readonly characterScopedStorageKeys = new Set<string>([
         ...Array.from(BaseOptions.characterScopedStorageKeys),
         HERO_LAB_VISUAL_CONFIG_KEY,
+        "hero_lab_whale_material_details_config",
+        "hero_lab_jellyfish_material_details_config",
     ]);
 
     static base: any = {

@@ -40,6 +40,12 @@ export type HeroCameraFocusTraceSample = {
     fall_k: number;
     look_offset_y: number;
     jump_offset_y: number;
+    camera_mode: number;
+    rest_k: number;
+    surface_rest_k: number;
+    air_rest_k: number;
+    meaningful_vertical_k: number;
+    filtered_world_y: number;
 };
 
 export type HeroCameraFocusTraceApi = {
@@ -87,6 +93,12 @@ export type HeroCameraTraceFocusDebug = {
     dive_k: number;
     fall_k: number;
     look_y_offset: number;
+    camera_mode: number;
+    rest_k: number;
+    surface_rest_k: number;
+    air_rest_k: number;
+    meaningful_vertical_k: number;
+    filtered_world_y: number;
 };
 
 export type HeroCameraTraceCollisionDiag = {
@@ -173,6 +185,12 @@ export class HeroCameraTrace {
             fall_k: this._focusDebug.fall_k,
             look_offset_y: this._focusDebug.look_y_offset,
             jump_offset_y: Number(jumpRigOffsetY.toFixed(4)),
+            camera_mode: this._focusDebug.camera_mode,
+            rest_k: this._focusDebug.rest_k,
+            surface_rest_k: this._focusDebug.surface_rest_k,
+            air_rest_k: this._focusDebug.air_rest_k,
+            meaningful_vertical_k: this._focusDebug.meaningful_vertical_k,
+            filtered_world_y: this._focusDebug.filtered_world_y,
         };
 
         if (this._focusTrace.length < limit) {
@@ -242,6 +260,10 @@ export class HeroCameraTrace {
             fall_k: this._focusDebug.fall_k,
             look_offset_y: this._focusDebug.look_y_offset,
             jump_offset_y: jumpRigOffsetY,
+            camera_mode: this._focusDebug.camera_mode,
+            rest_k: this._focusDebug.rest_k,
+            meaningful_vertical_k: this._focusDebug.meaningful_vertical_k,
+            filtered_world_y: this._focusDebug.filtered_world_y,
             final_v: this._collisionDiag.final_v,
             target_step: this._collisionDiag.target_step,
             final_dist: this._collisionDiag.final_dist,
@@ -325,6 +347,7 @@ export class HeroCameraTrace {
             "camera_y",
             "view_pitch",
             "radius",
+            "camera_mode",
             "final_v",
             "target_step",
             "final_dist",
@@ -358,6 +381,9 @@ export class HeroCameraTrace {
             "jump_motion_k",
             "dive_k",
             "fall_k",
+            "rest_k",
+            "meaningful_vertical_k",
+            "filtered_world_y",
         ];
         const flipKeys = [
             "raw_dy",
@@ -457,6 +483,7 @@ export class HeroCameraTrace {
                     camera_y: this._traceRange(bucket, "camera_y", 5),
                     view_pitch: this._traceRange(bucket, "view_pitch", 4),
                     radius: this._traceRange(bucket, "radius", 5),
+                    camera_mode: this._traceRange(bucket, "camera_mode", 0),
                 },
                 peaks: {
                     raw_dy: this._traceRound(bucket.raw_dy_abs_max, 5),
@@ -490,6 +517,9 @@ export class HeroCameraTrace {
                     jump_motion_k: this._traceRound(bucket.jump_motion_k_abs_max, 4),
                     dive_k: this._traceRound(bucket.dive_k_abs_max, 4),
                     fall_k: this._traceRound(bucket.fall_k_abs_max, 4),
+                    rest_k: this._traceRound(bucket.rest_k_abs_max, 4),
+                    meaningful_vertical_k: this._traceRound(bucket.meaningful_vertical_k_abs_max, 4),
+                    filtered_world_y: this._traceRound(bucket.filtered_world_y_abs_max, 4),
                 },
                 flips: {
                     raw_dy: bucket.raw_dy_flips,
@@ -519,6 +549,12 @@ export class HeroCameraTrace {
                 fall_k: this._focusDebug.fall_k,
                 y_t: this._focusDebug.y_t,
                 ground_k: this._focusDebug.ground_k,
+                camera_mode: this._focusDebug.camera_mode,
+                rest_k: this._focusDebug.rest_k,
+                surface_rest_k: this._focusDebug.surface_rest_k,
+                air_rest_k: this._focusDebug.air_rest_k,
+                meaningful_vertical_k: this._focusDebug.meaningful_vertical_k,
+                filtered_world_y: this._focusDebug.filtered_world_y,
                 look_offset_y: this._focusDebug.look_y_offset,
                 jump_offset_y: Number(sample.jump_offset_y.toFixed(4)),
                 final_v: this._collisionDiag.final_v,

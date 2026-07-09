@@ -34,6 +34,7 @@
 - `BaseApp` отвечает за scene, renderer, камеры, клавиатуру, animation loop, loader flow и post-processing.
 - Общие настройки проекта должны идти через `BaseOptions`.
 - Для Tweakpane, сохранения камеры, света и базовых настроек использовать существующие механизмы `BaseOptions`, `Keyboard`, `Lights`, `BaseApp.saveCamera`.
+- Если сцена добавляет редактируемый свет, Tweakpane и видимые helper/handle-объекты должны менять один и тот же config/state. Нельзя заводить отдельный скрытый state для target/position: helper drag обязан писать обратно в config, а Tweakpane обязан сразу обновлять light, target, helper и сохранение.
 - Асинхронные загрузки должны прокидывать прогресс в общий loader flow, а не создавать отдельный UX загрузки.
 - Новые loader/helper-слои добавлять рядом с существующими базовыми загрузчиками, если они переиспользуются.
 

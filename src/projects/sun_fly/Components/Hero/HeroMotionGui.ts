@@ -13,6 +13,9 @@ import {
     HERO_FIELD_MONITORS,
     HERO_FIELD_NEAR_FIELD_LEGACY_INFO,
     HERO_MOTION_AIR_SUPPORT_INFO,
+    HERO_MOTION_AIR_SUPPORT_LEGACY_DECAY_INFO,
+    HERO_MOTION_AIR_SUPPORT_LEGACY_RELEASE_INFO,
+    HERO_MOTION_AIR_SUPPORT_LEGACY_RELEASE_MONITORS,
     HERO_MOTION_AIR_SUPPORT_MONITORS,
     HERO_MOTION_BOOST_INFO,
     HERO_MOTION_BOOST_MONITORS,
@@ -51,6 +54,7 @@ type HeroMotionGuiRuntime = Record<string, any>;
 type InitHeroMotionGuiArgs = {
     rootFolder: FolderApi;
     worldModeFolder?: FolderApi;
+    fieldRootFolder?: FolderApi;
     conf: HeroMotionConfig;
     fieldInfoRuntime: HeroMotionGuiRuntime;
     speedInfoRuntime: HeroMotionGuiRuntime;
@@ -77,6 +81,7 @@ export type HeroMotionGuiHandles = {
 export function initHeroMotionGui({
     rootFolder,
     worldModeFolder,
+    fieldRootFolder: externalFieldRootFolder,
     conf,
     fieldInfoRuntime,
     speedInfoRuntime,
@@ -87,7 +92,7 @@ export function initHeroMotionGui({
         title: "Character motion",
         expanded: false,
     });
-    const fieldRootFolder = rootFolder.addFolder({
+    const fieldRootFolder = externalFieldRootFolder ?? rootFolder.addFolder({
         title: "Space field",
         expanded: false,
     });
@@ -170,7 +175,6 @@ export function initHeroMotionGui({
         monitors: HERO_MOTION_CAMERA_CONTROL_MONITORS,
         items: HERO_MOTION_CAMERA_CONTROL_INFO,
     });
-
     const motionCurveControls: CustomBezierControl[] = [];
     const flightCycleFolder = motionFolder.addFolder({
         title: "Flight cycle",
@@ -206,13 +210,17 @@ export function initHeroMotionGui({
         items: HERO_MOTION_START_INFO,
     });
 
-    const jumpFolder = motionFolder.addFolder({
-        title: "Jump",
+    const verticalCommandsFolder = flightCycleFolder.addFolder({
+        title: "Vertical commands",
         expanded: false,
     });
-    const fallFolder = motionFolder.addFolder({
+    const jumpFolder = verticalCommandsFolder.addFolder({
+        title: "Jump",
+        expanded: true,
+    });
+    const fallFolder = verticalCommandsFolder.addFolder({
         title: "Dive",
-        expanded: false,
+        expanded: true,
     });
 
     const speedRootFolder = motionFolder.addFolder({
@@ -288,8 +296,8 @@ export function initHeroMotionGui({
     });
 
     const airSupportFolder = flightCycleFolder.addFolder({
-        title: "Air support",
-        expanded: true,
+        title: "Air support legacy",
+        expanded: false,
     });
     const airSupportSpeedRange = {
         speed: {
@@ -298,6 +306,7 @@ export function initHeroMotionGui({
         },
     };
     addMotionGroupDebugToggle(airSupportFolder, "motion_air_support", "Air support debug vectors");
+    airSupportFolder.addInput(conf.motion.air_support, "enable", { label: "enable" }).on("change", onChange);
     airSupportFolder.addInput(conf.motion.air_support, "support_k", { label: "support_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
     (airSupportFolder as any).addInput(airSupportSpeedRange, "speed", {
         label: "speed_range",
@@ -316,20 +325,6 @@ export function initHeroMotionGui({
     airSupportFolder.addInput(conf.motion.air_support, "hold_t", { label: "hold_t", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
     airSupportFolder.addInput(conf.motion.air_support, "grace_t", { label: "grace_t", min: 0, max: 6, step: 0.001 }).on("change", onChange);
     airSupportFolder.addInput(conf.motion.air_support, "decay_t", { label: "decay_t", min: 0.01, max: 6, step: 0.001 }).on("change", onChange);
-    airSupportFolder.addInput(conf.motion.air_support, "post_jump_settle_enable", { label: "post_jump_settle" }).on("change", onChange);
-    airSupportFolder.addInput(conf.motion.air_support, "post_jump_settle_t", { label: "settle_t", min: 0.001, max: 2, step: 0.001 }).on("change", onChange);
-    airSupportFolder.addInput(conf.motion.air_support, "post_jump_settle_k", { label: "settle_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
-    airSupportFolder.addInput(conf.motion.air_support, "post_jump_settle_gap", { label: "settle_gap", min: 0, max: 0.5, step: 0.001 }).on("change", onChange);
-    motionCurveControls.push(addCustomBezierControl({
-        folder: airSupportFolder,
-        model: conf.motion.air_support as unknown as Record<string, any>,
-        curveKey: "decay_curve",
-        presetKey: "decay_curve_preset",
-        labelPreset: "decay_curve",
-        labelCurve: "decay_curve4",
-        onChange,
-    }));
-    airSupportFolder.addInput(conf.motion.camera, "jump_t", { label: "camera_jump_t", min: 0.001, max: 2, step: 0.001 }).on("change", onChange);
     addConfigDescriptionList({
         folder: airSupportFolder,
         expanded: false,
@@ -337,11 +332,45 @@ export function initHeroMotionGui({
         monitors: HERO_MOTION_AIR_SUPPORT_MONITORS,
         items: HERO_MOTION_AIR_SUPPORT_INFO,
     });
+    const airSupportReleaseLegacyFolder = airSupportFolder.addFolder({
+        title: "Legacy release",
+        expanded: false,
+    });
+    airSupportReleaseLegacyFolder.addInput(conf.motion.air_support, "post_jump_settle_enable", { label: "enable" }).on("change", onChange);
+    airSupportReleaseLegacyFolder.addInput(conf.motion.air_support, "post_jump_settle_t", { label: "settle_t", min: 0.001, max: 2, step: 0.001 }).on("change", onChange);
+    airSupportReleaseLegacyFolder.addInput(conf.motion.air_support, "post_jump_settle_k", { label: "settle_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+    airSupportReleaseLegacyFolder.addInput(conf.motion.air_support, "post_jump_settle_gap", { label: "settle_gap", min: 0, max: 0.5, step: 0.001 }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: airSupportReleaseLegacyFolder,
+        expanded: false,
+        model: speedInfoRuntime,
+        monitors: HERO_MOTION_AIR_SUPPORT_LEGACY_RELEASE_MONITORS,
+        items: HERO_MOTION_AIR_SUPPORT_LEGACY_RELEASE_INFO,
+    });
+    const airSupportDecayLegacyFolder = airSupportFolder.addFolder({
+        title: "Legacy decay curve",
+        expanded: false,
+    });
+    airSupportDecayLegacyFolder.addInput(conf.motion.air_support, "decay_curve_enable", { label: "enable" }).on("change", onChange);
+    motionCurveControls.push(addCustomBezierControl({
+        folder: airSupportDecayLegacyFolder,
+        model: conf.motion.air_support as unknown as Record<string, any>,
+        curveKey: "decay_curve",
+        presetKey: "decay_curve_preset",
+        labelPreset: "decay_curve",
+        labelCurve: "decay_curve4",
+        onChange,
+    }));
+    addConfigDescriptionList({
+        folder: airSupportDecayLegacyFolder,
+        expanded: false,
+        items: HERO_MOTION_AIR_SUPPORT_LEGACY_DECAY_INFO,
+    });
 
     const proceduralPoseCurveControls = initProceduralPoseGUI(motionFolder, conf, animationRuntime, onChange);
 
     const bodyFolder = fieldRootFolder.addFolder({
-        title: "Body legacy",
+        title: "Body response legacy",
         expanded: false,
     });
     bodyFolder.addInput(conf.body, "mass", { label: "mass", min: 0.01, max: 100, step: 0.001 }).on("change", onChange);
@@ -356,14 +385,14 @@ export function initHeroMotionGui({
     initWorldModeGUI(worldModeFolder ?? motionFolder, conf, onChange);
 
     const fieldFolder = fieldRootFolder.addFolder({
-        title: "Field",
+        title: "Core field",
         expanded: false,
     });
     fieldFolder.addInput(conf.field, "controller", {
-        label: "controller",
+        label: "response",
         options: {
-            NEAR_FIELD: "NEAR_FIELD",
-            ARCADE_FLOW: "ARCADE_FLOW",
+            "Surface arcade": "ARCADE_FLOW",
+            "Near field legacy": "NEAR_FIELD",
         },
     }).on("change", onChange);
     fieldFolder.addInput(conf.field, "gravity", { label: "gravity", min: 0, max: 30, step: 0.001 }).on("change", onChange);
@@ -393,7 +422,7 @@ export function initHeroMotionGui({
     });
 
     const nearFieldFolder = fieldRootFolder.addFolder({
-        title: "Near field legacy",
+        title: "Near response legacy",
         expanded: false,
     });
     nearFieldFolder.addInput(conf.field, "hold_k", { label: "hold_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
@@ -410,11 +439,11 @@ export function initHeroMotionGui({
     });
 
     const arcadeFlowFolder = fieldRootFolder.addFolder({
-        title: "Arcade flow",
+        title: "Surface arcade response",
         expanded: true,
     });
     const arcadeCaptureFolder = arcadeFlowFolder.addFolder({
-        title: "Arcade capture",
+        title: "Capture",
         expanded: true,
     });
     arcadeCaptureFolder.addInput(conf.field.arcade.capture, "enter_speed", { label: "enter_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
@@ -434,7 +463,7 @@ export function initHeroMotionGui({
     });
 
     const arcadeLayerFolder = arcadeFlowFolder.addFolder({
-        title: "Arcade layer",
+        title: "Layer hold",
         expanded: true,
     });
     arcadeLayerFolder.addInput(conf.field.arcade.layer, "capture_layer", { label: "capture_layer" }).on("change", onChange);
@@ -454,7 +483,7 @@ export function initHeroMotionGui({
     });
 
     const arcadeSurfaceFolder = arcadeFlowFolder.addFolder({
-        title: "Arcade surface",
+        title: "Surface follow",
         expanded: true,
     });
     arcadeSurfaceFolder.addInput(conf.field.arcade.surface, "follow_k", { label: "follow_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
@@ -568,7 +597,7 @@ export function initHeroMotionGui({
         monitors: HERO_MOTION_DIVE_MONITORS,
         items: HERO_MOTION_DIVE_INFO,
     });
-    const landingFolder = motionFolder.addFolder({
+    const landingFolder = flightCycleFolder.addFolder({
         title: "Landing assist",
         expanded: false,
     });

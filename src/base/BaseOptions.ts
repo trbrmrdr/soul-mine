@@ -19,7 +19,9 @@ export default class BaseOptions {
     static _guiPointerActive = false
     static _guiInteractionCleanup: (() => void) | null = null
     static characterConfigId: string | null = null
+    static preferCharacterSeedForNewKeys = false
     static readonly characterConfigStorageKey = "character_skin"
+    static readonly isolatedCharacterScopedStorageKeys = new Set<string>()
     static readonly characterScopedStorageKeys = new Set<string>([
         "confHero",
         "confCamera",
@@ -265,6 +267,21 @@ export default class BaseOptions {
 
         keys.forEach((key) => {
             if (this.hasLocalStorageKey(key, targetMainKey)) return;
+
+            if (this.isolatedCharacterScopedStorageKeys.has(key)) {
+                if (Object.prototype.hasOwnProperty.call(seed, key)) {
+                    SS.Set(key, seed[key], targetMainKey);
+                }
+                return;
+            }
+
+            if (
+                this.preferCharacterSeedForNewKeys
+                && Object.prototype.hasOwnProperty.call(seed, key)
+            ) {
+                SS.Set(key, seed[key], targetMainKey);
+                return;
+            }
 
             const activeMainKey = this.characterConfigId
                 ? this.getCharacterStorageMainKey(this.characterConfigId)

@@ -161,6 +161,26 @@ User Orbit
 
 Практическое правило настройки: сначала добиваемся нормальной базовой камеры с выключенными optional layers, потом включаем один слой за раз. Если после включения слоя появился рывок, его можно отключить без отката всего конфига.
 
+## Camera modes
+
+Режим камеры решается первым (в начале `_updateCameraFocus`), слои focus/reaction/grip подчиняются ему:
+
+- `REST_SURFACE` (0) — птица у земли, нет действия: focus зафиксирован, worldY-шум игнорируется.
+- `REST_AIR` (1) — стабильный воздух: то же, самый медленный settle.
+- `ACTIVE_VERTICAL` (2) — jump/double jump/dive/fall/verticalIntent/selfY: rise/fall тайминги, reaction, jump/fall grip.
+- `FLOW_DRIFT` (3) — устойчивый поток (worldY через EMA-фильтр `flowFilterT`): focus следует медленно (`world_y_t`), без reaction.
+- `COLLISION_PROTECTED` (4) — collision ограничивает камеру в rest: position меняется, focus зафиксирован.
+
+Ключевые правила режимной модели:
+
+- worldY сам по себе НЕ является explicit-действием: в режим он попадает только через фильтр (FLOW) или в амплитуду в ACTIVE.
+- Гистерезис ACTIVE: вход `modeEnterK=0.12` (fallK шумит до ~0.1 в крейсе), выход `modeExitK=0.05`, удержание `modeHoldT`.
+- Rest-settle: stable sleep больше не замораживает gap raw↔visual на весь deadzone — в rest focus медленно доезжает до gap ≤ 0.25·deadzone и фиксируется.
+- Fall grip активируется только реальной fall-фазой в ACTIVE (раньше — любым gap>0.0001, что давало вечный офсет у стоящей птицы).
+- `look_lock` имеет soft-knee (~½ adaptive deadzone): микролаг final flow в idle не переносится на lookAt.
+- Диагностика: `camera_mode`, `rest_k`, `surface/air_rest_k`, `meaningful_vertical_k`, `filtered_world_y` — в Focus-мониторах и обоих trace.
+- Пороги живут в `confConst` (не в save/GUI): modeEnterK/modeExitK/modeHoldT/flowFilterT/flowDeadzoneMin/restFadeT.
+
 ## Focus
 
 `Camera > Focus` нужен, чтобы земля и поток не управляли кадром так же резко, как ручной взлёт/пике.

@@ -85,7 +85,6 @@ export const HERO_MOTION_START_MONITORS: MonitorListItem[] = [
     { key: "start_lift_h", label: "land/start_h", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "target_speed", label: "target", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "jump_raw_v", label: "jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "jump_camera_v", label: "cam_jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
 
 export const HERO_MOTION_START_INFO: ConfigDescriptionItem[] = [
@@ -146,7 +145,7 @@ export const HERO_MOTION_CRUISE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "inertia_t",
-        desc: "Затухание горизонтальной инерции после контакта/потока. Временно живёт в Arcade Flow config, но отображается здесь как часть ощущения героя.",
+        desc: "Затухание горизонтальной инерции после контакта/потока. Временно живёт в `Space field / Surface arcade response`, но отображается здесь как часть ощущения героя.",
     },
     {
         name: "target/input/self/carrier/effective",
@@ -197,15 +196,16 @@ export const HERO_MOTION_AIR_SUPPORT_MONITORS: MonitorListItem[] = [
     { key: "air_support_w", label: "support graph", view: "graph", min: 0, max: 1 },
     { key: "air_hold_h", label: "hold_y", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "air_hold_gap", label: "hold_gap", view: "graph", min: -0.5, max: 0.5 },
-    { key: "post_jump_settle", label: "post_jump", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "jump_camera_v", label: "cam_jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "jump_motion_k", label: "jump_motion", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
 
 export const HERO_MOTION_AIR_SUPPORT_INFO: ConfigDescriptionItem[] = [
     {
+        name: "enable",
+        desc: "Включает старый слой Air support. Он компенсирует часть гравитации и удерживает высоту при скорости; позже эту роль должен забрать Space field.",
+    },
+    {
         name: "support_k",
-        desc: "Сколько собственной гравитации Bird компенсирует в воздухе. Это ощущение планирования на скорости, не удержание поверхности и не Landing Assist.",
+        desc: "Сколько собственной гравитации Bird компенсирует в воздухе. Это legacy-планирование на скорости, не камера и не Landing Assist.",
     },
     {
         name: "speed_range",
@@ -220,35 +220,51 @@ export const HERO_MOTION_AIR_SUPPORT_INFO: ConfigDescriptionItem[] = [
         desc: "Debug удерживаемой высоты. Большой положительный hold_gap после самопадения означает, что air-support ещё помнит старую высоту и может подтолкнуть героя вверх при новом разгоне.",
     },
     {
-        name: "post_jump_settle / settle_t / settle_k / settle_gap",
-        desc: "Единый мягкий выход после последнего jump-импульса. Удерживаемая высота air-support отпускается к текущей Y героя по `Jump / lift_release_curve`, чтобы одиночный и двойной прыжок не заканчивались возвратной пружиной.",
-    },
-    {
         name: "grace_t / decay_t",
-        desc: "После отпускания движения герой ещё держится grace_t, затем поддержка уходит по decay_curve и он начинает садиться.",
+        desc: "После отпускания движения герой ещё держится grace_t, затем поддержка линейно уходит за decay_t. Нелинейная decay_curve вынесена в Legacy decay curve.",
+    },
+];
+
+export const HERO_MOTION_AIR_SUPPORT_LEGACY_RELEASE_MONITORS: MonitorListItem[] = [
+    { key: "post_jump_settle", label: "post_jump", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "air_hold_gap", label: "hold_gap", view: "graph", min: -0.5, max: 0.5 },
+    { key: "air_lift_release_k", label: "lift_release", format: (v: number) => Number(v || 0).toFixed(3) },
+];
+
+export const HERO_MOTION_AIR_SUPPORT_LEGACY_RELEASE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enable",
+        desc: "Старый post-jump settle для памяти высоты Air support. По умолчанию выключен: Jump/air_lift и камера теперь имеют собственные release-настройки.",
     },
     {
-        name: "camera_jump_t",
-        desc: "Сглаживание jump-сигнала, который получает камера. Увеличивай, если камера дёргается при повторном подлёте.",
+        name: "settle_t / settle_k / settle_gap",
+        desc: "Если включить, Air support после jump отпускает удерживаемую высоту к текущей Y героя по `Jump / lift_release_curve`. Это старый фикс возвратной пружины.",
+    },
+];
+
+export const HERO_MOTION_AIR_SUPPORT_LEGACY_DECAY_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enable",
+        desc: "Включает старую нелинейную decay_curve для спада Air support. Если выключено, спад идёт линейно по grace_t/decay_t.",
     },
     {
-        name: "debug colors",
-        desc: "Air support: air_support #a3e635, lift #ffe69b, gravity #ff5c5c, drag #ff79c6.",
+        name: "decay_curve / decay_curve4",
+        desc: "Legacy-кривая затухания поддержки после grace_t. Оставлена для A/B проверки старых пресетов.",
     },
 ];
 
 export const HERO_FIELD_BODY_LEGACY_INFO: ConfigDescriptionItem[] = [
     {
         name: "mass",
-        desc: "Legacy-параметр тела для NEAR_FIELD. В ARCADE_FLOW почти не управляет ощущением веса птицы.",
+        desc: "Legacy-параметр тела для Near response. В Surface arcade response почти не управляет ощущением веса птицы.",
     },
     {
         name: "contact_t",
-        desc: "Legacy-время сглаживания контактного ответа NEAR_FIELD.",
+        desc: "Legacy-время сглаживания контактного ответа Near response.",
     },
     {
         name: "inertia_t",
-        desc: "Fallback legacy-инерция. В ARCADE_FLOW используется `Motion / Speed / inertia_t`.",
+        desc: "Fallback legacy-инерция. В Surface arcade response используется `Character motion / Speed / Cruise / inertia_t`.",
     },
 ];
 
@@ -271,7 +287,7 @@ export const HERO_FIELD_MONITORS: MonitorListItem[] = [
 export const HERO_FIELD_INFO: ConfigDescriptionItem[] = [
     {
         name: "controller",
-        desc: "Выбор runtime-ответа поля. ARCADE_FLOW — основной казуальный поток у поверхности, NEAR_FIELD — простая legacy-модель.",
+        desc: "Выбор runtime-ответа поля. Surface arcade response — основной казуальный поток у поверхности, Near response legacy — простая legacy-модель.",
     },
     {
         name: "gravity",
@@ -283,7 +299,7 @@ export const HERO_FIELD_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "field_mode",
-        desc: "CONSTANT делает field_w равным 1 внутри высоты поля и 0 за её краем. В ARCADE_FLOW поле считается от поверхности: t=1-|phi|/field_h. Runtime-слой смотри по ride_phi/ride_d.",
+        desc: "CONSTANT делает field_w равным 1 внутри высоты поля и 0 за её краем. В Surface arcade response поле считается от поверхности: t=1-|phi|/field_h. Runtime-слой смотри по ride_phi/ride_d.",
     },
     {
         name: "field_curve / field_curve4",
@@ -294,15 +310,15 @@ export const HERO_FIELD_INFO: ConfigDescriptionItem[] = [
 export const HERO_FIELD_NEAR_FIELD_LEGACY_INFO: ConfigDescriptionItem[] = [
     {
         name: "hold_k / hold_phi",
-        desc: "Legacy-удержание NEAR_FIELD: возврат к signed-distance слою. В ARCADE_FLOW не используется.",
+        desc: "Legacy-удержание Near response: возврат к signed-distance слою. В Surface arcade response не используется.",
     },
     {
         name: "block_k / soft_depth",
-        desc: "Legacy-барьер поверхности. В ARCADE_FLOW есть отдельные `boundary_k`, `soft_depth`, `pass_through_k`.",
+        desc: "Legacy-барьер поверхности. В Surface arcade response есть отдельные `boundary_k`, `soft_depth`, `pass_through_k`.",
     },
     {
         name: "stick_k / drag_k / friction_k",
-        desc: "Legacy-вязкость, прилипание и трение NEAR_FIELD. В ARCADE_FLOW заменены arcade surface-параметрами.",
+        desc: "Legacy-вязкость, прилипание и трение Near response. В Surface arcade response заменены surface-параметрами.",
     },
 ];
 
@@ -389,7 +405,7 @@ export const HERO_FIELD_ARCADE_SURFACE_INFO: ConfigDescriptionItem[] = [
 export const HERO_MOTION_MOVE_LEGACY_INFO: ConfigDescriptionItem[] = [
     {
         name: "move_speed",
-        desc: "Legacy-максимальная горизонтальная скорость управляющего вектора. В ARCADE_FLOW используется `Motion / Speed / cruise_speed`.",
+        desc: "Legacy-максимальная горизонтальная скорость управляющего вектора. В Surface arcade response используется `Character motion / Speed / Cruise`.",
     },
     {
         name: "acc_time",
@@ -404,14 +420,13 @@ export const HERO_MOTION_MOVE_LEGACY_INFO: ConfigDescriptionItem[] = [
 export const HERO_MOTION_JUMP_MONITORS: MonitorListItem[] = [
     { key: "jump_window", label: "jump_window", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "jump_raw_v", label: "jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "jump_camera_v", label: "cam_jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "air_lift_seed", label: "lift_seed", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "air_lift_k", label: "air_lift_k", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "air_lift_visual_k", label: "lift_visual", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "air_lift_visual_k", label: "lift graph", view: "graph", min: 0, max: 1 },
     { key: "air_lift_v", label: "air_lift_v", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "air_lift_total_v", label: "lift_total_v", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "air_lift_cam_v", label: "lift_cam_v", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "air_lift_cam_v", label: "lift_signal_v", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "air_lift_keepalive", label: "lift_keep", format: (v: number) => Number(v || 0).toFixed(2) },
     { key: "air_lift_release_k", label: "lift_release", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "jump_requested", label: "jump_requested", format: (v: number) => Number(v || 0).toFixed(0) },
@@ -482,7 +497,7 @@ export const HERO_MOTION_JUMP_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "lift_release_t / lift_release_curve",
-        desc: "Мягкое отпускание после прыжка: visual/camera-сигнал air_lift и общий post-jump release в Air support используют эту кривую. Реальное снижение после отпускания решают gravity, Air support и поле.",
+        desc: "Мягкое отпускание после прыжка: visual air_lift и общий post-jump release в Air support используют эту кривую. Реальное снижение после отпускания решают gravity, Air support и поле.",
     },
     {
         name: "lift_seed / air_lift_k",
@@ -490,7 +505,7 @@ export const HERO_MOTION_JUMP_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "debug colors",
-        desc: "Jump: jump #ffd047, camera-smoothed jump #fff06a.",
+        desc: "Jump: jump #ffd047. Камерное сглаживание jump-сигнала теперь находится в `Camera / Jump grip / Signal`.",
     },
 ];
 

@@ -67,6 +67,8 @@ export type HeroCameraJumpConfig = {
     return_curve: Curve4;
     return_curve_preset: CurvePresetName;
     return_hold_t: number;
+    signal_enable: boolean;
+    signal_t: number;
 };
 
 export type HeroCameraConfig = {
@@ -238,6 +240,8 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
             return_curve: cloneCurve(CURVE_PRESETS.ease_out ?? CURVE_PRESETS.linear),
             return_curve_preset: "ease_out",
             return_hold_t: 0,
+            signal_enable: false,
+            signal_t: 0.18,
         },
         collision: {
             enable: false,
@@ -362,6 +366,14 @@ export function normalizeHeroCameraConfig(
                     ?? defaults.jump.return_curve_preset,
             ),
             return_hold_t: Math.max(0, readNumber(jumpRaw.return_hold_t, defaults.jump.return_hold_t)),
+            signal_enable: readBoolean(
+                jumpRaw.signal_enable ?? jumpRaw.legacy_jump_signal_enable,
+                defaults.jump.signal_enable,
+            ),
+            signal_t: Math.max(0.001, readNumber(
+                jumpRaw.signal_t ?? jumpRaw.jump_t,
+                defaults.jump.signal_t,
+            )),
         },
         collision: {
             enable: !!collisionRaw.enable,
@@ -454,6 +466,8 @@ export function applyHeroCameraConfig(
     copyHeroCameraCurve(target.jump.return_curve, normalized.jump.return_curve);
     target.jump.return_curve_preset = normalized.jump.return_curve_preset;
     target.jump.return_hold_t = normalized.jump.return_hold_t;
+    target.jump.signal_enable = normalized.jump.signal_enable;
+    target.jump.signal_t = normalized.jump.signal_t;
 
     target.collision.enable = normalized.collision.enable;
     target.collision.surface_enable = normalized.collision.surface_enable;

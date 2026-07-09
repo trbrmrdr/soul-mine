@@ -322,7 +322,10 @@ export function applyHeroLabVisualProfile(
     config: HeroLabVisualConfig,
 ): HeroLabVisualRuntime {
     const runtime = createHeroLabVisualRuntime();
-    runtime.profile = config.enabled && config.performance.enabled ? config.performance.preset : "source";
+    const usesCharacterDetails = usesProductionMaterialDetails(asset.id);
+    runtime.profile = usesCharacterDetails
+        ? "character-details"
+        : config.enabled && config.performance.enabled ? config.performance.preset : "source";
     collectUvStats(scene, runtime);
 
     if (!config.enabled) {
@@ -330,7 +333,7 @@ export function applyHeroLabVisualProfile(
         return runtime;
     }
 
-    if (config.performance.enabled && config.performance.preset !== "source") {
+    if (!usesCharacterDetails && config.performance.enabled && config.performance.preset !== "source") {
         runtime.material_patches += applyPerformanceProfile(asset.id, scene, config.performance);
     }
 
@@ -349,6 +352,13 @@ export function applyHeroLabVisualProfile(
         runtime.uv2_status = "uv0 only";
     }
     return runtime;
+}
+
+function usesProductionMaterialDetails(assetId: string) {
+    return assetId === "bird"
+        || assetId === "whale"
+        || assetId === "purple_jellyfish"
+        || assetId === "moon_jellyfish";
 }
 
 export function getHeroLabUv2DraftTexturePath(assetId: string) {
