@@ -19,6 +19,7 @@ import { addTexture } from "../../../../base/TextureLoader";
 import { addConfigDebugToggle, addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 import { getChunkWindowWidth } from "../ChunkHelper";
+import { perfMonitor } from "../PerfMonitor";
 import { GrassInteractionField } from "./GrassInteractionField";
 import type { GrassInteractionState } from "../Hero/Hero";
 import { GRASS_TRAIL_LIMITS } from "./GrassTrailConfig";
@@ -436,6 +437,9 @@ export default class Grass extends Group {
 		if (!this._isEnabled()) {
 			return this;
 		}
+
+		perfMonitor.count("grass_rebuild");
+		perfMonitor.gauge("grass_instances", particlesCenter + particlesOuter);
 
 		//Define base geometry that will be instanced. We use a plane for an individual blade of grass
 		var base_geometry = new EditsPlaneGeometry(this.config.tree.w, this.config.tree.h, 1, joints);

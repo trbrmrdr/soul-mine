@@ -7,6 +7,7 @@ import { WorldFieldChunk } from "./WorldFieldChunk";
 import { WorldChunkConfig, WorldFieldGenerator } from "./WorldFieldGenerator";
 import { AnyUniformMap, WorldFieldState, WorldFieldSyncInput, WorldFieldUniformTarget } from "./WorldFieldTypes";
 import { getChunkMainSize, normalizeChSize, windowModeToSize } from "../../config";
+import { perfMonitor } from "../PerfMonitor";
 
 
 let world_chunk_config: WorldChunkConfig = {
@@ -229,6 +230,7 @@ export class WorldField {
             return this.heightTexture;
         }
 
+        const rebuildStart = performance.now();
         const width = resolution + 1;
         const dataLength = width * width * 4;
         if (!this._surfaceTextureData || this._surfaceTextureData.length !== dataLength) {
@@ -316,6 +318,9 @@ export class WorldField {
         this._getSurfaceTextureOffset(this._surfaceTextureOffset);
         this.chunkDebug.surfaceMin = Number.isFinite(minHeight) ? minHeight : this.origin.y;
         this.chunkDebug.surfaceMax = Number.isFinite(maxHeight) ? maxHeight : this.origin.y;
+        perfMonitor.count("surface_tex_rebuild");
+        perfMonitor.gauge("surface_tex_kb", dataLength / 1024);
+        perfMonitor.gauge("surface_tex_ms", performance.now() - rebuildStart);
         return this.heightTexture;
     }
 

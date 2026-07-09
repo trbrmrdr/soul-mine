@@ -13,6 +13,10 @@ import {
     HeroCameraConfig,
 } from "./HeroCameraConfig";
 import {
+    HERO_CAMERA_PRESETS,
+    HeroCameraPresetId,
+} from "./HeroCameraPreset";
+import {
     HERO_CAMERA_COLLISION_DIAG_INFO,
     HERO_CAMERA_COLLISION_DIAG_MONITORS,
     HERO_CAMERA_COLLISION_MONITORS,
@@ -58,6 +62,7 @@ export function initHeroCameraGui({
     collisionDiag,
     onCameraChange,
     onCameraFold,
+    onPresetSelect,
 }: {
     rootFolder: FolderApi;
     conf: HeroCameraConfig;
@@ -76,6 +81,7 @@ export function initHeroCameraGui({
     collisionDiag: Record<string, number>;
     onCameraChange: () => void;
     onCameraFold: () => void;
+    onPresetSelect: (id: HeroCameraPresetId) => void;
 }): HeroCameraGuiHandles {
     const cameraFolder = rootFolder.addFolder({
         title: "Camera",
@@ -85,6 +91,23 @@ export function initHeroCameraGui({
     });
 
     cameraFolder.addInput(conf, "enable").on("change", onCameraChange);
+    cameraFolder.addInput(conf.debug, "preview", { label: "debug_preview" }).on("change", onCameraChange);
+    // Per-character пресеты: заполняют существующий конфиг (размерная база
+    // подвеса) и сохраняются в character-scoped confCamera. "custom" — просто
+    // отображение текущего ручного состояния, выбор ничего не применяет.
+    const presetOptions: Record<string, string> = { custom: "" };
+    (Object.keys(HERO_CAMERA_PRESETS) as HeroCameraPresetId[]).forEach((id) => {
+        presetOptions[HERO_CAMERA_PRESETS[id].label] = id;
+    });
+    const presetState = { preset: "" };
+    cameraFolder.addInput(presetState, "preset", {
+        label: "preset",
+        options: presetOptions,
+    }).on("change", (ev) => {
+        const id = ev.value as HeroCameraPresetId | "";
+        if (!id) return;
+        onPresetSelect(id);
+    });
     addConfigDescriptionList({
         folder: cameraFolder,
         expanded: false,
@@ -140,11 +163,12 @@ export function initHeroCameraGui({
         max: 3,
         step: 0.001
     }).on("change", onCameraChange);
-    followFolder.addInput(conf, "look_lock", {
-        label: "look_lock",
-    }).on("change", onCameraChange);
-
-    const zoomInputFolder = followFolder.addFolder({
+    // Ручной ввод (zoom/orbit) собран в отдельную папку Input.
+    const inputFolder = cameraFolder.addFolder({
+        title: "Input",
+        expanded: false,
+    });
+    const zoomInputFolder = inputFolder.addFolder({
         title: "Zoom input",
         expanded: false,
     });
@@ -184,7 +208,7 @@ export function initHeroCameraGui({
         expanded: false,
         items: HERO_CAMERA_FOLLOW_INFO,
     });
-    const orbitInputFolder = followFolder.addFolder({
+    const orbitInputFolder = inputFolder.addFolder({
         title: "Orbit input",
         expanded: false,
     });
@@ -297,12 +321,6 @@ export function initHeroCameraGui({
         title: "Y follow",
         expanded: false,
     });
-    focusYFolder.addInput(conf.focus, "self_y_t", {
-        label: "self_y_t",
-        min: 0,
-        max: 1.5,
-        step: 0.001,
-    }).on("change", onCameraChange);
     focusYFolder.addInput(conf.focus, "rise_y_t", {
         label: "rise_y_t",
         min: 0,
@@ -339,7 +357,13 @@ export function initHeroCameraGui({
         items: HERO_CAMERA_FOCUS_GRIP_INFO,
     });
 
-    const focusReactionFolder = focusFolder.addFolder({
+    // Advanced: тонкие/художественные слои (Reaction/Aim, Safety) — не для
+    // повседневной настройки. Основные группы: Follow/Input/Focus/Vertical Rig/Collision.
+    const advancedFolder = cameraFolder.addFolder({
+        title: "Advanced",
+        expanded: false,
+    });
+    const focusReactionFolder = advancedFolder.addFolder({
         title: "Reaction",
         expanded: false,
     });
@@ -420,7 +444,7 @@ export function initHeroCameraGui({
         items: HERO_CAMERA_FOCUS_REACTION_INFO,
     });
 
-    const focusSafetyFolder = focusFolder.addFolder({
+    const focusSafetyFolder = advancedFolder.addFolder({
         title: "Safety",
         expanded: false,
     });
@@ -455,27 +479,33 @@ export function initHeroCameraGui({
     });
 
     const jumpFolder = cameraFolder.addFolder({
-        title: "Jump grip",
+        title: "Vertical Rig",
         expanded: false,
     });
-    jumpFolder.addInput(conf.jump, "enable", { label: "enable" }).on("change", onCameraChange);
+    jumpFolder.addInput(conf.vertical_rig, "enable", { label: "enable" }).on("change", onCameraChange);
+    jumpFolder.addInput(conf.vertical_rig, "strength", {
+        label: "strength",
+        min: 0,
+        max: 2,
+        step: 0.01,
+    }).on("change", onCameraChange);
     const jumpLiftFolder = jumpFolder.addFolder({
-        title: "Lift",
+        title: "Jump",
         expanded: true,
     });
-    jumpLiftFolder.addInput(conf.jump, "follow_k", {
+    jumpLiftFolder.addInput(conf.vertical_rig, "follow_k", {
         label: "follow_k",
         min: 0,
         max: 2,
         step: 0.001,
     }).on("change", onCameraChange);
-    jumpLiftFolder.addInput(conf.jump, "y_max", {
+    jumpLiftFolder.addInput(conf.vertical_rig, "y_max", {
         label: "y_max",
         min: 0,
         max: 1,
         step: 0.001,
     }).on("change", onCameraChange);
-    jumpLiftFolder.addInput(conf.jump, "in_t", {
+    jumpLiftFolder.addInput(conf.vertical_rig, "in_t", {
         label: "in_t",
         min: 0,
         max: 1,
@@ -485,38 +515,62 @@ export function initHeroCameraGui({
         title: "Fall",
         expanded: true,
     });
-    jumpFallFolder.addInput(conf.jump, "fall_enable", {
+    jumpFallFolder.addInput(conf.vertical_rig, "fall_enable", {
         label: "enable",
     }).on("change", onCameraChange);
-    jumpFallFolder.addInput(conf.jump, "fall_follow_k", {
+    jumpFallFolder.addInput(conf.vertical_rig, "fall_follow_k", {
         label: "follow_k",
         min: 0,
         max: 2,
         step: 0.001,
     }).on("change", onCameraChange);
-    jumpFallFolder.addInput(conf.jump, "fall_y_max", {
+    jumpFallFolder.addInput(conf.vertical_rig, "fall_y_max", {
         label: "y_max",
         min: 0,
         max: 1,
         step: 0.001,
     }).on("change", onCameraChange);
-    jumpFallFolder.addInput(conf.jump, "fall_in_t", {
+    jumpFallFolder.addInput(conf.vertical_rig, "fall_in_t", {
         label: "in_t",
         min: 0,
         max: 1,
         step: 0.001,
     }).on("change", onCameraChange);
-    jumpFallFolder.addInput(conf.jump, "fall_return_t", {
+    jumpFallFolder.addInput(conf.vertical_rig, "fall_return_t", {
         label: "return_t",
         min: 0,
         max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    // Ride: внешний подъём/спуск от поля (worldY × rideK из motion facts)
+    // двигает весь подвес; ride_k — секунды компенсации отставания. 0 = выкл.
+    const jumpRideFolder = jumpFolder.addFolder({
+        title: "Ride",
+        expanded: true,
+    });
+    jumpRideFolder.addInput(conf.vertical_rig, "ride_k", {
+        label: "ride_k",
+        min: 0,
+        max: 0.5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    jumpRideFolder.addInput(conf.vertical_rig, "ride_y_max", {
+        label: "y_max",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    jumpRideFolder.addInput(conf.vertical_rig, "ride_t", {
+        label: "ride_t",
+        min: 0,
+        max: 1,
         step: 0.001,
     }).on("change", onCameraChange);
     const jumpReturnFolder = jumpFolder.addFolder({
         title: "Return",
         expanded: true,
     });
-    jumpReturnFolder.addInput(conf.jump, "return_t", {
+    jumpReturnFolder.addInput(conf.vertical_rig, "return_t", {
         label: "return_t",
         min: 0,
         max: 2,
@@ -524,14 +578,14 @@ export function initHeroCameraGui({
     }).on("change", onCameraChange);
     const jumpReturnCurveControl = addCustomBezierControl({
         folder: jumpReturnFolder,
-        model: conf.jump as unknown as Record<string, any>,
+        model: conf.vertical_rig as unknown as Record<string, any>,
         curveKey: "return_curve",
         presetKey: "return_curve_preset",
         labelPreset: "return_curve",
         labelCurve: "return_curve4",
         onChange: onCameraChange,
     });
-    jumpReturnFolder.addInput(conf.jump, "return_hold_t", {
+    jumpReturnFolder.addInput(conf.vertical_rig, "return_hold_t", {
         label: "hold_t",
         min: 0,
         max: 0.5,
@@ -541,10 +595,10 @@ export function initHeroCameraGui({
         title: "Signal",
         expanded: false,
     });
-    jumpSignalFolder.addInput(conf.jump, "signal_enable", {
+    jumpSignalFolder.addInput(conf.vertical_rig, "signal_enable", {
         label: "enable",
     }).on("change", onCameraChange);
-    jumpSignalFolder.addInput(conf.jump, "signal_t", {
+    jumpSignalFolder.addInput(conf.vertical_rig, "signal_t", {
         label: "signal_t",
         min: 0.001,
         max: 2,
@@ -567,6 +621,8 @@ export function initHeroCameraGui({
             { key: "offset_y", label: "offset_y", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "jump_k", label: "jump_k", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "fall_k", label: "fall_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "ride_k", label: "ride_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "rig_mode", label: "rig_mode", format: (v: number) => Number(v || 0).toFixed(0) },
             { key: "return_hold", label: "return_hold", format: (v: number) => Number(v || 0).toFixed(3) },
         ],
         items: HERO_CAMERA_JUMP_INFO,

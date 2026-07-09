@@ -39,7 +39,9 @@ export type HeroCameraFocusTraceSample = {
     dive_k: number;
     fall_k: number;
     look_offset_y: number;
-    jump_offset_y: number;
+    rig_offset_y: number;
+    rig_mode: number;
+    ride_k: number;
     camera_mode: number;
     rest_k: number;
     surface_rest_k: number;
@@ -93,6 +95,8 @@ export type HeroCameraTraceFocusDebug = {
     dive_k: number;
     fall_k: number;
     look_y_offset: number;
+    rig_mode: number;
+    ride_k: number;
     camera_mode: number;
     rest_k: number;
     surface_rest_k: number;
@@ -184,7 +188,9 @@ export class HeroCameraTrace {
             dive_k: this._focusDebug.dive_k,
             fall_k: this._focusDebug.fall_k,
             look_offset_y: this._focusDebug.look_y_offset,
-            jump_offset_y: Number(jumpRigOffsetY.toFixed(4)),
+            rig_offset_y: Number(jumpRigOffsetY.toFixed(4)),
+            rig_mode: this._focusDebug.rig_mode,
+            ride_k: this._focusDebug.ride_k,
             camera_mode: this._focusDebug.camera_mode,
             rest_k: this._focusDebug.rest_k,
             surface_rest_k: this._focusDebug.surface_rest_k,
@@ -259,7 +265,9 @@ export class HeroCameraTrace {
             dive_k: this._focusDebug.dive_k,
             fall_k: this._focusDebug.fall_k,
             look_offset_y: this._focusDebug.look_y_offset,
-            jump_offset_y: jumpRigOffsetY,
+            rig_offset_y: jumpRigOffsetY,
+            rig_mode: this._focusDebug.rig_mode,
+            ride_k: this._focusDebug.ride_k,
             camera_mode: this._focusDebug.camera_mode,
             rest_k: this._focusDebug.rest_k,
             meaningful_vertical_k: this._focusDebug.meaningful_vertical_k,
@@ -384,6 +392,8 @@ export class HeroCameraTrace {
             "rest_k",
             "meaningful_vertical_k",
             "filtered_world_y",
+            "ride_k",
+            "rig_offset_y",
         ];
         const flipKeys = [
             "raw_dy",
@@ -556,7 +566,9 @@ export class HeroCameraTrace {
                 meaningful_vertical_k: this._focusDebug.meaningful_vertical_k,
                 filtered_world_y: this._focusDebug.filtered_world_y,
                 look_offset_y: this._focusDebug.look_y_offset,
-                jump_offset_y: Number(sample.jump_offset_y.toFixed(4)),
+                rig_offset_y: Number(sample.rig_offset_y.toFixed(4)),
+                rig_mode: this._focusDebug.rig_mode,
+                ride_k: this._focusDebug.ride_k,
                 final_v: this._collisionDiag.final_v,
                 target_step: this._collisionDiag.target_step,
                 final_dist: this._collisionDiag.final_dist,

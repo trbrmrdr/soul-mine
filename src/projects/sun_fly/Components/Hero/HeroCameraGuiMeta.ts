@@ -5,6 +5,10 @@ export const HERO_CAMERA_ROOT_INFO: ConfigDescriptionItem[] = [
         name: "enable",
         desc: "Включает игровую орбитальную камеру героя со всеми слоями follow/collision. Когда false, работает внешняя базовая камера проекта.",
     },
+    {
+        name: "preset",
+        desc: "Per-character пресет подвеса (small bird / big dragon / ship): заполняет focus_offset, радиусы, жёсткость focus, camera lag, силу Vertical Rig и collision margin в текущем конфиге. Сохраняется как обычный character-scoped confCamera; custom — текущее ручное состояние.",
+    },
 ];
 
 export const HERO_CAMERA_FOLLOW_INFO: ConfigDescriptionItem[] = [
@@ -27,10 +31,6 @@ export const HERO_CAMERA_FOLLOW_INFO: ConfigDescriptionItem[] = [
     {
         name: "cam_follow_t",
         desc: "Время реакции финального camera-flow. В обычном полёте камера идёт к safe target с этим временем, а во время collision/release не быстрее защитного минимума от response_t.",
-    },
-    {
-        name: "look_lock",
-        desc: "Переносит вертикальный flow-lag позиции камеры на lookAt: оба конца view-вектора двигаются одним таймингом, затяжной подъём/падение не создаёт pitch-клевок. Лаг ограничен долей радиуса, чтобы в жёстких collision-эпизодах камера продолжала наклоняться к птице. Выключено = старое поведение.",
     },
 ];
 
@@ -96,6 +96,14 @@ export const HERO_CAMERA_JUMP_INFO: ConfigDescriptionItem[] = [
     {
         name: "fall_in_t / fall_return_t",
         desc: "Fall: скорость входа в падение и отдельная скорость возврата. При фактическом падении fall имеет приоритет над остаточным jump-offset.",
+    },
+    {
+        name: "strength",
+        desc: "Глобальный множитель амплитуды всех каналов Vertical Rig (jump/fall/ride). 0 = риг не двигает камеру, 1 = номинал.",
+    },
+    {
+        name: "ride_k / ride_y_max / ride_t",
+        desc: "Ride: внешний подъём/спуск двигает весь подвес (position+lookAt). Сигнал — фактическая внешняя вертикаль worldY × rideK поля; offset = скорость × ride_k (секунды компенсации отставания), НЕ доля гэпа focus — rig не усиливает ошибку самого focus. ride_t — сглаживание входа. ride_k=0 выключает.",
     },
     {
         name: "return_t",
@@ -169,8 +177,8 @@ export const HERO_CAMERA_FOCUS_POSITION_INFO: ConfigDescriptionItem[] = [
 
 export const HERO_CAMERA_FOCUS_GRIP_INFO: ConfigDescriptionItem[] = [
     {
-        name: "self_y_t / world_y_t / ground_y_t",
-        desc: "Y follow для visualFocus: self fallback для ручного движения, world для потока/поверхности, ground для малого движения у земли.",
+        name: "world_y_t / ground_y_t",
+        desc: "Y follow для visualFocus по режимам камеры: world_y_t — FLOW_DRIFT (медленное следование за потоком/полем), ground_y_t — REST_SURFACE/settle у земли.",
     },
     {
         name: "rise_y_t / fall_y_t",

@@ -1,5 +1,42 @@
 # HeroCamera: текущая модель и план
 
+## Структура файлов (SpringArm/Cinemachine-разбиение)
+
+`HeroCamera.ts` — координатор: порядок кадра (update), collision
+response/adopt-слой, drag/remote input, конфиг/GUI/пресеты, debug-orbit.
+Слои вынесены в модули (поведение не менялось, только структура):
+
+- `HeroCameraFocusRail.ts` — "Follow Target": цепочка rawFocus -> anchor ->
+  visualFocus -> lookAtFocus, mode-машина (REST/ACTIVE/FLOW), stable sleep,
+  motion deadband, вертикальная lookAt-реакция. Владеет монитором focusDebug.
+- `HeroCameraSpringArm.ts` — "Spring Arm": внутренний orbit anchor
+  (yaw/pitch/radius), zoom input (wheel/pinch), orbit input smoothing,
+  camera lag (final camera flow через smoothDamp). Владеет zoom/orbit
+  input-мониторами и finalCameraVelocity.
+- `HeroCameraVerticalRig.ts` — "Motion Rig": каналы jump/fall/ride/return,
+  jump signal (подмешивание сглаженной вертикали в motion state).
+- `HeroCameraPreset.ts` — per-character пресеты (small bird / big dragon /
+  ship): компактный набор размерных параметров, заполняет существующий
+  конфиг; новых ключей хранения нет.
+- `HeroCameraCollision/Trace/DebugDraw/DebugRenderer/Gui/GuiMeta/Config` —
+  как раньше.
+
+Связи: модули не знают друг о друге напрямую — координатор передаёт
+host-хуки (лямбды) и ссылки на общие монитор-объекты. Rig пишет
+rig_mode/ride_k в focusDebug рельсы; SpringArm пишет final_v/target_step/
+final_dist в collisionDiag координатора.
+
+## Пресеты камеры
+
+`Camera > preset` (выпадающий список) применяет per-character пресет:
+focus_offset (высота anchor), radius/radius_min/radius_max, жёсткость focus
+(xz_t, rise/fall/world/ground_y_t), cam_follow_t (camera lag), сила рига
+(strength, follow_k, fall_follow_k, ride_k, return_t), collision margin.
+Enable-флаги, yaw/pitch, input- и advanced-слои пресет не трогает. После
+применения конфиг сохраняется обычным путём в character-scoped
+`confCamera` (`Sun-Flay-character-<id>`); "custom" в списке — просто
+отображение ручного состояния, выбор ничего не применяет.
+
 ## Что уже сделано
 
 - Камера строится от цепочки точек взгляда: `rawFocus -> visualFocus -> lookAtFocus`.
@@ -129,8 +166,7 @@ User Orbit
 
 - `cam_follow_t` - базовая скорость слежения внутренней orbit-камеры за collision-safe target.
 - `focus.xz_t` - сглаживание `visualFocus` по горизонтали.
-- `focus.self_y_t` - fallback сглаживания Y для self-движения.
-- `focus.rise_y_t / fall_y_t` - отдельное сглаживание Y при подъёме и падении.
+- `focus.rise_y_t / fall_y_t` - отдельное сглаживание Y при подъёме и падении (ACTIVE_VERTICAL).
 - `focus.world_y_t` - сглаживание Y, когда героя несёт поток/поверхность, а не явный self input.
 - `focus.ground_y_t` - сглаживание Y рядом с землёй, где поверхность даёт мелкие ступеньки.
 - `focus.y_deadzone` - мёртвая зона вертикального фокуса без self-сигнала.
@@ -143,9 +179,17 @@ User Orbit
 - `collision_response_t` - скорость реакции самой collision-камеры на новый safe target; хранится как offset от focus, чтобы не тормозить движение героя.
 - `cam_follow_curve` и `collision_response_curve` удалены из конфига: они не управляли runtime; старые ключи в сохранениях игнорируются.
 - `collision_adopt_t` - линейное время принятия safe-орбиты внутренним `orbit anchor`; пользовательские `radius/yaw/pitch` обновляются от anchor только при явном ручном вводе камеры.
-- `jump.enable` - опциональный Jump grip для прыжка. При `enable=false` полностью выключен и не влияет на старую камеру.
-- `jump.follow_k`, `jump.y_max`, `jump.in_t` - группа `Lift`: задаёт, какую часть `focus_gap` по Y камера забирает в jump-offset во время jump-фазы. `focus_gap` - это разница между реальной Y птицы и сглаженным camera focus.
-- `jump.return_t`, `jump.return_curve`, `jump.return_hold_t` - группа `Return`: отдельно управляет возвратом offset к нулю после окончания jump-фазы. Возврат не зависит от того, остался ли герой выше стартовой Y.
+- Конфиг рига живёт под ключом `vertical_rig` (старый ключ `jump` мигрирует при загрузке).
+- `vertical_rig.enable` - включает Vertical Rig целиком; `strength` - глобальный множитель амплитуды всех каналов.
+- Риг едет ТОЛЬКО от фактов движения, не от гэпа raw↔visual focus (гэп — только debug-монитор `focus_gap`). Вместо гэпа — предсказанный лаг фокуса: скорость × y-follow тайминг.
+- `vertical_rig.follow_k / y_max / in_t` - канал `Jump`: offset = `max(jumpRawVelocity, airLiftSignalVelocity, selfY) × rise_y_t × follow_k × jumpK`, clamp `y_max`.
+- `vertical_rig.fall_*` - канал `Fall` (только реальная fall/dive-фаза в ACTIVE_VERTICAL): offset от `fallVelocity × fall_y_t` и фазового `fallK`.
+- `vertical_rig.ride_k / ride_y_max / ride_t` - канал `Ride`: сигнал — фактическая внешняя вертикаль `worldY × rideK` поля, offset = скорость × `ride_k` (секунды компенсации отставания). НЕ от гэпа raw↔visual: гэп содержит ошибку самого focus, и rig её усиливал бы. `ride_k` сменил семантику — старый `ride_follow_k` из сохранений не мигрируется.
+- `vertical_rig.return_t / return_curve / return_hold_t` - канал `Return`: общий возврат offset к нулю после окончания вертикального события.
+- `debug.preview` (Camera > debug_preview) - мини-окно в правом нижнем углу (~25%×20%) с видом игровой камеры; рисуется только когда hero camera выключена и world debug виден, иначе ни одного лишнего рендер-прохода.
+- Aim-offsets (`rise_focus_y/fall_focus_y`) по умолчанию 0: cinematic-вертикаль делает Vertical Rig, а не наклон lookAt (Advanced-слой).
+- `look_lock` удалён: перенос flow-lag позиции на lookAt подмешивал шум damping'а в точку взгляда. lookAt идёт с focus напрямую; естественный наклон к птице при манёврах — ощущение веса подвеса.
+- `focus.self_y_t` удалён: тайминг Y выбирается режимом камеры (rise/fall/world/ground), отдельный self-fallback не читался.
 
 Не надо заводить отдельное время на каждую debug-камеру. Это быстро сделает систему неуправляемой.
 
@@ -155,7 +199,7 @@ User Orbit
 
 - `Camera > Follow > Zoom input` разделяет чувствительность input и плавность камеры: `sensitivity` меняет размер шага wheel/pinch, `zoom_t` задаёт догон фактического радиуса. Wheel/pinch меняют runtime radius, но не пишут save на каждый жест.
 - `Camera > Follow > Orbit input` сглаживает ручной yaw/pitch input. `mode=TOUCH_ONLY` полезен, если на Mac сглаживание даёт фризы, а на iPhone нужно оставить мягкий поворот. В monitor видно target, anchor и error.
-- `Camera > Jump grip` не запоминает стартовую Y события. Он берёт live `focus_gap` и после final camera flow сдвигает одним offset и render-позицию камеры, и lookAt. Поэтому jump grip не накапливает высокую позицию камеры и не меняет базовый collision/follow state. Когда `jumpK/doubleJumpK` закончились, target становится нулём и offset возвращается через `Return > return_t / return_curve`.
+- `Camera > Vertical Rig` не запоминает стартовую Y события. Он берёт live `focus_gap` и после final camera flow сдвигает одним offset и render-позицию камеры, и lookAt. Поэтому риг не накапливает высокую позицию камеры и не меняет базовый collision/follow state. Когда фаза закончилась, target становится нулём и offset возвращается через `Return > return_t / return_curve`.
 - `Character motion > Camera control` превращает pitch камеры в target vertical speed для героя в воздухе: forward + pitch вверх/вниз ведёт высоту, но не запускает Start/Takeoff с земли и не вмешивается в Space/Ctrl. Старое управление не меняется, пока `enable=false`; внешний HUD `Q / Cam pitch` переключает этот же enable.
 - `Character motion > Procedural pose > Reverse brake` смягчает только визуальный разворот птицы при резком движении назад. Физическая скорость и вектор движения не меняются.
 
@@ -177,9 +221,22 @@ User Orbit
 - Гистерезис ACTIVE: вход `modeEnterK=0.12` (fallK шумит до ~0.1 в крейсе), выход `modeExitK=0.05`, удержание `modeHoldT`.
 - Rest-settle: stable sleep больше не замораживает gap raw↔visual на весь deadzone — в rest focus медленно доезжает до gap ≤ 0.25·deadzone и фиксируется.
 - Fall grip активируется только реальной fall-фазой в ACTIVE (раньше — любым gap>0.0001, что давало вечный офсет у стоящей птицы).
-- `look_lock` имеет soft-knee (~½ adaptive deadzone): микролаг final flow в idle не переносится на lookAt.
-- Диагностика: `camera_mode`, `rest_k`, `surface/air_rest_k`, `meaningful_vertical_k`, `filtered_world_y` — в Focus-мониторах и обоих trace.
+- Диагностика: `camera_mode`, `rig_mode`, `ride_k`, `rest_k`, `surface/air_rest_k`, `meaningful_vertical_k`, `filtered_world_y`, `rig_offset_y` — в мониторах и обоих trace.
 - Пороги живут в `confConst` (не в save/GUI): modeEnterK/modeExitK/modeHoldT/flowFilterT/flowDeadzoneMin/restFadeT.
+
+## Vertical Rig и контракт полевых сигналов
+
+Один offset двигает camera position и lookAt согласованно (операторский подвес, без pitch-клевка). Каналы (rig_mode): `return` (0) — общий возврат, `jump` (1), `fall` (2), `ride` (3). Приоритет: jump > fall > ride.
+
+Контракт `HeroCameraMotionState` (граница «чем птицу несёт» / «как камера смотрит»):
+
+- `selfVelocity` — собственное движение героя (input/прыжок/пике);
+- `worldVelocity` — всё, что делает поле/поток/поверхность;
+- `rideK` (0..1) — насколько герой подхвачен полем (сейчас `flow_w` из ArcadeFlow);
+- `rideVerticalSpeed` — вертикальная скорость, которую поле даёт герою;
+- фазы `jumpK/doubleJumpK/jumpMotionK/diveK/fallK`, `verticalIntent`, jump event, jump signal.
+
+Будущий Space Field обязан заполнять те же поля — камера не заметит подмены источника. Структура GUI: `Follow` / `Input` (zoom+orbit) / `Focus` (Position, Y follow) / `Advanced` (Reaction, Safety) / `Vertical Rig` (Jump, Fall, Ride, Return, Signal) / `Collision` (+Diagnostics за D).
 
 ## Focus
 
@@ -188,9 +245,8 @@ User Orbit
 - `rawFocus` - сырая точка героя с `focus_offset`.
 - `visualFocus` - сглаженная точка, вокруг которой строятся orbit/collision.
 - `lookAtFocus` - точка взгляда финальной камеры и debug-camera.
-- `rise_y_t` применяется при положительном `motionState.selfVelocity.y`, `fall_y_t` - при отрицательном.
-- `self_y_t` остаётся fallback-настройкой для self Y.
-- `world_y_t` применяется, когда Y пришёл от поля/потока/поверхности через `motionState.worldVelocity.y`.
+- `rise_y_t` применяется при подъёме, `fall_y_t` - при падении (режим ACTIVE_VERTICAL).
+- `world_y_t` применяется в FLOW_DRIFT, когда Y пришёл от поля/потока/поверхности.
 - `ground_y_t` применяется ниже `ground_h` над поверхностью.
 - `y_deadzone` гасит очень мелкий raw Y около текущего `visualFocus`, но не должен скрывать регулярный шум логики движения.
 - `vertical_deadzone` отсекает мелкие вертикальные колебания птицы.
@@ -203,9 +259,7 @@ User Orbit
 - `auto_pitch_floor` больше не зажимает пользовательский `pitch`: это legacy/advisory расчёт для debug `pitch_floor`.
 - Диагностический `pitch_floor` считается как `asin((collision.margin + focus.pitch_clearance - focus_offset.y) / radius)`, затем clamp в общий диапазон pitch. Финальную безопасность камеры обеспечивает surface/ray collision, а не запрет угла.
 
-Практический смысл: у земли можно сделать `ground_y_t` и `world_y_t` медленнее, чем `self_y_t`, а прыжок успокоить через более высокий `rise_y_t`. Падение лучше отпускать через `vertical_hold_t / vertical_release_t`, чтобы камера доезжала по инерции после резкого торможения.
-
-Для быстрого сравнения со старым поведением: поставить `rise_y_t = self_y_t`, `fall_y_t = self_y_t`, `vertical_signal_t = 0`, `vertical_hold_t = 0`, `vertical_release_t = vertical_t`.
+Практический смысл: у земли `ground_y_t` и `world_y_t` держат медленными (rest/drift), а прыжок успокаивают через более высокий `rise_y_t`. Падение лучше отпускать через `vertical_hold_t / vertical_release_t`, чтобы камера доезжала по инерции после резкого торможения.
 
 Когда включён `Camera > Focus` debug или `Collision > Diagnostics`, доступен лёгкий браузерный trace `window.__sunFlyCameraTrace`. Он хранит последние 600 scalar-сэмплов фокуса и имеет `latest()`, `dump()`, `clear()`. В обычном режиме trace очищен и не пишет буфер каждый кадр.
 

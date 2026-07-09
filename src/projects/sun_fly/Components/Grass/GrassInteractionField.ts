@@ -19,6 +19,7 @@ import {
 import type { GrassInteractionState } from "../Hero/Hero";
 import type { WorldField } from "../WorldField/WorldField";
 import type { GrassTrailConfig, GrassTrailPreviewMode } from "./GrassTrailConfig";
+import { perfMonitor } from "../PerfMonitor";
 
 
 type TrailChunkState = {
@@ -1047,6 +1048,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             return;
         }
 
+        const composeStart = performance.now();
         const data = this._trailTextureData;
         this._clearAtlasTextureData();
 
@@ -1110,6 +1112,11 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         if (this._trailTexture instanceof DataTexture) {
             this._trailTexture.needsUpdate = true;
         }
+
+        // Полная float RGBA перезаливка атласа каждый кадр — главный perf smell травы
+        // (см. аудит VisualChunkRuntime); меряем, чтобы фазы оптимизации имели baseline.
+        perfMonitor.gauge("grass_atlas_ms", performance.now() - composeStart);
+        perfMonitor.gauge("grass_atlas_kb", (data.byteLength ?? 0) / 1024);
     }
 
     private _pruneExpiredChunks(elapsed: number, closeTime: number) {

@@ -7,7 +7,7 @@ import { FolderApi } from "tweakpane";
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
 import { addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
-import { HeroModel } from "../../Components/Hero/HeroModel";
+import { HeroModel, HeroModelMountConfig } from "../../Components/Hero/HeroModel";
 import { LabRuntimeFooter } from "../LabRuntimeFooter";
 import {
     HERO_LAB_ASSETS,
@@ -46,6 +46,7 @@ const LAB_STORAGE_KEY = "Sun-Flye-HeroLab";
 const LAB_VERSION = "hero lab 0.1";
 const CONFIG_KEY = "hero_lab_config";
 const VIEW_STATE_KEY = "hero_lab_view_state";
+const MOUNT_BY_ASSET_KEY = "hero_lab_mount_by_asset";
 const FLOOR_BASE_RADIUS = 3.2;
 const GRID_BASE_SIZE = 8;
 const CAMERA_DRIVE_KEY_CODES = new Set([
@@ -73,6 +74,12 @@ type MaterialSnapshot = {
 type LoadSelectedAssetOptions = {
     fitAfterLoad?: boolean;
 };
+
+type HeroLabMountByAsset = Record<string, {
+    position?: { x: number; y: number; z: number; };
+    rotation?: { x: number; y: number; z: number; };
+    scale?: number;
+}>;
 
 type StudioLightId = "key" | "fill" | "rim" | "back";
 type StudioLightHandleKind = "source" | "target";
@@ -172,6 +179,7 @@ export class HeroLabApp {
         material_mode: "source",
         material_targets: 0,
         material_maps: 0,
+        material_shader: "",
     };
     private readonly _materialSnapshots = new WeakMap<THREE.Material, MaterialSnapshot>();
     private readonly _cameraDriveKeys = new Set<string>();
@@ -196,6 +204,7 @@ export class HeroLabApp {
     private _lastSavedStateKey = "";
     private _autoYaw = 0;
     private _fitAfterCurrentLoad = true;
+    private _activeAssetId = "";
 
     constructor(canvas: HTMLCanvasElement, info: HTMLElement | null = null) {
         this._canvas = canvas;
@@ -206,6 +215,7 @@ export class HeroLabApp {
         this._config = normalizeHeroLabConfig(
             options.Read(CONFIG_KEY, createHeroLabDefaults(), true),
         );
+        this._activeAssetId = this._config.selectedAssetId;
         options.Set(CONFIG_KEY, this._config);
         this._visualConfig = normalizeHeroLabVisualConfig(
             createHeroLabVisualDefaults(this._config.selectedAssetId),
@@ -521,6 +531,8 @@ export class HeroLabApp {
             label: "character",
             options: this._makeAssetOptions(),
         }).on("change", () => {
+            this._saveMountForAsset(this._activeAssetId);
+            this._activeAssetId = this._config.selectedAssetId;
             this._saveConfig();
             this._loadSelectedAsset({ fitAfterLoad: this._config.fitOnLoad });
         });
@@ -533,6 +545,7 @@ export class HeroLabApp {
             step: 0.01,
         }).on("change", onConfigChange);
         this._rootFolder.addButton({ title: "fit camera" }).on("click", () => this._fitCameraToModel());
+        this._rootFolder.addButton({ title: "save mount asset" }).on("click", () => this._saveMountForAsset(this._config.selectedAssetId));
         this._rootFolder.addButton({ title: "reset mount seed" }).on("click", () => this._resetModelMountToAssetSeed());
         this._rootFolder.addButton({ title: "copy profile patch" }).on("click", () => this._copyProfilePatch());
         addConfigDescriptionList({
@@ -553,6 +566,7 @@ export class HeroLabApp {
                 { key: "uv2_status", label: "uv2" },
                 { key: "material_profile", label: "materials" },
                 { key: "material_mode", label: "mat mode" },
+                { key: "material_shader", label: "shader" },
                 { key: "warning", label: "warning" },
             ],
             items: HERO_LAB_SCENE_INFO,
@@ -562,6 +576,7 @@ export class HeroLabApp {
             onMountChange: () => {
                 this._model.refresh(true);
                 this._syncBounds(true);
+                this._saveMountForAsset(this._config.selectedAssetId);
                 this._saveConfig();
             },
         });
@@ -960,10 +975,13 @@ export class HeroLabApp {
         this._setLoadingOverlay(true);
         this._syncInfo();
 
+        this._activeAssetId = asset.id;
         options.useCharacterConfig(asset.id, asset.configSeed ?? {});
         this._loadVisualConfig(asset);
         this._rebuildVisualGui();
         this._model.loadConfigFromOptions();
+        this._applySavedMountForAsset(asset);
+        options.gui?.refresh?.();
 
         const promise = asset.kind === "creature"
             ? AssetLoader_sf.loadCreatureModel(asset.assetName)
@@ -1121,6 +1139,7 @@ export class HeroLabApp {
         this._disposeMaterialDetails();
         this._materialDetails = createHeroLabMaterialDetails(asset);
         this._materialDetails.setRenderer?.(this._renderer);
+        this._materialDetails.setAfterRefresh?.(() => this._afterMaterialDetailsRefresh());
         this._materialDetails.attach(asset, object);
         this._syncMaterialRuntime();
         this._rebuildMaterialDetailsGui();
@@ -1134,12 +1153,22 @@ export class HeroLabApp {
         this._rebuildMaterialDetailsGui();
     }
 
+    private _afterMaterialDetailsRefresh() {
+        this._syncMaterialRuntime();
+        if (!this._config.paused) {
+            this._model.resumeActiveAction(this._config.loop, this._config.timeScale);
+            this._syncActionRuntime();
+        }
+        this._syncInfo();
+    }
+
     private _syncMaterialRuntime() {
         this._materialRuntime = this._materialDetails?.runtime ?? createHeroLabMaterialDetailsRuntime();
         this._runtime.material_profile = this._materialRuntime.profile;
         this._runtime.material_mode = this._materialRuntime.mode;
         this._runtime.material_targets = this._materialRuntime.targets;
         this._runtime.material_maps = this._materialRuntime.maps;
+        this._runtime.material_shader = this._materialRuntime.shader_key;
         if (this._materialRuntime.warning) {
             this._runtime.warning = this._materialRuntime.warning;
         }
@@ -1361,11 +1390,33 @@ export class HeroLabApp {
 
         this._model.applyMountConfig(mount, true);
         this._syncBounds(true);
+        this._saveMountForAsset(asset.id);
         if (this._config.fitOnLoad) {
             this._fitCameraToModel();
         }
         this._syncInfo();
         options.gui?.refresh?.();
+    }
+
+    private _applySavedMountForAsset(asset: HeroLabAssetProfile) {
+        const saved = this._getMountByAsset()[asset.id];
+        if (saved) {
+            this._model.applyMountConfig(saved as any, true);
+            return;
+        }
+        this._saveMountForAsset(asset.id);
+    }
+
+    private _saveMountForAsset(assetId: string) {
+        if (!assetId) return;
+        const map = this._getMountByAsset();
+        map[assetId] = mountToPlain(this._model.conf.mount);
+        options.Set(MOUNT_BY_ASSET_KEY, map);
+    }
+
+    private _getMountByAsset(): HeroLabMountByAsset {
+        const raw = options.Read(MOUNT_BY_ASSET_KEY, {}, true) as HeroLabMountByAsset;
+        return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
     }
 
     private _makeAssetOptions() {
@@ -1605,6 +1656,7 @@ export class HeroLabApp {
             `mesh ${this._runtime.mesh_count} · materials ${this._runtime.material_count} · tris ${this._runtime.triangles}`,
             `visual ${this._runtime.visual_profile} · ${this._runtime.uv2_status}`,
             `materials ${this._runtime.material_profile} · ${this._runtime.material_mode} · targets ${this._runtime.material_targets}`,
+            this._runtime.material_shader ? `shader: ${this._runtime.material_shader}` : "",
             this._runtime.warning ? `warning: ${this._runtime.warning}` : "",
         ].filter(Boolean).join("\n");
     }
@@ -1657,6 +1709,7 @@ export class HeroLabApp {
 
     private _saveLabStateNow = () => {
         options.Set(VIEW_STATE_KEY, this._getViewState());
+        this._saveMountForAsset(this._config.selectedAssetId);
         this._saveConfig();
     };
 
@@ -1679,6 +1732,14 @@ function vectorToPlain(v: THREE.Vector3) {
         x: Number(v.x.toFixed(6)),
         y: Number(v.y.toFixed(6)),
         z: Number(v.z.toFixed(6)),
+    };
+}
+
+function mountToPlain(mount: HeroModelMountConfig) {
+    return {
+        position: vectorToPlain(mount.position),
+        rotation: vectorToPlain(mount.rotation),
+        scale: Number(Number(mount.scale).toFixed(6)),
     };
 }
 

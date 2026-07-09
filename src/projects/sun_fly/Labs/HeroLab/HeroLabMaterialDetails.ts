@@ -7,6 +7,8 @@ import { HeroLabAssetProfile } from "./HeroLabConfig";
 import { addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 
 type DetailPreset = "source" | "balanced" | "quality" | "custom";
+type JellyfishLookPreset = "asset" | "moon_blue" | "purple_blue" | "sea_nettle_warm" | "custom";
+type JellyfishLookDebugMode = "production" | "rim" | "ridge" | "sparkle" | "overdrive";
 
 export type HeroLabMaterialDetailsRuntime = {
     profile: string;
@@ -17,12 +19,15 @@ export type HeroLabMaterialDetailsRuntime = {
     uv0_meshes: number;
     uv1_meshes: number;
     uv2_meshes: number;
+    shader_key: string;
+    overlays: number;
     warning: string;
 };
 
 export interface HeroLabMaterialDetails {
     readonly runtime: HeroLabMaterialDetailsRuntime;
     setRenderer?(renderer: THREE.WebGLRenderer | null): void;
+    setAfterRefresh?(callback: (() => void) | null): void;
     initGUI(parentFolder: FolderApi): void;
     attach(asset: HeroLabAssetProfile, object: any): void;
     detach(): void;
@@ -37,6 +42,7 @@ type MaterialTarget<Layer extends string> = {
     originalMaterial: THREE.Material | THREE.Material[];
     originalRenderOrder: number;
     originalVisible: boolean;
+    overlay?: THREE.Object3D | null;
 };
 
 type WhaleLayer = "body" | "eyes" | "tongue" | "baleen";
@@ -59,6 +65,8 @@ export function createHeroLabMaterialDetailsRuntime(): HeroLabMaterialDetailsRun
         uv0_meshes: 0,
         uv1_meshes: 0,
         uv2_meshes: 0,
+        shader_key: "",
+        overlays: 0,
         warning: "",
     };
 }
@@ -116,9 +124,14 @@ class BirdHeroLabMaterialDetails implements HeroLabMaterialDetails {
     readonly runtime = createHeroLabMaterialDetailsRuntime();
     private readonly _details = new BirdPerformanceDetails();
     private _object: any = null;
+    private _afterRefresh: (() => void) | null = null;
 
     setRenderer(renderer: THREE.WebGLRenderer | null) {
         this._details.setRenderer(renderer);
+    }
+
+    setAfterRefresh(callback: (() => void) | null) {
+        this._afterRefresh = callback;
     }
 
     initGUI(parentFolder: FolderApi) {
@@ -168,6 +181,7 @@ class BirdHeroLabMaterialDetails implements HeroLabMaterialDetails {
     refresh(save = true) {
         this._details.refresh(save);
         this._syncRuntime(this._object);
+        this._afterRefresh?.();
     }
 
     makePatch() {
@@ -279,9 +293,14 @@ class WhaleHeroLabMaterialDetails implements HeroLabMaterialDetails {
     private _object: any = null;
     private _targets: MaterialTarget<WhaleLayer>[] = [];
     private readonly _runtimeMaterials = new Set<THREE.Material>();
+    private _afterRefresh: (() => void) | null = null;
 
     constructor() {
         this.config = normalizeWhaleConfig(options.Read(WHALE_STORAGE_KEY, cloneConfig(WHALE_DEFAULT_CONFIG), true));
+    }
+
+    setAfterRefresh(callback: (() => void) | null) {
+        this._afterRefresh = callback;
     }
 
     initGUI(parentFolder: FolderApi) {
@@ -494,6 +513,7 @@ class WhaleHeroLabMaterialDetails implements HeroLabMaterialDetails {
 
         this._syncRuntime(this.config.preset);
         if (save) this._save();
+        this._afterRefresh?.();
     }
 
     makePatch() {
@@ -614,6 +634,21 @@ class WhaleHeroLabMaterialDetails implements HeroLabMaterialDetails {
 type JellyfishMaterialDetailsConfig = {
     enabled: boolean;
     preset: DetailPreset;
+    look: {
+        preset: JellyfishLookPreset;
+        rimColor: string;
+        innerColor: string;
+        sparkleColor: string;
+        effectStrength: number;
+        innerGlow: number;
+        ridgeGlow: number;
+        chromatic: number;
+        alphaEdge: number;
+        lightResponse: number;
+        rimSharpness: number;
+        iridescence: number;
+        debugMode: JellyfishLookDebugMode;
+    };
     glass: {
         enabled: boolean;
         opacity: number;
@@ -658,25 +693,40 @@ const JELLYFISH_STORAGE_KEY = "hero_lab_jellyfish_material_details_config";
 const JELLYFISH_DEFAULT_CONFIG: JellyfishMaterialDetailsConfig = {
     enabled: true,
     preset: "quality",
+    look: {
+        preset: "asset",
+        rimColor: "#b8efff",
+        innerColor: "#1d7dff",
+        sparkleColor: "#f7fdff",
+        effectStrength: 2.2,
+        innerGlow: 1.2,
+        ridgeGlow: 1.6,
+        chromatic: 0.28,
+        alphaEdge: 0.24,
+        lightResponse: 1.35,
+        rimSharpness: 0.78,
+        iridescence: 0.62,
+        debugMode: "production",
+    },
     glass: {
         enabled: true,
-        opacity: 0.74,
-        alphaTest: 0.02,
+        opacity: 0.72,
+        alphaTest: 0,
         depthWrite: false,
-        transmission: 0.52,
-        thickness: 0.28,
+        transmission: 0.62,
+        thickness: 0.46,
         ior: 1.12,
-        roughness: 0.32,
-        specular: 0.86,
-        clearcoat: 0.62,
-        normalScale: 0.065,
-        emissive: 0.52,
-        rim: 0.68,
-        sparkle: 0.42,
+        roughness: 0.28,
+        specular: 0.92,
+        clearcoat: 0.74,
+        normalScale: 0.085,
+        emissive: 1.08,
+        rim: 2.15,
+        sparkle: 0.96,
     },
     shell: {
-        insideOpacity: 0.62,
-        outsideOpacity: 0.78,
+        insideOpacity: 0.52,
+        outsideOpacity: 0.72,
         insideBackSide: true,
         outsideFrontSide: true,
     },
@@ -687,9 +737,9 @@ const JELLYFISH_DEFAULT_CONFIG: JellyfishMaterialDetailsConfig = {
         emissive: 0.18,
     },
     appendage: {
-        opacity: 0.58,
-        roughness: 0.4,
-        specular: 0.62,
+        opacity: 0.46,
+        roughness: 0.38,
+        specular: 0.74,
         forceSinglePass: true,
     },
     sorting: {
@@ -703,6 +753,138 @@ const JELLYFISH_BUMP_TEXTURES: Record<string, string> = {
     moon_jellyfish: "assets/sun_fly/07- Moon.Jellyfish/942bae4eca2f45a396f41af96e8329e4_A_Moon_Jellyfish_bump.png",
 };
 
+const JELLYFISH_REFERENCE_PRESETS: Record<Exclude<JellyfishLookPreset, "asset" | "custom">, any> = {
+    moon_blue: {
+        look: {
+            preset: "moon_blue",
+            rimColor: "#c7f4ff",
+            innerColor: "#126adf",
+            sparkleColor: "#ffffff",
+            effectStrength: 3.2,
+            innerGlow: 1.55,
+            ridgeGlow: 2.25,
+            chromatic: 0.34,
+            alphaEdge: 0.28,
+            lightResponse: 1.85,
+            rimSharpness: 0.58,
+            iridescence: 0.88,
+            debugMode: "production",
+        },
+        glass: {
+            opacity: 0.68,
+            alphaTest: 0,
+            depthWrite: false,
+            transmission: 0.7,
+            thickness: 0.58,
+            roughness: 0.24,
+            specular: 1.05,
+            clearcoat: 0.82,
+            normalScale: 0.08,
+            emissive: 1.35,
+            rim: 3.2,
+            sparkle: 1.15,
+        },
+        shell: {
+            insideOpacity: 0.48,
+            outsideOpacity: 0.72,
+        },
+        heart: {
+            opacity: 0.72,
+            emissive: 0.12,
+        },
+        appendage: {
+            opacity: 0.42,
+            specular: 0.7,
+        },
+    },
+    purple_blue: {
+        look: {
+            preset: "purple_blue",
+            rimColor: "#8bddff",
+            innerColor: "#253fc4",
+            sparkleColor: "#e7f7ff",
+            effectStrength: 2.35,
+            innerGlow: 1.1,
+            ridgeGlow: 1.45,
+            chromatic: 0.18,
+            alphaEdge: 0.2,
+            lightResponse: 1.3,
+            rimSharpness: 0.72,
+            iridescence: 0.62,
+            debugMode: "production",
+        },
+        glass: {
+            opacity: 0.64,
+            alphaTest: 0,
+            depthWrite: false,
+            transmission: 0.52,
+            thickness: 0.38,
+            roughness: 0.34,
+            specular: 0.82,
+            clearcoat: 0.64,
+            normalScale: 0.095,
+            emissive: 0.82,
+            rim: 2.15,
+            sparkle: 0.72,
+        },
+        shell: {
+            insideOpacity: 0.46,
+            outsideOpacity: 0.66,
+        },
+        heart: {
+            opacity: 0.86,
+            emissive: 0.16,
+        },
+        appendage: {
+            opacity: 0.5,
+            specular: 0.62,
+        },
+    },
+    sea_nettle_warm: {
+        look: {
+            preset: "sea_nettle_warm",
+            rimColor: "#ffe3a6",
+            innerColor: "#ff8f2c",
+            sparkleColor: "#fff8de",
+            effectStrength: 2.7,
+            innerGlow: 1.35,
+            ridgeGlow: 1.8,
+            chromatic: 0.12,
+            alphaEdge: 0.22,
+            lightResponse: 1.55,
+            rimSharpness: 0.64,
+            iridescence: 0.48,
+            debugMode: "production",
+        },
+        glass: {
+            opacity: 0.62,
+            alphaTest: 0,
+            depthWrite: false,
+            transmission: 0.46,
+            thickness: 0.42,
+            roughness: 0.3,
+            specular: 0.88,
+            clearcoat: 0.7,
+            normalScale: 0.075,
+            emissive: 1.05,
+            rim: 2.65,
+            sparkle: 0.86,
+        },
+        shell: {
+            insideOpacity: 0.46,
+            outsideOpacity: 0.68,
+        },
+        heart: {
+            opacity: 0.78,
+            emissive: 0.22,
+        },
+        appendage: {
+            opacity: 0.44,
+            specular: 0.68,
+        },
+    },
+};
+
 class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
     readonly runtime = createHeroLabMaterialDetailsRuntime();
     readonly config: JellyfishMaterialDetailsConfig;
@@ -714,6 +896,7 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
     private readonly _runtimeTextures = new Set<THREE.Texture>();
     private _bumpTexture: THREE.Texture | null = null;
     private _renderer: THREE.WebGLRenderer | null = null;
+    private _afterRefresh: (() => void) | null = null;
 
     constructor() {
         this.config = normalizeJellyfishConfig(options.Read(JELLYFISH_STORAGE_KEY, cloneConfig(JELLYFISH_DEFAULT_CONFIG), true));
@@ -723,11 +906,28 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
         this._renderer = renderer;
     }
 
+    setAfterRefresh(callback: (() => void) | null) {
+        this._afterRefresh = callback;
+    }
+
     initGUI(parentFolder: FolderApi) {
         this._folder?.dispose?.();
         const folder = this._folder = parentFolder.addFolder({
             title: "Character Materials",
             expanded: true,
+        });
+        addConfigResetButton({
+            folder,
+            target: this.config as unknown as Record<string, any>,
+            getDefaults: () => this._referencePresetConfig("asset") as unknown as Record<string, any>,
+            tooltip: "Reset jellyfish Character Materials to bright asset reference look",
+            onReset: () => {
+                this.config.enabled = true;
+                this.config.preset = "quality";
+                this.config.look.preset = "asset";
+                this.refresh(true);
+                options.gui?.refresh?.();
+            },
         });
         addConfigDescriptionList({
             folder,
@@ -743,6 +943,14 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
                     name: "glass / rim",
                     desc: "Glass-профиль легкий: authored diffuse/emissive/normal или отдельная bump-карта, плюс fake refraction/rim/sparkle shader pass без MeshPhysicalMaterial.",
                 },
+                {
+                    name: "reference look",
+                    desc: "Look presets меняют художественный слой: цвет края, внутреннее свечение, ridge glow и chromatic edge. Это дешевые uniforms, не физическое преломление.",
+                },
+                {
+                    name: "debug mode",
+                    desc: "debug=production показывает игровой слой. rim/ridge/sparkle/overdrive намеренно грубые: они нужны, чтобы сразу проверить, что shader patch реально применился к материалам.",
+                },
             ],
         });
 
@@ -751,21 +959,74 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
             this.refresh(true);
             options.gui?.refresh?.();
         };
+        const onLookPreset = (ev: any) => {
+            this._applyReferencePreset(`${ev?.value || this.config.look.preset}` as JellyfishLookPreset, true);
+            this.refresh(true);
+            options.gui?.refresh?.();
+        };
         const onChange = () => {
             this.config.preset = "custom";
             this.refresh(true);
+            options.gui?.refresh?.();
+        };
+        const onLookChange = () => {
+            this.config.preset = "custom";
+            this.config.look.preset = "custom";
+            this.refresh(true);
+            options.gui?.refresh?.();
+        };
+        const bindInput = (
+            folderApi: FolderApi,
+            target: Record<string, any>,
+            key: string,
+            params: Record<string, any>,
+            afterChange: () => void,
+        ) => {
+            return folderApi.addInput(target, key, params).on("change", (ev: any) => {
+                target[key] = readTweakpaneChangeValue(ev, target[key]);
+                afterChange();
+            });
         };
         const resetGroup = () => {
             this.config.preset = "custom";
             this.refresh(true);
             options.gui?.refresh?.();
         };
-
+        const resetLookGroup = () => {
+            this.config.preset = "custom";
+            this.refresh(true);
+            options.gui?.refresh?.();
+        };
         folder.addInput(this.config, "preset", {
             label: "preset",
             options: detailPresetOptions(),
         }).on("change", onPreset);
-        folder.addInput(this.config, "enabled", { label: "enabled" }).on("change", onChange);
+        bindInput(folder, this.config as unknown as Record<string, any>, "enabled", { label: "enabled" }, onChange);
+
+        const look = folder.addFolder({ title: "Reference Look", expanded: true });
+        addConfigResetButton({
+            folder: look,
+            target: this.config.look,
+            getDefaults: () => cloneConfig(this._referencePresetConfig(this.config.look.preset === "custom" ? "asset" : this.config.look.preset).look),
+            tooltip: "Reset jellyfish reference-look defaults",
+            onReset: resetLookGroup,
+        });
+        look.addInput(this.config.look, "preset", {
+            label: "look",
+            options: jellyfishLookPresetOptions(),
+        }).on("change", onLookPreset);
+        bindInput(look, this.config.look, "rimColor", { label: "rim color" }, onLookChange);
+        bindInput(look, this.config.look, "innerColor", { label: "inner color" }, onLookChange);
+        bindInput(look, this.config.look, "sparkleColor", { label: "sparkle color" }, onLookChange);
+        bindInput(look, this.config.look, "effectStrength", { label: "effect", min: 0, max: 10, step: 0.01 }, onLookChange);
+        bindInput(look, this.config.look, "innerGlow", { label: "inner glow", min: 0, max: 8, step: 0.01 }, onLookChange);
+        bindInput(look, this.config.look, "ridgeGlow", { label: "ridge glow", min: 0, max: 8, step: 0.01 }, onLookChange);
+        bindInput(look, this.config.look, "lightResponse", { label: "light resp", min: 0, max: 6, step: 0.01 }, onLookChange);
+        bindInput(look, this.config.look, "rimSharpness", { label: "rim sharp", min: 0.1, max: 4, step: 0.01 }, onLookChange);
+        bindInput(look, this.config.look, "iridescence", { label: "iridescence", min: 0, max: 3, step: 0.01 }, onLookChange);
+        bindInput(look, this.config.look, "chromatic", { label: "chromatic", min: 0, max: 2, step: 0.005 }, onLookChange);
+        bindInput(look, this.config.look, "alphaEdge", { label: "edge alpha", min: 0, max: 1, step: 0.005 }, onLookChange);
+        addJellyfishDebugModeSelect(look, this.config, onLookChange);
 
         const glass = folder.addFolder({ title: "Glass / Wet Rim", expanded: true });
         addConfigResetButton({
@@ -775,19 +1036,19 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
             tooltip: "Reset jellyfish glass defaults",
             onReset: resetGroup,
         });
-        glass.addInput(this.config.glass, "enabled", { label: "glass" }).on("change", onChange);
-        glass.addInput(this.config.glass, "opacity", { label: "opacity", min: 0, max: 1, step: 0.01 }).on("change", onChange);
-        glass.addInput(this.config.glass, "alphaTest", { label: "alpha_test", min: 0, max: 0.5, step: 0.005 }).on("change", onChange);
-        glass.addInput(this.config.glass, "depthWrite", { label: "depth_write" }).on("change", onChange);
-        glass.addInput(this.config.glass, "roughness", { label: "rough", min: 0, max: 1, step: 0.01 }).on("change", onChange);
-        glass.addInput(this.config.glass, "specular", { label: "spec", min: 0, max: 2, step: 0.01 }).on("change", onChange);
-        glass.addInput(this.config.glass, "clearcoat", { label: "coat", min: 0, max: 1, step: 0.01 }).on("change", onChange);
-        glass.addInput(this.config.glass, "normalScale", { label: "bump", min: 0, max: 0.25, step: 0.001 }).on("change", onChange);
-        glass.addInput(this.config.glass, "emissive", { label: "emissive", min: 0, max: 2, step: 0.01 }).on("change", onChange);
-        glass.addInput(this.config.glass, "rim", { label: "rim", min: 0, max: 3, step: 0.01 }).on("change", onChange);
-        glass.addInput(this.config.glass, "sparkle", { label: "sparkle", min: 0, max: 3, step: 0.01 }).on("change", onChange);
-        glass.addInput(this.config.glass, "transmission", { label: "fake trans", min: 0, max: 1, step: 0.01 }).on("change", onChange);
-        glass.addInput(this.config.glass, "thickness", { label: "rim width", min: 0, max: 1.5, step: 0.01 }).on("change", onChange);
+        bindInput(glass, this.config.glass, "enabled", { label: "glass" }, onChange);
+        bindInput(glass, this.config.glass, "opacity", { label: "opacity", min: 0, max: 1, step: 0.01 }, onChange);
+        bindInput(glass, this.config.glass, "alphaTest", { label: "alpha_test", min: 0, max: 0.5, step: 0.005 }, onChange);
+        bindInput(glass, this.config.glass, "depthWrite", { label: "depth_write" }, onChange);
+        bindInput(glass, this.config.glass, "roughness", { label: "rough", min: 0, max: 1, step: 0.01 }, onChange);
+        bindInput(glass, this.config.glass, "specular", { label: "spec", min: 0, max: 2, step: 0.01 }, onChange);
+        bindInput(glass, this.config.glass, "clearcoat", { label: "coat", min: 0, max: 1, step: 0.01 }, onChange);
+        bindInput(glass, this.config.glass, "normalScale", { label: "bump", min: 0, max: 0.25, step: 0.001 }, onChange);
+        bindInput(glass, this.config.glass, "emissive", { label: "emissive", min: 0, max: 6, step: 0.01 }, onChange);
+        bindInput(glass, this.config.glass, "rim", { label: "rim", min: 0, max: 8, step: 0.01 }, onChange);
+        bindInput(glass, this.config.glass, "sparkle", { label: "sparkle", min: 0, max: 8, step: 0.01 }, onChange);
+        bindInput(glass, this.config.glass, "transmission", { label: "fake trans", min: 0, max: 1, step: 0.01 }, onChange);
+        bindInput(glass, this.config.glass, "thickness", { label: "rim width", min: 0, max: 1.5, step: 0.01 }, onChange);
 
         const shell = folder.addFolder({ title: "Shell Layers", expanded: false });
         addConfigResetButton({
@@ -797,10 +1058,10 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
             tooltip: "Reset jellyfish shell defaults",
             onReset: resetGroup,
         });
-        shell.addInput(this.config.shell, "insideOpacity", { label: "inside op", min: 0, max: 1, step: 0.01 }).on("change", onChange);
-        shell.addInput(this.config.shell, "outsideOpacity", { label: "outside op", min: 0, max: 1, step: 0.01 }).on("change", onChange);
-        shell.addInput(this.config.shell, "insideBackSide", { label: "inside back" }).on("change", onChange);
-        shell.addInput(this.config.shell, "outsideFrontSide", { label: "outside front" }).on("change", onChange);
+        bindInput(shell, this.config.shell, "insideOpacity", { label: "inside op", min: 0, max: 1, step: 0.01 }, onChange);
+        bindInput(shell, this.config.shell, "outsideOpacity", { label: "outside op", min: 0, max: 1, step: 0.01 }, onChange);
+        bindInput(shell, this.config.shell, "insideBackSide", { label: "inside back" }, onChange);
+        bindInput(shell, this.config.shell, "outsideFrontSide", { label: "outside front" }, onChange);
 
         const heart = folder.addFolder({ title: "Heart", expanded: false });
         addConfigResetButton({
@@ -810,10 +1071,10 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
             tooltip: "Reset jellyfish heart defaults",
             onReset: resetGroup,
         });
-        heart.addInput(this.config.heart, "opacity", { label: "opacity", min: 0, max: 1, step: 0.01 }).on("change", onChange);
-        heart.addInput(this.config.heart, "roughness", { label: "rough", min: 0, max: 1, step: 0.01 }).on("change", onChange);
-        heart.addInput(this.config.heart, "specular", { label: "spec", min: 0, max: 2, step: 0.01 }).on("change", onChange);
-        heart.addInput(this.config.heart, "emissive", { label: "emissive", min: 0, max: 1, step: 0.01 }).on("change", onChange);
+        bindInput(heart, this.config.heart, "opacity", { label: "opacity", min: 0, max: 1, step: 0.01 }, onChange);
+        bindInput(heart, this.config.heart, "roughness", { label: "rough", min: 0, max: 1, step: 0.01 }, onChange);
+        bindInput(heart, this.config.heart, "specular", { label: "spec", min: 0, max: 2, step: 0.01 }, onChange);
+        bindInput(heart, this.config.heart, "emissive", { label: "emissive", min: 0, max: 1, step: 0.01 }, onChange);
 
         const appendage = folder.addFolder({ title: "Arms / Tentacles", expanded: false });
         addConfigResetButton({
@@ -823,14 +1084,14 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
             tooltip: "Reset jellyfish appendage defaults",
             onReset: resetGroup,
         });
-        appendage.addInput(this.config.appendage, "opacity", { label: "opacity", min: 0, max: 1, step: 0.01 }).on("change", onChange);
-        appendage.addInput(this.config.appendage, "roughness", { label: "rough", min: 0, max: 1, step: 0.01 }).on("change", onChange);
-        appendage.addInput(this.config.appendage, "specular", { label: "spec", min: 0, max: 2, step: 0.01 }).on("change", onChange);
-        appendage.addInput(this.config.appendage, "forceSinglePass", { label: "single" }).on("change", onChange);
+        bindInput(appendage, this.config.appendage, "opacity", { label: "opacity", min: 0, max: 1, step: 0.01 }, onChange);
+        bindInput(appendage, this.config.appendage, "roughness", { label: "rough", min: 0, max: 1, step: 0.01 }, onChange);
+        bindInput(appendage, this.config.appendage, "specular", { label: "spec", min: 0, max: 2, step: 0.01 }, onChange);
+        bindInput(appendage, this.config.appendage, "forceSinglePass", { label: "single" }, onChange);
 
         const sorting = folder.addFolder({ title: "Sorting / Depth", expanded: false });
-        sorting.addInput(this.config.sorting, "enabled", { label: "order" }).on("change", onChange);
-        sorting.addInput(this.config.sorting, "baseOrder", { label: "base", min: 0, max: 100, step: 1 }).on("change", onChange);
+        bindInput(sorting, this.config.sorting, "enabled", { label: "order" }, onChange);
+        bindInput(sorting, this.config.sorting, "baseOrder", { label: "base", min: 0, max: 100, step: 1 }, onChange);
     }
 
     attach(asset: HeroLabAssetProfile, object: any) {
@@ -850,6 +1111,9 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
             });
         });
         this._ensureBumpTexture();
+        if (this.config.look.preset === "asset") {
+            this._applyReferencePreset("asset", true);
+        }
         this.refresh(false);
     }
 
@@ -878,6 +1142,7 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
         if (!this._targets.length || !this.config.enabled || this.config.preset === "source") {
             this._syncRuntime(!this._targets.length ? "missing" : "source");
             if (save) this._save();
+            this._afterRefresh?.();
             return;
         }
 
@@ -890,10 +1155,12 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
                 target.mesh.renderOrder = this.config.sorting.baseOrder + jellyfishLayerOrder(target.layer);
             }
             runtimeList.forEach((material) => this._runtimeMaterials.add(material));
+            this._attachDebugOverlay(target);
         });
 
         this._syncRuntime(this.config.preset);
         if (save) this._save();
+        this._afterRefresh?.();
     }
 
     makePatch() {
@@ -946,7 +1213,8 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
             mat.emissiveIntensity = layer === "heart" ? this.config.heart.emissive : this.config.glass.emissive;
         }
 
-        const normalTexture = src.normalMap ?? src.bumpMap ?? this._bumpTexture;
+        const fallbackBumpTexture = hasTextureImageData(this._bumpTexture) ? this._bumpTexture : null;
+        const normalTexture = src.normalMap ?? src.bumpMap ?? fallbackBumpTexture;
         if (normalTexture && layer !== "heart") {
             mat.normalMap = src.normalMap ?? null;
             mat.bumpMap = src.normalMap ? null : normalTexture;
@@ -963,6 +1231,18 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
             fakeTransmission: layer === "heart" ? 0 : this.config.glass.transmission,
             rimWidth: this.config.glass.thickness,
             wetEdge: layer === "heart" ? this.config.glass.clearcoat * 0.2 : this.config.glass.clearcoat,
+            rimColor: this.config.look.rimColor,
+            innerColor: this.config.look.innerColor,
+            sparkleColor: this.config.look.sparkleColor,
+            effectStrength: this.config.look.effectStrength,
+            innerGlow: layer === "heart" ? this.config.look.innerGlow * 0.18 : this.config.look.innerGlow,
+            ridgeGlow: layer === "heart" ? this.config.look.ridgeGlow * 0.18 : layer === "appendage" ? this.config.look.ridgeGlow * 0.42 : this.config.look.ridgeGlow,
+            chromatic: layer === "appendage" ? this.config.look.chromatic * 0.4 : this.config.look.chromatic,
+            alphaEdge: layer === "heart" ? 0 : this.config.look.alphaEdge,
+            lightResponse: layer === "heart" ? this.config.look.lightResponse * 0.18 : this.config.look.lightResponse,
+            rimSharpness: this.config.look.rimSharpness,
+            iridescence: layer === "heart" ? this.config.look.iridescence * 0.15 : this.config.look.iridescence,
+            debugMode: layer === "heart" ? "production" : this.config.look.debugMode,
         });
         material.needsUpdate = true;
         return material;
@@ -974,7 +1254,18 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
         const next = cloneConfig(JELLYFISH_DEFAULT_CONFIG);
         next.enabled = this.config.enabled;
         next.preset = preset;
+        assignConfigInPlace(next, this._referencePresetConfig("asset"));
+        next.enabled = this.config.enabled;
+        next.preset = preset;
+        next.look.preset = "asset";
         if (preset === "balanced") {
+            next.look.effectStrength = 1.05;
+            next.look.innerGlow *= 0.55;
+            next.look.ridgeGlow *= 0.5;
+            next.look.chromatic *= 0.35;
+            next.look.alphaEdge *= 0.55;
+            next.look.lightResponse *= 0.45;
+            next.look.iridescence *= 0.35;
             next.glass.opacity = 0.66;
             next.glass.roughness = 0.42;
             next.glass.specular = 0.62;
@@ -990,18 +1281,49 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
         assignConfigInPlace(this.config, next);
     }
 
+    private _applyReferencePreset(preset: JellyfishLookPreset, includeMaterial: boolean) {
+        if (preset === "custom") {
+            this.config.preset = "custom";
+            this.config.look.preset = "custom";
+            return;
+        }
+        const next = this._referencePresetConfig(preset);
+        if (!includeMaterial) {
+            assignConfigInPlace(this.config.look, next.look);
+            return;
+        }
+        assignConfigInPlace(this.config, next);
+        this.config.look.preset = preset;
+    }
+
+    private _referencePresetConfig(preset: JellyfishLookPreset) {
+        const resolvedPreset: Exclude<JellyfishLookPreset, "asset" | "custom"> =
+            preset === "asset" || preset === "custom" ? jellyfishLookPresetForAsset(this._assetId) : preset;
+        const base = cloneConfig(JELLYFISH_DEFAULT_CONFIG);
+        const bundle = JELLYFISH_REFERENCE_PRESETS[resolvedPreset];
+        assignConfigInPlace(base, bundle || {});
+        base.look.preset = preset;
+        return base;
+    }
+
     private _ensureBumpTexture() {
         if (this._bumpTexture || !this._assetId) return;
         const path = JELLYFISH_BUMP_TEXTURES[this._assetId];
         if (!path) return;
-        const texture = new THREE.TextureLoader().load(path);
-        texture.name = `hero_lab_${this._assetId}_bump`;
-        texture.colorSpace = THREE.NoColorSpace;
-        texture.flipY = false;
-        texture.wrapS = THREE.RepeatWrapping;
-        texture.wrapT = THREE.RepeatWrapping;
-        texture.anisotropy = Math.max(1, Math.min(8, this._renderer?.capabilities?.getMaxAnisotropy?.() ?? 1));
-        texture.needsUpdate = true;
+        const configure = (texture: THREE.Texture) => {
+            texture.name = `hero_lab_${this._assetId}_bump`;
+            texture.colorSpace = THREE.NoColorSpace;
+            texture.flipY = false;
+            texture.wrapS = THREE.RepeatWrapping;
+            texture.wrapT = THREE.RepeatWrapping;
+            texture.anisotropy = Math.max(1, Math.min(8, this._renderer?.capabilities?.getMaxAnisotropy?.() ?? 1));
+        };
+        const texture = new THREE.TextureLoader().load(path, (loadedTexture) => {
+            configure(loadedTexture);
+            if (hasTextureImageData(loadedTexture)) loadedTexture.needsUpdate = true;
+            if (this._object) this.refresh(false);
+        });
+        configure(texture);
         this._bumpTexture = texture;
         this._runtimeTextures.add(texture);
     }
@@ -1028,13 +1350,14 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
 
     private _sparkleForLayer(layer: JellyfishLayer) {
         if (layer === "heart") return this.config.glass.sparkle * 0.16;
-        if (layer === "appendage") return this.config.glass.sparkle * 0.24;
+        if (layer === "appendage") return this.config.glass.sparkle * 0.16;
         if (layer === "skin_in") return this.config.glass.sparkle * 0.55;
         return this.config.glass.sparkle;
     }
 
     private _restoreTargets() {
         this._targets.forEach((target) => {
+            this._removeDebugOverlay(target);
             target.mesh.material = target.originalMaterial;
             target.mesh.renderOrder = target.originalRenderOrder;
             target.mesh.visible = target.originalVisible;
@@ -1058,7 +1381,69 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
         this.runtime.targets = this._targets.length;
         this.runtime.materials = countTargetMaterials(this._targets);
         this.runtime.maps = countTextureMaps(this._targets) + (this._bumpTexture ? 1 : 0);
+        this.runtime.shader_key = this._makeShaderKey();
+        this.runtime.overlays = this._targets.reduce((count, target) => count + (target.overlay ? 1 : 0), 0);
         this.runtime.warning = this._targets.length ? "" : "jellyfish targets missing";
+    }
+
+    private _attachDebugOverlay(target: MaterialTarget<JellyfishLayer>) {
+        this._removeDebugOverlay(target);
+        if (this.config.look.debugMode === "production" || target.layer === "heart") return;
+
+        const sourceMesh = target.mesh as any;
+        const material = createJellyfishOverlayMaterial(this.config.look.debugMode, this.config, target.layer);
+        const overlay = sourceMesh.isSkinnedMesh
+            ? new THREE.SkinnedMesh(sourceMesh.geometry, material)
+            : new THREE.Mesh(sourceMesh.geometry, material);
+
+        overlay.name = `${target.mesh.name || "jellyfish"}_reference_overlay`;
+        overlay.position.copy(target.mesh.position);
+        overlay.quaternion.copy(target.mesh.quaternion);
+        overlay.scale.copy(target.mesh.scale);
+        overlay.renderOrder = target.mesh.renderOrder + 20;
+        overlay.frustumCulled = target.mesh.frustumCulled;
+        overlay.matrixAutoUpdate = target.mesh.matrixAutoUpdate;
+        overlay.matrix.copy(target.mesh.matrix);
+        overlay.visible = target.mesh.visible;
+        (overlay as any).bindMode = sourceMesh.bindMode;
+        if (sourceMesh.isSkinnedMesh && typeof (overlay as any).bind === "function") {
+            (overlay as any).bind(sourceMesh.skeleton, sourceMesh.bindMatrix);
+            (overlay as any).bindMatrixInverse?.copy?.(sourceMesh.bindMatrixInverse);
+        }
+        target.mesh.parent?.add(overlay);
+        target.overlay = overlay;
+        this._runtimeMaterials.add(material);
+    }
+
+    private _removeDebugOverlay(target: MaterialTarget<JellyfishLayer>) {
+        if (!target.overlay) return;
+        target.overlay.parent?.remove(target.overlay);
+        target.overlay = null;
+    }
+
+    private _makeShaderKey() {
+        const look = this.config.look;
+        const glass = this.config.glass;
+        return [
+            look.debugMode,
+            look.rimColor,
+            look.innerColor,
+            look.sparkleColor,
+            roundKey(look.effectStrength),
+            roundKey(look.innerGlow),
+            roundKey(look.ridgeGlow),
+            roundKey(look.chromatic),
+            roundKey(look.alphaEdge),
+            roundKey(look.lightResponse),
+            roundKey(look.rimSharpness),
+            roundKey(look.iridescence),
+            roundKey(glass.rim),
+            roundKey(glass.sparkle),
+            roundKey(glass.specular),
+            roundKey(glass.transmission),
+            roundKey(glass.thickness),
+            roundKey(glass.clearcoat),
+        ].join("|");
     }
 
     private _save() {
@@ -1097,6 +1482,42 @@ function jellyfishLayerPolygonOffset(layer: JellyfishLayer) {
     if (layer === "appendage") return { factor: -0.35, units: -0.35 };
     if (layer === "skin_out") return { factor: -1.5, units: -1.5 };
     return { factor: 0, units: 0 };
+}
+
+function createJellyfishOverlayMaterial(
+    mode: JellyfishLookDebugMode,
+    config: JellyfishMaterialDetailsConfig,
+    layer: JellyfishLayer,
+) {
+    const color = new THREE.Color(
+        normalizeHex(
+            mode === "sparkle" ? config.look.sparkleColor : mode === "ridge" ? config.look.innerColor : config.look.rimColor,
+            JELLYFISH_DEFAULT_CONFIG.look.rimColor,
+        ),
+    );
+    const baseOpacity =
+        mode === "rim" ? 0.34 :
+            mode === "ridge" ? 0.26 :
+                mode === "sparkle" ? 0.32 :
+                    0.42;
+    const layerK = layer === "appendage" ? 0.45 : layer === "skin_in" ? 0.65 : 1;
+    const opacity = Math.max(0.04, Math.min(0.85, baseOpacity * layerK * (0.65 + config.look.effectStrength * 0.08)));
+    const material = new THREE.MeshBasicMaterial({
+        name: `jellyfish_reference_${mode}_${layer}`,
+        color,
+        transparent: true,
+        opacity,
+        depthWrite: false,
+        depthTest: false,
+        side: layer === "appendage" ? THREE.DoubleSide : THREE.FrontSide,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+    });
+    material.polygonOffset = true;
+    material.polygonOffsetFactor = -4;
+    material.polygonOffsetUnits = -4;
+    material.userData.heroLabReferenceOverlay = mode;
+    return material;
 }
 
 function clonePhysicalMaterial(source: THREE.Material, overrides: {
@@ -1224,6 +1645,18 @@ function patchJellyfishSurface(material: THREE.Material, config: {
     fakeTransmission: number;
     rimWidth: number;
     wetEdge: number;
+    rimColor: string;
+    innerColor: string;
+    sparkleColor: string;
+    effectStrength: number;
+    innerGlow: number;
+    ridgeGlow: number;
+    chromatic: number;
+    alphaEdge: number;
+    lightResponse: number;
+    rimSharpness: number;
+    iridescence: number;
+    debugMode: JellyfishLookDebugMode;
 }) {
     const mat = material as any;
     const baseCompile = mat.userData?.heroLabJellyBaseOnBeforeCompile || material.onBeforeCompile;
@@ -1232,7 +1665,12 @@ function patchJellyfishSurface(material: THREE.Material, config: {
     mat.userData.heroLabJellyBaseOnBeforeCompile = baseCompile;
     mat.userData.heroLabJellyBaseProgramKey = baseKey;
 
-    const patchKey = `jelly:${config.rim}:${config.sparkle}:${config.specular}:${config.fakeTransmission}:${config.rimWidth}:${config.wetEdge}`;
+    const rimColor = new THREE.Color(normalizeHex(config.rimColor, JELLYFISH_DEFAULT_CONFIG.look.rimColor));
+    const innerColor = new THREE.Color(normalizeHex(config.innerColor, JELLYFISH_DEFAULT_CONFIG.look.innerColor));
+    const sparkleColor = new THREE.Color(normalizeHex(config.sparkleColor, JELLYFISH_DEFAULT_CONFIG.look.sparkleColor));
+    const debugMode = jellyfishDebugModeValue(config.debugMode);
+    const patchKey = `jelly:${config.debugMode}:${config.rim}:${config.sparkle}:${config.specular}:${config.fakeTransmission}:${config.rimWidth}:${config.wetEdge}:${rimColor.getHexString()}:${innerColor.getHexString()}:${sparkleColor.getHexString()}:${config.effectStrength}:${config.innerGlow}:${config.ridgeGlow}:${config.chromatic}:${config.alphaEdge}:${config.lightResponse}:${config.rimSharpness}:${config.iridescence}`;
+    mat.userData.heroLabJellyPatchKey = patchKey;
     material.onBeforeCompile = (shader, renderer) => {
         shader.uniforms.heroLabJellyRim = { value: config.rim };
         shader.uniforms.heroLabJellySparkle = { value: config.sparkle };
@@ -1240,6 +1678,18 @@ function patchJellyfishSurface(material: THREE.Material, config: {
         shader.uniforms.heroLabJellyFakeTransmission = { value: config.fakeTransmission };
         shader.uniforms.heroLabJellyRimWidth = { value: config.rimWidth };
         shader.uniforms.heroLabJellyWetEdge = { value: config.wetEdge };
+        shader.uniforms.heroLabJellyRimColor = { value: rimColor };
+        shader.uniforms.heroLabJellyInnerColor = { value: innerColor };
+        shader.uniforms.heroLabJellySparkleColor = { value: sparkleColor };
+        shader.uniforms.heroLabJellyEffectStrength = { value: config.effectStrength };
+        shader.uniforms.heroLabJellyInnerGlow = { value: config.innerGlow };
+        shader.uniforms.heroLabJellyRidgeGlow = { value: config.ridgeGlow };
+        shader.uniforms.heroLabJellyChromatic = { value: config.chromatic };
+        shader.uniforms.heroLabJellyAlphaEdge = { value: config.alphaEdge };
+        shader.uniforms.heroLabJellyLightResponse = { value: config.lightResponse };
+        shader.uniforms.heroLabJellyRimSharpness = { value: config.rimSharpness };
+        shader.uniforms.heroLabJellyIridescence = { value: config.iridescence };
+        shader.uniforms.heroLabJellyDebugMode = { value: debugMode };
         shader.fragmentShader = shader.fragmentShader.replace(
             "#include <map_pars_fragment>",
             `
@@ -1250,30 +1700,86 @@ function patchJellyfishSurface(material: THREE.Material, config: {
             uniform float heroLabJellyFakeTransmission;
             uniform float heroLabJellyRimWidth;
             uniform float heroLabJellyWetEdge;
+            uniform vec3 heroLabJellyRimColor;
+            uniform vec3 heroLabJellyInnerColor;
+            uniform vec3 heroLabJellySparkleColor;
+            uniform float heroLabJellyEffectStrength;
+            uniform float heroLabJellyInnerGlow;
+            uniform float heroLabJellyRidgeGlow;
+            uniform float heroLabJellyChromatic;
+            uniform float heroLabJellyAlphaEdge;
+            uniform float heroLabJellyLightResponse;
+            uniform float heroLabJellyRimSharpness;
+            uniform float heroLabJellyIridescence;
+            uniform float heroLabJellyDebugMode;
             `,
         );
         shader.fragmentShader = shader.fragmentShader.replace(
             "#include <output_fragment>",
             `
-            float heroLabFacing = abs(dot(normalize(normal), normalize(vViewPosition)));
-            float heroLabRimPower = mix(3.4, 1.35, clamp(heroLabJellyRimWidth / 1.5, 0.0, 1.0));
-            float heroLabEdge = pow(1.0 - clamp(heroLabFacing, 0.0, 1.0), heroLabRimPower);
+            float heroLabFacing = clamp(dot(normalize(geometryNormal), normalize(geometryViewDir)), 0.0, 1.0);
+            float heroLabRimPower = max(0.1, heroLabJellyRimSharpness * mix(2.8, 0.82, clamp(heroLabJellyRimWidth / 1.5, 0.0, 1.0)));
+            float heroLabEdge = pow(1.0 - heroLabFacing, heroLabRimPower);
+            float heroLabHardEdge = smoothstep(0.18, 0.94, heroLabEdge);
             float heroLabSoftInner = smoothstep(0.0, 0.95, 1.0 - heroLabEdge);
             float heroLabSpark = 0.0;
+            float heroLabRidge = 0.0;
+            float heroLabMapLum = 0.0;
+            float heroLabUvSpark = 0.0;
             #ifdef USE_MAP
                 vec2 heroLabUv = vMapUv;
-                float heroLabWaveA = sin(heroLabUv.x * 72.0 + heroLabUv.y * 13.0);
-                float heroLabWaveB = sin(heroLabUv.y * 61.0 - heroLabUv.x * 9.0);
-                float heroLabWaveC = sin(dot(heroLabUv, vec2(47.0, 69.0)));
+                vec3 heroLabMapColor = texture2D(map, heroLabUv).rgb;
+                heroLabMapLum = dot(heroLabMapColor, vec3(0.299, 0.587, 0.114));
+                float heroLabWaveA = sin(heroLabUv.x * 46.0 + heroLabUv.y * 11.0);
+                float heroLabWaveB = sin(heroLabUv.y * 39.0 - heroLabUv.x * 8.0);
+                float heroLabWaveC = sin(dot(heroLabUv, vec2(31.0, 43.0)));
+                float heroLabCellHash = fract(sin(dot(floor(heroLabUv * 160.0), vec2(12.9898, 78.233))) * 43758.5453);
                 float heroLabFilament = smoothstep(0.9, 1.0, heroLabWaveA * heroLabWaveB * 0.5 + 0.5);
-                float heroLabFine = smoothstep(0.965, 1.0, heroLabWaveC * 0.5 + 0.5);
-                heroLabSpark = (heroLabFilament * 0.72 + heroLabFine * 0.28) * smoothstep(0.16, 1.0, heroLabEdge + 0.12);
+                float heroLabFine = smoothstep(0.975, 1.0, heroLabWaveC * 0.5 + 0.5);
+                heroLabUvSpark = smoothstep(0.955, 0.998, heroLabCellHash) * (0.25 + heroLabHardEdge * 1.5);
+                heroLabRidge = smoothstep(0.22, 0.72, heroLabMapLum) * (0.35 + heroLabHardEdge * 1.4);
+                heroLabSpark = (heroLabFilament * 0.56 + heroLabFine * 0.26 + heroLabUvSpark * 1.15 + heroLabRidge * 0.72) * smoothstep(0.06, 1.0, heroLabEdge + 0.24);
             #endif
-            outgoingLight += vec3(0.42, 0.72, 1.08) * heroLabSoftInner * heroLabJellyFakeTransmission * 0.34;
-            outgoingLight += vec3(0.56, 0.86, 1.18) * heroLabEdge * (heroLabJellyRim + heroLabJellyWetEdge * 0.7);
-            outgoingLight += vec3(0.88, 0.96, 1.0) * heroLabSpark * heroLabJellySparkle * heroLabJellySpecular;
-            diffuseColor.a = clamp(diffuseColor.a + heroLabEdge * heroLabJellyFakeTransmission * 0.12, 0.0, 1.0);
+            float heroLabScreenSpark = smoothstep(0.986, 0.999, fract(sin(dot(floor(gl_FragCoord.xy * 0.55), vec2(27.17, 43.31))) * 17321.123)) * heroLabHardEdge;
+            heroLabSpark += heroLabScreenSpark;
+            vec3 heroLabDirectLight = reflectedLight.directDiffuse + reflectedLight.directSpecular;
+            float heroLabDirectLum = dot(heroLabDirectLight, vec3(0.299, 0.587, 0.114));
+            float heroLabSpecLum = dot(reflectedLight.directSpecular, vec3(0.299, 0.587, 0.114));
+            float heroLabLightBoost = 1.0 + clamp(heroLabDirectLum * 2.2 + heroLabSpecLum * 4.0, 0.0, 8.0) * heroLabJellyLightResponse;
+            float heroLabIriBand = 0.5 + 0.5 * sin((1.0 - heroLabFacing) * 16.0 + heroLabMapLum * 9.0);
+            vec3 heroLabIriColor = mix(heroLabJellyRimColor, heroLabJellyInnerColor, heroLabIriBand);
+            vec3 heroLabChromaticTint = vec3(
+                heroLabHardEdge * heroLabJellyChromatic * 0.42,
+                heroLabRidge * heroLabJellyChromatic * 0.12,
+                heroLabHardEdge * heroLabJellyChromatic * 0.68
+            );
+            vec3 heroLabLookLight = vec3(0.0);
+            heroLabLookLight += heroLabJellyInnerColor * heroLabSoftInner * heroLabJellyFakeTransmission * heroLabJellyInnerGlow * 0.62;
+            heroLabLookLight += mix(heroLabJellyRimColor, heroLabIriColor, heroLabJellyIridescence) * heroLabHardEdge * heroLabLightBoost * (heroLabJellyRim + heroLabJellyWetEdge * 1.15);
+            heroLabLookLight += heroLabJellySparkleColor * (heroLabSpark * heroLabJellySparkle * heroLabJellySpecular + heroLabRidge * heroLabJellyRidgeGlow * 0.34) * heroLabLightBoost;
+            heroLabLookLight += heroLabChromaticTint * heroLabLightBoost;
+            float heroLabEffect = clamp(heroLabJellyEffectStrength, 0.0, 10.0);
+            vec3 heroLabDebugColor = vec3(0.0);
+            if (heroLabJellyDebugMode > 0.5 && heroLabJellyDebugMode < 1.5) {
+                heroLabDebugColor = heroLabJellyRimColor * (heroLabHardEdge * (1.2 + heroLabJellyRim));
+            } else if (heroLabJellyDebugMode > 1.5 && heroLabJellyDebugMode < 2.5) {
+                heroLabDebugColor = mix(heroLabJellyInnerColor, heroLabJellySparkleColor, clamp(heroLabRidge, 0.0, 1.0)) * (0.15 + heroLabRidge * (1.8 + heroLabJellyRidgeGlow));
+            } else if (heroLabJellyDebugMode > 2.5 && heroLabJellyDebugMode < 3.5) {
+                heroLabDebugColor = heroLabJellySparkleColor * (heroLabSpark * (2.0 + heroLabJellySparkle * 2.6));
+            } else if (heroLabJellyDebugMode > 3.5) {
+                heroLabDebugColor = heroLabLookLight * (0.85 + heroLabEffect * 0.24) + heroLabIriColor * heroLabHardEdge * (0.65 + heroLabJellyIridescence);
+            }
+            outgoingLight += heroLabLookLight * heroLabEffect * 0.18;
+            diffuseColor.rgb += heroLabIriColor * heroLabHardEdge * heroLabJellyIridescence * heroLabEffect * 0.18;
+            diffuseColor.a = clamp(diffuseColor.a + heroLabHardEdge * heroLabJellyFakeTransmission * heroLabJellyAlphaEdge, 0.0, 1.0);
             #include <output_fragment>
+            gl_FragColor.rgb += heroLabJellyInnerColor * heroLabSoftInner * heroLabJellyInnerGlow * heroLabJellyFakeTransmission * (0.08 + heroLabEffect * 0.055);
+            gl_FragColor.rgb += mix(heroLabJellyRimColor, heroLabIriColor, heroLabJellyIridescence) * heroLabHardEdge * (heroLabJellyRim + heroLabJellyWetEdge) * (0.16 + heroLabEffect * 0.18);
+            gl_FragColor.rgb += heroLabLookLight * (0.16 + heroLabEffect * 0.3);
+            gl_FragColor.rgb += heroLabJellySparkleColor * heroLabSpark * heroLabJellySparkle * (0.35 + heroLabEffect * 0.55);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, max(gl_FragColor.rgb, heroLabDebugColor), step(0.5, heroLabJellyDebugMode));
+            gl_FragColor.rgb += heroLabDebugColor * step(3.5, heroLabJellyDebugMode) * 0.55;
+            gl_FragColor.a = clamp(gl_FragColor.a + heroLabHardEdge * heroLabJellyAlphaEdge * heroLabJellyFakeTransmission * 0.7, 0.0, 1.0);
             `,
         );
         if (typeof baseCompile === "function") {
@@ -1316,9 +1822,12 @@ function materialRuntimeMonitors() {
         { key: "uv0_meshes", label: "uv0" },
         { key: "uv1_meshes", label: "uv1" },
         { key: "uv2_meshes", label: "uv2" },
+        { key: "shader_key", label: "shader" },
+        { key: "overlays", label: "overlays" },
         { key: "warning", label: "warning" },
     ];
 }
+
 
 function countTargetMaterials(targets: MaterialTarget<string>[]) {
     let count = 0;
@@ -1352,6 +1861,11 @@ function countTextureMaps(targets: MaterialTarget<string>[]) {
     return textures.size;
 }
 
+function hasTextureImageData(texture: THREE.Texture | null | undefined) {
+    const image: any = texture?.image;
+    return !!(image && (image.data || image.width || image.videoWidth || image.complete));
+}
+
 function materialList(material: THREE.Material | THREE.Material[]) {
     return Array.isArray(material) ? material.filter(Boolean) : material ? [material] : [];
 }
@@ -1363,6 +1877,107 @@ function detailPresetOptions() {
         custom: "custom",
         source: "source",
     };
+}
+
+function jellyfishLookPresetOptions() {
+    return {
+        asset: "asset",
+        moon_blue: "moon blue",
+        purple_blue: "purple blue",
+        sea_nettle_warm: "sea nettle",
+        custom: "custom",
+    };
+}
+
+function jellyfishLookDebugModeOptions() {
+    return {
+        production: "production",
+        rim: "rim debug",
+        ridge: "ridge debug",
+        sparkle: "sparkle debug",
+        overdrive: "overdrive debug",
+    };
+}
+
+function addJellyfishDebugModeSelect(
+    folder: FolderApi,
+    config: JellyfishMaterialDetailsConfig,
+    onChange: () => void,
+) {
+    const blade = folder.addBlade({
+        view: "text",
+        label: "debug",
+        value: "",
+        parse: (value: any) => String(value ?? ""),
+    } as any);
+    const rootEl = (blade as any)?.element as HTMLElement | undefined;
+    const valueHost = rootEl?.querySelector?.(".tp-lblv_v") as HTMLElement | null;
+    if (!valueHost || typeof document === "undefined") return blade;
+
+    valueHost.innerHTML = "";
+    const select = document.createElement("select");
+    select.style.width = "100%";
+    select.style.height = "var(--bld-us, 20px)";
+    select.style.border = "0";
+    select.style.borderRadius = "var(--elm-br, 2px)";
+    select.style.background = "var(--in-bg, rgba(0,0,0,0.25))";
+    select.style.color = "var(--in-fg, #fff)";
+    select.style.padding = "0 4px";
+
+    const modes = jellyfishLookDebugModeOptions();
+    Object.keys(modes).forEach((mode) => {
+        const option = document.createElement("option");
+        option.value = mode;
+        option.textContent = modes[mode as JellyfishLookDebugMode];
+        select.appendChild(option);
+    });
+    select.value = normalizeJellyfishDebugMode(config.look.debugMode, "production");
+    select.addEventListener("change", () => {
+        config.look.debugMode = normalizeJellyfishDebugMode(select.value, config.look.debugMode);
+        select.value = config.look.debugMode;
+        onChange();
+    });
+    valueHost.appendChild(select);
+    return blade;
+}
+
+function jellyfishDebugModeValue(mode: JellyfishLookDebugMode) {
+    if (mode === "rim") return 1;
+    if (mode === "ridge") return 2;
+    if (mode === "sparkle") return 3;
+    if (mode === "overdrive") return 4;
+    return 0;
+}
+
+function roundKey(value: number) {
+    return Number(Number(value).toFixed(3));
+}
+
+function readTweakpaneChangeValue(ev: any, currentValue: any) {
+    const value = ev && "value" in ev ? ev.value : undefined;
+    if (value !== undefined) return value;
+
+    const target = ev?.target;
+    if (target) {
+        if (typeof currentValue === "boolean" && "checked" in target) {
+            return target.checked === true;
+        }
+        if ("value" in target) {
+            if (typeof currentValue === "number") {
+                const n = Number(target.value);
+                return Number.isFinite(n) ? n : currentValue;
+            }
+            return target.value;
+        }
+    }
+
+    return currentValue;
+}
+
+function jellyfishLookPresetForAsset(assetId: string): Exclude<JellyfishLookPreset, "asset" | "custom"> {
+    if (assetId === "moon_jellyfish") return "moon_blue";
+    if (assetId === "purple_jellyfish") return "purple_blue";
+    return "moon_blue";
 }
 
 function normalizeWhaleConfig(config: WhaleMaterialDetailsConfig) {
@@ -1407,6 +2022,19 @@ function normalizeJellyfishConfig(config: JellyfishMaterialDetailsConfig) {
     const next = deepMerge(def, config);
     next.enabled = next.enabled !== false;
     next.preset = normalizePreset(next.preset, "quality");
+    next.look.preset = normalizeJellyfishLookPreset(next.look.preset, "asset");
+    next.look.rimColor = normalizeHex(next.look.rimColor, JELLYFISH_DEFAULT_CONFIG.look.rimColor);
+    next.look.innerColor = normalizeHex(next.look.innerColor, JELLYFISH_DEFAULT_CONFIG.look.innerColor);
+    next.look.sparkleColor = normalizeHex(next.look.sparkleColor, JELLYFISH_DEFAULT_CONFIG.look.sparkleColor);
+    next.look.effectStrength = clamp(next.look.effectStrength, JELLYFISH_DEFAULT_CONFIG.look.effectStrength, 0, 10);
+    next.look.innerGlow = clamp(next.look.innerGlow, JELLYFISH_DEFAULT_CONFIG.look.innerGlow, 0, 8);
+    next.look.ridgeGlow = clamp(next.look.ridgeGlow, JELLYFISH_DEFAULT_CONFIG.look.ridgeGlow, 0, 8);
+    next.look.chromatic = clamp(next.look.chromatic, JELLYFISH_DEFAULT_CONFIG.look.chromatic, 0, 2);
+    next.look.alphaEdge = clamp(next.look.alphaEdge, JELLYFISH_DEFAULT_CONFIG.look.alphaEdge, 0, 1);
+    next.look.lightResponse = clamp(next.look.lightResponse, JELLYFISH_DEFAULT_CONFIG.look.lightResponse, 0, 6);
+    next.look.rimSharpness = clamp(next.look.rimSharpness, JELLYFISH_DEFAULT_CONFIG.look.rimSharpness, 0.1, 4);
+    next.look.iridescence = clamp(next.look.iridescence, JELLYFISH_DEFAULT_CONFIG.look.iridescence, 0, 3);
+    next.look.debugMode = normalizeJellyfishDebugMode(next.look.debugMode, JELLYFISH_DEFAULT_CONFIG.look.debugMode);
     next.glass.enabled = next.glass.enabled !== false;
     next.glass.opacity = clamp(next.glass.opacity, JELLYFISH_DEFAULT_CONFIG.glass.opacity, 0, 1);
     next.glass.alphaTest = clamp(next.glass.alphaTest, JELLYFISH_DEFAULT_CONFIG.glass.alphaTest, 0, 0.5);
@@ -1418,9 +2046,9 @@ function normalizeJellyfishConfig(config: JellyfishMaterialDetailsConfig) {
     next.glass.specular = clamp(next.glass.specular, JELLYFISH_DEFAULT_CONFIG.glass.specular, 0, 2);
     next.glass.clearcoat = clamp(next.glass.clearcoat, JELLYFISH_DEFAULT_CONFIG.glass.clearcoat, 0, 1);
     next.glass.normalScale = clamp(next.glass.normalScale, JELLYFISH_DEFAULT_CONFIG.glass.normalScale, 0, 0.25);
-    next.glass.emissive = clamp(next.glass.emissive, JELLYFISH_DEFAULT_CONFIG.glass.emissive, 0, 2);
-    next.glass.rim = clamp(next.glass.rim, JELLYFISH_DEFAULT_CONFIG.glass.rim, 0, 3);
-    next.glass.sparkle = clamp(next.glass.sparkle, JELLYFISH_DEFAULT_CONFIG.glass.sparkle, 0, 3);
+    next.glass.emissive = clamp(next.glass.emissive, JELLYFISH_DEFAULT_CONFIG.glass.emissive, 0, 6);
+    next.glass.rim = clamp(next.glass.rim, JELLYFISH_DEFAULT_CONFIG.glass.rim, 0, 8);
+    next.glass.sparkle = clamp(next.glass.sparkle, JELLYFISH_DEFAULT_CONFIG.glass.sparkle, 0, 8);
     next.shell.insideOpacity = clamp(next.shell.insideOpacity, JELLYFISH_DEFAULT_CONFIG.shell.insideOpacity, 0, 1);
     next.shell.outsideOpacity = clamp(next.shell.outsideOpacity, JELLYFISH_DEFAULT_CONFIG.shell.outsideOpacity, 0, 1);
     next.shell.insideBackSide = next.shell.insideBackSide !== false;
@@ -1441,6 +2069,26 @@ function normalizeJellyfishConfig(config: JellyfishMaterialDetailsConfig) {
 
 function normalizePreset(value: unknown, fallback: DetailPreset): DetailPreset {
     return value === "source" || value === "balanced" || value === "quality" || value === "custom"
+        ? value
+        : fallback;
+}
+
+function normalizeJellyfishLookPreset(value: unknown, fallback: JellyfishLookPreset): JellyfishLookPreset {
+    return value === "asset"
+        || value === "moon_blue"
+        || value === "purple_blue"
+        || value === "sea_nettle_warm"
+        || value === "custom"
+        ? value
+        : fallback;
+}
+
+function normalizeJellyfishDebugMode(value: unknown, fallback: JellyfishLookDebugMode): JellyfishLookDebugMode {
+    return value === "production"
+        || value === "rim"
+        || value === "ridge"
+        || value === "sparkle"
+        || value === "overdrive"
         ? value
         : fallback;
 }

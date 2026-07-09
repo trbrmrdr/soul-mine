@@ -6,6 +6,7 @@ import { addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTo
 import { monkeyPatch } from "../../../../helper/ShaderHelpers";
 import options from "../../options";
 import { WorldField } from "../WorldField/WorldField";
+import { perfMonitor } from "../PerfMonitor";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 import { CustomPlaneGeometry, type CustomPlaneTransitionEdge } from "./CustomPlaneGeometry";
 import {
@@ -278,6 +279,7 @@ export class MorphMesh extends THREE.Group {
         const nextStateKey = this._getSurfaceStateKey();
         if (!force && this._surfaceStateKey === nextStateKey && this._surfaceMeshes.length > 0) return;
 
+        perfMonitor.count("morph_rebuild");
         this._disposeSurfaceMeshes();
 
         const chunkSize = this._getMainChunkSize();

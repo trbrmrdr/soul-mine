@@ -1,0 +1,471 @@
+import { MathUtils, Vector3 } from "three";
+
+import { options } from "../../options";
+import { smoothDampVector3 } from "../../Physics/DampedVector3";
+import { HeroCameraCollisionSolver } from "./HeroCameraCollision";
+import { HeroCameraConfig } from "./HeroCameraConfig";
+
+// SpringArm — "штанга" операторского подвеса: внутренний orbit anchor
+// (yaw/pitch/radius), сглаживание ручного ввода (zoom wheel/pinch, orbit
+// yaw/pitch) и camera lag (final camera flow через smoothDamp). Anchor —
+// runtime-состояние: collision/adopt пишут сюда, а не в пользовательский
+// conf. Вынесен из HeroCamera.ts без изменения поведения.
+
+export type HeroCameraSpringArmConst = {
+    pitchMin: number;
+    pitchMax: number;
+};
+
+// Хост-хуки координатора: input-guard, сброс drag при pinch и refresh
+// GUI-папки Follow после wheel/pinch-изменения радиуса.
+export type HeroCameraSpringArmHost = {
+    canUseInput: () => boolean;
+    cancelDrag: () => void;
+    onZoomRadiusApplied: () => void;
+};
+
+// Подмножество collisionDiag, куда camera lag пишет свои мониторы.
+type HeroCameraFinalFlowDiag = {
+    final_v: number;
+    target_step: number;
+    final_dist: number;
+};
+
+export class HeroCameraSpringArm {
+    readonly zoomInputDebug = {
+        radius_target: 0,
+        radius_anchor: 0,
+        wheel_step: 0,
+        pinch_step: 0,
+        touch_device: 0,
+    };
+    readonly orbitInputDebug = {
+        yaw_target: 0,
+        yaw_anchor: 0,
+        yaw_error: 0,
+        pitch_target: 0,
+        pitch_anchor: 0,
+        pitch_error: 0,
+    };
+    // Скорость final camera flow: координатор обнуляет её вертикаль при
+    // выходе из collision constraint (см. HeroCamera.ru.md, Damping).
+    readonly finalCameraVelocity = new Vector3();
+
+    private readonly _tmpOrbitRead = new Vector3();
+    private readonly _lastFinalCameraTarget = new Vector3();
+    private _hasLastFinalCameraTarget = false;
+    private _orbitAnchorRadius = 0;
+    private _orbitAnchorYaw = 0;
+    private _orbitAnchorPitch = 0;
+    private _zoomAnchorRadiusTarget: number | null = null;
+    private _pinchZoomActive = false;
+    private _pinchZoomStartDistance = 0;
+    private _pinchZoomStartRadius = 0;
+    private _hasOrbitAnchor = false;
+    private _isWheelBound = false;
+
+    constructor(
+        private readonly conf: HeroCameraConfig,
+        private readonly confConst: HeroCameraSpringArmConst,
+        private readonly _collisionSolver: HeroCameraCollisionSolver,
+        private readonly _finalFlowDiag: HeroCameraFinalFlowDiag,
+        private readonly _host: HeroCameraSpringArmHost,
+    ) {}
+
+    get anchorRadius() {
+        return this._orbitAnchorRadius;
+    }
+
+    get anchorYaw() {
+        return this._orbitAnchorYaw;
+    }
+
+    get anchorPitch() {
+        return this._orbitAnchorPitch;
+    }
+
+    // Collision/adopt меняет runtime anchor, а не пользовательский conf.
+    // Conf синхронизируется с anchor только перед явным ручным вводом камеры.
+    syncAnchorFromConfig() {
+        this._orbitAnchorRadius = this._clampRadiusValue(this.conf.radius);
+        this._orbitAnchorYaw = this.conf.param.yaw;
+        this._orbitAnchorPitch = MathUtils.clamp(
+            this.conf.param.pitch,
+            this.confConst.pitchMin,
+            this.confConst.pitchMax,
+        );
+        this._zoomAnchorRadiusTarget = null;
+        this._hasOrbitAnchor = true;
+    }
+
+    ensureAnchor() {
+        if (!this._hasOrbitAnchor) {
+            this.syncAnchorFromConfig();
+        }
+    }
+
+    syncConfigFromAnchor() {
+        this.ensureAnchor();
+        this.conf.radius = this._orbitAnchorRadius;
+        this.conf.param.yaw = this._orbitAnchorYaw;
+        this.conf.param.pitch = this._orbitAnchorPitch;
+    }
+
+    setAnchorFromPosition(focus: Vector3, cameraPos: Vector3) {
+        const toCamera = this._tmpOrbitRead.copy(cameraPos).sub(focus);
+        const radius = this._clampRadiusValue(toCamera.length());
+        if (radius <= 0.000001) {
+            return;
+        }
+
+        const horizontal = Math.hypot(toCamera.x, toCamera.z);
+        this._orbitAnchorRadius = radius;
+        this._orbitAnchorYaw = Math.atan2(toCamera.z, toCamera.x);
+        this._orbitAnchorPitch = MathUtils.clamp(
+            Math.atan2(toCamera.y, Math.max(0.000001, horizontal)),
+            this.confConst.pitchMin,
+            this.confConst.pitchMax,
+        );
+        this._hasOrbitAnchor = true;
+    }
+
+    calcAnchorCameraPos(focus: Vector3, out: Vector3) {
+        this.ensureAnchor();
+        const radius = this._clampRadiusValue(this._orbitAnchorRadius);
+        return this._collisionSolver.calcOrbitCameraPos(
+            focus,
+            this._orbitAnchorPitch,
+            this._orbitAnchorYaw,
+            radius,
+            out,
+        );
+    }
+
+    updateOrbitInputSmoothing(delta: number) {
+        this.ensureAnchor();
+        if (!this.isOrbitInputSmoothingActive()) {
+            this._updateOrbitInputDebug();
+            return;
+        }
+
+        this._orbitAnchorYaw = this._smoothAngle(
+            this._orbitAnchorYaw,
+            this.conf.param.yaw,
+            Math.max(0, delta),
+            this.conf.orbit_input.yaw_t,
+            this.conf.orbit_input.yaw_max_speed,
+        );
+        this._orbitAnchorPitch = this._smoothScalar(
+            this._orbitAnchorPitch,
+            MathUtils.clamp(this.conf.param.pitch, this.confConst.pitchMin, this.confConst.pitchMax),
+            Math.max(0, delta),
+            this.conf.orbit_input.pitch_t,
+            this.conf.orbit_input.pitch_max_speed,
+        );
+        this._updateOrbitInputDebug();
+    }
+
+    isOrbitInputSmoothingActive() {
+        if (!this.conf.orbit_input.enable) {
+            return false;
+        }
+
+        const touchDevice = this._isTouchDevice();
+        const mode = this.conf.orbit_input.mode;
+        if (mode === "TOUCH_ONLY") return touchDevice;
+        if (mode === "DESKTOP_ONLY") return !touchDevice;
+        return true;
+    }
+
+    private _isTouchDevice() {
+        if (typeof navigator !== "undefined" && Number(navigator.maxTouchPoints) > 0) {
+            return true;
+        }
+        if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+            return window.matchMedia("(pointer: coarse)").matches;
+        }
+        return false;
+    }
+
+    private _updateOrbitInputDebug() {
+        this.orbitInputDebug.yaw_target = this.conf.param.yaw;
+        this.orbitInputDebug.yaw_anchor = this._orbitAnchorYaw;
+        this.orbitInputDebug.yaw_error = this._angleDiff(this.conf.param.yaw, this._orbitAnchorYaw);
+        this.orbitInputDebug.pitch_target = this.conf.param.pitch;
+        this.orbitInputDebug.pitch_anchor = this._orbitAnchorPitch;
+        this.orbitInputDebug.pitch_error = this.conf.param.pitch - this._orbitAnchorPitch;
+    }
+
+    private _smoothAngle(current: number, target: number, delta: number, followTime: number, maxSpeed: number) {
+        const diff = this._angleDiff(target, current);
+        return current + this._smoothDelta(diff, delta, followTime, maxSpeed);
+    }
+
+    private _angleDiff(target: number, current: number) {
+        let diff = target - current;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        return diff;
+    }
+
+    private _smoothScalar(current: number, target: number, delta: number, followTime: number, maxSpeed: number) {
+        return current + this._smoothDelta(target - current, delta, followTime, maxSpeed);
+    }
+
+    private _smoothDelta(diff: number, delta: number, followTime: number, maxSpeed: number) {
+        if (Math.abs(diff) <= 0.000001) {
+            return 0;
+        }
+
+        const safeDelta = Math.max(0, delta);
+        const t = Math.max(0, this._readNumber(followTime, 0));
+        let step = t <= 0.000001
+            ? diff
+            : diff * (1 - Math.exp(-safeDelta / Math.max(0.001, t)));
+        const speed = Math.max(0, this._readNumber(maxSpeed, 0));
+        if (speed > 0 && safeDelta > 0) {
+            const maxStep = speed * safeDelta;
+            step = MathUtils.clamp(step, -maxStep, maxStep);
+        }
+        return step;
+    }
+
+    // Zoom: wheel/pinch меняют target радиуса, фактический anchor мягко
+    // догоняет его через zoom_t.
+    updateZoomRadius(delta: number) {
+        this.ensureAnchor();
+        this._updateZoomInputDebug();
+        if (this._zoomAnchorRadiusTarget == null) {
+            return;
+        }
+
+        const targetRadius = this._clampRadiusValue(this._zoomAnchorRadiusTarget);
+        const zoomTime = Math.max(0, this._readNumber(this.conf.zoom_t, 0));
+        if (zoomTime <= 0.000001) {
+            this._orbitAnchorRadius = targetRadius;
+            this._zoomAnchorRadiusTarget = null;
+            return;
+        }
+
+        const blend = 1 - Math.exp(-Math.max(0, delta) / Math.max(0.001, zoomTime));
+        this._orbitAnchorRadius += (targetRadius - this._orbitAnchorRadius) * MathUtils.clamp(blend, 0, 1);
+        if (Math.abs(targetRadius - this._orbitAnchorRadius) <= 0.0001) {
+            this._orbitAnchorRadius = targetRadius;
+            this._zoomAnchorRadiusTarget = null;
+        }
+        this._updateZoomInputDebug();
+    }
+
+    private _setZoomRadiusTarget(radius: number) {
+        this.ensureAnchor();
+        const target = Math.min(this._getRadiusMax(), Math.max(this._getRadiusMin(), radius));
+        this.conf.radius = target;
+        this._zoomAnchorRadiusTarget = target;
+        this._updateZoomInputDebug();
+        this._host.onZoomRadiusApplied();
+    }
+
+    private _getZoomRadiusTarget() {
+        return this._zoomAnchorRadiusTarget ?? this.conf.radius;
+    }
+
+    private _updateZoomInputDebug() {
+        this.zoomInputDebug.radius_target = this._getZoomRadiusTarget();
+        this.zoomInputDebug.radius_anchor = this._orbitAnchorRadius;
+        this.zoomInputDebug.touch_device = this._isTouchDevice() ? 1 : 0;
+    }
+
+    bindInput() {
+        if (this._isWheelBound) return;
+        this._isWheelBound = true;
+        window.addEventListener("wheel", this._onWheelCamera, { passive: false });
+        window.addEventListener("touchstart", this._onTouchStartCamera, { passive: false, capture: true });
+        window.addEventListener("touchmove", this._onTouchMoveCamera, { passive: false, capture: true });
+        window.addEventListener("touchend", this._onTouchEndCamera, true);
+        window.addEventListener("touchcancel", this._onTouchEndCamera, true);
+    }
+
+    unbindInput() {
+        if (!this._isWheelBound) return;
+        this._isWheelBound = false;
+        window.removeEventListener("wheel", this._onWheelCamera);
+        window.removeEventListener("touchstart", this._onTouchStartCamera, true);
+        window.removeEventListener("touchmove", this._onTouchMoveCamera, true);
+        window.removeEventListener("touchend", this._onTouchEndCamera, true);
+        window.removeEventListener("touchcancel", this._onTouchEndCamera, true);
+    }
+
+    private readonly _onWheelCamera = (event: WheelEvent) => {
+        if (!this._host.canUseInput()) return;
+        if (options.isGuiTarget(event.target)) return;
+
+        // Во время движения герой удерживает Shift, и часть браузеров
+        // перекидывает wheel из deltaY в deltaX. Берём доминирующую ось,
+        // чтобы zoom камеры продолжал работать в движении.
+        const rawDelta = Math.abs(event.deltaY) >= Math.abs(event.deltaX)
+            ? event.deltaY
+            : event.deltaX;
+        const rawPixelDelta = rawDelta * this._getWheelDeltaPixelScale(event);
+        const wheelStep = MathUtils.clamp(rawPixelDelta / 100, -1, 1);
+        if (Math.abs(wheelStep) <= 0.000001) return;
+
+        this.ensureAnchor();
+        const next = this._getZoomRadiusTarget() + wheelStep * Math.max(0, this.conf.zoom_input.sensitivity);
+        this.zoomInputDebug.wheel_step = Number(wheelStep.toFixed(4));
+        this.zoomInputDebug.pinch_step = 0;
+        this._setZoomRadiusTarget(next);
+        event.preventDefault();
+    };
+
+    private readonly _onTouchStartCamera = (event: TouchEvent) => {
+        if (!this._host.canUseInput()) return;
+        if (options.isGuiTarget(event.target)) return;
+        if (event.touches.length < 2) return;
+
+        const distance = this._getTouchDistance(event);
+        if (distance <= 1) return;
+        this._beginPinchZoom(distance);
+        this._consumeTouchZoomEvent(event);
+    };
+
+    private readonly _onTouchMoveCamera = (event: TouchEvent) => {
+        if (!this._host.canUseInput()) return;
+        if (options.isGuiTarget(event.target)) return;
+        if (event.touches.length < 2) {
+            this._endPinchZoom();
+            return;
+        }
+
+        const distance = this._getTouchDistance(event);
+        if (distance <= 1) return;
+        if (!this._pinchZoomActive) {
+            this._beginPinchZoom(distance);
+        }
+
+        const ratio = distance / Math.max(1, this._pinchZoomStartDistance);
+        const pinchStep = -Math.log(Math.max(0.001, ratio));
+        const next = this._pinchZoomStartRadius
+            + pinchStep
+            * Math.max(0, this.conf.zoom_input.sensitivity)
+            * Math.max(0, this.conf.zoom_input.pinch_k);
+        this.zoomInputDebug.wheel_step = 0;
+        this.zoomInputDebug.pinch_step = Number(pinchStep.toFixed(4));
+        this._setZoomRadiusTarget(next);
+        this._consumeTouchZoomEvent(event);
+    };
+
+    private readonly _onTouchEndCamera = (event: TouchEvent) => {
+        if (event.touches.length < 2) {
+            this._endPinchZoom();
+        }
+    };
+
+    private _beginPinchZoom(distance: number) {
+        this.ensureAnchor();
+        this._pinchZoomActive = true;
+        this._pinchZoomStartDistance = distance;
+        this._pinchZoomStartRadius = this._getZoomRadiusTarget();
+        this._host.cancelDrag();
+        this.zoomInputDebug.pinch_step = 0;
+    }
+
+    private _endPinchZoom() {
+        this._pinchZoomActive = false;
+        this._pinchZoomStartDistance = 0;
+        this._pinchZoomStartRadius = 0;
+    }
+
+    private _getTouchDistance(event: TouchEvent) {
+        const a = event.touches[0];
+        const b = event.touches[1];
+        if (!a || !b) return 0;
+        return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    }
+
+    private _consumeTouchZoomEvent(event: TouchEvent) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation?.();
+    }
+
+    private _getWheelDeltaPixelScale(event: WheelEvent) {
+        if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) return 16;
+        if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) {
+            return typeof window !== "undefined" ? Math.max(1, window.innerHeight) : 800;
+        }
+        return 1;
+    }
+
+    // Camera lag: финальная камера тянется к safe target через smoothDamp
+    // (cam_follow_t / collision floor передаёт координатор). Возвращает
+    // posPhys (создаёт клоном target, если его ещё не было).
+    applyFinalCameraFlow(posPhys: Vector3 | null, target: Vector3, followTime: number, delta: number): Vector3 {
+        if (!posPhys) {
+            const created = target.clone();
+            this.finalCameraVelocity.set(0, 0, 0);
+            this._lastFinalCameraTarget.copy(target);
+            this._hasLastFinalCameraTarget = true;
+            this._updateFinalCameraFlowDebug(created, target, 0);
+            return created;
+        }
+
+        const targetStep = this._hasLastFinalCameraTarget
+            ? target.distanceTo(this._lastFinalCameraTarget)
+            : 0;
+        if (followTime <= 0.000001) {
+            posPhys.copy(target);
+            this.finalCameraVelocity.set(0, 0, 0);
+            this._lastFinalCameraTarget.copy(target);
+            this._hasLastFinalCameraTarget = true;
+            this._updateFinalCameraFlowDebug(posPhys, target, targetStep);
+            return posPhys;
+        }
+
+        smoothDampVector3(posPhys, target, this.finalCameraVelocity, followTime, delta, Infinity, true);
+        this._settleFinalCameraFlow(posPhys, target, targetStep);
+        this._lastFinalCameraTarget.copy(target);
+        this._hasLastFinalCameraTarget = true;
+        this._updateFinalCameraFlowDebug(posPhys, target, targetStep);
+        return posPhys;
+    }
+
+    private _settleFinalCameraFlow(posPhys: Vector3, target: Vector3, targetStep: number) {
+        const finalDist = posPhys.distanceTo(target);
+        const finalVelocity = this.finalCameraVelocity.length();
+        const targetStable = targetStep <= 0.0006;
+        const almostAtTarget = finalDist <= 0.0015;
+        const lowVelocity = finalVelocity <= 0.035;
+
+        if (targetStable && almostAtTarget && lowVelocity) {
+            posPhys.copy(target);
+            this.finalCameraVelocity.set(0, 0, 0);
+        }
+    }
+
+    private _updateFinalCameraFlowDebug(posPhys: Vector3, target: Vector3, targetStep: number) {
+        this._finalFlowDiag.final_v = this._roundDiag(this.finalCameraVelocity.length());
+        this._finalFlowDiag.target_step = this._roundDiag(targetStep);
+        this._finalFlowDiag.final_dist = this._roundDiag(posPhys.distanceTo(target));
+    }
+
+    private _roundDiag(value: number) {
+        return Number(value.toFixed(4));
+    }
+
+    private _readNumber(value: unknown, fallback: number) {
+        const n = Number(value);
+        return Number.isFinite(n) ? n : fallback;
+    }
+
+    private _clampRadiusValue(radius: number) {
+        return this._collisionSolver.clampRadiusValue(radius);
+    }
+
+    private _getRadiusMin() {
+        return this._collisionSolver.getRadiusMin();
+    }
+
+    private _getRadiusMax() {
+        return this._collisionSolver.getRadiusMax();
+    }
+}
