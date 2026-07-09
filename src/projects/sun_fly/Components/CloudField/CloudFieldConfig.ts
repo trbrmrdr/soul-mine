@@ -2,13 +2,15 @@ export type CloudFieldVolumeMode = "field_mesh" | "debug_lobes";
 export type CloudFieldVolumeQuality = "low" | "medium" | "high";
 export type CloudFieldScreenMode = "source_reference" | "source_world" | "source_clouds" | "fast_field" | "flow_volume" | "raymarch_debug";
 export type CloudFieldScreenDebugView = "final" | "cloud_only" | "depth" | "density";
+export type CloudFieldScreenDensityModel = "source" | "signed_lod";
 
 export const CLOUD_FIELD_SCREEN_QUALITY_STEPS: Record<CloudFieldVolumeQuality, number> = {
     low: 48,
     medium: 72,
     high: 96,
 };
-export const CLOUD_FIELD_SCREEN_WINDOW_MAX = 63;
+export const CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX = 63;
+export const CLOUD_FIELD_SCREEN_WINDOW_MAX = 127;
 
 export type CloudFieldConfig = {
     enabled: boolean;
@@ -19,8 +21,11 @@ export type CloudFieldConfig = {
     screen_scale: number;
     screen_steps: number;
     screen_far: number;
+    screen_far_chunks: number;
     screen_warp: number;
     screen_detail: number;
+    screen_density_model: CloudFieldScreenDensityModel;
+    screen_lod_chunks: number;
     screen_wind: number;
     screen_opacity: number;
     screen_light: number;
@@ -121,8 +126,11 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         screen_scale: 0.5,
         screen_steps: 72,
         screen_far: 120,
+        screen_far_chunks: 24,
         screen_warp: 1.35,
         screen_detail: 0.86,
+        screen_density_model: "source" as CloudFieldScreenDensityModel,
+        screen_lod_chunks: 24,
         screen_wind: 0.16,
         screen_opacity: 1.14,
         screen_light: 2.1,
@@ -174,11 +182,11 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         preview_enabled: true,
         wireframe: false,
         cluster_wireframe: false,
-        chunk_window: 13,
+        chunk_window: 63,
         chunk_resolution: 5,
-        center_chunk_window: 7,
+        center_chunk_window: 15,
         center_chunk_resolution: 8,
-        edge_fade_chunks: 2.5,
+        edge_fade_chunks: 5,
         cluster_resolution: 48,
         cluster_threshold: 0.38,
         cluster_min_cells: 6,
@@ -252,13 +260,23 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
             readNumber(raw.screen_opacity, defaults.screen_opacity) > 1.8
             || readNumber(raw.screen_fog, defaults.screen_fog) > 0.35
         );
-    if (looksLikeThinGameSky) {
+    const isPreChunkFarConfig = raw && typeof raw === "object" && !("screen_far_chunks" in raw);
+    const looksLikeOverstretchedGameSky = rawScreenMode === "source_world"
+        && isPreChunkFarConfig
+        && readNumber(raw.screen_far, defaults.screen_far) > 180
+        && readNumber(raw.coverage, defaults.coverage) < 0.12
+        && readNumber(raw.screen_detail, defaults.screen_detail) < 0.4
+        && readNumber(raw.screen_opacity, defaults.screen_opacity) > 1.5;
+    if (looksLikeThinGameSky || looksLikeOverstretchedGameSky) {
         Object.assign(config, {
             screen_quality: "high",
             screen_scale: 1,
             screen_far: 140,
+            screen_far_chunks: 28,
             screen_warp: 1.35,
             screen_detail: 0.86,
+            screen_density_model: "source",
+            screen_lod_chunks: 24,
             screen_wind: 0.446,
             screen_opacity: 1.14,
             screen_light: 2.1,
@@ -276,9 +294,9 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
             screen_sun_azimuth: 122,
             screen_sun_glow: 1,
             screen_sun_flare: 0.85,
-            chunk_window: 31,
-            center_chunk_window: 11,
-            edge_fade_chunks: 2.5,
+            chunk_window: 63,
+            center_chunk_window: 15,
+            edge_fade_chunks: 5,
             frequency: 0.032,
             coverage: 0.38,
             softness: 0.42,
@@ -289,11 +307,9 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
             color_high: "#ffc77e",
         });
     }
-    // Основные режимы: source_world (игровой), source_reference (эталон), raymarch_debug.
-    // Legacy source_clouds/flow_volume/fast_field из старых сохранений мигрируют в source_world.
-    config.screen_mode = rawScreenMode === "raymarch_debug" && !looksLikeOldSourceSeed
-        ? "raymarch_debug"
-        : rawScreenMode === "source_reference"
+    // Основные режимы: source_world (игровой) и source_reference (эталон).
+    // Legacy source_clouds/flow_volume/fast_field/raymarch_debug мигрируют в source_world.
+    config.screen_mode = rawScreenMode === "source_reference"
             ? "source_reference"
             : "source_world";
     config.screen_quality = config.screen_quality === "low" || config.screen_quality === "high"
@@ -304,8 +320,11 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     // manual step values, which made the game sky flatter than the lab version.
     config.screen_steps = CLOUD_FIELD_SCREEN_QUALITY_STEPS[config.screen_quality];
     config.screen_far = clamp(readNumber(config.screen_far, defaults.screen_far), 10, 400);
+    config.screen_far_chunks = clamp(Math.floor(readNumber(config.screen_far_chunks, config.screen_far / 5)), 2, CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX);
     config.screen_warp = clamp(readNumber(config.screen_warp, defaults.screen_warp), 0, 3);
     config.screen_detail = clamp(readNumber(config.screen_detail, defaults.screen_detail), 0, 2);
+    config.screen_density_model = config.screen_density_model === "signed_lod" ? "signed_lod" : "source";
+    config.screen_lod_chunks = clamp(Math.floor(readNumber(config.screen_lod_chunks, defaults.screen_lod_chunks)), 2, CLOUD_FIELD_SCREEN_WINDOW_MAX);
     config.screen_wind = clamp(readNumber(config.screen_wind, defaults.screen_wind), 0, 3);
     config.screen_opacity = clamp(readNumber(config.screen_opacity, defaults.screen_opacity), 0, 3);
     config.screen_light = clamp(readNumber(config.screen_light, defaults.screen_light), 0, 4);
@@ -327,11 +346,7 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     config.ref_mouse_y = clamp(readNumber(config.ref_mouse_y, defaults.ref_mouse_y), 0, 1);
     config.ref_time_scale = clamp(readNumber(config.ref_time_scale, defaults.ref_time_scale), 0, 4);
     config.ref_pause = readBoolean(config.ref_pause, defaults.ref_pause);
-    config.screen_debug_view = config.screen_debug_view === "cloud_only"
-        || config.screen_debug_view === "depth"
-        || config.screen_debug_view === "density"
-        ? config.screen_debug_view
-        : "final";
+    config.screen_debug_view = "final";
     config.volume_enabled = false;
     config.volume_mode = config.volume_mode === "debug_lobes" ? "debug_lobes" : "field_mesh";
     config.volume_quality = config.volume_quality === "low" || config.volume_quality === "high"
@@ -363,6 +378,8 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     config.wireframe = false;
     config.cluster_wireframe = false;
     config.chunk_window = clamp(normalizeOddWindow(config.chunk_window, defaults.chunk_window), 1, CLOUD_FIELD_SCREEN_WINDOW_MAX);
+    const minChunkWindowForFar = normalizeOddWindow(config.screen_far_chunks * 2 + 1, defaults.chunk_window);
+    config.chunk_window = clamp(Math.max(config.chunk_window, minChunkWindowForFar), 1, CLOUD_FIELD_SCREEN_WINDOW_MAX);
     config.chunk_resolution = clamp(Math.floor(readNumber(config.chunk_resolution, defaults.chunk_resolution)), 1, 32);
     config.center_chunk_window = clamp(normalizeOddWindow(config.center_chunk_window, defaults.center_chunk_window), 1, config.chunk_window);
     config.center_chunk_resolution = clamp(Math.floor(readNumber(config.center_chunk_resolution, defaults.center_chunk_resolution)), 1, 40);

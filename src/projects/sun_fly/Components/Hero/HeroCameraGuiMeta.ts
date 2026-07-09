@@ -28,6 +28,10 @@ export const HERO_CAMERA_FOLLOW_INFO: ConfigDescriptionItem[] = [
         name: "cam_follow_t",
         desc: "Время реакции финального camera-flow. В обычном полёте камера идёт к safe target с этим временем, а во время collision/release не быстрее защитного минимума от response_t.",
     },
+    {
+        name: "look_lock",
+        desc: "Переносит вертикальный flow-lag позиции камеры на lookAt: оба конца view-вектора двигаются одним таймингом, затяжной подъём/падение не создаёт pitch-клевок. Лаг ограничен долей радиуса, чтобы в жёстких collision-эпизодах камера продолжала наклоняться к птице. Выключено = старое поведение.",
+    },
 ];
 
 export const HERO_CAMERA_ZOOM_INPUT_INFO: ConfigDescriptionItem[] = [
@@ -83,7 +87,7 @@ export const HERO_CAMERA_JUMP_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "fall_enable",
-        desc: "Fall: включает симметричный grip вниз для fall/dive. Камера и lookAt сдвигаются вместе, поэтому падение не должно заканчиваться резким кивком.",
+        desc: "Fall: включает симметричный grip вниз для fall/dive. Камера и lookAt сдвигаются вместе, поэтому падение не должно заканчиваться резким кивком. Выключено = fall-ветка не работает совсем, включая gap-follow при обычном снижении.",
     },
     {
         name: "fall_follow_k / fall_y_max",
@@ -124,8 +128,16 @@ export const HERO_CAMERA_FOCUS_POSITION_INFO: ConfigDescriptionItem[] = [
         desc: "Время сглаживания фокуса по XZ. Ноль почти напрямую следует за героем, большее значение даёт операторскую задержку.",
     },
     {
+        name: "anchor",
+        desc: "Включает отдельный camera-anchor по Y: камера следует за трендом движения героя, но не повторяет мелкую физическую пульсацию raw focus.",
+    },
+    {
+        name: "anchor_t",
+        desc: "Скорость коррекции camera-anchor к реальной Y птицы после adaptive deadzone. Больше - мягче, меньше - ближе к raw focus.",
+    },
+    {
         name: "stability",
-        desc: "Включает adaptive stable anchor по Y: пассивная микрокачка физики/поверхности не двигает камеру, а jump/dive/fall/self-Y проходят через лёгкий motion deadband без задержки.",
+        desc: "Включает adaptive stable anchor по Y: пассивная микрокачка не двигает камеру, а затяжной jump/dive/fall идёт через сглаженную focus-rail без raw-дрожи.",
     },
     {
         name: "stability_px",
@@ -184,11 +196,14 @@ export const HERO_CAMERA_FOCUS_SAFETY_INFO: ConfigDescriptionItem[] = [
 
 export const HERO_CAMERA_FOCUS_MONITORS: MonitorListItem[] = [
     { key: "raw_y", label: "raw_y", view: "graph", min: -2, max: 4 },
+    { key: "anchor_y", label: "anchor_y", view: "graph", min: -2, max: 4 },
     { key: "visual_y", label: "visual_y", view: "graph", min: -2, max: 4 },
     { key: "look_y", label: "look_y", view: "graph", min: -2, max: 4 },
     { key: "focus_d", label: "focus_d", view: "graph", min: 0, max: 1 },
     { key: "y_t", label: "y_t", view: "graph", min: 0, max: 1 },
     { key: "auto_deadzone_y", label: "auto_dz", view: "graph", min: 0, max: 0.2 },
+    { key: "anchor_deadzone_y", label: "anchor_dz", view: "graph", min: 0, max: 0.05 },
+    { key: "anchor_gap_y", label: "anchor_gap", view: "graph", min: -0.1, max: 0.1 },
     { key: "stable_gap_y", label: "stable_gap", view: "graph", min: -0.2, max: 0.2 },
     { key: "stable_sleep", label: "sleep", view: "graph", min: 0, max: 1 },
     { key: "ground_k", label: "ground_k", view: "graph", min: 0, max: 1 },
@@ -199,6 +214,7 @@ export const HERO_CAMERA_FOCUS_MONITORS: MonitorListItem[] = [
     { key: "motion_hold", label: "hold", view: "graph", min: 0, max: 0.5 },
     { key: "look_y_offset", label: "look_y", view: "graph", min: -0.5, max: 0.5 },
     { key: "raw_dy", label: "raw_dy", view: "graph", min: -0.03, max: 0.03 },
+    { key: "anchor_dy", label: "anchor_dy", view: "graph", min: -0.03, max: 0.03 },
     { key: "visual_dy", label: "visual_dy", view: "graph", min: -0.03, max: 0.03 },
     { key: "look_dy", label: "look_dy", view: "graph", min: -0.03, max: 0.03 },
     { key: "self_y", label: "self_y", format: (v: number) => Number(v || 0).toFixed(3) },

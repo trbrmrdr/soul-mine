@@ -81,6 +81,8 @@ const MARCH_FRAGMENT = `
     uniform float uSoftness;
     uniform float uWarp;
     uniform float uDetail;
+    uniform float uDensityModel;
+    uniform float uLodChunks;
     uniform float uWind;
     uniform float uOpacity;
     uniform float uLightK;
@@ -382,6 +384,30 @@ const MARCH_FRAGMENT = `
             rz += sourceNoise3(x) * a;
             a *= 0.35;
             x *= 4.0;
+        }
+        return rz;
+    }
+
+    float sourceSignedNoise3(in vec3 p) {
+        return sourceNoise3(p) * 2.0 - 1.0;
+    }
+
+    float sourceSignedFbmLod(in vec3 x, in float octaves) {
+        float rz = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 5; i++) {
+            if (float(i) >= octaves) break;
+            rz += sourceSignedNoise3(x) * a;
+            a *= 0.5;
+            if (i == 0) {
+                x *= 2.02;
+            } else if (i == 1) {
+                x *= 2.03;
+            } else if (i == 2) {
+                x *= 2.01;
+            } else {
+                x *= 2.02;
+            }
         }
         return rz;
     }
@@ -831,18 +857,57 @@ const MARCH_FRAGMENT = `
         return pow(max(0.0, vertical * topClean), 1.02);
     }
 
+    vec2 sourceWorldFieldXZ(vec3 pos) {
+        return pos.xz - uFieldOffset;
+    }
+
     float densitySourceWorld(vec3 pos) {
+        vec2 fieldXZ = sourceWorldFieldXZ(pos);
+        float win = windowProfile(fieldXZ);
+        if (win <= 0.001) return 0.0;
         float vertical = sourceWorldVerticalProfile(pos.y);
         if (vertical <= 0.001) return 0.0;
         vec3 p = sourceWorldSpace(pos);
+        float centerK = centerProfile(fieldXZ);
         // Амплитуда sourceFbm мала (~0..0.47), поэтому body усиливается для контраста,
         // а coverage двигает iso-порог в рабочем диапазоне модели.
         float body = -sourceMap(p) + mix(0.08, 0.55, clamp(uCoverage, 0.0, 1.0));
         // Доп. октава того же sourceFbm: рваный край и внутренняя структура (detail slider).
-        body += (sourceFbm(p * 0.7) - 0.22) * (0.35 + uDetail * 0.65);
+        body += (sourceFbm(p * 0.7) - 0.22) * (0.35 + uDetail * 0.65) * mix(0.55, 1.0, centerK);
         float gap = texNoise2(p.xz * 0.16 + 43.7);
         body -= (1.0 - smoothstep(0.3, 0.72, gap)) * clamp(uOpenSky, 0.0, 1.0) * 0.55;
-        return clamp(body * 1.8, 0.0, 1.0) * vertical;
+        return clamp(body * 1.8, 0.0, 1.0) * vertical * win;
+    }
+
+    float sourceWorldLodK(float t) {
+        float lodDistance = max(1.0, uLodChunks) * max(0.25, uChunkSize);
+        return smoothstep(lodDistance * 0.55, lodDistance * 1.35, t);
+    }
+
+    float sourceWorldOctaves(float t) {
+        float detailMax = mix(2.5, 5.0, clamp(uDetail * 0.55, 0.0, 1.0));
+        return clamp(mix(detailMax, 2.0, sourceWorldLodK(t)), 2.0, 5.0);
+    }
+
+    float densitySourceWorldSigned(vec3 pos, float t) {
+        vec2 fieldXZ = sourceWorldFieldXZ(pos);
+        float win = windowProfile(fieldXZ);
+        if (win <= 0.001) return 0.0;
+        float vertical = sourceWorldVerticalProfile(pos.y);
+        if (vertical <= 0.001) return 0.0;
+        vec3 p = sourceWorldSpace(pos);
+        float centerK = centerProfile(fieldXZ);
+        float oct = sourceWorldOctaves(t);
+        float f = sourceSignedFbmLod(p * 0.88, oct);
+        float macro = sourceSignedFbmLod(p * 0.24 + vec3(11.7, 0.0, 19.3), max(2.0, oct - 2.0));
+        float billow = 1.0 - abs(f);
+        float body = -0.44 - p.y * 0.34 + f * (0.9 + uDetail * 0.32) + macro * 0.34 + billow * 0.18;
+        body = mix(body * 0.82, body, centerK);
+        body += mix(-0.24, 0.26, clamp(uCoverage, 0.0, 1.0));
+        float gap = sourceNoise3(vec3(p.xz * 0.18 + vec2(43.7, -19.1), p.y * 0.12));
+        body -= (1.0 - smoothstep(0.28, 0.78, gap)) * clamp(uOpenSky, 0.0, 1.0) * 0.48;
+        float edge = max(0.018, uSoftness * mix(0.85, 1.35, sourceWorldLodK(t)));
+        return smoothstep(0.0, edge, body) * vertical * win;
     }
 
     vec4 renderSourceWorld(vec3 ro, vec3 rd, float tStart, float tEnd) {
@@ -857,10 +922,17 @@ const MARCH_FRAGMENT = `
         for (int i = 0; i < 96; i++) {
             if (float(i) >= steps || acc.a > 0.985 || t > tEnd) break;
             vec3 pos = ro + rd * t;
+            float signedModel = step(0.5, uDensityModel);
             float den = densitySourceWorld(pos);
+            if (uDensityModel > 0.5) {
+                den = densitySourceWorldSigned(pos, t);
+            }
             // adaptive stepping: пусто — шире шаг, плотно — мельче; early exit по alpha выше.
             // Дальний world_clouds при большом far не должен перескакивать тонкие верхние формы.
-            float localStep = baseStep * mix(1.22, 0.58, smoothstep(0.02, 0.42, den));
+            float lodK = sourceWorldLodK(t);
+            float localStep = baseStep
+                * mix(1.22, 0.58, smoothstep(0.02, 0.42, den))
+                * mix(1.0, 1.0 + lodK * 0.62, signedModel);
             if (den > 0.004) {
                 vec3 p = sourceWorldSpace(pos);
                 // Цветовая модель повторяет sourceReferenceMarchV; denCol возвращает
@@ -877,6 +949,9 @@ const MARCH_FRAGMENT = `
                 // uLightK (light slider) управляет глубиной самозатенения.
                 float lightStep = max(1.0, (uTop - uBottom) * 0.4);
                 float denSun = densitySourceWorld(pos + lgt * lightStep);
+                if (uDensityModel > 0.5) {
+                    denSun = densitySourceWorldSigned(pos + lgt * lightStep, t + lightStep);
+                }
                 float shade = smoothstep(0.32 + mood * 0.08, 0.0, denSun) * 0.85 + 0.15;
                 shade = mix(1.0, shade, clamp(uShadowK, 0.0, 1.0));
                 float heightLight = clamp(0.18 + height01(pos.y) * 0.68 + den * 0.22, 0.0, 1.0);
@@ -1081,6 +1156,8 @@ export class CloudScreenPass extends Pass {
                 uSoftness: { value: 0.2 },
                 uWarp: { value: 0.8 },
                 uDetail: { value: 0.6 },
+                uDensityModel: { value: 0 },
+                uLodChunks: { value: 24 },
                 uWind: { value: 0.25 },
                 uOpacity: { value: 1 },
                 uLightK: { value: 1.6 },
@@ -1173,9 +1250,11 @@ export class CloudScreenPass extends Pass {
             worldField.origin.x + fieldShift.x,
             worldField.origin.z + fieldShift.z,
         );
-        worldField.worldToFieldXZ(worldField.origin.x, worldField.origin.z, this._windowCenter);
+        const cameraPos = u.uCamPos.value as Vector3;
+        worldField.worldToFieldXZ(cameraPos.x, cameraPos.z, this._windowCenter);
         (u.uWindowCenter.value as Vector2).copy(this._windowCenter);
-        u.uChunkSize.value = Math.max(0.25, Number(worldField.chunkConfig.chunkSize) || 1);
+        const chunkSize = Math.max(0.25, Number(worldField.chunkConfig.chunkSize) || 1);
+        u.uChunkSize.value = chunkSize;
         u.uWindowChunks.value = config.chunk_window;
         u.uCenterChunks.value = config.center_chunk_window;
         u.uEdgeFadeChunks.value = config.edge_fade_chunks;
@@ -1209,12 +1288,14 @@ export class CloudScreenPass extends Pass {
         u.uSoftness.value = config.softness;
         u.uWarp.value = config.screen_warp;
         u.uDetail.value = config.screen_detail;
+        u.uDensityModel.value = config.screen_density_model === "signed_lod" ? 1 : 0;
+        u.uLodChunks.value = config.screen_lod_chunks;
         u.uWind.value = config.screen_wind;
         u.uOpacity.value = config.screen_opacity;
         u.uLightK.value = config.screen_light;
         u.uShadowK.value = config.screen_shadow;
         u.uFog.value = config.screen_fog;
-        u.uFar.value = config.screen_far;
+        u.uFar.value = Math.max(chunkSize * 2, config.screen_far_chunks * chunkSize);
         u.uDepthBias.value = config.screen_depth_bias;
         u.uDitherStrength.value = config.screen_dither_strength;
         u.uEdgeFix.value = config.screen_edge_fix;

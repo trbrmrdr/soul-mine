@@ -26,15 +26,11 @@ export const CLOUD_FIELD_SCREEN_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "mode",
-        desc: "world_clouds (source_world) - основной игровой режим: сцена видна, облака композитятся поверх по камере/depth, все Cloud Field настройки работают. reference_1_1 (source_reference) - locked эталон ShaderToy: fullscreen, управляется только Reference lock. density_debug - проверка density. Legacy source_clouds убран из GUI и мигрирует в source_world.",
+        desc: "world_clouds (source_world) - основной игровой режим: сцена видна, облака композитятся поверх по камере/depth. reference_1_1 (source_reference) - locked эталон ShaderToy fullscreen. Legacy source_clouds/flow/debug мигрируют в source_world.",
     },
     {
         name: "presets",
-        desc: "reference 1:1 - эталон оригинала. world lab volume повторяет рабочий вид лаборатории. world large sky расширяет окно и дальность для игры.",
-    },
-    {
-        name: "reference lock",
-        desc: "Единственные ручки source_reference: mouse_x (color grade), mouse_y (mood), time_scale/pause. Дефолты дают эталонный вид 1:1; world-параметры (altitude/coverage/open_sky/wind) на reference не влияют.",
+        desc: "reference 1:1 - эталон оригинала. world current - стабильный source вариант. signed LOD test - альтернативная density-модель. world mobile - бюджетный preset.",
     },
     {
         name: "mood / exposure / wind_dir",
@@ -49,8 +45,8 @@ export const CLOUD_FIELD_SCREEN_INFO: ConfigDescriptionItem[] = [
         desc: "Cloud slab в world-space: bottom=altitude-height*0.5, top=altitude+height*0.5 относительно WorldField origin.y; height_soft делает верх/низ широкими, без ровной обрезанной границы.",
     },
     {
-        name: "far / window_chunks / edge_fade",
-        desc: "far ограничивает длину raymarch, window_chunks задаёт размер cloud window вокруг field-space anchor, edge_fade мягко гасит край окна.",
+        name: "far_chunks / window_chunks / edge_fade",
+        desc: "far_chunks измеряется в World chunks и переводится в world-units через chunkSize. window_chunks задаёт cloud window вокруг камеры и автоматически расширяется до far_chunks*2+1, чтобы не резать вид вперёд. edge_fade мягко гасит край окна.",
     },
     {
         name: "frequency / coverage / open_sky",
@@ -58,15 +54,15 @@ export const CLOUD_FIELD_SCREEN_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "detail / wind",
-        desc: "Detail добавляет внутреннюю source-noise структуру. Wind двигает noise/drift без chunk rebuild.",
+        desc: "cloud_model переключает source density и signed_lod. Detail добавляет внутреннюю source-noise структуру. center_chunk_window держит полную детализацию около камеры, дальше detail мягче для стабильного горизонта.",
     },
     {
         name: "mood / colors / fog",
         desc: "Mood задаёт reference-настроение, exposure и light поднимают яркость, shadow_color/cloud_color/sun_color подмешиваются в source_world, fog подмешивает backColor вдали.",
     },
     {
-        name: "depth_bias / debug_view",
-        desc: "depth_bias слегка отодвигает отсечение от scene depth. debug_view: final, cloud_only, depth или density для проверки occlusion и самого shader output.",
+        name: "depth_bias",
+        desc: "depth_bias слегка отодвигает отсечение от scene depth, чтобы тучи не спорили с геометрией сцены.",
     },
     {
         name: "dither",

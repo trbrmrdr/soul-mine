@@ -10,6 +10,8 @@ import { Vector3 } from "three";
 export type HeroCameraFocusConfig = {
     enable: boolean;
     xz_t: number;
+    anchor_enable: boolean;
+    anchor_t: number;
     stability_enable: boolean;
     stability_px: number;
     stability_hysteresis_k: number;
@@ -86,6 +88,7 @@ export type HeroCameraConfig = {
         pitch: number;
     };
     cam_follow_t: number;
+    look_lock: boolean;
     zoom_t: number;
     zoom_input: HeroCameraZoomInputConfig;
     orbit_input: HeroCameraOrbitInputConfig;
@@ -183,6 +186,8 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
         focus: {
             enable: true,
             xz_t: 0.04,
+            anchor_enable: true,
+            anchor_t: 0.10,
             stability_enable: true,
             stability_px: 130,
             stability_hysteresis_k: 1.35,
@@ -211,6 +216,7 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
             pitch: 0.18,
         },
         cam_follow_t: 0.12,
+        look_lock: true,
         zoom_t: 0.18,
         zoom_input: {
             sensitivity: 0.06,
@@ -299,6 +305,8 @@ export function normalizeHeroCameraConfig(
         focus: {
             enable: readBoolean(focusRaw.enable, defaults.focus.enable),
             xz_t: Math.max(0, readNumber(focusRaw.xz_t, defaults.focus.xz_t)),
+            anchor_enable: readBoolean(focusRaw.anchor_enable, defaults.focus.anchor_enable),
+            anchor_t: Math.max(0, readNumber(focusRaw.anchor_t, defaults.focus.anchor_t)),
             stability_enable: readBoolean(focusRaw.stability_enable, defaults.focus.stability_enable),
             stability_px: Math.max(0, readNumber(focusRaw.stability_px, defaults.focus.stability_px)),
             stability_hysteresis_k: Math.max(1, readNumber(focusRaw.stability_hysteresis_k, defaults.focus.stability_hysteresis_k)),
@@ -330,6 +338,7 @@ export function normalizeHeroCameraConfig(
             ),
         },
         cam_follow_t: Math.max(0, readNumber(raw.cam_follow_t, defaults.cam_follow_t)),
+        look_lock: readBoolean(raw.look_lock, defaults.look_lock),
         zoom_t: Math.max(0, readNumber(raw.zoom_t ?? raw.cam_zoom_t, defaults.zoom_t)),
         zoom_input: {
             sensitivity: Math.max(0, readNumber(
@@ -410,6 +419,8 @@ export function applyHeroCameraConfig(
     target.focus_offset.copy(normalized.focus_offset);
     target.focus.enable = normalized.focus.enable;
     target.focus.xz_t = normalized.focus.xz_t;
+    target.focus.anchor_enable = normalized.focus.anchor_enable;
+    target.focus.anchor_t = normalized.focus.anchor_t;
     target.focus.stability_enable = normalized.focus.stability_enable;
     target.focus.stability_px = normalized.focus.stability_px;
     target.focus.stability_hysteresis_k = normalized.focus.stability_hysteresis_k;
@@ -435,6 +446,7 @@ export function applyHeroCameraConfig(
     target.param.yaw = normalized.param.yaw;
     target.param.pitch = normalized.param.pitch;
     target.cam_follow_t = normalized.cam_follow_t;
+    target.look_lock = normalized.look_lock;
     target.zoom_t = normalized.zoom_t;
     target.zoom_input.sensitivity = normalized.zoom_input.sensitivity;
     target.zoom_input.pinch_k = normalized.zoom_input.pinch_k;

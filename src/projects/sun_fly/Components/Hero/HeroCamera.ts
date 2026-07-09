@@ -54,9 +54,11 @@ type HeroCameraFocusTraceSample = {
     t: number;
     dt: number;
     raw_y: number;
+    anchor_y: number;
     visual_y: number;
     look_y: number;
     raw_dy: number;
+    anchor_dy: number;
     visual_dy: number;
     look_dy: number;
     self_y: number;
@@ -64,6 +66,8 @@ type HeroCameraFocusTraceSample = {
     raw_total_y: number;
     reaction_y: number;
     motion_k: number;
+    anchor_gap_y: number;
+    anchor_deadzone_y: number;
     auto_deadzone_y: number;
     motion_deadband_y: number;
     motion_target_y: number;
@@ -114,6 +118,7 @@ export class HeroCamera {
     private readonly _cameraDragPoint = new Vector2();
     private readonly _tmpCameraFocus = new Vector3();
     private readonly _rawCameraFocus = new Vector3();
+    private readonly _anchorCameraFocus = new Vector3();
     private readonly _visualCameraFocus = new Vector3();
     private readonly _lookAtCameraFocus = new Vector3();
     private readonly _tmpOrbitTarget = new Vector3();
@@ -153,6 +158,7 @@ export class HeroCamera {
     private readonly _renderLookAtFocus = new Vector3();
     private readonly _lastRenderLookAtTarget = new Vector3();
     private readonly _prevFocusDebugRaw = new Vector3();
+    private readonly _prevFocusDebugAnchor = new Vector3();
     private readonly _prevFocusDebugVisual = new Vector3();
     private readonly _prevFocusDebugLook = new Vector3();
     private readonly _prevTraceCameraPos = new Vector3();
@@ -163,6 +169,8 @@ export class HeroCamera {
     private _focusMotionDirHoldT = 0;
     private _focusMotionTargetY = Number.NaN;
     private _focusMotionTargetDir = 0;
+    private _focusAnchorY = 0;
+    private _hasFocusAnchorY = false;
     private readonly _motionVectorDrawScale = 0.08;
     private readonly _collisionDebug = {
         cam_y: 0,
@@ -208,11 +216,14 @@ export class HeroCamera {
     };
     private readonly _focusDebug = {
         raw_y: 0,
+        anchor_y: 0,
         visual_y: 0,
         look_y: 0,
         focus_d: 0,
         y_t: 0,
         auto_deadzone_y: 0,
+        anchor_gap_y: 0,
+        anchor_deadzone_y: 0,
         motion_deadband_y: 0,
         motion_target_y: 0,
         motion_dir: 0,
@@ -226,6 +237,7 @@ export class HeroCamera {
         look_y_offset: 0,
         reaction_y: 0,
         raw_dy: 0,
+        anchor_dy: 0,
         visual_dy: 0,
         look_dy: 0,
         self_y: 0,
@@ -429,6 +441,9 @@ export class HeroCamera {
             max: 3,
             step: 0.001
         }).on("change", onCameraChange);
+        followFolder.addInput(this.conf, "look_lock", {
+            label: "look_lock",
+        }).on("change", onCameraChange);
 
         const zoomInputFolder = followFolder.addFolder({
             title: "Zoom input",
@@ -555,6 +570,15 @@ export class HeroCamera {
         });
         focusPositionFolder.addInput(this.conf.focus, "xz_t", {
             label: "xz_t",
+            min: 0,
+            max: 1,
+            step: 0.001,
+        }).on("change", onCameraChange);
+        focusPositionFolder.addInput(this.conf.focus, "anchor_enable", {
+            label: "anchor",
+        }).on("change", onCameraChange);
+        focusPositionFolder.addInput(this.conf.focus, "anchor_t", {
+            label: "anchor_t",
             min: 0,
             max: 1,
             step: 0.001,
@@ -1177,26 +1201,83 @@ export class HeroCamera {
         const reactionY = this._getFocusReactionY(selfY, worldY, rawTotalY, motionState);
         const groundK = this._getFocusGroundK(mesh, heroFocus);
         const yFollowTime = this._getFocusYFollowTime(selfY, worldY, groundK, motionState);
+        const anchorFocus = this._anchorCameraFocus.copy(rawFocus);
+        anchorFocus.y = this._getCameraAnchorY(rawFocus.y, rawTotalY, delta);
 
         if (!this.conf.focus.enable || !this._hasVisualCameraFocus) {
-            this._visualCameraFocus.copy(rawFocus);
+            this._resetCameraAnchorY(rawFocus.y);
+            anchorFocus.y = rawFocus.y;
+            this._visualCameraFocus.copy(anchorFocus);
             this._hasVisualCameraFocus = true;
             this._resetFocusYStability();
             this._resetFocusMotionDeadband();
             this._focusDebug.motion_deadband_y = 0;
-            this._focusDebug.motion_target_y = Number(rawFocus.y.toFixed(4));
+            this._focusDebug.motion_target_y = Number(anchorFocus.y.toFixed(4));
             this._focusDebug.motion_dir = 0;
         } else {
-            this._smoothFocusAxis("x", rawFocus.x, this.conf.focus.xz_t, delta);
-            this._smoothFocusAxis("z", rawFocus.z, this.conf.focus.xz_t, delta);
+            this._smoothFocusAxis("x", anchorFocus.x, this.conf.focus.xz_t, delta);
+            this._smoothFocusAxis("z", anchorFocus.z, this.conf.focus.xz_t, delta);
 
-            const targetY = this._getStableFocusYTarget(rawFocus.y, selfY, worldY, motionState, delta);
+            const targetY = this._getStableFocusYTarget(anchorFocus.y, selfY, worldY, motionState, delta);
             this._smoothFocusAxis("y", targetY, yFollowTime, delta);
         }
 
         this._buildLookAtFocus(reactionY, delta);
-        this._updateFocusDebug(rawFocus, this._visualCameraFocus, this._lookAtCameraFocus, selfY, worldY, reactionY, rawTotalY, yFollowTime, groundK, delta);
+        this._updateFocusDebug(rawFocus, anchorFocus, this._visualCameraFocus, this._lookAtCameraFocus, selfY, worldY, reactionY, rawTotalY, yFollowTime, groundK, delta);
         return this._visualCameraFocus;
+    }
+
+    private _getCameraAnchorY(rawY: number, rawTotalY: number, delta: number) {
+        const deadzoneY = this._getCameraAnchorDeadzoneY();
+        this._focusDebug.anchor_deadzone_y = Number(deadzoneY.toFixed(5));
+
+        if (!this.conf.focus.anchor_enable || !this.conf.focus.stability_enable) {
+            this._resetCameraAnchorY(rawY);
+            return rawY;
+        }
+
+        const dt = Math.max(0, delta);
+        if (!this._hasFocusAnchorY || !Number.isFinite(this._focusAnchorY) || dt <= 0) {
+            this._resetCameraAnchorY(rawY);
+            return rawY;
+        }
+
+        const gapY = rawY - this._focusAnchorY;
+        if (Math.abs(gapY) > Math.max(0.75, deadzoneY * 24)) {
+            this._resetCameraAnchorY(rawY);
+            return rawY;
+        }
+
+        let nextY = this._focusAnchorY;
+
+        if (Math.abs(gapY) > deadzoneY) {
+            const sign = Math.sign(gapY);
+            const targetY = rawY - sign * deadzoneY;
+            const speedK = MathUtils.clamp(
+                Math.abs(rawTotalY) / Math.max(0.001, this.conf.focus.vertical_full_v),
+                0,
+                1,
+            );
+            const followT = Math.max(0.018, this.conf.focus.anchor_t * (1 - speedK * 0.55));
+            const baseBlend = 1 - Math.exp(-dt / followT);
+            nextY += (targetY - this._focusAnchorY) * MathUtils.clamp(baseBlend, 0, 1);
+        }
+
+        this._focusAnchorY = nextY;
+        this._focusDebug.anchor_gap_y = Number((rawY - this._focusAnchorY).toFixed(5));
+        return this._focusAnchorY;
+    }
+
+    private _getCameraAnchorDeadzoneY() {
+        const adaptiveY = this._getAdaptiveFocusYDeadzone();
+        return MathUtils.clamp(adaptiveY * 0.22, 0.0015, 0.025);
+    }
+
+    private _resetCameraAnchorY(rawY: number) {
+        this._focusAnchorY = rawY;
+        this._hasFocusAnchorY = true;
+        this._focusDebug.anchor_y = Number(rawY.toFixed(4));
+        this._focusDebug.anchor_gap_y = 0;
     }
 
     private _getStableFocusYTarget(
@@ -1218,7 +1299,7 @@ export class HeroCamera {
             return rawY;
         }
 
-        const explicitK = this._getFocusAnchorExplicitK(selfY, motionState);
+        const explicitK = this._getFocusAnchorExplicitK(selfY, worldY, motionState);
         if (explicitK > 0.02) {
             this._focusStableYSleep = false;
             return this._getMotionDeadbandFocusYTarget(rawY, selfY, worldY, motionState, explicitK, delta);
@@ -1239,9 +1320,14 @@ export class HeroCamera {
         return this._focusStableYSleep ? this._visualCameraFocus.y : rawY;
     }
 
-    private _getFocusAnchorExplicitK(selfY: number, motionState: HeroCameraMotionState | null) {
+    private _getFocusAnchorExplicitK(
+        selfY: number,
+        worldY: number,
+        motionState: HeroCameraMotionState | null,
+    ) {
         return Math.max(
             this._getSelfYExplicitK(selfY),
+            this._getWorldYExplicitK(worldY),
             Math.abs(motionState?.verticalIntent ?? 0),
             motionState?.jumpK ?? 0,
             motionState?.doubleJumpK ?? 0,
@@ -1254,6 +1340,15 @@ export class HeroCamera {
     private _getSelfYExplicitK(selfY: number) {
         const absY = Math.abs(selfY);
         const deadzone = Math.max(0.002, this.conf.focus.vertical_deadzone * 0.25);
+        if (absY <= deadzone) return 0;
+
+        const fullY = Math.max(deadzone + 0.001, this.conf.focus.vertical_full_v);
+        return MathUtils.clamp((absY - deadzone) / (fullY - deadzone), 0, 1);
+    }
+
+    private _getWorldYExplicitK(worldY: number) {
+        const absY = Math.abs(worldY);
+        const deadzone = Math.max(0.004, this.conf.focus.vertical_deadzone * 0.35);
         if (absY <= deadzone) return 0;
 
         const fullY = Math.max(deadzone + 0.001, this.conf.focus.vertical_full_v);
@@ -1491,7 +1586,7 @@ export class HeroCamera {
         groundK: number,
         motionState: HeroCameraMotionState | null,
     ) {
-        const explicitK = this._getFocusAnchorExplicitK(selfY, motionState);
+        const explicitK = this._getFocusAnchorExplicitK(selfY, worldY, motionState);
         if (explicitK > 0.02) {
             const totalY = selfY + worldY;
             const riseK = Math.max(
@@ -1590,6 +1685,7 @@ export class HeroCamera {
 
     private _updateFocusDebug(
         rawFocus: Vector3,
+        anchorFocus: Vector3,
         visualFocus: Vector3,
         lookAtFocus: Vector3,
         selfY: number,
@@ -1601,10 +1697,12 @@ export class HeroCamera {
         delta: number,
     ) {
         const rawDy = this._hasPrevFocusDebug ? rawFocus.y - this._prevFocusDebugRaw.y : 0;
+        const anchorDy = this._hasPrevFocusDebug ? anchorFocus.y - this._prevFocusDebugAnchor.y : 0;
         const visualDy = this._hasPrevFocusDebug ? visualFocus.y - this._prevFocusDebugVisual.y : 0;
         const lookDy = this._hasPrevFocusDebug ? lookAtFocus.y - this._prevFocusDebugLook.y : 0;
 
         this._focusDebug.raw_y = Number(rawFocus.y.toFixed(4));
+        this._focusDebug.anchor_y = Number(anchorFocus.y.toFixed(4));
         this._focusDebug.visual_y = Number(visualFocus.y.toFixed(4));
         this._focusDebug.look_y = Number(lookAtFocus.y.toFixed(4));
         this._focusDebug.focus_d = Number(rawFocus.distanceTo(visualFocus).toFixed(4));
@@ -1620,6 +1718,7 @@ export class HeroCamera {
         this._focusDebug.look_y_offset = Number(this._focusLookYOffset.toFixed(4));
         this._focusDebug.reaction_y = Number(reactionY.toFixed(4));
         this._focusDebug.raw_dy = Number(rawDy.toFixed(5));
+        this._focusDebug.anchor_dy = Number(anchorDy.toFixed(5));
         this._focusDebug.visual_dy = Number(visualDy.toFixed(5));
         this._focusDebug.look_dy = Number(lookDy.toFixed(5));
         this._focusDebug.self_y = Number(selfY.toFixed(4));
@@ -1627,15 +1726,17 @@ export class HeroCamera {
         this._focusDebug.pitch_floor = Number(this._getPitchFloor().toFixed(4));
 
         this._prevFocusDebugRaw.copy(rawFocus);
+        this._prevFocusDebugAnchor.copy(anchorFocus);
         this._prevFocusDebugVisual.copy(visualFocus);
         this._prevFocusDebugLook.copy(lookAtFocus);
         this._hasPrevFocusDebug = true;
-        this._updateFocusTrace(delta, rawDy, visualDy, lookDy, rawTotalY, reactionY);
+        this._updateFocusTrace(delta, rawDy, anchorDy, visualDy, lookDy, rawTotalY, reactionY);
     }
 
     private _updateFocusTrace(
         delta: number,
         rawDy: number,
+        anchorDy: number,
         visualDy: number,
         lookDy: number,
         rawTotalY: number,
@@ -1655,9 +1756,11 @@ export class HeroCamera {
             t: Number(t.toFixed(2)),
             dt: Number(Math.max(0, delta).toFixed(5)),
             raw_y: this._focusDebug.raw_y,
+            anchor_y: this._focusDebug.anchor_y,
             visual_y: this._focusDebug.visual_y,
             look_y: this._focusDebug.look_y,
             raw_dy: Number(rawDy.toFixed(5)),
+            anchor_dy: Number(anchorDy.toFixed(5)),
             visual_dy: Number(visualDy.toFixed(5)),
             look_dy: Number(lookDy.toFixed(5)),
             self_y: this._focusDebug.self_y,
@@ -1665,6 +1768,8 @@ export class HeroCamera {
             raw_total_y: Number(rawTotalY.toFixed(4)),
             reaction_y: Number(reactionY.toFixed(4)),
             motion_k: this._focusDebug.motion_k,
+            anchor_gap_y: this._focusDebug.anchor_gap_y,
+            anchor_deadzone_y: this._focusDebug.anchor_deadzone_y,
             auto_deadzone_y: this._focusDebug.auto_deadzone_y,
             motion_deadband_y: this._focusDebug.motion_deadband_y,
             motion_target_y: this._focusDebug.motion_target_y,
@@ -1696,10 +1801,17 @@ export class HeroCamera {
     }
 
     private _isCameraTraceEnabled() {
-        return this.conf.debug.camera === true
+        return this._isCameraTraceUrlEnabled()
+            || this.conf.debug.camera === true
             || this.conf.debug.follow === true
             || this.conf.debug.focus === true
             || this.conf.collision.diag_enable === true;
+    }
+
+    private _isCameraTraceUrlEnabled() {
+        if (typeof window === "undefined") return false;
+        const query = window.location?.search ?? "";
+        return query.includes("cameraTrace=1") || query.includes("camera_trace=1");
     }
 
     private _installFocusTraceApi() {
@@ -1759,11 +1871,13 @@ export class HeroCamera {
         const sample: Record<string, number> = {
             dt: Math.max(0, delta),
             raw_y: this._focusDebug.raw_y,
+            anchor_y: this._focusDebug.anchor_y,
             visual_y: this._focusDebug.visual_y,
             look_y: this._focusDebug.look_y,
             render_look_y: renderLookAt.y,
             camera_y: renderCameraPos.y,
             raw_dy: this._focusDebug.raw_dy,
+            anchor_dy: this._focusDebug.anchor_dy,
             visual_dy: this._focusDebug.visual_dy,
             look_dy: this._focusDebug.look_dy,
             render_look_dy: renderLookDy,
@@ -1776,6 +1890,8 @@ export class HeroCamera {
             raw_motion_y: this._focusDebug.motion_raw_y,
             reaction_y: this._focusDebug.reaction_y,
             motion_k: this._focusDebug.motion_k,
+            anchor_gap_y: this._focusDebug.anchor_gap_y,
+            anchor_deadzone_y: this._focusDebug.anchor_deadzone_y,
             auto_deadzone_y: this._focusDebug.auto_deadzone_y,
             motion_deadband_y: this._focusDebug.motion_deadband_y,
             motion_target_y: this._focusDebug.motion_target_y,
@@ -1813,6 +1929,7 @@ export class HeroCamera {
     private _accumulateCameraFrameTrace(now: number, sample: Record<string, number>) {
         const rangeKeys = [
             "raw_y",
+            "anchor_y",
             "visual_y",
             "look_y",
             "motion_target_y",
@@ -1829,6 +1946,7 @@ export class HeroCamera {
         ];
         const absKeys = [
             "raw_dy",
+            "anchor_dy",
             "visual_dy",
             "look_dy",
             "render_look_dy",
@@ -1838,6 +1956,8 @@ export class HeroCamera {
             "world_y",
             "raw_motion_y",
             "reaction_y",
+            "anchor_gap_y",
+            "anchor_deadzone_y",
             "auto_deadzone_y",
             "motion_deadband_y",
             "motion_dir",
@@ -1853,6 +1973,7 @@ export class HeroCamera {
         ];
         const flipKeys = [
             "raw_dy",
+            "anchor_dy",
             "visual_dy",
             "look_dy",
             "render_look_dy",
@@ -1861,6 +1982,7 @@ export class HeroCamera {
         ];
         const flipEpsilon: Record<string, number> = {
             raw_dy: 0.00004,
+            anchor_dy: 0.00004,
             visual_dy: 0.00004,
             look_dy: 0.00004,
             render_look_dy: 0.00004,
@@ -1923,11 +2045,13 @@ export class HeroCamera {
                 frames: bucket.count,
                 dt: Number(sample.dt.toFixed(5)),
                 raw_y: this._focusDebug.raw_y,
+                anchor_y: this._focusDebug.anchor_y,
                 visual_y: this._focusDebug.visual_y,
                 look_y: this._focusDebug.look_y,
                 render_look_y: Number(sample.render_look_y.toFixed(4)),
                 camera_y: Number(sample.camera_y.toFixed(4)),
                 raw_dy: this._focusDebug.raw_dy,
+                anchor_dy: this._focusDebug.anchor_dy,
                 visual_dy: this._focusDebug.visual_dy,
                 look_dy: this._focusDebug.look_dy,
                 render_look_dy: Number(sample.render_look_dy.toFixed(5)),
@@ -1937,6 +2061,7 @@ export class HeroCamera {
                 radius: Number(sample.radius.toFixed(4)),
                 ranges: {
                     raw_y: this._traceRange(bucket, "raw_y", 5),
+                    anchor_y: this._traceRange(bucket, "anchor_y", 5),
                     visual_y: this._traceRange(bucket, "visual_y", 5),
                     look_y: this._traceRange(bucket, "look_y", 5),
                     motion_target_y: this._traceRange(bucket, "motion_target_y", 5),
@@ -1947,6 +2072,7 @@ export class HeroCamera {
                 },
                 peaks: {
                     raw_dy: this._traceRound(bucket.raw_dy_abs_max, 5),
+                    anchor_dy: this._traceRound(bucket.anchor_dy_abs_max, 5),
                     visual_dy: this._traceRound(bucket.visual_dy_abs_max, 5),
                     look_dy: this._traceRound(bucket.look_dy_abs_max, 5),
                     render_look_dy: this._traceRound(bucket.render_look_dy_abs_max, 5),
@@ -1962,6 +2088,8 @@ export class HeroCamera {
                     world_y: this._traceRound(bucket.world_y_abs_max, 4),
                     raw_motion_y: this._traceRound(bucket.raw_motion_y_abs_max, 4),
                     reaction_y: this._traceRound(bucket.reaction_y_abs_max, 4),
+                    anchor_gap_y: this._traceRound(bucket.anchor_gap_y_abs_max, 5),
+                    anchor_deadzone_y: this._traceRound(bucket.anchor_deadzone_y_abs_max, 5),
                     auto_deadzone_y: this._traceRound(bucket.auto_deadzone_y_abs_max, 5),
                     motion_deadband_y: this._traceRound(bucket.motion_deadband_y_abs_max, 5),
                     motion_dir: this._traceRound(bucket.motion_dir_abs_max, 0),
@@ -1977,6 +2105,7 @@ export class HeroCamera {
                 },
                 flips: {
                     raw_dy: bucket.raw_dy_flips,
+                    anchor_dy: bucket.anchor_dy_flips,
                     visual_dy: bucket.visual_dy_flips,
                     look_dy: bucket.look_dy_flips,
                     render_look_dy: bucket.render_look_dy_flips,
@@ -1988,6 +2117,8 @@ export class HeroCamera {
                 raw_motion_y: this._focusDebug.motion_raw_y,
                 reaction_y: this._focusDebug.reaction_y,
                 motion_k: this._focusDebug.motion_k,
+                anchor_gap_y: this._focusDebug.anchor_gap_y,
+                anchor_deadzone_y: this._focusDebug.anchor_deadzone_y,
                 auto_deadzone_y: this._focusDebug.auto_deadzone_y,
                 stable_gap_y: this._focusDebug.stable_gap_y,
                 stable_sleep: this._focusDebug.stable_sleep,
@@ -2209,7 +2340,8 @@ export class HeroCamera {
             1,
         );
         const jumpK = MathUtils.clamp(motionState?.jumpMotionK ?? visualJumpK, 0, 1);
-        const actualFallK = this.conf.jump.fall_enable
+        const fallGripEnabled = this.conf.jump.fall_enable === true;
+        const actualFallK = fallGripEnabled
             ? this._getActualFallGripK(motionState)
             : 0;
         const newJumpEvent = eventId > 0 && eventId !== this._jumpRigEventId;
@@ -2219,7 +2351,11 @@ export class HeroCamera {
         const actualFallActive = actualFallK > 0.0001;
         const jumpPhaseActive = !actualFallActive
             && (jumpK > 0.0001 || (motionState?.jumpEventAge ?? Infinity) <= 0.05);
-        const fallPhaseActive = !jumpPhaseActive
+        // fall-grip целиком гейтится на fall_enable: раньше ветка по
+        // fallFocusGapY работала даже с выключенным fall и качала rig вниз
+        // при любом снижении.
+        const fallPhaseActive = fallGripEnabled
+            && !jumpPhaseActive
             && (actualFallActive || fallFocusGapY > 0.0001);
 
         if (newJumpEvent || (jumpPhaseActive && focusGapY > 0.0001)) {
@@ -2543,8 +2679,12 @@ export class HeroCamera {
         }
 
         const renderCameraPos = this._jumpRigCameraPos.copy(this.posPhys).add(this._jumpRigOffset);
-        const renderLookAtTarget = this._jumpRigLookAt.copy(lookAtFocus).add(this._jumpRigOffset);
-        const renderLookAt = this._updateRenderLookAtFocus(renderLookAtTarget, delta);
+        const renderLookAtBase = this._updateRenderLookAtFocus(lookAtFocus, delta);
+        const renderLookAt = this._jumpRigLookAt.copy(renderLookAtBase).add(this._jumpRigOffset);
+        // look_lock: вертикальный flow-lag позиции камеры переносится на lookAt,
+        // чтобы оба конца view-вектора двигались одним таймингом и вертикальное
+        // движение героя не превращалось в pitch-клевок.
+        renderLookAt.y += this._getLookFlowLagY();
         this._updateCameraFrameTrace(renderCameraPos, renderLookAt, delta);
         this.pos.copy(renderCameraPos);
         this._updateCollisionDebug({
@@ -2979,49 +3119,42 @@ export class HeroCamera {
         this._collisionDiag.final_dist = this._roundDiag(this.posPhys.distanceTo(target));
     }
 
-    private _updateRenderLookAtFocus(target: Vector3, delta: number) {
+    // Отдельного сглаживания lookAt здесь больше нет: exp-lerp с собственным
+    // таймингом рассинхронизировал lookAt с позицией камеры (у неё свой
+    // smoothDamp в _applyFinalCameraFlow) и давал pitch-дрожь в затяжном
+    // подъёме/падении. lookAt идёт с focus напрямую, а общий flow-lag камеры
+    // компенсируется по Y через look_lock в update().
+    private _updateRenderLookAtFocus(target: Vector3, _delta: number) {
         const targetStep = this._hasLastRenderLookAtTarget
             ? target.distanceTo(this._lastRenderLookAtTarget)
             : 0;
+        const lookStep = this._hasRenderLookAtFocus
+            ? target.distanceTo(this._renderLookAtFocus)
+            : 0;
 
-        if (!this._hasRenderLookAtFocus || delta <= 0 || this._renderLookAtFocus.distanceToSquared(target) > 0.25) {
-            this._renderLookAtFocus.copy(target);
-            this._hasRenderLookAtFocus = true;
-            this._lastRenderLookAtTarget.copy(target);
-            this._hasLastRenderLookAtTarget = true;
-            this._collisionDiag.look_target_step = this._roundDiag(targetStep);
-            this._collisionDiag.look_step = 0;
-            this._collisionDiag.look_dist = 0;
-            return this._renderLookAtFocus;
-        }
-
-        const prevX = this._renderLookAtFocus.x;
-        const prevY = this._renderLookAtFocus.y;
-        const prevZ = this._renderLookAtFocus.z;
-        const smoothTime = MathUtils.clamp(
-            Math.max(this.conf.focus.xz_t * 0.75, this.conf.cam_follow_t * 0.25, 0.025),
-            0.025,
-            0.07,
-        );
-        const blend = 1 - Math.exp(-Math.max(0, delta) / Math.max(0.001, smoothTime));
-        this._renderLookAtFocus.lerp(target, MathUtils.clamp(blend, 0, 1));
-
-        const lookDist = this._renderLookAtFocus.distanceTo(target);
-        if (targetStep <= 0.0005 && lookDist <= 0.0008) {
-            this._renderLookAtFocus.copy(target);
-        }
-
-        const lookStep = Math.hypot(
-            this._renderLookAtFocus.x - prevX,
-            this._renderLookAtFocus.y - prevY,
-            this._renderLookAtFocus.z - prevZ,
-        );
+        this._renderLookAtFocus.copy(target);
+        this._hasRenderLookAtFocus = true;
         this._lastRenderLookAtTarget.copy(target);
         this._hasLastRenderLookAtTarget = true;
         this._collisionDiag.look_target_step = this._roundDiag(targetStep);
         this._collisionDiag.look_step = this._roundDiag(lookStep);
-        this._collisionDiag.look_dist = this._roundDiag(this._renderLookAtFocus.distanceTo(target));
+        this._collisionDiag.look_dist = 0;
         return this._renderLookAtFocus;
+    }
+
+    // Вертикальный лаг финального camera-flow (posPhys догоняет target с
+    // cam_follow_t). Прибавляя его к lookAt, держим view-вектор параллельным:
+    // лаг остаётся как мягкое запаздывание всего rig, а не как кивок по pitch.
+    // Clamp по доле радиуса защищает кадр в жёстких collision-эпизодах, где
+    // лаг может быть большим и вертикальный наклон к птице важнее.
+    private _getLookFlowLagY() {
+        if (this.conf.look_lock !== true) return 0;
+        if (!this.posPhys || !this._hasLastFinalCameraTarget) return 0;
+
+        const lagY = this.posPhys.y - this._lastFinalCameraTarget.y;
+        const radius = Math.max(0.05, this._clampRadiusValue(this._orbitAnchorRadius || this.conf.radius));
+        const maxLag = radius * 0.3;
+        return MathUtils.clamp(lagY, -maxLag, maxLag);
     }
 
     private _resetRenderLookAtFocus() {

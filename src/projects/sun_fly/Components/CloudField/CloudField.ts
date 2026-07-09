@@ -20,6 +20,7 @@ import { addConfigDescriptionList, addConfigResetButton } from "../../../../base
 import options from "../../options";
 import { WorldField } from "../WorldField/WorldField";
 import {
+    CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX,
     CLOUD_FIELD_SCREEN_WINDOW_MAX,
     CLOUD_FIELD_SCREEN_QUALITY_STEPS,
     CloudFieldConfig,
@@ -27,7 +28,6 @@ import {
     normalizeCloudFieldConfig
 } from "./CloudFieldConfig";
 import {
-    CLOUD_FIELD_DEBUG_INFO,
     CLOUD_FIELD_ROOT_INFO,
     CLOUD_FIELD_SCREEN_INFO,
 } from "./CloudFieldGuiMeta";
@@ -43,6 +43,7 @@ const CLOUD_SCREEN_MAIN_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "screen_steps",
     "screen_scale",
     "screen_far",
+    "screen_far_chunks",
     "altitude",
     "height",
     "chunk_window",
@@ -53,19 +54,14 @@ const CLOUD_SCREEN_MAIN_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "screen_wind_dir",
     "screen_exposure",
     "preview_enabled",
-    "screen_debug_view",
-];
-const CLOUD_SCREEN_REF_RESET_KEYS: (keyof CloudFieldConfig)[] = [
-    "ref_mouse_x",
-    "ref_mouse_y",
-    "ref_time_scale",
-    "ref_pause",
 ];
 const CLOUD_SCREEN_SHAPE_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "screen_height_softness",
     "edge_fade_chunks",
     "frequency",
     "screen_detail",
+    "screen_density_model",
+    "screen_lod_chunks",
 ];
 const CLOUD_SCREEN_LIGHT_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "screen_mood",
@@ -390,11 +386,10 @@ export class CloudField extends Group {
         const screenFolder = folder.addFolder({ title: "Screen pass (main)", expanded: true });
         screenFolder.addInput(this.config, "screen_enabled", { label: "enabled" }).on("change", onChange);
         // Основные режимы: world_clouds - игровой (сцена видна, облака композитятся поверх),
-        // reference_1_1 - locked эталон ShaderToy (fullscreen), density_debug - проверка density.
+        // reference_1_1 - locked эталон ShaderToy (fullscreen).
         // Legacy source_clouds/flow/fast убраны из GUI и мигрируют в source_world при normalize.
-        // world-настройки гаснут в reference-режиме, ref-настройки гаснут в world-режиме.
+        // world-настройки гаснут в reference-режиме.
         const worldGuiItems: any[] = [];
-        const refGuiItems: any[] = [];
         const addWorldInput = (api: any) => {
             worldGuiItems.push(api);
             return api;
@@ -404,16 +399,12 @@ export class CloudField extends Group {
             worldGuiItems.forEach((api) => {
                 (api as any).disabled = isReference;
             });
-            refGuiItems.forEach((api) => {
-                (api as any).disabled = !isReference;
-            });
         };
         screenFolder.addInput(this.config, "screen_mode", {
             label: "mode",
             options: {
                 world_clouds: "source_world",
                 reference_1_1: "source_reference",
-                density_debug: "raymarch_debug",
             },
         }).on("change", () => {
             onChange();
@@ -468,14 +459,6 @@ export class CloudField extends Group {
             tooltip: "Reset Screen pass preset defaults",
             onReset: refreshScreenGui,
         });
-        presetFolder.addButton({ title: "reset balanced" }).on("click", () => {
-            const keepPreview = this.config.preview_enabled;
-            Object.assign(this.config, createCloudFieldConfig(), { preview_enabled: keepPreview });
-            syncQualitySteps();
-            onChange();
-            syncModeGui();
-            (options.gui as any)?.refresh?.();
-        });
         presetFolder.addButton({ title: "reference 1:1" }).on("click", () => applyScreenPreset({
             screen_mode: "source_reference",
             screen_quality: "high",
@@ -487,11 +470,14 @@ export class CloudField extends Group {
             ref_pause: false,
             preview_enabled: true,
         }));
-        presetFolder.addButton({ title: "world lab volume" }).on("click", () => applyScreenPreset({
+        presetFolder.addButton({ title: "world current" }).on("click", () => applyScreenPreset({
             screen_mode: "source_world",
             screen_quality: "high",
             screen_scale: 1,
             screen_far: 140,
+            screen_far_chunks: 28,
+            screen_density_model: "source",
+            screen_lod_chunks: 24,
             altitude: 15,
             height: 16,
             coverage: 0.38,
@@ -508,85 +494,52 @@ export class CloudField extends Group {
             screen_open_sky: 0.58,
             screen_height_softness: 0.52,
             screen_detail: 0.86,
-            chunk_window: 31,
-            edge_fade_chunks: 2.5,
+            chunk_window: 63,
+            center_chunk_window: 15,
+            edge_fade_chunks: 5,
             color_low: "#526baf",
             color_mid: "#eef5ff",
             color_high: "#ffc77e",
         }));
-        presetFolder.addButton({ title: "world balanced" }).on("click", () => applyScreenPreset({
+        presetFolder.addButton({ title: "signed LOD test" }).on("click", () => applyScreenPreset({
             screen_mode: "source_world",
-            screen_quality: "medium",
-            screen_scale: 0.5,
-            screen_far: 120,
+            screen_quality: "high",
+            screen_scale: 1,
+            screen_far: 140,
+            screen_far_chunks: 28,
+            screen_density_model: "signed_lod",
+            screen_lod_chunks: 24,
             altitude: 15,
             height: 16,
             coverage: 0.38,
             frequency: 0.032,
-            screen_wind: 0.16,
+            screen_wind: 0.18,
             screen_wind_dir: -33,
             screen_opacity: 1.14,
+            screen_light: 2.1,
+            screen_shadow: 0.46,
             screen_mood: 0.58,
             screen_exposure: 1,
             screen_fog: 0.1,
             screen_dither_strength: 0.42,
             screen_open_sky: 0.58,
             screen_height_softness: 0.52,
-            chunk_window: 13,
-            center_chunk_window: 11,
-            edge_fade_chunks: 2.5,
-        }));
-        presetFolder.addButton({ title: "world high / sun gaps" }).on("click", () => applyScreenPreset({
-            screen_mode: "source_world",
-            screen_quality: "high",
-            screen_scale: 0.75,
-            screen_far: 140,
-            altitude: 15,
-            height: 17,
-            coverage: 0.3,
-            frequency: 0.03,
-            screen_wind: 0.14,
-            screen_wind_dir: -33,
-            screen_opacity: 1.08,
-            screen_mood: 0.66,
-            screen_exposure: 1.08,
-            screen_fog: 0.1,
-            screen_dither_strength: 0.38,
-            screen_open_sky: 0.74,
-            screen_height_softness: 0.58,
-            chunk_window: 17,
-            center_chunk_window: 13,
-            edge_fade_chunks: 3,
-        }));
-        presetFolder.addButton({ title: "world large sky" }).on("click", () => applyScreenPreset({
-            screen_mode: "source_world",
-            screen_quality: "high",
-            screen_scale: 0.75,
-            screen_far: 190,
-            altitude: 16,
-            height: 18,
-            coverage: 0.34,
-            frequency: 0.028,
-            screen_wind: 0.24,
-            screen_wind_dir: -33,
-            screen_opacity: 1.08,
-            screen_light: 2.1,
-            screen_shadow: 0.44,
-            screen_mood: 0.62,
-            screen_exposure: 1.06,
-            screen_fog: 0.12,
-            screen_dither_strength: 0.42,
-            screen_open_sky: 0.66,
-            screen_height_softness: 0.58,
-            screen_detail: 0.78,
-            chunk_window: 51,
+            screen_detail: 0.86,
+            chunk_window: 63,
+            center_chunk_window: 15,
             edge_fade_chunks: 5,
+            color_low: "#526baf",
+            color_mid: "#eef5ff",
+            color_high: "#ffc77e",
         }));
         presetFolder.addButton({ title: "world mobile" }).on("click", () => applyScreenPreset({
             screen_mode: "source_world",
             screen_quality: "low",
             screen_scale: 0.5,
             screen_far: 95,
+            screen_far_chunks: 19,
+            screen_density_model: "source",
+            screen_lod_chunks: 14,
             altitude: 15,
             height: 15,
             coverage: 0.36,
@@ -600,14 +553,14 @@ export class CloudField extends Group {
             screen_dither_strength: 0.52,
             screen_open_sky: 0.62,
             screen_height_softness: 0.48,
-            chunk_window: 11,
-            center_chunk_window: 9,
-            edge_fade_chunks: 2.5,
+            chunk_window: 43,
+            center_chunk_window: 11,
+            edge_fade_chunks: 4,
         }));
         screenFolder.addSeparator();
         addWorldInput(screenFolder.addInput(this.config, "altitude", { label: "altitude", min: -20, max: 50, step: 0.01 }).on("change", onChange));
         addWorldInput(screenFolder.addInput(this.config, "height", { label: "height", min: 0, max: 20, step: 0.01 }).on("change", onChange));
-        addWorldInput(screenFolder.addInput(this.config, "screen_far", { label: "far", min: 40, max: 260, step: 1 }).on("change", onChange));
+        addWorldInput(screenFolder.addInput(this.config, "screen_far_chunks", { label: "far_chunks", min: 2, max: CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX, step: 1 }).on("change", onChange));
         addWorldInput(screenFolder.addInput(this.config, "chunk_window", { label: "window_chunks", min: 1, max: CLOUD_FIELD_SCREEN_WINDOW_MAX, step: 2 }).on("change", onChange));
         addWorldInput(screenFolder.addInput(this.config, "coverage", { label: "coverage", min: 0, max: 1, step: 0.001 }).on("change", onChange));
         addWorldInput(screenFolder.addInput(this.config, "screen_open_sky", { label: "open_sky", min: 0, max: 1, step: 0.001 }).on("change", onChange));
@@ -616,10 +569,6 @@ export class CloudField extends Group {
         addWorldInput(screenFolder.addInput(this.config, "screen_wind_dir", { label: "wind_dir", min: -180, max: 180, step: 1 }).on("change", onChange));
         addWorldInput(screenFolder.addInput(this.config, "screen_exposure", { label: "exposure", min: 0.1, max: 3, step: 0.01 }).on("change", onChange));
         screenFolder.addInput(this.config, "preview_enabled", { label: "map_preview" }).on("change", onChange);
-        screenFolder.addInput(this.config, "screen_debug_view", {
-            label: "debug_view",
-            options: { final: "final", cloud_only: "cloud_only", depth: "depth", density: "density" },
-        }).on("change", onChange);
 
         const shapeFolder = screenFolder.addFolder({ title: "Shape advanced", expanded: false });
         addConfigResetButton({
@@ -629,10 +578,15 @@ export class CloudField extends Group {
             tooltip: "Reset Shape advanced defaults",
             onReset: refreshScreenGui,
         });
+        addWorldInput(shapeFolder.addInput(this.config, "screen_density_model", {
+            label: "cloud_model",
+            options: { source: "source", signed_lod: "signed_lod" },
+        }).on("change", onChange));
         addWorldInput(shapeFolder.addInput(this.config, "screen_height_softness", { label: "height_soft", min: 0, max: 1, step: 0.001 }).on("change", onChange));
         addWorldInput(shapeFolder.addInput(this.config, "edge_fade_chunks", { label: "edge_fade", min: 0, max: 8, step: 0.01 }).on("change", onChange));
         addWorldInput(shapeFolder.addInput(this.config, "frequency", { label: "frequency", min: 0.001, max: 0.2, step: 0.001 }).on("change", onChange));
         addWorldInput(shapeFolder.addInput(this.config, "screen_detail", { label: "detail", min: 0, max: 2, step: 0.01 }).on("change", onChange));
+        addWorldInput(shapeFolder.addInput(this.config, "screen_lod_chunks", { label: "lod_chunks", min: 2, max: CLOUD_FIELD_SCREEN_WINDOW_MAX, step: 1 }).on("change", onChange));
 
         const lightFolder = screenFolder.addFolder({ title: "Light/color advanced", expanded: false });
         addConfigResetButton({
@@ -656,20 +610,6 @@ export class CloudField extends Group {
         addWorldInput(lightFolder.addInput(this.config, "color_mid", { label: "cloud_color" }).on("change", onChange));
         addWorldInput(lightFolder.addInput(this.config, "color_high", { label: "sun_color" }).on("change", onChange));
 
-        // Locked reference: единственные допустимые ручки source_reference — аналоги
-        // ShaderToy input (iMouse.x/y, time scale/pause). World-параметры на него не влияют.
-        const refFolder = screenFolder.addFolder({ title: "Reference lock (source_reference)", expanded: false });
-        addConfigResetButton({
-            folder: refFolder,
-            target: this.config as unknown as Record<string, any>,
-            getDefaults: () => pickCloudFieldDefaults(CLOUD_SCREEN_REF_RESET_KEYS),
-            tooltip: "Reset reference 1:1 defaults",
-            onReset: refreshScreenGui,
-        });
-        refGuiItems.push(refFolder.addInput(this.config, "ref_mouse_x", { label: "mouse_x (grade)", min: 0, max: 1, step: 0.001 }).on("change", onChange));
-        refGuiItems.push(refFolder.addInput(this.config, "ref_mouse_y", { label: "mouse_y (mood)", min: 0, max: 1, step: 0.001 }).on("change", onChange));
-        refGuiItems.push(refFolder.addInput(this.config, "ref_time_scale", { label: "time_scale", min: 0, max: 4, step: 0.01 }).on("change", onChange));
-        refGuiItems.push(refFolder.addInput(this.config, "ref_pause", { label: "pause" }).on("change", onChange));
         syncModeGui();
 
         addConfigDescriptionList({
@@ -687,22 +627,6 @@ export class CloudField extends Group {
                 { key: "screen_depth_ok", label: "depth_ok" },
                 { key: "screen_cloud_ms", label: "cloud_ms", format: (v: number) => Number(v || 0).toFixed(2) },
             ],
-        });
-
-        const debugFolder = folder.addFolder({ title: "Debug", expanded: false });
-        debugFolder.addMonitor(this._runtime, "screen_pass_enabled", { label: "screen_on" });
-        debugFolder.addMonitor(this._runtime, "screen_mode", { label: "screen_mode" });
-        debugFolder.addMonitor(this._runtime, "screen_scale", { label: "screen_scale", format: (v: number) => Number(v || 0).toFixed(2) });
-        debugFolder.addMonitor(this._runtime, "screen_steps", { label: "screen_steps" });
-        debugFolder.addMonitor(this._runtime, "screen_render_w", { label: "screen_w" });
-        debugFolder.addMonitor(this._runtime, "screen_render_h", { label: "screen_h" });
-        debugFolder.addMonitor(this._runtime, "screen_depth_ok", { label: "depth_ok" });
-        debugFolder.addMonitor(this._runtime, "screen_cloud_ms", { label: "cloud_ms", format: (v: number) => Number(v || 0).toFixed(2) });
-        debugFolder.addMonitor(this._runtime, "map_build_ms", { label: "map_ms", format: (v: number) => Number(v || 0).toFixed(2) });
-        addConfigDescriptionList({
-            folder: debugFolder,
-            expanded: false,
-            items: CLOUD_FIELD_DEBUG_INFO,
         });
 
         return folder;

@@ -736,6 +736,7 @@ export class Hero extends BaseHero {
             manualInputDir,
             manualHasShift: this.getFrameHasShift(),
             heroMotionConfig: this.confHero,
+            heightAboveSurface: this._heroMotion.getAnimationRuntime().height,
         });
         if (autoMotionFrame.takeoffPressed) {
             this._emitAutoTakeoffPulse();
