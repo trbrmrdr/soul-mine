@@ -1,16 +1,9 @@
 import * as THREE from 'three';
-// import * as THREE from './../../libs/three.js/src/Three.js';
-// import { Line } from './../../libs/three.js/src/cameras/rayca';
-
-// import { OrthographicCamera } from './../../libs/three.js/examples/jsm/controls/OrbitControls'
-// import { RenderPass } from './../../libs/three.js/examples/jsm/postprocessing/RenderPass'
-// import { OBJLoader } from './three.js/examples/jsm/loaders/OBJLoader'
 
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls'
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass'
 import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass'
-// import { AsciiEffect } from 'three/examples/jsm/effects/AsciiEffect'
 import { ColladaLoader } from 'three/examples/jsm/loaders/ColladaLoader'
 
 import { options } from './options';
@@ -20,9 +13,7 @@ import { Hero } from './Components/Hero/Hero';
 import { createHeroByCharacter } from './Components/Characters/CharacterRegistry';
 import { TabApi } from 'tweakpane';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
-import { PencilLinesPass } from './Effects/PencilLines/PencilLinesPass';
 import { Pass } from 'three/examples/jsm/postprocessing/Pass';
-import { EffectPass } from './Effects/AquaEffect/EffectPass';
 
 import { MainEffectPass } from './Effects/MainEffect/MainEffectPass';
 import { MorphMesh } from './Components/MorphMesh/MorphMesh';
@@ -45,19 +36,7 @@ import { WorldVisualLab } from './Components/WorldVisualLab/WorldVisualLab';
 import { FieldDebugSystem } from './Physics/FieldDebugSystem';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass';
 import { fullScreen } from '../../helper/WebFunc';
-import { throws } from 'assert';
-import { SimTimeline, SimTimelineConfig } from './Debug/SimTimeline';
 import { SunFlyXRBridge, SunFlyXRFrameInput } from './XR/SunFlyXRBridge';
-
-type MountainLine = any;
-const MountainsGUI = {
-	redraw: () => { },
-	draw: () => { },
-	setSizeCameraBox: (_width: number, _height: number, _zOrder: number) => { },
-	setCallback: (_onClear: () => void, _onSelect: (object: Object3D | null) => void) => { },
-	select: (_object: Object3D | null) => { },
-	addPoint: () => { },
-};
 
 
 export default class SunFlyApp extends BaseApp {
@@ -108,22 +87,6 @@ export default class SunFlyApp extends BaseApp {
 	groupLines: Group | null;
 	groupHelpers = new Group();
 	randerPass: RenderPass
-	private _simTimelineConfig: SimTimelineConfig = options.Read("-sim_timeline", {
-		enable: false,
-		paused: false,
-		time_scale: 1,
-		seek_t: 0,
-		warmup_steps: 8,
-		warmup_dt: 1 / 120,
-		auto_pause_seek: true,
-		current_t: 0,
-		ui_enable: true,
-		ui_seek_min: 0,
-		ui_seek_max: 120,
-		ui_scrub_step: 1,
-	}, true);
-	private readonly _simTimeline: SimTimeline | null = null;
-	// private readonly _simTimeline = new SimTimeline(this._simTimelineConfig);
 
 	layerBloom = new THREE.Layers()
 	constructor(div_root_proj, canvas, loaderCb = null) {
@@ -156,9 +119,6 @@ export default class SunFlyApp extends BaseApp {
 			camera: this.perspectCamera,
 			buttonParent: this.div_click,
 		});
-		// this.composer.addPass(new PencilLinesPass(this.scene, this.width, this.height))
-		// this.composer.addPass(new EffectPass())
-
 		this.groupHelpers.add(new THREE.AxesHelper(400));
 		this.groupHelpers.add(new THREE.GridHelper(400));
 		this.groupHelpers.visible = false;
@@ -191,19 +151,10 @@ export default class SunFlyApp extends BaseApp {
 
 
 
-		//########################################
-		/* 		this.plane = new THREE.Mesh(new THREE.PlaneGeometry(4, 4), new THREE.MeshStandardMaterial({ color: 0xe0e0e0, side: DoubleSide, }));
-				this.plane.position.y = - 2;
-				// this.plane.rotation.x = - PI_HALF;
-				this.mainGroup.add(this.plane); */
-		//########################################
-		//########################################
-
 		this.makeTransformKontrol()
 		this.startDraw();
 
 		// this.initEditor();
-		this.updateGlobalSizeCamera();
 
 
 		this.particle && this.mainGroup.add(this.particle.init(this.morph_mesh));
@@ -245,8 +196,6 @@ export default class SunFlyApp extends BaseApp {
 	onWindowResize(): void {
 		super.onWindowResize();
 		this._syncCloudComposerSizePolicy(true);
-		if (!this.morph_mesh)
-			MountainsGUI.redraw();
 	}
 
 	private _syncCloudComposerSizePolicy(force = false) {
@@ -459,7 +408,6 @@ export default class SunFlyApp extends BaseApp {
 		this.cloudField?.dispose?.();
 		this.worldVisualLab?.dispose?.();
 		this.worldField?.dispose?.();
-		this._simTimeline?.disposeUI();
 
 		Hero.guiFolder = null;
 		SkyBox.guiFolder = null;
@@ -483,7 +431,6 @@ export default class SunFlyApp extends BaseApp {
 
 		this._initLabsGUI();
 
-		// MountainsGUI.initGUI()
 		// this.secondView = new SecondView(this.scene, this.orthographicCamera, this.canvas.parentElement)
 		// this.baseGroup.addInput(options.base, 'secondViewScale', { min: 0, max: 1 }).on('change', (ev) => {
 		// 	this.secondView?.onWindowResize();
@@ -493,18 +440,9 @@ export default class SunFlyApp extends BaseApp {
 		this.cloudSkyBox?.initGUI()
 		this.cloudField?.initGUI()
 
-		/* 	this.baseGroup.addInput(options.base, 'opacity').on('change', (ev) => {
-				options.saveBase();
-				if (exampleRect) {
-					//@ts-ignore
-					exampleRect?.material.opacity = ev.value;
-					exampleRect.visible = ev.value > 0.;
-				}
-			}); */
 		//###########################
 
 
-		// if (this.meshSun) {
 		this.morph_mesh.initGUI()
 		this.worldField?.initGUI();
 		this.fieldDebug?.initGUI();
@@ -512,17 +450,6 @@ export default class SunFlyApp extends BaseApp {
 
 
 		this.worldVisualLab?.initGUI();
-		this._simTimeline?.initGUI({
-			gui: this.options.gui,
-			canvasParent: this.canvas?.parentElement ?? null,
-			onSaveConfig: () => {
-				options.Set("-sim_timeline", this._simTimelineConfig);
-			},
-			getGuiExpanded: () => this.options.gui?.expanded === true,
-		});
-		// } else {
-		// 	MountainsGUI.initGUI()
-		// }
 		//###########################
 
 		//@ts-ignore
@@ -567,44 +494,7 @@ export default class SunFlyApp extends BaseApp {
 			force?: boolean//если объект заблокирован - то только через force
 		} | null = null
 	) {
-		const avail = param?.avail == true;
-		const force = param?.force == true;
-
-		if (!avail) {
-
-			var hasBlock = false;
-			try {
-				//только для точек - 
-				if (object != null) {
-					//@ts-ignore
-					const point: Point = object.point;
-
-					//@ts-ignore
-					var mountain: MountainLine = point.debugCircle.line;
-					hasBlock = mountain.params.block;
-					if (hasBlock && !force) {
-						this.select(null);
-						return;
-					}
-
-					if (point.hasAccessAdd) {
-						MountainsGUI.addPoint();
-						return;
-					}
-				}
-			} catch (ex) { }
-
-			this.selectedObject = object;
-			MountainsGUI.setCallback(
-				() => this.select(null),
-				(object: Object3D | null) => this.select(object));
-			MountainsGUI.select(object);
-
-			if (hasBlock) return;
-		} else {
-			this.selectedObject = object;
-		}
-
+		this.selectedObject = object;
 
 		if (object) {
 			this.transformControls?.attach(object)
@@ -622,17 +512,6 @@ export default class SunFlyApp extends BaseApp {
 		if (!options.hasDebug) return;
 
 		if (!this.transformControls) return false;
-		// if (!this.groupLines) return;
-
-		// const checkMountains = MountainsGUI.debug;
-		// const checkLight = this.lights.dirLightFolder.expanded;
-
-
-		// if (
-		// 	checkLight ||
-		// 	checkMountains) { } else {
-		// 	return
-		// }
 
 		const raycaster = this.transformControls.getRaycaster();
 		raycaster.setFromCamera(this.mousePoint, this.camera);
@@ -640,41 +519,15 @@ export default class SunFlyApp extends BaseApp {
 
 		const intersects = raycaster.intersectObjects(this.mainGroup.children, true);
 
-		// console.log(intersects)
-
 		if (intersects.length > 0) {
 
 			var intersectedObj: Object3D = null;
-			var _mountain: MountainLine = null;
 			var interAvail = false;
 
 
 			intersects.reverse().forEach(it => {
 
 				if (intersectedObj) return;
-
-
-
-				// if (checkMountains) {
-				// 	//@ts-ignore
-				// 	if (it.object.point) {
-				// 		//@ts-ignore
-				// 		if (it.object.line.params.block == true) return;
-				// 		if (it.object.visible == false) return;
-				// 		intersectedObj = it.object;
-				// 	}
-
-				// 	if (!this._helperDragSelected()) {
-				// 		//@ts-ignore
-				// 		var tmpM: MountainLine = it.object.mountain;
-				// 		if (tmpM) {
-				// 			if (tmpM.params.block == true &&
-				// 				_mountain?.params.block == false) return;
-				// 			_mountain = tmpM;
-				// 		}
-				// 	}
-				// }
-
 
 				//@ts-ignore
 				if (it.object.avail && it.object.visible) {
@@ -689,14 +542,6 @@ export default class SunFlyApp extends BaseApp {
 				return true;
 			}
 
-			if (_mountain) {
-				var point = _mountain.getNear(raycaster);
-				if (point) {
-					this.select(point.debugCircle, { avail: false, force: true });
-					return true;
-				}
-			}
-
 			if (!intersectedObj) {
 				if (!this.transformControls?.dragging) {
 					this.select(null);
@@ -707,16 +552,6 @@ export default class SunFlyApp extends BaseApp {
 			this.select(null);
 		}
 		return false;
-	}
-
-	updateGlobalSizeCamera() {
-		// MountainsGUI.setSizeCameraBox(this.orthographicCamera, this.width, this.height);
-		const scaleW = this.width / this.orthographicCamera.zoom;
-		const scaleH = this.height / this.orthographicCamera.zoom;
-		const scaleZ = Math.abs(this.orthographicCamera.near)
-			+ Math.abs(this.orthographicCamera.far)
-
-		MountainsGUI.setSizeCameraBox(scaleW, scaleH, scaleZ);
 	}
 
 	_prevEnable = false
@@ -800,17 +635,8 @@ export default class SunFlyApp extends BaseApp {
 
 	override draw(elapsed, skipAnimation) {
 
-		const simFrame = this._simTimeline?.beginFrame(elapsed, this.delta) ||
-		{
-			elapsed: elapsed,
-			delta: this.delta,
-			warmupSteps: 0,
-			warmupDelta: 0,
-		}
-			;
-		const frameElapsed = simFrame.elapsed;
-		const frameDelta = simFrame.delta;
-		this._simTimeline?.syncUI();
+		const frameElapsed = elapsed;
+		const frameDelta = this.delta;
 
 		const xrInput = this._xrBridge?.update(frameDelta) ?? null;
 		const xrActive = xrInput?.active === true;
@@ -822,7 +648,6 @@ export default class SunFlyApp extends BaseApp {
 			: this.camera;
 		const frameRenderTarget = xrActive ? this.webGLRenderer.getRenderTarget() : null;
 
-		this.updateGlobalSizeCamera();
 		let allowBaseCameraControl = false;
 		if (!this.hasEditor) {
 			this.makeTransformKontrol()
@@ -830,12 +655,6 @@ export default class SunFlyApp extends BaseApp {
 		}
 
 		if (this.randerPass) this.randerPass.camera = this.targetCamera;
-		if (!this.morph_mesh) {
-			if (this._helperDragEnabled()) {
-				MountainsGUI.redraw();
-			}
-			MountainsGUI.draw();
-		}
 
 		this.groupHelpers.visible = options.gui.expanded;
 
@@ -879,19 +698,6 @@ export default class SunFlyApp extends BaseApp {
 			this.hero?.posHero ?? null,
 			this.hero?.getSkyMotionVelocity?.() ?? null,
 		);
-		if (simFrame.warmupSteps > 0 && this.hero && this.morph_mesh && this.grass) {
-			const warmCount = Math.max(0, Math.floor(simFrame.warmupSteps));
-			for (let i = 0; i < warmCount; i++) {
-				const warmTime = Math.max(0, frameElapsed - (warmCount - i) * simFrame.warmupDelta);
-				this.grass.update(
-					this.webGLRenderer,
-					simFrame.warmupDelta,
-					warmTime,
-					this.morph_mesh,
-					this.hero.getGrassInteractionState(),
-				);
-			}
-		}
 		// Для травы передаём стабильные world-данные героя:
 		// позицию контакта и forward самого персонажа, без зависимости от орбиты камеры.
 		this.grass?.update(this.webGLRenderer, frameDelta, frameElapsed, this.morph_mesh, this.hero?.getGrassInteractionState() ?? null);
@@ -905,27 +711,6 @@ export default class SunFlyApp extends BaseApp {
 		this.webGLRenderer.setRenderTarget(frameRenderTarget);
 		this.webGLRenderer.clear();
 
-		// if (this.composer) {
-		// 	// //_______bloom layer	 
-		// 	this.scene.traverse((obj) => {
-		// 		if (obj.userData.bloom == false) obj.visible = false;
-		// 	});
-
-		// 	this.renderer.autoClear = false;
-		// 	this.renderer.clear();
-
-		// 	this.targetCamera.layers.set(1);
-		// 	this.composer.render();
-
-
-		// 	this.scene.traverse((obj) => {
-		// 		if (obj.userData.bloom == false) obj.visible = true;
-		// 	});
-
-		// 	this.targetCamera.layers.set(0);
-		// 	//_______bloom layer
-		// }
-
 		this._xrBridge?.syncRigFromAnchor();
 		const prevComposer = this.composer;
 		if (xrActive) {
@@ -936,28 +721,4 @@ export default class SunFlyApp extends BaseApp {
 		this._syncCloudScreenRuntime();
 
 	}
-}
-
-var exampleRect: Mesh;
-function addTextureRect(textureName = "./assets/example.jpeg"): THREE.Object3D {
-	const mainSize = getChunkMainSize();
-	exampleRect = new Mesh(
-
-		new PlaneGeometry(mainSize, (800 / 1280) * mainSize),
-		new MeshBasicMaterial({
-			// color: 0x004500,
-
-			transparent: true,
-			opacity: options.base.opacity,
-			map: new TextureLoader().load(textureName),
-			//@ts-ignore
-			// map: new THREE.VideoTexture(document.getElementById('video'))
-		})
-	)
-	if (options.base.opacity <= 0.) {
-		exampleRect.visible = false;
-	}
-	exampleRect.position.setZ(-100.);
-
-	return exampleRect;
 }

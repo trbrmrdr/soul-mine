@@ -24,7 +24,7 @@
 - Базовая орбита и collision работают от `visualFocus`, а финальный `camera.lookAt` смотрит в `lookAtFocus`.
 - Старый `cam_curve` скрыт из GUI: base/orbit больше не делает отдельный lerp, чтобы не было двойного сглаживания.
 - `collision_response_t` сглаживает сам collision target через damping-state, чтобы ступеньки поверхности не дёргали camera2 напрямую.
-- Старый `collision_response_curve` скрыт из GUI и сохранён только в конфиге для совместимости.
+- Старый `collision_response_curve` удалён из конфига: response идёт только через damping-state.
 - `collision_adopt_t` работает как линейное время принятия collision-камеры: за это время процент адаптации идёт от `0` до `1`.
 - Добавлен `debug_draw_mode`:
   - `PANEL_ONLY` - только GUI-мониторы.
@@ -141,7 +141,7 @@ User Orbit
 - `zoom_input.pinch_k` - множитель pinch-жеста на touch/iPhone поверх общей sensitivity.
 - `orbit_input.enable / mode / yaw_t / pitch_t` - опциональное сглаживание ручного поворота камеры. `mode=TOUCH_ONLY` включает слой только на iPhone/touch-устройствах, чтобы на Mac можно было оставить прямое управление.
 - `collision_response_t` - скорость реакции самой collision-камеры на новый safe target; хранится как offset от focus, чтобы не тормозить движение героя.
-- `cam_curve` и `collision_response_curve` - legacy-конфиги, сейчас не показываются в GUI и не управляют runtime.
+- `cam_follow_curve` и `collision_response_curve` удалены из конфига: они не управляли runtime; старые ключи в сохранениях игнорируются.
 - `collision_adopt_t` - линейное время принятия safe-орбиты внутренним `orbit anchor`; пользовательские `radius/yaw/pitch` обновляются от anchor только при явном ручном вводе камеры.
 - `jump.enable` - опциональный Jump grip для прыжка. При `enable=false` полностью выключен и не влияет на старую камеру.
 - `jump.follow_k`, `jump.y_max`, `jump.in_t` - группа `Lift`: задаёт, какую часть `focus_gap` по Y камера забирает в jump-offset во время jump-фазы. `focus_gap` - это разница между реальной Y птицы и сглаженным camera focus.
@@ -237,7 +237,7 @@ World-отрисовка:
 3. Настроить `collision_response_t`: большее значение должно гасить секторные скачки поверхности без `response_curve`.
 4. Настроить `collision_adopt_t`: маленькое значение быстрее принимает safe-орбиту, большое значение медленнее принимает её.
 5. Если ray всё ещё ловит лишние холмы, править именно геометрию проверки луча, а не возвращать margin на ray.
-6. После стабилизации вынести world debug draw из `HeroCamera.ts` в отдельный `HeroCameraDebugDraw.ts`.
+6. Сделано: panel-debug (collision debug/diag мониторы + лог) вынесен в `HeroCameraDebugDraw.ts`, trace — в `HeroCameraTrace.ts`, GUI-wiring — в `HeroCameraGui.ts`; world-отрисовка живёт в `HeroCameraDebugRenderer.ts`.
 
 ## Главный принцип
 

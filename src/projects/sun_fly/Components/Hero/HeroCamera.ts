@@ -9,7 +9,7 @@ import {
     Curve4,
     evalCurve,
 } from "../../../../base/tweakpane/MotionCurve";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton, addCustomBezierControl, addMonitorList, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
+import { CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
 import type { HeroCameraMotionState, HeroMotionControlFrame } from "./HeroMotionTypes";
 import {
     HeroCameraCollisionSolver,
@@ -22,79 +22,17 @@ import {
     HeroCameraDebugDrawMode,
 } from "./HeroCameraConfig";
 import {
-    HERO_CAMERA_COLLISION_DIAG_INFO,
-    HERO_CAMERA_COLLISION_DIAG_MONITORS,
-    HERO_CAMERA_COLLISION_MONITORS,
-    HERO_CAMERA_COLLISION_INFO,
-    HERO_CAMERA_FOCUS_GRIP_INFO,
-    HERO_CAMERA_FOCUS_INFO,
-    HERO_CAMERA_FOCUS_MONITORS,
-    HERO_CAMERA_FOCUS_POSITION_INFO,
-    HERO_CAMERA_FOCUS_REACTION_INFO,
-    HERO_CAMERA_FOCUS_SAFETY_INFO,
-    HERO_CAMERA_FOLLOW_INFO,
-    HERO_CAMERA_JUMP_INFO,
-    HERO_CAMERA_ORBIT_INPUT_INFO,
-    HERO_CAMERA_ROOT_INFO,
-    HERO_CAMERA_ZOOM_INPUT_INFO,
-} from "./HeroCameraGuiMeta";
-import {
     HeroCameraDebugFactory,
     HeroCameraDebugRenderer,
     HeroCameraDebugState,
 } from "./HeroCameraDebugRenderer";
+import { initHeroCameraGui } from "./HeroCameraGui";
+import { HeroCameraTrace } from "./HeroCameraTrace";
+import { HeroCameraDebugDraw } from "./HeroCameraDebugDraw";
 
 type HeroCameraGuiContext = {
     getSceneCamera: () => PerspectiveCamera;
     getFocusPoint: () => Vector3;
-};
-
-type HeroCameraFocusTraceSample = {
-    frame: number;
-    t: number;
-    dt: number;
-    raw_y: number;
-    anchor_y: number;
-    visual_y: number;
-    look_y: number;
-    raw_dy: number;
-    anchor_dy: number;
-    visual_dy: number;
-    look_dy: number;
-    self_y: number;
-    world_y: number;
-    raw_total_y: number;
-    reaction_y: number;
-    motion_k: number;
-    anchor_gap_y: number;
-    anchor_deadzone_y: number;
-    auto_deadzone_y: number;
-    motion_deadband_y: number;
-    motion_target_y: number;
-    motion_dir: number;
-    stable_gap_y: number;
-    stable_sleep: number;
-    explicit_k: number;
-    vertical_intent: number;
-    jump_k: number;
-    double_jump_k: number;
-    jump_motion_k: number;
-    dive_k: number;
-    fall_k: number;
-    look_offset_y: number;
-    jump_offset_y: number;
-};
-
-type HeroCameraFocusTraceApi = {
-    enabled: boolean;
-    size: number;
-    latest: () => HeroCameraFocusTraceSample | null;
-    dump: () => HeroCameraFocusTraceSample[];
-    clear: () => void;
-};
-
-type HeroCameraTraceGlobal = typeof globalThis & {
-    __sunFlyCameraTrace?: HeroCameraFocusTraceApi;
 };
 
 export class HeroCamera {
@@ -122,6 +60,7 @@ export class HeroCamera {
     private readonly _visualCameraFocus = new Vector3();
     private readonly _lookAtCameraFocus = new Vector3();
     private readonly _tmpOrbitTarget = new Vector3();
+    private readonly _baseOrbitDesired = new Vector3();
     private readonly _tmpCollisionTarget = new Vector3();
     private readonly _tmpCollisionDesired = new Vector3();
     private readonly _tmpCollisionRawTarget = new Vector3();
@@ -138,7 +77,6 @@ export class HeroCamera {
     private readonly _collisionResponseVelocity = new Vector3();
     private readonly _finalCameraVelocity = new Vector3();
     private readonly _lastFinalCameraTarget = new Vector3();
-    private readonly _tmpDiagViewDir = new Vector3();
     private readonly _debugOrbitOffset = new Vector3();
     private readonly _debugOrbitLastCamera = new Vector3();
     private readonly _lastCameraFocus = new Vector3();
@@ -161,10 +99,6 @@ export class HeroCamera {
     private readonly _prevFocusDebugAnchor = new Vector3();
     private readonly _prevFocusDebugVisual = new Vector3();
     private readonly _prevFocusDebugLook = new Vector3();
-    private readonly _prevTraceCameraPos = new Vector3();
-    private readonly _prevTraceLookAt = new Vector3();
-    private readonly _focusTrace: HeroCameraFocusTraceSample[] = [];
-    private _frameTraceBucket: Record<string, number> | null = null;
     private _focusMotionDir = 0;
     private _focusMotionDirHoldT = 0;
     private _focusMotionTargetY = Number.NaN;
@@ -197,7 +131,6 @@ export class HeroCamera {
         final_jump: 0,
         raw_to_response: 0,
         response_to_final: 0,
-        final_clamp_jump: 0,
         reset: 0,
         response_reset: 0,
         adopt_reset: 0,
@@ -251,27 +184,12 @@ export class HeroCamera {
         fall_k: 0,
         pitch_floor: 0,
     };
-    private readonly _diagPrevRawCollision = new Vector3();
-    private readonly _diagPrevResponseCollision = new Vector3();
-    private readonly _diagPrevFinalCamera = new Vector3();
-    private readonly _diagPrevViewDir = new Vector3();
-    private _diagPrevRawValid = false;
-    private _diagPrevResponseValid = false;
-    private _diagPrevFinalValid = false;
-    private _diagPrevViewDirValid = false;
-    private _collisionDiagResponseReset = 0;
-    private _collisionDiagAdoptReset = 0;
-    private _collisionDiagLastLogAt = 0;
+    private readonly _trace = new HeroCameraTrace(this.conf, this._focusDebug, this._collisionDiag);
+    private readonly _debugDraw = new HeroCameraDebugDraw(this.conf, this._collisionDebug, this._collisionDiag);
     private _hasLastFinalCameraTarget = false;
     private _hasRenderLookAtFocus = false;
     private _hasLastRenderLookAtTarget = false;
     private _hasPrevFocusDebug = false;
-    private _hasPrevFrameTrace = false;
-    private _prevTraceViewPitch = 0;
-    private _focusTraceApi: HeroCameraFocusTraceApi | null = null;
-    private _focusTraceFrame = 0;
-    private _focusTraceEnabled = false;
-    private _focusTraceLastLogAt = 0;
     private _lastScenePerspective: PerspectiveCamera | null = null;
     private _cameraIsDragging = false;
     private _isWheelBound = false;
@@ -369,568 +287,42 @@ export class HeroCamera {
 
     initGUI(rootFolder: FolderApi, context: HeroCameraGuiContext) {
         this._normalizeConfig();
-        const cameraFolder = this._cameraFolder = rootFolder.addFolder({
-            title: "Camera",
-            expanded: false
-        }).on("fold", () => {
-            this.setDebugVisible(this._rootDebugVisible);
-        });
-
-        const onCameraChange = () => {
-            this._normalizeConfig();
-            this.refresh({
-                save: true,
-                focus: context.getFocusPoint(),
-                debugVisible: true,
-            });
-        };
-
-        cameraFolder.addInput(this.conf, "enable").on("change", onCameraChange);
-        addConfigDescriptionList({
-            folder: cameraFolder,
-            expanded: false,
-            items: HERO_CAMERA_ROOT_INFO,
-        });
-        addConfigDebugToggle({
-            folder: cameraFolder,
-            model: this.conf.debug as unknown as Record<string, any>,
-            key: "camera",
-            title: "D",
-            tooltip: "Camera debug preview",
-            onChange: onCameraChange,
-        });
-
-        const followFolder = this._followFolder = cameraFolder.addFolder({
-            title: "Follow",
-            expanded: false,
-        });
-        followFolder.addInput(this.conf, "radius", {
-            min: this.confConst.radiusMin,
-            max: this.confConst.radiusMax,
-            step: 0.01
-        }).on("change", onCameraChange);
-        followFolder.addInput(this.conf, "radius_min", {
-            label: "radius_min",
-            min: this.confConst.radiusMin,
-            max: this.confConst.radiusMax,
-            step: 0.01
-        }).on("change", onCameraChange);
-        followFolder.addInput(this.conf, "radius_max", {
-            label: "radius_max",
-            min: this.confConst.radiusMin,
-            max: this.confConst.radiusMax,
-            step: 0.01
-        }).on("change", onCameraChange);
-        followFolder.addInput(this.conf, "focus_offset", {
-            label: "focus_offset",
-            step: 0.01,
-        }).on("change", onCameraChange);
-        followFolder.addInput(this.conf.param, "yaw", {
-            min: -Math.PI * 2,
-            max: Math.PI * 2,
-            step: 0.001
-        }).on("change", onCameraChange);
-        followFolder.addInput(this.conf.param, "pitch", {
-            min: this.confConst.pitchMin,
-            max: this.confConst.pitchMax,
-            step: 0.001
-        }).on("change", onCameraChange);
-        followFolder.addInput(this.conf, "cam_follow_t", {
-            label: "cam_follow_t",
-            min: 0,
-            max: 3,
-            step: 0.001
-        }).on("change", onCameraChange);
-        followFolder.addInput(this.conf, "look_lock", {
-            label: "look_lock",
-        }).on("change", onCameraChange);
-
-        const zoomInputFolder = followFolder.addFolder({
-            title: "Zoom input",
-            expanded: false,
-        });
-        zoomInputFolder.addInput(this.conf, "zoom_t", {
-            label: "zoom_t",
-            min: 0,
-            max: 2,
-            step: 0.001
-        }).on("change", onCameraChange);
-        zoomInputFolder.addInput(this.conf.zoom_input, "sensitivity", {
-            label: "sensitivity",
-            min: 0,
-            max: 0.5,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        zoomInputFolder.addInput(this.conf.zoom_input, "pinch_k", {
-            label: "pinch_k",
-            min: 0,
-            max: 12,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        addConfigDescriptionList({
-            folder: zoomInputFolder,
-            expanded: false,
-            model: this._zoomInputDebug,
-            monitors: [
-                { key: "radius_target", label: "target", format: (v: number) => Number(v || 0).toFixed(3) },
-                { key: "radius_anchor", label: "anchor", format: (v: number) => Number(v || 0).toFixed(3) },
-                { key: "wheel_step", label: "wheel", format: (v: number) => Number(v || 0).toFixed(3) },
-                { key: "pinch_step", label: "pinch", format: (v: number) => Number(v || 0).toFixed(3) },
-                { key: "touch_device", label: "touch", format: (v: number) => Number(v || 0).toFixed(0) },
-            ],
-            items: HERO_CAMERA_ZOOM_INPUT_INFO,
-        });
-        addConfigDescriptionList({
-            folder: followFolder,
-            expanded: false,
-            items: HERO_CAMERA_FOLLOW_INFO,
-        });
-        const orbitInputFolder = followFolder.addFolder({
-            title: "Orbit input",
-            expanded: false,
-        });
-        orbitInputFolder.addInput(this.conf.orbit_input, "enable", { label: "enable" }).on("change", onCameraChange);
-        orbitInputFolder.addInput(this.conf.orbit_input, "mode", {
-            label: "mode",
-            options: {
-                ALWAYS: "ALWAYS",
-                TOUCH_ONLY: "TOUCH_ONLY",
-                DESKTOP_ONLY: "DESKTOP_ONLY",
-            },
-        }).on("change", onCameraChange);
-        orbitInputFolder.addInput(this.conf.orbit_input, "yaw_t", {
-            label: "yaw_t",
-            min: 0,
-            max: 1,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        orbitInputFolder.addInput(this.conf.orbit_input, "pitch_t", {
-            label: "pitch_t",
-            min: 0,
-            max: 1,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        orbitInputFolder.addInput(this.conf.orbit_input, "yaw_max_speed", {
-            label: "yaw_max_v",
-            min: 0,
-            max: 30,
-            step: 0.01,
-        }).on("change", onCameraChange);
-        orbitInputFolder.addInput(this.conf.orbit_input, "pitch_max_speed", {
-            label: "pitch_max_v",
-            min: 0,
-            max: 30,
-            step: 0.01,
-        }).on("change", onCameraChange);
-        addConfigDescriptionList({
-            folder: orbitInputFolder,
-            expanded: false,
-            model: this._orbitInputDebug,
-            monitors: [
-                { key: "yaw_target", label: "yaw_target", format: (v: number) => Number(v || 0).toFixed(3) },
-                { key: "yaw_anchor", label: "yaw_anchor", format: (v: number) => Number(v || 0).toFixed(3) },
-                { key: "yaw_error", label: "yaw_error", format: (v: number) => Number(v || 0).toFixed(3) },
-                { key: "pitch_target", label: "pitch_target", format: (v: number) => Number(v || 0).toFixed(3) },
-                { key: "pitch_anchor", label: "pitch_anchor", format: (v: number) => Number(v || 0).toFixed(3) },
-                { key: "pitch_error", label: "pitch_error", format: (v: number) => Number(v || 0).toFixed(3) },
-            ],
-            items: HERO_CAMERA_ORBIT_INPUT_INFO,
-        });
-        addConfigDebugToggle({
-            folder: followFolder,
-            model: this.conf.debug as unknown as Record<string, any>,
-            key: "follow",
-            title: "D",
-            tooltip: "Camera follow debug",
-            onChange: onCameraChange,
-        });
-
-        const focusFolder = cameraFolder.addFolder({
-            title: "Focus",
-            expanded: false,
-        });
-        focusFolder.addInput(this.conf.focus, "enable", { label: "enable" }).on("change", onCameraChange);
-        addConfigResetButton({
-            folder: focusFolder,
-            target: this.conf.focus as unknown as Record<string, any>,
-            getDefaults: () => createHeroCameraConfigDefaults().focus as unknown as Record<string, any>,
-            tooltip: "Reset Focus to defaults",
-            onReset: () => {
+        const handles = initHeroCameraGui({
+            rootFolder,
+            conf: this.conf,
+            confConst: this.confConst,
+            zoomInputDebug: this._zoomInputDebug,
+            orbitInputDebug: this._orbitInputDebug,
+            focusDebug: this._focusDebug,
+            jumpCameraDebug: this._jumpCameraDebug,
+            collisionDebug: this._collisionDebug,
+            collisionDiag: this._collisionDiag,
+            onCameraChange: () => {
+                // refresh сам нормализует конфиг перед сохранением
                 this.refresh({
                     save: true,
                     focus: context.getFocusPoint(),
                     debugVisible: true,
                 });
             },
-        });
-
-        const focusPositionFolder = focusFolder.addFolder({
-            title: "Position",
-            expanded: false,
-        });
-        focusPositionFolder.addInput(this.conf.focus, "xz_t", {
-            label: "xz_t",
-            min: 0,
-            max: 1,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        focusPositionFolder.addInput(this.conf.focus, "anchor_enable", {
-            label: "anchor",
-        }).on("change", onCameraChange);
-        focusPositionFolder.addInput(this.conf.focus, "anchor_t", {
-            label: "anchor_t",
-            min: 0,
-            max: 1,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        focusPositionFolder.addInput(this.conf.focus, "stability_enable", {
-            label: "stability",
-        }).on("change", onCameraChange);
-        focusPositionFolder.addInput(this.conf.focus, "stability_px", {
-            label: "stability_px",
-            min: 0,
-            max: 240,
-            step: 1,
-        }).on("change", onCameraChange);
-        addConfigDescriptionList({
-            folder: focusPositionFolder,
-            expanded: false,
-            items: HERO_CAMERA_FOCUS_POSITION_INFO,
-        });
-
-        const focusYFolder = focusFolder.addFolder({
-            title: "Y follow",
-            expanded: false,
-        });
-        focusYFolder.addInput(this.conf.focus, "self_y_t", {
-            label: "self_y_t",
-            min: 0,
-            max: 1.5,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        focusYFolder.addInput(this.conf.focus, "rise_y_t", {
-            label: "rise_y_t",
-            min: 0,
-            max: 2,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        focusYFolder.addInput(this.conf.focus, "fall_y_t", {
-            label: "fall_y_t",
-            min: 0,
-            max: 2,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        focusYFolder.addInput(this.conf.focus, "world_y_t", {
-            label: "world_y_t",
-            min: 0,
-            max: 2,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        focusYFolder.addInput(this.conf.focus, "ground_y_t", {
-            label: "ground_y_t",
-            min: 0,
-            max: 2,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        focusYFolder.addInput(this.conf.focus, "ground_h", {
-            label: "ground_h",
-            min: 0.001,
-            max: 3,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        addConfigDescriptionList({
-            folder: focusYFolder,
-            expanded: false,
-            items: HERO_CAMERA_FOCUS_GRIP_INFO,
-        });
-
-        const focusReactionFolder = focusFolder.addFolder({
-            title: "Reaction",
-            expanded: false,
-        });
-        const focusReactionSignalFolder = focusReactionFolder.addFolder({
-            title: "Signal",
-            expanded: true,
-        });
-        focusReactionSignalFolder.addInput(this.conf.focus, "vertical_deadzone", {
-            label: "vertical_deadzone",
-            min: 0,
-            max: 1,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        focusReactionSignalFolder.addInput(this.conf.focus, "vertical_full_v", {
-            label: "vertical_full_v",
-            min: 0.001,
-            max: 8,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        focusReactionSignalFolder.addInput(this.conf.focus, "vertical_signal_t", {
-            label: "vertical_signal_t",
-            min: 0,
-            max: 1,
-            step: 0.001,
-        }).on("change", onCameraChange);
-
-        const focusReactionFlowFolder = focusReactionFolder.addFolder({
-            title: "Flow",
-            expanded: true,
-        });
-        focusReactionFlowFolder.addInput(this.conf.focus, "vertical_t", {
-            label: "vertical_t",
-            min: 0,
-            max: 2,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        focusReactionFlowFolder.addInput(this.conf.focus, "vertical_hold_t", {
-            label: "vertical_hold_t",
-            min: 0,
-            max: 1,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        focusReactionFlowFolder.addInput(this.conf.focus, "vertical_release_t", {
-            label: "vertical_release_t",
-            min: 0,
-            max: 2,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        this._focusVerticalCurveControl = addCustomBezierControl({
-            folder: focusReactionFlowFolder,
-            model: this.conf.focus as unknown as Record<string, any>,
-            curveKey: "vertical_curve",
-            presetKey: "vertical_curve_preset",
-            labelPreset: "vertical_curve",
-            labelCurve: "vertical_curve4",
-            onChange: onCameraChange,
-        });
-
-        const focusReactionAimFolder = focusReactionFolder.addFolder({
-            title: "Aim",
-            expanded: true,
-        });
-        focusReactionAimFolder.addInput(this.conf.focus, "rise_focus_y", {
-            label: "rise_focus_y",
-            min: -1,
-            max: 1,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        focusReactionAimFolder.addInput(this.conf.focus, "fall_focus_y", {
-            label: "fall_focus_y",
-            min: -1,
-            max: 1,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        addConfigDescriptionList({
-            folder: focusReactionFolder,
-            expanded: false,
-            items: HERO_CAMERA_FOCUS_REACTION_INFO,
-        });
-
-        const focusSafetyFolder = focusFolder.addFolder({
-            title: "Safety",
-            expanded: false,
-        });
-        focusSafetyFolder.addInput(this.conf.focus, "auto_pitch_floor", {
-            label: "auto_pitch_floor",
-        }).on("change", onCameraChange);
-        focusSafetyFolder.addInput(this.conf.focus, "pitch_clearance", {
-            label: "pitch_clearance",
-            min: 0,
-            max: 0.5,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        addConfigDescriptionList({
-            folder: focusSafetyFolder,
-            expanded: false,
-            items: HERO_CAMERA_FOCUS_SAFETY_INFO,
-        });
-        addConfigDescriptionList({
-            folder: focusFolder,
-            expanded: false,
-            items: HERO_CAMERA_FOCUS_INFO,
-            model: this._focusDebug,
-            monitors: HERO_CAMERA_FOCUS_MONITORS,
-        });
-        addConfigDebugToggle({
-            folder: focusFolder,
-            model: this.conf.debug as unknown as Record<string, any>,
-            key: "focus",
-            title: "D",
-            tooltip: "Camera focus debug",
-            onChange: onCameraChange,
-        });
-
-        const jumpFolder = cameraFolder.addFolder({
-            title: "Jump grip",
-            expanded: false,
-        });
-        jumpFolder.addInput(this.conf.jump, "enable", { label: "enable" }).on("change", onCameraChange);
-        const jumpLiftFolder = jumpFolder.addFolder({
-            title: "Lift",
-            expanded: true,
-        });
-        jumpLiftFolder.addInput(this.conf.jump, "follow_k", {
-            label: "follow_k",
-            min: 0,
-            max: 2,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        jumpLiftFolder.addInput(this.conf.jump, "y_max", {
-            label: "y_max",
-            min: 0,
-            max: 1,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        jumpLiftFolder.addInput(this.conf.jump, "in_t", {
-            label: "in_t",
-            min: 0,
-            max: 1,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        const jumpFallFolder = jumpFolder.addFolder({
-            title: "Fall",
-            expanded: true,
-        });
-        jumpFallFolder.addInput(this.conf.jump, "fall_enable", {
-            label: "enable",
-        }).on("change", onCameraChange);
-        jumpFallFolder.addInput(this.conf.jump, "fall_follow_k", {
-            label: "follow_k",
-            min: 0,
-            max: 2,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        jumpFallFolder.addInput(this.conf.jump, "fall_y_max", {
-            label: "y_max",
-            min: 0,
-            max: 1,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        jumpFallFolder.addInput(this.conf.jump, "fall_in_t", {
-            label: "in_t",
-            min: 0,
-            max: 1,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        jumpFallFolder.addInput(this.conf.jump, "fall_return_t", {
-            label: "return_t",
-            min: 0,
-            max: 2,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        const jumpReturnFolder = jumpFolder.addFolder({
-            title: "Return",
-            expanded: true,
-        });
-        jumpReturnFolder.addInput(this.conf.jump, "return_t", {
-            label: "return_t",
-            min: 0,
-            max: 2,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        this._jumpReturnCurveControl = addCustomBezierControl({
-            folder: jumpReturnFolder,
-            model: this.conf.jump as unknown as Record<string, any>,
-            curveKey: "return_curve",
-            presetKey: "return_curve_preset",
-            labelPreset: "return_curve",
-            labelCurve: "return_curve4",
-            onChange: onCameraChange,
-        });
-        jumpReturnFolder.addInput(this.conf.jump, "return_hold_t", {
-            label: "hold_t",
-            min: 0,
-            max: 0.5,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        addConfigDescriptionList({
-            folder: jumpFolder,
-            expanded: false,
-            model: this._jumpCameraDebug,
-            monitors: [
-                { key: "focus_gap", label: "focus_gap", format: (v: number) => Number(v || 0).toFixed(3) },
-                { key: "target_y", label: "target_y", format: (v: number) => Number(v || 0).toFixed(3) },
-                { key: "offset_y", label: "offset_y", format: (v: number) => Number(v || 0).toFixed(3) },
-                { key: "jump_k", label: "jump_k", format: (v: number) => Number(v || 0).toFixed(3) },
-                { key: "fall_k", label: "fall_k", format: (v: number) => Number(v || 0).toFixed(3) },
-                { key: "return_hold", label: "return_hold", format: (v: number) => Number(v || 0).toFixed(3) },
-            ],
-            items: HERO_CAMERA_JUMP_INFO,
-        });
-
-        const cameraCollisionFolder = this._collisionFolder = cameraFolder.addFolder({
-            title: "Collision",
-            expanded: false
-        });
-        cameraCollisionFolder.addInput(this.conf.collision, "enable", { label: "enable" }).on("change", onCameraChange);
-        cameraCollisionFolder.addInput(this.conf.collision, "surface_enable", { label: "surface" }).on("change", onCameraChange);
-        cameraCollisionFolder.addInput(this.conf.collision, "ray_enable", { label: "ray" }).on("change", onCameraChange);
-        cameraCollisionFolder.addInput(this.conf.collision, "collision_response_t", {
-            label: "response_t",
-            min: 0,
-            max: 3,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        cameraCollisionFolder.addInput(this.conf.collision, "collision_adopt_t", {
-            label: "adopt_t",
-            min: 0,
-            max: 5,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        cameraCollisionFolder.addInput(this.conf.collision, "debug_draw_mode", {
-            label: "debug_draw",
-            options: {
-                PANEL_ONLY: "PANEL_ONLY",
-                WORLD_WHEN_CAMERA_OFF: "WORLD_WHEN_CAMERA_OFF",
-                WORLD_ALWAYS: "WORLD_ALWAYS",
+            onCameraFold: () => {
+                this.setDebugVisible(this._rootDebugVisible);
             },
-        }).on("change", onCameraChange);
-        cameraCollisionFolder.addInput(this.conf.collision, "margin", {
-            label: "margin",
-            min: 0.001, max: 2, step: 0.001
-        }).on("change", onCameraChange);
-        cameraCollisionFolder.addInput(this.conf.collision, "raySamples", {
-            label: "raySamples",
-            min: 2, max: 64, step: 1
-        }).on("change", onCameraChange);
-        addConfigDescriptionList({
-            folder: cameraCollisionFolder,
-            expanded: false,
-            items: HERO_CAMERA_COLLISION_INFO,
-            model: this._collisionDebug,
-            monitors: HERO_CAMERA_COLLISION_MONITORS,
         });
-        addConfigDebugToggle({
-            folder: cameraCollisionFolder,
-            model: this.conf.debug as unknown as Record<string, any>,
-            key: "collision",
-            title: "D",
-            tooltip: "Camera collision debug",
-            onChange: onCameraChange,
-        });
+        this._cameraFolder = handles.cameraFolder;
+        this._followFolder = handles.followFolder;
+        this._collisionFolder = handles.collisionFolder;
+        this._collisionDiagFolder = handles.collisionDiagFolder;
+        this._focusVerticalCurveControl = handles.focusVerticalCurveControl;
+        this._jumpReturnCurveControl = handles.jumpReturnCurveControl;
+        this._syncDiagFolderVisibility();
+    }
 
-        const collisionDiagFolder = this._collisionDiagFolder = cameraCollisionFolder.addFolder({
-            title: "Diagnostics",
-            expanded: false,
-        });
-        collisionDiagFolder.addInput(this.conf.collision, "diag_enable", { label: "enable" }).on("change", onCameraChange);
-        collisionDiagFolder.addInput(this.conf.collision, "diag_log", { label: "log" }).on("change", onCameraChange);
-        collisionDiagFolder.addInput(this.conf.collision, "diag_threshold", {
-            label: "threshold",
-            min: 0.001,
-            max: 1,
-            step: 0.001,
-        }).on("change", onCameraChange);
-        addConfigDescriptionList({
-            folder: collisionDiagFolder,
-            expanded: false,
-            items: HERO_CAMERA_COLLISION_DIAG_INFO,
-        });
-        addMonitorList({
-            folder: collisionDiagFolder,
-            model: this._collisionDiag,
-            items: HERO_CAMERA_COLLISION_DIAG_MONITORS,
-        });
-
+    // Diagnostics — служебная панель: видна только при включённом collision debug.
+    private _syncDiagFolderVisibility() {
+        if (this._collisionDiagFolder) {
+            this._collisionDiagFolder.hidden = this.conf.debug.collision !== true;
+        }
     }
 
     refresh({
@@ -947,6 +339,7 @@ export class HeroCamera {
         this._normalizeConfig();
         this._focusVerticalCurveControl?.sync();
         this._jumpReturnCurveControl?.sync();
+        this._syncDiagFolderVisibility();
 
         if (save) {
             this._saveConfig();
@@ -990,8 +383,6 @@ export class HeroCamera {
                 finalCamera: previewFinal,
                 groundMinY: null,
                 groundClampPoint: null,
-                occlusionMinY: null,
-                occlusionCameraPoint: null,
                 hasGroundClamp: false,
                 hasRayCollision: false,
                 collisionEnabled: this.conf.collision.enable,
@@ -1730,437 +1121,7 @@ export class HeroCamera {
         this._prevFocusDebugVisual.copy(visualFocus);
         this._prevFocusDebugLook.copy(lookAtFocus);
         this._hasPrevFocusDebug = true;
-        this._updateFocusTrace(delta, rawDy, anchorDy, visualDy, lookDy, rawTotalY, reactionY);
-    }
-
-    private _updateFocusTrace(
-        delta: number,
-        rawDy: number,
-        anchorDy: number,
-        visualDy: number,
-        lookDy: number,
-        rawTotalY: number,
-        reactionY: number,
-    ) {
-        const enabled = this._isCameraTraceEnabled();
-        if (!enabled) {
-            this._disableFocusTrace();
-            return;
-        }
-
-        this._installFocusTraceApi();
-        const limit = 600;
-        const t = typeof performance !== "undefined" ? performance.now() : Date.now();
-        const sample: HeroCameraFocusTraceSample = {
-            frame: this._focusTraceFrame,
-            t: Number(t.toFixed(2)),
-            dt: Number(Math.max(0, delta).toFixed(5)),
-            raw_y: this._focusDebug.raw_y,
-            anchor_y: this._focusDebug.anchor_y,
-            visual_y: this._focusDebug.visual_y,
-            look_y: this._focusDebug.look_y,
-            raw_dy: Number(rawDy.toFixed(5)),
-            anchor_dy: Number(anchorDy.toFixed(5)),
-            visual_dy: Number(visualDy.toFixed(5)),
-            look_dy: Number(lookDy.toFixed(5)),
-            self_y: this._focusDebug.self_y,
-            world_y: this._focusDebug.world_y,
-            raw_total_y: Number(rawTotalY.toFixed(4)),
-            reaction_y: Number(reactionY.toFixed(4)),
-            motion_k: this._focusDebug.motion_k,
-            anchor_gap_y: this._focusDebug.anchor_gap_y,
-            anchor_deadzone_y: this._focusDebug.anchor_deadzone_y,
-            auto_deadzone_y: this._focusDebug.auto_deadzone_y,
-            motion_deadband_y: this._focusDebug.motion_deadband_y,
-            motion_target_y: this._focusDebug.motion_target_y,
-            motion_dir: this._focusDebug.motion_dir,
-            stable_gap_y: this._focusDebug.stable_gap_y,
-            stable_sleep: this._focusDebug.stable_sleep,
-            explicit_k: this._focusDebug.explicit_k,
-            vertical_intent: this._focusDebug.vertical_intent,
-            jump_k: this._focusDebug.jump_k,
-            double_jump_k: this._focusDebug.double_jump_k,
-            jump_motion_k: this._focusDebug.jump_motion_k,
-            dive_k: this._focusDebug.dive_k,
-            fall_k: this._focusDebug.fall_k,
-            look_offset_y: this._focusDebug.look_y_offset,
-            jump_offset_y: Number(this._jumpRigOffsetY.toFixed(4)),
-        };
-
-        if (this._focusTrace.length < limit) {
-            this._focusTrace.push(sample);
-        } else {
-            this._focusTrace[this._focusTraceFrame % limit] = sample;
-        }
-        this._focusTraceFrame += 1;
-        this._focusTraceEnabled = true;
-        if (this._focusTraceApi) {
-            this._focusTraceApi.enabled = true;
-            this._focusTraceApi.size = this._focusTrace.length;
-        }
-    }
-
-    private _isCameraTraceEnabled() {
-        return this._isCameraTraceUrlEnabled()
-            || this.conf.debug.camera === true
-            || this.conf.debug.follow === true
-            || this.conf.debug.focus === true
-            || this.conf.collision.diag_enable === true;
-    }
-
-    private _isCameraTraceUrlEnabled() {
-        if (typeof window === "undefined") return false;
-        const query = window.location?.search ?? "";
-        return query.includes("cameraTrace=1") || query.includes("camera_trace=1");
-    }
-
-    private _installFocusTraceApi() {
-        if (this._focusTraceApi) return;
-
-        this._focusTraceApi = {
-            enabled: false,
-            size: 0,
-            latest: () => this._getFocusTraceDump().at(-1) ?? null,
-            dump: () => this._getFocusTraceDump(),
-            clear: () => this._clearFocusTrace(),
-        };
-        (globalThis as HeroCameraTraceGlobal).__sunFlyCameraTrace = this._focusTraceApi;
-    }
-
-    private _getFocusTraceDump() {
-        const limit = this._focusTrace.length;
-        if (limit <= 0 || this._focusTraceFrame <= limit) {
-            return this._focusTrace.slice();
-        }
-        const start = this._focusTraceFrame % limit;
-        return this._focusTrace.slice(start).concat(this._focusTrace.slice(0, start));
-    }
-
-    private _clearFocusTrace() {
-        this._focusTrace.length = 0;
-        this._focusTraceFrame = 0;
-        if (this._focusTraceApi) {
-            this._focusTraceApi.size = 0;
-        }
-    }
-
-    private _disableFocusTrace() {
-        if (!this._focusTraceEnabled) return;
-        this._clearFocusTrace();
-        this._focusTraceEnabled = false;
-        if (this._focusTraceApi) {
-            this._focusTraceApi.enabled = false;
-        }
-    }
-
-    private _updateCameraFrameTrace(renderCameraPos: Vector3, renderLookAt: Vector3, delta: number) {
-        if (!this._isCameraTraceEnabled()) {
-            this._hasPrevFrameTrace = false;
-            this._focusTraceLastLogAt = 0;
-            this._frameTraceBucket = null;
-            return;
-        }
-
-        const cameraDy = this._hasPrevFrameTrace ? renderCameraPos.y - this._prevTraceCameraPos.y : 0;
-        const renderLookDy = this._hasPrevFrameTrace ? renderLookAt.y - this._prevTraceLookAt.y : 0;
-        const viewDir = this._tmpDiagViewDir.copy(renderLookAt).sub(renderCameraPos);
-        const viewLen = Math.max(0.000001, viewDir.length());
-        const viewPitch = MathUtils.radToDeg(Math.asin(MathUtils.clamp(viewDir.y / viewLen, -1, 1)));
-        const viewPitchDy = this._hasPrevFrameTrace ? viewPitch - this._prevTraceViewPitch : 0;
-        const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-        const sample: Record<string, number> = {
-            dt: Math.max(0, delta),
-            raw_y: this._focusDebug.raw_y,
-            anchor_y: this._focusDebug.anchor_y,
-            visual_y: this._focusDebug.visual_y,
-            look_y: this._focusDebug.look_y,
-            render_look_y: renderLookAt.y,
-            camera_y: renderCameraPos.y,
-            raw_dy: this._focusDebug.raw_dy,
-            anchor_dy: this._focusDebug.anchor_dy,
-            visual_dy: this._focusDebug.visual_dy,
-            look_dy: this._focusDebug.look_dy,
-            render_look_dy: renderLookDy,
-            camera_dy: cameraDy,
-            view_pitch: viewPitch,
-            view_pitch_dy: viewPitchDy,
-            radius: renderCameraPos.distanceTo(renderLookAt),
-            self_y: this._focusDebug.self_y,
-            world_y: this._focusDebug.world_y,
-            raw_motion_y: this._focusDebug.motion_raw_y,
-            reaction_y: this._focusDebug.reaction_y,
-            motion_k: this._focusDebug.motion_k,
-            anchor_gap_y: this._focusDebug.anchor_gap_y,
-            anchor_deadzone_y: this._focusDebug.anchor_deadzone_y,
-            auto_deadzone_y: this._focusDebug.auto_deadzone_y,
-            motion_deadband_y: this._focusDebug.motion_deadband_y,
-            motion_target_y: this._focusDebug.motion_target_y,
-            motion_dir: this._focusDebug.motion_dir,
-            stable_gap_y: this._focusDebug.stable_gap_y,
-            stable_sleep: this._focusDebug.stable_sleep,
-            explicit_k: this._focusDebug.explicit_k,
-            vertical_intent: this._focusDebug.vertical_intent,
-            jump_k: this._focusDebug.jump_k,
-            double_jump_k: this._focusDebug.double_jump_k,
-            jump_motion_k: this._focusDebug.jump_motion_k,
-            dive_k: this._focusDebug.dive_k,
-            fall_k: this._focusDebug.fall_k,
-            look_offset_y: this._focusDebug.look_y_offset,
-            jump_offset_y: this._jumpRigOffsetY,
-            final_v: this._collisionDiag.final_v,
-            target_step: this._collisionDiag.target_step,
-            final_dist: this._collisionDiag.final_dist,
-            look_target_step: this._collisionDiag.look_target_step,
-            look_step: this._collisionDiag.look_step,
-            look_dist: this._collisionDiag.look_dist,
-            constrained: this._collisionDiag.constrained,
-            ground_c: this._collisionDiag.ground_c,
-            ray_c: this._collisionDiag.ray_c,
-        };
-
-        this._accumulateCameraFrameTrace(now, sample);
-
-        this._prevTraceCameraPos.copy(renderCameraPos);
-        this._prevTraceLookAt.copy(renderLookAt);
-        this._prevTraceViewPitch = viewPitch;
-        this._hasPrevFrameTrace = true;
-    }
-
-    private _accumulateCameraFrameTrace(now: number, sample: Record<string, number>) {
-        const rangeKeys = [
-            "raw_y",
-            "anchor_y",
-            "visual_y",
-            "look_y",
-            "motion_target_y",
-            "render_look_y",
-            "camera_y",
-            "view_pitch",
-            "radius",
-            "final_v",
-            "target_step",
-            "final_dist",
-            "look_target_step",
-            "look_step",
-            "look_dist",
-        ];
-        const absKeys = [
-            "raw_dy",
-            "anchor_dy",
-            "visual_dy",
-            "look_dy",
-            "render_look_dy",
-            "camera_dy",
-            "view_pitch_dy",
-            "self_y",
-            "world_y",
-            "raw_motion_y",
-            "reaction_y",
-            "anchor_gap_y",
-            "anchor_deadzone_y",
-            "auto_deadzone_y",
-            "motion_deadband_y",
-            "motion_dir",
-            "stable_gap_y",
-            "stable_sleep",
-            "explicit_k",
-            "vertical_intent",
-            "jump_k",
-            "double_jump_k",
-            "jump_motion_k",
-            "dive_k",
-            "fall_k",
-        ];
-        const flipKeys = [
-            "raw_dy",
-            "anchor_dy",
-            "visual_dy",
-            "look_dy",
-            "render_look_dy",
-            "camera_dy",
-            "view_pitch_dy",
-        ];
-        const flipEpsilon: Record<string, number> = {
-            raw_dy: 0.00004,
-            anchor_dy: 0.00004,
-            visual_dy: 0.00004,
-            look_dy: 0.00004,
-            render_look_dy: 0.00004,
-            camera_dy: 0.00004,
-            view_pitch_dy: 0.003,
-        };
-
-        if (!this._frameTraceBucket) {
-            const bucket: Record<string, number> = {
-                started_at: now,
-                count: 0,
-                constrained_frames: 0,
-                ground_frames: 0,
-                ray_frames: 0,
-            };
-            for (const key of rangeKeys) {
-                bucket[`${key}_min`] = sample[key];
-                bucket[`${key}_max`] = sample[key];
-            }
-            for (const key of absKeys) {
-                bucket[`${key}_abs_max`] = 0;
-            }
-            for (const key of flipKeys) {
-                bucket[`${key}_sign`] = 0;
-                bucket[`${key}_flips`] = 0;
-            }
-            this._frameTraceBucket = bucket;
-            this._focusTraceLastLogAt = now;
-        }
-
-        const bucket = this._frameTraceBucket;
-        bucket.count += 1;
-        bucket.constrained_frames += sample.constrained > 0 ? 1 : 0;
-        bucket.ground_frames += sample.ground_c > 0 ? 1 : 0;
-        bucket.ray_frames += sample.ray_c > 0 ? 1 : 0;
-        for (const key of rangeKeys) {
-            bucket[`${key}_min`] = Math.min(bucket[`${key}_min`], sample[key]);
-            bucket[`${key}_max`] = Math.max(bucket[`${key}_max`], sample[key]);
-        }
-        for (const key of absKeys) {
-            bucket[`${key}_abs_max`] = Math.max(bucket[`${key}_abs_max`], Math.abs(sample[key]));
-        }
-        for (const key of flipKeys) {
-            const absValue = Math.abs(sample[key]);
-            const sign = absValue > (flipEpsilon[key] ?? 0.00004) ? Math.sign(sample[key]) : 0;
-            if (sign !== 0) {
-                const lastSign = bucket[`${key}_sign`];
-                if (lastSign !== 0 && lastSign !== sign) {
-                    bucket[`${key}_flips`] += 1;
-                }
-                bucket[`${key}_sign`] = sign;
-            }
-        }
-
-        const elapsed = now - bucket.started_at;
-        if (elapsed >= 500) {
-            this._focusTraceLastLogAt = now;
-            const tracePayload = {
-                period_ms: Number(elapsed.toFixed(1)),
-                frames: bucket.count,
-                dt: Number(sample.dt.toFixed(5)),
-                raw_y: this._focusDebug.raw_y,
-                anchor_y: this._focusDebug.anchor_y,
-                visual_y: this._focusDebug.visual_y,
-                look_y: this._focusDebug.look_y,
-                render_look_y: Number(sample.render_look_y.toFixed(4)),
-                camera_y: Number(sample.camera_y.toFixed(4)),
-                raw_dy: this._focusDebug.raw_dy,
-                anchor_dy: this._focusDebug.anchor_dy,
-                visual_dy: this._focusDebug.visual_dy,
-                look_dy: this._focusDebug.look_dy,
-                render_look_dy: Number(sample.render_look_dy.toFixed(5)),
-                camera_dy: Number(sample.camera_dy.toFixed(5)),
-                focus_d: this._focusDebug.focus_d,
-                view_pitch: Number(sample.view_pitch.toFixed(3)),
-                radius: Number(sample.radius.toFixed(4)),
-                ranges: {
-                    raw_y: this._traceRange(bucket, "raw_y", 5),
-                    anchor_y: this._traceRange(bucket, "anchor_y", 5),
-                    visual_y: this._traceRange(bucket, "visual_y", 5),
-                    look_y: this._traceRange(bucket, "look_y", 5),
-                    motion_target_y: this._traceRange(bucket, "motion_target_y", 5),
-                    render_look_y: this._traceRange(bucket, "render_look_y", 5),
-                    camera_y: this._traceRange(bucket, "camera_y", 5),
-                    view_pitch: this._traceRange(bucket, "view_pitch", 4),
-                    radius: this._traceRange(bucket, "radius", 5),
-                },
-                peaks: {
-                    raw_dy: this._traceRound(bucket.raw_dy_abs_max, 5),
-                    anchor_dy: this._traceRound(bucket.anchor_dy_abs_max, 5),
-                    visual_dy: this._traceRound(bucket.visual_dy_abs_max, 5),
-                    look_dy: this._traceRound(bucket.look_dy_abs_max, 5),
-                    render_look_dy: this._traceRound(bucket.render_look_dy_abs_max, 5),
-                    camera_dy: this._traceRound(bucket.camera_dy_abs_max, 5),
-                    view_pitch_dy: this._traceRound(bucket.view_pitch_dy_abs_max, 4),
-                    final_v: this._traceRound(bucket.final_v_max, 4),
-                    target_step: this._traceRound(bucket.target_step_max, 5),
-                    final_dist: this._traceRound(bucket.final_dist_max, 5),
-                    look_step: this._traceRound(bucket.look_step_max, 5),
-                    look_target_step: this._traceRound(bucket.look_target_step_max, 5),
-                    look_dist: this._traceRound(bucket.look_dist_max, 5),
-                    self_y: this._traceRound(bucket.self_y_abs_max, 4),
-                    world_y: this._traceRound(bucket.world_y_abs_max, 4),
-                    raw_motion_y: this._traceRound(bucket.raw_motion_y_abs_max, 4),
-                    reaction_y: this._traceRound(bucket.reaction_y_abs_max, 4),
-                    anchor_gap_y: this._traceRound(bucket.anchor_gap_y_abs_max, 5),
-                    anchor_deadzone_y: this._traceRound(bucket.anchor_deadzone_y_abs_max, 5),
-                    auto_deadzone_y: this._traceRound(bucket.auto_deadzone_y_abs_max, 5),
-                    motion_deadband_y: this._traceRound(bucket.motion_deadband_y_abs_max, 5),
-                    motion_dir: this._traceRound(bucket.motion_dir_abs_max, 0),
-                    stable_gap_y: this._traceRound(bucket.stable_gap_y_abs_max, 5),
-                    stable_sleep: this._traceRound(bucket.stable_sleep_abs_max, 0),
-                    explicit_k: this._traceRound(bucket.explicit_k_abs_max, 4),
-                    vertical_intent: this._traceRound(bucket.vertical_intent_abs_max, 4),
-                    jump_k: this._traceRound(bucket.jump_k_abs_max, 4),
-                    double_jump_k: this._traceRound(bucket.double_jump_k_abs_max, 4),
-                    jump_motion_k: this._traceRound(bucket.jump_motion_k_abs_max, 4),
-                    dive_k: this._traceRound(bucket.dive_k_abs_max, 4),
-                    fall_k: this._traceRound(bucket.fall_k_abs_max, 4),
-                },
-                flips: {
-                    raw_dy: bucket.raw_dy_flips,
-                    anchor_dy: bucket.anchor_dy_flips,
-                    visual_dy: bucket.visual_dy_flips,
-                    look_dy: bucket.look_dy_flips,
-                    render_look_dy: bucket.render_look_dy_flips,
-                    camera_dy: bucket.camera_dy_flips,
-                    view_pitch_dy: bucket.view_pitch_dy_flips,
-                },
-                self_y: this._focusDebug.self_y,
-                world_y: this._focusDebug.world_y,
-                raw_motion_y: this._focusDebug.motion_raw_y,
-                reaction_y: this._focusDebug.reaction_y,
-                motion_k: this._focusDebug.motion_k,
-                anchor_gap_y: this._focusDebug.anchor_gap_y,
-                anchor_deadzone_y: this._focusDebug.anchor_deadzone_y,
-                auto_deadzone_y: this._focusDebug.auto_deadzone_y,
-                stable_gap_y: this._focusDebug.stable_gap_y,
-                stable_sleep: this._focusDebug.stable_sleep,
-                explicit_k: this._focusDebug.explicit_k,
-                vertical_intent: this._focusDebug.vertical_intent,
-                jump_k: this._focusDebug.jump_k,
-                double_jump_k: this._focusDebug.double_jump_k,
-                jump_motion_k: this._focusDebug.jump_motion_k,
-                dive_k: this._focusDebug.dive_k,
-                fall_k: this._focusDebug.fall_k,
-                y_t: this._focusDebug.y_t,
-                ground_k: this._focusDebug.ground_k,
-                look_offset_y: this._focusDebug.look_y_offset,
-                jump_offset_y: Number(sample.jump_offset_y.toFixed(4)),
-                final_v: this._collisionDiag.final_v,
-                target_step: this._collisionDiag.target_step,
-                final_dist: this._collisionDiag.final_dist,
-                look_target_step: this._collisionDiag.look_target_step,
-                look_step: this._collisionDiag.look_step,
-                look_dist: this._collisionDiag.look_dist,
-                constrained: this._collisionDiag.constrained,
-                ground_c: this._collisionDiag.ground_c,
-                ray_c: this._collisionDiag.ray_c,
-                constrained_frames: bucket.constrained_frames,
-                ground_frames: bucket.ground_frames,
-                ray_frames: bucket.ray_frames,
-            };
-            const traceJson = JSON.stringify(tracePayload);
-            if (typeof document !== "undefined") {
-                document.documentElement.dataset.sunFlyCameraTrace = traceJson;
-            }
-            console.info("[HeroCamera][focus_trace]", traceJson);
-            this._frameTraceBucket = null;
-        }
-    }
-
-    private _traceRange(bucket: Record<string, number>, key: string, digits: number) {
-        return this._traceRound(bucket[`${key}_max`] - bucket[`${key}_min`], digits);
-    }
-
-    private _traceRound(value: number, digits: number) {
-        return Number(value.toFixed(digits));
+        this._trace.updateFocusTrace(delta, rawDy, anchorDy, visualDy, lookDy, rawTotalY, reactionY, this._jumpRigOffsetY);
     }
 
     // Collision/adopt меняет runtime anchor, а не пользовательский conf.
@@ -2225,11 +1186,13 @@ export class HeroCamera {
     private _calcOrbitAnchorCameraPos(focus: Vector3) {
         this._ensureOrbitAnchor();
         const radius = this._clampRadiusValue(this._orbitAnchorRadius);
+        // Результат живёт весь update() как baseOrbitDesired — свой буфер, не скратч солвера
         return this._collisionSolver.calcOrbitCameraPos(
             focus,
             this._orbitAnchorPitch,
             this._orbitAnchorYaw,
             radius,
+            this._baseOrbitDesired,
         );
     }
 
@@ -2598,14 +1561,10 @@ export class HeroCamera {
         const orbitTarget = this._tmpOrbitTarget.copy(this.orbitPosPhys);
 
         let groundMinY: number | null = null;
-        let groundClampPoint: Vector3 | null = null;
-        let occlusionMinY: number | null = null;
-        let occlusionCameraPoint: Vector3 | null = null;
         let hasGroundClamp = false;
         let hasRayCollision = false;
         let collisionConstrained = false;
         let collisionLift = 0;
-        let finalClampJump = 0;
         const collisionDebugExpanded = this._isCollisionDebugVisible();
         let camera1 = orbitTarget;
         let rayLiftCamera: Vector3 | null = null;
@@ -2651,9 +1610,6 @@ export class HeroCamera {
             groundMinY = this._getGroundMinY(mesh, collisionTarget);
             orbitTarget.copy(collisionTarget);
             collisionLift = hasGroundClamp ? Math.max(0, groundTarget.y - this.orbitPosPhys.y) : 0;
-            groundClampPoint = new Vector3(collisionTarget.x, groundMinY, collisionTarget.z);
-            occlusionMinY = null;
-            occlusionCameraPoint = null;
             if (constrained) {
                 const adoptFrom = baseOrbitConstrained ? baseOrbitDesired : this.orbitPosPhys;
                 const adoptTarget = baseOrbitConstrained
@@ -2685,9 +1641,9 @@ export class HeroCamera {
         // чтобы оба конца view-вектора двигались одним таймингом и вертикальное
         // движение героя не превращалось в pitch-клевок.
         renderLookAt.y += this._getLookFlowLagY();
-        this._updateCameraFrameTrace(renderCameraPos, renderLookAt, delta);
+        this._trace.updateFrameTrace(renderCameraPos, renderLookAt, delta, this._jumpRigOffsetY);
         this.pos.copy(renderCameraPos);
-        this._updateCollisionDebug({
+        this._debugDraw.updateCollisionDebug({
             focus: cameraFocus,
             camera0: baseOrbitDesired,
             camera1,
@@ -2700,47 +1656,54 @@ export class HeroCamera {
             collisionOrbit: baseOrbitTarget,
             baseDesired: baseOrbitDesired,
             collisionLift,
+            collisionMargin: this._getCollisionMargin(),
         });
-        this._updateCollisionDiag({
+        this._debugDraw.updateCollisionDiag({
             focus: renderLookAt,
             rawTarget: rawCollisionTarget,
             responseTarget: camera2,
             finalCamera: renderCameraPos,
-            finalClampJump,
             constrained: collisionConstrained,
             solverConstrained: baseOrbitConstrained || hasGroundClamp || hasRayCollision,
             baseOrbitConstrained,
             hasGroundClamp,
             hasRayCollision,
+            constraintHoldT: this._collisionConstraintHoldT,
         });
 
-        this._syncDebugPreview({
-            rawFocus: rawCameraFocus.clone(),
-            visualFocus: cameraFocus.clone(),
-            lookAtFocus: renderLookAt.clone(),
-            focus: cameraFocus.clone(),
-            camera0: baseOrbitDesired.clone(),
-            camera1: camera1.clone(),
-            rayLiftCamera: rayLiftCamera?.clone() ?? null,
-            rayRawCamera: rayRawCamera.clone(),
-            camera2: camera2.clone(),
-            baseDesired: baseOrbitDesired.clone(),
-            collisionOrbit: baseOrbitTarget.clone(),
-            orbitFollow: this.orbitPosPhys.clone(),
-            finalCamera: renderCameraPos.clone(),
-            groundMinY,
-            groundClampPoint,
-            occlusionMinY,
-            occlusionCameraPoint,
-            hasGroundClamp,
-            hasRayCollision,
-            collisionEnabled: this.conf.collision.enable,
-            samples: this._collisionSolver.samples,
-            sceneCamera: camera,
-            motionSelf: (motionState?.selfVelocity ?? new Vector3()).clone(),
-            motionWorld: (motionState?.worldVelocity ?? new Vector3()).clone(),
-            motionTotal: (motionState?.totalVelocity ?? new Vector3()).clone(),
-        }, this._isDebugVisible(debugVisible));
+        // Debug-preview state с клонами строится только при видимом debug:
+        // в обычном runtime это убирает ~20 аллокаций Vector3 каждый кадр.
+        if (this._isDebugVisible(debugVisible)) {
+            this._syncDebugPreview({
+                rawFocus: rawCameraFocus.clone(),
+                visualFocus: cameraFocus.clone(),
+                lookAtFocus: renderLookAt.clone(),
+                focus: cameraFocus.clone(),
+                camera0: baseOrbitDesired.clone(),
+                camera1: camera1.clone(),
+                rayLiftCamera: rayLiftCamera?.clone() ?? null,
+                rayRawCamera: rayRawCamera.clone(),
+                camera2: camera2.clone(),
+                baseDesired: baseOrbitDesired.clone(),
+                collisionOrbit: baseOrbitTarget.clone(),
+                orbitFollow: this.orbitPosPhys.clone(),
+                finalCamera: renderCameraPos.clone(),
+                groundMinY,
+                groundClampPoint: groundMinY !== null
+                    ? new Vector3(camera2.x, groundMinY, camera2.z)
+                    : null,
+                hasGroundClamp,
+                hasRayCollision,
+                collisionEnabled: this.conf.collision.enable,
+                samples: this._collisionSolver.samples,
+                sceneCamera: camera,
+                motionSelf: (motionState?.selfVelocity ?? new Vector3()).clone(),
+                motionWorld: (motionState?.worldVelocity ?? new Vector3()).clone(),
+                motionTotal: (motionState?.totalVelocity ?? new Vector3()).clone(),
+            }, true);
+        } else {
+            this._debugRenderer.setVisible(false);
+        }
 
         if (!this.conf.enable) {
             if (this._isDebugVisible(debugVisible)) {
@@ -3215,7 +2178,7 @@ export class HeroCamera {
 
     private _resetCollisionResponseState() {
         if (this._collisionResponseActive) {
-            this._collisionDiagResponseReset = 1;
+            this._debugDraw.markResponseReset();
         }
         this._collisionResponseActive = false;
         this._collisionResponseIdleT = 0;
@@ -3280,7 +2243,7 @@ export class HeroCamera {
 
     private _resetCollisionAdoptState() {
         if (this._collisionAdoptActive) {
-            this._collisionDiagAdoptReset = 1;
+            this._debugDraw.markAdoptReset();
         }
         this._collisionAdoptActive = false;
         this._collisionAdoptElapsed = 0;
@@ -3335,223 +2298,6 @@ export class HeroCamera {
         this._resetCollisionAdoptState();
         this._collisionConstraintHoldT = 0;
         this._wasCollisionTargetConstrained = false;
-    }
-
-    private _updateCollisionDebug({
-        focus,
-        camera0,
-        camera1,
-        rayLiftCamera,
-        rayRawCamera,
-        camera2,
-        cameraPos,
-        groundMinY,
-        requiredMinY,
-        collisionOrbit,
-        baseDesired,
-        collisionLift,
-    }: {
-        focus: Vector3;
-        camera0: Vector3;
-        camera1: Vector3;
-        rayLiftCamera: Vector3 | null;
-        rayRawCamera: Vector3;
-        camera2: Vector3;
-        cameraPos: Vector3;
-        groundMinY: number | null;
-        requiredMinY: number | null;
-        collisionOrbit: Vector3;
-        baseDesired: Vector3;
-        collisionLift: number;
-    }) {
-        const camY = cameraPos.y;
-        const safeGroundY = groundMinY != null
-            ? groundMinY - this._getCollisionMargin()
-            : camY;
-        this._collisionDebug.cam_y = Number(camY.toFixed(4));
-        this._collisionDebug.ground_y = Number(safeGroundY.toFixed(4));
-        this._collisionDebug.ground_gap = Number((camY - safeGroundY).toFixed(4));
-        this._collisionDebug.required_min_y = Number((requiredMinY ?? camY).toFixed(4));
-        this._collisionDebug.base_lift = Number(Math.max(0, collisionOrbit.y - baseDesired.y).toFixed(4));
-        this._collisionDebug.collision_lift = Number(Math.max(0, collisionLift).toFixed(4));
-        this._collisionDebug.r0 = Number(camera0.distanceTo(focus).toFixed(4));
-        this._collisionDebug.r1 = Number(camera1.distanceTo(focus).toFixed(4));
-        this._collisionDebug.r_lift = Number((rayLiftCamera?.distanceTo(focus) ?? 0).toFixed(4));
-        this._collisionDebug.r_ray = Number(rayRawCamera.distanceTo(focus).toFixed(4));
-        this._collisionDebug.r2 = Number(camera2.distanceTo(focus).toFixed(4));
-    }
-
-    private _updateCollisionDiag({
-        focus,
-        rawTarget,
-        responseTarget,
-        finalCamera,
-        finalClampJump,
-        constrained,
-        solverConstrained,
-        baseOrbitConstrained,
-        hasGroundClamp,
-        hasRayCollision,
-    }: {
-        focus: Vector3;
-        rawTarget: Vector3;
-        responseTarget: Vector3;
-        finalCamera: Vector3;
-        finalClampJump: number;
-        constrained: boolean;
-        solverConstrained: boolean;
-        baseOrbitConstrained: boolean;
-        hasGroundClamp: boolean;
-        hasRayCollision: boolean;
-    }) {
-        if (!this.conf.collision.diag_enable) {
-            if (
-                this._diagPrevRawValid ||
-                this._diagPrevResponseValid ||
-                this._diagPrevFinalValid ||
-                this._diagPrevViewDirValid ||
-                this._collisionDiag.reset !== 0 ||
-                this._collisionDiag.view_angle !== 0 ||
-                this._collisionDiag.raw_jump !== 0 ||
-                this._collisionDiag.response_jump !== 0 ||
-                this._collisionDiag.final_jump !== 0 ||
-                this._collisionDiag.final_clamp_jump !== 0 ||
-                this._collisionDiag.final_v !== 0 ||
-                this._collisionDiag.target_step !== 0 ||
-                this._collisionDiag.final_dist !== 0 ||
-                this._collisionDiag.look_target_step !== 0 ||
-                this._collisionDiag.look_step !== 0 ||
-                this._collisionDiag.look_dist !== 0
-            ) {
-                this._resetCollisionDiagState();
-            }
-            return;
-        }
-
-        const rawJump = this._diagPrevRawValid
-            ? rawTarget.distanceTo(this._diagPrevRawCollision)
-            : 0;
-        const responseJump = this._diagPrevResponseValid
-            ? responseTarget.distanceTo(this._diagPrevResponseCollision)
-            : 0;
-        const finalJump = this._diagPrevFinalValid
-            ? finalCamera.distanceTo(this._diagPrevFinalCamera)
-            : 0;
-        const viewDir = this._tmpDiagViewDir.copy(focus).sub(finalCamera);
-        const viewAngle = this._diagPrevViewDirValid && viewDir.lengthSq() > 0.000001
-            ? MathUtils.radToDeg(this._diagPrevViewDir.angleTo(viewDir))
-            : 0;
-        const reset = Math.max(this._collisionDiagResponseReset, this._collisionDiagAdoptReset);
-
-        this._collisionDiag.view_angle = this._roundDiag(viewAngle);
-        this._collisionDiag.raw_jump = this._roundDiag(rawJump);
-        this._collisionDiag.response_jump = this._roundDiag(responseJump);
-        this._collisionDiag.final_jump = this._roundDiag(finalJump);
-        this._collisionDiag.raw_to_response = this._roundDiag(rawTarget.distanceTo(responseTarget));
-        this._collisionDiag.response_to_final = this._roundDiag(responseTarget.distanceTo(finalCamera));
-        this._collisionDiag.final_clamp_jump = this._roundDiag(finalClampJump);
-        this._collisionDiag.reset = reset;
-        this._collisionDiag.response_reset = this._collisionDiagResponseReset;
-        this._collisionDiag.adopt_reset = this._collisionDiagAdoptReset;
-        this._collisionDiag.constrained = constrained ? 1 : 0;
-        this._collisionDiag.solver_c = solverConstrained ? 1 : 0;
-        this._collisionDiag.hold_t = this._roundDiag(this._collisionConstraintHoldT);
-        this._collisionDiag.base_c = baseOrbitConstrained ? 1 : 0;
-        this._collisionDiag.ground_c = hasGroundClamp ? 1 : 0;
-        this._collisionDiag.ray_c = hasRayCollision ? 1 : 0;
-
-        this._logCollisionDiagIfNeeded(rawJump, responseJump, finalJump, viewAngle, reset);
-
-        this._diagPrevRawCollision.copy(rawTarget);
-        this._diagPrevResponseCollision.copy(responseTarget);
-        this._diagPrevFinalCamera.copy(finalCamera);
-        if (viewDir.lengthSq() > 0.000001) {
-            this._diagPrevViewDir.copy(viewDir.normalize());
-            this._diagPrevViewDirValid = true;
-        } else {
-            this._diagPrevViewDirValid = false;
-        }
-        this._diagPrevRawValid = true;
-        this._diagPrevResponseValid = true;
-        this._diagPrevFinalValid = true;
-        this._collisionDiagResponseReset = 0;
-        this._collisionDiagAdoptReset = 0;
-    }
-
-    private _resetCollisionDiagState() {
-        this._diagPrevRawValid = false;
-        this._diagPrevResponseValid = false;
-        this._diagPrevFinalValid = false;
-        this._diagPrevViewDirValid = false;
-        this._collisionDiagResponseReset = 0;
-        this._collisionDiagAdoptReset = 0;
-        this._collisionDiag.view_angle = 0;
-        this._collisionDiag.raw_jump = 0;
-        this._collisionDiag.response_jump = 0;
-        this._collisionDiag.final_jump = 0;
-        this._collisionDiag.raw_to_response = 0;
-        this._collisionDiag.response_to_final = 0;
-        this._collisionDiag.final_clamp_jump = 0;
-        this._collisionDiag.reset = 0;
-        this._collisionDiag.response_reset = 0;
-        this._collisionDiag.adopt_reset = 0;
-        this._collisionDiag.constrained = 0;
-        this._collisionDiag.solver_c = 0;
-        this._collisionDiag.hold_t = 0;
-        this._collisionDiag.base_c = 0;
-        this._collisionDiag.ground_c = 0;
-        this._collisionDiag.ray_c = 0;
-        this._collisionDiag.final_v = 0;
-        this._collisionDiag.target_step = 0;
-        this._collisionDiag.final_dist = 0;
-        this._collisionDiag.look_target_step = 0;
-        this._collisionDiag.look_step = 0;
-        this._collisionDiag.look_dist = 0;
-    }
-
-    private _logCollisionDiagIfNeeded(rawJump: number, responseJump: number, finalJump: number, viewAngle: number, reset: number) {
-        if (!this.conf.collision.diag_log) {
-            return;
-        }
-
-        const threshold = Math.max(0.02, this._readNumber(this.conf.collision.diag_threshold, 0.08));
-        const maxJump = Math.max(rawJump, responseJump, finalJump);
-        const hasSpike = maxJump >= threshold || (reset > 0 && maxJump >= threshold * 0.5);
-        const hasAngleSpike = viewAngle >= MathUtils.clamp(threshold * 35, 0.5, 8);
-        if (!hasSpike && !hasAngleSpike) {
-            return;
-        }
-
-        const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-        if (now - this._collisionDiagLastLogAt < 500) {
-            return;
-        }
-        this._collisionDiagLastLogAt = now;
-
-        console.info("[HeroCamera][collision_diag]", {
-            view_angle: this._collisionDiag.view_angle,
-            raw_jump: this._collisionDiag.raw_jump,
-            response_jump: this._collisionDiag.response_jump,
-            final_jump: this._collisionDiag.final_jump,
-            raw_to_response: this._collisionDiag.raw_to_response,
-            response_to_final: this._collisionDiag.response_to_final,
-            final_clamp_jump: this._collisionDiag.final_clamp_jump,
-            final_v: this._collisionDiag.final_v,
-            target_step: this._collisionDiag.target_step,
-            final_dist: this._collisionDiag.final_dist,
-            look_target_step: this._collisionDiag.look_target_step,
-            look_step: this._collisionDiag.look_step,
-            look_dist: this._collisionDiag.look_dist,
-            reset: this._collisionDiag.reset,
-            response_reset: this._collisionDiag.response_reset,
-            adopt_reset: this._collisionDiag.adopt_reset,
-            constrained: this._collisionDiag.constrained,
-            solver_c: this._collisionDiag.solver_c,
-            hold_t: this._collisionDiag.hold_t,
-            base_c: this._collisionDiag.base_c,
-            ground_c: this._collisionDiag.ground_c,
-            ray_c: this._collisionDiag.ray_c,
-        });
     }
 
     private _applyCollisionConstraintHold(solverConstrained: boolean, delta: number) {

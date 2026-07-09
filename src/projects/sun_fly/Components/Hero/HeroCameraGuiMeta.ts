@@ -311,7 +311,6 @@ export const HERO_CAMERA_COLLISION_DIAG_MONITORS: MonitorListItem[] = [
     { key: "raw_jump", label: "raw_jump", view: "graph", min: 0, max: 1 },
     { key: "response_jump", label: "response_jump", view: "graph", min: 0, max: 1 },
     { key: "final_jump", label: "final_jump", view: "graph", min: 0, max: 1 },
-    { key: "final_clamp_jump", label: "final_clamp", view: "graph", min: 0, max: 1 },
     { key: "raw_to_response", label: "raw_to_response", view: "graph", min: 0, max: 1 },
     { key: "response_to_final", label: "response_to_final", view: "graph", min: 0, max: 1 },
     { key: "final_v", label: "final_v", view: "graph", min: 0, max: 1 },

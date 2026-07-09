@@ -35,8 +35,6 @@ export type HeroCameraDebugState = {
     finalCamera: Vector3;
     groundMinY: number | null;
     groundClampPoint: Vector3 | null;
-    occlusionMinY: number | null;
-    occlusionCameraPoint: Vector3 | null;
     hasGroundClamp: boolean;
     hasRayCollision: boolean;
     collisionEnabled: boolean;
@@ -207,11 +205,6 @@ export class HeroCameraDebugRenderer {
         if (state.groundClampPoint) {
             this.group.add(this._debugFactory.makeSphere(state.groundClampPoint, 0.012, state.hasGroundClamp ? "#ff8a2b" : "#8c6b52"));
             this.group.add(this._debugFactory.makeLine(orbitFollow, state.groundClampPoint, "#ff8a2b", 0.0035));
-        }
-
-        if (state.occlusionCameraPoint) {
-            this.group.add(this._debugFactory.makeSphere(state.occlusionCameraPoint, 0.013, state.hasRayCollision ? "#ff3b30" : "#8a8a8a"));
-            this.group.add(this._debugFactory.makeLine(orbitFollow, state.occlusionCameraPoint, "#ff3b30", 0.0045));
         }
 
         state.samples.forEach((sample) => {

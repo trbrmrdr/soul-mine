@@ -1,0 +1,633 @@
+import { FolderApi } from "tweakpane";
+
+import {
+    addConfigDebugToggle,
+    addConfigDescriptionList,
+    addConfigResetButton,
+    addCustomBezierControl,
+    addMonitorList,
+    CustomBezierControl,
+} from "../../../../base/tweakpane/TweakpaneTools";
+import {
+    createHeroCameraConfigDefaults,
+    HeroCameraConfig,
+} from "./HeroCameraConfig";
+import {
+    HERO_CAMERA_COLLISION_DIAG_INFO,
+    HERO_CAMERA_COLLISION_DIAG_MONITORS,
+    HERO_CAMERA_COLLISION_MONITORS,
+    HERO_CAMERA_COLLISION_INFO,
+    HERO_CAMERA_FOCUS_GRIP_INFO,
+    HERO_CAMERA_FOCUS_INFO,
+    HERO_CAMERA_FOCUS_MONITORS,
+    HERO_CAMERA_FOCUS_POSITION_INFO,
+    HERO_CAMERA_FOCUS_REACTION_INFO,
+    HERO_CAMERA_FOCUS_SAFETY_INFO,
+    HERO_CAMERA_FOLLOW_INFO,
+    HERO_CAMERA_JUMP_INFO,
+    HERO_CAMERA_ORBIT_INPUT_INFO,
+    HERO_CAMERA_ROOT_INFO,
+    HERO_CAMERA_ZOOM_INPUT_INFO,
+} from "./HeroCameraGuiMeta";
+
+// Tweakpane-wiring камеры героя. Runtime-класс HeroCamera передаёт сюда
+// config, monitor-модели и колбэки; обратно получает handles папок и
+// bezier-контролы, которые нужно синкать в refresh().
+
+export type HeroCameraGuiHandles = {
+    cameraFolder: FolderApi;
+    followFolder: FolderApi;
+    collisionFolder: FolderApi;
+    collisionDiagFolder: FolderApi;
+    focusVerticalCurveControl: CustomBezierControl;
+    jumpReturnCurveControl: CustomBezierControl;
+};
+
+export function initHeroCameraGui({
+    rootFolder,
+    conf,
+    confConst,
+    zoomInputDebug,
+    orbitInputDebug,
+    focusDebug,
+    jumpCameraDebug,
+    collisionDebug,
+    collisionDiag,
+    onCameraChange,
+    onCameraFold,
+}: {
+    rootFolder: FolderApi;
+    conf: HeroCameraConfig;
+    confConst: {
+        pitchMin: number;
+        pitchMax: number;
+        radiusMin: number;
+        radiusMax: number;
+    };
+    zoomInputDebug: Record<string, number>;
+    orbitInputDebug: Record<string, number>;
+    focusDebug: Record<string, number>;
+    jumpCameraDebug: Record<string, number>;
+    collisionDebug: Record<string, number>;
+    collisionDiag: Record<string, number>;
+    onCameraChange: () => void;
+    onCameraFold: () => void;
+}): HeroCameraGuiHandles {
+    const cameraFolder = rootFolder.addFolder({
+        title: "Camera",
+        expanded: false
+    }).on("fold", () => {
+        onCameraFold();
+    });
+
+    cameraFolder.addInput(conf, "enable").on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: cameraFolder,
+        expanded: false,
+        items: HERO_CAMERA_ROOT_INFO,
+    });
+    addConfigDebugToggle({
+        folder: cameraFolder,
+        model: conf.debug as unknown as Record<string, any>,
+        key: "camera",
+        title: "D",
+        tooltip: "Camera debug preview",
+        onChange: onCameraChange,
+    });
+
+    const followFolder = cameraFolder.addFolder({
+        title: "Follow",
+        expanded: false,
+    });
+    followFolder.addInput(conf, "radius", {
+        min: confConst.radiusMin,
+        max: confConst.radiusMax,
+        step: 0.01
+    }).on("change", onCameraChange);
+    followFolder.addInput(conf, "radius_min", {
+        label: "radius_min",
+        min: confConst.radiusMin,
+        max: confConst.radiusMax,
+        step: 0.01
+    }).on("change", onCameraChange);
+    followFolder.addInput(conf, "radius_max", {
+        label: "radius_max",
+        min: confConst.radiusMin,
+        max: confConst.radiusMax,
+        step: 0.01
+    }).on("change", onCameraChange);
+    followFolder.addInput(conf, "focus_offset", {
+        label: "focus_offset",
+        step: 0.01,
+    }).on("change", onCameraChange);
+    followFolder.addInput(conf.param, "yaw", {
+        min: -Math.PI * 2,
+        max: Math.PI * 2,
+        step: 0.001
+    }).on("change", onCameraChange);
+    followFolder.addInput(conf.param, "pitch", {
+        min: confConst.pitchMin,
+        max: confConst.pitchMax,
+        step: 0.001
+    }).on("change", onCameraChange);
+    followFolder.addInput(conf, "cam_follow_t", {
+        label: "cam_follow_t",
+        min: 0,
+        max: 3,
+        step: 0.001
+    }).on("change", onCameraChange);
+    followFolder.addInput(conf, "look_lock", {
+        label: "look_lock",
+    }).on("change", onCameraChange);
+
+    const zoomInputFolder = followFolder.addFolder({
+        title: "Zoom input",
+        expanded: false,
+    });
+    zoomInputFolder.addInput(conf, "zoom_t", {
+        label: "zoom_t",
+        min: 0,
+        max: 2,
+        step: 0.001
+    }).on("change", onCameraChange);
+    zoomInputFolder.addInput(conf.zoom_input, "sensitivity", {
+        label: "sensitivity",
+        min: 0,
+        max: 0.5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    zoomInputFolder.addInput(conf.zoom_input, "pinch_k", {
+        label: "pinch_k",
+        min: 0,
+        max: 12,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: zoomInputFolder,
+        expanded: false,
+        model: zoomInputDebug,
+        monitors: [
+            { key: "radius_target", label: "target", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "radius_anchor", label: "anchor", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "wheel_step", label: "wheel", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "pinch_step", label: "pinch", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "touch_device", label: "touch", format: (v: number) => Number(v || 0).toFixed(0) },
+        ],
+        items: HERO_CAMERA_ZOOM_INPUT_INFO,
+    });
+    addConfigDescriptionList({
+        folder: followFolder,
+        expanded: false,
+        items: HERO_CAMERA_FOLLOW_INFO,
+    });
+    const orbitInputFolder = followFolder.addFolder({
+        title: "Orbit input",
+        expanded: false,
+    });
+    orbitInputFolder.addInput(conf.orbit_input, "enable", { label: "enable" }).on("change", onCameraChange);
+    orbitInputFolder.addInput(conf.orbit_input, "mode", {
+        label: "mode",
+        options: {
+            ALWAYS: "ALWAYS",
+            TOUCH_ONLY: "TOUCH_ONLY",
+            DESKTOP_ONLY: "DESKTOP_ONLY",
+        },
+    }).on("change", onCameraChange);
+    orbitInputFolder.addInput(conf.orbit_input, "yaw_t", {
+        label: "yaw_t",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    orbitInputFolder.addInput(conf.orbit_input, "pitch_t", {
+        label: "pitch_t",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    orbitInputFolder.addInput(conf.orbit_input, "yaw_max_speed", {
+        label: "yaw_max_v",
+        min: 0,
+        max: 30,
+        step: 0.01,
+    }).on("change", onCameraChange);
+    orbitInputFolder.addInput(conf.orbit_input, "pitch_max_speed", {
+        label: "pitch_max_v",
+        min: 0,
+        max: 30,
+        step: 0.01,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: orbitInputFolder,
+        expanded: false,
+        model: orbitInputDebug,
+        monitors: [
+            { key: "yaw_target", label: "yaw_target", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "yaw_anchor", label: "yaw_anchor", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "yaw_error", label: "yaw_error", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "pitch_target", label: "pitch_target", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "pitch_anchor", label: "pitch_anchor", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "pitch_error", label: "pitch_error", format: (v: number) => Number(v || 0).toFixed(3) },
+        ],
+        items: HERO_CAMERA_ORBIT_INPUT_INFO,
+    });
+    addConfigDebugToggle({
+        folder: followFolder,
+        model: conf.debug as unknown as Record<string, any>,
+        key: "follow",
+        title: "D",
+        tooltip: "Camera follow debug",
+        onChange: onCameraChange,
+    });
+
+    const focusFolder = cameraFolder.addFolder({
+        title: "Focus",
+        expanded: false,
+    });
+    focusFolder.addInput(conf.focus, "enable", { label: "enable" }).on("change", onCameraChange);
+    addConfigResetButton({
+        folder: focusFolder,
+        target: conf.focus as unknown as Record<string, any>,
+        getDefaults: () => createHeroCameraConfigDefaults().focus as unknown as Record<string, any>,
+        tooltip: "Reset Focus to defaults",
+        onReset: () => {
+            onCameraChange();
+        },
+    });
+
+    const focusPositionFolder = focusFolder.addFolder({
+        title: "Position",
+        expanded: false,
+    });
+    focusPositionFolder.addInput(conf.focus, "xz_t", {
+        label: "xz_t",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    focusPositionFolder.addInput(conf.focus, "anchor_enable", {
+        label: "anchor",
+    }).on("change", onCameraChange);
+    focusPositionFolder.addInput(conf.focus, "anchor_t", {
+        label: "anchor_t",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    focusPositionFolder.addInput(conf.focus, "stability_enable", {
+        label: "stability",
+    }).on("change", onCameraChange);
+    focusPositionFolder.addInput(conf.focus, "stability_px", {
+        label: "stability_px",
+        min: 0,
+        max: 240,
+        step: 1,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: focusPositionFolder,
+        expanded: false,
+        items: HERO_CAMERA_FOCUS_POSITION_INFO,
+    });
+
+    const focusYFolder = focusFolder.addFolder({
+        title: "Y follow",
+        expanded: false,
+    });
+    focusYFolder.addInput(conf.focus, "self_y_t", {
+        label: "self_y_t",
+        min: 0,
+        max: 1.5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    focusYFolder.addInput(conf.focus, "rise_y_t", {
+        label: "rise_y_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    focusYFolder.addInput(conf.focus, "fall_y_t", {
+        label: "fall_y_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    focusYFolder.addInput(conf.focus, "world_y_t", {
+        label: "world_y_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    focusYFolder.addInput(conf.focus, "ground_y_t", {
+        label: "ground_y_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    focusYFolder.addInput(conf.focus, "ground_h", {
+        label: "ground_h",
+        min: 0.001,
+        max: 3,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: focusYFolder,
+        expanded: false,
+        items: HERO_CAMERA_FOCUS_GRIP_INFO,
+    });
+
+    const focusReactionFolder = focusFolder.addFolder({
+        title: "Reaction",
+        expanded: false,
+    });
+    const focusReactionSignalFolder = focusReactionFolder.addFolder({
+        title: "Signal",
+        expanded: true,
+    });
+    focusReactionSignalFolder.addInput(conf.focus, "vertical_deadzone", {
+        label: "vertical_deadzone",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    focusReactionSignalFolder.addInput(conf.focus, "vertical_full_v", {
+        label: "vertical_full_v",
+        min: 0.001,
+        max: 8,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    focusReactionSignalFolder.addInput(conf.focus, "vertical_signal_t", {
+        label: "vertical_signal_t",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+
+    const focusReactionFlowFolder = focusReactionFolder.addFolder({
+        title: "Flow",
+        expanded: true,
+    });
+    focusReactionFlowFolder.addInput(conf.focus, "vertical_t", {
+        label: "vertical_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    focusReactionFlowFolder.addInput(conf.focus, "vertical_hold_t", {
+        label: "vertical_hold_t",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    focusReactionFlowFolder.addInput(conf.focus, "vertical_release_t", {
+        label: "vertical_release_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    const focusVerticalCurveControl = addCustomBezierControl({
+        folder: focusReactionFlowFolder,
+        model: conf.focus as unknown as Record<string, any>,
+        curveKey: "vertical_curve",
+        presetKey: "vertical_curve_preset",
+        labelPreset: "vertical_curve",
+        labelCurve: "vertical_curve4",
+        onChange: onCameraChange,
+    });
+
+    const focusReactionAimFolder = focusReactionFolder.addFolder({
+        title: "Aim",
+        expanded: true,
+    });
+    focusReactionAimFolder.addInput(conf.focus, "rise_focus_y", {
+        label: "rise_focus_y",
+        min: -1,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    focusReactionAimFolder.addInput(conf.focus, "fall_focus_y", {
+        label: "fall_focus_y",
+        min: -1,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: focusReactionFolder,
+        expanded: false,
+        items: HERO_CAMERA_FOCUS_REACTION_INFO,
+    });
+
+    const focusSafetyFolder = focusFolder.addFolder({
+        title: "Safety",
+        expanded: false,
+    });
+    focusSafetyFolder.addInput(conf.focus, "auto_pitch_floor", {
+        label: "auto_pitch_floor",
+    }).on("change", onCameraChange);
+    focusSafetyFolder.addInput(conf.focus, "pitch_clearance", {
+        label: "pitch_clearance",
+        min: 0,
+        max: 0.5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: focusSafetyFolder,
+        expanded: false,
+        items: HERO_CAMERA_FOCUS_SAFETY_INFO,
+    });
+    addConfigDescriptionList({
+        folder: focusFolder,
+        expanded: false,
+        items: HERO_CAMERA_FOCUS_INFO,
+        model: focusDebug,
+        monitors: HERO_CAMERA_FOCUS_MONITORS,
+    });
+    addConfigDebugToggle({
+        folder: focusFolder,
+        model: conf.debug as unknown as Record<string, any>,
+        key: "focus",
+        title: "D",
+        tooltip: "Camera focus debug",
+        onChange: onCameraChange,
+    });
+
+    const jumpFolder = cameraFolder.addFolder({
+        title: "Jump grip",
+        expanded: false,
+    });
+    jumpFolder.addInput(conf.jump, "enable", { label: "enable" }).on("change", onCameraChange);
+    const jumpLiftFolder = jumpFolder.addFolder({
+        title: "Lift",
+        expanded: true,
+    });
+    jumpLiftFolder.addInput(conf.jump, "follow_k", {
+        label: "follow_k",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    jumpLiftFolder.addInput(conf.jump, "y_max", {
+        label: "y_max",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    jumpLiftFolder.addInput(conf.jump, "in_t", {
+        label: "in_t",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    const jumpFallFolder = jumpFolder.addFolder({
+        title: "Fall",
+        expanded: true,
+    });
+    jumpFallFolder.addInput(conf.jump, "fall_enable", {
+        label: "enable",
+    }).on("change", onCameraChange);
+    jumpFallFolder.addInput(conf.jump, "fall_follow_k", {
+        label: "follow_k",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    jumpFallFolder.addInput(conf.jump, "fall_y_max", {
+        label: "y_max",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    jumpFallFolder.addInput(conf.jump, "fall_in_t", {
+        label: "in_t",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    jumpFallFolder.addInput(conf.jump, "fall_return_t", {
+        label: "return_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    const jumpReturnFolder = jumpFolder.addFolder({
+        title: "Return",
+        expanded: true,
+    });
+    jumpReturnFolder.addInput(conf.jump, "return_t", {
+        label: "return_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    const jumpReturnCurveControl = addCustomBezierControl({
+        folder: jumpReturnFolder,
+        model: conf.jump as unknown as Record<string, any>,
+        curveKey: "return_curve",
+        presetKey: "return_curve_preset",
+        labelPreset: "return_curve",
+        labelCurve: "return_curve4",
+        onChange: onCameraChange,
+    });
+    jumpReturnFolder.addInput(conf.jump, "return_hold_t", {
+        label: "hold_t",
+        min: 0,
+        max: 0.5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: jumpFolder,
+        expanded: false,
+        model: jumpCameraDebug,
+        monitors: [
+            { key: "focus_gap", label: "focus_gap", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "target_y", label: "target_y", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "offset_y", label: "offset_y", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "jump_k", label: "jump_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "fall_k", label: "fall_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "return_hold", label: "return_hold", format: (v: number) => Number(v || 0).toFixed(3) },
+        ],
+        items: HERO_CAMERA_JUMP_INFO,
+    });
+
+    const cameraCollisionFolder = cameraFolder.addFolder({
+        title: "Collision",
+        expanded: false
+    });
+    cameraCollisionFolder.addInput(conf.collision, "enable", { label: "enable" }).on("change", onCameraChange);
+    cameraCollisionFolder.addInput(conf.collision, "surface_enable", { label: "surface" }).on("change", onCameraChange);
+    cameraCollisionFolder.addInput(conf.collision, "ray_enable", { label: "ray" }).on("change", onCameraChange);
+    cameraCollisionFolder.addInput(conf.collision, "collision_response_t", {
+        label: "response_t",
+        min: 0,
+        max: 3,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    cameraCollisionFolder.addInput(conf.collision, "collision_adopt_t", {
+        label: "adopt_t",
+        min: 0,
+        max: 5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    cameraCollisionFolder.addInput(conf.collision, "debug_draw_mode", {
+        label: "debug_draw",
+        options: {
+            PANEL_ONLY: "PANEL_ONLY",
+            WORLD_WHEN_CAMERA_OFF: "WORLD_WHEN_CAMERA_OFF",
+            WORLD_ALWAYS: "WORLD_ALWAYS",
+        },
+    }).on("change", onCameraChange);
+    cameraCollisionFolder.addInput(conf.collision, "margin", {
+        label: "margin",
+        min: 0.001, max: 2, step: 0.001
+    }).on("change", onCameraChange);
+    cameraCollisionFolder.addInput(conf.collision, "raySamples", {
+        label: "raySamples",
+        min: 2, max: 64, step: 1
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: cameraCollisionFolder,
+        expanded: false,
+        items: HERO_CAMERA_COLLISION_INFO,
+        model: collisionDebug,
+        monitors: HERO_CAMERA_COLLISION_MONITORS,
+    });
+    addConfigDebugToggle({
+        folder: cameraCollisionFolder,
+        model: conf.debug as unknown as Record<string, any>,
+        key: "collision",
+        title: "D",
+        tooltip: "Camera collision debug",
+        onChange: onCameraChange,
+    });
+
+    const collisionDiagFolder = cameraCollisionFolder.addFolder({
+        title: "Diagnostics",
+        expanded: false,
+    });
+    collisionDiagFolder.addInput(conf.collision, "diag_enable", { label: "enable" }).on("change", onCameraChange);
+    collisionDiagFolder.addInput(conf.collision, "diag_log", { label: "log" }).on("change", onCameraChange);
+    collisionDiagFolder.addInput(conf.collision, "diag_threshold", {
+        label: "threshold",
+        min: 0.001,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: collisionDiagFolder,
+        expanded: false,
+        items: HERO_CAMERA_COLLISION_DIAG_INFO,
+    });
+    addMonitorList({
+        folder: collisionDiagFolder,
+        model: collisionDiag,
+        items: HERO_CAMERA_COLLISION_DIAG_MONITORS,
+    });
+
+    return {
+        cameraFolder,
+        followFolder,
+        collisionFolder: cameraCollisionFolder,
+        collisionDiagFolder,
+        focusVerticalCurveControl,
+        jumpReturnCurveControl,
+    };
+}

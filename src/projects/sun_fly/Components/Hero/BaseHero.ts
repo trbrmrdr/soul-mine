@@ -114,16 +114,6 @@ export class BaseHero extends Group {
         this.mouseMove(event.target, touch.clientX, touch.clientY);
     };
 
-    private readonly _onDocumentMouseMove = (event: MouseEvent) => {
-        this.mouseMove(event.currentTarget, event.clientX, event.clientY);
-    };
-
-    private readonly _onDocumentTouchMove = (event: TouchEvent) => {
-        const touch = event.touches[0];
-        if (!touch) return;
-        this.mouseMove(event.target, touch.clientX, touch.clientY);
-    };
-
     private readonly _onWindowMouseDown = (event: MouseEvent) => {
         if (event.button !== 0) return;
         this.mouseMove(event.target, event.clientX, event.clientY, true);
@@ -229,11 +219,10 @@ export class BaseHero extends Group {
         document.addEventListener("keyup", this.onKeyUp);
         document.addEventListener("contextmenu", this._onContextMenu);
 
+        // mousemove/touchmove слушаем только на window: document-дубль вызывал
+        // mouseMove дважды за событие и с currentTarget=document обходил GUI-guard.
         window.addEventListener("mousemove", this._onWindowMouseMove);
         window.addEventListener("touchmove", this._onWindowTouchMove);
-
-        document.addEventListener("mousemove", this._onDocumentMouseMove);
-        document.addEventListener("touchmove", this._onDocumentTouchMove);
 
         window.addEventListener("mousedown", this._onWindowMouseDown);
         window.addEventListener("touchstart", this._onWindowTouchStart);
@@ -252,9 +241,6 @@ export class BaseHero extends Group {
 
         window.removeEventListener("mousemove", this._onWindowMouseMove);
         window.removeEventListener("touchmove", this._onWindowTouchMove);
-
-        document.removeEventListener("mousemove", this._onDocumentMouseMove);
-        document.removeEventListener("touchmove", this._onDocumentTouchMove);
 
         window.removeEventListener("mousedown", this._onWindowMouseDown);
         window.removeEventListener("touchstart", this._onWindowTouchStart);

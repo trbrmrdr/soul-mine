@@ -33,12 +33,8 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
         motion: {
             start: {
                 duration: 0.65,
-                start_speed: 0.18,
-                lift_h: 0.12,
                 speed_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
                 speed_curve_preset: "ease_in_out",
-                lift_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
-                lift_curve_preset: "ease_in_out",
             },
             cruise: {
                 base_speed: 0.18,
@@ -69,9 +65,6 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
             },
             control: {
                 camera_vertical_enable: false,
-                view_forward_enable: false,
-                view_forward_requires_shift: false,
-                auto_takeoff_on_up: false,
                 vertical_deadzone: 0.18,
                 vertical_power: 0.75,
                 view_forward_k: 1,
@@ -79,7 +72,6 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
                 fall_guard_k: 0.65,
                 fall_recover_t: 0.35,
                 vertical_t: 0.18,
-                ground_takeoff_h: 0.18,
             },
         },
         field: {
@@ -215,10 +207,7 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
         },
         landing: {
             assist_h: 0.42,
-            decel_t: 0.35,
-            drag_k: 1.6,
             down_acc: 0.55,
-            cancel_speed: 0.22,
             anti_bounce_t: 0.45,
         },
         boost: {
@@ -296,20 +285,11 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
         if (motion.start && typeof motion.start === "object") {
             const start = motion.start;
             if (start.duration != null) conf.motion.start.duration = Number(start.duration);
-            if (start.start_speed != null) conf.motion.start.start_speed = Number(start.start_speed);
-            if (start.lift_h != null) conf.motion.start.lift_h = Number(start.lift_h);
             if (start.speed_curve != null) conf.motion.start.speed_curve = curveFromUnknown(start.speed_curve, conf.motion.start.speed_curve);
             if (start.speed_curve_preset != null) {
                 conf.motion.start.speed_curve_preset = normalizePreset(start.speed_curve_preset);
                 if (conf.motion.start.speed_curve_preset !== "custom") {
                     conf.motion.start.speed_curve = cloneCurve(CURVE_PRESETS[conf.motion.start.speed_curve_preset]);
-                }
-            }
-            if (start.lift_curve != null) conf.motion.start.lift_curve = curveFromUnknown(start.lift_curve, conf.motion.start.lift_curve);
-            if (start.lift_curve_preset != null) {
-                conf.motion.start.lift_curve_preset = normalizePreset(start.lift_curve_preset);
-                if (conf.motion.start.lift_curve_preset !== "custom") {
-                    conf.motion.start.lift_curve = cloneCurve(CURVE_PRESETS[conf.motion.start.lift_curve_preset]);
                 }
             }
         }
@@ -364,15 +344,6 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
             if (control.camera_vertical_enable != null) {
                 conf.motion.control.camera_vertical_enable = control.camera_vertical_enable === true;
             }
-            if (control.view_forward_enable != null) {
-                conf.motion.control.view_forward_enable = control.view_forward_enable === true;
-            }
-            if (control.view_forward_requires_shift != null) {
-                conf.motion.control.view_forward_requires_shift = control.view_forward_requires_shift === true;
-            }
-            if (control.auto_takeoff_on_up != null) {
-                conf.motion.control.auto_takeoff_on_up = control.auto_takeoff_on_up === true;
-            }
             if (control.vertical_deadzone != null) conf.motion.control.vertical_deadzone = Number(control.vertical_deadzone);
             if (control.vertical_power != null) conf.motion.control.vertical_power = Number(control.vertical_power);
             if (control.view_forward_k != null) conf.motion.control.view_forward_k = Number(control.view_forward_k);
@@ -380,7 +351,6 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
             if (control.fall_guard_k != null) conf.motion.control.fall_guard_k = Number(control.fall_guard_k);
             if (control.fall_recover_t != null) conf.motion.control.fall_recover_t = Number(control.fall_recover_t);
             if (control.vertical_t != null) conf.motion.control.vertical_t = Number(control.vertical_t);
-            if (control.ground_takeoff_h != null) conf.motion.control.ground_takeoff_h = Number(control.ground_takeoff_h);
         }
     }
 
@@ -714,10 +684,7 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
 
     if (source?.landing && typeof source.landing === "object") {
         if (source.landing.assist_h != null) conf.landing.assist_h = Number(source.landing.assist_h);
-        if (source.landing.decel_t != null) conf.landing.decel_t = Number(source.landing.decel_t);
-        if (source.landing.drag_k != null) conf.landing.drag_k = Number(source.landing.drag_k);
         if (source.landing.down_acc != null) conf.landing.down_acc = Number(source.landing.down_acc);
-        if (source.landing.cancel_speed != null) conf.landing.cancel_speed = Number(source.landing.cancel_speed);
         if (source.landing.anti_bounce_t != null) conf.landing.anti_bounce_t = Number(source.landing.anti_bounce_t);
     }
 
@@ -833,12 +800,9 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.motion = conf.motion ?? createHeroMotionDefaultConfig().motion;
     conf.motion.start = conf.motion.start ?? createHeroMotionDefaultConfig().motion.start;
     conf.motion.start.duration = Math.max(0.01, readNumber(conf.motion.start.duration, 0.65));
-    conf.motion.start.start_speed = Math.max(0, readNumber(conf.motion.start.start_speed, 0.18));
-    conf.motion.start.lift_h = Math.max(0, readNumber(conf.motion.start.lift_h, 0.12));
     normalizeCurveConfig(conf.motion.start as unknown as Record<string, any>, "speed_curve", "speed_curve_preset", CURVE_PRESETS.ease_in_out);
-    normalizeCurveConfig(conf.motion.start as unknown as Record<string, any>, "lift_curve", "lift_curve_preset", CURVE_PRESETS.ease_in_out);
     conf.motion.cruise = conf.motion.cruise ?? createHeroMotionDefaultConfig().motion.cruise;
-    conf.motion.cruise.base_speed = Math.max(0, readNumber(conf.motion.cruise.base_speed, conf.motion.start.start_speed));
+    conf.motion.cruise.base_speed = Math.max(0, readNumber(conf.motion.cruise.base_speed, readNumber(conf.animation?.idle_speed, 0.18)));
     conf.motion.cruise.max_speed = Math.max(conf.motion.cruise.base_speed, readNumber(conf.motion.cruise.max_speed, 0.34));
     conf.motion.cruise.acc_time = Math.max(0.001, readNumber(conf.motion.cruise.acc_time, 0.28));
     conf.motion.cruise.dec_time = Math.max(0.001, readNumber(conf.motion.cruise.dec_time, 0.42));
@@ -860,9 +824,6 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.motion.camera.jump_t = Math.max(0.001, readNumber(conf.motion.camera.jump_t, 0.18));
     conf.motion.control = conf.motion.control ?? createHeroMotionDefaultConfig().motion.control;
     conf.motion.control.camera_vertical_enable = conf.motion.control.camera_vertical_enable === true;
-    conf.motion.control.view_forward_enable = conf.motion.control.view_forward_enable === true;
-    conf.motion.control.view_forward_requires_shift = conf.motion.control.view_forward_requires_shift === true;
-    conf.motion.control.auto_takeoff_on_up = conf.motion.control.auto_takeoff_on_up === true;
     conf.motion.control.vertical_deadzone = clamp01(readNumber(conf.motion.control.vertical_deadzone, 0.18));
     conf.motion.control.vertical_power = Math.max(0, readNumber(conf.motion.control.vertical_power, 0.75));
     conf.motion.control.view_forward_k = Math.max(0, readNumber(conf.motion.control.view_forward_k, 1));
@@ -870,7 +831,6 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.motion.control.fall_guard_k = clamp01(readNumber(conf.motion.control.fall_guard_k, 0.65));
     conf.motion.control.fall_recover_t = Math.max(0.001, readNumber(conf.motion.control.fall_recover_t, 0.35));
     conf.motion.control.vertical_t = Math.max(0.001, readNumber(conf.motion.control.vertical_t, 0.18));
-    conf.motion.control.ground_takeoff_h = Math.max(0, readNumber(conf.motion.control.ground_takeoff_h, 0.18));
     conf.field.controller = normalizeFieldControllerMode(conf.field?.controller);
     conf.field.gravity = Math.max(0, readNumber(conf.field?.gravity, 3.8));
     conf.field.field_h = Math.max(0.001, readNumber(conf.field?.field_h ?? conf.field?.near_h, 0.4));
@@ -903,8 +863,6 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.move.dec_time = Math.max(0.001, readNumber(conf.move.dec_time, 0.55));
     conf.animation.idle_speed = Math.max(0, readNumber(conf.animation?.idle_speed, 0.18));
     conf.animation.land_height = Math.max(0, readNumber(conf.animation?.land_height, 0.12));
-    conf.motion.start.start_speed = conf.animation.idle_speed;
-    conf.motion.start.lift_h = conf.animation.land_height;
     conf.motion.cruise.base_speed = Math.max(conf.animation.idle_speed, conf.motion.cruise.base_speed);
     conf.motion.cruise.max_speed = Math.max(conf.motion.cruise.base_speed, conf.motion.cruise.max_speed);
     conf.animation.auto_landing = conf.animation.auto_landing ?? {
@@ -996,10 +954,7 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
 
     conf.landing = conf.landing ?? createHeroMotionDefaultConfig().landing;
     conf.landing.assist_h = Math.max(0, readNumber(conf.landing.assist_h, 0.42));
-    conf.landing.decel_t = Math.max(0.001, readNumber(conf.landing.decel_t, 0.35));
-    conf.landing.drag_k = Math.max(0, readNumber(conf.landing.drag_k, 1.6));
     conf.landing.down_acc = Math.max(0, readNumber(conf.landing.down_acc, 0.55));
-    conf.landing.cancel_speed = Math.max(0, readNumber(conf.landing.cancel_speed, 0.22));
     conf.landing.anti_bounce_t = Math.max(0, readNumber(conf.landing.anti_bounce_t, 0.45));
 
     conf.boost = conf.boost ?? createHeroMotionDefaultConfig().boost;

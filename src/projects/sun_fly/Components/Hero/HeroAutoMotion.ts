@@ -115,6 +115,23 @@ export class HeroAutoMotion {
         hasShift: false,
         takeoffPressed: false,
     };
+    // Переиспользуемый кадр sequence: без аллокации объекта каждый кадр
+    private readonly _sequenceFrame: HeroAutoMotionSequenceFrame = {
+        active: false,
+        phase: 0,
+        cycle: 0,
+        x: 0,
+        y: 0,
+        jumpK: 0,
+        doublePulse: false,
+        diveK: 0,
+        diveGuardK: 1,
+        leftK: 0,
+        rightK: 0,
+        sideK: 0,
+        takeoffPulse: false,
+        action: "off",
+    };
     private readonly _debugVectors: HeroMotionDebugVector[] = [
         { key: "auto_input", vector: this._debugAutoVector, color: "#5eead4", radius: 0.0019 },
         { key: "manual_input", vector: this._debugManualVector, color: "#facc15", radius: 0.0018 },
@@ -531,22 +548,21 @@ export class HeroAutoMotion {
             ? rawElapsed - cycle * cycleT
             : Math.min(rawElapsed, cycleT);
         const active = sequence.enabled === true && (sequence.loop || rawElapsed <= cycleT);
-        const frame: HeroAutoMotionSequenceFrame = {
-            active,
-            phase,
-            cycle,
-            x: 0,
-            y: 0,
-            jumpK: 0,
-            doublePulse: false,
-            diveK: 0,
-            diveGuardK: 1,
-            leftK: 0,
-            rightK: 0,
-            sideK: 0,
-            takeoffPulse: false,
-            action: active ? "fly" : "off",
-        };
+        const frame = this._sequenceFrame;
+        frame.active = active;
+        frame.phase = phase;
+        frame.cycle = cycle;
+        frame.x = 0;
+        frame.y = 0;
+        frame.jumpK = 0;
+        frame.doublePulse = false;
+        frame.diveK = 0;
+        frame.diveGuardK = 1;
+        frame.leftK = 0;
+        frame.rightK = 0;
+        frame.sideK = 0;
+        frame.takeoffPulse = false;
+        frame.action = active ? "fly" : "off";
         if (!active) {
             return frame;
         }

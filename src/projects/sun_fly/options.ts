@@ -4,6 +4,7 @@ import { text } from 'stream/consumers';
 import { Pane, TpPluginBundle } from 'tweakpane';
 
 import BaseOptions from '../../base/BaseOptions';
+import SS from '../../helper/SS_localStorage';
 import { PI_HALF } from '../../helper/Math';
 import { conf_many } from './config';
 import { plugins } from '../../../libs-extend/plugin-essentials-main/src';
@@ -161,7 +162,6 @@ export default class options extends BaseOptions {
 
 		super.init(force_clear, () => {
 			// SS.writeLocalStorage(require('./../Base/base_setup_og.json'));
-			debugger
 			characterId = "bird";
 			this.characterConfigId = characterId;
 			this.clearCache(true);
@@ -172,6 +172,12 @@ export default class options extends BaseOptions {
 		})
 
 		this.useCharacterConfig(characterId);
+
+		// Чистка мёртвых глобальных ключей: hero/camera конфиги читаются только
+		// через character-scoped mainKey, а sahderMat — старая опечатка shaderMat.
+		// SS напрямую, чтобы не задеть живые scoped-ключи через getStorageMainKey.
+		["confHero", "confCamera", "hero_confModel", "hero_light_param", "sahderMat"]
+			.forEach((key) => SS.Set(key, null, this.mainKey));
 
 		options.dirLight = this.Read("dirLight", options.dirLight, true);
 		options.dirLight2 = this.Read("dirLight2", options.dirLight2, true);

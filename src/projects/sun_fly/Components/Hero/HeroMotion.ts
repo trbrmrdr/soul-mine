@@ -2,7 +2,6 @@ import { Vector3 } from "three";
 import { FolderApi } from "tweakpane";
 
 import { options } from "../../options";
-import { objV3Get } from "../../../../helper/ThreeHelper";
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { HeroInputPulseState } from "./BaseHero";
 import {
@@ -191,7 +190,6 @@ export class HeroMotion {
         boost_curve_k: 0,
         boost_k: 1,
         land_assist: 0,
-        land_brake: 0,
         land_brake_h: 0,
         anti_bounce_t: 0,
         jump_k: 0,
@@ -692,12 +690,9 @@ export class HeroMotion {
         };
     }
 
-    getMoveVector(delta: number) {
-        return this._effectiveMoveVelocity.clone().multiplyScalar(delta);
-    }
-
     getGrassInteractionState(heroPos: Vector3) {
-        const dpos = objV3Get(this.conf.interaction.dpos);
+        // dpos в конфиге — уже нормализованный Vector3, читаем без копии
+        const dpos = this.conf.interaction.dpos;
         this._interactionState.forward.set(
             Math.sin(this._proceduralPose.yaw),
             0,
@@ -983,12 +978,8 @@ export class HeroMotion {
         return this._getBoostReadyK() >= Math.max(0, Math.min(1, this.conf.boost.ready_k));
     }
 
-    private _isLandAssistBraking() {
-        // Landing Assist больше не гасит горизонтальную скорость: Ctrl/down — это снижение.
-        // Ручная остановка Bird живёт в reverse brake (Shift+назад).
-        return false;
-    }
-
+    // Landing Assist больше не гасит горизонтальную скорость: Ctrl/down — это снижение.
+    // Ручная остановка Bird живёт в reverse brake (Shift+назад).
     private _isLandAssistDescent() {
         return this._landAssistActive && this._isLandingBrakeZone();
     }
@@ -1793,6 +1784,9 @@ export class HeroMotion {
     }
 
     private _syncSpeedInfoRuntime() {
+        // Модель читают только Tweakpane-мониторы: при свёрнутой панели
+        // ~70 записей каждый кадр не нужны.
+        if (options.gui?.expanded !== true) return;
         const jumpWindowT = Math.max(0.01, this.conf.jump.jump_2_window_t);
         const jumpWindowAge = (Date.now() - this._lastJumpPressTime) / 1000;
         this._speedInfoRuntime.target_speed = this._desiredMoveVelocity.length();
@@ -1841,7 +1835,6 @@ export class HeroMotion {
         this._speedInfoRuntime.boost_curve_k = this._boostCurveK;
         this._speedInfoRuntime.boost_k = this._getBoostK();
         this._speedInfoRuntime.land_assist = this._landAssistActive ? 1 : 0;
-        this._speedInfoRuntime.land_brake = this._isLandAssistBraking() ? 1 : 0;
         this._speedInfoRuntime.land_brake_h = this._getLandingBrakeHeight();
         this._speedInfoRuntime.anti_bounce_t = this._landAntiBounceTime;
         this._speedInfoRuntime.jump_k = this._jumpPhaseK;
@@ -2133,6 +2126,14 @@ export class HeroMotion {
     }
 
     private _updateDebugVectors() {
+        // Рабочая часть: totalVelocity и camera/phase state нужны камере всегда.
+        this._totalVelocity.copy(this._effectiveMoveVelocity);
+        this._totalVelocity.y = this._verticalVelocity + this._lastJumpLiftV;
+        this._updateMotionPhaseState();
+        this._updateCameraMotionState();
+
+        // Debug-векторы читаются только при включённом Character motion / D.
+        if (this.conf.debug.motion !== true) return;
         const scale = Math.max(0, Number(options.base?.debugDraw?.vec_scale) || 1) * 0.35;
 
         this._debugVectors.inputTarget.copy(this._desiredMoveVelocity).multiplyScalar(scale);
@@ -2160,11 +2161,6 @@ export class HeroMotion {
         this._debugVectors.contactN.copy(this._lastContactNormalAccel).multiplyScalar(scale);
         this._debugVectors.contactT.copy(this._lastContactTangentAccel).multiplyScalar(scale);
         this._debugVectors.env.copy(this._environmentVelocity).multiplyScalar(scale);
-
-        this._totalVelocity.copy(this._effectiveMoveVelocity);
-        this._totalVelocity.y = this._verticalVelocity + this._lastJumpLiftV;
-        this._updateMotionPhaseState();
-        this._updateCameraMotionState();
         this._debugVectors.total.copy(this._totalVelocity).multiplyScalar(scale);
     }
 

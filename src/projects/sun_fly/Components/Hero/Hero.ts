@@ -73,6 +73,9 @@ export class Hero extends BaseHero {
     private readonly _actorBoundsBox = new Box3();
     private readonly _actorBoundsMin = new Vector3();
     private readonly _actorBoundsMax = new Vector3();
+    private readonly _tmpMorphCameraPos = new Vector3();
+    private readonly _tmpActorRight = new Vector3();
+    private readonly _tmpActorVelocity = new Vector3();
     private readonly _actorBoundsCenter = new Vector3();
     private readonly _actorBoundsSphere = new Sphere();
     private readonly _actorDebugTop = new Vector3();
@@ -592,7 +595,7 @@ export class Hero extends BaseHero {
         const offset = this._actorProfile.interaction.contactOffset;
         if (this._actorProfile.interaction.auto === true && offset.lengthSq() > 0.0000001) {
             state.position.copy(this.posHero)
-                .addScaledVector(this._heroMotion.surfaceUp.clone().cross(state.forward).normalize(), offset.x)
+                .addScaledVector(this._tmpActorRight.copy(this._heroMotion.surfaceUp).cross(state.forward).normalize(), offset.x)
                 .addScaledVector(state.up, offset.y)
                 .addScaledVector(state.forward, offset.z);
             state.heightAboveSurface = Math.max(0, state.heightAboveSurface + offset.y);
@@ -604,7 +607,7 @@ export class Hero extends BaseHero {
         state.pressure = this._actorDebugRuntime.resolvedPressure;
         state.softness = this._actorDebugRuntime.resolvedSoftness;
         state.mass = Math.max(0.01, Number(this.confHero.body?.mass) || 1);
-        state.speed = this._heroMotion.getTotalVelocity().length();
+        state.speed = this._heroMotion.getTotalVelocity(this._tmpActorVelocity).length();
         state.boundsHeight = this._actorProfile.bounds.height;
         state.boundsWidth = this._actorProfile.bounds.width;
         state.boundsDepth = this._actorProfile.bounds.depth;
@@ -787,9 +790,8 @@ export class Hero extends BaseHero {
 
         const cameraPhys = this._heroCamera.posPhys;
         if (cameraPhys) {
-            const cameraPos = cameraPhys.clone();
-            morphMesh.tmpCameraPos = new Vector3(-cameraPos.x, -cameraPos.z, cameraPos.y).add(this.position);
-            morphMesh.tmpCameraPos = morphMesh.worldToLocal(morphMesh.tmpCameraPos);
+            this._tmpMorphCameraPos.set(-cameraPhys.x, -cameraPhys.z, cameraPhys.y).add(this.position);
+            morphMesh.tmpCameraPos.copy(morphMesh.worldToLocal(this._tmpMorphCameraPos));
         }
 
         this._updateSurfaceDebug(delta, frame.intersection, frame.normal, camera);

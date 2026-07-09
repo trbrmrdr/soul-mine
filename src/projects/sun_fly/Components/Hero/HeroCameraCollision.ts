@@ -48,6 +48,10 @@ export class HeroCameraCollisionSolver {
     private readonly _tmpCollisionTarget = new Vector3();
     private readonly _tmpRayLiftCamera = new Vector3();
     private readonly _tmpRayLiftTest = new Vector3();
+    // Скратч короткоживущий: полностью потребляется до любого вложенного вызова
+    private readonly _tmpToCamera = new Vector3();
+    // Скратч applyCollisionToOrbit: живёт один кадр, метод вызывается раз за кадр
+    private readonly _safeOrbitPos = new Vector3();
     private readonly _surfaceProfile: FieldProfile = {
         gravity_v: new Vector3(0, -1, 0),
         field_h: 0.4,
@@ -83,6 +87,7 @@ export class HeroCameraCollisionSolver {
         pitch = this._conf.param.pitch,
         yaw = this._conf.param.yaw,
         radius = this._conf.radius,
+        out = new Vector3(),
     ) {
         const safeRadius = this.clampRadiusValue(radius);
         const cosPitch = Math.cos(pitch);
@@ -90,12 +95,10 @@ export class HeroCameraCollisionSolver {
         const cosYaw = Math.cos(yaw);
         const sinYaw = Math.sin(yaw);
 
-        return focus.clone().add(
-            new Vector3(
-                cosYaw * cosPitch * safeRadius,
-                sinPitch * safeRadius,
-                sinYaw * cosPitch * safeRadius,
-            ),
+        return out.set(
+            focus.x + cosYaw * cosPitch * safeRadius,
+            focus.y + sinPitch * safeRadius,
+            focus.z + sinYaw * cosPitch * safeRadius,
         );
     }
 
@@ -120,14 +123,13 @@ export class HeroCameraCollisionSolver {
     }
 
     clampCameraRadius(focus: Vector3, cameraPos: Vector3) {
-        const toCamera = cameraPos.clone().sub(focus);
+        const toCamera = this._tmpToCamera.copy(cameraPos).sub(focus);
         const len = toCamera.length();
         const minRadius = this.getRadiusMin();
         const maxRadius = this.getRadiusMax();
 
         if (len <= 0.000001) {
-            cameraPos.copy(this.calcOrbitCameraPos(focus, this._conf.param.pitch, this._conf.param.yaw, minRadius));
-            return cameraPos;
+            return this.calcOrbitCameraPos(focus, this._conf.param.pitch, this._conf.param.yaw, minRadius, cameraPos);
         }
 
         const clamped = MathUtils.clamp(len, minRadius, maxRadius);
@@ -143,7 +145,7 @@ export class HeroCameraCollisionSolver {
             return desiredCameraPos;
         }
 
-        const safePos = desiredCameraPos.clone();
+        const safePos = this._safeOrbitPos.copy(desiredCameraPos);
         let changed = false;
 
         if (this._conf.collision.surface_enable) {
@@ -196,18 +198,21 @@ export class HeroCameraCollisionSolver {
         out: Vector3,
         _heightReference: Vector3 = desiredCameraPos,
     ) {
-        const toCamera = desiredCameraPos.clone().sub(focus);
+        const toCamera = this._tmpToCamera.copy(desiredCameraPos).sub(focus);
         const rawRadius = toCamera.length();
         const radius = this.clampRadiusValue(rawRadius);
         if (rawRadius <= 0.000001) {
-            out.copy(this.calcOrbitCameraPos(focus, this._conf.param.pitch, this._conf.param.yaw, radius));
+            this.calcOrbitCameraPos(focus, this._conf.param.pitch, this._conf.param.yaw, radius, out);
             return true;
         }
 
         const yaw = Math.atan2(toCamera.z, toCamera.x);
         let pitch = Math.asin(MathUtils.clamp(toCamera.y / Math.max(radius, 0.000001), -1, 1));
         pitch = MathUtils.clamp(pitch, this._confConst.pitchMin, this._confConst.pitchMax);
-        out.copy(this.calcOrbitCameraPos(focus, pitch, yaw, radius));
+        // Через скратч: out может совпадать с desiredCameraPos, тогда сравнение
+        // ниже даёт 0 — как и в исходной версии с промежуточным clone.
+        this.calcOrbitCameraPos(focus, pitch, yaw, radius, this._tmpCollisionTarget);
+        out.copy(this._tmpCollisionTarget);
         let changed = false;
 
         if (out.distanceToSquared(desiredCameraPos) > 0.000001) {
@@ -229,7 +234,7 @@ export class HeroCameraCollisionSolver {
             }
 
             pitch = safePitch;
-            out.copy(this.calcOrbitCameraPos(focus, pitch, yaw, radius));
+            this.calcOrbitCameraPos(focus, pitch, yaw, radius, out);
             changed = true;
         }
 
@@ -325,7 +330,7 @@ export class HeroCameraCollisionSolver {
         out: Vector3,
         cameraHeightReference: Vector3 = focus,
     ) {
-        const toCamera = desiredCameraPos.clone().sub(focus);
+        const toCamera = this._tmpToCamera.copy(desiredCameraPos).sub(focus);
         const rawRadius = toCamera.length();
         const radius = this.clampRadiusValue(rawRadius);
         if (rawRadius <= 0.000001) {
@@ -344,7 +349,7 @@ export class HeroCameraCollisionSolver {
         }
 
         const buildCandidate = (pitch: number, target: Vector3) => {
-            target.copy(this.calcOrbitCameraPos(focus, pitch, yaw, radius));
+            this.calcOrbitCameraPos(focus, pitch, yaw, radius, target);
             if (this._conf.collision.surface_enable) {
                 this.resolveGroundCollisionTarget(mesh, focus, target, target, cameraHeightReference);
             }

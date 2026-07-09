@@ -1,0 +1,830 @@
+import * as THREE from "three";
+
+import { HeroLabAssetProfile } from "./HeroLabConfig";
+
+export const HERO_LAB_VISUAL_CONFIG_KEY = "hero_lab_visual_config";
+
+export type HeroLabVisualPreset = "source" | "balanced" | "quality" | "custom";
+export type HeroLabUv2DraftMode = "copy_uv0" | "quad_cards";
+export type HeroLabUv2AlphaSource = "alpha" | "luma";
+
+export type HeroLabUv2DraftConfig = {
+    enabled: boolean;
+    target: string;
+    mode: HeroLabUv2DraftMode;
+    overwrite: boolean;
+    textureRepeatX: number;
+    textureRepeatY: number;
+    textureRotation: number;
+    textureOffsetX: number;
+    textureOffsetY: number;
+    alphaSource: HeroLabUv2AlphaSource;
+    invert: boolean;
+    opacity: number;
+    alphaTest: number;
+    strength: number;
+    alphaStrength: number;
+    darken: number;
+    brighten: number;
+};
+
+export type HeroLabPerformanceConfig = {
+    enabled: boolean;
+    preset: HeroLabVisualPreset;
+    opacity: number;
+    alphaTest: number;
+    depthWrite: boolean;
+    roughness: number;
+    specularIntensity: number;
+    emissiveIntensity: number;
+    transmission: number;
+    thickness: number;
+    bumpScale: number;
+    edgeGlow: number;
+    sparkle: number;
+};
+
+export type HeroLabVisualConfig = {
+    assetId: string;
+    enabled: boolean;
+    performance: HeroLabPerformanceConfig;
+    uv2Draft: HeroLabUv2DraftConfig;
+};
+
+export type HeroLabVisualRuntime = {
+    profile: string;
+    uv2_status: string;
+    uv0_meshes: number;
+    uv2_meshes: number;
+    uv2_generated: number;
+    uv2_targets: number;
+    material_patches: number;
+};
+
+type MaterialBase = {
+    opacity?: number;
+    transparent?: boolean;
+    alphaTest?: number;
+    depthWrite?: boolean;
+    roughness?: number;
+    metalness?: number;
+    emissiveIntensity?: number;
+    specularIntensity?: number;
+    transmission?: number;
+    thickness?: number;
+    bumpScale?: number;
+};
+
+const UV2_DRAFT_TEXTURES: Record<string, string> = {
+    sparrow: "/assets/sun_fly/05- Eurasian.Tree.Sparrow/runtime/89b17bf3d6db4409890e7d6c7b06bb55_A_UV2_TreeSparrow_subsur.png",
+    platypus: "/assets/sun_fly/05- Platypus/70e7793585174ed0a9d85654934da483_A_Uv2_Platypus_bump.png",
+    cheetah: "/assets/sun_fly/08- Cheetah/runtime/4620b94082854d33bcfa4884cd1b6af4_R_uv2_Cheetah_bump.png",
+};
+
+const textureLoader = new THREE.TextureLoader();
+
+export const HERO_LAB_VISUAL_PRESET_OPTIONS = {
+    source: "source",
+    balanced: "balanced",
+    quality: "quality",
+    custom: "custom",
+};
+
+export const HERO_LAB_UV2_MODE_OPTIONS = {
+    "copy uv0": "copy_uv0",
+    "quad cards": "quad_cards",
+};
+
+export const HERO_LAB_UV2_ALPHA_OPTIONS = {
+    alpha: "alpha",
+    luma: "luma",
+};
+
+export function createHeroLabVisualDefaults(assetId = "bird"): HeroLabVisualConfig {
+    const isJellyfish = /jellyfish/.test(assetId);
+    const defaults: HeroLabVisualConfig = {
+        assetId,
+        enabled: true,
+        performance: {
+            enabled: true,
+            preset: "quality",
+            opacity: isJellyfish ? 0.74 : 1,
+            alphaTest: isJellyfish ? 0.02 : 0,
+            depthWrite: false,
+            roughness: isJellyfish ? 0.28 : assetId === "whale" ? 0.54 : 0.72,
+            specularIntensity: isJellyfish ? 0.85 : 0.45,
+            emissiveIntensity: isJellyfish ? 0.72 : 1,
+            transmission: isJellyfish ? 0.46 : 0,
+            thickness: isJellyfish ? 0.34 : 0,
+            bumpScale: isJellyfish ? 0.045 : 0.035,
+            edgeGlow: isJellyfish ? 0.62 : 0.08,
+            sparkle: isJellyfish ? 0.36 : 0,
+        },
+        uv2Draft: {
+            enabled: false,
+            target: "fur|feather|wing",
+            mode: "copy_uv0",
+            overwrite: false,
+            textureRepeatX: 1,
+            textureRepeatY: 1,
+            textureRotation: 0,
+            textureOffsetX: 0,
+            textureOffsetY: 0,
+            alphaSource: "alpha",
+            invert: false,
+            opacity: 1,
+            alphaTest: 0.08,
+            strength: 0.28,
+            alphaStrength: 0.12,
+            darken: 0.16,
+            brighten: 0.26,
+        },
+    };
+
+    if (assetId === "sparrow") {
+        defaults.uv2Draft = {
+            ...defaults.uv2Draft,
+            enabled: true,
+            target: "feather|wing",
+            mode: "copy_uv0",
+            alphaSource: "luma",
+            alphaTest: 0.04,
+            strength: 0.34,
+            alphaStrength: 0.16,
+        };
+    }
+
+    if (assetId === "platypus") {
+        defaults.uv2Draft = {
+            ...defaults.uv2Draft,
+            enabled: true,
+            target: "fur",
+            mode: "copy_uv0",
+            textureRepeatX: 2,
+            textureRepeatY: 3,
+            alphaSource: "luma",
+            alphaTest: 0.16,
+            strength: 0.48,
+            alphaStrength: 0.36,
+            darken: 0.22,
+            brighten: 0.42,
+        };
+    }
+
+    if (assetId === "cheetah") {
+        defaults.uv2Draft = {
+            ...defaults.uv2Draft,
+            enabled: true,
+            target: "fur",
+            mode: "quad_cards",
+            textureRepeatX: 1,
+            textureRepeatY: 1,
+            alphaSource: "alpha",
+            alphaTest: 0.12,
+            strength: 0.22,
+            alphaStrength: 0.64,
+            darken: 0.12,
+            brighten: 0.22,
+        };
+    }
+
+    if (assetId === "whale") {
+        defaults.performance = {
+            ...defaults.performance,
+            depthWrite: true,
+            roughness: 0.48,
+            specularIntensity: 0.7,
+            bumpScale: 0.07,
+            edgeGlow: 0.08,
+            sparkle: 0,
+        };
+        defaults.uv2Draft.enabled = false;
+        defaults.uv2Draft.target = "";
+    }
+
+    if (assetId === "bird") {
+        defaults.uv2Draft.enabled = false;
+        defaults.uv2Draft.target = "feather";
+    }
+
+    return defaults;
+}
+
+export function applyHeroLabPerformancePreset(config: HeroLabVisualConfig, preset: HeroLabVisualPreset) {
+    config.performance.preset = preset;
+    if (preset === "source" || preset === "custom") return config;
+
+    const isJellyfish = /jellyfish/.test(config.assetId);
+    const isWhale = config.assetId === "whale";
+    const quality = createHeroLabVisualDefaults(config.assetId).performance;
+    const next: HeroLabPerformanceConfig = {
+        ...quality,
+        enabled: config.performance.enabled,
+        preset,
+    };
+
+    if (preset === "balanced") {
+        if (isJellyfish) {
+            Object.assign(next, {
+                opacity: 0.66,
+                alphaTest: 0.035,
+                depthWrite: false,
+                roughness: 0.38,
+                specularIntensity: 0.62,
+                emissiveIntensity: 0.42,
+                transmission: 0.32,
+                thickness: 0.22,
+                bumpScale: 0.025,
+                edgeGlow: 0.36,
+                sparkle: 0.16,
+            });
+        } else if (isWhale) {
+            Object.assign(next, {
+                alphaTest: 0.18,
+                depthWrite: true,
+                roughness: 0.58,
+                specularIntensity: 0.48,
+                bumpScale: 0.045,
+                edgeGlow: 0.03,
+                sparkle: 0,
+            });
+        } else {
+            Object.assign(next, {
+                roughness: 0.72,
+                specularIntensity: 0.42,
+                emissiveIntensity: 1,
+                bumpScale: 0.025,
+                edgeGlow: 0,
+                sparkle: 0,
+            });
+        }
+    }
+
+    config.performance = next;
+    return config;
+}
+
+export function normalizeHeroLabVisualConfig(source: any, assetId: string): HeroLabVisualConfig {
+    const def = createHeroLabVisualDefaults(assetId);
+    const resetForAsset = !source || typeof source !== "object" || source.assetId !== assetId;
+    const config = resetForAsset ? def : deepMerge(def, source);
+    config.assetId = assetId;
+    config.enabled = config.enabled !== false;
+    config.performance.enabled = config.performance.enabled !== false;
+    config.performance.preset = normalizeOption(config.performance.preset, def.performance.preset, HERO_LAB_VISUAL_PRESET_OPTIONS);
+    config.performance.opacity = clamp(config.performance.opacity, def.performance.opacity, 0, 1);
+    config.performance.alphaTest = clamp(config.performance.alphaTest, def.performance.alphaTest, 0, 1);
+    config.performance.depthWrite = config.performance.depthWrite === true;
+    config.performance.roughness = clamp(config.performance.roughness, def.performance.roughness, 0, 1);
+    config.performance.specularIntensity = clamp(config.performance.specularIntensity, def.performance.specularIntensity, 0, 3);
+    config.performance.emissiveIntensity = clamp(config.performance.emissiveIntensity, def.performance.emissiveIntensity, 0, 5);
+    config.performance.transmission = clamp(config.performance.transmission, def.performance.transmission, 0, 1);
+    config.performance.thickness = clamp(config.performance.thickness, def.performance.thickness, 0, 2);
+    config.performance.bumpScale = clamp(config.performance.bumpScale, def.performance.bumpScale, 0, 0.35);
+    config.performance.edgeGlow = clamp(config.performance.edgeGlow, def.performance.edgeGlow, 0, 3);
+    config.performance.sparkle = clamp(config.performance.sparkle, def.performance.sparkle, 0, 3);
+
+    config.uv2Draft.enabled = config.uv2Draft.enabled === true;
+    config.uv2Draft.target = typeof config.uv2Draft.target === "string" ? config.uv2Draft.target : def.uv2Draft.target;
+    config.uv2Draft.mode = normalizeOption(config.uv2Draft.mode, def.uv2Draft.mode, HERO_LAB_UV2_MODE_OPTIONS);
+    config.uv2Draft.overwrite = config.uv2Draft.overwrite === true;
+    config.uv2Draft.textureRepeatX = clamp(config.uv2Draft.textureRepeatX, def.uv2Draft.textureRepeatX, 0.05, 64);
+    config.uv2Draft.textureRepeatY = clamp(config.uv2Draft.textureRepeatY, def.uv2Draft.textureRepeatY, 0.05, 64);
+    config.uv2Draft.textureRotation = clamp(config.uv2Draft.textureRotation, def.uv2Draft.textureRotation, -180, 180);
+    config.uv2Draft.textureOffsetX = clamp(config.uv2Draft.textureOffsetX, def.uv2Draft.textureOffsetX, -10, 10);
+    config.uv2Draft.textureOffsetY = clamp(config.uv2Draft.textureOffsetY, def.uv2Draft.textureOffsetY, -10, 10);
+    config.uv2Draft.alphaSource = normalizeOption(config.uv2Draft.alphaSource, def.uv2Draft.alphaSource, HERO_LAB_UV2_ALPHA_OPTIONS);
+    config.uv2Draft.invert = config.uv2Draft.invert === true;
+    config.uv2Draft.opacity = clamp(config.uv2Draft.opacity, def.uv2Draft.opacity, 0, 1);
+    config.uv2Draft.alphaTest = clamp(config.uv2Draft.alphaTest, def.uv2Draft.alphaTest, 0, 1);
+    config.uv2Draft.strength = clamp(config.uv2Draft.strength, def.uv2Draft.strength, 0, 1);
+    config.uv2Draft.alphaStrength = clamp(config.uv2Draft.alphaStrength, def.uv2Draft.alphaStrength, 0, 1);
+    config.uv2Draft.darken = clamp(config.uv2Draft.darken, def.uv2Draft.darken, 0, 1);
+    config.uv2Draft.brighten = clamp(config.uv2Draft.brighten, def.uv2Draft.brighten, 0, 1);
+    return config;
+}
+
+export function createHeroLabVisualRuntime(): HeroLabVisualRuntime {
+    return {
+        profile: "source",
+        uv2_status: "off",
+        uv0_meshes: 0,
+        uv2_meshes: 0,
+        uv2_generated: 0,
+        uv2_targets: 0,
+        material_patches: 0,
+    };
+}
+
+export function applyHeroLabVisualProfile(
+    asset: HeroLabAssetProfile,
+    scene: THREE.Object3D,
+    config: HeroLabVisualConfig,
+): HeroLabVisualRuntime {
+    const runtime = createHeroLabVisualRuntime();
+    runtime.profile = config.enabled && config.performance.enabled ? config.performance.preset : "source";
+    collectUvStats(scene, runtime);
+
+    if (!config.enabled) {
+        runtime.uv2_status = runtime.uv2_meshes > 0 ? "source uv2" : "source uv0";
+        return runtime;
+    }
+
+    if (config.performance.enabled && config.performance.preset !== "source") {
+        runtime.material_patches += applyPerformanceProfile(asset.id, scene, config.performance);
+    }
+
+    if (config.uv2Draft.enabled) {
+        runtime.material_patches += applyUv2DraftProfile(asset.id, scene, config.uv2Draft, runtime);
+    }
+
+    collectUvStats(scene, runtime);
+    if (runtime.uv2_generated > 0) {
+        runtime.uv2_status = `draft ${config.uv2Draft.mode}`;
+    } else if (runtime.uv2_meshes > 0) {
+        runtime.uv2_status = "source uv2";
+    } else if (config.uv2Draft.enabled) {
+        runtime.uv2_status = "uv2 draft no target";
+    } else {
+        runtime.uv2_status = "uv0 only";
+    }
+    return runtime;
+}
+
+export function getHeroLabUv2DraftTexturePath(assetId: string) {
+    return UV2_DRAFT_TEXTURES[assetId] || "";
+}
+
+function applyPerformanceProfile(assetId: string, scene: THREE.Object3D, config: HeroLabPerformanceConfig) {
+    if (/jellyfish/.test(assetId)) return applyJellyfishPerformance(scene, config);
+    if (assetId === "whale") return applyWhalePerformance(scene, config);
+    return applyAnimalPerformance(assetId, scene, config);
+}
+
+function applyJellyfishPerformance(scene: THREE.Object3D, config: HeroLabPerformanceConfig) {
+    let patched = 0;
+    scene.traverse((object: any) => {
+        if (!object?.material) return;
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        object.material = materials.map((material: THREE.Material) => {
+            patched++;
+            return createJellyfishMaterial(material, config);
+        });
+        if (object.material.length === 1) object.material = object.material[0];
+        object.renderOrder = 30 + getJellyfishRenderOrder(object.material);
+    });
+    return patched;
+}
+
+function createJellyfishMaterial(material: THREE.Material, config: HeroLabPerformanceConfig) {
+    const source = ((material as any).userData?.heroLabSourceMaterial as THREE.Material | undefined) || material;
+    const src = source as any;
+    const name = source.name || "jellyfish";
+    const lower = name.toLowerCase();
+    const isHeart = lower.includes("heart");
+    const isInside = lower.includes("skin_in");
+    const isArm = lower.includes("arms") || lower.includes("tentacles");
+    const bumpSource = src.normalMap || src.bumpMap || src.roughnessMap || src.metalnessMap || null;
+    const opacity = isHeart ? Math.min(1, config.opacity + 0.24) : config.opacity;
+    const transparent = !isHeart || opacity < 0.98;
+    const mat = new THREE.MeshPhysicalMaterial({
+        name,
+        color: src.color?.clone?.() ?? new THREE.Color(1, 1, 1),
+        map: src.map ?? null,
+        alphaMap: src.alphaMap ?? src.map ?? null,
+        normalMap: src.normalMap ?? null,
+        bumpMap: bumpSource,
+        bumpScale: config.bumpScale,
+        emissive: src.emissive?.clone?.() ?? new THREE.Color(isHeart ? 0.2 : 0.08, 0.1, 0.18),
+        emissiveMap: src.emissiveMap ?? null,
+        emissiveIntensity: isHeart ? config.emissiveIntensity * 0.45 : config.emissiveIntensity,
+        roughness: isHeart ? Math.min(0.72, config.roughness + 0.24) : config.roughness,
+        metalness: 0,
+        specularIntensity: config.specularIntensity,
+        clearcoat: isHeart ? 0.18 : Math.min(1, 0.48 + config.specularIntensity * 0.12),
+        clearcoatRoughness: isHeart ? 0.28 : 0.12,
+        transmission: isHeart ? 0 : config.transmission,
+        thickness: isHeart ? 0 : config.thickness,
+        ior: 1.16,
+        attenuationColor: new THREE.Color(0.62, 0.82, 1),
+        attenuationDistance: 1.8,
+        transparent,
+        opacity,
+        alphaTest: isHeart ? 0 : config.alphaTest,
+        depthWrite: isHeart ? !transparent : config.depthWrite,
+        side: isInside ? THREE.BackSide : isArm ? THREE.DoubleSide : THREE.FrontSide,
+        premultipliedAlpha: false,
+    } as any);
+    (mat as any).iridescence = isHeart ? 0.05 : Math.min(0.75, 0.18 + config.sparkle * 0.18);
+    (mat as any).iridescenceIOR = 1.3;
+    (mat as any).iridescenceThicknessRange = [70, 210];
+    mat.depthTest = true;
+    mat.userData.heroLabSourceMaterial = source;
+    mat.userData.heroLabPreserveSide = true;
+    mat.userData.heroLabProfileSide = mat.side;
+    (mat as any).forceSinglePass = isArm;
+    patchJellyfishSurface(mat, config, isHeart);
+    return mat;
+}
+
+function patchJellyfishSurface(material: THREE.Material, config: HeroLabPerformanceConfig, isHeart: boolean) {
+    const mat = material as any;
+    const baseCompile = mat.userData?.heroLabJellyBaseOnBeforeCompile || material.onBeforeCompile;
+    const baseKey = mat.userData?.heroLabJellyBaseProgramKey || material.customProgramCacheKey;
+    mat.userData = mat.userData || {};
+    mat.userData.heroLabJellyBaseOnBeforeCompile = baseCompile;
+    mat.userData.heroLabJellyBaseProgramKey = baseKey;
+
+    const edgeGlow = isHeart ? config.edgeGlow * 0.25 : config.edgeGlow;
+    const sparkle = isHeart ? config.sparkle * 0.2 : config.sparkle;
+    const patchKey = `jelly:${edgeGlow}:${sparkle}:${config.emissiveIntensity}:${config.specularIntensity}`;
+
+    material.onBeforeCompile = (shader, renderer) => {
+        shader.uniforms.heroLabJellyEdgeGlow = { value: edgeGlow };
+        shader.uniforms.heroLabJellySparkle = { value: sparkle };
+        shader.uniforms.heroLabJellyLight = { value: config.specularIntensity };
+        shader.fragmentShader = shader.fragmentShader.replace(
+            "#include <map_pars_fragment>",
+            `
+            #include <map_pars_fragment>
+            uniform float heroLabJellyEdgeGlow;
+            uniform float heroLabJellySparkle;
+            uniform float heroLabJellyLight;
+            `,
+        );
+        shader.fragmentShader = shader.fragmentShader.replace(
+            "#include <output_fragment>",
+            `
+            float heroLabFacing = abs(dot(normalize(normal), normalize(vViewPosition)));
+            float heroLabEdge = pow(1.0 - clamp(heroLabFacing, 0.0, 1.0), 2.35);
+            float heroLabSpark = 0.0;
+            #ifdef USE_MAP
+                vec2 heroLabUv = vMapUv * vec2(42.0, 88.0);
+                float heroLabHash = fract(sin(dot(floor(heroLabUv), vec2(12.9898, 78.233))) * 43758.5453);
+                heroLabSpark = smoothstep(0.82, 1.0, heroLabHash) * smoothstep(0.28, 1.0, heroLabEdge + 0.2);
+            #endif
+            outgoingLight += vec3(0.50, 0.78, 1.0) * heroLabEdge * heroLabJellyEdgeGlow;
+            outgoingLight += vec3(0.86, 0.96, 1.0) * heroLabSpark * heroLabJellySparkle * heroLabJellyLight;
+            #include <output_fragment>
+            `,
+        );
+
+        if (typeof baseCompile === "function") {
+            baseCompile.call(material, shader, renderer);
+        }
+    };
+
+    material.customProgramCacheKey = () => {
+        const base = typeof baseKey === "function" ? baseKey.call(material) : "";
+        return `${base}|${patchKey}`;
+    };
+    material.needsUpdate = true;
+}
+
+function getJellyfishRenderOrder(material: THREE.Material | THREE.Material[]) {
+    const materials = Array.isArray(material) ? material : [material];
+    return Math.min(...materials.map((item) => {
+        const name = (item.name || "").toLowerCase();
+        if (name.includes("skin_in")) return 0;
+        if (name.includes("heart")) return 1;
+        if (name.includes("arms") || name.includes("tentacles")) return 2;
+        if (name.includes("skin_out")) return 3;
+        return 2;
+    }));
+}
+
+function applyWhalePerformance(scene: THREE.Object3D, config: HeroLabPerformanceConfig) {
+    let patched = 0;
+    scene.traverse((object: any) => {
+        if (!object?.material) return;
+        forEachMaterial(object.material, (material) => {
+            const base = rememberMaterialBase(material);
+            const mat = material as any;
+            const name = `${material.name || object.name || ""}`.toLowerCase();
+            const isEye = name.includes("eye");
+            mat.transparent = false;
+            mat.opacity = base.opacity ?? 1;
+            mat.alphaTest = Math.max(0.35, config.alphaTest);
+            mat.depthWrite = true;
+            mat.depthTest = true;
+            mat.side = THREE.FrontSide;
+            mat.userData = mat.userData || {};
+            mat.userData.heroLabPreserveSide = true;
+            mat.userData.heroLabProfileSide = mat.side;
+            mat.roughness = isEye ? Math.min(0.22, config.roughness) : config.roughness;
+            mat.metalness = 0;
+            if ("specularIntensity" in mat) mat.specularIntensity = isEye ? Math.max(1.0, config.specularIntensity) : config.specularIntensity;
+            if ("clearcoat" in mat && isEye) mat.clearcoat = 0.7;
+            if ("clearcoatRoughness" in mat && isEye) mat.clearcoatRoughness = 0.08;
+            if ("bumpScale" in mat) mat.bumpScale = config.bumpScale;
+            if (mat.normalScale?.setScalar) mat.normalScale.setScalar(Math.max(0.2, config.bumpScale * 18));
+            material.needsUpdate = true;
+            patched++;
+        });
+    });
+    return patched;
+}
+
+function applyAnimalPerformance(assetId: string, scene: THREE.Object3D, config: HeroLabPerformanceConfig) {
+    let patched = 0;
+    scene.traverse((object: any) => {
+        if (!object?.material) return;
+        const name = `${object.name || ""}`.toLowerCase();
+        forEachMaterial(object.material, (material) => {
+            const base = rememberMaterialBase(material);
+            const mat = material as any;
+            mat.opacity = base.opacity ?? 1;
+            mat.alphaTest = base.alphaTest ?? 0;
+            mat.transparent = base.transparent ?? false;
+            mat.depthWrite = base.depthWrite ?? true;
+            if ("roughness" in mat) {
+                mat.roughness = /eye|lens/.test(name) ? Math.min(0.24, config.roughness) : config.roughness;
+            }
+            if ("metalness" in mat) mat.metalness = 0;
+            if ("specularIntensity" in mat) mat.specularIntensity = /eye|lens/.test(name) ? Math.max(0.8, config.specularIntensity) : config.specularIntensity;
+            if (/lens/.test(name)) {
+                mat.transparent = true;
+                mat.opacity = Math.min(0.34, config.opacity);
+                mat.depthWrite = false;
+            }
+            if ((assetId === "sparrow" || assetId === "platypus" || assetId === "cheetah") && /fur|feather/.test(name)) {
+                mat.roughness = Math.max(0.78, config.roughness);
+            }
+            material.needsUpdate = true;
+            patched++;
+        });
+    });
+    return patched;
+}
+
+function applyUv2DraftProfile(
+    assetId: string,
+    scene: THREE.Object3D,
+    config: HeroLabUv2DraftConfig,
+    runtime: HeroLabVisualRuntime,
+) {
+    const texturePath = getHeroLabUv2DraftTexturePath(assetId);
+    if (!texturePath || !config.target.trim()) return 0;
+
+    let targetRe: RegExp;
+    try {
+        targetRe = new RegExp(config.target, "i");
+    } catch {
+        targetRe = /fur|feather|wing/i;
+    }
+
+    let patched = 0;
+    scene.traverse((object: any) => {
+        if (!object?.isMesh || !object.geometry || !targetRe.test(`${object.name || ""}`)) return;
+        runtime.uv2_targets++;
+        const uv2Result = ensureDraftUv2(object, config);
+        if (uv2Result === "generated") runtime.uv2_generated++;
+        if (!object.material) return;
+
+        const texture = createDraftTexture(texturePath, config, uv2Result !== "none");
+        forEachMaterial(object.material, (material) => {
+            rememberMaterialBase(material);
+            applyDraftTextureToMaterial(material, texture, config, uv2Result !== "none");
+            patched++;
+        });
+    });
+    return patched;
+}
+
+function ensureDraftUv2(mesh: any, config: HeroLabUv2DraftConfig): "existing" | "generated" | "none" {
+    let geometry = mesh.geometry as THREE.BufferGeometry | undefined;
+    if (!geometry?.attributes?.position) return "none";
+    if (geometry.attributes.uv2 && !config.overwrite) {
+        if (!geometry.attributes.heroLabUv2) {
+            geometry.setAttribute("heroLabUv2", cloneUvAttribute(geometry.attributes.uv2 as THREE.BufferAttribute));
+        }
+        return "existing";
+    }
+
+    if ((geometry as any).index && config.mode === "quad_cards") {
+        geometry = geometry.toNonIndexed();
+        mesh.geometry = geometry;
+    } else if (!(geometry as any).userData?.heroLabCloned) {
+        geometry = geometry.clone();
+        geometry.userData.heroLabCloned = true;
+        mesh.geometry = geometry;
+    }
+
+    const position = geometry.attributes.position;
+    const count = position.count;
+    const uv2 = new Float32Array(count * 2);
+    const uv0 = geometry.attributes.uv;
+
+    if (config.mode === "copy_uv0" && uv0) {
+        for (let i = 0; i < count; i++) {
+            uv2[i * 2] = uv0.getX(i);
+            uv2[i * 2 + 1] = uv0.getY(i);
+        }
+    } else {
+        for (let i = 0; i < count; i += 6) {
+            writeQuadUv(uv2, i, count);
+        }
+    }
+
+    const uv2Attribute = new THREE.BufferAttribute(uv2, 2);
+    geometry.setAttribute("uv2", uv2Attribute);
+    geometry.setAttribute("heroLabUv2", cloneUvAttribute(uv2Attribute));
+    geometry.attributes.uv2.needsUpdate = true;
+    geometry.attributes.heroLabUv2.needsUpdate = true;
+    return "generated";
+}
+
+function cloneUvAttribute(attribute: THREE.BufferAttribute) {
+    return new THREE.BufferAttribute(new Float32Array(attribute.array as ArrayLike<number>), 2);
+}
+
+function writeQuadUv(buffer: Float32Array, start: number, count: number) {
+    const values = [
+        [0, 0], [1, 0], [1, 1],
+        [0, 0], [1, 1], [0, 1],
+    ];
+    const triValues = [
+        [0, 0], [1, 0], [0.5, 1],
+    ];
+    const max = Math.min(count - start, 6);
+    for (let i = 0; i < max; i++) {
+        const src = max >= 6 ? values[i] : triValues[i % 3];
+        buffer[(start + i) * 2] = src[0];
+        buffer[(start + i) * 2 + 1] = src[1];
+    }
+}
+
+function createDraftTexture(path: string, config: HeroLabUv2DraftConfig, useUv2: boolean) {
+    const texture = textureLoader.load(path);
+    texture.colorSpace = THREE.NoColorSpace;
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(config.textureRepeatX, config.textureRepeatY);
+    texture.rotation = THREE.MathUtils.degToRad(config.textureRotation);
+    texture.center.set(0.5, 0.5);
+    texture.offset.set(config.textureOffsetX, config.textureOffsetY);
+    texture.flipY = false;
+    (texture as any).channel = useUv2 ? 1 : 0;
+    texture.needsUpdate = true;
+    return texture;
+}
+
+function applyDraftTextureToMaterial(material: THREE.Material, texture: THREE.Texture, config: HeroLabUv2DraftConfig, useUv2: boolean) {
+    const mat = material as any;
+    mat.alphaMap = texture;
+    mat.transparent = true;
+    mat.opacity = config.opacity;
+    mat.alphaTest = config.alphaTest;
+    mat.depthWrite = config.alphaTest > 0.2;
+    if ("roughness" in mat) mat.roughness = Math.max(0.78, Number(mat.roughness ?? 0.8));
+    if ("sheen" in mat) mat.sheen = Math.max(Number(mat.sheen ?? 0), 0.6);
+    patchMaterialUv2Overlay(material, texture, config, useUv2);
+    material.needsUpdate = true;
+}
+
+function patchMaterialUv2Overlay(material: THREE.Material, texture: THREE.Texture, config: HeroLabUv2DraftConfig, useUv2: boolean) {
+    const mat = material as any;
+    const baseCompile = mat.userData?.heroLabBaseOnBeforeCompile || material.onBeforeCompile;
+    const baseKey = mat.userData?.heroLabBaseProgramKey || material.customProgramCacheKey;
+    mat.userData = mat.userData || {};
+    mat.userData.heroLabBaseOnBeforeCompile = baseCompile;
+    mat.userData.heroLabBaseProgramKey = baseKey;
+
+    const patchKey = JSON.stringify({
+        useUv2,
+        alphaSource: config.alphaSource,
+        invert: config.invert,
+        strength: config.strength,
+        alphaStrength: config.alphaStrength,
+        darken: config.darken,
+        brighten: config.brighten,
+        alphaTest: config.alphaTest,
+    });
+
+    material.onBeforeCompile = (shader, renderer) => {
+        shader.uniforms.heroLabUv2Map = { value: texture };
+        shader.uniforms.heroLabUv2Strength = { value: config.strength };
+        shader.uniforms.heroLabUv2AlphaStrength = { value: config.alphaStrength };
+        shader.uniforms.heroLabUv2Darken = { value: config.darken };
+        shader.uniforms.heroLabUv2Brighten = { value: config.brighten };
+        shader.uniforms.heroLabUv2Invert = { value: config.invert ? 1 : 0 };
+        shader.uniforms.heroLabUv2AlphaSource = { value: config.alphaSource === "alpha" ? 1 : 0 };
+        shader.uniforms.heroLabUv2UseUv2 = { value: useUv2 ? 1 : 0 };
+
+        if (useUv2) {
+            shader.vertexShader = shader.vertexShader.replace(
+                "#include <common>",
+                "#include <common>\nattribute vec2 heroLabUv2;\nvarying vec2 vHeroLabUv2;",
+            );
+            shader.vertexShader = shader.vertexShader.replace(
+                "#include <uv_vertex>",
+                "#include <uv_vertex>\nvHeroLabUv2 = heroLabUv2;",
+            );
+            shader.fragmentShader = shader.fragmentShader.replace(
+                "#include <common>",
+                "#include <common>\nvarying vec2 vHeroLabUv2;",
+            );
+        }
+
+        shader.fragmentShader = shader.fragmentShader.replace(
+            "#include <map_pars_fragment>",
+            `
+            #include <map_pars_fragment>
+            uniform sampler2D heroLabUv2Map;
+            uniform float heroLabUv2Strength;
+            uniform float heroLabUv2AlphaStrength;
+            uniform float heroLabUv2Darken;
+            uniform float heroLabUv2Brighten;
+            uniform float heroLabUv2Invert;
+            uniform float heroLabUv2AlphaSource;
+            uniform float heroLabUv2UseUv2;
+            `,
+        );
+        shader.fragmentShader = shader.fragmentShader.replace(
+            "#include <map_fragment>",
+            `
+            #include <map_fragment>
+            #ifdef USE_MAP
+                vec2 heroLabUv = vMapUv;
+                ${useUv2 ? "heroLabUv = vHeroLabUv2;" : ""}
+                vec4 heroLabTexel = texture2D(heroLabUv2Map, fract(heroLabUv));
+                float heroLabLuma = dot(heroLabTexel.rgb, vec3(0.299, 0.587, 0.114));
+                float heroLabMask = mix(heroLabLuma, heroLabTexel.a, heroLabUv2AlphaSource);
+                heroLabMask = mix(heroLabMask, 1.0 - heroLabMask, heroLabUv2Invert);
+                float heroLabLine = smoothstep(0.05, 0.92, heroLabMask);
+                float heroLabShade = mix(1.0 - heroLabUv2Darken, 1.0 + heroLabUv2Brighten, heroLabLine);
+                diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * heroLabShade, heroLabUv2Strength);
+                diffuseColor.a *= mix(1.0, heroLabLine, heroLabUv2AlphaStrength);
+            #endif
+            `,
+        );
+
+        if (typeof baseCompile === "function") {
+            baseCompile.call(material, shader, renderer);
+        }
+    };
+    material.customProgramCacheKey = () => {
+        const base = typeof baseKey === "function" ? baseKey.call(material) : "";
+        return `${base}|hero-lab-uv2:${patchKey}`;
+    };
+}
+
+function collectUvStats(scene: THREE.Object3D, runtime: HeroLabVisualRuntime) {
+    runtime.uv0_meshes = 0;
+    runtime.uv2_meshes = 0;
+    scene.traverse((object: any) => {
+        if (!object?.isMesh || !object.geometry) return;
+        if (object.geometry.attributes?.uv) runtime.uv0_meshes++;
+        if (object.geometry.attributes?.uv2) runtime.uv2_meshes++;
+    });
+}
+
+function forEachMaterial(material: THREE.Material | THREE.Material[], cb: (material: THREE.Material) => void) {
+    const list = Array.isArray(material) ? material : [material];
+    list.forEach((item) => item && cb(item));
+}
+
+function rememberMaterialBase(material: THREE.Material): MaterialBase {
+    const mat = material as any;
+    mat.userData = mat.userData || {};
+    if (!mat.userData.heroLabMaterialBase) {
+        mat.userData.heroLabMaterialBase = {
+            opacity: mat.opacity,
+            transparent: mat.transparent,
+            alphaTest: mat.alphaTest,
+            depthWrite: mat.depthWrite,
+            roughness: mat.roughness,
+            metalness: mat.metalness,
+            emissiveIntensity: mat.emissiveIntensity,
+            specularIntensity: mat.specularIntensity,
+            transmission: mat.transmission,
+            thickness: mat.thickness,
+            bumpScale: mat.bumpScale,
+        };
+    }
+    return mat.userData.heroLabMaterialBase;
+}
+
+function deepMerge<T>(base: T, source: any): T {
+    if (!source || typeof source !== "object") return base;
+    Object.keys(source).forEach((key) => {
+        const value = source[key];
+        if (value && typeof value === "object" && !Array.isArray(value) && (base as any)[key]) {
+            deepMerge((base as any)[key], value);
+        } else {
+            (base as any)[key] = value;
+        }
+    });
+    return base;
+}
+
+function normalizeOption<T extends string>(value: unknown, fallback: T, options: Record<string, string>): T {
+    const allowed = new Set(Object.values(options));
+    return allowed.has(String(value)) ? String(value) as T : fallback;
+}
+
+function clamp(value: unknown, fallback: number, min: number, max: number) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, n));
+}

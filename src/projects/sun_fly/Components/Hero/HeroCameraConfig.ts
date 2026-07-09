@@ -71,7 +71,6 @@ export type HeroCameraJumpConfig = {
 
 export type HeroCameraConfig = {
     enable: boolean;
-    debug_orbit: boolean;
     debug: {
         camera: boolean;
         follow: boolean;
@@ -93,15 +92,11 @@ export type HeroCameraConfig = {
     zoom_input: HeroCameraZoomInputConfig;
     orbit_input: HeroCameraOrbitInputConfig;
     jump: HeroCameraJumpConfig;
-    cam_follow_curve: Curve4;
-    cam_follow_curve_preset: CurvePresetName;
     collision: {
         enable: boolean;
         surface_enable: boolean;
         ray_enable: boolean;
         collision_response_t: number;
-        collision_response_curve: Curve4;
-        collision_response_curve_preset: CurvePresetName;
         collision_adopt_t: number;
         debug_draw_mode: HeroCameraDebugDrawMode;
         margin: number;
@@ -172,7 +167,6 @@ function normalizeOrbitInputMode(value: unknown): HeroCameraOrbitInputMode {
 export function createHeroCameraConfigDefaults(): HeroCameraConfig {
     return {
         enable: false,
-        debug_orbit: false,
         debug: {
             camera: false,
             follow: false,
@@ -245,15 +239,11 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
             return_curve_preset: "ease_out",
             return_hold_t: 0,
         },
-        cam_follow_curve: cloneCurve(CURVE_PRESETS.linear),
-        cam_follow_curve_preset: "linear",
         collision: {
             enable: false,
             surface_enable: true,
             ray_enable: true,
             collision_response_t: 0.18,
-            collision_response_curve: cloneCurve(CURVE_PRESETS.linear),
-            collision_response_curve_preset: "linear",
             collision_adopt_t: 1,
             debug_draw_mode: "WORLD_WHEN_CAMERA_OFF",
             margin: 0.18,
@@ -291,7 +281,6 @@ export function normalizeHeroCameraConfig(
 
     return {
         enable: !!raw.enable,
-        debug_orbit: readBoolean(raw.debug_orbit ?? raw.debugOrbit, defaults.debug_orbit),
         debug: {
             camera: readBoolean(debugRaw.camera, defaults.debug.camera),
             follow: readBoolean(debugRaw.follow, defaults.debug.follow),
@@ -374,15 +363,11 @@ export function normalizeHeroCameraConfig(
             ),
             return_hold_t: Math.max(0, readNumber(jumpRaw.return_hold_t, defaults.jump.return_hold_t)),
         },
-        cam_follow_curve: curveFromUnknown(raw.cam_follow_curve, defaults.cam_follow_curve),
-        cam_follow_curve_preset: normalizePreset(raw.cam_follow_curve_preset ?? defaults.cam_follow_curve_preset),
         collision: {
             enable: !!collisionRaw.enable,
             surface_enable: readBoolean(collisionRaw.surface_enable, defaults.collision.surface_enable),
             ray_enable: readBoolean(collisionRaw.ray_enable, defaults.collision.ray_enable),
             collision_response_t: Math.max(0, readNumber(collisionRaw.collision_response_t, defaults.collision.collision_response_t)),
-            collision_response_curve: curveFromUnknown(collisionRaw.collision_response_curve, defaults.collision.collision_response_curve),
-            collision_response_curve_preset: normalizePreset(collisionRaw.collision_response_curve_preset ?? defaults.collision.collision_response_curve_preset),
             collision_adopt_t: Math.max(0, readNumber(collisionRaw.collision_adopt_t, defaults.collision.collision_adopt_t)),
             debug_draw_mode: normalizeDebugDrawMode(collisionRaw.debug_draw_mode),
             margin: Math.max(0.001, readNumber(collisionRaw.margin, legacyCollisionMargin)),
@@ -469,15 +454,11 @@ export function applyHeroCameraConfig(
     copyHeroCameraCurve(target.jump.return_curve, normalized.jump.return_curve);
     target.jump.return_curve_preset = normalized.jump.return_curve_preset;
     target.jump.return_hold_t = normalized.jump.return_hold_t;
-    copyHeroCameraCurve(target.cam_follow_curve, normalized.cam_follow_curve);
-    target.cam_follow_curve_preset = normalized.cam_follow_curve_preset;
 
     target.collision.enable = normalized.collision.enable;
     target.collision.surface_enable = normalized.collision.surface_enable;
     target.collision.ray_enable = normalized.collision.ray_enable;
     target.collision.collision_response_t = normalized.collision.collision_response_t;
-    copyHeroCameraCurve(target.collision.collision_response_curve, normalized.collision.collision_response_curve);
-    target.collision.collision_response_curve_preset = normalized.collision.collision_response_curve_preset;
     target.collision.collision_adopt_t = normalized.collision.collision_adopt_t;
     target.collision.debug_draw_mode = normalized.collision.debug_draw_mode;
     target.collision.margin = normalized.collision.margin;

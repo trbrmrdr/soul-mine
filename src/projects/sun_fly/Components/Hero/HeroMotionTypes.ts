@@ -160,12 +160,8 @@ export type HeroMotionConfig = {
     motion: {
         start: {
             duration: number;
-            start_speed: number;
-            lift_h: number;
             speed_curve: Curve4;
             speed_curve_preset: CurvePresetName;
-            lift_curve: Curve4;
-            lift_curve_preset: CurvePresetName;
         };
         cruise: {
             base_speed: number;
@@ -196,9 +192,6 @@ export type HeroMotionConfig = {
         };
         control: {
             camera_vertical_enable: boolean;
-            view_forward_enable: boolean;
-            view_forward_requires_shift: boolean;
-            auto_takeoff_on_up: boolean;
             vertical_deadzone: number;
             vertical_power: number;
             view_forward_k: number;
@@ -206,7 +199,6 @@ export type HeroMotionConfig = {
             fall_guard_k: number;
             fall_recover_t: number;
             vertical_t: number;
-            ground_takeoff_h: number;
         };
     };
     field: {
@@ -308,10 +300,7 @@ export type HeroMotionConfig = {
     };
     landing: {
         assist_h: number;
-        decel_t: number;
-        drag_k: number;
         down_acc: number;
-        cancel_speed: number;
         anti_bounce_t: number;
     };
     boost: {
