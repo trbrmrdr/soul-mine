@@ -34,6 +34,10 @@ export type CloudFieldConfig = {
     screen_mood: number;
     screen_exposure: number;
     screen_wind_dir: number;
+    screen_sun_elevation: number;
+    screen_sun_azimuth: number;
+    screen_sun_glow: number;
+    screen_sun_flare: number;
     screen_debug_view: CloudFieldScreenDebugView;
     // Reference lock: параметры только для source_reference, аналог ShaderToy input
     // (iMouse.x/y + time scale/pause). Дефолты воспроизводят эталонный вид 1:1.
@@ -133,6 +137,10 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         screen_mood: 0.58,
         screen_exposure: 1,
         screen_wind_dir: -33,
+        screen_sun_elevation: 16,
+        screen_sun_azimuth: 122,
+        screen_sun_glow: 1,
+        screen_sun_flare: 0.85,
         screen_debug_view: "final" as CloudFieldScreenDebugView,
         ref_mouse_x: 0,
         ref_mouse_y: 0.58,
@@ -264,6 +272,10 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
             screen_mood: 0.58,
             screen_exposure: 1,
             screen_wind_dir: -33,
+            screen_sun_elevation: 16,
+            screen_sun_azimuth: 122,
+            screen_sun_glow: 1,
+            screen_sun_flare: 0.85,
             chunk_window: 31,
             center_chunk_window: 11,
             edge_fade_chunks: 2.5,
@@ -307,6 +319,10 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     config.screen_mood = clamp(readNumber(config.screen_mood, defaults.screen_mood), 0, 1);
     config.screen_exposure = clamp(readNumber(config.screen_exposure, defaults.screen_exposure), 0.1, 3);
     config.screen_wind_dir = clamp(readNumber(config.screen_wind_dir, defaults.screen_wind_dir), -180, 180);
+    config.screen_sun_elevation = clamp(readNumber(config.screen_sun_elevation, defaults.screen_sun_elevation), -25, 85);
+    config.screen_sun_azimuth = clamp(readNumber(config.screen_sun_azimuth, defaults.screen_sun_azimuth), -180, 180);
+    config.screen_sun_glow = clamp(readNumber(config.screen_sun_glow, defaults.screen_sun_glow), 0, 3);
+    config.screen_sun_flare = clamp(readNumber(config.screen_sun_flare, defaults.screen_sun_flare), 0, 3);
     config.ref_mouse_x = clamp(readNumber(config.ref_mouse_x, defaults.ref_mouse_x), 0, 1);
     config.ref_mouse_y = clamp(readNumber(config.ref_mouse_y, defaults.ref_mouse_y), 0, 1);
     config.ref_time_scale = clamp(readNumber(config.ref_time_scale, defaults.ref_time_scale), 0, 4);

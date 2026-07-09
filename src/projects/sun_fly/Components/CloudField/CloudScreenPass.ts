@@ -98,6 +98,10 @@ const MARCH_FRAGMENT = `
     uniform float uRefTime;
     uniform vec3 uFogColor;
     uniform vec3 uSunDir;
+    uniform float uSunGlow;
+    uniform float uSunFlare;
+    uniform vec2 uSunScreen;
+    uniform float uSunVisible;
     uniform vec3 uColorLow;
     uniform vec3 uColorMid;
     uniform vec3 uColorHigh;
@@ -406,13 +410,18 @@ const MARCH_FRAGMENT = `
 
     vec3 sourceLightDir() {
         vec3 shaderToySun = normalize(vec3(-0.3, sourceMood() + 0.1, 1.0));
-        return normalize(mix(shaderToySun, normalize(uSunDir), 0.24));
+        return normalize(mix(shaderToySun, normalize(uSunDir), 0.88));
     }
 
     vec3 sourceSkyColor(vec3 rd) {
         float mood = sourceMood();
         vec3 lgt = sourceLightDir();
         float rdl = clamp(dot(rd, lgt), 0.0, 1.0);
+        float sunUp = smoothstep(-0.08, 0.22, lgt.y);
+        float nightK = 1.0 - smoothstep(-0.18, 0.12, lgt.y);
+        float sunGlow = max(0.0, uSunGlow);
+        float sunHorizon = smoothstep(-0.14, 0.04, lgt.y);
+        vec3 sunCol = mix(vec3(1.0, 0.86, 0.55), uColorHigh, 0.38);
 
         vec3 hor = mix(vec3(0.9, 0.6, 0.7) * 0.35, vec3(0.5, 0.05, 0.05), rdl);
         hor = mix(hor, vec3(0.5, 0.8, 1.0), mood);
@@ -422,10 +431,11 @@ const MARCH_FRAGMENT = `
             exp2(-(1.0 + 3.0 * (1.0 - rdl)) * max(abs(rd.y), 0.0))
         ) * 0.6;
 
-        col += 0.8 * vec3(1.0, 0.9, 0.9) * exp2(rdl * 650.0 - 650.0);
-        col += 0.3 * vec3(1.0, 1.0, 0.1) * exp2(rdl * 100.0 - 100.0);
-        col += 0.5 * vec3(1.0, 0.7, 0.0) * exp2(rdl * 50.0 - 50.0);
-        col += 0.4 * vec3(1.0, 0.0, 0.05) * exp2(rdl * 10.0 - 10.0);
+        col += sunGlow * sunHorizon * (0.8 * sunCol * exp2(rdl * 650.0 - 650.0) * mix(0.18, 1.0, sunUp));
+        col += sunGlow * sunHorizon * (0.3 * mix(sunCol, vec3(1.0, 1.0, 0.1), 0.35) * exp2(rdl * 100.0 - 100.0));
+        col += sunGlow * sunHorizon * (0.5 * mix(sunCol, vec3(1.0, 0.7, 0.0), 0.45) * exp2(rdl * 50.0 - 50.0));
+        col += sunGlow * sunHorizon * (0.4 * mix(sunCol, vec3(1.0, 0.0, 0.05), 0.55) * exp2(rdl * 10.0 - 10.0));
+        col = mix(col, col * 0.34 + vec3(0.018, 0.024, 0.075), nightK * 0.72);
         col = mix(col, uFogColor, clamp(uFog * 0.22, 0.0, 0.35));
         return clamp(col, 0.0, 2.0);
     }
@@ -481,6 +491,10 @@ const MARCH_FRAGMENT = `
         return max(max(q.x * 1.176 - p.y * 0.385, q.x * 0.727 + p.y), -p.y * 1.237);
     }
 
+    float sourcePentPow(in vec2 p, in float power) {
+        return pow(max(sourcePent(p), 0.0), power);
+    }
+
     vec3 sourceLensFlare(vec2 p, vec2 pos) {
         vec2 q = p - pos;
         vec2 dist = p * length(p) * 0.75;
@@ -491,13 +505,30 @@ const MARCH_FRAGMENT = `
         rz *= smoothstep(1.0, 0.0, dot(q, q));
         rz *= smoothstep(0.0, 0.01, dot(q, q));
         rz += max(1.0 / (1.0 + 30.0 * sourcePent(dist + 0.8 * pos)), 0.0) * 0.17;
-        rz += clamp(sz - pow(sourcePent(pp + 0.15 * pos), 1.55), 0.0, 1.0) * 5.0;
-        rz += clamp(sz - pow(sourcePent(pp + 0.1 * pos), 2.4), 0.0, 1.0) * 4.0;
-        rz += clamp(sz - pow(sourcePent(pp - 0.05 * pos), 1.2), 0.0, 1.0) * 4.0;
-        rz += clamp(sz - pow(sourcePent(pp + 0.5 * pos), 1.7), 0.0, 1.0) * 4.0;
-        rz += clamp(sz - pow(sourcePent(pp + 0.3 * pos), 1.9), 0.0, 1.0) * 3.0;
-        rz += clamp(sz - pow(sourcePent(pp - 0.2 * pos), 1.3), 0.0, 1.0) * 4.0;
+        rz += clamp(sz - sourcePentPow(pp + 0.15 * pos, 1.55), 0.0, 1.0) * 5.0;
+        rz += clamp(sz - sourcePentPow(pp + 0.1 * pos, 2.4), 0.0, 1.0) * 4.0;
+        rz += clamp(sz - sourcePentPow(pp - 0.05 * pos, 1.2), 0.0, 1.0) * 4.0;
+        rz += clamp(sz - sourcePentPow(pp + 0.5 * pos, 1.7), 0.0, 1.0) * 4.0;
+        rz += clamp(sz - sourcePentPow(pp + 0.3 * pos, 1.9), 0.0, 1.0) * 3.0;
+        rz += clamp(sz - sourcePentPow(pp - 0.2 * pos, 1.3), 0.0, 1.0) * 4.0;
         return vec3(clamp(rz, 0.0, 1.0));
+    }
+
+    vec3 sourceWorldSunFlare(vec2 p, vec3 rd) {
+        vec3 lgt = sourceLightDir();
+        float rdl = clamp(dot(rd, lgt), 0.0, 1.0);
+        float visible = clamp(uSunVisible, 0.0, 1.0)
+            * smoothstep(-0.14, 0.04, lgt.y)
+            * max(0.0, uSunGlow);
+        if (visible <= 0.001) return vec3(0.0);
+
+        float d = length(p - uSunScreen);
+        vec3 sunCol = mix(vec3(1.0, 0.88, 0.58), uColorHigh, 0.42);
+        float core = exp(-d * d * 1400.0);
+        float halo = exp(-d * d * 95.0) * 0.38;
+        float rayGlow = pow(rdl, 520.0) * 0.65 + pow(rdl, 80.0) * 0.18;
+        vec3 lens = sourceLensFlare(p, uSunScreen) * mix(vec3(0.72, 0.70, 0.42), sunCol, 0.35);
+        return visible * (sunCol * (core * 1.15 + halo + rayGlow) + lens * clamp(uSunFlare, 0.0, 3.0) * 1.35);
     }
 
     mat3 sourceRotX(float a) {
@@ -791,11 +822,17 @@ const MARCH_FRAGMENT = `
         return vec3(p.x, ySrc, p.y);
     }
 
+    float sourceWorldVerticalProfile(float y) {
+        float vertical = heightProfile(y);
+        float h = height01(y);
+        // Верх slab не должен оставлять тонкую "пленку": на длинных лучах она читалась
+        // как разводы и полосы. Низ оставляем плотнее, верх чуть быстрее растворяем.
+        float topClean = 1.0 - smoothstep(0.9, 1.0, h) * 0.24;
+        return pow(max(0.0, vertical * topClean), 1.02);
+    }
+
     float densitySourceWorld(vec3 pos) {
-        vec2 fieldXZ = pos.xz - uFieldOffset;
-        float win = windowProfile(fieldXZ);
-        if (win <= 0.001) return 0.0;
-        float vertical = heightProfile(pos.y);
+        float vertical = sourceWorldVerticalProfile(pos.y);
         if (vertical <= 0.001) return 0.0;
         vec3 p = sourceWorldSpace(pos);
         // Амплитуда sourceFbm мала (~0..0.47), поэтому body усиливается для контраста,
@@ -805,7 +842,7 @@ const MARCH_FRAGMENT = `
         body += (sourceFbm(p * 0.7) - 0.22) * (0.35 + uDetail * 0.65);
         float gap = texNoise2(p.xz * 0.16 + 43.7);
         body -= (1.0 - smoothstep(0.3, 0.72, gap)) * clamp(uOpenSky, 0.0, 1.0) * 0.55;
-        return clamp(body * 1.8, 0.0, 1.0) * pow(vertical, 0.75) * win;
+        return clamp(body * 1.8, 0.0, 1.0) * vertical;
     }
 
     vec4 renderSourceWorld(vec3 ro, vec3 rd, float tStart, float tEnd) {
@@ -822,7 +859,8 @@ const MARCH_FRAGMENT = `
             vec3 pos = ro + rd * t;
             float den = densitySourceWorld(pos);
             // adaptive stepping: пусто — шире шаг, плотно — мельче; early exit по alpha выше.
-            float localStep = baseStep * mix(1.6, 0.62, smoothstep(0.02, 0.42, den));
+            // Дальний world_clouds при большом far не должен перескакивать тонкие верхние формы.
+            float localStep = baseStep * mix(1.22, 0.58, smoothstep(0.02, 0.42, den));
             if (den > 0.004) {
                 vec3 p = sourceWorldSpace(pos);
                 // Цветовая модель повторяет sourceReferenceMarchV; denCol возвращает
@@ -850,7 +888,8 @@ const MARCH_FRAGMENT = `
                 col *= uExposure;
                 float fogK = uFog * smoothstep(uFar * 0.35, uFar, t);
                 col = mix(col, uFogColor, fogK);
-                float a = 1.0 - exp(-den * uOpacity * localStep * 0.8);
+                float farFade = 1.0 - smoothstep(uFar * 0.9, uFar, t);
+                float a = (1.0 - exp(-den * uOpacity * localStep * 0.8)) * farFade;
                 acc.rgb += col * a * (1.0 - acc.a);
                 acc.a += a * (1.0 - acc.a);
             }
@@ -866,6 +905,8 @@ const MARCH_FRAGMENT = `
         }
 
         vec2 ndc = vUv * 2.0 - 1.0;
+        vec2 screenP = vUv - 0.5;
+        screenP.x *= uResolution.x / max(1.0, uResolution.y);
         vec4 nearView4 = uInvProj * vec4(ndc, -1.0, 1.0);
         vec4 farView4 = uInvProj * vec4(ndc, 1.0, 1.0);
         vec3 nearView = nearView4.xyz / nearView4.w;
@@ -933,7 +974,7 @@ const MARCH_FRAGMENT = `
         }
 
         if (uMode >= 2.5 && !hasSceneDepth && uDebugView < 0.5) {
-            vec3 sky = sourceSkyColor(rayDir);
+            vec3 sky = sourceSkyColor(rayDir) + sourceWorldSunFlare(screenP, rayDir);
             gl_FragColor = vec4(sky * (1.0 - acc.a) + acc.rgb, 1.0);
             return;
         }
@@ -991,6 +1032,10 @@ export class CloudScreenPass extends Pass {
     // Собственное время reference-режима: scale/pause не трогают world uTime.
     private _refTime = 0;
     private _lastSyncTime: number | null = null;
+    private _lastCamera: Camera | null = null;
+    private readonly _cameraWorldInverse = new Matrix4();
+    private readonly _sunProjectedPoint = new Vector3();
+    private readonly _sunViewDir = new Vector3();
 
     constructor() {
         super();
@@ -1053,6 +1098,10 @@ export class CloudScreenPass extends Pass {
                 uRefTime: { value: 0 },
                 uFogColor: { value: new Color("#8fb0d8") },
                 uSunDir: { value: new Vector3(-0.45, 0.28, 0.72).normalize() },
+                uSunGlow: { value: 1 },
+                uSunFlare: { value: 0.85 },
+                uSunScreen: { value: new Vector2(999, 999) },
+                uSunVisible: { value: 0 },
                 uColorLow: { value: new Color() },
                 uColorMid: { value: new Color() },
                 uColorHigh: { value: new Color() },
@@ -1090,7 +1139,9 @@ export class CloudScreenPass extends Pass {
 
     // Камера кадра: матрицы для реконструкции world ray из пикселя.
     syncCamera(camera: Camera) {
+        this._lastCamera = camera;
         camera.updateMatrixWorld();
+        this._cameraWorldInverse.copy(camera.matrixWorld).invert();
         const u = this._marchMaterial.uniforms;
         (u.uInvProj.value as Matrix4).copy((camera as any).projectionMatrixInverse);
         (u.uCamWorld.value as Matrix4).copy(camera.matrixWorld);
@@ -1171,6 +1222,29 @@ export class CloudScreenPass extends Pass {
         u.uExposure.value = config.screen_exposure;
         const windRad = (config.screen_wind_dir * Math.PI) / 180;
         (u.uWindDir.value as Vector2).set(Math.cos(windRad), Math.sin(windRad));
+        const sunElevationRad = (config.screen_sun_elevation * Math.PI) / 180;
+        const sunAzimuthRad = (config.screen_sun_azimuth * Math.PI) / 180;
+        const sunH = Math.cos(sunElevationRad);
+        const sunDir = u.uSunDir.value as Vector3;
+        sunDir.set(
+            Math.cos(sunAzimuthRad) * sunH,
+            Math.sin(sunElevationRad),
+            Math.sin(sunAzimuthRad) * sunH,
+        ).normalize();
+        u.uSunGlow.value = config.screen_sun_glow;
+        u.uSunFlare.value = config.screen_sun_flare;
+        const camera = this._lastCamera;
+        const sunScreen = u.uSunScreen.value as Vector2;
+        if (camera) {
+            this._sunProjectedPoint.copy(u.uCamPos.value as Vector3).add(sunDir).project(camera);
+            const aspect = this._baseHeight > 0 ? this._baseWidth / this._baseHeight : 1;
+            sunScreen.set(this._sunProjectedPoint.x * 0.5 * aspect, this._sunProjectedPoint.y * 0.5);
+            this._sunViewDir.copy(sunDir).transformDirection(this._cameraWorldInverse);
+            u.uSunVisible.value = this._sunViewDir.z < -0.001 ? 1 : 0;
+        } else {
+            sunScreen.set(999, 999);
+            u.uSunVisible.value = 0;
+        }
         u.uDebugView.value = config.screen_debug_view === "cloud_only"
             ? 1
             : config.screen_debug_view === "depth"

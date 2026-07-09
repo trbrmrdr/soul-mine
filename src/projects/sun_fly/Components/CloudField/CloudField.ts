@@ -74,6 +74,10 @@ const CLOUD_SCREEN_LIGHT_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "screen_fog",
     "screen_depth_bias",
     "screen_dither_strength",
+    "screen_sun_elevation",
+    "screen_sun_azimuth",
+    "screen_sun_glow",
+    "screen_sun_flare",
     "color_low",
     "color_mid",
     "color_high",
@@ -644,6 +648,10 @@ export class CloudField extends Group {
         addWorldInput(lightFolder.addInput(this.config, "screen_fog", { label: "fog", min: 0, max: 1, step: 0.01 }).on("change", onChange));
         addWorldInput(lightFolder.addInput(this.config, "screen_depth_bias", { label: "depth_bias", min: 0, max: 2, step: 0.001 }).on("change", onChange));
         addWorldInput(lightFolder.addInput(this.config, "screen_dither_strength", { label: "dither", min: 0, max: 1, step: 0.001 }).on("change", onChange));
+        addWorldInput(lightFolder.addInput(this.config, "screen_sun_elevation", { label: "sun_elev", min: -25, max: 85, step: 0.1 }).on("change", onChange));
+        addWorldInput(lightFolder.addInput(this.config, "screen_sun_azimuth", { label: "sun_azim", min: -180, max: 180, step: 1 }).on("change", onChange));
+        addWorldInput(lightFolder.addInput(this.config, "screen_sun_glow", { label: "sun_glow", min: 0, max: 3, step: 0.01 }).on("change", onChange));
+        addWorldInput(lightFolder.addInput(this.config, "screen_sun_flare", { label: "sun_flare", min: 0, max: 3, step: 0.01 }).on("change", onChange));
         addWorldInput(lightFolder.addInput(this.config, "color_low", { label: "shadow_color" }).on("change", onChange));
         addWorldInput(lightFolder.addInput(this.config, "color_mid", { label: "cloud_color" }).on("change", onChange));
         addWorldInput(lightFolder.addInput(this.config, "color_high", { label: "sun_color" }).on("change", onChange));

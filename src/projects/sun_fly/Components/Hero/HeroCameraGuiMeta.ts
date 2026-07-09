@@ -82,6 +82,18 @@ export const HERO_CAMERA_JUMP_INFO: ConfigDescriptionItem[] = [
         desc: "Lift: скорость входа в jump-offset, когда jump-фаза активна. Сглаживание монотонное, без spring velocity.",
     },
     {
+        name: "fall_enable",
+        desc: "Fall: включает симметричный grip вниз для fall/dive. Камера и lookAt сдвигаются вместе, поэтому падение не должно заканчиваться резким кивком.",
+    },
+    {
+        name: "fall_follow_k / fall_y_max",
+        desc: "Fall: сила сдвига от фактического движения героя вниз и предел offset вниз. Ctrl/dive сам по себе не уводит камеру, если физика удержала птицу.",
+    },
+    {
+        name: "fall_in_t / fall_return_t",
+        desc: "Fall: скорость входа в падение и отдельная скорость возврата. При фактическом падении fall имеет приоритет над остаточным jump-offset.",
+    },
+    {
         name: "return_t",
         desc: "Return: базовое время возврата offset к нулю после окончания jump-фазы. Возврат не зависит от старой event-height.",
     },
@@ -112,8 +124,12 @@ export const HERO_CAMERA_FOCUS_POSITION_INFO: ConfigDescriptionItem[] = [
         desc: "Время сглаживания фокуса по XZ. Ноль почти напрямую следует за героем, большее значение даёт операторскую задержку.",
     },
     {
-        name: "y_deadzone",
-        desc: "Мелкие вертикальные колебания сырого фокуса игнорируются, если нет явного self Y-сигнала.",
+        name: "stability",
+        desc: "Включает adaptive stable anchor по Y: пассивная микрокачка физики/поверхности не двигает камеру, а jump/dive/fall/self-Y проходят через лёгкий motion deadband без задержки.",
+    },
+    {
+        name: "stability_px",
+        desc: "Экранный бюджет микрошумa. Камера сама переводит это значение в world Y от текущего radius/FOV, поэтому настройка не зависит от персонажа и zoom.",
     },
 ];
 
@@ -124,7 +140,7 @@ export const HERO_CAMERA_FOCUS_GRIP_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "rise_y_t / fall_y_t",
-        desc: "Отдельная скорость Y-фокуса для прыжка/подъёма и падения. Больше = меньше тряски от jump-анимации и резких вертикальных торможений.",
+        desc: "Отдельная скорость Y-фокуса для явного прыжка/подъёма и падения. При fallK/diveK используется fall_y_t, даже если скорость пришла через world/field.",
     },
     {
         name: "ground_h",
@@ -172,6 +188,9 @@ export const HERO_CAMERA_FOCUS_MONITORS: MonitorListItem[] = [
     { key: "look_y", label: "look_y", view: "graph", min: -2, max: 4 },
     { key: "focus_d", label: "focus_d", view: "graph", min: 0, max: 1 },
     { key: "y_t", label: "y_t", view: "graph", min: 0, max: 1 },
+    { key: "auto_deadzone_y", label: "auto_dz", view: "graph", min: 0, max: 0.2 },
+    { key: "stable_gap_y", label: "stable_gap", view: "graph", min: -0.2, max: 0.2 },
+    { key: "stable_sleep", label: "sleep", view: "graph", min: 0, max: 1 },
     { key: "ground_k", label: "ground_k", view: "graph", min: 0, max: 1 },
     { key: "motion_y", label: "motion_y", view: "graph", min: -2, max: 2 },
     { key: "motion_raw_y", label: "raw_motion", view: "graph", min: -2, max: 2 },

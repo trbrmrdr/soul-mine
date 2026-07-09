@@ -122,8 +122,6 @@ export type HeroMotionAnimationState = {
 export type HeroMotionHudState = {
     cameraFlightEnabled: boolean;
     cameraVerticalEnabled: boolean;
-    cameraViewForwardEnabled: boolean;
-    cameraAutoTakeoffEnabled: boolean;
     boostVisible: boolean;
     boostReady: boolean;
     boostLaunchAllowed: boolean;
@@ -293,12 +291,20 @@ export type HeroMotionConfig = {
         air_repeat_t: number;
         requires_shift: boolean;
         ground_jump_visual_t: number;
+        air_lift_enable: boolean;
+        air_lift_speed: number;
+        air_lift_t: number;
+        air_lift_release_t: number;
         jump_curve: Curve4;
         jump_curve_preset: CurvePresetName;
         jump_1_curve: Curve4;
         jump_1_curve_preset: CurvePresetName;
         jump_2_curve: Curve4;
         jump_2_curve_preset: CurvePresetName;
+        air_lift_curve: Curve4;
+        air_lift_curve_preset: CurvePresetName;
+        air_lift_release_curve: Curve4;
+        air_lift_release_curve_preset: CurvePresetName;
     };
     landing: {
         assist_h: number;

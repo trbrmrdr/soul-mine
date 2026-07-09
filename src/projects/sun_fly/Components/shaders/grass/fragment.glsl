@@ -17,7 +17,6 @@ uniform vec4 uOutlineGlowColor;
 uniform float uAnimationEnabled;
 uniform vec4 uAnimationColor;
 uniform float uAnimationMix;
-uniform float uWindGlowEnabled;
 uniform vec4 uWindGlowDownColor;
 uniform vec4 uWindGlowUpColor;
 uniform float uWindGlowMix;
@@ -88,17 +87,15 @@ void main() {
         }
     }
 
-    if(uWindGlowEnabled > 0.5) {
-        vec2 windGlow = clamp(vWindGlow, vec2(0.0), vec2(1.0));
-        float windGlowTotal = max(windGlow.x, windGlow.y);
-        if(windGlowTotal > 0.001) {
-            float glowBlend = windGlow.y / max(windGlow.x + windGlow.y, 0.0001);
-            vec3 windGlowRgb = mix(uWindGlowDownColor.rgb, uWindGlowUpColor.rgb, glowBlend);
-            float animationMask = outlineEnabled ? outlineMask : fillMask;
-            float windGlowStrength = clamp(animationMask * windGlowTotal * uWindGlowMix, 0.0, 1.0);
-            windGlowRgb *= 0.35 + windGlowStrength * 1.25;
-            finalRgb = mix(finalRgb, windGlowRgb, windGlowStrength);
-        }
+    vec2 windGlow = clamp(vWindGlow, vec2(0.0), vec2(1.0));
+    float windGlowTotal = max(windGlow.x, windGlow.y);
+    if(windGlowTotal > 0.001) {
+        float glowBlend = windGlow.y / max(windGlow.x + windGlow.y, 0.0001);
+        vec3 windGlowRgb = mix(uWindGlowDownColor.rgb, uWindGlowUpColor.rgb, glowBlend);
+        float animationMask = outlineEnabled ? outlineMask : fillMask;
+        float windGlowStrength = clamp(animationMask * windGlowTotal * uWindGlowMix, 0.0, 1.0);
+        windGlowRgb *= 0.35 + windGlowStrength * 1.25;
+        finalRgb = mix(finalRgb, windGlowRgb, windGlowStrength);
     }
 
     gl_FragColor = vec4(finalRgb, 1.0);

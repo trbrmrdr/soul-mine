@@ -807,23 +807,14 @@ export class Hero extends BaseHero {
     setCameraFlightControlEnabled(enabled: boolean, save = true) {
         const next = enabled === true;
         const control = this.confHero.motion.control;
-        const changed = control.camera_vertical_enable !== next
-            || control.view_forward_enable !== next
-            || control.auto_takeoff_on_up !== next;
-        if (!changed) return;
+        if (control.camera_vertical_enable === next) return;
         control.camera_vertical_enable = next;
-        control.view_forward_enable = next;
-        control.auto_takeoff_on_up = next;
         this.refreshHeroMotionConfig(save);
         options.gui?.refresh?.();
     }
 
     toggleCameraFlightControl() {
-        const control = this.confHero.motion.control;
-        const enabled = control.camera_vertical_enable === true
-            && control.view_forward_enable === true
-            && control.auto_takeoff_on_up === true;
-        this.setCameraFlightControlEnabled(!enabled);
+        this.setCameraFlightControlEnabled(!this.confHero.motion.control.camera_vertical_enable);
     }
 
     private _updateHeroMotionHud() {

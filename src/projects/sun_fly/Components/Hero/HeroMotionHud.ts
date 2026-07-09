@@ -76,12 +76,9 @@ export class HeroMotionHud {
         this._cameraButton?.classList.toggle("is-partial", !state.cameraFlightEnabled && state.cameraVerticalEnabled);
         this._cameraButton?.setAttribute("aria-pressed", state.cameraFlightEnabled ? "true" : "false");
         if (this._cameraButton) {
-            const flags = `vertical=${state.cameraVerticalEnabled ? "on" : "off"}, view=${state.cameraViewForwardEnabled ? "on" : "off"}, auto=${state.cameraAutoTakeoffEnabled ? "on" : "off"}`;
             this._cameraButton.title = state.cameraFlightEnabled
-                ? `Q - camera flight on: ${flags}`
-                : state.cameraVerticalEnabled
-                    ? `Q - camera pitch partial: ${flags}`
-                    : `Q - toggle camera flight control: ${flags}`;
+                ? "Q - camera pitch flight control on"
+                : "Q - toggle camera pitch flight control";
         }
 
         const gauge = this._boostGauge;

@@ -171,6 +171,14 @@ export class HeroMotion {
         jump_raw_v: 0,
         jump_camera_v: 0,
         jump_motion_k: 0,
+        air_lift_seed: 0,
+        air_lift_k: 0,
+        air_lift_visual_k: 0,
+        air_lift_v: 0,
+        air_lift_total_v: 0,
+        air_lift_cam_v: 0,
+        air_lift_keepalive: 0,
+        air_lift_release_k: 0,
         jump_requested: 0,
         ground_jump: 0,
         air_jump: 0,
@@ -389,6 +397,20 @@ export class HeroMotion {
     private _lastJumpRequestTime = -Infinity;
     private _lastForwardPressId = 0;
     private _lastForwardPressTime = -Infinity;
+    private _airLiftSeedActive = false;
+    private _airLiftSeedGraceT = 0;
+    private _airLiftActive = false;
+    private _airLiftHeld = false;
+    private _airLiftKeepAliveT = 0;
+    private _airLiftElapsed = 0;
+    private _airLiftCurveK = 0;
+    private _airLiftVisualK = 0;
+    private _airLiftReleaseElapsed = Infinity;
+    private _airLiftReleaseFrom = 0;
+    private _airLiftCameraHoldV = 0;
+    private _airLiftBridgeV = 0;
+    private _lastAirLiftV = 0;
+    private _lastAirLiftTotalV = 0;
     private _boostElapsed = Infinity;
     private _boostCurveK = 0;
     private _boostCruiseHoldT = Number.NaN;
@@ -421,6 +443,7 @@ export class HeroMotion {
     private _postJumpSettleArmed = false;
     private _postJumpSettleElapsed = 0;
     private _postJumpSettleK = 0;
+    private _postJumpSettleStartHoldY = Number.NaN;
     private _lastLiftAccel = 0;
     private readonly _lastGravityVector = new Vector3(0, -1, 0);
     private _lastDiveAccel = 0;
@@ -545,18 +568,11 @@ export class HeroMotion {
         const boostReadyK = this._getBoostReadyK();
         const boostActive = this._isBoostActive();
         const readyThreshold = Math.max(0, Math.min(1, this.conf.boost.ready_k));
-        const control = this.conf.motion.control;
-        const cameraVerticalEnabled = control.camera_vertical_enable === true;
-        const cameraViewForwardEnabled = control.view_forward_enable === true;
-        const cameraAutoTakeoffEnabled = control.auto_takeoff_on_up === true;
+        const cameraVerticalEnabled = this.conf.motion.control.camera_vertical_enable === true;
 
         return {
-            cameraFlightEnabled: cameraVerticalEnabled
-                && cameraViewForwardEnabled
-                && cameraAutoTakeoffEnabled,
+            cameraFlightEnabled: cameraVerticalEnabled,
             cameraVerticalEnabled,
-            cameraViewForwardEnabled,
-            cameraAutoTakeoffEnabled,
             boostVisible: boostActive || boostReadyK > 0.05,
             boostReady: boostReadyK >= readyThreshold,
             boostLaunchAllowed: this._isBoostReady(),
@@ -613,6 +629,7 @@ export class HeroMotion {
         this._landAssistActive = this._landingCommand
             && this.conf.can_fly
             && Math.max(0, Number(this._fieldInfoRuntime.phi) || 0) <= Math.max(0, this.conf.landing.assist_h);
+        this._airLiftHeld = inputDir.y > 0.001;
         this._handleJumpInput(inputPulse);
         this._handleBoostInput(inputPulse, delta, reverseBrakeInput);
         this._animationInputDir.copy(inputDir);
@@ -773,6 +790,11 @@ export class HeroMotion {
             return;
         }
 
+        if (this.conf.jump.air_lift_enable) {
+            this._handleAirLiftJumpPress(pressTime, inJumpWindow);
+            return;
+        }
+
         if (pressTime < this._nextAirJumpAt) return;
 
         this._takeoffCruiseActive = true;
@@ -785,6 +807,51 @@ export class HeroMotion {
         this._jumpCount += 1;
         this._airSupportIdleTime = 0;
         this._nextAirJumpAt = pressTime + this.conf.jump.air_repeat_t * 1000;
+    }
+
+    private _handleAirLiftJumpPress(pressTime: number, inJumpWindow: boolean) {
+        if (this._airLiftActive) {
+            this._bumpAirLiftKeepAlive();
+            return;
+        }
+
+        const firstImpulseActive = this._flightImpulses.length > 0 || this._lastJumpLiftV > 0.0001;
+        const canArmLift = this._airLiftSeedActive || firstImpulseActive;
+        if (canArmLift) {
+            this._activateAirLiftJump();
+            this._bumpAirLiftKeepAlive();
+            this._takeoffCruiseActive = true;
+            this._airSupportIdleTime = 0;
+            this._nextAirJumpAt = pressTime + this.conf.jump.air_repeat_t * 1000;
+            return;
+        }
+
+        if (pressTime < this._nextAirJumpAt && !inJumpWindow) return;
+
+        this._startAirLiftSeedImpulse(pressTime);
+    }
+
+    private _startAirLiftSeedImpulse(pressTime: number) {
+        this._pushJumpImpulse(
+            this.conf.jump.jump_2_h,
+            "air",
+            this.conf.jump.jump_2_curve,
+        );
+        this._airImpulseAnimTime = Math.max(this._airImpulseAnimTime, 0.55);
+        this._jumpCount += 1;
+        this._takeoffCruiseActive = true;
+        this._airSupportIdleTime = 0;
+        this._airLiftSeedActive = true;
+        this._airLiftSeedGraceT = 0;
+        this._airLiftKeepAliveT = 0;
+        this._nextAirJumpAt = pressTime + this.conf.jump.air_repeat_t * 1000;
+    }
+
+    private _bumpAirLiftKeepAlive() {
+        this._airLiftKeepAliveT = Math.max(
+            this._airLiftKeepAliveT,
+            Math.max(0.06, Math.min(0.22, this.conf.jump.air_repeat_t * 0.6)),
+        );
     }
 
     // Двойное нажатие вперёд (KeyW/ArrowUp) включает boost как процедурный импульс:
@@ -847,15 +914,18 @@ export class HeroMotion {
         const viewY = Math.max(-1, Math.min(1, Number(controlFrame.viewForward?.y) || 0));
         const deadzone = Math.max(0, Math.min(0.95, control.vertical_deadzone));
         const pitchAmount = Math.max(0, (Math.abs(viewY) - deadzone) / Math.max(0.001, 1 - deadzone));
-        const inputY = Math.max(-1, Math.min(1, Number(inputDir.y) || 0));
         const viewPitchIntent = Math.sign(viewY) * pitchAmount;
         const inputZ = Math.max(-1, Math.min(1, Number(inputDir.z) || 0));
-        let target = inputY * pitchAmount;
-        const viewForwardAllowed = control.view_forward_enable
-            && (!control.view_forward_requires_shift || hasShift || this._takeoffCruiseActive);
+        const inputY = Math.max(-1, Math.min(1, Number(inputDir.y) || 0));
+        const forwardInput = Math.max(0, inputZ);
+        const explicitVerticalCommand = Math.abs(inputY) > 0.001;
+        let target = 0;
+        const viewForwardAllowed = forwardInput > 0.001
+            && !explicitVerticalCommand
+            && (hasShift || this._takeoffCruiseActive);
         this._updateCameraControlFallGuard(delta);
         if (viewForwardAllowed) {
-            let forwardVertical = inputZ * viewPitchIntent * Math.max(0, control.view_forward_k);
+            let forwardVertical = forwardInput * viewPitchIntent * Math.max(0, control.view_forward_k);
             if (control.fall_guard_enable && forwardVertical > 0) {
                 forwardVertical *= 1 - this._cameraControlFallGuardK * Math.max(0, Math.min(1, control.fall_guard_k));
             }
@@ -871,16 +941,8 @@ export class HeroMotion {
         this._cameraPitchIntent += (target - this._cameraPitchIntent) * Math.max(0, Math.min(1, blend));
         this._verticalIntent = this._cameraPitchIntent;
 
-        if (
-            control.auto_takeoff_on_up
-            && this._isGrounded
-            && this._verticalIntent > 0.001
-            && Math.max(0, Number(this._fieldInfoRuntime.phi) || 0) <= Math.max(0, control.ground_takeoff_h)
-            && this._flightImpulses.length === 0
-            && !this._isStartActive()
-        ) {
-            this._startTakeoff(Date.now());
-        }
+        // Camera control не запускает Start/Takeoff сам: с земли стартует forward/Space,
+        // в воздухе pitch камеры только задаёт вертикальную скорость.
     }
 
     private _updateCameraControlFallGuard(delta: number) {
@@ -969,6 +1031,11 @@ export class HeroMotion {
         this._groundAirJumpUsed = false;
         this._airSupportIdleTime = 0;
         this._airSupportHoldY = Number.NaN;
+        if (this.conf.can_fly && this.conf.jump.air_lift_enable) {
+            this._airLiftSeedActive = true;
+            this._airLiftSeedGraceT = 0;
+            this._airLiftKeepAliveT = 0;
+        }
         this._lastJumpPressTime = pressTime;
         this._nextAirJumpAt = pressTime + this.conf.jump.air_repeat_t * 1000;
     }
@@ -979,12 +1046,7 @@ export class HeroMotion {
         curve: HeroFlightImpulse["curve"] = undefined,
         duration = this.conf.jump.jump_up_t,
     ) {
-        const safeKind: HeroCameraJumpKind = kind ?? "ground";
-        const strengthBase = Math.max(0.001, this.conf.jump.jump_1_h, this.conf.jump.jump_2_h, this._getStartLiftHeight());
-        this._cameraJumpEventId += 1;
-        this._cameraJumpEventTime = Date.now();
-        this._cameraJumpEventKind = safeKind;
-        this._cameraJumpEventStrength = Math.max(0, Math.min(1, Math.abs(amplitude) / strengthBase));
+        this._emitCameraJumpEvent(kind ?? "ground", amplitude);
         this._flightImpulses.push({
             amplitude,
             duration: Math.max(0.01, duration),
@@ -996,6 +1058,91 @@ export class HeroMotion {
         this._postJumpSettleActive = false;
         this._postJumpSettleElapsed = 0;
         this._postJumpSettleK = 0;
+    }
+
+    private _emitCameraJumpEvent(kind: HeroCameraJumpKind, amplitude: number) {
+        const strengthBase = Math.max(0.001, this.conf.jump.jump_1_h, this.conf.jump.jump_2_h, this._getStartLiftHeight());
+        this._cameraJumpEventId += 1;
+        this._cameraJumpEventTime = Date.now();
+        this._cameraJumpEventKind = kind;
+        this._cameraJumpEventStrength = Math.max(0, Math.min(1, Math.abs(amplitude) / strengthBase));
+    }
+
+    private _activateAirLiftJump() {
+        this._emitCameraJumpEvent("air", this.conf.jump.jump_2_h);
+        const jumpLimit = Math.max(0.25, this.conf.jump.jump_2_h / Math.max(0.05, this.conf.jump.jump_up_t));
+        const liftSpeed = Math.max(0, this.conf.jump.air_lift_speed);
+        const liftT = Math.max(0.01, this.conf.jump.air_lift_t);
+        const continuityV = Math.max(
+            this._lastJumpLiftV,
+            this._jumpCameraVelocity,
+            this._estimateActiveJumpImpulseVelocity(),
+        );
+        const continuityK = liftSpeed > 0.0001
+            ? Math.max(0, Math.min(0.95, continuityV / liftSpeed))
+            : 0;
+        this._airLiftSeedActive = false;
+        this._airLiftSeedGraceT = 0;
+        this._airLiftActive = true;
+        this._airLiftElapsed = liftT * continuityK;
+        this._airLiftCurveK = evalCurve(this.conf.jump.air_lift_curve, continuityK);
+        this._airLiftVisualK = 1;
+        this._airLiftReleaseElapsed = Infinity;
+        this._airLiftReleaseFrom = 1;
+        this._airLiftBridgeV = Math.max(0, continuityV);
+        this._airLiftCameraHoldV = Math.max(
+            jumpLimit,
+            liftSpeed,
+            this._lastJumpLiftV,
+            this._jumpCameraVelocity,
+        );
+        this._airImpulseAnimTime = Math.max(this._airImpulseAnimTime, 0.55);
+        this._jumpCount += 1;
+        this._airSupportIdleTime = 0;
+        this._postJumpSettleArmed = true;
+        this._postJumpSettleActive = false;
+        this._postJumpSettleElapsed = 0;
+        this._postJumpSettleK = 0;
+    }
+
+    private _estimateActiveJumpImpulseVelocity() {
+        let velocity = 0;
+        for (const impulse of this._flightImpulses) {
+            const duration = Math.max(0.01, impulse.duration);
+            const sampleDt = Math.min(1 / 60, Math.max(0.0001, duration - impulse.elapsed));
+            const curve = impulse.curve ?? this.conf.jump.jump_curve;
+            const prevT = Math.max(0, Math.min(1, impulse.elapsed / duration));
+            const nextT = Math.max(0, Math.min(1, (impulse.elapsed + sampleDt) / duration));
+            const prevValue = impulse.amplitude * evalCurve(curve, prevT);
+            const nextValue = impulse.amplitude * evalCurve(curve, nextT);
+            velocity = Math.max(velocity, Math.max(0, nextValue - prevValue) / sampleDt);
+        }
+        return velocity;
+    }
+
+    private _stopAirLiftJump() {
+        if (!this._airLiftActive) return;
+
+        this._airLiftActive = false;
+        this._airLiftReleaseElapsed = 0;
+        this._airLiftReleaseFrom = Math.max(this._airLiftReleaseFrom, this._airLiftVisualK);
+    }
+
+    private _clearAirLiftJump() {
+        this._airLiftSeedActive = false;
+        this._airLiftSeedGraceT = 0;
+        this._airLiftActive = false;
+        this._airLiftHeld = false;
+        this._airLiftKeepAliveT = 0;
+        this._airLiftElapsed = 0;
+        this._airLiftCurveK = 0;
+        this._airLiftVisualK = 0;
+        this._airLiftReleaseElapsed = Infinity;
+        this._airLiftReleaseFrom = 0;
+        this._airLiftCameraHoldV = 0;
+        this._airLiftBridgeV = 0;
+        this._lastAirLiftV = 0;
+        this._lastAirLiftTotalV = 0;
     }
 
     private _abortStartTakeoffForBrake() {
@@ -1039,21 +1186,15 @@ export class HeroMotion {
             this._verticalStepResult,
         );
 
-        heroPos.y += result.positionDeltaY;
-        this._verticalVelocity = result.verticalVelocity;
+        let nextVerticalVelocity = result.verticalVelocity;
         if (!this._isGrounded && this._isLandAssistDescent()) {
             // Дополнительное мягкое снижение у земли без гашения горизонтальной скорости.
-            this._verticalVelocity -= Math.max(0, this.conf.landing.down_acc) * Math.max(0, delta);
+            nextVerticalVelocity -= Math.max(0, this.conf.landing.down_acc) * Math.max(0, delta);
         }
-        if (
-            this.conf.motion.control.camera_vertical_enable
-            && !this._isGrounded
-            && Math.abs(this._verticalIntent) > 0.0001
-        ) {
-            this._verticalVelocity += this._verticalIntent
-                * Math.max(0, this.conf.motion.control.vertical_power)
-                * Math.max(0, delta);
-        }
+        nextVerticalVelocity = this._applyAirLiftVerticalVelocity(nextVerticalVelocity, delta, result.jumpLiftVelocity);
+        nextVerticalVelocity = this._applyCameraVerticalVelocity(nextVerticalVelocity, delta);
+        heroPos.y += result.positionDeltaY + (nextVerticalVelocity - result.verticalVelocity) * Math.max(0, delta);
+        this._verticalVelocity = nextVerticalVelocity;
         this._diveHeldTime = result.diveHeldTime;
         this._lastJumpLiftV = result.jumpLiftVelocity;
         this._updateJumpCameraVelocity(delta);
@@ -1064,7 +1205,11 @@ export class HeroMotion {
 
         if (this._diveHeld) {
             this._airSupportHoldY = heroPos.y;
-        } else if (!Number.isFinite(this._airSupportHoldY) || this._lastJumpLiftV > 0.0001 || this._isStartActive()) {
+        } else if (!Number.isFinite(this._airSupportHoldY)
+            || this._lastJumpLiftV > 0.0001
+            || this._lastAirLiftV > 0.0001
+            || this._isStartActive()
+        ) {
             this._airSupportHoldY = Number.isFinite(this._airSupportHoldY)
                 ? Math.max(this._airSupportHoldY, heroPos.y)
                 : heroPos.y;
@@ -1079,6 +1224,7 @@ export class HeroMotion {
             this._airSupportWeight = 0;
             this._jumpCameraVelocity = 0;
             this._jumpMotionK = 0;
+            this._clearAirLiftJump();
             this._resetPostJumpSettle();
             this._lastPenetrationAccel.set(0, 0, 0);
             this._lastHoldAccel.set(0, 0, 0);
@@ -1091,6 +1237,117 @@ export class HeroMotion {
             this._lastContactTangentAccel.set(0, 0, 0);
             return;
         }
+    }
+
+    private _applyAirLiftVerticalVelocity(verticalVelocity: number, delta: number, jumpLiftVelocity = 0) {
+        const dt = Math.max(0, delta);
+        this._lastAirLiftV = 0;
+        this._lastAirLiftTotalV = 0;
+
+        if (!this.conf.can_fly || !this.conf.jump.air_lift_enable || this._isGrounded || this._diveHeld) {
+            this._airLiftSeedActive = false;
+            this._airLiftSeedGraceT = 0;
+            this._stopAirLiftJump();
+            this._updateAirLiftVisualRelease(dt);
+            return verticalVelocity;
+        }
+
+        const firstImpulseSettled = this._flightImpulses.length === 0 && this._lastJumpLiftV <= 0.0001;
+        if (this._airLiftSeedActive && firstImpulseSettled) {
+            this._airLiftSeedGraceT += dt;
+            if (this._airLiftSeedGraceT >= Math.max(0.01, this.conf.jump.jump_2_window_t)) {
+                this._airLiftSeedActive = false;
+                this._airLiftSeedGraceT = 0;
+            }
+        } else if (this._airLiftSeedActive) {
+            this._airLiftSeedGraceT = 0;
+        }
+
+        if (this._airLiftActive && this._airLiftHeld) {
+            this._bumpAirLiftKeepAlive();
+        } else if (this._airLiftActive) {
+            this._airLiftKeepAliveT = Math.max(0, this._airLiftKeepAliveT - dt);
+        }
+
+        const canLift = this._airLiftActive
+            && (this._airLiftHeld || this._airLiftKeepAliveT > 0.0001);
+
+        if (!canLift) {
+            this._stopAirLiftJump();
+            this._updateAirLiftVisualRelease(dt);
+            return verticalVelocity;
+        }
+
+        const liftT = Math.max(0.01, this.conf.jump.air_lift_t);
+        this._airLiftElapsed = Math.max(0, this._airLiftElapsed + dt);
+        const t = Math.max(0, Math.min(1, this._airLiftElapsed / liftT));
+        const liftK = evalCurve(this.conf.jump.air_lift_curve, t);
+        const curveTargetV = Math.max(0, this.conf.jump.air_lift_speed) * liftK;
+        const bridgeTargetV = Math.max(0, this._airLiftBridgeV * (1 - liftK));
+        const targetTotalV = Math.max(curveTargetV, bridgeTargetV);
+        const targetVelocity = Math.max(0, targetTotalV - Math.max(0, jumpLiftVelocity));
+        const nextVelocity = Math.max(verticalVelocity, targetVelocity);
+
+        this._airLiftCurveK = liftK;
+        this._airLiftVisualK = Math.max(this._airLiftVisualK, 1);
+        this._airLiftReleaseElapsed = Infinity;
+        this._airLiftReleaseFrom = this._airLiftVisualK;
+        this._airLiftCameraHoldV = Math.max(this._airLiftCameraHoldV, this._lastJumpLiftV, this._jumpCameraVelocity, targetTotalV);
+        this._lastAirLiftV = targetVelocity;
+        this._lastAirLiftTotalV = targetTotalV;
+
+        return nextVelocity;
+    }
+
+    private _updateAirLiftVisualRelease(delta: number) {
+        if (this._airLiftActive) return;
+
+        if (!Number.isFinite(this._airLiftReleaseElapsed)) {
+            this._airLiftCurveK = 0;
+            return;
+        }
+
+        const releaseT = Math.max(0.01, this.conf.jump.air_lift_release_t);
+        this._airLiftReleaseElapsed = Math.min(releaseT, this._airLiftReleaseElapsed + Math.max(0, delta));
+        const t = Math.max(0, Math.min(1, this._airLiftReleaseElapsed / releaseT));
+        const releaseK = evalCurve(this.conf.jump.air_lift_release_curve, t);
+        this._airLiftVisualK = Math.max(0, this._airLiftReleaseFrom * (1 - releaseK));
+        this._airLiftCurveK = 0;
+
+        if (t >= 1) {
+            this._airLiftReleaseElapsed = Infinity;
+            this._airLiftReleaseFrom = 0;
+            this._airLiftVisualK = 0;
+            this._airLiftCameraHoldV = 0;
+            this._airLiftBridgeV = 0;
+        }
+    }
+
+    private _getAirLiftCameraVelocity() {
+        if (!this.conf.can_fly || !this.conf.jump.air_lift_enable || this._airLiftVisualK <= 0.0001) {
+            return 0;
+        }
+
+        const jumpLimit = Math.max(0.25, this.conf.jump.jump_2_h / Math.max(0.05, this.conf.jump.jump_up_t));
+        return Math.max(jumpLimit, this._airLiftCameraHoldV) * this._airLiftVisualK;
+    }
+
+    private _applyCameraVerticalVelocity(verticalVelocity: number, delta: number) {
+        const control = this.conf.motion.control;
+        if (
+            !control.camera_vertical_enable
+            || this._isGrounded
+            || this._diveHeld
+            || this._airLiftActive
+            || this._flightImpulses.length > 0
+            || Math.abs(this._verticalIntent) <= 0.0001
+        ) {
+            return verticalVelocity;
+        }
+
+        const targetVelocity = this._verticalIntent * Math.max(0, control.vertical_power);
+        const blend = 1 - Math.exp(-Math.max(0, delta) / Math.max(0.001, control.vertical_t));
+        return verticalVelocity + (targetVelocity - verticalVelocity) * Math.max(0, Math.min(1, blend));
     }
 
     private _computeAirSupport(heroPos: Vector3, delta: number) {
@@ -1108,16 +1365,16 @@ export class HeroMotion {
         const startK = this._getStartK();
         const fieldK = Math.max(0, this._fieldInfoRuntime.capture_w || this._fieldInfoRuntime.flow_w || 0);
         const activeK = Math.max(speedK, startK * 0.75, fieldK * 0.65);
-        const hasActivity = activeK > 0.001 || this._flightImpulses.length > 0 || this._lastJumpLiftV > 0.0001;
+        const hasActivity = activeK > 0.001
+            || this._flightImpulses.length > 0
+            || this._lastJumpLiftV > 0.0001
+            || this._airLiftActive
+            || this._lastAirLiftV > 0.0001;
         const wasIdle = this._airSupportIdleTime > 0.0001;
 
         if (hasActivity) {
             if (wasIdle && Number.isFinite(this._airSupportHoldY)) {
-                const maxResumeGap = Math.max(
-                    0.02,
-                    Math.min(0.18, this.conf.motion.cruise.max_speed * Math.max(0.05, support.hold_t)),
-                );
-                this._airSupportHoldY = Math.min(this._airSupportHoldY, heroPos.y + maxResumeGap);
+                this._airSupportHoldY = heroPos.y;
             }
             this._airSupportIdleTime = 0;
         } else {
@@ -1155,14 +1412,19 @@ export class HeroMotion {
     private _applyPostJumpAirSupportSettle(heroY: number, delta: number) {
         const support = this.conf.motion.air_support;
         if (this._postJumpSettleK <= 0.0001 || !Number.isFinite(this._airSupportHoldY)) return;
+        if (!Number.isFinite(this._postJumpSettleStartHoldY)) {
+            this._postJumpSettleStartHoldY = this._airSupportHoldY;
+        }
 
         const targetHoldY = heroY + Math.max(0, support.post_jump_settle_gap);
         if (this._airSupportHoldY <= targetHoldY) return;
 
-        const followTime = Math.max(0.001, Math.min(support.hold_t, support.post_jump_settle_t));
-        const blend = 1 - Math.exp(-Math.max(0, delta) / followTime);
-        const strength = this._postJumpSettleK * Math.max(0, Math.min(1, support.post_jump_settle_k));
-        this._airSupportHoldY += (targetHoldY - this._airSupportHoldY) * Math.max(0, Math.min(1, blend * strength));
+        const settleT = Math.max(0.001, support.post_jump_settle_t);
+        const t = Math.max(0, Math.min(1, (this._postJumpSettleElapsed + Math.max(0, delta)) / settleT));
+        const releaseK = evalCurve(this.conf.jump.air_lift_release_curve, t);
+        const desiredHoldY = this._postJumpSettleStartHoldY
+            + (targetHoldY - this._postJumpSettleStartHoldY) * releaseK;
+        this._airSupportHoldY = Math.min(this._airSupportHoldY, desiredHoldY);
     }
 
     private _getPostJumpSettledHoldError(holdError: number) {
@@ -1170,7 +1432,9 @@ export class HeroMotion {
 
         const strength = this._postJumpSettleK
             * Math.max(0, Math.min(1, this.conf.motion.air_support.post_jump_settle_k));
-        return holdError * (1 - strength);
+        const relaxedHoldError = holdError * (1 - strength);
+        const settleGap = Math.max(0, this.conf.motion.air_support.post_jump_settle_gap);
+        return Math.min(relaxedHoldError, settleGap);
     }
 
     private _relaxAirSupportHoldY(heroY: number, delta: number, followTime: number) {
@@ -1185,7 +1449,10 @@ export class HeroMotion {
 
     private _updatePostJumpSettleState(delta: number) {
         const support = this.conf.motion.air_support;
-        const jumpActive = this._flightImpulses.length > 0 || this._lastJumpLiftV > 0.0001;
+        const jumpActive = this._flightImpulses.length > 0
+            || this._lastJumpLiftV > 0.0001
+            || this._airLiftActive
+            || this._lastAirLiftV > 0.0001;
 
         if (!support.post_jump_settle_enable || this._isGrounded || this._diveHeld) {
             this._resetPostJumpSettle();
@@ -1204,6 +1471,7 @@ export class HeroMotion {
             this._postJumpSettleActive = true;
             this._postJumpSettleArmed = false;
             this._postJumpSettleElapsed = 0;
+            this._postJumpSettleStartHoldY = this._airSupportHoldY;
         }
 
         if (!this._postJumpSettleActive) {
@@ -1214,7 +1482,7 @@ export class HeroMotion {
         const settleT = Math.max(0.001, support.post_jump_settle_t);
         this._postJumpSettleElapsed += Math.max(0, delta);
         const t = Math.max(0, Math.min(1, this._postJumpSettleElapsed / settleT));
-        this._postJumpSettleK = 1 - t * t * (3 - 2 * t);
+        this._postJumpSettleK = 1 - evalCurve(this.conf.jump.air_lift_release_curve, t);
 
         if (t >= 1) {
             this._resetPostJumpSettle();
@@ -1226,10 +1494,11 @@ export class HeroMotion {
         this._postJumpSettleArmed = false;
         this._postJumpSettleElapsed = 0;
         this._postJumpSettleK = 0;
+        this._postJumpSettleStartHoldY = Number.NaN;
     }
 
     private _updateJumpCameraVelocity(delta: number) {
-        const target = Math.max(0, this._lastJumpLiftV);
+        const target = Math.max(0, this._lastJumpLiftV, this._getAirLiftCameraVelocity());
         const blend = 1 - Math.exp(-Math.max(0, delta) / Math.max(0.001, this.conf.motion.camera.jump_t));
         this._jumpCameraVelocity += (target - this._jumpCameraVelocity) * Math.min(1, Math.max(0, blend));
         if (this._jumpCameraVelocity < 0.0001 && target <= 0.0001) {
@@ -1331,6 +1600,7 @@ export class HeroMotion {
             this._jumpCount = 0;
             this._diveHeldTime = 0;
             this._startTime = Infinity;
+            this._clearAirLiftJump();
             return;
         }
     }
@@ -1426,11 +1696,7 @@ export class HeroMotion {
         }
         if (
             hasHorizontalInput
-            && this.conf.can_fly
-            && this._isGrounded
-            && !this._landingCommand
-            && this._flightImpulses.length === 0
-            && !this._isStartActive()
+            && this._canStartTakeoffFromForward()
         ) {
             this._startTakeoff(Date.now());
         }
@@ -1452,6 +1718,17 @@ export class HeroMotion {
         this._updateLocomotionRuntime(delta, desired.lengthSq() > 0.000001);
         this._syncSpeedInfoRuntime();
         return this._moveVelocity;
+    }
+
+    private _canStartTakeoffFromForward() {
+        if (!this.conf.can_fly || !this._isGrounded || this._landingCommand) return false;
+        if (this._flightImpulses.length > 0 || this._isStartActive()) return false;
+        if (this._prevAnimationFlightActive || this._animationState.speedState !== "idle") return false;
+        if (this._landAntiBounceTime > 0.0001) return false;
+
+        const height = Math.max(0, Number(this._fieldInfoRuntime.phi) || 0);
+        const takeoffHeight = Math.max(this._getAnimationLandHeight() + 0.04, this._getAnimationLandHeight() * 1.25);
+        return height <= takeoffHeight;
     }
 
     private _getStartK() {
@@ -1540,6 +1817,16 @@ export class HeroMotion {
         this._speedInfoRuntime.jump_raw_v = this._lastJumpLiftV;
         this._speedInfoRuntime.jump_camera_v = this._jumpCameraVelocity;
         this._speedInfoRuntime.jump_motion_k = this._jumpMotionK;
+        this._speedInfoRuntime.air_lift_seed = this._airLiftSeedActive ? 1 : 0;
+        this._speedInfoRuntime.air_lift_k = this._airLiftCurveK;
+        this._speedInfoRuntime.air_lift_visual_k = this._airLiftVisualK;
+        this._speedInfoRuntime.air_lift_v = this._lastAirLiftV;
+        this._speedInfoRuntime.air_lift_total_v = this._lastAirLiftTotalV;
+        this._speedInfoRuntime.air_lift_cam_v = this._getAirLiftCameraVelocity();
+        this._speedInfoRuntime.air_lift_keepalive = this._airLiftKeepAliveT;
+        this._speedInfoRuntime.air_lift_release_k = Number.isFinite(this._airLiftReleaseElapsed)
+            ? Math.max(0, Math.min(1, this._airLiftReleaseElapsed / Math.max(0.01, this.conf.jump.air_lift_release_t)))
+            : 0;
         this._speedInfoRuntime.jump_requested = Date.now() - this._lastJumpRequestTime <= 350 ? 1 : 0;
         this._speedInfoRuntime.ground_jump = this._groundJumpVisualTime > 0 ? 1 : 0;
         this._speedInfoRuntime.air_jump = this._airImpulseAnimTime > 0 ? 1 : 0;
@@ -1856,7 +2143,7 @@ export class HeroMotion {
         this._debugVectors.effective.copy(this._effectiveMoveVelocity).multiplyScalar(scale);
 
         this._debugVectors.start.copy(this._desiredMoveVelocity).multiplyScalar(this._getStartK() * scale);
-        this._debugVectors.jump.copy(this._surfaceAlign.worldUp).multiplyScalar(this._lastJumpLiftV * scale);
+        this._debugVectors.jump.copy(this._surfaceAlign.worldUp).multiplyScalar(Math.max(this._lastJumpLiftV, this._lastAirLiftV) * scale);
         this._debugVectors.jumpCamera.copy(this._surfaceAlign.worldUp).multiplyScalar(this._jumpCameraVelocity * scale);
         this._debugVectors.airSupport.copy(this._surfaceAlign.worldUp).multiplyScalar(this._airSupportWeight * this.conf.field.gravity * scale);
         this._debugVectors.lift.copy(this._surfaceAlign.worldUp).multiplyScalar(this._lastLiftAccel * scale);
@@ -1886,7 +2173,11 @@ export class HeroMotion {
         const airJumpT = 0.55;
         const jumpLimit = Math.max(0.25, this.conf.jump.jump_1_h / Math.max(0.05, this.conf.jump.jump_up_t));
         const fallLimit = Math.max(0.25, this.conf.fall.dive_acc * Math.max(0.1, this.conf.fall.dive_t));
-        this._jumpMotionK = Math.max(0, Math.min(1, Math.max(this._lastJumpLiftV, this._jumpCameraVelocity) / jumpLimit));
+        this._jumpMotionK = Math.max(0, Math.min(1, Math.max(
+            this._lastJumpLiftV,
+            this._jumpCameraVelocity,
+            this._getAirLiftCameraVelocity(),
+        ) / jumpLimit));
 
         this._jumpPhaseK = Math.max(
             Math.max(0, Math.min(1, this._groundJumpVisualTime / groundJumpT)),
@@ -1895,6 +2186,7 @@ export class HeroMotion {
         );
         this._doubleJumpPhaseK = Math.max(
             Math.max(0, Math.min(1, this._airImpulseAnimTime / airJumpT)),
+            this._airLiftVisualK,
             this._jumpCount > 1 ? Math.max(0, Math.min(1, this._lastJumpLiftV / jumpLimit)) : 0,
         );
         this._divePhaseK = this._diveHeld
@@ -1936,9 +2228,9 @@ export class HeroMotion {
         const airImpulseSignal = this._airImpulseAnimTime > 0;
         const verticalTakeoffSignal = groundTakeoffSignal || airImpulseSignal;
 
-        // Anti-bounce: после касания остаточная скорость сама не возвращает полёт,
-        // но явный input/Space/boost сразу снимает блокировку.
-        if (hasHorizontalInput || verticalTakeoffSignal || boosting) {
+        // Anti-bounce: после касания горизонтальный input не должен сразу перезапускать takeoff.
+        // Явный Space/air impulse/boost остаются командами немедленной отмены.
+        if (verticalTakeoffSignal || boosting) {
             this._landAntiBounceTime = 0;
         } else {
             this._landAntiBounceTime = Math.max(0, this._landAntiBounceTime - Math.max(0, delta));

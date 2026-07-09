@@ -64,6 +64,12 @@ type HeroCameraFocusTraceSample = {
     raw_total_y: number;
     reaction_y: number;
     motion_k: number;
+    auto_deadzone_y: number;
+    motion_deadband_y: number;
+    motion_target_y: number;
+    motion_dir: number;
+    stable_gap_y: number;
+    stable_sleep: number;
     explicit_k: number;
     vertical_intent: number;
     jump_k: number;
@@ -153,6 +159,10 @@ export class HeroCamera {
     private readonly _prevTraceLookAt = new Vector3();
     private readonly _focusTrace: HeroCameraFocusTraceSample[] = [];
     private _frameTraceBucket: Record<string, number> | null = null;
+    private _focusMotionDir = 0;
+    private _focusMotionDirHoldT = 0;
+    private _focusMotionTargetY = Number.NaN;
+    private _focusMotionTargetDir = 0;
     private readonly _motionVectorDrawScale = 0.08;
     private readonly _collisionDebug = {
         cam_y: 0,
@@ -202,6 +212,12 @@ export class HeroCamera {
         look_y: 0,
         focus_d: 0,
         y_t: 0,
+        auto_deadzone_y: 0,
+        motion_deadband_y: 0,
+        motion_target_y: 0,
+        motion_dir: 0,
+        stable_gap_y: 0,
+        stable_sleep: 0,
         ground_k: 0,
         motion_y: 0,
         motion_raw_y: 0,
@@ -265,6 +281,9 @@ export class HeroCamera {
     private _focusMotionInputY = 0;
     private _focusMotionHoldT = 0;
     private _focusLookYOffset = 0;
+    private _focusStableYSleep = false;
+    private _focusAutoDeadzoneY = 0;
+    private _focusStableGapY = 0;
     private _jumpRigOffsetY = 0;
     private _jumpRigEventId = 0;
     private _jumpRideActive = false;
@@ -274,6 +293,7 @@ export class HeroCamera {
         target_y: 0,
         offset_y: 0,
         jump_k: 0,
+        fall_k: 0,
         return_hold: 0,
     };
     private readonly _orbitInputDebug = {
@@ -539,11 +559,14 @@ export class HeroCamera {
             max: 1,
             step: 0.001,
         }).on("change", onCameraChange);
-        focusPositionFolder.addInput(this.conf.focus, "y_deadzone", {
-            label: "y_deadzone",
+        focusPositionFolder.addInput(this.conf.focus, "stability_enable", {
+            label: "stability",
+        }).on("change", onCameraChange);
+        focusPositionFolder.addInput(this.conf.focus, "stability_px", {
+            label: "stability_px",
             min: 0,
-            max: 0.25,
-            step: 0.001,
+            max: 240,
+            step: 1,
         }).on("change", onCameraChange);
         addConfigDescriptionList({
             folder: focusPositionFolder,
@@ -739,6 +762,37 @@ export class HeroCamera {
             max: 1,
             step: 0.001,
         }).on("change", onCameraChange);
+        const jumpFallFolder = jumpFolder.addFolder({
+            title: "Fall",
+            expanded: true,
+        });
+        jumpFallFolder.addInput(this.conf.jump, "fall_enable", {
+            label: "enable",
+        }).on("change", onCameraChange);
+        jumpFallFolder.addInput(this.conf.jump, "fall_follow_k", {
+            label: "follow_k",
+            min: 0,
+            max: 2,
+            step: 0.001,
+        }).on("change", onCameraChange);
+        jumpFallFolder.addInput(this.conf.jump, "fall_y_max", {
+            label: "y_max",
+            min: 0,
+            max: 1,
+            step: 0.001,
+        }).on("change", onCameraChange);
+        jumpFallFolder.addInput(this.conf.jump, "fall_in_t", {
+            label: "in_t",
+            min: 0,
+            max: 1,
+            step: 0.001,
+        }).on("change", onCameraChange);
+        jumpFallFolder.addInput(this.conf.jump, "fall_return_t", {
+            label: "return_t",
+            min: 0,
+            max: 2,
+            step: 0.001,
+        }).on("change", onCameraChange);
         const jumpReturnFolder = jumpFolder.addFolder({
             title: "Return",
             expanded: true,
@@ -773,6 +827,7 @@ export class HeroCamera {
                 { key: "target_y", label: "target_y", format: (v: number) => Number(v || 0).toFixed(3) },
                 { key: "offset_y", label: "offset_y", format: (v: number) => Number(v || 0).toFixed(3) },
                 { key: "jump_k", label: "jump_k", format: (v: number) => Number(v || 0).toFixed(3) },
+                { key: "fall_k", label: "fall_k", format: (v: number) => Number(v || 0).toFixed(3) },
                 { key: "return_hold", label: "return_hold", format: (v: number) => Number(v || 0).toFixed(3) },
             ],
             items: HERO_CAMERA_JUMP_INFO,
@@ -1121,26 +1176,237 @@ export class HeroCamera {
         const rawTotalY = motionState?.totalVelocity.y ?? (selfY + worldY);
         const reactionY = this._getFocusReactionY(selfY, worldY, rawTotalY, motionState);
         const groundK = this._getFocusGroundK(mesh, heroFocus);
-        const yFollowTime = this._getFocusYFollowTime(selfY, worldY, groundK);
+        const yFollowTime = this._getFocusYFollowTime(selfY, worldY, groundK, motionState);
 
         if (!this.conf.focus.enable || !this._hasVisualCameraFocus) {
             this._visualCameraFocus.copy(rawFocus);
             this._hasVisualCameraFocus = true;
+            this._resetFocusYStability();
+            this._resetFocusMotionDeadband();
+            this._focusDebug.motion_deadband_y = 0;
+            this._focusDebug.motion_target_y = Number(rawFocus.y.toFixed(4));
+            this._focusDebug.motion_dir = 0;
         } else {
             this._smoothFocusAxis("x", rawFocus.x, this.conf.focus.xz_t, delta);
             this._smoothFocusAxis("z", rawFocus.z, this.conf.focus.xz_t, delta);
 
-            const deadzone = Math.max(0, this.conf.focus.y_deadzone);
-            const targetY = Math.abs(selfY) <= 0.0001
-                && Math.abs(rawFocus.y - this._visualCameraFocus.y) <= deadzone
-                ? this._visualCameraFocus.y
-                : rawFocus.y;
+            const targetY = this._getStableFocusYTarget(rawFocus.y, selfY, worldY, motionState, delta);
             this._smoothFocusAxis("y", targetY, yFollowTime, delta);
         }
 
         this._buildLookAtFocus(reactionY, delta);
         this._updateFocusDebug(rawFocus, this._visualCameraFocus, this._lookAtCameraFocus, selfY, worldY, reactionY, rawTotalY, yFollowTime, groundK, delta);
         return this._visualCameraFocus;
+    }
+
+    private _getStableFocusYTarget(
+        rawY: number,
+        selfY: number,
+        worldY: number,
+        motionState: HeroCameraMotionState | null,
+        delta: number,
+    ) {
+        this._focusAutoDeadzoneY = this._getAdaptiveFocusYDeadzone();
+        this._focusStableGapY = rawY - this._visualCameraFocus.y;
+        this._focusDebug.motion_deadband_y = 0;
+        this._focusDebug.motion_target_y = Number(rawY.toFixed(4));
+        this._focusDebug.motion_dir = 0;
+
+        if (!this.conf.focus.stability_enable) {
+            this._focusStableYSleep = false;
+            this._resetFocusMotionDeadband();
+            return rawY;
+        }
+
+        const explicitK = this._getFocusAnchorExplicitK(selfY, motionState);
+        if (explicitK > 0.02) {
+            this._focusStableYSleep = false;
+            return this._getMotionDeadbandFocusYTarget(rawY, selfY, worldY, motionState, explicitK, delta);
+        }
+
+        this._resetFocusMotionDeadband();
+
+        const gapAbs = Math.abs(this._focusStableGapY);
+        const sleepDeadzone = this._focusAutoDeadzoneY;
+        const wakeDeadzone = sleepDeadzone * Math.max(1, this.conf.focus.stability_hysteresis_k);
+
+        if (gapAbs <= sleepDeadzone) {
+            this._focusStableYSleep = true;
+        } else if (this._focusStableYSleep && gapAbs > wakeDeadzone) {
+            this._focusStableYSleep = false;
+        }
+
+        return this._focusStableYSleep ? this._visualCameraFocus.y : rawY;
+    }
+
+    private _getFocusAnchorExplicitK(selfY: number, motionState: HeroCameraMotionState | null) {
+        return Math.max(
+            this._getSelfYExplicitK(selfY),
+            Math.abs(motionState?.verticalIntent ?? 0),
+            motionState?.jumpK ?? 0,
+            motionState?.doubleJumpK ?? 0,
+            motionState?.jumpMotionK ?? 0,
+            motionState?.diveK ?? 0,
+            motionState?.fallK ?? 0,
+        );
+    }
+
+    private _getSelfYExplicitK(selfY: number) {
+        const absY = Math.abs(selfY);
+        const deadzone = Math.max(0.002, this.conf.focus.vertical_deadzone * 0.25);
+        if (absY <= deadzone) return 0;
+
+        const fullY = Math.max(deadzone + 0.001, this.conf.focus.vertical_full_v);
+        return MathUtils.clamp((absY - deadzone) / (fullY - deadzone), 0, 1);
+    }
+
+    private _getMotionDeadbandFocusYTarget(
+        rawY: number,
+        selfY: number,
+        worldY: number,
+        motionState: HeroCameraMotionState | null,
+        explicitK: number,
+        delta: number,
+    ) {
+        const deadbandY = this._getMotionDeadbandY(explicitK);
+        const gapY = rawY - this._visualCameraFocus.y;
+        const dir = this._getMotionDeadbandDirection(gapY, selfY, worldY, motionState, deadbandY, delta);
+        let targetY = this._visualCameraFocus.y;
+
+        if (dir !== 0) {
+            const desiredEdgeY = rawY - dir * deadbandY;
+            if (!Number.isFinite(this._focusMotionTargetY) || this._focusMotionTargetDir !== dir) {
+                this._focusMotionTargetY = this._visualCameraFocus.y;
+                this._focusMotionTargetDir = dir;
+            }
+
+            if (dir > 0) {
+                this._focusMotionTargetY = Math.max(this._focusMotionTargetY, desiredEdgeY);
+                if (rawY < this._focusMotionTargetY - deadbandY * 2.5) {
+                    this._focusMotionTargetY = rawY + deadbandY;
+                }
+            } else {
+                this._focusMotionTargetY = Math.min(this._focusMotionTargetY, desiredEdgeY);
+                if (rawY > this._focusMotionTargetY + deadbandY * 2.5) {
+                    this._focusMotionTargetY = rawY - deadbandY;
+                }
+            }
+            targetY = this._focusMotionTargetY;
+        } else {
+            this._focusMotionTargetY = Number.NaN;
+            this._focusMotionTargetDir = 0;
+        }
+
+        this._focusDebug.motion_deadband_y = Number(deadbandY.toFixed(5));
+        this._focusDebug.motion_target_y = Number(targetY.toFixed(4));
+        this._focusDebug.motion_dir = dir;
+        return targetY;
+    }
+
+    private _getMotionDeadbandY(explicitK: number) {
+        const phaseK = MathUtils.clamp(explicitK, 0, 1);
+        const k = 0.42 - 0.14 * phaseK;
+        return MathUtils.clamp(this._focusAutoDeadzoneY * k, 0.0015, 0.035);
+    }
+
+    private _getMotionDeadbandDirection(
+        gapY: number,
+        selfY: number,
+        worldY: number,
+        motionState: HeroCameraMotionState | null,
+        deadbandY: number,
+        delta: number,
+    ) {
+        const phaseDir = this._getExplicitFocusPhaseDirection(selfY, worldY, motionState);
+        const holdT = Math.max(0.015, Math.min(0.16, this.conf.focus.vertical_signal_t + this.conf.focus.vertical_hold_t));
+
+        if (phaseDir !== 0) {
+            this._focusMotionDir = phaseDir;
+            this._focusMotionDirHoldT = holdT;
+            return this._focusMotionDir;
+        }
+
+        const gapDir = Math.abs(gapY) > deadbandY ? Math.sign(gapY) : 0;
+        if (gapDir !== 0) {
+            if (this._focusMotionDir === 0 || this._focusMotionDir === gapDir || this._focusMotionDirHoldT <= 0) {
+                this._focusMotionDir = gapDir;
+                this._focusMotionDirHoldT = holdT;
+            } else {
+                this._focusMotionDirHoldT = Math.max(0, this._focusMotionDirHoldT - Math.max(0, delta));
+            }
+            return this._focusMotionDir;
+        }
+
+        this._focusMotionDirHoldT = Math.max(0, this._focusMotionDirHoldT - Math.max(0, delta));
+        if (this._focusMotionDirHoldT <= 0) {
+            this._focusMotionDir = 0;
+        }
+        return this._focusMotionDir;
+    }
+
+    private _getExplicitFocusPhaseDirection(
+        selfY: number,
+        worldY: number,
+        motionState: HeroCameraMotionState | null,
+    ) {
+        const verticalIntent = motionState?.verticalIntent ?? 0;
+        const totalY = selfY + worldY;
+        const deadzone = Math.max(0.002, this.conf.focus.vertical_deadzone * 0.25);
+        if (totalY > deadzone) return 1;
+        if (totalY < -deadzone) return -1;
+
+        const riseK = Math.max(
+            motionState?.jumpK ?? 0,
+            motionState?.doubleJumpK ?? 0,
+            motionState?.jumpMotionK ?? 0,
+            Math.max(0, verticalIntent),
+        );
+        const fallK = Math.max(
+            motionState?.diveK ?? 0,
+            motionState?.fallK ?? 0,
+            Math.max(0, -verticalIntent),
+        );
+
+        if (riseK > fallK + 0.03) return 1;
+        if (fallK > riseK + 0.03) return -1;
+        return 0;
+    }
+
+    private _resetFocusMotionDeadband() {
+        this._focusMotionDir = 0;
+        this._focusMotionDirHoldT = 0;
+        this._focusMotionTargetY = Number.NaN;
+        this._focusMotionTargetDir = 0;
+    }
+
+    private _getAdaptiveFocusYDeadzone() {
+        const legacyMin = Math.max(0, this.conf.focus.y_deadzone);
+        if (!this.conf.focus.stability_enable) {
+            return legacyMin;
+        }
+
+        const radius = Math.max(0.001, this._clampRadiusValue(this._orbitAnchorRadius || this.conf.radius));
+        const camera = this._lastScenePerspective;
+        const fovDeg = camera
+            ? (typeof camera.getEffectiveFOV === "function" ? camera.getEffectiveFOV() : camera.fov)
+            : 50;
+        const documentHeight = typeof document !== "undefined"
+            ? document.documentElement?.clientHeight || 0
+            : 0;
+        const viewportH = typeof window !== "undefined"
+            ? Math.max(1, window.innerHeight || documentHeight || 720)
+            : Math.max(1, documentHeight || 720);
+        const px = Math.max(0, this.conf.focus.stability_px);
+        const fovRad = MathUtils.degToRad(Math.max(1, Math.min(175, fovDeg)));
+        const worldPerPixel = (2 * Math.tan(fovRad * 0.5) * radius) / viewportH;
+
+        return Math.max(legacyMin, worldPerPixel * px);
+    }
+
+    private _resetFocusYStability() {
+        this._focusStableYSleep = false;
+        this._focusAutoDeadzoneY = 0;
+        this._focusStableGapY = 0;
     }
 
     private _getFocusReactionY(
@@ -1152,7 +1418,7 @@ export class HeroCamera {
         const preparedY = selfY + worldY;
         const explicitPhaseK = this._getFocusExplicitPhaseK(motionState);
 
-        if (Math.abs(selfY) > 0.0001 || explicitPhaseK > 0.02) {
+        if (this._getSelfYExplicitK(selfY) > 0.02 || explicitPhaseK > 0.02) {
             return preparedY;
         }
 
@@ -1177,6 +1443,7 @@ export class HeroCamera {
             doubleJumpK,
             jumpMotionK,
             diveK,
+            fallK,
         );
 
         this._focusDebug.explicit_k = Number(explicitK.toFixed(4));
@@ -1218,9 +1485,30 @@ export class HeroCamera {
         }
     }
 
-    private _getFocusYFollowTime(selfY: number, worldY: number, groundK: number) {
-        if (Math.abs(selfY) > 0.0001) {
-            return selfY >= 0
+    private _getFocusYFollowTime(
+        selfY: number,
+        worldY: number,
+        groundK: number,
+        motionState: HeroCameraMotionState | null,
+    ) {
+        const explicitK = this._getFocusAnchorExplicitK(selfY, motionState);
+        if (explicitK > 0.02) {
+            const totalY = selfY + worldY;
+            const riseK = Math.max(
+                motionState?.jumpK ?? 0,
+                motionState?.doubleJumpK ?? 0,
+                motionState?.jumpMotionK ?? 0,
+                Math.max(0, motionState?.verticalIntent ?? 0),
+            );
+            const fallK = Math.max(
+                motionState?.diveK ?? 0,
+                motionState?.fallK ?? 0,
+                Math.max(0, -(motionState?.verticalIntent ?? 0)),
+            );
+            const rising = Math.abs(totalY) > 0.0001
+                ? totalY >= 0
+                : riseK >= fallK;
+            return rising
                 ? this.conf.focus.rise_y_t
                 : this.conf.focus.fall_y_t;
         }
@@ -1321,6 +1609,9 @@ export class HeroCamera {
         this._focusDebug.look_y = Number(lookAtFocus.y.toFixed(4));
         this._focusDebug.focus_d = Number(rawFocus.distanceTo(visualFocus).toFixed(4));
         this._focusDebug.y_t = Number(yFollowTime.toFixed(4));
+        this._focusDebug.auto_deadzone_y = Number(this._focusAutoDeadzoneY.toFixed(5));
+        this._focusDebug.stable_gap_y = Number(this._focusStableGapY.toFixed(5));
+        this._focusDebug.stable_sleep = this._focusStableYSleep ? 1 : 0;
         this._focusDebug.ground_k = Number(groundK.toFixed(4));
         this._focusDebug.motion_y = Number(this._focusMotionInputY.toFixed(4));
         this._focusDebug.motion_raw_y = Number(rawTotalY.toFixed(4));
@@ -1374,6 +1665,12 @@ export class HeroCamera {
             raw_total_y: Number(rawTotalY.toFixed(4)),
             reaction_y: Number(reactionY.toFixed(4)),
             motion_k: this._focusDebug.motion_k,
+            auto_deadzone_y: this._focusDebug.auto_deadzone_y,
+            motion_deadband_y: this._focusDebug.motion_deadband_y,
+            motion_target_y: this._focusDebug.motion_target_y,
+            motion_dir: this._focusDebug.motion_dir,
+            stable_gap_y: this._focusDebug.stable_gap_y,
+            stable_sleep: this._focusDebug.stable_sleep,
             explicit_k: this._focusDebug.explicit_k,
             vertical_intent: this._focusDebug.vertical_intent,
             jump_k: this._focusDebug.jump_k,
@@ -1479,6 +1776,12 @@ export class HeroCamera {
             raw_motion_y: this._focusDebug.motion_raw_y,
             reaction_y: this._focusDebug.reaction_y,
             motion_k: this._focusDebug.motion_k,
+            auto_deadzone_y: this._focusDebug.auto_deadzone_y,
+            motion_deadband_y: this._focusDebug.motion_deadband_y,
+            motion_target_y: this._focusDebug.motion_target_y,
+            motion_dir: this._focusDebug.motion_dir,
+            stable_gap_y: this._focusDebug.stable_gap_y,
+            stable_sleep: this._focusDebug.stable_sleep,
             explicit_k: this._focusDebug.explicit_k,
             vertical_intent: this._focusDebug.vertical_intent,
             jump_k: this._focusDebug.jump_k,
@@ -1512,6 +1815,7 @@ export class HeroCamera {
             "raw_y",
             "visual_y",
             "look_y",
+            "motion_target_y",
             "render_look_y",
             "camera_y",
             "view_pitch",
@@ -1534,6 +1838,11 @@ export class HeroCamera {
             "world_y",
             "raw_motion_y",
             "reaction_y",
+            "auto_deadzone_y",
+            "motion_deadband_y",
+            "motion_dir",
+            "stable_gap_y",
+            "stable_sleep",
             "explicit_k",
             "vertical_intent",
             "jump_k",
@@ -1630,6 +1939,7 @@ export class HeroCamera {
                     raw_y: this._traceRange(bucket, "raw_y", 5),
                     visual_y: this._traceRange(bucket, "visual_y", 5),
                     look_y: this._traceRange(bucket, "look_y", 5),
+                    motion_target_y: this._traceRange(bucket, "motion_target_y", 5),
                     render_look_y: this._traceRange(bucket, "render_look_y", 5),
                     camera_y: this._traceRange(bucket, "camera_y", 5),
                     view_pitch: this._traceRange(bucket, "view_pitch", 4),
@@ -1652,6 +1962,11 @@ export class HeroCamera {
                     world_y: this._traceRound(bucket.world_y_abs_max, 4),
                     raw_motion_y: this._traceRound(bucket.raw_motion_y_abs_max, 4),
                     reaction_y: this._traceRound(bucket.reaction_y_abs_max, 4),
+                    auto_deadzone_y: this._traceRound(bucket.auto_deadzone_y_abs_max, 5),
+                    motion_deadband_y: this._traceRound(bucket.motion_deadband_y_abs_max, 5),
+                    motion_dir: this._traceRound(bucket.motion_dir_abs_max, 0),
+                    stable_gap_y: this._traceRound(bucket.stable_gap_y_abs_max, 5),
+                    stable_sleep: this._traceRound(bucket.stable_sleep_abs_max, 0),
                     explicit_k: this._traceRound(bucket.explicit_k_abs_max, 4),
                     vertical_intent: this._traceRound(bucket.vertical_intent_abs_max, 4),
                     jump_k: this._traceRound(bucket.jump_k_abs_max, 4),
@@ -1673,6 +1988,9 @@ export class HeroCamera {
                 raw_motion_y: this._focusDebug.motion_raw_y,
                 reaction_y: this._focusDebug.reaction_y,
                 motion_k: this._focusDebug.motion_k,
+                auto_deadzone_y: this._focusDebug.auto_deadzone_y,
+                stable_gap_y: this._focusDebug.stable_gap_y,
+                stable_sleep: this._focusDebug.stable_sleep,
                 explicit_k: this._focusDebug.explicit_k,
                 vertical_intent: this._focusDebug.vertical_intent,
                 jump_k: this._focusDebug.jump_k,
@@ -1891,29 +2209,52 @@ export class HeroCamera {
             1,
         );
         const jumpK = MathUtils.clamp(motionState?.jumpMotionK ?? visualJumpK, 0, 1);
+        const actualFallK = this.conf.jump.fall_enable
+            ? this._getActualFallGripK(motionState)
+            : 0;
         const newJumpEvent = eventId > 0 && eventId !== this._jumpRigEventId;
-        const phaseActive = jumpK > 0.0001 || (motionState?.jumpEventAge ?? Infinity) <= 0.05;
-        const focusGapY = Math.max(0, rawY - this._visualCameraFocus.y);
+        const rawFocusGapY = rawY - this._visualCameraFocus.y;
+        const focusGapY = Math.max(0, rawFocusGapY);
+        const fallFocusGapY = Math.max(0, -rawFocusGapY);
+        const actualFallActive = actualFallK > 0.0001;
+        const jumpPhaseActive = !actualFallActive
+            && (jumpK > 0.0001 || (motionState?.jumpEventAge ?? Infinity) <= 0.05);
+        const fallPhaseActive = !jumpPhaseActive
+            && (actualFallActive || fallFocusGapY > 0.0001);
 
-        if (newJumpEvent || (phaseActive && focusGapY > 0.0001)) {
+        if (newJumpEvent || (jumpPhaseActive && focusGapY > 0.0001)) {
             this._jumpRigEventId = eventId;
             this._jumpRideActive = true;
             this._jumpRideReturnHoldT = 0;
-        } else if (this._jumpRideActive || this._jumpRigOffsetY > 0.0001) {
+        } else if (fallPhaseActive) {
+            this._jumpRideActive = true;
+            this._jumpRideReturnHoldT = 0;
+        } else if (this._jumpRideActive || Math.abs(this._jumpRigOffsetY) > 0.0001) {
             this._jumpRideReturnHoldT += Math.max(0, delta);
         }
 
         const returnHoldT = Math.max(0, this.conf.jump.return_hold_t);
-        const holdingReturn = !phaseActive
+        const holdingReturn = !jumpPhaseActive
+            && !fallPhaseActive
             && this._jumpRideActive
+            && this._jumpRigOffsetY > 0.0001
             && this._jumpRideReturnHoldT < returnHoldT;
-        const targetY = phaseActive
-            ? this._limitJumpRigY(focusGapY * Math.max(0, this.conf.jump.follow_k) * jumpK)
-            : (holdingReturn ? this._jumpRigOffsetY : 0);
+        let gripMode: "jump" | "fall" | "return" = "return";
+        let targetY = holdingReturn ? this._jumpRigOffsetY : 0;
+        if (jumpPhaseActive) {
+            gripMode = "jump";
+            targetY = this._limitJumpRigY(focusGapY * Math.max(0, this.conf.jump.follow_k) * jumpK);
+        } else if (fallPhaseActive) {
+            gripMode = "fall";
+            const fallFollowK = Math.max(0, this.conf.jump.fall_follow_k);
+            const fallGapTargetY = fallFocusGapY * fallFollowK;
+            const fallPhaseTargetY = this.conf.jump.fall_y_max * MathUtils.clamp(actualFallK * fallFollowK, 0, 1);
+            targetY = -this._limitFallRigY(Math.max(fallGapTargetY, fallPhaseTargetY));
+        }
 
-        this._smoothJumpRideOffset(targetY, delta);
+        this._smoothJumpRideOffset(targetY, delta, gripMode);
 
-        if (!phaseActive && !holdingReturn && targetY <= 0.0001 && this._jumpRigOffsetY <= 0.0001) {
+        if (!jumpPhaseActive && !fallPhaseActive && !holdingReturn && Math.abs(targetY) <= 0.0001 && Math.abs(this._jumpRigOffsetY) <= 0.0001) {
             this._jumpRideActive = false;
             this._jumpRigOffsetY = 0;
             this._jumpRideReturnHoldT = 0;
@@ -1924,27 +2265,63 @@ export class HeroCamera {
         this._jumpCameraDebug.target_y = targetY;
         this._jumpCameraDebug.offset_y = this._jumpRigOffsetY;
         this._jumpCameraDebug.jump_k = jumpK;
+        this._jumpCameraDebug.fall_k = actualFallK;
         this._jumpCameraDebug.return_hold = this._jumpRideReturnHoldT;
     }
 
-    private _smoothJumpRideOffset(targetY: number, delta: number) {
-        const rising = targetY > this._jumpRigOffsetY;
-        const smoothTime = rising
-            ? this.conf.jump.in_t
-            : this.conf.jump.return_t;
-        const blend = rising
+    private _getActualFallGripK(motionState: HeroCameraMotionState | null) {
+        const velocityY = motionState?.totalVelocity.y
+            ?? ((motionState?.selfVelocity.y ?? 0) + (motionState?.worldVelocity.y ?? 0));
+        const fallVelocity = Math.max(0, -velocityY);
+        const deadzone = Math.min(Math.max(0, this.conf.focus.vertical_deadzone), 0.02);
+        const fullV = Math.max(deadzone + 0.001, this.conf.focus.vertical_full_v);
+        const velocityK = fallVelocity <= deadzone
+            ? 0
+            : MathUtils.clamp((fallVelocity - deadzone) / (fullV - deadzone), 0, 1);
+        return MathUtils.clamp(Math.max(motionState?.fallK ?? 0, velocityK), 0, 1);
+    }
+
+    private _smoothJumpRideOffset(targetY: number, delta: number, gripMode: "jump" | "fall" | "return") {
+        const signSwitchToFall = gripMode === "fall"
+            && targetY < -0.0001
+            && this._jumpRigOffsetY > 0.0001;
+        const signSwitchToJump = gripMode === "jump"
+            && targetY > 0.0001
+            && this._jumpRigOffsetY < -0.0001;
+        const movingAwayFromRest = Math.abs(targetY) > Math.abs(this._jumpRigOffsetY)
+            || signSwitchToFall
+            || signSwitchToJump;
+        const smoothTime = this._getJumpRideSmoothTime(targetY, movingAwayFromRest, gripMode);
+        const blend = movingAwayFromRest
             ? (smoothTime <= 0.000001
                 ? 1
                 : 1 - Math.exp(-Math.max(0, delta) / Math.max(0.001, smoothTime)))
             : this._getCurveFollowT(delta, smoothTime, this.conf.jump.return_curve);
         this._jumpRigOffsetY += (targetY - this._jumpRigOffsetY) * MathUtils.clamp(blend, 0, 1);
-        if (this._jumpRigOffsetY <= 0.0001 && targetY <= 0.0001) {
+        if (Math.abs(this._jumpRigOffsetY) <= 0.0001 && Math.abs(targetY) <= 0.0001) {
             this._jumpRigOffsetY = 0;
         }
     }
 
+    private _getJumpRideSmoothTime(targetY: number, movingAwayFromRest: boolean, gripMode: "jump" | "fall" | "return") {
+        if (movingAwayFromRest) {
+            return gripMode === "fall"
+                ? this.conf.jump.fall_in_t
+                : this.conf.jump.in_t;
+        }
+        return (targetY < -0.0001 || this._jumpRigOffsetY < -0.0001)
+            ? this.conf.jump.fall_return_t
+            : this.conf.jump.return_t;
+    }
+
     private _limitJumpRigY(value: number) {
         const yMax = Math.max(0, this.conf.jump.y_max);
+        if (yMax <= 0.000001) return 0;
+        return Math.min(yMax, Math.max(0, value));
+    }
+
+    private _limitFallRigY(value: number) {
+        const yMax = Math.max(0, this.conf.jump.fall_y_max);
         if (yMax <= 0.000001) return 0;
         return Math.min(yMax, Math.max(0, value));
     }
@@ -1958,6 +2335,7 @@ export class HeroCamera {
         this._jumpCameraDebug.target_y = 0;
         this._jumpCameraDebug.offset_y = 0;
         this._jumpCameraDebug.jump_k = 0;
+        this._jumpCameraDebug.fall_k = 0;
         this._jumpCameraDebug.return_hold = 0;
     }
 

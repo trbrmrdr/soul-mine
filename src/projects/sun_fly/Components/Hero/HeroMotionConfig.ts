@@ -198,12 +198,20 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
             air_repeat_t: 0.42,
             requires_shift: false,
             ground_jump_visual_t: 0.6,
+            air_lift_enable: false,
+            air_lift_speed: 0.95,
+            air_lift_t: 0.52,
+            air_lift_release_t: 0.34,
             jump_curve: cloneCurve(CURVE_PRESETS.jump_arc),
             jump_curve_preset: "jump_arc",
             jump_1_curve: cloneCurve(CURVE_PRESETS.dive_arc),
             jump_1_curve_preset: "dive_arc",
             jump_2_curve: cloneCurve(CURVE_PRESETS.dive_arc),
             jump_2_curve_preset: "dive_arc",
+            air_lift_curve: cloneCurve(CURVE_PRESETS.linear),
+            air_lift_curve_preset: "linear",
+            air_lift_release_curve: cloneCurve(CURVE_PRESETS.linear),
+            air_lift_release_curve_preset: "linear",
         },
         landing: {
             assist_h: 0.42,
@@ -628,6 +636,18 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
         if (source.jump.ground_jump_visual_t != null) {
             conf.jump.ground_jump_visual_t = Number(source.jump.ground_jump_visual_t);
         }
+        if (source.jump.air_lift_enable != null) {
+            conf.jump.air_lift_enable = source.jump.air_lift_enable === true;
+        }
+        if (source.jump.air_lift_speed != null) {
+            conf.jump.air_lift_speed = Number(source.jump.air_lift_speed);
+        }
+        if (source.jump.air_lift_t != null) {
+            conf.jump.air_lift_t = Number(source.jump.air_lift_t);
+        }
+        if (source.jump.air_lift_release_t != null) {
+            conf.jump.air_lift_release_t = Number(source.jump.air_lift_release_t);
+        }
         if (source.jump.jump_curve != null) {
             conf.jump.jump_curve = curveFromUnknown(source.jump.jump_curve, conf.jump.jump_curve);
             if (source.jump.jump_1_curve == null) {
@@ -667,6 +687,27 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
             conf.jump.jump_2_curve_preset = normalizePreset(source.jump.jump_2_curve_preset);
             if (conf.jump.jump_2_curve_preset !== "custom") {
                 conf.jump.jump_2_curve = cloneCurve(CURVE_PRESETS[conf.jump.jump_2_curve_preset]);
+            }
+        }
+        if (source.jump.air_lift_curve != null) {
+            conf.jump.air_lift_curve = curveFromUnknown(source.jump.air_lift_curve, conf.jump.air_lift_curve);
+        }
+        if (source.jump.air_lift_curve_preset != null) {
+            conf.jump.air_lift_curve_preset = normalizePreset(source.jump.air_lift_curve_preset);
+            if (conf.jump.air_lift_curve_preset !== "custom") {
+                conf.jump.air_lift_curve = cloneCurve(CURVE_PRESETS[conf.jump.air_lift_curve_preset]);
+            }
+        }
+        if (source.jump.air_lift_release_curve != null) {
+            conf.jump.air_lift_release_curve = curveFromUnknown(
+                source.jump.air_lift_release_curve,
+                conf.jump.air_lift_release_curve,
+            );
+        }
+        if (source.jump.air_lift_release_curve_preset != null) {
+            conf.jump.air_lift_release_curve_preset = normalizePreset(source.jump.air_lift_release_curve_preset);
+            if (conf.jump.air_lift_release_curve_preset !== "custom") {
+                conf.jump.air_lift_release_curve = cloneCurve(CURVE_PRESETS[conf.jump.air_lift_release_curve_preset]);
             }
         }
     }
@@ -938,9 +979,20 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.jump.air_repeat_t = Math.max(0.01, readNumber(conf.jump.air_repeat_t, conf.jump.jump_2_cd));
     conf.jump.requires_shift = conf.jump.requires_shift === true;
     conf.jump.ground_jump_visual_t = Math.max(0, readNumber(conf.jump.ground_jump_visual_t, 0.6));
+    conf.jump.air_lift_enable = conf.jump.air_lift_enable === true;
+    conf.jump.air_lift_speed = Math.max(0, readNumber(conf.jump.air_lift_speed, 0.95));
+    conf.jump.air_lift_t = Math.max(0.01, readNumber(conf.jump.air_lift_t, 0.52));
+    conf.jump.air_lift_release_t = Math.max(0.01, readNumber(conf.jump.air_lift_release_t, 0.34));
     normalizeCurveConfig(conf.jump as unknown as Record<string, any>, "jump_curve", "jump_curve_preset", CURVE_PRESETS.jump_arc);
     normalizeCurveConfig(conf.jump as unknown as Record<string, any>, "jump_1_curve", "jump_1_curve_preset", CURVE_PRESETS.dive_arc);
     normalizeCurveConfig(conf.jump as unknown as Record<string, any>, "jump_2_curve", "jump_2_curve_preset", CURVE_PRESETS.dive_arc);
+    normalizeCurveConfig(conf.jump as unknown as Record<string, any>, "air_lift_curve", "air_lift_curve_preset", CURVE_PRESETS.linear);
+    normalizeCurveConfig(
+        conf.jump as unknown as Record<string, any>,
+        "air_lift_release_curve",
+        "air_lift_release_curve_preset",
+        CURVE_PRESETS.linear,
+    );
 
     conf.landing = conf.landing ?? createHeroMotionDefaultConfig().landing;
     conf.landing.assist_h = Math.max(0, readNumber(conf.landing.assist_h, 0.42));

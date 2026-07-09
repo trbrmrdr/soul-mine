@@ -8,13 +8,15 @@
 - Сделать Character Motion понятнее в Tweakpane и вынести частые игровые переключатели из debug-панели во внешний HUD.
 
 Итог:
-- Добавлен внешний HUD: кнопка `Q / Cam pitch` внизу слева переключает полный camera-flight preset (`vertical_enable`, `view_forward`, `auto_takeoff`).
+- Добавлен внешний HUD: кнопка `Q / Cam pitch` внизу слева переключает `Character motion / Camera control / enable`.
 - Добавлен boost-индикатор рядом с `Q`: плитка показывает `boost_ready_k`, `boost_ready`, активный boost и текущую self-speed, но не управляет физикой.
 - `HeroMotion` отдаёт для HUD готовый runtime snapshot, чтобы UI не дублировал boost-логику.
 - Уточнение: HUD показывает визуальную готовность boost от `boost_ready_k`, а не `require_ready=false`; boost-плитка остаётся на экране, но становится почти прозрачной при низкой готовности.
 - Уточнение: boost-импульс не должен сам заполнять `cruise_k`; после импульса скорость возвращается к обычному cruise target через `dec_time`.
 - `Character motion` Info описывает не только диапазоны, но и зачем нужна настройка: Camera control, Start/Takeoff, Air support, Boost и Procedural pose.
 - Reverse Brake не удалён: после отказа от полёта назад он остаётся визуальной защитой от разворота Bird на 180 градусов при `Shift+назад`.
+- Camera control упрощён: pitch камеры в воздухе ведёт target vertical speed, но не запускает Start/Takeoff с земли и не заменяет Space/Ctrl.
+- Forward-autotakeoff оставлен для settled near-ground состояния, но не ретриггерится во время landing/anti-bounce; Air Support при повторном разгоне начинает hold от текущей высоты, а не подтягивает птицу к старому уровню.
 - В правила добавлен контракт внешних HUD-переключателей и требование писать в `Info`, какой игровой симптом лечит настройка.
 
 ## 2026-07-09 Bird Ctrl Descent Contract

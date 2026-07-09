@@ -10,6 +10,9 @@ import { Vector3 } from "three";
 export type HeroCameraFocusConfig = {
     enable: boolean;
     xz_t: number;
+    stability_enable: boolean;
+    stability_px: number;
+    stability_hysteresis_k: number;
     self_y_t: number;
     rise_y_t: number;
     fall_y_t: number;
@@ -53,6 +56,11 @@ export type HeroCameraJumpConfig = {
     follow_k: number;
     y_max: number;
     in_t: number;
+    fall_enable: boolean;
+    fall_follow_k: number;
+    fall_y_max: number;
+    fall_in_t: number;
+    fall_return_t: number;
     return_t: number;
     return_curve: Curve4;
     return_curve_preset: CurvePresetName;
@@ -175,12 +183,15 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
         focus: {
             enable: true,
             xz_t: 0.04,
+            stability_enable: true,
+            stability_px: 130,
+            stability_hysteresis_k: 1.35,
             self_y_t: 0.10,
             rise_y_t: 0.18,
             fall_y_t: 0.22,
             world_y_t: 0.70,
             ground_y_t: 0.65,
-            y_deadzone: 0.028,
+            y_deadzone: 0,
             ground_h: 0.42,
             vertical_deadzone: 0.08,
             vertical_full_v: 1,
@@ -218,6 +229,11 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
             follow_k: 0.5,
             y_max: 0.14,
             in_t: 0.14,
+            fall_enable: false,
+            fall_follow_k: 0.85,
+            fall_y_max: 0.18,
+            fall_in_t: 0.18,
+            fall_return_t: 0.22,
             return_t: 0.16,
             return_curve: cloneCurve(CURVE_PRESETS.ease_out ?? CURVE_PRESETS.linear),
             return_curve_preset: "ease_out",
@@ -283,6 +299,9 @@ export function normalizeHeroCameraConfig(
         focus: {
             enable: readBoolean(focusRaw.enable, defaults.focus.enable),
             xz_t: Math.max(0, readNumber(focusRaw.xz_t, defaults.focus.xz_t)),
+            stability_enable: readBoolean(focusRaw.stability_enable, defaults.focus.stability_enable),
+            stability_px: Math.max(0, readNumber(focusRaw.stability_px, defaults.focus.stability_px)),
+            stability_hysteresis_k: Math.max(1, readNumber(focusRaw.stability_hysteresis_k, defaults.focus.stability_hysteresis_k)),
             self_y_t: Math.max(0, readNumber(focusRaw.self_y_t, defaults.focus.self_y_t)),
             rise_y_t: Math.max(0, readNumber(focusRaw.rise_y_t, defaults.focus.rise_y_t)),
             fall_y_t: Math.max(0, readNumber(focusRaw.fall_y_t, defaults.focus.fall_y_t)),
@@ -332,6 +351,11 @@ export function normalizeHeroCameraConfig(
             follow_k: Math.max(0, readNumber(jumpRaw.follow_k ?? jumpRaw.y_k, defaults.jump.follow_k)),
             y_max: Math.max(0, readNumber(jumpRaw.y_max, defaults.jump.y_max)),
             in_t: Math.max(0, readNumber(jumpRaw.in_t, defaults.jump.in_t)),
+            fall_enable: readBoolean(jumpRaw.fall_enable, defaults.jump.fall_enable),
+            fall_follow_k: Math.max(0, readNumber(jumpRaw.fall_follow_k, defaults.jump.fall_follow_k)),
+            fall_y_max: Math.max(0, readNumber(jumpRaw.fall_y_max, defaults.jump.fall_y_max)),
+            fall_in_t: Math.max(0, readNumber(jumpRaw.fall_in_t, defaults.jump.fall_in_t)),
+            fall_return_t: Math.max(0, readNumber(jumpRaw.fall_return_t, defaults.jump.fall_return_t)),
             return_t: Math.max(0, readNumber(jumpRaw.return_t ?? jumpRaw.out_t, defaults.jump.return_t)),
             return_curve: curveFromUnknown(jumpRaw.return_curve ?? focusRaw.vertical_curve, defaults.jump.return_curve),
             return_curve_preset: normalizePreset(
@@ -386,6 +410,9 @@ export function applyHeroCameraConfig(
     target.focus_offset.copy(normalized.focus_offset);
     target.focus.enable = normalized.focus.enable;
     target.focus.xz_t = normalized.focus.xz_t;
+    target.focus.stability_enable = normalized.focus.stability_enable;
+    target.focus.stability_px = normalized.focus.stability_px;
+    target.focus.stability_hysteresis_k = normalized.focus.stability_hysteresis_k;
     target.focus.self_y_t = normalized.focus.self_y_t;
     target.focus.rise_y_t = normalized.focus.rise_y_t;
     target.focus.fall_y_t = normalized.focus.fall_y_t;
@@ -421,6 +448,11 @@ export function applyHeroCameraConfig(
     target.jump.follow_k = normalized.jump.follow_k;
     target.jump.y_max = normalized.jump.y_max;
     target.jump.in_t = normalized.jump.in_t;
+    target.jump.fall_enable = normalized.jump.fall_enable;
+    target.jump.fall_follow_k = normalized.jump.fall_follow_k;
+    target.jump.fall_y_max = normalized.jump.fall_y_max;
+    target.jump.fall_in_t = normalized.jump.fall_in_t;
+    target.jump.fall_return_t = normalized.jump.fall_return_t;
     target.jump.return_t = normalized.jump.return_t;
     copyHeroCameraCurve(target.jump.return_curve, normalized.jump.return_curve);
     target.jump.return_curve_preset = normalized.jump.return_curve_preset;

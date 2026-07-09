@@ -126,60 +126,24 @@ export function initHeroMotionGui({
         expanded: false,
     });
     cameraControlFolder.addInput(conf.motion.control, "camera_vertical_enable", {
-        label: "vertical_enable",
-    }).on("change", onChange);
-    cameraControlFolder.addInput(conf.motion.control, "view_forward_enable", {
-        label: "view_forward",
-    }).on("change", onChange);
-    cameraControlFolder.addInput(conf.motion.control, "view_forward_requires_shift", {
-        label: "shift_gate",
-    }).on("change", onChange);
-    cameraControlFolder.addInput(conf.motion.control, "auto_takeoff_on_up", {
-        label: "auto_takeoff",
+        label: "enable",
     }).on("change", onChange);
     cameraControlFolder.addInput(conf.motion.control, "vertical_deadzone", {
-        label: "vertical_deadzone",
+        label: "deadzone",
         min: 0,
         max: 0.95,
         step: 0.001,
     }).on("change", onChange);
     cameraControlFolder.addInput(conf.motion.control, "vertical_power", {
-        label: "vertical_power",
+        label: "vertical_speed",
         min: 0,
         max: 5,
         step: 0.001,
     }).on("change", onChange);
-    cameraControlFolder.addInput(conf.motion.control, "view_forward_k", {
-        label: "view_forward_k",
-        min: 0,
-        max: 3,
-        step: 0.001,
-    }).on("change", onChange);
-    cameraControlFolder.addInput(conf.motion.control, "fall_guard_enable", {
-        label: "fall_guard",
-    }).on("change", onChange);
-    cameraControlFolder.addInput(conf.motion.control, "fall_guard_k", {
-        label: "fall_guard_k",
-        min: 0,
-        max: 1,
-        step: 0.001,
-    }).on("change", onChange);
-    cameraControlFolder.addInput(conf.motion.control, "fall_recover_t", {
-        label: "fall_recover_t",
-        min: 0.001,
-        max: 2,
-        step: 0.001,
-    }).on("change", onChange);
     cameraControlFolder.addInput(conf.motion.control, "vertical_t", {
-        label: "vertical_t",
+        label: "response_t",
         min: 0.001,
         max: 2,
-        step: 0.001,
-    }).on("change", onChange);
-    cameraControlFolder.addInput(conf.motion.control, "ground_takeoff_h", {
-        label: "ground_takeoff_h",
-        min: 0,
-        max: 3,
         step: 0.001,
     }).on("change", onChange);
     addConfigDescriptionList({
@@ -198,36 +162,24 @@ export function initHeroMotionGui({
         ],
         items: [
             {
-                name: "vertical_enable",
-                desc: "Главный переключатель режима, где pitch камеры добавляет вертикальный intent к Space/Ctrl. Нужен для аркадного управления птицей взглядом; если выключен, камера только смотрит и не управляет высотой.",
+                name: "enable",
+                desc: "Главный переключатель camera pitch flight: в воздухе forward + pitch камеры задаёт вертикальную скорость вверх/вниз. С земли этот режим не запускает Start/Takeoff сам.",
             },
             {
-                name: "view_forward",
-                desc: "Если включено, удержание forward/back читает pitch камеры и добавляет вверх/вниз без Space/Ctrl. Это слой для touch/iPhone и автополёта взглядом, не базовое WASD-управление.",
+                name: "deadzone",
+                desc: "Мёртвая зона pitch камеры. Убирает микродрожь камеры, чтобы птица не набирала и не теряла высоту от почти горизонтального взгляда.",
             },
             {
-                name: "shift_gate",
-                desc: "Ограничивает view_forward режим: pitch от forward/back работает только при Shift или уже активном cruise/takeoff. Включай, если обычный W не должен внезапно поднимать/опускать птицу.",
+                name: "vertical_speed",
+                desc: "Целевая вертикальная скорость от pitch камеры. Это не jump impulse: Space/Start/Takeoff остаются отдельными подъёмами, а camera pitch мягко ведёт высоту в полёте.",
             },
             {
-                name: "auto_takeoff",
-                desc: "Разрешает pitch-управлению стартовать с земли: положительный vertical_intent у поверхности запускает обычный Start/Takeoff. Если выключено, камера не заменяет Space при старте.",
-            },
-            {
-                name: "vertical_deadzone / vertical_power / view_forward_k / vertical_t",
-                desc: "Настройка ощущения camera-control: deadzone убирает микродрожь pitch, vertical_power задаёт силу вверх/вниз, view_forward_k усиливает только forward/back слой, vertical_t сглаживает вход.",
-            },
-            {
-                name: "fall_guard / fall_guard_k / fall_recover_t",
-                desc: "Защита от странного подброса во время падения: приглушает только положительный forward-by-pitch, пока герой падает или недавно падал. Space/Ctrl не затрагивает.",
-            },
-            {
-                name: "ground_takeoff_h",
-                desc: "Высотная зона, где auto_takeoff_on_up имеет право превратить pitch-up в Start/Takeoff. Выше этой зоны camera-control не ретриггерит старт.",
+                name: "response_t",
+                desc: "Время догоняния target vertical speed. Меньше — резче реагирует на камеру, больше — плавнее и спокойнее для казуального полёта.",
             },
             {
                 name: "site HUD / Q",
-                desc: "Внешняя кнопка внизу слева и hotkey Q меняют этот же vertical_enable. Tweakpane остаётся редактором чисел, HUD — быстрым игровым переключателем.",
+                desc: "Внешняя кнопка внизу слева и hotkey Q меняют этот же enable. Tweakpane остаётся редактором чисел, HUD — быстрым игровым переключателем.",
             },
         ],
     });
@@ -328,7 +280,7 @@ export function initHeroMotionGui({
             },
             {
                 name: "Boost",
-                desc: "Короткий импульс поверх cruise: итоговый множитель скорости считается как 1 + (speed_mul - 1) * boost_curve_k. Внешняя стрелка возле героя показывает ready/progress.",
+                desc: "Короткий импульс поверх cruise: итоговый множитель скорости считается как 1 + (speed_mul - 1) * boost_curve_k. HUD-плитка рядом с Q показывает ready/progress и текущую self-speed.",
             },
         ],
     });
@@ -532,7 +484,7 @@ export function initHeroMotionGui({
             },
             {
                 name: "post_jump_settle / settle_t / settle_k / settle_gap",
-                desc: "Единый мягкий выход после последнего jump-импульса. На время settle удерживаемая высота air-support отпускается к текущей Y героя, чтобы одиночный и двойной прыжок не заканчивались двумя рывками.",
+                desc: "Единый мягкий выход после последнего jump-импульса. Удерживаемая высота air-support отпускается к текущей Y героя по `Jump / lift_release_curve`, чтобы одиночный и двойной прыжок не заканчивались возвратной пружиной.",
             },
             {
                 name: "grace_t / decay_t",
@@ -850,6 +802,7 @@ export function initHeroMotionGui({
     jumpFolder.addInput(conf.jump, "air_repeat_t", { label: "air_repeat", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
     jumpFolder.addInput(conf.jump, "requires_shift", { label: "requires_shift" }).on("change", onChange);
     jumpFolder.addInput(conf.jump, "ground_jump_visual_t", { label: "jump_visual_t", min: 0, max: 3, step: 0.01 }).on("change", onChange);
+    addSeparator(jumpFolder);
     const jumpCurveControl = addCustomBezierControl({
         folder: jumpFolder,
         model: conf.jump as unknown as Record<string, any>,
@@ -868,6 +821,30 @@ export function initHeroMotionGui({
         labelCurve: "jump_2_curve4",
         onChange,
     }));
+    addSeparator(jumpFolder);
+    jumpFolder.addInput(conf.jump, "air_lift_enable", { label: "air_lift" }).on("change", onChange);
+    jumpFolder.addInput(conf.jump, "air_lift_speed", { label: "air_lift_v", min: 0, max: 8, step: 0.001 }).on("change", onChange);
+    jumpFolder.addInput(conf.jump, "air_lift_t", { label: "air_lift_t", min: 0.01, max: 3, step: 0.001 }).on("change", onChange);
+    motionCurveControls.push(addCustomBezierControl({
+        folder: jumpFolder,
+        model: conf.jump as unknown as Record<string, any>,
+        curveKey: "air_lift_curve",
+        presetKey: "air_lift_curve_preset",
+        labelPreset: "air_lift_curve",
+        labelCurve: "air_lift_curve4",
+        onChange,
+    }));
+    addSeparator(jumpFolder);
+    jumpFolder.addInput(conf.jump, "air_lift_release_t", { label: "lift_release_t", min: 0.01, max: 3, step: 0.001 }).on("change", onChange);
+    motionCurveControls.push(addCustomBezierControl({
+        folder: jumpFolder,
+        model: conf.jump as unknown as Record<string, any>,
+        curveKey: "air_lift_release_curve",
+        presetKey: "air_lift_release_curve_preset",
+        labelPreset: "lift_release_curve",
+        labelCurve: "lift_release_curve4",
+        onChange,
+    }));
     addConfigDescriptionList({
         folder: jumpFolder,
         expanded: false,
@@ -876,6 +853,15 @@ export function initHeroMotionGui({
             { key: "jump_window", label: "jump_window", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "jump_raw_v", label: "jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "jump_camera_v", label: "cam_jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "air_lift_seed", label: "lift_seed", format: (v: number) => Number(v || 0).toFixed(0) },
+            { key: "air_lift_k", label: "air_lift_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "air_lift_visual_k", label: "lift_visual", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "air_lift_visual_k", label: "lift graph", view: "graph", min: 0, max: 1 },
+            { key: "air_lift_v", label: "air_lift_v", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "air_lift_total_v", label: "lift_total_v", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "air_lift_cam_v", label: "lift_cam_v", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "air_lift_keepalive", label: "lift_keep", format: (v: number) => Number(v || 0).toFixed(2) },
+            { key: "air_lift_release_k", label: "lift_release", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "jump_requested", label: "jump_requested", format: (v: number) => Number(v || 0).toFixed(0) },
             { key: "ground_jump", label: "ground_jump", format: (v: number) => Number(v || 0).toFixed(0) },
             { key: "air_jump", label: "air_jump", format: (v: number) => Number(v || 0).toFixed(0) },
@@ -891,7 +877,7 @@ export function initHeroMotionGui({
         items: [
             {
                 name: "requires_shift",
-                desc: "Совместимость: если включено, Space требует Shift. Для Bird по умолчанию выключено — Space у земли всегда запускает jump/takeoff.",
+                desc: "Compatibility gate для старых пресетов: если включено, Space считается jump только вместе с Shift. Для Bird обычно выключено, чтобы Space у земли запускал takeoff, а в воздухе — air jump/air lift.",
             },
             {
                 name: "jump_visual_t",
@@ -907,11 +893,11 @@ export function initHeroMotionGui({
             },
             {
                 name: "jump_2_h",
-                desc: "Высота повторного подлёта в воздухе. У летающего героя может повторяться через air_repeat, у нелетающего срабатывает как double jump в окне jump_window.",
+                desc: "Высота старого повторного air impulse. У нелетающего героя это double jump в окне jump_window. У `can_fly` используется только когда выключен air_lift.",
             },
             {
                 name: "jump_up_t",
-                desc: "Время, за которое jump-канал набирает высоту по jump_1_curve или jump_2_curve. После этого спад ведёт физика и Air support.",
+                desc: "Время набора высоты старым позиционным jump-impulse по jump_1_curve или jump_2_curve. Новый air_lift использует своё air_lift_t.",
             },
             {
                 name: "jump_window",
@@ -923,7 +909,31 @@ export function initHeroMotionGui({
             },
             {
                 name: "jump_1_curve / jump_2_curve",
-                desc: "Отдельные кривые подъёма: первая для ground/start impulse, вторая для воздушного повторного подлёта. По умолчанию обе ближе к dive_arc.",
+                desc: "Отдельные кривые старого позиционного impulse: jump_1_curve для ground/start, jump_2_curve для старого воздушного подлёта. При включенном air_lift у летающего героя jump_2_curve остаётся только для A/B сравнения.",
+            },
+            {
+                name: "air_lift",
+                desc: "Новый режим продления прыжка для `can_fly`: первый Space играет обычный jump-impulse, второй Space внутри seed/window сразу включает lift-подхват поверх текущего impulse.",
+            },
+            {
+                name: "air_lift_v / air_lift_t",
+                desc: "Целевая вертикальная скорость и время разгона lift до неё. `air_lift_t` не обрывает lift: после разгона скорость держится, пока Space удерживается или продолжаются быстрые повторы.",
+            },
+            {
+                name: "lift_total_v / air_lift_v",
+                desc: "`lift_total_v` — общая целевая скорость подхвата. `air_lift_v` — только добавка после вычитания текущего jump-impulse, поэтому в начале она может быть 0 без просадки.",
+            },
+            {
+                name: "air_lift_curve",
+                desc: "Кривая набора air-lift скорости. Linear даёт ровный аркадный подъём без второго позиционного толчка.",
+            },
+            {
+                name: "lift_release_t / lift_release_curve",
+                desc: "Мягкое отпускание после прыжка: visual/camera-сигнал air_lift и общий post-jump release в Air support используют эту кривую. Реальное снижение после отпускания решают gravity, Air support и поле.",
+            },
+            {
+                name: "lift_seed / air_lift_k",
+                desc: "Runtime: lift_seed — текущий start/jump impulse ещё может принять второй Space для lift; air_lift_k — lift уже разгоняет птицу вверх параллельно impulse.",
             },
             {
                 name: "debug colors",
