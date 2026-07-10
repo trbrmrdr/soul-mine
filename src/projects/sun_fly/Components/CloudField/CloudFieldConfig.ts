@@ -66,7 +66,17 @@ export type CloudFieldConfig = {
     volume_bounds_debug: boolean;
     hero_radius: number;
     hero_radius_k: number;
+    hero_wake_enabled: boolean;
     hero_wake: number;
+    // Время растворения следа героя в тучах, сек (fade = exp(-age/(close/3))).
+    hero_wake_close: number;
+    // Сила «расталкивания»: облачный узор выдавливается к краям тоннеля (domain warp).
+    hero_wake_push: number;
+    // Debug «цветной дым»: след заполняется маджентовой дымкой прямо в raymarch —
+    // виден путь героя в тучах с любого ракурса.
+    hero_wake_tint: boolean;
+    // Header-кнопка D: world-preview wake-текстуры + кольцо радиуса героя.
+    hero_wake_debug: boolean;
     soft_enabled: boolean;
     soft_layers: number;
     soft_detail: number;
@@ -170,7 +180,12 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         volume_bounds_debug: false,
         hero_radius: 2.2,
         hero_radius_k: 2.5,
+        hero_wake_enabled: true,
         hero_wake: 1,
+        hero_wake_close: 8,
+        hero_wake_push: 0.6,
+        hero_wake_tint: false,
+        hero_wake_debug: false,
         soft_enabled: false,
         soft_layers: 4,
         soft_detail: 0.55,
@@ -374,7 +389,12 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     config.volume_bounds_debug = false;
     config.hero_radius = clamp(readNumber(config.hero_radius, defaults.hero_radius), 0, 20);
     config.hero_radius_k = clamp(readNumber(config.hero_radius_k, defaults.hero_radius_k), 0.1, 10);
+    config.hero_wake_enabled = readBoolean(config.hero_wake_enabled, defaults.hero_wake_enabled);
     config.hero_wake = clamp(readNumber(config.hero_wake, defaults.hero_wake), 0, 3);
+    config.hero_wake_close = clamp(readNumber(config.hero_wake_close, defaults.hero_wake_close), 1, 30);
+    config.hero_wake_push = clamp(readNumber(config.hero_wake_push, defaults.hero_wake_push), 0, 2);
+    config.hero_wake_tint = readBoolean(config.hero_wake_tint, defaults.hero_wake_tint);
+    config.hero_wake_debug = readBoolean(config.hero_wake_debug, defaults.hero_wake_debug);
     config.soft_enabled = false;
     config.soft_layers = clamp(Math.floor(readNumber(config.soft_layers, defaults.soft_layers)), 1, 7);
     config.soft_detail = clamp(readNumber(config.soft_detail, defaults.soft_detail), 0, 2);

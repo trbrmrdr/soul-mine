@@ -8,7 +8,9 @@ import {
     Matrix4,
     Mesh,
     MeshBasicMaterial,
+    PlaneGeometry,
     Quaternion,
+    RingGeometry,
     ShaderMaterial,
     SphereGeometry,
     Vector2,
@@ -16,10 +18,11 @@ import {
 } from "three";
 import { FolderApi } from "tweakpane";
 
-import { addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import options from "../../options";
 import { WorldField } from "../WorldField/WorldField";
 import { perfMonitor } from "../PerfMonitor";
+import { CloudWakeField, CloudWakeState } from "./CloudWakeField";
 import {
     CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX,
     CLOUD_FIELD_SCREEN_WINDOW_MAX,
@@ -31,6 +34,8 @@ import {
 import {
     CLOUD_FIELD_ROOT_INFO,
     CLOUD_FIELD_SCREEN_INFO,
+    CLOUD_HERO_WAKE_INFO,
+    CLOUD_HERO_WAKE_MONITORS,
 } from "./CloudFieldGuiMeta";
 import { CloudFieldMap, CloudFieldMapState, sampleCloudField2D } from "./CloudFieldMap";
 
@@ -234,6 +239,98 @@ export class CloudField extends Group {
 
     readonly worldField: WorldField;
     readonly map = new CloudFieldMap();
+    readonly wake = new CloudWakeField();
+    private readonly _wakeDrift = new Vector2();
+    private _wakeDebugGroup: Group | null = null;
+    private _wakePreviewPlane: Mesh | null = null;
+    private _wakeHeroRing: Mesh | null = null;
+
+    getWakeState(): CloudWakeState | null {
+        if (!this.config.enabled || !this.config.screen_enabled || !this.config.hero_wake_enabled) return null;
+        return this.wake.getState(this.config.hero_wake);
+    }
+
+    // Header-кнопка D (TWEAKPANE_INFO_RULES §6.1): world-preview wake-поля —
+    // плоскость с текстурой следа над облачным слоем + кольцо радиуса героя.
+    // Объекты создаются один раз; при выключенном D стоят только visible=false.
+    private _updateWakeDebugPreview(heroWorldPos: Vector3 | null, heroRadius: number | null) {
+        const active = this.config.screen_enabled
+            && this.config.hero_wake_enabled === true
+            && this.config.hero_wake_debug === true
+            && this.config.hero_wake > 0.001;
+        if (!active) {
+            if (this._wakeDebugGroup) this._wakeDebugGroup.visible = false;
+            return;
+        }
+
+        if (!this._wakeDebugGroup) {
+            this._wakeDebugGroup = new Group();
+            this._wakeDebugGroup.name = "CloudWakeDebug";
+
+            const plane = new Mesh(
+                new PlaneGeometry(1, 1),
+                new MeshBasicMaterial({
+                    map: this.wake.texture,
+                    transparent: true,
+                    opacity: 0.8,
+                    side: DoubleSide,
+                    depthTest: false,
+                    depthWrite: false,
+                }),
+            );
+            plane.rotateX(-Math.PI * 0.5);
+            plane.renderOrder = 990;
+            this._wakePreviewPlane = plane;
+
+            const ring = new Mesh(
+                new RingGeometry(0.9, 1, 40),
+                new MeshBasicMaterial({
+                    color: "#37f5ff",
+                    transparent: true,
+                    opacity: 0.9,
+                    side: DoubleSide,
+                    depthTest: false,
+                    depthWrite: false,
+                }),
+            );
+            ring.rotateX(-Math.PI * 0.5);
+            ring.renderOrder = 991;
+            this._wakeHeroRing = ring;
+
+            this._wakeDebugGroup.add(plane, ring);
+            this.add(this._wakeDebugGroup);
+        }
+
+        this._wakeDebugGroup.visible = true;
+
+        // Дети CloudField живут в field-space (корень едет на origin + fieldShift).
+        // Wake хранится в cloud-anchored координатах → назад в field: + windDrift.
+        const previewY = this.config.altitude + Math.max(0.5, this.config.height * 0.5) + 0.4;
+        if (this._wakePreviewPlane) {
+            const size = Math.max(1, this.wake.sizeWorld);
+            this._wakePreviewPlane.visible = this.wake.alive;
+            this._wakePreviewPlane.scale.set(size, size, 1);
+            this._wakePreviewPlane.position.set(
+                this.wake.centerFieldX + this._wakeDrift.x,
+                previewY,
+                this.wake.centerFieldZ + this._wakeDrift.y,
+            );
+        }
+
+        if (this._wakeHeroRing) {
+            const radius = Math.max(0.05, Math.max(0, Number(heroRadius) || this.config.hero_radius) * this.config.hero_radius_k);
+            this._wakeHeroRing.visible = !!heroWorldPos;
+            if (heroWorldPos) {
+                this._wakeHeroRing.scale.set(radius, radius, 1);
+                // world → field-space локальные координаты корня CloudField.
+                this._wakeHeroRing.position.set(
+                    heroWorldPos.x - this.position.x,
+                    heroWorldPos.y - this.position.y,
+                    heroWorldPos.z - this.position.z,
+                );
+            }
+        }
+    }
     config: CloudFieldConfig;
 
     private _mesh: InstancedMesh | null = null;
@@ -385,7 +482,11 @@ export class CloudField extends Group {
         });
 
         const screenFolder = folder.addFolder({ title: "Screen pass (main)", expanded: true });
-        screenFolder.addInput(this.config, "screen_enabled", { label: "enabled" }).on("change", onChange);
+        let syncWakeGui = () => {};
+        screenFolder.addInput(this.config, "screen_enabled", { label: "enabled" }).on("change", () => {
+            onChange();
+            syncWakeGui();
+        });
         // Основные режимы: world_clouds - игровой (сцена видна, облака композитятся поверх),
         // reference_1_1 - locked эталон ShaderToy (fullscreen).
         // Legacy source_clouds/flow/fast убраны из GUI и мигрируют в source_world при normalize.
@@ -410,6 +511,7 @@ export class CloudField extends Group {
         }).on("change", () => {
             onChange();
             syncModeGui();
+            syncWakeGui();
         });
         const syncQualitySteps = () => {
             this.config.screen_steps = CLOUD_FIELD_SCREEN_QUALITY_STEPS[this.config.screen_quality];
@@ -426,11 +528,57 @@ export class CloudField extends Group {
             label: "scale",
             options: { "0.5": 0.5, "0.75": 0.75, "1.0": 1.0 },
         }).on("change", onChange);
+
+        // Phase 5d: «тучи расходятся от героя» (wake-поле, cloud-anchored).
+        const wakeFolder = screenFolder.addFolder({ title: "Hero wake", expanded: false });
+        const wakeControls: any[] = [];
+        const addWakeControl = (api: any) => {
+            wakeControls.push(api);
+            return api;
+        };
+        syncWakeGui = () => {
+            const active = this.config.screen_enabled
+                && this.config.screen_mode === "source_world"
+                && this.config.hero_wake_enabled === true;
+            wakeControls.forEach((api) => {
+                api.disabled = !active;
+            });
+            (wakeFolder as any)?.refresh?.();
+        };
+        const onWakeChange = () => {
+            onChange();
+            syncWakeGui();
+        };
+        wakeFolder.addInput(this.config, "hero_wake_enabled", { label: "enabled" }).on("change", onWakeChange);
+        addWakeControl(wakeFolder.addInput(this.config, "hero_wake", { label: "strength", min: 0, max: 3, step: 0.05 }).on("change", onWakeChange));
+        addWakeControl(wakeFolder.addInput(this.config, "hero_radius", { label: "radius", min: 0, max: 20, step: 0.1 }).on("change", onWakeChange));
+        addWakeControl(wakeFolder.addInput(this.config, "hero_radius_k", { label: "radius_k", min: 0.1, max: 10, step: 0.1 }).on("change", onWakeChange));
+        addWakeControl(wakeFolder.addInput(this.config, "hero_wake_close", { label: "close", min: 1, max: 30, step: 0.5 }).on("change", onWakeChange));
+        addWakeControl(wakeFolder.addInput(this.config, "hero_wake_push", { label: "push", min: 0, max: 2, step: 0.05 }).on("change", onWakeChange));
+        addWakeControl(wakeFolder.addInput(this.config, "hero_wake_tint", { label: "debug tint" }).on("change", onWakeChange));
+        // ⓘ: описания параметров + live-мониторы состояния wake-поля
+        // (radius_world/vertical_k/stamping/strength_max + график растворения).
+        addConfigDescriptionList({
+            folder: wakeFolder,
+            expanded: false,
+            items: CLOUD_HERO_WAKE_INFO,
+            model: this.wake.monitors,
+            monitors: CLOUD_HERO_WAKE_MONITORS,
+        });
+        // D: world-preview следа (плоскость с wake-текстурой + кольцо радиуса героя).
+        addConfigDebugToggle({
+            folder: wakeFolder,
+            model: this.config,
+            key: "hero_wake_debug",
+            tooltip: "Wake world preview: текстура следа над слоем туч + кольцо радиуса героя",
+            onChange: () => onChange(),
+        });
         const refreshScreenGui = () => {
             syncQualitySteps();
             (screenFolder as any).refresh?.();
             onChange();
             syncModeGui();
+            syncWakeGui();
             (options.gui as any)?.refresh?.();
         };
         addConfigResetButton({
@@ -446,6 +594,7 @@ export class CloudField extends Group {
             (screenFolder as any).refresh?.();
             onChange();
             syncModeGui();
+            syncWakeGui();
             (options.gui as any)?.refresh?.();
         };
         const presetFolder = screenFolder.addFolder({ title: "Presets", expanded: false });
@@ -613,6 +762,7 @@ export class CloudField extends Group {
         addWorldInput(lightFolder.addInput(this.config, "color_high", { label: "sun_color" }).on("change", onChange));
 
         syncModeGui();
+        syncWakeGui();
 
         addConfigDescriptionList({
             folder: screenFolder,
@@ -669,7 +819,7 @@ export class CloudField extends Group {
         this._previewSourceKey = "";
     }
 
-    update(_delta: number, heroWorldPos: Vector3 | null | undefined = null, _heroRadius: number | null = null) {
+    update(_delta: number, heroWorldPos: Vector3 | null | undefined = null, heroRadius: number | null = null, elapsed: number | null = null) {
         this._normalizeConfigInPlace();
         this.visible = this.config.enabled;
         if (!this.config.enabled) {
@@ -679,6 +829,36 @@ export class CloudField extends Group {
 
         this._updateRootTransform();
         this._visualTime += Math.max(0, _delta);
+
+        // Phase 5d: wake-поле «тучи расходятся от героя». hero_wake = 0 выключает.
+        if (this.config.screen_enabled && this.config.hero_wake_enabled && this.config.hero_wake > 0.001) {
+            // Радиус героя (~0.2-0.4) неразличим в облаках с фичами 15-30 units —
+            // базой следа служит МАКСИМУМ из физического радиуса и hero_radius
+            // конфига (default 2.2 × 2.5 = 5.5 world ≈ видимый тоннель).
+            const wakeRadius = Math.max(Math.max(0, Number(heroRadius) || 0), this.config.hero_radius) * this.config.hero_radius_k;
+            // Тот же ветровой дрейф, что двигает облачный паттерн в шейдере
+            // (uTime * uWind * uWindDir * 8): след хранится в cloud-anchored
+            // координатах и едет вместе с тучами. elapsed должен совпадать
+            // со временем, которое app передаёт в CloudScreenPass.syncFromField.
+            const windTime = elapsed ?? this._visualTime;
+            const windRad = (this.config.screen_wind_dir * Math.PI) / 180;
+            const windDrift = windTime * this.config.screen_wind * 8;
+            this._wakeDrift.set(windDrift * Math.cos(windRad), windDrift * Math.sin(windRad));
+            this.wake.update(
+                this.worldField,
+                _delta,
+                heroWorldPos ?? null,
+                wakeRadius,
+                this.worldField.origin.y + this.config.altitude,
+                Math.max(0.5, this.config.height * 0.5),
+                this._wakeDrift.x,
+                this._wakeDrift.y,
+                this.config.hero_wake_close,
+            );
+        } else if (this.wake.alive) {
+            this.wake.reset();
+        }
+        this._updateWakeDebugPreview(heroWorldPos ?? null, heroRadius);
 
         const hasPreviewTarget = this.config.preview_enabled && !!this._previewCanvas && !!this._previewCtx;
         const needsCarrierMap = this.config.mesh_enabled
@@ -756,6 +936,17 @@ export class CloudField extends Group {
     dispose() {
         this.detachPreview();
         this.map.dispose();
+        this.wake.dispose();
+        if (this._wakeDebugGroup) {
+            this._wakeDebugGroup.removeFromParent();
+            this._wakeDebugGroup.traverse((obj: any) => {
+                obj.geometry?.dispose?.();
+                obj.material?.dispose?.();
+            });
+            this._wakeDebugGroup = null;
+            this._wakePreviewPlane = null;
+            this._wakeHeroRing = null;
+        }
         this._disposeMesh();
         this._disposeSoftMesh();
         this._disposeClusterMesh();

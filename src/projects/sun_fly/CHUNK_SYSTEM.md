@@ -168,3 +168,12 @@
 - Текущая chunk-система уже отделена от `SkyBox`.
 - Единственная реальная связь `SkyBox` с миром идёт не через chunk-data, а через чтение движения мира из `MorphMesh` / `WorldField`, и только если включён `followHero`.
 - Если дальше работа идёт только по небу, основную terrain-часть можно считать отдельным завершённым модулем с точками входа `WorldField`, `MorphMesh` и `WorldFieldDebugView`.
+
+## Visual runtime (2026-07)
+
+Поверх WorldField появился read-only слой видимости `Components/WorldField/VisualChunkRuntime.ts`:
+frustum-видимость по честным Y-bounds чанков, LOD-кольца, fade с hysteresis и
+детерминированные per-chunk seeds (`VisualChunkRuntime.hashChunkSeed` — явный seed,
+которого раньше в chunk-системе не было). WorldField остаётся camera-independent
+data core; камера попадает в визуальные слои только через runtime.
+Правила для новых визуальных слоёв: `VISUAL_RUNTIME_RULES.md`.

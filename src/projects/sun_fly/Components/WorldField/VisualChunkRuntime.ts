@@ -4,11 +4,13 @@ import options from "../../options";
 import { normalizeChSize } from "../../config";
 import { WorldField } from "./WorldField";
 import { perfMonitor } from "../PerfMonitor";
+import { addConfigDebugToggle, addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
+import { VISUAL_RUNTIME_INFO, VISUAL_RUNTIME_MONITORS } from "./VisualChunkRuntimeGuiMeta";
 
 // Phase 1 (VisualChunkRuntime plan): read-only слой видимости/LOD/fade/seed
 // поверх WorldField. WorldField остаётся camera-independent data core;
-// камера попадает в визуальные слои ТОЛЬКО отсюда. Прототип ничего не рендерит
-// и не переключает потребителей — он считает visible set и публикует мониторы.
+// камера попадает в визуальные слои ТОЛЬКО отсюда. Runtime сам ничего не
+// рендерит; потребители читают из него visible set, LOD, fade и seed.
 
 export type VisualLodBand = "near" | "mid" | "far";
 
@@ -324,12 +326,21 @@ export class VisualChunkRuntime {
         return this._frameActive;
     }
 
-    initGUI() {
+    initGUI(parentFolder: FolderApi | null = null) {
         if (VisualChunkRuntime.guiFolder) return VisualChunkRuntime.guiFolder;
 
-        const folder = VisualChunkRuntime.guiFolder = options.gui.addFolder({
-            title: "Visual runtime (proto)",
+        const folder = VisualChunkRuntime.guiFolder = (parentFolder ?? options.gui).addFolder({
+            title: parentFolder ? "Visual Runtime" : "Visual runtime (proto)",
             expanded: false,
+        });
+
+        // ⓘ: описания окна/LOD/hysteresis + live-графики visible/cpu_ms.
+        addConfigDescriptionList({
+            folder,
+            expanded: false,
+            items: VISUAL_RUNTIME_INFO,
+            model: this.monitors,
+            monitors: VISUAL_RUNTIME_MONITORS,
         });
 
         const _save = () => {
@@ -338,20 +349,21 @@ export class VisualChunkRuntime {
         };
 
         folder.addInput(this.config, "enabled", { label: "enabled" }).on("change", _save);
-        folder.addInput(this.config, "debug_draw", { label: "debug draw" }).on("change", _save);
         folder.addInput(this.config, "inner_ch", { label: "inner_ch", min: 1, max: 31, step: 2 }).on("change", _save);
         folder.addInput(this.config, "fade_ch", { label: "fade_ch", min: 0, max: 8, step: 1 }).on("change", _save);
         folder.addInput(this.config, "near_ch", { label: "near_ch", min: 0, max: 8, step: 1 }).on("change", _save);
         folder.addInput(this.config, "mid_ch", { label: "mid_ch", min: 0, max: 15, step: 1 }).on("change", _save);
         folder.addInput(this.config, "hysteresis_ch", { label: "hysteresis", min: 0, max: 4, step: 0.25 }).on("change", _save);
 
-        folder.addMonitor(this.monitors, "active", { label: "active", format: (v: number) => v.toFixed(0) });
-        folder.addMonitor(this.monitors, "visible", { label: "visible", format: (v: number) => v.toFixed(0) });
-        folder.addMonitor(this.monitors, "culled", { label: "culled", format: (v: number) => v.toFixed(0) });
-        folder.addMonitor(this.monitors, "near", { label: "near", format: (v: number) => v.toFixed(0) });
-        folder.addMonitor(this.monitors, "mid", { label: "mid", format: (v: number) => v.toFixed(0) });
-        folder.addMonitor(this.monitors, "far", { label: "far", format: (v: number) => v.toFixed(0) });
-        folder.addMonitor(this.monitors, "cpu_ms", { label: "cpu ms", format: (v: number) => v.toFixed(3) });
+        addConfigDebugToggle({
+            folder,
+            model: this.config as unknown as Record<string, any>,
+            key: "debug_draw",
+            tooltip: "Toggle visual chunk debug draw",
+            onChange: () => {
+                _save();
+            },
+        });
 
         return folder;
     }

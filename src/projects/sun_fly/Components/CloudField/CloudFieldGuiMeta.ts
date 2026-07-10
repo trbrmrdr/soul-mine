@@ -1,4 +1,4 @@
-import type { ConfigDescriptionItem } from "../../../../base/tweakpane/TweakpaneTools";
+import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
 
 export const CLOUD_FIELD_ROOT_INFO: ConfigDescriptionItem[] = [
     {
@@ -133,4 +133,55 @@ export const CLOUD_FIELD_DEBUG_INFO: ConfigDescriptionItem[] = [
         name: "screen mode",
         desc: "Проверять нужно screen_mode, screen_scale, screen_steps, render size, depth_ok, cloud_ms и map_ms. map_ms растёт только при debug-preview rebuild, не от screen shader.",
     },
+];
+
+export const CLOUD_HERO_WAKE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enabled",
+        desc: "Главный выключатель wake-поля героя. Off сбрасывает текстуру следа, не запускает CPU decay/stamp и отдаёт screen pass strength=0.",
+    },
+    {
+        name: "strength",
+        desc: "Сила выреза следа: множитель плотности туч = 1 - wake * strength. При 1 плотность на оси следа режется полностью — иначе в полупрозрачной дымке тоннель неразличим. 0 выключает wake-поле целиком (CPU/GPU не тратятся).",
+    },
+    {
+        name: "radius",
+        desc: "Минимальный базовый радиус следа в world-единицах. Итоговый радиус = max(радиус героя, radius) * radius_k — физический размер птицы (~0.2) слишком мал для облаков с фичами 15-30 units, поэтому база задаётся здесь. Смотреть monitor radius_world.",
+    },
+    {
+        name: "radius_k",
+        desc: "Множитель радиуса: во сколько раз тоннель шире базы. Default 2.2 * 2.5 = 5.5 world (размер около чанка). Увеличивать, если след «зарастает» краями раймарша.",
+    },
+    {
+        name: "push",
+        desc: "«Расталкивание»: облачный узор выдавливается к краям тоннеля (domain warp по градиенту следа) — после пролёта видны раздвинутые тучи с валиками по бокам, а не просто дырка. 0 = только вырез. Цена: 4 доп. сэмпла маленькой текстуры, только пока след жив.",
+    },
+    {
+        name: "debug tint",
+        desc: "«Цветной дым» для проверки хвоста: текущий радиус вокруг героя не красится, чтобы было видно именно уже пройденный путь за спиной. Для текущего радиуса используй D-preview с кольцом.",
+    },
+    {
+        name: "close",
+        desc: "Время растворения следа, сек. Формула: fade = exp(-age / (close/3)) — след почти исчезает за close секунд. Управляет тем, как долго виден пройденный путь за спиной.",
+    },
+    {
+        name: "wind drift",
+        desc: "След хранится в cloud-anchored координатах: CPU вычитает ветровой дрейф time*wind*8*dir — тот же, что двигает облачный узор в шейдере. Поэтому вырез едет вместе с тучами, а не отстаёт от них.",
+    },
+    {
+        name: "vertical gate",
+        desc: "След пишется только когда герой внутри облачного слоя: vertical_k = 1 - smoothstep(height/4, height/2 + radius*2, |heroY - altitude|). Monitor vertical_k показывает 0 вне слоя, 1 в его центре.",
+    },
+    {
+        name: "D (header)",
+        desc: "World-preview: плоскость с wake-текстурой над облачным слоем (виден путь и его растворение, как у травы) + бирюзовое кольцо радиуса героя. При выключенном D ничего не создаётся и не обновляется.",
+    },
+];
+
+export const CLOUD_HERO_WAKE_MONITORS: MonitorListItem[] = [
+    { key: "radius_world", label: "radius_world", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "vertical_k", label: "vertical_k", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "stamping", label: "stamping", format: (v: number) => (v > 0.5 ? "yes" : "no") as any },
+    { key: "strength_max", label: "strength_max", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "strength_max", label: "fade graph", view: "graph", min: 0, max: 1 },
 ];

@@ -1,11 +1,12 @@
 import * as THREE from "three";
 
 import { HeroLabAssetProfile } from "./HeroLabConfig";
+import { getRuntimeDefaultVisualConfig } from "../../Components/AssetProfiles/RuntimeAssetDefaults";
 
 export const HERO_LAB_VISUAL_CONFIG_KEY = "hero_lab_visual_config";
 
 export type HeroLabVisualPreset = "source" | "balanced" | "quality" | "custom";
-export type HeroLabUv2DraftMode = "copy_uv0" | "quad_cards";
+export type HeroLabUv2DraftMode = "copy_uv0" | "quad_cards" | "direction_debug";
 export type HeroLabUv2AlphaSource = "alpha" | "luma";
 
 export type HeroLabUv2DraftConfig = {
@@ -91,6 +92,7 @@ export const HERO_LAB_VISUAL_PRESET_OPTIONS = {
 };
 
 export const HERO_LAB_UV2_MODE_OPTIONS = {
+    "direction debug": "direction_debug",
     "copy uv0": "copy_uv0",
     "quad cards": "quad_cards",
 };
@@ -175,16 +177,18 @@ export function createHeroLabVisualDefaults(assetId = "bird"): HeroLabVisualConf
         defaults.uv2Draft = {
             ...defaults.uv2Draft,
             enabled: true,
-            target: "fur",
-            mode: "quad_cards",
+            target: "fur_0",
+            mode: "direction_debug",
+            overwrite: true,
             textureRepeatX: 1,
             textureRepeatY: 1,
+            textureRotation: 0,
             alphaSource: "alpha",
-            alphaTest: 0.12,
-            strength: 0.22,
-            alphaStrength: 0.64,
-            darken: 0.12,
-            brighten: 0.22,
+            alphaTest: 0,
+            strength: 1,
+            alphaStrength: 0,
+            darken: 0,
+            brighten: 0,
         };
     }
 
@@ -207,7 +211,8 @@ export function createHeroLabVisualDefaults(assetId = "bird"): HeroLabVisualConf
         defaults.uv2Draft.target = "feather";
     }
 
-    return defaults;
+    const assetDefaults = getRuntimeDefaultVisualConfig(assetId);
+    return assetDefaults ? deepMerge(defaults, assetDefaults) : defaults;
 }
 
 export function applyHeroLabPerformancePreset(config: HeroLabVisualConfig, preset: HeroLabVisualPreset) {
@@ -301,7 +306,33 @@ export function normalizeHeroLabVisualConfig(source: any, assetId: string): Hero
     config.uv2Draft.alphaStrength = clamp(config.uv2Draft.alphaStrength, def.uv2Draft.alphaStrength, 0, 1);
     config.uv2Draft.darken = clamp(config.uv2Draft.darken, def.uv2Draft.darken, 0, 1);
     config.uv2Draft.brighten = clamp(config.uv2Draft.brighten, def.uv2Draft.brighten, 0, 1);
+    migrateCheetahUvDraft(config, source);
     return config;
+}
+
+function migrateCheetahUvDraft(config: HeroLabVisualConfig, source: any) {
+    if (config.assetId !== "cheetah") return;
+    const savedDraft = source?.uv2Draft;
+    const isOldDraft = savedDraft?.target === "fur";
+    if (!isOldDraft) return;
+    Object.assign(config.uv2Draft, {
+        enabled: true,
+        target: "fur_0",
+        mode: "direction_debug" as HeroLabUv2DraftMode,
+        overwrite: true,
+        textureRepeatX: 1,
+        textureRepeatY: 1,
+        textureRotation: 0,
+        textureOffsetX: 0,
+        textureOffsetY: 0,
+        invert: false,
+        opacity: 1,
+        alphaTest: 0,
+        strength: 1,
+        alphaStrength: 0,
+        darken: 0,
+        brighten: 0,
+    });
 }
 
 export function createHeroLabVisualRuntime(): HeroLabVisualRuntime {
@@ -604,6 +635,7 @@ function applyUv2DraftProfile(
 function ensureDraftUv2(mesh: any, config: HeroLabUv2DraftConfig): "existing" | "generated" | "none" {
     let geometry = mesh.geometry as THREE.BufferGeometry | undefined;
     if (!geometry?.attributes?.position) return "none";
+    const usesQuadCards = config.mode === "quad_cards" || config.mode === "direction_debug";
     if (geometry.attributes.uv2 && !config.overwrite) {
         if (!geometry.attributes.heroLabUv2) {
             geometry.setAttribute("heroLabUv2", cloneUvAttribute(geometry.attributes.uv2 as THREE.BufferAttribute));
@@ -611,7 +643,7 @@ function ensureDraftUv2(mesh: any, config: HeroLabUv2DraftConfig): "existing" | 
         return "existing";
     }
 
-    if ((geometry as any).index && config.mode === "quad_cards") {
+    if ((geometry as any).index && usesQuadCards) {
         geometry = geometry.toNonIndexed();
         mesh.geometry = geometry;
     } else if (!(geometry as any).userData?.heroLabCloned) {
@@ -681,11 +713,21 @@ function createDraftTexture(path: string, config: HeroLabUv2DraftConfig, useUv2:
 
 function applyDraftTextureToMaterial(material: THREE.Material, texture: THREE.Texture, config: HeroLabUv2DraftConfig, useUv2: boolean) {
     const mat = material as any;
-    mat.alphaMap = texture;
-    mat.transparent = true;
-    mat.opacity = config.opacity;
-    mat.alphaTest = config.alphaTest;
-    mat.depthWrite = config.alphaTest > 0.2;
+    const directionDebug = config.mode === "direction_debug";
+    if (directionDebug) {
+        mat.alphaMap = null;
+        mat.transparent = false;
+        mat.opacity = 1;
+        mat.alphaTest = 0;
+        mat.depthWrite = true;
+        mat.side = THREE.DoubleSide;
+    } else {
+        mat.alphaMap = texture;
+        mat.transparent = true;
+        mat.opacity = config.opacity;
+        mat.alphaTest = config.alphaTest;
+        mat.depthWrite = config.alphaTest > 0.2;
+    }
     if ("roughness" in mat) mat.roughness = Math.max(0.78, Number(mat.roughness ?? 0.8));
     if ("sheen" in mat) mat.sheen = Math.max(Number(mat.sheen ?? 0), 0.6);
     patchMaterialUv2Overlay(material, texture, config, useUv2);
@@ -701,6 +743,7 @@ function patchMaterialUv2Overlay(material: THREE.Material, texture: THREE.Textur
     mat.userData.heroLabBaseProgramKey = baseKey;
 
     const patchKey = JSON.stringify({
+        mode: config.mode,
         useUv2,
         alphaSource: config.alphaSource,
         invert: config.invert,
@@ -709,17 +752,18 @@ function patchMaterialUv2Overlay(material: THREE.Material, texture: THREE.Textur
         darken: config.darken,
         brighten: config.brighten,
         alphaTest: config.alphaTest,
+        repeatX: config.textureRepeatX,
+        repeatY: config.textureRepeatY,
+        rotation: config.textureRotation,
+        offsetX: config.textureOffsetX,
+        offsetY: config.textureOffsetY,
     });
 
+    updateMaterialUv2Uniforms(material, texture, config, useUv2);
+
     material.onBeforeCompile = (shader, renderer) => {
-        shader.uniforms.heroLabUv2Map = { value: texture };
-        shader.uniforms.heroLabUv2Strength = { value: config.strength };
-        shader.uniforms.heroLabUv2AlphaStrength = { value: config.alphaStrength };
-        shader.uniforms.heroLabUv2Darken = { value: config.darken };
-        shader.uniforms.heroLabUv2Brighten = { value: config.brighten };
-        shader.uniforms.heroLabUv2Invert = { value: config.invert ? 1 : 0 };
-        shader.uniforms.heroLabUv2AlphaSource = { value: config.alphaSource === "alpha" ? 1 : 0 };
-        shader.uniforms.heroLabUv2UseUv2 = { value: useUv2 ? 1 : 0 };
+        mat.userData.heroLabUv2Shader = shader;
+        updateMaterialUv2Uniforms(material, texture, config, useUv2);
 
         if (useUv2) {
             shader.vertexShader = shader.vertexShader.replace(
@@ -748,15 +792,40 @@ function patchMaterialUv2Overlay(material: THREE.Material, texture: THREE.Textur
             uniform float heroLabUv2Invert;
             uniform float heroLabUv2AlphaSource;
             uniform float heroLabUv2UseUv2;
+            uniform float heroLabUv2DirectionDebug;
+            uniform vec2 heroLabUv2Repeat;
+            uniform vec2 heroLabUv2Offset;
+            uniform float heroLabUv2Rotation;
+
+            vec2 heroLabTransformUv2(vec2 uv) {
+                uv = uv * heroLabUv2Repeat + heroLabUv2Offset;
+                vec2 centered = uv - vec2(0.5);
+                float s = sin(heroLabUv2Rotation);
+                float c = cos(heroLabUv2Rotation);
+                centered = mat2(c, -s, s, c) * centered;
+                return centered + vec2(0.5);
+            }
             `,
         );
         shader.fragmentShader = shader.fragmentShader.replace(
             "#include <map_fragment>",
             `
             #include <map_fragment>
-            #ifdef USE_MAP
-                vec2 heroLabUv = vMapUv;
-                ${useUv2 ? "heroLabUv = vHeroLabUv2;" : ""}
+            ${useUv2 ? "vec2 heroLabUv = vHeroLabUv2;" : "vec2 heroLabUv = vMapUv;"}
+            heroLabUv = heroLabTransformUv2(heroLabUv);
+            if (heroLabUv2DirectionDebug > 0.5) {
+                vec2 heroLabCellUv = fract(heroLabUv);
+                float heroLabRightSide = step(0.5, heroLabCellUv.x);
+                vec3 heroLabSideA = vec3(0.02, 0.42, 1.0);
+                vec3 heroLabSideB = vec3(1.0, 0.82, 0.04);
+                float heroLabCenterLine = 1.0 - smoothstep(0.0, 0.025, abs(heroLabCellUv.x - 0.5));
+                float heroLabFrameX = max(1.0 - smoothstep(0.0, 0.018, heroLabCellUv.x), 1.0 - smoothstep(0.0, 0.018, 1.0 - heroLabCellUv.x));
+                float heroLabFrameY = max(1.0 - smoothstep(0.0, 0.018, heroLabCellUv.y), 1.0 - smoothstep(0.0, 0.018, 1.0 - heroLabCellUv.y));
+                vec3 heroLabDebugColor = mix(heroLabSideA, heroLabSideB, heroLabRightSide);
+                heroLabDebugColor = mix(heroLabDebugColor, vec3(1.0), max(heroLabCenterLine, max(heroLabFrameX, heroLabFrameY)) * 0.72);
+                diffuseColor.rgb = heroLabDebugColor;
+                diffuseColor.a = 1.0;
+            } else {
                 vec4 heroLabTexel = texture2D(heroLabUv2Map, fract(heroLabUv));
                 float heroLabLuma = dot(heroLabTexel.rgb, vec3(0.299, 0.587, 0.114));
                 float heroLabMask = mix(heroLabLuma, heroLabTexel.a, heroLabUv2AlphaSource);
@@ -765,7 +834,7 @@ function patchMaterialUv2Overlay(material: THREE.Material, texture: THREE.Textur
                 float heroLabShade = mix(1.0 - heroLabUv2Darken, 1.0 + heroLabUv2Brighten, heroLabLine);
                 diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * heroLabShade, heroLabUv2Strength);
                 diffuseColor.a *= mix(1.0, heroLabLine, heroLabUv2AlphaStrength);
-            #endif
+            }
             `,
         );
 
@@ -777,6 +846,32 @@ function patchMaterialUv2Overlay(material: THREE.Material, texture: THREE.Textur
         const base = typeof baseKey === "function" ? baseKey.call(material) : "";
         return `${base}|hero-lab-uv2:${patchKey}`;
     };
+}
+
+function updateMaterialUv2Uniforms(material: THREE.Material, texture: THREE.Texture, config: HeroLabUv2DraftConfig, useUv2: boolean) {
+    const shader = (material as any).userData?.heroLabUv2Shader;
+    const uniforms = shader?.uniforms;
+    if (!uniforms) return;
+    setUniform(uniforms, "heroLabUv2Map", texture);
+    setUniform(uniforms, "heroLabUv2Strength", config.strength);
+    setUniform(uniforms, "heroLabUv2AlphaStrength", config.alphaStrength);
+    setUniform(uniforms, "heroLabUv2Darken", config.darken);
+    setUniform(uniforms, "heroLabUv2Brighten", config.brighten);
+    setUniform(uniforms, "heroLabUv2Invert", config.invert ? 1 : 0);
+    setUniform(uniforms, "heroLabUv2AlphaSource", config.alphaSource === "alpha" ? 1 : 0);
+    setUniform(uniforms, "heroLabUv2UseUv2", useUv2 ? 1 : 0);
+    setUniform(uniforms, "heroLabUv2DirectionDebug", config.mode === "direction_debug" ? 1 : 0);
+    setUniform(uniforms, "heroLabUv2Repeat", new THREE.Vector2(config.textureRepeatX, config.textureRepeatY));
+    setUniform(uniforms, "heroLabUv2Offset", new THREE.Vector2(config.textureOffsetX, config.textureOffsetY));
+    setUniform(uniforms, "heroLabUv2Rotation", THREE.MathUtils.degToRad(config.textureRotation));
+}
+
+function setUniform(uniforms: Record<string, { value: any }>, key: string, value: any) {
+    if (uniforms[key]) {
+        uniforms[key].value = value;
+    } else {
+        uniforms[key] = { value };
+    }
 }
 
 function collectUvStats(scene: THREE.Object3D, runtime: HeroLabVisualRuntime) {

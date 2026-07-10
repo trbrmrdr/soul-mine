@@ -178,3 +178,39 @@ export const GRASS_DENSITY_MONITORS: MonitorListItem[] = [
     { key: "density_out", label: "density_out", format: (v: number) => Number(v || 0).toFixed(2) },
     { key: "density_k", label: "density_k", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
+
+export const GRASS_PER_CHUNK_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enabled",
+        desc: "Переключает траву на per-chunk рендер. Работает только при Chunks -> Visual Runtime -> enabled: тогда используются chunk-меши, seed чанка и LOD/fade; без Visual Runtime остаётся legacy-трава.",
+    },
+    {
+        name: "center/chunk / outer/chunk",
+        desc: "Плотность: лезвий на один чанк в центральной зоне (внутри ch_size_c) и во внешнем кольце. При загрузке старого сейва выводятся из legacy center_count/outer_count делением на число чанков зоны — густота не меняется. Смена ch_size больше НЕ меняет плотность молча.",
+    },
+    {
+        name: "fade_ch",
+        desc: "Полоса появления в чанках за окном травы: чанк в полосе рождается с укороченными лезвиями (высота = mix(0.12, 1, fade)) и дорастает к границе окна — вместо мигания на краю.",
+    },
+    {
+        name: "mid density / far density",
+        desc: "Множители плотности LOD-колец (границы колец — Visual runtime: near_ch/mid_ch). Mid дополнительно теряет прогиб от героя, far — ещё и пульс/свечение/обводку + лезвие из 2 сегментов вместо 10.",
+    },
+    {
+        name: "max chunks",
+        desc: "Предохранитель числа одновременно живых chunk-мешей. При превышении дальние чанки отбрасываются (monitor truncated + warn в консоли) — увеличить, если окно травы больше бюджета.",
+    },
+    {
+        name: "мониторы",
+        desc: "chunks — живые chunk-меши; instances — суммарные лезвия per-chunk режима; pooled — свободные меши в пуле; auto center/outer/total — расчётные тоталы (плотность x чанков зоны) для сравнения с legacy center_count/outer_count.",
+    },
+];
+
+export const GRASS_PER_CHUNK_MONITORS: MonitorListItem[] = [
+    { key: "chunks", label: "chunks", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "instances", label: "instances", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "pooled", label: "pooled", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "auto_center", label: "auto center", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "auto_outer", label: "auto outer", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "auto_total", label: "auto total", format: (v: number) => Number(v || 0).toFixed(0) },
+];

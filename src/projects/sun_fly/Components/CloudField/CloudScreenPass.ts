@@ -57,6 +57,16 @@ const MARCH_FRAGMENT = `
     uniform sampler2D uDepth;
     uniform sampler2D uNoiseTex;
     uniform sampler2D uDitherTex;
+    // Phase 5d: wake-поле героя (chunk-aligned, field-space). uWakeStrength=0 → выключено.
+    uniform sampler2D uWakeTex;
+    uniform vec2 uWakeCenter;
+    uniform float uWakeSize;
+    uniform float uWakeStrength;
+    uniform vec2 uWakeStampCenter;
+    uniform float uWakeStampRadius;
+    // Сила «расталкивания» (domain warp наружу от оси следа) и debug-дым.
+    uniform float uWakePush;
+    uniform float uWakeTint;
     uniform vec2 uResolution;
     uniform mat4 uInvProj;
     uniform mat4 uCamWorld;
@@ -752,6 +762,11 @@ const MARCH_FRAGMENT = `
         return acc;
     }
 
+    // Phase 5c: legacy-режимы (fast_field/flow_volume/raymarch_debug/source_clouds)
+    // недостижимы после normalizeCloudFieldConfig, но uMode — uniform, поэтому
+    // компилятор держал все пять march-циклов живыми в одной программе
+    // (register pressure + время компиляции). Компилируем только по флагу.
+#ifdef CLOUD_LEGACY_MODES
     vec4 renderFastField(vec3 ro, vec3 rd, float tStart, float tEnd, float maxSteps) {
         vec4 acc = vec4(0.0);
         if (tEnd <= tStart) return acc;
@@ -831,6 +846,7 @@ const MARCH_FRAGMENT = `
         }
         return acc;
     }
+#endif
 
     // source_world: тот же source cloud model (sourceMap/sourceFbm/noise-карты), но march
     // идёт в world-space по лучу камеры внутри slab [uBottom..uTop] и до scene depth.
@@ -861,13 +877,50 @@ const MARCH_FRAGMENT = `
         return pos.xz - uFieldOffset;
     }
 
+    // «Тучи расходятся от героя»: след вычитается из плотности марша.
+    // След хранится в cloud-anchored координатах (CPU вычитает тот же ветровой
+    // дрейф uTime*uWind*uWindDir*8, что двигает облачный паттерн в
+    // sourceWorldSpace) — поэтому вырез едет вместе с тучами.
+    //
+    // Возвращает: xy — domain-warp «расталкивания» (узор выдавливается к краям
+    // тоннеля по градиенту следа), z — сила следа 0..1 в этой точке.
+	    vec3 wakeSample(vec2 fieldXZ) {
+	        if (uWakeStrength <= 0.001 || uWakeSize <= 0.001) return vec3(0.0);
+	        vec2 wind = uTime * uWind * uWindDir * 8.0;
+	        vec2 uv = (fieldXZ - wind - uWakeCenter) / uWakeSize + 0.5;
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec3(0.0);
+        float wake = texture2D(uWakeTex, uv).r;
+        if (wake <= 0.004 && uWakePush <= 0.001) return vec3(0.0);
+
+        vec2 push = vec2(0.0);
+        if (uWakePush > 0.001) {
+            // Градиент следа (2x2 доп. сэмпла маленькой текстуры): направлен
+            // к оси следа. Warp домена К центру => узор визуально выдавлен наружу.
+            float texel = 1.0 / 96.0;
+            float wx = texture2D(uWakeTex, uv + vec2(texel, 0.0)).r - texture2D(uWakeTex, uv - vec2(texel, 0.0)).r;
+            float wz = texture2D(uWakeTex, uv + vec2(0.0, texel)).r - texture2D(uWakeTex, uv - vec2(0.0, texel)).r;
+            push = vec2(wx, wz) * uWakePush * uWakeSize * 0.15;
+        }
+	        return vec3(push, wake);
+	    }
+
+	    float wakeTrailTintMask(vec2 fieldXZ) {
+	        if (uWakeStampRadius <= 0.001) return 1.0;
+	        vec2 wind = uTime * uWind * uWindDir * 8.0;
+	        float d = length((fieldXZ - wind) - uWakeStampCenter);
+	        return smoothstep(uWakeStampRadius * 0.8, uWakeStampRadius * 1.35, d);
+	    }
+
     float densitySourceWorld(vec3 pos) {
         vec2 fieldXZ = sourceWorldFieldXZ(pos);
         float win = windowProfile(fieldXZ);
         if (win <= 0.001) return 0.0;
         float vertical = sourceWorldVerticalProfile(pos.y);
         if (vertical <= 0.001) return 0.0;
-        vec3 p = sourceWorldSpace(pos);
+        // Wake героя: warp домена (расталкивание узора к краям тоннеля) + вырез.
+        vec3 wake = wakeSample(fieldXZ);
+        vec3 posW = vec3(pos.x + wake.x, pos.y, pos.z + wake.y);
+        vec3 p = sourceWorldSpace(posW);
         float centerK = centerProfile(fieldXZ);
         // Амплитуда sourceFbm мала (~0..0.47), поэтому body усиливается для контраста,
         // а coverage двигает iso-порог в рабочем диапазоне модели.
@@ -876,8 +929,15 @@ const MARCH_FRAGMENT = `
         body += (sourceFbm(p * 0.7) - 0.22) * (0.35 + uDetail * 0.65) * mix(0.55, 1.0, centerK);
         float gap = texNoise2(p.xz * 0.16 + 43.7);
         body -= (1.0 - smoothstep(0.3, 0.72, gap)) * clamp(uOpenSky, 0.0, 1.0) * 0.55;
-        return clamp(body * 1.8, 0.0, 1.0) * vertical * win;
-    }
+        float den = clamp(body * 1.8, 0.0, 1.0) * vertical * win;
+	        den *= clamp(1.0 - wake.z * uWakeStrength, 0.0, 1.0);
+	        if (uWakeTint > 0.5) {
+	            // Debug «цветной дым»: тоннель заполняется дымкой, чтобы путь героя
+	            // был виден с любого ракурса (подкрашивается в march-цикле).
+	            den = max(den, wake.z * wakeTrailTintMask(fieldXZ) * 0.35 * vertical * win);
+	        }
+	        return den;
+	    }
 
     float sourceWorldLodK(float t) {
         float lodDistance = max(1.0, uLodChunks) * max(0.25, uChunkSize);
@@ -924,7 +984,9 @@ const MARCH_FRAGMENT = `
         if (win <= 0.001) return 0.0;
         float vertical = sourceWorldVerticalProfile(pos.y);
         if (vertical <= 0.001) return 0.0;
-        vec3 p = sourceWorldSpace(pos);
+        vec3 wake = wakeSample(fieldXZ);
+        vec3 posW = vec3(pos.x + wake.x, pos.y, pos.z + wake.y);
+        vec3 p = sourceWorldSpace(posW);
         float centerK = centerProfile(fieldXZ);
         float oct = sourceWorldOctaves(t);
         float f = sourceSignedFbmLod(p * 0.88, oct);
@@ -936,8 +998,13 @@ const MARCH_FRAGMENT = `
         float gap = sourceNoise3(vec3(p.xz * 0.18 + vec2(43.7, -19.1), p.y * 0.12));
         body -= (1.0 - smoothstep(0.28, 0.78, gap)) * clamp(uOpenSky, 0.0, 1.0) * 0.48;
         float edge = max(0.018, uSoftness * mix(0.85, 1.35, sourceWorldLodK(t)));
-        return smoothstep(0.0, edge, body) * vertical * win;
-    }
+        float den = smoothstep(0.0, edge, body) * vertical * win;
+	        den *= clamp(1.0 - wake.z * uWakeStrength, 0.0, 1.0);
+	        if (uWakeTint > 0.5) {
+	            den = max(den, wake.z * wakeTrailTintMask(fieldXZ) * 0.35 * vertical * win);
+	        }
+	        return den;
+	    }
 
     vec4 renderSourceWorld(vec3 ro, vec3 rd, float tStart, float tEnd) {
         vec4 acc = vec4(0.0);
@@ -995,6 +1062,12 @@ const MARCH_FRAGMENT = `
                 col += uColorHigh * smoothstep(0.0, 0.36, 1.0 - denCol) * 0.06;
                 col *= mix(1.0, shade, clamp(uLightK * 0.5, 0.0, 1.0));
                 col *= uExposure;
+	                if (uWakeTint > 0.5) {
+	                    // Debug «цветной дым»: маджентовый шлейф по пути героя.
+	                    vec2 tintFieldXZ = sourceWorldFieldXZ(pos);
+	                    float wakeK = wakeSample(tintFieldXZ).z * wakeTrailTintMask(tintFieldXZ);
+	                    col = mix(col, vec3(1.0, 0.16, 0.82), clamp(wakeK * 1.6, 0.0, 1.0) * 0.85);
+	                }
                 float fogK = uFog * smoothstep(uFar * 0.35, uFar, t);
                 col = mix(col, uFogColor, fogK);
                 float farFade = 1.0 - smoothstep(uFar * 0.9, uFar, t);
@@ -1063,6 +1136,7 @@ const MARCH_FRAGMENT = `
         }
 
         vec4 acc = vec4(0.0);
+#ifdef CLOUD_LEGACY_MODES
         if (uMode < 0.5) {
             float fastMaxSteps = uQuality < 0.5 ? 8.0 : (uQuality > 1.5 ? 24.0 : 14.0);
             acc = renderFastField(rayOrigin, rayDir, tStart, tEnd, fastMaxSteps);
@@ -1075,6 +1149,11 @@ const MARCH_FRAGMENT = `
         } else {
             acc = renderSourceWorld(rayOrigin, rayDir, tStart, tEnd);
         }
+#else
+        // Нормализатор оставляет только source_world (5); reference (4) уходит
+        // ранним return в main() выше.
+        acc = renderSourceWorld(rayOrigin, rayDir, tStart, tEnd);
+#endif
 
         if (uDebugView >= 2.5) {
             // density debug: накопленная плотность.
@@ -1216,6 +1295,14 @@ export class CloudScreenPass extends Pass {
                 uColorLow: { value: new Color() },
                 uColorMid: { value: new Color() },
                 uColorHigh: { value: new Color() },
+	                uWakeTex: { value: null },
+	                uWakeCenter: { value: new Vector2() },
+	                uWakeSize: { value: 0 },
+	                uWakeStrength: { value: 0 },
+	                uWakeStampCenter: { value: new Vector2() },
+	                uWakeStampRadius: { value: 0 },
+	                uWakePush: { value: 0 },
+	                uWakeTint: { value: 0 },
             },
             vertexShader: MARCH_VERTEX,
             fragmentShader: MARCH_FRAGMENT,
@@ -1261,7 +1348,41 @@ export class CloudScreenPass extends Pass {
     }
 
     // Художественные uniforms + привязка к field-space; вызывается CloudField-ом каждый кадр.
-    syncFromField(config: CloudFieldConfig, worldField: WorldField, time: number, fogColor: string, fieldShift: Vector3) {
+    syncFromField(
+        config: CloudFieldConfig,
+        worldField: WorldField,
+        time: number,
+        fogColor: string,
+        fieldShift: Vector3,
+        wake: {
+            texture: Texture;
+            centerFieldX: number;
+            centerFieldZ: number;
+            sizeWorld: number;
+            strength: number;
+            stampFieldX: number;
+            stampFieldZ: number;
+            stampRadiusWorld: number;
+        } | null = null,
+    ) {
+        // Phase 5d: wake-поле героя. Без wake — strength 0, ветка в шейдере мертва.
+        // strength=1 → полный вырез плотности на оси следа (иначе в полупрозрачной
+        // дымке тоннель неразличим).
+        const wu = this._marchMaterial.uniforms;
+        wu.uWakeTex.value = wake?.texture ?? null;
+        wu.uWakeStrength.value = wake ? Math.max(0, Math.min(1.5, wake.strength)) : 0;
+        wu.uWakePush.value = wake ? Math.max(0, Math.min(2, config.hero_wake_push)) : 0;
+        wu.uWakeTint.value = wake && config.hero_wake_tint === true ? 1 : 0;
+        if (wake) {
+            (wu.uWakeCenter.value as Vector2).set(wake.centerFieldX, wake.centerFieldZ);
+            wu.uWakeSize.value = wake.sizeWorld;
+            (wu.uWakeStampCenter.value as Vector2).set(wake.stampFieldX, wake.stampFieldZ);
+            wu.uWakeStampRadius.value = Math.max(0, wake.stampRadiusWorld);
+        } else {
+            (wu.uWakeStampCenter.value as Vector2).set(0, 0);
+            wu.uWakeStampRadius.value = 0;
+        }
+
         this.activeScale = config.screen_scale;
         this.activeSteps = config.screen_steps;
         this.activeMode = config.screen_mode;

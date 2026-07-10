@@ -1,7 +1,8 @@
-import { Vector3 } from "three";
-
 import { CharacterProfile } from "../../Components/Characters/CharacterProfile";
 import { CharacterProfiles } from "../../Components/Characters/CharacterProfiles";
+import { CreatureProfile } from "../../Components/Creatures/CreatureProfile";
+import { CreatureProfiles } from "../../Components/Creatures/CreatureProfiles";
+import { createRuntimeAssetConfigSeed } from "../../Components/AssetProfiles/RuntimeAssetDefaults";
 
 export type HeroLabAssetKind = "character" | "creature";
 
@@ -32,6 +33,7 @@ export type HeroLabAssetProfile = {
     assetName: string;
     assetSrc: string;
     profile?: CharacterProfile;
+    creatureProfile?: CreatureProfile;
     configSeed?: Record<string, unknown>;
 };
 
@@ -80,16 +82,6 @@ export type HeroLabConfig = {
     };
 };
 
-const creatureSeed = (scale: number, y = 0) => ({
-    hero_confModel: {
-        mount: {
-            position: new Vector3(0, y, 0),
-            rotation: new Vector3(0, 0, 0),
-            scale,
-        },
-    },
-});
-
 const lightConfig = (
     color: string,
     intensity: number,
@@ -103,7 +95,7 @@ const lightConfig = (
     target,
 });
 
-const HERO_LAB_ACTIVE_CHARACTER_IDS = new Set(["bird", "whale"]);
+const HERO_LAB_ACTIVE_CHARACTER_IDS = new Set(["bird", "whale", "cheetah"]);
 
 export const HERO_LAB_ASSETS: Record<string, HeroLabAssetProfile> = {
     ...Object.fromEntries(
@@ -118,26 +110,26 @@ export const HERO_LAB_ASSETS: Record<string, HeroLabAssetProfile> = {
                     assetName: profile.assetName,
                     assetSrc: profile.assetSrc,
                     profile,
-                    configSeed: profile.configSeed,
+                    configSeed: createRuntimeAssetConfigSeed(profile.id, profile.configSeed),
                 },
             ]),
     ),
-    purple_jellyfish: {
-        id: "purple_jellyfish",
-        label: "Purple Striped Jellyfish",
-        kind: "creature",
-        assetName: "purple_jellyfish",
-        assetSrc: "assets/sun_fly/06- Purple.Striped.Jellyfish/81be051e683646d3922b2f6e71eafa11_Textured.gltf",
-        configSeed: creatureSeed(0.85, 0),
-    },
-    moon_jellyfish: {
-        id: "moon_jellyfish",
-        label: "Moon Jellyfish",
-        kind: "creature",
-        assetName: "moon_jellyfish",
-        assetSrc: "assets/sun_fly/07- Moon.Jellyfish/950707db46634dd7ad3cadb0eb749ab3_Textured.gltf",
-        configSeed: creatureSeed(0.85, 0),
-    },
+    ...Object.fromEntries(
+        Object.values(CreatureProfiles)
+            .filter((profile) => profile.lab.enabled)
+            .map((profile) => [
+                profile.id,
+                {
+                    id: profile.id,
+                    label: profile.label,
+                    kind: "creature" as const,
+                    assetName: profile.assetName,
+                    assetSrc: profile.assetSrc,
+                    creatureProfile: profile,
+                    configSeed: createRuntimeAssetConfigSeed(profile.id),
+                },
+            ]),
+    ),
 };
 
 export function createHeroLabDefaults(): HeroLabConfig {
@@ -155,16 +147,16 @@ export function createHeroLabDefaults(): HeroLabConfig {
         autoRotate: false,
         autoRotateSpeed: 0.35,
         showGrid: true,
-        showFloor: true,
-        showBounds: true,
+        showFloor: false,
+        showBounds: false,
         showSkeleton: false,
-        background: "#10151f",
-        floorColor: "#17202c",
+        background: "#2b2d32",
+        floorColor: "#3c5b95",
         floorMode: "below_model",
         floorY: 0,
         floorOffset: 0.02,
         floorRadius: 3.2,
-        gridSize: 8,
+        gridSize: 71.5,
         exposure: 1,
         cameraDrive: {
             enabled: true,
@@ -172,21 +164,21 @@ export function createHeroLabDefaults(): HeroLabConfig {
             verticalSpeed: 0.9,
         },
         material: {
-            doubleSide: false,
+            doubleSide: true,
             wireframe: false,
-            envIntensity: 1,
-            roughnessMul: 1,
-            metalnessAdd: 0,
-            emissiveIntensity: 1,
+            envIntensity: 1.3,
+            roughnessMul: 1.04,
+            metalnessAdd: -0.29,
+            emissiveIntensity: 1.59,
         },
         lights: {
-            ambient: 0.46,
-            hemi: 0.82,
-            helpers: false,
-            key: lightConfig("#ffffff", 2.4, { x: -2.8, y: 4.2, z: 3.6 }),
-            fill: lightConfig("#b9dcff", 0.8, { x: 3.2, y: 1.8, z: 2.5 }),
-            rim: lightConfig("#76bbff", 1.15, { x: 3.4, y: 2.4, z: -3.8 }),
-            back: lightConfig("#ffe2b8", 0.55, { x: -2.2, y: 1.4, z: -3.4 }),
+            ambient: 1.02,
+            hemi: 2.09,
+            helpers: true,
+            key: lightConfig("#ffffff", 0.55, { x: -2.8, y: 4.2, z: 3.6 }, { x: 0.182922, y: -0.741525, z: -0.741529 }),
+            fill: lightConfig("#b9dcff", 0.69, { x: 3.2, y: 1.8, z: 2.5 }, { x: -0.827302, y: -0.154425, z: -0.733244 }),
+            rim: lightConfig("#76bbff", 1.15, { x: 3.4, y: 2.007055, z: -3.8 }, { x: -1.066673, y: -0.481684, z: 1.218103 }),
+            back: lightConfig("#ffe2b8", 0.55, { x: -4.385975, y: 4.019912, z: -0.37459 }, { x: 0.348566, y: -0.30549, z: -0.058921 }),
         },
     };
 }

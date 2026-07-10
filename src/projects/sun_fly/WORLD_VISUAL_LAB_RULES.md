@@ -74,3 +74,10 @@
 - Просить пользователя проверять только после законченного визуального среза.
 - Для текущего этапа уже использована проверка 1.
 - Следующую проверку просить после realtime/height/space правок или после первого character registry, если cloud surface собирается без ошибок.
+
+## Общие правила визуальных слоёв (2026-07)
+
+Паттерны лаборатории (layer window, fade band, layout key, hash-пулы) обобщены
+в `VisualChunkRuntime`; новые и переносимые в production слои обязаны следовать
+`VISUAL_RUNTIME_RULES.md` (per-chunk budget/LOD/fade, seed-stable скаттер,
+запрет frustumCulled=false и per-frame rebuild/перезаливок).

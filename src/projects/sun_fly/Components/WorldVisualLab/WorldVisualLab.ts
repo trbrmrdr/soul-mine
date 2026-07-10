@@ -34,6 +34,8 @@ import { addConfigDebugToggle, addConfigDescriptionList } from "../../../../base
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
 import { normalizeChSize } from "../../config";
+import { CreatureProfile } from "../Creatures/CreatureProfile";
+import { CreatureProfiles } from "../Creatures/CreatureProfiles";
 import { getChunkWindowWidth } from "../ChunkHelper";
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import TreeObject from "../Three/Three";
@@ -80,6 +82,12 @@ type JellyfishInstance = {
     bottomOffset: number;
     baseScale: number;
     seed: number;
+};
+
+type JellyfishModel = {
+    name: string;
+    profile: CreatureProfile;
+    gltf: GLTF;
 };
 
 type VisualLayerWindow = {
@@ -1089,18 +1097,25 @@ export class WorldVisualLab extends Group {
         ].join("|");
     }
 
+    private _getEnabledJellyfishProfiles() {
+        return Object.values(CreatureProfiles).filter((profile) => {
+            if (profile.kind !== "jellyfish") return false;
+            if (profile.id === "purple_jellyfish") return this.config.jellyfish.purple;
+            if (profile.id === "moon_jellyfish") return this.config.jellyfish.moon;
+            return false;
+        });
+    }
+
     private _getJellyfishModels() {
-        const models: Array<{ name: string; gltf: GLTF }> = [];
-        if (this.config.jellyfish.purple) {
-            const purple = AssetLoader_sf.assets["purple_jellyfish"] as GLTF | undefined;
-            if (purple) models.push({ name: "purple_jellyfish", gltf: purple });
-            else this._requestJellyfishModel("purple_jellyfish");
-        }
-        if (this.config.jellyfish.moon) {
-            const moon = AssetLoader_sf.assets["moon_jellyfish"] as GLTF | undefined;
-            if (moon) models.push({ name: "moon_jellyfish", gltf: moon });
-            else this._requestJellyfishModel("moon_jellyfish");
-        }
+        const models: JellyfishModel[] = [];
+        this._getEnabledJellyfishProfiles().forEach((profile) => {
+            const gltf = AssetLoader_sf.assets[profile.assetName] as GLTF | undefined;
+            if (gltf) {
+                models.push({ name: profile.assetName, profile, gltf });
+                return;
+            }
+            this._requestJellyfishModel(profile.assetName);
+        });
         return models;
     }
 
@@ -1264,7 +1279,7 @@ export class WorldVisualLab extends Group {
         for (let i = 0; i < this.config.jellyfish.count; i++) {
             const model = models[i % models.length];
             const root = cloneSkeleton(model.gltf.scene);
-            root.name = `world_visual_lab_${model.name}_${i}`;
+            root.name = `world_visual_lab_${model.profile.id}_${i}`;
             root.traverse((obj: any) => {
                 if (!obj.material) return;
                 obj.material = Array.isArray(obj.material)

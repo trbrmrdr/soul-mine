@@ -9,6 +9,7 @@ import { SparrowProfile } from './Components/Characters/Sparrow/SparrowProfile';
 import { WhaleProfile } from './Components/Characters/Whale/WhaleProfile';
 import { getCharacterProfile } from './Components/Characters/CharacterProfiles';
 import { CharacterProfile } from './Components/Characters/CharacterProfile';
+import { CreatureProfiles } from './Components/Creatures/CreatureProfiles';
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader";
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader';
 import { apply_KHR_Material_GLTF, KHRMaterialProfileName } from '../../helper/ThreeHelper';
@@ -107,14 +108,14 @@ export default class AssetLoader_sf extends BaseAssetLoader {
         },
     };
 
-    static creature_map = {
-        "purple_jellyfish": {
-            src: `assets/sun_fly/06- Purple.Striped.Jellyfish/81be051e683646d3922b2f6e71eafa11_Textured.gltf` + fCache,
-        },
-        "moon_jellyfish": {
-            src: `assets/sun_fly/07- Moon.Jellyfish/950707db46634dd7ad3cadb0eb749ab3_Textured.gltf` + fCache,
-        },
-    };
+    static creature_map = Object.fromEntries(
+        Object.values(CreatureProfiles).map((profile) => [
+            profile.assetName,
+            {
+                src: profile.assetSrc + fCache,
+            },
+        ]),
+    );
 
     static override  sources = [
         {

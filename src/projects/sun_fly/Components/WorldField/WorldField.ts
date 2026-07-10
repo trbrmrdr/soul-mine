@@ -8,6 +8,8 @@ import { WorldChunkConfig, WorldFieldGenerator } from "./WorldFieldGenerator";
 import { AnyUniformMap, WorldFieldState, WorldFieldSyncInput, WorldFieldUniformTarget } from "./WorldFieldTypes";
 import { getChunkMainSize, normalizeChSize, windowModeToSize } from "../../config";
 import { perfMonitor } from "../PerfMonitor";
+import { addConfigDebugToggle, addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
+import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
 
 
 let world_chunk_config: WorldChunkConfig = {
@@ -22,6 +24,31 @@ let world_chunk_config: WorldChunkConfig = {
     debugShowStartPoints: false,
     debugShowTexture: false,
 }
+
+const WORLD_CHUNK_INFO: ConfigDescriptionItem[] = [
+    { name: "enabled", desc: "Включает CPU/GPU chunk-data мира: активные чанки, height sampler и surface texture для поверхности, героя, травы и других слоёв." },
+    { name: "ch_size", desc: "Размер активного окна WorldField в чанках. Это источник данных мира, не размер отдельной травы или MorphMesh." },
+    { name: "chunk size", desc: "Размер одного чанка в world units. Меняет шаг сетки всех chunk-потребителей." },
+    { name: "chunk res", desc: "Разрешение высот внутри одного чанка. Больше = точнее surface texture и CPU sampling, но дороже пересборка." },
+    { name: "rebuild chunks", desc: "Ручная пересборка окна после правок или диагностики. Обычный runtime сам перестраивается при смене ключевых параметров." },
+];
+
+const WORLD_CHUNK_MONITORS: MonitorListItem[] = [
+    { key: "activeChunkCount", label: "active", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "windowSize", label: "window n", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "windowWorldSize", label: "window size", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "centerChunkX", label: "center x", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "centerChunkZ", label: "center z", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "px", label: "sample step", format: (v: number) => Number(v || 0).toFixed(4) },
+    { key: "surfaceMin", label: "surface min", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "surfaceMax", label: "surface max", format: (v: number) => Number(v || 0).toFixed(3) },
+];
+
+const WORLD_CHUNK_DEBUG_INFO: ConfigDescriptionItem[] = [
+    { name: "D", desc: "Header-кнопка включает или выключает все world chunk debug overlays сразу. После этого отдельные галки можно менять вручную." },
+    { name: "grid / center / local", desc: "Grid показывает все активные чанки, center — центральный чанк окна, local — локальные bounds текущего окна." },
+    { name: "samples / starts / texture", desc: "Samples показывает точки высот, starts — стартовые углы чанков, texture — preview surface texture. Это debug-слои, не runtime-настройки мира." },
+];
 
 export class WorldField {
     readonly noisePeriod = 289;
@@ -127,11 +154,11 @@ export class WorldField {
         };
     }
 
-    initGUI() {
+    initGUI(parentFolder: FolderApi | null = null) {
         if (WorldField.guiFolder) return WorldField.guiFolder;
 
-        const folder = WorldField.guiFolder = options.gui.addFolder({
-            title: "World chunks",
+        const folder = WorldField.guiFolder = (parentFolder ?? options.gui).addFolder({
+            title: parentFolder ? "World" : "World chunks",
             expanded: false,
         });
 
@@ -142,19 +169,61 @@ export class WorldField {
             }
         };
 
-        folder.addInput(this.chunkConfig, "enabled", { label: "enable" }).on("change", () => _save(true));
-
+        addConfigDescriptionList({
+            folder,
+            expanded: false,
+            items: WORLD_CHUNK_INFO,
+            model: this.chunkDebug,
+            monitors: WORLD_CHUNK_MONITORS,
+        });
         folder.addInput(this.chunkConfig, "ch_size", { label: "ch_size", min: 1, max: 31, step: 2 }).on("change", () => _save(true));
         folder.addInput(this.chunkConfig, "chunkSize", { label: "chunk size", min: 5, max: 1000, step: 1 }).on("change", () => _save(true));
         folder.addInput(this.chunkConfig, "chunkResolution", { label: "chunk res", min: 8, max: 512, step: 1 }).on("change", () => _save(true));
-
-        folder.addInput(this.chunkConfig, "debugShowGrid", { label: "show grid" }).on("change", () => _save());
-        folder.addInput(this.chunkConfig, "debugShowCenterChunk", { label: "show center" }).on("change", () => _save());
-        folder.addInput(this.chunkConfig, "debugShowLocalBounds", { label: "show local" }).on("change", () => _save());
-        folder.addInput(this.chunkConfig, "debugShowSamples", { label: "show samples" }).on("change", () => _save());
-        folder.addInput(this.chunkConfig, "debugShowStartPoints", { label: "show starts" }).on("change", () => _save());
-        folder.addInput(this.chunkConfig, "debugShowTexture", { label: "show texture" }).on("change", () => _save());
+        folder.addInput(this.chunkConfig, "enabled", { label: "enabled" }).on("change", () => _save(true));
         folder.addButton({ title: "rebuild chunks" }).on("click", () => { this.rebuildChunkWindow(); });
+
+        const debugFolder = folder.addFolder({ title: "World Debug", expanded: false });
+        const debugAllState = { enabled: false };
+        const debugKeys: Array<keyof WorldChunkConfig> = [
+            "debugShowGrid",
+            "debugShowCenterChunk",
+            "debugShowLocalBounds",
+            "debugShowSamples",
+            "debugShowStartPoints",
+            "debugShowTexture",
+        ];
+        const syncDebugAllState = () => {
+            debugAllState.enabled = debugKeys.every(key => this.chunkConfig[key] === true);
+        };
+        const saveDebug = () => {
+            this.saveWorldChunkConfig();
+            syncDebugAllState();
+        };
+        syncDebugAllState();
+        addConfigDescriptionList({
+            folder: debugFolder,
+            expanded: false,
+            items: WORLD_CHUNK_DEBUG_INFO,
+        });
+        addConfigDebugToggle({
+            folder: debugFolder,
+            model: debugAllState,
+            key: "enabled",
+            tooltip: "Toggle all world chunk debug overlays",
+            onChange: (enabled) => {
+                debugKeys.forEach(key => {
+                    (this.chunkConfig as any)[key] = enabled;
+                });
+                saveDebug();
+                (debugFolder as any)?.refresh?.();
+            },
+        });
+        debugFolder.addInput(this.chunkConfig, "debugShowGrid", { label: "grid" }).on("change", saveDebug);
+        debugFolder.addInput(this.chunkConfig, "debugShowCenterChunk", { label: "center" }).on("change", saveDebug);
+        debugFolder.addInput(this.chunkConfig, "debugShowLocalBounds", { label: "local" }).on("change", saveDebug);
+        debugFolder.addInput(this.chunkConfig, "debugShowSamples", { label: "samples" }).on("change", saveDebug);
+        debugFolder.addInput(this.chunkConfig, "debugShowStartPoints", { label: "starts" }).on("change", saveDebug);
+        debugFolder.addInput(this.chunkConfig, "debugShowTexture", { label: "texture" }).on("change", saveDebug);
 
         // folder.addMonitor(this.chunkDebug, "activeChunkCount", { label: "active", readonly: true });
         // folder.addMonitor(this.chunkDebug, "windowSize", { label: "window n", readonly: true });

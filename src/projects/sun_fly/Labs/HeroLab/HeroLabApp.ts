@@ -208,6 +208,7 @@ export class HeroLabApp {
         this._config = normalizeHeroLabConfig(
             options.Read(CONFIG_KEY, createHeroLabDefaults(), true),
         );
+        this._ensureAnimationAutoRun();
         this._activeAssetId = this._config.selectedAssetId;
         options.Set(CONFIG_KEY, this._config);
         this._visualConfig = normalizeHeroLabVisualConfig(
@@ -691,29 +692,35 @@ export class HeroLabApp {
                 title: "UV2 / Fur Draft",
                 expanded: true,
             });
+            const directionDebug = this._visualConfig.uv2Draft.mode === "direction_debug";
             uv2.addInput(this._visualConfig.uv2Draft, "enabled", { label: "enabled" }).on("change", onTopologyChange);
             uv2.addInput(this._visualConfig.uv2Draft, "target", { label: "target" }).on("change", onTopologyChange);
             uv2.addInput(this._visualConfig.uv2Draft, "mode", {
                 label: "mode",
                 options: HERO_LAB_UV2_MODE_OPTIONS,
-            }).on("change", onTopologyChange);
+            }).on("change", () => {
+                onTopologyChange();
+                this._scheduleRebuildVisualGui();
+            });
             uv2.addInput(this._visualConfig.uv2Draft, "overwrite", { label: "overwrite" }).on("change", onTopologyChange);
-            uv2.addInput(this._visualConfig.uv2Draft, "textureRepeatX", { label: "repeat_x", min: 0.05, max: 64, step: 0.05 }).on("change", onVisualChange);
-            uv2.addInput(this._visualConfig.uv2Draft, "textureRepeatY", { label: "repeat_y", min: 0.05, max: 64, step: 0.05 }).on("change", onVisualChange);
-            uv2.addInput(this._visualConfig.uv2Draft, "textureRotation", { label: "rotation", min: -180, max: 180, step: 1 }).on("change", onVisualChange);
-            uv2.addInput(this._visualConfig.uv2Draft, "textureOffsetX", { label: "offset_x", min: -10, max: 10, step: 0.01 }).on("change", onVisualChange);
-            uv2.addInput(this._visualConfig.uv2Draft, "textureOffsetY", { label: "offset_y", min: -10, max: 10, step: 0.01 }).on("change", onVisualChange);
-            uv2.addInput(this._visualConfig.uv2Draft, "alphaSource", {
-                label: "alpha",
-                options: HERO_LAB_UV2_ALPHA_OPTIONS,
-            }).on("change", onTopologyChange);
-            uv2.addInput(this._visualConfig.uv2Draft, "invert", { label: "invert" }).on("change", onVisualChange);
-            uv2.addInput(this._visualConfig.uv2Draft, "opacity", { label: "opacity", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
-            uv2.addInput(this._visualConfig.uv2Draft, "alphaTest", { label: "alpha_test", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
-            uv2.addInput(this._visualConfig.uv2Draft, "strength", { label: "detail", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
-            uv2.addInput(this._visualConfig.uv2Draft, "alphaStrength", { label: "alpha_mix", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
-            uv2.addInput(this._visualConfig.uv2Draft, "darken", { label: "darken", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
-            uv2.addInput(this._visualConfig.uv2Draft, "brighten", { label: "brighten", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
+            uv2.addInput(this._visualConfig.uv2Draft, "textureRotation", { label: "direction_rot", min: -180, max: 180, step: 1 }).on("change", onVisualChange);
+            if (!directionDebug) {
+                uv2.addInput(this._visualConfig.uv2Draft, "textureRepeatX", { label: "repeat_x", min: 0.05, max: 64, step: 0.05 }).on("change", onVisualChange);
+                uv2.addInput(this._visualConfig.uv2Draft, "textureRepeatY", { label: "repeat_y", min: 0.05, max: 64, step: 0.05 }).on("change", onVisualChange);
+                uv2.addInput(this._visualConfig.uv2Draft, "textureOffsetX", { label: "offset_x", min: -10, max: 10, step: 0.01 }).on("change", onVisualChange);
+                uv2.addInput(this._visualConfig.uv2Draft, "textureOffsetY", { label: "offset_y", min: -10, max: 10, step: 0.01 }).on("change", onVisualChange);
+                uv2.addInput(this._visualConfig.uv2Draft, "alphaSource", {
+                    label: "alpha",
+                    options: HERO_LAB_UV2_ALPHA_OPTIONS,
+                }).on("change", onTopologyChange);
+                uv2.addInput(this._visualConfig.uv2Draft, "invert", { label: "invert" }).on("change", onVisualChange);
+                uv2.addInput(this._visualConfig.uv2Draft, "opacity", { label: "opacity", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
+                uv2.addInput(this._visualConfig.uv2Draft, "alphaTest", { label: "alpha_test", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
+                uv2.addInput(this._visualConfig.uv2Draft, "strength", { label: "detail", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
+                uv2.addInput(this._visualConfig.uv2Draft, "alphaStrength", { label: "alpha_mix", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
+                uv2.addInput(this._visualConfig.uv2Draft, "darken", { label: "darken", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
+                uv2.addInput(this._visualConfig.uv2Draft, "brighten", { label: "brighten", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
+            }
             uv2.addButton({ title: "reload draft" }).on("click", () => this._scheduleLoadSelectedAsset({ fitAfterLoad: false }));
         } else {
             this._visualConfig.uv2Draft.enabled = false;
@@ -740,7 +747,7 @@ export class HeroLabApp {
                 {
                     name: "uv2 draft",
                     desc: uv2Texture
-                        ? "Временный экспериментальный слой для моделей без authored TEXCOORD_1. copy uv0 копирует существующую UV0 в uv2, quad cards направляет каждые 6 вершин как одну карточку шерсти."
+                        ? "direction debug красит каждую draft-карточку двумя цветами по U-направлению. copy uv0 копирует UV0 в uv2, quad cards направляет каждые 6 вершин как одну карточку шерсти."
                         : "Для выбранных production-моделей этот блок скрыт: bird использует authored UV1/UV2 внутри Bird Performance Details, whale/jellyfish используют UV0.",
                 },
                 {
@@ -885,11 +892,14 @@ export class HeroLabApp {
             this._playCurrentClip(true);
             if (asset.profile) this._scheduleRebuildAnimationGui();
         });
-        folder.addInput(this._config, "loop", { label: "loop" }).on("change", onConfigChange);
         folder.addInput(this._config, "resetOnPlay", { label: "reset" }).on("change", onConfigChange);
         folder.addInput(this._config, "paused", { label: "paused" }).on("change", () => {
             this._saveConfig();
-            if (this._config.paused) this._seekClip(this._config.scrub01);
+            if (this._config.paused) {
+                this._seekClip(this._config.scrub01);
+            } else {
+                this._playCurrentClip(false);
+            }
         });
         folder.addInput(this._config, "fade", { label: "fade", min: 0.01, max: 3, step: 0.01 }).on("change", onConfigChange);
         folder.addInput(this._config, "timeScale", { label: "time_scale", min: 0.01, max: 4, step: 0.01 }).on("change", () => {
@@ -934,6 +944,7 @@ export class HeroLabApp {
         this._loadingStartedAt = performance.now();
         this._sourceScene = null;
         this._sourceAnimations = [];
+        this._ensureAnimationAutoRun();
         this._runtime.status = `loading ${asset.id}`;
         this._runtime.asset = asset.id;
         this._runtime.kind = asset.kind;
@@ -1043,6 +1054,7 @@ export class HeroLabApp {
         const clip = this._resolveClipForCurrentState(asset);
         this._config.clip = clip;
         this._config.role = this._resolveRoleForClip(asset, clip);
+        this._ensureAnimationAutoRun();
         this._runtime.status = "ready";
         this._runtime.clip_count = this._sourceAnimations.length;
         this._setLoadingOverlay(false);
@@ -1136,10 +1148,15 @@ export class HeroLabApp {
     private _afterMaterialDetailsRefresh() {
         this._syncMaterialRuntime();
         if (!this._config.paused) {
-            this._model.resumeActiveAction(this._config.loop, this._config.timeScale, this._config.clip);
+            this._model.resumeActiveAction(true, this._config.timeScale, this._config.clip);
             this._syncActionRuntime();
         }
         this._syncInfo();
+    }
+
+    private _ensureAnimationAutoRun() {
+        this._config.loop = true;
+        this._config.paused = false;
     }
 
     private _syncMaterialRuntime() {
@@ -1158,7 +1175,8 @@ export class HeroLabApp {
         const clip = this._config.clip || this._sourceAnimations[0]?.name || "";
         this._config.clip = clip;
         if (!clip) return;
-        this._model.setAction(clip, this._config.fade, reset || this._config.resetOnPlay, this._config.loop);
+        this._config.loop = true;
+        this._model.setAction(clip, this._config.fade, reset || this._config.resetOnPlay, true);
         this._model.setActionTimeScale(this._config.timeScale);
         if (this._config.paused) {
             this._seekClip(this._config.scrub01);

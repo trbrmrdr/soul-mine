@@ -1,4 +1,6 @@
 import type { FolderApi } from "tweakpane";
+import { addConfigDescriptionList } from "../../../base/tweakpane/TweakpaneTools";
+import { PERF_MONITOR_INFO } from "./PerfMonitorGuiMeta";
 
 // Phase 0 инструментация (VisualChunkRuntime plan).
 // Лёгкий сборщик метрик кадра: секционные CPU-тайминги, счётчики rebuild'ов,
@@ -128,6 +130,13 @@ class PerfMonitorImpl {
         layout: { sections?: string[]; counters?: string[]; gauges?: string[] } = {},
     ) {
         const folder = parent.addFolder({ title: "Perf (phase 0)", expanded: false });
+
+        // ⓘ: что значит каждая метрика и как по ней искать бутылочное горлышко.
+        addConfigDescriptionList({
+            folder,
+            expanded: false,
+            items: PERF_MONITOR_INFO,
+        });
 
         folder.addInput(this, "enabled", { label: "enabled" });
         folder.addMonitor(this.view, "frame_ms", { label: "frame ms", format: (v: number) => v.toFixed(2) });

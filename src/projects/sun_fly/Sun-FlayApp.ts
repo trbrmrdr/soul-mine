@@ -351,6 +351,7 @@ export default class SunFlyApp extends BaseApp {
 			elapsed,
 			String(options.base?.backColor ?? "#8fb0d8"),
 			worldField.getFieldShiftWorld(1, this._cloudScreenFieldShift),
+			cloudField.getWakeState(),
 		);
 		this._syncCloudScreenRuntime();
 	}
@@ -457,15 +458,19 @@ export default class SunFlyApp extends BaseApp {
 
 
 		this.morph_mesh.initGUI()
-		this.worldField?.initGUI();
-		this.visualChunkRuntime?.initGUI();
+		const chunksFolder = this.options.gui.addFolder({
+			title: "Chunks",
+			expanded: false,
+		});
+		this.worldField?.initGUI(chunksFolder);
+		this.visualChunkRuntime?.initGUI(chunksFolder);
 		perfMonitor.initGUI(this.options.gui, {
 			sections: ["field_sync", "hero", "vcr", "sky", "cloud_field", "morph_draw", "debug_views", "visual_lab", "grass", "particles", "render"],
 			counters: ["surface_tex_rebuild", "morph_rebuild", "grass_rebuild"],
 			gauges: ["surface_tex_ms", "surface_tex_kb", "grass_atlas_ms", "grass_atlas_kb", "grass_instances", "grass_chunks", "grass_chunk_instances", "cloud_pass_ms", "cloud_pass_scale", "vcr_cpu_ms"],
 		});
 		this.fieldDebug?.initGUI();
-		this.grass?.initGUI();
+		this.grass?.initGUI(this.visualChunkRuntime);
 
 
 		this.worldVisualLab?.initGUI();
@@ -723,7 +728,9 @@ export default class SunFlyApp extends BaseApp {
 		perfMonitor.end("sky");
 
 		perfMonitor.begin("cloud_field");
-		this.cloudField?.update(frameDelta, this.hero?.posHero ?? null, this.hero?.getCloudInteractionRadius?.() ?? null);
+		// frameElapsed нужен wake-полю для ветрового дрейфа — он должен совпадать
+		// со временем, передаваемым в CloudScreenPass.syncFromField ниже.
+		this.cloudField?.update(frameDelta, this.hero?.posHero ?? null, this.hero?.getCloudInteractionRadius?.() ?? null, frameElapsed);
 		perfMonitor.end("cloud_field");
 
 		perfMonitor.begin("morph_draw");

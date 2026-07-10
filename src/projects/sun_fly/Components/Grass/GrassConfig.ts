@@ -33,6 +33,11 @@ export type GrassWindGlowConfig = {
 // Legacy-путь (единый InstancedMesh с wrap) не трогается, пока enabled=false.
 export type GrassPerChunkConfig = {
     enabled: boolean;
+    // Плотность на чанк (Phase 4). При отсутствии в сейве выводится из
+    // legacy prt_grass/prt_grass_out по числу чанков окна — итоговая густота
+    // не меняется при загрузке старых конфигов.
+    center_per_chunk: number;
+    outer_per_chunk: number;
     // Дополнительная fade-полоса в чанках за пределами окна травы.
     fade_ch: number;
     // Множители плотности для LOD-колец (near всегда 1.0).
@@ -100,10 +105,30 @@ const DEFAULT_WIND_GLOW: GrassWindGlowConfig = {
 
 const DEFAULT_PER_CHUNK: GrassPerChunkConfig = {
     enabled: false,
+    // -1 = «вывести из legacy-тоталов при normalize» (см. derivePerChunkCounts).
+    center_per_chunk: -1,
+    outer_per_chunk: -1,
     fade_ch: 1,
     lod_mid_density: 0.7,
     lod_far_density: 0.35,
     max_chunks: 256,
+};
+
+const PER_CHUNK_COUNT_MAX = 50000;
+
+// Вывод плотности per chunk из legacy-тоталов: total / число чанков зоны.
+// Так включение per-chunk флага сохраняет настроенную густоту травы.
+const derivePerChunkCounts = (tree: Record<string, any>) => {
+    const chSize = normalizeChSize(tree.ch_size, 1);
+    const chSizeC = Math.min(chSize, normalizeChSize(tree.ch_size_c, 1));
+    const centerChunks = Math.max(1, chSizeC * chSizeC);
+    const outerChunks = Math.max(1, chSize * chSize - centerChunks);
+    const centerTotal = Math.max(0, Math.floor(Number(tree.prt_grass) || 0));
+    const outerTotal = Math.max(0, Math.floor(Number(tree.prt_grass_out) || 0));
+    return {
+        center: Math.min(PER_CHUNK_COUNT_MAX, Math.round(centerTotal / centerChunks)),
+        outer: Math.min(PER_CHUNK_COUNT_MAX, Math.round(outerTotal / outerChunks)),
+    };
 };
 
 const normalizeParticleCount = (value: unknown, fallback: number, min = 0) => {
@@ -172,10 +197,18 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
 
     // Back-fill per_chunk для старых сейвов (legacy-ключи не трогаем).
     const perChunkRaw = asRecord(tree.per_chunk);
+    const derivedCounts = derivePerChunkCounts(tree);
+    const readPerChunkCount = (value: unknown, derived: number) => {
+        const n = Number(value);
+        if (!Number.isFinite(n) || n < 0) return derived;
+        return Math.min(PER_CHUNK_COUNT_MAX, Math.floor(n));
+    };
     tree.per_chunk = {
         ...DEFAULT_PER_CHUNK,
         ...perChunkRaw,
         enabled: perChunkRaw.enabled === true,
+        center_per_chunk: readPerChunkCount(perChunkRaw.center_per_chunk, derivedCounts.center),
+        outer_per_chunk: readPerChunkCount(perChunkRaw.outer_per_chunk, derivedCounts.outer),
         fade_ch: Number.isFinite(Number(perChunkRaw.fade_ch))
             ? Math.max(0, Math.min(8, Math.round(Number(perChunkRaw.fade_ch))))
             : DEFAULT_PER_CHUNK.fade_ch,
