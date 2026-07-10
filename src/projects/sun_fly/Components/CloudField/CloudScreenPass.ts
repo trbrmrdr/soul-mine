@@ -19,6 +19,12 @@ import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass";
 
 import { WorldField } from "../WorldField/WorldField";
 import { CloudFieldConfig, CloudFieldScreenMode } from "./CloudFieldConfig";
+import { CloudFieldDebugMapAdapter } from "./CloudFieldDebugMapAdapter";
+import { createCloudFieldExperimentalLodFragment } from "./CloudFieldExperimentalLodShader";
+import {
+    CLOUD_FIELD_LOD_ZONE_COLORS,
+    resolveCloudFieldLodZones,
+} from "./CloudFieldLodZones";
 
 const CLOUD_SOURCE_NOISE_URL = "/assets/noise/source-cloud-noise-256.png";
 const CLOUD_SOURCE_DITHER_URL = "/assets/noise/source-cloud-dither-1024.png";
@@ -39,7 +45,7 @@ function loadCloudNoiseTexture(url: string, nearest = false) {
 // Идеи (raymarch по slab, domain warp, density-gradient light, fog/color ramp) взяты
 // из Protean Clouds / IQ как референс; код собственный, дословного копирования нет
 // (у референсов restrictive/noncommercial лицензии). Полноэкранного 130-step марша нет:
-// шаги ограничены quality-пресетом (8/14/24), march идёт только внутри cloud slab
+// шаги ограничены quality-пресетом (48/72/96), march идёт только внутри cloud slab
 // и до depth сцены, сам pass рендерится в уменьшенный render target (screen_scale).
 //
 // Слой не зависит от chunk-window: density семплится в shader напрямую из
@@ -57,16 +63,6 @@ const MARCH_FRAGMENT = `
     uniform sampler2D uDepth;
     uniform sampler2D uNoiseTex;
     uniform sampler2D uDitherTex;
-    // Phase 5d: wake-поле героя (chunk-aligned, field-space). uWakeStrength=0 → выключено.
-    uniform sampler2D uWakeTex;
-    uniform vec2 uWakeCenter;
-    uniform float uWakeSize;
-    uniform float uWakeStrength;
-    uniform vec2 uWakeStampCenter;
-    uniform float uWakeStampRadius;
-    // Сила «расталкивания» (domain warp наружу от оси следа) и debug-дым.
-    uniform float uWakePush;
-    uniform float uWakeTint;
     uniform vec2 uResolution;
     uniform mat4 uInvProj;
     uniform mat4 uCamWorld;
@@ -265,106 +261,6 @@ const MARCH_FRAGMENT = `
         float outer = boxFadeProfile(localXZ, uCenterChunks, max(0.05, uEdgeFadeChunks * 0.55));
         float inner = boxFadeProfile(localXZ, max(1.0, uCenterChunks - 2.0), 0.25);
         return max(inner, outer * 0.75);
-    }
-
-    float cloudShape2DCheap(vec2 fieldXZ) {
-        vec2 wind = uTime * uWind * vec2(0.85, -0.55);
-        vec2 p = fieldXZ * uFrequency;
-        vec2 warp = vec2(
-            texNoise2(p * 0.48 + wind * 0.55 + 11.1),
-            texNoise2b(p * 0.48 - wind * 0.45 - 7.7)
-        ) - 0.5;
-        float macro = texFbm2(p + warp * uWarp * 1.9 + wind, 2.0);
-        float billow = 1.0 - abs(macro * 2.0 - 1.0);
-        float gap = texNoise2(p * 0.22 - wind * 0.16 + 43.7);
-        float hole = (1.0 - smoothstep(0.24, 0.62, gap)) * clamp(uOpenSky, 0.0, 1.0);
-        float raw = mix(macro, billow, 0.35) - coverageCut() - hole * 0.48;
-        return smoothstep(-uEdgeFix * 0.18, max(0.02, uSoftness), raw);
-    }
-
-    float cloudShape2D(vec2 fieldXZ, float h) {
-        vec2 wind = uTime * uWind * vec2(0.85, -0.55);
-        vec2 p = fieldXZ * uFrequency;
-        vec2 warp = vec2(
-            texNoise2(p * 0.48 + wind * 0.55 + 11.1),
-            texNoise2b(p * 0.48 - wind * 0.45 - 7.7)
-        ) - 0.5;
-        float macro = texFbm2(p + warp * uWarp * 2.2 + wind, 3.0);
-        float detail = texFbm3(vec3(p * 3.4 + warp * (2.0 + uWarp) - wind * 1.15, h * 3.6 + uTime * uWind * 0.18), 2.0);
-        float billow = 1.0 - abs(macro * 2.0 - 1.0);
-        float gap = texNoise2(p * 0.22 - wind * 0.16 + 43.7);
-        float hole = (1.0 - smoothstep(0.24, 0.62, gap)) * clamp(uOpenSky, 0.0, 1.0);
-        float raw = mix(macro, billow, 0.4) + (detail - 0.5) * uDetail - coverageCut() - hole * 0.48;
-        return smoothstep(-uEdgeFix * 0.18, max(0.02, uSoftness), raw);
-    }
-
-    float densityFast(vec3 pos, float cheapGate) {
-        vec2 fieldXZ = pos.xz - uFieldOffset;
-        float win = windowProfile(fieldXZ);
-        if (win <= 0.001) return 0.0;
-        float vertical = heightProfile(pos.y);
-        if (vertical <= 0.001) return 0.0;
-        float h = height01(pos.y);
-        float centerK = centerProfile(fieldXZ);
-        if (centerK <= 0.12) return cheapGate;
-        float detailed = cloudShape2D(fieldXZ, h) * vertical * win;
-        return mix(cheapGate, detailed, centerK);
-    }
-
-    float densityFastCheap(vec3 pos) {
-        vec2 fieldXZ = pos.xz - uFieldOffset;
-        float win = windowProfile(fieldXZ);
-        if (win <= 0.001) return 0.0;
-        return cloudShape2DCheap(fieldXZ) * heightProfile(pos.y) * win;
-    }
-
-    float densityFlow(vec3 pos) {
-        vec2 fieldXZ = pos.xz - uFieldOffset;
-        float win = windowProfile(fieldXZ);
-        if (win <= 0.001) return 0.0;
-        float h = height01(pos.y);
-        vec3 p = vec3(fieldXZ.x * uFrequency * 1.2, h * 2.3, fieldXZ.y * uFrequency * 1.2);
-        float tm = uTime * uWind;
-        vec2 flow = vec2(
-            texFbm2(p.xz * 0.7 + tm * 0.35, 3.0),
-            texFbm2(p.zx * 0.7 - tm * 0.28 + 31.7, 3.0)
-        ) - 0.5;
-        p.xz += flow * uWarp * 3.2;
-
-        float macro = texFbm3(p + vec3(tm * 0.2, 0.0, -tm * 0.16), 4.0);
-        float billow = 1.0 - abs(macro * 2.0 - 1.0);
-        float detail = texFbm3(p * 3.0 + vec3(flow, tm * 0.12), 2.0);
-        float gap = texFbm2(p.xz * 0.22 - tm * 0.05 + 43.7, 2.0);
-        float hole = (1.0 - smoothstep(0.24, 0.62, gap)) * clamp(uOpenSky, 0.0, 1.0);
-        float raw = mix(macro, billow, 0.55) + (detail - 0.5) * uDetail - coverageCut() - hole * 0.42 + uEdgeFix * 0.08;
-        float body = smoothstep(0.0, max(0.02, uSoftness), raw);
-        float vertical = pow(max(0.0, heightProfile(pos.y)), 0.62);
-        return body * vertical * win;
-    }
-
-    // Дешёвая macro-density для light-сэмпла: без detail-noise.
-    float cloudDensityCheap(vec3 pos) {
-        vec2 fieldXZ = pos.xz - uFieldOffset;
-        float win = windowProfile(fieldXZ);
-        if (win <= 0.001) return 0.0;
-        vec2 wind = uTime * uWind * vec2(0.85, -0.55);
-        float warp = fbm2(fieldXZ * uFrequency * 0.45 + wind * 0.6, 2.0);
-        float macro = fbm2(fieldXZ * uFrequency + (warp - 0.5) * uWarp + wind, 3.0);
-        float raw = macro - coverageCut();
-        return smoothstep(0.0, max(0.02, uSoftness), raw) * heightProfile(pos.y) * win;
-    }
-
-    float densityRaymarch(vec3 pos) {
-        vec2 fieldXZ = pos.xz - uFieldOffset;
-        float win = windowProfile(fieldXZ);
-        if (win <= 0.001) return 0.0;
-        vec2 wind = uTime * uWind * vec2(0.85, -0.55);
-        float warp = fbm2(fieldXZ * uFrequency * 0.45 + wind * 0.6, 2.0);
-        float macro = fbm2(fieldXZ * uFrequency + (warp - 0.5) * uWarp + wind, 2.0 + uQuality);
-        vec3 fieldPos = vec3(fieldXZ.x, pos.y, fieldXZ.y);
-        float detail = fbm3(fieldPos * uFrequency * 5.2 + vec3(wind * 1.7, uTime * uWind * 0.3).xzy, 1.0 + uQuality);
-        float raw = macro + (detail - 0.5) * uDetail - coverageCut();
-        return smoothstep(0.0, max(0.02, uSoftness), raw) * heightProfile(pos.y) * win;
     }
 
     // Source ShaderToy cloud model adapted to the production camera/depth slab.
@@ -655,199 +551,6 @@ const MARCH_FRAGMENT = `
         return vec4(clamp(col, 0.0, 1.0), 1.0);
     }
 
-    vec3 sourceCloudSpace(vec3 pos) {
-        vec2 fieldXZ = pos.xz - uFieldOffset;
-        float h = height01(pos.y);
-        float sourceScale = clamp(uFrequency / 0.032, 0.18, 4.0);
-        vec2 p = fieldXZ * sourceScale;
-        p.y += uTime * uWind * 30.0;
-        p.x += sourcePath(p.y) * 0.018;
-        p += vec2(
-            sourceNoise1(p.x * 0.04 + uTime * 0.03),
-            sourceNoise1(p.y * 0.035 - uTime * 0.02)
-        ) * uWarp * 1.4;
-        p = sourceMm2((sourceNoise1(p.y * 0.02) - 0.5) * 0.18 * clamp(uWarp, 0.0, 2.0)) * p;
-        float vertical = (h - 0.58) * mix(18.0, 10.0, clamp(uHeightSoftness, 0.0, 1.0));
-        return vec3(p.x, vertical, p.y);
-    }
-
-    float sourceGapMask(vec3 p) {
-        float g1 = sourceNoise1(p.z * 0.047 + sourceNoise1(p.x * 0.031) * 19.0);
-        float g2 = sourceNoise1((p.x + p.z) * 0.021 - uTime * uWind * 0.35 + 11.7);
-        return mix(g1, g2, 0.45);
-    }
-
-    float densitySourceClouds(vec3 pos) {
-        vec2 fieldXZ = pos.xz - uFieldOffset;
-        float win = windowProfile(fieldXZ);
-        if (win <= 0.001) return 0.0;
-        float vertical = pow(max(0.0, heightProfile(pos.y)), 0.38);
-        if (vertical <= 0.001) return 0.0;
-        vec3 p = sourceCloudSpace(pos);
-        float base = sourceMapV(p);
-        float detail = sourceFbm(p * (0.72 + uDetail * 0.38) + vec3(uTime * uWind * 0.12, 0.0, -uTime * uWind * 0.08));
-        float bands = 0.5 + 0.5 * sin(p.x * 0.24 + sin(p.z * 0.01) * 7.0);
-        float gap = sourceGapMask(p);
-        float open = smoothstep(0.05, 0.95, clamp(uOpenSky, 0.0, 1.0));
-        float body = base * (0.84 + detail * (0.72 + uDetail * 0.42) + bands * 0.22);
-        body -= mix(0.46, 0.08, clamp(uCoverage, 0.0, 1.0));
-        body -= open * (1.0 - smoothstep(0.28, 0.78, gap)) * 0.48;
-        body += uEdgeFix * 0.06;
-        return smoothstep(0.0, max(0.025, uSoftness * 0.72), body) * vertical * win;
-    }
-
-    vec3 sourceCloudColor(vec3 pos, float dens, float t, vec3 bgc) {
-        vec3 p = sourceCloudSpace(pos);
-        float rawDen = sourceMapV(p);
-        float mood = sourceMood();
-        vec3 lgt = sourceLightDir();
-        vec3 col = mix(vec3(0.8, 0.75, 0.85), vec3(0.0), rawDen);
-        vec3 shadowRamp = mix(vec3(0.1, 0.2, 0.55), vec3(0.8, 0.85, 0.9), mood * 0.4);
-        col *= mix(
-            bgc * bgc * 2.5,
-            shadowRamp,
-            clamp(-(rawDen * 40.0) * p.y * 0.03 - mood * 0.5, 0.0, 1.0)
-        );
-        col += clamp((1.0 - rawDen * 6.0) + p.y * 0.13 + 0.55, 0.0, 1.0)
-            * 0.35
-            * mix(bgc, vec3(1.0), 0.7);
-        col += clamp(rawDen * p.y * 0.15, -0.02, 0.0);
-        float shade = (1.0 - smoothstep(0.0, 0.2 + mood * 0.05, sourceMapV(p + lgt))) * 0.65 + 0.35;
-        col *= shade;
-
-        float heightLight = clamp(0.2 + height01(pos.y) * 0.75 + dens * 0.12, 0.0, 1.0);
-        vec3 artCol = mix(uColorLow, uColorMid, heightLight);
-        artCol = mix(artCol, uColorHigh, smoothstep(0.58, 1.0, heightLight) * 0.38);
-        col = mix(col, artCol, 0.52);
-        col *= mix(0.72, 1.55, clamp(uLightK / 4.0, 0.0, 1.0));
-        col += uColorHigh * smoothstep(0.0, 0.36, 1.0 - rawDen) * 0.08;
-
-        float fogK = uFog * smoothstep(uFar * 0.35, uFar, t);
-        return clamp(mix(col, uFogColor, fogK), 0.0, 2.0);
-    }
-
-    vec3 cloudColor(vec3 pos, float dens, float t, float lightStep, float modeK) {
-        float densSun = cloudDensityCheap(pos + uSunDir * lightStep);
-        float light = clamp((dens - densSun) * uLightK + (1.0 - uShadowK * 0.75), 0.0, 1.0);
-        vec3 col = mix(uColorLow, uColorMid, light);
-        col = mix(col, uColorHigh, smoothstep(0.76, 1.0, light) * 0.6);
-        float fogK = uFog * smoothstep(uFar * 0.35, uFar, t);
-        return mix(col, uFogColor, fogK);
-    }
-
-    void addCloudSample(inout vec4 acc, vec3 pos, float t, float dens, float stepSize, float modeK) {
-        if (dens <= 0.003 || acc.a > 0.985) return;
-        float lightStep = max(0.35, (uTop - uBottom) * 0.42);
-        vec3 col = cloudColor(pos, dens, t, lightStep, modeK);
-        float effectiveStep = min(stepSize, max(0.45, (uTop - uBottom) * 0.32));
-        float openness = mix(1.0, 0.68, clamp(uOpenSky, 0.0, 1.0));
-        float a = 1.0 - exp(-dens * uOpacity * effectiveStep * 0.82 * openness);
-        acc.rgb += col * a * (1.0 - acc.a);
-        acc.a += a * (1.0 - acc.a);
-    }
-
-    vec4 renderSheetSky(vec3 ro, vec3 rd, float tEnd) {
-        vec4 acc = vec4(0.0);
-        float planeY = mix(uBottom, uTop, 0.58);
-        float t = abs(rd.y) > 0.003 ? (planeY - ro.y) / rd.y : min(tEnd, uFar * 0.45);
-        if (t < 0.0) t = min(tEnd, uFar * 0.35);
-        if (t <= 0.0 || t > tEnd) return acc;
-
-        vec3 pos = ro + rd * t;
-        float h = height01(pos.y);
-        float dens = cloudShape2D(pos.xz - uFieldOffset, h);
-        dens *= smoothstep(0.0, 0.18, h) * (1.0 - smoothstep(0.82, 1.0, h));
-        addCloudSample(acc, pos, t, dens, max(0.5, (uTop - uBottom) * 0.7), 0.0);
-        acc.a *= 0.72;
-        return acc;
-    }
-
-    // Phase 5c: legacy-режимы (fast_field/flow_volume/raymarch_debug/source_clouds)
-    // недостижимы после normalizeCloudFieldConfig, но uMode — uniform, поэтому
-    // компилятор держал все пять march-циклов живыми в одной программе
-    // (register pressure + время компиляции). Компилируем только по флагу.
-#ifdef CLOUD_LEGACY_MODES
-    vec4 renderFastField(vec3 ro, vec3 rd, float tStart, float tEnd, float maxSteps) {
-        vec4 acc = vec4(0.0);
-        if (tEnd <= tStart) return acc;
-        float steps = clamp(min(uSteps, maxSteps), 3.0, maxSteps);
-        float stepSize = (tEnd - tStart) / steps;
-        float t = tStart + stepSize * stableJitter();
-        for (int i = 0; i < 24; i++) {
-            if (float(i) >= steps || t > tEnd || acc.a > 0.985) break;
-            vec3 pos = ro + rd * t;
-            float gate = densityFastCheap(pos);
-            if (gate > 0.015) {
-                float dens = densityFast(pos, gate);
-                addCloudSample(acc, pos, t, dens, stepSize, 0.0);
-            }
-            t += stepSize;
-        }
-        return acc;
-    }
-
-    vec4 renderFlowVolume(vec3 ro, vec3 rd, float tStart, float tEnd) {
-        vec4 acc = vec4(0.0);
-        if (tEnd <= tStart) return acc;
-        float steps = clamp(uSteps, 5.0, 20.0);
-        float baseStep = (tEnd - tStart) / steps;
-        float t = tStart + baseStep * stableJitter();
-        for (int i = 0; i < 20; i++) {
-            if (float(i) >= steps || t > tEnd || acc.a > 0.985) break;
-            vec3 pos = ro + rd * t;
-            float dens = densityFlow(pos);
-            float solidK = smoothstep(0.02, 0.55, dens);
-            float localStep = baseStep * mix(1.45, 0.72, solidK);
-            addCloudSample(acc, pos, t, dens, localStep, 0.0);
-            t += localStep;
-        }
-        return acc;
-    }
-
-    vec4 renderRaymarchDebug(vec3 ro, vec3 rd, float tStart, float tEnd) {
-        vec4 acc = vec4(0.0);
-        if (tEnd <= tStart) return acc;
-        float steps = clamp(uSteps, 4.0, 32.0);
-        float stepSize = (tEnd - tStart) / steps;
-        float t = tStart + stepSize * stableJitter();
-        for (int i = 0; i < 32; i++) {
-            if (float(i) >= steps || acc.a > 0.985 || t > tEnd) break;
-            vec3 pos = ro + rd * t;
-            float dens = densityRaymarch(pos);
-            addCloudSample(acc, pos, t, dens, stepSize, 1.0);
-            t += stepSize;
-        }
-        return acc;
-    }
-
-    vec4 renderSourceClouds(vec3 ro, vec3 rd, float tStart, float tEnd) {
-        vec4 acc = vec4(0.0);
-        if (tEnd <= tStart) return acc;
-        float steps = clamp(uSteps, 12.0, 120.0);
-        float stepSize = (tEnd - tStart) / steps;
-        vec3 sourceRo = sourceCloudSpace(ro);
-        float sourceSurface = sourceMarch(sourceRo, normalize(vec3(rd.x, rd.y * 0.65, rd.z)));
-        float t = max(tStart, min(tEnd, tStart + sourceSurface) - stepSize * 2.0);
-        t += stepSize * stableJitter();
-        vec3 bgc = sourceSkyColor(rd);
-        for (int i = 0; i < 120; i++) {
-            if (float(i) >= steps || acc.a > 0.985 || t > tEnd) break;
-            vec3 pos = ro + rd * t;
-            float dens = densitySourceClouds(pos);
-            if (dens > 0.004) {
-                vec3 col = sourceCloudColor(pos, dens, t, bgc);
-                float effectiveStep = min(stepSize, max(0.35, (uTop - uBottom) * 0.24));
-                float a = 1.0 - exp(-dens * uOpacity * effectiveStep * 0.95);
-                acc.rgb += col * a * (1.0 - acc.a);
-                acc.a += a * (1.0 - acc.a);
-            }
-            float adaptive = mix(1.35, 0.58, smoothstep(0.02, 0.55, dens));
-            t += stepSize * adaptive;
-        }
-        return acc;
-    }
-#endif
-
     // source_world: тот же source cloud model (sourceMap/sourceFbm/noise-карты), но march
     // идёт в world-space по лучу камеры внутри slab [uBottom..uTop] и до scene depth.
     // Паттерн прибит к field-space (uFieldOffset) и едет вместе с WorldField/chunk-движением,
@@ -877,50 +580,13 @@ const MARCH_FRAGMENT = `
         return pos.xz - uFieldOffset;
     }
 
-    // «Тучи расходятся от героя»: след вычитается из плотности марша.
-    // След хранится в cloud-anchored координатах (CPU вычитает тот же ветровой
-    // дрейф uTime*uWind*uWindDir*8, что двигает облачный паттерн в
-    // sourceWorldSpace) — поэтому вырез едет вместе с тучами.
-    //
-    // Возвращает: xy — domain-warp «расталкивания» (узор выдавливается к краям
-    // тоннеля по градиенту следа), z — сила следа 0..1 в этой точке.
-	    vec3 wakeSample(vec2 fieldXZ) {
-	        if (uWakeStrength <= 0.001 || uWakeSize <= 0.001) return vec3(0.0);
-	        vec2 wind = uTime * uWind * uWindDir * 8.0;
-	        vec2 uv = (fieldXZ - wind - uWakeCenter) / uWakeSize + 0.5;
-        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec3(0.0);
-        float wake = texture2D(uWakeTex, uv).r;
-        if (wake <= 0.004 && uWakePush <= 0.001) return vec3(0.0);
-
-        vec2 push = vec2(0.0);
-        if (uWakePush > 0.001) {
-            // Градиент следа (2x2 доп. сэмпла маленькой текстуры): направлен
-            // к оси следа. Warp домена К центру => узор визуально выдавлен наружу.
-            float texel = 1.0 / 96.0;
-            float wx = texture2D(uWakeTex, uv + vec2(texel, 0.0)).r - texture2D(uWakeTex, uv - vec2(texel, 0.0)).r;
-            float wz = texture2D(uWakeTex, uv + vec2(0.0, texel)).r - texture2D(uWakeTex, uv - vec2(0.0, texel)).r;
-            push = vec2(wx, wz) * uWakePush * uWakeSize * 0.15;
-        }
-	        return vec3(push, wake);
-	    }
-
-	    float wakeTrailTintMask(vec2 fieldXZ) {
-	        if (uWakeStampRadius <= 0.001) return 1.0;
-	        vec2 wind = uTime * uWind * uWindDir * 8.0;
-	        float d = length((fieldXZ - wind) - uWakeStampCenter);
-	        return smoothstep(uWakeStampRadius * 0.8, uWakeStampRadius * 1.35, d);
-	    }
-
     float densitySourceWorld(vec3 pos) {
         vec2 fieldXZ = sourceWorldFieldXZ(pos);
         float win = windowProfile(fieldXZ);
         if (win <= 0.001) return 0.0;
         float vertical = sourceWorldVerticalProfile(pos.y);
         if (vertical <= 0.001) return 0.0;
-        // Wake героя: warp домена (расталкивание узора к краям тоннеля) + вырез.
-        vec3 wake = wakeSample(fieldXZ);
-        vec3 posW = vec3(pos.x + wake.x, pos.y, pos.z + wake.y);
-        vec3 p = sourceWorldSpace(posW);
+        vec3 p = sourceWorldSpace(pos);
         float centerK = centerProfile(fieldXZ);
         // Амплитуда sourceFbm мала (~0..0.47), поэтому body усиливается для контраста,
         // а coverage двигает iso-порог в рабочем диапазоне модели.
@@ -929,15 +595,8 @@ const MARCH_FRAGMENT = `
         body += (sourceFbm(p * 0.7) - 0.22) * (0.35 + uDetail * 0.65) * mix(0.55, 1.0, centerK);
         float gap = texNoise2(p.xz * 0.16 + 43.7);
         body -= (1.0 - smoothstep(0.3, 0.72, gap)) * clamp(uOpenSky, 0.0, 1.0) * 0.55;
-        float den = clamp(body * 1.8, 0.0, 1.0) * vertical * win;
-	        den *= clamp(1.0 - wake.z * uWakeStrength, 0.0, 1.0);
-	        if (uWakeTint > 0.5) {
-	            // Debug «цветной дым»: тоннель заполняется дымкой, чтобы путь героя
-	            // был виден с любого ракурса (подкрашивается в march-цикле).
-	            den = max(den, wake.z * wakeTrailTintMask(fieldXZ) * 0.35 * vertical * win);
-	        }
-	        return den;
-	    }
+        return clamp(body * 1.8, 0.0, 1.0) * vertical * win;
+    }
 
     float sourceWorldLodK(float t) {
         float lodDistance = max(1.0, uLodChunks) * max(0.25, uChunkSize);
@@ -984,9 +643,7 @@ const MARCH_FRAGMENT = `
         if (win <= 0.001) return 0.0;
         float vertical = sourceWorldVerticalProfile(pos.y);
         if (vertical <= 0.001) return 0.0;
-        vec3 wake = wakeSample(fieldXZ);
-        vec3 posW = vec3(pos.x + wake.x, pos.y, pos.z + wake.y);
-        vec3 p = sourceWorldSpace(posW);
+        vec3 p = sourceWorldSpace(pos);
         float centerK = centerProfile(fieldXZ);
         float oct = sourceWorldOctaves(t);
         float f = sourceSignedFbmLod(p * 0.88, oct);
@@ -998,13 +655,8 @@ const MARCH_FRAGMENT = `
         float gap = sourceNoise3(vec3(p.xz * 0.18 + vec2(43.7, -19.1), p.y * 0.12));
         body -= (1.0 - smoothstep(0.28, 0.78, gap)) * clamp(uOpenSky, 0.0, 1.0) * 0.48;
         float edge = max(0.018, uSoftness * mix(0.85, 1.35, sourceWorldLodK(t)));
-        float den = smoothstep(0.0, edge, body) * vertical * win;
-	        den *= clamp(1.0 - wake.z * uWakeStrength, 0.0, 1.0);
-	        if (uWakeTint > 0.5) {
-	            den = max(den, wake.z * wakeTrailTintMask(fieldXZ) * 0.35 * vertical * win);
-	        }
-	        return den;
-	    }
+        return smoothstep(0.0, edge, body) * vertical * win;
+    }
 
     vec4 renderSourceWorld(vec3 ro, vec3 rd, float tStart, float tEnd) {
         vec4 acc = vec4(0.0);
@@ -1019,9 +671,11 @@ const MARCH_FRAGMENT = `
             if (float(i) >= steps || acc.a > 0.985 || t > tEnd) break;
             vec3 pos = ro + rd * t;
             float signedModel = step(0.5, uDensityModel);
-            float den = densitySourceWorld(pos);
+            float den;
             if (uDensityModel > 0.5) {
                 den = densitySourceWorldSigned(pos, t);
+            } else {
+                den = densitySourceWorld(pos);
             }
             // adaptive stepping: пусто — шире шаг, плотно — мельче; early exit по alpha выше.
             // Дальний world_clouds при большом far не должен перескакивать тонкие верхние формы.
@@ -1062,12 +716,6 @@ const MARCH_FRAGMENT = `
                 col += uColorHigh * smoothstep(0.0, 0.36, 1.0 - denCol) * 0.06;
                 col *= mix(1.0, shade, clamp(uLightK * 0.5, 0.0, 1.0));
                 col *= uExposure;
-	                if (uWakeTint > 0.5) {
-	                    // Debug «цветной дым»: маджентовый шлейф по пути героя.
-	                    vec2 tintFieldXZ = sourceWorldFieldXZ(pos);
-	                    float wakeK = wakeSample(tintFieldXZ).z * wakeTrailTintMask(tintFieldXZ);
-	                    col = mix(col, vec3(1.0, 0.16, 0.82), clamp(wakeK * 1.6, 0.0, 1.0) * 0.85);
-	                }
                 float fogK = uFog * smoothstep(uFar * 0.35, uFar, t);
                 col = mix(col, uFogColor, fogK);
                 float farFade = 1.0 - smoothstep(uFar * 0.9, uFar, t);
@@ -1135,25 +783,7 @@ const MARCH_FRAGMENT = `
             tEnd = -1.0;
         }
 
-        vec4 acc = vec4(0.0);
-#ifdef CLOUD_LEGACY_MODES
-        if (uMode < 0.5) {
-            float fastMaxSteps = uQuality < 0.5 ? 8.0 : (uQuality > 1.5 ? 24.0 : 14.0);
-            acc = renderFastField(rayOrigin, rayDir, tStart, tEnd, fastMaxSteps);
-        } else if (uMode < 1.5) {
-            acc = renderFlowVolume(rayOrigin, rayDir, tStart, tEnd);
-        } else if (uMode < 2.5) {
-            acc = renderRaymarchDebug(rayOrigin, rayDir, tStart, tEnd);
-        } else if (uMode < 3.5) {
-            acc = renderSourceClouds(rayOrigin, rayDir, tStart, tEnd);
-        } else {
-            acc = renderSourceWorld(rayOrigin, rayDir, tStart, tEnd);
-        }
-#else
-        // Нормализатор оставляет только source_world (5); reference (4) уходит
-        // ранним return в main() выше.
-        acc = renderSourceWorld(rayOrigin, rayDir, tStart, tEnd);
-#endif
+        vec4 acc = renderSourceWorld(rayOrigin, rayDir, tStart, tEnd);
 
         if (uDebugView >= 2.5) {
             // density debug: накопленная плотность.
@@ -1170,6 +800,10 @@ const MARCH_FRAGMENT = `
         gl_FragColor = acc;
     }
 `;
+
+// Stable MARCH_FRAGMENT выше не изменяется. Experimental shader собирается
+// отдельно и выбирается только при explicit experimental_lod.enabled.
+const EXPERIMENTAL_LOD_MARCH_FRAGMENT = createCloudFieldExperimentalLodFragment(MARCH_FRAGMENT);
 
 const COMPOSITE_VERTEX = MARCH_VERTEX;
 
@@ -1205,9 +839,13 @@ export class CloudScreenPass extends Pass {
     activeSteps = 72;
     activeScale = 0.5;
     activeMode: CloudFieldScreenMode = "source_world";
+    readonly debugMapAdapter = new CloudFieldDebugMapAdapter();
 
     private readonly _cloudTarget: WebGLRenderTarget;
     private readonly _marchMaterial: ShaderMaterial;
+    private _experimentalMarchMaterial: ShaderMaterial | null = null;
+    private _experimentalMarchQuad: FullScreenQuad | null = null;
+    private _experimentalLodActive = false;
     private readonly _compositeMaterial: ShaderMaterial;
     private readonly _marchQuad: FullScreenQuad;
     private readonly _compositeQuad: FullScreenQuad;
@@ -1281,6 +919,18 @@ export class CloudScreenPass extends Pass {
                 uDitherStrength: { value: 0.35 },
                 uEdgeFix: { value: 0.18 },
                 uDebugView: { value: 0 },
+                // Stable shader игнорирует эти uniforms. Experimental material
+                // разделяет тот же uniform-object и создаётся лениво.
+                uExpNearEnd: { value: 40 },
+                uExpMidEnd: { value: 80 },
+                uExpMidStepScale: { value: 1.35 },
+                uExpFarStepScale: { value: 1.9 },
+                uExpMidShadowScale: { value: 0.45 },
+                uExpFarShadowScale: { value: 0 },
+                uExpDebug: { value: 0 },
+                uExpNearColor: { value: new Color(CLOUD_FIELD_LOD_ZONE_COLORS.near) },
+                uExpMidColor: { value: new Color(CLOUD_FIELD_LOD_ZONE_COLORS.mid) },
+                uExpFarColor: { value: new Color(CLOUD_FIELD_LOD_ZONE_COLORS.far) },
                 uMood: { value: 0.58 },
                 uExposure: { value: 1 },
                 uWindDir: { value: new Vector2(0.8387, -0.5446) },
@@ -1295,14 +945,6 @@ export class CloudScreenPass extends Pass {
                 uColorLow: { value: new Color() },
                 uColorMid: { value: new Color() },
                 uColorHigh: { value: new Color() },
-	                uWakeTex: { value: null },
-	                uWakeCenter: { value: new Vector2() },
-	                uWakeSize: { value: 0 },
-	                uWakeStrength: { value: 0 },
-	                uWakeStampCenter: { value: new Vector2() },
-	                uWakeStampRadius: { value: 0 },
-	                uWakePush: { value: 0 },
-	                uWakeTint: { value: 0 },
             },
             vertexShader: MARCH_VERTEX,
             fragmentShader: MARCH_FRAGMENT,
@@ -1339,6 +981,7 @@ export class CloudScreenPass extends Pass {
     syncCamera(camera: Camera) {
         this._lastCamera = camera;
         camera.updateMatrixWorld();
+        this.debugMapAdapter.syncCamera(camera);
         this._cameraWorldInverse.copy(camera.matrixWorld).invert();
         const u = this._marchMaterial.uniforms;
         (u.uInvProj.value as Matrix4).copy((camera as any).projectionMatrixInverse);
@@ -1354,39 +997,41 @@ export class CloudScreenPass extends Pass {
         time: number,
         fogColor: string,
         fieldShift: Vector3,
-        wake: {
-            texture: Texture;
-            centerFieldX: number;
-            centerFieldZ: number;
-            sizeWorld: number;
-            strength: number;
-            stampFieldX: number;
-            stampFieldZ: number;
-            stampRadiusWorld: number;
-        } | null = null,
     ) {
-        // Phase 5d: wake-поле героя. Без wake — strength 0, ветка в шейдере мертва.
-        // strength=1 → полный вырез плотности на оси следа (иначе в полупрозрачной
-        // дымке тоннель неразличим).
-        const wu = this._marchMaterial.uniforms;
-        wu.uWakeTex.value = wake?.texture ?? null;
-        wu.uWakeStrength.value = wake ? Math.max(0, Math.min(1.5, wake.strength)) : 0;
-        wu.uWakePush.value = wake ? Math.max(0, Math.min(2, config.hero_wake_push)) : 0;
-        wu.uWakeTint.value = wake && config.hero_wake_tint === true ? 1 : 0;
-        if (wake) {
-            (wu.uWakeCenter.value as Vector2).set(wake.centerFieldX, wake.centerFieldZ);
-            wu.uWakeSize.value = wake.sizeWorld;
-            (wu.uWakeStampCenter.value as Vector2).set(wake.stampFieldX, wake.stampFieldZ);
-            wu.uWakeStampRadius.value = Math.max(0, wake.stampRadiusWorld);
-        } else {
-            (wu.uWakeStampCenter.value as Vector2).set(0, 0);
-            wu.uWakeStampRadius.value = 0;
-        }
-
         this.activeScale = config.screen_scale;
         this.activeSteps = config.screen_steps;
         this.activeMode = config.screen_mode;
         this.enabled = config.enabled && config.screen_enabled;
+        const u = this._marchMaterial.uniforms;
+        const chunkSize = Math.max(0.25, Number(worldField.chunkConfig.chunkSize) || 1);
+        const cameraPos = u.uCamPos.value as Vector3;
+        worldField.worldToFieldXZ(cameraPos.x, cameraPos.z, this._windowCenter);
+        const resolvedLod = resolveCloudFieldLodZones(
+            config.experimental_lod,
+            chunkSize,
+            config.screen_far_chunks,
+        );
+        this._experimentalLodActive = this.enabled
+            && config.screen_mode === "source_world"
+            && config.experimental_lod.enabled;
+        if (!this._experimentalLodActive) {
+            this._disposeExperimentalMarchResources();
+        }
+        this.debugMapAdapter.syncFieldState({
+            screenEnabled: this.enabled,
+            screenMode: config.screen_mode,
+            lodConfig: config.experimental_lod,
+            chunkSize,
+            farChunks: config.screen_far_chunks,
+            fieldCenter: this._windowCenter,
+        });
+        u.uExpNearEnd.value = resolvedLod.zones[0].end_distance;
+        u.uExpMidEnd.value = resolvedLod.zones[1].end_distance;
+        u.uExpMidStepScale.value = config.experimental_lod.mid_step_scale;
+        u.uExpFarStepScale.value = config.experimental_lod.far_step_scale;
+        u.uExpMidShadowScale.value = config.experimental_lod.mid_shadow_scale;
+        u.uExpFarShadowScale.value = config.experimental_lod.far_shadow_scale;
+        u.uExpDebug.value = config.experimental_lod.debug_enabled ? 1 : 0;
         if (!this.enabled) {
             this.depthOk = false;
             this.cloudMs = 0;
@@ -1399,16 +1044,12 @@ export class CloudScreenPass extends Pass {
             this._applyCloudTargetSize();
         }
 
-        const u = this._marchMaterial.uniforms;
         // field = world - origin - shift: паттерн прибит к field-space и едет вместе с миром.
         (u.uFieldOffset.value as Vector2).set(
             worldField.origin.x + fieldShift.x,
             worldField.origin.z + fieldShift.z,
         );
-        const cameraPos = u.uCamPos.value as Vector3;
-        worldField.worldToFieldXZ(cameraPos.x, cameraPos.z, this._windowCenter);
         (u.uWindowCenter.value as Vector2).copy(this._windowCenter);
-        const chunkSize = Math.max(0.25, Number(worldField.chunkConfig.chunkSize) || 1);
         u.uChunkSize.value = chunkSize;
         u.uWindowChunks.value = config.chunk_window;
         u.uCenterChunks.value = config.center_chunk_window;
@@ -1421,17 +1062,7 @@ export class CloudScreenPass extends Pass {
         }
         u.uRefTime.value = this._refTime;
         (u.uRefMouse.value as Vector2).set(config.ref_mouse_x, config.ref_mouse_y);
-        u.uMode.value = config.screen_mode === "source_reference"
-            ? 4
-            : config.screen_mode === "source_world"
-                ? 5
-                : config.screen_mode === "flow_volume"
-                    ? 1
-                    : config.screen_mode === "raymarch_debug"
-                        ? 2
-                        : config.screen_mode === "source_clouds"
-                            ? 3
-                            : 0;
+        u.uMode.value = config.screen_mode === "source_reference" ? 4 : 5;
         u.uBottom.value = worldField.origin.y + config.altitude - config.height * 0.5;
         u.uTop.value = worldField.origin.y + config.altitude + config.height * 0.5;
         u.uHeightSoftness.value = config.screen_height_softness;
@@ -1504,9 +1135,16 @@ export class CloudScreenPass extends Pass {
 
         if (shouldRenderCloud) {
             // 1. March облаков в уменьшенный RT.
-            this._marchMaterial.uniforms.uDepth.value = depthTexture;
+            const useExperimental = this._experimentalLodActive && !isReferenceMode;
+            const marchMaterial = useExperimental
+                ? this._ensureExperimentalMarchResources().material
+                : this._marchMaterial;
+            const marchQuad = useExperimental
+                ? this._experimentalMarchQuad!
+                : this._marchQuad;
+            marchMaterial.uniforms.uDepth.value = depthTexture;
             renderer.setRenderTarget(this._cloudTarget);
-            this._marchQuad.render(renderer);
+            marchQuad.render(renderer);
         }
 
         // 2. Композит поверх цвета сцены (или прозрачный blit при отсутствии depth).
@@ -1524,6 +1162,7 @@ export class CloudScreenPass extends Pass {
         this._cloudTarget.dispose();
         this._noiseTexture.dispose();
         this._ditherTexture.dispose();
+        this._disposeExperimentalMarchResources();
         this._marchMaterial.dispose();
         this._compositeMaterial.dispose();
         this._marchQuad.dispose();
@@ -1535,5 +1174,32 @@ export class CloudScreenPass extends Pass {
         this.renderHeight = Math.max(1, Math.floor(this._baseHeight * this._scale));
         this._cloudTarget.setSize(this.renderWidth, this.renderHeight);
         (this._marchMaterial.uniforms.uResolution.value as Vector2).set(this.renderWidth, this.renderHeight);
+    }
+
+    private _ensureExperimentalMarchResources() {
+        if (!this._experimentalMarchMaterial || !this._experimentalMarchQuad) {
+            this._experimentalMarchMaterial = new ShaderMaterial({
+                // Uniform objects разделяются со stable material: camera/field sync
+                // остаётся одним, а выключение experiment просто выбирает stable quad.
+                uniforms: this._marchMaterial.uniforms,
+                vertexShader: MARCH_VERTEX,
+                fragmentShader: EXPERIMENTAL_LOD_MARCH_FRAGMENT,
+                blending: NoBlending,
+                depthTest: false,
+                depthWrite: false,
+            });
+            this._experimentalMarchQuad = new FullScreenQuad(this._experimentalMarchMaterial);
+        }
+        return {
+            material: this._experimentalMarchMaterial!,
+            quad: this._experimentalMarchQuad!,
+        };
+    }
+
+    private _disposeExperimentalMarchResources() {
+        this._experimentalMarchMaterial?.dispose();
+        this._experimentalMarchQuad?.dispose();
+        this._experimentalMarchMaterial = null;
+        this._experimentalMarchQuad = null;
     }
 }

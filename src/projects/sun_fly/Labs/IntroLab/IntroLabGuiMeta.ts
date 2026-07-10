@@ -1,4 +1,18 @@
-import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import type { ConfigDescriptionItem, DebugLegendItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { INTRO_LAB_DEBUG_COLORS } from "./IntroLabDebugColors";
+
+export const INTRO_POINTS_DEBUG_LEGEND: DebugLegendItem[] = [
+    { id: "targets", label: "Targets", description: "Сырые target-точки на поверхности модели.", color: INTRO_LAB_DEBUG_COLORS.targets, shape: "point" },
+];
+
+export const INTRO_MODEL_DEBUG_LEGEND: DebugLegendItem[] = [
+    { id: "model_bounds", label: "Model bounds", description: "Bounding box нормализованной модели.", color: INTRO_LAB_DEBUG_COLORS.modelBounds, shape: "volume" },
+];
+
+export const INTRO_PHASE_DEBUG_LEGEND: DebugLegendItem[] = [
+    { id: "phase_start", label: "Start bounds", description: "Стартовый объём выбранной фазы.", color: INTRO_LAB_DEBUG_COLORS.phaseStartBounds, shape: "volume" },
+    { id: "phase_end", label: "End bounds", description: "Конечный объём выбранной фазы.", color: INTRO_LAB_DEBUG_COLORS.phaseEndBounds, shape: "volume" },
+];
 
 export const INTRO_SCENE_INFO: ConfigDescriptionItem[] = [
     {
@@ -31,6 +45,7 @@ export const INTRO_POINTS_INFO: ConfigDescriptionItem[] = [
     {
         name: "D (header)",
         desc: "Debug-кнопка группы: показывает сырые target-точки на поверхности модели зеленым.",
+        legend: INTRO_POINTS_DEBUG_LEGEND,
     },
 ];
 
@@ -54,6 +69,7 @@ export const INTRO_PHASES_INFO: ConfigDescriptionItem[] = [
     {
         name: "bounds start / bounds end",
         desc: "XYZ-объемы распределения выбранной фазы. Они редактируются одной строкой через Point3d input; bounds cubes показывает start/end кубы в сцене.",
+        legend: INTRO_PHASE_DEBUG_LEGEND,
     },
     {
         name: "randomness / pulse",
@@ -131,6 +147,7 @@ export const INTRO_MODEL_INFO: ConfigDescriptionItem[] = [
     {
         name: "D (header)",
         desc: "Debug-кнопка группы: рисует bounding box нормализованной модели.",
+        legend: INTRO_MODEL_DEBUG_LEGEND,
     },
 ];
 

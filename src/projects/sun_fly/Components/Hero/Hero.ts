@@ -2,11 +2,11 @@ import { Box3, Box3Helper, Camera, Group, Mesh, MeshBasicMaterial, MeshStandardM
 
 import { options } from "../../options";
 import { FolderApi } from "tweakpane";
-import { addConfigDebugToggle, addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { FieldProfile } from "../../Physics/FieldSample";
-import { BaseHero } from "./BaseHero";
+import { BaseHero, createHeroLightDefaults } from "./BaseHero";
 import { HeroCamera } from "./HeroCamera";
 import { HeroModel } from "./HeroModel";
 import { HeroMotion } from "./HeroMotion";
@@ -24,6 +24,12 @@ import {
     HERO_ACTOR_PROFILE_INFO,
     HERO_ACTOR_PROFILE_MONITORS,
 } from "./HeroActorProfileGuiMeta";
+import { HERO_DEBUG_COLORS } from "./HeroDebugColors";
+import {
+    HERO_ACTOR_DEBUG_LEGEND,
+    HERO_ROOT_DEBUG_LEGEND,
+    createHeroLightDebugLegend,
+} from "./HeroDebugGuiMeta";
 
 export type { MotionMode, GrassInteractionState, HeroCameraMotionState } from "./HeroMotion";
 
@@ -77,6 +83,7 @@ export class Hero extends BaseHero {
     private readonly _tmpActorRight = new Vector3();
     private readonly _tmpActorVelocity = new Vector3();
     private readonly _actorBoundsCenter = new Vector3();
+    private readonly _cameraActorBoundsCenter = new Vector3();
     private readonly _actorBoundsSphere = new Sphere();
     private readonly _actorDebugTop = new Vector3();
     private readonly _actorDebugBottom = new Vector3();
@@ -110,14 +117,18 @@ export class Hero extends BaseHero {
             makeLine: (from, to, color, radius = 0.01) => this._make_fline(from, to, color, radius),
             makeSphere: (pos, radius, color) => this._make_sphere(pos, radius, color),
         });
-        this._heroCamera.adoptLegacyJumpSignalConfig(this._heroMotion.conf.motion.camera);
+        // Legacy jump-signal мигрирует из старых confHero-сейвов напрямую:
+        // нормализованный motion-конфиг блока camera больше не содержит.
+        this._heroCamera.adoptLegacyJumpSignalConfig(
+            (options.Get("confHero", {}) as { motion?: { camera?: unknown } } | null)?.motion?.camera,
+        );
         this.confHero = this._heroMotion.conf;
         this.confCamera = this._heroCamera.conf;
         this.posCamera = this._heroCamera.pos;
         this._helperFromMarker = new Mesh(
             new SphereGeometry(0.015),
             new MeshStandardMaterial({
-                color: "#ff0059",
+                color: HERO_DEBUG_COLORS.rootAnchor,
                 transparent: true
             })
         );
@@ -129,14 +140,14 @@ export class Hero extends BaseHero {
             to: new Mesh(
                 new SphereGeometry(0.05),
                 new MeshStandardMaterial({
-                    color: "#4800ff",
+                    color: HERO_DEBUG_COLORS.surfaceAnchor,
                     transparent: true
                 })
             ),
             interaction: new Mesh(
                 new SphereGeometry(0.03),
                 new MeshStandardMaterial({
-                    color: "#ffd047",
+                    color: HERO_DEBUG_COLORS.interaction,
                     transparent: true
                 })
             )
@@ -171,6 +182,7 @@ export class Hero extends BaseHero {
             save: false,
             focus: this._getFocusPoint(),
             debugVisible: true,
+            snapRuntime: true,
         });
         this._syncDebugVisibility();
     }
@@ -181,6 +193,7 @@ export class Hero extends BaseHero {
             save: false,
             focus: this._getFocusPoint(),
             debugVisible: true,
+            snapRuntime: true,
         });
     }
 
@@ -227,6 +240,7 @@ export class Hero extends BaseHero {
             save: false,
             focus: this._getFocusPoint(),
             debugVisible: true,
+            snapRuntime: true,
         });
         options.gui?.refresh();
     }
@@ -271,6 +285,11 @@ export class Hero extends BaseHero {
 
     private _isLightDebugExpanded() {
         return this._heroDebug.light === true;
+    }
+
+    private _getLightDebugColor(index: number) {
+        const palette = (this.lightColors[this.light_param.col] ?? this.lightColors[0]) as readonly string[];
+        return palette[index] ?? HERO_DEBUG_COLORS.motionTotal;
     }
 
     private _syncHeroCameraRemoteControl() {
@@ -336,6 +355,7 @@ export class Hero extends BaseHero {
                 {
                     name: "debug colors",
                     desc: "Root helper показывает базовые helper-объекты героя; motion/interaction/auto-motion имеют свои отдельные цветовые описания в своих группах.",
+                    legend: HERO_ROOT_DEBUG_LEGEND,
                 },
             ],
         });
@@ -345,7 +365,18 @@ export class Hero extends BaseHero {
             key: "root",
             title: "D",
             tooltip: "Hero root debug",
+            legend: HERO_ROOT_DEBUG_LEGEND,
             onChange: () => {
+                options.Set("hero_debug_config", this._heroDebug);
+                this._syncDebugVisibility();
+            },
+        });
+        addConfigResetButton({
+            folder: Hero.guiFolder,
+            target: this._heroDebug,
+            getDefaults: () => ({ root: false }),
+            tooltip: "Reset Hero root debug",
+            onReset: () => {
                 options.Set("hero_debug_config", this._heroDebug);
                 this._syncDebugVisibility();
             },
@@ -388,6 +419,7 @@ export class Hero extends BaseHero {
                 {
                     name: "enable",
                     desc: "Legacy-точечные источники вокруг героя. По умолчанию выключены, потому что основной свет должен жить в мире/сцене.",
+                    legend: createHeroLightDebugLegend((index) => this._getLightDebugColor(index)),
                 },
             ],
         });
@@ -397,11 +429,19 @@ export class Hero extends BaseHero {
             key: "light",
             title: "D",
             tooltip: "Light helpers debug",
+            legend: createHeroLightDebugLegend((index) => this._getLightDebugColor(index)),
             onChange: () => {
                 options.Set("hero_debug_config", this._heroDebug);
                 this._initLight();
                 this._syncDebugVisibility();
             },
+        });
+        addConfigResetButton({
+            folder: this._lightFolder,
+            target: this.light_param as unknown as Record<string, any>,
+            getDefaults: () => createHeroLightDefaults() as unknown as Record<string, any>,
+            tooltip: "Reset Local light legacy",
+            onReset: onLightChange,
         });
 
         this._syncDebugVisibility();
@@ -451,7 +491,15 @@ export class Hero extends BaseHero {
             key: "enabled",
             title: "D",
             tooltip: "Actor bounds/contact debug",
+            legend: HERO_ACTOR_DEBUG_LEGEND,
             onChange,
+        });
+        addConfigResetButton({
+            folder,
+            target: this._actorProfile as unknown as Record<string, any>,
+            getDefaults: () => createHeroActorProfileDefaults() as unknown as Record<string, any>,
+            tooltip: "Reset Actor profile",
+            onReset: onChange,
         });
 
         folder.addButton({ title: "measure bounds" }).on("click", () => {
@@ -476,6 +524,13 @@ export class Hero extends BaseHero {
         boundsFolder.addInput(this._actorProfile.bounds, "radius", { label: "radius", min: 0.001, max: 100, step: 0.001 }).on("change", onChange);
         boundsFolder.addInput(this._actorProfile.bounds, "sphereRadius", { label: "sphere_r", min: 0.001, max: 100, step: 0.001 }).on("change", onChange);
         boundsFolder.addInput(this._actorProfile.bounds, "center", { label: "center", step: 0.001 }).on("change", onChange);
+        addConfigResetButton({
+            folder: boundsFolder,
+            target: this._actorProfile.bounds as unknown as Record<string, any>,
+            getDefaults: () => createHeroActorProfileDefaults().bounds as unknown as Record<string, any>,
+            tooltip: "Reset Actor bounds",
+            onReset: onChange,
+        });
 
         const interactionFolder = folder.addFolder({ title: "Surface contact", expanded: true });
         interactionFolder.addInput(this._actorProfile.interaction, "contactOffset", { label: "offset", step: 0.001 }).on("change", onChange);
@@ -483,6 +538,13 @@ export class Hero extends BaseHero {
         interactionFolder.addInput(this._actorProfile.interaction, "heightScale", { label: "height_k", min: 0.01, max: 10, step: 0.001 }).on("change", onChange);
         interactionFolder.addInput(this._actorProfile.interaction, "pressureScale", { label: "pressure_k", min: 0, max: 10, step: 0.001 }).on("change", onChange);
         interactionFolder.addInput(this._actorProfile.interaction, "softnessScale", { label: "softness_k", min: 0, max: 10, step: 0.001 }).on("change", onChange);
+        addConfigResetButton({
+            folder: interactionFolder,
+            target: this._actorProfile.interaction as unknown as Record<string, any>,
+            getDefaults: () => createHeroActorProfileDefaults().interaction as unknown as Record<string, any>,
+            tooltip: "Reset Surface contact",
+            onReset: onChange,
+        });
 
         addConfigDescriptionList({
             folder,
@@ -530,24 +592,24 @@ export class Hero extends BaseHero {
                 this.helperBox.to.position.copy(intersection);
                 //@ts-ignore
                 this.helperBox.to.material.opacity = 0.45;
-                this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(intersection, 0.018, "#30e3ff")));
+                this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(intersection, 0.018, HERO_DEBUG_COLORS.surfaceTarget)));
             }
 
             if (showCapabilityDebug) {
-                this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, alignTop, "#60a5fa", lineRadius(0.0022))));
-                this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(alignTop, 0.009, "#60a5fa")));
-                this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, heroTop, "#3afc78", lineRadius(0.0028))));
-                this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(heroTop, 0.012, "#3afc78")));
+                this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, alignTop, HERO_DEBUG_COLORS.alignHeight, lineRadius(0.0022))));
+                this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(alignTop, 0.009, HERO_DEBUG_COLORS.alignHeight)));
+                this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, heroTop, HERO_DEBUG_COLORS.heroHeight, lineRadius(0.0028))));
+                this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(heroTop, 0.012, HERO_DEBUG_COLORS.heroHeight)));
 
                 const surfaceNormal = normal.clone().multiplyScalar(0.4);
                 this._surfaceDebugObj.add(this._forceVisible(
-                    this._make_line(intersection, intersection.clone().add(surfaceNormal), "#2f62ff")
+                    this._make_line(intersection, intersection.clone().add(surfaceNormal), HERO_DEBUG_COLORS.surfaceNormal)
                 ));
             }
 
             if (showStartDebug) {
-                this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, liftTop, "#38bdf8", lineRadius(0.0028))));
-                this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(liftTop, 0.011, "#38bdf8")));
+                this._surfaceDebugObj.add(this._forceVisible(this._make_fline(intersection, liftTop, HERO_DEBUG_COLORS.startHeight, lineRadius(0.0028))));
+                this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(liftTop, 0.011, HERO_DEBUG_COLORS.startHeight)));
             }
 
             drawVectors(this._heroMotion.getMotionDebugVectors());
@@ -560,8 +622,8 @@ export class Hero extends BaseHero {
         if (showInteraction) {
             const interactionPoint = this.getGrassInteractionPoint();
             this.helperBox.interaction.position.copy(interactionPoint);
-            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(heroPos, interactionPoint, "#ffd047", lineRadius(0.007))));
-            this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(interactionPoint, 0.028, "#ffd047")));
+            this._surfaceDebugObj.add(this._forceVisible(this._make_fline(heroPos, interactionPoint, HERO_DEBUG_COLORS.interaction, lineRadius(0.007))));
+            this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(interactionPoint, 0.028, HERO_DEBUG_COLORS.interaction)));
         }
 
         if (showActor) {
@@ -672,10 +734,10 @@ export class Hero extends BaseHero {
                 this._actorBoundsBox.set(this._actorBoundsMin, this._actorBoundsMax);
                 this._actorBoundsBox.getBoundingSphere(this._actorBoundsSphere);
             }
-            const box = new Box3Helper(this._actorBoundsBox, "#9b5cff");
+            const box = new Box3Helper(this._actorBoundsBox, HERO_DEBUG_COLORS.actorBounds);
             this._surfaceDebugObj.add(this._forceVisible(box));
             this._surfaceDebugObj.add(this._forceVisible(
-                this._makeActorWireSphere(this._actorBoundsSphere.center, this._actorBoundsSphere.radius, "#9b5cff", 0.18),
+                this._makeActorWireSphere(this._actorBoundsSphere.center, this._actorBoundsSphere.radius, HERO_DEBUG_COLORS.actorBounds, 0.18),
             ));
         }
 
@@ -684,16 +746,20 @@ export class Hero extends BaseHero {
         const radius = Math.max(0.001, state.radius ?? this._getActorResolvedRadius());
         const height = Math.max(0.001, state.height ?? this._getActorResolvedHeight());
         const pressure = Math.max(0, Math.min(1, (state.pressure ?? this._getActorResolvedPressure()) / 2.5));
-        const color = pressure > 0.66 ? "#ff764a" : pressure > 0.33 ? "#ffd047" : "#24d7ff";
+        const color = pressure > 0.66
+            ? HERO_DEBUG_COLORS.actorPressureHigh
+            : pressure > 0.33
+                ? HERO_DEBUG_COLORS.actorPressureMid
+                : HERO_DEBUG_COLORS.actorPressureLow;
         this._actorDebugBottom.copy(state.position);
         this._actorDebugTop.copy(state.position).addScaledVector(state.up, height);
         this._actorDebugCocoonCenter.copy(state.position).addScaledVector(state.up, height * 0.5);
 
         this._surfaceDebugObj.add(this._forceVisible(this._make_fline(this._actorDebugBottom, this._actorDebugTop, color, lineRadius(0.0032))));
-        this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(this._actorDebugBottom, 0.016, "#ffd047")));
+        this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(this._actorDebugBottom, 0.016, HERO_DEBUG_COLORS.actorPressureMid)));
         this._surfaceDebugObj.add(this._forceVisible(this._make_sphere(this._actorDebugTop, 0.012, color)));
         this._surfaceDebugObj.add(this._forceVisible(
-            this._makeActorWireSphere(this._actorDebugBottom, radius, "#ffd047", 0.28),
+            this._makeActorWireSphere(this._actorDebugBottom, radius, HERO_DEBUG_COLORS.actorPressureMid, 0.28),
         ));
         this._surfaceDebugObj.add(this._forceVisible(
             this._makeActorWireSphere(this._actorDebugCocoonCenter, radius, color, 0.22, height / Math.max(radius * 2, 0.001)),
@@ -785,6 +851,7 @@ export class Hero extends BaseHero {
         this._heroModel.setMotionYaw(modelPose.yaw);
         this._heroModel.setMotionBank(modelPose.bank);
         this._heroModel.setMotionPitch(modelPose.pitch);
+        this._syncCameraActorBounds();
 
         const focus = this._getFocusPoint();
         const cameraMotionState = this._heroMotion.getCameraMotionState();
@@ -809,6 +876,15 @@ export class Hero extends BaseHero {
     }
 
     protected updateCharacterAnimation(_state: HeroMotionAnimationState, _delta: number) { }
+
+    private _syncCameraActorBounds() {
+        const bounds = this._actorProfile.bounds;
+        this._heroModel.root.updateWorldMatrix(true, false);
+        this._cameraActorBoundsCenter.copy(bounds.center);
+        this._heroModel.root.localToWorld(this._cameraActorBoundsCenter);
+        this.worldToLocal(this._cameraActorBoundsCenter);
+        this._heroCamera.setActorBounds(this._cameraActorBoundsCenter, bounds.sphereRadius);
+    }
 
     protected override onKeyShortcut(event: KeyboardEvent) {
         if (event.code !== "KeyQ") return false;

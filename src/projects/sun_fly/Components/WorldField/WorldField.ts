@@ -7,7 +7,6 @@ import { WorldFieldChunk } from "./WorldFieldChunk";
 import { WorldChunkConfig, WorldFieldGenerator } from "./WorldFieldGenerator";
 import { AnyUniformMap, WorldFieldState, WorldFieldSyncInput, WorldFieldUniformTarget } from "./WorldFieldTypes";
 import { getChunkMainSize, normalizeChSize, windowModeToSize } from "../../config";
-import { perfMonitor } from "../PerfMonitor";
 import { addConfigDebugToggle, addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
 import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
 
@@ -26,20 +25,20 @@ let world_chunk_config: WorldChunkConfig = {
 }
 
 const WORLD_CHUNK_INFO: ConfigDescriptionItem[] = [
-    { name: "enabled", desc: "Включает CPU/GPU chunk-data мира: активные чанки, height sampler и surface texture для поверхности, героя, травы и других слоёв." },
-    { name: "ch_size", desc: "Размер активного окна WorldField в чанках. Это источник данных мира, не размер отдельной травы или MorphMesh." },
-    { name: "chunk size", desc: "Размер одного чанка в world units. Меняет шаг сетки всех chunk-потребителей." },
-    { name: "chunk res", desc: "Разрешение высот внутри одного чанка. Больше = точнее surface texture и CPU sampling, но дороже пересборка." },
-    { name: "rebuild chunks", desc: "Ручная пересборка окна после правок или диагностики. Обычный runtime сам перестраивается при смене ключевых параметров." },
+    { name: "world data", desc: "Включает единственную базовую CPU/GPU-сетку мира: активные клетки, height sampler и surface texture для всех потребителей." },
+    { name: "base cell size", desc: "Размер одной базовой клетки в world units. Локальные Morph/Grass/Cloud клетки позже задаются целым множителем этой величины." },
+    { name: "data window", desc: "Нечётная ширина активного окна WorldField в базовых клетках. Например 23 означает 23x23, а не размер одной клетки." },
+    { name: "height samples/cell", desc: "Количество делений высоты вдоль ребра одной базовой клетки. Фактический шаг равен base cell size / samples." },
+    { name: "rebuild world data", desc: "Ручная пересборка базового окна после правок. Обычный runtime сам перестраивается при изменении ключевых параметров." },
 ];
 
 const WORLD_CHUNK_MONITORS: MonitorListItem[] = [
-    { key: "activeChunkCount", label: "active", format: (v: number) => Number(v || 0).toFixed(0) },
-    { key: "windowSize", label: "window n", format: (v: number) => Number(v || 0).toFixed(0) },
-    { key: "windowWorldSize", label: "window size", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "activeChunkCount", label: "active cells", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "windowSize", label: "window cells", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "windowWorldSize", label: "world span", format: (v: number) => Number(v || 0).toFixed(2) },
     { key: "centerChunkX", label: "center x", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "centerChunkZ", label: "center z", format: (v: number) => Number(v || 0).toFixed(0) },
-    { key: "px", label: "sample step", format: (v: number) => Number(v || 0).toFixed(4) },
+    { key: "px", label: "height step", format: (v: number) => Number(v || 0).toFixed(4) },
     { key: "surfaceMin", label: "surface min", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "surfaceMax", label: "surface max", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
@@ -157,8 +156,8 @@ export class WorldField {
     initGUI(parentFolder: FolderApi | null = null) {
         if (WorldField.guiFolder) return WorldField.guiFolder;
 
-        const folder = WorldField.guiFolder = (parentFolder ?? options.gui).addFolder({
-            title: parentFolder ? "World" : "World chunks",
+        const folder = WorldField.guiFolder = parentFolder ?? options.gui.addFolder({
+            title: "Chunks",
             expanded: false,
         });
 
@@ -176,13 +175,13 @@ export class WorldField {
             model: this.chunkDebug,
             monitors: WORLD_CHUNK_MONITORS,
         });
-        folder.addInput(this.chunkConfig, "ch_size", { label: "ch_size", min: 1, max: 31, step: 2 }).on("change", () => _save(true));
-        folder.addInput(this.chunkConfig, "chunkSize", { label: "chunk size", min: 5, max: 1000, step: 1 }).on("change", () => _save(true));
-        folder.addInput(this.chunkConfig, "chunkResolution", { label: "chunk res", min: 8, max: 512, step: 1 }).on("change", () => _save(true));
-        folder.addInput(this.chunkConfig, "enabled", { label: "enabled" }).on("change", () => _save(true));
-        folder.addButton({ title: "rebuild chunks" }).on("click", () => { this.rebuildChunkWindow(); });
+        folder.addInput(this.chunkConfig, "enabled", { label: "world data" }).on("change", () => _save(true));
+        folder.addInput(this.chunkConfig, "chunkSize", { label: "base cell size", min: 5, max: 1000, step: 1 }).on("change", () => _save(true));
+        folder.addInput(this.chunkConfig, "ch_size", { label: "data window", min: 1, max: 31, step: 2 }).on("change", () => _save(true));
+        folder.addInput(this.chunkConfig, "chunkResolution", { label: "height samples/cell", min: 8, max: 512, step: 1 }).on("change", () => _save(true));
+        folder.addButton({ title: "rebuild world data" }).on("click", () => { this.rebuildChunkWindow(); });
 
-        const debugFolder = folder.addFolder({ title: "World Debug", expanded: false });
+        const debugFolder = folder.addFolder({ title: "World data debug", expanded: false });
         const debugAllState = { enabled: false };
         const debugKeys: Array<keyof WorldChunkConfig> = [
             "debugShowGrid",
@@ -300,7 +299,6 @@ export class WorldField {
             return this.heightTexture;
         }
 
-        const rebuildStart = performance.now();
         const width = resolution + 1;
         const dataLength = width * width * 4;
         if (!this._surfaceTextureData || this._surfaceTextureData.length !== dataLength) {
@@ -388,9 +386,6 @@ export class WorldField {
         this._getSurfaceTextureOffset(this._surfaceTextureOffset);
         this.chunkDebug.surfaceMin = Number.isFinite(minHeight) ? minHeight : this.origin.y;
         this.chunkDebug.surfaceMax = Number.isFinite(maxHeight) ? maxHeight : this.origin.y;
-        perfMonitor.count("surface_tex_rebuild");
-        perfMonitor.gauge("surface_tex_kb", dataLength / 1024);
-        perfMonitor.gauge("surface_tex_ms", performance.now() - rebuildStart);
         return this.heightTexture;
     }
 

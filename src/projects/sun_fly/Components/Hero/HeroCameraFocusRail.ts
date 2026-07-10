@@ -102,12 +102,27 @@ export class HeroCameraFocusRail {
         air_rest_k: 0,
         meaningful_vertical_k: 0,
         filtered_world_y: 0,
+        // Rider Frame: 0 rest/frozen, 1 controlled, 2 external.
+        rider_mode: 0,
+        rider_inside: 0,
+        rider_gap_xz: 0,
+        rider_gap_forward: 0,
+        rider_gap_side: 0,
+        rider_gap_y: 0,
     };
 
     private readonly _rawCameraFocus = new Vector3();
     private readonly _anchorCameraFocus = new Vector3();
     private readonly _visualCameraFocus = new Vector3();
     private readonly _lookAtCameraFocus = new Vector3();
+    private readonly _riderAnchor = new Vector3();
+    private readonly _riderGap = new Vector3();
+    private readonly _riderTarget = new Vector3();
+    private readonly _riderStep = new Vector3();
+    private readonly _riderForward = new Vector3(0, 0, 1);
+    private readonly _riderRight = new Vector3(1, 0, 0);
+    private _hasRiderAnchor = false;
+    private _riderInside = false;
     private readonly _prevFocusDebugRaw = new Vector3();
     private readonly _prevFocusDebugAnchor = new Vector3();
     private readonly _prevFocusDebugVisual = new Vector3();
@@ -157,12 +172,36 @@ export class HeroCameraFocusRail {
         return this._cameraMode;
     }
 
+    get riderAnchor(): Vector3 {
+        return this._riderAnchor;
+    }
+
+    get riderGap(): Vector3 {
+        return this._riderGap;
+    }
+
+    get riderInside(): boolean {
+        return this._riderInside;
+    }
+
+    get riderModeNum(): number {
+        return this.debug.rider_mode;
+    }
+
     // refresh(focus): вся цепочка мгновенно ставится в текущую точку героя.
     snapTo(cameraFocus: Vector3) {
         this._rawCameraFocus.copy(cameraFocus);
+        this._anchorCameraFocus.copy(cameraFocus);
         this._visualCameraFocus.copy(cameraFocus);
         this._lookAtCameraFocus.copy(cameraFocus);
         this._hasVisualCameraFocus = true;
+        this._resetCameraAnchorY(cameraFocus.y);
+        this._resetRiderAnchor(cameraFocus);
+        this._prevFocusDebugRaw.copy(cameraFocus);
+        this._prevFocusDebugAnchor.copy(cameraFocus);
+        this._prevFocusDebugVisual.copy(cameraFocus);
+        this._prevFocusDebugLook.copy(cameraFocus);
+        this._hasPrevFocusDebug = false;
     }
 
     update(
@@ -180,11 +219,15 @@ export class HeroCameraFocusRail {
         this._updateCameraMode(selfY, worldY, groundK, motionState, delta);
         const reactionY = this._getFocusReactionY(selfY, worldY, rawTotalY, motionState);
         const yFollowTime = this._getFocusYFollowTime(selfY, worldY, groundK, motionState);
+        const riderEnabled = this.conf.rider_anchor.enable === true;
         const anchorFocus = this._anchorCameraFocus.copy(rawFocus);
-        anchorFocus.y = this._getCameraAnchorY(rawFocus.y, rawTotalY, delta);
+        if (!riderEnabled) {
+            anchorFocus.y = this._getCameraAnchorY(rawFocus.y, rawTotalY, delta);
+        }
 
         if (!this.conf.focus.enable || !this._hasVisualCameraFocus) {
             this._resetCameraAnchorY(rawFocus.y);
+            this._resetRiderAnchor(rawFocus);
             anchorFocus.y = rawFocus.y;
             this._visualCameraFocus.copy(anchorFocus);
             this._hasVisualCameraFocus = true;
@@ -193,12 +236,18 @@ export class HeroCameraFocusRail {
             this.debug.motion_deadband_y = 0;
             this.debug.motion_target_y = Number(anchorFocus.y.toFixed(4));
             this.debug.motion_dir = 0;
+        } else if (riderEnabled) {
+            // Rider Frame заменяет legacy-стабилизацию (anchor_t / stable
+            // sleep / motion deadband) целиком: comfort volume держит XZ и Y.
+            this._updateRiderAnchorFocus(rawFocus, motionState, delta);
+            anchorFocus.copy(this._riderAnchor);
         } else {
             this._smoothFocusAxis("x", anchorFocus.x, this.conf.focus.xz_t, delta);
             this._smoothFocusAxis("z", anchorFocus.z, this.conf.focus.xz_t, delta);
 
             const targetY = this._getStableFocusYTarget(anchorFocus.y, selfY, worldY, motionState, delta);
             this._smoothFocusAxis("y", targetY, yFollowTime, delta);
+            this._resetRiderDebug();
         }
 
         this._buildLookAtFocus(reactionY, delta);
@@ -273,6 +322,119 @@ export class HeroCameraFocusRail {
         this.debug.air_rest_k = Number(this._airRestK.toFixed(4));
         this.debug.meaningful_vertical_k = Number(this._meaningfulVerticalK.toFixed(4));
         this.debug.filtered_world_y = Number(this._filteredWorldY.toFixed(4));
+    }
+
+    // Ориентированный Rider Frame (edge-follow): пока raw socket внутри зоны — anchor
+    // заморожен (микрокачка не попадает в кадр). При выходе anchor догоняет
+    // до ГРАНИЦЫ зоны: в длинном движении птица едет у края deadzone, при
+    // остановке anchor замирает сразу, без финального доезда. Явное действие
+    // (ACTIVE_VERTICAL: jump/dive/selfY/intent) следует controlled_follow_t,
+    // внешнее поле/поток/rest — вязким external_follow_t. Возврат после
+    // прыжка — этим же damped follow, отдельной return-анимации нет.
+    private _updateRiderAnchorFocus(
+        rawFocus: Vector3,
+        motionState: HeroCameraMotionState | null,
+        delta: number,
+    ) {
+        const conf = this.conf.rider_anchor;
+        if (!this._hasRiderAnchor) {
+            this._resetRiderAnchor(rawFocus);
+        }
+
+        const gap = this._riderGap.copy(rawFocus).sub(this._riderAnchor);
+        const gapXZ = Math.hypot(gap.x, gap.z);
+        const poseYaw = motionState?.poseYaw ?? 0;
+        const forward = this._riderForward.set(Math.sin(poseYaw), 0, Math.cos(poseYaw));
+        const right = this._riderRight.set(forward.z, 0, -forward.x);
+        const gapForward = gap.dot(forward);
+        const gapSide = gap.dot(right);
+        const forwardLimit = Math.max(0, conf.forward);
+        const backLimit = Math.max(0, conf.back);
+        const sideLimit = Math.max(0, conf.side);
+        const verticalLimit = gap.y >= 0 ? Math.max(0, conf.up) : Math.max(0, conf.down);
+        const sideNorm = sideLimit > 0.000001
+            ? gapSide / sideLimit
+            : (Math.abs(gapSide) <= 0.000001 ? 0 : Number.POSITIVE_INFINITY);
+        const verticalNorm = verticalLimit > 0.000001
+            ? gap.y / verticalLimit
+            : (Math.abs(gap.y) <= 0.000001 ? 0 : Number.POSITIVE_INFINITY);
+        const crossNorm = Math.hypot(sideNorm, verticalNorm);
+        const inside = gapForward <= forwardLimit
+            && gapForward >= -backLimit
+            && crossNorm <= 1;
+        // Старый pitch-lift двигал позицию камеры и требовал freeze focus.
+        // PULL_IN focus не меняет, поэтому Rider обязан продолжать edge-follow,
+        // иначе на сходе с горы птица выйдет из кадра при активной collision.
+        const legacyCollisionFreeze = this.conf.collision.strategy === "LEGACY_LIFT"
+            && this._cameraMode === "COLLISION_PROTECTED";
+        const frozen = inside || legacyCollisionFreeze;
+
+        let riderMode = 0;
+        if (!frozen) {
+            this._riderTarget.copy(this._riderAnchor);
+            if (gapForward > forwardLimit) {
+                this._riderTarget.addScaledVector(forward, gapForward - forwardLimit);
+            } else if (gapForward < -backLimit) {
+                this._riderTarget.addScaledVector(forward, gapForward + backLimit);
+            }
+
+            // Поперечное сечение — эллипс side/up-down. Anchor догоняет ровно
+            // до его границы, поэтому мелкая физическая качка остаётся внутри.
+            if (crossNorm > 1) {
+                const boundarySide = Number.isFinite(crossNorm) ? gapSide / crossNorm : 0;
+                const boundaryY = Number.isFinite(crossNorm) ? gap.y / crossNorm : 0;
+                this._riderTarget.addScaledVector(right, gapSide - boundarySide);
+                this._riderTarget.y += gap.y - boundaryY;
+            }
+
+            // Причина движения приходит контрактом. Пассивный fall/flow не
+            // становится controlled только потому, что скорость по Y велика.
+            const controlled = (motionState?.controlledMotionK ?? 0) > 0.05;
+            riderMode = controlled ? 1 : 2;
+            const followT = controlled ? conf.controlled_follow_t : conf.external_follow_t;
+            const blend = followT <= 0.000001
+                ? 1
+                : MathUtils.clamp(1 - Math.exp(-Math.max(0, delta) / Math.max(0.001, followT)), 0, 1);
+            this._riderStep.copy(this._riderTarget).sub(this._riderAnchor).multiplyScalar(blend);
+
+            // max_step — лимит скорости anchor (units/сек), кадронезависимый.
+            const maxStep = Math.max(0, conf.max_step);
+            if (maxStep > 0) {
+                const maxLen = maxStep * Math.max(0, delta);
+                const stepLen = this._riderStep.length();
+                if (stepLen > maxLen && stepLen > 0.000001) {
+                    this._riderStep.multiplyScalar(maxLen / Math.max(0.000001, stepLen));
+                }
+            }
+            this._riderAnchor.add(this._riderStep);
+        }
+
+        this._visualCameraFocus.copy(this._riderAnchor);
+        this._hasVisualCameraFocus = true;
+        this._riderInside = inside;
+        this.debug.rider_mode = riderMode;
+        this.debug.rider_inside = inside ? 1 : 0;
+        this.debug.rider_gap_xz = Number(gapXZ.toFixed(4));
+        this.debug.rider_gap_forward = Number(gapForward.toFixed(4));
+        this.debug.rider_gap_side = Number(gapSide.toFixed(4));
+        this.debug.rider_gap_y = Number(gap.y.toFixed(4));
+    }
+
+    private _resetRiderAnchor(pos: Vector3) {
+        this._riderAnchor.copy(pos);
+        this._riderGap.set(0, 0, 0);
+        this._hasRiderAnchor = true;
+        this._riderInside = true;
+        this._resetRiderDebug();
+    }
+
+    private _resetRiderDebug() {
+        this.debug.rider_mode = 0;
+        this.debug.rider_inside = this._riderInside ? 1 : 0;
+        this.debug.rider_gap_xz = 0;
+        this.debug.rider_gap_forward = 0;
+        this.debug.rider_gap_side = 0;
+        this.debug.rider_gap_y = 0;
     }
 
     private _isRestMode() {

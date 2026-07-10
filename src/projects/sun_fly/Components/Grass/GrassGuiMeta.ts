@@ -1,12 +1,62 @@
-import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import type { ConfigDescriptionItem, DebugLegendItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+
+export const GRASS_CAMERA_TILES_DEBUG_COLORS = {
+    near: "#35d05b",
+    mid: "#ffd43b",
+    far: "#ff4d4f",
+} as const;
+
+export const GRASS_CAMERA_TILES_DEBUG_LEGEND: readonly DebugLegendItem[] = [
+    {
+        id: "grass_camera_tiles_near",
+        label: "Near",
+        description: "Видимые плитки ближней зоны: полная геометрия травинки, 10 сегментов.",
+        color: GRASS_CAMERA_TILES_DEBUG_COLORS.near,
+        shape: "area",
+    },
+    {
+        id: "grass_camera_tiles_mid",
+        label: "Mid",
+        description: "Видимые плитки средней зоны: текущая дешёвая геометрия внешнего кольца, 5 сегментов.",
+        color: GRASS_CAMERA_TILES_DEBUG_COLORS.mid,
+        shape: "area",
+    },
+    {
+        id: "grass_camera_tiles_far",
+        label: "Far",
+        description: "Видимые плитки дальней experimental-зоны: минимальная геометрия травинки, 2 сегмента.",
+        color: GRASS_CAMERA_TILES_DEBUG_COLORS.far,
+        shape: "area",
+    },
+];
+
+export const GRASS_GUI = {
+    folder: "Grass",
+    accent: "#65d67f",
+    enabled: "enabled",
+    bladeRenderFolder: "Blade Render",
+    surfaceLayoutFolder: "Surface Layout",
+    renderWindow: "render window",
+    centerWindow: "center window",
+    borderBlend: "border blend",
+    cameraTiles: "camera tiles",
+    cameraTilesExperimental: "experimental N/M/F",
+    cameraTilesMidWindow: "mid window",
+    nearWindow: "near window",
+    farWindow: "far window",
+    nearPerChunk: "near / chunk",
+    midPerChunk: "mid / chunk",
+    farPerChunk: "far / chunk",
+    centerPerChunk: "center / chunk",
+    outerPerChunk: "outer / chunk",
+    transitionBlend: "transition blend, ch",
+} as const;
 
 export const GRASS_ROOT_INFO: ConfigDescriptionItem[] = [
     { name: "enabled", desc: "Включает или скрывает весь слой травы." },
 ];
 
 export const GRASS_SHAPE_INFO: ConfigDescriptionItem[] = [
-    { name: "ch_size", desc: "Размер окна чанка травы. Чем больше значение, тем шире область инстансов вокруг героя." },
-    { name: "ch_size_c", desc: "Размер центральной зоны травы. Между центром и outer-кольцом строится overlap-band для мягкого перехода плотности." },
     { name: "w / h", desc: "Ширина и базовая высота одной травинки до шейдерных изгибов." },
 ];
 
@@ -166,51 +216,63 @@ export const GRASS_WIND_INTERNALS_INFO: ConfigDescriptionItem[] = [
     { name: "wind_strength", desc: "Сила ветрового изгиба. Если травинки слишком резко качаются, уменьшай это значение." },
 ];
 
-export const GRASS_DENSITY_INFO: ConfigDescriptionItem[] = [
-    { name: "center_count", desc: "Количество инстансов травы в центральной зоне ch_size_c." },
-    { name: "outer_count", desc: "Количество инстансов травы во внешнем кольце между ch_size_c и ch_size." },
-    { name: "border_blend", desc: "Ширина переходной полосы высоты на границе центра, в долях ширины ch_size_c. Прячет ступень плотности между зонами. 0 выключает сглаживание." },
-    { name: "density_c / density_out / density_k", desc: "Живые плотности зон (инстансов на кв. единицу) и их отношение. Чем ближе density_k к 1, тем незаметнее граница зон." },
-];
-
-export const GRASS_DENSITY_MONITORS: MonitorListItem[] = [
-    { key: "density_c", label: "density_c", format: (v: number) => Number(v || 0).toFixed(2) },
-    { key: "density_out", label: "density_out", format: (v: number) => Number(v || 0).toFixed(2) },
-    { key: "density_k", label: "density_k", format: (v: number) => Number(v || 0).toFixed(3) },
-];
-
-export const GRASS_PER_CHUNK_INFO: ConfigDescriptionItem[] = [
+export const GRASS_CAMERA_TILES_INFO: ConfigDescriptionItem[] = [
     {
-        name: "enabled",
-        desc: "Переключает траву на per-chunk рендер. Работает только при Chunks -> Visual Runtime -> enabled: тогда используются chunk-меши, seed чанка и LOD/fade; без Visual Runtime остаётся legacy-трава.",
+        name: GRASS_GUI.cameraTiles,
+        desc: "Включает только оптимизацию фактической камерой: из уже настроенного layout рисуются прошедшие frustum-test плитки. N/M/F без Camera Tiles показывает тот же tile-layout целиком, без смены количества и позиций.",
     },
     {
-        name: "center/chunk / outer/chunk",
-        desc: "Плотность: лезвий на один чанк в центральной зоне (внутри ch_size_c) и во внешнем кольце. При загрузке старого сейва выводятся из legacy center_count/outer_count делением на число чанков зоны — густота не меняется. Смена ch_size больше НЕ меняет плотность молча.",
+        name: GRASS_GUI.cameraTilesExperimental,
+        desc: "Независимо выбирает структуру травы. Off — Center/Outer с center/outer per chunk; On — Near/Mid/Far с независимыми окнами, плотностями и геометрией 10/5/2 сегмента.",
     },
     {
-        name: "fade_ch",
-        desc: "Полоса появления в чанках за окном травы: чанк в полосе рождается с укороченными лезвиями (высота = mix(0.12, 1, fade)) и дорастает к границе окна — вместо мигания на краю.",
+        name: "window units",
+        desc: "Near/Mid/Far window — полная нечётная ширина квадратной зоны в базовых WorldField-чанках. Изменение окна каскадно сохраняет near <= mid <= far; фактическая ширина ограничена общим окном WorldField и отражается в zone chunks.",
     },
     {
-        name: "mid density / far density",
-        desc: "Множители плотности LOD-колец (границы колец — Visual runtime: near_ch/mid_ch). Mid дополнительно теряет прогиб от героя, far — ещё и пульс/свечение/обводку + лезвие из 2 сегментов вместо 10.",
+        name: "instances / chunk",
+        desc: "Редактируется число травинок на один чанк зоны в безопасном диапазоне 0..1000. zone total = instances_per_chunk × zone chunks; итог автоматически меняется при изменении окна.",
     },
     {
-        name: "max chunks",
-        desc: "Предохранитель числа одновременно живых chunk-мешей. При превышении дальние чанки отбрасываются (monitor truncated + warn в консоли) — увеличить, если окно травы больше бюджета.",
+        name: "memory safety",
+        desc: "Перед любой аллокацией общий layout ограничивается 500000 инстансов. Повреждённые сохранённые значения нормализуются при загрузке; серия drag/wheel правок объединяется в одну пересборку после завершения ввода.",
     },
     {
-        name: "мониторы",
-        desc: "chunks — живые chunk-меши; instances — суммарные лезвия per-chunk режима; pooled — свободные меши в пуле; auto center/outer/total — расчётные тоталы (плотность x чанков зоны) для сравнения с legacy center_count/outer_count.",
+        name: "Near / Mid / Far",
+        desc: "Near использует 10 сегментов, Mid — 5, Far — 2. Внутри каждого tile позиции и повороты остаются детерминированными; Density Map не используется.",
+        legend: GRASS_CAMERA_TILES_DEBUG_LEGEND,
+    },
+    {
+        name: GRASS_GUI.transitionBlend,
+        desc: "Ширина полосы укороченной травы в чанках около Near→Mid и Mid→Far. Она скрывает ступень плотности; это не noise map и не дополнительный streaming fade.",
+    },
+    {
+        name: "static layout / frustum",
+        desc: "Камера, time и движение поля не входят в layout key. Camera Tiles Off оставляет все tiles видимыми; On меняет только visible по фактической камере, поэтому toggle не перестраивает N/M/F layout.",
     },
 ];
 
-export const GRASS_PER_CHUNK_MONITORS: MonitorListItem[] = [
-    { key: "chunks", label: "chunks", format: (v: number) => Number(v || 0).toFixed(0) },
-    { key: "instances", label: "instances", format: (v: number) => Number(v || 0).toFixed(0) },
-    { key: "pooled", label: "pooled", format: (v: number) => Number(v || 0).toFixed(0) },
-    { key: "auto_center", label: "auto center", format: (v: number) => Number(v || 0).toFixed(0) },
-    { key: "auto_outer", label: "auto outer", format: (v: number) => Number(v || 0).toFixed(0) },
-    { key: "auto_total", label: "auto total", format: (v: number) => Number(v || 0).toFixed(0) },
+export const GRASS_CAMERA_TILES_MONITORS: MonitorListItem[] = [
+    { key: "mode", label: "active mode" },
+    { key: "layout_mode", label: "layout" },
+    { key: "renderer_mode", label: "renderer" },
+    { key: "layout_state", label: "layout state" },
+    { key: "chunk_world", label: "chunk world", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "near_chunks", label: "near chunks", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "mid_chunks", label: "mid chunks", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "far_chunks", label: "far chunks", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "near_instances", label: "near total", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "mid_instances", label: "mid total", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "far_instances", label: "far total", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "requested_instances", label: "requested", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "budget_cap", label: "safety cap", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "budget_limited", label: "cap active" },
+    { key: "instances", label: "total instances", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "visible_instances", label: "visible instances", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "visible_near_instances", label: "visible near", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "visible_mid_instances", label: "visible mid", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "visible_far_instances", label: "visible far", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "tiles", label: "tiles", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "visible_tiles", label: "visible tiles", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "rebuilds", label: "rebuilds", format: (v: number) => Number(v || 0).toFixed(0) },
 ];

@@ -1,4 +1,20 @@
-import { ConfigDescriptionItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { ConfigDescriptionItem, DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { HERO_MODEL_DEBUG_LEGEND } from "../../Components/Hero/HeroDebugGuiMeta";
+import { HERO_LAB_DEBUG_COLORS } from "./HeroLabDebugColors";
+
+export const HERO_LAB_BOUNDS_DEBUG_LEGEND: DebugLegendItem[] = [
+    { id: "bounds", label: "Bounds", description: "World-space bounds загруженной модели.", color: HERO_LAB_DEBUG_COLORS.bounds, shape: "volume" },
+];
+
+export const HERO_LAB_MODEL_DEBUG_LEGEND = HERO_MODEL_DEBUG_LEGEND;
+
+export const HERO_LAB_LIGHT_DEBUG_LEGEND: DebugLegendItem[] = [
+    { id: "key", label: "Key", description: "Source handle и направление Key light.", color: HERO_LAB_DEBUG_COLORS.lightKey, shape: "point" },
+    { id: "fill", label: "Fill", description: "Source handle и направление Fill light.", color: HERO_LAB_DEBUG_COLORS.lightFill, shape: "point" },
+    { id: "rim", label: "Rim", description: "Source handle и направление Rim light.", color: HERO_LAB_DEBUG_COLORS.lightRim, shape: "point" },
+    { id: "back", label: "Back", description: "Source handle и направление Back light.", color: HERO_LAB_DEBUG_COLORS.lightBack, shape: "point" },
+    { id: "target", label: "Target", description: "Target handles всех Studio Lights.", color: HERO_LAB_DEBUG_COLORS.lightTarget, shape: "point" },
+];
 
 export const HERO_LAB_SCENE_INFO: ConfigDescriptionItem[] = [
     {

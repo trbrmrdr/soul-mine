@@ -56,12 +56,25 @@ export type HeroCameraMotionState = {
     totalVelocity: Vector3;
     jumpRawVelocity: number;
     airLiftSignalVelocity: number;
-    // Контракт полевых фактов для камеры: поле (сейчас ArcadeFlow, потом
-    // Space Field) сообщает, насколько герой подхвачен (rideK 0..1) и какую
-    // вертикальную скорость даёт поверхность/поток. Камера сама решает,
-    // как ехать за этим движением (Vertical Rig / Ride).
-    rideK: number;
-    rideVerticalSpeed: number;
+    // Нейтральный контракт причин движения. Character сообщает факт явного
+    // управления и факт внешнего подхвата; Camera выбирает художественную
+    // реакцию сама. Space Field сможет заполнять те же поля без импорта камеры.
+    controlledMotionK: number;
+    externalMotionK: number;
+    externalVerticalSpeed: number;
+    // Поверхность/контакт: вес контакта (contact_w) и вес подхвата (flowW).
+    surfaceK: number;
+    supportK: number;
+    grounded: boolean;
+    // Нормаль поля под героем (копия, без тяжёлых сэмплов).
+    fieldNormal: Vector3;
+    // Внешняя скорость среды (surface flow + environment), не self.
+    externalVelocity: Vector3;
+    // Вертикальное ускорение, которым поле сейчас поднимает героя
+    // (support+layer, normal_acc.y). Contract-reserved: пока только debug.
+    externalLiftAcceleration: number;
+    // Yaw позы модели — локальный heading Rider Frame и его debug-оси.
+    poseYaw: number;
     jumpK: number;
     doubleJumpK: number;
     jumpMotionK: number;
@@ -196,10 +209,6 @@ export type HeroMotionConfig = {
             post_jump_settle_gap: number;
             decay_curve: Curve4;
             decay_curve_preset: CurvePresetName;
-        };
-        camera: {
-            legacy_jump_signal_enable: boolean;
-            jump_t: number;
         };
         control: {
             camera_vertical_enable: boolean;

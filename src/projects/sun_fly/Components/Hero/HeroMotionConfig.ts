@@ -62,10 +62,6 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
                 decay_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
                 decay_curve_preset: "ease_in_out",
             },
-            camera: {
-                legacy_jump_signal_enable: false,
-                jump_t: 0.18,
-            },
             control: {
                 camera_vertical_enable: false,
                 vertical_deadzone: 0.18,
@@ -343,12 +339,8 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
                 }
             }
         }
-        if (motion.camera && typeof motion.camera === "object") {
-            if (motion.camera.legacy_jump_signal_enable != null) {
-                conf.motion.camera.legacy_jump_signal_enable = motion.camera.legacy_jump_signal_enable === true;
-            }
-            if (motion.camera.jump_t != null) conf.motion.camera.jump_t = Number(motion.camera.jump_t);
-        }
+        // Блок motion.camera удалён: legacy jump-signal мигрирует в камеру
+        // напрямую из raw-сейва (Hero.ts → adoptLegacyJumpSignalConfig).
         if (motion.control && typeof motion.control === "object") {
             const control = motion.control;
             if (control.camera_vertical_enable != null) {
@@ -832,9 +824,6 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.motion.air_support.post_jump_settle_k = clamp01(readNumber(conf.motion.air_support.post_jump_settle_k, 0.85));
     conf.motion.air_support.post_jump_settle_gap = Math.max(0, readNumber(conf.motion.air_support.post_jump_settle_gap, 0.055));
     normalizeCurveConfig(conf.motion.air_support as unknown as Record<string, any>, "decay_curve", "decay_curve_preset", CURVE_PRESETS.ease_in_out);
-    conf.motion.camera = conf.motion.camera ?? createHeroMotionDefaultConfig().motion.camera;
-    conf.motion.camera.legacy_jump_signal_enable = conf.motion.camera.legacy_jump_signal_enable === true;
-    conf.motion.camera.jump_t = Math.max(0.001, readNumber(conf.motion.camera.jump_t, 0.18));
     conf.motion.control = conf.motion.control ?? createHeroMotionDefaultConfig().motion.control;
     conf.motion.control.camera_vertical_enable = conf.motion.control.camera_vertical_enable === true;
     conf.motion.control.vertical_deadzone = clamp01(readNumber(conf.motion.control.vertical_deadzone, 0.18));

@@ -1,9 +1,68 @@
-import { ConfigDescriptionItem, MonitorListItem } from "../../../base/tweakpane/TweakpaneTools";
+import type {
+    ConfigDescriptionItem,
+    DebugLegendItem,
+    MonitorListItem,
+} from "../../../base/tweakpane/TweakpaneTools";
+import { FIELD_DEBUG_COLORS } from "./FieldDebugColors";
+
+export const FIELD_DEBUG_GUI = {
+    folder: "Field Debug",
+    accent: "#ffad66",
+    chunkLayoutFolder: "Chunk Layout",
+} as const;
+
+export const FIELD_DEBUG_CHUNK_LAYOUT_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "surface budget",
+        desc: "Окно чанков, preload и разрешение поверхности, используемые renderer-ом Field Debug.",
+    },
+    {
+        name: "visibility",
+        desc: "Видимость chunk bounds, внутренних sub-chunks и слоёв поверхности для диагностики мира.",
+    },
+    {
+        name: "vector budget",
+        desc: "Независимое окно чанков для сбора и отрисовки векторов Field Debug.",
+    },
+];
+
+export const FIELD_DEBUG_CHUNK_LEGEND: DebugLegendItem[] = [
+    { id: "chunk_bounds", label: "Chunk bounds", description: "Границы активных debug-чанков.", color: FIELD_DEBUG_COLORS.chunkBounds, shape: "line" },
+];
+
+export const FIELD_DEBUG_SURFACE_LEGEND: DebugLegendItem[] = [
+    { id: "surface_up", label: "Upper layer", description: "Слои выше центральной поверхности.", color: FIELD_DEBUG_COLORS.surfaceUp, shape: "area" },
+    { id: "surface_center", label: "Center layer", description: "Центральная поверхность и boundary.", color: FIELD_DEBUG_COLORS.surfaceCenter, shape: "area" },
+    { id: "surface_down", label: "Lower layer", description: "Слои ниже центральной поверхности.", color: FIELD_DEBUG_COLORS.surfaceDown, shape: "area" },
+];
+
+export const FIELD_DEBUG_VECTOR_LEGEND: DebugLegendItem[] = [
+    { id: "gravity", label: "Gravity", description: "Вектор гравитации.", color: FIELD_DEBUG_COLORS.gravity, shape: "line" },
+    { id: "flow", label: "Flow", description: "Поток и движение carrier-поля.", color: FIELD_DEBUG_COLORS.flow, shape: "line" },
+    { id: "hold", label: "Hold", description: "Возврат героя к рабочему слою.", color: FIELD_DEBUG_COLORS.hold, shape: "line" },
+    { id: "drag", label: "Drag", description: "Вязкость и сопротивление среды.", color: FIELD_DEBUG_COLORS.drag, shape: "line" },
+    { id: "boundary", label: "Boundary", description: "Реакция на границу поверхности.", color: FIELD_DEBUG_COLORS.boundary, shape: "line" },
+    { id: "slope", label: "Slope", description: "Касательная сила вдоль рельефа.", color: FIELD_DEBUG_COLORS.slope, shape: "line" },
+    { id: "total", label: "Total", description: "Итоговая сумма debug-векторов.", color: FIELD_DEBUG_COLORS.total, shape: "line" },
+];
+
+export const FIELD_DEBUG_FOCUS_LEGEND: DebugLegendItem[] = [
+    { id: "focus_bounds", label: "Focus sector", description: "Текущий внутренний sector героя.", color: FIELD_DEBUG_COLORS.focusBounds, shape: "volume" },
+    ...FIELD_DEBUG_SURFACE_LEGEND,
+    ...FIELD_DEBUG_VECTOR_LEGEND,
+];
+
+export const FIELD_DEBUG_ROOT_LEGEND: DebugLegendItem[] = [
+    ...FIELD_DEBUG_CHUNK_LEGEND,
+    ...FIELD_DEBUG_SURFACE_LEGEND,
+    ...FIELD_DEBUG_VECTOR_LEGEND,
+];
 
 export const FIELD_DEBUG_ROOT_INFO: ConfigDescriptionItem[] = [
     {
         name: "enable",
         desc: "Включает весь debug carrier поля. При выключении update и world-отрисовка debug должны стоить почти ноль.",
+        legend: FIELD_DEBUG_ROOT_LEGEND,
     },
 ];
 
@@ -19,10 +78,12 @@ export const FIELD_DEBUG_FOCUS_INFO: ConfigDescriptionItem[] = [
     {
         name: "layer / vectors / hero_vecs",
         desc: "Подсвечивает nearby field vectors около героя и добавляет overlay реальных runtime-векторов героя `gravity / slope / boundary / contact / flow`.",
+        legend: [...FIELD_DEBUG_SURFACE_LEGEND, ...FIELD_DEBUG_VECTOR_LEGEND],
     },
     {
         name: "sector_box / vec_thick",
         desc: "Переключает box текущего внутреннего sector-а и управляет толщиной active/result vectors, чтобы текущая ситуация читалась без белого шумного патча.",
+        legend: [FIELD_DEBUG_FOCUS_LEGEND[0]],
     },
     {
         name: "dim",
@@ -75,6 +136,7 @@ export const FIELD_DEBUG_CHUNK_INFO: ConfigDescriptionItem[] = [
     {
         name: "chunk / sub_chunks",
         desc: "Показывает внешний blockfield carrier и его внутреннее деление. Это spatial debug окна, а не сама физика поля.",
+        legend: FIELD_DEBUG_CHUNK_LEGEND,
     },
 ];
 
@@ -90,6 +152,7 @@ export const FIELD_DEBUG_SURFACE_INFO: ConfigDescriptionItem[] = [
     {
         name: "surface",
         desc: "Включает layered surfaces поля. Каждый render chunk строится тем же типом полигональной геометрии, что и `MorphMesh`, но с собственным debug resolution.",
+        legend: FIELD_DEBUG_SURFACE_LEGEND,
     },
     {
         name: "wireframe",
@@ -145,9 +208,11 @@ export const FIELD_DEBUG_VECTOR_INFO: ConfigDescriptionItem[] = [
     {
         name: "gravity / flow / hold / drag",
         desc: "`flow` показывает carrier-flow и ARCADE surface-follow, `hold` показывает возврат к runtime-слою `ride_phi`, `drag` — вязкость среды.",
+        legend: FIELD_DEBUG_VECTOR_LEGEND.slice(0, 4),
     },
     {
         name: "boundary / slope",
         desc: "`boundary` показывает расстояние до поверхности/границы, `slope` — касательную часть гравитации вдоль рельефа.",
+        legend: FIELD_DEBUG_VECTOR_LEGEND.slice(4, 6),
     },
 ];

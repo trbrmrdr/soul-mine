@@ -1,4 +1,18 @@
 import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import {
+    HERO_AIR_SUPPORT_DEBUG_LEGEND,
+    HERO_CAPABILITY_DEBUG_LEGEND,
+    HERO_CRUISE_DEBUG_LEGEND,
+    HERO_DIVE_DEBUG_LEGEND,
+    HERO_INTERACTION_DEBUG_LEGEND,
+    HERO_JUMP_DEBUG_LEGEND,
+    HERO_MOTION_DEBUG_LEGEND,
+    HERO_START_DEBUG_LEGEND,
+} from "./HeroDebugGuiMeta";
+
+export const HERO_MOTION_GUI = {
+    accent: "#38bdf8",
+} as const;
 
 // Статические описания (ⓘ) и monitor-списки для HeroMotionGui.
 // Runtime-биндинги (model, folder, onChange) остаются в HeroMotionGui.ts.
@@ -7,14 +21,17 @@ export const HERO_MOTION_ROOT_INFO: ConfigDescriptionItem[] = [
     {
         name: "debug",
         desc: "Сценовый debug движения включается общей кнопкой `Character motion / D`; локальные кнопки категорий включают общий слой автоматически.",
+        legend: HERO_MOTION_DEBUG_LEGEND,
     },
     {
         name: "colors",
-        desc: "surface #30e3ff, align_h #60a5fa, land/start_h #38bdf8, hero height #3afc78, normal #2f62ff, total #ffffff.",
+        desc: "Цвета surface/capability и итоговых motion-векторов читаются из общей Hero debug legend.",
+        legend: [...HERO_CAPABILITY_DEBUG_LEGEND, ...HERO_MOTION_DEBUG_LEGEND],
     },
     {
         name: "groups",
-        desc: "Start #38bdf8, Cruise cyan/violet/green/white, Air support lime/yellow/red/pink, Jump yellow, Dive orange.",
+        desc: "Группы legend разделяют Start, Cruise, Air support, Jump и Dive без дублирования цветовых литералов в описании.",
+        legend: HERO_MOTION_DEBUG_LEGEND,
     },
 ];
 
@@ -29,7 +46,8 @@ export const HERO_MOTION_CAPABILITY_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "debug colors",
-        desc: "Capability-маркеры: surface #30e3ff, align_h #60a5fa, hero height #3afc78, surface normal #2f62ff.",
+        desc: "Capability-маркеры показывают surface, align height, высоту героя и нормаль поверхности.",
+        legend: HERO_CAPABILITY_DEBUG_LEGEND,
     },
 ];
 
@@ -106,7 +124,8 @@ export const HERO_MOTION_START_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "debug colors",
-        desc: "Start vector #38bdf8 виден во время start-фазы; land/start_h marker #38bdf8 показывает высоту старта/посадки над поверхностью.",
+        desc: "Start vector виден во время start-фазы; start height показывает высоту старта/посадки над поверхностью.",
+        legend: HERO_START_DEBUG_LEGEND,
     },
 ];
 
@@ -153,7 +172,8 @@ export const HERO_MOTION_CRUISE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "debug colors",
-        desc: "Cruise: input_target #35b3ff, flow #b744ff, input #30e3ff, inertia #3afc78, applied #00f5b8, effective #00ffd5, env #7dd3fc, total #ffffff.",
+        desc: "Cruise legend различает target, flow, input, inertia, applied, effective, environment и total.",
+        legend: HERO_CRUISE_DEBUG_LEGEND,
     },
 ];
 
@@ -222,6 +242,11 @@ export const HERO_MOTION_AIR_SUPPORT_INFO: ConfigDescriptionItem[] = [
     {
         name: "grace_t / decay_t",
         desc: "После отпускания движения герой ещё держится grace_t, затем поддержка линейно уходит за decay_t. Нелинейная decay_curve вынесена в Legacy decay curve.",
+    },
+    {
+        name: "debug colors",
+        desc: "Air support legend показывает support, lift, gravity и drag как отдельные силы.",
+        legend: HERO_AIR_SUPPORT_DEBUG_LEGEND,
     },
 ];
 
@@ -505,7 +530,8 @@ export const HERO_MOTION_JUMP_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "debug colors",
-        desc: "Jump: jump #ffd047. Камерное сглаживание jump-сигнала теперь находится в `Camera / Jump grip / Signal`.",
+        desc: "Jump legend разделяет фактический impulse и внешний jump signal. Камерное сглаживание сигнала находится в Camera.",
+        legend: HERO_JUMP_DEBUG_LEGEND,
     },
 ];
 
@@ -530,7 +556,8 @@ export const HERO_MOTION_DIVE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "debug colors",
-        desc: "Dive vector #ff8a2b.",
+        desc: "Dive vector показывает применяемое ускорение управляемого падения.",
+        legend: HERO_DIVE_DEBUG_LEGEND,
     },
 ];
 
@@ -566,7 +593,8 @@ export const HERO_MOTION_INTERACTION_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "debug colors",
-        desc: "Interaction point and line #ffd047.",
+        desc: "Interaction point и линия показывают точку контакта героя с поверхностью.",
+        legend: HERO_INTERACTION_DEBUG_LEGEND,
     },
 ];
 

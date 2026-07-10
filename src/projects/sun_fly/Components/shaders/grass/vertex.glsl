@@ -1,6 +1,7 @@
 precision highp float;
 uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
+uniform mat4 modelMatrix;
 attribute vec3 position;
 attribute vec3 offset;
 attribute vec4 regionRect;
@@ -20,6 +21,7 @@ varying float vInteractionStrength;
 uniform vec4 uColor;
 uniform vec2 uFlowOffset;
 uniform vec2 uInteractionRootOffset;
+uniform float uGrassTileSize;
 uniform vec2 uInteractionWindowCenter;
 uniform float uGrassWindowSize;
 uniform sampler2D uInteractionMap;
@@ -32,7 +34,10 @@ uniform float uInteractionDebugMix;
 uniform float uInteractionDebugTrailOnly;
 uniform float uInteractionWindowSize;
 uniform float uCenterHalf;
+uniform float uMidHalf;
 uniform float uBorderBlend;
+uniform float uLodTransitionBlend;
+uniform float uLodExperimental;
 uniform float uAnimationDuration;
 uniform float uAnimationPause;
 uniform float uAnimationSoftness;
@@ -47,11 +52,6 @@ uniform float uTest_1/* =0.5 */;
 uniform float uTest_2/* =1.2 */;
 uniform float uTest_3/* =0.44 */;
 uniform float uWindWaveScale;
-
-// PER_CHUNK (Phase 3): смещение чанка в field-координатах относительно якоря
-// группы травы и fade чанка (0..1). В legacy-режиме не используются.
-uniform vec2 uChunkOffset;
-uniform float uChunkFade;
 
 const float PI = 3.14159265358979323846;
 
@@ -156,13 +156,19 @@ void main() {
     vWindGlow = vec2(0.0);
 
     float grassWindowSize = max(1.0, uGrassWindowSize);
-#ifdef PER_CHUNK
-    // Чанковый режим: корни статичны в field-space, wrap не нужен —
-    // бесконечность обеспечивает стриминг чанков. rootOffset — field-координаты
-    // относительно якоря группы (для высоты/ветра/interaction), а размещение
-    // вершины идёт в chunk-local координатах (см. d_pos ниже).
-    vec2 rootOffset = offset.xz + uChunkOffset;
-    vec2 tOffset = rootOffset;
+#ifdef CAMERA_TILE
+    // Плитки стоят на месте вокруг carrier-центра, а корни едут вместе с
+    // WorldField и wrap-аются внутри каждой плитки. Поэтому полёт меняет только
+    // координаты корней, но никогда не создаёт и не пересаживает chunk-меши.
+    // Смещение плитки читается из built-in modelMatrix: shared per-draw uniform
+    // заставлял соседние draw повторять height/trail текстуру первого меша.
+    vec2 tileOffset = modelMatrix[3].xz - uDpos.xz;
+    vec2 tileLocalRoot = sm_path(
+        offset.xz + uInteractionRootOffset,
+        vec2(max(0.25, uGrassTileSize) * 0.5)
+    );
+    vec2 rootOffset = tileLocalRoot + tileOffset;
+    vec2 tOffset = rootOffset + (uFlowOffset - uInteractionRootOffset);
 #else
     // Flow transport of grass roots (keeps count fixed and gives endless motion).
     vec2 regionCenter = regionRect.xy;
@@ -177,7 +183,6 @@ void main() {
     vec2 pulsePos = sm_path(tOffset, vec2(grassWindowSize * 0.5));
 
     float tTime = time * uTest_1;
-#ifndef GRASS_LOD_MINIMAL
     float pulseDuration = max(0.1, uAnimationDuration);
     float pulsePause = max(0.0, uAnimationPause);
     float pulseCycleDuration = max(0.1, pulseDuration * 2.0 + pulsePause);
@@ -227,7 +232,6 @@ void main() {
     vAnimationPulse =
         fillPhase * fillState +
         clearPhase * clearState;
-#endif
     // Get wind data from simplex noise
     float windWaveSize = grassWindowSize * max(0.02, uWindWaveScale);
     vec2 windUv = vec2(
@@ -237,7 +241,6 @@ void main() {
     float windSample = snoise(windUv);
     float noise = uTest_2 - windSample;
 
-#ifndef GRASS_LOD_MINIMAL
     if(uWindGlowEnabled > 0.5) {
         float windSamplePast = snoise(windUv - vec2(max(0.001, uWindGlowEcho)));
         float noisePast = uTest_2 - windSamplePast;
@@ -249,7 +252,6 @@ void main() {
         float upGlow = smoothstep(glowThreshold, glowThreshold + glowSoftness, -bendVelocity);
         vWindGlow = vec2(downGlow, upGlow) * tipMask;
     }
-#endif
 
     // Define the direction of an unbent blade of grass rotated around the Y axis
     vec4 direction = vec4(0.0, halfRootAngleSin, 0.0, halfRootAngleCos);
@@ -258,18 +260,25 @@ void main() {
     // Using the relative location of the vertex along the Y axis as the weight, we get a smooth bend
     direction = slerp(direction, orientation, frc);
 
-    // Переходная полоса высоты вокруг границы центральной зоны:
-    // ступень плотности между ch_size_c и внешним кольцом превращается в пологий склон,
-    // а wrap-попинг травинок на этой линии происходит в зоне укороченной травы.
-    float borderDist = abs(max(abs(rootOffset.x), abs(rootOffset.y)) - uCenterHalf);
-    float borderHeightK = uBorderBlend > 0.0001
-        ? mix(0.35, 1.0, smoothstep(0.0, uBorderBlend, borderDist))
+    // Legacy сглаживает Center -> Outer. Experimental использует одну и ту же
+    // управляемую ширину на обеих реальных границах Near -> Mid и Mid -> Far.
+    float rootRadius = max(abs(rootOffset.x), abs(rootOffset.y));
+    float fullHalf = grassWindowSize * 0.5;
+    float borderWidth = uBorderBlend;
+    float borderDist = abs(rootRadius - uCenterHalf);
+    if (uLodExperimental > 0.5) {
+        borderWidth = uLodTransitionBlend;
+        borderDist = 1e8;
+        if (uCenterHalf < fullHalf - 0.0001) {
+            borderDist = abs(rootRadius - uCenterHalf);
+        }
+        if (uMidHalf > uCenterHalf + 0.0001 && uMidHalf < fullHalf - 0.0001) {
+            borderDist = min(borderDist, abs(rootRadius - uMidHalf));
+        }
+    }
+    float borderHeightK = borderWidth > 0.0001 && borderDist < 1e7
+        ? mix(0.35, 1.0, smoothstep(0.0, borderWidth, borderDist))
         : 1.0;
-#ifdef PER_CHUNK
-    // Fade чанка через высоту лезвий — появление/уход без alpha и без мигания.
-    borderHeightK *= mix(0.12, 1.0, clamp(uChunkFade, 0.0, 1.0));
-#endif
-
     vec3 bladeLocal = vec3(position.x, (position.y + position.y * stretch) * borderHeightK, position.z);
     vec3 restPosition = rotateVectorByQuaternion(bladeLocal, direction);
 
@@ -279,7 +288,6 @@ void main() {
     vec3 trailPosition = restPosition;
     vec3 finalBladePosition = windPosition;
 
-#ifndef GRASS_LOD_NO_INTERACTION
     if(uInteractionEnabled > 0.5) {
         float interactionWindowSize = max(grassWindowSize, uInteractionWindowSize);
         vec2 interactionLocal = rootOffset - uInteractionWindowCenter;
@@ -352,13 +360,12 @@ void main() {
             interactionPoseMix
         );
     }
-#endif
 
 //_____position
-#ifdef PER_CHUNK
-    // Размещение в chunk-local координатах: смещение чанка задаёт mesh.position,
-    // поэтому bounding volume меша статичен и нативный frustum culling работает.
-    vec3 d_pos = vec3(offset.x, 0., offset.z)
+#ifdef CAMERA_TILE
+    // Размещение остаётся tile-local; mesh.position задаёт постоянный сектор.
+    // Корни могут течь внутри сектора без изменения его bounding volume.
+    vec3 d_pos = vec3(tileLocalRoot.x, 0., tileLocalRoot.y)
                 + finalBladePosition ;
 #else
     vec3 d_pos = vec3(rootOffset.x, 0., rootOffset.y)

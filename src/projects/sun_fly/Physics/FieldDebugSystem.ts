@@ -1,18 +1,25 @@
 import { Group, Vector2, Vector3 } from "three";
 import { FolderApi } from "tweakpane";
 
-import { addConfigDebugToggle, addConfigDescriptionList } from "../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton, addLabeledSectionBlade } from "../../../base/tweakpane/TweakpaneTools";
 import { WorldField } from "../Components/WorldField/WorldField";
-import { FieldDebugConfig, createFieldDebugConfig, normalizeFieldDebugConfig, saveFieldDebugConfig } from "./FieldDebugConfig";
+import { FieldDebugConfig, createFieldDebugConfig, createFieldDebugDefaults, normalizeFieldDebugConfig, saveFieldDebugConfig } from "./FieldDebugConfig";
 import { computeFieldLayerOffset, computeFieldLayerStep } from "./FieldDebugLayerMath";
 import {
     FIELD_DEBUG_CHUNK_INFO,
+    FIELD_DEBUG_CHUNK_LAYOUT_INFO,
+    FIELD_DEBUG_CHUNK_LEGEND,
     FIELD_DEBUG_CHUNK_MONITORS,
     FIELD_DEBUG_FOCUS_INFO,
+    FIELD_DEBUG_FOCUS_LEGEND,
     FIELD_DEBUG_FOCUS_MONITORS,
+    FIELD_DEBUG_GUI,
     FIELD_DEBUG_ROOT_INFO,
+    FIELD_DEBUG_ROOT_LEGEND,
     FIELD_DEBUG_SURFACE_INFO,
+    FIELD_DEBUG_SURFACE_LEGEND,
     FIELD_DEBUG_VECTOR_INFO,
+    FIELD_DEBUG_VECTOR_LEGEND,
 } from "./FieldDebugGuiMeta";
 import { options } from "../options";
 import { FieldDebugLayout } from "./FieldDebugLayout";
@@ -105,6 +112,7 @@ export class FieldDebugSystem extends Group {
         support_w: 0,
     };
     private _folder: FolderApi | null = null;
+    private _chunkLayoutGuiFolder: FolderApi | null = null;
     private readonly _profileProvider: () => FieldProfile | null | undefined;
     private readonly _focusProvider: () => HeroFieldDebugFocusState | null | undefined;
     private readonly _anchorProvider: () => Vector3 | null | undefined;
@@ -129,16 +137,78 @@ export class FieldDebugSystem extends Group {
         this.add(this._surfaceRenderer, this._vectorRenderer);
     }
 
+    applyChunkGuiConfig() {
+        normalizeFieldDebugConfig(this.worldField, this.config);
+        saveFieldDebugConfig(this.worldField, this.config);
+        (options.gui as any)?.refresh?.();
+    }
+
+    get chunkLayoutGuiFolder() {
+        return this._chunkLayoutGuiFolder;
+    }
+
+    addChunkLayoutGui(folder: FolderApi) {
+        const onChange = () => this.applyChunkGuiConfig();
+        addConfigDescriptionList({
+            folder,
+            expanded: false,
+            items: FIELD_DEBUG_CHUNK_LAYOUT_INFO,
+        });
+        addConfigResetButton({
+            folder,
+            target: this.config as unknown as Record<string, any>,
+            getDefaults: () => {
+                const defaults = createFieldDebugDefaults(this.worldField);
+                return {
+                    render_chunk_window: defaults.render_chunk_window,
+                    render_chunk_resolution: defaults.render_chunk_resolution,
+                    render_chunk_padding: defaults.render_chunk_padding,
+                    show_chunk_bounds: defaults.show_chunk_bounds,
+                    show_sub_chunks: defaults.show_sub_chunks,
+                    show_surface_layers: defaults.show_surface_layers,
+                    vector_chunk_window: defaults.vector_chunk_window,
+                };
+            },
+            tooltip: "Reset Field Debug Chunk Layout",
+            onReset: onChange,
+        });
+        addLabeledSectionBlade({ folder, title: "Surface budget", accent: FIELD_DEBUG_GUI.accent });
+        folder.addInput(this.config, "render_chunk_window", { label: "surface window", min: 1, max: 31, step: 2 }).on("change", onChange);
+        folder.addInput(this.config, "render_chunk_resolution", { label: "surface resolution", min: 2, max: 256, step: 1 }).on("change", onChange);
+        folder.addInput(this.config, "render_chunk_padding", { label: "debug preload", min: 0, max: 8, step: 1 }).on("change", onChange);
+
+        addLabeledSectionBlade({ folder, title: "Visibility", accent: FIELD_DEBUG_GUI.accent });
+        folder.addInput(this.config, "show_chunk_bounds", { label: "chunk bounds" }).on("change", onChange);
+        folder.addInput(this.config, "show_sub_chunks", { label: "sub-chunks" }).on("change", onChange);
+        folder.addInput(this.config, "show_surface_layers", { label: "surface layers" }).on("change", onChange);
+
+        addLabeledSectionBlade({ folder, title: "Vector budget", accent: FIELD_DEBUG_GUI.accent });
+        folder.addInput(this.config, "vector_chunk_window", { label: "vector window", min: 1, max: 15, step: 2 }).on("change", onChange);
+        return folder;
+    }
+
     initGUI() {
         if (this._folder) return this._folder;
 
         const folder = this._folder = options.gui.addFolder({
-            title: "Field debug",
+            title: FIELD_DEBUG_GUI.folder,
             expanded: false,
         });
-        const onChange = () => {
-            normalizeFieldDebugConfig(this.worldField, this.config);
-            saveFieldDebugConfig(this.worldField, this.config);
+        const onChange = () => this.applyChunkGuiConfig();
+        const addReset = (targetFolder: FolderApi, keys: readonly (keyof FieldDebugConfig)[], tooltip: string) => {
+            addConfigResetButton({
+                folder: targetFolder,
+                target: this.config as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const defaults = createFieldDebugDefaults(this.worldField);
+                    return keys.reduce<Record<string, any>>((result, key) => {
+                        result[key] = defaults[key];
+                        return result;
+                    }, {});
+                },
+                tooltip,
+                onReset: onChange,
+            });
         };
 
         folder.addInput(this.config, "enable", { label: "enable" }).on("change", onChange);
@@ -153,8 +223,22 @@ export class FieldDebugSystem extends Group {
             key: "enable",
             title: "D",
             tooltip: "Field debug root",
+            legend: FIELD_DEBUG_ROOT_LEGEND,
             onChange,
         });
+        addConfigResetButton({
+            folder,
+            target: this.config as unknown as Record<string, any>,
+            getDefaults: () => createFieldDebugDefaults(this.worldField) as unknown as Record<string, any>,
+            tooltip: "Reset Field Debug",
+            onReset: onChange,
+        });
+
+        const chunkLayoutFolder = this._chunkLayoutGuiFolder = folder.addFolder({
+            title: FIELD_DEBUG_GUI.chunkLayoutFolder,
+            expanded: false,
+        });
+        this.addChunkLayoutGui(chunkLayoutFolder);
 
         const focusFolder = folder.addFolder({
             title: "Focus",
@@ -189,8 +273,14 @@ export class FieldDebugSystem extends Group {
             key: "focus_enable",
             title: "D",
             tooltip: "Field focus debug",
+            legend: FIELD_DEBUG_FOCUS_LEGEND,
             onChange,
         });
+        addReset(
+            focusFolder,
+            ["focus_enable", "focus_layer", "focus_vectors", "focus_hero_vectors", "focus_sector_box", "focus_dim", "focus_fade_t", "focus_surface_opacity", "focus_surface_radius", "focus_vector_radius", "focus_vector_thickness"],
+            "Reset Field focus debug",
+        );
 
         const chunkFolder = folder.addFolder({
             title: "Chunk",
@@ -201,20 +291,6 @@ export class FieldDebugSystem extends Group {
             readonly: true,
             format: (v: number) => Number(v || 0).toFixed(3),
         });
-        chunkFolder.addInput(this.config, "render_chunk_window", {
-            label: "mesh_chunks",
-            min: 1,
-            max: 31,
-            step: 2,
-        }).on("change", onChange);
-        chunkFolder.addInput(this.config, "render_chunk_padding", {
-            label: "preload",
-            min: 0,
-            max: 8,
-            step: 1,
-        }).on("change", onChange);
-        chunkFolder.addInput(this.config, "show_chunk_bounds", { label: "chunk" }).on("change", onChange);
-        chunkFolder.addInput(this.config, "show_sub_chunks", { label: "sub_chunks" }).on("change", onChange);
         addConfigDescriptionList({
             folder: chunkFolder,
             expanded: false,
@@ -228,6 +304,7 @@ export class FieldDebugSystem extends Group {
             key: "show_chunk_bounds",
             title: "D",
             tooltip: "Field chunk bounds debug",
+            legend: FIELD_DEBUG_CHUNK_LEGEND,
             onChange,
         });
 
@@ -235,13 +312,6 @@ export class FieldDebugSystem extends Group {
             title: "Surface",
             expanded: false,
         });
-        surfaceFolder.addInput(this.config, "show_surface_layers", { label: "surface" }).on("change", onChange);
-        surfaceFolder.addInput(this.config, "render_chunk_resolution", {
-            label: "chunk_res",
-            min: 2,
-            max: 256,
-            step: 1,
-        }).on("change", onChange);
         surfaceFolder.addInput(this.config, "surface_wireframe", { label: "wireframe" }).on("change", onChange);
         surfaceFolder.addInput(this.config, "surface_layer_count", { label: "layers", min: 1, max: 12, step: 1 }).on("change", onChange);
         surfaceFolder.addMonitor(this._surfaceRuntime, "near_h", {
@@ -277,15 +347,20 @@ export class FieldDebugSystem extends Group {
             key: "show_surface_layers",
             title: "D",
             tooltip: "Field surface layers debug",
+            legend: FIELD_DEBUG_SURFACE_LEGEND,
             onChange,
         });
+        addReset(
+            surfaceFolder,
+            ["surface_wireframe", "surface_layer_count", "field_extent_mul", "surface_opacity"],
+            "Reset Field surface debug",
+        );
 
         const vectorFolder = folder.addFolder({
             title: "Vectors",
             expanded: false,
         });
         vectorFolder.addInput(this.config, "sample_resolution", { label: "sample_res", min: 1, max: 32, step: 1 }).on("change", onChange);
-        vectorFolder.addInput(this.config, "vector_chunk_window", { label: "vector_chunks", min: 1, max: 15, step: 2 }).on("change", onChange);
         vectorFolder.addInput(this.config, "vector_scale", { label: "vec_scale", min: 0, max: 4, step: 0.001 }).on("change", onChange);
         vectorFolder.addInput(this.config, "vector_band", { label: "vec_band", min: 0, max: 10, step: 0.01 }).on("change", onChange);
         vectorFolder.addInput(this.config, "show_nodes", { label: "nodes" }).on("change", onChange);
@@ -307,8 +382,14 @@ export class FieldDebugSystem extends Group {
             key: "show_nodes",
             title: "D",
             tooltip: "Field vector nodes debug",
+            legend: FIELD_DEBUG_VECTOR_LEGEND,
             onChange,
         });
+        addReset(
+            vectorFolder,
+            ["sample_resolution", "vector_scale", "vector_band", "show_nodes", "point_size", "show_gravity", "show_flow", "show_hold", "show_drag", "show_boundary", "show_slope"],
+            "Reset Field vectors debug",
+        );
 
         return folder;
     }

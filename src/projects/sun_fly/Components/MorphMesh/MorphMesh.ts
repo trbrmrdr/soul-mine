@@ -1,20 +1,43 @@
 import { Camera, Color, Mesh, ShaderMaterial, Vector2, Vector3 } from "three";
 import * as THREE from 'three';
+import { FolderApi } from "tweakpane";
 
 import { normalizeMorphMeshSurfaceConfig, windowModeToSize } from "../../config";
-import { addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
+import {
+    addConfigDebugToggle,
+    addConfigDescriptionList,
+    addConfigResetButton,
+    addLabeledSectionBlade,
+} from "../../../../base/tweakpane/TweakpaneTools";
 import { monkeyPatch } from "../../../../helper/ShaderHelpers";
 import options from "../../options";
 import { WorldField } from "../WorldField/WorldField";
-import { perfMonitor } from "../PerfMonitor";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 import { CustomPlaneGeometry, type CustomPlaneTransitionEdge } from "./CustomPlaneGeometry";
+import { MorphMeshLodDebug } from "./MorphMeshLodDebug";
+import {
+    constrainMorphMeshLodResolution,
+    constrainMorphMeshLodWindow,
+    createMorphMeshLodConfig,
+    createMorphMeshLodLayout,
+    getMorphMeshMidWindowDefault,
+    getMorphMeshLodBand,
+    getMorphMeshLodTransition,
+    normalizeMorphMeshLodConfig,
+    type MorphMeshLodBand,
+    type MorphMeshLodLayout,
+    type MorphMeshLodResolutionKey,
+    type MorphMeshLodWindowKey,
+} from "./MorphMeshLodConfig";
 import {
     MORPH_MESH_DISPLAY_INFO,
+    MORPH_MESH_GUI,
+    MORPH_MESH_LOD_LEGEND,
     MORPH_MESH_MATERIAL_INFO,
     MORPH_MESH_ROOT_INFO,
     MORPH_MESH_SHADER_DETAIL_INFO,
-    MORPH_MESH_SIZE_INFO,
+    MORPH_MESH_SURFACE_LAYOUT_INFO,
+    MORPH_MESH_SURFACE_LAYOUT_MONITORS,
     MORPH_MESH_WORLD_FIELD_INFO,
 } from "./MorphMeshGuiMeta";
 
@@ -26,7 +49,6 @@ export class MorphMesh extends THREE.Group {
         return (this.mesh?.material as ShaderMaterial) ?? (this._surfaceMaterials[0] as ShaderMaterial);
     }
 
-    boxDebug: Mesh | null = null
     readonly worldField: WorldField
 
     dPosMap_time: THREE.Vector2
@@ -42,10 +64,25 @@ export class MorphMesh extends THREE.Group {
     private _lastSurfaceWindowMode: number | null = null
     private _materialConfigDirty = true
     private _lastMaterialConfigKey = ""
+    private _guiFolder: FolderApi | null = null
+    private _surfaceLayoutGuiFolder: FolderApi | null = null
+    private readonly _surfaceLayoutModeSyncers = new Set<() => void>()
+    private _lodDebug: MorphMeshLodDebug | null = null
+    private readonly _surfaceFrustum = new THREE.Frustum()
+    private readonly _surfaceProjectionView = new THREE.Matrix4()
+    private readonly _surfaceWorldSphere = new THREE.Sphere()
+    private readonly _surfaceLayoutRuntime = {
+        mode: "Center / Outer",
+        chunk_size: 0,
+        near_width: 0,
+        mid_width: 0,
+        far_width: 0,
+    }
 
     config = {
         enable: true,
         surface: normalizeMorphMeshSurfaceConfig(null),
+        lod: createMorphMeshLodConfig(normalizeMorphMeshSurfaceConfig(null)),
         shaderMat: {
             dTime: -1,
             display: "flat" as MorphMeshSurfaceDisplayMode,
@@ -74,6 +111,7 @@ export class MorphMesh extends THREE.Group {
 
      saveConfig() {
         this._normalizeSurfaceConfigInPlace();
+        this._normalizeLodConfigInPlace();
         this._normalizeShaderConfigInPlace();
         options.Set('morphMesh_config', this.config);
     }
@@ -85,7 +123,17 @@ export class MorphMesh extends THREE.Group {
     }
 
     private _normalizeSurfaceConfigInPlace(surface = this.config.surface) {
-        Object.assign(this.config.surface, normalizeMorphMeshSurfaceConfig(surface));
+        const next = normalizeMorphMeshSurfaceConfig(surface);
+        next.ch_size_c = Math.min(next.ch_size_c, next.ch_size);
+        Object.assign(this.config.surface, next);
+    }
+
+    private _normalizeLodConfigInPlace(lod = this.config.lod) {
+        const next = normalizeMorphMeshLodConfig(lod, this.config.surface);
+        const debug = this.config.lod.debug;
+        Object.assign(this.config.lod, next);
+        Object.assign(debug, next.debug);
+        this.config.lod.debug = debug;
     }
 
     private _normalizeShaderConfigInPlace() {
@@ -110,11 +158,49 @@ export class MorphMesh extends THREE.Group {
         return this.config.shaderMat.opacity;
     }
 
-    private _applyStoredConfigInPlace(storedConfig: any) {
+    private _shouldBuildSurfaceMeshes() {
+        return this.config.enable
+            && this._getSurfaceDisplayMode() !== "hidden"
+            && this._getSurfaceOpacity() > 0;
+    }
+
+    private _applyStoredConfigInPlace(storedConfig: any, rawStoredConfig: any = storedConfig) {
         if (!storedConfig || typeof storedConfig !== 'object') return;
 
         this.config.enable = storedConfig.enable ?? this.config.enable;
+        const storedLod = rawStoredConfig?.lod && typeof rawStoredConfig.lod === "object"
+            ? rawStoredConfig.lod
+            : null;
         this._normalizeSurfaceConfigInPlace(storedConfig.surface);
+
+        let lodForMigration = storedLod
+            ? {
+                ...storedLod,
+                near_window: storedLod.near_window ?? this.config.surface.ch_size_c,
+                far_window: storedLod.far_window ?? this.config.surface.ch_size,
+                near_resolution: storedLod.near_resolution ?? this.config.surface.centerResolution,
+                far_resolution: storedLod.far_resolution ?? this.config.surface.outerResolution,
+            }
+            : null;
+        if (storedLod) {
+            const oldNearWindow = Number(lodForMigration?.near_window);
+            const oldMidWindow = Number(storedLod.mid_window);
+            const oldFarWindow = Number(lodForMigration?.far_window);
+            const hasCollapsedFirstIterationMid = storedLod.schema_version !== 3
+                && Number.isFinite(oldNearWindow)
+                && Number.isFinite(oldMidWindow)
+                && Number.isFinite(oldFarWindow)
+                && oldMidWindow <= oldNearWindow
+                && oldFarWindow > oldNearWindow;
+
+            if (hasCollapsedFirstIterationMid) {
+                lodForMigration = {
+                    ...lodForMigration,
+                    mid_window: getMorphMeshMidWindowDefault(oldNearWindow, oldFarWindow),
+                };
+            }
+        }
+        this._normalizeLodConfigInPlace(lodForMigration);
 
         const nextShaderConfig = storedConfig.shaderMat ?? {};
         const speed = this.config.shaderMat.speed;
@@ -137,27 +223,18 @@ export class MorphMesh extends THREE.Group {
         this.fieldOffset = this.worldField.fieldOffset;
         this.dPosMap_time = this.worldField.dPosMapTime;
 
+        const rawStoredConfig = options.Get('morphMesh_config', null);
         const storedConfig = options.Read('morphMesh_config', this.config, true);
-        this._applyStoredConfigInPlace(storedConfig);
+        this._applyStoredConfigInPlace(storedConfig, rawStoredConfig);
         this._normalizeSurfaceConfigInPlace();
-        this._warnIfWorldFieldWindowTooSmall();
+        this._normalizeLodConfigInPlace();
+        this._syncSurfaceLayoutRuntime();
 
         this.position.x = this._getMainChunkSize() * 0.3;
-        if (this.config.enable) {
+        if (this._shouldBuildSurfaceMeshes()) {
             this._rebuildSurfaceMeshes(true);
             this._applyShaderConfigToMaterials();
         }
-
-        this.boxDebug = new Mesh(
-            new THREE.BoxGeometry(2, 2, 2),
-            new THREE.MeshStandardMaterial({ color: "#ff4500" })
-        );
-        this.boxDebug.castShadow = true;
-        this.boxDebug.position.set(-20, 0, 0);
-        //@ts-ignore
-        this.boxDebug.avail = true;
-        this.boxDebug.visible = false;
-        this.add(this.boxDebug);
 
         if (this.config.enable) {
             this.syncFieldState();
@@ -171,15 +248,21 @@ export class MorphMesh extends THREE.Group {
         return Math.max(1, Number(this.worldField.chunkConfig.chunkSize) || 1);
     }
 
+    private _getActiveSurfaceWindowMode() {
+        return this.config.lod.enabled
+            ? this.config.lod.far_window
+            : this.config.surface.ch_size;
+    }
+
     private _getRecommendedWorldWindowMode() {
-        const surfaceWindow = windowModeToSize(this.config.surface.ch_size);
+        const surfaceWindow = windowModeToSize(this._getActiveSurfaceWindowMode());
         // Рекомендация только для диагностики.
         // Автоматически менять размер окна мира нельзя: глобальная чанковая схема уже стабильна.
         return surfaceWindow + 2;
     }
 
     private _warnIfWorldFieldWindowTooSmall() {
-        const surfaceWindow = windowModeToSize(this.config.surface.ch_size);
+        const surfaceWindow = windowModeToSize(this._getActiveSurfaceWindowMode());
         const worldWindow = windowModeToSize(this.worldField.chunkConfig.ch_size);
         const recommendedWindow = this._getRecommendedWorldWindowMode();
 
@@ -196,7 +279,7 @@ export class MorphMesh extends THREE.Group {
     }
 
     private _getRenderWindowSize() {
-        const wanted = windowModeToSize(this.config.surface.ch_size);
+        const wanted = windowModeToSize(this._getActiveSurfaceWindowMode());
         const available = windowModeToSize(this.worldField.chunkConfig.ch_size);
         return Math.max(1, Math.min(wanted, available));
     }
@@ -205,6 +288,49 @@ export class MorphMesh extends THREE.Group {
         const wanted = windowModeToSize(this.config.surface.ch_size_c);
         const available = this._getRenderWindowSize();
         return Math.max(1, Math.min(wanted, available));
+    }
+
+    private _getExperimentalLodLayout(): MorphMeshLodLayout {
+        this._normalizeLodConfigInPlace();
+        return createMorphMeshLodLayout(
+            this.config.lod,
+            windowModeToSize(this.worldField.chunkConfig.ch_size),
+        );
+    }
+
+    private _getActiveDebugLodLayout(): MorphMeshLodLayout {
+        if (this.config.lod.enabled) return this._getExperimentalLodLayout();
+        return createMorphMeshLodLayout(
+            {
+                ...this.config.lod,
+                near_window: this.config.surface.ch_size_c,
+                mid_window: this.config.surface.ch_size_c,
+                far_window: this.config.surface.ch_size,
+                near_resolution: this.config.surface.centerResolution,
+                mid_resolution: this.config.surface.outerResolution,
+                far_resolution: this.config.surface.outerResolution,
+            },
+            windowModeToSize(this.worldField.chunkConfig.ch_size),
+        );
+    }
+
+    private _syncSurfaceLayoutRuntime() {
+        const chunkSize = this._getMainChunkSize();
+        const layout = this._getActiveDebugLodLayout();
+        this._surfaceLayoutRuntime.mode = this.config.lod.enabled ? "Near / Mid / Far" : "Center / Outer";
+        this._surfaceLayoutRuntime.chunk_size = chunkSize;
+        this._surfaceLayoutRuntime.near_width = layout.nearWindow * chunkSize;
+        this._surfaceLayoutRuntime.mid_width = this.config.lod.enabled ? layout.midWindow * chunkSize : 0;
+        this._surfaceLayoutRuntime.far_width = layout.farWindow * chunkSize;
+    }
+
+    get surfaceLayoutGuiFolder() {
+        return this._surfaceLayoutGuiFolder;
+    }
+
+    get surfaceLayoutRuntime() {
+        this._syncSurfaceLayoutRuntime();
+        return this._surfaceLayoutRuntime;
     }
 
     private _isCenterSector(x: number, z: number, centerRadius: number) {
@@ -228,7 +354,18 @@ export class MorphMesh extends THREE.Group {
     }
 
     private _getSurfaceStateKey() {
+        this._normalizeLodConfigInPlace();
+        if (this.config.lod.enabled) {
+            const layout = this._getExperimentalLodLayout();
+            return [
+                "near_mid_far",
+                this._getMainChunkSize().toFixed(6),
+                layout.stateKey,
+            ].join("|");
+        }
+
         return [
+            "center_outer",
             this._getMainChunkSize().toFixed(6),
             this._getRenderWindowSize(),
             this._getCenterWindowSize(),
@@ -258,6 +395,7 @@ export class MorphMesh extends THREE.Group {
 
     releaseSurfaceResources() {
         this._disposeSurfaceMeshes();
+        this._lodDebug?.hide();
         this.worldField.disposeSurfaceTexture();
         this._lastChunkSize = -1;
         this._lastChunkWindowMode = null;
@@ -268,6 +406,7 @@ export class MorphMesh extends THREE.Group {
         this.config.enable = value === true;
         if (!this.config.enable) {
             this._setMeshesVisible(false);
+            this._lodDebug?.hide();
             this.releaseSurfaceResources();
             this._syncWorldFieldState();
             return;
@@ -275,51 +414,108 @@ export class MorphMesh extends THREE.Group {
 
         this._surfaceDirty = true;
         this._ensureSurfaceLayout();
-        this._applyShaderConfigToMaterials(true);
+        if (this._surfaceMaterials.length > 0) {
+            this._applyShaderConfigToMaterials(true);
+        }
         this.syncFieldState();
+    }
+
+    private _appendSurfaceSector({
+        x,
+        z,
+        chunkSize,
+        resolution,
+        denseResolution,
+        transitionEdge,
+        band,
+        experimental,
+    }: {
+        x: number;
+        z: number;
+        chunkSize: number;
+        resolution: number;
+        denseResolution?: number;
+        transitionEdge?: CustomPlaneTransitionEdge | null;
+        band: MorphMeshLodBand;
+        experimental: boolean;
+    }) {
+        const fieldOffset = new Vector2(x * chunkSize, z * chunkSize);
+        const geometry = new CustomPlaneGeometry({
+            chunkSize,
+            resolution,
+            denseResolution,
+            transitionEdge,
+        });
+        const material = this._createSurfaceMaterial(geometry.normalStep.clone(), fieldOffset);
+        const sectorMesh = new Mesh(geometry, material);
+        sectorMesh.position.set(fieldOffset.x, 0, fieldOffset.y);
+        sectorMesh.visible = this.config.enable && this._getSurfaceDisplayMode() !== "hidden" && this._getSurfaceOpacity() > 0;
+        sectorMesh.frustumCulled = true;
+        sectorMesh.userData.morphLodBand = band;
+        sectorMesh.userData.morphLodExperimental = experimental;
+
+        this._surfaceMeshes.push(sectorMesh);
+        this._surfaceMaterials.push(material);
+        this.add(sectorMesh);
+        if (band === "near") {
+            this.mesh = sectorMesh;
+        }
     }
 
     private _rebuildSurfaceMeshes(force = false) {
         this._normalizeSurfaceConfigInPlace();
+        this._normalizeLodConfigInPlace();
         const nextStateKey = this._getSurfaceStateKey();
         if (!force && this._surfaceStateKey === nextStateKey && this._surfaceMeshes.length > 0) return;
 
-        perfMonitor.count("morph_rebuild");
         this._disposeSurfaceMeshes();
 
         const chunkSize = this._getMainChunkSize();
-        const windowSize = this._getRenderWindowSize();
-        const radius = Math.floor(windowSize * 0.5);
-        const centerWindowSize = this._getCenterWindowSize();
-        const centerRadius = Math.floor(centerWindowSize * 0.5);
-        const centerResolution = Math.max(2, Math.floor(this.config.surface.centerResolution));
-        const outerResolution = Math.max(2, Math.floor(this.config.surface.outerResolution));
         this.position.x = chunkSize * 0.3;
 
-        for (let z = -radius; z <= radius; z++) {
-            for (let x = -radius; x <= radius; x++) {
-                const isCenter = this._isCenterSector(x, z, centerRadius);
-                const fieldOffset = new Vector2(x * chunkSize, z * chunkSize);
-                const transitionEdge = !isCenter && centerResolution !== outerResolution
-                    ? this._getCenterTransitionEdge(x, z, centerRadius)
-                    : null;
-                const geometry = new CustomPlaneGeometry({
-                    chunkSize,
-                    resolution: isCenter ? centerResolution : outerResolution,
-                    denseResolution: transitionEdge ? centerResolution : undefined,
-                    transitionEdge,
-                });
-                const material = this._createSurfaceMaterial(geometry.normalStep.clone(), fieldOffset);
-                const sectorMesh = new Mesh(geometry, material);
-                sectorMesh.position.set(fieldOffset.x, 0, fieldOffset.y);
-                sectorMesh.visible = this.config.enable && this._getSurfaceDisplayMode() !== "hidden" && this._getSurfaceOpacity() > 0;
-
-                this._surfaceMeshes.push(sectorMesh);
-                this._surfaceMaterials.push(material);
-                this.add(sectorMesh);
-
-                if (isCenter) {
-                    this.mesh = sectorMesh;
+        if (this.config.lod.enabled) {
+            const layout = this._getExperimentalLodLayout();
+            for (let z = -layout.radius; z <= layout.radius; z++) {
+                for (let x = -layout.radius; x <= layout.radius; x++) {
+                    const band = getMorphMeshLodBand(x, z, layout);
+                    const resolution = layout.resolutions[band];
+                    const transition = getMorphMeshLodTransition(x, z, layout);
+                    this._appendSurfaceSector({
+                        x,
+                        z,
+                        chunkSize,
+                        resolution,
+                        denseResolution: transition?.denseResolution,
+                        transitionEdge: transition?.edge,
+                        band,
+                        experimental: true,
+                    });
+                }
+            }
+        } else {
+            // Точный fallback к прежнему center/outer layout.
+            const windowSize = this._getRenderWindowSize();
+            const radius = Math.floor(windowSize * 0.5);
+            const centerWindowSize = this._getCenterWindowSize();
+            const centerRadius = Math.floor(centerWindowSize * 0.5);
+            const centerResolution = Math.max(2, Math.floor(this.config.surface.centerResolution));
+            const outerResolution = Math.max(2, Math.floor(this.config.surface.outerResolution));
+            for (let z = -radius; z <= radius; z++) {
+                for (let x = -radius; x <= radius; x++) {
+                    const isCenter = this._isCenterSector(x, z, centerRadius);
+                    const transitionEdge = !isCenter && centerResolution !== outerResolution
+                        ? this._getCenterTransitionEdge(x, z, centerRadius)
+                        : null;
+                    this._appendSurfaceSector({
+                        x,
+                        z,
+                        chunkSize,
+                        resolution: isCenter ? centerResolution : outerResolution,
+                        denseResolution: transitionEdge ? centerResolution : undefined,
+                        transitionEdge,
+                        band: isCenter ? "near" : "far",
+                        experimental: false,
+                    });
                 }
             }
         }
@@ -332,15 +528,24 @@ export class MorphMesh extends THREE.Group {
         this._surfaceDirty = false;
         this._lastChunkSize = this._getMainChunkSize();
         this._lastChunkWindowMode = this.worldField.chunkConfig.ch_size;
-        this._lastSurfaceWindowMode = this.config.surface.ch_size;
+        this._lastSurfaceWindowMode = this._getActiveSurfaceWindowMode();
         this._materialConfigDirty = true;
     }
 
     private _ensureSurfaceLayout() {
+        this._syncSurfaceLayoutRuntime();
+        if (!this._shouldBuildSurfaceMeshes()) {
+            if (this._surfaceMeshes.length > 0) {
+                this._disposeSurfaceMeshes();
+            }
+            return;
+        }
+
         this._warnIfWorldFieldWindowTooSmall();
+
         const chunkSize = this._getMainChunkSize();
         const chunkWindowMode = this.worldField.chunkConfig.ch_size;
-        const surfaceWindowMode = this.config.surface.ch_size;
+        const surfaceWindowMode = this._getActiveSurfaceWindowMode();
         const nextStateKey = this._getSurfaceStateKey();
         if (nextStateKey !== this._surfaceStateKey) {
             this._surfaceDirty = true;
@@ -486,6 +691,66 @@ vec2 getSurfaceNormalStep() {
         const visible = value && this._getSurfaceDisplayMode() !== "hidden" && this._getSurfaceOpacity() > 0;
         this._surfaceMeshes.forEach(mesh => {
             mesh.visible = visible;
+        });
+    }
+
+    private _syncCameraFrustumVisibility(camera: Camera) {
+        const surfaceVisible = this.config.enable
+            && this._getSurfaceDisplayMode() !== "hidden"
+            && this._getSurfaceOpacity() > 0;
+        if (!surfaceVisible) {
+            this._surfaceMeshes.forEach(mesh => {
+                mesh.visible = false;
+            });
+            return;
+        }
+
+        this._normalizeLodConfigInPlace();
+        camera.updateWorldMatrix(true, false);
+        this.tmpCameraPos.setFromMatrixPosition(camera.matrixWorld);
+        // ArrayCamera (WebXR) имеет отдельный frustum на каждый глаз; там оставляем
+        // штатный per-subcamera culling Three.js вместо одного общего frustum.
+        if (!this.config.lod.frustum_visibility || (camera as any).isArrayCamera === true) {
+            this._surfaceMeshes.forEach(mesh => {
+                mesh.frustumCulled = true;
+                mesh.visible = true;
+            });
+            return;
+        }
+
+        this._surfaceProjectionView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        this._surfaceFrustum.setFromProjectionMatrix(this._surfaceProjectionView);
+        this.updateWorldMatrix(true, false);
+
+        this._surfaceMeshes.forEach(mesh => {
+            const sphere = mesh.geometry.boundingSphere;
+            if (!sphere) {
+                mesh.geometry.computeBoundingSphere();
+            }
+            mesh.updateWorldMatrix(false, false);
+            mesh.frustumCulled = false;
+            this._surfaceWorldSphere.copy(mesh.geometry.boundingSphere!).applyMatrix4(mesh.matrixWorld);
+            mesh.visible = this._surfaceFrustum.intersectsSphere(this._surfaceWorldSphere);
+        });
+    }
+
+    private _syncLodDebug() {
+        const enabled = this.config.enable
+            && this.config.lod.debug.enabled
+            && this._surfaceMeshes.length > 0;
+        if (!enabled) {
+            this._lodDebug?.hide();
+            return;
+        }
+
+        if (!this._lodDebug) {
+            this._lodDebug = new MorphMeshLodDebug();
+            this.add(this._lodDebug);
+        }
+        this._lodDebug.sync({
+            chunkSize: this._getMainChunkSize(),
+            amplitude: this.config.shaderMat.amplitude,
+            sectors: this._surfaceMeshes,
         });
     }
 
@@ -707,8 +972,10 @@ vec2 getSurfaceNormalStep() {
 
         this._ensureSurfaceLayout();
         this.worldField.updateSurfaceTexture();
-        // Uniform-объекты общие для всех секторов — бинд один, а не ch_size² раз.
-        this.worldField.bindMaterialUniforms(this._ensureSharedFieldUniforms());
+        if (this._surfaceMaterials.length > 0) {
+            // Uniform-объекты общие для всех секторов — бинд один, а не ch_size² раз.
+            this.worldField.bindMaterialUniforms(this._ensureSharedFieldUniforms());
+        }
     }
 
     // Лёгкий пер-кадровый sync поля для CPU-клиентов (Hero и др.):
@@ -751,19 +1018,26 @@ vec2 getSurfaceNormalStep() {
         this._syncWorldFieldState(time);
         if (!this.config.enable) {
             this._setMeshesVisible(false);
+            this._lodDebug?.hide();
             this.worldField.disposeSurfaceTexture();
             return;
         }
 
         this._ensureSurfaceLayout();
-        this._applyShaderConfigToMaterials();
-        this._setMeshesVisible(true);
-        this._syncSectorBounds();
+        if (this._surfaceMaterials.length > 0) {
+            this._applyShaderConfigToMaterials();
+            this._setMeshesVisible(true);
+            this._syncSectorBounds();
+            this._syncCameraFrustumVisibility(camera);
+        }
+        this._syncLodDebug();
         this.worldField.updateSurfaceTexture();
-        // Один бинд в общие uniform-объекты вместо цикла по ch_size² материалам.
-        const shared = this._ensureSharedFieldUniforms();
-        this.worldField.bindMaterialUniforms(shared);
-        shared.cameraPos.value.copy(this.tmpCameraPos);
+        if (this._surfaceMaterials.length > 0) {
+            // Один бинд в общие uniform-объекты вместо цикла по ch_size² материалам.
+            const shared = this._ensureSharedFieldUniforms();
+            this.worldField.bindMaterialUniforms(shared);
+            shared.cameraPos.value.copy(this.tmpCameraPos);
+        }
     }
 
     // Phase 2c: bounding volume секторов считается по плоской геометрии (Y=0),
@@ -798,28 +1072,168 @@ vec2 getSurfaceNormalStep() {
         this.saveConfig();
     }
 
+    applySurfaceLayoutModeChange() {
+        this.applyChunkGuiConfig();
+        this._surfaceLayoutModeSyncers.forEach(sync => sync());
+    }
+
+    applyEnabledChange() {
+        this.setEnabled(this.config.enable);
+        this.saveConfig();
+        (options.gui as any)?.refresh?.();
+    }
+
+    registerSurfaceLayoutModeSync(sync: () => void) {
+        this._surfaceLayoutModeSyncers.add(sync);
+        sync();
+    }
+
+    applySurfaceLayoutWindowChange(changed: MorphMeshLodWindowKey) {
+        constrainMorphMeshLodWindow(this.config.lod, changed);
+        this.applyChunkGuiConfig();
+    }
+
+    applySurfaceLayoutResolutionChange(changed: MorphMeshLodResolutionKey) {
+        constrainMorphMeshLodResolution(this.config.lod, changed);
+        this.applyChunkGuiConfig();
+    }
+
+    applyFallbackSurfaceLayoutChange() {
+        this.applyChunkGuiConfig();
+    }
+
+    applySurfaceLayoutRuntimeChange() {
+        this._normalizeSurfaceConfigInPlace();
+        this._normalizeLodConfigInPlace();
+        this._syncSurfaceLayoutRuntime();
+        this._syncLodDebug();
+        this.saveConfig();
+        (options.gui as any)?.refresh?.();
+    }
+
+    resetSurfaceLayoutConfig() {
+        const surfaceDefaults = normalizeMorphMeshSurfaceConfig(null);
+        Object.assign(this.config.surface, surfaceDefaults);
+
+        const lodDefaults = createMorphMeshLodConfig(surfaceDefaults);
+        const debug = this.config.lod.debug;
+        Object.assign(this.config.lod, lodDefaults);
+        Object.assign(debug, lodDefaults.debug);
+        this.config.lod.debug = debug;
+        this.applySurfaceLayoutModeChange();
+    }
+
+    applyChunkGuiConfig() {
+        this._normalizeSurfaceConfigInPlace();
+        this._normalizeLodConfigInPlace();
+        this._normalizeShaderConfigInPlace();
+        this._surfaceDirty = true;
+        this._syncSurfaceLayoutRuntime();
+        if (!this.config.enable) {
+            this.releaseSurfaceResources();
+            this._syncWorldFieldState();
+            this.saveConfig();
+            (options.gui as any)?.refresh?.();
+            return;
+        }
+
+        this._ensureSurfaceLayout();
+        this._materialConfigDirty = true;
+        if (this._surfaceMaterials.length > 0) {
+            this._applyShaderConfigToMaterials();
+        }
+        this.syncFieldState();
+        this._syncLodDebug();
+        this.saveConfig();
+        (options.gui as any)?.refresh?.();
+    }
+
     dispose() {
         this._disposeSurfaceMeshes();
-        if (this.boxDebug) {
-            this.boxDebug.removeFromParent();
-            this.boxDebug.geometry?.dispose();
-            const mat = this.boxDebug.material as THREE.Material;
-            mat?.dispose?.();
-            this.boxDebug = null;
-        }
+        this._lodDebug?.dispose();
+        this._lodDebug = null;
+    }
+
+    addSurfaceLayoutGui(folder: FolderApi) {
+        const changeSurfaceWindow = (key: MorphMeshLodWindowKey) => () => {
+            this.applySurfaceLayoutWindowChange(key);
+        };
+        const changeSurfaceResolution = (key: MorphMeshLodResolutionKey) => () => {
+            this.applySurfaceLayoutResolutionChange(key);
+        };
+
+        addConfigDescriptionList({
+            folder,
+            expanded: false,
+            items: MORPH_MESH_SURFACE_LAYOUT_INFO,
+            model: this._surfaceLayoutRuntime,
+            monitors: MORPH_MESH_SURFACE_LAYOUT_MONITORS,
+        });
+        addConfigDebugToggle({
+            folder,
+            model: this.config.lod.debug,
+            key: "enabled",
+            tooltip: "MorphMesh Surface Layout world debug",
+            legend: MORPH_MESH_LOD_LEGEND,
+            onChange: () => this.applySurfaceLayoutRuntimeChange(),
+        });
+        addConfigResetButton({
+            folder,
+            target: this.config.surface,
+            getDefaults: () => normalizeMorphMeshSurfaceConfig(null),
+            onReset: () => this.resetSurfaceLayoutConfig(),
+            tooltip: "Reset MorphMesh Surface Layout",
+        });
+        folder.addInput(this.config, "enable", { label: MORPH_MESH_GUI.enabled })
+            .on("change", () => this.applyEnabledChange());
+        addLabeledSectionBlade({ folder, title: "Mode", accent: MORPH_MESH_GUI.accent });
+        folder.addInput(this.config.lod, "enabled", { label: MORPH_MESH_GUI.experimental }).on("change", () => this.applySurfaceLayoutModeChange());
+        folder.addInput(this.config.lod, "frustum_visibility", { label: MORPH_MESH_GUI.cameraFrustum }).on("change", () => this.applySurfaceLayoutRuntimeChange());
+
+        const fallbackBindings: any[] = [];
+        addLabeledSectionBlade({ folder, title: "Center / Outer fallback", accent: MORPH_MESH_GUI.accent });
+        fallbackBindings.push(
+            folder.addInput(this.config.surface, "ch_size", { label: MORPH_MESH_GUI.renderWindow, min: 1, max: 31, step: 2 }).on("change", () => this.applyFallbackSurfaceLayoutChange()),
+            folder.addInput(this.config.surface, "ch_size_c", { label: MORPH_MESH_GUI.centerWindow, min: 1, max: 31, step: 2 }).on("change", () => this.applyFallbackSurfaceLayoutChange()),
+            folder.addInput(this.config.surface, "centerResolution", { label: MORPH_MESH_GUI.centerResolution, min: 2, max: 300, step: 1 }).on("change", () => this.applyFallbackSurfaceLayoutChange()),
+            folder.addInput(this.config.surface, "outerResolution", { label: MORPH_MESH_GUI.outerResolution, min: 2, max: 200, step: 1 }).on("change", () => this.applyFallbackSurfaceLayoutChange()),
+        );
+
+        const experimentalBindings: any[] = [];
+        addLabeledSectionBlade({ folder, title: "Near / Mid / Far", accent: MORPH_MESH_GUI.accent });
+        experimentalBindings.push(
+            folder.addInput(this.config.lod, "near_window", { label: MORPH_MESH_GUI.nearWindow, min: 1, max: 31, step: 2 }).on("change", changeSurfaceWindow("near")),
+            folder.addInput(this.config.lod, "mid_window", { label: MORPH_MESH_GUI.midWindow, min: 1, max: 31, step: 2 }).on("change", changeSurfaceWindow("mid")),
+            folder.addInput(this.config.lod, "far_window", { label: MORPH_MESH_GUI.farWindow, min: 1, max: 31, step: 2 }).on("change", changeSurfaceWindow("far")),
+            folder.addInput(this.config.lod, "near_resolution", { label: MORPH_MESH_GUI.nearResolution, min: 2, max: 300, step: 1 }).on("change", changeSurfaceResolution("near")),
+            folder.addInput(this.config.lod, "mid_resolution", { label: MORPH_MESH_GUI.midResolution, min: 2, max: 240, step: 1 }).on("change", changeSurfaceResolution("mid")),
+            folder.addInput(this.config.lod, "far_resolution", { label: MORPH_MESH_GUI.farResolution, min: 2, max: 200, step: 1 }).on("change", changeSurfaceResolution("far")),
+        );
+        this.registerSurfaceLayoutModeSync(() => {
+            const experimental = this.config.lod.enabled === true;
+            fallbackBindings.forEach(api => { api.disabled = experimental; });
+            experimentalBindings.forEach(api => { api.disabled = !experimental; });
+        });
+        return folder;
     }
 
     initGUI() {
-        const folderWaver = options.gui.addFolder({
-            title: "MorphMesh",
+        if (this._guiFolder) return this._guiFolder;
+        const folderWaver = this._guiFolder = options.gui.addFolder({
+            title: MORPH_MESH_GUI.folder,
             expanded: false
         });
 
         const updateMaterialOnly = () => {
             this._normalizeShaderConfigInPlace();
             this._materialConfigDirty = true;
-            this._applyShaderConfigToMaterials();
+            this._ensureSurfaceLayout();
+            if (this._surfaceMaterials.length > 0) {
+                this._applyShaderConfigToMaterials();
+            }
             this._setMeshesVisible(this.config.enable);
+            this.syncFieldState();
+            this._syncLodDebug();
             this.saveConfig();
         };
         const updateWorldRuntime = () => {
@@ -835,25 +1249,9 @@ vec2 getSurfaceNormalStep() {
             this.syncFieldState(
                 this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : this.worldField.time,
             );
+            this._syncLodDebug();
             this.saveConfig();
         };
-        const rebuildSurfaceGeometry = () => {
-            this._normalizeShaderConfigInPlace();
-            this._warnIfWorldFieldWindowTooSmall();
-            this._surfaceDirty = true;
-            if (!this.config.enable) {
-                this.releaseSurfaceResources();
-                this.saveConfig();
-                return;
-            }
-
-            this._ensureSurfaceLayout();
-            this._materialConfigDirty = true;
-            this._applyShaderConfigToMaterials();
-            this.syncFieldState();
-            this.saveConfig();
-        };
-
         addConfigDescriptionList({
             folder: folderWaver,
             expanded: false,
@@ -863,10 +1261,6 @@ vec2 getSurfaceNormalStep() {
         const displayFolder = folderWaver.addFolder({
             title: "Display",
             expanded: true,
-        });
-        displayFolder.addInput(this.config, 'enable').on('change', () => {
-            this.setEnabled(this.config.enable);
-            this.saveConfig();
         });
         displayFolder.addInput(this.config.shaderMat, 'display', {
             label: "display",
@@ -884,29 +1278,11 @@ vec2 getSurfaceNormalStep() {
             items: MORPH_MESH_DISPLAY_INFO,
         });
 
-        const sizeFolder = folderWaver.addFolder({
-            title: "Surface size",
+        const sizeFolder = this._surfaceLayoutGuiFolder = folderWaver.addFolder({
+            title: MORPH_MESH_GUI.surfaceFolder,
             expanded: false,
         });
-        sizeFolder.addInput(this.config.surface, 'ch_size', { label: "ch_size", min: 1, max: 31, step: 2 }).on('change', rebuildSurfaceGeometry);
-        sizeFolder.addInput(this.config.surface, 'ch_size_c', { label: "ch_size_c", min: 1, max: 31, step: 2 }).on('change', rebuildSurfaceGeometry);
-        sizeFolder.addInput(this.config.surface, 'centerResolution', {
-            label: "center res",
-            min: 8,
-            max: 300,
-            step: 1,
-        }).on('change', rebuildSurfaceGeometry);
-        sizeFolder.addInput(this.config.surface, 'outerResolution', {
-            label: "outer res",
-            min: 1,
-            max: 200,
-            step: 1,
-        }).on('change', rebuildSurfaceGeometry);
-        addConfigDescriptionList({
-            folder: sizeFolder,
-            expanded: false,
-            items: MORPH_MESH_SIZE_INFO,
-        });
+        this.addSurfaceLayoutGui(sizeFolder);
 
         const materialFolder = folderWaver.addFolder({
             title: "Material",
@@ -952,5 +1328,6 @@ vec2 getSurfaceNormalStep() {
             expanded: false,
             items: MORPH_MESH_SHADER_DETAIL_INFO,
         });
+        return folderWaver;
     }
 }

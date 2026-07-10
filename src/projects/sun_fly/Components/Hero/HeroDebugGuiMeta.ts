@@ -1,0 +1,104 @@
+import type { DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { HERO_DEBUG_COLORS } from "./HeroDebugColors";
+
+const line = (
+    id: string,
+    label: string,
+    description: string,
+    color: string | (() => string),
+): DebugLegendItem => ({ id, label, description, color, shape: "line" });
+
+const point = (
+    id: string,
+    label: string,
+    description: string,
+    color: string | (() => string),
+): DebugLegendItem => ({ id, label, description, color, shape: "point" });
+
+export const HERO_ROOT_DEBUG_LEGEND: DebugLegendItem[] = [
+    point("root_anchor", "Hero anchor", "Корневая world-точка героя.", HERO_DEBUG_COLORS.rootAnchor),
+];
+
+export const HERO_CAPABILITY_DEBUG_LEGEND: DebugLegendItem[] = [
+    point("surface_anchor", "Surface anchor", "Сохранённый surface helper героя.", HERO_DEBUG_COLORS.surfaceAnchor),
+    point("surface", "Surface", "Точка sampled surface под героем.", HERO_DEBUG_COLORS.surfaceTarget),
+    line("align_height", "Align height", "Высота surface-align над sampled surface.", HERO_DEBUG_COLORS.alignHeight),
+    line("hero_height", "Hero height", "Положение героя относительно surface.", HERO_DEBUG_COLORS.heroHeight),
+    line("surface_normal", "Normal", "Нормаль sampled surface.", HERO_DEBUG_COLORS.surfaceNormal),
+];
+
+export const HERO_START_DEBUG_LEGEND: DebugLegendItem[] = [
+    line("start", "Start", "Вектор start/takeoff движения.", HERO_DEBUG_COLORS.motionStart),
+    point("start_height", "Start height", "Целевая высота start/landing над surface.", HERO_DEBUG_COLORS.startHeight),
+];
+
+export const HERO_CRUISE_DEBUG_LEGEND: DebugLegendItem[] = [
+    line("input_target", "Target", "Целевой input-вектор движения.", HERO_DEBUG_COLORS.motionInputTarget),
+    line("flow", "Flow", "Скорость carrier/flow.", HERO_DEBUG_COLORS.motionFlow),
+    line("input", "Input", "Сглаженный input героя.", HERO_DEBUG_COLORS.motionInput),
+    line("inertia", "Inertia", "Сохранённая инерция движения.", HERO_DEBUG_COLORS.motionInertia),
+    line("applied", "Applied", "Применённая собственная скорость.", HERO_DEBUG_COLORS.motionApplied),
+    line("effective", "Effective", "Эффективная скорость после carrier.", HERO_DEBUG_COLORS.motionEffective),
+    line("environment", "Environment", "Внешняя скорость среды.", HERO_DEBUG_COLORS.motionEnvironment),
+    line("total", "Total", "Итоговый вектор движения.", HERO_DEBUG_COLORS.motionTotal),
+];
+
+export const HERO_AIR_SUPPORT_DEBUG_LEGEND: DebugLegendItem[] = [
+    line("air_support", "Support", "Компенсация Air support.", HERO_DEBUG_COLORS.motionAirSupport),
+    line("lift", "Lift", "Текущий lift-вклад.", HERO_DEBUG_COLORS.motionLift),
+    line("gravity", "Gravity", "Гравитация героя.", HERO_DEBUG_COLORS.motionGravity),
+    line("drag", "Drag", "Вертикальное сопротивление.", HERO_DEBUG_COLORS.motionDrag),
+];
+
+export const HERO_JUMP_DEBUG_LEGEND: DebugLegendItem[] = [
+    line("jump", "Jump", "Фактический jump impulse.", HERO_DEBUG_COLORS.motionJump),
+    line("jump_camera", "Jump signal", "Вертикальный jump-сигнал для внешних потребителей.", HERO_DEBUG_COLORS.motionJumpCamera),
+];
+
+export const HERO_DIVE_DEBUG_LEGEND: DebugLegendItem[] = [
+    line("dive", "Dive", "Ускорение управляемого падения.", HERO_DEBUG_COLORS.motionDive),
+];
+
+export const HERO_MOTION_DEBUG_LEGEND: DebugLegendItem[] = [
+    ...HERO_START_DEBUG_LEGEND,
+    ...HERO_CRUISE_DEBUG_LEGEND,
+    ...HERO_AIR_SUPPORT_DEBUG_LEGEND,
+    ...HERO_JUMP_DEBUG_LEGEND,
+    ...HERO_DIVE_DEBUG_LEGEND,
+];
+
+export const HERO_INTERACTION_DEBUG_LEGEND: DebugLegendItem[] = [
+    point("interaction", "Contact", "Точка взаимодействия героя с surface/grass.", HERO_DEBUG_COLORS.interaction),
+];
+
+export const HERO_ACTOR_DEBUG_LEGEND: DebugLegendItem[] = [
+    { id: "actor_bounds", label: "Bounds", description: "Box и sphere измеренных bounds модели.", color: HERO_DEBUG_COLORS.actorBounds, shape: "volume" },
+    { id: "contact", label: "Contact", description: "Контактная сфера actor profile.", color: HERO_DEBUG_COLORS.actorPressureMid, shape: "volume" },
+    { id: "pressure_low", label: "Low", description: "Низкое давление actor contact.", color: HERO_DEBUG_COLORS.actorPressureLow, shape: "volume" },
+    { id: "pressure_mid", label: "Mid", description: "Среднее давление actor contact.", color: HERO_DEBUG_COLORS.actorPressureMid, shape: "volume" },
+    { id: "pressure_high", label: "High", description: "Высокое давление actor contact.", color: HERO_DEBUG_COLORS.actorPressureHigh, shape: "volume" },
+];
+
+export const HERO_MODEL_DEBUG_LEGEND: DebugLegendItem[] = [
+    line("mount_line", "Mount link", "Линия от model zero к mount point.", HERO_DEBUG_COLORS.modelMountLine),
+    point("zero", "Zero", "Нулевая точка model root.", HERO_DEBUG_COLORS.modelZeroPoint),
+    point("mount", "Mount", "Точка model mount.", HERO_DEBUG_COLORS.modelMountPoint),
+    line("axis_x", "X", "Локальная ось X debug axes.", HERO_DEBUG_COLORS.axisX),
+    line("axis_y", "Y", "Локальная ось Y debug axes.", HERO_DEBUG_COLORS.axisY),
+    line("axis_z", "Z", "Локальная ось Z debug axes.", HERO_DEBUG_COLORS.axisZ),
+];
+
+export const HERO_AUTO_MOTION_DEBUG_LEGEND: DebugLegendItem[] = [
+    line("auto", "Auto", "Команда Auto Motion в world-space.", HERO_DEBUG_COLORS.autoInput),
+    line("manual", "Manual", "Ручная команда управления.", HERO_DEBUG_COLORS.manualInput),
+    line("final", "Final", "Итоговая команда после смешивания.", HERO_DEBUG_COLORS.finalInput),
+];
+
+export function createHeroLightDebugLegend(getColor: (index: number) => string): DebugLegendItem[] {
+    return [0, 1, 2, 3].map((index) => point(
+        `light_${index + 1}`,
+        `Light ${index + 1}`,
+        `PointLightHelper источника ${index + 1}.`,
+        () => getColor(index),
+    ));
+}

@@ -21,8 +21,10 @@ import { FolderApi } from "tweakpane";
 import { options } from "../../options";
 import { objV3Get } from "../../../../helper/ThreeHelper";
 import { PI_HALF } from "../../../../helper/Math";
-import { addConfigDebugToggle, addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import type { HeroActorMeasuredBounds } from "./HeroActorProfileConfig";
+import { HERO_DEBUG_COLORS } from "./HeroDebugColors";
+import { HERO_MODEL_DEBUG_LEGEND } from "./HeroDebugGuiMeta";
 
 export type HeroModelMountConfig = {
     position: Vector3;
@@ -35,8 +37,8 @@ export type HeroModelConfig = {
     mount: HeroModelMountConfig;
 };
 
-export class HeroModel {
-    conf: HeroModelConfig = {
+export function createHeroModelConfigDefaults(): HeroModelConfig {
+    return {
         debug: false,
         mount: {
             position: new Vector3(0, 0.5, 0),
@@ -44,6 +46,10 @@ export class HeroModel {
             scale: 4,
         },
     };
+}
+
+export class HeroModel {
+    conf: HeroModelConfig = createHeroModelConfigDefaults();
 
     readonly root = new Group();
 
@@ -62,15 +68,15 @@ export class HeroModel {
     private readonly _scaledAxes = new AxesHelper(0.22);
     private readonly _mountLine = new Line(
         new BufferGeometry().setFromPoints([new Vector3(), new Vector3()]),
-        new LineBasicMaterial({ color: "#ffd047" })
+        new LineBasicMaterial({ color: HERO_DEBUG_COLORS.modelMountLine })
     );
     private readonly _zeroPoint = new Mesh(
         new SphereGeometry(0.022),
-        new MeshBasicMaterial({ color: "#00d2ff" })
+        new MeshBasicMaterial({ color: HERO_DEBUG_COLORS.modelZeroPoint })
     );
     private readonly _mountPoint = new Mesh(
         new SphereGeometry(0.026),
-        new MeshBasicMaterial({ color: "#ff8f40" })
+        new MeshBasicMaterial({ color: HERO_DEBUG_COLORS.modelMountPoint })
     );
 
     private _modelScene: Object3D | null = null;
@@ -98,6 +104,10 @@ export class HeroModel {
         this.conf = this._createNormalizedConfig(
             options.Read("hero_confModel", this.conf, true),
         );
+
+        [this._zeroAxes, this._mountAxes, this._rawAxes, this._baseAxes, this._scaledAxes].forEach((axes) => {
+            axes.setColors(HERO_DEBUG_COLORS.axisX, HERO_DEBUG_COLORS.axisY, HERO_DEBUG_COLORS.axisZ);
+        });
 
         this._zeroAxes.name = "hero_model_zero_axes";
         this._mountAxes.name = "hero_model_mount_axes";
@@ -173,7 +183,18 @@ export class HeroModel {
             key: "debug",
             title: "D",
             tooltip: "Model debug axes",
+            legend: HERO_MODEL_DEBUG_LEGEND,
             onChange: onDebugChange,
+        });
+        addConfigResetButton({
+            folder: this._modelFolder,
+            target: this.conf as unknown as Record<string, any>,
+            getDefaults: () => createHeroModelConfigDefaults() as unknown as Record<string, any>,
+            tooltip: "Reset Model mount",
+            onReset: () => {
+                this.refresh(true);
+                onMountChange();
+            },
         });
 
         this._modelFolder.addInput(this.conf.mount, "position", { step: 0.01 }).on("change", onMountChange);
@@ -454,9 +475,9 @@ export class HeroModel {
         return {
             debug: source?.debug === true,
             mount: {
-                position: objV3Get(mount.position ?? source?.position ?? new Vector3(0, 0.5, 0)),
-                rotation: objV3Get(mount.rotation ?? source?.rotation ?? new Vector3(0, PI_HALF, 0)),
-                scale: Math.max(0.001, Number(mount.scale ?? source?.scale) || 4),
+                position: objV3Get(mount.position ?? source?.position ?? createHeroModelConfigDefaults().mount.position),
+                rotation: objV3Get(mount.rotation ?? source?.rotation ?? createHeroModelConfigDefaults().mount.rotation),
+                scale: Math.max(0.001, Number(mount.scale ?? source?.scale) || createHeroModelConfigDefaults().mount.scale),
             },
         };
     }

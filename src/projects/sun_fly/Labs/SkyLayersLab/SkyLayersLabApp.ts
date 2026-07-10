@@ -641,7 +641,7 @@ export class SkyLayersLabApp {
         this._updateFlight(delta);
         this._controls.update();
         this._syncWorldField(elapsed);
-        this._cloudField.update(delta, this._camera.position, null);
+        this._cloudField.update(delta, this._camera.position);
         this._syncCloudPass(elapsed);
 
         if (this._cloudPass.enabled) {

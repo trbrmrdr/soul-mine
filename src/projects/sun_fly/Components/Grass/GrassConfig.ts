@@ -1,6 +1,12 @@
 import { conf_many, normalizeChSize } from "../../config";
 import { GrassTrailConfigModel, type GrassTrailConfig } from "./GrassTrailConfig";
 
+// UI safety rails. Current production presets stay below 1k / chunk and about
+// 250k total. These limits leave tuning headroom without allowing one slider
+// drag to request gigabytes of typed arrays.
+export const GRASS_PER_CHUNK_MAX = 50_000;
+export const GRASS_TOTAL_INSTANCE_MAX = 500_000;
+
 export type GrassOutlineConfig = {
     enabled: boolean;
     width: number;
@@ -29,22 +35,18 @@ export type GrassWindGlowConfig = {
     tip_start: number;
 };
 
-// Phase 3 (VisualChunkRuntime plan): прототип per-chunk травы за флагом.
-// Legacy-путь (единый InstancedMesh с wrap) не трогается, пока enabled=false.
-export type GrassPerChunkConfig = {
+// Постоянная решётка render-секторов вокруг carrier-центра.
+export type GrassCameraTilesConfig = {
     enabled: boolean;
-    // Плотность на чанк (Phase 4). При отсутствии в сейве выводится из
-    // legacy prt_grass/prt_grass_out по числу чанков окна — итоговая густота
-    // не меняется при загрузке старых конфигов.
-    center_per_chunk: number;
-    outer_per_chunk: number;
-    // Дополнительная fade-полоса в чанках за пределами окна травы.
-    fade_ch: number;
-    // Множители плотности для LOD-колец (near всегда 1.0).
-    lod_mid_density: number;
-    lod_far_density: number;
-    // Предохранитель на число одновременно живых chunk-мешей.
-    max_chunks: number;
+    experimental_enabled: boolean;
+    mid_ch_size: number;
+    near_per_chunk: number;
+    mid_per_chunk: number;
+    far_per_chunk: number;
+    transition_blend_ch: number;
+    debug: {
+        enabled: boolean;
+    };
 };
 
 export type GrassTreeConfig = {
@@ -53,7 +55,7 @@ export type GrassTreeConfig = {
     ch_size_c: number;
     prt_grass: number;
     prt_grass_out: number;
-    per_chunk: GrassPerChunkConfig;
+    camera_tiles: GrassCameraTilesConfig;
     border_blend: number;
     w: number;
     h: number;
@@ -103,38 +105,65 @@ const DEFAULT_WIND_GLOW: GrassWindGlowConfig = {
     tip_start: 0.46,
 };
 
-const DEFAULT_PER_CHUNK: GrassPerChunkConfig = {
+const DEFAULT_CAMERA_TILES: GrassCameraTilesConfig = {
     enabled: false,
-    // -1 = «вывести из legacy-тоталов при normalize» (см. derivePerChunkCounts).
-    center_per_chunk: -1,
-    outer_per_chunk: -1,
-    fade_ch: 1,
-    lod_mid_density: 0.7,
-    lod_far_density: 0.35,
-    max_chunks: 256,
+    experimental_enabled: false,
+    mid_ch_size: 1,
+    near_per_chunk: -1,
+    mid_per_chunk: -1,
+    far_per_chunk: -1,
+    transition_blend_ch: -1,
+    debug: {
+        enabled: false,
+    },
 };
 
-const PER_CHUNK_COUNT_MAX = 50000;
-
-// Вывод плотности per chunk из legacy-тоталов: total / число чанков зоны.
-// Так включение per-chunk флага сохраняет настроенную густоту травы.
-const derivePerChunkCounts = (tree: Record<string, any>) => {
-    const chSize = normalizeChSize(tree.ch_size, 1);
-    const chSizeC = Math.min(chSize, normalizeChSize(tree.ch_size_c, 1));
-    const centerChunks = Math.max(1, chSizeC * chSizeC);
-    const outerChunks = Math.max(1, chSize * chSize - centerChunks);
-    const centerTotal = Math.max(0, Math.floor(Number(tree.prt_grass) || 0));
-    const outerTotal = Math.max(0, Math.floor(Number(tree.prt_grass_out) || 0));
-    return {
-        center: Math.min(PER_CHUNK_COUNT_MAX, Math.round(centerTotal / centerChunks)),
-        outer: Math.min(PER_CHUNK_COUNT_MAX, Math.round(outerTotal / outerChunks)),
-    };
+const deriveMidWindow = (centerWindow: number, fullWindow: number) => {
+    const centerRadius = Math.floor(centerWindow * 0.5);
+    const fullRadius = Math.floor(fullWindow * 0.5);
+    const midRadius = centerRadius + Math.ceil((fullRadius - centerRadius) * 0.5);
+    return midRadius * 2 + 1;
 };
 
 const normalizeParticleCount = (value: unknown, fallback: number, min = 0) => {
     const n = Number(value);
     if (!Number.isFinite(n)) return Math.max(min, Math.floor(fallback));
     return Math.max(min, Math.floor(n));
+};
+
+const normalizePerChunkCount = (value: unknown, fallback: number) => {
+    const n = Number(value);
+    const resolved = !Number.isFinite(n) || n < 0 ? fallback : n;
+    return Math.max(0, Math.min(GRASS_PER_CHUNK_MAX, Math.round(resolved)));
+};
+
+const fitConfiguredInstanceBudget = ({
+    nearPerChunk,
+    midPerChunk,
+    farPerChunk,
+    nearChunks,
+    midChunks,
+    farChunks,
+}: {
+    nearPerChunk: number;
+    midPerChunk: number;
+    farPerChunk: number;
+    nearChunks: number;
+    midChunks: number;
+    farChunks: number;
+}) => {
+    const requested = nearPerChunk * nearChunks
+        + midPerChunk * midChunks
+        + farPerChunk * farChunks;
+    if (requested <= GRASS_TOTAL_INSTANCE_MAX || requested <= 0) {
+        return { nearPerChunk, midPerChunk, farPerChunk };
+    }
+    const scale = GRASS_TOTAL_INSTANCE_MAX / requested;
+    return {
+        nearPerChunk: Math.floor(nearPerChunk * scale),
+        midPerChunk: Math.floor(midPerChunk * scale),
+        farPerChunk: Math.floor(farPerChunk * scale),
+    };
 };
 
 const asRecord = (value: unknown): Record<string, any> => {
@@ -150,7 +179,10 @@ export function createGrassConfigDefaults(): GrassConfigRoot {
             ch_size_c: 1,
             prt_grass: conf_many.CNT_PARTICLES_GRASS ?? 100 * 100 * 14,
             prt_grass_out: conf_many.CNT_PARTICLES_GRASS_OUT ?? 100 * 100 * 4,
-            per_chunk: { ...DEFAULT_PER_CHUNK },
+            camera_tiles: {
+                ...DEFAULT_CAMERA_TILES,
+                debug: { ...DEFAULT_CAMERA_TILES.debug },
+            },
             border_blend: 0.12,
             w: 0.005,
             h: 0.37,
@@ -195,33 +227,75 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
         ? Math.max(0.02, Math.min(8.0, Number(tree.wind_wave_scale)))
         : defaults.tree.wind_wave_scale;
 
-    // Back-fill per_chunk для старых сейвов (legacy-ключи не трогаем).
-    const perChunkRaw = asRecord(tree.per_chunk);
-    const derivedCounts = derivePerChunkCounts(tree);
-    const readPerChunkCount = (value: unknown, derived: number) => {
-        const n = Number(value);
-        if (!Number.isFinite(n) || n < 0) return derived;
-        return Math.min(PER_CHUNK_COUNT_MAX, Math.floor(n));
-    };
-    tree.per_chunk = {
-        ...DEFAULT_PER_CHUNK,
-        ...perChunkRaw,
-        enabled: perChunkRaw.enabled === true,
-        center_per_chunk: readPerChunkCount(perChunkRaw.center_per_chunk, derivedCounts.center),
-        outer_per_chunk: readPerChunkCount(perChunkRaw.outer_per_chunk, derivedCounts.outer),
-        fade_ch: Number.isFinite(Number(perChunkRaw.fade_ch))
-            ? Math.max(0, Math.min(8, Math.round(Number(perChunkRaw.fade_ch))))
-            : DEFAULT_PER_CHUNK.fade_ch,
-        lod_mid_density: Number.isFinite(Number(perChunkRaw.lod_mid_density))
-            ? Math.max(0, Math.min(1, Number(perChunkRaw.lod_mid_density)))
-            : DEFAULT_PER_CHUNK.lod_mid_density,
-        lod_far_density: Number.isFinite(Number(perChunkRaw.lod_far_density))
-            ? Math.max(0, Math.min(1, Number(perChunkRaw.lod_far_density)))
-            : DEFAULT_PER_CHUNK.lod_far_density,
-        max_chunks: Number.isFinite(Number(perChunkRaw.max_chunks))
-            ? Math.max(9, Math.min(1024, Math.round(Number(perChunkRaw.max_chunks))))
-            : DEFAULT_PER_CHUNK.max_chunks,
-    } as GrassPerChunkConfig;
+    // Старые Claude-параметры плотности/fade/max_chunks намеренно не
+    // переносятся. prt_grass/prt_grass_out читаются только один раз как
+    // migration source для новых понятных бюджетов instances / chunk.
+    const cameraTilesRaw = asRecord(treeRaw.camera_tiles ?? treeRaw.per_chunk);
+    const centerWindow = Math.min(tree.ch_size, tree.ch_size_c);
+    const derivedMidWindow = deriveMidWindow(centerWindow, tree.ch_size);
+    const rawMidWindow = Number(cameraTilesRaw.mid_ch_size);
+    const requestedMidWindow = Number.isFinite(rawMidWindow)
+        ? normalizeChSize(rawMidWindow, derivedMidWindow)
+        : derivedMidWindow;
+    const hasThreeBandRoom = tree.ch_size >= centerWindow + 4;
+    const midWindow = hasThreeBandRoom
+        ? Math.max(
+            centerWindow + 2,
+            Math.min(
+                tree.ch_size - 2,
+                requestedMidWindow <= centerWindow ? derivedMidWindow : requestedMidWindow,
+            ),
+        )
+        : Math.max(centerWindow, Math.min(tree.ch_size, requestedMidWindow));
+    const cameraTilesDebugRaw = asRecord(cameraTilesRaw.debug);
+    const nearChunks = Math.max(1, centerWindow * centerWindow);
+    const outerChunks = Math.max(0, tree.ch_size * tree.ch_size - nearChunks);
+    const legacyNearPerChunk = tree.prt_grass / nearChunks;
+    const legacyOuterPerChunk = outerChunks > 0 ? tree.prt_grass_out / outerChunks : 0;
+    const legacyBlendChunks = tree.border_blend * centerWindow;
+    const cameraTilesEnabled = cameraTilesRaw.enabled === true;
+    // N/M/F описывает layout и не зависит от camera-culling backend.
+    const experimentalEnabled = cameraTilesRaw.experimental_enabled === true;
+    const midChunks = experimentalEnabled
+        ? Math.max(0, midWindow * midWindow - nearChunks)
+        : outerChunks;
+    const farChunks = experimentalEnabled
+        ? Math.max(0, tree.ch_size * tree.ch_size - midWindow * midWindow)
+        : 0;
+    const fittedBudget = fitConfiguredInstanceBudget({
+        nearPerChunk: normalizePerChunkCount(cameraTilesRaw.near_per_chunk, legacyNearPerChunk),
+        midPerChunk: normalizePerChunkCount(cameraTilesRaw.mid_per_chunk, legacyOuterPerChunk),
+        farPerChunk: normalizePerChunkCount(cameraTilesRaw.far_per_chunk, legacyOuterPerChunk),
+        nearChunks,
+        midChunks,
+        farChunks,
+    });
+    tree.camera_tiles = {
+        enabled: cameraTilesEnabled,
+        // Layout и camera-culling включаются независимо. Camera Tiles может
+        // оптимизировать и Center/Outer, и N/M/F.
+        experimental_enabled: cameraTilesRaw.experimental_enabled === true,
+        mid_ch_size: midWindow,
+        near_per_chunk: fittedBudget.nearPerChunk,
+        mid_per_chunk: fittedBudget.midPerChunk,
+        far_per_chunk: fittedBudget.farPerChunk,
+        transition_blend_ch: Math.max(
+            0,
+            Math.min(
+                3,
+                Number.isFinite(Number(cameraTilesRaw.transition_blend_ch))
+                    && Number(cameraTilesRaw.transition_blend_ch) >= 0
+                    ? Number(cameraTilesRaw.transition_blend_ch)
+                    : legacyBlendChunks,
+            ),
+        ),
+        debug: {
+            enabled: cameraTilesDebugRaw.enabled === true,
+        },
+    } as GrassCameraTilesConfig;
+    // per_chunk читается выше только как migration alias и больше не попадает
+    // обратно в сохранённую нормализованную схему.
+    delete tree.per_chunk;
 
     if (tree.color_b == null) tree.color_b = tree.color_1 ?? defaults.tree.color_b;
     if (tree.color_t == null) tree.color_t = tree.color_2 ?? defaults.tree.color_t;

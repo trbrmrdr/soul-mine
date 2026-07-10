@@ -43,6 +43,13 @@ export type HeroCameraDebugState = {
     motionSelf: Vector3;
     motionWorld: Vector3;
     motionTotal: Vector3;
+    // Rider Frame debug (null = не рисовать): ориентированный volume, gap и оси.
+    riderAnchor: Vector3 | null;
+    riderGap: Vector3 | null;
+    riderVolume: { forward: number; back: number; side: number; up: number; down: number } | null;
+    riderMode: number;
+    riderInside: boolean;
+    heroYaw: number;
 };
 
 type HeroCameraDebugRendererSyncArgs = {
@@ -129,6 +136,13 @@ export class HeroCameraDebugRenderer {
         if (showFinal) {
             this.group.add(this._debugFactory.makeSphere(cameraPos, 0.02, "#b744ff"));
             this.group.add(this._debugFactory.makeLine(lookAtFocus, cameraPos, "#55ff44", 0.01));
+        }
+
+        // Rider Frame: raw socket → anchor (gap/escape), comfort volume и
+        // локальные оси птицы. Цвет anchor кодирует режим: зелёный frozen,
+        // жёлтый controlled, голубой external (текст фабрика не умеет).
+        if (conf.rider_anchor.debug === true && state.riderAnchor && state.riderVolume) {
+            this._drawRiderAnchor(state, rawFocus);
         }
 
         if (showFollow) {
@@ -219,6 +233,65 @@ export class HeroCameraDebugRenderer {
                 this.group.add(this._debugFactory.makeLine(sample.groundPoint, sample.requiredCameraPoint, "#ffb347", 0.0018));
             }
         });
+    }
+
+    private _drawRiderAnchor(state: HeroCameraDebugState, rawFocus: Vector3) {
+        const anchor = state.riderAnchor;
+        const volume = state.riderVolume;
+        if (!anchor || !volume) return;
+
+        const modeColor = state.riderMode === 1
+            ? "#ffd047" // controlled
+            : state.riderMode === 2
+                ? "#2ad4ff" // external
+                : "#3afc78"; // rest/frozen
+
+        // raw socket + anchor + gap-вектор (escape = насколько вышли из зоны).
+        this.group.add(this._debugFactory.makeSphere(rawFocus, 0.012, "#ff0059"));
+        this.group.add(this._debugFactory.makeSphere(anchor, 0.016, modeColor));
+        if (state.riderGap && state.riderGap.lengthSq() > 0.0000001) {
+            this.group.add(this._debugFactory.makeLine(anchor, rawFocus, state.riderInside ? "#8894aa" : modeColor, 0.0032));
+        }
+
+        // Comfort volume — труба вдоль forward птицы, а не мировой Y.
+        const segments = 16;
+        const yaw = state.heroYaw;
+        const forward = new Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+        const right = new Vector3(forward.z, 0, -forward.x);
+        const up = new Vector3(0, 1, 0);
+        const frontCenter = anchor.clone().addScaledVector(forward, Math.max(0, volume.forward));
+        const backCenter = anchor.clone().addScaledVector(forward, -Math.max(0, volume.back));
+        const sideRadius = Math.max(0.001, volume.side);
+        const ringPoints: Vector3[][] = [];
+
+        [backCenter, frontCenter].forEach((center) => {
+            const points: Vector3[] = [];
+            let prev: Vector3 | null = null;
+            for (let i = 0; i <= segments; i++) {
+                const a = (i / segments) * Math.PI * 2;
+                const sin = Math.sin(a);
+                const verticalRadius = sin >= 0 ? Math.max(0.001, volume.up) : Math.max(0.001, volume.down);
+                const point = center.clone()
+                    .addScaledVector(right, Math.cos(a) * sideRadius)
+                    .addScaledVector(up, sin * verticalRadius);
+                points.push(point);
+                if (prev) {
+                    this.group.add(this._debugFactory.makeLine(prev, point, modeColor, 0.0022));
+                }
+                prev = point;
+            }
+            ringPoints.push(points);
+        });
+        for (let i = 0; i < 4; i++) {
+            const index = Math.round((i / 4) * segments);
+            this.group.add(this._debugFactory.makeLine(ringPoints[0][index], ringPoints[1][index], modeColor, 0.0018));
+        }
+
+        // Локальные оси птицы (yaw позы): forward/right/up от raw socket.
+        const axisLen = Math.max(0.1, Math.max(volume.forward, volume.back, volume.side) * 1.35);
+        this.group.add(this._debugFactory.makeLine(rawFocus, rawFocus.clone().add(forward.multiplyScalar(axisLen)), "#ff6bf2", 0.0035));
+        this.group.add(this._debugFactory.makeLine(rawFocus, rawFocus.clone().add(right.multiplyScalar(axisLen * 0.6)), "#30e3ff", 0.0028));
+        this.group.add(this._debugFactory.makeLine(rawFocus, rawFocus.clone().add(new Vector3(0, axisLen * 0.6, 0)), "#3afc78", 0.0028));
     }
 
     private _drawDebugVector(origin: Vector3, vector: Vector3, color: string, scale: number, radius = 0.004) {

@@ -5,7 +5,7 @@ import options from "../../options";
 import { hexToVec4Color } from "../../../../helper/ThreeHelper";
 import { addTexture } from "../../../../base/TextureLoader";
 import { FolderApi } from 'tweakpane';
-import { addConfigDescriptionList, addCustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigResetButton, addCustomBezierControl, addLabeledSectionBlade } from "../../../../base/tweakpane/TweakpaneTools";
 import { cloneCurve, curveFromUnknown, CURVE_PRESETS, evalCurve, type CurvePresetName } from "../../../../base/tweakpane/MotionCurve";
 import {
     SKY_BOX_LOOK_INFO,
@@ -32,9 +32,8 @@ export type SkyBoxWorldSource = {
     getFieldShiftWorld: (mult?: number) => Vector3;
 };
 
-export class SkyBoxLabSkyBox extends Group {
-
-    config = {
+export function createSkyBoxLabSkyBoxDefaults() {
+    return {
         sky: {
             enabled: true,
             glow: 2.4,
@@ -68,8 +67,13 @@ export class SkyBoxLabSkyBox extends Group {
             rgbSpreadRange: { min: 0.0, max: 1.0 },
             idleFlow: 0.0,
             debugMode: 0,
-        }
-    }
+        },
+    };
+}
+
+export class SkyBoxLabSkyBox extends Group {
+
+    config = createSkyBoxLabSkyBoxDefaults();
 
     private _readFinite(value: unknown, fallback: number) {
         const next = Number(value);
@@ -247,9 +251,28 @@ export class SkyBoxLabSkyBox extends Group {
 
         const sky = this.config.sky;
         const save = () => this.saveConfig();
-        const addSeparator = (folder: FolderApi) => {
-            (folder as any).addSeparator?.();
+        const addReset = (folder: FolderApi, keys: readonly (keyof typeof sky)[], tooltip: string) => {
+            addConfigResetButton({
+                folder,
+                target: sky as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const defaults = createSkyBoxLabSkyBoxDefaults().sky;
+                    return keys.reduce<Record<string, any>>((result, key) => {
+                        result[key] = defaults[key];
+                        return result;
+                    }, {});
+                },
+                tooltip,
+                onReset: save,
+            });
         };
+        addConfigResetButton({
+            folder: gui,
+            target: this.config as unknown as Record<string, any>,
+            getDefaults: () => createSkyBoxLabSkyBoxDefaults() as unknown as Record<string, any>,
+            tooltip: "Reset SkyBox",
+            onReset: save,
+        });
 
         const lookFolder = gui.addFolder({
             title: "Stars / Color",
@@ -263,7 +286,7 @@ export class SkyBoxLabSkyBox extends Group {
         lookFolder.addInput(sky, "glow", { min: 0, max: 8, step: 0.01 }).on('change', save);
         lookFolder.addInput(sky, "countRange", { label: "count_range", min: 16, max: 2048, step: 1 }).on('change', save);
         lookFolder.addInput(sky, "saturation", { min: 0, max: 3, step: 0.01 }).on('change', save);
-        addSeparator(lookFolder);
+        addLabeledSectionBlade({ folder: lookFolder, title: "Streak shape", accent: "#6ee7ff" });
         lookFolder.addInput(sky, "length", { min: 0.1, max: 5, step: 0.01 }).on('change', save);
         lookFolder.addInput(sky, "width", { min: 0.1, max: 5, step: 0.01 }).on('change', save);
         lookFolder.addInput(sky, "rgbSpreadRange", { label: "rgb_spread", min: 0, max: 3, step: 0.001 }).on('change', save);
@@ -284,6 +307,7 @@ export class SkyBoxLabSkyBox extends Group {
             expanded: false,
             items: SKY_BOX_LOOK_INFO,
         });
+        addReset(lookFolder, ["enabled", "glow", "count", "countRange", "saturation", "length", "width", "rgbSpread", "rgbSpreadRange", "debugMode"], "Reset Stars / Color");
 
         const motionFolder = gui.addFolder({
             title: "Motion",
@@ -309,7 +333,7 @@ export class SkyBoxLabSkyBox extends Group {
             labelCurve: "effect ramp",
             onChange: save,
         });
-        addSeparator(motionFolder);
+        addLabeledSectionBlade({ folder: motionFolder, title: "Follow response", accent: "#6ee7ff" });
         motionFolder.addInput(sky, "followGlowDelta", { label: "glow delta", min: 0, max: 1, step: 0.01 }).on('change', save);
         motionFolder.addInput(sky, "followSpeedDelta", { label: "time delta", min: 0, max: 1, step: 0.001 }).on('change', () => {
             sky.followSpeedDelta = MathUtils.clamp(Number(sky.followSpeedDelta) || 0, 0, 1);
@@ -322,6 +346,7 @@ export class SkyBoxLabSkyBox extends Group {
             model: this._motionRuntime,
             monitors: SKY_BOX_MOTION_MONITORS,
         });
+        addReset(motionFolder, ["followHero", "speed", "flowSpeed", "motionScale", "motionThreshold", "motionRange", "motionSpeedFrom", "motionSpeedTo", "motionSpeedRange", "motionCurve", "motionCurvePreset", "followGlowDelta", "followSpeedDelta"], "Reset Motion");
 
         const responseFolder = gui.addFolder({
             title: "Direction / Time",
@@ -338,7 +363,7 @@ export class SkyBoxLabSkyBox extends Group {
             labelCurve: "direction ramp",
             onChange: save,
         });
-        addSeparator(responseFolder);
+        addLabeledSectionBlade({ folder: responseFolder, title: "Direction", accent: "#6ee7ff" });
         responseFolder.addInput(sky, "angle", { min: -180, max: 180, step: 0.1 }).on('change', save);
         responseFolder.addInput(sky, "directionStrength", { label: "direction", min: 0, max: 2, step: 0.001 }).on('change', save);
         responseFolder.addInput(sky, "idleFlow", { label: "idle speed", min: 0, max: 1, step: 0.001 }).on('change', save);
@@ -349,6 +374,7 @@ export class SkyBoxLabSkyBox extends Group {
             model: this._motionRuntime,
             monitors: SKY_BOX_RESPONSE_MONITORS,
         });
+        addReset(responseFolder, ["motionRiseTime", "motionFallTime", "motionTimeRange", "directionFollowTime", "directionCurve", "directionCurvePreset", "angle", "directionStrength", "idleFlow"], "Reset Direction / Time");
     }
 
     private _tmpRight = new Vector3();

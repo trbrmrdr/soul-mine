@@ -1,6 +1,11 @@
-export type CloudFieldVolumeMode = "field_mesh" | "debug_lobes";
+import {
+    CloudFieldLodZonesConfig,
+    createCloudFieldLodZonesConfig,
+    normalizeCloudFieldLodZonesConfig,
+} from "./CloudFieldLodZones";
+
 export type CloudFieldVolumeQuality = "low" | "medium" | "high";
-export type CloudFieldScreenMode = "source_reference" | "source_world" | "source_clouds" | "fast_field" | "flow_volume" | "raymarch_debug";
+export type CloudFieldScreenMode = "source_reference" | "source_world";
 export type CloudFieldScreenDebugView = "final" | "cloud_only" | "depth" | "density";
 export type CloudFieldScreenDensityModel = "source" | "signed_lod";
 
@@ -44,39 +49,13 @@ export type CloudFieldConfig = {
     screen_sun_glow: number;
     screen_sun_flare: number;
     screen_debug_view: CloudFieldScreenDebugView;
+    experimental_lod: CloudFieldLodZonesConfig;
     // Reference lock: параметры только для source_reference, аналог ShaderToy input
     // (iMouse.x/y + time scale/pause). Дефолты воспроизводят эталонный вид 1:1.
     ref_mouse_x: number;
     ref_mouse_y: number;
     ref_time_scale: number;
     ref_pause: boolean;
-    volume_enabled: boolean;
-    volume_mode: CloudFieldVolumeMode;
-    volume_quality: CloudFieldVolumeQuality;
-    volume_res: number;
-    volume_segments: number;
-    volume_puff: number;
-    volume_noise: number;
-    volume_edge_soft: number;
-    volume_opacity: number;
-    volume_light: number;
-    volume_fog: number;
-    volume_wireframe: boolean;
-    volume_solid_debug: boolean;
-    volume_bounds_debug: boolean;
-    hero_radius: number;
-    hero_radius_k: number;
-    hero_wake_enabled: boolean;
-    hero_wake: number;
-    // Время растворения следа героя в тучах, сек (fade = exp(-age/(close/3))).
-    hero_wake_close: number;
-    // Сила «расталкивания»: облачный узор выдавливается к краям тоннеля (domain warp).
-    hero_wake_push: number;
-    // Debug «цветной дым»: след заполняется маджентовой дымкой прямо в raymarch —
-    // виден путь героя в тучах с любого ракурса.
-    hero_wake_tint: boolean;
-    // Header-кнопка D: world-preview wake-текстуры + кольцо радиуса героя.
-    hero_wake_debug: boolean;
     soft_enabled: boolean;
     soft_layers: number;
     soft_detail: number;
@@ -160,32 +139,11 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         screen_sun_glow: 1,
         screen_sun_flare: 0.85,
         screen_debug_view: "final" as CloudFieldScreenDebugView,
+        experimental_lod: createCloudFieldLodZonesConfig(),
         ref_mouse_x: 0,
         ref_mouse_y: 0.58,
         ref_time_scale: 1,
         ref_pause: false,
-        volume_enabled: false,
-        volume_mode: "field_mesh" as CloudFieldVolumeMode,
-        volume_quality: "medium" as CloudFieldVolumeQuality,
-        volume_res: 10,
-        volume_segments: 10,
-        volume_puff: 0.5,
-        volume_noise: 0.55,
-        volume_edge_soft: 0.35,
-        volume_opacity: 0.82,
-        volume_light: 1,
-        volume_fog: 0.35,
-        volume_wireframe: false,
-        volume_solid_debug: false,
-        volume_bounds_debug: false,
-        hero_radius: 2.2,
-        hero_radius_k: 2.5,
-        hero_wake_enabled: true,
-        hero_wake: 1,
-        hero_wake_close: 8,
-        hero_wake_push: 0.6,
-        hero_wake_tint: false,
-        hero_wake_debug: false,
         soft_enabled: false,
         soft_layers: 4,
         soft_detail: 0.55,
@@ -345,6 +303,10 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     config.screen_steps = CLOUD_FIELD_SCREEN_QUALITY_STEPS[config.screen_quality];
     config.screen_far = clamp(readNumber(config.screen_far, defaults.screen_far), 10, 400);
     config.screen_far_chunks = clamp(Math.floor(readNumber(config.screen_far_chunks, config.screen_far / 5)), 2, CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX);
+    config.experimental_lod = normalizeCloudFieldLodZonesConfig(
+        (config as any).experimental_lod,
+        config.screen_far_chunks,
+    );
     config.screen_warp = clamp(readNumber(config.screen_warp, defaults.screen_warp), 0, 3);
     config.screen_detail = clamp(readNumber(config.screen_detail, defaults.screen_detail), 0, 2);
     config.screen_density_model = config.screen_density_model === "signed_lod" ? "signed_lod" : "source";
@@ -371,30 +333,30 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     config.ref_time_scale = clamp(readNumber(config.ref_time_scale, defaults.ref_time_scale), 0, 4);
     config.ref_pause = readBoolean(config.ref_pause, defaults.ref_pause);
     config.screen_debug_view = "final";
-    config.volume_enabled = false;
-    config.volume_mode = config.volume_mode === "debug_lobes" ? "debug_lobes" : "field_mesh";
-    config.volume_quality = config.volume_quality === "low" || config.volume_quality === "high"
-        ? config.volume_quality
-        : "medium";
-    config.volume_res = clamp(Math.floor(readNumber(config.volume_res, defaults.volume_res)), 2, 24);
-    config.volume_segments = clamp(Math.floor(readNumber(config.volume_segments, defaults.volume_segments)), 6, 20);
-    config.volume_puff = clamp(readNumber(config.volume_puff, defaults.volume_puff), 0, 1.5);
-    config.volume_noise = clamp(readNumber(config.volume_noise, defaults.volume_noise), 0.01, 4);
-    config.volume_edge_soft = clamp(readNumber(config.volume_edge_soft, defaults.volume_edge_soft), 0.02, 1);
-    config.volume_opacity = clamp(readNumber(config.volume_opacity, defaults.volume_opacity), 0, 1);
-    config.volume_light = clamp(readNumber(config.volume_light, defaults.volume_light), 0, 2);
-    config.volume_fog = clamp(readNumber(config.volume_fog, defaults.volume_fog), 0, 1);
-    config.volume_wireframe = false;
-    config.volume_solid_debug = false;
-    config.volume_bounds_debug = false;
-    config.hero_radius = clamp(readNumber(config.hero_radius, defaults.hero_radius), 0, 20);
-    config.hero_radius_k = clamp(readNumber(config.hero_radius_k, defaults.hero_radius_k), 0.1, 10);
-    config.hero_wake_enabled = readBoolean(config.hero_wake_enabled, defaults.hero_wake_enabled);
-    config.hero_wake = clamp(readNumber(config.hero_wake, defaults.hero_wake), 0, 3);
-    config.hero_wake_close = clamp(readNumber(config.hero_wake_close, defaults.hero_wake_close), 1, 30);
-    config.hero_wake_push = clamp(readNumber(config.hero_wake_push, defaults.hero_wake_push), 0, 2);
-    config.hero_wake_tint = readBoolean(config.hero_wake_tint, defaults.hero_wake_tint);
-    config.hero_wake_debug = readBoolean(config.hero_wake_debug, defaults.hero_wake_debug);
+    delete (config as any).volume_enabled;
+    delete (config as any).volume_mode;
+    delete (config as any).volume_quality;
+    delete (config as any).volume_res;
+    delete (config as any).volume_segments;
+    delete (config as any).volume_puff;
+    delete (config as any).volume_noise;
+    delete (config as any).volume_edge_soft;
+    delete (config as any).volume_opacity;
+    delete (config as any).volume_light;
+    delete (config as any).volume_fog;
+    delete (config as any).volume_wireframe;
+    delete (config as any).volume_solid_debug;
+    delete (config as any).volume_bounds_debug;
+    // Удалённый 2D Hero Wake не переносим в нормализованный конфиг: он не
+    // создавал нужного объёмного следа, но добавлял CPU/GPU стоимость raymarch.
+    delete (config as any).hero_radius;
+    delete (config as any).hero_radius_k;
+    delete (config as any).hero_wake_enabled;
+    delete (config as any).hero_wake;
+    delete (config as any).hero_wake_close;
+    delete (config as any).hero_wake_push;
+    delete (config as any).hero_wake_tint;
+    delete (config as any).hero_wake_debug;
     config.soft_enabled = false;
     config.soft_layers = clamp(Math.floor(readNumber(config.soft_layers, defaults.soft_layers)), 1, 7);
     config.soft_detail = clamp(readNumber(config.soft_detail, defaults.soft_detail), 0, 2);

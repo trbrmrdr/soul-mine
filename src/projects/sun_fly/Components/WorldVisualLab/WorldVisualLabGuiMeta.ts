@@ -1,4 +1,9 @@
-import { ConfigDescriptionItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { ConfigDescriptionItem, DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { WORLD_VISUAL_LAB_DEBUG_COLORS } from "./WorldVisualLabDebugColors";
+
+export const WORLD_VISUAL_LAB_DEBUG_LEGEND: DebugLegendItem[] = [
+    { id: "bounds", label: "Bounds", description: "Общий world-space box активных visual layers.", color: WORLD_VISUAL_LAB_DEBUG_COLORS.bounds, shape: "volume" },
+];
 
 export const WORLD_VISUAL_LAB_ROOT_INFO: ConfigDescriptionItem[] = [
     {
@@ -8,6 +13,7 @@ export const WORLD_VISUAL_LAB_ROOT_INFO: ConfigDescriptionItem[] = [
     {
         name: "debug",
         desc: "Показывает технические якоря и границы тестовых visual layers.",
+        legend: WORLD_VISUAL_LAB_DEBUG_LEGEND,
     },
     {
         name: "D",

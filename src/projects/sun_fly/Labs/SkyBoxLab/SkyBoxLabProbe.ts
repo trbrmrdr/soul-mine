@@ -15,6 +15,7 @@ import {
 import type { MorphMesh } from "../../Components/MorphMesh/MorphMesh";
 import { cloneCurve, curveFromUnknown, CURVE_PRESETS, evalCurve, type CurvePresetName } from "../../../../base/tweakpane/MotionCurve";
 import type { SkyBoxMotionSource } from "./SkyBoxLabSkyBox";
+import { SKY_BOX_LAB_DEBUG_COLORS } from "./SkyBoxLabDebugColors";
 
 type NumberInterval = {
     min: number;
@@ -47,6 +48,28 @@ export type SkyBoxLabProbeState = {
         z: number;
     };
 };
+
+export function createSkyBoxLabProbeDefaults(): SkyBoxLabProbeConfig {
+    return {
+        auto: false,
+        worldScroll: false,
+        speed: 1.2,
+        speedRange: { min: 0.18, max: 1.2 },
+        accelTime: 1.2,
+        decelTime: 0.75,
+        turnTimeRange: { min: 0.18, max: 0.95 },
+        speedCurve: cloneCurve(CURVE_PRESETS.ease_in_out),
+        speedCurvePreset: "ease_in_out",
+        acceleration: 10.0,
+        height: 0.55,
+        verticalSpeed: 0.8,
+        radius: 0.18,
+        showVectors: true,
+        vectorScale: 3.2,
+        autoStrafe: 0.0,
+        autoTurnSpeed: 0.0,
+    };
+}
 
 const isEditableTarget = (target: EventTarget | null) => {
     const el = target instanceof HTMLElement ? target : null;
@@ -108,23 +131,7 @@ export class SkyBoxLabProbe extends Group implements SkyBoxMotionSource {
     constructor(config: Partial<SkyBoxLabProbeConfig> = {}, state: Partial<SkyBoxLabProbeState> = {}) {
         super();
         this.config = {
-            auto: false,
-            worldScroll: false,
-            speed: 1.2,
-            speedRange: { min: 0.18, max: 1.2 },
-            accelTime: 1.2,
-            decelTime: 0.75,
-            turnTimeRange: { min: 0.18, max: 0.95 },
-            speedCurve: cloneCurve(CURVE_PRESETS.ease_in_out),
-            speedCurvePreset: "ease_in_out",
-            acceleration: 10.0,
-            height: 0.55,
-            verticalSpeed: 0.8,
-            radius: 0.18,
-            showVectors: true,
-            vectorScale: 3.2,
-            autoStrafe: 0.0,
-            autoTurnSpeed: 0.0,
+            ...createSkyBoxLabProbeDefaults(),
             ...config,
         };
         this.normalizeConfigInPlace();
@@ -149,9 +156,9 @@ export class SkyBoxLabProbe extends Group implements SkyBoxMotionSource {
         this._heightLine.renderOrder = 39;
         this.add(this._heightLine);
 
-        this._inputArrow = this._createArrow("#36d7ff");
-        this._velocityArrow = this._createArrow("#ffe66d");
-        this._skyArrow = this._createArrow("#ff5bd6");
+        this._inputArrow = this._createArrow(SKY_BOX_LAB_DEBUG_COLORS.input);
+        this._velocityArrow = this._createArrow(SKY_BOX_LAB_DEBUG_COLORS.velocity);
+        this._skyArrow = this._createArrow(SKY_BOX_LAB_DEBUG_COLORS.skyVelocity);
         this.add(this._inputArrow, this._velocityArrow, this._skyArrow);
 
         window.addEventListener("keydown", this._onKeyDown);

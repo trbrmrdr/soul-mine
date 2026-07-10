@@ -24,9 +24,21 @@ type CustomBezierOptions = {
     onChange: () => void;
 };
 
+export type DebugLegendShape = "line" | "point" | "area" | "volume" | "frustum";
+
+export type DebugLegendItem = {
+    id: string;
+    label: string;
+    description: string;
+    color: string | (() => string);
+    shape?: DebugLegendShape;
+    visible?: () => boolean;
+};
+
 export type ConfigDescriptionItem = {
     name: string;
     desc: string;
+    legend?: readonly DebugLegendItem[];
 };
 
 export type MonitorListItem = {
@@ -46,16 +58,29 @@ const DESC_INLINE_FOLDER_CLASS = "tp-desc-inline-folder";
 const DEBUG_INLINE_PARENT_CLASS = "tp-debug-parent-inline";
 const DEBUG_INLINE_TOGGLE_CLASS = "tp-debug-inline-toggle";
 const DEBUG_INLINE_TOGGLE_ACTIVE_CLASS = "tp-debug-inline-toggle-active";
+const DEBUG_INLINE_TOGGLE_MIXED_CLASS = "tp-debug-inline-toggle-mixed";
+const DEBUG_OWN_ACTIVE_CLASS = "tp-debug-own-active";
 const RESET_INLINE_PARENT_CLASS = "tp-reset-parent-inline";
 const RESET_INLINE_TOGGLE_CLASS = "tp-reset-inline-toggle";
+const LINKED_FOLDER_CLASS = "tp-linked-folder";
+const LINKED_FOLDER_FLASH_CLASS = "tp-linked-folder-flash";
+const FOLDER_LINK_CLASS = "tp-folder-link";
+const DEBUG_LEGEND_ACTIVE_CLASS = "tp-debug-legend-active";
+const DEBUG_HEADER_LEGEND_CLASS = "tp-debug-header-legend";
+const DEBUG_HEADER_LEGEND_OPEN_CLASS = "tp-debug-header-legend-open";
+const DEBUG_LEGEND_HOST_CLASS = "tp-debug-legend-host";
 
 function ensureDescModuleStyle() {
     if (typeof document === "undefined") return;
-    if (document.getElementById(DESC_MODULE_STYLE_ID)) return;
-
-    const style = document.createElement("style");
-    style.id = DESC_MODULE_STYLE_ID;
-    style.textContent = `
+    const existingStyleEl = document.getElementById(DESC_MODULE_STYLE_ID);
+    const existingStyle = existingStyleEl instanceof HTMLStyleElement
+        ? existingStyleEl
+        : null;
+    const style = existingStyle
+        ? existingStyle
+        : document.createElement("style");
+    if (!existingStyle) style.id = DESC_MODULE_STYLE_ID;
+    const css = `
 .tp-desc-module {
     width: 100%;
     box-sizing: border-box;
@@ -85,18 +110,57 @@ function ensureDescModuleStyle() {
     font-weight: 800;
     color: #4a4a4a;
 }
+.tp-desc-legend {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3px;
+    margin-right: 5px;
+    vertical-align: middle;
+}
+.tp-debug-parent-inline:not(.tp-debug-own-active) > .tp-fldv_c > .tp-desc-inline-folder .tp-desc-legend {
+    display: none;
+}
+.tp-debug-swatch {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    flex: 0 0 9px;
+    box-sizing: border-box;
+    border: 1px solid color-mix(in srgb, var(--tp-label-foreground-color, #fff) 58%, transparent);
+    border-radius: 2px;
+    background: var(--tp-debug-color, #fff);
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+.tp-debug-swatch[data-shape="point"] {
+    border-radius: 999px;
+}
+.tp-debug-swatch[data-shape="line"] {
+    height: 3px;
+    margin-top: 3px;
+    margin-bottom: 3px;
+    border-radius: 999px;
+}
+.tp-debug-swatch[data-shape="volume"],
+.tp-debug-swatch[data-shape="frustum"] {
+    border-radius: 1px 5px 1px 5px;
+}
 .tp-desc-sep,
 .tp-desc-text {
     font-weight: 400;
 }
 .tp-desc-hide-label.tp-lblv {
     display: block;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
 }
 .tp-desc-hide-label .tp-lblv_l {
     display: none !important;
 }
-.tp-desc-hide-label .tp-lblv_v {
+.tp-desc-hide-label.tp-lblv > .tp-lblv_v {
     width: 100% !important;
+    min-width: 0 !important;
     max-width: 100% !important;
     flex: 1 1 auto !important;
 }
@@ -191,14 +255,14 @@ function ensureDescModuleStyle() {
         background-color 0.15s ease,
         color 0.15s ease;
 }
-.tp-debug-parent-inline:not(.tp-desc-parent-inline) .tp-debug-inline-toggle {
+.tp-debug-parent-inline:not(.tp-desc-parent-inline) > .tp-debug-inline-toggle {
     right: 18px;
 }
-.tp-reset-parent-inline:not(.tp-desc-parent-inline):not(.tp-debug-parent-inline) .tp-reset-inline-toggle {
+.tp-reset-parent-inline:not(.tp-desc-parent-inline):not(.tp-debug-parent-inline) > .tp-reset-inline-toggle {
     right: 18px;
 }
-.tp-reset-parent-inline.tp-desc-parent-inline:not(.tp-debug-parent-inline) .tp-reset-inline-toggle,
-.tp-reset-parent-inline.tp-debug-parent-inline:not(.tp-desc-parent-inline) .tp-reset-inline-toggle {
+.tp-reset-parent-inline.tp-desc-parent-inline:not(.tp-debug-parent-inline) > .tp-reset-inline-toggle,
+.tp-reset-parent-inline.tp-debug-parent-inline:not(.tp-desc-parent-inline) > .tp-reset-inline-toggle {
     right: 40px;
 }
 .tp-desc-inline-toggle:hover,
@@ -222,6 +286,159 @@ function ensureDescModuleStyle() {
     color: #30e3ff;
     opacity: 1;
 }
+.tp-debug-inline-toggle-mixed {
+    background: var(--tp-button-background-color, rgba(255, 255, 255, 0.08));
+    color: #ffc857;
+    opacity: 1;
+    box-shadow: inset 0 -2px 0 currentColor;
+}
+.tp-debug-header-legend {
+    position: absolute;
+    top: 3px;
+    right: 18px;
+    z-index: 2;
+    display: none;
+    align-items: center;
+    gap: 2px;
+    height: 18px;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    cursor: pointer;
+    opacity: 0.82;
+    white-space: nowrap;
+}
+.tp-debug-legend-active > .tp-debug-header-legend {
+    display: inline-flex;
+}
+.tp-debug-parent-inline.tp-desc-parent-inline > .tp-debug-header-legend {
+    right: 40px;
+}
+.tp-debug-legend-active.tp-debug-parent-inline:not(.tp-desc-parent-inline) > .tp-debug-inline-toggle {
+    right: calc(22px + var(--tp-debug-legend-width, 0px));
+}
+.tp-debug-legend-active.tp-debug-parent-inline.tp-desc-parent-inline > .tp-debug-inline-toggle {
+    right: calc(44px + var(--tp-debug-legend-width, 0px));
+}
+.tp-debug-legend-active.tp-reset-parent-inline.tp-debug-parent-inline:not(.tp-desc-parent-inline) > .tp-reset-inline-toggle {
+    right: calc(44px + var(--tp-debug-legend-width, 0px));
+}
+.tp-debug-legend-active.tp-reset-parent-inline.tp-debug-parent-inline.tp-desc-parent-inline > .tp-reset-inline-toggle {
+    right: calc(66px + var(--tp-debug-legend-width, 0px));
+}
+.tp-debug-header-legend:hover,
+.tp-debug-header-legend:focus-visible,
+.tp-debug-header-legend-open {
+    background: var(--tp-button-background-color, rgba(255, 255, 255, 0.08));
+    opacity: 1;
+    outline: none;
+}
+.tp-debug-header-legend .tp-debug-swatch {
+    width: 8px;
+    height: 8px;
+    flex-basis: 8px;
+    border-width: 1px;
+}
+.tp-debug-header-legend .tp-debug-swatch[data-shape="line"] {
+    height: 3px;
+    margin-top: 2px;
+    margin-bottom: 2px;
+}
+.tp-debug-header-more {
+    color: var(--tp-label-foreground-color, rgba(187, 188, 196, 0.85));
+    font-size: 8px;
+    font-weight: 800;
+    line-height: 10px;
+}
+.tp-debug-legend-active.tp-debug-parent-inline:not(.tp-desc-parent-inline):not(.tp-reset-parent-inline) > .tp-fldv_b > .tp-fldv_t {
+    padding-right: calc(42px + var(--tp-debug-legend-width, 0px));
+}
+.tp-debug-legend-active.tp-debug-parent-inline.tp-desc-parent-inline:not(.tp-reset-parent-inline) > .tp-fldv_b > .tp-fldv_t,
+.tp-debug-legend-active.tp-debug-parent-inline.tp-reset-parent-inline:not(.tp-desc-parent-inline) > .tp-fldv_b > .tp-fldv_t {
+    padding-right: calc(66px + var(--tp-debug-legend-width, 0px));
+}
+.tp-debug-legend-active.tp-debug-parent-inline.tp-desc-parent-inline.tp-reset-parent-inline > .tp-fldv_b > .tp-fldv_t {
+    padding-right: calc(90px + var(--tp-debug-legend-width, 0px));
+}
+.tp-debug-legend-hide-label.tp-lblv,
+.tp-section-blade-hide-label.tp-lblv {
+    display: block;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+}
+.tp-debug-legend-hide-label .tp-lblv_l,
+.tp-section-blade-hide-label .tp-lblv_l {
+    display: none !important;
+}
+.tp-debug-legend-hide-label.tp-lblv > .tp-lblv_v,
+.tp-section-blade-hide-label.tp-lblv > .tp-lblv_v {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    flex: 1 1 auto !important;
+}
+.tp-debug-legend-host {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 4px 0;
+}
+.tp-debug-legend-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 5px 6px;
+    border-radius: 4px;
+    background: var(--tp-monitor-background-color, rgba(0, 0, 0, 0.2));
+}
+.tp-debug-legend-row {
+    display: grid;
+    grid-template-columns: 11px minmax(54px, auto) minmax(0, 1fr);
+    align-items: center;
+    gap: 5px;
+    color: var(--tp-monitor-foreground-color, rgba(187, 188, 196, 0.85));
+    font-size: 10px;
+    line-height: 1.2;
+}
+.tp-debug-legend-label {
+    color: var(--tp-label-foreground-color, rgba(187, 188, 196, 0.92));
+    font-weight: 800;
+}
+.tp-debug-legend-description {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.tp-section-blade {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    width: 100%;
+    box-sizing: border-box;
+    margin: 2px 0;
+    color: var(--tp-section-accent, var(--tp-label-foreground-color, rgba(187, 188, 196, 0.9)));
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.025em;
+    line-height: 1.2;
+    text-transform: uppercase;
+}
+.tp-section-blade::before,
+.tp-section-blade::after {
+    content: "";
+    height: 1px;
+    flex: 1 1 auto;
+    background: color-mix(in srgb, var(--tp-section-accent, #8fb8d8) 52%, transparent);
+}
+.tp-section-blade-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 .tp-desc-inline-folder > .tp-fldv_b,
 .tp-desc-inline-folder > .tp-fldv_i {
     display: none !important;
@@ -229,8 +446,55 @@ function ensureDescModuleStyle() {
 .tp-desc-inline-folder > .tp-fldv_c {
     padding-left: 0 !important;
 }
+.tp-linked-folder {
+    --tp-folder-accent: #8fb8d8;
+}
+.tp-linked-folder > .tp-fldv_i {
+    color: var(--tp-folder-accent) !important;
+}
+.tp-linked-folder > .tp-fldv_b > .tp-fldv_t {
+    color: var(--tp-folder-accent);
+    font-weight: 750;
+}
+.tp-folder-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 17px;
+    height: 17px;
+    margin-left: 6px;
+    border-radius: 999px;
+    color: var(--tp-folder-accent);
+    background: color-mix(in srgb, var(--tp-folder-accent) 14%, transparent);
+    font-size: 11px;
+    font-weight: 900;
+    line-height: 17px;
+    vertical-align: middle;
+    cursor: pointer;
+    opacity: 0.82;
+    transition:
+        opacity 0.15s ease,
+        background-color 0.15s ease,
+        box-shadow 0.15s ease;
+}
+.tp-folder-link:hover,
+.tp-folder-link:focus-visible {
+    opacity: 1;
+    background: color-mix(in srgb, var(--tp-folder-accent) 26%, transparent);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--tp-folder-accent) 48%, transparent);
+    outline: none;
+}
+.tp-linked-folder-flash > .tp-fldv_b {
+    animation: tp-linked-folder-pulse 0.9s ease-out;
+}
+@keyframes tp-linked-folder-pulse {
+    0% { box-shadow: inset 0 0 0 1px var(--tp-folder-accent), 0 0 0 rgba(0, 0, 0, 0); }
+    45% { box-shadow: inset 0 0 0 1px var(--tp-folder-accent), 0 0 14px color-mix(in srgb, var(--tp-folder-accent) 55%, transparent); }
+    100% { box-shadow: inset 0 0 0 0 transparent, 0 0 0 rgba(0, 0, 0, 0); }
+}
 `;
-    document.head.appendChild(style);
+    if (style.textContent !== css) style.textContent = css;
+    if (!existingStyle) document.head.appendChild(style);
 }
 
 function getFolderRootElement(folder: FolderApi) {
@@ -241,6 +505,558 @@ function getFolderRootElement(folder: FolderApi) {
 function getFolderHeaderButton(folder: FolderApi) {
     const buttonEl = (folder as any)?.controller_?.view?.buttonElement;
     return buttonEl instanceof HTMLButtonElement ? buttonEl : null;
+}
+
+function getFolderTitleElement(folder: FolderApi) {
+    const titleEl = (folder as any)?.controller_?.view?.titleElement;
+    return titleEl instanceof HTMLElement ? titleEl : null;
+}
+
+function resolveDebugLegendColor(item: DebugLegendItem) {
+    try {
+        const value = typeof item.color === "function" ? item.color() : item.color;
+        return typeof value === "string" && value.trim() ? value : "#ffffff";
+    } catch (_) {
+        return "#ffffff";
+    }
+}
+
+function getVisibleDebugLegendItems(items: readonly DebugLegendItem[]) {
+    return items.filter((item) => {
+        try {
+            return item.visible?.() !== false;
+        } catch (_) {
+            return true;
+        }
+    });
+}
+
+function createDebugSwatch(item: DebugLegendItem) {
+    const swatch = document.createElement("span");
+    swatch.className = "tp-debug-swatch";
+    swatch.style.setProperty("--tp-debug-color", resolveDebugLegendColor(item));
+    swatch.dataset.shape = item.shape ?? "area";
+    swatch.title = `${item.label}: ${item.description}`;
+    swatch.setAttribute("aria-label", swatch.title);
+    return swatch;
+}
+
+type DebugToggleState = "off" | "mixed" | "on";
+
+type DebugToggleBinding = {
+    folder: FolderApi;
+    model: Record<string, any>;
+    key: string;
+    title: string;
+    tooltip: string;
+    legend: readonly DebugLegendItem[];
+    showLegendPanel: boolean;
+    onChange?: (enabled: boolean) => void;
+};
+
+type DebugLegendPanelControl = {
+    setItems: (items: readonly DebugLegendItem[]) => void;
+    setVisible: (visible: boolean) => void;
+};
+
+type DebugHierarchyNode = {
+    rootEl: HTMLElement;
+    parent: DebugHierarchyNode | null;
+    children: Set<DebugHierarchyNode>;
+    own: DebugToggleBinding | null;
+    toggleEl: HTMLButtonElement | null;
+    headerLegendEl: HTMLButtonElement | null;
+    legendPanel: DebugLegendPanelControl | null;
+    legendOpen: boolean;
+};
+
+const DEBUG_HIERARCHY_NODES = new WeakMap<HTMLElement, DebugHierarchyNode>();
+const DEBUG_HIERARCHY_NODE_SET = new Set<DebugHierarchyNode>();
+
+function getDirectFolderContent(rootEl: HTMLElement) {
+    const contentEl = Array.from(rootEl.children).find((child) => {
+        return child instanceof HTMLElement && child.classList.contains("tp-fldv_c");
+    });
+    return contentEl instanceof HTMLElement ? contentEl : null;
+}
+
+function getParentFolderRoot(rootEl: HTMLElement) {
+    let current = rootEl.parentElement;
+    while (current) {
+        if (current.classList.contains("tp-fldv")) return current;
+        current = current.parentElement;
+    }
+    return null;
+}
+
+function findDirectChildByClass<T extends HTMLElement>(rootEl: HTMLElement, className: string) {
+    const child = Array.from(rootEl.children).find((item) => {
+        return item instanceof HTMLElement && item.classList.contains(className);
+    });
+    return child instanceof HTMLElement ? child as T : null;
+}
+
+function createDebugLegendPanel(rootEl: HTMLElement): DebugLegendPanelControl | null {
+    if (typeof document === "undefined") return null;
+
+    const contentEl = getDirectFolderContent(rootEl);
+    if (!contentEl) return null;
+
+    findDirectChildByClass<HTMLElement>(contentEl, DEBUG_LEGEND_HOST_CLASS)?.remove();
+
+    const hostEl = document.createElement("div");
+    hostEl.className = DEBUG_LEGEND_HOST_CLASS;
+    const body = document.createElement("div");
+    body.className = "tp-debug-legend-panel";
+    hostEl.appendChild(body);
+    contentEl.insertBefore(hostEl, contentEl.firstChild);
+    hostEl.style.display = "none";
+
+    let items: readonly DebugLegendItem[] = [];
+    const render = () => {
+        body.innerHTML = "";
+        items.forEach((item) => {
+            const row = document.createElement("div");
+            row.className = "tp-debug-legend-row";
+            const label = document.createElement("span");
+            label.className = "tp-debug-legend-label";
+            label.textContent = item.label;
+            const description = document.createElement("span");
+            description.className = "tp-debug-legend-description";
+            description.textContent = item.description;
+            row.appendChild(createDebugSwatch(item));
+            row.appendChild(label);
+            row.appendChild(description);
+            body.appendChild(row);
+        });
+    };
+
+    return {
+        setItems(nextItems) {
+            items = nextItems;
+            if (hostEl.style.display !== "none") render();
+        },
+        setVisible(visible) {
+            if (visible) render();
+            hostEl.style.display = visible ? "" : "none";
+        },
+    };
+}
+
+function ensureDebugHierarchyNode(rootEl: HTMLElement): DebugHierarchyNode {
+    const existing = DEBUG_HIERARCHY_NODES.get(rootEl);
+    if (existing) return existing;
+
+    const parentRootEl = getParentFolderRoot(rootEl);
+    const parent = parentRootEl ? ensureDebugHierarchyNode(parentRootEl) : null;
+    const node: DebugHierarchyNode = {
+        rootEl,
+        parent,
+        children: new Set(),
+        own: null,
+        toggleEl: null,
+        headerLegendEl: null,
+        legendPanel: null,
+        legendOpen: false,
+    };
+    DEBUG_HIERARCHY_NODES.set(rootEl, node);
+    DEBUG_HIERARCHY_NODE_SET.add(node);
+    parent?.children.add(node);
+    return node;
+}
+
+function pruneDebugHierarchyChildren(node: DebugHierarchyNode) {
+    node.children.forEach((child) => {
+        if (getParentFolderRoot(child.rootEl) === node.rootEl) return;
+        node.children.delete(child);
+        child.parent = null;
+    });
+}
+
+function collectDebugBindings(node: DebugHierarchyNode, out: DebugToggleBinding[] = []) {
+    pruneDebugHierarchyChildren(node);
+    if (node.own) out.push(node.own);
+    node.children.forEach((child) => collectDebugBindings(child, out));
+    return out;
+}
+
+function getDebugToggleState(bindings: readonly DebugToggleBinding[]): DebugToggleState {
+    if (bindings.length === 0) return "off";
+    const enabledCount = bindings.reduce((count, binding) => {
+        return count + (binding.model[binding.key] === true ? 1 : 0);
+    }, 0);
+    if (enabledCount === 0) return "off";
+    return enabledCount === bindings.length ? "on" : "mixed";
+}
+
+function collectActiveDebugLegendItems(
+    bindings: readonly DebugToggleBinding[],
+    panelOnly = false,
+) {
+    const seen = new Set<string>();
+    const items: DebugLegendItem[] = [];
+    bindings.forEach((binding) => {
+        if (binding.model[binding.key] !== true) return;
+        if (panelOnly && !binding.showLegendPanel) return;
+        getVisibleDebugLegendItems(binding.legend).forEach((item) => {
+            const color = resolveDebugLegendColor(item);
+            const identity = [item.id, item.label, item.shape ?? "area", color].join("\u0000");
+            if (seen.has(identity)) return;
+            seen.add(identity);
+            items.push(item);
+        });
+    });
+    return items;
+}
+
+function syncDebugHierarchyNode(node: DebugHierarchyNode) {
+    const toggleEl = node.toggleEl;
+    const headerLegendEl = node.headerLegendEl;
+    if (!toggleEl || !headerLegendEl) return;
+
+    const bindings = collectDebugBindings(node);
+    const state = getDebugToggleState(bindings);
+    const enabledCount = bindings.reduce((count, binding) => {
+        return count + (binding.model[binding.key] === true ? 1 : 0);
+    }, 0);
+    const ownEnabled = node.own ? node.own.model[node.own.key] === true : false;
+    const visibleItems = collectActiveDebugLegendItems(bindings);
+    const panelItems = collectActiveDebugLegendItems(bindings, true);
+    const hasDebug = bindings.length > 0;
+    const hasVisibleLegend = hasDebug && visibleItems.length > 0;
+    const canOpenLegend = panelItems.length > 0;
+
+    node.rootEl.classList.toggle(DEBUG_INLINE_PARENT_CLASS, hasDebug);
+    node.rootEl.classList.toggle(DEBUG_OWN_ACTIVE_CLASS, ownEnabled);
+    toggleEl.style.display = hasDebug ? "" : "none";
+    toggleEl.textContent = node.own?.title ?? "D";
+    toggleEl.classList.toggle(DEBUG_INLINE_TOGGLE_ACTIVE_CLASS, state === "on");
+    toggleEl.classList.toggle(DEBUG_INLINE_TOGGLE_MIXED_CLASS, state === "mixed");
+    toggleEl.setAttribute("aria-pressed", state === "mixed" ? "mixed" : state === "on" ? "true" : "false");
+    const scopeLabel = node.own?.tooltip ?? "Debug preview for nested groups";
+    const stateLabel = state === "mixed" ? "partially enabled" : state === "on" ? "enabled" : "disabled";
+    toggleEl.title = `${scopeLabel} (${enabledCount}/${bindings.length}, ${stateLabel})`;
+    toggleEl.setAttribute("aria-label", toggleEl.title);
+
+    headerLegendEl.innerHTML = "";
+    visibleItems.slice(0, 10).forEach((item) => {
+        headerLegendEl.appendChild(createDebugSwatch(item));
+    });
+    if (visibleItems.length > 10) {
+        const more = document.createElement("span");
+        more.className = "tp-debug-header-more";
+        more.textContent = `+${visibleItems.length - 10}`;
+        headerLegendEl.appendChild(more);
+    }
+
+    const headerLegendWidth = visibleItems.length > 0
+        ? Math.min(visibleItems.length, 10) * 10 + (visibleItems.length > 10 ? 16 : 0) + 8
+        : 0;
+    node.rootEl.style.setProperty("--tp-debug-legend-width", `${headerLegendWidth}px`);
+    headerLegendEl.style.width = `${headerLegendWidth}px`;
+    if (!hasVisibleLegend || !canOpenLegend) node.legendOpen = false;
+    node.rootEl.classList.toggle(DEBUG_LEGEND_ACTIVE_CLASS, hasVisibleLegend);
+    headerLegendEl.classList.toggle(
+        DEBUG_HEADER_LEGEND_OPEN_CLASS,
+        hasVisibleLegend && node.legendOpen,
+    );
+    headerLegendEl.setAttribute(
+        "aria-pressed",
+        hasVisibleLegend && node.legendOpen ? "true" : "false",
+    );
+    headerLegendEl.setAttribute(
+        "aria-label",
+        hasVisibleLegend
+            ? `Debug color legend: ${visibleItems.map((item) => item.label).join(", ")}`
+            : "Debug color legend",
+    );
+    headerLegendEl.title = canOpenLegend ? "Debug color legend" : "Debug colors";
+    node.legendPanel?.setItems(panelItems);
+    node.legendPanel?.setVisible(hasVisibleLegend && canOpenLegend && node.legendOpen);
+}
+
+function syncDebugHierarchySubtree(node: DebugHierarchyNode) {
+    syncDebugHierarchyNode(node);
+    pruneDebugHierarchyChildren(node);
+    node.children.forEach((child) => syncDebugHierarchySubtree(child));
+}
+
+function syncDebugHierarchyAncestors(node: DebugHierarchyNode | null) {
+    let current = node;
+    while (current) {
+        syncDebugHierarchyNode(current);
+        current = current.parent;
+    }
+}
+
+function syncAllDebugHierarchyNodes() {
+    DEBUG_HIERARCHY_NODE_SET.forEach((node) => {
+        if (!node.rootEl.isConnected) {
+            DEBUG_HIERARCHY_NODE_SET.delete(node);
+            return;
+        }
+        syncDebugHierarchyNode(node);
+    });
+}
+
+function setDebugHierarchyEnabled(node: DebugHierarchyNode) {
+    const bindings = collectDebugBindings(node);
+    if (bindings.length === 0) return;
+    const enabled = getDebugToggleState(bindings) === "off";
+    const changed = bindings.filter((binding) => binding.model[binding.key] !== enabled);
+
+    changed.forEach((binding) => {
+        binding.model[binding.key] = enabled;
+    });
+    changed.forEach((binding) => {
+        binding.onChange?.(enabled);
+    });
+
+    const refreshed = new Set<FolderApi>();
+    changed.forEach((binding) => {
+        if (refreshed.has(binding.folder)) return;
+        refreshed.add(binding.folder);
+        try {
+            (binding.folder as any)?.refresh?.();
+        } catch (_) {
+            // noop
+        }
+    });
+
+    syncDebugHierarchySubtree(node);
+    syncDebugHierarchyAncestors(node.parent);
+    syncAllDebugHierarchyNodes();
+}
+
+function ensureDebugHierarchyControls(node: DebugHierarchyNode) {
+    if (node.toggleEl && node.headerLegendEl) return;
+
+    const rootEl = node.rootEl;
+    findDirectChildByClass<HTMLButtonElement>(rootEl, DEBUG_INLINE_TOGGLE_CLASS)?.remove();
+    findDirectChildByClass<HTMLButtonElement>(rootEl, DEBUG_HEADER_LEGEND_CLASS)?.remove();
+
+    const toggleEl = document.createElement("button");
+    toggleEl.type = "button";
+    toggleEl.className = DEBUG_INLINE_TOGGLE_CLASS;
+    toggleEl.textContent = "D";
+
+    const headerLegendEl = document.createElement("button");
+    headerLegendEl.type = "button";
+    headerLegendEl.className = DEBUG_HEADER_LEGEND_CLASS;
+    headerLegendEl.title = "Debug color legend";
+    headerLegendEl.setAttribute("aria-label", "Debug color legend");
+    headerLegendEl.setAttribute("aria-pressed", "false");
+
+    const stopHeaderToggle = (ev: Event) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+    };
+    const toggleDebug = () => setDebugHierarchyEnabled(node);
+    toggleEl.addEventListener("mousedown", stopHeaderToggle);
+    toggleEl.addEventListener("dblclick", stopHeaderToggle);
+    toggleEl.addEventListener("click", (ev) => {
+        stopHeaderToggle(ev);
+        toggleDebug();
+    });
+    toggleEl.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        stopHeaderToggle(ev);
+        toggleDebug();
+    });
+
+    const toggleLegend = () => {
+        const panelItems = collectActiveDebugLegendItems(collectDebugBindings(node), true);
+        if (panelItems.length === 0) return;
+        node.legendOpen = !node.legendOpen;
+        syncDebugHierarchyNode(node);
+    };
+    headerLegendEl.addEventListener("mousedown", stopHeaderToggle);
+    headerLegendEl.addEventListener("dblclick", stopHeaderToggle);
+    headerLegendEl.addEventListener("click", (ev) => {
+        stopHeaderToggle(ev);
+        toggleLegend();
+    });
+    headerLegendEl.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        stopHeaderToggle(ev);
+        toggleLegend();
+    });
+
+    node.toggleEl = toggleEl;
+    node.headerLegendEl = headerLegendEl;
+    node.legendPanel = createDebugLegendPanel(rootEl);
+    rootEl.appendChild(toggleEl);
+    rootEl.appendChild(headerLegendEl);
+}
+
+function activateDebugHierarchy(node: DebugHierarchyNode) {
+    let current: DebugHierarchyNode | null = node;
+    while (current) {
+        ensureDebugHierarchyControls(current);
+        current = current.parent;
+    }
+    syncDebugHierarchySubtree(node);
+    syncDebugHierarchyAncestors(node.parent);
+}
+
+export function addLabeledSectionBlade({
+    folder,
+    title,
+    accent,
+    tooltip,
+}: {
+    folder: FolderApi;
+    title: string;
+    accent?: string;
+    tooltip?: string;
+}) {
+    ensureDescModuleStyle();
+    const api = (folder as any).addBlade({
+        view: "text",
+        label: "",
+        value: "",
+        parse: (v: any) => String(v ?? ""),
+    } as any);
+    if (typeof document === "undefined") return api;
+
+    const rootEl = (api as any)?.element as HTMLElement | undefined;
+    const valueHost = rootEl?.querySelector(".tp-lblv_v") as HTMLElement | null;
+    if (!rootEl || !valueHost) return api;
+
+    rootEl.classList.add("tp-section-blade-hide-label");
+    valueHost.innerHTML = "";
+    const section = document.createElement("div");
+    section.className = "tp-section-blade";
+    if (accent) section.style.setProperty("--tp-section-accent", accent);
+    if (tooltip) section.title = tooltip;
+    const label = document.createElement("span");
+    label.className = "tp-section-blade-title";
+    label.textContent = title;
+    section.appendChild(label);
+    valueHost.appendChild(section);
+    return api;
+}
+
+export function decorateTweakpaneFolder(folder: FolderApi, accent: string) {
+    ensureDescModuleStyle();
+    const rootEl = getFolderRootElement(folder);
+    if (!rootEl) return false;
+    rootEl.classList.add(LINKED_FOLDER_CLASS);
+    rootEl.style.setProperty("--tp-folder-accent", accent);
+    return true;
+}
+
+function revealTweakpaneFolder(target: FolderApi, targetAncestors: readonly FolderApi[]) {
+    const targetRootEl = getFolderRootElement(target);
+    if (!targetRootEl) return false;
+
+    targetAncestors.forEach((ancestor) => {
+        ancestor.expanded = true;
+    });
+    target.expanded = true;
+    const scroll = () => {
+        targetRootEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        targetRootEl.classList.remove(LINKED_FOLDER_FLASH_CLASS);
+        void targetRootEl.offsetWidth;
+        targetRootEl.classList.add(LINKED_FOLDER_FLASH_CLASS);
+        window.setTimeout(() => targetRootEl.classList.remove(LINKED_FOLDER_FLASH_CLASS), 950);
+    };
+    if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => requestAnimationFrame(scroll));
+    } else {
+        scroll();
+    }
+    return true;
+}
+
+export function addTweakpaneFolderLink({
+    folder,
+    target,
+    targetAncestors = [],
+    title = "↗",
+    tooltip = "Open linked settings",
+}: {
+    folder: FolderApi;
+    target: FolderApi;
+    targetAncestors?: FolderApi[];
+    title?: string;
+    tooltip?: string;
+}) {
+    ensureDescModuleStyle();
+    if (typeof document === "undefined") return false;
+
+    const titleEl = getFolderTitleElement(folder);
+    if (!titleEl || !getFolderRootElement(target)) return false;
+
+    const existing = Array.from(titleEl.children).find((child) => {
+        return child instanceof HTMLElement && child.classList.contains(FOLDER_LINK_CLASS);
+    });
+    existing?.remove();
+
+    const linkEl = document.createElement("span");
+    linkEl.className = FOLDER_LINK_CLASS;
+    linkEl.textContent = title;
+    linkEl.title = tooltip;
+    linkEl.setAttribute("role", "button");
+    linkEl.setAttribute("aria-label", tooltip);
+    linkEl.tabIndex = 0;
+
+    const stopHeaderToggle = (ev: Event) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+    };
+    const reveal = () => revealTweakpaneFolder(target, targetAncestors);
+
+    linkEl.addEventListener("pointerdown", stopHeaderToggle);
+    linkEl.addEventListener("mousedown", stopHeaderToggle);
+    linkEl.addEventListener("dblclick", stopHeaderToggle);
+    linkEl.addEventListener("click", (ev) => {
+        stopHeaderToggle(ev);
+        reveal();
+    });
+    linkEl.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        stopHeaderToggle(ev);
+        reveal();
+    });
+
+    titleEl.appendChild(linkEl);
+    return true;
+}
+
+export function linkTweakpaneFolders({
+    canonical,
+    canonicalAncestors = [],
+    mirror,
+    mirrorAncestors = [],
+    accent,
+    canonicalTooltip = "Open linked controls",
+    mirrorTooltip = "Open original settings",
+}: {
+    canonical: FolderApi;
+    canonicalAncestors?: FolderApi[];
+    mirror: FolderApi;
+    mirrorAncestors?: FolderApi[];
+    accent: string;
+    canonicalTooltip?: string;
+    mirrorTooltip?: string;
+}) {
+    decorateTweakpaneFolder(canonical, accent);
+    decorateTweakpaneFolder(mirror, accent);
+
+    const canonicalLinked = addTweakpaneFolderLink({
+        folder: canonical,
+        target: mirror,
+        targetAncestors: mirrorAncestors,
+        tooltip: canonicalTooltip,
+    });
+    const mirrorLinked = addTweakpaneFolderLink({
+        folder: mirror,
+        target: canonical,
+        targetAncestors: canonicalAncestors,
+        tooltip: mirrorTooltip,
+    });
+    return canonicalLinked && mirrorLinked;
 }
 
 function isResettableObject(value: any) {
@@ -407,6 +1223,7 @@ export function addConfigResetButton({
         resetConfigInPlace(target, defaults);
         onReset?.(defaults);
         refreshFolder();
+        syncAllDebugHierarchyNodes();
     };
 
     const stopHeaderToggle = (ev: Event) => {
@@ -436,6 +1253,8 @@ export function addConfigDebugToggle({
     key,
     title = "D",
     tooltip = "Debug preview",
+    legend = [],
+    showLegendPanel = true,
     onChange,
 }: {
     folder: FolderApi;
@@ -443,6 +1262,8 @@ export function addConfigDebugToggle({
     key: string;
     title?: string;
     tooltip?: string;
+    legend?: readonly DebugLegendItem[];
+    showLegendPanel?: boolean;
     onChange?: (enabled: boolean) => void;
 }) {
     ensureDescModuleStyle();
@@ -456,70 +1277,27 @@ export function addConfigDebugToggle({
         return false;
     }
 
-    parentRootEl.classList.add(DEBUG_INLINE_PARENT_CLASS);
-
-    const existingToggle = Array.from(parentRootEl.children).find((child) => {
-        return child instanceof HTMLButtonElement && child.classList.contains(DEBUG_INLINE_TOGGLE_CLASS);
-    }) as HTMLButtonElement | undefined;
-    if (existingToggle) {
-        existingToggle.remove();
-    }
-
-    const toggleEl = document.createElement("button");
-    toggleEl.type = "button";
-    toggleEl.className = DEBUG_INLINE_TOGGLE_CLASS;
-    toggleEl.textContent = title;
-    toggleEl.title = tooltip;
-    toggleEl.setAttribute("aria-label", tooltip);
-
-    const syncToggleState = () => {
-        const enabled = model[key] === true;
-        toggleEl.classList.toggle(DEBUG_INLINE_TOGGLE_ACTIVE_CLASS, enabled);
-        toggleEl.setAttribute("aria-pressed", enabled ? "true" : "false");
+    const node = ensureDebugHierarchyNode(parentRootEl);
+    node.own = {
+        folder,
+        model,
+        key,
+        title,
+        tooltip,
+        legend,
+        showLegendPanel,
+        onChange,
     };
-
-    const refreshFolder = () => {
-        try {
-            (folder as any)?.refresh?.();
-        } catch (_) {
-            // noop
-        }
-    };
-
-    const toggle = () => {
-        model[key] = model[key] !== true;
-        onChange?.(model[key] === true);
-        refreshFolder();
-        syncToggleState();
-    };
-
-    const stopHeaderToggle = (ev: Event) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-    };
-
-    toggleEl.addEventListener("mousedown", stopHeaderToggle);
-    toggleEl.addEventListener("dblclick", stopHeaderToggle);
-    toggleEl.addEventListener("click", (ev) => {
-        stopHeaderToggle(ev);
-        toggle();
-    });
-    toggleEl.addEventListener("keydown", (ev) => {
-        if (ev.key !== "Enter" && ev.key !== " ") return;
-        stopHeaderToggle(ev);
-        toggle();
-    });
 
     try {
         (folder as any)?.on?.("change", () => {
-            syncToggleState();
+            syncAllDebugHierarchyNodes();
         });
     } catch (_) {
         // noop
     }
 
-    syncToggleState();
-    parentRootEl.appendChild(toggleEl);
+    activateDebugHierarchy(node);
     return true;
 }
 
@@ -677,6 +1455,16 @@ export function addConfigDescriptionList({
     items.forEach((item) => {
         const row = document.createElement("div");
         row.className = "tp-desc-row";
+
+        const visibleLegend = getVisibleDebugLegendItems(item.legend ?? []);
+        if (visibleLegend.length > 0) {
+            const legend = document.createElement("span");
+            legend.className = "tp-desc-legend";
+            visibleLegend.forEach((legendItem) => {
+                legend.appendChild(createDebugSwatch(legendItem));
+            });
+            row.appendChild(legend);
+        }
 
         const name = document.createElement("span");
         name.className = "tp-desc-name";

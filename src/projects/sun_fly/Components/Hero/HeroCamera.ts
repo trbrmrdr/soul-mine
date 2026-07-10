@@ -40,9 +40,10 @@ import {
 // - HeroCameraSpringArm — "Spring Arm": orbit anchor (yaw/pitch/radius),
 //   zoom/orbit input smoothing, camera lag (final flow);
 // - HeroCameraVerticalRig — "Motion Rig": jump/fall/ride/return offset;
-// - HeroCameraCollision/Trace/DebugDraw/DebugRenderer — как раньше.
-// Здесь остаются: порядок кадра (update), collision response/adopt-слой,
-// drag/remote input, конфиг/GUI/пресеты и debug-orbit.
+// - HeroCameraCollision — PULL_IN post-process и Legacy pitch-lift solver;
+// - Trace/DebugDraw/DebugRenderer — диагностика без runtime-буфера в off.
+// Здесь остаются порядок кадра, переключение PULL_IN/Legacy, drag/remote input,
+// конфиг/GUI/пресеты и debug-orbit.
 
 export type { HeroCameraMode } from "./HeroCameraFocusRail";
 export type { HeroCameraRigMode } from "./HeroCameraVerticalRig";
@@ -97,6 +98,11 @@ export class HeroCamera {
     private readonly _collisionAdoptFrom = new Vector3();
     private readonly _tmpCollisionAdoptFromWorld = new Vector3();
     private readonly _collisionResponseVelocity = new Vector3();
+    private readonly _pullInSafeTarget = new Vector3();
+    private readonly _pullInDirection = new Vector3();
+    private readonly _pullInRigFocus = new Vector3();
+    private readonly _pullInRigDesired = new Vector3();
+    private readonly _pullInRigSafeTarget = new Vector3();
     private readonly _debugOrbitOffset = new Vector3();
     private readonly _debugOrbitLastCamera = new Vector3();
     private readonly _lastCameraFocus = new Vector3();
@@ -148,6 +154,7 @@ export class HeroCamera {
         base_c: 0,
         ground_c: 0,
         ray_c: 0,
+        adopt_c: 0,
         final_v: 0,
         target_step: 0,
         final_dist: 0,
@@ -204,23 +211,27 @@ export class HeroCamera {
     private _collisionAdoptElapsed = 0;
     private _collisionConstraintHoldT = 0;
     private _wasCollisionTargetConstrained = false;
+    private _pullInCollisionActive = false;
+    private _pullInArmLength = 0;
     private _debugOrbitActive = false;
     private _remoteControlEnabled = false;
     private _cameraDragStartYaw = 0;
     private _cameraDragStartPitch = 0;
     private _hasLastCameraFocus = false;
+    private _runtimeSnapPending = false;
 
     constructor(
         owner: Group,
         debugFactory: HeroCameraDebugFactory,
     ) {
         this._debugRenderer = new HeroCameraDebugRenderer(debugFactory);
-        const loadedConfig = options.Read("confCamera", createHeroCameraConfigDefaults(), true);
+        // Камера сама мигрирует сырой save. SS.Read(..., true) подмешивал
+        // defaults до normalize и навсегда сохранял legacy-поля рядом с новыми.
+        const loadedConfig = options.Get("confCamera", createHeroCameraConfigDefaults());
         this._applyNormalizedConfig(loadedConfig);
+        this._saveConfig();
         this._debugRenderer.group.visible = false;
         owner.add(this._debugRenderer.group);
-        // TEMP-DIAG: снять после отладки collision
-        (globalThis as any).__heroCameraDiag = this;
     }
 
     init() {
@@ -239,6 +250,7 @@ export class HeroCamera {
             this.conf.vertical_rig.signal_t = signalT;
         }
         this._normalizeConfig();
+        this._saveConfig();
     }
 
     dispose() {
@@ -323,11 +335,13 @@ export class HeroCamera {
         focus = null,
         debugVisible = false,
         resetCollision = true,
+        snapRuntime = false,
     }: {
         save?: boolean;
         focus?: Vector3 | null;
         debugVisible?: boolean;
         resetCollision?: boolean;
+        snapRuntime?: boolean;
     } = {}) {
         this._normalizeConfig();
         this._focusVerticalCurveControl?.sync();
@@ -353,6 +367,13 @@ export class HeroCamera {
             this._focusRail.snapTo(cameraFocus);
             this._lastCameraFocus.copy(cameraFocus);
             this._hasLastCameraFocus = true;
+            if (snapRuntime) {
+                this._snapRuntimeCamera(cameraFocus);
+                // Surface contact can resolve the spawn height in the first
+                // physics frame. Snap once more there so this initialization
+                // correction is not interpreted as cinematic camera motion.
+                this._runtimeSnapPending = true;
+            }
             const previewBaseOrbit = this._calcOrbitCameraPos(cameraFocus);
             const previewCollisionOrbit = previewBaseOrbit.clone();
             const previewOrbit = (this.orbitPosPhys ?? previewCollisionOrbit).clone();
@@ -381,6 +402,12 @@ export class HeroCamera {
                 motionSelf: new Vector3(),
                 motionWorld: new Vector3(),
                 motionTotal: new Vector3(),
+                riderAnchor: null,
+                riderGap: null,
+                riderVolume: null,
+                riderMode: 0,
+                riderInside: true,
+                heroYaw: 0,
             }, showDebug);
         } else {
             this._debugRenderer.setVisible(showDebug);
@@ -428,8 +455,11 @@ export class HeroCamera {
         focus?: Vector3 | null;
         debugVisible?: boolean;
     } = {}) {
-        const loadedConfig = options.Read("confCamera", createHeroCameraConfigDefaults(), true);
+        // Read the raw character-scoped save. Read(..., true) merges defaults
+        // before normalization and can preserve removed legacy keys.
+        const loadedConfig = options.Get("confCamera", createHeroCameraConfigDefaults());
         this._applyNormalizedConfig(loadedConfig);
+        this._saveConfig();
         this.refresh({
             save: false,
             focus,
@@ -584,7 +614,10 @@ export class HeroCamera {
         if (this._hasLastCameraFocus) {
             const cameraPos = this.orbitPosPhys ?? this.posPhys ?? null;
             if (cameraPos) {
-                this._springArm.setAnchorFromPosition(this._lastCameraFocus, cameraPos);
+                // Orientation-only: ручной ввод стартует от видимой safe-камеры
+                // по углам, но радиус пользователя не перезаписывается хордой
+                // mid-response позиции (баг схлопывания 1.2→0.35).
+                this._springArm.setAnchorOrientationFromPosition(this._lastCameraFocus, cameraPos);
             } else {
                 this._springArm.ensureAnchor();
             }
@@ -646,6 +679,14 @@ export class HeroCamera {
         if (camera instanceof PerspectiveCamera) {
             this._lastScenePerspective = camera;
         }
+        if (this._runtimeSnapPending) {
+            this._runtimeSnapPending = false;
+            const resolvedCameraFocus = this._getCameraFocus(focus);
+            this._focusRail.snapTo(resolvedCameraFocus);
+            this._lastCameraFocus.copy(resolvedCameraFocus);
+            this._hasLastCameraFocus = true;
+            this._snapRuntimeCamera(resolvedCameraFocus);
+        }
         const cameraMotionState = this._verticalRig.prepareMotionState(motionState, delta);
         this._focusRail.update(mesh, focus, cameraMotionState, delta);
         this._verticalRig.update(
@@ -663,32 +704,80 @@ export class HeroCamera {
         this._springArm.updateZoomRadius(delta);
         this._springArm.updateOrbitInputSmoothing(delta);
         const baseOrbitDesired = this._springArm.calcAnchorCameraPos(cameraFocus, this._baseOrbitDesired);
-        const baseOrbitTarget = this._applyCollisionToOrbit(mesh, cameraFocus, baseOrbitDesired, focus);
-        const baseOrbitConstrained = baseOrbitTarget.distanceToSquared(baseOrbitDesired) > 0.000001;
-        if (!this.orbitPosPhys) {
-            this.orbitPosPhys = baseOrbitTarget.clone();
+        const pullInCollision = this.conf.collision.enable && this.conf.collision.strategy === "PULL_IN";
+        const collisionDebugExpanded = this._isCollisionDebugVisible();
+        let baseOrbitTarget: Vector3 = baseOrbitDesired;
+        let baseOrbitConstrained = false;
+        if (pullInCollision) {
+            // Camera lag принадлежит свободному spring arm. Collision идёт
+            // последним post-process и потому не попадает во второй damping.
+            this.orbitPosPhys = this._springArm.applyFinalCameraFlow(
+                this.orbitPosPhys,
+                baseOrbitDesired,
+                this._getBaseCameraFollowTime(),
+                delta,
+            );
+            this._resetCollisionRayDebug();
+            const rigOffset = this._verticalRig.offset;
+            const collisionFocus = this._pullInRigFocus.copy(cameraFocus).add(rigOffset);
+            const collisionDesired = this._pullInRigDesired.copy(this.orbitPosPhys).add(rigOffset);
+            const result = this._collisionSolver.resolvePullInTarget(
+                mesh,
+                collisionFocus,
+                collisionDesired,
+                this._pullInRigSafeTarget,
+                collisionDebugExpanded,
+            );
+            this._syncCollisionSolverMetrics();
+            baseOrbitConstrained = result.constrained;
+            baseOrbitTarget = result.constrained
+                ? this._pullInSafeTarget.copy(this._pullInRigSafeTarget).sub(rigOffset)
+                : this.orbitPosPhys;
+        } else {
+            baseOrbitTarget = this._applyCollisionToOrbit(mesh, cameraFocus, baseOrbitDesired, focus);
+            baseOrbitConstrained = baseOrbitTarget.distanceToSquared(baseOrbitDesired) > 0.000001;
+            if (!this.orbitPosPhys) {
+                this.orbitPosPhys = baseOrbitTarget.clone();
+            }
+            this.orbitPosPhys.copy(baseOrbitTarget);
+            this._applyCollisionToOrbitState(mesh, cameraFocus, this.orbitPosPhys, focus);
         }
         if (!this.posPhys) {
             this.posPhys = baseOrbitTarget.clone();
         }
-
-        this.orbitPosPhys.copy(baseOrbitTarget);
-        this._applyCollisionToOrbitState(mesh, cameraFocus, this.orbitPosPhys, focus);
-        const orbitTarget = this._tmpOrbitTarget.copy(this.orbitPosPhys);
+        const orbitTarget = this._tmpOrbitTarget.copy(pullInCollision ? baseOrbitTarget : this.orbitPosPhys);
 
         let groundMinY: number | null = null;
         let hasGroundClamp = false;
         let hasRayCollision = false;
         let collisionConstrained = false;
         let collisionLift = 0;
-        const collisionDebugExpanded = this._isCollisionDebugVisible();
         let camera1 = orbitTarget;
         let rayLiftCamera: Vector3 | null = null;
         let rayRawCamera = orbitTarget;
         let rawCollisionTarget = orbitTarget;
         let camera2 = orbitTarget;
 
-        if (this.conf.collision.enable) {
+        if (pullInCollision) {
+            hasRayCollision = baseOrbitConstrained;
+            collisionConstrained = baseOrbitConstrained;
+            camera1 = baseOrbitTarget;
+            rayRawCamera = this.orbitPosPhys;
+            rawCollisionTarget = baseOrbitTarget;
+            camera2 = baseOrbitTarget;
+            orbitTarget.copy(baseOrbitTarget);
+            this._updatePullInCamera(cameraFocus, baseOrbitTarget, baseOrbitConstrained, delta);
+            groundMinY = this._getGroundMinY(
+                mesh,
+                this._pullInRigSafeTarget.copy(this.posPhys).add(this._verticalRig.offset),
+            );
+            this._resetCollisionResponseState();
+            this._resetCollisionAdoptState();
+            this._collisionConstraintHoldT = 0;
+            this._wasCollisionConstrained = this._pullInCollisionActive;
+            this._wasCollisionTargetConstrained = baseOrbitConstrained;
+        } else if (this.conf.collision.enable) {
+            this._resetPullInCollisionState();
             this._resetCollisionRayDebug();
             const groundTarget = this._tmpGroundCamera.copy(orbitTarget);
             if (this.conf.collision.surface_enable) {
@@ -726,7 +815,10 @@ export class HeroCamera {
             groundMinY = this._getGroundMinY(mesh, collisionTarget);
             orbitTarget.copy(collisionTarget);
             collisionLift = hasGroundClamp ? Math.max(0, groundTarget.y - this.orbitPosPhys.y) : 0;
-            if (constrained) {
+            // Adopt по умолчанию OFF: collision не переписывает orbit anchor
+            // вовсе (raw→safe→final). ORIENTATION — Legacy-режим, адоптирует
+            // только yaw/pitch (радиус штанги неприкосновенен).
+            if (constrained && this.conf.collision.adopt_mode === "ORIENTATION") {
                 const adoptFrom = baseOrbitConstrained ? baseOrbitDesired : this.orbitPosPhys;
                 const adoptTarget = baseOrbitConstrained
                     ? baseOrbitTarget
@@ -745,6 +837,7 @@ export class HeroCamera {
             this._resetCollisionRayDebug();
             this._resetCollisionResponseState();
             this._resetCollisionAdoptState();
+            this._resetPullInCollisionState();
             this.posPhys = this._springArm.applyFinalCameraFlow(this.posPhys, orbitTarget, this._getFinalCameraFollowTime(), delta);
             this._wasCollisionConstrained = false;
             this._wasCollisionTargetConstrained = false;
@@ -757,6 +850,12 @@ export class HeroCamera {
         // высокочастотный шум damping'а в точку, которую глаз держит в кадре.
         // Естественный наклон к птице при манёврах — ощущение веса подвеса.
         const renderLookAt = this._jumpRigLookAt.copy(renderLookAtBase).add(this._verticalRig.offset);
+        // High-signal collision state is always available to the lightweight
+        // trace. Detailed diagnostics remain opt-in and may reset their own
+        // histories after this frame.
+        this._collisionDiag.constrained = collisionConstrained ? 1 : 0;
+        this._collisionDiag.ground_c = hasGroundClamp ? 1 : 0;
+        this._collisionDiag.ray_c = hasRayCollision ? 1 : 0;
         this._trace.updateFrameTrace(renderCameraPos, renderLookAt, delta, this._verticalRig.offsetY);
         this.pos.copy(renderCameraPos);
         this._debugDraw.updateCollisionDebug({
@@ -785,6 +884,7 @@ export class HeroCamera {
             hasGroundClamp,
             hasRayCollision,
             constraintHoldT: this._collisionConstraintHoldT,
+            adoptActive: this._collisionAdoptActive,
         });
 
         // Debug-preview state с клонами строится только при видимом debug:
@@ -816,6 +916,24 @@ export class HeroCamera {
                 motionSelf: (cameraMotionState?.selfVelocity ?? new Vector3()).clone(),
                 motionWorld: (cameraMotionState?.worldVelocity ?? new Vector3()).clone(),
                 motionTotal: (cameraMotionState?.totalVelocity ?? new Vector3()).clone(),
+                riderAnchor: this.conf.rider_anchor.enable && this.conf.rider_anchor.debug
+                    ? this._focusRail.riderAnchor.clone()
+                    : null,
+                riderGap: this.conf.rider_anchor.enable && this.conf.rider_anchor.debug
+                    ? this._focusRail.riderGap.clone()
+                    : null,
+                riderVolume: this.conf.rider_anchor.enable && this.conf.rider_anchor.debug
+                    ? {
+                        forward: this.conf.rider_anchor.forward,
+                        back: this.conf.rider_anchor.back,
+                        side: this.conf.rider_anchor.side,
+                        up: this.conf.rider_anchor.up,
+                        down: this.conf.rider_anchor.down,
+                    }
+                    : null,
+                riderMode: this._focusRail.riderModeNum,
+                riderInside: this._focusRail.riderInside,
+                heroYaw: cameraMotionState?.poseYaw ?? 0,
             }, true);
         } else {
             this._debugRenderer.setVisible(false);
@@ -851,6 +969,27 @@ export class HeroCamera {
         this._springArm.syncAnchorFromConfig();
     }
 
+    private _snapRuntimeCamera(cameraFocus: Vector3) {
+        const target = this._springArm.calcAnchorCameraPos(cameraFocus, this._baseOrbitDesired);
+        if (this.orbitPosPhys) {
+            this.orbitPosPhys.copy(target);
+        } else {
+            this.orbitPosPhys = target.clone();
+        }
+        if (this.posPhys) {
+            this.posPhys.copy(target);
+        } else {
+            this.posPhys = target.clone();
+        }
+        this.pos.copy(target);
+        this._springArm.snapFinalCameraFlow(target);
+        this._renderLookAtFocus.copy(cameraFocus);
+        this._lastRenderLookAtTarget.copy(cameraFocus);
+        this._hasRenderLookAtFocus = true;
+        this._hasLastRenderLookAtTarget = true;
+        this._resetCollisionState();
+    }
+
     private _readNumber(value: unknown, fallback: number) {
         const n = Number(value);
         return Number.isFinite(n) ? n : fallback;
@@ -872,6 +1011,7 @@ export class HeroCamera {
         return this.conf.debug.camera === true
             || this.conf.debug.follow === true
             || this.conf.debug.focus === true
+            || (this.conf.rider_anchor.enable && this.conf.rider_anchor.debug === true)
             || this._isCollisionDebugVisible();
     }
 
@@ -1048,7 +1188,7 @@ export class HeroCamera {
     }
 
     private _getFinalCameraFollowTime() {
-        let followTime = Math.max(0, this._readNumber(this.conf.cam_follow_t, 0));
+        let followTime = this._getBaseCameraFollowTime();
         if (!this.conf.collision.enable || (!this._collisionResponseActive && !this._wasCollisionTargetConstrained)) {
             return followTime;
         }
@@ -1060,6 +1200,64 @@ export class HeroCamera {
 
         const collisionFollowFloor = MathUtils.clamp(responseTime * 0.5, 0.08, 0.24);
         return Math.max(followTime, collisionFollowFloor);
+    }
+
+    private _getBaseCameraFollowTime() {
+        return Math.max(0, this._readNumber(this.conf.cam_follow_t, 0));
+    }
+
+    private _updatePullInCamera(
+        focus: Vector3,
+        safeTarget: Vector3,
+        constrained: boolean,
+        delta: number,
+    ) {
+        if (!this.posPhys) {
+            this.posPhys = safeTarget.clone();
+        }
+
+        const targetLength = this._pullInDirection.copy(safeTarget).sub(focus).length();
+        if (targetLength <= 0.000001) {
+            this.posPhys.copy(focus);
+            this._pullInArmLength = 0;
+            this._pullInCollisionActive = constrained;
+            return;
+        }
+        this._pullInDirection.multiplyScalar(1 / targetLength);
+
+        if (!this._pullInCollisionActive && !constrained) {
+            this._pullInArmLength = targetLength;
+            this.posPhys.copy(safeTarget);
+            return;
+        }
+
+        if (!this._pullInCollisionActive) {
+            this._pullInArmLength = Math.max(0, this.posPhys.distanceTo(focus));
+        }
+        this._pullInCollisionActive = true;
+
+        if (targetLength < this._pullInArmLength) {
+            // Hard safety: вход в препятствие не сглаживается сквозь terrain.
+            this._pullInArmLength = targetLength;
+        } else {
+            const pullOutTime = Math.max(0, this._readNumber(this.conf.collision.pull_out_t, 0));
+            const blend = pullOutTime <= 0.000001
+                ? 1
+                : 1 - Math.exp(-Math.max(0, delta) / Math.max(0.001, pullOutTime));
+            this._pullInArmLength += (targetLength - this._pullInArmLength) * MathUtils.clamp(blend, 0, 1);
+        }
+
+        this.posPhys.copy(focus).addScaledVector(this._pullInDirection, this._pullInArmLength);
+        if (!constrained && Math.abs(targetLength - this._pullInArmLength) <= 0.0005) {
+            this._pullInArmLength = targetLength;
+            this.posPhys.copy(safeTarget);
+            this._pullInCollisionActive = false;
+        }
+    }
+
+    private _resetPullInCollisionState() {
+        this._pullInCollisionActive = false;
+        this._pullInArmLength = 0;
     }
 
     private _stabilizeCollisionResponseVelocityOnCollisionRelease(targetOffset: Vector3, constrained: boolean) {
@@ -1133,7 +1331,7 @@ export class HeroCamera {
             .lerp(adoptTarget, adoptPhase);
         this.orbitPosPhys.copy(this._tmpCollisionAdoptPos);
         this._clampCameraRadius(focus, this.orbitPosPhys);
-        this._springArm.setAnchorFromPosition(focus, this.orbitPosPhys);
+        this._springArm.setAnchorOrientationFromPosition(focus, this.orbitPosPhys);
 
         this._collisionDebug.adopt_t = Number(adoptPhase.toFixed(4));
         this._collisionDebug.adopt_dist = Number(adoptDist.toFixed(4));
@@ -1215,6 +1413,7 @@ export class HeroCamera {
     private _resetCollisionState() {
         this._resetCollisionResponseState();
         this._resetCollisionAdoptState();
+        this._resetPullInCollisionState();
         this._collisionConstraintHoldT = 0;
         this._wasCollisionTargetConstrained = false;
     }

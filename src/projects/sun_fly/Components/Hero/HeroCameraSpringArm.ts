@@ -8,8 +8,9 @@ import { HeroCameraConfig } from "./HeroCameraConfig";
 // SpringArm — "штанга" операторского подвеса: внутренний orbit anchor
 // (yaw/pitch/radius), сглаживание ручного ввода (zoom wheel/pinch, orbit
 // yaw/pitch) и camera lag (final camera flow через smoothDamp). Anchor —
-// runtime-состояние: collision/adopt пишут сюда, а не в пользовательский
-// conf. Вынесен из HeroCamera.ts без изменения поведения.
+// runtime-состояние пользовательской орбиты. PULL_IN хранит временную длину
+// collision arm отдельно и никогда не пишет её сюда; только Legacy adopt может
+// принять safe orientation.
 
 export type HeroCameraSpringArmConst = {
     pitchMin: number;
@@ -111,22 +112,27 @@ export class HeroCameraSpringArm {
         this.conf.param.pitch = this._orbitAnchorPitch;
     }
 
-    setAnchorFromPosition(focus: Vector3, cameraPos: Vector3) {
+    // Orientation-only: берёт yaw/pitch из позиции, НО НЕ трогает радиус.
+    // Радиус штанги принадлежит пользователю/zoom; collision/adopt/drag-sync
+    // не записывают временный PULL_IN radius. Лерп по хорде сферы давал ложное
+    // укорочение и запекал его в anchor.
+    setAnchorOrientationFromPosition(focus: Vector3, cameraPos: Vector3) {
         const toCamera = this._tmpOrbitRead.copy(cameraPos).sub(focus);
         const radius = this._clampRadiusValue(toCamera.length());
         if (radius <= 0.000001) {
             return;
         }
 
+        // Радиус (и anchor целиком) инициализируется от конфига ДО записи
+        // ориентации, иначе syncAnchorFromConfig затёр бы yaw/pitch.
+        this.ensureAnchor();
         const horizontal = Math.hypot(toCamera.x, toCamera.z);
-        this._orbitAnchorRadius = radius;
         this._orbitAnchorYaw = Math.atan2(toCamera.z, toCamera.x);
         this._orbitAnchorPitch = MathUtils.clamp(
             Math.atan2(toCamera.y, Math.max(0.000001, horizontal)),
             this.confConst.pitchMin,
             this.confConst.pitchMax,
         );
-        this._hasOrbitAnchor = true;
     }
 
     calcAnchorCameraPos(focus: Vector3, out: Vector3) {
@@ -396,9 +402,8 @@ export class HeroCameraSpringArm {
         return 1;
     }
 
-    // Camera lag: финальная камера тянется к safe target через smoothDamp
-    // (cam_follow_t / collision floor передаёт координатор). Возвращает
-    // posPhys (создаёт клоном target, если его ещё не было).
+    // Camera lag свободного spring arm через smoothDamp. В PULL_IN collision
+    // применяется после этого метода; Legacy может передавать сюда safe target.
     applyFinalCameraFlow(posPhys: Vector3 | null, target: Vector3, followTime: number, delta: number): Vector3 {
         if (!posPhys) {
             const created = target.clone();
@@ -427,6 +432,16 @@ export class HeroCameraSpringArm {
         this._hasLastFinalCameraTarget = true;
         this._updateFinalCameraFlowDebug(posPhys, target, targetStep);
         return posPhys;
+    }
+
+    // Spawn/profile load is a coordinate-space change, not camera motion.
+    // Reset the damp state so the next frame cannot inherit velocity or a
+    // previous target from the old hero position.
+    snapFinalCameraFlow(target: Vector3) {
+        this.finalCameraVelocity.set(0, 0, 0);
+        this._lastFinalCameraTarget.copy(target);
+        this._hasLastFinalCameraTarget = true;
+        this._updateFinalCameraFlowDebug(target, target, 0);
     }
 
     private _settleFinalCameraFlow(posPhys: Vector3, target: Vector3, targetStep: number) {

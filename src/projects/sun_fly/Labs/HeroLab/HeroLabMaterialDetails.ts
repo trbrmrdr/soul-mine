@@ -1071,6 +1071,13 @@ class JellyfishHeroLabMaterialDetails implements HeroLabMaterialDetails {
         bindInput(appendage, this.config.appendage, "forceSinglePass", { label: "single" }, onChange);
 
         const sorting = folder.addFolder({ title: "Sorting / Depth", expanded: false });
+        addConfigResetButton({
+            folder: sorting,
+            target: this.config.sorting,
+            getDefaults: () => cloneConfig(this._defaultConfigForAsset().sorting),
+            tooltip: "Reset jellyfish sorting defaults",
+            onReset: resetGroup,
+        });
         bindInput(sorting, this.config.sorting, "enabled", { label: "order" }, onChange);
         bindInput(sorting, this.config.sorting, "baseOrder", { label: "base", min: 0, max: 100, step: 1 }, onChange);
     }

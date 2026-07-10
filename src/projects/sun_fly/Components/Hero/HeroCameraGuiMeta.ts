@@ -7,7 +7,95 @@ export const HERO_CAMERA_ROOT_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "preset",
-        desc: "Per-character пресет подвеса (small bird / big dragon / ship): заполняет focus_offset, радиусы, жёсткость focus, camera lag, силу Vertical Rig и collision margin в текущем конфиге. Сохраняется как обычный character-scoped confCamera; custom — текущее ручное состояние.",
+        desc: "Per-character пресет подвеса (small bird / big dragon / ship): заполняет socket, радиусы, rider anchor, camera lag, каналы Motion Rig и collision margin в текущем конфиге. Сохраняется как обычный character-scoped confCamera; custom — текущее ручное состояние.",
+    },
+];
+
+export const HERO_CAMERA_SOCKET_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "focus_offset",
+        desc: "Socket: статическое смещение сырой точки подвеса относительно позиции героя (высота/сдвиг под конкретную модель). rawBirdSocket = hero.pos + focus_offset; дальше цепочка Rider Frame → Spring Arm.",
+    },
+];
+
+export const HERO_CAMERA_RIDER_ANCHOR_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enable",
+        desc: "Rider Frame — операторский центр подвеса в локальных осях птицы. Пока raw socket внутри объёма, камера не повторяет микрокачку. Выключено = работает legacy focus-стабилизация.",
+    },
+    {
+        name: "forward / back / side / up / down",
+        desc: "Размер ориентированной трубы вокруг anchor. Forward/back идут вдоль направления птицы, side поперёк, up/down по мировой вертикали.",
+    },
+    {
+        name: "controlled_follow_t",
+        desc: "Время догона anchor при ЯВНОМ действии героя (jump/dive/input — режим ACTIVE_VERTICAL): follow быстрее, камера ухватывает птицу.",
+    },
+    {
+        name: "external_follow_t",
+        desc: "Время догона при ВНЕШНЕМ движении (поле/поток/поверхность/rest): follow вязче, полевой шум не дёргает кадр.",
+    },
+    {
+        name: "max_step",
+        desc: "Лимит скорости anchor, world-units/сек (шаг ≤ max_step×delta). 0 = без лимита.",
+    },
+    {
+        name: "edge-follow",
+        desc: "Anchor догоняет до ГРАНИЦЫ зоны: в длинном движении птица едет у края deadzone, при остановке anchor замирает сразу — без финального доезда. Возврат после прыжка — тем же damped follow, отдельной return-анимации нет.",
+    },
+    {
+        name: "rider_mode",
+        desc: "Монитор: 0 rest/frozen (в зоне или collision), 1 controlled, 2 external. В debug-отрисовке режим кодируется цветом anchor: зелёный/жёлтый/голубой.",
+    },
+];
+
+export const HERO_CAMERA_FOCUS_RAIL_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enable",
+        desc: "Focus Rail: цепочка rawFocus → anchor → visualFocus → lookAtFocus и mode-машина (REST/ACTIVE/FLOW/COLLISION). Выключено = камера смотрит в сырую точку героя.",
+    },
+    {
+        name: "xz_t",
+        desc: "Горизонтальное сглаживание visualFocus в legacy-пути (при включённом Rider Frame горизонталь держит comfort volume).",
+    },
+    {
+        name: "ground_h",
+        desc: "Высота над поверхностью, ниже которой ground-режим фокуса набирает вес (REST_SURFACE).",
+    },
+    {
+        name: "vertical_deadzone / vertical_full_v",
+        desc: "Общий вертикальный сигнал: мёртвая зона и скорость полной реакции. Питают mode-машину, deadzone каналов рига и lookAt-реакцию — живут здесь, не в Legacy.",
+    },
+    {
+        name: "vertical_signal_t",
+        desc: "Сглаживание сырого вертикального сигнала перед реакцией (jump-импульс не дёргает камеру каждый кадр).",
+    },
+];
+
+export const HERO_CAMERA_LEGACY_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Focus stability (anchor/stability/y_deadzone)",
+        desc: "Legacy-стабилизация фокуса: Y-anchor, stable sleep и пиксельный deadband. Работает только при ВЫКЛЮЧЕННОМ Rider Frame; comfort volume заменяет весь этот блок.",
+    },
+    {
+        name: "rise/fall/world/ground_y_t",
+        desc: "Legacy-тайминги Y-догона по режимам. При включённом Rider Frame вместо них работают controlled/external_follow_t.",
+    },
+    {
+        name: "Reaction / Aim / Safety",
+        desc: "Художественная lookAt-реакция (vertical_t/hold/release/curve), aim-offsets (rise/fall_focus_y) и advisory pitch_floor. По умолчанию нейтральны.",
+    },
+    {
+        name: "Rig Fall",
+        desc: "Legacy-канал рига от fallK: fallK растёт на ЛЮБОМ спуске (включая обычный после прыжка), что давало «клевок». Оставлен за флагом fall_enable; Dive-канал заменяет его для явного пике.",
+    },
+    {
+        name: "return_curve / return_hold_t",
+        desc: "Художественный профиль и задержка возврата рига. Дефолт — linear (чистый exp-damp).",
+    },
+    {
+        name: "collision response / adopt",
+        desc: "Работают только при strategy=LEGACY_LIFT. PULL_IN игнорирует response_t/adopt и восстанавливает только длину плеча через pull_out_t.",
     },
 ];
 
@@ -18,15 +106,11 @@ export const HERO_CAMERA_FOLLOW_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "radius_min / radius_max",
-        desc: "Допустимый коридор радиуса. Collision-слои не могут увести камеру ближе или дальше этих пределов.",
-    },
-    {
-        name: "focus_offset",
-        desc: "Статическое смещение сырой точки героя под конкретную модель. После него Focus может сглаживать visual/lookAt точки.",
+        desc: "Коридор пользовательского zoom. PULL_IN может временно стать ближе radius_min перед препятствием, не изменяя сохранённый radius.",
     },
     {
         name: "yaw / pitch",
-        desc: "Базовые углы оператора орбиты вокруг героя.",
+        desc: "Базовые углы оператора орбиты вокруг героя. Принадлежат только пользователю: collision их не переписывает (adopt по умолчанию OFF).",
     },
     {
         name: "cam_follow_t",
@@ -71,51 +155,60 @@ export const HERO_CAMERA_ORBIT_INPUT_INFO: ConfigDescriptionItem[] = [
 export const HERO_CAMERA_JUMP_INFO: ConfigDescriptionItem[] = [
     {
         name: "enable",
-        desc: "Включает дополнительный jump-слой. Если выключено, камера работает полностью как раньше.",
-    },
-    {
-        name: "follow_k",
-        desc: "Lift: доля focus_gap по Y, которую камера забирает в jump-offset. focus_gap = raw focus птицы минус сглаженный camera focus.",
-    },
-    {
-        name: "y_max",
-        desc: "Lift: верхний предел Y-offset, чтобы камера не улетала за высоким или двойным прыжком.",
-    },
-    {
-        name: "in_t",
-        desc: "Lift: скорость входа в jump-offset, когда jump-фаза активна. Сглаживание монотонное, без spring velocity.",
-    },
-    {
-        name: "fall_enable",
-        desc: "Fall: включает симметричный grip вниз для fall/dive. Камера и lookAt сдвигаются вместе, поэтому падение не должно заканчиваться резким кивком. Выключено = fall-ветка не работает совсем, включая gap-follow при обычном снижении.",
-    },
-    {
-        name: "fall_follow_k / fall_y_max",
-        desc: "Fall: сила сдвига от фактического движения героя вниз и предел offset вниз. Ctrl/dive сам по себе не уводит камеру, если физика удержала птицу.",
-    },
-    {
-        name: "fall_in_t / fall_return_t",
-        desc: "Fall: скорость входа в падение и отдельная скорость возврата. При фактическом падении fall имеет приоритет над остаточным jump-offset.",
+        desc: "Включает Motion Rig целиком. Один вертикальный offset двигает camera position И lookAt согласованно (операторский подвес). Выключено = камера работает как чистый spring arm.",
     },
     {
         name: "strength",
-        desc: "Глобальный множитель амплитуды всех каналов Vertical Rig (jump/fall/ride). 0 = риг не двигает камеру, 1 = номинал.",
-    },
-    {
-        name: "ride_k / ride_y_max / ride_t",
-        desc: "Ride: внешний подъём/спуск двигает весь подвес (position+lookAt). Сигнал — фактическая внешняя вертикаль worldY × rideK поля; offset = скорость × ride_k (секунды компенсации отставания), НЕ доля гэпа focus — rig не усиливает ошибку самого focus. ride_t — сглаживание входа. ride_k=0 выключает.",
+        desc: "Глобальный множитель амплитуды всех каналов (lift/dive/ride). 0 = риг не двигает камеру, 1 = номинал.",
     },
     {
         name: "return_t",
-        desc: "Return: базовое время возврата offset к нулю после окончания jump-фазы. Возврат не зависит от старой event-height.",
+        desc: "Return: общее время возврата offset к нулю после окончания события — обычный damped follow, без отдельной return-анимации, которая боролась бы с птицей.",
     },
     {
-        name: "return_curve",
-        desc: "Return: отдельный Bezier-профиль возврата jump-offset. Позволяет менять ощущение посадки без изменения обычной vertical_curve фокуса.",
+        name: "rig_mode",
+        desc: "Монитор активного канала: 0 return, 1 lift, 2 dive, 3 fall(legacy), 4 ride.",
+    },
+];
+
+export const HERO_CAMERA_RIG_LIFT_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "lift_k",
+        desc: "Сила канала Lift. Канал активен ТОЛЬКО от явных подъёмных фактов контракта: jump / double jump / air lift (jumpMotionK, jumpRawVelocity, airLiftSignalVelocity, selfY).",
     },
     {
-        name: "return_hold_t",
-        desc: "Return: короткая задержка перед возвратом. Полезна для двойного прыжка, чтобы камера не проседала между двумя jump-событиями.",
+        name: "lift_lag_t",
+        desc: "Секунды компенсации отставания: offset = скорость подъёма × lag_t. Собственный параметр рига — НЕ привязан к focus.rise_y_t.",
+    },
+    {
+        name: "lift_y_max / lift_in_t",
+        desc: "Предел offset вверх и скорость входа в канал.",
+    },
+];
+
+export const HERO_CAMERA_RIG_DIVE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "dive_k",
+        desc: "Сила канала Dive. Канал активен ТОЛЬКО при явном пике: diveK (Ctrl/dive) или verticalIntent вниз. Обычный спуск после прыжка канал НЕ включает — «клевка» после jump/airlift release нет.",
+    },
+    {
+        name: "dive_lag_t",
+        desc: "Секунды компенсации отставания при пике: offset = скорость снижения × lag_t. Не привязан к focus.fall_y_t.",
+    },
+    {
+        name: "dive_y_max / dive_in_t",
+        desc: "Предел offset вниз и скорость входа в пике.",
+    },
+];
+
+export const HERO_CAMERA_RIG_RIDE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "ride_k",
+        desc: "Ride: внешний подъём/спуск поля двигает весь подвес (position+lookAt). Сигнал — нейтральный контракт externalVerticalSpeed, взвешенный externalMotionK; Camera не читает настройки ArcadeFlow/SpaceField напрямую. ride_k=0 выключает.",
+    },
+    {
+        name: "ride_y_max / ride_t",
+        desc: "Предел offset и сглаживание входа канала Ride.",
     },
 ];
 
@@ -227,29 +320,11 @@ export const HERO_CAMERA_FOCUS_SAFETY_INFO: ConfigDescriptionItem[] = [
 export const HERO_CAMERA_FOCUS_MONITORS: MonitorListItem[] = [
     // 0=REST_SURFACE 1=REST_AIR 2=ACTIVE_VERTICAL 3=FLOW_DRIFT 4=COLLISION_PROTECTED
     { key: "camera_mode", label: "mode", view: "graph", min: 0, max: 4 },
-    { key: "rest_k", label: "rest_k", view: "graph", min: 0, max: 1 },
-    { key: "meaningful_vertical_k", label: "meaningful_k", view: "graph", min: 0, max: 1 },
-    { key: "filtered_world_y", label: "flow_y", view: "graph", min: -1, max: 1 },
     { key: "raw_y", label: "raw_y", view: "graph", min: -2, max: 4 },
-    { key: "anchor_y", label: "anchor_y", view: "graph", min: -2, max: 4 },
     { key: "visual_y", label: "visual_y", view: "graph", min: -2, max: 4 },
     { key: "look_y", label: "look_y", view: "graph", min: -2, max: 4 },
-    { key: "focus_d", label: "focus_d", view: "graph", min: 0, max: 1 },
-    { key: "y_t", label: "y_t", view: "graph", min: 0, max: 1 },
-    { key: "auto_deadzone_y", label: "auto_dz", view: "graph", min: 0, max: 0.2 },
-    { key: "anchor_deadzone_y", label: "anchor_dz", view: "graph", min: 0, max: 0.05 },
-    { key: "anchor_gap_y", label: "anchor_gap", view: "graph", min: -0.1, max: 0.1 },
-    { key: "stable_gap_y", label: "stable_gap", view: "graph", min: -0.2, max: 0.2 },
-    { key: "stable_sleep", label: "sleep", view: "graph", min: 0, max: 1 },
-    { key: "ground_k", label: "ground_k", view: "graph", min: 0, max: 1 },
-    { key: "motion_y", label: "motion_y", view: "graph", min: -2, max: 2 },
-    { key: "motion_raw_y", label: "raw_motion", view: "graph", min: -2, max: 2 },
     { key: "reaction_y", label: "reaction_y", view: "graph", min: -1, max: 1 },
-    { key: "motion_k", label: "motion_k", view: "graph", min: -1, max: 1 },
-    { key: "motion_hold", label: "hold", view: "graph", min: 0, max: 0.5 },
-    { key: "look_y_offset", label: "look_y", view: "graph", min: -0.5, max: 0.5 },
     { key: "raw_dy", label: "raw_dy", view: "graph", min: -0.03, max: 0.03 },
-    { key: "anchor_dy", label: "anchor_dy", view: "graph", min: -0.03, max: 0.03 },
     { key: "visual_dy", label: "visual_dy", view: "graph", min: -0.03, max: 0.03 },
     { key: "look_dy", label: "look_dy", view: "graph", min: -0.03, max: 0.03 },
     { key: "self_y", label: "self_y", format: (v: number) => Number(v || 0).toFixed(3) },
@@ -263,20 +338,20 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
         desc: "Включает safety-слой камеры: не даёт провалиться под поверхность и удерживает безопасную позицию.",
     },
     {
+        name: "strategy",
+        desc: "PULL_IN — spring-arm: сохраняет yaw/pitch/focus и только укорачивает плечо перед горой. LEGACY_LIFT — старый режим, который поднимает pitch и может завалить взгляд в землю.",
+    },
+    {
         name: "surface_enable",
         desc: "Включает проверку самой позиции камеры относительно поверхности без проверки луча до героя.",
     },
     {
-        name: "ray_enable",
-        desc: "Включает проверку луча focus->camera. Луч ищет прямое пересечение с terrain без margin-отступа.",
+        name: "ray_enable / raySamples",
+        desc: "Проверка всего плеча focus->camera. Samples задаёт точность поиска первого пересечения; расчёт выполняется только при включённой collision.",
     },
     {
-        name: "collision_response_t",
-        desc: "Время реакции collision-safe камеры на новый raw collision target. Гасит шум поверхности до применения camera2; при release final follow не идёт быстрее защитного минимума от response_t.",
-    },
-    {
-        name: "collision_adopt_t",
-        desc: "Время плавной адаптации внутренней орбиты к safe-орбите, пока collision давит на камеру. Меньше = быстрее принять ограничение горы, больше = дольше сохранять пользовательскую орбиту.",
+        name: "pull_out_t",
+        desc: "Время мягкого восстановления длины плеча после выхода из препятствия. Вход внутрь выполняется сразу ради безопасности; пользовательский zoom-радиус не перезаписывается.",
     },
     {
         name: "debug_draw_mode",
@@ -284,11 +359,7 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "margin",
-        desc: "Зазор только для позиции камеры. Если pitch ниже auto_pitch_floor, камера будет часто упираться в этот margin у земли.",
-    },
-    {
-        name: "raySamples",
-        desc: "Количество проверок по лучу от фокуса к камере. Больше = точнее, но дороже.",
+        desc: "Радиус probe относительно локальной нормали heightfield. PULL_IN использует его вдоль всего плеча и не поднимает pitch.",
     },
     {
         name: "ground_gap / base_lift / collision_lift",
@@ -302,11 +373,8 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
 
 export const HERO_CAMERA_COLLISION_MONITORS: MonitorListItem[] = [
     { key: "ground_gap", label: "ground_gap", view: "graph", min: -0.5, max: 4 },
-    { key: "base_lift", label: "base_lift", view: "graph", min: 0, max: 4 },
-    { key: "collision_lift", label: "collision_lift", view: "graph", min: 0, max: 4 },
-    { key: "adopt_t", label: "adopt_t", view: "graph", min: 0, max: 1 },
-    { key: "adopt_dist", label: "adopt_dist", view: "graph", min: 0, max: 4 },
     { key: "ray_hit_t", label: "ray_hit_t", view: "graph", min: 0, max: 1 },
+    { key: "ray_safe_t", label: "ray_safe_t", view: "graph", min: 0, max: 1 },
     { key: "ray_depth", label: "ray_depth", view: "graph", min: 0, max: 1 },
 ];
 
@@ -324,8 +392,8 @@ export const HERO_CAMERA_COLLISION_DIAG_INFO: ConfigDescriptionItem[] = [
         desc: "Порог скачка в world-space для console-log. Для защиты FPS console не пишет события ниже 0.02.",
     },
     {
-        name: "raw / response / final",
-        desc: "raw - сырой collision target, response - сглаженный target, final - итоговая камера после follow/clamp.",
+        name: "target / final",
+        desc: "target_step и final_dist показывают свободный spring-arm follow; constrained/solver_c показывают финальный PULL_IN post-process.",
     },
     {
         name: "view_angle",
@@ -343,24 +411,11 @@ export const HERO_CAMERA_COLLISION_DIAG_INFO: ConfigDescriptionItem[] = [
 
 export const HERO_CAMERA_COLLISION_DIAG_MONITORS: MonitorListItem[] = [
     { key: "view_angle", label: "view_angle", view: "graph", min: 0, max: 8 },
-    { key: "raw_jump", label: "raw_jump", view: "graph", min: 0, max: 1 },
-    { key: "response_jump", label: "response_jump", view: "graph", min: 0, max: 1 },
-    { key: "final_jump", label: "final_jump", view: "graph", min: 0, max: 1 },
-    { key: "raw_to_response", label: "raw_to_response", view: "graph", min: 0, max: 1 },
-    { key: "response_to_final", label: "response_to_final", view: "graph", min: 0, max: 1 },
     { key: "final_v", label: "final_v", view: "graph", min: 0, max: 1 },
     { key: "target_step", label: "target_step", view: "graph", min: 0, max: 0.2 },
     { key: "final_dist", label: "final_dist", view: "graph", min: 0, max: 0.5 },
     { key: "look_target_step", label: "look_target", view: "graph", min: 0, max: 0.2 },
-    { key: "look_step", label: "look_step", view: "graph", min: 0, max: 0.2 },
-    { key: "look_dist", label: "look_dist", view: "graph", min: 0, max: 0.5 },
-    { key: "reset", label: "reset", view: "graph", min: 0, max: 1 },
-    { key: "response_reset", label: "response_reset", view: "graph", min: 0, max: 1 },
-    { key: "adopt_reset", label: "adopt_reset", view: "graph", min: 0, max: 1 },
     { key: "constrained", label: "constrained", view: "graph", min: 0, max: 1 },
     { key: "solver_c", label: "solver_c", view: "graph", min: 0, max: 1 },
-    { key: "hold_t", label: "hold_t", view: "graph", min: 0, max: 0.2 },
-    { key: "base_c", label: "base_c", view: "graph", min: 0, max: 1 },
-    { key: "ground_c", label: "ground_c", view: "graph", min: 0, max: 1 },
     { key: "ray_c", label: "ray_c", view: "graph", min: 0, max: 1 },
 ];

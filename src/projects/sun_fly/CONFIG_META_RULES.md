@@ -53,6 +53,9 @@ Runtime-класс объекта не должен оставаться еди�
 - monitor definitions;
 - разделение по подпапкам GUI;
 - правила локального debug-preview для группы.
+- `DebugLegendItem` и ссылки на общие color tokens renderer-а;
+- accent-цвет владельца, используемый canonical-группой и её reference в `Chunks`;
+- стабильные названия canonical-секций по ответственности (`Surface Layout`, `Chunk Layout`, `Vectors`).
 
 `GuiMeta` отвечает за:
 - как это называется в UI;
@@ -64,6 +67,8 @@ Runtime-класс объекта не должен оставаться еди�
 - update/render logic;
 - загрузку/сохранение options;
 - shader math.
+
+Mirror-папка не имеет собственного `GuiMeta`-набора полей. Canonical и mirror вызывают один builder владельца и используют одни labels, info, monitors, debug legend, limits и accent.
 
 ## 4. Что остаётся в runtime-классе
 
@@ -99,6 +104,13 @@ GUI должен использовать metadata, а не строковые �
 Минимум:
 - descriptions берутся из `GuiMeta`;
 - graph/monitor definitions берутся из `GuiMeta`;
+- пользовательские labels берутся из одного объекта `*_GUI` и переиспользуются исходной группой и её дубликатом в `Chunks`;
+- debug renderer и легенда не содержат две независимые копии одного HEX-цвета;
+- каждая самостоятельная сохраняемая группа с явными defaults подключает `addConfigResetButton`; текущий storage не считается defaults;
+- world-space debug подключается через `addConfigDebugToggle` и общий `DebugLegendItem[]`;
+- родительские `D` не получают отдельные config-поля: TwinPeek автоматически агрегирует debug-флаги вложенных Folder;
+- feature-код не дублирует каскадное включение, `mixed`-состояние или сбор легенд: это ответственность общего TwinPeek debug-контракта;
+- близкие блоки без собственных header-actions разделяются через `addLabeledSectionBlade`, а не анонимный `addSeparator()` или лишнюю folder;
 - runtime только связывает их с моделью.
 
 Если группа разрастается, допускается третий файл:

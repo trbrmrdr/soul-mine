@@ -40,6 +40,53 @@ export type FieldDebugConfig = {
     show_total: boolean;
 };
 
+export function createFieldDebugDefaults(worldField: WorldField): FieldDebugConfig {
+    const mainChunkSize = Math.max(0.25, Number(worldField.chunkConfig.chunkSize) || 1);
+    const morphSurfaceStored = options.Read("morphMesh_config", null, true) ?? {};
+    const morphCenterResolution = Math.max(
+        2,
+        Math.floor(Number(morphSurfaceStored?.surface?.centerResolution) || Number(worldField.chunkConfig.chunkResolution) || 32),
+    );
+    return normalizeFieldDebugConfig(worldField, {
+        enable: false,
+        focus_enable: false,
+        focus_layer: true,
+        focus_vectors: true,
+        focus_hero_vectors: true,
+        focus_sector_box: false,
+        focus_dim: 0.22,
+        focus_fade_t: 0.7,
+        focus_surface_opacity: 0.52,
+        focus_surface_radius: 1,
+        focus_vector_radius: 1,
+        focus_vector_thickness: 1.6,
+        sample_resolution: 4,
+        vector_chunk_window: 3,
+        render_chunk_resolution: morphCenterResolution,
+        render_chunk_window: 3,
+        render_chunk_padding: 1,
+        vector_scale: 0.18,
+        vector_band: Math.max(0.05, mainChunkSize * 0.16),
+        point_size: 0.02,
+        show_chunk_bounds: true,
+        show_sub_chunks: true,
+        show_axes: false,
+        show_nodes: true,
+        show_surface_layers: true,
+        surface_wireframe: false,
+        surface_layer_count: 5,
+        field_extent_mul: 1,
+        surface_opacity: 0.36,
+        show_gravity: true,
+        show_flow: false,
+        show_hold: true,
+        show_drag: false,
+        show_boundary: true,
+        show_slope: false,
+        show_total: false,
+    });
+}
+
 export function createFieldDebugConfig(worldField: WorldField): FieldDebugConfig {
     const stored = options.Read("-field_debug_config", null, true) ?? {};
     const mainChunkSize = Math.max(0.25, Number(worldField.chunkConfig.chunkSize) || 1);

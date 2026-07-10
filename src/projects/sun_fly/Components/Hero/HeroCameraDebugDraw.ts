@@ -36,6 +36,7 @@ export type HeroCameraCollisionDiagModel = {
     base_c: number;
     ground_c: number;
     ray_c: number;
+    adopt_c: number;
     final_v: number;
     target_step: number;
     final_dist: number;
@@ -129,6 +130,7 @@ export class HeroCameraDebugDraw {
         hasGroundClamp,
         hasRayCollision,
         constraintHoldT,
+        adoptActive,
     }: {
         focus: Vector3;
         rawTarget: Vector3;
@@ -140,6 +142,7 @@ export class HeroCameraDebugDraw {
         hasGroundClamp: boolean;
         hasRayCollision: boolean;
         constraintHoldT: number;
+        adoptActive: boolean;
     }) {
         if (!this._conf.collision.diag_enable) {
             if (
@@ -194,6 +197,7 @@ export class HeroCameraDebugDraw {
         this._collisionDiag.base_c = baseOrbitConstrained ? 1 : 0;
         this._collisionDiag.ground_c = hasGroundClamp ? 1 : 0;
         this._collisionDiag.ray_c = hasRayCollision ? 1 : 0;
+        this._collisionDiag.adopt_c = adoptActive ? 1 : 0;
 
         this._logDiagIfNeeded(rawJump, responseJump, finalJump, viewAngle, reset);
 
@@ -235,6 +239,7 @@ export class HeroCameraDebugDraw {
         this._collisionDiag.base_c = 0;
         this._collisionDiag.ground_c = 0;
         this._collisionDiag.ray_c = 0;
+        this._collisionDiag.adopt_c = 0;
         this._collisionDiag.final_v = 0;
         this._collisionDiag.target_step = 0;
         this._collisionDiag.final_dist = 0;

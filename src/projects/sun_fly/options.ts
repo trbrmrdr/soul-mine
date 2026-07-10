@@ -176,8 +176,8 @@ export default class options extends BaseOptions {
 		// Чистка мёртвых глобальных ключей: hero/camera конфиги читаются только
 		// через character-scoped mainKey, а sahderMat — старая опечатка shaderMat.
 		// SS напрямую, чтобы не задеть живые scoped-ключи через getStorageMainKey.
-		["confHero", "confCamera", "hero_confModel", "hero_light_param", "sahderMat"]
-			.forEach((key) => SS.Set(key, null, this.mainKey));
+        ["confHero", "confCamera", "hero_confModel", "hero_light_param", "sahderMat", "-visual_chunk_runtime"]
+            .forEach((key) => SS.Set(key, null, this.mainKey));
 
 		options.dirLight = this.Read("dirLight", options.dirLight, true);
 		options.dirLight2 = this.Read("dirLight2", options.dirLight2, true);

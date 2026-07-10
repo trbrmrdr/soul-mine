@@ -168,7 +168,6 @@ export class HeroMotion {
         post_jump_settle: 0,
         jump_window: 0,
         jump_raw_v: 0,
-        jump_camera_v: 0,
         jump_motion_k: 0,
         air_lift_seed: 0,
         air_lift_k: 0,
@@ -218,8 +217,16 @@ export class HeroMotion {
         totalVelocity: new Vector3(),
         jumpRawVelocity: 0,
         airLiftSignalVelocity: 0,
-        rideK: 0,
-        rideVerticalSpeed: 0,
+        controlledMotionK: 0,
+        externalMotionK: 0,
+        externalVerticalSpeed: 0,
+        surfaceK: 0,
+        supportK: 0,
+        grounded: false,
+        fieldNormal: new Vector3(0, 1, 0),
+        externalVelocity: new Vector3(),
+        externalLiftAcceleration: 0,
+        poseYaw: 0,
         jumpK: 0,
         doubleJumpK: 0,
         jumpMotionK: 0,
@@ -1811,7 +1818,6 @@ export class HeroMotion {
             ? 1 - jumpWindowAge / jumpWindowT
             : 0;
         this._speedInfoRuntime.jump_raw_v = this._lastJumpLiftV;
-        this._speedInfoRuntime.jump_camera_v = 0;
         this._speedInfoRuntime.jump_motion_k = this._jumpMotionK;
         this._speedInfoRuntime.air_lift_seed = this._airLiftSeedActive ? 1 : 0;
         this._speedInfoRuntime.air_lift_k = this._airLiftCurveK;
@@ -2445,12 +2451,26 @@ export class HeroMotion {
         // Полевые факты для камеры: сейчас источник — ArcadeFlow, при переходе
         // на Space Field заполняются те же поля из нового поля.
         if (this.conf.field.controller === "ARCADE_FLOW") {
-            this._cameraMotionState.rideK = Math.min(1, Math.max(0, this._arcadeFlowDebug.flow_w));
-            this._cameraMotionState.rideVerticalSpeed = this._arcadeFlowDebug.flow_v.y;
+            this._cameraMotionState.externalMotionK = Math.min(1, Math.max(0, this._arcadeFlowDebug.flow_w));
+            // Вертикаль поля = slope-follow + желаемый layer-подхват: обе —
+            // target-скорости поля; при overshoot в ride-канале менять на max().
+            this._cameraMotionState.externalVerticalSpeed = this._arcadeFlowDebug.flow_v.y + this._arcadeFlowDebug.layer_v;
+            this._cameraMotionState.surfaceK = Math.min(1, Math.max(0, this._contactState.contact_w));
+            this._cameraMotionState.supportK = Math.min(1, Math.max(0, this._contactState.support_w));
+            this._cameraMotionState.externalLiftAcceleration = this._arcadeFlowDebug.normal_acc.y;
         } else {
-            this._cameraMotionState.rideK = 0;
-            this._cameraMotionState.rideVerticalSpeed = 0;
+            this._cameraMotionState.externalMotionK = 0;
+            this._cameraMotionState.externalVerticalSpeed = 0;
+            this._cameraMotionState.surfaceK = Math.min(1, Math.max(0, this._contactState.contact_w));
+            this._cameraMotionState.supportK = 0;
+            this._cameraMotionState.externalLiftAcceleration = 0;
         }
+        this._cameraMotionState.grounded = this._isGrounded;
+        this._cameraMotionState.fieldNormal.copy(this._surfaceFieldSample.normal);
+        this._cameraMotionState.externalVelocity
+            .copy(this._surfaceFlowVelocity)
+            .add(this._environmentVelocity);
+        this._cameraMotionState.poseYaw = this.modelPose.yaw;
         this._cameraMotionState.jumpK = this._jumpPhaseK;
         this._cameraMotionState.doubleJumpK = this._doubleJumpPhaseK;
         this._cameraMotionState.jumpMotionK = this._jumpMotionK;
@@ -2463,6 +2483,13 @@ export class HeroMotion {
         this._cameraMotionState.cameraPitchIntent = this._cameraPitchIntent;
         this._cameraMotionState.verticalIntent = this._verticalIntent;
         this._cameraMotionState.posePitch = this.modelPose.pitch;
+        this._cameraMotionState.controlledMotionK = Math.min(1, Math.max(
+            this._jumpPhaseK,
+            this._doubleJumpPhaseK,
+            this._jumpMotionK,
+            this._divePhaseK,
+            Math.abs(this._verticalIntent),
+        ));
     }
 
     private _getCameraSelfSignalLimit() {

@@ -22,23 +22,34 @@ import {
     HERO_CAMERA_COLLISION_MONITORS,
     HERO_CAMERA_COLLISION_INFO,
     HERO_CAMERA_FOCUS_GRIP_INFO,
-    HERO_CAMERA_FOCUS_INFO,
     HERO_CAMERA_FOCUS_MONITORS,
     HERO_CAMERA_FOCUS_POSITION_INFO,
+    HERO_CAMERA_FOCUS_RAIL_INFO,
     HERO_CAMERA_FOCUS_REACTION_INFO,
     HERO_CAMERA_FOCUS_SAFETY_INFO,
     HERO_CAMERA_FOLLOW_INFO,
     HERO_CAMERA_JUMP_INFO,
     HERO_CAMERA_JUMP_SIGNAL_INFO,
     HERO_CAMERA_JUMP_SIGNAL_MONITORS,
+    HERO_CAMERA_LEGACY_INFO,
     HERO_CAMERA_ORBIT_INPUT_INFO,
+    HERO_CAMERA_RIDER_ANCHOR_INFO,
+    HERO_CAMERA_RIG_DIVE_INFO,
+    HERO_CAMERA_RIG_LIFT_INFO,
+    HERO_CAMERA_RIG_RIDE_INFO,
     HERO_CAMERA_ROOT_INFO,
+    HERO_CAMERA_SOCKET_INFO,
     HERO_CAMERA_ZOOM_INPUT_INFO,
 } from "./HeroCameraGuiMeta";
 
 // Tweakpane-wiring камеры героя. Runtime-класс HeroCamera передаёт сюда
 // config, monitor-модели и колбэки; обратно получает handles папок и
 // bezier-контролы, которые нужно синкать в refresh().
+//
+// Структура групп (arcade rider camera):
+// Socket / Spring Arm / Input / Rider Frame / Focus Rail /
+// Motion Rig (Lift, Dive, Ride, Advanced Signal) /
+// Collision (Surface, Ray, Response, Debug) / Legacy Advanced.
 
 export type HeroCameraGuiHandles = {
     cameraFolder: FolderApi;
@@ -122,48 +133,76 @@ export function initHeroCameraGui({
         onChange: onCameraChange,
     });
 
-    const followFolder = cameraFolder.addFolder({
-        title: "Follow",
+    // ── Socket: точка крепления подвеса на модели ────────────────────────
+    const socketFolder = cameraFolder.addFolder({
+        title: "Socket",
         expanded: false,
     });
-    followFolder.addInput(conf, "radius", {
+    socketFolder.addInput(conf, "focus_offset", {
+        label: "focus_offset",
+        step: 0.01,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: socketFolder,
+        expanded: false,
+        items: HERO_CAMERA_SOCKET_INFO,
+    });
+
+    // ── Spring Arm: длина/углы штанги + camera lag ───────────────────────
+    // Этот фолдер возвращается как followFolder: его refresh'ит wheel/pinch
+    // zoom (onZoomRadiusApplied), radius-инпут обязан быть внутри.
+    const springArmFolder = cameraFolder.addFolder({
+        title: "Spring Arm",
+        expanded: false,
+    });
+    springArmFolder.addInput(conf, "radius", {
         min: confConst.radiusMin,
         max: confConst.radiusMax,
         step: 0.01
     }).on("change", onCameraChange);
-    followFolder.addInput(conf, "radius_min", {
+    springArmFolder.addInput(conf, "radius_min", {
         label: "radius_min",
         min: confConst.radiusMin,
         max: confConst.radiusMax,
         step: 0.001
     }).on("change", onCameraChange);
-    followFolder.addInput(conf, "radius_max", {
+    springArmFolder.addInput(conf, "radius_max", {
         label: "radius_max",
         min: confConst.radiusMin,
         max: confConst.radiusMax,
         step: 0.01
     }).on("change", onCameraChange);
-    followFolder.addInput(conf, "focus_offset", {
-        label: "focus_offset",
-        step: 0.01,
-    }).on("change", onCameraChange);
-    followFolder.addInput(conf.param, "yaw", {
+    springArmFolder.addInput(conf.param, "yaw", {
         min: -Math.PI * 2,
         max: Math.PI * 2,
         step: 0.001
     }).on("change", onCameraChange);
-    followFolder.addInput(conf.param, "pitch", {
+    springArmFolder.addInput(conf.param, "pitch", {
         min: confConst.pitchMin,
         max: confConst.pitchMax,
         step: 0.001
     }).on("change", onCameraChange);
-    followFolder.addInput(conf, "cam_follow_t", {
+    springArmFolder.addInput(conf, "cam_follow_t", {
         label: "cam_follow_t",
         min: 0,
         max: 3,
         step: 0.001
     }).on("change", onCameraChange);
-    // Ручной ввод (zoom/orbit) собран в отдельную папку Input.
+    addConfigDescriptionList({
+        folder: springArmFolder,
+        expanded: false,
+        items: HERO_CAMERA_FOLLOW_INFO,
+    });
+    addConfigDebugToggle({
+        folder: springArmFolder,
+        model: conf.debug as unknown as Record<string, any>,
+        key: "follow",
+        title: "D",
+        tooltip: "Spring arm / follow debug",
+        onChange: onCameraChange,
+    });
+
+    // ── Input: ручной ввод (zoom/orbit) ──────────────────────────────────
     const inputFolder = cameraFolder.addFolder({
         title: "Input",
         expanded: false,
@@ -202,11 +241,6 @@ export function initHeroCameraGui({
             { key: "touch_device", label: "touch", format: (v: number) => Number(v || 0).toFixed(0) },
         ],
         items: HERO_CAMERA_ZOOM_INPUT_INFO,
-    });
-    addConfigDescriptionList({
-        folder: followFolder,
-        expanded: false,
-        items: HERO_CAMERA_FOLLOW_INFO,
     });
     const orbitInputFolder = inputFolder.addFolder({
         title: "Orbit input",
@@ -259,17 +293,86 @@ export function initHeroCameraGui({
         ],
         items: HERO_CAMERA_ORBIT_INPUT_INFO,
     });
+
+    // ── Rider Frame: ориентированный comfort volume оператора ───────────
+    const riderFolder = cameraFolder.addFolder({
+        title: "Rider Frame",
+        expanded: false,
+    });
+    riderFolder.addInput(conf.rider_anchor, "enable", { label: "enable" }).on("change", onCameraChange);
+    riderFolder.addInput(conf.rider_anchor, "forward", {
+        label: "forward",
+        min: 0,
+        max: 0.5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    riderFolder.addInput(conf.rider_anchor, "back", {
+        label: "back",
+        min: 0,
+        max: 0.5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    riderFolder.addInput(conf.rider_anchor, "side", {
+        label: "side",
+        min: 0,
+        max: 0.5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    riderFolder.addInput(conf.rider_anchor, "up", {
+        label: "up",
+        min: 0,
+        max: 0.5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    riderFolder.addInput(conf.rider_anchor, "down", {
+        label: "down",
+        min: 0,
+        max: 0.5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    riderFolder.addInput(conf.rider_anchor, "controlled_follow_t", {
+        label: "controlled_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    riderFolder.addInput(conf.rider_anchor, "external_follow_t", {
+        label: "external_t",
+        min: 0,
+        max: 3,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    riderFolder.addInput(conf.rider_anchor, "max_step", {
+        label: "max_step",
+        min: 0,
+        max: 12,
+        step: 0.01,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: riderFolder,
+        expanded: false,
+        model: focusDebug,
+        monitors: [
+            { key: "rider_mode", label: "mode", format: (v: number) => Number(v || 0).toFixed(0) },
+            { key: "rider_inside", label: "inside", format: (v: number) => Number(v || 0).toFixed(0) },
+            { key: "rider_gap_forward", label: "gap_forward", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "rider_gap_side", label: "gap_side", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "rider_gap_y", label: "gap_y", format: (v: number) => Number(v || 0).toFixed(3) },
+        ],
+        items: HERO_CAMERA_RIDER_ANCHOR_INFO,
+    });
     addConfigDebugToggle({
-        folder: followFolder,
-        model: conf.debug as unknown as Record<string, any>,
-        key: "follow",
+        folder: riderFolder,
+        model: conf.rider_anchor as unknown as Record<string, any>,
+        key: "debug",
         title: "D",
-        tooltip: "Camera follow debug",
+        tooltip: "Rider frame world debug (oriented volume, gap, bird axes)",
         onChange: onCameraChange,
     });
 
+    // ── Focus Rail: mode-машина + общий вертикальный сигнал ─────────────
     const focusFolder = cameraFolder.addFolder({
-        title: "Focus",
+        title: "Focus Rail",
         expanded: false,
     });
     focusFolder.addInput(conf.focus, "enable", { label: "enable" }).on("change", onCameraChange);
@@ -282,190 +385,40 @@ export function initHeroCameraGui({
             onCameraChange();
         },
     });
-
-    const focusPositionFolder = focusFolder.addFolder({
-        title: "Position",
-        expanded: false,
-    });
-    focusPositionFolder.addInput(conf.focus, "xz_t", {
+    focusFolder.addInput(conf.focus, "xz_t", {
         label: "xz_t",
         min: 0,
         max: 1,
         step: 0.001,
     }).on("change", onCameraChange);
-    focusPositionFolder.addInput(conf.focus, "anchor_enable", {
-        label: "anchor",
-    }).on("change", onCameraChange);
-    focusPositionFolder.addInput(conf.focus, "anchor_t", {
-        label: "anchor_t",
-        min: 0,
-        max: 1,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    focusPositionFolder.addInput(conf.focus, "stability_enable", {
-        label: "stability",
-    }).on("change", onCameraChange);
-    focusPositionFolder.addInput(conf.focus, "stability_px", {
-        label: "stability_px",
-        min: 0,
-        max: 240,
-        step: 1,
-    }).on("change", onCameraChange);
-    addConfigDescriptionList({
-        folder: focusPositionFolder,
-        expanded: false,
-        items: HERO_CAMERA_FOCUS_POSITION_INFO,
-    });
-
-    const focusYFolder = focusFolder.addFolder({
-        title: "Y follow",
-        expanded: false,
-    });
-    focusYFolder.addInput(conf.focus, "rise_y_t", {
-        label: "rise_y_t",
-        min: 0,
-        max: 2,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    focusYFolder.addInput(conf.focus, "fall_y_t", {
-        label: "fall_y_t",
-        min: 0,
-        max: 2,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    focusYFolder.addInput(conf.focus, "world_y_t", {
-        label: "world_y_t",
-        min: 0,
-        max: 2,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    focusYFolder.addInput(conf.focus, "ground_y_t", {
-        label: "ground_y_t",
-        min: 0,
-        max: 2,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    focusYFolder.addInput(conf.focus, "ground_h", {
+    focusFolder.addInput(conf.focus, "ground_h", {
         label: "ground_h",
         min: 0.001,
         max: 3,
         step: 0.001,
     }).on("change", onCameraChange);
-    addConfigDescriptionList({
-        folder: focusYFolder,
-        expanded: false,
-        items: HERO_CAMERA_FOCUS_GRIP_INFO,
-    });
-
-    // Advanced: тонкие/художественные слои (Reaction/Aim, Safety) — не для
-    // повседневной настройки. Основные группы: Follow/Input/Focus/Vertical Rig/Collision.
-    const advancedFolder = cameraFolder.addFolder({
-        title: "Advanced",
-        expanded: false,
-    });
-    const focusReactionFolder = advancedFolder.addFolder({
-        title: "Reaction",
-        expanded: false,
-    });
-    const focusReactionSignalFolder = focusReactionFolder.addFolder({
-        title: "Signal",
-        expanded: true,
-    });
-    focusReactionSignalFolder.addInput(conf.focus, "vertical_deadzone", {
+    focusFolder.addInput(conf.focus, "vertical_deadzone", {
         label: "vertical_deadzone",
         min: 0,
         max: 1,
         step: 0.001,
     }).on("change", onCameraChange);
-    focusReactionSignalFolder.addInput(conf.focus, "vertical_full_v", {
+    focusFolder.addInput(conf.focus, "vertical_full_v", {
         label: "vertical_full_v",
         min: 0.001,
         max: 8,
         step: 0.001,
     }).on("change", onCameraChange);
-    focusReactionSignalFolder.addInput(conf.focus, "vertical_signal_t", {
+    focusFolder.addInput(conf.focus, "vertical_signal_t", {
         label: "vertical_signal_t",
         min: 0,
         max: 1,
         step: 0.001,
     }).on("change", onCameraChange);
-
-    const focusReactionFlowFolder = focusReactionFolder.addFolder({
-        title: "Flow",
-        expanded: true,
-    });
-    focusReactionFlowFolder.addInput(conf.focus, "vertical_t", {
-        label: "vertical_t",
-        min: 0,
-        max: 2,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    focusReactionFlowFolder.addInput(conf.focus, "vertical_hold_t", {
-        label: "vertical_hold_t",
-        min: 0,
-        max: 1,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    focusReactionFlowFolder.addInput(conf.focus, "vertical_release_t", {
-        label: "vertical_release_t",
-        min: 0,
-        max: 2,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    const focusVerticalCurveControl = addCustomBezierControl({
-        folder: focusReactionFlowFolder,
-        model: conf.focus as unknown as Record<string, any>,
-        curveKey: "vertical_curve",
-        presetKey: "vertical_curve_preset",
-        labelPreset: "vertical_curve",
-        labelCurve: "vertical_curve4",
-        onChange: onCameraChange,
-    });
-
-    const focusReactionAimFolder = focusReactionFolder.addFolder({
-        title: "Aim",
-        expanded: true,
-    });
-    focusReactionAimFolder.addInput(conf.focus, "rise_focus_y", {
-        label: "rise_focus_y",
-        min: -1,
-        max: 1,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    focusReactionAimFolder.addInput(conf.focus, "fall_focus_y", {
-        label: "fall_focus_y",
-        min: -1,
-        max: 1,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    addConfigDescriptionList({
-        folder: focusReactionFolder,
-        expanded: false,
-        items: HERO_CAMERA_FOCUS_REACTION_INFO,
-    });
-
-    const focusSafetyFolder = advancedFolder.addFolder({
-        title: "Safety",
-        expanded: false,
-    });
-    focusSafetyFolder.addInput(conf.focus, "auto_pitch_floor", {
-        label: "auto_pitch_floor",
-    }).on("change", onCameraChange);
-    focusSafetyFolder.addInput(conf.focus, "pitch_clearance", {
-        label: "pitch_clearance",
-        min: 0,
-        max: 0.5,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    addConfigDescriptionList({
-        folder: focusSafetyFolder,
-        expanded: false,
-        items: HERO_CAMERA_FOCUS_SAFETY_INFO,
-    });
     addConfigDescriptionList({
         folder: focusFolder,
         expanded: false,
-        items: HERO_CAMERA_FOCUS_INFO,
+        items: HERO_CAMERA_FOCUS_RAIL_INFO,
         model: focusDebug,
         monitors: HERO_CAMERA_FOCUS_MONITORS,
     });
@@ -474,152 +427,156 @@ export function initHeroCameraGui({
         model: conf.debug as unknown as Record<string, any>,
         key: "focus",
         title: "D",
-        tooltip: "Camera focus debug",
+        tooltip: "Focus rail debug",
         onChange: onCameraChange,
     });
 
-    const jumpFolder = cameraFolder.addFolder({
-        title: "Vertical Rig",
+    // ── Motion Rig: Lift / Dive / Ride / Advanced Signal ─────────────────
+    const rigFolder = cameraFolder.addFolder({
+        title: "Motion Rig",
         expanded: false,
     });
-    jumpFolder.addInput(conf.vertical_rig, "enable", { label: "enable" }).on("change", onCameraChange);
-    jumpFolder.addInput(conf.vertical_rig, "strength", {
+    rigFolder.addInput(conf.vertical_rig, "enable", { label: "enable" }).on("change", onCameraChange);
+    rigFolder.addInput(conf.vertical_rig, "strength", {
         label: "strength",
         min: 0,
         max: 2,
         step: 0.01,
     }).on("change", onCameraChange);
-    const jumpLiftFolder = jumpFolder.addFolder({
-        title: "Jump",
-        expanded: true,
-    });
-    jumpLiftFolder.addInput(conf.vertical_rig, "follow_k", {
-        label: "follow_k",
-        min: 0,
-        max: 2,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    jumpLiftFolder.addInput(conf.vertical_rig, "y_max", {
-        label: "y_max",
-        min: 0,
-        max: 1,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    jumpLiftFolder.addInput(conf.vertical_rig, "in_t", {
-        label: "in_t",
-        min: 0,
-        max: 1,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    const jumpFallFolder = jumpFolder.addFolder({
-        title: "Fall",
-        expanded: true,
-    });
-    jumpFallFolder.addInput(conf.vertical_rig, "fall_enable", {
-        label: "enable",
-    }).on("change", onCameraChange);
-    jumpFallFolder.addInput(conf.vertical_rig, "fall_follow_k", {
-        label: "follow_k",
-        min: 0,
-        max: 2,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    jumpFallFolder.addInput(conf.vertical_rig, "fall_y_max", {
-        label: "y_max",
-        min: 0,
-        max: 1,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    jumpFallFolder.addInput(conf.vertical_rig, "fall_in_t", {
-        label: "in_t",
-        min: 0,
-        max: 1,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    jumpFallFolder.addInput(conf.vertical_rig, "fall_return_t", {
+    rigFolder.addInput(conf.vertical_rig, "return_t", {
         label: "return_t",
         min: 0,
         max: 2,
         step: 0.001,
     }).on("change", onCameraChange);
-    // Ride: внешний подъём/спуск от поля (worldY × rideK из motion facts)
-    // двигает весь подвес; ride_k — секунды компенсации отставания. 0 = выкл.
-    const jumpRideFolder = jumpFolder.addFolder({
+
+    const rigLiftFolder = rigFolder.addFolder({
+        title: "Lift",
+        expanded: true,
+    });
+    rigLiftFolder.addInput(conf.vertical_rig, "lift_k", {
+        label: "lift_k",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    rigLiftFolder.addInput(conf.vertical_rig, "lift_lag_t", {
+        label: "lag_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    rigLiftFolder.addInput(conf.vertical_rig, "lift_y_max", {
+        label: "y_max",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    rigLiftFolder.addInput(conf.vertical_rig, "lift_in_t", {
+        label: "in_t",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: rigLiftFolder,
+        expanded: false,
+        items: HERO_CAMERA_RIG_LIFT_INFO,
+    });
+
+    const rigDiveFolder = rigFolder.addFolder({
+        title: "Dive",
+        expanded: true,
+    });
+    rigDiveFolder.addInput(conf.vertical_rig, "dive_k", {
+        label: "dive_k",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    rigDiveFolder.addInput(conf.vertical_rig, "dive_lag_t", {
+        label: "lag_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    rigDiveFolder.addInput(conf.vertical_rig, "dive_y_max", {
+        label: "y_max",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    rigDiveFolder.addInput(conf.vertical_rig, "dive_in_t", {
+        label: "in_t",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: rigDiveFolder,
+        expanded: false,
+        items: HERO_CAMERA_RIG_DIVE_INFO,
+    });
+
+    const rigRideFolder = rigFolder.addFolder({
         title: "Ride",
         expanded: true,
     });
-    jumpRideFolder.addInput(conf.vertical_rig, "ride_k", {
+    rigRideFolder.addInput(conf.vertical_rig, "ride_k", {
         label: "ride_k",
         min: 0,
         max: 0.5,
         step: 0.001,
     }).on("change", onCameraChange);
-    jumpRideFolder.addInput(conf.vertical_rig, "ride_y_max", {
+    rigRideFolder.addInput(conf.vertical_rig, "ride_y_max", {
         label: "y_max",
         min: 0,
         max: 1,
         step: 0.001,
     }).on("change", onCameraChange);
-    jumpRideFolder.addInput(conf.vertical_rig, "ride_t", {
+    rigRideFolder.addInput(conf.vertical_rig, "ride_t", {
         label: "ride_t",
         min: 0,
         max: 1,
         step: 0.001,
     }).on("change", onCameraChange);
-    const jumpReturnFolder = jumpFolder.addFolder({
-        title: "Return",
-        expanded: true,
+    addConfigDescriptionList({
+        folder: rigRideFolder,
+        expanded: false,
+        items: HERO_CAMERA_RIG_RIDE_INFO,
     });
-    jumpReturnFolder.addInput(conf.vertical_rig, "return_t", {
-        label: "return_t",
-        min: 0,
-        max: 2,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    const jumpReturnCurveControl = addCustomBezierControl({
-        folder: jumpReturnFolder,
-        model: conf.vertical_rig as unknown as Record<string, any>,
-        curveKey: "return_curve",
-        presetKey: "return_curve_preset",
-        labelPreset: "return_curve",
-        labelCurve: "return_curve4",
-        onChange: onCameraChange,
-    });
-    jumpReturnFolder.addInput(conf.vertical_rig, "return_hold_t", {
-        label: "hold_t",
-        min: 0,
-        max: 0.5,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    const jumpSignalFolder = jumpFolder.addFolder({
-        title: "Signal",
+
+    const rigSignalFolder = rigFolder.addFolder({
+        title: "Advanced Signal",
         expanded: false,
     });
-    jumpSignalFolder.addInput(conf.vertical_rig, "signal_enable", {
+    rigSignalFolder.addInput(conf.vertical_rig, "signal_enable", {
         label: "enable",
     }).on("change", onCameraChange);
-    jumpSignalFolder.addInput(conf.vertical_rig, "signal_t", {
+    rigSignalFolder.addInput(conf.vertical_rig, "signal_t", {
         label: "signal_t",
         min: 0.001,
         max: 2,
         step: 0.001,
     }).on("change", onCameraChange);
     addConfigDescriptionList({
-        folder: jumpSignalFolder,
+        folder: rigSignalFolder,
         expanded: false,
         model: jumpSignalDebug,
         monitors: HERO_CAMERA_JUMP_SIGNAL_MONITORS,
         items: HERO_CAMERA_JUMP_SIGNAL_INFO,
     });
+
     addConfigDescriptionList({
-        folder: jumpFolder,
+        folder: rigFolder,
         expanded: false,
         model: jumpCameraDebug,
         monitors: [
             { key: "focus_gap", label: "focus_gap", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "target_y", label: "target_y", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "offset_y", label: "offset_y", format: (v: number) => Number(v || 0).toFixed(3) },
-            { key: "jump_k", label: "jump_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "jump_k", label: "lift_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "dive_k", label: "dive_k", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "fall_k", label: "fall_k", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "ride_k", label: "ride_k", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "rig_mode", label: "rig_mode", format: (v: number) => Number(v || 0).toFixed(0) },
@@ -628,40 +585,47 @@ export function initHeroCameraGui({
         items: HERO_CAMERA_JUMP_INFO,
     });
 
+    // ── Collision: один spring-arm solver + Debug ────────────────────────
     const cameraCollisionFolder = cameraFolder.addFolder({
         title: "Collision",
         expanded: false
     });
     cameraCollisionFolder.addInput(conf.collision, "enable", { label: "enable" }).on("change", onCameraChange);
+    cameraCollisionFolder.addInput(conf.collision, "strategy", {
+        label: "strategy",
+        options: {
+            PULL_IN: "PULL_IN",
+            LEGACY_LIFT: "LEGACY_LIFT",
+        },
+    }).on("change", onCameraChange);
     cameraCollisionFolder.addInput(conf.collision, "surface_enable", { label: "surface" }).on("change", onCameraChange);
-    cameraCollisionFolder.addInput(conf.collision, "ray_enable", { label: "ray" }).on("change", onCameraChange);
-    cameraCollisionFolder.addInput(conf.collision, "collision_response_t", {
-        label: "response_t",
+    cameraCollisionFolder.addInput(conf.collision, "ray_enable", { label: "arm sweep" }).on("change", onCameraChange);
+    cameraCollisionFolder.addInput(conf.collision, "margin", {
+        label: "margin",
+        min: 0.001, max: 2, step: 0.001
+    }).on("change", onCameraChange);
+    cameraCollisionFolder.addInput(conf.collision, "raySamples", {
+        label: "arm samples",
+        min: 2, max: 64, step: 1
+    }).on("change", onCameraChange);
+    cameraCollisionFolder.addInput(conf.collision, "pull_out_t", {
+        label: "pull_out_t",
         min: 0,
         max: 3,
         step: 0.001,
     }).on("change", onCameraChange);
-    cameraCollisionFolder.addInput(conf.collision, "collision_adopt_t", {
-        label: "adopt_t",
-        min: 0,
-        max: 5,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    cameraCollisionFolder.addInput(conf.collision, "debug_draw_mode", {
+
+    const collisionDebugFolder = cameraCollisionFolder.addFolder({
+        title: "Debug",
+        expanded: false,
+    });
+    collisionDebugFolder.addInput(conf.collision, "debug_draw_mode", {
         label: "debug_draw",
         options: {
             PANEL_ONLY: "PANEL_ONLY",
             WORLD_WHEN_CAMERA_OFF: "WORLD_WHEN_CAMERA_OFF",
             WORLD_ALWAYS: "WORLD_ALWAYS",
         },
-    }).on("change", onCameraChange);
-    cameraCollisionFolder.addInput(conf.collision, "margin", {
-        label: "margin",
-        min: 0.001, max: 2, step: 0.001
-    }).on("change", onCameraChange);
-    cameraCollisionFolder.addInput(conf.collision, "raySamples", {
-        label: "raySamples",
-        min: 2, max: 64, step: 1
     }).on("change", onCameraChange);
     addConfigDescriptionList({
         folder: cameraCollisionFolder,
@@ -679,7 +643,7 @@ export function initHeroCameraGui({
         onChange: onCameraChange,
     });
 
-    const collisionDiagFolder = cameraCollisionFolder.addFolder({
+    const collisionDiagFolder = collisionDebugFolder.addFolder({
         title: "Diagnostics",
         expanded: false,
     });
@@ -702,9 +666,238 @@ export function initHeroCameraGui({
         items: HERO_CAMERA_COLLISION_DIAG_MONITORS,
     });
 
+    // ── Legacy Advanced: вытесненные слои, живы только для legacy-пути ───
+    const legacyFolder = cameraFolder.addFolder({
+        title: "Legacy Advanced",
+        expanded: false,
+    });
+    addConfigDescriptionList({
+        folder: legacyFolder,
+        expanded: false,
+        items: HERO_CAMERA_LEGACY_INFO,
+    });
+
+    const legacyStabilityFolder = legacyFolder.addFolder({
+        title: "Focus stability",
+        expanded: false,
+    });
+    legacyStabilityFolder.addInput(conf.focus, "anchor_enable", {
+        label: "anchor",
+    }).on("change", onCameraChange);
+    legacyStabilityFolder.addInput(conf.focus, "anchor_t", {
+        label: "anchor_t",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    legacyStabilityFolder.addInput(conf.focus, "stability_enable", {
+        label: "stability",
+    }).on("change", onCameraChange);
+    legacyStabilityFolder.addInput(conf.focus, "stability_px", {
+        label: "stability_px",
+        min: 0,
+        max: 240,
+        step: 1,
+    }).on("change", onCameraChange);
+    legacyStabilityFolder.addInput(conf.focus, "stability_hysteresis_k", {
+        label: "hysteresis_k",
+        min: 1,
+        max: 4,
+        step: 0.01,
+    }).on("change", onCameraChange);
+    legacyStabilityFolder.addInput(conf.focus, "y_deadzone", {
+        label: "y_deadzone",
+        min: 0,
+        max: 0.5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: legacyStabilityFolder,
+        expanded: false,
+        items: HERO_CAMERA_FOCUS_POSITION_INFO,
+    });
+
+    const legacyYFollowFolder = legacyFolder.addFolder({
+        title: "Y follow (legacy)",
+        expanded: false,
+    });
+    legacyYFollowFolder.addInput(conf.focus, "rise_y_t", {
+        label: "rise_y_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    legacyYFollowFolder.addInput(conf.focus, "fall_y_t", {
+        label: "fall_y_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    legacyYFollowFolder.addInput(conf.focus, "world_y_t", {
+        label: "world_y_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    legacyYFollowFolder.addInput(conf.focus, "ground_y_t", {
+        label: "ground_y_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: legacyYFollowFolder,
+        expanded: false,
+        items: HERO_CAMERA_FOCUS_GRIP_INFO,
+    });
+
+    const legacyReactionFolder = legacyFolder.addFolder({
+        title: "Reaction",
+        expanded: false,
+    });
+    legacyReactionFolder.addInput(conf.focus, "vertical_t", {
+        label: "vertical_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    legacyReactionFolder.addInput(conf.focus, "vertical_hold_t", {
+        label: "vertical_hold_t",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    legacyReactionFolder.addInput(conf.focus, "vertical_release_t", {
+        label: "vertical_release_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    const focusVerticalCurveControl = addCustomBezierControl({
+        folder: legacyReactionFolder,
+        model: conf.focus as unknown as Record<string, any>,
+        curveKey: "vertical_curve",
+        presetKey: "vertical_curve_preset",
+        labelPreset: "vertical_curve",
+        labelCurve: "vertical_curve4",
+        onChange: onCameraChange,
+    });
+    legacyReactionFolder.addInput(conf.focus, "rise_focus_y", {
+        label: "rise_focus_y",
+        min: -1,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    legacyReactionFolder.addInput(conf.focus, "fall_focus_y", {
+        label: "fall_focus_y",
+        min: -1,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: legacyReactionFolder,
+        expanded: false,
+        items: HERO_CAMERA_FOCUS_REACTION_INFO,
+    });
+
+    const legacySafetyFolder = legacyFolder.addFolder({
+        title: "Safety",
+        expanded: false,
+    });
+    legacySafetyFolder.addInput(conf.focus, "auto_pitch_floor", {
+        label: "auto_pitch_floor",
+    }).on("change", onCameraChange);
+    legacySafetyFolder.addInput(conf.focus, "pitch_clearance", {
+        label: "pitch_clearance",
+        min: 0,
+        max: 0.5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: legacySafetyFolder,
+        expanded: false,
+        items: HERO_CAMERA_FOCUS_SAFETY_INFO,
+    });
+
+    const legacyFallFolder = legacyFolder.addFolder({
+        title: "Rig Fall",
+        expanded: false,
+    });
+    legacyFallFolder.addInput(conf.vertical_rig, "fall_enable", {
+        label: "enable",
+    }).on("change", onCameraChange);
+    legacyFallFolder.addInput(conf.vertical_rig, "fall_follow_k", {
+        label: "follow_k",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    legacyFallFolder.addInput(conf.vertical_rig, "fall_y_max", {
+        label: "y_max",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    legacyFallFolder.addInput(conf.vertical_rig, "fall_in_t", {
+        label: "in_t",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    legacyFallFolder.addInput(conf.vertical_rig, "fall_return_t", {
+        label: "return_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+
+    const legacyReturnFolder = legacyFolder.addFolder({
+        title: "Rig Return curve",
+        expanded: false,
+    });
+    const jumpReturnCurveControl = addCustomBezierControl({
+        folder: legacyReturnFolder,
+        model: conf.vertical_rig as unknown as Record<string, any>,
+        curveKey: "return_curve",
+        presetKey: "return_curve_preset",
+        labelPreset: "return_curve",
+        labelCurve: "return_curve4",
+        onChange: onCameraChange,
+    });
+    legacyReturnFolder.addInput(conf.vertical_rig, "return_hold_t", {
+        label: "hold_t",
+        min: 0,
+        max: 0.5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+
+    const legacyAdoptFolder = legacyFolder.addFolder({
+        title: "Legacy collision",
+        expanded: false,
+    });
+    legacyAdoptFolder.addInput(conf.collision, "collision_response_t", {
+        label: "response_t",
+        min: 0,
+        max: 3,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    legacyAdoptFolder.addInput(conf.collision, "adopt_mode", {
+        label: "adopt_mode",
+        options: {
+            OFF: "OFF",
+            ORIENTATION: "ORIENTATION",
+        },
+    }).on("change", onCameraChange);
+    legacyAdoptFolder.addInput(conf.collision, "collision_adopt_t", {
+        label: "adopt_t",
+        min: 0,
+        max: 5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+
     return {
         cameraFolder,
-        followFolder,
+        followFolder: springArmFolder,
         collisionFolder: cameraCollisionFolder,
         collisionDiagFolder,
         focusVerticalCurveControl,

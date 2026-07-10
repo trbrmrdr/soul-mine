@@ -1,4 +1,5 @@
 import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { HERO_ACTOR_DEBUG_LEGEND } from "./HeroDebugGuiMeta";
 
 export const HERO_ACTOR_PROFILE_INFO: ConfigDescriptionItem[] = [
     {
@@ -20,6 +21,7 @@ export const HERO_ACTOR_PROFILE_INFO: ConfigDescriptionItem[] = [
     {
         name: "debug",
         desc: "Рисует bounds модели, контактную сферу и вертикальный кокон actor-profile в world-space.",
+        legend: HERO_ACTOR_DEBUG_LEGEND,
     },
 ];
 

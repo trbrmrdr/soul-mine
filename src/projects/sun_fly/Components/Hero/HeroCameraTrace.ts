@@ -48,6 +48,12 @@ export type HeroCameraFocusTraceSample = {
     air_rest_k: number;
     meaningful_vertical_k: number;
     filtered_world_y: number;
+    rider_mode: number;
+    rider_inside: number;
+    rider_gap_xz: number;
+    rider_gap_forward: number;
+    rider_gap_side: number;
+    rider_gap_y: number;
 };
 
 export type HeroCameraFocusTraceApi = {
@@ -103,6 +109,12 @@ export type HeroCameraTraceFocusDebug = {
     air_rest_k: number;
     meaningful_vertical_k: number;
     filtered_world_y: number;
+    rider_mode: number;
+    rider_inside: number;
+    rider_gap_xz: number;
+    rider_gap_forward: number;
+    rider_gap_side: number;
+    rider_gap_y: number;
 };
 
 export type HeroCameraTraceCollisionDiag = {
@@ -197,6 +209,12 @@ export class HeroCameraTrace {
             air_rest_k: this._focusDebug.air_rest_k,
             meaningful_vertical_k: this._focusDebug.meaningful_vertical_k,
             filtered_world_y: this._focusDebug.filtered_world_y,
+            rider_mode: this._focusDebug.rider_mode,
+            rider_inside: this._focusDebug.rider_inside,
+            rider_gap_xz: this._focusDebug.rider_gap_xz,
+            rider_gap_forward: this._focusDebug.rider_gap_forward,
+            rider_gap_side: this._focusDebug.rider_gap_side,
+            rider_gap_y: this._focusDebug.rider_gap_y,
         };
 
         if (this._focusTrace.length < limit) {
@@ -272,6 +290,11 @@ export class HeroCameraTrace {
             rest_k: this._focusDebug.rest_k,
             meaningful_vertical_k: this._focusDebug.meaningful_vertical_k,
             filtered_world_y: this._focusDebug.filtered_world_y,
+            rider_mode: this._focusDebug.rider_mode,
+            rider_inside: this._focusDebug.rider_inside,
+            rider_gap_forward: this._focusDebug.rider_gap_forward,
+            rider_gap_side: this._focusDebug.rider_gap_side,
+            rider_gap_y: this._focusDebug.rider_gap_y,
             final_v: this._collisionDiag.final_v,
             target_step: this._collisionDiag.target_step,
             final_dist: this._collisionDiag.final_dist,
@@ -392,6 +415,9 @@ export class HeroCameraTrace {
             "rest_k",
             "meaningful_vertical_k",
             "filtered_world_y",
+            "rider_gap_forward",
+            "rider_gap_side",
+            "rider_gap_y",
             "ride_k",
             "rig_offset_y",
         ];
@@ -530,6 +556,9 @@ export class HeroCameraTrace {
                     rest_k: this._traceRound(bucket.rest_k_abs_max, 4),
                     meaningful_vertical_k: this._traceRound(bucket.meaningful_vertical_k_abs_max, 4),
                     filtered_world_y: this._traceRound(bucket.filtered_world_y_abs_max, 4),
+                    rider_gap_forward: this._traceRound(bucket.rider_gap_forward_abs_max, 4),
+                    rider_gap_side: this._traceRound(bucket.rider_gap_side_abs_max, 4),
+                    rider_gap_y: this._traceRound(bucket.rider_gap_y_abs_max, 4),
                 },
                 flips: {
                     raw_dy: bucket.raw_dy_flips,
@@ -569,6 +598,11 @@ export class HeroCameraTrace {
                 rig_offset_y: Number(sample.rig_offset_y.toFixed(4)),
                 rig_mode: this._focusDebug.rig_mode,
                 ride_k: this._focusDebug.ride_k,
+                rider_mode: this._focusDebug.rider_mode,
+                rider_inside: this._focusDebug.rider_inside,
+                rider_gap_forward: this._focusDebug.rider_gap_forward,
+                rider_gap_side: this._focusDebug.rider_gap_side,
+                rider_gap_y: this._focusDebug.rider_gap_y,
                 final_v: this._collisionDiag.final_v,
                 target_step: this._collisionDiag.target_step,
                 final_dist: this._collisionDiag.final_dist,

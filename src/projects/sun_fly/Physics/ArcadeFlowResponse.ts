@@ -53,6 +53,9 @@ export type ArcadeFlowResponseDebugState = {
     support_acc: number;
     layer_acc: number;
     follow_acc: number;
+    // Желаемая вертикальная скорость подхвата (layer hold к ride_phi),
+    // взвешенная normalW — факт «поле поднимает героя» для camera-контракта.
+    layer_v: number;
     slope_acc: Vector3;
     flow_acc: Vector3;
     normal_acc: Vector3;
@@ -74,6 +77,7 @@ export function createArcadeFlowResponseDebugState(): ArcadeFlowResponseDebugSta
         support_acc: 0,
         layer_acc: 0,
         follow_acc: 0,
+        layer_v: 0,
         slope_acc: new Vector3(),
         flow_acc: new Vector3(),
         normal_acc: new Vector3(),
@@ -149,6 +153,7 @@ export function clearArcadeFlowDebugState(debug: ArcadeFlowResponseDebugState) {
     debug.support_acc = 0;
     debug.layer_acc = 0;
     debug.follow_acc = 0;
+    debug.layer_v = 0;
     debug.slope_acc.set(0, 0, 0);
     debug.flow_acc.set(0, 0, 0);
     debug.normal_acc.set(0, 0, 0);
@@ -229,6 +234,7 @@ export function solveArcadeFlowResponse(
     debug.support_acc = 0;
     debug.layer_acc = 0;
     debug.follow_acc = 0;
+    debug.layer_v = 0;
     debug.slope_acc.set(0, 0, 0);
     debug.flow_acc.set(0, 0, 0);
     debug.normal_acc.set(0, 0, 0);
@@ -298,6 +304,7 @@ export function solveArcadeFlowResponse(
             -Math.max(0.001, config.layer.acc_max),
             Math.max(0.001, config.layer.acc_max),
         );
+        debug.layer_v = desiredNormalSpeed * normalW;
         let layerDelta = (desiredNormalSpeed - _nextVelocity.y) * expBlend(safeDelta, holdTime, normalW);
         const maxLayerDelta = Math.max(0, config.layer.acc_max) * safeDelta;
         layerDelta = clamp(layerDelta, -maxLayerDelta, maxLayerDelta);

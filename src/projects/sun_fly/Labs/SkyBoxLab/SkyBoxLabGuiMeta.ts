@@ -1,4 +1,11 @@
-import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import type { ConfigDescriptionItem, DebugLegendItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import { SKY_BOX_LAB_DEBUG_COLORS } from "./SkyBoxLabDebugColors";
+
+export const SKY_BOX_PROBE_DEBUG_LEGEND: DebugLegendItem[] = [
+    { id: "input", label: "Input", description: "World-space направление input Probe.", color: SKY_BOX_LAB_DEBUG_COLORS.input, shape: "line" },
+    { id: "velocity", label: "Velocity", description: "Фактическая скорость Probe.", color: SKY_BOX_LAB_DEBUG_COLORS.velocity, shape: "line" },
+    { id: "sky_velocity", label: "Sky velocity", description: "Скорость, передаваемая в SkyBox motion source.", color: SKY_BOX_LAB_DEBUG_COLORS.skyVelocity, shape: "line" },
+];
 
 export const SKY_BOX_LAB_INFO: ConfigDescriptionItem[] = [
     {
@@ -47,6 +54,7 @@ export const SKY_BOX_PROBE_INFO: ConfigDescriptionItem[] = [
     {
         name: "show vectors",
         desc: "Рисует векторы на точке: input, velocity и sky velocity.",
+        legend: SKY_BOX_PROBE_DEBUG_LEGEND,
     },
     {
         name: "vector scale",

@@ -12,6 +12,7 @@ import { WorldFieldChunk } from "../Components/WorldField/WorldFieldChunk";
 import { CustomPlaneGeometry } from "../Components/MorphMesh/CustomPlaneGeometry";
 import { FieldFocusSurfaceHistoryEntry } from "./FieldFocusHistoryVolume";
 import { computeFieldLayerOffset, createFieldLayerOffsets } from "./FieldDebugLayerMath";
+import { FIELD_DEBUG_COLORS } from "./FieldDebugColors";
 
 export type FieldSurfaceLayerConfig = {
     show_surface_layers: boolean;
@@ -85,9 +86,9 @@ type FocusOverlayEntry = {
     base_positions: Float32Array;
 };
 
-const _upColor = new Color("#5be7ff");
-const _centerColor = new Color("#fff3b0");
-const _downColor = new Color("#ff9f6e");
+const _upColor = new Color(FIELD_DEBUG_COLORS.surfaceUp);
+const _centerColor = new Color(FIELD_DEBUG_COLORS.surfaceCenter);
+const _downColor = new Color(FIELD_DEBUG_COLORS.surfaceDown);
 export class FieldSurfaceLayerRenderer extends Group {
     readonly worldField: WorldField;
 

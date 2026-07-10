@@ -8,8 +8,9 @@ import { CharacterProfile } from "../CharacterProfile";
 import { CharacterProfiles, getCharacterProfile } from "../CharacterProfiles";
 import AssetLoader_sf from "../../../AssetLoader_sf";
 import { options } from "../../../options";
-import { addConfigDescriptionList, addMonitorList } from "../../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigResetButton, addMonitorList } from "../../../../../base/tweakpane/TweakpaneTools";
 import { BirdPerformanceDetails } from "./BirdPerformanceDetails";
+import { createHeroMotionDefaultConfig } from "../../Hero/HeroMotionConfig";
 
 export class BirdHero extends Hero {
     private _activeProfile: CharacterProfile = BirdProfile;
@@ -106,6 +107,18 @@ export class BirdHero extends Hero {
             title: "Hero settings",
             expanded: true,
         });
+        const resetSettings = () => {
+            this._syncAnimationControllerSettings();
+            this._saveCharacterAnimationSettings();
+            options.gui?.refresh?.();
+        };
+        addConfigResetButton({
+            folder,
+            target: this._characterSettings,
+            getDefaults: () => this._getCharacterSettingsDefaults(),
+            tooltip: "Reset Hero settings",
+            onReset: resetSettings,
+        });
 
         const animationFolder = folder.addFolder({
             title: "Animation",
@@ -193,6 +206,20 @@ export class BirdHero extends Hero {
                 { key: "clip_duration", label: "clip_len", format: (v: number) => Number(v || 0).toFixed(2) },
                 { key: "time_scale", label: "time_scale", format: (v: number) => Number(v || 0).toFixed(2) },
             ],
+        });
+        addConfigResetButton({
+            folder: animationFolder,
+            target: this._characterSettings,
+            getDefaults: () => {
+                const defaults = this._getCharacterSettingsDefaults();
+                return {
+                    transitionFastFinishEnabled: defaults.transitionFastFinishEnabled,
+                    transitionFastFinishSpeed: defaults.transitionFastFinishSpeed,
+                    transitionFastFinishMinRemaining: defaults.transitionFastFinishMinRemaining,
+                };
+            },
+            tooltip: "Reset Animation settings",
+            onReset: resetSettings,
         });
         const formatSeconds = (v: number) => Number.isFinite(Number(v)) ? Number(v).toFixed(2) : "inf";
         const motionSyncFolder = folder.addFolder({
@@ -345,6 +372,24 @@ export class BirdHero extends Hero {
                 { key: "sync_scale", label: "sync_scale", format: (v: number) => Number(v || 0).toFixed(2) },
             ],
         });
+        addConfigResetButton({
+            folder: motionSyncFolder,
+            target: autoLanding as unknown as Record<string, any>,
+            getDefaults: () => createHeroMotionDefaultConfig().animation.auto_landing as unknown as Record<string, any>,
+            tooltip: "Reset Auto Landing",
+            onReset: () => {
+                const defaults = this._getCharacterSettingsDefaults();
+                this._characterSettings.motionSyncEnabled = defaults.motionSyncEnabled;
+                this._characterSettings.motionSyncLandContactAt = defaults.motionSyncLandContactAt;
+                this._characterSettings.motionSyncStartMotionAt = defaults.motionSyncStartMotionAt;
+                this._characterSettings.motionSyncTimeScaleMax = defaults.motionSyncTimeScaleMax;
+                this._characterSettings.motionSyncLandTimeScaleMax = defaults.motionSyncLandTimeScaleMax;
+                this._characterSettings.motionSyncLeadMargin = defaults.motionSyncLeadMargin;
+                this._characterSettings.motionSyncLandNowT = defaults.motionSyncLandNowT;
+                resetSettings();
+                this.refreshHeroMotionConfig(true);
+            },
+        });
 
         const previewFolder = folder.addFolder({
             title: "Animation preview",
@@ -375,6 +420,22 @@ export class BirdHero extends Hero {
         previewFolder.addButton({ title: "resume auto" }).on("click", () => {
             this._preview.enabled = false;
             this._resumeAutoAnimation();
+        });
+        addConfigResetButton({
+            folder: previewFolder,
+            target: this._preview,
+            getDefaults: () => ({
+                character: this._activeProfile.id,
+                enabled: false,
+                clip: this._getFirstProfileClip(this._activeProfile),
+                loop: true,
+                reset: true,
+            }),
+            tooltip: "Reset Animation preview",
+            onReset: () => {
+                this._resumeAutoAnimation();
+                options.gui?.refresh?.();
+            },
         });
 
         if (this._activeProfile.id === BirdProfile.id) {
@@ -503,6 +564,23 @@ export class BirdHero extends Hero {
             2,
         );
         this._syncAnimationControllerSettings();
+    }
+
+    private _getCharacterSettingsDefaults() {
+        const motionSync = this._activeProfile.animations.motionSync;
+        return {
+            fade: this._activeProfile.animations.defaultFade ?? 0.35,
+            transitionFastFinishEnabled: false,
+            transitionFastFinishSpeed: 2,
+            transitionFastFinishMinRemaining: 0.18,
+            motionSyncEnabled: motionSync?.enabled === true,
+            motionSyncLandContactAt: motionSync?.landContactAt ?? 0.58,
+            motionSyncStartMotionAt: motionSync?.startMotionAt ?? 0.42,
+            motionSyncTimeScaleMax: motionSync?.syncTimeScaleMax ?? 1.22,
+            motionSyncLandTimeScaleMax: motionSync?.landTimeScaleMax ?? 1.6,
+            motionSyncLeadMargin: motionSync?.leadMargin ?? 0.08,
+            motionSyncLandNowT: motionSync?.landNowT ?? 0.12,
+        };
     }
 
     private _syncAnimationControllerSettings() {

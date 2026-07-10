@@ -68,6 +68,9 @@
 - Следовать `CONFIG_META_RULES.md` и `TWEAKPANE_INFO_RULES.md`.
 - Новые группы получают локальный `Info`.
 - Debug-preview обновляется только когда слой включен.
+- Пространственные/heavy параметры будущих production-слоёв регистрируются в едином `Chunks` GUI через тот же config-объект и тот же apply callback; исходная группа может иметь синхронный дубликат и ссылку `↗`, но не отдельную копию состояния.
+- Цвет заголовка обозначает владельца слоя. Зелёный/жёлтый/красный зарезервированы внутри карт и LOD-контролов для Near/Mid/Far.
+- `Field Debug` остаётся диагностическим consumer-ом `WorldField`; production-слои не читают его debug geometry или его локальные window/resolution параметры.
 
 ## Ручные проверки
 
@@ -77,7 +80,7 @@
 
 ## Общие правила визуальных слоёв (2026-07)
 
-Паттерны лаборатории (layer window, fade band, layout key, hash-пулы) обобщены
-в `VisualChunkRuntime`; новые и переносимые в production слои обязаны следовать
-`VISUAL_RUNTIME_RULES.md` (per-chunk budget/LOD/fade, seed-stable скаттер,
-запрет frustumCulled=false и per-frame rebuild/перезаливок).
+`WorldField` остаётся единственным источником chunk-space, высоты и движения мира.
+Visual-слои не создают поверх него второй streaming-runtime: постоянные carrier-
+сетки отсеиваются фактической камерой, а world-объекты используют существующие
+чанки `WorldField`. Rebuild разрешён только по layout key, а не от полёта.

@@ -46,12 +46,7 @@ void main() {
     );
     float outlineMask = clamp(fillMask - outlineInnerMask, 0.0, 1.0);
 
-#ifdef GRASS_LOD_MINIMAL
-    // Дальний LOD: без обводки — компилятор сворачивает outline-ветки.
-    const bool outlineEnabled = false;
-#else
     bool outlineEnabled = uOutlineEnabled > 0.5;
-#endif
     if(outlineEnabled) {
         if(outlineMask <= 0.001) {
             discard;
@@ -80,7 +75,6 @@ void main() {
         }
     }
 
-#ifndef GRASS_LOD_MINIMAL
     if(uAnimationEnabled > 0.5) {
         float animationPulse = clamp(vAnimationPulse, 0.0, 1.0);
         if(animationPulse > 0.001) {
@@ -103,7 +97,5 @@ void main() {
         windGlowRgb *= 0.35 + windGlowStrength * 1.25;
         finalRgb = mix(finalRgb, windGlowRgb, windGlowStrength);
     }
-#endif
-
     gl_FragColor = vec4(finalRgb, 1.0);
 }

@@ -1,0 +1,273 @@
+export type MorphMeshLodBand = "near" | "mid" | "far";
+export type MorphMeshLodWindowKey = MorphMeshLodBand;
+export type MorphMeshLodResolutionKey = MorphMeshLodBand;
+
+export type MorphMeshSurfaceConfigLike = {
+    ch_size: number;
+    ch_size_c: number;
+    centerResolution: number;
+    outerResolution: number;
+};
+
+export type MorphMeshLodConfig = {
+    schema_version: 3;
+    enabled: boolean;
+    frustum_visibility: boolean;
+    near_window: number;
+    mid_window: number;
+    far_window: number;
+    near_resolution: number;
+    mid_resolution: number;
+    far_resolution: number;
+    debug: {
+        enabled: boolean;
+    };
+};
+
+export type MorphMeshLodLayout = {
+    windowSize: number;
+    radius: number;
+    nearWindow: number;
+    midWindow: number;
+    farWindow: number;
+    nearRadius: number;
+    midRadius: number;
+    farRadius: number;
+    resolutions: Record<MorphMeshLodBand, number>;
+    stateKey: string;
+};
+
+export type MorphMeshLodTransition = {
+    edge: "left" | "right" | "top" | "bottom";
+    denseResolution: number;
+};
+
+const WINDOW_MIN = 1;
+const WINDOW_MAX = 31;
+const RESOLUTION_MIN = 2;
+const RESOLUTION_MAX = 4096;
+
+const clampInt = (value: unknown, fallback: number, min: number, max: number) => {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return Math.max(min, Math.min(max, Math.floor(fallback)));
+    return Math.max(min, Math.min(max, Math.floor(n)));
+};
+
+const normalizeOddWindow = (value: unknown, fallback: number) => {
+    let next = clampInt(value, fallback, WINDOW_MIN, WINDOW_MAX);
+    if (next % 2 === 0) next = Math.min(WINDOW_MAX, next + 1);
+    return next;
+};
+
+export const getMorphMeshMidWindowDefault = (nearWindow: number, farWindow: number) => {
+    return Math.max(
+        nearWindow + 2,
+        Math.min(farWindow - 2, normalizeOddWindow((nearWindow + farWindow) * 0.5, nearWindow + 2)),
+    );
+};
+
+const getMidResolutionDefault = (nearResolution: number, farResolution: number) => {
+    return clampInt(
+        Math.round((nearResolution + farResolution) * 0.5),
+        farResolution,
+        farResolution,
+        nearResolution,
+    );
+};
+
+export function createMorphMeshLodConfig(surface: MorphMeshSurfaceConfigLike): MorphMeshLodConfig {
+    const nearWindow = Math.min(WINDOW_MAX - 4, normalizeOddWindow(surface.ch_size_c, 1));
+    const farWindow = Math.min(
+        WINDOW_MAX,
+        Math.max(nearWindow + 4, normalizeOddWindow(surface.ch_size, nearWindow + 4)),
+    );
+    const nearResolution = clampInt(surface.centerResolution, 16, RESOLUTION_MIN, RESOLUTION_MAX);
+    const farResolution = clampInt(surface.outerResolution, 8, RESOLUTION_MIN, nearResolution);
+
+    return {
+        schema_version: 3,
+        enabled: false,
+        frustum_visibility: true,
+        near_window: nearWindow,
+        mid_window: getMorphMeshMidWindowDefault(nearWindow, farWindow),
+        far_window: farWindow,
+        near_resolution: nearResolution,
+        mid_resolution: getMidResolutionDefault(nearResolution, farResolution),
+        far_resolution: farResolution,
+        debug: {
+            enabled: false,
+        },
+    };
+}
+
+export function normalizeMorphMeshLodConfig(
+    source: Partial<MorphMeshLodConfig> | null | undefined,
+    surface: MorphMeshSurfaceConfigLike,
+): MorphMeshLodConfig {
+    const defaults = createMorphMeshLodConfig(surface);
+    const raw = source ?? {};
+    const rawDebug = raw.debug && typeof raw.debug === "object" ? raw.debug : defaults.debug;
+    // Три зоны должны иметь ненулевую толщину: нечётные полные окна идут
+    // минимум через два чанка — Near < Mid < Far.
+    const nearWindow = Math.min(WINDOW_MAX - 4, normalizeOddWindow(raw.near_window, defaults.near_window));
+    const midWindow = Math.max(
+        nearWindow + 2,
+        Math.min(WINDOW_MAX - 2, normalizeOddWindow(raw.mid_window, defaults.mid_window)),
+    );
+    const farWindow = Math.max(
+        midWindow + 2,
+        normalizeOddWindow(raw.far_window, defaults.far_window),
+    );
+    const nearResolution = clampInt(raw.near_resolution, defaults.near_resolution, RESOLUTION_MIN, RESOLUTION_MAX);
+    const farResolution = clampInt(raw.far_resolution, defaults.far_resolution, RESOLUTION_MIN, nearResolution);
+
+    return {
+        schema_version: 3,
+        enabled: raw.enabled === true,
+        frustum_visibility: raw.frustum_visibility !== false,
+        near_window: nearWindow,
+        mid_window: midWindow,
+        far_window: farWindow,
+        near_resolution: nearResolution,
+        mid_resolution: clampInt(
+            raw.mid_resolution,
+            defaults.mid_resolution,
+            farResolution,
+            nearResolution,
+        ),
+        far_resolution: farResolution,
+        debug: {
+            enabled: rawDebug.enabled === true,
+        },
+    };
+}
+
+// Experimental-границы хранятся отдельно от fallback и друг от друга.
+// При пересечении ограничивается только редактируемая граница: соседние inputs
+// никогда не меняются вслед за ней.
+export function constrainMorphMeshLodWindow(
+    lod: MorphMeshLodConfig,
+    changed: MorphMeshLodWindowKey,
+) {
+    let near = normalizeOddWindow(lod.near_window, 1);
+    let mid = normalizeOddWindow(lod.mid_window, near);
+    let far = normalizeOddWindow(lod.far_window, mid);
+
+    if (changed === "near") {
+        near = Math.min(near, mid - 2, far - 4);
+    } else if (changed === "mid") {
+        mid = Math.max(near + 2, Math.min(mid, far - 2));
+    } else {
+        far = Math.max(far, mid + 2, near + 4);
+    }
+
+    lod.near_window = near;
+    lod.mid_window = mid;
+    lod.far_window = far;
+}
+
+// Для resolution порядок обратный: near >= mid >= far. Как и для window,
+// исправляется только редактируемая ступень.
+export function constrainMorphMeshLodResolution(
+    lod: MorphMeshLodConfig,
+    changed: MorphMeshLodResolutionKey,
+) {
+    let near = clampInt(lod.near_resolution, 16, RESOLUTION_MIN, RESOLUTION_MAX);
+    let mid = clampInt(lod.mid_resolution, near, RESOLUTION_MIN, RESOLUTION_MAX);
+    let far = clampInt(lod.far_resolution, mid, RESOLUTION_MIN, RESOLUTION_MAX);
+
+    if (changed === "near") {
+        near = Math.max(near, mid, far);
+    } else if (changed === "mid") {
+        mid = Math.min(near, Math.max(mid, far));
+    } else {
+        far = Math.min(far, mid, near);
+    }
+
+    lod.near_resolution = near;
+    lod.mid_resolution = mid;
+    lod.far_resolution = far;
+}
+
+export function createMorphMeshLodLayout(
+    config: MorphMeshLodConfig,
+    availableWindow: number,
+): MorphMeshLodLayout {
+    const available = normalizeOddWindow(availableWindow, config.far_window);
+    const farWindow = Math.min(normalizeOddWindow(config.far_window, 1), available);
+    const nearWindow = Math.min(normalizeOddWindow(config.near_window, 1), farWindow);
+    const midWindow = Math.max(
+        nearWindow,
+        Math.min(normalizeOddWindow(config.mid_window, nearWindow), farWindow),
+    );
+    const nearResolution = clampInt(config.near_resolution, 16, RESOLUTION_MIN, RESOLUTION_MAX);
+    const farResolution = clampInt(config.far_resolution, 8, RESOLUTION_MIN, nearResolution);
+    const resolutions = {
+        near: nearResolution,
+        mid: clampInt(config.mid_resolution, nearResolution, farResolution, nearResolution),
+        far: farResolution,
+    };
+
+    return {
+        windowSize: farWindow,
+        radius: Math.floor(farWindow * 0.5),
+        nearWindow,
+        midWindow,
+        farWindow,
+        nearRadius: Math.floor(nearWindow * 0.5),
+        midRadius: Math.floor(midWindow * 0.5),
+        farRadius: Math.floor(farWindow * 0.5),
+        resolutions,
+        stateKey: [
+            farWindow,
+            nearWindow,
+            midWindow,
+            resolutions.near,
+            resolutions.mid,
+            resolutions.far,
+        ].join("|"),
+    };
+}
+
+export function getMorphMeshLodBand(x: number, z: number, layout: MorphMeshLodLayout): MorphMeshLodBand {
+    const distance = Math.max(Math.abs(x), Math.abs(z));
+    if (distance <= layout.nearRadius) return "near";
+    if (distance <= layout.midRadius) return "mid";
+    return "far";
+}
+
+export function getMorphMeshLodResolution(x: number, z: number, layout: MorphMeshLodLayout) {
+    return layout.resolutions[getMorphMeshLodBand(x, z, layout)];
+}
+
+// Transition всегда строится на более редком секторе. Сосед к центру сообщает
+// плотное разрешение своей общей границы; triangulation остаётся в
+// CustomPlaneGeometry и поддерживает произвольное отношение resolutions.
+export function getMorphMeshLodTransition(
+    x: number,
+    z: number,
+    layout: MorphMeshLodLayout,
+): MorphMeshLodTransition | null {
+    const resolution = getMorphMeshLodResolution(x, z, layout);
+    const neighbors: Array<{ x: number; z: number; edge: MorphMeshLodTransition["edge"] }> = [
+        { x: x - 1, z, edge: "left" },
+        { x: x + 1, z, edge: "right" },
+        { x, z: z - 1, edge: "bottom" },
+        { x, z: z + 1, edge: "top" },
+    ];
+
+    let transition: MorphMeshLodTransition | null = null;
+    neighbors.forEach((neighbor) => {
+        if (Math.abs(neighbor.x) > layout.radius || Math.abs(neighbor.z) > layout.radius) return;
+        const neighborResolution = getMorphMeshLodResolution(neighbor.x, neighbor.z, layout);
+        if (neighborResolution <= resolution) return;
+        if (!transition || neighborResolution > transition.denseResolution) {
+            transition = {
+                edge: neighbor.edge,
+                denseResolution: neighborResolution,
+            };
+        }
+    });
+
+    return transition;
+}

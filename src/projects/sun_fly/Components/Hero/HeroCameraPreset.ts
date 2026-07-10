@@ -17,18 +17,28 @@ export type HeroCameraPreset = {
     radius: number;
     radius_min: number;
     radius_max: number;
-    // Жёсткость focus: времена догона (меньше = жёстче держит цель).
+    // Жёсткость focus (legacy-путь): времена догона (меньше = жёстче).
     focus_xz_t: number;
     focus_rise_y_t: number;
     focus_fall_y_t: number;
     focus_world_y_t: number;
     focus_ground_y_t: number;
+    // Rider Frame / Comfort Volume: размерная база под персонажа.
+    rider_forward: number;
+    rider_back: number;
+    rider_side: number;
+    rider_up: number;
+    rider_down: number;
+    rider_controlled_follow_t: number;
+    rider_external_follow_t: number;
     // Camera lag: инерция финальной камеры за safe target.
     cam_follow_t: number;
-    // Vertical Rig: общая сила и амплитуды каналов jump/fall/ride.
+    // Motion Rig: общая сила и амплитуды каналов lift/dive/ride.
     rig_strength: number;
-    rig_jump_follow_k: number;
-    rig_fall_follow_k: number;
+    rig_lift_k: number;
+    rig_lift_lag_t: number;
+    rig_dive_k: number;
+    rig_dive_lag_t: number;
     rig_ride_k: number;
     rig_return_t: number;
     // Collision: отступ камеры от поверхности.
@@ -50,10 +60,19 @@ export const HERO_CAMERA_PRESETS: Record<HeroCameraPresetId, HeroCameraPreset> =
         focus_fall_y_t: 0.22,
         focus_world_y_t: 0.70,
         focus_ground_y_t: 0.65,
+        rider_forward: 0.10,
+        rider_back: 0.06,
+        rider_side: 0.06,
+        rider_up: 0.08,
+        rider_down: 0.05,
+        rider_controlled_follow_t: 0.10,
+        rider_external_follow_t: 0.24,
         cam_follow_t: 0.12,
         rig_strength: 1,
-        rig_jump_follow_k: 0.5,
-        rig_fall_follow_k: 0.85,
+        rig_lift_k: 0.5,
+        rig_lift_lag_t: 0.18,
+        rig_dive_k: 0.85,
+        rig_dive_lag_t: 0.22,
         rig_ride_k: 0.12,
         rig_return_t: 0.16,
         collision_margin: 0.18,
@@ -70,10 +89,19 @@ export const HERO_CAMERA_PRESETS: Record<HeroCameraPresetId, HeroCameraPreset> =
         focus_fall_y_t: 0.34,
         focus_world_y_t: 0.9,
         focus_ground_y_t: 0.8,
+        rider_forward: 0.18,
+        rider_back: 0.12,
+        rider_side: 0.12,
+        rider_up: 0.16,
+        rider_down: 0.10,
+        rider_controlled_follow_t: 0.20,
+        rider_external_follow_t: 0.38,
         cam_follow_t: 0.2,
         rig_strength: 1.2,
-        rig_jump_follow_k: 0.6,
-        rig_fall_follow_k: 0.9,
+        rig_lift_k: 0.6,
+        rig_lift_lag_t: 0.28,
+        rig_dive_k: 0.9,
+        rig_dive_lag_t: 0.34,
         rig_ride_k: 0.18,
         rig_return_t: 0.24,
         collision_margin: 0.3,
@@ -90,10 +118,19 @@ export const HERO_CAMERA_PRESETS: Record<HeroCameraPresetId, HeroCameraPreset> =
         focus_fall_y_t: 0.5,
         focus_world_y_t: 1.2,
         focus_ground_y_t: 1.0,
+        rider_forward: 0.30,
+        rider_back: 0.20,
+        rider_side: 0.20,
+        rider_up: 0.25,
+        rider_down: 0.16,
+        rider_controlled_follow_t: 0.35,
+        rider_external_follow_t: 0.60,
         cam_follow_t: 0.35,
         rig_strength: 0.8,
-        rig_jump_follow_k: 0.35,
-        rig_fall_follow_k: 0.6,
+        rig_lift_k: 0.35,
+        rig_lift_lag_t: 0.45,
+        rig_dive_k: 0.6,
+        rig_dive_lag_t: 0.5,
         rig_ride_k: 0.25,
         rig_return_t: 0.4,
         collision_margin: 0.4,
@@ -113,11 +150,23 @@ export function applyHeroCameraPreset(conf: HeroCameraConfig, preset: HeroCamera
     conf.focus.fall_y_t = preset.focus_fall_y_t;
     conf.focus.world_y_t = preset.focus_world_y_t;
     conf.focus.ground_y_t = preset.focus_ground_y_t;
+    conf.rider_anchor.enable = true;
+    conf.rider_anchor.forward = preset.rider_forward;
+    conf.rider_anchor.back = preset.rider_back;
+    conf.rider_anchor.side = preset.rider_side;
+    conf.rider_anchor.up = preset.rider_up;
+    conf.rider_anchor.down = preset.rider_down;
+    conf.rider_anchor.controlled_follow_t = preset.rider_controlled_follow_t;
+    conf.rider_anchor.external_follow_t = preset.rider_external_follow_t;
     conf.cam_follow_t = preset.cam_follow_t;
     conf.vertical_rig.strength = preset.rig_strength;
-    conf.vertical_rig.follow_k = preset.rig_jump_follow_k;
-    conf.vertical_rig.fall_follow_k = preset.rig_fall_follow_k;
+    conf.vertical_rig.lift_k = preset.rig_lift_k;
+    conf.vertical_rig.lift_lag_t = preset.rig_lift_lag_t;
+    conf.vertical_rig.dive_k = preset.rig_dive_k;
+    conf.vertical_rig.dive_lag_t = preset.rig_dive_lag_t;
     conf.vertical_rig.ride_k = preset.rig_ride_k;
     conf.vertical_rig.return_t = preset.rig_return_t;
+    conf.collision.strategy = "PULL_IN";
+    conf.collision.pull_out_t = Math.max(0.12, preset.cam_follow_t);
     conf.collision.margin = preset.collision_margin;
 }

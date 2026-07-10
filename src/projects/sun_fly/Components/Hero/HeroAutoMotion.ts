@@ -10,7 +10,9 @@ import {
     curveFromUnknown,
     evalCurve,
 } from "../../../../base/tweakpane/MotionCurve";
-import { addConfigDebugToggle, addConfigDescriptionList, addCustomBezierControl, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton, addCustomBezierControl, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
+import { HERO_DEBUG_COLORS } from "./HeroDebugColors";
+import { HERO_AUTO_MOTION_DEBUG_LEGEND } from "./HeroDebugGuiMeta";
 import { HeroMotionConfig, HeroMotionDebugVector } from "./HeroMotionTypes";
 
 type HeroAutoMotionInterval = {
@@ -133,9 +135,9 @@ export class HeroAutoMotion {
         action: "off",
     };
     private readonly _debugVectors: HeroMotionDebugVector[] = [
-        { key: "auto_input", vector: this._debugAutoVector, color: "#5eead4", radius: 0.0019 },
-        { key: "manual_input", vector: this._debugManualVector, color: "#facc15", radius: 0.0018 },
-        { key: "final_input", vector: this._debugFinalVector, color: "#ffffff", radius: 0.0022 },
+        { key: "auto_input", vector: this._debugAutoVector, color: HERO_DEBUG_COLORS.autoInput, radius: 0.0019 },
+        { key: "manual_input", vector: this._debugManualVector, color: HERO_DEBUG_COLORS.manualInput, radius: 0.0018 },
+        { key: "final_input", vector: this._debugFinalVector, color: HERO_DEBUG_COLORS.finalInput, radius: 0.0022 },
     ];
     private readonly _runtime = {
         enabled: 0,
@@ -229,7 +231,8 @@ export class HeroAutoMotion {
                 },
                 {
                     name: "auto/manual/final",
-                    desc: "Debug-значения: auto создаёт Auto Motion, manual приходит с клавиатуры/внешнего input, final уходит в HeroMotion. Цвета в сцене: auto #5eead4, manual #facc15, final #ffffff.",
+                    desc: "Debug-значения: auto создаёт Auto Motion, manual приходит с клавиатуры/внешнего input, final уходит в HeroMotion.",
+                    legend: HERO_AUTO_MOTION_DEBUG_LEGEND,
                 },
                 {
                     name: "auto_z",
@@ -247,7 +250,15 @@ export class HeroAutoMotion {
             key: "debug",
             title: "D",
             tooltip: "Auto Motion debug vectors",
+            legend: HERO_AUTO_MOTION_DEBUG_LEGEND,
             onChange,
+        });
+        addConfigResetButton({
+            folder,
+            target: this.conf as unknown as Record<string, any>,
+            getDefaults: () => this._createDefaultConfig() as unknown as Record<string, any>,
+            tooltip: "Reset Auto Motion",
+            onReset: () => this.refresh(true),
         });
 
         const forwardFolder = folder.addFolder({
@@ -302,6 +313,13 @@ export class HeroAutoMotion {
                 },
             ],
         });
+        addConfigResetButton({
+            folder: forwardFolder,
+            target: this.conf.forward as unknown as Record<string, any>,
+            getDefaults: () => this._createDefaultConfig().forward as unknown as Record<string, any>,
+            tooltip: "Reset Auto Motion Forward",
+            onReset: onChange,
+        });
 
         const sequenceFolder = folder.addFolder({
             title: "Sequence",
@@ -339,6 +357,13 @@ export class HeroAutoMotion {
                     desc: "Текущий участок сценария: fly, jump, double, dive, left/right или их сочетание.",
                 },
             ],
+        });
+        addConfigResetButton({
+            folder: sequenceFolder,
+            target: this.conf.sequence as unknown as Record<string, any>,
+            getDefaults: () => this._createDefaultConfig().sequence as unknown as Record<string, any>,
+            tooltip: "Reset Auto Motion Sequence",
+            onReset: onChange,
         });
 
         const vertical = this.conf.sequence.vertical;
@@ -405,6 +430,13 @@ export class HeroAutoMotion {
                 },
             ],
         });
+        addConfigResetButton({
+            folder: sequenceVerticalFolder,
+            target: vertical as unknown as Record<string, any>,
+            getDefaults: () => this._createDefaultConfig().sequence.vertical as unknown as Record<string, any>,
+            tooltip: "Reset Auto Motion Vertical",
+            onReset: onChange,
+        });
 
         const horizontal = this.conf.sequence.horizontal;
         const sequenceHorizontalFolder = sequenceFolder.addFolder({
@@ -459,6 +491,13 @@ export class HeroAutoMotion {
                     desc: "Кривая и edge_t задают мягкий вход/выход бокового действия.",
                 },
             ],
+        });
+        addConfigResetButton({
+            folder: sequenceHorizontalFolder,
+            target: horizontal as unknown as Record<string, any>,
+            getDefaults: () => this._createDefaultConfig().sequence.horizontal as unknown as Record<string, any>,
+            tooltip: "Reset Auto Motion Horizontal",
+            onReset: onChange,
         });
     }
 

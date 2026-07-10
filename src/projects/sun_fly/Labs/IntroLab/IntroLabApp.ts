@@ -1,11 +1,12 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils";
+import type { FolderApi } from "tweakpane";
 
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
 import { CharacterProfiles, getCharacterProfile } from "../../Components/Characters/CharacterProfiles";
-import { addConfigDebugToggle, addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import { SimTimeline, SimTimelineConfig } from "../../Debug/SimTimeline";
 import {
     INTRO_EASE_OPTIONS,
@@ -27,11 +28,14 @@ import {
 import {
     INTRO_DEBUG_INFO,
     INTRO_DEBUG_MONITORS,
+    INTRO_MODEL_DEBUG_LEGEND,
     INTRO_LINES_INFO,
     INTRO_MODEL_INFO,
     INTRO_MOTION_INFO,
     INTRO_PHASES_INFO,
     INTRO_PHASE_MONITORS,
+    INTRO_PHASE_DEBUG_LEGEND,
+    INTRO_POINTS_DEBUG_LEGEND,
     INTRO_POINTS_INFO,
     INTRO_SCENE_INFO,
 } from "./IntroLabGuiMeta";
@@ -687,6 +691,31 @@ export class IntroLabApp {
             poseCenterOptions[name] = name;
         });
         const revealRoleOptions = this._makeRevealRoleOptions();
+        const addIntroReset = (
+            folder: FolderApi,
+            keys: readonly (keyof IntroLabConfig)[],
+            tooltip: string,
+            afterReset?: () => void,
+        ) => {
+            addConfigResetButton({
+                folder,
+                target: this._config as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const defaults = createIntroLabDefaults();
+                    return keys.reduce<Record<string, any>>((result, key) => {
+                        result[key] = defaults[key];
+                        return result;
+                    }, {});
+                },
+                tooltip,
+                onReset: () => {
+                    this._saveConfig();
+                    afterReset?.();
+                    this._particles.syncDebugVisibility(this._config);
+                    this._refreshGui();
+                },
+            });
+        };
 
         const scene = gui.addFolder({ title: "Intro Lab", expanded: true });
         scene.addInput(this._config, "selectedCharacterId", {
@@ -712,6 +741,19 @@ export class IntroLabApp {
             expanded: false,
             items: INTRO_SCENE_INFO,
         });
+        addConfigResetButton({
+            folder: scene,
+            target: this._config as unknown as Record<string, any>,
+            getDefaults: () => createIntroLabDefaults() as unknown as Record<string, any>,
+            tooltip: "Reset Intro Lab",
+            onReset: () => {
+                this._saveConfig();
+                this._timelineConfig.ui_seek_max = this._config.duration;
+                this._particles.syncDebugVisibility(this._config);
+                this._applyCharacter(this._config.selectedCharacterId);
+                this._refreshGui();
+            },
+        });
 
         const points = gui.addFolder({ title: "Points", expanded: true });
         points.addInput(this._config, "pointCount", {
@@ -734,11 +776,18 @@ export class IntroLabApp {
             model: this._config,
             key: "debugShowTargets",
             tooltip: "Показать сырые target-точки",
+            legend: INTRO_POINTS_DEBUG_LEGEND,
             onChange: () => {
                 this._saveConfig();
                 this._particles.syncDebugVisibility(this._config);
             },
         });
+        addIntroReset(
+            points,
+            ["pointCount", "pulseStrength", "debugShowTargets"],
+            "Reset Points",
+            () => this._scheduleTargetsRebuild(),
+        );
 
         const phases = gui.addFolder({ title: "Phases", expanded: false });
         const savePhaseConfig = () => {
@@ -770,9 +819,20 @@ export class IntroLabApp {
         phases.addButton({ title: "seek selected end" }).on("click", () => this._seekSelectedPhase("end"));
         phases.addButton({ title: "prev phase" }).on("click", () => this._selectPhaseRelative(-1));
         phases.addButton({ title: "next phase" }).on("click", () => this._selectPhaseRelative(1));
-        phases.addInput(this._config, "debugShowPhaseBounds", {
-            label: "bounds cubes",
-        }).on("change", savePhaseConfig);
+        addConfigDebugToggle({
+            folder: phases,
+            model: this._config,
+            key: "debugShowPhaseBounds",
+            tooltip: "Показать start/end bounds выбранной фазы",
+            legend: INTRO_PHASE_DEBUG_LEGEND,
+            onChange: savePhaseConfig,
+        });
+        addIntroReset(
+            phases,
+            ["selectedPhase", "soloPhase", "phase", "phasePointSize", "phaseMotion", "debugShowPhaseBounds"],
+            "Reset Phases",
+            () => this._particles.syncPhaseBoundsDebug(this._config),
+        );
 
         const selectedStage = phases.addFolder({ title: "Selected Stage", expanded: true });
         const vector3Params = {
@@ -820,6 +880,29 @@ export class IntroLabApp {
             max: 8,
             step: 0.01,
         }).on("change", saveSelectedPhaseEditor);
+        addConfigResetButton({
+            folder: selectedStage,
+            target: this._selectedPhaseEditor as unknown as Record<string, any>,
+            getDefaults: () => {
+                const defaults = createIntroLabDefaults();
+                const name = this._config.selectedPhase;
+                const phase = defaults.phase[name];
+                const motion = defaults.phaseMotion[name];
+                return {
+                    enabled: phase.enabled,
+                    interval: { min: phase.start, max: phase.end },
+                    ease: phase.ease,
+                    pointSize: defaults.phasePointSize[name],
+                    boundsStart: motion.boundsStart,
+                    boundsEnd: motion.boundsEnd,
+                    randomness: motion.randomness,
+                    pulseStrength: motion.pulseStrength,
+                    pulseSpeed: motion.pulseSpeed,
+                };
+            },
+            tooltip: "Reset Selected Stage",
+            onReset: saveSelectedPhaseEditor,
+        });
 
         const allStages = phases.addFolder({ title: "All Stage Details", expanded: false });
         INTRO_PHASE_NAMES.forEach((name) => {
@@ -868,6 +951,18 @@ export class IntroLabApp {
                 max: 8,
                 step: 0.01,
             }).on("change", savePhaseConfig);
+            addConfigResetButton({
+                folder: phaseFolder,
+                target: phaseMotion as unknown as Record<string, any>,
+                getDefaults: () => createIntroLabDefaults().phaseMotion[name] as unknown as Record<string, any>,
+                tooltip: `Reset ${name} stage`,
+                onReset: () => {
+                    const defaults = createIntroLabDefaults();
+                    Object.assign(this._config.phase[name], defaults.phase[name]);
+                    this._config.phasePointSize[name] = defaults.phasePointSize[name];
+                    savePhaseConfig();
+                },
+            });
         });
         addConfigDescriptionList({
             folder: phases,
@@ -887,6 +982,11 @@ export class IntroLabApp {
         birth.addInput(this._config, "birthFullAt", { label: "birthFullAt", min: 0, max: 1, step: 0.001 }).on("change", this._saveConfig);
         birth.addInput(this._config, "birthSizeBoost", { label: "birthSizeBoost", min: 0, max: 6, step: 0.01 }).on("change", this._saveConfig);
         birth.addInput(this._config, "birthEase", { label: "birthEase", options: easeOptions }).on("change", this._saveConfig);
+        addIntroReset(
+            birth,
+            ["birth1Count", "birth1At", "birth2Count", "birth2At", "birth3Count", "birth3At", "birthFullAt", "birthSizeBoost", "birthEase"],
+            "Reset Birth",
+        );
 
         const motion = gui.addFolder({ title: "Motion", expanded: false });
         motion.addInput(this._config, "spread2dRadius", { label: "spread2d_radius", min: 0.1, max: 12, step: 0.05 }).on("change", this._saveConfig);
@@ -911,6 +1011,11 @@ export class IntroLabApp {
             expanded: false,
             items: INTRO_MOTION_INFO,
         });
+        addIntroReset(
+            motion,
+            ["spread2dRadius", "spread3dDepth", "noiseAmp", "noiseFrequency", "noiseSpeed", "orbitStrength", "settleStrength"],
+            "Reset Motion",
+        );
 
         const color = gui.addFolder({ title: "Color", expanded: false });
         color.addInput(this._config, "baseColor", { label: "baseColor" }).on("change", this._saveConfig);
@@ -920,6 +1025,11 @@ export class IntroLabApp {
         color.addInput(this._config, "colorRevealStart", { label: "colorRevealStart", min: 0, max: 1, step: 0.001 }).on("change", this._saveConfig);
         color.addInput(this._config, "colorRevealStrength", { label: "colorRevealStrength", min: 0, max: 2, step: 0.01 }).on("change", this._saveConfig);
         color.addInput(this._config, "whiteCoreStrength", { label: "whiteCoreStrength", min: 0, max: 1, step: 0.01 }).on("change", this._saveConfig);
+        addIntroReset(
+            color,
+            ["baseColor", "baseIntensity", "revealColorA", "revealColorB", "colorRevealStart", "colorRevealStrength", "whiteCoreStrength"],
+            "Reset Color",
+        );
 
         const lines = gui.addFolder({ title: "Lines", expanded: false });
         lines.addInput(this._config, "lineMode", {
@@ -959,6 +1069,12 @@ export class IntroLabApp {
             expanded: false,
             items: INTRO_LINES_INFO,
         });
+        addIntroReset(
+            lines,
+            ["lineMode", "lineCount", "lineMaxDistance", "lineNeighbors", "lineOpacity", "lineIntensity", "lineEarlyStrength"],
+            "Reset Lines",
+            () => this._particles.rebuildLines(this._config),
+        );
 
         const model = gui.addFolder({ title: "Model Reveal", expanded: false });
         model.addInput(this._config, "modelRevealEnable", { label: "reveal_enable" }).on("change", this._saveConfig);
@@ -1004,11 +1120,18 @@ export class IntroLabApp {
             model: this._config,
             key: "debugShowBounds",
             tooltip: "Показать bounds нормализованной модели",
+            legend: INTRO_MODEL_DEBUG_LEGEND,
             onChange: () => {
                 this._saveConfig();
                 this._particles.syncDebugVisibility(this._config);
             },
         });
+        addIntroReset(
+            model,
+            ["modelRevealEnable", "modelOpacity", "mountSourceMode", "poseCenterMode", "revealAnimationRole", "revealPoseTime01", "flashStrength", "debugShowBounds"],
+            "Reset Model Reveal",
+            () => this._scheduleTargetsRebuild(),
+        );
 
         const debug = gui.addFolder({ title: "Debug", expanded: false });
         const pauseOptions: Record<string, string> = { off: "off" };
@@ -1026,12 +1149,14 @@ export class IntroLabApp {
             model: this._phaseModel,
             monitors: INTRO_DEBUG_MONITORS,
         });
+        addIntroReset(debug, ["debugPauseOnPhase"], "Reset Debug");
 
         this._timeline.initGUI({
             gui,
             canvasParent: document.body,
             onSaveConfig: this._saveTimelineConfig,
             getGuiExpanded: () => options.gui?.expanded === true,
+            getDefaults: () => this._getDefaultTimelineConfig(),
         });
         this._runtimeFooter.initGui({
             title: "Lab Runtime",

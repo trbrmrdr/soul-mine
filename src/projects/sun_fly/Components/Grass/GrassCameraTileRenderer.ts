@@ -1,0 +1,518 @@
+import {
+    Box3,
+    Camera,
+    DoubleSide,
+    Frustum,
+    Group,
+    InstancedBufferAttribute,
+    InstancedBufferGeometry,
+    InstancedMesh,
+    Matrix4,
+    Mesh,
+    MeshBasicMaterial,
+    PlaneGeometry,
+    Quaternion,
+    RawShaderMaterial,
+    Sphere,
+    Vector3,
+} from "three";
+import { EditsPlaneGeometry } from "../EditsPlaneGeometry";
+import type { AnyUniformMap } from "../WorldField/WorldFieldTypes";
+import { GRASS_CAMERA_TILES_DEBUG_COLORS } from "./GrassGuiMeta";
+
+type GrassTileBand = "near" | "mid" | "far";
+
+type GrassTileEntry = {
+    mesh: Mesh;
+    geometry: InstancedBufferGeometry;
+    band: GrassTileBand;
+    instances: number;
+};
+
+export type GrassCameraTileRendererParams = {
+    uniforms: AnyUniformMap;
+    vertexShader: string;
+    fragmentShader: string;
+};
+
+export type GrassCameraTileUpdateInput = {
+    camera: Camera | null;
+    tileSize: number;
+    windowTiles: number;
+    centerTiles: number;
+    midTiles: number;
+    experimentalEnabled: boolean;
+    frustumCullingEnabled: boolean;
+    debugEnabled: boolean;
+    nearInstances: number;
+    midInstances: number;
+    farInstances: number;
+    amplitude: number;
+    bladeW: number;
+    bladeH: number;
+};
+
+const TILE_JOINTS: Record<GrassTileBand, number> = {
+    near: 10,
+    mid: 5,
+    far: 2,
+};
+
+const TILE_BANDS: readonly GrassTileBand[] = ["near", "mid", "far"];
+
+const hashTileSeed = (x: number, z: number, salt: number) => {
+    let h = 0x6A09E667
+        ^ Math.imul(x | 0, 0x9E3779B1)
+        ^ Math.imul(z | 0, 0x85EBCA77)
+        ^ Math.imul(salt | 0, 0xC2B2AE3D);
+    h = Math.imul(h ^ (h >>> 15), 0x2C1B3C6D);
+    h = Math.imul(h ^ (h >>> 12), 0x297A2D39);
+    return (h ^ (h >>> 15)) >>> 0;
+};
+
+const mulberry32 = (seed: number) => {
+    let a = seed >>> 0;
+    return () => {
+        a |= 0;
+        a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+};
+
+const getDistributedCount = (total: number, tileCount: number, ordinal: number) => {
+    if (tileCount <= 0 || total <= 0) return 0;
+    const safeTotal = Math.max(0, Math.floor(total));
+    const base = Math.floor(safeTotal / tileCount);
+    return base + (ordinal < safeTotal - base * tileCount ? 1 : 0);
+};
+
+// Постоянная camera-culling решётка травы.
+//
+// В отличие от удалённого field-chunk streaming пути:
+// - tile identity не зависит от WorldField.activeChunks и движения поля;
+// - geometry создаётся только при изменении layout/density, не при полёте;
+// - корни wrap-аются внутри своего tile в shader, поэтому мир может течь под
+//   неподвижным героем без acquire/release и LOD-пересадок;
+// - каждый tile проверяется той камерой, которой реально рисуется кадр.
+export class GrassCameraTileRenderer extends Group {
+    readonly monitors = {
+        tiles: 0,
+        visible_tiles: 0,
+        instances: 0,
+        visible_instances: 0,
+        center_tiles: 0,
+        outer_tiles: 0,
+        near_tiles: 0,
+        mid_tiles: 0,
+        far_tiles: 0,
+        near_instances: 0,
+        mid_instances: 0,
+        far_instances: 0,
+        visible_near_tiles: 0,
+        visible_mid_tiles: 0,
+        visible_far_tiles: 0,
+        visible_near_instances: 0,
+        visible_mid_instances: 0,
+        visible_far_instances: 0,
+        rebuilds: 0,
+    };
+
+    private readonly _uniforms: AnyUniformMap;
+    private readonly _material: RawShaderMaterial;
+    private readonly _entries: GrassTileEntry[] = [];
+    private readonly _bladeGeometries: Partial<Record<GrassTileBand, EditsPlaneGeometry>> = {};
+    private readonly _frustum = new Frustum();
+    private readonly _projectionView = new Matrix4();
+    private readonly _cameraInverse = new Matrix4();
+    private readonly _tmpSphere = new Sphere();
+    private readonly _debugRoot = new Group();
+    private readonly _debugMeshes: Partial<Record<GrassTileBand, InstancedMesh>> = {};
+    private readonly _debugMaterials: Partial<Record<GrassTileBand, MeshBasicMaterial>> = {};
+    private readonly _debugMatrix = new Matrix4();
+    private readonly _debugPosition = new Vector3();
+    private readonly _debugScale = new Vector3();
+    private readonly _debugRotation = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI * 0.5);
+    private _debugGeometry: PlaneGeometry | null = null;
+    private _debugCapacityKey = "";
+    private _layoutKey = "";
+    private _boundsKey = "";
+
+    constructor(params: GrassCameraTileRendererParams) {
+        super();
+        this.name = "GrassCameraTileRenderer";
+        this._uniforms = params.uniforms;
+        this._uniforms.uGrassTileSize = this._uniforms.uGrassTileSize ?? { value: 1 };
+        this._material = new RawShaderMaterial({
+            side: DoubleSide,
+            uniforms: this._uniforms,
+            defines: { CAMERA_TILE: "" },
+            vertexShader: params.vertexShader,
+            fragmentShader: params.fragmentShader,
+        });
+        this._debugRoot.name = "GrassCameraTilesDebug";
+        this._debugRoot.visible = false;
+        this.add(this._debugRoot);
+    }
+
+    update(input: GrassCameraTileUpdateInput) {
+        const tileSize = Math.max(0.25, Number(input.tileSize) || 0.25);
+        const windowTiles = Math.max(1, Math.floor(input.windowTiles));
+        const centerTiles = Math.max(1, Math.min(windowTiles, Math.floor(input.centerTiles)));
+        const experimentalEnabled = input.experimentalEnabled === true;
+        const midTiles = experimentalEnabled
+            ? Math.max(centerTiles, Math.min(windowTiles, Math.floor(input.midTiles)))
+            : windowTiles;
+        const layoutKey = [
+            tileSize.toFixed(5),
+            windowTiles,
+            centerTiles,
+            experimentalEnabled ? 1 : 0,
+            experimentalEnabled ? midTiles : "fallback",
+            Math.max(0, Math.floor(input.nearInstances)),
+            Math.max(0, Math.floor(input.midInstances)),
+            Math.max(0, Math.floor(input.farInstances)),
+            Number(input.bladeW).toFixed(5),
+            Number(input.bladeH).toFixed(5),
+        ].join("|");
+
+        this._uniforms.uGrassTileSize.value = tileSize;
+        if (layoutKey !== this._layoutKey) {
+            this._rebuild({ ...input, tileSize, windowTiles, centerTiles, midTiles, experimentalEnabled });
+            this._layoutKey = layoutKey;
+        }
+
+        this._syncBounds(tileSize, input.amplitude, input.bladeH);
+        this._updateCameraVisibility(input.frustumCullingEnabled ? input.camera : null);
+        this._updateDebugVisibility(input.debugEnabled === true, tileSize, input.amplitude, input.bladeH);
+    }
+
+    private _rebuild(input: GrassCameraTileUpdateInput) {
+        this.monitors.rebuilds++;
+        this._disposeEntries();
+
+        this._bladeGeometries.near = new EditsPlaneGeometry(input.bladeW, input.bladeH, 1, TILE_JOINTS.near);
+        this._bladeGeometries.mid = new EditsPlaneGeometry(input.bladeW, input.bladeH, 1, TILE_JOINTS.mid);
+        if (input.experimentalEnabled) {
+            this._bladeGeometries.far = new EditsPlaneGeometry(input.bladeW, input.bladeH, 1, TILE_JOINTS.far);
+        }
+
+        const windowRadius = Math.floor(input.windowTiles * 0.5);
+        const centerRadius = Math.floor(input.centerTiles * 0.5);
+        const midRadius = Math.floor(input.midTiles * 0.5);
+        const totalTileCount = input.windowTiles * input.windowTiles;
+        const nearTileCount = input.centerTiles * input.centerTiles;
+        const midTileCount = input.experimentalEnabled
+            ? Math.max(0, input.midTiles * input.midTiles - nearTileCount)
+            : Math.max(0, totalTileCount - nearTileCount);
+        const farTileCount = input.experimentalEnabled
+            ? Math.max(0, totalTileCount - input.midTiles * input.midTiles)
+            : 0;
+        const bandTileCounts: Record<GrassTileBand, number> = {
+            near: nearTileCount,
+            mid: midTileCount,
+            far: farTileCount,
+        };
+        const bandInstances: Record<GrassTileBand, number> = {
+            near: Math.max(0, Math.floor(input.nearInstances)),
+            mid: Math.max(0, Math.floor(input.midInstances)),
+            far: Math.max(0, Math.floor(input.farInstances)),
+        };
+        const half = input.tileSize * 0.5;
+        const bandOrdinals: Record<GrassTileBand, number> = {
+            near: 0,
+            mid: 0,
+            far: 0,
+        };
+        const builtInstances: Record<GrassTileBand, number> = {
+            near: 0,
+            mid: 0,
+            far: 0,
+        };
+        let totalInstances = 0;
+
+        for (let z = -windowRadius; z <= windowRadius; z++) {
+            for (let x = -windowRadius; x <= windowRadius; x++) {
+                const isNear = Math.abs(x) <= centerRadius && Math.abs(z) <= centerRadius;
+                const isFar = input.experimentalEnabled
+                    && (Math.abs(x) > midRadius || Math.abs(z) > midRadius);
+                const band: GrassTileBand = isNear ? "near" : isFar ? "far" : "mid";
+                const ordinal = bandOrdinals[band]++;
+                const count = getDistributedCount(
+                    bandInstances[band],
+                    bandTileCounts[band],
+                    ordinal,
+                );
+                if (count <= 0) continue;
+
+                const geometry = this._createGeometry(
+                    band,
+                    count,
+                    half,
+                    // Mid/Far используют прежний outer salt: переключение
+                    // experimental LOD не меняет позиции/повороты инстансов.
+                    hashTileSeed(x, z, isNear ? 0x31 : 0x79),
+                );
+                const mesh = new Mesh(geometry, this._material);
+                mesh.name = `GrassCameraTile_${x}_${z}`;
+                mesh.position.set(x * input.tileSize, 0, z * input.tileSize);
+                // Visibility управляется только нашим явным camera-frustum
+                // режимом. Иначе Three автоматически скроет tile даже когда
+                // Camera Tiles выключен и нужен полный N/M/F reference view.
+                mesh.frustumCulled = false;
+                this.add(mesh);
+                this._entries.push({ mesh, geometry, band, instances: count });
+                totalInstances += count;
+                builtInstances[band] += count;
+            }
+        }
+
+        this.monitors.tiles = this._entries.length;
+        this.monitors.instances = totalInstances;
+        this.monitors.near_tiles = this._entries.filter(entry => entry.band === "near").length;
+        this.monitors.mid_tiles = this._entries.filter(entry => entry.band === "mid").length;
+        this.monitors.far_tiles = this._entries.filter(entry => entry.band === "far").length;
+        this.monitors.near_instances = builtInstances.near;
+        this.monitors.mid_instances = builtInstances.mid;
+        this.monitors.far_instances = builtInstances.far;
+        this.monitors.center_tiles = this.monitors.near_tiles;
+        this.monitors.outer_tiles = this._entries.length - this.monitors.center_tiles;
+        this._boundsKey = "";
+        this._debugCapacityKey = "";
+    }
+
+    private _createGeometry(band: GrassTileBand, count: number, half: number, seed: number) {
+        const blade = this._bladeGeometries[band]!;
+        const geometry = new InstancedBufferGeometry();
+        geometry.setIndex(blade.index);
+        geometry.attributes.position = blade.attributes.position;
+        geometry.attributes.uv = blade.attributes.uv;
+
+        const offsets = new Float32Array(count * 3);
+        const orientations = new Float32Array(count * 4);
+        const stretches = new Float32Array(count);
+        const sins = new Float32Array(count);
+        const coss = new Float32Array(count);
+        const rnd = mulberry32(seed);
+        const min = -0.35;
+        const max = 0.35;
+
+        for (let i = 0; i < count; i++) {
+            offsets[i * 3] = (rnd() * 2 - 1) * half;
+            offsets[i * 3 + 1] = 0;
+            offsets[i * 3 + 2] = (rnd() * 2 - 1) * half;
+
+            const angleY = Math.PI - rnd() * (2 * Math.PI);
+            sins[i] = Math.sin(angleY * 0.5);
+            coss[i] = Math.cos(angleY * 0.5);
+            let qx = 0;
+            let qy = Math.sin(angleY * 0.5);
+            let qz = 0;
+            let qw = Math.cos(angleY * 0.5);
+
+            const angleX = rnd() * (max - min) + min;
+            const sx = Math.sin(angleX * 0.5);
+            const cx = Math.cos(angleX * 0.5);
+            let nx = qw * sx + qx * cx;
+            let ny = qy * cx + qz * sx;
+            let nz = qz * cx - qy * sx;
+            let nw = qw * cx - qx * sx;
+            qx = nx; qy = ny; qz = nz; qw = nw;
+
+            const angleZ = rnd() * (max - min) + min;
+            const sz = Math.sin(angleZ * 0.5);
+            const cz = Math.cos(angleZ * 0.5);
+            nx = qx * cz + qy * sz;
+            ny = qy * cz - qx * sz;
+            nz = qw * sz + qz * cz;
+            nw = qw * cz - qz * sz;
+            const invLength = 1 / Math.max(0.000001, Math.hypot(nx, ny, nz, nw));
+            orientations[i * 4] = nx * invLength;
+            orientations[i * 4 + 1] = ny * invLength;
+            orientations[i * 4 + 2] = nz * invLength;
+            orientations[i * 4 + 3] = nw * invLength;
+            stretches[i] = rnd();
+        }
+
+        geometry.setAttribute("offset", new InstancedBufferAttribute(offsets, 3));
+        geometry.setAttribute("orientation", new InstancedBufferAttribute(orientations, 4));
+        geometry.setAttribute("stretch", new InstancedBufferAttribute(stretches, 1));
+        geometry.setAttribute("halfRootAngleSin", new InstancedBufferAttribute(sins, 1));
+        geometry.setAttribute("halfRootAngleCos", new InstancedBufferAttribute(coss, 1));
+        geometry.instanceCount = count;
+        return geometry;
+    }
+
+    private _syncBounds(tileSize: number, amplitude: number, bladeH: number) {
+        const boundsKey = [tileSize, amplitude, bladeH]
+            .map(value => Number(value).toFixed(5))
+            .join("|");
+        if (boundsKey === this._boundsKey) return;
+        this._boundsKey = boundsKey;
+
+        const half = tileSize * 0.5;
+        // Небольшой запас включает tile до того, как реальные травинки войдут
+        // в экран, поэтому переключение visible происходит за краем кадра.
+        const pad = Math.max(0.35, Math.abs(bladeH) * 1.5);
+        const yMin = -Math.abs(amplitude) - pad;
+        const yMax = Math.abs(amplitude) + Math.abs(bladeH) * 2.5 + pad;
+        this._entries.forEach(entry => {
+            entry.geometry.boundingBox = entry.geometry.boundingBox ?? new Box3();
+            entry.geometry.boundingBox.min.set(-half - pad, yMin, -half - pad);
+            entry.geometry.boundingBox.max.set(half + pad, yMax, half + pad);
+            entry.geometry.boundingSphere = entry.geometry.boundingSphere ?? new Sphere();
+            entry.geometry.boundingBox.getBoundingSphere(entry.geometry.boundingSphere);
+        });
+    }
+
+    private _updateCameraVisibility(camera: Camera | null) {
+        let visibleTiles = 0;
+        let visibleInstances = 0;
+        const visibleBands: Record<GrassTileBand, number> = {
+            near: 0,
+            mid: 0,
+            far: 0,
+        };
+        const visibleBandInstances: Record<GrassTileBand, number> = {
+            near: 0,
+            mid: 0,
+            far: 0,
+        };
+
+        if (camera) {
+            camera.updateWorldMatrix(true, false);
+            this._cameraInverse.copy(camera.matrixWorld).invert();
+            this._projectionView.multiplyMatrices(camera.projectionMatrix, this._cameraInverse);
+            this._frustum.setFromProjectionMatrix(this._projectionView);
+            this.updateWorldMatrix(true, true);
+        }
+
+        this._entries.forEach(entry => {
+            let visible = true;
+            if (camera && entry.geometry.boundingSphere) {
+                this._tmpSphere.copy(entry.geometry.boundingSphere).applyMatrix4(entry.mesh.matrixWorld);
+                visible = this._frustum.intersectsSphere(this._tmpSphere);
+            }
+            entry.mesh.visible = visible;
+            if (visible) {
+                visibleTiles++;
+                visibleInstances += entry.instances;
+                visibleBands[entry.band]++;
+                visibleBandInstances[entry.band] += entry.instances;
+            }
+        });
+
+        this.monitors.visible_tiles = visibleTiles;
+        this.monitors.visible_instances = visibleInstances;
+        this.monitors.visible_near_tiles = visibleBands.near;
+        this.monitors.visible_mid_tiles = visibleBands.mid;
+        this.monitors.visible_far_tiles = visibleBands.far;
+        this.monitors.visible_near_instances = visibleBandInstances.near;
+        this.monitors.visible_mid_instances = visibleBandInstances.mid;
+        this.monitors.visible_far_instances = visibleBandInstances.far;
+    }
+
+    private _updateDebugVisibility(enabled: boolean, tileSize: number, amplitude: number, bladeH: number) {
+        this._debugRoot.visible = enabled;
+        if (!enabled) return;
+
+        this._ensureDebugMeshes();
+        const counts: Record<GrassTileBand, number> = {
+            near: 0,
+            mid: 0,
+            far: 0,
+        };
+        const planeSize = Math.max(0.01, tileSize * 0.92);
+        const debugY = Math.abs(amplitude) + Math.abs(bladeH) * 0.2 + 0.03;
+        this._debugScale.set(planeSize, planeSize, 1);
+
+        // Debug показывает именно прошедшие frustum-test плитки. Матрицы
+        // обновляются только при активном D и уплотняются в три draw call.
+        this._entries.forEach(entry => {
+            if (!entry.mesh.visible) return;
+            const debugMesh = this._debugMeshes[entry.band];
+            if (!debugMesh) return;
+            const index = counts[entry.band]++;
+            this._debugPosition.set(entry.mesh.position.x, debugY, entry.mesh.position.z);
+            this._debugMatrix.compose(this._debugPosition, this._debugRotation, this._debugScale);
+            debugMesh.setMatrixAt(index, this._debugMatrix);
+        });
+
+        TILE_BANDS.forEach(band => {
+            const mesh = this._debugMeshes[band];
+            if (!mesh) return;
+            mesh.count = counts[band];
+            mesh.instanceMatrix.needsUpdate = true;
+        });
+    }
+
+    private _ensureDebugMeshes() {
+        const capacities: Record<GrassTileBand, number> = {
+            near: 0,
+            mid: 0,
+            far: 0,
+        };
+        this._entries.forEach(entry => capacities[entry.band]++);
+        const nextKey = TILE_BANDS.map(band => `${band}:${capacities[band]}`).join("|");
+        if (this._debugGeometry && this._debugCapacityKey === nextKey) return;
+
+        this._disposeDebugMeshes();
+        this._debugGeometry = new PlaneGeometry(1, 1, 1, 1);
+        TILE_BANDS.forEach(band => {
+            const capacity = capacities[band];
+            if (capacity <= 0 || !this._debugGeometry) return;
+            const material = new MeshBasicMaterial({
+                color: GRASS_CAMERA_TILES_DEBUG_COLORS[band],
+                transparent: true,
+                opacity: 0.2,
+                depthTest: false,
+                depthWrite: false,
+                side: DoubleSide,
+            });
+            const mesh = new InstancedMesh(this._debugGeometry, material, capacity);
+            mesh.name = `GrassCameraTilesDebug_${band}`;
+            mesh.count = 0;
+            mesh.frustumCulled = false;
+            mesh.renderOrder = 1000;
+            this._debugMaterials[band] = material;
+            this._debugMeshes[band] = mesh;
+            this._debugRoot.add(mesh);
+        });
+        this._debugCapacityKey = nextKey;
+    }
+
+    private _disposeDebugMeshes() {
+        TILE_BANDS.forEach(band => {
+            const mesh = this._debugMeshes[band];
+            mesh?.removeFromParent();
+            mesh?.dispose();
+            this._debugMaterials[band]?.dispose();
+            delete this._debugMeshes[band];
+            delete this._debugMaterials[band];
+        });
+        this._debugGeometry?.dispose();
+        this._debugGeometry = null;
+        this._debugCapacityKey = "";
+    }
+
+    private _disposeEntries() {
+        this._entries.forEach(entry => {
+            entry.mesh.removeFromParent();
+            entry.geometry.dispose();
+        });
+        this._entries.length = 0;
+        TILE_BANDS.forEach(band => {
+            this._bladeGeometries[band]?.dispose();
+            delete this._bladeGeometries[band];
+        });
+        this._debugCapacityKey = "";
+    }
+
+    dispose() {
+        this._disposeEntries();
+        this._disposeDebugMeshes();
+        this._material.dispose();
+        this.removeFromParent();
+    }
+}

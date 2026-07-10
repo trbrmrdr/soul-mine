@@ -24,6 +24,10 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass";
 // import { initEditor } from "./Editor";
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
 
+const CAMERA_SAVE_IDLE_MS = 350;
+const CAMERA_SAVE_MAX_INTERVAL_MS = 2000;
+const CAMERA_SAVE_EPSILON = 0.000001;
+
 
 export type AppParam = {
     div_click: HTMLElement;
@@ -77,6 +81,30 @@ export class BaseApp {
     private _windowFocused = true
     private _documentVisible = true
     private _lastAnimationLoopElapsed: number | null = null
+    private _cameraSaveDirty = false
+    private _cameraSaveDirtySince = 0
+    private _cameraSaveLastChangeAt = 0
+    private readonly _cameraSaveQuaternion = new THREE.Quaternion()
+    private readonly _cameraSaveForward = new Vector3()
+    private readonly _cameraSaveSnapshot = {
+        initialized: false,
+        type: "",
+        px: 0,
+        py: 0,
+        pz: 0,
+        rx: 0,
+        ry: 0,
+        rz: 0,
+        qx: 0,
+        qy: 0,
+        qz: 0,
+        qw: 1,
+        zoom: 1,
+        hasOrbitTarget: false,
+        tx: 0,
+        ty: 0,
+        tz: 0,
+    }
     private readonly _renderQualityStats = {
         devicePixelRatio: 1,
         effectivePixelRatio: 1,
@@ -97,6 +125,7 @@ export class BaseApp {
         this.syncRenderLoopActivity();
     }
     private readonly _onWindowBlur = () => {
+        this.flushPendingCameraSave();
         this._windowFocused = false;
         this.keyboard?.resetInputState?.();
         this.syncRenderLoopActivity();
@@ -107,6 +136,7 @@ export class BaseApp {
         this.syncRenderLoopActivity();
     }
     private readonly _onPageHide = () => {
+        this.flushPendingCameraSave();
         this._documentVisible = false;
         this.syncRenderLoopActivity();
     }
@@ -231,6 +261,7 @@ export class BaseApp {
 
     dispose() {
         this.enableRender = false;
+        this.flushPendingCameraSave();
         if (this._usesRendererAnimationLoop) {
             const rendererAny = this.renderer as any;
             rendererAny?.setAnimationLoop?.(null);
@@ -998,42 +1029,122 @@ export class BaseApp {
     saveCamera() {
         if (this.hasEditor) return;
 
-        const camera = this.targetCamera;
-        // this.camera.near = -150;
-        // this.camera.far = 1000;
-
-        if (!this.options.hasDebug) return;
-        if (this.options.gui.hidden || !this.options.gui.expanded) return;
-
-        // console.log((camera as OrthographicCamera).zoom)
-
-        if (camera.type === 'OrthographicCamera') {
-            // console.log(camera.position);
-
-            // this.options.base.cameraOrto.position = this.orthographicCamera.position.clone();
-            // console.log(this.options.base.cameraOrto.position)
-
-            // this.options.base.cameraOrto.rotation = new Vector3(
-            //     this.orthographicCamera.rotation.x,
-            //     this.orthographicCamera.rotation.y,
-            //     this.orthographicCamera.rotation.z
-            // );
-            this.options.base.cameraOrto.zoom = this.orthographicCamera.zoom;
-        } else {
-
-
-            this.options.base.cameraPersp.position = this.perspectCamera.position.clone();
-            this.options.base.cameraPersp.rotation = new Vector3(
-                this.perspectCamera.rotation.x,
-                this.perspectCamera.rotation.y,
-                this.perspectCamera.rotation.z
-            );
-
-            this.options.base.cameraPersp.target = new Vector3(0, 0, -1).applyQuaternion(this.perspectCamera.quaternion);
-            this.options.base.cameraPersp.targetOrbit = this.keyboard?.controls?.target;
+        // Camera persistence is deliberately polled here because the free camera can
+        // move through OrbitControls, keyboard input, or external camera sync. The
+        // comparison is allocation-free; storage is touched only after motion stops.
+        if (!this.options.hasDebug || this.options.gui.hidden || !this.options.gui.expanded) {
+            this.flushPendingCameraSave();
+            return;
         }
 
-        this.options.saveBase(true);
+        const changed = this.captureCameraSaveSnapshot(this.targetCamera);
+        const now = performance.now();
+
+        if (changed) {
+            if (!this._cameraSaveDirty) {
+                this._cameraSaveDirty = true;
+                this._cameraSaveDirtySince = now;
+            }
+            this._cameraSaveLastChangeAt = now;
+        }
+
+        if (!this._cameraSaveDirty) return;
+
+        const movementStopped = now - this._cameraSaveLastChangeAt >= CAMERA_SAVE_IDLE_MS;
+        const maxIntervalReached = now - this._cameraSaveDirtySince >= CAMERA_SAVE_MAX_INTERVAL_MS;
+        if (movementStopped || maxIntervalReached) {
+            this.flushPendingCameraSave();
+        }
+    }
+
+    protected flushPendingCameraSave() {
+        if (!this._cameraSaveDirty || !this._cameraSaveSnapshot.initialized) return;
+
+        const snapshot = this._cameraSaveSnapshot;
+        if (snapshot.type === 'OrthographicCamera') {
+            this.options.base.cameraOrto.zoom = snapshot.zoom;
+        } else {
+            const cameraPersp = this.options.base.cameraPersp;
+            this.copyCameraOptionVector(cameraPersp, 'position', snapshot.px, snapshot.py, snapshot.pz);
+            this.copyCameraOptionVector(cameraPersp, 'rotation', snapshot.rx, snapshot.ry, snapshot.rz);
+
+            this._cameraSaveQuaternion.set(snapshot.qx, snapshot.qy, snapshot.qz, snapshot.qw);
+            this._cameraSaveForward.set(0, 0, -1).applyQuaternion(this._cameraSaveQuaternion);
+            this.copyCameraOptionVector(
+                cameraPersp,
+                'target',
+                this._cameraSaveForward.x,
+                this._cameraSaveForward.y,
+                this._cameraSaveForward.z,
+            );
+            if (snapshot.hasOrbitTarget) {
+                this.copyCameraOptionVector(cameraPersp, 'targetOrbit', snapshot.tx, snapshot.ty, snapshot.tz);
+            }
+        }
+
+        // Camera movement must not flush Tweakpane state, save unrelated scene
+        // configs, or refresh the full GUI. Persist only the base camera payload.
+        this.options.Set('base', this.options.base);
+        this._cameraSaveDirty = false;
+        this._cameraSaveDirtySince = 0;
+        this._cameraSaveLastChangeAt = 0;
+    }
+
+    private captureCameraSaveSnapshot(camera: OrthographicCamera | PerspectiveCamera) {
+        const snapshot = this._cameraSaveSnapshot;
+        const orbitTarget = this.keyboard?.controls?.target ?? null;
+        const zoom = camera.type === 'OrthographicCamera'
+            ? (camera as OrthographicCamera).zoom
+            : 1;
+        const initialized = snapshot.initialized;
+        const changed = initialized && (
+            snapshot.type !== camera.type
+            || Math.abs(snapshot.px - camera.position.x) > CAMERA_SAVE_EPSILON
+            || Math.abs(snapshot.py - camera.position.y) > CAMERA_SAVE_EPSILON
+            || Math.abs(snapshot.pz - camera.position.z) > CAMERA_SAVE_EPSILON
+            || Math.abs(snapshot.qx - camera.quaternion.x) > CAMERA_SAVE_EPSILON
+            || Math.abs(snapshot.qy - camera.quaternion.y) > CAMERA_SAVE_EPSILON
+            || Math.abs(snapshot.qz - camera.quaternion.z) > CAMERA_SAVE_EPSILON
+            || Math.abs(snapshot.qw - camera.quaternion.w) > CAMERA_SAVE_EPSILON
+            || Math.abs(snapshot.zoom - zoom) > CAMERA_SAVE_EPSILON
+            || snapshot.hasOrbitTarget !== Boolean(orbitTarget)
+            || Boolean(orbitTarget) && (
+                Math.abs(snapshot.tx - orbitTarget.x) > CAMERA_SAVE_EPSILON
+                || Math.abs(snapshot.ty - orbitTarget.y) > CAMERA_SAVE_EPSILON
+                || Math.abs(snapshot.tz - orbitTarget.z) > CAMERA_SAVE_EPSILON
+            )
+        );
+
+        snapshot.initialized = true;
+        snapshot.type = camera.type;
+        snapshot.px = camera.position.x;
+        snapshot.py = camera.position.y;
+        snapshot.pz = camera.position.z;
+        snapshot.rx = camera.rotation.x;
+        snapshot.ry = camera.rotation.y;
+        snapshot.rz = camera.rotation.z;
+        snapshot.qx = camera.quaternion.x;
+        snapshot.qy = camera.quaternion.y;
+        snapshot.qz = camera.quaternion.z;
+        snapshot.qw = camera.quaternion.w;
+        snapshot.zoom = zoom;
+        snapshot.hasOrbitTarget = Boolean(orbitTarget);
+        if (orbitTarget) {
+            snapshot.tx = orbitTarget.x;
+            snapshot.ty = orbitTarget.y;
+            snapshot.tz = orbitTarget.z;
+        }
+
+        return changed;
+    }
+
+    private copyCameraOptionVector(target: any, key: string, x: number, y: number, z: number) {
+        const value = target?.[key];
+        if (value?.set) {
+            value.set(x, y, z);
+            return;
+        }
+        target[key] = new Vector3(x, y, z);
     }
 
     initCamera(hasOrthographicCamera: boolean = this.options.base.hasOrthographicCamera) {

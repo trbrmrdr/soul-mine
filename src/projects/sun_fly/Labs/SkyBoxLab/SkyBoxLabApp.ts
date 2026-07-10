@@ -4,10 +4,10 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls";
 import options from "../../options";
 import { MorphMesh } from "../../Components/MorphMesh/MorphMesh";
 import { WorldField } from "../../Components/WorldField/WorldField";
-import { addConfigDescriptionList, addCustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
-import { SkyBoxLabProbe, SkyBoxLabProbeConfig, SkyBoxLabProbeState } from "./SkyBoxLabProbe";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton, addCustomBezierControl, addLabeledSectionBlade } from "../../../../base/tweakpane/TweakpaneTools";
+import { SkyBoxLabProbe, SkyBoxLabProbeConfig, SkyBoxLabProbeState, createSkyBoxLabProbeDefaults } from "./SkyBoxLabProbe";
 import { SkyBoxLabSkyBox } from "./SkyBoxLabSkyBox";
-import { SKY_BOX_LAB_INFO, SKY_BOX_PROBE_INFO, SKY_BOX_PROBE_MONITORS } from "./SkyBoxLabGuiMeta";
+import { SKY_BOX_LAB_INFO, SKY_BOX_PROBE_DEBUG_LEGEND, SKY_BOX_PROBE_INFO, SKY_BOX_PROBE_MONITORS } from "./SkyBoxLabGuiMeta";
 import { LabRuntimeFooter } from "../LabRuntimeFooter";
 
 const LAB_STORAGE_KEY = "Sun-Flye-SkyBoxLab";
@@ -23,6 +23,12 @@ type LabRuntimeConfig = {
     showProbe: boolean;
     showGrid: boolean;
 };
+
+const createLabRuntimeDefaults = (): LabRuntimeConfig => ({
+    showMorphMesh: true,
+    showProbe: true,
+    showGrid: false,
+});
 
 type LabViewState = {
     cameraPosition: { x: number; y: number; z: number; };
@@ -96,11 +102,7 @@ export class SkyBoxLabApp {
         this._scene.add(this._probe);
 
         this._grid.position.y = -0.395;
-        this._runtimeConfig = options.Read("sky_box_lab_runtime", {
-            showMorphMesh: true,
-            showProbe: true,
-            showGrid: false,
-        }, true);
+        this._runtimeConfig = options.Read("sky_box_lab_runtime", createLabRuntimeDefaults(), true);
         this._scene.add(this._grid);
         this._syncRuntimeVisibility();
 
@@ -441,6 +443,13 @@ export class SkyBoxLabApp {
             expanded: true,
             items: SKY_BOX_LAB_INFO,
         });
+        addConfigResetButton({
+            folder: lab,
+            target: this._runtimeConfig as unknown as Record<string, any>,
+            getDefaults: () => createLabRuntimeDefaults() as unknown as Record<string, any>,
+            tooltip: "Reset SkyBox Lab",
+            onReset: this._saveRuntimeConfig,
+        });
 
         const probe = options.gui.addFolder({ title: "Probe", expanded: true });
         probe.addInput(this._probe.config, "auto").on("change", this._saveProbeConfig);
@@ -458,10 +467,17 @@ export class SkyBoxLabApp {
             labelCurve: "speed ramp",
             onChange: this._saveProbeConfig,
         });
-        (probe as any).addSeparator?.();
+        addLabeledSectionBlade({ folder: probe, title: "Spatial debug", accent: "#36d7ff" });
         probe.addInput(this._probe.config, "height", { min: 0, max: 8, step: 0.01 }).on("change", this._saveProbeConfig);
         probe.addInput(this._probe.config, "radius", { min: 0.01, max: 0.6, step: 0.005 }).on("change", this._saveProbeConfig);
-        probe.addInput(this._probe.config, "showVectors", { label: "show vectors" }).on("change", this._saveProbeConfig);
+        addConfigDebugToggle({
+            folder: probe,
+            model: this._probe.config as unknown as Record<string, any>,
+            key: "showVectors",
+            tooltip: "Probe vectors debug",
+            legend: SKY_BOX_PROBE_DEBUG_LEGEND,
+            onChange: this._saveProbeConfig,
+        });
         probe.addInput(this._probe.config, "vectorScale", { label: "vector scale", min: 0.2, max: 6, step: 0.05 }).on("change", this._saveProbeConfig);
         probe.addInput(this._morphMesh.config.shaderMat, "wirframe", { label: "morph wire" }).on("change", this._saveMorphMeshConfig);
         probe.addInput(this._probe.config, "autoStrafe", { label: "auto strafe", min: 0, max: 1.4, step: 0.01 }).on("change", this._saveProbeConfig);
@@ -472,6 +488,13 @@ export class SkyBoxLabApp {
             items: SKY_BOX_PROBE_INFO,
             model: this._probe.debug,
             monitors: SKY_BOX_PROBE_MONITORS,
+        });
+        addConfigResetButton({
+            folder: probe,
+            target: this._probe.config as unknown as Record<string, any>,
+            getDefaults: () => createSkyBoxLabProbeDefaults() as unknown as Record<string, any>,
+            tooltip: "Reset Probe",
+            onReset: this._saveProbeConfig,
         });
 
         this._skyBox.initGUI();

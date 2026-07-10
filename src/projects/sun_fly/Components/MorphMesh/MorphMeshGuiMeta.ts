@@ -1,4 +1,53 @@
-import type { ConfigDescriptionItem } from "../../../../base/tweakpane/TweakpaneTools";
+import type { ConfigDescriptionItem, DebugLegendItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+
+export const MORPH_MESH_LOD_COLORS = {
+    near: "#36d66b",
+    mid: "#ffd84a",
+    far: "#ff5a52",
+} as const;
+
+export const MORPH_MESH_LOD_LEGEND: readonly DebugLegendItem[] = [
+    {
+        id: "morph_lod_near",
+        label: "Near",
+        description: "Чанки Near/center с максимальным разрешением поверхности.",
+        color: MORPH_MESH_LOD_COLORS.near,
+        shape: "area",
+    },
+    {
+        id: "morph_lod_mid",
+        label: "Mid",
+        description: "Experimental-кольцо Mid с отдельным средним разрешением.",
+        color: MORPH_MESH_LOD_COLORS.mid,
+        shape: "area",
+    },
+    {
+        id: "morph_lod_far",
+        label: "Far",
+        description: "Чанки Far/outer с минимальным разрешением поверхности.",
+        color: MORPH_MESH_LOD_COLORS.far,
+        shape: "area",
+    },
+];
+
+export const MORPH_MESH_GUI = {
+    folder: "MorphMesh",
+    accent: "#55b9ff",
+    enabled: "enabled",
+    surfaceFolder: "Surface Layout",
+    experimental: "experimental Near/Mid/Far",
+    cameraFrustum: "player camera frustum",
+    renderWindow: "render window",
+    centerWindow: "center window",
+    centerResolution: "center resolution",
+    outerResolution: "outer resolution",
+    nearWindow: "near window",
+    midWindow: "mid window",
+    farWindow: "far window",
+    nearResolution: "near resolution",
+    midResolution: "mid resolution",
+    farResolution: "far resolution",
+} as const;
 
 export const MORPH_MESH_ROOT_INFO: ConfigDescriptionItem[] = [
     {
@@ -13,10 +62,6 @@ export const MORPH_MESH_ROOT_INFO: ConfigDescriptionItem[] = [
 
 export const MORPH_MESH_DISPLAY_INFO: ConfigDescriptionItem[] = [
     {
-        name: "enable",
-        desc: "Включает runtime поверхности. Если выключить, MorphMesh освобождает mesh и surface texture.",
-    },
-    {
         name: "display",
         desc: "flat рисует залитую поверхность, wireframe показывает сетку, hidden оставляет поле активным, но не рисует поверхность.",
     },
@@ -26,27 +71,90 @@ export const MORPH_MESH_DISPLAY_INFO: ConfigDescriptionItem[] = [
     },
 ];
 
-export const MORPH_MESH_SIZE_INFO: ConfigDescriptionItem[] = [
+export const MORPH_MESH_SURFACE_LAYOUT_INFO: ConfigDescriptionItem[] = [
     {
-        name: "ch_size",
-        desc: "Полный размер окна поверхности в чанках. Это квадрат mesh-чанков вокруг героя, который реально строится и рисуется.",
+        name: MORPH_MESH_GUI.enabled,
+        desc: "Главный feature-toggle MorphMesh. Off освобождает surface meshes и texture; On заново создаёт активный Center/Outer или Near/Mid/Far layout.",
     },
     {
-        name: "ch_size_c",
-        desc: "Размер центральной зоны в чанках. Внутри неё используется повышенная детализация center res.",
+        name: MORPH_MESH_GUI.experimental,
+        desc: "Выбирает независимый topology-блок: off использует Center/Outer fallback, on использует отдельные Near/Mid/Far windows и resolutions. Это не главный enable MorphMesh и не streaming-система.",
     },
     {
-        name: "center res",
-        desc: "Разрешение геометрии центральных чанков. Больше = плотнее сетка около героя и дороже rebuild.",
+        name: "window units",
+        desc: "Все window — полная нечётная ширина квадратной зоны в базовых MorphMesh-чанках: world_width = window * base_chunk_size. Experimental гарантирует Near < Mid < Far минимум на одно кольцо чанков; например 5 при chunk size 5 означает квадрат 25×25 world units.",
     },
     {
-        name: "outer res",
-        desc: "Разрешение внешнего кольца чанков. Обычно ниже center res, чтобы дальняя поверхность была дешевле.",
+        name: "resolution units",
+        desc: "Resolution — число сегментов на сторону одного чанка. Experimental держит Near >= Mid >= Far; при пересечении ограничивается только редактируемое поле, соседние настройки не меняются.",
     },
     {
-        name: "center/outer",
-        desc: "Сначала строится полный квадрат ch_size, затем внутри него выделяется ch_size_c. На границе используется transition-геометрия.",
+        name: MORPH_MESH_GUI.renderWindow,
+        desc: "Fallback-only: полный внешний размер Center/Outer поверхности. Не меняет experimental Far.",
+        legend: [MORPH_MESH_LOD_LEGEND[2]],
     },
+    {
+        name: MORPH_MESH_GUI.centerWindow,
+        desc: "Fallback-only: полный размер центральной зоны. Не меняет experimental Near.",
+        legend: [MORPH_MESH_LOD_LEGEND[0]],
+    },
+    {
+        name: MORPH_MESH_GUI.nearWindow,
+        desc: "Experimental-only: самостоятельная полная ширина зелёной Near-зоны.",
+        legend: [MORPH_MESH_LOD_LEGEND[0]],
+    },
+    {
+        name: MORPH_MESH_GUI.midWindow,
+        desc: "Experimental-only: полный внешний размер жёлтой зоны Mid. Жёлтое кольцо лежит между near window и mid window.",
+        legend: [MORPH_MESH_LOD_LEGEND[1]],
+    },
+    {
+        name: MORPH_MESH_GUI.farWindow,
+        desc: "Experimental-only: самостоятельная полная ширина всей красной Far-зоны.",
+        legend: [MORPH_MESH_LOD_LEGEND[2]],
+    },
+    {
+        name: MORPH_MESH_GUI.centerResolution,
+        desc: "Fallback-only: разрешение центрального чанка.",
+        legend: [MORPH_MESH_LOD_LEGEND[0]],
+    },
+    {
+        name: MORPH_MESH_GUI.outerResolution,
+        desc: "Fallback-only: разрешение внешних чанков.",
+        legend: [MORPH_MESH_LOD_LEGEND[2]],
+    },
+    {
+        name: MORPH_MESH_GUI.nearResolution,
+        desc: "Experimental-only: самостоятельное максимальное разрешение Near-чанков.",
+        legend: [MORPH_MESH_LOD_LEGEND[0]],
+    },
+    {
+        name: MORPH_MESH_GUI.midResolution,
+        desc: "Experimental-only: отдельное разрешение Mid-чанков между Near и Far.",
+        legend: [MORPH_MESH_LOD_LEGEND[1]],
+    },
+    {
+        name: MORPH_MESH_GUI.farResolution,
+        desc: "Experimental-only: самостоятельное минимальное разрешение Far-чанков.",
+        legend: [MORPH_MESH_LOD_LEGEND[2]],
+    },
+    {
+        name: MORPH_MESH_GUI.cameraFrustum,
+        desc: "Каждый готовый сектор проверяется по camera, которую Hero отдаёт как debug preview, иначе по frame camera. Проверка меняет только visible; движение камеры, time и field offset не вызывают rebuild.",
+    },
+    {
+        name: "LOD debug",
+        desc: "Header D показывает непересекающиеся полупрозрачные чанки, прошедшие player-camera visibility: зелёный Near/center, жёлтый Mid, красный Far/outer. В fallback жёлтая зона отсутствует; debug не создаёт render target.",
+        legend: MORPH_MESH_LOD_LEGEND,
+    },
+];
+
+export const MORPH_MESH_SURFACE_LAYOUT_MONITORS: MonitorListItem[] = [
+    { key: "mode", label: "active mode" },
+    { key: "chunk_size", label: "chunk world", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "near_width", label: "near world", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "mid_width", label: "mid world", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "far_width", label: "far world", format: (v: number) => Number(v || 0).toFixed(2) },
 ];
 
 export const MORPH_MESH_MATERIAL_INFO: ConfigDescriptionItem[] = [

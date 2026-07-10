@@ -6,7 +6,7 @@ import { FolderApi } from "tweakpane";
 
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
-import { addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import { HeroModel } from "../../Components/Hero/HeroModel";
 import { LabRuntimeFooter } from "../LabRuntimeFooter";
 import {
@@ -20,9 +20,13 @@ import {
 } from "./HeroLabConfig";
 import {
     HERO_LAB_ANIMATION_INFO,
+    HERO_LAB_BOUNDS_DEBUG_LEGEND,
+    HERO_LAB_LIGHT_DEBUG_LEGEND,
     HERO_LAB_MATERIAL_INFO,
+    HERO_LAB_MODEL_DEBUG_LEGEND,
     HERO_LAB_SCENE_INFO,
 } from "./HeroLabGuiMeta";
+import { HERO_LAB_DEBUG_COLORS } from "./HeroLabDebugColors";
 import {
     HERO_LAB_UV2_ALPHA_OPTIONS,
     HERO_LAB_UV2_MODE_OPTIONS,
@@ -112,7 +116,7 @@ export class HeroLabApp {
     private readonly _bounds = new THREE.Box3();
     private readonly _boundsSize = new THREE.Vector3();
     private readonly _boundsCenter = new THREE.Vector3();
-    private readonly _boundsHelper = new THREE.Box3Helper(this._bounds, 0xffd047);
+    private readonly _boundsHelper = new THREE.Box3Helper(this._bounds, HERO_LAB_DEBUG_COLORS.bounds);
     private readonly _ambient = new THREE.AmbientLight(0xffffff, 0.46);
     private readonly _hemi = new THREE.HemisphereLight(0xd8ecff, 0x162033, 0.82);
     private readonly _key = new THREE.DirectionalLight(0xffffff, 2.2);
@@ -354,10 +358,10 @@ export class HeroLabApp {
         this._lightTransform.addEventListener("objectChange", this._onLightTransformObjectChange as any);
 
         this._lightRigs = [
-            this._createStudioLightRig("key", "Key", this._key, this._keyTarget, this._keyHelper, "#33ff66", "#4c6cff"),
-            this._createStudioLightRig("fill", "Fill", this._fill, this._fillTarget, this._fillHelper, "#6ee7ff", "#4c6cff"),
-            this._createStudioLightRig("rim", "Rim", this._rim, this._rimTarget, this._rimHelper, "#8ec5ff", "#4c6cff"),
-            this._createStudioLightRig("back", "Back", this._back, this._backTarget, this._backHelper, "#ffd08a", "#4c6cff"),
+            this._createStudioLightRig("key", "Key", this._key, this._keyTarget, this._keyHelper, HERO_LAB_DEBUG_COLORS.lightKey, HERO_LAB_DEBUG_COLORS.lightTarget),
+            this._createStudioLightRig("fill", "Fill", this._fill, this._fillTarget, this._fillHelper, HERO_LAB_DEBUG_COLORS.lightFill, HERO_LAB_DEBUG_COLORS.lightTarget),
+            this._createStudioLightRig("rim", "Rim", this._rim, this._rimTarget, this._rimHelper, HERO_LAB_DEBUG_COLORS.lightRim, HERO_LAB_DEBUG_COLORS.lightTarget),
+            this._createStudioLightRig("back", "Back", this._back, this._backTarget, this._backHelper, HERO_LAB_DEBUG_COLORS.lightBack, HERO_LAB_DEBUG_COLORS.lightTarget),
         ];
 
         this._scene.add(this._lightHandleRoot, this._lightTransformHelper);
@@ -512,6 +516,32 @@ export class HeroLabApp {
         if (event.key === "Shift") this._isShiftDown = false;
     };
 
+    private _addHeroLabConfigReset(
+        folder: FolderApi,
+        keys: readonly (keyof HeroLabConfig)[],
+        tooltip: string,
+        afterReset?: () => void,
+    ) {
+        addConfigResetButton({
+            folder,
+            target: this._config as unknown as Record<string, any>,
+            getDefaults: () => {
+                const defaults = createHeroLabDefaults();
+                return keys.reduce<Record<string, any>>((result, key) => {
+                    result[key] = defaults[key];
+                    return result;
+                }, {});
+            },
+            tooltip,
+            onReset: () => {
+                this._saveConfig();
+                this._applySceneConfig();
+                afterReset?.();
+                options.gui?.refresh?.();
+            },
+        });
+    }
+
     private _initGui() {
         this._rootFolder = options.gui.addFolder({
             title: "Hero Lab",
@@ -561,6 +591,18 @@ export class HeroLabApp {
             ],
             items: HERO_LAB_SCENE_INFO,
         });
+        addConfigResetButton({
+            folder: this._rootFolder,
+            target: this._config as unknown as Record<string, any>,
+            getDefaults: () => createHeroLabDefaults() as unknown as Record<string, any>,
+            tooltip: "Reset Hero Lab",
+            onReset: () => {
+                this._saveConfig();
+                this._applySceneConfig();
+                this._loadSelectedAsset({ fitAfterLoad: this._config.fitOnLoad });
+                options.gui?.refresh?.();
+            },
+        });
 
         this._model.initGUI(this._rootFolder, {
             onMountChange: () => {
@@ -609,8 +651,37 @@ export class HeroLabApp {
         folder.addInput(this._config, "gridSize", { label: "grid_size", min: 0.2, max: 120, step: 0.1 }).on("change", onChange);
         folder.addInput(this._config, "showGrid", { label: "grid" }).on("change", onChange);
         folder.addInput(this._config, "showFloor", { label: "floor" }).on("change", onChange);
-        folder.addInput(this._config, "showBounds", { label: "bounds" }).on("change", onChange);
-        folder.addInput(this._config, "showSkeleton", { label: "model_debug" }).on("change", onChange);
+        const boundsDebugFolder = folder.addFolder({ title: "Bounds debug", expanded: false });
+        addConfigDescriptionList({
+            folder: boundsDebugFolder,
+            expanded: false,
+            items: [{ name: "bounds", desc: "Показывает world-space bounds загруженной модели.", legend: HERO_LAB_BOUNDS_DEBUG_LEGEND }],
+        });
+        addConfigDebugToggle({
+            folder: boundsDebugFolder,
+            model: this._config as unknown as Record<string, any>,
+            key: "showBounds",
+            tooltip: "Model bounds debug",
+            legend: HERO_LAB_BOUNDS_DEBUG_LEGEND,
+            onChange,
+        });
+        this._addHeroLabConfigReset(boundsDebugFolder, ["showBounds"], "Reset Bounds debug");
+
+        const modelDebugFolder = folder.addFolder({ title: "Model debug", expanded: false });
+        addConfigDescriptionList({
+            folder: modelDebugFolder,
+            expanded: false,
+            items: [{ name: "model debug", desc: "Показывает mount/axes/skeleton helpers HeroModel.", legend: HERO_LAB_MODEL_DEBUG_LEGEND }],
+        });
+        addConfigDebugToggle({
+            folder: modelDebugFolder,
+            model: this._config as unknown as Record<string, any>,
+            key: "showSkeleton",
+            tooltip: "Hero model debug",
+            legend: HERO_LAB_MODEL_DEBUG_LEGEND,
+            onChange,
+        });
+        this._addHeroLabConfigReset(modelDebugFolder, ["showSkeleton"], "Reset Model debug");
 
         const drive = folder.addFolder({
             title: "Camera Drive",
@@ -636,6 +707,18 @@ export class HeroLabApp {
                 },
             ],
         });
+        addConfigResetButton({
+            folder: drive,
+            target: this._config.cameraDrive as unknown as Record<string, any>,
+            getDefaults: () => createHeroLabDefaults().cameraDrive as unknown as Record<string, any>,
+            tooltip: "Reset Camera Drive",
+            onReset: onDriveChange,
+        });
+        this._addHeroLabConfigReset(
+            folder,
+            ["background", "floorColor", "exposure", "floorMode", "floorY", "floorOffset", "floorRadius", "gridSize", "showGrid", "showFloor", "showBounds", "showSkeleton"],
+            "Reset Display",
+        );
     }
 
     private _initMaterialGui() {
@@ -658,6 +741,13 @@ export class HeroLabApp {
             folder,
             expanded: false,
             items: HERO_LAB_MATERIAL_INFO,
+        });
+        addConfigResetButton({
+            folder,
+            target: this._config.material as unknown as Record<string, any>,
+            getDefaults: () => createHeroLabDefaults().material as unknown as Record<string, any>,
+            tooltip: "Reset Material Preview",
+            onReset: onChange,
         });
     }
 
@@ -693,18 +783,23 @@ export class HeroLabApp {
                 expanded: true,
             });
             const directionDebug = this._visualConfig.uv2Draft.mode === "direction_debug";
+            const furNoise = this._visualConfig.uv2Draft.mode === "fur_noise";
             uv2.addInput(this._visualConfig.uv2Draft, "enabled", { label: "enabled" }).on("change", onTopologyChange);
             uv2.addInput(this._visualConfig.uv2Draft, "target", { label: "target" }).on("change", onTopologyChange);
             uv2.addInput(this._visualConfig.uv2Draft, "mode", {
                 label: "mode",
                 options: HERO_LAB_UV2_MODE_OPTIONS,
             }).on("change", () => {
+                this._visualConfig.uv2Draft.manualMode = true;
                 onTopologyChange();
                 this._scheduleRebuildVisualGui();
             });
             uv2.addInput(this._visualConfig.uv2Draft, "overwrite", { label: "overwrite" }).on("change", onTopologyChange);
             uv2.addInput(this._visualConfig.uv2Draft, "textureRotation", { label: "direction_rot", min: -180, max: 180, step: 1 }).on("change", onVisualChange);
-            if (!directionDebug) {
+            if (furNoise) {
+                uv2.addInput(this._visualConfig.uv2Draft, "opacity", { label: "fur_alpha", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
+                uv2.addInput(this._visualConfig.uv2Draft, "strength", { label: "fur_mix", min: 0, max: 1, step: 0.01 }).on("change", onVisualChange);
+            } else if (!directionDebug) {
                 uv2.addInput(this._visualConfig.uv2Draft, "textureRepeatX", { label: "repeat_x", min: 0.05, max: 64, step: 0.05 }).on("change", onVisualChange);
                 uv2.addInput(this._visualConfig.uv2Draft, "textureRepeatY", { label: "repeat_y", min: 0.05, max: 64, step: 0.05 }).on("change", onVisualChange);
                 uv2.addInput(this._visualConfig.uv2Draft, "textureOffsetX", { label: "offset_x", min: -10, max: 10, step: 0.01 }).on("change", onVisualChange);
@@ -747,7 +842,7 @@ export class HeroLabApp {
                 {
                     name: "uv2 draft",
                     desc: uv2Texture
-                        ? "direction debug красит каждую draft-карточку двумя цветами по U-направлению. copy uv0 копирует UV0 в uv2, quad cards направляет каждые 6 вершин как одну карточку шерсти."
+                        ? "fur noise дает дешевый полупрозрачный procedural мех для прототипа. direction debug красит draft-карточку двумя цветами по U-направлению."
                         : "Для выбранных production-моделей этот блок скрыт: bird использует authored UV1/UV2 внутри Bird Performance Details, whale/jellyfish используют UV0.",
                 },
                 {
@@ -755,6 +850,18 @@ export class HeroLabApp {
                     desc: uv2Texture || "У текущего asset нет draft-текстуры для UV2.",
                 },
             ],
+        });
+        addConfigResetButton({
+            folder,
+            target: this._visualConfig as unknown as Record<string, any>,
+            getDefaults: () => createHeroLabVisualDefaults(this._visualConfig.assetId) as unknown as Record<string, any>,
+            tooltip: "Reset Source Maps / UV Draft",
+            onReset: () => {
+                this._saveVisualConfig();
+                this._applyVisualProfile();
+                this._scheduleLoadSelectedAsset({ fitAfterLoad: false });
+                options.gui?.refresh?.();
+            },
         });
     }
 
@@ -790,6 +897,14 @@ export class HeroLabApp {
         folder.addInput(this._config.lights, "ambient", { label: "ambient", min: 0, max: 4, step: 0.01 }).on("change", onChange);
         folder.addInput(this._config.lights, "hemi", { label: "hemi", min: 0, max: 4, step: 0.01 }).on("change", onChange);
         folder.addInput(this._config.lights, "helpers", { label: "helpers" }).on("change", onChange);
+        addConfigDebugToggle({
+            folder,
+            model: this._config.lights as unknown as Record<string, any>,
+            key: "helpers",
+            tooltip: "Studio Lights helpers",
+            legend: HERO_LAB_LIGHT_DEBUG_LEGEND,
+            onChange,
+        });
         folder.addButton({ title: "detach light handle" }).on("click", () => {
             this._lightTransform.detach();
             if (this._lightTransformHelper) this._lightTransformHelper.visible = false;
@@ -811,6 +926,7 @@ export class HeroLabApp {
                 {
                     name: "helpers",
                     desc: "Включает DirectionalLightHelper и draggable handles: зелёный источник, синий target. Клик по сфере выделяет её TransformControls.",
+                    legend: HERO_LAB_LIGHT_DEBUG_LEGEND,
                 },
                 {
                     name: "shift drag",
@@ -933,6 +1049,15 @@ export class HeroLabApp {
             ],
             items: HERO_LAB_ANIMATION_INFO,
         });
+        this._addHeroLabConfigReset(
+            folder,
+            ["role", "clip", "loop", "resetOnPlay", "paused", "fade", "timeScale", "scrub01"],
+            "Reset Animation",
+            () => {
+                this._playCurrentClip(true);
+                this._scheduleRebuildAnimationGui();
+            },
+        );
     }
 
     private _loadSelectedAsset(loadOptions: LoadSelectedAssetOptions = {}) {

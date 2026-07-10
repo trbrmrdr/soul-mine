@@ -5,6 +5,7 @@ import { FieldProfile } from "../../Physics/FieldSample";
 import {
     createSurfaceBoundarySample,
     sampleSurfaceBoundary,
+    SurfaceBoundarySample,
 } from "../../Physics/SurfaceFieldAdapter";
 import { HeroCameraConfig } from "./HeroCameraConfig";
 
@@ -29,6 +30,13 @@ export type HeroCameraRayResolveResult = {
     hasLift: boolean;
 };
 
+export type HeroCameraPullInResolveResult = {
+    constrained: boolean;
+    safeT: number;
+    hitT: number;
+    depth: number;
+};
+
 type HeroCameraRayBlockInfo = {
     blockedT: number;
     lastSafeT: number;
@@ -50,8 +58,15 @@ export class HeroCameraCollisionSolver {
     private readonly _tmpRayLiftTest = new Vector3();
     // Скратч короткоживущий: полностью потребляется до любого вложенного вызова
     private readonly _tmpToCamera = new Vector3();
+    private readonly _tmpSurfaceDelta = new Vector3();
     // Скратч applyCollisionToOrbit: живёт один кадр, метод вызывается раз за кадр
     private readonly _safeOrbitPos = new Vector3();
+    private readonly _pullInResult: HeroCameraPullInResolveResult = {
+        constrained: false,
+        safeT: 1,
+        hitT: 1,
+        depth: 0,
+    };
     private readonly _surfaceProfile: FieldProfile = {
         gravity_v: new Vector3(0, -1, 0),
         field_h: 0.4,
@@ -145,6 +160,12 @@ export class HeroCameraCollisionSolver {
             return desiredCameraPos;
         }
 
+        if (this._conf.collision.strategy === "PULL_IN") {
+            const safePos = this._safeOrbitPos.copy(desiredCameraPos);
+            const result = this.resolvePullInTarget(mesh, focus, desiredCameraPos, safePos, false);
+            return result.constrained ? safePos : desiredCameraPos;
+        }
+
         const safePos = this._safeOrbitPos.copy(desiredCameraPos);
         let changed = false;
 
@@ -172,7 +193,11 @@ export class HeroCameraCollisionSolver {
     }
 
     applyCollisionToOrbitState(mesh: MorphMesh, focus: Vector3, orbitPos: Vector3, heightReference: Vector3 = focus) {
-        if (!this._conf.collision.enable || !this._conf.collision.surface_enable) {
+        if (
+            !this._conf.collision.enable
+            || this._conf.collision.strategy === "PULL_IN"
+            || !this._conf.collision.surface_enable
+        ) {
             return;
         }
 
@@ -189,6 +214,113 @@ export class HeroCameraCollisionSolver {
 
     getCollisionMargin() {
         return Math.max(0.001, this._readNumber(this._conf.collision.margin, 0.18));
+    }
+
+    /**
+     * Spring-arm collision: сохраняет yaw/pitch и может только сократить
+     * расстояние от focus до камеры. radius_min относится к пользовательскому
+     * zoom и намеренно не ограничивает collision arm.
+     */
+    resolvePullInTarget(
+        mesh: MorphMesh,
+        focus: Vector3,
+        desiredCameraPos: Vector3,
+        out: Vector3,
+        captureSamples: boolean,
+    ): HeroCameraPullInResolveResult {
+        const result = this._pullInResult;
+        result.constrained = false;
+        result.safeT = 1;
+        result.hitT = 1;
+        result.depth = 0;
+        out.copy(desiredCameraPos);
+        this.samples.length = 0;
+
+        if (!this._conf.collision.surface_enable && !this._conf.collision.ray_enable) {
+            this._writePullInMetrics(result);
+            return result;
+        }
+
+        const armLength = focus.distanceTo(desiredCameraPos);
+        if (armLength <= 0.000001) {
+            this._writePullInMetrics(result);
+            return result;
+        }
+
+        const sampleCount = Math.max(3, Math.round(this._readNumber(this._conf.collision.raySamples, 20)));
+        // Небольшой участок внутри rider socket игнорируется: pivot может быть
+        // ближе margin к земле, но это не означает, что всё плечо заблокировано.
+        const pivotIgnoreDistance = Math.min(armLength * 0.2, this.getCollisionMargin() * 0.35);
+        const minT = MathUtils.clamp(pivotIgnoreDistance / armLength, 0, 0.2);
+        const hitSlack = this._getRayHitSlack();
+
+        // Surface-only проверяет конечную позицию. Если она безопасна, нет
+        // причины искать промежуточную гору; если нет — тот же scan находит,
+        // насколько нужно укоротить плечо.
+        if (!this._conf.collision.ray_enable && this._conf.collision.surface_enable) {
+            const endpoint = this._sampleBoundary(mesh, desiredCameraPos, this._rayBoundary);
+            if (this._getPullInProbeDepth(endpoint, desiredCameraPos) <= hitSlack) {
+                this._writePullInMetrics(result);
+                return result;
+            }
+        }
+
+        let lastSafeT = minT;
+
+        this._tmpCollisionPoint.lerpVectors(focus, desiredCameraPos, minT);
+        const firstBoundary = this._sampleBoundary(mesh, this._tmpCollisionPoint, this._rayBoundary);
+        let hasSafePoint = this._getPullInProbeDepth(firstBoundary, this._tmpCollisionPoint) <= hitSlack;
+        if (!hasSafePoint) {
+            lastSafeT = 0;
+        }
+
+        for (let i = 1; i <= sampleCount; i++) {
+            const t = minT + (1 - minT) * (i / sampleCount);
+            this._tmpCollisionPoint.lerpVectors(focus, desiredCameraPos, t);
+            const boundary = this._sampleBoundary(mesh, this._tmpCollisionPoint, this._rayBoundary);
+            const groundY = boundary.field.boundary_point.y;
+            const depth = this._getPullInProbeDepth(boundary, this._tmpCollisionPoint);
+            const blocksRay = depth > hitSlack;
+
+            if (captureSamples) {
+                this.samples.push({
+                    t,
+                    rayPoint: this._tmpCollisionPoint.clone(),
+                    groundPoint: new Vector3(this._tmpCollisionPoint.x, groundY, this._tmpCollisionPoint.z),
+                    requiredCameraPoint: focus.clone().lerp(desiredCameraPos, lastSafeT),
+                    blocksRay,
+                });
+            }
+
+            if (blocksRay) {
+                // Target socket может начинаться внутри probe margin. Пока arm
+                // ещё не вышел в safe-space, это overlap самого pivot, а не
+                // препятствие камеры. Если safe-space нет до самого конца,
+                // единственная корректная позиция — socket (safeT=0).
+                if (!hasSafePoint && i < sampleCount) {
+                    continue;
+                }
+                const lowStart = hasSafePoint ? lastSafeT : 0;
+                const safeT = this._refinePullInSafeT(mesh, focus, desiredCameraPos, lowStart, t, hitSlack);
+                // Малый запас вдоль плеча не даёт следующему sample снова
+                // попасть ровно на поверхность из-за float/heightfield шума.
+                const safePaddingT = Math.min(0.01, 0.002 / armLength);
+                result.constrained = true;
+                result.safeT = Math.max(0, safeT - safePaddingT);
+                result.hitT = t;
+                result.depth = Math.max(0, depth);
+                out.lerpVectors(focus, desiredCameraPos, result.safeT);
+                this._writePullInMetrics(result);
+                return result;
+            }
+
+            hasSafePoint = true;
+            lastSafeT = t;
+
+        }
+
+        this._writePullInMetrics(result);
+        return result;
     }
 
     resolveGroundCollisionTarget(
@@ -376,6 +508,48 @@ export class HeroCameraCollisionSolver {
         }
 
         return true;
+    }
+
+    private _refinePullInSafeT(
+        mesh: MorphMesh,
+        focus: Vector3,
+        desiredCameraPos: Vector3,
+        lowStart: number,
+        highStart: number,
+        hitSlack: number,
+    ) {
+        let low = MathUtils.clamp(lowStart, 0, 1);
+        let high = MathUtils.clamp(highStart, low, 1);
+        for (let i = 0; i < this._confConst.collisionSolveIterations; i++) {
+            const mid = (low + high) * 0.5;
+            this._tmpCollisionPoint.lerpVectors(focus, desiredCameraPos, mid);
+            const boundary = this._sampleBoundary(mesh, this._tmpCollisionPoint, this._rayBoundary);
+            if (this._getPullInProbeDepth(boundary, this._tmpCollisionPoint) > hitSlack) {
+                high = mid;
+            } else {
+                low = mid;
+            }
+        }
+        return low;
+    }
+
+    private _writePullInMetrics(result: HeroCameraPullInResolveResult) {
+        this.metrics.ray_hit_t = Number(result.hitT.toFixed(4));
+        this.metrics.ray_safe_t = Number(result.safeT.toFixed(4));
+        this.metrics.ray_depth = Number(result.depth.toFixed(4));
+    }
+
+    private _getPullInProbeDepth(boundary: SurfaceBoundarySample, point: Vector3) {
+        const normal = boundary.field.normal;
+        if (normal.lengthSq() <= 0.000001) {
+            return boundary.depth;
+        }
+
+        const signedSurfaceDistance = this._tmpSurfaceDelta
+            .copy(point)
+            .sub(boundary.field.boundary_point)
+            .dot(normal) / Math.sqrt(normal.lengthSq());
+        return this.getCollisionMargin() - signedSurfaceDistance;
     }
 
     private _readNumber(value: unknown, fallback: number) {

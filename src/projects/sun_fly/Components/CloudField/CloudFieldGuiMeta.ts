@@ -1,4 +1,99 @@
-import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import type {
+    ConfigDescriptionItem,
+    DebugLegendItem,
+    MonitorListItem,
+} from "../../../../base/tweakpane/TweakpaneTools";
+import { CLOUD_FIELD_LOD_ZONE_COLORS } from "./CloudFieldLodZones";
+
+export const CLOUD_FIELD_GUI = {
+    folder: "CloudField",
+    accent: "#ad8cff",
+    chunkLayoutFolder: "Chunk Layout",
+    enabled: "enabled",
+    screenPass: "screen pass",
+    mode: "render mode",
+    quality: "quality",
+    renderScale: "render scale",
+    centerWindow: "center window",
+    lodDistance: "lod distance",
+    farDistance: "far distance",
+    dataWindow: "data window",
+    edgeFade: "edge fade",
+    mapPreview: "map preview",
+} as const;
+
+export const CLOUD_FIELD_CHUNK_LAYOUT_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "render budget",
+        desc: "Качество screen pass и масштаб рендера проекции CloudField.",
+    },
+    {
+        name: "spatial budget",
+        desc: "Окно world-чанков, центральная зона, LOD-дистанция камеры, дальняя граница и edge fade CloudField.",
+    },
+    {
+        name: "ownership",
+        desc: "Это canonical chunk-секция CloudField. В Chunks показывается тот же builder и config, а не отдельно поддерживаемый список.",
+    },
+];
+
+export const CLOUD_FIELD_LOD_LEGEND: DebugLegendItem[] = [
+    {
+        id: "cloud_lod_near",
+        label: "Near",
+        description: "Ближние cloud-сэмплы от активной игровой камеры: исходный шаг и полная доступная тень.",
+        color: CLOUD_FIELD_LOD_ZONE_COLORS.near,
+        shape: "volume",
+    },
+    {
+        id: "cloud_lod_mid",
+        label: "Mid",
+        description: "Средние cloud-сэмплы: увеличенный шаг raymarch и уменьшенная стоимость self-shadow.",
+        color: CLOUD_FIELD_LOD_ZONE_COLORS.mid,
+        shape: "volume",
+    },
+    {
+        id: "cloud_lod_far",
+        label: "Far",
+        description: "Дальние cloud-сэмплы до far distance: самый крупный шаг и минимальная тень.",
+        color: CLOUD_FIELD_LOD_ZONE_COLORS.far,
+        shape: "volume",
+    },
+];
+
+export const CLOUD_FIELD_LOD_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "experimental",
+        desc: "Включает отдельный экспериментальный Near/Mid/Far shader path только для world_clouds. При выключении CloudScreenPass выбирает исходный стабильный material без LOD-кода и без экспериментального debug tint.",
+    },
+    {
+        name: "near_end / mid_end / far distance",
+        desc: "Границы считаются от активной игровой камеры вдоль world-ray: near=[0, near_end), mid=[near_end, mid_end), far=[mid_end, screen far distance]. GUI хранит границы в World chunks, runtime monitor показывает world-units.",
+        legend: CLOUD_FIELD_LOD_LEGEND,
+    },
+    {
+        name: "mid_step / far_step",
+        desc: "Множители к текущему adaptive localStep: experimentalStep = stableLocalStep * zoneStepScale. Значение больше 1 уменьшает количество дальних raymarch-сэмплов, но может потерять тонкие формы.",
+        legend: [CLOUD_FIELD_LOD_LEGEND[1], CLOUD_FIELD_LOD_LEGEND[2]],
+    },
+    {
+        name: "mid_shadow / far_shadow",
+        desc: "Множители self-shadow: effectiveShadow = screen_shadow * zoneShadowScale. Ноль полностью пропускает дополнительный light-density sample в этой зоне.",
+        legend: [CLOUD_FIELD_LOD_LEGEND[1], CLOUD_FIELD_LOD_LEGEND[2]],
+    },
+    {
+        name: "D / debug-map adapter",
+        desc: "Header D окрашивает фактически накопленные cloud-сэмплы Near/Mid/Far. CloudFieldDebugMapAdapter отдельно отдаёт камеру, field-center, границы и те же color tokens, но сам не создаёт карту или render target.",
+        legend: CLOUD_FIELD_LOD_LEGEND,
+    },
+];
+
+export const CLOUD_FIELD_LOD_MONITORS: MonitorListItem[] = [
+    { key: "lod_experimental", label: "experimental" },
+    { key: "lod_near_world", label: "near world", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "lod_mid_world", label: "mid world", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "lod_far_world", label: "far world", format: (v: number) => Number(v || 0).toFixed(2) },
+];
 
 export const CLOUD_FIELD_ROOT_INFO: ConfigDescriptionItem[] = [
     {
@@ -6,8 +101,8 @@ export const CLOUD_FIELD_ROOT_INFO: ConfigDescriptionItem[] = [
         desc: "Включает runtime-слой туч. Активный путь — только Screen pass (main); старая carrier/soft-геометрия выключена.",
     },
     {
-        name: "screen pass",
-        desc: "Screen pass (main) — основной sky visual: camera/depth cloud shader в field-space. Soft layer убран из активного GUI, чтобы не смешивать визуальные пути.",
+        name: CLOUD_FIELD_GUI.screenPass,
+        desc: "Основной sky visual: camera/depth cloud shader в field-space. Его настройки находятся прямо в CloudField; лишней единственной подпапки Screen pass нет.",
     },
     {
         name: "legacy sky",
@@ -21,11 +116,11 @@ export const CLOUD_FIELD_ROOT_INFO: ConfigDescriptionItem[] = [
 
 export const CLOUD_FIELD_SCREEN_INFO: ConfigDescriptionItem[] = [
     {
-        name: "enabled / depth_ok",
+        name: `${CLOUD_FIELD_GUI.screenPass} / depth_ok`,
         desc: "Screen pass сначала получает color+depth сцены из composer, затем fullscreen shader марширует cloud slab только до scene depth. depth_ok=false означает, что pass graceful fallback-ом показывает исходную сцену без облаков.",
     },
     {
-        name: "mode",
+        name: CLOUD_FIELD_GUI.mode,
         desc: "world_clouds (source_world) - основной игровой режим: сцена видна, облака композитятся поверх по камере/depth. reference_1_1 (source_reference) - locked эталон ShaderToy fullscreen. Legacy source_clouds/flow/debug мигрируют в source_world.",
     },
     {
@@ -37,7 +132,7 @@ export const CLOUD_FIELD_SCREEN_INFO: ConfigDescriptionItem[] = [
         desc: "Только для source_world: mood - аналог ShaderToy mouse_y (настроение неба/солнца), exposure - яркость облаков, wind_dir - направление ветра в градусах (wind задаёт скорость).",
     },
     {
-        name: "quality / steps / scale",
+        name: `${CLOUD_FIELD_GUI.quality} / steps / ${CLOUD_FIELD_GUI.renderScale}`,
         desc: "Quality задаёт базовый budget source volume: low=48, medium=72, high=96. Scale снижает только cloud target, не общий canvas, поэтому картинка сцены не ломается.",
     },
     {
@@ -45,16 +140,16 @@ export const CLOUD_FIELD_SCREEN_INFO: ConfigDescriptionItem[] = [
         desc: "Cloud slab в world-space: bottom=altitude-height*0.5, top=altitude+height*0.5 относительно WorldField origin.y; height_soft делает верх/низ широкими, без ровной обрезанной границы.",
     },
     {
-        name: "far_chunks / window_chunks / edge_fade",
-        desc: "far_chunks измеряется в World chunks и переводится в world-units через chunkSize. window_chunks задаёт cloud window вокруг камеры и автоматически расширяется до far_chunks*2+1, чтобы не резать вид вперёд. edge_fade мягко гасит край окна.",
+        name: `${CLOUD_FIELD_GUI.farDistance} / ${CLOUD_FIELD_GUI.dataWindow} / ${CLOUD_FIELD_GUI.edgeFade}`,
+        desc: "Far distance измеряется в World chunks и переводится в world-units через chunkSize. Data window задаёт cloud window вокруг камеры и автоматически расширяется до far distance*2+1, чтобы не резать вид вперёд. Edge fade мягко гасит край окна.",
     },
     {
         name: "frequency / coverage / open_sky",
         desc: "Coverage задаёт плотность массива. open_sky вырезает крупные просветы; если background тёмный, просвет тоже будет тёмным.",
     },
     {
-        name: "detail / wind",
-        desc: "cloud_model переключает source density и signed_lod. Detail добавляет внутреннюю source-noise структуру. center_chunk_window держит полную детализацию около камеры, дальше detail мягче для стабильного горизонта.",
+        name: `detail / wind / ${CLOUD_FIELD_GUI.centerWindow}`,
+        desc: "cloud_model переключает source density и signed_lod. Detail добавляет внутреннюю source-noise структуру. Center window держит полную детализацию около камеры, дальше detail мягче для стабильного горизонта.",
     },
     {
         name: "mood / colors / fog",
@@ -133,55 +228,4 @@ export const CLOUD_FIELD_DEBUG_INFO: ConfigDescriptionItem[] = [
         name: "screen mode",
         desc: "Проверять нужно screen_mode, screen_scale, screen_steps, render size, depth_ok, cloud_ms и map_ms. map_ms растёт только при debug-preview rebuild, не от screen shader.",
     },
-];
-
-export const CLOUD_HERO_WAKE_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "enabled",
-        desc: "Главный выключатель wake-поля героя. Off сбрасывает текстуру следа, не запускает CPU decay/stamp и отдаёт screen pass strength=0.",
-    },
-    {
-        name: "strength",
-        desc: "Сила выреза следа: множитель плотности туч = 1 - wake * strength. При 1 плотность на оси следа режется полностью — иначе в полупрозрачной дымке тоннель неразличим. 0 выключает wake-поле целиком (CPU/GPU не тратятся).",
-    },
-    {
-        name: "radius",
-        desc: "Минимальный базовый радиус следа в world-единицах. Итоговый радиус = max(радиус героя, radius) * radius_k — физический размер птицы (~0.2) слишком мал для облаков с фичами 15-30 units, поэтому база задаётся здесь. Смотреть monitor radius_world.",
-    },
-    {
-        name: "radius_k",
-        desc: "Множитель радиуса: во сколько раз тоннель шире базы. Default 2.2 * 2.5 = 5.5 world (размер около чанка). Увеличивать, если след «зарастает» краями раймарша.",
-    },
-    {
-        name: "push",
-        desc: "«Расталкивание»: облачный узор выдавливается к краям тоннеля (domain warp по градиенту следа) — после пролёта видны раздвинутые тучи с валиками по бокам, а не просто дырка. 0 = только вырез. Цена: 4 доп. сэмпла маленькой текстуры, только пока след жив.",
-    },
-    {
-        name: "debug tint",
-        desc: "«Цветной дым» для проверки хвоста: текущий радиус вокруг героя не красится, чтобы было видно именно уже пройденный путь за спиной. Для текущего радиуса используй D-preview с кольцом.",
-    },
-    {
-        name: "close",
-        desc: "Время растворения следа, сек. Формула: fade = exp(-age / (close/3)) — след почти исчезает за close секунд. Управляет тем, как долго виден пройденный путь за спиной.",
-    },
-    {
-        name: "wind drift",
-        desc: "След хранится в cloud-anchored координатах: CPU вычитает ветровой дрейф time*wind*8*dir — тот же, что двигает облачный узор в шейдере. Поэтому вырез едет вместе с тучами, а не отстаёт от них.",
-    },
-    {
-        name: "vertical gate",
-        desc: "След пишется только когда герой внутри облачного слоя: vertical_k = 1 - smoothstep(height/4, height/2 + radius*2, |heroY - altitude|). Monitor vertical_k показывает 0 вне слоя, 1 в его центре.",
-    },
-    {
-        name: "D (header)",
-        desc: "World-preview: плоскость с wake-текстурой над облачным слоем (виден путь и его растворение, как у травы) + бирюзовое кольцо радиуса героя. При выключенном D ничего не создаётся и не обновляется.",
-    },
-];
-
-export const CLOUD_HERO_WAKE_MONITORS: MonitorListItem[] = [
-    { key: "radius_world", label: "radius_world", format: (v: number) => Number(v || 0).toFixed(2) },
-    { key: "vertical_k", label: "vertical_k", format: (v: number) => Number(v || 0).toFixed(2) },
-    { key: "stamping", label: "stamping", format: (v: number) => (v > 0.5 ? "yes" : "no") as any },
-    { key: "strength_max", label: "strength_max", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "strength_max", label: "fade graph", view: "graph", min: 0, max: 1 },
 ];

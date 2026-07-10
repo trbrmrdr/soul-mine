@@ -6,6 +6,7 @@ import {
     getIntroEaseCode,
 } from "./IntroLabConfig";
 import { IntroTargetSet, createSeededRandom, hashStringToInt } from "./IntroCharacterTargetSampler";
+import { INTRO_LAB_DEBUG_COLORS } from "./IntroLabDebugColors";
 
 const INTRO_MOTION_GLSL = `
 uniform float uT01;
@@ -520,7 +521,7 @@ export class IntroParticleMorphSystem extends THREE.Group {
         this._debugTargetsMaterial = new THREE.PointsMaterial({
             size: 0.035,
             sizeAttenuation: true,
-            color: 0x46ff9a,
+            color: INTRO_LAB_DEBUG_COLORS.targets,
             transparent: true,
             opacity: 0.85,
             depthWrite: false,
@@ -569,7 +570,7 @@ export class IntroParticleMorphSystem extends THREE.Group {
         this.add(dbg);
         this._debugTargets = dbg;
 
-        const bounds = new THREE.Box3Helper(targetSet.box.clone(), new THREE.Color(0x2f8fbf));
+        const bounds = new THREE.Box3Helper(targetSet.box.clone(), new THREE.Color(INTRO_LAB_DEBUG_COLORS.modelBounds));
         this.add(bounds);
         this._boundsHelper = bounds;
 
@@ -950,11 +951,11 @@ export class IntroParticleMorphSystem extends THREE.Group {
 
     private _ensurePhaseBoundsDebug() {
         if (!this._phaseBoundsStartHelper) {
-            this._phaseBoundsStartHelper = new THREE.Box3Helper(this._phaseBoundsStartBox, new THREE.Color(0x49a7ff));
+            this._phaseBoundsStartHelper = new THREE.Box3Helper(this._phaseBoundsStartBox, new THREE.Color(INTRO_LAB_DEBUG_COLORS.phaseStartBounds));
             this.add(this._phaseBoundsStartHelper);
         }
         if (!this._phaseBoundsEndHelper) {
-            this._phaseBoundsEndHelper = new THREE.Box3Helper(this._phaseBoundsEndBox, new THREE.Color(0xffe36a));
+            this._phaseBoundsEndHelper = new THREE.Box3Helper(this._phaseBoundsEndBox, new THREE.Color(INTRO_LAB_DEBUG_COLORS.phaseEndBounds));
             this.add(this._phaseBoundsEndHelper);
         }
     }

@@ -124,9 +124,35 @@
 - `WorldFieldDebugView`
   - визуализирует активное окно, центр, local bounds и preview texture
 
+## Единый GUI `Chunks`
+
+- `Chunks` — единый пульт пространственных и тяжёлых настроек, но не новый runtime.
+- Базовые `WorldField` параметры лежат прямо в корне без промежуточной папки `World`:
+  - `world data` (`enabled`)
+  - `base cell size` (`chunkSize`)
+  - `data window` (`ch_size`)
+  - `height samples/cell` (`chunkResolution`)
+- Сохранённые ключи не переименовываются: новые понятные имена являются GUI-labels и не ломают старые save.
+- `MorphMesh`, `Grass`, `CloudField` и `Field Debug` показывают дубликаты рабочих контролов, привязанные к тем же config-объектам и тем же save/rebuild callback. Копий конфигурации нет.
+- Названия контролов и accent-цвет владельца берутся из `*GuiMeta`, поэтому исходная группа и её представление в `Chunks` не могут независимо переименовать один параметр.
+- Цвет заголовка обозначает владельца настройки; будущие зелёный/жёлтый/красный обозначают Near/Mid/Far и не должны смешиваться с цветом владельца.
+- Кнопка `↗` связывает `Chunks` с исходной группой объекта в обе стороны. Навигация не меняет runtime-состояние.
+
+## Field Debug: что переиспользуется
+
+- `FieldDebugSystem` не является отброшенной второй чанковой системой: он читает `WorldField.activeChunks`, общий `chunkSize` и общий field-space.
+- Его `render_chunk_window`, `render_chunk_resolution`, `vector_chunk_window` и `render_chunk_padding` управляют только диагностическим изображением и никогда не становятся источником production LOD.
+- Полезные части, которые нужно сохранять и переиспользовать:
+  - `FieldDebugLayout` для привязки 3D debug-секторов к базовой сетке;
+  - pooled surface geometry из `FieldSurfaceLayerRenderer`;
+  - surface snapshots и sub-chunk/vector визуализация;
+  - focus/anchor overlays.
+- Общая 2D Chunk Debug Map позже получает adapter-ы от World/Morph/Grass/Cloud и может читать snapshots Field Debug, но не должна зависеть от того, включён ли его 3D render.
+- Production-система не должна брать данные из debug mesh: направление только `WorldField/config/runtime -> debug adapter`, не наоборот.
+
 ## Debug и производительность
 
-- У chunk-системы есть отдельный GUI-раздел `World chunks`.
+- У chunk-системы есть единый GUI-раздел `Chunks`.
 - Конфиг хранит:
   - `enabled`
   - `ch_size`
@@ -169,11 +195,15 @@
 - Единственная реальная связь `SkyBox` с миром идёт не через chunk-data, а через чтение движения мира из `MorphMesh` / `WorldField`, и только если включён `followHero`.
 - Если дальше работа идёт только по небу, основную terrain-часть можно считать отдельным завершённым модулем с точками входа `WorldField`, `MorphMesh` и `WorldFieldDebugView`.
 
-## Visual runtime (2026-07)
+## Видимость visual-слоёв (2026-07)
 
-Поверх WorldField появился read-only слой видимости `Components/WorldField/VisualChunkRuntime.ts`:
-frustum-видимость по честным Y-bounds чанков, LOD-кольца, fade с hysteresis и
-детерминированные per-chunk seeds (`VisualChunkRuntime.hashChunkSeed` — явный seed,
-которого раньше в chunk-системе не было). WorldField остаётся camera-independent
-data core; камера попадает в визуальные слои только через runtime.
-Правила для новых визуальных слоёв: `VISUAL_RUNTIME_RULES.md`.
+Отдельного visual streaming-runtime поверх `WorldField` нет. `WorldField` остаётся
+camera-independent источником chunk-space и данных мира. Постоянные visual-сетки
+вроде травы используют фактическую render-камеру только для frustum culling;
+поверхность MorphMesh полагается на нативный per-mesh culling Three.js. Полёт мира
+не должен создавать, удалять или пересаживать render-чанки.
+
+Будущая Near/Mid/Far схема остаётся общей по контракту и цветам, но не обязана
+иметь одинаковый физический размер клетки для каждого потребителя. Morph/Grass/
+Cloud используют целые множители `base cell size`; оптимальные множители и три
+зоны вводятся отдельными проверяемыми этапами, а не одной общей streaming-группой.

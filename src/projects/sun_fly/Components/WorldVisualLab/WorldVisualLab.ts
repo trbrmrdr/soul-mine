@@ -30,7 +30,7 @@ import { FolderApi } from "tweakpane";
 import { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils";
 
-import { addConfigDebugToggle, addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
 import { normalizeChSize } from "../../config";
@@ -52,7 +52,9 @@ import {
     WORLD_VISUAL_LAB_ROOT_INFO,
     WORLD_VISUAL_LAB_SPACE_INFO,
     WORLD_VISUAL_LAB_TREE_INFO,
+    WORLD_VISUAL_LAB_DEBUG_LEGEND,
 } from "./WorldVisualLabGuiMeta";
+import { WORLD_VISUAL_LAB_DEBUG_COLORS } from "./WorldVisualLabDebugColors";
 
 const CONFIG_KEY = "world_visual_lab_config";
 
@@ -206,12 +208,27 @@ export class WorldVisualLab extends Group {
             key: "debug",
             title: "D",
             tooltip: "World Visual Lab debug helpers",
+            legend: WORLD_VISUAL_LAB_DEBUG_LEGEND,
             onChange: () => onChange(),
+        });
+        addConfigResetButton({
+            folder,
+            target: this.config as unknown as Record<string, any>,
+            getDefaults: () => createWorldVisualLabConfig() as unknown as Record<string, any>,
+            tooltip: "Reset World Visual Lab",
+            onReset: () => onChange(true),
         });
 
         const spaceFolder = folder.addFolder({ title: "Flow", expanded: false });
         spaceFolder.addInput(this.config.space, "follow_flow", { label: "follow_flow" }).on("change", () => onChange());
         addConfigDescriptionList({ folder: spaceFolder, expanded: false, items: WORLD_VISUAL_LAB_SPACE_INFO });
+        addConfigResetButton({
+            folder: spaceFolder,
+            target: this.config.space as unknown as Record<string, any>,
+            getDefaults: () => createWorldVisualLabConfig().space as unknown as Record<string, any>,
+            tooltip: "Reset World Visual Flow",
+            onReset: () => onChange(),
+        });
 
         // Legacy visual lab: активный игровой слой неба — Cloud field Screen pass.
         const cloudFolder = folder.addFolder({ title: "Cloud anchors (legacy)", expanded: false });
@@ -238,6 +255,13 @@ export class WorldVisualLab extends Group {
         cloudFolder.addInput(this.config.clouds, "shadow", { min: 0, max: 2, step: 0.01 }).on("change", () => onChange());
         cloudFolder.addInput(this.config.clouds, "edge_softness", { label: "edge", min: 0.001, max: 1, step: 0.001 }).on("change", () => onChange());
         addConfigDescriptionList({ folder: cloudFolder, expanded: false, items: WORLD_VISUAL_LAB_CLOUD_INFO });
+        addConfigResetButton({
+            folder: cloudFolder,
+            target: this.config.clouds as unknown as Record<string, any>,
+            getDefaults: () => createWorldVisualLabConfig().clouds as unknown as Record<string, any>,
+            tooltip: "Reset Cloud anchors legacy",
+            onReset: () => onChange(true),
+        });
 
         const dustFolder = folder.addFolder({ title: "Float dust", expanded: false });
         dustFolder.addInput(this.config.dust, "enabled", { label: "enable" }).on("change", () => onChange(true));
@@ -259,6 +283,13 @@ export class WorldVisualLab extends Group {
         dustFolder.addInput(this.config.dust, "near_size", { label: "near_sz", min: 0, max: 10, step: 0.01 }).on("change", () => onChange());
         dustFolder.addInput(this.config.dust, "ion_size", { label: "ion_sz", min: 0, max: 10, step: 0.01 }).on("change", () => onChange());
         addConfigDescriptionList({ folder: dustFolder, expanded: false, items: WORLD_VISUAL_LAB_DUST_INFO });
+        addConfigResetButton({
+            folder: dustFolder,
+            target: this.config.dust as unknown as Record<string, any>,
+            getDefaults: () => createWorldVisualLabConfig().dust as unknown as Record<string, any>,
+            tooltip: "Reset Float dust",
+            onReset: () => onChange(true),
+        });
 
         const jellyfishFolder = folder.addFolder({ title: "Jellyfish", expanded: false });
         jellyfishFolder.addInput(this.config.jellyfish, "enabled", { label: "enable" }).on("change", () => onChange(true));
@@ -280,6 +311,13 @@ export class WorldVisualLab extends Group {
         jellyfishFolder.addInput(this.config.jellyfish, "depth_write", { label: "depth_w" }).on("change", () => onChange());
         jellyfishFolder.addInput(this.config.jellyfish, "physical_glass", { label: "glass" }).on("change", () => onChange(true));
         addConfigDescriptionList({ folder: jellyfishFolder, expanded: false, items: WORLD_VISUAL_LAB_JELLYFISH_INFO });
+        addConfigResetButton({
+            folder: jellyfishFolder,
+            target: this.config.jellyfish as unknown as Record<string, any>,
+            getDefaults: () => createWorldVisualLabConfig().jellyfish as unknown as Record<string, any>,
+            tooltip: "Reset Jellyfish",
+            onReset: () => onChange(true),
+        });
 
         const treeFolder = folder.addFolder({ title: "Trees", expanded: false });
         treeFolder.addInput(this.config.trees, "enabled", { label: "enable" }).on("change", () => onChange(true));
@@ -290,6 +328,13 @@ export class WorldVisualLab extends Group {
         treeFolder.addInput(this.config.trees, "scale", { min: 0, max: 5.0, step: 0.0001 }).on("change", () => onChange());
         treeFolder.addInput(this.config.trees, "root_offset", { label: "root_y", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
         addConfigDescriptionList({ folder: treeFolder, expanded: false, items: WORLD_VISUAL_LAB_TREE_INFO });
+        addConfigResetButton({
+            folder: treeFolder,
+            target: this.config.trees as unknown as Record<string, any>,
+            getDefaults: () => createWorldVisualLabConfig().trees as unknown as Record<string, any>,
+            tooltip: "Reset Trees",
+            onReset: () => onChange(true),
+        });
 
         return folder;
     }
@@ -937,7 +982,7 @@ export class WorldVisualLab extends Group {
         );
 
         if (!this._boundsHelper) {
-            this._boundsHelper = new Box3Helper(box, "#88d9ff");
+            this._boundsHelper = new Box3Helper(box, WORLD_VISUAL_LAB_DEBUG_COLORS.bounds);
             this._boundsHelper.name = "world_visual_lab_bounds";
             this.add(this._boundsHelper);
         } else {

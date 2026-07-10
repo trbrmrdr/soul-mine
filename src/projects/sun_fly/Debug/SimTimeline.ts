@@ -1,4 +1,4 @@
-import { addConfigDescriptionList } from "../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigResetButton } from "../../../base/tweakpane/TweakpaneTools";
 import { TimelinePlayerUI } from "../../../base/tweakpane/TimelinePlayerUI";
 
 export type SimTimelineConfig = {
@@ -28,6 +28,7 @@ type SimTimelineGUIParams = {
     canvasParent: HTMLElement | null;
     onSaveConfig: () => void;
     getGuiExpanded: () => boolean;
+    getDefaults?: () => SimTimelineConfig;
 };
 
 export class SimTimeline {
@@ -77,6 +78,7 @@ export class SimTimeline {
         canvasParent,
         onSaveConfig,
         getGuiExpanded,
+        getDefaults,
     }: SimTimelineGUIParams) {
         if (!gui || this._timelineFolder) return;
 
@@ -158,6 +160,18 @@ export class SimTimeline {
                 },
             ],
         });
+        if (getDefaults) {
+            addConfigResetButton({
+                folder: timelineFolder,
+                target: this._config as unknown as Record<string, any>,
+                getDefaults: () => getDefaults() as unknown as Record<string, any>,
+                tooltip: "Reset Timeline",
+                onReset: () => {
+                    this._saveConfig();
+                    this._syncTimelinePlayerVisibility();
+                },
+            });
+        }
 
         if (!this._timelinePlayer && canvasParent) {
             this._timelinePlayer = new TimelinePlayerUI(this._config, {

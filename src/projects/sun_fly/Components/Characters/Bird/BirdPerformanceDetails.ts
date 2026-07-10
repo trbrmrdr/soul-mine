@@ -278,6 +278,16 @@ export class BirdPerformanceDetails {
             this.refresh(true);
             options.gui?.refresh?.();
         };
+        addConfigResetButton({
+            folder,
+            target: this.config as unknown as Record<string, any>,
+            getDefaults: () => this._copyDefaultConfig(),
+            tooltip: "Reset Bird Performance Details",
+            onReset: () => {
+                this.refresh(true);
+                options.gui?.refresh?.();
+            },
+        });
 
         folder.addInput(this.config, "preset", {
             label: "preset",
@@ -551,6 +561,22 @@ export class BirdPerformanceDetails {
             title: "Beak",
             expanded: true,
         });
+        addConfigResetButton({
+            folder: beakFolder,
+            target: this.config.hardParts as unknown as Record<string, any>,
+            getDefaults: () => {
+                const defaults = this._copyDefaultConfig().hardParts;
+                return {
+                    beak: defaults.beak,
+                    beakRoughness: defaults.beakRoughness,
+                    beakSpecular: defaults.beakSpecular,
+                    beakEnv: defaults.beakEnv,
+                    beakClearcoat: defaults.beakClearcoat,
+                };
+            },
+            tooltip: "Reset Beak defaults",
+            onReset: resetGroupAndRefresh,
+        });
         beakFolder.addInput(this.config.hardParts, "beak", { label: "beak" }).on("change", saveAndRefresh);
         beakFolder.addInput(this.config.hardParts, "beakRoughness", {
             label: "rough",
@@ -581,6 +607,21 @@ export class BirdPerformanceDetails {
             title: "Legs",
             expanded: true,
         });
+        addConfigResetButton({
+            folder: legsFolder,
+            target: this.config.hardParts as unknown as Record<string, any>,
+            getDefaults: () => {
+                const defaults = this._copyDefaultConfig().hardParts;
+                return {
+                    legs: defaults.legs,
+                    legRoughness: defaults.legRoughness,
+                    legSpecular: defaults.legSpecular,
+                    legEnv: defaults.legEnv,
+                };
+            },
+            tooltip: "Reset Legs defaults",
+            onReset: resetGroupAndRefresh,
+        });
         legsFolder.addInput(this.config.hardParts, "legs", { label: "legs" }).on("change", saveAndRefresh);
         legsFolder.addInput(this.config.hardParts, "legRoughness", {
             label: "rough",
@@ -604,6 +645,21 @@ export class BirdPerformanceDetails {
         const tongueFolder = hardPartsFolder.addFolder({
             title: "Tongue",
             expanded: false,
+        });
+        addConfigResetButton({
+            folder: tongueFolder,
+            target: this.config.hardParts as unknown as Record<string, any>,
+            getDefaults: () => {
+                const defaults = this._copyDefaultConfig().hardParts;
+                return {
+                    tongue: defaults.tongue,
+                    tongueRoughness: defaults.tongueRoughness,
+                    tongueSpecular: defaults.tongueSpecular,
+                    tongueEnv: defaults.tongueEnv,
+                };
+            },
+            tooltip: "Reset Tongue defaults",
+            onReset: resetGroupAndRefresh,
         });
         tongueFolder.addInput(this.config.hardParts, "tongue", { label: "tongue" }).on("change", saveAndRefresh);
         tongueFolder.addInput(this.config.hardParts, "tongueRoughness", {

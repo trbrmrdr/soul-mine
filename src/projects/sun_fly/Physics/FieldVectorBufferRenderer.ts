@@ -12,6 +12,7 @@ import {
 
 import options from "../options";
 import { FieldDebugLayoutState } from "./FieldDebugLayout";
+import { FIELD_DEBUG_COLORS } from "./FieldDebugColors";
 import { FieldFocusVectorHistoryEntry } from "./FieldFocusHistoryVolume";
 import { FieldNodeSample, FieldNodeVolume } from "./FieldNodeVolume";
 import { HeroMotionDebugVector } from "../Components/Hero/HeroMotionTypes";
@@ -47,18 +48,18 @@ export type FieldVectorBufferConfig = {
     hero_vectors: HeroMotionDebugVector[];
 };
 
-const _outsideColor = new Color("#4cc9f0");
-const _insideColor = new Color("#ff8a65");
-const _surfaceColor = new Color("#fff3b0");
+const _outsideColor = new Color(FIELD_DEBUG_COLORS.nodeOutside);
+const _insideColor = new Color(FIELD_DEBUG_COLORS.nodeInside);
+const _surfaceColor = new Color(FIELD_DEBUG_COLORS.nodeSurface);
 const _nodeColor = new Color();
-const _fieldWeightColor = new Color("#00ffd5");
-const _colorGravity = new Color("#ff5c5c");
-const _colorFlow = new Color("#b744ff");
-const _colorHold = new Color("#facc15");
-const _colorDrag = new Color("#ff79c6");
-const _colorBoundary = new Color("#ffd166");
-const _colorSlope = new Color("#70e000");
-const _colorTotal = new Color("#ffffff");
+const _fieldWeightColor = new Color(FIELD_DEBUG_COLORS.fieldWeight);
+const _colorGravity = new Color(FIELD_DEBUG_COLORS.gravity);
+const _colorFlow = new Color(FIELD_DEBUG_COLORS.flow);
+const _colorHold = new Color(FIELD_DEBUG_COLORS.hold);
+const _colorDrag = new Color(FIELD_DEBUG_COLORS.drag);
+const _colorBoundary = new Color(FIELD_DEBUG_COLORS.boundary);
+const _colorSlope = new Color(FIELD_DEBUG_COLORS.slope);
+const _colorTotal = new Color(FIELD_DEBUG_COLORS.total);
 const _tintedColor = new Color();
 
 type SectorFieldSummary = {
@@ -84,7 +85,7 @@ export class FieldVectorBufferRenderer extends Group {
     private readonly _bounds = new LineSegments(
         this._boundsGeometry,
         new LineBasicMaterial({
-            color: "#2fd0ff",
+            color: FIELD_DEBUG_COLORS.chunkBounds,
             transparent: true,
             opacity: 0.75,
             depthTest: false,
@@ -114,7 +115,7 @@ export class FieldVectorBufferRenderer extends Group {
     private readonly _focusBounds = new LineSegments(
         this._focusGeometry,
         new LineBasicMaterial({
-            color: "#ffffff",
+            color: FIELD_DEBUG_COLORS.focusBounds,
             transparent: true,
             opacity: 0.95,
             depthTest: false,
@@ -373,9 +374,9 @@ export class FieldVectorBufferRenderer extends Group {
         const y = layout.center_local_y;
         const z = layout.center_field_z;
 
-        this._pushColoredLine(positions, colors, x - axisLen, y, z, x + axisLen, y, z, new Color("#ff5555"));
-        this._pushColoredLine(positions, colors, x, y - axisLen, z, x, y + axisLen, z, new Color("#55ff88"));
-        this._pushColoredLine(positions, colors, x, y, z - axisLen, x, y, z + axisLen, new Color("#55aaff"));
+        this._pushColoredLine(positions, colors, x - axisLen, y, z, x + axisLen, y, z, new Color(FIELD_DEBUG_COLORS.axisX));
+        this._pushColoredLine(positions, colors, x, y - axisLen, z, x, y + axisLen, z, new Color(FIELD_DEBUG_COLORS.axisY));
+        this._pushColoredLine(positions, colors, x, y, z - axisLen, x, y, z + axisLen, new Color(FIELD_DEBUG_COLORS.axisZ));
 
         this._axesGeometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
         this._axesGeometry.setAttribute("color", new Float32BufferAttribute(colors, 3));

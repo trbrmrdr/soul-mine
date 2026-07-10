@@ -20,6 +20,7 @@ import {
 import { vec3ToVec2 } from "../../../../helper/ThreeHelper";
 import { easeInSine, normalizePercent } from "../../../../helper/Easing";
 import { options } from "../../options";
+import { HERO_LIGHT_PALETTES } from "./HeroDebugColors";
 
 export type HeroInputPulseState = {
     takeoffPressId: number;
@@ -39,26 +40,25 @@ export type HeroExternalInputState = {
     jumpPressed?: boolean;
 };
 
-export class BaseHero extends Group {
-    canvas: HTMLElement;
-    camera: PerspectiveCamera;
-
-    lightColors = [
-        ["#D563FF", "#9B5AE8", "#639AFF", "#9B5AE8", "639AFF", "#5A67E8"],
-        ["#FF0000", "#EB7236", "#FF250D", "#FFE930", "FF250D", "#EB7236"],
-        ["#5EC5FF", "#1FBEFF", "#2C53FF", "#A1FF3B", "1FBEFF", "#A1FF3B"],
-        ["#a0371f", "#6c0b8c", "#E80CCE", "#CC0DFF", "FF0061", "#E80CCE"]
-    ];
-
-    light_group: Group | null = null;
-    light_group_help: Group | null = null;
-    light_param = {
+export function createHeroLightDefaults() {
+    return {
         enable: false,
         plane: new Vector3(10, 5, 10),
         col: 3,
         colI: 2.6,
-        colD: 0
+        colD: 0,
     };
+}
+
+export class BaseHero extends Group {
+    canvas: HTMLElement;
+    camera: PerspectiveCamera;
+
+    lightColors = HERO_LIGHT_PALETTES;
+
+    light_group: Group | null = null;
+    light_group_help: Group | null = null;
+    light_param = createHeroLightDefaults();
 
     protected _keys: string[] = [];
     hasShift = false;
