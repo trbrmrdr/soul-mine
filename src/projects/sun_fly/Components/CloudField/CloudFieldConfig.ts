@@ -1,8 +1,8 @@
 import {
-    CloudFieldLodZonesConfig,
-    createCloudFieldLodZonesConfig,
-    normalizeCloudFieldLodZonesConfig,
-} from "./CloudFieldLodZones";
+    CloudFieldStateConfig,
+    createCloudFieldStateConfig,
+    normalizeCloudFieldStateConfig,
+} from "./CloudFieldStateConfig";
 
 export type CloudFieldVolumeQuality = "low" | "medium" | "high";
 export type CloudFieldScreenMode = "source_reference" | "source_world";
@@ -49,7 +49,7 @@ export type CloudFieldConfig = {
     screen_sun_glow: number;
     screen_sun_flare: number;
     screen_debug_view: CloudFieldScreenDebugView;
-    experimental_lod: CloudFieldLodZonesConfig;
+    state_field: CloudFieldStateConfig;
     // Reference lock: параметры только для source_reference, аналог ShaderToy input
     // (iMouse.x/y + time scale/pause). Дефолты воспроизводят эталонный вид 1:1.
     ref_mouse_x: number;
@@ -139,7 +139,7 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         screen_sun_glow: 1,
         screen_sun_flare: 0.85,
         screen_debug_view: "final" as CloudFieldScreenDebugView,
-        experimental_lod: createCloudFieldLodZonesConfig(),
+        state_field: createCloudFieldStateConfig(),
         ref_mouse_x: 0,
         ref_mouse_y: 0.58,
         ref_time_scale: 1,
@@ -303,10 +303,8 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     config.screen_steps = CLOUD_FIELD_SCREEN_QUALITY_STEPS[config.screen_quality];
     config.screen_far = clamp(readNumber(config.screen_far, defaults.screen_far), 10, 400);
     config.screen_far_chunks = clamp(Math.floor(readNumber(config.screen_far_chunks, config.screen_far / 5)), 2, CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX);
-    config.experimental_lod = normalizeCloudFieldLodZonesConfig(
-        (config as any).experimental_lod,
-        config.screen_far_chunks,
-    );
+    config.state_field = normalizeCloudFieldStateConfig((config as any).state_field);
+    delete (config as any).experimental_lod;
     config.screen_warp = clamp(readNumber(config.screen_warp, defaults.screen_warp), 0, 3);
     config.screen_detail = clamp(readNumber(config.screen_detail, defaults.screen_detail), 0, 2);
     config.screen_density_model = config.screen_density_model === "signed_lod" ? "signed_lod" : "source";

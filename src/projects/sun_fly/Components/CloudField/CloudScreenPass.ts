@@ -19,12 +19,8 @@ import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass";
 
 import { WorldField } from "../WorldField/WorldField";
 import { CloudFieldConfig, CloudFieldScreenMode } from "./CloudFieldConfig";
-import { CloudFieldDebugMapAdapter } from "./CloudFieldDebugMapAdapter";
-import { createCloudFieldExperimentalLodFragment } from "./CloudFieldExperimentalLodShader";
-import {
-    CLOUD_FIELD_LOD_ZONE_COLORS,
-    resolveCloudFieldLodZones,
-} from "./CloudFieldLodZones";
+import { CloudFieldState } from "./CloudFieldState";
+import { createCloudFieldStateFragment } from "./CloudFieldStateShader";
 
 const CLOUD_SOURCE_NOISE_URL = "/assets/noise/source-cloud-noise-256.png";
 const CLOUD_SOURCE_DITHER_URL = "/assets/noise/source-cloud-dither-1024.png";
@@ -801,9 +797,9 @@ const MARCH_FRAGMENT = `
     }
 `;
 
-// Stable MARCH_FRAGMENT выше не изменяется. Experimental shader собирается
-// отдельно и выбирается только при explicit experimental_lod.enabled.
-const EXPERIMENTAL_LOD_MARCH_FRAGMENT = createCloudFieldExperimentalLodFragment(MARCH_FRAGMENT);
+// Stable MARCH_FRAGMENT выше не изменяется. State Field shader собирается
+// отдельно и выбирается только при explicit state_field.enabled.
+const STATE_FIELD_MARCH_FRAGMENT = createCloudFieldStateFragment(MARCH_FRAGMENT);
 
 const COMPOSITE_VERTEX = MARCH_VERTEX;
 
@@ -839,13 +835,19 @@ export class CloudScreenPass extends Pass {
     activeSteps = 72;
     activeScale = 0.5;
     activeMode: CloudFieldScreenMode = "source_world";
-    readonly debugMapAdapter = new CloudFieldDebugMapAdapter();
+    stateEnabled = false;
+    stateResolution = 0;
+    stateWorldSize = 0;
+    stateUpdates = 0;
+    stateUpdateMs = 0;
+    stateMemoryKiB = 0;
 
     private readonly _cloudTarget: WebGLRenderTarget;
     private readonly _marchMaterial: ShaderMaterial;
     private _experimentalMarchMaterial: ShaderMaterial | null = null;
     private _experimentalMarchQuad: FullScreenQuad | null = null;
-    private _experimentalLodActive = false;
+    private _stateFieldActive = false;
+    private _stateField: CloudFieldState | null = null;
     private readonly _compositeMaterial: ShaderMaterial;
     private readonly _marchQuad: FullScreenQuad;
     private readonly _compositeQuad: FullScreenQuad;
@@ -862,6 +864,8 @@ export class CloudScreenPass extends Pass {
     private readonly _cameraWorldInverse = new Matrix4();
     private readonly _sunProjectedPoint = new Vector3();
     private readonly _sunViewDir = new Vector3();
+    private readonly _stateHeroField = new Vector2();
+    private readonly _stateWindDirection = new Vector2(1, 0);
 
     constructor() {
         super();
@@ -919,18 +923,13 @@ export class CloudScreenPass extends Pass {
                 uDitherStrength: { value: 0.35 },
                 uEdgeFix: { value: 0.18 },
                 uDebugView: { value: 0 },
-                // Stable shader игнорирует эти uniforms. Experimental material
+                // Stable shader игнорирует эти uniforms. State Field material
                 // разделяет тот же uniform-object и создаётся лениво.
-                uExpNearEnd: { value: 40 },
-                uExpMidEnd: { value: 80 },
-                uExpMidStepScale: { value: 1.35 },
-                uExpFarStepScale: { value: 1.9 },
-                uExpMidShadowScale: { value: 0.45 },
-                uExpFarShadowScale: { value: 0 },
-                uExpDebug: { value: 0 },
-                uExpNearColor: { value: new Color(CLOUD_FIELD_LOD_ZONE_COLORS.near) },
-                uExpMidColor: { value: new Color(CLOUD_FIELD_LOD_ZONE_COLORS.mid) },
-                uExpFarColor: { value: new Color(CLOUD_FIELD_LOD_ZONE_COLORS.far) },
+                uStateTexture: { value: null },
+                uStateCenter: { value: new Vector2() },
+                uStateWorldSize: { value: 1 },
+                uStateDebugView: { value: 0 },
+                uStateTurbulence: { value: 0 },
                 uMood: { value: 0.58 },
                 uExposure: { value: 1 },
                 uWindDir: { value: new Vector2(0.8387, -0.5446) },
@@ -981,7 +980,6 @@ export class CloudScreenPass extends Pass {
     syncCamera(camera: Camera) {
         this._lastCamera = camera;
         camera.updateMatrixWorld();
-        this.debugMapAdapter.syncCamera(camera);
         this._cameraWorldInverse.copy(camera.matrixWorld).invert();
         const u = this._marchMaterial.uniforms;
         (u.uInvProj.value as Matrix4).copy((camera as any).projectionMatrixInverse);
@@ -997,6 +995,7 @@ export class CloudScreenPass extends Pass {
         time: number,
         fogColor: string,
         fieldShift: Vector3,
+        heroWorldPosition: Vector3 | null = null,
     ) {
         this.activeScale = config.screen_scale;
         this.activeSteps = config.screen_steps;
@@ -1006,36 +1005,17 @@ export class CloudScreenPass extends Pass {
         const chunkSize = Math.max(0.25, Number(worldField.chunkConfig.chunkSize) || 1);
         const cameraPos = u.uCamPos.value as Vector3;
         worldField.worldToFieldXZ(cameraPos.x, cameraPos.z, this._windowCenter);
-        const resolvedLod = resolveCloudFieldLodZones(
-            config.experimental_lod,
-            chunkSize,
-            config.screen_far_chunks,
-        );
-        this._experimentalLodActive = this.enabled
+        this._stateFieldActive = this.enabled
             && config.screen_mode === "source_world"
-            && config.experimental_lod.enabled;
-        if (!this._experimentalLodActive) {
-            this._disposeExperimentalMarchResources();
+            && config.state_field.enabled;
+        if (!this._stateFieldActive) {
+            this._disposeStateFieldResources();
         }
-        this.debugMapAdapter.syncFieldState({
-            screenEnabled: this.enabled,
-            screenMode: config.screen_mode,
-            lodConfig: config.experimental_lod,
-            chunkSize,
-            farChunks: config.screen_far_chunks,
-            fieldCenter: this._windowCenter,
-        });
-        u.uExpNearEnd.value = resolvedLod.zones[0].end_distance;
-        u.uExpMidEnd.value = resolvedLod.zones[1].end_distance;
-        u.uExpMidStepScale.value = config.experimental_lod.mid_step_scale;
-        u.uExpFarStepScale.value = config.experimental_lod.far_step_scale;
-        u.uExpMidShadowScale.value = config.experimental_lod.mid_shadow_scale;
-        u.uExpFarShadowScale.value = config.experimental_lod.far_shadow_scale;
-        u.uExpDebug.value = config.experimental_lod.debug_enabled ? 1 : 0;
         if (!this.enabled) {
             this.depthOk = false;
             this.cloudMs = 0;
             this._lastSyncTime = null;
+            this._disposeStateFieldResources();
             return;
         }
 
@@ -1088,7 +1068,52 @@ export class CloudScreenPass extends Pass {
         u.uMood.value = config.screen_mood;
         u.uExposure.value = config.screen_exposure;
         const windRad = (config.screen_wind_dir * Math.PI) / 180;
-        (u.uWindDir.value as Vector2).set(Math.cos(windRad), Math.sin(windRad));
+        this._stateWindDirection.set(Math.cos(windRad), Math.sin(windRad));
+        (u.uWindDir.value as Vector2).copy(this._stateWindDirection);
+        if (this._stateFieldActive) {
+            const stateField = this._ensureStateField();
+            const stateCenter = heroWorldPosition
+                ? worldField.worldToFieldPosition(heroWorldPosition, this._stateHeroField)
+                : this._stateHeroField.copy(this._windowCenter);
+            const cloudBottom = Number(u.uBottom.value);
+            const cloudTop = Number(u.uTop.value);
+            const wakeRadius = Math.max(0.25, config.state_field.wake_radius);
+            const heroY = heroWorldPosition?.y ?? cloudBottom - wakeRadius * 2;
+            const verticalInside = Math.min(heroY - cloudBottom, cloudTop - heroY);
+            const heroActive = heroWorldPosition
+                ? Math.min(1, Math.max(0, (verticalInside + wakeRadius) / wakeRadius))
+                : 0;
+            const stateWorldSize = Math.max(
+                chunkSize * 3,
+                Math.max(config.chunk_window, config.screen_far_chunks * 2 + 3) * chunkSize,
+            );
+            stateField.sync({
+                config: config.state_field,
+                time,
+                centerField: stateCenter,
+                worldSize: stateWorldSize,
+                heroField: this._stateHeroField,
+                heroActive,
+                windDirection: this._stateWindDirection,
+                windSpeed: config.screen_wind,
+                frequency: config.frequency,
+                coverage: config.coverage,
+                openSky: config.screen_open_sky,
+                seed: config.seed,
+            });
+            (u.uStateCenter.value as Vector2).copy(stateCenter);
+            u.uStateWorldSize.value = stateWorldSize;
+            u.uStateDebugView.value = config.state_field.debug_view === "coverage"
+                ? 1
+                : config.state_field.debug_view === "wake"
+                    ? 2
+                    : config.state_field.debug_view === "turbulence"
+                        ? 3
+                        : 0;
+            u.uStateTurbulence.value = config.state_field.wake_turbulence;
+            this.stateEnabled = true;
+            this.stateWorldSize = stateWorldSize;
+        }
         const sunElevationRad = (config.screen_sun_elevation * Math.PI) / 180;
         const sunAzimuthRad = (config.screen_sun_azimuth * Math.PI) / 180;
         const sunH = Math.cos(sunElevationRad);
@@ -1134,8 +1159,20 @@ export class CloudScreenPass extends Pass {
         const shouldRenderCloud = !!depthTexture || isReferenceMode;
 
         if (shouldRenderCloud) {
+            if (this._stateFieldActive && !isReferenceMode) {
+                const stateField = this._ensureStateField();
+                const stateTexture = stateField.update(renderer);
+                this._marchMaterial.uniforms.uStateTexture.value = stateTexture;
+                this.stateResolution = stateField.resolution;
+                this.stateWorldSize = stateField.worldSize;
+                this.stateUpdates = stateField.updateCount;
+                this.stateUpdateMs = stateField.updateMs;
+                this.stateMemoryKiB = stateField.memoryKiB;
+            }
             // 1. March облаков в уменьшенный RT.
-            const useExperimental = this._experimentalLodActive && !isReferenceMode;
+            const useExperimental = this._stateFieldActive
+                && !isReferenceMode
+                && !!this._marchMaterial.uniforms.uStateTexture.value;
             const marchMaterial = useExperimental
                 ? this._ensureExperimentalMarchResources().material
                 : this._marchMaterial;
@@ -1162,7 +1199,7 @@ export class CloudScreenPass extends Pass {
         this._cloudTarget.dispose();
         this._noiseTexture.dispose();
         this._ditherTexture.dispose();
-        this._disposeExperimentalMarchResources();
+        this._disposeStateFieldResources();
         this._marchMaterial.dispose();
         this._compositeMaterial.dispose();
         this._marchQuad.dispose();
@@ -1183,7 +1220,7 @@ export class CloudScreenPass extends Pass {
                 // остаётся одним, а выключение experiment просто выбирает stable quad.
                 uniforms: this._marchMaterial.uniforms,
                 vertexShader: MARCH_VERTEX,
-                fragmentShader: EXPERIMENTAL_LOD_MARCH_FRAGMENT,
+                fragmentShader: STATE_FIELD_MARCH_FRAGMENT,
                 blending: NoBlending,
                 depthTest: false,
                 depthWrite: false,
@@ -1201,5 +1238,25 @@ export class CloudScreenPass extends Pass {
         this._experimentalMarchQuad?.dispose();
         this._experimentalMarchMaterial = null;
         this._experimentalMarchQuad = null;
+    }
+
+    private _ensureStateField() {
+        if (!this._stateField) {
+            this._stateField = new CloudFieldState();
+        }
+        return this._stateField;
+    }
+
+    private _disposeStateFieldResources() {
+        this._disposeExperimentalMarchResources();
+        this._stateField?.dispose();
+        this._stateField = null;
+        this._marchMaterial.uniforms.uStateTexture.value = null;
+        this.stateEnabled = false;
+        this.stateResolution = 0;
+        this.stateWorldSize = 0;
+        this.stateUpdates = 0;
+        this.stateUpdateMs = 0;
+        this.stateMemoryKiB = 0;
     }
 }

@@ -342,6 +342,7 @@ export default class SunFlyApp extends BaseApp {
 			elapsed,
 			String(options.base?.backColor ?? "#8fb0d8"),
 			worldField.getFieldShiftWorld(1, this._cloudScreenFieldShift),
+			this.hero?.posHero ?? null,
 		);
 		this._syncCloudScreenRuntime();
 	}
@@ -374,6 +375,12 @@ export default class SunFlyApp extends BaseApp {
 			renderHeight: pass.renderHeight,
 			depthOk: pass.depthOk,
 			cloudMs: pass.cloudMs,
+			stateEnabled: pass.stateEnabled,
+			stateResolution: pass.stateResolution,
+			stateWorldSize: pass.stateWorldSize,
+			stateUpdates: pass.stateUpdates,
+			stateUpdateMs: pass.stateUpdateMs,
+			stateMemoryKiB: pass.stateMemoryKiB,
 		});
 	}
 
@@ -439,7 +446,7 @@ export default class SunFlyApp extends BaseApp {
 		this.hero?.initGUI()
 		this.skyBox?.initGUI()
 		this.cloudSkyBox?.initGUI()
-		const cloudFolder = this.cloudField?.initGUI() ?? null
+		this.cloudField?.initGUI()
 
 		//###########################
 
@@ -459,8 +466,6 @@ export default class SunFlyApp extends BaseApp {
 			morphFolder,
 			grass: this.grass,
 			grassFolder,
-			cloudField: this.cloudField,
-			cloudFolder,
 			fieldDebug: this.fieldDebug,
 			fieldDebugFolder,
 		});

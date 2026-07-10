@@ -4,8 +4,6 @@ import {
     decorateTweakpaneFolder,
     linkTweakpaneFolders,
 } from "../../../../base/tweakpane/TweakpaneTools";
-import type { CloudField } from "../CloudField/CloudField";
-import { CLOUD_FIELD_GUI } from "../CloudField/CloudFieldGuiMeta";
 import type Grass from "../Grass/Grass";
 import { GRASS_GUI } from "../Grass/GrassGuiMeta";
 import type { MorphMesh } from "../MorphMesh/MorphMesh";
@@ -17,7 +15,6 @@ export const CHUNK_GUI_COLORS = {
     world: "#c8d8e8",
     morph: MORPH_MESH_GUI.accent,
     grass: GRASS_GUI.accent,
-    cloud: CLOUD_FIELD_GUI.accent,
     fieldDebug: FIELD_DEBUG_GUI.accent,
 } as const;
 
@@ -27,8 +24,6 @@ type ChunkGuiInput = {
     morphFolder: FolderApi | null;
     grass: Grass | null;
     grassFolder: FolderApi | null;
-    cloudField: CloudField | null;
-    cloudFolder: FolderApi | null;
     fieldDebug: FieldDebugSystem | null;
     fieldDebugFolder: FolderApi | null;
 };
@@ -73,8 +68,6 @@ export function initChunkControlPanel({
     morphFolder,
     grass,
     grassFolder,
-    cloudField,
-    cloudFolder,
     fieldDebug,
     fieldDebugFolder,
 }: ChunkGuiInput) {
@@ -107,21 +100,6 @@ export function initChunkControlPanel({
             accent: CHUNK_GUI_COLORS.grass,
             sectionName: GRASS_GUI.surfaceLayoutFolder,
             build: (mirror) => grass.addSurfaceLayoutGui(mirror),
-        });
-    }
-
-    if (cloudField) {
-        const canonical = cloudField.chunkLayoutGuiFolder ?? cloudFolder;
-        addCanonicalMirror({
-            chunksRoot: folder,
-            title: CLOUD_FIELD_GUI.folder,
-            canonical,
-            canonicalAncestors: canonical === cloudField.chunkLayoutGuiFolder && cloudFolder
-                ? [cloudFolder]
-                : [],
-            accent: CHUNK_GUI_COLORS.cloud,
-            sectionName: CLOUD_FIELD_GUI.chunkLayoutFolder,
-            build: (mirror) => cloudField.addChunkLayoutGui(mirror),
         });
     }
 

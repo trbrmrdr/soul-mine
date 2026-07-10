@@ -1,14 +1,13 @@
 import type {
     ConfigDescriptionItem,
-    DebugLegendItem,
     MonitorListItem,
 } from "../../../../base/tweakpane/TweakpaneTools";
-import { CLOUD_FIELD_LOD_ZONE_COLORS } from "./CloudFieldLodZones";
 
 export const CLOUD_FIELD_GUI = {
     folder: "CloudField",
     accent: "#ad8cff",
-    chunkLayoutFolder: "Chunk Layout",
+    renderBudgetFolder: "Render budget",
+    stateFieldFolder: "Experimental State Field",
     enabled: "enabled",
     screenPass: "screen pass",
     mode: "render mode",
@@ -22,77 +21,56 @@ export const CLOUD_FIELD_GUI = {
     mapPreview: "map preview",
 } as const;
 
-export const CLOUD_FIELD_CHUNK_LAYOUT_INFO: ConfigDescriptionItem[] = [
+export const CLOUD_FIELD_RENDER_BUDGET_INFO: ConfigDescriptionItem[] = [
     {
-        name: "render budget",
-        desc: "Качество screen pass и масштаб рендера проекции CloudField.",
+        name: "quality / render scale",
+        desc: "Quality задаёт 48/72/96 raymarch-шагов, render scale — разрешение только cloud target; это реальные основные регуляторы GPU-стоимости стабильного screen-pass.",
     },
     {
-        name: "spatial budget",
-        desc: "Окно world-чанков, центральная зона, LOD-дистанция камеры, дальняя граница и edge fade CloudField.",
+        name: "far / shadow distance",
+        desc: "Far ограничивает длину луча в World chunks, shadow distance прекращает дополнительную оценку self-shadow вдали; оба переводятся в world-units через WorldField chunk size.",
     },
     {
-        name: "ownership",
-        desc: "Это canonical chunk-секция CloudField. В Chunks показывается тот же builder и config, а не отдельно поддерживаемый список.",
-    },
-];
-
-export const CLOUD_FIELD_LOD_LEGEND: DebugLegendItem[] = [
-    {
-        id: "cloud_lod_near",
-        label: "Near",
-        description: "Ближние cloud-сэмплы от активной игровой камеры: исходный шаг и полная доступная тень.",
-        color: CLOUD_FIELD_LOD_ZONE_COLORS.near,
-        shape: "volume",
-    },
-    {
-        id: "cloud_lod_mid",
-        label: "Mid",
-        description: "Средние cloud-сэмплы: увеличенный шаг raymarch и уменьшенная стоимость self-shadow.",
-        color: CLOUD_FIELD_LOD_ZONE_COLORS.mid,
-        shape: "volume",
-    },
-    {
-        id: "cloud_lod_far",
-        label: "Far",
-        description: "Дальние cloud-сэмплы до far distance: самый крупный шаг и минимальная тень.",
-        color: CLOUD_FIELD_LOD_ZONE_COLORS.far,
-        shape: "volume",
+        name: "stable baseline",
+        desc: "Эти настройки принадлежат исходному стабильному screen-pass. Experimental State Field выключен по умолчанию и при выключении не меняет material или render target baseline.",
     },
 ];
 
-export const CLOUD_FIELD_LOD_INFO: ConfigDescriptionItem[] = [
+export const CLOUD_FIELD_STATE_INFO: ConfigDescriptionItem[] = [
     {
         name: "experimental",
-        desc: "Включает отдельный экспериментальный Near/Mid/Far shader path только для world_clouds. При выключении CloudScreenPass выбирает исходный стабильный material без LOD-кода и без экспериментального debug tint.",
+        desc: "Включает отдельный GPU State Field и отдельный cloud material. При выключении state render targets и experimental material освобождаются, а CloudField полностью возвращается к стабильному screen-pass.",
     },
     {
-        name: "near_end / mid_end / far distance",
-        desc: "Границы считаются от активной игровой камеры вдоль world-ray: near=[0, near_end), mid=[near_end, mid_end), far=[mid_end, screen far distance]. GUI хранит границы в World chunks, runtime monitor показывает world-units.",
-        legend: CLOUD_FIELD_LOD_LEGEND,
+        name: "resolution / update rate",
+        desc: "State Field хранит rolling top-down RGBA8-карту в field-space. Два ping-pong target занимают resolution²×8 байт; update rate задаёт частоту advection/refill, а не частоту финального неба.",
     },
     {
-        name: "mid_step / far_step",
-        desc: "Множители к текущему adaptive localStep: experimentalStep = stableLocalStep * zoneStepScale. Значение больше 1 уменьшает количество дальних raymarch-сэмплов, но может потерять тонкие формы.",
-        legend: [CLOUD_FIELD_LOD_LEGEND[1], CLOUD_FIELD_LOD_LEGEND[2]],
+        name: "refill",
+        desc: "Скорость возврата macro coverage к детерминированному базовому полю после wake; ноль оставляет изменения до decay/выхода из rolling window.",
     },
     {
-        name: "mid_shadow / far_shadow",
-        desc: "Множители self-shadow: effectiveShadow = screen_shadow * zoneShadowScale. Ноль полностью пропускает дополнительный light-density sample в этой зоне.",
-        legend: [CLOUD_FIELD_LOD_LEGEND[1], CLOUD_FIELD_LOD_LEGEND[2]],
+        name: "wake radius / strength / lifetime",
+        desc: "Между предыдущей и текущей field-позицией героя рисуется непрерывная capsule-mask: radius задаёт ширину, strength — вычитание density, lifetime — экспоненциальное закрытие следа.",
     },
     {
-        name: "D / debug-map adapter",
-        desc: "Header D окрашивает фактически накопленные cloud-сэмплы Near/Mid/Far. CloudFieldDebugMapAdapter отдельно отдаёт камеру, field-center, границы и те же color tokens, но сам не создаёт карту или render target.",
-        legend: CLOUD_FIELD_LOD_LEGEND,
+        name: "wake turbulence",
+        desc: "Кольцо по краю capsule сохраняется в B-канале и локально деформирует field-space density, чтобы отверстие не выглядело ровной геометрической трубой.",
+    },
+    {
+        name: "debug view",
+        desc: "Shader-only просмотр состояния: coverage окрашивает macro field зелёным, wake — активный след красным, turbulence — деформируемый край синим. Это не world-gizmo и поэтому не использует header D.",
     },
 ];
 
-export const CLOUD_FIELD_LOD_MONITORS: MonitorListItem[] = [
-    { key: "lod_experimental", label: "experimental" },
-    { key: "lod_near_world", label: "near world", format: (v: number) => Number(v || 0).toFixed(2) },
-    { key: "lod_mid_world", label: "mid world", format: (v: number) => Number(v || 0).toFixed(2) },
-    { key: "lod_far_world", label: "far world", format: (v: number) => Number(v || 0).toFixed(2) },
+export const CLOUD_FIELD_STATE_MONITORS: MonitorListItem[] = [
+    { key: "state_enabled", label: "active" },
+    { key: "state_resolution", label: "resolution" },
+    { key: "state_world_size", label: "world size", format: (v: number) => Number(v || 0).toFixed(1) },
+    { key: "state_updates", label: "updates" },
+    { key: "state_update_ms", label: "update ms", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "state_update_ms", label: "update graph", view: "graph", min: 0, max: 2 },
+    { key: "state_memory_kib", label: "memory KiB", format: (v: number) => Number(v || 0).toFixed(0) },
 ];
 
 export const CLOUD_FIELD_ROOT_INFO: ConfigDescriptionItem[] = [

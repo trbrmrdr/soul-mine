@@ -17,7 +17,6 @@ import {
 import { FolderApi } from "tweakpane";
 
 import {
-    addConfigDebugToggle,
     addConfigDescriptionList,
     addConfigResetButton,
     addLabeledSectionBlade,
@@ -32,15 +31,14 @@ import {
     createCloudFieldConfig,
     normalizeCloudFieldConfig
 } from "./CloudFieldConfig";
-import { createCloudFieldLodZonesConfig } from "./CloudFieldLodZones";
+import { createCloudFieldStateConfig } from "./CloudFieldStateConfig";
 import {
-    CLOUD_FIELD_CHUNK_LAYOUT_INFO,
     CLOUD_FIELD_GUI,
-    CLOUD_FIELD_LOD_INFO,
-    CLOUD_FIELD_LOD_LEGEND,
-    CLOUD_FIELD_LOD_MONITORS,
+    CLOUD_FIELD_RENDER_BUDGET_INFO,
     CLOUD_FIELD_ROOT_INFO,
     CLOUD_FIELD_SCREEN_INFO,
+    CLOUD_FIELD_STATE_INFO,
+    CLOUD_FIELD_STATE_MONITORS,
 } from "./CloudFieldGuiMeta";
 import { CloudFieldMap, CloudFieldMapState, sampleCloudField2D } from "./CloudFieldMap";
 
@@ -74,7 +72,7 @@ const CLOUD_SCREEN_SHAPE_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "screen_detail",
     "screen_density_model",
 ];
-const CLOUD_CHUNK_LAYOUT_RESET_KEYS: (keyof CloudFieldConfig)[] = [
+const CLOUD_RENDER_BUDGET_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "screen_enabled",
     "screen_quality",
     "screen_steps",
@@ -249,6 +247,12 @@ type CloudScreenRuntimeState = {
     renderHeight: number;
     depthOk: boolean;
     cloudMs: number;
+    stateEnabled?: boolean;
+    stateResolution?: number;
+    stateWorldSize?: number;
+    stateUpdates?: number;
+    stateUpdateMs?: number;
+    stateMemoryKiB?: number;
 };
 
 export class CloudField extends Group {
@@ -301,7 +305,6 @@ export class CloudField extends Group {
     private _lastPreviewCropX = Number.NaN;
     private _lastPreviewCropY = Number.NaN;
     private _folder: FolderApi | null = null;
-    private _chunkLayoutGuiFolder: FolderApi | null = null;
     private readonly _worldGuiItems: any[] = [];
 
     private readonly _runtime = {
@@ -327,10 +330,12 @@ export class CloudField extends Group {
         cluster_vertices: 0,
         preview_builds: 0,
         preview_draws: 0,
-        lod_experimental: false,
-        lod_near_world: 0,
-        lod_mid_world: 0,
-        lod_far_world: 0,
+        state_enabled: false,
+        state_resolution: 0,
+        state_world_size: 0,
+        state_updates: 0,
+        state_update_ms: 0,
+        state_memory_kib: 0,
     };
 
     constructor(worldField: WorldField) {
@@ -387,7 +392,7 @@ export class CloudField extends Group {
         this._lastPreviewCropY = Number.NaN;
     }
 
-    applyChunkGuiConfig() {
+    applyGuiConfig() {
         this._normalizeConfigInPlace();
         this.saveConfig();
         this._meshStateKey = "";
@@ -398,31 +403,26 @@ export class CloudField extends Group {
         (options.gui as any)?.refresh?.();
     }
 
-    get chunkLayoutGuiFolder() {
-        return this._chunkLayoutGuiFolder;
-    }
-
     private _trackWorldGuiItem(api: any) {
         this._worldGuiItems.push(api);
         api.disabled = this.config.screen_mode === "source_reference";
         return api;
     }
 
-    addChunkLayoutGui(folder: FolderApi) {
-        const onChange = () => this.applyChunkGuiConfig();
+    private _addRenderBudgetGui(folder: FolderApi) {
+        const onChange = () => this.applyGuiConfig();
         addConfigDescriptionList({
             folder,
             expanded: false,
-            items: CLOUD_FIELD_CHUNK_LAYOUT_INFO,
+            items: CLOUD_FIELD_RENDER_BUDGET_INFO,
         });
         addConfigResetButton({
             folder,
             target: this.config as unknown as Record<string, any>,
-            getDefaults: () => pickCloudFieldDefaults(CLOUD_CHUNK_LAYOUT_RESET_KEYS),
-            tooltip: "Reset CloudField Chunk Layout",
+            getDefaults: () => pickCloudFieldDefaults(CLOUD_RENDER_BUDGET_RESET_KEYS),
+            tooltip: "Reset CloudField render budget",
             onReset: onChange,
         });
-        addLabeledSectionBlade({ folder, title: "Render budget", accent: CLOUD_FIELD_GUI.accent });
         this._trackWorldGuiItem(folder.addInput(this.config, "screen_enabled", { label: CLOUD_FIELD_GUI.screenPass }).on("change", onChange));
         this._trackWorldGuiItem(folder.addInput(this.config, "screen_quality", {
             label: CLOUD_FIELD_GUI.quality,
@@ -436,12 +436,9 @@ export class CloudField extends Group {
             options: { "0.5": 0.5, "0.75": 0.75, "1.0": 1.0 },
         }).on("change", onChange));
 
-        addLabeledSectionBlade({ folder, title: "Spatial budget", accent: CLOUD_FIELD_GUI.accent });
-        this._trackWorldGuiItem(folder.addInput(this.config, "center_chunk_window", { label: CLOUD_FIELD_GUI.centerWindow, min: 1, max: CLOUD_FIELD_SCREEN_WINDOW_MAX, step: 2 }).on("change", onChange));
-        this._trackWorldGuiItem(folder.addInput(this.config, "screen_lod_chunks", { label: CLOUD_FIELD_GUI.lodDistance, min: 2, max: CLOUD_FIELD_SCREEN_WINDOW_MAX, step: 1 }).on("change", onChange));
+        addLabeledSectionBlade({ folder, title: "Trace distance", accent: CLOUD_FIELD_GUI.accent });
         this._trackWorldGuiItem(folder.addInput(this.config, "screen_far_chunks", { label: CLOUD_FIELD_GUI.farDistance, min: 2, max: CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX, step: 1 }).on("change", onChange));
-        this._trackWorldGuiItem(folder.addInput(this.config, "chunk_window", { label: CLOUD_FIELD_GUI.dataWindow, min: 1, max: CLOUD_FIELD_SCREEN_WINDOW_MAX, step: 2 }).on("change", onChange));
-        this._trackWorldGuiItem(folder.addInput(this.config, "edge_fade_chunks", { label: CLOUD_FIELD_GUI.edgeFade, min: 0, max: 8, step: 0.01 }).on("change", onChange));
+        this._trackWorldGuiItem(folder.addInput(this.config, "screen_lod_chunks", { label: "shadow distance", min: 2, max: CLOUD_FIELD_SCREEN_WINDOW_MAX, step: 1 }).on("change", onChange));
         this._trackWorldGuiItem(folder.addInput(this.config, "preview_enabled", { label: CLOUD_FIELD_GUI.mapPreview }).on("change", onChange));
         return folder;
     }
@@ -452,7 +449,7 @@ export class CloudField extends Group {
             title: CLOUD_FIELD_GUI.folder,
             expanded: false,
         });
-        const onChange = () => this.applyChunkGuiConfig();
+        const onChange = () => this.applyGuiConfig();
 
         addConfigDescriptionList({
             folder,
@@ -513,11 +510,11 @@ export class CloudField extends Group {
             this.config.screen_steps = CLOUD_FIELD_SCREEN_QUALITY_STEPS[this.config.screen_quality];
         };
         syncQualitySteps();
-        const chunkLayoutFolder = this._chunkLayoutGuiFolder = cloudFolder.addFolder({
-            title: CLOUD_FIELD_GUI.chunkLayoutFolder,
+        const renderBudgetFolder = cloudFolder.addFolder({
+            title: CLOUD_FIELD_GUI.renderBudgetFolder,
             expanded: false,
         });
-        this.addChunkLayoutGui(chunkLayoutFolder);
+        this._addRenderBudgetGui(renderBudgetFolder);
 
         const refreshScreenGui = () => {
             syncQualitySteps();
@@ -671,91 +668,109 @@ export class CloudField extends Group {
         addWorldInput(cloudFolder.addInput(this.config, "screen_wind_dir", { label: "wind_dir", min: -180, max: 180, step: 1 }).on("change", onChange));
         addWorldInput(cloudFolder.addInput(this.config, "screen_exposure", { label: "exposure", min: 0.1, max: 3, step: 0.01 }).on("change", onChange));
 
-        const lodFolder = cloudFolder.addFolder({ title: "Experimental Near / Mid / Far", expanded: false });
-        worldGuiItems.push(lodFolder as any);
+        const stateFolder = cloudFolder.addFolder({ title: CLOUD_FIELD_GUI.stateFieldFolder, expanded: false });
+        worldGuiItems.push(stateFolder as any);
         addConfigDescriptionList({
-            folder: lodFolder,
+            folder: stateFolder,
             expanded: false,
-            items: CLOUD_FIELD_LOD_INFO,
+            items: CLOUD_FIELD_STATE_INFO,
             model: this._runtime,
-            monitors: CLOUD_FIELD_LOD_MONITORS,
+            monitors: CLOUD_FIELD_STATE_MONITORS,
         });
-        addConfigDebugToggle({
-            folder: lodFolder,
-            model: this.config.experimental_lod as unknown as Record<string, any>,
-            key: "debug_enabled",
-            tooltip: "Tint active camera Near / Mid / Far cloud samples",
-            legend: CLOUD_FIELD_LOD_LEGEND,
-            onChange,
-        });
+        const stateGuiItems: any[] = [];
+        const syncStateGui = () => {
+            const disabled = !this.config.state_field.enabled;
+            stateGuiItems.forEach((api) => {
+                api.disabled = disabled;
+            });
+        };
+        const onStateChange = () => {
+            onChange();
+            syncStateGui();
+            (stateFolder as any).refresh?.();
+        };
         addConfigResetButton({
-            folder: lodFolder,
-            target: this.config.experimental_lod as unknown as Record<string, any>,
-            getDefaults: () => createCloudFieldLodZonesConfig(),
-            tooltip: "Reset experimental cloud LOD",
+            folder: stateFolder,
+            target: this.config.state_field as unknown as Record<string, any>,
+            getDefaults: () => createCloudFieldStateConfig(),
+            tooltip: "Reset experimental Cloud State Field",
             onReset: () => {
                 this._normalizeConfigInPlace();
                 this.saveConfig();
-                (lodFolder as any).refresh?.();
+                syncStateGui();
+                (stateFolder as any).refresh?.();
             },
         });
-        // Общий helper использует descendant-selector для комбинации Info+Reset.
-        // CloudField уже сам имеет Info+Reset, поэтому это правило ошибочно
-        // захватывает вложенный LOD reset и ставит его на right:40px поверх D.
-        // Локально возвращаем стандартную третью позицию, не меняя общий helper.
-        const lodResetButton = Array.from(lodFolder.element.children).find((child) => (
-            child.classList.contains("tp-reset-inline-toggle")
-        )) as HTMLElement | undefined;
-        lodResetButton?.style.setProperty("right", "62px");
         addLabeledSectionBlade({
-            folder: lodFolder,
-            title: "Camera distance bands",
+            folder: stateFolder,
+            title: "State storage",
             accent: CLOUD_FIELD_GUI.accent,
-            tooltip: "Near / Mid / Far boundaries along the active camera ray",
+            tooltip: "Rolling field-space texture, disabled by default",
         });
-        lodFolder.addInput(this.config.experimental_lod, "enabled", { label: "experimental" }).on("change", onChange);
-        lodFolder.addInput(this.config.experimental_lod, "near_chunks", {
-            label: "near_end",
+        stateFolder.addInput(this.config.state_field, "enabled", { label: "experimental" }).on("change", onStateChange);
+        stateGuiItems.push(stateFolder.addInput(this.config.state_field, "resolution", {
+            label: "resolution",
+            options: { "128": 128, "256": 256, "512": 512 },
+        }).on("change", onStateChange));
+        stateGuiItems.push(stateFolder.addInput(this.config.state_field, "update_hz", {
+            label: "update rate",
+            min: 5,
+            max: 60,
+            step: 1,
+        }).on("change", onStateChange));
+        stateGuiItems.push(stateFolder.addInput(this.config.state_field, "refill_speed", {
+            label: "refill",
+            min: 0,
+            max: 0.5,
+            step: 0.001,
+        }).on("change", onStateChange));
+        addLabeledSectionBlade({
+            folder: stateFolder,
+            title: "Hero wake",
+            accent: CLOUD_FIELD_GUI.accent,
+            tooltip: "Persistent field-space capsule written by the hero",
+        });
+        stateGuiItems.push(stateFolder.addInput(this.config.state_field, "wake_enabled", { label: "wake" }).on("change", onStateChange));
+        stateGuiItems.push(stateFolder.addInput(this.config.state_field, "wake_radius", {
+            label: "radius",
             min: 0.25,
-            max: CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX,
+            max: 20,
+            step: 0.05,
+        }).on("change", onStateChange));
+        stateGuiItems.push(stateFolder.addInput(this.config.state_field, "wake_strength", {
+            label: "strength",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        }).on("change", onStateChange));
+        stateGuiItems.push(stateFolder.addInput(this.config.state_field, "wake_lifetime", {
+            label: "lifetime",
+            min: 0.25,
+            max: 120,
             step: 0.25,
-        }).on("change", onChange);
-        lodFolder.addInput(this.config.experimental_lod, "mid_chunks", {
-            label: "mid_end",
-            min: 0.5,
-            max: CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX,
-            step: 0.25,
-        }).on("change", onChange);
+        }).on("change", onStateChange));
+        stateGuiItems.push(stateFolder.addInput(this.config.state_field, "wake_turbulence", {
+            label: "turbulence",
+            min: 0,
+            max: 2,
+            step: 0.01,
+        }).on("change", onStateChange));
         addLabeledSectionBlade({
-            folder: lodFolder,
-            title: "Per-zone budget",
+            folder: stateFolder,
+            title: "Visual check",
             accent: CLOUD_FIELD_GUI.accent,
-            tooltip: "Ray step and self-shadow cost outside Near",
+            tooltip: "Shader view of the active state channels",
         });
-        lodFolder.addInput(this.config.experimental_lod, "mid_step_scale", {
-            label: "mid_step",
-            min: 1,
-            max: 3,
-            step: 0.01,
-        }).on("change", onChange);
-        lodFolder.addInput(this.config.experimental_lod, "far_step_scale", {
-            label: "far_step",
-            min: 1,
-            max: 5,
-            step: 0.01,
-        }).on("change", onChange);
-        lodFolder.addInput(this.config.experimental_lod, "mid_shadow_scale", {
-            label: "mid_shadow",
-            min: 0,
-            max: 1,
-            step: 0.01,
-        }).on("change", onChange);
-        lodFolder.addInput(this.config.experimental_lod, "far_shadow_scale", {
-            label: "far_shadow",
-            min: 0,
-            max: 1,
-            step: 0.01,
-        }).on("change", onChange);
+        stateGuiItems.push(stateFolder.addInput(this.config.state_field, "debug_view", {
+            label: "debug view",
+            options: {
+                final: "final",
+                coverage: "coverage",
+                wake: "wake",
+                turbulence: "turbulence",
+            },
+        }).on("change", onStateChange));
+        syncStateGui();
 
         const shapeFolder = cloudFolder.addFolder({ title: "Shape advanced", expanded: false });
         addConfigResetButton({
@@ -814,6 +829,12 @@ export class CloudField extends Group {
         this._runtime.screen_render_h = state.renderHeight;
         this._runtime.screen_depth_ok = state.depthOk;
         this._runtime.screen_cloud_ms = state.cloudMs;
+        this._runtime.state_enabled = state.stateEnabled === true;
+        this._runtime.state_resolution = state.stateResolution ?? 0;
+        this._runtime.state_world_size = state.stateWorldSize ?? 0;
+        this._runtime.state_updates = state.stateUpdates ?? 0;
+        this._runtime.state_update_ms = state.stateUpdateMs ?? 0;
+        this._runtime.state_memory_kib = state.stateMemoryKiB ?? 0;
     }
 
     releaseHeavyResources() {
@@ -1713,19 +1734,14 @@ export class CloudField extends Group {
     }
 
     private _normalizeConfigInPlace() {
-        // Tweakpane bindings nested experimental_lod должны сохранять ссылку:
+        // Tweakpane bindings nested state_field должны сохранять ссылку:
         // normalizeCloudFieldConfig возвращает новый объект, поэтому merge делаем in-place.
-        const lodConfig = this.config.experimental_lod;
+        const stateConfig = this.config.state_field;
         const normalized = normalizeCloudFieldConfig(this.config);
         Object.assign(this.config, normalized);
-        if (lodConfig) {
-            Object.assign(lodConfig, normalized.experimental_lod);
-            this.config.experimental_lod = lodConfig;
+        if (stateConfig) {
+            Object.assign(stateConfig, normalized.state_field);
+            this.config.state_field = stateConfig;
         }
-        const chunkSize = Math.max(0.25, Number(this.worldField.chunkConfig.chunkSize) || 1);
-        this._runtime.lod_experimental = this.config.experimental_lod.enabled;
-        this._runtime.lod_near_world = this.config.experimental_lod.near_chunks * chunkSize;
-        this._runtime.lod_mid_world = this.config.experimental_lod.mid_chunks * chunkSize;
-        this._runtime.lod_far_world = this.config.screen_far_chunks * chunkSize;
     }
 }
