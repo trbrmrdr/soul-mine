@@ -15,10 +15,9 @@ import { TabApi } from 'tweakpane';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
 import { Pass } from 'three/examples/jsm/postprocessing/Pass';
 
-import { MainEffectPass } from './Effects/MainEffect/MainEffectPass';
+import { MainEffectPass } from '../../base/Effects/MainEffect/MainEffectPass';
 import { MorphMesh } from './Components/MorphMesh/MorphMesh';
 import { SkyBox } from './Components/SkyBox';
-import { CloudSkyBox } from './Components/CloudSkyBox';
 import { CloudField } from './Components/CloudField/CloudField';
 import { CloudScreenPass } from './Components/CloudField/CloudScreenPass';
 
@@ -47,7 +46,6 @@ export default class SunFlyApp extends BaseApp {
 	private _xrPrevHeroCameraEnable: boolean | null = null;
 	private _cloudScreenPass: CloudScreenPass | null = null;
 	private _cloudComposerScale: number | null = null;
-	private _cloudComposerDepthState = "";
 
 	_make_object = () => {
 		this.worldField = new WorldField();
@@ -63,10 +61,9 @@ export default class SunFlyApp extends BaseApp {
 			),
 			this.particle = new Particle(),
 			this.particle2 = new Particle("2", true),
-			this.skyBox = new SkyBox(),
-			this.cloudSkyBox = new CloudSkyBox(),
-			this.cloudField = new CloudField(this.worldField),
-			this.grass = new Grass(),
+				this.skyBox = new SkyBox(),
+				this.cloudField = new CloudField(this.worldField),
+				this.grass = new Grass(),
 			this.worldVisualLab = new WorldVisualLab(this.worldField),
 		]
 	}
@@ -78,7 +75,6 @@ export default class SunFlyApp extends BaseApp {
 	particle2: Particle | null;
 	hero: Hero | null;
 	skyBox: SkyBox | null;
-	cloudSkyBox: CloudSkyBox | null;
 	cloudField: CloudField | null;
 	grass: Grass | null;
 	worldVisualLab: WorldVisualLab | null;
@@ -135,7 +131,6 @@ export default class SunFlyApp extends BaseApp {
 			this.hero && (this.hero as any).setRenderer?.(this.webGLRenderer);
 			this.hero && this.mainGroup.add(this.hero.init(this.mainGroup, this.canvas, this.perspectCamera));
 			this.skyBox && this.mainGroup.add(this.skyBox);
-			this.cloudSkyBox && this.mainGroup.add(this.cloudSkyBox);
 			this.cloudField && this.mainGroup.add(this.cloudField);
 			this.grass && this.mainGroup.add(this.grass.initWeed(mainChunkSize));
 			this.worldVisualLab && this.mainGroup.add(this.worldVisualLab);
@@ -202,8 +197,8 @@ export default class SunFlyApp extends BaseApp {
 	private _syncCloudComposerSizePolicy(force = false) {
 		if (!this.composer) return;
 		if (!this._cloudScreenPass) {
-			this._disposeCloudComposerDepthTargets();
 			this._cloudComposerScale = null;
+			this._ensureCloudComposerDepthTargets();
 			return;
 		}
 
@@ -228,23 +223,39 @@ export default class SunFlyApp extends BaseApp {
 		if (!this.composer) return null;
 		if (!this._cloudScreenPass) {
 			this._cloudScreenPass = new CloudScreenPass();
-			this.addPostProcessingPass(this._cloudScreenPass);
+			this._placeCloudScreenPassAfterRender();
 			this._cloudComposerScale = null;
-			this._cloudComposerDepthState = "";
 			return this._cloudScreenPass;
 		}
 
 		if (!this.composer.passes.includes(this._cloudScreenPass)) {
-			this.addPostProcessingPass(this._cloudScreenPass);
+			this._placeCloudScreenPassAfterRender();
 			this._cloudComposerScale = null;
-			this._cloudComposerDepthState = "";
+		} else {
+			this._placeCloudScreenPassAfterRender();
 		}
 		return this._cloudScreenPass;
 	}
 
+	// CloudField обязан читать color+depth непосредственно из RenderPass.
+	private _placeCloudScreenPassAfterRender() {
+		if (!this.composer || !this._cloudScreenPass) return;
+		const passes = this.composer.passes;
+		const renderIndex = passes.indexOf(this.randerPass);
+		if (renderIndex < 0) {
+			if (!passes.includes(this._cloudScreenPass)) this.addPostProcessingPass(this._cloudScreenPass);
+			return;
+		}
+		const cloudIndex = passes.indexOf(this._cloudScreenPass);
+		if (cloudIndex === renderIndex + 1) return;
+		if (cloudIndex >= 0) passes.splice(cloudIndex, 1);
+		const nextRenderIndex = passes.indexOf(this.randerPass);
+		passes.splice(nextRenderIndex + 1, 0, this._cloudScreenPass);
+	}
+
 	private _removeCloudScreenPass(dispose = true) {
 		if (!this._cloudScreenPass) {
-			this._disposeCloudComposerDepthTargets();
+			this._ensureCloudComposerDepthTargets();
 			return;
 		}
 
@@ -256,69 +267,65 @@ export default class SunFlyApp extends BaseApp {
 			this._cloudScreenPass.enabled = false;
 		}
 		this._cloudComposerScale = null;
-		this._disposeCloudComposerDepthTargets();
+		this._ensureCloudComposerDepthTargets();
+	}
+
+	private _wantsComposerSceneDepth() {
+		return !!this._cloudScreenPass;
 	}
 
 	private _disposeCloudComposerDepthTargets() {
 		if (!this.composer) return;
-		const clearTarget = (target: THREE.WebGLRenderTarget | null | undefined) => {
-			if (!target?.depthTexture) return;
-			target.depthTexture.dispose?.();
-			target.depthTexture = null;
-		};
-		clearTarget(this.composer.renderTarget1);
-		clearTarget(this.composer.renderTarget2);
-		this._cloudComposerDepthState = "";
+		if (!this.composer.renderTarget1?.depthTexture && !this.composer.renderTarget2?.depthTexture) return;
+		// Recreate the render targets so Three rebuilds their framebuffer
+		// attachments; assigning depthTexture=null on an initialized target does
+		// not detach the old attachment reliably.
+		const next = this.composer.renderTarget1.clone();
+		next.depthTexture?.dispose?.();
+		next.depthTexture = null;
+		next.depthBuffer = true;
+		next.stencilBuffer = false;
+		this.composer.reset(next);
 	}
 
 	private _ensureCloudComposerDepthTargets() {
 		if (!this.composer) return;
-		if (!this._cloudScreenPass) {
+		if (!this._wantsComposerSceneDepth()) {
 			this._disposeCloudComposerDepthTargets();
 			return;
 		}
-		const state = [
-			this.composer.renderTarget1?.width ?? 0,
-			this.composer.renderTarget1?.height ?? 0,
-			this.composer.renderTarget1?.depthTexture?.image?.width ?? 0,
-			this.composer.renderTarget1?.depthTexture?.image?.height ?? 0,
-			this.composer.renderTarget2?.width ?? 0,
-			this.composer.renderTarget2?.height ?? 0,
-			this.composer.renderTarget2?.depthTexture?.image?.width ?? 0,
-			this.composer.renderTarget2?.depthTexture?.image?.height ?? 0,
-		].join("|");
-		if (this._cloudComposerDepthState === state) return;
-
-		const ensureTarget = (target: THREE.WebGLRenderTarget | null | undefined) => {
-			if (!target) return;
-			const depthTexture = target.depthTexture;
-			const needsDepthTexture = !depthTexture
-				|| depthTexture.image.width !== target.width
-				|| depthTexture.image.height !== target.height;
-			if (!needsDepthTexture) return;
-
-			depthTexture?.dispose?.();
-			target.depthBuffer = true;
-			target.stencilBuffer = false;
-			target.depthTexture = new THREE.DepthTexture(
-				target.width,
-				target.height,
+		const target1 = this.composer.renderTarget1;
+		const target2 = this.composer.renderTarget2;
+		const targetOk = (target: THREE.WebGLRenderTarget | null | undefined) => !!target?.depthTexture
+			&& target.depthTexture.image.width === target.width
+			&& target.depthTexture.image.height === target.height;
+		const sharesDepthSource = !!target1.depthTexture
+			&& !!target2.depthTexture
+			&& target1.depthTexture.source === target2.depthTexture.source;
+		if (!targetOk(target1) || !targetOk(target2) || sharesDepthSource) {
+			// EffectComposer.reset() owns and disposes the previous pair, then
+			// clones this fully configured target for the second ping-pong buffer.
+			const next = target1.clone();
+			next.depthTexture?.dispose?.();
+			next.depthBuffer = true;
+			next.stencilBuffer = false;
+			next.depthTexture = new THREE.DepthTexture(
+				next.width,
+				next.height,
 				THREE.UnsignedShortType,
 			);
-		};
-
-		ensureTarget(this.composer.renderTarget1);
-		ensureTarget(this.composer.renderTarget2);
-		this._cloudComposerDepthState = [
-			this.composer.renderTarget1?.width ?? 0,
-			this.composer.renderTarget1?.height ?? 0,
-			this.composer.renderTarget1?.depthTexture?.image?.width ?? 0,
-			this.composer.renderTarget1?.depthTexture?.image?.height ?? 0,
-			this.composer.renderTarget2?.width ?? 0,
-			this.composer.renderTarget2?.height ?? 0,
-			this.composer.renderTarget2?.depthTexture?.image?.width ?? 0,
-			this.composer.renderTarget2?.depthTexture?.image?.height ?? 0,
-		].join("|");
+			this.composer.reset(next);
+			// WebGLRenderTarget.clone() clones Texture but shares its Source.
+			// Give the second FBO a genuinely independent depth allocation so a
+			// pass can sample one depth texture while writing the other target.
+			const second = this.composer.renderTarget2;
+			second.depthTexture?.dispose?.();
+			second.depthTexture = new THREE.DepthTexture(
+				second.width,
+				second.height,
+				THREE.UnsignedShortType,
+			);
+		}
 	}
 
 	private _syncCloudScreenPass(camera: THREE.Camera, elapsed: number, disabled = false) {
@@ -412,14 +419,12 @@ export default class SunFlyApp extends BaseApp {
 		this.particle2?.dispose?.();
 		this.grass?.dispose?.();
 		this.skyBox?.dispose?.();
-		this.cloudSkyBox?.dispose?.();
 		this.cloudField?.dispose?.();
 		this.worldVisualLab?.dispose?.();
 		this.worldField?.dispose?.();
 
 		Hero.guiFolder = null;
 		SkyBox.guiFolder = null;
-		CloudSkyBox.guiFolder = null;
 		CloudField.guiFolder = null;
 		Grass.guiFolder = null;
 		WorldVisualLab.guiFolder = null;
@@ -445,7 +450,6 @@ export default class SunFlyApp extends BaseApp {
 		// });
 		this.hero?.initGUI()
 		this.skyBox?.initGUI()
-		this.cloudSkyBox?.initGUI()
 		this.cloudField?.initGUI()
 
 		//###########################
@@ -723,7 +727,6 @@ export default class SunFlyApp extends BaseApp {
 		const optimizationCamera = debugPreviewCamera ?? frameCamera;
 
 		this.skyBox?.update(frameDelta, this.hero, frameCamera, this.morph_mesh);
-		this.cloudSkyBox?.update(frameDelta, frameCamera);
 
 		this.cloudField?.update(frameDelta, this.hero?.posHero ?? null);
 

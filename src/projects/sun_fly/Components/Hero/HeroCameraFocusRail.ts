@@ -1,5 +1,6 @@
 import { MathUtils, PerspectiveCamera, Vector3 } from "three";
 
+import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { heroCameraCurveFollowT, HeroCameraConfig } from "./HeroCameraConfig";
 import type { HeroCameraMotionState } from "./HeroMotionTypes";
@@ -109,6 +110,11 @@ export class HeroCameraFocusRail {
         rider_gap_forward: 0,
         rider_gap_side: 0,
         rider_gap_y: 0,
+        rider_gap_norm: 0,
+        rider_soft_k: 0,
+        rider_hard_k: 0,
+        rider_hard_correction: 0,
+        rider_controlled_k: 0,
     };
 
     private readonly _rawCameraFocus = new Vector3();
@@ -119,10 +125,15 @@ export class HeroCameraFocusRail {
     private readonly _riderGap = new Vector3();
     private readonly _riderTarget = new Vector3();
     private readonly _riderStep = new Vector3();
+    private readonly _riderDeadCorrection = new Vector3();
+    private readonly _riderHardCorrection = new Vector3();
+    private readonly _riderDebugCorrection = new Vector3();
     private readonly _riderForward = new Vector3(0, 0, 1);
     private readonly _riderRight = new Vector3(1, 0, 0);
     private _hasRiderAnchor = false;
     private _riderInside = false;
+    private _riderHardActive = false;
+    private _riderControlledBlend = 0;
     private readonly _prevFocusDebugRaw = new Vector3();
     private readonly _prevFocusDebugAnchor = new Vector3();
     private readonly _prevFocusDebugVisual = new Vector3();
@@ -324,13 +335,9 @@ export class HeroCameraFocusRail {
         this.debug.filtered_world_y = Number(this._filteredWorldY.toFixed(4));
     }
 
-    // Ориентированный Rider Frame (edge-follow): пока raw socket внутри зоны — anchor
-    // заморожен (микрокачка не попадает в кадр). При выходе anchor догоняет
-    // до ГРАНИЦЫ зоны: в длинном движении птица едет у края deadzone, при
-    // остановке anchor замирает сразу, без финального доезда. Явное действие
-    // (ACTIVE_VERTICAL: jump/dive/selfY/intent) следует controlled_follow_t,
-    // внешнее поле/поток/rest — вязким external_follow_t. Возврат после
-    // прыжка — этим же damped follow, отдельной return-анимации нет.
+    // Rider Composition: Dead Zone не двигает anchor, Soft Zone плавно набирает
+    // follow, Hard Zone ускоряет тот же follow. Hard никогда не проецирует и
+    // не ограничивает героя: raw socket может свободно пересечь границу.
     private _updateRiderAnchorFocus(
         rawFocus: Vector3,
         motionState: HeroCameraMotionState | null,
@@ -342,64 +349,76 @@ export class HeroCameraFocusRail {
         }
 
         const gap = this._riderGap.copy(rawFocus).sub(this._riderAnchor);
-        const gapXZ = Math.hypot(gap.x, gap.z);
         const poseYaw = motionState?.poseYaw ?? 0;
         const forward = this._riderForward.set(Math.sin(poseYaw), 0, Math.cos(poseYaw));
         const right = this._riderRight.set(forward.z, 0, -forward.x);
-        const gapForward = gap.dot(forward);
-        const gapSide = gap.dot(right);
-        const forwardLimit = Math.max(0, conf.forward);
-        const backLimit = Math.max(0, conf.back);
-        const sideLimit = Math.max(0, conf.side);
-        const verticalLimit = gap.y >= 0 ? Math.max(0, conf.up) : Math.max(0, conf.down);
-        const sideNorm = sideLimit > 0.000001
-            ? gapSide / sideLimit
-            : (Math.abs(gapSide) <= 0.000001 ? 0 : Number.POSITIVE_INFINITY);
-        const verticalNorm = verticalLimit > 0.000001
-            ? gap.y / verticalLimit
-            : (Math.abs(gap.y) <= 0.000001 ? 0 : Number.POSITIVE_INFINITY);
-        const crossNorm = Math.hypot(sideNorm, verticalNorm);
-        const inside = gapForward <= forwardLimit
-            && gapForward >= -backLimit
-            && crossNorm <= 1;
-        // Старый pitch-lift двигал позицию камеры и требовал freeze focus.
-        // PULL_IN focus не меняет, поэтому Rider обязан продолжать edge-follow,
-        // иначе на сходе с горы птица выйдет из кадра при активной collision.
+        const hardScale = Math.max(1.01, conf.hard_scale);
+        const hardNorm = this._buildRiderBoundaryCorrection(
+            gap,
+            forward,
+            right,
+            hardScale,
+            this._riderHardCorrection,
+        );
+        let hardOverflowLen = this._riderHardCorrection.length();
+        // Две границы убирают переключение Hard на каждом кадре, когда raw
+        // socket идёт ровно вдоль оболочки.
+        this._riderHardActive = this._riderHardActive
+            ? hardNorm >= 0.96
+            : hardNorm > 1.04;
+        let hardActive = this._riderHardActive;
+
+        const deadNorm = this._buildRiderBoundaryCorrection(
+            gap,
+            forward,
+            right,
+            1,
+            this._riderDeadCorrection,
+        );
+        // Rider Zone является только композицией камеры. Гистерезис не даёт
+        // anchor стартовать/останавливаться из-за микрошумa у границы.
+        const inside = this._riderInside
+            ? deadNorm <= 1.08
+            : deadNorm < 0.92;
         const legacyCollisionFreeze = this.conf.collision.strategy === "LEGACY_LIFT"
             && this._cameraMode === "COLLISION_PROTECTED";
         const frozen = inside || legacyCollisionFreeze;
 
         let riderMode = 0;
+        let softK = 0;
         if (!frozen) {
-            this._riderTarget.copy(this._riderAnchor);
-            if (gapForward > forwardLimit) {
-                this._riderTarget.addScaledVector(forward, gapForward - forwardLimit);
-            } else if (gapForward < -backLimit) {
-                this._riderTarget.addScaledVector(forward, gapForward + backLimit);
-            }
+            const controlledTarget = this._getRiderControlledWeight(motionState);
+            const sourceBlend = 1 - Math.exp(-Math.max(0, delta) / 0.10);
+            this._riderControlledBlend += (controlledTarget - this._riderControlledBlend)
+                * MathUtils.clamp(sourceBlend, 0, 1);
+            riderMode = this._riderControlledBlend >= 0.5 ? 1 : 2;
 
-            // Поперечное сечение — эллипс side/up-down. Anchor догоняет ровно
-            // до его границы, поэтому мелкая физическая качка остаётся внутри.
-            if (crossNorm > 1) {
-                const boundarySide = Number.isFinite(crossNorm) ? gapSide / crossNorm : 0;
-                const boundaryY = Number.isFinite(crossNorm) ? gap.y / crossNorm : 0;
-                this._riderTarget.addScaledVector(right, gapSide - boundarySide);
-                this._riderTarget.y += gap.y - boundaryY;
-            }
-
-            // Причина движения приходит контрактом. Пассивный fall/flow не
-            // становится controlled только потому, что скорость по Y велика.
-            const controlled = (motionState?.controlledMotionK ?? 0) > 0.05;
-            riderMode = controlled ? 1 : 2;
-            const followT = controlled ? conf.controlled_follow_t : conf.external_follow_t;
-            const blend = followT <= 0.000001
+            const baseFollowT = MathUtils.lerp(
+                Math.max(0, conf.external_follow_t),
+                Math.max(0, conf.controlled_follow_t),
+                MathUtils.clamp(this._riderControlledBlend, 0, 1),
+            );
+            const penetration = MathUtils.clamp((deadNorm - 0.92) / (hardScale - 0.92), 0, 1);
+            softK = hardActive ? 1 : evalCurve(conf.soft_curve, penetration);
+            // За Hard boundary камера только ускоряется. Скорость растёт
+            // непрерывно от 1x до 8x: пересечение границы не создаёт ни
+            // positional clamp героя, ни ступеньку в движении камеры.
+            const hardOvershoot = Math.max(0, hardNorm - 1);
+            const hardRamp = MathUtils.smoothstep(hardOvershoot, 0, 0.35);
+            const hardSpeedup = 1 + hardRamp * 7;
+            const followT = baseFollowT / hardSpeedup;
+            const timeBlend = followT <= 0.000001
                 ? 1
                 : MathUtils.clamp(1 - Math.exp(-Math.max(0, delta) / Math.max(0.001, followT)), 0, 1);
+            const blend = MathUtils.clamp(timeBlend * softK, 0, 1);
+            this._riderTarget.copy(this._riderAnchor).add(this._riderDeadCorrection);
             this._riderStep.copy(this._riderTarget).sub(this._riderAnchor).multiplyScalar(blend);
 
-            // max_step — лимит скорости anchor (units/сек), кадронезависимый.
-            const maxStep = Math.max(0, conf.max_step);
-            if (maxStep > 0) {
+            // Лимит относится только к Soft Zone. За Hard boundary работает
+            // быстрый follow без speed clamp, но всё ещё без телепортации.
+            const targetSpeed = motionState?.totalVelocity.length() ?? 0;
+            const maxStep = Math.max(Math.max(0, conf.max_step), targetSpeed * 1.25);
+            if (!hardActive && maxStep > 0) {
                 const maxLen = maxStep * Math.max(0, delta);
                 const stepLen = this._riderStep.length();
                 if (stepLen > maxLen && stepLen > 0.000001) {
@@ -407,8 +426,42 @@ export class HeroCameraFocusRail {
                 }
             }
             this._riderAnchor.add(this._riderStep);
+        } else {
+            const sourceBlend = 1 - Math.exp(-Math.max(0, delta) / 0.10);
+            this._riderControlledBlend += (0 - this._riderControlledBlend)
+                * MathUtils.clamp(sourceBlend, 0, 1);
         }
 
+        // Hard Zone is a camera-only composition boundary, matching a
+        // Cinemachine-style hard guide. Soft follow runs first; any residual
+        // overflow then moves the anchor just enough to keep the actor inside
+        // the outer guide. The actor transform is never read back or changed.
+        gap.copy(rawFocus).sub(this._riderAnchor);
+        const residualHardNorm = this._buildRiderBoundaryCorrection(
+            gap,
+            forward,
+            right,
+            hardScale,
+            this._riderHardCorrection,
+        );
+        if (residualHardNorm > 1) {
+            hardOverflowLen = this._riderHardCorrection.length();
+            this._riderAnchor.add(this._riderHardCorrection);
+            this._riderHardActive = true;
+            hardActive = true;
+        }
+
+        gap.copy(rawFocus).sub(this._riderAnchor);
+        const debugNorm = this._buildRiderBoundaryCorrection(
+            gap,
+            forward,
+            right,
+            1,
+            this._riderDebugCorrection,
+        );
+        const gapXZ = Math.hypot(gap.x, gap.z);
+        const gapForward = gap.dot(forward);
+        const gapSide = gap.dot(right);
         this._visualCameraFocus.copy(this._riderAnchor);
         this._hasVisualCameraFocus = true;
         this._riderInside = inside;
@@ -418,6 +471,67 @@ export class HeroCameraFocusRail {
         this.debug.rider_gap_forward = Number(gapForward.toFixed(4));
         this.debug.rider_gap_side = Number(gapSide.toFixed(4));
         this.debug.rider_gap_y = Number(gap.y.toFixed(4));
+        this.debug.rider_gap_norm = Number(debugNorm.toFixed(4));
+        this.debug.rider_soft_k = Number(softK.toFixed(4));
+        this.debug.rider_hard_k = hardActive ? 1 : 0;
+        this.debug.rider_hard_correction = Number(hardOverflowLen.toFixed(4));
+        this.debug.rider_controlled_k = Number(this._riderControlledBlend.toFixed(4));
+    }
+
+    private _buildRiderBoundaryCorrection(
+        gap: Vector3,
+        forward: Vector3,
+        right: Vector3,
+        scale: number,
+        out: Vector3,
+    ) {
+        out.set(0, 0, 0);
+        const conf = this.conf.rider_anchor;
+        const gapForward = gap.dot(forward);
+        const gapSide = gap.dot(right);
+        const forwardLimit = Math.max(0.000001, conf.forward * scale);
+        const backLimit = Math.max(0.000001, conf.back * scale);
+        const sideLimit = Math.max(0.000001, conf.side * scale);
+        const verticalLimit = Math.max(
+            0.000001,
+            (gap.y >= 0 ? conf.up : conf.down) * scale,
+        );
+        const longitudinalNorm = gapForward >= 0
+            ? gapForward / forwardLimit
+            : -gapForward / backLimit;
+        const crossNorm = Math.hypot(gapSide / sideLimit, gap.y / verticalLimit);
+
+        if (gapForward > forwardLimit) {
+            out.addScaledVector(forward, gapForward - forwardLimit);
+        } else if (gapForward < -backLimit) {
+            out.addScaledVector(forward, gapForward + backLimit);
+        }
+        if (crossNorm > 1) {
+            const boundarySide = gapSide / crossNorm;
+            const boundaryY = gap.y / crossNorm;
+            out.addScaledVector(right, gapSide - boundarySide);
+            out.y += gap.y - boundaryY;
+        }
+        return Math.max(longitudinalNorm, crossNorm);
+    }
+
+    private _getRiderControlledWeight(motionState: HeroCameraMotionState | null) {
+        if (!motionState) return 0;
+        const selfSpeed = motionState.selfVelocity.length();
+        const externalSpeed = motionState.externalVelocity.length();
+        const speedSum = selfSpeed + externalSpeed;
+        const selfShare = speedSum > 0.0001 ? selfSpeed / speedSum : 0;
+        const externalShare = speedSum > 0.0001 ? externalSpeed / speedSum : 0;
+        const controlledScore = Math.max(
+            MathUtils.clamp(motionState.controlledMotionK, 0, 1),
+            selfShare,
+        );
+        const externalScore = Math.max(
+            MathUtils.clamp(motionState.externalMotionK, 0, 1),
+            externalShare,
+        );
+        const total = controlledScore + externalScore;
+        return total > 0.0001 ? MathUtils.clamp(controlledScore / total, 0, 1) : 0;
     }
 
     private _resetRiderAnchor(pos: Vector3) {
@@ -425,6 +539,8 @@ export class HeroCameraFocusRail {
         this._riderGap.set(0, 0, 0);
         this._hasRiderAnchor = true;
         this._riderInside = true;
+        this._riderHardActive = false;
+        this._riderControlledBlend = 0;
         this._resetRiderDebug();
     }
 
@@ -435,6 +551,11 @@ export class HeroCameraFocusRail {
         this.debug.rider_gap_forward = 0;
         this.debug.rider_gap_side = 0;
         this.debug.rider_gap_y = 0;
+        this.debug.rider_gap_norm = 0;
+        this.debug.rider_soft_k = 0;
+        this.debug.rider_hard_k = 0;
+        this.debug.rider_hard_correction = 0;
+        this.debug.rider_controlled_k = 0;
     }
 
     private _isRestMode() {

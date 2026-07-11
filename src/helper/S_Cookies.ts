@@ -86,11 +86,11 @@ export default class S {
 
 
 	static clear(mainKey = null) {
+		const prefix = mainKey ? mainKey + "-" : null;
 		for (var name in Cookies.get()) {
-			if (mainKey && name.indexOf(mainKey) != 0) continue;
+			if (prefix && name.indexOf(prefix) != 0) continue;
 			Cookies.remove(name)
 		}
 	}
 }
-
 

@@ -40,14 +40,6 @@ const STATE_FRAGMENT = `
     uniform float uOpenSky;
     uniform float uSeed;
     uniform float uRefillSpeed;
-    uniform float uWakeEnabled;
-    uniform vec2 uHeroPrevious;
-    uniform vec2 uHeroCurrent;
-    uniform float uHeroActive;
-    uniform float uWakeRadius;
-    uniform float uWakeStrength;
-    uniform float uWakeLifetime;
-    uniform float uWakeTurbulence;
 
     float hash12(vec2 p) {
         vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -90,13 +82,6 @@ const STATE_FRAGMENT = `
         return vec4(clamp(coverage, 0.0, 1.0), clamp(cloudType, 0.0, 1.0), 0.0, 0.0);
     }
 
-    float segmentDistance(vec2 point, vec2 a, vec2 b) {
-        vec2 ab = b - a;
-        float denom = max(dot(ab, ab), 0.00001);
-        float t = clamp(dot(point - a, ab) / denom, 0.0, 1.0);
-        return length(point - (a + ab * t));
-    }
-
     void main() {
         vec2 fieldPos = uCenter + (vUv - 0.5) * uWorldSize;
         vec2 windDelta = uWindDirection * uWindSpeed * 8.0 * uDelta;
@@ -109,18 +94,7 @@ const STATE_FRAGMENT = `
         vec4 state = previousInside ? texture2D(uPrevious, previousUv) : baseState;
         float refill = 1.0 - exp(-max(0.0, uRefillSpeed) * max(0.0, uDelta));
         state.rg = mix(state.rg, baseState.rg, refill);
-        state.b *= exp(-max(0.0, uDelta) / max(0.25, uWakeLifetime * 0.55));
-        state.a *= exp(-max(0.0, uDelta) / max(0.25, uWakeLifetime));
-
-        if (uWakeEnabled > 0.5 && uHeroActive > 0.001 && uWakeStrength > 0.001) {
-            float distanceToTrail = segmentDistance(fieldPos, uHeroPrevious, uHeroCurrent);
-            float radius = max(0.05, uWakeRadius);
-            float core = 1.0 - smoothstep(radius * 0.2, radius, distanceToTrail);
-            float edge = smoothstep(radius * 0.25, radius * 0.72, distanceToTrail)
-                * (1.0 - smoothstep(radius * 0.72, radius * 1.35, distanceToTrail));
-            state.a = max(state.a, core * uWakeStrength * uHeroActive);
-            state.b = max(state.b, edge * uWakeTurbulence * uHeroActive);
-        }
+        state.ba = vec2(0.0);
 
         gl_FragColor = clamp(state, 0.0, 1.0);
     }
@@ -131,8 +105,6 @@ export type CloudFieldStateSyncInput = {
     time: number;
     centerField: Vector2;
     worldSize: number;
-    heroField: Vector2;
-    heroActive: number;
     windDirection: Vector2;
     windSpeed: number;
     frequency: number;
@@ -157,10 +129,7 @@ export class CloudFieldState {
     private _structuralKey = "";
     private readonly _center = new Vector2();
     private readonly _previousCenter = new Vector2();
-    private readonly _hero = new Vector2();
-    private readonly _previousHero = new Vector2();
     private readonly _windDirection = new Vector2(1, 0);
-    private _heroActive = 0;
     private _config: CloudFieldStateConfig | null = null;
     private _time = 0;
 
@@ -181,14 +150,6 @@ export class CloudFieldState {
                 uOpenSky: { value: 0.58 },
                 uSeed: { value: 7 },
                 uRefillSpeed: { value: 0.045 },
-                uWakeEnabled: { value: 1 },
-                uHeroPrevious: { value: new Vector2() },
-                uHeroCurrent: { value: new Vector2() },
-                uHeroActive: { value: 0 },
-                uWakeRadius: { value: 3.5 },
-                uWakeStrength: { value: 1 },
-                uWakeLifetime: { value: 12 },
-                uWakeTurbulence: { value: 0.7 },
             },
             vertexShader: STATE_VERTEX,
             fragmentShader: STATE_FRAGMENT,
@@ -204,8 +165,6 @@ export class CloudFieldState {
         this._time = input.time;
         this._center.copy(input.centerField);
         this.worldSize = Math.max(1, input.worldSize);
-        this._hero.copy(input.heroField);
-        this._heroActive = Math.min(1, Math.max(0, input.heroActive));
         this._windDirection.copy(input.windDirection);
 
         const structuralKey = [
@@ -232,12 +191,6 @@ export class CloudFieldState {
         uniforms.uOpenSky.value = input.openSky;
         uniforms.uSeed.value = input.seed;
         uniforms.uRefillSpeed.value = input.config.refill_speed;
-        uniforms.uWakeEnabled.value = input.config.wake_enabled ? 1 : 0;
-        uniforms.uHeroActive.value = this._heroActive;
-        uniforms.uWakeRadius.value = input.config.wake_radius;
-        uniforms.uWakeStrength.value = input.config.wake_strength;
-        uniforms.uWakeLifetime.value = input.config.wake_lifetime;
-        uniforms.uWakeTurbulence.value = input.config.wake_turbulence;
     }
 
     update(renderer: WebGLRenderer): Texture | null {
@@ -260,8 +213,6 @@ export class CloudFieldState {
         uniforms.uHasPrevious.value = this._hasPrevious ? 1 : 0;
         uniforms.uDelta.value = delta;
         (uniforms.uPreviousCenter.value as Vector2).copy(this._hasPrevious ? this._previousCenter : this._center);
-        (uniforms.uHeroPrevious.value as Vector2).copy(this._hasPrevious ? this._previousHero : this._hero);
-        (uniforms.uHeroCurrent.value as Vector2).copy(this._hero);
 
         renderer.setRenderTarget(this._writeTarget);
         this._quad.render(renderer);
@@ -270,7 +221,6 @@ export class CloudFieldState {
         this._readTarget = this._writeTarget;
         this._writeTarget = previousRead;
         this._previousCenter.copy(this._center);
-        this._previousHero.copy(this._hero);
         this._hasPrevious = true;
         this._lastUpdateTime = this._time;
         this.updateCount++;
@@ -284,7 +234,6 @@ export class CloudFieldState {
         this._hasPrevious = false;
         this._lastUpdateTime = null;
         this._previousCenter.copy(this._center);
-        this._previousHero.copy(this._hero);
         this.updateCount = 0;
         this.updateMs = 0;
     }

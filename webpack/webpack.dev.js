@@ -5,6 +5,7 @@ const webpack = require('webpack');
 
 const publicRoot = path.join(__dirname, './../public');
 const skyBoxLabRoot = path.resolve(__dirname, './../src/projects/sun_fly/Labs/SkyBoxLab');
+const cornFlightRoot = path.resolve(__dirname, './../src/projects/CornFlight');
 
 const limitTsLoaderToBundle = (config) => {
     for (const rule of config.module?.rules || []) {
@@ -39,6 +40,8 @@ const config = merge(common, {
                     path.join(publicRoot, 'skybox-lab.js'),
                     path.join(publicRoot, 'skybox-lab.js.map'),
                     path.join(publicRoot, 'skybox-lab.js.LICENSE.txt'),
+                    path.join(publicRoot, 'projects/corn-flight/**'),
+                    path.join(publicRoot, 'labs/corn-flight/**'),
                 ],
             },
         },
@@ -65,7 +68,10 @@ const config = merge(common, {
         ignored: [
             '**/node_modules/**',
             `${skyBoxLabRoot}/**`,
+            `${cornFlightRoot}/**`,
             path.join(publicRoot, 'skybox-lab.*'),
+            path.join(publicRoot, 'projects/corn-flight/**'),
+            path.join(publicRoot, 'labs/corn-flight/**'),
         ],
     },
 })

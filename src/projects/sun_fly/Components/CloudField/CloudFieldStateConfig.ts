@@ -1,16 +1,13 @@
-export type CloudFieldStateDebugView = "final" | "coverage" | "wake" | "turbulence";
+export type CloudFieldStateDebugView = "final" | "coverage" | "cloud_type";
 
 export type CloudFieldStateConfig = {
     enabled: boolean;
     resolution: number;
     update_hz: number;
     refill_speed: number;
-    wake_enabled: boolean;
-    wake_radius: number;
-    wake_strength: number;
-    wake_lifetime: number;
-    wake_turbulence: number;
     debug_view: CloudFieldStateDebugView;
+    debug_map_enabled: boolean;
+    debug_map_size: number;
 };
 
 export function createCloudFieldStateConfig(): CloudFieldStateConfig {
@@ -19,12 +16,9 @@ export function createCloudFieldStateConfig(): CloudFieldStateConfig {
         resolution: 256,
         update_hz: 20,
         refill_speed: 0.045,
-        wake_enabled: true,
-        wake_radius: 3.5,
-        wake_strength: 1,
-        wake_lifetime: 12,
-        wake_turbulence: 0.7,
         debug_view: "final",
+        debug_map_enabled: false,
+        debug_map_size: 184,
     };
 }
 
@@ -55,13 +49,10 @@ export function normalizeCloudFieldStateConfig(
         resolution: normalizeResolution(raw.resolution),
         update_hz: clamp(readNumber(raw.update_hz, defaults.update_hz), 5, 60),
         refill_speed: clamp(readNumber(raw.refill_speed, defaults.refill_speed), 0, 1),
-        wake_enabled: raw.wake_enabled !== false,
-        wake_radius: clamp(readNumber(raw.wake_radius, defaults.wake_radius), 0.25, 20),
-        wake_strength: clamp(readNumber(raw.wake_strength, defaults.wake_strength), 0, 1),
-        wake_lifetime: clamp(readNumber(raw.wake_lifetime, defaults.wake_lifetime), 0.25, 120),
-        wake_turbulence: clamp(readNumber(raw.wake_turbulence, defaults.wake_turbulence), 0, 2),
-        debug_view: debugView === "coverage" || debugView === "wake" || debugView === "turbulence"
+        debug_view: debugView === "coverage" || debugView === "cloud_type"
             ? debugView
             : "final",
+        debug_map_enabled: raw.debug_map_enabled === true,
+        debug_map_size: clamp(Math.round(readNumber(raw.debug_map_size, defaults.debug_map_size)), 112, 320),
     };
 }

@@ -5,7 +5,7 @@ var WebpackObfuscator = require('webpack-obfuscator');
 const MiniCssExtractPlugin = require('mini-css-extract-plugin');
 
 
-module.exports = merge(common, {
+const config = merge(common, {
     mode: 'production',
     performance: {
         hints: false
@@ -47,3 +47,13 @@ module.exports = merge(common, {
     ],
 
 });
+
+for (const rule of config.module?.rules || []) {
+    if (String(rule.test) !== String(/\.tsx?$/)) continue;
+    rule.use = {
+        loader: 'ts-loader',
+        options: { onlyCompileBundledFiles: true },
+    };
+}
+
+module.exports = config;

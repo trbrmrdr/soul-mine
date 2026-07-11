@@ -6,6 +6,7 @@ import { plugins } from "../../../../../libs-extend/plugin-essentials-main/src";
 export default class SkyLayersLabOptions extends BaseOptions {
     static name_versiones = "cloud field sky lab 0.2";
     static mainKey = "Sun-Flye-SkyLayersLab";
+    static projectDefaultsLoader = () => require('./../../saves/lab_sky.json');
     static _inited = false;
 
     static base: any = {
@@ -54,7 +55,7 @@ export default class SkyLayersLabOptions extends BaseOptions {
         this._inited = true;
         super.init(false, () => {
             this.clearCache(true);
-            this.writeLocalStorage(require('./../../saves/lab_sky.json'));
+            this.seedBundledProjectDefaults();
         });
         this.gui.registerPlugin({ plugins });
         return this;

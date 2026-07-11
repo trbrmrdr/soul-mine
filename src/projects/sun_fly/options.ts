@@ -15,6 +15,7 @@ export default class options extends BaseOptions {
 	static name_versiones = 'sl 3.4'
 	static display_name_versiones = 'SL 3.3'
 	static mainKey = "Sun-Flay";
+	static projectDefaultsLoader = () => require('./saves/last.json');
 
 
 	static base = {
@@ -168,7 +169,7 @@ export default class options extends BaseOptions {
 			// SS.writeLocalStorage(require('./../Base/base_setup_test.json'));
 			// this.writeLocalStorage(require('./saves/light.json'));
 			// this.writeLocalStorage(require('./saves/dark.json'));
-			this.writeLocalStorage(require('./saves/last.json'));
+			this.seedBundledProjectDefaults();
 		})
 
 		this.useCharacterConfig(characterId);

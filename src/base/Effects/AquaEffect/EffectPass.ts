@@ -13,8 +13,7 @@ import {
     Material
 } from 'three';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass'
-import { options } from '../../options';
-import { textures_old } from '../../config';
+import { addTexture } from '../../TextureLoader';
 
 
 const CopyShader = {
@@ -85,7 +84,8 @@ class EffectPass extends Pass {
     private _baseWidth = 1
     private _baseHeight = 1
     private _scaleResolution = 1
-    constructor() {
+    private _sampleCount = 4
+    constructor(params: { sampleCount?: number } = {}) {
         super();
         this.material = new ShaderMaterial(TestShader)
         this.fsQuad = new FullScreenQuad(this.material)
@@ -98,13 +98,14 @@ class EffectPass extends Pass {
             stencilBuffer: false,
         })
 
-        this.noiseMap = textures_old.noise;//new TextureLoader().load("./assets/noise.png");
+        this._sampleCount = Math.max(1, Math.round(Number(params.sampleCount) || 4))
+        this.noiseMap = addTexture('base_effect_noise', "/assets/noise.png");
         this.material.uniforms.noiseRes.value = new Vector2(256., 256.);
 
         // this.noiseMap = new TextureLoader().load("./assets/color-noise.png");
         // this.material.uniforms.noiseRes.value = new Vector2(512,  512);
 
-        this.backMap = textures_old.noise_mat;//new TextureLoader().load("./assets/noise_metal.jpeg");
+        this.backMap = addTexture('base_effect_noise_metal', "/assets/noise_metal_2.jpeg");
 
         this.material.uniforms.noiseMap.value = this.noiseMap
         this.material.uniforms.backMap.value = this.backMap
@@ -121,6 +122,10 @@ class EffectPass extends Pass {
     setScaleResolution(scale: number) {
         this._scaleResolution = Math.max(0.15, Math.min(1, Number(scale) || 1))
         this._applyScaledSize()
+    }
+
+    setSampleCount(value: number) {
+        this._sampleCount = Math.max(1, Math.round(Number(value) || 1))
     }
 
     override setSize(width: number, height: number) {
@@ -145,7 +150,7 @@ class EffectPass extends Pass {
         const useScaledTarget = this._scaleResolution < 0.999;
         const outputWidth = useScaledTarget ? this._scaledTarget.width : readBuffer.width;
         const outputHeight = useScaledTarget ? this._scaledTarget.height : readBuffer.height;
-        this.material.uniforms.SampNum.value = options.base.acvaEffect.acvaEffectSampl;
+        this.material.uniforms.SampNum.value = this._sampleCount;
         this.material.uniforms.tDiffuse.value = readBuffer.texture
         this.material.uniforms.Res.value.set(outputWidth, outputHeight)
 

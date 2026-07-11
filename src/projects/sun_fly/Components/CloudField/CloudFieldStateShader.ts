@@ -12,8 +12,8 @@ function replaceOnce(source: string, needle: string, replacement: string) {
 const STATE_UNIFORMS = `    uniform sampler2D uStateTexture;
     uniform vec2 uStateCenter;
     uniform float uStateWorldSize;
+    uniform float uStateEdgeFeather;
     uniform float uStateDebugView;
-    uniform float uStateTurbulence;
 `;
 
 const STATE_DENSITY_FUNCTIONS = `
@@ -23,50 +23,42 @@ const STATE_DENSITY_FUNCTIONS = `
         if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
             return vec4(1.0, 0.5, 0.0, 0.0);
         }
-        return texture2D(uStateTexture, uv);
+        vec4 state = texture2D(uStateTexture, uv);
+        float edgeDistance = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
+        float edgeBlend = smoothstep(0.0, max(0.0001, uStateEdgeFeather), edgeDistance);
+        return mix(vec4(1.0, 0.5, 0.0, 0.0), state, edgeBlend);
     }
 
     float cloudStateMask(vec4 state) {
-        float coverage = smoothstep(0.025, 0.58, state.r);
-        return coverage * (1.0 - clamp(state.a, 0.0, 1.0));
-    }
-
-    vec3 cloudStateWarpPosition(vec3 pos, vec4 state) {
-        float turbulence = state.b * uStateTurbulence;
-        vec2 direction = vec2(
-            sin(pos.z * 0.071 + state.g * 6.2831),
-            cos(pos.x * 0.067 - state.g * 5.173)
-        );
-        pos.xz += direction * turbulence * 1.35;
-        return pos;
+        return smoothstep(0.025, 0.58, state.r);
     }
 
     float densitySourceWorldState(vec3 pos) {
         vec4 state = cloudStateSample(pos);
         float mask = cloudStateMask(state);
         if (mask <= 0.003) return 0.0;
-        return densitySourceWorld(cloudStateWarpPosition(pos, state)) * mask;
+        return densitySourceWorld(pos) * mask;
     }
 
     float densitySourceWorldSignedState(vec3 pos, float t) {
         vec4 state = cloudStateSample(pos);
         float mask = cloudStateMask(state);
         if (mask <= 0.003) return 0.0;
-        return densitySourceWorldSigned(cloudStateWarpPosition(pos, state), t) * mask;
+        return densitySourceWorldSigned(pos, t) * mask;
     }
 
     float densitySourceWorldLightState(vec3 pos) {
         vec4 state = cloudStateSample(pos);
         float mask = cloudStateMask(state);
         if (mask <= 0.003) return 0.0;
-        return densitySourceWorldLight(cloudStateWarpPosition(pos, state)) * mask;
+        return densitySourceWorldLight(pos) * mask;
     }
 
     float densitySourceWorldSignedLightState(vec3 pos) {
         vec4 state = cloudStateSample(pos);
         float mask = cloudStateMask(state);
         if (mask <= 0.003) return 0.0;
-        return densitySourceWorldSignedLight(cloudStateWarpPosition(pos, state)) * mask;
+        return densitySourceWorldSignedLight(pos) * mask;
     }
 
 `;
@@ -75,10 +67,8 @@ const STATE_DEBUG_TINT = `                if (uStateDebugView > 0.5) {
                     vec4 stateDebug = cloudStateSample(pos);
                     if (uStateDebugView < 1.5) {
                         col = mix(col, vec3(0.12, 0.95, 0.32), clamp(stateDebug.r, 0.0, 1.0) * 0.72);
-                    } else if (uStateDebugView < 2.5) {
-                        col = mix(col, vec3(1.0, 0.16, 0.08), clamp(stateDebug.a, 0.0, 1.0) * 0.88);
                     } else {
-                        col = mix(col, vec3(0.12, 0.48, 1.0), clamp(stateDebug.b, 0.0, 1.0) * 0.82);
+                        col = mix(col, vec3(0.16, 0.46, 1.0), clamp(stateDebug.g, 0.0, 1.0) * 0.78);
                     }
                 }
                 col *= uExposure;`;

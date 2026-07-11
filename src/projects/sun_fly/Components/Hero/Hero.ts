@@ -879,11 +879,18 @@ export class Hero extends BaseHero {
 
     private _syncCameraActorBounds() {
         const bounds = this._actorProfile.bounds;
+        const actorCamera = this.confCamera.collision.actor_exclusion;
         this._heroModel.root.updateWorldMatrix(true, false);
-        this._cameraActorBoundsCenter.copy(bounds.center);
+        this._cameraActorBoundsCenter
+            .copy(bounds.center)
+            .add(actorCamera.center_offset);
         this._heroModel.root.localToWorld(this._cameraActorBoundsCenter);
         this.worldToLocal(this._cameraActorBoundsCenter);
-        this._heroCamera.setActorBounds(this._cameraActorBoundsCenter, bounds.sphereRadius);
+        this._heroCamera.setActorBounds(
+            this._cameraActorBoundsCenter,
+            bounds.radius,
+            bounds.height * 0.5,
+        );
     }
 
     protected override onKeyShortcut(event: KeyboardEvent) {

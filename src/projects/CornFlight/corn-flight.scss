@@ -1,0 +1,494 @@
+.corn-flight-root {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: linear-gradient(var(--corn-flight-sky-top, #e4e0ba), var(--corn-flight-sky-bottom, #f7d9aa));
+}
+
+.corn-flight-root > .canvas-container {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.corn-flight-root > .canvas-container > canvas,
+.corn-flight-root > canvas {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    outline: none;
+}
+
+.corn-flight-hud {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    color: var(--corn-flight-ui-main, #59332e);
+    font-family: Arial, Helvetica, sans-serif;
+    pointer-events: none;
+}
+
+.corn-flight-hud-classic {
+    .corn-flight-route,
+    .corn-flight-transfer-track,
+    .corn-flight-touch-controls {
+        display: none;
+    }
+
+    .corn-flight-instruments {
+        margin-top: 18px;
+    }
+}
+
+.corn-flight-variant-switcher {
+    position: fixed;
+    top: 14px;
+    left: 14px;
+    z-index: 100100;
+    display: flex;
+    gap: 6px;
+    padding: 5px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--corn-flight-ui-soft, #f4ce93) 62%, transparent);
+    box-shadow: 0 8px 28px rgba(35, 25, 15, 0.16);
+    backdrop-filter: blur(10px);
+    font: 700 10px/1 Arial, Helvetica, sans-serif;
+    letter-spacing: 0.08em;
+    pointer-events: auto;
+}
+
+.corn-flight-variant-switcher a {
+    padding: 9px 11px;
+    border-radius: 5px;
+    color: var(--corn-flight-ui-main, #59332e);
+    text-decoration: none;
+    opacity: 0.52;
+}
+
+.corn-flight-variant-switcher a:hover,
+.corn-flight-variant-switcher a[aria-current="page"] {
+    background: color-mix(in srgb, var(--corn-flight-ui-main, #59332e) 12%, transparent);
+    opacity: 1;
+}
+
+.corn-flight-dashboard {
+    position: absolute;
+    top: clamp(20px, 6vh, 64px);
+    left: 50%;
+    width: min(430px, calc(100vw - 40px));
+    transform: translateX(-50%);
+    text-align: center;
+    text-shadow: 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.corn-flight-brand {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    font-family: Georgia, "Times New Roman", serif;
+    line-height: 0.78;
+}
+
+.corn-flight-brand em {
+    margin: 2px 5px 0 0;
+    color: var(--corn-flight-ui-accent, #f25346);
+    font-size: clamp(13px, 1.4vw, 18px);
+    font-weight: 700;
+}
+
+.corn-flight-brand strong {
+    font-size: clamp(40px, 6.2vw, 72px);
+    font-weight: 700;
+    letter-spacing: -0.055em;
+}
+
+.corn-flight-tagline {
+    margin-top: 14px;
+    color: var(--corn-flight-ui-accent, #f25346);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.72em;
+    text-indent: 0.72em;
+}
+
+.corn-flight-flight-status {
+    min-height: 10px;
+    margin-top: 7px;
+    color: color-mix(in srgb, var(--corn-flight-ui-main, #59332e) 54%, transparent);
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 0.22em;
+}
+
+.corn-flight-route {
+    margin-top: 6px;
+    color: color-mix(in srgb, var(--corn-flight-ui-main, #59332e) 62%, transparent);
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+}
+
+.corn-flight-transfer-track {
+    display: block;
+    width: 150px;
+    height: 2px;
+    margin: 7px auto 0;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--corn-flight-ui-main, #59332e) 14%, transparent);
+}
+
+.corn-flight-transfer-track i {
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: var(--corn-flight-ui-energy, #68c3c0);
+    transform: scaleX(0);
+    transform-origin: left center;
+}
+
+.corn-flight-instruments {
+    display: grid;
+    grid-template-columns: 1fr 1px 1.18fr 1px 1.3fr;
+    align-items: stretch;
+    margin: 14px auto 0;
+    width: min(360px, 100%);
+    min-height: 68px;
+}
+
+.corn-flight-metric {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    align-items: center;
+}
+
+.corn-flight-metric small {
+    display: block;
+    margin-bottom: 7px;
+    color: color-mix(in srgb, var(--corn-flight-ui-main, #59332e) 48%, transparent);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.3em;
+    text-indent: 0.3em;
+}
+
+.corn-flight-metric > strong {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 27px;
+    line-height: 46px;
+}
+
+.corn-flight-divider {
+    display: block;
+    background: color-mix(in srgb, var(--corn-flight-ui-main, #59332e) 28%, transparent);
+}
+
+.corn-flight-level-ring {
+    position: relative;
+    display: grid;
+    width: 48px;
+    height: 48px;
+    place-items: center;
+}
+
+.corn-flight-level-ring svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    transform: rotate(-90deg);
+}
+
+.corn-flight-level-track,
+.corn-flight-level-progress {
+    fill: none;
+    stroke-width: 4;
+}
+
+.corn-flight-level-track {
+    stroke: color-mix(in srgb, var(--corn-flight-ui-main, #59332e) 24%, transparent);
+}
+
+.corn-flight-level-progress {
+    stroke: var(--corn-flight-ui-accent, #f25346);
+    stroke-dasharray: 119.38;
+    stroke-dashoffset: 119.38;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 180ms linear;
+}
+
+.corn-flight-level-ring strong {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 21px;
+}
+
+.corn-flight-energy-track {
+    display: block;
+    width: 76px;
+    height: 8px;
+    margin-top: 11px;
+    overflow: hidden;
+    border: 2px solid color-mix(in srgb, var(--corn-flight-ui-main, #59332e) 28%, transparent);
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--corn-flight-ui-soft, #f4ce93) 28%, transparent);
+}
+
+.corn-flight-energy-track i {
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: var(--corn-flight-ui-energy, #68c3c0);
+    transform-origin: left center;
+    transition: transform 100ms linear, background-color 180ms ease;
+}
+
+.corn-flight-rings {
+    margin-top: 7px;
+    color: color-mix(in srgb, var(--corn-flight-ui-main, #59332e) 55%, transparent);
+    font-size: 7px;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+}
+
+.corn-flight-rings b {
+    color: var(--corn-flight-ui-main, #59332e);
+}
+
+.corn-flight-hud.is-low-energy .corn-flight-energy-track i {
+    background: var(--corn-flight-ui-accent, #f25346);
+}
+
+.corn-flight-hud.is-low-energy .corn-flight-flight-status {
+    color: var(--corn-flight-ui-accent, #f25346);
+}
+
+.corn-flight-help {
+    position: absolute;
+    left: 50%;
+    bottom: 76px;
+    transform: translateX(-50%);
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    text-align: center;
+    white-space: nowrap;
+}
+
+.corn-flight-touch-controls {
+    position: absolute;
+    left: 50%;
+    bottom: 18px;
+    display: flex;
+    gap: 22px;
+    transform: translateX(-50%);
+    pointer-events: auto;
+}
+
+.corn-flight-action {
+    appearance: none;
+    min-width: 134px;
+    min-height: 38px;
+    padding: 8px 12px;
+    border: 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--corn-flight-ui-main, #59332e) 28%, transparent);
+    background: transparent;
+    color: var(--corn-flight-ui-main, #59332e);
+    font: 700 9px Arial, Helvetica, sans-serif;
+    letter-spacing: 0.18em;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.corn-flight-action:hover,
+.corn-flight-action:focus-visible,
+.corn-flight-action.active {
+    border-bottom-color: var(--corn-flight-ui-accent, #f25346);
+    background: transparent;
+    color: var(--corn-flight-ui-accent, #f25346);
+    outline: none;
+}
+
+.corn-flight-action:disabled {
+    cursor: default;
+    opacity: 0.28;
+}
+
+.corn-flight-help span,
+.corn-flight-help b {
+    display: block;
+}
+
+.corn-flight-help span {
+    color: var(--corn-flight-ui-energy, #68c3c0);
+}
+
+.corn-flight-help b {
+    color: var(--corn-flight-ui-accent, #f25346);
+}
+
+.corn-flight-intro {
+    position: absolute;
+    left: 50%;
+    top: 57%;
+    display: none;
+    width: min(320px, calc(100vw - 40px));
+    min-height: 92px;
+    box-sizing: border-box;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transform: translate(-50%, -50%);
+    color: color-mix(in srgb, var(--corn-flight-ui-main, #59332e) 52%, transparent);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.3em;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.corn-flight-intro.show {
+    display: flex;
+    pointer-events: auto;
+}
+
+.corn-flight-start,
+.corn-flight-replay {
+    appearance: none;
+    min-height: 52px;
+    padding: 12px 18px;
+    border: 0;
+    background: transparent;
+    color: var(--corn-flight-ui-main, #59332e);
+    font: 700 15px Georgia, "Times New Roman", serif;
+    letter-spacing: 0.42em;
+    text-indent: 0.42em;
+    cursor: pointer;
+    pointer-events: auto;
+    touch-action: manipulation;
+}
+
+.corn-flight-start {
+    width: 100%;
+}
+
+.corn-flight-intro > span {
+    pointer-events: none;
+}
+
+.corn-flight-start:hover,
+.corn-flight-start:focus-visible,
+.corn-flight-replay:hover,
+.corn-flight-replay:focus-visible {
+    color: var(--corn-flight-ui-accent, #f25346);
+    background: transparent;
+}
+
+.corn-flight-hud .corn-flight-start,
+.corn-flight-hud .corn-flight-start:hover,
+.corn-flight-hud .corn-flight-start:active,
+.corn-flight-hud .corn-flight-start:focus-visible,
+.corn-flight-hud .corn-flight-replay,
+.corn-flight-hud .corn-flight-replay:hover,
+.corn-flight-hud .corn-flight-replay:active,
+.corn-flight-hud .corn-flight-replay:focus-visible {
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+}
+
+.corn-flight-replay {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    display: none;
+    transform: translate(-50%, -50%);
+}
+
+.corn-flight-replay.show {
+    display: block;
+}
+
+/* CornFlight deliberately uses the light system Tweakpane palette. */
+.corn-flight-pane {
+    --tp-base-background-color: hsla(42, 36%, 96%, 0.98);
+    --tp-base-shadow-color: hsla(25, 18%, 18%, 0.16);
+    --tp-button-background-color: hsla(38, 23%, 82%, 1);
+    --tp-button-background-color-active: hsla(36, 21%, 68%, 1);
+    --tp-button-background-color-focus: hsla(36, 21%, 74%, 1);
+    --tp-button-background-color-hover: hsla(38, 22%, 78%, 1);
+    --tp-button-foreground-color: hsla(23, 25%, 25%, 1);
+    --tp-container-background-color: hsla(28, 20%, 35%, 0.12);
+    --tp-container-background-color-active: hsla(28, 20%, 35%, 0.25);
+    --tp-container-background-color-focus: hsla(28, 20%, 35%, 0.2);
+    --tp-container-background-color-hover: hsla(28, 20%, 35%, 0.16);
+    --tp-container-foreground-color: hsla(23, 25%, 25%, 1);
+    --tp-groove-foreground-color: hsla(28, 20%, 35%, 0.13);
+    --tp-input-background-color: hsla(28, 20%, 35%, 0.1);
+    --tp-input-background-color-active: hsla(28, 20%, 35%, 0.22);
+    --tp-input-background-color-focus: hsla(28, 20%, 35%, 0.18);
+    --tp-input-background-color-hover: hsla(28, 20%, 35%, 0.14);
+    --tp-input-foreground-color: hsla(23, 25%, 25%, 1);
+    --tp-label-foreground-color: hsla(23, 25%, 25%, 0.72);
+    --tp-monitor-background-color: hsla(28, 20%, 35%, 0.1);
+    --tp-monitor-foreground-color: hsla(23, 25%, 25%, 0.64);
+}
+
+@media (min-width: 860px) {
+    .corn-flight-mode-main .corn-flight-dashboard {
+        left: calc((100% - min(var(--soulmine-tp-width, 420px), 48vw) + min(280px, 24vw)) / 2);
+    }
+
+    .corn-flight-mode-lab .corn-flight-dashboard {
+        left: calc((100% - min(var(--soulmine-tp-width, 420px), 48vw)) / 2);
+    }
+}
+
+@media (max-width: 720px) {
+    .corn-flight-dashboard {
+        top: 18px;
+        width: calc(100vw - 28px);
+    }
+
+    .corn-flight-brand strong {
+        font-size: 38px;
+    }
+
+    .corn-flight-tagline {
+        margin-top: 12px;
+        font-size: 8px;
+        letter-spacing: 0.48em;
+        text-indent: 0.48em;
+    }
+
+    .corn-flight-instruments {
+        width: min(330px, 100%);
+    }
+
+    .corn-flight-help {
+        bottom: 68px;
+        max-width: calc(100vw - 32px);
+        white-space: normal;
+    }
+
+    .corn-flight-touch-controls {
+        bottom: 14px;
+        width: calc(100vw - 28px);
+        justify-content: space-between;
+        gap: 10px;
+    }
+
+    .corn-flight-action {
+        min-width: 0;
+        flex: 1;
+    }
+}

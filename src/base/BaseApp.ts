@@ -16,13 +16,14 @@ import { Lights } from "./Lights";
 import BaseOptions from "./BaseOptions";
 import { fullScreen } from "../helper/WebFunc";
 
-import { EffectPass } from "../projects/sun_fly/Effects/AquaEffect/EffectPass";
-import { MainEffectPass } from "../projects/sun_fly/Effects/MainEffect/MainEffectPass";
+import { EffectPass } from "./Effects/AquaEffect/EffectPass";
+import { MainEffectPass } from "./Effects/MainEffect/MainEffectPass";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass";
-import { PencilLinesPass } from "../projects/sun_fly/Effects/PencilLines/PencilLinesPass";
+import { PencilLinesPass } from "./Effects/PencilLines/PencilLinesPass";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass";
 // import { initEditor } from "./Editor";
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
+import { addConfigResetButton } from "./tweakpane/TweakpaneTools";
 
 const CAMERA_SAVE_IDLE_MS = 350;
 const CAMERA_SAVE_MAX_INTERVAL_MS = 2000;
@@ -35,6 +36,8 @@ export type AppParam = {
     options: BaseOptions,
 
     antialias?: boolean | null,
+
+    alpha?: boolean | null,
 
     disableBase?: boolean | null,
 
@@ -49,7 +52,7 @@ export class BaseApp {
     scrollColor = "#4566BD";
     // stats = Stats();
     // document.body.appendChild(this.stats.dom)
-    composer: EffectComposer | null
+    composer?: EffectComposer | null
 
     renderer: THREE.Renderer
     get webGLRenderer(): THREE.WebGLRenderer { return this.renderer as THREE.WebGLRenderer; }
@@ -162,6 +165,7 @@ export class BaseApp {
 
         this.renderer = param.render ?? new THREE.WebGLRenderer({
             antialias: param.antialias ?? true,
+            alpha: param.alpha ?? false,
             canvas: this.canvas
         });
 
@@ -322,6 +326,10 @@ export class BaseApp {
         this.options.tweakpaneStateManager?.dispose?.();
         this.options.tweakpaneStateManager = null;
         this.options.gui?.dispose();
+        (this.options as any).gui = null;
+        if (Object.prototype.hasOwnProperty.call(this.options, "_inited")) {
+            (this.options as any)._inited = false;
+        }
     }
 
     canvas_editor: HTMLCanvasElement
@@ -590,9 +598,46 @@ export class BaseApp {
 
 
     baseGroup: FolderApi | null
+    projectSettingsGroup: FolderApi | null
+    private readonly _projectResetHeaderTarget: Record<string, any> = {}
+
+    protected getProjectSettingsGroup(expanded = false) {
+        if (this.projectSettingsGroup) {
+            if (expanded) this.projectSettingsGroup.expanded = true;
+            return this.projectSettingsGroup;
+        }
+
+        const folder = this.options.gui.addFolder({
+            title: "Project Settings",
+            expanded,
+        });
+        this.projectSettingsGroup = folder;
+
+        addConfigResetButton({
+            folder,
+            target: this._projectResetHeaderTarget,
+            getDefaults: () => ({}),
+            tooltip: "Сбросить настройки проекта к дефолту",
+            onReset: () => this.options.restoreProjectDefaults(),
+        });
+
+        const dataFolder = folder.addFolder({
+            title: "Data",
+            expanded: false,
+        });
+        dataFolder.addButton({ title: "Удалить данные проекта" }).on("click", () => {
+            this.options.deleteProjectData();
+        });
+        dataFolder.addButton({ title: "Удалить все данные Soulmine" }).on("click", () => {
+            this.options.deleteSiteData();
+        });
+
+        return folder;
+    }
 
     initGUI() {
         if (this.hasEditor) return;
+        this.getProjectSettingsGroup(false);
         if (!this.baseGroup) this.baseGroup = this.options?.gui.addFolder({ title: 'Base', expanded: this.options.hasDebug });
         if (!this.baseGroup) return;
 
@@ -886,7 +931,9 @@ export class BaseApp {
         }
         const applyAqua = (enable) => {
             if (enable) {
-                this.acvaEffect = new EffectPass();
+                this.acvaEffect = new EffectPass({
+                    sampleCount: options.acvaEffect.acvaEffectSampl,
+                });
                 this.addPostProcessingPass(this.acvaEffect);
                 this.syncEffectPassScales();
             } else {
@@ -974,6 +1021,7 @@ export class BaseApp {
         });
         aquaFolder.addInput(options.acvaEffect, 'scaleResolution', { label: 'scale', min: 0.15, max: 1, step: 0.01 }).on('change', saveAndSync);
         aquaFolder.addInput(options.acvaEffect, 'acvaEffectSampl', { min: 1, max: 30, step: 1 }).on('change', (ev) => {
+            (this.acvaEffect as EffectPass | null)?.setSampleCount(ev.value);
             saveAndSync();
         })
 

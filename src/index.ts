@@ -1,20 +1,23 @@
 import "./../styles/style.scss";
 
 import * as THREE from 'three';
-import { BaseApp } from "./base/BaseApp";
+import type { BaseApp } from "./base/BaseApp";
 import S from "./helper/S_Cookies";
 import { createElementFromHTML, extractUppercaseLetters, openLink } from "./helper/WebFunc";
-import SunFlyApp from "./projects/sun_fly/Sun-FlayApp";
+import {
+    PROJECT_DEFINITIONS,
+    getProjectDefinition,
+    loadProjectApp,
+} from "./projects/ProjectRegistry";
 
 //@ts-ignore
 window.THREE = THREE;
 
 window['apps'] = {};
-window['apps']['Sun-Flye'] = SunFlyApp;
 
 const div_root_proj = document.querySelector(".projects") as HTMLElement;
 const div_root_btns = document.querySelector(".buttons-proj") as HTMLElement;
-const appKeys = Object.keys(window['apps']);
+const appKeys = PROJECT_DEFINITIONS.map((definition) => definition.name);
 
 const TRANSITION_HIDE_MS = 420;
 let transitionCanvas: HTMLCanvasElement | null = null;
@@ -141,7 +144,7 @@ class BtnProj {
         this.canvas = projHtmlEl.querySelector("canvas") as HTMLCanvasElement | null;
 
         if (this.hasStart) {
-            this.start();
+            void this.start();
         } else {
             projHtmlEl.style.display = "none";
         }
@@ -155,7 +158,7 @@ class BtnProj {
         this.proc = false;
     }
 
-    start() {
+    async start() {
         if (this.proc || curr === this || !this.canvas) return;
         const localSwitchToken = ++switchToken;
 
@@ -173,14 +176,38 @@ class BtnProj {
         let finished = false;
 
         showCanvasTransition(curr?.canvas || null);
-        visibleLoader(true);
+        const definition = getProjectDefinition(this.name);
+        showProjectLoader({
+            title: this.name,
+            status: "Подготовка проекта…",
+            meta: definition?.bundleUrl ? `bundle: ${definition.bundleUrl}` : "Встроенный проект",
+            progress: 0.08,
+        });
 
         try {
+            updateProjectLoader({
+                status: definition?.bundleUrl ? "Загрузка кода проекта…" : "Подключение встроенного проекта…",
+                progress: 0.2,
+            });
+            const AppConstructor = await loadProjectApp(this.name);
+            if (localSwitchToken !== switchToken) {
+                this.proc = false;
+                return;
+            }
+            updateProjectLoader({
+                status: "Код проекта загружен",
+                meta: "Создание сцены, renderer и систем проекта",
+                progress: 0.48,
+            });
             curr?.stop();
             this.projHtmlEl.style.display = "";
 
             const click_div = this.canvas.parentElement?.parentElement || this.canvas.parentElement || this.canvas;
-            this.application = new window['apps'][this.name](click_div, this.canvas, (isFinish, process, canvas) => {
+            updateProjectLoader({
+                status: "Создание WebGL-сцены…",
+                progress: 0.62,
+            });
+            this.application = new AppConstructor(click_div, this.canvas, (isFinish, process, canvas) => {
                 if (localSwitchToken !== switchToken) return;
 
                 hasLoaderSignal = true;
@@ -192,13 +219,29 @@ class BtnProj {
                     this.canvas = canvas;
                 }
 
-                const hasProcess = isFinish !== true;
-                visibleLoader(hasProcess);
+                const numericProgress = Number(process);
+                if (isFinish !== true) {
+                    updateProjectLoader({
+                        status: "Загрузка ресурсов и подготовка сцены…",
+                        meta: Number.isFinite(numericProgress)
+                            ? `Прогресс ресурсов: ${Math.round(Math.max(0, Math.min(1, numericProgress)) * 100)}%`
+                            : "Ожидание сигнала готовности проекта",
+                        progress: Number.isFinite(numericProgress)
+                            ? 0.65 + Math.max(0, Math.min(1, numericProgress)) * 0.3
+                            : 0.74,
+                    });
+                }
 
                 if (isFinish === true) {
                     finished = true;
                     this.proc = false;
                     switchingProject = false;
+                    updateProjectLoader({
+                        status: "Проект готов",
+                        meta: "Запуск render loop",
+                        progress: 1,
+                    });
+                    hideProjectLoader(180);
                     hideCanvasTransition();
                 }
             });
@@ -214,7 +257,12 @@ class BtnProj {
                 if (this.proc && !hasLoaderSignal) {
                     this.proc = false;
                     switchingProject = false;
-                    visibleLoader(false);
+                    updateProjectLoader({
+                        status: "Проект запущен",
+                        meta: "Loader callback не используется этим проектом",
+                        progress: 1,
+                    });
+                    hideProjectLoader(220);
                     hideCanvasTransition();
                     return;
                 }
@@ -225,14 +273,13 @@ class BtnProj {
                 }
             }, 120);
         } catch (ex) {
-            visibleLoader(false, ex);
             hideCanvasTransition();
-            console.log(ex);
+            showProjectLoaderError(this.name, ex);
+            console.error(`[ProjectLoader] ${this.name}`, ex);
             curr = null;
             switchingProject = false;
             this.proc = false;
             name_ruun_proj = S.Set("name_ruun_proj", this.name);
-            setTimeout(() => { location.reload(); }, 500);
         }
     }
 }
@@ -262,37 +309,116 @@ if (location.pathname == "/") {
     } catch (ex) { console.log(ex); }
 }
 
-export function visibleLoader(visible = true, error_text = null) {
-    const div_loader = document.getElementById("loader") as HTMLElement;
+type ProjectLoaderView = {
+    title?: string;
+    status?: string;
+    meta?: string;
+    progress?: number;
+};
 
-    const desc_err = document.getElementById("desc_err") as HTMLElement;
-    desc_err.style.display = 'none';
-    if (error_text) {
-        //@ts-ignore
-        desc_err.children[0].innerText = error_text;
-        desc_err.style.display = 'block';
+let projectLoaderHideTimer: number | null = null;
+let projectLoaderShowTimer: number | null = null;
+let projectLoaderShownAt = 0;
+const PROJECT_LOADER_MIN_VISIBLE_MS = 650;
+const PROJECT_LOADER_SHOW_DELAY_MS = 180;
+
+function getProjectLoaderElements() {
+    return {
+        root: document.getElementById("loader") as HTMLElement | null,
+        title: document.getElementById("loader-title") as HTMLElement | null,
+        status: document.getElementById("loader-status") as HTMLElement | null,
+        meta: document.getElementById("loader-meta") as HTMLElement | null,
+        progress: document.querySelector<SVGPathElement>("#loader-progress"),
+        retry: document.getElementById("loader-retry") as HTMLButtonElement | null,
+    };
+}
+
+function updateProjectLoader(view: ProjectLoaderView) {
+    const elements = getProjectLoaderElements();
+    if (view.title != null && elements.title) elements.title.textContent = view.title;
+    if (view.status != null && elements.status) elements.status.textContent = view.status;
+    if (view.meta != null && elements.meta) elements.meta.textContent = view.meta;
+    if (view.progress != null && elements.progress) {
+        const progress = Math.max(0, Math.min(1, Number(view.progress) || 0));
+        const percent = Math.round(progress * 1000) / 10;
+        elements.progress.style.strokeDasharray = `${percent} 100`;
+        elements.progress.ownerSVGElement?.setAttribute("aria-valuenow", String(Math.round(percent)));
+        elements.root?.classList.toggle("loader-complete", progress >= 0.999);
     }
+}
 
-    if (visible) {
-        if (div_loader.classList.contains("hide")) {
-            div_loader.classList.remove("hide");
-        }
-        if (!div_loader.classList.contains("show")) {
-            div_loader.style.display = 'block';
-            div_loader.classList.add("show");
-        }
-
-    } else {
-        if (div_loader.classList.contains("show")) {
-            div_loader.classList.remove("show");
-        }
-        if (!div_loader.classList.contains("hide")) {
-            div_loader.classList.add("hide");
-            setTimeout(() => { div_loader.style.display = 'none'; }, 800);
-        }
+function revealProjectLoader() {
+    const elements = getProjectLoaderElements();
+    if (!elements.root) return;
+    if (projectLoaderShowTimer != null) {
+        clearTimeout(projectLoaderShowTimer);
+        projectLoaderShowTimer = null;
     }
-    div_loader.style.animationDuration = "800ms";
+    elements.root.classList.remove("hide");
+    elements.root.classList.add("show");
+    elements.root.style.display = "flex";
+    projectLoaderShownAt = Date.now();
+}
 
+function showProjectLoader(view: ProjectLoaderView) {
+    const elements = getProjectLoaderElements();
+    if (!elements.root) return;
+    if (projectLoaderHideTimer != null) {
+        clearTimeout(projectLoaderHideTimer);
+        projectLoaderHideTimer = null;
+    }
+    elements.root.classList.remove("hide", "loader-error");
+    elements.root.classList.remove("loader-complete");
+    if (elements.retry) elements.retry.onclick = null;
+    updateProjectLoader(view);
+    if (elements.root.classList.contains("show") || projectLoaderShowTimer != null) return;
+    elements.root.style.display = "none";
+    projectLoaderShowTimer = window.setTimeout(revealProjectLoader, PROJECT_LOADER_SHOW_DELAY_MS);
+}
+
+function hideProjectLoader(delay = 0) {
+    if (projectLoaderHideTimer != null) clearTimeout(projectLoaderHideTimer);
+    if (projectLoaderShowTimer != null) {
+        clearTimeout(projectLoaderShowTimer);
+        projectLoaderShowTimer = null;
+        const elements = getProjectLoaderElements();
+        if (elements.root) {
+            elements.root.style.display = "none";
+            elements.root.classList.remove("show", "hide", "loader-complete");
+        }
+        projectLoaderShownAt = 0;
+        return;
+    }
+    if (projectLoaderShownAt <= 0) return;
+    const visibleFor = Math.max(0, Date.now() - projectLoaderShownAt);
+    const minimumDelay = Math.max(0, PROJECT_LOADER_MIN_VISIBLE_MS - visibleFor);
+    projectLoaderHideTimer = window.setTimeout(() => {
+        const elements = getProjectLoaderElements();
+        if (!elements.root || elements.root.classList.contains("loader-error")) return;
+        elements.root.classList.remove("show");
+        elements.root.classList.add("hide");
+        window.setTimeout(() => {
+            if (!elements.root?.classList.contains("show")) elements.root.style.display = "none";
+            projectLoaderShownAt = 0;
+        }, 800);
+        projectLoaderHideTimer = null;
+    }, Math.max(0, delay, minimumDelay));
+}
+
+function showProjectLoaderError(projectName: string, error: unknown) {
+    const message = error instanceof Error ? error.message : String(error ?? "Неизвестная ошибка");
+    showProjectLoader({
+        title: projectName,
+        status: "Не удалось запустить проект",
+        meta: message,
+        progress: 1,
+    });
+    const elements = getProjectLoaderElements();
+    elements.root?.classList.add("loader-error");
+    revealProjectLoader();
+    if (elements.retry) {
+        elements.retry.onclick = () => window.location.reload();
+    }
 }
 
 //@ts-ignore
@@ -306,7 +432,7 @@ window.initApp = (name = null) => {
     project = [];
     document.querySelectorAll(".projects > div").forEach((projHtmlEl: HTMLElement) => {
         const projName = projHtmlEl.dataset['name'] || "";
-        if (!window['apps'][projName]) {
+        if (!getProjectDefinition(projName)) {
             projHtmlEl.style.display = 'none';
             return;
         }
@@ -322,9 +448,8 @@ window.initApp = (name = null) => {
                 clearTimeout(tm_single);
                 tm_single = null;
             }
-            if (window['apps'][name].singleInit) {
-                openLink('assets/' + name.toLowerCase());
-            }
+            const definition = getProjectDefinition(name);
+            if (definition?.labUrl) openLink(definition.labUrl);
         };
 
         div.onclick = () => {
@@ -333,7 +458,7 @@ window.initApp = (name = null) => {
             }
             tm_single = window.setTimeout(() => {
                 tm_single = null;
-                project.find(proj => proj.name == name)?.start();
+                void project.find(proj => proj.name == name)?.start();
             }, 220);
         };
     });

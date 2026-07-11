@@ -55,7 +55,9 @@ class LightControl {
         this.read();
         this.light = light;
         group.add(light);
-        light.castShadow = true
+        // BaseApp does not enable renderer.shadowMap, so keep the light setup
+        // consistent and avoid creating unused spotLightMatrix shadow arrays.
+        light.castShadow = false
         // this.directionalLight.position.set(2, 2, 2)
         // this.directionalLight.rotation.set()
         // light.shadow.mapSize.width = 2048

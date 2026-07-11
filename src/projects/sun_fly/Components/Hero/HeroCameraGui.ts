@@ -5,6 +5,7 @@ import {
     addConfigDescriptionList,
     addConfigResetButton,
     addCustomBezierControl,
+    addLabeledSectionBlade,
     addMonitorList,
     CustomBezierControl,
 } from "../../../../base/tweakpane/TweakpaneTools";
@@ -19,6 +20,13 @@ import {
 import {
     HERO_CAMERA_COLLISION_DIAG_INFO,
     HERO_CAMERA_COLLISION_DIAG_MONITORS,
+    HERO_CAMERA_ACTOR_EXCLUSION_INFO,
+    HERO_CAMERA_DEBUG_ACTOR_EXCLUSION_LEGEND,
+    HERO_CAMERA_DEBUG_COLLISION_LEGEND,
+    HERO_CAMERA_DEBUG_FOCUS_LEGEND,
+    HERO_CAMERA_DEBUG_RIDER_LEGEND,
+    HERO_CAMERA_DEBUG_ROOT_LEGEND,
+    HERO_CAMERA_DEBUG_SPRING_ARM_LEGEND,
     HERO_CAMERA_COLLISION_MONITORS,
     HERO_CAMERA_COLLISION_INFO,
     HERO_CAMERA_FOCUS_GRIP_INFO,
@@ -41,6 +49,9 @@ import {
     HERO_CAMERA_SOCKET_INFO,
     HERO_CAMERA_ZOOM_INPUT_INFO,
 } from "./HeroCameraGuiMeta";
+import { HERO_CAMERA_DEBUG_COLORS } from "./HeroCameraDebugColors";
+
+const COLORS = HERO_CAMERA_DEBUG_COLORS;
 
 // Tweakpane-wiring камеры героя. Runtime-класс HeroCamera передаёт сюда
 // config, monitor-модели и колбэки; обратно получает handles папок и
@@ -56,8 +67,10 @@ export type HeroCameraGuiHandles = {
     followFolder: FolderApi;
     collisionFolder: FolderApi;
     collisionDiagFolder: FolderApi;
+    riderSoftCurveControl: CustomBezierControl;
     focusVerticalCurveControl: CustomBezierControl;
     jumpReturnCurveControl: CustomBezierControl;
+    syncRadiusRange: () => void;
 };
 
 export function initHeroCameraGui({
@@ -71,6 +84,7 @@ export function initHeroCameraGui({
     jumpSignalDebug,
     collisionDebug,
     collisionDiag,
+    actorExclusionDebug,
     onCameraChange,
     onCameraFold,
     onPresetSelect,
@@ -90,6 +104,7 @@ export function initHeroCameraGui({
     jumpSignalDebug: Record<string, number>;
     collisionDebug: Record<string, number>;
     collisionDiag: Record<string, number>;
+    actorExclusionDebug: Record<string, number>;
     onCameraChange: () => void;
     onCameraFold: () => void;
     onPresetSelect: (id: HeroCameraPresetId) => void;
@@ -130,6 +145,7 @@ export function initHeroCameraGui({
         key: "camera",
         title: "D",
         tooltip: "Camera debug preview",
+        legend: HERO_CAMERA_DEBUG_ROOT_LEGEND,
         onChange: onCameraChange,
     });
 
@@ -160,18 +176,23 @@ export function initHeroCameraGui({
         max: confConst.radiusMax,
         step: 0.01
     }).on("change", onCameraChange);
-    springArmFolder.addInput(conf, "radius_min", {
-        label: "radius_min",
+    const radiusRangeModel = {
+        limits: {
+            min: conf.radius_min,
+            max: conf.radius_max,
+        },
+    };
+    const radiusRangeInput = springArmFolder.addInput(radiusRangeModel, "limits", {
+        label: "radius_limits",
         min: confConst.radiusMin,
         max: confConst.radiusMax,
-        step: 0.001
-    }).on("change", onCameraChange);
-    springArmFolder.addInput(conf, "radius_max", {
-        label: "radius_max",
-        min: confConst.radiusMin,
-        max: confConst.radiusMax,
-        step: 0.01
-    }).on("change", onCameraChange);
+        step: 0.001,
+    }).on("change", (ev) => {
+        conf.radius_min = Math.min(ev.value.min, ev.value.max);
+        conf.radius_max = Math.max(ev.value.min, ev.value.max);
+        conf.radius = Math.min(conf.radius_max, Math.max(conf.radius_min, conf.radius));
+        onCameraChange();
+    });
     springArmFolder.addInput(conf.param, "yaw", {
         min: -Math.PI * 2,
         max: Math.PI * 2,
@@ -180,12 +201,6 @@ export function initHeroCameraGui({
     springArmFolder.addInput(conf.param, "pitch", {
         min: confConst.pitchMin,
         max: confConst.pitchMax,
-        step: 0.001
-    }).on("change", onCameraChange);
-    springArmFolder.addInput(conf, "cam_follow_t", {
-        label: "cam_follow_t",
-        min: 0,
-        max: 3,
         step: 0.001
     }).on("change", onCameraChange);
     addConfigDescriptionList({
@@ -199,6 +214,7 @@ export function initHeroCameraGui({
         key: "follow",
         title: "D",
         tooltip: "Spring arm / follow debug",
+        legend: HERO_CAMERA_DEBUG_SPRING_ARM_LEGEND,
         onChange: onCameraChange,
     });
 
@@ -294,12 +310,18 @@ export function initHeroCameraGui({
         items: HERO_CAMERA_ORBIT_INPUT_INFO,
     });
 
-    // ── Rider Frame: ориентированный comfort volume оператора ───────────
+    // ── Rider Composition: Dead / Soft / Hard zones ──────────────────────
     const riderFolder = cameraFolder.addFolder({
-        title: "Rider Frame",
+        title: "Rider Composition",
         expanded: false,
     });
     riderFolder.addInput(conf.rider_anchor, "enable", { label: "enable" }).on("change", onCameraChange);
+    addLabeledSectionBlade({
+        folder: riderFolder,
+        title: "Dead Zone",
+        accent: COLORS.rider.rest,
+        tooltip: "Внутренняя зона композиции без движения camera anchor",
+    });
     riderFolder.addInput(conf.rider_anchor, "forward", {
         label: "forward",
         min: 0,
@@ -330,6 +352,34 @@ export function initHeroCameraGui({
         max: 0.5,
         step: 0.001,
     }).on("change", onCameraChange);
+    addLabeledSectionBlade({
+        folder: riderFolder,
+        title: "Soft / Hard Zone",
+        accent: COLORS.rider.hard,
+        tooltip: "Вязкий follow и внешняя граница композиции",
+    });
+    riderFolder.addInput(conf.rider_anchor, "hard_scale", {
+        label: "hard_scale",
+        min: 1.01,
+        max: 6,
+        step: 0.01,
+    }).on("change", onCameraChange);
+    const riderSoftCurveControl = addCustomBezierControl({
+        folder: riderFolder,
+        model: conf.rider_anchor as unknown as Record<string, any>,
+        curveKey: "soft_curve",
+        presetKey: "soft_curve_preset",
+        labelPreset: "soft_curve",
+        labelCurve: "soft_curve4",
+        onChange: onCameraChange,
+    });
+
+    addLabeledSectionBlade({
+        folder: riderFolder,
+        title: "Response",
+        accent: COLORS.rider.external,
+        tooltip: "Раздельная вязкость управляемого и внешнего движения",
+    });
     riderFolder.addInput(conf.rider_anchor, "controlled_follow_t", {
         label: "controlled_t",
         min: 0,
@@ -358,6 +408,11 @@ export function initHeroCameraGui({
             { key: "rider_gap_forward", label: "gap_forward", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "rider_gap_side", label: "gap_side", format: (v: number) => Number(v || 0).toFixed(3) },
             { key: "rider_gap_y", label: "gap_y", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "rider_gap_norm", label: "gap_norm", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "rider_soft_k", label: "soft_k", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "rider_hard_k", label: "hard", format: (v: number) => Number(v || 0).toFixed(0) },
+            { key: "rider_hard_correction", label: "hard_over", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "rider_controlled_k", label: "controlled_k", format: (v: number) => Number(v || 0).toFixed(3) },
         ],
         items: HERO_CAMERA_RIDER_ANCHOR_INFO,
     });
@@ -367,6 +422,7 @@ export function initHeroCameraGui({
         key: "debug",
         title: "D",
         tooltip: "Rider frame world debug (oriented volume, gap, bird axes)",
+        legend: HERO_CAMERA_DEBUG_RIDER_LEGEND,
         onChange: onCameraChange,
     });
 
@@ -428,6 +484,7 @@ export function initHeroCameraGui({
         key: "focus",
         title: "D",
         tooltip: "Focus rail debug",
+        legend: HERO_CAMERA_DEBUG_FOCUS_LEGEND,
         onChange: onCameraChange,
     });
 
@@ -447,6 +504,21 @@ export function initHeroCameraGui({
         label: "return_t",
         min: 0,
         max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    const jumpReturnCurveControl = addCustomBezierControl({
+        folder: rigFolder,
+        model: conf.vertical_rig as unknown as Record<string, any>,
+        curveKey: "return_curve",
+        presetKey: "return_curve_preset",
+        labelPreset: "return_curve",
+        labelCurve: "return_curve4",
+        onChange: onCameraChange,
+    });
+    rigFolder.addInput(conf.vertical_rig, "return_hold_t", {
+        label: "return_hold_t",
+        min: 0,
+        max: 0.5,
         step: 0.001,
     }).on("change", onCameraChange);
 
@@ -518,34 +590,6 @@ export function initHeroCameraGui({
         items: HERO_CAMERA_RIG_DIVE_INFO,
     });
 
-    const rigRideFolder = rigFolder.addFolder({
-        title: "Ride",
-        expanded: true,
-    });
-    rigRideFolder.addInput(conf.vertical_rig, "ride_k", {
-        label: "ride_k",
-        min: 0,
-        max: 0.5,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    rigRideFolder.addInput(conf.vertical_rig, "ride_y_max", {
-        label: "y_max",
-        min: 0,
-        max: 1,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    rigRideFolder.addInput(conf.vertical_rig, "ride_t", {
-        label: "ride_t",
-        min: 0,
-        max: 1,
-        step: 0.001,
-    }).on("change", onCameraChange);
-    addConfigDescriptionList({
-        folder: rigRideFolder,
-        expanded: false,
-        items: HERO_CAMERA_RIG_RIDE_INFO,
-    });
-
     const rigSignalFolder = rigFolder.addFolder({
         title: "Advanced Signal",
         expanded: false,
@@ -594,6 +638,7 @@ export function initHeroCameraGui({
     cameraCollisionFolder.addInput(conf.collision, "strategy", {
         label: "strategy",
         options: {
+            RIDER_HYBRID: "RIDER_HYBRID",
             PULL_IN: "PULL_IN",
             LEGACY_LIFT: "LEGACY_LIFT",
         },
@@ -608,12 +653,71 @@ export function initHeroCameraGui({
         label: "arm samples",
         min: 2, max: 64, step: 1
     }).on("change", onCameraChange);
-    cameraCollisionFolder.addInput(conf.collision, "pull_out_t", {
-        label: "pull_out_t",
-        min: 0,
-        max: 3,
+
+    const actorExclusionFolder = cameraCollisionFolder.addFolder({
+        title: "Actor Exclusion",
+        expanded: false,
+    });
+    actorExclusionFolder.addInput(conf.collision.actor_exclusion, "enable", {
+        label: "enable",
+    }).on("change", onCameraChange);
+    addLabeledSectionBlade({
+        folder: actorExclusionFolder,
+        title: "Bounds",
+        accent: COLORS.springArm.actorExclusion,
+        tooltip: "Camera-only exclusion volume around the character model",
+    });
+    actorExclusionFolder.addInput(conf.collision.actor_exclusion, "center_offset", {
+        label: "center_offset",
         step: 0.001,
     }).on("change", onCameraChange);
+    actorExclusionFolder.addInput(conf.collision.actor_exclusion, "radius_xz_k", {
+        label: "radius_xz_k",
+        min: 0.1,
+        max: 4,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    actorExclusionFolder.addInput(conf.collision.actor_exclusion, "radius_y_k", {
+        label: "radius_y_k",
+        min: 0.1,
+        max: 4,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    actorExclusionFolder.addInput(conf.collision.actor_exclusion, "padding_xz", {
+        label: "padding_xz",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    actorExclusionFolder.addInput(conf.collision.actor_exclusion, "padding_y", {
+        label: "padding_y",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: actorExclusionFolder,
+        expanded: false,
+        items: HERO_CAMERA_ACTOR_EXCLUSION_INFO,
+        model: actorExclusionDebug,
+        monitors: [
+            { key: "center_x", label: "center_x", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "center_y", label: "center_y", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "center_z", label: "center_z", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "radius_xz", label: "radius_xz", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "radius_y", label: "radius_y", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "constrained", label: "constrained", format: (v: number) => Number(v || 0).toFixed(0) },
+        ],
+    });
+    addConfigDebugToggle({
+        folder: actorExclusionFolder,
+        model: conf.collision.actor_exclusion as unknown as Record<string, any>,
+        key: "debug",
+        title: "D",
+        tooltip: "Actor Exclusion world debug",
+        legend: HERO_CAMERA_DEBUG_ACTOR_EXCLUSION_LEGEND,
+        onChange: onCameraChange,
+    });
 
     const collisionDebugFolder = cameraCollisionFolder.addFolder({
         title: "Debug",
@@ -640,6 +744,7 @@ export function initHeroCameraGui({
         key: "collision",
         title: "D",
         tooltip: "Camera collision debug",
+        legend: HERO_CAMERA_DEBUG_COLLISION_LEGEND,
         onChange: onCameraChange,
     });
 
@@ -851,30 +956,58 @@ export function initHeroCameraGui({
         step: 0.001,
     }).on("change", onCameraChange);
 
-    const legacyReturnFolder = legacyFolder.addFolder({
-        title: "Rig Return curve",
+    const legacyCameraFollowFolder = legacyFolder.addFolder({
+        title: "Camera follow (legacy)",
         expanded: false,
     });
-    const jumpReturnCurveControl = addCustomBezierControl({
-        folder: legacyReturnFolder,
-        model: conf.vertical_rig as unknown as Record<string, any>,
-        curveKey: "return_curve",
-        presetKey: "return_curve_preset",
-        labelPreset: "return_curve",
-        labelCurve: "return_curve4",
-        onChange: onCameraChange,
+    legacyCameraFollowFolder.addInput(conf, "cam_follow_t", {
+        label: "cam_follow_t",
+        min: 0,
+        max: 3,
+        step: 0.001
+    }).on("change", onCameraChange);
+
+    const legacyRideFolder = legacyFolder.addFolder({
+        title: "Rig Ride (legacy)",
+        expanded: false,
     });
-    legacyReturnFolder.addInput(conf.vertical_rig, "return_hold_t", {
-        label: "hold_t",
+    legacyRideFolder.addInput(conf.vertical_rig, "ride_enable", {
+        label: "enable",
+    }).on("change", onCameraChange);
+    legacyRideFolder.addInput(conf.vertical_rig, "ride_k", {
+        label: "ride_k",
         min: 0,
         max: 0.5,
         step: 0.001,
     }).on("change", onCameraChange);
+    legacyRideFolder.addInput(conf.vertical_rig, "ride_y_max", {
+        label: "y_max",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    legacyRideFolder.addInput(conf.vertical_rig, "ride_t", {
+        label: "ride_t",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: legacyRideFolder,
+        expanded: false,
+        items: HERO_CAMERA_RIG_RIDE_INFO,
+    });
 
     const legacyAdoptFolder = legacyFolder.addFolder({
         title: "Legacy collision",
         expanded: false,
     });
+    legacyAdoptFolder.addInput(conf.collision, "pull_out_t", {
+        label: "pull_out_t",
+        min: 0,
+        max: 3,
+        step: 0.001,
+    }).on("change", onCameraChange);
     legacyAdoptFolder.addInput(conf.collision, "collision_response_t", {
         label: "response_t",
         min: 0,
@@ -900,7 +1033,17 @@ export function initHeroCameraGui({
         followFolder: springArmFolder,
         collisionFolder: cameraCollisionFolder,
         collisionDiagFolder,
+        riderSoftCurveControl,
         focusVerticalCurveControl,
         jumpReturnCurveControl,
+        syncRadiusRange: () => {
+            radiusRangeModel.limits.min = conf.radius_min;
+            radiusRangeModel.limits.max = conf.radius_max;
+            try {
+                (radiusRangeInput as any)?.refresh?.();
+            } catch (_) {
+                // noop
+            }
+        },
     };
 }

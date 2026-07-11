@@ -1,4 +1,4 @@
-import { FolderApi } from "tweakpane";
+import { FolderApi, Pane } from "tweakpane";
 import {
     Curve4,
     CurvePresetName,
@@ -62,6 +62,8 @@ const DEBUG_INLINE_TOGGLE_MIXED_CLASS = "tp-debug-inline-toggle-mixed";
 const DEBUG_OWN_ACTIVE_CLASS = "tp-debug-own-active";
 const RESET_INLINE_PARENT_CLASS = "tp-reset-parent-inline";
 const RESET_INLINE_TOGGLE_CLASS = "tp-reset-inline-toggle";
+const PROJECT_RESET_PARENT_CLASS = "tp-project-reset-parent";
+const PROJECT_RESET_TOGGLE_CLASS = "tp-project-reset-toggle";
 const LINKED_FOLDER_CLASS = "tp-linked-folder";
 const LINKED_FOLDER_FLASH_CLASS = "tp-linked-folder-flash";
 const FOLDER_LINK_CLASS = "tp-folder-link";
@@ -176,6 +178,12 @@ function ensureDescModuleStyle() {
 .tp-reset-parent-inline > .tp-fldv_b > .tp-fldv_t {
     padding-right: 42px;
 }
+.tp-project-reset-parent {
+    position: relative;
+}
+.tp-project-reset-parent > .tp-rotv_b {
+    padding-right: 52px;
+}
 .tp-desc-parent-inline.tp-debug-parent-inline > .tp-fldv_b > .tp-fldv_t {
     padding-right: 66px;
 }
@@ -255,6 +263,29 @@ function ensureDescModuleStyle() {
         background-color 0.15s ease,
         color 0.15s ease;
 }
+.tp-project-reset-toggle {
+    position: absolute;
+    top: 3px;
+    right: 28px;
+    z-index: 3;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--tp-label-foreground-color, rgba(187, 188, 196, 0.75));
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
+    cursor: pointer;
+    opacity: 0.78;
+    transition:
+        opacity 0.15s ease,
+        background-color 0.15s ease,
+        color 0.15s ease;
+}
 .tp-debug-parent-inline:not(.tp-desc-parent-inline) > .tp-debug-inline-toggle {
     right: 18px;
 }
@@ -270,7 +301,9 @@ function ensureDescModuleStyle() {
 .tp-debug-inline-toggle:hover,
 .tp-debug-inline-toggle:focus-visible,
 .tp-reset-inline-toggle:hover,
-.tp-reset-inline-toggle:focus-visible {
+.tp-reset-inline-toggle:focus-visible,
+.tp-project-reset-toggle:hover,
+.tp-project-reset-toggle:focus-visible {
     background: var(--tp-button-background-color, rgba(255, 255, 255, 0.08));
     color: var(--tp-button-foreground-color, rgba(255, 255, 255, 0.95));
     opacity: 1;
@@ -432,7 +465,14 @@ function ensureDescModuleStyle() {
     flex: 1 1 auto;
     background: color-mix(in srgb, var(--tp-section-accent, #8fb8d8) 52%, transparent);
 }
+.tp-section-blade::before {
+    order: 0;
+}
+.tp-section-blade::after {
+    order: 2;
+}
 .tp-section-blade-title {
+    order: 1;
     flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
@@ -512,6 +552,55 @@ function getFolderTitleElement(folder: FolderApi) {
     return titleEl instanceof HTMLElement ? titleEl : null;
 }
 
+export function addProjectResetButton({
+    pane,
+    onReset,
+    title = "↺",
+    tooltip = "Сбросить настройки проекта к дефолту",
+}: {
+    pane: Pane;
+    onReset: () => void;
+    title?: string;
+    tooltip?: string;
+}) {
+    ensureDescModuleStyle();
+    if (typeof document === "undefined") return false;
+
+    const rootEl = pane.element instanceof HTMLElement ? pane.element : null;
+    if (!rootEl) return false;
+
+    rootEl.classList.add(PROJECT_RESET_PARENT_CLASS);
+    rootEl.querySelector(`.${PROJECT_RESET_TOGGLE_CLASS}`)?.remove();
+
+    const buttonEl = document.createElement("button");
+    buttonEl.type = "button";
+    buttonEl.className = PROJECT_RESET_TOGGLE_CLASS;
+    buttonEl.textContent = title;
+    buttonEl.title = tooltip;
+    buttonEl.setAttribute("aria-label", tooltip);
+
+    const stopHeaderToggle = (event: Event) => {
+        event.preventDefault();
+        event.stopPropagation();
+    };
+    const reset = (event: Event) => {
+        stopHeaderToggle(event);
+        onReset();
+    };
+
+    buttonEl.addEventListener("pointerdown", stopHeaderToggle);
+    buttonEl.addEventListener("mousedown", stopHeaderToggle);
+    buttonEl.addEventListener("dblclick", stopHeaderToggle);
+    buttonEl.addEventListener("click", reset);
+    buttonEl.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        reset(event);
+    });
+
+    rootEl.appendChild(buttonEl);
+    return true;
+}
+
 function resolveDebugLegendColor(item: DebugLegendItem) {
     try {
         const value = typeof item.color === "function" ? item.color() : item.color;
@@ -521,7 +610,7 @@ function resolveDebugLegendColor(item: DebugLegendItem) {
     }
 }
 
-function getVisibleDebugLegendItems(items: readonly DebugLegendItem[]) {
+export function getVisibleDebugLegendItems(items: readonly DebugLegendItem[]) {
     return items.filter((item) => {
         try {
             return item.visible?.() !== false;
@@ -531,7 +620,7 @@ function getVisibleDebugLegendItems(items: readonly DebugLegendItem[]) {
     });
 }
 
-function createDebugSwatch(item: DebugLegendItem) {
+export function createDebugSwatch(item: DebugLegendItem) {
     const swatch = document.createElement("span");
     swatch.className = "tp-debug-swatch";
     swatch.style.setProperty("--tp-debug-color", resolveDebugLegendColor(item));
@@ -545,6 +634,8 @@ type DebugToggleState = "off" | "mixed" | "on";
 
 type DebugToggleBinding = {
     folder: FolderApi;
+    sourceEl: HTMLElement;
+    scope: "folder" | "section";
     model: Record<string, any>;
     key: string;
     title: string;
@@ -552,6 +643,7 @@ type DebugToggleBinding = {
     legend: readonly DebugLegendItem[];
     showLegendPanel: boolean;
     onChange?: (enabled: boolean) => void;
+    syncView?: () => void;
 };
 
 type DebugLegendPanelControl = {
@@ -563,7 +655,7 @@ type DebugHierarchyNode = {
     rootEl: HTMLElement;
     parent: DebugHierarchyNode | null;
     children: Set<DebugHierarchyNode>;
-    own: DebugToggleBinding | null;
+    own: DebugToggleBinding[];
     toggleEl: HTMLButtonElement | null;
     headerLegendEl: HTMLButtonElement | null;
     legendPanel: DebugLegendPanelControl | null;
@@ -572,6 +664,8 @@ type DebugHierarchyNode = {
 
 const DEBUG_HIERARCHY_NODES = new WeakMap<HTMLElement, DebugHierarchyNode>();
 const DEBUG_HIERARCHY_NODE_SET = new Set<DebugHierarchyNode>();
+const DEBUG_TOGGLE_BINDINGS = new Set<DebugToggleBinding>();
+const DEBUG_CHANGE_SYNC_FOLDERS = new WeakSet<object>();
 
 function getDirectFolderContent(rootEl: HTMLElement) {
     const contentEl = Array.from(rootEl.children).find((child) => {
@@ -653,7 +747,7 @@ function ensureDebugHierarchyNode(rootEl: HTMLElement): DebugHierarchyNode {
         rootEl,
         parent,
         children: new Set(),
-        own: null,
+        own: [],
         toggleEl: null,
         headerLegendEl: null,
         legendPanel: null,
@@ -675,7 +769,8 @@ function pruneDebugHierarchyChildren(node: DebugHierarchyNode) {
 
 function collectDebugBindings(node: DebugHierarchyNode, out: DebugToggleBinding[] = []) {
     pruneDebugHierarchyChildren(node);
-    if (node.own) out.push(node.own);
+    node.own = node.own.filter((binding) => binding.sourceEl.isConnected);
+    node.own.forEach((binding) => out.push(binding));
     node.children.forEach((child) => collectDebugBindings(child, out));
     return out;
 }
@@ -697,7 +792,7 @@ function collectActiveDebugLegendItems(
     const items: DebugLegendItem[] = [];
     bindings.forEach((binding) => {
         if (binding.model[binding.key] !== true) return;
-        if (panelOnly && !binding.showLegendPanel) return;
+        if (panelOnly && (binding.scope !== "folder" || !binding.showLegendPanel)) return;
         getVisibleDebugLegendItems(binding.legend).forEach((item) => {
             const color = resolveDebugLegendColor(item);
             const identity = [item.id, item.label, item.shape ?? "area", color].join("\u0000");
@@ -719,7 +814,8 @@ function syncDebugHierarchyNode(node: DebugHierarchyNode) {
     const enabledCount = bindings.reduce((count, binding) => {
         return count + (binding.model[binding.key] === true ? 1 : 0);
     }, 0);
-    const ownEnabled = node.own ? node.own.model[node.own.key] === true : false;
+    const folderOwn = node.own.find((binding) => binding.scope === "folder") ?? null;
+    const ownEnabled = folderOwn ? folderOwn.model[folderOwn.key] === true : false;
     const visibleItems = collectActiveDebugLegendItems(bindings);
     const panelItems = collectActiveDebugLegendItems(bindings, true);
     const hasDebug = bindings.length > 0;
@@ -729,11 +825,11 @@ function syncDebugHierarchyNode(node: DebugHierarchyNode) {
     node.rootEl.classList.toggle(DEBUG_INLINE_PARENT_CLASS, hasDebug);
     node.rootEl.classList.toggle(DEBUG_OWN_ACTIVE_CLASS, ownEnabled);
     toggleEl.style.display = hasDebug ? "" : "none";
-    toggleEl.textContent = node.own?.title ?? "D";
+    toggleEl.textContent = folderOwn?.title ?? "D";
     toggleEl.classList.toggle(DEBUG_INLINE_TOGGLE_ACTIVE_CLASS, state === "on");
     toggleEl.classList.toggle(DEBUG_INLINE_TOGGLE_MIXED_CLASS, state === "mixed");
     toggleEl.setAttribute("aria-pressed", state === "mixed" ? "mixed" : state === "on" ? "true" : "false");
-    const scopeLabel = node.own?.tooltip ?? "Debug preview for nested groups";
+    const scopeLabel = folderOwn?.tooltip ?? "Debug preview for nested groups";
     const stateLabel = state === "mixed" ? "partially enabled" : state === "on" ? "enabled" : "disabled";
     toggleEl.title = `${scopeLabel} (${enabledCount}/${bindings.length}, ${stateLabel})`;
     toggleEl.setAttribute("aria-label", toggleEl.title);
@@ -790,6 +886,13 @@ function syncDebugHierarchyAncestors(node: DebugHierarchyNode | null) {
 }
 
 function syncAllDebugHierarchyNodes() {
+    DEBUG_TOGGLE_BINDINGS.forEach((binding) => {
+        if (!binding.sourceEl.isConnected) {
+            DEBUG_TOGGLE_BINDINGS.delete(binding);
+            return;
+        }
+        binding.syncView?.();
+    });
     DEBUG_HIERARCHY_NODE_SET.forEach((node) => {
         if (!node.rootEl.isConnected) {
             DEBUG_HIERARCHY_NODE_SET.delete(node);
@@ -799,11 +902,19 @@ function syncAllDebugHierarchyNodes() {
     });
 }
 
-function setDebugHierarchyEnabled(node: DebugHierarchyNode) {
-    const bindings = collectDebugBindings(node);
+function setDebugBindingsEnabled(bindings: readonly DebugToggleBinding[], enabled: boolean) {
     if (bindings.length === 0) return;
-    const enabled = getDebugToggleState(bindings) === "off";
-    const changed = bindings.filter((binding) => binding.model[binding.key] !== enabled);
+    const seen = new WeakMap<object, Set<string>>();
+    const changed = bindings.filter((binding) => {
+        let keys = seen.get(binding.model);
+        if (!keys) {
+            keys = new Set<string>();
+            seen.set(binding.model, keys);
+        }
+        if (keys.has(binding.key)) return false;
+        keys.add(binding.key);
+        return binding.model[binding.key] !== enabled;
+    });
 
     changed.forEach((binding) => {
         binding.model[binding.key] = enabled;
@@ -823,9 +934,32 @@ function setDebugHierarchyEnabled(node: DebugHierarchyNode) {
         }
     });
 
+    syncAllDebugHierarchyNodes();
+}
+
+function setDebugHierarchyEnabled(node: DebugHierarchyNode) {
+    const bindings = collectDebugBindings(node);
+    if (bindings.length === 0) return;
+    setDebugBindingsEnabled(bindings, getDebugToggleState(bindings) === "off");
     syncDebugHierarchySubtree(node);
     syncDebugHierarchyAncestors(node.parent);
-    syncAllDebugHierarchyNodes();
+}
+
+function registerDebugBinding(node: DebugHierarchyNode, binding: DebugToggleBinding) {
+    node.own.push(binding);
+    DEBUG_TOGGLE_BINDINGS.add(binding);
+    activateDebugHierarchy(node);
+    return binding;
+}
+
+function ensureDebugFolderChangeSync(folder: FolderApi) {
+    if (DEBUG_CHANGE_SYNC_FOLDERS.has(folder as any)) return;
+    DEBUG_CHANGE_SYNC_FOLDERS.add(folder as any);
+    try {
+        (folder as any)?.on?.("change", () => syncAllDebugHierarchyNodes());
+    } catch (_) {
+        // noop
+    }
 }
 
 function ensureDebugHierarchyControls(node: DebugHierarchyNode) {
@@ -899,7 +1033,7 @@ function activateDebugHierarchy(node: DebugHierarchyNode) {
     syncDebugHierarchyAncestors(node.parent);
 }
 
-export function addLabeledSectionBlade({
+function createSectionBlade({
     folder,
     title,
     accent,
@@ -917,11 +1051,15 @@ export function addLabeledSectionBlade({
         value: "",
         parse: (v: any) => String(v ?? ""),
     } as any);
-    if (typeof document === "undefined") return api;
+    if (typeof document === "undefined") {
+        return { api, rootEl: null, sectionEl: null };
+    }
 
     const rootEl = (api as any)?.element as HTMLElement | undefined;
     const valueHost = rootEl?.querySelector(".tp-lblv_v") as HTMLElement | null;
-    if (!rootEl || !valueHost) return api;
+    if (!rootEl || !valueHost) {
+        return { api, rootEl: null, sectionEl: null };
+    }
 
     rootEl.classList.add("tp-section-blade-hide-label");
     valueHost.innerHTML = "";
@@ -934,7 +1072,16 @@ export function addLabeledSectionBlade({
     label.textContent = title;
     section.appendChild(label);
     valueHost.appendChild(section);
-    return api;
+    return { api, rootEl, sectionEl: section };
+}
+
+export function addLabeledSectionBlade(options: {
+    folder: FolderApi;
+    title: string;
+    accent?: string;
+    tooltip?: string;
+}) {
+    return createSectionBlade(options).api;
 }
 
 export function decorateTweakpaneFolder(folder: FolderApi, accent: string) {
@@ -1087,7 +1234,7 @@ function cloneConfigValue(value: any): any {
     return value;
 }
 
-function resetConfigInPlace(target: Record<string, any>, defaults: Record<string, any>) {
+export function resetConfigInPlace(target: Record<string, any>, defaults: Record<string, any>) {
     Object.keys(defaults).forEach((key) => {
         const nextValue = defaults[key];
         const currentValue = target[key];
@@ -1278,8 +1425,15 @@ export function addConfigDebugToggle({
     }
 
     const node = ensureDebugHierarchyNode(parentRootEl);
-    node.own = {
+    node.own = node.own.filter((binding) => {
+        const keep = binding.scope !== "folder";
+        if (!keep) DEBUG_TOGGLE_BINDINGS.delete(binding);
+        return keep;
+    });
+    registerDebugBinding(node, {
         folder,
+        sourceEl: parentRootEl,
+        scope: "folder",
         model,
         key,
         title,
@@ -1287,18 +1441,63 @@ export function addConfigDebugToggle({
         legend,
         showLegendPanel,
         onChange,
-    };
+    });
 
-    try {
-        (folder as any)?.on?.("change", () => {
-            syncAllDebugHierarchyNodes();
-        });
-    } catch (_) {
-        // noop
-    }
+    ensureDebugFolderChangeSync(folder);
 
-    activateDebugHierarchy(node);
     return true;
+}
+
+export function addConfigDebugScope({
+    folder,
+    sourceEl,
+    model,
+    key,
+    title = "D",
+    tooltip = "Debug preview",
+    legend = [],
+    showLegendPanel = true,
+    onChange,
+    syncView,
+}: {
+    folder: FolderApi;
+    sourceEl: HTMLElement;
+    model: Record<string, any>;
+    key: string;
+    title?: string;
+    tooltip?: string;
+    legend?: readonly DebugLegendItem[];
+    showLegendPanel?: boolean;
+    onChange?: (enabled: boolean) => void;
+    syncView?: () => void;
+}) {
+    const parentRootEl = getFolderRootElement(folder);
+    if (!parentRootEl || typeof document === "undefined") return null;
+
+    const node = ensureDebugHierarchyNode(parentRootEl);
+    const binding = registerDebugBinding(node, {
+        folder,
+        sourceEl,
+        scope: "section",
+        model,
+        key,
+        title,
+        tooltip,
+        legend,
+        showLegendPanel,
+        onChange,
+        syncView,
+    });
+    ensureDebugFolderChangeSync(folder);
+
+    return {
+        setEnabled(enabled: boolean) {
+            setDebugBindingsEnabled([binding], enabled);
+        },
+        sync() {
+            syncAllDebugHierarchyNodes();
+        },
+    };
 }
 
 function toBladeValue(curve: Curve4Like, bladeApi: any) {
@@ -1413,6 +1612,8 @@ export function addConfigDescriptionList({
     monitors,
     title = "ⓘ",
     expanded = false,
+    attachToFolderHeader = true,
+    lazyMonitors = false,
 }: {
     folder: FolderApi;
     items: ConfigDescriptionItem[];
@@ -1420,13 +1621,16 @@ export function addConfigDescriptionList({
     monitors?: MonitorListItem[];
     title?: string;
     expanded?: boolean;
+    attachToFolderHeader?: boolean;
+    lazyMonitors?: boolean;
 }) {
-    const infoFolder = folder.addFolder({
+    const folderOptions: Record<string, any> = {
         // Компактный сворачиваемый модуль описания.
         title,
         expanded,
-        index: 0,
-    });
+    };
+    if (attachToFolderHeader) folderOptions.index = 0;
+    const infoFolder = folder.addFolder(folderOptions as any);
 
     ensureDescModuleStyle();
 
@@ -1487,18 +1691,36 @@ export function addConfigDescriptionList({
     valueHost.appendChild(body);
 
     if (model && monitors && monitors.length > 0) {
-        addMonitorList({
-            folder: infoFolder,
-            model,
-            items: monitors,
-        });
+        if (lazyMonitors) {
+            let monitorApis: any[] = [];
+            const syncMonitors = () => {
+                if (infoFolder.expanded === true && monitorApis.length === 0) {
+                    monitorApis = addMonitorList({ folder: infoFolder, model, items: monitors });
+                    return;
+                }
+                if (infoFolder.expanded !== true && monitorApis.length > 0) {
+                    monitorApis.forEach((monitor) => monitor?.dispose?.());
+                    monitorApis = [];
+                }
+            };
+            infoFolder.on("fold", syncMonitors);
+            syncMonitors();
+        } else {
+            addMonitorList({
+                folder: infoFolder,
+                model,
+                items: monitors,
+            });
+        }
     }
 
-    attachInlineDescriptionToggle({
-        folder,
-        infoFolder,
-        title,
-    });
+    if (attachToFolderHeader) {
+        attachInlineDescriptionToggle({
+            folder,
+            infoFolder,
+            title,
+        });
+    }
 
     return infoFolder;
 }
@@ -1512,7 +1734,7 @@ export function addMonitorList({
     model: Record<string, any>;
     items: MonitorListItem[];
 }) {
-    items.forEach((item) => {
+    return items.map((item) => {
         const params: Record<string, any> = {
             label: item.label ?? item.key,
         };
@@ -1526,6 +1748,6 @@ export function addMonitorList({
                 params.format = item.format;
             }
         }
-        folder.addMonitor(model, item.key as any, params as any);
+        return folder.addMonitor(model, item.key as any, params as any);
     });
 }

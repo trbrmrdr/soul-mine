@@ -54,6 +54,11 @@ export type HeroCameraFocusTraceSample = {
     rider_gap_forward: number;
     rider_gap_side: number;
     rider_gap_y: number;
+    rider_gap_norm: number;
+    rider_soft_k: number;
+    rider_hard_k: number;
+    rider_hard_correction: number;
+    rider_controlled_k: number;
 };
 
 export type HeroCameraFocusTraceApi = {
@@ -115,6 +120,11 @@ export type HeroCameraTraceFocusDebug = {
     rider_gap_forward: number;
     rider_gap_side: number;
     rider_gap_y: number;
+    rider_gap_norm: number;
+    rider_soft_k: number;
+    rider_hard_k: number;
+    rider_hard_correction: number;
+    rider_controlled_k: number;
 };
 
 export type HeroCameraTraceCollisionDiag = {
@@ -127,6 +137,9 @@ export type HeroCameraTraceCollisionDiag = {
     constrained: number;
     ground_c: number;
     ray_c: number;
+    lift_c: number;
+    pull_c: number;
+    actor_c: number;
 };
 
 export class HeroCameraTrace {
@@ -215,6 +228,11 @@ export class HeroCameraTrace {
             rider_gap_forward: this._focusDebug.rider_gap_forward,
             rider_gap_side: this._focusDebug.rider_gap_side,
             rider_gap_y: this._focusDebug.rider_gap_y,
+            rider_gap_norm: this._focusDebug.rider_gap_norm,
+            rider_soft_k: this._focusDebug.rider_soft_k,
+            rider_hard_k: this._focusDebug.rider_hard_k,
+            rider_hard_correction: this._focusDebug.rider_hard_correction,
+            rider_controlled_k: this._focusDebug.rider_controlled_k,
         };
 
         if (this._focusTrace.length < limit) {
@@ -295,6 +313,11 @@ export class HeroCameraTrace {
             rider_gap_forward: this._focusDebug.rider_gap_forward,
             rider_gap_side: this._focusDebug.rider_gap_side,
             rider_gap_y: this._focusDebug.rider_gap_y,
+            rider_gap_norm: this._focusDebug.rider_gap_norm,
+            rider_soft_k: this._focusDebug.rider_soft_k,
+            rider_hard_k: this._focusDebug.rider_hard_k,
+            rider_hard_correction: this._focusDebug.rider_hard_correction,
+            rider_controlled_k: this._focusDebug.rider_controlled_k,
             final_v: this._collisionDiag.final_v,
             target_step: this._collisionDiag.target_step,
             final_dist: this._collisionDiag.final_dist,
@@ -304,6 +327,9 @@ export class HeroCameraTrace {
             constrained: this._collisionDiag.constrained,
             ground_c: this._collisionDiag.ground_c,
             ray_c: this._collisionDiag.ray_c,
+            lift_c: this._collisionDiag.lift_c,
+            pull_c: this._collisionDiag.pull_c,
+            actor_c: this._collisionDiag.actor_c,
         };
 
         this._accumulateCameraFrameTrace(now, sample);
@@ -418,6 +444,11 @@ export class HeroCameraTrace {
             "rider_gap_forward",
             "rider_gap_side",
             "rider_gap_y",
+            "rider_gap_norm",
+            "rider_soft_k",
+            "rider_hard_k",
+            "rider_hard_correction",
+            "rider_controlled_k",
             "ride_k",
             "rig_offset_y",
         ];
@@ -447,6 +478,9 @@ export class HeroCameraTrace {
                 constrained_frames: 0,
                 ground_frames: 0,
                 ray_frames: 0,
+                lift_frames: 0,
+                pull_frames: 0,
+                actor_frames: 0,
             };
             for (const key of rangeKeys) {
                 bucket[`${key}_min`] = sample[key];
@@ -468,6 +502,9 @@ export class HeroCameraTrace {
         bucket.constrained_frames += sample.constrained > 0 ? 1 : 0;
         bucket.ground_frames += sample.ground_c > 0 ? 1 : 0;
         bucket.ray_frames += sample.ray_c > 0 ? 1 : 0;
+        bucket.lift_frames += sample.lift_c > 0 ? 1 : 0;
+        bucket.pull_frames += sample.pull_c > 0 ? 1 : 0;
+        bucket.actor_frames += sample.actor_c > 0 ? 1 : 0;
         for (const key of rangeKeys) {
             bucket[`${key}_min`] = Math.min(bucket[`${key}_min`], sample[key]);
             bucket[`${key}_max`] = Math.max(bucket[`${key}_max`], sample[key]);
@@ -559,6 +596,11 @@ export class HeroCameraTrace {
                     rider_gap_forward: this._traceRound(bucket.rider_gap_forward_abs_max, 4),
                     rider_gap_side: this._traceRound(bucket.rider_gap_side_abs_max, 4),
                     rider_gap_y: this._traceRound(bucket.rider_gap_y_abs_max, 4),
+                    rider_gap_norm: this._traceRound(bucket.rider_gap_norm_abs_max, 4),
+                    rider_soft_k: this._traceRound(bucket.rider_soft_k_abs_max, 4),
+                    rider_hard_k: this._traceRound(bucket.rider_hard_k_abs_max, 0),
+                    rider_hard_correction: this._traceRound(bucket.rider_hard_correction_abs_max, 4),
+                    rider_controlled_k: this._traceRound(bucket.rider_controlled_k_abs_max, 4),
                 },
                 flips: {
                     raw_dy: bucket.raw_dy_flips,
@@ -603,6 +645,11 @@ export class HeroCameraTrace {
                 rider_gap_forward: this._focusDebug.rider_gap_forward,
                 rider_gap_side: this._focusDebug.rider_gap_side,
                 rider_gap_y: this._focusDebug.rider_gap_y,
+                rider_gap_norm: this._focusDebug.rider_gap_norm,
+                rider_soft_k: this._focusDebug.rider_soft_k,
+                rider_hard_k: this._focusDebug.rider_hard_k,
+                rider_hard_correction: this._focusDebug.rider_hard_correction,
+                rider_controlled_k: this._focusDebug.rider_controlled_k,
                 final_v: this._collisionDiag.final_v,
                 target_step: this._collisionDiag.target_step,
                 final_dist: this._collisionDiag.final_dist,
@@ -612,9 +659,15 @@ export class HeroCameraTrace {
                 constrained: this._collisionDiag.constrained,
                 ground_c: this._collisionDiag.ground_c,
                 ray_c: this._collisionDiag.ray_c,
+                lift_c: this._collisionDiag.lift_c,
+                pull_c: this._collisionDiag.pull_c,
+                actor_c: this._collisionDiag.actor_c,
                 constrained_frames: bucket.constrained_frames,
                 ground_frames: bucket.ground_frames,
                 ray_frames: bucket.ray_frames,
+                lift_frames: bucket.lift_frames,
+                pull_frames: bucket.pull_frames,
+                actor_frames: bucket.actor_frames,
             };
             const traceJson = JSON.stringify(tracePayload);
             if (typeof document !== "undefined") {

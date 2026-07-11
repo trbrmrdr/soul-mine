@@ -42,7 +42,10 @@ export function attachTweakpanePaneResizer(
 
     const handle = document.createElement("div");
     handle.className = HANDLE_CLASS;
-    handle.setAttribute("aria-hidden", "true");
+    handle.tabIndex = 0;
+    handle.setAttribute("role", "separator");
+    handle.setAttribute("aria-label", "Resize settings panel");
+    handle.setAttribute("aria-orientation", "vertical");
 
     let dragPointerId: number | null = null;
     let startX = 0;
@@ -55,6 +58,10 @@ export function attachTweakpanePaneResizer(
         preferredWidth = Number.isFinite(width) ? width : DEFAULT_WIDTH;
         currentWidth = clampWidth(preferredWidth);
         wrapper.style.setProperty(WIDTH_VAR, `${currentWidth}px`);
+        document.documentElement.style.setProperty(WIDTH_VAR, `${currentWidth}px`);
+        handle.setAttribute("aria-valuenow", String(currentWidth));
+        handle.setAttribute("aria-valuemin", String(MIN_WIDTH));
+        handle.setAttribute("aria-valuemax", String(getViewportMaxWidth()));
         if (persist) config.onWidthChange?.(currentWidth);
     };
 
@@ -109,10 +116,26 @@ export function attachTweakpanePaneResizer(
         applyWidth(preferredWidth);
     };
 
+    const onKeyDown = (event: KeyboardEvent) => {
+        const step = event.shiftKey ? 50 : 20;
+        if (event.key === "ArrowLeft") {
+            applyWidth(currentWidth + step, true);
+        } else if (event.key === "ArrowRight") {
+            applyWidth(currentWidth - step, true);
+        } else if (event.key === "Home") {
+            applyWidth(DEFAULT_WIDTH, true);
+        } else {
+            return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+    };
+
     wrapper.classList.add(RESIZABLE_CLASS);
     wrapper.appendChild(handle);
     applyWidth(preferredWidth);
     handle.addEventListener("pointerdown", onPointerDown);
+    handle.addEventListener("keydown", onKeyDown);
     window.addEventListener("resize", onWindowResize);
 
     return {
@@ -120,11 +143,13 @@ export function attachTweakpanePaneResizer(
             stopDrag();
             window.removeEventListener("resize", onWindowResize);
             handle.removeEventListener("pointerdown", onPointerDown);
+            handle.removeEventListener("keydown", onKeyDown);
             handle.remove();
             wrapper.classList.remove(RESIZABLE_CLASS);
             wrapper.classList.remove(RESIZING_CLASS);
             document.body.classList.remove(RESIZING_CLASS);
             wrapper.style.removeProperty(WIDTH_VAR);
+            document.documentElement.style.removeProperty(WIDTH_VAR);
         },
     };
 }

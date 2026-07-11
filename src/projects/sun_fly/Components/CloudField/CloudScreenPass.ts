@@ -1,4 +1,5 @@
 import {
+    AlwaysDepth,
     Camera,
     Color,
     LinearFilter,
@@ -21,6 +22,7 @@ import { WorldField } from "../WorldField/WorldField";
 import { CloudFieldConfig, CloudFieldScreenMode } from "./CloudFieldConfig";
 import { CloudFieldState } from "./CloudFieldState";
 import { createCloudFieldStateFragment } from "./CloudFieldStateShader";
+import { evaluateCloudFieldSkyTime } from "./CloudFieldSkyTimeState";
 
 const CLOUD_SOURCE_NOISE_URL = "/assets/noise/source-cloud-noise-256.png";
 const CLOUD_SOURCE_DITHER_URL = "/assets/noise/source-cloud-dither-1024.png";
@@ -93,7 +95,6 @@ const MARCH_FRAGMENT = `
     uniform float uFar;
     uniform float uDepthBias;
     uniform float uDitherStrength;
-    uniform float uEdgeFix;
     uniform float uDebugView;
     uniform float uMood;
     uniform float uExposure;
@@ -104,6 +105,7 @@ const MARCH_FRAGMENT = `
     uniform vec3 uSunDir;
     uniform float uSunGlow;
     uniform float uSunFlare;
+    uniform float uSkyNightMix;
     uniform vec2 uSunScreen;
     uniform float uSunVisible;
     uniform vec3 uColorLow;
@@ -346,7 +348,7 @@ const MARCH_FRAGMENT = `
         vec3 lgt = sourceLightDir();
         float rdl = clamp(dot(rd, lgt), 0.0, 1.0);
         float sunUp = smoothstep(-0.08, 0.22, lgt.y);
-        float nightK = 1.0 - smoothstep(-0.18, 0.12, lgt.y);
+        float nightK = max(1.0 - smoothstep(-0.18, 0.12, lgt.y), uSkyNightMix);
         float sunGlow = max(0.0, uSunGlow);
         float sunHorizon = smoothstep(-0.14, 0.04, lgt.y);
         vec3 sunCol = mix(vec3(1.0, 0.86, 0.55), uColorHigh, 0.38);
@@ -440,23 +442,6 @@ const MARCH_FRAGMENT = `
         rz += clamp(sz - sourcePentPow(pp + 0.3 * pos, 1.9), 0.0, 1.0) * 3.0;
         rz += clamp(sz - sourcePentPow(pp - 0.2 * pos, 1.3), 0.0, 1.0) * 4.0;
         return vec3(clamp(rz, 0.0, 1.0));
-    }
-
-    vec3 sourceWorldSunFlare(vec2 p, vec3 rd) {
-        vec3 lgt = sourceLightDir();
-        float rdl = clamp(dot(rd, lgt), 0.0, 1.0);
-        float visible = clamp(uSunVisible, 0.0, 1.0)
-            * smoothstep(-0.14, 0.04, lgt.y)
-            * max(0.0, uSunGlow);
-        if (visible <= 0.001) return vec3(0.0);
-
-        float d = length(p - uSunScreen);
-        vec3 sunCol = mix(vec3(1.0, 0.88, 0.58), uColorHigh, 0.42);
-        float core = exp(-d * d * 1400.0);
-        float halo = exp(-d * d * 95.0) * 0.38;
-        float rayGlow = pow(rdl, 520.0) * 0.65 + pow(rdl, 80.0) * 0.18;
-        vec3 lens = sourceLensFlare(p, uSunScreen) * mix(vec3(0.72, 0.70, 0.42), sunCol, 0.35);
-        return visible * (sunCol * (core * 1.15 + halo + rayGlow) + lens * clamp(uSunFlare, 0.0, 3.0) * 1.35);
     }
 
     mat3 sourceRotX(float a) {
@@ -731,8 +716,6 @@ const MARCH_FRAGMENT = `
         }
 
         vec2 ndc = vUv * 2.0 - 1.0;
-        vec2 screenP = vUv - 0.5;
-        screenP.x *= uResolution.x / max(1.0, uResolution.y);
         vec4 nearView4 = uInvProj * vec4(ndc, -1.0, 1.0);
         vec4 farView4 = uInvProj * vec4(ndc, 1.0, 1.0);
         vec3 nearView = nearView4.xyz / nearView4.w;
@@ -787,12 +770,11 @@ const MARCH_FRAGMENT = `
             return;
         }
 
-        if (uMode >= 2.5 && !hasSceneDepth && uDebugView < 0.5) {
-            vec3 sky = sourceSkyColor(rayDir) + sourceWorldSunFlare(screenP, rayDir);
-            gl_FragColor = vec4(sky * (1.0 - acc.a) + acc.rgb, 1.0);
-            return;
-        }
-        // premultiplied rgb + alpha; composite: scene*(1-a)+rgb.
+        // CloudField остаётся прозрачным относительно уже нарисованной сцены.
+        // Это принципиально для MorphMesh/Grass: их полупрозрачные материалы
+        // могут не писать depth, но их цвет уже находится в tScene. Нельзя
+        // принимать отсутствие depth за пустое небо и заменять такой пиксель.
+        // acc содержит premultiplied rgb + alpha; composite: scene*(1-a)+rgb.
         gl_FragColor = acc;
     }
 `;
@@ -806,23 +788,330 @@ const COMPOSITE_VERTEX = MARCH_VERTEX;
 const COMPOSITE_FRAGMENT = `
     uniform sampler2D tScene;
     uniform sampler2D tCloud;
+    uniform sampler2D tDepth;
+    uniform sampler2D tState;
     uniform float uHasCloud;
+    uniform float uHasDepth;
+    uniform float uHasState;
     uniform float uDebugView;
+    uniform float uMapEnabled;
+    uniform float uMapSizePx;
+    uniform vec2 uOutputResolution;
+    uniform float uStateWorldSize;
+    uniform vec2 uCameraStateUv;
+    uniform vec2 uHeroStateUv;
+    uniform vec2 uCameraForwardField;
+    uniform vec2 uHeroMotionField;
+    uniform vec2 uMapWindDirection;
+    uniform float uCameraHalfFov;
+    uniform float uMapFar;
+    uniform float uSkyEnabled;
+    uniform float uSkyBackgroundEnabled;
+    uniform float uSkyNightBackgroundEnabled;
+    uniform float uSkyBackgroundMix;
+    uniform float uSkyTime;
+    uniform mat4 uSkyInvProj;
+    uniform mat4 uSkyCamWorld;
+    uniform float uSkyIsOrtho;
+    uniform float uSkyDayFactor;
+    uniform float uSkyTwilightFactor;
+    uniform float uSkyNightFactor;
+    uniform vec3 uSkyDayZenith;
+    uniform vec3 uSkyDayHorizon;
+    uniform vec3 uSkySunsetColor;
+    uniform float uSkySunsetStrength;
+    uniform vec3 uSkyNightZenith;
+    uniform vec3 uSkyNightHorizon;
+    uniform float uSkyStarsEnabled;
+    uniform float uSkyStarsIntensity;
+    uniform float uSkyStarsDensity;
+    uniform float uSkyStarsTwinkle;
+    uniform float uSkyStarsScale;
+    uniform vec3 uSkySunDir;
+    uniform float uSkySunEnabled;
+    uniform float uSkySunIntensity;
+    uniform float uSkySunSize;
+    uniform float uSkySunGlow;
+    uniform float uSkyAuroraEnabled;
+    uniform float uSkyAuroraIntensity;
+    uniform float uSkyAuroraSpeed;
+    uniform float uSkyAuroraScale;
+    uniform float uSkyAuroraSteps;
+    uniform vec3 uSkyAuroraColorA;
+    uniform vec3 uSkyAuroraColorB;
     varying vec2 vUv;
+
+    #define CF_PI 3.14159265359
+    #define CF_TAU 6.28318530718
+
+    float skySaturate(float value) {
+        return clamp(value, 0.0, 1.0);
+    }
+
+    float skyHash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+    }
+
+    mat2 skyRotate(float angle) {
+        float c = cos(angle);
+        float s = sin(angle);
+        return mat2(c, s, -s, c);
+    }
+
+    float skyTri(float value) {
+        return clamp(abs(fract(value) - 0.5), 0.01, 0.49);
+    }
+
+    vec2 skyTri2(vec2 p) {
+        return vec2(skyTri(p.x) + skyTri(p.y), skyTri(p.y + skyTri(p.x)));
+    }
+
+    float skyTriNoise(vec2 p) {
+        float z = 1.8;
+        float z2 = 2.5;
+        float rz = 0.0;
+        p *= skyRotate(p.x * 0.06);
+        vec2 bp = p;
+        for (int i = 0; i < 3; i++) {
+            vec2 dg = skyTri2(bp * 1.85) * 0.75;
+            dg *= skyRotate(uSkyTime * uSkyAuroraSpeed);
+            p -= dg / z2;
+            bp *= 1.3;
+            z2 *= 0.45;
+            z *= 0.42;
+            p *= 1.21 + (rz - 1.0) * 0.02;
+            rz += skyTri(p.x + skyTri(p.y)) * z;
+            p *= -mat2(0.95534, 0.29552, -0.29552, 0.95534);
+        }
+        return skySaturate(1.0 / pow(max(rz * 29.0, 0.0001), 1.3));
+    }
+
+    vec3 skyRayDirection() {
+        vec2 ndc = vUv * 2.0 - 1.0;
+        vec4 nearView4 = uSkyInvProj * vec4(ndc, -1.0, 1.0);
+        vec4 farView4 = uSkyInvProj * vec4(ndc, 1.0, 1.0);
+        vec3 nearView = nearView4.xyz / max(abs(nearView4.w), 0.000001);
+        vec3 farView = farView4.xyz / max(abs(farView4.w), 0.000001);
+        vec3 viewDirection = uSkyIsOrtho > 0.5 ? farView - nearView : farView;
+        return normalize((uSkyCamWorld * vec4(viewDirection, 0.0)).xyz);
+    }
+
+    vec3 renderSkyStars(vec3 rd) {
+        vec2 skyUv = vec2(
+            atan(rd.z, rd.x) / CF_TAU + 0.5,
+            asin(clamp(rd.y, -1.0, 1.0)) / CF_PI + 0.5
+        );
+        vec3 stars = vec3(0.0);
+        for (int layer = 0; layer < 4; layer++) {
+            float layerF = float(layer);
+            vec2 grid = vec2(260.0, 130.0) * uSkyStarsScale * (1.0 + layerF * 0.56);
+            vec2 cell = floor(skyUv * grid);
+            vec2 local = fract(skyUv * grid) - 0.5;
+            float random = skyHash21(cell + layerF * 37.1);
+            float threshold = mix(0.9988, 0.987, skySaturate(uSkyStarsDensity));
+            float exists = step(threshold, random);
+            float radius = mix(0.035, 0.11, random);
+            float point = 1.0 - smoothstep(radius * 0.28, radius, length(local));
+            float twinkle = mix(
+                1.0,
+                0.55 + 0.45 * sin(uSkyTime * (1.2 + random * 2.0) + random * 70.0),
+                uSkyStarsTwinkle
+            );
+            vec3 tint = mix(vec3(0.62, 0.78, 1.0), vec3(1.0, 0.82, 0.58), skyHash21(cell.yx + 8.2));
+            stars += tint * point * exists * twinkle * (0.45 + layerF * 0.22);
+        }
+        return stars * uSkyStarsIntensity;
+    }
+
+    vec3 renderSkyAurora(vec3 rd) {
+        float elevation = asin(clamp(rd.y, -1.0, 1.0));
+        vec2 horizontal = normalize(rd.xz + vec2(0.00001, 0.0));
+        float scale = max(0.05, uSkyAuroraScale);
+        float slowTime = uSkyTime * uSkyAuroraSpeed * 0.018;
+
+        // Один непрерывный macro-sheet на сфере. Координаты строятся из rd.xz,
+        // поэтому у ленты нет atan-seam и повторяющихся азимутальных тайлов.
+        float macroNoise = skyTriNoise(horizontal * scale * 0.72 + vec2(slowTime, -slowTime * 0.63));
+        float slowCurve = horizontal.x * 0.13
+            + horizontal.y * 0.08
+            + sin(horizontal.x * 1.7 + horizontal.y * 0.9 + slowTime * 0.7) * 0.07;
+        float sheetCenter = 0.08 + slowCurve + (macroNoise - 0.18) * 0.34;
+        float aboveEdge = max(elevation - sheetCenter, 0.0);
+        float belowEdge = max(sheetCenter - elevation, 0.0);
+        float upperCut = exp(-pow(aboveEdge / 0.11, 2.0));
+        float hangingTail = exp(-belowEdge / (0.28 + macroNoise * 0.12));
+        float sheet = upperCut * hangingTail;
+
+        // Quality добавляет только близкие samples одного и того же sheet.
+        // Малый offset не создаёт самостоятельные параллельные сияния.
+        float detail = 0.0;
+        vec3 detailColor = vec3(0.0);
+        float sampleCount = 0.0;
+        for (int i = 0; i < 3; i++) {
+            if (float(i) >= uSkyAuroraSteps) break;
+            float fi = float(i);
+            vec2 p = vec2(
+                horizontal.x * scale * 1.45 + elevation * 0.31,
+                horizontal.y * scale * 1.45 - elevation * 0.19
+            );
+            p += vec2(slowTime * 1.4, slowTime * 0.73) + vec2(fi * 0.027, -fi * 0.019);
+            float noise = skyTriNoise(p);
+            float curtain = smoothstep(0.008, 0.19, noise);
+            detail += curtain;
+            detailColor += mix(
+                uSkyAuroraColorA,
+                uSkyAuroraColorB,
+                skySaturate(0.18 + macroNoise * 0.46 + noise * 0.28)
+            ) * curtain;
+            sampleCount += 1.0;
+        }
+        detail /= max(sampleCount, 1.0);
+        vec3 color = detailColor / max(detail * sampleCount, 0.001);
+        float curtainEnergy = pow(skySaturate(detail), 1.12);
+        float singleLobe = mix(
+            0.48,
+            1.0,
+            smoothstep(-0.9, 0.9, horizontal.x * 0.72 + horizontal.y * 0.28)
+        );
+        float visibility = smoothstep(-0.82, -0.08, rd.y) * (1.0 - smoothstep(0.97, 1.0, rd.y));
+        return color * sheet * curtainEnergy * singleLobe * visibility * uSkyAuroraIntensity * 3.0;
+    }
+
+    vec3 renderSkySun(vec3 rd) {
+        float sunDot = max(dot(rd, normalize(uSkySunDir)), 0.0);
+        float visible = smoothstep(-0.06, 0.025, uSkySunDir.y);
+        float size = max(0.25, uSkySunSize);
+        float disk = pow(sunDot, mix(1800.0, 260.0, (size - 0.25) / 3.75));
+        float innerGlow = pow(sunDot, mix(180.0, 34.0, (size - 0.25) / 3.75));
+        float outerGlow = pow(sunDot, 8.0);
+        vec3 sunColor = mix(vec3(1.0, 0.42, 0.12), vec3(1.0, 0.94, 0.72), uSkyDayFactor);
+        float dayVisibility = smoothstep(0.0, 0.28, uSkyDayFactor);
+        return sunColor * visible * dayVisibility * uSkySunIntensity
+            * (disk * 1.45 + innerGlow * uSkySunGlow * 0.62 + outerGlow * uSkySunGlow * 0.06);
+    }
+
+    float lineMask(vec2 p, vec2 a, vec2 b, float width) {
+        vec2 ab = b - a;
+        float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 0.0001), 0.0, 1.0);
+        float d = length(p - (a + ab * t));
+        return 1.0 - smoothstep(width, width + 1.25, d);
+    }
+
+    float ringMask(vec2 p, vec2 center, float radius, float width) {
+        float d = abs(length(p - center) - radius);
+        return 1.0 - smoothstep(width, width + 1.0, d);
+    }
+
+    vec2 rotateVector(vec2 v, float angle) {
+        float c = cos(angle);
+        float s = sin(angle);
+        return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
+    }
 
     void main() {
         vec4 scene = texture2D(tScene, vUv);
-        if (uHasCloud < 0.5) {
+        float sceneDepth = uHasDepth > 0.5 ? texture2D(tDepth, vUv).x : 1.0;
+        gl_FragDepthEXT = sceneDepth;
+        if (uHasCloud < 0.5 && uSkyEnabled < 0.5) {
             gl_FragColor = scene;
             return;
         }
-        vec4 cloud = texture2D(tCloud, vUv);
+        vec4 cloud = uHasCloud > 0.5 ? texture2D(tCloud, vUv) : vec4(0.0);
+        vec4 result;
         if (uDebugView >= 0.5) {
             // cloud_only / depth / density: показываем march-выход как есть.
-            gl_FragColor = vec4(cloud.rgb, 1.0);
-            return;
+            result = vec4(cloud.rgb, 1.0);
+        } else {
+            vec3 sceneColor = scene.rgb;
+            vec3 skyAdd = vec3(0.0);
+            if (uSkyEnabled > 0.5) {
+                vec3 rd = skyRayDirection();
+                float up = skySaturate(rd.y * 0.5 + 0.5);
+                float farMask = uHasDepth > 0.5 ? smoothstep(0.9992, 0.99998, sceneDepth) : 0.0;
+                if (uSkyBackgroundEnabled > 0.5) {
+                    vec3 daySky = mix(uSkyDayHorizon, uSkyDayZenith, pow(up, 0.62));
+                    vec3 nightSky = mix(uSkyNightHorizon, uSkyNightZenith, pow(up, 0.76));
+                    vec3 skyColor = mix(nightSky, daySky, uSkyDayFactor);
+                    float horizonBand = exp(-abs(rd.y) * 5.5);
+                    skyColor = mix(
+                        skyColor,
+                        uSkySunsetColor,
+                        uSkyTwilightFactor * horizonBand * uSkySunsetStrength
+                    );
+                    float nightBackgroundK = mix(1.0, uSkyNightBackgroundEnabled, uSkyNightFactor);
+                    sceneColor = mix(sceneColor, skyColor, farMask * uSkyBackgroundMix * nightBackgroundK);
+                }
+                if (uSkySunEnabled > 0.5) {
+                    skyAdd += renderSkySun(rd) * farMask;
+                }
+                if (uSkyStarsEnabled > 0.5 && uSkyNightFactor > 0.001) {
+                    skyAdd += renderSkyStars(rd) * uSkyNightFactor * farMask;
+                }
+                if (uSkyAuroraEnabled > 0.5 && uSkyNightFactor > 0.001) {
+                    skyAdd += renderSkyAurora(rd) * uSkyNightFactor * farMask;
+                }
+            }
+            result = vec4(sceneColor * (1.0 - cloud.a) + cloud.rgb + skyAdd * (1.0 - cloud.a), scene.a);
         }
-        gl_FragColor = vec4(scene.rgb * (1.0 - cloud.a) + cloud.rgb, scene.a);
+
+        // Маленькая GPU-only карта: texture sampling выполняется только внутри
+        // включённого debug-rect, CPU readback и отдельный render target не нужны.
+        if (uMapEnabled > 0.5 && uHasState > 0.5) {
+            float mapSize = min(uMapSizePx, min(uOutputResolution.x - 24.0, uOutputResolution.y - 88.0));
+            // Нижний отступ оставляет место постоянному Q/Cam-pitch HUD; следующие
+            // world-map слои смогут стековаться выше этого прямоугольника.
+            vec2 mapMin = vec2(12.0, 76.0);
+            vec2 mapPx = vUv * uOutputResolution - mapMin;
+            if (mapSize > 24.0 && all(greaterThanEqual(mapPx, vec2(0.0))) && all(lessThanEqual(mapPx, vec2(mapSize)))) {
+                vec2 mapUv = clamp(mapPx / mapSize, 0.0, 1.0);
+                vec4 state = texture2D(tState, mapUv);
+                float coverage = smoothstep(0.02, 0.72, state.r);
+                vec3 mapColor = mix(vec3(0.014, 0.024, 0.042), vec3(0.08, 0.62, 0.22), coverage);
+                mapColor = mix(mapColor, vec3(0.12, 0.34, 0.88), state.g * coverage * 0.34);
+
+                float centerAxes = max(
+                    1.0 - smoothstep(0.35, 1.2, abs(mapPx.x - mapSize * 0.5)),
+                    1.0 - smoothstep(0.35, 1.2, abs(mapPx.y - mapSize * 0.5))
+                );
+                mapColor = mix(mapColor, vec3(0.55, 0.65, 0.78), centerAxes * 0.16);
+
+                vec2 cameraPx = uCameraStateUv * mapSize;
+                vec2 heroPx = uHeroStateUv * mapSize;
+                vec2 cameraDir = normalize(uCameraForwardField + vec2(0.00001, 0.0));
+                float farPx = min(mapSize * 0.48, uMapFar / max(1.0, uStateWorldSize) * mapSize);
+                vec2 frustumA = rotateVector(cameraDir, uCameraHalfFov);
+                vec2 frustumB = rotateVector(cameraDir, -uCameraHalfFov);
+                float frustum = max(
+                    lineMask(mapPx, cameraPx, cameraPx + frustumA * farPx, 0.8),
+                    lineMask(mapPx, cameraPx, cameraPx + frustumB * farPx, 0.8)
+                );
+                frustum = max(frustum, lineMask(mapPx, cameraPx, cameraPx + cameraDir * 22.0, 1.0));
+                mapColor = mix(mapColor, vec3(0.96, 0.98, 1.0), frustum * 0.88);
+
+                float cameraMarker = ringMask(mapPx, cameraPx, 3.8, 0.9);
+                mapColor = mix(mapColor, vec3(1.0), cameraMarker);
+                float heroMarker = ringMask(mapPx, heroPx, 3.2, 1.0);
+                mapColor = mix(mapColor, vec3(0.1, 0.88, 1.0), heroMarker);
+
+                if (dot(uHeroMotionField, uHeroMotionField) > 0.001) {
+                    vec2 motionDir = normalize(uHeroMotionField);
+                    float motion = lineMask(mapPx, heroPx, heroPx + motionDir * 25.0, 1.2);
+                    mapColor = mix(mapColor, vec3(0.06, 0.86, 1.0), motion);
+                }
+                vec2 windOrigin = vec2(mapSize * 0.14, mapSize * 0.86);
+                vec2 windDir = normalize(uMapWindDirection + vec2(0.00001, 0.0));
+                float wind = lineMask(mapPx, windOrigin, windOrigin + windDir * 22.0, 1.2);
+                mapColor = mix(mapColor, vec3(1.0, 0.78, 0.08), wind);
+
+                float borderDistance = min(min(mapPx.x, mapPx.y), min(mapSize - mapPx.x, mapSize - mapPx.y));
+                float border = 1.0 - smoothstep(0.8, 2.0, borderDistance);
+                mapColor = mix(mapColor, vec3(0.72, 0.82, 0.96), border * 0.82);
+                result = mix(result, vec4(mapColor, 1.0), 0.94);
+            }
+        }
+        gl_FragColor = result;
     }
 `;
 
@@ -841,6 +1130,7 @@ export class CloudScreenPass extends Pass {
     stateUpdates = 0;
     stateUpdateMs = 0;
     stateMemoryKiB = 0;
+    sceneDepthTexture: Texture | null = null;
 
     private readonly _cloudTarget: WebGLRenderTarget;
     private readonly _marchMaterial: ShaderMaterial;
@@ -865,7 +1155,14 @@ export class CloudScreenPass extends Pass {
     private readonly _sunProjectedPoint = new Vector3();
     private readonly _sunViewDir = new Vector3();
     private readonly _stateHeroField = new Vector2();
+    private readonly _previousStateHeroField = new Vector2();
+    private readonly _stateHeroMotion = new Vector2();
+    private _hasPreviousStateHero = false;
     private readonly _stateWindDirection = new Vector2(1, 0);
+    private readonly _cameraForwardWorld = new Vector3(0, 0, -1);
+    private readonly _cameraForwardField = new Vector2(0, -1);
+    private _cameraHalfFov = Math.PI / 6;
+    private _cloudsEnabled = true;
 
     constructor() {
         super();
@@ -921,15 +1218,14 @@ export class CloudScreenPass extends Pass {
                 uFar: { value: 90 },
                 uDepthBias: { value: 0.05 },
                 uDitherStrength: { value: 0.35 },
-                uEdgeFix: { value: 0.18 },
                 uDebugView: { value: 0 },
                 // Stable shader игнорирует эти uniforms. State Field material
                 // разделяет тот же uniform-object и создаётся лениво.
                 uStateTexture: { value: null },
                 uStateCenter: { value: new Vector2() },
                 uStateWorldSize: { value: 1 },
+                uStateEdgeFeather: { value: 4 / 256 },
                 uStateDebugView: { value: 0 },
-                uStateTurbulence: { value: 0 },
                 uMood: { value: 0.58 },
                 uExposure: { value: 1 },
                 uWindDir: { value: new Vector2(0.8387, -0.5446) },
@@ -939,6 +1235,7 @@ export class CloudScreenPass extends Pass {
                 uSunDir: { value: new Vector3(-0.45, 0.28, 0.72).normalize() },
                 uSunGlow: { value: 1 },
                 uSunFlare: { value: 0.85 },
+                uSkyNightMix: { value: 0 },
                 uSunScreen: { value: new Vector2(999, 999) },
                 uSunVisible: { value: 0 },
                 uColorLow: { value: new Color() },
@@ -956,14 +1253,65 @@ export class CloudScreenPass extends Pass {
             uniforms: {
                 tScene: { value: null },
                 tCloud: { value: null },
+                tDepth: { value: null },
+                tState: { value: null },
                 uHasCloud: { value: 0 },
+                uHasDepth: { value: 0 },
+                uHasState: { value: 0 },
                 uDebugView: { value: 0 },
+                uMapEnabled: { value: 0 },
+                uMapSizePx: { value: 184 },
+                uOutputResolution: { value: new Vector2(1, 1) },
+                uStateWorldSize: { value: 1 },
+                uCameraStateUv: { value: new Vector2(0.5, 0.5) },
+                uHeroStateUv: { value: new Vector2(0.5, 0.5) },
+                uCameraForwardField: { value: new Vector2(0, -1) },
+                uHeroMotionField: { value: new Vector2() },
+                uMapWindDirection: { value: new Vector2(1, 0) },
+                uCameraHalfFov: { value: Math.PI / 6 },
+                uMapFar: { value: 120 },
+                uSkyEnabled: { value: 0 },
+                uSkyBackgroundEnabled: { value: 0 },
+                uSkyNightBackgroundEnabled: { value: 1 },
+                uSkyBackgroundMix: { value: 0 },
+                uSkyTime: { value: 0 },
+                uSkyInvProj: { value: new Matrix4() },
+                uSkyCamWorld: { value: new Matrix4() },
+                uSkyIsOrtho: { value: 0 },
+                uSkyDayFactor: { value: 1 },
+                uSkyTwilightFactor: { value: 0 },
+                uSkyNightFactor: { value: 0 },
+                uSkyDayZenith: { value: new Color("#4778bd") },
+                uSkyDayHorizon: { value: new Color("#c7d7ef") },
+                uSkySunsetColor: { value: new Color("#f58a68") },
+                uSkySunsetStrength: { value: 0.24 },
+                uSkyNightZenith: { value: new Color("#030817") },
+                uSkyNightHorizon: { value: new Color("#132442") },
+                uSkyStarsEnabled: { value: 0 },
+                uSkyStarsIntensity: { value: 0.85 },
+                uSkyStarsDensity: { value: 0.45 },
+                uSkyStarsTwinkle: { value: 0.28 },
+                uSkyStarsScale: { value: 0.7 },
+                uSkySunDir: { value: new Vector3(-0.45, 0.28, 0.72).normalize() },
+                uSkySunEnabled: { value: 0 },
+                uSkySunIntensity: { value: 1 },
+                uSkySunSize: { value: 1 },
+                uSkySunGlow: { value: 0.42 },
+                uSkyAuroraEnabled: { value: 0 },
+                uSkyAuroraIntensity: { value: 0.85 },
+                uSkyAuroraSpeed: { value: 0.06 },
+                uSkyAuroraScale: { value: 1 },
+                uSkyAuroraSteps: { value: 2 },
+                uSkyAuroraColorA: { value: new Color("#48f0a5") },
+                uSkyAuroraColorB: { value: new Color("#735cff") },
             },
             vertexShader: COMPOSITE_VERTEX,
             fragmentShader: COMPOSITE_FRAGMENT,
+            extensions: { fragDepth: true } as any,
             blending: NoBlending,
-            depthTest: false,
-            depthWrite: false,
+            depthTest: true,
+            depthFunc: AlwaysDepth,
+            depthWrite: true,
         });
 
         this._marchQuad = new FullScreenQuad(this._marchMaterial);
@@ -986,6 +1334,23 @@ export class CloudScreenPass extends Pass {
         (u.uCamWorld.value as Matrix4).copy(camera.matrixWorld);
         (u.uCamPos.value as Vector3).setFromMatrixPosition(camera.matrixWorld);
         u.uIsOrtho.value = camera.type === "OrthographicCamera" ? 1 : 0;
+        const compositeUniforms = this._compositeMaterial.uniforms;
+        (compositeUniforms.uSkyInvProj.value as Matrix4).copy((camera as any).projectionMatrixInverse);
+        (compositeUniforms.uSkyCamWorld.value as Matrix4).copy(camera.matrixWorld);
+        compositeUniforms.uSkyIsOrtho.value = camera.type === "OrthographicCamera" ? 1 : 0;
+        camera.getWorldDirection(this._cameraForwardWorld);
+        this._cameraForwardField.set(this._cameraForwardWorld.x, this._cameraForwardWorld.z);
+        if (this._cameraForwardField.lengthSq() < 0.000001) {
+            this._cameraForwardField.set(0, -1);
+        } else {
+            this._cameraForwardField.normalize();
+        }
+        const perspective = camera as any;
+        const verticalFov = Number.isFinite(Number(perspective.fov))
+            ? Number(perspective.fov) * Math.PI / 180
+            : Math.PI / 3;
+        const aspect = Math.max(0.01, Number(perspective.aspect) || this._baseWidth / Math.max(1, this._baseHeight));
+        this._cameraHalfFov = Math.atan(Math.tan(verticalFov * 0.5) * aspect);
     }
 
     // Художественные uniforms + привязка к field-space; вызывается CloudField-ом каждый кадр.
@@ -1001,6 +1366,7 @@ export class CloudScreenPass extends Pass {
         this.activeSteps = config.screen_steps;
         this.activeMode = config.screen_mode;
         this.enabled = config.enabled && config.screen_enabled;
+        this._cloudsEnabled = config.screen_clouds_enabled;
         const u = this._marchMaterial.uniforms;
         const chunkSize = Math.max(0.25, Number(worldField.chunkConfig.chunkSize) || 1);
         const cameraPos = u.uCamPos.value as Vector3;
@@ -1043,8 +1409,17 @@ export class CloudScreenPass extends Pass {
         u.uRefTime.value = this._refTime;
         (u.uRefMouse.value as Vector2).set(config.ref_mouse_x, config.ref_mouse_y);
         u.uMode.value = config.screen_mode === "source_reference" ? 4 : 5;
-        u.uBottom.value = worldField.origin.y + config.altitude - config.height * 0.5;
-        u.uTop.value = worldField.origin.y + config.altitude + config.height * 0.5;
+        const requestedBottom = worldField.origin.y + config.altitude - config.height * 0.5;
+        const terrainTop = worldField.origin.y + Math.abs(Number(worldField.amplitude) || 0);
+        // The cloud volume is world-anchored. Following camera.y made the slab
+        // run away from the Hero, so entering a cloud was mathematically
+        // impossible. clearance=0 restores the original terrain overlap/haze;
+        // a positive value is an explicit elevated-layer mode.
+        const effectiveBottom = config.screen_ground_clearance > 0
+            ? Math.max(requestedBottom, terrainTop + config.screen_ground_clearance)
+            : requestedBottom;
+        u.uBottom.value = effectiveBottom;
+        u.uTop.value = effectiveBottom + config.height;
         u.uHeightSoftness.value = config.screen_height_softness;
         u.uSteps.value = config.screen_steps;
         u.uQuality.value = config.screen_quality === "low" ? 0 : config.screen_quality === "high" ? 2 : 1;
@@ -1064,36 +1439,101 @@ export class CloudScreenPass extends Pass {
         u.uFar.value = Math.max(chunkSize * 2, config.screen_far_chunks * chunkSize);
         u.uDepthBias.value = config.screen_depth_bias;
         u.uDitherStrength.value = config.screen_dither_strength;
-        u.uEdgeFix.value = config.screen_edge_fix;
         u.uMood.value = config.screen_mood;
         u.uExposure.value = config.screen_exposure;
         const windRad = (config.screen_wind_dir * Math.PI) / 180;
         this._stateWindDirection.set(Math.cos(windRad), Math.sin(windRad));
         (u.uWindDir.value as Vector2).copy(this._stateWindDirection);
+        const skyTime = evaluateCloudFieldSkyTime(
+            config.sky_time,
+            config.screen_sun_elevation,
+            config.screen_sun_azimuth,
+        );
+        const compositeUniforms = this._compositeMaterial.uniforms;
+        compositeUniforms.uMapEnabled.value = this._stateFieldActive && config.state_field.debug_map_enabled ? 1 : 0;
+        compositeUniforms.uMapSizePx.value = config.state_field.debug_map_size;
+        (compositeUniforms.uCameraForwardField.value as Vector2).copy(this._cameraForwardField);
+        (compositeUniforms.uMapWindDirection.value as Vector2).copy(this._stateWindDirection);
+        compositeUniforms.uCameraHalfFov.value = this._cameraHalfFov;
+        compositeUniforms.uMapFar.value = Math.max(chunkSize * 2, config.screen_far_chunks * chunkSize);
+        const skyExperimental = config.screen_mode === "source_world"
+            && config.sky.experimental_enabled;
+        const nightMix = config.sky.transition_mode === "manual"
+            ? config.sky.day_night_mix
+            : skyTime.night_factor;
+        const twilightMix = config.sky.transition_mode === "manual"
+            ? 1 - Math.abs(nightMix * 2 - 1)
+            : skyTime.twilight_factor;
+        u.uSkyNightMix.value = skyExperimental ? nightMix : 0;
+        u.uLightK.value = config.screen_light * (skyExperimental ? 1 - nightMix * 0.72 : 1);
+        u.uExposure.value = config.screen_exposure * (skyExperimental ? 1 - nightMix * 0.45 : 1);
+        compositeUniforms.uSkyEnabled.value = skyExperimental ? 1 : 0;
+        compositeUniforms.uSkyBackgroundEnabled.value = skyExperimental && config.sky.enabled ? 1 : 0;
+        compositeUniforms.uSkyNightBackgroundEnabled.value = config.sky.night_background_enabled ? 1 : 0;
+        compositeUniforms.uSkyBackgroundMix.value = config.sky.background_mix;
+        compositeUniforms.uSkyTime.value = time;
+        compositeUniforms.uSkyDayFactor.value = 1 - nightMix;
+        compositeUniforms.uSkyTwilightFactor.value = twilightMix;
+        compositeUniforms.uSkyNightFactor.value = nightMix;
+        (compositeUniforms.uSkyDayZenith.value as Color).set(config.sky.day_zenith);
+        (compositeUniforms.uSkyDayHorizon.value as Color).set(config.sky.day_horizon);
+        (compositeUniforms.uSkySunsetColor.value as Color).set(config.sky.sunset_color);
+        compositeUniforms.uSkySunsetStrength.value = config.sky.sunset_strength;
+        (compositeUniforms.uSkyNightZenith.value as Color).set(config.sky.night_zenith);
+        (compositeUniforms.uSkyNightHorizon.value as Color).set(config.sky.night_horizon);
+        compositeUniforms.uSkyStarsEnabled.value = skyExperimental && config.sky.stars_enabled ? 1 : 0;
+        compositeUniforms.uSkyStarsIntensity.value = config.sky.stars_intensity;
+        compositeUniforms.uSkyStarsDensity.value = config.sky.stars_density;
+        compositeUniforms.uSkyStarsTwinkle.value = config.sky.stars_twinkle;
+        compositeUniforms.uSkyStarsScale.value = config.sky.stars_scale;
+        (compositeUniforms.uSkySunDir.value as Vector3).set(skyTime.sun_x, skyTime.sun_y, skyTime.sun_z).normalize();
+        compositeUniforms.uSkySunEnabled.value = skyExperimental && config.sky.sun_enabled ? 1 : 0;
+        compositeUniforms.uSkySunIntensity.value = config.sky.sun_intensity;
+        compositeUniforms.uSkySunSize.value = config.sky.sun_size;
+        compositeUniforms.uSkySunGlow.value = config.sky.sun_glow;
+        compositeUniforms.uSkyAuroraEnabled.value = skyExperimental && config.sky.aurora_enabled ? 1 : 0;
+        compositeUniforms.uSkyAuroraIntensity.value = config.sky.aurora_intensity;
+        compositeUniforms.uSkyAuroraSpeed.value = config.sky.aurora_speed;
+        compositeUniforms.uSkyAuroraScale.value = config.sky.aurora_scale;
+        compositeUniforms.uSkyAuroraSteps.value = config.sky.aurora_quality === "low"
+            ? 1
+            : config.sky.aurora_quality === "high"
+                ? 3
+                : 2;
+        (compositeUniforms.uSkyAuroraColorA.value as Color).set(config.sky.aurora_color_a);
+        (compositeUniforms.uSkyAuroraColorB.value as Color).set(config.sky.aurora_color_b);
         if (this._stateFieldActive) {
             const stateField = this._ensureStateField();
-            const stateCenter = heroWorldPosition
-                ? worldField.worldToFieldPosition(heroWorldPosition, this._stateHeroField)
-                : this._stateHeroField.copy(this._windowCenter);
-            const cloudBottom = Number(u.uBottom.value);
-            const cloudTop = Number(u.uTop.value);
-            const wakeRadius = Math.max(0.25, config.state_field.wake_radius);
-            const heroY = heroWorldPosition?.y ?? cloudBottom - wakeRadius * 2;
-            const verticalInside = Math.min(heroY - cloudBottom, cloudTop - heroY);
-            const heroActive = heroWorldPosition
-                ? Math.min(1, Math.max(0, (verticalInside + wakeRadius) / wakeRadius))
-                : 0;
-            const stateWorldSize = Math.max(
-                chunkSize * 3,
-                Math.max(config.chunk_window, config.screen_far_chunks * 2 + 3) * chunkSize,
-            );
+            if (heroWorldPosition) {
+                worldField.worldToFieldPosition(heroWorldPosition, this._stateHeroField);
+                if (this._hasPreviousStateHero) {
+                    this._stateHeroMotion.subVectors(this._stateHeroField, this._previousStateHeroField);
+                    if (this._stateHeroMotion.lengthSq() > 0.000004) {
+                        this._stateHeroMotion.normalize();
+                    } else {
+                        this._stateHeroMotion.set(0, 0);
+                    }
+                } else {
+                    this._stateHeroMotion.set(0, 0);
+                    this._hasPreviousStateHero = true;
+                }
+                this._previousStateHeroField.copy(this._stateHeroField);
+            } else {
+                this._stateHeroField.copy(this._windowCenter);
+                this._stateHeroMotion.set(0, 0);
+                this._hasPreviousStateHero = false;
+            }
+            // Storage следует за активной render-камерой. Hero используется только
+            // как дешёвый marker debug-map и никак не меняет cloud density.
+            const stateCenter = this._windowCenter;
+            const marchFar = Math.max(chunkSize * 2, config.screen_far_chunks * chunkSize);
+            const stateGuard = Math.max(chunkSize * 2, marchFar * 0.12);
+            const stateWorldSize = Math.max(chunkSize * 3, (marchFar + stateGuard) * 2);
             stateField.sync({
                 config: config.state_field,
                 time,
                 centerField: stateCenter,
                 worldSize: stateWorldSize,
-                heroField: this._stateHeroField,
-                heroActive,
                 windDirection: this._stateWindDirection,
                 windSpeed: config.screen_wind,
                 frequency: config.frequency,
@@ -1103,28 +1543,30 @@ export class CloudScreenPass extends Pass {
             });
             (u.uStateCenter.value as Vector2).copy(stateCenter);
             u.uStateWorldSize.value = stateWorldSize;
+            u.uStateEdgeFeather.value = 4 / Math.max(1, config.state_field.resolution);
             u.uStateDebugView.value = config.state_field.debug_view === "coverage"
                 ? 1
-                : config.state_field.debug_view === "wake"
+                : config.state_field.debug_view === "cloud_type"
                     ? 2
-                    : config.state_field.debug_view === "turbulence"
-                        ? 3
-                        : 0;
-            u.uStateTurbulence.value = config.state_field.wake_turbulence;
+                    : 0;
+            compositeUniforms.uStateWorldSize.value = stateWorldSize;
+            (compositeUniforms.uCameraStateUv.value as Vector2).set(0.5, 0.5);
+            (compositeUniforms.uHeroStateUv.value as Vector2).set(
+                (this._stateHeroField.x - stateCenter.x) / stateWorldSize + 0.5,
+                (this._stateHeroField.y - stateCenter.y) / stateWorldSize + 0.5,
+            );
+            (compositeUniforms.uHeroMotionField.value as Vector2).copy(this._stateHeroMotion);
             this.stateEnabled = true;
             this.stateWorldSize = stateWorldSize;
+        } else {
+            this._hasPreviousStateHero = false;
+            this._stateHeroMotion.set(0, 0);
         }
-        const sunElevationRad = (config.screen_sun_elevation * Math.PI) / 180;
-        const sunAzimuthRad = (config.screen_sun_azimuth * Math.PI) / 180;
-        const sunH = Math.cos(sunElevationRad);
         const sunDir = u.uSunDir.value as Vector3;
-        sunDir.set(
-            Math.cos(sunAzimuthRad) * sunH,
-            Math.sin(sunElevationRad),
-            Math.sin(sunAzimuthRad) * sunH,
-        ).normalize();
-        u.uSunGlow.value = config.screen_sun_glow;
-        u.uSunFlare.value = config.screen_sun_flare;
+        sunDir.set(skyTime.sun_x, skyTime.sun_y, skyTime.sun_z).normalize();
+        const sunDayK = skyExperimental ? 1 - nightMix : 1;
+        u.uSunGlow.value = config.screen_sun_glow * sunDayK;
+        u.uSunFlare.value = config.screen_sun_flare * sunDayK;
         const camera = this._lastCamera;
         const sunScreen = u.uSunScreen.value as Vector2;
         if (camera) {
@@ -1154,15 +1596,19 @@ export class CloudScreenPass extends Pass {
     render(renderer: WebGLRenderer, writeBuffer: WebGLRenderTarget, readBuffer: WebGLRenderTarget) {
         const startedAt = typeof performance !== "undefined" ? performance.now() : 0;
         const depthTexture = (readBuffer as any).depthTexture ?? null;
+        this.sceneDepthTexture = depthTexture;
         this.depthOk = !!depthTexture;
         const isReferenceMode = Math.abs(Number(this._marchMaterial.uniforms.uMode.value) - 4) < 0.5;
-        const shouldRenderCloud = !!depthTexture || isReferenceMode;
+        const shouldRenderCloud = this._cloudsEnabled && (!!depthTexture || isReferenceMode);
 
+        let activeStateTexture: Texture | null = null;
+        let useExperimental = false;
         if (shouldRenderCloud) {
             if (this._stateFieldActive && !isReferenceMode) {
                 const stateField = this._ensureStateField();
                 const stateTexture = stateField.update(renderer);
                 this._marchMaterial.uniforms.uStateTexture.value = stateTexture;
+                activeStateTexture = stateTexture;
                 this.stateResolution = stateField.resolution;
                 this.stateWorldSize = stateField.worldSize;
                 this.stateUpdates = stateField.updateCount;
@@ -1170,7 +1616,7 @@ export class CloudScreenPass extends Pass {
                 this.stateMemoryKiB = stateField.memoryKiB;
             }
             // 1. March облаков в уменьшенный RT.
-            const useExperimental = this._stateFieldActive
+            useExperimental = this._stateFieldActive
                 && !isReferenceMode
                 && !!this._marchMaterial.uniforms.uStateTexture.value;
             const marchMaterial = useExperimental
@@ -1187,7 +1633,11 @@ export class CloudScreenPass extends Pass {
         // 2. Композит поверх цвета сцены (или прозрачный blit при отсутствии depth).
         this._compositeMaterial.uniforms.tScene.value = readBuffer.texture;
         this._compositeMaterial.uniforms.tCloud.value = this._cloudTarget.texture;
+        this._compositeMaterial.uniforms.tDepth.value = depthTexture;
+        this._compositeMaterial.uniforms.tState.value = activeStateTexture;
         this._compositeMaterial.uniforms.uHasCloud.value = shouldRenderCloud ? 1 : 0;
+        this._compositeMaterial.uniforms.uHasDepth.value = depthTexture ? 1 : 0;
+        this._compositeMaterial.uniforms.uHasState.value = useExperimental && activeStateTexture ? 1 : 0;
         renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
         this._compositeQuad.render(renderer);
         this.cloudMs = startedAt > 0 && typeof performance !== "undefined"
@@ -1196,6 +1646,7 @@ export class CloudScreenPass extends Pass {
     }
 
     dispose() {
+        this.sceneDepthTexture = null;
         this._cloudTarget.dispose();
         this._noiseTexture.dispose();
         this._ditherTexture.dispose();
@@ -1211,6 +1662,7 @@ export class CloudScreenPass extends Pass {
         this.renderHeight = Math.max(1, Math.floor(this._baseHeight * this._scale));
         this._cloudTarget.setSize(this.renderWidth, this.renderHeight);
         (this._marchMaterial.uniforms.uResolution.value as Vector2).set(this.renderWidth, this.renderHeight);
+        (this._compositeMaterial.uniforms.uOutputResolution.value as Vector2).set(this._baseWidth, this._baseHeight);
     }
 
     private _ensureExperimentalMarchResources() {
@@ -1252,6 +1704,11 @@ export class CloudScreenPass extends Pass {
         this._stateField?.dispose();
         this._stateField = null;
         this._marchMaterial.uniforms.uStateTexture.value = null;
+        this._compositeMaterial.uniforms.tState.value = null;
+        this._compositeMaterial.uniforms.uHasState.value = 0;
+        this._compositeMaterial.uniforms.uMapEnabled.value = 0;
+        this._hasPreviousStateHero = false;
+        this._stateHeroMotion.set(0, 0);
         this.stateEnabled = false;
         this.stateResolution = 0;
         this.stateWorldSize = 0;

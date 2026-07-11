@@ -57,12 +57,25 @@ export type HeroCameraOrbitInputMode = "ALWAYS" | "TOUCH_ONLY" | "DESKTOP_ONLY";
 // PULL_IN повторяет spring-arm collision из игровых камер: препятствие может
 // только укоротить плечо вдоль текущего луча focus->camera. Yaw/pitch/focus
 // при этом не меняются. LEGACY_LIFT сохраняет старый поиск безопасного pitch.
-export type HeroCameraCollisionStrategy = "PULL_IN" | "LEGACY_LIFT";
+export type HeroCameraCollisionStrategy = "RIDER_HYBRID" | "PULL_IN" | "LEGACY_LIFT";
 // Адаптация внутреннего orbit anchor к collision-safe камере. OFF (default):
 // collision никогда не переписывает orbit — raw→safe→final, орбита остаётся
 // пользовательской. ORIENTATION (Legacy Advanced): anchor медленно принимает
 // yaw/pitch safe-камеры (радиус не адоптируется никогда).
 export type HeroCameraCollisionAdoptMode = "OFF" | "ORIENTATION";
+
+export type HeroCameraActorExclusionConfig = {
+    enable: boolean;
+    // Смещение относительно автоматически измеренного центра модели.
+    center_offset: Vector3;
+    // Масштабы автоматически измеренных horizontal radius / half-height.
+    radius_xz_k: number;
+    radius_y_k: number;
+    // Независимый camera-only запас по горизонтали и вертикали.
+    padding_xz: number;
+    padding_y: number;
+    debug: boolean;
+};
 
 export type HeroCameraZoomInputConfig = {
     sensitivity: number;
@@ -85,9 +98,15 @@ export type HeroCameraRiderAnchorConfig = {
     side: number;
     up: number;
     down: number;
+    // Внешняя граница композиции относительно Dead Zone. Между 1 и
+    // hard_scale камера набирает скорость по soft_curve; за границей тот же
+    // follow ускоряется. Это не collider и не ограничение движения героя.
+    hard_scale: number;
+    soft_curve: Curve4;
+    soft_curve_preset: CurvePresetName;
     controlled_follow_t: number;
     external_follow_t: number;
-    // Лимит скорости anchor, world-units/сек (шаг ≤ max_step×delta); 0 = без лимита.
+    // Лимит скорости anchor только в Soft Zone, world-units/сек; 0 = без лимита.
     max_step: number;
     debug: boolean;
 };
@@ -130,6 +149,7 @@ export type HeroCameraJumpConfig = {
     // Ride: внешний подъём/спуск от поля. ride_k — секунды компенсации
     // отставания (offset = externalVerticalSpeed × ride_k × externalMotionK), НЕ доля
     // гэпа: rig не должен усиливать ошибку самого focus. ride_k=0 выключает.
+    ride_enable: boolean;
     ride_k: number;
     ride_y_max: number;
     ride_t: number;
@@ -183,6 +203,7 @@ export type HeroCameraConfig = {
         debug_draw_mode: HeroCameraDebugDrawMode;
         margin: number;
         raySamples: number;
+        actor_exclusion: HeroCameraActorExclusionConfig;
         diag_enable: boolean;
         diag_log: boolean;
         diag_threshold: number;
@@ -240,7 +261,10 @@ function normalizeAdoptMode(value: unknown): HeroCameraCollisionAdoptMode {
 }
 
 function normalizeCollisionStrategy(value: unknown): HeroCameraCollisionStrategy {
-    return value === "LEGACY_LIFT" ? "LEGACY_LIFT" : "PULL_IN";
+    if (value === "PULL_IN" || value === "LEGACY_LIFT") {
+        return value;
+    }
+    return "RIDER_HYBRID";
 }
 
 function normalizeDebugDrawMode(value: unknown): HeroCameraDebugDrawMode {
@@ -259,7 +283,7 @@ function normalizeOrbitInputMode(value: unknown): HeroCameraOrbitInputMode {
 
 export function createHeroCameraConfigDefaults(): HeroCameraConfig {
     return {
-        schema_version: 3,
+        schema_version: 5,
         enable: false,
         debug: {
             camera: false,
@@ -308,6 +332,9 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
             side: 0.06,
             up: 0.08,
             down: 0.05,
+            hard_scale: 2,
+            soft_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
+            soft_curve_preset: "ease_in_out",
             controlled_follow_t: 0.10,
             external_follow_t: 0.24,
             max_step: 4.0,
@@ -347,6 +374,7 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
             fall_y_max: 0.18,
             fall_in_t: 0.18,
             fall_return_t: 0.22,
+            ride_enable: false,
             ride_k: 0.12,
             ride_y_max: 0.2,
             ride_t: 0.24,
@@ -361,7 +389,7 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
         },
         collision: {
             enable: true,
-            strategy: "PULL_IN",
+            strategy: "RIDER_HYBRID",
             surface_enable: true,
             ray_enable: true,
             pull_out_t: 0.18,
@@ -371,6 +399,15 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
             debug_draw_mode: "WORLD_WHEN_CAMERA_OFF",
             margin: 0.18,
             raySamples: 20,
+            actor_exclusion: {
+                enable: true,
+                center_offset: new Vector3(),
+                radius_xz_k: 1,
+                radius_y_k: 1,
+                padding_xz: 0.018,
+                padding_y: 0.018,
+                debug: false,
+            },
             diag_enable: false,
             diag_log: false,
             diag_threshold: 0.08,
@@ -395,6 +432,9 @@ export function normalizeHeroCameraConfig(
         ? raw.vertical_rig
         : (isRecord(raw.jump) ? raw.jump : {});
     const collisionRaw = isRecord(raw.collision) ? raw.collision : {};
+    const actorExclusionRaw = isRecord(collisionRaw.actor_exclusion)
+        ? collisionRaw.actor_exclusion
+        : {};
     const debugRaw = isRecord(raw.debug) ? raw.debug : {};
 
     const legacyCollisionMargin = Math.max(
@@ -468,6 +508,13 @@ export function normalizeHeroCameraConfig(
             down: sourceSchemaVersion >= 3
                 ? Math.max(0, readNumber(riderRaw.down, defaults.rider_anchor.down))
                 : defaults.rider_anchor.down,
+            hard_scale: sourceSchemaVersion >= 4
+                ? Math.max(1.01, readNumber(riderRaw.hard_scale, defaults.rider_anchor.hard_scale))
+                : defaults.rider_anchor.hard_scale,
+            soft_curve: curveFromUnknown(riderRaw.soft_curve, defaults.rider_anchor.soft_curve),
+            soft_curve_preset: normalizePreset(
+                riderRaw.soft_curve_preset ?? defaults.rider_anchor.soft_curve_preset,
+            ),
             // Без посева из живых legacy-полей (rise/world_y_t зеркалились бы
             // вечно из-за storage-merge); дефолты равны старым значениям.
             controlled_follow_t: sourceSchemaVersion >= 3
@@ -506,7 +553,12 @@ export function normalizeHeroCameraConfig(
             pitch_max_speed: Math.max(0, readNumber(orbitInputRaw.pitch_max_speed, defaults.orbit_input.pitch_max_speed)),
         },
         vertical_rig: {
-            enable: readBoolean(jumpRaw.enable, defaults.vertical_rig.enable),
+            // Schema v5 начинает с единственного position follower. Старый
+            // Motion Rig остаётся доступным, но v4-сейв не включает его
+            // автоматически поверх Rider Composition.
+            enable: sourceSchemaVersion >= 5
+                ? readBoolean(jumpRaw.enable, defaults.vertical_rig.enable)
+                : false,
             strength: Math.max(0, readNumber(jumpRaw.strength, defaults.vertical_rig.strength)),
             // Миграция старых сейвов: jump-канал (follow_k/y_max/in_t) → Lift.
             // Старый ключ читается ПЕРВЫМ: storage-merge подмешивает дефолты
@@ -535,6 +587,11 @@ export function normalizeHeroCameraConfig(
             fall_return_t: Math.max(0, readNumber(jumpRaw.fall_return_t, defaults.vertical_rig.fall_return_t)),
             // ride_k сменил семантику (секунды лага вместо доли гэпа) —
             // старый ride_follow_k не мигрируется, берётся новый дефолт.
+            // Schema v4 делает Rider Composition единственным владельцем
+            // внешнего follow. Старый Ride сохранён за явным Legacy-флагом.
+            ride_enable: sourceSchemaVersion >= 4
+                ? readBoolean(jumpRaw.ride_enable, defaults.vertical_rig.ride_enable)
+                : false,
             ride_k: Math.max(0, readNumber(jumpRaw.ride_k, defaults.vertical_rig.ride_k)),
             ride_y_max: Math.max(0, readNumber(jumpRaw.ride_y_max, defaults.vertical_rig.ride_y_max)),
             ride_t: Math.max(0, readNumber(jumpRaw.ride_t ?? jumpRaw.ride_in_t, defaults.vertical_rig.ride_t)),
@@ -557,7 +614,9 @@ export function normalizeHeroCameraConfig(
         },
         collision: {
             enable: readBoolean(collisionRaw.enable, defaults.collision.enable),
-            strategy: normalizeCollisionStrategy(collisionRaw.strategy),
+            strategy: sourceSchemaVersion >= 4
+                ? normalizeCollisionStrategy(collisionRaw.strategy)
+                : "RIDER_HYBRID",
             surface_enable: readBoolean(collisionRaw.surface_enable, defaults.collision.surface_enable),
             ray_enable: readBoolean(collisionRaw.ray_enable, defaults.collision.ray_enable),
             pull_out_t: Math.max(0, readNumber(
@@ -570,6 +629,30 @@ export function normalizeHeroCameraConfig(
             debug_draw_mode: normalizeDebugDrawMode(collisionRaw.debug_draw_mode),
             margin: Math.max(0.001, readNumber(collisionRaw.margin, legacyCollisionMargin)),
             raySamples: Math.max(2, Math.round(readNumber(collisionRaw.raySamples, defaults.collision.raySamples))),
+            actor_exclusion: {
+                enable: readBoolean(actorExclusionRaw.enable, defaults.collision.actor_exclusion.enable),
+                center_offset: readVector3(
+                    actorExclusionRaw.center_offset,
+                    defaults.collision.actor_exclusion.center_offset,
+                ),
+                radius_xz_k: Math.max(0.05, readNumber(
+                    actorExclusionRaw.radius_xz_k,
+                    defaults.collision.actor_exclusion.radius_xz_k,
+                )),
+                radius_y_k: Math.max(0.05, readNumber(
+                    actorExclusionRaw.radius_y_k,
+                    defaults.collision.actor_exclusion.radius_y_k,
+                )),
+                padding_xz: Math.max(0, readNumber(
+                    actorExclusionRaw.padding_xz,
+                    defaults.collision.actor_exclusion.padding_xz,
+                )),
+                padding_y: Math.max(0, readNumber(
+                    actorExclusionRaw.padding_y,
+                    defaults.collision.actor_exclusion.padding_y,
+                )),
+                debug: readBoolean(actorExclusionRaw.debug, defaults.collision.actor_exclusion.debug),
+            },
             diag_enable: readBoolean(collisionRaw.diag_enable, defaults.collision.diag_enable),
             diag_log: readBoolean(collisionRaw.diag_log, defaults.collision.diag_log),
             diag_threshold: Math.max(0.001, readNumber(collisionRaw.diag_threshold, defaults.collision.diag_threshold)),
@@ -633,6 +716,9 @@ export function applyHeroCameraConfig(
     target.rider_anchor.side = normalized.rider_anchor.side;
     target.rider_anchor.up = normalized.rider_anchor.up;
     target.rider_anchor.down = normalized.rider_anchor.down;
+    target.rider_anchor.hard_scale = normalized.rider_anchor.hard_scale;
+    copyHeroCameraCurve(target.rider_anchor.soft_curve, normalized.rider_anchor.soft_curve);
+    target.rider_anchor.soft_curve_preset = normalized.rider_anchor.soft_curve_preset;
     target.rider_anchor.controlled_follow_t = normalized.rider_anchor.controlled_follow_t;
     target.rider_anchor.external_follow_t = normalized.rider_anchor.external_follow_t;
     target.rider_anchor.max_step = normalized.rider_anchor.max_step;
@@ -664,6 +750,7 @@ export function applyHeroCameraConfig(
     target.vertical_rig.fall_y_max = normalized.vertical_rig.fall_y_max;
     target.vertical_rig.fall_in_t = normalized.vertical_rig.fall_in_t;
     target.vertical_rig.fall_return_t = normalized.vertical_rig.fall_return_t;
+    target.vertical_rig.ride_enable = normalized.vertical_rig.ride_enable;
     target.vertical_rig.ride_k = normalized.vertical_rig.ride_k;
     target.vertical_rig.ride_y_max = normalized.vertical_rig.ride_y_max;
     target.vertical_rig.ride_t = normalized.vertical_rig.ride_t;
@@ -685,6 +772,13 @@ export function applyHeroCameraConfig(
     target.collision.debug_draw_mode = normalized.collision.debug_draw_mode;
     target.collision.margin = normalized.collision.margin;
     target.collision.raySamples = normalized.collision.raySamples;
+    target.collision.actor_exclusion.enable = normalized.collision.actor_exclusion.enable;
+    target.collision.actor_exclusion.center_offset.copy(normalized.collision.actor_exclusion.center_offset);
+    target.collision.actor_exclusion.radius_xz_k = normalized.collision.actor_exclusion.radius_xz_k;
+    target.collision.actor_exclusion.radius_y_k = normalized.collision.actor_exclusion.radius_y_k;
+    target.collision.actor_exclusion.padding_xz = normalized.collision.actor_exclusion.padding_xz;
+    target.collision.actor_exclusion.padding_y = normalized.collision.actor_exclusion.padding_y;
+    target.collision.actor_exclusion.debug = normalized.collision.actor_exclusion.debug;
     target.collision.diag_enable = normalized.collision.diag_enable;
     target.collision.diag_log = normalized.collision.diag_log;
     target.collision.diag_threshold = normalized.collision.diag_threshold;

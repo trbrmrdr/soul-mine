@@ -86,6 +86,8 @@ export class HeroCameraVerticalRig {
     private _jumpRigEventId = 0;
     private _jumpRideActive = false;
     private _jumpRideReturnHoldT = 0;
+    private _rigEnvelopeChannel: "lift" | "dive" | null = null;
+    private _rigEnvelopeMagnitude = 0;
     // Последний активный канал — выбирает тайминг возврата (legacy fall
     // возвращается через fall_return_t, остальные — через общий return_t).
     private _lastActiveChannel: HeroCameraRigMode = "return";
@@ -248,6 +250,7 @@ export class HeroCameraVerticalRig {
         const ridePhaseActive = !liftPhaseActive
             && !divePhaseActive
             && !fallPhaseActive
+            && this.conf.vertical_rig.ride_enable === true
             && rideLagK > 0.0001
             && rideK > 0.15
             && cameraMode !== "ACTIVE_VERTICAL"
@@ -265,13 +268,24 @@ export class HeroCameraVerticalRig {
         }
 
         const returnHoldT = Math.max(0, this.conf.vertical_rig.return_hold_t);
+        const releaseVelocity = motionState?.totalVelocity.y ?? 0;
+        const releaseDeadzone = Math.max(0.03, this.conf.focus.vertical_deadzone);
+        const directionalReturnHold = (
+            this._lastActiveChannel === "lift"
+            && this._jumpRigOffsetY > 0.0001
+            && releaseVelocity > releaseDeadzone
+        ) || (
+            (this._lastActiveChannel === "dive" || this._lastActiveChannel === "fall")
+            && this._jumpRigOffsetY < -0.0001
+            && releaseVelocity < -releaseDeadzone
+        );
         const holdingReturn = !liftPhaseActive
             && !divePhaseActive
             && !fallPhaseActive
             && !ridePhaseActive
             && this._jumpRideActive
-            && this._jumpRigOffsetY > 0.0001
-            && this._jumpRideReturnHoldT < returnHoldT;
+            && Math.abs(this._jumpRigOffsetY) > 0.0001
+            && (this._jumpRideReturnHoldT < returnHoldT || directionalReturnHold);
         let gripMode: HeroCameraRigMode = "return";
         let targetY = holdingReturn ? this._jumpRigOffsetY : 0;
         if (liftPhaseActive) {
@@ -306,7 +320,11 @@ export class HeroCameraVerticalRig {
         // (текущий offset при hold) не трогаем, чтобы возврат был честным.
         if (gripMode !== "return") {
             targetY *= Math.max(0, this.conf.vertical_rig.strength);
+            targetY = this._applyRigEventEnvelope(targetY, gripMode);
             this._lastActiveChannel = gripMode;
+        } else {
+            this._rigEnvelopeChannel = null;
+            this._rigEnvelopeMagnitude = 0;
         }
 
         this._smoothJumpRideOffset(targetY, delta, gripMode);
@@ -345,44 +363,53 @@ export class HeroCameraVerticalRig {
     }
 
     private _smoothJumpRideOffset(targetY: number, delta: number, gripMode: HeroCameraRigMode) {
-        const signSwitchToDown = (gripMode === "dive" || gripMode === "fall")
-            && targetY < -0.0001
-            && this._jumpRigOffsetY > 0.0001;
-        const signSwitchToLift = gripMode === "lift"
-            && targetY > 0.0001
-            && this._jumpRigOffsetY < -0.0001;
-        const signSwitchRide = gripMode === "ride"
-            && Math.abs(targetY) > 0.0001
-            && Math.abs(this._jumpRigOffsetY) > 0.0001
-            && Math.sign(targetY) !== Math.sign(this._jumpRigOffsetY);
-        const movingAwayFromRest = Math.abs(targetY) > Math.abs(this._jumpRigOffsetY)
-            || signSwitchToDown
-            || signSwitchToLift
-            || signSwitchRide;
-        const smoothTime = this._getJumpRideSmoothTime(targetY, movingAwayFromRest, gripMode);
-        const blend = movingAwayFromRest
-            ? (smoothTime <= 0.000001
+        // Пока канал активен, его target может естественно расти и падать.
+        // Это всё ещё один Lift/Dive/Ride, а не чередование In↔Return на
+        // вершине сигнала. Return curve включается только после фактического
+        // перехода rigMode в return.
+        const returning = gripMode === "return";
+        const smoothTime = this._getJumpRideSmoothTime(gripMode);
+        const blend = returning
+            ? heroCameraCurveFollowT(delta, smoothTime, this.conf.vertical_rig.return_curve)
+            : (smoothTime <= 0.000001
                 ? 1
-                : 1 - Math.exp(-Math.max(0, delta) / Math.max(0.001, smoothTime)))
-            : heroCameraCurveFollowT(delta, smoothTime, this.conf.vertical_rig.return_curve);
+                : 1 - Math.exp(-Math.max(0, delta) / Math.max(0.001, smoothTime)));
         this._jumpRigOffsetY += (targetY - this._jumpRigOffsetY) * MathUtils.clamp(blend, 0, 1);
         if (Math.abs(this._jumpRigOffsetY) <= 0.0001 && Math.abs(targetY) <= 0.0001) {
             this._jumpRigOffsetY = 0;
         }
     }
 
-    private _getJumpRideSmoothTime(_targetY: number, movingAwayFromRest: boolean, gripMode: HeroCameraRigMode) {
-        if (movingAwayFromRest) {
-            if (gripMode === "ride") return this.conf.vertical_rig.ride_t;
-            if (gripMode === "dive") return this.conf.vertical_rig.dive_in_t;
-            if (gripMode === "fall") return this.conf.vertical_rig.fall_in_t;
-            return this.conf.vertical_rig.lift_in_t;
-        }
+    private _getJumpRideSmoothTime(gripMode: HeroCameraRigMode) {
+        if (gripMode === "ride") return this.conf.vertical_rig.ride_t;
+        if (gripMode === "dive") return this.conf.vertical_rig.dive_in_t;
+        if (gripMode === "fall") return this.conf.vertical_rig.fall_in_t;
+        if (gripMode === "lift") return this.conf.vertical_rig.lift_in_t;
         // Возврат — общий return_t (обычный damped follow, без отдельной
         // анимации); fall_return_t остался только за legacy fall-каналом.
         return this._lastActiveChannel === "fall"
             ? this.conf.vertical_rig.fall_return_t
             : this.conf.vertical_rig.return_t;
+    }
+
+    private _applyRigEventEnvelope(targetY: number, gripMode: HeroCameraRigMode) {
+        if (gripMode !== "lift" && gripMode !== "dive") {
+            this._rigEnvelopeChannel = null;
+            this._rigEnvelopeMagnitude = 0;
+            return targetY;
+        }
+
+        if (this._rigEnvelopeChannel !== gripMode) {
+            this._rigEnvelopeChannel = gripMode;
+            this._rigEnvelopeMagnitude = gripMode === "lift"
+                ? Math.max(0, this._jumpRigOffsetY)
+                : Math.max(0, -this._jumpRigOffsetY);
+        }
+
+        this._rigEnvelopeMagnitude = Math.max(this._rigEnvelopeMagnitude, Math.abs(targetY));
+        return gripMode === "lift"
+            ? this._rigEnvelopeMagnitude
+            : -this._rigEnvelopeMagnitude;
     }
 
     private _limitLiftRigY(value: number) {
@@ -408,6 +435,8 @@ export class HeroCameraVerticalRig {
         this._jumpRigEventId = 0;
         this._jumpRideActive = false;
         this._jumpRideReturnHoldT = 0;
+        this._rigEnvelopeChannel = null;
+        this._rigEnvelopeMagnitude = 0;
         this._lastActiveChannel = "return";
         this.jumpCameraDebug.focus_gap = 0;
         this.jumpCameraDebug.target_y = 0;

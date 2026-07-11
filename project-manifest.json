@@ -1,0 +1,35 @@
+[
+  {
+    "id": "sun-fly",
+    "name": "Sun-Flye",
+    "bundleUrl": "/projects/sun-fly/sun-fly.js",
+    "labUrl": "/labs/sun-fly/",
+    "sourceRoot": "src/projects/sun_fly",
+    "devEntry": "./src/projects/sun_fly/standalone.ts",
+    "devOutput": "projects/sun-fly/sun-fly-lab.js",
+    "devOpen": "/labs/sun-fly/",
+    "devPort": 3379
+  },
+  {
+    "id": "corn-flight",
+    "name": "Полёт туда · Classic",
+    "bundleUrl": "/projects/corn-flight/corn-flight.js",
+    "labUrl": "/labs/corn-flight/?variant=classic",
+    "sourceRoot": "src/projects/CornFlight",
+    "devEntry": "./src/projects/CornFlight/index.ts",
+    "devOutput": "projects/corn-flight/corn-flight-lab.js",
+    "devOpen": "/labs/corn-flight/",
+    "devPort": 3336
+  },
+  {
+    "id": "corn-flight-planetary",
+    "name": "Полёт туда · Planetary",
+    "bundleUrl": "/projects/corn-flight/corn-flight.js",
+    "labUrl": "/labs/corn-flight/?variant=planetary",
+    "sourceRoot": "src/projects/CornFlight",
+    "devEntry": "./src/projects/CornFlight/index.ts",
+    "devOutput": "projects/corn-flight/corn-flight-lab.js",
+    "devOpen": "/labs/corn-flight/?variant=planetary",
+    "devPort": 3336
+  }
+]

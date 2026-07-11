@@ -3,6 +3,8 @@ import { Pane } from "tweakpane";
 import SS from "../helper/SS_localStorage";
 import S from "../helper/S_Cookies";
 import TweakpaneStateManager, { TWEAKPANE_STATE_STORAGE_KEY } from "./tweakpane/TweakpaneStateManager";
+import { addProjectResetButton } from "./tweakpane/TweakpaneTools";
+import ProjectSettingsManager, { type ProjectSettingsHost } from "./settings/ProjectSettingsManager";
 
 declare const __SOULMINE_BUILD_STAMP__: string;
 
@@ -11,6 +13,8 @@ export default class BaseOptions {
     static name_versiones = null
     static display_name_versiones = null
     static mainKey = null;
+    static projectDefaultsLoader: (() => Record<string, any>) | null = null;
+    static projectStorageNamespaces: string[] = [];
 
     static hasDebug = false
     static hasLocal = location.host.includes("localhost")
@@ -101,9 +105,59 @@ export default class BaseOptions {
         return `${stableName} · ${buildStamp}`;
     }
 
+    static getProjectSettingsLabel() {
+        return String(this.display_name_versiones || this.name_versiones || this.mainKey || "Project");
+    }
+
+    static getProjectStorageNamespaces() {
+        return Array.from(new Set([
+            String(this.mainKey || ""),
+            ...this.projectStorageNamespaces,
+        ].filter(Boolean)));
+    }
+
+    static getBundledProjectDefaults(): Record<string, any> | null {
+        if (!this.projectDefaultsLoader) return null;
+        const loaded = this.projectDefaultsLoader();
+        const defaults = (loaded as any)?.default ?? loaded;
+        if (!this.isPlainObject(defaults)) {
+            throw new Error(`Invalid project defaults for ${this.getProjectSettingsLabel()}`);
+        }
+        return defaults;
+    }
+
+    static seedBundledProjectDefaults() {
+        const defaults = this.getBundledProjectDefaults();
+        if (defaults) this.writeLocalStorage(defaults);
+        return defaults;
+    }
+
+    private static getProjectSettingsHost(): ProjectSettingsHost {
+        return {
+            label: this.getProjectSettingsLabel(),
+            namespaces: this.getProjectStorageNamespaces(),
+            loadBundledDefaults: () => this.getBundledProjectDefaults(),
+        };
+    }
+
+    static restoreProjectDefaults() {
+        return ProjectSettingsManager.restoreProjectDefaults(this.getProjectSettingsHost());
+    }
+
+    static deleteProjectData() {
+        return ProjectSettingsManager.deleteProjectData(this.getProjectSettingsHost());
+    }
+
+    static deleteSiteData() {
+        return ProjectSettingsManager.deleteSiteData();
+    }
+
     static init(force_clear = false, init_data_cb = () => { this.clearCache(true); }): any {
+        ProjectSettingsManager.registerNamespaces(this.getProjectStorageNamespaces());
+        const hasProjectStorage = this.Get("base", null) != null;
         if (
             force_clear ||
+            !hasProjectStorage ||
             this.SGet("versionName", true) == true ||
             this.SGet("versionName", this.name_versiones) !== this.name_versiones
         ) {
@@ -121,6 +175,10 @@ export default class BaseOptions {
         this.hasDebug = this.SGet('hasDebug', this.hasLocal, true);
 
         this.gui = new Pane({ title: this.getPaneTitle(), expanded: this.SGet("expanded", this.hasDebug) })
+        addProjectResetButton({
+            pane: this.gui,
+            onReset: () => this.restoreProjectDefaults(),
+        });
         this.bindGuiInteractionTracking();
         this.tweakpaneStateManager = TweakpaneStateManager.attach(this.gui, {
             namespace: String(this.mainKey || this.name_versiones || "default"),

@@ -167,12 +167,13 @@ class SS {
 	static getLocalStorage(mainKey = null) {
 		let ret = localStorage;
 		if (mainKey) {
+			const prefix = mainKey + "-";
 			//@ts-ignore
 			ret = {};
 			for (let i = 0; i < localStorage.length; ++i) {
 				let key = localStorage.key(i);
-				if (key.indexOf(mainKey) == 0) {
-					let old_key = key.substring(mainKey.length + 1, key.length);
+				if (key && key.indexOf(prefix) == 0) {
+					let old_key = key.substring(prefix.length, key.length);
 
 					// if (old_key.indexOf(mainKey) == -1) continue;
 
@@ -189,10 +190,11 @@ class SS {
 
 	static clearLocalStorage(mainKey = null) {
 		if (mainKey) {
+			const prefix = mainKey + "-";
 			const keysToRemove = [];
 			for (let i = 0; i < localStorage.length; ++i) {
 				let key = localStorage.key(i);
-				if (key && key.indexOf(mainKey) == 0) {
+				if (key && key.indexOf(prefix) == 0) {
 					keysToRemove.push(key);
 				}
 			}

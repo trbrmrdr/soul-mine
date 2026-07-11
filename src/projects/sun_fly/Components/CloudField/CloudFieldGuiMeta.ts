@@ -1,7 +1,30 @@
 import type {
     ConfigDescriptionItem,
+    DebugLegendItem,
     MonitorListItem,
 } from "../../../../base/tweakpane/TweakpaneTools";
+
+export const CLOUD_FIELD_BOUNDS_DEBUG_COLORS = {
+    lod: "#ffd43b",
+    far: "#ff4d4f",
+} as const;
+
+export const CLOUD_FIELD_BOUNDS_DEBUG_LEGEND: readonly DebugLegendItem[] = [
+    {
+        id: "cloud_field_lod_distance",
+        label: "Shadow / LOD",
+        description: "Жёлтый объём показывает номинальную дистанцию LOD-перехода от активной игровой камеры.",
+        color: CLOUD_FIELD_BOUNDS_DEBUG_COLORS.lod,
+        shape: "volume",
+    },
+    {
+        id: "cloud_field_far_distance",
+        label: "Far",
+        description: "Красный внешний объём показывает максимальную длину cloud raymarch от активной игровой камеры.",
+        color: CLOUD_FIELD_BOUNDS_DEBUG_COLORS.far,
+        shape: "volume",
+    },
+];
 
 export const CLOUD_FIELD_GUI = {
     folder: "CloudField",
@@ -18,21 +41,35 @@ export const CLOUD_FIELD_GUI = {
     farDistance: "far distance",
     dataWindow: "data window",
     edgeFade: "edge fade",
-    mapPreview: "map preview",
+    mapPreview: "legacy CPU map",
 } as const;
 
 export const CLOUD_FIELD_RENDER_BUDGET_INFO: ConfigDescriptionItem[] = [
     {
+        name: "screen pass",
+        desc: "Включает основной cloud-only composer pass. При выключении тучи не маршируются, а исходная сцена и background остаются без изменений.",
+    },
+    {
         name: "quality / render scale",
-        desc: "Quality задаёт 48/72/96 raymarch-шагов, render scale — разрешение только cloud target; это реальные основные регуляторы GPU-стоимости стабильного screen-pass.",
+        desc: "Quality задаёт 48/72/96 raymarch-шагов, render scale — разрешение только cloud target. Scale 1.0 теперь разрешён и сохраняется, но обрабатывает в 4 раза больше пикселей, чем 0.5, и примерно в 1.78 раза больше, чем 0.75.",
     },
     {
         name: "far / shadow distance",
-        desc: "Far ограничивает длину луча в World chunks, shadow distance прекращает дополнительную оценку self-shadow вдали; оба переводятся в world-units через WorldField chunk size.",
+        desc: "Far ограничивает длину raymarch. Поле shadow distance исторически названо неточно: оно задаёт номинальную дистанцию LOD-перехода density. Оба значения измеряются в World chunks и доступны в world debug.",
+        legend: CLOUD_FIELD_BOUNDS_DEBUG_LEGEND,
+    },
+    {
+        name: "bounds debug",
+        desc: "D в заголовке Render budget включает полупрозрачные world-space цилиндры: жёлтый LOD/shadow и красный Far. Их высота совпадает с фактическим fly-through или terrain-cleared slab.",
+        legend: CLOUD_FIELD_BOUNDS_DEBUG_LEGEND,
     },
     {
         name: "stable baseline",
         desc: "Эти настройки принадлежат исходному стабильному screen-pass. Experimental State Field выключен по умолчанию и при выключении не меняет material или render target baseline.",
+    },
+    {
+        name: "legacy CPU map",
+        desc: "Включает только старый CPU preview density-map для сравнения и диагностики; основной screen pass эту карту не использует.",
     },
 ];
 
@@ -47,19 +84,84 @@ export const CLOUD_FIELD_STATE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "refill",
-        desc: "Скорость возврата macro coverage к детерминированному базовому полю после wake; ноль оставляет изменения до decay/выхода из rolling window.",
-    },
-    {
-        name: "wake radius / strength / lifetime",
-        desc: "Между предыдущей и текущей field-позицией героя рисуется непрерывная capsule-mask: radius задаёт ширину, strength — вычитание density, lifetime — экспоненциальное закрытие следа.",
-    },
-    {
-        name: "wake turbulence",
-        desc: "Кольцо по краю capsule сохраняется в B-канале и локально деформирует field-space density, чтобы отверстие не выглядело ровной геометрической трубой.",
+        desc: "Скорость возврата rolling coverage/type к детерминированному базовому полю после advection; параметр больше не связан с interaction или следом героя.",
     },
     {
         name: "debug view",
-        desc: "Shader-only просмотр состояния: coverage окрашивает macro field зелёным, wake — активный след красным, turbulence — деформируемый край синим. Это не world-gizmo и поэтому не использует header D.",
+        desc: "Shader-only просмотр состояния: coverage окрашивает macro field зелёным, cloud_type — вариацию типа облачной области синим. Interaction-каналов и следа героя больше нет.",
+    },
+    {
+        name: "debug map / map size",
+        desc: "Debug map рисуется напрямую из GPU State Field без readback: зелёный показывает coverage, синий — cloud type; белый сектор — камера, голубой — герой/движение, жёлтый вектор — ветер.",
+    },
+    {
+        name: "camera-centered guard band",
+        desc: "Rolling State Field центрируется по активной render-камере, покрывает весь far distance с запасом и смешивается со stable density в защитной полосе; пунктирная граница карты не должна попадать в кадр.",
+    },
+];
+
+export const CLOUD_FIELD_SKY_TIME_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "test day / transition / night",
+        desc: "Три быстрых состояния включают experimental sky и выставляют manual mix 0 / 0.5 / 1. Test night дополнительно гарантированно включает ночной фон, звёзды и сияние.",
+    },
+    {
+        name: "experimental sky / timeline enabled",
+        desc: "Experimental sky разрешает новый фон внутри CloudField screen-pass. Timeline enabled вычисляет солнечную дугу; при OFF ручные sun elevation/azimuth продолжают работать точно как раньше.",
+    },
+    {
+        name: "hour / play / cycle sec",
+        desc: "Hour вручную двигает время 0–24. Play плавно прокручивает сутки, cycle sec задаёт их реальную длительность; runtime-анимация не сохраняет config каждый кадр.",
+    },
+    {
+        name: "sunrise / sunset",
+        desc: "Hours задают границы дневной дуги, azimuth — направления восхода и заката. Ручная позиция солнца в Light / color остаётся художественной верхней точкой пути.",
+    },
+    {
+        name: "twilight width / monitors",
+        desc: "Twilight width управляет плавностью сумерек. Мониторы показывают effective hour, elevation и реальные day/night коэффициенты, используемые облаками и фоном.",
+    },
+];
+
+export const CLOUD_FIELD_SKY_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "transition source / day → night mix",
+        desc: "Manual даёт прямой тестовый бегунок: 0 — день, 1 — ночь. Timeline берёт night factor из SkyTimeState. Это устраняет скрытую зависимость ночи от текущей позиции солнца.",
+    },
+    {
+        name: "sky enabled / night background / background mix",
+        desc: "Sky enabled управляет только цветным фоном. Night background разрешает его ночную часть; при OFF в ночь остаётся исходный background, но звёзды, сияние и отдельное солнце продолжают работать.",
+    },
+    {
+        name: "day / night colors",
+        desc: "Day zenith/horizon, sunset и night zenith/horizon задают отдельные палитры. Эффект применяется до cloud composite и не меняет density, coverage или форму туч.",
+    },
+    {
+        name: "stars",
+        desc: "Четыре процедурных слоя появляются по night mix. Intensity задаёт яркость, density — вероятность точек, twinkle — временную модуляцию, star scale — размер звёздной сетки.",
+    },
+    {
+        name: "sun / intensity / size / glow",
+        desc: "Солнце — отдельный бесшовный world-direction эффект CloudField composite. Оно видно даже при sky enabled OFF, движется ручными sun elevation/azimuth или timeline и естественно закрывается тучами.",
+    },
+    {
+        name: "safe fallback",
+        desc: "При experimental sky OFF дополнительные shader-функции не вызываются, результат CloudField совпадает с текущим стабильным cloud-only composite. Старый Components/SkyBox не используется и не изменяется.",
+    },
+];
+
+export const CLOUD_FIELD_AURORA_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enabled / quality",
+        desc: "Сияние построено как один непрерывный macro-sheet на сфере. Low/medium/high используют 1/2/3 близких detail-sample одного силуэта, поэтому quality не создаёт параллельные повторяющиеся ленты. Оно смешивается до туч и гасится их alpha.",
+    },
+    {
+        name: "intensity / speed / scale",
+        desc: "Intensity управляет энергией, speed — скоростью tri-noise. Scale теперь работает как world-масштаб исходного shader: меньшее значение даёт более крупные занавеси на всём верхнем полушарии. При OFF тяжёлый loop пропускается.",
+    },
+    {
+        name: "color A / B",
+        desc: "Цветовой градиент ближних и дальних слоёв. Through-clouds уже получается из cloud transmittance; отдельный front-overlay намеренно не добавлен, чтобы не создавать второй fullscreen-pass.",
     },
 ];
 
@@ -73,6 +175,18 @@ export const CLOUD_FIELD_STATE_MONITORS: MonitorListItem[] = [
     { key: "state_memory_kib", label: "memory KiB", format: (v: number) => Number(v || 0).toFixed(0) },
 ];
 
+export const CLOUD_FIELD_SCREEN_MONITORS: MonitorListItem[] = [
+    { key: "screen_pass_enabled", label: "screen enabled" },
+    { key: "screen_mode", label: "mode" },
+    { key: "screen_scale", label: "render scale", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "screen_steps", label: "steps" },
+    { key: "screen_render_w", label: "render width" },
+    { key: "screen_render_h", label: "render height" },
+    { key: "screen_depth_ok", label: "scene depth" },
+    { key: "screen_cloud_ms", label: "submit ms", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "screen_cloud_ms", label: "submit graph", view: "graph", min: 0, max: 8 },
+];
+
 export const CLOUD_FIELD_ROOT_INFO: ConfigDescriptionItem[] = [
     {
         name: "enabled",
@@ -80,11 +194,19 @@ export const CLOUD_FIELD_ROOT_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: CLOUD_FIELD_GUI.screenPass,
-        desc: "Основной sky visual: camera/depth cloud shader в field-space. Его настройки находятся прямо в CloudField; лишней единственной подпапки Screen pass нет.",
+        desc: "Основной cloud visual: camera/depth shader в field-space. Pass композитит только тучи поверх готовой сцены и не заменяет пиксели без depth, поэтому прозрачные MorphMesh/Grass остаются видимыми.",
     },
     {
-        name: "legacy sky",
-        desc: "Активное игровое небо рисует Cloud field -> Screen pass (main). Cloud sky (legacy) и World Visual Lab -> Cloud anchors (legacy) выключены по умолчанию и нужны только для сравнения/отладки.",
+        name: "clouds",
+        desc: "Выключает только cloud raymarch, но оставляет screen-pass для experimental day/night sky. Если и experimental sky выключен, screen pass можно отключить отдельно для полного нулевого overhead.",
+    },
+    {
+        name: CLOUD_FIELD_GUI.mode,
+        desc: "world_clouds запускает игровой cloud-only pass поверх сцены; reference_1_1 показывает locked ShaderToy reference и временно блокирует world-настройки.",
+    },
+    {
+        name: "background sky",
+        desc: "SkyBox рисуется первым как дальний background, затем CloudField добавляет объёмные тучи с учётом scene depth. Удалённый Cloud sky (legacy) больше не участвует в render pipeline и не имеет настроек.",
     },
     {
         name: "visible_n / map_size",
@@ -95,11 +217,11 @@ export const CLOUD_FIELD_ROOT_INFO: ConfigDescriptionItem[] = [
 export const CLOUD_FIELD_SCREEN_INFO: ConfigDescriptionItem[] = [
     {
         name: `${CLOUD_FIELD_GUI.screenPass} / depth_ok`,
-        desc: "Screen pass сначала получает color+depth сцены из composer, затем fullscreen shader марширует cloud slab только до scene depth. depth_ok=false означает, что pass graceful fallback-ом показывает исходную сцену без облаков.",
+        desc: "Cloud pass стоит сразу после RenderPass и получает согласованные color+depth сцены; raymarch останавливается на scene depth, включая depth-only proxy прозрачного MorphMesh. depth_ok=false оставляет исходную сцену без облаков.",
     },
     {
         name: CLOUD_FIELD_GUI.mode,
-        desc: "world_clouds (source_world) - основной игровой режим: сцена видна, облака композитятся поверх по камере/depth. reference_1_1 (source_reference) - locked эталон ShaderToy fullscreen. Legacy source_clouds/flow/debug мигрируют в source_world.",
+        desc: "world_clouds (source_world) - основной игровой режим: прозрачный cloud-only слой композитится поверх сцены по камере/depth. reference_1_1 (source_reference) - locked эталон ShaderToy fullscreen. Legacy source_clouds/flow/debug мигрируют в source_world.",
     },
     {
         name: "presets",
@@ -114,8 +236,8 @@ export const CLOUD_FIELD_SCREEN_INFO: ConfigDescriptionItem[] = [
         desc: "Quality задаёт базовый budget source volume: low=48, medium=72, high=96. Scale снижает только cloud target, не общий canvas, поэтому картинка сцены не ломается.",
     },
     {
-        name: "altitude / height",
-        desc: "Cloud slab в world-space: bottom=altitude-height*0.5, top=altitude+height*0.5 относительно WorldField origin.y; height_soft делает верх/низ широкими, без ровной обрезанной границы.",
+        name: "altitude / height / terrain clearance",
+        desc: "Cloud slab закреплён в world-space: clearance=0 использует bottom=altitude-height*0.5 и разрешает fly-through/дымку у MorphMesh; положительный clearance приподнимает слой над рельефом. Камера никогда не двигает slab за собой.",
     },
     {
         name: `${CLOUD_FIELD_GUI.farDistance} / ${CLOUD_FIELD_GUI.dataWindow} / ${CLOUD_FIELD_GUI.edgeFade}`,
@@ -123,7 +245,7 @@ export const CLOUD_FIELD_SCREEN_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "frequency / coverage / open_sky",
-        desc: "Coverage задаёт плотность массива. open_sky вырезает крупные просветы; если background тёмный, просвет тоже будет тёмным.",
+        desc: "Coverage задаёт плотность массива. open_sky вырезает крупные просветы, через которые виден отдельный background-слой и уже нарисованная сцена.",
     },
     {
         name: `detail / wind / ${CLOUD_FIELD_GUI.centerWindow}`,
@@ -144,6 +266,85 @@ export const CLOUD_FIELD_SCREEN_INFO: ConfigDescriptionItem[] = [
     {
         name: "render_w / render_h / cloud_ms",
         desc: "Живой размер cloud render target и CPU-время pass-а за кадр. Это быстрый монитор бюджета, не точный GPU timer.",
+    },
+];
+
+export const CLOUD_FIELD_PRESET_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "reference 1:1",
+        desc: "Включает locked ShaderToy reference с high quality и render scale 1.0 для визуального сравнения, а не для игрового бюджета.",
+    },
+    {
+        name: "world current",
+        desc: "Возвращает основной качественный source_world raymarch и fly-through slab: terrain clearance=0 разрешает дымке пересекаться с MorphMesh и камерой.",
+    },
+    {
+        name: "signed LOD test",
+        desc: "Включает экспериментальную signed_lod density-модель и сохраняет новый приподнятый terrain-cleared слой для прямого сравнения с world current.",
+    },
+    {
+        name: "world mobile",
+        desc: "Уменьшает render scale, дальность, detail и внутреннее окно, сохраняет fly-through и выключает legacy CPU map.",
+    },
+];
+
+export const CLOUD_FIELD_STATE_PRESET_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "balanced v1",
+        desc: "Включает source_world, medium quality и GPU State Field 256 px с update rate 20 Hz; это отдельный experimental preset внутри State Field.",
+    },
+];
+
+export const CLOUD_FIELD_APPEARANCE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "altitude / height / terrain clearance",
+        desc: "Altitude и height закрепляют slab в world-space. Clearance=0 сохраняет старую дымку и позволяет камере лететь сквозь тучи; значение выше 0 приподнимает нижнюю границу над максимальной высотой MorphMesh, но больше не двигает её вслед за камерой.",
+    },
+    {
+        name: "coverage / open sky / opacity",
+        desc: "Coverage поднимает заполнение density, open sky вырезает крупные просветы, opacity переводит плотность каждого march-сегмента в накопленную alpha.",
+    },
+    {
+        name: "wind / wind dir",
+        desc: "Wind задаёт скорость сдвига field-space noise, wind dir поворачивает этот сдвиг в плоскости мира и одновременно передаётся experimental state advection.",
+    },
+    {
+        name: "exposure",
+        desc: "Масштабирует освещённый цвет облаков перед fog/composite; не меняет их density или расстояние трассировки.",
+    },
+];
+
+export const CLOUD_FIELD_SHAPE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "cloud model",
+        desc: "Source использует стабильную density исходного неба; signed LOD включает альтернативную signed-функцию с distance-dependent detail и нужен для сравнительного теста.",
+    },
+    {
+        name: "height soft",
+        desc: "Расширяет и сглаживает верхнюю/нижнюю границу cloud slab, чтобы при пересечении высоты не возникала ровная плоскость обрезки.",
+    },
+    {
+        name: "frequency / detail",
+        desc: "Frequency задаёт world-масштаб основной формы, detail усиливает высокочастотную внутреннюю структуру и прямо увеличивает shader-работу density.",
+    },
+];
+
+export const CLOUD_FIELD_LIGHT_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "mood / light / shadow",
+        desc: "Mood меняет исходное художественное состояние, light усиливает прямое освещение, shadow регулирует вклад дополнительного density-сэмпла по направлению солнца.",
+    },
+    {
+        name: "fog / depth bias / dither",
+        desc: "Fog смешивает тучи с background вдали, depth bias сдвигает остановку raymarch перед scene depth, dither распределяет low-step banding стабильной noise-текстурой.",
+    },
+    {
+        name: "sun elevation / azimuth / glow / flare",
+        desc: "Elevation и azimuth строят world-направление солнца; glow и flare управляют художественной солнечной энергией, не геометрией cloud slab.",
+    },
+    {
+        name: "shadow / cloud / sun color",
+        desc: "Три sRGB-цвета задают тёмную, основную и верхнюю освещённую часть volume shading перед exposure и fog.",
     },
 ];
 

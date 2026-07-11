@@ -1,4 +1,65 @@
-import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
+import type {
+    ConfigDescriptionItem,
+    DebugLegendItem,
+    MonitorListItem,
+} from "../../../../base/tweakpane/TweakpaneTools";
+import { HERO_CAMERA_DEBUG_COLORS } from "./HeroCameraDebugColors";
+
+const COLORS = HERO_CAMERA_DEBUG_COLORS;
+
+export const HERO_CAMERA_DEBUG_ROOT_LEGEND: DebugLegendItem[] = [
+    { id: "camera_final", label: "Camera", description: "Финальная позиция игровой камеры.", color: COLORS.camera.final, shape: "point" },
+    { id: "camera_view_arm", label: "View arm", description: "Линия от lookAt к финальной камере.", color: COLORS.camera.viewArm, shape: "line" },
+    { id: "camera_frustum_near", label: "Near frame", description: "Ближняя рамка debug-frustum.", color: COLORS.frustum.near, shape: "frustum" },
+    { id: "camera_frustum_far", label: "Far frame", description: "Дальняя рамка debug-frustum.", color: COLORS.frustum.far, shape: "frustum" },
+    { id: "camera_axis_forward", label: "Forward", description: "Направление взгляда камеры.", color: COLORS.frustum.forward, shape: "line" },
+    { id: "camera_axis_right", label: "Right", description: "Правая ось камеры.", color: COLORS.frustum.right, shape: "line" },
+    { id: "camera_axis_up", label: "Up", description: "Верхняя ось камеры.", color: COLORS.frustum.up, shape: "line" },
+];
+
+export const HERO_CAMERA_DEBUG_SPRING_ARM_LEGEND: DebugLegendItem[] = [
+    { id: "spring_desired", label: "Desired", description: "Свободная позиция Spring Arm до safety-correction.", color: COLORS.camera.desired, shape: "point" },
+    { id: "spring_radius_min", label: "Min radius", description: "Внутренняя граница пользовательского zoom.", color: COLORS.springArm.minRadius, shape: "volume" },
+    { id: "spring_radius_max", label: "Max radius", description: "Внешняя граница пользовательского zoom.", color: COLORS.springArm.maxRadius, shape: "volume" },
+];
+
+export const HERO_CAMERA_DEBUG_ACTOR_EXCLUSION_LEGEND: DebugLegendItem[] = [
+    { id: "actor_exclusion", label: "Actor volume", description: "Эллипсоид модели, закрытый только для endpoint камеры.", color: COLORS.springArm.actorExclusion, shape: "volume" },
+];
+
+export const HERO_CAMERA_DEBUG_RIDER_LEGEND: DebugLegendItem[] = [
+    { id: "rider_socket", label: "Socket", description: "Сырая точка крепления на персонаже.", color: COLORS.focus.raw, shape: "point" },
+    { id: "rider_rest", label: "Rest", description: "Anchor неподвижен внутри Dead Zone.", color: COLORS.rider.rest, shape: "point" },
+    { id: "rider_controlled", label: "Controlled", description: "Anchor следует за управляемым движением.", color: COLORS.rider.controlled, shape: "point" },
+    { id: "rider_external", label: "External", description: "Anchor следует за внешней силой или потоком.", color: COLORS.rider.external, shape: "point" },
+    { id: "rider_hard", label: "Hard Zone", description: "Внешняя граница композиции камеры.", color: COLORS.rider.hard, shape: "volume" },
+    { id: "rider_gap", label: "Gap", description: "Разрыв anchor -> raw socket внутри зоны.", color: COLORS.rider.insideGap, shape: "line" },
+    { id: "rider_forward", label: "Forward", description: "Продольная ось персонажа.", color: COLORS.rider.forward, shape: "line" },
+    { id: "rider_right", label: "Right", description: "Поперечная ось персонажа.", color: COLORS.rider.right, shape: "line" },
+    { id: "rider_up", label: "Up", description: "Мировая вертикаль Rider Composition.", color: COLORS.rider.up, shape: "line" },
+];
+
+export const HERO_CAMERA_DEBUG_FOCUS_LEGEND: DebugLegendItem[] = [
+    { id: "focus_raw", label: "Raw", description: "Сырой focus/socket персонажа.", color: COLORS.focus.raw, shape: "point" },
+    { id: "focus_visual", label: "Visual", description: "Стабилизированный visual focus.", color: COLORS.focus.visual, shape: "point" },
+    { id: "focus_look", label: "LookAt", description: "Итоговая точка взгляда до Motion Rig.", color: COLORS.focus.lookAt, shape: "point" },
+    { id: "focus_self", label: "Self v", description: "Скорость собственного движения персонажа.", color: COLORS.focus.motionSelf, shape: "line" },
+    { id: "focus_world", label: "World v", description: "Скорость от мира и внешних сил.", color: COLORS.focus.motionWorld, shape: "line" },
+    { id: "focus_total", label: "Total v", description: "Итоговая скорость персонажа.", color: COLORS.focus.motionTotal, shape: "line" },
+];
+
+export const HERO_CAMERA_DEBUG_COLLISION_LEGEND: DebugLegendItem[] = [
+    { id: "collision_desired", label: "Desired", description: "Позиция до collision solver.", color: COLORS.camera.desired, shape: "point" },
+    { id: "collision_resolved", label: "Resolved", description: "Промежуточная позиция после базовой correction.", color: COLORS.camera.resolved, shape: "point" },
+    { id: "collision_lift", label: "Lift", description: "Безопасная позиция, найденная подъёмом плеча.", color: COLORS.camera.lifted, shape: "point" },
+    { id: "collision_ray", label: "Ray", description: "Сырой луч видимости socket -> camera.", color: COLORS.camera.rayRaw, shape: "line" },
+    { id: "collision_safe", label: "Safe", description: "Финальная безопасная позиция solver-а.", color: COLORS.camera.safe, shape: "point" },
+    { id: "collision_constrained", label: "Constraint", description: "Разница desired -> constrained orbit.", color: COLORS.camera.constrained, shape: "line" },
+    { id: "collision_ground", label: "Ground", description: "Точка ограничения поверхностью.", color: COLORS.collision.groundClamp, shape: "point" },
+    { id: "collision_ray_safe", label: "Ray safe", description: "Безопасный sample collision ray.", color: COLORS.collision.raySafe, shape: "point" },
+    { id: "collision_ray_block", label: "Ray block", description: "Sample луча внутри поверхности.", color: COLORS.collision.rayBlocked, shape: "point" },
+    { id: "collision_required", label: "Required", description: "Последняя требуемая безопасная точка плеча.", color: COLORS.collision.required, shape: "point" },
+];
 
 export const HERO_CAMERA_ROOT_INFO: ConfigDescriptionItem[] = [
     {
@@ -8,6 +69,11 @@ export const HERO_CAMERA_ROOT_INFO: ConfigDescriptionItem[] = [
     {
         name: "preset",
         desc: "Per-character пресет подвеса (small bird / big dragon / ship): заполняет socket, радиусы, rider anchor, camera lag, каналы Motion Rig и collision margin в текущем конфиге. Сохраняется как обычный character-scoped confCamera; custom — текущее ручное состояние.",
+    },
+    {
+        name: "D",
+        desc: "World preview финальной камеры, её осей и frustum. Геометрия создаётся только при включённом debug.",
+        legend: HERO_CAMERA_DEBUG_ROOT_LEGEND,
     },
 ];
 
@@ -21,7 +87,12 @@ export const HERO_CAMERA_SOCKET_INFO: ConfigDescriptionItem[] = [
 export const HERO_CAMERA_RIDER_ANCHOR_INFO: ConfigDescriptionItem[] = [
     {
         name: "enable",
-        desc: "Rider Frame — операторский центр подвеса в локальных осях птицы. Пока raw socket внутри объёма, камера не повторяет микрокачку. Выключено = работает legacy focus-стабилизация.",
+        desc: "Rider Composition управляет только операторским центром камеры. Dead Zone отсекает микрокачку, Soft Zone даёт вязкий follow, Hard Zone ускоряет догон. Позиция и физика героя здесь никогда не меняются.",
+        legend: HERO_CAMERA_DEBUG_RIDER_LEGEND,
+    },
+    {
+        name: "hard_scale / soft_curve",
+        desc: "Hard Zone строится масштабированием Dead Zone. Между ними soft_curve увеличивает силу follow; при пересечении внешней границы camera anchor немедленно компенсирует только остаточный overflow. Герой ничем не ограничивается.",
     },
     {
         name: "forward / back / side / up / down",
@@ -37,11 +108,11 @@ export const HERO_CAMERA_RIDER_ANCHOR_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "max_step",
-        desc: "Лимит скорости anchor, world-units/сек (шаг ≤ max_step×delta). 0 = без лимита.",
+        desc: "Лимит скорости только в Soft Zone, world-units/сек. За Hard boundary speed clamp снимается и камера быстро догоняет свободно движущегося героя.",
     },
     {
         name: "edge-follow",
-        desc: "Anchor догоняет до ГРАНИЦЫ зоны: в длинном движении птица едет у края deadzone, при остановке anchor замирает сразу — без финального доезда. Возврат после прыжка — тем же damped follow, отдельной return-анимации нет.",
+        desc: "Внутри Dead Zone anchor стоит. В Soft Zone плавно догоняет. Hard Zone является жёсткой границей композиции: за ней корректируется только camera anchor, поэтому герой не покидает кадр и его физика не меняется.",
     },
     {
         name: "rider_mode",
@@ -53,6 +124,7 @@ export const HERO_CAMERA_FOCUS_RAIL_INFO: ConfigDescriptionItem[] = [
     {
         name: "enable",
         desc: "Focus Rail: цепочка rawFocus → anchor → visualFocus → lookAtFocus и mode-машина (REST/ACTIVE/FLOW/COLLISION). Выключено = камера смотрит в сырую точку героя.",
+        legend: HERO_CAMERA_DEBUG_FOCUS_LEGEND,
     },
     {
         name: "xz_t",
@@ -91,11 +163,11 @@ export const HERO_CAMERA_LEGACY_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "return_curve / return_hold_t",
-        desc: "Художественный профиль и задержка возврата рига. Дефолт — linear (чистый exp-damp).",
+        desc: "Return curve перенесена в основной Motion Rig: она активна для Lift/Dive и не является Legacy.",
     },
     {
         name: "collision response / adopt",
-        desc: "Работают только при strategy=LEGACY_LIFT. PULL_IN игнорирует response_t/adopt и восстанавливает только длину плеча через pull_out_t.",
+        desc: "Работают только при strategy=LEGACY_LIFT. RIDER_HYBRID использует stateless safety projection без adopt/recovery state.",
     },
 ];
 
@@ -106,15 +178,36 @@ export const HERO_CAMERA_FOLLOW_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "radius_min / radius_max",
-        desc: "Коридор пользовательского zoom. PULL_IN может временно стать ближе radius_min перед препятствием, не изменяя сохранённый radius.",
+        desc: "Интервал пользовательского zoom. RIDER_HYBRID сохраняет дистанцию при возможности и не сокращает плечо ниже radius_min; Actor Exclusion проверяется отдельно.",
+        legend: HERO_CAMERA_DEBUG_SPRING_ARM_LEGEND,
     },
     {
         name: "yaw / pitch",
         desc: "Базовые углы оператора орбиты вокруг героя. Принадлежат только пользователю: collision их не переписывает (adopt по умолчанию OFF).",
     },
+];
+
+export const HERO_CAMERA_ACTOR_EXCLUSION_INFO: ConfigDescriptionItem[] = [
     {
-        name: "cam_follow_t",
-        desc: "Время реакции финального camera-flow. В обычном полёте камера идёт к safe target с этим временем, а во время collision/release не быстрее защитного минимума от response_t.",
+        name: "enable",
+        desc: "Camera-only защита модели для PULL_IN и RIDER_HYBRID. Она корректирует только безопасную позицию камеры и никогда не ограничивает transform или физику героя.",
+        legend: HERO_CAMERA_DEBUG_ACTOR_EXCLUSION_LEGEND,
+    },
+    {
+        name: "center_offset",
+        desc: "Локальное XYZ-смещение автоматически измеренного центра bounds модели. Используется для разных точек корпуса/спины у птиц и драконов.",
+    },
+    {
+        name: "radius_xz_k / radius_y_k",
+        desc: "Множители автоматически измеренных horizontal radius и half-height. Форма является эллипсоидом, а не ограничителем движения персонажа.",
+    },
+    {
+        name: "padding_xz / padding_y",
+        desc: "Дополнительный безопасный запас в world units по горизонтали и вертикали. Позволяет не видеть меш изнутри на очень близком zoom.",
+    },
+    {
+        name: "resolved",
+        desc: "Мониторы показывают фактический центр и радиусы после применения character bounds, scale и padding. constrained=1 только в кадре, где solver вытолкнул камеру.",
     },
 ];
 
@@ -163,7 +256,7 @@ export const HERO_CAMERA_JUMP_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "return_t",
-        desc: "Return: общее время возврата offset к нулю после окончания события — обычный damped follow, без отдельной return-анимации, которая боролась бы с птицей.",
+        desc: "Return начинается один раз после события и не идёт против текущего движения героя: Lift ждёт вершину подъёма, Dive — окончание быстрого спуска. return_curve управляет только этим участком.",
     },
     {
         name: "rig_mode",
@@ -202,6 +295,10 @@ export const HERO_CAMERA_RIG_DIVE_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const HERO_CAMERA_RIG_RIDE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enable",
+        desc: "Legacy-only. По умолчанию выключен: внешним follow владеет Rider Composition, а поле двигает только героя.",
+    },
     {
         name: "ride_k",
         desc: "Ride: внешний подъём/спуск поля двигает весь подвес (position+lookAt). Сигнал — нейтральный контракт externalVerticalSpeed, взвешенный externalMotionK; Camera не читает настройки ArcadeFlow/SpaceField напрямую. ride_k=0 выключает.",
@@ -336,10 +433,11 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
     {
         name: "enable",
         desc: "Включает safety-слой камеры: не даёт провалиться под поверхность и удерживает безопасную позицию.",
+        legend: HERO_CAMERA_DEBUG_COLLISION_LEGEND,
     },
     {
         name: "strategy",
-        desc: "PULL_IN — spring-arm: сохраняет yaw/pitch/focus и только укорачивает плечо перед горой. LEGACY_LIFT — старый режим, который поднимает pitch и может завалить взгляд в землю.",
+        desc: "RIDER_HYBRID сначала сохраняет дистанцию и поднимает камеру по орбите, затем сокращает плечо до radius_min. PULL_IN и LEGACY_LIFT оставлены для сравнения/rollback.",
     },
     {
         name: "surface_enable",
@@ -350,16 +448,16 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
         desc: "Проверка всего плеча focus->camera. Samples задаёт точность поиска первого пересечения; расчёт выполняется только при включённой collision.",
     },
     {
-        name: "pull_out_t",
-        desc: "Время мягкого восстановления длины плеча после выхода из препятствия. Вход внутрь выполняется сразу ради безопасности; пользовательский zoom-радиус не перезаписывается.",
-    },
-    {
         name: "debug_draw_mode",
         desc: "PANEL_ONLY не рисует world debug. WORLD_WHEN_CAMERA_OFF рисует только при выключенной hero-camera. WORLD_ALWAYS рисует всегда.",
     },
     {
         name: "margin",
-        desc: "Радиус probe относительно локальной нормали heightfield. PULL_IN использует его вдоль всего плеча и не поднимает pitch.",
+        desc: "Радиус probe относительно локальной нормали heightfield. RIDER_HYBRID применяет его к endpoint и лучу фактический socket→camera.",
+    },
+    {
+        name: "debug colors",
+        desc: "Сплошная фиолетовая сфера — final camera position. Розовая wireframe-сфера вокруг модели — автоматически измеренный Actor Exclusion. Красная внешняя труба относится к Hard Zone Rider Composition.",
     },
     {
         name: "ground_gap / base_lift / collision_lift",
@@ -393,7 +491,7 @@ export const HERO_CAMERA_COLLISION_DIAG_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "target / final",
-        desc: "target_step и final_dist показывают свободный spring-arm follow; constrained/solver_c показывают финальный PULL_IN post-process.",
+        desc: "target_step и final_dist показывают свободный spring-arm follow. lift_c/pull_c/actor_c объясняют коррекцию RIDER_HYBRID без догадок по картинке.",
     },
     {
         name: "view_angle",
@@ -418,4 +516,7 @@ export const HERO_CAMERA_COLLISION_DIAG_MONITORS: MonitorListItem[] = [
     { key: "constrained", label: "constrained", view: "graph", min: 0, max: 1 },
     { key: "solver_c", label: "solver_c", view: "graph", min: 0, max: 1 },
     { key: "ray_c", label: "ray_c", view: "graph", min: 0, max: 1 },
+    { key: "lift_c", label: "lift_c", view: "graph", min: 0, max: 1 },
+    { key: "pull_c", label: "pull_c", view: "graph", min: 0, max: 1 },
+    { key: "actor_c", label: "actor_c", view: "graph", min: 0, max: 1 },
 ];

@@ -13,7 +13,7 @@ public/blogema
 public/BLOGEMA.zip
 public/assets_gen
 public/assets/sun_fly/_backups/
-public/*.bundle*
+public/**/*.js*
 infinite-world-master
 infinite-world-master.zip
 
@@ -33,3 +33,4 @@ public/skybox-lab.js
 public/intro-lab.js
 *js.LICENSE.txt
 public/labs/hero/hero-lab.js
+Resources/TheAviator-master

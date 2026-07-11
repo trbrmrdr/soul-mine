@@ -166,7 +166,8 @@ export function applyHeroCameraPreset(conf: HeroCameraConfig, preset: HeroCamera
     conf.vertical_rig.dive_lag_t = preset.rig_dive_lag_t;
     conf.vertical_rig.ride_k = preset.rig_ride_k;
     conf.vertical_rig.return_t = preset.rig_return_t;
-    conf.collision.strategy = "PULL_IN";
+    conf.vertical_rig.ride_enable = false;
+    conf.collision.strategy = "RIDER_HYBRID";
     conf.collision.pull_out_t = Math.max(0.12, preset.cam_follow_t);
     conf.collision.margin = preset.collision_margin;
 }

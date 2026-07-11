@@ -1,6 +1,4 @@
 import { ShaderMaterial, TextureLoader, Vector2 } from 'three'
-import { options } from '../../options';
-
 import fragmentShader from './pencil-lines.frag';
 import vertexShader from './pencil-lines.vert';
 

@@ -13,6 +13,9 @@ import {
 
 import { HeroCameraConfig } from "./HeroCameraConfig";
 import { HeroCameraCollisionDebugSample } from "./HeroCameraCollision";
+import { HERO_CAMERA_DEBUG_COLORS } from "./HeroCameraDebugColors";
+
+const COLORS = HERO_CAMERA_DEBUG_COLORS;
 
 export type HeroCameraDebugFactory = {
     makeLine: (from: Vector3, to: Vector3, color: string, radius?: number) => Object3D;
@@ -46,10 +49,20 @@ export type HeroCameraDebugState = {
     // Rider Frame debug (null = не рисовать): ориентированный volume, gap и оси.
     riderAnchor: Vector3 | null;
     riderGap: Vector3 | null;
-    riderVolume: { forward: number; back: number; side: number; up: number; down: number } | null;
+    riderVolume: {
+        forward: number;
+        back: number;
+        side: number;
+        up: number;
+        down: number;
+        hardScale: number;
+    } | null;
     riderMode: number;
     riderInside: boolean;
     heroYaw: number;
+    actorCenter: Vector3 | null;
+    actorRadiusXZ: number;
+    actorRadiusY: number;
 };
 
 type HeroCameraDebugRendererSyncArgs = {
@@ -69,18 +82,37 @@ export class HeroCameraDebugRenderer {
     private readonly _debugForward = new Vector3();
     private readonly _debugRight = new Vector3();
     private readonly _debugUp = new Vector3();
+    private readonly _poolOrigin = new Vector3();
+    private readonly _poolUnitY = new Vector3(0, 1, 0);
+    private readonly _poolLineDirection = new Vector3();
+    private readonly _poolLineMid = new Vector3();
+    private readonly _linePool: Object3D[] = [];
+    private readonly _spherePool: Object3D[] = [];
+    private readonly _shellPool: Mesh[] = [];
+    private readonly _debugFactory: HeroCameraDebugFactory;
+    private _lineCursor = 0;
+    private _sphereCursor = 0;
+    private _shellCursor = 0;
 
-    constructor(private readonly _debugFactory: HeroCameraDebugFactory) {}
+    constructor(private readonly _sourceDebugFactory: HeroCameraDebugFactory) {
+        // Existing draw code keeps the small factory interface, while these
+        // adapters reuse world-debug objects instead of allocating geometry and
+        // materials every frame.
+        this._debugFactory = {
+            makeLine: (from, to, color, radius = 0.01) => this._takeLine(from, to, color, radius),
+            makeSphere: (pos, radius, color) => this._takeSphere(pos, radius, color),
+        };
+    }
 
     setVisible(show: boolean) {
         this.group.visible = show;
         if (!show) {
-            this.clear();
+            this._hideFrameObjects();
         }
     }
 
     dispose() {
-        this.clear();
+        this._disposePools();
         this.group.removeFromParent();
     }
 
@@ -95,7 +127,7 @@ export class HeroCameraDebugRenderer {
     }: HeroCameraDebugRendererSyncArgs) {
         this.group.visible = show;
         if (!show) {
-            this.clear();
+            this._hideFrameObjects();
             return;
         }
 
@@ -118,24 +150,23 @@ export class HeroCameraDebugRenderer {
         const showCollision = collisionDebugVisible;
         const showFinal = showCamera || showFollow || showFocus || showCollision;
 
-        this.clear();
+        this._beginFrame();
 
-        this.group.add(this._debugFactory.makeSphere(focus, 0.016, "#3afc78"));
         if (showFocus) {
-            this.group.add(this._debugFactory.makeSphere(rawFocus, 0.013, "#ff0059"));
-            this.group.add(this._debugFactory.makeSphere(visualFocus, 0.017, "#3afc78"));
-            this.group.add(this._debugFactory.makeSphere(lookAtFocus, 0.014, "#fff06a"));
-            this.group.add(this._debugFactory.makeLine(rawFocus, visualFocus, "#3afc78", 0.0035));
-            this.group.add(this._debugFactory.makeLine(visualFocus, lookAtFocus, "#fff06a", 0.0035));
+            this.group.add(this._debugFactory.makeSphere(rawFocus, 0.013, COLORS.focus.raw));
+            this.group.add(this._debugFactory.makeSphere(visualFocus, 0.017, COLORS.focus.visual));
+            this.group.add(this._debugFactory.makeSphere(lookAtFocus, 0.014, COLORS.focus.lookAt));
+            this.group.add(this._debugFactory.makeLine(rawFocus, visualFocus, COLORS.focus.visual, 0.0035));
+            this.group.add(this._debugFactory.makeLine(visualFocus, lookAtFocus, COLORS.focus.lookAt, 0.0035));
             if (motionVectorDrawScale > 0) {
-                this._drawDebugVector(rawFocus, state.motionSelf, "#30e3ff", motionVectorDrawScale, 0.0035);
-                this._drawDebugVector(rawFocus, state.motionWorld, "#7dd3fc", motionVectorDrawScale, 0.0035);
-                this._drawDebugVector(rawFocus, state.motionTotal, "#ffffff", motionVectorDrawScale, 0.004);
+                this._drawDebugVector(rawFocus, state.motionSelf, COLORS.focus.motionSelf, motionVectorDrawScale, 0.0035);
+                this._drawDebugVector(rawFocus, state.motionWorld, COLORS.focus.motionWorld, motionVectorDrawScale, 0.0035);
+                this._drawDebugVector(rawFocus, state.motionTotal, COLORS.focus.motionTotal, motionVectorDrawScale, 0.004);
             }
         }
         if (showFinal) {
-            this.group.add(this._debugFactory.makeSphere(cameraPos, 0.02, "#b744ff"));
-            this.group.add(this._debugFactory.makeLine(lookAtFocus, cameraPos, "#55ff44", 0.01));
+            this.group.add(this._debugFactory.makeSphere(cameraPos, 0.02, COLORS.camera.final));
+            this.group.add(this._debugFactory.makeLine(lookAtFocus, cameraPos, COLORS.camera.viewArm, 0.01));
         }
 
         // Rider Frame: raw socket → anchor (gap/escape), comfort volume и
@@ -146,38 +177,54 @@ export class HeroCameraDebugRenderer {
         }
 
         if (showFollow) {
-            this.group.add(this._debugFactory.makeSphere(camera0, 0.014, "#ffd047"));
-            this.group.add(this._debugFactory.makeLine(focus, camera0, "#ffd047", 0.006));
+            this.group.add(this._debugFactory.makeSphere(camera0, 0.014, COLORS.camera.desired));
+            this.group.add(this._debugFactory.makeLine(focus, camera0, COLORS.camera.desired, 0.006));
+        }
+        if (showFollow || showCollision) {
             this._drawRadiusBounds(focus, camera0, radiusMin, radiusMax);
+        }
+        if (
+            conf.collision.actor_exclusion.debug === true
+            && state.actorCenter
+            && state.actorRadiusXZ > 0.0001
+            && state.actorRadiusY > 0.0001
+        ) {
+            this.group.add(this._makeRadiusShell(
+                state.actorCenter,
+                state.actorRadiusXZ,
+                COLORS.springArm.actorExclusion,
+                0.32,
+                state.actorRadiusY,
+            ));
         }
 
         if (showCollision) {
             if (!showFollow) {
-                this.group.add(this._debugFactory.makeSphere(camera0, 0.012, "#ffd047"));
-                this.group.add(this._debugFactory.makeLine(focus, camera0, "#ffd047", 0.0045));
+                this.group.add(this._debugFactory.makeSphere(camera0, 0.012, COLORS.camera.desired));
+                this.group.add(this._debugFactory.makeLine(focus, camera0, COLORS.camera.desired, 0.0045));
             }
-            this.group.add(this._debugFactory.makeSphere(camera1, 0.013, "#ff9a2f"));
-            this.group.add(this._debugFactory.makeLine(camera0, camera1, "#ff9a2f", 0.0045));
+            this.group.add(this._debugFactory.makeSphere(camera1, 0.013, COLORS.camera.resolved));
+            this.group.add(this._debugFactory.makeLine(camera0, camera1, COLORS.camera.resolved, 0.0045));
             if (rayLiftCamera) {
-                this.group.add(this._debugFactory.makeSphere(rayLiftCamera, 0.0115, "#2df7a3"));
-                this.group.add(this._debugFactory.makeLine(camera1, rayLiftCamera, "#2df7a3", 0.0035));
+                this.group.add(this._debugFactory.makeSphere(rayLiftCamera, 0.0115, COLORS.camera.lifted));
+                this.group.add(this._debugFactory.makeLine(camera1, rayLiftCamera, COLORS.camera.lifted, 0.0035));
             }
             if (rayRawCamera.distanceToSquared(camera1) > 0.000001 || state.hasRayCollision) {
-                this.group.add(this._debugFactory.makeSphere(rayRawCamera, 0.012, "#ffffff"));
-                this.group.add(this._debugFactory.makeLine(camera1, rayRawCamera, "#ffffff", 0.004));
+                this.group.add(this._debugFactory.makeSphere(rayRawCamera, 0.012, COLORS.camera.rayRaw));
+                this.group.add(this._debugFactory.makeLine(camera1, rayRawCamera, COLORS.camera.rayRaw, 0.004));
             }
-            this.group.add(this._debugFactory.makeSphere(camera2, 0.014, "#7dd3fc"));
-            this.group.add(this._debugFactory.makeLine(rayRawCamera, camera2, "#7dd3fc", 0.004));
+            this.group.add(this._debugFactory.makeSphere(camera2, 0.014, COLORS.camera.safe));
+            this.group.add(this._debugFactory.makeLine(rayRawCamera, camera2, COLORS.camera.safe, 0.004));
         }
 
         if (showCollision && collisionOrbit.distanceToSquared(baseDesired) > 0.000001) {
-            this.group.add(this._debugFactory.makeSphere(collisionOrbit, 0.0105, "#ff69d4"));
-            this.group.add(this._debugFactory.makeLine(baseDesired, collisionOrbit, "#ff69d4", 0.0035));
+            this.group.add(this._debugFactory.makeSphere(collisionOrbit, 0.0105, COLORS.camera.constrained));
+            this.group.add(this._debugFactory.makeLine(baseDesired, collisionOrbit, COLORS.camera.constrained, 0.0035));
         }
 
         if ((showFollow || showCollision) && orbitFollow.distanceToSquared(collisionOrbit) > 0.000001) {
-            this.group.add(this._debugFactory.makeSphere(orbitFollow, 0.012, "#ff9a2f"));
-            this.group.add(this._debugFactory.makeLine(orbitFollow, collisionOrbit, "#ff9a2f", 0.004));
+            this.group.add(this._debugFactory.makeSphere(orbitFollow, 0.012, COLORS.camera.resolved));
+            this.group.add(this._debugFactory.makeLine(orbitFollow, collisionOrbit, COLORS.camera.resolved, 0.004));
         }
 
         if (showFinal) {
@@ -206,9 +253,9 @@ export class HeroCameraDebugRenderer {
 
                 this._drawDebugFrustum(cameraPos, lookAtFocus, conf.radius);
 
-                this.group.add(this._debugFactory.makeLine(cameraPos, cameraPos.clone().add(this._debugForward.clone().multiplyScalar(viewLen)), "#ff6bf2", 0.006));
-                this.group.add(this._debugFactory.makeLine(cameraPos, cameraPos.clone().add(this._debugRight.clone().multiplyScalar(viewLen * 0.5)), "#30e3ff", 0.004));
-                this.group.add(this._debugFactory.makeLine(cameraPos, cameraPos.clone().add(this._debugUp.clone().multiplyScalar(viewLen * 0.5)), "#3afc78", 0.004));
+                this.group.add(this._debugFactory.makeLine(cameraPos, cameraPos.clone().add(this._debugForward.clone().multiplyScalar(viewLen)), COLORS.frustum.forward, 0.006));
+                this.group.add(this._debugFactory.makeLine(cameraPos, cameraPos.clone().add(this._debugRight.clone().multiplyScalar(viewLen * 0.5)), COLORS.frustum.right, 0.004));
+                this.group.add(this._debugFactory.makeLine(cameraPos, cameraPos.clone().add(this._debugUp.clone().multiplyScalar(viewLen * 0.5)), COLORS.frustum.up, 0.004));
             }
         }
 
@@ -217,20 +264,20 @@ export class HeroCameraDebugRenderer {
         }
 
         if (state.groundClampPoint) {
-            this.group.add(this._debugFactory.makeSphere(state.groundClampPoint, 0.012, state.hasGroundClamp ? "#ff8a2b" : "#8c6b52"));
-            this.group.add(this._debugFactory.makeLine(orbitFollow, state.groundClampPoint, "#ff8a2b", 0.0035));
+            this.group.add(this._debugFactory.makeSphere(state.groundClampPoint, 0.012, state.hasGroundClamp ? COLORS.collision.groundClamp : COLORS.collision.groundIdle));
+            this.group.add(this._debugFactory.makeLine(orbitFollow, state.groundClampPoint, COLORS.collision.groundClamp, 0.0035));
         }
 
         state.samples.forEach((sample) => {
-            const color = sample.blocksRay ? "#ff5c5c" : "#2ad4ff";
-            const rayColor = sample.blocksRay ? "#ffffff" : "#8894aa";
+            const color = sample.blocksRay ? COLORS.collision.rayBlocked : COLORS.collision.raySafe;
+            const rayColor = sample.blocksRay ? COLORS.collision.rayPoint : COLORS.rider.insideGap;
             this.group.add(this._debugFactory.makeSphere(sample.rayPoint, sample.blocksRay ? 0.008 : 0.0055, rayColor));
             this.group.add(this._debugFactory.makeSphere(sample.groundPoint, sample.blocksRay ? 0.009 : 0.006, color));
             this.group.add(this._debugFactory.makeLine(sample.rayPoint, sample.groundPoint, color, sample.blocksRay ? 0.0028 : 0.0018));
 
             if (sample.blocksRay) {
-                this.group.add(this._debugFactory.makeSphere(sample.requiredCameraPoint, 0.0075, "#ffb347"));
-                this.group.add(this._debugFactory.makeLine(sample.groundPoint, sample.requiredCameraPoint, "#ffb347", 0.0018));
+                this.group.add(this._debugFactory.makeSphere(sample.requiredCameraPoint, 0.0075, COLORS.collision.required));
+                this.group.add(this._debugFactory.makeLine(sample.groundPoint, sample.requiredCameraPoint, COLORS.collision.required, 0.0018));
             }
         });
     }
@@ -241,27 +288,55 @@ export class HeroCameraDebugRenderer {
         if (!anchor || !volume) return;
 
         const modeColor = state.riderMode === 1
-            ? "#ffd047" // controlled
+            ? COLORS.rider.controlled
             : state.riderMode === 2
-                ? "#2ad4ff" // external
-                : "#3afc78"; // rest/frozen
+                ? COLORS.rider.external
+                : COLORS.rider.rest;
 
         // raw socket + anchor + gap-вектор (escape = насколько вышли из зоны).
-        this.group.add(this._debugFactory.makeSphere(rawFocus, 0.012, "#ff0059"));
+        this.group.add(this._debugFactory.makeSphere(rawFocus, 0.012, COLORS.focus.raw));
         this.group.add(this._debugFactory.makeSphere(anchor, 0.016, modeColor));
         if (state.riderGap && state.riderGap.lengthSq() > 0.0000001) {
-            this.group.add(this._debugFactory.makeLine(anchor, rawFocus, state.riderInside ? "#8894aa" : modeColor, 0.0032));
+            this.group.add(this._debugFactory.makeLine(anchor, rawFocus, state.riderInside ? COLORS.rider.insideGap : modeColor, 0.0032));
         }
 
-        // Comfort volume — труба вдоль forward птицы, а не мировой Y.
-        const segments = 16;
+        // Внешняя красная оболочка — Hard Zone, внутренняя цветная — Dead
+        // Zone. Пространство между ними является Soft Zone.
+        this._drawRiderVolume(
+            anchor,
+            volume,
+            Math.max(1.01, volume.hardScale),
+            COLORS.rider.hard,
+            0.0016,
+            state.heroYaw,
+        );
+        this._drawRiderVolume(anchor, volume, 1, modeColor, 0.0022, state.heroYaw);
+
+        // Локальные оси птицы (yaw позы): forward/right/up от raw socket.
         const yaw = state.heroYaw;
         const forward = new Vector3(Math.sin(yaw), 0, Math.cos(yaw));
         const right = new Vector3(forward.z, 0, -forward.x);
+        const axisLen = Math.max(0.1, Math.max(volume.forward, volume.back, volume.side) * 1.35);
+        this.group.add(this._debugFactory.makeLine(rawFocus, rawFocus.clone().add(forward.multiplyScalar(axisLen)), COLORS.rider.forward, 0.0035));
+        this.group.add(this._debugFactory.makeLine(rawFocus, rawFocus.clone().add(right.multiplyScalar(axisLen * 0.6)), COLORS.rider.right, 0.0028));
+        this.group.add(this._debugFactory.makeLine(rawFocus, rawFocus.clone().add(new Vector3(0, axisLen * 0.6, 0)), COLORS.rider.up, 0.0028));
+    }
+
+    private _drawRiderVolume(
+        anchor: Vector3,
+        volume: NonNullable<HeroCameraDebugState["riderVolume"]>,
+        scale: number,
+        color: string,
+        lineRadius: number,
+        yaw: number,
+    ) {
+        const segments = 16;
+        const forward = new Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+        const right = new Vector3(forward.z, 0, -forward.x);
         const up = new Vector3(0, 1, 0);
-        const frontCenter = anchor.clone().addScaledVector(forward, Math.max(0, volume.forward));
-        const backCenter = anchor.clone().addScaledVector(forward, -Math.max(0, volume.back));
-        const sideRadius = Math.max(0.001, volume.side);
+        const frontCenter = anchor.clone().addScaledVector(forward, Math.max(0, volume.forward) * scale);
+        const backCenter = anchor.clone().addScaledVector(forward, -Math.max(0, volume.back) * scale);
+        const sideRadius = Math.max(0.001, volume.side * scale);
         const ringPoints: Vector3[][] = [];
 
         [backCenter, frontCenter].forEach((center) => {
@@ -270,13 +345,15 @@ export class HeroCameraDebugRenderer {
             for (let i = 0; i <= segments; i++) {
                 const a = (i / segments) * Math.PI * 2;
                 const sin = Math.sin(a);
-                const verticalRadius = sin >= 0 ? Math.max(0.001, volume.up) : Math.max(0.001, volume.down);
+                const verticalRadius = sin >= 0
+                    ? Math.max(0.001, volume.up * scale)
+                    : Math.max(0.001, volume.down * scale);
                 const point = center.clone()
                     .addScaledVector(right, Math.cos(a) * sideRadius)
                     .addScaledVector(up, sin * verticalRadius);
                 points.push(point);
                 if (prev) {
-                    this.group.add(this._debugFactory.makeLine(prev, point, modeColor, 0.0022));
+                    this.group.add(this._debugFactory.makeLine(prev, point, color, lineRadius));
                 }
                 prev = point;
             }
@@ -284,14 +361,8 @@ export class HeroCameraDebugRenderer {
         });
         for (let i = 0; i < 4; i++) {
             const index = Math.round((i / 4) * segments);
-            this.group.add(this._debugFactory.makeLine(ringPoints[0][index], ringPoints[1][index], modeColor, 0.0018));
+            this.group.add(this._debugFactory.makeLine(ringPoints[0][index], ringPoints[1][index], color, lineRadius));
         }
-
-        // Локальные оси птицы (yaw позы): forward/right/up от raw socket.
-        const axisLen = Math.max(0.1, Math.max(volume.forward, volume.back, volume.side) * 1.35);
-        this.group.add(this._debugFactory.makeLine(rawFocus, rawFocus.clone().add(forward.multiplyScalar(axisLen)), "#ff6bf2", 0.0035));
-        this.group.add(this._debugFactory.makeLine(rawFocus, rawFocus.clone().add(right.multiplyScalar(axisLen * 0.6)), "#30e3ff", 0.0028));
-        this.group.add(this._debugFactory.makeLine(rawFocus, rawFocus.clone().add(new Vector3(0, axisLen * 0.6, 0)), "#3afc78", 0.0028));
     }
 
     private _drawDebugVector(origin: Vector3, vector: Vector3, color: string, scale: number, radius = 0.004) {
@@ -318,35 +389,128 @@ export class HeroCameraDebugRenderer {
         const minPoint = focus.clone().add(dir.clone().multiplyScalar(radiusMin));
         const maxPoint = focus.clone().add(dir.clone().multiplyScalar(radiusMax));
 
-        this.group.add(this._makeRadiusShell(focus, radiusMin, "#30e3ff", 0.055));
-        this.group.add(this._makeRadiusShell(focus, radiusMax, "#ffd047", 0.035));
-        this.group.add(this._debugFactory.makeSphere(minPoint, 0.009, "#8c6b52"));
-        this.group.add(this._debugFactory.makeSphere(maxPoint, 0.011, "#ffd047"));
-        this.group.add(this._debugFactory.makeLine(minPoint, maxPoint, "#ffd047", 0.0022));
+        this.group.add(this._makeRadiusShell(focus, radiusMin, COLORS.springArm.minRadius, 0.055));
+        this.group.add(this._makeRadiusShell(focus, radiusMax, COLORS.springArm.maxRadius, 0.035));
+        this.group.add(this._debugFactory.makeSphere(minPoint, 0.009, COLORS.springArm.minPoint));
+        this.group.add(this._debugFactory.makeSphere(maxPoint, 0.011, COLORS.springArm.maxRadius));
+        this.group.add(this._debugFactory.makeLine(minPoint, maxPoint, COLORS.springArm.maxRadius, 0.0022));
     }
 
-    private _makeRadiusShell(focus: Vector3, radius: number, color: string, opacity: number) {
-        const shell = new Mesh(
-            new SphereGeometry(Math.max(0.001, radius), 32, 16),
-            new MeshBasicMaterial({
-                color,
-                transparent: true,
-                opacity,
-                depthWrite: false,
-                side: DoubleSide,
-            }),
-        );
+    private _makeRadiusShell(
+        focus: Vector3,
+        radius: number,
+        color: string,
+        opacity: number,
+        radiusY = radius,
+    ) {
+        let shell = this._shellPool[this._shellCursor++];
+        if (!shell) {
+            shell = new Mesh(
+                new SphereGeometry(1, 32, 16),
+                new MeshBasicMaterial({
+                    color,
+                    transparent: true,
+                    opacity,
+                    depthWrite: false,
+                    depthTest: false,
+                    wireframe: true,
+                    side: DoubleSide,
+                }),
+            );
+            this._shellPool.push(shell);
+        }
+        const material = shell.material as MeshBasicMaterial;
+        material.color.set(color);
+        material.opacity = opacity;
         shell.position.copy(focus);
-        shell.renderOrder = -10;
+        shell.scale.set(
+            Math.max(0.001, radius),
+            Math.max(0.001, radiusY),
+            Math.max(0.001, radius),
+        );
+        shell.renderOrder = 1000;
+        shell.visible = true;
         return shell;
     }
 
-    private clear() {
+    private _beginFrame() {
+        this._hideFrameObjects();
+        this._lineCursor = 0;
+        this._sphereCursor = 0;
+        this._shellCursor = 0;
+    }
+
+    private _hideFrameObjects() {
+        this._linePool.forEach((object) => {
+            object.visible = false;
+        });
+        this._spherePool.forEach((object) => {
+            object.visible = false;
+        });
+        this._shellPool.forEach((object) => {
+            object.visible = false;
+        });
+    }
+
+    private _takeLine(from: Vector3, to: Vector3, color: string, radius: number) {
+        let line = this._linePool[this._lineCursor++];
+        if (!line) {
+            line = this._sourceDebugFactory.makeLine(
+                this._poolOrigin,
+                this._poolUnitY,
+                color,
+                1,
+            );
+            this._linePool.push(line);
+        }
+
+        const direction = this._poolLineDirection.copy(to).sub(from);
+        const length = direction.length();
+        line.visible = length > 0.000001;
+        line.position.copy(this._poolLineMid.copy(from).add(to).multiplyScalar(0.5));
+        line.scale.set(Math.max(0.0001, radius), Math.max(0.0001, length), Math.max(0.0001, radius));
+        if (length > 0.000001) {
+            direction.multiplyScalar(1 / length);
+            line.quaternion.setFromUnitVectors(this._poolUnitY, direction);
+        }
+        this._setObjectColor(line, color);
+        return line;
+    }
+
+    private _takeSphere(pos: Vector3, radius: number, color: string) {
+        let sphere = this._spherePool[this._sphereCursor++];
+        if (!sphere) {
+            sphere = this._sourceDebugFactory.makeSphere(this._poolOrigin, 1, color);
+            this._spherePool.push(sphere);
+        }
+        sphere.position.copy(pos);
+        sphere.scale.setScalar(Math.max(0.0001, radius));
+        sphere.visible = true;
+        this._setObjectColor(sphere, color);
+        return sphere;
+    }
+
+    private _setObjectColor(object: Object3D, color: string) {
+        object.traverse((child: Object3D) => {
+            const material = (child as Mesh).material as MeshBasicMaterial | MeshBasicMaterial[] | undefined;
+            if (!material) return;
+            const materials = Array.isArray(material) ? material : [material];
+            materials.forEach((item) => item.color?.set(color));
+        });
+    }
+
+    private _disposePools() {
         while (this.group.children.length) {
             const child = this.group.children[this.group.children.length - 1];
             this.group.remove(child);
             this._disposeDebugObject(child);
         }
+        this._linePool.length = 0;
+        this._spherePool.length = 0;
+        this._shellPool.length = 0;
+        this._lineCursor = 0;
+        this._sphereCursor = 0;
+        this._shellCursor = 0;
     }
 
     private _disposeDebugObject(obj: Object3D | null) {
@@ -400,20 +564,20 @@ export class HeroCameraDebugRenderer {
         const near = makeCorners(previewNear);
         const far = makeCorners(previewFar);
 
-        this.group.add(this._debugFactory.makeLine(near.lt, near.rt, "#7cf7ff", 0.0028));
-        this.group.add(this._debugFactory.makeLine(near.rt, near.rb, "#7cf7ff", 0.0028));
-        this.group.add(this._debugFactory.makeLine(near.rb, near.lb, "#7cf7ff", 0.0028));
-        this.group.add(this._debugFactory.makeLine(near.lb, near.lt, "#7cf7ff", 0.0028));
+        this.group.add(this._debugFactory.makeLine(near.lt, near.rt, COLORS.frustum.near, 0.0028));
+        this.group.add(this._debugFactory.makeLine(near.rt, near.rb, COLORS.frustum.near, 0.0028));
+        this.group.add(this._debugFactory.makeLine(near.rb, near.lb, COLORS.frustum.near, 0.0028));
+        this.group.add(this._debugFactory.makeLine(near.lb, near.lt, COLORS.frustum.near, 0.0028));
 
-        this.group.add(this._debugFactory.makeLine(far.lt, far.rt, "#3b7bff", 0.0022));
-        this.group.add(this._debugFactory.makeLine(far.rt, far.rb, "#3b7bff", 0.0022));
-        this.group.add(this._debugFactory.makeLine(far.rb, far.lb, "#3b7bff", 0.0022));
-        this.group.add(this._debugFactory.makeLine(far.lb, far.lt, "#3b7bff", 0.0022));
+        this.group.add(this._debugFactory.makeLine(far.lt, far.rt, COLORS.frustum.far, 0.0022));
+        this.group.add(this._debugFactory.makeLine(far.rt, far.rb, COLORS.frustum.far, 0.0022));
+        this.group.add(this._debugFactory.makeLine(far.rb, far.lb, COLORS.frustum.far, 0.0022));
+        this.group.add(this._debugFactory.makeLine(far.lb, far.lt, COLORS.frustum.far, 0.0022));
 
-        this.group.add(this._debugFactory.makeLine(cameraPos, far.lt, "#b0c7ff", 0.0022));
-        this.group.add(this._debugFactory.makeLine(cameraPos, far.rt, "#b0c7ff", 0.0022));
-        this.group.add(this._debugFactory.makeLine(cameraPos, far.rb, "#b0c7ff", 0.0022));
-        this.group.add(this._debugFactory.makeLine(cameraPos, far.lb, "#b0c7ff", 0.0022));
-        this.group.add(this._debugFactory.makeLine(near.center, far.center, "#4da9ff", 0.0024));
+        this.group.add(this._debugFactory.makeLine(cameraPos, far.lt, COLORS.frustum.edge, 0.0022));
+        this.group.add(this._debugFactory.makeLine(cameraPos, far.rt, COLORS.frustum.edge, 0.0022));
+        this.group.add(this._debugFactory.makeLine(cameraPos, far.rb, COLORS.frustum.edge, 0.0022));
+        this.group.add(this._debugFactory.makeLine(cameraPos, far.lb, COLORS.frustum.edge, 0.0022));
+        this.group.add(this._debugFactory.makeLine(near.center, far.center, COLORS.frustum.center, 0.0024));
     }
 }

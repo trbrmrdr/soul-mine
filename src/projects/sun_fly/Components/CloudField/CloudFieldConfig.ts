@@ -3,6 +3,14 @@ import {
     createCloudFieldStateConfig,
     normalizeCloudFieldStateConfig,
 } from "./CloudFieldStateConfig";
+import {
+    CloudFieldSkyConfig,
+    CloudFieldSkyTimeConfig,
+    createCloudFieldSkyConfig,
+    createCloudFieldSkyTimeConfig,
+    normalizeCloudFieldSkyConfig,
+    normalizeCloudFieldSkyTimeConfig,
+} from "./CloudFieldSkyTimeState";
 
 export type CloudFieldVolumeQuality = "low" | "medium" | "high";
 export type CloudFieldScreenMode = "source_reference" | "source_world";
@@ -21,6 +29,7 @@ export type CloudFieldConfig = {
     enabled: boolean;
     mesh_enabled: boolean;
     screen_enabled: boolean;
+    screen_clouds_enabled: boolean;
     screen_mode: CloudFieldScreenMode;
     screen_quality: CloudFieldVolumeQuality;
     screen_scale: number;
@@ -41,6 +50,7 @@ export type CloudFieldConfig = {
     screen_edge_fix: number;
     screen_open_sky: number;
     screen_height_softness: number;
+    screen_ground_clearance: number;
     screen_mood: number;
     screen_exposure: number;
     screen_wind_dir: number;
@@ -49,7 +59,10 @@ export type CloudFieldConfig = {
     screen_sun_glow: number;
     screen_sun_flare: number;
     screen_debug_view: CloudFieldScreenDebugView;
+    screen_bounds_debug: boolean;
     state_field: CloudFieldStateConfig;
+    sky_time: CloudFieldSkyTimeConfig;
+    sky: CloudFieldSkyConfig;
     // Reference lock: параметры только для source_reference, аналог ShaderToy input
     // (iMouse.x/y + time scale/pause). Дефолты воспроизводят эталонный вид 1:1.
     ref_mouse_x: number;
@@ -108,6 +121,7 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         enabled: true,
         mesh_enabled: false,
         screen_enabled: true,
+        screen_clouds_enabled: true,
         // Рабочий игровой режим по умолчанию: облака поверх реальной сцены.
         // source_reference остаётся отдельным locked-эталоном (preset "reference 1:1").
         screen_mode: "source_world" as CloudFieldScreenMode,
@@ -130,6 +144,9 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         screen_edge_fix: 0.06,
         screen_open_sky: 0.58,
         screen_height_softness: 0.52,
+        // 0 keeps the original fly-through slab, values above 0 opt into a
+        // terrain-cleared layer. The camera must never move this slab.
+        screen_ground_clearance: 0,
         // mood по умолчанию совпадает со старой связкой mood=0.32+open_sky*0.58 при open_sky=0.58.
         screen_mood: 0.58,
         screen_exposure: 1,
@@ -139,7 +156,10 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         screen_sun_glow: 1,
         screen_sun_flare: 0.85,
         screen_debug_view: "final" as CloudFieldScreenDebugView,
+        screen_bounds_debug: false,
         state_field: createCloudFieldStateConfig(),
+        sky_time: createCloudFieldSkyTimeConfig(),
+        sky: createCloudFieldSkyConfig(),
         ref_mouse_x: 0,
         ref_mouse_y: 0.58,
         ref_time_scale: 1,
@@ -221,6 +241,7 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     config.enabled = readBoolean(config.enabled, defaults.enabled);
     config.mesh_enabled = false;
     config.screen_enabled = readBoolean(config.screen_enabled, defaults.screen_enabled);
+    config.screen_clouds_enabled = readBoolean(config.screen_clouds_enabled, defaults.screen_clouds_enabled);
     const rawScreenMode = String((config as any).screen_mode ?? "");
     const looksLikeOldSourceSeed = rawScreenMode === "raymarch_debug"
         && readNumber((config as any).screen_steps, 0) <= 24
@@ -290,20 +311,20 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     config.screen_quality = config.screen_quality === "low" || config.screen_quality === "high"
         ? config.screen_quality
         : "medium";
-    config.screen_scale = config.screen_scale === 0.75 || config.screen_scale === 1 ? config.screen_scale : 0.5;
-    // Phase 5a: full-res march (scale 1) — только для лабораторного
-    // source_reference. В игровом source_world это чистая GPU-регрессия
-    // (~4x пикселей против 0.5) без заметного выигрыша в качестве.
-    if (config.screen_mode === "source_world" && config.screen_scale === 1) {
-        console.warn("[CloudFieldConfig] screen_scale=1 clamped to 0.75 for source_world (perf guard)");
-        config.screen_scale = 0.75;
-    }
+    const requestedScreenScale = readNumber(config.screen_scale, defaults.screen_scale);
+    config.screen_scale = requestedScreenScale >= 0.875
+        ? 1
+        : requestedScreenScale >= 0.625
+            ? 0.75
+            : 0.5;
     // Quality owns source_world step count. Older saves could keep "high" with tiny
     // manual step values, which made the game sky flatter than the lab version.
     config.screen_steps = CLOUD_FIELD_SCREEN_QUALITY_STEPS[config.screen_quality];
     config.screen_far = clamp(readNumber(config.screen_far, defaults.screen_far), 10, 400);
     config.screen_far_chunks = clamp(Math.floor(readNumber(config.screen_far_chunks, config.screen_far / 5)), 2, CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX);
     config.state_field = normalizeCloudFieldStateConfig((config as any).state_field);
+    config.sky_time = normalizeCloudFieldSkyTimeConfig((config as any).sky_time);
+    config.sky = normalizeCloudFieldSkyConfig((config as any).sky);
     delete (config as any).experimental_lod;
     config.screen_warp = clamp(readNumber(config.screen_warp, defaults.screen_warp), 0, 3);
     config.screen_detail = clamp(readNumber(config.screen_detail, defaults.screen_detail), 0, 2);
@@ -319,6 +340,7 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     config.screen_edge_fix = clamp(readNumber(config.screen_edge_fix, defaults.screen_edge_fix), 0, 1);
     config.screen_open_sky = clamp(readNumber(config.screen_open_sky, defaults.screen_open_sky), 0, 1);
     config.screen_height_softness = clamp(readNumber(config.screen_height_softness, defaults.screen_height_softness), 0, 1);
+    config.screen_ground_clearance = clamp(readNumber(config.screen_ground_clearance, defaults.screen_ground_clearance), 0, 50);
     config.screen_mood = clamp(readNumber(config.screen_mood, defaults.screen_mood), 0, 1);
     config.screen_exposure = clamp(readNumber(config.screen_exposure, defaults.screen_exposure), 0.1, 3);
     config.screen_wind_dir = clamp(readNumber(config.screen_wind_dir, defaults.screen_wind_dir), -180, 180);
@@ -326,6 +348,7 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     config.screen_sun_azimuth = clamp(readNumber(config.screen_sun_azimuth, defaults.screen_sun_azimuth), -180, 180);
     config.screen_sun_glow = clamp(readNumber(config.screen_sun_glow, defaults.screen_sun_glow), 0, 3);
     config.screen_sun_flare = clamp(readNumber(config.screen_sun_flare, defaults.screen_sun_flare), 0, 3);
+    config.screen_bounds_debug = readBoolean(config.screen_bounds_debug, defaults.screen_bounds_debug);
     config.ref_mouse_x = clamp(readNumber(config.ref_mouse_x, defaults.ref_mouse_x), 0, 1);
     config.ref_mouse_y = clamp(readNumber(config.ref_mouse_y, defaults.ref_mouse_y), 0, 1);
     config.ref_time_scale = clamp(readNumber(config.ref_time_scale, defaults.ref_time_scale), 0, 4);

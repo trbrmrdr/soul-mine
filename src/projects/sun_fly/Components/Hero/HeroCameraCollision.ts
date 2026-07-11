@@ -32,9 +32,19 @@ export type HeroCameraRayResolveResult = {
 
 export type HeroCameraPullInResolveResult = {
     constrained: boolean;
+    actorConstrained: boolean;
     safeT: number;
     hitT: number;
     depth: number;
+};
+
+export type HeroCameraHybridResolveResult = {
+    constrained: boolean;
+    hasGroundClamp: boolean;
+    hasRayCollision: boolean;
+    hasLift: boolean;
+    hasPull: boolean;
+    actorConstrained: boolean;
 };
 
 type HeroCameraRayBlockInfo = {
@@ -56,6 +66,10 @@ export class HeroCameraCollisionSolver {
     private readonly _tmpCollisionTarget = new Vector3();
     private readonly _tmpRayLiftCamera = new Vector3();
     private readonly _tmpRayLiftTest = new Vector3();
+    private readonly _tmpHybridCandidate = new Vector3();
+    private readonly _tmpHybridTest = new Vector3();
+    private readonly _tmpHybridDirection = new Vector3();
+    private readonly _tmpActorDelta = new Vector3();
     // Скратч короткоживущий: полностью потребляется до любого вложенного вызова
     private readonly _tmpToCamera = new Vector3();
     private readonly _tmpSurfaceDelta = new Vector3();
@@ -63,9 +77,18 @@ export class HeroCameraCollisionSolver {
     private readonly _safeOrbitPos = new Vector3();
     private readonly _pullInResult: HeroCameraPullInResolveResult = {
         constrained: false,
+        actorConstrained: false,
         safeT: 1,
         hitT: 1,
         depth: 0,
+    };
+    private readonly _hybridResult: HeroCameraHybridResolveResult = {
+        constrained: false,
+        hasGroundClamp: false,
+        hasRayCollision: false,
+        hasLift: false,
+        hasPull: false,
+        actorConstrained: false,
     };
     private readonly _surfaceProfile: FieldProfile = {
         gravity_v: new Vector3(0, -1, 0),
@@ -217,6 +240,297 @@ export class HeroCameraCollisionSolver {
     }
 
     /**
+     * Rider collision pipeline. Orbit остаётся пользовательским, а solver
+     * проецирует camera endpoint в ближайшую безопасную позицию:
+     * preserve distance by lift -> shorten arm -> safety fallback. Проверка
+     * видимости идёт от фактического socket, а не от запаздывающего anchor.
+     */
+    resolveRiderHybridTarget(
+        mesh: MorphMesh,
+        orbitFocus: Vector3,
+        visibilityFocus: Vector3,
+        desiredCameraPos: Vector3,
+        actorCenter: Vector3 | null,
+        actorRadiusXZ: number,
+        actorRadiusY: number,
+        out: Vector3,
+        captureSamples: boolean,
+    ): HeroCameraHybridResolveResult {
+        const result = this._hybridResult;
+        result.constrained = false;
+        result.hasGroundClamp = false;
+        result.hasRayCollision = false;
+        result.hasLift = false;
+        result.hasPull = false;
+        result.actorConstrained = false;
+        this.resetRayDebug();
+
+        out.copy(desiredCameraPos);
+        const direct = this._prepareHybridCandidate(
+            mesh,
+            orbitFocus,
+            out,
+            actorCenter,
+            actorRadiusXZ,
+            actorRadiusY,
+        );
+        result.hasGroundClamp = direct.groundClamp;
+        result.actorConstrained = direct.actorConstrained;
+        const directBlock = this._conf.collision.ray_enable
+            ? this._findRayBlock(mesh, visibilityFocus, out, captureSamples)
+            : null;
+        result.hasRayCollision = !!directBlock;
+        if (directBlock) {
+            this.metrics.ray_hit_t = Number(directBlock.blockedT.toFixed(4));
+            this.metrics.ray_safe_t = Number(directBlock.lastSafeT.toFixed(4));
+            this.metrics.ray_depth = Number(directBlock.blockedDepth.toFixed(4));
+        }
+
+        if (!directBlock && this._isHybridEndpointSafe(mesh, out)) {
+            result.constrained = out.distanceToSquared(desiredCameraPos) > 0.000001;
+            return result;
+        }
+
+        if (this._resolveHybridLiftTarget(
+            mesh,
+            orbitFocus,
+            visibilityFocus,
+            desiredCameraPos,
+            actorCenter,
+            actorRadiusXZ,
+            actorRadiusY,
+            this._tmpHybridCandidate,
+        )) {
+            out.copy(this._tmpHybridCandidate);
+            result.constrained = true;
+            result.hasLift = true;
+            result.actorConstrained = result.actorConstrained
+                || this._isActorAtLimit(out, actorCenter, actorRadiusXZ, actorRadiusY);
+            return result;
+        }
+
+        if (this._resolveHybridPullTarget(
+            mesh,
+            orbitFocus,
+            visibilityFocus,
+            desiredCameraPos,
+            actorCenter,
+            actorRadiusXZ,
+            actorRadiusY,
+            this._tmpHybridCandidate,
+        )) {
+            out.copy(this._tmpHybridCandidate);
+            result.constrained = true;
+            result.hasPull = true;
+            result.actorConstrained = result.actorConstrained
+                || this._isActorAtLimit(out, actorCenter, actorRadiusXZ, actorRadiusY);
+            return result;
+        }
+
+        // Impossible geometry fallback: safety wins over the requested orbit.
+        // Endpoint поднимается над heightfield и выталкивается из actor volume;
+        // пользовательские yaw/pitch/radius при этом не переписываются.
+        out.copy(desiredCameraPos);
+        if (this._conf.collision.surface_enable) {
+            out.y = Math.max(out.y, this.getGroundMinY(mesh, out));
+        }
+        result.actorConstrained = this._projectActorExclusion(
+            out,
+            actorCenter,
+            actorRadiusXZ,
+            actorRadiusY,
+        )
+            || result.actorConstrained;
+        if (this._conf.collision.surface_enable) {
+            out.y = Math.max(out.y, this.getGroundMinY(mesh, out));
+        }
+        result.constrained = true;
+        result.hasGroundClamp = true;
+        return result;
+    }
+
+    private _prepareHybridCandidate(
+        mesh: MorphMesh,
+        orbitFocus: Vector3,
+        candidate: Vector3,
+        actorCenter: Vector3 | null,
+        actorRadiusXZ: number,
+        actorRadiusY: number,
+    ) {
+        let groundClamp = false;
+        if (this._conf.collision.surface_enable) {
+            groundClamp = this.resolveGroundCollisionTarget(mesh, orbitFocus, candidate, candidate) || groundClamp;
+        }
+        const actorConstrained = this._projectActorExclusion(
+            candidate,
+            actorCenter,
+            actorRadiusXZ,
+            actorRadiusY,
+        );
+        if (this._conf.collision.surface_enable) {
+            const minY = this.getGroundMinY(mesh, candidate);
+            if (candidate.y < minY) {
+                candidate.y = minY;
+                groundClamp = true;
+            }
+        }
+        return { groundClamp, actorConstrained };
+    }
+
+    private _resolveHybridLiftTarget(
+        mesh: MorphMesh,
+        orbitFocus: Vector3,
+        visibilityFocus: Vector3,
+        desiredCameraPos: Vector3,
+        actorCenter: Vector3 | null,
+        actorRadiusXZ: number,
+        actorRadiusY: number,
+        out: Vector3,
+    ) {
+        const toCamera = this._tmpHybridDirection.copy(desiredCameraPos).sub(orbitFocus);
+        const radius = this.clampRadiusValue(toCamera.length());
+        if (radius <= 0.000001) return false;
+
+        const yaw = Math.atan2(toCamera.z, toCamera.x);
+        const startPitch = MathUtils.clamp(
+            Math.asin(MathUtils.clamp(toCamera.y / radius, -1, 1)),
+            this._confConst.pitchMin,
+            this._confConst.pitchMax,
+        );
+        const highPitch = this._confConst.pitchMax;
+        if (highPitch <= startPitch + 0.000001) return false;
+
+        const isSafeAtPitch = (pitch: number, target: Vector3) => {
+            this.calcOrbitCameraPos(orbitFocus, pitch, yaw, radius, target);
+            this._prepareHybridCandidate(
+                mesh,
+                orbitFocus,
+                target,
+                actorCenter,
+                actorRadiusXZ,
+                actorRadiusY,
+            );
+            return this._isHybridEndpointSafe(mesh, target)
+                && (!this._conf.collision.ray_enable || !this._findRayBlock(mesh, visibilityFocus, target, false));
+        };
+
+        if (!isSafeAtPitch(highPitch, out)) return false;
+
+        let low = startPitch;
+        let high = highPitch;
+        for (let i = 0; i < this._confConst.collisionSolveIterations; i++) {
+            const mid = (low + high) * 0.5;
+            if (isSafeAtPitch(mid, this._tmpHybridTest)) {
+                high = mid;
+                out.copy(this._tmpHybridTest);
+            } else {
+                low = mid;
+            }
+        }
+        return true;
+    }
+
+    private _resolveHybridPullTarget(
+        mesh: MorphMesh,
+        orbitFocus: Vector3,
+        visibilityFocus: Vector3,
+        desiredCameraPos: Vector3,
+        actorCenter: Vector3 | null,
+        actorRadiusXZ: number,
+        actorRadiusY: number,
+        out: Vector3,
+    ) {
+        const toCamera = this._tmpHybridDirection.copy(desiredCameraPos).sub(orbitFocus);
+        const desiredRadius = this.clampRadiusValue(toCamera.length());
+        if (desiredRadius <= 0.000001) return false;
+        const yaw = Math.atan2(toCamera.z, toCamera.x);
+        const pitch = MathUtils.clamp(
+            Math.asin(MathUtils.clamp(toCamera.y / desiredRadius, -1, 1)),
+            this._confConst.pitchMin,
+            this._confConst.pitchMax,
+        );
+        const minRadius = this.getRadiusMin();
+        const steps = 10;
+
+        for (let i = 1; i <= steps; i++) {
+            const radius = MathUtils.lerp(desiredRadius, minRadius, i / steps);
+            this.calcOrbitCameraPos(orbitFocus, pitch, yaw, radius, this._tmpHybridTest);
+            this._prepareHybridCandidate(
+                mesh,
+                orbitFocus,
+                this._tmpHybridTest,
+                actorCenter,
+                actorRadiusXZ,
+                actorRadiusY,
+            );
+            const rayBlocked = this._conf.collision.ray_enable
+                && !!this._findRayBlock(mesh, visibilityFocus, this._tmpHybridTest, false);
+            if (!rayBlocked && this._isHybridEndpointSafe(mesh, this._tmpHybridTest)) {
+                out.copy(this._tmpHybridTest);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private _isHybridEndpointSafe(mesh: MorphMesh, point: Vector3) {
+        if (!this._conf.collision.surface_enable) return true;
+        const boundary = this._sampleBoundary(mesh, point, this._surfaceBoundary);
+        return this._getPullInProbeDepth(boundary, point) <= this._getRayHitSlack();
+    }
+
+    private _projectActorExclusion(
+        point: Vector3,
+        actorCenter: Vector3 | null,
+        actorRadiusXZ: number,
+        actorRadiusY: number,
+    ) {
+        if (!actorCenter || actorRadiusXZ <= 0.0001 || actorRadiusY <= 0.0001) return false;
+        const delta = this._tmpActorDelta.copy(point).sub(actorCenter);
+        const normalizedSq = (
+            (delta.x * delta.x + delta.z * delta.z) / (actorRadiusXZ * actorRadiusXZ)
+            + (delta.y * delta.y) / (actorRadiusY * actorRadiusY)
+        );
+        if (normalizedSq >= 1) return false;
+
+        // Actor Exclusion изменяет только camera endpoint. Сначала выталкиваем
+        // горизонтально на сечение эллипсоида на текущей высоте: так ground
+        // clamp не превращается в вертикальный прыжок камеры над моделью.
+        const horizontalLen = Math.hypot(delta.x, delta.z);
+        const normalizedY = delta.y / actorRadiusY;
+        const sectionRadius = actorRadiusXZ * Math.sqrt(Math.max(0, 1 - normalizedY * normalizedY));
+        if (horizontalLen > 0.000001 && sectionRadius > 0.000001) {
+            const scale = (sectionRadius + 0.0001) / horizontalLen;
+            point.x = actorCenter.x + delta.x * scale;
+            point.z = actorCenter.z + delta.z * scale;
+            return true;
+        }
+
+        if (normalizedSq <= 0.0000001 || sectionRadius <= 0.000001) {
+            point.set(actorCenter.x, actorCenter.y + actorRadiusY, actorCenter.z);
+            return true;
+        }
+
+        point.set(actorCenter.x, actorCenter.y + actorRadiusY, actorCenter.z);
+        return true;
+    }
+
+    private _isActorAtLimit(
+        point: Vector3,
+        actorCenter: Vector3 | null,
+        actorRadiusXZ: number,
+        actorRadiusY: number,
+    ) {
+        if (!actorCenter || actorRadiusXZ <= 0.0001 || actorRadiusY <= 0.0001) return false;
+        const delta = this._tmpActorDelta.copy(point).sub(actorCenter);
+        const normalizedSq = (
+            (delta.x * delta.x + delta.z * delta.z) / (actorRadiusXZ * actorRadiusXZ)
+            + (delta.y * delta.y) / (actorRadiusY * actorRadiusY)
+        );
+        return normalizedSq <= 1.01;
+    }
+
+    /**
      * Spring-arm collision: сохраняет yaw/pitch и может только сократить
      * расстояние от focus до камеры. radius_min относится к пользовательскому
      * zoom и намеренно не ограничивает collision arm.
@@ -227,9 +541,13 @@ export class HeroCameraCollisionSolver {
         desiredCameraPos: Vector3,
         out: Vector3,
         captureSamples: boolean,
+        actorCenter: Vector3 | null = null,
+        actorRadiusXZ = 0,
+        actorRadiusY = 0,
     ): HeroCameraPullInResolveResult {
         const result = this._pullInResult;
         result.constrained = false;
+        result.actorConstrained = false;
         result.safeT = 1;
         result.hitT = 1;
         result.depth = 0;
@@ -237,14 +555,26 @@ export class HeroCameraCollisionSolver {
         this.samples.length = 0;
 
         if (!this._conf.collision.surface_enable && !this._conf.collision.ray_enable) {
-            this._writePullInMetrics(result);
-            return result;
+            return this._completePullInResult(
+                mesh,
+                out,
+                result,
+                actorCenter,
+                actorRadiusXZ,
+                actorRadiusY,
+            );
         }
 
         const armLength = focus.distanceTo(desiredCameraPos);
         if (armLength <= 0.000001) {
-            this._writePullInMetrics(result);
-            return result;
+            return this._completePullInResult(
+                mesh,
+                out,
+                result,
+                actorCenter,
+                actorRadiusXZ,
+                actorRadiusY,
+            );
         }
 
         const sampleCount = Math.max(3, Math.round(this._readNumber(this._conf.collision.raySamples, 20)));
@@ -260,8 +590,14 @@ export class HeroCameraCollisionSolver {
         if (!this._conf.collision.ray_enable && this._conf.collision.surface_enable) {
             const endpoint = this._sampleBoundary(mesh, desiredCameraPos, this._rayBoundary);
             if (this._getPullInProbeDepth(endpoint, desiredCameraPos) <= hitSlack) {
-                this._writePullInMetrics(result);
-                return result;
+                return this._completePullInResult(
+                    mesh,
+                    out,
+                    result,
+                    actorCenter,
+                    actorRadiusXZ,
+                    actorRadiusY,
+                );
             }
         }
 
@@ -310,8 +646,14 @@ export class HeroCameraCollisionSolver {
                 result.hitT = t;
                 result.depth = Math.max(0, depth);
                 out.lerpVectors(focus, desiredCameraPos, result.safeT);
-                this._writePullInMetrics(result);
-                return result;
+                return this._completePullInResult(
+                    mesh,
+                    out,
+                    result,
+                    actorCenter,
+                    actorRadiusXZ,
+                    actorRadiusY,
+                );
             }
 
             hasSafePoint = true;
@@ -319,6 +661,41 @@ export class HeroCameraCollisionSolver {
 
         }
 
+        return this._completePullInResult(
+            mesh,
+            out,
+            result,
+            actorCenter,
+            actorRadiusXZ,
+            actorRadiusY,
+        );
+    }
+
+    private _completePullInResult(
+        mesh: MorphMesh,
+        out: Vector3,
+        result: HeroCameraPullInResolveResult,
+        actorCenter: Vector3 | null,
+        actorRadiusXZ: number,
+        actorRadiusY: number,
+    ) {
+        let actorConstrained = this._projectActorExclusion(
+            out,
+            actorCenter,
+            actorRadiusXZ,
+            actorRadiusY,
+        );
+        if (actorConstrained && this._conf.collision.surface_enable) {
+            out.y = Math.max(out.y, this.getGroundMinY(mesh, out));
+            actorConstrained = this._projectActorExclusion(
+                out,
+                actorCenter,
+                actorRadiusXZ,
+                actorRadiusY,
+            ) || actorConstrained;
+        }
+        result.actorConstrained = actorConstrained;
+        result.constrained = result.constrained || actorConstrained;
         this._writePullInMetrics(result);
         return result;
     }

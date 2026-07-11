@@ -8,6 +8,14 @@ import { addTexture } from '../../../base/TextureLoader';
 import { FolderApi } from 'tweakpane';
 import { Hero } from './Hero/Hero';
 import { MorphMesh } from './MorphMesh/MorphMesh';
+import { addConfigDescriptionList, addConfigResetButton } from '../../../base/tweakpane/TweakpaneTools';
+import { addConfigSectionBlade } from '../../../base/tweakpane/TweakpaneSectionTools';
+import {
+    SKY_BOX_APPEARANCE_INFO,
+    SKY_BOX_GUI,
+    SKY_BOX_HERO_INFO,
+    SKY_BOX_MOTION_INFO,
+} from './SkyBoxGuiMeta';
 
 
 const bigWidth = 10000
@@ -106,22 +114,89 @@ export class SkyBox extends Group {
     static guiFolder: FolderApi | null = null
     initGUI() {
         const gui = SkyBox.guiFolder = options.gui.addFolder({
-            title: "SkyBox",
+            title: SKY_BOX_GUI.folder,
             expanded: false
         });
 
-        gui.addInput(this.config.sky, "enabled").on('change', () => {
+        const saveAndRefresh = () => {
+            this.visible = this.config.sky.enabled !== false;
+            this.saveConfig();
+            (gui as any).refresh?.();
+        };
+        addConfigSectionBlade({
+            folder: gui,
+            title: "Runtime",
+            accent: SKY_BOX_GUI.accent,
+            info: { items: SKY_BOX_APPEARANCE_INFO.slice(0, 1) },
+            reset: {
+                target: this.config.sky,
+                getDefaults: () => ({ enabled: true }),
+                tooltip: "Reset SkyBox runtime",
+                onReset: saveAndRefresh,
+            },
+        });
+        gui.addInput(this.config.sky, "enabled", { label: "enabled" }).on('change', () => {
             this.config.sky.enabled = this.config.sky.enabled !== false;
             this.visible = this.config.sky.enabled;
             this.saveConfig();
         });
-        gui.addInput(this.config.sky, "glow", { min: 0, max: 8, step: 0.01 }).on('change', () => this.saveConfig());
-        gui.addInput(this.config.sky, "count", { min: 16, max: 1024, step: 1 }).on('change', () => this.saveConfig());
-        gui.addInput(this.config.sky, "saturation", { min: 0, max: 3, step: 0.01 }).on('change', () => this.saveConfig());
+
+        const appearanceFolder = gui.addFolder({ title: "Streak appearance", expanded: false });
+        addConfigDescriptionList({
+            folder: appearanceFolder,
+            expanded: false,
+            items: SKY_BOX_APPEARANCE_INFO.slice(1),
+        });
+        addConfigResetButton({
+            folder: appearanceFolder,
+            target: this.config.sky,
+            getDefaults: () => ({
+                glow: 2.4,
+                count: 420,
+                saturation: 1.6,
+                length: 1.4,
+                width: 1.15,
+            }),
+            tooltip: "Reset streak appearance",
+            onReset: saveAndRefresh,
+        });
+        appearanceFolder.addInput(this.config.sky, "glow", { min: 0, max: 8, step: 0.01 }).on('change', () => this.saveConfig());
+        appearanceFolder.addInput(this.config.sky, "count", { min: 16, max: 1024, step: 1 }).on('change', () => this.saveConfig());
+        appearanceFolder.addInput(this.config.sky, "saturation", { min: 0, max: 3, step: 0.01 }).on('change', () => this.saveConfig());
+        appearanceFolder.addInput(this.config.sky, "length", { min: 0.1, max: 5, step: 0.01 }).on('change', () => this.saveConfig());
+        appearanceFolder.addInput(this.config.sky, "width", { min: 0.1, max: 5, step: 0.01 }).on('change', () => this.saveConfig());
+
+        addConfigSectionBlade({
+            folder: gui,
+            title: "Motion",
+            accent: SKY_BOX_GUI.accent,
+            info: { items: SKY_BOX_MOTION_INFO },
+            reset: {
+                target: this.config.sky,
+                getDefaults: () => ({ speed: 1, angle: 0 }),
+                tooltip: "Reset SkyBox motion",
+                onReset: saveAndRefresh,
+            },
+        });
         gui.addInput(this.config.sky, "speed", { min: 0, max: 5, step: 0.01 }).on('change', () => this.saveConfig());
-        gui.addInput(this.config.sky, "length", { min: 0.1, max: 5, step: 0.01 }).on('change', () => this.saveConfig());
-        gui.addInput(this.config.sky, "width", { min: 0.1, max: 5, step: 0.01 }).on('change', () => this.saveConfig());
         gui.addInput(this.config.sky, "angle", { min: -180, max: 180, step: 0.1 }).on('change', () => this.saveConfig());
+
+        addConfigSectionBlade({
+            folder: gui,
+            title: "Hero response",
+            accent: SKY_BOX_GUI.accent,
+            info: { items: SKY_BOX_HERO_INFO },
+            reset: {
+                target: this.config.sky,
+                getDefaults: () => ({
+                    followHero: false,
+                    followGlowDelta: 0.5,
+                    followSpeedDelta: 0.75,
+                }),
+                tooltip: "Reset hero response",
+                onReset: saveAndRefresh,
+            },
+        });
         gui.addInput(this.config.sky, "followHero", { label: "follow hero" }).on('change', () => {
             this.config.sky.followHero = this.config.sky.followHero === true;
             this.saveConfig();

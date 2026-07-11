@@ -8,7 +8,6 @@ import {
   WebGLRenderTarget,
 } from 'three'
 import { PencilLinesShader } from './PencilLinesShader'
-import { options } from '../../options'
 // import type { Engine } from '../engine/Engine'
 
 export class PencilLinesPass extends Pass {
@@ -18,7 +17,7 @@ export class PencilLinesPass extends Pass {
 
   surfaceBuffer: WebGLRenderTarget
 
-  camera: Camera = options.camera
+  camera: Camera = null
   scene: Scene
   private _baseWidth = 1
   private _baseHeight = 1

@@ -1,0 +1,63 @@
+const { merge } = require("webpack-merge");
+const path = require("path");
+const common = require("./webpack.common.js");
+const { projects, getProject } = require("./project-manifest.js");
+
+const projectId = process.env.PROJECT || "sun-fly";
+const project = getProject(projectId);
+const publicRoot = path.resolve(__dirname, "../public");
+const otherProjectRoots = Object.entries(projects)
+    .filter(([id]) => id !== projectId)
+    .map(([, definition]) => `${definition.sourceRoot}/**`);
+
+const config = merge(common, {
+    name: `project:${projectId}`,
+    mode: "development",
+    devtool: "source-map",
+    devServer: {
+        host: "0.0.0.0",
+        port: project.port,
+        open: [project.open],
+        hot: false,
+        static: {
+            directory: publicRoot,
+            watch: {
+                ignored: [
+                    path.join(publicRoot, "bundle.*"),
+                    path.join(publicRoot, "projects/**"),
+                    path.join(publicRoot, "assets_gen/**"),
+                ],
+            },
+        },
+    },
+    optimization: {
+        minimize: false,
+        splitChunks: false,
+        runtimeChunk: false,
+    },
+    watchOptions: {
+        ignored: [
+            "**/node_modules/**",
+            ...otherProjectRoots,
+            path.join(publicRoot, "bundle.*"),
+            path.join(publicRoot, "projects/**"),
+            path.join(publicRoot, "assets_gen/**"),
+        ],
+    },
+});
+
+config.entry = [project.entry];
+config.output = {
+    ...config.output,
+    filename: project.output,
+};
+
+for (const rule of config.module?.rules || []) {
+    if (String(rule.test) !== String(/\.tsx?$/)) continue;
+    rule.use = {
+        loader: "ts-loader",
+        options: { onlyCompileBundledFiles: true },
+    };
+}
+
+module.exports = config;
