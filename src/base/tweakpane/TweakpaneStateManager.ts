@@ -33,6 +33,8 @@ type TweakpaneStateManagerConfig = {
     namespace: string;
     read: () => unknown;
     write: (state: TweakpaneStateStore | null) => void;
+    initialPaneWidth?: number | null;
+    onPaneWidthChange?: (width: number) => void;
 };
 
 type ContainerApi = Pane | FolderApi | TabPageApi;
@@ -46,6 +48,7 @@ const STORE_VERSION = 1;
 const MAX_MISSING_SESSIONS = 2;
 
 export const TWEAKPANE_STATE_STORAGE_KEY = "__tweakpane_ui_state__";
+export const TWEAKPANE_PANE_WIDTH_STORAGE_KEY = "__tweakpane_pane_width__";
 
 export default class TweakpaneStateManager {
 
@@ -185,13 +188,31 @@ export default class TweakpaneStateManager {
     }
 
     private attachPaneResizer(pane: Pane) {
+        const configuredWidth = this.config.initialPaneWidth;
+        const legacyWidth = this.state.layout.paneWidth?.width ?? null;
+        const initialWidth = typeof configuredWidth === "number" && configuredWidth > 0
+            ? configuredWidth
+            : legacyWidth;
         const resizer = attachTweakpanePaneResizer(pane, {
-            initialWidth: this.state.layout.paneWidth?.width ?? null,
+            initialWidth,
             onWidthChange: (width) => {
-                this.writePaneWidth(width);
+                if (this.config.onPaneWidthChange) {
+                    this.config.onPaneWidthChange(width);
+                } else {
+                    this.writePaneWidth(width);
+                }
             },
         });
         this.paneResizeCleanup = resizer.dispose;
+
+        // Width used to live in character-scoped UI state. Migrate it once to
+        // project layout storage while preserving old saves as a fallback.
+        if (this.config.onPaneWidthChange && legacyWidth !== null) {
+            if (!(typeof configuredWidth === "number" && configuredWidth > 0)) {
+                this.config.onPaneWidthChange(legacyWidth);
+            }
+            this.state.layout.paneWidth = null;
+        }
     }
 
     private readNumber(value: unknown, fallback = 0) {

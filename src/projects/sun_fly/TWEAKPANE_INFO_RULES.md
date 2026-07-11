@@ -11,6 +11,33 @@
 - world preview и gizmo включаются только по явному debug-условию;
 - релизная стоимость должна быть близка к нулю, когда debug закрыт.
 
+## 0. Корневой Pane и ширина панели
+
+Корневой Tweakpane является общей инфраструктурой приложения, а не локальной частью проекта:
+- все проекты и лаборатории создают корневой `Pane` только через `BaseOptions.init()`;
+- resize подключается автоматически общим `TweakpaneStateManager`; ручной вызов `attachTweakpanePaneResizer(...)` в проекте запрещён;
+- уничтожать GUI нужно только через `BaseOptions.disposeGui()`, чтобы одновременно снять state manager, resize handle и глобальные listeners;
+- прямой `gui.dispose()` в проекте или лаборатории запрещён;
+- ширина хранится как project-level layout state и не зависит от выбранного персонажа;
+- resize-стили принадлежат `TweakpanePaneResizer.scss` и применяются только к `.soulmine-tp-resizable`; глобально переопределять ширину всех `.tp-dfwv` запрещено;
+- локальные проекты не задают собственные width/min-width для корневого Pane и не создают дополнительные resize handles;
+- во время drag меняется только визуальная ширина; сохранение выполняется после завершения drag или дискретного keyboard resize.
+
+Общий порядок GUI фиксирован framework и не переопределяется проектом:
+- `Base` — камера разработки, фон, debug draw, world axes, render quality и preload;
+- затем проект добавляет только собственные смысловые группы;
+- `Tools` — FPS/frame time, Copy/Save JSON, fullscreen и site-wide cleanup;
+- проектный `initGUI()` не вызывает общие Base/Tools вручную и не создаёт их копии;
+- папка `Project Settings` запрещена: весь Pane уже принадлежит активному проекту.
+
+Development Camera также принадлежит Base:
+- проект не создаёт собственный WASD/Orbit free-camera controller;
+- проект передаёт только actor anchor, reset distance и callback захвата игрового input;
+- `follow actor` переносит camera position и orbit target на одну world-space дельту после обновления персонажа;
+- при выключенной Development Camera игровая камера работает без изменений;
+- Sun Fly сохраняет свой существующий Hero debug-camera контракт, пока он явно помечен как external owner;
+- pose сохраняется отложенно в project storage и не зависит от раскрытия Tweakpane.
+
 ## 1. Что должно быть у каждой группы параметров
 
 Если есть подпапка вроде:
@@ -235,8 +262,8 @@ addConfigResetButton({
 
 Каждый проект и каждая лаборатория получают общий глобальный reset из framework:
 - кнопка `↺` обязательна в header всего `Pane`, рядом с названием проекта;
-- такая же кнопка обязательна в header корневой группы `Project Settings`;
-- обе кнопки вызывают один `BaseOptions.restoreProjectDefaults()` и не содержат отдельной project-specific логики;
+- дублировать эту кнопку внутри папок запрещено;
+- кнопка вызывает `BaseOptions.restoreProjectDefaults()` и не содержит отдельной project-specific логики;
 - перед изменением данных обязательно показывается диалог `Сбросить настройки проекта к дефолту?` с выбором `Да/Нет`;
 - `Нет` закрывает диалог без изменения runtime, localStorage и cookies;
 - глобальный reset не заменяет локальные reset-кнопки из раздела 6.1.3.
@@ -255,10 +282,10 @@ static projectDefaultsLoader = () => require("./saves/last.json");
 - динамический `require(jsonPath)` запрещён; loader должен содержать статический путь, видимый webpack;
 - после успешного reset перезапускается только активная страница/приложение; dev-server и другие project bundles не перезапускаются.
 
-Удаление данных находится в action-only группе `Project Settings / Data`:
-- `Удалить данные проекта` удаляет только зарегистрированные namespace активного проекта;
+Удаление данных находится только в общей группе `Tools`:
+- отдельная команда `Удалить данные проекта` запрещена: её пользовательский сценарий покрывает верхний `↺` с восстановлением штатных defaults;
 - `Удалить все данные Soulmine` удаляет зарегистрированные framework namespace и известные legacy namespace проектов/лабораторий;
-- обе операции требуют отдельного подтверждения `Да/Нет`;
+- операция требует отдельного подтверждения `Да/Нет`;
 - namespace лаборатории не должен начинаться с production namespace, иначе prefix-cleanup может затронуть соседнее приложение;
 - прямой `localStorage.clear()` для project action запрещён.
 

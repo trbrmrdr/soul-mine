@@ -13,11 +13,29 @@ export type CornFlightPalette = {
 
 export type CornFlightPalettePreset = "default" | "neon" | "night" | "vintage" | "custom";
 
-export type CornFlightPlanetPreset = "sand" | "night" | "neon" | "ice";
+export type CornFlightPlanetPreset = "reference" | "sand" | "earth" | "night" | "neon" | "ice";
+
+export type CornFlightPlanetGeneratorPreset = {
+    roughness: number;
+    segments: number;
+    continentScale: number;
+    continentOctaves: number;
+    seaLevel: number;
+    coastWidth: number;
+    sandWidth: number;
+    terrainHeight: number;
+    waterWaveAmplitude: number;
+    waterWaveFrequency: number;
+    waterWaveSpeed: number;
+    rotationSpeed: number;
+    waterRotationSpeed: number;
+    biomeDensity: number;
+};
 
 export type CornFlightPlanetPalette = {
     surface: string;
     surfaceDark: string;
+    sand: string;
     land: string;
     landDark: string;
     biome: string;
@@ -28,9 +46,22 @@ export type CornFlightPlanetPalette = {
 };
 
 export const CORN_FLIGHT_PLANET_PRESETS: Record<CornFlightPlanetPreset, CornFlightPlanetPalette> = {
+    reference: {
+        surface: "#68c3c0",
+        surfaceDark: "#4f9d98",
+        sand: "#f4ce93",
+        land: "#7ca56c",
+        landDark: "#8f6a4f",
+        biome: "#5f7d4d",
+        atmosphere: "#f4ce93",
+        skyTop: "#e4e0ba",
+        skyBottom: "#f7d9aa",
+        fog: "#f7d9aa",
+    },
     sand: {
         surface: "#68c3c0",
         surfaceDark: "#4f9d98",
+        sand: "#d7bd78",
         land: "#c8c46f",
         landDark: "#7ca56c",
         biome: "#6f8b59",
@@ -39,9 +70,22 @@ export const CORN_FLIGHT_PLANET_PRESETS: Record<CornFlightPlanetPreset, CornFlig
         skyBottom: "#f7d9aa",
         fog: "#f7d9aa",
     },
+    earth: {
+        surface: "#5eb9bd",
+        surfaceDark: "#397f82",
+        sand: "#d2b87a",
+        land: "#789b58",
+        landDark: "#76543c",
+        biome: "#426c35",
+        atmosphere: "#d9e3c0",
+        skyTop: "#a9ced1",
+        skyBottom: "#f1d4a4",
+        fog: "#d8cfad",
+    },
     night: {
         surface: "#172c4c",
         surfaceDark: "#091426",
+        sand: "#59637f",
         land: "#35476c",
         landDark: "#18233d",
         biome: "#7d87b8",
@@ -53,6 +97,7 @@ export const CORN_FLIGHT_PLANET_PRESETS: Record<CornFlightPlanetPreset, CornFlig
     neon: {
         surface: "#40105f",
         surfaceDark: "#170024",
+        sand: "#ffca66",
         land: "#9b3bd1",
         landDark: "#421060",
         biome: "#00f5d4",
@@ -64,6 +109,7 @@ export const CORN_FLIGHT_PLANET_PRESETS: Record<CornFlightPlanetPreset, CornFlig
     ice: {
         surface: "#8dd5e7",
         surfaceDark: "#417b9b",
+        sand: "#d7edf1",
         land: "#dff4f6",
         landDark: "#83aec8",
         biome: "#ffffff",
@@ -71,6 +117,105 @@ export const CORN_FLIGHT_PLANET_PRESETS: Record<CornFlightPlanetPreset, CornFlig
         skyTop: "#b8d7e8",
         skyBottom: "#edf7f8",
         fog: "#d8eef4",
+    },
+};
+
+export const CORN_FLIGHT_PLANET_GENERATOR_PRESETS: Record<CornFlightPlanetPreset, CornFlightPlanetGeneratorPreset> = {
+    reference: {
+        roughness: 7,
+        segments: 44,
+        continentScale: 1.35,
+        continentOctaves: 4,
+        seaLevel: 0.08,
+        coastWidth: 0.08,
+        sandWidth: 0.12,
+        terrainHeight: 28,
+        waterWaveAmplitude: 4,
+        waterWaveFrequency: 3.2,
+        waterWaveSpeed: 0.55,
+        rotationSpeed: 0.055,
+        waterRotationSpeed: 0.025,
+        biomeDensity: 0.32,
+    },
+    sand: {
+        roughness: 11,
+        segments: 44,
+        continentScale: 1.2,
+        continentOctaves: 4,
+        seaLevel: -0.03,
+        coastWidth: 0.1,
+        sandWidth: 0.34,
+        terrainHeight: 34,
+        waterWaveAmplitude: 5,
+        waterWaveFrequency: 3.5,
+        waterWaveSpeed: 0.62,
+        rotationSpeed: 0.065,
+        waterRotationSpeed: 0.03,
+        biomeDensity: 0.24,
+    },
+    earth: {
+        roughness: 15,
+        segments: 52,
+        continentScale: 1.55,
+        continentOctaves: 5,
+        seaLevel: 0.1,
+        coastWidth: 0.07,
+        sandWidth: 0.11,
+        terrainHeight: 48,
+        waterWaveAmplitude: 4.5,
+        waterWaveFrequency: 3.8,
+        waterWaveSpeed: 0.7,
+        rotationSpeed: 0.05,
+        waterRotationSpeed: 0.025,
+        biomeDensity: 0.68,
+    },
+    night: {
+        roughness: 18,
+        segments: 48,
+        continentScale: 1.75,
+        continentOctaves: 4,
+        seaLevel: 0.06,
+        coastWidth: 0.06,
+        sandWidth: 0.08,
+        terrainHeight: 52,
+        waterWaveAmplitude: 3,
+        waterWaveFrequency: 4.2,
+        waterWaveSpeed: 0.42,
+        rotationSpeed: 0.04,
+        waterRotationSpeed: 0.018,
+        biomeDensity: 0.44,
+    },
+    neon: {
+        roughness: 21,
+        segments: 44,
+        continentScale: 1.9,
+        continentOctaves: 4,
+        seaLevel: 0.04,
+        coastWidth: 0.04,
+        sandWidth: 0.07,
+        terrainHeight: 58,
+        waterWaveAmplitude: 7,
+        waterWaveFrequency: 4.8,
+        waterWaveSpeed: 0.95,
+        rotationSpeed: 0.07,
+        waterRotationSpeed: 0.045,
+        biomeDensity: 0.55,
+    },
+    ice: {
+        roughness: 17,
+        segments: 52,
+        continentScale: 1.45,
+        continentOctaves: 5,
+        seaLevel: 0.02,
+        coastWidth: 0.05,
+        sandWidth: 0.08,
+        terrainHeight: 50,
+        waterWaveAmplitude: 2.5,
+        waterWaveFrequency: 4,
+        waterWaveSpeed: 0.38,
+        rotationSpeed: 0.045,
+        waterRotationSpeed: 0.015,
+        biomeDensity: 0.38,
     },
 };
 
@@ -186,8 +331,16 @@ export type CornFlightConfig = {
         nextSeed: number;
         roughness: number;
         segments: number;
+        continentScale: number;
+        continentOctaves: number;
+        seaLevel: number;
+        coastWidth: number;
+        sandWidth: number;
         landCoverage: number;
         terrainHeight: number;
+        waterWaveAmplitude: number;
+        waterWaveFrequency: number;
+        waterWaveSpeed: number;
         rotationSpeed: number;
         waterRotationSpeed: number;
         biomeDensity: number;
@@ -206,6 +359,8 @@ export type CornFlightConfig = {
     input: {
         keyboardSensitivity: number;
         pointerSensitivity: number;
+        keyboardPressDuration: number;
+        keyboardReleaseDuration: number;
         doubleTapDelay: number;
         doubleTapDistance: number;
         orbitInclinationSpeed: number;
@@ -296,19 +451,27 @@ export function createCornFlightDefaults(): CornFlightConfig {
             rotationSpeed: 0.6,
         },
         planets: {
-            currentPreset: "sand",
-            nextPreset: "night",
+            currentPreset: "reference",
+            nextPreset: "earth",
             currentRadius: 600,
             nextRadius: 480,
             currentSeed: 13579,
             nextSeed: 24680,
-            roughness: 18,
+            roughness: 7,
             segments: 44,
+            continentScale: 1.35,
+            continentOctaves: 4,
+            seaLevel: 0.08,
+            coastWidth: 0.08,
+            sandWidth: 0.12,
             landCoverage: 0.46,
-            terrainHeight: 16,
-            rotationSpeed: 0.08,
-            waterRotationSpeed: 0.035,
-            biomeDensity: 0.55,
+            terrainHeight: 28,
+            waterWaveAmplitude: 4,
+            waterWaveFrequency: 3.2,
+            waterWaveSpeed: 0.55,
+            rotationSpeed: 0.055,
+            waterRotationSpeed: 0.025,
+            biomeDensity: 0.32,
             autoGenerateNext: true,
             randomRadiusMin: 360,
             randomRadiusMax: 820,
@@ -324,6 +487,8 @@ export function createCornFlightDefaults(): CornFlightConfig {
         input: {
             keyboardSensitivity: 1,
             pointerSensitivity: 1,
+            keyboardPressDuration: 0.42,
+            keyboardReleaseDuration: 0.58,
             doubleTapDelay: 280,
             doubleTapDistance: 40,
             orbitInclinationSpeed: 0.7,
@@ -440,10 +605,10 @@ export function normalizeCornFlightConfig(source: unknown): CornFlightConfig {
     config.sky.rotationSpeed = number(config.sky.rotationSpeed, defaults.sky.rotationSpeed, -5, 5);
 
     config.planets = object(config.planets, defaults.planets);
-    config.planets.currentPreset = ["sand", "night", "neon", "ice"].includes(config.planets.currentPreset)
+    config.planets.currentPreset = ["reference", "sand", "earth", "night", "neon", "ice"].includes(config.planets.currentPreset)
         ? config.planets.currentPreset
         : defaults.planets.currentPreset;
-    config.planets.nextPreset = ["sand", "night", "neon", "ice"].includes(config.planets.nextPreset)
+    config.planets.nextPreset = ["reference", "sand", "earth", "night", "neon", "ice"].includes(config.planets.nextPreset)
         ? config.planets.nextPreset
         : defaults.planets.nextPreset;
     config.planets.currentRadius = number(config.planets.currentRadius, defaults.planets.currentRadius, 220, 1600);
@@ -452,8 +617,16 @@ export function normalizeCornFlightConfig(source: unknown): CornFlightConfig {
     config.planets.nextSeed = Math.round(number(config.planets.nextSeed, defaults.planets.nextSeed, 1, 99999999));
     config.planets.roughness = number(config.planets.roughness, defaults.planets.roughness, 0, 120);
     config.planets.segments = Math.round(number(config.planets.segments, defaults.planets.segments, 12, 96));
+    config.planets.continentScale = number(config.planets.continentScale, defaults.planets.continentScale, 0.25, 8);
+    config.planets.continentOctaves = Math.round(number(config.planets.continentOctaves, defaults.planets.continentOctaves, 1, 7));
+    config.planets.seaLevel = number(config.planets.seaLevel, defaults.planets.seaLevel, -0.65, 0.65);
+    config.planets.coastWidth = number(config.planets.coastWidth, defaults.planets.coastWidth, 0.005, 0.4);
+    config.planets.sandWidth = number(config.planets.sandWidth, defaults.planets.sandWidth, 0.005, 0.55);
     config.planets.landCoverage = number(config.planets.landCoverage, defaults.planets.landCoverage, 0.05, 0.95);
     config.planets.terrainHeight = number(config.planets.terrainHeight, defaults.planets.terrainHeight, 0, 120);
+    config.planets.waterWaveAmplitude = number(config.planets.waterWaveAmplitude, defaults.planets.waterWaveAmplitude, 0, 30);
+    config.planets.waterWaveFrequency = number(config.planets.waterWaveFrequency, defaults.planets.waterWaveFrequency, 0.2, 16);
+    config.planets.waterWaveSpeed = number(config.planets.waterWaveSpeed, defaults.planets.waterWaveSpeed, 0, 5);
     config.planets.rotationSpeed = number(config.planets.rotationSpeed, defaults.planets.rotationSpeed, -1, 1);
     config.planets.waterRotationSpeed = number(config.planets.waterRotationSpeed, defaults.planets.waterRotationSpeed, -1, 1);
     config.planets.biomeDensity = number(config.planets.biomeDensity, defaults.planets.biomeDensity, 0, 1);
@@ -477,6 +650,8 @@ export function normalizeCornFlightConfig(source: unknown): CornFlightConfig {
     config.input = object(config.input, defaults.input);
     config.input.keyboardSensitivity = number(config.input.keyboardSensitivity, defaults.input.keyboardSensitivity, 0.1, 3);
     config.input.pointerSensitivity = number(config.input.pointerSensitivity, defaults.input.pointerSensitivity, 0.1, 3);
+    config.input.keyboardPressDuration = number(config.input.keyboardPressDuration, defaults.input.keyboardPressDuration, 0.05, 2.5);
+    config.input.keyboardReleaseDuration = number(config.input.keyboardReleaseDuration, defaults.input.keyboardReleaseDuration, 0.05, 3);
     config.input.doubleTapDelay = number(config.input.doubleTapDelay, defaults.input.doubleTapDelay, 120, 500);
     config.input.doubleTapDistance = number(config.input.doubleTapDistance, defaults.input.doubleTapDistance, 8, 120);
     config.input.orbitInclinationSpeed = number(
@@ -536,4 +711,20 @@ export function applyCornFlightPalettePreset(
     });
     config.palettePreset = preset;
     return config.palette;
+}
+
+export function getCornFlightPlanetGeneratorPreset(preset: CornFlightPlanetPreset) {
+    return { ...CORN_FLIGHT_PLANET_GENERATOR_PRESETS[preset] };
+}
+
+export function applyCornFlightPlanetGeneratorPreset(
+    config: CornFlightConfig,
+    preset: CornFlightPlanetPreset,
+) {
+    const source = CORN_FLIGHT_PLANET_GENERATOR_PRESETS[preset];
+    Object.keys(source).forEach((key) => {
+        (config.planets as any)[key] = (source as any)[key];
+    });
+    config.planets.currentPreset = preset;
+    return config.planets;
 }

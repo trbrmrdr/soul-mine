@@ -26,6 +26,9 @@ export class CornFlightInputController {
     readonly axes = new THREE.Vector2();
     private readonly _keys = new Set<string>();
     private readonly _pointer = new THREE.Vector2();
+    private readonly _keyboardTarget = new THREE.Vector2();
+    private readonly _keyboardFiltered = new THREE.Vector2();
+    private _activeSource: "pointer" | "keyboard" = "pointer";
     private _gesture: PointerGesture | null = null;
     private _lastTapAt = -Infinity;
     private readonly _lastTapPosition = new THREE.Vector2();
@@ -45,11 +48,27 @@ export class CornFlightInputController {
         window.addEventListener("blur", this._reset);
     }
 
-    update() {
+    update(delta: number) {
         const keyboardX = (this._has("KeyD", "ArrowRight") ? 1 : 0) - (this._has("KeyA", "ArrowLeft") ? 1 : 0);
         const keyboardY = (this._has("KeyW", "ArrowUp") ? 1 : 0) - (this._has("KeyS", "ArrowDown") ? 1 : 0);
-        if (keyboardX !== 0 || keyboardY !== 0) {
-            this.axes.set(keyboardX, keyboardY).normalize().multiplyScalar(this._config.input.keyboardSensitivity);
+        this._keyboardTarget.set(keyboardX, keyboardY);
+        if (this._keyboardTarget.lengthSq() > 1) this._keyboardTarget.normalize();
+        this._keyboardTarget.multiplyScalar(this._config.input.keyboardSensitivity);
+
+        if (keyboardX !== 0 || keyboardY !== 0) this._activeSource = "keyboard";
+        const duration = this._keyboardTarget.lengthSq() > 0
+            ? this._config.input.keyboardPressDuration
+            : this._config.input.keyboardReleaseDuration;
+        const response = delta > 0
+            ? 1 - Math.exp(-4.6 * delta / Math.max(0.01, duration))
+            : 1;
+        this._keyboardFiltered.lerp(this._keyboardTarget, response);
+        if (this._keyboardTarget.lengthSq() === 0 && this._keyboardFiltered.lengthSq() < 0.000001) {
+            this._keyboardFiltered.set(0, 0);
+        }
+
+        if (this._activeSource === "keyboard") {
+            this.axes.copy(this._keyboardFiltered);
         } else {
             this.axes.copy(this._pointer).multiplyScalar(this._config.input.pointerSensitivity);
         }
@@ -101,6 +120,7 @@ export class CornFlightInputController {
             THREE.MathUtils.clamp(((clientX - rect.left) / rect.width) * 2 - 1, -1, 1),
             THREE.MathUtils.clamp(1 - ((clientY - rect.top) / rect.height) * 2, -1, 1),
         );
+        this._activeSource = "pointer";
     }
 
     private _onPointerDown = (event: PointerEvent) => {
@@ -164,7 +184,10 @@ export class CornFlightInputController {
         if (event.repeat) return;
         if (event.code === "Space") this._jumpRequested = true;
         if (event.code === "KeyZ") this._orbitToggleRequested = true;
-        if (FLIGHT_KEYS.has(event.code)) this._keys.add(event.code);
+        if (FLIGHT_KEYS.has(event.code)) {
+            this._keys.add(event.code);
+            this._activeSource = "keyboard";
+        }
     };
 
     private _onKeyUp = (event: KeyboardEvent) => {
@@ -180,6 +203,10 @@ export class CornFlightInputController {
 
     private _reset = () => {
         this._keys.clear();
+        this.axes.set(0, 0);
+        this._keyboardTarget.set(0, 0);
+        this._keyboardFiltered.set(0, 0);
+        this._activeSource = "pointer";
         this._gesture = null;
         this._jumpRequested = false;
         this._orbitToggleRequested = false;

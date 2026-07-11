@@ -47,24 +47,48 @@ export const SKY_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const PLANETS_INFO: ConfigDescriptionItem[] = [
-    { name: "current / next", desc: "Выбирают пресеты активной и следующей планеты; Apply перестраивает только выбранный объект без перезапуска приложения." },
-    { name: "radius", desc: "Радиус поверхности в world units. Высота самолёта и орбита игровых объектов автоматически считаются от радиуса текущей планеты." },
-    { name: "seed / roughness", desc: "Seed детерминированно повторяет форму поверхности, roughness задаёт амплитуду смещения вершин сферы." },
-    { name: "land coverage / terrain", desc: "Полная water-сфера остаётся морем, а отобранные seed-noise треугольники образуют поднятые материки и острова над водой." },
-    { name: "planet / water rotation", desc: "Планета, её биомы, облака и сферическое gameplay-поле вращаются вместе; вода имеет дополнительное медленное независимое вращение." },
-    { name: "biome density", desc: "Количество seed-распределённых low-poly объектов и облачных кластеров на всей поверхности планеты." },
-    { name: "Generate next", desc: "Создаёт следующий seed, радиус и палитру для тестового перелёта; auto generate повторяет это после посадки." },
+    { name: "Полная планета", desc: "Замкнутая geosphere без шва по азимуту: вода, песок, земля и трава вычисляются непрерывным 3D noise по направлению вершины." },
+    { name: "Локальные группы", desc: "Current, Surface, Water, Biomes и Next имеют собственные настройки и сброс. Все изменения применяются автоматически без перезапуска приложения." },
+];
+
+export const CURRENT_PLANET_INFO: ConfigDescriptionItem[] = [
+    { name: "preset", desc: "Reference возвращает спокойную поверхность в духе оригинального The Aviator; остальные пресеты меняют генератор и палитру." },
+    { name: "radius / seed", desc: "Радиус задаёт масштаб мира, seed детерминированно повторяет материки, берег и распределение биомов." },
+];
+
+export const SURFACE_GENERATOR_INFO: ConfigDescriptionItem[] = [
+    { name: "continents", desc: "Scale задаёт размер материков, octaves — количество уровней деталей непрерывного сферического noise." },
+    { name: "sea / coast / sand", desc: "Sea level отделяет сушу от воды; coast и sand формируют мягкие цветовые пояса без открытых краёв и разрывов mesh." },
+    { name: "live update", desc: "После изменения параметра планета автоматически перестраивается с короткой задержкой, чтобы результат сразу был виден во время настройки." },
+];
+
+export const WATER_PLANET_INFO: ConfigDescriptionItem[] = [
+    { name: "waves", desc: "Амплитуда, частота и скорость анимируют вершины отдельной полной water-geosphere поверх рельефа." },
+    { name: "rotation", desc: "Вода вращается вместе с планетой и получает дополнительное независимое движение." },
+];
+
+export const BIOME_PLANET_INFO: ConfigDescriptionItem[] = [
+    { name: "density", desc: "Seeded low-poly объекты распределяются по всей пригодной поверхности, выше уровня песка и моря." },
+];
+
+export const ROTATION_PLANET_INFO: ConfigDescriptionItem[] = [
+    { name: "planet", desc: "Вращает всю планету вместе с биомами и сферическим gameplay-полем; значение применяется без перестройки mesh." },
+];
+
+export const NEXT_PLANET_INFO: ConfigDescriptionItem[] = [
+    { name: "next", desc: "Следующая планета создаётся заранее и остаётся видимой в мире до начала бесшовного перелёта." },
+    { name: "auto generate", desc: "После посадки создаёт новую следующую планету с новым seed, радиусом и пресетом." },
 ];
 
 export const TRANSFER_INFO: ConfigDescriptionItem[] = [
     { name: "distance", desc: "Расстояние между центрами планет; перед каждым перелётом target размещается на этой дистанции." },
     { name: "duration", desc: "Полное время кинематографического перелёта takeoff → cruise → approach → landing." },
-    { name: "arc height / lateral", desc: "Контрольные точки cubic Bezier поднимают маршрут над планетами и добавляют боковую глубину траектории." },
-    { name: "bank", desc: "Максимальный визуальный крен самолёта в середине перелёта; камера сохраняет устойчивый горизонт." },
+    { name: "arc height / lateral", desc: "Две согласованные cubic Bezier строятся через вершину маршрута: первая касательная точно равна движению самолёта, последняя — игровой орбите новой планеты." },
+    { name: "без телепорта", desc: "В конце маршрута world-transform самолёта сохраняется, а игровая frame принимает ориентацию точки входа." },
 ];
 
 export const INPUT_INFO: ConfigDescriptionItem[] = [
-    { name: "keyboard", desc: "WASD и стрелки формируют оси управления; Space запускает перелёт, Z переключает изменение плоскости орбиты." },
+    { name: "keyboard", desc: "WASD и стрелки плавно набирают управление за press duration и отпускают его за release duration; Space запускает перелёт." },
     { name: "pointer", desc: "Мышь и touch задают нормализованную позицию [-1..1] внутри игрового экрана." },
     { name: "double tap", desc: "Два коротких touch-тапа внутри delay и distance вызывают тот же action, что Space; drag не считается тапом." },
     { name: "orbit", desc: "В режиме ORBIT вертикальная ось меняет наклон flight frame до max inclination, не меняя высоту самолёта в локальной плоскости." },
@@ -73,7 +97,7 @@ export const INPUT_INFO: ConfigDescriptionItem[] = [
 export const CAMERA_INFO: ConfigDescriptionItem[] = [
     { name: "follow", desc: "Отдельный camera rig экспоненциально следует за самолётом и не наследует его crash/transfer rotation." },
     { name: "look ahead", desc: "Точка взгляда смещается вперёд по локальной оси самолёта, чтобы раньше показывать маршрут." },
-    { name: "cinematic FOV", desc: "Во время перелёта FOV плавно расширяется в середине маршрута и возвращается к игровому значению при посадке." },
+    { name: "cinematic FOV", desc: "Во время перелёта FOV плавно расширяется; перед посадкой follow-rig заранее сходится с игровой камерой по кривой с нулевой скоростью на границе." },
 ];
 
 export const GAMEPLAY_INFO: ConfigDescriptionItem[] = [

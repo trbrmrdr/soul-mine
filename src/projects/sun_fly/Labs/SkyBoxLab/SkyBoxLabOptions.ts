@@ -6,6 +6,7 @@ import { plugins } from "../../../../../libs-extend/plugin-essentials-main/src";
 export default class SkyBoxLabOptions extends BaseOptions {
     static name_versiones = "skybox lab 0.1";
     static mainKey = "Sun-Flye-SkyBoxLab";
+    static projectSettingsFilePath = "src/projects/sun_fly/saves/lab_skybox.json";
     static _inited = false;
 
     static base: any = {
@@ -34,18 +35,6 @@ export default class SkyBoxLabOptions extends BaseOptions {
         dRot: new Vector3(),
         opacity: 0,
         helperBox: false,
-        bloomEffect: {
-            enable: false,
-            strength: 0,
-            radius: 0,
-            threshold: 0,
-        },
-        enablePencill: false,
-        acvaEffect: {
-            enable: false,
-            acvaEffectSampl: 1,
-        },
-        mainEffect: false,
         scaleResolution: 0.5,
     };
 

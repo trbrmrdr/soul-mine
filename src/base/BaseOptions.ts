@@ -2,8 +2,15 @@ import { Vector3 } from "three";
 import { Pane } from "tweakpane";
 import SS from "../helper/SS_localStorage";
 import S from "../helper/S_Cookies";
-import TweakpaneStateManager, { TWEAKPANE_STATE_STORAGE_KEY } from "./tweakpane/TweakpaneStateManager";
-import { addProjectResetButton } from "./tweakpane/TweakpaneTools";
+import TweakpaneStateManager, {
+    TWEAKPANE_PANE_WIDTH_STORAGE_KEY,
+    TWEAKPANE_STATE_STORAGE_KEY,
+} from "./tweakpane/TweakpaneStateManager";
+import {
+    addProjectResetButton,
+    registerTweakpanePane,
+    unregisterTweakpanePane,
+} from "./tweakpane/TweakpaneTools";
 import ProjectSettingsManager, { type ProjectSettingsHost } from "./settings/ProjectSettingsManager";
 
 declare const __SOULMINE_BUILD_STAMP__: string;
@@ -14,6 +21,7 @@ export default class BaseOptions {
     static display_name_versiones = null
     static mainKey = null;
     static projectDefaultsLoader: (() => Record<string, any>) | null = null;
+    static projectSettingsFilePath: string | null = null;
     static projectStorageNamespaces: string[] = [];
 
     static hasDebug = false
@@ -71,10 +79,19 @@ export default class BaseOptions {
 
         speed: 10,
 
+        developmentCamera: {
+            enabled: false,
+            followActor: true,
+            captureInput: true,
+            speed: 10,
+        },
+
         debugDraw: {
             line_w: 1,
             vec_scale: 1,
             circle_s: 1,
+            show_axes: false,
+            axes_size: 5,
         },
 
         renderLifecycle: {
@@ -144,15 +161,12 @@ export default class BaseOptions {
         return ProjectSettingsManager.restoreProjectDefaults(this.getProjectSettingsHost());
     }
 
-    static deleteProjectData() {
-        return ProjectSettingsManager.deleteProjectData(this.getProjectSettingsHost());
-    }
-
     static deleteSiteData() {
         return ProjectSettingsManager.deleteSiteData();
     }
 
     static init(force_clear = false, init_data_cb = () => { this.clearCache(true); }): any {
+        this.disposeGui();
         ProjectSettingsManager.registerNamespaces(this.getProjectStorageNamespaces());
         const hasProjectStorage = this.Get("base", null) != null;
         if (
@@ -175,6 +189,7 @@ export default class BaseOptions {
         this.hasDebug = this.SGet('hasDebug', this.hasLocal, true);
 
         this.gui = new Pane({ title: this.getPaneTitle(), expanded: this.SGet("expanded", this.hasDebug) })
+        registerTweakpanePane(this.gui);
         addProjectResetButton({
             pane: this.gui,
             onReset: () => this.restoreProjectDefaults(),
@@ -184,6 +199,10 @@ export default class BaseOptions {
             namespace: String(this.mainKey || this.name_versiones || "default"),
             read: () => this.Get(TWEAKPANE_STATE_STORAGE_KEY, null),
             write: (state) => this.Set(TWEAKPANE_STATE_STORAGE_KEY, state),
+            initialPaneWidth: this.readProjectPaneWidth(),
+            onPaneWidthChange: (width) => {
+                SS.Set(TWEAKPANE_PANE_WIDTH_STORAGE_KEY, width, this.mainKey);
+            },
         });
 
 
@@ -197,6 +216,22 @@ export default class BaseOptions {
             this.setDebugMode(false, true);
         }
         return this;
+    }
+
+    static disposeGui() {
+        this._guiInteractionCleanup?.();
+        this._guiInteractionCleanup = null;
+        this._guiPointerActive = false;
+        this.tweakpaneStateManager?.dispose?.();
+        this.tweakpaneStateManager = null;
+        unregisterTweakpanePane(this.gui);
+        this.gui?.dispose?.();
+        this.gui = null;
+    }
+
+    private static readProjectPaneWidth() {
+        const width = Number(SS.Get(TWEAKPANE_PANE_WIDTH_STORAGE_KEY, null, this.mainKey));
+        return Number.isFinite(width) && width > 0 ? width : null;
     }
 
     static normalizeBaseRuntimeConfig() {
@@ -213,6 +248,18 @@ export default class BaseOptions {
         this.base.debugDraw.line_w = Math.max(0.05, Number(this.base.debugDraw.line_w) || 1);
         this.base.debugDraw.vec_scale = Math.max(0, Number(this.base.debugDraw.vec_scale) || 1);
         this.base.debugDraw.circle_s = Math.max(0.05, Number(this.base.debugDraw.circle_s) || 1);
+        this.base.debugDraw.show_axes = this.base.debugDraw.show_axes === true;
+        this.base.debugDraw.axes_size = Math.max(0.01, Number(this.base.debugDraw.axes_size) || 5);
+
+        if (!base.developmentCamera || typeof base.developmentCamera !== "object") {
+            base.developmentCamera = {};
+        }
+        const developmentCamera = base.developmentCamera;
+        developmentCamera.enabled = developmentCamera.enabled === true;
+        developmentCamera.followActor = developmentCamera.followActor !== false;
+        developmentCamera.captureInput = developmentCamera.captureInput !== false;
+        developmentCamera.speed = Math.max(0.01, Number(developmentCamera.speed) || Number(base.speed) || 10);
+        base.speed = developmentCamera.speed;
 
         if (!base.renderQuality || typeof base.renderQuality !== "object") {
             base.renderQuality = {};

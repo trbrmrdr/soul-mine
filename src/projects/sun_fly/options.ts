@@ -16,6 +16,7 @@ export default class options extends BaseOptions {
 	static display_name_versiones = 'SL 3.3'
 	static mainKey = "Sun-Flay";
 	static projectDefaultsLoader = () => require('./saves/last.json');
+	static projectSettingsFilePath = "src/projects/sun_fly/saves/last.json";
 
 
 	static base = {
@@ -40,6 +41,8 @@ export default class options extends BaseOptions {
 			line_w: 1,
 			vec_scale: 1,
 			circle_s: 1,
+			show_axes: false,
+			axes_size: 400,
 		},
 
 		objectColor: '#93deea',
@@ -53,25 +56,6 @@ export default class options extends BaseOptions {
 
 
 
-		bloomEffect: {
-			enable: false,
-			strength: 0.5,
-			radius: 0.,
-			threshold: 0,
-			scaleResolution: 0.5,
-		},
-
-		enablePencill: false,
-		pencilEffect: {
-			scaleResolution: 1,
-		},
-		acvaEffect: {
-			enable: false,
-			acvaEffectSampl: 2,
-			scaleResolution: 1,
-		},
-		mainEffect: false,
-		mainEffectScaleResolution: 1,
 		scaleResolution: 1,
 
 		iterFbn: 4,

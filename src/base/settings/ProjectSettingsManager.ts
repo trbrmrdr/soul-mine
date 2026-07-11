@@ -138,26 +138,6 @@ export default class ProjectSettingsManager {
         }
     }
 
-    static deleteProjectData(host: ProjectSettingsHost) {
-        const label = host.label || "текущего проекта";
-        if (!confirmAction(
-            `Удалить все сохранённые данные проекта «${label}»?\n\n` +
-            "Да — удалить данные проекта.\nНет — ничего не менять.",
-        )) return false;
-
-        try {
-            uniqueNamespaces(host.namespaces).forEach((namespace) => {
-                SS.clearLocalStorage(namespace);
-                S.clear(namespace);
-            });
-            reloadActiveProject();
-            return true;
-        } catch (error) {
-            reportFailure("Не удалось удалить данные проекта.", error);
-            return false;
-        }
-    }
-
     static deleteSiteData() {
         if (!confirmAction(
             "Удалить сохранённые данные всех проектов Soulmine?\n\n" +

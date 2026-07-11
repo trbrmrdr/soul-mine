@@ -5,8 +5,7 @@ import { EffectComposer, Pass } from "three/examples/jsm/postprocessing/EffectCo
 // import * as THREE from './../../../libs/three.js/build/three.module';
 import * as THREE from 'three';
 
-import { BladeApi, FolderApi } from "tweakpane";
-import { FpsGraphBladeApi } from "../../libs-extend/plugin-essentials-main/src";
+import { FolderApi } from "tweakpane";
 // import { initEditor } from "./Editor";
 
 import { SecondView } from "./SecondView";
@@ -14,16 +13,16 @@ import { Safety } from "../helper/Safety";
 import { Keyboard } from "./Keyboard";
 import { Lights } from "./Lights";
 import BaseOptions from "./BaseOptions";
-import { fullScreen } from "../helper/WebFunc";
 
-import { EffectPass } from "./Effects/AquaEffect/EffectPass";
-import { MainEffectPass } from "./Effects/MainEffect/MainEffectPass";
-import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass";
-import { PencilLinesPass } from "./Effects/PencilLines/PencilLinesPass";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass";
+import { ProjectRuntimeTools } from "./tweakpane/ProjectRuntimeTools";
+import {
+    DevelopmentCameraActor,
+    DevelopmentCameraConfig,
+    DevelopmentCameraController,
+} from "./camera/DevelopmentCameraController";
 // import { initEditor } from "./Editor";
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
-import { addConfigResetButton } from "./tweakpane/TweakpaneTools";
 
 const CAMERA_SAVE_IDLE_MS = 350;
 const CAMERA_SAVE_MAX_INTERVAL_MS = 2000;
@@ -115,6 +114,14 @@ export class BaseApp {
         renderWidth: 0,
         renderHeight: 0,
     }
+    private _runtimeTools: ProjectRuntimeTools | null = null
+    private readonly _developmentCamera = new DevelopmentCameraController()
+    private readonly _developmentActor: DevelopmentCameraActor = {
+        getAnchor: (out) => this.getDevelopmentCameraAnchor(out),
+        getResetDistance: () => this.getDevelopmentCameraResetDistance(),
+        onInputCaptureChange: (captured) => this.onDevelopmentCameraInputCaptureChange(captured),
+    }
+    private readonly _worldAxes = new THREE.AxesHelper(1)
     private readonly _onResize = () => { this.onWindowResize(); }
     private readonly _onMouseMove = (event: MouseEvent) => { this.mouseMove(event); }
     private readonly _onMouseDown = (event: MouseEvent) => { this.mouseMove(event, true); }
@@ -161,7 +168,8 @@ export class BaseApp {
         this.scene = new THREE.Scene();
         this.scene.background = new THREE.Color(this.options.base.backColor);
         this.scene.add(this.mainGroup);
-        // this.scene.add(new THREE.AxesHelper(5))
+        this.scene.add(this._worldAxes)
+        this.syncWorldAxes()
 
         this.renderer = param.render ?? new THREE.WebGLRenderer({
             antialias: param.antialias ?? true,
@@ -210,30 +218,6 @@ export class BaseApp {
         //_____
         // this.lights = new Lights(this.mainGroup);
 
-        // this.openFullscreen();
-    }
-
-    openFullscreen() {
-        // var elem = document.getElementById("id-webglcanvas");
-        var elem = this.div_click;
-
-        if (elem.requestFullscreen) {
-            elem.requestFullscreen();
-            //@ts-ignore
-        } else if (elem.mozRequestFullScreen) { /* Firefox */
-            //@ts-ignore
-            elem.mozRequestFullScreen();
-            //@ts-ignore
-        } else if (elem.webkitRequestFullscreen) { /* Chrome, Safari & Opera */
-            //@ts-ignore
-            elem.webkitRequestFullscreen();
-            //@ts-ignore
-        } else if (elem.msRequestFullscreen) { /* IE/Edge */
-            //@ts-ignore
-            elem.msRequestFullscreen();
-        }
-        elem.style.width = '100%';
-        elem.style.height = '100%';
     }
 
     private disposeTransformControlsSafely() {
@@ -290,22 +274,6 @@ export class BaseApp {
 
         this.disposeTransformControlsSafely();
 
-        if (this.passPencil && this.composer) this.composer.removePass(this.passPencil);
-        this.passPencil?.dispose?.();
-        this.passPencil = null;
-
-        if (this.acvaEffect && this.composer) this.composer.removePass(this.acvaEffect);
-        this.acvaEffect?.dispose?.();
-        this.acvaEffect = null;
-
-        if (this.mainEffect && this.composer) this.composer.removePass(this.mainEffect);
-        this.mainEffect?.dispose?.();
-        this.mainEffect = null;
-
-        if (this.bloomPass && this.composer) this.composer.removePass(this.bloomPass);
-        this.bloomPass?.dispose?.();
-        this.bloomPass = null;
-
         if (this.outputPass && this.composer) this.composer.removePass(this.outputPass);
         this.outputPass?.dispose?.();
         this.outputPass = null;
@@ -323,10 +291,7 @@ export class BaseApp {
         this.keyboard?.dispose();
         // this.scene.add(new THREE.AxesHelper(5))
 
-        this.options.tweakpaneStateManager?.dispose?.();
-        this.options.tweakpaneStateManager = null;
-        this.options.gui?.dispose();
-        (this.options as any).gui = null;
+        this.options.disposeGui?.();
         if (Object.prototype.hasOwnProperty.call(this.options, "_inited")) {
             (this.options as any)._inited = false;
         }
@@ -560,7 +525,9 @@ export class BaseApp {
     startDraw() {
         if (this._hasStartedDraw) return;
         this._hasStartedDraw = true;
+        this.initBaseGUI();
         this.initGUI();
+        this.initGUIEnd();
 
         /* 		this.options.gui.expanded = false;
                 this.mainGroup.add(this.groupLines);
@@ -598,50 +565,14 @@ export class BaseApp {
 
 
     baseGroup: FolderApi | null
-    projectSettingsGroup: FolderApi | null
-    private readonly _projectResetHeaderTarget: Record<string, any> = {}
 
-    protected getProjectSettingsGroup(expanded = false) {
-        if (this.projectSettingsGroup) {
-            if (expanded) this.projectSettingsGroup.expanded = true;
-            return this.projectSettingsGroup;
-        }
-
-        const folder = this.options.gui.addFolder({
-            title: "Project Settings",
-            expanded,
-        });
-        this.projectSettingsGroup = folder;
-
-        addConfigResetButton({
-            folder,
-            target: this._projectResetHeaderTarget,
-            getDefaults: () => ({}),
-            tooltip: "Сбросить настройки проекта к дефолту",
-            onReset: () => this.options.restoreProjectDefaults(),
-        });
-
-        const dataFolder = folder.addFolder({
-            title: "Data",
-            expanded: false,
-        });
-        dataFolder.addButton({ title: "Удалить данные проекта" }).on("click", () => {
-            this.options.deleteProjectData();
-        });
-        dataFolder.addButton({ title: "Удалить все данные Soulmine" }).on("click", () => {
-            this.options.deleteSiteData();
-        });
-
-        return folder;
-    }
-
-    initGUI() {
+    protected initBaseGUI() {
         if (this.hasEditor) return;
-        this.getProjectSettingsGroup(false);
         if (!this.baseGroup) this.baseGroup = this.options?.gui.addFolder({ title: 'Base', expanded: this.options.hasDebug });
         if (!this.baseGroup) return;
 
         this.baseGroup.addButton({ title: 'resetCamera' }).on('click', (ev) => {
+            if (this.isDevelopmentCameraActive() && this.resetDevelopmentCameraToActor()) return;
             this.targetCamera.zoom = 1;
             this.targetCamera.setRotationFromEuler(new Euler());
 
@@ -666,9 +597,24 @@ export class BaseApp {
             this.options.saveBase();
         });
 
-        this.baseGroup.addInput(this.options.base, 'speed', { label: "s_key_move", min: 0 }).on('change', (ev) => {
-            this.options.saveBase();
-        });
+        if (!this.usesExternalDevelopmentCameraControl()) {
+            const developmentCamera = this.baseGroup.addFolder({
+                title: "Development Camera",
+                expanded: false,
+            });
+            const developmentConfig = this.getDevelopmentCameraConfig();
+            const saveDevelopmentCamera = () => {
+                this.options.base.speed = developmentConfig.speed;
+                this.options.saveBase();
+                this.syncDevelopmentCameraMode();
+            };
+            developmentCamera.addInput(developmentConfig, "enabled", { label: "enabled" }).on("change", saveDevelopmentCamera);
+            developmentCamera.addInput(developmentConfig, "followActor", { label: "follow actor" }).on("change", saveDevelopmentCamera);
+            developmentCamera.addInput(developmentConfig, "captureInput", { label: "camera input" }).on("change", saveDevelopmentCamera);
+            developmentCamera.addInput(developmentConfig, "speed", { label: "speed", min: 0.01, max: 5000, step: 0.01 }).on("change", saveDevelopmentCamera);
+            developmentCamera.addButton({ title: "Focus actor" }).on("click", () => this.focusDevelopmentCameraActor());
+            developmentCamera.addButton({ title: "Reset to actor" }).on("click", () => this.resetDevelopmentCameraToActor());
+        }
 
         const debugDrawFolder = this.baseGroup.addFolder({
             title: "DebugDraw",
@@ -681,6 +627,14 @@ export class BaseApp {
             this.options.saveBase();
         });
         debugDrawFolder.addInput(this.options.base.debugDraw, 'circle_s', { label: "circle_s", min: 0.05, max: 20, step: 0.01 }).on('change', () => {
+            this.options.saveBase();
+        });
+        debugDrawFolder.addInput(this.options.base.debugDraw, 'show_axes', { label: "world axes" }).on('change', () => {
+            this.syncWorldAxes();
+            this.options.saveBase();
+        });
+        debugDrawFolder.addInput(this.options.base.debugDraw, 'axes_size', { label: "axes size", min: 0.01, max: 10000, step: 0.01 }).on('change', () => {
+            this.syncWorldAxes();
             this.options.saveBase();
         });
 
@@ -759,34 +713,12 @@ export class BaseApp {
         this.lights?.initGUI(this.options.gui);
     }
 
-    passPencil: Pass | null = null;
-    acvaEffect: Pass | null = null;
-    mainEffect: Pass | null = null;
-    bloomPass: Pass | null = null;
+    initGUI() { }
+
     outputPass: OutputPass | null = null;
 
-    fpsGraph: FpsGraphBladeApi
-    effectGroup: FolderApi
-
     protected syncEffectPassScales() {
-        if (!this.composer) return;
-
-        const baseWidth = Math.max(1, this.composer.renderTarget1?.width || this.width);
-        const baseHeight = Math.max(1, this.composer.renderTarget1?.height || this.height);
-        const effectOptions = this.options.base as any;
-        const readScale = (value: unknown, fallback = 1) => {
-            const scale = Number(value);
-            return Number.isFinite(scale) ? Math.max(0.15, Math.min(1, scale)) : fallback;
-        };
-
-        const bloomScale = readScale(effectOptions.bloomEffect?.scaleResolution, 0.5);
-        (this.bloomPass as any)?.setSize?.(
-            Math.max(1, Math.floor(baseWidth * bloomScale)),
-            Math.max(1, Math.floor(baseHeight * bloomScale)),
-        );
-        (this.passPencil as any)?.setScaleResolution?.(readScale(effectOptions.pencilEffect?.scaleResolution, 1));
-        (this.acvaEffect as any)?.setScaleResolution?.(readScale(effectOptions.acvaEffect?.scaleResolution, 1));
-        (this.mainEffect as any)?.setScaleResolution?.(readScale(effectOptions.mainEffectScaleResolution, 1));
+        // Shared post-processing passes receive the composer size through Pass.setSize().
     }
 
     protected getRenderQualityConfig() {
@@ -882,195 +814,13 @@ export class BaseApp {
         this.composer.insertPass(pass, outputIndex >= 0 ? outputIndex : this.composer.passes.length);
     }
 
-    addEffect(options = {
-        bloomEffect: {
-            enable: false,
-            strength: 0.5,
-            radius: 0.,
-            threshold: 0,
-            scaleResolution: 0.5,
-        },
-
-        enablePencill: false,
-        pencilEffect: {
-            scaleResolution: 1,
-        },
-        acvaEffect: {
-            enable: false,
-            acvaEffectSampl: 2,
-            scaleResolution: 1,
-        },
-        mainEffect: false,
-        mainEffectScaleResolution: 1,
-    },): FolderApi {
-
-        if (!this.composer) return null
-        this.ensureOutputPass();
-        const effectOptions = options as any;
-        if (!effectOptions.bloomEffect) effectOptions.bloomEffect = {};
-        if (!effectOptions.pencilEffect) effectOptions.pencilEffect = {};
-        if (!effectOptions.acvaEffect) effectOptions.acvaEffect = {};
-        if (!Number.isFinite(Number(effectOptions.bloomEffect.scaleResolution))) effectOptions.bloomEffect.scaleResolution = 0.5;
-        if (!Number.isFinite(Number(effectOptions.pencilEffect.scaleResolution))) effectOptions.pencilEffect.scaleResolution = 1;
-        if (!Number.isFinite(Number(effectOptions.acvaEffect.scaleResolution))) effectOptions.acvaEffect.scaleResolution = 1;
-        if (!Number.isFinite(Number(effectOptions.mainEffectScaleResolution))) effectOptions.mainEffectScaleResolution = 1;
-
-        const applyPencil = (enable) => {
-            if (enable) {
-                this.passPencil = new PencilLinesPass(this.scene, this.width, this.height);
-                //@ts-ignore
-                this.passPencil.camera = this.camera
-                this.addPostProcessingPass(this.passPencil);
-                this.syncEffectPassScales();
-            } else {
-                if (this.passPencil)
-                    this.composer.removePass(this.passPencil)
-                this.passPencil?.dispose();
-                this.passPencil = null;
-            }
-        }
-        const applyAqua = (enable) => {
-            if (enable) {
-                this.acvaEffect = new EffectPass({
-                    sampleCount: options.acvaEffect.acvaEffectSampl,
-                });
-                this.addPostProcessingPass(this.acvaEffect);
-                this.syncEffectPassScales();
-            } else {
-                if (this.acvaEffect)
-                    this.composer.removePass(this.acvaEffect)
-                this.acvaEffect?.dispose();
-                this.acvaEffect = null;
-            }
-        }
-        const applyMain = (enable) => {
-            if (enable) {
-                this.mainEffect = new MainEffectPass();
-                this.addPostProcessingPass(this.mainEffect);
-                this.syncEffectPassScales();
-            } else {
-                if (this.mainEffect)
-                    this.composer.removePass(this.mainEffect)
-                this.mainEffect?.dispose();
-                this.mainEffect = null;
-            }
-        }
-        const applyBloom = (enable) => {
-            if (enable) {
-                if (this.bloomPass) {
-                    //@ts-ignore
-                    this.bloomPass.strength = options.bloomEffect.strength;
-                    //@ts-ignore
-                    this.bloomPass.radius = options.bloomEffect.radius;
-                    //@ts-ignore
-                    this.bloomPass.threshold = options.bloomEffect.threshold;
-                    return
-                }
-                const bloomPass = this.bloomPass = new UnrealBloomPass(new THREE.Vector2(this.width, this.height), 0.5, 0.4, 0.85);
-                bloomPass.strength = options.bloomEffect.strength;
-                bloomPass.radius = options.bloomEffect.radius
-                bloomPass.threshold = options.bloomEffect.threshold;
-                this.addPostProcessingPass(bloomPass);
-                this.syncEffectPassScales();
-            } else {
-                if (this.bloomPass)
-                    this.composer.removePass(this.bloomPass)
-                this.bloomPass?.dispose();
-                this.bloomPass = null;
-            }
-        }
-
-        const effectGroup = this.options.gui.addFolder({ title: 'Effects', expanded: false });
-        const saveAndSync = () => {
-            this.options.saveBase();
-            this.syncEffectPassScales();
-        };
-
-        const bloomFolder = effectGroup.addFolder({ title: "Bloom", expanded: false });
-        bloomFolder.addInput(options.bloomEffect, 'enable', { label: 'enabled' }).on('change', (ev) => {
-            this.options.saveBase();
-            applyBloom(ev.value)
-        });
-        bloomFolder.addInput(options.bloomEffect, 'scaleResolution', { label: 'scale', min: 0.15, max: 1, step: 0.01 }).on('change', saveAndSync);
-        bloomFolder.addInput(options.bloomEffect, 'radius', { min: 0, max: 2, step: 0.0001 }).on('change', () => {
-            saveAndSync();
-            applyBloom(options.bloomEffect.enable)
-        });
-        bloomFolder.addInput(options.bloomEffect, 'strength', { min: 0, max: 2, step: 0.0001 }).on('change', () => {
-            saveAndSync();
-            applyBloom(options.bloomEffect.enable)
-        });
-        bloomFolder.addInput(options.bloomEffect, 'threshold', { min: 0, max: 0.5, step: 0.0001 }).on('change', () => {
-            saveAndSync();
-            applyBloom(options.bloomEffect.enable)
-        });
-
-        effectGroup.addSeparator();
-        const pencilFolder = effectGroup.addFolder({ title: "Pencil", expanded: false });
-        pencilFolder.addInput(options, 'enablePencill', { label: 'enabled' }).on('change', (ev) => {
-            this.options.saveBase();
-            applyPencil(ev.value)
-        });
-        pencilFolder.addInput(effectOptions.pencilEffect, 'scaleResolution', { label: 'scale', min: 0.15, max: 1, step: 0.01 }).on('change', saveAndSync);
-
-        effectGroup.addSeparator();
-        const aquaFolder = effectGroup.addFolder({ title: "Aqua", expanded: false });
-        aquaFolder.addInput(options.acvaEffect, 'enable', { label: "enabled" }).on('change', (ev) => {
-            this.options.saveBase();
-            applyAqua(ev.value);
-        });
-        aquaFolder.addInput(options.acvaEffect, 'scaleResolution', { label: 'scale', min: 0.15, max: 1, step: 0.01 }).on('change', saveAndSync);
-        aquaFolder.addInput(options.acvaEffect, 'acvaEffectSampl', { min: 1, max: 30, step: 1 }).on('change', (ev) => {
-            (this.acvaEffect as EffectPass | null)?.setSampleCount(ev.value);
-            saveAndSync();
-        })
-
-        effectGroup.addSeparator();
-        const mainFolder = effectGroup.addFolder({ title: "Main", expanded: false });
-        mainFolder.addInput(options, 'mainEffect', { label: 'enabled' }).on('change', (ev) => {
-            this.options.saveBase();
-            applyMain(ev.value);
-        });
-        mainFolder.addInput(effectOptions, 'mainEffectScaleResolution', { label: 'scale', min: 0.15, max: 1, step: 0.01 }).on('change', saveAndSync);
-
-
-
-
-        applyBloom(options.bloomEffect.enable);
-        applyAqua(options.acvaEffect.enable);
-        applyPencil(options.enablePencill);
-        applyMain(options.mainEffect);
-        return effectGroup;
-    }
     initGUIEnd() {
-
-        //@ts-ignore
-        this.fpsGraph = this.options.gui.addBlade({
-            view: 'fpsgraph',
-            label: 'fpsgraph',
-            lineCount: 2,
+        this._runtimeTools = new ProjectRuntimeTools(this.options);
+        this._runtimeTools.initGui({
+            title: "Tools",
+            expanded: false,
+            fullscreenTarget: this.div_click,
         });
-
-        // this.options.cubicbezier = this.options.gui.addBlade({
-        //     view: 'cubicbezier',
-        //     value: [0.50, 0.5, 0.5, 0.5],
-        //     // cubic-bezier()
-
-        //     expanded: false,
-        //     label: 'cubicbezier',
-        //     // picker: 'inline',
-        // });
-
-
-        this.options.gui.addButton({ title: "console.log" }).on("click", () => {
-            console.log(this.options.getSaves());
-            navigator.clipboard.writeText(this.options.getSaves())
-        })
-        this.options.gui.addButton({ title: "full_screen" }).on('click', (ev) => {
-            fullScreen();
-            this.onWindowResize();
-        });
-
     }
 
 
@@ -1080,7 +830,8 @@ export class BaseApp {
         // Camera persistence is deliberately polled here because the free camera can
         // move through OrbitControls, keyboard input, or external camera sync. The
         // comparison is allocation-free; storage is touched only after motion stops.
-        if (!this.options.hasDebug || this.options.gui.hidden || !this.options.gui.expanded) {
+        if ((!this.options.hasDebug || this.options.gui.hidden || !this.options.gui.expanded)
+            && !this.isDevelopmentCameraActive()) {
             this.flushPendingCameraSave();
             return;
         }
@@ -1237,6 +988,82 @@ export class BaseApp {
         // this.plane?.rotation.setFromVector3(this.options.dRot);
     }
 
+    protected usesExternalDevelopmentCameraControl() { return false; }
+
+    protected getDevelopmentCameraAnchor(_out: Vector3) { return false; }
+
+    protected getDevelopmentCameraResetDistance() { return 10; }
+
+    protected onDevelopmentCameraInputCaptureChange(_captured: boolean) { }
+
+    protected getDevelopmentCameraConfig(): DevelopmentCameraConfig {
+        return this.options.base.developmentCamera as DevelopmentCameraConfig;
+    }
+
+    protected isDevelopmentCameraActive() {
+        return this.getDevelopmentCameraConfig().enabled === true;
+    }
+
+    private syncDevelopmentCameraMode() {
+        if (this.usesExternalDevelopmentCameraControl()) return;
+        const config = this.getDevelopmentCameraConfig();
+        this._developmentCamera.setMode(
+            config.enabled,
+            config.captureInput,
+            this._developmentActor,
+            this.camera,
+            this.keyboard.controls?.target ?? null,
+        );
+        this.keyboard.controlEnabled = config.enabled && config.captureInput;
+        if (config.enabled) this.keyboard.setCamera(this.camera);
+    }
+
+    private updateDevelopmentCamera() {
+        if (this.usesExternalDevelopmentCameraControl()) return;
+        this.syncDevelopmentCameraMode();
+        const config = this.getDevelopmentCameraConfig();
+        if (!config.enabled) return;
+        this._developmentCamera.updateFollow(
+            this.camera,
+            this.keyboard.controls?.target ?? null,
+            this._developmentActor,
+            config.followActor,
+        );
+    }
+
+    private focusDevelopmentCameraActor() {
+        this.keyboard.setCamera(this.camera);
+        const focused = this._developmentCamera.focusActor(
+            this.keyboard.controls?.target ?? null,
+            this._developmentActor,
+        );
+        if (focused) {
+            this.keyboard.controls?.update();
+            this.keyboard.controls?.rememberOrbitState(this.camera);
+        }
+        return focused;
+    }
+
+    private resetDevelopmentCameraToActor() {
+        this.keyboard.setCamera(this.camera);
+        const reset = this._developmentCamera.resetToActor(
+            this.camera,
+            this.keyboard.controls?.target ?? null,
+            this._developmentActor,
+        );
+        if (reset) {
+            this.keyboard.controls?.update();
+            this.keyboard.controls?.rememberOrbitState(this.camera);
+        }
+        return reset;
+    }
+
+    private syncWorldAxes() {
+        const debugDraw = this.options.base.debugDraw;
+        this._worldAxes.visible = debugDraw.show_axes === true;
+        this._worldAxes.scale.setScalar(Math.max(0.01, Number(debugDraw.axes_size) || 5));
+    }
+
     checkIntersect(): boolean { return false; }
     _checkMakeTransform() {
         try {
@@ -1264,7 +1091,9 @@ export class BaseApp {
         this.options.setDebugMode(this.options.gui?.expanded ?? !this.options.hasDebug);
 
         this.secondView?.render();
+        this.updateDevelopmentCamera();
         this.keyboard?.update(this.camera, this.delta);
+        this.syncWorldAxes();
 
         this.saveCamera();
         if (this.composer) {
@@ -1316,9 +1145,9 @@ export class BaseApp {
             } else {
                 this.delta = this.timer.getDelta();
             }
-            this.fpsGraph?.begin?.();
+            this._runtimeTools?.beginFrame(this.delta);
             this.draw(hasAnimationElapsed ? animationElapsed : this.timer.elapsedTime, skipAnimation)
-            this.fpsGraph?.end?.();
+            this._runtimeTools?.endFrame();
         }
     }
 }

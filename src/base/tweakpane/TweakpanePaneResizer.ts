@@ -1,5 +1,7 @@
 import { Pane } from "tweakpane";
 
+import "./TweakpanePaneResizer.scss";
+
 type TweakpanePaneResizerConfig = {
     initialWidth?: number | null;
     onWidthChange?: (width: number) => void;
@@ -17,8 +19,12 @@ const DEFAULT_WIDTH = 420;
 const MIN_WIDTH = 320;
 const VIEWPORT_MARGIN = 16;
 
+const ATTACHED_RESIZERS = new WeakMap<HTMLElement, TweakpanePaneResizer>();
+let rootWidthOwner: HTMLElement | null = null;
+
 function getPaneWrapper(pane: Pane) {
-    const wrapper = pane.element?.parentElement;
+    const root = pane.element;
+    const wrapper = root?.closest?.(".tp-dfwv") ?? root?.parentElement;
     return wrapper instanceof HTMLElement ? wrapper : null;
 }
 
@@ -40,6 +46,8 @@ export function attachTweakpanePaneResizer(
         return { dispose: () => { } };
     }
 
+    ATTACHED_RESIZERS.get(wrapper)?.dispose();
+
     const handle = document.createElement("div");
     handle.className = HANDLE_CLASS;
     handle.tabIndex = 0;
@@ -50,7 +58,8 @@ export function attachTweakpanePaneResizer(
     let dragPointerId: number | null = null;
     let startX = 0;
     let startWidth = 0;
-    const initialWidth = config.initialWidth ?? wrapper.getBoundingClientRect().width;
+    let disposed = false;
+    const initialWidth = config.initialWidth ?? DEFAULT_WIDTH;
     let preferredWidth = initialWidth || DEFAULT_WIDTH;
     let currentWidth = clampWidth(preferredWidth);
 
@@ -59,6 +68,7 @@ export function attachTweakpanePaneResizer(
         currentWidth = clampWidth(preferredWidth);
         wrapper.style.setProperty(WIDTH_VAR, `${currentWidth}px`);
         document.documentElement.style.setProperty(WIDTH_VAR, `${currentWidth}px`);
+        rootWidthOwner = wrapper;
         handle.setAttribute("aria-valuenow", String(currentWidth));
         handle.setAttribute("aria-valuemin", String(MIN_WIDTH));
         handle.setAttribute("aria-valuemax", String(getViewportMaxWidth()));
@@ -99,7 +109,7 @@ export function attachTweakpanePaneResizer(
     function onPointerMove(event: PointerEvent) {
         if (dragPointerId !== event.pointerId) return;
 
-        applyWidth(startWidth + startX - event.clientX, true);
+        applyWidth(startWidth + startX - event.clientX);
         event.preventDefault();
         event.stopPropagation();
     }
@@ -138,8 +148,10 @@ export function attachTweakpanePaneResizer(
     handle.addEventListener("keydown", onKeyDown);
     window.addEventListener("resize", onWindowResize);
 
-    return {
+    const resizer = {
         dispose: () => {
+            if (disposed) return;
+            disposed = true;
             stopDrag();
             window.removeEventListener("resize", onWindowResize);
             handle.removeEventListener("pointerdown", onPointerDown);
@@ -149,7 +161,15 @@ export function attachTweakpanePaneResizer(
             wrapper.classList.remove(RESIZING_CLASS);
             document.body.classList.remove(RESIZING_CLASS);
             wrapper.style.removeProperty(WIDTH_VAR);
-            document.documentElement.style.removeProperty(WIDTH_VAR);
+            if (rootWidthOwner === wrapper) {
+                rootWidthOwner = null;
+                document.documentElement.style.removeProperty(WIDTH_VAR);
+            }
+            if (ATTACHED_RESIZERS.get(wrapper) === resizer) {
+                ATTACHED_RESIZERS.delete(wrapper);
+            }
         },
     };
+    ATTACHED_RESIZERS.set(wrapper, resizer);
+    return resizer;
 }

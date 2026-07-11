@@ -9,6 +9,7 @@ import {
     DebugLegendItem,
     getVisibleDebugLegendItems,
     MonitorListItem,
+    refreshTweakpaneBindings,
     resetConfigInPlace,
 } from "./TweakpaneTools";
 
@@ -340,7 +341,7 @@ export function addConfigSectionBlade({
                 const defaults = reset.getDefaults();
                 resetConfigInPlace(reset.target, defaults);
                 reset.onReset?.(defaults);
-                (folder as any)?.refresh?.();
+                refreshTweakpaneBindings(folder);
                 debugScope?.sync();
                 syncSectionView();
             },

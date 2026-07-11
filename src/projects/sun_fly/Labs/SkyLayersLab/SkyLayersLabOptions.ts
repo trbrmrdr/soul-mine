@@ -7,6 +7,7 @@ export default class SkyLayersLabOptions extends BaseOptions {
     static name_versiones = "cloud field sky lab 0.2";
     static mainKey = "Sun-Flye-SkyLayersLab";
     static projectDefaultsLoader = () => require('./../../saves/lab_sky.json');
+    static projectSettingsFilePath = "src/projects/sun_fly/saves/lab_sky.json";
     static _inited = false;
 
     static base: any = {
@@ -35,18 +36,6 @@ export default class SkyLayersLabOptions extends BaseOptions {
         dRot: new Vector3(),
         opacity: 0,
         helperBox: false,
-        bloomEffect: {
-            enable: false,
-            strength: 0,
-            radius: 0,
-            threshold: 0,
-        },
-        enablePencill: false,
-        acvaEffect: {
-            enable: false,
-            acvaEffectSampl: 1,
-        },
-        mainEffect: false,
         scaleResolution: 0.5,
     };
 

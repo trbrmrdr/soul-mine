@@ -107,7 +107,7 @@ export const CLOUD_FIELD_SKY_TIME_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "experimental sky / timeline enabled",
-        desc: "Experimental sky разрешает новый фон внутри CloudField screen-pass. Timeline enabled вычисляет солнечную дугу; при OFF ручные sun elevation/azimuth продолжают работать точно как раньше.",
+        desc: "Experimental sky разрешает новый фон внутри CloudField screen-pass. Timeline enabled вычисляет солнечную дугу; при OFF zenith max/apex azimuth из Solar path работают как ручная позиция солнца.",
     },
     {
         name: "hour / play / cycle sec",
@@ -115,7 +115,7 @@ export const CLOUD_FIELD_SKY_TIME_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "sunrise / sunset",
-        desc: "Hours задают границы дневной дуги, azimuth — направления восхода и заката. Ручная позиция солнца в Light / color остаётся художественной верхней точкой пути.",
+        desc: "Hours задают границы дня, azimuth — независимые направления восхода и заката. Между ними проходит непрерывный Hermite spline через художественную верхнюю точку sun elevation/azimuth; направления не обязаны быть противоположными.",
     },
     {
         name: "twilight width / monitors",
@@ -123,7 +123,22 @@ export const CLOUD_FIELD_SKY_TIME_INFO: ConfigDescriptionItem[] = [
     },
 ];
 
-export const CLOUD_FIELD_SKY_INFO: ConfigDescriptionItem[] = [
+export const CLOUD_FIELD_SKY_PATH_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "sunrise / sunset hour",
+        desc: "Задают моменты пересечения горизонта. Между ними elevation = sin(day_t × PI) × zenith_max, поэтому подъём и закат остаются плавными при любой длине дня.",
+    },
+    {
+        name: "zenith max / apex azimuth",
+        desc: "Zenith max — верхняя предельная высота солнца над горизонтом. Apex azimuth — направление этой верхней точки; при timeline OFF те же значения задают ручную позицию солнца.",
+    },
+    {
+        name: "sunrise / sunset azimuth",
+        desc: "Независимые направления восхода и заката соединяются через apex непрерывным Hermite spline и не обязаны находиться на противоположных сторонах.",
+    },
+];
+
+export const CLOUD_FIELD_SKY_TRANSITION_INFO: ConfigDescriptionItem[] = [
     {
         name: "transition source / day → night mix",
         desc: "Manual даёт прямой тестовый бегунок: 0 — день, 1 — ночь. Timeline берёт night factor из SkyTimeState. Это устраняет скрытую зависимость ночи от текущей позиции солнца.",
@@ -133,31 +148,52 @@ export const CLOUD_FIELD_SKY_INFO: ConfigDescriptionItem[] = [
         desc: "Sky enabled управляет только цветным фоном. Night background разрешает его ночную часть; при OFF в ночь остаётся исходный background, но звёзды, сияние и отдельное солнце продолжают работать.",
     },
     {
-        name: "day / night colors",
-        desc: "Day zenith/horizon, sunset и night zenith/horizon задают отдельные палитры. Эффект применяется до cloud composite и не меняет density, coverage или форму туч.",
+        name: "safe fallback",
+        desc: "При experimental sky OFF дополнительные shader-функции не вызываются, результат CloudField совпадает со стабильным cloud-only composite. Старый Components/SkyBox не используется и не изменяется.",
+    },
+];
+
+export const CLOUD_FIELD_SKY_DAY_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "day zenith / horizon",
+        desc: "Задают верхний и нижний цвет дневного градиента. Эффект применяется до cloud composite и не меняет density, coverage, шум или форму туч.",
+    },
+    {
+        name: "sunset / sunset strength",
+        desc: "Sunset color подмешивается в узкую полосу горизонта через twilight_factor; strength задаёт максимальную долю этого цвета во время восхода и заката.",
+    },
+];
+
+export const CLOUD_FIELD_SKY_NIGHT_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "night zenith / horizon",
+        desc: "Отдельная ночная палитра смешивается с дневной через day_night_mix или timeline night_factor и не изменяет параметры самих облаков.",
     },
     {
         name: "stars",
-        desc: "Четыре процедурных слоя появляются по night mix. Intensity задаёт яркость, density — вероятность точек, twinkle — временную модуляцию, star scale — размер звёздной сетки.",
+        desc: "Четыре процедурных слоя запускаются только когда night_factor > 0.001. Intensity задаёт яркость, density — вероятность точек, twinkle — временную модуляцию, star scale — размер звёздной сетки.",
     },
+];
+
+export const CLOUD_FIELD_SKY_SUN_INFO: ConfigDescriptionItem[] = [
     {
         name: "sun / intensity / size / glow",
-        desc: "Солнце — отдельный бесшовный world-direction эффект CloudField composite. Оно видно даже при sky enabled OFF, движется ручными sun elevation/azimuth или timeline и естественно закрывается тучами.",
+        desc: "Солнце — отдельный world-direction эффект CloudField composite. Timeline использует ту же direction для диска и освещения туч; при выходе за камеру или под горизонт расчёт диска пропускается.",
     },
     {
-        name: "safe fallback",
-        desc: "При experimental sky OFF дополнительные shader-функции не вызываются, результат CloudField совпадает с текущим стабильным cloud-only composite. Старый Components/SkyBox не используется и не изменяется.",
+        name: "cloud occlusion",
+        desc: "Только возле видимого диска берутся четыре соседних alpha-sample низкоразрешённых туч. Они сглаживают границу перекрытия солнца, не размывая cloud render и не создавая новый render target.",
     },
 ];
 
 export const CLOUD_FIELD_AURORA_INFO: ConfigDescriptionItem[] = [
     {
         name: "enabled / quality",
-        desc: "Сияние построено как один непрерывный macro-sheet на сфере. Low/medium/high используют 1/2/3 близких detail-sample одного силуэта, поэтому quality не создаёт параллельные повторяющиеся ленты. Оно смешивается до туч и гасится их alpha.",
+        desc: "Сияние построено как один непрерывный macro-sheet на сфере. Low/medium/high добавляют 1/2/3 уровня broad/medium/fine продольных прожилок внутри одного силуэта и не создают параллельные повторяющиеся ленты.",
     },
     {
         name: "intensity / speed / scale",
-        desc: "Intensity управляет энергией, speed — скоростью tri-noise. Scale теперь работает как world-масштаб исходного shader: меньшее значение даёт более крупные занавеси на всём верхнем полушарии. При OFF тяжёлый loop пропускается.",
+        desc: "Intensity управляет энергией, speed — скоростью tri-noise. Scale работает как world-масштаб: меньшее значение даёт более крупную занавесь. В день, вне вертикальной области sheet или при OFF дорогие detail-вычисления пропускаются.",
     },
     {
         name: "color A / B",
@@ -339,8 +375,8 @@ export const CLOUD_FIELD_LIGHT_INFO: ConfigDescriptionItem[] = [
         desc: "Fog смешивает тучи с background вдали, depth bias сдвигает остановку raymarch перед scene depth, dither распределяет low-step banding стабильной noise-текстурой.",
     },
     {
-        name: "sun elevation / azimuth / glow / flare",
-        desc: "Elevation и azimuth строят world-направление солнца; glow и flare управляют художественной солнечной энергией, не геометрией cloud slab.",
+        name: "sun glow / flare",
+        desc: "Управляют художественной солнечной энергией в освещении облаков. Положение и верхняя точка вынесены в SkyTimeState / Solar path и здесь больше не дублируются.",
     },
     {
         name: "shadow / cloud / sun color",

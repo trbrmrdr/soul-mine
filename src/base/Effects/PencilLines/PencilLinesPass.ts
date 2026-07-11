@@ -8,7 +8,12 @@ import {
   WebGLRenderTarget,
 } from 'three'
 import { PencilLinesShader } from './PencilLinesShader'
-// import type { Engine } from '../engine/Engine'
+import { PencilConfig } from './PencilConfig'
+
+export type PencilRuntime = {
+  resolution: string
+  renderMs: number
+}
 
 export class PencilLinesPass extends Pass {
   fsQuad: FullScreenQuad
@@ -17,23 +22,23 @@ export class PencilLinesPass extends Pass {
 
   surfaceBuffer: WebGLRenderTarget
 
-  camera: Camera = null
   scene: Scene
+  readonly runtime: PencilRuntime = { resolution: '1 × 1', renderMs: 0 }
   private _baseWidth = 1
   private _baseHeight = 1
   private _scaleResolution = 1
-  constructor(scene: Scene, width: number, height: number, near = 0.01, far = 10000) {
+  constructor(scene: Scene, private readonly _getCamera: () => Camera, config: PencilConfig) {
     super()
     this.scene = scene
 
     this.fsQuad = new FullScreenQuad()
-    this.material = new PencilLinesShader(width, height)
+    this.material = new PencilLinesShader(1, 1)
 
     this.fsQuad.material = this.material
 
     const surfaceBuffer = new WebGLRenderTarget(
-      width,
-      height
+      1,
+      1
     )
     surfaceBuffer.texture.format = RGBAFormat
     surfaceBuffer.texture.type = HalfFloatType
@@ -45,8 +50,7 @@ export class PencilLinesPass extends Pass {
 
     this.normalMaterial = new MeshNormalMaterial()
 
-    this.material.uniforms.uCameraNear.value = near
-    this.material.uniforms.uCameraFar.value = far
+    this.setConfig(config)
   }
 
   render(
@@ -54,15 +58,20 @@ export class PencilLinesPass extends Pass {
     writeBuffer: WebGLRenderTarget,
     readBuffer: WebGLRenderTarget
   ) {
+    const startedAt = performance.now()
     const depthBuffer = writeBuffer.depthBuffer
     writeBuffer.depthBuffer = false
 
     renderer.setRenderTarget(this.surfaceBuffer)
     const overrideMaterialValue = this.scene.overrideMaterial
+    const backgroundValue = this.scene.background
 
     this.scene.overrideMaterial = this.normalMaterial
-    renderer.render(this.scene, this.camera)
+    this.scene.background = null
+    renderer.clear()
+    renderer.render(this.scene, this._getCamera())
     this.scene.overrideMaterial = overrideMaterialValue
+    this.scene.background = backgroundValue
 
     this.material.uniforms.uDiffuse.value = readBuffer.texture
     this.material.uniforms.uDepthBuffer.value = readBuffer.depthTexture
@@ -78,6 +87,7 @@ export class PencilLinesPass extends Pass {
     }
 
     writeBuffer.depthBuffer = depthBuffer
+    this.runtime.renderMs = performance.now() - startedAt
   }
 
   dispose() {
@@ -91,6 +101,18 @@ export class PencilLinesPass extends Pass {
     this._applyScaledSize()
   }
 
+  setConfig(config: PencilConfig) {
+    this.enabled = config.enabled
+    this.material.uniforms.uLineColor.value.set(config.lineColor)
+    this.material.uniforms.uLineOpacity.value = config.lineOpacity
+    this.material.uniforms.uEdgeLow.value = config.edgeLow
+    this.material.uniforms.uEdgeHigh.value = config.edgeHigh
+    this.material.uniforms.uDiffuseWeight.value = config.diffuseWeight
+    this.material.uniforms.uNormalWeight.value = config.normalWeight
+    this.material.uniforms.uNoiseStrength.value = config.noiseStrength
+    this.setScaleResolution(config.resolutionScale)
+  }
+
   setSize(width: number, height: number) {
     this._baseWidth = Math.max(1, Math.floor(width))
     this._baseHeight = Math.max(1, Math.floor(height))
@@ -102,5 +124,6 @@ export class PencilLinesPass extends Pass {
     const height = Math.max(1, Math.floor(this._baseHeight * this._scaleResolution))
     this.surfaceBuffer.setSize(width, height)
     this.material.setSize(width, height)
+    this.runtime.resolution = `${width} × ${height}`
   }
 }

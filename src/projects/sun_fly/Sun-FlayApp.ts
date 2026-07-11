@@ -15,7 +15,6 @@ import { TabApi } from 'tweakpane';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
 import { Pass } from 'three/examples/jsm/postprocessing/Pass';
 
-import { MainEffectPass } from '../../base/Effects/MainEffect/MainEffectPass';
 import { MorphMesh } from './Components/MorphMesh/MorphMesh';
 import { SkyBox } from './Components/SkyBox';
 import { CloudField } from './Components/CloudField/CloudField';
@@ -33,10 +32,12 @@ import { WorldField } from './Components/WorldField/WorldField';
 import { WorldFieldDebugView } from './Components/WorldField/WorldFieldDebugView';
 import { initChunkControlPanel } from './Components/WorldField/ChunkGuiCoordinator';
 import { WorldVisualLab } from './Components/WorldVisualLab/WorldVisualLab';
+import { HeroSpirit } from './Components/HeroSpirit/HeroSpirit';
 import { FieldDebugSystem } from './Physics/FieldDebugSystem';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass';
 import { fullScreen } from '../../helper/WebFunc';
 import { SunFlyXRBridge, SunFlyXRFrameInput } from './XR/SunFlyXRBridge';
+import { PostEffectsController } from '../../base/Effects/PostEffectsController';
 
 
 export default class SunFlyApp extends BaseApp {
@@ -46,6 +47,7 @@ export default class SunFlyApp extends BaseApp {
 	private _xrPrevHeroCameraEnable: boolean | null = null;
 	private _cloudScreenPass: CloudScreenPass | null = null;
 	private _cloudComposerScale: number | null = null;
+	private _postEffects: PostEffectsController | null = null;
 
 	_make_object = () => {
 		this.worldField = new WorldField();
@@ -53,6 +55,7 @@ export default class SunFlyApp extends BaseApp {
 			this.morph_mesh = new MorphMesh(this.worldField),
 			this.worldFieldDebug = new WorldFieldDebugView(this.worldField),
 			this.hero = createHeroByCharacter(),
+			this.heroSpirit = new HeroSpirit(),
 			this.fieldDebug = new FieldDebugSystem(
 				this.worldField,
 				() => this.hero?.getFieldProfile() ?? null,
@@ -74,6 +77,7 @@ export default class SunFlyApp extends BaseApp {
 	particle: Particle | null;
 	particle2: Particle | null;
 	hero: Hero | null;
+	heroSpirit: HeroSpirit | null;
 	skyBox: SkyBox | null;
 	cloudField: CloudField | null;
 	grass: Grass | null;
@@ -108,15 +112,19 @@ export default class SunFlyApp extends BaseApp {
 		// this.renderer.sortObjects= false;
 		this.composer = new EffectComposer(this.webGLRenderer);
 		this.randerPass = new RenderPass(this.scene, this.targetCamera);
-		this.composer.addPass(this.randerPass);
-		this.ensureOutputPass();
-		this._xrBridge = new SunFlyXRBridge({
+			this.composer.addPass(this.randerPass);
+			this.ensureOutputPass();
+			this._postEffects = new PostEffectsController(
+				this.scene,
+				() => this.targetCamera,
+				this.options,
+			);
+			this._xrBridge = new SunFlyXRBridge({
 			renderer: this.webGLRenderer,
 			scene: this.scene,
 			camera: this.perspectCamera,
 			buttonParent: this.div_click,
 		});
-		this.groupHelpers.add(new THREE.AxesHelper(400));
 		this.groupHelpers.add(new THREE.GridHelper(400));
 		this.groupHelpers.visible = false;
 		this.scene.add(this.groupHelpers);
@@ -130,6 +138,7 @@ export default class SunFlyApp extends BaseApp {
 			this.fieldDebug && this.mainGroup.add(this.fieldDebug);
 			this.hero && (this.hero as any).setRenderer?.(this.webGLRenderer);
 			this.hero && this.mainGroup.add(this.hero.init(this.mainGroup, this.canvas, this.perspectCamera));
+			this.heroSpirit && this.mainGroup.add(this.heroSpirit);
 			this.skyBox && this.mainGroup.add(this.skyBox);
 			this.cloudField && this.mainGroup.add(this.cloudField);
 			this.grass && this.mainGroup.add(this.grass.initWeed(mainChunkSize));
@@ -402,8 +411,10 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	override dispose() {
-		this._syncXrHeroCameraMode(false);
-		if (this._cloudScreenPass) {
+			this._syncXrHeroCameraMode(false);
+			this._postEffects?.dispose();
+			this._postEffects = null;
+			if (this._cloudScreenPass) {
 			this.composer?.removePass?.(this._cloudScreenPass);
 			this._cloudScreenPass.dispose();
 			this._cloudScreenPass = null;
@@ -412,6 +423,7 @@ export default class SunFlyApp extends BaseApp {
 		this._xrBridge?.dispose();
 		this._xrBridge = null;
 		this.hero?.dispose?.();
+		this.heroSpirit?.dispose?.();
 		this.morph_mesh?.dispose?.();
 		this.worldFieldDebug?.dispose?.();
 		this.fieldDebug?.dispose?.();
@@ -428,6 +440,7 @@ export default class SunFlyApp extends BaseApp {
 		CloudField.guiFolder = null;
 		Grass.guiFolder = null;
 		WorldVisualLab.guiFolder = null;
+		HeroSpirit.guiFolder = null;
 		WorldField.guiFolder = null;
 		options._inited = false;
 
@@ -440,8 +453,6 @@ export default class SunFlyApp extends BaseApp {
 
 
 	override initGUI() {
-		super.initGUI();
-
 		this._initLabsGUI();
 
 		// this.secondView = new SecondView(this.scene, this.orthographicCamera, this.canvas.parentElement)
@@ -449,6 +460,7 @@ export default class SunFlyApp extends BaseApp {
 		// 	this.secondView?.onWindowResize();
 		// });
 		this.hero?.initGUI()
+		this.heroSpirit?.initGUI()
 		this.skyBox?.initGUI()
 		this.cloudField?.initGUI()
 
@@ -478,8 +490,10 @@ export default class SunFlyApp extends BaseApp {
 		this.worldVisualLab?.initGUI();
 		//###########################
 
-		//@ts-ignore
-		const effectGroup = this.addEffect(this.options.base);
+			if (this.composer && this.outputPass && this._postEffects) {
+				this._postEffects.attach(this.composer, this.randerPass, this.outputPass);
+				this._postEffects.initGUI();
+			}
 		// effectGroup.addInput(options.base, 'iterFbn', { min: 0, max: 12, step: 1 }).on('change', (ev) => {
 		// 	this.options.saveBase();
 		// })
@@ -495,7 +509,6 @@ export default class SunFlyApp extends BaseApp {
 		// 	this.options.saveBase();
 		// })
 
-		this.initGUIEnd()
 	}
 
 	private _initLabsGUI() {
@@ -603,6 +616,8 @@ export default class SunFlyApp extends BaseApp {
 
 		super.saveCamera()
 	}
+
+	protected override usesExternalDevelopmentCameraControl() { return true; }
 
 	private _syncXrHeroCameraMode(active: boolean) {
 		if (!this.hero) return;
@@ -741,6 +756,13 @@ export default class SunFlyApp extends BaseApp {
 			this.morph_mesh,
 			this.hero?.posHero ?? null,
 			this.hero?.getSkyMotionVelocity?.() ?? null,
+		);
+
+		this.heroSpirit?.update(
+			this.webGLRenderer,
+			frameDelta,
+			frameElapsed,
+			this.hero,
 		);
 
 		// Для травы передаём стабильные world-данные героя:

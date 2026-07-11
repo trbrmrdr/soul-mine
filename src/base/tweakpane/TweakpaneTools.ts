@@ -7,6 +7,16 @@ import {
     curveFromUnknown,
 } from "./MotionCurve";
 
+const registeredTweakpanePanes = new Set<Pane>();
+
+export function registerTweakpanePane(pane: Pane) {
+    registeredTweakpanePanes.add(pane);
+}
+
+export function unregisterTweakpanePane(pane: Pane | null | undefined) {
+    if (pane) registeredTweakpanePanes.delete(pane);
+}
+
 export type Curve4Like = Curve4;
 
 export type CustomBezierControl = {
@@ -540,6 +550,26 @@ function ensureDescModuleStyle() {
 function getFolderRootElement(folder: FolderApi) {
     const rootEl = folder.element;
     return rootEl instanceof HTMLElement ? rootEl : null;
+}
+
+export function refreshTweakpaneBindings(folder: FolderApi) {
+    const folderElement = getFolderRootElement(folder);
+    for (const pane of registeredTweakpanePanes) {
+        if (pane === folder || (folderElement && pane.element.contains(folderElement))) {
+            pane.refresh();
+            break;
+        }
+    }
+
+    // Tweakpane 3 can leave the active nested text editor stale after Pane.refresh().
+    // Refresh each public binding as well, including isolated/test folders.
+    const refreshChildren = (container: any) => {
+        (container?.children ?? []).forEach((child: any) => {
+            child?.refresh?.();
+            if (child?.children) refreshChildren(child);
+        });
+    };
+    refreshChildren(folder);
 }
 
 function getFolderHeaderButton(folder: FolderApi) {
@@ -1213,6 +1243,40 @@ function isResettableObject(value: any) {
         && typeof value.clone !== "function";
 }
 
+function resetConfigValueInPlace(currentValue: any, nextValue: any): any {
+    if (Array.isArray(nextValue)) {
+        if (!Array.isArray(currentValue)) return cloneConfigValue(nextValue);
+        for (let index = 0; index < nextValue.length; index += 1) {
+            currentValue[index] = resetConfigValueInPlace(currentValue[index], nextValue[index]);
+        }
+        currentValue.length = nextValue.length;
+        return currentValue;
+    }
+
+    if (isResettableObject(nextValue)) {
+        if (!isResettableObject(currentValue)) return cloneConfigValue(nextValue);
+        resetConfigInPlace(currentValue, nextValue);
+        return currentValue;
+    }
+
+    if (
+        currentValue != null
+        && nextValue != null
+        && typeof currentValue === "object"
+        && typeof nextValue === "object"
+        && typeof currentValue.copy === "function"
+    ) {
+        try {
+            currentValue.copy(nextValue);
+            return currentValue;
+        } catch (_) {
+            // Fall through to a cloned replacement for non-compatible objects.
+        }
+    }
+
+    return cloneConfigValue(nextValue);
+}
+
 function cloneConfigValue(value: any): any {
     if (Array.isArray(value)) {
         return value.map((item) => cloneConfigValue(item));
@@ -1236,13 +1300,7 @@ function cloneConfigValue(value: any): any {
 
 export function resetConfigInPlace(target: Record<string, any>, defaults: Record<string, any>) {
     Object.keys(defaults).forEach((key) => {
-        const nextValue = defaults[key];
-        const currentValue = target[key];
-        if (isResettableObject(nextValue) && isResettableObject(currentValue)) {
-            resetConfigInPlace(currentValue, nextValue);
-            return;
-        }
-        target[key] = cloneConfigValue(nextValue);
+        target[key] = resetConfigValueInPlace(target[key], defaults[key]);
     });
 }
 
@@ -1357,19 +1415,18 @@ export function addConfigResetButton({
     toggleEl.title = tooltip;
     toggleEl.setAttribute("aria-label", tooltip);
 
-    const refreshFolder = () => {
-        try {
-            (folder as any)?.refresh?.();
-        } catch (_) {
-            // noop
-        }
-    };
-
     const reset = () => {
+        // The header button prevents its mousedown default so it does not fold the
+        // folder. Commit and release any focused number/text editor explicitly;
+        // otherwise Tweakpane can repaint the old editor value after the reset.
+        const activeElement = document.activeElement;
+        if (activeElement instanceof HTMLElement && activeElement !== toggleEl) {
+            activeElement.blur();
+        }
         const defaults = getDefaults();
         resetConfigInPlace(target, defaults);
         onReset?.(defaults);
-        refreshFolder();
+        refreshTweakpaneBindings(folder);
         syncAllDebugHierarchyNodes();
     };
 

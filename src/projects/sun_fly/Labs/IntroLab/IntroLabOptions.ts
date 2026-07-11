@@ -6,6 +6,7 @@ import { plugins } from "../../../../../libs-extend/plugin-essentials-main/src";
 export default class IntroLabOptions extends BaseOptions {
     static name_versiones = "intro lab 0.1";
     static mainKey = "Sun-Flye-IntroLab";
+    static projectSettingsFilePath = "src/projects/sun_fly/saves/lab_intro.json";
     static _inited = false;
 
     static base: any = {
@@ -34,18 +35,6 @@ export default class IntroLabOptions extends BaseOptions {
         dRot: new Vector3(),
         opacity: 0,
         helperBox: false,
-        bloomEffect: {
-            enable: false,
-            strength: 0,
-            radius: 0,
-            threshold: 0,
-        },
-        enablePencill: false,
-        acvaEffect: {
-            enable: false,
-            acvaEffectSampl: 1,
-        },
-        mainEffect: false,
         scaleResolution: 0.5,
     };
 

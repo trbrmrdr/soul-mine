@@ -51,7 +51,11 @@ import {
     CLOUD_FIELD_ROOT_INFO,
     CLOUD_FIELD_SCREEN_MONITORS,
     CLOUD_FIELD_SHAPE_INFO,
-    CLOUD_FIELD_SKY_INFO,
+    CLOUD_FIELD_SKY_DAY_INFO,
+    CLOUD_FIELD_SKY_NIGHT_INFO,
+    CLOUD_FIELD_SKY_SUN_INFO,
+    CLOUD_FIELD_SKY_TRANSITION_INFO,
+    CLOUD_FIELD_SKY_PATH_INFO,
     CLOUD_FIELD_SKY_TIME_INFO,
     CLOUD_FIELD_AURORA_INFO,
     CLOUD_FIELD_STATE_INFO,
@@ -121,8 +125,6 @@ const CLOUD_SCREEN_LIGHT_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "screen_fog",
     "screen_depth_bias",
     "screen_dither_strength",
-    "screen_sun_elevation",
-    "screen_sun_azimuth",
     "screen_sun_glow",
     "screen_sun_flare",
     "color_low",
@@ -850,6 +852,31 @@ export class CloudField extends Group {
             max: 1200,
             step: 1,
         }).on("change", onSkyChange));
+        addConfigSectionBlade({
+            folder: skyTimeFolder,
+            title: "Solar path",
+            accent: CLOUD_FIELD_GUI.accent,
+            info: { items: CLOUD_FIELD_SKY_PATH_INFO },
+            reset: {
+                target: this.config.sky_time as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const defaults = createCloudFieldSkyTimeConfig();
+                    return {
+                        sunrise_hour: defaults.sunrise_hour,
+                        sunset_hour: defaults.sunset_hour,
+                        sunrise_azimuth: defaults.sunrise_azimuth,
+                        sunset_azimuth: defaults.sunset_azimuth,
+                    };
+                },
+                tooltip: "Reset solar path",
+                onReset: () => {
+                    const defaults = createCloudFieldConfig();
+                    this.config.screen_sun_elevation = defaults.screen_sun_elevation;
+                    this.config.screen_sun_azimuth = defaults.screen_sun_azimuth;
+                    onSkyChange();
+                },
+            },
+        });
         skyGuiItems.push(skyTimeFolder.addInput(this.config.sky_time, "sunrise_hour", {
             label: "sunrise hour",
             min: 0,
@@ -870,6 +897,18 @@ export class CloudField extends Group {
         }).on("change", onSkyChange));
         skyGuiItems.push(skyTimeFolder.addInput(this.config.sky_time, "sunset_azimuth", {
             label: "sunset azim",
+            min: -180,
+            max: 180,
+            step: 0.1,
+        }).on("change", onSkyChange));
+        skyGuiItems.push(skyTimeFolder.addInput(this.config, "screen_sun_elevation", {
+            label: "zenith max",
+            min: 1,
+            max: 85,
+            step: 0.1,
+        }).on("change", onSkyChange));
+        skyGuiItems.push(skyTimeFolder.addInput(this.config, "screen_sun_azimuth", {
+            label: "apex azimuth",
             min: -180,
             max: 180,
             step: 0.1,
@@ -908,7 +947,6 @@ export class CloudField extends Group {
             expanded: false,
         });
         skyExperimentalFolders.push(skyFolder);
-        addConfigDescriptionList({ folder: skyFolder, expanded: false, items: CLOUD_FIELD_SKY_INFO });
         addConfigResetButton({
             folder: skyFolder,
             target: this.config.sky as unknown as Record<string, any>,
@@ -940,6 +978,34 @@ export class CloudField extends Group {
             tooltip: "Reset CloudField day/night sky",
             onReset: onSkyChange,
         });
+        addConfigSectionBlade({
+            folder: skyFolder,
+            title: "Transition",
+            accent: CLOUD_FIELD_GUI.accent,
+            info: {
+                items: CLOUD_FIELD_SKY_TRANSITION_INFO,
+                model: this.config.sky as unknown as Record<string, any>,
+                monitors: [
+                    { key: "day_night_mix", label: "manual mix", format: (value: number) => Number(value).toFixed(3) },
+                    { key: "day_night_mix", label: "manual mix graph", view: "graph", min: 0, max: 1 },
+                ],
+            },
+            reset: {
+                target: this.config.sky as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const defaults = createCloudFieldSkyConfig();
+                    return {
+                        enabled: defaults.enabled,
+                        transition_mode: defaults.transition_mode,
+                        day_night_mix: defaults.day_night_mix,
+                        night_background_enabled: defaults.night_background_enabled,
+                        background_mix: defaults.background_mix,
+                    };
+                },
+                tooltip: "Reset sky transition",
+                onReset: onSkyChange,
+            },
+        });
         skyFolder.addInput(this.config.sky, "enabled", { label: "sky enabled" }).on("change", onSkyChange);
         skyFolder.addInput(this.config.sky, "transition_mode", {
             label: "transition source",
@@ -953,10 +1019,55 @@ export class CloudField extends Group {
         }).on("change", onSkyChange));
         skyFolder.addInput(this.config.sky, "night_background_enabled", { label: "night background" }).on("change", onSkyChange);
         skyFolder.addInput(this.config.sky, "background_mix", { label: "background mix", min: 0, max: 1, step: 0.01 }).on("change", onSkyChange);
+
+        addConfigSectionBlade({
+            folder: skyFolder,
+            title: "Day sky",
+            accent: CLOUD_FIELD_GUI.accent,
+            info: { items: CLOUD_FIELD_SKY_DAY_INFO },
+            reset: {
+                target: this.config.sky as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const defaults = createCloudFieldSkyConfig();
+                    return {
+                        day_zenith: defaults.day_zenith,
+                        day_horizon: defaults.day_horizon,
+                        sunset_color: defaults.sunset_color,
+                        sunset_strength: defaults.sunset_strength,
+                    };
+                },
+                tooltip: "Reset day sky colors",
+                onReset: onSkyChange,
+            },
+        });
         skyFolder.addInput(this.config.sky, "day_zenith", { label: "day zenith" }).on("change", onSkyChange);
         skyFolder.addInput(this.config.sky, "day_horizon", { label: "day horizon" }).on("change", onSkyChange);
         skyFolder.addInput(this.config.sky, "sunset_color", { label: "sunset" }).on("change", onSkyChange);
         skyFolder.addInput(this.config.sky, "sunset_strength", { label: "sunset strength", min: 0, max: 1, step: 0.01 }).on("change", onSkyChange);
+
+        addConfigSectionBlade({
+            folder: skyFolder,
+            title: "Night / stars",
+            accent: CLOUD_FIELD_GUI.accent,
+            info: { items: CLOUD_FIELD_SKY_NIGHT_INFO },
+            reset: {
+                target: this.config.sky as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const defaults = createCloudFieldSkyConfig();
+                    return {
+                        night_zenith: defaults.night_zenith,
+                        night_horizon: defaults.night_horizon,
+                        stars_enabled: defaults.stars_enabled,
+                        stars_intensity: defaults.stars_intensity,
+                        stars_density: defaults.stars_density,
+                        stars_twinkle: defaults.stars_twinkle,
+                        stars_scale: defaults.stars_scale,
+                    };
+                },
+                tooltip: "Reset night sky and stars",
+                onReset: onSkyChange,
+            },
+        });
         skyFolder.addInput(this.config.sky, "night_zenith", { label: "night zenith" }).on("change", onSkyChange);
         skyFolder.addInput(this.config.sky, "night_horizon", { label: "night horizon" }).on("change", onSkyChange);
         skyFolder.addInput(this.config.sky, "stars_enabled", { label: "stars" }).on("change", onSkyChange);
@@ -964,6 +1075,27 @@ export class CloudField extends Group {
         skyFolder.addInput(this.config.sky, "stars_density", { label: "star density", min: 0, max: 1, step: 0.01 }).on("change", onSkyChange);
         skyFolder.addInput(this.config.sky, "stars_twinkle", { label: "twinkle", min: 0, max: 1, step: 0.01 }).on("change", onSkyChange);
         skyFolder.addInput(this.config.sky, "stars_scale", { label: "star scale", min: 0.2, max: 3, step: 0.01 }).on("change", onSkyChange);
+
+        addConfigSectionBlade({
+            folder: skyFolder,
+            title: "Sun",
+            accent: CLOUD_FIELD_GUI.accent,
+            info: { items: CLOUD_FIELD_SKY_SUN_INFO },
+            reset: {
+                target: this.config.sky as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const defaults = createCloudFieldSkyConfig();
+                    return {
+                        sun_enabled: defaults.sun_enabled,
+                        sun_intensity: defaults.sun_intensity,
+                        sun_size: defaults.sun_size,
+                        sun_glow: defaults.sun_glow,
+                    };
+                },
+                tooltip: "Reset sun rendering",
+                onReset: onSkyChange,
+            },
+        });
         skyFolder.addInput(this.config.sky, "sun_enabled", { label: "sun" }).on("change", onSkyChange);
         skyFolder.addInput(this.config.sky, "sun_intensity", { label: "sun intensity", min: 0, max: 4, step: 0.01 }).on("change", onSkyChange);
         skyFolder.addInput(this.config.sky, "sun_size", { label: "sun size", min: 0.25, max: 4, step: 0.01 }).on("change", onSkyChange);
@@ -1140,8 +1272,6 @@ export class CloudField extends Group {
         addWorldInput(lightFolder.addInput(this.config, "screen_fog", { label: "fog", min: 0, max: 1, step: 0.01 }).on("change", onChange));
         addWorldInput(lightFolder.addInput(this.config, "screen_depth_bias", { label: "depth_bias", min: 0, max: 2, step: 0.001 }).on("change", onChange));
         addWorldInput(lightFolder.addInput(this.config, "screen_dither_strength", { label: "dither", min: 0, max: 1, step: 0.001 }).on("change", onChange));
-        addWorldInput(lightFolder.addInput(this.config, "screen_sun_elevation", { label: "sun_elev", min: -25, max: 85, step: 0.1 }).on("change", onChange));
-        addWorldInput(lightFolder.addInput(this.config, "screen_sun_azimuth", { label: "sun_azim", min: -180, max: 180, step: 1 }).on("change", onChange));
         addWorldInput(lightFolder.addInput(this.config, "screen_sun_glow", { label: "sun_glow", min: 0, max: 3, step: 0.01 }).on("change", onChange));
         addWorldInput(lightFolder.addInput(this.config, "screen_sun_flare", { label: "sun_flare", min: 0, max: 3, step: 0.01 }).on("change", onChange));
         addWorldInput(lightFolder.addInput(this.config, "color_low", { label: "shadow_color" }).on("change", onChange));

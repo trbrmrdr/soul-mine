@@ -1,12 +1,15 @@
 import * as THREE from "three";
 import type { CornFlightConfig } from "../CornFlightConfig";
 import type { CornFlightAirplane } from "../Objects/Airplane";
+import type { CornFlightPlanetEntryFrame } from "../Objects/Planet";
 
 export type CornFlightTransferRuntime = {
     active: boolean;
     progress: number;
     phase: "local" | "takeoff" | "cruise" | "approach" | "landing";
 };
+
+const LOCAL_FORWARD = new THREE.Vector3(1, 0, 0);
 
 export class CornFlightTransferController {
     readonly runtime: CornFlightTransferRuntime = {
@@ -16,40 +19,70 @@ export class CornFlightTransferController {
     };
 
     private _elapsed = 0;
-    private _curve = new THREE.CubicBezierCurve3(
-        new THREE.Vector3(),
-        new THREE.Vector3(),
-        new THREE.Vector3(),
-        new THREE.Vector3(),
-    );
+    private _curve = new THREE.CurvePath<THREE.Vector3>();
     private readonly _position = new THREE.Vector3();
     private readonly _tangent = new THREE.Vector3(1, 0, 0);
-    private readonly _forward = new THREE.Vector3(1, 0, 0);
+    private readonly _up = new THREE.Vector3(0, 1, 0);
+    private readonly _right = new THREE.Vector3(0, 0, 1);
+    private readonly _correctedUp = new THREE.Vector3(0, 1, 0);
+    private readonly _sourceUp = new THREE.Vector3(0, 1, 0);
+    private readonly _targetUp = new THREE.Vector3(0, 1, 0);
+    private readonly _sourceQuaternion = new THREE.Quaternion();
     private readonly _orientation = new THREE.Quaternion();
     private readonly _bank = new THREE.Quaternion();
+    private readonly _basis = new THREE.Matrix4();
+    private _entryFrame: CornFlightPlanetEntryFrame | null = null;
 
     constructor(private readonly _config: CornFlightConfig) {}
 
     start(
         airplane: CornFlightAirplane,
         sourceCenter: THREE.Vector3,
-        targetCenter: THREE.Vector3,
-        landingPoint: THREE.Vector3,
+        entryFrame: CornFlightPlanetEntryFrame,
+        departureForward?: THREE.Vector3,
     ) {
         if (this.runtime.active || !this._config.transfer.enabled) return false;
+
         const start = airplane.getWorldPosition(new THREE.Vector3());
-        const travel = landingPoint.clone().sub(start);
-        const distance = Math.max(1, travel.length());
-        const direction = travel.normalize();
+        const startQuaternion = airplane.getWorldQuaternion(new THREE.Quaternion());
         const sourceNormal = start.clone().sub(sourceCenter).normalize();
-        const p1 = start.clone()
-            .addScaledVector(direction, distance * 0.22)
-            .addScaledVector(sourceNormal, this._config.transfer.arcHeight)
-            .add(new THREE.Vector3(0, 0, this._config.transfer.lateralArc));
-        const landingTangent = new THREE.Vector3(1, 0, 0);
-        const p2 = landingPoint.clone()
-            .addScaledVector(landingTangent, -distance * 0.18);
-        this._curve = new THREE.CubicBezierCurve3(start, p1, p2, landingPoint.clone());
+        const startForward = departureForward?.clone()
+            ?? LOCAL_FORWARD.clone().applyQuaternion(startQuaternion);
+        startForward.addScaledVector(sourceNormal, -startForward.dot(sourceNormal)).normalize();
+        if (startForward.lengthSq() < 0.0001) {
+            startForward.copy(LOCAL_FORWARD).applyQuaternion(startQuaternion).normalize();
+        }
+        const travel = entryFrame.point.clone().sub(start);
+        const distance = Math.max(1, travel.length());
+        const lateral = startForward.clone().cross(travel).normalize();
+        if (lateral.lengthSq() < 0.0001) lateral.copy(entryFrame.right);
+        const routeDirection = entryFrame.point.clone().sub(start).normalize();
+        const arcNormal = sourceNormal.clone().add(entryFrame.normal);
+        if (arcNormal.lengthSq() < 0.0001) arcNormal.copy(sourceNormal);
+        arcNormal.normalize();
+        const midpoint = start.clone().lerp(entryFrame.point, 0.5)
+            .addScaledVector(arcNormal, this._config.transfer.arcHeight)
+            .addScaledVector(lateral, this._config.transfer.lateralArc);
+        const endpointHandle = distance * 0.28;
+        const midpointHandle = distance * 0.15;
+        const firstControl = start.clone().addScaledVector(startForward, endpointHandle);
+        const firstMidControl = midpoint.clone().addScaledVector(routeDirection, -midpointHandle);
+        const secondMidControl = midpoint.clone().addScaledVector(routeDirection, midpointHandle);
+        const finalControl = entryFrame.point.clone().addScaledVector(entryFrame.forward, -endpointHandle);
+
+        this._curve = new THREE.CurvePath<THREE.Vector3>();
+        this._curve.add(new THREE.CubicBezierCurve3(start, firstControl, firstMidControl, midpoint));
+        this._curve.add(new THREE.CubicBezierCurve3(midpoint, secondMidControl, finalControl, entryFrame.point.clone()));
+        this._sourceUp.copy(sourceNormal);
+        this._targetUp.copy(entryFrame.normal);
+        this._sourceQuaternion.copy(startQuaternion);
+        this._entryFrame = {
+            point: entryFrame.point.clone(),
+            normal: entryFrame.normal.clone(),
+            forward: entryFrame.forward.clone(),
+            right: entryFrame.right.clone(),
+            quaternion: entryFrame.quaternion.clone(),
+        };
         this._elapsed = 0;
         this.runtime.active = true;
         this.runtime.progress = 0;
@@ -75,16 +108,29 @@ export class CornFlightTransferController {
                     ? "approach"
                     : "landing";
 
-        this._curve.getPoint(progress, this._position);
-        this._curve.getTangent(progress, this._tangent).normalize();
+        this._curve.getPointAt(progress, this._position);
+        this._curve.getTangentAt(progress, this._tangent).normalize();
+        this._up.copy(this._sourceUp).lerp(this._targetUp, progress).normalize();
+        this._setOrientation(this._tangent, this._up);
+
         airplane.position.copy(this._position);
-        this._orientation.setFromUnitVectors(this._forward, this._tangent);
         const bankAmount = Math.sin(linearProgress * Math.PI) * this._config.transfer.takeoffBank;
-        this._bank.setFromAxisAngle(this._forward, bankAmount);
-        airplane.quaternion.copy(this._orientation).multiply(this._bank);
+        this._bank.setFromAxisAngle(LOCAL_FORWARD, bankAmount);
+        const departureBlend = THREE.MathUtils.smoothstep(progress, 0, 0.16);
+        airplane.quaternion.copy(this._sourceQuaternion)
+            .slerp(this._orientation, departureBlend)
+            .multiply(this._bank);
+        airplane.scale.setScalar(
+            this._config.airplane.scale * (1 + Math.sin(linearProgress * Math.PI) * 0.7),
+        );
         airplane.updateTransfer(delta);
 
         if (linearProgress < 1) return false;
+        if (this._entryFrame) {
+            airplane.position.copy(this._entryFrame.point);
+            airplane.quaternion.copy(this._entryFrame.quaternion);
+        }
+        airplane.scale.setScalar(this._config.airplane.scale);
         this.runtime.active = false;
         this.runtime.progress = 1;
         this.runtime.phase = "landing";
@@ -92,7 +138,21 @@ export class CornFlightTransferController {
     }
 
     getPoint(progress: number, target = new THREE.Vector3()) {
-        return this._curve.getPoint(THREE.MathUtils.clamp(progress, 0, 1), target);
+        return this._curve.getPointAt(THREE.MathUtils.clamp(progress, 0, 1), target);
+    }
+
+    getTangent(progress: number, target = new THREE.Vector3()) {
+        return this._curve.getTangentAt(THREE.MathUtils.clamp(progress, 0, 1), target).normalize();
+    }
+
+    getUp(progress: number, target = new THREE.Vector3()) {
+        return target.copy(this._sourceUp)
+            .lerp(this._targetUp, THREE.MathUtils.clamp(progress, 0, 1))
+            .normalize();
+    }
+
+    getEntryFrame() {
+        return this._entryFrame;
     }
 
     reset() {
@@ -100,5 +160,14 @@ export class CornFlightTransferController {
         this.runtime.active = false;
         this.runtime.progress = 0;
         this.runtime.phase = "local";
+        this._entryFrame = null;
+    }
+
+    private _setOrientation(forward: THREE.Vector3, up: THREE.Vector3) {
+        this._right.crossVectors(forward, up).normalize();
+        if (this._right.lengthSq() < 0.0001) this._right.set(0, 0, 1);
+        this._correctedUp.crossVectors(this._right, forward).normalize();
+        this._basis.makeBasis(forward, this._correctedUp, this._right);
+        this._orientation.setFromRotationMatrix(this._basis);
     }
 }

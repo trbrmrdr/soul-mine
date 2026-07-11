@@ -204,11 +204,11 @@ export class IntroLabApp {
         this._sourceScene = null;
         this._targetSet = null;
         this._renderer.dispose();
-        options.gui?.dispose?.();
+        options.disposeGui();
     }
 
     private _configureOptions() {
-        options.gui?.dispose?.();
+        options.disposeGui();
         options.mainKey = LAB_STORAGE_KEY;
         options.name_versiones = LAB_VERSION;
         options.characterConfigId = null;
@@ -217,19 +217,7 @@ export class IntroLabApp {
         Object.assign(options.base, {
             hasOrthographicCamera: false,
             backColor: LAB_BACK_COLOR,
-            enablePencill: false,
-            mainEffect: false,
             scaleResolution: 0.5,
-            bloomEffect: {
-                enable: false,
-                strength: 0,
-                radius: 0,
-                threshold: 0,
-            },
-            acvaEffect: {
-                enable: false,
-                acvaEffectSampl: 1,
-            },
         });
         options.Set("base", options.base);
         options.setDebugMode(true, true);

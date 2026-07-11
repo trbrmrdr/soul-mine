@@ -790,6 +790,7 @@ const COMPOSITE_FRAGMENT = `
     uniform sampler2D tCloud;
     uniform sampler2D tDepth;
     uniform sampler2D tState;
+    uniform vec2 uCloudTexelSize;
     uniform float uHasCloud;
     uniform float uHasDepth;
     uniform float uHasState;
@@ -927,6 +928,9 @@ const COMPOSITE_FRAGMENT = `
 
     vec3 renderSkyAurora(vec3 rd) {
         float elevation = asin(clamp(rd.y, -1.0, 1.0));
+        float visibility = smoothstep(-0.82, -0.08, rd.y) * (1.0 - smoothstep(0.97, 1.0, rd.y));
+        if (visibility <= 0.0001) return vec3(0.0);
+
         vec2 horizontal = normalize(rd.xz + vec2(0.00001, 0.0));
         float scale = max(0.05, uSkyAuroraScale);
         float slowTime = uSkyTime * uSkyAuroraSpeed * 0.018;
@@ -943,39 +947,49 @@ const COMPOSITE_FRAGMENT = `
         float upperCut = exp(-pow(aboveEdge / 0.11, 2.0));
         float hangingTail = exp(-belowEdge / (0.28 + macroNoise * 0.12));
         float sheet = upperCut * hangingTail;
+        if (sheet <= 0.0005) return vec3(0.0);
 
-        // Quality добавляет только близкие samples одного и того же sheet.
-        // Малый offset не создаёт самостоятельные параллельные сияния.
-        float detail = 0.0;
-        vec3 detailColor = vec3(0.0);
-        float sampleCount = 0.0;
+        // Все quality используют один macro-sheet. Дополнительные уровни дают
+        // более тонкие продольные прожилки внутри него, а не новые параллельные
+        // ленты: Low = broad, Medium = broad + medium, High = + fine.
+        vec2 strandAxis = normalize(vec2(0.84, 0.54));
+        float strandCoord = dot(horizontal, strandAxis) / max(scale, 0.08);
+        float strandEnergy = 0.0;
+        vec3 strandColor = vec3(0.0);
+        float colorWeight = 0.0;
         for (int i = 0; i < 3; i++) {
             if (float(i) >= uSkyAuroraSteps) break;
             float fi = float(i);
+            float frequency = 5.2 + fi * 7.4;
+            float verticalWarp = sin(elevation * (2.3 + fi * 0.8) + macroNoise * 3.1) * (0.42 + fi * 0.12);
+            float phase = strandCoord * frequency
+                + verticalWarp
+                + slowTime * (5.0 + fi * 1.7)
+                + sin(strandCoord * (1.37 + fi * 0.41) - slowTime * 2.1) * 1.25;
+            float ridge = pow(0.5 + 0.5 * sin(phase), 2.4 + fi * 1.5);
             vec2 p = vec2(
-                horizontal.x * scale * 1.45 + elevation * 0.31,
-                horizontal.y * scale * 1.45 - elevation * 0.19
+                strandCoord * (0.48 + fi * 0.31) + slowTime * (1.2 + fi * 0.2),
+                elevation * (0.12 + fi * 0.035) - slowTime * 0.57 + fi * 9.7
             );
-            p += vec2(slowTime * 1.4, slowTime * 0.73) + vec2(fi * 0.027, -fi * 0.019);
             float noise = skyTriNoise(p);
-            float curtain = smoothstep(0.008, 0.19, noise);
-            detail += curtain;
-            detailColor += mix(
+            float noiseGate = smoothstep(0.006, 0.18, noise);
+            float curtain = noiseGate * mix(0.24, 1.0, ridge);
+            float layerWeight = fi < 0.5 ? 0.82 : (fi < 1.5 ? 0.58 : 0.42);
+            strandEnergy = 1.0 - (1.0 - strandEnergy) * (1.0 - curtain * layerWeight);
+            strandColor += mix(
                 uSkyAuroraColorA,
                 uSkyAuroraColorB,
                 skySaturate(0.18 + macroNoise * 0.46 + noise * 0.28)
-            ) * curtain;
-            sampleCount += 1.0;
+            ) * curtain * layerWeight;
+            colorWeight += curtain * layerWeight;
         }
-        detail /= max(sampleCount, 1.0);
-        vec3 color = detailColor / max(detail * sampleCount, 0.001);
-        float curtainEnergy = pow(skySaturate(detail), 1.12);
+        vec3 color = strandColor / max(colorWeight, 0.001);
+        float curtainEnergy = pow(skySaturate(strandEnergy), 1.04);
         float singleLobe = mix(
             0.48,
             1.0,
             smoothstep(-0.9, 0.9, horizontal.x * 0.72 + horizontal.y * 0.28)
         );
-        float visibility = smoothstep(-0.82, -0.08, rd.y) * (1.0 - smoothstep(0.97, 1.0, rd.y));
         return color * sheet * curtainEnergy * singleLobe * visibility * uSkyAuroraIntensity * 3.0;
     }
 
@@ -990,6 +1004,18 @@ const COMPOSITE_FRAGMENT = `
         float dayVisibility = smoothstep(0.0, 0.28, uSkyDayFactor);
         return sunColor * visible * dayVisibility * uSkySunIntensity
             * (disk * 1.45 + innerGlow * uSkySunGlow * 0.62 + outerGlow * uSkySunGlow * 0.06);
+    }
+
+    float sampleSunCloudAlpha(float centerAlpha) {
+        vec2 tap = uCloudTexelSize * 1.15;
+        float neighborhood = centerAlpha;
+        neighborhood += texture2D(tCloud, vUv + vec2(tap.x, 0.0)).a;
+        neighborhood += texture2D(tCloud, vUv - vec2(tap.x, 0.0)).a;
+        neighborhood += texture2D(tCloud, vUv + vec2(0.0, tap.y)).a;
+        neighborhood += texture2D(tCloud, vUv - vec2(0.0, tap.y)).a;
+        // Сглаживается только transmittance солнечного диска. Сама cloud alpha
+        // и полноэкранное изображение туч остаются без blur.
+        return max(centerAlpha, neighborhood * 0.2);
     }
 
     float lineMask(vec2 p, vec2 a, vec2 b, float width) {
@@ -1026,6 +1052,7 @@ const COMPOSITE_FRAGMENT = `
         } else {
             vec3 sceneColor = scene.rgb;
             vec3 skyAdd = vec3(0.0);
+            vec3 sunAdd = vec3(0.0);
             if (uSkyEnabled > 0.5) {
                 vec3 rd = skyRayDirection();
                 float up = skySaturate(rd.y * 0.5 + 0.5);
@@ -1044,7 +1071,7 @@ const COMPOSITE_FRAGMENT = `
                     sceneColor = mix(sceneColor, skyColor, farMask * uSkyBackgroundMix * nightBackgroundK);
                 }
                 if (uSkySunEnabled > 0.5) {
-                    skyAdd += renderSkySun(rd) * farMask;
+                    sunAdd = renderSkySun(rd) * farMask;
                 }
                 if (uSkyStarsEnabled > 0.5 && uSkyNightFactor > 0.001) {
                     skyAdd += renderSkyStars(rd) * uSkyNightFactor * farMask;
@@ -1053,7 +1080,17 @@ const COMPOSITE_FRAGMENT = `
                     skyAdd += renderSkyAurora(rd) * uSkyNightFactor * farMask;
                 }
             }
-            result = vec4(sceneColor * (1.0 - cloud.a) + cloud.rgb + skyAdd * (1.0 - cloud.a), scene.a);
+            float sunCloudAlpha = cloud.a;
+            if (uHasCloud > 0.5 && max(max(sunAdd.r, sunAdd.g), sunAdd.b) > 0.0001) {
+                sunCloudAlpha = sampleSunCloudAlpha(cloud.a);
+            }
+            result = vec4(
+                sceneColor * (1.0 - cloud.a)
+                    + cloud.rgb
+                    + skyAdd * (1.0 - cloud.a)
+                    + sunAdd * (1.0 - sunCloudAlpha),
+                scene.a
+            );
         }
 
         // Маленькая GPU-only карта: texture sampling выполняется только внутри
@@ -1255,6 +1292,7 @@ export class CloudScreenPass extends Pass {
                 tCloud: { value: null },
                 tDepth: { value: null },
                 tState: { value: null },
+                uCloudTexelSize: { value: new Vector2(1, 1) },
                 uHasCloud: { value: 0 },
                 uHasDepth: { value: 0 },
                 uHasState: { value: 0 },
@@ -1449,6 +1487,25 @@ export class CloudScreenPass extends Pass {
             config.screen_sun_elevation,
             config.screen_sun_azimuth,
         );
+        const sunDir = u.uSunDir.value as Vector3;
+        sunDir.set(skyTime.sun_x, skyTime.sun_y, skyTime.sun_z).normalize();
+        const camera = this._lastCamera;
+        const sunScreen = u.uSunScreen.value as Vector2;
+        let sunInCamera = false;
+        if (camera) {
+            this._sunProjectedPoint.copy(u.uCamPos.value as Vector3).add(sunDir).project(camera);
+            const aspect = this._baseHeight > 0 ? this._baseWidth / this._baseHeight : 1;
+            sunScreen.set(this._sunProjectedPoint.x * 0.5 * aspect, this._sunProjectedPoint.y * 0.5);
+            this._sunViewDir.copy(sunDir).transformDirection(this._cameraWorldInverse);
+            const inFront = this._sunViewDir.z < -0.001;
+            const inExtendedViewport = camera.type === "OrthographicCamera"
+                || (Math.abs(this._sunProjectedPoint.x) < 1.45 && Math.abs(this._sunProjectedPoint.y) < 1.45);
+            sunInCamera = inFront && inExtendedViewport;
+            u.uSunVisible.value = sunInCamera ? 1 : 0;
+        } else {
+            sunScreen.set(999, 999);
+            u.uSunVisible.value = 0;
+        }
         const compositeUniforms = this._compositeMaterial.uniforms;
         compositeUniforms.uMapEnabled.value = this._stateFieldActive && config.state_field.debug_map_enabled ? 1 : 0;
         compositeUniforms.uMapSizePx.value = config.state_field.debug_map_size;
@@ -1481,17 +1538,25 @@ export class CloudScreenPass extends Pass {
         compositeUniforms.uSkySunsetStrength.value = config.sky.sunset_strength;
         (compositeUniforms.uSkyNightZenith.value as Color).set(config.sky.night_zenith);
         (compositeUniforms.uSkyNightHorizon.value as Color).set(config.sky.night_horizon);
-        compositeUniforms.uSkyStarsEnabled.value = skyExperimental && config.sky.stars_enabled ? 1 : 0;
+        compositeUniforms.uSkyStarsEnabled.value = skyExperimental
+            && config.sky.stars_enabled
+            && nightMix > 0.001 ? 1 : 0;
         compositeUniforms.uSkyStarsIntensity.value = config.sky.stars_intensity;
         compositeUniforms.uSkyStarsDensity.value = config.sky.stars_density;
         compositeUniforms.uSkyStarsTwinkle.value = config.sky.stars_twinkle;
         compositeUniforms.uSkyStarsScale.value = config.sky.stars_scale;
-        (compositeUniforms.uSkySunDir.value as Vector3).set(skyTime.sun_x, skyTime.sun_y, skyTime.sun_z).normalize();
-        compositeUniforms.uSkySunEnabled.value = skyExperimental && config.sky.sun_enabled ? 1 : 0;
+        (compositeUniforms.uSkySunDir.value as Vector3).copy(sunDir);
+        compositeUniforms.uSkySunEnabled.value = skyExperimental
+            && config.sky.sun_enabled
+            && skyTime.sun_y > -0.065
+            && nightMix < 0.999
+            && sunInCamera ? 1 : 0;
         compositeUniforms.uSkySunIntensity.value = config.sky.sun_intensity;
         compositeUniforms.uSkySunSize.value = config.sky.sun_size;
         compositeUniforms.uSkySunGlow.value = config.sky.sun_glow;
-        compositeUniforms.uSkyAuroraEnabled.value = skyExperimental && config.sky.aurora_enabled ? 1 : 0;
+        compositeUniforms.uSkyAuroraEnabled.value = skyExperimental
+            && config.sky.aurora_enabled
+            && nightMix > 0.001 ? 1 : 0;
         compositeUniforms.uSkyAuroraIntensity.value = config.sky.aurora_intensity;
         compositeUniforms.uSkyAuroraSpeed.value = config.sky.aurora_speed;
         compositeUniforms.uSkyAuroraScale.value = config.sky.aurora_scale;
@@ -1562,23 +1627,9 @@ export class CloudScreenPass extends Pass {
             this._hasPreviousStateHero = false;
             this._stateHeroMotion.set(0, 0);
         }
-        const sunDir = u.uSunDir.value as Vector3;
-        sunDir.set(skyTime.sun_x, skyTime.sun_y, skyTime.sun_z).normalize();
         const sunDayK = skyExperimental ? 1 - nightMix : 1;
         u.uSunGlow.value = config.screen_sun_glow * sunDayK;
         u.uSunFlare.value = config.screen_sun_flare * sunDayK;
-        const camera = this._lastCamera;
-        const sunScreen = u.uSunScreen.value as Vector2;
-        if (camera) {
-            this._sunProjectedPoint.copy(u.uCamPos.value as Vector3).add(sunDir).project(camera);
-            const aspect = this._baseHeight > 0 ? this._baseWidth / this._baseHeight : 1;
-            sunScreen.set(this._sunProjectedPoint.x * 0.5 * aspect, this._sunProjectedPoint.y * 0.5);
-            this._sunViewDir.copy(sunDir).transformDirection(this._cameraWorldInverse);
-            u.uSunVisible.value = this._sunViewDir.z < -0.001 ? 1 : 0;
-        } else {
-            sunScreen.set(999, 999);
-            u.uSunVisible.value = 0;
-        }
         u.uDebugView.value = config.screen_debug_view === "cloud_only"
             ? 1
             : config.screen_debug_view === "depth"
@@ -1663,6 +1714,10 @@ export class CloudScreenPass extends Pass {
         this._cloudTarget.setSize(this.renderWidth, this.renderHeight);
         (this._marchMaterial.uniforms.uResolution.value as Vector2).set(this.renderWidth, this.renderHeight);
         (this._compositeMaterial.uniforms.uOutputResolution.value as Vector2).set(this._baseWidth, this._baseHeight);
+        (this._compositeMaterial.uniforms.uCloudTexelSize.value as Vector2).set(
+            1 / this.renderWidth,
+            1 / this.renderHeight,
+        );
     }
 
     private _ensureExperimentalMarchResources() {

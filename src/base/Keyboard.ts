@@ -252,7 +252,8 @@ export class Keyboard {
         }
         this.controls.update();
 
-        var distance = this.options.base.speed * delta;
+        const configuredSpeed = this.options.base.developmentCamera?.speed ?? this.options.base.speed;
+        var distance = Math.max(0, Number(configuredSpeed) || 0) * delta;
 
         // смореть THREE.PointerLockControls - там управление камерой
 

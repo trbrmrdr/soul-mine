@@ -8,6 +8,7 @@ export default class HeroLabOptions extends BaseOptions {
     static name_versiones = "hero lab 0.1";
     static display_name_versiones = "Hero Lab";
     static mainKey = "Sun-Flye-HeroLab";
+    static projectSettingsFilePath = "src/projects/sun_fly/saves/lab_hero.json";
     static _inited = false;
     static preferCharacterSeedForNewKeys = true;
     static readonly isolatedCharacterScopedStorageKeys = new Set<string>([
@@ -54,18 +55,6 @@ export default class HeroLabOptions extends BaseOptions {
         dRot: new Vector3(),
         opacity: 0,
         helperBox: false,
-        bloomEffect: {
-            enable: false,
-            strength: 0,
-            radius: 0,
-            threshold: 0,
-        },
-        enablePencill: false,
-        acvaEffect: {
-            enable: false,
-            acvaEffectSampl: 1,
-        },
-        mainEffect: false,
         scaleResolution: 0.75,
     };
 

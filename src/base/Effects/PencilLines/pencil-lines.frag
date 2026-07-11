@@ -137,6 +137,13 @@ uniform sampler2D uColorTexture;
 
 uniform float uNear;
 uniform float uFar;
+uniform vec3 uLineColor;
+uniform float uLineOpacity;
+uniform float uEdgeLow;
+uniform float uEdgeHigh;
+uniform float uDiffuseWeight;
+uniform float uNormalWeight;
+uniform float uNoiseStrength;
 
 uniform vec2 uResolution;
 
@@ -180,7 +187,7 @@ float diffuseValue(int x, int y) {
     float offset = 0.5 / cutoff;
     float noiseValue = clamp(texture(uCloudTexture, vUv).r, 0.0, cutoff) / cutoff - offset;
 
-    return valueAtPoint(uDiffuse, vUv + noiseValue, vec2(1.0 / uResolution.x, 1.0 / uResolution.y), vec2(x, y)) * 0.6;
+    return valueAtPoint(uDiffuse, vUv + noiseValue, vec2(1.0 / uResolution.x, 1.0 / uResolution.y), vec2(x, y)) * uDiffuseWeight;
 }
 
 float normalValue(int x, int y) {
@@ -188,14 +195,14 @@ float normalValue(int x, int y) {
     float offset = 0.5 / cutoff;
     float noiseValue = clamp(texture(uCloudTexture, vUv).r, 0.0, cutoff) / cutoff - offset;
 
-    return valueAtPoint(uSurfaceBuffer, vUv + noiseValue, vec2(1.0 / uResolution.x, 1.0 / uResolution.y), vec2(x, y)) * 0.3;
+    return valueAtPoint(uSurfaceBuffer, vUv + noiseValue, vec2(1.0 / uResolution.x, 1.0 / uResolution.y), vec2(x, y)) * uNormalWeight;
 }
 
 float getValue(int x, int y) {
     // return getPixelDepth(x,y);
     float noiseValue = noise(gl_FragCoord.xy);
     noiseValue = noiseValue * 2.0 - 1.0;
-    noiseValue *= 10.0;
+    noiseValue *= uNoiseStrength;
 
     return diffuseValue(x, y) + normalValue(x, y) * noiseValue;
 //    return diffuseValue(x, y) + normalValue(x, y);
@@ -267,13 +274,6 @@ void main() {
     vec4 cloudNoiseValue = texture2D(uCloudTexture, vUv);
 
     float sobelValue = sobelFloat(uDiffuse, vUv, 1.0 / uResolution);
-    sobelValue = smoothstep(0.01, 0.03, sobelValue);
-
-    vec4 uLineColor = vec4(0.32, 0.12, 0.2, 1.0);
-
-    if(sobelValue > 0.1) {
-        gl_FragColor = uLineColor * 0.5;
-    } else {
-        gl_FragColor = texel;
-    }
+    sobelValue = smoothstep(uEdgeLow, uEdgeHigh, sobelValue);
+    gl_FragColor = mix(texel, vec4(uLineColor, texel.a), sobelValue * uLineOpacity);
 }

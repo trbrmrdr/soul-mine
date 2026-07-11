@@ -73,6 +73,8 @@ const TestShader = {
 }
 class EffectPass extends Pass {
 
+    readonly runtime = { resolution: '1 × 1', renderMs: 0 }
+
     fsQuad: FullScreenQuad
     material: ShaderMaterial
     copyMaterial: ShaderMaterial
@@ -135,10 +137,10 @@ class EffectPass extends Pass {
     }
 
     private _applyScaledSize() {
-        this._scaledTarget.setSize(
-            Math.max(1, Math.floor(this._baseWidth * this._scaleResolution)),
-            Math.max(1, Math.floor(this._baseHeight * this._scaleResolution)),
-        )
+        const width = Math.max(1, Math.floor(this._baseWidth * this._scaleResolution))
+        const height = Math.max(1, Math.floor(this._baseHeight * this._scaleResolution))
+        this._scaledTarget.setSize(width, height)
+        this.runtime.resolution = `${width} × ${height}`
     }
 
     override  render(renderer: WebGLRenderer,
@@ -146,6 +148,8 @@ class EffectPass extends Pass {
         readBuffer: WebGLRenderTarget,
         /* deltaTime: number,
         maskActive: boolean */) {
+
+        const startedAt = performance.now()
 
         const useScaledTarget = this._scaleResolution < 0.999;
         const outputWidth = useScaledTarget ? this._scaledTarget.width : readBuffer.width;
@@ -171,6 +175,7 @@ class EffectPass extends Pass {
                 if (this.clear) renderer.clear()
                 this.copyQuad.render(renderer)
             }
+            this.runtime.renderMs = performance.now() - startedAt
             return
         }
 
@@ -182,6 +187,7 @@ class EffectPass extends Pass {
             if (this.clear) renderer.clear()
             this.fsQuad.render(renderer)
         }
+        this.runtime.renderMs = performance.now() - startedAt
         /*  const uniforms = this.fsQuad.material.uniforms;
          uniforms.normalEdgeStrength.value = this.normalEdgeStrength;
          uniforms.depthEdgeStrength.value = this.depthEdgeStrength;

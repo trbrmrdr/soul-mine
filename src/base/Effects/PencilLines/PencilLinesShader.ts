@@ -1,4 +1,4 @@
-import { ShaderMaterial, TextureLoader, Vector2 } from 'three'
+import { Color, ShaderMaterial, TextureLoader, Vector2 } from 'three'
 import fragmentShader from './pencil-lines.frag';
 import vertexShader from './pencil-lines.vert';
 
@@ -15,6 +15,13 @@ export class PencilLinesShader extends ShaderMaterial {
                 uSurfaceBuffer: { value: null },
                 uCameraNear: { value: near },
                 uCameraFar: { value: far },
+                uLineColor: { value: new Color('#521f33') },
+                uLineOpacity: { value: 0.5 },
+                uEdgeLow: { value: 0.01 },
+                uEdgeHigh: { value: 0.03 },
+                uDiffuseWeight: { value: 0.6 },
+                uNormalWeight: { value: 0.3 },
+                uNoiseStrength: { value: 10 },
 
                 uColorTexture: {
                     value: new TextureLoader().load('./assets/color-noise.png'),

@@ -127,6 +127,59 @@ const lerpAngleDeg = (from: number, to: number, t: number) => {
     return from + delta * t;
 };
 
+const unwrapAngleDegNear = (value: number, reference: number) => {
+    const delta = MathUtils.radToDeg(Math.atan2(
+        Math.sin(MathUtils.degToRad(value - reference)),
+        Math.cos(MathUtils.degToRad(value - reference)),
+    ));
+    return reference + delta;
+};
+
+const cubicHermite = (from: number, to: number, fromTangent: number, toTangent: number, t: number) => {
+    const t2 = t * t;
+    const t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * from
+        + (t3 - 2 * t2 + t) * fromTangent
+        + (-2 * t3 + 3 * t2) * to
+        + (t3 - t2) * toTangent;
+};
+
+// Непрерывная солнечная дуга через sunrise -> artistic apex -> sunset.
+// Общая касательная в apex убирает излом, но не заставляет восход и закат
+// быть противоположными: это важно для длинного северного дня.
+const interpolateSolarAzimuthDeg = (
+    sunriseAzimuth: number,
+    apexAzimuth: number,
+    sunsetAzimuth: number,
+    dayT: number,
+) => {
+    const apex = MathUtils.clamp(apexAzimuth, -180, 180);
+    const sunrise = unwrapAngleDegNear(sunriseAzimuth, apex);
+    const sunset = unwrapAngleDegNear(sunsetAzimuth, apex);
+    const morningSlope = 2 * (apex - sunrise);
+    const eveningSlope = 2 * (sunset - apex);
+    const apexSlope = morningSlope * eveningSlope > 0
+        ? 2 * morningSlope * eveningSlope / (morningSlope + eveningSlope)
+        : 0;
+
+    if (dayT <= 0.5) {
+        return cubicHermite(
+            sunrise,
+            apex,
+            morningSlope * 0.5,
+            apexSlope * 0.5,
+            MathUtils.clamp(dayT * 2, 0, 1),
+        );
+    }
+    return cubicHermite(
+        apex,
+        sunset,
+        apexSlope * 0.5,
+        eveningSlope * 0.5,
+        MathUtils.clamp((dayT - 0.5) * 2, 0, 1),
+    );
+};
+
 export function normalizeCloudFieldSkyTimeConfig(raw: Partial<CloudFieldSkyTimeConfig> | null | undefined): CloudFieldSkyTimeConfig {
     const defaults = createCloudFieldSkyTimeConfig();
     const sunrise = clampHour(raw?.sunrise_hour, defaults.sunrise_hour);
@@ -196,23 +249,25 @@ export function evaluateCloudFieldSkyTime(
         const sunrise = config.sunrise_hour;
         const sunset = config.sunset_hour;
         const daySpan = Math.max(0.25, sunset - sunrise);
-        const noon = sunrise + daySpan * 0.5;
         if (hour >= sunrise && hour <= sunset) {
             const dayT = MathUtils.clamp((hour - sunrise) / daySpan, 0, 1);
             elevation = Math.sin(dayT * Math.PI) * apexElevation;
-            if (hour <= noon) {
-                const halfT = smoothstep(0, 1, (hour - sunrise) / Math.max(0.001, noon - sunrise));
-                azimuth = lerpAngleDeg(config.sunrise_azimuth, manualAzimuthSafe, halfT);
-            } else {
-                const halfT = smoothstep(0, 1, (hour - noon) / Math.max(0.001, sunset - noon));
-                azimuth = lerpAngleDeg(manualAzimuthSafe, config.sunset_azimuth, halfT);
-            }
+            azimuth = interpolateSolarAzimuthDeg(
+                config.sunrise_azimuth,
+                manualAzimuthSafe,
+                config.sunset_azimuth,
+                dayT,
+            );
         } else {
             const nightSpan = Math.max(0.25, 24 - daySpan);
             const nightElapsed = hour > sunset ? hour - sunset : 24 - sunset + hour;
             const nightT = MathUtils.clamp(nightElapsed / nightSpan, 0, 1);
             elevation = -Math.sin(nightT * Math.PI) * Math.max(12, apexElevation * 0.55);
-            azimuth = lerpAngleDeg(config.sunset_azimuth, config.sunrise_azimuth, nightT);
+            azimuth = lerpAngleDeg(
+                config.sunset_azimuth,
+                config.sunrise_azimuth,
+                smoothstep(0, 1, nightT),
+            );
         }
     }
 

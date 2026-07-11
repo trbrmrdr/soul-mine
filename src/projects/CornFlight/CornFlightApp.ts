@@ -4,7 +4,9 @@ import { addConfigDescriptionList, addConfigResetButton } from "../../base/tweak
 import CornFlightOptions, { CornFlightLabOptions } from "./CornFlightOptions";
 import {
     applyCornFlightPalettePreset,
+    applyCornFlightPlanetGeneratorPreset,
     createCornFlightDefaults,
+    getCornFlightPlanetGeneratorPreset,
     normalizeCornFlightConfig,
     type CornFlightConfig,
     type CornFlightPalettePreset,
@@ -12,18 +14,22 @@ import {
 } from "./CornFlightConfig";
 import {
     AIRPLANE_INFO,
+    BIOME_PLANET_INFO,
     CAMERA_INFO,
+    CURRENT_PLANET_INFO,
     DEBUG_INFO,
-    FLIGHT_MONITORS,
     GAMEPLAY_INFO,
-    GAMEPLAY_MONITORS,
     LIGHT_INFO,
+    NEXT_PLANET_INFO,
     INPUT_INFO,
     PALETTE_INFO,
     PLANETS_INFO,
     PROJECT_INFO,
+    ROTATION_PLANET_INFO,
     SCENE_INFO,
+    SURFACE_GENERATOR_INFO,
     TRANSFER_INFO,
+    WATER_PLANET_INFO,
 } from "./CornFlightGuiMeta";
 import { CornFlightAirplane, type CornFlightFlightRuntime } from "./Objects/Airplane";
 import { CornFlightGame } from "./Gameplay/CornFlightGame";
@@ -36,7 +42,7 @@ import {
 import { CornFlightInputController } from "./Gameplay/CornFlightInputController";
 import { CornFlightTransferController } from "./Gameplay/CornFlightTransferController";
 
-const CONFIG_KEY = "corn_flight_config_v1";
+const CONFIG_KEY = "corn_flight_planetary_config_v2";
 
 export type CornFlightMode = "main" | "lab";
 
@@ -73,14 +79,24 @@ export default class CornFlightApp extends BaseApp {
     private readonly _frameRuntime = { fps: 60, frameMs: 16.67 };
     private readonly _planeWorldPosition = new THREE.Vector3();
     private readonly _cameraDesired = new THREE.Vector3();
+    private readonly _cameraCinematicDesired = new THREE.Vector3();
     private readonly _cameraLookAt = new THREE.Vector3();
     private readonly _planeForward = new THREE.Vector3();
     private readonly _planetRadial = new THREE.Vector3();
     private readonly _cameraSide = new THREE.Vector3();
     private readonly _cameraUpTarget = new THREE.Vector3(0, 1, 0);
     private readonly _planeQuaternion = new THREE.Quaternion();
-    private readonly _orbitQuaternion = new THREE.Quaternion();
-    private readonly _orbitTiltQuaternion = new THREE.Quaternion();
+    private readonly _flightFrameQuaternion = new THREE.Quaternion();
+    private readonly _departureForward = new THREE.Vector3(1, 0, 0);
+    private readonly _departureNormal = new THREE.Vector3(0, 1, 0);
+    private readonly _orbitNormal = new THREE.Vector3(0, 0, -1);
+    private readonly _orbitStepQuaternion = new THREE.Quaternion();
+    private readonly _orbitTiltStepQuaternion = new THREE.Quaternion();
+    private readonly _transferTangent = new THREE.Vector3(1, 0, 0);
+    private readonly _transferUp = new THREE.Vector3(0, 1, 0);
+    private readonly _routeMidpoint = new THREE.Vector3();
+    private readonly _routeDirection = new THREE.Vector3(1, 0, 0);
+    private readonly _routeSide = new THREE.Vector3(0, 0, 1);
     private readonly _environmentA = new THREE.Color();
     private readonly _environmentB = new THREE.Color();
     private readonly _environmentMix = new THREE.Color();
@@ -95,9 +111,11 @@ export default class CornFlightApp extends BaseApp {
     };
     private _orbitMode = false;
     private _orbitInclination = 0;
-    private _orbitAngle = 0;
     private _smoothedFrameMs = 16.67;
     private _paneWrapper: HTMLElement | null = null;
+    private _planetSyncTimer: number | null = null;
+    private _pendingPlanetSyncCurrent = false;
+    private _pendingPlanetSyncNext = false;
 
     override get FOV() { return 50; }
 
@@ -186,6 +204,14 @@ export default class CornFlightApp extends BaseApp {
     override initGUI() {
         const gui = this.options.gui;
         const save = () => this.applyConfig(true);
+        const updateCurrentPlanet = () => {
+            this.options.Set(CONFIG_KEY, this.config);
+            this._schedulePlanetSync(true, false);
+        };
+        const updateNextPlanet = () => {
+            this.options.Set(CONFIG_KEY, this.config);
+            this._schedulePlanetSync(false, true);
+        };
         const resetGroup = (
             folder: Parameters<typeof addConfigResetButton>[0]["folder"],
             target: Record<string, any>,
@@ -259,7 +285,7 @@ export default class CornFlightApp extends BaseApp {
         lights.addInput(this.config.lights, "shadows", { label: "shadows" }).on("change", save);
 
         const airplane = project.addFolder({ title: "Airplane", expanded: true });
-        addConfigDescriptionList({ folder: airplane, items: AIRPLANE_INFO, model: this._flightRuntime, monitors: FLIGHT_MONITORS });
+        addConfigDescriptionList({ folder: airplane, items: AIRPLANE_INFO });
         resetGroup(airplane, this.config.airplane, () => createCornFlightDefaults().airplane);
         airplane.addInput(this.config.airplane, "scale", { min: 0.03, max: 1, step: 0.01 }).on("change", save);
         airplane.addInput(this.config.airplane, "defaultHeight", { label: "height", min: -100, max: 500, step: 1 }).on("change", save);
@@ -273,60 +299,117 @@ export default class CornFlightApp extends BaseApp {
 
         const planets = project.addFolder({ title: "Planets", expanded: true });
         addConfigDescriptionList({ folder: planets, items: PLANETS_INFO });
-        resetGroup(planets, this.config.planets, () => createCornFlightDefaults().planets, () => {
-            this._syncPlanetObjects(true, true, true);
-        });
         const planetPresetOptions = {
+            Reference: "reference",
             Sand: "sand",
+            Earth: "earth",
             Night: "night",
             Neon: "neon",
             Ice: "ice",
         };
-        planets.addInput(this.config.planets, "currentPreset", { label: "current", options: planetPresetOptions })
-            .on("change", () => this._syncPlanetObjects(true, false, true));
-        planets.addInput(this.config.planets, "currentRadius", { label: "current radius", min: 220, max: 1600, step: 10 })
-            .on("change", () => this._syncPlanetObjects(true, false, true));
-        planets.addInput(this.config.planets, "currentSeed", { label: "current seed", min: 1, max: 99999999, step: 1 })
-            .on("change", () => this._syncPlanetObjects(true, false, true));
-        planets.addButton({ title: "Regenerate current" }).on("click", () => {
+        const resetPlanetKeys = (
+            folder: Parameters<typeof addConfigResetButton>[0]["folder"],
+            keys: Array<keyof ReturnType<typeof getCornFlightPlanetGeneratorPreset>>,
+            rebuild = true,
+        ) => resetGroup(
+            folder,
+            this.config.planets,
+            () => {
+                const preset = getCornFlightPlanetGeneratorPreset(this.config.planets.currentPreset);
+                return Object.fromEntries(keys.map((key) => [key, preset[key]]));
+            },
+            () => { if (rebuild) this._syncPlanetObjects(true, false, false); },
+        );
+
+        const currentPlanet = planets.addFolder({ title: "Current Planet", expanded: true });
+        addConfigDescriptionList({ folder: currentPlanet, items: CURRENT_PLANET_INFO });
+        resetGroup(
+            currentPlanet,
+            this.config.planets,
+            () => {
+                const defaults = createCornFlightDefaults().planets;
+                return {
+                    currentPreset: defaults.currentPreset,
+                    currentRadius: defaults.currentRadius,
+                    currentSeed: defaults.currentSeed,
+                };
+            },
+            () => {
+                applyCornFlightPlanetGeneratorPreset(this.config, this.config.planets.currentPreset);
+                this._syncPlanetObjects(true, false, false);
+            },
+        );
+        currentPlanet.addInput(this.config.planets, "currentPreset", { label: "preset", options: planetPresetOptions })
+            .on("change", (event) => {
+                applyCornFlightPlanetGeneratorPreset(this.config, event.value as CornFlightPlanetPreset);
+                this._syncPlanetObjects(true, false, false);
+                gui.refresh();
+            });
+        currentPlanet.addInput(this.config.planets, "currentRadius", { label: "radius", min: 220, max: 1600, step: 10 }).on("change", updateCurrentPlanet);
+        currentPlanet.addInput(this.config.planets, "currentSeed", { label: "seed", min: 1, max: 99999999, step: 1 }).on("change", updateCurrentPlanet);
+        currentPlanet.addButton({ title: "Regenerate current" }).on("click", () => {
             this.config.planets.currentSeed = this._nextSeed(this.config.planets.currentSeed);
-            this._syncPlanetObjects(true, false, true);
+            this._syncPlanetObjects(true, false, false);
             gui.refresh();
         });
-        planets.addInput(this.config.planets, "nextPreset", { label: "next", options: planetPresetOptions })
-            .on("change", () => this._syncPlanetObjects(false, true, false));
-        planets.addInput(this.config.planets, "nextRadius", { label: "next radius", min: 220, max: 1600, step: 10 })
-            .on("change", () => this._syncPlanetObjects(false, true, false));
-        planets.addInput(this.config.planets, "nextSeed", { label: "next seed", min: 1, max: 99999999, step: 1 })
-            .on("change", () => this._syncPlanetObjects(false, true, false));
-        planets.addButton({ title: "Generate next" }).on("click", () => {
+
+        const surface = planets.addFolder({ title: "Surface Generator", expanded: true });
+        addConfigDescriptionList({ folder: surface, items: SURFACE_GENERATOR_INFO });
+        resetPlanetKeys(surface, ["roughness", "segments", "continentScale", "continentOctaves", "seaLevel", "coastWidth", "sandWidth", "terrainHeight"]);
+        surface.addInput(this.config.planets, "roughness", { min: 0, max: 120, step: 1 }).on("change", updateCurrentPlanet);
+        surface.addInput(this.config.planets, "segments", { min: 12, max: 96, step: 1 }).on("change", updateCurrentPlanet);
+        surface.addInput(this.config.planets, "continentScale", { label: "continent scale", min: 0.5, max: 8, step: 0.05 }).on("change", updateCurrentPlanet);
+        surface.addInput(this.config.planets, "continentOctaves", { label: "octaves", min: 1, max: 7, step: 1 }).on("change", updateCurrentPlanet);
+        surface.addInput(this.config.planets, "seaLevel", { label: "sea level", min: -0.8, max: 0.8, step: 0.01 }).on("change", updateCurrentPlanet);
+        surface.addInput(this.config.planets, "coastWidth", { label: "coast", min: 0.01, max: 0.6, step: 0.01 }).on("change", updateCurrentPlanet);
+        surface.addInput(this.config.planets, "sandWidth", { label: "sand", min: 0.01, max: 0.8, step: 0.01 }).on("change", updateCurrentPlanet);
+        surface.addInput(this.config.planets, "terrainHeight", { label: "terrain height", min: 0, max: 120, step: 1 }).on("change", updateCurrentPlanet);
+
+        const water = planets.addFolder({ title: "Water", expanded: false });
+        addConfigDescriptionList({ folder: water, items: WATER_PLANET_INFO });
+        resetPlanetKeys(water, ["waterWaveAmplitude", "waterWaveFrequency", "waterWaveSpeed", "waterRotationSpeed"]);
+        water.addInput(this.config.planets, "waterWaveAmplitude", { label: "wave amplitude", min: 0, max: 20, step: 0.1 }).on("change", updateCurrentPlanet);
+        water.addInput(this.config.planets, "waterWaveFrequency", { label: "wave frequency", min: 0.1, max: 10, step: 0.05 }).on("change", updateCurrentPlanet);
+        water.addInput(this.config.planets, "waterWaveSpeed", { label: "wave speed", min: 0, max: 8, step: 0.05 }).on("change", updateCurrentPlanet);
+        water.addInput(this.config.planets, "waterRotationSpeed", { label: "water rotation", min: -1, max: 1, step: 0.01 }).on("change", updateCurrentPlanet);
+
+        const biomes = planets.addFolder({ title: "Biomes", expanded: false });
+        addConfigDescriptionList({ folder: biomes, items: BIOME_PLANET_INFO });
+        resetPlanetKeys(biomes, ["biomeDensity"]);
+        biomes.addInput(this.config.planets, "biomeDensity", { label: "density", min: 0, max: 1, step: 0.01 }).on("change", updateCurrentPlanet);
+
+        const rotation = planets.addFolder({ title: "Rotation", expanded: false });
+        addConfigDescriptionList({ folder: rotation, items: ROTATION_PLANET_INFO });
+        resetPlanetKeys(rotation, ["rotationSpeed"]);
+        rotation.addInput(this.config.planets, "rotationSpeed", { label: "planet", min: -1, max: 1, step: 0.01 }).on("change", updateCurrentPlanet);
+
+        const nextPlanet = planets.addFolder({ title: "Next Planet", expanded: true });
+        addConfigDescriptionList({ folder: nextPlanet, items: NEXT_PLANET_INFO });
+        resetGroup(nextPlanet, this.config.planets, () => {
+            const defaults = createCornFlightDefaults().planets;
+            return {
+                nextPreset: defaults.nextPreset,
+                nextRadius: defaults.nextRadius,
+                nextSeed: defaults.nextSeed,
+                autoGenerateNext: defaults.autoGenerateNext,
+                randomRadiusMin: defaults.randomRadiusMin,
+                randomRadiusMax: defaults.randomRadiusMax,
+            };
+        }, () => this._syncPlanetObjects(false, true, false));
+        nextPlanet.addInput(this.config.planets, "nextPreset", { label: "preset", options: planetPresetOptions }).on("change", updateNextPlanet);
+        nextPlanet.addInput(this.config.planets, "nextRadius", { label: "radius", min: 220, max: 1600, step: 10 }).on("change", updateNextPlanet);
+        nextPlanet.addInput(this.config.planets, "nextSeed", { label: "seed", min: 1, max: 99999999, step: 1 }).on("change", updateNextPlanet);
+        nextPlanet.addButton({ title: "Generate next" }).on("click", () => {
             this._generateNextPlanetSettings();
             this._syncPlanetObjects(false, true, false);
             gui.refresh();
         });
-        planets.addInput(this.config.planets, "roughness", { min: 0, max: 120, step: 1 })
-            .on("change", () => this._syncPlanetObjects(true, true, true));
-        planets.addInput(this.config.planets, "segments", { min: 12, max: 96, step: 1 })
-            .on("change", () => this._syncPlanetObjects(true, true, true));
-        planets.addInput(this.config.planets, "landCoverage", { label: "land coverage", min: 0.05, max: 0.95, step: 0.01 })
-            .on("change", () => this._syncPlanetObjects(true, true, true));
-        planets.addInput(this.config.planets, "terrainHeight", { label: "terrain height", min: 0, max: 120, step: 1 })
-            .on("change", () => this._syncPlanetObjects(true, true, true));
-        planets.addInput(this.config.planets, "rotationSpeed", { label: "planet rotation", min: -1, max: 1, step: 0.01 })
-            .on("change", () => this._syncPlanetObjects(true, true, true));
-        planets.addInput(this.config.planets, "waterRotationSpeed", { label: "water rotation", min: -1, max: 1, step: 0.01 })
-            .on("change", () => this._syncPlanetObjects(true, true, true));
-        planets.addInput(this.config.planets, "biomeDensity", { label: "biome density", min: 0, max: 1, step: 0.01 })
-            .on("change", () => this._syncPlanetObjects(true, true, true));
-        planets.addInput(this.config.planets, "autoGenerateNext", { label: "auto generate" }).on("change", save);
-        planets.addInput(this.config.planets, "randomRadiusMin", { label: "radius min", min: 220, max: 1600, step: 10 }).on("change", save);
-        planets.addInput(this.config.planets, "randomRadiusMax", { label: "radius max", min: 220, max: 1600, step: 10 }).on("change", save);
+        nextPlanet.addInput(this.config.planets, "autoGenerateNext", { label: "auto generate" }).on("change", save);
+        nextPlanet.addInput(this.config.planets, "randomRadiusMin", { label: "radius min", min: 220, max: 1600, step: 10 }).on("change", save);
+        nextPlanet.addInput(this.config.planets, "randomRadiusMax", { label: "radius max", min: 220, max: 1600, step: 10 }).on("change", save);
 
         const transfer = project.addFolder({ title: "Interplanetary Transfer", expanded: true });
-        addConfigDescriptionList({ folder: transfer, items: TRANSFER_INFO, model: this.transfer.runtime, monitors: [
-            { key: "progress", label: "progress", format: (value) => Number(value).toFixed(3) },
-            { key: "progress", label: "progress graph", view: "graph", min: 0, max: 1 },
-        ] });
+        addConfigDescriptionList({ folder: transfer, items: TRANSFER_INFO });
         resetGroup(transfer, this.config.transfer, () => createCornFlightDefaults().transfer, () => {
             this.planets.layout(this.config.transfer.distance);
         });
@@ -345,6 +428,8 @@ export default class CornFlightApp extends BaseApp {
         addConfigDescriptionList({ folder: input, items: INPUT_INFO });
         resetGroup(input, this.config.input, () => createCornFlightDefaults().input);
         input.addInput(this.config.input, "keyboardSensitivity", { label: "keyboard", min: 0.1, max: 3, step: 0.05 }).on("change", save);
+        input.addInput(this.config.input, "keyboardPressDuration", { label: "press duration", min: 0.05, max: 2.5, step: 0.01 }).on("change", save);
+        input.addInput(this.config.input, "keyboardReleaseDuration", { label: "release duration", min: 0.05, max: 3, step: 0.01 }).on("change", save);
         input.addInput(this.config.input, "pointerSensitivity", { label: "pointer", min: 0.1, max: 3, step: 0.05 }).on("change", save);
         input.addInput(this.config.input, "doubleTapDelay", { label: "tap delay ms", min: 120, max: 500, step: 5 }).on("change", save);
         input.addInput(this.config.input, "doubleTapDistance", { label: "tap distance", min: 8, max: 120, step: 1 }).on("change", save);
@@ -361,7 +446,7 @@ export default class CornFlightApp extends BaseApp {
         camera.addInput(this.config.camera, "cinematicFov", { label: "cinematic FOV", min: 35, max: 100, step: 1 }).on("change", save);
 
         const gameplay = project.addFolder({ title: "Gameplay", expanded: false });
-        addConfigDescriptionList({ folder: gameplay, items: GAMEPLAY_INFO, model: this.game.runtime, monitors: GAMEPLAY_MONITORS });
+        addConfigDescriptionList({ folder: gameplay, items: GAMEPLAY_INFO });
         resetGroup(gameplay, this.config.gameplay, () => createCornFlightDefaults().gameplay);
         gameplay.addInput(this.config.gameplay, "enabled").on("change", save);
         gameplay.addInput(this.config.gameplay, "baseSpeed", { label: "base speed", min: 0.01, max: 3, step: 0.01 }).on("change", save);
@@ -370,9 +455,9 @@ export default class CornFlightApp extends BaseApp {
         gameplay.addInput(this.config.gameplay, "energyDrain", { label: "energy drain", min: 0, max: 10, step: 0.01 }).on("change", save);
         gameplay.addInput(this.config.gameplay, "coinEnergy", { label: "coin energy", min: 0, max: 50, step: 0.5 }).on("change", save);
         gameplay.addInput(this.config.gameplay, "planetRingCount", { label: "planet rings", min: 4, max: 240, step: 1 })
-            .on("change", () => this._syncPlanetObjects(true, true, true));
+            .on("change", () => this._schedulePlanetSync(true, true));
         gameplay.addInput(this.config.gameplay, "planetObstacleCount", { label: "planet obstacles", min: 0, max: 160, step: 1 })
-            .on("change", () => this._syncPlanetObjects(true, true, true));
+            .on("change", () => this._schedulePlanetSync(true, true));
         gameplay.addButton({ title: "Restart flight" }).on("click", () => {
             this.airplane.resetPose();
             this.game.reset("playing");
@@ -387,10 +472,7 @@ export default class CornFlightApp extends BaseApp {
         debug.addInput(this.config.debug, "showCollisionRadii", { label: "collision radii" }).on("change", save);
 
         if (this._mode === "lab") {
-            const runtime = gui.addFolder({ title: "Lab Runtime", expanded: true });
-            runtime.addBlade({ view: "fpsgraph", label: "fpsgraph", lineCount: 2 });
-            runtime.addMonitor(this._frameRuntime, "fps", { label: "fps", format: (v: number) => v.toFixed(0) });
-            runtime.addMonitor(this._frameRuntime, "frameMs", { label: "frame_ms", format: (v: number) => v.toFixed(2) });
+            const runtime = gui.addFolder({ title: "Lab Tools", expanded: false });
             runtime.addButton({ title: "copy JSON" }).on("click", () => {
                 const value = this.options.getSaves();
                 console.log("[CornFlight Lab]", value);
@@ -435,7 +517,7 @@ export default class CornFlightApp extends BaseApp {
 
     override draw(elapsed = 0, skipAnimation = false) {
         const delta = Math.min(0.05, Math.max(0, this.delta));
-        const axes = this._input.update();
+        const axes = this._input.update(delta);
         if (this._input.consumeOrbitToggle()) this._toggleOrbitMode();
         if (this._input.consumeJump()) this._tryStartTransfer();
 
@@ -444,19 +526,21 @@ export default class CornFlightApp extends BaseApp {
                 if (this.transfer.update(delta, this.airplane)) this._finishTransfer();
             } else {
                 if (this._orbitMode && this.game.runtime.status === "playing") {
-                    this._orbitInclination += axes.y * this.config.input.orbitInclinationSpeed * delta;
-                    this._orbitInclination = THREE.MathUtils.clamp(
-                        this._orbitInclination,
+                    const nextInclination = THREE.MathUtils.clamp(
+                        this._orbitInclination + axes.y * this.config.input.orbitInclinationSpeed * delta,
                         -this.config.input.maxOrbitInclination,
                         this.config.input.maxOrbitInclination,
                     );
+                    const inclinationStep = nextInclination - this._orbitInclination;
+                    this._orbitInclination = nextInclination;
+                    this._orbitTiltStepQuaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), inclinationStep);
+                    this._flightFrame.quaternion.multiply(this._orbitTiltStepQuaternion);
                 }
                 if (this.game.runtime.status === "playing") {
-                    this._orbitAngle += this.game.runtime.speed * 0.22 * delta;
+                    const orbitStep = this.game.runtime.speed * 0.22 * delta;
+                    this._orbitStepQuaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), -orbitStep);
+                    this._flightFrame.quaternion.multiply(this._orbitStepQuaternion);
                 }
-                this._orbitQuaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), -this._orbitAngle);
-                this._orbitTiltQuaternion.setFromAxisAngle(new THREE.Vector3(1, 0, 0), this._orbitInclination);
-                this._flightFrame.quaternion.copy(this._orbitQuaternion).multiply(this._orbitTiltQuaternion);
                 if (this.game.runtime.status === "gameover") {
                     this.airplane.updateCrash(delta);
                 } else if (this.game.runtime.status !== "waitingReplay") {
@@ -503,20 +587,29 @@ export default class CornFlightApp extends BaseApp {
             || !this.config.transfer.enabled
         ) return;
         this.mainGroup.updateMatrixWorld(true);
-        const landingPoint = this.planets.getLandingPoint(this.config.airplane.defaultHeight);
+        this.airplane.getWorldPosition(this._planeWorldPosition);
+        this._departureNormal.copy(this._planeWorldPosition).sub(this.planets.currentCenter).normalize();
+        this._flightFrame.getWorldQuaternion(this._flightFrameQuaternion);
+        this._orbitNormal.set(0, 0, -1).applyQuaternion(this._flightFrameQuaternion).normalize();
+        this._departureForward.crossVectors(this._orbitNormal, this._departureNormal).normalize();
+        this.airplane.getWorldQuaternion(this._planeQuaternion);
+        this._planeForward.set(1, 0, 0).applyQuaternion(this._planeQuaternion).normalize();
+        if (this._departureForward.dot(this._planeForward) < 0) this._departureForward.negate();
+        const entryFrame = this.planets.getEntryFrame(this.config.airplane.defaultHeight);
         const started = this.transfer.start(
             this.airplane,
             this.planets.currentCenter,
-            this.planets.nextCenter,
-            landingPoint,
+            entryFrame,
+            this._departureForward,
         );
         if (!started) return;
         this.mainGroup.attach(this.airplane);
-        this.airplane.scale.setScalar(this.config.airplane.scale * 1.65);
         this._orbitMode = false;
     }
 
     private _finishTransfer() {
+        const entryFrame = this.transfer.getEntryFrame();
+        if (!entryFrame) return;
         const previousCurrent = {
             preset: this.config.planets.currentPreset,
             radius: this.config.planets.currentRadius,
@@ -525,6 +618,7 @@ export default class CornFlightApp extends BaseApp {
         this.config.planets.currentPreset = this.config.planets.nextPreset;
         this.config.planets.currentRadius = this.config.planets.nextRadius;
         this.config.planets.currentSeed = this.config.planets.nextSeed;
+        applyCornFlightPlanetGeneratorPreset(this.config, this.config.planets.currentPreset);
         if (this.config.planets.autoGenerateNext) {
             this._generateNextPlanetSettings();
         } else {
@@ -540,24 +634,23 @@ export default class CornFlightApp extends BaseApp {
             this.config.planets.roughness,
             this.config.planets.segments,
             this.config.planets,
+            true,
         );
         this.planets.promoteNext(newNextDefinition);
         this._flightFrame.position.copy(this.planets.currentCenter);
-        this._flightFrame.quaternion.identity();
+        this._flightFrame.quaternion.copy(entryFrame.quaternion);
         this._flightFrame.updateMatrixWorld(true);
         this._flightFrame.attach(this.airplane);
         this.airplane.setOrbitRadius(this.planets.currentRadius);
-        this.airplane.position.set(0, this.planets.currentRadius + this.config.airplane.defaultHeight, 0);
-        this.airplane.rotation.set(0, 0, 0);
         this.game.promoteNextPlanet(this.planets.nextPlanet);
         this.game.runtime.status = "playing";
-        this._orbitAngle = 0;
         this._orbitInclination = 0;
         this.transfer.reset();
         this.applyConfig(true);
     }
 
     private _syncPlanetObjects(current: boolean, next: boolean, resetFlight: boolean) {
+        const previousRadius = this.planets.currentRadius;
         normalizeCornFlightConfig(this.config);
         this.planets.sync(this.config, current, next);
         this.game.bindPlanets(this.planets.currentPlanet, this.planets.nextPlanet);
@@ -566,19 +659,38 @@ export default class CornFlightApp extends BaseApp {
             if (this.airplane.parent !== this._flightFrame) this._flightFrame.attach(this.airplane);
             this._flightFrame.position.copy(this.planets.currentCenter);
             this._flightFrame.quaternion.identity();
-            this._orbitAngle = 0;
             this._orbitInclination = 0;
             this._orbitMode = false;
             this.airplane.setOrbitRadius(this.planets.currentRadius);
             this.airplane.resetPose();
             const status = this.game.runtime.status === "ready" ? "ready" : "playing";
             this.game.reset(status);
+        } else if (current) {
+            this._flightFrame.position.copy(this.planets.currentCenter);
+            this.airplane.setOrbitRadius(this.planets.currentRadius);
+            if (this.airplane.parent === this._flightFrame && !this.transfer.runtime.active) {
+                this.airplane.position.y += this.planets.currentRadius - previousRadius;
+            }
         }
         this.applyConfig(true);
     }
 
+    private _schedulePlanetSync(current: boolean, next: boolean) {
+        this._pendingPlanetSyncCurrent ||= current;
+        this._pendingPlanetSyncNext ||= next;
+        if (this._planetSyncTimer !== null) window.clearTimeout(this._planetSyncTimer);
+        this._planetSyncTimer = window.setTimeout(() => {
+            const syncCurrent = this._pendingPlanetSyncCurrent;
+            const syncNext = this._pendingPlanetSyncNext;
+            this._pendingPlanetSyncCurrent = false;
+            this._pendingPlanetSyncNext = false;
+            this._planetSyncTimer = null;
+            this._syncPlanetObjects(syncCurrent, syncNext, false);
+        }, 80);
+    }
+
     private _generateNextPlanetSettings() {
-        const presets: CornFlightPlanetPreset[] = ["sand", "night", "neon", "ice"];
+        const presets: CornFlightPlanetPreset[] = ["reference", "sand", "earth", "night", "neon", "ice"];
         const currentIndex = presets.indexOf(this.config.planets.currentPreset);
         this.config.planets.nextPreset = presets[(currentIndex + 1) % presets.length];
         this.config.planets.nextSeed = this._nextSeed(this.config.planets.nextSeed);
@@ -596,23 +708,31 @@ export default class CornFlightApp extends BaseApp {
         this.airplane.getWorldPosition(this._planeWorldPosition);
         this.airplane.getWorldQuaternion(this._planeQuaternion);
         this._planeForward.set(1, 0, 0).applyQuaternion(this._planeQuaternion).normalize();
-        const transferAmount = this.transfer.runtime.active
+        const transferWave = this.transfer.runtime.active
             ? Math.sin(this.transfer.runtime.progress * Math.PI)
             : 0;
+        const transferAmount = transferWave * transferWave;
         if (this.transfer.runtime.active) {
-            this._cameraUpTarget.set(0, 1, 0);
+            const progress = this.transfer.runtime.progress;
+            this.transfer.getTangent(progress, this._transferTangent);
+            this.transfer.getUp(progress, this._transferUp);
+            this._cameraUpTarget.copy(this._transferUp);
+            this._cameraSide.crossVectors(this._transferTangent, this._transferUp).normalize();
             const planetDistance = this.planets.currentCenter.distanceTo(this.planets.nextCenter);
+            const maxPlanetRadius = Math.max(this.planets.currentRadius, this.planets.nextRadius);
+            this._routeMidpoint.copy(this.planets.currentCenter).lerp(this.planets.nextCenter, 0.5);
+            this._routeDirection.copy(this.planets.nextCenter).sub(this.planets.currentCenter).normalize();
+            this._routeSide.crossVectors(this._routeDirection, this._transferUp).normalize();
+            if (this._routeSide.lengthSq() < 0.0001) this._routeSide.copy(this._cameraSide);
             this._cameraDesired.copy(this._planeWorldPosition)
-                .add(new THREE.Vector3(
-                    -150,
-                    100 + transferAmount * 190,
-                    this.config.camera.followDistance + transferAmount * planetDistance * 0.68,
-                ));
-            const landing = this.planets.getLandingPoint(this.config.airplane.defaultHeight);
-            const midpoint = this.planets.currentCenter.clone().lerp(this.planets.nextCenter, 0.5);
+                .addScaledVector(this._transferUp, this.config.camera.followHeight)
+                .addScaledVector(this._cameraSide, this.config.camera.followDistance);
+            this._cameraCinematicDesired.copy(this._routeMidpoint)
+                .addScaledVector(this._transferUp, this.config.camera.followHeight + maxPlanetRadius * 0.38)
+                .addScaledVector(this._routeSide, planetDistance * 0.9 + maxPlanetRadius * 1.25);
+            this._cameraDesired.lerp(this._cameraCinematicDesired, transferAmount);
             this._cameraLookAt.copy(this._planeWorldPosition)
-                .lerp(midpoint, transferAmount * 0.62)
-                .lerp(landing, 0.12 + this.transfer.runtime.progress * 0.18);
+                .addScaledVector(this._transferTangent, this.config.camera.lookAhead * (1 - transferAmount * 0.72));
         } else {
             this._planetRadial.copy(this._planeWorldPosition).sub(this.planets.currentCenter).normalize();
             this._cameraUpTarget.copy(this._planetRadial);
@@ -627,7 +747,11 @@ export default class CornFlightApp extends BaseApp {
             this._cameraLookAt.copy(this._planeWorldPosition)
                 .addScaledVector(this._planeForward, this.config.camera.lookAhead);
         }
-        const response = delta > 0 ? 1 - Math.exp(-this.config.camera.damping * delta) : 1;
+        const landingSettle = this.transfer.runtime.active
+            ? THREE.MathUtils.smootherstep(this.transfer.runtime.progress, 0.72, 1)
+            : 0;
+        const cameraDamping = this.config.camera.damping * (1 + landingSettle * 3.2);
+        const response = delta > 0 ? 1 - Math.exp(-cameraDamping * delta) : 1;
         this.perspectCamera.position.lerp(this._cameraDesired, response);
         this.perspectCamera.up.lerp(this._cameraUpTarget, response).normalize();
         this.perspectCamera.lookAt(this._cameraLookAt);
@@ -662,6 +786,7 @@ export default class CornFlightApp extends BaseApp {
     }
 
     override dispose() {
+        if (this._planetSyncTimer !== null) window.clearTimeout(this._planetSyncTimer);
         this._input.dispose();
         this._hud.dispose();
         this.airplane.dispose();

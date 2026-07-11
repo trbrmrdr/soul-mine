@@ -313,11 +313,11 @@ export class HeroLabApp {
         this._disposeMaterialDetails();
         this._model.dispose();
         this._renderer.dispose();
-        options.gui?.dispose?.();
+        options.disposeGui();
     }
 
     private _configureOptions() {
-        options.gui?.dispose?.();
+        options.disposeGui();
         options.mainKey = LAB_STORAGE_KEY;
         options.name_versiones = LAB_VERSION;
         options.display_name_versiones = "Hero Lab";
@@ -327,19 +327,7 @@ export class HeroLabApp {
         Object.assign(options.base, {
             hasOrthographicCamera: false,
             backColor: "#10151f",
-            enablePencill: false,
-            mainEffect: false,
             scaleResolution: 0.75,
-            bloomEffect: {
-                enable: false,
-                strength: 0,
-                radius: 0,
-                threshold: 0,
-            },
-            acvaEffect: {
-                enable: false,
-                acvaEffectSampl: 1,
-            },
         });
         options.Set("base", options.base);
         options.setDebugMode(true, true);
