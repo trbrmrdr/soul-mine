@@ -57,6 +57,8 @@ export class MorphMesh extends THREE.Group {
     mesh: Mesh | null = null
     private _surfaceMeshes: Mesh[] = []
     private _surfaceMaterials: ShaderMaterial[] = []
+    private _surfaceDepthMeshes: Mesh[] = []
+    private _surfaceDepthMaterials: ShaderMaterial[] = []
     private _surfaceStateKey = ""
     private _surfaceDirty = true
     private _lastChunkSize = -1
@@ -377,12 +379,18 @@ export class MorphMesh extends THREE.Group {
     }
 
     private _disposeSurfaceMeshes() {
+        this._surfaceDepthMeshes.forEach(mesh => {
+            this.remove(mesh);
+            (mesh.material as ShaderMaterial)?.dispose();
+        });
         this._surfaceMeshes.forEach(mesh => {
             this.remove(mesh);
             mesh.geometry?.dispose();
             const mat = mesh.material as ShaderMaterial;
             mat?.dispose();
         });
+        this._surfaceDepthMeshes = [];
+        this._surfaceDepthMaterials = [];
         this._surfaceMeshes = [];
         this._surfaceMaterials = [];
         this.mesh = null;
@@ -454,8 +462,24 @@ export class MorphMesh extends THREE.Group {
         sectorMesh.userData.morphLodBand = band;
         sectorMesh.userData.morphLodExperimental = experimental;
 
+        // Прозрачная цветная поверхность не пишет depth. Отдельный дешёвый
+        // depth-only proxy использует ту же displaced vertex geometry/uniforms,
+        // поэтому screen-space небо получает корректную пространственную маску,
+        // а alpha-смешивание MorphMesh остаётся прежним.
+        const depthMaterial = this._createSurfaceDepthMaterial(material);
+        const depthMesh = new Mesh(geometry, depthMaterial);
+        depthMesh.name = "MorphMeshDepthProxy";
+        depthMesh.position.copy(sectorMesh.position);
+        depthMesh.visible = sectorMesh.visible && this._getSurfaceOpacity() < 1;
+        depthMesh.frustumCulled = sectorMesh.frustumCulled;
+        depthMesh.userData.morphDepthProxy = true;
+        sectorMesh.userData.morphDepthProxy = depthMesh;
+
         this._surfaceMeshes.push(sectorMesh);
         this._surfaceMaterials.push(material);
+        this._surfaceDepthMeshes.push(depthMesh);
+        this._surfaceDepthMaterials.push(depthMaterial);
+        this.add(depthMesh);
         this.add(sectorMesh);
         if (band === "near") {
             this.mesh = sectorMesh;
@@ -687,10 +711,32 @@ vec2 getSurfaceNormalStep() {
         });
     }
 
+    private _createSurfaceDepthMaterial(source: ShaderMaterial) {
+        return new ShaderMaterial({
+            uniforms: source.uniforms,
+            defines: { ...(source.defines ?? {}) },
+            vertexShader: source.vertexShader,
+            fragmentShader: `
+void main() {
+    gl_FragColor = vec4(0.0);
+}
+`,
+            side: source.side,
+            wireframe: source.wireframe,
+            transparent: false,
+            depthTest: true,
+            depthWrite: true,
+            colorWrite: false,
+            toneMapped: false,
+        });
+    }
+
     private _setMeshesVisible(value: boolean) {
         const visible = value && this._getSurfaceDisplayMode() !== "hidden" && this._getSurfaceOpacity() > 0;
         this._surfaceMeshes.forEach(mesh => {
             mesh.visible = visible;
+            const depthProxy = mesh.userData.morphDepthProxy as Mesh | undefined;
+            if (depthProxy) depthProxy.visible = visible && this._getSurfaceOpacity() < 1;
         });
     }
 
@@ -701,6 +747,8 @@ vec2 getSurfaceNormalStep() {
         if (!surfaceVisible) {
             this._surfaceMeshes.forEach(mesh => {
                 mesh.visible = false;
+                const depthProxy = mesh.userData.morphDepthProxy as Mesh | undefined;
+                if (depthProxy) depthProxy.visible = false;
             });
             return;
         }
@@ -714,6 +762,11 @@ vec2 getSurfaceNormalStep() {
             this._surfaceMeshes.forEach(mesh => {
                 mesh.frustumCulled = true;
                 mesh.visible = true;
+                const depthProxy = mesh.userData.morphDepthProxy as Mesh | undefined;
+                if (depthProxy) {
+                    depthProxy.frustumCulled = true;
+                    depthProxy.visible = this._getSurfaceOpacity() < 1;
+                }
             });
             return;
         }
@@ -731,6 +784,11 @@ vec2 getSurfaceNormalStep() {
             mesh.frustumCulled = false;
             this._surfaceWorldSphere.copy(mesh.geometry.boundingSphere!).applyMatrix4(mesh.matrixWorld);
             mesh.visible = this._surfaceFrustum.intersectsSphere(this._surfaceWorldSphere);
+            const depthProxy = mesh.userData.morphDepthProxy as Mesh | undefined;
+            if (depthProxy) {
+                depthProxy.frustumCulled = false;
+                depthProxy.visible = mesh.visible && this._getSurfaceOpacity() < 1;
+            }
         });
     }
 
@@ -826,6 +884,18 @@ vec2 getSurfaceNormalStep() {
             uniforms.uDisplacementFrequency.value = this.config.shaderMat.uDisplacementFrequency;
             uniforms.uDisplacementStrength.value = this.config.shaderMat.uDisplacementStrength;
             uniforms.speed.value.copy(this.config.shaderMat.speed);
+        });
+        this._surfaceDepthMaterials.forEach(material => {
+            let needsUpdate = false;
+            if (material.side !== side) {
+                material.side = side;
+                needsUpdate = true;
+            }
+            if (material.wireframe !== wireframe) {
+                material.wireframe = wireframe;
+                needsUpdate = true;
+            }
+            if (needsUpdate) material.needsUpdate = true;
         });
 
         this._lastMaterialConfigKey = nextKey;
