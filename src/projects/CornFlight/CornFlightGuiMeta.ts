@@ -4,7 +4,7 @@ export const CORN_FLIGHT_GUI_ACCENT = "#f25346";
 
 export const PROJECT_INFO: ConfigDescriptionItem[] = [
     { name: "Planetary", desc: "Экспериментальная вариация с полными планетами и перелётами. Classic сохраняется отдельным приложением и не меняется вместе с этой сценой." },
-    { name: "↺", desc: "Сбрасывает только текущую группу. Кнопка в заголовке Project Settings возвращает весь проект к исходным значениям." },
+    { name: "↺", desc: "Сбрасывает только текущую группу. Кнопка в заголовке всего Pane возвращает проект к штатным значениям." },
 ];
 
 export const CLASSIC_PROJECT_INFO: ConfigDescriptionItem[] = [
@@ -84,12 +84,16 @@ export const TRANSFER_INFO: ConfigDescriptionItem[] = [
     { name: "distance", desc: "Расстояние между центрами планет; перед каждым перелётом target размещается на этой дистанции." },
     { name: "duration", desc: "Полное время кинематографического перелёта takeoff → cruise → approach → landing." },
     { name: "arc height / lateral", desc: "Две согласованные cubic Bezier строятся через вершину маршрута: первая касательная точно равна движению самолёта, последняя — игровой орбите новой планеты." },
+    { name: "endpoint / mid handle", desc: "Доли длины маршрута для граничных и центральных control handles; меняют форму spline без нарушения касательных на планетах." },
+    { name: "departure / arrival speed", desc: "Множители граничных скоростей Hermite motion profile; самолёт не останавливается перед переключением на локальную орбиту." },
+    { name: "palette 50/50", desc: "Цветовая схема смешивается по пройденной длине маршрута: currentWeight=1-t, nextWeight=t, поэтому в середине пути веса ровно равны." },
     { name: "без телепорта", desc: "В конце маршрута world-transform самолёта сохраняется, а игровая frame принимает ориентацию точки входа." },
 ];
 
 export const INPUT_INFO: ConfigDescriptionItem[] = [
+    { name: "control source", desc: "Keyboard, Mouse и Touch взаимоисключаются: движение курсора не может самовольно забрать управление у WASD." },
     { name: "keyboard", desc: "WASD и стрелки плавно набирают управление за press duration и отпускают его за release duration; Space запускает перелёт." },
-    { name: "pointer", desc: "Мышь и touch задают нормализованную позицию [-1..1] внутри игрового экрана." },
+    { name: "pointer", desc: "Mouse и Touch задают нормализованную позицию [-1..1], но только когда соответствующий source явно выбран." },
     { name: "double tap", desc: "Два коротких touch-тапа внутри delay и distance вызывают тот же action, что Space; drag не считается тапом." },
     { name: "orbit", desc: "В режиме ORBIT вертикальная ось меняет наклон flight frame до max inclination, не меняя высоту самолёта в локальной плоскости." },
 ];

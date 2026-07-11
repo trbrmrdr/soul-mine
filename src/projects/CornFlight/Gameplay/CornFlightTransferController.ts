@@ -6,6 +6,7 @@ import type { CornFlightPlanetEntryFrame } from "../Objects/Planet";
 export type CornFlightTransferRuntime = {
     active: boolean;
     progress: number;
+    routeProgress: number;
     phase: "local" | "takeoff" | "cruise" | "approach" | "landing";
 };
 
@@ -15,6 +16,7 @@ export class CornFlightTransferController {
     readonly runtime: CornFlightTransferRuntime = {
         active: false,
         progress: 0,
+        routeProgress: 0,
         phase: "local",
     };
 
@@ -32,14 +34,19 @@ export class CornFlightTransferController {
     private readonly _bank = new THREE.Quaternion();
     private readonly _basis = new THREE.Matrix4();
     private _entryFrame: CornFlightPlanetEntryFrame | null = null;
+    private _curveLength = 1;
+    private _departureSpeed = 1;
+    private _arrivalSpeed = 1;
 
     constructor(private readonly _config: CornFlightConfig) {}
 
-    start(
+    prepare(
         airplane: CornFlightAirplane,
         sourceCenter: THREE.Vector3,
         entryFrame: CornFlightPlanetEntryFrame,
         departureForward?: THREE.Vector3,
+        departureSpeed = 1,
+        arrivalSpeed = 1,
     ) {
         if (this.runtime.active || !this._config.transfer.enabled) return false;
 
@@ -63,8 +70,8 @@ export class CornFlightTransferController {
         const midpoint = start.clone().lerp(entryFrame.point, 0.5)
             .addScaledVector(arcNormal, this._config.transfer.arcHeight)
             .addScaledVector(lateral, this._config.transfer.lateralArc);
-        const endpointHandle = distance * 0.28;
-        const midpointHandle = distance * 0.15;
+        const endpointHandle = distance * this._config.transfer.endpointHandle;
+        const midpointHandle = distance * this._config.transfer.midpointHandle;
         const firstControl = start.clone().addScaledVector(startForward, endpointHandle);
         const firstMidControl = midpoint.clone().addScaledVector(routeDirection, -midpointHandle);
         const secondMidControl = midpoint.clone().addScaledVector(routeDirection, midpointHandle);
@@ -73,6 +80,9 @@ export class CornFlightTransferController {
         this._curve = new THREE.CurvePath<THREE.Vector3>();
         this._curve.add(new THREE.CubicBezierCurve3(start, firstControl, firstMidControl, midpoint));
         this._curve.add(new THREE.CubicBezierCurve3(midpoint, secondMidControl, finalControl, entryFrame.point.clone()));
+        this._curveLength = Math.max(1, this._curve.getLength());
+        this._departureSpeed = Math.max(0.01, departureSpeed * this._config.transfer.departureSpeedScale);
+        this._arrivalSpeed = Math.max(0.01, arrivalSpeed * this._config.transfer.arrivalSpeedScale);
         this._sourceUp.copy(sourceNormal);
         this._targetUp.copy(entryFrame.normal);
         this._sourceQuaternion.copy(startQuaternion);
@@ -84,8 +94,30 @@ export class CornFlightTransferController {
             quaternion: entryFrame.quaternion.clone(),
         };
         this._elapsed = 0;
-        this.runtime.active = true;
+        this.runtime.active = false;
         this.runtime.progress = 0;
+        this.runtime.routeProgress = 0;
+        this.runtime.phase = "local";
+        return true;
+    }
+
+    start(
+        airplane: CornFlightAirplane,
+        sourceCenter: THREE.Vector3,
+        entryFrame: CornFlightPlanetEntryFrame,
+        departureForward?: THREE.Vector3,
+        departureSpeed = 1,
+        arrivalSpeed = 1,
+    ) {
+        if (!this.prepare(
+            airplane,
+            sourceCenter,
+            entryFrame,
+            departureForward,
+            departureSpeed,
+            arrivalSpeed,
+        )) return false;
+        this.runtime.active = true;
         this.runtime.phase = "takeoff";
         return true;
     }
@@ -98,8 +130,9 @@ export class CornFlightTransferController {
             0,
             1,
         );
-        const progress = THREE.MathUtils.smootherstep(linearProgress, 0, 1);
+        const progress = this._motionProgress(linearProgress);
         this.runtime.progress = linearProgress;
+        this.runtime.routeProgress = progress;
         this.runtime.phase = linearProgress < 0.2
             ? "takeoff"
             : linearProgress < 0.72
@@ -133,6 +166,7 @@ export class CornFlightTransferController {
         airplane.scale.setScalar(this._config.airplane.scale);
         this.runtime.active = false;
         this.runtime.progress = 1;
+        this.runtime.routeProgress = 1;
         this.runtime.phase = "landing";
         return true;
     }
@@ -151,6 +185,17 @@ export class CornFlightTransferController {
             .normalize();
     }
 
+    placeAtRouteProgress(progress: number, airplane: CornFlightAirplane) {
+        const value = THREE.MathUtils.clamp(progress, 0, 1);
+        this._curve.getPointAt(value, this._position);
+        this._curve.getTangentAt(value, this._tangent).normalize();
+        this.getUp(value, this._up);
+        this._setOrientation(this._tangent, this._up);
+        airplane.position.copy(this._position);
+        airplane.quaternion.copy(this._orientation);
+        airplane.scale.setScalar(this._config.airplane.scale);
+    }
+
     getEntryFrame() {
         return this._entryFrame;
     }
@@ -159,6 +204,7 @@ export class CornFlightTransferController {
         this._elapsed = 0;
         this.runtime.active = false;
         this.runtime.progress = 0;
+        this.runtime.routeProgress = 0;
         this.runtime.phase = "local";
         this._entryFrame = null;
     }
@@ -169,5 +215,18 @@ export class CornFlightTransferController {
         this._correctedUp.crossVectors(this._right, forward).normalize();
         this._basis.makeBasis(forward, this._correctedUp, this._right);
         this._orientation.setFromRotationMatrix(this._basis);
+    }
+
+    private _motionProgress(time: number) {
+        const t = THREE.MathUtils.clamp(time, 0, 1);
+        const duration = Math.max(0.01, this._config.transfer.duration);
+        const m0 = THREE.MathUtils.clamp(this._departureSpeed * duration / this._curveLength, 0.02, 2.5);
+        const m1 = THREE.MathUtils.clamp(this._arrivalSpeed * duration / this._curveLength, 0.02, 2.5);
+        const t2 = t * t;
+        const t3 = t2 * t;
+        const h10 = t3 - 2 * t2 + t;
+        const h01 = -2 * t3 + 3 * t2;
+        const h11 = t3 - t2;
+        return THREE.MathUtils.clamp(h10 * m0 + h01 + h11 * m1, 0, 1);
     }
 }

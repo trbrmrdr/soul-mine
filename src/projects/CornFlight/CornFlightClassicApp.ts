@@ -1,5 +1,8 @@
 import * as THREE from "three";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass";
 import { BaseApp } from "../../base/BaseApp";
+import { PostEffectsController } from "../../base/Effects/PostEffectsController";
 import { addConfigDescriptionList, addConfigResetButton } from "../../base/tweakpane/TweakpaneTools";
 import BaseOptions from "../../base/BaseOptions";
 import CornFlightOptions, { CornFlightLabOptions } from "./CornFlightOptions";
@@ -49,7 +52,6 @@ export default class CornFlightClassicApp extends BaseApp {
     private readonly _mode: "main" | "lab";
     private readonly _root: HTMLElement;
     private readonly _hud: CornFlightHud;
-    private readonly _axes = new THREE.AxesHelper(250);
     private readonly _hemisphere = new THREE.HemisphereLight();
     private readonly _ambient = new THREE.AmbientLight();
     private readonly _sun = new THREE.DirectionalLight();
@@ -59,14 +61,16 @@ export default class CornFlightClassicApp extends BaseApp {
         targetY: 0,
         responseError: 0,
     };
-    private readonly _frameRuntime = { fps: 60, frameMs: 16.67 };
     private readonly _planeWorldPosition = new THREE.Vector3();
     private _inputX = 0;
     private _inputY = 0;
-    private _smoothedFrameMs = 16.67;
     private _paneWrapper: HTMLElement | null = null;
+    private _developmentInputCaptured = false;
+    private readonly _effectsRenderPass: RenderPass;
+    private readonly _postEffects: PostEffectsController;
 
     private readonly _onPointerMove = (event: PointerEvent) => {
+        if (this._developmentInputCaptured) return;
         const rect = this._root.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return;
         this._inputX = THREE.MathUtils.clamp(((event.clientX - rect.left) / rect.width) * 2 - 1, -1, 1);
@@ -98,7 +102,15 @@ export default class CornFlightClassicApp extends BaseApp {
         this._paneWrapper?.classList.add("corn-flight-pane");
         (this.canvas as HTMLElement).style.touchAction = "none";
 
-        this.config = normalizeCornFlightConfig(this.options.Get(CLASSIC_CONFIG_KEY, createCornFlightDefaults()));
+        const storedConfig = this.options.Get(CLASSIC_CONFIG_KEY, createCornFlightDefaults()) as any;
+        const legacyDebug = storedConfig?.debug ?? {};
+        this.config = normalizeCornFlightConfig(storedConfig);
+        if (legacyDebug.showAxes === true) {
+            this.options.base.debugDraw.show_axes = true;
+            this.options.saveBase();
+        }
+        ["freeCamera", "freeCameraSpeed", "freeCameraBoost", "freeCameraVerticalSpeed", "showAxes"]
+            .forEach((key) => delete (this.config.debug as any)[key]);
         this.options.Set(CLASSIC_CONFIG_KEY, this.config);
 
         this.webGLRenderer.setClearColor(0x000000, 0);
@@ -115,6 +127,13 @@ export default class CornFlightClassicApp extends BaseApp {
         this.perspectCamera.far = 10000;
         this.perspectCamera.updateProjectionMatrix();
 
+        this.composer = new EffectComposer(this.webGLRenderer);
+        this._effectsRenderPass = new RenderPass(this.scene, this.targetCamera);
+        this.composer.addPass(this._effectsRenderPass);
+        const outputPass = this.ensureOutputPass();
+        this._postEffects = new PostEffectsController(this.scene, () => this.targetCamera, this.options);
+        if (outputPass) this._postEffects.attach(this.composer, this._effectsRenderPass, outputPass);
+
         this._sun.castShadow = true;
         this._sun.shadow.camera.left = -400;
         this._sun.shadow.camera.right = 400;
@@ -123,7 +142,7 @@ export default class CornFlightClassicApp extends BaseApp {
         this._sun.shadow.camera.near = 1;
         this._sun.shadow.camera.far = 1200;
         this._sun.shadow.mapSize.set(2048, 2048);
-        this.scene.add(this._hemisphere, this._ambient, this._sun, this._axes);
+        this.scene.add(this._hemisphere, this._ambient, this._sun);
 
         this.airplane = new CornFlightAirplane(this.config);
         this.airplane.setOrbitRadius(0);
@@ -166,7 +185,7 @@ export default class CornFlightClassicApp extends BaseApp {
             },
         });
 
-        const project = this.getProjectSettingsGroup(true);
+        const project = gui as any;
         addConfigDescriptionList({ folder: project, items: CLASSIC_PROJECT_INFO });
 
         const palette = project.addFolder({ title: "Palette", expanded: true });
@@ -242,15 +261,10 @@ export default class CornFlightClassicApp extends BaseApp {
         addConfigDescriptionList({ folder: debug, items: DEBUG_INFO });
         resetGroup(debug, this.config.debug, () => createCornFlightDefaults().debug);
         debug.addInput(this.config.debug, "paused").on("change", save);
-        debug.addInput(this.config.debug, "showAxes", { label: "axes" }).on("change", save);
         debug.addInput(this.config.debug, "wireframe").on("change", save);
 
-        if (this._mode === "lab") {
-            const runtime = gui.addFolder({ title: "Classic Runtime", expanded: true });
-            runtime.addBlade({ view: "fpsgraph", label: "fpsgraph", lineCount: 2 });
-            runtime.addMonitor(this._frameRuntime, "fps", { label: "fps", format: (value: number) => value.toFixed(0) });
-            runtime.addMonitor(this._frameRuntime, "frameMs", { label: "frame_ms", format: (value: number) => value.toFixed(2) });
-        }
+        this._postEffects.initGUI();
+
     }
 
     applyConfig(save = true) {
@@ -277,7 +291,6 @@ export default class CornFlightClassicApp extends BaseApp {
         this._sun.intensity = this.config.lights.sunIntensity;
         this._sun.position.set(this.config.lights.sunX, this.config.lights.sunY, this.config.lights.sunZ);
         this._sun.castShadow = this.config.lights.shadows;
-        this._axes.visible = this.config.debug.showAxes;
         this.airplane.setOrbitRadius(0);
         this.airplane.applyConfig(this.config);
         this.sea.applyConfig(this.config);
@@ -305,16 +318,25 @@ export default class CornFlightClassicApp extends BaseApp {
             this.sea.update(delta);
             this.sky.update(delta, this.game.runtime.speed);
         }
-        const frameMs = delta > 0 ? delta * 1000 : this._smoothedFrameMs;
-        this._smoothedFrameMs += (frameMs - this._smoothedFrameMs) * 0.12;
-        this._frameRuntime.frameMs = this._smoothedFrameMs;
-        this._frameRuntime.fps = 1000 / Math.max(0.001, this._smoothedFrameMs);
         this._hud.update(this.game.runtime);
+        this._effectsRenderPass.camera = this.targetCamera;
         super.draw(elapsed, skipAnimation);
+    }
+
+    protected override getDevelopmentCameraAnchor(out: THREE.Vector3) {
+        this.airplane.getWorldPosition(out);
+        return true;
+    }
+
+    protected override getDevelopmentCameraResetDistance() { return 200; }
+
+    protected override onDevelopmentCameraInputCaptureChange(captured: boolean) {
+        this._developmentInputCaptured = captured;
     }
 
     override dispose() {
         this._root.removeEventListener("pointermove", this._onPointerMove);
+        this._postEffects.dispose();
         this._hud.dispose();
         this.airplane.dispose();
         this.sea.dispose();

@@ -14,6 +14,7 @@ export type CornFlightPalette = {
 export type CornFlightPalettePreset = "default" | "neon" | "night" | "vintage" | "custom";
 
 export type CornFlightPlanetPreset = "reference" | "sand" | "earth" | "night" | "neon" | "ice";
+export type CornFlightInputSource = "keyboard" | "mouse" | "touch" | "disabled";
 
 export type CornFlightPlanetGeneratorPreset = {
     roughness: number;
@@ -355,8 +356,13 @@ export type CornFlightConfig = {
         arcHeight: number;
         lateralArc: number;
         takeoffBank: number;
+        endpointHandle: number;
+        midpointHandle: number;
+        departureSpeedScale: number;
+        arrivalSpeedScale: number;
     };
     input: {
+        source: CornFlightInputSource;
         keyboardSensitivity: number;
         pointerSensitivity: number;
         keyboardPressDuration: number;
@@ -372,6 +378,9 @@ export type CornFlightConfig = {
         lookAhead: number;
         damping: number;
         cinematicFov: number;
+        transferFitPadding: number;
+        transferOverviewHeight: number;
+        transferLookAheadScale: number;
     };
     gameplay: {
         enabled: boolean;
@@ -389,9 +398,13 @@ export type CornFlightConfig = {
     };
     debug: {
         paused: boolean;
-        showAxes: boolean;
         wireframe: boolean;
         showCollisionRadii: boolean;
+        transferDevelopment: boolean;
+        transferPreviewProgress: number;
+        showTransferPath: boolean;
+        showCameraPath: boolean;
+        showTransferFrames: boolean;
     };
 };
 
@@ -483,8 +496,13 @@ export function createCornFlightDefaults(): CornFlightConfig {
             arcHeight: 520,
             lateralArc: 180,
             takeoffBank: 0.28,
+            endpointHandle: 0.28,
+            midpointHandle: 0.15,
+            departureSpeedScale: 1,
+            arrivalSpeedScale: 1,
         },
         input: {
+            source: "keyboard",
             keyboardSensitivity: 1,
             pointerSensitivity: 1,
             keyboardPressDuration: 0.42,
@@ -500,6 +518,9 @@ export function createCornFlightDefaults(): CornFlightConfig {
             lookAhead: 34,
             damping: 4.5,
             cinematicFov: 65,
+            transferFitPadding: 1.18,
+            transferOverviewHeight: 0.38,
+            transferLookAheadScale: 0.28,
         },
         gameplay: {
             enabled: true,
@@ -517,9 +538,13 @@ export function createCornFlightDefaults(): CornFlightConfig {
         },
         debug: {
             paused: false,
-            showAxes: false,
             wireframe: false,
             showCollisionRadii: false,
+            transferDevelopment: false,
+            transferPreviewProgress: 0,
+            showTransferPath: false,
+            showCameraPath: false,
+            showTransferFrames: false,
         },
     };
 }
@@ -646,8 +671,15 @@ export function normalizeCornFlightConfig(source: unknown): CornFlightConfig {
     config.transfer.arcHeight = number(config.transfer.arcHeight, defaults.transfer.arcHeight, 0, 3000);
     config.transfer.lateralArc = number(config.transfer.lateralArc, defaults.transfer.lateralArc, -2000, 2000);
     config.transfer.takeoffBank = number(config.transfer.takeoffBank, defaults.transfer.takeoffBank, 0, 1.2);
+    config.transfer.endpointHandle = number(config.transfer.endpointHandle, defaults.transfer.endpointHandle, 0.02, 0.8);
+    config.transfer.midpointHandle = number(config.transfer.midpointHandle, defaults.transfer.midpointHandle, 0.02, 0.6);
+    config.transfer.departureSpeedScale = number(config.transfer.departureSpeedScale, defaults.transfer.departureSpeedScale, 0.05, 5);
+    config.transfer.arrivalSpeedScale = number(config.transfer.arrivalSpeedScale, defaults.transfer.arrivalSpeedScale, 0.05, 5);
 
     config.input = object(config.input, defaults.input);
+    config.input.source = ["keyboard", "mouse", "touch", "disabled"].includes(config.input.source)
+        ? config.input.source
+        : defaults.input.source;
     config.input.keyboardSensitivity = number(config.input.keyboardSensitivity, defaults.input.keyboardSensitivity, 0.1, 3);
     config.input.pointerSensitivity = number(config.input.pointerSensitivity, defaults.input.pointerSensitivity, 0.1, 3);
     config.input.keyboardPressDuration = number(config.input.keyboardPressDuration, defaults.input.keyboardPressDuration, 0.05, 2.5);
@@ -673,6 +705,9 @@ export function normalizeCornFlightConfig(source: unknown): CornFlightConfig {
     config.camera.lookAhead = number(config.camera.lookAhead, defaults.camera.lookAhead, 0, 400);
     config.camera.damping = number(config.camera.damping, defaults.camera.damping, 0.1, 20);
     config.camera.cinematicFov = number(config.camera.cinematicFov, defaults.camera.cinematicFov, 35, 100);
+    config.camera.transferFitPadding = number(config.camera.transferFitPadding, defaults.camera.transferFitPadding, 1, 3);
+    config.camera.transferOverviewHeight = number(config.camera.transferOverviewHeight, defaults.camera.transferOverviewHeight, -1, 2);
+    config.camera.transferLookAheadScale = number(config.camera.transferLookAheadScale, defaults.camera.transferLookAheadScale, 0, 1);
 
     config.gameplay = object(config.gameplay, defaults.gameplay);
     config.gameplay.enabled = config.gameplay.enabled !== false;
@@ -695,9 +730,13 @@ export function normalizeCornFlightConfig(source: unknown): CornFlightConfig {
 
     config.debug = object(config.debug, defaults.debug);
     config.debug.paused = config.debug.paused === true;
-    config.debug.showAxes = config.debug.showAxes === true;
     config.debug.wireframe = config.debug.wireframe === true;
     config.debug.showCollisionRadii = config.debug.showCollisionRadii === true;
+    config.debug.transferDevelopment = config.debug.transferDevelopment === true;
+    config.debug.transferPreviewProgress = number(config.debug.transferPreviewProgress, defaults.debug.transferPreviewProgress, 0, 1);
+    config.debug.showTransferPath = config.debug.showTransferPath === true;
+    config.debug.showCameraPath = config.debug.showCameraPath === true;
+    config.debug.showTransferFrames = config.debug.showTransferFrames === true;
     return config;
 }
 

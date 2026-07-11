@@ -31,20 +31,19 @@ export const createCornFlightBaseOptions = () => ({
         line_w: 1,
         vec_scale: 1,
         circle_s: 1,
+        show_axes: false,
+        axes_size: 250,
     },
     objectColor: "#f25346",
     backColor: "#f7d9aa",
     helperBox: false,
-    bloomEffect: { enable: false, strength: 0, radius: 0, threshold: 0 },
-    enablePencill: false,
-    acvaEffect: { enable: false, acvaEffectSampl: 1 },
-    mainEffect: false,
 });
 
 export default class CornFlightOptions extends BaseOptions {
     static name_versiones = "flight there 0.1";
     static display_name_versiones = "Полёт туда";
     static mainKey = "Corn-Flight";
+    static projectSettingsFilePath = "src/projects/CornFlight/saves/last.json";
     static _inited = false;
     static base: any = createCornFlightBaseOptions();
 
@@ -62,6 +61,7 @@ export class CornFlightLabOptions extends BaseOptions {
     static display_name_versiones = "Полёт туда · Lab";
     // Lab storage must not be a child prefix of the production namespace.
     static mainKey = "CornFlight-Lab";
+    static projectSettingsFilePath = "src/projects/CornFlight/saves/lab.json";
     static projectStorageNamespaces = ["Corn-Flight-Lab"];
     static _inited = false;
     static base: any = createCornFlightBaseOptions();

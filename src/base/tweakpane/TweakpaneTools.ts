@@ -554,22 +554,31 @@ function getFolderRootElement(folder: FolderApi) {
 
 export function refreshTweakpaneBindings(folder: FolderApi) {
     const folderElement = getFolderRootElement(folder);
-    for (const pane of registeredTweakpanePanes) {
-        if (pane === folder || (folderElement && pane.element.contains(folderElement))) {
-            pane.refresh();
-            break;
+    const refreshAll = () => {
+        for (const pane of registeredTweakpanePanes) {
+            if (pane === folder || (folderElement && pane.element.contains(folderElement))) {
+                pane.refresh();
+                break;
+            }
         }
-    }
 
-    // Tweakpane 3 can leave the active nested text editor stale after Pane.refresh().
-    // Refresh each public binding as well, including isolated/test folders.
-    const refreshChildren = (container: any) => {
-        (container?.children ?? []).forEach((child: any) => {
-            child?.refresh?.();
-            if (child?.children) refreshChildren(child);
-        });
+        // Tweakpane 3 can leave the active nested text editor stale after Pane.refresh().
+        // Refresh each public binding as well, including isolated/test folders.
+        const refreshChildren = (container: any) => {
+            (container?.children ?? []).forEach((child: any) => {
+                child?.refresh?.();
+                if (child?.children) refreshChildren(child);
+            });
+        };
+        refreshChildren(folder);
     };
-    refreshChildren(folder);
+
+    refreshAll();
+    if (typeof requestAnimationFrame === "function") {
+        // A focused number editor commits on blur at the end of the pointer event.
+        // Read bindings again after that commit so the reset remains authoritative.
+        requestAnimationFrame(refreshAll);
+    }
 }
 
 function getFolderHeaderButton(folder: FolderApi) {

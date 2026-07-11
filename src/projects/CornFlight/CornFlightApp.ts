@@ -1,6 +1,9 @@
 import * as THREE from "three";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass";
 import { BaseApp } from "../../base/BaseApp";
-import { addConfigDescriptionList, addConfigResetButton } from "../../base/tweakpane/TweakpaneTools";
+import { PostEffectsController } from "../../base/Effects/PostEffectsController";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton } from "../../base/tweakpane/TweakpaneTools";
 import CornFlightOptions, { CornFlightLabOptions } from "./CornFlightOptions";
 import {
     applyCornFlightPalettePreset,
@@ -41,6 +44,11 @@ import {
 } from "./Objects/Planet";
 import { CornFlightInputController } from "./Gameplay/CornFlightInputController";
 import { CornFlightTransferController } from "./Gameplay/CornFlightTransferController";
+import { CornFlightTransferCameraDirector, type CornFlightCameraPose } from "./Transfer/CornFlightTransferCameraDirector";
+import {
+    CORN_FLIGHT_TRANSFER_DEBUG_COLORS,
+    CornFlightTransferDebugRenderer,
+} from "./Debug/CornFlightTransferDebugRenderer";
 
 const CONFIG_KEY = "corn_flight_planetary_config_v2";
 
@@ -65,8 +73,15 @@ export default class CornFlightApp extends BaseApp {
     private readonly _root: HTMLElement;
     private readonly _hud: CornFlightHud;
     private readonly _input: CornFlightInputController;
+    private readonly _cameraDirector: CornFlightTransferCameraDirector;
+    private readonly _transferDebug: CornFlightTransferDebugRenderer | null;
+    private readonly _transferCameraPose: CornFlightCameraPose = {
+        position: new THREE.Vector3(),
+        lookAt: new THREE.Vector3(),
+        up: new THREE.Vector3(0, 1, 0),
+        fov: 50,
+    };
     private readonly _flightFrame = new THREE.Group();
-    private readonly _axes = new THREE.AxesHelper(250);
     private readonly _ambient: THREE.AmbientLight;
     private readonly _hemisphere: THREE.HemisphereLight;
     private readonly _sun: THREE.DirectionalLight;
@@ -76,10 +91,8 @@ export default class CornFlightApp extends BaseApp {
         targetY: 0,
         responseError: 0,
     };
-    private readonly _frameRuntime = { fps: 60, frameMs: 16.67 };
     private readonly _planeWorldPosition = new THREE.Vector3();
     private readonly _cameraDesired = new THREE.Vector3();
-    private readonly _cameraCinematicDesired = new THREE.Vector3();
     private readonly _cameraLookAt = new THREE.Vector3();
     private readonly _planeForward = new THREE.Vector3();
     private readonly _planetRadial = new THREE.Vector3();
@@ -93,10 +106,6 @@ export default class CornFlightApp extends BaseApp {
     private readonly _orbitStepQuaternion = new THREE.Quaternion();
     private readonly _orbitTiltStepQuaternion = new THREE.Quaternion();
     private readonly _transferTangent = new THREE.Vector3(1, 0, 0);
-    private readonly _transferUp = new THREE.Vector3(0, 1, 0);
-    private readonly _routeMidpoint = new THREE.Vector3();
-    private readonly _routeDirection = new THREE.Vector3(1, 0, 0);
-    private readonly _routeSide = new THREE.Vector3(0, 0, 1);
     private readonly _environmentA = new THREE.Color();
     private readonly _environmentB = new THREE.Color();
     private readonly _environmentMix = new THREE.Color();
@@ -111,11 +120,14 @@ export default class CornFlightApp extends BaseApp {
     };
     private _orbitMode = false;
     private _orbitInclination = 0;
-    private _smoothedFrameMs = 16.67;
     private _paneWrapper: HTMLElement | null = null;
     private _planetSyncTimer: number | null = null;
     private _pendingPlanetSyncCurrent = false;
     private _pendingPlanetSyncNext = false;
+    private _debugTransferPreview = false;
+    private _debugScrubActive = false;
+    private readonly _effectsRenderPass: RenderPass;
+    private readonly _postEffects: PostEffectsController;
 
     override get FOV() { return 50; }
 
@@ -143,7 +155,22 @@ export default class CornFlightApp extends BaseApp {
         (this.canvas as HTMLElement).style.touchAction = "none";
         (this.canvas as HTMLElement).tabIndex = 0;
 
-        this.config = normalizeCornFlightConfig(this.options.Get(CONFIG_KEY, createCornFlightDefaults()));
+        const storedConfig = this.options.Get(CONFIG_KEY, createCornFlightDefaults()) as any;
+        const legacyDebug = storedConfig?.debug ?? {};
+        this.config = normalizeCornFlightConfig(storedConfig);
+        if (legacyDebug.freeCamera === true) {
+            const developmentCamera = this.options.base.developmentCamera;
+            developmentCamera.enabled = true;
+            developmentCamera.speed = Math.max(0.01, Number(legacyDebug.freeCameraSpeed) || developmentCamera.speed);
+            this.options.base.speed = developmentCamera.speed;
+            this.options.saveBase();
+        }
+        if (legacyDebug.showAxes === true) {
+            this.options.base.debugDraw.show_axes = true;
+            this.options.saveBase();
+        }
+        ["freeCamera", "freeCameraSpeed", "freeCameraBoost", "freeCameraVerticalSpeed", "showAxes"]
+            .forEach((key) => delete (this.config.debug as any)[key]);
         this.options.Set(CONFIG_KEY, this.config);
 
         this.webGLRenderer.setClearColor(0x000000, 0);
@@ -160,6 +187,13 @@ export default class CornFlightApp extends BaseApp {
         this.perspectCamera.far = 10000;
         this.perspectCamera.updateProjectionMatrix();
 
+        this.composer = new EffectComposer(this.webGLRenderer);
+        this._effectsRenderPass = new RenderPass(this.scene, this.targetCamera);
+        this.composer.addPass(this._effectsRenderPass);
+        const outputPass = this.ensureOutputPass();
+        this._postEffects = new PostEffectsController(this.scene, () => this.targetCamera, this.options);
+        if (outputPass) this._postEffects.attach(this.composer, this._effectsRenderPass, outputPass);
+
         this._hemisphere = new THREE.HemisphereLight();
         this._ambient = new THREE.AmbientLight();
         this._sun = new THREE.DirectionalLight();
@@ -171,19 +205,25 @@ export default class CornFlightApp extends BaseApp {
         this._sun.shadow.camera.near = 1;
         this._sun.shadow.camera.far = 1200;
         this._sun.shadow.mapSize.set(2048, 2048);
-        this.scene.add(this._hemisphere, this._ambient, this._sun, this._axes);
+        this.scene.add(this._hemisphere, this._ambient, this._sun);
 
         this.airplane = new CornFlightAirplane(this.config);
         this.game = new CornFlightGame(this.config);
         this.planets = new CornFlightPlanetSystem(this.config);
         this.transfer = new CornFlightTransferController(this.config);
         this._input = new CornFlightInputController(this._root, this.config);
+        this._cameraDirector = new CornFlightTransferCameraDirector(this.config);
+        this.keyboard.controlEnabled = false;
+        this._transferDebug = this._mode === "lab"
+            ? new CornFlightTransferDebugRenderer(this.config)
+            : null;
         this._flightFrame.name = "corn-flight-orbit-frame";
         this.airplane.setOrbitRadius(this.planets.currentRadius);
         this.airplane.resetPose();
         this._flightFrame.position.copy(this.planets.currentCenter);
         this._flightFrame.add(this.airplane);
         this.mainGroup.add(this.planets, this.game, this._flightFrame);
+        if (this._transferDebug) this.mainGroup.add(this._transferDebug);
         this.game.bindPlanets(this.planets.currentPlanet, this.planets.nextPlanet);
 
         this._hud = new CornFlightHud(
@@ -228,7 +268,7 @@ export default class CornFlightApp extends BaseApp {
             },
         });
 
-        const project = this.getProjectSettingsGroup(true);
+        const project = gui as any;
         addConfigDescriptionList({ folder: project, items: PROJECT_INFO });
 
         const palette = project.addFolder({ title: "Palette", expanded: true });
@@ -410,23 +450,142 @@ export default class CornFlightApp extends BaseApp {
 
         const transfer = project.addFolder({ title: "Interplanetary Transfer", expanded: true });
         addConfigDescriptionList({ folder: transfer, items: TRANSFER_INFO });
+        const updateTransfer = () => {
+            save();
+            if (this.config.debug.transferDevelopment) this._prepareTransferDebugRoute();
+        };
         resetGroup(transfer, this.config.transfer, () => createCornFlightDefaults().transfer, () => {
             this.planets.layout(this.config.transfer.distance);
+            if (this.config.debug.transferDevelopment) this._prepareTransferDebugRoute();
         });
         transfer.addInput(this.config.transfer, "enabled").on("change", save);
         transfer.addInput(this.config.transfer, "distance", { min: 600, max: 8000, step: 25 }).on("change", () => {
             this.planets.layout(this.config.transfer.distance);
-            save();
+            updateTransfer();
         });
-        transfer.addInput(this.config.transfer, "duration", { min: 1.5, max: 12, step: 0.1 }).on("change", save);
-        transfer.addInput(this.config.transfer, "arcHeight", { label: "arc height", min: 0, max: 3000, step: 10 }).on("change", save);
-        transfer.addInput(this.config.transfer, "lateralArc", { label: "lateral arc", min: -2000, max: 2000, step: 10 }).on("change", save);
-        transfer.addInput(this.config.transfer, "takeoffBank", { label: "bank", min: 0, max: 1.2, step: 0.01 }).on("change", save);
+        transfer.addInput(this.config.transfer, "duration", { min: 1.5, max: 12, step: 0.1 }).on("change", updateTransfer);
+        transfer.addInput(this.config.transfer, "arcHeight", { label: "arc height", min: 0, max: 3000, step: 10 }).on("change", updateTransfer);
+        transfer.addInput(this.config.transfer, "lateralArc", { label: "lateral arc", min: -2000, max: 2000, step: 10 }).on("change", updateTransfer);
+        transfer.addInput(this.config.transfer, "takeoffBank", { label: "bank", min: 0, max: 1.2, step: 0.01 }).on("change", updateTransfer);
+        transfer.addInput(this.config.transfer, "endpointHandle", { label: "endpoint handle", min: 0.02, max: 0.8, step: 0.01 }).on("change", updateTransfer);
+        transfer.addInput(this.config.transfer, "midpointHandle", { label: "mid handle", min: 0.02, max: 0.6, step: 0.01 }).on("change", updateTransfer);
+        transfer.addInput(this.config.transfer, "departureSpeedScale", { label: "departure speed", min: 0.05, max: 5, step: 0.05 }).on("change", updateTransfer);
+        transfer.addInput(this.config.transfer, "arrivalSpeedScale", { label: "arrival speed", min: 0.05, max: 5, step: 0.05 }).on("change", updateTransfer);
         transfer.addButton({ title: "Fly to next planet" }).on("click", () => this._input.requestJump());
+
+        if (this._mode === "lab") {
+            const development = transfer.addFolder({ title: "Transfer Development", expanded: false });
+            addConfigDescriptionList({
+                folder: development,
+                items: [
+                    { name: "Development Mode", desc: "Работает до Start Flight: строит обе траектории и разрешает preview/scrub. Общая свободная камера находится в Base / Development Camera." },
+                    { name: "Preview", desc: "Build пересчитывает путь без запуска игры; Play выполняет реальный перелёт с теми же граничными позициями, скоростями и camera pose." },
+                ],
+            });
+            resetGroup(development, this.config.debug, () => {
+                const defaults = createCornFlightDefaults().debug;
+                return {
+                    transferDevelopment: defaults.transferDevelopment,
+                    transferPreviewProgress: defaults.transferPreviewProgress,
+                    showTransferPath: defaults.showTransferPath,
+                    showCameraPath: defaults.showCameraPath,
+                    showTransferFrames: defaults.showTransferFrames,
+                };
+            }, () => {
+                this._transferDebug?.applyVisibility();
+            });
+            development.addInput(this.config.debug, "transferDevelopment", { label: "development mode" }).on("change", () => {
+                save();
+                this._transferDebug?.applyVisibility();
+                if (this.config.debug.transferDevelopment) this._prepareTransferDebugRoute();
+                gui.refresh();
+            });
+            development.addButton({ title: "Generate Planet A" }).on("click", () => {
+                this.config.planets.currentSeed = this._nextSeed(this.config.planets.currentSeed);
+                this._syncPlanetObjects(true, false, false);
+                this._prepareTransferDebugRoute();
+                gui.refresh();
+            });
+            development.addButton({ title: "Generate Planet B" }).on("click", () => {
+                this._generateNextPlanetSettings();
+                this._syncPlanetObjects(false, true, false);
+                this._prepareTransferDebugRoute();
+                gui.refresh();
+            });
+            development.addButton({ title: "Build routes" }).on("click", () => this._prepareTransferDebugRoute());
+            development.addButton({ title: "Play preview" }).on("click", () => this._tryStartTransfer(true));
+            development.addInput(this.config.debug, "transferPreviewProgress", { label: "scrub route", min: 0, max: 1, step: 0.001 })
+                .on("change", () => this._scrubTransferDebug());
+
+            const airplanePath = development.addFolder({ title: "Airplane Path", expanded: false });
+            addConfigDescriptionList({ folder: airplanePath, items: [{ name: "Red spline", desc: "Arc-length путь самолёта; axes показывают forward/up/right в начале, середине и точке посадки." }] });
+            addConfigDebugToggle({
+                folder: airplanePath,
+                model: this.config.debug,
+                key: "showTransferPath",
+                tooltip: "Airplane spline debug",
+                legend: [{ id: "airplane-path", label: "Airplane path", description: "Маршрут и касательные самолёта.", color: CORN_FLIGHT_TRANSFER_DEBUG_COLORS.airplanePath, shape: "line" }],
+                onChange: () => { save(); this._transferDebug?.applyVisibility(); },
+            });
+            resetGroup(airplanePath, this.config.debug, () => ({
+                showTransferPath: createCornFlightDefaults().debug.showTransferPath,
+            }), () => this._transferDebug?.applyVisibility());
+
+            const cameraPath = development.addFolder({ title: "Camera Path", expanded: false });
+            addConfigDescriptionList({ folder: cameraPath, items: [{ name: "Blue spline", desc: "Детерминированный путь камеры от текущего follow pose через общий план к точному landing follow pose." }] });
+            addConfigDebugToggle({
+                folder: cameraPath,
+                model: this.config.debug,
+                key: "showCameraPath",
+                tooltip: "Camera spline debug",
+                legend: [{ id: "camera-path", label: "Camera path", description: "Путь cinematic camera director.", color: CORN_FLIGHT_TRANSFER_DEBUG_COLORS.cameraPath, shape: "line" }],
+                onChange: () => { save(); this._transferDebug?.applyVisibility(); },
+            });
+            resetGroup(cameraPath, this.config.debug, () => ({
+                showCameraPath: createCornFlightDefaults().debug.showCameraPath,
+            }), () => this._transferDebug?.applyVisibility());
+            addConfigDebugToggle({
+                folder: development,
+                model: this.config.debug,
+                key: "showTransferFrames",
+                tooltip: "Transfer frames debug",
+                legend: [{ id: "planet-bounds", label: "Frames / bounds", description: "Entry frames и границы обеих планет.", color: CORN_FLIGHT_TRANSFER_DEBUG_COLORS.planetBounds, shape: "volume" }],
+                onChange: () => { save(); this._transferDebug?.applyVisibility(); },
+            });
+
+        }
 
         const input = project.addFolder({ title: "Input", expanded: false });
         addConfigDescriptionList({ folder: input, items: INPUT_INFO });
-        resetGroup(input, this.config.input, () => createCornFlightDefaults().input);
+        const inputModeToggles = {
+            mouseControl: this.config.input.source === "mouse",
+            touchControl: this.config.input.source === "touch",
+        };
+        const syncInputModeToggles = () => {
+            inputModeToggles.mouseControl = this.config.input.source === "mouse";
+            inputModeToggles.touchControl = this.config.input.source === "touch";
+        };
+        resetGroup(input, this.config.input, () => createCornFlightDefaults().input, () => {
+            syncInputModeToggles();
+        });
+        input.addInput(this.config.input, "source", { label: "control source", options: {
+            Keyboard: "keyboard",
+            Mouse: "mouse",
+            Touch: "touch",
+            Disabled: "disabled",
+        } }).on("change", () => { syncInputModeToggles(); save(); gui.refresh(); });
+        input.addInput(inputModeToggles, "mouseControl", { label: "mouse control" }).on("change", (event) => {
+            this.config.input.source = event.value ? "mouse" : "keyboard";
+            syncInputModeToggles();
+            save();
+            gui.refresh();
+        });
+        input.addInput(inputModeToggles, "touchControl", { label: "touch control" }).on("change", (event) => {
+            this.config.input.source = event.value ? "touch" : "keyboard";
+            syncInputModeToggles();
+            save();
+            gui.refresh();
+        });
         input.addInput(this.config.input, "keyboardSensitivity", { label: "keyboard", min: 0.1, max: 3, step: 0.05 }).on("change", save);
         input.addInput(this.config.input, "keyboardPressDuration", { label: "press duration", min: 0.05, max: 2.5, step: 0.01 }).on("change", save);
         input.addInput(this.config.input, "keyboardReleaseDuration", { label: "release duration", min: 0.05, max: 3, step: 0.01 }).on("change", save);
@@ -444,6 +603,9 @@ export default class CornFlightApp extends BaseApp {
         camera.addInput(this.config.camera, "lookAhead", { label: "look ahead", min: 0, max: 400, step: 5 }).on("change", save);
         camera.addInput(this.config.camera, "damping", { min: 0.1, max: 20, step: 0.1 }).on("change", save);
         camera.addInput(this.config.camera, "cinematicFov", { label: "cinematic FOV", min: 35, max: 100, step: 1 }).on("change", save);
+        camera.addInput(this.config.camera, "transferFitPadding", { label: "fit padding", min: 1, max: 3, step: 0.01 }).on("change", updateTransfer);
+        camera.addInput(this.config.camera, "transferOverviewHeight", { label: "overview height", min: -1, max: 2, step: 0.01 }).on("change", updateTransfer);
+        camera.addInput(this.config.camera, "transferLookAheadScale", { label: "transfer look", min: 0, max: 1, step: 0.01 }).on("change", updateTransfer);
 
         const gameplay = project.addFolder({ title: "Gameplay", expanded: false });
         addConfigDescriptionList({ folder: gameplay, items: GAMEPLAY_INFO });
@@ -467,18 +629,11 @@ export default class CornFlightApp extends BaseApp {
         addConfigDescriptionList({ folder: debug, items: DEBUG_INFO });
         resetGroup(debug, this.config.debug, () => createCornFlightDefaults().debug);
         debug.addInput(this.config.debug, "paused").on("change", save);
-        debug.addInput(this.config.debug, "showAxes", { label: "axes" }).on("change", save);
         debug.addInput(this.config.debug, "wireframe").on("change", save);
         debug.addInput(this.config.debug, "showCollisionRadii", { label: "collision radii" }).on("change", save);
 
-        if (this._mode === "lab") {
-            const runtime = gui.addFolder({ title: "Lab Tools", expanded: false });
-            runtime.addButton({ title: "copy JSON" }).on("click", () => {
-                const value = this.options.getSaves();
-                console.log("[CornFlight Lab]", value);
-                navigator.clipboard?.writeText(value);
-            });
-        }
+        this._postEffects.initGUI();
+
     }
 
     applyConfig(save = true) {
@@ -507,7 +662,6 @@ export default class CornFlightApp extends BaseApp {
         this._sun.intensity = this.config.lights.sunIntensity;
         this._sun.position.set(this.config.lights.sunX, this.config.lights.sunY, this.config.lights.sunZ);
         this._sun.castShadow = this.config.lights.shadows;
-        this._axes.visible = this.config.debug.showAxes;
         this.airplane.applyConfig(this.config);
         this.game.applyConfig(this.config);
         this.planets.setWireframe(this.config.debug.wireframe);
@@ -523,7 +677,15 @@ export default class CornFlightApp extends BaseApp {
 
         if (!this.config.debug.paused && delta > 0) {
             if (this.transfer.runtime.active) {
-                if (this.transfer.update(delta, this.airplane)) this._finishTransfer();
+                if (this.transfer.update(delta, this.airplane)) {
+                    this.airplane.getWorldPosition(this._planeWorldPosition);
+                    this.transfer.getTangent(1, this._transferTangent);
+                    if (this._cameraDirector.built && !this.isDevelopmentCameraActive()) {
+                        this._cameraDirector.sample(1, 1, this._planeWorldPosition, this._transferTangent, this._transferCameraPose);
+                        this._applyTransferCameraPose();
+                    }
+                    this._finishTransfer();
+                }
             } else {
                 if (this._orbitMode && this.game.runtime.status === "playing") {
                     const nextInclination = THREE.MathUtils.clamp(
@@ -558,12 +720,13 @@ export default class CornFlightApp extends BaseApp {
             }
             this.planets.update(delta);
         }
-        this._applyEnvironmentBlend(this.transfer.runtime.active ? this.transfer.runtime.progress : 0);
+        const environmentProgress = this.transfer.runtime.active
+            ? this.transfer.runtime.routeProgress
+            : this._debugScrubActive
+                ? this.config.debug.transferPreviewProgress
+                : 0;
+        this._applyEnvironmentBlend(environmentProgress);
         this._updateCamera(delta);
-        const frameMs = delta > 0 ? delta * 1000 : this._smoothedFrameMs;
-        this._smoothedFrameMs += (frameMs - this._smoothedFrameMs) * 0.12;
-        this._frameRuntime.frameMs = this._smoothedFrameMs;
-        this._frameRuntime.fps = 1000 / Math.max(0.001, this._smoothedFrameMs);
         this._navigationRuntime.orbitMode = this._orbitMode;
         this._navigationRuntime.orbitInclination = this._orbitInclination;
         this._navigationRuntime.transferActive = this.transfer.runtime.active;
@@ -572,6 +735,7 @@ export default class CornFlightApp extends BaseApp {
         this._navigationRuntime.currentPlanet = this.planets.currentDefinition.name;
         this._navigationRuntime.nextPlanet = this.planets.nextDefinition.name;
         this._hud.update(this.game.runtime, this._navigationRuntime);
+        this._effectsRenderPass.camera = this.targetCamera;
         super.draw(elapsed, skipAnimation);
     }
 
@@ -580,12 +744,24 @@ export default class CornFlightApp extends BaseApp {
         this._orbitMode = !this._orbitMode;
     }
 
-    private _tryStartTransfer() {
+    private _tryStartTransfer(debugPreview = false) {
+        const developmentPreview = debugPreview && this.game.runtime.status !== "playing";
         if (
             this.transfer.runtime.active
-            || this.game.runtime.status !== "playing"
+            || (this.game.runtime.status !== "playing" && !developmentPreview)
+            || (developmentPreview && !this.config.debug.transferDevelopment)
             || !this.config.transfer.enabled
         ) return;
+        if (developmentPreview) this._resetDebugAirplaneToCurrent();
+        this._debugScrubActive = false;
+        const started = this._buildTransferRoute(true);
+        if (!started) return;
+        this._debugTransferPreview = developmentPreview;
+        this.mainGroup.attach(this.airplane);
+        this._orbitMode = false;
+    }
+
+    private _buildTransferRoute(activate: boolean) {
         this.mainGroup.updateMatrixWorld(true);
         this.airplane.getWorldPosition(this._planeWorldPosition);
         this._departureNormal.copy(this._planeWorldPosition).sub(this.planets.currentCenter).normalize();
@@ -596,15 +772,74 @@ export default class CornFlightApp extends BaseApp {
         this._planeForward.set(1, 0, 0).applyQuaternion(this._planeQuaternion).normalize();
         if (this._departureForward.dot(this._planeForward) < 0) this._departureForward.negate();
         const entryFrame = this.planets.getEntryFrame(this.config.airplane.defaultHeight);
-        const started = this.transfer.start(
+        const angularSpeed = Math.max(this.config.gameplay.baseSpeed, this.game.runtime.speed) * 0.22;
+        const departureSpeed = angularSpeed * this._planeWorldPosition.distanceTo(this.planets.currentCenter);
+        const arrivalSpeed = angularSpeed * (this.planets.nextRadius + this.config.airplane.defaultHeight);
+        const build = activate ? this.transfer.start.bind(this.transfer) : this.transfer.prepare.bind(this.transfer);
+        const built = build(
             this.airplane,
             this.planets.currentCenter,
             entryFrame,
             this._departureForward,
+            departureSpeed,
+            arrivalSpeed,
         );
-        if (!started) return;
-        this.mainGroup.attach(this.airplane);
-        this._orbitMode = false;
+        if (!built) return false;
+
+        this._cameraDirector.build({
+            startPosition: this.perspectCamera.position.clone(),
+            startLookAt: this._cameraLookAt.clone(),
+            startUp: this.perspectCamera.up.clone(),
+            startFov: this.perspectCamera.fov,
+            currentCenter: this.planets.currentCenter,
+            nextCenter: this.planets.nextCenter,
+            currentRadius: this.planets.currentRadius,
+            nextRadius: this.planets.nextRadius,
+            entryFrame,
+            gameplayFov: this.FOV,
+        });
+        this._transferDebug?.rebuild(
+            this.transfer,
+            this._cameraDirector,
+            this.planets.currentCenter,
+            this.planets.nextCenter,
+            this.planets.currentRadius,
+            this.planets.nextRadius,
+        );
+        return true;
+    }
+
+    private _prepareTransferDebugRoute() {
+        if (!this.config.debug.transferDevelopment || this.transfer.runtime.active) return;
+        this._debugScrubActive = false;
+        if (this.game.runtime.status !== "playing") this._resetDebugAirplaneToCurrent();
+        this._buildTransferRoute(false);
+        this._transferDebug?.applyVisibility();
+    }
+
+    private _scrubTransferDebug() {
+        if (!this.config.debug.transferDevelopment || this.transfer.runtime.active) return;
+        this._prepareTransferDebugRoute();
+        this.mainGroup.updateMatrixWorld(true);
+        if (this.airplane.parent !== this.mainGroup) this.mainGroup.attach(this.airplane);
+        const progress = this.config.debug.transferPreviewProgress;
+        this.transfer.placeAtRouteProgress(progress, this.airplane);
+        this._debugScrubActive = true;
+        this.airplane.getWorldPosition(this._planeWorldPosition);
+        this.transfer.getTangent(progress, this._transferTangent);
+        if (!this.isDevelopmentCameraActive() && this._cameraDirector.built) {
+            this._cameraDirector.sample(progress, progress, this._planeWorldPosition, this._transferTangent, this._transferCameraPose);
+            this._applyTransferCameraPose();
+        }
+        this.options.Set(CONFIG_KEY, this.config);
+    }
+
+    private _resetDebugAirplaneToCurrent() {
+        this._debugScrubActive = false;
+        if (this.airplane.parent !== this._flightFrame) this._flightFrame.attach(this.airplane);
+        this._flightFrame.position.copy(this.planets.currentCenter);
+        this.airplane.setOrbitRadius(this.planets.currentRadius);
+        this.airplane.resetPose();
     }
 
     private _finishTransfer() {
@@ -643,8 +878,9 @@ export default class CornFlightApp extends BaseApp {
         this._flightFrame.attach(this.airplane);
         this.airplane.setOrbitRadius(this.planets.currentRadius);
         this.game.promoteNextPlanet(this.planets.nextPlanet);
-        this.game.runtime.status = "playing";
+        this.game.runtime.status = this._debugTransferPreview ? "ready" : "playing";
         this._orbitInclination = 0;
+        this._debugTransferPreview = false;
         this.transfer.reset();
         this.applyConfig(true);
     }
@@ -673,6 +909,9 @@ export default class CornFlightApp extends BaseApp {
             }
         }
         this.applyConfig(true);
+        if (this.config.debug.transferDevelopment && !this.transfer.runtime.active) {
+            this._prepareTransferDebugRoute();
+        }
     }
 
     private _schedulePlanetSync(current: boolean, next: boolean) {
@@ -705,67 +944,76 @@ export default class CornFlightApp extends BaseApp {
     }
 
     private _updateCamera(delta: number) {
+        if (this.isDevelopmentCameraActive()) return;
         this.airplane.getWorldPosition(this._planeWorldPosition);
         this.airplane.getWorldQuaternion(this._planeQuaternion);
         this._planeForward.set(1, 0, 0).applyQuaternion(this._planeQuaternion).normalize();
-        const transferWave = this.transfer.runtime.active
-            ? Math.sin(this.transfer.runtime.progress * Math.PI)
-            : 0;
-        const transferAmount = transferWave * transferWave;
-        if (this.transfer.runtime.active) {
-            const progress = this.transfer.runtime.progress;
-            this.transfer.getTangent(progress, this._transferTangent);
-            this.transfer.getUp(progress, this._transferUp);
-            this._cameraUpTarget.copy(this._transferUp);
-            this._cameraSide.crossVectors(this._transferTangent, this._transferUp).normalize();
-            const planetDistance = this.planets.currentCenter.distanceTo(this.planets.nextCenter);
-            const maxPlanetRadius = Math.max(this.planets.currentRadius, this.planets.nextRadius);
-            this._routeMidpoint.copy(this.planets.currentCenter).lerp(this.planets.nextCenter, 0.5);
-            this._routeDirection.copy(this.planets.nextCenter).sub(this.planets.currentCenter).normalize();
-            this._routeSide.crossVectors(this._routeDirection, this._transferUp).normalize();
-            if (this._routeSide.lengthSq() < 0.0001) this._routeSide.copy(this._cameraSide);
-            this._cameraDesired.copy(this._planeWorldPosition)
-                .addScaledVector(this._transferUp, this.config.camera.followHeight)
-                .addScaledVector(this._cameraSide, this.config.camera.followDistance);
-            this._cameraCinematicDesired.copy(this._routeMidpoint)
-                .addScaledVector(this._transferUp, this.config.camera.followHeight + maxPlanetRadius * 0.38)
-                .addScaledVector(this._routeSide, planetDistance * 0.9 + maxPlanetRadius * 1.25);
-            this._cameraDesired.lerp(this._cameraCinematicDesired, transferAmount);
-            this._cameraLookAt.copy(this._planeWorldPosition)
-                .addScaledVector(this._transferTangent, this.config.camera.lookAhead * (1 - transferAmount * 0.72));
-        } else {
-            this._planetRadial.copy(this._planeWorldPosition).sub(this.planets.currentCenter).normalize();
-            this._cameraUpTarget.copy(this._planetRadial);
-            this._planeForward.addScaledVector(
-                this._planetRadial,
-                -this._planeForward.dot(this._planetRadial),
-            ).normalize();
-            this._cameraSide.crossVectors(this._planeForward, this._planetRadial).normalize();
-            this._cameraDesired.copy(this._planeWorldPosition)
-                .addScaledVector(this._planetRadial, this.config.camera.followHeight)
-                .addScaledVector(this._cameraSide, this.config.camera.followDistance);
-            this._cameraLookAt.copy(this._planeWorldPosition)
-                .addScaledVector(this._planeForward, this.config.camera.lookAhead);
+        if (this.transfer.runtime.active && this._cameraDirector.built) {
+            this.transfer.getTangent(this.transfer.runtime.routeProgress, this._transferTangent);
+            this._cameraDirector.sample(
+                this.transfer.runtime.progress,
+                this.transfer.runtime.routeProgress,
+                this._planeWorldPosition,
+                this._transferTangent,
+                this._transferCameraPose,
+            );
+            this._applyTransferCameraPose();
+            return;
         }
-        const landingSettle = this.transfer.runtime.active
-            ? THREE.MathUtils.smootherstep(this.transfer.runtime.progress, 0.72, 1)
-            : 0;
-        const cameraDamping = this.config.camera.damping * (1 + landingSettle * 3.2);
-        const response = delta > 0 ? 1 - Math.exp(-cameraDamping * delta) : 1;
+
+        this._planetRadial.copy(this._planeWorldPosition).sub(this.planets.currentCenter).normalize();
+        this._cameraUpTarget.copy(this._planetRadial);
+        this._planeForward.addScaledVector(
+            this._planetRadial,
+            -this._planeForward.dot(this._planetRadial),
+        ).normalize();
+        this._cameraSide.crossVectors(this._planeForward, this._planetRadial).normalize();
+        this._cameraDesired.copy(this._planeWorldPosition)
+            .addScaledVector(this._planetRadial, this.config.camera.followHeight)
+            .addScaledVector(this._cameraSide, this.config.camera.followDistance);
+        this._cameraLookAt.copy(this._planeWorldPosition)
+            .addScaledVector(this._planeForward, this.config.camera.lookAhead);
+        const response = delta > 0 ? 1 - Math.exp(-this.config.camera.damping * delta) : 1;
         this.perspectCamera.position.lerp(this._cameraDesired, response);
         this.perspectCamera.up.lerp(this._cameraUpTarget, response).normalize();
         this.perspectCamera.lookAt(this._cameraLookAt);
-        const targetFov = THREE.MathUtils.lerp(this.FOV, this.config.camera.cinematicFov, transferAmount);
-        if (Math.abs(this.perspectCamera.fov - targetFov) > 0.01) {
-            this.perspectCamera.fov = targetFov;
+        if (Math.abs(this.perspectCamera.fov - this.FOV) > 0.01) {
+            this.perspectCamera.fov = THREE.MathUtils.lerp(this.perspectCamera.fov, this.FOV, response);
             this.perspectCamera.updateProjectionMatrix();
         }
+    }
+
+    private _applyTransferCameraPose() {
+        const pose = this._transferCameraPose;
+        this.perspectCamera.position.copy(pose.position);
+        this.perspectCamera.up.copy(pose.up);
+        this._cameraLookAt.copy(pose.lookAt);
+        this.perspectCamera.lookAt(pose.lookAt);
+        if (Math.abs(this.perspectCamera.fov - pose.fov) > 0.001) {
+            this.perspectCamera.fov = pose.fov;
+            this.perspectCamera.updateProjectionMatrix();
+        }
+    }
+
+    protected override getDevelopmentCameraAnchor(out: THREE.Vector3) {
+        this.airplane.getWorldPosition(out);
+        return true;
+    }
+
+    protected override getDevelopmentCameraResetDistance() {
+        return Math.max(1, Number(this.config.camera.followDistance) || 1);
+    }
+
+    protected override onDevelopmentCameraInputCaptureChange(captured: boolean) {
+        this._input.setBlocked(captured);
     }
 
     private _applyEnvironmentBlend(progress: number) {
         const current = this.planets.currentDefinition.palette;
         const next = this.planets.nextDefinition.palette;
-        const mix = THREE.MathUtils.smootherstep(THREE.MathUtils.clamp(progress, 0, 1), 0, 1);
+        const currentDark = ["night", "neon"].includes(this.planets.currentDefinition.preset);
+        const nextDark = ["night", "neon"].includes(this.planets.nextDefinition.preset);
+        const mix = THREE.MathUtils.clamp(progress, 0, 1);
         const color = (from: string, to: string) => {
             this._environmentA.set(from);
             this._environmentB.set(to);
@@ -773,6 +1021,21 @@ export default class CornFlightApp extends BaseApp {
         };
         this._root.style.setProperty("--corn-flight-sky-top", color(current.skyTop, next.skyTop));
         this._root.style.setProperty("--corn-flight-sky-bottom", color(current.skyBottom, next.skyBottom));
+        this._root.style.setProperty("--corn-flight-ui-main", color(
+            currentDark ? this.config.palette.white : this.config.palette.brown,
+            nextDark ? this.config.palette.white : this.config.palette.brown,
+        ));
+        this._root.style.setProperty("--corn-flight-ui-accent", this.config.palette.red);
+        this._root.style.setProperty("--corn-flight-ui-energy", color(
+            currentDark ? current.atmosphere : this.config.palette.blue,
+            nextDark ? next.atmosphere : this.config.palette.blue,
+        ));
+        this._root.style.setProperty("--corn-flight-ui-soft", color(
+            currentDark ? current.surface : this.config.palette.yellow,
+            nextDark ? next.surface : this.config.palette.yellow,
+        ));
+        this._hemisphere.color.set(color(current.skyTop, next.skyTop));
+        this._hemisphere.groundColor.set(color(current.surfaceDark, next.surfaceDark));
         const fog = this.scene.fog as THREE.Fog;
         fog.color.set(color(current.fog, next.fog));
         const cinematicAmount = this.transfer.runtime.active ? Math.sin(progress * Math.PI) : 0;
@@ -787,7 +1050,9 @@ export default class CornFlightApp extends BaseApp {
 
     override dispose() {
         if (this._planetSyncTimer !== null) window.clearTimeout(this._planetSyncTimer);
+        this._postEffects.dispose();
         this._input.dispose();
+        this._transferDebug?.dispose();
         this._hud.dispose();
         this.airplane.dispose();
         this.game.dispose();

@@ -14,16 +14,21 @@ import {
 window.THREE = THREE;
 
 // Dev-шим для headless-проверок (?forceRaf=1): скрытая вкладка замораживает
-// requestAnimationFrame и весь рендер-луп. Шим переводит rAF на setTimeout,
-// пока вкладка hidden, и держит hasFocus=true, чтобы паузы по blur не мешали
-// снимать camera trace. В обычной вкладке ни на что не влияет.
+// requestAnimationFrame, а BaseApp дополнительно паузит рендер по
+// visibilityState/hasFocus. Шим ведёт rAF через setTimeout и маскирует
+// вкладку под видимую/сфокусированную. Только для снятия camera trace.
 if (typeof window !== "undefined" && window.location.search.includes("forceRaf=1")) {
-    const nativeRaf = window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame = (cb: FrameRequestCallback) => {
-        if (document.visibilityState !== "hidden") return nativeRaf(cb);
         return window.setTimeout(() => cb(performance.now()), 16) as unknown as number;
     };
+    window.cancelAnimationFrame = (handle: number) => window.clearTimeout(handle);
     document.hasFocus = () => true;
+    try {
+        Object.defineProperty(document, "visibilityState", {
+            get: () => "visible",
+            configurable: true,
+        });
+    } catch (_e) { /* не критично: BaseApp увидит hidden и запаузится */ }
 }
 
 window['apps'] = {};
