@@ -10,6 +10,9 @@ attribute vec4 orientation;
 attribute float halfRootAngleSin;
 attribute float halfRootAngleCos;
 attribute float stretch;
+#ifdef CAMERA_TILE
+attribute float rootOrder;
+#endif
 uniform float _h;
 // uniform float time;
 varying vec2 vUv;
@@ -38,6 +41,9 @@ uniform float uMidHalf;
 uniform float uBorderBlend;
 uniform float uLodTransitionBlend;
 uniform float uLodExperimental;
+#ifdef CAMERA_TILE
+uniform vec3 uLodPerChunk;
+#endif
 uniform float uAnimationDuration;
 uniform float uAnimationPause;
 uniform float uAnimationSoftness;
@@ -90,6 +96,46 @@ float interactionBendFromState(vec4 state, float closeTime) {
     }
     return peak * interactionFadeFromAge(age, closeTime);
 }
+
+#ifdef CAMERA_TILE
+float getLodRootTargetCount(float band, float rootRadius) {
+    float nearCount = max(0.0, uLodPerChunk.x);
+    float midCount = max(0.0, uLodPerChunk.y);
+    float farCount = max(0.0, uLodPerChunk.z);
+    float targetCount = band < 0.5
+        ? nearCount
+        : band < 1.5 ? midCount : farCount;
+    float blendWidth = max(0.0, uLodTransitionBlend);
+
+    if (uLodExperimental < 0.5 || blendWidth <= 0.0001) {
+        return targetCount;
+    }
+
+    // Каждая сторона перехода использует только уже выделенный ей compact
+    // prefix roots. Более плотная сторона стохастически редеет до количества
+    // менее плотной; дополнительных hidden instances для blend не создаётся.
+    if (band < 0.5) {
+        if (nearCount > midCount) {
+            float k = smoothstep(0.0, blendWidth, uCenterHalf - rootRadius);
+            targetCount = mix(midCount, nearCount, k);
+        }
+    } else if (band < 1.5) {
+        if (midCount > nearCount) {
+            float nearK = smoothstep(0.0, blendWidth, rootRadius - uCenterHalf);
+            targetCount = min(targetCount, mix(nearCount, midCount, nearK));
+        }
+        if (midCount > farCount && uMidHalf > uCenterHalf + 0.0001) {
+            float farK = smoothstep(0.0, blendWidth, uMidHalf - rootRadius);
+            targetCount = min(targetCount, mix(farCount, midCount, farK));
+        }
+    } else if (farCount > midCount && uMidHalf > uCenterHalf + 0.0001) {
+        float k = smoothstep(0.0, blendWidth, rootRadius - uMidHalf);
+        targetCount = mix(midCount, farCount, k);
+    }
+
+    return max(0.0, targetCount);
+}
+#endif
 
 vec2 interactionDirVectorFromState(vec4 state) {
     return state.xy * 2.0 - 1.0;
@@ -260,12 +306,14 @@ void main() {
     // Using the relative location of the vertex along the Y axis as the weight, we get a smooth bend
     direction = slerp(direction, orientation, frc);
 
-    // Legacy сглаживает Center -> Outer. Experimental использует одну и ту же
-    // управляемую ширину на обеих реальных границах Near -> Mid и Mid -> Far.
+    // Legacy сохраняет прежнее физическое сглаживание высоты Center -> Outer.
+    // Camera Tiles N/M/F вместо общей квадратной траншеи ниже выбирает
+    // отдельные roots из стабильного prefix и не меняет высоту всей полосы.
     float rootRadius = max(abs(rootOffset.x), abs(rootOffset.y));
     float fullHalf = grassWindowSize * 0.5;
     float borderWidth = uBorderBlend;
     float borderDist = abs(rootRadius - uCenterHalf);
+#ifndef CAMERA_TILE
     if (uLodExperimental > 0.5) {
         borderWidth = uLodTransitionBlend;
         borderDist = 1e8;
@@ -276,10 +324,27 @@ void main() {
             borderDist = min(borderDist, abs(rootRadius - uMidHalf));
         }
     }
+#endif
     float borderHeightK = borderWidth > 0.0001 && borderDist < 1e7
         ? mix(0.35, 1.0, smoothstep(0.0, borderWidth, borderDist))
         : 1.0;
+#ifdef CAMERA_TILE
+    float lodRootScale = 1.0;
+    if (uLodExperimental > 0.5) {
+        borderHeightK = 1.0;
+        float rootLodBand = rootRadius < uCenterHalf
+            ? 0.0
+            : rootRadius < uMidHalf ? 1.0 : 2.0;
+        float lodTargetCount = getLodRootTargetCount(rootLodBand, rootRadius);
+        // rootOrder = 0.5, 1.5, ...; clamp даёт максимум одну частично
+        // масштабированную травинку на tile, остальные roots целиком on/off.
+        lodRootScale = clamp(lodTargetCount - rootOrder + 0.5, 0.0, 1.0);
+    }
+#endif
     vec3 bladeLocal = vec3(position.x, (position.y + position.y * stretch) * borderHeightK, position.z);
+#ifdef CAMERA_TILE
+    bladeLocal *= lodRootScale;
+#endif
     vec3 restPosition = rotateVectorByQuaternion(bladeLocal, direction);
 
     float angle = noise * uTest_3 * frc;

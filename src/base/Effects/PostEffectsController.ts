@@ -139,9 +139,7 @@ export class PostEffectsController {
         this.streakPass.setConfig(this.config.streak);
         this.bloomPass.setConfig(this.config.bloom);
         this.pencilPass.setConfig(this.config.pencil);
-        this.aquaPass.enabled = this.config.aqua.enabled;
-        this.aquaPass.setScaleResolution(this.config.aqua.resolutionScale);
-        this.aquaPass.setSampleCount(this.config.aqua.sampleCount);
+        this.aquaPass.setConfig(this.config.aqua);
         this.recolorPass.setConfig(this.config.recolor);
         this.glitchPass.setConfig(this.config.glitch);
     }

@@ -60,6 +60,15 @@ const TILE_JOINTS: Record<GrassTileBand, number> = {
 
 const TILE_BANDS: readonly GrassTileBand[] = ["near", "mid", "far"];
 
+// Первые N элементов R2-последовательности всегда являются стабильным
+// подмножеством первых M элементов (N <= M). Поэтому смена плотности не
+// создаёт новый случайный layout: Mid/Far используют тот же порядок roots,
+// что и Near, но заканчивают draw раньше.
+const R2_X = 0.7548776662466927;
+const R2_Z = 0.5698402909980532;
+
+const fract = (value: number) => value - Math.floor(value);
+
 const hashTileSeed = (x: number, z: number, salt: number) => {
     let h = 0x6A09E667
         ^ Math.imul(x | 0, 0x9E3779B1)
@@ -139,11 +148,14 @@ export class GrassCameraTileRenderer extends Group {
     private _layoutKey = "";
     private _boundsKey = "";
 
+    private readonly _lodPerChunk = new Vector3();
+
     constructor(params: GrassCameraTileRendererParams) {
         super();
         this.name = "GrassCameraTileRenderer";
         this._uniforms = params.uniforms;
         this._uniforms.uGrassTileSize = this._uniforms.uGrassTileSize ?? { value: 1 };
+        this._uniforms.uLodPerChunk = this._uniforms.uLodPerChunk ?? { value: this._lodPerChunk };
         this._material = new RawShaderMaterial({
             side: DoubleSide,
             uniforms: this._uniforms,
@@ -164,6 +176,20 @@ export class GrassCameraTileRenderer extends Group {
         const midTiles = experimentalEnabled
             ? Math.max(centerTiles, Math.min(windowTiles, Math.floor(input.midTiles)))
             : windowTiles;
+        const totalTileCount = windowTiles * windowTiles;
+        const nearTileCount = centerTiles * centerTiles;
+        const midTileCount = experimentalEnabled
+            ? Math.max(0, midTiles * midTiles - nearTileCount)
+            : Math.max(0, totalTileCount - nearTileCount);
+        const farTileCount = experimentalEnabled
+            ? Math.max(0, totalTileCount - midTiles * midTiles)
+            : 0;
+        this._lodPerChunk.set(
+            nearTileCount > 0 ? Math.max(0, input.nearInstances) / nearTileCount : 0,
+            midTileCount > 0 ? Math.max(0, input.midInstances) / midTileCount : 0,
+            farTileCount > 0 ? Math.max(0, input.farInstances) / farTileCount : 0,
+        );
+        this._uniforms.uLodPerChunk.value.copy(this._lodPerChunk);
         const layoutKey = [
             tileSize.toFixed(5),
             windowTiles,
@@ -250,9 +276,9 @@ export class GrassCameraTileRenderer extends Group {
                     band,
                     count,
                     half,
-                    // Mid/Far используют прежний outer salt: переключение
-                    // experimental LOD не меняет позиции/повороты инстансов.
-                    hashTileSeed(x, z, isNear ? 0x31 : 0x79),
+                    // Один salt для всех LOD: (tile x, tile z, root order)
+                    // является единым глобальным источником распределения.
+                    hashTileSeed(x, z, 0x47),
                 );
                 const mesh = new Mesh(geometry, this._material);
                 mesh.name = `GrassCameraTile_${x}_${z}`;
@@ -294,14 +320,24 @@ export class GrassCameraTileRenderer extends Group {
         const stretches = new Float32Array(count);
         const sins = new Float32Array(count);
         const coss = new Float32Array(count);
+        const rootOrders = new Float32Array(count);
         const rnd = mulberry32(seed);
+        const phaseX = ((seed & 0xffff) + 0.5) / 65536;
+        const phaseZ = (((seed >>> 16) & 0xffff) + 0.5) / 65536;
         const min = -0.35;
         const max = 0.35;
 
         for (let i = 0; i < count; i++) {
-            offsets[i * 3] = (rnd() * 2 - 1) * half;
+            // Low-discrepancy roots равномерно заполняют весь tile без
+            // случайных пустых полос у его кромок. Порядок не зависит от
+            // выбранного LOD count, поэтому плотность меняет только prefix.
+            const rootOrder = i + 0.5;
+            const rootX = fract(phaseX + rootOrder * R2_X);
+            const rootZ = fract(phaseZ + rootOrder * R2_Z);
+            offsets[i * 3] = (rootX * 2 - 1) * half;
             offsets[i * 3 + 1] = 0;
-            offsets[i * 3 + 2] = (rnd() * 2 - 1) * half;
+            offsets[i * 3 + 2] = (rootZ * 2 - 1) * half;
+            rootOrders[i] = rootOrder;
 
             const angleY = Math.PI - rnd() * (2 * Math.PI);
             sins[i] = Math.sin(angleY * 0.5);
@@ -340,6 +376,7 @@ export class GrassCameraTileRenderer extends Group {
         geometry.setAttribute("stretch", new InstancedBufferAttribute(stretches, 1));
         geometry.setAttribute("halfRootAngleSin", new InstancedBufferAttribute(sins, 1));
         geometry.setAttribute("halfRootAngleCos", new InstancedBufferAttribute(coss, 1));
+        geometry.setAttribute("rootOrder", new InstancedBufferAttribute(rootOrders, 1));
         geometry.instanceCount = count;
         return geometry;
     }

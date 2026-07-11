@@ -1,5 +1,8 @@
 import "../../../styles/style.scss";
+import { installDevRafShimFromQuery } from "../../helper/DevRafShim";
 import { SunFlyApp } from "./bundle";
+
+installDevRafShimFromQuery();
 
 declare global {
     interface Window {

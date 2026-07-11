@@ -86,7 +86,6 @@ export default class SunFlyApp extends BaseApp {
 
 
 	groupLines: Group | null;
-	groupHelpers = new Group();
 	randerPass: RenderPass
 
 	layerBloom = new THREE.Layers()
@@ -125,10 +124,6 @@ export default class SunFlyApp extends BaseApp {
 			camera: this.perspectCamera,
 			buttonParent: this.div_click,
 		});
-		this.groupHelpers.add(new THREE.GridHelper(400));
-		this.groupHelpers.visible = false;
-		this.scene.add(this.groupHelpers);
-
 		const mainChunkSize = Math.max(1, Number(this.worldField?.chunkConfig?.chunkSize ?? getChunkMainSize()) || 1);
 		try {
 			this._make_object();
@@ -701,8 +696,6 @@ export default class SunFlyApp extends BaseApp {
 		}
 
 		if (this.randerPass) this.randerPass.camera = this.targetCamera;
-
-		this.groupHelpers.visible = options.gui.expanded;
 
 		if (this.secondView && this.secondView.renderer) {
 			this.secondView.renderer.domElement.style.visibility = options.gui.expanded ? "visible" : "hidden";

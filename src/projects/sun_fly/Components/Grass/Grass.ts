@@ -222,6 +222,9 @@ export default class Grass extends Group {
 		requested_instances: 0,
 		budget_cap: GRASS_TOTAL_INSTANCE_MAX,
 		budget_limited: "no",
+		root_layout: "legacy random",
+		transition_blend_ch: 0,
+		transition_blend_world: 0,
 		visible_instances: 0,
 		center_tiles: 0,
 		outer_tiles: 0,
@@ -1112,15 +1115,24 @@ export default class Grass extends Group {
 				zoneBudget,
 			};
 		}
+		// N/M/F использует один и тот же tile-layout с оптимизацией камеры и без
+		// неё. Legacy-мегабуфер остаётся только для Center/Outer без Camera Tiles.
+		const tileRendererActive = zoneBudget.experimental || zoneBudget.cameraTiles;
 		this._cameraTileMonitor.layout_state = this._renderLayoutEditing ? "pending" : "stable";
+		this._cameraTileMonitor.root_layout = tileRendererActive
+			? "global R2 prefix"
+			: "legacy random";
+		this._cameraTileMonitor.transition_blend_ch = zoneBudget.experimental
+			? this.config.tree.camera_tiles.transition_blend_ch
+			: 0;
+		this._cameraTileMonitor.transition_blend_world = zoneBudget.experimental
+			? this.config.tree.camera_tiles.transition_blend_ch * zoneBudget.chunkWorld
+			: 0;
 		const nextInteractionWidth = this._getInteractionWindowWidth(morphMesh, nextSpawnWidth);
 		const nextInteractionThin = this._getInteractionThin(zoneBudget);
 		this._interactionField.setDebugUiState({
 			showHeightMeter: this.config.tree.interaction.preview.enabled === true,
 		});
-		// N/M/F использует один и тот же tile-layout с оптимизацией камеры и без
-		// неё. Legacy-мегабуфер остаётся только для Center/Outer без Camera Tiles.
-		const tileRendererActive = zoneBudget.experimental || zoneBudget.cameraTiles;
 		const legacyCenterCount = tileRendererActive ? 0 : zoneBudget.nearInstances;
 		const legacyOuterCount = tileRendererActive ? 0 : zoneBudget.midInstances;
 		const nextLayoutKey = `${legacyCenterCount}|${legacyOuterCount}|${nextSpawnWidth.toFixed(6)}|${nextCenterSpawnWidth.toFixed(6)}`;

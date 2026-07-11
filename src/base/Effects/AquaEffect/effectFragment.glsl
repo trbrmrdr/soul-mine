@@ -13,6 +13,10 @@ uniform vec2 noiseRes;
 uniform sampler2D noiseMap;
 
 uniform sampler2D backMap;
+uniform float uPigment;
+uniform float uContrast;
+uniform float uEdgeStrength;
+uniform float uPaperStrength;
 
 varying vec2 vUv;
 
@@ -120,12 +124,31 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     col /= cnt * 2.5;
     col2 /= cnt2 * 1.65;
 
-    // outline + color
-    col = clamp(clamp(col * .9 + .1, 0., 1.) * col2, 0., 1.);
-    // paper color and grain
-    // col = col * vec3(.93, 0.93, 0.85) * mix(texture(backMap, fragCoord.xy / Res.xy).xyz, vec3(1.2), .7) + .15 * getRand(pos0 * 2.5).x;
-    // col = col * vec3(.13, 0.43, 0.85) + .15 * getRand(pos0 * 2.5).x;
-    // col = col + .915 * getRand(pos0 * 2.5).x;
+    // Outline mask + watercolor pigment. Raising the mask power keeps the
+    // interior wash soft while making pigment collect more strongly at edges.
+    vec3 outlineMask = clamp(col * .9 + .1, 0., 1.);
+    outlineMask = pow(max(outlineMask, vec3(.0001)), vec3(uEdgeStrength));
+    col = clamp(outlineMask * col2, 0., 1.);
+
+    // Return a controlled amount of the source chroma to the watercolor layer.
+    // The original shader's repeated bright wash normalization otherwise removes
+    // too much color before a conventional saturation adjustment can recover it.
+    vec3 sourcePigment = texture(tDiffuse, pos0 / Res0).rgb;
+    float sourcePigmentMix = clamp((uPigment - .5) * .45, 0., .75);
+    col = mix(col, sourcePigment, sourcePigmentMix);
+
+    // Pigment saturation and contrast are applied after the wash so they restore
+    // color separation without changing the advection/gradient behaviour above.
+    float luminance = dot(col, vec3(.2126, .7152, .0722));
+    col = mix(vec3(luminance), col, uPigment);
+    col = (col - .5) * uContrast + .5;
+
+    // Mean-centered paper grain: unlike the old multiply recipe this adds tooth
+    // without globally turning the image into faded gray paper.
+    vec3 paper = texture(backMap, fragCoord.xy / Res.xy).rgb;
+    float paperGrain = (dot(paper, vec3(.2126, .7152, .0722)) - .5) * 2.;
+    col *= 1. + paperGrain * .22 * uPaperStrength;
+    col = clamp(col, 0., 1.);
     // vignetting
     float r = length((fragCoord - Res.xy * .5) / Res.x);
     float vign = 1. - r * r * r * r;

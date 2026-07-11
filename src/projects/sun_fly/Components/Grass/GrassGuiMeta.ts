@@ -231,7 +231,7 @@ export const GRASS_CAMERA_TILES_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "instances / chunk",
-        desc: "Редактируется число травинок на один чанк зоны в безопасном диапазоне 0..1000. zone total = instances_per_chunk × zone chunks; итог автоматически меняется при изменении окна.",
+        desc: "Редактируется реальное число draw-инстансов на один чанк зоны. zone total = instances_per_chunk × zone chunks; скрытый полный Near-набор для Mid/Far не создаётся.",
     },
     {
         name: "memory safety",
@@ -239,12 +239,12 @@ export const GRASS_CAMERA_TILES_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "Near / Mid / Far",
-        desc: "Near использует 10 сегментов, Mid — 5, Far — 2. Внутри каждого tile позиции и повороты остаются детерминированными; Density Map не используется.",
+        desc: "Near использует 10 сегментов, Mid — 5, Far — 2. Все зоны читают первые N roots одной детерминированной low-discrepancy последовательности (tile x, tile z, root order), поэтому смена density не генерирует новый случайный рисунок. Density Map не используется.",
         legend: GRASS_CAMERA_TILES_DEBUG_LEGEND,
     },
     {
         name: GRASS_GUI.transitionBlend,
-        desc: "Ширина полосы укороченной травы в чанках около Near→Mid и Mid→Far. Она скрывает ступень плотности; это не noise map и не дополнительный streaming fade.",
+        desc: "Ширина стохастического перехода в чанках. Внутри полосы target_count плавно идёт от количества более плотной зоны к меньшему, а rootOrder < target_count выбирает отдельные целые травинки. Общая квадратная полоса больше не сплющивается по высоте.",
     },
     {
         name: "static layout / frustum",
@@ -267,6 +267,9 @@ export const GRASS_CAMERA_TILES_MONITORS: MonitorListItem[] = [
     { key: "requested_instances", label: "requested", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "budget_cap", label: "safety cap", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "budget_limited", label: "cap active" },
+    { key: "root_layout", label: "root source" },
+    { key: "transition_blend_ch", label: "blend, ch", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "transition_blend_world", label: "blend world", view: "graph", min: 0, max: 30 },
     { key: "instances", label: "total instances", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "visible_instances", label: "visible instances", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "visible_near_instances", label: "visible near", format: (v: number) => Number(v || 0).toFixed(0) },

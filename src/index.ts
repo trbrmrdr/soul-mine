@@ -2,6 +2,7 @@ import "./../styles/style.scss";
 
 import * as THREE from 'three';
 import type { BaseApp } from "./base/BaseApp";
+import { installDevRafShimFromQuery } from "./helper/DevRafShim";
 import S from "./helper/S_Cookies";
 import { createElementFromHTML, extractUppercaseLetters, openLink } from "./helper/WebFunc";
 import {
@@ -13,23 +14,7 @@ import {
 //@ts-ignore
 window.THREE = THREE;
 
-// Dev-шим для headless-проверок (?forceRaf=1): скрытая вкладка замораживает
-// requestAnimationFrame, а BaseApp дополнительно паузит рендер по
-// visibilityState/hasFocus. Шим ведёт rAF через setTimeout и маскирует
-// вкладку под видимую/сфокусированную. Только для снятия camera trace.
-if (typeof window !== "undefined" && window.location.search.includes("forceRaf=1")) {
-    window.requestAnimationFrame = (cb: FrameRequestCallback) => {
-        return window.setTimeout(() => cb(performance.now()), 16) as unknown as number;
-    };
-    window.cancelAnimationFrame = (handle: number) => window.clearTimeout(handle);
-    document.hasFocus = () => true;
-    try {
-        Object.defineProperty(document, "visibilityState", {
-            get: () => "visible",
-            configurable: true,
-        });
-    } catch (_e) { /* не критично: BaseApp увидит hidden и запаузится */ }
-}
+installDevRafShimFromQuery();
 
 window['apps'] = {};
 

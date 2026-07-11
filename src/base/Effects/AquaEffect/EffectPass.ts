@@ -14,6 +14,7 @@ import {
 } from 'three';
 import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass'
 import { addTexture } from '../../TextureLoader';
+import { AquaConfig } from './AquaConfig';
 
 
 const CopyShader = {
@@ -56,6 +57,10 @@ const TestShader = {
 
 
         SampNum: { value: 4 },
+        uPigment: { value: 1.3 },
+        uContrast: { value: 1.12 },
+        uEdgeStrength: { value: 1.1 },
+        uPaperStrength: { value: 0.12 },
         backMap: { value: null },
 
         noiseMap: { value: null },
@@ -128,6 +133,16 @@ class EffectPass extends Pass {
 
     setSampleCount(value: number) {
         this._sampleCount = Math.max(1, Math.round(Number(value) || 1))
+    }
+
+    setConfig(config: AquaConfig) {
+        this.enabled = config.enabled
+        this.setScaleResolution(config.resolutionScale)
+        this.setSampleCount(config.sampleCount)
+        this.material.uniforms.uPigment.value = config.pigment
+        this.material.uniforms.uContrast.value = config.contrast
+        this.material.uniforms.uEdgeStrength.value = config.edgeStrength
+        this.material.uniforms.uPaperStrength.value = config.paperStrength
     }
 
     override setSize(width: number, height: number) {

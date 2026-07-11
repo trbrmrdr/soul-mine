@@ -122,6 +122,7 @@ export class BaseApp {
         onInputCaptureChange: (captured) => this.onDevelopmentCameraInputCaptureChange(captured),
     }
     private readonly _worldAxes = new THREE.AxesHelper(1)
+    private readonly _worldGrid = new THREE.GridHelper(1)
     private readonly _onResize = () => { this.onWindowResize(); }
     private readonly _onMouseMove = (event: MouseEvent) => { this.mouseMove(event); }
     private readonly _onMouseDown = (event: MouseEvent) => { this.mouseMove(event, true); }
@@ -169,6 +170,7 @@ export class BaseApp {
         this.scene.background = new THREE.Color(this.options.base.backColor);
         this.scene.add(this.mainGroup);
         this.scene.add(this._worldAxes)
+        this.scene.add(this._worldGrid)
         this.syncWorldAxes()
 
         this.renderer = param.render ?? new THREE.WebGLRenderer({
@@ -629,11 +631,11 @@ export class BaseApp {
         debugDrawFolder.addInput(this.options.base.debugDraw, 'circle_s', { label: "circle_s", min: 0.05, max: 20, step: 0.01 }).on('change', () => {
             this.options.saveBase();
         });
-        debugDrawFolder.addInput(this.options.base.debugDraw, 'show_axes', { label: "world axes" }).on('change', () => {
+        debugDrawFolder.addInput(this.options.base.debugDraw, 'show_axes', { label: "world frame" }).on('change', () => {
             this.syncWorldAxes();
             this.options.saveBase();
         });
-        debugDrawFolder.addInput(this.options.base.debugDraw, 'axes_size', { label: "axes size", min: 0.01, max: 10000, step: 0.01 }).on('change', () => {
+        debugDrawFolder.addInput(this.options.base.debugDraw, 'axes_size', { label: "frame size", min: 0.01, max: 10000, step: 0.01 }).on('change', () => {
             this.syncWorldAxes();
             this.options.saveBase();
         });
@@ -1060,8 +1062,12 @@ export class BaseApp {
 
     private syncWorldAxes() {
         const debugDraw = this.options.base.debugDraw;
-        this._worldAxes.visible = debugDraw.show_axes === true;
-        this._worldAxes.scale.setScalar(Math.max(0.01, Number(debugDraw.axes_size) || 5));
+        const visible = debugDraw.show_axes === true;
+        const size = Math.max(0.01, Number(debugDraw.axes_size) || 5);
+        this._worldAxes.visible = visible;
+        this._worldGrid.visible = visible;
+        this._worldAxes.scale.setScalar(size);
+        this._worldGrid.scale.setScalar(size);
     }
 
     checkIntersect(): boolean { return false; }
