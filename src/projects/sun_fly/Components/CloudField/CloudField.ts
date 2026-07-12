@@ -21,6 +21,7 @@ import { FolderApi } from "tweakpane";
 import {
     addConfigDebugToggle,
     addConfigDescriptionList,
+    addConfigEnableBinding,
     addConfigEnableToggle,
     addConfigResetButton,
     addLabeledSectionBlade,
@@ -902,6 +903,13 @@ export class CloudField extends Group {
         skyGuiItems.push(skyTimeFolder.addInput(this.config.sky, "experimental_enabled", {
             label: "experimental sky",
         }).on("change", onSkyChange));
+        addConfigEnableBinding({
+            folder: skyTimeFolder,
+            model: this.config.sky as unknown as Record<string, any>,
+            key: "experimental_enabled",
+            onChange: onSkyChange,
+            tooltip: "Experimental sky timeline",
+        });
         skyTimeFolder.addButton({ title: "test day" }).on("click", () => {
             Object.assign(this.config, {
                 enabled: true,
@@ -1136,6 +1144,13 @@ export class CloudField extends Group {
             },
         });
         skyFolder.addInput(this.config.sky, "enabled", { label: "sky enabled" }).on("change", onSkyChange);
+        addConfigEnableBinding({
+            folder: skyFolder,
+            model: this.config.sky as unknown as Record<string, any>,
+            key: "enabled",
+            onChange: onSkyChange,
+            tooltip: "CloudField sky",
+        });
         skyFolder.addInput(this.config.sky, "transition_mode", {
             label: "transition source",
             options: { manual: "manual", timeline: "timeline" },
@@ -1261,6 +1276,13 @@ export class CloudField extends Group {
             onReset: onSkyChange,
         });
         auroraFolder.addInput(this.config.sky, "aurora_enabled", { label: "enabled" }).on("change", onSkyChange);
+        addConfigEnableBinding({
+            folder: auroraFolder,
+            model: this.config.sky as unknown as Record<string, any>,
+            key: "aurora_enabled",
+            onChange: onSkyChange,
+            tooltip: "Aurora behind clouds",
+        });
         auroraFolder.addInput(this.config.sky, "aurora_quality", {
             label: "quality",
             options: { low: "low", medium: "medium", high: "high" },
@@ -1320,6 +1342,13 @@ export class CloudField extends Group {
             (stateFolder as any).refresh?.();
         });
         addWorldInput(stateFolder.addInput(this.config.state_field, "enabled", { label: "experimental" }).on("change", onStateChange));
+        addConfigEnableBinding({
+            folder: stateFolder,
+            model: this.config.state_field as unknown as Record<string, any>,
+            key: "enabled",
+            onChange: onStateChange,
+            tooltip: "Cloud State Field",
+        });
         stateGuiItems.push(stateFolder.addInput(this.config.state_field, "resolution", {
             label: "resolution",
             options: { "128": 128, "256": 256, "512": 512 },

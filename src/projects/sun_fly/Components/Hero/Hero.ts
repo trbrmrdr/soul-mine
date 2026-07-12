@@ -2,7 +2,7 @@ import { Box3, Box3Helper, Camera, Group, Mesh, MeshBasicMaterial, MeshStandardM
 
 import { options } from "../../options";
 import { FolderApi } from "tweakpane";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { FieldProfile } from "../../Physics/FieldSample";
@@ -14,7 +14,15 @@ import { HeroMotion } from "./HeroMotion";
 import { HeroMotionHud } from "./HeroMotionHud";
 import { HeroAutoMotion } from "./HeroAutoMotion";
 import { CharacterProfile } from "../Characters/CharacterProfile";
-import { GrassInteractionState, HeroFieldDebugFocusState, HeroMotionAnimationState, HeroMotionDebugVector } from "./HeroMotionTypes";
+import {
+    GrassInteractionState,
+    HeroFieldDebugFocusState,
+    HeroFlightControlMode,
+    HeroMotionAnimationState,
+    HeroMotionControlFrame,
+    HeroMotionDebugVector,
+} from "./HeroMotionTypes";
+import { normalizeHeroFlightControlMode } from "./HeroMotionConfig";
 import {
     applyMeasuredBoundsToHeroActorProfile,
     createHeroActorProfileDefaults,
@@ -33,6 +41,12 @@ import {
 } from "./HeroDebugGuiMeta";
 
 export type { MotionMode, GrassInteractionState, HeroCameraMotionState } from "./HeroMotion";
+
+const HERO_FLIGHT_CONTROL_MODES: readonly HeroFlightControlMode[] = [
+    "CAMERA_LEVEL",
+    "CAMERA_3D",
+    "FREE_ORBIT",
+];
 
 export class Hero extends BaseHero {
 
@@ -55,6 +69,12 @@ export class Hero extends BaseHero {
     private readonly _heroAutoMotion: HeroAutoMotion;
     private readonly _heroMotion: HeroMotion;
     private readonly _heroMotionHud: HeroMotionHud;
+    private readonly _freeOrbitControlFrame: HeroMotionControlFrame = {
+        right: new Vector3(1, 0, 0),
+        forward: new Vector3(0, 0, 1),
+        viewForward: new Vector3(0, 0, 1),
+        source: "hero_heading",
+    };
     private _actorProfile: HeroActorProfileConfig;
     readonly confHero: HeroMotion["conf"];
     readonly confCamera: HeroCamera["conf"];
@@ -108,9 +128,7 @@ export class Hero extends BaseHero {
         this._heroModel = new HeroModel();
         this._heroAutoMotion = new HeroAutoMotion();
         this._heroMotion = new HeroMotion();
-        this._heroMotionHud = new HeroMotionHud({
-            onToggleCameraFlight: () => this.toggleCameraFlightControl(),
-        });
+        this._heroMotionHud = new HeroMotionHud();
         this._actorProfile = normalizeHeroActorProfileConfig(
             options.Read("hero_actor_profile", createHeroActorProfileDefaults(), true),
         );
@@ -412,6 +430,13 @@ export class Hero extends BaseHero {
             this._initLight();
         };
         this._lightFolder.addInput(this.light_param, 'enable').on('change', onLightChange);
+        addConfigEnableBinding({
+            folder: this._lightFolder,
+            model: this.light_param as unknown as Record<string, any>,
+            key: "enable",
+            onChange: onLightChange,
+            tooltip: "Local light legacy",
+        });
         this._lightFolder.addInput(this.light_param, 'plane', { min: 0, step: 0.01 }).on('change', onLightChange);
         this._lightFolder.addInput(this.light_param, 'colI', { min: 0, step: 0.01 }).on('change', onLightChange);
         this._lightFolder.addInput(this.light_param, 'colD', { min: 0, step: 1 }).on('change', onLightChange);
@@ -781,8 +806,20 @@ export class Hero extends BaseHero {
         return this._heroMotion.getTotalVelocity(out);
     }
 
+    getSkyMotionLimits(out = { cruiseSpeed: 0, boostSpeed: 0 }) {
+        const cruiseSpeed = Math.max(0, Number(this.confHero.motion?.cruise?.max_speed) || 0);
+        const boostMultiplier = Math.max(1, Number(this.confHero.boost?.speed_mul) || 1);
+        out.cruiseSpeed = cruiseSpeed;
+        out.boostSpeed = cruiseSpeed * boostMultiplier;
+        return out;
+    }
+
     getFlightVisualState() {
         return this._heroMotion.getAnimationState();
+    }
+
+    getSpiritSurfaceMeshes(out: Mesh[] = []) {
+        return this._heroModel.getSpiritSurfaceMeshes(out);
     }
 
     protected getMotionAnimationRuntime() {
@@ -840,7 +877,7 @@ export class Hero extends BaseHero {
         this._heroMotion.prepareFrame({
             heroPos: this.posHero,
             morphMesh,
-            controlFrame: this._heroCamera.getControlFrame(),
+            controlFrame: this._getFlightControlFrame(),
             delta,
             inputDir,
             hasShift,
@@ -910,21 +947,39 @@ export class Hero extends BaseHero {
 
     protected override onKeyShortcut(event: KeyboardEvent) {
         if (event.code !== "KeyQ") return false;
-        this.toggleCameraFlightControl();
+        this.cycleFlightControlMode();
         return true;
     }
 
-    setCameraFlightControlEnabled(enabled: boolean, save = true) {
-        const next = enabled === true;
+    getFlightControlMode() {
+        return this._heroMotion.getFlightControlMode();
+    }
+
+    setFlightControlMode(mode: HeroFlightControlMode, save = true) {
+        const next = normalizeHeroFlightControlMode(mode);
         const control = this.confHero.motion.control;
-        if (control.camera_vertical_enable === next) return;
-        control.camera_vertical_enable = next;
+        if (control.mode === next) return;
+        control.mode = next;
         this.refreshHeroMotionConfig(save);
         options.gui?.refresh?.();
     }
 
+    subscribeFlightControlMode(listener: (mode: HeroFlightControlMode) => void) {
+        return this._heroMotion.subscribeFlightControlMode(listener);
+    }
+
+    setCameraFlightControlEnabled(enabled: boolean, save = true) {
+        this.setFlightControlMode(enabled ? "CAMERA_3D" : "CAMERA_LEVEL", save);
+    }
+
     toggleCameraFlightControl() {
-        this.setCameraFlightControlEnabled(!this.confHero.motion.control.camera_vertical_enable);
+        this.cycleFlightControlMode();
+    }
+
+    cycleFlightControlMode() {
+        const currentIndex = HERO_FLIGHT_CONTROL_MODES.indexOf(this.getFlightControlMode());
+        const nextIndex = (Math.max(0, currentIndex) + 1) % HERO_FLIGHT_CONTROL_MODES.length;
+        this.setFlightControlMode(HERO_FLIGHT_CONTROL_MODES[nextIndex]);
     }
 
     private _updateHeroMotionHud() {
@@ -948,6 +1003,20 @@ export class Hero extends BaseHero {
 
     applyCameraLookDelta(yawDelta: number, pitchDelta: number) {
         this._heroCamera.applyOrbitDelta(yawDelta, pitchDelta);
+    }
+
+    private _getFlightControlFrame() {
+        const cameraFrame = this._heroCamera.getControlFrame();
+        if (this.getFlightControlMode() !== "FREE_ORBIT") return cameraFrame;
+
+        const frame = this._freeOrbitControlFrame;
+        const heroYaw = this._heroMotion.modelPose.yaw;
+        const sin = Math.sin(heroYaw);
+        const cos = Math.cos(heroYaw);
+        frame.forward.set(sin, 0, cos);
+        frame.right.set(cos, 0, -sin);
+        frame.viewForward.copy(frame.forward);
+        return frame;
     }
 
     setAction(name = "", fade?: number, reset?: boolean, loop?: boolean) {

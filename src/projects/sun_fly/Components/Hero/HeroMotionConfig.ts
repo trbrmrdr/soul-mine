@@ -9,7 +9,23 @@ import {
     curveFromUnknown,
 } from "../../../../base/tweakpane/MotionCurve";
 import { FieldCurveMode } from "../../Physics/FieldSample";
-import { FieldControllerMode, HeroMotionConfig, HeroMotionRange } from "./HeroMotionTypes";
+import {
+    FieldControllerMode,
+    HeroFlightControlMode,
+    HeroMotionConfig,
+    HeroMotionRange,
+} from "./HeroMotionTypes";
+
+export function normalizeHeroFlightControlMode(
+    value: unknown,
+    legacyCameraVerticalEnabled = false,
+): HeroFlightControlMode {
+    if (value === "DIRECT_STEER") return "FREE_ORBIT";
+    if (value === "CAMERA_3D" || value === "FREE_ORBIT" || value === "CAMERA_LEVEL") {
+        return value;
+    }
+    return legacyCameraVerticalEnabled ? "CAMERA_3D" : "CAMERA_LEVEL";
+}
 
 export function createHeroMotionDefaultConfig(): HeroMotionConfig {
     return {
@@ -63,7 +79,7 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
                 decay_curve_preset: "ease_in_out",
             },
             control: {
-                camera_vertical_enable: false,
+                mode: "CAMERA_LEVEL",
                 vertical_deadzone: 0.18,
                 vertical_power: 0.75,
                 view_forward_k: 1,
@@ -343,8 +359,11 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
         // напрямую из raw-сейва (Hero.ts → adoptLegacyJumpSignalConfig).
         if (motion.control && typeof motion.control === "object") {
             const control = motion.control;
-            if (control.camera_vertical_enable != null) {
-                conf.motion.control.camera_vertical_enable = control.camera_vertical_enable === true;
+            if (control.mode != null || control.camera_vertical_enable != null) {
+                conf.motion.control.mode = normalizeHeroFlightControlMode(
+                    control.mode,
+                    control.camera_vertical_enable === true,
+                );
             }
             if (control.vertical_deadzone != null) conf.motion.control.vertical_deadzone = Number(control.vertical_deadzone);
             if (control.vertical_power != null) conf.motion.control.vertical_power = Number(control.vertical_power);
@@ -825,7 +844,7 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.motion.air_support.post_jump_settle_gap = Math.max(0, readNumber(conf.motion.air_support.post_jump_settle_gap, 0.055));
     normalizeCurveConfig(conf.motion.air_support as unknown as Record<string, any>, "decay_curve", "decay_curve_preset", CURVE_PRESETS.ease_in_out);
     conf.motion.control = conf.motion.control ?? createHeroMotionDefaultConfig().motion.control;
-    conf.motion.control.camera_vertical_enable = conf.motion.control.camera_vertical_enable === true;
+    conf.motion.control.mode = normalizeHeroFlightControlMode(conf.motion.control.mode);
     conf.motion.control.vertical_deadzone = clamp01(readNumber(conf.motion.control.vertical_deadzone, 0.18));
     conf.motion.control.vertical_power = Math.max(0, readNumber(conf.motion.control.vertical_power, 0.75));
     conf.motion.control.view_forward_k = Math.max(0, readNumber(conf.motion.control.view_forward_k, 1));

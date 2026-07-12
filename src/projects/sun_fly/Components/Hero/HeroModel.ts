@@ -308,6 +308,20 @@ export class HeroModel {
         return true;
     }
 
+    // Read-only geometry contract for character-owned visual effects. The
+    // returned meshes keep their authored materials, UV sets and skeletons;
+    // callers may sample them but must not mutate the source geometry.
+    getSpiritSurfaceMeshes(out: Mesh[] = []) {
+        out.length = 0;
+        if (!this._modelScene) return out;
+        this._modelScene.traverse((child) => {
+            const mesh = child as Mesh;
+            if (!(mesh as any).isMesh || !mesh.geometry?.getAttribute("position")) return;
+            out.push(mesh);
+        });
+        return out;
+    }
+
     dispose() {
         this._modelLoadToken++;
         this._animationActions.clear();

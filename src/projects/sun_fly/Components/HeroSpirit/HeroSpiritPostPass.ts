@@ -304,7 +304,9 @@ export class HeroSpiritPostPass extends Pass {
             lineUniforms.motionMultiplier.value = config.motionMultiplier * fpsRatio;
             lineUniforms.jitter.value = 0;
             lineUniforms.fadeStrength.value = 1;
-            lineUniforms.depthTestEnabled.value = 0;
+            // Do not let screen-space streaks paint through the bird/terrain
+            // when the camera moves around the character.
+            lineUniforms.depthTestEnabled.value = sceneDepth ? 1 : 0;
             lineUniforms.opacity.value = 1;
             lineUniforms.leaning.value = 0.5;
             lineUniforms.depthBias.value = 0.002;

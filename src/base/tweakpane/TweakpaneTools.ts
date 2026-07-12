@@ -6,10 +6,10 @@ import {
     cloneCurve,
     curveFromUnknown,
 } from "./MotionCurve";
+import { addConfigFieldHelpFromDescriptions } from "./TweakpaneFieldHelp";
 
-export {
-    addConfigFieldHelpOverlay,
-} from "./TweakpaneFieldHelp";
+export { addConfigFieldHelpFromDescriptions };
+export { addConfigFieldHelpOverlay } from "./TweakpaneFieldHelp";
 export type {
     ConfigFieldHelpItem,
     ConfigFieldHelpMeta,
@@ -20,6 +20,7 @@ const registeredTweakpanePanes = new Set<Pane>();
 
 export function registerTweakpanePane(pane: Pane) {
     registeredTweakpanePanes.add(pane);
+    scheduleTweakpaneContractAudit(pane);
 }
 
 export function unregisterTweakpanePane(pane: Pane | null | undefined) {
@@ -56,6 +57,7 @@ export type DebugLegendItem = {
 
 export type ConfigDescriptionItem = {
     name: string;
+    label?: string;
     desc: string;
     legend?: readonly DebugLegendItem[];
 };
@@ -1947,6 +1949,104 @@ export function addConfigEnableToggle({
     return true;
 }
 
+export function addConfigEnableBinding({
+    folder,
+    model,
+    key,
+    onChange,
+    tooltip,
+}: {
+    folder: FolderApi;
+    model: Record<string, any>;
+    key: string;
+    onChange: () => void;
+    tooltip?: string;
+}) {
+    return addConfigEnableToggle({
+        folder,
+        getEnabled: () => model[key] === true,
+        setEnabled: (enabled) => {
+            model[key] = enabled;
+            onChange();
+        },
+        tooltip,
+    });
+}
+
+type TweakpaneContractAuditEntry = {
+    folder: string;
+    issue: "enable" | "reset" | "field-help";
+    detail: string;
+};
+
+const scheduledContractAudits = new WeakSet<Pane>();
+
+function isTweakpaneContractAuditEnabled() {
+    if (typeof window === "undefined") return false;
+    return new URLSearchParams(window.location.search).get("tweakpaneAudit") === "1";
+}
+
+function getDirectFolderInputs(folderEl: HTMLElement) {
+    const content = folderEl.querySelector(":scope > .tp-fldv_c") as HTMLElement | null;
+    if (!content) return [] as HTMLElement[];
+    return Array.from(content.children).filter((child): child is HTMLElement => (
+        child instanceof HTMLElement && child.classList.contains("tp-lblv")
+    ));
+}
+
+function readTweakpaneLabel(inputEl: HTMLElement) {
+    return (inputEl.querySelector(":scope > .tp-lblv_l")?.textContent ?? "").trim();
+}
+
+export function auditTweakpanePaneContracts(pane: Pane) {
+    if (typeof document === "undefined") return [] as TweakpaneContractAuditEntry[];
+    const paneEl = (pane as any)?.element as HTMLElement | undefined;
+    if (!(paneEl instanceof HTMLElement)) return [] as TweakpaneContractAuditEntry[];
+
+    const entries: TweakpaneContractAuditEntry[] = [];
+    paneEl.querySelectorAll<HTMLElement>(".tp-fldv").forEach((folderEl) => {
+        if (folderEl.classList.contains(DESC_INLINE_FOLDER_CLASS)) return;
+        const title = (folderEl.querySelector(":scope > .tp-fldv_b > .tp-fldv_t")?.textContent ?? "Unnamed").trim();
+        const directInputs = getDirectFolderInputs(folderEl);
+        const labels = directInputs.map(readTweakpaneLabel).filter(Boolean);
+        const hasEditableInputs = directInputs.some((inputEl) => !inputEl.querySelector(".tp-mllv"));
+        const enableLabels = labels.filter((label) => /(^|\s|\()enabled?(\)|\s|$)/i.test(label));
+
+        if (enableLabels.length > 0 && !folderEl.classList.contains(ENABLE_INLINE_PARENT_CLASS)) {
+            entries.push({ folder: title, issue: "enable", detail: enableLabels.join(", ") });
+        }
+        if (hasEditableInputs && !folderEl.classList.contains(RESET_INLINE_PARENT_CLASS)) {
+            entries.push({ folder: title, issue: "reset", detail: "editable inputs without local reset" });
+        }
+        const uncoveredLabels = directInputs
+            .filter((inputEl) => !inputEl.querySelector(".tp-field-help-label"))
+            .map(readTweakpaneLabel)
+            .filter(Boolean);
+        if (uncoveredLabels.length > 0) {
+            entries.push({
+                folder: title,
+                issue: "field-help",
+                detail: `${uncoveredLabels.length} field(s): ${uncoveredLabels.slice(0, 5).join(", ")}`,
+            });
+        }
+    });
+
+    if (entries.length > 0) {
+        console.groupCollapsed(`[Tweakpane audit] ${entries.length} contract gap(s)`);
+        console.table(entries);
+        console.groupEnd();
+    }
+    return entries;
+}
+
+function scheduleTweakpaneContractAudit(pane: Pane) {
+    if (!isTweakpaneContractAuditEnabled() || scheduledContractAudits.has(pane)) return;
+    scheduledContractAudits.add(pane);
+    window.setTimeout(() => {
+        if (registeredTweakpanePanes.has(pane)) auditTweakpanePaneContracts(pane);
+    }, 1500);
+}
+
 function toBladeValue(curve: Curve4Like, bladeApi: any) {
     const currentValue = bladeApi?.value;
     const ctor = currentValue?.constructor;
@@ -2168,6 +2268,14 @@ export function addConfigDescriptionList({
             title,
         });
     }
+
+    queueMicrotask(() => {
+        addConfigFieldHelpFromDescriptions({
+            folder,
+            title: `Описание: ${(folder as any)?.title ?? "группа"}`,
+            items,
+        });
+    });
 
     return infoFolder;
 }

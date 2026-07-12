@@ -12,6 +12,7 @@ import { Hero } from './Hero/Hero';
 import { objV3Get } from '../../../helper/ThreeHelper';
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from './WorldField/WorldFieldTypes';
 import { getChunkWindowWidth } from './ChunkHelper';
+import { addConfigEnableBinding } from '../../../base/tweakpane/TweakpaneTools';
 
 export default class Particle extends Group {
 
@@ -345,7 +346,7 @@ export default class Particle extends Group {
             expanded: false
         });
 
-        folderWaver.addInput(this.config.particle, 'enabled').on('change', () => {
+        const onEnableChange = () => {
             this.config.particle.enabled = this.config.particle.enabled !== false;
             this.visible = this.config.particle.enabled;
             if (!this.config.particle.enabled) {
@@ -355,7 +356,9 @@ export default class Particle extends Group {
             if (this.config.particle.enabled) {
                 this._layoutKey = "";
             }
-        })
+        };
+        folderWaver.addInput(this.config.particle, 'enabled').on('change', onEnableChange);
+        addConfigEnableBinding({ folder: folderWaver, model: this.config.particle, key: "enabled", onChange: onEnableChange, tooltip: name });
         folderWaver.addInput(this.config.particle, 'ch_size', { min: 1, max: 31, step: 2 }).on('change', () => {
             this.config.particle.ch_size = normalizeChSize(this.config.particle.ch_size, 1);
             this.saveConfig();

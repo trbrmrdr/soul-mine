@@ -3,6 +3,7 @@ import { FolderApi } from "tweakpane";
 import {
     addConfigDebugToggle,
     addConfigDescriptionList,
+    addConfigEnableBinding,
     addConfigResetButton,
     addCustomBezierControl,
     addLabeledSectionBlade,
@@ -203,8 +204,13 @@ export function initHeroMotionGui({
         title: "Camera control",
         expanded: false,
     });
-    cameraControlFolder.addInput(conf.motion.control, "camera_vertical_enable", {
-        label: "enable",
+    cameraControlFolder.addInput(conf.motion.control, "mode", {
+        label: "mode",
+        options: {
+            "Level flight": "CAMERA_LEVEL",
+            "Camera 3D": "CAMERA_3D",
+            "Free orbit": "FREE_ORBIT",
+        },
     }).on("change", onChange);
     cameraControlFolder.addInput(conf.motion.control, "vertical_deadzone", {
         label: "deadzone",
@@ -932,6 +938,13 @@ function initProceduralPoseGUI(
     horizontalFolder.addInput(horizontalPose, "enabled", {
         label: "enabled",
     }).on("change", onChange);
+    addConfigEnableBinding({
+        folder: horizontalFolder,
+        model: horizontalPose as unknown as Record<string, any>,
+        key: "enabled",
+        onChange,
+        tooltip: "Horizontal procedural pose",
+    });
     addSection(horizontalFolder, "Yaw response");
     horizontalFolder.addInput(conf.animation, "y_speed_range", {
         label: "y_speed",
@@ -1033,6 +1046,13 @@ function initProceduralPoseGUI(
     reverseFolder.addInput(reverseBrake, "enable", {
         label: "enable",
     }).on("change", onChange);
+    addConfigEnableBinding({
+        folder: reverseFolder,
+        model: reverseBrake as unknown as Record<string, any>,
+        key: "enable",
+        onChange,
+        tooltip: "Reverse brake pose",
+    });
     reverseFolder.addInput(reverseBrake, "angle", {
         label: "angle",
         min: 0,
@@ -1072,6 +1092,13 @@ function initProceduralPoseGUI(
     verticalFolder.addInput(verticalPose, "enabled", {
         label: "enabled",
     }).on("change", onChange);
+    addConfigEnableBinding({
+        folder: verticalFolder,
+        model: verticalPose as unknown as Record<string, any>,
+        key: "enabled",
+        onChange,
+        tooltip: "Vertical procedural pose",
+    });
     addSection(verticalFolder, "Pitch limits");
     verticalFolder.addInput(verticalPose, "x_up", {
         label: "x_up",

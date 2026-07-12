@@ -1,5 +1,4 @@
 import {
-    BackSide,
     BufferGeometry,
     Camera,
     Color,
@@ -7,12 +6,12 @@ import {
     DoubleSide,
     Float32BufferAttribute,
     FloatType,
-    FrontSide,
     Group,
     Matrix4,
     Mesh,
     MeshBasicMaterial,
     NearestFilter,
+    NormalBlending,
     NoBlending,
     OrthographicCamera,
     PlaneGeometry,
@@ -35,6 +34,7 @@ import { addConfigDescriptionList, addConfigEnableToggle, addConfigResetButton }
 import options from "../../options";
 import { Hero } from "../Hero/Hero";
 import { GrassInteractionState } from "../Hero/HeroMotionTypes";
+import { MorphMesh } from "../MorphMesh/MorphMesh";
 import {
     createHeroSpiritConfig,
     HERO_SPIRIT_AMOUNT_MAP,
@@ -42,10 +42,12 @@ import {
     HeroSpiritConfig,
     normalizeHeroSpiritConfig,
 } from "./HeroSpiritConfig";
+import { HeroSpiritSurfaceSource } from "./HeroSpiritSurfaceSource";
 
-const CONFIG_KEY = "hero_spirit_config_v2";
+const CONFIG_KEY = "hero_spirit_config_v3";
 const SPIRIT_CURL_SOURCE = require("./shaders/spiritCurl.glsl");
 const POSITION_FRAGMENT_SOURCE = require("./shaders/position.frag");
+const VELOCITY_FRAGMENT_SOURCE = require("./shaders/velocity.frag");
 const PARTICLE_FRAGMENT_SOURCE = require("./shaders/particles.frag");
 const POINTS_VERTEX_SOURCE = require("./shaders/points.vert");
 const TRIANGLES_VERTEX_SOURCE = require("./shaders/triangles.vert");
@@ -84,9 +86,12 @@ export class HeroSpirit extends Group {
     private _simulationQuad: Mesh | null = null;
     private _copyMaterial: ShaderMaterial | null = null;
     private _positionMaterial: ShaderMaterial | null = null;
+    private _velocityMaterial: ShaderMaterial | null = null;
     private _defaultPositionTexture: DataTexture | null = null;
     private _positionTarget: WebGLRenderTarget | null = null;
     private _previousPositionTarget: WebGLRenderTarget | null = null;
+    private _velocityTarget: WebGLRenderTarget | null = null;
+    private _previousVelocityTarget: WebGLRenderTarget | null = null;
 
     private _pointMesh: Points<BufferGeometry, ShaderMaterial> | null = null;
     private _triangleMesh: Mesh<BufferGeometry, ShaderMaterial> | null = null;
@@ -113,6 +118,19 @@ export class HeroSpirit extends Group {
     private _flipRatio = 0;
     private _resetRequested = false;
     private _hasPreviousEmitterWorld = false;
+
+    private readonly _surfaceSource = new HeroSpiritSurfaceSource();
+    private readonly _heroVelocityWorld = new Vector3();
+    private readonly _airVelocityWorld = new Vector3();
+    private readonly _heroVelocityLocal = new Vector3();
+    private readonly _airVelocityLocal = new Vector3();
+    private readonly _windDirection = new Vector3();
+    private readonly _trailP0 = new Vector3();
+    private readonly _trailP1 = new Vector3();
+    private readonly _trailP2 = new Vector3();
+    private readonly _trailP3 = new Vector3();
+    private readonly _worldToSpirit = new Matrix4();
+    private readonly _trailHistory: Array<{ time: number; position: Vector3 }> = [];
 
     private readonly _emitterLocal = new Vector3();
     private readonly _emitterWorld = new Vector3();
@@ -192,6 +210,10 @@ export class HeroSpirit extends Group {
         });
 
         const emitter = folder.addFolder({ title: "Emitter", expanded: false });
+        emitter.addInput(this.config.emitter, "mode", {
+            label: "source",
+            options: { "Bird surface": "surface", "Legacy point": "point" },
+        }).on("change", () => onChange(true));
         emitter.addInput(this.config.emitter, "follow", { label: "follow emitter" }).on("change", () => onChange());
         emitter.addInput(this.config.emitter, "debug", { label: "debug point" }).on("change", () => onChange());
         emitter.addInput(this.config.emitter, "offset_right", { label: "offset right", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
@@ -199,6 +221,11 @@ export class HeroSpirit extends Group {
         emitter.addInput(this.config.emitter, "offset_back", { label: "offset back", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
         emitter.addInput(this.config.emitter, "scale", { label: "effect scale", min: 0.05, max: 20, step: 0.01 }).on("change", () => onChange(true));
         emitter.addInput(this.config.emitter, "reset_distance", { label: "teleport reset", min: 0.1, max: 100, step: 0.1 }).on("change", () => onChange());
+        emitter.addInput(this.config.emitter, "surface_anchors", {
+            label: "surface anchors",
+            options: { "512": 512, "1k": 1024, "2k": 2048, "4k": 4096, "8k": 8192 },
+        }).on("change", () => onChange(true));
+        emitter.addInput(this.config.emitter, "surface_offset", { label: "normal offset", min: -0.05, max: 0.1, step: 0.001 }).on("change", () => onChange());
 
         const simulator = folder.addFolder({ title: "Simulator", expanded: true });
         simulator.addInput(this.config.simulator, "amount", {
@@ -216,12 +243,37 @@ export class HeroSpirit extends Group {
         simulator.addInput(this.config.simulator, "curlSize", { min: 0.001, max: 0.05, step: 0.001 }).on("change", () => onChange());
         simulator.addInput(this.config.simulator, "attraction", { min: -2, max: 2, step: 0.01 }).on("change", () => onChange());
 
+        const flow = simulator.addFolder({ title: "Surface release / flow", expanded: true });
+        flow.addInput(this.config.simulator, "attach_time", { label: "attach seconds", min: 0, max: 2, step: 0.01 }).on("change", () => onChange());
+        flow.addInput(this.config.simulator, "surface_follow", { label: "surface follow", min: 0, max: 1, step: 0.01 }).on("change", () => onChange());
+        flow.addInput(this.config.simulator, "detach_speed", { label: "detach speed", min: 0, max: 3, step: 0.01 }).on("change", () => onChange());
+        flow.addInput(this.config.simulator, "spread", { label: "spread", min: 0, max: 3, step: 0.005 }).on("change", () => onChange());
+        flow.addInput(this.config.simulator, "velocity_inherit", { label: "inherit velocity", min: 0, max: 2, step: 0.01 }).on("change", () => onChange());
+        flow.addInput(this.config.simulator, "air_drag", { label: "air drag", min: 0, max: 20, step: 0.05 }).on("change", () => onChange());
+        flow.addInput(this.config.simulator, "wind_influence", { label: "wind", min: 0, max: 4, step: 0.01 }).on("change", () => onChange());
+        flow.addInput(this.config.simulator, "relative_wind", { label: "back flow", min: 0, max: 3, step: 0.01 }).on("change", () => onChange());
+        flow.addInput(this.config.simulator, "curl_force", { label: "curl force", min: 0, max: 5, step: 0.01 }).on("change", () => onChange());
+        flow.addInput(this.config.simulator, "guide_strength", { label: "Bezier guide", min: 0, max: 5, step: 0.01 }).on("change", () => onChange());
+        flow.addInput(this.config.simulator, "trail_seconds", { label: "trail history", min: 0.1, max: 5, step: 0.05 }).on("change", () => onChange());
+
         const rendering = folder.addFolder({ title: "Rendering", expanded: true });
         rendering.addInput(this.config.rendering, "shadowDarkness", { label: "shadow", min: 0, max: 1, step: 0.01 }).on("change", () => onChange());
         rendering.addInput(this.config.rendering, "useTriangleParticles", { label: "new particle" }).on("change", () => onChange());
         rendering.addInput(this.config.rendering, "color1", { label: "base Color" }).on("change", () => onChange());
         rendering.addInput(this.config.rendering, "color2", { label: "fade Color" }).on("change", () => onChange());
         rendering.addInput(this.config.rendering, "bgColor", { label: "background Color" }).on("change", () => onChange());
+        rendering.addInput(this.config.rendering, "particle_size", { label: "particle size", min: 0.05, max: 5, step: 0.01 }).on("change", () => onChange());
+        rendering.addInput(this.config.rendering, "opacity", { min: 0.01, max: 1, step: 0.01 }).on("change", () => onChange());
+
+        const birdMaterial = folder.addFolder({ title: "Bird material (Flow-owned)", expanded: false });
+        birdMaterial.addInput(this.config.bird_material, "mode", {
+            options: { "Bird unchanged": "unchanged", "Spirit dither": "spirit_dither" },
+        }).on("change", () => onChange());
+        birdMaterial.addInput(this.config.bird_material, "opacity", { min: 0.05, max: 1, step: 0.01 }).on("change", () => onChange());
+        birdMaterial.addInput(this.config.bird_material, "tint").on("change", () => onChange());
+        birdMaterial.addInput(this.config.bird_material, "tint_mix", { label: "tint mix", min: 0, max: 1, step: 0.01 }).on("change", () => onChange());
+        birdMaterial.addInput(this.config.bird_material, "glow", { min: 0, max: 2, step: 0.01 }).on("change", () => onChange());
+        birdMaterial.addInput(this.config.bird_material, "dither_scale", { label: "dither scale", min: 1, max: 1000, step: 1 }).on("change", () => onChange());
 
         const post = folder.addFolder({ title: "Post-Processing", expanded: true });
         post.addInput(this.config.postprocessing, "fxaa").on("change", () => onChange());
@@ -239,9 +291,11 @@ export class HeroSpirit extends Group {
         return folder;
     }
 
-    update(renderer: WebGLRenderer, delta: number, elapsed: number, hero: Hero | null) {
+    update(renderer: WebGLRenderer, delta: number, elapsed: number, hero: Hero | null, morphMesh: MorphMesh | null = null) {
         this.visible = this.config.enabled;
         if (!this.config.enabled || !hero) {
+            this._surfaceSource.dispose();
+            this._trailHistory.length = 0;
             this.releaseHeavyResources();
             this._syncEmitterDebug();
             return;
@@ -261,6 +315,13 @@ export class HeroSpirit extends Group {
         this._resolveEmitter(hero, interaction, Math.max(0, delta));
         const animationState = hero.getFlightVisualState();
         const emitting = !this.config.flight_only || animationState.flying || animationState.takingOff;
+        const surfaceReady = this._surfaceSource.update(
+            hero,
+            this,
+            this.config,
+            emitting || this._particlesAlive,
+        );
+        this._updateFlowFrame(hero, morphMesh, elapsed, surfaceReady);
         if (emitting) {
             this._lastEmissionElapsed = elapsed;
             this._particlesAlive = true;
@@ -321,12 +382,14 @@ export class HeroSpirit extends Group {
         if (!this._hasPreviousModelView) this._previousModelViewMatrix.copy(this._currentModelViewMatrix);
         material.uniforms.texturePosition.value = this._positionTarget.texture;
         material.uniforms.texturePrevPosition.value = this._previousPositionTarget.texture;
+        material.uniforms.textureVelocity.value = this._velocityTarget?.texture ?? null;
         material.uniforms.prevModelViewMatrix.value.copy(this._previousModelViewMatrix);
         material.uniforms.sceneDepth.value = sceneDepth;
         material.uniforms.resolution.value.copy(this._motionResolution);
         material.uniforms.hasSceneDepth.value = sceneDepth ? 1 : 0;
         if (material.uniforms.flipRatio) material.uniforms.flipRatio.value = this._flipRatio;
         if (material.uniforms.worldScale) material.uniforms.worldScale.value = this._worldScale;
+        if (material.uniforms.particleSize) material.uniforms.particleSize.value = this.config.rendering.particle_size;
 
         const previousTarget = renderer.getRenderTarget();
         const previousAutoClear = renderer.autoClear;
@@ -366,9 +429,12 @@ export class HeroSpirit extends Group {
         this._simulationQuad?.geometry.dispose();
         this._copyMaterial?.dispose();
         this._positionMaterial?.dispose();
+        this._velocityMaterial?.dispose();
         this._defaultPositionTexture?.dispose();
         this._positionTarget?.dispose();
         this._previousPositionTarget?.dispose();
+        this._velocityTarget?.dispose();
+        this._previousVelocityTarget?.dispose();
         this._pointMesh = null;
         this._triangleMesh = null;
         this._pointDepthMaterial = null;
@@ -382,9 +448,12 @@ export class HeroSpirit extends Group {
         this._simulationQuad = null;
         this._copyMaterial = null;
         this._positionMaterial = null;
+        this._velocityMaterial = null;
         this._defaultPositionTexture = null;
         this._positionTarget = null;
         this._previousPositionTarget = null;
+        this._velocityTarget = null;
+        this._previousVelocityTarget = null;
         this._resourceAmount = null;
         this._hasPreviousModelView = false;
         this._simulationTime = 0;
@@ -392,6 +461,8 @@ export class HeroSpirit extends Group {
 
     dispose() {
         this.releaseHeavyResources();
+        this._surfaceSource.dispose();
+        this._trailHistory.length = 0;
         this._emitterDebug.geometry.dispose();
         (this._emitterDebug.material as MeshBasicMaterial).dispose();
         this.removeFromParent();
@@ -404,6 +475,7 @@ export class HeroSpirit extends Group {
         Object.assign(this.config.emitter, next.emitter);
         Object.assign(this.config.simulator, next.simulator);
         Object.assign(this.config.rendering, next.rendering);
+        Object.assign(this.config.bird_material, next.bird_material);
         Object.assign(this.config.postprocessing, next.postprocessing);
     }
 
@@ -439,6 +511,60 @@ export class HeroSpirit extends Group {
             this._emitterLocal.lerp(this._followPoint, 0.2);
         }
         this._emitterDebug.position.copy(this._emitterLocal);
+    }
+
+    private _updateFlowFrame(hero: Hero, morphMesh: MorphMesh | null, elapsed: number, surfaceReady: boolean) {
+        hero.getSkyMotionVelocity(this._heroVelocityWorld);
+        const wind = morphMesh?.config.environment.wind;
+        const windAngle = (wind?.direction ?? 0) * Math.PI / 180;
+        const windSpeed = wind?.enabled ? Math.max(0, wind.speed) : 0;
+        this._windDirection.set(Math.cos(windAngle), 0, Math.sin(windAngle));
+        this._airVelocityWorld.copy(this._windDirection).multiplyScalar(windSpeed)
+            .addScaledVector(this._heroVelocityWorld, -this.config.simulator.relative_wind);
+
+        const inverseScale = 1 / Math.max(0.00001, this._worldScale);
+        this._heroVelocityLocal.copy(this._heroVelocityWorld).multiplyScalar(inverseScale);
+        this._airVelocityLocal.copy(this._airVelocityWorld).multiplyScalar(inverseScale);
+
+        const last = this._trailHistory[this._trailHistory.length - 1];
+        if (!last || elapsed - last.time >= 1 / 90) {
+            this._trailHistory.push({ time: elapsed, position: this._emitterWorld.clone() });
+        } else {
+            last.time = elapsed;
+            last.position.copy(this._emitterWorld);
+        }
+        const trailSeconds = Math.max(0.1, this.config.simulator.trail_seconds);
+        while (this._trailHistory.length > 2 && elapsed - this._trailHistory[0].time > trailSeconds * 1.5) {
+            this._trailHistory.shift();
+        }
+
+        this._trailP0.copy(this._emitterWorld);
+        this._sampleTrailPosition(elapsed - trailSeconds * 0.22, this._trailP1)
+            .addScaledVector(this._airVelocityWorld, trailSeconds * 0.06);
+        this._sampleTrailPosition(elapsed - trailSeconds * 0.56, this._trailP2)
+            .addScaledVector(this._airVelocityWorld, trailSeconds * 0.2);
+        this._sampleTrailPosition(elapsed - trailSeconds, this._trailP3)
+            .addScaledVector(this._airVelocityWorld, trailSeconds * 0.42);
+
+        this.updateWorldMatrix(true, false);
+        this._worldToSpirit.copy(this.matrixWorld).invert();
+        [this._trailP0, this._trailP1, this._trailP2, this._trailP3].forEach((point) => point.applyMatrix4(this._worldToSpirit));
+        if (!surfaceReady && this.config.emitter.mode === "surface") {
+            this._trailP0.copy(this._emitterLocal);
+        }
+    }
+
+    private _sampleTrailPosition(targetTime: number, out: Vector3) {
+        if (!this._trailHistory.length) return out.copy(this._emitterWorld);
+        if (targetTime <= this._trailHistory[0].time) return out.copy(this._trailHistory[0].position);
+        for (let index = 1; index < this._trailHistory.length; index++) {
+            const right = this._trailHistory[index];
+            if (right.time < targetTime) continue;
+            const left = this._trailHistory[index - 1];
+            const span = Math.max(0.00001, right.time - left.time);
+            return out.copy(left.position).lerp(right.position, (targetTime - left.time) / span);
+        }
+        return out.copy(this._trailHistory[this._trailHistory.length - 1].position);
     }
 
     private _ensureResources(renderer: WebGLRenderer) {
@@ -484,19 +610,62 @@ export class HeroSpirit extends Group {
         this._positionMaterial = new ShaderMaterial({
             uniforms: {
                 texturePosition: { value: null },
+                textureVelocity: { value: null },
                 textureDefaultPosition: { value: null },
+                textureSurfacePosition: { value: null },
+                textureSurfaceNormal: { value: null },
+                surfaceSize: { value: this._surfaceSource.size.clone() },
+                surfaceCount: { value: 0 },
                 emitterPosition: { value: this._emitterLocal.clone() },
-                time: { value: 0 },
-                speed: { value: 1 },
                 dieSpeed: { value: 0 },
                 radius: { value: this.config.simulator.radius },
-                curlSize: { value: this.config.simulator.curlSize },
-                attraction: { value: this.config.simulator.attraction },
-                initAnimation: { value: 1 },
+                delta: { value: 1 / 60 },
                 emit: { value: 1 },
+                surfaceMode: { value: 1 },
+                surfaceOffset: { value: 0 },
+                attachFraction: { value: 0.1 },
+                surfaceFollow: { value: 1 },
             },
             vertexShader: QUAD_VERTEX,
-            fragmentShader: `${SPIRIT_CURL_SOURCE}\n${POSITION_FRAGMENT_SOURCE}`,
+            fragmentShader: POSITION_FRAGMENT_SOURCE,
+            depthTest: false,
+            depthWrite: false,
+            blending: NoBlending,
+        });
+        this._velocityMaterial = new ShaderMaterial({
+            uniforms: {
+                texturePosition: { value: null },
+                textureVelocity: { value: null },
+                textureDefaultPosition: { value: null },
+                textureSurfacePosition: { value: null },
+                textureSurfaceNormal: { value: null },
+                surfaceSize: { value: this._surfaceSource.size.clone() },
+                surfaceCount: { value: 0 },
+                emitterPosition: { value: this._emitterLocal.clone() },
+                heroVelocity: { value: new Vector3() },
+                airVelocity: { value: new Vector3() },
+                trailP0: { value: new Vector3() },
+                trailP1: { value: new Vector3() },
+                trailP2: { value: new Vector3() },
+                trailP3: { value: new Vector3() },
+                time: { value: 0 },
+                delta: { value: 1 / 60 },
+                emit: { value: 1 },
+                surfaceMode: { value: 1 },
+                attachFraction: { value: 0.1 },
+                surfaceFollow: { value: 1 },
+                detachSpeed: { value: 0 },
+                spread: { value: 0 },
+                velocityInherit: { value: 0 },
+                airDrag: { value: 0 },
+                windInfluence: { value: 0 },
+                curlSize: { value: this.config.simulator.curlSize },
+                curlForce: { value: 0 },
+                guideStrength: { value: 0 },
+                attraction: { value: this.config.simulator.attraction },
+            },
+            vertexShader: QUAD_VERTEX,
+            fragmentShader: `${SPIRIT_CURL_SOURCE}\n${VELOCITY_FRAGMENT_SOURCE}`,
             depthTest: false,
             depthWrite: false,
             blending: NoBlending,
@@ -505,9 +674,11 @@ export class HeroSpirit extends Group {
         this._simulationScene.add(this._simulationQuad);
         this._positionTarget = this._createPositionTarget(amount.width, amount.height);
         this._previousPositionTarget = this._createPositionTarget(amount.width, amount.height);
+        this._velocityTarget = this._createPositionTarget(amount.width, amount.height, "the_spirit_velocity");
+        this._previousVelocityTarget = this._createPositionTarget(amount.width, amount.height, "the_spirit_prev_velocity");
     }
 
-    private _createPositionTarget(width: number, height: number) {
+    private _createPositionTarget(width: number, height: number, name = "the_spirit_position") {
         const target = new WebGLRenderTarget(width, height, {
             minFilter: NearestFilter,
             magFilter: NearestFilter,
@@ -517,17 +688,19 @@ export class HeroSpirit extends Group {
             stencilBuffer: false,
         });
         target.texture.generateMipmaps = false;
-        target.texture.name = "the_spirit_position";
+        target.texture.name = name;
         return target;
     }
 
     private _initializePositionTargets(renderer: WebGLRenderer) {
-        if (!this._positionTarget || !this._previousPositionTarget) return;
+        if (!this._positionTarget || !this._previousPositionTarget || !this._velocityTarget || !this._previousVelocityTarget) return;
         this._defaultPositionTexture?.dispose();
         const amount = HERO_SPIRIT_AMOUNT_MAP[this.config.simulator.amount];
         const count = amount.width * amount.height;
         const defaults = new Float32Array(count * 4);
         const initial = new Float32Array(count * 4);
+        const velocity = new Float32Array(count * 4);
+        const surfaceInitial = this.config.emitter.mode === "surface" && this._surfaceSource.count > 0;
         for (let index = 0; index < count; index++) {
             const offset = index * 4;
             const r = (0.5 + Math.random() * 0.5) * 50;
@@ -536,21 +709,35 @@ export class HeroSpirit extends Group {
             const x = r * Math.cos(theta) * Math.cos(phi);
             const y = r * Math.sin(phi);
             const z = r * Math.sin(theta) * Math.cos(phi);
-            const life = Math.random();
+            const seed = Math.random();
             defaults[offset] = x;
             defaults[offset + 1] = y;
             defaults[offset + 2] = z;
-            defaults[offset + 3] = life;
-            initial[offset] = this._emitterLocal.x + x * 0.4 * this.config.simulator.radius;
-            initial[offset + 1] = this._emitterLocal.y + y * 0.4 * this.config.simulator.radius;
-            initial[offset + 2] = this._emitterLocal.z + z * 0.4 * this.config.simulator.radius;
-            initial[offset + 3] = life;
+            defaults[offset + 3] = seed;
+            const surfaceIndex = Math.floor(seed * Math.max(1, this._surfaceSource.count));
+            if (surfaceInitial && this._surfaceSource.copyPosition(surfaceIndex, this._followPoint)) {
+                initial[offset] = this._followPoint.x;
+                initial[offset + 1] = this._followPoint.y;
+                initial[offset + 2] = this._followPoint.z;
+            } else {
+                initial[offset] = this._emitterLocal.x + x * 0.4 * this.config.simulator.radius;
+                initial[offset + 1] = this._emitterLocal.y + y * 0.4 * this.config.simulator.radius;
+                initial[offset + 2] = this._emitterLocal.z + z * 0.4 * this.config.simulator.radius;
+            }
+            // Stagger the first cohort. Once these particles expire, their
+            // respawns remain naturally dephased instead of forming one pulse.
+            initial[offset + 3] = 0.05 + seed * 0.95;
+            velocity[offset + 3] = seed;
         }
         this._defaultPositionTexture = this._createDataTexture(defaults, amount.width, amount.height);
         const initialTexture = this._createDataTexture(initial, amount.width, amount.height);
         this._copyTexture(renderer, initialTexture, this._positionTarget);
         this._copyTexture(renderer, initialTexture, this._previousPositionTarget);
+        const velocityTexture = this._createDataTexture(velocity, amount.width, amount.height);
+        this._copyTexture(renderer, velocityTexture, this._velocityTarget);
+        this._copyTexture(renderer, velocityTexture, this._previousVelocityTarget);
         initialTexture.dispose();
+        velocityTexture.dispose();
         this._simulationTime = 0;
         this._hasPreviousModelView = false;
     }
@@ -573,26 +760,78 @@ export class HeroSpirit extends Group {
     }
 
     private _simulate(renderer: WebGLRenderer, delta: number, emitting: boolean) {
-        if (!this._positionTarget || !this._previousPositionTarget || !this._positionMaterial || !this._simulationQuad) return;
+        if (!this._positionTarget || !this._previousPositionTarget
+            || !this._velocityTarget || !this._previousVelocityTarget
+            || !this._positionMaterial || !this._velocityMaterial || !this._simulationQuad) return;
         const deltaMs = delta * 1000;
         const deltaRatio = deltaMs / 16.6667;
-        this._simulationTime += delta;
+        const simulationDelta = Math.max(0.00001, delta * this.config.simulator.speed);
+        this._simulationTime += simulationDelta;
         const swap = this._positionTarget;
         this._positionTarget = this._previousPositionTarget;
         this._previousPositionTarget = swap;
+        const velocitySwap = this._velocityTarget;
+        this._velocityTarget = this._previousVelocityTarget;
+        this._previousVelocityTarget = velocitySwap;
+
+        const surfacePosition = this._surfaceSource.positionTexture ?? this._defaultPositionTexture;
+        const surfaceNormal = this._surfaceSource.normalTexture ?? this._defaultPositionTexture;
+        const surfaceMode = this.config.emitter.mode === "surface" && this._surfaceSource.count > 0 ? 1 : 0;
+        const lifetimeSeconds = 1 / Math.max(0.0001, this.config.simulator.dieSpeed * 60);
+        const attachFraction = Math.min(0.95, this.config.simulator.attach_time / lifetimeSeconds);
+        const inverseScale = 1 / Math.max(0.00001, this._worldScale);
+
+        this._simulationQuad.material = this._velocityMaterial;
+        const velocityUniforms = this._velocityMaterial.uniforms;
+        velocityUniforms.texturePosition.value = this._previousPositionTarget.texture;
+        velocityUniforms.textureVelocity.value = this._previousVelocityTarget.texture;
+        velocityUniforms.textureDefaultPosition.value = this._defaultPositionTexture;
+        velocityUniforms.textureSurfacePosition.value = surfacePosition;
+        velocityUniforms.textureSurfaceNormal.value = surfaceNormal;
+        velocityUniforms.surfaceSize.value.copy(this._surfaceSource.size);
+        velocityUniforms.surfaceCount.value = this._surfaceSource.count;
+        velocityUniforms.emitterPosition.value.copy(this._emitterLocal);
+        velocityUniforms.heroVelocity.value.copy(this._heroVelocityLocal);
+        velocityUniforms.airVelocity.value.copy(this._airVelocityLocal);
+        velocityUniforms.trailP0.value.copy(this._trailP0);
+        velocityUniforms.trailP1.value.copy(this._trailP1);
+        velocityUniforms.trailP2.value.copy(this._trailP2);
+        velocityUniforms.trailP3.value.copy(this._trailP3);
+        velocityUniforms.time.value = this._simulationTime;
+        velocityUniforms.delta.value = simulationDelta;
+        velocityUniforms.emit.value = emitting ? 1 : 0;
+        velocityUniforms.surfaceMode.value = surfaceMode;
+        velocityUniforms.attachFraction.value = attachFraction;
+        velocityUniforms.surfaceFollow.value = this.config.simulator.surface_follow;
+        velocityUniforms.detachSpeed.value = this.config.simulator.detach_speed * inverseScale;
+        velocityUniforms.spread.value = this.config.simulator.spread * inverseScale;
+        velocityUniforms.velocityInherit.value = this.config.simulator.velocity_inherit;
+        velocityUniforms.airDrag.value = this.config.simulator.air_drag;
+        velocityUniforms.windInfluence.value = this.config.simulator.wind_influence;
+        velocityUniforms.curlSize.value = this.config.simulator.curlSize;
+        velocityUniforms.curlForce.value = this.config.simulator.curl_force * inverseScale;
+        velocityUniforms.guideStrength.value = this.config.simulator.guide_strength;
+        velocityUniforms.attraction.value = this.config.simulator.attraction;
+        this._renderSimulationScene(renderer, this._velocityTarget);
+
         this._simulationQuad.material = this._positionMaterial;
         const uniforms = this._positionMaterial.uniforms;
         uniforms.texturePosition.value = this._previousPositionTarget.texture;
+        uniforms.textureVelocity.value = this._velocityTarget.texture;
         uniforms.textureDefaultPosition.value = this._defaultPositionTexture;
+        uniforms.textureSurfacePosition.value = surfacePosition;
+        uniforms.textureSurfaceNormal.value = surfaceNormal;
+        uniforms.surfaceSize.value.copy(this._surfaceSource.size);
+        uniforms.surfaceCount.value = this._surfaceSource.count;
         uniforms.emitterPosition.value.copy(this._emitterLocal);
-        uniforms.time.value = this._simulationTime;
-        uniforms.speed.value = this.config.simulator.speed * deltaRatio;
         uniforms.dieSpeed.value = this.config.simulator.dieSpeed * deltaRatio;
         uniforms.radius.value = this.config.simulator.radius;
-        uniforms.curlSize.value = this.config.simulator.curlSize;
-        uniforms.attraction.value = this.config.simulator.attraction;
-        uniforms.initAnimation.value = 1;
+        uniforms.delta.value = simulationDelta;
         uniforms.emit.value = emitting ? 1 : 0;
+        uniforms.surfaceMode.value = surfaceMode;
+        uniforms.surfaceOffset.value = this.config.emitter.surface_offset * inverseScale;
+        uniforms.attachFraction.value = attachFraction;
+        uniforms.surfaceFollow.value = this.config.simulator.surface_follow;
         this._renderSimulationScene(renderer, this._positionTarget);
     }
 
@@ -639,41 +878,48 @@ export class HeroSpirit extends Group {
 
     private _createParticleMaterial(vertexShader: string, triangles = false) {
         const material = new ShaderMaterial({
+            defines: triangles ? {} : { POINT_PARTICLE: 1 },
             uniforms: {
                 ...UniformsUtils.clone(UniformsLib.lights),
                 texturePosition: { value: this._positionTarget?.texture ?? null },
+                textureVelocity: { value: this._velocityTarget?.texture ?? null },
                 worldScale: { value: this._worldScale },
                 flipRatio: { value: 0 },
+                particleSize: { value: this.config.rendering.particle_size },
                 color1: { value: this._color1.clone() },
                 color2: { value: this._color2.clone() },
                 spiritBgColor: { value: new Color(this.config.rendering.bgColor) },
                 shadowDarkness: { value: this.config.rendering.shadowDarkness },
+                opacity: { value: this.config.rendering.opacity },
             },
             vertexShader,
             fragmentShader: PARTICLE_FRAGMENT_SOURCE,
             lights: true,
             depthTest: true,
-            depthWrite: true,
-            transparent: false,
-            blending: NoBlending,
-            side: triangles ? FrontSide : DoubleSide,
+            depthWrite: false,
+            transparent: true,
+            blending: NormalBlending,
+            side: DoubleSide,
         });
         return material;
     }
 
     private _createDepthMaterial(vertexShader: string, triangles = false) {
         return new ShaderMaterial({
+            defines: triangles ? {} : { POINT_PARTICLE: 1 },
             uniforms: {
                 texturePosition: { value: this._positionTarget?.texture ?? null },
+                textureVelocity: { value: this._velocityTarget?.texture ?? null },
                 worldScale: { value: this._worldScale },
                 flipRatio: { value: 0 },
+                particleSize: { value: this.config.rendering.particle_size },
             },
             vertexShader,
             fragmentShader: DEPTH_FRAGMENT_SOURCE,
             depthTest: true,
             depthWrite: true,
             blending: NoBlending,
-            side: triangles ? BackSide : DoubleSide,
+            side: DoubleSide,
         });
     }
 
@@ -681,14 +927,17 @@ export class HeroSpirit extends Group {
         const makeUniforms = () => ({
             texturePosition: { value: this._positionTarget?.texture ?? null },
             texturePrevPosition: { value: this._previousPositionTarget?.texture ?? null },
+            textureVelocity: { value: this._velocityTarget?.texture ?? null },
             prevModelViewMatrix: { value: new Matrix4() },
             worldScale: { value: this._worldScale },
             flipRatio: { value: 0 },
+            particleSize: { value: this.config.rendering.particle_size },
             sceneDepth: { value: null },
             resolution: { value: new Vector2(1, 1) },
             hasSceneDepth: { value: 0 },
         });
         this._motionPointMaterial = new ShaderMaterial({
+            defines: { POINT_PARTICLE: 1 },
             uniforms: makeUniforms(),
             vertexShader: MOTION_POINTS_VERTEX_SOURCE,
             fragmentShader: MOTION_FRAGMENT_SOURCE,
@@ -773,17 +1022,22 @@ export class HeroSpirit extends Group {
         [this._pointMesh?.material, this._triangleMesh?.material].forEach((material) => {
             if (!material) return;
             material.uniforms.texturePosition.value = this._positionTarget!.texture;
+            material.uniforms.textureVelocity.value = this._velocityTarget?.texture ?? null;
             material.uniforms.worldScale.value = this._worldScale;
+            material.uniforms.particleSize.value = this.config.rendering.particle_size;
             material.uniforms.color1.value.copy(this._color1);
             material.uniforms.color2.value.copy(this._color2);
             material.uniforms.spiritBgColor.value.set(this.config.rendering.bgColor);
             material.uniforms.shadowDarkness.value = this.config.rendering.shadowDarkness;
+            material.uniforms.opacity.value = this.config.rendering.opacity;
             if (material.uniforms.flipRatio) material.uniforms.flipRatio.value = this._flipRatio;
         });
         [this._pointDepthMaterial, this._triangleDepthMaterial].forEach((material) => {
             if (!material) return;
             material.uniforms.texturePosition.value = this._positionTarget!.texture;
+            material.uniforms.textureVelocity.value = this._velocityTarget?.texture ?? null;
             material.uniforms.worldScale.value = this._worldScale;
+            material.uniforms.particleSize.value = this.config.rendering.particle_size;
             if (material.uniforms.flipRatio) material.uniforms.flipRatio.value = this._flipRatio;
         });
     }

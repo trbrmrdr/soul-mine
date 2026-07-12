@@ -1,37 +1,17 @@
 import { HeroMotionHudState } from "./HeroMotionTypes";
 
-type HeroMotionHudParams = {
-    onToggleCameraFlight: () => void;
-};
-
 export class HeroMotionHud {
     private _root: HTMLDivElement | null = null;
-    private _cameraButton: HTMLButtonElement | null = null;
     private _boostGauge: HTMLDivElement | null = null;
     private _boostFill: HTMLDivElement | null = null;
     private _boostSpeed: HTMLSpanElement | null = null;
     private _disposed = false;
 
-    constructor(private readonly _params: HeroMotionHudParams) {
+    constructor() {
         if (typeof document === "undefined") return;
 
         const root = document.createElement("div");
         root.className = "sunfly-motion-hud";
-
-        const cameraButton = document.createElement("button");
-        cameraButton.type = "button";
-        cameraButton.className = "sunfly-motion-hud__toggle";
-        cameraButton.title = "Q - toggle camera flight control";
-        cameraButton.innerHTML = `
-            <span class="sunfly-motion-hud__key">Q</span>
-            <span class="sunfly-motion-hud__label">Cam pitch</span>
-            <span class="sunfly-motion-hud__state" aria-hidden="true"></span>
-        `;
-        cameraButton.addEventListener("click", (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            this._params.onToggleCameraFlight();
-        });
 
         const boostGauge = document.createElement("div");
         boostGauge.className = "sunfly-motion-hud__boost";
@@ -58,12 +38,10 @@ export class HeroMotionHud {
         root.addEventListener("mousedown", stopPointer);
         root.addEventListener("touchstart", stopPointer, { passive: true });
 
-        root.appendChild(cameraButton);
         root.appendChild(boostGauge);
         document.body.appendChild(root);
 
         this._root = root;
-        this._cameraButton = cameraButton;
         this._boostGauge = boostGauge;
         this._boostFill = boostGauge.querySelector<HTMLDivElement>(".sunfly-motion-hud__boost-fill");
         this._boostSpeed = boostGauge.querySelector<HTMLSpanElement>(".sunfly-motion-hud__boost-speed");
@@ -71,15 +49,6 @@ export class HeroMotionHud {
 
     update(state: HeroMotionHudState) {
         if (this._disposed) return;
-
-        this._cameraButton?.classList.toggle("is-on", state.cameraFlightEnabled);
-        this._cameraButton?.classList.toggle("is-partial", !state.cameraFlightEnabled && state.cameraVerticalEnabled);
-        this._cameraButton?.setAttribute("aria-pressed", state.cameraFlightEnabled ? "true" : "false");
-        if (this._cameraButton) {
-            this._cameraButton.title = state.cameraFlightEnabled
-                ? "Q - camera pitch flight control on"
-                : "Q - toggle camera pitch flight control";
-        }
 
         const gauge = this._boostGauge;
         if (!gauge) return;

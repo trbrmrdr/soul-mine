@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls";
 
-import { addConfigDescriptionList, linkTweakpaneFolders } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, linkTweakpaneFolders } from "../../../../base/tweakpane/TweakpaneTools";
 import { CloudField } from "../../Components/CloudField/CloudField";
 import { createCloudFieldConfig, normalizeCloudFieldConfig } from "../../Components/CloudField/CloudFieldConfig";
 import { CloudScreenPass } from "../../Components/CloudField/CloudScreenPass";
@@ -83,6 +83,12 @@ export class SkyLayersLabApp {
     private readonly _skyVelocity = new THREE.Vector3();
     private readonly _skyMotionSource: SkyBoxMotionSource = {
         getSkyMotionVelocity: (out = new THREE.Vector3()) => out.copy(this._skyVelocity),
+        getSkyMotionLimits: (out = { cruiseSpeed: 0, boostSpeed: 0 }) => {
+            const cruiseSpeed = Math.max(0, Number(this._config.flight.speed) || 0);
+            out.cruiseSpeed = cruiseSpeed;
+            out.boostSpeed = cruiseSpeed * Math.max(1, Number(this._config.flight.boost) || 1);
+            return out;
+        },
     };
     private readonly _axes = new THREE.AxesHelper(22);
     private readonly _runtimeFooter = new LabRuntimeFooter(options);
@@ -382,6 +388,7 @@ export class SkyLayersLabApp {
 
     private _initGui() {
         const lab = options.gui.addFolder({ title: "Cloud Field Sky Lab", expanded: true });
+        addConfigResetButton({ folder: lab, target: this._config as unknown as Record<string, any>, getDefaults: () => createSkyLayersLabDefaults() as unknown as Record<string, any>, onReset: this._saveConfig, tooltip: "Reset Cloud Field Sky Lab" });
         lab.addButton({ title: "reset Sun-Flye bird seed" }).on("click", () => {
             this._applySunFlyeBirdSeed();
             window.location.reload();
@@ -408,6 +415,7 @@ export class SkyLayersLabApp {
             this._rebuildGrid();
         });
         addConfigDescriptionList({ folder: sceneFolder, expanded: false, items: SKY_LAYERS_SCENE_INFO });
+        addConfigResetButton({ folder: sceneFolder, target: this._config.scene as unknown as Record<string, any>, getDefaults: () => createSkyLayersLabDefaults().scene as unknown as Record<string, any>, onReset: () => { this._saveConfig(); this._rebuildGrid(); }, tooltip: "Reset Scene helpers" });
 
         const fieldFolder = lab.addFolder({ title: "World field drive", expanded: true });
         fieldFolder.addInput(this._config.field, "animate", { label: "animate" }).on("change", this._saveConfig);
@@ -416,13 +424,16 @@ export class SkyLayersLabApp {
         fieldFolder.addInput(this._config.field, "amplitude", { label: "amplitude", min: 0, max: 80, step: 0.01 }).on("change", this._saveConfig);
         fieldFolder.addInput(this._config.field, "frequency", { label: "frequency", min: 0.001, max: 0.2, step: 0.001 }).on("change", this._saveConfig);
         addConfigDescriptionList({ folder: fieldFolder, expanded: false, items: SKY_LAYERS_FIELD_INFO });
+        addConfigResetButton({ folder: fieldFolder, target: this._config.field as unknown as Record<string, any>, getDefaults: () => createSkyLayersLabDefaults().field as unknown as Record<string, any>, onReset: this._saveConfig, tooltip: "Reset World field drive" });
 
         const cameraFolder = lab.addFolder({ title: "Camera", expanded: false });
         cameraFolder.addInput(this._config.camera, "autoRotate", { label: "auto_rotate" }).on("change", this._saveConfig);
         cameraFolder.addInput(this._config.camera, "autoRotateSpeed", { label: "rotate_speed", min: -2, max: 2, step: 0.01 }).on("change", this._saveConfig);
+        addConfigResetButton({ folder: cameraFolder, target: this._config.camera as unknown as Record<string, any>, getDefaults: () => createSkyLayersLabDefaults().camera as unknown as Record<string, any>, onReset: this._saveConfig, tooltip: "Reset Camera" });
 
         const flightFolder = lab.addFolder({ title: "Flight probe", expanded: true });
         flightFolder.addInput(this._config.flight, "enabled", { label: "enabled" }).on("change", this._saveConfig);
+        addConfigEnableBinding({ folder: flightFolder, model: this._config.flight as unknown as Record<string, any>, key: "enabled", onChange: this._saveConfig, tooltip: "Flight probe" });
         flightFolder.addInput(this._config.flight, "anchorMode", {
             label: "anchor",
             options: {
@@ -438,10 +449,12 @@ export class SkyLayersLabApp {
             this._saveLabStateNow();
         });
         addConfigDescriptionList({ folder: flightFolder, expanded: false, items: SKY_LAYERS_FLIGHT_INFO });
+        addConfigResetButton({ folder: flightFolder, target: this._config.flight as unknown as Record<string, any>, getDefaults: () => createSkyLayersLabDefaults().flight as unknown as Record<string, any>, onReset: this._saveConfig, tooltip: "Reset Flight probe" });
 
         const debugFolder = lab.addFolder({ title: "Lab debug", expanded: false });
         debugFolder.addInput(this._config.debug, "freezeCloudTime", { label: "freeze_time" }).on("change", this._saveConfig);
         debugFolder.addInput(this._config.debug, "showStats", { label: "stats" }).on("change", this._saveConfig);
+        addConfigResetButton({ folder: debugFolder, target: this._config.debug as unknown as Record<string, any>, getDefaults: () => createSkyLayersLabDefaults().debug as unknown as Record<string, any>, onReset: this._saveConfig, tooltip: "Reset Lab debug" });
 
         WorldField.guiFolder = null;
         SkyBox.guiFolder = null;

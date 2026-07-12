@@ -38,7 +38,9 @@ export type SkyBoxStarVolumeConfig = {
     manualPitch: number;
     inputScale: number;
     effectSpeedRange: SkyBoxInterval;
-    effectTimeRange: SkyBoxInterval;
+    effectRiseTime: number;
+    effectFallTime: number;
+    effectTimeRange?: SkyBoxInterval;
     effectCurve: Curve4;
     effectCurvePreset: CurvePresetName;
     directionFollowTime: number;
@@ -153,7 +155,8 @@ export function createSkyBoxConfigDefaults(type: SkyBoxRenderType = "original"):
                 manualPitch: 0,
                 inputScale: 1,
                 effectSpeedRange: { min: 0.08, max: 2.2 },
-                effectTimeRange: { min: 0.75, max: 1.15 },
+                effectRiseTime: 1.2,
+                effectFallTime: 1.2,
                 effectCurve: cloneCurve(CURVE_PRESETS.ease_in_out),
                 effectCurvePreset: "ease_in_out",
                 directionFollowTime: 0.65,
@@ -237,7 +240,17 @@ export function normalizeSkyBoxConfigInPlace(
     volume.manualPitch = MathUtils.clamp(readFinite(volume.manualPitch, volumeDefaults.manualPitch), -89, 89);
     volume.inputScale = MathUtils.clamp(readFinite(volume.inputScale, volumeDefaults.inputScale), 0, 10);
     normalizeIntervalInPlace(volume as unknown as Record<string, any>, "effectSpeedRange", volumeDefaults.effectSpeedRange, 0, 20);
-    normalizeIntervalInPlace(volume as unknown as Record<string, any>, "effectTimeRange", volumeDefaults.effectTimeRange, 0.01, 8);
+    volume.effectRiseTime = MathUtils.clamp(
+        readFinite(volume.effectRiseTime, volumeDefaults.effectRiseTime),
+        0.01,
+        8,
+    );
+    volume.effectFallTime = MathUtils.clamp(
+        readFinite(volume.effectFallTime, volumeDefaults.effectFallTime),
+        0.01,
+        8,
+    );
+    delete volume.effectTimeRange;
     normalizeIntervalInPlace(volume as unknown as Record<string, any>, "travelSpeedRange", volumeDefaults.travelSpeedRange, 0, 1200);
     normalizeIntervalInPlace(volume as unknown as Record<string, any>, "trailLengthRange", volumeDefaults.trailLengthRange, 0, 500);
     normalizeIntervalInPlace(volume as unknown as Record<string, any>, "rgbSpreadRange", volumeDefaults.rgbSpreadRange, 0, 3);

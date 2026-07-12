@@ -8,12 +8,18 @@ import {
     addCustomBezierControl,
     type CustomBezierControl,
 } from "../../../base/tweakpane/TweakpaneTools";
+import {
+    cloneCurve,
+    CURVE_PRESETS,
+    type CurvePresetName,
+} from "../../../base/tweakpane/MotionCurve";
 import { addConfigSectionBlade } from "../../../base/tweakpane/TweakpaneSectionTools";
 import {
     createSkyBoxConfigDefaults,
     normalizeSkyBoxConfigInPlace,
     type SkyBoxConfig,
     type SkyBoxRenderType,
+    type SkyBoxStarVolumeConfig,
 } from "./SkyBoxConfig";
 import {
     SkyBoxOriginalRenderer,
@@ -33,10 +39,12 @@ import {
     SKY_BOX_OPTIMIZATION_MONITORS,
     SKY_BOX_RUNTIME_INFO,
     SKY_BOX_VOLUME_DEBUG_INFO,
+    SKY_BOX_VOLUME_DIRECTION_INFO,
     SKY_BOX_VOLUME_DIRECTION_MONITORS,
     SKY_BOX_VOLUME_MOTION_MONITORS,
     SKY_BOX_VOLUME_RESPONSE_INFO,
     SKY_BOX_VOLUME_SHAPE_INFO,
+    SKY_BOX_VOLUME_SPEED_MONITORS,
     SKY_BOX_VOLUME_STARS_INFO,
     SKY_BOX_VOLUME_WARP_INFO,
 } from "./SkyBoxGuiMeta";
@@ -47,6 +55,8 @@ export type { SkyBoxConfig, SkyBoxRenderType } from "./SkyBoxConfig";
 type SkyBoxConstructorOptions = {
     defaultType?: SkyBoxRenderType;
 };
+
+export type SkyBoxVolumeConfigPatch = Partial<SkyBoxStarVolumeConfig>;
 
 export class SkyBox extends Group {
     static guiFolder: FolderApi | null = null;
@@ -93,14 +103,28 @@ export class SkyBox extends Group {
         return this.ownsStarField;
     }
 
+    getStarRuntime() {
+        return this._volumeRenderer.runtime;
+    }
+
     constructor({ defaultType = "original" }: SkyBoxConstructorOptions = {}) {
         super();
         this._defaultType = defaultType;
         const defaults = createSkyBoxConfigDefaults(defaultType);
-        this.config = normalizeSkyBoxConfigInPlace(
-            options.Read("sky_box_config", defaults, true) as SkyBoxConfig,
-            defaultType,
-        );
+        const savedConfig = options.Get("sky_box_config", null) as Partial<SkyBoxConfig> | null;
+        const loadedConfig = options.Read("sky_box_config", defaults, true) as SkyBoxConfig;
+        const savedVolume = savedConfig?.sky?.volume as any;
+        const legacyResponse = savedVolume?.effectTimeRange;
+        if (
+            legacyResponse
+            && savedVolume?.effectRiseTime == null
+            && savedVolume?.effectFallTime == null
+        ) {
+            loadedConfig.sky.volume.effectRiseTime = Number(legacyResponse.max);
+            loadedConfig.sky.volume.effectFallTime = Number(legacyResponse.min);
+        }
+        this.config = normalizeSkyBoxConfigInPlace(loadedConfig, defaultType);
+        options.Set("sky_box_config", this.config);
 
         this._originalRenderer = new SkyBoxOriginalRenderer(this.config.sky);
         this._volumeRenderer = new SkyBoxStarVolumeRenderer(this.config.sky.volume);
@@ -120,8 +144,78 @@ export class SkyBox extends Group {
         this._syncGuiVisibility();
     }
 
+    setEnabled(enabled: boolean, commit = true) {
+        this.config.sky.enabled = enabled;
+        this._applyRuntimeConfig(commit);
+    }
+
+    setRenderType(type: SkyBoxRenderType, commit = true) {
+        this.config.sky.type = type;
+        this.config.sky.enabled = true;
+        this._applyRuntimeConfig(commit);
+    }
+
+    applyVolumeConfigPatch(patch: SkyBoxVolumeConfigPatch, commit = true) {
+        const target = this.config.sky.volume as unknown as Record<string, any>;
+        Object.entries(patch as Record<string, any>).forEach(([key, value]) => {
+            if (value === undefined) return;
+            const current = target[key];
+            if (Array.isArray(current) && Array.isArray(value)) {
+                current.splice(0, current.length, ...value);
+                return;
+            }
+            if (
+                current
+                && value
+                && typeof current === "object"
+                && typeof value === "object"
+            ) {
+                Object.assign(current, value);
+                return;
+            }
+            target[key] = value;
+        });
+
+        normalizeSkyBoxConfigInPlace(this.config, this._defaultType);
+        this._syncRenderType();
+        if (!commit) return;
+        this._syncGuiVisibility();
+        options.Set("sky_box_config", this.config);
+        if (SkyBox.guiFolder) this._refreshGui(SkyBox.guiFolder);
+    }
+
+    setEffectCurvePreset(preset: CurvePresetName, commit = true) {
+        const patch: SkyBoxVolumeConfigPatch = { effectCurvePreset: preset };
+        if (preset !== "custom") {
+            patch.effectCurve = cloneCurve(CURVE_PRESETS[preset] ?? CURVE_PRESETS.ease_in_out);
+        }
+        this.applyVolumeConfigPatch(patch, commit);
+    }
+
+    fitActivationSpeedToMotionLimits(commit = true) {
+        const cruiseSpeed = Math.max(0, this._volumeRenderer.runtime.cruise_speed);
+        if (cruiseSpeed <= 0.0001) return false;
+        const boostReference = Math.max(cruiseSpeed, this._volumeRenderer.runtime.boost_speed);
+        const fullSpeed = boostReference > cruiseSpeed + 0.0001
+            ? boostReference
+            : Math.max(cruiseSpeed + 0.05, cruiseSpeed * 1.25);
+        this.applyVolumeConfigPatch({
+            effectSpeedRange: { min: cruiseSpeed, max: fullSpeed },
+        }, commit);
+        return true;
+    }
+
     setNightFactor(value: number) {
         this._volumeRenderer.setNightFactor(value);
+    }
+
+    private _applyRuntimeConfig(commit: boolean) {
+        normalizeSkyBoxConfigInPlace(this.config, this._defaultType);
+        this._syncRenderType();
+        this._syncGuiVisibility();
+        if (!commit) return;
+        options.Set("sky_box_config", this.config);
+        if (SkyBox.guiFolder) this._refreshGui(SkyBox.guiFolder);
     }
 
     private _syncRenderType() {
@@ -299,7 +393,7 @@ export class SkyBox extends Group {
         original.addInput(sky, "followGlowDelta", { label: "glow delta", min: 0, max: 1, step: 0.01 }).on("change", this.saveConfig.bind(this));
         original.addInput(sky, "followSpeedDelta", { label: "speed delta", min: 0, max: 5, step: 0.01 }).on("change", this.saveConfig.bind(this));
 
-        const starVolume = this._volumeFolder = gui.addFolder({ title: "Star Volume", expanded: true });
+        const starVolume = this._volumeFolder = gui.addFolder({ title: "Star Field", expanded: true });
         addConfigSectionBlade({
             folder: starVolume,
             title: "Stars",
@@ -550,7 +644,101 @@ export class SkyBox extends Group {
 
         addConfigSectionBlade({
             folder: starVolume,
-            title: "Warp",
+            title: "Speed -> Warp",
+            accent: SKY_BOX_GUI.accent,
+            info: {
+                items: SKY_BOX_VOLUME_RESPONSE_INFO,
+                model: this._volumeRenderer.runtime,
+                monitors: SKY_BOX_VOLUME_SPEED_MONITORS,
+            },
+            reset: {
+                target: volume as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const value = defaults().volume;
+                    return {
+                        followHero: value.followHero,
+                        manualEffect: value.manualEffect,
+                        manualYaw: value.manualYaw,
+                        manualPitch: value.manualPitch,
+                        inputScale: value.inputScale,
+                        effectSpeedRange: value.effectSpeedRange,
+                        effectRiseTime: value.effectRiseTime,
+                        effectFallTime: value.effectFallTime,
+                        effectCurve: value.effectCurve,
+                        effectCurvePreset: value.effectCurvePreset,
+                    };
+                },
+                onReset: saveAndRefresh,
+            },
+            explicitActions: [{
+                title: "H",
+                tooltip: "Fit activation interval to current Hero cruise and boost speeds",
+                onClick: () => {
+                    this.fitActivationSpeedToMotionLimits(true);
+                    this._refreshGui(gui);
+                },
+            }],
+        });
+        starVolume.addInput(volume, "followHero", { label: "follow hero" }).on("change", saveAndRefresh);
+        this._manualBindings.push(
+            starVolume.addInput(volume, "manualEffect", { label: "manual effect", min: 0, max: 1, step: 0.001 }).on("change", this.saveConfig.bind(this)),
+            starVolume.addInput(volume, "manualYaw", { label: "manual yaw", min: -180, max: 180, step: 0.1 }).on("change", this.saveConfig.bind(this)),
+            starVolume.addInput(volume, "manualPitch", { label: "manual pitch", min: -89, max: 89, step: 0.1 }).on("change", this.saveConfig.bind(this)),
+        );
+        starVolume.addInput(volume, "inputScale", { label: "input scale", min: 0, max: 10, step: 0.001 }).on("change", this.saveConfig.bind(this));
+        starVolume.addMonitor(this._volumeRenderer.runtime, "speed_scaled", { label: "current speed" });
+        starVolume.addMonitor(this._volumeRenderer.runtime, "cruise_speed", { label: "Hero cruise" });
+        starVolume.addMonitor(this._volumeRenderer.runtime, "boost_speed", { label: "Hero boost" });
+        starVolume.addMonitor(this._volumeRenderer.runtime, "effect", { label: "warp effect" });
+        starVolume.addInput(volume, "effectSpeedRange", { label: "activation speed", min: 0, max: 20, step: 0.001 }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "effectRiseTime", { label: "rise time", min: 0.01, max: 8, step: 0.01 }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "effectFallTime", { label: "fall time", min: 0.01, max: 8, step: 0.01 }).on("change", this.saveConfig.bind(this));
+        this._curveControls.push(addCustomBezierControl({
+            folder: starVolume,
+            model: volume as unknown as Record<string, any>,
+            curveKey: "effectCurve",
+            presetKey: "effectCurvePreset",
+            labelPreset: "effect curve",
+            labelCurve: "effect ramp",
+            onChange: this.saveConfig.bind(this),
+        }));
+
+        addConfigSectionBlade({
+            folder: starVolume,
+            title: "Direction",
+            accent: SKY_BOX_GUI.accent,
+            info: {
+                items: SKY_BOX_VOLUME_DIRECTION_INFO,
+                model: this._volumeRenderer.runtime,
+                monitors: SKY_BOX_VOLUME_DIRECTION_MONITORS,
+            },
+            reset: {
+                target: volume as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const value = defaults().volume;
+                    return {
+                        directionFollowTime: value.directionFollowTime,
+                        directionCurve: value.directionCurve,
+                        directionCurvePreset: value.directionCurvePreset,
+                    };
+                },
+                onReset: saveAndRefresh,
+            },
+        });
+        starVolume.addInput(volume, "directionFollowTime", { label: "direction time", min: 0.01, max: 8, step: 0.01 }).on("change", this.saveConfig.bind(this));
+        this._curveControls.push(addCustomBezierControl({
+            folder: starVolume,
+            model: volume as unknown as Record<string, any>,
+            curveKey: "directionCurve",
+            presetKey: "directionCurvePreset",
+            labelPreset: "direction curve",
+            labelCurve: "direction ramp",
+            onChange: this.saveConfig.bind(this),
+        }));
+
+        addConfigSectionBlade({
+            folder: starVolume,
+            title: "Trail / color",
             accent: SKY_BOX_GUI.accent,
             info: { items: SKY_BOX_VOLUME_WARP_INFO },
             reset: {
@@ -580,66 +768,6 @@ export class SkyBox extends Group {
             label: "color",
             options: { Mix: "mixed", Spectrum: "spectrum", Classic: "classic" },
         }).on("change", this.saveConfig.bind(this));
-
-        addConfigSectionBlade({
-            folder: starVolume,
-            title: "Response",
-            accent: SKY_BOX_GUI.accent,
-            info: {
-                items: SKY_BOX_VOLUME_RESPONSE_INFO,
-                model: this._volumeRenderer.runtime,
-                monitors: SKY_BOX_VOLUME_DIRECTION_MONITORS,
-            },
-            reset: {
-                target: volume as unknown as Record<string, any>,
-                getDefaults: () => {
-                    const value = defaults().volume;
-                    return {
-                        followHero: value.followHero,
-                        manualEffect: value.manualEffect,
-                        manualYaw: value.manualYaw,
-                        manualPitch: value.manualPitch,
-                        inputScale: value.inputScale,
-                        effectSpeedRange: value.effectSpeedRange,
-                        effectTimeRange: value.effectTimeRange,
-                        effectCurve: value.effectCurve,
-                        effectCurvePreset: value.effectCurvePreset,
-                        directionFollowTime: value.directionFollowTime,
-                        directionCurve: value.directionCurve,
-                        directionCurvePreset: value.directionCurvePreset,
-                    };
-                },
-                onReset: saveAndRefresh,
-            },
-        });
-        starVolume.addInput(volume, "followHero", { label: "follow hero" }).on("change", saveAndRefresh);
-        this._manualBindings.push(
-            starVolume.addInput(volume, "manualEffect", { label: "manual effect", min: 0, max: 1, step: 0.001 }).on("change", this.saveConfig.bind(this)),
-            starVolume.addInput(volume, "manualYaw", { label: "manual yaw", min: -180, max: 180, step: 0.1 }).on("change", this.saveConfig.bind(this)),
-            starVolume.addInput(volume, "manualPitch", { label: "manual pitch", min: -89, max: 89, step: 0.1 }).on("change", this.saveConfig.bind(this)),
-        );
-        starVolume.addInput(volume, "inputScale", { label: "input scale", min: 0, max: 10, step: 0.001 }).on("change", this.saveConfig.bind(this));
-        starVolume.addInput(volume, "effectSpeedRange", { label: "effect speed", min: 0, max: 20, step: 0.001 }).on("change", this.saveConfig.bind(this));
-        starVolume.addInput(volume, "effectTimeRange", { label: "effect time", min: 0.01, max: 8, step: 0.01 }).on("change", this.saveConfig.bind(this));
-        this._curveControls.push(addCustomBezierControl({
-            folder: starVolume,
-            model: volume as unknown as Record<string, any>,
-            curveKey: "effectCurve",
-            presetKey: "effectCurvePreset",
-            labelPreset: "effect curve",
-            labelCurve: "effect ramp",
-            onChange: this.saveConfig.bind(this),
-        }));
-        starVolume.addInput(volume, "directionFollowTime", { label: "direction time", min: 0.01, max: 8, step: 0.01 }).on("change", this.saveConfig.bind(this));
-        this._curveControls.push(addCustomBezierControl({
-            folder: starVolume,
-            model: volume as unknown as Record<string, any>,
-            curveKey: "directionCurve",
-            presetKey: "directionCurvePreset",
-            labelPreset: "direction curve",
-            labelCurve: "direction ramp",
-            onChange: this.saveConfig.bind(this),
-        }));
 
         addConfigSectionBlade({
             folder: starVolume,

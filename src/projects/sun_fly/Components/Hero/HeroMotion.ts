@@ -51,6 +51,7 @@ import {
     GrassInteractionState,
     HeroCameraJumpKind,
     HeroCameraMotionState,
+    HeroFlightControlMode,
     HeroFlightImpulse,
     HeroAnimationSpeedState,
     HeroMotionAnimationState,
@@ -65,6 +66,7 @@ import {
 export type {
     GrassInteractionState,
     HeroCameraMotionState,
+    HeroFlightControlMode,
     HeroMotionAnimationState,
     HeroMotionConfig,
     HeroMotionControlFrame,
@@ -195,6 +197,8 @@ export class HeroMotion {
         double_jump_k: 0,
         dive_k: 0,
         fall_k: 0,
+        control_mode: "CAMERA_LEVEL" as HeroFlightControlMode,
+        control_source: "hero_camera",
         camera_view_y: 0,
         camera_input_y: 0,
         camera_input_z: 0,
@@ -480,6 +484,9 @@ export class HeroMotion {
     private readonly _verticalStepResult = createHeroVerticalStepResult();
 
     private readonly _flightImpulses: HeroFlightImpulse[] = [];
+    private readonly _controlModeListeners = new Set<(mode: HeroFlightControlMode) => void>();
+    private _lastControlMode: HeroFlightControlMode | null = null;
+
     constructor() {
         const source = options.Read("confHero", this.conf, true);
         this.conf = this._createDefaultConfig();
@@ -519,6 +526,7 @@ export class HeroMotion {
 
     refresh(save = true) {
         this._normalizeConfigInPlace();
+        this._emitControlModeChangeIfNeeded();
         this._fieldCurveControl?.sync();
         this._jumpCurveControl?.sync();
         this._diveCurveControl?.sync();
@@ -527,6 +535,26 @@ export class HeroMotion {
         if (save) {
             this._saveConfig();
         }
+    }
+
+    getFlightControlMode() {
+        return this.conf.motion.control.mode;
+    }
+
+    subscribeFlightControlMode(listener: (mode: HeroFlightControlMode) => void) {
+        this._controlModeListeners.add(listener);
+        return () => this._controlModeListeners.delete(listener);
+    }
+
+    private _emitControlModeChangeIfNeeded() {
+        const mode = this.conf.motion.control.mode;
+        if (mode === this._lastControlMode) return;
+        this._lastControlMode = mode;
+        this._controlModeListeners.forEach((listener) => listener(mode));
+    }
+
+    private _usesVerticalFlightControl() {
+        return this.conf.motion.control.mode === "CAMERA_3D";
     }
 
     private _syncControllerGuiVisibility() {
@@ -593,11 +621,8 @@ export class HeroMotion {
         const boostReadyK = this._getBoostReadyK();
         const boostActive = this._isBoostActive();
         const readyThreshold = Math.max(0, Math.min(1, this.conf.boost.ready_k));
-        const cameraVerticalEnabled = this.conf.motion.control.camera_vertical_enable === true;
 
         return {
-            cameraFlightEnabled: cameraVerticalEnabled,
-            cameraVerticalEnabled,
             boostVisible: boostActive || boostReadyK > 0.05,
             boostReady: boostReadyK >= readyThreshold,
             boostLaunchAllowed: this._isBoostReady(),
@@ -923,7 +948,9 @@ export class HeroMotion {
 
     private _updateCameraControlIntent(controlFrame: HeroMotionControlFrame, inputDir: Vector3, hasShift: boolean, delta: number) {
         const control = this.conf.motion.control;
-        if (!control.camera_vertical_enable) {
+        this._speedInfoRuntime.control_mode = control.mode;
+        this._speedInfoRuntime.control_source = controlFrame.source;
+        if (!this._usesVerticalFlightControl()) {
             this._cameraControlViewY = 0;
             this._cameraControlInputY = 0;
             this._cameraControlInputZ = 0;
@@ -1353,7 +1380,7 @@ export class HeroMotion {
     private _applyCameraVerticalVelocity(verticalVelocity: number, delta: number) {
         const control = this.conf.motion.control;
         if (
-            !control.camera_vertical_enable
+            !this._usesVerticalFlightControl()
             || this._isGrounded
             || this._diveHeld
             || this._airLiftActive
@@ -2017,7 +2044,7 @@ export class HeroMotion {
         const poseMoveVelocity = this._getProceduralPoseMoveVelocity();
         const verticalPoseSignal = this._verticalVelocity
             + this._lastJumpLiftV
-            + (this.conf.motion.control.camera_vertical_enable
+            + (this._usesVerticalFlightControl()
                 ? this._verticalIntent * Math.max(0, this.conf.motion.control.vertical_power)
                 : 0);
         const frame = this._proceduralPose.update({
@@ -2237,7 +2264,7 @@ export class HeroMotion {
         const withinLandingHeight = heightAboveSurface <= landHeight;
         const verticalSignal = this._verticalVelocity
             + this._lastJumpLiftV
-            + (this.conf.motion.control.camera_vertical_enable
+            + (this._usesVerticalFlightControl()
                 ? this._verticalIntent * Math.max(0, this.conf.motion.control.vertical_power)
                 : 0);
         const reverseBrakeInput = this._isFlightReverseBrakeInput(this._animationInputDir, this._animationHasShift);

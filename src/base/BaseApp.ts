@@ -18,13 +18,17 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass";
 import { ProjectRuntimeTools } from "./tweakpane/ProjectRuntimeTools";
 import {
     addConfigDescriptionList,
+    addConfigEnableBinding,
     addConfigFieldHelpOverlay,
+    addConfigResetButton,
 } from "./tweakpane/TweakpaneTools";
 import {
     BASE_ASSET_PRELOAD_FIELDS,
     BASE_ASSET_PRELOAD_INFO,
     BASE_DEBUG_DRAW_FIELDS,
     BASE_DEBUG_DRAW_INFO,
+    BASE_DEVELOPMENT_CAMERA_FIELDS,
+    BASE_DEVELOPMENT_CAMERA_INFO,
     BASE_RENDER_QUALITY_FIELDS,
     BASE_RENDER_QUALITY_INFO,
 } from "./BaseGuiMeta";
@@ -624,13 +628,13 @@ export class BaseApp {
                 this.options.saveBase();
                 this.syncDevelopmentCameraMode();
             };
-            developmentCamera.addInput(developmentConfig, "enabled", { label: "enabled" }).on("change", saveDevelopmentCamera);
-            developmentCamera.addInput(developmentConfig, "followActor", { label: "follow actor" }).on("change", saveDevelopmentCamera);
-            developmentCamera.addInput(developmentConfig, "captureInput", { label: "camera input" }).on("change", saveDevelopmentCamera);
-            developmentCamera.addInput(developmentConfig, "speed", { label: "speed", min: 0.01, max: 5000, step: 0.01 }).on("change", saveDevelopmentCamera);
-            developmentCamera.addInput(developmentConfig, "boost", { label: "shift boost", min: 1, max: 20, step: 0.1 }).on("change", saveDevelopmentCamera);
-            developmentCamera.addInput(developmentConfig, "focusOnEnable", { label: "focus on enable" }).on("change", saveDevelopmentCamera);
-            developmentCamera.addInput(developmentConfig, "verticalAxis", {
+            const developmentEnabled = developmentCamera.addInput(developmentConfig, "enabled", { label: "enabled" }).on("change", saveDevelopmentCamera);
+            const developmentFollow = developmentCamera.addInput(developmentConfig, "followActor", { label: "follow actor" }).on("change", saveDevelopmentCamera);
+            const developmentCapture = developmentCamera.addInput(developmentConfig, "captureInput", { label: "camera input" }).on("change", saveDevelopmentCamera);
+            const developmentSpeed = developmentCamera.addInput(developmentConfig, "speed", { label: "speed", min: 0.01, max: 5000, step: 0.01 }).on("change", saveDevelopmentCamera);
+            const developmentBoost = developmentCamera.addInput(developmentConfig, "boost", { label: "shift boost", min: 1, max: 20, step: 0.1 }).on("change", saveDevelopmentCamera);
+            const developmentFocus = developmentCamera.addInput(developmentConfig, "focusOnEnable", { label: "focus on enable" }).on("change", saveDevelopmentCamera);
+            const developmentVerticalAxis = developmentCamera.addInput(developmentConfig, "verticalAxis", {
                 label: "vertical axis",
                 options: {
                     World: "world",
@@ -638,6 +642,45 @@ export class BaseApp {
                     "Actor Up": "actorUp",
                 },
             }).on("change", saveDevelopmentCamera);
+            addConfigEnableBinding({
+                folder: developmentCamera,
+                model: developmentConfig as unknown as Record<string, any>,
+                key: "enabled",
+                onChange: saveDevelopmentCamera,
+                tooltip: "Development Camera",
+            });
+            addConfigDescriptionList({
+                folder: developmentCamera,
+                items: BASE_DEVELOPMENT_CAMERA_INFO,
+            });
+            addConfigFieldHelpOverlay({
+                folder: developmentCamera,
+                title: "Параметры камеры разработки",
+                fields: [
+                    { api: developmentEnabled, ...BASE_DEVELOPMENT_CAMERA_FIELDS.enabled },
+                    { api: developmentFollow, ...BASE_DEVELOPMENT_CAMERA_FIELDS.followActor },
+                    { api: developmentCapture, ...BASE_DEVELOPMENT_CAMERA_FIELDS.captureInput },
+                    { api: developmentSpeed, ...BASE_DEVELOPMENT_CAMERA_FIELDS.speed },
+                    { api: developmentBoost, ...BASE_DEVELOPMENT_CAMERA_FIELDS.boost },
+                    { api: developmentFocus, ...BASE_DEVELOPMENT_CAMERA_FIELDS.focusOnEnable },
+                    { api: developmentVerticalAxis, ...BASE_DEVELOPMENT_CAMERA_FIELDS.verticalAxis },
+                ],
+            });
+            addConfigResetButton({
+                folder: developmentCamera,
+                target: developmentConfig as unknown as Record<string, any>,
+                getDefaults: () => ({
+                    enabled: false,
+                    followActor: true,
+                    captureInput: true,
+                    speed: 10,
+                    boost: 1,
+                    focusOnEnable: false,
+                    verticalAxis: "world",
+                }),
+                onReset: saveDevelopmentCamera,
+                tooltip: "Reset Development Camera",
+            });
             developmentCamera.addButton({ title: "Focus actor" }).on("click", () => this.focusDevelopmentCameraActor());
             developmentCamera.addButton({ title: "Reset to actor" }).on("click", () => this.resetDevelopmentCameraToActor());
         }
@@ -677,6 +720,16 @@ export class BaseApp {
                 { api: debugWorldFrame, ...BASE_DEBUG_DRAW_FIELDS.show_axes },
                 { api: debugWorldFrameSize, ...BASE_DEBUG_DRAW_FIELDS.axes_size },
             ],
+        });
+        addConfigResetButton({
+            folder: debugDrawFolder,
+            target: this.options.base.debugDraw,
+            getDefaults: () => ({ line_w: 1, vec_scale: 1, circle_s: 1, show_axes: false, axes_size: 5 }),
+            onReset: () => {
+                this.syncWorldAxes();
+                this.options.saveBase();
+            },
+            tooltip: "Reset DebugDraw",
         });
 
         const renderQualityFolder = this.baseGroup.addFolder({
@@ -724,6 +777,16 @@ export class BaseApp {
                 { api: renderHeight, ...BASE_RENDER_QUALITY_FIELDS.renderHeight },
             ],
         });
+        addConfigResetButton({
+            folder: renderQualityFolder,
+            target: renderQuality,
+            getDefaults: () => ({ pixelRatioMode: "auto", pixelRatio: 1, maxPixelRatio: 2 }),
+            onReset: () => {
+                this.options.base.scaleResolution = 1;
+                saveRenderQuality();
+            },
+            tooltip: "Reset Render quality",
+        });
 
         const assetPreloadFolder = this.baseGroup.addFolder({
             title: "Asset preload",
@@ -740,6 +803,13 @@ export class BaseApp {
         const preloadCharacters = assetPreloadFolder.addInput(assetPreload, "characters", { label: "characters" }).on("change", saveAssetPreload);
         const preloadCreatures = assetPreloadFolder.addInput(assetPreload, "creatures", { label: "creatures" }).on("change", saveAssetPreload);
         const preloadTrees = assetPreloadFolder.addInput(assetPreload, "trees", { label: "trees" }).on("change", saveAssetPreload);
+        addConfigEnableBinding({
+            folder: assetPreloadFolder,
+            model: assetPreload,
+            key: "enabled",
+            onChange: saveAssetPreload,
+            tooltip: "Asset preload",
+        });
         addConfigDescriptionList({
             folder: assetPreloadFolder,
             items: BASE_ASSET_PRELOAD_INFO,
@@ -754,6 +824,13 @@ export class BaseApp {
                 { api: preloadCreatures, ...BASE_ASSET_PRELOAD_FIELDS.creatures },
                 { api: preloadTrees, ...BASE_ASSET_PRELOAD_FIELDS.trees },
             ],
+        });
+        addConfigResetButton({
+            folder: assetPreloadFolder,
+            target: assetPreload,
+            getDefaults: () => ({ enabled: false, mobile: false, characters: true, creatures: true, trees: true }),
+            onReset: saveAssetPreload,
+            tooltip: "Reset Asset preload",
         });
 
         // this.baseGroup.addInput(this.options.base, 'opacity').on('change', (ev) => {

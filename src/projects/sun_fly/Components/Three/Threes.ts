@@ -23,6 +23,7 @@ import { smootherstep, smoothstep } from "three/src/math/MathUtils";
 import Three from "./Three";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 import { getChunkWindowWidth } from "../ChunkHelper";
+import { addConfigEnableBinding } from "../../../../base/tweakpane/TweakpaneTools";
 
 
 
@@ -198,7 +199,7 @@ class Threes extends Group {
 			title: "Threes",
 			expanded: false
 		});
-		gui.addInput(_config_three.tree, "enabled").on('change', () => {
+		const onEnableChange = () => {
 			_config_three.tree.enabled = _config_three.tree.enabled !== false;
 			this.visible = _config_three.tree.enabled;
 			if (!_config_three.tree.enabled) {
@@ -208,7 +209,9 @@ class Threes extends Group {
 			if (_config_three.tree.enabled) {
 				this._layoutKey = "";
 			}
-		})
+		};
+		gui.addInput(_config_three.tree, "enabled").on('change', onEnableChange);
+		addConfigEnableBinding({ folder: gui, model: _config_three.tree, key: "enabled", onChange: onEnableChange, tooltip: "Threes" });
 		gui.addInput(_config_three.tree, "ch_size", { min: 1, max: 31, step: 2 }).on('change', () => {
 			_config_three.tree.ch_size = normalizeChSize(_config_three.tree.ch_size, 1);
 			this.saveConfig();

@@ -24,6 +24,7 @@
 12. Preview Density Map живёт слоем общей `World / Morph / Grass` карты и включается существующим Grass `D`, без отдельного canvas/WebGL renderer.
 13. Density Map периодична тем же `WorldField.getWorldPeriod()`, а preview использует точный `getHeightTextureCenterField()` той height texture, поверх которой рисуется.
 14. Far identities являются prefix Mid, Mid — prefix Near. Density-фильтр не меняет root order; только дополнительные roots масштабируются `0 → 1`.
+15. При edge-stream сначала освобождается уже вышедший из render window край, затем выделяется входящий. Fade применяется к входящему краю; старые ряды не имеют права накапливаться поверх safety cap.
 
 ## Проверка перед приёмкой
 

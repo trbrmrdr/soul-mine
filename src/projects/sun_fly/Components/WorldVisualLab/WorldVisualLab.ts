@@ -30,7 +30,7 @@ import { FolderApi } from "tweakpane";
 import { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils";
 
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
 import { normalizeChSize } from "../../config";
@@ -200,6 +200,7 @@ export class WorldVisualLab extends Group {
         };
 
         folder.addInput(this.config, "enabled", { label: "enable" }).on("change", () => onChange());
+        addConfigEnableBinding({ folder, model: this.config as unknown as Record<string, any>, key: "enabled", onChange: () => onChange(), tooltip: "World Visual Lab" });
         folder.addInput(this.config, "debug", { label: "debug" }).on("change", () => onChange());
         addConfigDescriptionList({ folder, expanded: false, items: WORLD_VISUAL_LAB_ROOT_INFO });
         addConfigDebugToggle({
@@ -265,6 +266,7 @@ export class WorldVisualLab extends Group {
 
         const dustFolder = folder.addFolder({ title: "Float dust", expanded: false });
         dustFolder.addInput(this.config.dust, "enabled", { label: "enable" }).on("change", () => onChange(true));
+        addConfigEnableBinding({ folder: dustFolder, model: this.config.dust as unknown as Record<string, any>, key: "enabled", onChange: () => onChange(true), tooltip: "Float dust" });
         dustFolder.addInput(this.config.dust, "ch_size", { label: "inner_ch", min: 1, max: 31, step: 2 }).on("change", () => onChange(true));
         dustFolder.addInput(this.config.dust, "fade_ch_size", { label: "fade_ch", min: 0, max: 31, step: 1 }).on("change", () => onChange(true));
         dustFolder.addInput(this.config.dust, "count", { min: 1, max: 20000, step: 1 }).on("change", () => onChange(true));
@@ -293,6 +295,7 @@ export class WorldVisualLab extends Group {
 
         const jellyfishFolder = folder.addFolder({ title: "Jellyfish", expanded: false });
         jellyfishFolder.addInput(this.config.jellyfish, "enabled", { label: "enable" }).on("change", () => onChange(true));
+        addConfigEnableBinding({ folder: jellyfishFolder, model: this.config.jellyfish as unknown as Record<string, any>, key: "enabled", onChange: () => onChange(true), tooltip: "Jellyfish" });
         jellyfishFolder.addInput(this.config.jellyfish, "purple", { label: "purple" }).on("change", () => onChange(true));
         jellyfishFolder.addInput(this.config.jellyfish, "moon", { label: "moon" }).on("change", () => onChange(true));
         jellyfishFolder.addInput(this.config.jellyfish, "count", { min: 0, max: 64, step: 1 }).on("change", () => onChange(true));
@@ -321,6 +324,7 @@ export class WorldVisualLab extends Group {
 
         const treeFolder = folder.addFolder({ title: "Trees", expanded: false });
         treeFolder.addInput(this.config.trees, "enabled", { label: "enable" }).on("change", () => onChange(true));
+        addConfigEnableBinding({ folder: treeFolder, model: this.config.trees as unknown as Record<string, any>, key: "enabled", onChange: () => onChange(true), tooltip: "Trees" });
         treeFolder.addInput(this.config.trees, "count", { min: 0, max: 1000, step: 1 }).on("change", () => onChange(true));
         treeFolder.addInput(this.config.trees, "ch_size", { label: "inner_ch", min: 1, max: 31, step: 2 }).on("change", () => onChange(true));
         treeFolder.addInput(this.config.trees, "fade_ch_size", { label: "fade_ch", min: 0, max: 31, step: 1 }).on("change", () => onChange(true));

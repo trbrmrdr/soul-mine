@@ -1,7 +1,7 @@
 import { Group, Vector2, Vector3 } from "three";
 import { FolderApi } from "tweakpane";
 
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton, addLabeledSectionBlade } from "../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, addLabeledSectionBlade } from "../../../base/tweakpane/TweakpaneTools";
 import { WorldField } from "../Components/WorldField/WorldField";
 import { FieldDebugConfig, createFieldDebugConfig, createFieldDebugDefaults, normalizeFieldDebugConfig, saveFieldDebugConfig } from "./FieldDebugConfig";
 import { computeFieldLayerOffset, computeFieldLayerStep } from "./FieldDebugLayerMath";
@@ -212,6 +212,7 @@ export class FieldDebugSystem extends Group {
         };
 
         folder.addInput(this.config, "enable", { label: "enable" }).on("change", onChange);
+        addConfigEnableBinding({ folder, model: this.config as unknown as Record<string, any>, key: "enable", onChange, tooltip: "Field Debug" });
         addConfigDescriptionList({
             folder,
             expanded: false,
@@ -245,6 +246,7 @@ export class FieldDebugSystem extends Group {
             expanded: false,
         });
         focusFolder.addInput(this.config, "focus_enable", { label: "enable" }).on("change", onChange);
+        addConfigEnableBinding({ folder: focusFolder, model: this.config as unknown as Record<string, any>, key: "focus_enable", onChange, tooltip: "Field Debug Focus" });
         focusFolder.addInput(this.config, "focus_layer", { label: "layer" }).on("change", onChange);
         focusFolder.addInput(this.config, "focus_vectors", { label: "vectors" }).on("change", onChange);
         focusFolder.addInput(this.config, "focus_hero_vectors", { label: "hero_vecs" }).on("change", onChange);

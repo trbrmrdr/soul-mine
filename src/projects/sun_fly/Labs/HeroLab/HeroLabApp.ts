@@ -6,7 +6,7 @@ import { FolderApi } from "tweakpane";
 
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import { HeroModel } from "../../Components/Hero/HeroModel";
 import { LabRuntimeFooter } from "../LabRuntimeFooter";
 import {
@@ -679,6 +679,7 @@ export class HeroLabApp {
             this._saveConfig();
         };
         drive.addInput(this._config.cameraDrive, "enabled", { label: "enabled" }).on("change", onDriveChange);
+        addConfigEnableBinding({ folder: drive, model: this._config.cameraDrive as unknown as Record<string, any>, key: "enabled", onChange: onDriveChange, tooltip: "HeroLab Camera Drive" });
         drive.addInput(this._config.cameraDrive, "speed", { label: "wasd", min: 0.05, max: 20, step: 0.05 }).on("change", onDriveChange);
         drive.addInput(this._config.cameraDrive, "verticalSpeed", { label: "space_ctrl", min: 0.05, max: 20, step: 0.05 }).on("change", onDriveChange);
         addConfigDescriptionList({
@@ -766,6 +767,7 @@ export class HeroLabApp {
 
         if (uv2Texture) {
             folder.addInput(this._visualConfig, "enabled", { label: "uv debug" }).on("change", applyVisualLive);
+            addConfigEnableBinding({ folder, model: this._visualConfig as unknown as Record<string, any>, key: "enabled", onChange: applyVisualLive, tooltip: "Source Maps / UV Draft" });
             const uv2 = folder.addFolder({
                 title: "UV2 / Fur Draft",
                 expanded: true,
@@ -773,6 +775,7 @@ export class HeroLabApp {
             const directionDebug = this._visualConfig.uv2Draft.mode === "direction_debug";
             const furNoise = this._visualConfig.uv2Draft.mode === "fur_noise";
             uv2.addInput(this._visualConfig.uv2Draft, "enabled", { label: "enabled" }).on("change", onTopologyChange);
+            addConfigEnableBinding({ folder: uv2, model: this._visualConfig.uv2Draft as unknown as Record<string, any>, key: "enabled", onChange: onTopologyChange, tooltip: "UV2 / Fur Draft" });
             uv2.addInput(this._visualConfig.uv2Draft, "target", { label: "target" }).on("change", onTopologyChange);
             uv2.addInput(this._visualConfig.uv2Draft, "mode", {
                 label: "mode",
@@ -937,6 +940,7 @@ export class HeroLabApp {
             onReset: () => this._afterLightConfigReset(),
         });
         folder.addInput(config, "enabled", { label: "on" }).on("change", onChange);
+        addConfigEnableBinding({ folder, model: config as unknown as Record<string, any>, key: "enabled", onChange, tooltip: `${title} light` });
         folder.addInput(config, "color", { label: "color" }).on("change", onChange);
         folder.addInput(config, "intensity", { label: "intensity", min: 0, max: 8, step: 0.01 }).on("change", onChange);
         folder.addInput(config, "position", { label: "pos", step: 0.01 }).on("change", onChange);

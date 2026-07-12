@@ -9,11 +9,11 @@ import { WorldFieldChunk } from "./WorldFieldChunk";
 import { WorldChunkConfig, WorldFieldGenerator } from "./WorldFieldGenerator";
 import { AnyUniformMap, WorldFieldState, WorldFieldSyncInput, WorldFieldUniformTarget } from "./WorldFieldTypes";
 import { getChunkMainSize, normalizeChSize, windowModeToSize } from "../../config";
-import { addConfigDebugToggle, addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
 
 
-let world_chunk_config: WorldChunkConfig = {
+const createWorldChunkDefaults = (): WorldChunkConfig => ({
     enabled: true,
     ch_size: 1,
     chunkSize: getChunkMainSize(),
@@ -24,7 +24,8 @@ let world_chunk_config: WorldChunkConfig = {
     debugShowSamples: false,
     debugShowStartPoints: false,
     debugShowTexture: false,
-}
+});
+let world_chunk_config: WorldChunkConfig = createWorldChunkDefaults();
 
 const WORLD_CHUNK_INFO: ConfigDescriptionItem[] = [
     { name: "world data", desc: "Включает единственную базовую CPU/GPU-сетку мира: активные клетки, height sampler и surface texture для всех потребителей." },
@@ -193,6 +194,14 @@ export class WorldField {
             monitors: WORLD_CHUNK_MONITORS,
         });
         folder.addInput(this.chunkConfig, "enabled", { label: "world data" }).on("change", () => _save(true));
+        addConfigEnableBinding({ folder, model: this.chunkConfig as unknown as Record<string, any>, key: "enabled", onChange: () => _save(true), tooltip: "World data" });
+        addConfigResetButton({
+            folder,
+            target: this.chunkConfig as unknown as Record<string, any>,
+            getDefaults: () => createWorldChunkDefaults() as unknown as Record<string, any>,
+            onReset: () => _save(true),
+            tooltip: "Reset World data",
+        });
         folder.addInput(this.chunkConfig, "chunkSize", { label: "base cell size", min: 5, max: 1000, step: 1 }).on("change", () => _save(true));
         folder.addInput(this.chunkConfig, "ch_size", { label: "data window", min: 1, max: 31, step: 2 }).on("change", () => _save(true));
         folder.addInput(this.chunkConfig, "chunkResolution", { label: "height samples/cell", min: 8, max: 512, step: 1 }).on("change", () => _save(true));

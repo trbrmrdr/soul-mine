@@ -881,12 +881,13 @@ export default class SunFlyApp extends BaseApp {
 			this.hero?.getSkyMotionVelocity?.() ?? null,
 		);
 
-		this.heroSpirit?.update(
-			this.webGLRenderer,
-			frameDelta,
-			frameElapsed,
-			this.hero,
-		);
+			this.heroSpirit?.update(
+				this.webGLRenderer,
+				frameDelta,
+				frameElapsed,
+				this.hero,
+				this.morph_mesh,
+			);
 
 		// Для травы передаём стабильные world-данные героя:
 		// позицию контакта и forward самого персонажа, без зависимости от орбиты камеры.

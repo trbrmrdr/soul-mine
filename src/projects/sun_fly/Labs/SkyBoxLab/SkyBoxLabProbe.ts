@@ -169,6 +169,13 @@ export class SkyBoxLabProbe extends Group implements SkyBoxMotionSource {
         return out.copy(this._skyVelocity);
     }
 
+    getSkyMotionLimits(out = { cruiseSpeed: 0, boostSpeed: 0 }) {
+        const cruiseSpeed = Math.max(0, Number(this.config.speedRange.max) || 0);
+        out.cruiseSpeed = cruiseSpeed;
+        out.boostSpeed = cruiseSpeed;
+        return out;
+    }
+
     getPersistentState(): SkyBoxLabProbeState {
         return {
             position: {

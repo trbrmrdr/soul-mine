@@ -8,7 +8,7 @@ import {
     getJellyfishRuntimeMaterialDetailsConfig,
     getWhaleRuntimeMaterialDetailsConfig,
 } from "../../Components/AssetProfiles/RuntimeAssetDefaults";
-import { addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 
 type DetailPreset = "source" | "balanced" | "quality" | "custom";
 type JellyfishLookPreset = "asset" | "moon_blue" | "purple_blue" | "sea_nettle_warm" | "custom";
@@ -336,6 +336,7 @@ class WhaleHeroLabMaterialDetails implements HeroLabMaterialDetails {
             options: detailPresetOptions(),
         }).on("change", onPreset);
         folder.addInput(this.config, "enabled", { label: "enabled" }).on("change", onChange);
+        addConfigEnableBinding({ folder, model: this.config as unknown as Record<string, any>, key: "enabled", onChange, tooltip: "Material Details" });
 
         const body = folder.addFolder({ title: "Body", expanded: true });
         addConfigResetButton({
@@ -360,6 +361,7 @@ class WhaleHeroLabMaterialDetails implements HeroLabMaterialDetails {
             ],
         });
         body.addInput(this.config.body, "enabled", { label: "body" }).on("change", onChange);
+        addConfigEnableBinding({ folder: body, model: this.config.body, key: "enabled", onChange, tooltip: "Whale Body" });
         body.addInput(this.config.body, "roughness", { label: "rough", min: 0, max: 1, step: 0.01 }).on("change", onChange);
         body.addInput(this.config.body, "specular", { label: "spec", min: 0, max: 2, step: 0.01 }).on("change", onChange);
         body.addInput(this.config.body, "env", { label: "env", min: 0, max: 2.5, step: 0.01 }).on("change", onChange);
@@ -388,6 +390,7 @@ class WhaleHeroLabMaterialDetails implements HeroLabMaterialDetails {
             ],
         });
         eyes.addInput(this.config.eyes, "enabled", { label: "eyes" }).on("change", onChange);
+        addConfigEnableBinding({ folder: eyes, model: this.config.eyes, key: "enabled", onChange, tooltip: "Whale Eyes" });
         eyes.addInput(this.config.eyes, "tint", { label: "tint" }).on("change", onChange);
         eyes.addInput(this.config.eyes, "color", { label: "color" }).on("change", onChange);
         eyes.addInput(this.config.eyes, "roughness", { label: "rough", min: 0, max: 1, step: 0.01 }).on("change", onChange);
@@ -423,6 +426,7 @@ class WhaleHeroLabMaterialDetails implements HeroLabMaterialDetails {
             ],
         });
         mouth.addInput(this.config.mouth, "enabled", { label: "mouth" }).on("change", onChange);
+        addConfigEnableBinding({ folder: mouth, model: this.config.mouth, key: "enabled", onChange, tooltip: "Whale Mouth" });
         mouth.addInput(this.config.mouth, "tongue", { label: "tongue" }).on("change", onChange);
         mouth.addInput(this.config.mouth, "baleen", { label: "baleen" }).on("change", onChange);
         mouth.addInput(this.config.mouth, "tongueTint", { label: "tongue tint" }).on("change", onChange);

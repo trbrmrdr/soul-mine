@@ -3,7 +3,7 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass";
 import { BaseApp } from "../../base/BaseApp";
 import { PostEffectsController } from "../../base/Effects/PostEffectsController";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton } from "../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../base/tweakpane/TweakpaneTools";
 import CornFlightOptions, { CornFlightLabOptions } from "./CornFlightOptions";
 import {
     applyCornFlightPalettePreset,
@@ -531,6 +531,7 @@ export default class CornFlightApp extends BaseApp {
             if (this.config.debug.transferDevelopment) this._prepareTransferDebugRoute();
         });
         transfer.addInput(this.config.transfer, "enabled").on("change", save);
+        addConfigEnableBinding({ folder: transfer, model: this.config.transfer as unknown as Record<string, any>, key: "enabled", onChange: save, tooltip: "Interplanetary Transfer" });
         transfer.addInput(this.config.transfer, "distance", { min: 600, max: 8000, step: 25 }).on("change", () => {
             this.planets.layout(this.config.transfer.distance);
             updateTransfer();
@@ -725,6 +726,7 @@ export default class CornFlightApp extends BaseApp {
         addConfigDescriptionList({ folder: gameplay, items: GAMEPLAY_INFO });
         resetGroup(gameplay, this.config.gameplay, () => createCornFlightDefaults().gameplay);
         gameplay.addInput(this.config.gameplay, "enabled").on("change", save);
+        addConfigEnableBinding({ folder: gameplay, model: this.config.gameplay as unknown as Record<string, any>, key: "enabled", onChange: save, tooltip: "CornFlight Gameplay" });
         gameplay.addInput(this.config.gameplay, "baseSpeed", { label: "base speed", min: 0.01, max: 3, step: 0.01 }).on("change", save);
         gameplay.addInput(this.config.gameplay, "maxSpeed", { label: "max speed", min: 0.01, max: 5, step: 0.01 }).on("change", save);
         gameplay.addInput(this.config.gameplay, "acceleration", { min: 0, max: 0.5, step: 0.001 }).on("change", save);

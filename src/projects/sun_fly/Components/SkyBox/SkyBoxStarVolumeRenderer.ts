@@ -18,7 +18,7 @@ import {
 
 import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
 import type { SkyBoxStarVolumeConfig } from "../SkyBoxConfig";
-import type { SkyBoxMotionSource } from "./SkyBoxOriginalRenderer";
+import type { SkyBoxMotionLimits, SkyBoxMotionSource } from "./SkyBoxOriginalRenderer";
 import {
     SKY_BOX_PATH_MAX_SEGMENTS,
     SkyBoxTrailHistory,
@@ -98,9 +98,13 @@ export class SkyBoxStarVolumeRenderer extends Group {
     readonly runtime = {
         speed_raw: 0,
         speed_scaled: 0,
+        cruise_speed: 0,
+        boost_speed: 0,
         speed_t: 0,
         effect_target: 0,
         effect: 0,
+        response_time: 0,
+        response_mode: 0,
         direction_x: 0,
         direction_y: 0,
         direction_z: -1,
@@ -241,6 +245,7 @@ export class SkyBoxStarVolumeRenderer extends Group {
     private readonly _curveTrails = new Mesh(this._curveGeometry, this.curveMaterial);
     private readonly _renderViewport = new Vector4();
     private readonly _rawVelocity = new Vector3();
+    private readonly _motionLimits: SkyBoxMotionLimits = { cruiseSpeed: 0, boostSpeed: 0 };
     private readonly _targetDirection = new Vector3(0, 0, -1);
     private readonly _direction = new Vector3(0, 0, -1);
     private readonly _travelOffset = new Vector3();
@@ -551,6 +556,19 @@ export class SkyBoxStarVolumeRenderer extends Group {
         this._rawVelocity.normalize().multiplyScalar(manualSpeed / Math.max(0.0001, this._config.inputScale));
     }
 
+    private _resolveMotionLimits(source?: SkyBoxMotionSource | null) {
+        this._motionLimits.cruiseSpeed = 0;
+        this._motionLimits.boostSpeed = 0;
+        if (this._config.followHero && source?.getSkyMotionLimits) {
+            source.getSkyMotionLimits(this._motionLimits);
+        }
+        const inputScale = Math.max(0, this._config.inputScale);
+        const cruiseSpeed = Math.max(0, Number(this._motionLimits.cruiseSpeed) || 0) * inputScale;
+        const boostSpeed = Math.max(cruiseSpeed, Number(this._motionLimits.boostSpeed) || 0) * inputScale;
+        this.runtime.cruise_speed = cruiseSpeed;
+        this.runtime.boost_speed = boostSpeed;
+    }
+
     private _updateDirection(delta: number) {
         if (this._rawVelocity.lengthSq() <= 0.0000001) return;
         this._targetDirection.copy(this._rawVelocity).normalize();
@@ -712,6 +730,7 @@ export class SkyBoxStarVolumeRenderer extends Group {
         this._elapsed += dt;
         this._syncGeometry();
         this._resolveVelocity(camera, source);
+        this._resolveMotionLimits(source);
 
         const speedRaw = this._rawVelocity.length();
         const speedScaled = speedRaw * this._config.inputScale;
@@ -720,9 +739,15 @@ export class SkyBoxStarVolumeRenderer extends Group {
             ? MathUtils.clamp((speedScaled - this._config.effectSpeedRange.min) / speedSpan, 0, 1)
             : this._config.manualEffect;
         const effectTarget = evalCurve(this._config.effectCurve, speedT);
-        const responseTime = effectTarget > evalCurve(this._config.effectCurve, this._effectResponseT)
-            ? this._config.effectTimeRange.max
-            : this._config.effectTimeRange.min;
+        const currentEffect = evalCurve(this._config.effectCurve, this._effectResponseT);
+        const responseMode = effectTarget > currentEffect + 0.0001
+            ? 1
+            : effectTarget < currentEffect - 0.0001
+                ? -1
+                : 0;
+        const responseTime = responseMode > 0
+            ? this._config.effectRiseTime
+            : this._config.effectFallTime;
         const responseStep = dt / Math.max(0.01, responseTime);
         this._effectResponseT = MathUtils.clamp(
             this._effectResponseT + MathUtils.clamp(speedT - this._effectResponseT, -responseStep, responseStep),
@@ -816,6 +841,8 @@ export class SkyBoxStarVolumeRenderer extends Group {
         this.runtime.speed_t = speedT;
         this.runtime.effect_target = effectTarget;
         this.runtime.effect = effect;
+        this.runtime.response_time = responseTime;
+        this.runtime.response_mode = responseMode;
         this.runtime.direction_x = this._direction.x;
         this.runtime.direction_y = this._direction.y;
         this.runtime.direction_z = this._direction.z;

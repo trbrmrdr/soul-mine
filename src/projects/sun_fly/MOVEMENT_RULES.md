@@ -88,7 +88,9 @@
 - `Ctrl/down` запускает снижение, dive/descent и near-ground landing assist;
 - `Ctrl/down` не должен гасить cruise, boost, self forward speed или inertia;
 - `forward/back` управляют горизонтальной скоростью; повторный forward после торможения не должен сам тянуть Bird к старой высоте через Air Support;
-- `Camera control` — optional слой высоты в воздухе: forward + pitch камеры задаёт vertical target speed, но не запускает Start/Takeoff с земли и не заменяет Space/Ctrl;
+- `Camera control / mode` имеет один источник состояния: `CAMERA_LEVEL` использует yaw камеры, `CAMERA_3D` добавляет высоту от pitch, `FREE_ORBIT` полностью отвязывает направление героя от камеры;
+- в `FREE_ORBIT` mouse/touch/right-stick продолжают вращать обычную Hero Camera вокруг focus, а WASD считаются в frame собственного heading героя; Spring Rig и collision остаются общими;
+- forward + camera pitch задаёт vertical target speed только в `CAMERA_3D`, но не запускает Start/Takeoff с земли и не заменяет Space/Ctrl;
 - `Landing Assist` предугадывает и смягчает посадку по высоте/вертикали, но не является скрытым horizontal brake;
 - явная остановка Bird живёт в `Shift+назад` / reverse brake и ограничивает скорость до нуля, без полёта назад;
 - посадочная анимация включается по prediction/contact условиям посадки, а не от самого факта удержания `Ctrl/down`.
@@ -113,8 +115,9 @@ Tweakpane остаётся редактором параметров, но ча�
 - Tweakpane `Info` рядом с соответствующей группой должен упоминать внешний HUD/hotkey, чтобы было понятно, почему значение меняется вне панели.
 
 Текущие HUD-элементы:
-- `Q / Cam pitch` в левом нижнем углу переключает `Character motion / Camera control / enable`;
-- boost-плитка рядом с `Q` показывает `boost_ready_k`, активный boost и текущую self-speed, но не запускает boost сама и не привязана к 3D-позиции героя.
+- `CAM / Управление` в нижнем `SunFlyQuickControls` выбирает `Level / 3D / Free`, а `Q` циклически переключает те же три значения через HeroMotion config;
+- при `Free` camera orbit остаётся активным, но её yaw/pitch не попадают в управляющий frame персонажа;
+- boost-плитка слева показывает `boost_ready_k`, активный boost и текущую self-speed, но не запускает boost сама и не привязана к 3D-позиции героя.
 
 ## 2. Главная цепочка обновления
 

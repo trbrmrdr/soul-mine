@@ -1,4 +1,4 @@
-import { addConfigDescriptionList, addConfigResetButton } from "../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../base/tweakpane/TweakpaneTools";
 import { TimelinePlayerUI } from "../../../base/tweakpane/TimelinePlayerUI";
 
 export type SimTimelineConfig = {
@@ -99,10 +99,12 @@ export class SimTimeline {
 
         const saveTimeline = () => this._saveConfig();
 
-        timelineFolder.addInput(this._config, "enable", { label: "enable" }).on("change", () => {
+        const onTimelineEnableChange = () => {
             saveTimeline();
             this._syncTimelinePlayerVisibility();
-        });
+        };
+        timelineFolder.addInput(this._config, "enable", { label: "enable" }).on("change", onTimelineEnableChange);
+        addConfigEnableBinding({ folder: timelineFolder, model: this._config as unknown as Record<string, any>, key: "enable", onChange: onTimelineEnableChange, tooltip: "Simulation Timeline" });
         timelineFolder.addInput(this._config, "paused", { label: "paused" }).on("change", saveTimeline);
         timelineFolder.addInput(this._config, "time_scale", { label: "time_scale", min: 0, max: 4, step: 0.001 }).on("change", saveTimeline);
         timelineFolder.addInput(this._config, "seek_t", { label: "seek_t", min: 0, max: 100000, step: 0.01 }).on("change", (ev) => {

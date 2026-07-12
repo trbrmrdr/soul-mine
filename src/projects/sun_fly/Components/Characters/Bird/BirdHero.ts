@@ -8,7 +8,7 @@ import { CharacterProfile } from "../CharacterProfile";
 import { CharacterProfiles, getCharacterProfile } from "../CharacterProfiles";
 import AssetLoader_sf from "../../../AssetLoader_sf";
 import { options } from "../../../options";
-import { addConfigDescriptionList, addConfigResetButton, addMonitorList } from "../../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, addMonitorList } from "../../../../../base/tweakpane/TweakpaneTools";
 import { BirdPerformanceDetails } from "./BirdPerformanceDetails";
 import { createHeroMotionDefaultConfig } from "../../Hero/HeroMotionConfig";
 
@@ -397,13 +397,15 @@ export class BirdHero extends Hero {
         });
         const clipOptions = this._makeClipOptions();
 
-        previewFolder.addInput(this._preview, "enabled", { label: "preview" }).on("change", () => {
+        const onPreviewEnableChange = () => {
             if (this._preview.enabled) {
                 this._playPreviewClip();
             } else {
                 this._resumeAutoAnimation();
             }
-        });
+        };
+        previewFolder.addInput(this._preview, "enabled", { label: "preview" }).on("change", onPreviewEnableChange);
+        addConfigEnableBinding({ folder: previewFolder, model: this._preview, key: "enabled", onChange: onPreviewEnableChange, tooltip: "Animation preview" });
         previewFolder.addInput(this._preview, "clip", {
             label: "clip",
             options: clipOptions,

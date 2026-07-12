@@ -268,6 +268,14 @@ Runtime-система с основным `enable/enabled` регистриру
 - `on` подсвечивается зелёным акцентом, `mixed` — янтарным, `off` остаётся нейтральным;
 - Info, Debug, legend, Reset и Enable размещаются общим header-layout и не перекрывают заголовок.
 
+Классификация переключателей:
+- самостоятельный активный runtime-блок с собственным Folder обязан зарегистрировать header Enable;
+- для простой связи `model + key` использовать `addConfigEnableBinding(...)`, чтобы не дублировать `get/set`;
+- внутренние режимы (`jump_enabled`, `left_enabled`, `debug_map_enabled`) не получают отдельный header, если у них нет собственной Folder и собственного жизненного цикла;
+- Legacy-группа по умолчанию не регистрируется и не участвует в состоянии родителя;
+- исключение — реально используемый legacy bridge, который всё ещё создаёт/удаляет runtime-ресурсы. Он регистрируется явно, а `Legacy` сохраняется в названии и Info;
+- имя поля не является достаточным основанием: `enable`, `enabled`, `active` и `visible` всегда классифицируются по фактическому владельцу runtime.
+
 Иерархия Enable:
 - Folder с собственным master-контрактом показывает именно его состояние; optional children не делают master постоянно `mixed`;
 - организационная Folder без master агрегирует ближайшие дочерние master-контракты;
@@ -283,9 +291,18 @@ addConfigEnableToggle({
     setEnabled: (enabled) => component.setEnabled(enabled),
     tooltip: "CloudField",
 });
+
+// Короткая форма для обычного config-флага:
+addConfigEnableBinding({
+    folder,
+    model: config,
+    key: "enabled",
+    onChange: applyAndSave,
+    tooltip: "CloudField",
+});
 ```
 
-### 6.1.4 Глобальный reset проекта и штатный JSON
+### 6.1.5 Глобальный reset проекта и штатный JSON
 
 Каждый проект и каждая лаборатория получают общий глобальный reset из framework:
 - кнопка `↺` обязательна в header всего `Pane`, рядом с названием проекта;

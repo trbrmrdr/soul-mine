@@ -204,16 +204,23 @@ export const SKY_BOX_VOLUME_RESPONSE_INFO: ConfigDescriptionItem[] = [
         desc: "Follow hero читает итоговую XYZ-скорость Hero или Probe. В manual сила задается вручную, а направление берется от камеры с yaw/pitch поправкой.",
     },
     {
-        name: "input scale / effect speed",
-        desc: "Сначала скорость умножается на input scale, затем Interval переводит ее в speed_t от 0 до 1.",
+        name: "activation speed",
+        desc: "Interval start..full в единицах итоговой XYZ-скорости после input scale: speed_t = clamp((speed - start) / (full - start), 0, 1). Ниже start звёзды статичны, выше full шлейф максимален.",
     },
     {
-        name: "effect time / curve",
-        desc: "Interval времени реакции: min используется при остановке, max при наборе. Curve преобразует сглаженный speed_t в силу эффекта.",
+        name: "rise / fall time",
+        desc: "Независимые времена реакции: rise задаёт набор шлейфа, fall — возврат к статичным звёздам. Они не являются min/max и могут быть больше друг друга в любом порядке.",
     },
+    {
+        name: "effect curve / Hero limits",
+        desc: "Curve преобразует сглаженный speed_t в effect. Cruise и boost — ориентиры из текущего motion-профиля Hero; Fit Hero ставит start=cruise и full=boost, но не связывает настройки навсегда.",
+    },
+];
+
+export const SKY_BOX_VOLUME_DIRECTION_INFO: ConfigDescriptionItem[] = [
     {
         name: "direction time / curve",
-        desc: "Дополнительная плавность полного XYZ-направления: time задает время реакции, Curve меняет усиление по угловой ошибке. Camera только проецирует поле и не становится источником движения при follow hero.",
+        desc: "Плавность полного XYZ-направления: time задаёт время реакции, Curve меняет усиление по угловой ошибке. Camera только проецирует поле и не становится источником движения при follow hero.",
     },
 ];
 
@@ -240,6 +247,19 @@ export const SKY_BOX_VOLUME_MOTION_MONITORS: MonitorListItem[] = [
     { key: "active_stars", label: "stars", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "backdrop_stars", label: "backdrop", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "volume_stars", label: "volume", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "speed_t", label: "speed graph", view: "graph", min: 0, max: 1 },
+    { key: "effect", label: "effect graph", view: "graph", min: 0, max: 1 },
+];
+
+export const SKY_BOX_VOLUME_SPEED_MONITORS: MonitorListItem[] = [
+    { key: "speed_raw", label: "speed raw", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "speed_scaled", label: "speed input", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "cruise_speed", label: "Hero cruise", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "boost_speed", label: "Hero boost", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "speed_t", label: "speed_t", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "effect", label: "effect", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "response_time", label: "response t", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "response_mode", label: "response", format: (v: number) => Number(v) > 0.5 ? "rise" : Number(v) < -0.5 ? "fall" : "hold" },
     { key: "speed_t", label: "speed graph", view: "graph", min: 0, max: 1 },
     { key: "effect", label: "effect graph", view: "graph", min: 0, max: 1 },
 ];

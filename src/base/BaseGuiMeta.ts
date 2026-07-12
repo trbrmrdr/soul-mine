@@ -125,3 +125,48 @@ export const BASE_ASSET_PRELOAD_FIELDS: Record<string, ConfigFieldHelpMeta> = {
         desc: "Предварительно загружает модели и материалы деревьев и связанной растительности.",
     },
 };
+
+export const BASE_DEVELOPMENT_CAMERA_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Камера разработки",
+        desc: "Свободная камера сохраняет положение и может переноситься вместе с главным персонажем. Игровая камера при этом не изменяется и возвращается после выключения режима.",
+    },
+];
+
+export const BASE_DEVELOPMENT_CAMERA_FIELDS: Record<string, ConfigFieldHelpMeta> = {
+    enabled: {
+        name: "enabled",
+        label: "Камера разработки",
+        desc: "Переключает игровую камеру в свободный режим разработки.",
+    },
+    followActor: {
+        name: "followActor",
+        label: "Следовать за героем",
+        desc: "Переносит свободную камеру вместе с главным персонажем, сохраняя выбранный ракурс.",
+    },
+    captureInput: {
+        name: "captureInput",
+        label: "Управлять камерой",
+        desc: "Передаёт клавиатуру и указатель свободной камере вместо игрового управления.",
+    },
+    speed: {
+        name: "speed",
+        label: "Скорость движения",
+        desc: "Базовая скорость перемещения свободной камеры клавишами.",
+    },
+    boost: {
+        name: "boost",
+        label: "Ускорение Shift",
+        desc: "Множитель скорости при удержании Shift.",
+    },
+    focusOnEnable: {
+        name: "focusOnEnable",
+        label: "Фокус при включении",
+        desc: "При включении сразу направляет камеру на главного персонажа.",
+    },
+    verticalAxis: {
+        name: "verticalAxis",
+        label: "Вертикальная ось",
+        desc: "Выбирает ось подъёма и снижения: мировую, ось камеры или ось персонажа.",
+    },
+};

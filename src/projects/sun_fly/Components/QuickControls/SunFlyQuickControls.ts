@@ -1,7 +1,14 @@
+import type { CurvePresetName } from "../../../../base/tweakpane/MotionCurve";
 import type { HeroCameraRuntimeMode } from "../Hero/HeroCamera";
 import type { HeroFlightControlMode } from "../Hero/HeroMotionTypes";
 import type { MorphMeshSurfaceDisplayMode } from "../MorphMesh/MorphMesh";
-import type { SkyBoxColorMode, SkyBoxRenderType } from "../SkyBoxConfig";
+import type {
+    SkyBoxColorMode,
+    SkyBoxInterval,
+    SkyBoxRenderType,
+    SkyBoxStarSource,
+    SkyBoxTrailPathMode,
+} from "../SkyBoxConfig";
 import {
     CloudQuickMode,
     SunFlyFeatureRegistry,
@@ -19,6 +26,7 @@ export class SunFlyQuickControls {
     private readonly _toolbar: HTMLDivElement;
     private readonly _panel: HTMLDivElement;
     private readonly _unsubscribe: () => void;
+    private readonly _runtimeTimer: number;
     private _activePanel: QuickPanelId | null = null;
     private _lastCloudMode: Exclude<CloudQuickMode, "off"> = "clouds";
 
@@ -37,11 +45,13 @@ export class SunFlyQuickControls {
         }
         document.body.appendChild(this._root);
         this._unsubscribe = this._registry.subscribe(() => this._render());
+        this._runtimeTimer = window.setInterval(() => this._refreshSkyRuntime(), 100);
         this._render();
     }
 
     dispose() {
         this._unsubscribe();
+        window.clearInterval(this._runtimeTimer);
         this._root.remove();
     }
 
@@ -150,9 +160,140 @@ export class SunFlyQuickControls {
             this._addSegments<SkyBoxRenderType>("Рендер", state.skyBoxType, [
                 ["original", "Original"], ["star_volume", "Volume"], ["star_morph", "Morph"],
             ], (value) => this._registry.setSkyBoxType(value));
-            this._addSegments<SkyBoxColorMode>("Цвет", state.skyBoxColor, [
-                ["classic", "Classic"], ["mixed", "Mix"], ["spectrum", "Spectrum"],
-            ], (value) => this._registry.setSkyBoxColor(value));
+            if (state.skyBoxType !== "original") {
+                const morphMode = state.skyBoxType === "star_morph";
+                this._addSectionLabel("Star field");
+                if (morphMode) {
+                    this._addSegments<SkyBoxStarSource>("Источник", state.skyBoxStarSource, [
+                        ["night_grid", "Night"], ["random", "Random"],
+                    ], (value) => this._registry.setSkyBoxStarSource(value));
+                }
+                this._addSegments<SkyBoxColorMode>("Цвет", state.skyBoxColor, [
+                    ["classic", "Classic"], ["mixed", "Mix"], ["spectrum", "Spectrum"],
+                ], (value) => this._registry.setSkyBoxColor(value));
+                this._addRange(
+                    "Количество",
+                    state.skyBoxCount,
+                    64,
+                    16384,
+                    1,
+                    (value) => this._registry.setSkyBoxCount(value),
+                    undefined,
+                    (value) => Math.round(value).toString(),
+                );
+                if (morphMode) {
+                    this._addRange(
+                        "Движутся",
+                        state.skyBoxWarpShare,
+                        0,
+                        1,
+                        0.01,
+                        (value) => this._registry.setSkyBoxWarpShare(value, true),
+                        (value) => this._registry.setSkyBoxWarpShare(value, false),
+                        (value) => `${Math.round(value * 100)}%`,
+                    );
+                }
+
+                this._addSectionLabel("Speed -> Warp");
+                this._addSkySpeedScale(state);
+                const activationMax = Math.max(
+                    2.5,
+                    state.skyBoxEffectSpeedRange.max * 1.2,
+                    state.skyBoxBoostSpeed * 1.5,
+                );
+                this._addInterval(
+                    "Активация",
+                    state.skyBoxEffectSpeedRange,
+                    0,
+                    activationMax,
+                    0.001,
+                    (value) => this._registry.setSkyBoxEffectSpeedRange(value, true),
+                    (value) => this._registry.setSkyBoxEffectSpeedRange(value, false),
+                );
+                this._addRange(
+                    "Разгон",
+                    state.skyBoxEffectRiseTime,
+                    0.01,
+                    8,
+                    0.01,
+                    (value) => this._registry.setSkyBoxEffectRiseTime(value, true),
+                    (value) => this._registry.setSkyBoxEffectRiseTime(value, false),
+                );
+                this._addRange(
+                    "Остановка",
+                    state.skyBoxEffectFallTime,
+                    0.01,
+                    8,
+                    0.01,
+                    (value) => this._registry.setSkyBoxEffectFallTime(value, true),
+                    (value) => this._registry.setSkyBoxEffectFallTime(value, false),
+                );
+                this._addSegments<CurvePresetName>("Плавность", state.skyBoxEffectCurvePreset, [
+                    ["ease_in_out", "Ease"], ["ease_out", "Out"], ["linear", "Linear"], ["custom", "Custom"],
+                ], (value) => this._registry.setSkyBoxEffectCurvePreset(value));
+                this._addAction("Пределы", "Fit Hero", () => this._registry.fitSkyBoxActivationToHero());
+
+                this._addSectionLabel("Trail");
+                if (morphMode) {
+                    this._addSegments<SkyBoxTrailPathMode>("Траектория", state.skyBoxTrailPathMode, [
+                        ["straight", "Straight"], ["history", "History"], ["flow", "Flow"],
+                    ], (value) => this._registry.setSkyBoxTrailPathMode(value));
+                }
+                this._addRange(
+                    "Длина max",
+                    state.skyBoxTrailLengthMax,
+                    0,
+                    500,
+                    1,
+                    (value) => this._registry.setSkyBoxTrailLengthMax(value, true),
+                    (value) => this._registry.setSkyBoxTrailLengthMax(value, false),
+                );
+                this._addRange(
+                    "Толщина",
+                    state.skyBoxStreakWidth,
+                    0.2,
+                    5,
+                    0.01,
+                    (value) => this._registry.setSkyBoxStreakWidth(value, true),
+                    (value) => this._registry.setSkyBoxStreakWidth(value, false),
+                );
+                this._addRange(
+                    "Свечение звезды",
+                    state.skyBoxGlow,
+                    0,
+                    4,
+                    0.01,
+                    (value) => this._registry.setSkyBoxGlow(value, true),
+                    (value) => this._registry.setSkyBoxGlow(value, false),
+                );
+                if (morphMode && state.skyBoxTrailPathMode !== "straight") {
+                    this._addRange(
+                        "Память пути",
+                        state.skyBoxHistoryTime,
+                        0.1,
+                        4,
+                        0.01,
+                        (value) => this._registry.setSkyBoxHistoryTime(value, true),
+                        (value) => this._registry.setSkyBoxHistoryTime(value, false),
+                    );
+                }
+                if (morphMode && state.skyBoxTrailPathMode === "flow") {
+                    this._addInterval(
+                        "Wave amplitude",
+                        state.skyBoxWaveAmplitudeRange,
+                        0,
+                        0.2,
+                        0.001,
+                        (value) => this._registry.setSkyBoxWaveAmplitudeRange(value, true),
+                        (value) => this._registry.setSkyBoxWaveAmplitudeRange(value, false),
+                        (value) => `${Math.round(value * 100)}%`,
+                    );
+                }
+
+                this._addSectionLabel("Post FX");
+                this._addEffectRow("Bloom", state.effects.bloom, (value) => this._registry.setEffectEnabled("bloom", value));
+                this._addRange("Bloom strength", state.effects.bloomStrength, 0, 4, 0.01, (value) => this._registry.setEffectValue("bloomStrength", value));
+            }
         }
         if (panelId === "cloud") {
             this._addSegments<CloudQuickMode>("Слой", state.cloudMode, [
@@ -227,6 +368,8 @@ export class SunFlyQuickControls {
         max: number,
         step: number,
         onChange: (value: number) => void,
+        onInput?: (value: number) => void,
+        format: (value: number) => string = (next) => next.toFixed(2),
     ) {
         const row = this._makeRow(label);
         const range = document.createElement("input");
@@ -235,12 +378,151 @@ export class SunFlyQuickControls {
         range.max = String(max);
         range.step = String(step);
         range.value = String(value);
-        range.title = `${label}: ${value.toFixed(2)}`;
+        range.title = `${label}: ${format(value)}`;
         range.addEventListener("change", () => onChange(Number(range.value)));
         const output = document.createElement("output");
-        output.textContent = value.toFixed(2);
-        range.addEventListener("input", () => { output.textContent = Number(range.value).toFixed(2); });
+        output.textContent = format(value);
+        range.addEventListener("input", () => {
+            const next = Number(range.value);
+            output.textContent = format(next);
+            range.title = `${label}: ${format(next)}`;
+            onInput?.(next);
+        });
         row.append(range, output);
+    }
+
+    private _addInterval(
+        label: string,
+        value: SkyBoxInterval,
+        min: number,
+        max: number,
+        step: number,
+        onChange: (value: SkyBoxInterval) => void,
+        onInput?: (value: SkyBoxInterval) => void,
+        format: (value: number) => string = (next) => next.toFixed(2),
+    ) {
+        const row = this._makeRow(label);
+        row.classList.add("sunfly-quick-controls__row--interval");
+        const control = document.createElement("div");
+        control.className = "sunfly-quick-controls__interval";
+        const rail = document.createElement("span");
+        rail.className = "sunfly-quick-controls__interval-rail";
+        const fill = document.createElement("span");
+        fill.className = "sunfly-quick-controls__interval-fill";
+        rail.appendChild(fill);
+        const low = document.createElement("input");
+        const high = document.createElement("input");
+        [low, high].forEach((input) => {
+            input.type = "range";
+            input.min = String(min);
+            input.max = String(max);
+            input.step = String(step);
+        });
+        low.className = "is-low";
+        high.className = "is-high";
+        low.value = String(value.min);
+        high.value = String(value.max);
+        const output = document.createElement("output");
+        const sync = (source: "low" | "high", commit: boolean) => {
+            let nextMin = Number(low.value);
+            let nextMax = Number(high.value);
+            if (source === "low" && nextMin > nextMax) nextMin = nextMax;
+            if (source === "high" && nextMax < nextMin) nextMax = nextMin;
+            low.value = String(nextMin);
+            high.value = String(nextMax);
+            const span = Math.max(0.000001, max - min);
+            const lowPercent = (nextMin - min) / span * 100;
+            const highPercent = (nextMax - min) / span * 100;
+            fill.style.left = `${lowPercent}%`;
+            fill.style.width = `${Math.max(0, highPercent - lowPercent)}%`;
+            output.textContent = `${format(nextMin)}–${format(nextMax)}`;
+            const next = { min: nextMin, max: nextMax };
+            if (commit) onChange(next);
+            else onInput?.(next);
+        };
+        low.addEventListener("input", () => sync("low", false));
+        high.addEventListener("input", () => sync("high", false));
+        low.addEventListener("change", () => sync("low", true));
+        high.addEventListener("change", () => sync("high", true));
+        control.append(rail, low, high);
+        row.append(control, output);
+        sync("low", false);
+    }
+
+    private _addSkySpeedScale(state: SunFlyFeatureSnapshot) {
+        const row = this._makeRow("Скорость");
+        row.classList.add("sunfly-quick-controls__row--speed");
+        const scale = document.createElement("div");
+        scale.className = "sunfly-quick-controls__speed-scale";
+        scale.dataset.skySpeedScale = "true";
+        const activation = document.createElement("span");
+        activation.className = "sunfly-quick-controls__speed-activation";
+        activation.dataset.role = "activation";
+        const cruise = document.createElement("span");
+        cruise.className = "sunfly-quick-controls__speed-marker is-cruise";
+        cruise.dataset.role = "cruise";
+        const boost = document.createElement("span");
+        boost.className = "sunfly-quick-controls__speed-marker is-boost";
+        boost.dataset.role = "boost";
+        const current = document.createElement("span");
+        current.className = "sunfly-quick-controls__speed-marker is-current";
+        current.dataset.role = "current";
+        scale.append(activation, cruise, boost, current);
+        const output = document.createElement("output");
+        output.dataset.role = "speed-output";
+        row.append(scale, output);
+        this._syncSkySpeedScale(row, state);
+    }
+
+    private _syncSkySpeedScale(root: Element, state: SunFlyFeatureSnapshot) {
+        const max = Math.max(
+            0.1,
+            state.skyBoxEffectSpeedRange.max * 1.15,
+            state.skyBoxBoostSpeed * 1.15,
+            state.skyBoxCurrentSpeed * 1.15,
+        );
+        const percent = (value: number) => `${Math.max(0, Math.min(100, value / max * 100))}%`;
+        const activation = root.querySelector<HTMLElement>("[data-role='activation']");
+        const activationStart = state.skyBoxEffectSpeedRange.min / max * 100;
+        const activationEnd = state.skyBoxEffectSpeedRange.max / max * 100;
+        if (activation) {
+            activation.style.left = `${activationStart}%`;
+            activation.style.width = `${Math.max(0, activationEnd - activationStart)}%`;
+        }
+        const cruise = root.querySelector<HTMLElement>("[data-role='cruise']");
+        const boost = root.querySelector<HTMLElement>("[data-role='boost']");
+        const current = root.querySelector<HTMLElement>("[data-role='current']");
+        if (cruise) cruise.style.left = percent(state.skyBoxCruiseSpeed);
+        if (boost) boost.style.left = percent(state.skyBoxBoostSpeed);
+        if (current) current.style.left = percent(state.skyBoxCurrentSpeed);
+        const output = root.querySelector<HTMLOutputElement>("[data-role='speed-output']");
+        if (output) {
+            output.textContent = `v ${state.skyBoxCurrentSpeed.toFixed(2)} · c ${state.skyBoxCruiseSpeed.toFixed(2)} · b ${state.skyBoxBoostSpeed.toFixed(2)} · ${Math.round(state.skyBoxEffect * 100)}%`;
+        }
+    }
+
+    private _refreshSkyRuntime() {
+        if (this._activePanel !== "sky") return;
+        const speedRow = this._panel.querySelector(".sunfly-quick-controls__row--speed");
+        if (!speedRow) return;
+        this._syncSkySpeedScale(speedRow, this._registry.snapshot());
+    }
+
+    private _addSectionLabel(label: string) {
+        const section = document.createElement("div");
+        section.className = "sunfly-quick-controls__section";
+        section.textContent = label;
+        this._panel.appendChild(section);
+    }
+
+    private _addAction(label: string, command: string, onClick: () => void) {
+        const row = this._makeRow(label);
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "sunfly-quick-controls__action";
+        button.textContent = command;
+        button.addEventListener("click", onClick);
+        row.appendChild(button);
     }
 
     private _makeRow(label: string) {

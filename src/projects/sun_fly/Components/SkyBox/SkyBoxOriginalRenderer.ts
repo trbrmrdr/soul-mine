@@ -16,10 +16,16 @@ import type { SkyBoxLegacyConfig } from "../SkyBoxConfig";
 
 const SKY_RADIUS = 10000;
 
+export type SkyBoxMotionLimits = {
+    cruiseSpeed: number;
+    boostSpeed: number;
+};
+
 export type SkyBoxMotionSource = {
     posHero?: Vector3;
     confHero?: Record<string, any>;
     getSkyMotionVelocity?: (out?: Vector3) => Vector3;
+    getSkyMotionLimits?: (out?: SkyBoxMotionLimits) => SkyBoxMotionLimits;
 };
 
 export type SkyBoxWorldSource = {

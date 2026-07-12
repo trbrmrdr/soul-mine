@@ -1,5 +1,6 @@
 import type { Lights } from "../../../../base/Lights";
 import { subscribeConfigEnableToggles, syncConfigEnableToggles } from "../../../../base/tweakpane/TweakpaneTools";
+import type { CurvePresetName } from "../../../../base/tweakpane/MotionCurve";
 import type { PostEffectsController } from "../../../../base/Effects/PostEffectsController";
 import type { CloudField } from "../CloudField/CloudField";
 import type Grass from "../Grass/Grass";
@@ -8,8 +9,14 @@ import type { HeroCameraRuntimeMode } from "../Hero/HeroCamera";
 import type { HeroFlightControlMode } from "../Hero/HeroMotionTypes";
 import type { HeroSpirit } from "../HeroSpirit/HeroSpirit";
 import type { MorphMesh, MorphMeshSurfaceDisplayMode } from "../MorphMesh/MorphMesh";
-import type { SkyBox } from "../SkyBox";
-import type { SkyBoxColorMode, SkyBoxRenderType } from "../SkyBoxConfig";
+import type { SkyBox, SkyBoxVolumeConfigPatch } from "../SkyBox";
+import type {
+    SkyBoxColorMode,
+    SkyBoxInterval,
+    SkyBoxRenderType,
+    SkyBoxStarSource,
+    SkyBoxTrailPathMode,
+} from "../SkyBoxConfig";
 
 export type CloudQuickMode = "off" | "sky" | "clouds";
 
@@ -21,6 +28,23 @@ export type SunFlyFeatureSnapshot = {
     skyBox: boolean;
     skyBoxType: SkyBoxRenderType;
     skyBoxColor: SkyBoxColorMode;
+    skyBoxStarSource: SkyBoxStarSource;
+    skyBoxCount: number;
+    skyBoxWarpShare: number;
+    skyBoxEffectSpeedRange: SkyBoxInterval;
+    skyBoxEffectRiseTime: number;
+    skyBoxEffectFallTime: number;
+    skyBoxEffectCurvePreset: CurvePresetName;
+    skyBoxTrailPathMode: SkyBoxTrailPathMode;
+    skyBoxTrailLengthMax: number;
+    skyBoxStreakWidth: number;
+    skyBoxGlow: number;
+    skyBoxHistoryTime: number;
+    skyBoxWaveAmplitudeRange: SkyBoxInterval;
+    skyBoxCurrentSpeed: number;
+    skyBoxCruiseSpeed: number;
+    skyBoxBoostSpeed: number;
+    skyBoxEffect: number;
     cloudMode: CloudQuickMode;
     morphMesh: boolean;
     morphDisplay: MorphMeshSurfaceDisplayMode;
@@ -82,6 +106,8 @@ export class SunFlyFeatureRegistry {
         const morph = this._sources.morphMesh();
         const grass = this._sources.grass();
         const effects = this._sources.effects();
+        const skyVolume = skyBox?.config.sky.volume;
+        const skyRuntime = skyBox?.getStarRuntime();
         const cloudMode: CloudQuickMode = !cloud?.config.enabled || !cloud.config.screen_enabled
             ? "off"
             : cloud.config.screen_clouds_enabled ? "clouds" : "sky";
@@ -93,7 +119,24 @@ export class SunFlyFeatureRegistry {
             spirit: spirit?.config.enabled === true,
             skyBox: skyBox?.config.sky.enabled !== false,
             skyBoxType: skyBox?.config.sky.type ?? "original",
-            skyBoxColor: skyBox?.config.sky.volume.colorMode ?? "mixed",
+            skyBoxColor: skyVolume?.colorMode ?? "mixed",
+            skyBoxStarSource: skyVolume?.starSource ?? "night_grid",
+            skyBoxCount: skyVolume?.count ?? 6000,
+            skyBoxWarpShare: skyVolume?.warpShare ?? 0.45,
+            skyBoxEffectSpeedRange: { ...(skyVolume?.effectSpeedRange ?? { min: 0.08, max: 2.2 }) },
+            skyBoxEffectRiseTime: skyVolume?.effectRiseTime ?? 1.2,
+            skyBoxEffectFallTime: skyVolume?.effectFallTime ?? 1.2,
+            skyBoxEffectCurvePreset: skyVolume?.effectCurvePreset ?? "ease_in_out",
+            skyBoxTrailPathMode: skyVolume?.trailPathMode ?? "straight",
+            skyBoxTrailLengthMax: skyVolume?.trailLengthRange.max ?? 120,
+            skyBoxStreakWidth: skyVolume?.streakWidth ?? 1,
+            skyBoxGlow: skyVolume?.glow ?? 1.25,
+            skyBoxHistoryTime: skyVolume?.historyTime ?? 1.1,
+            skyBoxWaveAmplitudeRange: { ...(skyVolume?.waveAmplitudeRange ?? { min: 0.01, max: 0.055 }) },
+            skyBoxCurrentSpeed: skyRuntime?.speed_scaled ?? 0,
+            skyBoxCruiseSpeed: skyRuntime?.cruise_speed ?? 0,
+            skyBoxBoostSpeed: skyRuntime?.boost_speed ?? 0,
+            skyBoxEffect: skyRuntime?.effect ?? 0,
             cloudMode,
             morphMesh: morph?.config.enable === true,
             morphDisplay: morph?.getSurfaceDisplayMode() ?? "hidden",
@@ -141,10 +184,7 @@ export class SunFlyFeatureRegistry {
 
     setSkyBoxEnabled(enabled: boolean) {
         const skyBox = this._sources.skyBox();
-        if (skyBox) {
-            skyBox.config.sky.enabled = enabled;
-            skyBox.saveConfig();
-        }
+        skyBox?.setEnabled(enabled);
         if (!enabled) {
             const cloud = this._sources.cloudField();
             if (cloud) {
@@ -163,18 +203,77 @@ export class SunFlyFeatureRegistry {
     setSkyBoxType(type: SkyBoxRenderType) {
         const skyBox = this._sources.skyBox();
         if (!skyBox) return;
-        skyBox.config.sky.type = type;
-        skyBox.config.sky.enabled = true;
-        skyBox.saveConfig();
+        skyBox.setRenderType(type);
         this._changed();
     }
 
     setSkyBoxColor(colorMode: SkyBoxColorMode) {
+        this._applySkyBoxVolume({ colorMode });
+    }
+
+    setSkyBoxStarSource(starSource: SkyBoxStarSource) {
+        this._applySkyBoxVolume({ starSource });
+    }
+
+    setSkyBoxCount(count: number) {
+        this._applySkyBoxVolume({ count: Math.round(count) });
+    }
+
+    setSkyBoxWarpShare(warpShare: number, commit = true) {
+        this._applySkyBoxVolume({ warpShare }, commit);
+    }
+
+    setSkyBoxEffectSpeedRange(effectSpeedRange: SkyBoxInterval, commit = true) {
+        this._applySkyBoxVolume({ effectSpeedRange: { ...effectSpeedRange } }, commit);
+    }
+
+    setSkyBoxEffectRiseTime(effectRiseTime: number, commit = true) {
+        this._applySkyBoxVolume({ effectRiseTime }, commit);
+    }
+
+    setSkyBoxEffectFallTime(effectFallTime: number, commit = true) {
+        this._applySkyBoxVolume({ effectFallTime }, commit);
+    }
+
+    setSkyBoxEffectCurvePreset(effectCurvePreset: CurvePresetName) {
         const skyBox = this._sources.skyBox();
         if (!skyBox) return;
-        skyBox.config.sky.volume.colorMode = colorMode;
-        skyBox.saveConfig();
+        skyBox.setEffectCurvePreset(effectCurvePreset);
         this._changed();
+    }
+
+    fitSkyBoxActivationToHero() {
+        if (this._sources.skyBox()?.fitActivationSpeedToMotionLimits(true)) this._changed();
+    }
+
+    setSkyBoxTrailPathMode(trailPathMode: SkyBoxTrailPathMode) {
+        this._applySkyBoxVolume({ trailPathMode });
+    }
+
+    setSkyBoxTrailLengthMax(trailLengthMax: number, commit = true) {
+        const currentMin = this._sources.skyBox()?.config.sky.volume.trailLengthRange.min ?? 0;
+        this._applySkyBoxVolume({
+            trailLengthRange: {
+                min: Math.min(currentMin, trailLengthMax),
+                max: trailLengthMax,
+            },
+        }, commit);
+    }
+
+    setSkyBoxStreakWidth(streakWidth: number, commit = true) {
+        this._applySkyBoxVolume({ streakWidth }, commit);
+    }
+
+    setSkyBoxGlow(glow: number, commit = true) {
+        this._applySkyBoxVolume({ glow }, commit);
+    }
+
+    setSkyBoxHistoryTime(historyTime: number, commit = true) {
+        this._applySkyBoxVolume({ historyTime }, commit);
+    }
+
+    setSkyBoxWaveAmplitudeRange(waveAmplitudeRange: SkyBoxInterval, commit = true) {
+        this._applySkyBoxVolume({ waveAmplitudeRange: { ...waveAmplitudeRange } }, commit);
     }
 
     setCloudMode(mode: CloudQuickMode) {
@@ -243,6 +342,13 @@ export class SunFlyFeatureRegistry {
         if (name === "recolorOpacity") effects.config.recolor.fill.opacity = value;
         effects.saveAndSync();
         this._changed();
+    }
+
+    private _applySkyBoxVolume(patch: SkyBoxVolumeConfigPatch, commit = true) {
+        const skyBox = this._sources.skyBox();
+        if (!skyBox) return;
+        skyBox.applyVolumeConfigPatch(patch, commit);
+        if (commit) this._changed();
     }
 
     private _changed() {

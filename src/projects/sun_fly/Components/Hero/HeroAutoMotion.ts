@@ -10,7 +10,7 @@ import {
     curveFromUnknown,
     evalCurve,
 } from "../../../../base/tweakpane/MotionCurve";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton, addCustomBezierControl, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, addCustomBezierControl, CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
 import { HERO_DEBUG_COLORS } from "./HeroDebugColors";
 import { HERO_AUTO_MOTION_DEBUG_LEGEND } from "./HeroDebugGuiMeta";
 import { HeroMotionConfig, HeroMotionDebugVector } from "./HeroMotionTypes";
@@ -195,6 +195,13 @@ export class HeroAutoMotion {
         };
 
         folder.addInput(this.conf, "enabled", { label: "enabled" }).on("change", onChange);
+        addConfigEnableBinding({
+            folder,
+            model: this.conf as unknown as Record<string, any>,
+            key: "enabled",
+            onChange,
+            tooltip: "Auto Motion",
+        });
         folder.addInput(this.conf, "mix_manual", { label: "mix_manual" }).on("change", onChange);
         folder.addInput(this.conf, "takeoff_on_enable", { label: "takeoff" }).on("change", onChange);
         addConfigDescriptionList({
@@ -266,6 +273,13 @@ export class HeroAutoMotion {
             expanded: true,
         });
         forwardFolder.addInput(this.conf.forward, "enabled", { label: "enabled" }).on("change", onChange);
+        addConfigEnableBinding({
+            folder: forwardFolder,
+            model: this.conf.forward as unknown as Record<string, any>,
+            key: "enabled",
+            onChange,
+            tooltip: "Auto Motion Forward",
+        });
         (forwardFolder as any).addInput(this.conf.forward, "ramp_t", {
             label: "ramp_t",
             min: 0,
@@ -326,6 +340,13 @@ export class HeroAutoMotion {
             expanded: false,
         });
         sequenceFolder.addInput(this.conf.sequence, "enabled", { label: "enabled" }).on("change", onChange);
+        addConfigEnableBinding({
+            folder: sequenceFolder,
+            model: this.conf.sequence as unknown as Record<string, any>,
+            key: "enabled",
+            onChange,
+            tooltip: "Auto Motion Sequence",
+        });
         sequenceFolder.addInput(this.conf.sequence, "loop", { label: "loop" }).on("change", onChange);
         sequenceFolder.addInput(this.conf.sequence, "cycle_t", { label: "cycle_t", min: 0.25, max: 30, step: 0.01 }).on("change", onChange);
         sequenceFolder.addInput(this.conf.sequence, "edge_t", { label: "edge_t", min: 0, max: 2, step: 0.01 }).on("change", onChange);
@@ -372,6 +393,13 @@ export class HeroAutoMotion {
             expanded: true,
         });
         sequenceVerticalFolder.addInput(vertical, "enabled", { label: "enabled" }).on("change", onChange);
+        addConfigEnableBinding({
+            folder: sequenceVerticalFolder,
+            model: vertical as unknown as Record<string, any>,
+            key: "enabled",
+            onChange,
+            tooltip: "Auto Motion Vertical",
+        });
         sequenceVerticalFolder.addInput(vertical, "jump_enabled", { label: "jump" }).on("change", onChange);
         (sequenceVerticalFolder as any).addInput(vertical, "jump_hold", {
             label: "jump_hold",
@@ -444,6 +472,13 @@ export class HeroAutoMotion {
             expanded: true,
         });
         sequenceHorizontalFolder.addInput(horizontal, "enabled", { label: "enabled" }).on("change", onChange);
+        addConfigEnableBinding({
+            folder: sequenceHorizontalFolder,
+            model: horizontal as unknown as Record<string, any>,
+            key: "enabled",
+            onChange,
+            tooltip: "Auto Motion Horizontal",
+        });
         sequenceHorizontalFolder.addInput(horizontal, "left_enabled", { label: "left" }).on("change", onChange);
         (sequenceHorizontalFolder as any).addInput(horizontal, "left_hold", {
             label: "left_hold",

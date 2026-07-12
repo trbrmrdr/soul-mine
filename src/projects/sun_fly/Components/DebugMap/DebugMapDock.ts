@@ -1,7 +1,7 @@
 import { Camera, DataTexture, Vector2, Vector3 } from "three";
 import type { FolderApi } from "tweakpane";
 
-import { addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import { windowModeToSize } from "../../config";
 import options from "../../options";
 import type { CloudField } from "../CloudField/CloudField";
@@ -181,6 +181,7 @@ export class DebugMapDock {
         });
         const onChange = () => { this._save(); this._syncLayout(); };
         folder.addInput(this.config, "enabled", { label: "dock enabled" }).on("change", onChange);
+        addConfigEnableBinding({ folder, model: this.config as unknown as Record<string, any>, key: "enabled", onChange, tooltip: "Debug map dock" });
         folder.addInput(this.config, "mode", { label: "layout", options: { Stack: "stack", Tabs: "tabs" } }).on("change", onChange);
         folder.addInput(this.config, "world_enabled", { label: "World / Morph / Grass" }).on("change", onChange);
         folder.addInput(this.config, "camera_enabled", { label: "Hero camera panel" }).on("change", onChange);

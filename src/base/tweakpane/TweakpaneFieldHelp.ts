@@ -17,6 +17,12 @@ export type ConfigFieldHelpOverlay = {
     toggle: () => void;
 };
 
+export type ConfigFieldHelpDescription = {
+    name: string;
+    label?: string;
+    desc: string;
+};
+
 const ACTIVE_OVERLAY_BY_PANE = new WeakMap<HTMLElement, () => void>();
 
 function getApiElement(api: any) {
@@ -64,6 +70,7 @@ export function addConfigFieldHelpOverlay({
     if (rows.length === 0) {
         return { hide: () => undefined, toggle: () => undefined };
     }
+    folderEl.dataset.tpFieldHelpBound = "true";
 
     const overlay = document.createElement("div");
     overlay.className = "tp-field-help-overlay";
@@ -285,4 +292,175 @@ export function addConfigFieldHelpOverlay({
     });
 
     return { hide, toggle };
+}
+
+const FIELD_WORDS_RU: Record<string, string> = {
+    enable: "Включено",
+    enabled: "Включено",
+    debug: "Отладка",
+    mode: "Режим",
+    speed: "Скорость",
+    max: "Максимум",
+    min: "Минимум",
+    count: "Количество",
+    size: "Размер",
+    scale: "Масштаб",
+    radius: "Радиус",
+    distance: "Расстояние",
+    height: "Высота",
+    width: "Ширина",
+    angle: "Угол",
+    intensity: "Интенсивность",
+    strength: "Сила",
+    opacity: "Прозрачность",
+    color: "Цвет",
+    mix: "Смешивание",
+    threshold: "Порог",
+    density: "Плотность",
+    coverage: "Покрытие",
+    softness: "Мягкость",
+    quality: "Качество",
+    resolution: "Разрешение",
+    time: "Время",
+    duration: "Длительность",
+    follow: "Слежение",
+    loop: "Повтор",
+    play: "Воспроизведение",
+    hour: "Час",
+    clouds: "Облака",
+    sun: "Солнце",
+    stars: "Звёзды",
+    fast: "Быстрое",
+    finish: "Завершение",
+    remain: "Остаток",
+    line: "Линия",
+    vector: "Вектор",
+    point: "Точка",
+    world: "Мир",
+    frame: "Система координат",
+    exposure: "Экспозиция",
+    background: "Фон",
+    camera: "Камера",
+    actor: "Персонаж",
+    input: "Управление",
+    boost: "Ускорение",
+    focus: "Фокус",
+    axis: "Ось",
+    manual: "Ручной",
+    auto: "Автоматический",
+    render: "Рендер",
+    preload: "Предзагрузка",
+    mobile: "Мобильные устройства",
+    characters: "Персонажи",
+    creatures: "Существа",
+    trees: "Деревья",
+    vertical: "Вертикаль",
+    horizontal: "Горизонталь",
+    jump: "Прыжок",
+    dive: "Падение",
+    curve: "Кривая",
+    release: "Возврат",
+    hold: "Удержание",
+    ramp: "Нарастание",
+    target: "Цель",
+    position: "Позиция",
+    rotation: "Поворот",
+    rough: "Шероховатость",
+    roughness: "Шероховатость",
+    normal: "Нормали",
+    environment: "Окружение",
+    env: "Окружение",
+    lens: "Линза",
+    eyes: "Глаза",
+    feathers: "Перья",
+    detail: "Детали",
+    body: "Тело",
+    map: "Карта",
+    maps: "Карты",
+    cutout: "Отсечение",
+    reflect: "Отражение",
+    contrast: "Контраст",
+    saturation: "Насыщенность",
+};
+
+function normalizeFieldName(value: string) {
+    return value
+        .replace(/\([^)]*\)/g, "")
+        .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+        .trim()
+        .toLowerCase()
+        .replace(/[\s-]+/g, "_");
+}
+
+function getDescriptionAliases(name: string) {
+    return name
+        .split(/\s*(?:\/|,|\bor\b)\s*/i)
+        .map(normalizeFieldName)
+        .filter(Boolean);
+}
+
+function createAutomaticRussianLabel(name: string) {
+    const words = normalizeFieldName(name).split("_").filter(Boolean);
+    if (words.length === 0) return name;
+    const translated = words.map((word) => FIELD_WORDS_RU[word] ?? word);
+    const label = translated.join(" ");
+    return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+function createFallbackFieldDescription(name: string, groupTitle: string, items: ConfigFieldHelpDescription[]) {
+    const normalized = normalizeFieldName(name);
+    const words = normalized.split("_").filter(Boolean);
+    const subject = createAutomaticRussianLabel(name).toLowerCase();
+    const group = groupTitle.replace(/^Описание:\s*/i, "");
+    if (words.some((word) => word === "enable" || word === "enabled")) {
+        return `Включает или выключает режим «${group}».`;
+    }
+    if (words.includes("debug")) return `Управляет отладочным отображением «${group}».`;
+    if (words.includes("speed")) return `Задаёт скорость для режима «${group}».`;
+    if (words.includes("time") || normalized.endsWith("_t")) return `Задаёт время или длительность реакции в группе «${group}».`;
+    if (words.includes("count")) return `Задаёт количество элементов в группе «${group}».`;
+    if (words.includes("size") || words.includes("scale")) return `Задаёт ${subject} для группы «${group}».`;
+    if (words.includes("color")) return `Задаёт цвет в группе «${group}».`;
+    if (words.includes("opacity") || words.includes("alpha")) return `Задаёт прозрачность или alpha-порог в группе «${group}».`;
+    if (words.includes("intensity") || words.includes("strength")) return `Задаёт силу воздействия в группе «${group}».`;
+    if (words.includes("min") || words.includes("max")) return `Задаёт границу диапазона «${subject}» в группе «${group}».`;
+    const context = items.length === 1 ? ` ${items[0].desc}` : "";
+    return `Настраивает параметр «${subject}» в группе «${group}».${context}`;
+}
+
+export function addConfigFieldHelpFromDescriptions({
+    folder,
+    title,
+    items,
+}: {
+    folder: FolderApi;
+    title: string;
+    items: ConfigFieldHelpDescription[];
+}) {
+    if (typeof document === "undefined") return null;
+    const folderEl = getFolderElement(folder);
+    if (!folderEl || folderEl.dataset.tpFieldHelpBound === "true") return null;
+    const contentEl = folderEl.querySelector(":scope > .tp-fldv_c") as HTMLElement | null;
+    if (!contentEl) return null;
+
+    const descriptions = new Map<string, ConfigFieldHelpDescription>();
+    items.forEach((item) => {
+        getDescriptionAliases(item.name).forEach((alias) => descriptions.set(alias, item));
+    });
+
+    const fields: ConfigFieldHelpItem[] = [];
+    Array.from(contentEl.children).forEach((child) => {
+        if (!(child instanceof HTMLElement) || !child.classList.contains("tp-lblv")) return;
+        const labelEl = child.querySelector(":scope > .tp-lblv_l") as HTMLElement | null;
+        const technicalName = (labelEl?.textContent ?? "").trim();
+        const item = descriptions.get(normalizeFieldName(technicalName));
+        fields.push({
+            api: { element: child },
+            name: technicalName,
+            label: item?.label ?? createAutomaticRussianLabel(technicalName),
+            desc: item?.desc ?? createFallbackFieldDescription(technicalName, title, items),
+        });
+    });
+    if (fields.length === 0) return null;
+    return addConfigFieldHelpOverlay({ folder, title, fields });
 }

@@ -7,6 +7,7 @@ import { NearFieldResponseState } from "../../Physics/NearFieldResponse";
 
 export type MotionMode = "HERO_MOVE" | "WORLD_SCROLL";
 export type FieldControllerMode = "NEAR_FIELD" | "ARCADE_FLOW";
+export type HeroFlightControlMode = "CAMERA_LEVEL" | "CAMERA_3D" | "FREE_ORBIT";
 
 export type GrassInteractionState = {
     position: Vector3;
@@ -109,7 +110,7 @@ export type HeroMotionControlFrame = {
     right: Vector3;
     forward: Vector3;
     viewForward: Vector3;
-    source: "hero_camera" | "scene_camera";
+    source: "hero_camera" | "scene_camera" | "hero_heading";
 };
 
 export type HeroAnimationSpeedState = "idle" | "takeoff" | "fly" | "land";
@@ -157,8 +158,6 @@ export type HeroMotionAnimationState = {
 };
 
 export type HeroMotionHudState = {
-    cameraFlightEnabled: boolean;
-    cameraVerticalEnabled: boolean;
     boostVisible: boolean;
     boostReady: boolean;
     boostLaunchAllowed: boolean;
@@ -227,7 +226,7 @@ export type HeroMotionConfig = {
             decay_curve_preset: CurvePresetName;
         };
         control: {
-            camera_vertical_enable: boolean;
+            mode: HeroFlightControlMode;
             vertical_deadzone: number;
             vertical_power: number;
             view_forward_k: number;

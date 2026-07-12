@@ -6,7 +6,7 @@ import type { FolderApi } from "tweakpane";
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
 import { CharacterProfiles, getCharacterProfile } from "../../Components/Characters/CharacterProfiles";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import { SimTimeline, SimTimelineConfig } from "../../Debug/SimTimeline";
 import {
     INTRO_EASE_OPTIONS,
@@ -829,6 +829,7 @@ export class IntroLabApp {
             z: { min: 0.001, max: 8, step: 0.01 },
         };
         selectedStage.addInput(this._selectedPhaseEditor, "enabled", { label: "enabled" }).on("change", saveSelectedPhaseEditor);
+        addConfigEnableBinding({ folder: selectedStage, model: this._selectedPhaseEditor as unknown as Record<string, any>, key: "enabled", onChange: saveSelectedPhaseEditor, tooltip: "Selected Intro Stage" });
         (selectedStage as any).addInput(this._selectedPhaseEditor, "interval", {
             label: "interval",
             min: 0,
@@ -900,6 +901,7 @@ export class IntroLabApp {
             });
             const phaseMotion = this._config.phaseMotion[name];
             phaseFolder.addInput(this._config.phase[name], "enabled", { label: "enabled" }).on("change", savePhaseConfig);
+            addConfigEnableBinding({ folder: phaseFolder, model: this._config.phase[name] as unknown as Record<string, any>, key: "enabled", onChange: savePhaseConfig, tooltip: `Intro phase: ${name}` });
             (phaseFolder as any).addInput(this._phaseIntervalInputs, name, {
                 label: "interval",
                 min: 0,
@@ -1066,6 +1068,7 @@ export class IntroLabApp {
 
         const model = gui.addFolder({ title: "Model Reveal", expanded: false });
         model.addInput(this._config, "modelRevealEnable", { label: "reveal_enable" }).on("change", this._saveConfig);
+        addConfigEnableBinding({ folder: model, model: this._config as unknown as Record<string, any>, key: "modelRevealEnable", onChange: this._saveConfig, tooltip: "Model Reveal" });
         model.addInput(this._config, "modelOpacity", { label: "model_opacity", min: 0, max: 1, step: 0.01 }).on("change", this._saveConfig);
         model.addInput(this._config, "mountSourceMode", {
             label: "mount source",

@@ -16,7 +16,7 @@ import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader";
 import { FolderApi } from "tweakpane";
 
 import { addTexture } from "../../../../../base/TextureLoader";
-import { addConfigDescriptionList, addConfigResetButton, addMonitorList } from "../../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, addMonitorList } from "../../../../../base/tweakpane/TweakpaneTools";
 import { options } from "../../../options";
 
 type BirdDetailLayer = "eye" | "lens" | "eyelid" | "feather" | "body" | "beak" | "legs" | "tongue";
@@ -299,6 +299,7 @@ export class BirdPerformanceDetails {
             },
         }).on("change", applyPreset);
         folder.addInput(this.config, "enabled", { label: "enabled" }).on("change", saveAndRefresh);
+        addConfigEnableBinding({ folder, model: this.config as unknown as Record<string, any>, key: "enabled", onChange: saveAndRefresh, tooltip: "Bird Performance Details" });
 
         const environmentFolder = folder.addFolder({
             title: "Environment",
@@ -312,6 +313,7 @@ export class BirdPerformanceDetails {
             onReset: resetGroupAndRefresh,
         });
         environmentFolder.addInput(this.config.environment, "enabled", { label: "env" }).on("change", saveAndRefresh);
+        addConfigEnableBinding({ folder: environmentFolder, model: this.config.environment as unknown as Record<string, any>, key: "enabled", onChange: saveAndRefresh, tooltip: "Bird Environment" });
         environmentFolder.addInput(this.config.environment, "intensity", {
             label: "intensity",
             min: 0,
@@ -331,6 +333,7 @@ export class BirdPerformanceDetails {
             onReset: resetGroupAndRefresh,
         });
         eyesFolder.addInput(this.config.eyes, "enabled", { label: "eyes" }).on("change", saveAndRefresh);
+        addConfigEnableBinding({ folder: eyesFolder, model: this.config.eyes as unknown as Record<string, any>, key: "enabled", onChange: saveAndRefresh, tooltip: "Bird Eyes" });
         eyesFolder.addInput(this.config.eyes, "lens", { label: "lens" }).on("change", saveAndRefresh);
         eyesFolder.addInput(this.config.eyes, "eyelids", { label: "eyelids" }).on("change", saveAndRefresh);
         eyesFolder.addInput(this.config.eyes, "lensOpacity", {
@@ -379,6 +382,7 @@ export class BirdPerformanceDetails {
             onReset: resetGroupAndRefresh,
         });
         feathersFolder.addInput(this.config.feathers, "enabled", { label: "feathers" }).on("change", saveAndRefresh);
+        addConfigEnableBinding({ folder: feathersFolder, model: this.config.feathers as unknown as Record<string, any>, key: "enabled", onChange: saveAndRefresh, tooltip: "Bird Feathers" });
         feathersFolder.addInput(this.config.feathers, "alphaTest", {
             label: "cutout",
             min: 0.05,
@@ -493,6 +497,7 @@ export class BirdPerformanceDetails {
             onReset: resetGroupAndRefresh,
         });
         detailMapsFolder.addInput(this.config.detailMaps, "enabled", { label: "enabled" }).on("change", saveAndRefresh);
+        addConfigEnableBinding({ folder: detailMapsFolder, model: this.config.detailMaps as unknown as Record<string, any>, key: "enabled", onChange: saveAndRefresh, tooltip: "Bird Detail Maps" });
         detailMapsFolder.addInput(this.config.detailMaps, "bump", { label: "uv1 bump" }).on("change", saveAndRefresh);
         detailMapsFolder.addInput(this.config.detailMaps, "subsur", { label: "uv2 subsur" }).on("change", saveAndRefresh);
         detailMapsFolder.addInput(this.config.detailMaps, "bodyBumpScale", {
@@ -547,6 +552,7 @@ export class BirdPerformanceDetails {
             onReset: resetGroupAndRefresh,
         });
         hardPartsFolder.addInput(this.config.hardParts, "enabled", { label: "enabled" }).on("change", saveAndRefresh);
+        addConfigEnableBinding({ folder: hardPartsFolder, model: this.config.hardParts as unknown as Record<string, any>, key: "enabled", onChange: saveAndRefresh, tooltip: "Bird Beak and Legs" });
         hardPartsFolder.addInput(this.config.hardParts, "debugMap", {
             label: "debug",
             options: {

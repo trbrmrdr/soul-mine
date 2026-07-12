@@ -52,6 +52,8 @@ export const HERO_MOTION_CAPABILITY_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const HERO_MOTION_CAMERA_CONTROL_MONITORS: MonitorListItem[] = [
+    { key: "control_mode", label: "mode" },
+    { key: "control_source", label: "source" },
     { key: "camera_view_y", label: "view_y", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "camera_input_y", label: "input_y", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "camera_input_z", label: "input_z", format: (v: number) => Number(v || 0).toFixed(3) },
@@ -64,8 +66,8 @@ export const HERO_MOTION_CAMERA_CONTROL_MONITORS: MonitorListItem[] = [
 
 export const HERO_MOTION_CAMERA_CONTROL_INFO: ConfigDescriptionItem[] = [
     {
-        name: "enable",
-        desc: "Главный переключатель camera pitch flight: в воздухе forward + pitch камеры задаёт вертикальную скорость вверх/вниз. С земли этот режим не запускает Start/Takeoff сам.",
+        name: "mode",
+        desc: "Level использует только yaw камеры, Camera 3D использует yaw и pitch, Free orbit вращает камеру независимо и управляет птицей относительно её собственного heading. Во всех режимах работает одна Hero Camera со Spring Rig и collision.",
     },
     {
         name: "deadzone",
@@ -80,8 +82,8 @@ export const HERO_MOTION_CAMERA_CONTROL_INFO: ConfigDescriptionItem[] = [
         desc: "Время догоняния target vertical speed. Меньше — резче реагирует на камеру, больше — плавнее и спокойнее для казуального полёта.",
     },
     {
-        name: "site HUD / Q",
-        desc: "Внешняя кнопка внизу слева и hotkey Q меняют этот же enable. Tweakpane остаётся редактором чисел, HUD — быстрым игровым переключателем.",
+        name: "QuickControls / Q",
+        desc: "Сегменты `CAM / Управление` в нижнем QuickControls и hotkey Q меняют этот же mode. Q циклически переключает Level → Camera 3D → Free orbit.",
     },
 ];
 
