@@ -17,10 +17,20 @@
 - В будущем несколько providers объединяются слоями внутри одной карты, а не
   создают новый абсолютный overlay.
 
-## World / Morph map
+## World / Morph / Grass map
 
 Показывает height texture, WorldField chunks, Morph Near/Mid/Far windows,
-позицию/направление камеры, героя, движение, ветер и направление солнца.
+позицию/направление камеры, героя, движение, ветер и направление солнца. При
+`Surface objects (LOD) > D` поверх карты добавляются центры и границы Near
+(зелёный), Mid (жёлтый) и невидимого Preload-кольца (фиолетовый); тот же debug
+можно одновременно видеть геометрией непосредственно в мире.
+
+При `Grass > Surface / Render Layout > D` та же карта показывает зелёную
+процедурную Density Map. Это тот же deterministic sampler, которым Grass до
+создания geometry компактизирует candidate roots; отдельной grass-карты,
+WebGL-контекста и debug-only texture нет. Height и Grass слои используют один
+`getHeightTextureCenterField()`, поэтому overlay не дрейфует относительно
+фактической Morph height texture.
 
 ## Cloud state map
 

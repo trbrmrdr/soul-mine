@@ -811,6 +811,7 @@ const COMPOSITE_FRAGMENT = `
     uniform float uSkyBackgroundEnabled;
     uniform float uSkyNightBackgroundEnabled;
     uniform float uSkyBackgroundMix;
+    uniform float uSkyPreserveSceneEmission;
     uniform float uSkyTime;
     uniform mat4 uSkyInvProj;
     uniform mat4 uSkyCamWorld;
@@ -1069,7 +1070,12 @@ const COMPOSITE_FRAGMENT = `
                         uSkyTwilightFactor * horizonBand * uSkySunsetStrength
                     );
                     float nightBackgroundK = mix(1.0, uSkyNightBackgroundEnabled, uSkyNightFactor);
-                    sceneColor = mix(sceneColor, skyColor, farMask * uSkyBackgroundMix * nightBackgroundK);
+                    float skyMix = farMask * uSkyBackgroundMix * nightBackgroundK;
+                    if (uSkyPreserveSceneEmission > 0.5) {
+                        sceneColor += skyColor * skyMix;
+                    } else {
+                        sceneColor = mix(sceneColor, skyColor, skyMix);
+                    }
                 }
                 if (uSkySunEnabled > 0.5) {
                     sunAdd = renderSkySun(rd) * farMask;
@@ -1171,6 +1177,8 @@ export class CloudScreenPass extends Pass {
     stateUpdates = 0;
     stateUpdateMs = 0;
     stateMemoryKiB = 0;
+    externalStarsActive = false;
+    cloudStarsActive = false;
     sceneDepthTexture: Texture | null = null;
 
     private readonly _cloudTarget: WebGLRenderTarget;
@@ -1319,6 +1327,7 @@ export class CloudScreenPass extends Pass {
                 uSkyBackgroundEnabled: { value: 0 },
                 uSkyNightBackgroundEnabled: { value: 1 },
                 uSkyBackgroundMix: { value: 0 },
+                uSkyPreserveSceneEmission: { value: 0 },
                 uSkyTime: { value: 0 },
                 uSkyInvProj: { value: new Matrix4() },
                 uSkyCamWorld: { value: new Matrix4() },
@@ -1362,6 +1371,11 @@ export class CloudScreenPass extends Pass {
 
         this._marchQuad = new FullScreenQuad(this._marchMaterial);
         this._compositeQuad = new FullScreenQuad(this._compositeMaterial);
+    }
+
+    setSkyBoxEmissionComposition(enabled: boolean) {
+        this.externalStarsActive = enabled;
+        this._compositeMaterial.uniforms.uSkyPreserveSceneEmission.value = enabled ? 1 : 0;
     }
 
     setSize(width: number, height: number) {
@@ -1437,6 +1451,7 @@ export class CloudScreenPass extends Pass {
         if (!this.enabled) {
             this.depthOk = false;
             this.cloudMs = 0;
+            this.cloudStarsActive = false;
             this._lastSyncTime = null;
             this._disposeStateFieldResources();
             return;
@@ -1563,9 +1578,11 @@ export class CloudScreenPass extends Pass {
         compositeUniforms.uSkySunsetStrength.value = config.sky.sunset_strength;
         (compositeUniforms.uSkyNightZenith.value as Color).set(config.sky.night_zenith);
         (compositeUniforms.uSkyNightHorizon.value as Color).set(config.sky.night_horizon);
-        compositeUniforms.uSkyStarsEnabled.value = skyExperimental
+        this.cloudStarsActive = skyExperimental
             && config.sky.stars_enabled
-            && nightMix > 0.001 ? 1 : 0;
+            && nightMix > 0.001
+            && !this.externalStarsActive;
+        compositeUniforms.uSkyStarsEnabled.value = this.cloudStarsActive ? 1 : 0;
         compositeUniforms.uSkyStarsIntensity.value = config.sky.stars_intensity;
         compositeUniforms.uSkyStarsDensity.value = config.sky.stars_density;
         compositeUniforms.uSkyStarsTwinkle.value = config.sky.stars_twinkle;

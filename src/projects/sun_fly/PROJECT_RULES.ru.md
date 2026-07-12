@@ -54,6 +54,8 @@
 - Debug должен показывать реальные данные системы, а не удобную альтернативную картинку.
 - Для Bird/can_fly `Space` и `Ctrl/down` являются вертикальными командами; горизонтальная остановка живёт в `Shift+назад` / reverse brake. Подробный контракт: `MOVEMENT_RULES.md`, раздел `Bird / can_fly`.
 - Часто используемые игровые переключатели выносить во внешний HUD с hotkey; HUD меняет тот же config, что и Tweakpane, а индикаторы читают runtime-state без дублирования физики. Подробный контракт: `MOVEMENT_RULES.md`, раздел `Runtime HUD`.
+- Быстрые визуальные переключатели SunFly принадлежат `SunFlyFeatureRegistry`: Tweakpane и нижний `SunFlyQuickControls` вызывают одинаковые component apply/save-команды. Прямое независимое изменение config из двух UI запрещено.
+- SkyBox является владельцем Star volume/Star morph; CloudField stars остаются fallback и автоматически подавляются существующим emission-composition контрактом, не стирая сохранённые параметры.
 
 ## GUI, config и Tweakpane
 

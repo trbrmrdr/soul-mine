@@ -17,6 +17,11 @@ export type HeroCameraPreset = {
     radius: number;
     radius_min: number;
     radius_max: number;
+    // Dual Spring Rig: предел отставания и вязкость двух независимых точек.
+    focus_spring_radius: number;
+    focus_spring_t: number;
+    operator_spring_radius: number;
+    operator_spring_t: number;
     // Жёсткость focus (legacy-путь): времена догона (меньше = жёстче).
     focus_xz_t: number;
     focus_rise_y_t: number;
@@ -55,6 +60,10 @@ export const HERO_CAMERA_PRESETS: Record<HeroCameraPresetId, HeroCameraPreset> =
         radius: 1.2,
         radius_min: 0.35,
         radius_max: 3,
+        focus_spring_radius: 0.035,
+        focus_spring_t: 0.055,
+        operator_spring_radius: 0.08,
+        operator_spring_t: 0.10,
         focus_xz_t: 0.04,
         focus_rise_y_t: 0.18,
         focus_fall_y_t: 0.22,
@@ -84,6 +93,10 @@ export const HERO_CAMERA_PRESETS: Record<HeroCameraPresetId, HeroCameraPreset> =
         radius: 2.0,
         radius_min: 0.9,
         radius_max: 3,
+        focus_spring_radius: 0.08,
+        focus_spring_t: 0.10,
+        operator_spring_radius: 0.18,
+        operator_spring_t: 0.20,
         focus_xz_t: 0.07,
         focus_rise_y_t: 0.28,
         focus_fall_y_t: 0.34,
@@ -113,6 +126,10 @@ export const HERO_CAMERA_PRESETS: Record<HeroCameraPresetId, HeroCameraPreset> =
         radius: 2.6,
         radius_min: 1.2,
         radius_max: 3,
+        focus_spring_radius: 0.12,
+        focus_spring_t: 0.16,
+        operator_spring_radius: 0.30,
+        operator_spring_t: 0.35,
         focus_xz_t: 0.12,
         focus_rise_y_t: 0.45,
         focus_fall_y_t: 0.5,
@@ -145,6 +162,10 @@ export function applyHeroCameraPreset(conf: HeroCameraConfig, preset: HeroCamera
     conf.radius = preset.radius;
     conf.radius_min = preset.radius_min;
     conf.radius_max = preset.radius_max;
+    conf.spring_rig.focus.radius = preset.focus_spring_radius;
+    conf.spring_rig.focus.smooth_t = preset.focus_spring_t;
+    conf.spring_rig.operator.radius = preset.operator_spring_radius;
+    conf.spring_rig.operator.smooth_t = preset.operator_spring_t;
     conf.focus.xz_t = preset.focus_xz_t;
     conf.focus.rise_y_t = preset.focus_rise_y_t;
     conf.focus.fall_y_t = preset.focus_fall_y_t;

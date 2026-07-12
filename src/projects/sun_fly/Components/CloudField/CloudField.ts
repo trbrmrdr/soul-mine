@@ -6,6 +6,7 @@ import {
     Float32BufferAttribute,
     Group,
     InstancedMesh,
+    MathUtils,
     Matrix4,
     Mesh,
     MeshBasicMaterial,
@@ -20,6 +21,7 @@ import { FolderApi } from "tweakpane";
 import {
     addConfigDebugToggle,
     addConfigDescriptionList,
+    addConfigEnableToggle,
     addConfigResetButton,
     addLabeledSectionBlade,
 } from "../../../../base/tweakpane/TweakpaneTools";
@@ -37,6 +39,7 @@ import {
 } from "./CloudFieldConfig";
 import { createCloudFieldStateConfig } from "./CloudFieldStateConfig";
 import {
+    CloudFieldSkyConfig,
     CloudFieldSkyTimeState,
     createCloudFieldSkyConfig,
     createCloudFieldSkyTimeConfig,
@@ -339,7 +342,11 @@ export class CloudField extends Group {
     private _lastPreviewCropY = Number.NaN;
     private _folder: FolderApi | null = null;
     private _skyTimeGuiFolder: FolderApi | null = null;
+    private _skyGuiFolder: FolderApi | null = null;
+    private _nightSkyGuiFolder: FolderApi | null = null;
     private readonly _worldGuiItems: any[] = [];
+    private readonly _legacyStarGuiItems: any[] = [];
+    private _externalStarsActive = false;
     private _boundsDebugRoot: Group | null = null;
     private _boundsDebugGeometry: CylinderGeometry | null = null;
     private _farBoundsDebug: Group | null = null;
@@ -455,6 +462,14 @@ export class CloudField extends Group {
         return this._folder;
     }
 
+    get skyGuiFolder() {
+        return this._skyGuiFolder;
+    }
+
+    get nightSkyGuiFolder() {
+        return this._nightSkyGuiFolder;
+    }
+
     getSunRuntime(out: Vector3 = new Vector3()) {
         const runtime = this._skyTimeState.runtime;
         out.set(runtime.sun_x, runtime.sun_y, runtime.sun_z).normalize();
@@ -464,6 +479,24 @@ export class CloudField extends Group {
             elevation: runtime.sun_elevation,
             azimuth: runtime.sun_azimuth,
         };
+    }
+
+    getSkyNightFactor() {
+        if (!this.config.sky.experimental_enabled) return 1;
+        return this.config.sky.transition_mode === "manual"
+            ? MathUtils.clamp(this.config.sky.day_night_mix, 0, 1)
+            : MathUtils.clamp(this._skyTimeState.runtime.night_factor, 0, 1);
+    }
+
+    setExternalStarsActive(active: boolean) {
+        const next = active === true;
+        if (next === this._externalStarsActive) return;
+        this._externalStarsActive = next;
+        this._legacyStarGuiItems.forEach((api) => {
+            api.hidden = next;
+            api.disabled = next;
+        });
+        (this._nightSkyGuiFolder as any)?.refresh?.();
     }
 
     attachPreview(parent: HTMLElement | null | undefined) {
@@ -528,6 +561,15 @@ export class CloudField extends Group {
 
     private _addRenderBudgetGui(folder: FolderApi) {
         const onChange = () => this.applyGuiConfig();
+        addConfigEnableToggle({
+            folder,
+            getEnabled: () => this.config.enabled === true,
+            setEnabled: (enabled) => {
+                this.config.enabled = enabled;
+                onChange();
+            },
+            tooltip: "CloudField",
+        });
         addConfigDescriptionList({
             folder,
             expanded: false,
@@ -663,6 +705,10 @@ export class CloudField extends Group {
             });
             skyManualMixInputs.forEach((api) => {
                 api.disabled = disabled || this.config.sky.transition_mode !== "manual";
+            });
+            this._legacyStarGuiItems.forEach((api) => {
+                api.hidden = this._externalStarsActive;
+                api.disabled = disabled || this._externalStarsActive;
             });
         };
         const onStateChange = () => {
@@ -894,21 +940,26 @@ export class CloudField extends Group {
                 screen_enabled: true,
                 screen_mode: "source_world",
             } as Partial<CloudFieldConfig>);
-            Object.assign(this.config.sky, {
+            const nightPatch: Partial<CloudFieldSkyConfig> = {
                 experimental_enabled: true,
                 enabled: true,
                 transition_mode: "manual",
                 day_night_mix: 1,
                 night_background_enabled: true,
                 background_mix: 1,
-                stars_enabled: true,
-                stars_intensity: 1.25,
-                stars_density: 0.7,
-                stars_scale: 0.65,
                 aurora_enabled: true,
                 aurora_intensity: 1.1,
                 aurora_scale: 0.22,
-            });
+            };
+            if (!this._externalStarsActive) {
+                Object.assign(nightPatch, {
+                    stars_enabled: true,
+                    stars_intensity: 1.25,
+                    stars_density: 0.7,
+                    stars_scale: 0.65,
+                });
+            }
+            Object.assign(this.config.sky, nightPatch);
             onSkyChange();
             (cloudFolder as any).refresh?.();
         });
@@ -1020,7 +1071,7 @@ export class CloudField extends Group {
             max: 1,
         } as any);
 
-        const skyFolder = cloudFolder.addFolder({
+        const skyFolder = this._skyGuiFolder = cloudFolder.addFolder({
             title: "Day / night sky (experimental)",
             expanded: false,
         });
@@ -1123,9 +1174,13 @@ export class CloudField extends Group {
         skyFolder.addInput(this.config.sky, "sunset_color", { label: "sunset" }).on("change", onSkyChange);
         skyFolder.addInput(this.config.sky, "sunset_strength", { label: "sunset strength", min: 0, max: 1, step: 0.01 }).on("change", onSkyChange);
 
-        addConfigSectionBlade({
-            folder: skyFolder,
+        const nightSkyFolder = this._nightSkyGuiFolder = skyFolder.addFolder({
             title: "Night / stars",
+            expanded: false,
+        });
+        addConfigSectionBlade({
+            folder: nightSkyFolder,
+            title: "Night appearance",
             accent: CLOUD_FIELD_GUI.accent,
             info: { items: CLOUD_FIELD_SKY_NIGHT_INFO },
             reset: {
@@ -1146,13 +1201,15 @@ export class CloudField extends Group {
                 onReset: onSkyChange,
             },
         });
-        skyFolder.addInput(this.config.sky, "night_zenith", { label: "night zenith" }).on("change", onSkyChange);
-        skyFolder.addInput(this.config.sky, "night_horizon", { label: "night horizon" }).on("change", onSkyChange);
-        skyFolder.addInput(this.config.sky, "stars_enabled", { label: "stars" }).on("change", onSkyChange);
-        skyFolder.addInput(this.config.sky, "stars_intensity", { label: "star intensity", min: 0, max: 4, step: 0.01 }).on("change", onSkyChange);
-        skyFolder.addInput(this.config.sky, "stars_density", { label: "star density", min: 0, max: 1, step: 0.01 }).on("change", onSkyChange);
-        skyFolder.addInput(this.config.sky, "stars_twinkle", { label: "twinkle", min: 0, max: 1, step: 0.01 }).on("change", onSkyChange);
-        skyFolder.addInput(this.config.sky, "stars_scale", { label: "star scale", min: 0.2, max: 3, step: 0.01 }).on("change", onSkyChange);
+        nightSkyFolder.addInput(this.config.sky, "night_zenith", { label: "night zenith" }).on("change", onSkyChange);
+        nightSkyFolder.addInput(this.config.sky, "night_horizon", { label: "night horizon" }).on("change", onSkyChange);
+        this._legacyStarGuiItems.push(
+            nightSkyFolder.addInput(this.config.sky, "stars_enabled", { label: "Cloud stars (legacy)" }).on("change", onSkyChange),
+            nightSkyFolder.addInput(this.config.sky, "stars_intensity", { label: "star intensity", min: 0, max: 4, step: 0.01 }).on("change", onSkyChange),
+            nightSkyFolder.addInput(this.config.sky, "stars_density", { label: "star density", min: 0, max: 1, step: 0.01 }).on("change", onSkyChange),
+            nightSkyFolder.addInput(this.config.sky, "stars_twinkle", { label: "twinkle", min: 0, max: 1, step: 0.01 }).on("change", onSkyChange),
+            nightSkyFolder.addInput(this.config.sky, "stars_scale", { label: "star scale", min: 0.2, max: 3, step: 0.01 }).on("change", onSkyChange),
+        );
 
         addConfigSectionBlade({
             folder: skyFolder,
@@ -1506,6 +1563,9 @@ export class CloudField extends Group {
         this.removeFromParent();
         this._folder = null;
         this._skyTimeGuiFolder = null;
+        this._skyGuiFolder = null;
+        this._nightSkyGuiFolder = null;
+        this._legacyStarGuiItems.length = 0;
     }
 
     private _updateRootTransform() {

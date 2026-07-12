@@ -1,236 +1,240 @@
-# HeroCamera: Rider Camera v5
+# HeroCamera: Dual Spring Rig v7
 
 ## Цель
 
-Камера работает как оператор, закреплённый на птице, драконе или другом
-летающем персонаже:
+Камера имитирует оператора, который летит за птицей или сидит на драконе:
 
+- фокус удерживает персонажа в кадре;
+- позиция оператора движется тяжелее и независимо от фокуса;
 - пользователь владеет `yaw`, `pitch` и `radius`;
-- небольшое движение модели не раскачивает кадр;
-- при управляемом и внешнем движении камера следует с разной вязкостью;
-- персонаж не может бесконечно вылетать из кадра;
-- прыжок и пике двигают camera position и lookAt одним offset;
-- поверхность и объём персонажа являются последним safety-слоем;
-- Character Motion, Space Field и Camera общаются только через runtime-контракт.
+- камера не пишет transform, скорость или физику персонажа;
+- collision является последним safety-слоем;
+- дополнительные jump/dive/field-эффекты можно проверять по одному.
 
-## Порядок кадра
+## Основной pipeline
 
 ```text
-Character / Field motion facts
-  -> raw socket (hero position + focus_offset)
-  -> Rider Composition (Dead -> Soft -> Hard)
-  -> visual focus / lookAt
-  -> Spring Arm (yaw, pitch, user radius)
-  -> Motion Rig (Lift / Dive / Return)
-  -> RIDER_HYBRID collision + Actor Exclusion
-  -> final camera + final lookAt
+Character / Space Field
+  -> CameraTargetFrame (фактическая позиция и motion facts)
+  -> raw socket (позиция героя + локальный focus_offset)
+  -> Focus Spring -> focus point
+
+raw socket + yaw/pitch/radius
+  -> свободный endpoint Spring Arm
+  -> Operator Spring -> operator point
+  -> optional Controlled / External motion
+  -> Collision (raw socket -> operator point)
+  -> final camera
+
+focus point + optional motion offset
+  -> final lookAt
 ```
 
-В основном пути нет второго поступательного follow после Rider Composition.
-Это важно: две последовательно сглаженные позиции создавали отставание, перелёт
-и дрожание при возврате. `cam_follow_t` сохранён только в Legacy.
+`Focus Spring` и `Operator Spring` являются двумя экземплярами одного
+математического helper-а, но не используют общий state. Это две разные точки с
+разными радиусами и вязкостью.
 
-## Границы систем
+В основном пути нет Rider Composition, Focus Rail, Aim damping, Body Follower и
+второго final follow. Они сохранены только как rollback-путь при выключенном
+`spring_rig.enable`.
+
+## Владение систем
 
 ### Character Motion
 
-Владеет скоростью, прыжком, пике, посадкой, физикой и процедурной позой. В
-`HeroCameraMotionState` передаёт только факты:
+Владеет вводом, скоростью, прыжком, пике, посадкой, физикой и позой. Он передаёт
+камере факты через `HeroCameraMotionState`, но не знает параметры камеры.
 
-- `selfVelocity`, `externalVelocity`, `worldVelocity`, `totalVelocity`;
-- `controlledMotionK` и `externalMotionK`;
-- jump/dive/fall phases и вертикальные сигналы;
-- `surfaceK`, `supportK`, `grounded`, `fieldNormal`;
-- `poseYaw` для ориентации Rider Composition.
+### Space Field / Arcade Flow
 
-Камера не читает конфиг Character Motion и не меняет персонажа.
-
-### ArcadeFlow / будущий Space Field
-
-Поле двигает только персонажа и заполняет `external*` поля контракта. Оно не
-может менять camera transform, focus, Spring Arm или конфиг камеры. Поэтому
-будущая замена ArcadeFlow на Space Field не требует менять HeroCamera.
+Двигает только персонажа и заполняет external-факты контракта. Поле не может
+писать camera transform, focus, operator или camera config. Поэтому замена
+Arcade Flow не требует переделывать базовые пружины.
 
 ### HeroCamera
 
-Владеет socket, композицией кадра, input, Motion Rig и collision. Размер
-персонажа получает отдельным runtime-входом `setActorBounds`; это геометрический
-факт модели, а не зависимость от Character-конфига.
+Владеет socket, ручной орбитой, двумя пружинами, художественными camera-only
+offset-ами, collision и debug. Размер модели получает через `setActorBounds`.
 
-## Rider Composition
+Жёсткий инвариант: Camera никогда не ограничивает движение героя. Любая сфера
+камеры ограничивает только ошибку своей camera-point.
 
-Save-ключ `rider_anchor` сохранён для совместимости. Объём ориентирован только по
-устойчивому yaw героя. Pitch и roll визуальной анимации не наклоняют камеру.
+## Socket
 
-### Dead Zone
+`focus_offset` задаёт точку у спины или головы модели. XZ-смещение вращается
+только устойчивым `poseYaw`; визуальные pitch/roll крыльев не качают socket.
 
-`forward / back / side / up / down` задают внутренний объём вокруг anchor:
+При spawn, загрузке профиля или `teleported=true` весь runtime state снапается.
+Обычное движение всегда проходит через пружины.
 
-- `forward/back` идут вдоль направления движения;
-- `side` идёт поперёк;
-- `up/down` используют мировую вертикаль.
+## Две bounded spring
 
-Пока raw socket внутри, anchor стоит. Так отсекается микрокачка физики,
-поверхности и анимации.
+Обе пружины являются критически затухающими: они не должны перелетать target и
+раскачиваться вокруг него.
 
-### Soft Zone
+### Focus Spring
 
-Внешняя граница равна Dead Zone, умноженной на `hard_scale`. Между границами
-anchor догоняет край Dead Zone:
+- target: raw socket персонажа;
+- value: итоговая точка взгляда;
+- `smooth_t`: вязкость взгляда;
+- `max_lag`: максимальная дистанция focus от target.
 
-- `soft_curve` задаёт рост реакции от внутренней к внешней границе;
-- `controlled_follow_t` применяется к управляемому движению;
-- `external_follow_t` применяется к полю и другим внешним силам;
-- источник смешивается непрерывно, без переключения двух камер;
-- `max_step` ограничивает только мягкий участок.
+Focus обычно быстрее Operator, чтобы персонаж оставался в кадре.
 
-Фактическая скорость героя расширяет допустимый soft-speed, поэтому быстрый
-персонаж не может накапливать неограниченный разрыв.
+### Operator Spring
 
-### Hard Zone
+- target: свободный endpoint Spring Arm от raw socket;
+- value: позиция оператора до collision;
+- `smooth_t`: вес позиции камеры;
+- `max_lag`: максимальное отставание оператора.
 
-Перед внешней границей тот же follow плавно ускоряется от 1x до 8x. После этого
-остаточный выход за Hard Zone немедленно переносится в camera anchor: raw socket
-не может покинуть внешнюю композиционную рамку. Это camera-only clamp, он никогда
-не пишет позицию, скорость или физику персонажа. `max_step` относится только к
-Soft Zone.
+Target оператора считается от raw socket, а не от уже запаздывающего focus.
+Поэтому две пружины независимы и не создают каскад двойной задержки.
 
-Таким образом:
+### Что означает сфера
+
+Сфера не является Dead Zone. Пружина работает непрерывно и внутри сферы. Радиус
+задаёт только предел ошибки:
 
 ```text
-Dead = кадр неподвижен
-Soft = вязкое операторское следование
-Hard = жёсткая граница кадра, двигающая только camera anchor
+lag <= max_lag  -> обычная критически затухающая пружина
+lag > max_lag   -> camera-point ставится на границу, наружная скорость убирается
 ```
+
+Касательная скорость сохраняется, поэтому точка может плавно скользить по
+границе. Transform персонажа при этом не меняется.
 
 ## Spring Arm и input
 
-- `focus_offset` размещает socket у спины/головы конкретной модели;
-- `radius` является текущим пользовательским zoom;
-- `radius_limits` редактирует `radius_min / radius_max` одним interval;
-- `yaw / pitch` задают пользовательскую орбиту;
-- `zoom_t` сглаживает изменение zoom;
-- `zoom_input.sensitivity / pinch_k` нормализуют wheel/trackpad/touch;
-- `orbit_input` сглаживает ручной yaw/pitch и может работать только на touch.
+- `radius_limits` ограничивает пользовательский zoom;
+- `radius` хранит выбранную дистанцию;
+- `yaw / pitch` задают орбиту;
+- `zoom_t` сглаживает wheel/pinch;
+- `orbit_input` сглаживает ручной yaw/pitch.
 
-Collision не записывает новые `yaw`, `pitch` или `radius`. После выхода из
-препятствия пользовательская орбита существует без накопленного recovery-state.
+Input smoothing идёт до Operator target. Его выключение в Camera Lab снапает
+runtime anchor к текущему input, поэтому повторное включение не даёт скачка.
 
-## Motion Rig
+## Camera Lab
 
-Motion Rig добавляет один и тот же вертикальный offset к camera position и
-lookAt:
+Camera Lab не создаёт альтернативную камеру. Он только пропускает стадии одного
+pipeline и при bypass синхронизирует их state со входом.
 
-- `Lift` реагирует на jump, double jump и air lift;
-- `Dive` реагирует только на явное пике;
-- `Return` возвращает общий offset по `return_t / return_curve`;
-- `strength` масштабирует амплитуду активных каналов.
+Базовый порядок проверки:
 
-Lift и Dive используют событийную огибающую: в пределах одного события
-амплитуда может только нарастать. Поэтому колебание входного сигнала у вершины
-не переключает камеру между In и Return. Return начинается один раз и не идёт
-против текущей вертикальной скорости: Lift ждёт окончания подъёма, Dive -
-окончания быстрого спуска.
+1. `input_smoothing`;
+2. `focus_spring`;
+3. `operator_spring`;
+4. `controlled_motion`;
+5. `external_motion`;
+6. `collision`.
 
-Обычное падение после прыжка не включает Dive. Старый `Rig Fall` реагировал на
-любой спуск и оставлен выключенным в Legacy. Старый `Rig Ride` также выключен:
-внешнее поступательное движение уже обрабатывает Rider Composition, поэтому
-второй Ride-контур создавал конкурирующее смещение.
+Дефолт v7: обе пружины и collision включены, Controlled и External выключены.
+Так базовую механику можно настроить без старых jump/field-таймеров.
 
-## RIDER_HYBRID collision
+## Controlled и External motion
 
-Collision выполняется после Spring Arm и Motion Rig и не имеет собственной
-плавной камеры. На каждом кадре он проецирует желаемую орбиту в безопасную
-позицию:
+Это необязательные camera-only эффекты после базовых пружин:
 
-1. Проверяет endpoint относительно heightfield и Actor Exclusion.
-2. Проверяет видимость по лучу от фактического socket, а не от запаздывающего
-   Rider anchor.
-3. Сначала поднимает камеру по орбите, сохраняя выбранный радиус.
-4. Если подъёма недостаточно, сокращает плечо, но не ниже `radius_min`.
-5. В невозможной геометрии безопасность имеет приоритет: endpoint поднимается
-   над поверхностью и выталкивается из объёма персонажа.
+- Controlled включает Lift/Dive от подтверждённого движения героя;
+- External включает Ride от внешнего поля;
+- одинаковый offset применяется к operator и focus;
+- выключенные оба канала немедленно сбрасывают общий offset и velocity/state.
 
-Actor Exclusion использует автоматически измеренные horizontal radius и
-half-height текущей модели. В `Collision > Actor Exclusion` можно независимо
-настроить локальный центр, XZ/Y scale и XZ/Y padding. Эллипсоид корректирует
-только endpoint камеры; он не является collider персонажа.
+Один input-intent не двигает камеру: например, заблокированный поверхностью
+`Ctrl` без фактического снижения персонажа не опускает камеру.
 
-`PULL_IN` и `LEGACY_LIFT` сохранены только для сравнения и rollback:
+## Collision
 
-- `PULL_IN` может втягивать плечо внутрь пользовательского `radius_min`;
-- `pull_out_t` относится только к `PULL_IN`;
-- `LEGACY_LIFT` читает response/adopt параметры из Legacy.
+Collision выполняется после Operator Spring. В Spring Rig используется один
+`PULL_IN`-путь:
 
-Текущее ограничение: world collision использует heightfield. Для деревьев и
-произвольной геометрии нужен scene-query adapter со sphere/capsule sweep, но
-порядок слоёв камеры останется тем же.
+1. Луч начинается в фактическом raw socket этого кадра.
+2. Endpoint берётся из Operator Spring.
+3. Surface/ray solver находит безопасную camera-only позицию.
+4. Вход в препятствие применяется сразу.
+5. Выход восстанавливает длину через `pull_out_t`.
+6. Actor Exclusion выталкивает endpoint из измеренного объёма модели.
 
-## Debug
+Collision не переписывает `yaw`, `pitch`, `radius`, focus spring или operator
+spring. Поле `collision.strategy` относится к rollback-пути; при активном
+Spring Rig основной collision всегда использует `PULL_IN`.
 
-- `Rider Composition > D` рисует raw socket, anchor, оси и два объёма:
-  внутренний Dead и внешний Hard; пространство между ними является Soft Zone.
-- `Spring Arm > D` рисует минимальную и максимальную сферы zoom.
-- `Collision > D` рисует desired/safe/final позиции и ray samples.
-- `Collision > Actor Exclusion > D` отдельно рисует измеренный эллипсоид модели.
-- Сплошная фиолетовая сфера обозначает final camera position; розовая
-  wireframe-сфера вокруг тела обозначает Actor Exclusion.
-- `debug_draw` выбирает panel-only, world при выключенной камере или world always.
-- Debug Preview делает второй render pass только при явном включении.
-- Trace включается через `?cameraTrace=1`; последняя строка доступна в
-  `document.documentElement.dataset.sunFlyCameraTrace`.
+Текущий world solver работает по heightfield. Для деревьев и произвольной
+геометрии позже нужен scene-query adapter со sphere/capsule sweep, но порядок
+pipeline не меняется.
 
-World-debug линии, сферы и оболочки переиспользуются из пула. При выключенных
-debug-флагах они скрыты, samples и временные debug-клоны не накапливаются.
+## Debug и TwinPeek
+
+Debug разделён по владельцам:
+
+- `Focus Spring > D`: target, focus point, lag и сфера max lag;
+- `Operator Spring > D`: target, operator point, lag и сфера max lag;
+- `Spring Arm > D`: пользовательские min/max radius;
+- `Collision > D`: desired/safe/final и ray samples;
+- `Actor Exclusion > D`: объём модели, закрытый только для camera endpoint.
+
+Локальный `D` использует общие цветовые токены с легендой TwinPeek. Родительский
+`D` агрегируется общей системой и не дублируется feature-кодом.
+
+Числовые мониторы находятся в локальном `ⓘ`. Для пружин они `lazy`: график не
+обновляет history, пока `ⓘ` закрыт. World mesh/line/sphere берутся из пула и не
+создаются, пока соответствующий `D` выключен.
+
+`?cameraTrace=1` добавляет в `[HeroCamera][focus_trace]` отдельный объект
+`spring_rig` и диапазоны/пики обеих пружин. Без URL/debug/diagnostics trace не
+ведёт кадровый буфер.
 
 ## Конфиг и миграция
 
-Текущая схема: `schema_version=5`.
+Текущая схема: `schema_version=7`.
 
-При загрузке старого конфига:
+Новые группы:
 
-- основная collision strategy становится `RIDER_HYBRID`;
-- Rider Composition получает Dead/Soft/Hard параметры;
-- старый `Rig Ride` выключается;
-- Motion Rig из v4 выключается: Rider Composition становится единственным
-  поступательным follower, а Lift/Dive можно включить позже как явный
-  художественный слой;
-- старые параметры остаются доступными в Legacy, но не участвуют в основном
-  runtime-пути.
+```text
+spring_rig
+  enable
+  focus: radius, smooth_t, debug
+  operator: radius, smooth_t, debug
 
-Конфиг нормализуется и сохраняется character-scoped. Runtime snap при spawn или
-загрузке профиля атомарно синхронизирует focus, Spring Arm и camera position;
-обычные GUI-правки этого snap не вызывают.
+camera_lab
+  enable
+  input_smoothing
+  focus_spring
+  operator_spring
+  controlled_motion
+  external_motion
+  collision
+```
 
-## GUI
+Старый save нормализуется в v7 и получает новый базовый pipeline. Legacy-поля
+не удаляются: выключение `spring_rig.enable` возвращает прежний путь для
+сравнения. Объекты вложенного config обновляются in-place.
+
+## Рабочий GUI
 
 ```text
 Camera
   Socket
   Spring Arm
-  Zoom Input
-  Orbit Input
-  Rider Composition
-    Dead Zone
-    Soft / Hard Zone
-    Response
-  Focus Rail
-  Motion Rig
-    Lift
-    Dive
-    Return
+  Input
+  Spring Rig
+    Focus Spring
+    Operator Spring
+    Camera Lab
   Collision
-    Actor Exclusion
-  Legacy Advanced
 ```
+
+При активном Spring Rig старые `Rider Composition`, `Aim`, `Focus Rail`,
+`Motion Rig` и `Legacy Advanced` скрыты, чтобы настройка не разрасталась.
 
 ## Порядок настройки персонажа
 
-1. Выставить `Socket.focus_offset` у спины или головы модели.
-2. Настроить `Spring Arm.radius_limits`, текущий radius и pitch.
-3. Включить Rider debug и подобрать Dead Zone по допустимой микрокачке.
-4. Настроить `hard_scale` и `soft_curve`.
-5. Настроить только `controlled_t` и `external_t` под массу персонажа.
-6. Проверить Lift/Dive/Return с уже стабильной Rider Composition.
-7. Включить `RIDER_HYBRID`, подобрать `margin` на склоне и у земли.
-8. Legacy не трогать, пока явно не сравнивается старый режим.
+1. Выставить `Socket.focus_offset` у спины/головы.
+2. Настроить `Spring Arm.radius_limits`, radius, yaw и pitch.
+3. Оставить в Camera Lab только Base без Controlled/External.
+4. Настроить Focus Spring по удержанию персонажа в кадре.
+5. Настроить Operator Spring по ощущению массы.
+6. Проверить collision на земле, склоне и близком zoom.
+7. Включить Controlled и настроить Lift/Dive.
+8. После готового Space Field включить External.

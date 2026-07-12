@@ -153,6 +153,19 @@ export type HeroCameraTraceCollisionDiag = {
     ground_clearance: number;
 };
 
+export type HeroCameraTraceSpringRigDebug = {
+    focus_target_step: number;
+    focus_lag: number;
+    focus_radius_k: number;
+    focus_speed: number;
+    focus_constrained: number;
+    operator_target_step: number;
+    operator_lag: number;
+    operator_radius_k: number;
+    operator_speed: number;
+    operator_constrained: number;
+};
+
 export class HeroCameraTrace {
     private readonly _focusTrace: HeroCameraFocusTraceSample[] = [];
     private _frameTraceBucket: Record<string, number> | null = null;
@@ -170,6 +183,7 @@ export class HeroCameraTrace {
         private readonly _conf: HeroCameraConfig,
         private readonly _focusDebug: HeroCameraTraceFocusDebug,
         private readonly _collisionDiag: HeroCameraTraceCollisionDiag,
+        private readonly _springRigDebug: HeroCameraTraceSpringRigDebug,
     ) {}
 
     updateFocusTrace(
@@ -350,6 +364,16 @@ export class HeroCameraTrace {
             lift_c: this._collisionDiag.lift_c,
             pull_c: this._collisionDiag.pull_c,
             actor_c: this._collisionDiag.actor_c,
+            focus_spring_lag: this._springRigDebug.focus_lag,
+            focus_spring_radius_k: this._springRigDebug.focus_radius_k,
+            focus_spring_target_step: this._springRigDebug.focus_target_step,
+            focus_spring_speed: this._springRigDebug.focus_speed,
+            focus_spring_constrained: this._springRigDebug.focus_constrained,
+            operator_spring_lag: this._springRigDebug.operator_lag,
+            operator_spring_radius_k: this._springRigDebug.operator_radius_k,
+            operator_spring_target_step: this._springRigDebug.operator_target_step,
+            operator_spring_speed: this._springRigDebug.operator_speed,
+            operator_spring_constrained: this._springRigDebug.operator_constrained,
         };
 
         this._accumulateCameraFrameTrace(now, sample);
@@ -365,6 +389,8 @@ export class HeroCameraTrace {
             || this._conf.debug.camera === true
             || this._conf.debug.follow === true
             || this._conf.debug.focus === true
+            || this._conf.spring_rig.focus.debug === true
+            || this._conf.spring_rig.operator.debug === true
             || this._conf.collision.diag_enable === true;
     }
 
@@ -433,6 +459,10 @@ export class HeroCameraTrace {
             "look_dist",
             "resolved_vy",
             "ground_clearance",
+            "focus_spring_lag",
+            "focus_spring_radius_k",
+            "operator_spring_lag",
+            "operator_spring_radius_k",
         ];
         const absKeys = [
             "raw_dy",
@@ -476,6 +506,10 @@ export class HeroCameraTrace {
             "aim_lag",
             "intent_applied_k",
             "surface_constrained",
+            "focus_spring_target_step",
+            "focus_spring_speed",
+            "operator_spring_target_step",
+            "operator_spring_speed",
         ];
         const flipKeys = [
             "raw_dy",
@@ -584,6 +618,10 @@ export class HeroCameraTrace {
                     camera_mode: this._traceRange(bucket, "camera_mode", 0),
                     resolved_vy: this._traceRange(bucket, "resolved_vy", 4),
                     ground_clearance: this._traceRange(bucket, "ground_clearance", 4),
+                    focus_spring_lag: this._traceRange(bucket, "focus_spring_lag", 5),
+                    focus_spring_radius_k: this._traceRange(bucket, "focus_spring_radius_k", 4),
+                    operator_spring_lag: this._traceRange(bucket, "operator_spring_lag", 5),
+                    operator_spring_radius_k: this._traceRange(bucket, "operator_spring_radius_k", 4),
                 },
                 peaks: {
                     raw_dy: this._traceRound(bucket.raw_dy_abs_max, 5),
@@ -631,6 +669,10 @@ export class HeroCameraTrace {
                     aim_lag: this._traceRound(bucket.aim_lag_abs_max, 4),
                     intent_applied_k: this._traceRound(bucket.intent_applied_k_abs_max, 4),
                     surface_constrained: this._traceRound(bucket.surface_constrained_abs_max, 0),
+                    focus_spring_target_step: this._traceRound(bucket.focus_spring_target_step_abs_max, 5),
+                    focus_spring_speed: this._traceRound(bucket.focus_spring_speed_abs_max, 4),
+                    operator_spring_target_step: this._traceRound(bucket.operator_spring_target_step_abs_max, 5),
+                    operator_spring_speed: this._traceRound(bucket.operator_spring_speed_abs_max, 4),
                 },
                 flips: {
                     raw_dy: bucket.raw_dy_flips,
@@ -692,6 +734,14 @@ export class HeroCameraTrace {
                 lift_c: this._collisionDiag.lift_c,
                 pull_c: this._collisionDiag.pull_c,
                 actor_c: this._collisionDiag.actor_c,
+                spring_rig: {
+                    focus_lag: this._springRigDebug.focus_lag,
+                    focus_radius_k: this._springRigDebug.focus_radius_k,
+                    focus_constrained: this._springRigDebug.focus_constrained,
+                    operator_lag: this._springRigDebug.operator_lag,
+                    operator_radius_k: this._springRigDebug.operator_radius_k,
+                    operator_constrained: this._springRigDebug.operator_constrained,
+                },
                 constrained_frames: bucket.constrained_frames,
                 ground_frames: bucket.ground_frames,
                 ray_frames: bucket.ray_frames,

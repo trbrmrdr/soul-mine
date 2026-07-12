@@ -75,7 +75,9 @@
 Практическая диагностика:
 - если птица держит высоту при скорости, смотреть `Character motion / Air support / support_w`;
 - если птицу ведёт сама гора/поверхность, смотреть `Space field / Surface arcade response / Capture / capture_w`, `Surface follow / follow_acc`, `Layer hold / layer_acc`, `ride_d`;
-- если камера дёргается от подлёта, сначала смотреть `Camera / Jump grip / Legacy signal / signal_t` и debug-вектор `jump_camera`.
+- если камера дёргается при фактически ровном движении героя, сначала изолировать `Camera / Spring Rig / Camera Lab`: Base-пружины, затем Controlled, External и Collision по одному;
+- Character Motion и Space Field передают камере только фактический `CameraTargetFrame`; ни одна из этих систем не пишет focus/operator, а камера никогда не ограничивает transform или скорость героя;
+- сферы Focus/Operator Spring ограничивают только camera-lag. Выход персонажа за сферу ускоряет/ограничивает camera-point, но не возвращает персонажа внутрь.
 
 ## 1.3 Bird / can_fly: вертикальные команды и остановка
 

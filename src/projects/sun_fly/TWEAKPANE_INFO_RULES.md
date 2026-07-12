@@ -258,6 +258,33 @@ addConfigResetButton({
 - monitor-only, action-only и runtime-footer группы без сохраняемого config reset не получают;
 - если чистых defaults нет, сначала выделить явную фабрику defaults; запрещено считать текущий localStorage или загруженный config дефолтом.
 
+### 6.1.4 Header Enable Contract
+
+Runtime-система с основным `enable/enabled` регистрирует его через `addConfigEnableToggle(...)`:
+- helper не ищет поле автоматически: одинаковое имя может означать весь объект, render pass, debug или внутренний эксперимент;
+- `getEnabled` читает реальное состояние системы, `setEnabled` обязан пройти обычный apply/save/release путь владельца;
+- отдельный master-флаг для header в config запрещён;
+- выключенная Folder остаётся редактируемой: header меняет runtime, но не блокирует доступ к параметрам;
+- `on` подсвечивается зелёным акцентом, `mixed` — янтарным, `off` остаётся нейтральным;
+- Info, Debug, legend, Reset и Enable размещаются общим header-layout и не перекрывают заголовок.
+
+Иерархия Enable:
+- Folder с собственным master-контрактом показывает именно его состояние; optional children не делают master постоянно `mixed`;
+- организационная Folder без master агрегирует ближайшие дочерние master-контракты;
+- родительский `off` запоминает реально включённых детей и выключает их;
+- повторное включение восстанавливает только запомнённый набор;
+- расчёт событийный, per-frame polling Folder/config запрещён.
+
+Стандартный вызов:
+```ts
+addConfigEnableToggle({
+    folder,
+    getEnabled: () => config.enabled === true,
+    setEnabled: (enabled) => component.setEnabled(enabled),
+    tooltip: "CloudField",
+});
+```
+
 ### 6.1.4 Глобальный reset проекта и штатный JSON
 
 Каждый проект и каждая лаборатория получают общий глобальный reset из framework:

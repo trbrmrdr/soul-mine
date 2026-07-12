@@ -18,15 +18,32 @@ import {
 } from "three";
 import { EditsPlaneGeometry } from "../EditsPlaneGeometry";
 import type { AnyUniformMap } from "../WorldField/WorldFieldTypes";
+import { keepSpawnByDensity } from "../WorldGeneration/SeamlessSpawnContract";
+import { sampleGrassDensityMap, type GrassDensityMapLike } from "./GrassDensityMap";
 import { GRASS_CAMERA_TILES_DEBUG_COLORS } from "./GrassGuiMeta";
 
 type GrassTileBand = "near" | "mid" | "far";
 
 type GrassTileEntry = {
+    key: string;
+    chunkX: number;
+    chunkZ: number;
     mesh: Mesh;
     geometry: InstancedBufferGeometry;
     band: GrassTileBand;
+    candidateInstances: number;
     instances: number;
+    fade: number;
+    targetFade: number;
+    retained: boolean;
+};
+
+type GrassOrganicRootBucket = {
+    count: number;
+    cursor: number;
+    offsets: Float32Array;
+    seeds: Uint32Array;
+    ranks: Float32Array;
 };
 
 export type GrassCameraTileRendererParams = {
@@ -42,6 +59,12 @@ export type GrassCameraTileUpdateInput = {
     centerTiles: number;
     midTiles: number;
     experimentalEnabled: boolean;
+    organicRootsEnabled: boolean;
+    densityMap: GrassDensityMapLike;
+    densityPeriod: number;
+    fieldCenterX: number;
+    fieldCenterZ: number;
+    delta: number;
     frustumCullingEnabled: boolean;
     debugEnabled: boolean;
     nearInstances: number;
@@ -66,7 +89,6 @@ const TILE_BANDS: readonly GrassTileBand[] = ["near", "mid", "far"];
 // что и Near, но заканчивают draw раньше.
 const R2_X = 0.7548776662466927;
 const R2_Z = 0.5698402909980532;
-
 const fract = (value: number) => value - Math.floor(value);
 
 const hashTileSeed = (x: number, z: number, salt: number) => {
@@ -97,14 +119,10 @@ const getDistributedCount = (total: number, tileCount: number, ordinal: number) 
     return base + (ordinal < safeTotal - base * tileCount ? 1 : 0);
 };
 
-// Постоянная camera-culling решётка травы.
-//
-// В отличие от удалённого field-chunk streaming пути:
-// - tile identity не зависит от WorldField.activeChunks и движения поля;
-// - geometry создаётся только при изменении layout/density, не при полёте;
-// - корни wrap-аются внутри своего tile в shader, поэтому мир может течь под
-//   неподвижным героем без acquire/release и LOD-пересадок;
-// - каждый tile проверяется той камерой, которой реально рисуется кадр.
+// Canonical field-chunks травы. Root identity живёт в WorldField, а render tile
+// остаётся только frustum-контейнером. При полёте общий field shift двигает уже
+// созданные chunks; на границе базовой клетки меняется только входящий край и
+// LOD-prefix, но не пересобирается весь layout.
 export class GrassCameraTileRenderer extends Group {
     readonly monitors = {
         tiles: 0,
@@ -119,6 +137,9 @@ export class GrassCameraTileRenderer extends Group {
         near_instances: 0,
         mid_instances: 0,
         far_instances: 0,
+        near_tile_range: "0..0",
+        mid_tile_range: "0..0",
+        far_tile_range: "0..0",
         visible_near_tiles: 0,
         visible_mid_tiles: 0,
         visible_far_tiles: 0,
@@ -126,11 +147,13 @@ export class GrassCameraTileRenderer extends Group {
         visible_mid_instances: 0,
         visible_far_instances: 0,
         rebuilds: 0,
+        stream_updates: 0,
     };
 
     private readonly _uniforms: AnyUniformMap;
     private readonly _material: RawShaderMaterial;
     private readonly _entries: GrassTileEntry[] = [];
+    private readonly _entryByKey = new Map<string, GrassTileEntry>();
     private readonly _bladeGeometries: Partial<Record<GrassTileBand, EditsPlaneGeometry>> = {};
     private readonly _frustum = new Frustum();
     private readonly _projectionView = new Matrix4();
@@ -146,7 +169,14 @@ export class GrassCameraTileRenderer extends Group {
     private _debugGeometry: PlaneGeometry | null = null;
     private _debugCapacityKey = "";
     private _layoutKey = "";
+    private _fieldLayoutKey = "";
     private _boundsKey = "";
+    private _hasFieldCenter = false;
+    private _fieldPeriod = 0;
+    private _lastFieldCenterX = 0;
+    private _lastFieldCenterZ = 0;
+    private _unwrappedFieldCenterX = 0;
+    private _unwrappedFieldCenterZ = 0;
 
     private readonly _lodPerChunk = new Vector3();
 
@@ -156,6 +186,9 @@ export class GrassCameraTileRenderer extends Group {
         this._uniforms = params.uniforms;
         this._uniforms.uGrassTileSize = this._uniforms.uGrassTileSize ?? { value: 1 };
         this._uniforms.uLodPerChunk = this._uniforms.uLodPerChunk ?? { value: this._lodPerChunk };
+        this._uniforms.uOrganicRootsEnabled = this._uniforms.uOrganicRootsEnabled ?? { value: 0 };
+        this._uniforms.uGrassChunkFade = this._uniforms.uGrassChunkFade ?? { value: 1 };
+        this._uniforms.uGrassSourcePerChunk = this._uniforms.uGrassSourcePerChunk ?? { value: 1 };
         this._material = new RawShaderMaterial({
             side: DoubleSide,
             uniforms: this._uniforms,
@@ -185,18 +218,20 @@ export class GrassCameraTileRenderer extends Group {
         const farTileCount = experimentalEnabled
             ? Math.max(0, totalTileCount - midTiles * midTiles)
             : 0;
-        this._lodPerChunk.set(
-            nearTileCount > 0 ? Math.max(0, input.nearInstances) / nearTileCount : 0,
-            midTileCount > 0 ? Math.max(0, input.midInstances) / midTileCount : 0,
-            farTileCount > 0 ? Math.max(0, input.farInstances) / farTileCount : 0,
-        );
-        this._uniforms.uLodPerChunk.value.copy(this._lodPerChunk);
+        this._uniforms.uOrganicRootsEnabled.value = input.organicRootsEnabled === true ? 1 : 0;
         const layoutKey = [
             tileSize.toFixed(5),
             windowTiles,
             centerTiles,
             experimentalEnabled ? 1 : 0,
             experimentalEnabled ? midTiles : "fallback",
+            input.organicRootsEnabled === true ? "organic" : "r2",
+            input.organicRootsEnabled === true && input.densityMap.enabled ? "density" : "full",
+            input.organicRootsEnabled === true && input.densityMap.enabled ? Number(input.densityMap.scale_ch).toFixed(4) : "-",
+            input.organicRootsEnabled === true && input.densityMap.enabled ? Number(input.densityMap.coverage).toFixed(4) : "-",
+            input.organicRootsEnabled === true && input.densityMap.enabled ? Number(input.densityMap.softness).toFixed(4) : "-",
+            input.organicRootsEnabled === true && input.densityMap.enabled ? Math.round(input.densityMap.seed) : "-",
+            input.organicRootsEnabled === true && input.densityMap.enabled ? Number(input.densityPeriod).toFixed(3) : "-",
             Math.max(0, Math.floor(input.nearInstances)),
             Math.max(0, Math.floor(input.midInstances)),
             Math.max(0, Math.floor(input.farInstances)),
@@ -205,10 +240,43 @@ export class GrassCameraTileRenderer extends Group {
         ].join("|");
 
         this._uniforms.uGrassTileSize.value = tileSize;
+        const fieldCenter = this._getUnwrappedFieldCenter(input);
+        const normalizedInput = {
+            ...input,
+            tileSize,
+            windowTiles,
+            centerTiles,
+            midTiles,
+            experimentalEnabled,
+            fieldCenterX: fieldCenter.x,
+            fieldCenterZ: fieldCenter.z,
+        };
         if (layoutKey !== this._layoutKey) {
-            this._rebuild({ ...input, tileSize, windowTiles, centerTiles, midTiles, experimentalEnabled });
+            this._rebuild(normalizedInput);
             this._layoutKey = layoutKey;
         }
+
+        const fieldLayoutKey = input.organicRootsEnabled
+            ? `${Math.round(normalizedInput.fieldCenterX / tileSize)}|${Math.round(normalizedInput.fieldCenterZ / tileSize)}`
+            : "r2-fallback";
+        if (fieldLayoutKey !== this._fieldLayoutKey) {
+            this._syncEntries(normalizedInput, false);
+            this._fieldLayoutKey = fieldLayoutKey;
+            this.monitors.stream_updates++;
+        }
+        this._syncEntryPositions(normalizedInput);
+        this._updateEntryTransitions(Math.max(0, Math.min(0.1, Number(input.delta) || 0)));
+        this._syncMonitors();
+
+        // LOD thresholds follow candidate prefixes, not accepted density totals.
+        // Тогда Far ⊂ Mid ⊂ Near: карта может вырезать roots, но не меняет
+        // момент рождения общего canonical prefix.
+        this._lodPerChunk.set(
+            nearTileCount > 0 ? Math.max(0, input.nearInstances) / nearTileCount : 0,
+            midTileCount > 0 ? Math.max(0, input.midInstances) / midTileCount : 0,
+            farTileCount > 0 ? Math.max(0, input.farInstances) / farTileCount : 0,
+        );
+        this._uniforms.uLodPerChunk.value.copy(this._lodPerChunk);
 
         this._syncBounds(tileSize, input.amplitude, input.bladeH);
         this._updateCameraVisibility(input.frustumCullingEnabled ? input.camera : null);
@@ -224,92 +292,312 @@ export class GrassCameraTileRenderer extends Group {
         if (input.experimentalEnabled) {
             this._bladeGeometries.far = new EditsPlaneGeometry(input.bladeW, input.bladeH, 1, TILE_JOINTS.far);
         }
+        this._syncEntries(input, true);
+        this._fieldLayoutKey = input.organicRootsEnabled
+            ? `${Math.round(input.fieldCenterX / input.tileSize)}|${Math.round(input.fieldCenterZ / input.tileSize)}`
+            : "r2-fallback";
+        this._boundsKey = "";
+        this._debugCapacityKey = "";
+    }
 
+    private _syncEntries(input: GrassCameraTileUpdateInput, immediateNew: boolean) {
         const windowRadius = Math.floor(input.windowTiles * 0.5);
         const centerRadius = Math.floor(input.centerTiles * 0.5);
         const midRadius = Math.floor(input.midTiles * 0.5);
+        const centerChunkX = input.organicRootsEnabled ? Math.round(input.fieldCenterX / input.tileSize) : 0;
+        const centerChunkZ = input.organicRootsEnabled ? Math.round(input.fieldCenterZ / input.tileSize) : 0;
         const totalTileCount = input.windowTiles * input.windowTiles;
         const nearTileCount = input.centerTiles * input.centerTiles;
-        const midTileCount = input.experimentalEnabled
-            ? Math.max(0, input.midTiles * input.midTiles - nearTileCount)
-            : Math.max(0, totalTileCount - nearTileCount);
-        const farTileCount = input.experimentalEnabled
-            ? Math.max(0, totalTileCount - input.midTiles * input.midTiles)
-            : 0;
         const bandTileCounts: Record<GrassTileBand, number> = {
             near: nearTileCount,
-            mid: midTileCount,
-            far: farTileCount,
+            mid: input.experimentalEnabled
+                ? Math.max(0, input.midTiles * input.midTiles - nearTileCount)
+                : Math.max(0, totalTileCount - nearTileCount),
+            far: input.experimentalEnabled
+                ? Math.max(0, totalTileCount - input.midTiles * input.midTiles)
+                : 0,
         };
         const bandInstances: Record<GrassTileBand, number> = {
             near: Math.max(0, Math.floor(input.nearInstances)),
             mid: Math.max(0, Math.floor(input.midInstances)),
             far: Math.max(0, Math.floor(input.farInstances)),
         };
-        const half = input.tileSize * 0.5;
-        const bandOrdinals: Record<GrassTileBand, number> = {
-            near: 0,
-            mid: 0,
-            far: 0,
-        };
-        const builtInstances: Record<GrassTileBand, number> = {
-            near: 0,
-            mid: 0,
-            far: 0,
-        };
-        let totalInstances = 0;
+        const bandOrdinals: Record<GrassTileBand, number> = { near: 0, mid: 0, far: 0 };
+
+        // The outgoing outer edge is already outside the configured render
+        // window. Release it before allocating the incoming edge so repeated
+        // fast crossings cannot stack fading rows above the 500k safety cap.
+        // The visible transition is handled by growing the incoming edge.
+        [...this._entries].forEach(entry => {
+            if (Math.abs(entry.chunkX - centerChunkX) > windowRadius
+                || Math.abs(entry.chunkZ - centerChunkZ) > windowRadius) {
+                this._removeEntry(entry);
+            }
+        });
+        this._entries.forEach(entry => {
+            entry.retained = false;
+            entry.targetFade = 0;
+        });
 
         for (let z = -windowRadius; z <= windowRadius; z++) {
             for (let x = -windowRadius; x <= windowRadius; x++) {
                 const isNear = Math.abs(x) <= centerRadius && Math.abs(z) <= centerRadius;
-                const isFar = input.experimentalEnabled
-                    && (Math.abs(x) > midRadius || Math.abs(z) > midRadius);
+                const isFar = input.experimentalEnabled && (Math.abs(x) > midRadius || Math.abs(z) > midRadius);
                 const band: GrassTileBand = isNear ? "near" : isFar ? "far" : "mid";
                 const ordinal = bandOrdinals[band]++;
-                const count = getDistributedCount(
+                const candidateInstances = getDistributedCount(
                     bandInstances[band],
                     bandTileCounts[band],
                     ordinal,
                 );
-                if (count <= 0) continue;
+                const chunkX = centerChunkX + x;
+                const chunkZ = centerChunkZ + z;
+                const key = `${chunkX}|${chunkZ}`;
+                const existing = this._entryByKey.get(key);
+                if (existing
+                    && candidateInstances > 0
+                    && existing.band === band
+                    && existing.candidateInstances === candidateInstances) {
+                    existing.retained = true;
+                    existing.targetFade = 1;
+                    continue;
+                }
+                const roots = input.organicRootsEnabled && candidateInstances > 0
+                    ? this._createCanonicalRootBucket(input, chunkX, chunkZ, candidateInstances)
+                    : null;
+                const count = input.organicRootsEnabled ? roots?.count ?? 0 : candidateInstances;
+                if (count <= 0) {
+                    if (existing) {
+                        existing.retained = false;
+                        existing.targetFade = 0;
+                    }
+                    continue;
+                }
+
+                if (existing) {
+                    existing.retained = true;
+                    existing.targetFade = 1;
+                    if (existing.band !== band || existing.candidateInstances !== candidateInstances) {
+                        this._replaceEntryGeometry(existing, input, band, candidateInstances, roots);
+                    }
+                    continue;
+                }
 
                 const geometry = this._createGeometry(
                     band,
                     count,
-                    half,
-                    // Один salt для всех LOD: (tile x, tile z, root order)
-                    // является единым глобальным источником распределения.
-                    hashTileSeed(x, z, 0x47),
+                    input.tileSize * 0.5,
+                    hashTileSeed(chunkX, chunkZ, 0x47),
+                    roots,
                 );
                 const mesh = new Mesh(geometry, this._material);
-                mesh.name = `GrassCameraTile_${x}_${z}`;
-                mesh.position.set(x * input.tileSize, 0, z * input.tileSize);
-                // Visibility управляется только нашим явным camera-frustum
-                // режимом. Иначе Three автоматически скроет tile даже когда
-                // Camera Tiles выключен и нужен полный N/M/F reference view.
+                const entry: GrassTileEntry = {
+                    key,
+                    chunkX,
+                    chunkZ,
+                    mesh,
+                    geometry,
+                    band,
+                    candidateInstances,
+                    instances: count,
+                    fade: immediateNew ? 1 : 0,
+                    targetFade: 1,
+                    retained: true,
+                };
+                mesh.name = `GrassFieldTile_${chunkX}_${chunkZ}`;
                 mesh.frustumCulled = false;
+                mesh.onBeforeRender = () => {
+                    this._uniforms.uGrassChunkFade.value = entry.fade;
+                    this._uniforms.uGrassSourcePerChunk.value = entry.candidateInstances;
+                    // Meshes share one material, while these two uniforms are
+                    // draw-local. Force Three.js to upload them for every tile;
+                    // otherwise all following draws can reuse the first tile's
+                    // fade/source threshold and blink as one large block.
+                    this._material.uniformsNeedUpdate = true;
+                };
                 this.add(mesh);
-                this._entries.push({ mesh, geometry, band, instances: count });
-                totalInstances += count;
-                builtInstances[band] += count;
+                this._entries.push(entry);
+                this._entryByKey.set(key, entry);
             }
         }
-
-        this.monitors.tiles = this._entries.length;
-        this.monitors.instances = totalInstances;
-        this.monitors.near_tiles = this._entries.filter(entry => entry.band === "near").length;
-        this.monitors.mid_tiles = this._entries.filter(entry => entry.band === "mid").length;
-        this.monitors.far_tiles = this._entries.filter(entry => entry.band === "far").length;
-        this.monitors.near_instances = builtInstances.near;
-        this.monitors.mid_instances = builtInstances.mid;
-        this.monitors.far_instances = builtInstances.far;
-        this.monitors.center_tiles = this.monitors.near_tiles;
-        this.monitors.outer_tiles = this._entries.length - this.monitors.center_tiles;
         this._boundsKey = "";
         this._debugCapacityKey = "";
     }
 
-    private _createGeometry(band: GrassTileBand, count: number, half: number, seed: number) {
+    private _createCanonicalRootBucket(
+        input: GrassCameraTileUpdateInput,
+        chunkX: number,
+        chunkZ: number,
+        candidateInstances: number,
+    ): GrassOrganicRootBucket {
+        const tileSeed = hashTileSeed(chunkX, chunkZ, 0x47);
+        const phaseX = ((tileSeed & 0xffff) + 0.5) / 65536;
+        const phaseZ = (((tileSeed >>> 16) & 0xffff) + 0.5) / 65536;
+        const accepted = new Uint8Array(candidateInstances);
+        const half = input.tileSize * 0.5;
+        const jitterWorld = input.tileSize * 0.008;
+        let count = 0;
+
+        const sampleRoot = (index: number) => {
+            const seed = hashTileSeed(chunkX, chunkZ, index ^ 0x6D);
+            const rnd = mulberry32(seed);
+            const order = index + 0.5;
+            const u = fract(phaseX + order * R2_X + (rnd() * 2 - 1) * jitterWorld / input.tileSize);
+            const v = fract(phaseZ + order * R2_Z + (rnd() * 2 - 1) * jitterWorld / input.tileSize);
+            return {
+                x: (u * 2 - 1) * half,
+                z: (v * 2 - 1) * half,
+                seed,
+            };
+        };
+
+        for (let index = 0; index < candidateInstances; index++) {
+            const root = sampleRoot(index);
+            const density = sampleGrassDensityMap(
+                chunkX * input.tileSize + root.x,
+                chunkZ * input.tileSize + root.z,
+                input.tileSize,
+                input.densityMap,
+                input.densityPeriod,
+            );
+            if (!keepSpawnByDensity(index, density, tileSeed ^ input.densityMap.seed ^ 0xD3)) continue;
+            accepted[index] = 1;
+            count++;
+        }
+
+        const bucket: GrassOrganicRootBucket = {
+            count,
+            cursor: 0,
+            offsets: new Float32Array(count * 2),
+            seeds: new Uint32Array(count),
+            ranks: new Float32Array(count),
+        };
+        for (let index = 0; index < candidateInstances; index++) {
+            if (accepted[index] === 0) continue;
+            const root = sampleRoot(index);
+            const cursor = bucket.cursor++;
+            bucket.offsets[cursor * 2] = root.x;
+            bucket.offsets[cursor * 2 + 1] = root.z;
+            bucket.seeds[cursor] = root.seed;
+            bucket.ranks[cursor] = (index + 0.5) / Math.max(1, candidateInstances);
+        }
+        return bucket;
+    }
+
+    private _replaceEntryGeometry(
+        entry: GrassTileEntry,
+        input: GrassCameraTileUpdateInput,
+        band: GrassTileBand,
+        candidateInstances: number,
+        roots: GrassOrganicRootBucket | null,
+    ) {
+        const count = input.organicRootsEnabled ? roots?.count ?? 0 : candidateInstances;
+        const geometry = this._createGeometry(
+            band,
+            count,
+            input.tileSize * 0.5,
+            hashTileSeed(entry.chunkX, entry.chunkZ, 0x47),
+            roots,
+        );
+        entry.geometry.dispose();
+        entry.geometry = geometry;
+        entry.mesh.geometry = geometry;
+        entry.band = band;
+        entry.candidateInstances = candidateInstances;
+        entry.instances = count;
+        entry.mesh.name = `GrassFieldTile_${entry.chunkX}_${entry.chunkZ}`;
+        this._boundsKey = "";
+        this._debugCapacityKey = "";
+    }
+
+    private _syncEntryPositions(input: GrassCameraTileUpdateInput) {
+        this._entries.forEach(entry => {
+            const shiftX = input.organicRootsEnabled ? -input.fieldCenterX : 0;
+            const shiftZ = input.organicRootsEnabled ? -input.fieldCenterZ : 0;
+            entry.mesh.position.set(
+                entry.chunkX * input.tileSize + shiftX,
+                0,
+                entry.chunkZ * input.tileSize + shiftZ,
+            );
+        });
+    }
+
+    private _getUnwrappedFieldCenter(input: GrassCameraTileUpdateInput) {
+        const rawX = Number(input.fieldCenterX) || 0;
+        const rawZ = Number(input.fieldCenterZ) || 0;
+        const period = Math.max(0, Number(input.densityPeriod) || 0);
+        if (!input.organicRootsEnabled) return { x: 0, z: 0 };
+        if (!this._hasFieldCenter || Math.abs(period - this._fieldPeriod) > 0.0001) {
+            this._hasFieldCenter = true;
+            this._fieldPeriod = period;
+            this._lastFieldCenterX = rawX;
+            this._lastFieldCenterZ = rawZ;
+            this._unwrappedFieldCenterX = rawX;
+            this._unwrappedFieldCenterZ = rawZ;
+            return { x: rawX, z: rawZ };
+        }
+        let dx = rawX - this._lastFieldCenterX;
+        let dz = rawZ - this._lastFieldCenterZ;
+        if (period > 0.0001) {
+            dx -= Math.round(dx / period) * period;
+            dz -= Math.round(dz / period) * period;
+        }
+        this._unwrappedFieldCenterX += dx;
+        this._unwrappedFieldCenterZ += dz;
+        this._lastFieldCenterX = rawX;
+        this._lastFieldCenterZ = rawZ;
+        return { x: this._unwrappedFieldCenterX, z: this._unwrappedFieldCenterZ };
+    }
+
+    private _updateEntryTransitions(delta: number) {
+        const step = delta / 0.32;
+        const remove: GrassTileEntry[] = [];
+        this._entries.forEach(entry => {
+            if (entry.fade < entry.targetFade) entry.fade = Math.min(entry.targetFade, entry.fade + step);
+            else if (entry.fade > entry.targetFade) entry.fade = Math.max(entry.targetFade, entry.fade - step);
+            if (!entry.retained && entry.fade <= 0.0001) remove.push(entry);
+        });
+        remove.forEach(entry => this._removeEntry(entry));
+    }
+
+    private _syncMonitors() {
+        const active = this._entries.filter(entry => entry.fade > 0.0001);
+        const retained = active.filter(entry => entry.retained);
+        this.monitors.tiles = active.length;
+        this.monitors.instances = active.reduce((sum, entry) => sum + entry.instances, 0);
+        const setBand = (band: GrassTileBand) => {
+            const entries = retained.filter(entry => entry.band === band);
+            const values = entries.map(entry => entry.instances);
+            const range = values.length > 0
+                ? `${Math.min(...values)}..${Math.max(...values)}`
+                : "0..0";
+            const instances = entries.reduce((sum, entry) => sum + entry.instances, 0);
+            if (band === "near") {
+                this.monitors.near_tiles = entries.length;
+                this.monitors.near_instances = instances;
+                this.monitors.near_tile_range = range;
+            } else if (band === "mid") {
+                this.monitors.mid_tiles = entries.length;
+                this.monitors.mid_instances = instances;
+                this.monitors.mid_tile_range = range;
+            } else {
+                this.monitors.far_tiles = entries.length;
+                this.monitors.far_instances = instances;
+                this.monitors.far_tile_range = range;
+            }
+        };
+        TILE_BANDS.forEach(setBand);
+        this.monitors.center_tiles = this.monitors.near_tiles;
+        this.monitors.outer_tiles = retained.length - this.monitors.center_tiles;
+    }
+
+    private _createGeometry(
+        band: GrassTileBand,
+        count: number,
+        half: number,
+        seed: number,
+        organicRoots: GrassOrganicRootBucket | null,
+    ) {
         const blade = this._bladeGeometries[band]!;
         const geometry = new InstancedBufferGeometry();
         geometry.setIndex(blade.index);
@@ -321,7 +609,7 @@ export class GrassCameraTileRenderer extends Group {
         const stretches = new Float32Array(count);
         const sins = new Float32Array(count);
         const coss = new Float32Array(count);
-        const rootOrders = new Float32Array(count);
+        const rootRanks = new Float32Array(count);
         const rnd = mulberry32(seed);
         const phaseX = ((seed & 0xffff) + 0.5) / 65536;
         const phaseZ = (((seed >>> 16) & 0xffff) + 0.5) / 65536;
@@ -333,14 +621,17 @@ export class GrassCameraTileRenderer extends Group {
             // случайных пустых полос у его кромок. Порядок не зависит от
             // выбранного LOD count, поэтому плотность меняет только prefix.
             const rootOrder = i + 0.5;
+            const organicSeed = organicRoots?.seeds[i];
             const rootX = fract(phaseX + rootOrder * R2_X);
             const rootZ = fract(phaseZ + rootOrder * R2_Z);
-            offsets[i * 3] = (rootX * 2 - 1) * half;
+            offsets[i * 3] = organicRoots?.offsets[i * 2] ?? (rootX * 2 - 1) * half;
             offsets[i * 3 + 1] = 0;
-            offsets[i * 3 + 2] = (rootZ * 2 - 1) * half;
-            rootOrders[i] = rootOrder;
+            offsets[i * 3 + 2] = organicRoots?.offsets[i * 2 + 1] ?? (rootZ * 2 - 1) * half;
+            rootRanks[i] = organicRoots?.ranks[i] ?? rootOrder / Math.max(1, count);
 
-            const angleY = Math.PI - rnd() * (2 * Math.PI);
+            const rootRnd = organicSeed != null ? mulberry32(organicSeed) : rnd;
+
+            const angleY = Math.PI - rootRnd() * (2 * Math.PI);
             sins[i] = Math.sin(angleY * 0.5);
             coss[i] = Math.cos(angleY * 0.5);
             let qx = 0;
@@ -348,7 +639,7 @@ export class GrassCameraTileRenderer extends Group {
             let qz = 0;
             let qw = Math.cos(angleY * 0.5);
 
-            const angleX = rnd() * (max - min) + min;
+            const angleX = rootRnd() * (max - min) + min;
             const sx = Math.sin(angleX * 0.5);
             const cx = Math.cos(angleX * 0.5);
             let nx = qw * sx + qx * cx;
@@ -357,7 +648,7 @@ export class GrassCameraTileRenderer extends Group {
             let nw = qw * cx - qx * sx;
             qx = nx; qy = ny; qz = nz; qw = nw;
 
-            const angleZ = rnd() * (max - min) + min;
+            const angleZ = rootRnd() * (max - min) + min;
             const sz = Math.sin(angleZ * 0.5);
             const cz = Math.cos(angleZ * 0.5);
             nx = qx * cz + qy * sz;
@@ -369,7 +660,7 @@ export class GrassCameraTileRenderer extends Group {
             orientations[i * 4 + 1] = ny * invLength;
             orientations[i * 4 + 2] = nz * invLength;
             orientations[i * 4 + 3] = nw * invLength;
-            stretches[i] = rnd();
+            stretches[i] = rootRnd();
         }
 
         geometry.setAttribute("offset", new InstancedBufferAttribute(offsets, 3));
@@ -377,7 +668,7 @@ export class GrassCameraTileRenderer extends Group {
         geometry.setAttribute("stretch", new InstancedBufferAttribute(stretches, 1));
         geometry.setAttribute("halfRootAngleSin", new InstancedBufferAttribute(sins, 1));
         geometry.setAttribute("halfRootAngleCos", new InstancedBufferAttribute(coss, 1));
-        geometry.setAttribute("rootOrder", new InstancedBufferAttribute(rootOrders, 1));
+        geometry.setAttribute("rootRank", new InstancedBufferAttribute(rootRanks, 1));
         geometry.instanceCount = count;
         return geometry;
     }
@@ -427,8 +718,11 @@ export class GrassCameraTileRenderer extends Group {
         }
 
         this._entries.forEach(entry => {
-            let visible = true;
-            if (camera && entry.geometry.boundingSphere) {
+            // A newly streamed edge exists in memory before it has grown in.
+            // Do not submit or count a zero-scale tile during that frame: besides
+            // keeping the monitors honest, this avoids a useless full instance draw.
+            let visible = entry.fade > 0.0001;
+            if (visible && camera && entry.geometry.boundingSphere) {
                 this._tmpSphere.copy(entry.geometry.boundingSphere).applyMatrix4(entry.mesh.matrixWorld);
                 visible = this._frustum.intersectsSphere(this._tmpSphere);
             }
@@ -540,10 +834,22 @@ export class GrassCameraTileRenderer extends Group {
             entry.geometry.dispose();
         });
         this._entries.length = 0;
+        this._entryByKey.clear();
         TILE_BANDS.forEach(band => {
             this._bladeGeometries[band]?.dispose();
             delete this._bladeGeometries[band];
         });
+        this._debugCapacityKey = "";
+        this._fieldLayoutKey = "";
+    }
+
+    private _removeEntry(entry: GrassTileEntry) {
+        const index = this._entries.indexOf(entry);
+        if (index >= 0) this._entries.splice(index, 1);
+        this._entryByKey.delete(entry.key);
+        entry.mesh.removeFromParent();
+        entry.geometry.dispose();
+        this._boundsKey = "";
         this._debugCapacityKey = "";
     }
 

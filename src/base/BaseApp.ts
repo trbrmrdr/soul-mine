@@ -17,6 +17,18 @@ import BaseOptions from "./BaseOptions";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass";
 import { ProjectRuntimeTools } from "./tweakpane/ProjectRuntimeTools";
 import {
+    addConfigDescriptionList,
+    addConfigFieldHelpOverlay,
+} from "./tweakpane/TweakpaneTools";
+import {
+    BASE_ASSET_PRELOAD_FIELDS,
+    BASE_ASSET_PRELOAD_INFO,
+    BASE_DEBUG_DRAW_FIELDS,
+    BASE_DEBUG_DRAW_INFO,
+    BASE_RENDER_QUALITY_FIELDS,
+    BASE_RENDER_QUALITY_INFO,
+} from "./BaseGuiMeta";
+import {
     DevelopmentCameraActor,
     DevelopmentCameraConfig,
     DevelopmentCameraController,
@@ -634,22 +646,37 @@ export class BaseApp {
             title: "DebugDraw",
             expanded: false,
         });
-        debugDrawFolder.addInput(this.options.base.debugDraw, 'line_w', { label: "line_w", min: 0.05, max: 20, step: 0.01 }).on('change', () => {
+        const debugLineWidth = debugDrawFolder.addInput(this.options.base.debugDraw, 'line_w', { label: "line_w", min: 0.05, max: 20, step: 0.01 }).on('change', () => {
             this.options.saveBase();
         });
-        debugDrawFolder.addInput(this.options.base.debugDraw, 'vec_scale', { label: "vec_scale", min: 0, max: 20, step: 0.001 }).on('change', () => {
+        const debugVectorScale = debugDrawFolder.addInput(this.options.base.debugDraw, 'vec_scale', { label: "vec_scale", min: 0, max: 20, step: 0.001 }).on('change', () => {
             this.options.saveBase();
         });
-        debugDrawFolder.addInput(this.options.base.debugDraw, 'circle_s', { label: "circle_s", min: 0.05, max: 20, step: 0.01 }).on('change', () => {
+        const debugPointSize = debugDrawFolder.addInput(this.options.base.debugDraw, 'circle_s', { label: "circle_s", min: 0.05, max: 20, step: 0.01 }).on('change', () => {
             this.options.saveBase();
         });
-        debugDrawFolder.addInput(this.options.base.debugDraw, 'show_axes', { label: "world frame" }).on('change', () => {
+        const debugWorldFrame = debugDrawFolder.addInput(this.options.base.debugDraw, 'show_axes', { label: "world frame" }).on('change', () => {
             this.syncWorldAxes();
             this.options.saveBase();
         });
-        debugDrawFolder.addInput(this.options.base.debugDraw, 'axes_size', { label: "frame size", min: 0.01, max: 10000, step: 0.01 }).on('change', () => {
+        const debugWorldFrameSize = debugDrawFolder.addInput(this.options.base.debugDraw, 'axes_size', { label: "frame size", min: 0.01, max: 10000, step: 0.01 }).on('change', () => {
             this.syncWorldAxes();
             this.options.saveBase();
+        });
+        addConfigDescriptionList({
+            folder: debugDrawFolder,
+            items: BASE_DEBUG_DRAW_INFO,
+        });
+        addConfigFieldHelpOverlay({
+            folder: debugDrawFolder,
+            title: "Параметры отладочной геометрии",
+            fields: [
+                { api: debugLineWidth, ...BASE_DEBUG_DRAW_FIELDS.line_w },
+                { api: debugVectorScale, ...BASE_DEBUG_DRAW_FIELDS.vec_scale },
+                { api: debugPointSize, ...BASE_DEBUG_DRAW_FIELDS.circle_s },
+                { api: debugWorldFrame, ...BASE_DEBUG_DRAW_FIELDS.show_axes },
+                { api: debugWorldFrameSize, ...BASE_DEBUG_DRAW_FIELDS.axes_size },
+            ],
         });
 
         const renderQualityFolder = this.baseGroup.addFolder({
@@ -663,21 +690,40 @@ export class BaseApp {
             (renderQualityFolder as any).refresh?.();
         };
         const renderQuality = this.getRenderQualityConfig();
-        renderQualityFolder.addInput(renderQuality, "pixelRatioMode", {
+        const renderPixelRatioMode = renderQualityFolder.addInput(renderQuality, "pixelRatioMode", {
             label: "pixel ratio",
             options: {
-                auto: "auto",
-                manual: "manual",
+                Автоматически: "auto",
+                Вручную: "manual",
             },
         }).on("change", saveRenderQuality);
-        renderQualityFolder.addInput(renderQuality, "maxPixelRatio", { label: "auto max", min: 0.5, max: 3, step: 0.05 }).on("change", saveRenderQuality);
-        renderQualityFolder.addInput(renderQuality, "pixelRatio", { label: "manual", min: 0.5, max: 3, step: 0.05 }).on("change", saveRenderQuality);
-        renderQualityFolder.addInput(this.options.base, 'scaleResolution', { label: 'Canvas scale', min: 0.15, max: 4.0, step: 0.01 }).on('change', saveRenderQuality);
-        renderQualityFolder.addMonitor(this._renderQualityStats, "devicePixelRatio", { label: "device DPR", format: (v: number) => v.toFixed(2) });
-        renderQualityFolder.addMonitor(this._renderQualityStats, "effectivePixelRatio", { label: "active DPR", format: (v: number) => v.toFixed(2) });
-        renderQualityFolder.addMonitor(this._renderQualityStats, "canvasScale", { label: "active scale", format: (v: number) => v.toFixed(2) });
-        renderQualityFolder.addMonitor(this._renderQualityStats, "renderWidth", { label: "render W", format: (v: number) => String(Math.round(v)) });
-        renderQualityFolder.addMonitor(this._renderQualityStats, "renderHeight", { label: "render H", format: (v: number) => String(Math.round(v)) });
+        const renderAutoMax = renderQualityFolder.addInput(renderQuality, "maxPixelRatio", { label: "auto max", min: 0.5, max: 3, step: 0.05 }).on("change", saveRenderQuality);
+        const renderManualDpr = renderQualityFolder.addInput(renderQuality, "pixelRatio", { label: "manual", min: 0.5, max: 3, step: 0.05 }).on("change", saveRenderQuality);
+        const renderCanvasScale = renderQualityFolder.addInput(this.options.base, 'scaleResolution', { label: 'Canvas scale', min: 0.15, max: 4.0, step: 0.01 }).on('change', saveRenderQuality);
+        const renderDeviceDpr = renderQualityFolder.addMonitor(this._renderQualityStats, "devicePixelRatio", { label: "device DPR", format: (v: number) => v.toFixed(2) });
+        const renderEffectiveDpr = renderQualityFolder.addMonitor(this._renderQualityStats, "effectivePixelRatio", { label: "active DPR", format: (v: number) => v.toFixed(2) });
+        const renderActiveScale = renderQualityFolder.addMonitor(this._renderQualityStats, "canvasScale", { label: "active scale", format: (v: number) => v.toFixed(2) });
+        const renderWidth = renderQualityFolder.addMonitor(this._renderQualityStats, "renderWidth", { label: "render W", format: (v: number) => String(Math.round(v)) });
+        const renderHeight = renderQualityFolder.addMonitor(this._renderQualityStats, "renderHeight", { label: "render H", format: (v: number) => String(Math.round(v)) });
+        addConfigDescriptionList({
+            folder: renderQualityFolder,
+            items: BASE_RENDER_QUALITY_INFO,
+        });
+        addConfigFieldHelpOverlay({
+            folder: renderQualityFolder,
+            title: "Параметры качества рендера",
+            fields: [
+                { api: renderPixelRatioMode, ...BASE_RENDER_QUALITY_FIELDS.pixelRatioMode },
+                { api: renderAutoMax, ...BASE_RENDER_QUALITY_FIELDS.maxPixelRatio },
+                { api: renderManualDpr, ...BASE_RENDER_QUALITY_FIELDS.pixelRatio },
+                { api: renderCanvasScale, ...BASE_RENDER_QUALITY_FIELDS.scaleResolution },
+                { api: renderDeviceDpr, ...BASE_RENDER_QUALITY_FIELDS.devicePixelRatio },
+                { api: renderEffectiveDpr, ...BASE_RENDER_QUALITY_FIELDS.effectivePixelRatio },
+                { api: renderActiveScale, ...BASE_RENDER_QUALITY_FIELDS.canvasScale },
+                { api: renderWidth, ...BASE_RENDER_QUALITY_FIELDS.renderWidth },
+                { api: renderHeight, ...BASE_RENDER_QUALITY_FIELDS.renderHeight },
+            ],
+        });
 
         const assetPreloadFolder = this.baseGroup.addFolder({
             title: "Asset preload",
@@ -689,11 +735,26 @@ export class BaseApp {
             this.options.saveBase();
             (assetPreloadFolder as any).refresh?.();
         };
-        assetPreloadFolder.addInput(assetPreload, "enabled", { label: "background" }).on("change", saveAssetPreload);
-        assetPreloadFolder.addInput(assetPreload, "mobile", { label: "mobile" }).on("change", saveAssetPreload);
-        assetPreloadFolder.addInput(assetPreload, "characters", { label: "characters" }).on("change", saveAssetPreload);
-        assetPreloadFolder.addInput(assetPreload, "creatures", { label: "creatures" }).on("change", saveAssetPreload);
-        assetPreloadFolder.addInput(assetPreload, "trees", { label: "trees" }).on("change", saveAssetPreload);
+        const preloadEnabled = assetPreloadFolder.addInput(assetPreload, "enabled", { label: "background" }).on("change", saveAssetPreload);
+        const preloadMobile = assetPreloadFolder.addInput(assetPreload, "mobile", { label: "mobile" }).on("change", saveAssetPreload);
+        const preloadCharacters = assetPreloadFolder.addInput(assetPreload, "characters", { label: "characters" }).on("change", saveAssetPreload);
+        const preloadCreatures = assetPreloadFolder.addInput(assetPreload, "creatures", { label: "creatures" }).on("change", saveAssetPreload);
+        const preloadTrees = assetPreloadFolder.addInput(assetPreload, "trees", { label: "trees" }).on("change", saveAssetPreload);
+        addConfigDescriptionList({
+            folder: assetPreloadFolder,
+            items: BASE_ASSET_PRELOAD_INFO,
+        });
+        addConfigFieldHelpOverlay({
+            folder: assetPreloadFolder,
+            title: "Параметры фоновой загрузки",
+            fields: [
+                { api: preloadEnabled, ...BASE_ASSET_PRELOAD_FIELDS.enabled },
+                { api: preloadMobile, ...BASE_ASSET_PRELOAD_FIELDS.mobile },
+                { api: preloadCharacters, ...BASE_ASSET_PRELOAD_FIELDS.characters },
+                { api: preloadCreatures, ...BASE_ASSET_PRELOAD_FIELDS.creatures },
+                { api: preloadTrees, ...BASE_ASSET_PRELOAD_FIELDS.trees },
+            ],
+        });
 
         // this.baseGroup.addInput(this.options.base, 'opacity').on('change', (ev) => {
         // 	this.options.saveBase();

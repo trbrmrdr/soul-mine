@@ -14,7 +14,7 @@ import S from "../helper/S_Cookies";
 import { Keyboard } from "./Keyboard";
 import BaseOptions from "./BaseOptions";
 import { AppParam } from "./BaseApp";
-import { addConfigResetButton } from "./tweakpane/TweakpaneTools";
+import { addConfigEnableToggle, addConfigResetButton } from "./tweakpane/TweakpaneTools";
 
 
 
@@ -98,6 +98,16 @@ class LightControl {
 
     initGui(folder: FolderApi) {
         const thisGroup = folder.addFolder({ title: this.name })
+
+        addConfigEnableToggle({
+            folder: thisGroup,
+            getEnabled: () => this.param.enabled === true,
+            setEnabled: (enabled) => {
+                this.param.enabled = enabled;
+                this.updateLight();
+            },
+            tooltip: this.name,
+        });
 
         addConfigResetButton({
             folder: thisGroup,
@@ -201,6 +211,7 @@ class LightControl {
 class Lights {
     ambLight: AmbientLight | null;
     lights: LightControl[] = [];
+    private _enabledSnapshot: boolean[] = [];
 
 
     group: Group
@@ -226,6 +237,30 @@ class Lights {
 
 
 
+    }
+
+    isEnabled() {
+        return this.lights.some((light) => light.param.enabled);
+    }
+
+    getEnableState(): "off" | "mixed" | "on" {
+        const enabledCount = this.lights.reduce((count, light) => count + (light.param.enabled ? 1 : 0), 0);
+        if (enabledCount === 0) return "off";
+        return enabledCount === this.lights.length ? "on" : "mixed";
+    }
+
+    setEnabled(enabled: boolean) {
+        if (!enabled) {
+            const active = this.lights.map((light) => light.param.enabled === true);
+            if (active.some(Boolean)) this._enabledSnapshot = active;
+            this.lights.forEach((light) => light.applyRig({ enabled: false }));
+        } else {
+            const restore = this._enabledSnapshot.length === this.lights.length
+                ? this._enabledSnapshot
+                : this.lights.map(() => true);
+            this.lights.forEach((light, index) => light.applyRig({ enabled: restore[index] === true }));
+        }
+        (this.dirLightFolder as any)?.refresh?.();
     }
 
     dirLightFolder: FolderApi
@@ -255,6 +290,17 @@ class Lights {
         //_________
         if (this.lights.length > 0) {
             this.dirLightFolder = gui.addFolder({ title: "Scene Lights (Spot)", expanded: false });
+            addConfigEnableToggle({
+                folder: this.dirLightFolder,
+                getEnabled: () => this.isEnabled(),
+                getState: () => this.getEnableState(),
+                getCount: () => ({
+                    enabled: this.lights.reduce((count, light) => count + (light.param.enabled ? 1 : 0), 0),
+                    total: this.lights.length,
+                }),
+                setEnabled: (enabled) => this.setEnabled(enabled),
+                tooltip: "Scene spot lights",
+            });
 
             const presets = this.dirLightFolder.addFolder({ title: "Light rigs", expanded: true });
             presets.addButton({ title: "Neutral three-point" }).on("click", () => {

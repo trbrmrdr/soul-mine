@@ -147,8 +147,18 @@ export class HeroCameraSpringArm {
         );
     }
 
-    updateOrbitInputSmoothing(delta: number) {
+    updateOrbitInputSmoothing(delta: number, allowSmoothing = true) {
         this.ensureAnchor();
+        if (!allowSmoothing) {
+            this._orbitAnchorYaw = this.conf.param.yaw;
+            this._orbitAnchorPitch = MathUtils.clamp(
+                this.conf.param.pitch,
+                this.confConst.pitchMin,
+                this.confConst.pitchMax,
+            );
+            this._updateOrbitInputDebug();
+            return;
+        }
         if (!this.isOrbitInputSmoothingActive()) {
             this._updateOrbitInputDebug();
             return;
@@ -238,8 +248,16 @@ export class HeroCameraSpringArm {
 
     // Zoom: wheel/pinch меняют target радиуса, фактический anchor мягко
     // догоняет его через zoom_t.
-    updateZoomRadius(delta: number) {
+    updateZoomRadius(delta: number, allowSmoothing = true) {
         this.ensureAnchor();
+        if (!allowSmoothing) {
+            this._orbitAnchorRadius = this._clampRadiusValue(
+                this._zoomAnchorRadiusTarget ?? this.conf.radius,
+            );
+            this._zoomAnchorRadiusTarget = null;
+            this._updateZoomInputDebug();
+            return;
+        }
         this._updateZoomInputDebug();
         if (this._zoomAnchorRadiusTarget == null) {
             return;

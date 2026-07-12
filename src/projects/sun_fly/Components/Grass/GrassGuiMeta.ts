@@ -41,6 +41,7 @@ export const GRASS_GUI = {
     borderBlend: "border blend",
     cameraTiles: "camera tiles",
     cameraTilesExperimental: "experimental N/M/F",
+    organicRoots: "organic roots",
     cameraTilesMidWindow: "mid window",
     nearWindow: "near window",
     farWindow: "far window",
@@ -218,6 +219,10 @@ export const GRASS_WIND_INTERNALS_INFO: ConfigDescriptionItem[] = [
 
 export const GRASS_CAMERA_TILES_INFO: ConfigDescriptionItem[] = [
     {
+        name: GRASS_GUI.organicRoots,
+        desc: "Включает canonical WorldField roots: identity задаётся field chunk x/z и root index, Density/height/LOD используют её же, а render tile служит только culling-контейнером. Off возвращает предыдущий R2 tile-wrap для безопасного A/B.",
+    },
+    {
         name: GRASS_GUI.cameraTiles,
         desc: "Включает только оптимизацию фактической камерой: из уже настроенного layout рисуются прошедшие frustum-test плитки. N/M/F без Camera Tiles показывает тот же tile-layout целиком, без смены количества и позиций.",
     },
@@ -230,8 +235,12 @@ export const GRASS_CAMERA_TILES_INFO: ConfigDescriptionItem[] = [
         desc: "Near/Mid/Far window — полная нечётная ширина квадратной зоны в базовых WorldField-чанках. Изменение окна каскадно сохраняет near <= mid <= far; фактическая ширина ограничена общим окном WorldField и отражается в zone chunks.",
     },
     {
+        name: GRASS_GUI.borderBlend,
+        desc: "В Center/Outer задаёт ширину появления добавочной плотности. С Organic Roots On отдельные blades растут через smoothstep; Off возвращает прежнюю полосу физически укороченной травы.",
+    },
+    {
         name: "instances / chunk",
-        desc: "Редактируется реальное число draw-инстансов на один чанк зоны. zone total = instances_per_chunk × zone chunks; скрытый полный Near-набор для Mid/Far не создаётся.",
+        desc: "Редактируется candidate budget на canonical WorldField-чанк зоны. Density Map CPU-компактизирует его до фактического draw total, показанного в monitors.",
     },
     {
         name: "memory safety",
@@ -239,17 +248,26 @@ export const GRASS_CAMERA_TILES_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "Near / Mid / Far",
-        desc: "Near использует 10 сегментов, Mid — 5, Far — 2. Все зоны читают первые N roots одной детерминированной low-discrepancy последовательности (tile x, tile z, root order), поэтому смена density не генерирует новый случайный рисунок. Density Map не используется.",
+        desc: "Near использует 10 сегментов, Mid — 5, Far — 2. Все зоны читают prefix одной canonical последовательности (field chunk x/z, root index): Far входит в Mid, Mid входит в Near, а Density Map только удаляет identities.",
         legend: GRASS_CAMERA_TILES_DEBUG_LEGEND,
     },
     {
         name: GRASS_GUI.transitionBlend,
-        desc: "Ширина стохастического перехода в чанках. Внутри полосы target_count плавно идёт от количества более плотной зоны к меньшему, а rootOrder < target_count выбирает отдельные целые травинки. Общая квадратная полоса больше не сплющивается по высоте.",
+        desc: "Ширина появления в чанках. Общий редкий набор остаётся полного размера, а добавочные roots получают стабильный birth threshold и отдельно растут 0→1 через smoothstep при входе в более детальную область. Общая квадратная полоса не сплющивается.",
     },
     {
-        name: "static layout / frustum",
-        desc: "Камера, time и движение поля не входят в layout key. Camera Tiles Off оставляет все tiles видимыми; On меняет только visible по фактической камере, поэтому toggle не перестраивает N/M/F layout.",
+        name: "field stream / frustum",
+        desc: "Time и движение поля не входят в layout key. Canonical chunks движутся общей фазой MorphMesh; при пересечении клетки сохраняется пересечение окна, вышедший край освобождается до allocation, а новый край плавно вырастает. Camera Tiles меняет только frustum visibility.",
     },
+];
+
+export const GRASS_DENSITY_MAP_INFO: ConfigDescriptionItem[] = [
+    { name: "enabled", desc: "До создания GPU buffers отбрасывает candidate roots по непрерывной field-space noise map. Поэтому уменьшаются реальные instances, а не только видимые fragments." },
+    { name: "scale, ch", desc: "Размер крупных пятен карты в WorldField-чанках. Большее значение создаёт более широкие поля и просветы без привязки к render-tile границам." },
+    { name: "coverage", desc: "Приблизительная доля поверхности с травой. Per chunk остаётся candidate cap; фактическое accepted total после карты видно в monitors." },
+    { name: "softness", desc: "Ширина мягкого края noise-mask. На краю stable density rank прореживает roots без резкой линии." },
+    { name: "seed", desc: "Стабильный вариант карты. Одинаковые настройки и seed всегда дают одинаковое распределение." },
+    { name: "World / Morph map", desc: "При включённом Grass D карта накладывается зелёным слоем в существующий DebugMapDock; отдельный overlay и второй WebGL context не создаются." },
 ];
 
 export const GRASS_CAMERA_TILES_MONITORS: MonitorListItem[] = [
@@ -264,6 +282,9 @@ export const GRASS_CAMERA_TILES_MONITORS: MonitorListItem[] = [
     { key: "near_instances", label: "near total", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "mid_instances", label: "mid total", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "far_instances", label: "far total", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "near_tile_range", label: "near/tile min..max" },
+    { key: "mid_tile_range", label: "mid/tile min..max" },
+    { key: "far_tile_range", label: "far/tile min..max" },
     { key: "requested_instances", label: "requested", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "budget_cap", label: "safety cap", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "budget_limited", label: "cap active" },
@@ -278,4 +299,5 @@ export const GRASS_CAMERA_TILES_MONITORS: MonitorListItem[] = [
     { key: "tiles", label: "tiles", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "visible_tiles", label: "visible tiles", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "rebuilds", label: "rebuilds", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "stream_updates", label: "field edge updates", format: (v: number) => Number(v || 0).toFixed(0) },
 ];

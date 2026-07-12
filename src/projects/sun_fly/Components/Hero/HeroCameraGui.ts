@@ -3,6 +3,7 @@ import { FolderApi } from "tweakpane";
 import {
     addConfigDebugToggle,
     addConfigDescriptionList,
+    addConfigEnableToggle,
     addConfigResetButton,
     addCustomBezierControl,
     addLabeledSectionBlade,
@@ -23,7 +24,9 @@ import {
     HERO_CAMERA_ACTOR_EXCLUSION_INFO,
     HERO_CAMERA_DEBUG_ACTOR_EXCLUSION_LEGEND,
     HERO_CAMERA_DEBUG_COLLISION_LEGEND,
+    HERO_CAMERA_DEBUG_FOCUS_SPRING_LEGEND,
     HERO_CAMERA_DEBUG_FOCUS_LEGEND,
+    HERO_CAMERA_DEBUG_OPERATOR_SPRING_LEGEND,
     HERO_CAMERA_DEBUG_RIDER_LEGEND,
     HERO_CAMERA_DEBUG_ROOT_LEGEND,
     HERO_CAMERA_DEBUG_SPRING_ARM_LEGEND,
@@ -36,10 +39,13 @@ import {
     HERO_CAMERA_FOCUS_REACTION_INFO,
     HERO_CAMERA_FOCUS_SAFETY_INFO,
     HERO_CAMERA_FOLLOW_INFO,
+    HERO_CAMERA_FOCUS_SPRING_MONITORS,
     HERO_CAMERA_JUMP_INFO,
     HERO_CAMERA_JUMP_SIGNAL_INFO,
     HERO_CAMERA_JUMP_SIGNAL_MONITORS,
     HERO_CAMERA_LEGACY_INFO,
+    HERO_CAMERA_LAB_INFO,
+    HERO_CAMERA_OPERATOR_SPRING_MONITORS,
     HERO_CAMERA_ORBIT_INPUT_INFO,
     HERO_CAMERA_AIM_INFO,
     HERO_CAMERA_RIDER_ANCHOR_INFO,
@@ -48,6 +54,7 @@ import {
     HERO_CAMERA_RIG_RIDE_INFO,
     HERO_CAMERA_ROOT_INFO,
     HERO_CAMERA_SOCKET_INFO,
+    HERO_CAMERA_SPRING_RIG_INFO,
     HERO_CAMERA_ZOOM_INPUT_INFO,
 } from "./HeroCameraGuiMeta";
 import { HERO_CAMERA_DEBUG_COLORS } from "./HeroCameraDebugColors";
@@ -59,9 +66,8 @@ const COLORS = HERO_CAMERA_DEBUG_COLORS;
 // bezier-контролы, которые нужно синкать в refresh().
 //
 // Структура групп (arcade rider camera):
-// Socket / Spring Arm / Input / Rider Frame / Focus Rail /
-// Motion Rig (Lift, Dive, Ride, Advanced Signal) /
-// Collision (Surface, Ray, Response, Debug) / Legacy Advanced.
+// Рабочий путь: Socket / Spring Arm / Input / Spring Rig / Camera Lab /
+// Collision. Rider/Focus/Motion/Legacy остаются скрытым rollback-путём.
 
 export type HeroCameraGuiHandles = {
     cameraFolder: FolderApi;
@@ -72,6 +78,7 @@ export type HeroCameraGuiHandles = {
     focusVerticalCurveControl: CustomBezierControl;
     jumpReturnCurveControl: CustomBezierControl;
     syncRadiusRange: () => void;
+    syncLegacyVisibility: () => void;
 };
 
 export function initHeroCameraGui({
@@ -80,6 +87,7 @@ export function initHeroCameraGui({
     confConst,
     zoomInputDebug,
     orbitInputDebug,
+    springRigDebug,
     focusDebug,
     jumpCameraDebug,
     jumpSignalDebug,
@@ -100,6 +108,7 @@ export function initHeroCameraGui({
     };
     zoomInputDebug: Record<string, number>;
     orbitInputDebug: Record<string, number>;
+    springRigDebug: Record<string, number>;
     focusDebug: Record<string, number>;
     jumpCameraDebug: Record<string, number>;
     jumpSignalDebug: Record<string, number>;
@@ -110,11 +119,21 @@ export function initHeroCameraGui({
     onCameraFold: () => void;
     onPresetSelect: (id: HeroCameraPresetId) => void;
 }): HeroCameraGuiHandles {
+    let syncLegacyVisibility = () => {};
     const cameraFolder = rootFolder.addFolder({
         title: "Camera",
         expanded: false
     }).on("fold", () => {
         onCameraFold();
+    });
+    addConfigEnableToggle({
+        folder: cameraFolder,
+        getEnabled: () => conf.enable === true,
+        setEnabled: (enabled) => {
+            conf.enable = enabled;
+            onCameraChange();
+        },
+        tooltip: "Hero camera",
     });
 
     cameraFolder.addInput(conf, "enable").on("change", onCameraChange);
@@ -309,6 +328,139 @@ export function initHeroCameraGui({
             { key: "pitch_error", label: "pitch_error", format: (v: number) => Number(v || 0).toFixed(3) },
         ],
         items: HERO_CAMERA_ORBIT_INPUT_INFO,
+    });
+
+    // ── Spring Rig: независимые bounded springs Focus / Operator ─────────
+    const springRigFolder = cameraFolder.addFolder({
+        title: "Spring Rig",
+        expanded: true,
+    });
+    springRigFolder.addInput(conf.spring_rig, "enable", { label: "enable" }).on("change", () => {
+        syncLegacyVisibility();
+        onCameraChange();
+    });
+    addConfigDescriptionList({
+        folder: springRigFolder,
+        expanded: false,
+        items: HERO_CAMERA_SPRING_RIG_INFO,
+    });
+
+    const focusSpringFolder = springRigFolder.addFolder({
+        title: "Focus Spring",
+        expanded: true,
+    });
+    focusSpringFolder.addInput(conf.spring_rig.focus, "radius", {
+        label: "max_lag",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    focusSpringFolder.addInput(conf.spring_rig.focus, "smooth_t", {
+        label: "smooth_t",
+        min: 0,
+        max: 1.5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    addConfigResetButton({
+        folder: focusSpringFolder,
+        target: conf.spring_rig.focus as unknown as Record<string, any>,
+        getDefaults: () => createHeroCameraConfigDefaults().spring_rig.focus as unknown as Record<string, any>,
+        tooltip: "Reset Focus Spring",
+        onReset: onCameraChange,
+    });
+    addConfigDescriptionList({
+        folder: focusSpringFolder,
+        expanded: false,
+        items: [],
+        model: springRigDebug,
+        monitors: HERO_CAMERA_FOCUS_SPRING_MONITORS,
+        lazyMonitors: true,
+    });
+    addConfigDebugToggle({
+        folder: focusSpringFolder,
+        model: conf.spring_rig.focus as unknown as Record<string, any>,
+        key: "debug",
+        title: "D",
+        tooltip: "Focus Spring target, point, lag and max-lag sphere",
+        legend: HERO_CAMERA_DEBUG_FOCUS_SPRING_LEGEND,
+        onChange: onCameraChange,
+    });
+
+    const operatorSpringFolder = springRigFolder.addFolder({
+        title: "Operator Spring",
+        expanded: true,
+    });
+    operatorSpringFolder.addInput(conf.spring_rig.operator, "radius", {
+        label: "max_lag",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    operatorSpringFolder.addInput(conf.spring_rig.operator, "smooth_t", {
+        label: "smooth_t",
+        min: 0,
+        max: 2,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    addConfigResetButton({
+        folder: operatorSpringFolder,
+        target: conf.spring_rig.operator as unknown as Record<string, any>,
+        getDefaults: () => createHeroCameraConfigDefaults().spring_rig.operator as unknown as Record<string, any>,
+        tooltip: "Reset Operator Spring",
+        onReset: onCameraChange,
+    });
+    addConfigDescriptionList({
+        folder: operatorSpringFolder,
+        expanded: false,
+        items: [],
+        model: springRigDebug,
+        monitors: HERO_CAMERA_OPERATOR_SPRING_MONITORS,
+        lazyMonitors: true,
+    });
+    addConfigDebugToggle({
+        folder: operatorSpringFolder,
+        model: conf.spring_rig.operator as unknown as Record<string, any>,
+        key: "debug",
+        title: "D",
+        tooltip: "Operator Spring target, point, lag and max-lag sphere",
+        legend: HERO_CAMERA_DEBUG_OPERATOR_SPRING_LEGEND,
+        onChange: onCameraChange,
+    });
+
+    const cameraLabFolder = springRigFolder.addFolder({
+        title: "Camera Lab",
+        expanded: true,
+    });
+    cameraLabFolder.addInput(conf.camera_lab, "enable", { label: "enable" }).on("change", onCameraChange);
+    addLabeledSectionBlade({
+        folder: cameraLabFolder,
+        title: "Base",
+        accent: COLORS.springRig.focusPoint,
+        tooltip: "Ручной input и две базовые пружины",
+    });
+    cameraLabFolder.addInput(conf.camera_lab, "input_smoothing", { label: "input" }).on("change", onCameraChange);
+    cameraLabFolder.addInput(conf.camera_lab, "focus_spring", { label: "focus" }).on("change", onCameraChange);
+    cameraLabFolder.addInput(conf.camera_lab, "operator_spring", { label: "operator" }).on("change", onCameraChange);
+    addLabeledSectionBlade({
+        folder: cameraLabFolder,
+        title: "Effects / Safety",
+        accent: COLORS.collision.groundClamp,
+        tooltip: "Добавочные реакции включаются по одной после Base",
+    });
+    cameraLabFolder.addInput(conf.camera_lab, "controlled_motion", { label: "controlled" }).on("change", onCameraChange);
+    cameraLabFolder.addInput(conf.camera_lab, "external_motion", { label: "external" }).on("change", onCameraChange);
+    cameraLabFolder.addInput(conf.camera_lab, "collision", { label: "collision" }).on("change", onCameraChange);
+    addConfigResetButton({
+        folder: cameraLabFolder,
+        target: conf.camera_lab as unknown as Record<string, any>,
+        getDefaults: () => createHeroCameraConfigDefaults().camera_lab as unknown as Record<string, any>,
+        tooltip: "Reset Camera Lab",
+        onReset: onCameraChange,
+    });
+    addConfigDescriptionList({
+        folder: cameraLabFolder,
+        expanded: false,
+        items: HERO_CAMERA_LAB_INFO,
     });
 
     // ── Rider Composition: Dead / Soft / Hard zones ──────────────────────
@@ -697,7 +849,7 @@ export function initHeroCameraGui({
     });
     cameraCollisionFolder.addInput(conf.collision, "enable", { label: "enable" }).on("change", onCameraChange);
     cameraCollisionFolder.addInput(conf.collision, "strategy", {
-        label: "strategy",
+        label: "legacy_strategy",
         options: {
             RIDER_HYBRID: "RIDER_HYBRID",
             PULL_IN: "PULL_IN",
@@ -1089,6 +1241,16 @@ export function initHeroCameraGui({
         step: 0.001,
     }).on("change", onCameraChange);
 
+    syncLegacyVisibility = () => {
+        const hidden = conf.spring_rig.enable === true;
+        riderFolder.hidden = hidden;
+        aimFolder.hidden = hidden;
+        focusFolder.hidden = hidden;
+        rigFolder.hidden = hidden;
+        legacyFolder.hidden = hidden;
+    };
+    syncLegacyVisibility();
+
     return {
         cameraFolder,
         followFolder: springArmFolder,
@@ -1097,6 +1259,7 @@ export function initHeroCameraGui({
         riderSoftCurveControl,
         focusVerticalCurveControl,
         jumpReturnCurveControl,
+        syncLegacyVisibility,
         syncRadiusRange: () => {
             radiusRangeModel.limits.min = conf.radius_min;
             radiusRangeModel.limits.max = conf.radius_max;

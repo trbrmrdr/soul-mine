@@ -35,6 +35,16 @@ export const HERO_CAMERA_DEBUG_COLORS = {
         minPoint: "#8c6b52",
         actorExclusion: "#ff4fd8",
     },
+    springRig: {
+        focusTarget: "#ff4fa3",
+        focusPoint: "#45ff86",
+        focusVolume: "#ff4fa3",
+        focusLink: "#a7ffbd",
+        operatorTarget: "#ffb547",
+        operatorPoint: "#45c7ff",
+        operatorVolume: "#45c7ff",
+        operatorLink: "#fff2a6",
+    },
     collision: {
         groundClamp: "#ff8a2b",
         groundIdle: "#8c6b52",
@@ -53,4 +63,3 @@ export const HERO_CAMERA_DEBUG_COLORS = {
         up: "#3afc78",
     },
 } as const;
-

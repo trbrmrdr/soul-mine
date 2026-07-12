@@ -41,6 +41,8 @@ import { SunFlyXRBridge, SunFlyXRFrameInput } from './XR/SunFlyXRBridge';
 import { PostEffectsController } from '../../base/Effects/PostEffectsController';
 import { linkTweakpaneFolders } from '../../base/tweakpane/TweakpaneTools';
 import { DebugMapDock } from './Components/DebugMap/DebugMapDock';
+import { SunFlyFeatureRegistry } from './Components/QuickControls/SunFlyFeatureRegistry';
+import { SunFlyQuickControls } from './Components/QuickControls/SunFlyQuickControls';
 
 
 export default class SunFlyApp extends BaseApp {
@@ -54,6 +56,8 @@ export default class SunFlyApp extends BaseApp {
 	private _cloudComposerScale: number | null = null;
 	private _postEffects: PostEffectsController | null = null;
 	private readonly debugMapDock: DebugMapDock;
+	private _featureRegistry: SunFlyFeatureRegistry | null = null;
+	private _quickControls: SunFlyQuickControls | null = null;
 
 	_make_object = () => {
 		this.worldField = new WorldField();
@@ -147,15 +151,26 @@ export default class SunFlyApp extends BaseApp {
 			this.grass && this.mainGroup.add(this.grass.initWeed(mainChunkSize));
 			this.worldVisualLab && this.mainGroup.add(this.worldVisualLab);
 
-		} catch (ex) {
+			} catch (ex) {
 			console.log(ex);
 			const errorText = String(ex);
 			if (/out of memory|allocation|gl_out_of_memory/i.test(errorText)) {
 				const fallback = applyLowMemoryWorldFallback();
 				throw new Error(`${errorText} \n low memory fallback: ${fallback.reason}`);
 			}
-			throw ex;
-		}
+				throw ex;
+			}
+			this._featureRegistry = new SunFlyFeatureRegistry({
+				hero: () => this.hero,
+				lights: () => this.lights ?? null,
+				spirit: () => this.heroSpirit,
+				skyBox: () => this.skyBox,
+				cloudField: () => this.cloudField,
+				morphMesh: () => this.morph_mesh,
+				grass: () => this.grass,
+				effects: () => this._postEffects,
+			});
+			this._quickControls = new SunFlyQuickControls(this._featureRegistry);
 
 
 
@@ -300,15 +315,22 @@ export default class SunFlyApp extends BaseApp {
 		if (!this.composer || !this._spiritPostPass) return;
 		const passes = this.composer.passes;
 		const currentIndex = passes.indexOf(this._spiritPostPass);
-		if (currentIndex >= 0) passes.splice(currentIndex, 1);
 		const cloudIndex = this._cloudScreenPass ? passes.indexOf(this._cloudScreenPass) : -1;
 		const renderIndex = passes.indexOf(this.randerPass);
 		const insertAfter = cloudIndex >= 0 ? cloudIndex : renderIndex;
-		if (insertAfter >= 0) {
-			passes.splice(insertAfter + 1, 0, this._spiritPostPass);
-		} else {
-			this.addPostProcessingPass(this._spiritPostPass);
+		if (insertAfter < 0) {
+			if (currentIndex < 0) this.addPostProcessingPass(this._spiritPostPass);
+			return;
 		}
+
+		const desiredIndex = insertAfter + 1;
+		if (currentIndex === desiredIndex) return;
+		if (currentIndex >= 0) passes.splice(currentIndex, 1);
+
+		const nextCloudIndex = this._cloudScreenPass ? passes.indexOf(this._cloudScreenPass) : -1;
+		const nextRenderIndex = passes.indexOf(this.randerPass);
+		const nextInsertAfter = nextCloudIndex >= 0 ? nextCloudIndex : nextRenderIndex;
+		this.composer.insertPass(this._spiritPostPass, nextInsertAfter + 1);
 	}
 
 	private _removeSpiritPostPass() {
@@ -397,6 +419,7 @@ export default class SunFlyApp extends BaseApp {
 
 		const pass = this._ensureCloudScreenPass();
 		if (!pass) return;
+		pass.setSkyBoxEmissionComposition(this.skyBox?.usesEmissionBackgroundComposition === true);
 		pass.setDebugMapRect(this.debugMapDock.getCloudMapRect(this.webGLRenderer.domElement));
 		this._syncCloudComposerSizePolicy();
 		pass.syncCamera(camera);
@@ -459,8 +482,12 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	override dispose() {
-			this._syncXrHeroCameraMode(false);
-			this._removeSpiritPostPass();
+				this._syncXrHeroCameraMode(false);
+				this._quickControls?.dispose();
+				this._quickControls = null;
+				this._featureRegistry?.dispose();
+				this._featureRegistry = null;
+				this._removeSpiritPostPass();
 			this._postEffects?.dispose();
 			this._postEffects = null;
 			if (this._cloudScreenPass) {
@@ -513,6 +540,20 @@ export default class SunFlyApp extends BaseApp {
 		this.heroSpirit?.initGUI()
 		this.skyBox?.initGUI()
 		this.cloudField?.initGUI()
+		const skyBoxFolder = this.skyBox?.guiFolder ?? null;
+		const cloudFolder = this.cloudField?.guiFolder ?? null;
+		const cloudSkyFolder = this.cloudField?.skyGuiFolder ?? null;
+		const cloudNightFolder = this.cloudField?.nightSkyGuiFolder ?? null;
+		if (skyBoxFolder && cloudFolder && cloudSkyFolder && cloudNightFolder) {
+			linkTweakpaneFolders({
+				canonical: skyBoxFolder,
+				mirror: cloudNightFolder,
+				mirrorAncestors: [cloudFolder, cloudSkyFolder],
+				accent: "#6ee7ff",
+				canonicalTooltip: "Open CloudField night sky and alternative stars",
+				mirrorTooltip: "Open SkyBox star renderer",
+			});
+		}
 
 		//###########################
 
@@ -521,12 +562,12 @@ export default class SunFlyApp extends BaseApp {
 		const morphEnvironmentFolder = this.morph_mesh?.environmentGuiFolder ?? null;
 		const morphSunFolder = this.morph_mesh?.environmentSunGuiFolder ?? null;
 		const cloudSkyTimeFolder = this.cloudField?.skyTimeGuiFolder ?? null;
-		if (morphFolder && morphEnvironmentFolder && morphSunFolder && cloudSkyTimeFolder && this.cloudField?.guiFolder) {
+		if (morphFolder && morphEnvironmentFolder && morphSunFolder && cloudSkyTimeFolder && cloudFolder) {
 			linkTweakpaneFolders({
 				canonical: morphSunFolder,
 				canonicalAncestors: [morphFolder, morphEnvironmentFolder],
 				mirror: cloudSkyTimeFolder,
-				mirrorAncestors: [this.cloudField.guiFolder],
+				mirrorAncestors: [cloudFolder],
 				accent: "#f4b860",
 				canonicalTooltip: "Open CloudField sky timeline",
 				mirrorTooltip: "Open MorphMesh real sun and shadows",
@@ -804,10 +845,11 @@ export default class SunFlyApp extends BaseApp {
 		// фактическую frame camera (обычный gameplay/XR режим).
 		const optimizationCamera = debugPreviewCamera ?? frameCamera;
 
-		this.skyBox?.update(frameDelta, this.hero, frameCamera, this.morph_mesh);
-
 		this.cloudField?.applyMorphEnvironment(this.morph_mesh?.config.environment ?? null);
+		this.cloudField?.setExternalStarsActive(this.skyBox?.ownsStarField === true);
 		this.cloudField?.update(frameDelta, this.hero?.posHero ?? null);
+		this.skyBox?.setNightFactor(this.cloudField?.getSkyNightFactor() ?? 1);
+		this.skyBox?.update(frameDelta, this.hero, frameCamera, this.morph_mesh);
 		if (this.morph_mesh && this.cloudField) {
 			const cloudSun = this.cloudField.getSunRuntime(this._cloudSunDirection);
 			this.morph_mesh.setCloudSunRuntime(cloudSun.direction, cloudSun.dayFactor);
@@ -819,6 +861,7 @@ export default class SunFlyApp extends BaseApp {
 				frameDelta,
 				this.worldField,
 				this.morph_mesh,
+				this.grass,
 				this.hero?.posHero ?? null,
 				this.hero?.getSkyMotionVelocity?.() ?? null,
 				optimizationCamera,

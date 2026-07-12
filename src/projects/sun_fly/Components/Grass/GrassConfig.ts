@@ -39,11 +39,19 @@ export type GrassWindGlowConfig = {
 export type GrassCameraTilesConfig = {
     enabled: boolean;
     experimental_enabled: boolean;
+    organic_roots_enabled: boolean;
     mid_ch_size: number;
     near_per_chunk: number;
     mid_per_chunk: number;
     far_per_chunk: number;
     transition_blend_ch: number;
+    density_map: {
+        enabled: boolean;
+        scale_ch: number;
+        coverage: number;
+        softness: number;
+        seed: number;
+    };
     debug: {
         enabled: boolean;
     };
@@ -108,11 +116,19 @@ const DEFAULT_WIND_GLOW: GrassWindGlowConfig = {
 const DEFAULT_CAMERA_TILES: GrassCameraTilesConfig = {
     enabled: false,
     experimental_enabled: false,
+    organic_roots_enabled: true,
     mid_ch_size: 1,
     near_per_chunk: -1,
     mid_per_chunk: -1,
     far_per_chunk: -1,
     transition_blend_ch: -1,
+    density_map: {
+        enabled: true,
+        scale_ch: 4,
+        coverage: 0.68,
+        softness: 0.18,
+        seed: 37,
+    },
     debug: {
         enabled: false,
     },
@@ -248,6 +264,7 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
         )
         : Math.max(centerWindow, Math.min(tree.ch_size, requestedMidWindow));
     const cameraTilesDebugRaw = asRecord(cameraTilesRaw.debug);
+    const densityMapRaw = asRecord(cameraTilesRaw.density_map);
     const nearChunks = Math.max(1, centerWindow * centerWindow);
     const outerChunks = Math.max(0, tree.ch_size * tree.ch_size - nearChunks);
     const legacyNearPerChunk = tree.prt_grass / nearChunks;
@@ -275,6 +292,9 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
         // Layout и camera-culling включаются независимо. Camera Tiles может
         // оптимизировать и Center/Outer, и N/M/F.
         experimental_enabled: cameraTilesRaw.experimental_enabled === true,
+        // Новый глобальный sampler включён по умолчанию, но старый R2 остаётся
+        // доступным явным fallback для визуального A/B и безопасного отката.
+        organic_roots_enabled: cameraTilesRaw.organic_roots_enabled !== false,
         mid_ch_size: midWindow,
         near_per_chunk: fittedBudget.nearPerChunk,
         mid_per_chunk: fittedBudget.midPerChunk,
@@ -289,6 +309,17 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
                     : legacyBlendChunks,
             ),
         ),
+        density_map: {
+            enabled: densityMapRaw.enabled !== false,
+            scale_ch: Math.max(0.25, Math.min(32, Number(densityMapRaw.scale_ch) || DEFAULT_CAMERA_TILES.density_map.scale_ch)),
+            coverage: Math.max(0, Math.min(1, Number.isFinite(Number(densityMapRaw.coverage)) ? Number(densityMapRaw.coverage) : DEFAULT_CAMERA_TILES.density_map.coverage)),
+            softness: Math.max(0.01, Math.min(0.5, Number(densityMapRaw.softness) || DEFAULT_CAMERA_TILES.density_map.softness)),
+            seed: Math.max(0, Math.min(9999, Math.round(
+                Number.isFinite(Number(densityMapRaw.seed))
+                    ? Number(densityMapRaw.seed)
+                    : DEFAULT_CAMERA_TILES.density_map.seed,
+            ))),
+        },
         debug: {
             enabled: cameraTilesDebugRaw.enabled === true,
         },

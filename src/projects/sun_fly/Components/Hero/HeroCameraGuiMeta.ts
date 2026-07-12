@@ -23,6 +23,20 @@ export const HERO_CAMERA_DEBUG_SPRING_ARM_LEGEND: DebugLegendItem[] = [
     { id: "spring_radius_max", label: "Max radius", description: "Внешняя граница пользовательского zoom.", color: COLORS.springArm.maxRadius, shape: "volume" },
 ];
 
+export const HERO_CAMERA_DEBUG_FOCUS_SPRING_LEGEND: DebugLegendItem[] = [
+    { id: "focus_spring_target", label: "Target", description: "Сырой socket персонажа — центр допустимой сферы.", color: COLORS.springRig.focusTarget, shape: "point" },
+    { id: "focus_spring_point", label: "Focus", description: "Текущая пружинная точка взгляда.", color: COLORS.springRig.focusPoint, shape: "point" },
+    { id: "focus_spring_volume", label: "Max lag", description: "Максимальное отставание focus; персонажа не ограничивает.", color: COLORS.springRig.focusVolume, shape: "volume" },
+    { id: "focus_spring_link", label: "Lag", description: "Текущая ошибка пружины target → focus.", color: COLORS.springRig.focusLink, shape: "line" },
+];
+
+export const HERO_CAMERA_DEBUG_OPERATOR_SPRING_LEGEND: DebugLegendItem[] = [
+    { id: "operator_spring_target", label: "Target", description: "Свободный endpoint Spring Arm до пружины и collision.", color: COLORS.springRig.operatorTarget, shape: "point" },
+    { id: "operator_spring_point", label: "Operator", description: "Текущая пружинная позиция оператора.", color: COLORS.springRig.operatorPoint, shape: "point" },
+    { id: "operator_spring_volume", label: "Max lag", description: "Максимальное отставание оператора от свободного endpoint.", color: COLORS.springRig.operatorVolume, shape: "volume" },
+    { id: "operator_spring_link", label: "Lag", description: "Текущая ошибка пружины target → operator.", color: COLORS.springRig.operatorLink, shape: "line" },
+];
+
 export const HERO_CAMERA_DEBUG_ACTOR_EXCLUSION_LEGEND: DebugLegendItem[] = [
     { id: "actor_exclusion", label: "Actor volume", description: "Эллипсоид модели, закрытый только для endpoint камеры.", color: COLORS.springArm.actorExclusion, shape: "volume" },
 ];
@@ -68,7 +82,7 @@ export const HERO_CAMERA_ROOT_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "preset",
-        desc: "Per-character пресет подвеса (small bird / big dragon / ship): заполняет socket, радиусы, rider anchor, camera lag, каналы Motion Rig и collision margin в текущем конфиге. Сохраняется как обычный character-scoped confCamera; custom — текущее ручное состояние.",
+        desc: "Per-character пресет базового подвеса (small bird / big dragon / ship). Spring Rig настраивается отдельно; custom означает текущее ручное состояние.",
     },
     {
         name: "D",
@@ -80,7 +94,53 @@ export const HERO_CAMERA_ROOT_INFO: ConfigDescriptionItem[] = [
 export const HERO_CAMERA_SOCKET_INFO: ConfigDescriptionItem[] = [
     {
         name: "focus_offset",
-        desc: "Socket: статическое смещение сырой точки подвеса относительно позиции героя (высота/сдвиг под конкретную модель). rawBirdSocket = hero.pos + focus_offset; дальше цепочка Rider Frame → Spring Arm.",
+        desc: "Локальный socket у спины/головы модели. XZ вращается устойчивым poseYaw; visual pitch/roll анимации не раскачивают точку. От socket независимо строятся Focus target и Operator target.",
+    },
+];
+
+export const HERO_CAMERA_SPRING_RIG_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enable",
+        desc: "Новый основной pipeline: две независимые критически затухающие пружины для Focus и Operator. Старые Rider Composition, Aim, Focus Rail и Motion Rig остаются rollback-слоями и скрываются из рабочего GUI.",
+    },
+    {
+        name: "radius",
+        desc: "Радиус — только максимальная ошибка конкретной пружины. Это не Dead Zone и не коллайдер персонажа: target двигается всегда, а птица никогда не ограничивается камерой.",
+    },
+    {
+        name: "smooth_t",
+        desc: "Характерное время критически затухающего возврата. Focus обычно быстрее Operator, чтобы птица оставалась в кадре, а позиция камеры сохраняла вес.",
+    },
+];
+
+export const HERO_CAMERA_FOCUS_SPRING_MONITORS: MonitorListItem[] = [
+    { key: "focus_target_step", label: "target_step", format: (v: number) => Number(v || 0).toFixed(4) },
+    { key: "focus_lag", label: "lag", view: "graph", min: 0, max: 0.15 },
+    { key: "focus_radius_k", label: "radius_k", view: "graph", min: 0, max: 1 },
+    { key: "focus_speed", label: "spring_v", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "focus_constrained", label: "limit", view: "graph", min: 0, max: 1 },
+];
+
+export const HERO_CAMERA_OPERATOR_SPRING_MONITORS: MonitorListItem[] = [
+    { key: "operator_target_step", label: "target_step", format: (v: number) => Number(v || 0).toFixed(4) },
+    { key: "operator_lag", label: "lag", view: "graph", min: 0, max: 0.3 },
+    { key: "operator_radius_k", label: "radius_k", view: "graph", min: 0, max: 1 },
+    { key: "operator_speed", label: "spring_v", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "operator_constrained", label: "limit", view: "graph", min: 0, max: 1 },
+];
+
+export const HERO_CAMERA_LAB_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enable",
+        desc: "Изолирует стадии камеры для настройки. Выключенный слой не сохраняет скрытую скорость: его runtime-state синхронизируется со входом, поэтому повторное включение не даёт скачка.",
+    },
+    {
+        name: "input / focus / operator",
+        desc: "Базовая цепочка теста: сглаживание ручного ввода → Focus Spring → Operator Spring. Сначала настраиваются эти три слоя без художественных реакций.",
+    },
+    {
+        name: "controlled / external / collision",
+        desc: "Controlled включает Lift/Dive от команд героя, External — Ride от внешнего поля, Collision — последний safety post-process. Они включаются по одному после проверки базовых пружин.",
     },
 ];
 
@@ -197,7 +257,7 @@ export const HERO_CAMERA_FOLLOW_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "radius_min / radius_max",
-        desc: "Интервал пользовательского zoom. RIDER_HYBRID сохраняет дистанцию при возможности и не сокращает плечо ниже radius_min; Actor Exclusion проверяется отдельно.",
+        desc: "Интервал пользовательского zoom до collision. Actor Exclusion отдельно запрещает endpoint камеры внутри модели.",
         legend: HERO_CAMERA_DEBUG_SPRING_ARM_LEGEND,
     },
     {
@@ -456,7 +516,7 @@ export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "strategy",
-        desc: "RIDER_HYBRID сначала сохраняет дистанцию и поднимает камеру по орбите, затем сокращает плечо до radius_min. PULL_IN и LEGACY_LIFT оставлены для сравнения/rollback.",
+        desc: "При активном Spring Rig основной путь всегда использует PULL_IN после Operator Spring. Этот selector выбирает стратегию только для rollback-пути при выключенном Spring Rig.",
     },
     {
         name: "surface_enable",

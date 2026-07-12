@@ -3,7 +3,13 @@ import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer
 import { Pass } from "three/examples/jsm/postprocessing/Pass";
 import { FolderApi } from "tweakpane";
 
-import { addConfigDescriptionList, addConfigResetButton } from "../tweakpane/TweakpaneTools";
+import {
+    addConfigDescriptionList,
+    addConfigEnableToggle,
+    addConfigResetButton,
+    syncConfigEnableToggles,
+    type ConfigEnableState,
+} from "../tweakpane/TweakpaneTools";
 import { EffectPass as AquaPass } from "./AquaEffect/EffectPass";
 import { addAquaGui } from "./AquaEffect/AquaGui";
 import { addBloomGui } from "./Bloom/BloomGui";
@@ -45,6 +51,7 @@ export class PostEffectsController {
     private _composer: EffectComposer | null = null;
     private _attached = false;
     private _guiInitialized = false;
+    private _enableRestoreSnapshot: Array<keyof PostEffectsConfig> = [];
 
     constructor(scene: Scene, getCamera: () => Camera, private readonly _options: EffectsOptions) {
         const stored = this._options.Get(POST_EFFECTS_STORAGE_KEY, null) as Partial<PostEffectsConfig> | null;
@@ -89,12 +96,33 @@ export class PostEffectsController {
         const folder = parent ?? this._options.gui.addFolder({ title: "Effects", expanded: false });
         const changed = () => this.saveAndSync();
 
-        addBloomGui(folder, this.config.bloom, this.bloomPass.runtime, changed);
-        addPencilGui(folder, this.config.pencil, this.pencilPass.runtime, changed);
-        addAquaGui(folder, this.config.aqua, this.aquaPass.runtime, changed);
-        addStreakGui({ parent: folder, config: this.config.streak, runtime: this.streakPass.runtime, onChange: changed });
-        addRecolorGui({ parent: folder, config: this.config.recolor, runtime: this.recolorPass.runtime, onChange: changed });
-        addGlitchGui({ parent: folder, config: this.config.glitch, runtime: this.glitchPass.runtime, onChange: changed });
+        const effectFolders = [
+            [addBloomGui(folder, this.config.bloom, this.bloomPass.runtime, changed), this.config.bloom, "Bloom"],
+            [addPencilGui(folder, this.config.pencil, this.pencilPass.runtime, changed), this.config.pencil, "Pencil"],
+            [addAquaGui(folder, this.config.aqua, this.aquaPass.runtime, changed), this.config.aqua, "Aqua"],
+            [addStreakGui({ parent: folder, config: this.config.streak, runtime: this.streakPass.runtime, onChange: changed }), this.config.streak, "Streak"],
+            [addRecolorGui({ parent: folder, config: this.config.recolor, runtime: this.recolorPass.runtime, onChange: changed }), this.config.recolor, "Recolor"],
+            [addGlitchGui({ parent: folder, config: this.config.glitch, runtime: this.glitchPass.runtime, onChange: changed }), this.config.glitch, "Glitch"],
+        ] as const;
+        effectFolders.forEach(([effectFolder, config, name]) => {
+            addConfigEnableToggle({
+                folder: effectFolder,
+                getEnabled: () => config.enabled === true,
+                setEnabled: (enabled) => {
+                    config.enabled = enabled;
+                    changed();
+                },
+                tooltip: `${name} effect`,
+            });
+        });
+        addConfigEnableToggle({
+            folder,
+            getEnabled: () => this.getEnableState() !== "off",
+            getState: () => this.getEnableState(),
+            getCount: () => this.getEnableCount(),
+            setEnabled: (enabled) => this.setEnabled(enabled),
+            tooltip: "Post effects",
+        });
 
         addConfigDescriptionList({ folder, items: POST_EFFECTS_INFO });
         addConfigResetButton({
@@ -110,6 +138,37 @@ export class PostEffectsController {
         normalizePostEffectsConfigInPlace(this.config);
         this._options.Set(POST_EFFECTS_STORAGE_KEY, this.config);
         this._syncPasses();
+        syncConfigEnableToggles();
+    }
+
+    getEnableState(): ConfigEnableState {
+        const configs = this._effectConfigs();
+        const enabledCount = configs.reduce((count, config) => count + (config.enabled ? 1 : 0), 0);
+        if (enabledCount === 0) return "off";
+        return enabledCount === configs.length ? "on" : "mixed";
+    }
+
+    getEnableCount() {
+        const configs = this._effectConfigs();
+        return {
+            enabled: configs.reduce((count, config) => count + (config.enabled ? 1 : 0), 0),
+            total: configs.length,
+        };
+    }
+
+    setEnabled(enabled: boolean) {
+        const names = this._effectNames();
+        if (!enabled) {
+            const active = names.filter((name) => this.config[name].enabled === true);
+            if (active.length > 0) this._enableRestoreSnapshot = active;
+            names.forEach((name) => { this.config[name].enabled = false; });
+        } else {
+            const restore = this._enableRestoreSnapshot.length > 0
+                ? this._enableRestoreSnapshot
+                : names;
+            restore.forEach((name) => { this.config[name].enabled = true; });
+        }
+        this.saveAndSync();
     }
 
     detach() {
@@ -133,6 +192,14 @@ export class PostEffectsController {
             this.recolorPass,
             this.glitchPass,
         ];
+    }
+
+    private _effectNames(): Array<keyof PostEffectsConfig> {
+        return ["bloom", "pencil", "aqua", "streak", "recolor", "glitch"];
+    }
+
+    private _effectConfigs() {
+        return this._effectNames().map((name) => this.config[name]);
     }
 
     private _syncPasses() {

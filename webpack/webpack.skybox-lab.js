@@ -7,6 +7,14 @@ const isRelease = process.env.RELEASE === 'true';
 const sunFlyRoot = path.resolve(__dirname, './../src/projects/sun_fly');
 const labRoot = path.resolve(sunFlyRoot, './Labs/SkyBoxLab');
 const publicRoot = path.join(__dirname, './../public');
+const generatedBundleIgnores = [
+    path.join(publicRoot, '*.js'),
+    path.join(publicRoot, '*.js.map'),
+    path.join(publicRoot, 'labs/**/*.js'),
+    path.join(publicRoot, 'labs/**/*.js.map'),
+    path.join(publicRoot, 'projects/**/*.js'),
+    path.join(publicRoot, 'projects/**/*.js.map'),
+];
 const replaceSunFlyModule = (moduleName, replacementPath) => new webpack.NormalModuleReplacementPlugin(
     new RegExp(`(^|/)${moduleName}$`),
     (resource) => {
@@ -36,8 +44,7 @@ const config = merge(common, {
             directory: publicRoot,
             watch: {
                 ignored: [
-                    path.join(publicRoot, 'bundle.js'),
-                    path.join(publicRoot, 'bundle.js.map'),
+                    ...generatedBundleIgnores,
                     path.join(publicRoot, 'assets_gen/**'),
                 ],
             },
@@ -57,7 +64,7 @@ const config = merge(common, {
             path.resolve(sunFlyRoot, './Components/Grass/**'),
             path.resolve(sunFlyRoot, './Components/CloudField/**'),
             path.resolve(sunFlyRoot, './Physics/**'),
-            path.join(publicRoot, 'bundle.*'),
+            ...generatedBundleIgnores,
             path.join(publicRoot, 'assets_gen/**'),
         ],
     },

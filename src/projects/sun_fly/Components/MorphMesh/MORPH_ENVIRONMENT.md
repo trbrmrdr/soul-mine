@@ -12,11 +12,29 @@
   `WorldField`, а уже затем читается героем, MorphMesh, травой и debug.
 - `material.source = environment` лениво загружает три PBR-слоя выбранной темы.
   Доступны пять temperate и три desert темы; переключение темы пересоздаёт только материалы поверхности;
-  настройка tiling/blend меняет uniforms.
+  настройка tiling/blend меняет uniforms. `global texture scale` пропорционально
+  масштабирует Ground/Transition/Rock и macro-patch; базовые размеры слоёв
+  задаются в физических метрах. UV материала движутся вместе с world flow через
+  отдельную непрерывную фазу. Дискретный offset окна height-map в них не
+  используется, поэтому recycle чанка не создаёт скачка или шва.
+- Общий `Morph Mesh > opacity` управляет и legacy, и Environment PBR. Для
+  прозрачного PBR depth-only маска отключается, иначе она визуально перекрывала
+  небо и создавала впечатление, что alpha не применяется. Environment использует
+  отдельный alpha-uniform и при editor fade ограничивает HDR radiance перед
+  смешиванием: яркое солнце больше не превращает малую alpha в белую дымку на
+  чёрном SkyBox; CloudField продолжает композититься за поверхностью.
+- PBR-грунт не наследует legacy metalness. Как в локальном SeedThree terrain,
+  `metalness = 0`, а `roughness floor` по умолчанию равен `0.88`; roughness-map
+  добавляет вариацию, но не делает землю полированной.
 - `scatter.enabled` добавляет инстансированные камни, desert shrubs и temperate
   ground cover. Распределение детерминировано seed и chunk coordinates, фильтруется
-  по уклону и имеет отдельные near/mid radius и density. Растительные карточки
-  используют тот же Morph wind.
+  по уклону и имеет отдельные near/mid/preload radius и density. Mid/preload
+  переиспользуют один заранее подготовленный chunk record; границы LOD проходят
+  через shrink + dither fade без пустого кадра. Растительные карточки используют
+  тот же Morph wind.
+- `scale` калибрует окружение относительно птицы: по умолчанию одна единица мира
+  равна 0.1 м (длина колибри). Опциональная 10-сантиметровая линейка отображается
+  рядом с героем; общий object scale не меняет размер самого MorphMesh.
 - `wind.enabled` может временно передать единые direction/speed/strength траве и
   direction/speed облакам. При выключении Grass снова читает собственный preset,
   а CloudField восстанавливает значения, активные до синхронизации.
@@ -26,10 +44,12 @@
   состояние `renderer.shadowMap`. Поверхность и opt-in scatter подключены к теням;
   у scatter cast shadows имеет отдельный выключенный по умолчанию флаг.
 - Настройки сохраняются внутри `morphMesh_config.environment` со
-`schema_version: 2`. Конфиги Grass и CloudField не перезаписываются синхронизацией.
+`schema_version: 3`. Конфиги Grass и CloudField не перезаписываются синхронизацией.
 
-Готовые `Temperate balanced` и `Desert balanced` включают terrain, PBR material,
-wind sync и sun, но оставляют shadow map выключенной. `Legacy / all off` одним
+Готовые `Temperate balanced` и `Desert balanced` атомарно включают terrain, PBR
+material, соответствующий biome scatter, wind sync и sun, но оставляют shadow map выключенной. Корневой
+`Environment > enable` также сразу активирует текущий полный стиль без
+дополнительного нажатия Template. `Legacy / all off` одним
 действием возвращает полностью совместимый режим.
 
 ## Производительность
@@ -40,8 +60,9 @@ wind sync и sun, но оставляют shadow map выключенной. `Le
   освобождаются из GPU-кеша; повторная активация загружает нужный biome заново.
 - Terrain material использует существующие Near/Mid/Far sectors и одну группу
   общих WorldField uniforms; отдельный streaming-runtime не создаётся.
-- Scatter выключен по умолчанию, строит точные `InstancedMesh` только для активных
-  чанков в своём LOD radius и пересобирается лишь при смене chunk revision/config.
+- Scatter выключен вместе с Environment по умолчанию. После активации persistent
+  pool строит `InstancedMesh` только для активных Near/Mid и невидимого preload
+  кольца; при движении карты общие texture/material/geometry не освобождаются.
 - Shadow map по умолчанию выключена. Размер и радиус задаются явно в GUI.
 - Изменение height-параметров пересобирает chunk-data по state key; обычный кадр
   переиспользует чанки и surface texture.

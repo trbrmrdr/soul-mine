@@ -6,8 +6,8 @@ export const SKY_LAYERS_LAB_INFO: ConfigDescriptionItem[] = [
         desc: "Копирует localStorage этого lab. Конфиг CloudField остается в production-схеме cloud_field_config_v2, но живет в отдельном namespace lab.",
     },
     {
-        name: "Cloud field",
-        desc: "Основной объект неба: production CloudField + CloudScreenPass. Здесь проверяется chunk/window логика и тяжелый shader screen pass без сферического skybox.",
+        name: "SkyBox / CloudField",
+        desc: "Интеграционная сцена использует production SkyBox, CloudField и CloudScreenPass. Здесь проверяется порядок background → stars → clouds без загрузки Hero, Grass и остальных игровых систем.",
     },
     {
         name: "World chunks",
@@ -40,7 +40,7 @@ export const SKY_LAYERS_FIELD_INFO: ConfigDescriptionItem[] = [
 export const SKY_LAYERS_FLIGHT_INFO: ConfigDescriptionItem[] = [
     {
         name: "enabled",
-        desc: "Lab-only fly probe: WASD двигают камеру вперед/назад/в стороны, Q/E или Ctrl/Space двигают вниз/вверх. Персонаж не создается.",
+        desc: "Lab-only fly probe: WASD двигают камеру вперед/назад/в стороны, Q/E или Ctrl/Space двигают вниз/вверх. Его world velocity передается в SkyBox как production motion source; персонаж не создается.",
     },
     {
         name: "anchor",

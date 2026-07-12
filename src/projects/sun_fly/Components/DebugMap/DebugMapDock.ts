@@ -5,6 +5,7 @@ import { addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools"
 import { windowModeToSize } from "../../config";
 import options from "../../options";
 import type { CloudField } from "../CloudField/CloudField";
+import type Grass from "../Grass/Grass";
 import type { MorphMesh } from "../MorphMesh/MorphMesh";
 import type { WorldField } from "../WorldField/WorldField";
 
@@ -92,6 +93,7 @@ export class DebugMapDock {
     private _cameraAvailable = false;
     private readonly _heroField = new Vector2();
     private readonly _cameraField = new Vector2();
+    private readonly _mapCenterField = new Vector2();
     private readonly _cameraWorld = new Vector3();
     private readonly _cameraForward = new Vector3();
     private readonly _sunDirection = new Vector3();
@@ -116,7 +118,7 @@ export class DebugMapDock {
         this._tabs = tabs;
         this._stack = stack;
 
-        const world = this._createPanel("world", "World / Morph", true);
+        const world = this._createPanel("world", "World / Morph / Grass", true);
         this._worldPanel = world.panel;
         this._worldBody = world.body;
         this._worldCanvas = document.createElement("canvas");
@@ -124,7 +126,7 @@ export class DebugMapDock {
         world.body.appendChild(this._worldCanvas);
         const legend = document.createElement("div");
         legend.className = "sun-fly-debug-map-legend";
-        legend.textContent = "N near  M mid  F far\nH hero  C camera\nS sun   W wind";
+        legend.textContent = "N near  M mid  F far\nG grass density  P scatter preload\nH hero  C camera\nS sun   W wind";
         world.body.appendChild(legend);
         this._legend = legend;
 
@@ -180,7 +182,7 @@ export class DebugMapDock {
         const onChange = () => { this._save(); this._syncLayout(); };
         folder.addInput(this.config, "enabled", { label: "dock enabled" }).on("change", onChange);
         folder.addInput(this.config, "mode", { label: "layout", options: { Stack: "stack", Tabs: "tabs" } }).on("change", onChange);
-        folder.addInput(this.config, "world_enabled", { label: "World / Morph" }).on("change", onChange);
+        folder.addInput(this.config, "world_enabled", { label: "World / Morph / Grass" }).on("change", onChange);
         folder.addInput(this.config, "camera_enabled", { label: "Hero camera panel" }).on("change", onChange);
         if (cloudField) {
             folder.addInput(cloudField.config.state_field, "debug_map_enabled", { label: "Cloud state" }).on("change", () => {
@@ -233,7 +235,7 @@ export class DebugMapDock {
         if (this._legend) this._legend.style.display = this.config.legend ? "block" : "none";
     }
 
-    update(delta: number, worldField: WorldField, morphMesh: MorphMesh, heroWorld: Vector3 | null, heroMotion: Vector3 | null, camera: Camera, cloudField: CloudField | null, heroCameraAvailable = false) {
+    update(delta: number, worldField: WorldField, morphMesh: MorphMesh, grass: Grass | null, heroWorld: Vector3 | null, heroMotion: Vector3 | null, camera: Camera, cloudField: CloudField | null, heroCameraAvailable = false) {
         const cloudAvailable = cloudField?.config.state_field.enabled === true
             && cloudField.config.state_field.debug_map_enabled === true;
         this._cloudAvailable = cloudAvailable;
@@ -242,7 +244,7 @@ export class DebugMapDock {
         this._drawCooldown -= Math.max(0, delta);
         if (!this.config.enabled || !this.config.world_enabled || this._drawCooldown > 0) return;
         this._drawCooldown = 1 / this.config.update_hz;
-        this._drawWorldMap(worldField, morphMesh, heroWorld, heroMotion, camera, cloudField);
+        this._drawWorldMap(worldField, morphMesh, grass, heroWorld, heroMotion, camera, cloudField);
     }
 
     getCloudMapRect(renderCanvas: HTMLCanvasElement): DebugMapRect | null {
@@ -270,7 +272,7 @@ export class DebugMapDock {
         };
     }
 
-    private _drawWorldMap(worldField: WorldField, morphMesh: MorphMesh, heroWorld: Vector3 | null, heroMotion: Vector3 | null, camera: Camera, cloudField: CloudField | null) {
+    private _drawWorldMap(worldField: WorldField, morphMesh: MorphMesh, grass: Grass | null, heroWorld: Vector3 | null, heroMotion: Vector3 | null, camera: Camera, cloudField: CloudField | null) {
         const canvas = this._worldCanvas;
         const ctx = this._worldCtx;
         if (!canvas || !ctx) return;
@@ -283,6 +285,11 @@ export class DebugMapDock {
         const image = texture instanceof DataTexture ? texture.image : null;
         const source = image?.data as Uint8Array | undefined;
         const sourceWidth = Number(image?.width) || 0;
+        const worldSize = Math.max(1, worldField.heightTextureSize || worldField.chunkConfig.chunkSize);
+        const mapCenter = worldField.getHeightTextureCenterField(this._mapCenterField);
+        const centerX = mapCenter.x;
+        const centerZ = mapCenter.y;
+        const grassDensityVisible = grass?.isDensityMapDebugEnabled() === true;
         const pixels = ctx.createImageData(size, size);
         for (let y = 0; y < size; y++) {
             const sy = sourceWidth > 0 ? Math.min(sourceWidth - 1, Math.floor(y / size * sourceWidth)) : 0;
@@ -292,17 +299,30 @@ export class DebugMapDock {
                 const i = (y * size + x) * 4;
                 const low = Math.max(0, Math.min(1, h * 1.65));
                 const high = Math.max(0, Math.min(1, (h - 0.46) * 2.4));
-                pixels.data[i] = Math.round(28 + low * 78 + high * 72);
-                pixels.data[i + 1] = Math.round(45 + low * 104 - high * 18);
-                pixels.data[i + 2] = Math.round(34 + low * 48 + high * 66);
+                let r = 28 + low * 78 + high * 72;
+                let g = 45 + low * 104 - high * 18;
+                let b = 34 + low * 48 + high * 66;
+                if (grassDensityVisible && grass) {
+                    const fieldX = centerX - worldSize * 0.5 + (x + 0.5) / size * worldSize;
+                    const fieldZ = centerZ - worldSize * 0.5 + (y + 0.5) / size * worldSize;
+                    const density = grass.sampleDensityMapAtField(
+                        fieldX,
+                        fieldZ,
+                        worldField.chunkConfig.chunkSize,
+                    );
+                    const mix = density * 0.68;
+                    r += (28 - r) * mix;
+                    g += (224 - g) * mix;
+                    b += (72 - b) * mix;
+                }
+                pixels.data[i] = Math.round(r);
+                pixels.data[i + 1] = Math.round(g);
+                pixels.data[i + 2] = Math.round(b);
                 pixels.data[i + 3] = 255;
             }
         }
         ctx.putImageData(pixels, 0, 0);
 
-        const worldSize = Math.max(1, worldField.heightTextureSize || worldField.chunkConfig.chunkSize);
-        const centerX = worldField.chunkDebug.centerFieldX;
-        const centerZ = worldField.chunkDebug.centerFieldZ;
         const toMap = (fieldX: number, fieldZ: number) => ({
             x: (fieldX - (centerX - worldSize * 0.5)) / worldSize * size,
             y: (fieldZ - (centerZ - worldSize * 0.5)) / worldSize * size,
@@ -330,6 +350,29 @@ export class DebugMapDock {
         } else {
             drawLod(morphMesh.config.surface.ch_size, "rgba(255,92,92,.88)");
             drawLod(morphMesh.config.surface.ch_size_c, "rgba(85,255,128,.96)");
+        }
+
+        const scatter = morphMesh.config.environment.scatter;
+        if (scatter.enabled && scatter.debug_enabled) {
+            const drawScatterRadius = (radius: number, color: string, dashed = false) => {
+                const width = (radius * 2 + 1) * worldField.chunkConfig.chunkSize / worldSize * size;
+                ctx.save();
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 2;
+                ctx.setLineDash(dashed ? [4, 3] : []);
+                ctx.strokeRect((size - width) * 0.5, (size - width) * 0.5, width, width);
+                ctx.restore();
+            };
+            drawScatterRadius(scatter.near_chunks, "rgba(72,255,122,.96)");
+            drawScatterRadius(scatter.mid_chunks, "rgba(255,207,74,.96)");
+            drawScatterRadius(scatter.mid_chunks + scatter.preload_chunks, "rgba(154,114,255,.96)", true);
+            morphMesh.getScatterDebugChunks().forEach(chunk => {
+                const point = toMap(chunk.centerX, chunk.centerZ);
+                ctx.fillStyle = chunk.band === "near" ? "#48ff7a" : chunk.band === "mid" ? "#ffcf4a" : "#9a72ff";
+                ctx.globalAlpha = chunk.band === "preload" ? 0.55 : Math.max(0.25, chunk.fade);
+                ctx.fillRect(point.x - 1.5, point.y - 1.5, 3, 3);
+            });
+            ctx.globalAlpha = 1;
         }
 
         const drawArrow = (x: number, y: number, dx: number, dy: number, color: string, label: string, length = 18) => {

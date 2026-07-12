@@ -11,7 +11,7 @@ attribute float halfRootAngleSin;
 attribute float halfRootAngleCos;
 attribute float stretch;
 #ifdef CAMERA_TILE
-attribute float rootOrder;
+attribute float rootRank;
 #endif
 uniform float _h;
 // uniform float time;
@@ -41,8 +41,11 @@ uniform float uMidHalf;
 uniform float uBorderBlend;
 uniform float uLodTransitionBlend;
 uniform float uLodExperimental;
+uniform float uOrganicRootsEnabled;
 #ifdef CAMERA_TILE
 uniform vec3 uLodPerChunk;
+uniform float uGrassChunkFade;
+uniform float uGrassSourcePerChunk;
 #endif
 uniform float uAnimationDuration;
 uniform float uAnimationPause;
@@ -99,22 +102,31 @@ float interactionBendFromState(vec4 state, float closeTime) {
 }
 
 #ifdef CAMERA_TILE
-float getLodRootTargetCount(float band, float rootRadius) {
+float getLodRootVisibility(float band, float rootRadius) {
     float nearCount = max(0.0, uLodPerChunk.x);
     float midCount = max(0.0, uLodPerChunk.y);
     float farCount = max(0.0, uLodPerChunk.z);
-    float targetCount = band < 0.5
+    float ownCount = band < 0.5
         ? nearCount
         : band < 1.5 ? midCount : farCount;
-    float blendWidth = max(0.0, uLodTransitionBlend);
+    float targetCount = ownCount;
+    float blendWidth = uLodExperimental > 0.5
+        ? max(0.0, uLodTransitionBlend)
+        : max(0.0, uBorderBlend);
 
-    if (uLodExperimental < 0.5 || blendWidth <= 0.0001) {
-        return targetCount;
+    if (uLodExperimental < 0.5 && uOrganicRootsEnabled < 0.5) {
+        return 1.0;
+    }
+    if (blendWidth <= 0.0001) {
+        float hardSourceCount = max(0.0, uGrassSourcePerChunk);
+        return hardSourceCount > 0.0001
+            ? clamp(ownCount / hardSourceCount, 0.0, 1.0)
+            : 0.0;
     }
 
     // Каждая сторона перехода использует только уже выделенный ей compact
-    // prefix roots. Более плотная сторона стохастически редеет до количества
-    // менее плотной; дополнительных hidden instances для blend не создаётся.
+    // draw. Более плотная сторона оставляет общий редкий набор и плавно
+    // выращивает добавочные roots; hidden Near-pool для Far не создаётся.
     if (band < 0.5) {
         if (nearCount > midCount) {
             float k = smoothstep(0.0, blendWidth, uCenterHalf - rootRadius);
@@ -125,16 +137,19 @@ float getLodRootTargetCount(float band, float rootRadius) {
             float nearK = smoothstep(0.0, blendWidth, rootRadius - uCenterHalf);
             targetCount = min(targetCount, mix(nearCount, midCount, nearK));
         }
-        if (midCount > farCount && uMidHalf > uCenterHalf + 0.0001) {
+        if (uLodExperimental > 0.5 && midCount > farCount && uMidHalf > uCenterHalf + 0.0001) {
             float farK = smoothstep(0.0, blendWidth, uMidHalf - rootRadius);
             targetCount = min(targetCount, mix(farCount, midCount, farK));
         }
-    } else if (farCount > midCount && uMidHalf > uCenterHalf + 0.0001) {
+    } else if (uLodExperimental > 0.5 && farCount > midCount && uMidHalf > uCenterHalf + 0.0001) {
         float k = smoothstep(0.0, blendWidth, rootRadius - uMidHalf);
         targetCount = mix(midCount, farCount, k);
     }
 
-    return max(0.0, targetCount);
+    float sourceCount = max(0.0, uGrassSourcePerChunk);
+    return sourceCount > 0.0001
+        ? clamp(targetCount / sourceCount, 0.0, 1.0)
+        : 0.0;
 }
 #endif
 
@@ -204,16 +219,16 @@ void main() {
 
     float grassWindowSize = max(1.0, uGrassWindowSize);
 #ifdef CAMERA_TILE
-    // Плитки стоят на месте вокруг carrier-центра, а корни едут вместе с
-    // WorldField и wrap-аются внутри каждой плитки. Поэтому полёт меняет только
-    // координаты корней, но никогда не создаёт и не пересаживает chunk-меши.
-    // Смещение плитки читается из built-in modelMatrix: shared per-draw uniform
-    // заставлял соседние draw повторять height/trail текстуру первого меша.
+    // Organic path: mesh является canonical WorldField chunk и целиком едет с
+    // общей фазой MorphMesh. Root identity никогда не wrap-ается внутри render
+    // tile. Старый R2 fallback сохраняет прежний локальный torus для A/B.
     vec2 tileOffset = modelMatrix[3].xz - uDpos.xz;
-    vec2 tileLocalRoot = sm_path(
-        offset.xz + uInteractionRootOffset,
-        vec2(max(0.25, uGrassTileSize) * 0.5)
-    );
+    vec2 tileLocalRoot = uOrganicRootsEnabled > 0.5
+        ? offset.xz
+        : sm_path(
+            offset.xz + uInteractionRootOffset,
+            vec2(max(0.25, uGrassTileSize) * 0.5)
+        );
     vec2 rootOffset = tileLocalRoot + tileOffset;
     vec2 tOffset = rootOffset + (uFlowOffset - uInteractionRootOffset);
 #else
@@ -311,9 +326,9 @@ void main() {
     // Using the relative location of the vertex along the Y axis as the weight, we get a smooth bend
     direction = slerp(direction, orientation, frc);
 
-    // Legacy сохраняет прежнее физическое сглаживание высоты Center -> Outer.
-    // Camera Tiles N/M/F вместо общей квадратной траншеи ниже выбирает
-    // отдельные roots из стабильного prefix и не меняет высоту всей полосы.
+    // Organic Roots превращает Center/Outer и N/M/F blend в индивидуальное
+    // появление roots. При выключенном fallback сохраняет прежнюю высотную
+    // Center/Outer-полосу для точного визуального A/B.
     float rootRadius = max(abs(rootOffset.x), abs(rootOffset.y));
     float fullHalf = grassWindowSize * 0.5;
     float borderWidth = uBorderBlend;
@@ -333,22 +348,31 @@ void main() {
     float borderHeightK = borderWidth > 0.0001 && borderDist < 1e7
         ? mix(0.35, 1.0, smoothstep(0.0, borderWidth, borderDist))
         : 1.0;
+    if (uOrganicRootsEnabled > 0.5) {
+        borderHeightK = 1.0;
+    }
 #ifdef CAMERA_TILE
     float lodRootScale = 1.0;
-    if (uLodExperimental > 0.5) {
+    if (uLodExperimental > 0.5 || uOrganicRootsEnabled > 0.5) {
         borderHeightK = 1.0;
         float rootLodBand = rootRadius < uCenterHalf
             ? 0.0
-            : rootRadius < uMidHalf ? 1.0 : 2.0;
-        float lodTargetCount = getLodRootTargetCount(rootLodBand, rootRadius);
-        // rootOrder = 0.5, 1.5, ...; clamp даёт максимум одну частично
-        // масштабированную травинку на tile, остальные roots целиком on/off.
-        lodRootScale = clamp(lodTargetCount - rootOrder + 0.5, 0.0, 1.0);
+            : (uLodExperimental > 0.5 && rootRadius >= uMidHalf) ? 2.0 : 1.0;
+        float visibility = getLodRootVisibility(rootLodBand, rootRadius);
+        // Общий редкий набор остаётся полного размера. Только добавочные
+        // roots по своему стабильному birth threshold плавно растут 0 -> 1.
+        if (visibility <= 0.0001) {
+            lodRootScale = 0.0;
+        } else if (visibility >= 0.9999) {
+            lodRootScale = 1.0;
+        } else {
+            lodRootScale = smoothstep(rootRank - 0.06, rootRank + 0.06, visibility);
+        }
     }
 #endif
     vec3 bladeLocal = vec3(position.x, (position.y + position.y * stretch) * borderHeightK, position.z);
 #ifdef CAMERA_TILE
-    bladeLocal *= lodRootScale;
+    bladeLocal *= lodRootScale * clamp(uGrassChunkFade, 0.0, 1.0);
 #endif
     vec3 restPosition = rotateVectorByQuaternion(bladeLocal, direction);
 
@@ -434,8 +458,9 @@ void main() {
 
 //_____position
 #ifdef CAMERA_TILE
-    // Размещение остаётся tile-local; mesh.position задаёт постоянный сектор.
-    // Корни могут течь внутри сектора без изменения его bounding volume.
+    // modelViewMatrix уже содержит canonical chunk center + общий field shift.
+    // Поэтому вершина остаётся локальной, а rootOffset выше используется для
+    // terrain/trail/LOD sampling в фактической мировой позиции.
     vec3 d_pos = vec3(tileLocalRoot.x, 0., tileLocalRoot.y)
                 + finalBladePosition ;
 #else

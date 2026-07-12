@@ -89,6 +89,7 @@ export function releaseMorphMeshTerrainTextures() {
 export function createMorphMeshTerrainUniforms(environment: MorphMeshEnvironmentConfig) {
     const textures = getMorphMeshTerrainTextures(environment.material.theme);
     const material = environment.material;
+    const physicalScale = material.texture_scale / Math.max(0.001, environment.scale.meters_per_unit);
     return {
         uTerrainGroundAlbedo: { value: readyTexture(textures.groundAlbedo) },
         uTerrainGroundNormal: { value: readyTexture(textures.groundNormal) },
@@ -100,14 +101,21 @@ export function createMorphMeshTerrainUniforms(environment: MorphMeshEnvironment
         uTerrainRockNormal: { value: readyTexture(textures.rockNormal) },
         uTerrainRockRoughness: { value: readyTexture(textures.rockRoughness) },
         uTerrainBlendBrush: { value: readyTexture(textures.blendBrush) },
-        uTerrainGroundTile: { value: material.ground_tile },
-        uTerrainRockTile: { value: material.rock_tile },
+        uTerrainGroundTile: { value: material.ground_tile * physicalScale },
+        uTerrainTransitionTile: { value: material.transition_tile * physicalScale },
+        uTerrainRockTile: { value: material.rock_tile * physicalScale },
+        uTerrainPatchSize: { value: material.patch_size * physicalScale },
+        uTerrainTransitionStrength: { value: material.transition_strength },
+        uTerrainRockCoverage: { value: material.rock_coverage },
+        uTerrainSlopeInfluence: { value: material.slope_influence },
+        uTerrainDebugView: { value: terrainDebugViewIndex(material.debug_view) },
         uTerrainSlopeStart: { value: material.slope_start },
         uTerrainSlopeEnd: { value: material.slope_end },
         uTerrainGeologyScale: { value: material.geology_scale },
         uTerrainGeologyStrength: { value: material.geology_strength },
         uTerrainGravelStrength: { value: material.gravel_strength },
         uTerrainNormalStrength: { value: material.normal_strength },
+        uTerrainRoughnessFloor: { value: material.roughness_floor },
         // PBR albedo должен оставаться исходного цвета. Биомный tint на этом
         // уровне делал desert-ground похожим на однотонный асфальт.
         uTerrainBiomeTint: { value: new Color(0xffffff) },
@@ -132,23 +140,40 @@ export function updateMorphMeshTerrainUniforms(uniforms: Record<string, any>, en
     textureUniforms.forEach(([key, texture]) => {
         if (uniforms[key]) uniforms[key].value = readyTexture(texture);
     });
-    if (uniforms.uTerrainGroundTile) uniforms.uTerrainGroundTile.value = material.ground_tile;
-    if (uniforms.uTerrainRockTile) uniforms.uTerrainRockTile.value = material.rock_tile;
+    const metersPerUnit = Math.max(0.001, environment.scale.meters_per_unit);
+    const physicalScale = material.texture_scale / metersPerUnit;
+    if (uniforms.uTerrainGroundTile) uniforms.uTerrainGroundTile.value = material.ground_tile * physicalScale;
+    if (uniforms.uTerrainTransitionTile) uniforms.uTerrainTransitionTile.value = material.transition_tile * physicalScale;
+    if (uniforms.uTerrainRockTile) uniforms.uTerrainRockTile.value = material.rock_tile * physicalScale;
+    if (uniforms.uTerrainPatchSize) uniforms.uTerrainPatchSize.value = material.patch_size * physicalScale;
+    if (uniforms.uTerrainTransitionStrength) uniforms.uTerrainTransitionStrength.value = material.transition_strength;
+    if (uniforms.uTerrainRockCoverage) uniforms.uTerrainRockCoverage.value = material.rock_coverage;
+    if (uniforms.uTerrainSlopeInfluence) uniforms.uTerrainSlopeInfluence.value = material.slope_influence;
+    if (uniforms.uTerrainDebugView) uniforms.uTerrainDebugView.value = terrainDebugViewIndex(material.debug_view);
     if (uniforms.uTerrainSlopeStart) uniforms.uTerrainSlopeStart.value = material.slope_start;
     if (uniforms.uTerrainSlopeEnd) uniforms.uTerrainSlopeEnd.value = Math.max(material.slope_start + 0.001, material.slope_end);
     if (uniforms.uTerrainGeologyScale) uniforms.uTerrainGeologyScale.value = material.geology_scale;
     if (uniforms.uTerrainGeologyStrength) uniforms.uTerrainGeologyStrength.value = material.geology_strength;
     if (uniforms.uTerrainGravelStrength) uniforms.uTerrainGravelStrength.value = material.gravel_strength;
     if (uniforms.uTerrainNormalStrength) uniforms.uTerrainNormalStrength.value = material.normal_strength;
+    if (uniforms.uTerrainRoughnessFloor) uniforms.uTerrainRoughnessFloor.value = material.roughness_floor;
+}
+
+function terrainDebugViewIndex(view: MorphMeshEnvironmentConfig["material"]["debug_view"]) {
+    return view === "weights" ? 1 : view === "ground" ? 2 : view === "transition" ? 3 : view === "rock" ? 4 : 0;
 }
 
 export const MORPH_TERRAIN_VERTEX_VARYINGS = `
 varying vec2 vTerrainFieldPos;
 varying float vTerrainSlope;
+uniform vec2 uTerrainFlowOffset;
 `;
 
 export const MORPH_TERRAIN_VERTEX_ASSIGN = `
-    vTerrainFieldPos = position.xz + uMeshFieldOffset + uTexture_offset;
+    // Height sampling uses the discrete uTexture_offset window. Material UVs
+    // instead follow a separately unwrapped continuous world-flow phase: the
+    // terrain moves with grass/scatter, but never jumps when chunks recycle.
+    vTerrainFieldPos = position.xz + uMeshFieldOffset + uTerrainFlowOffset;
     vTerrainSlope = clamp(1.0 - displacedNormal.y, 0.0, 1.0);
 `;
 
@@ -166,25 +191,36 @@ uniform sampler2D uTerrainRockNormal;
 uniform sampler2D uTerrainRockRoughness;
 uniform sampler2D uTerrainBlendBrush;
 uniform float uTerrainGroundTile;
+uniform float uTerrainTransitionTile;
 uniform float uTerrainRockTile;
+uniform float uTerrainPatchSize;
+uniform float uTerrainTransitionStrength;
+uniform float uTerrainRockCoverage;
+uniform float uTerrainSlopeInfluence;
+uniform int uTerrainDebugView;
 uniform float uTerrainSlopeStart;
 uniform float uTerrainSlopeEnd;
 uniform float uTerrainGeologyScale;
 uniform float uTerrainGeologyStrength;
 uniform float uTerrainGravelStrength;
 uniform float uTerrainNormalStrength;
+uniform float uTerrainRoughnessFloor;
+uniform float uMorphSurfaceOpacity;
 uniform vec3 uTerrainBiomeTint;
 
-float terrainRockWeight() {
-    float brush = texture2D(uTerrainBlendBrush, vTerrainFieldPos * uTerrainGeologyScale).r;
-    float geology = (brush - 0.5) * uTerrainGeologyStrength;
-    return smoothstep(uTerrainSlopeStart, max(uTerrainSlopeStart + 0.001, uTerrainSlopeEnd), vTerrainSlope + geology);
-}
-
-float terrainGravelWeight(float rockWeight) {
-    float border = 4.0 * rockWeight * (1.0 - rockWeight);
-    float brush = texture2D(uTerrainBlendBrush, vTerrainFieldPos * uTerrainGeologyScale * 1.73 + vec2(0.37, 0.71)).g;
-    return clamp(border * mix(0.55, 1.0, brush) * uTerrainGravelStrength, 0.0, 1.0);
+vec3 terrainLayerWeights() {
+    vec2 patchUv = vTerrainFieldPos / max(0.001, uTerrainPatchSize);
+    vec3 brush = texture2D(uTerrainBlendBrush, patchUv).rgb;
+    float slopeRock = smoothstep(uTerrainSlopeStart, max(uTerrainSlopeStart + 0.001, uTerrainSlopeEnd), vTerrainSlope);
+    float patchRock = mix(brush.r, max(brush.r, slopeRock), clamp(uTerrainSlopeInfluence, 0.0, 1.0));
+    float rockThreshold = 1.0 - uTerrainRockCoverage;
+    float rock = smoothstep(rockThreshold - 0.16, rockThreshold + 0.16, patchRock);
+    float transitionPatch = 1.0 - abs(brush.g * 2.0 - 1.0);
+    float transition = (1.0 - rock) * mix(0.22, 0.88, transitionPatch) * uTerrainTransitionStrength;
+    transition = clamp(transition, 0.0, 0.92);
+    float ground = max(0.0, 1.0 - rock - transition);
+    vec3 weights = vec3(ground, transition, rock);
+    return weights / max(0.0001, weights.x + weights.y + weights.z);
 }
 
 mat3 terrainTangentFrame(vec3 eyePos, vec3 surfaceNormal, vec2 uv) {
@@ -203,45 +239,77 @@ mat3 terrainTangentFrame(vec3 eyePos, vec3 surfaceNormal, vec2 uv) {
 `;
 
 export const MORPH_TERRAIN_MAP_FRAGMENT = `
-    float terrainRock = terrainRockWeight();
-    float terrainGravel = terrainGravelWeight(terrainRock);
+    vec3 terrainWeights = terrainLayerWeights();
+    float terrainGround = terrainWeights.x;
+    float terrainGravel = terrainWeights.y;
+    float terrainRock = terrainWeights.z;
     vec2 terrainGroundUv = vTerrainFieldPos / max(0.001, uTerrainGroundTile);
+    vec2 terrainTransitionUv = vTerrainFieldPos / max(0.001, uTerrainTransitionTile);
     vec2 terrainRockUv = vTerrainFieldPos / max(0.001, uTerrainRockTile);
     vec3 terrainGroundColor = texture2D(uTerrainGroundAlbedo, terrainGroundUv).rgb;
-    vec3 terrainGravelColor = texture2D(uTerrainGravelAlbedo, terrainGroundUv * 0.83).rgb;
+    vec3 terrainGravelColor = texture2D(uTerrainGravelAlbedo, terrainTransitionUv).rgb;
     vec3 terrainRockColor = texture2D(uTerrainRockAlbedo, terrainRockUv).rgb;
-    vec3 terrainMacro = texture2D(uTerrainRockAlbedo, vTerrainFieldPos * 0.011).rgb;
+    vec3 terrainMacro = texture2D(uTerrainRockAlbedo, vTerrainFieldPos / max(0.001, uTerrainPatchSize * 3.2)).rgb;
     terrainRockColor *= mix(vec3(0.72), terrainMacro * 1.22, 0.34);
-    vec3 terrainColor = mix(terrainGroundColor, terrainRockColor, terrainRock);
-    terrainColor = mix(terrainColor, terrainGravelColor, terrainGravel);
+    vec3 terrainColor = terrainGroundColor * terrainGround + terrainGravelColor * terrainGravel + terrainRockColor * terrainRock;
+    if (uTerrainDebugView == 1) terrainColor = terrainWeights;
+    else if (uTerrainDebugView == 2) terrainColor = terrainGroundColor;
+    else if (uTerrainDebugView == 3) terrainColor = terrainGravelColor;
+    else if (uTerrainDebugView == 4) terrainColor = terrainRockColor;
     diffuseColor.rgb *= terrainColor * uTerrainBiomeTint;
 `;
 
 export const MORPH_TERRAIN_ROUGHNESS_FRAGMENT = `
     float roughnessFactor = roughness;
-    float terrainRockRough = terrainRockWeight();
-    float terrainGravelRough = terrainGravelWeight(terrainRockRough);
+    vec3 terrainRoughWeights = terrainLayerWeights();
+    float terrainRockRough = terrainRoughWeights.z;
+    float terrainGravelRough = terrainRoughWeights.y;
     vec2 terrainGroundRoughUv = vTerrainFieldPos / max(0.001, uTerrainGroundTile);
+    vec2 terrainTransitionRoughUv = vTerrainFieldPos / max(0.001, uTerrainTransitionTile);
     vec2 terrainRockRoughUv = vTerrainFieldPos / max(0.001, uTerrainRockTile);
     float terrainGroundRgh = texture2D(uTerrainGroundRoughness, terrainGroundRoughUv).g;
-    float terrainGravelRgh = texture2D(uTerrainGravelRoughness, terrainGroundRoughUv * 0.83).g;
+    float terrainGravelRgh = texture2D(uTerrainGravelRoughness, terrainTransitionRoughUv).g;
     float terrainRockRgh = texture2D(uTerrainRockRoughness, terrainRockRoughUv).g;
     float terrainRgh = mix(terrainGroundRgh, terrainRockRgh, terrainRockRough);
     terrainRgh = mix(terrainRgh, terrainGravelRgh, terrainGravelRough);
-    roughnessFactor *= clamp(terrainRgh, 0.12, 1.0);
+    // SeedThree uses a ~0.88 soil base and metalness 0. The map adds local
+    // variation but may not turn terrain into polished reflective material.
+    roughnessFactor = clamp(max(uTerrainRoughnessFloor, terrainRgh), uTerrainRoughnessFloor, 1.0);
 `;
 
 export const MORPH_TERRAIN_NORMAL_FRAGMENT = `
-    float terrainRockNormalW = terrainRockWeight();
-    float terrainGravelNormalW = terrainGravelWeight(terrainRockNormalW);
+    vec3 terrainNormalWeights = terrainLayerWeights();
+    float terrainRockNormalW = terrainNormalWeights.z;
+    float terrainGravelNormalW = terrainNormalWeights.y;
     vec2 terrainGroundNormalUv = vTerrainFieldPos / max(0.001, uTerrainGroundTile);
+    vec2 terrainTransitionNormalUv = vTerrainFieldPos / max(0.001, uTerrainTransitionTile);
     vec2 terrainRockNormalUv = vTerrainFieldPos / max(0.001, uTerrainRockTile);
     vec3 terrainGroundN = texture2D(uTerrainGroundNormal, terrainGroundNormalUv).xyz * 2.0 - 1.0;
-    vec3 terrainGravelN = texture2D(uTerrainGravelNormal, terrainGroundNormalUv * 0.83).xyz * 2.0 - 1.0;
+    vec3 terrainGravelN = texture2D(uTerrainGravelNormal, terrainTransitionNormalUv).xyz * 2.0 - 1.0;
     vec3 terrainRockN = texture2D(uTerrainRockNormal, terrainRockNormalUv).xyz * 2.0 - 1.0;
     vec3 terrainMapN = normalize(mix(terrainGroundN, terrainRockN, terrainRockNormalW));
     terrainMapN = normalize(mix(terrainMapN, terrainGravelN, terrainGravelNormalW));
     terrainMapN.xy *= uTerrainNormalStrength;
     mat3 terrainTbn = terrainTangentFrame(-vViewPosition, normal, terrainGroundNormalUv);
     normal = normalize(terrainTbn * terrainMapN);
+`;
+
+// ShaderLib may inject OPAQUE for the physical shader variant and force alpha
+// back to 1. Environment PBR deliberately obeys the shared MorphMesh opacity.
+export const MORPH_TERRAIN_OPACITY_FRAGMENT = `
+float morphSurfaceAlpha = clamp(uMorphSurfaceOpacity, 0.0, 1.0);
+// Opacity is an editor/display fade, not physical glass. Blend an LDR-safe
+// radiance while faded so a large directional-light HDR value cannot become a
+// white veil over a black night sky after alpha blending.
+float morphHdrRestore = smoothstep(0.94, 1.0, morphSurfaceAlpha);
+vec3 morphAlphaSafeLight = mix(
+    min(outgoingLight, vec3(1.0)),
+    outgoingLight,
+    morphHdrRestore
+);
+diffuseColor.a = morphSurfaceAlpha;
+#ifdef USE_TRANSMISSION
+    diffuseColor.a *= material.transmissionAlpha;
+#endif
+gl_FragColor = vec4(morphAlphaSafeLight, diffuseColor.a);
 `;

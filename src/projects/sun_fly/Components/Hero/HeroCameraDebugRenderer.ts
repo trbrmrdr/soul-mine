@@ -63,6 +63,14 @@ export type HeroCameraDebugState = {
     actorCenter: Vector3 | null;
     actorRadiusXZ: number;
     actorRadiusY: number;
+    springRig: {
+        focusTarget: Vector3;
+        focusPoint: Vector3;
+        focusRadius: number;
+        operatorTarget: Vector3;
+        operatorPoint: Vector3;
+        operatorRadius: number;
+    } | null;
 };
 
 type HeroCameraDebugRendererSyncArgs = {
@@ -146,11 +154,62 @@ export class HeroCameraDebugRenderer {
         const orbitFollow = state.orbitFollow;
         const showCamera = conf.debug.camera === true;
         const showFollow = conf.debug.follow === true;
-        const showFocus = conf.debug.focus === true;
+        const showFocus = !conf.spring_rig.enable && conf.debug.focus === true;
         const showCollision = collisionDebugVisible;
         const showFinal = showCamera || showFollow || showFocus || showCollision;
 
         this._beginFrame();
+
+        if (state.springRig) {
+            if (conf.spring_rig.focus.debug === true) {
+                this.group.add(this._makeRadiusShell(
+                    state.springRig.focusTarget,
+                    state.springRig.focusRadius,
+                    COLORS.springRig.focusVolume,
+                    0.12,
+                ));
+                this.group.add(this._debugFactory.makeSphere(
+                    state.springRig.focusTarget,
+                    0.011,
+                    COLORS.springRig.focusTarget,
+                ));
+                this.group.add(this._debugFactory.makeSphere(
+                    state.springRig.focusPoint,
+                    0.015,
+                    COLORS.springRig.focusPoint,
+                ));
+                this.group.add(this._debugFactory.makeLine(
+                    state.springRig.focusTarget,
+                    state.springRig.focusPoint,
+                    COLORS.springRig.focusLink,
+                    0.003,
+                ));
+            }
+            if (conf.spring_rig.operator.debug === true) {
+                this.group.add(this._makeRadiusShell(
+                    state.springRig.operatorTarget,
+                    state.springRig.operatorRadius,
+                    COLORS.springRig.operatorVolume,
+                    0.1,
+                ));
+                this.group.add(this._debugFactory.makeSphere(
+                    state.springRig.operatorTarget,
+                    0.012,
+                    COLORS.springRig.operatorTarget,
+                ));
+                this.group.add(this._debugFactory.makeSphere(
+                    state.springRig.operatorPoint,
+                    0.018,
+                    COLORS.springRig.operatorPoint,
+                ));
+                this.group.add(this._debugFactory.makeLine(
+                    state.springRig.operatorTarget,
+                    state.springRig.operatorPoint,
+                    COLORS.springRig.operatorLink,
+                    0.004,
+                ));
+            }
+        }
 
         if (showFocus) {
             this.group.add(this._debugFactory.makeSphere(rawFocus, 0.013, COLORS.focus.raw));

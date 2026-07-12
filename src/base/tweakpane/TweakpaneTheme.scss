@@ -20,6 +20,7 @@
   --tp-label-foreground-color: hsla(230, 10%, 30%, 0.7);
   --tp-monitor-background-color: hsla(230, 15%, 30%, 0.1);
   --tp-monitor-foreground-color: hsla(230, 10%, 30%, 0.5);
+  --soulmine-tp-help-foreground-color: hsla(230, 12%, 20%, 0.92);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -45,5 +46,6 @@
     --tp-label-foreground-color: hsla(0, 0%, 100%, 0.5);
     --tp-monitor-background-color: hsla(0, 0%, 0%, 0.3);
     --tp-monitor-foreground-color: hsla(0, 0%, 100%, 0.3);
+    --soulmine-tp-help-foreground-color: hsla(0, 0%, 100%, 0.78);
   }
 }

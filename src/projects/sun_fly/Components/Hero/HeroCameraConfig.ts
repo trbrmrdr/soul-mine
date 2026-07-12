@@ -128,6 +128,32 @@ export type HeroCameraAimConfig = {
     anticipation_max: number;
 };
 
+export type HeroCameraBoundedSpringConfig = {
+    // Максимальное допустимое отставание точки от движущегося target.
+    radius: number;
+    // Время критически затухающего возврата к target.
+    smooth_t: number;
+    debug: boolean;
+};
+
+export type HeroCameraSpringRigConfig = {
+    enable: boolean;
+    focus: HeroCameraBoundedSpringConfig;
+    operator: HeroCameraBoundedSpringConfig;
+};
+
+// Camera Lab не создаёт отдельную физику. Он только пропускает или обходит
+// существующие стадии pipeline; bypass всегда синхронизирует state со входом.
+export type HeroCameraLabConfig = {
+    enable: boolean;
+    input_smoothing: boolean;
+    focus_spring: boolean;
+    operator_spring: boolean;
+    controlled_motion: boolean;
+    external_motion: boolean;
+    collision: boolean;
+};
+
 export type HeroCameraOrbitInputConfig = {
     enable: boolean;
     mode: HeroCameraOrbitInputMode;
@@ -197,6 +223,8 @@ export type HeroCameraConfig = {
     focus: HeroCameraFocusConfig;
     rider_anchor: HeroCameraRiderAnchorConfig;
     aim: HeroCameraAimConfig;
+    spring_rig: HeroCameraSpringRigConfig;
+    camera_lab: HeroCameraLabConfig;
     param: {
         yaw: number;
         pitch: number;
@@ -301,7 +329,7 @@ function normalizeOrbitInputMode(value: unknown): HeroCameraOrbitInputMode {
 
 export function createHeroCameraConfigDefaults(): HeroCameraConfig {
     return {
-        schema_version: 6,
+        schema_version: 7,
         enable: false,
         debug: {
             camera: false,
@@ -365,6 +393,28 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
             damping_y_t: 0.10,
             anticipation_k: 0,
             anticipation_max: 0.08,
+        },
+        spring_rig: {
+            enable: true,
+            focus: {
+                radius: 0.035,
+                smooth_t: 0.055,
+                debug: false,
+            },
+            operator: {
+                radius: 0.08,
+                smooth_t: 0.10,
+                debug: false,
+            },
+        },
+        camera_lab: {
+            enable: true,
+            input_smoothing: true,
+            focus_spring: true,
+            operator_spring: true,
+            controlled_motion: false,
+            external_motion: false,
+            collision: true,
         },
         param: {
             yaw: Math.PI * 0.2,
@@ -452,6 +502,10 @@ export function normalizeHeroCameraConfig(
     const focusRaw = isRecord(raw.focus) ? raw.focus : {};
     const riderRaw = isRecord(raw.rider_anchor) ? raw.rider_anchor : {};
     const aimRaw = isRecord(raw.aim) ? raw.aim : {};
+    const springRigRaw = isRecord(raw.spring_rig) ? raw.spring_rig : {};
+    const focusSpringRaw = isRecord(springRigRaw.focus) ? springRigRaw.focus : {};
+    const operatorSpringRaw = isRecord(springRigRaw.operator) ? springRigRaw.operator : {};
+    const cameraLabRaw = isRecord(raw.camera_lab) ? raw.camera_lab : {};
     const zoomInputRaw = isRecord(raw.zoom_input) ? raw.zoom_input : {};
     const orbitInputRaw = isRecord(raw.orbit_input) ? raw.orbit_input : {};
     // Vertical Rig раньше жил под ключом jump — старые сохранения мигрируют.
@@ -564,6 +618,28 @@ export function normalizeHeroCameraConfig(
             damping_y_t: Math.max(0, readNumber(aimRaw.damping_y_t, defaults.aim.damping_y_t)),
             anticipation_k: Math.max(0, readNumber(aimRaw.anticipation_k, defaults.aim.anticipation_k)),
             anticipation_max: Math.max(0, readNumber(aimRaw.anticipation_max, defaults.aim.anticipation_max)),
+        },
+        spring_rig: {
+            enable: readBoolean(springRigRaw.enable, defaults.spring_rig.enable),
+            focus: {
+                radius: Math.max(0, readNumber(focusSpringRaw.radius, defaults.spring_rig.focus.radius)),
+                smooth_t: Math.max(0, readNumber(focusSpringRaw.smooth_t, defaults.spring_rig.focus.smooth_t)),
+                debug: readBoolean(focusSpringRaw.debug, defaults.spring_rig.focus.debug),
+            },
+            operator: {
+                radius: Math.max(0, readNumber(operatorSpringRaw.radius, defaults.spring_rig.operator.radius)),
+                smooth_t: Math.max(0, readNumber(operatorSpringRaw.smooth_t, defaults.spring_rig.operator.smooth_t)),
+                debug: readBoolean(operatorSpringRaw.debug, defaults.spring_rig.operator.debug),
+            },
+        },
+        camera_lab: {
+            enable: readBoolean(cameraLabRaw.enable, defaults.camera_lab.enable),
+            input_smoothing: readBoolean(cameraLabRaw.input_smoothing, defaults.camera_lab.input_smoothing),
+            focus_spring: readBoolean(cameraLabRaw.focus_spring, defaults.camera_lab.focus_spring),
+            operator_spring: readBoolean(cameraLabRaw.operator_spring, defaults.camera_lab.operator_spring),
+            controlled_motion: readBoolean(cameraLabRaw.controlled_motion, defaults.camera_lab.controlled_motion),
+            external_motion: readBoolean(cameraLabRaw.external_motion, defaults.camera_lab.external_motion),
+            collision: readBoolean(cameraLabRaw.collision, defaults.camera_lab.collision),
         },
         param: {
             yaw: readNumber(paramRaw.yaw, defaults.param.yaw),
@@ -768,6 +844,20 @@ export function applyHeroCameraConfig(
     target.aim.damping_y_t = normalized.aim.damping_y_t;
     target.aim.anticipation_k = normalized.aim.anticipation_k;
     target.aim.anticipation_max = normalized.aim.anticipation_max;
+    target.spring_rig.enable = normalized.spring_rig.enable;
+    target.spring_rig.focus.radius = normalized.spring_rig.focus.radius;
+    target.spring_rig.focus.smooth_t = normalized.spring_rig.focus.smooth_t;
+    target.spring_rig.focus.debug = normalized.spring_rig.focus.debug;
+    target.spring_rig.operator.radius = normalized.spring_rig.operator.radius;
+    target.spring_rig.operator.smooth_t = normalized.spring_rig.operator.smooth_t;
+    target.spring_rig.operator.debug = normalized.spring_rig.operator.debug;
+    target.camera_lab.enable = normalized.camera_lab.enable;
+    target.camera_lab.input_smoothing = normalized.camera_lab.input_smoothing;
+    target.camera_lab.focus_spring = normalized.camera_lab.focus_spring;
+    target.camera_lab.operator_spring = normalized.camera_lab.operator_spring;
+    target.camera_lab.controlled_motion = normalized.camera_lab.controlled_motion;
+    target.camera_lab.external_motion = normalized.camera_lab.external_motion;
+    target.camera_lab.collision = normalized.camera_lab.collision;
     target.param.yaw = normalized.param.yaw;
     target.param.pitch = normalized.param.pitch;
     target.cam_follow_t = normalized.cam_follow_t;

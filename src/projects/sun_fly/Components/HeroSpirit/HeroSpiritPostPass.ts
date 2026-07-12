@@ -16,6 +16,7 @@ import {
     Scene,
     ShaderMaterial,
     Texture,
+    TextureDataType,
     UniformsUtils,
     Vector2,
     WebGLRenderer,
@@ -37,7 +38,6 @@ const FULLSCREEN_VERTEX = `
 
 const LINES_VERTEX = `
     precision highp float;
-    attribute vec3 position;
     uniform sampler2D baseTexture;
     uniform sampler2D motionTexture;
     uniform vec2 resolution;
@@ -138,7 +138,6 @@ const BLOOM_COMPOSITE_FRAGMENT = `
 `;
 
 const FINAL_FRAGMENT = `
-    #extension GL_EXT_frag_depth : enable
     uniform sampler2D baseTexture;
     uniform sampler2D sceneDepth;
     uniform float hasSceneDepth;
@@ -222,7 +221,6 @@ export class HeroSpiritPostPass extends Pass {
         depthTest: false,
         depthWrite: true,
         blending: NoBlending,
-        extensions: { fragDepth: true },
     });
 
     private readonly _motionCompositeQuad = new FullScreenQuad(this._motionCompositeMaterial);
@@ -276,6 +274,18 @@ export class HeroSpiritPostPass extends Pass {
         let source: Texture = readBuffer.texture;
         let workIndex = 0;
 
+        // The Spirit applies its screen passes in this order: FXAA first,
+        // then velocity lines, then bloom. Keeping that order matters because
+        // bloom must soften both the particles and their motion trails.
+        if (config.fxaa) {
+            this._fxaaMaterial.uniforms.tDiffuse.value = source;
+            this._fxaaMaterial.uniforms.resolution.value.set(1 / this._width, 1 / this._height);
+            const target = this._workTargetA;
+            this._renderQuad(renderer, this._fxaaQuad, target, true);
+            source = target.texture;
+            workIndex = 1;
+        }
+
         if (config.motionBlur && !(config.motionBlurPause && this._spirit.config.simulator.speed === 0)) {
             this._spirit.renderMotionVectors(
                 renderer,
@@ -302,10 +312,10 @@ export class HeroSpiritPostPass extends Pass {
             this._motionCompositeMaterial.uniforms.baseTexture.value = source;
             this._motionCompositeMaterial.uniforms.linesTexture.value = this._linesTarget.texture;
             this._motionCompositeMaterial.uniforms.lineAlphaMultiplier.value = 1;
-            const target = this._workTargetA;
+            const target = workIndex === 0 ? this._workTargetA : this._workTargetB;
             this._renderQuad(renderer, this._motionCompositeQuad, target, true);
             source = target.texture;
-            workIndex = 1;
+            workIndex = workIndex === 0 ? 1 : 0;
         }
 
         if (config.bloom) {
@@ -322,14 +332,6 @@ export class HeroSpiritPostPass extends Pass {
             this._renderQuad(renderer, this._bloomCompositeQuad, target, true);
             source = target.texture;
             workIndex = workIndex === 0 ? 1 : 0;
-        }
-
-        if (config.fxaa) {
-            this._fxaaMaterial.uniforms.tDiffuse.value = source;
-            this._fxaaMaterial.uniforms.resolution.value.set(1 / this._width, 1 / this._height);
-            const target = workIndex === 0 ? this._workTargetA : this._workTargetB;
-            this._renderQuad(renderer, this._fxaaQuad, target, true);
-            source = target.texture;
         }
 
         this._renderFinal(renderer, source, sceneDepth, writeBuffer);
@@ -367,7 +369,7 @@ export class HeroSpiritPostPass extends Pass {
         });
     }
 
-    private _createTarget(width: number, height: number, type: number, depthBuffer: boolean) {
+    private _createTarget(width: number, height: number, type: TextureDataType, depthBuffer: boolean) {
         const target = new WebGLRenderTarget(width, height, {
             format: RGBAFormat,
             type,

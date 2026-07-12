@@ -15,10 +15,11 @@ import { easeInOutExpo, easeOutCirc, ftHalf, smoothStep01 } from "../../../../he
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { hexToVec4Color } from "../../../../helper/ThreeHelper";
 import { addTexture } from "../../../../base/TextureLoader";
-import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton, addLabeledSectionBlade } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableToggle, addConfigResetButton, addLabeledSectionBlade } from "../../../../base/tweakpane/TweakpaneTools";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 import { getChunkWindowWidth, getEffectiveWindowChSize } from "../ChunkHelper";
 import { GrassCameraTileRenderer } from "./GrassCameraTileRenderer";
+import { sampleGrassDensityMap } from "./GrassDensityMap";
 import { GrassInteractionField } from "./GrassInteractionField";
 import type { GrassInteractionState } from "../Hero/Hero";
 import { GRASS_TRAIL_LIMITS } from "./GrassTrailConfig";
@@ -43,6 +44,7 @@ import {
 	GRASS_CAMERA_TILES_DEBUG_LEGEND,
 	GRASS_CAMERA_TILES_INFO,
 	GRASS_CAMERA_TILES_MONITORS,
+	GRASS_DENSITY_MAP_INFO,
 	GRASS_ROOT_INFO,
 	GRASS_SHAPE_INFO,
 	GRASS_SHAPE_GRAPH_MONITORS,
@@ -146,6 +148,7 @@ export default class Grass extends Group {
 		const windGlow = tree.wind_glow ?? nextTree.wind_glow;
 		const cameraTiles = tree.camera_tiles ?? { ...nextTree.camera_tiles };
 		const cameraTilesDebug = cameraTiles.debug ?? { ...nextTree.camera_tiles.debug };
+		const densityMap = cameraTiles.density_map ?? { ...nextTree.camera_tiles.density_map };
 		const interaction = tree.interaction;
 		const interactionApplication = interaction.application;
 		const interactionPreview = interaction.preview;
@@ -158,8 +161,10 @@ export default class Grass extends Group {
 		Object.assign(windGlow, nextTree.wind_glow);
 		tree.wind_glow = windGlow;
 		Object.assign(cameraTilesDebug, nextTree.camera_tiles.debug);
+		Object.assign(densityMap, nextTree.camera_tiles.density_map);
 		Object.assign(cameraTiles, nextTree.camera_tiles);
 		cameraTiles.debug = cameraTilesDebug;
+		cameraTiles.density_map = densityMap;
 		tree.camera_tiles = cameraTiles;
 		Object.assign(interactionApplication, nextTree.interaction.application);
 		Object.assign(interactionPreview, nextTree.interaction.preview);
@@ -207,6 +212,7 @@ export default class Grass extends Group {
 	private _renderLayoutApplyTimer: ReturnType<typeof setTimeout> | null = null;
 	private _stableRenderLayout: StableGrassRenderLayout | null = null;
 	private _legacyRebuilds = 0;
+	private _densityMapPeriod = 0;
 	private _cameraTileMonitor = {
 		mode: "Center / Outer",
 		layout_mode: "Center / Outer",
@@ -234,6 +240,9 @@ export default class Grass extends Group {
 		near_instances: 0,
 		mid_instances: 0,
 		far_instances: 0,
+		near_tile_range: "0..0",
+		mid_tile_range: "0..0",
+		far_tile_range: "0..0",
 		visible_near_tiles: 0,
 		visible_mid_tiles: 0,
 		visible_far_tiles: 0,
@@ -241,6 +250,7 @@ export default class Grass extends Group {
 		visible_mid_instances: 0,
 		visible_far_instances: 0,
 		rebuilds: 0,
+		stream_updates: 0,
 	};
 
 	applyChunkGuiConfig() {
@@ -262,6 +272,16 @@ export default class Grass extends Group {
 		this._syncRenderLayoutGuiModes();
 		this.saveConfig();
 		(options.gui as any)?.refresh?.();
+	}
+
+	setEnabled(enabled: boolean) {
+		this.config.tree.enabled = enabled === true;
+		this.applyChunkGuiConfig();
+	}
+
+	setDensityMapEnabled(enabled: boolean) {
+		this.config.tree.camera_tiles.density_map.enabled = enabled === true;
+		this.applyChunkGuiConfig();
 	}
 
 	private _applyHeavyRenderLayoutChange(
@@ -363,6 +383,30 @@ export default class Grass extends Group {
 		folder.addInput(this.config.tree, "enabled", { label: GRASS_GUI.enabled }).on("change", () => this.applyChunkGuiConfig());
 		folder.addInput(this.config.tree.camera_tiles, "experimental_enabled", { label: GRASS_GUI.cameraTilesExperimental }).on("change", () => this.applyChunkGuiConfig());
 		folder.addInput(this.config.tree.camera_tiles, "enabled", { label: GRASS_GUI.cameraTiles }).on("change", () => this.applyChunkGuiConfig());
+		folder.addInput(this.config.tree.camera_tiles, "organic_roots_enabled", { label: GRASS_GUI.organicRoots }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev));
+
+		const densityFolder = folder.addFolder({ title: "Density Map", expanded: false });
+		addConfigEnableToggle({
+			folder: densityFolder,
+			getEnabled: () => this.config.tree.camera_tiles.density_map.enabled === true,
+			setEnabled: (enabled) => this.setDensityMapEnabled(enabled),
+			tooltip: "Grass density map",
+		});
+		addConfigDescriptionList({ folder: densityFolder, expanded: false, items: GRASS_DENSITY_MAP_INFO });
+		addConfigResetButton({
+			folder: densityFolder,
+			target: this.config.tree.camera_tiles.density_map as unknown as Record<string, any>,
+			getDefaults: () => normalizeGrassConfig(createGrassConfigDefaults()).tree.camera_tiles.density_map,
+			onReset: () => this.applyChunkGuiConfig(),
+			tooltip: "Reset Grass density map",
+		});
+		const densityBindings = [
+			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "enabled", { label: "enabled" }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
+			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "scale_ch", { label: "scale, ch", min: 0.25, max: 32, step: 0.05 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
+			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "coverage", { label: "coverage", min: 0, max: 1, step: 0.01 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
+			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "softness", { label: "softness", min: 0.01, max: 0.5, step: 0.01 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
+			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "seed", { label: "seed", min: 0, max: 9999, step: 1 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
+		];
 
 		const fallbackBindings: any[] = [];
 		addLabeledSectionBlade({ folder, title: "Center / Outer fallback", accent: GRASS_GUI.accent });
@@ -388,8 +432,11 @@ export default class Grass extends Group {
 
 		const syncMode = () => {
 			const experimental = this.config.tree.camera_tiles.experimental_enabled === true;
+			const organic = this.config.tree.camera_tiles.organic_roots_enabled === true;
+			const tiled = experimental || this.config.tree.camera_tiles.enabled === true;
 			fallbackBindings.forEach(api => { api.disabled = experimental; });
 			experimentalBindings.forEach(api => { api.disabled = !experimental; });
+			densityBindings.forEach(api => { api.disabled = !organic || !tiled; });
 		};
 		this._renderLayoutGuiSyncers.push(syncMode);
 		syncMode();
@@ -401,6 +448,12 @@ export default class Grass extends Group {
 		var gui = this._guiFolder = Grass.guiFolder = options.gui.addFolder({
 			title: GRASS_GUI.folder,
 			expanded: false
+		});
+		addConfigEnableToggle({
+			folder: gui,
+			getEnabled: () => this.config.tree.enabled !== false,
+			setEnabled: (enabled) => this.setEnabled(enabled),
+			tooltip: "Grass",
 		});
 		addConfigDescriptionList({ folder: gui, expanded: false, items: GRASS_ROOT_INFO });
 		const surfaceLayoutFolder = this._surfaceLayoutGuiFolder = gui.addFolder({
@@ -440,6 +493,15 @@ export default class Grass extends Group {
 			title: "Outline",
 			expanded: false
 		});
+		addConfigEnableToggle({
+			folder: outlineFolder,
+			getEnabled: () => this.config.tree.outline.enabled === true,
+			setEnabled: (enabled) => {
+				this.config.tree.outline.enabled = enabled;
+				this.saveConfig();
+			},
+			tooltip: "Grass outline",
+		});
 		outlineFolder.addInput(this.config.tree.outline, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
 		outlineFolder.addInput(this.config.tree.outline, 'width', { min: 0.01, max: 0.95, step: 0.001 }).on('change', () => {
 			this._normalizeConfig();
@@ -452,6 +514,15 @@ export default class Grass extends Group {
 		const animationFolder = renderModesFolder.addFolder({
 			title: "Color Pulse",
 			expanded: false
+		});
+		addConfigEnableToggle({
+			folder: animationFolder,
+			getEnabled: () => this.config.tree.animation.enabled === true,
+			setEnabled: (enabled) => {
+				this.config.tree.animation.enabled = enabled;
+				this.saveConfig();
+			},
+			tooltip: "Grass color pulse",
 		});
 		animationFolder.addInput(this.config.tree.animation, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
 		animationFolder.addInput(this.config.tree.animation, 'color').on('change', () => { this.saveConfig(); });
@@ -480,6 +551,15 @@ export default class Grass extends Group {
 		const windGlowFolder = renderModesFolder.addFolder({
 			title: "Wind Glow",
 			expanded: false
+		});
+		addConfigEnableToggle({
+			folder: windGlowFolder,
+			getEnabled: () => this.config.tree.wind_glow.enabled === true,
+			setEnabled: (enabled) => {
+				this.config.tree.wind_glow.enabled = enabled;
+				this.saveConfig();
+			},
+			tooltip: "Grass wind glow",
 		});
 		windGlowFolder.addInput(this.config.tree.wind_glow, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
 		windGlowFolder.addInput(this.config.tree.wind_glow, 'down_color', { label: 'down' }).on('change', () => { this.saveConfig(); });
@@ -525,6 +605,15 @@ export default class Grass extends Group {
 			this.saveConfig();
 			syncInteractionModeFolders();
 		};
+		addConfigEnableToggle({
+			folder: interactionFolder,
+			getEnabled: () => trail.enabled === true,
+			setEnabled: (enabled) => {
+				trail.enabled = enabled;
+				saveTrail();
+			},
+			tooltip: "Grass interaction",
+		});
 		interactionFolder.addInput(trail, 'enabled', { label: 'enable' }).on('change', saveTrail);
 		interactionFolder.addInput(trail, 'mode', {
 			label: 'mode',
@@ -904,6 +993,7 @@ export default class Grass extends Group {
 				uBorderBlend: { value: 0 },
 				uLodTransitionBlend: { value: 0 },
 				uLodExperimental: { value: 0 },
+				uOrganicRootsEnabled: { value: 0 },
 
 				map: { value: addTexture("grass/weed", "./assets/grass/weed.png") },
 				alphaMap: { value: addTexture("grass/weed_alpha", "./assets/grass/weed_alpha.png") },
@@ -1081,6 +1171,27 @@ export default class Grass extends Group {
 		return Math.min(0.34, t * 0.34);
 	}
 
+	// Minimal shared-map integration hook. Preview and CPU compactor use the
+	// same deterministic field sampler/config; no second debug-only map exists.
+	public isDensityMapDebugEnabled() {
+		return this.config.tree.enabled !== false
+			&& (this.config.tree.camera_tiles.experimental_enabled === true
+				|| this.config.tree.camera_tiles.enabled === true)
+			&& this.config.tree.camera_tiles.organic_roots_enabled === true
+			&& this.config.tree.camera_tiles.density_map.enabled === true
+			&& this.config.tree.camera_tiles.debug.enabled === true;
+	}
+
+	public sampleDensityMapAtField(fieldX: number, fieldZ: number, chunkWorld: number) {
+		return sampleGrassDensityMap(
+			fieldX,
+			fieldZ,
+			chunkWorld,
+			this.config.tree.camera_tiles.density_map,
+			this._densityMapPeriod,
+		);
+	}
+
 	private _getInteractionWindowWidth(morphMesh: MorphMesh, grassWindowWidth = this._getWindowWidth(morphMesh)) {
 		return Math.max(
 			grassWindowWidth,
@@ -1122,7 +1233,7 @@ export default class Grass extends Group {
 		const tileRendererActive = zoneBudget.experimental || zoneBudget.cameraTiles;
 		this._cameraTileMonitor.layout_state = this._renderLayoutEditing ? "pending" : "stable";
 		this._cameraTileMonitor.root_layout = tileRendererActive
-			? "global R2 prefix"
+			? this.config.tree.camera_tiles.organic_roots_enabled ? "canonical field chunks" : "R2 fallback"
 			: "legacy random";
 		this._cameraTileMonitor.transition_blend_ch = zoneBudget.experimental
 			? this.config.tree.camera_tiles.transition_blend_ch
@@ -1175,6 +1286,7 @@ export default class Grass extends Group {
 		}
 
 		morphMesh.worldField.worldToFieldPosition(morphMesh.position, this._meshFieldCenter);
+		this._densityMapPeriod = morphMesh.worldField.getWorldPeriod();
 		this._interactionField.getWindowCenterField(this._interactionWindowFieldCenter);
 		this._interactionWindowCenter
 			.copy(this._interactionWindowFieldCenter)
@@ -1285,6 +1397,7 @@ export default class Grass extends Group {
 		this.green_mat.uniforms.uCenterHalf.value = Math.min(nextSpawnWidth, nextCenterSpawnWidth) * 0.5;
 		this.green_mat.uniforms.uMidHalf.value = zoneBudget.midTiles * zoneBudget.chunkWorld * 0.5;
 		this.green_mat.uniforms.uLodExperimental.value = zoneBudget.experimental ? 1 : 0;
+		this.green_mat.uniforms.uOrganicRootsEnabled.value = this.config.tree.camera_tiles.organic_roots_enabled ? 1 : 0;
 		this.green_mat.uniforms.uLodTransitionBlend.value = zoneBudget.experimental
 			? this.config.tree.camera_tiles.transition_blend_ch * zoneBudget.chunkWorld
 			: 0;
@@ -1296,7 +1409,7 @@ export default class Grass extends Group {
 
 		// this.updateWeed(morphMesh);
 
-		this._updateCameraTiles(morphMesh, camera, zoneBudget);
+		this._updateCameraTiles(morphMesh, camera, zoneBudget, delta);
 	}
 
 	// Постоянная решётка render-tiles. Она не читает WorldField.activeChunks и
@@ -1306,6 +1419,7 @@ export default class Grass extends Group {
 		morphMesh: MorphMesh,
 		camera: Camera | null,
 		zoneBudget: GrassZoneBudget,
+		delta: number,
 	) {
 		const active = (zoneBudget.experimental || zoneBudget.cameraTiles) && !!this.green_mat;
 
@@ -1335,6 +1449,9 @@ export default class Grass extends Group {
 				near_instances: zoneBudget.nearInstances,
 				mid_instances: zoneBudget.midInstances,
 				far_instances: zoneBudget.farInstances,
+				near_tile_range: "n/a",
+				mid_tile_range: "n/a",
+				far_tile_range: "n/a",
 				visible_near_tiles: 0,
 				visible_mid_tiles: 0,
 				visible_far_tiles: 0,
@@ -1342,6 +1459,7 @@ export default class Grass extends Group {
 				visible_mid_instances: zoneBudget.midInstances,
 				visible_far_instances: zoneBudget.farInstances,
 				rebuilds: this._legacyRebuilds,
+				stream_updates: 0,
 			});
 			if (this._grassMesh) this._grassMesh.visible = this._isEnabled();
 			return;
@@ -1363,11 +1481,17 @@ export default class Grass extends Group {
 		try {
 			this._cameraTileRenderer.update({
 				camera,
+				delta,
 				tileSize: zoneBudget.chunkWorld,
 				windowTiles: zoneBudget.windowTiles,
 				centerTiles: zoneBudget.nearTiles,
 				midTiles: zoneBudget.midTiles,
 				experimentalEnabled: zoneBudget.experimental,
+				organicRootsEnabled: this.config.tree.camera_tiles.organic_roots_enabled,
+				densityMap: this.config.tree.camera_tiles.density_map,
+				densityPeriod: worldField.getWorldPeriod(),
+				fieldCenterX: this._meshFieldCenter.x,
+				fieldCenterZ: this._meshFieldCenter.y,
 				frustumCullingEnabled: zoneBudget.cameraTiles,
 				debugEnabled: this.config.tree.camera_tiles.debug.enabled,
 				nearInstances: zoneBudget.nearInstances,

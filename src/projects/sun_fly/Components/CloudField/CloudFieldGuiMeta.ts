@@ -103,7 +103,7 @@ export const CLOUD_FIELD_STATE_INFO: ConfigDescriptionItem[] = [
 export const CLOUD_FIELD_SKY_TIME_INFO: ConfigDescriptionItem[] = [
     {
         name: "test day / transition / night",
-        desc: "Три быстрых состояния включают experimental sky и выставляют manual mix 0 / 0.5 / 1. Test night дополнительно гарантированно включает ночной фон, звёзды и сияние.",
+        desc: "Три быстрых состояния включают experimental sky и выставляют manual mix 0 / 0.5 / 1. При активном владельце SkyBox test night включает фон и сияние, но не возвращает legacy Cloud stars.",
     },
     {
         name: "experimental sky / timeline enabled",
@@ -145,7 +145,7 @@ export const CLOUD_FIELD_SKY_TRANSITION_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "sky enabled / night background / background mix",
-        desc: "Sky enabled управляет только цветным фоном. Night background разрешает его ночную часть; при OFF в ночь остаётся исходный background, но звёзды, сияние и отдельное солнце продолжают работать.",
+        desc: "Sky enabled управляет цветным фоном. Night background разрешает ночную часть; звёздный слой новой итерации принадлежит SkyBox, а CloudField продолжает рисовать атмосферу и сияние.",
     },
     {
         name: "safe fallback",
@@ -171,7 +171,7 @@ export const CLOUD_FIELD_SKY_NIGHT_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "stars",
-        desc: "Четыре процедурных слоя запускаются только когда night_factor > 0.001. Intensity задаёт яркость, density — вероятность точек, twinkle — временную модуляцию, star scale — размер звёздной сетки.",
+        desc: "CloudField stars сохранён только как legacy fallback. При активном Star volume/Star morph его controls скрыты, renderSkyStars не вызывается, а перенесённый Night grid полностью настраивается в SkyBox.",
     },
 ];
 

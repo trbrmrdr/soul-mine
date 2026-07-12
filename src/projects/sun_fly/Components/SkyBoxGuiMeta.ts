@@ -12,7 +12,7 @@ export const SKY_BOX_RUNTIME_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "type",
-        desc: "Original сохраняет прежнюю сферу и shader без визуальной миграции. Star volume включает новый бесшовный трехмерный массив стабильных звезд.",
+        desc: "Original сохраняет прежнюю сферу. Star volume оставляет random volume-path. Star morph владеет всем звёздным полем, выключает legacy Cloud stars и превращает стабильные instances в шлейфы.",
     },
 ];
 
@@ -47,8 +47,16 @@ export const SKY_BOX_HERO_INFO: ConfigDescriptionItem[] = [
 
 export const SKY_BOX_VOLUME_STARS_INFO: ConfigDescriptionItem[] = [
     {
+        name: "layout",
+        desc: "Backdrop держит дальние звезды на сферической оболочке, Volume дает настоящий параллакс в периодическом кубе, Hybrid объединяет оба слоя в одном instanced draw.",
+    },
+    {
+        name: "backdrop share",
+        desc: "Доля дальних звезд в Hybrid. Оставшиеся instances становятся объемными; отдельный генератор и второй набор случайных позиций не создаются.",
+    },
+    {
         name: "seed / count",
-        desc: "Seed детерминирует позиции. Count меняет только число активных instances: уже видимые звезды не пересоздаются и не меняют места.",
+        desc: "Seed детерминирует позиции. Для Volume random count меняет число активных instances, для Night grid является жёстким лимитом после density-отбора.",
     },
     {
         name: "volume",
@@ -61,6 +69,109 @@ export const SKY_BOX_VOLUME_STARS_INFO: ConfigDescriptionItem[] = [
     {
         name: "twinkle",
         desc: "Детерминированное мерцание каждой звезды. Не использует покадровый random и не создает дрожание всего неба.",
+    },
+];
+
+export const SKY_BOX_VOLUME_SHAPE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "softness",
+        desc: "Меняет форму аналитического capsule-профиля от плотной линии к широкому мягкому свечению без дополнительного blur-pass.",
+    },
+    {
+        name: "head",
+        desc: "Яркость исходной точки на полной скорости. В покое звезда всегда сохраняет читаемую голову и не заменяется другим слоем.",
+    },
+    {
+        name: "exposure",
+        desc: "Финальный множитель энергии Star volume до post effects. Он не меняет скорость, длину или количество звезд.",
+    },
+];
+
+export const SKY_BOX_MORPH_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "ray length / width",
+        desc: "Interval длины и относительная ширина четырех аналитических лучей. Это часть того же fragment shader, без texture и дополнительного прохода.",
+    },
+    {
+        name: "long ray share",
+        desc: "Доля звезд с заметными длинными лучами. Остальные получают короткий мягкий крест, поэтому idle-кадр остается естественным и дешевым по overdraw.",
+    },
+    {
+        name: "ray fade",
+        desc: "Interval effect, внутри которого лучи исчезают и проявляется шлейф той же instance-звезды. Позиция и цвет звезды не пересоздаются.",
+    },
+    {
+        name: "trail / star",
+        desc: "Отношение толщины шлейфа к радиусу звезды. Значение меньше единицы оставляет светящуюся голову заметно крупнее линии; линия дополнительно сужается к хвосту.",
+    },
+    {
+        name: "tip light",
+        desc: "Яркость компактного ядра на полной скорости. Ядро остается на конце своего шлейфа и не растворяется вместе с лучами.",
+    },
+];
+
+export const SKY_BOX_MORPH_SOURCE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "star source",
+        desc: "Night grid переносит четыре spherical-grid слоя прежнего Cloud shader в стабильные SkyBox instances. Volume random сохраняет предыдущий генератор объёма.",
+    },
+    {
+        name: "grid density / scale",
+        desc: "Density задаёт hash-threshold существования звезды, scale меняет число spherical cells. Перестроение выполняется только при изменении настройки, не каждый кадр.",
+    },
+    {
+        name: "grid intensity",
+        desc: "Множитель энергии перенесённого Night grid после brightness и twinkle. На скорость, число и форму шлейфов не влияет.",
+    },
+    {
+        name: "warp share",
+        desc: "Seed-стабильная доля звёзд, которая получает движение и шлейф. Остальные instances остаются статичными звёздами; изменение share не создаёт новый random.",
+    },
+    {
+        name: "night ownership",
+        desc: "При активном Star volume/Star morph CloudField не вызывает свой renderSkyStars. Night factor только плавно управляет видимостью Night grid внутри SkyBox.",
+    },
+];
+
+export const SKY_BOX_MORPH_PATH_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "trail path",
+        desc: "Straight использует прежний один quad/draw. Motion history строит ribbon по истории итогового getSkyMotionVelocity. Flow добавляет к той же истории seed-синусоиду.",
+    },
+    {
+        name: "segments",
+        desc: "Число ribbon-сегментов на движущуюся звезду: 4/6/8. Стоимость trail triangles растёт линейно; Balanced обычно достаточно для плавного поворота.",
+    },
+    {
+        name: "history time / mix",
+        desc: "History time задаёт возраст сохранённой общей траектории, history mix смешивает прямой шлейф с траекторией. История одна на всё небо, а не отдельный буфер на звезду.",
+    },
+    {
+        name: "wave amplitude / frequency",
+        desc: "Interval seed-вариации Flow. Amplitude является долей экранной длины шлейфа; синус обнуляется у головы и хвоста, поэтому линия остаётся прикреплённой к звезде.",
+    },
+];
+
+export const SKY_BOX_OPTIMIZATION_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "draws / triangles",
+        desc: "Straight использует один star draw. History/Flow добавляет второй draw только пока effect видим; frame показывает текущую стоимость, budget — максимум выбранных настроек.",
+    },
+    {
+        name: "source cells / generated",
+        desc: "Source cells проверяются CPU только при перестроении Night grid. Generated — прошедшие density threshold звёзды, active дополнительно ограничен count.",
+    },
+    {
+        name: "build ms / rebuilds",
+        desc: "Build ms — длительность последней CPU-пересборки source, а не расход каждого кадра. Rebuilds растет только при изменении seed, grid scale, density, count или source.",
+    },
+    {
+        name: "attribute / history KiB",
+        desc: "Attribute показывает GPU instance-данные текущего source. History — небольшой общий CPU-буфер с повторным использованием Vector3; per-star история не хранится.",
+    },
+    {
+        name: "что уменьшать первым",
+        desc: "Главные рычаги стоимости: warp share, segments, count/density, trail length и glow. History time почти не влияет на GPU, а grid scale влияет только на редкое CPU-перестроение.",
     },
 ];
 
@@ -83,7 +194,7 @@ export const SKY_BOX_VOLUME_WARP_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "color / saturation",
-        desc: "Mixed добавляет небольшую долю спектральных звезд, Spectrum окрашивает все, Classic оставляет теплый белый свет. Доплер вперед/назад считается отдельно по 3D-вектору.",
+        desc: "Mix сохраняет белые, спектральные, темные и редкие galaxy-звезды. Spectrum окрашивает обычные звезды, Classic оставляет теплый белый свет. Доплер считается по 3D-вектору.",
     },
 ];
 
@@ -109,7 +220,7 @@ export const SKY_BOX_VOLUME_RESPONSE_INFO: ConfigDescriptionItem[] = [
 export const SKY_BOX_VOLUME_DEBUG_INFO: ConfigDescriptionItem[] = [
     {
         name: "debug",
-        desc: "Final показывает итог, Stars только исходные точки, Trails только шлейфы, Doppler окрашивает переднюю и заднюю полусферы для проверки направления.",
+        desc: "Final показывает итог, Stars/Trails/Rays изолируют части профиля, Doppler проверяет направление, Static и Moving показывают seed-разделение warp share.",
     },
     {
         name: "runtime",
@@ -127,6 +238,8 @@ export const SKY_BOX_VOLUME_MOTION_MONITORS: MonitorListItem[] = [
     { key: "trail_length", label: "trail", format: (v: number) => Number(v || 0).toFixed(1) },
     { key: "rgb_spread", label: "rgb", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "active_stars", label: "stars", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "backdrop_stars", label: "backdrop", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "volume_stars", label: "volume", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "speed_t", label: "speed graph", view: "graph", min: 0, max: 1 },
     { key: "effect", label: "effect graph", view: "graph", min: 0, max: 1 },
 ];
@@ -135,4 +248,26 @@ export const SKY_BOX_VOLUME_DIRECTION_MONITORS: MonitorListItem[] = [
     { key: "direction_x", label: "dir x", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "direction_y", label: "dir y", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "direction_z", label: "dir z", format: (v: number) => Number(v || 0).toFixed(3) },
+];
+
+export const SKY_BOX_OPTIMIZATION_MONITORS: MonitorListItem[] = [
+    { key: "source_mode", label: "source", format: (v: number) => Number(v) > 0.5 ? "night_grid" : "random" },
+    { key: "night_factor", label: "night", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "source_cells", label: "source cells", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "generated_stars", label: "generated", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "source_build_ms", label: "build ms", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "source_builds", label: "rebuilds", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "active_stars", label: "active", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "static_stars", label: "static", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "moving_stars", label: "moving", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "path_mode", label: "path", format: (v: number) => Number(v) > 1.5 ? "flow" : Number(v) > 0.5 ? "history" : "straight" },
+    { key: "path_segments", label: "segments", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "history_samples", label: "history samples", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "star_draws", label: "draws frame", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "star_draws_budget", label: "draws budget", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "frame_triangles", label: "tri frame", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "budget_triangles", label: "tri budget", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "attribute_kib", label: "attribute KiB", format: (v: number) => Number(v || 0).toFixed(1) },
+    { key: "history_kib", label: "history KiB", format: (v: number) => Number(v || 0).toFixed(1) },
+    { key: "frame_triangles", label: "tri graph", view: "graph", min: 0, max: 240000 },
 ];

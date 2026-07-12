@@ -30,6 +30,11 @@ type HeroCameraRigFocusDebug = {
     ride_k: number;
 };
 
+export type HeroCameraVerticalRigLayers = {
+    controlled: boolean;
+    external: boolean;
+};
+
 export class HeroCameraVerticalRig {
     // Итоговый offset кадра: применяется к camera position И lookAt.
     readonly offset = new Vector3();
@@ -206,10 +211,14 @@ export class HeroCameraVerticalRig {
         rawFocusY: number,
         visualFocusY: number,
         cameraMode: HeroCameraMode,
+        layers: HeroCameraVerticalRigLayers = {
+            controlled: true,
+            external: true,
+        },
     ) {
         this.offset.set(0, 0, 0);
 
-        if (!this.conf.vertical_rig.enable) {
+        if (!this.conf.vertical_rig.enable || (!layers.controlled && !layers.external)) {
             this.reset();
             return;
         }
@@ -233,8 +242,10 @@ export class HeroCameraVerticalRig {
             motionState?.airLiftSignalVelocity ?? 0,
             motionState?.selfVelocity.y ?? 0,
         );
-        const liftPhaseActive = jumpK > 0.0001
-            || (motionState?.jumpEventAge ?? Infinity) <= 0.05;
+        const liftPhaseActive = layers.controlled && (
+            jumpK > 0.0001
+            || (motionState?.jumpEventAge ?? Infinity) <= 0.05
+        );
 
         // Dive: явное пике, ПОДТВЕРЖДЁННОЕ фактическим снижением (resolved vy).
         // Интент один канал не активирует: при заблокированном поверхностью
@@ -244,12 +255,14 @@ export class HeroCameraVerticalRig {
         const verticalIntent = motionState?.verticalIntent ?? 0;
         const diveIntentActive = diveK > 0.05 || verticalIntent < -0.05;
         const downVelocity = Math.max(0, -(motionState?.resolvedVelocity.y ?? 0));
-        const divePhaseActive = !liftPhaseActive
+        const divePhaseActive = layers.controlled
+            && !liftPhaseActive
             && diveIntentActive
             && downVelocity > 0.05;
 
         // Legacy Fall: от fallK (растёт на любом спуске) — только за флагом.
-        const fallGripEnabled = this.conf.vertical_rig.fall_enable === true;
+        const fallGripEnabled = layers.controlled
+            && this.conf.vertical_rig.fall_enable === true;
         const actualFallK = fallGripEnabled
             ? this._getActualFallGripK(motionState)
             : 0;
@@ -267,7 +280,8 @@ export class HeroCameraVerticalRig {
         const rideLagK = Math.max(0, this.conf.vertical_rig.ride_k);
         const rideY = motionState?.externalVerticalSpeed ?? 0;
         const rideDeadzone = Math.max(0.02, this.conf.focus.vertical_deadzone * 0.35);
-        const ridePhaseActive = !liftPhaseActive
+        const ridePhaseActive = layers.external
+            && !liftPhaseActive
             && !divePhaseActive
             && !fallPhaseActive
             && this.conf.vertical_rig.ride_enable === true

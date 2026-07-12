@@ -6,6 +6,7 @@ import {
 
 export type MorphMeshEnvironmentBiome = "temperate" | "desert";
 export type MorphMeshEnvironmentPreset = "legacy_off" | "temperate_balanced" | "desert_balanced";
+export type MorphMeshTerrainDebugView = "final" | "weights" | "ground" | "transition" | "rock";
 
 export type MorphMeshTerrainHeightConfig = {
     enabled: boolean;
@@ -24,22 +25,38 @@ export type MorphMeshTerrainHeightConfig = {
 };
 
 export type MorphMeshEnvironmentConfig = {
-    schema_version: 2;
+    schema_version: 3;
     enabled: boolean;
     biome: MorphMeshEnvironmentBiome;
+    scale: {
+        reference_enabled: boolean;
+        reference_length_m: number;
+        meters_per_unit: number;
+        object_scale: number;
+    };
     terrain: MorphMeshTerrainHeightConfig;
     material: {
         source: "legacy" | "environment";
         enabled: boolean;
         theme: MorphMeshTerrainTheme;
+        // One proportional multiplier for every terrain texture footprint.
+        texture_scale: number;
+        // Physical meters. Runtime converts these to WorldField units.
         ground_tile: number;
+        transition_tile: number;
         rock_tile: number;
+        patch_size: number;
+        transition_strength: number;
+        rock_coverage: number;
+        slope_influence: number;
+        debug_view: MorphMeshTerrainDebugView;
         slope_start: number;
         slope_end: number;
         geology_scale: number;
         geology_strength: number;
         gravel_strength: number;
         normal_strength: number;
+        roughness_floor: number;
     };
     wind: {
         enabled: boolean;
@@ -59,12 +76,18 @@ export type MorphMeshEnvironmentConfig = {
         ground_cover: boolean;
         near_chunks: number;
         mid_chunks: number;
+        preload_chunks: number;
+        fade_seconds: number;
         rock_per_chunk: number;
         scrub_per_chunk: number;
         cover_per_chunk: number;
         mid_density: number;
         max_slope: number;
+        rock_size_m: number;
+        scrub_size_m: number;
+        cover_size_m: number;
         cast_shadows: boolean;
+        debug_enabled: boolean;
     };
     sun: {
         enabled: boolean;
@@ -97,9 +120,16 @@ const bool = (value: unknown, fallback = false) => value == null ? fallback : va
 
 export function createMorphMeshEnvironmentConfig(): MorphMeshEnvironmentConfig {
     return {
-        schema_version: 2,
+        schema_version: 3,
         enabled: false,
         biome: "temperate",
+        scale: {
+            reference_enabled: false,
+            reference_length_m: 0.1,
+            // One current world unit is approximately one hummingbird length.
+            meters_per_unit: 0.1,
+            object_scale: 1,
+        },
         terrain: {
             enabled: false,
             seed: 1737,
@@ -119,14 +149,23 @@ export function createMorphMeshEnvironmentConfig(): MorphMeshEnvironmentConfig {
             source: "legacy",
             enabled: false,
             theme: "temperate_meadow",
-            ground_tile: 3.5,
-            rock_tile: 6.5,
+            texture_scale: 1,
+            ground_tile: 0.45,
+            transition_tile: 0.65,
+            rock_tile: 0.8,
+            patch_size: 2.4,
+            transition_strength: 0.78,
+            rock_coverage: 0.42,
+            slope_influence: 0.58,
+            debug_view: "final",
             slope_start: 0.12,
             slope_end: 0.48,
             geology_scale: 0.018,
             geology_strength: 0.28,
             gravel_strength: 0.72,
             normal_strength: 0.62,
+            // SeedThree terrain is dielectric and keeps soil near 0.88 roughness.
+            roughness_floor: 0.88,
         },
         wind: {
             enabled: false,
@@ -146,12 +185,18 @@ export function createMorphMeshEnvironmentConfig(): MorphMeshEnvironmentConfig {
             ground_cover: false,
             near_chunks: 5,
             mid_chunks: 9,
+            preload_chunks: 1,
+            fade_seconds: 0.55,
             rock_per_chunk: 2,
             scrub_per_chunk: 24,
             cover_per_chunk: 96,
             mid_density: 0.32,
             max_slope: 0.58,
+            rock_size_m: 0.085,
+            scrub_size_m: 0.12,
+            cover_size_m: 0.04,
             cast_shadows: false,
+            debug_enabled: false,
         },
         sun: {
             enabled: false,
@@ -186,6 +231,7 @@ export function createMorphMeshEnvironmentPreset(preset: MorphMeshEnvironmentPre
     config.material.enabled = true;
     config.material.source = "environment";
     config.wind.enabled = true;
+    config.scatter.enabled = true;
     config.sun.enabled = true;
     // Balanced presets keep the expensive shadow pass explicit.
     config.sun.shadows.enabled = false;
@@ -198,8 +244,10 @@ export function createMorphMeshEnvironmentPreset(preset: MorphMeshEnvironmentPre
         config.terrain.hills_strength = 0.48;
         config.terrain.ridge_strength = 0.34;
         config.terrain.detail_strength = 0.045;
-        config.material.ground_tile = 4.8;
-        config.material.rock_tile = 7.4;
+        config.material.ground_tile = 0.55;
+        config.material.transition_tile = 0.75;
+        config.material.rock_tile = 0.9;
+        config.material.patch_size = 3.2;
         config.material.slope_start = 0.09;
         config.material.slope_end = 0.38;
         config.material.gravel_strength = 0.86;
@@ -207,12 +255,18 @@ export function createMorphMeshEnvironmentPreset(preset: MorphMeshEnvironmentPre
         config.sun.color = "#ffd8ad";
         config.sun.intensity = 1.55;
         config.sun.elevation = 27;
+        config.scatter.scrub = true;
+        config.scatter.ground_cover = false;
+    } else {
+        config.scatter.scrub = false;
+        config.scatter.ground_cover = true;
     }
     return config;
 }
 
 export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnvironmentConfig> | null | undefined): MorphMeshEnvironmentConfig {
     const defaults = createMorphMeshEnvironmentConfig();
+    const rawScale = raw?.scale ?? {} as MorphMeshEnvironmentConfig["scale"];
     const terrain = raw?.terrain ?? {} as MorphMeshTerrainHeightConfig;
     const material = raw?.material ?? {} as MorphMeshEnvironmentConfig["material"];
     const wind = raw?.wind ?? {} as MorphMeshEnvironmentConfig["wind"];
@@ -224,15 +278,28 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
         scatterNearChunks,
         Math.round(clamp(scatter.mid_chunks, defaults.scatter.mid_chunks, 1, 31)),
     );
+    const sourceSchema = Number(raw?.schema_version) || 1;
+    const metersPerUnit = clamp(rawScale.meters_per_unit, defaults.scale.meters_per_unit, 0.001, 10);
+    const migrateTileMeters = (value: unknown, fallback: number) => {
+        const parsed = Number(value);
+        if (!Number.isFinite(parsed)) return fallback;
+        return sourceSchema < 3 ? parsed * metersPerUnit : parsed;
+    };
 
     const biome: MorphMeshEnvironmentBiome = raw?.biome === "desert" ? "desert" : "temperate";
     const materialSource = material.source === "environment" || material.enabled === true
         ? "environment"
         : "legacy";
     return {
-        schema_version: 2,
+        schema_version: 3,
         enabled: bool(raw?.enabled),
         biome,
+        scale: {
+            reference_enabled: bool(rawScale.reference_enabled),
+            reference_length_m: clamp(rawScale.reference_length_m, defaults.scale.reference_length_m, 0.01, 5),
+            meters_per_unit: metersPerUnit,
+            object_scale: clamp(rawScale.object_scale, defaults.scale.object_scale, 0.05, 20),
+        },
         terrain: {
             enabled: bool(terrain.enabled),
             seed: Math.round(clamp(terrain.seed, defaults.terrain.seed, 1, 999999)),
@@ -255,14 +322,27 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
                 material.theme ?? getDefaultMorphMeshTerrainTheme(biome),
                 biome,
             ),
-            ground_tile: clamp(material.ground_tile, defaults.material.ground_tile, 0.25, 64),
-            rock_tile: clamp(material.rock_tile, defaults.material.rock_tile, 0.25, 64),
+            texture_scale: clamp(material.texture_scale, defaults.material.texture_scale, 0.05, 20),
+            ground_tile: clamp(migrateTileMeters(material.ground_tile, defaults.material.ground_tile), defaults.material.ground_tile, 0.01, 100),
+            transition_tile: clamp(migrateTileMeters(material.transition_tile, defaults.material.transition_tile), defaults.material.transition_tile, 0.01, 100),
+            rock_tile: clamp(migrateTileMeters(material.rock_tile, defaults.material.rock_tile), defaults.material.rock_tile, 0.01, 100),
+            patch_size: clamp(migrateTileMeters(material.patch_size, defaults.material.patch_size), defaults.material.patch_size, 0.05, 1000),
+            transition_strength: clamp(material.transition_strength, defaults.material.transition_strength, 0, 1),
+            rock_coverage: clamp(material.rock_coverage, defaults.material.rock_coverage, 0, 1),
+            slope_influence: clamp(material.slope_influence, defaults.material.slope_influence, 0, 2),
+            debug_view: material.debug_view === "weights"
+                || material.debug_view === "ground"
+                || material.debug_view === "transition"
+                || material.debug_view === "rock"
+                ? material.debug_view
+                : "final",
             slope_start: clamp(material.slope_start, defaults.material.slope_start, 0, 1),
             slope_end: clamp(material.slope_end, defaults.material.slope_end, 0, 1),
             geology_scale: clamp(material.geology_scale, defaults.material.geology_scale, 0.001, 1),
             geology_strength: clamp(material.geology_strength, defaults.material.geology_strength, 0, 1),
             gravel_strength: clamp(material.gravel_strength, defaults.material.gravel_strength, 0, 1),
             normal_strength: clamp(material.normal_strength, defaults.material.normal_strength, 0, 2),
+            roughness_floor: clamp(material.roughness_floor, defaults.material.roughness_floor, 0.5, 1),
         },
         wind: {
             enabled: bool(wind.enabled),
@@ -282,12 +362,18 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
             ground_cover: bool(scatter.ground_cover),
             near_chunks: scatterNearChunks,
             mid_chunks: scatterMidChunks,
+            preload_chunks: Math.round(clamp(scatter.preload_chunks, defaults.scatter.preload_chunks, 0, 4)),
+            fade_seconds: clamp(scatter.fade_seconds, defaults.scatter.fade_seconds, 0.05, 5),
             rock_per_chunk: Math.round(clamp(scatter.rock_per_chunk, defaults.scatter.rock_per_chunk, 0, 32)),
             scrub_per_chunk: Math.round(clamp(scatter.scrub_per_chunk, defaults.scatter.scrub_per_chunk, 0, 256)),
             cover_per_chunk: Math.round(clamp(scatter.cover_per_chunk, defaults.scatter.cover_per_chunk, 0, 512)),
             mid_density: clamp(scatter.mid_density, defaults.scatter.mid_density, 0, 1),
             max_slope: clamp(scatter.max_slope, defaults.scatter.max_slope, 0, 1),
+            rock_size_m: clamp(scatter.rock_size_m, defaults.scatter.rock_size_m, 0.005, 10),
+            scrub_size_m: clamp(scatter.scrub_size_m, defaults.scatter.scrub_size_m, 0.005, 10),
+            cover_size_m: clamp(scatter.cover_size_m, defaults.scatter.cover_size_m, 0.002, 5),
             cast_shadows: bool(scatter.cast_shadows),
+            debug_enabled: bool(scatter.debug_enabled),
         },
         sun: {
             enabled: bool(sun.enabled),
@@ -314,6 +400,7 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
 
 export function applyMorphMeshEnvironmentConfigInPlace(target: MorphMeshEnvironmentConfig, raw: Partial<MorphMeshEnvironmentConfig> | null | undefined) {
     const next = normalizeMorphMeshEnvironmentConfig(raw);
+    const scale = target.scale;
     const terrain = target.terrain;
     const material = target.material;
     const wind = target.wind;
@@ -321,6 +408,7 @@ export function applyMorphMeshEnvironmentConfigInPlace(target: MorphMeshEnvironm
     const sun = target.sun;
     const shadows = target.sun.shadows;
     Object.assign(target, next);
+    Object.assign(scale, next.scale);
     Object.assign(terrain, next.terrain);
     Object.assign(material, next.material);
     Object.assign(wind, next.wind);
@@ -328,6 +416,7 @@ export function applyMorphMeshEnvironmentConfigInPlace(target: MorphMeshEnvironm
     Object.assign(sun, next.sun);
     Object.assign(shadows, next.sun.shadows);
     target.terrain = terrain;
+    target.scale = scale;
     target.material = material;
     target.wind = wind;
     target.scatter = scatter;

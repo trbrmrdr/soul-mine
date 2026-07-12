@@ -7,6 +7,15 @@ import {
     curveFromUnknown,
 } from "./MotionCurve";
 
+export {
+    addConfigFieldHelpOverlay,
+} from "./TweakpaneFieldHelp";
+export type {
+    ConfigFieldHelpItem,
+    ConfigFieldHelpMeta,
+    ConfigFieldHelpOverlay,
+} from "./TweakpaneFieldHelp";
+
 const registeredTweakpanePanes = new Set<Pane>();
 
 export function registerTweakpanePane(pane: Pane) {
@@ -81,6 +90,12 @@ const DEBUG_LEGEND_ACTIVE_CLASS = "tp-debug-legend-active";
 const DEBUG_HEADER_LEGEND_CLASS = "tp-debug-header-legend";
 const DEBUG_HEADER_LEGEND_OPEN_CLASS = "tp-debug-header-legend-open";
 const DEBUG_LEGEND_HOST_CLASS = "tp-debug-legend-host";
+const ENABLE_INLINE_PARENT_CLASS = "tp-enable-parent-inline";
+const ENABLE_INLINE_TOGGLE_CLASS = "tp-enable-inline-toggle";
+const ENABLE_INLINE_TOGGLE_ACTIVE_CLASS = "tp-enable-inline-toggle-active";
+const ENABLE_INLINE_TOGGLE_MIXED_CLASS = "tp-enable-inline-toggle-mixed";
+const ENABLE_FOLDER_ACTIVE_CLASS = "tp-enable-folder-active";
+const ENABLE_FOLDER_MIXED_CLASS = "tp-enable-folder-mixed";
 
 function ensureDescModuleStyle() {
     if (typeof document === "undefined") return;
@@ -103,7 +118,7 @@ function ensureDescModuleStyle() {
     padding: 4px 6px;
     border-radius: 4px;
     background: var(--tp-monitor-background-color, rgba(0, 0, 0, 0.2));
-    color: var(--tp-monitor-foreground-color, rgba(187, 188, 196, 0.85));
+    color: var(--soulmine-tp-help-foreground-color, var(--tp-monitor-foreground-color, rgba(187, 188, 196, 0.85)));
     line-height: 1.25;
     overflow: hidden;
 }
@@ -120,7 +135,7 @@ function ensureDescModuleStyle() {
 }
 .tp-desc-name {
     font-weight: 800;
-    color: #4a4a4a;
+    color: var(--soulmine-tp-help-foreground-color, var(--tp-label-foreground-color, #4a4a4a));
 }
 .tp-desc-legend {
     display: inline-flex;
@@ -273,6 +288,38 @@ function ensureDescModuleStyle() {
         background-color 0.15s ease,
         color 0.15s ease;
 }
+.tp-enable-inline-toggle {
+    position: absolute;
+    top: 3px;
+    right: 18px;
+    z-index: 3;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--tp-label-foreground-color, rgba(187, 188, 196, 0.75));
+    font-size: 12px;
+    font-weight: 800;
+    line-height: 18px;
+    text-align: center;
+    cursor: pointer;
+    opacity: 0.72;
+    transition:
+        opacity 0.15s ease,
+        background-color 0.15s ease,
+        color 0.15s ease,
+        box-shadow 0.15s ease;
+}
+.tp-enable-folder-active > .tp-fldv_b {
+    background: color-mix(in srgb, #2dd4a7 12%, var(--tp-container-background-color, transparent));
+    box-shadow: inset 2px 0 0 color-mix(in srgb, #2dd4a7 78%, transparent);
+}
+.tp-enable-folder-mixed > .tp-fldv_b {
+    background: color-mix(in srgb, #ffc857 10%, var(--tp-container-background-color, transparent));
+    box-shadow: inset 2px 0 0 color-mix(in srgb, #ffc857 72%, transparent);
+}
 .tp-project-reset-toggle {
     position: absolute;
     top: 3px;
@@ -318,6 +365,25 @@ function ensureDescModuleStyle() {
     color: var(--tp-button-foreground-color, rgba(255, 255, 255, 0.95));
     opacity: 1;
     outline: none;
+}
+.tp-enable-inline-toggle:hover,
+.tp-enable-inline-toggle:focus-visible {
+    background: var(--tp-button-background-color, rgba(255, 255, 255, 0.08));
+    color: var(--tp-button-foreground-color, rgba(255, 255, 255, 0.95));
+    opacity: 1;
+    outline: none;
+}
+.tp-enable-inline-toggle-active {
+    background: color-mix(in srgb, #2dd4a7 18%, transparent);
+    color: #20c997;
+    box-shadow: inset 0 -2px 0 currentColor;
+    opacity: 1;
+}
+.tp-enable-inline-toggle-mixed {
+    background: color-mix(in srgb, #ffc857 16%, transparent);
+    color: #e3a72f;
+    box-shadow: inset 0 -2px 0 currentColor;
+    opacity: 1;
 }
 .tp-desc-inline-toggle-active {
     background: var(--tp-button-background-color, rgba(255, 255, 255, 0.08));
@@ -550,6 +616,33 @@ function ensureDescModuleStyle() {
 function getFolderRootElement(folder: FolderApi) {
     const rootEl = folder.element;
     return rootEl instanceof HTMLElement ? rootEl : null;
+}
+
+function layoutFolderHeaderTools(rootEl: HTMLElement | null) {
+    if (!rootEl) return;
+    const directButton = (className: string) => findDirectChildByClass<HTMLElement>(rootEl, className);
+    const controls = [
+        directButton(ENABLE_INLINE_TOGGLE_CLASS),
+        directButton(DESC_INLINE_TOGGLE_CLASS),
+        rootEl.classList.contains(DEBUG_LEGEND_ACTIVE_CLASS)
+            ? directButton(DEBUG_HEADER_LEGEND_CLASS)
+            : null,
+        directButton(DEBUG_INLINE_TOGGLE_CLASS),
+        directButton(RESET_INLINE_TOGGLE_CLASS),
+    ].filter((item): item is HTMLElement => item != null);
+
+    let right = 18;
+    controls.forEach((control) => {
+        control.style.right = `${right}px`;
+        const explicitWidth = Number.parseFloat(control.style.width);
+        const width = Number.isFinite(explicitWidth) && explicitWidth > 0 ? explicitWidth : 18;
+        right += width + 4;
+    });
+
+    const titleEl = rootEl.querySelector<HTMLElement>(":scope > .tp-fldv_b > .tp-fldv_t");
+    if (titleEl) {
+        titleEl.style.paddingRight = controls.length > 0 ? `${right + 4}px` : "";
+    }
 }
 
 export function refreshTweakpaneBindings(folder: FolderApi) {
@@ -908,6 +1001,7 @@ function syncDebugHierarchyNode(node: DebugHierarchyNode) {
     headerLegendEl.title = canOpenLegend ? "Debug color legend" : "Debug colors";
     node.legendPanel?.setItems(panelItems);
     node.legendPanel?.setVisible(hasVisibleLegend && canOpenLegend && node.legendOpen);
+    layoutFolderHeaderTools(node.rootEl);
 }
 
 function syncDebugHierarchySubtree(node: DebugHierarchyNode) {
@@ -1060,6 +1154,7 @@ function ensureDebugHierarchyControls(node: DebugHierarchyNode) {
     node.legendPanel = createDebugLegendPanel(rootEl);
     rootEl.appendChild(toggleEl);
     rootEl.appendChild(headerLegendEl);
+    layoutFolderHeaderTools(rootEl);
 }
 
 function activateDebugHierarchy(node: DebugHierarchyNode) {
@@ -1379,6 +1474,7 @@ function attachInlineDescriptionToggle({
 
     syncToggleState();
     parentRootEl.appendChild(toggleEl);
+    layoutFolderHeaderTools(parentRootEl);
     return true;
 }
 
@@ -1437,6 +1533,7 @@ export function addConfigResetButton({
         onReset?.(defaults);
         refreshTweakpaneBindings(folder);
         syncAllDebugHierarchyNodes();
+        syncConfigEnableToggles();
     };
 
     const stopHeaderToggle = (ev: Event) => {
@@ -1457,6 +1554,7 @@ export function addConfigResetButton({
     });
 
     parentRootEl.appendChild(toggleEl);
+    layoutFolderHeaderTools(parentRootEl);
     return true;
 }
 
@@ -1564,6 +1662,289 @@ export function addConfigDebugScope({
             syncAllDebugHierarchyNodes();
         },
     };
+}
+
+export type ConfigEnableState = "off" | "mixed" | "on";
+
+export type ConfigEnableContract = {
+    getEnabled: () => boolean;
+    getState?: () => ConfigEnableState;
+    getCount?: () => { enabled: number; total: number };
+    setEnabled: (enabled: boolean) => void;
+};
+
+type EnableToggleBinding = ConfigEnableContract & {
+    folder: FolderApi;
+    sourceEl: HTMLElement;
+    tooltip: string;
+};
+
+type EnableHierarchyNode = {
+    rootEl: HTMLElement;
+    parent: EnableHierarchyNode | null;
+    children: Set<EnableHierarchyNode>;
+    own: EnableToggleBinding[];
+    toggleEl: HTMLButtonElement | null;
+    restoreSnapshot: Set<EnableToggleBinding>;
+};
+
+const ENABLE_HIERARCHY_NODES = new WeakMap<HTMLElement, EnableHierarchyNode>();
+const ENABLE_HIERARCHY_NODE_SET = new Set<EnableHierarchyNode>();
+const ENABLE_CHANGE_SYNC_FOLDERS = new WeakSet<object>();
+const ENABLE_SYNC_LISTENERS = new Set<() => void>();
+
+function ensureEnableHierarchyNode(rootEl: HTMLElement): EnableHierarchyNode {
+    const existing = ENABLE_HIERARCHY_NODES.get(rootEl);
+    if (existing) return existing;
+
+    const parentRootEl = getParentFolderRoot(rootEl);
+    const parent = parentRootEl ? ensureEnableHierarchyNode(parentRootEl) : null;
+    const node: EnableHierarchyNode = {
+        rootEl,
+        parent,
+        children: new Set(),
+        own: [],
+        toggleEl: null,
+        restoreSnapshot: new Set(),
+    };
+    ENABLE_HIERARCHY_NODES.set(rootEl, node);
+    ENABLE_HIERARCHY_NODE_SET.add(node);
+    parent?.children.add(node);
+    return node;
+}
+
+function pruneEnableHierarchyChildren(node: EnableHierarchyNode) {
+    node.children.forEach((child) => {
+        if (getParentFolderRoot(child.rootEl) === node.rootEl) return;
+        node.children.delete(child);
+        child.parent = null;
+    });
+}
+
+function isEnableBindingConnected(binding: EnableToggleBinding) {
+    return binding.sourceEl.isConnected;
+}
+
+function readEnableBinding(binding: EnableToggleBinding) {
+    try {
+        return binding.getEnabled() === true;
+    } catch (_) {
+        return false;
+    }
+}
+
+function readEnableBindingState(binding: EnableToggleBinding): ConfigEnableState {
+    try {
+        const state = binding.getState?.();
+        if (state === "off" || state === "mixed" || state === "on") return state;
+    } catch (_) {
+        // Fall back to the boolean contract.
+    }
+    return readEnableBinding(binding) ? "on" : "off";
+}
+
+// A folder with its own master contract represents one runtime system. Its
+// optional child features do not make the master header permanently "mixed".
+// Organizational folders without a master aggregate their nearest children.
+function collectEffectiveEnableBindings(
+    node: EnableHierarchyNode,
+    out: EnableToggleBinding[] = [],
+) {
+    pruneEnableHierarchyChildren(node);
+    node.own = node.own.filter(isEnableBindingConnected);
+    if (node.own.length > 0) {
+        node.own.forEach((binding) => out.push(binding));
+        return out;
+    }
+    node.children.forEach((child) => collectEffectiveEnableBindings(child, out));
+    return out;
+}
+
+function getEnableState(bindings: readonly EnableToggleBinding[]): ConfigEnableState {
+    if (bindings.length === 0) return "off";
+    const states = bindings.map(readEnableBindingState);
+    if (states.some((state) => state === "mixed")) return "mixed";
+    const enabledCount = states.reduce((count, state) => count + (state === "on" ? 1 : 0), 0);
+    if (enabledCount === 0) return "off";
+    return enabledCount === bindings.length ? "on" : "mixed";
+}
+
+function syncEnableHierarchyNode(node: EnableHierarchyNode) {
+    const toggleEl = node.toggleEl;
+    if (!toggleEl) return;
+
+    const bindings = collectEffectiveEnableBindings(node);
+    const state = getEnableState(bindings);
+    const ownCount = node.own.length === 1 ? node.own[0].getCount?.() : null;
+    const enabledCount = ownCount?.enabled
+        ?? bindings.reduce((count, binding) => count + (readEnableBindingState(binding) !== "off" ? 1 : 0), 0);
+    const totalCount = ownCount?.total ?? bindings.length;
+    const hasEnable = bindings.length > 0;
+    const ownTooltip = node.own[0]?.tooltip;
+
+    node.rootEl.classList.toggle(ENABLE_INLINE_PARENT_CLASS, hasEnable);
+    node.rootEl.classList.toggle(ENABLE_FOLDER_ACTIVE_CLASS, state === "on");
+    node.rootEl.classList.toggle(ENABLE_FOLDER_MIXED_CLASS, state === "mixed");
+    toggleEl.style.display = hasEnable ? "" : "none";
+    toggleEl.classList.toggle(ENABLE_INLINE_TOGGLE_ACTIVE_CLASS, state === "on");
+    toggleEl.classList.toggle(ENABLE_INLINE_TOGGLE_MIXED_CLASS, state === "mixed");
+    toggleEl.setAttribute("aria-pressed", state === "mixed" ? "mixed" : state === "on" ? "true" : "false");
+    const stateLabel = state === "mixed" ? "partially enabled" : state === "on" ? "enabled" : "disabled";
+    toggleEl.title = `${ownTooltip ?? "Nested systems"} (${enabledCount}/${totalCount}, ${stateLabel})`;
+    toggleEl.setAttribute("aria-label", toggleEl.title);
+    layoutFolderHeaderTools(node.rootEl);
+}
+
+function syncEnableHierarchySubtree(node: EnableHierarchyNode) {
+    syncEnableHierarchyNode(node);
+    pruneEnableHierarchyChildren(node);
+    node.children.forEach((child) => syncEnableHierarchySubtree(child));
+}
+
+function syncEnableHierarchyAncestors(node: EnableHierarchyNode | null) {
+    let current = node;
+    while (current) {
+        syncEnableHierarchyNode(current);
+        current = current.parent;
+    }
+}
+
+export function syncConfigEnableToggles() {
+    ENABLE_HIERARCHY_NODE_SET.forEach((node) => {
+        if (!node.rootEl.isConnected) {
+            ENABLE_HIERARCHY_NODE_SET.delete(node);
+            return;
+        }
+        syncEnableHierarchyNode(node);
+    });
+    ENABLE_SYNC_LISTENERS.forEach((listener) => listener());
+}
+
+export function subscribeConfigEnableToggles(listener: () => void) {
+    ENABLE_SYNC_LISTENERS.add(listener);
+    return () => ENABLE_SYNC_LISTENERS.delete(listener);
+}
+
+function setEnableBindings(bindings: readonly EnableToggleBinding[], enabled: boolean) {
+    const changed = bindings.filter((binding) => {
+        const state = readEnableBindingState(binding);
+        return enabled ? state === "off" : state !== "off";
+    });
+    changed.forEach((binding) => binding.setEnabled(enabled));
+    const refreshed = new Set<FolderApi>();
+    changed.forEach((binding) => {
+        if (refreshed.has(binding.folder)) return;
+        refreshed.add(binding.folder);
+        try {
+            (binding.folder as any)?.refresh?.();
+        } catch (_) {
+            // noop
+        }
+    });
+    syncConfigEnableToggles();
+}
+
+function toggleEnableHierarchy(node: EnableHierarchyNode) {
+    const bindings = collectEffectiveEnableBindings(node);
+    if (bindings.length === 0) return;
+    const state = getEnableState(bindings);
+    if (state !== "off") {
+        node.restoreSnapshot = new Set(bindings.filter((binding) => readEnableBindingState(binding) !== "off"));
+        setEnableBindings(bindings, false);
+    } else {
+        const restore = bindings.filter((binding) => node.restoreSnapshot.has(binding));
+        setEnableBindings(restore.length > 0 ? restore : bindings, true);
+    }
+    syncEnableHierarchySubtree(node);
+    syncEnableHierarchyAncestors(node.parent);
+}
+
+function ensureEnableFolderChangeSync(folder: FolderApi) {
+    if (ENABLE_CHANGE_SYNC_FOLDERS.has(folder as any)) return;
+    ENABLE_CHANGE_SYNC_FOLDERS.add(folder as any);
+    try {
+        (folder as any)?.on?.("change", () => syncConfigEnableToggles());
+    } catch (_) {
+        // noop
+    }
+}
+
+function ensureEnableHierarchyControl(node: EnableHierarchyNode) {
+    if (node.toggleEl) return;
+    const rootEl = node.rootEl;
+    findDirectChildByClass<HTMLButtonElement>(rootEl, ENABLE_INLINE_TOGGLE_CLASS)?.remove();
+
+    const toggleEl = document.createElement("button");
+    toggleEl.type = "button";
+    toggleEl.className = ENABLE_INLINE_TOGGLE_CLASS;
+    toggleEl.textContent = "⏻";
+    const stopHeaderToggle = (event: Event) => {
+        event.preventDefault();
+        event.stopPropagation();
+    };
+    const toggle = (event: Event) => {
+        stopHeaderToggle(event);
+        toggleEnableHierarchy(node);
+    };
+    toggleEl.addEventListener("pointerdown", stopHeaderToggle);
+    toggleEl.addEventListener("mousedown", stopHeaderToggle);
+    toggleEl.addEventListener("dblclick", stopHeaderToggle);
+    toggleEl.addEventListener("click", toggle);
+    toggleEl.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        toggle(event);
+    });
+    node.toggleEl = toggleEl;
+    rootEl.appendChild(toggleEl);
+    layoutFolderHeaderTools(rootEl);
+}
+
+function activateEnableHierarchy(node: EnableHierarchyNode) {
+    let current: EnableHierarchyNode | null = node;
+    while (current) {
+        ensureEnableHierarchyControl(current);
+        current = current.parent;
+    }
+    syncEnableHierarchySubtree(node);
+    syncEnableHierarchyAncestors(node.parent);
+}
+
+export function addConfigEnableToggle({
+    folder,
+    getEnabled,
+    getState,
+    getCount,
+    setEnabled,
+    tooltip = "Enable runtime system",
+}: {
+    folder: FolderApi;
+    getEnabled: () => boolean;
+    getState?: () => ConfigEnableState;
+    getCount?: () => { enabled: number; total: number };
+    setEnabled: (enabled: boolean) => void;
+    tooltip?: string;
+}) {
+    ensureDescModuleStyle();
+    if (typeof document === "undefined") return false;
+    const rootEl = getFolderRootElement(folder);
+    if (!rootEl || !getFolderHeaderButton(folder)) return false;
+
+    const node = ensureEnableHierarchyNode(rootEl);
+    node.own = [];
+    const binding: EnableToggleBinding = {
+        folder,
+        sourceEl: rootEl,
+        getEnabled,
+        getState,
+        getCount,
+        setEnabled,
+        tooltip,
+    };
+    node.own.push(binding);
+    if (readEnableBinding(binding)) node.restoreSnapshot.add(binding);
+    ensureEnableFolderChangeSync(folder);
+    activateEnableHierarchy(node);
+    return true;
 }
 
 function toBladeValue(curve: Curve4Like, bladeApi: any) {

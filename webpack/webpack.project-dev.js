@@ -23,7 +23,10 @@ const config = merge(common, {
             directory: publicRoot,
             watch: {
                 ignored: [
-                    path.join(publicRoot, "bundle.*"),
+                    path.join(publicRoot, "*.js"),
+                    path.join(publicRoot, "*.js.map"),
+                    path.join(publicRoot, "labs/**/*.js"),
+                    path.join(publicRoot, "labs/**/*.js.map"),
                     path.join(publicRoot, "projects/**"),
                     path.join(publicRoot, "assets_gen/**"),
                 ],
@@ -39,7 +42,10 @@ const config = merge(common, {
         ignored: [
             "**/node_modules/**",
             ...otherProjectRoots,
-            path.join(publicRoot, "bundle.*"),
+            path.join(publicRoot, "*.js"),
+            path.join(publicRoot, "*.js.map"),
+            path.join(publicRoot, "labs/**/*.js"),
+            path.join(publicRoot, "labs/**/*.js.map"),
             path.join(publicRoot, "projects/**"),
             path.join(publicRoot, "assets_gen/**"),
         ],

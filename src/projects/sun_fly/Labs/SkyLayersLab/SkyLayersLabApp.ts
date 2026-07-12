@@ -1,11 +1,13 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls";
 
-import { addConfigDescriptionList } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, linkTweakpaneFolders } from "../../../../base/tweakpane/TweakpaneTools";
 import { CloudField } from "../../Components/CloudField/CloudField";
 import { createCloudFieldConfig, normalizeCloudFieldConfig } from "../../Components/CloudField/CloudFieldConfig";
 import { CloudScreenPass } from "../../Components/CloudField/CloudScreenPass";
 import { WorldField } from "../../Components/WorldField/WorldField";
+import { SkyBox, type SkyBoxMotionSource } from "../../Components/SkyBox";
+import { createSkyBoxConfigDefaults } from "../../Components/SkyBoxConfig";
 import options from "../../options";
 import { LabRuntimeFooter } from "../LabRuntimeFooter";
 import {
@@ -33,6 +35,7 @@ const CONFIG_KEY = "sky_layers_lab_config";
 const VIEW_STATE_KEY = "sky_layers_lab_view_state";
 const CLOUD_FIELD_CONFIG_KEY = "cloud_field_config_v2";
 const WORLD_CHUNK_CONFIG_KEY = "-world_chunk_config";
+const SKY_BOX_CONFIG_KEY = "sky_box_config";
 const LAB_SEED_VERSION_KEY = "sky_layers_lab_seed_version";
 
 type LabViewState = {
@@ -64,6 +67,7 @@ export class SkyLayersLabApp {
     private readonly _config: SkyLayersLabConfig;
     private readonly _worldField: WorldField;
     private readonly _cloudField: CloudField;
+    private readonly _skyBox: SkyBox;
     private readonly _cloudPass = new CloudScreenPass();
     private readonly _readBuffer: THREE.WebGLRenderTarget;
     private readonly _writeBuffer: THREE.WebGLRenderTarget;
@@ -76,6 +80,10 @@ export class SkyLayersLabApp {
     private readonly _flightForward = new THREE.Vector3();
     private readonly _flightRight = new THREE.Vector3();
     private readonly _flightHorizontal = new THREE.Vector3();
+    private readonly _skyVelocity = new THREE.Vector3();
+    private readonly _skyMotionSource: SkyBoxMotionSource = {
+        getSkyMotionVelocity: (out = new THREE.Vector3()) => out.copy(this._skyVelocity),
+    };
     private readonly _axes = new THREE.AxesHelper(22);
     private readonly _runtimeFooter = new LabRuntimeFooter(options);
     private readonly _runtime: LabRuntimeState = {
@@ -145,6 +153,8 @@ export class SkyLayersLabApp {
         this._cloudField = new CloudField(this._worldField);
         this._cloudField.attachPreview(canvas.parentElement);
         this._scene.add(this._cloudField);
+        this._skyBox = new SkyBox({ defaultType: "star_volume" });
+        this._scene.add(this._skyBox);
 
         this._initGui();
         this._applySceneConfig();
@@ -173,6 +183,7 @@ export class SkyLayersLabApp {
         window.removeEventListener("keyup", this._onKeyUp);
         this._saveLabStateNow();
         this._controls.dispose();
+        this._skyBox.dispose();
         this._cloudField.dispose();
         this._worldField.dispose();
         this._cloudPass.dispose();
@@ -180,6 +191,8 @@ export class SkyLayersLabApp {
         this._readBuffer.dispose();
         this._writeBuffer.dispose();
         this._renderer.dispose();
+        SkyBox.guiFolder = null;
+        CloudField.guiFolder = null;
         options.disposeGui();
     }
 
@@ -204,34 +217,48 @@ export class SkyLayersLabApp {
         const seedVersion = Number(options.Get(LAB_SEED_VERSION_KEY, 0));
         if (!Number.isFinite(seedVersion) || seedVersion < SKY_LAYERS_LAB_SEED_VERSION) {
             this._applySunFlyeBirdSeed();
-            return;
+        } else {
+            const worldConfig = options.Get(WORLD_CHUNK_CONFIG_KEY, null);
+            if (!worldConfig || typeof worldConfig !== "object") {
+                options.Set(WORLD_CHUNK_CONFIG_KEY, { ...SUN_FLYE_BIRD_WORLD_CHUNK_CONFIG });
+            }
+
+            const cloudConfig = options.Get(CLOUD_FIELD_CONFIG_KEY, null);
+            if (!cloudConfig || typeof cloudConfig !== "object") {
+                options.Set(CLOUD_FIELD_CONFIG_KEY, this._createSeedCloudConfig());
+            }
         }
 
-        const worldConfig = options.Get(WORLD_CHUNK_CONFIG_KEY, null);
-        if (!worldConfig || typeof worldConfig !== "object") {
-            options.Set(WORLD_CHUNK_CONFIG_KEY, { ...SUN_FLYE_BIRD_WORLD_CHUNK_CONFIG });
-        }
-
-        const cloudConfig = options.Get(CLOUD_FIELD_CONFIG_KEY, null);
-        if (!cloudConfig || typeof cloudConfig !== "object") {
-            options.Set(CLOUD_FIELD_CONFIG_KEY, this._createSeedCloudConfig());
+        const skyBoxConfig = options.Get(SKY_BOX_CONFIG_KEY, null);
+        if (!skyBoxConfig || typeof skyBoxConfig !== "object") {
+            options.Set(SKY_BOX_CONFIG_KEY, createSkyBoxConfigDefaults("star_volume"));
         }
     }
 
     private _createSeedCloudConfig() {
+        const defaults = createCloudFieldConfig();
         return normalizeCloudFieldConfig({
-            ...createCloudFieldConfig(),
+            ...defaults,
             ...SUN_FLYE_BIRD_CLOUD_FIELD_CONFIG,
             enabled: true,
             screen_enabled: true,
             screen_mode: "source_world",
             preview_enabled: true,
+            sky: {
+                ...defaults.sky,
+                experimental_enabled: true,
+                enabled: true,
+                transition_mode: "manual",
+                day_night_mix: 1,
+                stars_enabled: false,
+            },
         });
     }
 
     private _applySunFlyeBirdSeed() {
         options.Set(WORLD_CHUNK_CONFIG_KEY, { ...SUN_FLYE_BIRD_WORLD_CHUNK_CONFIG });
         options.Set(CLOUD_FIELD_CONFIG_KEY, this._createSeedCloudConfig());
+        options.Set(SKY_BOX_CONFIG_KEY, createSkyBoxConfigDefaults("star_volume"));
         options.Set(CONFIG_KEY, normalizeSkyLayersLabConfig({
             ...createSkyLayersLabDefaults(),
             scene: {
@@ -417,14 +444,31 @@ export class SkyLayersLabApp {
         debugFolder.addInput(this._config.debug, "showStats", { label: "stats" }).on("change", this._saveConfig);
 
         WorldField.guiFolder = null;
+        SkyBox.guiFolder = null;
         CloudField.guiFolder = null;
         this._worldField.initGUI();
+        this._skyBox.initGUI();
         this._cloudField.initGUI();
+        const skyBoxFolder = this._skyBox.guiFolder;
+        const cloudFolder = this._cloudField.guiFolder;
+        const cloudSkyFolder = this._cloudField.skyGuiFolder;
+        const cloudNightFolder = this._cloudField.nightSkyGuiFolder;
+        if (skyBoxFolder && cloudFolder && cloudSkyFolder && cloudNightFolder) {
+            linkTweakpaneFolders({
+                canonical: skyBoxFolder,
+                mirror: cloudNightFolder,
+                mirrorAncestors: [cloudFolder, cloudSkyFolder],
+                accent: "#6ee7ff",
+                canonicalTooltip: "Open CloudField night sky and alternative stars",
+                mirrorTooltip: "Open SkyBox star renderer",
+            });
+        }
         this._runtimeFooter.initGui({
             title: "Lab Runtime",
             expanded: true,
             copyPayloads: [
                 { title: "copy CloudField config", getValue: () => options.Get(CLOUD_FIELD_CONFIG_KEY, null) },
+                { title: "copy SkyBox config", getValue: () => options.Get(SKY_BOX_CONFIG_KEY, null) },
                 { title: "copy WorldChunk config", getValue: () => options.Get(WORLD_CHUNK_CONFIG_KEY, null) },
             ],
             monitors: [
@@ -483,6 +527,7 @@ export class SkyLayersLabApp {
     };
 
     private _updateFlight(delta: number) {
+        this._skyVelocity.set(0, 0, 0);
         if (!this._config.flight.enabled) return;
 
         this._flightHorizontal.set(0, 0, 0);
@@ -510,6 +555,7 @@ export class SkyLayersLabApp {
         if (this._isFlightKeyDown("ShiftLeft", "ShiftRight")) {
             this._flightMove.multiplyScalar(this._config.flight.boost);
         }
+        this._skyVelocity.copy(this._flightMove).multiplyScalar(1 / Math.max(0.0001, delta));
         this._camera.position.add(this._flightMove);
         this._controls.target.add(this._flightMove);
     }
@@ -548,6 +594,7 @@ export class SkyLayersLabApp {
 
     private _syncCloudPass(elapsed: number) {
         const cloudTime = this._config.debug.freezeCloudTime ? 0 : elapsed;
+        this._cloudPass.setSkyBoxEmissionComposition(this._skyBox.usesEmissionBackgroundComposition);
         this._cloudPass.syncCamera(this._camera);
         this._cloudPass.syncFromField(
             this._cloudField.config,
@@ -629,7 +676,10 @@ export class SkyLayersLabApp {
         this._updateFlight(delta);
         this._controls.update();
         this._syncWorldField(elapsed);
+        this._cloudField.setExternalStarsActive(this._skyBox.ownsStarField);
         this._cloudField.update(delta, this._camera.position);
+        this._skyBox.setNightFactor(this._cloudField.getSkyNightFactor());
+        this._skyBox.update(delta, this._skyMotionSource, this._camera);
         this._syncCloudPass(elapsed);
 
         if (this._cloudPass.enabled) {

@@ -8,6 +8,7 @@ import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { FieldProfile } from "../../Physics/FieldSample";
 import { BaseHero, createHeroLightDefaults } from "./BaseHero";
 import { HeroCamera } from "./HeroCamera";
+import type { HeroCameraRuntimeMode } from "./HeroCamera";
 import { HeroModel } from "./HeroModel";
 import { HeroMotion } from "./HeroMotion";
 import { HeroMotionHud } from "./HeroMotionHud";
@@ -806,6 +807,14 @@ export class Hero extends BaseHero {
 
     getCameraDebugPreviewCamera() {
         return this._heroCamera.getDebugPreviewCamera();
+    }
+
+    getCameraRuntimeMode(): HeroCameraRuntimeMode {
+        return this._heroCamera.getRuntimeMode();
+    }
+
+    setCameraRuntimeMode(mode: HeroCameraRuntimeMode) {
+        this._heroCamera.setRuntimeMode(mode, this.posHero);
     }
 
     prepareFrame(morphMesh: MorphMesh, _camera: Camera, delta: number) {

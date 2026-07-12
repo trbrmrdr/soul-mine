@@ -31,7 +31,7 @@ import {
 } from "three";
 import { FolderApi } from "tweakpane";
 
-import { addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigEnableToggle, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import options from "../../options";
 import { Hero } from "../Hero/Hero";
 import { GrassInteractionState } from "../Hero/HeroMotionTypes";
@@ -143,6 +143,16 @@ export class HeroSpirit extends Group {
         this.visible = this.config.enabled;
     }
 
+    setEnabled(enabled: boolean) {
+        this.config.enabled = enabled === true;
+        this._normalizeConfigInPlace();
+        options.Set(CONFIG_KEY, this.config);
+        this.visible = this.config.enabled;
+        if (!this.config.enabled) this.releaseHeavyResources();
+        this._syncEmitterDebug();
+        (options.gui as any)?.refresh?.();
+    }
+
     initGUI() {
         if (HeroSpirit.guiFolder) return HeroSpirit.guiFolder;
         const folder = HeroSpirit.guiFolder = options.gui.addFolder({
@@ -156,6 +166,12 @@ export class HeroSpirit extends Group {
             if (!this.config.enabled || rebuild) this.releaseHeavyResources();
             this._syncEmitterDebug();
         };
+        addConfigEnableToggle({
+            folder,
+            getEnabled: () => this.config.enabled === true,
+            setEnabled: (enabled) => this.setEnabled(enabled),
+            tooltip: "The Spirit",
+        });
 
         folder.addInput(this.config, "enabled", { label: "enable" }).on("change", () => onChange());
         folder.addInput(this.config, "flight_only", { label: "flight only" }).on("change", () => onChange());
@@ -623,19 +639,16 @@ export class HeroSpirit extends Group {
 
     private _createParticleMaterial(vertexShader: string, triangles = false) {
         const material = new ShaderMaterial({
-            uniforms: UniformsUtils.merge([
-                UniformsLib.lights,
-                UniformsLib.shadowmap,
-                {
-                    texturePosition: { value: this._positionTarget?.texture ?? null },
-                    worldScale: { value: this._worldScale },
-                    flipRatio: { value: 0 },
-                    color1: { value: this._color1.clone() },
-                    color2: { value: this._color2.clone() },
-                    spiritBgColor: { value: new Color(this.config.rendering.bgColor) },
-                    shadowDarkness: { value: this.config.rendering.shadowDarkness },
-                },
-            ]),
+            uniforms: {
+                ...UniformsUtils.clone(UniformsLib.lights),
+                texturePosition: { value: this._positionTarget?.texture ?? null },
+                worldScale: { value: this._worldScale },
+                flipRatio: { value: 0 },
+                color1: { value: this._color1.clone() },
+                color2: { value: this._color2.clone() },
+                spiritBgColor: { value: new Color(this.config.rendering.bgColor) },
+                shadowDarkness: { value: this.config.rendering.shadowDarkness },
+            },
             vertexShader,
             fragmentShader: PARTICLE_FRAGMENT_SOURCE,
             lights: true,
