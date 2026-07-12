@@ -39,6 +39,8 @@ export const HERO_CRUISE_DEBUG_LEGEND: DebugLegendItem[] = [
     line("inertia", "Inertia", "Сохранённая инерция движения.", HERO_DEBUG_COLORS.motionInertia),
     line("applied", "Applied", "Применённая собственная скорость.", HERO_DEBUG_COLORS.motionApplied),
     line("effective", "Effective", "Эффективная скорость после carrier.", HERO_DEBUG_COLORS.motionEffective),
+    line("heading_forward", "Heading", "Собственное направление движения героя для Free orbit.", HERO_DEBUG_COLORS.motionHeadingForward),
+    line("heading_right", "Heading right", "Правая ось управления Free orbit.", HERO_DEBUG_COLORS.motionHeadingRight),
     line("environment", "Environment", "Внешняя скорость среды.", HERO_DEBUG_COLORS.motionEnvironment),
     line("total", "Total", "Итоговый вектор движения.", HERO_DEBUG_COLORS.motionTotal),
 ];

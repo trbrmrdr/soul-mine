@@ -4,6 +4,7 @@ import { TransformControls } from "three/examples/jsm/controls/TransformControls
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils";
 import { FolderApi } from "tweakpane";
 
+import { PageRenderLifecycleController } from "../../../../base/render/PageRenderLifecycleController";
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
 import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
@@ -189,6 +190,10 @@ export class HeroLabApp {
     private _sourceAnimations: THREE.AnimationClip[] = [];
     private _loadToken = 0;
     private _rafId: number | null = null;
+    private readonly _renderLifecycle = new PageRenderLifecycleController({
+        pause: () => this._pauseRenderLoop(),
+        resume: () => this._resumeRenderLoop(),
+    });
     private _rootFolder: FolderApi | null = null;
     private _animationFolder: FolderApi | null = null;
     private _visualFolder: FolderApi | null = null;
@@ -279,11 +284,11 @@ export class HeroLabApp {
     }
 
     start() {
-        if (this._rafId != null) return;
-        this._tick();
+        this._renderLifecycle.start();
     }
 
     dispose() {
+        this._renderLifecycle.dispose();
         if (this._rafId != null) {
             cancelAnimationFrame(this._rafId);
             this._rafId = null;
@@ -1569,6 +1574,19 @@ export class HeroLabApp {
         if (state?.duration) {
             this._config.scrub01 = Math.max(0, Math.min(1, state.time / state.duration));
         }
+    }
+
+    private _pauseRenderLoop() {
+        if (this._rafId == null) return;
+        cancelAnimationFrame(this._rafId);
+        this._rafId = null;
+        this._clearCameraDriveKeys();
+    }
+
+    private _resumeRenderLoop() {
+        if (this._rafId != null) return;
+        this._clock.oldTime = performance.now();
+        this._tick();
     }
 
     private _tick = () => {

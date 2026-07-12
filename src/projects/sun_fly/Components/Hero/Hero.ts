@@ -19,7 +19,6 @@ import {
     HeroFieldDebugFocusState,
     HeroFlightControlMode,
     HeroMotionAnimationState,
-    HeroMotionControlFrame,
     HeroMotionDebugVector,
 } from "./HeroMotionTypes";
 import { normalizeHeroFlightControlMode } from "./HeroMotionConfig";
@@ -69,12 +68,6 @@ export class Hero extends BaseHero {
     private readonly _heroAutoMotion: HeroAutoMotion;
     private readonly _heroMotion: HeroMotion;
     private readonly _heroMotionHud: HeroMotionHud;
-    private readonly _freeOrbitControlFrame: HeroMotionControlFrame = {
-        right: new Vector3(1, 0, 0),
-        forward: new Vector3(0, 0, 1),
-        viewForward: new Vector3(0, 0, 1),
-        source: "hero_heading",
-    };
     private _actorProfile: HeroActorProfileConfig;
     readonly confHero: HeroMotion["conf"];
     readonly confCamera: HeroCamera["conf"];
@@ -1006,17 +999,10 @@ export class Hero extends BaseHero {
     }
 
     private _getFlightControlFrame() {
-        const cameraFrame = this._heroCamera.getControlFrame();
-        if (this.getFlightControlMode() !== "FREE_ORBIT") return cameraFrame;
-
-        const frame = this._freeOrbitControlFrame;
-        const heroYaw = this._heroMotion.modelPose.yaw;
-        const sin = Math.sin(heroYaw);
-        const cos = Math.cos(heroYaw);
-        frame.forward.set(sin, 0, cos);
-        frame.right.set(cos, 0, -sin);
-        frame.viewForward.copy(frame.forward);
-        return frame;
+        if (this.getFlightControlMode() === "FREE_ORBIT") {
+            return this._heroMotion.getLocomotionControlFrame();
+        }
+        return this._heroCamera.getControlFrame();
     }
 
     setAction(name = "", fade?: number, reset?: boolean, loop?: boolean) {

@@ -14,11 +14,12 @@ const STYLE_ID = "sun-fly-debug-map-dock-style";
 
 type DebugMapDockMode = "stack" | "tabs";
 
-type DebugMapDockConfig = {
+export type DebugMapDockConfig = {
     enabled: boolean;
     mode: DebugMapDockMode;
     active: "world" | "cloud" | "camera";
     world_enabled: boolean;
+    grass_enabled: boolean;
     camera_enabled: boolean;
     size: number;
     legend: boolean;
@@ -33,6 +34,7 @@ function defaults(): DebugMapDockConfig {
         mode: "stack",
         active: "world",
         world_enabled: true,
+        grass_enabled: false,
         camera_enabled: true,
         size: 184,
         legend: false,
@@ -47,6 +49,7 @@ function normalize(raw: Partial<DebugMapDockConfig> | null | undefined): DebugMa
         mode: raw?.mode === "tabs" ? "tabs" : "stack",
         active: raw?.active === "cloud" || raw?.active === "camera" ? raw.active : "world",
         world_enabled: raw?.world_enabled !== false,
+        grass_enabled: raw?.grass_enabled === true,
         camera_enabled: raw?.camera_enabled !== false,
         size: Math.max(112, Math.min(320, Math.round(Number(raw?.size) || base.size))),
         legend: raw?.legend === true,
@@ -82,6 +85,7 @@ export class DebugMapDock {
     private _worldBody: HTMLDivElement | null = null;
     private _worldCanvas: HTMLCanvasElement | null = null;
     private _worldCtx: CanvasRenderingContext2D | null = null;
+    private _worldPixels: ImageData | null = null;
     private _cloudPanel: HTMLDivElement | null = null;
     private _cloudBody: HTMLDivElement | null = null;
     private _cameraPanel: HTMLDivElement | null = null;
@@ -183,7 +187,8 @@ export class DebugMapDock {
         folder.addInput(this.config, "enabled", { label: "dock enabled" }).on("change", onChange);
         addConfigEnableBinding({ folder, model: this.config as unknown as Record<string, any>, key: "enabled", onChange, tooltip: "Debug map dock" });
         folder.addInput(this.config, "mode", { label: "layout", options: { Stack: "stack", Tabs: "tabs" } }).on("change", onChange);
-        folder.addInput(this.config, "world_enabled", { label: "World / Morph / Grass" }).on("change", onChange);
+        folder.addInput(this.config, "world_enabled", { label: "World / Morph" }).on("change", onChange);
+        folder.addInput(this.config, "grass_enabled", { label: "Grass density" }).on("change", onChange);
         folder.addInput(this.config, "camera_enabled", { label: "Hero camera panel" }).on("change", onChange);
         if (cloudField) {
             folder.addInput(cloudField.config.state_field, "debug_map_enabled", { label: "Cloud state" }).on("change", () => {
@@ -198,6 +203,16 @@ export class DebugMapDock {
         return folder;
     }
 
+    applyConfig(patch: Partial<DebugMapDockConfig>) {
+        const previousSize = this.config.size;
+        Object.assign(this.config, normalize({ ...this.config, ...patch }));
+        if (this.config.size !== previousSize) this._worldPixels = null;
+        this._drawCooldown = 0;
+        this._save();
+        this._syncLayout();
+        (this._folder as any)?.refresh?.();
+    }
+
     private _save() {
         options.Set(CONFIG_KEY, this.config);
     }
@@ -205,7 +220,7 @@ export class DebugMapDock {
     private _syncLayout() {
         if (!this._root) return;
         const dockEnabled = this.config.enabled;
-        const worldVisible = dockEnabled && this.config.world_enabled;
+        const worldVisible = dockEnabled && (this.config.world_enabled || this.config.grass_enabled);
         const cloudVisible = dockEnabled && this._cloudAvailable;
         const cameraVisible = dockEnabled && this._cameraAvailable && this.config.camera_enabled;
         const tabsMode = this.config.mode === "tabs";
@@ -237,13 +252,20 @@ export class DebugMapDock {
     }
 
     update(delta: number, worldField: WorldField, morphMesh: MorphMesh, grass: Grass | null, heroWorld: Vector3 | null, heroMotion: Vector3 | null, camera: Camera, cloudField: CloudField | null, heroCameraAvailable = false) {
-        const cloudAvailable = cloudField?.config.state_field.enabled === true
+        const cloudAvailable = cloudField?.config.enabled === true
+            && cloudField.config.state_field.enabled === true
             && cloudField.config.state_field.debug_map_enabled === true;
-        this._cloudAvailable = cloudAvailable;
-        this._cameraAvailable = heroCameraAvailable;
-        this._syncLayout();
+        if (cloudAvailable !== this._cloudAvailable || heroCameraAvailable !== this._cameraAvailable) {
+            this._cloudAvailable = cloudAvailable;
+            this._cameraAvailable = heroCameraAvailable;
+            this._syncLayout();
+        }
         this._drawCooldown -= Math.max(0, delta);
-        if (!this.config.enabled || !this.config.world_enabled || this._drawCooldown > 0) return;
+        const worldPanelVisible = this._worldPanel?.style.display !== "none";
+        if (!this.config.enabled
+            || (!this.config.world_enabled && !this.config.grass_enabled)
+            || !worldPanelVisible
+            || this._drawCooldown > 0) return;
         this._drawCooldown = 1 / this.config.update_hz;
         this._drawWorldMap(worldField, morphMesh, grass, heroWorld, heroMotion, camera, cloudField);
     }
@@ -281,6 +303,7 @@ export class DebugMapDock {
         if (canvas.width !== size || canvas.height !== size) {
             canvas.width = size;
             canvas.height = size;
+            this._worldPixels = null;
         }
         const texture = worldField.heightTexture;
         const image = texture instanceof DataTexture ? texture.image : null;
@@ -290,22 +313,24 @@ export class DebugMapDock {
         const mapCenter = worldField.getHeightTextureCenterField(this._mapCenterField);
         const centerX = mapCenter.x;
         const centerZ = mapCenter.y;
-        const grassDensityVisible = grass?.isDensityMapDebugEnabled() === true;
-        const pixels = ctx.createImageData(size, size);
+        const worldVisible = this.config.world_enabled;
+        const grassDensityVisible = this.config.grass_enabled && grass?.isDensityMapEnabled() === true;
+        const pixels = this._worldPixels ??= ctx.createImageData(size, size);
         for (let y = 0; y < size; y++) {
-            const sy = sourceWidth > 0 ? Math.min(sourceWidth - 1, Math.floor(y / size * sourceWidth)) : 0;
+            const sourceY = sourceWidth > 0 ? Math.min(sourceWidth - 1, Math.floor(y / size * sourceWidth)) : 0;
+            const sy = sourceWidth > 0 ? sourceWidth - 1 - sourceY : 0;
             for (let x = 0; x < size; x++) {
                 const sx = sourceWidth > 0 ? Math.min(sourceWidth - 1, Math.floor(x / size * sourceWidth)) : 0;
                 const h = source && sourceWidth > 0 ? source[(sy * sourceWidth + sx) * 4] / 255 : 0.5;
                 const i = (y * size + x) * 4;
                 const low = Math.max(0, Math.min(1, h * 1.65));
                 const high = Math.max(0, Math.min(1, (h - 0.46) * 2.4));
-                let r = 28 + low * 78 + high * 72;
-                let g = 45 + low * 104 - high * 18;
-                let b = 34 + low * 48 + high * 66;
+                let r = worldVisible ? 28 + low * 78 + high * 72 : 10;
+                let g = worldVisible ? 45 + low * 104 - high * 18 : 15;
+                let b = worldVisible ? 34 + low * 48 + high * 66 : 20;
                 if (grassDensityVisible && grass) {
                     const fieldX = centerX - worldSize * 0.5 + (x + 0.5) / size * worldSize;
-                    const fieldZ = centerZ - worldSize * 0.5 + (y + 0.5) / size * worldSize;
+                    const fieldZ = centerZ + worldSize * 0.5 - (y + 0.5) / size * worldSize;
                     const density = grass.sampleDensityMapAtField(
                         fieldX,
                         fieldZ,
@@ -326,7 +351,7 @@ export class DebugMapDock {
 
         const toMap = (fieldX: number, fieldZ: number) => ({
             x: (fieldX - (centerX - worldSize * 0.5)) / worldSize * size,
-            y: (fieldZ - (centerZ - worldSize * 0.5)) / worldSize * size,
+            y: (centerZ + worldSize * 0.5 - fieldZ) / worldSize * size,
         });
 
         const chunks = Math.max(1, Math.round(worldSize / worldField.chunkConfig.chunkSize));
@@ -390,13 +415,13 @@ export class DebugMapDock {
         worldField.worldToFieldPosition(this._cameraWorld, this._cameraField);
         camera.getWorldDirection(this._cameraForward);
         const cameraPoint = toMap(this._cameraField.x, this._cameraField.y);
-        drawArrow(cameraPoint.x, cameraPoint.y, this._cameraForward.x, this._cameraForward.z, "#ffffff", "C", 22);
+        drawArrow(cameraPoint.x, cameraPoint.y, this._cameraForward.x, -this._cameraForward.z, "#ffffff", "C", 22);
 
         if (heroWorld) {
             worldField.worldToFieldPosition(heroWorld, this._heroField);
             const heroPoint = toMap(this._heroField.x, this._heroField.y);
             const motion = heroMotion ?? this._cameraForward;
-            drawArrow(heroPoint.x, heroPoint.y, motion.x, motion.z, "#2ee8ff", "H", 20);
+            drawArrow(heroPoint.x, heroPoint.y, motion.x, -motion.z, "#2ee8ff", "H", 20);
         }
 
         const wind = morphMesh.config.environment.wind;
@@ -410,7 +435,7 @@ export class DebugMapDock {
                 Math.sin(morphMesh.config.environment.sun.elevation * Math.PI / 180),
                 Math.cos(morphMesh.config.environment.sun.elevation * Math.PI / 180) * Math.sin(morphMesh.config.environment.sun.azimuth * Math.PI / 180),
             );
-        drawArrow(size - 28, 16, sunDirection.x, sunDirection.z, "#ffb45d", "S", 18);
+        drawArrow(size - 28, 16, sunDirection.x, -sunDirection.z, "#ffb45d", "S", 18);
     }
 
     dispose() {
@@ -422,6 +447,7 @@ export class DebugMapDock {
         this._worldBody = null;
         this._worldCanvas = null;
         this._worldCtx = null;
+        this._worldPixels = null;
         this._cloudPanel = null;
         this._cloudBody = null;
         this._cameraPanel = null;

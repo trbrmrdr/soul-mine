@@ -1,4 +1,44 @@
 import { normalizeChSize } from "../../config";
+import {
+    DEFAULT_TREE_SPECIES_ID,
+    getTreeSpeciesCatalogItem,
+    TREE_SPECIES_CATALOG,
+} from "./TreeSpeciesCatalog";
+
+export type TreeSpeciesCalibration = {
+    enabled: boolean;
+    calibrated: boolean;
+    target_height_m: number;
+    individual_scale: number;
+    generation_scale_min: number;
+    generation_scale_max: number;
+    root_offset_m: number;
+};
+
+export type TreeCalibrationLayout = "selected_neighbors" | "calibrated_grid" | "all_grid";
+
+export type TreeCalibrationConfig = {
+    enabled: boolean;
+    layout: TreeCalibrationLayout;
+    selected_species: string;
+    neighbor_count: number;
+    meters_per_world_unit: number;
+    reference_width_m: number;
+    reference_height_m: number;
+    reference_depth_m: number;
+    cell_gap_m: number;
+    columns: number;
+    anchor: "morph" | "hero";
+    offset_x_m: number;
+    offset_y_m: number;
+    offset_z_m: number;
+    show_grid: boolean;
+    show_reference_bounds: boolean;
+    show_model_bounds: boolean;
+    show_labels: boolean;
+    animation: boolean;
+    animation_speed: number;
+};
 
 export type WorldVisualLabConfig = {
     enabled: boolean;
@@ -78,6 +118,9 @@ export type WorldVisualLabConfig = {
         spread: number;
         scale: number;
         root_offset: number;
+        use_species_scale: boolean;
+        species: Record<string, TreeSpeciesCalibration>;
+        calibration: TreeCalibrationConfig;
     };
 };
 
@@ -92,6 +135,26 @@ const clampInt = (value: unknown, fallback: number, min: number, max: number) =>
 };
 
 const clampFadeChSize = (value: unknown, fallback: number) => clampInt(value, fallback, 0, 31);
+
+function createTreeSpeciesCalibration(nativeHeight: number): TreeSpeciesCalibration {
+    return {
+        enabled: true,
+        calibrated: false,
+        // Until an artist calibrates a species, retain its authored numeric height
+        // as the physical-height starting point instead of silently flattening all trees.
+        target_height_m: nativeHeight,
+        individual_scale: 1,
+        generation_scale_min: 0.9,
+        generation_scale_max: 1.1,
+        root_offset_m: 0,
+    };
+}
+
+function createTreeSpeciesConfig() {
+    return Object.fromEntries(
+        TREE_SPECIES_CATALOG.map((item) => [item.id, createTreeSpeciesCalibration(item.nativeHeight)])
+    ) as Record<string, TreeSpeciesCalibration>;
+}
 
 export function createWorldVisualLabConfig(): WorldVisualLabConfig {
     return {
@@ -173,6 +236,30 @@ export function createWorldVisualLabConfig(): WorldVisualLabConfig {
             spread: 1,
             scale: 1,
             root_offset: 0,
+            use_species_scale: false,
+            species: createTreeSpeciesConfig(),
+            calibration: {
+                enabled: false,
+                layout: "selected_neighbors",
+                selected_species: DEFAULT_TREE_SPECIES_ID,
+                neighbor_count: 1,
+                meters_per_world_unit: 0.1,
+                reference_width_m: 12,
+                reference_height_m: 20,
+                reference_depth_m: 12,
+                cell_gap_m: 3,
+                columns: 3,
+                anchor: "morph",
+                offset_x_m: 0,
+                offset_y_m: 0,
+                offset_z_m: 0,
+                show_grid: true,
+                show_reference_bounds: true,
+                show_model_bounds: true,
+                show_labels: true,
+                animation: true,
+                animation_speed: 1,
+            },
         },
     };
 }
@@ -185,6 +272,7 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
     const dust = (source.dust ?? {}) as any;
     const jellyfish = (source.jellyfish ?? {}) as any;
     const trees = (source.trees ?? {}) as any;
+    const treeCalibration = (trees.calibration ?? {}) as any;
     const legacyCloudMin = clouds.min_height ?? Math.max(0, Number(clouds.height ?? defaults.clouds.min_height) - Number(clouds.height_variation ?? 0));
     const legacyCloudMax = clouds.max_height ?? Number(clouds.height ?? defaults.clouds.max_height) + Number(clouds.height_variation ?? 0);
     const legacyDustMin = dust.min_height ?? Math.max(0, Number(dust.height ?? defaults.dust.min_height));
@@ -287,6 +375,48 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
             spread: clampNumber(trees.spread, defaults.trees.spread, 0.05, 1),
             scale: clampNumber(trees.scale, defaults.trees.scale, 0, 5),
             root_offset: clampNumber(trees.root_offset, defaults.trees.root_offset, -2, 2),
+            use_species_scale: trees.use_species_scale === true,
+            species: Object.fromEntries(TREE_SPECIES_CATALOG.map((item) => {
+                const fallback = defaults.trees.species[item.id];
+                const value = (trees.species?.[item.id] ?? {}) as any;
+                const scaleMin = clampNumber(value.generation_scale_min, fallback.generation_scale_min, 0.01, 10);
+                return [item.id, {
+                    enabled: value.enabled !== false,
+                    calibrated: value.calibrated === true,
+                    target_height_m: clampNumber(value.target_height_m, fallback.target_height_m, 0.05, 300),
+                    individual_scale: clampNumber(value.individual_scale, fallback.individual_scale, 0.01, 20),
+                    generation_scale_min: scaleMin,
+                    generation_scale_max: Math.max(
+                        scaleMin,
+                        clampNumber(value.generation_scale_max, fallback.generation_scale_max, 0.01, 20)
+                    ),
+                    root_offset_m: clampNumber(value.root_offset_m, fallback.root_offset_m, -20, 20),
+                }];
+            })) as Record<string, TreeSpeciesCalibration>,
+            calibration: {
+                enabled: treeCalibration.enabled === true,
+                layout: ["selected_neighbors", "calibrated_grid", "all_grid"].includes(treeCalibration.layout)
+                    ? treeCalibration.layout
+                    : defaults.trees.calibration.layout,
+                selected_species: getTreeSpeciesCatalogItem(treeCalibration.selected_species).id,
+                neighbor_count: clampInt(treeCalibration.neighbor_count, defaults.trees.calibration.neighbor_count, 0, 2),
+                meters_per_world_unit: clampNumber(treeCalibration.meters_per_world_unit, defaults.trees.calibration.meters_per_world_unit, 0.001, 100),
+                reference_width_m: clampNumber(treeCalibration.reference_width_m, defaults.trees.calibration.reference_width_m, 0.1, 300),
+                reference_height_m: clampNumber(treeCalibration.reference_height_m, defaults.trees.calibration.reference_height_m, 0.1, 300),
+                reference_depth_m: clampNumber(treeCalibration.reference_depth_m, defaults.trees.calibration.reference_depth_m, 0.1, 300),
+                cell_gap_m: clampNumber(treeCalibration.cell_gap_m, defaults.trees.calibration.cell_gap_m, 0, 100),
+                columns: clampInt(treeCalibration.columns, defaults.trees.calibration.columns, 1, 5),
+                anchor: treeCalibration.anchor === "hero" ? "hero" : "morph",
+                offset_x_m: clampNumber(treeCalibration.offset_x_m, defaults.trees.calibration.offset_x_m, -1000, 1000),
+                offset_y_m: clampNumber(treeCalibration.offset_y_m, defaults.trees.calibration.offset_y_m, -1000, 1000),
+                offset_z_m: clampNumber(treeCalibration.offset_z_m, defaults.trees.calibration.offset_z_m, -1000, 1000),
+                show_grid: treeCalibration.show_grid !== false,
+                show_reference_bounds: treeCalibration.show_reference_bounds !== false,
+                show_model_bounds: treeCalibration.show_model_bounds !== false,
+                show_labels: treeCalibration.show_labels !== false,
+                animation: treeCalibration.animation !== false,
+                animation_speed: clampNumber(treeCalibration.animation_speed, defaults.trees.calibration.animation_speed, 0, 5),
+            },
         },
     };
 }

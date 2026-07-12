@@ -287,11 +287,34 @@ export function addConfigFieldHelpOverlay({
     overlay.addEventListener("keydown", (event) => {
         if (event.key === "Escape") hide();
     });
-    folder.on("fold", (event: any) => {
+    (folder as any).on?.("fold", (event: any) => {
         if (event?.expanded === false) hide();
     });
 
     return { hide, toggle };
+}
+
+export function enhanceTweakpanePaneFieldHelp(pane: { element?: HTMLElement }) {
+    if (typeof document === "undefined" || !(pane?.element instanceof HTMLElement)) return 0;
+    let enhanced = 0;
+    pane.element.querySelectorAll<HTMLElement>(".tp-fldv").forEach((folderEl) => {
+        if (folderEl.classList.contains("tp-desc-inline-folder") || folderEl.dataset.tpFieldHelpBound === "true") return;
+        const title = (folderEl.querySelector(":scope > .tp-fldv_b .tp-fldv_t")?.textContent ?? "Параметры").trim();
+        const adapter = {
+            element: folderEl,
+            title,
+        } as unknown as FolderApi;
+        const overlay = addConfigFieldHelpFromDescriptions({
+            folder: adapter,
+            title: `Описание: ${title}`,
+            items: [{
+                name: title,
+                desc: `Параметры группы «${title}». Точное назначение специализированных полей дополняется в GuiMeta владельца.`,
+            }],
+        });
+        if (overlay) enhanced += 1;
+    });
+    return enhanced;
 }
 
 const FIELD_WORDS_RU: Record<string, string> = {
@@ -453,6 +476,7 @@ export function addConfigFieldHelpFromDescriptions({
         if (!(child instanceof HTMLElement) || !child.classList.contains("tp-lblv")) return;
         const labelEl = child.querySelector(":scope > .tp-lblv_l") as HTMLElement | null;
         const technicalName = (labelEl?.textContent ?? "").trim();
+        if (!technicalName) return;
         const item = descriptions.get(normalizeFieldName(technicalName));
         fields.push({
             api: { element: child },

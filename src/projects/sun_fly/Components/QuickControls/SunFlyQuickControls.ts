@@ -14,10 +14,14 @@ import {
     SunFlyFeatureRegistry,
     SunFlyFeatureSnapshot,
 } from "./SunFlyFeatureRegistry";
+import {
+    SUNFLY_QUICK_CONTROL_TARGETS,
+    type SunFlyQuickControlTargetId,
+} from "./SunFlyQuickControlNavigation";
 
 import "./SunFlyQuickControls.scss";
 
-type QuickPanelId = "camera" | "sky" | "cloud" | "morph" | "grass" | "effects";
+type QuickPanelId = "camera" | "sky" | "cloud" | "morph" | "grass" | "effects" | "debug";
 
 const stopSceneInput = (event: Event) => event.stopPropagation();
 
@@ -72,6 +76,7 @@ export class SunFlyQuickControls {
             { id: "morph", label: "GEO", title: "MorphMesh", active: state.morphMesh, panel: true },
             { id: "grass", label: "GRS", title: "Grass", active: state.grass, panel: true },
             { id: "effects", label: "FX", title: "Post effects", active: state.effects.any, panel: true },
+            { id: "debug", label: "DBG", title: "Debug maps", active: state.debugMaps.enabled, panel: true },
         ] as const;
 
         this._toolbar.innerHTML = "";
@@ -116,6 +121,7 @@ export class SunFlyQuickControls {
         if (id === "morph") this._registry.setMorphEnabled(!state.morphMesh);
         if (id === "grass") this._registry.setGrass(!state.grass);
         if (id === "effects") this._registry.setEffectsEnabled(!state.effects.any);
+        if (id === "debug") this._registry.setDebugMapsEnabled(!state.debugMaps.enabled);
     }
 
     private _renderPanel(state: SunFlyFeatureSnapshot) {
@@ -134,6 +140,7 @@ export class SunFlyQuickControls {
             morph: "MorphMesh",
             grass: "Grass",
             effects: "Эффекты",
+            debug: "Debug Maps",
         }[panelId];
         const close = document.createElement("button");
         close.type = "button";
@@ -307,7 +314,9 @@ export class SunFlyQuickControls {
             ], (value) => this._registry.setMorphDisplay(value));
         }
         if (panelId === "grass") {
-            this._addToggle("Grass", state.grass, (value) => this._registry.setGrass(value));
+            this._addToggle("Grass", state.grass, (value) => this._registry.setGrass(value), {
+                settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassEnabled,
+            });
             this._addSegments<boolean>("Распределение", state.grassDensityMap, [
                 [false, "All"], [true, "Density"],
             ], (value) => this._registry.setGrassDensityMap(value));
@@ -322,16 +331,65 @@ export class SunFlyQuickControls {
             this._addRange("Fill opacity", state.effects.recolorOpacity, 0, 1, 0.01, (value) => this._registry.setEffectValue("recolorOpacity", value));
             this._addEffectRow("Glitch", state.effects.glitch, (value) => this._registry.setEffectEnabled("glitch", value));
         }
+        if (panelId === "debug") {
+            this._addToggle("Панель", state.debugMaps.enabled, (value) => this._registry.setDebugMapsEnabled(value));
+            this._addSectionLabel("Карты");
+            this._addToggle("World / Morph", state.debugMaps.world, (value) => this._registry.setDebugWorldMap(value));
+            this._addToggle("Grass density", state.debugMaps.grass, (value) => this._registry.setDebugGrassMap(value));
+            this._addToggle(
+                "Cloud state",
+                state.debugMaps.cloud,
+                (value) => this._registry.setDebugCloudMap(value),
+                {
+                    disabled: !state.debugMaps.cloudAvailable,
+                    title: state.debugMaps.cloudAvailable ? "" : "CloudField выключен",
+                },
+            );
+            this._addToggle("Hero camera", state.debugMaps.heroCamera, (value) => this._registry.setDebugHeroCameraMap(value));
+            this._addSectionLabel("Обновление");
+            this._addRange(
+                "Размер",
+                state.debugMaps.size,
+                112,
+                320,
+                1,
+                (value) => this._registry.setDebugMapSize(value),
+                undefined,
+                (value) => `${Math.round(value)} px`,
+            );
+            this._addRange(
+                "World map Hz",
+                state.debugMaps.updateHz,
+                1,
+                20,
+                1,
+                (value) => this._registry.setDebugMapUpdateHz(value),
+                undefined,
+                (value) => `${Math.round(value)} Hz`,
+            );
+        }
     }
 
-    private _addToggle(label: string, value: boolean, onChange: (value: boolean) => void) {
-        const row = this._makeRow(label);
+    private _addToggle(
+        label: string,
+        value: boolean,
+        onChange: (value: boolean) => void,
+        options: {
+            disabled?: boolean;
+            title?: string;
+            settingsTarget?: SunFlyQuickControlTargetId;
+        } = {},
+    ) {
+        const row = this._makeRow(label, options.settingsTarget);
+        row.classList.toggle("is-disabled", options.disabled === true);
         const button = document.createElement("button");
         button.type = "button";
         button.className = "sunfly-quick-controls__toggle";
         button.classList.toggle("is-active", value);
         button.textContent = value ? "ON" : "OFF";
         button.setAttribute("aria-pressed", value ? "true" : "false");
+        button.disabled = options.disabled === true;
+        if (options.title) button.title = options.title;
         button.addEventListener("click", () => onChange(!value));
         row.appendChild(button);
     }
@@ -423,7 +481,7 @@ export class SunFlyQuickControls {
         low.value = String(value.min);
         high.value = String(value.max);
         const output = document.createElement("output");
-        const sync = (source: "low" | "high", commit: boolean) => {
+        const sync = (source: "low" | "high", commit: boolean, notify = true) => {
             let nextMin = Number(low.value);
             let nextMax = Number(high.value);
             if (source === "low" && nextMin > nextMax) nextMin = nextMax;
@@ -437,8 +495,10 @@ export class SunFlyQuickControls {
             fill.style.width = `${Math.max(0, highPercent - lowPercent)}%`;
             output.textContent = `${format(nextMin)}–${format(nextMax)}`;
             const next = { min: nextMin, max: nextMax };
-            if (commit) onChange(next);
-            else onInput?.(next);
+            if (notify) {
+                if (commit) onChange(next);
+                else onInput?.(next);
+            }
         };
         low.addEventListener("input", () => sync("low", false));
         high.addEventListener("input", () => sync("high", false));
@@ -446,7 +506,7 @@ export class SunFlyQuickControls {
         high.addEventListener("change", () => sync("high", true));
         control.append(rail, low, high);
         row.append(control, output);
-        sync("low", false);
+        sync("low", false, false);
     }
 
     private _addSkySpeedScale(state: SunFlyFeatureSnapshot) {
@@ -525,12 +585,38 @@ export class SunFlyQuickControls {
         row.appendChild(button);
     }
 
-    private _makeRow(label: string) {
+    private _makeRow(label: string, settingsTarget?: SunFlyQuickControlTargetId) {
         const row = document.createElement("div");
         row.className = "sunfly-quick-controls__row";
         const name = document.createElement("span");
         name.className = "sunfly-quick-controls__label";
         name.textContent = label;
+        if (settingsTarget) {
+            name.classList.add("is-settings-link");
+            name.dataset.settingsTarget = settingsTarget;
+            name.tabIndex = 0;
+            name.setAttribute("role", "link");
+            name.setAttribute("aria-label", `${label}: открыть настройку в TwinPeek`);
+            name.title = "Клик: открыть настройку. Правый клик: свернуть остальные группы и открыть только эту.";
+            name.addEventListener("click", (event) => {
+                if (event.detail > 1) return;
+                this._registry.revealQuickControlTarget(settingsTarget, "reveal");
+            });
+            name.addEventListener("contextmenu", (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                this._registry.revealQuickControlTarget(settingsTarget, "focus");
+            });
+            name.addEventListener("keydown", (event) => {
+                if (event.key !== "Enter" && event.key !== " ") return;
+                event.preventDefault();
+                event.stopPropagation();
+                this._registry.revealQuickControlTarget(
+                    settingsTarget,
+                    event.shiftKey ? "focus" : "reveal",
+                );
+            });
+        }
         row.appendChild(name);
         this._panel.appendChild(row);
         return row;

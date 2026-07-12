@@ -118,6 +118,14 @@ export class HeroMotion {
     private readonly _effectiveMoveVelocity = new Vector3();
     private readonly _arcadeMotionVelocity = new Vector3();
     private readonly _totalVelocity = new Vector3();
+    private readonly _locomotionForward = new Vector3(0, 0, 1);
+    private readonly _locomotionRight = new Vector3(1, 0, 0);
+    private readonly _locomotionControlFrame: HeroMotionControlFrame = {
+        right: this._locomotionRight,
+        forward: this._locomotionForward,
+        viewForward: new Vector3(0, 0, 1),
+        source: "hero_heading",
+    };
     private readonly _tmpRight = new Vector3();
     private readonly _tmpForward = new Vector3();
     private readonly _tmpMoveStep = new Vector3();
@@ -199,6 +207,9 @@ export class HeroMotion {
         fall_k: 0,
         control_mode: "CAMERA_LEVEL" as HeroFlightControlMode,
         control_source: "hero_camera",
+        heading_x: 0,
+        heading_z: 1,
+        heading_yaw: 0,
         camera_view_y: 0,
         camera_input_y: 0,
         camera_input_z: 0,
@@ -539,6 +550,10 @@ export class HeroMotion {
 
     getFlightControlMode() {
         return this.conf.motion.control.mode;
+    }
+
+    getLocomotionControlFrame() {
+        return this._locomotionControlFrame;
     }
 
     subscribeFlightControlMode(listener: (mode: HeroFlightControlMode) => void) {
@@ -1758,9 +1773,22 @@ export class HeroMotion {
                 effectiveMoveVelocity: this._effectiveMoveVelocity,
             },
         );
+        this._updateLocomotionHeading();
         this._updateLocomotionRuntime(delta, desired.lengthSq() > 0.000001);
         this._syncSpeedInfoRuntime();
         return this._moveVelocity;
+    }
+
+    private _updateLocomotionHeading() {
+        const x = this._moveVelocity.x;
+        const z = this._moveVelocity.z;
+        const horizontalSpeedSq = x * x + z * z;
+        if (horizontalSpeedSq <= 0.000001) return;
+
+        const invLength = 1 / Math.sqrt(horizontalSpeedSq);
+        this._locomotionForward.set(x * invLength, 0, z * invLength);
+        this._locomotionRight.set(this._locomotionForward.z, 0, -this._locomotionForward.x);
+        this._locomotionControlFrame.viewForward.copy(this._locomotionForward);
     }
 
     private _canStartTakeoffFromForward() {
@@ -1892,6 +1920,12 @@ export class HeroMotion {
         this._speedInfoRuntime.double_jump_k = this._doubleJumpPhaseK;
         this._speedInfoRuntime.dive_k = this._divePhaseK;
         this._speedInfoRuntime.fall_k = this._fallPhaseK;
+        this._speedInfoRuntime.heading_x = this._locomotionForward.x;
+        this._speedInfoRuntime.heading_z = this._locomotionForward.z;
+        this._speedInfoRuntime.heading_yaw = Math.atan2(
+            this._locomotionForward.x,
+            this._locomotionForward.z,
+        );
         this._speedInfoRuntime.camera_view_y = this._cameraControlViewY;
         this._speedInfoRuntime.camera_input_y = this._cameraControlInputY;
         this._speedInfoRuntime.camera_input_z = this._cameraControlInputZ;
@@ -2193,6 +2227,8 @@ export class HeroMotion {
         this._debugVectors.inertia.copy(this._inertiaVelocity).multiplyScalar(scale);
         this._debugVectors.applied.copy(this._appliedMoveVelocity).multiplyScalar(scale);
         this._debugVectors.effective.copy(this._effectiveMoveVelocity).multiplyScalar(scale);
+        this._debugVectors.headingForward.copy(this._locomotionForward).multiplyScalar(scale);
+        this._debugVectors.headingRight.copy(this._locomotionRight).multiplyScalar(scale);
 
         this._debugVectors.start.copy(this._desiredMoveVelocity).multiplyScalar(this._getStartK() * scale);
         this._debugVectors.jump.copy(this._surfaceAlign.worldUp).multiplyScalar(Math.max(this._lastJumpLiftV, this._lastAirLiftV) * scale);

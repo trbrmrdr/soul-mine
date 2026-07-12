@@ -262,7 +262,8 @@ export const GRASS_CAMERA_TILES_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const GRASS_DENSITY_MAP_INFO: ConfigDescriptionItem[] = [
-    { name: "enabled", desc: "До создания GPU buffers отбрасывает candidate roots по непрерывной field-space noise map. Поэтому уменьшаются реальные instances, а не только видимые fragments." },
+    { name: "enabled", desc: "До создания GPU buffers отбрасывает candidate roots по непрерывной field-space noise map. Raw noise кэшируется по WorldField-чанкам и не пересчитывается для каждого root при пересечении границы." },
+    { name: "quality", desc: "Число samples на один WorldField-чанк: Low 2, Balanced 4, High 8, Ultra 16. Между samples используется билинейная выборка; Balanced — основной производительный режим." },
     { name: "scale, ch", desc: "Размер крупных пятен карты в WorldField-чанках. Большее значение создаёт более широкие поля и просветы без привязки к render-tile границам." },
     { name: "coverage", desc: "Приблизительная доля поверхности с травой. Per chunk остаётся candidate cap; фактическое accepted total после карты видно в monitors." },
     { name: "softness", desc: "Ширина мягкого края noise-mask. На краю stable density rank прореживает roots без резкой линии." },

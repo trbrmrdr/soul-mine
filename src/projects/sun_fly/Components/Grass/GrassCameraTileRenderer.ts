@@ -19,7 +19,8 @@ import {
 import { EditsPlaneGeometry } from "../EditsPlaneGeometry";
 import type { AnyUniformMap } from "../WorldField/WorldFieldTypes";
 import { keepSpawnByDensity } from "../WorldGeneration/SeamlessSpawnContract";
-import { sampleGrassDensityMap, type GrassDensityMapLike } from "./GrassDensityMap";
+import { GrassDensityField } from "./GrassDensityField";
+import type { GrassDensityMapLike } from "./GrassDensityMap";
 import { GRASS_CAMERA_TILES_DEBUG_COLORS } from "./GrassGuiMeta";
 
 type GrassTileBand = "near" | "mid" | "far";
@@ -154,6 +155,7 @@ export class GrassCameraTileRenderer extends Group {
     private readonly _material: RawShaderMaterial;
     private readonly _entries: GrassTileEntry[] = [];
     private readonly _entryByKey = new Map<string, GrassTileEntry>();
+    private readonly _densityField = new GrassDensityField();
     private readonly _bladeGeometries: Partial<Record<GrassTileBand, EditsPlaneGeometry>> = {};
     private readonly _frustum = new Frustum();
     private readonly _projectionView = new Matrix4();
@@ -202,6 +204,16 @@ export class GrassCameraTileRenderer extends Group {
         this.add(this._debugRoot);
     }
 
+    sampleDensityMapAtField(
+        fieldX: number,
+        fieldZ: number,
+        chunkWorld: number,
+        config: GrassDensityMapLike,
+        worldPeriod: number,
+    ) {
+        return this._densityField.sample(fieldX, fieldZ, chunkWorld, config, worldPeriod);
+    }
+
     update(input: GrassCameraTileUpdateInput) {
         const tileSize = Math.max(0.25, Number(input.tileSize) || 0.25);
         const windowTiles = Math.max(1, Math.floor(input.windowTiles));
@@ -231,6 +243,7 @@ export class GrassCameraTileRenderer extends Group {
             input.organicRootsEnabled === true && input.densityMap.enabled ? Number(input.densityMap.coverage).toFixed(4) : "-",
             input.organicRootsEnabled === true && input.densityMap.enabled ? Number(input.densityMap.softness).toFixed(4) : "-",
             input.organicRootsEnabled === true && input.densityMap.enabled ? Math.round(input.densityMap.seed) : "-",
+            input.organicRootsEnabled === true && input.densityMap.enabled ? Math.round(Number(input.densityMap.samples_per_chunk) || 4) : "-",
             input.organicRootsEnabled === true && input.densityMap.enabled ? Number(input.densityPeriod).toFixed(3) : "-",
             Math.max(0, Math.floor(input.nearInstances)),
             Math.max(0, Math.floor(input.midInstances)),
@@ -251,6 +264,19 @@ export class GrassCameraTileRenderer extends Group {
             fieldCenterX: fieldCenter.x,
             fieldCenterZ: fieldCenter.z,
         };
+        if (normalizedInput.organicRootsEnabled && normalizedInput.densityMap.enabled) {
+            this._densityField.syncWindow({
+                centerChunkX: Math.round(normalizedInput.fieldCenterX / tileSize),
+                centerChunkZ: Math.round(normalizedInput.fieldCenterZ / tileSize),
+                windowRadius: Math.floor(windowTiles * 0.5),
+                preloadMargin: 1,
+                tileSize,
+                config: normalizedInput.densityMap,
+                worldPeriod: normalizedInput.densityPeriod,
+            });
+        } else {
+            this._densityField.clear();
+        }
         if (layoutKey !== this._layoutKey) {
             this._rebuild(normalizedInput);
             this._layoutKey = layoutKey;
@@ -453,7 +479,7 @@ export class GrassCameraTileRenderer extends Group {
 
         for (let index = 0; index < candidateInstances; index++) {
             const root = sampleRoot(index);
-            const density = sampleGrassDensityMap(
+            const density = this._densityField.sample(
                 chunkX * input.tileSize + root.x,
                 chunkZ * input.tileSize + root.z,
                 input.tileSize,
@@ -856,6 +882,7 @@ export class GrassCameraTileRenderer extends Group {
     dispose() {
         this._disposeEntries();
         this._disposeDebugMeshes();
+        this._densityField.clear();
         this._material.dispose();
         this.removeFromParent();
     }

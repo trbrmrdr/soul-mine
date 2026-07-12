@@ -1,8 +1,11 @@
+import { Vector3 } from "three";
+
 import type { Lights } from "../../../../base/Lights";
 import { subscribeConfigEnableToggles, syncConfigEnableToggles } from "../../../../base/tweakpane/TweakpaneTools";
 import type { CurvePresetName } from "../../../../base/tweakpane/MotionCurve";
 import type { PostEffectsController } from "../../../../base/Effects/PostEffectsController";
 import type { CloudField } from "../CloudField/CloudField";
+import type { DebugMapDock, DebugMapDockConfig } from "../DebugMap/DebugMapDock";
 import type Grass from "../Grass/Grass";
 import type { Hero } from "../Hero/Hero";
 import type { HeroCameraRuntimeMode } from "../Hero/HeroCamera";
@@ -17,6 +20,11 @@ import type {
     SkyBoxStarSource,
     SkyBoxTrailPathMode,
 } from "../SkyBoxConfig";
+import {
+    revealSunFlyQuickControlTarget,
+    type SunFlyQuickControlRevealMode,
+    type SunFlyQuickControlTargetId,
+} from "./SunFlyQuickControlNavigation";
 
 export type CloudQuickMode = "off" | "sky" | "clouds";
 
@@ -50,6 +58,16 @@ export type SunFlyFeatureSnapshot = {
     morphDisplay: MorphMeshSurfaceDisplayMode;
     grass: boolean;
     grassDensityMap: boolean;
+    debugMaps: {
+        enabled: boolean;
+        world: boolean;
+        grass: boolean;
+        cloud: boolean;
+        cloudAvailable: boolean;
+        heroCamera: boolean;
+        size: number;
+        updateHz: number;
+    };
     effects: {
         any: boolean;
         bloom: boolean;
@@ -69,6 +87,7 @@ type SunFlyFeatureSources = {
     spirit: () => HeroSpirit | null;
     skyBox: () => SkyBox | null;
     cloudField: () => CloudField | null;
+    debugMapDock: () => DebugMapDock | null;
     morphMesh: () => MorphMesh | null;
     grass: () => Grass | null;
     effects: () => PostEffectsController | null;
@@ -76,6 +95,8 @@ type SunFlyFeatureSources = {
 
 export class SunFlyFeatureRegistry {
     private readonly _listeners = new Set<() => void>();
+    private readonly _skyVelocity = new Vector3();
+    private readonly _skyMotionLimits = { cruiseSpeed: 0, boostSpeed: 0 };
     private readonly _unsubscribeEnableSync: () => void;
     private readonly _unsubscribeHeroControlMode: () => void;
 
@@ -106,18 +127,30 @@ export class SunFlyFeatureRegistry {
         const morph = this._sources.morphMesh();
         const grass = this._sources.grass();
         const effects = this._sources.effects();
+        const debugMapDock = this._sources.debugMapDock();
         const skyVolume = skyBox?.config.sky.volume;
         const skyRuntime = skyBox?.getStarRuntime();
+        const skyInputScale = Math.max(0, Number(skyVolume?.inputScale) || 0);
+        this._skyVelocity.set(0, 0, 0);
+        this._skyMotionLimits.cruiseSpeed = 0;
+        this._skyMotionLimits.boostSpeed = 0;
+        hero?.getSkyMotionVelocity(this._skyVelocity);
+        hero?.getSkyMotionLimits(this._skyMotionLimits);
+        const heroSkySpeed = this._skyVelocity.length() * skyInputScale;
+        const heroCruiseSpeed = Math.max(0, this._skyMotionLimits.cruiseSpeed) * skyInputScale;
+        const heroBoostSpeed = Math.max(heroCruiseSpeed, this._skyMotionLimits.boostSpeed * skyInputScale);
+        const cameraMode = hero?.getCameraRuntimeMode() ?? "observer";
+        const cloudMapAvailable = cloud?.config.enabled === true;
         const cloudMode: CloudQuickMode = !cloud?.config.enabled || !cloud.config.screen_enabled
             ? "off"
             : cloud.config.screen_clouds_enabled ? "clouds" : "sky";
 
         return {
-            cameraMode: hero?.getCameraRuntimeMode() ?? "observer",
+            cameraMode,
             flightControlMode: hero?.getFlightControlMode() ?? "CAMERA_LEVEL",
             lights: lights?.isEnabled() === true,
             spirit: spirit?.config.enabled === true,
-            skyBox: skyBox?.config.sky.enabled !== false,
+            skyBox: skyBox ? skyBox.config.sky.enabled !== false : false,
             skyBoxType: skyBox?.config.sky.type ?? "original",
             skyBoxColor: skyVolume?.colorMode ?? "mixed",
             skyBoxStarSource: skyVolume?.starSource ?? "night_grid",
@@ -133,15 +166,27 @@ export class SunFlyFeatureRegistry {
             skyBoxGlow: skyVolume?.glow ?? 1.25,
             skyBoxHistoryTime: skyVolume?.historyTime ?? 1.1,
             skyBoxWaveAmplitudeRange: { ...(skyVolume?.waveAmplitudeRange ?? { min: 0.01, max: 0.055 }) },
-            skyBoxCurrentSpeed: skyRuntime?.speed_scaled ?? 0,
-            skyBoxCruiseSpeed: skyRuntime?.cruise_speed ?? 0,
-            skyBoxBoostSpeed: skyRuntime?.boost_speed ?? 0,
+            skyBoxCurrentSpeed: hero ? heroSkySpeed : skyRuntime?.speed_scaled ?? 0,
+            skyBoxCruiseSpeed: hero ? heroCruiseSpeed : skyRuntime?.cruise_speed ?? 0,
+            skyBoxBoostSpeed: hero ? heroBoostSpeed : skyRuntime?.boost_speed ?? 0,
             skyBoxEffect: skyRuntime?.effect ?? 0,
             cloudMode,
             morphMesh: morph?.config.enable === true,
             morphDisplay: morph?.getSurfaceDisplayMode() ?? "hidden",
             grass: grass?.config.tree.enabled !== false,
             grassDensityMap: grass?.config.tree.camera_tiles.density_map.enabled === true,
+            debugMaps: {
+                enabled: debugMapDock?.config.enabled === true,
+                world: debugMapDock?.config.world_enabled === true,
+                grass: debugMapDock?.config.grass_enabled === true,
+                cloud: cloudMapAvailable
+                    && cloud?.config.state_field.enabled === true
+                    && cloud.config.state_field.debug_map_enabled === true,
+                cloudAvailable: cloudMapAvailable,
+                heroCamera: debugMapDock?.config.camera_enabled === true && cameraMode === "debug",
+                size: debugMapDock?.config.size ?? 184,
+                updateHz: debugMapDock?.config.update_hz ?? 5,
+            },
             effects: {
                 any: effects ? [
                     effects.config.bloom,
@@ -319,6 +364,64 @@ export class SunFlyFeatureRegistry {
         this._changed();
     }
 
+    revealQuickControlTarget(
+        target: SunFlyQuickControlTargetId,
+        mode: SunFlyQuickControlRevealMode = "reveal",
+    ) {
+        return revealSunFlyQuickControlTarget(target, mode);
+    }
+
+    setDebugMapsEnabled(enabled: boolean) {
+        this._sources.debugMapDock()?.applyConfig({ enabled });
+        this._changed();
+    }
+
+    setDebugWorldMap(enabled: boolean) {
+        this._applyDebugMapConfig({
+            world_enabled: enabled,
+            ...(enabled ? { enabled: true } : {}),
+        });
+    }
+
+    setDebugGrassMap(enabled: boolean) {
+        this._applyDebugMapConfig({
+            grass_enabled: enabled,
+            ...(enabled ? { enabled: true } : {}),
+        });
+    }
+
+    setDebugCloudMap(enabled: boolean) {
+        const cloud = this._sources.cloudField();
+        if (!cloud || (enabled && !cloud.config.enabled)) return;
+        cloud.config.state_field.debug_map_enabled = enabled;
+        if (enabled) cloud.config.state_field.enabled = true;
+        cloud.saveConfig();
+        if (enabled) this._sources.debugMapDock()?.applyConfig({ enabled: true });
+        this._changed();
+    }
+
+    setDebugHeroCameraMap(enabled: boolean) {
+        const hero = this._sources.hero();
+        this._sources.debugMapDock()?.applyConfig({
+            camera_enabled: enabled,
+            ...(enabled ? { enabled: true } : {}),
+        });
+        if (enabled) {
+            hero?.setCameraRuntimeMode("debug");
+        } else if (hero?.getCameraRuntimeMode() === "debug") {
+            hero.setCameraRuntimeMode("observer");
+        }
+        this._changed();
+    }
+
+    setDebugMapSize(size: number) {
+        this._applyDebugMapConfig({ size });
+    }
+
+    setDebugMapUpdateHz(updateHz: number) {
+        this._applyDebugMapConfig({ update_hz: updateHz });
+    }
+
     setEffectEnabled(name: "bloom" | "aqua" | "streak" | "recolor" | "glitch", enabled: boolean) {
         const effects = this._sources.effects();
         if (!effects) return;
@@ -349,6 +452,11 @@ export class SunFlyFeatureRegistry {
         if (!skyBox) return;
         skyBox.applyVolumeConfigPatch(patch, commit);
         if (commit) this._changed();
+    }
+
+    private _applyDebugMapConfig(patch: Partial<DebugMapDockConfig>) {
+        this._sources.debugMapDock()?.applyConfig(patch);
+        this._changed();
     }
 
     private _changed() {

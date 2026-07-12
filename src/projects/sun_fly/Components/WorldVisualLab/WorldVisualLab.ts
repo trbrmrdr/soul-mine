@@ -43,8 +43,16 @@ import { WorldField } from "../WorldField/WorldField";
 import {
     createWorldVisualLabConfig,
     normalizeWorldVisualLabConfig,
+    TreeSpeciesCalibration,
     WorldVisualLabConfig,
 } from "./WorldVisualLabConfig";
+import { TreeCalibrationLab } from "./TreeCalibrationLab";
+import {
+    getTreeSpeciesCatalogItem,
+    getTreeSpeciesIndex,
+    getTreeSpeciesOptions,
+    TREE_SPECIES_CATALOG,
+} from "./TreeSpeciesCatalog";
 import {
     WORLD_VISUAL_LAB_CLOUD_INFO,
     WORLD_VISUAL_LAB_DUST_INFO,
@@ -113,6 +121,7 @@ export class WorldVisualLab extends Group {
     private readonly _jellyfishRoot = new Group();
     private _jellyfish: JellyfishInstance[] = [];
     private readonly _treeRoot = new Group();
+    private readonly _treeCalibrationLab: TreeCalibrationLab;
     private _trees: TreeObject[] = [];
     private _treeModels: Array<{ name: string; gltf: GLTF }> = [];
     private _boundsHelper: Box3Helper | null = null;
@@ -133,17 +142,36 @@ export class WorldVisualLab extends Group {
     private readonly _prevHeroPos = new Vector3();
     private readonly _heroVelocity = new Vector3();
     private _hasPrevHeroPos = false;
+    private readonly _treeCalibrationEditor = {
+        enabled: true,
+        calibrated: false,
+        target_height_m: 1,
+        individual_scale: 1,
+        generation_scale_min: 0.9,
+        generation_scale_max: 1.1,
+        root_offset_m: 0,
+        native_height_m: 0,
+        result_height_m: 0,
+        runtime_scale: 0,
+    };
+    private readonly _treeCalibrationRuntime = {
+        status: "disabled",
+        loaded: 0,
+    };
 
     constructor(worldField: WorldField) {
         super();
         this.name = "WorldVisualLab";
         this.worldField = worldField;
         this.config = normalizeWorldVisualLabConfig(options.Read(CONFIG_KEY, createWorldVisualLabConfig(), true));
+        this._treeCalibrationLab = new TreeCalibrationLab(this.worldField, this.config.trees);
+        this._syncTreeCalibrationEditor();
         this.visible = this._isRuntimeVisible();
         this._jellyfishRoot.name = "world_visual_lab_jellyfish";
         this._treeRoot.name = "world_visual_lab_trees";
         this.add(this._treeRoot);
         this.add(this._jellyfishRoot);
+        this.add(this._treeCalibrationLab);
     }
 
     saveConfig() {
@@ -164,7 +192,20 @@ export class WorldVisualLab extends Group {
         Object.assign(this.config.clouds, next.clouds);
         Object.assign(this.config.dust, next.dust);
         Object.assign(this.config.jellyfish, next.jellyfish);
-        Object.assign(this.config.trees, next.trees);
+        // Keep nested object identities stable because Tweakpane bindings point at
+        // these exact objects. Replacing them on every save makes the GUI edit a
+        // stale calibration object after the first change.
+        const currentSpecies = this.config.trees.species;
+        const currentCalibration = this.config.trees.calibration;
+        Object.assign(this.config.trees, next.trees, {
+            species: currentSpecies,
+            calibration: currentCalibration,
+        });
+        Object.keys(next.trees.species).forEach((id) => {
+            if (!currentSpecies[id]) currentSpecies[id] = next.trees.species[id];
+            else Object.assign(currentSpecies[id], next.trees.species[id]);
+        });
+        Object.assign(currentCalibration, next.trees.calibration);
         this._dropLegacyConfigKeys();
     }
 
@@ -331,6 +372,88 @@ export class WorldVisualLab extends Group {
         treeFolder.addInput(this.config.trees, "spread", { label: "compact", min: 0.05, max: 1, step: 0.01 }).on("change", () => onChange(true));
         treeFolder.addInput(this.config.trees, "scale", { min: 0, max: 5.0, step: 0.0001 }).on("change", () => onChange());
         treeFolder.addInput(this.config.trees, "root_offset", { label: "root_y", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
+        treeFolder.addInput(this.config.trees, "use_species_scale", { label: "species scale" }).on("change", () => onChange(true));
+
+        const calibrationFolder = treeFolder.addFolder({ title: "Scale calibration lab", expanded: false });
+        const calibrationChanged = () => {
+            this.saveConfig();
+            this._syncTreeCalibrationEditor();
+            this._treeCalibrationLab.markDirty();
+            this._markLayoutDirty();
+            this.visible = this._isRuntimeVisible();
+        };
+        calibrationFolder.addInput(this.config.trees.calibration, "enabled", { label: "enable lab" }).on("change", calibrationChanged);
+        addConfigEnableBinding({
+            folder: calibrationFolder,
+            model: this.config.trees.calibration as unknown as Record<string, any>,
+            key: "enabled",
+            onChange: calibrationChanged,
+            tooltip: "Tree scale calibration lab",
+        });
+        calibrationFolder.addInput(this.config.trees.calibration, "layout", {
+            label: "layout",
+            options: {
+                "Selected + neighbors": "selected_neighbors",
+                "Calibrated grid": "calibrated_grid",
+                "All species grid": "all_grid",
+            },
+        }).on("change", calibrationChanged);
+        calibrationFolder.addInput(this.config.trees.calibration, "selected_species", {
+            label: "species",
+            options: getTreeSpeciesOptions(),
+        }).on("change", () => {
+            this.saveConfig();
+            this._syncTreeCalibrationEditor();
+            this._treeCalibrationLab.markDirty();
+            options.gui?.refresh();
+        });
+        calibrationFolder.addButton({ title: "previous tree" }).on("click", () => this._selectTreeSpeciesRelative(-1));
+        calibrationFolder.addButton({ title: "next tree" }).on("click", () => this._selectTreeSpeciesRelative(1));
+        calibrationFolder.addInput(this.config.trees.calibration, "neighbor_count", { label: "neighbors", min: 0, max: 2, step: 1 }).on("change", calibrationChanged);
+
+        const selectedTreeFolder = calibrationFolder.addFolder({ title: "Selected tree", expanded: true });
+        const selectedTreeChanged = () => this._commitTreeCalibrationEditor();
+        selectedTreeFolder.addInput(this._treeCalibrationEditor, "enabled", { label: "use species" }).on("change", selectedTreeChanged);
+        selectedTreeFolder.addInput(this._treeCalibrationEditor, "calibrated", { label: "calibrated" }).on("change", selectedTreeChanged);
+        selectedTreeFolder.addInput(this._treeCalibrationEditor, "target_height_m", { label: "height m", min: 0.05, max: 300, step: 0.01 }).on("change", selectedTreeChanged);
+        selectedTreeFolder.addInput(this._treeCalibrationEditor, "individual_scale", { label: "individual", min: 0.01, max: 20, step: 0.001 }).on("change", selectedTreeChanged);
+        selectedTreeFolder.addInput(this._treeCalibrationEditor, "generation_scale_min", { label: "gen min", min: 0.01, max: 10, step: 0.01 }).on("change", selectedTreeChanged);
+        selectedTreeFolder.addInput(this._treeCalibrationEditor, "generation_scale_max", { label: "gen max", min: 0.01, max: 20, step: 0.01 }).on("change", selectedTreeChanged);
+        selectedTreeFolder.addInput(this._treeCalibrationEditor, "root_offset_m", { label: "root m", min: -20, max: 20, step: 0.01 }).on("change", selectedTreeChanged);
+        selectedTreeFolder.addMonitor(this._treeCalibrationEditor, "native_height_m", { label: "native h" });
+        selectedTreeFolder.addMonitor(this._treeCalibrationEditor, "result_height_m", { label: "result h" });
+        selectedTreeFolder.addMonitor(this._treeCalibrationEditor, "runtime_scale", { label: "world scale" });
+        selectedTreeFolder.addButton({ title: "reset selected tree" }).on("click", () => this._resetSelectedTreeCalibration());
+
+        const referenceFolder = calibrationFolder.addFolder({ title: "Reference cells", expanded: false });
+        referenceFolder.addInput(this.config.trees.calibration, "meters_per_world_unit", { label: "m / unit", min: 0.001, max: 100, step: 0.001 }).on("change", calibrationChanged);
+        referenceFolder.addInput(this.config.trees.calibration, "reference_width_m", { label: "box width m", min: 0.1, max: 300, step: 0.1 }).on("change", calibrationChanged);
+        referenceFolder.addInput(this.config.trees.calibration, "reference_height_m", { label: "box height m", min: 0.1, max: 300, step: 0.1 }).on("change", calibrationChanged);
+        referenceFolder.addInput(this.config.trees.calibration, "reference_depth_m", { label: "box depth m", min: 0.1, max: 300, step: 0.1 }).on("change", calibrationChanged);
+        referenceFolder.addInput(this.config.trees.calibration, "cell_gap_m", { label: "cell gap m", min: 0, max: 100, step: 0.1 }).on("change", calibrationChanged);
+        referenceFolder.addInput(this.config.trees.calibration, "columns", { min: 1, max: 5, step: 1 }).on("change", calibrationChanged);
+        referenceFolder.addInput(this.config.trees.calibration, "show_grid", { label: "grid" }).on("change", calibrationChanged);
+        referenceFolder.addInput(this.config.trees.calibration, "show_reference_bounds", { label: "reference box" }).on("change", calibrationChanged);
+        referenceFolder.addInput(this.config.trees.calibration, "show_model_bounds", { label: "model bounds" }).on("change", calibrationChanged);
+        referenceFolder.addInput(this.config.trees.calibration, "show_labels", { label: "labels" }).on("change", calibrationChanged);
+
+        const placementFolder = calibrationFolder.addFolder({ title: "Placement & animation", expanded: false });
+        placementFolder.addInput(this.config.trees.calibration, "anchor", { options: { "Morph center": "morph", Hero: "hero" } }).on("change", calibrationChanged);
+        placementFolder.addInput(this.config.trees.calibration, "offset_x_m", { label: "offset x m", min: -1000, max: 1000, step: 0.1 }).on("change", calibrationChanged);
+        placementFolder.addInput(this.config.trees.calibration, "offset_y_m", { label: "offset y m", min: -1000, max: 1000, step: 0.1 }).on("change", calibrationChanged);
+        placementFolder.addInput(this.config.trees.calibration, "offset_z_m", { label: "offset z m", min: -1000, max: 1000, step: 0.1 }).on("change", calibrationChanged);
+        placementFolder.addInput(this.config.trees.calibration, "animation", { label: "animate" }).on("change", calibrationChanged);
+        placementFolder.addInput(this.config.trees.calibration, "animation_speed", { label: "anim speed", min: 0, max: 5, step: 0.01 }).on("change", calibrationChanged);
+        placementFolder.addMonitor(this._treeCalibrationRuntime, "status", { label: "status", interval: 200 });
+        placementFolder.addMonitor(this._treeCalibrationRuntime, "loaded", { label: "loaded", interval: 200 });
+        placementFolder.addButton({ title: "rebuild preview" }).on("click", () => this._treeCalibrationLab.markDirty());
+        addConfigResetButton({
+            folder: calibrationFolder,
+            target: this.config.trees.calibration as unknown as Record<string, any>,
+            getDefaults: () => createWorldVisualLabConfig().trees.calibration as unknown as Record<string, any>,
+            tooltip: "Reset Tree calibration lab",
+            onReset: () => calibrationChanged(),
+        });
         addConfigDescriptionList({ folder: treeFolder, expanded: false, items: WORLD_VISUAL_LAB_TREE_INFO });
         addConfigResetButton({
             folder: treeFolder,
@@ -345,6 +468,11 @@ export class WorldVisualLab extends Group {
 
     update(delta: number, elapsed: number, morphMesh: MorphMesh, heroPos: Vector3 | null = null, heroVelocity: Vector3 | null = null) {
         this._releaseDisabledLayers();
+        // The lab updates before the root visibility guard so disabling its last
+        // visible layer also releases preview clones immediately.
+        this._treeCalibrationLab.update(delta, morphMesh, heroPos);
+        this._treeCalibrationRuntime.status = this._treeCalibrationLab.status;
+        this._treeCalibrationRuntime.loaded = this._treeCalibrationLab.loadedCount;
         this.visible = this._isRuntimeVisible();
         if (!this.visible) {
             this._syncVisible();
@@ -394,6 +522,7 @@ export class WorldVisualLab extends Group {
         this._disposeDust();
         this._disposeJellyfish();
         this._disposeTrees();
+        this._treeCalibrationLab.dispose();
         this._boundsHelper?.removeFromParent();
         this._boundsHelper?.dispose?.();
         this._boundsHelper = null;
@@ -1038,7 +1167,8 @@ export class WorldVisualLab extends Group {
     }
 
     private _getTreeModels() {
-        const names = Object.keys(AssetLoader_sf.three_map);
+        const names = Object.keys(AssetLoader_sf.three_map)
+            .filter((name) => this.config.trees.species[name]?.enabled !== false);
         const targetCount = Math.min(names.length, Math.max(0, Math.floor(Number(this.config.trees.count) || 0)));
         if (this._treeModels.length >= targetCount && targetCount > 0) return this._treeModels;
 
@@ -1112,11 +1242,33 @@ export class WorldVisualLab extends Group {
 
         const window = this._getTreeWindow(morphMesh);
         this._trees.forEach(tree => {
+            const preset = this.config.trees.species[tree.speciesId];
+            const scale = this.config.trees.use_species_scale && preset
+                ? this._getTreeRuntimeScale(tree, preset)
+                : this.config.trees.scale;
+            const rootOffset = this.config.trees.root_offset + (
+                this.config.trees.use_species_scale && preset
+                    ? preset.root_offset_m / Math.max(0.001, this.config.trees.calibration.meters_per_world_unit)
+                    : 0
+            );
             tree
                 .setSpawnWindow(window.outerWidth)
                 .setFullScaleWindow(window.innerWidth)
-                .update(delta, morphMesh, this.config.trees.scale, this.config.trees.root_offset);
+                .update(delta, morphMesh, scale, rootOffset);
         });
+    }
+
+    private _getTreeRuntimeScale(tree: TreeObject, preset: TreeSpeciesCalibration) {
+        const catalog = getTreeSpeciesCatalogItem(tree.speciesId);
+        const metersPerUnit = Math.max(0.001, this.config.trees.calibration.meters_per_world_unit);
+        const targetHeightWorld = preset.target_height_m / metersPerUnit;
+        const normalizedScale = targetHeightWorld / Math.max(0.0001, catalog.nativeHeight);
+        const variation = this._range(
+            preset.generation_scale_min,
+            preset.generation_scale_max,
+            hash01(tree.id_in_arr, 67),
+        );
+        return normalizedScale * preset.individual_scale * variation * this.config.trees.scale;
     }
 
     private _disposeTrees() {
@@ -1502,6 +1654,8 @@ export class WorldVisualLab extends Group {
         this._dustLayoutKey = "";
         this._jellyfishLayoutKey = "";
         this._treeLayoutKey = "";
+        this._treeModels = [];
+        this._treeCalibrationLab?.markDirty();
     }
 
     private _isJellyfishRuntimeEnabled() {
@@ -1511,7 +1665,62 @@ export class WorldVisualLab extends Group {
     }
 
     private _isRuntimeVisible() {
-        return this.config.enabled || this.config.trees.enabled || this._isJellyfishRuntimeEnabled();
+        return this.config.enabled
+            || this.config.trees.enabled
+            || this.config.trees.calibration.enabled
+            || this._isJellyfishRuntimeEnabled();
+    }
+
+    private _syncTreeCalibrationEditor() {
+        const selected = getTreeSpeciesCatalogItem(this.config.trees.calibration.selected_species);
+        const preset = this.config.trees.species[selected.id];
+        if (!preset) return;
+        Object.assign(this._treeCalibrationEditor, preset);
+        this._treeCalibrationEditor.native_height_m = selected.nativeHeight;
+        this._treeCalibrationEditor.result_height_m = preset.target_height_m * preset.individual_scale;
+        const metersPerUnit = Math.max(0.001, this.config.trees.calibration.meters_per_world_unit);
+        this._treeCalibrationEditor.runtime_scale = (
+            preset.target_height_m / metersPerUnit / Math.max(0.0001, selected.nativeHeight) * preset.individual_scale
+        );
+    }
+
+    private _commitTreeCalibrationEditor() {
+        const id = getTreeSpeciesCatalogItem(this.config.trees.calibration.selected_species).id;
+        const preset = this.config.trees.species[id];
+        if (!preset) return;
+        Object.assign(preset, {
+            enabled: this._treeCalibrationEditor.enabled,
+            calibrated: this._treeCalibrationEditor.calibrated,
+            target_height_m: this._treeCalibrationEditor.target_height_m,
+            individual_scale: this._treeCalibrationEditor.individual_scale,
+            generation_scale_min: this._treeCalibrationEditor.generation_scale_min,
+            generation_scale_max: this._treeCalibrationEditor.generation_scale_max,
+            root_offset_m: this._treeCalibrationEditor.root_offset_m,
+        });
+        this.saveConfig();
+        this._syncTreeCalibrationEditor();
+        this._treeCalibrationLab.markDirty();
+        this._treeLayoutKey = "";
+    }
+
+    private _selectTreeSpeciesRelative(direction: number) {
+        const current = getTreeSpeciesIndex(this.config.trees.calibration.selected_species);
+        const next = (current + direction + TREE_SPECIES_CATALOG.length) % TREE_SPECIES_CATALOG.length;
+        this.config.trees.calibration.selected_species = TREE_SPECIES_CATALOG[next].id;
+        this.saveConfig();
+        this._syncTreeCalibrationEditor();
+        this._treeCalibrationLab.markDirty();
+        options.gui?.refresh();
+    }
+
+    private _resetSelectedTreeCalibration() {
+        const id = getTreeSpeciesCatalogItem(this.config.trees.calibration.selected_species).id;
+        Object.assign(this.config.trees.species[id], createWorldVisualLabConfig().trees.species[id]);
+        this.saveConfig();
+        this._syncTreeCalibrationEditor();
+        this._treeCalibrationLab.markDirty();
+        this._treeLayoutKey = "";
+        options.gui?.refresh();
     }
 
     private _getChunkSize() {

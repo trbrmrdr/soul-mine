@@ -19,7 +19,7 @@ import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableToggle, 
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 import { getChunkWindowWidth, getEffectiveWindowChSize } from "../ChunkHelper";
 import { GrassCameraTileRenderer } from "./GrassCameraTileRenderer";
-import { sampleGrassDensityMap } from "./GrassDensityMap";
+import { GRASS_DENSITY_QUALITY_OPTIONS, sampleGrassDensityMap } from "./GrassDensityMap";
 import { GrassInteractionField } from "./GrassInteractionField";
 import type { GrassInteractionState } from "../Hero/Hero";
 import { GRASS_TRAIL_LIMITS } from "./GrassTrailConfig";
@@ -51,6 +51,10 @@ import {
 	GRASS_WIND_GLOW_INFO,
 	GRASS_WIND_INTERNALS_INFO,
 } from "./GrassGuiMeta";
+import {
+	registerSunFlyQuickControlTarget,
+	SUNFLY_QUICK_CONTROL_TARGETS,
+} from "../QuickControls/SunFlyQuickControlNavigation";
 
 // Общие исходники шейдера травы: legacy green_mat и camera-tile вариант
 // компилируются из одного текста, различаясь #define CAMERA_TILE.
@@ -208,6 +212,7 @@ export default class Grass extends Group {
 	private _interactionField: GrassInteractionField;
 	private _interactionShapeInfoFolder: FolderApi | null = null;
 	private readonly _renderLayoutGuiSyncers: Array<() => void> = [];
+	private _disposeQuickControlTarget: (() => void) | null = null;
 	private _renderLayoutEditing = false;
 	private _renderLayoutApplyTimer: ReturnType<typeof setTimeout> | null = null;
 	private _stableRenderLayout: StableGrassRenderLayout | null = null;
@@ -380,7 +385,7 @@ export default class Grass extends Group {
 		});
 
 		addLabeledSectionBlade({ folder, title: "Mode", accent: GRASS_GUI.accent });
-		folder.addInput(this.config.tree, "enabled", { label: GRASS_GUI.enabled }).on("change", () => this.applyChunkGuiConfig());
+		const enabledBinding = folder.addInput(this.config.tree, "enabled", { label: GRASS_GUI.enabled }).on("change", () => this.applyChunkGuiConfig());
 		folder.addInput(this.config.tree.camera_tiles, "experimental_enabled", { label: GRASS_GUI.cameraTilesExperimental }).on("change", () => this.applyChunkGuiConfig());
 		folder.addInput(this.config.tree.camera_tiles, "enabled", { label: GRASS_GUI.cameraTiles }).on("change", () => this.applyChunkGuiConfig());
 		folder.addInput(this.config.tree.camera_tiles, "organic_roots_enabled", { label: GRASS_GUI.organicRoots }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev));
@@ -402,6 +407,7 @@ export default class Grass extends Group {
 		});
 		const densityBindings = [
 			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "enabled", { label: "enabled" }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
+			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "samples_per_chunk", { label: "quality", options: GRASS_DENSITY_QUALITY_OPTIONS }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
 			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "scale_ch", { label: "scale, ch", min: 0.25, max: 32, step: 0.05 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
 			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "coverage", { label: "coverage", min: 0, max: 1, step: 0.01 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
 			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "softness", { label: "softness", min: 0.01, max: 0.5, step: 0.01 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
@@ -440,6 +446,17 @@ export default class Grass extends Group {
 		};
 		this._renderLayoutGuiSyncers.push(syncMode);
 		syncMode();
+		if (folder === this._surfaceLayoutGuiFolder && this._guiFolder) {
+			this._disposeQuickControlTarget?.();
+			this._disposeQuickControlTarget = registerSunFlyQuickControlTarget(
+				SUNFLY_QUICK_CONTROL_TARGETS.grassEnabled,
+				{
+					root: options.gui as unknown as FolderApi,
+					ancestors: [this._guiFolder, folder],
+					target: enabledBinding,
+				},
+			);
+		}
 		return folder;
 	}
 
@@ -1173,16 +1190,29 @@ export default class Grass extends Group {
 
 	// Minimal shared-map integration hook. Preview and CPU compactor use the
 	// same deterministic field sampler/config; no second debug-only map exists.
-	public isDensityMapDebugEnabled() {
+	public isDensityMapEnabled() {
 		return this.config.tree.enabled !== false
 			&& (this.config.tree.camera_tiles.experimental_enabled === true
 				|| this.config.tree.camera_tiles.enabled === true)
 			&& this.config.tree.camera_tiles.organic_roots_enabled === true
-			&& this.config.tree.camera_tiles.density_map.enabled === true
+			&& this.config.tree.camera_tiles.density_map.enabled === true;
+	}
+
+	public isDensityMapDebugEnabled() {
+		return this.isDensityMapEnabled()
 			&& this.config.tree.camera_tiles.debug.enabled === true;
 	}
 
 	public sampleDensityMapAtField(fieldX: number, fieldZ: number, chunkWorld: number) {
+		if (this._cameraTileRenderer) {
+			return this._cameraTileRenderer.sampleDensityMapAtField(
+				fieldX,
+				fieldZ,
+				chunkWorld,
+				this.config.tree.camera_tiles.density_map,
+				this._densityMapPeriod,
+			);
+		}
 		return sampleGrassDensityMap(
 			fieldX,
 			fieldZ,
@@ -1522,6 +1552,8 @@ export default class Grass extends Group {
 	}
 
 	dispose() {
+		this._disposeQuickControlTarget?.();
+		this._disposeQuickControlTarget = null;
 		if (this._renderLayoutApplyTimer !== null) {
 			clearTimeout(this._renderLayoutApplyTimer);
 			this._renderLayoutApplyTimer = null;

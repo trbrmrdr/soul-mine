@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Soulmine Dev Control</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+    <header class="topbar">
+        <div>
+            <p class="eyebrow">LOCAL DEVELOPMENT</p>
+            <h1>Soulmine Dev Control</h1>
+            <p id="summary" class="summary">Подключение к контроллеру…</p>
+        </div>
+        <div class="global-actions">
+            <button id="refresh-ports" class="button secondary">Проверить порты</button>
+            <button id="stop-all" class="button warning">Остановить управляемые</button>
+            <button id="free-all" class="button danger">Освободить порты Soulmine</button>
+        </div>
+    </header>
+
+    <main>
+        <section id="port-report" class="port-report" hidden></section>
+        <section id="targets" class="target-grid" aria-live="polite"></section>
+        <section class="console-panel">
+            <div class="console-head">
+                <div>
+                    <p class="eyebrow">PROCESS LOG</p>
+                    <h2 id="console-title">Выберите target</h2>
+                </div>
+                <button id="clear-view" class="button secondary small">Очистить отображение</button>
+            </div>
+            <pre id="console-output">Логи выбранного процесса появятся здесь.</pre>
+        </section>
+    </main>
+
+    <template id="target-template">
+        <article class="target-card">
+            <button class="card-select" type="button">
+                <span class="status-dot"></span>
+                <span class="target-copy">
+                    <strong class="target-name"></strong>
+                    <small class="target-meta"></small>
+                </span>
+                <span class="status-label"></span>
+            </button>
+            <div class="target-links"></div>
+            <div class="target-actions">
+                <button class="button start">Запустить</button>
+                <button class="button secondary restart">Перезапустить</button>
+                <button class="button warning stop">Остановить</button>
+                <button class="button danger free-port">Освободить порт</button>
+            </div>
+            <p class="owner-info"></p>
+        </article>
+    </template>
+
+    <script src="/app.js" defer></script>
+</body>
+</html>
+

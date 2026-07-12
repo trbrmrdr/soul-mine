@@ -2,8 +2,10 @@ const { merge } = require('webpack-merge');
 const common = require('./webpack.common.js');
 const path = require('path');
 const webpack = require('webpack');
+const { getDevTarget } = require('./dev-targets.js');
 
 const isRelease = process.env.RELEASE === 'true';
+const devTarget = getDevTarget('sky-layers-lab');
 const sunFlyRoot = path.resolve(__dirname, './../src/projects/sun_fly');
 const labRoot = path.resolve(sunFlyRoot, './Labs/SkyLayersLab');
 const publicRoot = path.join(__dirname, './../public');
@@ -40,8 +42,8 @@ const config = merge(common, {
     devtool: isRelease ? false : 'source-map',
     devServer: {
         host: '0.0.0.0',
-        port: 3334,
-        open: ['/labs/sky-layers/'],
+        port: devTarget.port,
+        open: process.env.SOULMINE_CONTROLLED === 'true' ? false : devTarget.open,
         static: {
             directory: publicRoot,
             watch: {
@@ -71,13 +73,11 @@ const config = merge(common, {
     },
 });
 
-config.entry = [
-    './src/projects/sun_fly/Labs/SkyLayersLab/index.ts',
-];
+config.entry = [devTarget.entry];
 
 config.output = {
     ...config.output,
-    filename: 'labs/sky-layers/sky-layers-lab.js',
+    filename: devTarget.output,
 };
 
 config.plugins = [

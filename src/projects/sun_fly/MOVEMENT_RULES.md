@@ -89,7 +89,7 @@
 - `Ctrl/down` не должен гасить cruise, boost, self forward speed или inertia;
 - `forward/back` управляют горизонтальной скоростью; повторный forward после торможения не должен сам тянуть Bird к старой высоте через Air Support;
 - `Camera control / mode` имеет один источник состояния: `CAMERA_LEVEL` использует yaw камеры, `CAMERA_3D` добавляет высоту от pitch, `FREE_ORBIT` полностью отвязывает направление героя от камеры;
-- в `FREE_ORBIT` mouse/touch/right-stick продолжают вращать обычную Hero Camera вокруг focus, а WASD считаются в frame собственного heading героя; Spring Rig и collision остаются общими;
+- в `FREE_ORBIT` mouse/touch/right-stick продолжают вращать обычную Hero Camera вокруг focus, а WASD считаются в frame собственного heading героя; heading хранит `HeroMotion` и обновляет только из собственной сглаженной `_moveVelocity`, без camera yaw, visual pose, surface flow и environment; Spring Rig и collision остаются общими;
 - forward + camera pitch задаёт vertical target speed только в `CAMERA_3D`, но не запускает Start/Takeoff с земли и не заменяет Space/Ctrl;
 - `Landing Assist` предугадывает и смягчает посадку по высоте/вертикали, но не является скрытым horizontal brake;
 - явная остановка Bird живёт в `Shift+назад` / reverse brake и ограничивает скорость до нуля, без полёта назад;

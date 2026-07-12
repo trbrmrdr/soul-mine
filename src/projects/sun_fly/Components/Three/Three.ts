@@ -17,6 +17,7 @@ import { addTexture, textures } from "../../../../base/TextureLoader";
 import AssetLoader_sf from "../../AssetLoader_sf.js";
 import { fract, PI_HALF, PI_TWO } from "../../../../helper/Math";
 import { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
+import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils";
 import { smootherstep, smoothstep } from "three/src/math/MathUtils";
 
 
@@ -39,7 +40,8 @@ export default class Three extends Group {
 	mixer: AnimationMixer
 	object: GLTF //Object3D
 	scene: Group
-	oxy_three: Vector3
+	oxy_three: Vector3 = new Vector3()
+	readonly speciesId: string
 
 	static CheckObject(name, object: Object3D) {
 		switch (name) {
@@ -90,8 +92,9 @@ export default class Three extends Group {
 	}
 	constructor(object: GLTF, name: string, id: number) {
 		super()
+		this.speciesId = name;
 		this.object = object;
-		this.scene = object.scene.clone();
+		this.scene = cloneSkeleton(object.scene) as Group;
 		this.id_in_arr = id
 
 		// this.dPos = new Vector3(0, 0, 0);
@@ -143,6 +146,7 @@ export default class Three extends Group {
 				scale = 0.8
 				this.oxy_three = new Vector3(0, 0.07, 0)
 				this.scene.rotation.y = Math.random() * PI_TWO;
+				break;
 
 			// //"#ff0000"
 
@@ -186,9 +190,9 @@ export default class Three extends Group {
 
 
 		//@ts-ignore
-		this.mixer = new AnimationMixer(this.object);
+		this.mixer = new AnimationMixer(this.scene);
 		this.object.animations.forEach(anim => {
-			this.animationActions[anim.name] = this.mixer.clipAction(anim, this);
+			this.animationActions[anim.name] = this.mixer.clipAction(anim, this.scene);
 		})
 		this.setAction();
 	}

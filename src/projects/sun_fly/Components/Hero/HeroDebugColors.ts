@@ -23,6 +23,8 @@ export const HERO_DEBUG_COLORS = {
     motionInertia: "#3afc78",
     motionApplied: "#00f5b8",
     motionEffective: "#00ffd5",
+    motionHeadingForward: "#ff3df2",
+    motionHeadingRight: "#ff9f1c",
     motionStart: "#38bdf8",
     motionJump: "#ffd047",
     motionJumpCamera: "#fff06a",

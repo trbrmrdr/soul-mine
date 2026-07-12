@@ -133,7 +133,40 @@
 }
 
 .sunfly-quick-controls__row:last-child { border-bottom: 0; }
-.sunfly-quick-controls__label { color: var(--quick-muted); }
+.sunfly-quick-controls__label {
+  color: var(--quick-muted);
+  user-select: text;
+}
+
+.sunfly-quick-controls__label.is-settings-link {
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.sunfly-quick-controls__label.is-settings-link:hover,
+.sunfly-quick-controls__label.is-settings-link:focus-visible {
+  color: var(--quick-text);
+  outline: none;
+}
+
+.sunfly-quick-control-target-flash {
+  animation: sunfly-quick-control-target-pulse 1s ease-out;
+}
+
+@keyframes sunfly-quick-control-target-pulse {
+  0% {
+    box-shadow: inset 0 0 0 1px rgba(45, 212, 167, 0.95), 0 0 0 rgba(45, 212, 167, 0);
+    background-color: rgba(45, 212, 167, 0.22);
+  }
+  45% {
+    box-shadow: inset 3px 0 0 rgba(45, 212, 167, 0.9), 0 0 12px rgba(45, 212, 167, 0.38);
+    background-color: rgba(45, 212, 167, 0.12);
+  }
+  100% {
+    box-shadow: inset 0 0 0 0 rgba(45, 212, 167, 0), 0 0 0 rgba(45, 212, 167, 0);
+    background-color: transparent;
+  }
+}
 
 .sunfly-quick-controls__section {
   min-height: 20px;
@@ -155,6 +188,8 @@
 }
 
 .sunfly-quick-controls__toggle { width: 60px; justify-self: end; border-radius: 4px; }
+.sunfly-quick-controls__row.is-disabled { opacity: 0.48; }
+.sunfly-quick-controls__toggle:disabled { cursor: not-allowed; }
 .sunfly-quick-controls__toggle.is-active,
 .sunfly-quick-controls__segments button.is-active {
   border-color: rgba(45, 212, 167, 0.56);
@@ -166,9 +201,18 @@
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
+  min-width: 0;
 }
 
-.sunfly-quick-controls__segments button { border-radius: 0; }
+.sunfly-quick-controls__segments button {
+  min-width: 0;
+  padding: 0 3px;
+  border-radius: 0;
+  font-size: 10px;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .sunfly-quick-controls__segments button:first-child { border-radius: 4px 0 0 4px; }
 .sunfly-quick-controls__segments button:last-child { border-radius: 0 4px 4px 0; }
 

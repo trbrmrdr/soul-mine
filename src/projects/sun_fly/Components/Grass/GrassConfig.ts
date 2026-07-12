@@ -1,4 +1,5 @@
 import { conf_many, normalizeChSize } from "../../config";
+import { normalizeGrassDensitySamplesPerChunk } from "./GrassDensityMap";
 import { GrassTrailConfigModel, type GrassTrailConfig } from "./GrassTrailConfig";
 
 // UI safety rails. Current production presets stay below 1k / chunk and about
@@ -51,6 +52,7 @@ export type GrassCameraTilesConfig = {
         coverage: number;
         softness: number;
         seed: number;
+        samples_per_chunk: number;
     };
     debug: {
         enabled: boolean;
@@ -128,6 +130,7 @@ const DEFAULT_CAMERA_TILES: GrassCameraTilesConfig = {
         coverage: 0.68,
         softness: 0.18,
         seed: 37,
+        samples_per_chunk: 4,
     },
     debug: {
         enabled: false,
@@ -197,6 +200,7 @@ export function createGrassConfigDefaults(): GrassConfigRoot {
             prt_grass_out: conf_many.CNT_PARTICLES_GRASS_OUT ?? 100 * 100 * 4,
             camera_tiles: {
                 ...DEFAULT_CAMERA_TILES,
+                density_map: { ...DEFAULT_CAMERA_TILES.density_map },
                 debug: { ...DEFAULT_CAMERA_TILES.debug },
             },
             border_blend: 0.12,
@@ -319,6 +323,9 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
                     ? Number(densityMapRaw.seed)
                     : DEFAULT_CAMERA_TILES.density_map.seed,
             ))),
+            samples_per_chunk: normalizeGrassDensitySamplesPerChunk(
+                densityMapRaw.samples_per_chunk ?? DEFAULT_CAMERA_TILES.density_map.samples_per_chunk,
+            ),
         },
         debug: {
             enabled: cameraTilesDebugRaw.enabled === true,

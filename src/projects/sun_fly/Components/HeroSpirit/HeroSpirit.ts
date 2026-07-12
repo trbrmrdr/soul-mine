@@ -44,7 +44,7 @@ import {
 } from "./HeroSpiritConfig";
 import { HeroSpiritSurfaceSource } from "./HeroSpiritSurfaceSource";
 
-const CONFIG_KEY = "hero_spirit_config_v3";
+const CONFIG_KEY = "hero_spirit_config_v5";
 const SPIRIT_CURL_SOURCE = require("./shaders/spiritCurl.glsl");
 const POSITION_FRAGMENT_SOURCE = require("./shaders/position.frag");
 const VELOCITY_FRAGMENT_SOURCE = require("./shaders/velocity.frag");
@@ -248,7 +248,7 @@ export class HeroSpirit extends Group {
         flow.addInput(this.config.simulator, "surface_follow", { label: "surface follow", min: 0, max: 1, step: 0.01 }).on("change", () => onChange());
         flow.addInput(this.config.simulator, "detach_speed", { label: "detach speed", min: 0, max: 3, step: 0.01 }).on("change", () => onChange());
         flow.addInput(this.config.simulator, "spread", { label: "spread", min: 0, max: 3, step: 0.005 }).on("change", () => onChange());
-        flow.addInput(this.config.simulator, "velocity_inherit", { label: "inherit velocity", min: 0, max: 2, step: 0.01 }).on("change", () => onChange());
+        flow.addInput(this.config.simulator, "velocity_inherit", { label: "backward inherit", min: 0, max: 2, step: 0.01 }).on("change", () => onChange());
         flow.addInput(this.config.simulator, "air_drag", { label: "air drag", min: 0, max: 20, step: 0.05 }).on("change", () => onChange());
         flow.addInput(this.config.simulator, "wind_influence", { label: "wind", min: 0, max: 4, step: 0.01 }).on("change", () => onChange());
         flow.addInput(this.config.simulator, "relative_wind", { label: "back flow", min: 0, max: 3, step: 0.01 }).on("change", () => onChange());
@@ -724,9 +724,10 @@ export class HeroSpirit extends Group {
                 initial[offset + 1] = this._emitterLocal.y + y * 0.4 * this.config.simulator.radius;
                 initial[offset + 2] = this._emitterLocal.z + z * 0.4 * this.config.simulator.radius;
             }
-            // Stagger the first cohort. Once these particles expire, their
-            // respawns remain naturally dephased instead of forming one pulse.
-            initial[offset + 3] = 0.05 + seed * 0.95;
+            // Warm the simulation up progressively. Values above one are not
+            // rendered, so the first cohort enters the visible 0..1 lifetime
+            // over one full cycle instead of exploding from the bird at once.
+            initial[offset + 3] = 1 + seed;
             velocity[offset + 3] = seed;
         }
         this._defaultPositionTexture = this._createDataTexture(defaults, amount.width, amount.height);

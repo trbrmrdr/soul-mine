@@ -10,6 +10,7 @@
 3. Открыть только профильные документы той системы, с которой идёт работа.
 4. Если задача меняет архитектуру системы, обновить её профильный md.
 5. Если задача временная или большая, вести work log рядом с системой и после завершения перенести итог в правила.
+6. Для запуска и URL использовать корневой `dev-targets.json`; сервером владеет пользователь через Soulmine Dev Control.
 
 ## Главная структура
 
@@ -37,6 +38,7 @@
 - `WORLD_VISUAL_LAB_README.md` - прогресс visual lab и текущие проверки.
 - `CONFIG_META_RULES.md` - схема `Config + GuiMeta`.
 - `TWEAKPANE_INFO_RULES.md` - правила Tweakpane info/debug описаний.
+- `SUNFLY_QUICK_CONTROLS_RULES.md` - opt-in контракт нижнего Quick Control и переходов к каноническим настройкам TwinPeek.
 - `LAB_RUNTIME.md` - короткий контракт лабораторий, storage isolation и visible build version.
 - `Components/Hero/HeroCamera.ru.md` - текущая модель камеры героя.
 - `QUEST_3S_WEBXR_TASK.ru.md` - Quest Browser/WebXR адаптация Sun-Flye.
@@ -56,6 +58,7 @@
 - Часто используемые игровые переключатели выносить во внешний HUD с hotkey; HUD меняет тот же config, что и Tweakpane, а индикаторы читают runtime-state без дублирования физики. Подробный контракт: `MOVEMENT_RULES.md`, раздел `Runtime HUD`.
 - Быстрые визуальные переключатели SunFly принадлежат `SunFlyFeatureRegistry`: Tweakpane и нижний `SunFlyQuickControls` вызывают одинаковые component apply/save-команды. Прямое независимое изменение config из двух UI запрещено.
 - SkyBox является владельцем Star volume/Star morph; CloudField stars остаются fallback и автоматически подавляются существующим emission-composition контрактом, не стирая сохранённые параметры.
+- `SkyBox Speed -> Warp` читает полную XYZ-скорость после `inputScale`: interval задаёт `start..full`, `rise/fall` независимо задают время реакции, а одна effect curve применяется в обоих направлениях. Quick Control показывает runtime/cruise/boost, но не дублирует motion-физику; дорогое изменение `count` фиксируется только после отпускания slider.
 
 ## GUI, config и Tweakpane
 

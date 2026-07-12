@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls";
 
+import { PageRenderLifecycleController } from "../../../../base/render/PageRenderLifecycleController";
 import options from "../../options";
 import { MorphMesh } from "../../Components/MorphMesh/MorphMesh";
 import { WorldField } from "../../Components/WorldField/WorldField";
@@ -53,6 +54,10 @@ export class SkyBoxLabApp {
     private readonly _runtimeFooter = new LabRuntimeFooter(options);
 
     private _rafId: number | null = null;
+    private readonly _renderLifecycle = new PageRenderLifecycleController({
+        pause: () => this._pauseRenderLoop(),
+        resume: () => this._resumeRenderLoop(),
+    });
     private _lastStateSaveAt = -1;
     private _lastSavedStateKey = "";
 
@@ -115,11 +120,11 @@ export class SkyBoxLabApp {
     }
 
     start() {
-        if (this._rafId != null) return;
-        this._tick();
+        this._renderLifecycle.start();
     }
 
     dispose() {
+        this._renderLifecycle.dispose();
         if (this._rafId != null) {
             cancelAnimationFrame(this._rafId);
             this._rafId = null;
@@ -467,6 +472,18 @@ export class SkyBoxLabApp {
         this._morphMesh.visible = this._runtimeConfig.showMorphMesh === true;
         this._probe.visible = this._runtimeConfig.showProbe === true;
         this._grid.visible = this._runtimeConfig.showGrid === true;
+    }
+
+    private _pauseRenderLoop() {
+        if (this._rafId == null) return;
+        cancelAnimationFrame(this._rafId);
+        this._rafId = null;
+    }
+
+    private _resumeRenderLoop() {
+        if (this._rafId != null) return;
+        this._clock.oldTime = performance.now();
+        this._tick();
     }
 
     private _tick = () => {

@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eye Lines v2 — глаза, перекрытия, панель</title>
+<style>
+  :root{
+    --bg:#0b0b0e; --panel:#131318; --line:#26262e;
+    --txt:#e8e8ec; --dim:#8a8a96; --hint:#5e5e6a; --acc:#ffffff;
+  }
+  *{box-sizing:border-box; margin:0; padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--bg); color:var(--txt);
+    font:13px/1.45 "SF Mono", ui-monospace, Consolas, monospace;
+    display:flex; overflow:hidden;
+  }
+  #stage{flex:1; position:relative; min-width:0}
+  canvas{width:100%; height:100%; display:block}
+  #fps{
+    position:absolute; left:12px; top:10px;
+    color:var(--dim); font-size:11px; letter-spacing:.08em;
+    pointer-events:none; text-shadow:0 1px 2px #000;
+  }
+  #panel{
+    width:312px; flex:none; background:var(--panel);
+    border-left:1px solid var(--line);
+    overflow-y:auto; padding:14px 16px 24px;
+  }
+  #panel h1{
+    font-size:12px; font-weight:600; letter-spacing:.14em;
+    text-transform:uppercase; margin-bottom:2px;
+  }
+  #panel .sub{color:var(--dim); font-size:11px; margin-bottom:12px}
+  .row{display:flex; gap:8px; margin-bottom:4px}
+  button{
+    flex:1; background:transparent; color:var(--txt);
+    border:1px solid var(--line); border-radius:4px;
+    padding:7px 0; font:inherit; cursor:pointer;
+  }
+  button:hover{border-color:var(--dim)}
+  button.on{background:var(--txt); color:var(--bg); border-color:var(--txt)}
+
+  details.grp{margin-top:10px; border:1px solid var(--line); border-radius:6px; overflow:hidden}
+  details.grp>summary{
+    list-style:none; cursor:pointer; user-select:none;
+    padding:8px 10px; font-size:10px; font-weight:600;
+    letter-spacing:.16em; text-transform:uppercase; color:var(--dim);
+    display:flex; justify-content:space-between; align-items:center;
+    background:rgba(255,255,255,.02);
+  }
+  details.grp>summary::-webkit-details-marker{display:none}
+  details.grp>summary::after{content:"+"; color:var(--hint); font-size:13px}
+  details.grp[open]>summary::after{content:"–"}
+  details.grp>summary:hover{color:var(--txt)}
+  .grp-body{padding:10px 10px 6px}
+
+  .ctl{margin-bottom:10px}
+  .ctl label{display:flex; justify-content:space-between; margin-bottom:2px}
+  .ctl label span.v{color:var(--dim); font-variant-numeric:tabular-nums}
+  .ctl .hint{color:var(--hint); font-size:10px; line-height:1.35; margin-top:2px}
+  input[type=range]{width:100%; height:18px; appearance:none; background:transparent; cursor:pointer}
+  input[type=range]::-webkit-slider-runnable-track{height:3px; background:var(--line); border-radius:2px}
+  input[type=range]::-webkit-slider-thumb{
+    appearance:none; width:12px; height:12px; border-radius:50%;
+    background:var(--acc); margin-top:-4.5px;
+  }
+  input[type=range]::-moz-range-track{height:3px; background:var(--line); border-radius:2px}
+  input[type=range]::-moz-range-thumb{width:12px; height:12px; border:0; border-radius:50%; background:var(--acc)}
+  input[type=range]:focus-visible{outline:1px solid var(--acc); outline-offset:2px}
+
+  .ctl.chk label{cursor:pointer; align-items:center}
+  .ctl.chk input{width:14px; height:14px; accent-color:var(--acc); cursor:pointer}
+
+  #err{
+    position:absolute; inset:0; display:none; padding:20px;
+    background:#000d; color:#f88; white-space:pre-wrap; overflow:auto; font-size:11px;
+  }
+  @media (max-width:720px){
+    body{flex-direction:column}
+    #stage{height:50vh; flex:none}
+    #panel{width:100%; flex:1; border-left:0; border-top:1px solid var(--line)}
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="gl"></canvas>
+  <div id="fps"></div>
+  <pre id="err"></pre>
+</div>
+<div id="panel">
+  <h1>Eye Lines v2</h1>
+  <div class="sub">просчёт глаз по ±2 линии · без перекрытий</div>
+  <div class="row">
+    <button id="btnA" title="Жёсткие ступени, усиление x5, без дизеринга">A · было</button>
+    <button id="btnB" class="on" title="Сглаженная версия">B · стало</button>
+    <button id="btnP">Пауза</button>
+  </div>
+  <div id="controls"></div>
+</div>
+
+<script>
+"use strict";
+const FRAG = `
+#ifdef GL_ES
+  #ifdef GL_FRAGMENT_PRECISION_HIGH
+    precision highp float;
+  #else
+    precision mediump float;
+  #endif
+#endif
+
+uniform float u_tmp_percent;
+uniform float u_percent_r_p;
+uniform float u_eyelash_prc;
+uniform float u_eyelash_darks;
+
+uniform float u_ei1_count;
+uniform float u_ei1_speed;
+uniform float u_ei2_count;
+uniform float u_ei2_speed;
+
+uniform float u_li_dark;
+uniform float u_li1_count;
+uniform float u_li1_speed;
+uniform float u_li2_count;
+uniform float u_li2_speed;
+
+uniform float u_exposure;
+uniform float u_color_gain;
+uniform float u_black_lift;
+
+uniform float u_smoothness;
+uniform float u_col1_gain;
+uniform float u_dither;
+
+/* НОВОЕ: управление глазами */
+uniform float u_eye_manual;   /* 0/1: ручной режим вместо анимации */
+uniform float u_eye_open;     /* 0..1: раскрытие в ручном режиме */
+uniform float u_eye_y;        /* 0..1: вертикальная позиция в ручном режиме */
+uniform float u_eye_every;    /* 1..5: глаз на каждой N-й линии */
+uniform float u_eye_range;    /* 0..2: сколько соседних линий сканируем */
+
+uniform vec2  u_resolution;
+uniform float u_time;
+uniform float u_time_eye;
+
+#define resolution u_resolution
+#define MAX_POW 48.0
+
+const float pi = 3.14159265359;
+float sin01(float a){ return .5 + .5*sin(a); }
+float sinft(float from, float to, float val){ return from + sin01(val)*(to-from); }
+
+float RandFloat(int i){ return fract(sin(float(i))*43758.5453); }
+float RandFloatF(float i){ return fract(sin(i)*43758.5453); }
+
+float SmoothFrac(float f){
+  float w = clamp(u_smoothness, 0.0, 1.0);
+  float edge = 1.0 - max(w, 0.001)*0.999;
+  return smoothstep(edge, 1.0, f);
+}
+float SmoothRand(float x){
+  float i = floor(x);
+  return mix(RandFloatF(i), RandFloatF(i+1.0), SmoothFrac(fract(x)));
+}
+float SmoothSteps(float x){ return floor(x) + SmoothFrac(fract(x)); }
+vec3 smax0(vec3 x){ const float k=0.02; return 0.5*(x + sqrt(x*x + vec3(k*k))); }
+
+vec3 finishColor(vec3 col){
+  col = smax0(col + vec3(u_black_lift));
+  col *= max(u_color_gain, 0.0);
+  col = 1.0 - exp(-col * max(u_exposure, 0.0));
+  float d = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898,78.233)))*43758.5453);
+  col += vec3((d - 0.5) * (u_dither/255.0));
+  return clamp(col, 0.0, 1.0);
+}
+
+vec3 hsb2rgb(float h, float s, float b){
+  vec3 rgb = clamp(abs(mod(h*6.0+vec3(0.0,4.0,2.0),6.0)-3.0)-1.0, 0.0, 1.0);
+  rgb = rgb*rgb*(3.0-2.0*rgb);
+  return b*mix(vec3(1.0), rgb, s);
+}
+vec3 HsvToRgb(vec3 c){
+  float s=c.y; float s_n=c.z - s*.5;
+  return vec3(s_n) + vec3(s)*cos(2.0*pi*(c.x + vec3(1.0,0.6666,.3333)));
+}
+
+float VFx_t(float x, float t, float id){
+  float da = RandFloat(int(id));
+  float y = sin(x);
+  float t_t = 0.01*(-t*130.0);
+  y += sin(x*(2.1   +da) + t_t)        * 4.5;
+  y += sin(x*(1.72  +da) + t_t*1.121)  * 4.0;
+  y += sin(x*(2.221 +da) + t_t*0.437)  * 5.0;
+  y += sin(x*(3.1122+da) + t_t*4.269)  * 2.5;
+  return y * 0.06;
+}
+float VFx_t01(float x, float t, float id){ return .5 + .5*VFx_t(x,t,id); }
+
+float Fx(float x, vec2 sc){
+  const float d_sig = 5.;
+  float sc_y = sc.y/d_sig;
+  float ret = smoothstep(-sc.x,0.,x) - smoothstep(.0,+sc.x,x);
+  ret *= sc_y;
+  float sig = sign(sc_y);
+  ret = smoothstep(.0, sig*d_sig, ret - sig) * sc_y;
+  return ret;
+}
+
+#define COUNT_L 15
+const float max_w = 0.5/float(COUNT_L);
+const vec2 scale = vec2(.1,1.)*5.;
+const vec2 d_uv  = vec2(0.,-.1);
+
+#define FUNC_VFX(id) ( max_w * (1. + VFx_t((id)+uv.y, uv.y - u_time, id)) )
+
+struct Line{
+  float id; float udid; float id_2;
+  float xs; float Vx; float x_pos; float y_pos;
+  float eye_l; float eye_r; float eye_fl; float eye_fr;
+  vec2 scale_eye;
+};
+
+Line setLineB(in Line line_in, in vec2 uv){
+  Line line = line_in;
+  line.udid = RandFloat(int(line.id));
+  line.id_2 = line.udid*2.;
+  line.xs = line.id/float(COUNT_L);
+  line.Vx = FUNC_VFX(line.id_2);
+  line.x_pos = line.xs + line.Vx;
+  line.eye_fl = 0.0; line.eye_fr = 0.0;
+  line.eye_l = line.x_pos; line.eye_r = line.x_pos;
+  line.y_pos = 0.0; line.scale_eye = vec2(0.0);
+  return line;
+}
+Line setLine(in vec2 uv){
+  Line line; line.id = floor(uv.x*float(COUNT_L));
+  return setLineB(line, uv);
+}
+Line setLineId(in vec2 uv, in float id){
+  Line line; line.id = id;
+  return setLineB(line, uv);
+}
+
+float GetRecursionFade(int recursionCount, int r, float timePercent){
+  if (r > recursionCount) return timePercent;
+  float rt = max(float(r)-timePercent, 0.0);
+  return rt/float(recursionCount);
+}
+vec3 CombinePixelColorF(int recursionCount, vec3 color, float timePercent, float i, int r){
+  float fi = i + float(r);
+  vec3 myColor = vec3(
+    mix(-0.1,0.1, RandFloatF(fi)),
+    mix( 0.0,0.8, RandFloatF(fi+100.0)),
+    mix( 0.0,0.8, RandFloatF(fi+200.0)));
+  float f = GetRecursionFade(recursionCount, r, timePercent);
+  myColor.y = pow(myColor.y,4.0);
+  myColor.z = pow(myColor.z,4.0);
+  color += myColor*f;
+  return color;
+}
+vec3 RecursiveColorSmooth(float iterations){
+  const int recursionCount = 5;
+  float i0 = floor(iterations);
+  float f  = fract(iterations);
+  vec3 a = vec3(0.0); vec3 b = vec3(0.0);
+  for (int r=0; r<=recursionCount+1; ++r){
+    a = CombinePixelColorF(recursionCount, a, f, i0,     r);
+    b = CombinePixelColorF(recursionCount, b, f, i0+1.0, r);
+  }
+  return mix(a, b, SmoothFrac(f));
+}
+
+/* НОВОЕ: есть ли глаз на линии id. При u_eye_every > 1 глаза только
+   на каждой N-й линии, причём линия в центре экрана всегда с глазом. */
+float eyeGate(float id){
+  float ev = floor(u_eye_every + 0.5);
+  if (ev < 1.5) return 1.0;
+  float cx = ((0.5 * u_resolution.x / u_resolution.y) + d_uv.x) * scale.x;
+  float cid = floor(cx * float(COUNT_L));
+  return mod(id - cid, ev) < 0.5 ? 1.0 : 0.0;
+}
+
+/* НОВОЕ: дешёвая часть — только геометрия глаза (форма век, границы).
+   Считается для всех соседних линий. Возвращает заполнение 0..1. */
+float eyeShape(inout Line line, in vec2 uv){
+  float gate = eyeGate(line.id);
+  float open;
+  if (u_eye_manual > 0.5){
+    open = clamp(u_eye_open, 0.0, 1.0) * 1.3;
+    line.y_pos = (u_eye_y + d_uv.y) * scale.y; /* весь видимый диапазон по вертикали */
+  } else {
+    float t_time = (u_time_eye*.5)*.3 - 1.2 + u_percent_r_p*3.0;
+    open = sinft(.0, 1.3, t_time + line.udid*scale.y);
+    line.y_pos = scale.y * (-1. + 3.*fract(.25*(u_time_eye*.5)*line.udid));
+  }
+  open *= gate;
+  if (open < 0.002) return 0.0; /* FIX: защита от деления на ноль в Fx при scale_eye = 0 */
+
+  line.scale_eye = vec2(4.32, 6.680) * open;
+  line.eye_fl = Fx(line.y_pos - uv.y, -line.scale_eye);
+  line.eye_fr = Fx(line.y_pos - uv.y,  line.scale_eye);
+  line.eye_l = line.x_pos + line.eye_fl;
+  line.eye_r = line.x_pos + line.eye_fr;
+
+  const float dw = .0001;
+  float fill = smoothstep(line.eye_l, line.eye_l+dw, uv.x)
+             - smoothstep(line.eye_r, line.eye_r+dw, uv.x);
+  return clamp(fill, 0.0, 1.0);
+}
+
+/* Тяжёлая часть — цвет глаза. Вызывается один раз, для глаза-победителя. */
+vec3 eyeColor(in Line line, in vec2 uv){
+  float t_l = smoothstep(line.x_pos, line.eye_l, uv.x);
+  float t_r = smoothstep(line.x_pos, line.eye_r, uv.x);
+
+  float value_fp = pow(100.0, min(u_eyelash_prc*10., 4.0));
+  float to_dark_1 = pow(max((t_l+t_r)*value_fp, 0.0),
+                        clamp(u_eyelash_darks*5., 0.0, MAX_POW));
+  to_dark_1 = clamp(to_dark_1, 0.0, 1.0);
+
+  float to_dark_2 = length((vec2(line.x_pos, line.y_pos)-uv)
+                           * line.scale_eye * vec2(2.,1.) / scale);
+
+  vec3 ret_col1 = hsb2rgb(
+    SmoothRand(to_dark_2*u_ei1_count + line.id_2*line.id + u_time*u_ei1_speed),
+    1., 1.-to_dark_1);
+
+  float iterations = to_dark_2*u_ei2_count + line.id_2*line.id + u_time*u_ei2_speed;
+  vec3 ret_col2 = HsvToRgb(RecursiveColorSmooth(iterations));
+
+  ret_col2 = mix(ret_col2, vec3(.0), to_dark_1);
+  return mix(ret_col1, ret_col2, 0.65);
+}
+
+void main(){
+  vec2 uv = gl_FragCoord.xy/resolution.xy;
+  uv.x *= resolution.x/resolution.y;
+  uv += d_uv;
+  uv *= scale;
+
+  /* линии: своя + по две соседних с каждой стороны */
+  Line c  = setLine(uv);
+  Line l1 = setLineId(uv, c.id - 1.);
+  Line r1 = setLineId(uv, c.id + 1.);
+  Line l2 = setLineId(uv, c.id - 2.);
+  Line r2 = setLineId(uv, c.id + 2.);
+
+  /* геометрия глаз (дёшево) */
+  float f_c  = eyeShape(c,  uv);
+  float f_l1 = eyeShape(l1, uv);
+  float f_r1 = eyeShape(r1, uv);
+  float f_l2 = (u_eye_range > 1.5) ? eyeShape(l2, uv) : 0.0;
+  float f_r2 = (u_eye_range > 1.5) ? eyeShape(r2, uv) : 0.0;
+
+  /* фон: градиент между соседними линиями (как раньше, с выпуклостями век) */
+  float id2, t_s1, t_s2;
+  if (uv.x < c.x_pos){
+    id2 = l1.id;
+    t_s1 = l1.x_pos + l1.eye_fr;
+    t_s2 = c.x_pos  + c.eye_fl;
+  } else {
+    id2 = c.id;
+    t_s1 = c.x_pos  + c.eye_fr;
+    t_s2 = r1.x_pos + r1.eye_fl;
+  }
+
+  float pct = smoothstep(t_s1, t_s2, uv.x);
+  pct = pow(1.760*pct*(1.0-pct), 1.1);
+
+  vec3 ret_col1 = vec3(pct);
+  float dark_pow = clamp(pow(10.*max(u_tmp_percent,0.0), 3.*u_li_dark), 0.0, MAX_POW);
+  float to_dark  = clamp(pow(clamp(1.-pct,0.0,1.0), dark_pow), 0.0, 1.0);
+  {
+    #define gen_col(val) VFx_t01(id2 + pct*uv.y + (val), \
+        (val) + uv.y*2.0 + (u_time*u_li1_speed) + SmoothSteps(pct*u_li1_count), id2)
+    float r = gen_col(0.162);
+    float g = gen_col(1.233);
+    float b = gen_col(2.533);
+    ret_col1 += (vec3(r,g,b)*pct)*(-u_col1_gain) + pct;
+  }
+  vec3 ret_col2;
+  {
+    float rand_id = RandFloat(int(id2));
+    float iterations  = (1.0-to_dark)*pct*u_li2_count + rand_id + u_time*u_li2_speed;
+    ret_col2 = HsvToRgb(RecursiveColorSmooth(iterations + rand_id*(u_time*.5)));
+  }
+  vec3 color = mix(ret_col1, ret_col2, 0.85);
+  color = mix(color, vec3(.0), to_dark);
+
+  /* НОВОЕ: наложение глаз без взаимных перекрытий.
+     В каждом пикселе рисуется ровно один глаз — приоритет у глаза
+     "своей" линии, дальше ближайшие соседи. Широкий глаз (ранг 1-2)
+     дорисовывается там, где ничего ближе нет, и больше не обрезается
+     границей соседнего сектора. */
+  float used = 0.0;
+  #define TRY_EYE(L, F, RANK) \
+    if (used < 0.5 && u_eye_range >= (RANK) - 0.5 && (F) > 0.001){ \
+      color = mix(color, eyeColor(L, uv), F); used = 1.0; }
+  TRY_EYE(c,  f_c,  0.0)
+  TRY_EYE(l1, f_l1, 1.0)
+  TRY_EYE(r1, f_r1, 1.0)
+  TRY_EYE(l2, f_l2, 2.0)
+  TRY_EYE(r2, f_r2, 2.0)
+
+  gl_FragColor = vec4(finishColor(color), 1.0);
+}
+`;
+
+const VERT = `
+attribute vec2 a_pos;
+void main(){ gl_Position = vec4(a_pos, 0.0, 1.0); }
+`;
+
+/* ---------- панель ---------- */
+const P = {};
+const GROUPS = [
+  ["Глаз · управление", true, [
+    ["u_eye_manual","ручной режим","chk",0,1,1,1,
+      "вкл: глаз стоит на месте, раскрытие и позиция — слайдерами ниже; выкл: авто-анимация как в оригинале"],
+    ["u_eye_open","раскрытие","rng",0,1,0.01,0.8,
+      "0 — веки сомкнуты, 1 — глаз раскрыт полностью (только в ручном режиме)"],
+    ["u_eye_y","позиция по вертикали","rng",0,1,0.01,0.5,
+      "где стоит глаз: 0 — низ экрана, 1 — верх (только в ручном режиме)"],
+    ["u_eye_every","каждая N-я линия","rng",1,5,1,3,
+      "1 — глаза на всех линиях; 3 — на каждой третьей: глаза не толпятся и не мешают друг другу"],
+    ["u_eye_range","радиус просчёта","rng",0,2,1,2,
+      "сколько соседних линий может занять широкий глаз: 0 — только свой сектор (старый баг с обрезкой), 2 — глаз виден целиком"],
+    ["u_percent_r_p","фаза раскрытия","rng",0,1,0.01,0.5,
+      "сдвигает цикл моргания в авто-режиме — можно поймать момент открытых глаз"],
+    ["u_eyelash_prc","ресницы · зона","rng",0,1,0.01,0.2,
+      "ширина тёмной каймы век по краям глаза"],
+    ["u_eyelash_darks","ресницы · плотность","rng",0,1,0.01,0.3,
+      "насколько резко кайма уходит в черноту"],
+  ]],
+  ["Сглаживание (правки)", true, [
+    ["u_smoothness","плавность","rng",0,1,0.01,0.85,
+      "ширина перехода между ячейками цвета: 0 — старые жёсткие ступени, 1 — максимально мягко"],
+    ["u_col1_gain","усиление цвета линий","rng",0,5,0.05,2.5,
+      "контраст цветного градиента линий; 5 — старое поведение с клиппингом"],
+    ["u_dither","дизеринг","rng",0,2,0.05,1.0,
+      "невидимое зерно, растворяет 8-битные полосы на тёмных плавных участках"],
+  ]],
+  ["Градиент глаза", false, [
+    ["u_ei1_count","кольца · частота","rng",0,30,0.1,10.0,
+      "сколько цветовых колец от центра глаза к краю"],
+    ["u_ei1_speed","кольца · скорость","rng",-2,2,0.01,0.5,
+      "скорость перелива колец; минус — в обратную сторону"],
+    ["u_ei2_count","палитра · частота","rng",0,30,0.1,8.0,
+      "частота второй, рекурсивной палитры внутри глаза"],
+    ["u_ei2_speed","палитра · скорость","rng",-2,2,0.01,0.3,
+      "скорость движения рекурсивной палитры"],
+  ]],
+  ["Линии", false, [
+    ["u_li1_count","градиент · ступени","rng",0,20,0.1,6.0,
+      "число цветовых полос поперёк сектора (сглаженные ступени)"],
+    ["u_li1_speed","градиент · скорость","rng",-2,2,0.01,0.5,
+      "скорость течения цвета вдоль линий"],
+    ["u_li2_count","палитра · частота","rng",0,30,0.1,8.0,
+      "частота рекурсивной палитры в секторах"],
+    ["u_li2_speed","палитра · скорость","rng",-2,2,0.01,0.3,
+      "скорость движения палитры секторов"],
+    ["u_li_dark","затемнение краёв","rng",0,2,0.01,0.5,
+      "насколько сектор темнеет к своим границам"],
+    ["u_tmp_percent","ширина светлой зоны","rng",0,1,0.01,0.3,
+      "в паре с затемнением задаёт, какая доля сектора остаётся яркой"],
+  ]],
+  ["Тон", false, [
+    ["u_exposure","экспозиция","rng",0,5,0.05,2.0,
+      "общая яркость; мягкий тонмаппинг, пересветов не даёт"],
+    ["u_color_gain","насыщенность сигнала","rng",0,3,0.05,1.0,
+      "множитель цвета до тонмаппинга"],
+    ["u_black_lift","подъём чёрного","rng",-0.2,0.2,0.005,0.0,
+      "плюс — молочная дымка в тенях, минус — глубже чёрный"],
+  ]],
+  ["Время", false, [
+    ["t_speed","скорость линий","rng",0,3,0.05,1.0,
+      "множитель времени для линий и градиентов"],
+    ["t_eye_speed","скорость глаз","rng",0,3,0.05,1.0,
+      "отдельный множитель для движения и моргания глаз (авто-режим)"],
+  ]],
+];
+
+const controlsEl = document.getElementById("controls");
+const inputs = {};
+for (const [title, open, items] of GROUPS){
+  const det = document.createElement("details");
+  det.className = "grp"; det.open = open;
+  const sum = document.createElement("summary"); sum.textContent = title;
+  const body = document.createElement("div"); body.className = "grp-body";
+  det.append(sum, body);
+
+  for (const [key, label, kind, min, max, step, def, hint] of items){
+    P[key] = def;
+    const wrap = document.createElement("div");
+    wrap.className = "ctl" + (kind === "chk" ? " chk" : "");
+    const lab = document.createElement("label");
+    const name = document.createElement("span"); name.textContent = label;
+
+    let inp, val;
+    if (kind === "chk"){
+      inp = document.createElement("input");
+      inp.type = "checkbox"; inp.checked = def >= 0.5;
+      inp.addEventListener("change", () => { P[key] = inp.checked ? 1 : 0; });
+      lab.append(name, inp);
+      wrap.appendChild(lab);
+    } else {
+      val = document.createElement("span"); val.className = "v";
+      val.textContent = (+def).toFixed(step >= 1 ? 0 : 2);
+      lab.append(name, val);
+      inp = document.createElement("input");
+      inp.type = "range"; inp.min = min; inp.max = max; inp.step = step; inp.value = def;
+      inp.setAttribute("aria-label", label);
+      inp.addEventListener("input", () => {
+        P[key] = parseFloat(inp.value);
+        val.textContent = P[key].toFixed(step >= 1 ? 0 : 2);
+        markCustom(key);
+      });
+      wrap.append(lab, inp);
+    }
+    const h = document.createElement("div");
+    h.className = "hint"; h.textContent = hint;
+    wrap.appendChild(h);
+    inputs[key] = {inp, val, step};
+    body.appendChild(wrap);
+  }
+  controlsEl.appendChild(det);
+}
+
+function setParam(key, v){
+  P[key] = v;
+  const c = inputs[key];
+  if (c && c.inp.type === "range"){
+    c.inp.value = v;
+    c.val.textContent = (+v).toFixed(c.step >= 1 ? 0 : 2);
+  }
+}
+
+const btnA = document.getElementById("btnA");
+const btnB = document.getElementById("btnB");
+const SMOOTH_KEYS = ["u_smoothness","u_col1_gain","u_dither"];
+function applyPreset(which){
+  if (which === "A"){ setParam("u_smoothness",0.0);  setParam("u_col1_gain",5.0); setParam("u_dither",0.0); }
+  else              { setParam("u_smoothness",0.85); setParam("u_col1_gain",2.5); setParam("u_dither",1.0); }
+  btnA.classList.toggle("on", which==="A");
+  btnB.classList.toggle("on", which==="B");
+}
+function markCustom(key){
+  if (SMOOTH_KEYS.indexOf(key) >= 0){
+    btnA.classList.remove("on"); btnB.classList.remove("on");
+  }
+}
+btnA.addEventListener("click", () => applyPreset("A"));
+btnB.addEventListener("click", () => applyPreset("B"));
+
+let paused = false;
+const btnP = document.getElementById("btnP");
+btnP.addEventListener("click", () => {
+  paused = !paused;
+  btnP.textContent = paused ? "Пуск" : "Пауза";
+  btnP.classList.toggle("on", paused);
+});
+if (matchMedia("(prefers-reduced-motion: reduce)").matches){
+  paused = true; btnP.textContent = "Пуск"; btnP.classList.add("on");
+}
+
+/* ---------- WebGL ---------- */
+const canvas = document.getElementById("gl");
+const errEl  = document.getElementById("err");
+const gl = canvas.getContext("webgl", {antialias:false, depth:false, stencil:false, alpha:false})
+        || canvas.getContext("experimental-webgl");
+if (!gl){
+  errEl.style.display = "block";
+  errEl.textContent = "WebGL недоступен в этом браузере.";
+  throw new Error("no webgl");
+}
+function compile(type, src){
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)){
+    const log = gl.getShaderInfoLog(s);
+    errEl.style.display = "block";
+    errEl.textContent = "Ошибка компиляции шейдера:\n\n" + log;
+    throw new Error(log);
+  }
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, compile(gl.VERTEX_SHADER, VERT));
+gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FRAG));
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)){
+  const log = gl.getProgramInfoLog(prog);
+  errEl.style.display = "block";
+  errEl.textContent = "Ошибка линковки:\n\n" + log;
+  throw new Error(log);
+}
+gl.useProgram(prog);
+
+const buf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+const aPos = gl.getAttribLocation(prog, "a_pos");
+gl.enableVertexAttribArray(aPos);
+gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+const UNIFORM_KEYS = [
+  "u_tmp_percent","u_percent_r_p","u_eyelash_prc","u_eyelash_darks",
+  "u_ei1_count","u_ei1_speed","u_ei2_count","u_ei2_speed",
+  "u_li_dark","u_li1_count","u_li1_speed","u_li2_count","u_li2_speed",
+  "u_exposure","u_color_gain","u_black_lift",
+  "u_smoothness","u_col1_gain","u_dither",
+  "u_eye_manual","u_eye_open","u_eye_y","u_eye_every","u_eye_range",
+];
+const U = {};
+for (const k of UNIFORM_KEYS) U[k] = gl.getUniformLocation(prog, k);
+U.u_resolution = gl.getUniformLocation(prog, "u_resolution");
+U.u_time       = gl.getUniformLocation(prog, "u_time");
+U.u_time_eye   = gl.getUniformLocation(prog, "u_time_eye");
+
+function resize(){
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const w = Math.max(1, Math.floor(canvas.clientWidth  * dpr));
+  const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+  if (canvas.width !== w || canvas.height !== h){
+    canvas.width = w; canvas.height = h;
+    gl.viewport(0, 0, w, h);
+  }
+}
+window.addEventListener("resize", resize);
+
+let simTime = 0, simTimeEye = 0, last = performance.now();
+let frames = 0, fpsLast = performance.now();
+const fpsEl = document.getElementById("fps");
+
+function frame(now){
+  const dt = Math.min((now - last)/1000, 0.1);
+  last = now;
+  if (!paused){
+    simTime    += dt * P.t_speed;
+    simTimeEye += dt * P.t_eye_speed;
+  }
+  resize();
+  for (const k of UNIFORM_KEYS) gl.uniform1f(U[k], P[k]);
+  gl.uniform2f(U.u_resolution, canvas.width, canvas.height);
+  gl.uniform1f(U.u_time, simTime);
+  gl.uniform1f(U.u_time_eye, simTimeEye);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  frames++;
+  if (now - fpsLast > 500){
+    fpsEl.textContent = Math.round(frames*1000/(now-fpsLast)) + " fps";
+    frames = 0; fpsLast = now;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

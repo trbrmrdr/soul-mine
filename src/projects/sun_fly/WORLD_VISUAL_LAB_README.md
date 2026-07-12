@@ -74,6 +74,11 @@
 - [x] Внешняя fade-граница теперь скейлит/гасит тучи, dust particles и медуз как деревья на краю мира.
 - [x] Cloud/Dust/Jellyfish больше не должны пересоздавать layout только из-за движения `MorphMesh`.
 - [x] Удалены legacy `width` настройки из `WorldVisualLabConfig` и GUI; размерность осталась только через chunk-window.
+- [x] Добавлен первый срез `Trees -> Scale calibration lab`: единый физический `m / unit`, эталонные ячейки, model bounds, подписи, выбранное дерево с соседями и сетка уже откалиброванных видов.
+- [x] Добавлен каталог 10 локальных tree GLTF с измеренной native height и сохранёнными per-species настройками `height`, `individual`, `gen min/max`, `root`, `enabled`, `calibrated`.
+- [x] Соседние tree assets загружаются последовательно с приоритетом выбранного вида; ещё не загруженные виды сразу показывают эталонную loading-ячейку.
+- [x] Runtime получил optional `species scale`, выключенный по умолчанию для обратной совместимости старых пресетов.
+- [x] Исправлен independent animation root у tree clones и сохранён `speciesId`, чтобы общий scale больше не стирал калибровку вида.
 
 ## Текущий план
 
@@ -82,6 +87,9 @@
 - [x] Третий срез: дополнительные floating creatures без изменения героя; подключены медузы.
 - [x] Четвертый срез: первый tree fade/root pass и material pass для медуз.
 - [ ] Пятый срез: высотный переход atmosphere/space/stars без влияния на физику.
+- [x] Tree calibration slice: comparison grid и per-species physical scale presets.
+- [ ] Tree distribution slice: отдельная resource/biome map, deterministic chunk records и live-regeneration при неподвижном мире.
+- [ ] Tree LOD slice: Near/Mid/Far/Preload debug на World / Morph / Grass map, persistent pools и seamless boundary contract.
 
 ## Ручные проверки
 
@@ -311,6 +319,10 @@
 - [ ] Добавить возможность использовать найденные noise assets вместо generated channels, если визуально они лучше.
 - [ ] Добавить `Characters` registry и подключить первые floating assets: whale, purple jellyfish, moon jellyfish.
 - [ ] Для персонажей сделать per-character config: model, enabled, count, scale, mount, height band, flow follow, animation.
-- [ ] Добавить `Tree Lab`: фильтр моделей, root offset, slope align, fade bounds.
+- [x] Добавить `Tree Lab`: выбор моделей, эталонные/model bounds, индивидуальная высота/root, selected neighbors и calibrated grid.
+- [ ] Добавить tree resource map как отдельный первый carrier; затем вынести общий `WorldDistributionMap` для grass/trees/objects/biomes.
+- [ ] Показывать tree chunk candidates и Near/Mid/Far/Preload на `World / Morph / Grass`, включая live-regeneration при изменении seed/density/height/slope без движения карты.
+- [ ] Ввести runtime tree pool: один раз загруженные species/LOD переиспользуются при движении WorldField, уходят через seamless scale/fade и не создаются заново за камерой.
+- [ ] Подключить дополнительные generated tree species из SeedThree как второй provider того же tree catalog, не создавая отдельную систему чанков.
 - [ ] Добавить `Space/Stars`: высотный blend atmosphere -> stars без влияния на физику.
 - [ ] После персонажей попросить ручную проверку производительности.

@@ -166,6 +166,7 @@ export default class SunFlyApp extends BaseApp {
 				spirit: () => this.heroSpirit,
 				skyBox: () => this.skyBox,
 				cloudField: () => this.cloudField,
+				debugMapDock: () => this.debugMapDock,
 				morphMesh: () => this.morph_mesh,
 				grass: () => this.grass,
 				effects: () => this._postEffects,
@@ -537,7 +538,12 @@ export default class SunFlyApp extends BaseApp {
 		// 	this.secondView?.onWindowResize();
 		// });
 		this.hero?.initGUI()
-		this.heroSpirit?.initGUI()
+		try {
+			this.heroSpirit?.initGUI()
+		} catch (error) {
+			const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+			throw new Error(`[HeroSpirit GUI] ${detail}`);
+		}
 		this.skyBox?.initGUI()
 		this.cloudField?.initGUI()
 		const skyBoxFolder = this.skyBox?.guiFolder ?? null;

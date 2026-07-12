@@ -3,6 +3,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls";
 import { clone as cloneSkeleton } from "three/examples/jsm/utils/SkeletonUtils";
 import type { FolderApi } from "tweakpane";
 
+import { PageRenderLifecycleController } from "../../../../base/render/PageRenderLifecycleController";
 import options from "../../options";
 import AssetLoader_sf from "../../AssetLoader_sf";
 import { CharacterProfiles, getCharacterProfile } from "../../Components/Characters/CharacterProfiles";
@@ -115,6 +116,10 @@ export class IntroLabApp {
     private _lastPhaseName = "";
     private _rebuildTimer: number | null = null;
     private _rafId: number | null = null;
+    private readonly _renderLifecycle = new PageRenderLifecycleController({
+        pause: () => this._pauseRenderLoop(),
+        resume: () => this._resumeRenderLoop(),
+    });
     private _lastStateSaveAt = -1;
     private _lastSavedStateKey = "";
     private _phaseIntervalInputs!: Record<IntroPhaseName, IntroIntervalInput>;
@@ -177,11 +182,11 @@ export class IntroLabApp {
     }
 
     start() {
-        if (this._rafId != null) return;
-        this._tick();
+        this._renderLifecycle.start();
     }
 
     dispose() {
+        this._renderLifecycle.dispose();
         if (this._rafId != null) {
             cancelAnimationFrame(this._rafId);
             this._rafId = null;
@@ -1160,6 +1165,18 @@ export class IntroLabApp {
     }
 
     // ---------- цикл ----------
+
+    private _pauseRenderLoop() {
+        if (this._rafId == null) return;
+        cancelAnimationFrame(this._rafId);
+        this._rafId = null;
+    }
+
+    private _resumeRenderLoop() {
+        if (this._rafId != null) return;
+        this._clock.oldTime = performance.now();
+        this._tick();
+    }
 
     private _tick = () => {
         this._rafId = requestAnimationFrame(this._tick);

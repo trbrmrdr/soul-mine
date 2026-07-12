@@ -6,6 +6,8 @@
   "scripts": {
     "_____________________development coment": "comment",
     "dev": "npm run dev:sun-fly",
+    "dev:control": "node ./scripts/dev-control/server.js",
+    "dev:validate": "node ./scripts/dev-control/validate.js",
     "dev:project": "webpack serve --config ./webpack/webpack.project-dev.js --no-client-overlay-warnings",
     "dev:site": "webpack serve --config ./webpack/webpack.dev.js --no-client-overlay-warnings",
     "dev:sun-fly": "PROJECT=sun-fly npm run dev:project",

@@ -2,8 +2,10 @@ const { merge } = require('webpack-merge');
 const common = require('./webpack.common.js');
 const path = require('path');
 const webpack = require('webpack');
+const { getDevTarget } = require('./dev-targets.js');
 
 const isRelease = process.env.RELEASE === 'true';
+const devTarget = getDevTarget('hero-lab');
 const sunFlyRoot = path.resolve(__dirname, './../src/projects/sun_fly');
 const labRoot = path.resolve(sunFlyRoot, './Labs/HeroLab');
 const publicRoot = path.join(__dirname, './../public');
@@ -32,8 +34,8 @@ const config = merge(common, {
     devtool: isRelease ? false : 'source-map',
     devServer: {
         host: '0.0.0.0',
-        port: 3335,
-        open: ['/labs/hero/'],
+        port: devTarget.port,
+        open: process.env.SOULMINE_CONTROLLED === 'true' ? false : devTarget.open,
         static: {
             directory: publicRoot,
             watch: {
@@ -65,13 +67,11 @@ const config = merge(common, {
     },
 });
 
-config.entry = [
-    './src/projects/sun_fly/Labs/HeroLab/index.ts',
-];
+config.entry = [devTarget.entry];
 
 config.output = {
     ...config.output,
-    filename: 'labs/hero/hero-lab.js',
+    filename: devTarget.output,
 };
 
 config.plugins = [

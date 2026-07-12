@@ -6,9 +6,9 @@ import {
     cloneCurve,
     curveFromUnknown,
 } from "./MotionCurve";
-import { addConfigFieldHelpFromDescriptions } from "./TweakpaneFieldHelp";
+import { addConfigFieldHelpFromDescriptions, enhanceTweakpanePaneFieldHelp } from "./TweakpaneFieldHelp";
 
-export { addConfigFieldHelpFromDescriptions };
+export { addConfigFieldHelpFromDescriptions, enhanceTweakpanePaneFieldHelp };
 export { addConfigFieldHelpOverlay } from "./TweakpaneFieldHelp";
 export type {
     ConfigFieldHelpItem,
@@ -20,6 +20,7 @@ const registeredTweakpanePanes = new Set<Pane>();
 
 export function registerTweakpanePane(pane: Pane) {
     registeredTweakpanePanes.add(pane);
+    scheduleTweakpaneFieldHelpEnhancement(pane);
     scheduleTweakpaneContractAudit(pane);
 }
 
@@ -1980,6 +1981,17 @@ type TweakpaneContractAuditEntry = {
 };
 
 const scheduledContractAudits = new WeakSet<Pane>();
+const scheduledFieldHelpEnhancements = new WeakSet<Pane>();
+
+function scheduleTweakpaneFieldHelpEnhancement(pane: Pane) {
+    if (typeof window === "undefined" || scheduledFieldHelpEnhancements.has(pane)) return;
+    scheduledFieldHelpEnhancements.add(pane);
+    const enhance = () => {
+        if (registeredTweakpanePanes.has(pane)) enhanceTweakpanePaneFieldHelp(pane as any);
+    };
+    window.setTimeout(enhance, 0);
+    window.setTimeout(enhance, 2000);
+}
 
 function isTweakpaneContractAuditEnabled() {
     if (typeof window === "undefined") return false;
@@ -2044,7 +2056,7 @@ function scheduleTweakpaneContractAudit(pane: Pane) {
     scheduledContractAudits.add(pane);
     window.setTimeout(() => {
         if (registeredTweakpanePanes.has(pane)) auditTweakpanePaneContracts(pane);
-    }, 1500);
+    }, 2500);
 }
 
 function toBladeValue(curve: Curve4Like, bladeApi: any) {

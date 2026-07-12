@@ -6,6 +6,24 @@ export type GrassDensityMapLike = {
     coverage: number;
     softness: number;
     seed: number;
+    samples_per_chunk?: number;
+};
+
+export const GRASS_DENSITY_SAMPLES_PER_CHUNK = [2, 4, 8, 16] as const;
+
+export const GRASS_DENSITY_QUALITY_OPTIONS = {
+    Low: 2,
+    Balanced: 4,
+    High: 8,
+    Ultra: 16,
+} as const;
+
+export const normalizeGrassDensitySamplesPerChunk = (value: unknown) => {
+    const requested = Number(value);
+    if (!Number.isFinite(requested)) return GRASS_DENSITY_QUALITY_OPTIONS.Balanced;
+    return GRASS_DENSITY_SAMPLES_PER_CHUNK.reduce((closest, candidate) => (
+        Math.abs(candidate - requested) < Math.abs(closest - requested) ? candidate : closest
+    ));
 };
 
 const fract = (value: number) => value - Math.floor(value);
@@ -58,14 +76,13 @@ const periodicValueNoise = (x: number, z: number, seed: number, cells: number) =
     return nx0 + (nx1 - nx0) * fz;
 };
 
-export function sampleGrassDensityMap(
+export function sampleGrassDensityNoise(
     fieldX: number,
     fieldZ: number,
     chunkWorld: number,
     config: GrassDensityMapLike,
     worldPeriod = 0,
 ) {
-    if (!config.enabled) return 1;
     const scale = Math.max(0.25, chunkWorld * Math.max(0.25, config.scale_ch));
     let amplitude = 1;
     let total = 0;
@@ -93,8 +110,26 @@ export function sampleGrassDensityMap(
             frequency *= 2;
         }
     }
-    const raw = total > 0 ? sum / total : 0;
+    return total > 0 ? sum / total : 0;
+}
+
+export function shapeGrassDensity(raw: number, config: GrassDensityMapLike) {
+    if (!config.enabled) return 1;
     const threshold = 1 - Math.max(0, Math.min(1, config.coverage));
     const halfSoft = Math.max(0.0001, config.softness) * 0.5;
     return smoothstep01((raw - (threshold - halfSoft)) / (halfSoft * 2));
+}
+
+export function sampleGrassDensityMap(
+    fieldX: number,
+    fieldZ: number,
+    chunkWorld: number,
+    config: GrassDensityMapLike,
+    worldPeriod = 0,
+) {
+    if (!config.enabled) return 1;
+    return shapeGrassDensity(
+        sampleGrassDensityNoise(fieldX, fieldZ, chunkWorld, config, worldPeriod),
+        config,
+    );
 }

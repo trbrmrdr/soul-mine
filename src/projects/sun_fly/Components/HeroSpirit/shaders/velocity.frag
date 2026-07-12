@@ -58,6 +58,10 @@ vec3 spiritBezier(float t) {
         + t * t * t * trailP3;
 }
 
+vec3 spiritRemoveForwardComponent(vec3 value, vec3 motionDirection) {
+    return value - motionDirection * max(0.0, dot(value, motionDirection));
+}
+
 void main() {
     vec4 positionInfo = texture2D(texturePosition, vUv);
     vec4 previousVelocity = texture2D(textureVelocity, vUv);
@@ -69,13 +73,32 @@ void main() {
     vec3 surfaceNormal = normalize(texture2D(textureSurfaceNormal, sourceUv).xyz + vec3(0.0001));
     vec3 randomDirection = spiritRandomDirection(seed);
     vec3 velocity = previousVelocity.xyz;
+    float motionSpeed = length(heroVelocity);
+    vec3 motionDirection = motionSpeed > 0.0001
+        ? heroVelocity / motionSpeed
+        : vec3(0.0);
+    vec3 releaseFlow = airVelocity * windInfluence - heroVelocity * velocityInherit;
+
+    // При отделении частица сразу уходит против фактического XYZ-вектора птицы.
+    // Ветер и шум могут дать боковой дрейф, но не стартовый выброс вперёд.
+    if (motionSpeed > 0.0001) {
+        float minBackwardSpeed = motionSpeed * max(0.04, velocityInherit);
+        float releaseForwardSpeed = dot(releaseFlow, motionDirection);
+        releaseFlow -= motionDirection * max(0.0, releaseForwardSpeed + minBackwardSpeed);
+    }
 
     if (positionInfo.w < 0.0) {
         if (emit > 0.5) {
             vec3 normal = normalize(mix(randomDirection, surfaceNormal, useSurface));
-            velocity = heroVelocity * velocityInherit
-                + normal * detachSpeed
-                + randomDirection * spread;
+            vec3 detachDirection = normal;
+            vec3 spreadDirection = randomDirection;
+            if (motionSpeed > 0.0001) {
+                detachDirection = spiritRemoveForwardComponent(detachDirection, motionDirection);
+                spreadDirection = spiritRemoveForwardComponent(spreadDirection, motionDirection);
+            }
+            velocity = releaseFlow
+                + detachDirection * detachSpeed
+                + spreadDirection * spread;
         } else {
             velocity = vec3(0.0);
         }
@@ -84,9 +107,9 @@ void main() {
         float attached = (1.0 - smoothstep(0.0, max(0.0001, attachFraction), age)) * useSurface;
         float released = 1.0 - attached;
 
-        velocity = mix(velocity, heroVelocity, clamp(surfaceFollow * attached * 0.35, 0.0, 1.0));
+        velocity = mix(velocity, releaseFlow, clamp(surfaceFollow * attached * 0.35, 0.0, 1.0));
         float drag = 1.0 - exp(-max(0.0, airDrag) * delta);
-        velocity = mix(velocity, airVelocity, clamp(drag * windInfluence * released, 0.0, 1.0));
+        velocity = mix(velocity, releaseFlow, clamp(drag * released, 0.0, 1.0));
 
         vec3 curl = spiritCurl(positionInfo.xyz * curlSize, time, 0.11 + age * 0.13);
         velocity += curl * curlForce * released * delta;

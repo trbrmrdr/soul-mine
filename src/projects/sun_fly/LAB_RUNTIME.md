@@ -56,6 +56,16 @@
 - `LabGuiMeta.ts` - подписи, descriptions, monitors.
 - `LabSeeds.ts` - только если нужны стартовые production-подобные значения.
 - HTML и webpack entry должны смотреть только на эту лабораторию.
+- Публичные файлы лежат только в `public/labs/<lab-id>/`; корневые `public/*-lab.html` не создавать.
+- Target регистрируется в корневом `dev-targets.json` с уникальными `id`, port, output и `mainKey`.
+- Dev/build команды добавляются в лабораторные блоки `package.json`; новый отдельный порт нельзя задавать только внутри webpack-файла без регистрации в manifest.
+
+## Render lifecycle
+
+- Новая лаборатория наследуется от `BaseApp`, если её runtime не требует отдельного renderer lifecycle.
+- При специальном самостоятельном runtime использовать общий `PageRenderLifecycleController`.
+- При `document.hidden` или `window.blur` animation loop останавливается, input очищается, при возврате clock/delta сбрасывается и loop возобновляется.
+- Локальные дубли `visibilitychange`, focus/blur lifecycle и вечный background `requestAnimationFrame` запрещены.
 
 ## Cloud/Sky текущий контракт
 

@@ -2,8 +2,10 @@ const { merge } = require('webpack-merge');
 const common = require('./webpack.common.js');
 const path = require('path');
 const webpack = require('webpack');
+const { getDevTarget } = require('./dev-targets.js');
 
 const isRelease = process.env.RELEASE === 'true';
+const devTarget = getDevTarget('intro-lab');
 const sunFlyRoot = path.resolve(__dirname, './../src/projects/sun_fly');
 const labRoot = path.resolve(sunFlyRoot, './Labs/IntroLab');
 const publicRoot = path.join(__dirname, './../public');
@@ -33,8 +35,8 @@ const config = merge(common, {
     mode: isRelease ? 'production' : 'development',
     devtool: isRelease ? false : 'source-map',
     devServer: {
-        port: 3333,
-        open: ['/intro-lab.html'],
+        port: devTarget.port,
+        open: process.env.SOULMINE_CONTROLLED === 'true' ? false : devTarget.open,
         static: {
             directory: publicRoot,
             watch: {
@@ -65,13 +67,11 @@ const config = merge(common, {
     },
 });
 
-config.entry = [
-    './src/projects/sun_fly/Labs/IntroLab/index.ts',
-];
+config.entry = [devTarget.entry];
 
 config.output = {
     ...config.output,
-    filename: 'intro-lab.js',
+    filename: devTarget.output,
 };
 
 config.plugins = [

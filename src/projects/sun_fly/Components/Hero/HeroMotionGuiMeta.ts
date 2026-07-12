@@ -54,6 +54,9 @@ export const HERO_MOTION_CAPABILITY_INFO: ConfigDescriptionItem[] = [
 export const HERO_MOTION_CAMERA_CONTROL_MONITORS: MonitorListItem[] = [
     { key: "control_mode", label: "mode" },
     { key: "control_source", label: "source" },
+    { key: "heading_x", label: "heading_x", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "heading_z", label: "heading_z", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "heading_yaw", label: "heading_yaw", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "camera_view_y", label: "view_y", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "camera_input_y", label: "input_y", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "camera_input_z", label: "input_z", format: (v: number) => Number(v || 0).toFixed(3) },

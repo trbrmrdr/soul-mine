@@ -74,7 +74,7 @@ Windows Chrome / Edge
    - установить/открыть Meta Quest Link;
    - выбрать Meta Quest Link как OpenXR runtime;
    - открыть Chrome/Edge;
-   - открыть `http://localhost:3379/?project=Sun-Flye`;
+   - открыть `http://localhost:3378/?project=Sun-Flye`;
    - нажать `ENTER VR`;
    - проверить, что рендер идёт на PC и управление работает в Quest.
 
@@ -99,13 +99,13 @@ Windows Chrome / Edge
 Local Windows:
 
 ```text
-http://localhost:3379/?project=Sun-Flye
+http://localhost:3378/?project=Sun-Flye
 ```
 
 LAN:
 
 ```text
-http://<windows-lan-ip>:3379/?project=Sun-Flye
+http://<windows-lan-ip>:3378/?project=Sun-Flye
 ```
 
 Deployed:

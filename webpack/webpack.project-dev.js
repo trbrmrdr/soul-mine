@@ -1,13 +1,13 @@
 const { merge } = require("webpack-merge");
 const path = require("path");
 const common = require("./webpack.common.js");
-const { projects, getProject } = require("./project-manifest.js");
+const { targets, getDevTarget } = require("./dev-targets.js");
 
 const projectId = process.env.PROJECT || "sun-fly";
-const project = getProject(projectId);
+const project = getDevTarget(projectId);
 const publicRoot = path.resolve(__dirname, "../public");
-const otherProjectRoots = Object.entries(projects)
-    .filter(([id]) => id !== projectId)
+const otherProjectRoots = Object.entries(targets)
+    .filter(([id, definition]) => definition.kind === "project" && id !== projectId)
     .map(([, definition]) => `${definition.sourceRoot}/**`);
 
 const config = merge(common, {
@@ -17,7 +17,7 @@ const config = merge(common, {
     devServer: {
         host: "0.0.0.0",
         port: project.port,
-        open: [project.open],
+        open: process.env.SOULMINE_CONTROLLED === "true" ? false : project.open,
         hot: false,
         static: {
             directory: publicRoot,

@@ -2,7 +2,9 @@ const { merge } = require('webpack-merge')
 const common = require('./webpack.common.js')
 const path = require('path');
 const webpack = require('webpack');
+const { getDevTarget } = require('./dev-targets.js');
 
+const devTarget = getDevTarget('site');
 const publicRoot = path.join(__dirname, './../public');
 const skyBoxLabRoot = path.resolve(__dirname, './../src/projects/sun_fly/Labs/SkyBoxLab');
 const cornFlightRoot = path.resolve(__dirname, './../src/projects/CornFlight');
@@ -30,7 +32,7 @@ const config = merge(common, {
         // client: { overlay: false },
         // stats: 'errors-only',
         // host: '192.168.68.100',
-        port: 3379,
+        port: devTarget.port,
         // disableHostCheck:true,
         static: {
             directory: publicRoot,
@@ -75,5 +77,11 @@ const config = merge(common, {
         ],
     },
 })
+
+config.entry = [devTarget.entry];
+config.output = {
+    ...config.output,
+    filename: devTarget.output,
+};
 
 module.exports = limitTsLoaderToBundle(config);
