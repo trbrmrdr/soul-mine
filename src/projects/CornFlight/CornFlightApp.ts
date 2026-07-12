@@ -19,9 +19,11 @@ import {
     AIRPLANE_INFO,
     BIOME_PLANET_INFO,
     CAMERA_INFO,
+    CHASE_MODE_INFO,
     CURRENT_PLANET_INFO,
     DEBUG_INFO,
     GAMEPLAY_INFO,
+    FLIGHT_MODES_INFO,
     LIGHT_INFO,
     NEXT_PLANET_INFO,
     INPUT_INFO,
@@ -32,6 +34,8 @@ import {
     SCENE_INFO,
     SURFACE_GENERATOR_INFO,
     TRANSFER_INFO,
+    TRANSFER_ROUTE_INFO,
+    TRANSFER_CAMERA_PATH_INFO,
     WATER_PLANET_INFO,
 } from "./CornFlightGuiMeta";
 import { CornFlightAirplane, type CornFlightFlightRuntime } from "./Objects/Airplane";
@@ -45,6 +49,9 @@ import {
 import { CornFlightInputController } from "./Gameplay/CornFlightInputController";
 import { CornFlightTransferController } from "./Gameplay/CornFlightTransferController";
 import { CornFlightTransferCameraDirector, type CornFlightCameraPose } from "./Transfer/CornFlightTransferCameraDirector";
+import { CornFlightChaseController } from "./Gameplay/CornFlightChaseController";
+import { CornFlightChaseCameraRig } from "./Camera/CornFlightChaseCameraRig";
+import { CornFlightChaseTrajectoryPreview } from "./Debug/CornFlightChaseTrajectoryPreview";
 import {
     CORN_FLIGHT_TRANSFER_DEBUG_COLORS,
     CornFlightTransferDebugRenderer,
@@ -68,12 +75,15 @@ export default class CornFlightApp extends BaseApp {
     readonly game: CornFlightGame;
     readonly planets: CornFlightPlanetSystem;
     readonly transfer: CornFlightTransferController;
+    readonly chase: CornFlightChaseController;
 
     private readonly _mode: CornFlightMode;
     private readonly _root: HTMLElement;
     private readonly _hud: CornFlightHud;
     private readonly _input: CornFlightInputController;
     private readonly _cameraDirector: CornFlightTransferCameraDirector;
+    private readonly _chaseCamera: CornFlightChaseCameraRig;
+    private readonly _chasePreview: CornFlightChaseTrajectoryPreview;
     private readonly _transferDebug: CornFlightTransferDebugRenderer | null;
     private readonly _transferCameraPose: CornFlightCameraPose = {
         position: new THREE.Vector3(),
@@ -106,6 +116,9 @@ export default class CornFlightApp extends BaseApp {
     private readonly _orbitStepQuaternion = new THREE.Quaternion();
     private readonly _orbitTiltStepQuaternion = new THREE.Quaternion();
     private readonly _transferTangent = new THREE.Vector3(1, 0, 0);
+    private readonly _landingCameraPosition = new THREE.Vector3();
+    private readonly _landingCameraLookAt = new THREE.Vector3();
+    private readonly _landingCameraUp = new THREE.Vector3(0, 1, 0);
     private readonly _environmentA = new THREE.Color();
     private readonly _environmentB = new THREE.Color();
     private readonly _environmentMix = new THREE.Color();
@@ -117,6 +130,10 @@ export default class CornFlightApp extends BaseApp {
         transferPhase: "local",
         currentPlanet: "Песчаная",
         nextPlanet: "Ночная",
+        flightMode: "arcade",
+        trajectoryPreview: false,
+        chaseSpeed: 0,
+        chaseAltitude: 0,
     };
     private _orbitMode = false;
     private _orbitInclination = 0;
@@ -126,6 +143,8 @@ export default class CornFlightApp extends BaseApp {
     private _pendingPlanetSyncNext = false;
     private _debugTransferPreview = false;
     private _debugScrubActive = false;
+    private _chasePreviewElapsed = 0;
+    private _lastFlightMode: "arcade" | "chase" = "arcade";
     private readonly _effectsRenderPass: RenderPass;
     private readonly _postEffects: PostEffectsController;
 
@@ -211,8 +230,12 @@ export default class CornFlightApp extends BaseApp {
         this.game = new CornFlightGame(this.config);
         this.planets = new CornFlightPlanetSystem(this.config);
         this.transfer = new CornFlightTransferController(this.config);
+        this.chase = new CornFlightChaseController(this.config);
         this._input = new CornFlightInputController(this._root, this.config);
         this._cameraDirector = new CornFlightTransferCameraDirector(this.config);
+        this._chaseCamera = new CornFlightChaseCameraRig(this.config);
+        this._chasePreview = new CornFlightChaseTrajectoryPreview();
+        this._lastFlightMode = this.config.flightMode;
         this.keyboard.controlEnabled = false;
         this._transferDebug = this._mode === "lab"
             ? new CornFlightTransferDebugRenderer(this.config)
@@ -222,20 +245,30 @@ export default class CornFlightApp extends BaseApp {
         this.airplane.resetPose();
         this._flightFrame.position.copy(this.planets.currentCenter);
         this._flightFrame.add(this.airplane);
-        this.mainGroup.add(this.planets, this.game, this._flightFrame);
+        this.mainGroup.add(this.planets, this.game, this._flightFrame, this._chasePreview);
         if (this._transferDebug) this.mainGroup.add(this._transferDebug);
         this.game.bindPlanets(this.planets.currentPlanet, this.planets.nextPlanet);
 
         this._hud = new CornFlightHud(
             this._root,
-            () => this.game.start(),
+            () => {
+                this.game.start();
+                if (this.config.flightMode === "chase") {
+                    this.chase.syncFromAirplane(this.airplane, this.planets.currentRadius, this.game.runtime.speed);
+                }
+            },
             () => {
                 this.airplane.resetPose();
                 this.game.reset("playing");
+                this.chase.resetAfterLanding(this.game.runtime.speed);
             },
             () => this._input.requestJump(),
-            () => this._input.requestOrbitToggle(),
+            () => {
+                if (this.config.flightMode === "chase") this._input.requestAimToggle();
+                else this._input.requestOrbitToggle();
+            },
         );
+        this._syncFlightMode(true);
         this.applyConfig(false);
         this.startDraw();
         loaderCb?.(true, 1, canvas);
@@ -270,6 +303,45 @@ export default class CornFlightApp extends BaseApp {
 
         const project = gui as any;
         addConfigDescriptionList({ folder: project, items: PROJECT_INFO });
+
+        const flightModes = project.addFolder({ title: "Flight Modes", expanded: true });
+        addConfigDescriptionList({ folder: flightModes, items: FLIGHT_MODES_INFO });
+        resetGroup(flightModes, this.config, () => ({
+            flightMode: createCornFlightDefaults().flightMode,
+        }), () => this._syncFlightMode(true));
+        flightModes.addInput(this.config, "flightMode", {
+            label: "game mode",
+            options: {
+                "Arcade Surface": "arcade",
+                "Chase Prototype": "chase",
+            },
+        }).on("change", () => {
+            this._syncFlightMode(true);
+            save();
+            gui.refresh();
+        });
+
+        const chaseMode = flightModes.addFolder({ title: "Chase Prototype", expanded: true });
+        addConfigDescriptionList({ folder: chaseMode, items: CHASE_MODE_INFO });
+        resetGroup(chaseMode, this.config.chase, () => createCornFlightDefaults().chase, () => {
+            this.chase.syncFromAirplane(this.airplane, this.planets.currentRadius, this.game.runtime.speed);
+        });
+        chaseMode.addInput(this.config.chase, "minSpeed", { label: "min speed", min: 0.02, max: 4, step: 0.01 }).on("change", save);
+        chaseMode.addInput(this.config.chase, "maxSpeed", { label: "max speed", min: 0.02, max: 8, step: 0.01 }).on("change", save);
+        chaseMode.addInput(this.config.chase, "acceleration", { min: 0.01, max: 8, step: 0.01 }).on("change", save);
+        chaseMode.addInput(this.config.chase, "brake", { min: 0.01, max: 12, step: 0.01 }).on("change", save);
+        chaseMode.addInput(this.config.chase, "turnRate", { label: "turn rate", min: 0.05, max: 5, step: 0.01 }).on("change", save);
+        chaseMode.addInput(this.config.chase, "orbitSpeedScale", { label: "orbit scale", min: 0.02, max: 1, step: 0.01 }).on("change", save);
+        chaseMode.addInput(this.config.chase, "minAltitude", { label: "min altitude", min: -300, max: 0, step: 5 }).on("change", save);
+        chaseMode.addInput(this.config.chase, "maxAltitude", { label: "max altitude", min: 0, max: 1200, step: 5 }).on("change", save);
+        chaseMode.addInput(this.config.chase, "climbSpeed", { label: "climb speed", min: 1, max: 600, step: 1 }).on("change", save);
+        chaseMode.addInput(this.config.chase, "climbResponse", { label: "climb response", min: 0.1, max: 20, step: 0.1 }).on("change", save);
+        chaseMode.addInput(this.config.chase, "cameraDistance", { label: "camera distance", min: 40, max: 1600, step: 5 }).on("change", save);
+        chaseMode.addInput(this.config.chase, "cameraHeight", { label: "camera height", min: -200, max: 800, step: 5 }).on("change", save);
+        chaseMode.addInput(this.config.chase, "cameraLookAhead", { label: "camera look", min: 0, max: 800, step: 5 }).on("change", save);
+        chaseMode.addInput(this.config.chase, "cameraDamping", { label: "camera damping", min: 0.1, max: 20, step: 0.1 }).on("change", save);
+        chaseMode.addInput(this.config.chase, "cameraFov", { label: "camera FOV", min: 30, max: 100, step: 1 }).on("change", save);
+        chaseMode.addInput(this.config.chase, "previewRefresh", { label: "preview refresh", min: 0.02, max: 0.5, step: 0.01 }).on("change", save);
 
         const palette = project.addFolder({ title: "Palette", expanded: true });
         addConfigDescriptionList({ folder: palette, items: PALETTE_INFO });
@@ -464,14 +536,34 @@ export default class CornFlightApp extends BaseApp {
             updateTransfer();
         });
         transfer.addInput(this.config.transfer, "duration", { min: 1.5, max: 12, step: 0.1 }).on("change", updateTransfer);
-        transfer.addInput(this.config.transfer, "arcHeight", { label: "arc height", min: 0, max: 3000, step: 10 }).on("change", updateTransfer);
-        transfer.addInput(this.config.transfer, "lateralArc", { label: "lateral arc", min: -2000, max: 2000, step: 10 }).on("change", updateTransfer);
         transfer.addInput(this.config.transfer, "takeoffBank", { label: "bank", min: 0, max: 1.2, step: 0.01 }).on("change", updateTransfer);
-        transfer.addInput(this.config.transfer, "endpointHandle", { label: "endpoint handle", min: 0.02, max: 0.8, step: 0.01 }).on("change", updateTransfer);
-        transfer.addInput(this.config.transfer, "midpointHandle", { label: "mid handle", min: 0.02, max: 0.6, step: 0.01 }).on("change", updateTransfer);
         transfer.addInput(this.config.transfer, "departureSpeedScale", { label: "departure speed", min: 0.05, max: 5, step: 0.05 }).on("change", updateTransfer);
         transfer.addInput(this.config.transfer, "arrivalSpeedScale", { label: "arrival speed", min: 0.05, max: 5, step: 0.05 }).on("change", updateTransfer);
         transfer.addButton({ title: "Fly to next planet" }).on("click", () => this._input.requestJump());
+
+        const routeGeneration = transfer.addFolder({ title: "Route Generation", expanded: true });
+        addConfigDescriptionList({ folder: routeGeneration, items: TRANSFER_ROUTE_INFO });
+        resetGroup(routeGeneration, this.config.transfer, () => {
+            const defaults = createCornFlightDefaults().transfer;
+            return {
+                departureArcAngle: defaults.departureArcAngle,
+                departureLift: defaults.departureLift,
+                arrivalArcAngle: defaults.arrivalArcAngle,
+                arrivalClearance: defaults.arrivalClearance,
+                arcHeight: defaults.arcHeight,
+                lateralArc: defaults.lateralArc,
+                endpointHandle: defaults.endpointHandle,
+                midpointHandle: defaults.midpointHandle,
+            };
+        }, updateTransfer);
+        routeGeneration.addInput(this.config.transfer, "departureArcAngle", { label: "departure arc °", min: 5, max: 120, step: 1 }).on("change", updateTransfer);
+        routeGeneration.addInput(this.config.transfer, "departureLift", { label: "departure lift", min: 0, max: 1600, step: 10 }).on("change", updateTransfer);
+        routeGeneration.addInput(this.config.transfer, "arrivalArcAngle", { label: "arrival arc °", min: 5, max: 120, step: 1 }).on("change", updateTransfer);
+        routeGeneration.addInput(this.config.transfer, "arrivalClearance", { label: "arrival clearance", min: 0, max: 1600, step: 10 }).on("change", updateTransfer);
+        routeGeneration.addInput(this.config.transfer, "arcHeight", { label: "bridge height", min: 0, max: 3000, step: 10 }).on("change", updateTransfer);
+        routeGeneration.addInput(this.config.transfer, "lateralArc", { label: "bridge lateral", min: -2000, max: 2000, step: 10 }).on("change", updateTransfer);
+        routeGeneration.addInput(this.config.transfer, "endpointHandle", { label: "endpoint handle", min: 0.02, max: 0.8, step: 0.01 }).on("change", updateTransfer);
+        routeGeneration.addInput(this.config.transfer, "midpointHandle", { label: "mid handle", min: 0.02, max: 0.6, step: 0.01 }).on("change", updateTransfer);
 
         if (this._mode === "lab") {
             const development = transfer.addFolder({ title: "Transfer Development", expanded: false });
@@ -518,13 +610,17 @@ export default class CornFlightApp extends BaseApp {
                 .on("change", () => this._scrubTransferDebug());
 
             const airplanePath = development.addFolder({ title: "Airplane Path", expanded: false });
-            addConfigDescriptionList({ folder: airplanePath, items: [{ name: "Red spline", desc: "Arc-length путь самолёта; axes показывают forward/up/right в начале, середине и точке посадки." }] });
+            addConfigDescriptionList({ folder: airplanePath, items: [{ name: "Red spline", desc: "Путь состоит из departure arc, связанного bridge и arrival arc; точки показывают огибающие обеих планет." }] });
             addConfigDebugToggle({
                 folder: airplanePath,
                 model: this.config.debug,
                 key: "showTransferPath",
                 tooltip: "Airplane spline debug",
-                legend: [{ id: "airplane-path", label: "Airplane path", description: "Маршрут и касательные самолёта.", color: CORN_FLIGHT_TRANSFER_DEBUG_COLORS.airplanePath, shape: "line" }],
+                legend: [
+                    { id: "airplane-path", label: "Airplane path", description: "Связанный маршрут самолёта.", color: CORN_FLIGHT_TRANSFER_DEBUG_COLORS.airplanePath, shape: "line" },
+                    { id: "route-guides", label: "Guide points", description: "Опорные точки планетарных дуг и bridge.", color: CORN_FLIGHT_TRANSFER_DEBUG_COLORS.guidePoints, shape: "point" },
+                    { id: "route-handles", label: "Bridge handles", description: "Управляющие handles межпланетных Bézier-сегментов.", color: CORN_FLIGHT_TRANSFER_DEBUG_COLORS.handles, shape: "line" },
+                ],
                 onChange: () => { save(); this._transferDebug?.applyVisibility(); },
             });
             resetGroup(airplanePath, this.config.debug, () => ({
@@ -532,7 +628,7 @@ export default class CornFlightApp extends BaseApp {
             }), () => this._transferDebug?.applyVisibility());
 
             const cameraPath = development.addFolder({ title: "Camera Path", expanded: false });
-            addConfigDescriptionList({ folder: cameraPath, items: [{ name: "Blue spline", desc: "Детерминированный путь камеры от текущего follow pose через общий план к точному landing follow pose." }] });
+            addConfigDescriptionList({ folder: cameraPath, items: TRANSFER_CAMERA_PATH_INFO });
             addConfigDebugToggle({
                 folder: cameraPath,
                 model: this.config.debug,
@@ -541,15 +637,36 @@ export default class CornFlightApp extends BaseApp {
                 legend: [{ id: "camera-path", label: "Camera path", description: "Путь cinematic camera director.", color: CORN_FLIGHT_TRANSFER_DEBUG_COLORS.cameraPath, shape: "line" }],
                 onChange: () => { save(); this._transferDebug?.applyVisibility(); },
             });
-            resetGroup(cameraPath, this.config.debug, () => ({
-                showCameraPath: createCornFlightDefaults().debug.showCameraPath,
-            }), () => this._transferDebug?.applyVisibility());
+            const cameraDefaults = createCornFlightDefaults().camera;
+            cameraPath.addInput(this.config.camera, "transferFitPadding", { label: "fit padding", min: 1, max: 3, step: 0.01 }).on("change", updateTransfer);
+            cameraPath.addInput(this.config.camera, "transferOverviewHeight", { label: "overview height", min: -1, max: 2, step: 0.01 }).on("change", updateTransfer);
+            cameraPath.addInput(this.config.camera, "transferLookAheadScale", { label: "look ahead weight", min: 0, max: 1, step: 0.01 }).on("change", updateTransfer);
+            cameraPath.addInput(this.config.camera, "transferPlaneFramingWeight", { label: "plane framing", min: 0, max: 1, step: 0.01 }).on("change", updateTransfer);
+            cameraPath.addInput(this.config.camera, "transferMinDistance", { label: "min distance", min: 20, max: 4000, step: 10 }).on("change", updateTransfer);
+            cameraPath.addInput(this.config.camera, "transferMaxDistance", { label: "max distance", min: 20, max: 8000, step: 10 }).on("change", updateTransfer);
+            cameraPath.addInput(this.config.camera, "transferOverviewStart", { label: "overview start", min: 0.02, max: 0.48, step: 0.01 }).on("change", updateTransfer);
+            cameraPath.addInput(this.config.camera, "transferOverviewEnd", { label: "overview end", min: 0.52, max: 0.98, step: 0.01 }).on("change", updateTransfer);
+            cameraPath.addInput(this.config.camera, "transferPathTension", { label: "path tension", min: 0, max: 1, step: 0.01 }).on("change", updateTransfer);
+            resetGroup(cameraPath, this.config.camera, () => ({
+                transferFitPadding: cameraDefaults.transferFitPadding,
+                transferOverviewHeight: cameraDefaults.transferOverviewHeight,
+                transferLookAheadScale: cameraDefaults.transferLookAheadScale,
+                transferPlaneFramingWeight: cameraDefaults.transferPlaneFramingWeight,
+                transferMinDistance: cameraDefaults.transferMinDistance,
+                transferMaxDistance: cameraDefaults.transferMaxDistance,
+                transferOverviewStart: cameraDefaults.transferOverviewStart,
+                transferOverviewEnd: cameraDefaults.transferOverviewEnd,
+                transferPathTension: cameraDefaults.transferPathTension,
+            }), updateTransfer);
             addConfigDebugToggle({
                 folder: development,
                 model: this.config.debug,
                 key: "showTransferFrames",
                 tooltip: "Transfer frames debug",
-                legend: [{ id: "planet-bounds", label: "Frames / bounds", description: "Entry frames и границы обеих планет.", color: CORN_FLIGHT_TRANSFER_DEBUG_COLORS.planetBounds, shape: "volume" }],
+                legend: [
+                    { id: "planet-bounds", label: "Frames / bounds", description: "Entry frames и границы обеих планет.", color: CORN_FLIGHT_TRANSFER_DEBUG_COLORS.planetBounds, shape: "volume" },
+                    { id: "route-clearance", label: "Clearance", description: "Высоты схода и захвата относительно сфер планет.", color: CORN_FLIGHT_TRANSFER_DEBUG_COLORS.clearance, shape: "volume" },
+                ],
                 onChange: () => { save(); this._transferDebug?.applyVisibility(); },
             });
 
@@ -603,9 +720,6 @@ export default class CornFlightApp extends BaseApp {
         camera.addInput(this.config.camera, "lookAhead", { label: "look ahead", min: 0, max: 400, step: 5 }).on("change", save);
         camera.addInput(this.config.camera, "damping", { min: 0.1, max: 20, step: 0.1 }).on("change", save);
         camera.addInput(this.config.camera, "cinematicFov", { label: "cinematic FOV", min: 35, max: 100, step: 1 }).on("change", save);
-        camera.addInput(this.config.camera, "transferFitPadding", { label: "fit padding", min: 1, max: 3, step: 0.01 }).on("change", updateTransfer);
-        camera.addInput(this.config.camera, "transferOverviewHeight", { label: "overview height", min: -1, max: 2, step: 0.01 }).on("change", updateTransfer);
-        camera.addInput(this.config.camera, "transferLookAheadScale", { label: "transfer look", min: 0, max: 1, step: 0.01 }).on("change", updateTransfer);
 
         const gameplay = project.addFolder({ title: "Gameplay", expanded: false });
         addConfigDescriptionList({ folder: gameplay, items: GAMEPLAY_INFO });
@@ -671,6 +785,7 @@ export default class CornFlightApp extends BaseApp {
 
     override draw(elapsed = 0, skipAnimation = false) {
         const delta = Math.min(0.05, Math.max(0, this.delta));
+        this._syncFlightMode(false);
         const axes = this._input.update(delta);
         if (this._input.consumeOrbitToggle()) this._toggleOrbitMode();
         if (this._input.consumeJump()) this._tryStartTransfer();
@@ -686,6 +801,32 @@ export default class CornFlightApp extends BaseApp {
                     }
                     this._finishTransfer();
                 }
+            } else if (this.config.flightMode === "chase") {
+                if (this.game.runtime.status === "gameover") {
+                    this.airplane.updateCrash(delta);
+                } else if (this.game.runtime.status !== "waitingReplay") {
+                    if (this.game.runtime.status === "playing") {
+                        this.chase.update(
+                            delta,
+                            axes,
+                            this._input.getChaseVerticalInput(),
+                            this._flightFrame,
+                            this.airplane,
+                            this.planets.currentRadius,
+                            this._flightRuntime,
+                        );
+                    } else {
+                        this.airplane.updateChase(
+                            delta,
+                            0,
+                            0,
+                            this.chase.runtime.altitude,
+                            this._flightRuntime,
+                        );
+                    }
+                }
+                this.airplane.getWorldPosition(this._planeWorldPosition);
+                this.game.update(delta, this._planeWorldPosition, this.chase.runtime.speed);
             } else {
                 if (this._orbitMode && this.game.runtime.status === "playing") {
                     const nextInclination = THREE.MathUtils.clamp(
@@ -720,6 +861,7 @@ export default class CornFlightApp extends BaseApp {
             }
             this.planets.update(delta);
         }
+        this._updateChaseTrajectoryPreview(delta);
         const environmentProgress = this.transfer.runtime.active
             ? this.transfer.runtime.routeProgress
             : this._debugScrubActive
@@ -734,6 +876,10 @@ export default class CornFlightApp extends BaseApp {
         this._navigationRuntime.transferPhase = this.transfer.runtime.phase;
         this._navigationRuntime.currentPlanet = this.planets.currentDefinition.name;
         this._navigationRuntime.nextPlanet = this.planets.nextDefinition.name;
+        this._navigationRuntime.flightMode = this.config.flightMode;
+        this._navigationRuntime.trajectoryPreview = this._input.isTrajectoryPreviewActive();
+        this._navigationRuntime.chaseSpeed = this.chase.runtime.speed;
+        this._navigationRuntime.chaseAltitude = this.chase.runtime.altitude;
         this._hud.update(this.game.runtime, this._navigationRuntime);
         this._effectsRenderPass.camera = this.targetCamera;
         super.draw(elapsed, skipAnimation);
@@ -742,6 +888,42 @@ export default class CornFlightApp extends BaseApp {
     private _toggleOrbitMode() {
         if (this.transfer.runtime.active || this.game.runtime.status !== "playing") return;
         this._orbitMode = !this._orbitMode;
+    }
+
+    private _syncFlightMode(force: boolean) {
+        if (!force && this._lastFlightMode === this.config.flightMode) return;
+        this._lastFlightMode = this.config.flightMode;
+        this._orbitMode = false;
+        this._chasePreview.visible = false;
+        this._chasePreviewElapsed = 0;
+        this._root.classList.toggle("corn-flight-game-mode-chase", this.config.flightMode === "chase");
+        if (
+            this.config.flightMode === "chase"
+            && !this.transfer.runtime.active
+            && this.airplane.parent === this._flightFrame
+        ) {
+            this.chase.syncFromAirplane(this.airplane, this.planets.currentRadius, this.game.runtime.speed);
+        }
+    }
+
+    private _updateChaseTrajectoryPreview(delta: number) {
+        const visible = this.config.flightMode === "chase"
+            && this._input.isTrajectoryPreviewActive()
+            && this.game.runtime.status === "playing"
+            && !this.transfer.runtime.active;
+        this._chasePreview.visible = visible;
+        if (this._transferDebug) {
+            if (visible) this._transferDebug.visible = false;
+            else this._transferDebug.applyVisibility();
+        }
+        if (!visible) {
+            this._chasePreviewElapsed = 0;
+            return;
+        }
+        this._chasePreviewElapsed += delta;
+        if (this._chasePreviewElapsed < this.config.chase.previewRefresh) return;
+        this._chasePreviewElapsed = 0;
+        if (this._buildTransferRoute(false, false)) this._chasePreview.rebuild(this.transfer);
     }
 
     private _tryStartTransfer(debugPreview = false) {
@@ -759,9 +941,10 @@ export default class CornFlightApp extends BaseApp {
         this._debugTransferPreview = developmentPreview;
         this.mainGroup.attach(this.airplane);
         this._orbitMode = false;
+        this._chasePreview.visible = false;
     }
 
-    private _buildTransferRoute(activate: boolean) {
+    private _buildTransferRoute(activate: boolean, rebuildDevelopmentDebug = true) {
         this.mainGroup.updateMatrixWorld(true);
         this.airplane.getWorldPosition(this._planeWorldPosition);
         this._departureNormal.copy(this._planeWorldPosition).sub(this.planets.currentCenter).normalize();
@@ -772,19 +955,49 @@ export default class CornFlightApp extends BaseApp {
         this._planeForward.set(1, 0, 0).applyQuaternion(this._planeQuaternion).normalize();
         if (this._departureForward.dot(this._planeForward) < 0) this._departureForward.negate();
         const entryFrame = this.planets.getEntryFrame(this.config.airplane.defaultHeight);
-        const angularSpeed = Math.max(this.config.gameplay.baseSpeed, this.game.runtime.speed) * 0.22;
+        const orbitScale = this.config.flightMode === "chase"
+            ? this.config.chase.orbitSpeedScale
+            : 0.22;
+        const angularSpeed = Math.max(
+            this.config.flightMode === "chase" ? this.config.chase.minSpeed : this.config.gameplay.baseSpeed,
+            this.config.flightMode === "chase" ? this.chase.runtime.speed : this.game.runtime.speed,
+        ) * orbitScale;
         const departureSpeed = angularSpeed * this._planeWorldPosition.distanceTo(this.planets.currentCenter);
         const arrivalSpeed = angularSpeed * (this.planets.nextRadius + this.config.airplane.defaultHeight);
         const build = activate ? this.transfer.start.bind(this.transfer) : this.transfer.prepare.bind(this.transfer);
         const built = build(
             this.airplane,
             this.planets.currentCenter,
+            this.planets.currentRadius,
+            this.planets.nextCenter,
+            this.planets.nextRadius,
             entryFrame,
             this._departureForward,
             departureSpeed,
             arrivalSpeed,
         );
         if (!built) return false;
+
+        if (this.config.flightMode === "chase") {
+            this._chaseCamera.getLandingPose(
+                entryFrame.point,
+                entryFrame.forward,
+                entryFrame.normal,
+                {
+                    position: this._landingCameraPosition,
+                    lookAt: this._landingCameraLookAt,
+                    up: this._landingCameraUp,
+                    fov: this.config.chase.cameraFov,
+                },
+            );
+        } else {
+            this._landingCameraPosition.copy(entryFrame.point)
+                .addScaledVector(entryFrame.normal, this.config.camera.followHeight)
+                .addScaledVector(entryFrame.right, this.config.camera.followDistance);
+            this._landingCameraLookAt.copy(entryFrame.point)
+                .addScaledVector(entryFrame.forward, this.config.camera.lookAhead);
+            this._landingCameraUp.copy(entryFrame.normal);
+        }
 
         this._cameraDirector.build({
             startPosition: this.perspectCamera.position.clone(),
@@ -796,16 +1009,22 @@ export default class CornFlightApp extends BaseApp {
             currentRadius: this.planets.currentRadius,
             nextRadius: this.planets.nextRadius,
             entryFrame,
-            gameplayFov: this.FOV,
+            route: this.transfer.getRoutePlan(),
+            landingPosition: this._landingCameraPosition,
+            landingLookAt: this._landingCameraLookAt,
+            landingUp: this._landingCameraUp,
+            gameplayFov: this.config.flightMode === "chase" ? this.config.chase.cameraFov : this.FOV,
         });
-        this._transferDebug?.rebuild(
-            this.transfer,
-            this._cameraDirector,
-            this.planets.currentCenter,
-            this.planets.nextCenter,
-            this.planets.currentRadius,
-            this.planets.nextRadius,
-        );
+        if (rebuildDevelopmentDebug) {
+            this._transferDebug?.rebuild(
+                this.transfer,
+                this._cameraDirector,
+                this.planets.currentCenter,
+                this.planets.nextCenter,
+                this.planets.currentRadius,
+                this.planets.nextRadius,
+            );
+        }
         return true;
     }
 
@@ -882,6 +1101,9 @@ export default class CornFlightApp extends BaseApp {
         this._orbitInclination = 0;
         this._debugTransferPreview = false;
         this.transfer.reset();
+        if (this.config.flightMode === "chase") {
+            this.chase.resetAfterLanding(this.game.runtime.speed);
+        }
         this.applyConfig(true);
     }
 
@@ -899,6 +1121,7 @@ export default class CornFlightApp extends BaseApp {
             this._orbitMode = false;
             this.airplane.setOrbitRadius(this.planets.currentRadius);
             this.airplane.resetPose();
+            this.chase.resetAfterLanding(this.game.runtime.speed);
             const status = this.game.runtime.status === "ready" ? "ready" : "playing";
             this.game.reset(status);
         } else if (current) {
@@ -967,6 +1190,18 @@ export default class CornFlightApp extends BaseApp {
             this._planetRadial,
             -this._planeForward.dot(this._planetRadial),
         ).normalize();
+        if (this.config.flightMode === "chase") {
+            this._chaseCamera.update(
+                delta,
+                this.perspectCamera,
+                this._planeWorldPosition,
+                this._planeForward,
+                this._planetRadial,
+            );
+            this._cameraLookAt.copy(this._planeWorldPosition)
+                .addScaledVector(this._planeForward, this.config.chase.cameraLookAhead);
+            return;
+        }
         this._cameraSide.crossVectors(this._planeForward, this._planetRadial).normalize();
         this._cameraDesired.copy(this._planeWorldPosition)
             .addScaledVector(this._planetRadial, this.config.camera.followHeight)
@@ -1000,8 +1235,25 @@ export default class CornFlightApp extends BaseApp {
         return true;
     }
 
+    protected override getDevelopmentCameraUp(out: THREE.Vector3) {
+        if (this.transfer.runtime.active || this._debugScrubActive) {
+            const progress = this.transfer.runtime.active
+                ? this.transfer.runtime.routeProgress
+                : this.config.debug.transferPreviewProgress;
+            this.transfer.getUp(progress, out);
+            return true;
+        }
+        this.airplane.getWorldPosition(out).sub(this.planets.currentCenter);
+        if (out.lengthSq() < 0.0001) return false;
+        out.normalize();
+        return true;
+    }
+
     protected override getDevelopmentCameraResetDistance() {
-        return Math.max(1, Number(this.config.camera.followDistance) || 1);
+        const distance = this.config.flightMode === "chase"
+            ? this.config.chase.cameraDistance
+            : this.config.camera.followDistance;
+        return Math.max(1, Number(distance) || 1);
     }
 
     protected override onDevelopmentCameraInputCaptureChange(captured: boolean) {
@@ -1053,6 +1305,7 @@ export default class CornFlightApp extends BaseApp {
         this._postEffects.dispose();
         this._input.dispose();
         this._transferDebug?.dispose();
+        this._chasePreview.dispose();
         this._hud.dispose();
         this.airplane.dispose();
         this.game.dispose();
@@ -1060,6 +1313,7 @@ export default class CornFlightApp extends BaseApp {
         this._root.classList.remove("corn-flight-root");
         this._root.classList.remove("corn-flight-variant-planetary");
         this._root.classList.remove(`corn-flight-mode-${this._mode}`);
+        this._root.classList.remove("corn-flight-game-mode-chase");
         this._root.style.removeProperty("--corn-flight-sky-top");
         this._root.style.removeProperty("--corn-flight-sky-bottom");
         this._root.style.removeProperty("--corn-flight-ui-main");

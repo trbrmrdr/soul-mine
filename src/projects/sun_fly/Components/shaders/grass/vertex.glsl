@@ -58,6 +58,7 @@ uniform float uTest_1/* =0.5 */;
 uniform float uTest_2/* =1.2 */;
 uniform float uTest_3/* =0.44 */;
 uniform float uWindWaveScale;
+uniform vec2 uWindDirection;
 
 const float PI = 3.14159265358979323846;
 
@@ -280,9 +281,13 @@ void main() {
         clearPhase * clearState;
     // Get wind data from simplex noise
     float windWaveSize = grassWindowSize * max(0.02, uWindWaveScale);
+    vec2 windDir = length(uWindDirection) > 0.0001
+        ? normalize(uWindDirection)
+        : normalize(vec2(1.0));
+    vec2 windSide = vec2(-windDir.y, windDir.x);
     vec2 windUv = vec2(
-        (tTime - tOffset.x / windWaveSize),
-        (tTime - tOffset.y / windWaveSize)
+        tTime - dot(tOffset, windDir) / windWaveSize,
+        tTime * 0.73 - dot(tOffset, windSide) / windWaveSize
     );
     float windSample = snoise(windUv);
     float noise = uTest_2 - windSample;
@@ -348,7 +353,8 @@ void main() {
     vec3 restPosition = rotateVectorByQuaternion(bladeLocal, direction);
 
     float angle = noise * uTest_3 * frc;
-    vec4 windQuat = normalize(vec4(sin(angle / 2.0), 0.0, -sin(angle / 2.0), cos(angle / 1.0)));
+    vec3 windAxis = normalize(vec3(windDir.y, 0.0, -windDir.x));
+    vec4 windQuat = normalize(vec4(windAxis * sin(angle / 2.0), cos(angle / 2.0)));
     vec3 windPosition = rotateVectorByQuaternion(restPosition, windQuat);
     vec3 trailPosition = restPosition;
     vec3 finalBladePosition = windPosition;

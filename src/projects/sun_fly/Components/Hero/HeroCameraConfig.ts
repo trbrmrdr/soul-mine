@@ -108,7 +108,24 @@ export type HeroCameraRiderAnchorConfig = {
     external_follow_t: number;
     // Лимит скорости anchor только в Soft Zone, world-units/сек; 0 = без лимита.
     max_step: number;
+    // Body Follower: явный позиционный лаг камеры за anchor (Cinemachine Body
+    // damping). 0 = жёсткая привязка (прежнее поведение followTime=0).
+    damping_t: number;
+    // Максимальное отставание камеры от цели (Unreal max lag distance);
+    // 0 = без лимита.
+    max_lag: number;
     debug: boolean;
+};
+
+// Aim Composer: независимое сглаживание точки взгляда. Цель — raw socket
+// (сама птица), а не сглаженный body-anchor: камера едет мягко, взгляд держит
+// героя. anticipation подмешивает интент ТОЛЬКО при intentAppliedK>0 — при
+// заблокированном поверхностью Ctrl вклад нулевой.
+export type HeroCameraAimConfig = {
+    damping_t: number;
+    damping_y_t: number;
+    anticipation_k: number;
+    anticipation_max: number;
 };
 
 export type HeroCameraOrbitInputConfig = {
@@ -179,6 +196,7 @@ export type HeroCameraConfig = {
     focus_offset: Vector3;
     focus: HeroCameraFocusConfig;
     rider_anchor: HeroCameraRiderAnchorConfig;
+    aim: HeroCameraAimConfig;
     param: {
         yaw: number;
         pitch: number;
@@ -283,7 +301,7 @@ function normalizeOrbitInputMode(value: unknown): HeroCameraOrbitInputMode {
 
 export function createHeroCameraConfigDefaults(): HeroCameraConfig {
     return {
-        schema_version: 5,
+        schema_version: 6,
         enable: false,
         debug: {
             camera: false,
@@ -338,7 +356,15 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
             controlled_follow_t: 0.10,
             external_follow_t: 0.24,
             max_step: 4.0,
+            damping_t: 0.07,
+            max_lag: 0.35,
             debug: false,
+        },
+        aim: {
+            damping_t: 0.06,
+            damping_y_t: 0.10,
+            anticipation_k: 0,
+            anticipation_max: 0.08,
         },
         param: {
             yaw: Math.PI * 0.2,
@@ -425,6 +451,7 @@ export function normalizeHeroCameraConfig(
     const paramRaw = isRecord(raw.param) ? raw.param : {};
     const focusRaw = isRecord(raw.focus) ? raw.focus : {};
     const riderRaw = isRecord(raw.rider_anchor) ? raw.rider_anchor : {};
+    const aimRaw = isRecord(raw.aim) ? raw.aim : {};
     const zoomInputRaw = isRecord(raw.zoom_input) ? raw.zoom_input : {};
     const orbitInputRaw = isRecord(raw.orbit_input) ? raw.orbit_input : {};
     // Vertical Rig раньше жил под ключом jump — старые сохранения мигрируют.
@@ -526,7 +553,17 @@ export function normalizeHeroCameraConfig(
             max_step: sourceSchemaVersion >= 3
                 ? Math.max(0, readNumber(riderRaw.max_step, defaults.rider_anchor.max_step))
                 : defaults.rider_anchor.max_step,
+            // v6 Body Follower: в старых сейвах полей нет — берутся дефолты
+            // (лаг включается сразу, это и есть цель миграции).
+            damping_t: Math.max(0, readNumber(riderRaw.damping_t, defaults.rider_anchor.damping_t)),
+            max_lag: Math.max(0, readNumber(riderRaw.max_lag, defaults.rider_anchor.max_lag)),
             debug: readBoolean(riderRaw.debug, defaults.rider_anchor.debug),
+        },
+        aim: {
+            damping_t: Math.max(0, readNumber(aimRaw.damping_t, defaults.aim.damping_t)),
+            damping_y_t: Math.max(0, readNumber(aimRaw.damping_y_t, defaults.aim.damping_y_t)),
+            anticipation_k: Math.max(0, readNumber(aimRaw.anticipation_k, defaults.aim.anticipation_k)),
+            anticipation_max: Math.max(0, readNumber(aimRaw.anticipation_max, defaults.aim.anticipation_max)),
         },
         param: {
             yaw: readNumber(paramRaw.yaw, defaults.param.yaw),
@@ -627,7 +664,9 @@ export function normalizeHeroCameraConfig(
             adopt_mode: normalizeAdoptMode(collisionRaw.adopt_mode),
             collision_adopt_t: Math.max(0, readNumber(collisionRaw.collision_adopt_t, defaults.collision.collision_adopt_t)),
             debug_draw_mode: normalizeDebugDrawMode(collisionRaw.debug_draw_mode),
-            margin: Math.max(0.001, readNumber(collisionRaw.margin, legacyCollisionMargin)),
+            // v6: нижний кламп 0.03 — margin меньше допуска проб (hitSlack)
+            // разрешал камере опускаться до/под поверхность (live-сейв 0.001).
+            margin: Math.max(0.03, readNumber(collisionRaw.margin, legacyCollisionMargin)),
             raySamples: Math.max(2, Math.round(readNumber(collisionRaw.raySamples, defaults.collision.raySamples))),
             actor_exclusion: {
                 enable: readBoolean(actorExclusionRaw.enable, defaults.collision.actor_exclusion.enable),
@@ -722,7 +761,13 @@ export function applyHeroCameraConfig(
     target.rider_anchor.controlled_follow_t = normalized.rider_anchor.controlled_follow_t;
     target.rider_anchor.external_follow_t = normalized.rider_anchor.external_follow_t;
     target.rider_anchor.max_step = normalized.rider_anchor.max_step;
+    target.rider_anchor.damping_t = normalized.rider_anchor.damping_t;
+    target.rider_anchor.max_lag = normalized.rider_anchor.max_lag;
     target.rider_anchor.debug = normalized.rider_anchor.debug;
+    target.aim.damping_t = normalized.aim.damping_t;
+    target.aim.damping_y_t = normalized.aim.damping_y_t;
+    target.aim.anticipation_k = normalized.aim.anticipation_k;
+    target.aim.anticipation_max = normalized.aim.anticipation_max;
     target.param.yaw = normalized.param.yaw;
     target.param.pitch = normalized.param.pitch;
     target.cam_follow_t = normalized.cam_follow_t;

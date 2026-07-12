@@ -1,19 +1,30 @@
 import {
-    AdditiveBlending,
+    BackSide,
     BufferGeometry,
+    Camera,
     Color,
+    DataTexture,
     DoubleSide,
     Float32BufferAttribute,
+    FloatType,
+    FrontSide,
     Group,
-    HalfFloatType,
+    Matrix4,
     Mesh,
+    MeshBasicMaterial,
     NearestFilter,
-    NormalBlending,
+    NoBlending,
     OrthographicCamera,
     PlaneGeometry,
+    Points,
     RGBAFormat,
     Scene,
     ShaderMaterial,
+    SphereGeometry,
+    Texture,
+    UniformsLib,
+    UniformsUtils,
+    Vector2,
     Vector3,
     WebGLRenderer,
     WebGLRenderTarget,
@@ -23,18 +34,29 @@ import { FolderApi } from "tweakpane";
 import { addConfigDescriptionList, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import options from "../../options";
 import { Hero } from "../Hero/Hero";
+import { GrassInteractionState } from "../Hero/HeroMotionTypes";
 import {
     createHeroSpiritConfig,
-    HERO_SPIRIT_QUALITY_SIZE,
+    HERO_SPIRIT_AMOUNT_MAP,
+    HeroSpiritAmount,
     HeroSpiritConfig,
-    HeroSpiritQuality,
     normalizeHeroSpiritConfig,
 } from "./HeroSpiritConfig";
 
-const CONFIG_KEY = "hero_spirit_config_v1";
+const CONFIG_KEY = "hero_spirit_config_v2";
 const SPIRIT_CURL_SOURCE = require("./shaders/spiritCurl.glsl");
+const POSITION_FRAGMENT_SOURCE = require("./shaders/position.frag");
+const PARTICLE_FRAGMENT_SOURCE = require("./shaders/particles.frag");
+const POINTS_VERTEX_SOURCE = require("./shaders/points.vert");
+const TRIANGLES_VERTEX_SOURCE = require("./shaders/triangles.vert");
+const DEPTH_FRAGMENT_SOURCE = require("./shaders/depth.frag");
+const DEPTH_POINTS_VERTEX_SOURCE = require("./shaders/depthPoints.vert");
+const DEPTH_TRIANGLES_VERTEX_SOURCE = require("./shaders/depthTriangles.vert");
+const MOTION_FRAGMENT_SOURCE = require("./shaders/motion.frag");
+const MOTION_POINTS_VERTEX_SOURCE = require("./shaders/motionPoints.vert");
+const MOTION_TRIANGLES_VERTEX_SOURCE = require("./shaders/motionTriangles.vert");
 
-const SIMULATION_VERTEX = `
+const QUAD_VERTEX = `
     varying vec2 vUv;
     void main() {
         vUv = uv;
@@ -42,187 +64,15 @@ const SIMULATION_VERTEX = `
     }
 `;
 
-const SIMULATION_FRAGMENT = `
-    precision highp float;
+const COPY_FRAGMENT = `
+    uniform sampler2D textureSource;
     varying vec2 vUv;
-    uniform sampler2D uPositions;
-    uniform float uDelta;
-    uniform float uTime;
-    uniform float uReset;
-    uniform float uEmit;
-    uniform float uDensity;
-    uniform float uLifetime;
-    uniform float uLifetimeVariation;
-    uniform float uRadius;
-    uniform vec3 uEmitter;
-    uniform vec3 uHeroVelocity;
-    uniform float uFlowSpeed;
-    uniform float uCurlStrength;
-    uniform float uCurlScale;
-    uniform float uCurlSpeed;
-    uniform float uTurbulence;
-    uniform float uRadialSpeed;
-    uniform float uVelocityInherit;
-    uniform float uAttraction;
-    uniform vec3 uFlowDirection;
-
-    ${SPIRIT_CURL_SOURCE}
-
-    float spiritHash(vec2 p) {
-        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-        p3 += dot(p3, p3.yzx + 33.33);
-        return fract((p3.x + p3.y) * p3.z);
-    }
-
-    vec3 spiritRandomDirection(vec2 uv, float salt) {
-        float z = spiritHash(uv * 173.31 + salt) * 2.0 - 1.0;
-        float angle = spiritHash(uv.yx * 271.17 + salt * 1.73) * 6.28318530718;
-        float radial = sqrt(max(0.0, 1.0 - z * z));
-        return vec3(cos(angle) * radial, z, sin(angle) * radial);
-    }
-
-    vec3 spiritSpawn(vec2 uv, float seed) {
-        vec3 direction = spiritRandomDirection(uv, seed * 19.13 + 0.7);
-        float radius = uRadius * pow(spiritHash(uv * 419.17 + seed * 7.1), 0.3333333);
-        return uEmitter + direction * radius;
-    }
-
     void main() {
-        vec4 state = texture2D(uPositions, vUv);
-        float seed = spiritHash(vUv * 911.73 + 0.17);
-        bool activeParticle = seed <= uDensity;
-        bool emitting = uEmit > 0.5;
-        float variation = mix(1.0 - uLifetimeVariation, 1.0 + uLifetimeVariation, spiritHash(vUv * 317.9 + 4.3));
-        float lifeStep = uDelta / max(0.01, uLifetime * variation);
-
-        if (uReset > 0.5) {
-            if (emitting && activeParticle) {
-                state.a = max(0.015, spiritHash(vUv * 677.1 + uTime * 0.013));
-                state.xyz = spiritSpawn(vUv, seed) - uHeroVelocity * (1.0 - state.a) * uLifetime * 0.42;
-            } else {
-                state.xyz = uEmitter;
-                state.a = -1.0;
-            }
-            gl_FragColor = state;
-            return;
-        }
-
-        float nextLife = state.a - lifeStep;
-        if (nextLife <= 0.0) {
-            if (emitting && activeParticle) {
-                state.xyz = spiritSpawn(vUv, seed + fract(uTime * 0.071));
-                state.a = 1.0;
-            } else {
-                state.a = -1.0;
-            }
-            gl_FragColor = state;
-            return;
-        }
-
-        state.a = nextLife;
-        vec3 fromEmitter = state.xyz - uEmitter;
-        float emitterDistance = length(fromEmitter);
-        vec3 outward = emitterDistance > 0.0001
-            ? fromEmitter / emitterDistance
-            : spiritRandomDirection(vUv, seed + 3.0);
-        vec3 curlVelocity = spiritCurl(
-            state.xyz * uCurlScale + spiritRandomDirection(vUv, seed) * 0.17,
-            uTime * uCurlSpeed + seed * 2.0,
-            uTurbulence
-        ) * uCurlStrength;
-        vec3 attractionVelocity = (uEmitter - state.xyz) * uAttraction;
-        vec3 velocity = curlVelocity
-            + outward * uRadialSpeed
-            + uHeroVelocity * uVelocityInherit
-            + attractionVelocity
-            + uFlowDirection;
-        state.xyz += velocity * uDelta * uFlowSpeed;
-        gl_FragColor = state;
+        gl_FragColor = texture2D(textureSource, vUv);
     }
 `;
 
-const RENDER_VERTEX = `
-    precision highp float;
-    attribute vec2 aParticleUv;
-    attribute vec2 aCorner;
-    uniform sampler2D uPositions;
-    uniform sampler2D uPreviousPositions;
-    uniform vec3 uHeroVelocity;
-    uniform float uDelta;
-    uniform float uDensity;
-    uniform float uWidth;
-    uniform float uTrailBase;
-    uniform float uTrailSpeed;
-    uniform float uMotionMix;
-    uniform float uSpeed01;
-    uniform float uBoost;
-    varying float vLife;
-    varying vec2 vCorner;
-    varying float vSeed;
-
-    float spiritRenderHash(vec2 p) {
-        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-        p3 += dot(p3, p3.yzx + 33.33);
-        return fract((p3.x + p3.y) * p3.z);
-    }
-
-    void main() {
-        vec4 current = texture2D(uPositions, aParticleUv);
-        vec4 previous = texture2D(uPreviousPositions, aParticleUv);
-        float seed = spiritRenderHash(aParticleUv * 911.73 + 0.17);
-        vSeed = seed;
-        vLife = max(0.0, current.a);
-        vCorner = aCorner;
-        if (current.a <= 0.0 || seed > uDensity) {
-            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-            return;
-        }
-
-        vec3 particleMotion = previous.a > 0.0 ? current.xyz - previous.xyz : vec3(0.0);
-        vec3 heroMotion = uHeroVelocity * max(0.0001, uDelta);
-        vec3 motion = mix(particleMotion, heroMotion, uMotionMix);
-        vec3 viewMotion = (modelViewMatrix * vec4(motion, 0.0)).xyz;
-        vec2 along = length(viewMotion.xy) > 0.00001 ? normalize(viewMotion.xy) : vec2(0.0, 1.0);
-        vec2 across = vec2(-along.y, along.x);
-        float particleScale = mix(0.68, 1.32, spiritRenderHash(aParticleUv * 503.9 + 8.1));
-        float lifeShape = 0.32 + sin(clamp(current.a, 0.0, 1.0) * 3.14159265) * 0.68;
-        float trailLength = (uTrailBase + uTrailSpeed * uSpeed01) * mix(1.0, uBoost, uSpeed01);
-        vec2 offset = across * aCorner.x * uWidth * particleScale * lifeShape
-            + along * aCorner.y * trailLength * particleScale;
-        vec4 mvPosition = modelViewMatrix * vec4(current.xyz, 1.0);
-        mvPosition.xy += offset;
-        gl_Position = projectionMatrix * mvPosition;
-    }
-`;
-
-const RENDER_FRAGMENT = `
-    precision highp float;
-    uniform vec3 uColorStart;
-    uniform vec3 uColorEnd;
-    uniform vec3 uColorSpeed;
-    uniform float uSpeedColorMix;
-    uniform float uOpacity;
-    uniform float uFadeIn;
-    uniform float uFadeOut;
-    uniform float uSpeed01;
-    varying float vLife;
-    varying vec2 vCorner;
-    varying float vSeed;
-
-    void main() {
-        float age = 1.0 - clamp(vLife, 0.0, 1.0);
-        float birthFade = smoothstep(0.0, max(0.001, uFadeIn), age);
-        float deathFade = smoothstep(0.0, max(0.001, uFadeOut), vLife);
-        float tailFade = smoothstep(-1.0, -0.72, vCorner.y) * (1.0 - smoothstep(0.08, 0.24, vCorner.y));
-        float core = 1.0 - smoothstep(0.05, 0.52, abs(vCorner.x));
-        float shape = max(0.18, core) * tailFade;
-        float alpha = birthFade * deathFade * shape * uOpacity * mix(0.72, 1.0, vSeed);
-        if (alpha <= 0.004) discard;
-        vec3 color = mix(uColorStart, uColorEnd, smoothstep(0.05, 0.92, age));
-        color = mix(color, uColorSpeed, clamp(uSpeed01 * uSpeedColorMix, 0.0, 1.0));
-        gl_FragColor = vec4(color, alpha);
-    }
-`;
+type SpiritParticleMesh = Mesh<BufferGeometry, ShaderMaterial> | Points<BufferGeometry, ShaderMaterial>;
 
 export class HeroSpirit extends Group {
     static guiFolder: FolderApi | null = null;
@@ -231,43 +81,72 @@ export class HeroSpirit extends Group {
 
     private _simulationScene: Scene | null = null;
     private _simulationCamera: OrthographicCamera | null = null;
-    private _simulationMaterial: ShaderMaterial | null = null;
     private _simulationQuad: Mesh | null = null;
-    private _renderMaterial: ShaderMaterial | null = null;
-    private _particleMesh: Mesh | null = null;
-    private _readTarget: WebGLRenderTarget | null = null;
-    private _writeTarget: WebGLRenderTarget | null = null;
-    private _resourceQuality: HeroSpiritQuality | null = null;
-    private _needsReset = true;
+    private _copyMaterial: ShaderMaterial | null = null;
+    private _positionMaterial: ShaderMaterial | null = null;
+    private _defaultPositionTexture: DataTexture | null = null;
+    private _positionTarget: WebGLRenderTarget | null = null;
+    private _previousPositionTarget: WebGLRenderTarget | null = null;
+
+    private _pointMesh: Points<BufferGeometry, ShaderMaterial> | null = null;
+    private _triangleMesh: Mesh<BufferGeometry, ShaderMaterial> | null = null;
+    private _pointDepthMaterial: ShaderMaterial | null = null;
+    private _triangleDepthMaterial: ShaderMaterial | null = null;
+
+    private readonly _motionScene = new Scene();
+    private _motionPointMesh: Points<BufferGeometry, ShaderMaterial> | null = null;
+    private _motionTriangleMesh: Mesh<BufferGeometry, ShaderMaterial> | null = null;
+    private _motionPointMaterial: ShaderMaterial | null = null;
+    private _motionTriangleMaterial: ShaderMaterial | null = null;
+    private readonly _previousModelViewMatrix = new Matrix4();
+    private readonly _currentModelViewMatrix = new Matrix4();
+    private _hasPreviousModelView = false;
+
+    private _resourceAmount: HeroSpiritAmount | null = null;
+    private _worldScale = 0.01;
     private _unsupported = false;
     private _warnedUnsupported = false;
-    private _lastEmissionTime = -Infinity;
-    private _hasPreviousEmitter = false;
+    private _particlesAlive = false;
+    private _lastEmissionElapsed = -Infinity;
+    private _simulationTime = 0;
+    private _followPointTime = 0;
+    private _flipRatio = 0;
+    private _resetRequested = false;
+    private _hasPreviousEmitterWorld = false;
 
-    private readonly _emitter = new Vector3();
-    private readonly _previousEmitter = new Vector3();
-    private readonly _heroVelocity = new Vector3();
-    private readonly _localEmitter = new Vector3();
-    private readonly _localVelocityPoint = new Vector3();
-    private readonly _worldEmitter = new Vector3();
-    private readonly _worldVelocityPoint = new Vector3();
+    private readonly _emitterLocal = new Vector3();
+    private readonly _emitterWorld = new Vector3();
+    private readonly _previousEmitterWorld = new Vector3();
+    private readonly _heroLocalEmitter = new Vector3();
     private readonly _right = new Vector3();
-    private readonly _flowDirection = new Vector3();
-    private readonly _colorStart = new Color();
-    private readonly _colorEnd = new Color();
-    private readonly _colorSpeed = new Color();
+    private readonly _followPoint = new Vector3();
+    private readonly _color1 = new Color();
+    private readonly _color2 = new Color();
+    private readonly _tmpColor = new Color();
+    private readonly _motionResolution = new Vector2(1, 1);
+
+    private readonly _emitterDebug = new Mesh(
+        new SphereGeometry(1, 14, 8),
+        new MeshBasicMaterial({ color: 0xff2bd6, wireframe: true, depthTest: false }),
+    );
 
     constructor() {
         super();
         this.name = "HeroSpirit";
         this.config = normalizeHeroSpiritConfig(options.Read(CONFIG_KEY, createHeroSpiritConfig(), true));
+        this._color1.set(this.config.rendering.color1);
+        this._color2.set(this.config.rendering.color2);
+        this._emitterDebug.name = "hero_spirit_emitter_debug";
+        this._emitterDebug.renderOrder = 1000;
+        this._emitterDebug.visible = false;
+        this.add(this._emitterDebug);
         this.visible = this.config.enabled;
     }
 
     initGUI() {
         if (HeroSpirit.guiFolder) return HeroSpirit.guiFolder;
         const folder = HeroSpirit.guiFolder = options.gui.addFolder({
-            title: "Spirit flight particles",
+            title: "The Spirit",
             expanded: false,
         });
         const onChange = (rebuild = false) => {
@@ -275,69 +154,72 @@ export class HeroSpirit extends Group {
             options.Set(CONFIG_KEY, this.config);
             this.visible = this.config.enabled;
             if (!this.config.enabled || rebuild) this.releaseHeavyResources();
+            this._syncEmitterDebug();
         };
 
         folder.addInput(this.config, "enabled", { label: "enable" }).on("change", () => onChange());
         folder.addInput(this.config, "flight_only", { label: "flight only" }).on("change", () => onChange());
-        folder.addInput(this.config, "quality", {
-            options: { "Low · 4k": "low", "Medium · 16k": "medium", "High · 32k": "high", "Ultra · 65k": "ultra" },
-        }).on("change", () => onChange(true));
-        folder.addInput(this.config, "density", { min: 0.01, max: 1, step: 0.01 }).on("change", () => onChange());
         addConfigDescriptionList({
             folder,
             expanded: false,
             items: [{
-                name: "The Spirit",
-                desc: "GPU curl-noise частицы по мотивам edankwan/The-Spirit. Генерация следует за Hero; выключение освобождает render targets.",
+                name: "full port",
+                desc: "Полный particle pipeline edankwan/The-Spirit: float FBO simulation, original points/triangles, motion blur, bloom и FXAA.",
             }],
         });
         addConfigResetButton({
             folder,
             target: this.config as unknown as Record<string, any>,
             getDefaults: () => createHeroSpiritConfig() as unknown as Record<string, any>,
-            tooltip: "Reset Spirit flight particles",
+            tooltip: "Reset The Spirit",
             onReset: () => onChange(true),
         });
 
-        const emission = folder.addFolder({ title: "Emission", expanded: false });
-        emission.addInput(this.config.emission, "radius", { min: 0, max: 2, step: 0.001 }).on("change", () => onChange());
-        emission.addInput(this.config.emission, "lifetime", { min: 0.1, max: 10, step: 0.01 }).on("change", () => onChange());
-        emission.addInput(this.config.emission, "lifetime_variation", { label: "life variation", min: 0, max: 0.9, step: 0.01 }).on("change", () => onChange());
-        emission.addInput(this.config.emission, "offset_right", { label: "offset right", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
-        emission.addInput(this.config.emission, "offset_up", { label: "offset up", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
-        emission.addInput(this.config.emission, "offset_back", { label: "offset back", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
-        emission.addInput(this.config.emission, "reset_distance", { label: "teleport reset", min: 0.1, max: 100, step: 0.1 }).on("change", () => onChange());
+        const emitter = folder.addFolder({ title: "Emitter", expanded: false });
+        emitter.addInput(this.config.emitter, "follow", { label: "follow emitter" }).on("change", () => onChange());
+        emitter.addInput(this.config.emitter, "debug", { label: "debug point" }).on("change", () => onChange());
+        emitter.addInput(this.config.emitter, "offset_right", { label: "offset right", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
+        emitter.addInput(this.config.emitter, "offset_up", { label: "offset up", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
+        emitter.addInput(this.config.emitter, "offset_back", { label: "offset back", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
+        emitter.addInput(this.config.emitter, "scale", { label: "effect scale", min: 0.05, max: 20, step: 0.01 }).on("change", () => onChange(true));
+        emitter.addInput(this.config.emitter, "reset_distance", { label: "teleport reset", min: 0.1, max: 100, step: 0.1 }).on("change", () => onChange());
 
-        const flow = folder.addFolder({ title: "Flow", expanded: false });
-        flow.addInput(this.config.flow, "speed", { min: 0, max: 5, step: 0.01 }).on("change", () => onChange());
-        flow.addInput(this.config.flow, "curl_strength", { label: "curl strength", min: 0, max: 0.1, step: 0.0001 }).on("change", () => onChange());
-        flow.addInput(this.config.flow, "curl_scale", { label: "curl scale", min: 0.01, max: 20, step: 0.01 }).on("change", () => onChange());
-        flow.addInput(this.config.flow, "curl_speed", { label: "curl speed", min: -5, max: 5, step: 0.01 }).on("change", () => onChange());
-        flow.addInput(this.config.flow, "turbulence", { min: 0, max: 1, step: 0.01 }).on("change", () => onChange());
-        flow.addInput(this.config.flow, "radial_speed", { label: "radial", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
-        flow.addInput(this.config.flow, "velocity_inherit", { label: "inherit velocity", min: -1, max: 1, step: 0.001 }).on("change", () => onChange());
-        flow.addInput(this.config.flow, "attraction", { min: -3, max: 3, step: 0.001 }).on("change", () => onChange());
-        flow.addInput(this.config.flow, "direction_x", { label: "direction X", min: -3, max: 3, step: 0.001 }).on("change", () => onChange());
-        flow.addInput(this.config.flow, "direction_y", { label: "direction Y", min: -3, max: 3, step: 0.001 }).on("change", () => onChange());
-        flow.addInput(this.config.flow, "direction_z", { label: "direction Z", min: -3, max: 3, step: 0.001 }).on("change", () => onChange());
+        const simulator = folder.addFolder({ title: "Simulator", expanded: true });
+        simulator.addInput(this.config.simulator, "amount", {
+            options: {
+                "4k": "4k", "8k": "8k", "16k": "16k", "32k": "32k", "65k": "65k",
+                "131k": "131k", "252k": "252k", "524k": "524k", "1m": "1m", "2m": "2m", "4m": "4m",
+            },
+        }).on("change", () => {
+            this.config.simulator.radius = HERO_SPIRIT_AMOUNT_MAP[this.config.simulator.amount].radius;
+            onChange(true);
+        });
+        simulator.addInput(this.config.simulator, "speed", { min: 0, max: 3, step: 0.01 }).on("change", () => onChange());
+        simulator.addInput(this.config.simulator, "dieSpeed", { min: 0.0005, max: 0.05, step: 0.0005 }).on("change", () => onChange());
+        simulator.addInput(this.config.simulator, "radius", { min: 0.2, max: 3, step: 0.01 }).on("change", () => onChange());
+        simulator.addInput(this.config.simulator, "curlSize", { min: 0.001, max: 0.05, step: 0.001 }).on("change", () => onChange());
+        simulator.addInput(this.config.simulator, "attraction", { min: -2, max: 2, step: 0.01 }).on("change", () => onChange());
 
-        const appearance = folder.addFolder({ title: "Appearance", expanded: false });
-        appearance.addInput(this.config.appearance, "color_start", { label: "start color" }).on("change", () => onChange());
-        appearance.addInput(this.config.appearance, "color_end", { label: "end color" }).on("change", () => onChange());
-        appearance.addInput(this.config.appearance, "color_speed", { label: "speed color" }).on("change", () => onChange());
-        appearance.addInput(this.config.appearance, "speed_color_mix", { label: "speed color mix", min: 0, max: 1, step: 0.01 }).on("change", () => onChange());
-        appearance.addInput(this.config.appearance, "opacity", { min: 0, max: 1, step: 0.01 }).on("change", () => onChange());
-        appearance.addInput(this.config.appearance, "width", { min: 0.001, max: 0.5, step: 0.001 }).on("change", () => onChange());
-        appearance.addInput(this.config.appearance, "fade_in", { label: "fade in", min: 0.001, max: 1, step: 0.001 }).on("change", () => onChange());
-        appearance.addInput(this.config.appearance, "fade_out", { label: "fade out", min: 0.001, max: 1, step: 0.001 }).on("change", () => onChange());
-        appearance.addInput(this.config.appearance, "blend", { options: { Additive: "additive", Alpha: "alpha" } }).on("change", () => onChange());
-        appearance.addInput(this.config.appearance, "depth_test", { label: "depth test" }).on("change", () => onChange());
+        const rendering = folder.addFolder({ title: "Rendering", expanded: true });
+        rendering.addInput(this.config.rendering, "shadowDarkness", { label: "shadow", min: 0, max: 1, step: 0.01 }).on("change", () => onChange());
+        rendering.addInput(this.config.rendering, "useTriangleParticles", { label: "new particle" }).on("change", () => onChange());
+        rendering.addInput(this.config.rendering, "color1", { label: "base Color" }).on("change", () => onChange());
+        rendering.addInput(this.config.rendering, "color2", { label: "fade Color" }).on("change", () => onChange());
+        rendering.addInput(this.config.rendering, "bgColor", { label: "background Color" }).on("change", () => onChange());
 
-        const trail = folder.addFolder({ title: "Trail", expanded: false });
-        trail.addInput(this.config.trail, "base_length", { label: "base length", min: 0, max: 2, step: 0.001 }).on("change", () => onChange());
-        trail.addInput(this.config.trail, "speed_length", { label: "from speed", min: 0, max: 4, step: 0.001 }).on("change", () => onChange());
-        trail.addInput(this.config.trail, "motion_mix", { label: "hero direction", min: 0, max: 1, step: 0.01 }).on("change", () => onChange());
-        trail.addInput(this.config.trail, "boost_multiplier", { label: "boost", min: 0, max: 5, step: 0.01 }).on("change", () => onChange());
+        const post = folder.addFolder({ title: "Post-Processing", expanded: true });
+        post.addInput(this.config.postprocessing, "fxaa").on("change", () => onChange());
+        post.addInput(this.config.postprocessing, "motionBlur", { label: "motion blur" }).on("change", () => onChange());
+        post.addInput(this.config.postprocessing, "motionBlurPause", { label: "motion pause" }).on("change", () => onChange());
+        post.addInput(this.config.postprocessing, "motionMaxDistance", { label: "motion distance", min: 1, max: 300, step: 1 }).on("change", () => onChange());
+        post.addInput(this.config.postprocessing, "motionMultiplier", { label: "motion multiplier", min: 0.1, max: 15, step: 0.1 }).on("change", () => onChange());
+        post.addInput(this.config.postprocessing, "motionBlurQuality", {
+            label: "motion quality",
+            options: { best: "best", high: "high", medium: "medium", low: "low" },
+        }).on("change", () => onChange());
+        post.addInput(this.config.postprocessing, "bloom").on("change", () => onChange());
+        post.addInput(this.config.postprocessing, "bloomRadius", { label: "bloom radius", min: 0, max: 3, step: 0.01 }).on("change", () => onChange());
+        post.addInput(this.config.postprocessing, "bloomAmount", { label: "bloom amount", min: 0, max: 3, step: 0.01 }).on("change", () => onChange());
         return folder;
     }
 
@@ -345,58 +227,157 @@ export class HeroSpirit extends Group {
         this.visible = this.config.enabled;
         if (!this.config.enabled || !hero) {
             this.releaseHeavyResources();
+            this._syncEmitterDebug();
             return;
         }
 
+        const interaction = hero.getGrassInteractionState();
+        const desiredScale = Math.max(0.00001, (interaction.boundsHeight ?? interaction.height ?? 0.35) / 35 * this.config.emitter.scale);
+        if (Math.abs(desiredScale - this._worldScale) / Math.max(this._worldScale, 0.00001) > 0.04) {
+            this._worldScale = desiredScale;
+            this.scale.setScalar(this._worldScale);
+            this.releaseHeavyResources();
+        } else {
+            this._worldScale = desiredScale;
+            this.scale.setScalar(this._worldScale);
+        }
+
+        this._resolveEmitter(hero, interaction, Math.max(0, delta));
         const animationState = hero.getFlightVisualState();
         const emitting = !this.config.flight_only || animationState.flying || animationState.takingOff;
-        this._resolveEmitter(hero);
-        if (this._hasPreviousEmitter && this._previousEmitter.distanceTo(this._emitter) > this.config.emission.reset_distance) {
-            this._needsReset = true;
+        if (emitting) {
+            this._lastEmissionElapsed = elapsed;
+            this._particlesAlive = true;
         }
-        this._previousEmitter.copy(this._emitter);
-        this._hasPreviousEmitter = true;
 
-        if (emitting) this._lastEmissionTime = elapsed;
-        const fadeDuration = this.config.emission.lifetime * (1 + this.config.emission.lifetime_variation) + 0.1;
-        const particlesCanBeAlive = emitting || elapsed - this._lastEmissionTime <= fadeDuration;
-        if (!this._readTarget && !emitting) return;
-        if (!particlesCanBeAlive) {
-            if (this._particleMesh) this._particleMesh.visible = false;
+        const fadeDuration = 2 / Math.max(0.0001, this.config.simulator.dieSpeed * 60);
+        if (!emitting && elapsed - this._lastEmissionElapsed > fadeDuration) {
+            this._particlesAlive = false;
+            this._syncParticleVisibility();
+            this._syncEmitterDebug();
+            return;
+        }
+        if (!this._positionTarget && !emitting) {
+            this._syncEmitterDebug();
             return;
         }
         if (!this._ensureResources(renderer)) return;
+        if (this._resetRequested) {
+            this._initializePositionTargets(renderer);
+            this._resetRequested = false;
+        }
 
-        const safeDelta = Math.max(0, Math.min(0.05, Number(delta) || 0));
-        this._applySimulationUniforms(safeDelta, elapsed, emitting);
-        this._runSimulation(renderer);
-        this._applyRenderUniforms(safeDelta, animationState.speed01, animationState.boosting);
-        if (this._particleMesh) this._particleMesh.visible = true;
+        this._simulate(renderer, Math.max(0, Math.min(0.1, delta)), emitting);
+        this._updateParticleMaterials();
+        this._syncParticleVisibility();
+        this._syncEmitterDebug();
+    }
+
+    hasRenderableParticles() {
+        return this.config.enabled && this._particlesAlive && !!this._positionTarget;
+    }
+
+    wantsPostProcessing() {
+        const post = this.config.postprocessing;
+        return this.hasRenderableParticles() && (post.motionBlur || post.bloom || post.fxaa);
+    }
+
+    renderMotionVectors(
+        renderer: WebGLRenderer,
+        camera: Camera,
+        target: WebGLRenderTarget,
+        sceneDepth: Texture | null,
+        width: number,
+        height: number,
+    ) {
+        if (!this.hasRenderableParticles() || !this._positionTarget || !this._previousPositionTarget) return;
+        const displayMesh = this.config.rendering.useTriangleParticles ? this._triangleMesh : this._pointMesh;
+        const motionMesh = this.config.rendering.useTriangleParticles ? this._motionTriangleMesh : this._motionPointMesh;
+        const material = this.config.rendering.useTriangleParticles ? this._motionTriangleMaterial : this._motionPointMaterial;
+        if (!displayMesh || !motionMesh || !material) return;
+
+        displayMesh.updateWorldMatrix(true, false);
+        motionMesh.matrix.copy(displayMesh.matrixWorld);
+        motionMesh.matrixAutoUpdate = false;
+        motionMesh.visible = true;
+        this._motionResolution.set(width, height);
+        this._currentModelViewMatrix.multiplyMatrices(camera.matrixWorldInverse, displayMesh.matrixWorld);
+        if (!this._hasPreviousModelView) this._previousModelViewMatrix.copy(this._currentModelViewMatrix);
+        material.uniforms.texturePosition.value = this._positionTarget.texture;
+        material.uniforms.texturePrevPosition.value = this._previousPositionTarget.texture;
+        material.uniforms.prevModelViewMatrix.value.copy(this._previousModelViewMatrix);
+        material.uniforms.sceneDepth.value = sceneDepth;
+        material.uniforms.resolution.value.copy(this._motionResolution);
+        material.uniforms.hasSceneDepth.value = sceneDepth ? 1 : 0;
+        if (material.uniforms.flipRatio) material.uniforms.flipRatio.value = this._flipRatio;
+        if (material.uniforms.worldScale) material.uniforms.worldScale.value = this._worldScale;
+
+        const previousTarget = renderer.getRenderTarget();
+        const previousAutoClear = renderer.autoClear;
+        const previousXr = renderer.xr.enabled;
+        const previousColor = renderer.getClearColor(new Color());
+        const previousAlpha = renderer.getClearAlpha();
+        try {
+            renderer.xr.enabled = false;
+            renderer.autoClear = true;
+            renderer.setClearColor(0x000000, 0);
+            renderer.setRenderTarget(target);
+            renderer.clear(true, true, false);
+            renderer.render(this._motionScene, camera);
+        } finally {
+            renderer.setRenderTarget(previousTarget);
+            renderer.setClearColor(previousColor, previousAlpha);
+            renderer.autoClear = previousAutoClear;
+            renderer.xr.enabled = previousXr;
+        }
+        this._previousModelViewMatrix.copy(this._currentModelViewMatrix);
+        this._hasPreviousModelView = true;
     }
 
     releaseHeavyResources() {
-        this._particleMesh?.removeFromParent();
-        this._particleMesh?.geometry.dispose();
-        this._renderMaterial?.dispose();
+        this._pointMesh?.removeFromParent();
+        this._triangleMesh?.removeFromParent();
+        this._pointMesh?.geometry.dispose();
+        this._triangleMesh?.geometry.dispose();
+        this._pointMesh?.material.dispose();
+        this._triangleMesh?.material.dispose();
+        this._pointDepthMaterial?.dispose();
+        this._triangleDepthMaterial?.dispose();
+        this._motionPointMaterial?.dispose();
+        this._motionTriangleMaterial?.dispose();
+        this._motionPointMesh?.removeFromParent();
+        this._motionTriangleMesh?.removeFromParent();
         this._simulationQuad?.geometry.dispose();
-        this._simulationMaterial?.dispose();
-        this._readTarget?.dispose();
-        this._writeTarget?.dispose();
-        this._particleMesh = null;
-        this._renderMaterial = null;
-        this._simulationQuad = null;
-        this._simulationMaterial = null;
+        this._copyMaterial?.dispose();
+        this._positionMaterial?.dispose();
+        this._defaultPositionTexture?.dispose();
+        this._positionTarget?.dispose();
+        this._previousPositionTarget?.dispose();
+        this._pointMesh = null;
+        this._triangleMesh = null;
+        this._pointDepthMaterial = null;
+        this._triangleDepthMaterial = null;
+        this._motionPointMesh = null;
+        this._motionTriangleMesh = null;
+        this._motionPointMaterial = null;
+        this._motionTriangleMaterial = null;
         this._simulationScene = null;
         this._simulationCamera = null;
-        this._readTarget = null;
-        this._writeTarget = null;
-        this._resourceQuality = null;
-        this._needsReset = true;
-        this._hasPreviousEmitter = false;
+        this._simulationQuad = null;
+        this._copyMaterial = null;
+        this._positionMaterial = null;
+        this._defaultPositionTexture = null;
+        this._positionTarget = null;
+        this._previousPositionTarget = null;
+        this._resourceAmount = null;
+        this._hasPreviousModelView = false;
+        this._simulationTime = 0;
     }
 
     dispose() {
         this.releaseHeavyResources();
+        this._emitterDebug.geometry.dispose();
+        (this._emitterDebug.material as MeshBasicMaterial).dispose();
         this.removeFromParent();
     }
 
@@ -404,37 +385,44 @@ export class HeroSpirit extends Group {
         const next = normalizeHeroSpiritConfig(this.config);
         this.config.enabled = next.enabled;
         this.config.flight_only = next.flight_only;
-        this.config.quality = next.quality;
-        this.config.density = next.density;
-        Object.assign(this.config.emission, next.emission);
-        Object.assign(this.config.flow, next.flow);
-        Object.assign(this.config.appearance, next.appearance);
-        Object.assign(this.config.trail, next.trail);
+        Object.assign(this.config.emitter, next.emitter);
+        Object.assign(this.config.simulator, next.simulator);
+        Object.assign(this.config.rendering, next.rendering);
+        Object.assign(this.config.postprocessing, next.postprocessing);
     }
 
-    private _resolveEmitter(hero: Hero) {
-        const interaction = hero.getGrassInteractionState();
+    private _resolveEmitter(hero: Hero, interaction: GrassInteractionState, delta: number) {
         const height = Math.max(0.001, interaction.boundsHeight ?? interaction.height ?? 0.35);
         const depth = Math.max(0.001, interaction.boundsDepth ?? 0.32);
         this._right.copy(interaction.up).cross(interaction.forward).normalize();
-        this._localEmitter.copy(interaction.position)
-            .addScaledVector(this._right, this.config.emission.offset_right)
-            .addScaledVector(interaction.up, height * 0.55 + this.config.emission.offset_up)
-            .addScaledVector(interaction.forward, -(depth * 0.42 + this.config.emission.offset_back));
-        hero.getSkyMotionVelocity(this._heroVelocity);
-        this._localVelocityPoint.copy(this._localEmitter).add(this._heroVelocity);
+        this._heroLocalEmitter.copy(interaction.position)
+            .addScaledVector(this._right, this.config.emitter.offset_right)
+            .addScaledVector(interaction.up, height * 0.55 + this.config.emitter.offset_up)
+            .addScaledVector(interaction.forward, -(depth * 0.42 + this.config.emitter.offset_back));
 
         hero.updateWorldMatrix(true, false);
         this.updateWorldMatrix(true, false);
-        this._worldEmitter.copy(this._localEmitter);
-        this._worldVelocityPoint.copy(this._localVelocityPoint);
-        hero.localToWorld(this._worldEmitter);
-        hero.localToWorld(this._worldVelocityPoint);
-        this._emitter.copy(this._worldEmitter);
-        this.worldToLocal(this._emitter);
-        this._heroVelocity.copy(this._worldVelocityPoint);
-        this.worldToLocal(this._heroVelocity);
-        this._heroVelocity.sub(this._emitter);
+        this._emitterWorld.copy(this._heroLocalEmitter);
+        hero.localToWorld(this._emitterWorld);
+        if (this._hasPreviousEmitterWorld
+            && this._previousEmitterWorld.distanceTo(this._emitterWorld) > this.config.emitter.reset_distance) {
+            this._resetRequested = true;
+        }
+        this._previousEmitterWorld.copy(this._emitterWorld);
+        this._hasPreviousEmitterWorld = true;
+        this._emitterLocal.copy(this._emitterWorld);
+        this.worldToLocal(this._emitterLocal);
+
+        if (!this.config.emitter.follow) {
+            this._followPointTime += delta * this.config.simulator.speed;
+            this._followPoint.set(
+                this._emitterLocal.x + Math.cos(this._followPointTime) * 200,
+                this._emitterLocal.y + Math.cos(this._followPointTime * 4) * 60,
+                this._emitterLocal.z + Math.sin(this._followPointTime * 2) * 200,
+            );
+            this._emitterLocal.lerp(this._followPoint, 0.2);
+        }
+        this._emitterDebug.position.copy(this._emitterLocal);
     }
 
     private _ensureResources(renderer: WebGLRenderer) {
@@ -447,219 +435,355 @@ export class HeroSpirit extends Group {
             }
             return false;
         }
-        if (this._readTarget && this._writeTarget && this._resourceQuality === this.config.quality) return true;
+        if (this._positionTarget && this._resourceAmount === this.config.simulator.amount) return true;
         this.releaseHeavyResources();
-        const [width, height] = HERO_SPIRIT_QUALITY_SIZE[this.config.quality];
-        this._readTarget = this._createTarget(width, height);
-        this._writeTarget = this._createTarget(width, height);
-        this._simulationScene = new Scene();
-        this._simulationCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
-        this._simulationMaterial = this._createSimulationMaterial();
-        this._simulationQuad = new Mesh(new PlaneGeometry(2, 2), this._simulationMaterial);
-        this._simulationScene.add(this._simulationQuad);
-        this._renderMaterial = this._createRenderMaterial();
-        this._particleMesh = new Mesh(this._createParticleGeometry(width, height), this._renderMaterial);
-        this._particleMesh.name = "hero_spirit_particles";
-        this._particleMesh.frustumCulled = false;
-        this._particleMesh.renderOrder = 6;
-        this.add(this._particleMesh);
-        this._resourceQuality = this.config.quality;
-        this._needsReset = true;
+        this._createSimulationResources();
+        this._createParticleResources();
+        this._initializePositionTargets(renderer);
+        this._resourceAmount = this.config.simulator.amount;
+        this._particlesAlive = true;
         return true;
     }
 
     private _supportsRenderer(renderer: WebGLRenderer) {
         const vertexTextures = renderer.capabilities.maxVertexTextures > 0;
-        const halfFloat = renderer.capabilities.isWebGL2
-            || renderer.extensions.has("OES_texture_half_float")
-            || renderer.extensions.has("EXT_color_buffer_half_float");
-        return vertexTextures && halfFloat;
+        const floatColor = renderer.capabilities.isWebGL2
+            ? renderer.extensions.has("EXT_color_buffer_float")
+            : renderer.extensions.has("OES_texture_float") && renderer.extensions.has("WEBGL_color_buffer_float");
+        return vertexTextures && floatColor;
     }
 
-    private _createTarget(width: number, height: number) {
+    private _createSimulationResources() {
+        const amount = HERO_SPIRIT_AMOUNT_MAP[this.config.simulator.amount];
+        this._simulationScene = new Scene();
+        this._simulationCamera = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+        this._copyMaterial = new ShaderMaterial({
+            uniforms: { textureSource: { value: null } },
+            vertexShader: QUAD_VERTEX,
+            fragmentShader: COPY_FRAGMENT,
+            depthTest: false,
+            depthWrite: false,
+            blending: NoBlending,
+        });
+        this._positionMaterial = new ShaderMaterial({
+            uniforms: {
+                texturePosition: { value: null },
+                textureDefaultPosition: { value: null },
+                emitterPosition: { value: this._emitterLocal.clone() },
+                time: { value: 0 },
+                speed: { value: 1 },
+                dieSpeed: { value: 0 },
+                radius: { value: this.config.simulator.radius },
+                curlSize: { value: this.config.simulator.curlSize },
+                attraction: { value: this.config.simulator.attraction },
+                initAnimation: { value: 1 },
+                emit: { value: 1 },
+            },
+            vertexShader: QUAD_VERTEX,
+            fragmentShader: `${SPIRIT_CURL_SOURCE}\n${POSITION_FRAGMENT_SOURCE}`,
+            depthTest: false,
+            depthWrite: false,
+            blending: NoBlending,
+        });
+        this._simulationQuad = new Mesh(new PlaneGeometry(2, 2), this._copyMaterial);
+        this._simulationScene.add(this._simulationQuad);
+        this._positionTarget = this._createPositionTarget(amount.width, amount.height);
+        this._previousPositionTarget = this._createPositionTarget(amount.width, amount.height);
+    }
+
+    private _createPositionTarget(width: number, height: number) {
         const target = new WebGLRenderTarget(width, height, {
-            type: HalfFloatType,
-            format: RGBAFormat,
             minFilter: NearestFilter,
             magFilter: NearestFilter,
+            format: RGBAFormat,
+            type: FloatType,
             depthBuffer: false,
             stencilBuffer: false,
         });
         target.texture.generateMipmaps = false;
-        target.texture.name = "hero_spirit_positions";
+        target.texture.name = "the_spirit_position";
         return target;
     }
 
-    private _createSimulationMaterial() {
-        return new ShaderMaterial({
-            uniforms: {
-                uPositions: { value: this._readTarget?.texture ?? null },
-                uDelta: { value: 0 },
-                uTime: { value: 0 },
-                uReset: { value: 1 },
-                uEmit: { value: 0 },
-                uDensity: { value: this.config.density },
-                uLifetime: { value: this.config.emission.lifetime },
-                uLifetimeVariation: { value: this.config.emission.lifetime_variation },
-                uRadius: { value: this.config.emission.radius },
-                uEmitter: { value: this._emitter.clone() },
-                uHeroVelocity: { value: this._heroVelocity.clone() },
-                uFlowSpeed: { value: this.config.flow.speed },
-                uCurlStrength: { value: this.config.flow.curl_strength },
-                uCurlScale: { value: this.config.flow.curl_scale },
-                uCurlSpeed: { value: this.config.flow.curl_speed },
-                uTurbulence: { value: this.config.flow.turbulence },
-                uRadialSpeed: { value: this.config.flow.radial_speed },
-                uVelocityInherit: { value: this.config.flow.velocity_inherit },
-                uAttraction: { value: this.config.flow.attraction },
-                uFlowDirection: { value: this._flowDirection.clone() },
-            },
-            vertexShader: SIMULATION_VERTEX,
-            fragmentShader: SIMULATION_FRAGMENT,
-            depthTest: false,
-            depthWrite: false,
-            transparent: false,
-            blending: NormalBlending,
-        });
-    }
-
-    private _createRenderMaterial() {
-        this._colorStart.set(this.config.appearance.color_start);
-        this._colorEnd.set(this.config.appearance.color_end);
-        this._colorSpeed.set(this.config.appearance.color_speed);
-        return new ShaderMaterial({
-            uniforms: {
-                uPositions: { value: this._readTarget?.texture ?? null },
-                uPreviousPositions: { value: this._writeTarget?.texture ?? null },
-                uHeroVelocity: { value: this._heroVelocity.clone() },
-                uDelta: { value: 0 },
-                uDensity: { value: this.config.density },
-                uWidth: { value: this.config.appearance.width },
-                uTrailBase: { value: this.config.trail.base_length },
-                uTrailSpeed: { value: this.config.trail.speed_length },
-                uMotionMix: { value: this.config.trail.motion_mix },
-                uSpeed01: { value: 0 },
-                uBoost: { value: this.config.trail.boost_multiplier },
-                uColorStart: { value: this._colorStart.clone() },
-                uColorEnd: { value: this._colorEnd.clone() },
-                uColorSpeed: { value: this._colorSpeed.clone() },
-                uSpeedColorMix: { value: this.config.appearance.speed_color_mix },
-                uOpacity: { value: this.config.appearance.opacity },
-                uFadeIn: { value: this.config.appearance.fade_in },
-                uFadeOut: { value: this.config.appearance.fade_out },
-            },
-            vertexShader: RENDER_VERTEX,
-            fragmentShader: RENDER_FRAGMENT,
-            transparent: true,
-            depthWrite: false,
-            depthTest: this.config.appearance.depth_test,
-            side: DoubleSide,
-            blending: this.config.appearance.blend === "additive" ? AdditiveBlending : NormalBlending,
-        });
-    }
-
-    private _createParticleGeometry(width: number, height: number) {
-        const count = width * height;
-        const positions = new Float32Array(count * 3 * 3);
-        const particleUvs = new Float32Array(count * 3 * 2);
-        const corners = new Float32Array(count * 3 * 2);
-        const triangle = [0, 0.24, -0.52, -1, 0.52, -1];
+    private _initializePositionTargets(renderer: WebGLRenderer) {
+        if (!this._positionTarget || !this._previousPositionTarget) return;
+        this._defaultPositionTexture?.dispose();
+        const amount = HERO_SPIRIT_AMOUNT_MAP[this.config.simulator.amount];
+        const count = amount.width * amount.height;
+        const defaults = new Float32Array(count * 4);
+        const initial = new Float32Array(count * 4);
         for (let index = 0; index < count; index++) {
-            const x = index % width;
-            const y = Math.floor(index / width);
-            const u = (x + 0.5) / width;
-            const v = (y + 0.5) / height;
-            for (let vertex = 0; vertex < 3; vertex++) {
-                const uvOffset = (index * 3 + vertex) * 2;
-                particleUvs[uvOffset] = u;
-                particleUvs[uvOffset + 1] = v;
-                corners[uvOffset] = triangle[vertex * 2];
-                corners[uvOffset + 1] = triangle[vertex * 2 + 1];
-            }
+            const offset = index * 4;
+            const r = (0.5 + Math.random() * 0.5) * 50;
+            const phi = (Math.random() - 0.5) * Math.PI;
+            const theta = Math.random() * Math.PI * 2;
+            const x = r * Math.cos(theta) * Math.cos(phi);
+            const y = r * Math.sin(phi);
+            const z = r * Math.sin(theta) * Math.cos(phi);
+            const life = Math.random();
+            defaults[offset] = x;
+            defaults[offset + 1] = y;
+            defaults[offset + 2] = z;
+            defaults[offset + 3] = life;
+            initial[offset] = this._emitterLocal.x + x * 0.4 * this.config.simulator.radius;
+            initial[offset + 1] = this._emitterLocal.y + y * 0.4 * this.config.simulator.radius;
+            initial[offset + 2] = this._emitterLocal.z + z * 0.4 * this.config.simulator.radius;
+            initial[offset + 3] = life;
         }
-        const geometry = new BufferGeometry();
-        geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
-        geometry.setAttribute("aParticleUv", new Float32BufferAttribute(particleUvs, 2));
-        geometry.setAttribute("aCorner", new Float32BufferAttribute(corners, 2));
-        return geometry;
+        this._defaultPositionTexture = this._createDataTexture(defaults, amount.width, amount.height);
+        const initialTexture = this._createDataTexture(initial, amount.width, amount.height);
+        this._copyTexture(renderer, initialTexture, this._positionTarget);
+        this._copyTexture(renderer, initialTexture, this._previousPositionTarget);
+        initialTexture.dispose();
+        this._simulationTime = 0;
+        this._hasPreviousModelView = false;
     }
 
-    private _applySimulationUniforms(delta: number, elapsed: number, emitting: boolean) {
-        if (!this._simulationMaterial) return;
-        const uniforms = this._simulationMaterial.uniforms;
-        this._flowDirection.set(
-            this.config.flow.direction_x,
-            this.config.flow.direction_y,
-            this.config.flow.direction_z,
-        );
-        uniforms.uPositions.value = this._readTarget?.texture ?? null;
-        uniforms.uDelta.value = delta;
-        uniforms.uTime.value = elapsed;
-        uniforms.uReset.value = this._needsReset ? 1 : 0;
-        uniforms.uEmit.value = emitting ? 1 : 0;
-        uniforms.uDensity.value = this.config.density;
-        uniforms.uLifetime.value = this.config.emission.lifetime;
-        uniforms.uLifetimeVariation.value = this.config.emission.lifetime_variation;
-        uniforms.uRadius.value = this.config.emission.radius;
-        uniforms.uEmitter.value.copy(this._emitter);
-        uniforms.uHeroVelocity.value.copy(this._heroVelocity);
-        uniforms.uFlowSpeed.value = this.config.flow.speed;
-        uniforms.uCurlStrength.value = this.config.flow.curl_strength;
-        uniforms.uCurlScale.value = this.config.flow.curl_scale;
-        uniforms.uCurlSpeed.value = this.config.flow.curl_speed;
-        uniforms.uTurbulence.value = this.config.flow.turbulence;
-        uniforms.uRadialSpeed.value = this.config.flow.radial_speed;
-        uniforms.uVelocityInherit.value = this.config.flow.velocity_inherit;
-        uniforms.uAttraction.value = this.config.flow.attraction;
-        uniforms.uFlowDirection.value.copy(this._flowDirection);
+    private _createDataTexture(data: Float32Array, width: number, height: number) {
+        const texture = new DataTexture(data, width, height, RGBAFormat, FloatType);
+        texture.minFilter = NearestFilter;
+        texture.magFilter = NearestFilter;
+        texture.generateMipmaps = false;
+        texture.flipY = false;
+        texture.needsUpdate = true;
+        return texture;
     }
 
-    private _runSimulation(renderer: WebGLRenderer) {
-        if (!this._simulationScene || !this._simulationCamera || !this._readTarget || !this._writeTarget) return;
+    private _copyTexture(renderer: WebGLRenderer, texture: Texture, target: WebGLRenderTarget) {
+        if (!this._simulationScene || !this._simulationCamera || !this._simulationQuad || !this._copyMaterial) return;
+        this._simulationQuad.material = this._copyMaterial;
+        this._copyMaterial.uniforms.textureSource.value = texture;
+        this._renderSimulationScene(renderer, target);
+    }
+
+    private _simulate(renderer: WebGLRenderer, delta: number, emitting: boolean) {
+        if (!this._positionTarget || !this._previousPositionTarget || !this._positionMaterial || !this._simulationQuad) return;
+        const deltaMs = delta * 1000;
+        const deltaRatio = deltaMs / 16.6667;
+        this._simulationTime += delta;
+        const swap = this._positionTarget;
+        this._positionTarget = this._previousPositionTarget;
+        this._previousPositionTarget = swap;
+        this._simulationQuad.material = this._positionMaterial;
+        const uniforms = this._positionMaterial.uniforms;
+        uniforms.texturePosition.value = this._previousPositionTarget.texture;
+        uniforms.textureDefaultPosition.value = this._defaultPositionTexture;
+        uniforms.emitterPosition.value.copy(this._emitterLocal);
+        uniforms.time.value = this._simulationTime;
+        uniforms.speed.value = this.config.simulator.speed * deltaRatio;
+        uniforms.dieSpeed.value = this.config.simulator.dieSpeed * deltaRatio;
+        uniforms.radius.value = this.config.simulator.radius;
+        uniforms.curlSize.value = this.config.simulator.curlSize;
+        uniforms.attraction.value = this.config.simulator.attraction;
+        uniforms.initAnimation.value = 1;
+        uniforms.emit.value = emitting ? 1 : 0;
+        this._renderSimulationScene(renderer, this._positionTarget);
+    }
+
+    private _renderSimulationScene(renderer: WebGLRenderer, target: WebGLRenderTarget) {
+        if (!this._simulationScene || !this._simulationCamera) return;
         const previousTarget = renderer.getRenderTarget();
-        const previousXrEnabled = renderer.xr.enabled;
         const previousAutoClear = renderer.autoClear;
+        const previousXr = renderer.xr.enabled;
         try {
             renderer.xr.enabled = false;
             renderer.autoClear = false;
-            renderer.setRenderTarget(this._writeTarget);
+            renderer.setRenderTarget(target);
             renderer.render(this._simulationScene, this._simulationCamera);
         } finally {
             renderer.setRenderTarget(previousTarget);
             renderer.autoClear = previousAutoClear;
-            renderer.xr.enabled = previousXrEnabled;
+            renderer.xr.enabled = previousXr;
         }
-        const previous = this._readTarget;
-        this._readTarget = this._writeTarget;
-        this._writeTarget = previous;
-        this._needsReset = false;
     }
 
-    private _applyRenderUniforms(delta: number, speed01: number, boosting: boolean) {
-        if (!this._renderMaterial) return;
-        const uniforms = this._renderMaterial.uniforms;
-        this._colorStart.set(this.config.appearance.color_start);
-        this._colorEnd.set(this.config.appearance.color_end);
-        this._colorSpeed.set(this.config.appearance.color_speed);
-        uniforms.uPositions.value = this._readTarget?.texture ?? null;
-        uniforms.uPreviousPositions.value = this._writeTarget?.texture ?? null;
-        uniforms.uHeroVelocity.value.copy(this._heroVelocity);
-        uniforms.uDelta.value = delta;
-        uniforms.uDensity.value = this.config.density;
-        uniforms.uWidth.value = this.config.appearance.width;
-        uniforms.uTrailBase.value = this.config.trail.base_length;
-        uniforms.uTrailSpeed.value = this.config.trail.speed_length;
-        uniforms.uMotionMix.value = this.config.trail.motion_mix;
-        uniforms.uSpeed01.value = Math.max(0, Math.min(1, speed01));
-        uniforms.uBoost.value = boosting ? this.config.trail.boost_multiplier : 1;
-        uniforms.uColorStart.value.copy(this._colorStart);
-        uniforms.uColorEnd.value.copy(this._colorEnd);
-        uniforms.uColorSpeed.value.copy(this._colorSpeed);
-        uniforms.uSpeedColorMix.value = this.config.appearance.speed_color_mix;
-        uniforms.uOpacity.value = this.config.appearance.opacity;
-        uniforms.uFadeIn.value = this.config.appearance.fade_in;
-        uniforms.uFadeOut.value = this.config.appearance.fade_out;
-        this._renderMaterial.depthTest = this.config.appearance.depth_test;
-        this._renderMaterial.blending = this.config.appearance.blend === "additive" ? AdditiveBlending : NormalBlending;
+    private _createParticleResources() {
+        const amount = HERO_SPIRIT_AMOUNT_MAP[this.config.simulator.amount];
+        const pointGeometry = this._createPointGeometry(amount.width, amount.height);
+        const triangleGeometry = this._createTriangleGeometry(amount.width, amount.height);
+        const pointMaterial = this._createParticleMaterial(POINTS_VERTEX_SOURCE);
+        const triangleMaterial = this._createParticleMaterial(TRIANGLES_VERTEX_SOURCE, true);
+        this._pointMesh = new Points(pointGeometry, pointMaterial);
+        this._triangleMesh = new Mesh(triangleGeometry, triangleMaterial);
+        this._pointMesh.name = "the_spirit_points";
+        this._triangleMesh.name = "the_spirit_triangles";
+        this._pointMesh.frustumCulled = false;
+        this._triangleMesh.frustumCulled = false;
+        this._pointMesh.castShadow = true;
+        this._pointMesh.receiveShadow = true;
+        this._triangleMesh.castShadow = true;
+        this._triangleMesh.receiveShadow = true;
+        this._pointDepthMaterial = this._createDepthMaterial(DEPTH_POINTS_VERTEX_SOURCE);
+        this._triangleDepthMaterial = this._createDepthMaterial(DEPTH_TRIANGLES_VERTEX_SOURCE, true);
+        this._pointMesh.customDepthMaterial = this._pointDepthMaterial;
+        this._triangleMesh.customDepthMaterial = this._triangleDepthMaterial;
+        this.add(this._pointMesh, this._triangleMesh);
+        this._createMotionResources(pointGeometry, triangleGeometry);
+    }
+
+    private _createParticleMaterial(vertexShader: string, triangles = false) {
+        const material = new ShaderMaterial({
+            uniforms: UniformsUtils.merge([
+                UniformsLib.lights,
+                UniformsLib.shadowmap,
+                {
+                    texturePosition: { value: this._positionTarget?.texture ?? null },
+                    worldScale: { value: this._worldScale },
+                    flipRatio: { value: 0 },
+                    color1: { value: this._color1.clone() },
+                    color2: { value: this._color2.clone() },
+                    spiritBgColor: { value: new Color(this.config.rendering.bgColor) },
+                    shadowDarkness: { value: this.config.rendering.shadowDarkness },
+                },
+            ]),
+            vertexShader,
+            fragmentShader: PARTICLE_FRAGMENT_SOURCE,
+            lights: true,
+            depthTest: true,
+            depthWrite: true,
+            transparent: false,
+            blending: NoBlending,
+            side: triangles ? FrontSide : DoubleSide,
+        });
+        return material;
+    }
+
+    private _createDepthMaterial(vertexShader: string, triangles = false) {
+        return new ShaderMaterial({
+            uniforms: {
+                texturePosition: { value: this._positionTarget?.texture ?? null },
+                worldScale: { value: this._worldScale },
+                flipRatio: { value: 0 },
+            },
+            vertexShader,
+            fragmentShader: DEPTH_FRAGMENT_SOURCE,
+            depthTest: true,
+            depthWrite: true,
+            blending: NoBlending,
+            side: triangles ? BackSide : DoubleSide,
+        });
+    }
+
+    private _createMotionResources(pointGeometry: BufferGeometry, triangleGeometry: BufferGeometry) {
+        const makeUniforms = () => ({
+            texturePosition: { value: this._positionTarget?.texture ?? null },
+            texturePrevPosition: { value: this._previousPositionTarget?.texture ?? null },
+            prevModelViewMatrix: { value: new Matrix4() },
+            worldScale: { value: this._worldScale },
+            flipRatio: { value: 0 },
+            sceneDepth: { value: null },
+            resolution: { value: new Vector2(1, 1) },
+            hasSceneDepth: { value: 0 },
+        });
+        this._motionPointMaterial = new ShaderMaterial({
+            uniforms: makeUniforms(),
+            vertexShader: MOTION_POINTS_VERTEX_SOURCE,
+            fragmentShader: MOTION_FRAGMENT_SOURCE,
+            depthTest: true,
+            depthWrite: true,
+            side: DoubleSide,
+            blending: NoBlending,
+        });
+        this._motionTriangleMaterial = new ShaderMaterial({
+            uniforms: makeUniforms(),
+            vertexShader: MOTION_TRIANGLES_VERTEX_SOURCE,
+            fragmentShader: MOTION_FRAGMENT_SOURCE,
+            depthTest: true,
+            depthWrite: true,
+            side: DoubleSide,
+            blending: NoBlending,
+        });
+        this._motionPointMesh = new Points(pointGeometry, this._motionPointMaterial);
+        this._motionTriangleMesh = new Mesh(triangleGeometry, this._motionTriangleMaterial);
+        this._motionPointMesh.frustumCulled = false;
+        this._motionTriangleMesh.frustumCulled = false;
+        this._motionPointMesh.visible = false;
+        this._motionTriangleMesh.visible = false;
+        this._motionScene.add(this._motionPointMesh, this._motionTriangleMesh);
+    }
+
+    private _createPointGeometry(width: number, height: number) {
+        const count = width * height;
+        const position = new Float32Array(count * 3);
+        for (let index = 0; index < count; index++) {
+            const offset = index * 3;
+            position[offset] = (index % width) / width;
+            position[offset + 1] = Math.floor(index / width) / height;
+        }
+        const geometry = new BufferGeometry();
+        geometry.setAttribute("position", new Float32BufferAttribute(position, 3));
+        return geometry;
+    }
+
+    private _createTriangleGeometry(width: number, height: number) {
+        const count = width * height;
+        const position = new Float32Array(count * 9);
+        const positionFlip = new Float32Array(count * 9);
+        const fboUv = new Float32Array(count * 6);
+        const angle = Math.PI * 2 / 3;
+        const angles = [
+            Math.sin(angle * 2 + Math.PI), Math.cos(angle * 2 + Math.PI),
+            Math.sin(angle + Math.PI), Math.cos(angle + Math.PI),
+            Math.sin(angle * 3 + Math.PI), Math.cos(angle * 3 + Math.PI),
+            Math.sin(angle * 2), Math.cos(angle * 2),
+            Math.sin(angle), Math.cos(angle),
+            Math.sin(angle * 3), Math.cos(angle * 3),
+        ];
+        for (let index = 0; index < count; index++) {
+            const i6 = index * 6;
+            const i9 = index * 9;
+            const source = index % 2 ? angles : angles.slice(6).concat(angles.slice(0, 6));
+            const flipped = index % 2 ? angles.slice(6).concat(angles.slice(0, 6)) : angles;
+            for (let vertex = 0; vertex < 3; vertex++) {
+                position[i9 + vertex * 3] = source[vertex * 2];
+                position[i9 + vertex * 3 + 1] = source[vertex * 2 + 1];
+                positionFlip[i9 + vertex * 3] = flipped[vertex * 2];
+                positionFlip[i9 + vertex * 3 + 1] = flipped[vertex * 2 + 1];
+                fboUv[i6 + vertex * 2] = (index % width) / width;
+                fboUv[i6 + vertex * 2 + 1] = Math.floor(index / width) / height;
+            }
+        }
+        const geometry = new BufferGeometry();
+        geometry.setAttribute("position", new Float32BufferAttribute(position, 3));
+        geometry.setAttribute("positionFlip", new Float32BufferAttribute(positionFlip, 3));
+        geometry.setAttribute("fboUV", new Float32BufferAttribute(fboUv, 2));
+        return geometry;
+    }
+
+    private _updateParticleMaterials() {
+        if (!this._positionTarget || !this._previousPositionTarget) return;
+        this._tmpColor.set(this.config.rendering.color1);
+        this._color1.lerp(this._tmpColor, 0.05);
+        this._tmpColor.set(this.config.rendering.color2);
+        this._color2.lerp(this._tmpColor, 0.05);
+        this._flipRatio = this._flipRatio > 0.5 ? 0 : 1;
+        [this._pointMesh?.material, this._triangleMesh?.material].forEach((material) => {
+            if (!material) return;
+            material.uniforms.texturePosition.value = this._positionTarget!.texture;
+            material.uniforms.worldScale.value = this._worldScale;
+            material.uniforms.color1.value.copy(this._color1);
+            material.uniforms.color2.value.copy(this._color2);
+            material.uniforms.spiritBgColor.value.set(this.config.rendering.bgColor);
+            material.uniforms.shadowDarkness.value = this.config.rendering.shadowDarkness;
+            if (material.uniforms.flipRatio) material.uniforms.flipRatio.value = this._flipRatio;
+        });
+        [this._pointDepthMaterial, this._triangleDepthMaterial].forEach((material) => {
+            if (!material) return;
+            material.uniforms.texturePosition.value = this._positionTarget!.texture;
+            material.uniforms.worldScale.value = this._worldScale;
+            if (material.uniforms.flipRatio) material.uniforms.flipRatio.value = this._flipRatio;
+        });
+    }
+
+    private _syncParticleVisibility() {
+        const visible = this.config.enabled && this._particlesAlive;
+        if (this._pointMesh) this._pointMesh.visible = visible && !this.config.rendering.useTriangleParticles;
+        if (this._triangleMesh) this._triangleMesh.visible = visible && this.config.rendering.useTriangleParticles;
+        if (this._motionPointMesh) this._motionPointMesh.visible = visible && !this.config.rendering.useTriangleParticles;
+        if (this._motionTriangleMesh) this._motionTriangleMesh.visible = visible && this.config.rendering.useTriangleParticles;
+    }
+
+    private _syncEmitterDebug() {
+        this._emitterDebug.visible = this.config.enabled && this.config.emitter.debug;
     }
 }

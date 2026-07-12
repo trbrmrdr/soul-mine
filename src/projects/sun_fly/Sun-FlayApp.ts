@@ -33,21 +33,27 @@ import { WorldFieldDebugView } from './Components/WorldField/WorldFieldDebugView
 import { initChunkControlPanel } from './Components/WorldField/ChunkGuiCoordinator';
 import { WorldVisualLab } from './Components/WorldVisualLab/WorldVisualLab';
 import { HeroSpirit } from './Components/HeroSpirit/HeroSpirit';
+import { HeroSpiritPostPass } from './Components/HeroSpirit/HeroSpiritPostPass';
 import { FieldDebugSystem } from './Physics/FieldDebugSystem';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass';
 import { fullScreen } from '../../helper/WebFunc';
 import { SunFlyXRBridge, SunFlyXRFrameInput } from './XR/SunFlyXRBridge';
 import { PostEffectsController } from '../../base/Effects/PostEffectsController';
+import { linkTweakpaneFolders } from '../../base/tweakpane/TweakpaneTools';
+import { DebugMapDock } from './Components/DebugMap/DebugMapDock';
 
 
 export default class SunFlyApp extends BaseApp {
 	private readonly _tmpDebugOrbitFocus = new Vector3();
 	private readonly _cloudScreenFieldShift = new Vector3();
+	private readonly _cloudSunDirection = new Vector3();
 	private _xrBridge: SunFlyXRBridge | null = null;
 	private _xrPrevHeroCameraEnable: boolean | null = null;
 	private _cloudScreenPass: CloudScreenPass | null = null;
+	private _spiritPostPass: HeroSpiritPostPass | null = null;
 	private _cloudComposerScale: number | null = null;
 	private _postEffects: PostEffectsController | null = null;
+	private readonly debugMapDock: DebugMapDock;
 
 	_make_object = () => {
 		this.worldField = new WorldField();
@@ -97,6 +103,8 @@ export default class SunFlyApp extends BaseApp {
 			processLoader: loaderCb || (() => { }),
 		});
 		this.keyboard.initPos()
+		this.debugMapDock = new DebugMapDock();
+		this.debugMapDock.attach(canvas?.parentElement ?? div_root_proj);
 		// debugger
 		this.lights = new Lights(this.mainGroup, this.options);
 		// Функция, которая будет вызываться для включения полноэкранного режима
@@ -275,7 +283,51 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	private _wantsComposerSceneDepth() {
-		return !!this._cloudScreenPass;
+		return !!this._cloudScreenPass || !!this._spiritPostPass;
+	}
+
+	private _ensureSpiritPostPass() {
+		if (!this.composer || !this.heroSpirit) return null;
+		if (!this._spiritPostPass) {
+			this._spiritPostPass = new HeroSpiritPostPass(this.heroSpirit);
+		}
+		this._placeSpiritPostPass();
+		this._ensureCloudComposerDepthTargets();
+		return this._spiritPostPass;
+	}
+
+	private _placeSpiritPostPass() {
+		if (!this.composer || !this._spiritPostPass) return;
+		const passes = this.composer.passes;
+		const currentIndex = passes.indexOf(this._spiritPostPass);
+		if (currentIndex >= 0) passes.splice(currentIndex, 1);
+		const cloudIndex = this._cloudScreenPass ? passes.indexOf(this._cloudScreenPass) : -1;
+		const renderIndex = passes.indexOf(this.randerPass);
+		const insertAfter = cloudIndex >= 0 ? cloudIndex : renderIndex;
+		if (insertAfter >= 0) {
+			passes.splice(insertAfter + 1, 0, this._spiritPostPass);
+		} else {
+			this.addPostProcessingPass(this._spiritPostPass);
+		}
+	}
+
+	private _removeSpiritPostPass() {
+		if (!this._spiritPostPass) return;
+		this.composer?.removePass?.(this._spiritPostPass);
+		this._spiritPostPass.dispose();
+		this._spiritPostPass = null;
+		this._ensureCloudComposerDepthTargets();
+	}
+
+	private _syncSpiritPostPass(camera: THREE.Camera, disabled = false) {
+		if (disabled || !this.heroSpirit?.wantsPostProcessing()) {
+			this._removeSpiritPostPass();
+			return;
+		}
+		const pass = this._ensureSpiritPostPass();
+		if (!pass) return;
+		pass.enabled = true;
+		pass.syncCamera(camera);
 	}
 
 	private _disposeCloudComposerDepthTargets() {
@@ -345,6 +397,7 @@ export default class SunFlyApp extends BaseApp {
 
 		const pass = this._ensureCloudScreenPass();
 		if (!pass) return;
+		pass.setDebugMapRect(this.debugMapDock.getCloudMapRect(this.webGLRenderer.domElement));
 		this._syncCloudComposerSizePolicy();
 		pass.syncCamera(camera);
 		pass.syncFromField(
@@ -407,6 +460,7 @@ export default class SunFlyApp extends BaseApp {
 
 	override dispose() {
 			this._syncXrHeroCameraMode(false);
+			this._removeSpiritPostPass();
 			this._postEffects?.dispose();
 			this._postEffects = null;
 			if (this._cloudScreenPass) {
@@ -428,6 +482,7 @@ export default class SunFlyApp extends BaseApp {
 		this.skyBox?.dispose?.();
 		this.cloudField?.dispose?.();
 		this.worldVisualLab?.dispose?.();
+		this.debugMapDock.dispose();
 		this.worldField?.dispose?.();
 
 		Hero.guiFolder = null;
@@ -463,6 +518,20 @@ export default class SunFlyApp extends BaseApp {
 
 
 		const morphFolder = this.morph_mesh?.initGUI() ?? null
+		const morphEnvironmentFolder = this.morph_mesh?.environmentGuiFolder ?? null;
+		const morphSunFolder = this.morph_mesh?.environmentSunGuiFolder ?? null;
+		const cloudSkyTimeFolder = this.cloudField?.skyTimeGuiFolder ?? null;
+		if (morphFolder && morphEnvironmentFolder && morphSunFolder && cloudSkyTimeFolder && this.cloudField?.guiFolder) {
+			linkTweakpaneFolders({
+				canonical: morphSunFolder,
+				canonicalAncestors: [morphFolder, morphEnvironmentFolder],
+				mirror: cloudSkyTimeFolder,
+				mirrorAncestors: [this.cloudField.guiFolder],
+				accent: "#f4b860",
+				canonicalTooltip: "Open CloudField sky timeline",
+				mirrorTooltip: "Open MorphMesh real sun and shadows",
+			});
+		}
 		const chunksFolder = this.options.gui.addFolder({
 			title: "Chunks",
 			expanded: false,
@@ -480,6 +549,7 @@ export default class SunFlyApp extends BaseApp {
 			fieldDebug: this.fieldDebug,
 			fieldDebugFolder,
 		});
+		this.debugMapDock.initGUI(this.cloudField);
 
 
 		this.worldVisualLab?.initGUI();
@@ -736,9 +806,26 @@ export default class SunFlyApp extends BaseApp {
 
 		this.skyBox?.update(frameDelta, this.hero, frameCamera, this.morph_mesh);
 
+		this.cloudField?.applyMorphEnvironment(this.morph_mesh?.config.environment ?? null);
 		this.cloudField?.update(frameDelta, this.hero?.posHero ?? null);
+		if (this.morph_mesh && this.cloudField) {
+			const cloudSun = this.cloudField.getSunRuntime(this._cloudSunDirection);
+			this.morph_mesh.setCloudSunRuntime(cloudSun.direction, cloudSun.dayFactor);
+		}
 
 		this.morph_mesh?.draw(this.webGLRenderer, frameElapsed, this.hero, optimizationCamera)
+		if (this.worldField && this.morph_mesh) {
+			this.debugMapDock.update(
+				frameDelta,
+				this.worldField,
+				this.morph_mesh,
+				this.hero?.posHero ?? null,
+				this.hero?.getSkyMotionVelocity?.() ?? null,
+				optimizationCamera,
+				this.cloudField,
+				debugPreviewCamera != null,
+			);
+		}
 
 		this.worldFieldDebug?.update();
 		this.fieldDebug?.update();
@@ -776,6 +863,7 @@ export default class SunFlyApp extends BaseApp {
 		this.particle2?.update(this.webGLRenderer, frameElapsed, this.morph_mesh, this.hero);
 
 		this._syncCloudScreenPass(frameCamera, frameElapsed, xrActive);
+		this._syncSpiritPostPass(frameCamera, xrActive);
 
 
 		this.webGLRenderer.setRenderTarget(frameRenderTarget);
@@ -796,9 +884,8 @@ export default class SunFlyApp extends BaseApp {
 
 	}
 
-	// Мини-окно в правом нижнем углу с видом игровой камеры: рисуется только
-	// когда включён Camera > debug_preview, hero camera выключена и world
-	// debug виден. Без флага — ни одного лишнего вызова рендера.
+	// Вид игровой камеры рендерится только в выданный DebugMapDock viewport:
+	// Stack/Tabs управляет размещением и не допускает пересечения карт.
 	private readonly _previewSize = new THREE.Vector2();
 	private _renderHeroCameraPreview(previewCamera: THREE.PerspectiveCamera | null = null) {
 		previewCamera ??= this.hero?.getCameraDebugPreviewCamera() ?? null;
@@ -808,11 +895,12 @@ export default class SunFlyApp extends BaseApp {
 		renderer.getSize(this._previewSize);
 		const fullW = this._previewSize.x;
 		const fullH = this._previewSize.y;
-		const w = Math.max(64, Math.floor(fullW * 0.25));
-		const h = Math.max(48, Math.floor(fullH * 0.2));
-		const pad = 10;
-		const x = pad;
-		const y = pad;
+		const dockRect = this.debugMapDock.getHeroCameraRect(renderer.domElement);
+		if (!dockRect) return;
+		const w = Math.max(64, Math.floor(dockRect.width));
+		const h = Math.max(48, Math.floor(dockRect.height));
+		const x = Math.floor(dockRect.x);
+		const y = Math.floor(dockRect.bottom);
 
 		if (Math.abs(previewCamera.aspect - w / h) > 0.001) {
 			previewCamera.aspect = w / h;

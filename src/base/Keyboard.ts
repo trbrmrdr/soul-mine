@@ -239,7 +239,8 @@ export class Keyboard {
         this.controls?.focusOrigin(distance);
     }
     _vector = new Vector3();
-    update(camera: Camera, delta: number) {
+    private readonly _worldUp = new Vector3(0, 1, 0);
+    update(camera: Camera, delta: number, verticalUp: Vector3 | null = null, boost = 1) {
         if (!this.controlEnabled) return;
         this.setCamera(camera);
         this.controls?.syncToExternalCamera(camera);
@@ -254,6 +255,7 @@ export class Keyboard {
 
         const configuredSpeed = this.options.base.developmentCamera?.speed ?? this.options.base.speed;
         var distance = Math.max(0, Number(configuredSpeed) || 0) * delta;
+        if (Keyboard.hasShift) distance *= Math.max(1, Number(boost) || 1);
 
         // смореть THREE.PointerLockControls - там управление камерой
 
@@ -287,8 +289,8 @@ export class Keyboard {
 
             if (this._direction.y != 0) {
                 const _dist = distance * this._direction.y;
-
-                _addScaledVector(new Vector3(0, 1, 0), _dist);
+                this._vector.copy(verticalUp ?? this._worldUp).normalize();
+                _addScaledVector(this._vector, _dist);
             }
         }
 

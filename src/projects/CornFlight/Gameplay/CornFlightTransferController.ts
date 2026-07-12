@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { CornFlightConfig } from "../CornFlightConfig";
 import type { CornFlightAirplane } from "../Objects/Airplane";
 import type { CornFlightPlanetEntryFrame } from "../Objects/Planet";
+import { CornFlightTransferRoutePlan } from "../Transfer/CornFlightTransferRoutePlan";
 
 export type CornFlightTransferRuntime = {
     active: boolean;
@@ -21,14 +22,12 @@ export class CornFlightTransferController {
     };
 
     private _elapsed = 0;
-    private _curve = new THREE.CurvePath<THREE.Vector3>();
+    private readonly _routePlan: CornFlightTransferRoutePlan;
     private readonly _position = new THREE.Vector3();
     private readonly _tangent = new THREE.Vector3(1, 0, 0);
     private readonly _up = new THREE.Vector3(0, 1, 0);
     private readonly _right = new THREE.Vector3(0, 0, 1);
     private readonly _correctedUp = new THREE.Vector3(0, 1, 0);
-    private readonly _sourceUp = new THREE.Vector3(0, 1, 0);
-    private readonly _targetUp = new THREE.Vector3(0, 1, 0);
     private readonly _sourceQuaternion = new THREE.Quaternion();
     private readonly _orientation = new THREE.Quaternion();
     private readonly _bank = new THREE.Quaternion();
@@ -38,11 +37,16 @@ export class CornFlightTransferController {
     private _departureSpeed = 1;
     private _arrivalSpeed = 1;
 
-    constructor(private readonly _config: CornFlightConfig) {}
+    constructor(private readonly _config: CornFlightConfig) {
+        this._routePlan = new CornFlightTransferRoutePlan(_config);
+    }
 
     prepare(
         airplane: CornFlightAirplane,
         sourceCenter: THREE.Vector3,
+        sourceRadius: number,
+        targetCenter: THREE.Vector3,
+        targetRadius: number,
         entryFrame: CornFlightPlanetEntryFrame,
         departureForward?: THREE.Vector3,
         departureSpeed = 1,
@@ -59,32 +63,18 @@ export class CornFlightTransferController {
         if (startForward.lengthSq() < 0.0001) {
             startForward.copy(LOCAL_FORWARD).applyQuaternion(startQuaternion).normalize();
         }
-        const travel = entryFrame.point.clone().sub(start);
-        const distance = Math.max(1, travel.length());
-        const lateral = startForward.clone().cross(travel).normalize();
-        if (lateral.lengthSq() < 0.0001) lateral.copy(entryFrame.right);
-        const routeDirection = entryFrame.point.clone().sub(start).normalize();
-        const arcNormal = sourceNormal.clone().add(entryFrame.normal);
-        if (arcNormal.lengthSq() < 0.0001) arcNormal.copy(sourceNormal);
-        arcNormal.normalize();
-        const midpoint = start.clone().lerp(entryFrame.point, 0.5)
-            .addScaledVector(arcNormal, this._config.transfer.arcHeight)
-            .addScaledVector(lateral, this._config.transfer.lateralArc);
-        const endpointHandle = distance * this._config.transfer.endpointHandle;
-        const midpointHandle = distance * this._config.transfer.midpointHandle;
-        const firstControl = start.clone().addScaledVector(startForward, endpointHandle);
-        const firstMidControl = midpoint.clone().addScaledVector(routeDirection, -midpointHandle);
-        const secondMidControl = midpoint.clone().addScaledVector(routeDirection, midpointHandle);
-        const finalControl = entryFrame.point.clone().addScaledVector(entryFrame.forward, -endpointHandle);
-
-        this._curve = new THREE.CurvePath<THREE.Vector3>();
-        this._curve.add(new THREE.CubicBezierCurve3(start, firstControl, firstMidControl, midpoint));
-        this._curve.add(new THREE.CubicBezierCurve3(midpoint, secondMidControl, finalControl, entryFrame.point.clone()));
-        this._curveLength = Math.max(1, this._curve.getLength());
+        this._routePlan.build({
+            start,
+            startForward,
+            sourceCenter,
+            sourceRadius,
+            targetCenter,
+            targetRadius,
+            entryFrame,
+        });
+        this._curveLength = this._routePlan.length;
         this._departureSpeed = Math.max(0.01, departureSpeed * this._config.transfer.departureSpeedScale);
         this._arrivalSpeed = Math.max(0.01, arrivalSpeed * this._config.transfer.arrivalSpeedScale);
-        this._sourceUp.copy(sourceNormal);
-        this._targetUp.copy(entryFrame.normal);
         this._sourceQuaternion.copy(startQuaternion);
         this._entryFrame = {
             point: entryFrame.point.clone(),
@@ -104,6 +94,9 @@ export class CornFlightTransferController {
     start(
         airplane: CornFlightAirplane,
         sourceCenter: THREE.Vector3,
+        sourceRadius: number,
+        targetCenter: THREE.Vector3,
+        targetRadius: number,
         entryFrame: CornFlightPlanetEntryFrame,
         departureForward?: THREE.Vector3,
         departureSpeed = 1,
@@ -112,6 +105,9 @@ export class CornFlightTransferController {
         if (!this.prepare(
             airplane,
             sourceCenter,
+            sourceRadius,
+            targetCenter,
+            targetRadius,
             entryFrame,
             departureForward,
             departureSpeed,
@@ -141,9 +137,9 @@ export class CornFlightTransferController {
                     ? "approach"
                     : "landing";
 
-        this._curve.getPointAt(progress, this._position);
-        this._curve.getTangentAt(progress, this._tangent).normalize();
-        this._up.copy(this._sourceUp).lerp(this._targetUp, progress).normalize();
+        this._routePlan.getPoint(progress, this._position);
+        this._routePlan.getTangent(progress, this._tangent);
+        this._routePlan.getUp(progress, this._up);
         this._setOrientation(this._tangent, this._up);
 
         airplane.position.copy(this._position);
@@ -172,23 +168,21 @@ export class CornFlightTransferController {
     }
 
     getPoint(progress: number, target = new THREE.Vector3()) {
-        return this._curve.getPointAt(THREE.MathUtils.clamp(progress, 0, 1), target);
+        return this._routePlan.getPoint(progress, target);
     }
 
     getTangent(progress: number, target = new THREE.Vector3()) {
-        return this._curve.getTangentAt(THREE.MathUtils.clamp(progress, 0, 1), target).normalize();
+        return this._routePlan.getTangent(progress, target);
     }
 
     getUp(progress: number, target = new THREE.Vector3()) {
-        return target.copy(this._sourceUp)
-            .lerp(this._targetUp, THREE.MathUtils.clamp(progress, 0, 1))
-            .normalize();
+        return this._routePlan.getUp(progress, target);
     }
 
     placeAtRouteProgress(progress: number, airplane: CornFlightAirplane) {
         const value = THREE.MathUtils.clamp(progress, 0, 1);
-        this._curve.getPointAt(value, this._position);
-        this._curve.getTangentAt(value, this._tangent).normalize();
+        this._routePlan.getPoint(value, this._position);
+        this._routePlan.getTangent(value, this._tangent);
         this.getUp(value, this._up);
         this._setOrientation(this._tangent, this._up);
         airplane.position.copy(this._position);
@@ -198,6 +192,10 @@ export class CornFlightTransferController {
 
     getEntryFrame() {
         return this._entryFrame;
+    }
+
+    getRoutePlan() {
+        return this._routePlan;
     }
 
     reset() {

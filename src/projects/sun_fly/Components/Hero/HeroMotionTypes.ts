@@ -87,6 +87,22 @@ export type HeroCameraMotionState = {
     cameraPitchIntent: number;
     verticalIntent: number;
     posePitch: number;
+    // CameraTargetFrame: фактическое (resolved) движение сокета после решателя
+    // поля — единственный легитимный источник позиции камеры.
+    resolvedVelocity: Vector3;
+    resolvedAcceleration: Vector3;
+    // Намерение ввода: горизонталь — input-канал, вертикаль — vy до контакта.
+    intentVelocity: Vector3;
+    // Доля применённого вертикального интента: 1 — интент прошёл целиком,
+    // 0 — поверхность/поле полностью заблокировали.
+    intentAppliedK: number;
+    // Применённый внешний вклад среды (effective − applied); вертикаль поля
+    // уже растворена решателем в resolved vy.
+    externalResolvedVelocity: Vector3;
+    // Решатель поля погасил вертикальный интент (Ctrl у поверхности).
+    surfaceConstrained: boolean;
+    // Сокет телепортирован в этом кадре (spawn/загрузка профиля).
+    teleported: boolean;
 };
 
 export type HeroMotionControlFrame = {

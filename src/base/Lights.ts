@@ -14,6 +14,7 @@ import S from "../helper/S_Cookies";
 import { Keyboard } from "./Keyboard";
 import BaseOptions from "./BaseOptions";
 import { AppParam } from "./BaseApp";
+import { addConfigResetButton } from "./tweakpane/TweakpaneTools";
 
 
 
@@ -24,7 +25,10 @@ export const RADIUS_S = 10.5;
 class LightControl {
 
     name: string
+    readonly id: number
     param = {
+        enabled: true,
+        helper: true,
         pos: new THREE.Vector3(),
         target: new THREE.Vector3(),
         angle: 0.347,
@@ -50,6 +54,7 @@ class LightControl {
     options = BaseOptions
     constructor(options = BaseOptions, id: number, group: Group, light: SpotLight | null) {
         this.options = options;
+        this.id = id;
         if (!light) return;
         this.name = `Light_${id}`;
         this.read();
@@ -94,7 +99,17 @@ class LightControl {
     initGui(folder: FolderApi) {
         const thisGroup = folder.addFolder({ title: this.name })
 
-        // thisGroup.addInput(this.param, 'pos').on('change', () => { this.updateLight });
+        addConfigResetButton({
+            folder: thisGroup,
+            target: this.param as unknown as Record<string, any>,
+            getDefaults: () => this.getRigDefaults(),
+            onReset: () => this.updateLight(),
+            tooltip: `Reset ${this.name}`,
+        });
+        thisGroup.addInput(this.param, 'enabled', { label: 'enabled' }).on('change', () => this.updateLight());
+        thisGroup.addInput(this.param, 'helper', { label: 'helper shapes' }).on('change', () => this.updateLight());
+        thisGroup.addInput(this.param, 'pos', { label: 'position', step: 0.01 }).on('change', () => this.updateLight());
+        thisGroup.addInput(this.param, 'target', { label: 'target', step: 0.01 }).on('change', () => this.updateLight());
         thisGroup.addInput(this.param, 'angle').on('change', (ev) => { this.updateLight() });
         thisGroup.addInput(this.param, 'color').on('change', (ev) => { this.updateLight() });
         thisGroup.addInput(this.param, 'intensity').on('change', (ev) => { this.updateLight() });
@@ -102,9 +117,38 @@ class LightControl {
         this.updateLight();
     }
 
+    getRigDefaults() {
+        const defaults = [
+            { pos: new THREE.Vector3(6, 10, 6), target: new THREE.Vector3(0, 0, 0), color: '#ffe2c4', intensity: 1.15, angle: 0.58 },
+            { pos: new THREE.Vector3(-7, 5, 3), target: new THREE.Vector3(0, 1, 0), color: '#b8ccff', intensity: 0.52, angle: 0.82 },
+            { pos: new THREE.Vector3(0, 8, -8), target: new THREE.Vector3(0, 1, 0), color: '#d9e5ff', intensity: 0.72, angle: 0.52 },
+        ][Math.max(0, Math.min(2, this.id - 1))];
+        return {
+            enabled: true,
+            helper: true,
+            pos: defaults.pos,
+            target: defaults.target,
+            angle: defaults.angle,
+            color: defaults.color,
+            intensity: defaults.intensity,
+        };
+    }
+
+    applyRig(values: Partial<ReturnType<LightControl["getRigDefaults"]>>) {
+        if (values.pos) this.param.pos.copy(values.pos);
+        if (values.target) this.param.target.copy(values.target);
+        if (values.enabled != null) this.param.enabled = values.enabled;
+        if (values.helper != null) this.param.helper = values.helper;
+        if (values.angle != null) this.param.angle = values.angle;
+        if (values.color != null) this.param.color = values.color;
+        if (values.intensity != null) this.param.intensity = values.intensity;
+        this.updateLight();
+    }
+
     updateLight() {
         this.light.color.set(new Color(this.param.color));
         this.light.intensity = this.param.intensity;
+        this.light.visible = this.param.enabled;
         this.light.position.copy(this.param.pos);
         this.light.target.position.copy(this.param.target);
         this.light.angle = this.param.angle;
@@ -125,8 +169,9 @@ class LightControl {
         this.eP.scale.set(scale, scale, scale)
         this.sP.scale.set(scale, scale, scale)
 
-        this.eP.visible = visible;
-        this.sP.visible = visible;
+        const helperVisible = visible && this.param.helper;
+        this.eP.visible = helperVisible;
+        this.sP.visible = helperVisible;
 
         const dPos = this.sP.position.clone().sub(this.param.pos);
         const changePos = dPos.length() >= 0.1;
@@ -147,7 +192,7 @@ class LightControl {
 
 
         if (this.lHelper) {
-            this.lHelper.visible = visible;
+            this.lHelper.visible = helperVisible;
         }
     }
 }
@@ -196,13 +241,36 @@ class Lights {
 
                 this.options.Set('ambLight', this.options.ambLight);
             }
+            addConfigResetButton({
+                folder: ambLightFolder,
+                target: this.options.ambLight as Record<string, any>,
+                getDefaults: () => ({ color: '#ffffff', intensity: 0.4 }),
+                onReset: () => updateLight(null),
+                tooltip: "Reset ambient light",
+            });
             ambLightFolder.addInput(this.options.ambLight, "color").on('change', updateLight)
             ambLightFolder.addInput(this.options.ambLight, "intensity").on('change', updateLight)
             updateLight(null);
         }
         //_________
         if (this.lights.length > 0) {
-            this.dirLightFolder = gui.addFolder({ title: "DirLight", expanded: false });
+            this.dirLightFolder = gui.addFolder({ title: "Scene Lights (Spot)", expanded: false });
+
+            const presets = this.dirLightFolder.addFolder({ title: "Light rigs", expanded: true });
+            presets.addButton({ title: "Neutral three-point" }).on("click", () => {
+                this.lights.forEach(light => light.applyRig(light.getRigDefaults()));
+                (this.dirLightFolder as any).refresh?.();
+            });
+            presets.addButton({ title: "Warm key / cool fill" }).on("click", () => {
+                this.lights[0]?.applyRig({ color: '#ffd3a1', intensity: 1.45, angle: 0.52, enabled: true });
+                this.lights[1]?.applyRig({ color: '#9fc2ff', intensity: 0.48, angle: 0.9, enabled: true });
+                this.lights[2]?.applyRig({ color: '#fff0d5', intensity: 0.65, enabled: true });
+                (this.dirLightFolder as any).refresh?.();
+            });
+            presets.addButton({ title: "Legacy spots off" }).on("click", () => {
+                this.lights.forEach(light => light.applyRig({ enabled: false }));
+                (this.dirLightFolder as any).refresh?.();
+            });
 
             this.lights.forEach((light, i) => {
                 light.initGui(this.dirLightFolder);

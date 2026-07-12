@@ -3,6 +3,8 @@ import { FolderApi } from "tweakpane";
 import options from "../../options";
 
 import { HeightParams, heightAtWorld } from "../MorphMesh/heightField";
+import type { MorphMeshTerrainHeightConfig } from "../MorphMesh/MorphMeshEnvironmentConfig";
+import { morphMeshTerrainConfigKey } from "../MorphMesh/MorphMeshEnvironmentConfig";
 import { WorldFieldChunk } from "./WorldFieldChunk";
 import { WorldChunkConfig, WorldFieldGenerator } from "./WorldFieldGenerator";
 import { AnyUniformMap, WorldFieldState, WorldFieldSyncInput, WorldFieldUniformTarget } from "./WorldFieldTypes";
@@ -75,6 +77,8 @@ export class WorldField {
     time = 0;
     amplitude = 0;
     frequency = 1;
+    private _terrainConfig: MorphMeshTerrainHeightConfig | null = null;
+    private _terrainConfigKey = "legacy";
     readonly generator = new WorldFieldGenerator();
     readonly activeChunks = new Map<string, WorldFieldChunk>();
     chunkDebug = {
@@ -142,7 +146,20 @@ export class WorldField {
             speed: this.speed.clone(),
             time: this.time,
             fieldOffset: this.fieldOffset.clone(),
+            terrain: this._terrainConfig,
         };
+    }
+
+    setTerrainConfig(config: MorphMeshTerrainHeightConfig | null | undefined) {
+        const next = config?.enabled ? { ...config } : null;
+        const nextKey = morphMeshTerrainConfigKey(next);
+        if (nextKey === this._terrainConfigKey) return false;
+        this._terrainConfig = next;
+        this._terrainConfigKey = nextKey;
+        this._chunkBuildStateKey = "";
+        this._chunkDataStateKey = "";
+        this._surfaceTextureStateKey = "";
+        return true;
     }
 
     getState(): WorldFieldState {
@@ -268,6 +285,7 @@ export class WorldField {
                 this.amplitude,
                 this.frequency,
                 this.chunkConfig,
+                this._terrainConfig,
             );
             this.activeChunks.set(key, nextChunk);
         });
@@ -712,6 +730,7 @@ export class WorldField {
         key.push(
             this.amplitude.toFixed(6),
             this.frequency.toFixed(6),
+            this._terrainConfigKey,
         );
 
         return key.join("|");
@@ -724,6 +743,7 @@ export class WorldField {
             String(this.chunkConfig.chunkResolution),
             this.amplitude.toFixed(6),
             this.frequency.toFixed(6),
+            this._terrainConfigKey,
         ].join("|");
     }
 

@@ -163,6 +163,7 @@ export class GrassCameraTileRenderer extends Group {
             vertexShader: params.vertexShader,
             fragmentShader: params.fragmentShader,
         });
+        this._material.name = "Grass:CameraTileSurface";
         this._debugRoot.name = "GrassCameraTilesDebug";
         this._debugRoot.visible = false;
         this.add(this._debugRoot);

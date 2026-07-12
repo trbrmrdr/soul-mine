@@ -25,6 +25,7 @@ import {
 } from "../../../../base/tweakpane/TweakpaneTools";
 import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
 import options from "../../options";
+import type { MorphMeshEnvironmentConfig } from "../MorphMesh/MorphMeshEnvironmentConfig";
 import { WorldField } from "../WorldField/WorldField";
 import {
     CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX,
@@ -337,6 +338,7 @@ export class CloudField extends Group {
     private _lastPreviewCropX = Number.NaN;
     private _lastPreviewCropY = Number.NaN;
     private _folder: FolderApi | null = null;
+    private _skyTimeGuiFolder: FolderApi | null = null;
     private readonly _worldGuiItems: any[] = [];
     private _boundsDebugRoot: Group | null = null;
     private _boundsDebugGeometry: CylinderGeometry | null = null;
@@ -344,6 +346,13 @@ export class CloudField extends Group {
     private _lodBoundsDebug: Group | null = null;
     private readonly _debugCameraWorld = new Vector3();
     private readonly _skyTimeState = new CloudFieldSkyTimeState();
+    private _morphSunBackup: {
+        elevation: number;
+        azimuth: number;
+        skyTimeEnabled: boolean;
+        skyTimePlay: boolean;
+    } | null = null;
+    private _morphWindBackup: { speed: number; direction: number } | null = null;
 
     private readonly _runtime = {
         visible_n: 0,
@@ -386,6 +395,75 @@ export class CloudField extends Group {
         options.Set(CONFIG_KEY, this.config);
         this.visible = this.config.enabled;
         this._skyTimeState.update(0, this.config.sky_time, this.config.screen_sun_elevation, this.config.screen_sun_azimuth);
+    }
+
+    /**
+     * Runtime-only bridge from MorphMesh. Cloud presets stay untouched on disk:
+     * disabling either sync flag restores the exact values that were active
+     * before MorphMesh took ownership.
+     */
+    applyMorphEnvironment(environment: MorphMeshEnvironmentConfig | null | undefined) {
+        const syncSun = environment?.enabled === true
+            && environment.sun.enabled
+            && environment.sun.source === "morph_manual"
+            && environment.sun.sync_clouds;
+        if (syncSun) {
+            if (!this._morphSunBackup) {
+                this._morphSunBackup = {
+                    elevation: this.config.screen_sun_elevation,
+                    azimuth: this.config.screen_sun_azimuth,
+                    skyTimeEnabled: this.config.sky_time.enabled,
+                    skyTimePlay: this.config.sky_time.play,
+                };
+            }
+            this.config.sky_time.enabled = false;
+            this.config.sky_time.play = false;
+            this.config.screen_sun_elevation = environment.sun.elevation;
+            this.config.screen_sun_azimuth = environment.sun.azimuth;
+        } else if (this._morphSunBackup) {
+            this.config.screen_sun_elevation = this._morphSunBackup.elevation;
+            this.config.screen_sun_azimuth = this._morphSunBackup.azimuth;
+            this.config.sky_time.enabled = this._morphSunBackup.skyTimeEnabled;
+            this.config.sky_time.play = this._morphSunBackup.skyTimePlay;
+            this._morphSunBackup = null;
+        }
+
+        const syncWind = environment?.enabled === true
+            && environment.wind.enabled
+            && environment.wind.sync_clouds;
+        if (syncWind) {
+            if (!this._morphWindBackup) {
+                this._morphWindBackup = {
+                    speed: this.config.screen_wind,
+                    direction: this.config.screen_wind_dir,
+                };
+            }
+            this.config.screen_wind = environment.wind.speed * environment.wind.cloud_speed_scale;
+            this.config.screen_wind_dir = environment.wind.direction;
+        } else if (this._morphWindBackup) {
+            this.config.screen_wind = this._morphWindBackup.speed;
+            this.config.screen_wind_dir = this._morphWindBackup.direction;
+            this._morphWindBackup = null;
+        }
+    }
+
+    get skyTimeGuiFolder() {
+        return this._skyTimeGuiFolder;
+    }
+
+    get guiFolder() {
+        return this._folder;
+    }
+
+    getSunRuntime(out: Vector3 = new Vector3()) {
+        const runtime = this._skyTimeState.runtime;
+        out.set(runtime.sun_x, runtime.sun_y, runtime.sun_z).normalize();
+        return {
+            direction: out,
+            dayFactor: runtime.day_factor,
+            elevation: runtime.sun_elevation,
+            azimuth: runtime.sun_azimuth,
+        };
     }
 
     attachPreview(parent: HTMLElement | null | undefined) {
@@ -750,7 +828,7 @@ export class CloudField extends Group {
         addWorldInput(appearanceFolder.addInput(this.config, "screen_wind_dir", { label: "wind_dir", min: -180, max: 180, step: 1 }).on("change", onChange));
         addWorldInput(appearanceFolder.addInput(this.config, "screen_exposure", { label: "exposure", min: 0.1, max: 3, step: 0.01 }).on("change", onChange));
 
-        const skyTimeFolder = cloudFolder.addFolder({
+        const skyTimeFolder = this._skyTimeGuiFolder = cloudFolder.addFolder({
             title: "SkyTimeState (experimental)",
             expanded: false,
         });
@@ -1427,6 +1505,7 @@ export class CloudField extends Group {
         this._disposeBoundsDebug();
         this.removeFromParent();
         this._folder = null;
+        this._skyTimeGuiFolder = null;
     }
 
     private _updateRootTransform() {

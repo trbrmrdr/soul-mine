@@ -121,6 +121,34 @@ export class CornFlightAirplane extends THREE.Group {
         this.pilot.update(delta, this._config.airplane.hairSpeed * 1.25);
     }
 
+    updateChase(
+        delta: number,
+        turnInput: number,
+        verticalInput: number,
+        altitude: number,
+        runtime: CornFlightFlightRuntime,
+    ) {
+        const config = this._config.airplane;
+        const response = 1 - Math.exp(-config.response * delta);
+        this.position.x = THREE.MathUtils.lerp(this.position.x, 0, response);
+        this.position.y = THREE.MathUtils.lerp(
+            this.position.y,
+            this._orbitRadius + config.defaultHeight + altitude,
+            response,
+        );
+        this.position.z = THREE.MathUtils.lerp(this.position.z, 0, response);
+        this.rotation.x = THREE.MathUtils.lerp(this.rotation.x, -verticalInput * 0.16, response);
+        this.rotation.y = THREE.MathUtils.lerp(this.rotation.y, 0, response);
+        this.rotation.z = THREE.MathUtils.lerp(this.rotation.z, -turnInput * 0.48, response);
+        this.propeller.rotation.x += delta * config.propellerSpeed;
+        this.pilot.update(delta, config.hairSpeed);
+
+        runtime.inputX = turnInput;
+        runtime.inputY = verticalInput;
+        runtime.targetY = this._orbitRadius + config.defaultHeight + altitude;
+        runtime.responseError = Math.abs(runtime.targetY - this.position.y);
+    }
+
     setOrbitRadius(radius: number) {
         this._orbitRadius = Math.max(0, radius);
     }

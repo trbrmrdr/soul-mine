@@ -15,6 +15,7 @@ export type CornFlightPalettePreset = "default" | "neon" | "night" | "vintage" |
 
 export type CornFlightPlanetPreset = "reference" | "sand" | "earth" | "night" | "neon" | "ice";
 export type CornFlightInputSource = "keyboard" | "mouse" | "touch" | "disabled";
+export type CornFlightFlightMode = "arcade" | "chase";
 
 export type CornFlightPlanetGeneratorPreset = {
     roughness: number;
@@ -272,6 +273,7 @@ export const CORN_FLIGHT_PALETTE_PRESETS: Record<Exclude<CornFlightPalettePreset
 };
 
 export type CornFlightConfig = {
+    flightMode: CornFlightFlightMode;
     palettePreset: CornFlightPalettePreset;
     palette: CornFlightPalette;
     scene: {
@@ -355,6 +357,10 @@ export type CornFlightConfig = {
         duration: number;
         arcHeight: number;
         lateralArc: number;
+        departureArcAngle: number;
+        departureLift: number;
+        arrivalArcAngle: number;
+        arrivalClearance: number;
         takeoffBank: number;
         endpointHandle: number;
         midpointHandle: number;
@@ -372,6 +378,24 @@ export type CornFlightConfig = {
         orbitInclinationSpeed: number;
         maxOrbitInclination: number;
     };
+    chase: {
+        minSpeed: number;
+        maxSpeed: number;
+        acceleration: number;
+        brake: number;
+        turnRate: number;
+        orbitSpeedScale: number;
+        minAltitude: number;
+        maxAltitude: number;
+        climbSpeed: number;
+        climbResponse: number;
+        cameraDistance: number;
+        cameraHeight: number;
+        cameraLookAhead: number;
+        cameraDamping: number;
+        cameraFov: number;
+        previewRefresh: number;
+    };
     camera: {
         followDistance: number;
         followHeight: number;
@@ -381,6 +405,12 @@ export type CornFlightConfig = {
         transferFitPadding: number;
         transferOverviewHeight: number;
         transferLookAheadScale: number;
+        transferPlaneFramingWeight: number;
+        transferMinDistance: number;
+        transferMaxDistance: number;
+        transferOverviewStart: number;
+        transferOverviewEnd: number;
+        transferPathTension: number;
     };
     gameplay: {
         enabled: boolean;
@@ -412,6 +442,7 @@ const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
 export function createCornFlightDefaults(): CornFlightConfig {
     return {
+        flightMode: "arcade",
         palettePreset: "default",
         palette: clone(CORN_FLIGHT_PALETTE_PRESETS.default),
         scene: {
@@ -495,6 +526,10 @@ export function createCornFlightDefaults(): CornFlightConfig {
             duration: 4.8,
             arcHeight: 520,
             lateralArc: 180,
+            departureArcAngle: 42,
+            departureLift: 260,
+            arrivalArcAngle: 38,
+            arrivalClearance: 320,
             takeoffBank: 0.28,
             endpointHandle: 0.28,
             midpointHandle: 0.15,
@@ -512,6 +547,24 @@ export function createCornFlightDefaults(): CornFlightConfig {
             orbitInclinationSpeed: 0.7,
             maxOrbitInclination: 1.15,
         },
+        chase: {
+            minSpeed: 0.28,
+            maxSpeed: 1.8,
+            acceleration: 0.85,
+            brake: 1.15,
+            turnRate: 1.35,
+            orbitSpeedScale: 0.22,
+            minAltitude: -35,
+            maxAltitude: 220,
+            climbSpeed: 105,
+            climbResponse: 5.5,
+            cameraDistance: 330,
+            cameraHeight: 95,
+            cameraLookAhead: 120,
+            cameraDamping: 5.2,
+            cameraFov: 58,
+            previewRefresh: 0.08,
+        },
         camera: {
             followDistance: 230,
             followHeight: 45,
@@ -521,6 +574,12 @@ export function createCornFlightDefaults(): CornFlightConfig {
             transferFitPadding: 1.18,
             transferOverviewHeight: 0.38,
             transferLookAheadScale: 0.28,
+            transferPlaneFramingWeight: 0.35,
+            transferMinDistance: 220,
+            transferMaxDistance: 2600,
+            transferOverviewStart: 0.18,
+            transferOverviewEnd: 0.82,
+            transferPathTension: 0.35,
         },
         gameplay: {
             enabled: true,
@@ -570,6 +629,10 @@ const object = <T extends object>(value: unknown, fallback: T): T => {
 export function normalizeCornFlightConfig(source: unknown): CornFlightConfig {
     const defaults = createCornFlightDefaults();
     const config = object(source, defaults) as CornFlightConfig;
+
+    config.flightMode = ["arcade", "chase"].includes(config.flightMode)
+        ? config.flightMode
+        : defaults.flightMode;
 
     config.palettePreset = ["default", "neon", "night", "vintage", "custom"].includes(config.palettePreset)
         ? config.palettePreset
@@ -670,6 +733,10 @@ export function normalizeCornFlightConfig(source: unknown): CornFlightConfig {
     config.transfer.duration = number(config.transfer.duration, defaults.transfer.duration, 1.5, 12);
     config.transfer.arcHeight = number(config.transfer.arcHeight, defaults.transfer.arcHeight, 0, 3000);
     config.transfer.lateralArc = number(config.transfer.lateralArc, defaults.transfer.lateralArc, -2000, 2000);
+    config.transfer.departureArcAngle = number(config.transfer.departureArcAngle, defaults.transfer.departureArcAngle, 5, 120);
+    config.transfer.departureLift = number(config.transfer.departureLift, defaults.transfer.departureLift, 0, 1600);
+    config.transfer.arrivalArcAngle = number(config.transfer.arrivalArcAngle, defaults.transfer.arrivalArcAngle, 5, 120);
+    config.transfer.arrivalClearance = number(config.transfer.arrivalClearance, defaults.transfer.arrivalClearance, 0, 1600);
     config.transfer.takeoffBank = number(config.transfer.takeoffBank, defaults.transfer.takeoffBank, 0, 1.2);
     config.transfer.endpointHandle = number(config.transfer.endpointHandle, defaults.transfer.endpointHandle, 0.02, 0.8);
     config.transfer.midpointHandle = number(config.transfer.midpointHandle, defaults.transfer.midpointHandle, 0.02, 0.6);
@@ -699,6 +766,24 @@ export function normalizeCornFlightConfig(source: unknown): CornFlightConfig {
         1.45,
     );
 
+    config.chase = object(config.chase, defaults.chase);
+    config.chase.minSpeed = number(config.chase.minSpeed, defaults.chase.minSpeed, 0.02, 4);
+    config.chase.maxSpeed = number(config.chase.maxSpeed, defaults.chase.maxSpeed, config.chase.minSpeed, 8);
+    config.chase.acceleration = number(config.chase.acceleration, defaults.chase.acceleration, 0.01, 8);
+    config.chase.brake = number(config.chase.brake, defaults.chase.brake, 0.01, 12);
+    config.chase.turnRate = number(config.chase.turnRate, defaults.chase.turnRate, 0.05, 5);
+    config.chase.orbitSpeedScale = number(config.chase.orbitSpeedScale, defaults.chase.orbitSpeedScale, 0.02, 1);
+    config.chase.minAltitude = number(config.chase.minAltitude, defaults.chase.minAltitude, -300, 0);
+    config.chase.maxAltitude = number(config.chase.maxAltitude, defaults.chase.maxAltitude, 0, 1200);
+    config.chase.climbSpeed = number(config.chase.climbSpeed, defaults.chase.climbSpeed, 1, 600);
+    config.chase.climbResponse = number(config.chase.climbResponse, defaults.chase.climbResponse, 0.1, 20);
+    config.chase.cameraDistance = number(config.chase.cameraDistance, defaults.chase.cameraDistance, 40, 1600);
+    config.chase.cameraHeight = number(config.chase.cameraHeight, defaults.chase.cameraHeight, -200, 800);
+    config.chase.cameraLookAhead = number(config.chase.cameraLookAhead, defaults.chase.cameraLookAhead, 0, 800);
+    config.chase.cameraDamping = number(config.chase.cameraDamping, defaults.chase.cameraDamping, 0.1, 20);
+    config.chase.cameraFov = number(config.chase.cameraFov, defaults.chase.cameraFov, 30, 100);
+    config.chase.previewRefresh = number(config.chase.previewRefresh, defaults.chase.previewRefresh, 0.02, 0.5);
+
     config.camera = object(config.camera, defaults.camera);
     config.camera.followDistance = number(config.camera.followDistance, defaults.camera.followDistance, 80, 900);
     config.camera.followHeight = number(config.camera.followHeight, defaults.camera.followHeight, -200, 500);
@@ -708,6 +793,27 @@ export function normalizeCornFlightConfig(source: unknown): CornFlightConfig {
     config.camera.transferFitPadding = number(config.camera.transferFitPadding, defaults.camera.transferFitPadding, 1, 3);
     config.camera.transferOverviewHeight = number(config.camera.transferOverviewHeight, defaults.camera.transferOverviewHeight, -1, 2);
     config.camera.transferLookAheadScale = number(config.camera.transferLookAheadScale, defaults.camera.transferLookAheadScale, 0, 1);
+    config.camera.transferPlaneFramingWeight = number(
+        config.camera.transferPlaneFramingWeight,
+        defaults.camera.transferPlaneFramingWeight,
+        0,
+        1,
+    );
+    config.camera.transferMinDistance = number(config.camera.transferMinDistance, defaults.camera.transferMinDistance, 20, 4000);
+    config.camera.transferMaxDistance = number(
+        config.camera.transferMaxDistance,
+        defaults.camera.transferMaxDistance,
+        config.camera.transferMinDistance,
+        8000,
+    );
+    config.camera.transferOverviewStart = number(config.camera.transferOverviewStart, defaults.camera.transferOverviewStart, 0.02, 0.48);
+    config.camera.transferOverviewEnd = number(
+        config.camera.transferOverviewEnd,
+        defaults.camera.transferOverviewEnd,
+        Math.max(0.52, config.camera.transferOverviewStart + 0.04),
+        0.98,
+    );
+    config.camera.transferPathTension = number(config.camera.transferPathTension, defaults.camera.transferPathTension, 0, 1);
 
     config.gameplay = object(config.gameplay, defaults.gameplay);
     config.gameplay.enabled = config.gameplay.enabled !== false;

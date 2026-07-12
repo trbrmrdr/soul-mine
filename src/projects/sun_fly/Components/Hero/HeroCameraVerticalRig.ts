@@ -80,6 +80,13 @@ export class HeroCameraVerticalRig {
         cameraPitchIntent: 0,
         verticalIntent: 0,
         posePitch: 0,
+        resolvedVelocity: new Vector3(),
+        resolvedAcceleration: new Vector3(),
+        intentVelocity: new Vector3(),
+        intentAppliedK: 1,
+        externalResolvedVelocity: new Vector3(),
+        surfaceConstrained: false,
+        teleported: false,
     };
     private _jumpSignalVelocity = 0;
     private _jumpRigOffsetY = 0;
@@ -138,6 +145,15 @@ export class HeroCameraVerticalRig {
         prepared.cameraPitchIntent = motionState.cameraPitchIntent;
         prepared.verticalIntent = motionState.verticalIntent;
         prepared.posePitch = motionState.posePitch;
+        // CameraTargetFrame: resolved-факты копируются как есть; jump signal
+        // ниже правит только художественные каналы (total/self), не resolved.
+        prepared.resolvedVelocity.copy(motionState.resolvedVelocity);
+        prepared.resolvedAcceleration.copy(motionState.resolvedAcceleration);
+        prepared.intentVelocity.copy(motionState.intentVelocity);
+        prepared.intentAppliedK = motionState.intentAppliedK;
+        prepared.externalResolvedVelocity.copy(motionState.externalResolvedVelocity);
+        prepared.surfaceConstrained = motionState.surfaceConstrained;
+        prepared.teleported = motionState.teleported;
 
         if (this.conf.vertical_rig.signal_enable && signalVelocity > 0.0001) {
             const rawJumpVelocity = Math.max(0, motionState.jumpRawVelocity);
@@ -220,13 +236,17 @@ export class HeroCameraVerticalRig {
         const liftPhaseActive = jumpK > 0.0001
             || (motionState?.jumpEventAge ?? Infinity) <= 0.05;
 
-        // Dive: только явное пике — diveK (Ctrl/_diveHeld) или intent вниз.
-        // Обычный пост-jump спуск сюда НЕ попадает (это был «клевок»).
+        // Dive: явное пике, ПОДТВЕРЖДЁННОЕ фактическим снижением (resolved vy).
+        // Интент один канал не активирует: при заблокированном поверхностью
+        // Ctrl (vy≈0) камера не опускается. Обычный пост-jump спуск сюда
+        // по-прежнему не попадает — нужен интент (это был «клевок»).
         const diveK = MathUtils.clamp(motionState?.diveK ?? 0, 0, 1);
         const verticalIntent = motionState?.verticalIntent ?? 0;
+        const diveIntentActive = diveK > 0.05 || verticalIntent < -0.05;
+        const downVelocity = Math.max(0, -(motionState?.resolvedVelocity.y ?? 0));
         const divePhaseActive = !liftPhaseActive
-            && (diveK > 0.05 || verticalIntent < -0.05);
-        const downVelocity = Math.max(0, -(motionState?.totalVelocity.y ?? 0));
+            && diveIntentActive
+            && downVelocity > 0.05;
 
         // Legacy Fall: от fallK (растёт на любом спуске) — только за флагом.
         const fallGripEnabled = this.conf.vertical_rig.fall_enable === true;
@@ -298,10 +318,9 @@ export class HeroCameraVerticalRig {
             );
         } else if (divePhaseActive) {
             gripMode = "dive";
-            const diveDepthY = Math.max(
-                downVelocity * Math.max(0, this.conf.vertical_rig.dive_lag_t),
-                this.conf.vertical_rig.dive_y_max * diveK,
-            );
+            // Амплитуда — только lag-компенсация фактического снижения; floor
+            // от diveK удалён: интент сам по себе камеру не двигает.
+            const diveDepthY = downVelocity * Math.max(0, this.conf.vertical_rig.dive_lag_t);
             targetY = -this._limitDiveRigY(diveDepthY * Math.max(0, this.conf.vertical_rig.dive_k));
         } else if (fallPhaseActive) {
             gripMode = "fall";
@@ -320,7 +339,11 @@ export class HeroCameraVerticalRig {
         // (текущий offset при hold) не трогаем, чтобы возврат был честным.
         if (gripMode !== "return") {
             targetY *= Math.max(0, this.conf.vertical_rig.strength);
-            targetY = this._applyRigEventEnvelope(targetY, gripMode);
+            targetY = this._applyRigEventEnvelope(
+                targetY,
+                gripMode,
+                motionState?.surfaceConstrained === true,
+            );
             this._lastActiveChannel = gripMode;
         } else {
             this._rigEnvelopeChannel = null;
@@ -392,7 +415,11 @@ export class HeroCameraVerticalRig {
             : this.conf.vertical_rig.return_t;
     }
 
-    private _applyRigEventEnvelope(targetY: number, gripMode: HeroCameraRigMode) {
+    private _applyRigEventEnvelope(
+        targetY: number,
+        gripMode: HeroCameraRigMode,
+        allowDecay: boolean,
+    ) {
         if (gripMode !== "lift" && gripMode !== "dive") {
             this._rigEnvelopeChannel = null;
             this._rigEnvelopeMagnitude = 0;
@@ -406,7 +433,11 @@ export class HeroCameraVerticalRig {
                 : Math.max(0, -this._jumpRigOffsetY);
         }
 
-        this._rigEnvelopeMagnitude = Math.max(this._rigEnvelopeMagnitude, Math.abs(targetY));
+        // Внутри события амплитуда только растёт (анти-дрожь у вершины), но
+        // если поверхность заблокировала спуск — огибающей разрешено спадать.
+        this._rigEnvelopeMagnitude = allowDecay
+            ? Math.abs(targetY)
+            : Math.max(this._rigEnvelopeMagnitude, Math.abs(targetY));
         return gripMode === "lift"
             ? this._rigEnvelopeMagnitude
             : -this._rigEnvelopeMagnitude;

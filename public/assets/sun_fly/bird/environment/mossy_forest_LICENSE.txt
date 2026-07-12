@@ -1,0 +1,7 @@
+Asset: Mossy Forest HDRI
+Source: https://polyhaven.com/a/mossy_forest
+Downloaded: https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/mossy_forest_1k.hdr
+License: CC0 / Public Domain
+License info: https://polyhaven.com/license
+
+This file is used as a static low-cost reflection environment for the SunFly kingfisher materials.

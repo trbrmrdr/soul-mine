@@ -235,6 +235,8 @@ export class Hero extends BaseHero {
         });
         this.helperBox.from.position.copy(this.confHero.spawn.position);
         this.helperBox.to.position.copy(this.confHero.spawn.position);
+        // Сокет прыгнул в spawn — контракт обязан сообщить камере teleported.
+        this._heroMotion.markTeleported();
         this._initLight();
         this._heroCamera.refresh({
             save: false,
@@ -776,6 +778,10 @@ export class Hero extends BaseHero {
 
     getSkyMotionVelocity(out = new Vector3()) {
         return this._heroMotion.getTotalVelocity(out);
+    }
+
+    getFlightVisualState() {
+        return this._heroMotion.getAnimationState();
     }
 
     protected getMotionAnimationRuntime() {

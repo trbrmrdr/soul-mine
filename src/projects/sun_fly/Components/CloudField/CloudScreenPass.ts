@@ -797,6 +797,7 @@ const COMPOSITE_FRAGMENT = `
     uniform float uDebugView;
     uniform float uMapEnabled;
     uniform float uMapSizePx;
+    uniform vec2 uMapOriginPx;
     uniform vec2 uOutputResolution;
     uniform float uStateWorldSize;
     uniform vec2 uCameraStateUv;
@@ -1096,10 +1097,13 @@ const COMPOSITE_FRAGMENT = `
         // Маленькая GPU-only карта: texture sampling выполняется только внутри
         // включённого debug-rect, CPU readback и отдельный render target не нужны.
         if (uMapEnabled > 0.5 && uHasState > 0.5) {
-            float mapSize = min(uMapSizePx, min(uOutputResolution.x - 24.0, uOutputResolution.y - 88.0));
+            float mapSize = min(
+                uMapSizePx,
+                min(uOutputResolution.x - uMapOriginPx.x - 12.0, uOutputResolution.y - uMapOriginPx.y - 12.0)
+            );
             // Нижний отступ оставляет место постоянному Q/Cam-pitch HUD; следующие
             // world-map слои смогут стековаться выше этого прямоугольника.
-            vec2 mapMin = vec2(12.0, 76.0);
+            vec2 mapMin = uMapOriginPx;
             vec2 mapPx = vUv * uOutputResolution - mapMin;
             if (mapSize > 24.0 && all(greaterThanEqual(mapPx, vec2(0.0))) && all(lessThanEqual(mapPx, vec2(mapSize)))) {
                 vec2 mapUv = clamp(mapPx / mapSize, 0.0, 1.0);
@@ -1200,6 +1204,7 @@ export class CloudScreenPass extends Pass {
     private readonly _cameraForwardField = new Vector2(0, -1);
     private _cameraHalfFov = Math.PI / 6;
     private _cloudsEnabled = true;
+    private _debugMapRect = { x: 12, bottom: 76, size: 184, visible: true };
 
     constructor() {
         super();
@@ -1285,6 +1290,7 @@ export class CloudScreenPass extends Pass {
             depthTest: false,
             depthWrite: false,
         });
+        this._marchMaterial.name = "CloudScreenPass:StableMarch";
 
         this._compositeMaterial = new ShaderMaterial({
             uniforms: {
@@ -1299,6 +1305,7 @@ export class CloudScreenPass extends Pass {
                 uDebugView: { value: 0 },
                 uMapEnabled: { value: 0 },
                 uMapSizePx: { value: 184 },
+                uMapOriginPx: { value: new Vector2(12, 76) },
                 uOutputResolution: { value: new Vector2(1, 1) },
                 uStateWorldSize: { value: 1 },
                 uCameraStateUv: { value: new Vector2(0.5, 0.5) },
@@ -1351,6 +1358,7 @@ export class CloudScreenPass extends Pass {
             depthFunc: AlwaysDepth,
             depthWrite: true,
         });
+        this._compositeMaterial.name = "CloudScreenPass:CompositeAndDebugMap";
 
         this._marchQuad = new FullScreenQuad(this._marchMaterial);
         this._compositeQuad = new FullScreenQuad(this._compositeMaterial);
@@ -1389,6 +1397,17 @@ export class CloudScreenPass extends Pass {
             : Math.PI / 3;
         const aspect = Math.max(0.01, Number(perspective.aspect) || this._baseWidth / Math.max(1, this._baseHeight));
         this._cameraHalfFov = Math.atan(Math.tan(verticalFov * 0.5) * aspect);
+    }
+
+    setDebugMapRect(rect: { x: number; bottom: number; size: number; visible?: boolean } | null) {
+        if (!rect) {
+            this._debugMapRect.visible = false;
+            return;
+        }
+        this._debugMapRect.x = rect.x;
+        this._debugMapRect.bottom = rect.bottom;
+        this._debugMapRect.size = rect.size;
+        this._debugMapRect.visible = rect.visible !== false;
     }
 
     // Художественные uniforms + привязка к field-space; вызывается CloudField-ом каждый кадр.
@@ -1507,8 +1526,14 @@ export class CloudScreenPass extends Pass {
             u.uSunVisible.value = 0;
         }
         const compositeUniforms = this._compositeMaterial.uniforms;
-        compositeUniforms.uMapEnabled.value = this._stateFieldActive && config.state_field.debug_map_enabled ? 1 : 0;
-        compositeUniforms.uMapSizePx.value = config.state_field.debug_map_size;
+        compositeUniforms.uMapEnabled.value = this._stateFieldActive
+            && config.state_field.debug_map_enabled
+            && this._debugMapRect.visible ? 1 : 0;
+        compositeUniforms.uMapSizePx.value = this._debugMapRect.size || config.state_field.debug_map_size;
+        (compositeUniforms.uMapOriginPx.value as Vector2).set(
+            this._debugMapRect.x,
+            this._debugMapRect.bottom,
+        );
         (compositeUniforms.uCameraForwardField.value as Vector2).copy(this._cameraForwardField);
         (compositeUniforms.uMapWindDirection.value as Vector2).copy(this._stateWindDirection);
         compositeUniforms.uCameraHalfFov.value = this._cameraHalfFov;
@@ -1732,6 +1757,7 @@ export class CloudScreenPass extends Pass {
                 depthTest: false,
                 depthWrite: false,
             });
+            this._experimentalMarchMaterial.name = "CloudScreenPass:StateFieldMarch";
             this._experimentalMarchQuad = new FullScreenQuad(this._experimentalMarchMaterial);
         }
         return {

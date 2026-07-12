@@ -8,6 +8,10 @@ export type CornFlightNavigationRuntime = {
     transferPhase: string;
     currentPlanet: string;
     nextPlanet: string;
+    flightMode: "arcade" | "chase";
+    trajectoryPreview: boolean;
+    chaseSpeed: number;
+    chaseAltitude: number;
 };
 
 export type CornFlightHudVariant = "classic" | "planetary";
@@ -27,6 +31,8 @@ export class CornFlightHud {
     private readonly _orbit: HTMLButtonElement;
     private readonly _route: HTMLElement;
     private readonly _transferProgress: HTMLElement;
+    private readonly _helpPrimary: HTMLElement;
+    private readonly _helpSecondary: HTMLElement;
     private _canStart = false;
     private readonly _onStartInteraction: (event: Event) => void;
     private readonly _onIntroPointerDown: (event: Event) => void;
@@ -79,8 +85,8 @@ export class CornFlightHud {
                 <button type="button" class="corn-flight-start" data-cf-start>START FLIGHT</button>
             </div>
             <div class="corn-flight-help">
-                <span>${isClassic ? "GRAB THE BLUE RINGS" : "МЫШЬ · TOUCH · WASD / СТРЕЛКИ — УПРАВЛЕНИЕ"}</span>
-                <b>${isClassic ? "AVOID THE RED ONES" : "SPACE / ДВОЙНОЙ ТАП — ПЕРЕЛЁТ · Z — ORBIT"}</b>
+                <span data-cf-help-primary>${isClassic ? "GRAB THE BLUE RINGS" : "МЫШЬ · TOUCH · WASD / СТРЕЛКИ — УПРАВЛЕНИЕ"}</span>
+                <b data-cf-help-secondary>${isClassic ? "AVOID THE RED ONES" : "SPACE / ДВОЙНОЙ ТАП — ПЕРЕЛЁТ · Z — ORBIT"}</b>
             </div>
             <div class="corn-flight-touch-controls">
                 <button type="button" class="corn-flight-action" data-cf-orbit>ORBIT · Z</button>
@@ -102,6 +108,8 @@ export class CornFlightHud {
         this._orbit = this.root.querySelector("[data-cf-orbit]") as HTMLButtonElement;
         this._route = this.root.querySelector("[data-cf-route]") as HTMLElement;
         this._transferProgress = this.root.querySelector("[data-cf-transfer-progress]") as HTMLElement;
+        this._helpPrimary = this.root.querySelector("[data-cf-help-primary]") as HTMLElement;
+        this._helpSecondary = this.root.querySelector("[data-cf-help-secondary]") as HTMLElement;
         this._onStartInteraction = (event: Event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -145,6 +153,10 @@ export class CornFlightHud {
                     ? "MAYDAY"
                     : isWaiting
                         ? "ПОЛЁТ ЗАВЕРШЁН"
+                        : navigation?.flightMode === "chase" && navigation.trajectoryPreview
+                            ? "ТРАЕКТОРИЯ · DOUBLE SPACE"
+                            : navigation?.flightMode === "chase"
+                                ? `CHASE · SPD ${navigation.chaseSpeed.toFixed(2)} · ALT ${Math.round(navigation.chaseAltitude)}`
                         : navigation?.orbitMode
                             ? `ORBIT · ${Math.round(THREE_RAD_TO_DEG * navigation.orbitInclination)}°`
                             : "ПОЛЁТ АКТИВЕН";
@@ -154,6 +166,16 @@ export class CornFlightHud {
             this._jump.disabled = runtime.status !== "playing" || navigation.transferActive;
             this._orbit.disabled = runtime.status !== "playing" || navigation.transferActive;
             this._orbit.classList.toggle("active", navigation.orbitMode);
+            const chase = navigation.flightMode === "chase";
+            this._helpPrimary.textContent = chase
+                ? "W/S — СКОРОСТЬ · A/D — ПОВОРОТ · SPACE/SHIFT — ВЫСОТА"
+                : "МЫШЬ · TOUCH · WASD / СТРЕЛКИ — УПРАВЛЕНИЕ";
+            this._helpSecondary.textContent = chase
+                ? "Q — ТРАЕКТОРИЯ · Q + ДВОЙНОЙ SPACE — ПРЫЖОК"
+                : "SPACE / ДВОЙНОЙ ТАП — ПЕРЕЛЁТ · Z — ORBIT";
+            this._jump.textContent = chase ? "ПРЫЖОК · ×2 SPACE" : "ПЕРЕЛЁТ · SPACE";
+            this._orbit.textContent = chase ? "ТРАЕКТОРИЯ · Q" : "ORBIT · Z";
+            this._orbit.classList.toggle("active", chase ? navigation.trajectoryPreview : navigation.orbitMode);
         }
         this._intro.classList.toggle("show", isReady);
         this.root.classList.toggle("is-low-energy", energy < 0.25);

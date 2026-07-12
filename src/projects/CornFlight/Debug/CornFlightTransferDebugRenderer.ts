@@ -7,6 +7,9 @@ export const CORN_FLIGHT_TRANSFER_DEBUG_COLORS = {
     airplanePath: "#ff5a52",
     cameraPath: "#55d7ff",
     planetBounds: "#ffd166",
+    guidePoints: "#ffb347",
+    handles: "#f7f7ff",
+    clearance: "#7bdff2",
 } as const;
 
 export class CornFlightTransferDebugRenderer extends THREE.Group {
@@ -27,6 +30,8 @@ export class CornFlightTransferDebugRenderer extends THREE.Group {
     private readonly _airplaneLine = new THREE.Line(this._airplaneGeometry, this._airplaneMaterial);
     private readonly _cameraLine = new THREE.Line(this._cameraGeometry, this._cameraMaterial);
     private readonly _frames = new THREE.Group();
+    private readonly _guides = new THREE.Group();
+    private readonly _handles = new THREE.Group();
     private readonly _bounds = new THREE.Group();
     private readonly _frameMatrix = new THREE.Matrix4();
     private readonly _frameRight = new THREE.Vector3();
@@ -39,7 +44,7 @@ export class CornFlightTransferDebugRenderer extends THREE.Group {
         this._cameraLine.frustumCulled = false;
         this._airplaneLine.renderOrder = 999;
         this._cameraLine.renderOrder = 999;
-        this.add(this._airplaneLine, this._cameraLine, this._frames, this._bounds);
+        this.add(this._airplaneLine, this._cameraLine, this._frames, this._guides, this._handles, this._bounds);
         this.applyVisibility();
     }
 
@@ -61,8 +66,9 @@ export class CornFlightTransferDebugRenderer extends THREE.Group {
         this._airplaneGeometry.setFromPoints(airplanePoints);
         this._cameraGeometry.setFromPoints(cameraPoints);
 
+        const routeDebug = transfer.getRoutePlan().getDebugData();
         this._disposeGroupChildren(this._frames);
-        [0, 0.5, 1].forEach((progress) => {
+        [0, routeDebug.departureEndProgress, 0.5, routeDebug.arrivalStartProgress, 1].forEach((progress) => {
             const point = transfer.getPoint(progress);
             const forward = transfer.getTangent(progress);
             const up = transfer.getUp(progress);
@@ -76,10 +82,59 @@ export class CornFlightTransferDebugRenderer extends THREE.Group {
             this._frames.add(axes);
         });
 
+        this._disposeGroupChildren(this._guides);
+        const guideGeometry = new THREE.BufferGeometry().setFromPoints([...routeDebug.guidePoints]);
+        const guideMaterial = new THREE.LineBasicMaterial({
+            color: CORN_FLIGHT_TRANSFER_DEBUG_COLORS.guidePoints,
+            depthTest: false,
+        });
+        const guideLine = new THREE.Line(guideGeometry, guideMaterial);
+        guideLine.renderOrder = 1000;
+        this._guides.add(guideLine);
+        routeDebug.guidePoints.forEach((point) => {
+            const marker = new THREE.Mesh(
+                new THREE.SphereGeometry(18, 10, 8),
+                new THREE.MeshBasicMaterial({
+                    color: CORN_FLIGHT_TRANSFER_DEBUG_COLORS.guidePoints,
+                    depthTest: false,
+                }),
+            );
+            marker.position.copy(point);
+            marker.renderOrder = 1001;
+            this._guides.add(marker);
+        });
+
+        this._disposeGroupChildren(this._handles);
+        routeDebug.handleLines.forEach(([from, to]) => {
+            const geometry = new THREE.BufferGeometry().setFromPoints([from, to]);
+            const material = new THREE.LineDashedMaterial({
+                color: CORN_FLIGHT_TRANSFER_DEBUG_COLORS.handles,
+                dashSize: 28,
+                gapSize: 16,
+                depthTest: false,
+            });
+            const line = new THREE.Line(geometry, material);
+            line.computeLineDistances();
+            line.renderOrder = 1000;
+            this._handles.add(line);
+        });
+
         this._disposeGroupChildren(this._bounds);
         this._bounds.add(
-            this._createBound(currentCenter, currentRadius),
-            this._createBound(nextCenter, nextRadius),
+            this._createBound(currentCenter, currentRadius, CORN_FLIGHT_TRANSFER_DEBUG_COLORS.planetBounds, 0.24),
+            this._createBound(nextCenter, nextRadius, CORN_FLIGHT_TRANSFER_DEBUG_COLORS.planetBounds, 0.24),
+            this._createBound(
+                routeDebug.sourceCenter,
+                routeDebug.sourceClearanceRadius,
+                CORN_FLIGHT_TRANSFER_DEBUG_COLORS.clearance,
+                0.16,
+            ),
+            this._createBound(
+                routeDebug.targetCenter,
+                routeDebug.targetClearanceRadius,
+                CORN_FLIGHT_TRANSFER_DEBUG_COLORS.clearance,
+                0.16,
+            ),
         );
         this.applyVisibility();
     }
@@ -90,11 +145,9 @@ export class CornFlightTransferDebugRenderer extends THREE.Group {
         this._airplaneLine.visible = enabled && this._config.debug.showTransferPath;
         this._cameraLine.visible = enabled && this._config.debug.showCameraPath;
         this._frames.visible = enabled && this._config.debug.showTransferFrames;
-        this._bounds.visible = enabled && (
-            this._config.debug.showTransferPath
-            || this._config.debug.showCameraPath
-            || this._config.debug.showTransferFrames
-        );
+        this._guides.visible = enabled && this._config.debug.showTransferPath;
+        this._handles.visible = enabled && this._config.debug.showTransferPath;
+        this._bounds.visible = enabled && this._config.debug.showTransferFrames;
     }
 
     dispose() {
@@ -103,6 +156,8 @@ export class CornFlightTransferDebugRenderer extends THREE.Group {
         this._airplaneMaterial.dispose();
         this._cameraMaterial.dispose();
         this._disposeGroupChildren(this._frames);
+        this._disposeGroupChildren(this._guides);
+        this._disposeGroupChildren(this._handles);
         this._disposeGroupChildren(this._bounds);
         this.clear();
     }
@@ -119,13 +174,13 @@ export class CornFlightTransferDebugRenderer extends THREE.Group {
         group.clear();
     }
 
-    private _createBound(center: THREE.Vector3, radius: number) {
+    private _createBound(center: THREE.Vector3, radius: number, color: string, opacity: number) {
         const geometry = new THREE.IcosahedronGeometry(radius, 2);
         const material = new THREE.MeshBasicMaterial({
-            color: CORN_FLIGHT_TRANSFER_DEBUG_COLORS.planetBounds,
+            color,
             wireframe: true,
             transparent: true,
-            opacity: 0.3,
+            opacity,
             depthWrite: false,
         });
         const mesh = new THREE.Mesh(geometry, material);

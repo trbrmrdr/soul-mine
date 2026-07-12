@@ -27,6 +27,15 @@ export const createCornFlightBaseOptions = () => ({
         rotation: new Vector3(),
     },
     speed: 0,
+    developmentCamera: {
+        enabled: false,
+        followActor: true,
+        captureInput: true,
+        speed: 10,
+        boost: 4,
+        focusOnEnable: true,
+        verticalAxis: "actorUp",
+    },
     debugDraw: {
         line_w: 1,
         vec_scale: 1,

@@ -30,16 +30,39 @@ import {
     type MorphMeshLodWindowKey,
 } from "./MorphMeshLodConfig";
 import {
-    MORPH_MESH_DISPLAY_INFO,
     MORPH_MESH_GUI,
     MORPH_MESH_LOD_LEGEND,
     MORPH_MESH_MATERIAL_INFO,
     MORPH_MESH_ROOT_INFO,
-    MORPH_MESH_SHADER_DETAIL_INFO,
     MORPH_MESH_SURFACE_LAYOUT_INFO,
     MORPH_MESH_SURFACE_LAYOUT_MONITORS,
     MORPH_MESH_WORLD_FIELD_INFO,
 } from "./MorphMeshGuiMeta";
+import {
+    applyMorphMeshEnvironmentConfigInPlace,
+    createMorphMeshEnvironmentConfig,
+    createMorphMeshEnvironmentPreset,
+    type MorphMeshEnvironmentPreset,
+} from "./MorphMeshEnvironmentConfig";
+import {
+    createMorphMeshTerrainUniforms,
+    MORPH_TERRAIN_FRAGMENT_HEADER,
+    MORPH_TERRAIN_MAP_FRAGMENT,
+    MORPH_TERRAIN_NORMAL_FRAGMENT,
+    MORPH_TERRAIN_ROUGHNESS_FRAGMENT,
+    MORPH_TERRAIN_VERTEX_ASSIGN,
+    MORPH_TERRAIN_VERTEX_VARYINGS,
+    releaseMorphMeshTerrainTextures,
+    updateMorphMeshTerrainUniforms,
+} from "./MorphMeshTerrainMaterial";
+import {
+    getDefaultMorphMeshTerrainTheme,
+    getMorphMeshTerrainThemeOptions,
+    MORPH_MESH_TERRAIN_THEMES,
+    normalizeMorphMeshTerrainTheme,
+} from "./MorphMeshTerrainCatalog";
+import { addMorphMeshTerrainTexturePreview } from "./MorphMeshTerrainPreview";
+import { MorphMeshEnvironmentScatter } from "./MorphMeshEnvironmentScatter";
 
 type MorphMeshHeroLike = unknown;
 type MorphMeshSurfaceDisplayMode = "flat" | "wireframe" | "hidden";
@@ -67,12 +90,29 @@ export class MorphMesh extends THREE.Group {
     private _materialConfigDirty = true
     private _lastMaterialConfigKey = ""
     private _guiFolder: FolderApi | null = null
+    private _environmentGuiFolder: FolderApi | null = null
+    private _environmentSunGuiFolder: FolderApi | null = null
     private _surfaceLayoutGuiFolder: FolderApi | null = null
     private readonly _surfaceLayoutModeSyncers = new Set<() => void>()
+    private _syncEnvironmentGui: (() => void) | null = null
+    private _terrainTexturePreview: { refresh(): void; dispose(): void } | null = null
+    private readonly _environmentScatter = new MorphMeshEnvironmentScatter()
     private _lodDebug: MorphMeshLodDebug | null = null
     private readonly _surfaceFrustum = new THREE.Frustum()
     private readonly _surfaceProjectionView = new THREE.Matrix4()
     private readonly _surfaceWorldSphere = new THREE.Sphere()
+    private _environmentSun: THREE.DirectionalLight | null = null
+    private _environmentSunTarget: THREE.Object3D | null = null
+    private _environmentSunHelper: THREE.DirectionalLightHelper | null = null
+    private _environmentShadowHelper: THREE.CameraHelper | null = null
+    private _shadowRenderer: THREE.WebGLRenderer | null = null
+    private _shadowRendererState: { enabled: boolean; type: THREE.ShadowMapType } | null = null
+    private readonly _sunTargetWorld = new Vector3()
+    private readonly _sunPositionWorld = new Vector3()
+    private readonly _sunDirectionWorld = new Vector3()
+    private readonly _externalSunDirection = new Vector3()
+    private _hasExternalSunDirection = false
+    private _externalSunDayFactor = 1
     private readonly _surfaceLayoutRuntime = {
         mode: "Center / Outer",
         chunk_size: 0,
@@ -85,6 +125,7 @@ export class MorphMesh extends THREE.Group {
         enable: true,
         surface: normalizeMorphMeshSurfaceConfig(null),
         lod: createMorphMeshLodConfig(normalizeMorphMeshSurfaceConfig(null)),
+        environment: createMorphMeshEnvironmentConfig(),
         shaderMat: {
             dTime: -1,
             display: "flat" as MorphMeshSurfaceDisplayMode,
@@ -115,6 +156,7 @@ export class MorphMesh extends THREE.Group {
         this._normalizeSurfaceConfigInPlace();
         this._normalizeLodConfigInPlace();
         this._normalizeShaderConfigInPlace();
+        applyMorphMeshEnvironmentConfigInPlace(this.config.environment, this.config.environment);
         options.Set('morphMesh_config', this.config);
     }
 
@@ -158,6 +200,38 @@ export class MorphMesh extends THREE.Group {
     private _getSurfaceOpacity() {
         this._normalizeShaderConfigInPlace();
         return this.config.shaderMat.opacity;
+    }
+
+    private _isEnvironmentEnabled() {
+        return this.config.environment.enabled === true;
+    }
+
+    private _isTerrainHeightEnabled() {
+        return this._isEnvironmentEnabled() && this.config.environment.terrain.enabled === true;
+    }
+
+    private _isTerrainMaterialEnabled() {
+        return this._isEnvironmentEnabled()
+            && this.config.environment.material.source === "environment"
+            && this.config.environment.material.enabled === true;
+    }
+
+    private _isEnvironmentSunEnabled() {
+        return this._isEnvironmentEnabled() && this.config.environment.sun.enabled === true;
+    }
+
+    get environmentSunGuiFolder() {
+        return this._environmentSunGuiFolder;
+    }
+
+    get environmentGuiFolder() {
+        return this._environmentGuiFolder;
+    }
+
+    setCloudSunRuntime(direction: Vector3 | null | undefined, dayFactor = 1) {
+        this._hasExternalSunDirection = !!direction;
+        if (direction) this._externalSunDirection.copy(direction).normalize();
+        this._externalSunDayFactor = Math.max(0, Math.min(1, Number(dayFactor) || 0));
     }
 
     private _shouldBuildSurfaceMeshes() {
@@ -204,6 +278,11 @@ export class MorphMesh extends THREE.Group {
         }
         this._normalizeLodConfigInPlace(lodForMigration);
 
+        applyMorphMeshEnvironmentConfigInPlace(
+            this.config.environment,
+            storedConfig.environment ?? null,
+        );
+
         const nextShaderConfig = storedConfig.shaderMat ?? {};
         const speed = this.config.shaderMat.speed;
 
@@ -220,6 +299,7 @@ export class MorphMesh extends THREE.Group {
 
     constructor(worldField: WorldField | null = null) {
         super()
+        this.add(this._environmentScatter);
         this.worldField = worldField ?? new WorldField();
         // Сохраняем публичные ссылки для совместимости с текущим кодом.
         this.fieldOffset = this.worldField.fieldOffset;
@@ -388,6 +468,7 @@ export class MorphMesh extends THREE.Group {
             mesh.geometry?.dispose();
             const mat = mesh.material as ShaderMaterial;
             mat?.dispose();
+            (mesh.customDepthMaterial as ShaderMaterial | null)?.dispose?.();
         });
         this._surfaceDepthMeshes = [];
         this._surfaceDepthMaterials = [];
@@ -461,6 +542,12 @@ export class MorphMesh extends THREE.Group {
         sectorMesh.frustumCulled = true;
         sectorMesh.userData.morphLodBand = band;
         sectorMesh.userData.morphLodExperimental = experimental;
+        sectorMesh.customDepthMaterial = this._createSurfaceShadowMaterial(
+            geometry.normalStep.clone(),
+            fieldOffset,
+        );
+        sectorMesh.castShadow = false;
+        sectorMesh.receiveShadow = false;
 
         // Прозрачная цветная поверхность не пишет depth. Отдельный дешёвый
         // depth-only proxy использует ту же displaced vertex geometry/uniforms,
@@ -616,9 +703,11 @@ export class MorphMesh extends THREE.Group {
         const shader = this.config.shaderMat;
         const opacity = this._getSurfaceOpacity();
         const shared = this._ensureSharedFieldUniforms();
+        const terrainMaterialEnabled = this._isTerrainMaterialEnabled();
 
         const uniforms = {
             ...THREE.UniformsUtils.clone(THREE.ShaderLib.physical.uniforms),
+            ...(terrainMaterialEnabled ? createMorphMeshTerrainUniforms(this.config.environment) : {}),
             // Ссылки на общие IUniform-объекты (одни и те же для всех секторов).
             time: shared.time,
             amplitude: shared.amplitude,
@@ -634,7 +723,8 @@ export class MorphMesh extends THREE.Group {
             cameraPos: shared.cameraPos,
             // Per-sector uniforms.
             uMeshFieldOffset: { value: meshFieldOffset.clone() },
-            diffuse: { value: new Color(shader.diffuse) },
+            // Environment albedo не должен умножаться на legacy blue diffuse.
+            diffuse: { value: new Color(terrainMaterialEnabled ? 0xffffff : shader.diffuse) },
             roughness: { value: shader.roughness },
             metalness: { value: shader.metalness },
             cameraDens: { value: shader.cameraDens },
@@ -650,22 +740,10 @@ export class MorphMesh extends THREE.Group {
             uNormalSampleStep: { value: normalSampleStep },
         };
 
-        return new ShaderMaterial({
-            lights: true,
-            // Terrain смотрят сверху; FrontSide экономит растеризацию обратных граней.
-            side: shader.doubleSide !== false ? THREE.DoubleSide : THREE.FrontSide,
-            wireframe: this._getSurfaceDisplayMode() === "wireframe",
-            transparent: opacity < 1,
-            opacity,
-            depthWrite: opacity >= 1,
-            defines: {
-                STANDARD: '',
-                PHYSICAL: '',
-            },
-            uniforms,
-            vertexShader: monkeyPatch(THREE.ShaderChunk.meshphysical_vert, {
-                header: `
+        const vertexShader = monkeyPatch(THREE.ShaderChunk.meshphysical_vert, {
+            header: `
 uniform vec2 uNormalSampleStep;
+${terrainMaterialEnabled ? MORPH_TERRAIN_VERTEX_VARYINGS : ''}
 // adapted from http://tonfilm.blogspot.com/2007/01/calculate-normals-in-shader.html
 
 ${require('./../shaders/MorphMesh/noise.glsl')}
@@ -687,7 +765,7 @@ vec2 getSurfaceNormalStep() {
     return uNormalSampleStep;
 }
 `,
-                main: `
+            main: `
     vec2 normalStep = getSurfaceNormalStep();
     float centerHeight = displaceLight(position);
     float heightLeft = displaceLight(position - vec3(normalStep.x, 0.0, 0.0));
@@ -699,20 +777,48 @@ vec2 getSurfaceNormalStep() {
     vec3 displacedTangent = vec3(normalStep.x * 2.0, heightRight - heightLeft, 0.0);
     vec3 displacedBitangent = vec3(0.0, heightFront - heightBack, normalStep.y * 2.0);
     vec3 displacedNormal = normalize(cross(displacedBitangent, displacedTangent));
+    ${terrainMaterialEnabled ? MORPH_TERRAIN_VERTEX_ASSIGN : ''}
 `,
-                '#include <defaultnormal_vertex>': THREE.ShaderChunk.defaultnormal_vertex.replace(
-                    'vec3 transformedNormal = objectNormal;',
-                    `vec3 transformedNormal = displacedNormal;`
-                ),
-                '#include <displacementmap_vertex>': `
+            '#include <defaultnormal_vertex>': THREE.ShaderChunk.defaultnormal_vertex.replace(
+                'vec3 transformedNormal = objectNormal;',
+                `vec3 transformedNormal = displacedNormal;`
+            ),
+            '#include <displacementmap_vertex>': `
         transformed = displacedPosition;`,
-            }),
-            fragmentShader: THREE.ShaderChunk.meshphysical_frag,
         });
+        const fragmentShader = terrainMaterialEnabled
+            ? monkeyPatch(THREE.ShaderChunk.meshphysical_frag, {
+                header: MORPH_TERRAIN_FRAGMENT_HEADER,
+                '#include <map_fragment>': MORPH_TERRAIN_MAP_FRAGMENT,
+                '#include <roughnessmap_fragment>': MORPH_TERRAIN_ROUGHNESS_FRAGMENT,
+                '#include <normal_fragment_maps>': MORPH_TERRAIN_NORMAL_FRAGMENT,
+            })
+            : THREE.ShaderChunk.meshphysical_frag;
+
+        const material = new ShaderMaterial({
+            lights: true,
+            // Terrain смотрят сверху; FrontSide экономит растеризацию обратных граней.
+            side: shader.doubleSide !== false ? THREE.DoubleSide : THREE.FrontSide,
+            wireframe: this._getSurfaceDisplayMode() === "wireframe",
+            transparent: opacity < 1,
+            opacity,
+            depthWrite: opacity >= 1,
+            defines: {
+                STANDARD: '',
+                PHYSICAL: '',
+            },
+            uniforms,
+            vertexShader,
+            fragmentShader,
+        });
+        material.name = terrainMaterialEnabled
+            ? `MorphMeshSurfacePBR:${this.config.environment.material.theme}`
+            : "MorphMeshSurfaceLegacy";
+        return material;
     }
 
     private _createSurfaceDepthMaterial(source: ShaderMaterial) {
-        return new ShaderMaterial({
+        const material = new ShaderMaterial({
             uniforms: source.uniforms,
             defines: { ...(source.defines ?? {}) },
             vertexShader: source.vertexShader,
@@ -729,6 +835,55 @@ void main() {
             colorWrite: false,
             toneMapped: false,
         });
+        material.name = "MorphMeshSurfaceDepthProxy";
+        return material;
+    }
+
+    private _createSurfaceShadowMaterial(normalSampleStep: Vector2, meshFieldOffset: Vector2) {
+        const shared = this._ensureSharedFieldUniforms();
+        const uniforms = {
+            ...THREE.UniformsUtils.clone(THREE.ShaderLib.depth.uniforms),
+            time: shared.time,
+            amplitude: shared.amplitude,
+            frequency: shared.frequency,
+            speed: shared.speed,
+            uFieldOffset: shared.uFieldOffset,
+            uDPosMap_time: shared.uDPosMap_time,
+            uDpos: shared.uDpos,
+            uTexture_height: shared.uTexture_height,
+            uTexture_size: shared.uTexture_size,
+            uTexture_px: shared.uTexture_px,
+            uTexture_offset: shared.uTexture_offset,
+            uMeshFieldOffset: { value: meshFieldOffset.clone() },
+            uNormalSampleStep: { value: normalSampleStep },
+        };
+        const material = new ShaderMaterial({
+            uniforms,
+            defines: {
+                DEPTH_PACKING: THREE.RGBADepthPacking,
+            },
+            vertexShader: monkeyPatch(THREE.ShaderLib.depth.vertexShader, {
+                header: `
+${require('./../shaders/MorphMesh/noise.glsl')}
+${require('./../shaders/partials/perlin3d.glsl')}
+${require('./../shaders/partials/perlin4d.glsl')}
+${require('./../shaders/WorldField/field_core.glsl')}
+${require('./../shaders/MorphMesh/displace.glsl')}
+${require('./../shaders/MorphMesh/displace_text.glsl')}
+`,
+                main: `
+    float morphShadowHeight = getPosInMesh(position.xz);
+    vec3 morphShadowPosition = position + vec3(0.0, morphShadowHeight, 0.0);
+`,
+                '#include <begin_vertex>': 'vec3 transformed = morphShadowPosition;',
+            }),
+            fragmentShader: THREE.ShaderLib.depth.fragmentShader,
+            side: this.config.shaderMat.doubleSide !== false ? THREE.DoubleSide : THREE.FrontSide,
+            depthTest: true,
+            depthWrite: true,
+        });
+        material.name = "MorphMeshSurfaceShadowDepth";
+        return material;
     }
 
     private _setMeshesVisible(value: boolean) {
@@ -818,6 +973,8 @@ void main() {
 
     private _getMaterialConfigKey() {
         const shader = this.config.shaderMat;
+        const environment = this.config.environment;
+        const terrainMaterial = environment.material;
         return [
             this._getSurfaceDisplayMode(),
             this._getSurfaceOpacity().toFixed(6),
@@ -833,12 +990,32 @@ void main() {
             shader.uDistortionStrength.toFixed(6),
             shader.uDisplacementFrequency.toFixed(6),
             shader.uDisplacementStrength.toFixed(6),
+            this._isTerrainMaterialEnabled() ? "terrain" : "legacy",
+            environment.biome,
+            terrainMaterial.theme,
+            terrainMaterial.ground_tile.toFixed(6),
+            terrainMaterial.rock_tile.toFixed(6),
+            terrainMaterial.slope_start.toFixed(6),
+            terrainMaterial.slope_end.toFixed(6),
+            terrainMaterial.geology_scale.toFixed(6),
+            terrainMaterial.geology_strength.toFixed(6),
+            terrainMaterial.gravel_strength.toFixed(6),
+            terrainMaterial.normal_strength.toFixed(6),
         ].join("|");
     }
 
     private _applyShaderConfigToMaterials(force = false) {
         const nextKey = this._getMaterialConfigKey();
-        if (!force && !this._materialConfigDirty && this._lastMaterialConfigKey === nextKey) return;
+        if (!force && !this._materialConfigDirty && this._lastMaterialConfigKey === nextKey) {
+            // TextureLoader finishes asynchronously. Keep the cheap sampler
+            // readiness sync alive even when scalar material config is stable.
+            if (this._isTerrainMaterialEnabled()) {
+                this._forEachSurfaceMaterial(material => {
+                    updateMorphMeshTerrainUniforms(material.uniforms, this.config.environment);
+                });
+            }
+            return;
+        }
 
         const displayMode = this._getSurfaceDisplayMode();
         const opacity = this._getSurfaceOpacity();
@@ -870,7 +1047,7 @@ void main() {
 
             const uniforms = material.uniforms;
             if (uniforms.opacity) uniforms.opacity.value = opacity;
-            uniforms.diffuse.value.set(this.config.shaderMat.diffuse);
+            uniforms.diffuse.value.set(this._isTerrainMaterialEnabled() ? 0xffffff : this.config.shaderMat.diffuse);
             uniforms.roughness.value = this.config.shaderMat.roughness;
             if (uniforms.metalness) uniforms.metalness.value = this.config.shaderMat.metalness;
 
@@ -884,6 +1061,9 @@ void main() {
             uniforms.uDisplacementFrequency.value = this.config.shaderMat.uDisplacementFrequency;
             uniforms.uDisplacementStrength.value = this.config.shaderMat.uDisplacementStrength;
             uniforms.speed.value.copy(this.config.shaderMat.speed);
+            if (this._isTerrainMaterialEnabled()) {
+                updateMorphMeshTerrainUniforms(uniforms, this.config.environment);
+            }
         });
         this._surfaceDepthMaterials.forEach(material => {
             let needsUpdate = false;
@@ -1070,6 +1250,9 @@ void main() {
     }
 
     private _syncWorldFieldState(time = this.worldField.time) {
+        this.worldField.setTerrainConfig(
+            this._isTerrainHeightEnabled() ? this.config.environment.terrain : null,
+        );
         this.worldField.sync({
             amplitude: this.config.shaderMat.amplitude,
             frequency: this.config.shaderMat.frequency,
@@ -1080,16 +1263,143 @@ void main() {
         });
     }
 
+    private _ensureEnvironmentSun() {
+        if (this._environmentSun && this._environmentSunTarget) {
+            return this._environmentSun;
+        }
+        const target = new THREE.Object3D();
+        target.name = "MorphMeshEnvironmentSunTarget";
+        const light = new THREE.DirectionalLight(0xffffff, 1);
+        light.name = "MorphMeshEnvironmentSun";
+        light.target = target;
+        this.add(target);
+        this.add(light);
+        const lightHelper = new THREE.DirectionalLightHelper(light, 8, 0xffc45c);
+        lightHelper.name = "MorphMeshEnvironmentSunDirectionHelper";
+        const shadowHelper = new THREE.CameraHelper(light.shadow.camera);
+        shadowHelper.name = "MorphMeshEnvironmentSunShadowHelper";
+        lightHelper.visible = false;
+        shadowHelper.visible = false;
+        this.add(lightHelper, shadowHelper);
+        this._environmentSun = light;
+        this._environmentSunTarget = target;
+        this._environmentSunHelper = lightHelper;
+        this._environmentShadowHelper = shadowHelper;
+        return light;
+    }
+
+    private _restoreRendererShadowState() {
+        if (this._shadowRenderer && this._shadowRendererState) {
+            this._shadowRenderer.shadowMap.enabled = this._shadowRendererState.enabled;
+            this._shadowRenderer.shadowMap.type = this._shadowRendererState.type;
+        }
+        this._shadowRenderer = null;
+        this._shadowRendererState = null;
+    }
+
+    private _syncEnvironmentSun(renderer: THREE.WebGLRenderer | null, camera: Camera) {
+        const enabled = this._isEnvironmentSunEnabled();
+        if (!enabled) {
+            if (this._environmentSun) this._environmentSun.visible = false;
+            if (this._environmentSunHelper) this._environmentSunHelper.visible = false;
+            if (this._environmentShadowHelper) this._environmentShadowHelper.visible = false;
+            this._surfaceMeshes.forEach(mesh => {
+                mesh.castShadow = false;
+                mesh.receiveShadow = false;
+            });
+            this._restoreRendererShadowState();
+            return;
+        }
+
+        const light = this._ensureEnvironmentSun();
+        const sun = this.config.environment.sun;
+        const shadow = sun.shadows;
+        light.visible = true;
+        light.color.set(sun.color);
+        const usesCloudTimeline = sun.source === "cloud_timeline" && this._hasExternalSunDirection;
+        light.intensity = sun.intensity * (usesCloudTimeline ? this._externalSunDayFactor : 1);
+
+        if (usesCloudTimeline) {
+            this._sunDirectionWorld.copy(this._externalSunDirection);
+        } else {
+            const azimuth = THREE.MathUtils.degToRad(sun.azimuth);
+            const elevation = THREE.MathUtils.degToRad(sun.elevation);
+            this._sunDirectionWorld.set(
+                Math.cos(elevation) * Math.cos(azimuth),
+                Math.sin(elevation),
+                Math.cos(elevation) * Math.sin(azimuth),
+            ).normalize();
+        }
+
+        camera.getWorldPosition(this._sunTargetWorld);
+        if (shadow.enabled) {
+            const shadowTexel = Math.max(0.001, (shadow.radius * 2) / shadow.map_size);
+            this._sunTargetWorld.x = Math.round(this._sunTargetWorld.x / shadowTexel) * shadowTexel;
+            this._sunTargetWorld.z = Math.round(this._sunTargetWorld.z / shadowTexel) * shadowTexel;
+        }
+        this._sunTargetWorld.y = this.worldField.sampleHeightWorld(this._sunTargetWorld);
+        this._sunPositionWorld.copy(this._sunTargetWorld)
+            .addScaledVector(this._sunDirectionWorld, sun.distance);
+        this._environmentSunTarget!.position.copy(this.worldToLocal(this._sunTargetWorld.clone()));
+        light.position.copy(this.worldToLocal(this._sunPositionWorld.clone()));
+
+        light.castShadow = shadow.enabled;
+        this._surfaceMeshes.forEach(mesh => {
+            mesh.castShadow = shadow.enabled;
+            mesh.receiveShadow = shadow.enabled;
+        });
+        if (this._environmentSunHelper) {
+            this._environmentSunHelper.visible = sun.helpers;
+            this._environmentSunHelper.update();
+        }
+        if (this._environmentShadowHelper) {
+            this._environmentShadowHelper.visible = false;
+        }
+
+        if (!shadow.enabled || !renderer) {
+            this._restoreRendererShadowState();
+            return;
+        }
+        if (this._shadowRenderer !== renderer || !this._shadowRendererState) {
+            this._restoreRendererShadowState();
+            this._shadowRenderer = renderer;
+            this._shadowRendererState = {
+                enabled: renderer.shadowMap.enabled,
+                type: renderer.shadowMap.type,
+            };
+        }
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+        light.shadow.mapSize.set(shadow.map_size, shadow.map_size);
+        light.shadow.bias = shadow.bias;
+        light.shadow.normalBias = shadow.normal_bias;
+        const shadowCamera = light.shadow.camera;
+        shadowCamera.left = -shadow.radius;
+        shadowCamera.right = shadow.radius;
+        shadowCamera.top = shadow.radius;
+        shadowCamera.bottom = -shadow.radius;
+        shadowCamera.near = shadow.near;
+        shadowCamera.far = Math.max(shadow.near + 1, shadow.far);
+        shadowCamera.updateProjectionMatrix();
+        if (this._environmentShadowHelper) {
+            this._environmentShadowHelper.visible = sun.helpers && shadow.enabled;
+            this._environmentShadowHelper.update();
+        }
+    }
+
     tmpCameraPos = new Vector3()
 
     prepareFrameState(elapsed: number, hero: MorphMeshHeroLike, camera: Camera, renderer: THREE.WebGLRenderer = this._prevRenderer) {
         this._prevRenderer = renderer;
         const time = this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : elapsed;
         this._syncWorldFieldState(time);
+        this._syncEnvironmentSun(renderer, camera);
         if (!this.config.enable) {
             this._setMeshesVisible(false);
             this._lodDebug?.hide();
             this.worldField.disposeSurfaceTexture();
+            this._environmentScatter.update(elapsed, this.worldField, this.config.environment, false);
             return;
         }
 
@@ -1102,6 +1412,7 @@ void main() {
         }
         this._syncLodDebug();
         this.worldField.updateSurfaceTexture();
+        this._environmentScatter.update(elapsed, this.worldField, this.config.environment, true);
         if (this._surfaceMaterials.length > 0) {
             // Один бинд в общие uniform-объекты вместо цикла по ch_size² материалам.
             const shared = this._ensureSharedFieldUniforms();
@@ -1218,8 +1529,100 @@ void main() {
         (options.gui as any)?.refresh?.();
     }
 
+    private _applyEnvironmentConfig(rebuildMaterialVariant = false) {
+        applyMorphMeshEnvironmentConfigInPlace(this.config.environment, this.config.environment);
+        this._environmentScatter.invalidate();
+        if (rebuildMaterialVariant) {
+            this._disposeSurfaceMeshes();
+            // PBR textures не должны оставаться в GPU-кеше после выключения
+            // Environment или смены biome.
+            releaseMorphMeshTerrainTextures();
+            this._surfaceDirty = true;
+        }
+        this._materialConfigDirty = true;
+        if (this.config.enable) {
+            this.syncFieldState();
+            if (this._surfaceMaterials.length > 0) {
+                this._applyShaderConfigToMaterials(true);
+            }
+        } else {
+            this._syncWorldFieldState();
+        }
+        this.saveConfig();
+        this._syncEnvironmentGui?.();
+        (options.gui as any)?.refresh?.();
+    }
+
+    private _applyEnvironmentMasterChange() {
+        const material = this.config.environment.material;
+        material.source = this.config.environment.enabled ? "environment" : "legacy";
+        material.enabled = material.source === "environment";
+        if (material.enabled) {
+            this.config.shaderMat.display = "flat";
+            this.config.shaderMat.opacity = 1;
+        }
+        this._applyEnvironmentConfig(true);
+    }
+
+    private _applyMaterialSourceChange() {
+        const material = this.config.environment.material;
+        material.enabled = material.source === "environment";
+        if (material.enabled) {
+            this.config.environment.enabled = true;
+            this.config.shaderMat.display = "flat";
+            this.config.shaderMat.opacity = 1;
+        }
+        this._applyEnvironmentConfig(true);
+    }
+
+    private _applyBiomeChange() {
+        const environment = this.config.environment;
+        environment.material.theme = getDefaultMorphMeshTerrainTheme(environment.biome);
+        this._applyEnvironmentConfig(true);
+    }
+
+    private _applyEnvironmentPreset(preset: MorphMeshEnvironmentPreset) {
+        applyMorphMeshEnvironmentConfigInPlace(
+            this.config.environment,
+            createMorphMeshEnvironmentPreset(preset),
+        );
+        if (preset !== "legacy_off") {
+            // Preset review должен сразу показывать albedo, а не сохранённый
+            // wireframe/transparent режим предыдущей сессии.
+            this.config.shaderMat.display = "flat";
+            this.config.shaderMat.opacity = 1;
+        }
+        this._applyEnvironmentConfig(true);
+    }
+
     dispose() {
+        this._environmentScatter.dispose();
+        this.remove(this._environmentScatter);
+        this._terrainTexturePreview?.dispose();
+        this._terrainTexturePreview = null;
+        this._syncEnvironmentGui = null;
+        this._environmentSunGuiFolder = null;
+        this._environmentGuiFolder = null;
+        this._restoreRendererShadowState();
+        if (this._environmentSun) {
+            this._environmentSun.shadow.map?.dispose();
+            this.remove(this._environmentSun);
+        }
+        if (this._environmentSunTarget) this.remove(this._environmentSunTarget);
+        if (this._environmentSunHelper) {
+            this.remove(this._environmentSunHelper);
+            this._environmentSunHelper.dispose();
+        }
+        if (this._environmentShadowHelper) {
+            this.remove(this._environmentShadowHelper);
+            this._environmentShadowHelper.dispose();
+        }
+        this._environmentSun = null;
+        this._environmentSunTarget = null;
+        this._environmentSunHelper = null;
+        this._environmentShadowHelper = null;
         this._disposeSurfaceMeshes();
+        releaseMorphMeshTerrainTextures();
         this._lodDebug?.dispose();
         this._lodDebug = null;
     }
@@ -1328,24 +1731,50 @@ void main() {
             items: MORPH_MESH_ROOT_INFO,
         });
 
-        const displayFolder = folderWaver.addFolder({
-            title: "Display",
-            expanded: true,
-        });
-        displayFolder.addInput(this.config.shaderMat, 'display', {
-            label: "display",
+        // Часто используемые controls всегда находятся в первых строках.
+        folderWaver.addInput(this.config, "enable", { label: "MorphMesh enabled" })
+            .on("change", () => this.applyEnabledChange());
+        folderWaver.addInput(this.config.shaderMat, 'display', {
+            label: "display type",
             options: {
                 flat: "flat",
                 wireframe: "wireframe",
                 hidden: "hidden",
             },
         }).on('change', updateMaterialOnly);
-        displayFolder.addInput(this.config.shaderMat, 'opacity', { label: 'opacity', min: 0, max: 1, step: 0.01 }).on('change', updateMaterialOnly);
-        displayFolder.addInput(this.config.shaderMat, 'doubleSide', { label: 'double side' }).on('change', updateMaterialOnly);
-        addConfigDescriptionList({
-            folder: displayFolder,
-            expanded: false,
-            items: MORPH_MESH_DISPLAY_INFO,
+        folderWaver.addInput(this.config.shaderMat, 'opacity', { label: 'opacity', min: 0, max: 1, step: 0.01 }).on('change', updateMaterialOnly);
+        folderWaver.addInput(this.config.shaderMat, 'doubleSide', { label: 'double side' }).on('change', updateMaterialOnly);
+        folderWaver.addInput(this.config.environment.material, "source", {
+            label: "surface material",
+            options: { Legacy: "legacy", "Environment PBR": "environment" },
+        }).on("change", () => this._applyMaterialSourceChange());
+        folderWaver.addInput(this.config.environment, "biome", {
+            label: "biome",
+            options: { Temperate: "temperate", Desert: "desert" },
+        }).on("change", () => this._applyBiomeChange());
+        const allThemeOptions = {
+            ...getMorphMeshTerrainThemeOptions("temperate"),
+            ...getMorphMeshTerrainThemeOptions("desert"),
+        };
+        folderWaver.addInput(this.config.environment.material, "theme", {
+            label: "material theme",
+            options: allThemeOptions,
+        }).on("change", () => {
+            const environment = this.config.environment;
+            const definition = MORPH_MESH_TERRAIN_THEMES[environment.material.theme];
+            environment.biome = definition.biome;
+            environment.material.theme = normalizeMorphMeshTerrainTheme(
+                environment.material.theme,
+                environment.biome,
+            );
+            this._applyEnvironmentConfig(true);
+            this._terrainTexturePreview?.refresh();
+        });
+        folderWaver.addButton({ title: "Reset display" }).on("click", () => {
+            this.config.shaderMat.display = "flat";
+            this.config.shaderMat.opacity = 1;
+            this.config.shaderMat.doubleSide = true;
+            updateMaterialOnly();
         });
 
         const sizeFolder = this._surfaceLayoutGuiFolder = folderWaver.addFolder({
@@ -1355,8 +1784,15 @@ void main() {
         this.addSurfaceLayoutGui(sizeFolder);
 
         const materialFolder = folderWaver.addFolder({
-            title: "Material",
+            title: "Legacy material",
             expanded: false,
+        });
+        addConfigResetButton({
+            folder: materialFolder,
+            target: this.config.shaderMat as unknown as Record<string, any>,
+            getDefaults: () => ({ diffuse: "#1978d1", roughness: 0.5, metalness: 0.1 }),
+            onReset: updateMaterialOnly,
+            tooltip: "Reset legacy MorphMesh material",
         });
         materialFolder.addInput(this.config.shaderMat, 'diffuse', { label: 'color' }).on('change', updateMaterialOnly);
         materialFolder.addInput(this.config.shaderMat, 'roughness', { label: 'roughness', min: 0, max: 1 }).on('change', updateMaterialOnly);
@@ -1367,9 +1803,184 @@ void main() {
             items: MORPH_MESH_MATERIAL_INFO,
         });
 
+        const environmentFolder = this._environmentGuiFolder = folderWaver.addFolder({
+            title: "Environment (SeedThree)",
+            expanded: false,
+        });
+        addConfigResetButton({
+            folder: environmentFolder,
+            target: this.config.environment as unknown as Record<string, any>,
+            getDefaults: () => createMorphMeshEnvironmentConfig(),
+            onReset: () => this._applyEnvironmentConfig(true),
+            tooltip: "Reset MorphMesh environment",
+        });
+        environmentFolder.addInput(this.config.environment, "enabled", { label: "enable" })
+            .on("change", () => this._applyEnvironmentMasterChange());
+        const presetFolder = environmentFolder.addFolder({ title: "Presets", expanded: true });
+        presetFolder.addButton({ title: "Temperate balanced" })
+            .on("click", () => this._applyEnvironmentPreset("temperate_balanced"));
+        presetFolder.addButton({ title: "Desert balanced" })
+            .on("click", () => this._applyEnvironmentPreset("desert_balanced"));
+        presetFolder.addButton({ title: "Legacy / all off" })
+            .on("click", () => this._applyEnvironmentPreset("legacy_off"));
+
+        const terrainFolder = environmentFolder.addFolder({ title: "Terrain height", expanded: false });
+        const terrain = this.config.environment.terrain;
+        addConfigResetButton({
+            folder: terrainFolder,
+            target: terrain as unknown as Record<string, any>,
+            getDefaults: () => createMorphMeshEnvironmentConfig().terrain,
+            onReset: () => this._applyEnvironmentConfig(),
+            tooltip: "Reset layered terrain",
+        });
+        terrainFolder.addInput(terrain, "enabled", { label: "enable" }).on("change", () => this._applyEnvironmentConfig());
+        terrainFolder.addInput(terrain, "seed", { label: "seed", min: 1, max: 999999, step: 1 }).on("change", () => this._applyEnvironmentConfig());
+        terrainFolder.addInput(terrain, "blend", { label: "legacy / layered", min: 0, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        terrainFolder.addInput(terrain, "warp_scale", { label: "warp scale", min: 0.01, max: 4, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        terrainFolder.addInput(terrain, "warp_strength", { label: "warp strength", min: 0, max: 4, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        terrainFolder.addInput(terrain, "macro_scale", { label: "macro scale", min: 0.01, max: 4, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        terrainFolder.addInput(terrain, "macro_strength", { label: "macro strength", min: 0, max: 2, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        terrainFolder.addInput(terrain, "hills_scale", { label: "hills scale", min: 0.01, max: 8, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        terrainFolder.addInput(terrain, "hills_strength", { label: "hills strength", min: 0, max: 2, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        terrainFolder.addInput(terrain, "ridge_scale", { label: "ridge scale", min: 0.01, max: 8, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        terrainFolder.addInput(terrain, "ridge_strength", { label: "ridge strength", min: 0, max: 2, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        terrainFolder.addInput(terrain, "detail_scale", { label: "detail scale", min: 0.01, max: 16, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        terrainFolder.addInput(terrain, "detail_strength", { label: "detail strength", min: 0, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+
+        const terrainMaterialFolder = environmentFolder.addFolder({ title: "Terrain material", expanded: false });
+        const terrainMaterial = this.config.environment.material;
+        addConfigResetButton({
+            folder: terrainMaterialFolder,
+            target: terrainMaterial as unknown as Record<string, any>,
+            getDefaults: () => {
+                const defaults = createMorphMeshEnvironmentConfig().material;
+                return {
+                    ...defaults,
+                    source: terrainMaterial.source,
+                    enabled: terrainMaterial.enabled,
+                    theme: terrainMaterial.theme,
+                };
+            },
+            onReset: () => this._applyEnvironmentConfig(),
+            tooltip: "Reset terrain material tuning",
+        });
+        terrainMaterialFolder.addInput(terrainMaterial, "theme", {
+            label: "theme",
+            options: allThemeOptions,
+        }).on("change", () => {
+            const definition = MORPH_MESH_TERRAIN_THEMES[terrainMaterial.theme];
+            this.config.environment.biome = definition.biome;
+            this._applyEnvironmentConfig(true);
+            this._terrainTexturePreview?.refresh();
+        });
+        terrainMaterialFolder.addInput(terrainMaterial, "ground_tile", { label: "ground tile", min: 0.25, max: 64, step: 0.05 }).on("change", () => this._applyEnvironmentConfig());
+        terrainMaterialFolder.addInput(terrainMaterial, "rock_tile", { label: "rock tile", min: 0.25, max: 64, step: 0.05 }).on("change", () => this._applyEnvironmentConfig());
+        terrainMaterialFolder.addInput(terrainMaterial, "slope_start", { label: "slope start", min: 0, max: 1, step: 0.005 }).on("change", () => this._applyEnvironmentConfig());
+        terrainMaterialFolder.addInput(terrainMaterial, "slope_end", { label: "slope end", min: 0, max: 1, step: 0.005 }).on("change", () => this._applyEnvironmentConfig());
+        terrainMaterialFolder.addInput(terrainMaterial, "geology_scale", { label: "geology scale", min: 0.001, max: 1, step: 0.001 }).on("change", () => this._applyEnvironmentConfig());
+        terrainMaterialFolder.addInput(terrainMaterial, "geology_strength", { label: "geology mix", min: 0, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        terrainMaterialFolder.addInput(terrainMaterial, "gravel_strength", { label: "gravel mix", min: 0, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        terrainMaterialFolder.addInput(terrainMaterial, "normal_strength", { label: "normal strength", min: 0, max: 2, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        this._terrainTexturePreview = addMorphMeshTerrainTexturePreview(
+            terrainMaterialFolder,
+            () => this.config.environment.material.theme,
+        );
+
+        const scatterFolder = environmentFolder.addFolder({ title: "Surface objects (LOD)", expanded: false });
+        const scatter = this.config.environment.scatter;
+        addConfigResetButton({
+            folder: scatterFolder,
+            target: scatter as unknown as Record<string, any>,
+            getDefaults: () => createMorphMeshEnvironmentConfig().scatter,
+            onReset: () => this._applyEnvironmentConfig(),
+            tooltip: "Reset rocks, shrubs and ground-cover distribution",
+        });
+        scatterFolder.addInput(scatter, "enabled", { label: "enable surface objects" }).on("change", () => this._applyEnvironmentConfig());
+        scatterFolder.addInput(scatter, "seed", { label: "seed", min: 1, max: 999999, step: 1 }).on("change", () => this._applyEnvironmentConfig());
+        scatterFolder.addInput(scatter, "rocks", { label: "rocks" }).on("change", () => this._applyEnvironmentConfig());
+        scatterFolder.addInput(scatter, "scrub", { label: "desert shrubs" }).on("change", () => this._applyEnvironmentConfig());
+        scatterFolder.addInput(scatter, "ground_cover", { label: "temperate ground cover" }).on("change", () => this._applyEnvironmentConfig());
+        scatterFolder.addInput(scatter, "near_chunks", { label: "near radius chunks", min: 1, max: 31, step: 1 }).on("change", () => this._applyEnvironmentConfig());
+        scatterFolder.addInput(scatter, "mid_chunks", { label: "mid radius chunks", min: 1, max: 31, step: 1 }).on("change", () => this._applyEnvironmentConfig());
+        scatterFolder.addInput(scatter, "mid_density", { label: "mid density", min: 0, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        scatterFolder.addInput(scatter, "rock_per_chunk", { label: "rocks / chunk", min: 0, max: 32, step: 1 }).on("change", () => this._applyEnvironmentConfig());
+        scatterFolder.addInput(scatter, "scrub_per_chunk", { label: "shrubs / chunk", min: 0, max: 256, step: 1 }).on("change", () => this._applyEnvironmentConfig());
+        scatterFolder.addInput(scatter, "cover_per_chunk", { label: "cover / chunk", min: 0, max: 512, step: 1 }).on("change", () => this._applyEnvironmentConfig());
+        scatterFolder.addInput(scatter, "max_slope", { label: "max slope", min: 0, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        scatterFolder.addInput(scatter, "cast_shadows", { label: "cast shadows" }).on("change", () => this._applyEnvironmentConfig());
+
+        const windFolder = environmentFolder.addFolder({ title: "Wind sync", expanded: false });
+        const wind = this.config.environment.wind;
+        addConfigResetButton({
+            folder: windFolder,
+            target: wind as unknown as Record<string, any>,
+            getDefaults: () => createMorphMeshEnvironmentConfig().wind,
+            onReset: () => this._applyEnvironmentConfig(),
+            tooltip: "Reset environment wind",
+        });
+        windFolder.addInput(wind, "enabled", { label: "enable" }).on("change", () => this._applyEnvironmentConfig());
+        windFolder.addInput(wind, "sync_grass", { label: "sync grass" }).on("change", () => this._applyEnvironmentConfig());
+        windFolder.addInput(wind, "sync_clouds", { label: "sync clouds" }).on("change", () => this._applyEnvironmentConfig());
+        windFolder.addInput(wind, "direction", { label: "direction °", min: -180, max: 180, step: 1 }).on("change", () => this._applyEnvironmentConfig());
+        windFolder.addInput(wind, "speed", { label: "speed", min: 0, max: 4, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        windFolder.addInput(wind, "strength", { label: "grass strength", min: 0, max: 2, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        windFolder.addInput(wind, "wave_scale", { label: "grass wave", min: 0.02, max: 8, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        windFolder.addInput(wind, "cloud_speed_scale", { label: "cloud speed x", min: 0, max: 4, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+
+        const sunFolder = this._environmentSunGuiFolder = environmentFolder.addFolder({ title: "Sun", expanded: false });
+        const sun = this.config.environment.sun;
+        addConfigResetButton({
+            folder: sunFolder,
+            target: sun as unknown as Record<string, any>,
+            getDefaults: () => createMorphMeshEnvironmentConfig().sun,
+            onReset: () => this._applyEnvironmentConfig(),
+            tooltip: "Reset environment sun",
+        });
+        sunFolder.addInput(sun, "enabled", { label: "enable" }).on("change", () => this._applyEnvironmentConfig());
+        sunFolder.addInput(sun, "helpers", { label: "direction / shadow helpers" }).on("change", () => this._applyEnvironmentConfig());
+        sunFolder.addInput(sun, "source", {
+            label: "direction source",
+            options: { "Morph manual": "morph_manual", "Cloud timeline": "cloud_timeline" },
+        }).on("change", () => this._applyEnvironmentConfig());
+        sunFolder.addInput(sun, "sync_clouds", { label: "sync clouds" }).on("change", () => this._applyEnvironmentConfig());
+        sunFolder.addInput(sun, "azimuth", { label: "azimuth °", min: -180, max: 180, step: 1 }).on("change", () => this._applyEnvironmentConfig());
+        sunFolder.addInput(sun, "elevation", { label: "elevation °", min: -15, max: 89, step: 1 }).on("change", () => this._applyEnvironmentConfig());
+        sunFolder.addInput(sun, "color", { label: "color" }).on("change", () => this._applyEnvironmentConfig());
+        sunFolder.addInput(sun, "intensity", { label: "intensity", min: 0, max: 8, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        sunFolder.addInput(sun, "distance", { label: "distance", min: 10, max: 1000, step: 1 }).on("change", () => this._applyEnvironmentConfig());
+
+        const shadowFolder = sunFolder.addFolder({ title: "Shadows", expanded: false });
+        const shadows = sun.shadows;
+        addConfigResetButton({
+            folder: shadowFolder,
+            target: shadows as unknown as Record<string, any>,
+            getDefaults: () => createMorphMeshEnvironmentConfig().sun.shadows,
+            onReset: () => this._applyEnvironmentConfig(),
+            tooltip: "Reset sun shadows",
+        });
+        shadowFolder.addInput(shadows, "enabled", { label: "enable" }).on("change", () => this._applyEnvironmentConfig());
+        shadowFolder.addInput(shadows, "map_size", { label: "map size", options: { "512": 512, "1024": 1024, "2048": 2048, "4096": 4096 } }).on("change", () => this._applyEnvironmentConfig());
+        shadowFolder.addInput(shadows, "radius", { label: "radius", min: 4, max: 250, step: 1 }).on("change", () => this._applyEnvironmentConfig());
+        shadowFolder.addInput(shadows, "near", { label: "near", min: 0.01, max: 100, step: 0.1 }).on("change", () => this._applyEnvironmentConfig());
+        shadowFolder.addInput(shadows, "far", { label: "far", min: 10, max: 2000, step: 1 }).on("change", () => this._applyEnvironmentConfig());
+        shadowFolder.addInput(shadows, "bias", { label: "bias", min: -0.02, max: 0.02, step: 0.0001 }).on("change", () => this._applyEnvironmentConfig());
+        shadowFolder.addInput(shadows, "normal_bias", { label: "normal bias", min: 0, max: 2, step: 0.001 }).on("change", () => this._applyEnvironmentConfig());
+
         const worldFieldFolder = folderWaver.addFolder({
             title: "World field motion",
             expanded: false,
+        });
+        addConfigResetButton({
+            folder: worldFieldFolder,
+            target: this.config.shaderMat as unknown as Record<string, any>,
+            getDefaults: () => ({
+                dTime: -1,
+                amplitude: 0.4,
+                frequency: 0.5,
+                speed: new THREE.Vector2(0, 0.5),
+            }),
+            onReset: updateWorldRuntime,
+            tooltip: "Reset MorphMesh world motion",
         });
         worldFieldFolder.addInput(this.config.shaderMat, 'dTime', { step: 0.001, min: -1, max: 100, }).on('change', updateWorldRuntime);
         worldFieldFolder.addInput(this.config.shaderMat, 'amplitude', { label: 'amplitude', min: 0, max: 3 }).on('change', updateWorldRuntime);
@@ -1381,23 +1992,15 @@ void main() {
             items: MORPH_MESH_WORLD_FIELD_INFO,
         });
 
-        const shaderDetailFolder = folderWaver.addFolder({
-            title: "Shader detail",
-            expanded: false,
-        });
-        shaderDetailFolder.addInput(this.config.shaderMat, 'cameraDens', { label: 'camera_dens', min: 0, max: 5, step: 0.01 }).on('change', updateMaterialOnly);
-        shaderDetailFolder.addInput(this.config.shaderMat, 'cameraDensDepth', { label: 'dens_depth', min: 0, max: 5, step: 0.01 }).on('change', updateMaterialOnly);
-        shaderDetailFolder.addInput(this.config.shaderMat, 'cameraDensSize', { label: 'dens_size', min: 0, max: 5, step: 0.01 }).on('change', updateMaterialOnly);
-        shaderDetailFolder.addInput(this.config.shaderMat, 'cameraRad', { label: 'camera_rad', min: 0, max: 10, step: 0.01 }).on('change', updateMaterialOnly);
-        shaderDetailFolder.addInput(this.config.shaderMat, 'uDistortionFrequency', { label: 'dist_freq', min: 0, max: 8, step: 0.001 }).on('change', updateMaterialOnly);
-        shaderDetailFolder.addInput(this.config.shaderMat, 'uDistortionStrength', { label: 'dist_strength', min: 0, max: 5, step: 0.001 }).on('change', updateMaterialOnly);
-        shaderDetailFolder.addInput(this.config.shaderMat, 'uDisplacementFrequency', { label: 'disp_freq', min: 0, max: 8, step: 0.001 }).on('change', updateMaterialOnly);
-        shaderDetailFolder.addInput(this.config.shaderMat, 'uDisplacementStrength', { label: 'disp_strength', min: 0, max: 5, step: 0.001 }).on('change', updateMaterialOnly);
-        addConfigDescriptionList({
-            folder: shaderDetailFolder,
-            expanded: false,
-            items: MORPH_MESH_SHADER_DETAIL_INFO,
-        });
+        // Shader detail был legacy-интерфейсом неиспользуемых/dead веток.
+        // Поля остаются в config для совместимости старых save, но из GUI скрыты.
+        this._syncEnvironmentGui = () => {
+            const pbr = this._isTerrainMaterialEnabled();
+            (materialFolder as any).disabled = pbr;
+            (terrainMaterialFolder as any).disabled = !pbr;
+            this._terrainTexturePreview?.refresh();
+        };
+        this._syncEnvironmentGui();
         return folderWaver;
     }
 }

@@ -1,0 +1,7 @@
+Asset: Sunset Forest HDRI
+Source: https://polyhaven.com/a/sunset_forest
+Downloaded: https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/sunset_forest_1k.hdr
+License: CC0 / Public Domain
+License info: https://polyhaven.com/license
+
+This file is used as an alternate high-contrast static reflection environment for the SunFly kingfisher materials.

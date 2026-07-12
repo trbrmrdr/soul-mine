@@ -27,6 +27,8 @@
 ## Основные документы
 
 - `CHUNK_SYSTEM.md` - текущая chunk-архитектура мира и surface texture.
+- `Components/MorphMesh/MORPH_ENVIRONMENT.md` - opt-in окружение MorphMesh: рельеф, материал, ветер, солнце и лицензия SeedThree.
+- `DEBUG_MAP_DOCK.md` - единый стек/вкладки карт в левом нижнем углу; новые карты не создают собственные перекрывающиеся overlay.
 - `MOVEMENT_RULES.md` - главный контракт движения пространства, героя и слоёв среды.
 - `PHYSICS_FIELD_ARCHITECTURE.md` - поле, near-field response, debug/render поля.
 - `PHYSICS_FIELD_TASKS.md` - живой чеклист physics/debug задач.

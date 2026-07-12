@@ -39,6 +39,11 @@ export class CornFlightInputController {
     private readonly _lastTapPosition = new THREE.Vector2();
     private _jumpRequested = false;
     private _orbitToggleRequested = false;
+    private _aimHeld = false;
+    private _aimLatched = false;
+    private _spaceHeld = false;
+    private _shiftHeld = false;
+    private _lastSpaceTapAt = -Infinity;
 
     constructor(
         private readonly _root: HTMLElement,
@@ -111,6 +116,7 @@ export class CornFlightInputController {
     consumeJump() {
         const requested = this._jumpRequested;
         this._jumpRequested = false;
+        if (requested && this._config.flightMode === "chase") this._aimLatched = false;
         return requested;
     }
 
@@ -126,6 +132,19 @@ export class CornFlightInputController {
 
     requestOrbitToggle() {
         this._orbitToggleRequested = true;
+    }
+
+    requestAimToggle() {
+        this._aimLatched = !this._aimLatched;
+    }
+
+    isTrajectoryPreviewActive() {
+        return this._config.flightMode === "chase" && (this._aimHeld || this._aimLatched);
+    }
+
+    getChaseVerticalInput() {
+        if (this._blocked || this._config.flightMode !== "chase") return 0;
+        return (this._spaceHeld ? 1 : 0) - (this._shiftHeld ? 1 : 0);
     }
 
     dispose() {
@@ -219,21 +238,50 @@ export class CornFlightInputController {
         const target = event.target as HTMLElement | null;
         if (target?.matches("input, textarea, select") || target?.isContentEditable) return;
         if (this._blocked) return;
+        const chaseMode = this._config.flightMode === "chase";
         const ownsFlightKey = this._source === "keyboard" && FLIGHT_KEYS.has(event.code);
-        if (ownsFlightKey || event.code === "Space" || event.code === "KeyZ") {
+        const ownsChaseKey = chaseMode && ["Space", "ShiftLeft", "ShiftRight", "KeyQ"].includes(event.code);
+        if (ownsFlightKey || ownsChaseKey || event.code === "Space" || event.code === "KeyZ") {
             event.preventDefault();
             event.stopImmediatePropagation();
         }
         if (event.repeat) return;
-        if (event.code === "Space") this._jumpRequested = true;
-        if (event.code === "KeyZ") this._orbitToggleRequested = true;
+        if (chaseMode) {
+            if (event.code === "KeyQ") this._aimHeld = true;
+            if (event.code === "Space") {
+                this._spaceHeld = true;
+                const now = performance.now();
+                if (
+                    this.isTrajectoryPreviewActive()
+                    && now - this._lastSpaceTapAt <= this._config.input.doubleTapDelay
+                ) {
+                    this._jumpRequested = true;
+                    this._lastSpaceTapAt = -Infinity;
+                } else {
+                    this._lastSpaceTapAt = now;
+                }
+            }
+            if (event.code === "ShiftLeft" || event.code === "ShiftRight") this._shiftHeld = true;
+        } else {
+            if (event.code === "Space") this._jumpRequested = true;
+            if (event.code === "KeyZ") this._orbitToggleRequested = true;
+        }
         if (ownsFlightKey) {
             this._keys.add(event.code);
         }
     };
 
     private _onKeyUp = (event: KeyboardEvent) => {
-        if (this._blocked || this._source !== "keyboard" || !FLIGHT_KEYS.has(event.code)) return;
+        if (this._blocked) return;
+        const chaseMode = this._config.flightMode === "chase";
+        if (chaseMode && ["Space", "ShiftLeft", "ShiftRight", "KeyQ"].includes(event.code)) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (event.code === "KeyQ") this._aimHeld = false;
+            if (event.code === "Space") this._spaceHeld = false;
+            if (event.code === "ShiftLeft" || event.code === "ShiftRight") this._shiftHeld = false;
+        }
+        if (this._source !== "keyboard" || !FLIGHT_KEYS.has(event.code)) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         this._keys.delete(event.code);
@@ -253,5 +301,10 @@ export class CornFlightInputController {
         this._gesture = null;
         this._jumpRequested = false;
         this._orbitToggleRequested = false;
+        this._aimHeld = false;
+        this._aimLatched = false;
+        this._spaceHeld = false;
+        this._shiftHeld = false;
+        this._lastSpaceTapAt = -Infinity;
     };
 }

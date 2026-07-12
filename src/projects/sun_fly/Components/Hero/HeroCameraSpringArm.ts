@@ -404,7 +404,8 @@ export class HeroCameraSpringArm {
 
     // Camera lag свободного spring arm через smoothDamp. В PULL_IN collision
     // применяется после этого метода; Legacy может передавать сюда safe target.
-    applyFinalCameraFlow(posPhys: Vector3 | null, target: Vector3, followTime: number, delta: number): Vector3 {
+    // maxLag > 0 ограничивает отставание от цели (Unreal max lag distance).
+    applyFinalCameraFlow(posPhys: Vector3 | null, target: Vector3, followTime: number, delta: number, maxLag = 0): Vector3 {
         if (!posPhys) {
             const created = target.clone();
             this.finalCameraVelocity.set(0, 0, 0);
@@ -427,6 +428,12 @@ export class HeroCameraSpringArm {
         }
 
         smoothDampVector3(posPhys, target, this.finalCameraVelocity, followTime, delta, Infinity, true);
+        if (maxLag > 0.000001) {
+            const lagDist = posPhys.distanceTo(target);
+            if (lagDist > maxLag) {
+                posPhys.lerp(target, 1 - maxLag / lagDist);
+            }
+        }
         this._settleFinalCameraFlow(posPhys, target, targetStep);
         this._lastFinalCameraTarget.copy(target);
         this._hasLastFinalCameraTarget = true;

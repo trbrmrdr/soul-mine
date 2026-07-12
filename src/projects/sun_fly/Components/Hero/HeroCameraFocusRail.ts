@@ -115,6 +115,10 @@ export class HeroCameraFocusRail {
         rider_hard_k: 0,
         rider_hard_correction: 0,
         rider_controlled_k: 0,
+        aim_lag: 0,
+        resolved_vy: 0,
+        intent_applied_k: 0,
+        surface_constrained: 0,
     };
 
     private readonly _rawCameraFocus = new Vector3();
@@ -160,6 +164,11 @@ export class HeroCameraFocusRail {
     private _focusAutoDeadzoneY = 0;
     private _focusStableGapY = 0;
     private _hasVisualCameraFocus = false;
+    // Aim Composer: собственное состояние точки взгляда (rider-путь).
+    private readonly _aimTarget = new Vector3();
+    private readonly _aimAnticipation = new Vector3();
+    private _hasAimFocus = false;
+    private _aimLagDist = 0;
 
     constructor(
         private readonly conf: HeroCameraConfig,
@@ -213,6 +222,8 @@ export class HeroCameraFocusRail {
         this._prevFocusDebugVisual.copy(cameraFocus);
         this._prevFocusDebugLook.copy(cameraFocus);
         this._hasPrevFocusDebug = false;
+        this._hasAimFocus = false;
+        this._aimLagDist = 0;
     }
 
     update(
@@ -222,6 +233,10 @@ export class HeroCameraFocusRail {
         delta: number,
     ) {
         const rawFocus = this._rawCameraFocus.copy(heroFocus).add(this.conf.focus_offset);
+        if (motionState?.teleported === true) {
+            // Телепорт сокета — смена координат: цепочка снапается целиком.
+            this.snapTo(rawFocus);
+        }
         const selfY = motionState?.selfVelocity.y ?? 0;
         const worldY = motionState?.worldVelocity.y ?? 0;
         const rawTotalY = motionState?.totalVelocity.y ?? (selfY + worldY);
@@ -261,7 +276,11 @@ export class HeroCameraFocusRail {
             this._resetRiderDebug();
         }
 
-        this._buildLookAtFocus(reactionY, delta);
+        this._buildLookAtFocus(reactionY, delta, motionState);
+        this.debug.aim_lag = Number(this._aimLagDist.toFixed(4));
+        this.debug.resolved_vy = Number((motionState?.resolvedVelocity.y ?? 0).toFixed(4));
+        this.debug.intent_applied_k = Number((motionState?.intentAppliedK ?? 1).toFixed(4));
+        this.debug.surface_constrained = motionState?.surfaceConstrained === true ? 1 : 0;
         this._updateFocusDebug(rawFocus, anchorFocus, this._visualCameraFocus, this._lookAtCameraFocus, selfY, worldY, reactionY, rawTotalY, yFollowTime, groundK, delta);
         return this._visualCameraFocus;
     }
@@ -962,17 +981,71 @@ export class HeroCameraFocusRail {
         return 1 - MathUtils.clamp(height / groundH, 0, 1);
     }
 
-    private _buildLookAtFocus(totalY: number, delta: number) {
-        this._lookAtCameraFocus.copy(this._visualCameraFocus);
+    private _buildLookAtFocus(
+        totalY: number,
+        delta: number,
+        motionState: HeroCameraMotionState | null,
+    ) {
         if (!this.conf.focus.enable) {
+            this._lookAtCameraFocus.copy(this._visualCameraFocus);
             this._focusMotionK = 0;
             this._focusMotionInputY = 0;
             this._focusMotionHoldT = 0;
             this._focusLookYOffset = 0;
+            this._hasAimFocus = false;
+            this._aimLagDist = 0;
             return;
         }
         this._updateFocusVerticalReaction(totalY, delta);
-        this._lookAtCameraFocus.y += this._focusLookYOffset;
+        if (this.conf.rider_anchor.enable !== true) {
+            // Legacy-путь без изменений: lookAt = visualFocus + Y-реакция.
+            this._lookAtCameraFocus.copy(this._visualCameraFocus);
+            this._lookAtCameraFocus.y += this._focusLookYOffset;
+            this._hasAimFocus = false;
+            this._aimLagDist = 0;
+            return;
+        }
+
+        // Aim Composer (rider-путь): взгляд держит raw socket — саму птицу —
+        // со своим per-axis damping, независимо от body-anchor. Anticipation
+        // подмешивает только ПРИМЕНЁННЫЙ интент: intentAppliedK гейтит
+        // заблокированный поверхностью Ctrl.
+        const aim = this.conf.aim;
+        const target = this._aimTarget.copy(this._rawCameraFocus);
+        target.y += this._focusLookYOffset;
+        const anticipationK = Math.max(0, aim.anticipation_k)
+            * MathUtils.clamp(motionState?.intentAppliedK ?? 0, 0, 1);
+        if (anticipationK > 0.000001 && motionState) {
+            this._aimAnticipation.copy(motionState.intentVelocity).multiplyScalar(anticipationK);
+            const maxLen = Math.max(0, aim.anticipation_max);
+            if (maxLen > 0 && this._aimAnticipation.lengthSq() > maxLen * maxLen) {
+                this._aimAnticipation.setLength(maxLen);
+            }
+            target.add(this._aimAnticipation);
+        }
+
+        if (!this._hasAimFocus) {
+            this._lookAtCameraFocus.copy(target);
+            this._hasAimFocus = true;
+            this._aimLagDist = 0;
+            return;
+        }
+
+        const blendXZ = this._aimExpBlend(delta, aim.damping_t);
+        const blendY = this._aimExpBlend(delta, aim.damping_y_t);
+        this._lookAtCameraFocus.x += (target.x - this._lookAtCameraFocus.x) * blendXZ;
+        this._lookAtCameraFocus.z += (target.z - this._lookAtCameraFocus.z) * blendXZ;
+        this._lookAtCameraFocus.y += (target.y - this._lookAtCameraFocus.y) * blendY;
+        this._aimLagDist = this._lookAtCameraFocus.distanceTo(target);
+    }
+
+    private _aimExpBlend(delta: number, t: number) {
+        if (t <= 0.000001) return 1;
+        return MathUtils.clamp(1 - Math.exp(-Math.max(0, delta) / Math.max(0.001, t)), 0, 1);
+    }
+
+    get aimLagDist() {
+        return this._aimLagDist;
     }
 
     private _updateFocusVerticalReaction(totalY: number, delta: number) {

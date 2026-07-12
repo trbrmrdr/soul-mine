@@ -1,5 +1,6 @@
 import { Vector2 } from "three";
 import { heightValueStatic } from "../MorphMesh/heightField";
+import type { MorphMeshTerrainHeightConfig } from "../MorphMesh/MorphMeshEnvironmentConfig";
 import { WorldFieldChunk } from "./WorldFieldChunk";
 import { windowModeToSize } from "../../config";
 
@@ -70,7 +71,14 @@ export class WorldFieldGenerator {
         };
     }
 
-    buildChunk(chunkX: number, chunkZ: number, amplitude: number, frequency: number, config: WorldChunkConfig) {
+    buildChunk(
+        chunkX: number,
+        chunkZ: number,
+        amplitude: number,
+        frequency: number,
+        config: WorldChunkConfig,
+        terrain: MorphMeshTerrainHeightConfig | null = null,
+    ) {
         const size = Math.max(1, Number(config.chunkSize) || 1);
         const resolution = Math.max(2, Math.floor(Number(config.chunkResolution) || 2));
         const px = size / resolution;
@@ -83,7 +91,7 @@ export class WorldFieldGenerator {
             const fieldZ = centerZ - half + iz * px;
             for (let ix = 0; ix <= resolution; ix++) {
                 const fieldX = centerX - half + ix * px;
-                heights[iz * (resolution + 1) + ix] = heightValueStatic(fieldX, fieldZ, amplitude, frequency);
+                heights[iz * (resolution + 1) + ix] = heightValueStatic(fieldX, fieldZ, amplitude, frequency, terrain);
             }
         }
 

@@ -7,6 +7,20 @@ export const PROJECT_INFO: ConfigDescriptionItem[] = [
     { name: "↺", desc: "Сбрасывает только текущую группу. Кнопка в заголовке всего Pane возвращает проект к штатным значениям." },
 ];
 
+export const FLIGHT_MODES_INFO: ConfigDescriptionItem[] = [
+    { name: "Arcade Surface", desc: "Сохраняет существующий боковой режим The Aviator с локальным движением самолёта и Space-перелётом." },
+    { name: "Chase Prototype", desc: "Включает камеру сзади, инерционное движение по сфере, управление высотой и прицеливание маршрута через Q." },
+    { name: "изоляция", desc: "Переключение меняет только controller и camera rig; планеты, генератор, palette и TransferRoutePlan остаются общими." },
+];
+
+export const CHASE_MODE_INFO: ConfigDescriptionItem[] = [
+    { name: "W / S", desc: "W накапливает скорость до max speed, S тормозит до min speed; без ввода текущая инерция сохраняется." },
+    { name: "A / D", desc: "Поворачивает касательную движения вокруг локальной нормали планеты, позволяя лететь по всей сфере." },
+    { name: "Space / Shift", desc: "Управляет высотой внутри min/max altitude; высота и вертикальная скорость сглаживаются climb response." },
+    { name: "Q + double Space", desc: "Q показывает прогноз маршрута, двойной Space запускает перелёт по построенному spline." },
+    { name: "camera", desc: "Chase rig следует сзади по forward/up персонажа и не использует OrbitControls во время игры." },
+];
+
 export const CLASSIC_PROJECT_INFO: ConfigDescriptionItem[] = [
     { name: "Classic · как было", desc: "Эталонная вариация по The Aviator: цилиндрическое море, кольцо облаков, исходная камера и плоская орбита бонусов." },
     { name: "Изоляция", desc: "Classic использует отдельный storage-конфиг. Настройки Planetary не меняют море, небо и раскладку Classic." },
@@ -83,11 +97,27 @@ export const NEXT_PLANET_INFO: ConfigDescriptionItem[] = [
 export const TRANSFER_INFO: ConfigDescriptionItem[] = [
     { name: "distance", desc: "Расстояние между центрами планет; перед каждым перелётом target размещается на этой дистанции." },
     { name: "duration", desc: "Полное время кинематографического перелёта takeoff → cruise → approach → landing." },
-    { name: "arc height / lateral", desc: "Две согласованные cubic Bezier строятся через вершину маршрута: первая касательная точно равна движению самолёта, последняя — игровой орбите новой планеты." },
-    { name: "endpoint / mid handle", desc: "Доли длины маршрута для граничных и центральных control handles; меняют форму spline без нарушения касательных на планетах." },
     { name: "departure / arrival speed", desc: "Множители граничных скоростей Hermite motion profile; самолёт не останавливается перед переключением на локальную орбиту." },
     { name: "palette 50/50", desc: "Цветовая схема смешивается по пройденной длине маршрута: currentWeight=1-t, nextWeight=t, поэтому в середине пути веса ровно равны." },
     { name: "без телепорта", desc: "В конце маршрута world-transform самолёта сохраняется, а игровая frame принимает ориентацию точки входа." },
+];
+
+export const TRANSFER_ROUTE_INFO: ConfigDescriptionItem[] = [
+    { name: "departure arc", desc: "Угол продолжения текущего движения вокруг первой сферы; маршрут сначала скользит над планетой и только затем выходит в межпланетный участок." },
+    { name: "departure lift", desc: "Дополнительная высота точки схода над поверхностью первой планеты, набираемая плавно вдоль departure arc." },
+    { name: "arrival arc", desc: "Угол огибающей второй планеты от зоны захвата до игровой точки посадки с сохранением конечной касательной." },
+    { name: "arrival clearance", desc: "Высота начала посадочной дуги над поверхностью второй планеты." },
+    { name: "arc height / lateral", desc: "Смещение центральной точки bridge-участка относительно связанных departure/arrival arcs." },
+    { name: "endpoint / mid handle", desc: "Длины Bézier-handles мостового участка; общие касательные на стыках с планетарными дугами сохраняются автоматически." },
+];
+
+export const TRANSFER_CAMERA_PATH_INFO: ConfigDescriptionItem[] = [
+    { name: "linked path", desc: "Камера генерируется из выборок airplane route, поэтому перестраивается вместе с дугами вылета, моста и посадки." },
+    { name: "min / max distance", desc: "Ограничивает расстояние camera path от самолёта; overview не может бесконтрольно уйти от маршрута." },
+    { name: "overview start / end", desc: "Диапазон маршрута, в котором камера переходит от follow framing к общему кадру двух планет и обратно." },
+    { name: "plane framing", desc: "Вес самолёта в точке взгляда общего кадра: 0 держит центр между планетами, 1 полностью следует за самолётом." },
+    { name: "path tension", desc: "Натяжение Catmull-Rom camera path между связанными с самолётом опорными позициями." },
+    { name: "fit padding", desc: "Запас вокруг bounding-сфер планет при расчёте общего кадра; итог всё равно ограничивается max distance." },
 ];
 
 export const INPUT_INFO: ConfigDescriptionItem[] = [

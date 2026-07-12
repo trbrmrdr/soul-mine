@@ -4,15 +4,16 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls";
 import options from "../../options";
 import { MorphMesh } from "../../Components/MorphMesh/MorphMesh";
 import { WorldField } from "../../Components/WorldField/WorldField";
+import { SkyBox } from "../../Components/SkyBox";
+import { createSkyBoxConfigDefaults } from "../../Components/SkyBoxConfig";
 import { addConfigDebugToggle, addConfigDescriptionList, addConfigResetButton, addCustomBezierControl, addLabeledSectionBlade } from "../../../../base/tweakpane/TweakpaneTools";
 import { SkyBoxLabProbe, SkyBoxLabProbeConfig, SkyBoxLabProbeState, createSkyBoxLabProbeDefaults } from "./SkyBoxLabProbe";
-import { SkyBoxLabSkyBox } from "./SkyBoxLabSkyBox";
 import { SKY_BOX_LAB_INFO, SKY_BOX_PROBE_DEBUG_LEGEND, SKY_BOX_PROBE_INFO, SKY_BOX_PROBE_MONITORS } from "./SkyBoxLabGuiMeta";
 import { LabRuntimeFooter } from "../LabRuntimeFooter";
 
 const LAB_STORAGE_KEY = "Sun-Flye-SkyBoxLab";
 const LAB_VERSION = "skybox lab 0.1";
-const LAB_DEFAULTS_VERSION = "persist-debug-0.5";
+const LAB_DEFAULTS_VERSION = "star-volume-0.6";
 const PROBE_CONFIG_KEY = "sky_box_lab_probe_config";
 const PROBE_STATE_KEY = "sky_box_lab_probe_state";
 const VIEW_STATE_KEY = "sky_box_lab_view_state";
@@ -45,7 +46,7 @@ export class SkyBoxLabApp {
     private readonly _controls: OrbitControls;
     private readonly _worldField: WorldField;
     private readonly _morphMesh: MorphMesh;
-    private readonly _skyBox: SkyBoxLabSkyBox;
+    private readonly _skyBox: SkyBox;
     private readonly _probe: SkyBoxLabProbe;
     private readonly _grid = new THREE.GridHelper(120, 24, 0x27485f, 0x172536);
     private readonly _runtimeConfig: LabRuntimeConfig;
@@ -95,7 +96,7 @@ export class SkyBoxLabApp {
         this._morphMesh.position.y = -0.42;
         this._scene.add(this._morphMesh);
 
-        this._skyBox = new SkyBoxLabSkyBox();
+        this._skyBox = new SkyBox({ defaultType: "star_volume" });
         this._scene.add(this._skyBox);
 
         this._probe = new SkyBoxLabProbe(this._readProbeConfig(), this._readProbeState());
@@ -234,42 +235,7 @@ export class SkyBoxLabApp {
         }
 
         if (!options.Get("sky_box_config", null)) {
-            options.Set("sky_box_config", {
-                sky: {
-                    enabled: true,
-                    glow: 1.55,
-                    count: 740,
-                    countRange: { min: 420, max: 1100 },
-                    saturation: 1.08,
-                    speed: 1.0,
-                    flowSpeed: 1.35,
-                    length: 1.15,
-                    width: 1.05,
-                    angle: 90,
-                    followHero: true,
-                    directionStrength: 1.0,
-                    followGlowDelta: 0.7,
-                    followSpeedDelta: 0.95,
-                    motionScale: 0.65,
-                    motionThreshold: 0.02,
-                    motionRange: 1.2,
-                    motionSpeedFrom: 0.08,
-                    motionSpeedTo: 2.2,
-                    motionSpeedRange: { min: 0.08, max: 2.2 },
-                    motionRiseTime: 1.05,
-                    motionFallTime: 0.72,
-                    motionTimeRange: { min: 0.72, max: 1.05 },
-                    motionCurve: [0.42, 0.0, 0.58, 1.0],
-                    motionCurvePreset: "ease_in_out",
-                    directionFollowTime: 0.85,
-                    directionCurve: [0.42, 0.0, 0.58, 1.0],
-                    directionCurvePreset: "ease_in_out",
-                    rgbSpread: 1.45,
-                    rgbSpreadRange: { min: 0.0, max: 1.45 },
-                    idleFlow: 0.0,
-                    debugMode: 0,
-                },
-            });
+            options.Set("sky_box_config", createSkyBoxConfigDefaults("star_volume"));
         }
 
         if (!options.Get(PROBE_CONFIG_KEY, null)) {

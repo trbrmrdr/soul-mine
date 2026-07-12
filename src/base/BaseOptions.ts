@@ -13,6 +13,8 @@ import {
 } from "./tweakpane/TweakpaneTools";
 import ProjectSettingsManager, { type ProjectSettingsHost } from "./settings/ProjectSettingsManager";
 
+import "./tweakpane/TweakpaneTheme.scss";
+
 declare const __SOULMINE_BUILD_STAMP__: string;
 
 export default class BaseOptions {
@@ -84,6 +86,9 @@ export default class BaseOptions {
             followActor: true,
             captureInput: true,
             speed: 10,
+            boost: 1,
+            focusOnEnable: false,
+            verticalAxis: "world",
         },
 
         debugDraw: {
@@ -259,6 +264,11 @@ export default class BaseOptions {
         developmentCamera.followActor = developmentCamera.followActor !== false;
         developmentCamera.captureInput = developmentCamera.captureInput !== false;
         developmentCamera.speed = Math.max(0.01, Number(developmentCamera.speed) || Number(base.speed) || 10);
+        developmentCamera.boost = Math.max(1, Number(developmentCamera.boost) || 1);
+        developmentCamera.focusOnEnable = developmentCamera.focusOnEnable === true;
+        developmentCamera.verticalAxis = ["world", "cameraUp", "actorUp"].includes(developmentCamera.verticalAxis)
+            ? developmentCamera.verticalAxis
+            : "world";
         base.speed = developmentCamera.speed;
 
         if (!base.renderQuality || typeof base.renderQuality !== "object") {

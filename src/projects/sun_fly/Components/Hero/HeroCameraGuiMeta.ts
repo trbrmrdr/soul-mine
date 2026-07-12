@@ -118,6 +118,25 @@ export const HERO_CAMERA_RIDER_ANCHOR_INFO: ConfigDescriptionItem[] = [
         name: "rider_mode",
         desc: "Монитор: 0 rest/frozen (в зоне или collision), 1 controlled, 2 external. В debug-отрисовке режим кодируется цветом anchor: зелёный/жёлтый/голубой.",
     },
+    {
+        name: "damping_t / max_lag (Body)",
+        desc: "Body Follower: позиционный damping камеры ЗА anchor (0 = жёсткая привязка, прежнее followTime=0) и предел отставания от цели (Unreal max lag distance, 0 = без лимита).",
+    },
+];
+
+export const HERO_CAMERA_AIM_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "damping_t / damping_y_t",
+        desc: "Aim Composer: взгляд держит raw socket (саму птицу) со своим per-axis сглаживанием, независимо от body-anchor. Держите aim-тайминги ≤ body damping_t: взгляд быстрее позиции.",
+    },
+    {
+        name: "anticipation_k / anticipation_max",
+        desc: "Упреждение по намерению: вклад = intentVelocity × k × intentAppliedK, длина ≤ max. При заблокированном поверхностью Ctrl intentAppliedK=0 — упреждение честно отключается.",
+    },
+    {
+        name: "aim_lag / resolved_vy / surf_constr",
+        desc: "Мониторы контракта: отставание взгляда от цели, фактическая вертикальная скорость сокета и флаг «спуск заблокирован полем» (питает dive-гейт рига).",
+    },
 ];
 
 export const HERO_CAMERA_FOCUS_RAIL_INFO: ConfigDescriptionItem[] = [

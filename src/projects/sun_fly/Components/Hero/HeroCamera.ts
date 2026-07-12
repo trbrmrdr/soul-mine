@@ -169,6 +169,7 @@ export class HeroCamera {
         lift_c: 0,
         pull_c: 0,
         actor_c: 0,
+        ground_clearance: 9,
         adopt_c: 0,
         final_v: 0,
         target_step: 0,
@@ -740,7 +741,9 @@ export class HeroCamera {
         if (camera instanceof PerspectiveCamera) {
             this._lastScenePerspective = camera;
         }
-        if (this._runtimeSnapPending) {
+        // teleported из контракта: spawn/загрузка профиля — смена системы
+        // координат, а не движение; вся цепочка снапается, не интерполирует.
+        if (this._runtimeSnapPending || motionState?.teleported === true) {
             this._runtimeSnapPending = false;
             const resolvedCameraFocus = this._getCameraFocus(focus);
             this._focusRail.snapTo(resolvedCameraFocus);
@@ -782,21 +785,27 @@ export class HeroCamera {
         let hybridPull = false;
         let hybridActorConstraint = false;
         if (pullInCollision) {
-            // Rider Composition уже является единственным position follow.
-            // cam_follow_t остаётся только для legacy focus-пути: второй lag
-            // здесь давал запаздывание при поле, прыжке и падении.
-            const baseFollowTime = this.conf.rider_anchor.enable
-                ? 0
+            // Body Follower: rider-геометрия шейпит цель (dead/soft/hard),
+            // поверх — явный позиционный damping с лимитом отставания
+            // (damping_t=0 возвращает прежнюю жёсткую привязку). Для legacy
+            // focus-пути остаётся cam_follow_t.
+            const riderBody = this.conf.rider_anchor.enable;
+            const baseFollowTime = riderBody
+                ? this._getBodyFollowTime()
                 : this._getBaseCameraFollowTime();
             this.orbitPosPhys = this._springArm.applyFinalCameraFlow(
                 this.orbitPosPhys,
                 baseOrbitDesired,
                 baseFollowTime,
                 delta,
+                riderBody ? this._getBodyMaxLag() : 0,
             );
             this._resetCollisionRayDebug();
             const rigOffset = this._verticalRig.offset;
-            const collisionFocus = this._pullInRigFocus.copy(cameraFocus).add(rigOffset);
+            // Origin проверок — свежий socket этого кадра (rawFocus): солвер
+            // охраняет фактическую линию взгляда на птицу, а не точку, где она
+            // была несколько кадров назад (запаздывающий anchor).
+            const collisionFocus = this._pullInRigFocus.copy(rawCameraFocus).add(rigOffset);
             const collisionDesired = this._pullInRigDesired.copy(this.orbitPosPhys).add(rigOffset);
             const result = this._collisionSolver.resolvePullInTarget(
                 mesh,
@@ -989,15 +998,44 @@ export class HeroCamera {
             this._resetCollisionResponseState();
             this._resetCollisionAdoptState();
             this._resetPullInCollisionState();
-            const followTime = this.conf.rider_anchor.enable
-                ? 0
+            const riderBody = this.conf.rider_anchor.enable;
+            const followTime = riderBody
+                ? this._getBodyFollowTime()
                 : this._getFinalCameraFollowTime();
-            this.posPhys = this._springArm.applyFinalCameraFlow(this.posPhys, orbitTarget, followTime, delta);
+            this.posPhys = this._springArm.applyFinalCameraFlow(
+                this.posPhys,
+                orbitTarget,
+                followTime,
+                delta,
+                riderBody ? this._getBodyMaxLag() : 0,
+            );
             this._wasCollisionConstrained = false;
             this._wasCollisionTargetConstrained = false;
         }
 
         const renderCameraPos = this._jumpRigCameraPos.copy(this.posPhys).add(this._verticalRig.offset);
+        // Последний safety post-process: рендер-позиция (после сглаживаний и
+        // rig-offset) не может оказаться под поверхностью или внутри объёма
+        // персонажа. Правится только рендер-точка кадра — posPhys, орбита,
+        // focus и character-state не корректируются.
+        let renderGroundMinY: number | null = null;
+        if (this.conf.collision.enable && this.conf.collision.surface_enable) {
+            renderGroundMinY = this._getGroundMinY(mesh, renderCameraPos);
+            renderCameraPos.y = Math.max(renderCameraPos.y, renderGroundMinY);
+            if (actorCenter && this._collisionSolver.projectActorExclusionPoint(
+                renderCameraPos,
+                actorCenter,
+                actorRadiusXZ,
+                actorRadiusY,
+            )) {
+                // Вынос из объёма персонажа мог сменить XZ — ground повторно.
+                renderGroundMinY = this._getGroundMinY(mesh, renderCameraPos);
+                renderCameraPos.y = Math.max(renderCameraPos.y, renderGroundMinY);
+            }
+        }
+        this._collisionDiag.ground_clearance = renderGroundMinY === null
+            ? 9
+            : this._roundDiag(renderCameraPos.y - renderGroundMinY);
         const renderLookAtBase = this._updateRenderLookAtFocus(lookAtFocus, delta);
         // lookAt идёт с focus напрямую, без компенсации flow-lag (бывший
         // look_lock удалён): перенос лага position на цель взгляда подмешивал
@@ -1372,6 +1410,15 @@ export class HeroCamera {
 
     private _getBaseCameraFollowTime() {
         return Math.max(0, this._readNumber(this.conf.cam_follow_t, 0));
+    }
+
+    // Body Follower (rider-путь): позиционный damping камеры за anchor.
+    private _getBodyFollowTime() {
+        return Math.max(0, this._readNumber(this.conf.rider_anchor.damping_t, 0));
+    }
+
+    private _getBodyMaxLag() {
+        return Math.max(0, this._readNumber(this.conf.rider_anchor.max_lag, 0));
     }
 
     private _updatePullInCamera(

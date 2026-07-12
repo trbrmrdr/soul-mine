@@ -1,4 +1,5 @@
 import { Vector2, Vector3 } from 'three'
+import type { MorphMeshTerrainHeightConfig } from './MorphMeshEnvironmentConfig'
 
 // Скалярные хелперы повторяют GLSL-функции из displace.glsl.
 const mod289 = (x: number) => x - Math.floor(x * (1.0 / 289.0)) * 289.0
@@ -97,13 +98,68 @@ export type HeightParams = {
   speed: Vector2
   time: number
   fieldOffset: Vector2
+  terrain?: MorphMeshTerrainHeightConfig | null
+}
+
+function seedOffset(seed: number, salt: number): number {
+  let h = Math.imul((Math.floor(seed) || 1) ^ salt, 0x45d9f3b)
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b)
+  h ^= h >>> 16
+  return ((h >>> 0) / 4294967296) * 257.0
+}
+
+function layeredHeight01(fieldX: number, fieldZ: number, frequency: number, config: MorphMeshTerrainHeightConfig): number {
+  const baseFrequency = Math.max(0.000001, Math.abs(frequency))
+  const baseX = fieldX * baseFrequency
+  const baseZ = -fieldZ * baseFrequency
+  const seed = Math.floor(config.seed) || 1
+  const ox = seedOffset(seed, 0x68bc21eb)
+  const oz = seedOffset(seed, 0x02e5be93)
+
+  const warpX = perlin3d([
+    baseX * config.warp_scale + ox,
+    0.0,
+    baseZ * config.warp_scale + oz,
+  ]) * config.warp_strength
+  const warpZ = perlin3d([
+    baseX * config.warp_scale + oz + 41.7,
+    0.0,
+    baseZ * config.warp_scale - ox - 17.3,
+  ]) * config.warp_strength
+  const x = baseX + warpX
+  const z = baseZ + warpZ
+
+  const macro = perlin3d([x * config.macro_scale + ox, 0.0, z * config.macro_scale + oz])
+  const hills = perlin3d([x * config.hills_scale - oz, 0.0, z * config.hills_scale + ox])
+  const ridgeNoise = perlin3d([x * config.ridge_scale + ox * 0.37, 0.0, z * config.ridge_scale - oz * 0.41])
+  const ridge = (1.0 - Math.min(1, Math.abs(ridgeNoise))) * 2.0 - 1.0
+  const detail = perlin3d([x * config.detail_scale - ox * 0.23, 0.0, z * config.detail_scale + oz * 0.29])
+  const weight = Math.max(0.000001,
+    config.macro_strength + config.hills_strength + config.ridge_strength + config.detail_strength)
+
+  return Math.max(-1, Math.min(1, (
+    macro * config.macro_strength
+    + hills * config.hills_strength
+    + ridge * config.ridge_strength
+    + detail * config.detail_strength
+  ) / weight))
 }
 
 // Статическая версия высоты без временных и scroll-смещений.
 // Нужна для chunk-генератора, который хранит мир в координатах поля.
-export function heightValueStatic(fieldX: number, fieldZ: number, amplitude: number, frequency: number): number {
-  const n = perlin3d([fieldX * frequency, 0.0, (-fieldZ) * frequency])
-  return n * amplitude
+export function heightValueStatic(
+  fieldX: number,
+  fieldZ: number,
+  amplitude: number,
+  frequency: number,
+  terrain: MorphMeshTerrainHeightConfig | null = null,
+): number {
+  const legacy = perlin3d([fieldX * frequency, 0.0, (-fieldZ) * frequency])
+  if (!terrain?.enabled) return legacy * amplitude
+
+  const layered = layeredHeight01(fieldX, fieldZ, frequency, terrain)
+  const blend = Math.max(0, Math.min(1, Number(terrain.blend) || 0))
+  return (legacy + (layered - legacy) * blend) * amplitude
 }
 
 /**
@@ -115,10 +171,15 @@ export function heightValue(localX: number, localZ: number, params: HeightParams
   // Scroll живёт в мировых единицах.
   // Camera target не должен участвовать в phase поля:
   // target плавает как follow-цель камеры, а не как сама среда.
-  const shiftX = (params.time * params.speed.x - params.fieldOffset.x) * params.frequency
-  const shiftZ = (params.time * params.speed.y + params.fieldOffset.y) * params.frequency
-  const n = perlin3d([localX * params.frequency + shiftX, 0.0, (-localZ) * params.frequency + shiftZ])
-  return n * params.amplitude
+  const phaseX = params.time * params.speed.x - params.fieldOffset.x
+  const phaseZ = params.time * params.speed.y + params.fieldOffset.y
+  return heightValueStatic(
+    localX + phaseX,
+    localZ - phaseZ,
+    params.amplitude,
+    params.frequency,
+    params.terrain ?? null,
+  )
 }
 
 /**

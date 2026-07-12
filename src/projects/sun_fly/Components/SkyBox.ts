@@ -1,362 +1,393 @@
-import * as THREE from 'three';
+import { Camera, Group, Material } from "three";
+import { FolderApi } from "tweakpane";
 
-import { BackSide, BoxGeometry, Camera, DoubleSide, Group, Material, MathUtils, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, ShaderMaterial, Texture, Vector3 } from "three";
-import options from '../options';
-import { Vecor3Copy } from '../../../helper/Easing';
-import { hexToVec4Color, objV3Get, setUniformV4Array } from '../../../helper/ThreeHelper';
-import { addTexture } from '../../../base/TextureLoader';
-import { FolderApi } from 'tweakpane';
-import { Hero } from './Hero/Hero';
-import { MorphMesh } from './MorphMesh/MorphMesh';
-import { addConfigDescriptionList, addConfigResetButton } from '../../../base/tweakpane/TweakpaneTools';
-import { addConfigSectionBlade } from '../../../base/tweakpane/TweakpaneSectionTools';
+import options from "../options";
+import {
+    addConfigResetButton,
+    addCustomBezierControl,
+    type CustomBezierControl,
+} from "../../../base/tweakpane/TweakpaneTools";
+import { addConfigSectionBlade } from "../../../base/tweakpane/TweakpaneSectionTools";
+import {
+    createSkyBoxConfigDefaults,
+    normalizeSkyBoxConfigInPlace,
+    type SkyBoxConfig,
+    type SkyBoxRenderType,
+} from "./SkyBoxConfig";
+import {
+    SkyBoxOriginalRenderer,
+    type SkyBoxMotionSource,
+    type SkyBoxWorldSource,
+} from "./SkyBox/SkyBoxOriginalRenderer";
+import { SkyBoxStarVolumeRenderer } from "./SkyBox/SkyBoxStarVolumeRenderer";
 import {
     SKY_BOX_APPEARANCE_INFO,
     SKY_BOX_GUI,
     SKY_BOX_HERO_INFO,
     SKY_BOX_MOTION_INFO,
-} from './SkyBoxGuiMeta';
+    SKY_BOX_RUNTIME_INFO,
+    SKY_BOX_VOLUME_DEBUG_INFO,
+    SKY_BOX_VOLUME_DIRECTION_MONITORS,
+    SKY_BOX_VOLUME_MOTION_MONITORS,
+    SKY_BOX_VOLUME_RESPONSE_INFO,
+    SKY_BOX_VOLUME_STARS_INFO,
+    SKY_BOX_VOLUME_WARP_INFO,
+} from "./SkyBoxGuiMeta";
 
+export type { SkyBoxMotionSource, SkyBoxWorldSource } from "./SkyBox/SkyBoxOriginalRenderer";
+export type { SkyBoxConfig, SkyBoxRenderType } from "./SkyBoxConfig";
 
-const bigWidth = 10000
+type SkyBoxConstructorOptions = {
+    defaultType?: SkyBoxRenderType;
+};
 
 export class SkyBox extends Group {
+    static guiFolder: FolderApi | null = null;
 
-    config = {
-        sky: {
-            enabled: true,
-            glow: 2.4,
-            count: 420,
-            saturation: 1.6,
-            speed: 1.0,
-            length: 1.4,
-            width: 1.15,
-            angle: 0,
-            followHero: false,
-            followGlowDelta: 0.5,
-            followSpeedDelta: 0.75,
-        }
+    readonly config: SkyBoxConfig;
+    readonly materials: Material[];
+
+    private readonly _defaultType: SkyBoxRenderType;
+    private readonly _originalRenderer: SkyBoxOriginalRenderer;
+    private readonly _volumeRenderer: SkyBoxStarVolumeRenderer;
+    private _originalFolder: FolderApi | null = null;
+    private _volumeFolder: FolderApi | null = null;
+    private readonly _manualBindings: any[] = [];
+    private readonly _curveControls: CustomBezierControl[] = [];
+
+    get shaderMat() {
+        return this._originalRenderer.shaderMat;
+    }
+
+    get skyboxMesh() {
+        return this._originalRenderer.skyboxMesh;
+    }
+
+    constructor({ defaultType = "original" }: SkyBoxConstructorOptions = {}) {
+        super();
+        this._defaultType = defaultType;
+        const defaults = createSkyBoxConfigDefaults(defaultType);
+        this.config = normalizeSkyBoxConfigInPlace(
+            options.Read("sky_box_config", defaults, true) as SkyBoxConfig,
+            defaultType,
+        );
+
+        this._originalRenderer = new SkyBoxOriginalRenderer(this.config.sky);
+        this._volumeRenderer = new SkyBoxStarVolumeRenderer(this.config.sky.volume);
+        this.materials = [this._originalRenderer.shaderMat, this._volumeRenderer.starMaterial];
+        this.add(this._originalRenderer, this._volumeRenderer);
+        this._syncRenderType();
     }
 
     saveConfig() {
-        options.Set('sky_box_config', this.config);
+        normalizeSkyBoxConfigInPlace(this.config, this._defaultType);
+        options.Set("sky_box_config", this.config);
+        this._syncRenderType();
+        this._syncGuiVisibility();
     }
 
-    shaderMat = new ShaderMaterial({
-        side: BackSide,
-        depthWrite: false,
-        depthTest: false,
-        toneMapped: false,
-        uniforms: {
-            uTime: { value: 4.5 },
-            uMainColor: { value: new THREE.Vector4() },
-            uGlow: { value: 2.4 },
-            uLineCount: { value: 420.0 },
-            uSaturation: { value: 1.6 },
-            uLineSpeed: { value: 1.0 },
-            uLineLength: { value: 1.4 },
-            uLineWidth: { value: 1.15 },
-            uDirectionAngle: { value: 0.0 },
-            iChannel0: {
-                value: addTexture('noise', './assets/color-noise.png'),
-            },
-        },
+    private _syncRenderType() {
+        const enabled = this.config.sky.enabled !== false;
+        this.visible = enabled;
+        this._originalRenderer.visible = enabled && this.config.sky.type === "original";
+        this._volumeRenderer.visible = enabled && this.config.sky.type === "star_volume";
+    }
 
-        vertexShader: `
-    
-        varying vec2 vUv;
-        varying vec3 vPosition;
-        void main() {
-            vUv = uv;
-            vPosition = position;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4( position , 1.0 );
+    private _syncGuiVisibility() {
+        const originalActive = this.config.sky.type === "original";
+        if (this._originalFolder) {
+            this._originalFolder.hidden = !originalActive;
+            this._originalFolder.disabled = !originalActive;
         }
-        `,
-        fragmentShader: require("./shaders/SkyBox/fragment.glsl"),
-    });
-
-    materials: Material[] = []
-    skyboxMesh: Mesh = new Mesh(
-        new THREE.SphereGeometry(bigWidth, 64, 48),
-        this.shaderMat
-    );
-
-
-    constructor() {
-        super()
-        const defaults = JSON.parse(JSON.stringify(this.config));
-        this.config = options.Read('sky_box_config', this.config);
-        const sky = this.config.sky;
-        sky.enabled = sky.enabled !== false;
-        sky.glow = Number.isFinite(Number(sky.glow)) ? Number(sky.glow) : defaults.sky.glow;
-        sky.count = Number.isFinite(Number(sky.count)) ? Number(sky.count) : defaults.sky.count;
-        sky.saturation = Number.isFinite(Number(sky.saturation)) ? Number(sky.saturation) : defaults.sky.saturation;
-        sky.speed = Number.isFinite(Number(sky.speed)) ? Number(sky.speed) : defaults.sky.speed;
-        sky.length = Number.isFinite(Number(sky.length)) ? Number(sky.length) : defaults.sky.length;
-        sky.width = Number.isFinite(Number(sky.width)) ? Number(sky.width) : defaults.sky.width;
-        sky.angle = Number.isFinite(Number(sky.angle)) ? Number(sky.angle) : 0;
-        sky.followHero = sky.followHero === true;
-        sky.followGlowDelta = Number.isFinite(Number(sky.followGlowDelta)) ? Number(sky.followGlowDelta) : defaults.sky.followGlowDelta;
-        sky.followSpeedDelta = Number.isFinite(Number(sky.followSpeedDelta)) ? Number(sky.followSpeedDelta) : defaults.sky.followSpeedDelta;
-        this._directionAngle = MathUtils.degToRad(sky.angle);
-        this._animTime = Number(this.shaderMat.uniforms.uTime.value) || 4.5;
-
-        this.renderOrder = -1000;
-        this.skyboxMesh.userData.bloom = false;
-        this.skyboxMesh.frustumCulled = false;
-        this.skyboxMesh.renderOrder = -1000;
-
-        this.add(this.skyboxMesh);
-        this.materials.push(this.shaderMat);
-        this.visible = this.config.sky.enabled;
+        if (this._volumeFolder) {
+            this._volumeFolder.hidden = originalActive;
+            this._volumeFolder.disabled = originalActive;
+        }
+        const manualActive = this.config.sky.volume.followHero !== true;
+        this._manualBindings.forEach((binding) => {
+            binding.hidden = !manualActive;
+            binding.disabled = !manualActive;
+        });
     }
 
-    static guiFolder: FolderApi | null = null
+    private _refreshGui(gui: FolderApi) {
+        this._curveControls.forEach((control) => control.sync());
+        this._syncGuiVisibility();
+        (gui as any).refresh?.();
+    }
+
     initGUI() {
         const gui = SkyBox.guiFolder = options.gui.addFolder({
             title: SKY_BOX_GUI.folder,
-            expanded: false
+            expanded: false,
         });
-
+        const sky = this.config.sky;
+        const volume = sky.volume;
         const saveAndRefresh = () => {
-            this.visible = this.config.sky.enabled !== false;
             this.saveConfig();
-            (gui as any).refresh?.();
+            this._refreshGui(gui);
         };
+        const defaults = () => createSkyBoxConfigDefaults(this._defaultType).sky;
+
+        addConfigResetButton({
+            folder: gui,
+            target: sky as unknown as Record<string, any>,
+            getDefaults: () => defaults() as unknown as Record<string, any>,
+            tooltip: "Reset all SkyBox settings",
+            onReset: saveAndRefresh,
+        });
         addConfigSectionBlade({
             folder: gui,
             title: "Runtime",
             accent: SKY_BOX_GUI.accent,
-            info: { items: SKY_BOX_APPEARANCE_INFO.slice(0, 1) },
+            info: { items: SKY_BOX_RUNTIME_INFO },
             reset: {
-                target: this.config.sky,
-                getDefaults: () => ({ enabled: true }),
+                target: sky as unknown as Record<string, any>,
+                getDefaults: () => ({ enabled: true, type: this._defaultType }),
                 tooltip: "Reset SkyBox runtime",
                 onReset: saveAndRefresh,
             },
         });
-        gui.addInput(this.config.sky, "enabled", { label: "enabled" }).on('change', () => {
-            this.config.sky.enabled = this.config.sky.enabled !== false;
-            this.visible = this.config.sky.enabled;
-            this.saveConfig();
-        });
+        gui.addInput(sky, "enabled", { label: "enabled" }).on("change", saveAndRefresh);
+        gui.addInput(sky, "type", {
+            label: "type",
+            options: {
+                Original: "original",
+                "Star volume": "star_volume",
+            },
+        }).on("change", saveAndRefresh);
 
-        const appearanceFolder = gui.addFolder({ title: "Streak appearance", expanded: false });
-        addConfigDescriptionList({
-            folder: appearanceFolder,
-            expanded: false,
-            items: SKY_BOX_APPEARANCE_INFO.slice(1),
+        const original = this._originalFolder = gui.addFolder({ title: "Original", expanded: false });
+        addConfigSectionBlade({
+            folder: original,
+            title: "Appearance",
+            accent: SKY_BOX_GUI.accent,
+            info: { items: SKY_BOX_APPEARANCE_INFO },
+            reset: {
+                target: sky as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const value = defaults();
+                    return {
+                        glow: value.glow,
+                        count: value.count,
+                        saturation: value.saturation,
+                        length: value.length,
+                        width: value.width,
+                    };
+                },
+                onReset: saveAndRefresh,
+            },
         });
-        addConfigResetButton({
-            folder: appearanceFolder,
-            target: this.config.sky,
-            getDefaults: () => ({
-                glow: 2.4,
-                count: 420,
-                saturation: 1.6,
-                length: 1.4,
-                width: 1.15,
-            }),
-            tooltip: "Reset streak appearance",
-            onReset: saveAndRefresh,
-        });
-        appearanceFolder.addInput(this.config.sky, "glow", { min: 0, max: 8, step: 0.01 }).on('change', () => this.saveConfig());
-        appearanceFolder.addInput(this.config.sky, "count", { min: 16, max: 1024, step: 1 }).on('change', () => this.saveConfig());
-        appearanceFolder.addInput(this.config.sky, "saturation", { min: 0, max: 3, step: 0.01 }).on('change', () => this.saveConfig());
-        appearanceFolder.addInput(this.config.sky, "length", { min: 0.1, max: 5, step: 0.01 }).on('change', () => this.saveConfig());
-        appearanceFolder.addInput(this.config.sky, "width", { min: 0.1, max: 5, step: 0.01 }).on('change', () => this.saveConfig());
+        original.addInput(sky, "glow", { min: 0, max: 8, step: 0.01 }).on("change", this.saveConfig.bind(this));
+        original.addInput(sky, "count", { min: 16, max: 2048, step: 1 }).on("change", this.saveConfig.bind(this));
+        original.addInput(sky, "saturation", { min: 0, max: 3, step: 0.01 }).on("change", this.saveConfig.bind(this));
+        original.addInput(sky, "length", { min: 0.1, max: 5, step: 0.01 }).on("change", this.saveConfig.bind(this));
+        original.addInput(sky, "width", { min: 0.1, max: 5, step: 0.01 }).on("change", this.saveConfig.bind(this));
 
         addConfigSectionBlade({
-            folder: gui,
+            folder: original,
             title: "Motion",
             accent: SKY_BOX_GUI.accent,
             info: { items: SKY_BOX_MOTION_INFO },
             reset: {
-                target: this.config.sky,
-                getDefaults: () => ({ speed: 1, angle: 0 }),
-                tooltip: "Reset SkyBox motion",
+                target: sky as unknown as Record<string, any>,
+                getDefaults: () => ({ speed: defaults().speed, angle: defaults().angle }),
                 onReset: saveAndRefresh,
             },
         });
-        gui.addInput(this.config.sky, "speed", { min: 0, max: 5, step: 0.01 }).on('change', () => this.saveConfig());
-        gui.addInput(this.config.sky, "angle", { min: -180, max: 180, step: 0.1 }).on('change', () => this.saveConfig());
+        original.addInput(sky, "speed", { min: 0, max: 5, step: 0.01 }).on("change", this.saveConfig.bind(this));
+        original.addInput(sky, "angle", { min: -180, max: 180, step: 0.1 }).on("change", this.saveConfig.bind(this));
 
         addConfigSectionBlade({
-            folder: gui,
+            folder: original,
             title: "Hero response",
             accent: SKY_BOX_GUI.accent,
             info: { items: SKY_BOX_HERO_INFO },
             reset: {
-                target: this.config.sky,
+                target: sky as unknown as Record<string, any>,
                 getDefaults: () => ({
-                    followHero: false,
-                    followGlowDelta: 0.5,
-                    followSpeedDelta: 0.75,
+                    followHero: defaults().followHero,
+                    followGlowDelta: defaults().followGlowDelta,
+                    followSpeedDelta: defaults().followSpeedDelta,
                 }),
-                tooltip: "Reset hero response",
                 onReset: saveAndRefresh,
             },
         });
-        gui.addInput(this.config.sky, "followHero", { label: "follow hero" }).on('change', () => {
-            this.config.sky.followHero = this.config.sky.followHero === true;
-            this.saveConfig();
+        original.addInput(sky, "followHero", { label: "follow hero" }).on("change", this.saveConfig.bind(this));
+        original.addInput(sky, "followGlowDelta", { label: "glow delta", min: 0, max: 1, step: 0.01 }).on("change", this.saveConfig.bind(this));
+        original.addInput(sky, "followSpeedDelta", { label: "speed delta", min: 0, max: 5, step: 0.01 }).on("change", this.saveConfig.bind(this));
+
+        const starVolume = this._volumeFolder = gui.addFolder({ title: "Star Volume", expanded: true });
+        addConfigSectionBlade({
+            folder: starVolume,
+            title: "Stars",
+            accent: SKY_BOX_GUI.accent,
+            info: { items: SKY_BOX_VOLUME_STARS_INFO },
+            reset: {
+                target: volume as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const value = defaults().volume;
+                    return {
+                        seed: value.seed,
+                        count: value.count,
+                        volumeSize: value.volumeSize,
+                        sizeRange: value.sizeRange,
+                        brightnessRange: value.brightnessRange,
+                        twinkle: value.twinkle,
+                    };
+                },
+                onReset: saveAndRefresh,
+            },
         });
-        gui.addInput(this.config.sky, "followGlowDelta", { label: "glow delta", min: 0, max: 1, step: 0.01 }).on('change', () => this.saveConfig());
-        gui.addInput(this.config.sky, "followSpeedDelta", { label: "speed delta", min: 0, max: 5, step: 0.01 }).on('change', () => this.saveConfig());
+        starVolume.addInput(volume, "seed", { min: 1, max: 999999, step: 1 }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "count", { min: 64, max: 4096, step: 1 }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "volumeSize", { label: "volume", min: 80, max: 2000, step: 1 }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "sizeRange", { label: "size", min: 0.2, max: 8, step: 0.01 }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "brightnessRange", { label: "brightness", min: 0.02, max: 4, step: 0.01 }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "twinkle", { min: 0, max: 1, step: 0.01 }).on("change", this.saveConfig.bind(this));
+
+        addConfigSectionBlade({
+            folder: starVolume,
+            title: "Warp",
+            accent: SKY_BOX_GUI.accent,
+            info: { items: SKY_BOX_VOLUME_WARP_INFO },
+            reset: {
+                target: volume as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const value = defaults().volume;
+                    return {
+                        travelSpeedRange: value.travelSpeedRange,
+                        trailLengthRange: value.trailLengthRange,
+                        streakWidth: value.streakWidth,
+                        glow: value.glow,
+                        rgbSpreadRange: value.rgbSpreadRange,
+                        saturation: value.saturation,
+                        colorMode: value.colorMode,
+                    };
+                },
+                onReset: saveAndRefresh,
+            },
+        });
+        starVolume.addInput(volume, "travelSpeedRange", { label: "travel speed", min: 0, max: 1200, step: 1 }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "trailLengthRange", { label: "trail length", min: 0, max: 500, step: 1 }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "streakWidth", { label: "width", min: 0.2, max: 5, step: 0.01 }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "glow", { min: 0, max: 4, step: 0.01 }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "rgbSpreadRange", { label: "rgb spread", min: 0, max: 3, step: 0.001 }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "saturation", { min: 0, max: 2, step: 0.01 }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "colorMode", {
+            label: "color",
+            options: { Mixed: "mixed", Spectrum: "spectrum", Classic: "classic" },
+        }).on("change", this.saveConfig.bind(this));
+
+        addConfigSectionBlade({
+            folder: starVolume,
+            title: "Response",
+            accent: SKY_BOX_GUI.accent,
+            info: {
+                items: SKY_BOX_VOLUME_RESPONSE_INFO,
+                model: this._volumeRenderer.runtime,
+                monitors: SKY_BOX_VOLUME_DIRECTION_MONITORS,
+            },
+            reset: {
+                target: volume as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const value = defaults().volume;
+                    return {
+                        followHero: value.followHero,
+                        manualEffect: value.manualEffect,
+                        manualYaw: value.manualYaw,
+                        manualPitch: value.manualPitch,
+                        inputScale: value.inputScale,
+                        effectSpeedRange: value.effectSpeedRange,
+                        effectTimeRange: value.effectTimeRange,
+                        effectCurve: value.effectCurve,
+                        effectCurvePreset: value.effectCurvePreset,
+                        directionFollowTime: value.directionFollowTime,
+                        directionCurve: value.directionCurve,
+                        directionCurvePreset: value.directionCurvePreset,
+                    };
+                },
+                onReset: saveAndRefresh,
+            },
+        });
+        starVolume.addInput(volume, "followHero", { label: "follow hero" }).on("change", saveAndRefresh);
+        this._manualBindings.push(
+            starVolume.addInput(volume, "manualEffect", { label: "manual effect", min: 0, max: 1, step: 0.001 }).on("change", this.saveConfig.bind(this)),
+            starVolume.addInput(volume, "manualYaw", { label: "manual yaw", min: -180, max: 180, step: 0.1 }).on("change", this.saveConfig.bind(this)),
+            starVolume.addInput(volume, "manualPitch", { label: "manual pitch", min: -89, max: 89, step: 0.1 }).on("change", this.saveConfig.bind(this)),
+        );
+        starVolume.addInput(volume, "inputScale", { label: "input scale", min: 0, max: 10, step: 0.001 }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "effectSpeedRange", { label: "effect speed", min: 0, max: 20, step: 0.001 }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "effectTimeRange", { label: "effect time", min: 0.01, max: 8, step: 0.01 }).on("change", this.saveConfig.bind(this));
+        this._curveControls.push(addCustomBezierControl({
+            folder: starVolume,
+            model: volume as unknown as Record<string, any>,
+            curveKey: "effectCurve",
+            presetKey: "effectCurvePreset",
+            labelPreset: "effect curve",
+            labelCurve: "effect ramp",
+            onChange: this.saveConfig.bind(this),
+        }));
+        starVolume.addInput(volume, "directionFollowTime", { label: "direction time", min: 0.01, max: 8, step: 0.01 }).on("change", this.saveConfig.bind(this));
+        this._curveControls.push(addCustomBezierControl({
+            folder: starVolume,
+            model: volume as unknown as Record<string, any>,
+            curveKey: "directionCurve",
+            presetKey: "directionCurvePreset",
+            labelPreset: "direction curve",
+            labelCurve: "direction ramp",
+            onChange: this.saveConfig.bind(this),
+        }));
+
+        addConfigSectionBlade({
+            folder: starVolume,
+            title: "Debug",
+            accent: SKY_BOX_GUI.accent,
+            info: {
+                items: SKY_BOX_VOLUME_DEBUG_INFO,
+                model: this._volumeRenderer.runtime,
+                monitors: SKY_BOX_VOLUME_MOTION_MONITORS,
+            },
+            reset: {
+                target: volume as unknown as Record<string, any>,
+                getDefaults: () => ({ debugMode: defaults().volume.debugMode }),
+                onReset: saveAndRefresh,
+            },
+        });
+        starVolume.addInput(volume, "debugMode", {
+            label: "debug",
+            options: { Final: 0, Stars: 1, Trails: 2, Doppler: 3 },
+        }).on("change", this.saveConfig.bind(this));
+
+        this._syncGuiVisibility();
     }
 
-    private _tmpRight = new Vector3();
-    private _tmpForward = new Vector3();
-    private _directionAngle = 0;
-    private _animTime = 4.5;
-    private _prevHeroPos = new Vector3();
-    private _prevWorldShift = new Vector3();
-    private _tmpWorldShift = new Vector3();
-    private _tmpBaseWorldVelocity = new Vector3();
-    private _tmpWorldVelocity = new Vector3();
-    private _tmpHeroVelocity = new Vector3();
-    private _tmpTotalVelocity = new Vector3();
-    private _tmpDeltaVelocity = new Vector3();
-    private _hasMotionState = false;
-
-    private _lerpAngle(current: number, target: number, alpha: number) {
-        const delta = Math.atan2(Math.sin(target - current), Math.cos(target - current));
-        return current + delta * alpha;
-    }
-
-    private _wrapPeriodDelta(value: number, period: number) {
-        if (!Number.isFinite(period) || period <= 0) return value;
-        const half = period * 0.5;
-        if (value > half) return value - period;
-        if (value < -half) return value + period;
-        return value;
-    }
-
-    private _syncMotionState(hero?: Hero | null, morphMesh?: MorphMesh | null) {
-        if (!hero || !morphMesh) {
-            this._hasMotionState = false;
+    update(
+        delta: number,
+        hero?: SkyBoxMotionSource | null,
+        camera?: Camera | null,
+        world?: SkyBoxWorldSource | null,
+    ) {
+        this._syncRenderType();
+        if (!this.visible) {
+            this._originalRenderer.syncMotionState(hero, world);
             return;
         }
-        this._prevHeroPos.copy(hero.posHero);
-        this._prevWorldShift.copy(morphMesh.getFieldShiftWorld());
-        this._hasMotionState = true;
-    }
 
-    private _resolveFollowState(hero?: Hero | null, camera?: Camera | null, morphMesh?: MorphMesh | null, delta = 0) {
-        if (!hero || !camera || !morphMesh) {
-            this._syncMotionState(hero, morphMesh);
-            return null;
-        }
-
-        if (!this._hasMotionState) {
-            this._syncMotionState(hero, morphMesh);
-        }
-
-        if (!this.config.sky.followHero) {
-            this._syncMotionState(hero, morphMesh);
-            return null;
-        }
-
-        this._tmpWorldShift.copy(morphMesh.getFieldShiftWorld());
-        const worldPeriod = morphMesh.worldField.getWorldPeriod();
-        const invDelta = 1 / Math.max(delta, 0.0001);
-
-        this._tmpWorldVelocity.set(
-            this._wrapPeriodDelta(this._tmpWorldShift.x - this._prevWorldShift.x, worldPeriod) * invDelta,
-            0,
-            this._wrapPeriodDelta(this._tmpWorldShift.z - this._prevWorldShift.z, worldPeriod) * invDelta,
-        );
-
-        this._tmpHeroVelocity.copy(hero.posHero).sub(this._prevHeroPos).multiplyScalar(invDelta);
-        this._tmpTotalVelocity.copy(this._tmpWorldVelocity).add(this._tmpHeroVelocity).setY(0);
-        this._tmpBaseWorldVelocity.set(
-            -(morphMesh.worldField.speed?.x ?? 0),
-            0,
-            +(morphMesh.worldField.speed?.y ?? 0),
-        );
-        this._tmpDeltaVelocity.copy(this._tmpTotalVelocity).sub(this._tmpBaseWorldVelocity).setY(0);
-
-        this._syncMotionState(hero, morphMesh);
-
-        if (this._tmpDeltaVelocity.lengthSq() <= 0.0000001) {
-            return {
-                angle: null,
-                glowAdd: 0,
-                timeMul: 1,
-            };
-        }
-
-        this._tmpRight.setFromMatrixColumn(camera.matrix, 0).setY(0).normalize();
-        this._tmpForward.crossVectors(camera.up, this._tmpRight).setY(0).normalize();
-
-        const rightAmount = this._tmpDeltaVelocity.dot(this._tmpRight);
-        const forwardAmount = this._tmpDeltaVelocity.dot(this._tmpForward);
-        const followDelta = MathUtils.clamp(this.config.sky.followGlowDelta, 0, 1);
-        const currentHorizontalSpeed = this._tmpDeltaVelocity.length();
-        const extraForwardSpeed = forwardAmount;
-        const angle = extraForwardSpeed < 0
-            ? null
-            : Math.atan2(rightAmount, Math.max(0.0001, forwardAmount)) * followDelta;
-
-        const confHeroAny = hero.confHero as any;
-        const moveSpeed = Math.max(
-            0.0001,
-            Number(confHeroAny?.move?.move_speed)
-            || Number(confHeroAny?.movement?.speed?.z)
-            || 0.3
-        );
-        const maxForwardSpeed = moveSpeed;
-        const maxHorizontalSpeed = moveSpeed;
-        const signedForwardPrc = MathUtils.clamp(extraForwardSpeed / maxForwardSpeed, -1, 1);
-        const speedPrc = MathUtils.clamp(currentHorizontalSpeed / maxHorizontalSpeed, 0, 1);
-        const timeMul = MathUtils.clamp(
-            1 - signedForwardPrc * Math.max(0, this.config.sky.followSpeedDelta),
-            -8,
-            8
-        );
-
-        return {
-            angle,
-            glowAdd: speedPrc * followDelta,
-            timeMul,
-        };
-    }
-
-    update(delta: number, hero?: Hero | null, camera?: Camera | null, morphMesh?: MorphMesh | null) {
-        const enabled = this.config.sky.enabled !== false;
-        this.visible = enabled;
-        if (!enabled) {
-            this._syncMotionState(hero, morphMesh);
+        if (this.config.sky.type === "original") {
+            this._originalRenderer.update(delta, hero, camera, world);
             return;
         }
 
-        this.shaderMat.uniforms.uMainColor.value = hexToVec4Color(options.base.backColor, 1.);
-        this.shaderMat.uniforms.uLineCount.value = this.config.sky.count;
-        this.shaderMat.uniforms.uSaturation.value = this.config.sky.saturation;
-        this.shaderMat.uniforms.uLineSpeed.value = this.config.sky.speed;
-        this.shaderMat.uniforms.uLineLength.value = this.config.sky.length;
-        this.shaderMat.uniforms.uLineWidth.value = this.config.sky.width;
-        const baseAngle = MathUtils.degToRad(this.config.sky.angle);
-        const followState = this._resolveFollowState(hero, camera, morphMesh, delta);
-        const targetAngle = followState
-            ? (followState.angle != null ? baseAngle + followState.angle : this._directionAngle)
-            : baseAngle;
-        this._directionAngle = this._lerpAngle(this._directionAngle, targetAngle, Math.min(1, delta * 6));
-        this.shaderMat.uniforms.uDirectionAngle.value = this._directionAngle;
-        this._animTime += delta * (followState?.timeMul ?? 1);
-        this.shaderMat.uniforms.uTime.value = this._animTime;
-        this.shaderMat.uniforms.uGlow.value = this.config.sky.glow + (followState?.glowAdd ?? 0);
-
-        // this.skyboxMesh.rotation.x += 0.05 * delta;
-        // this.skyboxMesh.rotation.y += 0.05 * delta;
-
+        this._originalRenderer.syncMotionState(hero, world);
+        if (camera) {
+            this._volumeRenderer.update(delta, camera, hero);
+        }
     }
 
     dispose() {
-        this.skyboxMesh.removeFromParent();
-        this.skyboxMesh.geometry?.dispose?.();
-        this.shaderMat.dispose();
+        this._originalRenderer.dispose();
+        this._volumeRenderer.dispose();
         this.removeFromParent();
     }
-
 }

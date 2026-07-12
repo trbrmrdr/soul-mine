@@ -14,7 +14,7 @@ import {
 
 import type { MorphMesh } from "../../Components/MorphMesh/MorphMesh";
 import { cloneCurve, curveFromUnknown, CURVE_PRESETS, evalCurve, type CurvePresetName } from "../../../../base/tweakpane/MotionCurve";
-import type { SkyBoxMotionSource } from "./SkyBoxLabSkyBox";
+import type { SkyBoxMotionSource } from "../../Components/SkyBox";
 import { SKY_BOX_LAB_DEBUG_COLORS } from "./SkyBoxLabDebugColors";
 
 type NumberInterval = {

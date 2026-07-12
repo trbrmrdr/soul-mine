@@ -515,6 +515,17 @@ export class HeroCameraCollisionSolver {
         return true;
     }
 
+    // Публичная проекция для финального render-clamp координатора: тот же
+    // эллипсоид, но точка — уже готовая render-позиция (posPhys + rig offset).
+    projectActorExclusionPoint(
+        point: Vector3,
+        actorCenter: Vector3 | null,
+        actorRadiusXZ: number,
+        actorRadiusY: number,
+    ) {
+        return this._projectActorExclusion(point, actorCenter, actorRadiusXZ, actorRadiusY);
+    }
+
     private _isActorAtLimit(
         point: Vector3,
         actorCenter: Vector3 | null,
@@ -687,12 +698,18 @@ export class HeroCameraCollisionSolver {
         );
         if (actorConstrained && this._conf.collision.surface_enable) {
             out.y = Math.max(out.y, this.getGroundMinY(mesh, out));
-            actorConstrained = this._projectActorExclusion(
+            const reprojected = this._projectActorExclusion(
                 out,
                 actorCenter,
                 actorRadiusXZ,
                 actorRadiusY,
-            ) || actorConstrained;
+            );
+            if (reprojected) {
+                // Повторный вынос сменил XZ — ground перепроверяется в новой
+                // точке, иначе вынос в сторону склона оставлял камеру под ним.
+                out.y = Math.max(out.y, this.getGroundMinY(mesh, out));
+            }
+            actorConstrained = reprojected || actorConstrained;
         }
         result.actorConstrained = actorConstrained;
         result.constrained = result.constrained || actorConstrained;
@@ -934,12 +951,17 @@ export class HeroCameraCollisionSolver {
         return Number.isFinite(n) ? n : fallback;
     }
 
+    // Оба допуска обязаны быть заметно меньше margin: раньше нижний clamp
+    // (0.003/0.006) превышал маленький live-margin, и точка ПОД поверхностью
+    // проходила как безопасная.
     private _getSurfaceClampSlack() {
-        return MathUtils.clamp(this.getCollisionMargin() * 0.08, 0.006, 0.025);
+        const margin = this.getCollisionMargin();
+        return MathUtils.clamp(margin * 0.08, 0.0005, Math.max(0.0005, Math.min(0.025, margin * 0.5)));
     }
 
     private _getRayHitSlack() {
-        return MathUtils.clamp(this.getCollisionMargin() * 0.04, 0.003, 0.012);
+        const margin = this.getCollisionMargin();
+        return MathUtils.clamp(margin * 0.04, 0.0005, Math.max(0.0005, Math.min(0.012, margin * 0.5)));
     }
 
     private _sampleBoundary(mesh: MorphMesh, posWorld: Vector3, out = this._surfaceBoundary) {

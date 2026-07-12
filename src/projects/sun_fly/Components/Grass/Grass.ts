@@ -950,11 +950,13 @@ export default class Grass extends Group {
 				uTest_2: { value: this.config.tree.uTest_2 },
 				uTest_3: { value: this.config.tree.uTest_3 },
 				uWindWaveScale: { value: this.config.tree.wind_wave_scale },
+				uWindDirection: { value: new Vector2(1, 1).normalize() },
 			},
 			vertexShader: GRASS_VERTEX_SRC,
 			fragmentShader: GRASS_FRAGMENT_SRC,
 			// side: DoubleSide
 		});
+		green_mat.name = "Grass:LegacyInstancedSurface";
 
 
 		var mesh = new Mesh(instanced_geometry, green_mat);
@@ -1256,10 +1258,27 @@ export default class Grass extends Group {
 		this.green_mat.uniforms.uInteractionThin.value = nextInteractionThin;
 		this.green_mat.uniforms.uInteractionWindowSize.value = nextInteractionWidth;
 
-		this.green_mat.uniforms.uTest_1.value = this.config.tree.uTest_1;
+		const environmentWind = morphMesh.config.environment;
+		const syncEnvironmentWind = environmentWind.enabled
+			&& environmentWind.wind.enabled
+			&& environmentWind.wind.sync_grass;
+		const windDirectionRad = syncEnvironmentWind
+			? environmentWind.wind.direction * Math.PI / 180
+			: Math.PI * 0.25;
+		this.green_mat.uniforms.uTest_1.value = syncEnvironmentWind
+			? environmentWind.wind.speed
+			: this.config.tree.uTest_1;
 		this.green_mat.uniforms.uTest_2.value = this.config.tree.uTest_2;
-		this.green_mat.uniforms.uTest_3.value = this.config.tree.uTest_3;
-		this.green_mat.uniforms.uWindWaveScale.value = this.config.tree.wind_wave_scale;
+		this.green_mat.uniforms.uTest_3.value = syncEnvironmentWind
+			? environmentWind.wind.strength
+			: this.config.tree.uTest_3;
+		this.green_mat.uniforms.uWindWaveScale.value = syncEnvironmentWind
+			? environmentWind.wind.wave_scale
+			: this.config.tree.wind_wave_scale;
+		this.green_mat.uniforms.uWindDirection.value.set(
+			Math.cos(windDirectionRad),
+			Math.sin(windDirectionRad),
+		);
 
 		this.green_mat.uniforms._h.value = this.config.tree.h;
 		this.green_mat.uniforms.uGrassWindowSize.value = nextSpawnWidth;

@@ -116,8 +116,10 @@ export class BaseApp {
     }
     private _runtimeTools: ProjectRuntimeTools | null = null
     private readonly _developmentCamera = new DevelopmentCameraController()
+    private readonly _developmentCameraUp = new Vector3(0, 1, 0)
     private readonly _developmentActor: DevelopmentCameraActor = {
         getAnchor: (out) => this.getDevelopmentCameraAnchor(out),
+        getUp: (out) => this.getDevelopmentCameraUp(out),
         getResetDistance: () => this.getDevelopmentCameraResetDistance(),
         onInputCaptureChange: (captured) => this.onDevelopmentCameraInputCaptureChange(captured),
     }
@@ -614,6 +616,16 @@ export class BaseApp {
             developmentCamera.addInput(developmentConfig, "followActor", { label: "follow actor" }).on("change", saveDevelopmentCamera);
             developmentCamera.addInput(developmentConfig, "captureInput", { label: "camera input" }).on("change", saveDevelopmentCamera);
             developmentCamera.addInput(developmentConfig, "speed", { label: "speed", min: 0.01, max: 5000, step: 0.01 }).on("change", saveDevelopmentCamera);
+            developmentCamera.addInput(developmentConfig, "boost", { label: "shift boost", min: 1, max: 20, step: 0.1 }).on("change", saveDevelopmentCamera);
+            developmentCamera.addInput(developmentConfig, "focusOnEnable", { label: "focus on enable" }).on("change", saveDevelopmentCamera);
+            developmentCamera.addInput(developmentConfig, "verticalAxis", {
+                label: "vertical axis",
+                options: {
+                    World: "world",
+                    "Camera Up": "cameraUp",
+                    "Actor Up": "actorUp",
+                },
+            }).on("change", saveDevelopmentCamera);
             developmentCamera.addButton({ title: "Focus actor" }).on("click", () => this.focusDevelopmentCameraActor());
             developmentCamera.addButton({ title: "Reset to actor" }).on("click", () => this.resetDevelopmentCameraToActor());
         }
@@ -994,6 +1006,8 @@ export class BaseApp {
 
     protected getDevelopmentCameraAnchor(_out: Vector3) { return false; }
 
+    protected getDevelopmentCameraUp(_out: Vector3) { return false; }
+
     protected getDevelopmentCameraResetDistance() { return 10; }
 
     protected onDevelopmentCameraInputCaptureChange(_captured: boolean) { }
@@ -1009,15 +1023,21 @@ export class BaseApp {
     private syncDevelopmentCameraMode() {
         if (this.usesExternalDevelopmentCameraControl()) return;
         const config = this.getDevelopmentCameraConfig();
-        this._developmentCamera.setMode(
+        if (config.enabled) {
+            this.keyboard.controlEnabled = config.captureInput;
+            if (config.captureInput) this.keyboard.setCamera(this.camera);
+        }
+        const transition = this._developmentCamera.setMode(
             config.enabled,
             config.captureInput,
             this._developmentActor,
             this.camera,
             this.keyboard.controls?.target ?? null,
         );
-        this.keyboard.controlEnabled = config.enabled && config.captureInput;
-        if (config.enabled) this.keyboard.setCamera(this.camera);
+        if (transition === "enabled" && config.focusOnEnable) {
+            this.resetDevelopmentCameraToActor();
+        }
+        if (!config.enabled) this.keyboard.controlEnabled = false;
     }
 
     private updateDevelopmentCamera() {
@@ -1098,7 +1118,19 @@ export class BaseApp {
 
         this.secondView?.render();
         this.updateDevelopmentCamera();
-        this.keyboard?.update(this.camera, this.delta);
+        const developmentConfig = this.getDevelopmentCameraConfig();
+        let verticalUp: Vector3 | null = null;
+        if (this.isDevelopmentCameraActive()) {
+            if (developmentConfig.verticalAxis === "cameraUp") {
+                verticalUp = this._developmentCameraUp.copy(this.camera.up).normalize();
+            } else if (
+                developmentConfig.verticalAxis === "actorUp"
+                && this.getDevelopmentCameraUp(this._developmentCameraUp)
+            ) {
+                verticalUp = this._developmentCameraUp.normalize();
+            }
+        }
+        this.keyboard?.update(this.camera, this.delta, verticalUp, developmentConfig.boost);
         this.syncWorldAxes();
 
         this.saveCamera();

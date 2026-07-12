@@ -64,3 +64,12 @@
 - Активный visual path должен оставаться один. Старые paths держать выключенными и помечать как legacy/debug.
 - Если текущий cloud visual не подходит, сначала упрощать текущий `CloudField` path, а не добавлять параллельный новый слой.
 - Для новой итерации clouds менять общий класс так, чтобы результат сразу можно было включить в `Sun-FlayApp`.
+
+SkyBox использует тот же общий принцип:
+- `Components/SkyBox.ts` является единым facade для production и `Labs/SkyBoxLab`;
+- `original` хранит прежнюю сферу и shader как восстанавливаемый production-режим;
+- `star_volume` хранит новый instanced volume-path; одна instance-звезда остаётся той же точкой и при движении вытягивается в свой шлейф;
+- production без сохранённого `type` стартует в `original`, SkyBox Lab через отдельный namespace стартует в `star_volume`;
+- лабораторная копия production renderer запрещена: Probe реализует общий `SkyBoxMotionSource`, а Lab подключает `Components/SkyBox`;
+- `star_volume` читает полный итоговый XYZ-вектор `Hero.getSkyMotionVelocity()` / Probe, а camera используется только для проекции и manual-preview;
+- остановка уменьшает visual speed и длину шлейфа до нуля без отрицательного shader-time и обратной прокрутки travel offset.

@@ -5,10 +5,14 @@ export type DevelopmentCameraConfig = {
     followActor: boolean;
     captureInput: boolean;
     speed: number;
+    boost: number;
+    focusOnEnable: boolean;
+    verticalAxis: "world" | "cameraUp" | "actorUp";
 };
 
 export type DevelopmentCameraActor = {
     getAnchor: (out: Vector3) => boolean;
+    getUp?: (out: Vector3) => boolean;
     getResetDistance?: () => number;
     onInputCaptureChange?: (captured: boolean) => void;
 };
@@ -34,12 +38,15 @@ export class DevelopmentCameraController {
         actor: DevelopmentCameraActor | null,
         camera: Camera,
         orbitTarget: Vector3 | null,
-    ) {
+    ): "enabled" | "disabled" | null {
+        let transition: "enabled" | "disabled" | null = null;
         if (this._enabled !== enabled) {
             if (enabled) {
                 this.captureGameplayPose(camera, orbitTarget);
+                transition = "enabled";
             } else {
                 this.restoreGameplayPose(camera, orbitTarget);
+                transition = "disabled";
             }
             this._enabled = enabled;
             this._hasPreviousAnchor = false;
@@ -49,6 +56,7 @@ export class DevelopmentCameraController {
             this._captured = captured;
             actor?.onInputCaptureChange?.(captured);
         }
+        return transition;
     }
 
     private captureGameplayPose(camera: Camera, orbitTarget: Vector3 | null) {

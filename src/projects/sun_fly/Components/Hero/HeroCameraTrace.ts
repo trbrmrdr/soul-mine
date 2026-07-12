@@ -59,6 +59,10 @@ export type HeroCameraFocusTraceSample = {
     rider_hard_k: number;
     rider_hard_correction: number;
     rider_controlled_k: number;
+    aim_lag: number;
+    resolved_vy: number;
+    intent_applied_k: number;
+    surface_constrained: number;
 };
 
 export type HeroCameraFocusTraceApi = {
@@ -125,6 +129,11 @@ export type HeroCameraTraceFocusDebug = {
     rider_hard_k: number;
     rider_hard_correction: number;
     rider_controlled_k: number;
+    // CameraTargetFrame / Aim Composer каналы (v6).
+    aim_lag: number;
+    resolved_vy: number;
+    intent_applied_k: number;
+    surface_constrained: number;
 };
 
 export type HeroCameraTraceCollisionDiag = {
@@ -140,6 +149,8 @@ export type HeroCameraTraceCollisionDiag = {
     lift_c: number;
     pull_c: number;
     actor_c: number;
+    // Зазор render-камеры над ground-min (0 = сидит на клампе); 9 = collision off.
+    ground_clearance: number;
 };
 
 export class HeroCameraTrace {
@@ -233,6 +244,10 @@ export class HeroCameraTrace {
             rider_hard_k: this._focusDebug.rider_hard_k,
             rider_hard_correction: this._focusDebug.rider_hard_correction,
             rider_controlled_k: this._focusDebug.rider_controlled_k,
+            aim_lag: this._focusDebug.aim_lag,
+            resolved_vy: this._focusDebug.resolved_vy,
+            intent_applied_k: this._focusDebug.intent_applied_k,
+            surface_constrained: this._focusDebug.surface_constrained,
         };
 
         if (this._focusTrace.length < limit) {
@@ -318,6 +333,11 @@ export class HeroCameraTrace {
             rider_hard_k: this._focusDebug.rider_hard_k,
             rider_hard_correction: this._focusDebug.rider_hard_correction,
             rider_controlled_k: this._focusDebug.rider_controlled_k,
+            aim_lag: this._focusDebug.aim_lag,
+            resolved_vy: this._focusDebug.resolved_vy,
+            intent_applied_k: this._focusDebug.intent_applied_k,
+            surface_constrained: this._focusDebug.surface_constrained,
+            ground_clearance: this._collisionDiag.ground_clearance,
             final_v: this._collisionDiag.final_v,
             target_step: this._collisionDiag.target_step,
             final_dist: this._collisionDiag.final_dist,
@@ -411,6 +431,8 @@ export class HeroCameraTrace {
             "look_target_step",
             "look_step",
             "look_dist",
+            "resolved_vy",
+            "ground_clearance",
         ];
         const absKeys = [
             "raw_dy",
@@ -451,6 +473,9 @@ export class HeroCameraTrace {
             "rider_controlled_k",
             "ride_k",
             "rig_offset_y",
+            "aim_lag",
+            "intent_applied_k",
+            "surface_constrained",
         ];
         const flipKeys = [
             "raw_dy",
@@ -557,6 +582,8 @@ export class HeroCameraTrace {
                     view_pitch: this._traceRange(bucket, "view_pitch", 4),
                     radius: this._traceRange(bucket, "radius", 5),
                     camera_mode: this._traceRange(bucket, "camera_mode", 0),
+                    resolved_vy: this._traceRange(bucket, "resolved_vy", 4),
+                    ground_clearance: this._traceRange(bucket, "ground_clearance", 4),
                 },
                 peaks: {
                     raw_dy: this._traceRound(bucket.raw_dy_abs_max, 5),
@@ -601,6 +628,9 @@ export class HeroCameraTrace {
                     rider_hard_k: this._traceRound(bucket.rider_hard_k_abs_max, 0),
                     rider_hard_correction: this._traceRound(bucket.rider_hard_correction_abs_max, 4),
                     rider_controlled_k: this._traceRound(bucket.rider_controlled_k_abs_max, 4),
+                    aim_lag: this._traceRound(bucket.aim_lag_abs_max, 4),
+                    intent_applied_k: this._traceRound(bucket.intent_applied_k_abs_max, 4),
+                    surface_constrained: this._traceRound(bucket.surface_constrained_abs_max, 0),
                 },
                 flips: {
                     raw_dy: bucket.raw_dy_flips,

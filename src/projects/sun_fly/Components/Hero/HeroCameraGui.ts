@@ -41,6 +41,7 @@ import {
     HERO_CAMERA_JUMP_SIGNAL_MONITORS,
     HERO_CAMERA_LEGACY_INFO,
     HERO_CAMERA_ORBIT_INPUT_INFO,
+    HERO_CAMERA_AIM_INFO,
     HERO_CAMERA_RIDER_ANCHOR_INFO,
     HERO_CAMERA_RIG_DIVE_INFO,
     HERO_CAMERA_RIG_LIFT_INFO,
@@ -398,6 +399,24 @@ export function initHeroCameraGui({
         max: 12,
         step: 0.01,
     }).on("change", onCameraChange);
+    addLabeledSectionBlade({
+        folder: riderFolder,
+        title: "Body Follower",
+        accent: COLORS.rider.external,
+        tooltip: "Позиционный damping камеры за anchor + предел отставания",
+    });
+    riderFolder.addInput(conf.rider_anchor, "damping_t", {
+        label: "damping_t",
+        min: 0,
+        max: 0.5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    riderFolder.addInput(conf.rider_anchor, "max_lag", {
+        label: "max_lag",
+        min: 0,
+        max: 2,
+        step: 0.01,
+    }).on("change", onCameraChange);
     addConfigDescriptionList({
         folder: riderFolder,
         expanded: false,
@@ -424,6 +443,48 @@ export function initHeroCameraGui({
         tooltip: "Rider frame world debug (oriented volume, gap, bird axes)",
         legend: HERO_CAMERA_DEBUG_RIDER_LEGEND,
         onChange: onCameraChange,
+    });
+
+    // ── Aim Composer: независимая точка взгляда ──────────────────────────
+    const aimFolder = cameraFolder.addFolder({
+        title: "Aim",
+        expanded: false,
+    });
+    aimFolder.addInput(conf.aim, "damping_t", {
+        label: "damping_t",
+        min: 0,
+        max: 0.5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    aimFolder.addInput(conf.aim, "damping_y_t", {
+        label: "damping_y_t",
+        min: 0,
+        max: 0.8,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    aimFolder.addInput(conf.aim, "anticipation_k", {
+        label: "anticipation_k",
+        min: 0,
+        max: 0.5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    aimFolder.addInput(conf.aim, "anticipation_max", {
+        label: "anticipation_max",
+        min: 0,
+        max: 0.5,
+        step: 0.001,
+    }).on("change", onCameraChange);
+    addConfigDescriptionList({
+        folder: aimFolder,
+        expanded: false,
+        model: focusDebug,
+        monitors: [
+            { key: "aim_lag", label: "aim_lag", format: (v: number) => Number(v || 0).toFixed(3) },
+            { key: "intent_applied_k", label: "intent_applied", format: (v: number) => Number(v || 0).toFixed(2) },
+            { key: "surface_constrained", label: "surf_constr", format: (v: number) => Number(v || 0).toFixed(0) },
+            { key: "resolved_vy", label: "resolved_vy", format: (v: number) => Number(v || 0).toFixed(3) },
+        ],
+        items: HERO_CAMERA_AIM_INFO,
     });
 
     // ── Focus Rail: mode-машина + общий вертикальный сигнал ─────────────

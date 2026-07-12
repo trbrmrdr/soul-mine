@@ -239,7 +239,19 @@ export class HeroMotion {
         cameraPitchIntent: 0,
         verticalIntent: 0,
         posePitch: 0,
+        resolvedVelocity: new Vector3(),
+        resolvedAcceleration: new Vector3(),
+        intentVelocity: new Vector3(),
+        intentAppliedK: 1,
+        externalResolvedVelocity: new Vector3(),
+        surfaceConstrained: false,
+        teleported: false,
     };
+    private readonly _prevResolvedVelocity = new Vector3();
+    private _hasPrevResolvedVelocity = false;
+    private _preContactVerticalVelocity = 0;
+    private _lastFrameDelta = 0;
+    private _teleportPending = false;
     private readonly _animationRuntime = {
         state: "idle" as HeroAnimationSpeedState,
         speed: 0,
@@ -667,6 +679,7 @@ export class HeroMotion {
     }
 
     finishFrame({ heroPos, morphMesh, delta }: HeroMotionFinishArgs): HeroMotionFrameState {
+        this._lastFrameDelta = Math.max(0, delta);
         const fieldSample = sampleSurfaceField(
             morphMesh.worldField,
             heroPos,
@@ -1508,6 +1521,9 @@ export class HeroMotion {
 
     private _resolveFieldContact(heroPos: Vector3, fieldSample: FieldSample, delta: number) {
         const velocity = this._tmpRight.set(this._appliedMoveVelocity.x, this._verticalVelocity, this._appliedMoveVelocity.z);
+        // CameraTargetFrame: вертикальный интент до решателя поля — чтобы камера
+        // отличала заблокированный поверхностью спуск от фактического.
+        this._preContactVerticalVelocity = velocity.y;
         if (this.conf.field.controller === "ARCADE_FLOW") {
             this._updateArcadeRideLayer(fieldSample, delta);
             solveArcadeFlowResponse(
@@ -2490,6 +2506,63 @@ export class HeroMotion {
             this._divePhaseK,
             Math.abs(this._verticalIntent),
         ));
+        this._updateCameraTargetFrame();
+    }
+
+    // Телепорт сокета (spawn/загрузка профиля): камера обязана снапнуться, а не
+    // интерполировать. Флаг живёт один кадр — до ближайшего экспорта контракта.
+    markTeleported() {
+        this._teleportPending = true;
+    }
+
+    // CameraTargetFrame: resolved-факты для камеры. Только экспорт уже
+    // вычисленных решателем величин — физику не меняет.
+    private _updateCameraTargetFrame() {
+        const state = this._cameraMotionState;
+        const resolved = state.resolvedVelocity;
+        resolved.copy(this._appliedMoveVelocity);
+        resolved.y = this._verticalVelocity + this._lastJumpLiftV;
+
+        const delta = this._lastFrameDelta;
+        if (this._hasPrevResolvedVelocity && delta > 0.000001) {
+            state.resolvedAcceleration
+                .copy(resolved)
+                .sub(this._prevResolvedVelocity)
+                .divideScalar(delta);
+        } else {
+            state.resolvedAcceleration.set(0, 0, 0);
+        }
+        this._prevResolvedVelocity.copy(resolved);
+        this._hasPrevResolvedVelocity = true;
+
+        state.externalResolvedVelocity
+            .copy(this._effectiveMoveVelocity)
+            .sub(this._appliedMoveVelocity);
+        // Вертикальный вклад поля уже растворён решателем в resolved vy.
+        state.externalResolvedVelocity.y = 0;
+
+        state.intentVelocity.copy(this._moveVelocity);
+        state.intentVelocity.y = this._preContactVerticalVelocity;
+
+        const intendedY = this._preContactVerticalVelocity;
+        const resolvedY = this._verticalVelocity;
+        if (Math.abs(intendedY) <= 0.0001) {
+            state.intentAppliedK = 1;
+        } else if (intendedY * resolvedY <= 0) {
+            state.intentAppliedK = 0;
+        } else {
+            state.intentAppliedK = Math.max(0, Math.min(1, resolvedY / intendedY));
+        }
+
+        const surfaceActive = this._isGrounded
+            || this._contactState.contact_w > 0.05
+            || this._contactState.support_w > 0.05;
+        state.surfaceConstrained = surfaceActive
+            && intendedY < -0.02
+            && state.intentAppliedK < 0.5;
+
+        state.teleported = this._teleportPending;
+        this._teleportPending = false;
     }
 
     private _getCameraSelfSignalLimit() {

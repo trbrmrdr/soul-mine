@@ -142,7 +142,7 @@ export class CornFlightGame extends THREE.Group {
         if (this.runtime.status === "ready") this.runtime.status = "playing";
     }
 
-    update(delta: number, airplaneWorldPosition: THREE.Vector3) {
+    update(delta: number, airplaneWorldPosition: THREE.Vector3, speedOverride?: number) {
         const config = this._config.gameplay;
         if (this.runtime.status === "gameover") {
             this._gameOverElapsed += delta;
@@ -156,7 +156,9 @@ export class CornFlightGame extends THREE.Group {
             return;
         }
 
-        this.runtime.speed = Math.min(config.maxSpeed, this.runtime.speed + config.acceleration * delta);
+        this.runtime.speed = Number.isFinite(speedOverride)
+            ? Math.max(0, Number(speedOverride))
+            : Math.min(config.maxSpeed, this.runtime.speed + config.acceleration * delta);
         this.runtime.distance += this.runtime.speed * delta * 50;
         this.runtime.level = 1 + Math.floor(this.runtime.distance / 1000);
         this.runtime.energy = Math.max(0, this.runtime.energy - config.energyDrain * this.runtime.speed * delta);

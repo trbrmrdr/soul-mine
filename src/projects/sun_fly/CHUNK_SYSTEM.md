@@ -69,6 +69,7 @@
   - центральный чанк
   - `amplitude`
   - `frequency`
+  - ключ opt-in генератора рельефа MorphMesh (`seed`, слои, domain warp и blend)
 - Если поменялось только положение окна, но сами данные генерации не поменялись, старые чанки переиспользуются по ключу `chunkX:chunkZ`.
 
 ## Как генерируется чанк
@@ -83,7 +84,7 @@
   - проходит сетку `(resolution + 1) x (resolution + 1)`
   - вызывает `heightValueStatic(fieldX, fieldZ, amplitude, frequency)`
   - складывает значения в `Float32Array`
-- Важно: генератор сейчас детерминирован по координатам и параметрам рельефа, но отдельного `seed` в текущей реализации ещё нет.
+- Генератор детерминирован по координатам и параметрам рельефа. В legacy-режиме формула не изменилась; opt-in режим `MorphMesh > Environment > Terrain height` добавляет `seed`, domain warp и macro/hills/ridge/detail слои.
 
 ## Как собирается surface texture
 
