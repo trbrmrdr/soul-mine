@@ -60,6 +60,7 @@ function validateWebpackConfigs(targets) {
             const entries = Array.isArray(config.entry) ? config.entry : [config.entry];
             const expectedEntry = `./${target.entry.replace(/^\.\//, "")}`;
             if (config.devServer?.port !== target.port) throw new Error(`${target.id}: webpack port не совпадает с manifest`);
+            if (config.devServer?.host !== "0.0.0.0") throw new Error(`${target.id}: webpack devServer.host должен быть 0.0.0.0 для доступа из локальной сети`);
             if (config.output?.filename !== target.output) throw new Error(`${target.id}: webpack output не совпадает с manifest`);
             if (!entries.includes(expectedEntry)) throw new Error(`${target.id}: webpack entry не совпадает с manifest`);
         }
@@ -72,4 +73,3 @@ function validateWebpackConfigs(targets) {
 }
 
 module.exports = { ROOT, loadAndValidateTargets };
-

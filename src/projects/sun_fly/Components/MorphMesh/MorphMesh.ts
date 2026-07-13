@@ -351,6 +351,12 @@ export class MorphMesh extends THREE.Group {
         return this._environmentScatter.getDebugChunks();
     }
 
+    /** Active sun whose already-rendered shadow map can be reused by local effects. */
+    getEnvironmentShadowLight(): THREE.DirectionalLight | null {
+        const light = this._environmentSun;
+        return light?.visible && light.castShadow ? light : null;
+    }
+
     setCloudSunRuntime(direction: Vector3 | null | undefined, dayFactor = 1) {
         this._hasExternalSunDirection = !!direction;
         if (direction) this._externalSunDirection.copy(direction).normalize();

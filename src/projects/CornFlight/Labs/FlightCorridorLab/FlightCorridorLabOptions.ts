@@ -3,7 +3,7 @@ import { plugins } from "../../../../../libs-extend/plugin-essentials-main/src";
 import { createCornFlightBaseOptions } from "../../CornFlightOptions";
 
 export class FlightCorridorLabOptions extends BaseOptions {
-    static name_versiones = "flight corridor lab 0.2";
+    static name_versiones = "flight corridor lab 0.3";
     static display_name_versiones = "Полёт туда · Corridor Lab";
     static mainKey = "CornCorridor-Lab";
     static _inited = false;

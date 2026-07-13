@@ -81,8 +81,8 @@ export function createCloudFieldStateFragment(stableFragment: string) {
     );
     fragment = replaceOnce(
         fragment,
-        "    vec4 renderSourceWorld(vec3 ro, vec3 rd, float tStart, float tEnd) {\n",
-        `${STATE_DENSITY_FUNCTIONS}    vec4 renderSourceWorld(vec3 ro, vec3 rd, float tStart, float tEnd) {\n`,
+        "    // CLOUD_FIELD_STATE_DENSITY_HOOK\n",
+        `${STATE_DENSITY_FUNCTIONS}    // CLOUD_FIELD_STATE_DENSITY_HOOK\n`,
     );
     fragment = replaceOnce(
         fragment,

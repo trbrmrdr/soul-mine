@@ -35,6 +35,7 @@ const config = merge(common, {
     mode: isRelease ? 'production' : 'development',
     devtool: isRelease ? false : 'source-map',
     devServer: {
+        host: '0.0.0.0',
         port: devTarget.port,
         open: process.env.SOULMINE_CONTROLLED === 'true' ? false : devTarget.open,
         static: {

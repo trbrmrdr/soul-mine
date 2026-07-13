@@ -149,6 +149,31 @@ export class CorridorMotionController {
         this._updateWorldPose(0, sampler);
     }
 
+    /**
+     * Мягко притягивает локальное положение к выбранному сектору corridor.
+     * Сектор остаётся частью arcade-control, а macro-route и world frame не меняются.
+     */
+    applySectorTarget(
+        delta: number,
+        targetU: number,
+        targetV: number,
+        response: number,
+        sampler: CorridorSampler,
+    ) {
+        const dt = THREE.MathUtils.clamp(delta, 0, 0.1);
+        const radiusU = Math.max(0, this.state.sample.radiusU);
+        const radiusV = Math.max(0, this.state.sample.radiusV);
+        const safeU = THREE.MathUtils.clamp(targetU, -radiusU, radiusU);
+        const safeV = THREE.MathUtils.clamp(targetV, -radiusV, radiusV);
+        const rate = Math.max(0, response);
+        this.state.u = damp(this.state.u, safeU, rate, dt);
+        this.state.v = damp(this.state.v, safeV, rate, dt);
+        this.state.uVelocity = damp(this.state.uVelocity, 0, rate * 1.35, dt);
+        this.state.vVelocity = damp(this.state.vVelocity, 0, rate * 1.35, dt);
+        this._updateWorldPose(0, sampler);
+        return this.state;
+    }
+
     update(delta: number, input: CorridorMotionInput, sampler: CorridorSampler) {
         const dt = THREE.MathUtils.clamp(delta, 0, 0.1);
         const inputU = clampUnitInput(input.u, this._settings.inputDeadzone);

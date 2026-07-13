@@ -48,7 +48,76 @@
     letter-spacing: 0.3em;
 }
 
+.corn-flight-mode-strip {
+    position: absolute;
+    top: clamp(18px, 3vh, 34px);
+    left: clamp(18px, 3vw, 44px);
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: color-mix(in srgb, var(--corn-flight-ui-main, #59332e) 35%, transparent);
+    font: 700 9px/1.2 Arial, Helvetica, sans-serif;
+    letter-spacing: 0.16em;
+    pointer-events: none;
+}
+
+.corn-flight-mode-strip span {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    transition: color 180ms ease, opacity 180ms ease;
+}
+
+.corn-flight-mode-strip b {
+    font-size: 7px;
+    opacity: 0.5;
+}
+
+.corn-flight-mode-strip i {
+    width: 24px;
+    height: 1px;
+    background: currentColor;
+    opacity: 0.32;
+}
+
+.corn-flight-corridor-editor[data-flight-experience="planet"] .corn-flight-mode-strip [data-flight-mode="planet"],
+.corn-flight-corridor-editor[data-flight-experience="tunnel"] .corn-flight-mode-strip [data-flight-mode="tunnel"],
+.corn-flight-corridor-editor[data-flight-experience="space"] .corn-flight-mode-strip [data-flight-mode="space"] {
+    color: var(--corn-flight-ui-accent, #f25346);
+}
+
+.corn-flight-current-mode::after {
+    content: "ПОЛЁТ ПО ПЛАНЕТЕ";
+}
+
+.corn-flight-corridor-editor[data-flight-experience="tunnel"] .corn-flight-current-mode::after {
+    content: "МЕЖПЛАНЕТНЫЙ ТОННЕЛЬ";
+}
+
+.corn-flight-corridor-editor[data-flight-experience="space"] .corn-flight-current-mode::after {
+    content: "ОТКРЫТЫЙ КОСМОС";
+}
+
+.corn-flight-corridor-editor[data-mouse-control="on"] .corn-flight-current-mode::before {
+    content: "MOUSE · ";
+    color: var(--corn-flight-ui-energy, #68c3c0);
+}
+
 @media (max-width: 720px) {
+    .corn-flight-mode-strip {
+        top: 14px;
+        right: 12px;
+        left: 12px;
+        justify-content: center;
+        gap: 6px;
+        font-size: 8px;
+    }
+
+    .corn-flight-mode-strip i {
+        width: 12px;
+    }
+
     .corn-flight-corridor-help {
         right: 16px;
         bottom: 14px;

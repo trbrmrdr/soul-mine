@@ -100,7 +100,7 @@ export const SUNFLY_QUICK_CONTROL_TARGETS = {
     spiritParticleSize: "sunfly.spirit.particle_size",
     spiritColor1: "sunfly.spirit.color1",
     spiritColor2: "sunfly.spirit.color2",
-    spiritSurfaceFlowEnabled: "sunfly.spirit.surface_flow.enabled",
+    spiritMode: "sunfly.spirit.mode",
     spiritBirdMaterialMode: "sunfly.spirit.bird_material_mode",
     treesEnabled: "sunfly.trees.enabled",
     treesCount: "sunfly.trees.count",

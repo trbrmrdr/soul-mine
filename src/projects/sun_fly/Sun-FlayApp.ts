@@ -287,11 +287,13 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	private _removeCloudScreenPass(dispose = true) {
+		this.heroSpirit?.setCloudCompositeActive(false);
 		if (!this._cloudScreenPass) {
 			this._ensureCloudComposerDepthTargets();
 			return;
 		}
 
+		this._cloudScreenPass.setCloudCompositeLayerProvider(null);
 		this.composer?.removePass?.(this._cloudScreenPass);
 		if (dispose) {
 			this._cloudScreenPass.dispose();
@@ -415,7 +417,11 @@ export default class SunFlyApp extends BaseApp {
 	private _syncCloudScreenPass(camera: THREE.Camera, elapsed: number, disabled = false) {
 		const cloudField = this.cloudField;
 		const worldField = this.worldField;
-		if (!cloudField || !worldField) return;
+		if (!cloudField || !worldField) {
+			this.heroSpirit?.setCloudCompositeActive(false);
+			this._cloudScreenPass?.setCloudCompositeLayerProvider(null);
+			return;
+		}
 
 		if (!this._wantsCloudScreenPass(disabled)) {
 			this._removeCloudScreenPass(true);
@@ -437,6 +443,15 @@ export default class SunFlyApp extends BaseApp {
 			worldField.getFieldShiftWorld(1, this._cloudScreenFieldShift),
 			this.hero?.posHero ?? null,
 		);
+		const spiritCloudCompositeActive = disabled !== true
+			&& cloudField.config.enabled === true
+			&& cloudField.config.screen_enabled === true
+			&& cloudField.config.screen_clouds_enabled === true
+			&& cloudField.config.screen_mode === "source_world"
+			&& this.webGLRenderer.capabilities.isWebGL2
+			&& this.heroSpirit?.config.cloud_interaction.mode === "depth_composite";
+		this.heroSpirit?.setCloudCompositeActive(spiritCloudCompositeActive);
+		pass.setCloudCompositeLayerProvider(spiritCloudCompositeActive ? this.heroSpirit : null);
 		this._syncCloudScreenRuntime();
 	}
 
@@ -488,15 +503,17 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	override dispose() {
-				this._syncXrHeroCameraMode(false);
-				this._quickControls?.dispose();
-				this._quickControls = null;
-				this._featureRegistry?.dispose();
-				this._featureRegistry = null;
-				this._removeSpiritPostPass();
-			this._postEffects?.dispose();
-			this._postEffects = null;
-			if (this._cloudScreenPass) {
+		this._syncXrHeroCameraMode(false);
+		this._quickControls?.dispose();
+		this._quickControls = null;
+		this._featureRegistry?.dispose();
+		this._featureRegistry = null;
+		this._removeSpiritPostPass();
+		this._postEffects?.dispose();
+		this._postEffects = null;
+		this.heroSpirit?.setCloudCompositeActive(false);
+		if (this._cloudScreenPass) {
+			this._cloudScreenPass.setCloudCompositeLayerProvider(null);
 			this.composer?.removePass?.(this._cloudScreenPass);
 			this._cloudScreenPass.dispose();
 			this._cloudScreenPass = null;
@@ -968,11 +985,33 @@ export default class SunFlyApp extends BaseApp {
 
 		this._xrBridge?.syncRigFromAnchor();
 		const prevComposer = this.composer;
+		const prevComposerRender = !xrActive && prevComposer
+			? prevComposer.render
+			: null;
+		if (prevComposer && prevComposerRender) {
+			// BaseApp also renders second/editor views around EffectComposer. Wrap
+			// only the main composer so those auxiliary cameras keep the Trail.
+			prevComposer.render = (deltaTime?: number) => {
+				this.heroSpirit?.beginCloudCompositeBasePass();
+				try {
+					prevComposerRender.call(prevComposer, deltaTime);
+				} finally {
+					this.heroSpirit?.endCloudCompositeBasePass();
+				}
+			};
+		}
 		if (xrActive) {
 			this.composer = null;
 		}
-		super.draw(elapsed, skipAnimation);
-		this.composer = prevComposer;
+		try {
+			super.draw(elapsed, skipAnimation);
+		} finally {
+			if (prevComposer && prevComposerRender) {
+				prevComposer.render = prevComposerRender;
+			}
+			this.heroSpirit?.endCloudCompositeBasePass();
+			this.composer = prevComposer;
+		}
 		this._syncCloudScreenRuntime();
 
 		if (!xrActive) {

@@ -4,6 +4,7 @@ uniform sampler2D textureVelocity;
 uniform sampler2D textureDefaultPosition;
 uniform sampler2D textureSurfacePosition;
 uniform sampler2D textureSurfaceNormal;
+uniform sampler2D textureSurfaceTangent;
 uniform vec2 surfaceSize;
 uniform float surfaceCount;
 uniform vec3 emitterPosition;
@@ -36,6 +37,10 @@ uniform float surfacePhaseFollow;
 uniform float surfaceTangentWind;
 uniform float surfaceLift;
 uniform float surfaceCurlForce;
+uniform float surfaceCoatFraction;
+uniform float surfaceSlide;
+uniform float surfaceLaneRetention;
+uniform float surfaceGuideDelay;
 
 varying vec2 vUv;
 
@@ -70,6 +75,19 @@ vec3 spiritRemoveForwardComponent(vec3 value, vec3 motionDirection) {
     return value - motionDirection * max(0.0, dot(value, motionDirection));
 }
 
+vec3 spiritSurfaceTangent(vec3 normal, vec3 storedTangent, float seed) {
+    vec3 tangent = storedTangent - normal * dot(storedTangent, normal);
+    if (dot(tangent, tangent) < 0.000001) {
+        vec3 fallbackAxis = abs(normal.y) < 0.92
+            ? vec3(0.0, 1.0, 0.0)
+            : vec3(1.0, 0.0, 0.0);
+        tangent = cross(fallbackAxis, normal);
+    }
+    tangent = normalize(tangent);
+    if (spiritHash(seed * 29.71 + 2.17) < 0.5) tangent *= -1.0;
+    return tangent;
+}
+
 void main() {
     vec4 positionInfo = texture2D(texturePosition, vUv);
     vec4 previousVelocity = texture2D(textureVelocity, vUv);
@@ -79,17 +97,25 @@ void main() {
     vec2 sourceUv = spiritSurfaceUv(seed);
     vec3 surfacePosition = texture2D(textureSurfacePosition, sourceUv).xyz;
     vec3 surfaceNormal = normalize(texture2D(textureSurfaceNormal, sourceUv).xyz + vec3(0.0001));
+    vec3 surfaceTangent = spiritSurfaceTangent(
+        surfaceNormal,
+        texture2D(textureSurfaceTangent, sourceUv).xyz,
+        seed
+    );
+    vec3 surfaceBitangent = normalize(cross(surfaceNormal, surfaceTangent));
     vec3 randomDirection = spiritRandomDirection(seed);
     vec3 velocity = previousVelocity.xyz;
+    float flowEnabled = step(0.5, surfaceFlowEnabled);
     float motionSpeed = length(heroVelocity);
     vec3 motionDirection = motionSpeed > 0.0001
         ? heroVelocity / motionSpeed
         : vec3(0.0);
-    vec3 releaseFlow = airVelocity * windInfluence - heroVelocity * velocityInherit;
+    vec3 legacyReleaseFlow = airVelocity * windInfluence - heroVelocity * velocityInherit;
+    vec3 releaseFlow = mix(legacyReleaseFlow, airVelocity, flowEnabled);
 
     // При отделении частица сразу уходит против фактического XYZ-вектора птицы.
     // Ветер и шум могут дать боковой дрейф, но не стартовый выброс вперёд.
-    if (motionSpeed > 0.0001) {
+    if (flowEnabled < 0.5 && motionSpeed > 0.0001) {
         float minBackwardSpeed = motionSpeed * max(0.04, velocityInherit);
         float releaseForwardSpeed = dot(releaseFlow, motionDirection);
         releaseFlow -= motionDirection * max(0.0, releaseForwardSpeed + minBackwardSpeed);
@@ -108,9 +134,17 @@ void main() {
             velocity = releaseFlow
                 + detachDirection * detachSpeed
                 + spreadDirection * spread;
-            if (surfaceFlowEnabled > 0.5 && useSurface > 0.5) {
-                vec3 tangentFlow = releaseFlow - surfaceNormal * dot(releaseFlow, surfaceNormal);
-                velocity = tangentFlow * surfaceTangentWind + surfaceNormal * surfaceLift;
+            if (flowEnabled > 0.5 && useSurface > 0.5) {
+                vec3 projectedFlow = releaseFlow - surfaceNormal * dot(releaseFlow, surfaceNormal);
+                if (dot(projectedFlow, projectedFlow) > 0.000001
+                    && dot(surfaceTangent, projectedFlow) < 0.0) {
+                    surfaceTangent *= -1.0;
+                }
+                float tangentSpeed = max(length(projectedFlow), max(0.0, surfaceSlide));
+                vec3 tangentFlow = surfaceTangent * tangentSpeed;
+                velocity = tangentFlow * surfaceTangentWind
+                    + surfaceTangent * surfaceSlide
+                    + surfaceNormal * surfaceLift;
             }
         } else {
             velocity = vec3(0.0);
@@ -118,22 +152,43 @@ void main() {
     } else {
         float age = clamp(1.0 - positionInfo.w, 0.0, 1.0);
         float legacyAttached = (1.0 - smoothstep(0.0, max(0.0001, attachFraction), age)) * useSurface;
-        float flowEnabled = step(0.5, surfaceFlowEnabled);
         float surfaceAttached = 0.0;
+        float surfaceAge = 0.0;
         if (flowEnabled > 0.5) {
-            float surfaceAge = clamp(age / max(0.0001, surfacePhaseFraction), 0.0, 1.0);
-            surfaceAttached = (1.0 - texture2D(surfaceReleaseCurve, vec2(surfaceAge, 0.5)).r) * useSurface;
+            surfaceAge = clamp(age / max(0.0001, surfacePhaseFraction), 0.0, 1.0);
+            float coatEnd = clamp(surfaceCoatFraction, 0.0, 0.98);
+            float peelAge = clamp(
+                (surfaceAge - coatEnd) / max(0.0001, 1.0 - coatEnd),
+                0.0,
+                1.0
+            );
+            float surfaceRelease = clamp(texture2D(surfaceReleaseCurve, vec2(peelAge, 0.5)).r, 0.0, 1.0);
+            surfaceAttached = (1.0 - surfaceRelease) * useSurface;
         }
         float attached = mix(legacyAttached, surfaceAttached, flowEnabled);
         float released = 1.0 - attached;
 
         if (flowEnabled > 0.5 && useSurface > 0.5) {
-            vec3 tangentFlow = releaseFlow - surfaceNormal * dot(releaseFlow, surfaceNormal);
-            vec3 surfaceVelocity = tangentFlow * surfaceTangentWind + surfaceNormal * surfaceLift;
+            vec3 projectedFlow = releaseFlow - surfaceNormal * dot(releaseFlow, surfaceNormal);
+            if (dot(projectedFlow, projectedFlow) > 0.000001
+                && dot(surfaceTangent, projectedFlow) < 0.0) {
+                surfaceTangent *= -1.0;
+                surfaceBitangent *= -1.0;
+            }
+            float tangentSpeed = max(length(projectedFlow), max(0.0, surfaceSlide));
+            vec3 tangentFlow = surfaceTangent * tangentSpeed;
+            vec3 surfaceVelocity = tangentFlow * surfaceTangentWind
+                + surfaceTangent * surfaceSlide
+                + surfaceNormal * surfaceLift;
             velocity = mix(velocity, surfaceVelocity, clamp(surfacePhaseFollow * attached, 0.0, 1.0));
             vec3 surfaceCurl = spiritCurl(surfacePosition * curlSize, time, 0.2);
             surfaceCurl -= surfaceNormal * dot(surfaceCurl, surfaceNormal);
             velocity += surfaceCurl * surfaceCurlForce * attached * delta;
+
+            // While coating and peeling, never seed an inward velocity that
+            // would make the particle visibly cut through a wing card.
+            float inwardSpeed = dot(velocity, surfaceNormal);
+            velocity += surfaceNormal * max(0.0, -inwardSpeed) * attached;
         } else {
             velocity = mix(velocity, releaseFlow, clamp(surfaceFollow * attached * 0.35, 0.0, 1.0));
         }
@@ -143,8 +198,28 @@ void main() {
         vec3 curl = spiritCurl(positionInfo.xyz * curlSize, time, 0.11 + age * 0.13);
         velocity += curl * curlForce * released * delta;
 
-        vec3 guide = spiritBezier(smoothstep(max(0.0001, attachFraction), 1.0, age));
-        velocity += (guide - positionInfo.xyz) * guideStrength * released * delta;
+        if (flowEnabled > 0.5 && useSurface > 0.5) {
+            float guideStart = min(0.98, surfacePhaseFraction + max(0.0, surfaceGuideDelay));
+            float guideAge = smoothstep(guideStart, 1.0, age);
+            vec3 trailDirection = trailP1 - trailP0;
+            if (dot(trailDirection, trailDirection) < 0.000001) {
+                trailDirection = trailP3 - trailP0;
+            }
+            trailDirection = normalize(trailDirection + vec3(0.0001));
+            vec3 sourceLane = surfacePosition - trailP0;
+            sourceLane -= trailDirection * dot(sourceLane, trailDirection);
+            float laneFade = mix(1.0, 0.35, guideAge);
+            vec3 guide = spiritBezier(guideAge)
+                + sourceLane * clamp(surfaceLaneRetention, 0.0, 1.5) * laneFade;
+            velocity += (guide - positionInfo.xyz)
+                * guideStrength
+                * released
+                * guideAge
+                * delta;
+        } else {
+            vec3 guide = spiritBezier(smoothstep(max(0.0001, attachFraction), 1.0, age));
+            velocity += (guide - positionInfo.xyz) * guideStrength * released * delta;
+        }
 
         if (useSurface < 0.5) {
             velocity += (emitterPosition - positionInfo.xyz) * attraction * delta;

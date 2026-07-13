@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Soulmine Dev Control</title>
     <link rel="icon" href="data:,">
     <link rel="stylesheet" href="/style.css">
@@ -22,6 +22,14 @@
     </header>
 
     <main>
+        <section class="network-access" aria-labelledby="network-title">
+            <div>
+                <p class="eyebrow">LOCAL NETWORK</p>
+                <h2 id="network-title">Доступ с других устройств</h2>
+                <p id="network-note" class="network-note">Определяю адреса локальной сети…</p>
+            </div>
+            <div id="control-links" class="network-links"></div>
+        </section>
         <section id="port-report" class="port-report" hidden></section>
         <section id="targets" class="target-grid" aria-live="polite"></section>
         <section class="console-panel">
@@ -29,8 +37,12 @@
                 <div>
                     <p class="eyebrow">PROCESS LOG</p>
                     <h2 id="console-title">Выберите target</h2>
+                    <p id="console-session" class="console-session">Журнал текущей сессии появится здесь.</p>
                 </div>
-                <button id="clear-view" class="button secondary small">Очистить отображение</button>
+                <div class="console-actions">
+                    <button id="toggle-history" class="button secondary small">Только текущая сессия</button>
+                    <button id="clear-view" class="button secondary small">Очистить отображение</button>
+                </div>
             </div>
             <pre id="console-output">Логи выбранного процесса появятся здесь.</pre>
         </section>
@@ -48,6 +60,7 @@
             </button>
             <div class="target-links"></div>
             <div class="target-actions">
+                <button class="button secondary view-log">Логи</button>
                 <button class="button start">Запустить</button>
                 <button class="button secondary restart">Перезапустить</button>
                 <button class="button warning stop">Остановить</button>
@@ -60,4 +73,3 @@
     <script src="/app.js" defer></script>
 </body>
 </html>
-

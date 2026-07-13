@@ -32,6 +32,7 @@ const config = merge(common, {
         // client: { overlay: false },
         // stats: 'errors-only',
         // host: '192.168.68.100',
+        host: '0.0.0.0',
         port: devTarget.port,
         // disableHostCheck:true,
         static: {

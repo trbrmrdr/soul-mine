@@ -76,8 +76,6 @@ export class CorridorVisibilityCameraPlanner {
     private readonly _initialRadialDirection = new THREE.Vector3();
     private readonly _selectedRadialDirection = new THREE.Vector3();
     private readonly _framingCenter = new THREE.Vector3();
-    private readonly _pairFramingCenter = new THREE.Vector3();
-    private readonly _targetFramingCenter = new THREE.Vector3();
     private readonly _baseOffset = new THREE.Vector3();
     private readonly _candidatePosition = new THREE.Vector3();
     private readonly _candidateRadial = new THREE.Vector3();
@@ -187,10 +185,11 @@ export class CorridorVisibilityCameraPlanner {
         settings: CorridorCameraPlannerSettings,
         index: number,
     ) {
+        const overviewMode = mode === "planetAim" || mode === "spaceAim";
         const inSurfaceHandoff = captureWeight >= 1 - 1e-5 || mode === "planetSide";
-        const includeBothPlanets = !inSurfaceHandoff;
-        const sourceInterestWeight = mode === "planetSide" ? 0 : 1 - captureWeight;
-        const targetInterestWeight = mode === "planetSide" ? captureWeight : 1;
+        const includeBothPlanets = overviewMode && !inSurfaceHandoff;
+        const sourceInterestWeight = overviewMode ? 1 - captureWeight : 0;
+        const targetInterestWeight = overviewMode ? 1 : 0;
         let framingRadius = this._buildFramingSphere(
             settings.heroFramingRadius,
             sourceInterestWeight,
@@ -697,38 +696,23 @@ export class CorridorVisibilityCameraPlanner {
             return Math.max(0, heroRadius);
         }
 
-        let pairRadius = Math.max(0, heroRadius);
         this._framingCenter.copy(this._hero);
-        if (this._sourcePlanet) {
-            pairRadius = this._mergeFramingValues(
-                this._sourcePlanet.center,
-                Math.max(0, this._sourcePlanet.radius),
-                pairRadius,
+        let framingRadius = Math.max(0, heroRadius);
+        if (sourceWeight > 0 && this._sourcePlanet) {
+            framingRadius = this._mergeWeightedFramingSphere(
+                this._sourcePlanet,
+                framingRadius,
+                sourceWeight,
             );
         }
-        if (this._targetPlanet) {
-            pairRadius = this._mergeFramingValues(
-                this._targetPlanet.center,
-                Math.max(0, this._targetPlanet.radius),
-                pairRadius,
-            );
-        }
-        this._pairFramingCenter.copy(this._framingCenter);
-
-        let targetRadius = Math.max(0, heroRadius);
-        this._framingCenter.copy(this._hero);
         if (targetWeight > 0 && this._targetPlanet) {
-            targetRadius = this._mergeFramingValues(
-                this._targetPlanet.center,
-                Math.max(0, this._targetPlanet.radius),
-                targetRadius,
+            framingRadius = this._mergeWeightedFramingSphere(
+                this._targetPlanet,
+                framingRadius,
+                targetWeight,
             );
         }
-        this._targetFramingCenter.copy(this._framingCenter);
-
-        const handoff = THREE.MathUtils.smoothstep(1 - sourceWeight, 0, 1);
-        this._framingCenter.copy(this._pairFramingCenter).lerp(this._targetFramingCenter, handoff);
-        return THREE.MathUtils.lerp(pairRadius, targetRadius, handoff);
+        return framingRadius;
     }
 
     private _mergeWeightedFramingSphere(

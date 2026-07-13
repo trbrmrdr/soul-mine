@@ -11,6 +11,7 @@ import type { HeroSpirit } from "../HeroSpirit/HeroSpirit";
 import type {
     HeroSpiritBirdMaterialMode,
     HeroSpiritInterval,
+    HeroSpiritMode,
     HeroSpiritQuickPatch,
 } from "../HeroSpirit/HeroSpiritConfig";
 import type {
@@ -58,8 +59,8 @@ export type SunFlyFeatureSnapshot = {
     };
     spirit: boolean;
     spiritSettings: {
+        mode: HeroSpiritMode;
         lifetime: HeroSpiritInterval;
-        surfaceFlowEnabled: boolean;
         particleSize: number;
         color1: string;
         color2: string;
@@ -298,8 +299,8 @@ export class SunFlyFeatureRegistry {
             },
             spirit: spirit?.config.enabled === true,
             spiritSettings: {
+                mode: spirit?.config.mode ?? "surface_dissolve",
                 lifetime: { ...(spirit?.config.generator.lifetime ?? { min: 0.75, max: 1.6 }) },
-                surfaceFlowEnabled: spirit?.config.surface_flow.enabled === true,
                 particleSize: spirit?.config.rendering.particle_size ?? 0.62,
                 color1: spirit?.config.rendering.color1 ?? "#e7fbff",
                 color2: spirit?.config.rendering.color2 ?? "#70b8dc",

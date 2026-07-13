@@ -1,6 +1,7 @@
 import type {
     ConfigDescriptionItem,
     DebugLegendItem,
+    MonitorListItem,
 } from "../../../../base/tweakpane/TweakpaneTools";
 
 const field = (name: string, label: string, desc: string, bullets?: readonly string[]): ConfigDescriptionItem => ({
@@ -31,7 +32,13 @@ type IntervalControlMeta = NumberControlMeta & {
 
 export const HERO_SPIRIT_GUI = {
     accent: "#76dfff",
-    root: { title: "The Spirit" },
+    root: {
+        title: "The Spirit",
+        mode: {
+            label: "Режим эффекта",
+            options: { "Legacy Trail": "legacy", "Surface Dissolve": "surface_dissolve" },
+        },
+    },
     emitter: { title: "Источник поверхности" },
     generator: {
         title: "Генератор",
@@ -41,20 +48,48 @@ export const HERO_SPIRIT_GUI = {
         startRamp: { label: "Плавный старт", min: 0.05, max: 5, step: 0.05 } as NumberControlMeta,
     },
     simulator: { title: "Симуляция" },
+    legacy: { title: "Legacy Trail" },
     flow: {
-        title: "Отделение и дальний шлейф",
+        title: "Legacy release",
         relativeWind: { label: "Обратный поток", min: 0, max: 3, step: 0.01 } as NumberControlMeta,
         spread: { label: "Разлёт", min: 0, max: 3, step: 0.005 } as NumberControlMeta,
     },
     surfaceFlow: {
-        title: "Поток у поверхности",
+        title: "Surface Dissolve",
         enabled: "enabled",
+        coverageSamples: {
+            label: "Покрытие поверхности",
+            options: { "512": 512, "1k": 1024, "2k": 2048, "4k": 4096, "8k": 8192 },
+        },
+        sourceOffset: { label: "Отступ источника", min: -0.05, max: 0.1, step: 0.001 } as NumberControlMeta,
+        effectScale: { label: "Масштаб эффекта", min: 0.05, max: 20, step: 0.01 } as NumberControlMeta,
+        resetDistance: { label: "Порог телепорта", min: 0.1, max: 100, step: 0.1 } as NumberControlMeta,
         duration: { label: "Время у поверхности", min: 0.02, max: 2, step: 0.01 } as NumberControlMeta,
+        coatFraction: { label: "Фаза покрытия", min: 0.05, max: 0.9, step: 0.01 } as NumberControlMeta,
         follow: { label: "Следование перу", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
         tangentWind: { label: "Касательный ветер", min: 0, max: 3, step: 0.01 } as NumberControlMeta,
+        slide: { label: "Скольжение по перу", min: 0, max: 1, step: 0.002 } as NumberControlMeta,
         lift: { label: "Подъём от пера", min: 0, max: 1, step: 0.002 } as NumberControlMeta,
+        clearance: { label: "Зазор поверхности", min: 0, max: 0.2, step: 0.001 } as NumberControlMeta,
+        jitter: { label: "Неоднородность отделения", min: 0, max: 3, step: 0.01 } as NumberControlMeta,
         curlForce: { label: "Поверхностный Curl", min: 0, max: 5, step: 0.01 } as NumberControlMeta,
         startSize: { label: "Начальный размер", min: 0.02, max: 1, step: 0.01 } as NumberControlMeta,
+        trajectory: {
+            label: "Траектория",
+            options: { "Мягкая": "soft", "Баланс": "balanced", "Физическая": "physical" },
+        },
+        speedInfluence: { label: "Влияние скорости", min: 0, max: 2, step: 0.01 } as NumberControlMeta,
+        verticalInfluence: { label: "Вертикальное влияние", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
+        flowSmoothing: { label: "Сглаживание потока", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
+        trailDrag: { label: "Воздушное сопротивление", min: 0, max: 20, step: 0.05 } as NumberControlMeta,
+        windInfluence: { label: "Влияние ветра", min: 0, max: 4, step: 0.01 } as NumberControlMeta,
+        trailCurlForce: { label: "Curl после отрыва", min: 0, max: 5, step: 0.01 } as NumberControlMeta,
+        guideStrength: { label: "Сила шлейфа", min: 0, max: 5, step: 0.01 } as NumberControlMeta,
+        trailSeconds: { label: "История шлейфа", min: 0.1, max: 5, step: 0.05 } as NumberControlMeta,
+        laneRetention: { label: "Сохранение полосы", min: 0, max: 1.5, step: 0.01 } as NumberControlMeta,
+        guideDelay: { label: "Задержка направляющей", min: 0, max: 2, step: 0.01 } as NumberControlMeta,
+        sourceColorMix: { label: "Цвет исходного пера", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
+        shellOpacity: { label: "Плотность оболочки", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
         curvePreset: "Плавность отделения",
         curve: "Кривая отделения",
     },
@@ -72,8 +107,35 @@ export const HERO_SPIRIT_GUI = {
         title: "Материал птицы",
         mode: "Материал птицы",
     },
+    cloudInteraction: {
+        title: "Облака / глубина",
+        mode: {
+            label: "Нагрузка",
+            options: {
+                "Выключено / текущий": "off",
+                "Малая · Depth Hash": "depth_hash",
+                "Умеренная · Depth Composite": "depth_composite",
+            },
+        },
+        hashCoverage: { label: "Покрытие depth", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
+        hashAlphaCutoff: { label: "Порог alpha", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
+        compositeScale: { label: "Масштаб Spirit RT", min: 0.5, max: 1, step: 0.05 } as NumberControlMeta,
+        depthDilate: { label: "Расширение depth", min: 0, max: 2, step: 1 } as NumberControlMeta,
+        occlusionStrength: { label: "Перекрытие облаков", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
+        depthBias: { label: "Depth bias", min: 0, max: 0.01, step: 0.0001 } as NumberControlMeta,
+    },
     post: { title: "Постобработка Spirit" },
 } as const;
+
+export const HERO_SPIRIT_CLOUD_INTERACTION_MONITORS: MonitorListItem[] = [
+    { key: "active_mode", label: "Активный режим" },
+    { key: "rt_size", label: "Spirit / Cloud RT" },
+    {
+        key: "approx_memory_mib",
+        label: "Доп. GPU, MiB",
+        format: (value: number) => Number(value || 0).toFixed(2),
+    },
+];
 
 export const HERO_SPIRIT_EMITTER_LEGEND: readonly DebugLegendItem[] = [{
     id: "spirit-emitter",
@@ -111,9 +173,14 @@ export const HERO_SPIRIT_ROOT_INFO: ConfigDescriptionItem[] = [
     group("The Spirit", "GPU-система частиц, рождающихся на анимированной поверхности птицы и уходящих в воздушный шлейф.", [
         "Header Enable создаёт или освобождает тяжёлые GPU-ресурсы обычным component path.",
         "Новые частицы рождаются только во время взлёта и полёта; уже выпущенные частицы доживают после остановки.",
-        "Поток у поверхности является opt-in и не меняет сохранённый дальний шлейф, пока выключен.",
+        "Legacy сохраняет прежнее прямое отделение; Surface Dissolve добавляет покрытие, скольжение по перу и мягкий переход в тот же дальний шлейф.",
+        "Переключение режима не стирает параметры второго режима и позволяет сравнивать варианты на одной сцене.",
     ]),
     field("enabled", "enabled", "Главный переключатель The Spirit; при выключении освобождает FBO и particle-геометрию."),
+    field("mode", "Режим эффекта", "Выбирает взаимоисключающий solver рождения и отделения частиц; Legacy использует старые импульсы, Surface Dissolve удерживает частицы на skinned-поверхности до плавного выхода в шлейф.", [
+        "Legacy — прежний эффект и сохранённые настройки старого отделения.",
+        "Surface Dissolve — покрытие птицы, движение вдоль перьев, цвет поверхности и мягкое освобождение.",
+    ]),
 ];
 
 export const HERO_SPIRIT_EMITTER_INFO: ConfigDescriptionItem[] = [
@@ -146,8 +213,11 @@ export const HERO_SPIRIT_SIMULATOR_INFO: ConfigDescriptionItem[] = [
     field("attraction", "Притяжение fallback", "Возвращает Point-частицы к emitter; отрицательное значение отталкивает их."),
 ];
 
-export const HERO_SPIRIT_FLOW_INFO: ConfigDescriptionItem[] = [
-    group("Отделение и дальний шлейф", "Управляет скоростью после отрыва от пера и тем, как частица входит в сохранённый Bezier-шлейф."),
+export const HERO_SPIRIT_LEGACY_INFO: ConfigDescriptionItem[] = [
+    group("Legacy release", "Старый solver прямого крепления и отделения. Эти параметры применяются только в режиме Legacy и сохраняются отдельно для честного сравнения с Surface Dissolve.", [
+        "Legacy не использует стадии покрытия и скольжения по перу.",
+        "Переключение на Surface Dissolve скрывает эту группу, но не удаляет её значения.",
+    ]),
     field("attach_time", "Время крепления legacy", "Длительность старого прямого удержания у surface anchor; новый режим использует собственное время у поверхности."),
     field("surface_follow", "Следование поверхности legacy", "Сила старого удержания позиции около surface anchor до отделения."),
     field("detach_speed", "Скорость отделения", "Начальный импульс вдоль нормали поверхности в момент рождения."),
@@ -161,21 +231,54 @@ export const HERO_SPIRIT_FLOW_INFO: ConfigDescriptionItem[] = [
     field("trail_seconds", "История шлейфа", "Интервал истории позиции героя, из которого строятся четыре Bezier-контрольные точки."),
 ];
 
+export const HERO_SPIRIT_LEGACY_ROOT_INFO: ConfigDescriptionItem[] = [
+    group("Legacy Trail", "Параметры Point fallback, которые не участвуют в Surface Dissolve и скрываются вместе со старым solver."),
+    field("radius", "Радиус Point fallback", "Радиус облака вокруг одиночного Legacy emitter; при surface-emitter и в Surface Dissolve не используется."),
+    field("attraction", "Притяжение Point fallback", "Притягивает Legacy-частицы к одиночной точке emitter; новый surface solver эту силу не читает."),
+];
+
+// Старое имя остаётся экспортом для совместимости с существующим GUI-builder.
+export const HERO_SPIRIT_FLOW_INFO = HERO_SPIRIT_LEGACY_INFO;
+
 export const HERO_SPIRIT_SURFACE_FLOW_INFO: ConfigDescriptionItem[] = [
-    group("Поток у поверхности", "Короткая ранняя фаза: частица следует за анимированным пером, скользит по касательной и плавно переходит в готовый дальний шлейф.", [
-        "Не создаёт второй particle pool или дополнительный render pass.",
-        "Касательный ветер вычисляется проекцией относительного воздуха на плоскость пера.",
-        "Кривая отделения меняет только переход от поверхности к дальнему шлейфу.",
+    group("Surface Dissolve", "Трёхфазный solver Coat → Peel → Trail: частица сначала формирует оболочку птицы, затем скользит и поднимается над пером, после чего непрерывно переходит в дальний шлейф.", [
+        "Использует тот же GPU particle pool и не создаёт вторую симуляцию частиц.",
+        "Surface-параметры действуют только в режиме Surface Dissolve; Legacy-значения при этом сохраняются.",
+        "Цвет поверхности берётся из материала в месте рождения и смешивается с палитрой Spirit по source_color_mix.",
     ]),
-    field("enabled", "enabled", "Включает близкий surface-режим, не меняя сохранённые параметры дальнего шлейфа."),
-    field("duration", "Время у поверхности", "Среднее экранное время, в течение которого новая частица остаётся возле движущегося пера."),
-    field("follow", "Следование перу", "Вес привязки к текущему skinned surface anchor; меньшее значение разрешает больше скольжения вдоль крыла."),
-    field("tangent_wind", "Касательный ветер", "Множитель относительного ветра, спроецированного вдоль поверхности пера."),
-    field("lift", "Подъём от пера", "Небольшая скорость наружу по нормали, отделяющая точку от геометрии без резкого выброса."),
-    field("curl_force", "Поверхностный Curl", "Сила мелкого касательного завихрения только во время близкой фазы."),
-    field("start_size", "Начальный размер", "Доля общего размера в момент рождения; к концу поверхностной фазы частица вырастает до обычного размера."),
-    field("release_curve_preset", "Плавность отделения", "Preset общей MotionCurve, определяющий скорость потери привязки к перу."),
-    field("release_curve", "Кривая отделения", "Редактируемая cubic-bezier функция surface age 0..1 → release 0..1."),
+    field("coverage_samples", "Покрытие поверхности", "Количество устойчивых samples анимированной поверхности, между которыми распределяется GPU-pool; это отдельное значение Surface Dissolve, поэтому старый Legacy surface_anchors не ухудшает новое покрытие."),
+    field("source_offset", "Отступ источника", "Начальный сдвиг sampled-точки вдоль нормали до применения clearance; это отдельное значение Surface Dissolve и оно не перезаписывает Legacy surface_offset."),
+    field("scale", "Масштаб эффекта", "Масштабирует локальное пространство solver относительно текущего персонажа; изменение пересобирает ресурсы, чтобы surface atlas и движение оставались согласованными."),
+    field("reset_distance", "Порог телепорта", "Сбрасывает историю и GPU-state после большого скачка героя; предотвращает длинную соединительную полосу через сцену."),
+    field("duration", "Время у поверхности", "Полная длительность стадий Coat и Peel в секундах; она определяет, насколько долго силуэт птицы остаётся читаемым до входа частицы в свободный Trail."),
+    field("coat_fraction", "Фаза покрытия", "Доля surface-duration, в течение которой частица почти полностью повторяет skinned anchor; большее значение создаёт плотную оболочку, но откладывает видимый разлёт."),
+    field("follow", "Следование перу", "Вес привязки позиции к анимированному anchor во время Coat/Peel; высокое значение удерживает точки на махающих крыльях, низкое разрешает раннее отставание."),
+    field("tangent_wind", "Касательный ветер", "Множитель относительного воздушного потока после проекции на плоскость пера; двигает частицу вдоль поверхности, не проталкивая её внутрь модели."),
+    field("slide", "Скольжение по перу", "Добавляет направленное движение вдоль сохранённого tangent пера; помогает частице пройти по крылу или хвосту до подъёма, а не сразу растечься вокруг anchor."),
+    field("lift", "Подъём от пера", "Скорость наружу по нормали во время Peel; отделяет частицу от поверхности без резкого радиального выброса."),
+    field("clearance", "Зазор поверхности", "Минимальная защитная высота над текущей skinned-поверхностью; предотвращает проскакивание частицы внутрь крыла, корпуса или хвоста при анимации."),
+    field("jitter", "Неоднородность отделения", "Сдвигает момент и характер Peel отдельно для каждой частицы; небольшое значение убирает синхронные полосы, большое разрушает цельный силуэт."),
+    field("curl_force", "Поверхностный Curl", "Сила мелкого вихря, спроецированного в касательную плоскость во время Coat/Peel; добавляет живое движение без проникновения в поверхность."),
+    field("start_size", "Начальный размер", "Доля общего particle_size в момент рождения; частица плавно вырастает к размеру дальнего шлейфа по мере освобождения."),
+    field("trajectory", "Траектория", "Выбирает, как направление птицы, её XYZ-скорость и ветер формируют поток после Peel.", [
+        "Soft — визуально устойчивый поток назад с приглушённой вертикальной реакцией.",
+        "Balanced — сочетает направленный шлейф и физическую относительную скорость.",
+        "Physical — сильнее сохраняет настоящий ветер минус полную скорость птицы.",
+    ]),
+    field("speed_influence", "Влияние скорости", "Определяет долю фактической скорости птицы в обратном потоке Surface Dissolve; большее значение удлиняет след при разгоне."),
+    field("vertical_influence", "Вертикальное влияние", "Вес вертикальной составляющей движения птицы в release-flow; уменьшение не даёт шлейфу резко уходить вверх при падении и вниз при наборе высоты."),
+    field("flow_smoothing", "Сглаживание потока", "Фильтрует изменение release-направления между кадрами; убирает рывки при взмахах и манёврах, но большое значение добавляет визуальное запаздывание."),
+    field("trail_drag", "Воздушное сопротивление", "Скорость схождения уже отделившейся частицы к Surface release-flow; хранится отдельно от Legacy air_drag."),
+    field("wind_influence", "Влияние ветра", "Вес внешнего ветра MorphMesh в Surface release-flow; Legacy wind_influence не изменяется."),
+    field("trail_curl_force", "Curl после отрыва", "Сила свободного Curl только после Peel; отдельна от поверхностного curl_force и от Legacy curl_force."),
+    field("guide_strength", "Сила шлейфа", "Вес отложенной Bezier-направляющей Surface Dissolve; собирает дальний след, сохраняя source lane."),
+    field("trail_seconds", "История шлейфа", "Длина истории траектории для Surface Bezier; отдельна от Legacy trail_seconds."),
+    field("lane_retention", "Сохранение полосы", "Удерживает боковое смещение исходного крыла, хвоста или корпуса после отделения; не даёт левым и правым частицам сразу схлопнуться в центральную линию."),
+    field("guide_delay", "Задержка направляющей", "Откладывает в реальных секундах влияние центральной Bezier-траектории после Peel; частица успевает выйти за силуэт птицы прежде, чем дальний guide начнёт собирать шлейф, а simulator.speed не меняет эту паузу."),
+    field("source_color_mix", "Цвет исходного пера", "Смешивает sampled albedo точки рождения с палитрой Spirit: 0 оставляет цвета эффекта, 1 максимально сохраняет цвет соответствующего пера или участка тела."),
+    field("shell_opacity", "Плотность оболочки", "Множитель непрозрачности только близкой Coat/Peel-фазы; позволяет сделать читаемую поверхность птицы, не утяжеляя прозрачность дальнего шлейфа."),
+    field("release_curve_preset", "Плавность отделения", "Preset общей MotionCurve для перехода Coat/Peel → Trail; меняет темп потери привязки без повторного easing каждого simulation-step."),
+    field("release_curve", "Кривая отделения", "Редактируемая cubic-bezier функция нормализованного surface-age 0..1 → доля освобождения 0..1; обеспечивает непрерывный стык скоростей без скачка."),
 ];
 
 export const HERO_SPIRIT_RENDER_INFO: ConfigDescriptionItem[] = [
@@ -199,6 +302,63 @@ export const HERO_SPIRIT_BIRD_MATERIAL_INFO: ConfigDescriptionItem[] = [
     field("tint_mix", "Смешивание оттенка", "Вес Spirit tint относительно исходного цвета материала."),
     field("glow", "Свечение материала", "Добавляет цветовую яркость птице; отдельный bloom-pass не создаётся."),
     field("dither_scale", "Масштаб Dither", "Размер пространственного dither-паттерна растворения."),
+];
+
+export const HERO_SPIRIT_CLOUD_INTERACTION_INFO: ConfigDescriptionItem[] = [
+    group(
+        "Сравнение нагрузки",
+        "Определяет, как прозрачные Spirit-частицы участвуют в depth-aware композиции экранных CloudField-облаков.",
+        [
+            "Выключено сохраняет прежний быстрый путь без дополнительных Spirit render target.",
+            "Малая нагрузка приближённо превращает прозрачность частиц в стабильное dither-покрытие depth и не создаёт полноцветный Spirit composite RT.",
+            "Умеренная нагрузка хранит отдельные цвет и depth Spirit для корректного сочетания ближней части облачного объёма, частиц и облаков за ними.",
+            "Режим не меняет физику Coat → Peel → Trail; он влияет только на взаимное перекрытие Spirit и CloudField.",
+        ],
+    ),
+    field(
+        "mode",
+        "Нагрузка",
+        "Выбирает стоимость и точность разрешения глубины между прозрачным Spirit и экранным volumetric CloudField.",
+        [
+            "Off — прежний композит: облака не получают глубину прозрачного Trail.",
+            "Depth Hash — дешёвая бинарная аппроксимация прозрачной глубины по детерминированному hash.",
+            "Depth Composite — отдельный масштабируемый Spirit-слой с depth-aware композицией.",
+        ],
+    ),
+    field(
+        "hash_coverage",
+        "Покрытие depth",
+        "Задаёт долю прошедших hash-test фрагментов в режиме Depth Hash: увеличение лучше удерживает ближние частицы перед задними облаками, но делает границу перекрытия более зернистой. Цвет выбранного пикселя остаётся с исходной alpha и не удваивает яркость Trail.",
+    ),
+    field(
+        "hash_alpha_cutoff",
+        "Порог alpha",
+        "Отбрасывает из Spirit-depth слишком прозрачные края и почти угасшие частицы; повышение порога уменьшает облачные отверстия, но сокращает глубину тонкого хвоста.",
+    ),
+    field(
+        "composite_scale",
+        "Масштаб Spirit RT",
+        "Масштабирует ширину и высоту отдельного Spirit render target относительно composer: 0.5 использует четверть пикселей, 1.0 сохраняет полноразмерные края и максимальную стоимость памяти.",
+    ),
+    field(
+        "depth_dilate",
+        "Расширение depth",
+        "Расширяет ближайшую Spirit-depth маску на 0–2 texel её RT перед композицией, закрывая субпиксельные щели между точками. При scale 0.5 один texel занимает два экранных пикселя; большое значение может создать ореол без облаков вокруг шлейфа.",
+    ),
+    field(
+        "occlusion_strength",
+        "Перекрытие облаков",
+        "Смешивает прежний cloud-over-scene результат с depth-aware перекрытием: 0 оставляет облака без реакции на Spirit, 1 полностью применяет выбранный режим.",
+    ),
+    field(
+        "depth_bias",
+        "Depth bias",
+        "Сдвигает сравниваемую Spirit-depth немного к камере в нормализованной глубине, устраняя дрожание на границе; завышенное значение вырезает облака перед частицей и создаёт заметный halo.",
+    ),
+    group(
+        "Runtime",
+        "Live monitors показывают фактически активный путь после проверки CloudField, размеры Spirit и дополнительного Cloud MRT, а также их суммарный приблизительный объём в MiB.",
+    ),
 ];
 
 export const HERO_SPIRIT_POST_INFO: ConfigDescriptionItem[] = [

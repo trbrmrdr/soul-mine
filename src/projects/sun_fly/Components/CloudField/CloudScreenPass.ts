@@ -2,6 +2,7 @@ import {
     AlwaysDepth,
     Camera,
     Color,
+    GLSL3,
     LinearFilter,
     Matrix4,
     NearestFilter,
@@ -23,6 +24,32 @@ import { CloudFieldConfig, CloudFieldScreenMode } from "./CloudFieldConfig";
 import { CloudFieldState } from "./CloudFieldState";
 import { createCloudFieldStateFragment } from "./CloudFieldStateShader";
 import { evaluateCloudFieldSkyTime } from "./CloudFieldSkyTimeState";
+
+export type CloudCompositeLayer = {
+    /** Изолированный premultiplied RGBA-слой в разрешении composer-а. */
+    colorTexture: Texture;
+    /** Device depth в той же проекции камеры, что и сцена; clear-значение равно 1. */
+    depthTexture: Texture;
+    /** Размер одного texel color/depthTexture в UV-координатах. */
+    texelSize: Vector2;
+    memoryMiB: number;
+    /** Радиус консервативного depth-neighborhood в texel-ах слоя. */
+    depthDilate?: number;
+    /** 0 воспроизводит прежний порядок «облака поверх слоя», 1 включает volumetric occlusion. */
+    occlusionStrength?: number;
+    /** Положительный normalized device-depth bias слегка выдвигает слой вперёд. */
+    depthBias?: number;
+};
+
+export interface CloudCompositeLayerProvider {
+    renderCloudCompositeLayer(
+        renderer: WebGLRenderer,
+        camera: Camera,
+        width: number,
+        height: number,
+        scale: number,
+    ): CloudCompositeLayer | null;
+}
 
 const CLOUD_SOURCE_NOISE_URL = "/assets/noise/source-cloud-noise-256.png";
 const CLOUD_SOURCE_DITHER_URL = "/assets/noise/source-cloud-dither-1024.png";
@@ -111,9 +138,43 @@ const MARCH_FRAGMENT = `
     uniform vec3 uColorLow;
     uniform vec3 uColorMid;
     uniform vec3 uColorHigh;
+#ifdef CLOUD_COMPOSITE_LAYER_MRT
+    uniform sampler2D uCompositeLayerDepth;
+    uniform vec2 uCompositeLayerTexelSize;
+    uniform float uCompositeLayerDepthDilate;
+    uniform float uCompositeLayerDepthBias;
+    layout(location = 0) out highp vec4 cloudTotalOutput;
+    layout(location = 1) out highp vec4 cloudFrontOutput;
+#endif
     varying vec2 vUv;
     const float NOISE_TEX_SIZE = 256.0;
     const float DITHER_TEX_SIZE = 1024.0;
+
+    void writeCloudOutput(vec4 totalCloud, vec4 frontCloud) {
+#ifdef CLOUD_COMPOSITE_LAYER_MRT
+        cloudTotalOutput = totalCloud;
+        cloudFrontOutput = frontCloud;
+#else
+        gl_FragColor = totalCloud;
+#endif
+    }
+
+#ifdef CLOUD_COMPOSITE_LAYER_MRT
+    float sampleCompositeLayerDepth(vec2 uv) {
+        float closestDepth = texture2D(uCompositeLayerDepth, uv).x;
+        int radius = int(floor(clamp(uCompositeLayerDepthDilate, 0.0, 2.0) + 0.5));
+        if (radius <= 0) return closestDepth;
+        for (int y = -2; y <= 2; y++) {
+            if (y < -radius || y > radius) continue;
+            for (int x = -2; x <= 2; x++) {
+                if (x < -radius || x > radius) continue;
+                vec2 offsetUv = vec2(float(x), float(y)) * uCompositeLayerTexelSize;
+                closestDepth = min(closestDepth, texture2D(uCompositeLayerDepth, uv + offsetUv).x);
+            }
+        }
+        return closestDepth;
+    }
+#endif
 
     float hash12(vec2 p) {
         vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -639,8 +700,22 @@ const MARCH_FRAGMENT = `
         return smoothstep(0.0, edge, body) * vertical * win;
     }
 
-    vec4 renderSourceWorld(vec3 ro, vec3 rd, float tStart, float tEnd) {
+    // CLOUD_FIELD_STATE_DENSITY_HOOK
+    vec4 renderSourceWorld(
+        vec3 ro,
+        vec3 rd,
+        float tStart,
+        float tEnd
+#ifdef CLOUD_COMPOSITE_LAYER_MRT
+        , float compositeLayerT
+        , out vec4 frontAcc
+#endif
+    ) {
         vec4 acc = vec4(0.0);
+#ifdef CLOUD_COMPOSITE_LAYER_MRT
+        frontAcc = vec4(0.0);
+        bool frontCaptured = compositeLayerT <= tStart;
+#endif
         if (tEnd <= tStart) return acc;
         float mood = sourceMood();
         vec3 lgt = sourceLightDir();
@@ -650,6 +725,12 @@ const MARCH_FRAGMENT = `
         float t = tStart + baseStep * stableJitter();
         for (int i = 0; i < 96; i++) {
             if (float(i) >= steps || acc.a > 0.985 || t > tEnd) break;
+#ifdef CLOUD_COMPOSITE_LAYER_MRT
+            if (!frontCaptured && t >= compositeLayerT) {
+                frontAcc = acc;
+                frontCaptured = true;
+            }
+#endif
             vec3 pos = ro + rd * t;
             float signedModel = step(0.5, uDensityModel);
             float den;
@@ -706,12 +787,16 @@ const MARCH_FRAGMENT = `
             }
             t += localStep;
         }
+#ifdef CLOUD_COMPOSITE_LAYER_MRT
+        if (!frontCaptured) frontAcc = acc;
+#endif
         return acc;
     }
 
     void main() {
         if (uMode > 3.5 && uMode < 4.5) {
-            gl_FragColor = renderSourceReference(vUv * uResolution, uResolution);
+            vec4 referenceCloud = renderSourceReference(vUv * uResolution, uResolution);
+            writeCloudOutput(referenceCloud, referenceCloud);
             return;
         }
 
@@ -742,7 +827,8 @@ const MARCH_FRAGMENT = `
         if (uDebugView >= 1.5 && uDebugView < 2.5) {
             // depth debug: линейная дистанция сцены.
             float shade = 1.0 - clamp(tScene / uFar, 0.0, 1.0);
-            gl_FragColor = vec4(vec3(shade), 1.0);
+            vec4 debugDepth = vec4(vec3(shade), 1.0);
+            writeCloudOutput(debugDepth, debugDepth);
             return;
         }
 
@@ -762,11 +848,36 @@ const MARCH_FRAGMENT = `
             tEnd = -1.0;
         }
 
+#ifdef CLOUD_COMPOSITE_LAYER_MRT
+        float compositeLayerT = 1e9;
+        float compositeLayerDepth = sampleCompositeLayerDepth(vUv);
+        bool hasCompositeLayerDepth = compositeLayerDepth < 0.99999
+            && (!hasSceneDepth || compositeLayerDepth <= zRaw + uCompositeLayerDepthBias);
+        if (hasCompositeLayerDepth) {
+            float biasedLayerDepth = max(0.0, compositeLayerDepth - uCompositeLayerDepthBias);
+            vec4 layerClip = vec4(ndc, biasedLayerDepth * 2.0 - 1.0, 1.0);
+            vec4 layerViewPos = uInvProj * layerClip;
+            layerViewPos /= layerViewPos.w;
+            vec3 layerWorldPos = (uCamWorld * vec4(layerViewPos.xyz, 1.0)).xyz;
+            compositeLayerT = max(0.0, dot(layerWorldPos - rayOrigin, rayDir));
+        }
+        vec4 frontAcc = vec4(0.0);
+        vec4 acc = renderSourceWorld(
+            rayOrigin,
+            rayDir,
+            tStart,
+            tEnd,
+            compositeLayerT,
+            frontAcc
+        );
+#else
         vec4 acc = renderSourceWorld(rayOrigin, rayDir, tStart, tEnd);
+#endif
 
         if (uDebugView >= 2.5) {
             // density debug: накопленная плотность.
-            gl_FragColor = vec4(vec3(acc.a), 1.0);
+            vec4 debugDensity = vec4(vec3(acc.a), 1.0);
+            writeCloudOutput(debugDensity, debugDensity);
             return;
         }
 
@@ -775,7 +886,11 @@ const MARCH_FRAGMENT = `
         // могут не писать depth, но их цвет уже находится в tScene. Нельзя
         // принимать отсутствие depth за пустое небо и заменять такой пиксель.
         // acc содержит premultiplied rgb + alpha; composite: scene*(1-a)+rgb.
-        gl_FragColor = acc;
+#ifdef CLOUD_COMPOSITE_LAYER_MRT
+        writeCloudOutput(acc, frontAcc);
+#else
+        writeCloudOutput(acc, acc);
+#endif
     }
 `;
 
@@ -788,12 +903,20 @@ const COMPOSITE_VERTEX = MARCH_VERTEX;
 const COMPOSITE_FRAGMENT = `
     uniform sampler2D tScene;
     uniform sampler2D tCloud;
+    uniform sampler2D tCloudFront;
     uniform sampler2D tDepth;
     uniform sampler2D tState;
+    uniform sampler2D tCompositeLayerColor;
+    uniform sampler2D tCompositeLayerDepth;
     uniform vec2 uCloudTexelSize;
+    uniform vec2 uCompositeLayerTexelSize;
     uniform float uHasCloud;
     uniform float uHasDepth;
     uniform float uHasState;
+    uniform float uHasCompositeLayer;
+    uniform float uCompositeLayerOcclusionStrength;
+    uniform float uCompositeLayerDepthDilate;
+    uniform float uCompositeLayerDepthBias;
     uniform float uDebugView;
     uniform float uMapEnabled;
     uniform float uMapSizePx;
@@ -1020,6 +1143,21 @@ const COMPOSITE_FRAGMENT = `
         return max(centerAlpha, neighborhood * 0.2);
     }
 
+    float sampleDilatedCompositeLayerDepth(vec2 uv) {
+        float closestDepth = texture2D(tCompositeLayerDepth, uv).x;
+        int radius = int(floor(clamp(uCompositeLayerDepthDilate, 0.0, 2.0) + 0.5));
+        if (radius <= 0) return closestDepth;
+
+        for (int y = -2; y <= 2; y++) {
+            for (int x = -2; x <= 2; x++) {
+                if (abs(x) > radius || abs(y) > radius) continue;
+                vec2 offsetUv = vec2(float(x), float(y)) * uCompositeLayerTexelSize;
+                closestDepth = min(closestDepth, texture2D(tCompositeLayerDepth, uv + offsetUv).x);
+            }
+        }
+        return closestDepth;
+    }
+
     float lineMask(vec2 p, vec2 a, vec2 b, float width) {
         vec2 ab = b - a;
         float t = clamp(dot(p - a, ab) / max(dot(ab, ab), 0.0001), 0.0, 1.0);
@@ -1042,7 +1180,7 @@ const COMPOSITE_FRAGMENT = `
         vec4 scene = texture2D(tScene, vUv);
         float sceneDepth = uHasDepth > 0.5 ? texture2D(tDepth, vUv).x : 1.0;
         gl_FragDepthEXT = sceneDepth;
-        if (uHasCloud < 0.5 && uSkyEnabled < 0.5) {
+        if (uHasCloud < 0.5 && uSkyEnabled < 0.5 && uHasCompositeLayer < 0.5) {
             gl_FragColor = scene;
             return;
         }
@@ -1098,6 +1236,38 @@ const COMPOSITE_FRAGMENT = `
                     + sunAdd * (1.0 - sunCloudAlpha),
                 scene.a
             );
+
+            if (uHasCompositeLayer > 0.5) {
+                vec4 compositeLayer = texture2D(tCompositeLayerColor, vUv);
+                float compositeLayerDepth = sampleDilatedCompositeLayerDepth(vUv);
+                bool layerVisible = compositeLayer.a > 0.0001
+                    && compositeLayerDepth < 0.99999
+                    && (uHasDepth < 0.5 || compositeLayerDepth <= sceneDepth + uCompositeLayerDepthBias);
+                if (layerVisible) {
+                    vec4 frontCloud = uHasCloud > 0.5
+                        ? texture2D(tCloudFront, vUv)
+                        : vec4(0.0);
+                    float layerAlpha = clamp(compositeLayer.a, 0.0, 1.0);
+                    float frontTransmittance = 1.0 - clamp(frontCloud.a, 0.0, 1.0);
+                    vec3 behindFront = max(result.rgb - frontCloud.rgb, vec3(0.0));
+                    // При strength=0 сохраняем прежнюю сцену: весь cloud-слой остаётся
+                    // перед Spirit, как если бы частицы уже находились в tScene.
+                    vec3 legacyComposite = cloud.rgb
+                        + (1.0 - cloud.a) * (
+                            compositeLayer.rgb + (1.0 - layerAlpha) * sceneColor
+                        )
+                        + skyAdd * (1.0 - cloud.a)
+                        + sunAdd * (1.0 - sunCloudAlpha);
+                    vec3 volumetricComposite = frontCloud.rgb
+                        + frontTransmittance * compositeLayer.rgb
+                        + (1.0 - layerAlpha) * behindFront;
+                    result.rgb = mix(
+                        legacyComposite,
+                        volumetricComposite,
+                        clamp(uCompositeLayerOcclusionStrength, 0.0, 1.0)
+                    );
+                }
+            }
         }
 
         // Маленькая GPU-only карта: texture sampling выполняется только внутри
@@ -1180,13 +1350,21 @@ export class CloudScreenPass extends Pass {
     externalStarsActive = false;
     cloudStarsActive = false;
     sceneDepthTexture: Texture | null = null;
+    compositeLayerActive = false;
+    compositeLayerMemoryMiB = 0;
 
-    private readonly _cloudTarget: WebGLRenderTarget;
+    private _cloudTarget: WebGLRenderTarget;
+    private _cloudTargetCount = 1;
     private readonly _marchMaterial: ShaderMaterial;
+    private _mrtMarchMaterial: ShaderMaterial | null = null;
+    private _mrtMarchQuad: FullScreenQuad | null = null;
     private _experimentalMarchMaterial: ShaderMaterial | null = null;
     private _experimentalMarchQuad: FullScreenQuad | null = null;
+    private _experimentalMrtMarchMaterial: ShaderMaterial | null = null;
+    private _experimentalMrtMarchQuad: FullScreenQuad | null = null;
     private _stateFieldActive = false;
     private _stateField: CloudFieldState | null = null;
+    private _cloudCompositeLayerProvider: CloudCompositeLayerProvider | null = null;
     private readonly _compositeMaterial: ShaderMaterial;
     private readonly _marchQuad: FullScreenQuad;
     private readonly _compositeQuad: FullScreenQuad;
@@ -1291,6 +1469,10 @@ export class CloudScreenPass extends Pass {
                 uColorLow: { value: new Color() },
                 uColorMid: { value: new Color() },
                 uColorHigh: { value: new Color() },
+                uCompositeLayerDepth: { value: null },
+                uCompositeLayerTexelSize: { value: new Vector2(1, 1) },
+                uCompositeLayerDepthDilate: { value: 1 },
+                uCompositeLayerDepthBias: { value: 0 },
             },
             vertexShader: MARCH_VERTEX,
             fragmentShader: MARCH_FRAGMENT,
@@ -1304,12 +1486,20 @@ export class CloudScreenPass extends Pass {
             uniforms: {
                 tScene: { value: null },
                 tCloud: { value: null },
+                tCloudFront: { value: null },
                 tDepth: { value: null },
                 tState: { value: null },
+                tCompositeLayerColor: { value: null },
+                tCompositeLayerDepth: { value: null },
                 uCloudTexelSize: { value: new Vector2(1, 1) },
+                uCompositeLayerTexelSize: { value: new Vector2(1, 1) },
                 uHasCloud: { value: 0 },
                 uHasDepth: { value: 0 },
                 uHasState: { value: 0 },
+                uHasCompositeLayer: { value: 0 },
+                uCompositeLayerOcclusionStrength: { value: 1 },
+                uCompositeLayerDepthDilate: { value: 0 },
+                uCompositeLayerDepthBias: { value: 0 },
                 uDebugView: { value: 0 },
                 uMapEnabled: { value: 0 },
                 uMapSizePx: { value: 184 },
@@ -1376,6 +1566,15 @@ export class CloudScreenPass extends Pass {
     setSkyBoxEmissionComposition(enabled: boolean) {
         this.externalStarsActive = enabled;
         this._compositeMaterial.uniforms.uSkyPreserveSceneEmission.value = enabled ? 1 : 0;
+    }
+
+    setCloudCompositeLayerProvider(provider: CloudCompositeLayerProvider | null) {
+        this._cloudCompositeLayerProvider = provider;
+        if (provider) return;
+        this.compositeLayerActive = false;
+        this.compositeLayerMemoryMiB = 0;
+        this._clearCompositeLayerUniforms();
+        this._ensureCloudTargetCount(1);
     }
 
     setSize(width: number, height: number) {
@@ -1693,6 +1892,9 @@ export class CloudScreenPass extends Pass {
         this.depthOk = !!depthTexture;
         const isReferenceMode = Math.abs(Number(this._marchMaterial.uniforms.uMode.value) - 4) < 0.5;
         const shouldRenderCloud = this._cloudsEnabled && (!!depthTexture || isReferenceMode);
+        const compositeLayer = this._requestCloudCompositeLayer(renderer, isReferenceMode);
+        this._ensureCloudTargetCount(compositeLayer ? 2 : 1);
+        this._syncCompositeLayerUniforms(compositeLayer);
 
         let activeStateTexture: Texture | null = null;
         let useExperimental = false;
@@ -1712,12 +1914,13 @@ export class CloudScreenPass extends Pass {
             useExperimental = this._stateFieldActive
                 && !isReferenceMode
                 && !!this._marchMaterial.uniforms.uStateTexture.value;
-            const marchMaterial = useExperimental
-                ? this._ensureExperimentalMarchResources().material
-                : this._marchMaterial;
-            const marchQuad = useExperimental
-                ? this._experimentalMarchQuad!
-                : this._marchQuad;
+            const marchResources = compositeLayer
+                ? this._ensureMrtMarchResources(useExperimental)
+                : useExperimental
+                    ? this._ensureExperimentalMarchResources()
+                    : { material: this._marchMaterial, quad: this._marchQuad };
+            const marchMaterial = marchResources.material;
+            const marchQuad = marchResources.quad;
             marchMaterial.uniforms.uDepth.value = depthTexture;
             renderer.setRenderTarget(this._cloudTarget);
             marchQuad.render(renderer);
@@ -1726,6 +1929,9 @@ export class CloudScreenPass extends Pass {
         // 2. Композит поверх цвета сцены (или прозрачный blit при отсутствии depth).
         this._compositeMaterial.uniforms.tScene.value = readBuffer.texture;
         this._compositeMaterial.uniforms.tCloud.value = this._cloudTarget.texture;
+        this._compositeMaterial.uniforms.tCloudFront.value = compositeLayer
+            ? this._cloudTarget.textures[1]
+            : this._cloudTarget.texture;
         this._compositeMaterial.uniforms.tDepth.value = depthTexture;
         this._compositeMaterial.uniforms.tState.value = activeStateTexture;
         this._compositeMaterial.uniforms.uHasCloud.value = shouldRenderCloud ? 1 : 0;
@@ -1740,10 +1946,13 @@ export class CloudScreenPass extends Pass {
 
     dispose() {
         this.sceneDepthTexture = null;
+        this._cloudCompositeLayerProvider = null;
+        this._clearCompositeLayerUniforms();
         this._cloudTarget.dispose();
         this._noiseTexture.dispose();
         this._ditherTexture.dispose();
         this._disposeStateFieldResources();
+        this._disposeMrtMarchResources();
         this._marchMaterial.dispose();
         this._compositeMaterial.dispose();
         this._marchQuad.dispose();
@@ -1760,6 +1969,152 @@ export class CloudScreenPass extends Pass {
             1 / this.renderWidth,
             1 / this.renderHeight,
         );
+    }
+
+    private _requestCloudCompositeLayer(renderer: WebGLRenderer, isReferenceMode: boolean) {
+        const provider = this._cloudCompositeLayerProvider;
+        const camera = this._lastCamera;
+        if (!provider || !camera || isReferenceMode || !renderer.capabilities.isWebGL2) {
+            return null;
+        }
+        const layer = provider.renderCloudCompositeLayer(
+            renderer,
+            camera,
+            this._baseWidth,
+            this._baseHeight,
+            this._scale,
+        );
+        if (!layer?.colorTexture || !layer.depthTexture || !layer.texelSize) return null;
+        return layer;
+    }
+
+    private _syncCompositeLayerUniforms(layer: CloudCompositeLayer | null) {
+        if (!layer) {
+            this.compositeLayerActive = false;
+            this.compositeLayerMemoryMiB = 0;
+            this._clearCompositeLayerUniforms();
+            return;
+        }
+
+        const requestedDepthDilate = Number(layer.depthDilate ?? 1);
+        const depthDilate = Math.max(0, Math.min(2, Number.isFinite(requestedDepthDilate) ? requestedDepthDilate : 1));
+        const occlusionStrength = Math.max(0, Math.min(1, Number(layer.occlusionStrength ?? 1) || 0));
+        const depthBias = Math.max(0, Math.min(0.05, Number(layer.depthBias) || 0));
+        const texelX = Number.isFinite(layer.texelSize.x) && layer.texelSize.x > 0
+            ? layer.texelSize.x
+            : 1 / Math.max(1, this._baseWidth);
+        const texelY = Number.isFinite(layer.texelSize.y) && layer.texelSize.y > 0
+            ? layer.texelSize.y
+            : 1 / Math.max(1, this._baseHeight);
+
+        const marchUniforms = this._marchMaterial.uniforms;
+        marchUniforms.uCompositeLayerDepth.value = layer.depthTexture;
+        (marchUniforms.uCompositeLayerTexelSize.value as Vector2).set(texelX, texelY);
+        marchUniforms.uCompositeLayerDepthDilate.value = depthDilate;
+        marchUniforms.uCompositeLayerDepthBias.value = depthBias;
+
+        const compositeUniforms = this._compositeMaterial.uniforms;
+        compositeUniforms.tCompositeLayerColor.value = layer.colorTexture;
+        compositeUniforms.tCompositeLayerDepth.value = layer.depthTexture;
+        (compositeUniforms.uCompositeLayerTexelSize.value as Vector2).set(texelX, texelY);
+        compositeUniforms.uHasCompositeLayer.value = 1;
+        compositeUniforms.uCompositeLayerOcclusionStrength.value = occlusionStrength;
+        compositeUniforms.uCompositeLayerDepthDilate.value = depthDilate;
+        compositeUniforms.uCompositeLayerDepthBias.value = depthBias;
+
+        this.compositeLayerActive = true;
+        this.compositeLayerMemoryMiB = Math.max(0, Number(layer.memoryMiB) || 0);
+    }
+
+    private _clearCompositeLayerUniforms() {
+        const marchUniforms = this._marchMaterial.uniforms;
+        marchUniforms.uCompositeLayerDepth.value = null;
+        marchUniforms.uCompositeLayerDepthDilate.value = 0;
+        marchUniforms.uCompositeLayerDepthBias.value = 0;
+
+        const compositeUniforms = this._compositeMaterial.uniforms;
+        compositeUniforms.tCompositeLayerColor.value = null;
+        compositeUniforms.tCompositeLayerDepth.value = null;
+        compositeUniforms.uHasCompositeLayer.value = 0;
+        compositeUniforms.uCompositeLayerOcclusionStrength.value = 1;
+        compositeUniforms.uCompositeLayerDepthDilate.value = 0;
+        compositeUniforms.uCompositeLayerDepthBias.value = 0;
+    }
+
+    private _ensureCloudTargetCount(count: 1 | 2) {
+        if (this._cloudTargetCount === count) return;
+        const previous = this._cloudTarget;
+        this._cloudTarget = new WebGLRenderTarget(
+            Math.max(1, this.renderWidth),
+            Math.max(1, this.renderHeight),
+            {
+                minFilter: LinearFilter,
+                magFilter: LinearFilter,
+                format: RGBAFormat,
+                depthBuffer: false,
+                stencilBuffer: false,
+                count,
+            },
+        );
+        this._cloudTarget.textures.forEach((texture, index) => {
+            texture.generateMipmaps = false;
+            texture.name = index === 0
+                ? "cloud_screen_total"
+                : "cloud_screen_front_composite_layer";
+        });
+        this._cloudTargetCount = count;
+        previous.dispose();
+    }
+
+    private _ensureMrtMarchResources(experimental: boolean) {
+        if (experimental) {
+            if (!this._experimentalMrtMarchMaterial || !this._experimentalMrtMarchQuad) {
+                this._experimentalMrtMarchMaterial = this._createMrtMarchMaterial(
+                    STATE_FIELD_MARCH_FRAGMENT,
+                    "CloudScreenPass:StateFieldMrtMarch",
+                );
+                this._experimentalMrtMarchQuad = new FullScreenQuad(this._experimentalMrtMarchMaterial);
+            }
+            return {
+                material: this._experimentalMrtMarchMaterial,
+                quad: this._experimentalMrtMarchQuad,
+            };
+        }
+
+        if (!this._mrtMarchMaterial || !this._mrtMarchQuad) {
+            this._mrtMarchMaterial = this._createMrtMarchMaterial(
+                MARCH_FRAGMENT,
+                "CloudScreenPass:StableMrtMarch",
+            );
+            this._mrtMarchQuad = new FullScreenQuad(this._mrtMarchMaterial);
+        }
+        return { material: this._mrtMarchMaterial, quad: this._mrtMarchQuad };
+    }
+
+    private _createMrtMarchMaterial(fragmentShader: string, name: string) {
+        const material = new ShaderMaterial({
+            uniforms: this._marchMaterial.uniforms,
+            defines: { CLOUD_COMPOSITE_LAYER_MRT: 1 },
+            glslVersion: GLSL3,
+            vertexShader: MARCH_VERTEX,
+            fragmentShader,
+            blending: NoBlending,
+            depthTest: false,
+            depthWrite: false,
+        });
+        material.name = name;
+        return material;
+    }
+
+    private _disposeMrtMarchResources() {
+        this._mrtMarchMaterial?.dispose();
+        this._mrtMarchQuad?.dispose();
+        this._experimentalMrtMarchMaterial?.dispose();
+        this._experimentalMrtMarchQuad?.dispose();
+        this._mrtMarchMaterial = null;
+        this._mrtMarchQuad = null;
+        this._experimentalMrtMarchMaterial = null;
+        this._experimentalMrtMarchQuad = null;
     }
 
     private _ensureExperimentalMarchResources() {
@@ -1786,8 +2141,12 @@ export class CloudScreenPass extends Pass {
     private _disposeExperimentalMarchResources() {
         this._experimentalMarchMaterial?.dispose();
         this._experimentalMarchQuad?.dispose();
+        this._experimentalMrtMarchMaterial?.dispose();
+        this._experimentalMrtMarchQuad?.dispose();
         this._experimentalMarchMaterial = null;
         this._experimentalMarchQuad = null;
+        this._experimentalMrtMarchMaterial = null;
+        this._experimentalMrtMarchQuad = null;
     }
 
     private _ensureStateField() {

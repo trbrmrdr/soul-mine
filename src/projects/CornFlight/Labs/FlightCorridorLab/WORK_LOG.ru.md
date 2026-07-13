@@ -1,214 +1,153 @@
-# CornFlight Corridor Lab — рабочий контекст
+# CornFlight Corridor Lab — рабочий контекст v0.3
 
-Канонические правила gameplay, маршрута и камеры вынесены в
-`FLIGHT_CORRIDOR_GAME_RULES.ru.md`. Этот файл хранит только прогресс, временные
-гипотезы и результаты проверок; при расхождении действует документ правил.
+Канонические правила gameplay, маршрута и камеры находятся в
+`FLIGHT_CORRIDOR_GAME_RULES.ru.md`. Этот файл хранит текущий прогресс, причины
+исправлений и чеклист проверки. При расхождении действует документ правил.
 
-## Цель
+## Target лаборатории
 
-Третья версия «Полёта туда» собирает один непрерывный игровой цикл:
-
-1. автоматическое движение по сферической сетке планеты;
-2. мягкие стрейфы и импульсные переходы между секторами;
-3. `Q` включает замедленное прицеливание и построение маршрута;
-4. накопленный импульс переводит героя с планеты в космос;
-5. космический полёт идёт внутри управляемого коридора;
-6. маршрут завершается мягким захватом новой планеты либо промахом и продолжением полёта.
-
-Это не отдельные мини-игры с разным управлением. Во всех состояниях игрок задаёт локальный вектор, а система превращает его в плавный маршрут.
-
-## Изоляция лаборатории
-
-- Target Dev Control: `corn-flight-corridor-lab`.
+- Dev Control target: `corn-flight-corridor-lab`.
 - URL: `http://localhost:3337/labs/corn-flight-corridor/`.
 - Команда пользователя: `npm run dev:corn-flight-corridor`.
 - Source root: `src/projects/CornFlight/Labs/FlightCorridorLab`.
 - Bundle: `public/labs/corn-flight-corridor/corn-flight-corridor-lab.js`.
-- Storage: `CornCorridor-Lab`.
-- Лаборатория импортирует production-классы CornFlight и не копирует самолёт, планеты, HUD, эффекты или BaseApp.
-- Изменения только внутри `FlightCorridorLab` пересобирают только target 3337. Изменения общего CornFlight/base ожидаемо пересобирают все target, которые их импортируют.
+- Storage config: `flight_corridor_lab_config_v3`.
+- Seed profile: `three-flight-modes-v3.2`.
 
-## Игровые состояния
+Долгоживущий сервер запускает и перезапускает пользователь. Изменения внутри
+лаборатории пересобирают target 3337; изменения общего CornFlight/base ожидаемо
+затрагивают все target, которые импортируют общий код.
 
-- `planetCruise` — автоматическое движение по поверхности всей сферы с управляемым курсом и высотой.
-- `planetAim` — замедление времени, выбор касательной отрыва и доступной планеты.
-- `takeoff` — сохранение позиции, касательной, скорости и накопленной инерции.
-- `spaceCruise` — стабильный macro-spline плюс быстрые локальные перемещения внутри corridor.
-- `spaceAim` — корректировка будущего macro-route и выбор планеты без телепорта.
-- `capture` — мягкая достройка arrival-дуги и возврат в `planetCruise`.
-- `miss` — маршрут не захватил планету; герой остаётся в космическом коридоре.
+## Почему предыдущий вариант выглядел неиграбельным
 
-## Контракт маршрута
+Аудит подтвердил не одну ошибку параметров, а смешение ответственностей:
 
-Общий sampler возвращает по пройденной длине:
+- `spaceCruise` одновременно означал transfer-тоннель, промах и открытый космос;
+  отдельного третьего опыта не существовало;
+- gameplay camera всегда просила planner вместить две полные планеты, поэтому
+  fit-distance подавлял `Space Chase distance` и отбрасывал камеру на тысячи
+  units от самолёта;
+- camera slider менял config, но результат тут же перекрывался overview planner;
+- candidate route мог пересобираться по таймеру даже без изменения input, что
+  делало preview похожим на teleport;
+- route-настройки вне aim не перестраивали активное будущее от текущей позиции;
+- pointer на корневом контейнере мог считать drag Tweakpane игровым input;
+- mouse и keyboard имели разные значения вертикальной оси, а `W/S` ещё были
+  throttle;
+- debug-флаги были включены по умолчанию, поэтому игровые visuals терялись в
+  сетках, rails, frustum и camera path;
+- планетарное вращение было слишком быстрым и не имело понятного live-control.
 
-- позицию центральной линии;
-- tangent движения;
-- устойчивые up/right через parallel transport frame;
-- горизонтальный и вертикальный радиус доступного пространства;
-- safety/capture-зоны.
+Поэтому правка только чисел не могла решить проблему. В v0.3 разделены опыт,
+камера, route invalidation, input и debug.
 
-Положение героя строится как `center + right * u + up * v`. Быстро меняются `u/v`; macro-route меняется медленно и не должен дрожать от каждого нажатия.
+## Реализовано в v0.3
 
-## Планета
+### Три игровых опыта
 
-- На планете используется не буквальная труба, а замкнутая сферическая сетка.
-- Положение строится как `planetCenter + surfaceNormal * (radius + altitude)`; фиксированной орбитальной окружности нет.
-- `A/D` меняют касательное направление движения, `W/S` — скорость, `Space/ArrowUp` и `Ctrl/ArrowDown` — высоту над поверхностью.
-- Автодвижение всегда продолжается вдоль маршрута.
-- Input задаёт импульс к соседнему сектору, а не свободную физику по мировым XYZ.
-- Сила удержания возле поверхности магнитит route к безопасному радиусу сферы.
-- Маленькая планета позволяет несколько раз обойти сферу, накопить инерцию и выбрать точку отрыва.
-- Враги, бонусы и будущие биомы получают координаты маршрута/сектора и не раскладываются независимо от игрового пространства.
+- `planetCruise` — замкнутая поверхность планеты.
+- `tunnelCruise` — целевой transfer с восемью rails и кольцами секторного тоннеля.
+- `spaceCruise` — открытый космос с расширенным локальным полем и центрифугой
+  low-poly астероидов.
+- В `Three Flight Modes` добавлены явные входы `1 / 2 / 3` для настройки.
+- В верхнем игровом overlay виден активный опыт `PLANET / TUNNEL / SPACE`.
 
-## Космос
+### Непрерывные переходы
 
-- Macro-spline после запуска стабилен и направлен к выбранной планете.
-- Локальные уклонения внутри corridor выполняются быстро.
-- Длительный input может медленно менять направление macro-spline.
-- Удары дают локальный импульс, отнимают энергию и могут вывести героя из capture-конуса.
-- Пропуск планеты не телепортирует героя: путь продолжается к следующему доступному кластеру.
+- Вход и в тоннель, и в открытый космос проходит через `takeoff` длительностью
+  `0.72 s`.
+- Takeoff начинается из фактической camera pose и hero position/tangent.
+- Промах строит open-space continuation от текущей позиции и скорости.
+- Конец open-space участка достраивается без teleport.
+- Capture сохраняет landing position/tangent и возвращает в `planetCruise`.
 
-## Q / boost / route preview
+### Единое управление
 
-- `Q` включает и выключает режим замедленного прицеливания.
-- В режиме прицеливания движение мира не обнуляется, а замедляется на настраиваемый коэффициент.
-- Локальный input меняет departure-vector или направление будущего space-route.
-- Preview использует заранее выделенный BufferGeometry: меняются позиции существующего массива вершин и `drawRange`, без пересоздания geometry/material.
-- Пересчёт spline выполняется только при изменении input/цели выше epsilon; визуальное положение интерполируется каждый кадр.
-- Подтверждение прыжка остаётся отдельным действием, чтобы одно нажатие `Q` не совмещало прицеливание и случайный запуск.
+- `A/D` или стрелки влево/вправо задают горизонтальную ось.
+- `W/ArrowUp/Space` и `S/ArrowDown/Ctrl` задают вертикальную ось.
+- `W/S` больше не управляют throttle; автоскорость принадлежит опыту.
+- В тоннеле и космосе input выбирает ближайший из восьми секторных направлений,
+  а `sectorAssist` мягко притягивает `u/v` к цели.
+- `X` включает/выключает mouse drag; touch всегда включён.
+- Keyboard, mouse и touch имеют arbitration активного источника.
+- Tweakpane, help и form controls исключены из pointer gameplay.
 
-## Камеры
+### `Q` и route
 
-- `Planet Side` — читает сферическую сетку сбоку/в 2.5D.
-- `Planet Aim` — отъезжает и видит героя, текущую планету, достижимые цели и preview.
-- `Space Chase` — следует сзади по tangent macro-route.
-- `Space Aim` — расширяет framing для изменения маршрута и выбора цели.
-- `Capture` — заканчивается точной позой игровой камеры новой планеты.
+- `Q down` включает slow-time и candidate preview; `Q up` выполняет commit.
+- `Q` работает из planet, tunnel и open-space cruise.
+- Candidate пересчитывается только при изменении input/boost выше epsilon.
+- Live route change перестраивает candidate либо будущий active route из
+  текущей world pose и переносит скорость.
+- Active и candidate sampler остаются разными объектами.
 
-Camera planner строится после hero route. Он проверяет occlusion сферами, frustum и safety radius, выбирает обход вокруг оси планет по меньшему углу и использует hysteresis против смены стороны.
+### Камеры
 
-## Этапы реализации
+- Добавлен allocation-free `CorridorChaseCameraRig`.
+- Surface, Tunnel и Open Space имеют отдельные chase-профили.
+- Gameplay chase строится непосредственно из hero frame и сразу читает live
+  `distance/height/lateral/lookAhead/FOV/damping`.
+- Visibility planner больше не определяет gameplay camera: он остаётся для
+  world-debug camera rail/frustum/rays; aim-overview использует отдельный
+  аналитический framing двух планет.
+- После direct pose выполняется только safety/occlusion correction относительно
+  сфер планет.
+- Takeoff и capture используют общий плавный pose blend без последнего snap.
 
-1. Выделить config/runtime state третьей версии, не добавляя поля в старые Arcade/Classic без необходимости.
-2. Реализовать sampler и parallel transport frame.
-3. Сделать сферическую сетку планеты и локальные `u/v` со spring response.
-4. Добавить дешёвый corridor/grid debug по header-кнопке `D`.
-5. Реализовать `Q`, time scale и стабильный preview mesh.
-6. Реализовать planet departure и space macro-spline.
-7. Реализовать быстрые локальные уклонения и медленное steering-изменение macro-route.
-8. Реализовать visibility camera planner и пять camera-state.
-9. Реализовать capture/miss без телепорта и скачка камеры.
-10. Перевести существующие бонусы/препятствия на координаты corridor.
-11. После стабилизации маршрута подключать стрельбу, врагов и генерацию биомов.
+### Visual и Tweakpane
 
-## Debug и Tweakpane
+- `CorridorSectorTunnelRender` переиспользует dynamic buffers для восьми rails.
+- `SpaceCentrifugeRender` переиспользует один `InstancedMesh` и детерминированные
+  asteroid slots; поле закреплено на centerline, поэтому локальный стрейф героя
+  действительно позволяет уклоняться от астероидов.
+- Planet distance, rotation и water rotation получили понятные live-controls.
+- Camera, motion, route и visual изменения разделены по scope, чтобы camera
+  slider не перестраивал планету и surface grid.
+- Все world-debug defaults выключены.
+- Системные `Base` и `Tools` сохранены: они принадлежат framework и не являются
+  устаревшими локальными группами Corridor Lab.
 
-Все группы следуют `TWEAKPANE_INFO_RULES.md`:
+## Ручная проверка после сборки пользователя
 
-- локальные `ⓘ`, `D`, цветовая легенда и `↺`;
-- русский label плюс технический ключ;
-- slider даёт дешёвый live preview через `input`, storage пишется на `change`;
-- world-debug не обновляется при выключенном `D`;
-- корневой Pane и resize создаёт только BaseOptions;
-- дополнительные monitors не добавляются без отдельного запроса пользователя.
+1. Открыть `http://localhost:3337/labs/corn-flight-corridor/` и убедиться, что
+   стартует `PLANET`, самолёт виден, debug-сетки выключены.
+2. В `Surface Camera` менять distance, height и lookAhead: кадр должен меняться
+   во время drag без перезапуска и без скачка к overview.
+3. Нажать `2 · Тоннель к другой планете`: проверить плавные `0.72 s`, заднюю
+   камеру, восемь rails и управление всеми диагоналями.
+4. Во время тоннеля удержать `Q`, изменить candidate, отпустить `Q`: самолёт не
+   должен переноситься в начало route.
+5. Нажать `3 · Открытый космос`: проверить широкие сектора, астероидную центрифугу
+   и отдельную Open Space Camera.
+6. Включить mouse через `X`, проверить drag; выключить `X` и проверить, что
+   keyboard/touch продолжают работать без резкого сброса вектора.
+7. Менять tunnel/open-space radius, visual density, camera distance и planet
+   rotation: результат должен быть виден live.
+8. Включить один `D`: должен появиться только debug выбранной группы. Выключить
+   его и убедиться, что сцена снова остаётся чистой.
+9. Проверить capture и принудительный miss: capture возвращает на поверхность,
+   miss продолжает управляемый открытый космос.
+10. Отдельно открыть Classic/Planetary и убедиться, что их поведение не изменилось.
 
-Планируемые владельцы GUI: `Planet Grid`, `Corridor Motion`, `Aim & Boost`, `Route Preview`, `Camera Visibility`, `Capture`.
+## Следующая содержательная итерация
 
-## Параллельная работа
+После прохождения этого чеклиста можно переносить gameplay content на общую
+секторную систему:
 
-Одновременно допускаются главный агент и до трёх подзадач, но только после фиксации интерфейсов sampler/runtime.
+- бонусы и препятствия в координаты surface либо `distance/u/v`;
+- враги и стрельбу с sector-aware auto-aim;
+- разные биомы планет;
+- генерацию следующих planet clusters;
+- столкновения и награды в asteroid field.
 
-- Главный агент: config, state machine, input integration, App и итоговая сборка.
-- Агент Corridor: только `FlightCorridorLab/Corridor/**`.
-- Агент Camera: только `FlightCorridorLab/Camera/**`.
-- Агент Debug/Preview: только `FlightCorridorLab/Debug/**`.
+До завершения ручной проверки нельзя маскировать проблемы камеры или маршрута
+добавлением нового контента.
 
-Подагенты не редактируют `CornFlightApp.ts`, общий config, `package.json`, `dev-targets.json` или один файл одновременно. Новые необходимые config-поля они передают главному агенту списком. Для отдельных чатов этот файл является обязательной стартовой точкой после `RULES.txt` и `PROJECT_RULES.ru.md`.
+## Инварианты работы
 
-## Инварианты
-
-- Classic и текущий Planetary остаются доступными для сравнения.
-- Телепорты между планетами запрещены.
-- Скорость, позиция, tangent и camera pose непрерывны на стыках.
-- Управление считается в локальном frame маршрута, не в мировых X/Y/Z.
-- Gameplay mesh/debug buffer переиспользуются; per-frame создание Vector3/geometry/material в горячем цикле запрещено.
-- Dev-сервер запускает и перезапускает только пользователь через Dev Control.
-- Git-операции выполняет только пользователь.
-
-## Реализовано 13 июля 2026
-
-- Лаборатория запускается сразу в бесконечном editor-цикле без intro, HUD, life, distance и game-over.
-- Изолированный стартовый профиль фиксируется как `Neon + Night/Night`; старые сохранения основной игры его не переопределяют.
-- Production `CornFlightApp` получил необязательный extension-контракт; обычные Planetary/Classic работают по прежнему пути, а лаборатория заменяет только собственный frame и GUI.
-- Двухсегментный space spline, parallel-transport frame и плавный локальный motion controller работают без teleport между состояниями.
-- `Q down` включает slow-time aim и стабильный preview; `Q up`, `Enter` либо double touch подтверждают переход. В обычном planet cruise `Space` управляет высотой.
-- Keyboard input: `A/D` или стрелки влево/вправо меняют курс по касательной поверхности, `Space/ArrowUp` поднимают, `Ctrl/ArrowDown` снижают, `W/S` меняют скорость. Touch drag работает как аналоговый локальный вектор.
-- Camera planner строится после маршрута героя, проверяет сферические occlusion и показывает обе планеты в Aim/Space, но в Planet Side кадрирует героя и поверхность, а не всю сферу.
-- Добавлены переиспользуемые debug buffers: corridor rings/rails, hero path, camera path, frustum, visibility rays и input vector.
-- Добавлен отдельный smoke/star backdrop, увеличенный editor-scale самолёта и плавный environment blend по фактическому route progress.
-- Tweakpane оставляет общие `Base` и `Tools`, а между ними показывает только локальные группы editor-а с `ⓘ`, `D` и `↺`; monitors не добавлялись.
-
-## Исправление планетарной основы 13 июля 2026
-
-- Кольцевой `PlanetLoopSampler` отключён от runtime лаборатории: он больше не создаёт тор вокруг планеты.
-- Добавлен `PlanetSurfaceNavigator`: surface normal, касательные forward/right, высота, скорость и плавный steering позволяют двигаться по всей сфере.
-- Debug planet grid теперь является сеткой меридианов и параллелей на mesh планеты; космическая труба появляется только после отрыва.
-- Departure spline начинается из текущей позиции и касательной скорости, сначала продолжает движение вдоль поверхности, затем получает наружный lift.
-- Capture инициализирует surface navigator нормалью и tangent последнего кадра space route, поэтому направление после посадки сохраняется.
-- Настройки камер разнесены по владельцам состояний: `Surface Camera`, `Planet Aim Camera`, `Space Chase Camera`, `Space Aim Camera`, `Capture Camera`.
-- У каждой камеры собственные distance/height/lateral/lookAhead/FOV/damping, локальные `ⓘ`, `D` и `↺`.
-
-## Следующая итерация
-
-Перед продолжением существующий прототип считается исследовательской заготовкой,
-а не основой, которую нужно настраивать только числами. Аудит выявил:
-
-- `spaceAim` меняет тот же sampler, по которому уже движется герой;
-- рассчитанный `macroSteering` не применяется к geometry активного route;
-- `miss` объявлен, но обычный runtime всегда переводит маршрут в capture;
-- последняя производная arrival spline не совпадает с surface tangent;
-- capture отбрасывает фактические `u/v`, меняет скорость на коэффициент `0.55`
-  и тем самым создаёт прямой скачок world frame;
-- camera path полностью перестраивается при входе в capture и не заканчивается
-  точной позой камеры новой планеты;
-- planner строит `right = tangent × up`, тогда как surface/corridor используют
-  `right = up × tangent`; lateral-сторона меняет знак на переходах;
-- локальный camera lookAt начинается из world origin, а planner проверяет только
-  дискретные samples: сглаженная camera curve повторно не проходит safety test;
-- `spaceChase` безусловно кадрирует обе полные планеты, поэтому fit-distance
-  подавляет профиль камеры сзади и превращает его в далёкий overview;
-- Development Camera получает up из старого runtime и при отключении может
-  восстановить устаревшую gameplay pose;
-- surface navigator читает номинальный радиус вместо фактического terrain radius;
-- после посадки gameplay field остаётся привязан к старой production-планете;
-- keyboard и touch сейчас складываются без arbitration активного источника.
-
-GUI также требует отдельной чистки по `TWEAKPANE_INFO_RULES.md`: убрать ручные
-заголовки `Русский (English)`, перенести inline metadata в `GuiMeta`, заменить
-фиктивный Environment reset и не показывать неработающие `captureAssist` /
-`macroSteering` как готовые live-настройки.
-
-Поэтому следующая реализация начинается с разделения `activeRoute` и
-`candidateRoute`, фиксации стыков и camera shot, а не с добавления контента.
-
-- Реальный `miss` с продолжением space corridor вместо гарантированного capture.
-- Перенос spawn/biome координат из старой плоскости в `distance/u/v` активного sampler-а.
-- Дискретные sector targets поверх текущего аналогового impulse, если после настройки continuous-вариант окажется слишком свободным.
-- Генерация следующего planet cluster после capture, а не только переключение между двумя editor-сферами.
-- Стрельба, враги и награды подключаются только после фиксации motion/camera feel.
-
-## Реализация V3 Corridor 13 июля 2026
-
-- Зафиксирован полный gameplay-контракт в `FLIGHT_CORRIDOR_GAME_RULES.ru.md`.
-- `activeRoute` и `candidateRoute` разделены; commit глубоко копирует уже показанный preview в независимый runtime sampler.
-- Hero-route теперь состоит из пяти C1-связанных cubic-участков и 16 control points: surface continuation, departure blend, space cruise, arrival blend, surface capture.
-- Численная проверка 4096 samples для базовых планет дала минимальный adjacent tangent dot `0.9967`; прежний разворот касательной в середине пути устранён.
-- Стартовая скорость поверхности переносится в space motion и плавно разгоняется; macro/miss rebase сохраняет локальные скорости и macro-state.
-- Capture проверяет фактическую позицию, угол и боковую скорость. Miss строит новый управляемый space-corridor без teleport; добавлена одноразовая debug-кнопка принудительного промаха.
-- Landing position и surface camera pose строятся по фактическому procedural terrain radius с учётом вращения planet mesh.
-- Camera planner использует одну сторону shot, непрерывные start/capture blend, точную surface end pose, safety-сферы и стабильный axial/radial rail без инверсии на повороте героя.
-- Environment blend больше не сбрасывается при macro/miss rebase и после promotion непрерывно становится палитрой новой текущей планеты.
-- World debug дополнен capture gate и landing frame; surface grid повторяет procedural terrain, а не номинальную сферу.
-- В экран лаборатории добавлена краткая инструкция для keyboard/touch; Tweakpane сохраняет системные `ⓘ`, `D`, `↺`, resize и не содержит дополнительных monitors.
-- Изолированный webpack build и Dev Control manifest проходят; полный цикл `planetCruise → takeoff → spaceCruise → capture → planetCruise` и отдельная ветка `miss` проверены на работающем URL.
+- Git-операции выполняет пользователь.
+- Dev-сервером владеет пользователь.
+- Телепорты между опытами запрещены.
+- Gameplay и debug buffers переиспользуются.
+- Дополнительные monitors не добавляются без запроса.
+- Classic и Planetary не меняются из Corridor Lab.

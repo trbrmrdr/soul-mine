@@ -9,6 +9,7 @@ export type FlightCorridorLabState =
     | "planetCruise"
     | "planetAim"
     | "takeoff"
+    | "tunnelCruise"
     | "spaceCruise"
     | "spaceAim"
     | "capture"
@@ -24,6 +25,10 @@ export type FlightCorridorCameraProfileConfig = {
 };
 
 export type FlightCorridorLabConfig = {
+    controls: {
+        mouseEnabled: boolean;
+        sectorAssist: number;
+    };
     editor: {
         timeScale: number;
         smokeOpacity: number;
@@ -72,6 +77,17 @@ export type FlightCorridorLabConfig = {
         macroSteering: number;
         captureRadius: number;
         captureAssist: number;
+        tunnelLookAhead: number;
+        tunnelOpacity: number;
+    };
+    openSpace: {
+        speed: number;
+        radiusX: number;
+        radiusY: number;
+        asteroidCount: number;
+        asteroidSpread: number;
+        asteroidDepth: number;
+        centrifugeSpeed: number;
     };
     capture: {
         decisionDistance: number;
@@ -84,6 +100,7 @@ export type FlightCorridorLabConfig = {
     camera: {
         surface: FlightCorridorCameraProfileConfig;
         planetAim: FlightCorridorCameraProfileConfig;
+        tunnelChase: FlightCorridorCameraProfileConfig;
         spaceChase: FlightCorridorCameraProfileConfig;
         spaceAim: FlightCorridorCameraProfileConfig;
         capture: FlightCorridorCameraProfileConfig;
@@ -98,6 +115,7 @@ export type FlightCorridorLabConfig = {
         planetAimCamera: boolean;
         spaceAimCamera: boolean;
         spaceCorridor: boolean;
+        tunnelCamera: boolean;
         spaceCamera: boolean;
         captureCamera: boolean;
         motion: boolean;
@@ -105,27 +123,28 @@ export type FlightCorridorLabConfig = {
     };
 };
 
-export const FLIGHT_CORRIDOR_LAB_CONFIG_KEY = "flight_corridor_lab_config_v2";
+export const FLIGHT_CORRIDOR_LAB_CONFIG_KEY = "flight_corridor_lab_config_v3";
 export const FLIGHT_CORRIDOR_LAB_SEED_KEY = "flight_corridor_lab_seed_version";
-export const FLIGHT_CORRIDOR_LAB_SEED_VERSION = "night-neon-editor-v2";
+export const FLIGHT_CORRIDOR_LAB_SEED_VERSION = "three-flight-modes-v3.2";
 
 export function createFlightCorridorPlanetaryDefaults(): CornFlightConfig {
     const config = createCornFlightDefaults();
-    applyCornFlightPalettePreset(config, "neon");
-    applyCornFlightPlanetGeneratorPreset(config, "night");
-    config.planets.currentPreset = "night";
-    config.planets.nextPreset = "night";
+    applyCornFlightPalettePreset(config, "default");
+    applyCornFlightPlanetGeneratorPreset(config, "reference");
+    config.planets.currentPreset = "reference";
+    config.planets.nextPreset = "earth";
     config.planets.currentRadius = 620;
     config.planets.nextRadius = 470;
     config.planets.currentSeed = 314159;
     config.planets.nextSeed = 271828;
     config.planets.autoGenerateNext = false;
-    config.planets.rotationSpeed = 0.075;
-    config.planets.waterRotationSpeed = 0.11;
+    config.transfer.distance = 3600;
+    config.planets.rotationSpeed = 0.018;
+    config.planets.waterRotationSpeed = 0.026;
     config.airplane.scale = 0.42;
     config.gameplay.energyDrain = 0;
-    config.scene.fogNear = 180;
-    config.scene.fogFar = 5200;
+    config.scene.fogNear = 600;
+    config.scene.fogFar = 14000;
     config.scene.exposure = 1.12;
     return config;
 }
@@ -141,6 +160,10 @@ const cameraProfile = (
 
 export function createFlightCorridorLabDefaults(): FlightCorridorLabConfig {
     return {
+        controls: {
+            mouseEnabled: false,
+            sectorAssist: 7.5,
+        },
         editor: {
             timeScale: 1,
             smokeOpacity: 0.34,
@@ -189,6 +212,17 @@ export function createFlightCorridorLabDefaults(): FlightCorridorLabConfig {
             macroSteering: 0.22,
             captureRadius: 260,
             captureAssist: 0.7,
+            tunnelLookAhead: 2600,
+            tunnelOpacity: 0.16,
+        },
+        openSpace: {
+            speed: 560,
+            radiusX: 280,
+            radiusY: 210,
+            asteroidCount: 52,
+            asteroidSpread: 680,
+            asteroidDepth: 3400,
+            centrifugeSpeed: 0.16,
         },
         capture: {
             decisionDistance: 360,
@@ -201,7 +235,8 @@ export function createFlightCorridorLabDefaults(): FlightCorridorLabConfig {
         camera: {
             surface: cameraProfile(360, 135, 155, 125, 58, 5.6),
             planetAim: cameraProfile(1480, 460, 0, 80, 63, 3.8),
-            spaceChase: cameraProfile(470, 135, 145, 190, 58, 5.2),
+            tunnelChase: cameraProfile(330, 92, 0, 230, 62, 7.5),
+            spaceChase: cameraProfile(430, 135, 0, 290, 66, 6.2),
             spaceAim: cameraProfile(1520, 430, 0, 100, 64, 3.6),
             capture: cameraProfile(410, 145, 125, 120, 58, 4.6),
         },
@@ -210,14 +245,15 @@ export function createFlightCorridorLabDefaults(): FlightCorridorLabConfig {
             sideHysteresis: 0.18,
         },
         debug: {
-            surfaceGrid: true,
-            surfaceCamera: true,
-            planetAimCamera: true,
-            spaceAimCamera: true,
-            spaceCorridor: true,
-            spaceCamera: true,
-            captureCamera: true,
-            motion: true,
+            surfaceGrid: false,
+            surfaceCamera: false,
+            planetAimCamera: false,
+            spaceAimCamera: false,
+            spaceCorridor: false,
+            tunnelCamera: false,
+            spaceCamera: false,
+            captureCamera: false,
+            motion: false,
             occlusion: false,
         },
     };
@@ -241,6 +277,9 @@ export function normalizeFlightCorridorLabConfig(source: unknown): FlightCorrido
         });
         return config[key] as any;
     };
+    const controls = group("controls");
+    controls.mouseEnabled = controls.mouseEnabled === true;
+    controls.sectorAssist = finite(controls.sectorAssist, defaults.controls.sectorAssist, 0, 30);
     const editor = group("editor");
     editor.timeScale = finite(editor.timeScale, defaults.editor.timeScale, 0, 3);
     editor.smokeOpacity = finite(editor.smokeOpacity, defaults.editor.smokeOpacity, 0, 1);
@@ -286,6 +325,16 @@ export function normalizeFlightCorridorLabConfig(source: unknown): FlightCorrido
     space.macroSteering = finite(space.macroSteering, defaults.space.macroSteering, 0, 2);
     space.captureRadius = finite(space.captureRadius, defaults.space.captureRadius, 20, 1500);
     space.captureAssist = finite(space.captureAssist, defaults.space.captureAssist, 0, 1);
+    space.tunnelLookAhead = finite(space.tunnelLookAhead, defaults.space.tunnelLookAhead, 200, 10000);
+    space.tunnelOpacity = finite(space.tunnelOpacity, defaults.space.tunnelOpacity, 0, 1);
+    const openSpace = group("openSpace");
+    openSpace.speed = finite(openSpace.speed, defaults.openSpace.speed, 20, 3000);
+    openSpace.radiusX = finite(openSpace.radiusX, defaults.openSpace.radiusX, 10, 1800);
+    openSpace.radiusY = finite(openSpace.radiusY, defaults.openSpace.radiusY, 10, 1800);
+    openSpace.asteroidCount = Math.round(finite(openSpace.asteroidCount, defaults.openSpace.asteroidCount, 0, 96));
+    openSpace.asteroidSpread = finite(openSpace.asteroidSpread, defaults.openSpace.asteroidSpread, 80, 3000);
+    openSpace.asteroidDepth = finite(openSpace.asteroidDepth, defaults.openSpace.asteroidDepth, 300, 12000);
+    openSpace.centrifugeSpeed = finite(openSpace.centrifugeSpeed, defaults.openSpace.centrifugeSpeed, -2, 2);
     const capture = group("capture");
     capture.decisionDistance = finite(capture.decisionDistance, defaults.capture.decisionDistance, 20, 3000);
     capture.maxApproachAngle = finite(capture.maxApproachAngle, defaults.capture.maxApproachAngle, 1, 89);
@@ -294,7 +343,7 @@ export function normalizeFlightCorridorLabConfig(source: unknown): FlightCorrido
     capture.completionDistance = finite(capture.completionDistance, defaults.capture.completionDistance, 0.1, 300);
     capture.missContinuationDistance = finite(capture.missContinuationDistance, defaults.capture.missContinuationDistance, 200, 20000);
     const camera = group("camera");
-    const normalizeProfile = (key: keyof Pick<typeof camera, "surface" | "planetAim" | "spaceChase" | "spaceAim" | "capture">) => {
+    const normalizeProfile = (key: keyof Pick<typeof camera, "surface" | "planetAim" | "tunnelChase" | "spaceChase" | "spaceAim" | "capture">) => {
         if (!camera[key] || typeof camera[key] !== "object") camera[key] = { ...defaults.camera[key] };
         const profile = camera[key];
         const profileDefaults = defaults.camera[key];
@@ -307,6 +356,7 @@ export function normalizeFlightCorridorLabConfig(source: unknown): FlightCorrido
     };
     normalizeProfile("surface");
     normalizeProfile("planetAim");
+    normalizeProfile("tunnelChase");
     normalizeProfile("spaceChase");
     normalizeProfile("spaceAim");
     normalizeProfile("capture");

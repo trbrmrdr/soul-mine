@@ -1,4 +1,5 @@
 node_modules
+.dev-control/
 .firebase
 public/*.ttf
 public/*.svg
@@ -14,6 +15,7 @@ public/BLOGEMA.zip
 public/assets_gen
 public/assets/sun_fly/_backups/
 public/**/*.js*
+!public/dev-control/app.js
 infinite-world-master
 infinite-world-master.zip
 

@@ -1,6 +1,9 @@
 import type { HeroCameraRuntimeMode } from "../Hero/HeroCamera";
 import type { HeroFlightControlMode } from "../Hero/HeroMotionTypes";
-import type { HeroSpiritBirdMaterialMode } from "../HeroSpirit/HeroSpiritConfig";
+import type {
+    HeroSpiritBirdMaterialMode,
+    HeroSpiritMode,
+} from "../HeroSpirit/HeroSpiritConfig";
 import { HERO_SPIRIT_GUI } from "../HeroSpirit/HeroSpiritGuiMeta";
 import type {
     MorphMeshQuickDisplayMode,
@@ -238,12 +241,12 @@ export class SunFlyQuickControls {
         }
         if (panelId === "spirit") {
             const spirit = state.spiritSettings;
-            this._addSectionLabel("Поведение");
-            this._addToggle(
-                HERO_SPIRIT_GUI.surfaceFlow.title,
-                spirit.surfaceFlowEnabled,
-                (value) => this._registry.setSpiritConfig({ surface_flow_enabled: value }),
-                { settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.spiritSurfaceFlowEnabled },
+            this._addSegments<HeroSpiritMode>(
+                HERO_SPIRIT_GUI.root.mode.label,
+                spirit.mode,
+                [["legacy", "Legacy"], ["surface_dissolve", "Surface"]],
+                (value) => this._registry.setSpiritConfig({ mode: value }),
+                SUNFLY_QUICK_CONTROL_TARGETS.spiritMode,
             );
             const lifetime = HERO_SPIRIT_GUI.generator.lifetime;
             this._addInterval(

@@ -6,7 +6,7 @@
 - `npm run dev:sun-fly` — standalone SunFly на `http://localhost:3379/labs/sun-fly/`.
 - `npm run dev:corn-flight` — standalone CornFlight на `http://localhost:3336/labs/corn-flight/`.
 - `npm run dev:site` — multisite launcher на `http://localhost:3378/` с кнопками проектов.
-- `npm run dev:control` — локальная панель процессов на `http://127.0.0.1:3399/`.
+- `npm run dev:control` — панель процессов на `http://127.0.0.1:3399/`; после запуска она показывает ссылки для доступа из локальной сети.
 - `npm run build:site` — launcher, lazy project bundles и лаборатории для релиза.
 
 Standalone entry импортирует только собственную папку проекта и реально используемые общие модули из `src/base`, `src/helper` и других framework-директорий. Исходники соседних проектов не входят в dependency graph и не вызывают их пересборку.
@@ -33,6 +33,10 @@ Dev-поля `sourceRoot`, `entry`, `output`, `html`, `port`, `openUrls` и `com
 Общие framework-модули не копируются в project folders. Их изменение ожидаемо затрагивает каждый запущенный dev-server, который их импортирует.
 
 Каждый dev-server имеет уникальный постоянный порт из `dev-targets.json`. Это исключает внутренние конфликты и дополнительно изолирует browser origin/localStorage. `mainKey` всё равно обязателен: storage-контракт не должен зависеть только от номера порта.
+
+Каждый webpack target слушает `0.0.0.0`, чтобы его можно было открыть с другого устройства. Dev Control подставляет в URL проекта адрес сетевого интерфейса автоматически. Канонические `openUrls` в `dev-targets.json` остаются на `localhost`, а LAN-адрес формируется только во время работы контроллера. Доступ рассчитан на доверенную маршрутизируемую LAN; порты контроллера и target нельзя публиковать в интернет.
+
+Последние журналы target сохраняются локально в `.dev-control/logs/*.ndjson` и восстанавливаются при следующем запуске Dev Control. Это runtime-данные без базы: каталог игнорируется Git, а панель разделяет текущую сессию и архивные записи.
 
 ## Добавление лаборатории
 

@@ -31,11 +31,18 @@
 <body>
     <main id="corn-flight-corridor-root">
         <canvas id="corn-flight-corridor-canvas"></canvas>
+        <nav class="corn-flight-mode-strip" aria-label="Три режима полёта">
+            <span data-flight-mode="planet"><b>01</b> ПЛАНЕТА</span>
+            <i></i>
+            <span data-flight-mode="tunnel"><b>02</b> ТОННЕЛЬ</span>
+            <i></i>
+            <span data-flight-mode="space"><b>03</b> КОСМОС</span>
+        </nav>
         <aside class="corn-flight-corridor-help" aria-label="Управление Corridor Lab">
-            <strong>АВТОПОЛЁТ</strong>
-            <span>W/S — скорость · A/D — направление · Space/Ctrl — высота</span>
-            <span>Удерживайте Q — замедление и маршрут · отпустите Q — прыжок</span>
-            <span>Touch: движение пальцем · двойное касание — быстрый прыжок</span>
+            <strong class="corn-flight-current-mode"></strong>
+            <span>WASD / стрелки — сектор · Space/Ctrl — вверх/вниз</span>
+            <span>Q удерживать — маршрут · Q отпустить — переход</span>
+            <span>X — мышь вкл/выкл · touch активен всегда</span>
         </aside>
     </main>
 </body>

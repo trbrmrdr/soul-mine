@@ -3,6 +3,7 @@ import {
     Camera,
     Color,
     DataTexture,
+    DirectionalLight,
     DoubleSide,
     Float32BufferAttribute,
     FloatType,
@@ -39,9 +40,14 @@ import {
     addConfigEnableToggle,
     addConfigResetButton,
     addCustomBezierControl,
+    syncConfigDebugToggles,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
 import options from "../../options";
+import type {
+    CloudCompositeLayer,
+    CloudCompositeLayerProvider,
+} from "../CloudField/CloudScreenPass";
 import { Hero } from "../Hero/Hero";
 import { GrassInteractionState } from "../Hero/HeroMotionTypes";
 import { MorphMesh } from "../MorphMesh/MorphMesh";
@@ -54,14 +60,18 @@ import {
     HeroSpiritVisualStyle,
     normalizeHeroSpiritConfig,
 } from "./HeroSpiritConfig";
+import { HeroSpiritCloudCompositeLayer } from "./HeroSpiritCloudCompositeLayer";
 import { HeroSpiritSurfaceSource } from "./HeroSpiritSurfaceSource";
 import {
     HERO_SPIRIT_BIRD_MATERIAL_INFO,
+    HERO_SPIRIT_CLOUD_INTERACTION_INFO,
+    HERO_SPIRIT_CLOUD_INTERACTION_MONITORS,
     HERO_SPIRIT_EMITTER_LEGEND,
     HERO_SPIRIT_EMITTER_INFO,
     HERO_SPIRIT_FLOW_INFO,
     HERO_SPIRIT_GENERATOR_INFO,
     HERO_SPIRIT_GUI,
+    HERO_SPIRIT_LEGACY_ROOT_INFO,
     HERO_SPIRIT_POST_INFO,
     HERO_SPIRIT_RENDER_INFO,
     HERO_SPIRIT_ROOT_INFO,
@@ -124,7 +134,7 @@ const canonicalControlOptions = <T extends { label: string }>(meta: T): Omit<T, 
     return options;
 };
 
-export class HeroSpirit extends Group {
+export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     static guiFolder: FolderApi | null = null;
 
     readonly config: HeroSpiritConfig;
@@ -143,6 +153,8 @@ export class HeroSpirit extends Group {
 
     private _pointMesh: Points<BufferGeometry, ShaderMaterial> | null = null;
     private _triangleMesh: Mesh<BufferGeometry, ShaderMaterial> | null = null;
+    private _surfacePointMesh: Points<BufferGeometry, ShaderMaterial> | null = null;
+    private _surfaceTriangleMesh: Mesh<BufferGeometry, ShaderMaterial> | null = null;
     private _pointDepthMaterial: ShaderMaterial | null = null;
     private _triangleDepthMaterial: ShaderMaterial | null = null;
 
@@ -168,10 +180,30 @@ export class HeroSpirit extends Group {
     private _hasPreviousEmitterWorld = false;
     private readonly _quickControlTargetDisposers: Array<() => void> = [];
     private readonly _configListeners = new Set<() => void>();
+    private _legacyGuiFolder: FolderApi | null = null;
+    private _surfaceGuiFolder: FolderApi | null = null;
+    private readonly _cloudHashGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
+    private readonly _cloudCompositeGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
+
+    private _cloudCompositeActive = false;
+    private _cloudCompositeBasePassIsolated = false;
+    private _cloudCompositePointColorWrite: boolean | null = null;
+    private _cloudCompositeTriangleColorWrite: boolean | null = null;
+    private _cloudCompositeShadowLight: DirectionalLight | null = null;
+    private _cloudCompositeLayer: HeroSpiritCloudCompositeLayer | null = null;
+    private readonly _cloudInteractionRuntime: Record<string, string | number> = {
+        active_mode: "Выключено",
+        rt_size: "—",
+        approx_memory_mib: 0,
+    };
 
     private readonly _surfaceSource = new HeroSpiritSurfaceSource();
     private readonly _heroVelocityWorld = new Vector3();
     private readonly _airVelocityWorld = new Vector3();
+    private readonly _flowTargetWorld = new Vector3();
+    private readonly _softFlowWorld = new Vector3();
+    private readonly _physicalFlowWorld = new Vector3();
+    private readonly _heroForwardWorld = new Vector3();
     private readonly _heroVelocityLocal = new Vector3();
     private readonly _airVelocityLocal = new Vector3();
     private readonly _windDirection = new Vector3();
@@ -181,6 +213,8 @@ export class HeroSpirit extends Group {
     private readonly _trailP3 = new Vector3();
     private readonly _worldToSpirit = new Matrix4();
     private readonly _trailHistory: Array<{ time: number; position: Vector3 }> = [];
+    private _hasSmoothedFlow = false;
+    private _lastFlowMode: HeroSpiritConfig["mode"] | null = null;
 
     private readonly _emitterLocal = new Vector3();
     private readonly _emitterWorld = new Vector3();
@@ -252,6 +286,7 @@ export class HeroSpirit extends Group {
     setEnabled(enabled: boolean) {
         this.config.enabled = enabled === true;
         this._normalizeConfigInPlace();
+        this._syncGuiModeVisibility();
         options.Set(CONFIG_KEY, this.config);
         this.visible = this.config.enabled;
         if (!this.config.enabled) this.releaseHeavyResources();
@@ -267,6 +302,8 @@ export class HeroSpirit extends Group {
     }
 
     applyQuickPatch(patch: HeroSpiritQuickPatch, commit = true) {
+        const previousMode = this.config.mode;
+        if (patch.mode !== undefined) this.config.mode = patch.mode;
         if (patch.emission_rate !== undefined) this.config.generator.emission_rate = patch.emission_rate;
         if (patch.spawn_delay) Object.assign(this.config.generator.spawn_delay, patch.spawn_delay);
         if (patch.lifetime) Object.assign(this.config.generator.lifetime, patch.lifetime);
@@ -282,9 +319,13 @@ export class HeroSpirit extends Group {
             this.config.rendering.color2 = patch.color2;
             this.config.rendering.style = "custom";
         }
-        if (patch.surface_flow_enabled !== undefined) this.config.surface_flow.enabled = patch.surface_flow_enabled;
+        if (patch.surface_flow_enabled !== undefined) {
+            this.config.mode = patch.surface_flow_enabled ? "surface_dissolve" : "legacy";
+        }
         if (patch.bird_material_mode !== undefined) this.config.bird_material.mode = patch.bird_material_mode;
         this._normalizeConfigInPlace();
+        this._syncGuiModeVisibility();
+        if (this.config.mode !== previousMode) this.releaseHeavyResources();
         this._syncEmitterDebug();
         this._syncSurfaceFlowDebug();
         if (commit) {
@@ -302,6 +343,7 @@ export class HeroSpirit extends Group {
         });
         const onChange = (rebuild = false) => {
             this._normalizeConfigInPlace();
+            this._syncGuiModeVisibility();
             options.Set(CONFIG_KEY, this.config);
             this.visible = this.config.enabled;
             if (!this.config.enabled || rebuild) this.releaseHeavyResources();
@@ -317,6 +359,11 @@ export class HeroSpirit extends Group {
         });
 
         const enabledBinding = folder.addInput(this.config, "enabled").on("change", () => onChange());
+        const modeBinding = folder.addInput(
+            this.config,
+            "mode",
+            canonicalControlOptions(HERO_SPIRIT_GUI.root.mode),
+        ).on("change", () => onChange(true));
         addConfigDescriptionList({
             folder,
             expanded: false,
@@ -327,10 +374,15 @@ export class HeroSpirit extends Group {
             target: this.config as unknown as Record<string, any>,
             getDefaults: () => createHeroSpiritConfig() as unknown as Record<string, any>,
             tooltip: "Reset The Spirit",
-            onReset: () => onChange(true),
+            onReset: () => {
+                this._applyVisualStyle(this.config.rendering.style);
+                onChange(true);
+            },
         });
 
-        const emitter = folder.addFolder({ title: HERO_SPIRIT_GUI.emitter.title, expanded: false });
+        const legacy = folder.addFolder({ title: HERO_SPIRIT_GUI.legacy.title, expanded: false });
+        this._legacyGuiFolder = legacy;
+        const emitter = legacy.addFolder({ title: HERO_SPIRIT_GUI.emitter.title, expanded: false });
         emitter.addInput(this.config.emitter, "mode", {
             options: { "Поверхность птицы": "surface", "Legacy point": "point" },
         }).on("change", () => onChange(true));
@@ -393,9 +445,14 @@ export class HeroSpirit extends Group {
             onChange(true);
         });
         simulator.addInput(this.config.simulator, "speed", { min: 0, max: 3, step: 0.01 }).on("change", () => onChange());
-        simulator.addInput(this.config.simulator, "radius", { min: 0.2, max: 3, step: 0.01 }).on("change", () => onChange());
+        legacy.addInput(this.config.simulator, "radius", {
+            min: 0.2, max: 3, step: 0.01,
+        }).on("change", () => onChange());
         simulator.addInput(this.config.simulator, "curlSize", { min: 0.001, max: 0.05, step: 0.001 }).on("change", () => onChange());
-        simulator.addInput(this.config.simulator, "attraction", { min: -2, max: 2, step: 0.01 }).on("change", () => onChange());
+        legacy.addInput(this.config.simulator, "attraction", {
+            min: -2, max: 2, step: 0.01,
+        }).on("change", () => onChange());
+        addConfigDescriptionList({ folder: legacy, expanded: false, items: HERO_SPIRIT_LEGACY_ROOT_INFO });
         addConfigDescriptionList({ folder: simulator, expanded: false, items: HERO_SPIRIT_SIMULATOR_INFO });
         addConfigResetButton({
             folder: simulator,
@@ -405,7 +462,7 @@ export class HeroSpirit extends Group {
             onReset: () => onChange(true),
         });
 
-        const flow = simulator.addFolder({ title: HERO_SPIRIT_GUI.flow.title, expanded: true });
+        const flow = legacy.addFolder({ title: HERO_SPIRIT_GUI.flow.title, expanded: true });
         flow.addInput(this.config.simulator, "attach_time", { min: 0, max: 2, step: 0.01 }).on("change", () => onChange());
         flow.addInput(this.config.simulator, "surface_follow", { min: 0, max: 1, step: 0.01 }).on("change", () => onChange());
         flow.addInput(this.config.simulator, "detach_speed", { min: 0, max: 3, step: 0.01 }).on("change", () => onChange());
@@ -443,30 +500,90 @@ export class HeroSpirit extends Group {
         });
 
         const surfaceFlow = folder.addFolder({ title: HERO_SPIRIT_GUI.surfaceFlow.title, expanded: true });
-        const surfaceFlowEnabledBinding = surfaceFlow.addInput(this.config.surface_flow, "enabled")
-            .on("change", () => onChange());
-        addConfigEnableToggle({
-            folder: surfaceFlow,
-            getEnabled: () => this.config.surface_flow.enabled,
-            setEnabled: (enabled) => {
-                this.config.surface_flow.enabled = enabled;
-                onChange();
-                (surfaceFlow as any).refresh?.();
-            },
-            tooltip: "Поток частиц у поверхности птицы",
-        });
+        this._surfaceGuiFolder = surfaceFlow;
+        surfaceFlow.addInput(this.config.surface_flow, "coverage_samples", canonicalControlOptions(
+            HERO_SPIRIT_GUI.surfaceFlow.coverageSamples,
+        )).on("change", () => onChange(true));
+        surfaceFlow.addInput(this.config.surface_flow, "source_offset", canonicalControlOptions(
+            HERO_SPIRIT_GUI.surfaceFlow.sourceOffset,
+        )).on("change", () => onChange());
+        surfaceFlow.addInput(this.config.emitter, "scale", canonicalControlOptions(
+            HERO_SPIRIT_GUI.surfaceFlow.effectScale,
+        )).on("change", () => onChange(true));
+        surfaceFlow.addInput(this.config.emitter, "reset_distance", canonicalControlOptions(
+            HERO_SPIRIT_GUI.surfaceFlow.resetDistance,
+        )).on("change", () => onChange());
         const surfaceDuration = HERO_SPIRIT_GUI.surfaceFlow.duration;
         surfaceFlow.addInput(this.config.surface_flow, "duration", canonicalControlOptions(surfaceDuration)).on("change", () => onChange());
+        surfaceFlow.addInput(
+            this.config.surface_flow,
+            "coat_fraction",
+            canonicalControlOptions(HERO_SPIRIT_GUI.surfaceFlow.coatFraction),
+        ).on("change", () => onChange());
         const surfaceFollow = HERO_SPIRIT_GUI.surfaceFlow.follow;
         surfaceFlow.addInput(this.config.surface_flow, "follow", canonicalControlOptions(surfaceFollow)).on("change", () => onChange());
         const surfaceTangentWind = HERO_SPIRIT_GUI.surfaceFlow.tangentWind;
         surfaceFlow.addInput(this.config.surface_flow, "tangent_wind", canonicalControlOptions(surfaceTangentWind)).on("change", () => onChange());
+        surfaceFlow.addInput(
+            this.config.surface_flow,
+            "slide",
+            canonicalControlOptions(HERO_SPIRIT_GUI.surfaceFlow.slide),
+        ).on("change", () => onChange());
         const surfaceLift = HERO_SPIRIT_GUI.surfaceFlow.lift;
         surfaceFlow.addInput(this.config.surface_flow, "lift", canonicalControlOptions(surfaceLift)).on("change", () => onChange());
+        surfaceFlow.addInput(
+            this.config.surface_flow,
+            "clearance",
+            canonicalControlOptions(HERO_SPIRIT_GUI.surfaceFlow.clearance),
+        ).on("change", () => onChange());
+        surfaceFlow.addInput(
+            this.config.surface_flow,
+            "jitter",
+            canonicalControlOptions(HERO_SPIRIT_GUI.surfaceFlow.jitter),
+        ).on("change", () => onChange());
         const surfaceCurl = HERO_SPIRIT_GUI.surfaceFlow.curlForce;
         surfaceFlow.addInput(this.config.surface_flow, "curl_force", canonicalControlOptions(surfaceCurl)).on("change", () => onChange());
         const surfaceStartSize = HERO_SPIRIT_GUI.surfaceFlow.startSize;
         surfaceFlow.addInput(this.config.surface_flow, "start_size", canonicalControlOptions(surfaceStartSize)).on("change", () => onChange());
+        surfaceFlow.addInput(this.config.surface_flow, "trajectory", canonicalControlOptions(
+            HERO_SPIRIT_GUI.surfaceFlow.trajectory,
+        )).on("change", () => onChange());
+        surfaceFlow.addInput(this.config.surface_flow, "speed_influence", canonicalControlOptions(
+            HERO_SPIRIT_GUI.surfaceFlow.speedInfluence,
+        )).on("change", () => onChange());
+        surfaceFlow.addInput(this.config.surface_flow, "vertical_influence", canonicalControlOptions(
+            HERO_SPIRIT_GUI.surfaceFlow.verticalInfluence,
+        )).on("change", () => onChange());
+        surfaceFlow.addInput(this.config.surface_flow, "flow_smoothing", canonicalControlOptions(
+            HERO_SPIRIT_GUI.surfaceFlow.flowSmoothing,
+        )).on("change", () => onChange());
+        surfaceFlow.addInput(this.config.surface_flow, "lane_retention", canonicalControlOptions(
+            HERO_SPIRIT_GUI.surfaceFlow.laneRetention,
+        )).on("change", () => onChange());
+        surfaceFlow.addInput(this.config.surface_flow, "guide_delay", canonicalControlOptions(
+            HERO_SPIRIT_GUI.surfaceFlow.guideDelay,
+        )).on("change", () => onChange());
+        surfaceFlow.addInput(this.config.surface_flow, "trail_drag", canonicalControlOptions(
+            HERO_SPIRIT_GUI.surfaceFlow.trailDrag,
+        )).on("change", () => onChange());
+        surfaceFlow.addInput(this.config.surface_flow, "wind_influence", canonicalControlOptions(
+            HERO_SPIRIT_GUI.surfaceFlow.windInfluence,
+        )).on("change", () => onChange());
+        surfaceFlow.addInput(this.config.surface_flow, "trail_curl_force", canonicalControlOptions(
+            HERO_SPIRIT_GUI.surfaceFlow.trailCurlForce,
+        )).on("change", () => onChange());
+        surfaceFlow.addInput(this.config.surface_flow, "guide_strength", canonicalControlOptions(
+            HERO_SPIRIT_GUI.surfaceFlow.guideStrength,
+        )).on("change", () => onChange());
+        surfaceFlow.addInput(this.config.surface_flow, "trail_seconds", canonicalControlOptions(
+            HERO_SPIRIT_GUI.surfaceFlow.trailSeconds,
+        )).on("change", () => onChange());
+        surfaceFlow.addInput(this.config.surface_flow, "source_color_mix", canonicalControlOptions(
+            HERO_SPIRIT_GUI.surfaceFlow.sourceColorMix,
+        )).on("change", () => onChange());
+        surfaceFlow.addInput(this.config.surface_flow, "shell_opacity", canonicalControlOptions(
+            HERO_SPIRIT_GUI.surfaceFlow.shellOpacity,
+        )).on("change", () => onChange());
         const surfaceCurveControl = addCustomBezierControl({
             folder: surfaceFlow,
             model: this.config.surface_flow as unknown as Record<string, any>,
@@ -487,8 +604,20 @@ export class HeroSpirit extends Group {
         });
         addConfigResetButton({
             folder: surfaceFlow,
-            target: this.config.surface_flow,
-            getDefaults: () => createHeroSpiritConfig().surface_flow,
+            target: {
+                emitter: this.config.emitter,
+                surface_flow: this.config.surface_flow,
+            },
+            getDefaults: () => {
+                const defaults = createHeroSpiritConfig();
+                return {
+                    emitter: {
+                        scale: defaults.emitter.scale,
+                        reset_distance: defaults.emitter.reset_distance,
+                    },
+                    surface_flow: defaults.surface_flow,
+                };
+            },
             tooltip: "Сбросить поток у поверхности",
             onReset: () => {
                 surfaceCurveControl.sync();
@@ -537,7 +666,10 @@ export class HeroSpirit extends Group {
             target: this.config.rendering,
             getDefaults: () => createHeroSpiritConfig().rendering,
             tooltip: "Сбросить отрисовку частиц",
-            onReset: () => onChange(),
+            onReset: () => {
+                this._applyVisualStyle(this.config.rendering.style);
+                onChange();
+            },
         });
 
         const birdMaterial = folder.addFolder({ title: HERO_SPIRIT_GUI.birdMaterial.title, expanded: false });
@@ -556,6 +688,70 @@ export class HeroSpirit extends Group {
             getDefaults: () => createHeroSpiritConfig().bird_material,
             tooltip: "Сбросить материал птицы",
             onReset: () => onChange(),
+        });
+
+        const cloudInteraction = folder.addFolder({
+            title: HERO_SPIRIT_GUI.cloudInteraction.title,
+            expanded: false,
+        });
+        cloudInteraction.addInput(
+            this.config.cloud_interaction,
+            "mode",
+            canonicalControlOptions(HERO_SPIRIT_GUI.cloudInteraction.mode),
+        ).on("change", () => {
+            this.setCloudCompositeActive(false);
+            onChange();
+        });
+        this._cloudHashGuiBindings.push(
+            cloudInteraction.addInput(
+                this.config.cloud_interaction,
+                "hash_coverage",
+                canonicalControlOptions(HERO_SPIRIT_GUI.cloudInteraction.hashCoverage),
+            ).on("change", () => onChange()),
+            cloudInteraction.addInput(
+                this.config.cloud_interaction,
+                "hash_alpha_cutoff",
+                canonicalControlOptions(HERO_SPIRIT_GUI.cloudInteraction.hashAlphaCutoff),
+            ).on("change", () => onChange()),
+        );
+        this._cloudCompositeGuiBindings.push(
+            cloudInteraction.addInput(
+                this.config.cloud_interaction,
+                "composite_scale",
+                canonicalControlOptions(HERO_SPIRIT_GUI.cloudInteraction.compositeScale),
+            ).on("change", () => onChange()),
+            cloudInteraction.addInput(
+                this.config.cloud_interaction,
+                "depth_dilate",
+                canonicalControlOptions(HERO_SPIRIT_GUI.cloudInteraction.depthDilate),
+            ).on("change", () => onChange()),
+            cloudInteraction.addInput(
+                this.config.cloud_interaction,
+                "occlusion_strength",
+                canonicalControlOptions(HERO_SPIRIT_GUI.cloudInteraction.occlusionStrength),
+            ).on("change", () => onChange()),
+            cloudInteraction.addInput(
+                this.config.cloud_interaction,
+                "depth_bias",
+                canonicalControlOptions(HERO_SPIRIT_GUI.cloudInteraction.depthBias),
+            ).on("change", () => onChange()),
+        );
+        addConfigDescriptionList({
+            folder: cloudInteraction,
+            expanded: false,
+            model: this._cloudInteractionRuntime,
+            monitors: HERO_SPIRIT_CLOUD_INTERACTION_MONITORS,
+            items: HERO_SPIRIT_CLOUD_INTERACTION_INFO,
+        });
+        addConfigResetButton({
+            folder: cloudInteraction,
+            target: this.config.cloud_interaction,
+            getDefaults: () => createHeroSpiritConfig().cloud_interaction,
+            tooltip: "Сбросить взаимодействие Spirit с облаками",
+            onReset: () => {
+                this.setCloudCompositeActive(false);
+                onChange();
+            },
         });
 
         const post = folder.addFolder({ title: HERO_SPIRIT_GUI.post.title, expanded: true });
@@ -592,16 +788,18 @@ export class HeroSpirit extends Group {
             }));
         };
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.spiritEnabled, [folder], enabledBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.spiritMode, [folder], modeBinding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.spiritLifetime, [folder, generator], lifetimeBinding);
-        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.spiritSurfaceFlowEnabled, [folder, surfaceFlow], surfaceFlowEnabledBinding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.spiritParticleSize, [folder, rendering], particleSizeBinding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.spiritColor1, [folder, rendering], color1Binding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.spiritColor2, [folder, rendering], color2Binding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.spiritBirdMaterialMode, [folder, birdMaterial], birdMaterialModeBinding);
+        this._syncGuiModeVisibility();
         return folder;
     }
 
     update(renderer: WebGLRenderer, delta: number, elapsed: number, hero: Hero | null, morphMesh: MorphMesh | null = null) {
+        this._cloudCompositeShadowLight = morphMesh?.getEnvironmentShadowLight() ?? null;
         this.visible = this.config.enabled;
         if (!this.config.enabled || !hero) {
             this._surfaceSource.dispose();
@@ -626,14 +824,6 @@ export class HeroSpirit extends Group {
         this._resolveEmitter(hero, interaction, Math.max(0, delta));
         const animationState = hero.getFlightVisualState();
         const emitting = animationState.flying || animationState.takingOff;
-        const surfaceReady = this._surfaceSource.update(
-            hero,
-            this,
-            this.config,
-            emitting || this._particlesAlive,
-        );
-        this._updateFlowFrame(hero, morphMesh, elapsed, surfaceReady);
-        this._syncSurfaceFlowDebug();
         if (emitting) {
             this._lastEmissionElapsed = elapsed;
             this._particlesAlive = true;
@@ -642,11 +832,26 @@ export class HeroSpirit extends Group {
         const fadeDuration = this.config.generator.lifetime.max + 0.25;
         if (!emitting && elapsed - this._lastEmissionElapsed > fadeDuration) {
             this._particlesAlive = false;
+            this._trailHistory.length = 0;
+            this._hasSmoothedFlow = false;
+            this._lastFlowMode = null;
+            this._surfaceSource.restoreBirdMaterials();
             this._syncParticleVisibility();
             this._syncEmitterDebug();
             this._syncSurfaceFlowDebug();
             return;
         }
+
+        const shouldSampleSurface = this._isSurfaceDissolve() || this.config.emitter.mode === "surface";
+        const surfaceReady = this._surfaceSource.update(
+            hero,
+            this,
+            this.config,
+            true,
+            shouldSampleSurface,
+        );
+        this._updateFlowFrame(hero, interaction, morphMesh, elapsed, Math.max(0, delta), surfaceReady);
+        this._syncSurfaceFlowDebug();
         if (!this._positionTarget && !emitting) {
             this._syncEmitterDebug();
             this._syncSurfaceFlowDebug();
@@ -667,6 +872,97 @@ export class HeroSpirit extends Group {
 
     hasRenderableParticles() {
         return this.config.enabled && this._particlesAlive && !!this._positionTarget;
+    }
+
+    setCloudCompositeActive(active: boolean) {
+        const next = active === true
+            && this.config.cloud_interaction.mode === "depth_composite"
+            && this.hasRenderableParticles();
+        if (this._cloudCompositeActive === next) {
+            this._syncCloudInteractionRuntimeMode();
+            return;
+        }
+        this._cloudCompositeActive = next;
+        if (!next) {
+            this.endCloudCompositeBasePass();
+            this._disposeCloudCompositeLayer();
+        }
+        this._syncCloudInteractionRuntimeMode();
+        this._syncParticleVisibility();
+    }
+
+    /**
+     * Excludes the regular transparent Trail only from the composer's base
+     * color pass. The meshes stay visible so the renderer can still use their
+     * customDepthMaterial in the shadow pass.
+     */
+    beginCloudCompositeBasePass() {
+        if (!this._cloudCompositeActive || this._cloudCompositeBasePassIsolated) return;
+        this._cloudCompositeBasePassIsolated = true;
+        this._cloudCompositePointColorWrite = this._pointMesh?.material.colorWrite ?? null;
+        this._cloudCompositeTriangleColorWrite = this._triangleMesh?.material.colorWrite ?? null;
+        if (this._pointMesh) this._pointMesh.material.colorWrite = false;
+        if (this._triangleMesh) this._triangleMesh.material.colorWrite = false;
+    }
+
+    /** Restores Trail color output before auxiliary cameras render the scene. */
+    endCloudCompositeBasePass() {
+        if (!this._cloudCompositeBasePassIsolated) return;
+        if (this._pointMesh && this._cloudCompositePointColorWrite !== null) {
+            this._pointMesh.material.colorWrite = this._cloudCompositePointColorWrite;
+        }
+        if (this._triangleMesh && this._cloudCompositeTriangleColorWrite !== null) {
+            this._triangleMesh.material.colorWrite = this._cloudCompositeTriangleColorWrite;
+        }
+        this._cloudCompositeBasePassIsolated = false;
+        this._cloudCompositePointColorWrite = null;
+        this._cloudCompositeTriangleColorWrite = null;
+    }
+
+    renderCloudCompositeLayer(
+        renderer: WebGLRenderer,
+        camera: Camera,
+        width: number,
+        height: number,
+        cloudScale: number,
+    ): CloudCompositeLayer | null {
+        if (!this._cloudCompositeActive || this.config.cloud_interaction.mode !== "depth_composite") {
+            return null;
+        }
+        const sourceMesh = this.config.rendering.useTriangleParticles ? this._triangleMesh : this._pointMesh;
+        const depthMaterial = this.config.rendering.useTriangleParticles
+            ? this._triangleDepthMaterial
+            : this._pointDepthMaterial;
+        if (!sourceMesh || !depthMaterial) return null;
+
+        if (!this._cloudCompositeLayer) {
+            this._cloudCompositeLayer = new HeroSpiritCloudCompositeLayer();
+        }
+        const layer = this._cloudCompositeLayer.render(
+            renderer,
+            camera,
+            width,
+            height,
+            this.config.cloud_interaction.composite_scale,
+            sourceMesh,
+            depthMaterial,
+            this._cloudCompositeShadowLight,
+        );
+        const cloudWidth = Math.max(1, Math.floor(width * cloudScale));
+        const cloudHeight = Math.max(1, Math.floor(height * cloudScale));
+        const extraCloudMrtMiB = cloudWidth * cloudHeight * 4 / (1024 * 1024);
+        const totalMemoryMiB = layer.memoryMiB + extraCloudMrtMiB;
+        this._cloudInteractionRuntime.rt_size = `S ${layer.width}×${layer.height} · C ${cloudWidth}×${cloudHeight}`;
+        this._cloudInteractionRuntime.approx_memory_mib = totalMemoryMiB;
+        return {
+            colorTexture: layer.colorTexture,
+            depthTexture: layer.depthTexture,
+            texelSize: layer.texelSize,
+            memoryMiB: totalMemoryMiB,
+            depthDilate: this.config.cloud_interaction.depth_dilate,
+            occlusionStrength: this.config.cloud_interaction.occlusion_strength,
+            depthBias: this.config.cloud_interaction.depth_bias,
+        };
     }
 
     wantsPostProcessing() {
@@ -705,7 +1001,7 @@ export class HeroSpirit extends Group {
         if (material.uniforms.flipRatio) material.uniforms.flipRatio.value = this._flipRatio;
         if (material.uniforms.worldScale) material.uniforms.worldScale.value = this._worldScale;
         if (material.uniforms.particleSize) material.uniforms.particleSize.value = this.config.rendering.particle_size;
-        if (material.uniforms.surfaceFlowEnabled) material.uniforms.surfaceFlowEnabled.value = this.config.surface_flow.enabled ? 1 : 0;
+        if (material.uniforms.surfaceFlowEnabled) material.uniforms.surfaceFlowEnabled.value = this._isSurfaceDissolve() ? 1 : 0;
         if (material.uniforms.surfacePhaseFraction) material.uniforms.surfacePhaseFraction.value = this._getSurfacePhaseFraction();
         if (material.uniforms.surfaceStartSize) material.uniforms.surfaceStartSize.value = this.config.surface_flow.start_size;
 
@@ -732,12 +1028,20 @@ export class HeroSpirit extends Group {
     }
 
     releaseHeavyResources() {
+        this.endCloudCompositeBasePass();
+        this._cloudCompositeActive = false;
+        this._disposeCloudCompositeLayer();
+        this._syncCloudInteractionRuntimeMode();
         this._pointMesh?.removeFromParent();
         this._triangleMesh?.removeFromParent();
+        this._surfacePointMesh?.removeFromParent();
+        this._surfaceTriangleMesh?.removeFromParent();
         this._pointMesh?.geometry.dispose();
         this._triangleMesh?.geometry.dispose();
         this._pointMesh?.material.dispose();
         this._triangleMesh?.material.dispose();
+        this._surfacePointMesh?.material.dispose();
+        this._surfaceTriangleMesh?.material.dispose();
         this._pointDepthMaterial?.dispose();
         this._triangleDepthMaterial?.dispose();
         this._motionPointMaterial?.dispose();
@@ -755,6 +1059,8 @@ export class HeroSpirit extends Group {
         this._previousVelocityTarget?.dispose();
         this._pointMesh = null;
         this._triangleMesh = null;
+        this._surfacePointMesh = null;
+        this._surfaceTriangleMesh = null;
         this._pointDepthMaterial = null;
         this._triangleDepthMaterial = null;
         this._motionPointMesh = null;
@@ -775,6 +1081,8 @@ export class HeroSpirit extends Group {
         this._resourceAmount = null;
         this._hasPreviousModelView = false;
         this._simulationTime = 0;
+        this._hasSmoothedFlow = false;
+        this._lastFlowMode = null;
     }
 
     dispose() {
@@ -795,6 +1103,7 @@ export class HeroSpirit extends Group {
         const next = normalizeHeroSpiritConfig(this.config);
         this.config.enabled = next.enabled;
         this.config.flight_only = next.flight_only;
+        this.config.mode = next.mode;
         Object.assign(this.config.emitter, next.emitter);
         this.config.generator.emission_rate = next.generator.emission_rate;
         this.config.generator.start_ramp = next.generator.start_ramp;
@@ -802,19 +1111,89 @@ export class HeroSpirit extends Group {
         Object.assign(this.config.generator.lifetime, next.generator.lifetime);
         this.config.surface_flow.enabled = next.surface_flow.enabled;
         this.config.surface_flow.debug = next.surface_flow.debug;
+        this.config.surface_flow.coverage_samples = next.surface_flow.coverage_samples;
+        this.config.surface_flow.source_offset = next.surface_flow.source_offset;
         this.config.surface_flow.duration = next.surface_flow.duration;
+        this.config.surface_flow.coat_fraction = next.surface_flow.coat_fraction;
         this.config.surface_flow.follow = next.surface_flow.follow;
         this.config.surface_flow.tangent_wind = next.surface_flow.tangent_wind;
+        this.config.surface_flow.slide = next.surface_flow.slide;
         this.config.surface_flow.lift = next.surface_flow.lift;
+        this.config.surface_flow.clearance = next.surface_flow.clearance;
+        this.config.surface_flow.jitter = next.surface_flow.jitter;
         this.config.surface_flow.curl_force = next.surface_flow.curl_force;
         this.config.surface_flow.start_size = next.surface_flow.start_size;
+        this.config.surface_flow.trajectory = next.surface_flow.trajectory;
+        this.config.surface_flow.speed_influence = next.surface_flow.speed_influence;
+        this.config.surface_flow.vertical_influence = next.surface_flow.vertical_influence;
+        this.config.surface_flow.flow_smoothing = next.surface_flow.flow_smoothing;
+        this.config.surface_flow.trail_drag = next.surface_flow.trail_drag;
+        this.config.surface_flow.wind_influence = next.surface_flow.wind_influence;
+        this.config.surface_flow.trail_curl_force = next.surface_flow.trail_curl_force;
+        this.config.surface_flow.guide_strength = next.surface_flow.guide_strength;
+        this.config.surface_flow.trail_seconds = next.surface_flow.trail_seconds;
+        this.config.surface_flow.lane_retention = next.surface_flow.lane_retention;
+        this.config.surface_flow.guide_delay = next.surface_flow.guide_delay;
+        this.config.surface_flow.source_color_mix = next.surface_flow.source_color_mix;
+        this.config.surface_flow.shell_opacity = next.surface_flow.shell_opacity;
         this.config.surface_flow.release_curve_preset = next.surface_flow.release_curve_preset;
         this.config.surface_flow.release_curve.splice(0, 4, ...next.surface_flow.release_curve);
         Object.assign(this.config.simulator, next.simulator);
         Object.assign(this.config.rendering, next.rendering);
         Object.assign(this.config.bird_material, next.bird_material);
+        Object.assign(this.config.cloud_interaction, next.cloud_interaction);
         Object.assign(this.config.postprocessing, next.postprocessing);
         this._updateSurfaceReleaseCurveTexture();
+    }
+
+    private _syncGuiModeVisibility() {
+        const surface = this.config.mode === "surface_dissolve";
+        this.config.surface_flow.enabled = surface;
+        if (surface) this.config.emitter.debug = false;
+        else this.config.surface_flow.debug = false;
+        if (this._legacyGuiFolder) {
+            this._legacyGuiFolder.hidden = surface;
+            this._legacyGuiFolder.disabled = surface;
+        }
+        if (this._surfaceGuiFolder) {
+            this._surfaceGuiFolder.hidden = !surface;
+            this._surfaceGuiFolder.disabled = !surface;
+        }
+        const cloudMode = this.config.cloud_interaction.mode;
+        this._cloudHashGuiBindings.forEach((binding) => {
+            binding.hidden = cloudMode !== "depth_hash";
+            binding.disabled = cloudMode !== "depth_hash";
+        });
+        this._cloudCompositeGuiBindings.forEach((binding) => {
+            binding.hidden = cloudMode !== "depth_composite";
+            binding.disabled = cloudMode !== "depth_composite";
+        });
+        this._syncCloudInteractionRuntimeMode();
+        syncConfigDebugToggles();
+    }
+
+    private _disposeCloudCompositeLayer() {
+        this._cloudCompositeLayer?.dispose();
+        this._cloudCompositeLayer = null;
+        this._cloudInteractionRuntime.rt_size = "—";
+        this._cloudInteractionRuntime.approx_memory_mib = 0;
+    }
+
+    private _syncCloudInteractionRuntimeMode() {
+        const mode = this.config.cloud_interaction.mode;
+        this._cloudInteractionRuntime.active_mode = mode === "depth_hash"
+            ? this.hasRenderableParticles() ? "Малая · активна" : "Малая · ожидание"
+            : mode === "depth_composite"
+                ? this._cloudCompositeActive ? "Умеренная · активна" : "Умеренная · fallback"
+                : "Выключено";
+        if (mode !== "depth_composite" || !this._cloudCompositeActive) {
+            this._cloudInteractionRuntime.rt_size = "—";
+            this._cloudInteractionRuntime.approx_memory_mib = 0;
+        }
+    }
+
+    private _isSurfaceDissolve() {
+        return this.config.mode === "surface_dissolve";
     }
 
     private _clearQuickControlTargets() {
@@ -859,14 +1238,60 @@ export class HeroSpirit extends Group {
         this._emitterDebug.position.copy(this._emitterLocal);
     }
 
-    private _updateFlowFrame(hero: Hero, morphMesh: MorphMesh | null, elapsed: number, surfaceReady: boolean) {
+    private _updateFlowFrame(
+        hero: Hero,
+        interaction: GrassInteractionState,
+        morphMesh: MorphMesh | null,
+        elapsed: number,
+        delta: number,
+        surfaceReady: boolean,
+    ) {
         hero.getSkyMotionVelocity(this._heroVelocityWorld);
         const wind = morphMesh?.config.environment.wind;
         const windAngle = (wind?.direction ?? 0) * Math.PI / 180;
         const windSpeed = wind?.enabled ? Math.max(0, wind.speed) : 0;
         this._windDirection.set(Math.cos(windAngle), 0, Math.sin(windAngle));
-        this._airVelocityWorld.copy(this._windDirection).multiplyScalar(windSpeed)
-            .addScaledVector(this._heroVelocityWorld, -this.config.simulator.relative_wind);
+
+        if (this._isSurfaceDissolve()) {
+            this._physicalFlowWorld.copy(this._windDirection)
+                .multiplyScalar(windSpeed * this.config.surface_flow.wind_influence)
+                .addScaledVector(this._heroVelocityWorld, -this.config.surface_flow.speed_influence);
+
+            this._heroForwardWorld.copy(interaction.forward).transformDirection(hero.matrixWorld);
+            if (this._heroForwardWorld.lengthSq() < 0.000001) this._heroForwardWorld.set(0, 0, 1);
+            const projectedSpeed = Math.abs(this._heroVelocityWorld.dot(this._heroForwardWorld));
+            const travelSpeed = Math.max(projectedSpeed, this._heroVelocityWorld.length() * 0.35);
+            this._softFlowWorld.copy(this._windDirection)
+                .multiplyScalar(windSpeed * this.config.surface_flow.wind_influence)
+                .addScaledVector(
+                    this._heroForwardWorld,
+                    -travelSpeed * this.config.surface_flow.speed_influence,
+                );
+            this._softFlowWorld.y = this._physicalFlowWorld.y * this.config.surface_flow.vertical_influence;
+
+            this._flowTargetWorld.copy(this._softFlowWorld);
+            if (this.config.surface_flow.trajectory === "balanced") {
+                this._flowTargetWorld.lerp(this._physicalFlowWorld, 0.45);
+            } else if (this.config.surface_flow.trajectory === "physical") {
+                this._flowTargetWorld.copy(this._physicalFlowWorld);
+            }
+
+            if (!this._hasSmoothedFlow || this._lastFlowMode !== this.config.mode) {
+                this._airVelocityWorld.copy(this._flowTargetWorld);
+                this._hasSmoothedFlow = true;
+            } else {
+                const response = 3 + (1 - this.config.surface_flow.flow_smoothing) * 25;
+                const alpha = 1 - Math.exp(-Math.max(0, delta) * response);
+                this._airVelocityWorld.lerp(this._flowTargetWorld, alpha);
+            }
+        } else {
+            // Legacy path stays byte-for-byte equivalent in meaning: the shader
+            // still applies windInfluence and velocityInherit separately.
+            this._airVelocityWorld.copy(this._windDirection).multiplyScalar(windSpeed)
+                .addScaledVector(this._heroVelocityWorld, -this.config.simulator.relative_wind);
+            this._hasSmoothedFlow = false;
+        }
+        this._lastFlowMode = this.config.mode;
 
         const inverseScale = 1 / Math.max(0.00001, this._worldScale);
         this._heroVelocityLocal.copy(this._heroVelocityWorld).multiplyScalar(inverseScale);
@@ -879,7 +1304,12 @@ export class HeroSpirit extends Group {
             last.time = elapsed;
             last.position.copy(this._emitterWorld);
         }
-        const trailSeconds = Math.max(0.1, this.config.simulator.trail_seconds);
+        const trailSeconds = Math.max(
+            0.1,
+            this._isSurfaceDissolve()
+                ? this.config.surface_flow.trail_seconds
+                : this.config.simulator.trail_seconds,
+        );
         while (this._trailHistory.length > 2 && elapsed - this._trailHistory[0].time > trailSeconds * 1.5) {
             this._trailHistory.shift();
         }
@@ -960,6 +1390,7 @@ export class HeroSpirit extends Group {
                 textureDefaultPosition: { value: null },
                 textureSurfacePosition: { value: null },
                 textureSurfaceNormal: { value: null },
+                textureSurfaceTangent: { value: null },
                 surfaceSize: { value: this._surfaceSource.size.clone() },
                 surfaceCount: { value: 0 },
                 emitterPosition: { value: this._emitterLocal.clone() },
@@ -977,6 +1408,10 @@ export class HeroSpirit extends Group {
                 surfaceFlowEnabled: { value: 0 },
                 surfacePhaseFraction: { value: 0.1 },
                 surfacePhaseFollow: { value: this.config.surface_flow.follow },
+                surfaceClearance: { value: this.config.surface_flow.clearance },
+                surfaceJitter: { value: this.config.surface_flow.jitter },
+                surfaceCoatFraction: { value: this.config.surface_flow.coat_fraction },
+                surfaceSlide: { value: this.config.surface_flow.slide },
             },
             vertexShader: QUAD_VERTEX,
             fragmentShader: POSITION_FRAGMENT_SOURCE,
@@ -991,6 +1426,7 @@ export class HeroSpirit extends Group {
                 textureDefaultPosition: { value: null },
                 textureSurfacePosition: { value: null },
                 textureSurfaceNormal: { value: null },
+                textureSurfaceTangent: { value: null },
                 surfaceSize: { value: this._surfaceSource.size.clone() },
                 surfaceCount: { value: 0 },
                 emitterPosition: { value: this._emitterLocal.clone() },
@@ -1023,6 +1459,10 @@ export class HeroSpirit extends Group {
                 surfaceTangentWind: { value: this.config.surface_flow.tangent_wind },
                 surfaceLift: { value: this.config.surface_flow.lift },
                 surfaceCurlForce: { value: this.config.surface_flow.curl_force },
+                surfaceCoatFraction: { value: this.config.surface_flow.coat_fraction },
+                surfaceSlide: { value: this.config.surface_flow.slide },
+                surfaceLaneRetention: { value: this.config.surface_flow.lane_retention },
+                surfaceGuideDelay: { value: this.config.surface_flow.guide_delay },
             },
             vertexShader: QUAD_VERTEX,
             fragmentShader: `${SPIRIT_CURL_SOURCE}\n${VELOCITY_FRAGMENT_SOURCE}`,
@@ -1060,7 +1500,8 @@ export class HeroSpirit extends Group {
         const defaults = new Float32Array(count * 4);
         const initial = new Float32Array(count * 4);
         const velocity = new Float32Array(count * 4);
-        const surfaceInitial = this.config.emitter.mode === "surface" && this._surfaceSource.count > 0;
+        const surfaceInitial = this._surfaceSource.count > 0
+            && (this._isSurfaceDissolve() || this.config.emitter.mode === "surface");
         for (let index = 0; index < count; index++) {
             const offset = index * 4;
             const r = (0.5 + Math.random() * 0.5) * 50;
@@ -1137,7 +1578,9 @@ export class HeroSpirit extends Group {
 
         const surfacePosition = this._surfaceSource.positionTexture ?? this._defaultPositionTexture;
         const surfaceNormal = this._surfaceSource.normalTexture ?? this._defaultPositionTexture;
-        const surfaceMode = this.config.emitter.mode === "surface" && this._surfaceSource.count > 0 ? 1 : 0;
+        const surfaceTangent = this._surfaceSource.tangentTexture ?? this._defaultPositionTexture;
+        const surfaceMode = this._surfaceSource.count > 0
+            && (this._isSurfaceDissolve() || this.config.emitter.mode === "surface") ? 1 : 0;
         const lifetimeSeconds = (this.config.generator.lifetime.min + this.config.generator.lifetime.max) * 0.5;
         const attachFraction = Math.min(0.95, this.config.simulator.attach_time / lifetimeSeconds);
         const surfacePhaseFraction = this._getSurfacePhaseFraction();
@@ -1150,6 +1593,7 @@ export class HeroSpirit extends Group {
         velocityUniforms.textureDefaultPosition.value = this._defaultPositionTexture;
         velocityUniforms.textureSurfacePosition.value = surfacePosition;
         velocityUniforms.textureSurfaceNormal.value = surfaceNormal;
+        velocityUniforms.textureSurfaceTangent.value = surfaceTangent;
         velocityUniforms.surfaceSize.value.copy(this._surfaceSource.size);
         velocityUniforms.surfaceCount.value = this._surfaceSource.count;
         velocityUniforms.emitterPosition.value.copy(this._emitterLocal);
@@ -1169,19 +1613,36 @@ export class HeroSpirit extends Group {
         velocityUniforms.detachSpeed.value = this.config.simulator.detach_speed * inverseScale;
         velocityUniforms.spread.value = this.config.simulator.spread * inverseScale;
         velocityUniforms.velocityInherit.value = this.config.simulator.velocity_inherit;
-        velocityUniforms.airDrag.value = this.config.simulator.air_drag;
+        velocityUniforms.airDrag.value = this._isSurfaceDissolve()
+            ? this.config.surface_flow.trail_drag
+            : this.config.simulator.air_drag;
         velocityUniforms.windInfluence.value = this.config.simulator.wind_influence;
         velocityUniforms.curlSize.value = this.config.simulator.curlSize;
-        velocityUniforms.curlForce.value = this.config.simulator.curl_force * inverseScale;
-        velocityUniforms.guideStrength.value = this.config.simulator.guide_strength;
+        velocityUniforms.curlForce.value = (
+            this._isSurfaceDissolve()
+                ? this.config.surface_flow.trail_curl_force
+                : this.config.simulator.curl_force
+        ) * inverseScale;
+        velocityUniforms.guideStrength.value = this._isSurfaceDissolve()
+            ? this.config.surface_flow.guide_strength
+            : this.config.simulator.guide_strength;
         velocityUniforms.attraction.value = this.config.simulator.attraction;
         velocityUniforms.surfaceReleaseCurve.value = this._surfaceReleaseCurveTexture;
-        velocityUniforms.surfaceFlowEnabled.value = this.config.surface_flow.enabled ? 1 : 0;
+        velocityUniforms.surfaceFlowEnabled.value = this._isSurfaceDissolve() ? 1 : 0;
         velocityUniforms.surfacePhaseFraction.value = surfacePhaseFraction;
         velocityUniforms.surfacePhaseFollow.value = this.config.surface_flow.follow;
         velocityUniforms.surfaceTangentWind.value = this.config.surface_flow.tangent_wind;
         velocityUniforms.surfaceLift.value = this.config.surface_flow.lift * inverseScale;
         velocityUniforms.surfaceCurlForce.value = this.config.surface_flow.curl_force * inverseScale;
+        velocityUniforms.surfaceCoatFraction.value = this.config.surface_flow.coat_fraction;
+        velocityUniforms.surfaceSlide.value = this.config.surface_flow.slide * inverseScale;
+        velocityUniforms.surfaceLaneRetention.value = this.config.surface_flow.lane_retention;
+        velocityUniforms.surfaceGuideDelay.value = Math.min(
+            0.95,
+            this.config.surface_flow.guide_delay
+                * this.config.simulator.speed
+                / Math.max(0.0001, lifetimeSeconds),
+        );
         this._renderSimulationScene(renderer, this._velocityTarget);
 
         this._simulationQuad.material = this._positionMaterial;
@@ -1191,6 +1652,7 @@ export class HeroSpirit extends Group {
         uniforms.textureDefaultPosition.value = this._defaultPositionTexture;
         uniforms.textureSurfacePosition.value = surfacePosition;
         uniforms.textureSurfaceNormal.value = surfaceNormal;
+        uniforms.textureSurfaceTangent.value = surfaceTangent;
         uniforms.surfaceSize.value.copy(this._surfaceSource.size);
         uniforms.surfaceCount.value = this._surfaceSource.count;
         uniforms.emitterPosition.value.copy(this._emitterLocal);
@@ -1207,13 +1669,20 @@ export class HeroSpirit extends Group {
             this.config.generator.lifetime.max,
         );
         uniforms.surfaceMode.value = surfaceMode;
-        uniforms.surfaceOffset.value = this.config.emitter.surface_offset * inverseScale;
+        const sourceOffset = this._isSurfaceDissolve()
+            ? this.config.surface_flow.source_offset
+            : this.config.emitter.surface_offset;
+        uniforms.surfaceOffset.value = sourceOffset * inverseScale;
         uniforms.attachFraction.value = attachFraction;
         uniforms.surfaceFollow.value = this.config.simulator.surface_follow;
         uniforms.surfaceReleaseCurve.value = this._surfaceReleaseCurveTexture;
-        uniforms.surfaceFlowEnabled.value = this.config.surface_flow.enabled ? 1 : 0;
+        uniforms.surfaceFlowEnabled.value = this._isSurfaceDissolve() ? 1 : 0;
         uniforms.surfacePhaseFraction.value = surfacePhaseFraction;
         uniforms.surfacePhaseFollow.value = this.config.surface_flow.follow;
+        uniforms.surfaceClearance.value = this.config.surface_flow.clearance * inverseScale;
+        uniforms.surfaceJitter.value = this.config.surface_flow.jitter;
+        uniforms.surfaceCoatFraction.value = this.config.surface_flow.coat_fraction;
+        uniforms.surfaceSlide.value = this.config.surface_flow.slide * inverseScale;
         this._renderSimulationScene(renderer, this._positionTarget);
     }
 
@@ -1240,31 +1709,48 @@ export class HeroSpirit extends Group {
         const triangleGeometry = this._createTriangleGeometry(amount.width, amount.height);
         const pointMaterial = this._createParticleMaterial(POINTS_VERTEX_SOURCE);
         const triangleMaterial = this._createParticleMaterial(TRIANGLES_VERTEX_SOURCE, true);
+        const surfacePointMaterial = this._createParticleMaterial(POINTS_VERTEX_SOURCE, false, true);
+        const surfaceTriangleMaterial = this._createParticleMaterial(TRIANGLES_VERTEX_SOURCE, true, true);
         this._pointMesh = new Points(pointGeometry, pointMaterial);
         this._triangleMesh = new Mesh(triangleGeometry, triangleMaterial);
+        this._surfacePointMesh = new Points(pointGeometry, surfacePointMaterial);
+        this._surfaceTriangleMesh = new Mesh(triangleGeometry, surfaceTriangleMaterial);
         this._pointMesh.name = "the_spirit_points";
         this._triangleMesh.name = "the_spirit_triangles";
+        this._surfacePointMesh.name = "the_spirit_surface_points";
+        this._surfaceTriangleMesh.name = "the_spirit_surface_triangles";
         this._pointMesh.frustumCulled = false;
         this._triangleMesh.frustumCulled = false;
+        this._surfacePointMesh.frustumCulled = false;
+        this._surfaceTriangleMesh.frustumCulled = false;
+        this._surfacePointMesh.renderOrder = -1;
+        this._surfaceTriangleMesh.renderOrder = -1;
         this._pointMesh.castShadow = true;
         this._pointMesh.receiveShadow = true;
         this._triangleMesh.castShadow = true;
         this._triangleMesh.receiveShadow = true;
+        this._surfacePointMesh.receiveShadow = true;
+        this._surfaceTriangleMesh.receiveShadow = true;
         this._pointDepthMaterial = this._createDepthMaterial(DEPTH_POINTS_VERTEX_SOURCE);
         this._triangleDepthMaterial = this._createDepthMaterial(DEPTH_TRIANGLES_VERTEX_SOURCE, true);
         this._pointMesh.customDepthMaterial = this._pointDepthMaterial;
         this._triangleMesh.customDepthMaterial = this._triangleDepthMaterial;
-        this.add(this._pointMesh, this._triangleMesh);
+        this.add(this._surfacePointMesh, this._surfaceTriangleMesh, this._pointMesh, this._triangleMesh);
         this._createMotionResources(pointGeometry, triangleGeometry);
     }
 
-    private _createParticleMaterial(vertexShader: string, triangles = false) {
+    private _createParticleMaterial(vertexShader: string, triangles = false, surfaceShell = false) {
+        const depthHashShell = surfaceShell && this.config.cloud_interaction.mode === "depth_hash";
         const material = new ShaderMaterial({
             defines: triangles ? {} : { POINT_PARTICLE: 1 },
             uniforms: {
                 ...UniformsUtils.clone(UniformsLib.lights),
                 texturePosition: { value: this._positionTarget?.texture ?? null },
                 textureVelocity: { value: this._velocityTarget?.texture ?? null },
+                textureDefaultPosition: { value: this._defaultPositionTexture },
+                textureSurfaceColor: { value: this._surfaceSource.colorTexture },
+                surfaceSize: { value: this._surfaceSource.size.clone() },
+                surfaceCount: { value: this._surfaceSource.count },
                 worldScale: { value: this._worldScale },
                 flipRatio: { value: 0 },
                 particleSize: { value: this.config.rendering.particle_size },
@@ -1274,17 +1760,27 @@ export class HeroSpirit extends Group {
                 emissiveIntensity: { value: this.config.rendering.emissive_intensity },
                 shadowDarkness: { value: this.config.rendering.shadowDarkness },
                 opacity: { value: this.config.rendering.opacity },
-                surfaceFlowEnabled: { value: this.config.surface_flow.enabled ? 1 : 0 },
+                surfaceFlowEnabled: { value: this._isSurfaceDissolve() ? 1 : 0 },
                 surfacePhaseFraction: { value: this._getSurfacePhaseFraction() },
                 surfaceStartSize: { value: this.config.surface_flow.start_size },
+                sourceColorMix: { value: this.config.surface_flow.source_color_mix },
+                surfaceShellPass: { value: surfaceShell ? 1 : 0 },
+                surfaceShellOpacity: { value: this.config.surface_flow.shell_opacity },
+                cloudInteractionMode: {
+                    value: this.config.cloud_interaction.mode === "depth_hash"
+                        ? 1
+                        : this.config.cloud_interaction.mode === "depth_composite" ? 2 : 0,
+                },
+                cloudHashCoverage: { value: this.config.cloud_interaction.hash_coverage },
+                cloudHashAlphaCutoff: { value: this.config.cloud_interaction.hash_alpha_cutoff },
             },
             vertexShader,
             fragmentShader: PARTICLE_FRAGMENT_SOURCE,
             lights: true,
             depthTest: true,
-            depthWrite: false,
-            transparent: true,
-            blending: NormalBlending,
+            depthWrite: surfaceShell,
+            transparent: !surfaceShell || depthHashShell,
+            blending: surfaceShell && !depthHashShell ? NoBlending : NormalBlending,
             side: DoubleSide,
         });
         return material;
@@ -1299,7 +1795,7 @@ export class HeroSpirit extends Group {
                 worldScale: { value: this._worldScale },
                 flipRatio: { value: 0 },
                 particleSize: { value: this.config.rendering.particle_size },
-                surfaceFlowEnabled: { value: this.config.surface_flow.enabled ? 1 : 0 },
+                surfaceFlowEnabled: { value: this._isSurfaceDissolve() ? 1 : 0 },
                 surfacePhaseFraction: { value: this._getSurfacePhaseFraction() },
                 surfaceStartSize: { value: this.config.surface_flow.start_size },
             },
@@ -1321,7 +1817,7 @@ export class HeroSpirit extends Group {
             worldScale: { value: this._worldScale },
             flipRatio: { value: 0 },
             particleSize: { value: this.config.rendering.particle_size },
-            surfaceFlowEnabled: { value: this.config.surface_flow.enabled ? 1 : 0 },
+            surfaceFlowEnabled: { value: this._isSurfaceDissolve() ? 1 : 0 },
             surfacePhaseFraction: { value: this._getSurfacePhaseFraction() },
             surfaceStartSize: { value: this.config.surface_flow.start_size },
             sceneDepth: { value: null },
@@ -1411,10 +1907,19 @@ export class HeroSpirit extends Group {
         this._tmpColor.set(this.config.rendering.color2);
         this._color2.lerp(this._tmpColor, 0.05);
         this._flipRatio = this._flipRatio > 0.5 ? 0 : 1;
-        [this._pointMesh?.material, this._triangleMesh?.material].forEach((material) => {
+        [
+            this._pointMesh?.material,
+            this._triangleMesh?.material,
+            this._surfacePointMesh?.material,
+            this._surfaceTriangleMesh?.material,
+        ].forEach((material) => {
             if (!material) return;
             material.uniforms.texturePosition.value = this._positionTarget!.texture;
             material.uniforms.textureVelocity.value = this._velocityTarget?.texture ?? null;
+            material.uniforms.textureDefaultPosition.value = this._defaultPositionTexture;
+            material.uniforms.textureSurfaceColor.value = this._surfaceSource.colorTexture ?? this._defaultPositionTexture;
+            material.uniforms.surfaceSize.value.copy(this._surfaceSource.size);
+            material.uniforms.surfaceCount.value = this._surfaceSource.count;
             material.uniforms.worldScale.value = this._worldScale;
             material.uniforms.particleSize.value = this.config.rendering.particle_size;
             material.uniforms.color1.value.copy(this._color1);
@@ -1423,9 +1928,16 @@ export class HeroSpirit extends Group {
             material.uniforms.emissiveIntensity.value = this.config.rendering.emissive_intensity;
             material.uniforms.shadowDarkness.value = this.config.rendering.shadowDarkness;
             material.uniforms.opacity.value = this.config.rendering.opacity;
-            material.uniforms.surfaceFlowEnabled.value = this.config.surface_flow.enabled ? 1 : 0;
+            material.uniforms.surfaceFlowEnabled.value = this._isSurfaceDissolve() ? 1 : 0;
             material.uniforms.surfacePhaseFraction.value = this._getSurfacePhaseFraction();
             material.uniforms.surfaceStartSize.value = this.config.surface_flow.start_size;
+            material.uniforms.sourceColorMix.value = this.config.surface_flow.source_color_mix;
+            material.uniforms.surfaceShellOpacity.value = this.config.surface_flow.shell_opacity;
+            material.uniforms.cloudInteractionMode.value = this.config.cloud_interaction.mode === "depth_hash"
+                ? 1
+                : this.config.cloud_interaction.mode === "depth_composite" ? 2 : 0;
+            material.uniforms.cloudHashCoverage.value = this.config.cloud_interaction.hash_coverage;
+            material.uniforms.cloudHashAlphaCutoff.value = this.config.cloud_interaction.hash_alpha_cutoff;
             if (material.uniforms.flipRatio) material.uniforms.flipRatio.value = this._flipRatio;
         });
         [this._pointDepthMaterial, this._triangleDepthMaterial].forEach((material) => {
@@ -1434,23 +1946,42 @@ export class HeroSpirit extends Group {
             material.uniforms.textureVelocity.value = this._velocityTarget?.texture ?? null;
             material.uniforms.worldScale.value = this._worldScale;
             material.uniforms.particleSize.value = this.config.rendering.particle_size;
-            material.uniforms.surfaceFlowEnabled.value = this.config.surface_flow.enabled ? 1 : 0;
+            material.uniforms.surfaceFlowEnabled.value = this._isSurfaceDissolve() ? 1 : 0;
             material.uniforms.surfacePhaseFraction.value = this._getSurfacePhaseFraction();
             material.uniforms.surfaceStartSize.value = this.config.surface_flow.start_size;
             if (material.uniforms.flipRatio) material.uniforms.flipRatio.value = this._flipRatio;
+        });
+        const depthHashShell = this.config.cloud_interaction.mode === "depth_hash";
+        [this._surfacePointMesh?.material, this._surfaceTriangleMesh?.material].forEach((material) => {
+            if (!material) return;
+            const nextBlending = depthHashShell ? NormalBlending : NoBlending;
+            if (material.transparent === depthHashShell && material.blending === nextBlending) return;
+            material.transparent = depthHashShell;
+            material.blending = nextBlending;
+            material.needsUpdate = true;
         });
     }
 
     private _syncParticleVisibility() {
         const visible = this.config.enabled && this._particlesAlive;
-        if (this._pointMesh) this._pointMesh.visible = visible && !this.config.rendering.useTriangleParticles;
-        if (this._triangleMesh) this._triangleMesh.visible = visible && this.config.rendering.useTriangleParticles;
+        const mainVisible = visible;
+        const depthHashShell = this.config.cloud_interaction.mode === "depth_hash";
+        const surfaceShell = visible
+            && (depthHashShell || (this._surfaceSource.count > 0 && this._isSurfaceDissolve()));
+        if (this._pointMesh) this._pointMesh.visible = mainVisible && !this.config.rendering.useTriangleParticles;
+        if (this._triangleMesh) this._triangleMesh.visible = mainVisible && this.config.rendering.useTriangleParticles;
+        if (this._surfacePointMesh) {
+            this._surfacePointMesh.visible = surfaceShell && !this.config.rendering.useTriangleParticles;
+        }
+        if (this._surfaceTriangleMesh) {
+            this._surfaceTriangleMesh.visible = surfaceShell && this.config.rendering.useTriangleParticles;
+        }
         if (this._motionPointMesh) this._motionPointMesh.visible = visible && !this.config.rendering.useTriangleParticles;
         if (this._motionTriangleMesh) this._motionTriangleMesh.visible = visible && this.config.rendering.useTriangleParticles;
     }
 
     private _syncEmitterDebug() {
-        this._emitterDebug.visible = this.config.enabled && this.config.emitter.debug;
+        this._emitterDebug.visible = this.config.enabled && !this._isSurfaceDissolve() && this.config.emitter.debug;
     }
 
     private _applyVisualStyle(style: HeroSpiritVisualStyle) {
@@ -1489,15 +2020,17 @@ export class HeroSpirit extends Group {
 
     private _syncSurfaceFlowDebug() {
         const visible = this.config.enabled
-            && this.config.surface_flow.enabled
+            && this._isSurfaceDissolve()
             && this.config.surface_flow.debug
             && this._surfaceSource.count > 0;
         this._surfaceDebugLines.visible = visible;
         if (!visible) return;
 
-        this._surfaceDebugRelease.copy(this._airVelocityLocal)
-            .multiplyScalar(this.config.simulator.wind_influence)
-            .addScaledVector(this._heroVelocityLocal, -this.config.simulator.velocity_inherit);
+        this._surfaceDebugRelease.copy(this._airVelocityLocal);
+        if (!this._isSurfaceDissolve()) {
+            this._surfaceDebugRelease.multiplyScalar(this.config.simulator.wind_influence)
+                .addScaledVector(this._heroVelocityLocal, -this.config.simulator.velocity_inherit);
+        }
         const lineLength = 0.045 / Math.max(0.00001, this._worldScale);
         let lineIndex = 0;
         for (let sample = 0; sample < SURFACE_DEBUG_SAMPLES; sample++) {
@@ -1506,12 +2039,17 @@ export class HeroSpirit extends Group {
                 || !this._surfaceSource.copyNormal(anchor, this._surfaceDebugNormal)) continue;
 
             this._writeSurfaceDebugLine(lineIndex++, this._surfaceDebugPosition, this._surfaceDebugNormal, lineLength);
-            this._surfaceDebugTangent.copy(this._surfaceDebugRelease)
-                .addScaledVector(this._surfaceDebugNormal, -this._surfaceDebugRelease.dot(this._surfaceDebugNormal));
+            if (!this._surfaceSource.copyTangent(anchor, this._surfaceDebugTangent)) {
+                this._surfaceDebugTangent.copy(this._surfaceDebugRelease)
+                    .addScaledVector(this._surfaceDebugNormal, -this._surfaceDebugRelease.dot(this._surfaceDebugNormal));
+            }
             if (this._surfaceDebugTangent.lengthSq() < 0.000001) {
                 this._surfaceDebugTangent.set(1, 0, 0).cross(this._surfaceDebugNormal);
             }
             this._surfaceDebugTangent.normalize();
+            if (this._surfaceDebugTangent.dot(this._surfaceDebugRelease) < 0) {
+                this._surfaceDebugTangent.negate();
+            }
             this._writeSurfaceDebugLine(lineIndex++, this._surfaceDebugPosition, this._surfaceDebugTangent, lineLength);
 
             this._surfaceDebugTangent.copy(this._surfaceDebugRelease);

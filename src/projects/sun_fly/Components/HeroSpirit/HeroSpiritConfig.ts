@@ -9,9 +9,22 @@ import {
 export type HeroSpiritAmount = "4k" | "8k" | "16k" | "32k" | "65k" | "131k" | "252k" | "524k" | "1m" | "2m" | "4m";
 export type HeroSpiritMotionQuality = "best" | "high" | "medium" | "low";
 export type HeroSpiritEmitterMode = "point" | "surface";
+export type HeroSpiritMode = "legacy" | "surface_dissolve";
+export type HeroSpiritTrajectoryMode = "soft" | "balanced" | "physical";
 export type HeroSpiritBirdMaterialMode = "unchanged" | "spirit_dither";
 export type HeroSpiritVisualStyle = "custom" | "spirit" | "fire" | "ice";
+export type HeroSpiritCloudInteractionMode = "off" | "depth_hash" | "depth_composite";
 export type HeroSpiritInterval = { min: number; max: number };
+
+export type HeroSpiritCloudInteractionConfig = {
+    mode: HeroSpiritCloudInteractionMode;
+    hash_coverage: number;
+    hash_alpha_cutoff: number;
+    composite_scale: number;
+    depth_dilate: number;
+    occlusion_strength: number;
+    depth_bias: number;
+};
 
 export type HeroSpiritAmountInfo = {
     width: number;
@@ -43,6 +56,7 @@ export const HERO_SPIRIT_MOTION_QUALITY_SCALE: Record<HeroSpiritMotionQuality, n
 export type HeroSpiritConfig = {
     enabled: boolean;
     flight_only: boolean;
+    mode: HeroSpiritMode;
     emitter: {
         mode: HeroSpiritEmitterMode;
         follow: boolean;
@@ -62,14 +76,34 @@ export type HeroSpiritConfig = {
         start_ramp: number;
     };
     surface_flow: {
+        /** @deprecated Transitional storage mirror. `mode` is the only runtime owner. */
         enabled: boolean;
         debug: boolean;
+        coverage_samples: number;
+        source_offset: number;
         duration: number;
+        coat_fraction: number;
         follow: number;
         tangent_wind: number;
+        slide: number;
         lift: number;
+        clearance: number;
+        jitter: number;
         curl_force: number;
         start_size: number;
+        trajectory: HeroSpiritTrajectoryMode;
+        speed_influence: number;
+        vertical_influence: number;
+        flow_smoothing: number;
+        trail_drag: number;
+        wind_influence: number;
+        trail_curl_force: number;
+        guide_strength: number;
+        trail_seconds: number;
+        lane_retention: number;
+        guide_delay: number;
+        source_color_mix: number;
+        shell_opacity: number;
         release_curve_preset: CurvePresetName;
         release_curve: Curve4;
     };
@@ -110,6 +144,7 @@ export type HeroSpiritConfig = {
         glow: number;
         dither_scale: number;
     };
+    cloud_interaction: HeroSpiritCloudInteractionConfig;
     postprocessing: {
         fxaa: boolean;
         motionBlur: boolean;
@@ -124,6 +159,7 @@ export type HeroSpiritConfig = {
 };
 
 export type HeroSpiritQuickPatch = {
+    mode?: HeroSpiritMode;
     emission_rate?: number;
     spawn_delay?: HeroSpiritInterval;
     lifetime?: HeroSpiritInterval;
@@ -166,6 +202,7 @@ export function createHeroSpiritConfig(): HeroSpiritConfig {
     return {
         enabled: true,
         flight_only: true,
+        mode: "surface_dissolve",
         emitter: {
             mode: "surface",
             follow: true,
@@ -179,30 +216,47 @@ export function createHeroSpiritConfig(): HeroSpiritConfig {
             surface_offset: 0.002,
         },
         generator: {
-            emission_rate: 0.35,
-            spawn_delay: { min: 0.02, max: 0.28 },
-            lifetime: { min: 0.75, max: 1.6 },
-            start_ramp: 1.2,
+            emission_rate: 0.45,
+            spawn_delay: { min: 0.06, max: 0.24 },
+            lifetime: { min: 1.2, max: 1.8 },
+            start_ramp: 0.4,
         },
-        // Режим opt-in: сохранённый дальний шлейф не меняется, пока пользователь
-        // явно не включит фазу движения частиц у поверхности.
         surface_flow: {
-            enabled: false,
+            enabled: true,
             debug: false,
-            duration: 0.32,
-            follow: 0.78,
-            tangent_wind: 0.18,
-            lift: 0.018,
-            curl_force: 0.55,
-            start_size: 0.22,
+            coverage_samples: 2048,
+            source_offset: 0.001,
+            duration: 1.15,
+            coat_fraction: 0.6,
+            follow: 0.995,
+            tangent_wind: 0.04,
+            slide: 0.008,
+            lift: 0.002,
+            clearance: 0.003,
+            jitter: 0.12,
+            curl_force: 0.025,
+            start_size: 0.5,
+            trajectory: "soft",
+            speed_influence: 0.18,
+            vertical_influence: 0.04,
+            flow_smoothing: 0.92,
+            trail_drag: 0.55,
+            wind_influence: 0.12,
+            trail_curl_force: 0.025,
+            guide_strength: 0.08,
+            trail_seconds: 0.8,
+            lane_retention: 1,
+            guide_delay: 0.45,
+            source_color_mix: 1,
+            shell_opacity: 0.45,
             release_curve_preset: "ease_in_out",
             release_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
         },
         simulator: {
-            amount: "65k",
-            speed: 1,
-            radius: HERO_SPIRIT_AMOUNT_MAP["65k"].radius,
-            curlSize: 0.02,
+            amount: "32k",
+            speed: 0.65,
+            radius: HERO_SPIRIT_AMOUNT_MAP["32k"].radius,
+            curlSize: 0.012,
             attraction: 0.18,
             attach_time: 0.04,
             surface_follow: 0.92,
@@ -217,23 +271,32 @@ export function createHeroSpiritConfig(): HeroSpiritConfig {
             trail_seconds: 0.9,
         },
         rendering: {
-            style: "custom",
+            style: "spirit",
             emissive_intensity: 1,
-            shadowDarkness: 0.45,
+            shadowDarkness: 0.15,
             useTriangleParticles: false,
             color1: "#e7fbff",
             color2: "#70b8dc",
             bgColor: "#343434",
-            particle_size: 0.62,
-            opacity: 0.48,
+            particle_size: 0.08,
+            opacity: 0.34,
         },
         bird_material: {
-            mode: "unchanged",
-            opacity: 0.58,
-            tint: "#bdefff",
-            tint_mix: 0.34,
-            glow: 0.12,
-            dither_scale: 360,
+            mode: "spirit_dither",
+            opacity: 0.82,
+            tint: "#cdefff",
+            tint_mix: 0.12,
+            glow: 0.03,
+            dither_scale: 320,
+        },
+        cloud_interaction: {
+            mode: "off",
+            hash_coverage: 0.22,
+            hash_alpha_cutoff: 0.06,
+            composite_scale: 1,
+            depth_dilate: 1,
+            occlusion_strength: 1,
+            depth_bias: 0.0005,
         },
         postprocessing: {
             fxaa: false,
@@ -242,9 +305,9 @@ export function createHeroSpiritConfig(): HeroSpiritConfig {
             motionBlurQuality: "medium",
             motionMaxDistance: 120,
             motionMultiplier: 7,
-            bloom: true,
+            bloom: false,
             bloomRadius: 1.3,
-            bloomAmount: 0.08,
+            bloomAmount: 0,
         },
     };
 }
@@ -258,6 +321,9 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
     const simulator = asRecord(source.simulator);
     const rendering = asRecord(source.rendering);
     const birdMaterial = asRecord(source.bird_material);
+    // Старые hero_spirit_config_v5 не содержат этот блок и безопасно
+    // мигрируют в `off`, не меняя прежний cloud/Spirit composite.
+    const cloudInteraction = asRecord(source.cloud_interaction);
     const postprocessing = asRecord(source.postprocessing);
     const amount = typeof simulator.amount === "string" && simulator.amount in HERO_SPIRIT_AMOUNT_MAP
         ? simulator.amount as HeroSpiritAmount
@@ -272,6 +338,11 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
     const birdMaterialMode = birdMaterial.mode === "unchanged" || birdMaterial.mode === "spirit_dither"
         ? birdMaterial.mode as HeroSpiritBirdMaterialMode
         : defaults.bird_material.mode;
+    const cloudInteractionMode: HeroSpiritCloudInteractionMode = cloudInteraction.mode === "depth_hash"
+        || cloudInteraction.mode === "depth_composite"
+        || cloudInteraction.mode === "off"
+        ? cloudInteraction.mode
+        : defaults.cloud_interaction.mode;
     const visualStyle = rendering.style === "spirit"
         || rendering.style === "fire"
         || rendering.style === "ice"
@@ -282,12 +353,21 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
         && (surfaceFlow.release_curve_preset === "custom" || surfaceFlow.release_curve_preset in CURVE_PRESETS)
         ? surfaceFlow.release_curve_preset as CurvePresetName
         : defaults.surface_flow.release_curve_preset;
+    const mode: HeroSpiritMode = source.mode === "legacy" || source.mode === "surface_dissolve"
+        ? source.mode
+        : surfaceFlow.enabled === true ? "surface_dissolve" : "legacy";
+    const trajectory: HeroSpiritTrajectoryMode = surfaceFlow.trajectory === "soft"
+        || surfaceFlow.trajectory === "balanced"
+        || surfaceFlow.trajectory === "physical"
+        ? surfaceFlow.trajectory
+        : defaults.surface_flow.trajectory;
 
     return {
         enabled: source.enabled !== false,
         // Spirit — полётный эффект. Legacy false больше не возвращает частицы
         // на стоящую птицу, но поле сохраняется для совместимости storage.
         flight_only: true,
+        mode,
         emitter: {
             mode: emitterMode,
             follow: emitter.follow !== false,
@@ -307,14 +387,43 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
             start_ramp: clampNumber(generator.start_ramp, defaults.generator.start_ramp, 0.05, 5),
         },
         surface_flow: {
-            enabled: surfaceFlow.enabled === true,
+            enabled: mode === "surface_dissolve",
             debug: surfaceFlow.debug === true,
+            coverage_samples: Math.round(clampNumber(
+                surfaceFlow.coverage_samples,
+                defaults.surface_flow.coverage_samples,
+                256,
+                8192,
+            )),
+            source_offset: clampNumber(
+                surfaceFlow.source_offset,
+                defaults.surface_flow.source_offset,
+                -0.05,
+                0.1,
+            ),
             duration: clampNumber(surfaceFlow.duration, defaults.surface_flow.duration, 0.02, 2),
+            coat_fraction: clampNumber(surfaceFlow.coat_fraction, defaults.surface_flow.coat_fraction, 0.05, 0.9),
             follow: clampNumber(surfaceFlow.follow, defaults.surface_flow.follow, 0, 1),
             tangent_wind: clampNumber(surfaceFlow.tangent_wind, defaults.surface_flow.tangent_wind, 0, 3),
+            slide: clampNumber(surfaceFlow.slide, defaults.surface_flow.slide, 0, 1),
             lift: clampNumber(surfaceFlow.lift, defaults.surface_flow.lift, 0, 1),
+            clearance: clampNumber(surfaceFlow.clearance, defaults.surface_flow.clearance, 0, 0.2),
+            jitter: clampNumber(surfaceFlow.jitter, defaults.surface_flow.jitter, 0, 3),
             curl_force: clampNumber(surfaceFlow.curl_force, defaults.surface_flow.curl_force, 0, 5),
             start_size: clampNumber(surfaceFlow.start_size, defaults.surface_flow.start_size, 0.02, 1),
+            trajectory,
+            speed_influence: clampNumber(surfaceFlow.speed_influence, defaults.surface_flow.speed_influence, 0, 2),
+            vertical_influence: clampNumber(surfaceFlow.vertical_influence, defaults.surface_flow.vertical_influence, 0, 1),
+            flow_smoothing: clampNumber(surfaceFlow.flow_smoothing, defaults.surface_flow.flow_smoothing, 0, 1),
+            trail_drag: clampNumber(surfaceFlow.trail_drag, defaults.surface_flow.trail_drag, 0, 20),
+            wind_influence: clampNumber(surfaceFlow.wind_influence, defaults.surface_flow.wind_influence, 0, 4),
+            trail_curl_force: clampNumber(surfaceFlow.trail_curl_force, defaults.surface_flow.trail_curl_force, 0, 5),
+            guide_strength: clampNumber(surfaceFlow.guide_strength, defaults.surface_flow.guide_strength, 0, 5),
+            trail_seconds: clampNumber(surfaceFlow.trail_seconds, defaults.surface_flow.trail_seconds, 0.1, 5),
+            lane_retention: clampNumber(surfaceFlow.lane_retention, defaults.surface_flow.lane_retention, 0, 1.5),
+            guide_delay: clampNumber(surfaceFlow.guide_delay, defaults.surface_flow.guide_delay, 0, 2),
+            source_color_mix: clampNumber(surfaceFlow.source_color_mix, defaults.surface_flow.source_color_mix, 0, 1),
+            shell_opacity: clampNumber(surfaceFlow.shell_opacity, defaults.surface_flow.shell_opacity, 0, 1),
             release_curve_preset: releaseCurvePreset,
             release_curve: curveFromUnknown(surfaceFlow.release_curve, defaults.surface_flow.release_curve),
         },
@@ -354,6 +463,45 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
             tint_mix: clampNumber(birdMaterial.tint_mix, defaults.bird_material.tint_mix, 0, 1),
             glow: clampNumber(birdMaterial.glow, defaults.bird_material.glow, 0, 2),
             dither_scale: clampNumber(birdMaterial.dither_scale, defaults.bird_material.dither_scale, 1, 1000),
+        },
+        cloud_interaction: {
+            mode: cloudInteractionMode,
+            hash_coverage: clampNumber(
+                cloudInteraction.hash_coverage,
+                defaults.cloud_interaction.hash_coverage,
+                0,
+                1,
+            ),
+            hash_alpha_cutoff: clampNumber(
+                cloudInteraction.hash_alpha_cutoff,
+                defaults.cloud_interaction.hash_alpha_cutoff,
+                0,
+                1,
+            ),
+            composite_scale: clampNumber(
+                cloudInteraction.composite_scale,
+                defaults.cloud_interaction.composite_scale,
+                0.5,
+                1,
+            ),
+            depth_dilate: clampNumber(
+                cloudInteraction.depth_dilate,
+                defaults.cloud_interaction.depth_dilate,
+                0,
+                2,
+            ),
+            occlusion_strength: clampNumber(
+                cloudInteraction.occlusion_strength,
+                defaults.cloud_interaction.occlusion_strength,
+                0,
+                1,
+            ),
+            depth_bias: clampNumber(
+                cloudInteraction.depth_bias,
+                defaults.cloud_interaction.depth_bias,
+                0,
+                0.01,
+            ),
         },
         postprocessing: {
             fxaa: postprocessing.fxaa === true,

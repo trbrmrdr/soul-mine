@@ -61,6 +61,7 @@ export class RoutePreviewMesh extends THREE.Mesh<THREE.BufferGeometry, THREE.Mes
             depthWrite: false,
             side: THREE.DoubleSide,
             toneMapped: false,
+            fog: false,
         });
         super(geometry, material);
         this.name = "corn-flight-corridor-route-preview";

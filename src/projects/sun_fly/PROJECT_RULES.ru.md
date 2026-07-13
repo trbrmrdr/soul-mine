@@ -39,6 +39,7 @@
 - `CONFIG_META_RULES.md` - схема `Config + GuiMeta`.
 - `TWEAKPANE_INFO_RULES.md` - правила Tweakpane info/debug описаний.
 - `SUNFLY_QUICK_CONTROLS_RULES.md` - opt-in контракт нижнего Quick Control и переходов к каноническим настройкам TwinPeek.
+- `Components/HeroSpirit/HERO_SPIRIT_RULES.ru.md` - два режима Spirit, surface sampling, Coat/Peel/Trail, цвет материала и performance-инварианты.
 - `LAB_RUNTIME.md` - короткий контракт лабораторий, storage isolation и visible build version.
 - `Components/Hero/HeroCamera.ru.md` - текущая модель камеры героя.
 - `QUEST_3S_WEBXR_TASK.ru.md` - Quest Browser/WebXR адаптация Sun-Flye.

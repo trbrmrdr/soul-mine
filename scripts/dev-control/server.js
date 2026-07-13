@@ -2,24 +2,81 @@ const http = require("http");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
+const os = require("os");
 const { spawn, execFile } = require("child_process");
 const { promisify } = require("util");
 const { ROOT, loadAndValidateTargets } = require("./manifest.js");
+const { DevControlLogStore } = require("./log-store.js");
 
 const execFileAsync = promisify(execFile);
 const PUBLIC_ROOT = path.join(ROOT, "public/dev-control");
-const CONTROL_HOST = "127.0.0.1";
+const CONTROL_BIND_HOST = process.env.SOULMINE_CONTROL_HOST || "0.0.0.0";
 const CONTROL_PORT = Number(process.env.SOULMINE_CONTROL_PORT || 3399);
-const CONTROL_URL = `http://${CONTROL_HOST}:${CONTROL_PORT}/`;
+const CONTROL_URL = `http://127.0.0.1:${CONTROL_PORT}/`;
 const LOG_LIMIT = 600;
+const PERSISTED_LOG_LIMIT = 1200;
+const LOG_DIRECTORY_RELATIVE = ".dev-control/logs";
+const controlStartedAt = Date.now();
+const controlSessionId = `${new Date(controlStartedAt).toISOString().replace(/[-:.]/g, "")}-${process.pid}`;
 const csrfToken = crypto.randomBytes(24).toString("hex");
 const sseClients = new Set();
 const processes = new Map();
 let shuttingDown = false;
+let logPersistenceError = null;
+let logStore = null;
 
 const targets = loadAndValidateTargets({ controlPort: CONTROL_PORT });
 
+try {
+    logStore = new DevControlLogStore(path.join(ROOT, LOG_DIRECTORY_RELATIVE), PERSISTED_LOG_LIMIT);
+} catch (error) {
+    logPersistenceError = error.message;
+    process.stderr.write(`Soulmine Dev Control: файловый журнал недоступен: ${error.message}\n`);
+}
+
+function isPrivateIpv4(address) {
+    const octets = String(address).split(".").map(Number);
+    if (octets.length !== 4 || octets.some((value) => !Number.isInteger(value) || value < 0 || value > 255)) return false;
+    return octets[0] === 10
+        || (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31)
+        || (octets[0] === 192 && octets[1] === 168);
+}
+
+function readLanInterfaces() {
+    const result = [];
+    for (const [name, entries] of Object.entries(os.networkInterfaces())) {
+        for (const entry of entries || []) {
+            const isIpv4 = entry.family === "IPv4" || entry.family === 4;
+            if (!isIpv4 || entry.internal || !isPrivateIpv4(entry.address)) continue;
+            result.push({
+                name,
+                address: entry.address,
+                url: `http://${entry.address}:${CONTROL_PORT}/`,
+            });
+        }
+    }
+    return result.sort((left, right) => left.name.localeCompare(right.name) || left.address.localeCompare(right.address));
+}
+
+const lanInterfaces = readLanInterfaces();
+const allowedHostnames = new Set(["127.0.0.1", "localhost", ...lanInterfaces.map((entry) => entry.address)]);
+
+function replaceUrlHostname(url, hostname) {
+    const parsed = new URL(url);
+    parsed.hostname = hostname;
+    return parsed.toString();
+}
+
 function createRuntime(target) {
+    let persistedLogs = [];
+    if (logStore) {
+        try {
+            persistedLogs = logStore.load(target.id).slice(-LOG_LIMIT);
+        } catch (error) {
+            logPersistenceError = error.message;
+            process.stderr.write(`Soulmine Dev Control: не удалось прочитать журнал ${target.id}: ${error.message}\n`);
+        }
+    }
     return {
         target,
         child: null,
@@ -27,23 +84,39 @@ function createRuntime(target) {
         startedAt: null,
         exitCode: null,
         signal: null,
-        logs: [],
+        logs: persistedLogs,
         intentionalStop: false,
     };
 }
 
 for (const target of targets) processes.set(target.id, createRuntime(target));
 
+function persistLogEntry(targetId, entry) {
+    if (!logStore) return;
+    try {
+        logStore.append(targetId, entry);
+    } catch (error) {
+        logPersistenceError = error.message;
+        logStore = null;
+        process.stderr.write(`Soulmine Dev Control: запись файлового журнала отключена: ${error.message}\n`);
+    }
+}
+
 function appendLog(runtime, stream, text) {
     const cleanText = String(text).replace(/\u001b\[[0-9;]*m/g, "").replace(/\r/g, "");
     for (const line of cleanText.split("\n")) {
         if (!line) continue;
-        const entry = { at: Date.now(), stream, line };
+        const entry = { at: Date.now(), sessionId: controlSessionId, stream, line };
         runtime.logs.push(entry);
         if (runtime.logs.length > LOG_LIMIT) runtime.logs.splice(0, runtime.logs.length - LOG_LIMIT);
+        persistLogEntry(runtime.target.id, entry);
         broadcast({ type: "log", targetId: runtime.target.id, entry });
         updateCompileStatus(runtime, line);
     }
+}
+
+for (const runtime of processes.values()) {
+    appendLog(runtime, "control", `Сессия Dev Control ${controlSessionId} запущена.`);
 }
 
 function updateCompileStatus(runtime, line) {
@@ -65,6 +138,11 @@ function serializeRuntime(runtime) {
         projectId: runtime.target.projectId,
         port: runtime.target.port,
         openUrls: runtime.target.openUrls,
+        lanUrls: lanInterfaces.map((entry) => ({
+            name: entry.name,
+            address: entry.address,
+            urls: runtime.target.openUrls.map((url) => replaceUrlHostname(url, entry.address)),
+        })),
         command: runtime.target.command.join(" "),
         status: runtime.status,
         pid: runtime.child?.pid ?? null,
@@ -78,7 +156,21 @@ function serializeRuntime(runtime) {
 function createState() {
     return {
         csrfToken,
-        control: { host: CONTROL_HOST, port: CONTROL_PORT, pid: process.pid, startedAt: controlStartedAt },
+        control: {
+            bindHost: CONTROL_BIND_HOST,
+            port: CONTROL_PORT,
+            pid: process.pid,
+            startedAt: controlStartedAt,
+            sessionId: controlSessionId,
+            localUrl: CONTROL_URL,
+            lanInterfaces,
+            logPersistence: {
+                enabled: Boolean(logStore),
+                directory: LOG_DIRECTORY_RELATIVE,
+                maxEntriesPerTarget: PERSISTED_LOG_LIMIT,
+                error: logPersistenceError,
+            },
+        },
         targets: targets.map((target) => serializeRuntime(processes.get(target.id))),
     };
 }
@@ -255,15 +347,26 @@ async function freeAllSoulminePorts() {
 }
 
 function isAllowedHost(request) {
-    const host = String(request.headers.host || "");
-    return host === `127.0.0.1:${CONTROL_PORT}` || host === `localhost:${CONTROL_PORT}`;
+    try {
+        const parsed = new URL(`http://${String(request.headers.host || "")}`);
+        return allowedHostnames.has(parsed.hostname) && Number(parsed.port || 80) === CONTROL_PORT;
+    } catch {
+        return false;
+    }
 }
 
 function assertMutationAllowed(request) {
     if (!isAllowedHost(request)) throw Object.assign(new Error("Недопустимый Host"), { statusCode: 403 });
     const origin = request.headers.origin;
-    if (origin && origin !== `http://127.0.0.1:${CONTROL_PORT}` && origin !== `http://localhost:${CONTROL_PORT}`) {
-        throw Object.assign(new Error("Недопустимый Origin"), { statusCode: 403 });
+    if (origin) {
+        try {
+            const parsed = new URL(origin);
+            if (parsed.protocol !== "http:" || !allowedHostnames.has(parsed.hostname) || Number(parsed.port || 80) !== CONTROL_PORT) {
+                throw new Error("Недопустимый Origin");
+            }
+        } catch {
+            throw Object.assign(new Error("Недопустимый Origin"), { statusCode: 403 });
+        }
     }
     if (request.headers["x-soulmine-token"] !== csrfToken) {
         throw Object.assign(new Error("Неверный control token"), { statusCode: 403 });
@@ -330,10 +433,9 @@ async function handleApi(request, response, url) {
     return writeJson(response, 404, { error: "Unknown API route" });
 }
 
-const controlStartedAt = Date.now();
 const server = http.createServer(async (request, response) => {
     try {
-        if (!isAllowedHost(request)) return writeJson(response, 403, { error: "Dev Control доступен только через localhost" });
+        if (!isAllowedHost(request)) return writeJson(response, 403, { error: "Dev Control доступен только через разрешённый локальный адрес" });
         const url = new URL(request.url, CONTROL_URL);
         if (url.pathname.startsWith("/api/")) await handleApi(request, response, url);
         else serveStatic(url.pathname, response);
@@ -370,8 +472,14 @@ server.on("error", (error) => {
     throw error;
 });
 
-server.listen(CONTROL_PORT, CONTROL_HOST, () => {
-    process.stdout.write(`Soulmine Dev Control: ${CONTROL_URL}\n`);
+server.listen(CONTROL_PORT, CONTROL_BIND_HOST, () => {
+    process.stdout.write(`Soulmine Dev Control local: ${CONTROL_URL}\n`);
+    if (lanInterfaces.length) {
+        process.stdout.write("Soulmine Dev Control LAN:\n");
+        for (const entry of lanInterfaces) process.stdout.write(`- ${entry.name}: ${entry.url}\n`);
+    } else {
+        process.stdout.write("Soulmine Dev Control LAN: приватный IPv4-адрес не найден.\n");
+    }
     process.stdout.write(`Manifest: ${targets.length} target(s), PID ${process.pid}\n`);
     openDashboard();
 });
