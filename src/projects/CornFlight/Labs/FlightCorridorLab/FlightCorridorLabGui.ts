@@ -18,6 +18,7 @@ import {
 import type { FlightCorridorLabExtension } from "./FlightCorridorLabExtension";
 import {
     AIM_BOOST_INFO,
+    CAPTURE_MISS_INFO,
     CAMERA_DEBUG_LEGEND,
     CAMERA_GLOBAL_INFO,
     CAMERA_PROFILE_INFO,
@@ -43,8 +44,9 @@ export function buildFlightCorridorLabGui(app: CornFlightApp, extension: FlightC
     };
     const live = (binding: any, heavy = false) => {
         binding.on("change", (event: any) => {
+            if (heavy && event.last !== true) return;
             extension.markConfigDirty();
-            if (!heavy || event.last === true) extension.applyConfig(event.last === true);
+            extension.applyConfig(event.last === true);
         });
         return binding;
     };
@@ -76,7 +78,7 @@ export function buildFlightCorridorLabGui(app: CornFlightApp, extension: FlightC
         return folder;
     };
 
-    const editor = gui.addFolder({ title: "Редактор коридора (Corridor Editor)", expanded: true });
+    const editor = gui.addFolder({ title: "Corridor Editor", expanded: true });
     addConfigDescriptionList({ folder: editor, items: CORRIDOR_EDITOR_INFO as any });
     reset(editor, extension.config.editor, () => defaults.editor);
     live(editor.addInput(extension.config.editor, "timeScale", { label: "Скорость времени", min: 0, max: 2, step: 0.01 }));
@@ -84,7 +86,7 @@ export function buildFlightCorridorLabGui(app: CornFlightApp, extension: FlightC
     live(editor.addInput(extension.config.editor, "smokeDepth", { label: "Глубина дыма", min: 300, max: 5000, step: 10 }));
     live(editor.addInput(extension.config.editor, "smokeSpeed", { label: "Скорость дыма", min: -0.2, max: 0.2, step: 0.001 }));
 
-    const environment = gui.addFolder({ title: "Окружение планет (Planet Environment)", expanded: true });
+    const environment = gui.addFolder({ title: "Planet Environment", expanded: true });
     addConfigDescriptionList({
         folder: environment,
         items: [
@@ -97,12 +99,11 @@ export function buildFlightCorridorLabGui(app: CornFlightApp, extension: FlightC
     });
     addConfigResetButton({
         folder: environment,
-        target: {},
-        getDefaults: () => ({}),
+        target: app.config.planets as any,
+        getDefaults: () => createFlightCorridorPlanetaryDefaults().planets as any,
         onReset: () => {
             const environmentDefaults = createFlightCorridorPlanetaryDefaults();
             applyCornFlightPalettePreset(app.config, "neon");
-            Object.assign(app.config.planets, environmentDefaults.planets);
             Object.assign(app.config.scene, environmentDefaults.scene);
             app.config.gameplay.energyDrain = 0;
             app.applyConfig(true);
@@ -126,15 +127,13 @@ export function buildFlightCorridorLabGui(app: CornFlightApp, extension: FlightC
         extension.applyPlanetSettings(false, true);
         gui.refresh();
     });
-    environment.addInput(app.config.planets, "currentRadius", { label: "Радиус активной", min: 240, max: 1000, step: 10 }).on("change", (event: any) => {
-        if (event.last === true) extension.applyPlanetSettings(true, false);
-    });
-    environment.addInput(app.config.planets, "nextRadius", { label: "Радиус следующей", min: 240, max: 1000, step: 10 }).on("change", (event: any) => {
-        if (event.last === true) extension.applyPlanetSettings(false, true);
-    });
+    environment.addInput(app.config.planets, "currentRadius", { label: "Радиус активной", min: 240, max: 1000, step: 10 })
+        .on("change", () => extension.applyPlanetSettings(true, false));
+    environment.addInput(app.config.planets, "nextRadius", { label: "Радиус следующей", min: 240, max: 1000, step: 10 })
+        .on("change", () => extension.applyPlanetSettings(false, true));
     environment.addButton({ title: "Сгенерировать следующую" }).on("click", () => extension.regenerateNextPlanet());
 
-    const surface = gui.addFolder({ title: "Поверхность планеты (Planet Surface)", expanded: true });
+    const surface = gui.addFolder({ title: "Planet Surface", expanded: true });
     addConfigDescriptionList({ folder: surface, items: PLANET_SURFACE_INFO as any });
     addConfigDebugToggle({
         folder: surface,
@@ -160,9 +159,9 @@ export function buildFlightCorridorLabGui(app: CornFlightApp, extension: FlightC
     live(surface.addInput(extension.config.planet, "longitudeSegments", { label: "Меридианы", min: 4, max: 24, step: 1 }), true);
     live(surface.addInput(extension.config.planet, "latitudeSegments", { label: "Параллели", min: 2, max: 16, step: 1 }), true);
     surface.addButton({ title: "Вернуть на поверхность" }).on("click", () => extension.resetToPlanet());
-    addCameraProfile(surface, "Камера поверхности (Surface Camera)", extension.config.camera.surface, defaults.camera.surface, "surfaceCamera", true);
+    addCameraProfile(surface, "Surface Camera", extension.config.camera.surface, defaults.camera.surface, "surfaceCamera", true);
 
-    const motionDebug = surface.addFolder({ title: "Отладка движения (Surface Motion Debug)", expanded: false });
+    const motionDebug = surface.addFolder({ title: "Surface Motion Debug", expanded: false });
     addConfigDescriptionList({
         folder: motionDebug,
         items: [
@@ -177,7 +176,7 @@ export function buildFlightCorridorLabGui(app: CornFlightApp, extension: FlightC
         onChange: () => extension.applyConfig(true),
     });
 
-    const aim = gui.addFolder({ title: "Наведение и ускорение (Aim & Boost)", expanded: true });
+    const aim = gui.addFolder({ title: "Aim & Boost", expanded: true });
     addConfigDescriptionList({ folder: aim, items: AIM_BOOST_INFO as any });
     reset(aim, extension.config.aim, () => defaults.aim);
     live(aim.addInput(extension.config.aim, "slowTimeScale", { label: "Замедление Q", min: 0.02, max: 1, step: 0.01 }));
@@ -187,12 +186,19 @@ export function buildFlightCorridorLabGui(app: CornFlightApp, extension: FlightC
     live(aim.addInput(extension.config.aim, "steering", { label: "Наведение маршрута", min: 0.05, max: 2, step: 0.01 }));
     live(aim.addInput(extension.config.aim, "routeDistance", { label: "Дальность маршрута", min: 300, max: 6000, step: 25 }));
     live(aim.addInput(extension.config.aim, "routeSamples", { label: "Точки preview", min: 24, max: 256, step: 1 }));
+    live(aim.addInput(extension.config.aim, "surfaceContinuationDistance", { label: "Продолжение по сфере", min: 20, max: 2500, step: 10 }));
+    live(aim.addInput(extension.config.aim, "departureBlendDistance", { label: "Длина отрыва", min: 20, max: 3000, step: 10 }));
+    live(aim.addInput(extension.config.aim, "departureLift", { label: "Высота отрыва", min: 0, max: 1800, step: 10 }));
+    live(aim.addInput(extension.config.aim, "cruiseLift", { label: "Высота перелёта", min: 0, max: 3000, step: 10 }));
+    live(aim.addInput(extension.config.aim, "arrivalBlendDistance", { label: "Длина захода", min: 20, max: 3000, step: 10 }));
+    live(aim.addInput(extension.config.aim, "landingContinuationDistance", { label: "Продолжение посадки", min: 20, max: 1800, step: 10 }));
+    live(aim.addInput(extension.config.aim, "protectedDistance", { label: "Защищённый путь", min: 0, max: 2000, step: 10 }));
     aim.addButton({ title: "Q · Прицеливание" }).on("click", () => extension.toggleAim());
-    aim.addButton({ title: "Space / Enter · Запуск" }).on("click", () => extension.launch());
-    addCameraProfile(aim, "Камера наведения планеты (Planet Aim Camera)", extension.config.camera.planetAim, defaults.camera.planetAim, "planetAimCamera", true);
-    addCameraProfile(aim, "Камера наведения в космосе (Space Aim Camera)", extension.config.camera.spaceAim, defaults.camera.spaceAim, "spaceAimCamera", false);
+    aim.addButton({ title: "Отпустить Q / Enter · Запуск" }).on("click", () => extension.launch());
+    addCameraProfile(aim, "Planet Aim Camera", extension.config.camera.planetAim, defaults.camera.planetAim, "planetAimCamera", true);
+    addCameraProfile(aim, "Space Aim Camera", extension.config.camera.spaceAim, defaults.camera.spaceAim, "spaceAimCamera", false);
 
-    const space = gui.addFolder({ title: "Космический полёт (Space Flight)", expanded: false });
+    const space = gui.addFolder({ title: "Space Flight", expanded: false });
     addConfigDescriptionList({ folder: space, items: SPACE_CORRIDOR_INFO as any });
     addConfigDebugToggle({
         folder: space,
@@ -210,16 +216,21 @@ export function buildFlightCorridorLabGui(app: CornFlightApp, extension: FlightC
     live(space.addInput(extension.config.space, "macroSteering", { label: "Изгиб macro-route", min: 0, max: 1, step: 0.01 }));
     live(space.addInput(extension.config.space, "captureRadius", { label: "Радиус захвата", min: 30, max: 900, step: 5 }));
     live(space.addInput(extension.config.space, "captureAssist", { label: "Помощь захвата", min: 0, max: 1, step: 0.01 }));
-    addCameraProfile(space, "Камера полёта в космосе (Space Chase Camera)", extension.config.camera.spaceChase, defaults.camera.spaceChase, "spaceChase", true);
+    addCameraProfile(space, "Space Chase Camera", extension.config.camera.spaceChase, defaults.camera.spaceChase, "spaceChase", true);
 
-    const capture = gui.addFolder({ title: "Посадка (Capture)", expanded: false });
-    addConfigDescriptionList({
-        folder: capture,
-        items: [{ name: "Capture", label: "Посадка", desc: "Камера и spline входят в касательную плоскость новой поверхности без teleport." }],
-    });
-    addCameraProfile(capture, "Камера посадки (Capture Camera)", extension.config.camera.capture, defaults.camera.capture, "captureCamera", true);
+    const capture = gui.addFolder({ title: "Capture & Miss", expanded: false });
+    addConfigDescriptionList({ folder: capture, items: CAPTURE_MISS_INFO as any });
+    reset(capture, extension.config.capture, () => defaults.capture);
+    live(capture.addInput(extension.config.capture, "decisionDistance", { label: "Дистанция решения", min: 20, max: 1500, step: 5 }));
+    live(capture.addInput(extension.config.capture, "maxApproachAngle", { label: "Допустимый угол", min: 1, max: 89, step: 1 }));
+    live(capture.addInput(extension.config.capture, "maxLateralSpeed", { label: "Боковая скорость", min: 1, max: 1200, step: 5 }));
+    live(capture.addInput(extension.config.capture, "assistResponse", { label: "Плавность захвата", min: 0.1, max: 20, step: 0.1 }));
+    live(capture.addInput(extension.config.capture, "completionDistance", { label: "Точность посадки", min: 0.1, max: 150, step: 0.5 }));
+    live(capture.addInput(extension.config.capture, "missContinuationDistance", { label: "Продолжение промаха", min: 500, max: 12000, step: 50 }));
+    capture.addButton({ title: "Тест: следующий пролёт мимо" }).on("click", () => extension.forceNextMiss());
+    addCameraProfile(capture, "Capture Camera", extension.config.camera.capture, defaults.camera.capture, "captureCamera", true);
 
-    const safety = gui.addFolder({ title: "Безопасность камеры (Camera Safety)", expanded: false });
+    const safety = gui.addFolder({ title: "Camera Safety", expanded: false });
     addConfigDescriptionList({ folder: safety, items: CAMERA_GLOBAL_INFO as any });
     addConfigDebugToggle({
         folder: safety,

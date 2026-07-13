@@ -10,6 +10,8 @@ export const FLIGHT_CORRIDOR_DEBUG_COLORS = {
     occlusionBlocked: "#ff5370",
     inputVector: "#ff9f43",
     routePreview: "#ffe45e",
+    captureGate: "#ff6bd6",
+    landingFrame: "#7dff78",
 } as const;
 
 export type FlightCorridorDebugLegendShape = "line" | "point" | "area" | "volume" | "frustum";
@@ -92,6 +94,20 @@ export const FLIGHT_CORRIDOR_DEBUG_LEGEND: readonly FlightCorridorDebugLegendIte
         label: "Input",
         description: "Текущий локальный управляющий вектор, преобразованный в world-space.",
         color: FLIGHT_CORRIDOR_DEBUG_COLORS.inputVector,
+        shape: "line",
+    },
+    {
+        id: "corridor_capture_gate",
+        label: "Capture gate",
+        description: "Допустимый вход в захват целевой планеты.",
+        color: FLIGHT_CORRIDOR_DEBUG_COLORS.captureGate,
+        shape: "area",
+    },
+    {
+        id: "corridor_landing_frame",
+        label: "Landing frame",
+        description: "Точная позиция, tangent и поверхность, с которыми начинается следующий Planet Side.",
+        color: FLIGHT_CORRIDOR_DEBUG_COLORS.landingFrame,
         shape: "line",
     },
 ] as const;

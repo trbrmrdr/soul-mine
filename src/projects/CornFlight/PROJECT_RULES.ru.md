@@ -13,6 +13,7 @@
 - Третья версия Corridor Lab: `http://localhost:3337/labs/corn-flight-corridor/`, команда пользователя `npm run dev:corn-flight-corridor`.
 - Main bundle проекта: `public/projects/corn-flight/corn-flight.js`.
 - Lab bundle: `public/projects/corn-flight/corn-flight-lab.js`.
+- Corridor V3 bundle: `public/labs/corn-flight-corridor/corn-flight-corridor-lab.js`.
 
 ## Архитектура
 
@@ -25,7 +26,9 @@
 - `Gameplay/CornFlightInputController.ts` — mouse/touch, WASD/стрелки, Space/двойной тап и Z.
 - `Gameplay/CornFlightTransferController.ts` — cubic Bezier перелёт между планетами.
 - `CornFlightHud.ts` — DOM HUD, принадлежащий lifecycle приложения.
-- `Labs/FlightCorridorLab` — изолированная третья версия с собственными target, bundle и storage; рабочий контракт хранится в `Labs/FlightCorridorLab/WORK_LOG.ru.md`.
+- `Labs/FlightCorridorLab` — изолированная третья версия с собственными target, bundle и storage.
+- Канонический игровой, маршрутный и камерный контракт третьей версии: `Labs/FlightCorridorLab/FLIGHT_CORRIDOR_GAME_RULES.ru.md`.
+- Текущий ход реализации и ручные проверки третьей версии: `Labs/FlightCorridorLab/WORK_LOG.ru.md`.
 
 ## Инварианты
 

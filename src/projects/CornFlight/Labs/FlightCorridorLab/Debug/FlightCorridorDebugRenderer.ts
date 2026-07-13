@@ -23,6 +23,15 @@ export type FlightCorridorInputVector = {
     scale?: number;
 };
 
+export type FlightCorridorDebugFrameMarker = {
+    origin: FlightCorridorVectorLike;
+    right: FlightCorridorVectorLike;
+    up: FlightCorridorVectorLike;
+    forward: FlightCorridorVectorLike;
+    radius: number;
+    axisLength?: number;
+};
+
 export type FlightCorridorDebugLayers = {
     corridor: boolean;
     centerline: boolean;
@@ -31,6 +40,7 @@ export type FlightCorridorDebugLayers = {
     cameraFrustum: boolean;
     occlusionRays: boolean;
     inputVector: boolean;
+    captureGeometry: boolean;
 };
 
 export type FlightCorridorDebugFrame = {
@@ -42,6 +52,8 @@ export type FlightCorridorDebugFrame = {
     cameraFrustumCorners?: readonly FlightCorridorVectorLike[] | null;
     occlusionRays?: readonly FlightCorridorOcclusionRay[] | null;
     inputVector?: FlightCorridorInputVector | null;
+    captureGate?: FlightCorridorDebugFrameMarker | null;
+    landingFrame?: FlightCorridorDebugFrameMarker | null;
 };
 
 export type FlightCorridorDebugRendererOptions = {
@@ -67,6 +79,7 @@ const DEFAULT_LAYERS: FlightCorridorDebugLayers = {
     cameraFrustum: true,
     occlusionRays: true,
     inputVector: true,
+    captureGeometry: true,
 };
 
 export class FlightCorridorDebugRenderer extends THREE.Group {
@@ -86,6 +99,8 @@ export class FlightCorridorDebugRenderer extends THREE.Group {
     private readonly _occlusionRays: DynamicPrimitive;
     private readonly _occlusionColors: Float32Array;
     private readonly _inputVector: DynamicPrimitive;
+    private readonly _captureGate: DynamicPrimitive;
+    private readonly _landingFrame: DynamicPrimitive;
     private readonly _clearRayColor = new THREE.Color(FLIGHT_CORRIDOR_DEBUG_COLORS.occlusionClear);
     private readonly _blockedRayColor = new THREE.Color(FLIGHT_CORRIDOR_DEBUG_COLORS.occlusionBlocked);
 
@@ -114,6 +129,8 @@ export class FlightCorridorDebugRenderer extends THREE.Group {
         this._occlusionRays.material.vertexColors = true;
         this._occlusionRays.material.needsUpdate = true;
         this._inputVector = this._createPrimitive(2, FLIGHT_CORRIDOR_DEBUG_COLORS.inputVector, true, opacity);
+        this._captureGate = this._createPrimitive(72, FLIGHT_CORRIDOR_DEBUG_COLORS.captureGate, true, opacity);
+        this._landingFrame = this._createPrimitive(6, FLIGHT_CORRIDOR_DEBUG_COLORS.landingFrame, true, opacity);
 
         this.add(
             this._corridorRails.object,
@@ -124,6 +141,8 @@ export class FlightCorridorDebugRenderer extends THREE.Group {
             this._cameraFrustum.object,
             this._occlusionRays.object,
             this._inputVector.object,
+            this._captureGate.object,
+            this._landingFrame.object,
         );
         this.setEnabled(false);
     }
@@ -162,6 +181,12 @@ export class FlightCorridorDebugRenderer extends THREE.Group {
         if (frame.inputVector !== undefined && this.layersState.inputVector) {
             this._updateInputVector(frame.inputVector);
         }
+        if (frame.captureGate !== undefined && this.layersState.captureGeometry) {
+            this._updateFrameMarker(this._captureGate, frame.captureGate, true);
+        }
+        if (frame.landingFrame !== undefined && this.layersState.captureGeometry) {
+            this._updateFrameMarker(this._landingFrame, frame.landingFrame, false);
+        }
         return true;
     }
 
@@ -174,6 +199,8 @@ export class FlightCorridorDebugRenderer extends THREE.Group {
         this._cameraFrustum.geometry.setDrawRange(0, 0);
         this._occlusionRays.geometry.setDrawRange(0, 0);
         this._inputVector.geometry.setDrawRange(0, 0);
+        this._captureGate.geometry.setDrawRange(0, 0);
+        this._landingFrame.geometry.setDrawRange(0, 0);
     }
 
     dispose() {
@@ -186,6 +213,8 @@ export class FlightCorridorDebugRenderer extends THREE.Group {
             this._cameraFrustum,
             this._occlusionRays,
             this._inputVector,
+            this._captureGate,
+            this._landingFrame,
         ].forEach((primitive) => {
             primitive.geometry.dispose();
             primitive.material.dispose();
@@ -311,6 +340,55 @@ export class FlightCorridorDebugRenderer extends THREE.Group {
         this._inputVector.positions[offset + 2] = input.origin.z + input.vector.z * scale;
         this._inputVector.geometry.setDrawRange(0, 2);
         this._markPositionDirty(this._inputVector);
+    }
+
+    private _updateFrameMarker(
+        primitive: DynamicPrimitive,
+        marker: FlightCorridorDebugFrameMarker | null,
+        drawRing: boolean,
+    ) {
+        if (!marker) {
+            primitive.geometry.setDrawRange(0, 0);
+            return;
+        }
+        let vertex = 0;
+        if (drawRing) {
+            const segments = 32;
+            const radius = Math.max(0, marker.radius);
+            for (let index = 0; index < segments; index += 1) {
+                const a0 = index / segments * Math.PI * 2;
+                const a1 = (index + 1) / segments * Math.PI * 2;
+                vertex = this._writeMarkerRingPoint(primitive.positions, vertex, marker, radius, a0);
+                vertex = this._writeMarkerRingPoint(primitive.positions, vertex, marker, radius, a1);
+            }
+        }
+        const axisLength = Math.max(1, marker.axisLength ?? Math.max(30, marker.radius * 0.7));
+        for (const axis of [marker.right, marker.up, marker.forward]) {
+            this._writeVector(primitive.positions, vertex++, marker.origin);
+            const offset = vertex * 3;
+            primitive.positions[offset] = marker.origin.x + axis.x * axisLength;
+            primitive.positions[offset + 1] = marker.origin.y + axis.y * axisLength;
+            primitive.positions[offset + 2] = marker.origin.z + axis.z * axisLength;
+            vertex += 1;
+        }
+        primitive.geometry.setDrawRange(0, vertex);
+        this._markPositionDirty(primitive);
+    }
+
+    private _writeMarkerRingPoint(
+        positions: Float32Array,
+        vertex: number,
+        marker: FlightCorridorDebugFrameMarker,
+        radius: number,
+        angle: number,
+    ) {
+        const offset = vertex * 3;
+        const x = Math.cos(angle) * radius;
+        const y = Math.sin(angle) * radius;
+        positions[offset] = marker.origin.x + marker.right.x * x + marker.up.x * y;
+        positions[offset + 1] = marker.origin.y + marker.right.y * x + marker.up.y * y;
+        positions[offset + 2] = marker.origin.z + marker.right.z * x + marker.up.z * y;
+        return vertex + 1;
     }
 
     private _writeRingPoint(target: Float32Array, vertex: number, sample: FlightCorridorDebugSample, radialIndex: number) {

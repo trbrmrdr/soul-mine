@@ -77,6 +77,11 @@ export interface CornFlightAppExtension {
     onInit?(app: CornFlightApp): void;
     initGUI?(app: CornFlightApp, gui: any): void;
     update?(app: CornFlightApp, delta: number): boolean;
+    getDevelopmentCameraAnchor?(out: THREE.Vector3): boolean;
+    getDevelopmentCameraUp?(out: THREE.Vector3): boolean;
+    getDevelopmentCameraResetDistance?(): number;
+    onDevelopmentCameraInputCaptureChange?(captured: boolean): void;
+    handoffDevelopmentCameraToGameplay?(camera: THREE.Camera, orbitTarget: THREE.Vector3 | null): boolean;
     dispose?(): void;
 }
 
@@ -1261,11 +1266,13 @@ export default class CornFlightApp extends BaseApp {
     }
 
     protected override getDevelopmentCameraAnchor(out: THREE.Vector3) {
+        if (this._extension?.getDevelopmentCameraAnchor?.(out)) return true;
         this.airplane.getWorldPosition(out);
         return true;
     }
 
     protected override getDevelopmentCameraUp(out: THREE.Vector3) {
+        if (this._extension?.getDevelopmentCameraUp?.(out)) return true;
         if (this.transfer.runtime.active || this._debugScrubActive) {
             const progress = this.transfer.runtime.active
                 ? this.transfer.runtime.routeProgress
@@ -1280,6 +1287,8 @@ export default class CornFlightApp extends BaseApp {
     }
 
     protected override getDevelopmentCameraResetDistance() {
+        const extensionDistance = Number(this._extension?.getDevelopmentCameraResetDistance?.());
+        if (extensionDistance > 0) return extensionDistance;
         const distance = this.config.flightMode === "chase"
             ? this.config.chase.cameraDistance
             : this.config.camera.followDistance;
@@ -1288,6 +1297,11 @@ export default class CornFlightApp extends BaseApp {
 
     protected override onDevelopmentCameraInputCaptureChange(captured: boolean) {
         this._input.setBlocked(captured);
+        this._extension?.onDevelopmentCameraInputCaptureChange?.(captured);
+    }
+
+    protected override handoffDevelopmentCameraToGameplay(camera: THREE.Camera, orbitTarget: THREE.Vector3 | null) {
+        return this._extension?.handoffDevelopmentCameraToGameplay?.(camera, orbitTarget) === true;
     }
 
     setGameplayInputBlocked(blocked: boolean) {
@@ -1296,6 +1310,11 @@ export default class CornFlightApp extends BaseApp {
 
     isEditorDevelopmentCameraActive() {
         return this.isDevelopmentCameraActive();
+    }
+
+    isEditorDevelopmentCameraInputCaptured() {
+        const config = this.options.base.developmentCamera;
+        return config.enabled === true && config.captureInput === true;
     }
 
     setEditorHudVisible(visible: boolean) {
@@ -1307,8 +1326,45 @@ export default class CornFlightApp extends BaseApp {
         this._syncPlanetObjects(current, next, resetFlight);
     }
 
+    scheduleEditorPlanetSync(current: boolean, next: boolean) {
+        this._schedulePlanetSync(current, next);
+    }
+
     applyEditorEnvironmentBlend(progress: number) {
         this._applyEnvironmentBlend(progress);
+    }
+
+    promoteEditorPlanetCluster(generateNext = true) {
+        const previousCurrent = {
+            preset: this.config.planets.currentPreset,
+            radius: this.config.planets.currentRadius,
+            seed: this.config.planets.currentSeed,
+        };
+        this.config.planets.currentPreset = this.config.planets.nextPreset;
+        this.config.planets.currentRadius = this.config.planets.nextRadius;
+        this.config.planets.currentSeed = this.config.planets.nextSeed;
+        applyCornFlightPlanetGeneratorPreset(this.config, this.config.planets.currentPreset);
+        if (generateNext || this.config.planets.autoGenerateNext) {
+            this._generateNextPlanetSettings();
+        } else {
+            this.config.planets.nextPreset = previousCurrent.preset;
+            this.config.planets.nextRadius = previousCurrent.radius;
+            this.config.planets.nextSeed = previousCurrent.seed;
+        }
+        const newNextDefinition = createCornFlightPlanetDefinition(
+            this.config.planets.nextPreset,
+            this.config.planets.nextRadius,
+            this.config.planets.nextSeed,
+            this.config.planets.roughness,
+            this.config.planets.segments,
+            this.config.planets,
+            true,
+        );
+        this.planets.promoteNext(newNextDefinition);
+        this.game.promoteNextPlanet(this.planets.nextPlanet);
+        this._navigationRuntime.currentPlanet = this.planets.currentDefinition.name;
+        this._navigationRuntime.nextPlanet = this.planets.nextDefinition.name;
+        this.applyConfig(true);
     }
 
     private _applyEnvironmentBlend(progress: number) {

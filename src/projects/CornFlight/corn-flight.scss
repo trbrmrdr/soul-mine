@@ -25,6 +25,39 @@
     outline: none;
 }
 
+.corn-flight-corridor-help {
+    position: absolute;
+    right: clamp(18px, 3vw, 44px);
+    bottom: clamp(18px, 3vh, 34px);
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    max-width: min(560px, calc(100vw - 36px));
+    color: color-mix(in srgb, var(--corn-flight-ui-main, #59332e) 82%, transparent);
+    font: 600 10px/1.45 Arial, Helvetica, sans-serif;
+    letter-spacing: 0.08em;
+    text-align: right;
+    text-shadow: 0 1px 7px color-mix(in srgb, var(--corn-flight-sky-bottom, #f7d9aa) 78%, transparent);
+    pointer-events: none;
+}
+
+.corn-flight-corridor-help strong {
+    color: var(--corn-flight-ui-accent, #f25346);
+    font-size: 11px;
+    letter-spacing: 0.3em;
+}
+
+@media (max-width: 720px) {
+    .corn-flight-corridor-help {
+        right: 16px;
+        bottom: 14px;
+        left: 16px;
+        font-size: 9px;
+        text-align: center;
+    }
+}
+
 .corn-flight-hud {
     position: absolute;
     inset: 0;

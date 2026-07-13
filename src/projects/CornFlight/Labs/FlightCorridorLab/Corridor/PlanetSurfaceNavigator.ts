@@ -35,6 +35,7 @@ export class PlanetSurfaceNavigator {
     readonly velocity = new THREE.Vector3();
     readonly orientation = new THREE.Quaternion();
     radius = 600;
+    surfaceRadius = 600;
     altitude = 45;
     altitudeVelocity = 0;
     speed = 230;
@@ -48,6 +49,7 @@ export class PlanetSurfaceNavigator {
     private readonly _sampleForward = new THREE.Vector3();
     private readonly _sampleRight = new THREE.Vector3();
     private readonly _matrix = new THREE.Matrix4();
+    private _surfaceRadiusProvider: ((normal: THREE.Vector3) => number) | null = null;
 
     constructor(settings: PlanetSurfaceNavigationSettings) {
         this._settings = { ...settings };
@@ -73,6 +75,12 @@ export class PlanetSurfaceNavigator {
             this._settings.maxAltitude,
         );
         this.speed = THREE.MathUtils.clamp(this.speed, this._settings.minSpeed, this._settings.maxSpeed);
+        this._updateFrame();
+        return this;
+    }
+
+    setSurfaceRadiusProvider(provider: ((normal: THREE.Vector3) => number) | null) {
+        this._surfaceRadiusProvider = provider;
         this._updateFrame();
         return this;
     }
@@ -155,7 +163,7 @@ export class PlanetSurfaceNavigator {
         }
         this.right.crossVectors(this.surfaceNormal, this.forward).normalize();
         const distance = this.speed * dt;
-        const angle = distance / Math.max(1, this.radius + this.altitude);
+        const angle = distance / Math.max(1, this.surfaceRadius + this.altitude);
         this._rotation.setFromAxisAngle(this.right, angle);
         this.surfaceNormal.applyQuaternion(this._rotation).normalize();
         this.forward.applyQuaternion(this._rotation)
@@ -168,7 +176,7 @@ export class PlanetSurfaceNavigator {
     }
 
     sampleAhead(distance: number, target: CorridorSample) {
-        const angle = Math.max(0, distance) / Math.max(1, this.radius + this.altitude);
+        const angle = Math.max(0, distance) / Math.max(1, this.surfaceRadius + this.altitude);
         this._sampleNormal.copy(this.surfaceNormal);
         this._sampleForward.copy(this.forward);
         this._sampleRight.crossVectors(this._sampleNormal, this._sampleForward).normalize();
@@ -178,7 +186,8 @@ export class PlanetSurfaceNavigator {
             .addScaledVector(this._sampleNormal, -this._sampleForward.dot(this._sampleNormal))
             .normalize();
         this._sampleRight.crossVectors(this._sampleNormal, this._sampleForward).normalize();
-        target.position.copy(this.center).addScaledVector(this._sampleNormal, this.radius + this.altitude);
+        const sampledRadius = this._readSurfaceRadius(this._sampleNormal);
+        target.position.copy(this.center).addScaledVector(this._sampleNormal, sampledRadius + this.altitude);
         target.tangent.copy(this._sampleForward);
         target.up.copy(this._sampleNormal);
         target.right.copy(this._sampleRight);
@@ -198,8 +207,14 @@ export class PlanetSurfaceNavigator {
         if (this.forward.lengthSq() < 0.000001) this.forward.set(1, 0, 0);
         this.forward.normalize();
         this.right.crossVectors(this.surfaceNormal, this.forward).normalize();
-        this.position.copy(this.center).addScaledVector(this.surfaceNormal, this.radius + this.altitude);
+        this.surfaceRadius = this._readSurfaceRadius(this.surfaceNormal);
+        this.position.copy(this.center).addScaledVector(this.surfaceNormal, this.surfaceRadius + this.altitude);
         this._matrix.makeBasis(this.right, this.surfaceNormal, this.forward);
         this.orientation.setFromRotationMatrix(this._matrix).normalize();
+    }
+
+    private _readSurfaceRadius(normal: THREE.Vector3) {
+        const sampled = Number(this._surfaceRadiusProvider?.(normal));
+        return Number.isFinite(sampled) && sampled > 0 ? sampled : this.radius;
     }
 }

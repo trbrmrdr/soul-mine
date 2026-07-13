@@ -55,6 +55,13 @@ export type FlightCorridorLabConfig = {
         steering: number;
         routeDistance: number;
         routeSamples: number;
+        surfaceContinuationDistance: number;
+        departureBlendDistance: number;
+        departureLift: number;
+        cruiseLift: number;
+        arrivalBlendDistance: number;
+        landingContinuationDistance: number;
+        protectedDistance: number;
     };
     space: {
         speed: number;
@@ -65,6 +72,14 @@ export type FlightCorridorLabConfig = {
         macroSteering: number;
         captureRadius: number;
         captureAssist: number;
+    };
+    capture: {
+        decisionDistance: number;
+        maxApproachAngle: number;
+        maxLateralSpeed: number;
+        assistResponse: number;
+        completionDistance: number;
+        missContinuationDistance: number;
     };
     camera: {
         surface: FlightCorridorCameraProfileConfig;
@@ -157,6 +172,13 @@ export function createFlightCorridorLabDefaults(): FlightCorridorLabConfig {
             steering: 0.72,
             routeDistance: 2300,
             routeSamples: 128,
+            surfaceContinuationDistance: 520,
+            departureBlendDistance: 680,
+            departureLift: 420,
+            cruiseLift: 520,
+            arrivalBlendDistance: 620,
+            landingContinuationDistance: 320,
+            protectedDistance: 460,
         },
         space: {
             speed: 520,
@@ -167,6 +189,14 @@ export function createFlightCorridorLabDefaults(): FlightCorridorLabConfig {
             macroSteering: 0.22,
             captureRadius: 260,
             captureAssist: 0.7,
+        },
+        capture: {
+            decisionDistance: 360,
+            maxApproachAngle: 48,
+            maxLateralSpeed: 190,
+            assistResponse: 3.8,
+            completionDistance: 18,
+            missContinuationDistance: 3600,
         },
         camera: {
             surface: cameraProfile(360, 135, 155, 125, 58, 5.6),
@@ -240,6 +270,13 @@ export function normalizeFlightCorridorLabConfig(source: unknown): FlightCorrido
     aim.steering = finite(aim.steering, defaults.aim.steering, 0.01, 3);
     aim.routeDistance = finite(aim.routeDistance, defaults.aim.routeDistance, 200, 10000);
     aim.routeSamples = Math.round(finite(aim.routeSamples, defaults.aim.routeSamples, 24, 256));
+    aim.surfaceContinuationDistance = finite(aim.surfaceContinuationDistance, defaults.aim.surfaceContinuationDistance, 20, 4000);
+    aim.departureBlendDistance = finite(aim.departureBlendDistance, defaults.aim.departureBlendDistance, 20, 5000);
+    aim.departureLift = finite(aim.departureLift, defaults.aim.departureLift, 0, 3000);
+    aim.cruiseLift = finite(aim.cruiseLift, defaults.aim.cruiseLift, 0, 5000);
+    aim.arrivalBlendDistance = finite(aim.arrivalBlendDistance, defaults.aim.arrivalBlendDistance, 20, 5000);
+    aim.landingContinuationDistance = finite(aim.landingContinuationDistance, defaults.aim.landingContinuationDistance, 20, 3000);
+    aim.protectedDistance = finite(aim.protectedDistance, defaults.aim.protectedDistance, 0, 3000);
     const space = group("space");
     space.speed = finite(space.speed, defaults.space.speed, 20, 3000);
     space.radiusX = finite(space.radiusX, defaults.space.radiusX, 10, 1200);
@@ -249,6 +286,13 @@ export function normalizeFlightCorridorLabConfig(source: unknown): FlightCorrido
     space.macroSteering = finite(space.macroSteering, defaults.space.macroSteering, 0, 2);
     space.captureRadius = finite(space.captureRadius, defaults.space.captureRadius, 20, 1500);
     space.captureAssist = finite(space.captureAssist, defaults.space.captureAssist, 0, 1);
+    const capture = group("capture");
+    capture.decisionDistance = finite(capture.decisionDistance, defaults.capture.decisionDistance, 20, 3000);
+    capture.maxApproachAngle = finite(capture.maxApproachAngle, defaults.capture.maxApproachAngle, 1, 89);
+    capture.maxLateralSpeed = finite(capture.maxLateralSpeed, defaults.capture.maxLateralSpeed, 1, 3000);
+    capture.assistResponse = finite(capture.assistResponse, defaults.capture.assistResponse, 0.01, 30);
+    capture.completionDistance = finite(capture.completionDistance, defaults.capture.completionDistance, 0.1, 300);
+    capture.missContinuationDistance = finite(capture.missContinuationDistance, defaults.capture.missContinuationDistance, 200, 20000);
     const camera = group("camera");
     const normalizeProfile = (key: keyof Pick<typeof camera, "surface" | "planetAim" | "spaceChase" | "spaceAim" | "capture">) => {
         if (!camera[key] || typeof camera[key] !== "object") camera[key] = { ...defaults.camera[key] };

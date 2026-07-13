@@ -9,6 +9,20 @@ import {
     wrapDistance,
 } from "./CorridorTypes";
 
+export type CorridorMotionRebaseOptions = {
+    /** Новая пройденная дистанция внутри sampler; для маршрута от текущей позиции обычно 0. */
+    distance?: number;
+    speed?: number;
+    /** Локальный offset относительно centerline нового sampler. */
+    u?: number;
+    v?: number;
+    uVelocity?: number;
+    vVelocity?: number;
+    macroSteerU?: number;
+    macroSteerV?: number;
+    macroHoldTime?: number;
+};
+
 export class CorridorMotionController {
     readonly state = new CorridorRuntimeState();
 
@@ -55,6 +69,84 @@ export class CorridorMotionController {
         this.state.reset();
         this.state.speed = THREE.MathUtils.clamp(speed, this._settings.minSpeed, this._settings.maxSpeed);
         return this.setDistance(distance, sampler);
+    }
+
+    rebase(
+        sampler: CorridorSampler,
+        speed: number,
+        uVelocity = 0,
+        vVelocity = 0,
+        options: CorridorMotionRebaseOptions = {},
+    ) {
+        this.state.reset();
+        this.state.speed = THREE.MathUtils.clamp(
+            finiteOr(options.speed, speed),
+            this._settings.minSpeed,
+            this._settings.maxSpeed,
+        );
+        this.state.u = finiteOr(options.u, 0);
+        this.state.v = finiteOr(options.v, 0);
+        this.state.uVelocity = THREE.MathUtils.clamp(
+            finiteOr(options.uVelocity, uVelocity),
+            -this._settings.maxLocalVelocity,
+            this._settings.maxLocalVelocity,
+        );
+        this.state.vVelocity = THREE.MathUtils.clamp(
+            finiteOr(options.vVelocity, vVelocity),
+            -this._settings.maxLocalVelocity,
+            this._settings.maxLocalVelocity,
+        );
+        this.state.macroSteerU = THREE.MathUtils.clamp(
+            finiteOr(options.macroSteerU, 0),
+            -this._settings.maxMacroSteerU,
+            this._settings.maxMacroSteerU,
+        );
+        this.state.macroSteerV = THREE.MathUtils.clamp(
+            finiteOr(options.macroSteerV, 0),
+            -this._settings.maxMacroSteerV,
+            this._settings.maxMacroSteerV,
+        );
+        this.state.macroHoldTime = Math.max(0, finiteOr(options.macroHoldTime, 0));
+        return this.setDistance(finiteOr(options.distance, 0), sampler);
+    }
+
+    /**
+     * Переносит непрерывный локальный motion state на новый sampler. Если новая
+     * centerline начинается из фактической world-позиции героя, caller передаёт
+     * `{ u: 0, v: 0 }`, сохраняя при этом локальные скорости и macro charge.
+     */
+    rebasePreservingState(
+        sampler: CorridorSampler,
+        patch: CorridorMotionRebaseOptions = {},
+    ) {
+        const current = this.state;
+        return this.rebase(
+            sampler,
+            finiteOr(patch.speed, current.speed),
+            finiteOr(patch.uVelocity, current.uVelocity),
+            finiteOr(patch.vVelocity, current.vVelocity),
+            {
+                distance: finiteOr(patch.distance, 0),
+                speed: finiteOr(patch.speed, current.speed),
+                u: finiteOr(patch.u, current.u),
+                v: finiteOr(patch.v, current.v),
+                uVelocity: finiteOr(patch.uVelocity, current.uVelocity),
+                vVelocity: finiteOr(patch.vVelocity, current.vVelocity),
+                macroSteerU: finiteOr(patch.macroSteerU, current.macroSteerU),
+                macroSteerV: finiteOr(patch.macroSteerV, current.macroSteerV),
+                macroHoldTime: finiteOr(patch.macroHoldTime, current.macroHoldTime),
+            },
+        );
+    }
+
+    applyCaptureAssist(delta: number, response: number, strength: number, sampler: CorridorSampler) {
+        const rate = Math.max(0, response) * THREE.MathUtils.clamp(strength, 0, 1);
+        const dt = THREE.MathUtils.clamp(delta, 0, 0.1);
+        this.state.u = damp(this.state.u, 0, rate, dt);
+        this.state.v = damp(this.state.v, 0, rate, dt);
+        this.state.uVelocity = damp(this.state.uVelocity, 0, rate * 1.35, dt);
+        this.state.vVelocity = damp(this.state.vVelocity, 0, rate * 1.35, dt);
+        this._updateWorldPose(0, sampler);
     }
 
     update(delta: number, input: CorridorMotionInput, sampler: CorridorSampler) {
@@ -129,7 +221,13 @@ export class CorridorMotionController {
         if (delta > 0.000001) {
             this.state.velocity.copy(this.state.position).sub(this._previousPosition).multiplyScalar(1 / delta);
         } else {
-            this.state.velocity.copy(this.state.sample.tangent).multiplyScalar(this.state.speed);
+            this.state.velocity.copy(this.state.sample.tangent).multiplyScalar(this.state.speed)
+                .addScaledVector(this.state.sample.right, this.state.uVelocity)
+                .addScaledVector(this.state.sample.up, this.state.vVelocity);
         }
     }
+}
+
+function finiteOr(value: number | undefined, fallback: number) {
+    return Number.isFinite(value) ? value as number : fallback;
 }

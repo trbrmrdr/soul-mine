@@ -22,11 +22,17 @@ export class ControlCamera extends OrbitControls {
     private _tmpToOrigin = new Vector3();
     private _tmpClosestPoint = new Vector3();
 
-    constructor(camera: Camera, domElement: HTMLElement, options: any, stateCache: ControlCameraStateCache = {}) {
+    constructor(
+        camera: Camera,
+        domElement: HTMLElement,
+        options: any,
+        stateCache: ControlCameraStateCache = {},
+        initialState: ControlCameraState | null = null,
+    ) {
         super(camera, domElement);
         this.options = options;
         this.importStateCache(stateCache);
-        this.applyOrbitState(this.getInitialOrbitState(camera));
+        this.applyOrbitState(initialState ?? this.getInitialOrbitState(camera));
     }
 
     exportStateCache(): ControlCameraStateCache {

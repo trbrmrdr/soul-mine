@@ -133,11 +133,15 @@ export class BaseApp {
     private _runtimeTools: ProjectRuntimeTools | null = null
     private readonly _developmentCamera = new DevelopmentCameraController()
     private readonly _developmentCameraUp = new Vector3(0, 1, 0)
+    private readonly _developmentCameraInitialPosition = new Vector3()
+    private readonly _developmentCameraInitialTarget = new Vector3()
+    private readonly _developmentCameraInitialForward = new Vector3()
     private readonly _developmentActor: DevelopmentCameraActor = {
         getAnchor: (out) => this.getDevelopmentCameraAnchor(out),
         getUp: (out) => this.getDevelopmentCameraUp(out),
         getResetDistance: () => this.getDevelopmentCameraResetDistance(),
         onInputCaptureChange: (captured) => this.onDevelopmentCameraInputCaptureChange(captured),
+        handoffToGameplay: (camera, orbitTarget) => this.handoffDevelopmentCameraToGameplay(camera, orbitTarget),
     }
     private readonly _worldAxes = new THREE.AxesHelper(1)
     private readonly _worldGrid = new THREE.GridHelper(1)
@@ -1158,6 +1162,8 @@ export class BaseApp {
 
     protected onDevelopmentCameraInputCaptureChange(_captured: boolean) { }
 
+    protected handoffDevelopmentCameraToGameplay(_camera: Camera, _orbitTarget: Vector3 | null) { return false; }
+
     protected getDevelopmentCameraConfig(): DevelopmentCameraConfig {
         return this.options.base.developmentCamera as DevelopmentCameraConfig;
     }
@@ -1169,10 +1175,6 @@ export class BaseApp {
     private syncDevelopmentCameraMode() {
         if (this.usesExternalDevelopmentCameraControl()) return;
         const config = this.getDevelopmentCameraConfig();
-        if (config.enabled) {
-            this.keyboard.controlEnabled = config.captureInput;
-            if (config.captureInput) this.keyboard.setCamera(this.camera);
-        }
         const transition = this._developmentCamera.setMode(
             config.enabled,
             config.captureInput,
@@ -1180,6 +1182,24 @@ export class BaseApp {
             this.camera,
             this.keyboard.controls?.target ?? null,
         );
+        if (config.enabled) {
+            this.keyboard.controlEnabled = config.captureInput;
+            if (config.captureInput && !this.keyboard.controls) {
+                this._developmentCameraInitialPosition.copy(this.camera.position);
+                if (!this.getDevelopmentCameraAnchor(this._developmentCameraInitialTarget)) {
+                    this.camera.getWorldDirection(this._developmentCameraInitialForward).normalize();
+                    this._developmentCameraInitialTarget.copy(this.camera.position).addScaledVector(
+                        this._developmentCameraInitialForward,
+                        Math.max(1, this.getDevelopmentCameraResetDistance()),
+                    );
+                }
+                this.keyboard.setCamera(this.camera, {
+                    position: this._developmentCameraInitialPosition,
+                    target: this._developmentCameraInitialTarget,
+                    zoom: Number((this.camera as any).zoom) || 1,
+                });
+            }
+        }
         if (transition === "enabled" && config.focusOnEnable) {
             this.resetDevelopmentCameraToActor();
         }

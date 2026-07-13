@@ -15,6 +15,7 @@ export type DevelopmentCameraActor = {
     getUp?: (out: Vector3) => boolean;
     getResetDistance?: () => number;
     onInputCaptureChange?: (captured: boolean) => void;
+    handoffToGameplay?: (camera: Camera, orbitTarget: Vector3 | null) => boolean;
 };
 
 export class DevelopmentCameraController {
@@ -28,6 +29,7 @@ export class DevelopmentCameraController {
     private readonly _gameplayTarget = new Vector3();
     private _gameplayZoom = 1;
     private _hasGameplayPose = false;
+    private _hasGameplayTarget = false;
     private _hasPreviousAnchor = false;
     private _enabled = false;
     private _captured = false;
@@ -45,7 +47,9 @@ export class DevelopmentCameraController {
                 this.captureGameplayPose(camera, orbitTarget);
                 transition = "enabled";
             } else {
-                this.restoreGameplayPose(camera, orbitTarget);
+                const handedOff = actor?.handoffToGameplay?.(camera, orbitTarget) === true;
+                if (!handedOff) this.restoreGameplayPose(camera, orbitTarget);
+                else this.clearGameplayPose();
                 transition = "disabled";
             }
             this._enabled = enabled;
@@ -63,6 +67,7 @@ export class DevelopmentCameraController {
         this._gameplayPosition.copy(camera.position);
         this._gameplayQuaternion.copy(camera.quaternion);
         this._gameplayUp.copy(camera.up);
+        this._hasGameplayTarget = orbitTarget !== null;
         if (orbitTarget) this._gameplayTarget.copy(orbitTarget);
         this._gameplayZoom = Number((camera as any).zoom) || 1;
         this._hasGameplayPose = true;
@@ -73,10 +78,15 @@ export class DevelopmentCameraController {
         camera.position.copy(this._gameplayPosition);
         camera.quaternion.copy(this._gameplayQuaternion);
         camera.up.copy(this._gameplayUp);
-        if (orbitTarget) orbitTarget.copy(this._gameplayTarget);
+        if (orbitTarget && this._hasGameplayTarget) orbitTarget.copy(this._gameplayTarget);
         if ("zoom" in camera) (camera as any).zoom = this._gameplayZoom;
         (camera as any).updateProjectionMatrix?.();
+        this.clearGameplayPose();
+    }
+
+    private clearGameplayPose() {
         this._hasGameplayPose = false;
+        this._hasGameplayTarget = false;
     }
 
     updateFollow(

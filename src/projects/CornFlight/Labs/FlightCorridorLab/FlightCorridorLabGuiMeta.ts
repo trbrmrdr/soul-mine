@@ -37,6 +37,13 @@ export const AIM_BOOST_INFO = [
     { name: "steering", label: "Наведение маршрута", desc: "Насколько input изгибает будущий межпланетный spline." },
     { name: "routeDistance", label: "Дальность маршрута", desc: "Ограничение длины управляющих handles preview." },
     { name: "routeSamples", label: "Точки preview", desc: "Число активных колец в заранее выделенном RoutePreviewMesh." },
+    { name: "surfaceContinuationDistance", label: "Продолжение по сфере", desc: "Длина геодезической дуги, продолжающей фактическое движение перед отрывом." },
+    { name: "departureBlendDistance", label: "Длина отрыва", desc: "Расстояние мягкого перехода от surface arc к космической части пути." },
+    { name: "departureLift", label: "Высота отрыва", desc: "Наружный подъём departure-участка над исходной планетой." },
+    { name: "cruiseLift", label: "Высота перелёта", desc: "Дополнительный вынос середины маршрута от оси между планетами." },
+    { name: "arrivalBlendDistance", label: "Длина захода", desc: "Расстояние выравнивания маршрута с касательной целевой планеты." },
+    { name: "landingContinuationDistance", label: "Продолжение посадки", desc: "Длина будущей surface-дуги, задающей точную landing tangent." },
+    { name: "protectedDistance", label: "Защищённый путь", desc: "Часть активного маршрута перед героем, которую macro-steering не может перестраивать." },
     { name: "Route Preview", label: "Маршрут Q", desc: "Начинается из текущей позиции и касательной скорости героя.", legend: FLIGHT_CORRIDOR_ROUTE_PREVIEW_LEGEND },
 ] as const;
 
@@ -65,12 +72,23 @@ export const CAMERA_GLOBAL_INFO = [
     { name: "sideHysteresis", label: "Удержание стороны", desc: "Штраф смены стороны камеры вокруг оси планет." },
 ] as const;
 
+export const CAPTURE_MISS_INFO = [
+    { name: "decisionDistance", label: "Дистанция решения", desc: "Расстояние до landing frame, на котором проверяется захват или промах." },
+    { name: "maxApproachAngle", label: "Допустимый угол", desc: "Максимальный угол между фактической скоростью и landing tangent для захвата." },
+    { name: "maxLateralSpeed", label: "Боковая скорость", desc: "Максимальная поперечная скорость, которую capture assist ещё может безопасно погасить." },
+    { name: "assistResponse", label: "Плавность захвата", desc: "Скорость мягкого сведения локального offset и frame к поверхности." },
+    { name: "completionDistance", label: "Точность посадки", desc: "Остаточная дистанция до surface anchor для завершения capture." },
+    { name: "missContinuationDistance", label: "Продолжение промаха", desc: "Длина нового космического участка после неудачного capture без teleport." },
+    { name: "forceNextMiss", label: "Тестовый промах", desc: "Одноразово отправляет следующий корректный вход в ветку miss для проверки непрерывности." },
+] as const;
+
 export const SURFACE_GRID_LEGEND = FLIGHT_CORRIDOR_DEBUG_LEGEND.filter((item) => [
     "planet_surface_grid", "corridor_hero_path", "corridor_input_vector",
 ].includes(item.id));
 
 export const SPACE_CORRIDOR_LEGEND = FLIGHT_CORRIDOR_DEBUG_LEGEND.filter((item) => [
     "corridor_volume", "corridor_rings", "corridor_centerline", "corridor_hero_path", "corridor_input_vector",
+    "corridor_capture_gate", "corridor_landing_frame",
 ].includes(item.id));
 
 export const CAMERA_DEBUG_LEGEND = FLIGHT_CORRIDOR_DEBUG_LEGEND.filter((item) => [

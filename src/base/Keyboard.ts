@@ -1,5 +1,5 @@
 import { Camera, Vector3 } from "three";
-import { ControlCamera, ControlCameraStateCache } from "./ControlCamera";
+import { ControlCamera, ControlCameraState, ControlCameraStateCache } from "./ControlCamera";
 import BaseOptions from "./BaseOptions";
 
 function hasKeys(keys: Set<string>, keysCode: string[]) {
@@ -204,7 +204,7 @@ export class Keyboard {
             this.controls.enabled = value;
     }
 
-    setCamera(camera: Camera) {
+    setCamera(camera: Camera, initialState: ControlCameraState | null = null) {
         // this.controls = new OrbitControls(this.camera, this.asciEfeffect.domElement);
         // this.controls = new OrbitControls(this.camera, document.getElementById("orbitControl"));
         // this.controls.zoomO=10
@@ -221,7 +221,7 @@ export class Keyboard {
             this.controls = null;
         }
         if (!this.controlEnabled) return;
-        this.controls = new ControlCamera(camera, this.domElement, this.options, this._controlStateCache);
+        this.controls = new ControlCamera(camera, this.domElement, this.options, this._controlStateCache, initialState);
 
         //this.controls.enableDamping = true;
         //this.controls.minDistance = 0.1;

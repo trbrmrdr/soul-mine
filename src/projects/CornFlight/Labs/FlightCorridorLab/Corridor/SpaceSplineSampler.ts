@@ -76,6 +76,15 @@ export class SpaceSplineSampler implements CorridorCenterlineSampler {
         tangent.normalize();
     }
 
+    /** Пройденная длина в точке общего параметра Bezier chain. */
+    distanceAtParameter(parameter: number) {
+        const clampedParameter = THREE.MathUtils.clamp(parameter, 0, 1);
+        const sample = clampedParameter * this._arcSampleCount;
+        const lower = Math.min(this._arcSampleCount, Math.floor(sample));
+        const upper = Math.min(this._arcSampleCount, lower + 1);
+        return THREE.MathUtils.lerp(this._arcLengths[lower], this._arcLengths[upper], sample - lower);
+    }
+
     private _parameterAtDistance(distance: number) {
         let low = 0;
         let high = this._arcSampleCount;

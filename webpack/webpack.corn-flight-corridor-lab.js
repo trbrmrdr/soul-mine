@@ -35,9 +35,10 @@ const config = merge(common, {
         open: process.env.SOULMINE_CONTROLLED === "true" ? false : devTarget.open,
         static: {
             directory: publicRoot,
-            watch: {
-                ignored: [...generatedBundleIgnores, path.join(publicRoot, "assets_gen/**")],
-            },
+            // Source graph лаборатории продолжает пересобираться Webpack-ом. Static
+            // watcher выключен, чтобы HTML/assets соседних standalone target не
+            // перезагружали Corridor Lab; пользователь обновляет такие файлы вручную.
+            watch: false,
         },
         hot: false,
     },

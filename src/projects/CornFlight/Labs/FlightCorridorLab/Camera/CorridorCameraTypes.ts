@@ -52,6 +52,8 @@ export type CorridorCameraPlannerSettings = {
     };
     smoothing: {
         tension: number;
+        /** Доля shot, на которой фактическая startPose мягко входит в рассчитанный rail. */
+        startPoseBlendFraction?: number;
     };
 };
 
@@ -63,7 +65,16 @@ export type CorridorCameraPlanBuild = {
     targetPlanet?: CorridorCameraSphere;
     startPose?: CorridorCameraPose;
     endPose?: CorridorCameraPose;
-    /** Позволяет одной сборкой описать Space Aim -> Capture без связи с state machine. */
+    /**
+     * Плавно смешивает глобальный shot с локальной позой Capture. Принимает число либо функцию,
+     * чтобы coordinator мог передать уже рассчитанный/eased вес без знания о camera math.
+     * Planner только ограничивает его диапазоном 0..1 и повторно easing не применяет.
+     */
+    captureWeight?: number | ((progress: number) => number);
+    /**
+     * Устаревающий дискретный вариант выбора профиля. Оставлен для совместимости;
+     * новые shot должны передавать captureWeight и не менять mode внутри build.
+     */
     modeAt?: (progress: number) => CorridorCameraMode;
 };
 
@@ -73,6 +84,9 @@ export type CorridorCameraPlannerStats = {
     forcedOcclusionCount: number;
     sideSwitchCount: number;
     selectedSide: -1 | 0 | 1;
+    selectedAngle?: number;
+    selectedRadialScale?: number;
+    safetyCorrectionCount?: number;
 };
 
 export function createCorridorCameraPlannerSettings(): CorridorCameraPlannerSettings {
@@ -134,6 +148,7 @@ export function createCorridorCameraPlannerSettings(): CorridorCameraPlannerSett
         },
         smoothing: {
             tension: 0.35,
+            startPoseBlendFraction: 0.12,
         },
     };
 }
