@@ -656,9 +656,9 @@ export class CloudField extends Group {
         return folder;
     }
 
-    initGUI() {
+    initGUI(parentFolder: FolderApi = options.gui as unknown as FolderApi, parentAncestors: FolderApi[] = []) {
         if (this._folder) return this._folder;
-        const folder = this._folder = CloudField.guiFolder = options.gui.addFolder({
+        const folder = this._folder = CloudField.guiFolder = parentFolder.addFolder({
             title: CLOUD_FIELD_GUI.folder,
             expanded: false,
         });
@@ -705,7 +705,7 @@ export class CloudField extends Group {
             SUNFLY_QUICK_CONTROL_TARGETS.cloudLayer,
             {
                 root: options.gui as unknown as FolderApi,
-                ancestors: [folder],
+                ancestors: [...parentAncestors, folder],
                 target: cloudFolder,
             },
         ));
@@ -935,7 +935,7 @@ export class CloudField extends Group {
         appearanceTargets.forEach(([id, target]) => {
             this._disposeQuickControlTargets.push(registerSunFlyQuickControlTarget(id, {
                 root: options.gui as unknown as FolderApi,
-                ancestors: [folder, appearanceFolder],
+                ancestors: [...parentAncestors, folder, appearanceFolder],
                 target,
             }));
         });
@@ -948,7 +948,7 @@ export class CloudField extends Group {
             SUNFLY_QUICK_CONTROL_TARGETS.cloudSkyTimeMode,
             {
                 root: options.gui as unknown as FolderApi,
-                ancestors: [folder, skyTimeFolder],
+                ancestors: [...parentAncestors, folder, skyTimeFolder],
                 target: skyTimeFolder,
             },
         ));
@@ -1086,7 +1086,7 @@ export class CloudField extends Group {
             SUNFLY_QUICK_CONTROL_TARGETS.cloudCycleSeconds,
             {
                 root: options.gui as unknown as FolderApi,
-                ancestors: [folder, skyTimeFolder],
+                ancestors: [...parentAncestors, folder, skyTimeFolder],
                 target: cycleSecondsInput,
             },
         ));

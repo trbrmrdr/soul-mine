@@ -18,8 +18,8 @@
 
 ## Legacy-эффекты
 
-- старые `Particle` и нижний вариант `Particle 2` остаются независимыми runtime-компонентами, но их GUI живёт в `World Visual Lab / Legacy-эффекты`;
-- пользовательские названия: `Частицы (Legacy)` и `Нижние частицы (Legacy)`; старое имя `Particle bot` больше не используется;
+- старые `Particle` и нижний вариант `Particle 2` остаются независимыми runtime-компонентами, но их GUI живёт в `Visual World / Legacy`;
+- пользовательские названия: `Particles (Частицы, Legacy)` и `Lower Particles (Нижние частицы, Legacy)`; старое имя `Particle bot` больше не используется;
 - перенос GUI не меняет config keys, shader math, update или сохранение этих эффектов;
 - новые визуальные слои не добавлять в legacy-группу: они принадлежат Config/GuiMeta архитектуре World Visual Lab.
 
@@ -79,15 +79,16 @@
 - Tree density вычисляется только при создании chunk record. Debug-карта вызывает тот же sampler только с частотой `DebugMapDock.update_hz` и только при `density_debug`. Пользователь управляет этим флагом стандартной TwinPeek-кнопкой `D` в заголовке `Density Map` или связанным `Quick Control / DBG / Tree density`; отдельный checkbox-дубль запрещён.
 - Tree Ground Height Mask имеет режимы `Off / Height / Height × Density`. `Height` заменяет собственный `TreeDensityField`, Multiply перемножает оба значения. Фильтрация выполняется при создании retained record; движение окна не входит в layout key.
 - Старые `ch_size/fade_ch_size/spread` читаются только как legacy storage для совместимости, но не показываются в Tree GUI/Quick Control и не управляют production renderer. `Legacy window`, `compact` и `window scale` удалены из пользовательского интерфейса.
-- `lod_debug` не зависит от готовности GLTF: он показывает реальные Near/Mid/Far/Preload WorldField-чанки цветными ground-lines и candidate points в 3D, а также теми же цветами на общей DebugMapDock-карте. Яркость показывает текущий fade, серый candidate означает waiting asset. Пользователь управляет им только стандартной TwinPeek-кнопкой `D` в заголовке `Chunk LOD`; отдельный input-дубль запрещён.
-- Нижний `TRE` Quick Control меняет тот же `WorldVisualLab.trees` config через `SunFlyFeatureRegistry`; Ground mask, Count, Scale, LOD/fade и debug-переключатели ведут к точным canonical controls. Runtime-статистика чанков/ассетов/Fade в Quick Panel не показывается и остаётся в canonical Tree GUI/debug-карте.
+- `lod_debug` не зависит от готовности GLTF: он показывает реальные Near/Mid/Far/Preload WorldField-чанки цветными ground-lines и candidate points в 3D, а также теми же цветами на общей DebugMapDock-карте. Яркость показывает текущий fade, серый candidate означает waiting asset. Пользователь управляет им стандартной TwinPeek-кнопкой `D` в каноническом `Chunks / Trees`; отдельный input-дубль запрещён.
+- Нижний `TRE` Quick Control меняет тот же `WorldVisualLab.trees` config через `SunFlyFeatureRegistry`, но показывает только Ground mask, Count и Scale. LOD/fade и spatial debug принадлежат `Chunks / Trees`; runtime-статистика чанков/ассетов/Fade в Quick Panel не показывается.
 
 ## GUI
 
 - Следовать `CONFIG_META_RULES.md` и `TWEAKPANE_INFO_RULES.md`.
 - Новые группы получают локальный `Info`.
 - Debug-preview обновляется только когда слой включен.
-- Пространственные/heavy параметры будущих production-слоёв регистрируются в едином `Chunks` GUI через тот же config-объект и тот же apply callback; исходная группа может иметь синхронный дубликат и ссылку `↗`, но не отдельную копию состояния.
+- `WorldVisualLab` монтирует экспериментальные слои в `Visual World / Experimental Layers`, production Trees — в `Visual World / Surface Content / Trees`, а старые частицы — в `Visual World / Legacy`.
+- Пространственные/heavy параметры будущих production-слоёв регистрируются канонически в едином `Chunks` GUI через тот же config-объект и тот же apply callback; исходная визуальная группа имеет ссылку `↗`, но не синхронный дубликат контролов.
 - Цвет заголовка обозначает владельца слоя. Зелёный/жёлтый/красный зарезервированы внутри карт и LOD-контролов для Near/Mid/Far.
 - `Field Debug` остаётся диагностическим consumer-ом `WorldField`; production-слои не читают его debug geometry или его локальные window/resolution параметры.
 

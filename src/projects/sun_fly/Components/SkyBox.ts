@@ -288,9 +288,9 @@ export class SkyBox extends Group {
         (gui as any).refresh?.();
     }
 
-    initGUI() {
+    initGUI(parentFolder: FolderApi = options.gui as unknown as FolderApi, parentAncestors: FolderApi[] = []) {
         this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
-        const gui = SkyBox.guiFolder = options.gui.addFolder({
+        const gui = SkyBox.guiFolder = parentFolder.addFolder({
             title: SKY_BOX_GUI.folder,
             expanded: false,
         });
@@ -805,12 +805,12 @@ export class SkyBox extends Group {
 
         const registerQuickTarget = (
             id: SunFlyQuickControlTargetId,
-            ancestors: FolderApi[],
+            targetAncestors: FolderApi[],
             target: { element: HTMLElement },
         ) => {
             this._quickControlTargetDisposers.push(registerSunFlyQuickControlTarget(id, {
                 root: options.gui as unknown as FolderApi,
-                ancestors,
+                ancestors: [...parentAncestors, ...targetAncestors],
                 target,
             }));
         };

@@ -204,9 +204,13 @@ export class DebugMapDock {
         return { panel, header, body, tab };
     }
 
-    initGUI(cloudField: CloudField | null) {
+    initGUI(
+        cloudField: CloudField | null,
+        parentFolder: FolderApi = options.gui as unknown as FolderApi,
+        parentAncestors: FolderApi[] = [],
+    ) {
         if (this._folder) return this._folder;
-        const folder = this._folder = options.gui.addFolder({ title: "Debug Maps", expanded: false });
+        const folder = this._folder = parentFolder.addFolder({ title: "Debug Maps", expanded: false });
         addConfigResetButton({
             folder,
             target: this.config as unknown as Record<string, any>,
@@ -240,7 +244,7 @@ export class DebugMapDock {
         const registerTarget = (id: SunFlyQuickControlTargetId, target: { element: HTMLElement }) => {
             this._quickControlTargetDisposers.push(registerSunFlyQuickControlTarget(id, {
                 root: options.gui as unknown as FolderApi,
-                ancestors: [folder],
+                ancestors: [...parentAncestors, folder],
                 target,
             }));
         };

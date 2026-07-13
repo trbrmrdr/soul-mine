@@ -45,12 +45,6 @@ export const SUNFLY_QUICK_CONTROL_TARGETS = {
     grassDensityCoverage: "sunfly.grass.density.coverage",
     grassDensitySoftness: "sunfly.grass.density.softness",
     grassGroundMask: "sunfly.grass.ground_mask",
-    grassNearWindow: "sunfly.grass.lod.near_window",
-    grassMidWindow: "sunfly.grass.lod.mid_window",
-    grassFarWindow: "sunfly.grass.lod.far_window",
-    grassNearPerChunk: "sunfly.grass.lod.near_per_chunk",
-    grassMidPerChunk: "sunfly.grass.lod.mid_per_chunk",
-    grassFarPerChunk: "sunfly.grass.lod.far_per_chunk",
     grassBladeWidth: "sunfly.grass.blade.width",
     grassBladeHeight: "sunfly.grass.blade.height",
     grassFill: "sunfly.grass.blade.fill",
@@ -95,7 +89,6 @@ export const SUNFLY_QUICK_CONTROL_TARGETS = {
     morphScatterGroundCover: "sunfly.morph.scatter.ground_cover",
     morphScatterGroundMask: "sunfly.morph.scatter.ground_mask",
     morphScatterObjectScale: "sunfly.morph.scatter.object_scale",
-    morphScatterDebug: "sunfly.morph.scatter.debug",
     spiritLifetime: "sunfly.spirit.lifetime",
     spiritParticleSize: "sunfly.spirit.particle_size",
     spiritColor1: "sunfly.spirit.color1",
@@ -105,16 +98,6 @@ export const SUNFLY_QUICK_CONTROL_TARGETS = {
     treesEnabled: "sunfly.trees.enabled",
     treesCount: "sunfly.trees.count",
     treesScale: "sunfly.trees.scale",
-    treesNearChunks: "sunfly.trees.lod.near_chunks",
-    treesMidChunks: "sunfly.trees.lod.mid_chunks",
-    treesFarChunks: "sunfly.trees.lod.far_chunks",
-    treesPreloadChunks: "sunfly.trees.lod.preload_chunks",
-    treesClearRadius: "sunfly.trees.lod.clear_radius",
-    treesFarProxy: "sunfly.trees.lod.far_proxy",
-    treesFadeIn: "sunfly.trees.fade.in",
-    treesFadeOut: "sunfly.trees.fade.out",
-    treesLodCrossfade: "sunfly.trees.fade.lod_crossfade",
-    treesFadeCurve: "sunfly.trees.fade.curve",
     treesGroundMask: "sunfly.trees.ground_mask",
     effectsRoot: "sunfly.effects.root",
     effectBloom: "sunfly.effects.bloom",
@@ -149,6 +132,7 @@ type TweakpaneElementApi = {
 type SunFlyQuickControlTarget = {
     root: FolderApi;
     ancestors: readonly FolderApi[];
+    pages?: ReadonlyArray<{ selected: boolean }>;
     target: TweakpaneElementApi;
 };
 
@@ -211,6 +195,9 @@ export function revealSunFlyQuickControlTarget(
     if (mode === "focus") {
         collapseUnrelatedFolders(entry.root, new Set(entry.ancestors));
     }
+    entry.pages?.forEach((page) => {
+        page.selected = true;
+    });
     entry.ancestors.forEach((folder) => {
         folder.expanded = true;
     });

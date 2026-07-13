@@ -82,13 +82,13 @@ function renderHelpLabel(labelEl: HTMLElement, name: string, label: string) {
     labelEl.innerHTML = "";
     const primary = document.createElement("span");
     primary.className = "tp-field-help-label-primary";
-    primary.textContent = label;
+    primary.textContent = name;
     labelEl.appendChild(primary);
     let anchorEl: HTMLElement = primary;
     if (!isSameLabel(name, label)) {
         const key = document.createElement("span");
         key.className = "tp-field-help-label-key";
-        key.textContent = `(${name})`;
+        key.textContent = `(${label})`;
         labelEl.appendChild(key);
         anchorEl = key;
     }
@@ -117,10 +117,10 @@ function renderCategoryTitle(titleEl: HTMLElement, technicalTitle: string, trans
 
     const primary = document.createElement("span");
     primary.className = "tp-category-label-primary";
-    primary.textContent = translatedTitle;
+    primary.textContent = technicalTitle;
     const key = document.createElement("span");
     key.className = "tp-category-label-key";
-    key.textContent = `(${technicalTitle})`;
+    key.textContent = `(${translatedTitle})`;
     titleEl.insertBefore(key, titleEl.firstChild);
     titleEl.insertBefore(primary, key);
 }
@@ -155,8 +155,8 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
     closeButton.type = "button";
     closeButton.className = "tp-field-help-overlay-close";
     closeButton.textContent = "×";
-    closeButton.title = "Закрыть описание";
-    closeButton.setAttribute("aria-label", "Закрыть описание");
+    closeButton.title = "Close description (Закрыть описание)";
+    closeButton.setAttribute("aria-label", "Close description (Закрыть описание)");
     header.appendChild(headerTitle);
     header.appendChild(closeButton);
     overlay.appendChild(header);
@@ -174,12 +174,12 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
             row.className = "tp-field-help-overlay-row";
             const name = document.createElement("span");
             name.className = "tp-field-help-overlay-name";
-            name.textContent = field.label;
+            name.textContent = field.name;
             row.appendChild(name);
             if (!isSameLabel(field.name, field.label)) {
                 const key = document.createElement("span");
                 key.className = "tp-field-help-overlay-key";
-                key.textContent = `(${field.name})`;
+                key.textContent = `(${field.label})`;
                 row.appendChild(key);
             }
             const description = document.createElement("div");

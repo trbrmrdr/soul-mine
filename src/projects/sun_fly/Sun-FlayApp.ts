@@ -567,8 +567,12 @@ export default class SunFlyApp extends BaseApp {
 			const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 			throw new Error(`[HeroSpirit GUI] ${detail}`);
 		}
-		this.skyBox?.initGUI()
-		this.cloudField?.initGUI()
+		const visualWorldFolder = this.options.gui.addFolder({
+			title: "Visual World",
+			expanded: false,
+		});
+		this.skyBox?.initGUI(visualWorldFolder, [visualWorldFolder])
+		this.cloudField?.initGUI(visualWorldFolder, [visualWorldFolder])
 		const skyBoxFolder = this.skyBox?.guiFolder ?? null;
 		const cloudFolder = this.cloudField?.guiFolder ?? null;
 		const cloudSkyFolder = this.cloudField?.skyGuiFolder ?? null;
@@ -576,8 +580,9 @@ export default class SunFlyApp extends BaseApp {
 		if (skyBoxFolder && cloudFolder && cloudSkyFolder && cloudNightFolder) {
 			linkTweakpaneFolders({
 				canonical: skyBoxFolder,
+				canonicalAncestors: [visualWorldFolder],
 				mirror: cloudNightFolder,
-				mirrorAncestors: [cloudFolder, cloudSkyFolder],
+				mirrorAncestors: [visualWorldFolder, cloudFolder, cloudSkyFolder],
 				accent: "#6ee7ff",
 				canonicalTooltip: "Open CloudField night sky and alternative stars",
 				mirrorTooltip: "Open SkyBox star renderer",
@@ -587,16 +592,44 @@ export default class SunFlyApp extends BaseApp {
 		//###########################
 
 
-		const morphFolder = this.morph_mesh?.initGUI() ?? null
+		const worldSurfaceFolder = visualWorldFolder.addFolder({
+			title: "World Surface",
+			expanded: false,
+		});
+		const surfaceContentFolder = visualWorldFolder.addFolder({
+			title: "Surface Content",
+			expanded: false,
+		});
+		const grassFolder = this.grass?.initGUI(
+			surfaceContentFolder,
+			[visualWorldFolder, surfaceContentFolder],
+		) ?? null;
+		const morphFolder = this.morph_mesh?.initGUI({
+			title: "MorphMesh",
+			parentFolder: worldSurfaceFolder,
+			ancestors: [visualWorldFolder, worldSurfaceFolder],
+			surfaceContentFolder,
+			surfaceContentAncestors: [visualWorldFolder, surfaceContentFolder],
+			worldSystemsFolder: visualWorldFolder,
+			worldSystemsAncestors: [visualWorldFolder],
+		}) ?? null
 		const morphEnvironmentFolder = this.morph_mesh?.environmentGuiFolder ?? null;
 		const morphSunFolder = this.morph_mesh?.environmentSunGuiFolder ?? null;
+		const surfaceObjectsFolder = this.morph_mesh?.surfaceObjectsGuiFolder ?? null;
+		const experimentalLayersFolder = this.worldVisualLab?.initGUI(
+			visualWorldFolder,
+			[visualWorldFolder],
+			surfaceContentFolder,
+			[visualWorldFolder, surfaceContentFolder],
+		) ?? null;
+		const treesFolder = this.worldVisualLab?.treeGuiFolder ?? null;
 		const cloudSkyTimeFolder = this.cloudField?.skyTimeGuiFolder ?? null;
 		if (morphFolder && morphEnvironmentFolder && morphSunFolder && cloudSkyTimeFolder && cloudFolder) {
 			linkTweakpaneFolders({
 				canonical: morphSunFolder,
-				canonicalAncestors: [morphFolder, morphEnvironmentFolder],
+				canonicalAncestors: [visualWorldFolder],
 				mirror: cloudSkyTimeFolder,
-				mirrorAncestors: [cloudFolder],
+				mirrorAncestors: [visualWorldFolder, cloudFolder],
 				accent: "#f4b860",
 				canonicalTooltip: "Open CloudField sky timeline",
 				mirrorTooltip: "Open MorphMesh real sun and shadows",
@@ -608,26 +641,34 @@ export default class SunFlyApp extends BaseApp {
 		});
 		this.worldField?.initGUI(chunksFolder);
 
-		const fieldDebugFolder = this.fieldDebug?.initGUI() ?? null;
-		const grassFolder = this.grass?.initGUI() ?? null;
 		initChunkControlPanel({
 			folder: chunksFolder,
 			morphMesh: this.morph_mesh,
 			morphFolder,
+			morphAncestors: [visualWorldFolder, worldSurfaceFolder],
 			grass: this.grass,
 			grassFolder,
-			fieldDebug: this.fieldDebug,
-			fieldDebugFolder,
+			grassAncestors: [visualWorldFolder, surfaceContentFolder],
+			surfaceObjectsFolder,
+			surfaceObjectsAncestors: [visualWorldFolder, surfaceContentFolder],
+			worldVisualLab: this.worldVisualLab,
+			treesFolder,
+			treesAncestors: [visualWorldFolder, surfaceContentFolder],
 		});
-		this.debugMapDock.initGUI(this.cloudField);
 
+		const diagnosticsFolder = this.options.gui.addFolder({
+			title: "Diagnostics",
+			expanded: false,
+		});
+		this.debugMapDock.initGUI(this.cloudField, diagnosticsFolder, [diagnosticsFolder]);
+		this.fieldDebug?.initGUI(diagnosticsFolder);
 
-		this.worldVisualLab?.initGUI();
-		const legacyEffectsFolder = this.worldVisualLab?.getLegacyEffectsGuiFolder();
+		const legacyEffectsFolder = this.worldVisualLab?.getLegacyEffectsGuiFolder(visualWorldFolder);
 		if (legacyEffectsFolder) {
-			this.particle?.initGUI("Частицы (Legacy)", legacyEffectsFolder);
-			this.particle2?.initGUI("Нижние частицы (Legacy)", legacyEffectsFolder);
+			this.particle?.initGUI("Particles (Частицы, Legacy)", legacyEffectsFolder);
+			this.particle2?.initGUI("Lower Particles (Нижние частицы, Legacy)", legacyEffectsFolder);
 		}
+		void experimentalLayersFolder;
 		//###########################
 
 			if (this.composer && this.outputPass && this._postEffects) {

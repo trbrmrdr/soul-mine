@@ -1279,12 +1279,14 @@ export function addTweakpaneFolderLink({
     folder,
     target,
     targetAncestors = [],
+    beforeReveal,
     title = "↗",
     tooltip = "Open linked settings",
 }: {
     folder: FolderApi;
     target: FolderApi;
     targetAncestors?: FolderApi[];
+    beforeReveal?: () => void;
     title?: string;
     tooltip?: string;
 }) {
@@ -1311,7 +1313,10 @@ export function addTweakpaneFolderLink({
         ev.preventDefault();
         ev.stopPropagation();
     };
-    const reveal = () => revealTweakpaneFolder(target, targetAncestors);
+    const reveal = () => {
+        beforeReveal?.();
+        return revealTweakpaneFolder(target, targetAncestors);
+    };
 
     linkEl.addEventListener("pointerdown", stopHeaderToggle);
     linkEl.addEventListener("mousedown", stopHeaderToggle);

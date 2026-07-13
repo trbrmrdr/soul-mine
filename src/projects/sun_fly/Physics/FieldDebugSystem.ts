@@ -187,10 +187,10 @@ export class FieldDebugSystem extends Group {
         return folder;
     }
 
-    initGUI() {
+    initGUI(parentFolder: FolderApi = options.gui as unknown as FolderApi) {
         if (this._folder) return this._folder;
 
-        const folder = this._folder = options.gui.addFolder({
+        const folder = this._folder = parentFolder.addFolder({
             title: FIELD_DEBUG_GUI.folder,
             expanded: false,
         });

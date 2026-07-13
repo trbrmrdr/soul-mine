@@ -88,12 +88,27 @@ import {
     SUNFLY_QUICK_CONTROL_TARGETS,
     type SunFlyQuickControlTargetId,
 } from "../QuickControls/SunFlyQuickControlNavigation";
+import {
+    addChunkWindowBandGui,
+    chunkOuterWindowToRadius,
+    chunkRadiusToOuterWindow,
+} from "../WorldField/ChunkWindowGui";
 
 type MorphMeshHeroLike = unknown;
 export type MorphMeshSurfaceDisplayMode = "flat" | "wireframe" | "hidden";
 export type MorphMeshQuickDisplayMode = "hidden" | "wireframe" | "solid";
 export type MorphMeshQuickMaterialMode = "legacy" | "pbr";
 export type MorphMeshQuickHeightMode = "legacy" | "hybrid" | "layered";
+
+export type MorphMeshGuiContext = {
+    title?: string;
+    parentFolder?: FolderApi;
+    ancestors?: FolderApi[];
+    surfaceContentFolder?: FolderApi;
+    surfaceContentAncestors?: FolderApi[];
+    worldSystemsFolder?: FolderApi;
+    worldSystemsAncestors?: FolderApi[];
+};
 
 export class MorphMesh extends THREE.Group {
     get shaderMat() {
@@ -120,8 +135,10 @@ export class MorphMesh extends THREE.Group {
     private _guiFolder: FolderApi | null = null
     private _environmentGuiFolder: FolderApi | null = null
     private _environmentSunGuiFolder: FolderApi | null = null
+    private _surfaceObjectsGuiFolder: FolderApi | null = null
     private _surfaceLayoutGuiFolder: FolderApi | null = null
     private readonly _surfaceLayoutModeSyncers = new Set<() => void>()
+    private readonly _surfaceObjectChunkGuiSyncers = new Set<() => void>()
     private readonly _quickControlTargetDisposers: Array<() => void> = []
     private readonly _configListeners = new Set<() => void>()
     private _syncEnvironmentGui: (() => void) | null = null
@@ -345,6 +362,10 @@ export class MorphMesh extends THREE.Group {
 
     get environmentGuiFolder() {
         return this._environmentGuiFolder;
+    }
+
+    get surfaceObjectsGuiFolder() {
+        return this._surfaceObjectsGuiFolder;
     }
 
     getScatterDebugChunks() {
@@ -1885,6 +1906,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
     private _applyEnvironmentConfig(rebuildMaterialVariant = false, commit = true) {
         applyMorphMeshEnvironmentConfigInPlace(this.config.environment, this.config.environment);
+        this._surfaceObjectChunkGuiSyncers.forEach((sync) => sync());
         this._environmentScatter.invalidate();
         if (rebuildMaterialVariant) {
             this._disposeSurfaceMeshes();
@@ -1973,6 +1995,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         this._terrainTexturePreview?.dispose();
         this._terrainTexturePreview = null;
         this._syncEnvironmentGui = null;
+        this._surfaceObjectChunkGuiSyncers.clear();
         this._environmentSunGuiFolder = null;
         this._environmentGuiFolder = null;
         this._restoreRendererShadowState();
@@ -1999,7 +2022,8 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         this._lodDebug = null;
     }
 
-    addSurfaceLayoutGui(folder: FolderApi) {
+    addChunkLayoutGui(folder: FolderApi) {
+        this._surfaceLayoutGuiFolder = folder;
         const changeSurfaceWindow = (key: MorphMeshLodWindowKey) => () => {
             this.applySurfaceLayoutWindowChange(key);
         };
@@ -2029,14 +2053,12 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             onReset: () => this.resetSurfaceLayoutConfig(),
             tooltip: "Reset MorphMesh Surface Layout",
         });
-        folder.addInput(this.config, "enable", { label: MORPH_MESH_GUI.enabled })
-            .on("change", () => this.applyEnabledChange());
-        addLabeledSectionBlade({ folder, title: "Mode", accent: MORPH_MESH_GUI.accent });
+        addLabeledSectionBlade({ folder, title: "Layout Mode", accent: MORPH_MESH_GUI.accent });
         folder.addInput(this.config.lod, "enabled", { label: MORPH_MESH_GUI.experimental }).on("change", () => this.applySurfaceLayoutModeChange());
         folder.addInput(this.config.lod, "frustum_visibility", { label: MORPH_MESH_GUI.cameraFrustum }).on("change", () => this.applySurfaceLayoutRuntimeChange());
 
         const fallbackBindings: any[] = [];
-        addLabeledSectionBlade({ folder, title: "Center / Outer fallback", accent: MORPH_MESH_GUI.accent });
+        addLabeledSectionBlade({ folder, title: "Legacy Center / Outer", accent: MORPH_MESH_GUI.accent });
         fallbackBindings.push(
             folder.addInput(this.config.surface, "ch_size", { label: MORPH_MESH_GUI.renderWindow, min: 1, max: 31, step: 2 }).on("change", () => this.applyFallbackSurfaceLayoutChange()),
             folder.addInput(this.config.surface, "ch_size_c", { label: MORPH_MESH_GUI.centerWindow, min: 1, max: 31, step: 2 }).on("change", () => this.applyFallbackSurfaceLayoutChange()),
@@ -2045,11 +2067,29 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         );
 
         const experimentalBindings: any[] = [];
-        addLabeledSectionBlade({ folder, title: "Near / Mid / Far", accent: MORPH_MESH_GUI.accent });
+        addLabeledSectionBlade({ folder, title: "Window Bands", accent: MORPH_MESH_GUI.accent });
+        const intervalGui = addChunkWindowBandGui(folder, [
+            {
+                band: "near", title: "Near", min: 1, max: 31,
+                getOuterWindow: () => this.config.lod.near_window,
+                setOuterWindow: (value) => { this.config.lod.near_window = value; },
+                onChange: changeSurfaceWindow("near"),
+            },
+            {
+                band: "mid", title: "Mid", min: 1, max: 31,
+                getOuterWindow: () => this.config.lod.mid_window,
+                setOuterWindow: (value) => { this.config.lod.mid_window = value; },
+                onChange: changeSurfaceWindow("mid"),
+            },
+            {
+                band: "far", title: "Far", min: 1, max: 31,
+                getOuterWindow: () => this.config.lod.far_window,
+                setOuterWindow: (value) => { this.config.lod.far_window = value; },
+                onChange: changeSurfaceWindow("far"),
+            },
+        ]);
         experimentalBindings.push(
-            folder.addInput(this.config.lod, "near_window", { label: MORPH_MESH_GUI.nearWindow, min: 1, max: 31, step: 2 }).on("change", changeSurfaceWindow("near")),
-            folder.addInput(this.config.lod, "mid_window", { label: MORPH_MESH_GUI.midWindow, min: 1, max: 31, step: 2 }).on("change", changeSurfaceWindow("mid")),
-            folder.addInput(this.config.lod, "far_window", { label: MORPH_MESH_GUI.farWindow, min: 1, max: 31, step: 2 }).on("change", changeSurfaceWindow("far")),
+            ...intervalGui.bindings,
             folder.addInput(this.config.lod, "near_resolution", { label: MORPH_MESH_GUI.nearResolution, min: 2, max: 300, step: 1 }).on("change", changeSurfaceResolution("near")),
             folder.addInput(this.config.lod, "mid_resolution", { label: MORPH_MESH_GUI.midResolution, min: 2, max: 240, step: 1 }).on("change", changeSurfaceResolution("mid")),
             folder.addInput(this.config.lod, "far_resolution", { label: MORPH_MESH_GUI.farResolution, min: 2, max: 200, step: 1 }).on("change", changeSurfaceResolution("far")),
@@ -2058,24 +2098,96 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             const experimental = this.config.lod.enabled === true;
             fallbackBindings.forEach(api => { api.disabled = experimental; });
             experimentalBindings.forEach(api => { api.disabled = !experimental; });
+            intervalGui.refresh();
         });
         return folder;
     }
 
-    initGUI() {
+    addSurfaceObjectChunkLayoutGui(folder: FolderApi) {
+        const scatter = this.config.environment.scatter;
+        addConfigDescriptionList({
+            folder,
+            expanded: false,
+            items: MORPH_ENV_SCATTER_INFO,
+        });
+        addConfigDebugToggle({
+            folder,
+            model: scatter as unknown as Record<string, any>,
+            key: "debug_enabled",
+            tooltip: "Surface object Near / Mid / Preload production chunks",
+            legend: [
+                { id: "scatter_near", label: "Near", description: "Full-quality geometry and stable identities", color: "#48ff7a", shape: "area" },
+                { id: "scatter_mid", label: "Mid", description: "Simplified geometry with the same transforms", color: "#ffcf4a", shape: "area" },
+                { id: "scatter_preload", label: "Preload", description: "Incoming production records and scale fade", color: "#9a72ff", shape: "area" },
+            ],
+            onChange: () => this._applyEnvironmentConfig(),
+        });
+        addConfigResetButton({
+            folder,
+            target: scatter as unknown as Record<string, any>,
+            getDefaults: () => {
+                const defaults = createMorphMeshEnvironmentConfig().scatter;
+                return {
+                    near_chunks: defaults.near_chunks,
+                    mid_chunks: defaults.mid_chunks,
+                    preload_chunks: defaults.preload_chunks,
+                    fade_seconds: defaults.fade_seconds,
+                    debug_enabled: defaults.debug_enabled,
+                };
+            },
+            onReset: () => this._applyEnvironmentConfig(),
+            tooltip: "Reset Surface Objects chunk layout",
+        });
+        addLabeledSectionBlade({ folder, title: "Window Bands", accent: "#b892ff" });
+        const intervalGui = addChunkWindowBandGui(folder, [
+            {
+                band: "near", title: "Near", min: 1, max: 63,
+                getOuterWindow: () => chunkRadiusToOuterWindow(scatter.near_chunks),
+                setOuterWindow: (value) => { scatter.near_chunks = chunkOuterWindowToRadius(value); },
+                onChange: () => this._applyEnvironmentConfig(),
+            },
+            {
+                band: "mid", title: "Mid", min: 1, max: 63,
+                getOuterWindow: () => chunkRadiusToOuterWindow(scatter.mid_chunks),
+                setOuterWindow: (value) => { scatter.mid_chunks = chunkOuterWindowToRadius(value); },
+                onChange: () => this._applyEnvironmentConfig(),
+            },
+            {
+                band: "preload", title: "Preload", min: 1, max: 71,
+                getOuterWindow: () => chunkRadiusToOuterWindow(scatter.mid_chunks + scatter.preload_chunks),
+                setOuterWindow: (value) => {
+                    scatter.preload_chunks = Math.max(0, chunkOuterWindowToRadius(value) - scatter.mid_chunks);
+                },
+                onChange: () => this._applyEnvironmentConfig(),
+            },
+        ]);
+        this._surfaceObjectChunkGuiSyncers.add(intervalGui.refresh);
+        addLabeledSectionBlade({ folder, title: "Edge Transition", accent: "#b892ff" });
+        folder.addInput(scatter, "fade_seconds", { label: "fade, sec", min: 0.05, max: 5, step: 0.05 })
+            .on("change", () => {
+                this._applyEnvironmentConfig();
+                intervalGui.refresh();
+            });
+        return folder;
+    }
+
+    initGUI(context: MorphMeshGuiContext = {}) {
         if (this._guiFolder) return this._guiFolder;
-        const folderWaver = this._guiFolder = options.gui.addFolder({
-            title: MORPH_MESH_GUI.folder,
+        const parentFolder = context.parentFolder ?? options.gui as unknown as FolderApi;
+        const rootAncestors = context.ancestors ?? [];
+        const folderWaver = this._guiFolder = parentFolder.addFolder({
+            title: context.title ?? "World Surface · MorphMesh",
             expanded: false
         });
         const registerQuickTarget = (
             id: SunFlyQuickControlTargetId,
             ancestors: FolderApi[],
             target: { element: HTMLElement },
+            absolute = false,
         ) => {
             this._quickControlTargetDisposers.push(registerSunFlyQuickControlTarget(id, {
                 root: options.gui as unknown as FolderApi,
-                ancestors,
+                ancestors: absolute ? ancestors : [...rootAncestors, ...ancestors],
                 target,
             }));
         };
@@ -2154,12 +2266,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             updateMaterialOnly();
         });
 
-        const sizeFolder = this._surfaceLayoutGuiFolder = folderWaver.addFolder({
-            title: MORPH_MESH_GUI.surfaceFolder,
-            expanded: false,
-        });
-        this.addSurfaceLayoutGui(sizeFolder);
-
         const materialFolder = folderWaver.addFolder({
             title: "Legacy material",
             expanded: false,
@@ -2181,7 +2287,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         });
 
         const environmentFolder = this._environmentGuiFolder = folderWaver.addFolder({
-            title: "Environment (SeedThree)",
+            title: "Surface Generation & Materials",
             expanded: false,
         });
         addConfigEnableToggle({
@@ -2203,7 +2309,14 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         const environmentEnabledBinding = environmentFolder.addInput(this.config.environment, "enabled", { label: "enable" })
             .on("change", () => this._applyEnvironmentMasterChange());
 
-        const scaleFolder = environmentFolder.addFolder({ title: "Physical scale (Hummingbird)", expanded: true });
+        const scaleParent = context.worldSystemsFolder ?? environmentFolder;
+        const scaleFolder = scaleParent.addFolder({
+            title: context.worldSystemsFolder ? "World Scale" : "Physical Scale (Hummingbird)",
+            expanded: false,
+        });
+        const scaleAncestors = context.worldSystemsFolder
+            ? [...(context.worldSystemsAncestors ?? rootAncestors), scaleFolder]
+            : [folderWaver, environmentFolder, scaleFolder];
         const physicalScale = this.config.environment.scale;
         addConfigResetButton({
             folder: scaleFolder,
@@ -2217,13 +2330,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         scaleFolder.addInput(physicalScale, "meters_per_unit", { label: "meters / world unit", min: 0.005, max: 1, step: 0.005 }).on("change", () => this._applyEnvironmentConfig(true));
         const objectScaleBinding = scaleFolder.addInput(physicalScale, "object_scale", { label: "environment object scale", min: 0.05, max: 20, step: 0.05 }).on("change", () => this._applyEnvironmentConfig());
         addConfigDescriptionList({ folder: scaleFolder, expanded: false, items: MORPH_ENV_SCALE_INFO });
-        const presetFolder = environmentFolder.addFolder({ title: "Presets", expanded: true });
-        presetFolder.addButton({ title: "Temperate balanced" })
-            .on("click", () => this._applyEnvironmentPreset("temperate_balanced"));
-        presetFolder.addButton({ title: "Desert balanced" })
-            .on("click", () => this._applyEnvironmentPreset("desert_balanced"));
-        presetFolder.addButton({ title: "Legacy / all off" })
-            .on("click", () => this._applyEnvironmentPreset("legacy_off"));
 
         const terrain = this.config.environment.terrain;
         const terrainFolder = environmentFolder.addFolder({ title: "Terrain height", expanded: false });
@@ -2391,7 +2497,11 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         addConfigDescriptionList({ folder: terrainMaterialFolder, expanded: false, items: MORPH_ENV_MATERIAL_INFO });
 
         const scatter = this.config.environment.scatter;
-        const scatterFolder = environmentFolder.addFolder({ title: "Surface objects (LOD)", expanded: false });
+        const scatterParent = context.surfaceContentFolder ?? environmentFolder;
+        const scatterFolder = this._surfaceObjectsGuiFolder = scatterParent.addFolder({ title: "Surface Objects", expanded: false });
+        const scatterAncestors = context.surfaceContentFolder
+            ? [...(context.surfaceContentAncestors ?? rootAncestors), scatterFolder]
+            : [folderWaver, environmentFolder, scatterFolder];
         addConfigEnableToggle({
             folder: scatterFolder,
             getEnabled: () => scatter.enabled === true,
@@ -2401,22 +2511,28 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             },
             tooltip: "Surface objects",
         });
-        addConfigDebugToggle({
-            folder: scatterFolder,
-            model: scatter as unknown as Record<string, any>,
-            key: "debug_enabled",
-            tooltip: "Surface object Near / Mid / Preload chunk overlay",
-            legend: [
-                { id: "scatter_near", label: "Near", description: "Full-quality geometry; stable object identities", color: "#48ff7a", shape: "area" },
-                { id: "scatter_mid", label: "Mid", description: "Simplified geometry; same objects and transforms", color: "#ffcf4a", shape: "area" },
-                { id: "scatter_preload", label: "Purple spawn", description: "Visible Low LOD growth from scale 0 to 1", color: "#9a72ff", shape: "area" },
-            ],
-            onChange: () => this._applyEnvironmentConfig(),
-        });
         addConfigResetButton({
             folder: scatterFolder,
             target: scatter as unknown as Record<string, any>,
-            getDefaults: () => createMorphMeshEnvironmentConfig().scatter,
+            getDefaults: () => {
+                const defaults = createMorphMeshEnvironmentConfig().scatter;
+                return {
+                    enabled: defaults.enabled,
+                    ground_mask_mode: defaults.ground_mask_mode,
+                    seed: defaults.seed,
+                    rocks: defaults.rocks,
+                    scrub: defaults.scrub,
+                    ground_cover: defaults.ground_cover,
+                    rock_per_chunk: defaults.rock_per_chunk,
+                    scrub_per_chunk: defaults.scrub_per_chunk,
+                    cover_per_chunk: defaults.cover_per_chunk,
+                    max_slope: defaults.max_slope,
+                    rock_size_m: defaults.rock_size_m,
+                    scrub_size_m: defaults.scrub_size_m,
+                    cover_size_m: defaults.cover_size_m,
+                    cast_shadows: defaults.cast_shadows,
+                };
+            },
             onReset: () => this._applyEnvironmentConfig(),
             tooltip: "Reset rocks, shrubs and ground-cover distribution",
         });
@@ -2439,10 +2555,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             onReset: () => this._applyEnvironmentConfig(),
             tooltip: "Reset Surface object Ground Height Mask",
         });
-        scatterFolder.addInput(scatter, "near_chunks", { label: "near radius chunks", min: 1, max: 31, step: 1 }).on("change", () => this._applyEnvironmentConfig());
-        scatterFolder.addInput(scatter, "mid_chunks", { label: "mid radius chunks", min: 1, max: 31, step: 1 }).on("change", () => this._applyEnvironmentConfig());
-        scatterFolder.addInput(scatter, "preload_chunks", { label: "Purple spawn chunks", min: 1, max: 4, step: 1 }).on("change", () => this._applyEnvironmentConfig());
-        scatterFolder.addInput(scatter, "fade_seconds", { label: "LOD fade seconds", min: 0.05, max: 5, step: 0.05 }).on("change", () => this._applyEnvironmentConfig());
         scatterFolder.addInput(scatter, "rock_per_chunk", { label: "rocks / chunk", min: 0, max: 32, step: 1 }).on("change", () => this._applyEnvironmentConfig());
         scatterFolder.addInput(scatter, "scrub_per_chunk", { label: "shrubs / chunk", min: 0, max: 256, step: 1 }).on("change", () => this._applyEnvironmentConfig());
         scatterFolder.addInput(scatter, "cover_per_chunk", { label: "cover / chunk", min: 0, max: 512, step: 1 }).on("change", () => this._applyEnvironmentConfig());
@@ -2452,13 +2564,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         scatterFolder.addInput(scatter, "cover_size_m", { label: "ground cover size, m", min: 0.002, max: 1, step: 0.002 }).on("change", () => this._applyEnvironmentConfig());
         scatterFolder.addInput(scatter, "cast_shadows", { label: "cast shadows" }).on("change", () => this._applyEnvironmentConfig());
         addConfigDescriptionList({ folder: scatterFolder, expanded: false, items: MORPH_ENV_SCATTER_INFO });
-        const scatterRuntimeFolder = scatterFolder.addFolder({ title: "Runtime pool", expanded: false });
-        scatterRuntimeFolder.addMonitor(this._environmentScatter.runtime, "near_chunks", { label: "Near chunks", readonly: true });
-        scatterRuntimeFolder.addMonitor(this._environmentScatter.runtime, "mid_chunks", { label: "Mid chunks", readonly: true });
-        scatterRuntimeFolder.addMonitor(this._environmentScatter.runtime, "preload_chunks", { label: "Preload chunks", readonly: true });
-        scatterRuntimeFolder.addMonitor(this._environmentScatter.runtime, "instances", { label: "instances", readonly: true });
-        scatterRuntimeFolder.addMonitor(this._environmentScatter.runtime, "visible_instances", { label: "visible instances", readonly: true });
-        scatterRuntimeFolder.addMonitor(this._environmentScatter.runtime, "transitions", { label: "fading chunks", readonly: true });
 
         registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphEnabled, [folderWaver], morphEnabledBinding);
         registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphDisplay, [folderWaver], displayBinding);
@@ -2484,16 +2589,18 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaHeightMin, [folderWaver, environmentFolder, terrainMaterialFolder, materialAlphaFolder], alphaHeightMinBinding);
         registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaHeightMax, [folderWaver, environmentFolder, terrainMaterialFolder, materialAlphaFolder], alphaHeightMaxBinding);
         registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphOpacityComposite, [folderWaver, environmentFolder, terrainMaterialFolder, materialAlphaFolder], opacityCompositeBinding);
-        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterEnabled, [folderWaver, environmentFolder, scatterFolder], scatterEnabledBinding);
-        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterRocks, [folderWaver, environmentFolder, scatterFolder], scatterRocksBinding);
-        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterScrub, [folderWaver, environmentFolder, scatterFolder], scatterScrubBinding);
-        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterGroundCover, [folderWaver, environmentFolder, scatterFolder], scatterGroundCoverBinding);
-        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterGroundMask, [folderWaver, environmentFolder, scatterFolder, scatterGroundMaskFolder], scatterGroundMaskBinding);
-        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterObjectScale, [folderWaver, environmentFolder, scaleFolder], objectScaleBinding);
-        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterDebug, [folderWaver, environmentFolder, scatterFolder], scatterFolder);
+        const externalScatterFolder = context.surfaceContentFolder != null;
+        const externalScaleFolder = context.worldSystemsFolder != null;
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterEnabled, scatterAncestors, scatterEnabledBinding, externalScatterFolder);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterRocks, scatterAncestors, scatterRocksBinding, externalScatterFolder);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterScrub, scatterAncestors, scatterScrubBinding, externalScatterFolder);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterGroundCover, scatterAncestors, scatterGroundCoverBinding, externalScatterFolder);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterGroundMask, [...scatterAncestors, scatterGroundMaskFolder], scatterGroundMaskBinding, externalScatterFolder);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterObjectScale, scaleAncestors, objectScaleBinding, externalScaleFolder);
 
         const wind = this.config.environment.wind;
-        const windFolder = environmentFolder.addFolder({ title: "Wind sync", expanded: false });
+        const windParent = context.worldSystemsFolder ?? environmentFolder;
+        const windFolder = windParent.addFolder({ title: context.worldSystemsFolder ? "World Wind" : "Wind Sync", expanded: false });
         addConfigEnableToggle({
             folder: windFolder,
             getEnabled: () => wind.enabled === true,
@@ -2521,7 +2628,11 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         addConfigDescriptionList({ folder: windFolder, expanded: false, items: MORPH_ENV_WIND_INFO });
 
         const sun = this.config.environment.sun;
-        const sunFolder = this._environmentSunGuiFolder = environmentFolder.addFolder({ title: "Sun", expanded: false });
+        const sunParent = context.worldSystemsFolder ?? environmentFolder;
+        const sunFolder = this._environmentSunGuiFolder = sunParent.addFolder({
+            title: context.worldSystemsFolder ? "World Sun & Shadows" : "Sun",
+            expanded: false,
+        });
         addConfigEnableToggle({
             folder: sunFolder,
             getEnabled: () => sun.enabled === true,

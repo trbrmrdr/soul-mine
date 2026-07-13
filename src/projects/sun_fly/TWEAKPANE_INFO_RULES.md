@@ -70,7 +70,7 @@ Development Camera также принадлежит Base:
 
 Минимальный шаблон:
 - `name` — техническое имя поля из GUI;
-- `label` — русская подпись поля (кроме стандартных терминов из раздела 2.1);
+- `label` — русское напоминание для поля; в интерфейсе оно показывается после English/technical `name` в скобках (кроме стандартных терминов из раздела 2.1);
 - `desc` — одно предложение с функцией и эффектом;
 - `bullets` — необязательный список вариантов или эффектов; в popup и `Info` он рендерится настоящим списком, а не слитной строкой.
 - `fieldHelp: false` — item остаётся только в общем `Info` и не делает поле кликабельным;
@@ -91,15 +91,16 @@ Development Camera также принадлежит Base:
 - `Camera control` — управление высотой от pitch камеры, если включён внешний HUD/Q;
 - `Procedural pose` — визуальный overlay модели, не физика движения и не камера.
 
-## 2.1 Русские подписи и перевод
+## 2.1 English primary и русский перевод
 
-Поле в GUI показывается русской подписью с техническим ключом маленьким в скобках: `Яркость (brightness)`.
+Поле в GUI показывает English/technical имя первым, русский перевод — маленьким в скобках: `brightness (Яркость)`.
 
 Приоритет подписи:
-1. явный `label` из `GuiMeta`;
-2. словарь устойчивых фраз (`FIELD_PHRASES_RU` в `TweakpaneFieldHelp.ts`);
-3. автоперевод, только если известны все слова имени;
-4. иначе имя остаётся исходным без изменений.
+1. основная подпись всегда берётся из `name`/config-key;
+2. русский текст берётся из явного `label` в `GuiMeta`;
+3. затем из словаря устойчивых фраз (`FIELD_PHRASES_RU` в `TweakpaneFieldHelp.ts`);
+4. затем из автоперевода, только если известны все слова имени;
+5. иначе имя остаётся исходным без второй подписи.
 
 Жёсткие правила:
 - частичный пословный перевод запрещён: гибриды вроде `Current Скорость` не должны возникать;
@@ -107,11 +108,11 @@ Development Camera также принадлежит Base:
 - если значения стандартного поля нужно объяснить (например, варианты `type`), явный item в `GuiMeta` допустим, но label остаётся исходным;
 - fallback-описания запрещены: поле без item из `GuiMeta` не попадает в popup и не становится кликабельным. Отсутствие описания видно сразу и закрывается метой, автогенерированный шум — нет;
 - generic-popup для папок без меты удалён и не должен возвращаться.
-- общий одноразовый label-pass переводит только полностью известные имена и не создаёт popup; polling и `MutationObserver` для автоперевода запрещены.
+- общий одноразовый label-pass добавляет русский текст только для полностью известных имён и не создаёт popup; polling и `MutationObserver` для автоперевода запрещены.
 
 ### 2.1.1 Названия Folder и Section Blade
 
-- пользовательское название категории показывается по-русски, исходный технический title остаётся рядом маленьким текстом в скобках;
+- исходный English/technical title категории показывается первым, русский перевод остаётся рядом маленьким текстом в скобках;
 - перевод выполняет общий одноразовый `TweakpaneCategoryLocaleRu`, поэтому API-title, storage fold-state, reset и teleport-ссылки не переименовываются;
 - уже русские названия, брендовые имена (`SkyBox`, `CloudField`, `MorphMesh`, `Bloom`) и стандартные короткие термины (`Enable`, `Allow`, `Type`, `Layout`, `Seed`, `Count`, `Size`) остаются без второй подписи;
 - частичный перевод категории запрещён: используется точная фраза или перевод только полностью известного набора слов;
@@ -515,35 +516,36 @@ addConfigSectionBlade({
 
 Этот вариант допустим только при прямом запросе пользователя на такое размещение.
 
-## 6.4 Связанные canonical/mirror группы
+## 6.4 Связанные canonical-проекции и mirror-группы
 
-Связанная секция является одной логической группой с двумя полноценными GUI-проекциями: `canonical` находится у компонента-владельца, `mirror` показывает тот же полный список в `Chunks` или другом рабочем контексте.
+Связанная секция принадлежит одному component owner и строится его публичным builder-методом. По умолчанию builder монтируется один раз в смысловом canonical-контексте. Для spatial/heavy параметров SunFly таким контекстом является `Chunks`; визуальная Folder объекта содержит только ссылку `↗` на нужный tab.
 
 Обязательный контракт:
-- canonical и mirror строятся одним публичным builder-методом владельца, например `addSurfaceLayoutGui(folder)` или `addChunkLayoutGui(folder)`;
+- canonical строится публичным builder-методом владельца, например `addChunkLayoutGui(folder)`;
 - builder содержит полный список секции: inputs, monitors, Info, `D`, Reset, labeled section blades, limits и change handlers;
-- coordinator не повторяет labels, limits, callbacks или отдельные `addInput(...)`: он только создаёт mirror-папку, связывает её и вызывает builder владельца;
-- обе проекции привязываются к одному config object и одному runtime apply/save; отдельный mirror-config запрещён;
+- coordinator не повторяет labels, limits, callbacks или отдельные `addInput(...)`: он создаёт canonical Folder/tab, связывает её и вызывает builder владельца;
+- builder привязывается к config object и runtime apply/save владельца; отдельный coordinator-config запрещён;
 - config object и его вложенные объекты после создания binding-ов не заменяются: normalize/reset изменяют их in-place;
-- mirror называется по имени объекта (`MorphMesh`, `Grass`, `CloudField`), canonical-секция внутри объекта — по ответственности (`Surface Layout`, `Chunk Layout`, `Vectors`);
-- canonical, mirror и внешняя feature-папка получают один accent из общего `*GuiMeta.ts`;
-- ссылки создаются в обе стороны через `linkTweakpaneFolders(...)` с полными цепочками `canonicalAncestors` и `mirrorAncestors`;
+- canonical-секция называется по ответственности (`Surface Layout`, `Grass Layout`, `Tree Layout`), а compact tab — по объекту (`Morph`, `Grass`, `Objects`, `Trees`);
+- canonical и внешняя feature-папка получают один accent из общего `*GuiMeta.ts`;
+- ссылки создаются в обе стороны через `addTweakpaneFolderLink(...)` с полными цепочками ancestors; для tab-link сначала выбирается целевая page;
 - переход раскрывает родителей, открывает целевую папку, прокручивает и подсвечивает её;
-- если другому разделу нужен выбранный набор параметров, этот набор сначала выделяется в canonical-builder владельца и только затем целиком монтируется в mirror;
+- если другому разделу нужен выбранный набор параметров, этот набор сначала выделяется в builder владельца;
 - переносить DOM/`FolderApi` между родителями и поддерживать две ручные версии списка запрещено;
-- после сборки обязательно проверить оба перехода, одинаковый порядок строк, Info/D/Reset/sections и синхронизацию значений между проекциями.
+- после сборки обязательно проверить оба перехода, выбор tab, Info/D/Reset/sections и обычный production rebuild при изменении.
+
+Две полноценные canonical/mirror-проекции допустимы только по явной UI-причине. Тогда обе обязаны вызывать один builder владельца и использовать один config object; отдельный mirror-config по-прежнему запрещён.
 
 Стандартный вызов:
 ```ts
-const mirror = chunksRoot.addFolder({ title: GUI_META.folder, expanded: false });
-linkTweakpaneFolders({
-    canonical: sourceSection,
-    canonicalAncestors: [sourceRoot],
-    mirror,
-    mirrorAncestors: [chunksRoot],
-    accent: GUI_META.accent,
+const layout = page.addFolder({ title: "Tree Layout", expanded: true });
+owner.addChunkLayoutGui(layout);
+addTweakpaneFolderLink({
+    folder: visualFolder,
+    target: layout,
+    targetAncestors: [chunksRoot],
+    beforeReveal: () => { page.selected = true; },
 });
-owner.addSurfaceLayoutGui(mirror);
 ```
 
 ## 7. Что значит “дешёвый debug”

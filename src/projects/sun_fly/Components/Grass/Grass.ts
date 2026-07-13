@@ -57,6 +57,7 @@ import {
 	SUNFLY_QUICK_CONTROL_TARGETS,
 	type SunFlyQuickControlTargetId,
 } from "../QuickControls/SunFlyQuickControlNavigation";
+import { addChunkWindowBandGui } from "../WorldField/ChunkWindowGui";
 
 // Общие исходники шейдера травы: legacy green_mat и camera-tile вариант
 // компилируются из одного текста, различаясь #define CAMERA_TILE.
@@ -165,6 +166,7 @@ export default class Grass extends Group {
 
 	config: GrassConfigRoot = createGrassConfigDefaults();
 	private _guiFolder: FolderApi | null = null;
+	private _guiAncestors: FolderApi[] = [];
 
 	saveConfig() {
 		this._normalizeConfig();
@@ -374,7 +376,7 @@ export default class Grass extends Group {
 	) {
 		this._disposeQuickControlTargets.push(registerSunFlyQuickControlTarget(id, {
 			root: options.gui as unknown as FolderApi,
-			ancestors,
+			ancestors: [...this._guiAncestors, ...ancestors],
 			target,
 		}));
 	}
@@ -439,47 +441,7 @@ export default class Grass extends Group {
 		return this._surfaceLayoutGuiFolder;
 	}
 
-	addSurfaceLayoutGui(folder: FolderApi) {
-		decorateGrassRenderLayoutFolder(folder);
-		addConfigDescriptionList({
-			folder,
-			expanded: false,
-			items: GRASS_CAMERA_TILES_INFO,
-			model: this._cameraTileMonitor,
-			monitors: GRASS_CAMERA_TILES_MONITORS,
-		});
-		addConfigDebugToggle({
-			folder,
-			model: this.config.tree.camera_tiles.debug as unknown as Record<string, any>,
-			key: "enabled",
-			title: "D",
-			tooltip: "Near / Mid / Far visible grass tiles",
-			legend: GRASS_CAMERA_TILES_DEBUG_LEGEND,
-			onChange: () => this.saveConfig(),
-		});
-		addConfigResetButton({
-			folder,
-			target: this.config.tree as unknown as Record<string, any>,
-			getDefaults: () => {
-				const defaults = normalizeGrassConfig(createGrassConfigDefaults()).tree;
-				return {
-					enabled: defaults.enabled,
-					ch_size: defaults.ch_size,
-					ch_size_c: defaults.ch_size_c,
-					camera_tiles: defaults.camera_tiles,
-					border_blend: defaults.border_blend,
-				};
-			},
-			onReset: () => this.applyChunkGuiConfig(),
-			tooltip: "Reset Grass render layout",
-		});
-
-		addLabeledSectionBlade({ folder, title: "Mode", accent: GRASS_GUI.accent });
-		const enabledBinding = folder.addInput(this.config.tree, "enabled", { label: GRASS_GUI.enabled }).on("change", () => this.applyChunkGuiConfig());
-		folder.addInput(this.config.tree.camera_tiles, "experimental_enabled", { label: GRASS_GUI.cameraTilesExperimental }).on("change", () => this.applyChunkGuiConfig());
-		folder.addInput(this.config.tree.camera_tiles, "enabled", { label: GRASS_GUI.cameraTiles }).on("change", () => this.applyChunkGuiConfig());
-		folder.addInput(this.config.tree.camera_tiles, "organic_roots_enabled", { label: GRASS_GUI.organicRoots }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev));
-
+	addDistributionGui(folder: FolderApi) {
 		const densityFolder = folder.addFolder({ title: "Density Map", expanded: false });
 		addConfigEnableToggle({
 			folder: densityFolder,
@@ -518,8 +480,79 @@ export default class Grass extends Group {
 			options: { Off: "off", "Height only": "replace", "Height × Density": "multiply" },
 		}).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev));
 
+		const syncDistribution = () => {
+			const tiles = this.config.tree.camera_tiles;
+			const available = tiles.organic_roots_enabled === true
+				&& (tiles.experimental_enabled === true || tiles.enabled === true);
+			densityBindings.forEach(api => { api.disabled = !available; });
+		};
+		this._renderLayoutGuiSyncers.push(syncDistribution);
+		syncDistribution();
+
+		if (this._guiFolder) {
+			const rootAncestors = [this._guiFolder, folder];
+			const densityAncestors = [...rootAncestors, densityFolder];
+			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensity, densityAncestors, densityBindings[0]);
+			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensityQuality, densityAncestors, densityBindings[1]);
+			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensityCoverage, densityAncestors, densityBindings[3]);
+			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensitySoftness, densityAncestors, densityBindings[4]);
+			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassGroundMask, [...rootAncestors, groundMaskFolder], groundMaskBinding);
+		}
+		return folder;
+	}
+
+	addChunkLayoutGui(folder: FolderApi) {
+		this._surfaceLayoutGuiFolder = folder;
+		decorateGrassRenderLayoutFolder(folder);
+		addConfigDescriptionList({
+			folder,
+			expanded: false,
+			items: GRASS_CAMERA_TILES_INFO,
+			model: this._cameraTileMonitor,
+			monitors: GRASS_CAMERA_TILES_MONITORS,
+		});
+		addConfigDebugToggle({
+			folder,
+			model: this.config.tree.camera_tiles.debug as unknown as Record<string, any>,
+			key: "enabled",
+			title: "D",
+			tooltip: "Near / Mid / Far visible grass tiles",
+			legend: GRASS_CAMERA_TILES_DEBUG_LEGEND,
+			onChange: () => this.saveConfig(),
+		});
+		addConfigResetButton({
+			folder,
+			target: this.config.tree as unknown as Record<string, any>,
+			getDefaults: () => {
+				const defaults = normalizeGrassConfig(createGrassConfigDefaults()).tree;
+				return {
+					ch_size: defaults.ch_size,
+					ch_size_c: defaults.ch_size_c,
+					camera_tiles: {
+						enabled: defaults.camera_tiles.enabled,
+						experimental_enabled: defaults.camera_tiles.experimental_enabled,
+						organic_roots_enabled: defaults.camera_tiles.organic_roots_enabled,
+						mid_ch_size: defaults.camera_tiles.mid_ch_size,
+						near_per_chunk: defaults.camera_tiles.near_per_chunk,
+						mid_per_chunk: defaults.camera_tiles.mid_per_chunk,
+						far_per_chunk: defaults.camera_tiles.far_per_chunk,
+						transition_blend_ch: defaults.camera_tiles.transition_blend_ch,
+						debug: defaults.camera_tiles.debug,
+					},
+					border_blend: defaults.border_blend,
+				};
+			},
+			onReset: () => this.applyChunkGuiConfig(),
+			tooltip: "Reset Grass render layout",
+		});
+
+		addLabeledSectionBlade({ folder, title: "Layout Mode", accent: GRASS_GUI.accent });
+		folder.addInput(this.config.tree.camera_tiles, "experimental_enabled", { label: GRASS_GUI.cameraTilesExperimental }).on("change", () => this.applyChunkGuiConfig());
+		folder.addInput(this.config.tree.camera_tiles, "enabled", { label: GRASS_GUI.cameraTiles }).on("change", () => this.applyChunkGuiConfig());
+		folder.addInput(this.config.tree.camera_tiles, "organic_roots_enabled", { label: GRASS_GUI.organicRoots }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev));
+
 		const fallbackBindings: any[] = [];
-		addLabeledSectionBlade({ folder, title: "Center / Outer fallback", accent: GRASS_GUI.accent });
+		addLabeledSectionBlade({ folder, title: "Legacy Center / Outer", accent: GRASS_GUI.accent });
 		fallbackBindings.push(
 			folder.addInput(this.config.tree, "ch_size", { label: GRASS_GUI.renderWindow, min: 1, max: 31, step: 2 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev, () => this._applyRenderLayoutWindowChange("far"))),
 			folder.addInput(this.config.tree, "ch_size_c", { label: GRASS_GUI.centerWindow, min: 1, max: 31, step: 2 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev, () => this._applyRenderLayoutWindowChange("near"))),
@@ -529,11 +562,28 @@ export default class Grass extends Group {
 		);
 
 		const experimentalBindings: any[] = [];
-		addLabeledSectionBlade({ folder, title: "Near / Mid / Far", accent: GRASS_GUI.accent });
-		experimentalBindings.push(
-			folder.addInput(this.config.tree, "ch_size_c", { label: GRASS_GUI.nearWindow, min: 1, max: 31, step: 2 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev, () => this._applyRenderLayoutWindowChange("near"))),
-			folder.addInput(this.config.tree.camera_tiles, "mid_ch_size", { label: GRASS_GUI.cameraTilesMidWindow, min: 1, max: 31, step: 2 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev, () => this._applyRenderLayoutWindowChange("mid"))),
-			folder.addInput(this.config.tree, "ch_size", { label: GRASS_GUI.farWindow, min: 1, max: 31, step: 2 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev, () => this._applyRenderLayoutWindowChange("far"))),
+		addLabeledSectionBlade({ folder, title: "Window Bands", accent: GRASS_GUI.accent });
+		const intervalGui = addChunkWindowBandGui(folder, [
+			{
+				band: "near", title: "Near", min: 1, max: 31,
+				getOuterWindow: () => this.config.tree.ch_size_c,
+				setOuterWindow: (value) => { this.config.tree.ch_size_c = value; },
+				onChange: (ev) => this._applyHeavyRenderLayoutChange(ev, () => this._applyRenderLayoutWindowChange("near")),
+			},
+			{
+				band: "mid", title: "Mid", min: 1, max: 31,
+				getOuterWindow: () => this.config.tree.camera_tiles.mid_ch_size,
+				setOuterWindow: (value) => { this.config.tree.camera_tiles.mid_ch_size = value; },
+				onChange: (ev) => this._applyHeavyRenderLayoutChange(ev, () => this._applyRenderLayoutWindowChange("mid")),
+			},
+			{
+				band: "far", title: "Far", min: 1, max: 31,
+				getOuterWindow: () => this.config.tree.ch_size,
+				setOuterWindow: (value) => { this.config.tree.ch_size = value; },
+				onChange: (ev) => this._applyHeavyRenderLayoutChange(ev, () => this._applyRenderLayoutWindowChange("far")),
+			},
+		]);
+		experimentalBindings.push(...intervalGui.bindings,
 			folder.addInput(this.config.tree.camera_tiles, "near_per_chunk", { label: GRASS_GUI.nearPerChunk, min: 0, max: GRASS_PER_CHUNK_MAX, step: 1 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
 			folder.addInput(this.config.tree.camera_tiles, "mid_per_chunk", { label: GRASS_GUI.midPerChunk, min: 0, max: GRASS_PER_CHUNK_MAX, step: 1 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
 			folder.addInput(this.config.tree.camera_tiles, "far_per_chunk", { label: GRASS_GUI.farPerChunk, min: 0, max: GRASS_PER_CHUNK_MAX, step: 1 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
@@ -542,37 +592,20 @@ export default class Grass extends Group {
 
 		const syncMode = () => {
 			const experimental = this.config.tree.camera_tiles.experimental_enabled === true;
-			const organic = this.config.tree.camera_tiles.organic_roots_enabled === true;
-			const tiled = experimental || this.config.tree.camera_tiles.enabled === true;
 			fallbackBindings.forEach(api => { api.disabled = experimental; });
 			experimentalBindings.forEach(api => { api.disabled = !experimental; });
-			densityBindings.forEach(api => { api.disabled = !organic || !tiled; });
+			intervalGui.refresh();
 		};
 		this._renderLayoutGuiSyncers.push(syncMode);
 		syncMode();
-		if (folder === this._surfaceLayoutGuiFolder && this._guiFolder) {
-			this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
-			const rootAncestors = [this._guiFolder, folder];
-			const densityAncestors = [...rootAncestors, densityFolder];
-			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassEnabled, rootAncestors, enabledBinding);
-			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensity, densityAncestors, densityBindings[0]);
-			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensityQuality, densityAncestors, densityBindings[1]);
-			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensityCoverage, densityAncestors, densityBindings[3]);
-			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensitySoftness, densityAncestors, densityBindings[4]);
-			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassGroundMask, [...rootAncestors, groundMaskFolder], groundMaskBinding);
-			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassNearWindow, rootAncestors, experimentalBindings[0]);
-			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassMidWindow, rootAncestors, experimentalBindings[1]);
-			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassFarWindow, rootAncestors, experimentalBindings[2]);
-			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassNearPerChunk, rootAncestors, experimentalBindings[3]);
-			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassMidPerChunk, rootAncestors, experimentalBindings[4]);
-			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassFarPerChunk, rootAncestors, experimentalBindings[5]);
-		}
 		return folder;
 	}
 
-	initGUI() {
+	initGUI(parentFolder: FolderApi = options.gui as unknown as FolderApi, ancestors: FolderApi[] = []) {
 		if (this._guiFolder) return this._guiFolder;
-		var gui = this._guiFolder = Grass.guiFolder = options.gui.addFolder({
+		this._guiAncestors = [...ancestors];
+		this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
+		var gui = this._guiFolder = Grass.guiFolder = parentFolder.addFolder({
 			title: GRASS_GUI.folder,
 			expanded: false
 		});
@@ -583,11 +616,13 @@ export default class Grass extends Group {
 			tooltip: "Grass",
 		});
 		addConfigDescriptionList({ folder: gui, expanded: false, items: GRASS_ROOT_INFO });
-		const surfaceLayoutFolder = this._surfaceLayoutGuiFolder = gui.addFolder({
-			title: GRASS_GUI.surfaceLayoutFolder,
+		const grassEnabledBinding = gui.addInput(this.config.tree, "enabled", { label: "enabled" }).on("change", () => this.applyChunkGuiConfig());
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassEnabled, [gui], grassEnabledBinding);
+		const distributionFolder = gui.addFolder({
+			title: "Distribution",
 			expanded: false,
 		});
-		this.addSurfaceLayoutGui(surfaceLayoutFolder);
+		this.addDistributionGui(distributionFolder);
 
 		const bladeRenderFolder = gui.addFolder({
 			title: GRASS_GUI.bladeRenderFolder,

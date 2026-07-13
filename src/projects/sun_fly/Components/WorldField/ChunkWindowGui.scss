@@ -1,0 +1,32 @@
+.sunfly-chunk-window-band {
+  --sunfly-chunk-band-color: #b8c7d9;
+}
+
+.sunfly-chunk-window-band--near {
+  --sunfly-chunk-band-color: #48ff7a;
+}
+
+.sunfly-chunk-window-band--mid {
+  --sunfly-chunk-band-color: #ffcf4a;
+}
+
+.sunfly-chunk-window-band--far {
+  --sunfly-chunk-band-color: #ff5c5c;
+}
+
+.sunfly-chunk-window-band--preload {
+  --sunfly-chunk-band-color: #9a72ff;
+}
+
+.sunfly-chunk-window-band > .tp-lblv_l {
+  box-sizing: border-box;
+  border-left: 2px solid var(--sunfly-chunk-band-color);
+  padding-left: 6px;
+  color: color-mix(in srgb, var(--sunfly-chunk-band-color) 72%, var(--tp-label-foreground-color));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sunfly-chunk-window-band > .tp-lblv_v {
+  width: 112px;
+}

@@ -1,9 +1,17 @@
 # MorphMesh Environment
 
-`MorphMesh > Environment (SeedThree)` — opt-in слой окружения поверх существующего
+`Visual World / World Surface / MorphMesh / Surface Generation & Materials` — opt-in слой окружения поверх существующего
 `WorldField`. Корневой `enable` и все тяжёлые подсистемы выключены по умолчанию,
 поэтому старые пресеты продолжают использовать прежнюю формулу высоты, материал,
 ветер травы, небо и renderer shadow state.
+
+GUI намеренно разделён по ответственности, не по месту хранения config:
+
+- генерация MorphMesh, terrain height, material, texture scale и alpha остаются в `World Surface / MorphMesh`;
+- камни, кусты и ground cover находятся в `Surface Content / Surface Objects`;
+- общий физический scale, wind и sun находятся на уровне `Visual World`;
+- spatial окна MorphMesh и Surface Objects являются каноническими только в `Chunks / Morph` и `Chunks / Objects`;
+- runtime config по-прежнему принадлежит `MorphMesh`; перенос Folder не создаёт межкомпонентных копий состояния.
 
 ## Контракт
 
@@ -21,7 +29,8 @@
   Legacy material или Environment PBR поверх Legacy height либо поверх
   Hybrid/Layered Terrain. Выбор только PBR material не включает terrain,
   scatter, wind и sun; полный стиль по-прежнему включается отдельным master
-  `Environment systems` или готовым preset.
+  environment. Сохранённые preset-конфиги остаются совместимыми, но preset-кнопки
+  убраны из рабочего GUI до отдельного пересмотра художественных вариантов.
 - `Quick Control / GEO` не смешивает display, material и height в одной строке:
   `Display` выбирает Hidden/Wire/Solid, `Material` — Legacy/PBR, `Height layout`
   — Legacy/Hybrid/Layered. Legacy color/roughness/metalness и активные параметры
@@ -77,11 +86,10 @@
 - Настройки сохраняются внутри `morphMesh_config.environment` со
 `schema_version: 5`. Конфиги Grass и CloudField не перезаписываются синхронизацией.
 
-Готовые `Temperate balanced` и `Desert balanced` атомарно включают terrain, PBR
-material, соответствующий biome scatter, wind sync и sun, но оставляют shadow map выключенной. Корневой
-`Environment > enable` также сразу активирует текущий полный стиль без
-дополнительного нажатия Template. `Legacy / all off` одним
-действием возвращает полностью совместимый режим.
+Совместимые config-presets `Temperate balanced`, `Desert balanced` и
+`Legacy / all off` остаются в коде/сохранениях, но в текущем Tweakpane не
+показываются. Корневой environment master сразу применяет текущий полный стиль;
+ручные настройки материала, terrain и Surface Objects считаются основным workflow.
 
 ## Производительность
 

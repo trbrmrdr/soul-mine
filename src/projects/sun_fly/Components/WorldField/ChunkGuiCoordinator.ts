@@ -1,120 +1,152 @@
-import { FolderApi } from "tweakpane";
+import type { FolderApi } from "tweakpane";
 
 import {
+    addTweakpaneFolderLink,
     decorateTweakpaneFolder,
-    linkTweakpaneFolders,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import type Grass from "../Grass/Grass";
 import { GRASS_GUI } from "../Grass/GrassGuiMeta";
 import type { MorphMesh } from "../MorphMesh/MorphMesh";
 import { MORPH_MESH_GUI } from "../MorphMesh/MorphMeshGuiMeta";
-import type { FieldDebugSystem } from "../../Physics/FieldDebugSystem";
-import { FIELD_DEBUG_GUI } from "../../Physics/FieldDebugGuiMeta";
+import type { WorldVisualLab } from "../WorldVisualLab/WorldVisualLab";
 
 export const CHUNK_GUI_COLORS = {
     world: "#c8d8e8",
     morph: MORPH_MESH_GUI.accent,
     grass: GRASS_GUI.accent,
-    fieldDebug: FIELD_DEBUG_GUI.accent,
+    objects: "#b892ff",
+    trees: "#79d78d",
 } as const;
 
 type ChunkGuiInput = {
     folder: FolderApi;
     morphMesh: MorphMesh | null;
     morphFolder: FolderApi | null;
+    morphAncestors?: FolderApi[];
     grass: Grass | null;
     grassFolder: FolderApi | null;
-    fieldDebug: FieldDebugSystem | null;
-    fieldDebugFolder: FolderApi | null;
+    grassAncestors?: FolderApi[];
+    surfaceObjectsFolder?: FolderApi | null;
+    surfaceObjectsAncestors?: FolderApi[];
+    worldVisualLab: WorldVisualLab | null;
+    treesFolder?: FolderApi | null;
+    treesAncestors?: FolderApi[];
 };
 
-function addCanonicalMirror({
+function linkObjectToChunkPage({
     chunksRoot,
-    title,
-    canonical,
-    canonicalAncestors = [],
+    page,
+    layout,
+    objectFolder,
+    objectAncestors = [],
     accent,
-    sectionName,
-    build,
+    objectTitle,
 }: {
     chunksRoot: FolderApi;
-    title: string;
-    canonical: FolderApi | null;
-    canonicalAncestors?: FolderApi[];
+    page: { selected: boolean };
+    layout: FolderApi;
+    objectFolder: FolderApi | null | undefined;
+    objectAncestors?: FolderApi[];
     accent: string;
-    sectionName: string;
-    build: (folder: FolderApi) => void;
+    objectTitle: string;
 }) {
-    if (!canonical) return null;
-
-    canonicalAncestors.forEach((ancestor) => decorateTweakpaneFolder(ancestor, accent));
-    const mirror = chunksRoot.addFolder({ title, expanded: false });
-    linkTweakpaneFolders({
-        canonical,
-        canonicalAncestors,
-        mirror,
-        mirrorAncestors: [chunksRoot],
-        accent,
-        canonicalTooltip: `Open ${title} controls in Chunks`,
-        mirrorTooltip: `Open ${title} / ${sectionName}`,
+    decorateTweakpaneFolder(layout, accent);
+    if (!objectFolder) return;
+    decorateTweakpaneFolder(objectFolder, accent);
+    addTweakpaneFolderLink({
+        folder: objectFolder,
+        target: layout,
+        targetAncestors: [chunksRoot],
+        beforeReveal: () => { page.selected = true; },
+        tooltip: `Open ${objectTitle} chunk layout`,
     });
-    build(mirror);
-    return mirror;
+    addTweakpaneFolderLink({
+        folder: layout,
+        target: objectFolder,
+        targetAncestors: objectAncestors,
+        tooltip: `Open ${objectTitle} visual settings`,
+    });
 }
 
 export function initChunkControlPanel({
     folder,
     morphMesh,
     morphFolder,
+    morphAncestors = [],
     grass,
     grassFolder,
-    fieldDebug,
-    fieldDebugFolder,
+    grassAncestors = [],
+    surfaceObjectsFolder = null,
+    surfaceObjectsAncestors = [],
+    worldVisualLab,
+    treesFolder = null,
+    treesAncestors = [],
 }: ChunkGuiInput) {
     decorateTweakpaneFolder(folder, CHUNK_GUI_COLORS.world);
 
+    const tabs = folder.addTab({
+        pages: [
+            { title: "Morph" },
+            { title: "Grass" },
+            { title: "Objects" },
+            { title: "Trees" },
+        ],
+    });
+    const [morphPage, grassPage, objectsPage, treesPage] = tabs.pages;
+
     if (morphMesh) {
-        const canonical = morphMesh.surfaceLayoutGuiFolder ?? morphFolder;
-        addCanonicalMirror({
+        const layout = morphPage.addFolder({ title: "Surface Layout", expanded: true });
+        morphMesh.addChunkLayoutGui(layout);
+        linkObjectToChunkPage({
             chunksRoot: folder,
-            title: MORPH_MESH_GUI.folder,
-            canonical,
-            canonicalAncestors: canonical === morphMesh.surfaceLayoutGuiFolder && morphFolder
-                ? [morphFolder]
-                : [],
+            page: morphPage,
+            layout,
+            objectFolder: morphFolder,
+            objectAncestors: morphAncestors,
             accent: CHUNK_GUI_COLORS.morph,
-            sectionName: MORPH_MESH_GUI.surfaceFolder,
-            build: (mirror) => morphMesh.addSurfaceLayoutGui(mirror),
+            objectTitle: "MorphMesh",
         });
     }
 
     if (grass) {
-        const canonical = grass.surfaceLayoutGuiFolder ?? grassFolder;
-        addCanonicalMirror({
+        const layout = grassPage.addFolder({ title: "Grass Layout", expanded: true });
+        grass.addChunkLayoutGui(layout);
+        linkObjectToChunkPage({
             chunksRoot: folder,
-            title: GRASS_GUI.folder,
-            canonical,
-            canonicalAncestors: canonical === grass.surfaceLayoutGuiFolder && grassFolder
-                ? [grassFolder]
-                : [],
+            page: grassPage,
+            layout,
+            objectFolder: grassFolder,
+            objectAncestors: grassAncestors,
             accent: CHUNK_GUI_COLORS.grass,
-            sectionName: GRASS_GUI.surfaceLayoutFolder,
-            build: (mirror) => grass.addSurfaceLayoutGui(mirror),
+            objectTitle: "Grass",
         });
     }
 
-    if (fieldDebug) {
-        const canonical = fieldDebug.chunkLayoutGuiFolder ?? fieldDebugFolder;
-        addCanonicalMirror({
+    if (morphMesh) {
+        const layout = objectsPage.addFolder({ title: "Surface Object Layout", expanded: true });
+        morphMesh.addSurfaceObjectChunkLayoutGui(layout);
+        linkObjectToChunkPage({
             chunksRoot: folder,
-            title: FIELD_DEBUG_GUI.folder,
-            canonical,
-            canonicalAncestors: canonical === fieldDebug.chunkLayoutGuiFolder && fieldDebugFolder
-                ? [fieldDebugFolder]
-                : [],
-            accent: CHUNK_GUI_COLORS.fieldDebug,
-            sectionName: FIELD_DEBUG_GUI.chunkLayoutFolder,
-            build: (mirror) => fieldDebug.addChunkLayoutGui(mirror),
+            page: objectsPage,
+            layout,
+            objectFolder: surfaceObjectsFolder,
+            objectAncestors: surfaceObjectsAncestors,
+            accent: CHUNK_GUI_COLORS.objects,
+            objectTitle: "Surface Objects",
+        });
+    }
+
+    if (worldVisualLab) {
+        const layout = treesPage.addFolder({ title: "Tree Layout", expanded: true });
+        worldVisualLab.addTreeChunkLayoutGui(layout, [folder, layout], [treesPage]);
+        linkObjectToChunkPage({
+            chunksRoot: folder,
+            page: treesPage,
+            layout,
+            objectFolder: treesFolder,
+            objectAncestors: treesAncestors,
+            accent: CHUNK_GUI_COLORS.trees,
+            objectTitle: "Trees",
         });
     }
 
