@@ -43,6 +43,27 @@
   overflow-wrap: anywhere;
 }
 
+.tp-category-label-primary {
+  color: var(--soulmine-tp-help-foreground-color, var(--tp-container-foreground-color));
+  font-size: inherit;
+  font-weight: 750;
+  line-height: 1.1;
+}
+
+.tp-category-label-key {
+  margin-left: 4px;
+  color: var(--tp-label-foreground-color);
+  font-size: 8px;
+  font-weight: 500;
+  line-height: 1.1;
+  opacity: 0.64;
+}
+
+.tp-section-blade-title .tp-category-label-primary,
+.tp-section-blade-title .tp-category-label-key {
+  overflow-wrap: anywhere;
+}
+
 .tp-field-help-pointer {
   position: fixed;
   z-index: 100301;
@@ -55,6 +76,11 @@
   pointer-events: none;
 }
 
+.tp-field-help-pointer-flip {
+  clip-path: polygon(0 0, 0 100%, 100% 50%);
+  filter: drop-shadow(1px 1px 1px var(--tp-base-shadow-color));
+}
+
 .tp-field-help-pointer[hidden] {
   display: none !important;
 }
@@ -62,18 +88,42 @@
 .tp-field-help-overlay {
   position: fixed;
   z-index: 100300;
+  display: flex;
+  flex-direction: column;
   box-sizing: border-box;
   min-width: 0;
-  padding: 6px;
-  overflow-x: hidden;
-  overflow-y: auto;
+  padding: 0;
+  overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--tp-label-foreground-color) 24%, transparent);
   border-radius: 5px;
   color: var(--tp-container-foreground-color);
   background: color-mix(in srgb, var(--tp-base-background-color) 96%, transparent);
   box-shadow: 0 10px 30px var(--tp-base-shadow-color);
   backdrop-filter: blur(10px);
+}
+
+.tp-field-help-overlay-body {
+  min-height: 0;
+  padding: 2px 8px 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior: contain;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--tp-label-foreground-color) 45%, transparent) transparent;
+}
+
+.tp-field-help-overlay-body::-webkit-scrollbar {
+  width: 5px;
+}
+
+.tp-field-help-overlay-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.tp-field-help-overlay-body::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tp-label-foreground-color) 45%, transparent);
 }
 
 .tp-field-help-overlay[hidden] {
@@ -81,16 +131,14 @@
 }
 
 .tp-field-help-overlay-header {
-  position: sticky;
-  top: -6px;
-  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
   min-height: 24px;
-  margin: -6px -6px 5px;
-  padding: 4px 5px 4px 7px;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 5px 6px 5px 8px;
   border-bottom: 1px solid color-mix(in srgb, var(--tp-label-foreground-color) 20%, transparent);
   background: var(--tp-base-background-color);
 }
@@ -98,7 +146,7 @@
 .tp-field-help-overlay-title {
   min-width: 0;
   color: var(--soulmine-tp-help-foreground-color, var(--tp-container-foreground-color));
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 800;
   line-height: 1.2;
   overflow-wrap: anywhere;
@@ -129,7 +177,7 @@
 }
 
 .tp-field-help-overlay-row {
-  padding: 5px 3px 6px;
+  padding: 6px 3px 7px;
   border-bottom: 1px solid color-mix(in srgb, var(--tp-label-foreground-color) 14%, transparent);
 }
 
@@ -139,16 +187,16 @@
 
 .tp-field-help-overlay-name {
   color: var(--soulmine-tp-help-foreground-color, var(--tp-container-foreground-color));
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 800;
-  line-height: 1.2;
+  line-height: 1.25;
   overflow-wrap: anywhere;
 }
 
 .tp-field-help-overlay-key {
   margin-left: 4px;
   color: var(--tp-label-foreground-color);
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 500;
   line-height: 1.2;
   opacity: 0.72;
@@ -157,11 +205,27 @@
 
 .tp-field-help-overlay-description {
   margin-top: 3px;
-  color: var(--soulmine-tp-help-foreground-color, var(--tp-monitor-foreground-color));
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 1.3;
+  color: var(--tp-container-foreground-color);
+  font-size: 12px;
+  font-weight: 450;
+  line-height: 1.45;
   pointer-events: none;
   user-select: none;
   overflow-wrap: anywhere;
+}
+
+.tp-field-help-overlay-bullets {
+  margin: 3px 0 0;
+  padding-left: 16px;
+  color: var(--tp-container-foreground-color);
+  font-size: 12px;
+  font-weight: 450;
+  line-height: 1.45;
+  pointer-events: none;
+  user-select: none;
+  overflow-wrap: anywhere;
+}
+
+.tp-field-help-overlay-bullets li {
+  margin: 2px 0;
 }

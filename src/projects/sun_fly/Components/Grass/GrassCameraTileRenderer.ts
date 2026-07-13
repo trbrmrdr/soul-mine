@@ -17,6 +17,7 @@ import {
     Vector3,
 } from "three";
 import { EditsPlaneGeometry } from "../EditsPlaneGeometry";
+import type { WorldField } from "../WorldField/WorldField";
 import type { AnyUniformMap } from "../WorldField/WorldFieldTypes";
 import { keepSpawnByDensity } from "../WorldGeneration/SeamlessSpawnContract";
 import { GrassDensityField } from "./GrassDensityField";
@@ -62,6 +63,8 @@ export type GrassCameraTileUpdateInput = {
     experimentalEnabled: boolean;
     organicRootsEnabled: boolean;
     densityMap: GrassDensityMapLike;
+    groundMaskMode: "off" | "replace" | "multiply";
+    worldField: WorldField;
     densityPeriod: number;
     fieldCenterX: number;
     fieldCenterZ: number;
@@ -245,6 +248,8 @@ export class GrassCameraTileRenderer extends Group {
             input.organicRootsEnabled === true && input.densityMap.enabled ? Math.round(input.densityMap.seed) : "-",
             input.organicRootsEnabled === true && input.densityMap.enabled ? Math.round(Number(input.densityMap.samples_per_chunk) || 4) : "-",
             input.organicRootsEnabled === true && input.densityMap.enabled ? Number(input.densityPeriod).toFixed(3) : "-",
+            input.groundMaskMode,
+            input.groundMaskMode === "off" ? "-" : input.worldField.getGroundHeightMaskKey(),
             Math.max(0, Math.floor(input.nearInstances)),
             Math.max(0, Math.floor(input.midInstances)),
             Math.max(0, Math.floor(input.farInstances)),
@@ -479,13 +484,23 @@ export class GrassCameraTileRenderer extends Group {
 
         for (let index = 0; index < candidateInstances; index++) {
             const root = sampleRoot(index);
-            const density = this._densityField.sample(
-                chunkX * input.tileSize + root.x,
-                chunkZ * input.tileSize + root.z,
+            const fieldX = chunkX * input.tileSize + root.x;
+            const fieldZ = chunkZ * input.tileSize + root.z;
+            const ownDensity = input.groundMaskMode === "replace" ? 1 : this._densityField.sample(
+                fieldX,
+                fieldZ,
                 input.tileSize,
                 input.densityMap,
                 input.densityPeriod,
             );
+            const groundDensity = input.groundMaskMode === "off"
+                ? 1
+                : input.worldField.sampleGroundHeightMaskAtField(fieldX, fieldZ);
+            const density = input.groundMaskMode === "replace"
+                ? groundDensity
+                : input.groundMaskMode === "multiply"
+                    ? ownDensity * groundDensity
+                    : ownDensity;
             if (!keepSpawnByDensity(index, density, tileSeed ^ input.densityMap.seed ^ 0xD3)) continue;
             accepted[index] = 1;
             count++;

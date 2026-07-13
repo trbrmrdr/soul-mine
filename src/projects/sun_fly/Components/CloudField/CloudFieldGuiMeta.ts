@@ -45,6 +45,9 @@ export const CLOUD_FIELD_GUI = {
 } as const;
 
 export const CLOUD_FIELD_RENDER_BUDGET_INFO: ConfigDescriptionItem[] = [
+    { name: "far distance", label: "Дальность облаков", desc: "Максимальная длина cloud raymarch от активной камеры.", showInInfo: false },
+    { name: "shadow / LOD distance", label: "Дальность Shadow / LOD", desc: "Номинальная дистанция перехода плотности и shadow-detail.", showInInfo: false },
+    { name: "legacy CPU map", label: "Legacy CPU Map", desc: "Включает старую CPU density-map только для сравнения.", showInInfo: false },
     {
         name: "screen pass",
         desc: "Включает основной cloud-only composer pass. При выключении тучи не маршируются, а исходная сцена и background остаются без изменений.",
@@ -74,6 +77,9 @@ export const CLOUD_FIELD_RENDER_BUDGET_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const CLOUD_FIELD_STATE_INFO: ConfigDescriptionItem[] = [
+    { name: "experimental", label: "Экспериментальное поле", desc: "Включает отдельный GPU State Field и experimental material.", showInInfo: false },
+    { name: "update rate", label: "Частота обновления", desc: "Частота advection/refill State Field, не частота рендера неба.", showInInfo: false },
+    { name: "refill", label: "Восстановление поля", desc: "Скорость возврата rolling state к детерминированному базовому полю.", showInInfo: false },
     {
         name: "experimental",
         desc: "Включает отдельный GPU State Field и отдельный cloud material. При выключении state render targets и experimental material освобождаются, а CloudField полностью возвращается к стабильному screen-pass.",
@@ -101,9 +107,13 @@ export const CLOUD_FIELD_STATE_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const CLOUD_FIELD_SKY_TIME_INFO: ConfigDescriptionItem[] = [
+    { name: "effective hour", label: "Расчётный час", desc: "Monitor фактического времени, используемого timeline.", fieldHelp: false, showInInfo: false },
+    { name: "sun elevation", label: "Высота солнца", desc: "Monitor текущего угла солнца над горизонтом.", fieldHelp: false, showInInfo: false },
+    { name: "day factor", label: "Коэффициент дня", desc: "Monitor итогового веса дневного состояния.", fieldHelp: false, showInInfo: false },
+    { name: "night factor", label: "Коэффициент ночи", desc: "Monitor итогового веса ночного состояния.", fieldHelp: false, showInInfo: false },
     {
         name: "test day / transition / night",
-        desc: "Три быстрых состояния включают experimental sky и выставляют manual mix 0 / 0.5 / 1. При активном владельце SkyBox test night включает фон и сияние, но не возвращает legacy Cloud stars.",
+        desc: "Три тестовых состояния включают experimental sky, останавливают timeline и выставляют manual mix 0 / 0.5 / 1. Повторное включение play автоматически возвращает источник transition в timeline и запускает цикл.",
     },
     {
         name: "experimental sky / timeline enabled",
@@ -124,6 +134,13 @@ export const CLOUD_FIELD_SKY_TIME_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const CLOUD_FIELD_SKY_PATH_INFO: ConfigDescriptionItem[] = [
+    { name: "sunrise hour", label: "Время восхода", desc: "Час пересечения солнцем горизонта утром.", showInInfo: false },
+    { name: "sunset hour", label: "Время заката", desc: "Час пересечения солнцем горизонта вечером.", showInInfo: false },
+    { name: "sunrise azim", label: "Азимут восхода", desc: "Горизонтальное направление восхода солнца.", showInInfo: false },
+    { name: "sunset azim", label: "Азимут заката", desc: "Горизонтальное направление заката солнца.", showInInfo: false },
+    { name: "zenith max", label: "Максимальная высота солнца", desc: "Верхняя точка солнечной дуги над горизонтом.", showInInfo: false },
+    { name: "apex azimuth", label: "Азимут верхней точки", desc: "Горизонтальное направление верхней точки солнечной дуги.", showInInfo: false },
+    { name: "twilight width", label: "Ширина сумерек", desc: "Диапазон мягкого перехода между дневным и ночным состоянием.", showInInfo: false },
     {
         name: "sunrise / sunset hour",
         desc: "Задают моменты пересечения горизонта. Между ними elevation = sin(day_t × PI) × zenith_max, поэтому подъём и закат остаются плавными при любой длине дня.",
@@ -165,6 +182,11 @@ export const CLOUD_FIELD_SKY_DAY_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const CLOUD_FIELD_SKY_NIGHT_INFO: ConfigDescriptionItem[] = [
+    { name: "night horizon", label: "Ночной горизонт", desc: "Цвет нижней части ночного градиента.", showInInfo: false },
+    { name: "Cloud stars (legacy)", label: "Cloud Stars (Legacy)", desc: "Старый fallback звёзд, используемый только без активного SkyBox owner.", showInInfo: false },
+    { name: "star intensity", label: "Яркость звёзд", desc: "Энергия legacy Cloud stars.", showInInfo: false },
+    { name: "star density", label: "Плотность звёзд", desc: "Количество legacy Cloud stars в grid-поле.", showInInfo: false },
+    { name: "star scale", label: "Размер звёзд", desc: "Масштаб legacy Cloud stars.", showInInfo: false },
     {
         name: "night zenith / horizon",
         desc: "Отдельная ночная палитра смешивается с дневной через day_night_mix или timeline night_factor и не изменяет параметры самих облаков.",
@@ -366,6 +388,9 @@ export const CLOUD_FIELD_SHAPE_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const CLOUD_FIELD_LIGHT_INFO: ConfigDescriptionItem[] = [
+    { name: "sun_flare", label: "Солнечный flare", desc: "Художественная энергия солнечной вспышки в volume shading.", showInInfo: false },
+    { name: "shadow_color", label: "Цвет тени", desc: "sRGB-цвет затенённой части облаков.", showInInfo: false },
+    { name: "cloud_color", label: "Цвет облаков", desc: "Основной sRGB-цвет освещённого cloud volume.", showInInfo: false },
     {
         name: "mood / light / shadow",
         desc: "Mood меняет исходное художественное состояние, light усиливает прямое освещение, shadow регулирует вклад дополнительного density-сэмпла по направлению солнца.",

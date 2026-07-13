@@ -1,0 +1,275 @@
+import {
+    applyCornFlightPalettePreset,
+    applyCornFlightPlanetGeneratorPreset,
+    createCornFlightDefaults,
+    type CornFlightConfig,
+} from "../../CornFlightConfig";
+
+export type FlightCorridorLabState =
+    | "planetCruise"
+    | "planetAim"
+    | "takeoff"
+    | "spaceCruise"
+    | "spaceAim"
+    | "capture"
+    | "miss";
+
+export type FlightCorridorCameraProfileConfig = {
+    distance: number;
+    height: number;
+    lateral: number;
+    lookAhead: number;
+    fov: number;
+    damping: number;
+};
+
+export type FlightCorridorLabConfig = {
+    editor: {
+        timeScale: number;
+        smokeOpacity: number;
+        smokeDepth: number;
+        smokeSpeed: number;
+    };
+    planet: {
+        speed: number;
+        minSpeed: number;
+        maxSpeed: number;
+        acceleration: number;
+        braking: number;
+        altitude: number;
+        minAltitude: number;
+        maxAltitude: number;
+        altitudeSpeed: number;
+        altitudeResponse: number;
+        turnRate: number;
+        turnResponse: number;
+        previewDistance: number;
+        longitudeSegments: number;
+        latitudeSegments: number;
+    };
+    aim: {
+        slowTimeScale: number;
+        boostChargeRate: number;
+        boostMin: number;
+        boostMax: number;
+        steering: number;
+        routeDistance: number;
+        routeSamples: number;
+    };
+    space: {
+        speed: number;
+        radiusX: number;
+        radiusY: number;
+        impulse: number;
+        response: number;
+        macroSteering: number;
+        captureRadius: number;
+        captureAssist: number;
+    };
+    camera: {
+        surface: FlightCorridorCameraProfileConfig;
+        planetAim: FlightCorridorCameraProfileConfig;
+        spaceChase: FlightCorridorCameraProfileConfig;
+        spaceAim: FlightCorridorCameraProfileConfig;
+        capture: FlightCorridorCameraProfileConfig;
+    };
+    cameraSafety: {
+        occlusionMargin: number;
+        sideHysteresis: number;
+    };
+    debug: {
+        surfaceGrid: boolean;
+        surfaceCamera: boolean;
+        planetAimCamera: boolean;
+        spaceAimCamera: boolean;
+        spaceCorridor: boolean;
+        spaceCamera: boolean;
+        captureCamera: boolean;
+        motion: boolean;
+        occlusion: boolean;
+    };
+};
+
+export const FLIGHT_CORRIDOR_LAB_CONFIG_KEY = "flight_corridor_lab_config_v2";
+export const FLIGHT_CORRIDOR_LAB_SEED_KEY = "flight_corridor_lab_seed_version";
+export const FLIGHT_CORRIDOR_LAB_SEED_VERSION = "night-neon-editor-v2";
+
+export function createFlightCorridorPlanetaryDefaults(): CornFlightConfig {
+    const config = createCornFlightDefaults();
+    applyCornFlightPalettePreset(config, "neon");
+    applyCornFlightPlanetGeneratorPreset(config, "night");
+    config.planets.currentPreset = "night";
+    config.planets.nextPreset = "night";
+    config.planets.currentRadius = 620;
+    config.planets.nextRadius = 470;
+    config.planets.currentSeed = 314159;
+    config.planets.nextSeed = 271828;
+    config.planets.autoGenerateNext = false;
+    config.planets.rotationSpeed = 0.075;
+    config.planets.waterRotationSpeed = 0.11;
+    config.airplane.scale = 0.42;
+    config.gameplay.energyDrain = 0;
+    config.scene.fogNear = 180;
+    config.scene.fogFar = 5200;
+    config.scene.exposure = 1.12;
+    return config;
+}
+
+const cameraProfile = (
+    distance: number,
+    height: number,
+    lateral: number,
+    lookAhead: number,
+    fov: number,
+    damping: number,
+): FlightCorridorCameraProfileConfig => ({ distance, height, lateral, lookAhead, fov, damping });
+
+export function createFlightCorridorLabDefaults(): FlightCorridorLabConfig {
+    return {
+        editor: {
+            timeScale: 1,
+            smokeOpacity: 0.34,
+            smokeDepth: 1450,
+            smokeSpeed: 0.018,
+        },
+        planet: {
+            speed: 180,
+            minSpeed: 65,
+            maxSpeed: 430,
+            acceleration: 2.8,
+            braking: 3.6,
+            altitude: 48,
+            minAltitude: 18,
+            maxAltitude: 230,
+            altitudeSpeed: 105,
+            altitudeResponse: 5.2,
+            turnRate: 1.15,
+            turnResponse: 5.4,
+            previewDistance: 1150,
+            longitudeSegments: 16,
+            latitudeSegments: 8,
+        },
+        aim: {
+            slowTimeScale: 0.18,
+            boostChargeRate: 0.42,
+            boostMin: 0.35,
+            boostMax: 1,
+            steering: 0.72,
+            routeDistance: 2300,
+            routeSamples: 128,
+        },
+        space: {
+            speed: 520,
+            radiusX: 190,
+            radiusY: 135,
+            impulse: 2.1,
+            response: 6.4,
+            macroSteering: 0.22,
+            captureRadius: 260,
+            captureAssist: 0.7,
+        },
+        camera: {
+            surface: cameraProfile(360, 135, 155, 125, 58, 5.6),
+            planetAim: cameraProfile(1480, 460, 0, 80, 63, 3.8),
+            spaceChase: cameraProfile(470, 135, 145, 190, 58, 5.2),
+            spaceAim: cameraProfile(1520, 430, 0, 100, 64, 3.6),
+            capture: cameraProfile(410, 145, 125, 120, 58, 4.6),
+        },
+        cameraSafety: {
+            occlusionMargin: 95,
+            sideHysteresis: 0.18,
+        },
+        debug: {
+            surfaceGrid: true,
+            surfaceCamera: true,
+            planetAimCamera: true,
+            spaceAimCamera: true,
+            spaceCorridor: true,
+            spaceCamera: true,
+            captureCamera: true,
+            motion: true,
+            occlusion: false,
+        },
+    };
+}
+
+const finite = (value: unknown, fallback: number, min: number, max: number) => {
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
+};
+
+export function normalizeFlightCorridorLabConfig(source: unknown): FlightCorridorLabConfig {
+    const defaults = createFlightCorridorLabDefaults();
+    const config = source && typeof source === "object"
+        ? source as FlightCorridorLabConfig
+        : defaults;
+    const group = <K extends keyof FlightCorridorLabConfig>(key: K) => {
+        const value = config[key];
+        if (!value || typeof value !== "object") (config as any)[key] = { ...defaults[key] };
+        Object.keys(defaults[key]).forEach((field) => {
+            if ((config[key] as any)[field] === undefined) (config[key] as any)[field] = (defaults[key] as any)[field];
+        });
+        return config[key] as any;
+    };
+    const editor = group("editor");
+    editor.timeScale = finite(editor.timeScale, defaults.editor.timeScale, 0, 3);
+    editor.smokeOpacity = finite(editor.smokeOpacity, defaults.editor.smokeOpacity, 0, 1);
+    editor.smokeDepth = finite(editor.smokeDepth, defaults.editor.smokeDepth, 100, 8000);
+    editor.smokeSpeed = finite(editor.smokeSpeed, defaults.editor.smokeSpeed, -1, 1);
+    const planet = group("planet");
+    planet.speed = finite(planet.speed, defaults.planet.speed, 10, 1500);
+    planet.minSpeed = finite(planet.minSpeed, defaults.planet.minSpeed, 0, planet.speed);
+    planet.maxSpeed = finite(planet.maxSpeed, defaults.planet.maxSpeed, planet.speed, 2500);
+    planet.acceleration = finite(planet.acceleration, defaults.planet.acceleration, 0.01, 30);
+    planet.braking = finite(planet.braking, defaults.planet.braking, 0.01, 30);
+    planet.minAltitude = finite(planet.minAltitude, defaults.planet.minAltitude, 0, 1000);
+    planet.maxAltitude = finite(planet.maxAltitude, defaults.planet.maxAltitude, planet.minAltitude, 2000);
+    planet.altitude = finite(planet.altitude, defaults.planet.altitude, planet.minAltitude, planet.maxAltitude);
+    planet.altitudeSpeed = finite(planet.altitudeSpeed, defaults.planet.altitudeSpeed, 1, 1000);
+    planet.altitudeResponse = finite(planet.altitudeResponse, defaults.planet.altitudeResponse, 0.1, 30);
+    planet.turnRate = finite(planet.turnRate, defaults.planet.turnRate, 0.01, 6);
+    planet.turnResponse = finite(planet.turnResponse, defaults.planet.turnResponse, 0.1, 30);
+    planet.previewDistance = finite(planet.previewDistance, defaults.planet.previewDistance, 100, 6000);
+    planet.longitudeSegments = Math.round(finite(planet.longitudeSegments, defaults.planet.longitudeSegments, 4, 24));
+    planet.latitudeSegments = Math.round(finite(planet.latitudeSegments, defaults.planet.latitudeSegments, 2, 16));
+    const aim = group("aim");
+    aim.slowTimeScale = finite(aim.slowTimeScale, defaults.aim.slowTimeScale, 0.01, 1);
+    aim.boostChargeRate = finite(aim.boostChargeRate, defaults.aim.boostChargeRate, 0.01, 4);
+    aim.boostMin = finite(aim.boostMin, defaults.aim.boostMin, 0, 1);
+    aim.boostMax = finite(aim.boostMax, defaults.aim.boostMax, aim.boostMin, 2);
+    aim.steering = finite(aim.steering, defaults.aim.steering, 0.01, 3);
+    aim.routeDistance = finite(aim.routeDistance, defaults.aim.routeDistance, 200, 10000);
+    aim.routeSamples = Math.round(finite(aim.routeSamples, defaults.aim.routeSamples, 24, 256));
+    const space = group("space");
+    space.speed = finite(space.speed, defaults.space.speed, 20, 3000);
+    space.radiusX = finite(space.radiusX, defaults.space.radiusX, 10, 1200);
+    space.radiusY = finite(space.radiusY, defaults.space.radiusY, 10, 1200);
+    space.impulse = finite(space.impulse, defaults.space.impulse, 0.01, 10);
+    space.response = finite(space.response, defaults.space.response, 0.1, 30);
+    space.macroSteering = finite(space.macroSteering, defaults.space.macroSteering, 0, 2);
+    space.captureRadius = finite(space.captureRadius, defaults.space.captureRadius, 20, 1500);
+    space.captureAssist = finite(space.captureAssist, defaults.space.captureAssist, 0, 1);
+    const camera = group("camera");
+    const normalizeProfile = (key: keyof Pick<typeof camera, "surface" | "planetAim" | "spaceChase" | "spaceAim" | "capture">) => {
+        if (!camera[key] || typeof camera[key] !== "object") camera[key] = { ...defaults.camera[key] };
+        const profile = camera[key];
+        const profileDefaults = defaults.camera[key];
+        profile.distance = finite(profile.distance, profileDefaults.distance, 20, 6000);
+        profile.height = finite(profile.height, profileDefaults.height, -1000, 3000);
+        profile.lateral = finite(profile.lateral, profileDefaults.lateral, -3000, 3000);
+        profile.lookAhead = finite(profile.lookAhead, profileDefaults.lookAhead, -1000, 2000);
+        profile.fov = finite(profile.fov, profileDefaults.fov, 25, 110);
+        profile.damping = finite(profile.damping, profileDefaults.damping, 0.1, 30);
+    };
+    normalizeProfile("surface");
+    normalizeProfile("planetAim");
+    normalizeProfile("spaceChase");
+    normalizeProfile("spaceAim");
+    normalizeProfile("capture");
+    const cameraSafety = group("cameraSafety");
+    cameraSafety.occlusionMargin = finite(cameraSafety.occlusionMargin, defaults.cameraSafety.occlusionMargin, 0, 800);
+    cameraSafety.sideHysteresis = finite(cameraSafety.sideHysteresis, defaults.cameraSafety.sideHysteresis, 0, 1);
+    const debug = group("debug");
+    Object.keys(defaults.debug).forEach((key) => { debug[key] = debug[key] === true; });
+    return config;
+}

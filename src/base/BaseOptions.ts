@@ -109,6 +109,7 @@ export default class BaseOptions {
     }
 
     static ambLight = {
+        enabled: true,
         color: '#ffffff',
         intensity: 0.4
     }

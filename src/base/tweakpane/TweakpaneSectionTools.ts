@@ -263,6 +263,9 @@ export function addConfigSectionBlade({
             ...info,
             attachToFolderHeader: false,
             lazyMonitors: true,
+            // Popup описаний принадлежит только полям этой секции, а не всей Folder.
+            fieldHelpScopeEl: rootEl ?? null,
+            fieldHelpTitle: `Описание: ${title}`,
         })
         : null;
     const infoRootEl = infoFolder?.element instanceof HTMLElement

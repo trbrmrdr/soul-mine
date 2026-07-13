@@ -2,7 +2,7 @@ import { Vector2 } from "three";
 import { heightValueStatic } from "../MorphMesh/heightField";
 import type { MorphMeshTerrainHeightConfig } from "../MorphMesh/MorphMeshEnvironmentConfig";
 import { WorldFieldChunk } from "./WorldFieldChunk";
-import { windowModeToSize } from "../../config";
+import { normalizeWorldDataWindowSize } from "../../config";
 
 
 export interface WorldChunkConfig {
@@ -24,7 +24,7 @@ export class WorldFieldGenerator {
     private _revision = 0;
 
     getWindowLayout(centerField: Vector2, config: WorldChunkConfig) {
-        const windowSize = windowModeToSize(config.ch_size);
+        const windowSize = normalizeWorldDataWindowSize(config.ch_size);
         const radius = Math.floor(windowSize * 0.5);
         const centerChunkX = this.getChunkIndex(centerField.x, config.chunkSize);
         const centerChunkZ = this.getChunkIndex(centerField.y, config.chunkSize);

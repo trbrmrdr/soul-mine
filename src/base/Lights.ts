@@ -14,7 +14,7 @@ import S from "../helper/S_Cookies";
 import { Keyboard } from "./Keyboard";
 import BaseOptions from "./BaseOptions";
 import { AppParam } from "./BaseApp";
-import { addConfigEnableToggle, addConfigResetButton } from "./tweakpane/TweakpaneTools";
+import { addConfigEnableBinding, addConfigEnableToggle, addConfigResetButton } from "./tweakpane/TweakpaneTools";
 
 
 
@@ -221,8 +221,9 @@ class Lights {
         //@ts-ignore
         this.options = options;
 
-
+        this.options.ambLight.enabled = this.options.ambLight.enabled !== false;
         this.ambLight = new THREE.AmbientLight(this.options.ambLight.color, this.options.ambLight.intensity);
+        this.ambLight.visible = this.options.ambLight.enabled;
         this.group.add(this.ambLight);
 
         // this.directionalLight = new THREE.DirectionalLight(0xffffff, 1)
@@ -241,6 +242,17 @@ class Lights {
 
     isEnabled() {
         return this.lights.some((light) => light.param.enabled);
+    }
+
+    isAmbientEnabled() {
+        return this.ambLight?.visible === true;
+    }
+
+    setAmbientEnabled(enabled: boolean) {
+        this.options.ambLight.enabled = enabled;
+        if (this.ambLight) this.ambLight.visible = enabled;
+        this.options.Set('ambLight', this.options.ambLight);
+        (this.ambLightFolder as any)?.refresh?.();
     }
 
     getEnableState(): "off" | "mixed" | "on" {
@@ -264,24 +276,35 @@ class Lights {
     }
 
     dirLightFolder: FolderApi
+    ambLightFolder: FolderApi
 
     initGUI(gui: Pane) {
         //_#####________
         if (this.ambLight != null) {
 
-            const ambLightFolder = gui.addFolder({ title: "AmbLight", expanded: false });
+            const ambLightFolder = this.ambLightFolder = gui.addFolder({ title: "AmbLight", expanded: false });
             const updateLight = (ev) => {
+                this.options.ambLight.enabled = this.options.ambLight.enabled !== false;
                 this.ambLight.color.set(new Color(this.options.ambLight.color));
                 this.ambLight.intensity = this.options.ambLight.intensity;
+                this.ambLight.visible = this.options.ambLight.enabled;
 
                 this.options.Set('ambLight', this.options.ambLight);
             }
             addConfigResetButton({
                 folder: ambLightFolder,
                 target: this.options.ambLight as Record<string, any>,
-                getDefaults: () => ({ color: '#ffffff', intensity: 0.4 }),
+                getDefaults: () => ({ enabled: true, color: '#ffffff', intensity: 0.4 }),
                 onReset: () => updateLight(null),
                 tooltip: "Reset ambient light",
+            });
+            ambLightFolder.addInput(this.options.ambLight, "enabled").on('change', updateLight)
+            addConfigEnableBinding({
+                folder: ambLightFolder,
+                model: this.options.ambLight,
+                key: "enabled",
+                onChange: () => updateLight(null),
+                tooltip: "Ambient light",
             });
             ambLightFolder.addInput(this.options.ambLight, "color").on('change', updateLight)
             ambLightFolder.addInput(this.options.ambLight, "intensity").on('change', updateLight)

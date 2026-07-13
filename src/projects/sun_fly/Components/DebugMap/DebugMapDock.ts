@@ -1,27 +1,41 @@
 import { Camera, DataTexture, Vector2, Vector3 } from "three";
 import type { FolderApi } from "tweakpane";
 
-import { addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import { windowModeToSize } from "../../config";
 import options from "../../options";
 import type { CloudField } from "../CloudField/CloudField";
 import type Grass from "../Grass/Grass";
 import type { MorphMesh } from "../MorphMesh/MorphMesh";
 import type { WorldField } from "../WorldField/WorldField";
+import type { WorldVisualLab } from "../WorldVisualLab/WorldVisualLab";
+import {
+    WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_COLORS,
+    WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS,
+} from "../WorldVisualLab/WorldVisualLabDebugColors";
+import {
+    registerSunFlyQuickControlTarget,
+    SUNFLY_QUICK_CONTROL_TARGETS,
+    type SunFlyQuickControlTargetId,
+} from "../QuickControls/SunFlyQuickControlNavigation";
+import { DEBUG_MAP_DOCK_INFO } from "./DebugMapDockGuiMeta";
 
 const CONFIG_KEY = "debug_map_dock_config_v1";
 const STYLE_ID = "sun-fly-debug-map-dock-style";
 
-type DebugMapDockMode = "stack" | "tabs";
+export type DebugMapDockMode = "stack" | "tabs" | "overlay";
+export type DebugMapDockActive = "world" | "cloud" | "camera";
 
 export type DebugMapDockConfig = {
     enabled: boolean;
     mode: DebugMapDockMode;
-    active: "world" | "cloud" | "camera";
+    active: DebugMapDockActive;
     world_enabled: boolean;
+    ground_mask_enabled: boolean;
     grass_enabled: boolean;
     camera_enabled: boolean;
     size: number;
+    overlay_opacity: number;
     legend: boolean;
     update_hz: number;
 };
@@ -34,9 +48,11 @@ function defaults(): DebugMapDockConfig {
         mode: "stack",
         active: "world",
         world_enabled: true,
+        ground_mask_enabled: false,
         grass_enabled: false,
         camera_enabled: true,
         size: 184,
+        overlay_opacity: 0.58,
         legend: false,
         update_hz: 5,
     };
@@ -46,12 +62,14 @@ function normalize(raw: Partial<DebugMapDockConfig> | null | undefined): DebugMa
     const base = defaults();
     return {
         enabled: raw?.enabled !== false,
-        mode: raw?.mode === "tabs" ? "tabs" : "stack",
+        mode: raw?.mode === "tabs" || raw?.mode === "overlay" ? raw.mode : "stack",
         active: raw?.active === "cloud" || raw?.active === "camera" ? raw.active : "world",
         world_enabled: raw?.world_enabled !== false,
+        ground_mask_enabled: raw?.ground_mask_enabled === true,
         grass_enabled: raw?.grass_enabled === true,
         camera_enabled: raw?.camera_enabled !== false,
         size: Math.max(112, Math.min(320, Math.round(Number(raw?.size) || base.size))),
+        overlay_opacity: Math.max(0.05, Math.min(1, Number(raw?.overlay_opacity) || base.overlay_opacity)),
         legend: raw?.legend === true,
         update_hz: Math.max(1, Math.min(20, Number(raw?.update_hz) || base.update_hz)),
     };
@@ -67,6 +85,12 @@ function ensureStyle() {
 .sun-fly-debug-map-tabs button { border:1px solid rgba(180,205,235,.38); background:rgba(5,10,18,.72); color:inherit; padding:3px 7px; cursor:pointer; opacity:.68; }
 .sun-fly-debug-map-tabs button.is-active { opacity:1; border-color:#7fd8ff; background:rgba(12,34,50,.9); }
 .sun-fly-debug-map-stack { display:flex; flex-direction:column-reverse; gap:7px; }
+.sun-fly-debug-map-stack.is-overlay { position:relative; display:block; }
+.sun-fly-debug-map-stack.is-overlay .sun-fly-debug-map-panel { position:absolute; inset:0 auto auto 0; }
+.sun-fly-debug-map-stack.is-overlay .sun-fly-debug-map-header { display:none; }
+.sun-fly-debug-map-stack.is-overlay .sun-fly-debug-map-panel[data-map-id="world"] { z-index:2; }
+.sun-fly-debug-map-stack.is-overlay .sun-fly-debug-map-panel[data-map-id="cloud"],
+.sun-fly-debug-map-stack.is-overlay .sun-fly-debug-map-panel[data-map-id="camera"] { z-index:1; }
 .sun-fly-debug-map-panel { pointer-events:none; }
 .sun-fly-debug-map-header { display:flex; justify-content:space-between; align-items:center; min-height:18px; padding:0 5px; border:1px solid rgba(180,205,235,.34); border-bottom:0; background:rgba(5,10,18,.8); pointer-events:auto; cursor:pointer; }
 .sun-fly-debug-map-body { position:relative; box-sizing:border-box; border:1px solid rgba(180,205,235,.42); background:rgba(3,8,15,.12); overflow:hidden; }
@@ -82,6 +106,8 @@ export class DebugMapDock {
     private _tabs: HTMLDivElement | null = null;
     private _stack: HTMLDivElement | null = null;
     private _worldPanel: HTMLDivElement | null = null;
+    private _worldHeader: HTMLDivElement | null = null;
+    private _worldTab: HTMLButtonElement | null = null;
     private _worldBody: HTMLDivElement | null = null;
     private _worldCanvas: HTMLCanvasElement | null = null;
     private _worldCtx: CanvasRenderingContext2D | null = null;
@@ -92,9 +118,12 @@ export class DebugMapDock {
     private _cameraBody: HTMLDivElement | null = null;
     private _legend: HTMLDivElement | null = null;
     private _folder: FolderApi | null = null;
+    private readonly _quickControlTargetDisposers: Array<() => void> = [];
     private _drawCooldown = 0;
     private _cloudAvailable = false;
     private _cameraAvailable = false;
+    private _treeOverlayAvailable = false;
+    private _worldLayerLabel = "";
     private readonly _heroField = new Vector2();
     private readonly _cameraField = new Vector2();
     private readonly _mapCenterField = new Vector2();
@@ -124,13 +153,15 @@ export class DebugMapDock {
 
         const world = this._createPanel("world", "World / Morph / Grass", true);
         this._worldPanel = world.panel;
+        this._worldHeader = world.header;
+        this._worldTab = world.tab;
         this._worldBody = world.body;
         this._worldCanvas = document.createElement("canvas");
         this._worldCtx = this._worldCanvas.getContext("2d");
         world.body.appendChild(this._worldCanvas);
         const legend = document.createElement("div");
         legend.className = "sun-fly-debug-map-legend";
-        legend.textContent = "N near  M mid  F far\nG grass density  P scatter preload\nH hero  C camera\nS sun   W wind";
+        legend.textContent = "N near  M mid  F far  P preload\nA ground alpha  G grass density\nTD tree density: dark 0 → green 1\nTL tree load zones / candidates\nH hero  C camera\nS sun   W wind";
         world.body.appendChild(legend);
         this._legend = legend;
 
@@ -170,7 +201,7 @@ export class DebugMapDock {
             this._syncLayout();
         });
         this._tabs!.appendChild(tab);
-        return { panel, body };
+        return { panel, header, body, tab };
     }
 
     initGUI(cloudField: CloudField | null) {
@@ -184,33 +215,58 @@ export class DebugMapDock {
             tooltip: "Reset debug map dock",
         });
         const onChange = () => { this._save(); this._syncLayout(); };
-        folder.addInput(this.config, "enabled", { label: "dock enabled" }).on("change", onChange);
+        const enabledBinding = folder.addInput(this.config, "enabled", { label: "dock enabled" }).on("change", onChange);
         addConfigEnableBinding({ folder, model: this.config as unknown as Record<string, any>, key: "enabled", onChange, tooltip: "Debug map dock" });
-        folder.addInput(this.config, "mode", { label: "layout", options: { Stack: "stack", Tabs: "tabs" } }).on("change", onChange);
-        folder.addInput(this.config, "world_enabled", { label: "World / Morph" }).on("change", onChange);
-        folder.addInput(this.config, "grass_enabled", { label: "Grass density" }).on("change", onChange);
-        folder.addInput(this.config, "camera_enabled", { label: "Hero camera panel" }).on("change", onChange);
+        const modeBinding = folder.addInput(this.config, "mode", { label: "layout", options: { Stack: "stack", Tabs: "tabs", Overlay: "overlay" } }).on("change", onChange);
+        const activeBinding = folder.addInput(this.config, "active", { label: "GPU / base", options: { World: "world", Cloud: "cloud", Hero: "camera" } }).on("change", onChange);
+        const worldBinding = folder.addInput(this.config, "world_enabled", { label: "World / Morph" }).on("change", onChange);
+        folder.addInput(this.config, "ground_mask_enabled", { label: "Ground Height Mask" }).on("change", onChange);
+        const grassBinding = folder.addInput(this.config, "grass_enabled", { label: "Grass density" }).on("change", onChange);
+        const cameraBinding = folder.addInput(this.config, "camera_enabled", { label: "Hero camera panel" }).on("change", onChange);
+        let cloudBinding: { element: HTMLElement } | null = null;
         if (cloudField) {
-            folder.addInput(cloudField.config.state_field, "debug_map_enabled", { label: "Cloud state" }).on("change", () => {
+            cloudBinding = folder.addInput(cloudField.config.state_field, "debug_map_enabled", { label: "Cloud state" }).on("change", () => {
                 if (cloudField.config.state_field.debug_map_enabled) cloudField.config.state_field.enabled = true;
                 cloudField.saveConfig();
                 this._syncLayout();
             });
         }
-        folder.addInput(this.config, "size", { label: "map size", min: 112, max: 320, step: 1 }).on("change", onChange);
+        const sizeBinding = folder.addInput(this.config, "size", { label: "map size", min: 112, max: 320, step: 1 }).on("change", onChange);
+        const opacityBinding = folder.addInput(this.config, "overlay_opacity", { label: "overlay opacity", min: 0.05, max: 1, step: 0.01 }).on("change", onChange);
         folder.addInput(this.config, "legend", { label: "legend" }).on("change", onChange);
-        folder.addInput(this.config, "update_hz", { label: "World map Hz", min: 1, max: 20, step: 1 }).on("change", onChange);
+        const updateHzBinding = folder.addInput(this.config, "update_hz", { label: "World map Hz", min: 1, max: 20, step: 1 }).on("change", onChange);
+        addConfigDescriptionList({ folder, expanded: false, items: DEBUG_MAP_DOCK_INFO });
+        this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
+        const registerTarget = (id: SunFlyQuickControlTargetId, target: { element: HTMLElement }) => {
+            this._quickControlTargetDisposers.push(registerSunFlyQuickControlTarget(id, {
+                root: options.gui as unknown as FolderApi,
+                ancestors: [folder],
+                target,
+            }));
+        };
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugDockEnabled, enabledBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugMode, modeBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugActive, activeBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugWorld, worldBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugGrass, grassBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugCamera, cameraBinding);
+        if (cloudBinding) registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugCloud, cloudBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugSize, sizeBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugOverlayOpacity, opacityBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugUpdateHz, updateHzBinding);
         return folder;
     }
 
-    applyConfig(patch: Partial<DebugMapDockConfig>) {
+    applyConfig(patch: Partial<DebugMapDockConfig>, commit = true) {
         const previousSize = this.config.size;
         Object.assign(this.config, normalize({ ...this.config, ...patch }));
         if (this.config.size !== previousSize) this._worldPixels = null;
         this._drawCooldown = 0;
-        this._save();
         this._syncLayout();
-        (this._folder as any)?.refresh?.();
+        if (commit) {
+            this._save();
+            (this._folder as any)?.refresh?.();
+        }
     }
 
     private _save() {
@@ -220,54 +276,84 @@ export class DebugMapDock {
     private _syncLayout() {
         if (!this._root) return;
         const dockEnabled = this.config.enabled;
-        const worldVisible = dockEnabled && (this.config.world_enabled || this.config.grass_enabled);
+        const worldVisible = dockEnabled && (this.config.world_enabled || this.config.ground_mask_enabled || this.config.grass_enabled || this._treeOverlayAvailable);
         const cloudVisible = dockEnabled && this._cloudAvailable;
         const cameraVisible = dockEnabled && this._cameraAvailable && this.config.camera_enabled;
         const tabsMode = this.config.mode === "tabs";
-        if (tabsMode && this.config.active === "cloud" && !cloudVisible) this.config.active = "world";
-        if (tabsMode && this.config.active === "camera" && !cameraVisible) this.config.active = "world";
-        if (tabsMode && this.config.active === "world" && !worldVisible && cloudVisible) this.config.active = "cloud";
-        if (tabsMode && this.config.active === "world" && !worldVisible && !cloudVisible && cameraVisible) this.config.active = "camera";
+        const overlayMode = this.config.mode === "overlay";
+        const singleViewportMode = tabsMode || overlayMode;
+        if (singleViewportMode && this.config.active === "cloud" && !cloudVisible) this.config.active = worldVisible ? "world" : "camera";
+        if (singleViewportMode && this.config.active === "camera" && !cameraVisible) this.config.active = worldVisible ? "world" : "cloud";
+        if (singleViewportMode && this.config.active === "world" && !worldVisible && cloudVisible) this.config.active = "cloud";
+        if (singleViewportMode && this.config.active === "world" && !worldVisible && !cloudVisible && cameraVisible) this.config.active = "camera";
         this._root.style.display = dockEnabled && (worldVisible || cloudVisible || cameraVisible) ? "flex" : "none";
-        if (this._tabs) this._tabs.style.display = tabsMode ? "flex" : "none";
+        if (this._tabs) this._tabs.style.display = singleViewportMode ? "flex" : "none";
+        if (this._stack) {
+            this._stack.classList.toggle("is-overlay", overlayMode);
+            this._stack.style.width = overlayMode ? `${this.config.size}px` : "";
+            this._stack.style.height = overlayMode ? `${this.config.size}px` : "";
+        }
+        const gpuBaseActive = overlayMode && this.config.active !== "world";
         if (this._worldPanel) this._worldPanel.style.display = worldVisible && (!tabsMode || this.config.active === "world") ? "block" : "none";
-        if (this._cloudPanel) this._cloudPanel.style.display = cloudVisible && (!tabsMode || this.config.active === "cloud") ? "block" : "none";
-        if (this._cameraPanel) this._cameraPanel.style.display = cameraVisible && (!tabsMode || this.config.active === "camera") ? "block" : "none";
+        if (overlayMode && this._worldPanel) this._worldPanel.style.display = worldVisible ? "block" : "none";
+        if (this._cloudPanel) this._cloudPanel.style.display = cloudVisible && (!singleViewportMode || this.config.active === "cloud") ? "block" : "none";
+        if (this._cameraPanel) this._cameraPanel.style.display = cameraVisible && (!singleViewportMode || this.config.active === "camera") ? "block" : "none";
         this._root.querySelectorAll<HTMLButtonElement>(".sun-fly-debug-map-tabs button").forEach(button => {
             const id = button.dataset.mapId;
             const available = id === "world" ? worldVisible : id === "cloud" ? cloudVisible : cameraVisible;
             button.style.display = available ? "block" : "none";
             button.classList.toggle("is-active", id === this.config.active);
         });
-        [this._worldBody, this._cloudBody].forEach(body => {
+        [this._worldBody, this._cloudBody, this._cameraBody].forEach(body => {
             if (!body) return;
             body.style.width = `${this.config.size}px`;
             body.style.height = `${this.config.size}px`;
         });
-        if (this._cameraBody) {
-            this._cameraBody.style.width = `${this.config.size}px`;
-            this._cameraBody.style.height = `${Math.round(this.config.size * 0.56)}px`;
+        if (this._worldCanvas) {
+            this._worldCanvas.style.opacity = gpuBaseActive ? String(this.config.overlay_opacity) : "1";
+            this._worldCanvas.style.mixBlendMode = gpuBaseActive ? "screen" : "normal";
         }
         if (this._legend) this._legend.style.display = this.config.legend ? "block" : "none";
     }
 
-    update(delta: number, worldField: WorldField, morphMesh: MorphMesh, grass: Grass | null, heroWorld: Vector3 | null, heroMotion: Vector3 | null, camera: Camera, cloudField: CloudField | null, heroCameraAvailable = false) {
+    update(delta: number, worldField: WorldField, morphMesh: MorphMesh, grass: Grass | null, worldVisualLab: WorldVisualLab | null, heroWorld: Vector3 | null, heroMotion: Vector3 | null, camera: Camera, cloudField: CloudField | null, heroCameraAvailable = false) {
         const cloudAvailable = cloudField?.config.enabled === true
             && cloudField.config.state_field.enabled === true
             && cloudField.config.state_field.debug_map_enabled === true;
-        if (cloudAvailable !== this._cloudAvailable || heroCameraAvailable !== this._cameraAvailable) {
+        const treeConfig = worldVisualLab?.config.trees;
+        const treeOverlayAvailable = treeConfig?.enabled === true
+            && (treeConfig.density_debug === true || treeConfig.lod_debug === true);
+        if (treeOverlayAvailable && !this._treeOverlayAvailable && this.config.mode === "tabs") {
+            this.config.active = "world";
+        }
+        if (cloudAvailable !== this._cloudAvailable
+            || heroCameraAvailable !== this._cameraAvailable
+            || treeOverlayAvailable !== this._treeOverlayAvailable) {
             this._cloudAvailable = cloudAvailable;
             this._cameraAvailable = heroCameraAvailable;
+            this._treeOverlayAvailable = treeOverlayAvailable;
             this._syncLayout();
+        }
+        const worldLayers = [
+            this.config.world_enabled ? "World" : "",
+            this.config.ground_mask_enabled ? "Ground" : "",
+            this.config.grass_enabled ? "Grass" : "",
+            treeConfig?.density_debug ? "Tree Density" : "",
+            treeConfig?.lod_debug ? "Tree LOD" : "",
+        ].filter(Boolean).join(" · ") || "World map";
+        if (worldLayers !== this._worldLayerLabel) {
+            this._worldLayerLabel = worldLayers;
+            if (this._worldHeader) this._worldHeader.textContent = worldLayers;
+            if (this._worldTab) this._worldTab.textContent = worldLayers;
         }
         this._drawCooldown -= Math.max(0, delta);
         const worldPanelVisible = this._worldPanel?.style.display !== "none";
         if (!this.config.enabled
-            || (!this.config.world_enabled && !this.config.grass_enabled)
+            || (!this.config.world_enabled && !this.config.ground_mask_enabled && !this.config.grass_enabled && !this._treeOverlayAvailable)
             || !worldPanelVisible
             || this._drawCooldown > 0) return;
         this._drawCooldown = 1 / this.config.update_hz;
-        this._drawWorldMap(worldField, morphMesh, grass, heroWorld, heroMotion, camera, cloudField);
+        this._drawWorldMap(worldField, morphMesh, grass, worldVisualLab, heroWorld, heroMotion, camera, cloudField);
     }
 
     getCloudMapRect(renderCanvas: HTMLCanvasElement): DebugMapRect | null {
@@ -295,7 +381,7 @@ export class DebugMapDock {
         };
     }
 
-    private _drawWorldMap(worldField: WorldField, morphMesh: MorphMesh, grass: Grass | null, heroWorld: Vector3 | null, heroMotion: Vector3 | null, camera: Camera, cloudField: CloudField | null) {
+    private _drawWorldMap(worldField: WorldField, morphMesh: MorphMesh, grass: Grass | null, worldVisualLab: WorldVisualLab | null, heroWorld: Vector3 | null, heroMotion: Vector3 | null, camera: Camera, cloudField: CloudField | null) {
         const canvas = this._worldCanvas;
         const ctx = this._worldCtx;
         if (!canvas || !ctx) return;
@@ -309,28 +395,54 @@ export class DebugMapDock {
         const image = texture instanceof DataTexture ? texture.image : null;
         const source = image?.data as Uint8Array | undefined;
         const sourceWidth = Number(image?.width) || 0;
-        const worldSize = Math.max(1, worldField.heightTextureSize || worldField.chunkConfig.chunkSize);
+        const textureWorldSize = Math.max(1, worldField.heightTextureSize || worldField.chunkConfig.chunkSize);
         const mapCenter = worldField.getHeightTextureCenterField(this._mapCenterField);
-        const centerX = mapCenter.x;
-        const centerZ = mapCenter.y;
+        const textureCenterX = mapCenter.x;
+        const textureCenterZ = mapCenter.y;
+        const cloudAligned = this.config.mode === "overlay"
+            && this.config.active === "cloud"
+            && (cloudField?.getStateMapWorldSize() ?? 0) > 0;
+        if (cloudAligned) {
+            camera.getWorldPosition(this._cameraWorld);
+            worldField.worldToFieldPosition(this._cameraWorld, this._cameraField);
+        }
+        const centerX = cloudAligned ? this._cameraField.x : textureCenterX;
+        const centerZ = cloudAligned ? this._cameraField.y : textureCenterZ;
+        const worldSize = cloudAligned
+            ? Math.max(1, cloudField?.getStateMapWorldSize() ?? 0)
+            : textureWorldSize;
         const worldVisible = this.config.world_enabled;
+        const groundMaskVisible = this.config.ground_mask_enabled && worldField.isGroundHeightMaskEnabled();
         const grassDensityVisible = this.config.grass_enabled && grass?.isDensityMapEnabled() === true;
+        const treeConfig = worldVisualLab?.config.trees;
+        const treeDensityVisible = treeConfig?.enabled === true
+            && treeConfig.chunk_lod_enabled === true
+            && treeConfig.density_debug === true;
         const pixels = this._worldPixels ??= ctx.createImageData(size, size);
         for (let y = 0; y < size; y++) {
-            const sourceY = sourceWidth > 0 ? Math.min(sourceWidth - 1, Math.floor(y / size * sourceWidth)) : 0;
-            const sy = sourceWidth > 0 ? sourceWidth - 1 - sourceY : 0;
             for (let x = 0; x < size; x++) {
-                const sx = sourceWidth > 0 ? Math.min(sourceWidth - 1, Math.floor(x / size * sourceWidth)) : 0;
-                const h = source && sourceWidth > 0 ? source[(sy * sourceWidth + sx) * 4] / 255 : 0.5;
+                const fieldX = centerX - worldSize * 0.5 + (x + 0.5) / size * worldSize;
+                const fieldZ = centerZ + worldSize * 0.5 - (y + 0.5) / size * worldSize;
+                const sourceU = (fieldX - (textureCenterX - textureWorldSize * 0.5)) / textureWorldSize;
+                const sourceV = (textureCenterZ + textureWorldSize * 0.5 - fieldZ) / textureWorldSize;
+                const insideTexture = sourceU >= 0 && sourceU <= 1 && sourceV >= 0 && sourceV <= 1;
+                const sx = sourceWidth > 0 ? Math.min(sourceWidth - 1, Math.max(0, Math.floor(sourceU * sourceWidth))) : 0;
+                const mappedSy = sourceWidth > 0 ? Math.min(sourceWidth - 1, Math.max(0, Math.floor(sourceV * sourceWidth))) : 0;
+                const h = source && sourceWidth > 0 && insideTexture ? source[(mappedSy * sourceWidth + sx) * 4] / 255 : 0.12;
                 const i = (y * size + x) * 4;
                 const low = Math.max(0, Math.min(1, h * 1.65));
                 const high = Math.max(0, Math.min(1, (h - 0.46) * 2.4));
                 let r = worldVisible ? 28 + low * 78 + high * 72 : 10;
                 let g = worldVisible ? 45 + low * 104 - high * 18 : 15;
                 let b = worldVisible ? 34 + low * 48 + high * 66 : 20;
+                if (groundMaskVisible) {
+                    const mask = worldField.sampleGroundHeightMaskAtField(fieldX, fieldZ);
+                    const mix = mask * 0.72;
+                    r += (238 - r) * mix;
+                    g += (174 - g) * mix;
+                    b += (48 - b) * mix;
+                }
                 if (grassDensityVisible && grass) {
-                    const fieldX = centerX - worldSize * 0.5 + (x + 0.5) / size * worldSize;
-                    const fieldZ = centerZ + worldSize * 0.5 - (y + 0.5) / size * worldSize;
                     const density = grass.sampleDensityMapAtField(
                         fieldX,
                         fieldZ,
@@ -340,6 +452,18 @@ export class DebugMapDock {
                     r += (28 - r) * mix;
                     g += (224 - g) * mix;
                     b += (72 - b) * mix;
+                }
+                if (treeDensityVisible && worldVisualLab) {
+                    const density = worldVisualLab.sampleTreeDensityAtField(fieldX, fieldZ);
+                    const empty = WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_COLORS.empty.rgb;
+                    const full = WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_COLORS.full.rgb;
+                    const targetR = empty[0] + (full[0] - empty[0]) * density;
+                    const targetG = empty[1] + (full[1] - empty[1]) * density;
+                    const targetB = empty[2] + (full[2] - empty[2]) * density;
+                    const mix = 0.72;
+                    r += (targetR - r) * mix;
+                    g += (targetG - g) * mix;
+                    b += (targetB - b) * mix;
                 }
                 pixels.data[i] = Math.round(r);
                 pixels.data[i + 1] = Math.round(g);
@@ -401,6 +525,68 @@ export class DebugMapDock {
             ctx.globalAlpha = 1;
         }
 
+        if (treeConfig?.enabled) {
+            const chunkSize = Math.max(1, worldField.chunkConfig.chunkSize);
+            const centerField = treeConfig.chunk_lod_enabled
+                ? this._heroField.set(worldField.chunkDebug.centerFieldX, worldField.chunkDebug.centerFieldZ)
+                : worldField.worldToFieldPosition(morphMesh.position, this._heroField);
+            const treeCenter = toMap(centerField.x, centerField.y);
+            const drawTreeWindow = (widthWorld: number, color: string, dashed = false) => {
+                const width = widthWorld / worldSize * size;
+                ctx.save();
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 1.5;
+                ctx.setLineDash(dashed ? [5, 3] : []);
+                ctx.strokeRect(treeCenter.x - width * 0.5, treeCenter.y - width * 0.5, width, width);
+                ctx.restore();
+            };
+            if (treeConfig.chunk_lod_enabled && treeConfig.lod_debug) {
+                const widthForRadius = (radius: number) => (radius * 2 + 1) * chunkSize;
+                drawTreeWindow(widthForRadius(treeConfig.far_chunks + treeConfig.preload_chunks), WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.preload.stroke, true);
+                drawTreeWindow(widthForRadius(treeConfig.far_chunks), WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.far.stroke);
+                drawTreeWindow(widthForRadius(treeConfig.mid_chunks), WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.mid.stroke);
+                drawTreeWindow(widthForRadius(treeConfig.near_chunks), WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.near.stroke);
+                if (treeConfig.clear_radius_ch > 0) {
+                    drawTreeWindow(treeConfig.clear_radius_ch * 2 * chunkSize, WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.clear.stroke, true);
+                }
+                worldVisualLab?.getTreeLodDebugChunks().forEach(chunk => {
+                    const point = toMap(chunk.centerX, chunk.centerZ);
+                    ctx.fillStyle = chunk.readyInstances > 0
+                        ? WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS[chunk.band].solid
+                        : WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.waiting.solid;
+                    ctx.globalAlpha = Math.max(0.12, chunk.fade * chunk.assetFade);
+                    ctx.fillRect(point.x - 2, point.y - 2, 4, 4);
+                });
+                worldVisualLab?.forEachTreeLodDebugPoint((fieldX, fieldZ, band, fade, ready) => {
+                    const point = toMap(fieldX, fieldZ);
+                    if (point.x < 0 || point.x > size || point.y < 0 || point.y > size) return;
+                    ctx.fillStyle = ready
+                        ? WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS[band].solid
+                        : WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.waiting.solid;
+                    ctx.globalAlpha = ready
+                        ? Math.max(band === "preload" ? 0.16 : 0.1, fade)
+                        : 0.42;
+                    const radius = fade > 0.98 ? 1.25 : 1;
+                    ctx.fillRect(point.x - radius, point.y - radius, radius * 2, radius * 2);
+                });
+                ctx.globalAlpha = 1;
+            } else if (!treeConfig.chunk_lod_enabled) {
+                const compact = Math.max(0.05, Math.min(1, treeConfig.spread));
+                const innerWidth = windowModeToSize(treeConfig.ch_size) * chunkSize * compact;
+                const outerWidth = (windowModeToSize(treeConfig.ch_size) + Math.max(0, treeConfig.fade_ch_size)) * chunkSize * compact;
+                drawTreeWindow(outerWidth, "rgba(84,170,255,.88)", true);
+                drawTreeWindow(innerWidth, "rgba(104,255,194,.94)");
+                ctx.fillStyle = "rgba(145,255,202,.9)";
+                worldVisualLab?.forEachTreeDebugPoint((x, z) => {
+                    worldField.worldToFieldXZ(x, z, this._heroField);
+                    const point = toMap(this._heroField.x, this._heroField.y);
+                    if (point.x >= 0 && point.x <= size && point.y >= 0 && point.y <= size) {
+                        ctx.fillRect(point.x - 1, point.y - 1, 2, 2);
+                    }
+                });
+            }
+        }
+
         const drawArrow = (x: number, y: number, dx: number, dy: number, color: string, label: string, length = 18) => {
             const n = Math.hypot(dx, dy) || 1;
             const ex = x + dx / n * length;
@@ -439,6 +625,7 @@ export class DebugMapDock {
     }
 
     dispose() {
+        this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
         this._root?.remove();
         this._root = null;
         this._tabs = null;

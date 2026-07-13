@@ -28,6 +28,11 @@ import {
 } from "./SkyBox/SkyBoxOriginalRenderer";
 import { SkyBoxStarVolumeRenderer } from "./SkyBox/SkyBoxStarVolumeRenderer";
 import {
+    registerSunFlyQuickControlTarget,
+    SUNFLY_QUICK_CONTROL_TARGETS,
+    type SunFlyQuickControlTargetId,
+} from "./QuickControls/SunFlyQuickControlNavigation";
+import {
     SKY_BOX_APPEARANCE_INFO,
     SKY_BOX_GUI,
     SKY_BOX_HERO_INFO,
@@ -77,6 +82,7 @@ export class SkyBox extends Group {
     private readonly _curvedPathBindings: any[] = [];
     private readonly _flowBindings: any[] = [];
     private readonly _curveControls: CustomBezierControl[] = [];
+    private readonly _quickControlTargetDisposers: Array<() => void> = [];
 
     get shaderMat() {
         return this._originalRenderer.shaderMat;
@@ -283,6 +289,7 @@ export class SkyBox extends Group {
     }
 
     initGUI() {
+        this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
         const gui = SkyBox.guiFolder = options.gui.addFolder({
             title: SKY_BOX_GUI.folder,
             expanded: false,
@@ -323,8 +330,8 @@ export class SkyBox extends Group {
                 onReset: saveAndRefresh,
             },
         });
-        gui.addInput(sky, "enabled", { label: "enabled" }).on("change", saveAndRefresh);
-        gui.addInput(sky, "type", {
+        const enabledBinding = gui.addInput(sky, "enabled", { label: "enabled" }).on("change", saveAndRefresh);
+        const typeBinding = gui.addInput(sky, "type", {
             label: "type",
             options: {
                 Original: "original",
@@ -436,7 +443,7 @@ export class SkyBox extends Group {
         this._hybridBindings.push(backdropShareBinding);
         this._randomSourceBindings.push(backdropShareBinding);
         starVolume.addInput(volume, "seed", { min: 1, max: 999999, step: 1 }).on("change", this.saveConfig.bind(this));
-        starVolume.addInput(volume, "count", { min: 64, max: 16384, step: 1 }).on("change", this.saveConfig.bind(this));
+        const countBinding = starVolume.addInput(volume, "count", { min: 64, max: 16384, step: 1 }).on("change", this.saveConfig.bind(this));
         this._randomSourceBindings.push(
             starVolume.addInput(volume, "volumeSize", { label: "volume", min: 80, max: 2000, step: 1 }).on("change", this.saveConfig.bind(this)),
         );
@@ -466,10 +473,104 @@ export class SkyBox extends Group {
         starVolume.addInput(volume, "headBrightness", { label: "head", min: 0, max: 1.5, step: 0.01 }).on("change", this.saveConfig.bind(this));
         starVolume.addInput(volume, "exposure", { min: 0.05, max: 4, step: 0.01 }).on("change", this.saveConfig.bind(this));
 
+        addConfigSectionBlade({
+            folder: starVolume,
+            title: "Профиль звёзд(Star profile)",
+            accent: SKY_BOX_GUI.accent,
+            info: { items: SKY_BOX_MORPH_INFO },
+            reset: {
+                target: volume as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const value = defaults().volume;
+                    return {
+                        starVisualMode: value.starVisualMode,
+                        softStarShare: value.softStarShare,
+                        crossStarShare: value.crossStarShare,
+                        idleShimmer: value.idleShimmer,
+                        warpShare: value.warpShare,
+                        morphRayLengthRange: value.morphRayLengthRange,
+                        morphRayWidth: value.morphRayWidth,
+                        morphRayShare: value.morphRayShare,
+                        morphRayFadeRange: value.morphRayFadeRange,
+                        morphTrailWidth: value.morphTrailWidth,
+                        morphTipBrightness: value.morphTipBrightness,
+                    };
+                },
+                onReset: saveAndRefresh,
+            },
+        });
+        const starVisualModeBinding = starVolume.addInput(volume, "starVisualMode", {
+            label: "star profile",
+            options: {
+                Classic: "classic",
+                "Points -> laser": "points_laser",
+            },
+        }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "softStarShare", {
+            label: "soft share",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "crossStarShare", {
+            label: "cross share",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "idleShimmer", {
+            label: "idle shimmer",
+            min: 0,
+            max: 3,
+            step: 0.01,
+        }).on("change", this.saveConfig.bind(this));
+        const warpShareBinding = starVolume.addInput(volume, "warpShare", {
+            label: "moving share",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "morphRayLengthRange", {
+            label: "ray length",
+            min: 0.5,
+            max: 12,
+            step: 0.01,
+        }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "morphRayWidth", {
+            label: "ray width",
+            min: 0.04,
+            max: 0.8,
+            step: 0.001,
+        }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "morphRayShare", {
+            label: "long ray share",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "morphRayFadeRange", {
+            label: "ray fade",
+            min: 0,
+            max: 1,
+            step: 0.001,
+        }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "morphTrailWidth", {
+            label: "trail / star",
+            min: 0.08,
+            max: 1.5,
+            step: 0.01,
+        }).on("change", this.saveConfig.bind(this));
+        starVolume.addInput(volume, "morphTipBrightness", {
+            label: "tip light",
+            min: 0.25,
+            max: 3,
+            step: 0.01,
+        }).on("change", this.saveConfig.bind(this));
+
         const starMorph = this._morphFolder = starVolume.addFolder({ title: "Star Morph", expanded: true });
         addConfigSectionBlade({
             folder: starMorph,
-            title: "Source / share",
+            title: "Источник морфинга(Morph source)",
             accent: SKY_BOX_GUI.accent,
             info: { items: SKY_BOX_MORPH_SOURCE_INFO },
             reset: {
@@ -481,13 +582,12 @@ export class SkyBox extends Group {
                         nightGridDensity: value.nightGridDensity,
                         nightGridScale: value.nightGridScale,
                         nightGridIntensity: value.nightGridIntensity,
-                        warpShare: value.warpShare,
                     };
                 },
                 onReset: saveAndRefresh,
             },
         });
-        starMorph.addInput(volume, "starSource", {
+        const starSourceBinding = starMorph.addInput(volume, "starSource", {
             label: "star source",
             options: {
                 "Night grid": "night_grid",
@@ -514,72 +614,6 @@ export class SkyBox extends Group {
                 step: 0.01,
             }).on("change", this.saveConfig.bind(this)),
         );
-        starMorph.addInput(volume, "warpShare", {
-            label: "warp share",
-            min: 0,
-            max: 1,
-            step: 0.01,
-        }).on("change", this.saveConfig.bind(this));
-
-        addConfigSectionBlade({
-            folder: starMorph,
-            title: "Static star / tip",
-            accent: SKY_BOX_GUI.accent,
-            info: { items: SKY_BOX_MORPH_INFO },
-            reset: {
-                target: volume as unknown as Record<string, any>,
-                getDefaults: () => {
-                    const value = defaults().volume;
-                    return {
-                        morphRayLengthRange: value.morphRayLengthRange,
-                        morphRayWidth: value.morphRayWidth,
-                        morphRayShare: value.morphRayShare,
-                        morphRayFadeRange: value.morphRayFadeRange,
-                        morphTrailWidth: value.morphTrailWidth,
-                        morphTipBrightness: value.morphTipBrightness,
-                    };
-                },
-                onReset: saveAndRefresh,
-            },
-        });
-        starMorph.addInput(volume, "morphRayLengthRange", {
-            label: "ray length",
-            min: 0.5,
-            max: 12,
-            step: 0.01,
-        }).on("change", this.saveConfig.bind(this));
-
-        starMorph.addInput(volume, "morphRayWidth", {
-            label: "ray width",
-            min: 0.04,
-            max: 0.8,
-            step: 0.001,
-        }).on("change", this.saveConfig.bind(this));
-        starMorph.addInput(volume, "morphRayShare", {
-            label: "long ray share",
-            min: 0,
-            max: 1,
-            step: 0.01,
-        }).on("change", this.saveConfig.bind(this));
-        starMorph.addInput(volume, "morphRayFadeRange", {
-            label: "ray fade",
-            min: 0,
-            max: 1,
-            step: 0.001,
-        }).on("change", this.saveConfig.bind(this));
-        starMorph.addInput(volume, "morphTrailWidth", {
-            label: "trail / star",
-            min: 0.08,
-            max: 1.5,
-            step: 0.01,
-        }).on("change", this.saveConfig.bind(this));
-        starMorph.addInput(volume, "morphTipBrightness", {
-            label: "tip light",
-            min: 0.25,
-            max: 3,
-            step: 0.01,
-        }).on("change", this.saveConfig.bind(this));
-
         addConfigSectionBlade({
             folder: starMorph,
             title: "Trail path",
@@ -601,7 +635,7 @@ export class SkyBox extends Group {
                 onReset: saveAndRefresh,
             },
         });
-        starMorph.addInput(volume, "trailPathMode", {
+        const trailPathBinding = starMorph.addInput(volume, "trailPathMode", {
             label: "trail path",
             options: {
                 Straight: "straight",
@@ -690,7 +724,7 @@ export class SkyBox extends Group {
         starVolume.addMonitor(this._volumeRenderer.runtime, "cruise_speed", { label: "Hero cruise" });
         starVolume.addMonitor(this._volumeRenderer.runtime, "boost_speed", { label: "Hero boost" });
         starVolume.addMonitor(this._volumeRenderer.runtime, "effect", { label: "warp effect" });
-        starVolume.addInput(volume, "effectSpeedRange", { label: "activation speed", min: 0, max: 20, step: 0.001 }).on("change", this.saveConfig.bind(this));
+        const effectSpeedBinding = starVolume.addInput(volume, "effectSpeedRange", { label: "activation speed", min: 0, max: 20, step: 0.001 }).on("change", this.saveConfig.bind(this));
         starVolume.addInput(volume, "effectRiseTime", { label: "rise time", min: 0.01, max: 8, step: 0.01 }).on("change", this.saveConfig.bind(this));
         starVolume.addInput(volume, "effectFallTime", { label: "fall time", min: 0.01, max: 8, step: 0.01 }).on("change", this.saveConfig.bind(this));
         this._curveControls.push(addCustomBezierControl({
@@ -759,15 +793,39 @@ export class SkyBox extends Group {
             },
         });
         starVolume.addInput(volume, "travelSpeedRange", { label: "travel speed", min: 0, max: 1200, step: 1 }).on("change", this.saveConfig.bind(this));
-        starVolume.addInput(volume, "trailLengthRange", { label: "trail length", min: 0, max: 500, step: 1 }).on("change", this.saveConfig.bind(this));
-        starVolume.addInput(volume, "streakWidth", { label: "width", min: 0.2, max: 5, step: 0.01 }).on("change", this.saveConfig.bind(this));
-        starVolume.addInput(volume, "glow", { min: 0, max: 4, step: 0.01 }).on("change", this.saveConfig.bind(this));
+        const trailLengthBinding = starVolume.addInput(volume, "trailLengthRange", { label: "trail length", min: 0, max: 500, step: 1 }).on("change", this.saveConfig.bind(this));
+        const streakWidthBinding = starVolume.addInput(volume, "streakWidth", { label: "width", min: 0.2, max: 5, step: 0.01 }).on("change", this.saveConfig.bind(this));
+        const glowBinding = starVolume.addInput(volume, "glow", { min: 0, max: 4, step: 0.01 }).on("change", this.saveConfig.bind(this));
         starVolume.addInput(volume, "rgbSpreadRange", { label: "rgb spread", min: 0, max: 3, step: 0.001 }).on("change", this.saveConfig.bind(this));
         starVolume.addInput(volume, "saturation", { min: 0, max: 2, step: 0.01 }).on("change", this.saveConfig.bind(this));
-        starVolume.addInput(volume, "colorMode", {
+        const colorBinding = starVolume.addInput(volume, "colorMode", {
             label: "color",
             options: { Mix: "mixed", Spectrum: "spectrum", Classic: "classic" },
         }).on("change", this.saveConfig.bind(this));
+
+        const registerQuickTarget = (
+            id: SunFlyQuickControlTargetId,
+            ancestors: FolderApi[],
+            target: { element: HTMLElement },
+        ) => {
+            this._quickControlTargetDisposers.push(registerSunFlyQuickControlTarget(id, {
+                root: options.gui as unknown as FolderApi,
+                ancestors,
+                target,
+            }));
+        };
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.skyEnabled, [gui], enabledBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.skyType, [gui], typeBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.skyCount, [gui, starVolume], countBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.skyStarProfile, [gui, starVolume], starVisualModeBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.skyStarSource, [gui, starVolume, starMorph], starSourceBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.skyWarpShare, [gui, starVolume], warpShareBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.skyTrailPath, [gui, starVolume, starMorph], trailPathBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.skyEffectSpeed, [gui, starVolume], effectSpeedBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.skyTrailLength, [gui, starVolume], trailLengthBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.skyStreakWidth, [gui, starVolume], streakWidthBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.skyGlow, [gui, starVolume], glowBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.skyColor, [gui, starVolume], colorBinding);
 
         addConfigSectionBlade({
             folder: starVolume,
@@ -827,6 +885,7 @@ export class SkyBox extends Group {
     }
 
     dispose() {
+        this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
         this._originalRenderer.dispose();
         this._volumeRenderer.dispose();
         this.removeFromParent();

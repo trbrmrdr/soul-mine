@@ -10,6 +10,7 @@
 
 - Главное приложение: `/?project=Полёт%20туда`.
 - Изолированная разработка: `http://localhost:3336/labs/corn-flight/`, команда `npm run dev:corn-flight`.
+- Третья версия Corridor Lab: `http://localhost:3337/labs/corn-flight-corridor/`, команда пользователя `npm run dev:corn-flight-corridor`.
 - Main bundle проекта: `public/projects/corn-flight/corn-flight.js`.
 - Lab bundle: `public/projects/corn-flight/corn-flight-lab.js`.
 
@@ -24,6 +25,7 @@
 - `Gameplay/CornFlightInputController.ts` — mouse/touch, WASD/стрелки, Space/двойной тап и Z.
 - `Gameplay/CornFlightTransferController.ts` — cubic Bezier перелёт между планетами.
 - `CornFlightHud.ts` — DOM HUD, принадлежащий lifecycle приложения.
+- `Labs/FlightCorridorLab` — изолированная третья версия с собственными target, bundle и storage; рабочий контракт хранится в `Labs/FlightCorridorLab/WORK_LOG.ru.md`.
 
 ## Инварианты
 

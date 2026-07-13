@@ -1,23 +1,33 @@
-import { Vector3 } from "three";
-
 import type { Lights } from "../../../../base/Lights";
 import { subscribeConfigEnableToggles, syncConfigEnableToggles } from "../../../../base/tweakpane/TweakpaneTools";
-import type { CurvePresetName } from "../../../../base/tweakpane/MotionCurve";
 import type { PostEffectsController } from "../../../../base/Effects/PostEffectsController";
 import type { CloudField } from "../CloudField/CloudField";
-import type { DebugMapDock, DebugMapDockConfig } from "../DebugMap/DebugMapDock";
+import type { DebugMapDock, DebugMapDockActive, DebugMapDockConfig, DebugMapDockMode } from "../DebugMap/DebugMapDock";
 import type Grass from "../Grass/Grass";
 import type { Hero } from "../Hero/Hero";
 import type { HeroCameraRuntimeMode } from "../Hero/HeroCamera";
 import type { HeroFlightControlMode } from "../Hero/HeroMotionTypes";
 import type { HeroSpirit } from "../HeroSpirit/HeroSpirit";
-import type { MorphMesh, MorphMeshSurfaceDisplayMode } from "../MorphMesh/MorphMesh";
+import type {
+    HeroSpiritBirdMaterialMode,
+    HeroSpiritInterval,
+    HeroSpiritQuickPatch,
+} from "../HeroSpirit/HeroSpiritConfig";
+import type {
+    MorphMesh,
+    MorphMeshQuickDisplayMode,
+    MorphMeshQuickHeightMode,
+    MorphMeshQuickMaterialMode,
+} from "../MorphMesh/MorphMesh";
+import type { MorphMeshTerrainTheme } from "../MorphMesh/MorphMeshTerrainCatalog";
 import type { SkyBox, SkyBoxVolumeConfigPatch } from "../SkyBox";
+import type { WorldVisualLab } from "../WorldVisualLab/WorldVisualLab";
 import type {
     SkyBoxColorMode,
     SkyBoxInterval,
     SkyBoxRenderType,
     SkyBoxStarSource,
+    SkyBoxStarVisualMode,
     SkyBoxTrailPathMode,
 } from "../SkyBoxConfig";
 import {
@@ -27,48 +37,155 @@ import {
 } from "./SunFlyQuickControlNavigation";
 
 export type CloudQuickMode = "off" | "sky" | "clouds";
+export type CloudQuickSkyTimeMode = "day" | "cycle" | "night";
 
 export type SunFlyFeatureSnapshot = {
     cameraMode: HeroCameraRuntimeMode;
     flightControlMode: HeroFlightControlMode;
     lights: boolean;
+    sceneLights: boolean;
+    ambientLight: boolean;
+    heroLocalLight: boolean;
+    autoMotion: {
+        enabled: boolean;
+        forward: boolean;
+        sequence: boolean;
+        vertical: boolean;
+        jump: boolean;
+        doubleJump: boolean;
+        dive: boolean;
+        horizontal: boolean;
+    };
     spirit: boolean;
+    spiritSettings: {
+        lifetime: HeroSpiritInterval;
+        surfaceFlowEnabled: boolean;
+        particleSize: number;
+        color1: string;
+        color2: string;
+        birdMaterialMode: HeroSpiritBirdMaterialMode;
+    };
     skyBox: boolean;
     skyBoxType: SkyBoxRenderType;
     skyBoxColor: SkyBoxColorMode;
+    skyBoxStarVisualMode: SkyBoxStarVisualMode;
     skyBoxStarSource: SkyBoxStarSource;
     skyBoxCount: number;
     skyBoxWarpShare: number;
     skyBoxEffectSpeedRange: SkyBoxInterval;
-    skyBoxEffectRiseTime: number;
-    skyBoxEffectFallTime: number;
-    skyBoxEffectCurvePreset: CurvePresetName;
     skyBoxTrailPathMode: SkyBoxTrailPathMode;
     skyBoxTrailLengthMax: number;
     skyBoxStreakWidth: number;
     skyBoxGlow: number;
-    skyBoxHistoryTime: number;
-    skyBoxWaveAmplitudeRange: SkyBoxInterval;
-    skyBoxCurrentSpeed: number;
-    skyBoxCruiseSpeed: number;
-    skyBoxBoostSpeed: number;
-    skyBoxEffect: number;
     cloudMode: CloudQuickMode;
+    cloudSettings: {
+        openSky: number;
+        coverage: number;
+        height: number;
+        altitude: number;
+        skyTimeMode: CloudQuickSkyTimeMode;
+        cycleSeconds: number;
+    };
     morphMesh: boolean;
-    morphDisplay: MorphMeshSurfaceDisplayMode;
+    morphDisplay: MorphMeshQuickDisplayMode;
+    morphMaterial: MorphMeshQuickMaterialMode;
+    morphHeight: MorphMeshQuickHeightMode;
+    morphOpacity: number;
+    morphLegacyMaterial: {
+        color: string;
+        roughness: number;
+        metalness: number;
+    };
+    morphBaseShape: {
+        amplitude: number;
+        frequency: number;
+        speedX: number;
+        speedZ: number;
+    };
+    morphEnvironment: {
+        enabled: boolean;
+        terrainEnabled: boolean;
+        terrainBlend: number;
+        theme: MorphMeshTerrainTheme;
+        textureScale: number;
+        alphaEnabled: boolean;
+        alphaMode: "masked" | "soft";
+        alphaSource: "ground" | "transition" | "rock" | "height";
+        alphaInvert: boolean;
+        alphaStrength: number;
+        alphaCutoff: number;
+        alphaSoftness: number;
+        alphaHeightMinM: number;
+        alphaHeightMaxM: number;
+        opacityComposite: "blend" | "dither";
+        scatterEnabled: boolean;
+        rocks: boolean;
+        scrub: boolean;
+        groundCover: boolean;
+        scatterGroundMaskMode: "off" | "replace";
+        objectScale: number;
+        scatterDebug: boolean;
+    };
     grass: boolean;
     grassDensityMap: boolean;
+    grassGroundMaskMode: "off" | "replace" | "multiply";
+    grassSettings: {
+        densityQuality: number;
+        densityCoverage: number;
+        densitySoftness: number;
+        nearWindow: number;
+        midWindow: number;
+        farWindow: number;
+        nearPerChunk: number;
+        midPerChunk: number;
+        farPerChunk: number;
+        bladeWidth: number;
+        bladeHeight: number;
+        fill: boolean;
+        bottomColor: string;
+        topColor: string;
+        outlineEnabled: boolean;
+        outlineWidth: number;
+        outlineColor: string;
+        outlineGlowColor: string;
+        pulseEnabled: boolean;
+        windGlowEnabled: boolean;
+    };
     debugMaps: {
         enabled: boolean;
         world: boolean;
         grass: boolean;
+        treeDensity: boolean;
+        treeLod: boolean;
         cloud: boolean;
         cloudAvailable: boolean;
         heroCamera: boolean;
         size: number;
+        mode: DebugMapDockMode;
+        active: DebugMapDockActive;
+        overlayOpacity: number;
         updateHz: number;
     };
+    trees: {
+        enabled: boolean;
+        count: number;
+        scale: number;
+        groundMaskMode: "off" | "replace" | "multiply";
+        nearChunks: number;
+        midChunks: number;
+        farChunks: number;
+        preloadChunks: number;
+        clearRadius: number;
+        farProxyEnabled: boolean;
+        fadeIn: number;
+        fadeOut: number;
+        lodCrossfade: number;
+        fadeCurve: "linear" | "smoothstep" | "smootherstep";
+        lodDebug: boolean;
+        densityDebug: boolean;
+    };
     effects: {
+        state: "off" | "mixed" | "on";
         any: boolean;
         bloom: boolean;
         bloomStrength: number;
@@ -90,19 +207,31 @@ type SunFlyFeatureSources = {
     debugMapDock: () => DebugMapDock | null;
     morphMesh: () => MorphMesh | null;
     grass: () => Grass | null;
+    worldVisualLab: () => WorldVisualLab | null;
     effects: () => PostEffectsController | null;
 };
 
 export class SunFlyFeatureRegistry {
     private readonly _listeners = new Set<() => void>();
-    private readonly _skyVelocity = new Vector3();
-    private readonly _skyMotionLimits = { cruiseSpeed: 0, boostSpeed: 0 };
+    private _lightEnableSnapshot: { scene: boolean; ambient: boolean; local: boolean } | null = null;
     private readonly _unsubscribeEnableSync: () => void;
     private readonly _unsubscribeHeroControlMode: () => void;
+    private readonly _unsubscribeSpiritConfig: () => void;
+    private readonly _unsubscribeMorphMeshConfig: () => void;
+    private readonly _unsubscribeWorldVisualLabConfig: () => void;
 
     constructor(private readonly _sources: SunFlyFeatureSources) {
         this._unsubscribeEnableSync = subscribeConfigEnableToggles(() => this._emit());
         this._unsubscribeHeroControlMode = this._sources.hero()?.subscribeFlightControlMode(
+            () => this._emit(),
+        ) ?? (() => undefined);
+        this._unsubscribeSpiritConfig = this._sources.spirit()?.subscribeConfig(
+            () => this._emit(),
+        ) ?? (() => undefined);
+        this._unsubscribeMorphMeshConfig = this._sources.morphMesh()?.subscribeConfig(
+            () => this._emit(),
+        ) ?? (() => undefined);
+        this._unsubscribeWorldVisualLabConfig = this._sources.worldVisualLab()?.subscribeConfig(
             () => this._emit(),
         ) ?? (() => undefined);
     }
@@ -115,6 +244,9 @@ export class SunFlyFeatureRegistry {
     dispose() {
         this._unsubscribeEnableSync();
         this._unsubscribeHeroControlMode();
+        this._unsubscribeSpiritConfig();
+        this._unsubscribeMorphMeshConfig();
+        this._unsubscribeWorldVisualLabConfig();
         this._listeners.clear();
     }
 
@@ -127,67 +259,175 @@ export class SunFlyFeatureRegistry {
         const morph = this._sources.morphMesh();
         const grass = this._sources.grass();
         const effects = this._sources.effects();
+        const worldVisualLab = this._sources.worldVisualLab();
         const debugMapDock = this._sources.debugMapDock();
         const skyVolume = skyBox?.config.sky.volume;
-        const skyRuntime = skyBox?.getStarRuntime();
-        const skyInputScale = Math.max(0, Number(skyVolume?.inputScale) || 0);
-        this._skyVelocity.set(0, 0, 0);
-        this._skyMotionLimits.cruiseSpeed = 0;
-        this._skyMotionLimits.boostSpeed = 0;
-        hero?.getSkyMotionVelocity(this._skyVelocity);
-        hero?.getSkyMotionLimits(this._skyMotionLimits);
-        const heroSkySpeed = this._skyVelocity.length() * skyInputScale;
-        const heroCruiseSpeed = Math.max(0, this._skyMotionLimits.cruiseSpeed) * skyInputScale;
-        const heroBoostSpeed = Math.max(heroCruiseSpeed, this._skyMotionLimits.boostSpeed * skyInputScale);
         const cameraMode = hero?.getCameraRuntimeMode() ?? "observer";
         const cloudMapAvailable = cloud?.config.enabled === true;
         const cloudMode: CloudQuickMode = !cloud?.config.enabled || !cloud.config.screen_enabled
             ? "off"
             : cloud.config.screen_clouds_enabled ? "clouds" : "sky";
+        const cloudSkyTimeMode: CloudQuickSkyTimeMode = cloud?.config.sky.transition_mode === "timeline"
+            && cloud.config.sky_time.enabled
+            && cloud.config.sky_time.play
+            ? "cycle"
+            : (cloud?.config.sky.day_night_mix ?? 0) > 0.5 ? "night" : "day";
+        const autoMotion = hero?.getAutoMotionConfig();
+        const sceneLights = lights?.isEnabled() === true;
+        const ambientLight = lights?.isAmbientEnabled() === true;
+        const heroLocalLight = hero?.isLocalLegacyLightEnabled() === true;
+        const morphEnvironment = morph?.config.environment;
+        const trees = worldVisualLab?.config.trees;
 
         return {
             cameraMode,
             flightControlMode: hero?.getFlightControlMode() ?? "CAMERA_LEVEL",
-            lights: lights?.isEnabled() === true,
+            lights: sceneLights || ambientLight || heroLocalLight,
+            sceneLights,
+            ambientLight,
+            heroLocalLight,
+            autoMotion: {
+                enabled: autoMotion?.enabled === true,
+                forward: autoMotion?.forward.enabled !== false,
+                sequence: autoMotion?.sequence.enabled === true,
+                vertical: autoMotion?.sequence.vertical.enabled !== false,
+                jump: autoMotion?.sequence.vertical.jump_enabled !== false,
+                doubleJump: autoMotion?.sequence.vertical.double_jump_enabled !== false,
+                dive: autoMotion?.sequence.vertical.dive_enabled !== false,
+                horizontal: autoMotion?.sequence.horizontal.enabled !== false,
+            },
             spirit: spirit?.config.enabled === true,
+            spiritSettings: {
+                lifetime: { ...(spirit?.config.generator.lifetime ?? { min: 0.75, max: 1.6 }) },
+                surfaceFlowEnabled: spirit?.config.surface_flow.enabled === true,
+                particleSize: spirit?.config.rendering.particle_size ?? 0.62,
+                color1: spirit?.config.rendering.color1 ?? "#e7fbff",
+                color2: spirit?.config.rendering.color2 ?? "#70b8dc",
+                birdMaterialMode: spirit?.config.bird_material.mode ?? "unchanged",
+            },
             skyBox: skyBox ? skyBox.config.sky.enabled !== false : false,
             skyBoxType: skyBox?.config.sky.type ?? "original",
             skyBoxColor: skyVolume?.colorMode ?? "mixed",
+            skyBoxStarVisualMode: skyVolume?.starVisualMode ?? "classic",
             skyBoxStarSource: skyVolume?.starSource ?? "night_grid",
             skyBoxCount: skyVolume?.count ?? 6000,
             skyBoxWarpShare: skyVolume?.warpShare ?? 0.45,
             skyBoxEffectSpeedRange: { ...(skyVolume?.effectSpeedRange ?? { min: 0.08, max: 2.2 }) },
-            skyBoxEffectRiseTime: skyVolume?.effectRiseTime ?? 1.2,
-            skyBoxEffectFallTime: skyVolume?.effectFallTime ?? 1.2,
-            skyBoxEffectCurvePreset: skyVolume?.effectCurvePreset ?? "ease_in_out",
             skyBoxTrailPathMode: skyVolume?.trailPathMode ?? "straight",
             skyBoxTrailLengthMax: skyVolume?.trailLengthRange.max ?? 120,
             skyBoxStreakWidth: skyVolume?.streakWidth ?? 1,
             skyBoxGlow: skyVolume?.glow ?? 1.25,
-            skyBoxHistoryTime: skyVolume?.historyTime ?? 1.1,
-            skyBoxWaveAmplitudeRange: { ...(skyVolume?.waveAmplitudeRange ?? { min: 0.01, max: 0.055 }) },
-            skyBoxCurrentSpeed: hero ? heroSkySpeed : skyRuntime?.speed_scaled ?? 0,
-            skyBoxCruiseSpeed: hero ? heroCruiseSpeed : skyRuntime?.cruise_speed ?? 0,
-            skyBoxBoostSpeed: hero ? heroBoostSpeed : skyRuntime?.boost_speed ?? 0,
-            skyBoxEffect: skyRuntime?.effect ?? 0,
             cloudMode,
+            cloudSettings: {
+                openSky: cloud?.config.screen_open_sky ?? 0.58,
+                coverage: cloud?.config.coverage ?? 0.38,
+                height: cloud?.config.height ?? 16,
+                altitude: cloud?.config.altitude ?? 15,
+                skyTimeMode: cloudSkyTimeMode,
+                cycleSeconds: cloud?.config.sky_time.cycle_seconds ?? 180,
+            },
             morphMesh: morph?.config.enable === true,
-            morphDisplay: morph?.getSurfaceDisplayMode() ?? "hidden",
+            morphDisplay: morph?.getQuickDisplayMode() ?? "hidden",
+            morphMaterial: morph?.getQuickMaterialMode() ?? "legacy",
+            morphHeight: morph?.getQuickHeightMode() ?? "legacy",
+            morphOpacity: morph?.config.shaderMat.opacity ?? 1,
+            morphLegacyMaterial: {
+                color: morph?.config.shaderMat.diffuse ?? "#1978d1",
+                roughness: morph?.config.shaderMat.roughness ?? 0.5,
+                metalness: morph?.config.shaderMat.metalness ?? 0.1,
+            },
+            morphBaseShape: {
+                amplitude: morph?.config.shaderMat.amplitude ?? 0.4,
+                frequency: morph?.config.shaderMat.frequency ?? 0.5,
+                speedX: morph?.config.shaderMat.speed.x ?? 0,
+                speedZ: morph?.config.shaderMat.speed.y ?? 0.5,
+            },
+            morphEnvironment: {
+                enabled: morphEnvironment?.enabled === true,
+                terrainEnabled: morphEnvironment?.terrain.enabled === true,
+                terrainBlend: morphEnvironment?.terrain.blend ?? 0,
+                theme: morphEnvironment?.material.theme ?? "temperate_meadow",
+                textureScale: morphEnvironment?.material.texture_scale ?? 1,
+                alphaEnabled: morphEnvironment?.material.alpha_enabled === true,
+                alphaMode: morphEnvironment?.material.alpha_mode ?? "masked",
+                alphaSource: morphEnvironment?.material.alpha_source ?? "height",
+                alphaInvert: morphEnvironment?.material.alpha_invert === true,
+                alphaStrength: morphEnvironment?.material.alpha_strength ?? 1,
+                alphaCutoff: morphEnvironment?.material.alpha_cutoff ?? 0.5,
+                alphaSoftness: morphEnvironment?.material.alpha_softness ?? 0.08,
+                alphaHeightMinM: morphEnvironment?.material.alpha_height_min_m ?? -0.04,
+                alphaHeightMaxM: morphEnvironment?.material.alpha_height_max_m ?? 0.04,
+                opacityComposite: morphEnvironment?.material.opacity_composite ?? "blend",
+                scatterEnabled: morphEnvironment?.scatter.enabled === true,
+                rocks: morphEnvironment?.scatter.rocks === true,
+                scrub: morphEnvironment?.scatter.scrub === true,
+                groundCover: morphEnvironment?.scatter.ground_cover === true,
+                scatterGroundMaskMode: morphEnvironment?.scatter.ground_mask_mode ?? "off",
+                objectScale: morphEnvironment?.scale.object_scale ?? 1,
+                scatterDebug: morphEnvironment?.scatter.debug_enabled === true,
+            },
             grass: grass?.config.tree.enabled !== false,
             grassDensityMap: grass?.config.tree.camera_tiles.density_map.enabled === true,
+            grassGroundMaskMode: grass?.config.tree.camera_tiles.ground_mask.mode ?? "off",
+            grassSettings: {
+                densityQuality: grass?.config.tree.camera_tiles.density_map.samples_per_chunk ?? 4,
+                densityCoverage: grass?.config.tree.camera_tiles.density_map.coverage ?? 0.68,
+                densitySoftness: grass?.config.tree.camera_tiles.density_map.softness ?? 0.18,
+                nearWindow: grass?.config.tree.ch_size_c ?? 1,
+                midWindow: grass?.config.tree.camera_tiles.mid_ch_size ?? 1,
+                farWindow: grass?.config.tree.ch_size ?? 1,
+                nearPerChunk: grass?.config.tree.camera_tiles.near_per_chunk ?? 0,
+                midPerChunk: grass?.config.tree.camera_tiles.mid_per_chunk ?? 0,
+                farPerChunk: grass?.config.tree.camera_tiles.far_per_chunk ?? 0,
+                bladeWidth: grass?.config.tree.w ?? 0.005,
+                bladeHeight: grass?.config.tree.h ?? 0.37,
+                fill: grass?.config.tree.fill !== false,
+                bottomColor: grass?.config.tree.color_b ?? "#290271",
+                topColor: grass?.config.tree.color_t ?? "#290271",
+                outlineEnabled: grass?.config.tree.outline.enabled === true,
+                outlineWidth: grass?.config.tree.outline.width ?? 0.18,
+                outlineColor: grass?.config.tree.outline.color ?? "#a8f3ff",
+                outlineGlowColor: grass?.config.tree.outline.glowColor ?? "#37f5ff",
+                pulseEnabled: grass?.config.tree.animation.enabled === true,
+                windGlowEnabled: grass?.config.tree.wind_glow.enabled === true,
+            },
             debugMaps: {
                 enabled: debugMapDock?.config.enabled === true,
                 world: debugMapDock?.config.world_enabled === true,
                 grass: debugMapDock?.config.grass_enabled === true,
+                treeDensity: trees?.density_debug === true,
+                treeLod: trees?.lod_debug === true,
                 cloud: cloudMapAvailable
                     && cloud?.config.state_field.enabled === true
                     && cloud.config.state_field.debug_map_enabled === true,
                 cloudAvailable: cloudMapAvailable,
                 heroCamera: debugMapDock?.config.camera_enabled === true && cameraMode === "debug",
                 size: debugMapDock?.config.size ?? 184,
+                mode: debugMapDock?.config.mode ?? "stack",
+                active: debugMapDock?.config.active ?? "world",
+                overlayOpacity: debugMapDock?.config.overlay_opacity ?? 0.58,
                 updateHz: debugMapDock?.config.update_hz ?? 5,
             },
+            trees: {
+                enabled: trees?.enabled === true,
+                count: trees?.count ?? 0,
+                scale: trees?.scale ?? 1,
+                groundMaskMode: trees?.ground_mask_mode ?? "off",
+                nearChunks: trees?.near_chunks ?? 1,
+                midChunks: trees?.mid_chunks ?? 2,
+                farChunks: trees?.far_chunks ?? 3,
+                preloadChunks: trees?.preload_chunks ?? 1,
+                clearRadius: trees?.clear_radius_ch ?? 0,
+                farProxyEnabled: trees?.far_proxy_enabled === true,
+                fadeIn: trees?.fade_in_s ?? 1.2,
+                fadeOut: trees?.fade_out_s ?? 0.8,
+                lodCrossfade: trees?.lod_crossfade_s ?? 0.65,
+                fadeCurve: trees?.fade_curve ?? "smootherstep",
+                lodDebug: trees?.lod_debug === true,
+                densityDebug: trees?.density_debug === true,
+            },
             effects: {
+                state: effects?.getEnableState() ?? "off",
                 any: effects ? [
                     effects.config.bloom,
                     effects.config.pencil,
@@ -218,13 +458,55 @@ export class SunFlyFeatureRegistry {
     }
 
     setLights(enabled: boolean) {
+        const lights = this._sources.lights();
+        const hero = this._sources.hero();
+        if (!enabled) {
+            const snapshot = {
+                scene: lights?.isEnabled() === true,
+                ambient: lights?.isAmbientEnabled() === true,
+                local: hero?.isLocalLegacyLightEnabled() === true,
+            };
+            if (snapshot.scene || snapshot.ambient || snapshot.local) this._lightEnableSnapshot = snapshot;
+            lights?.setEnabled(false);
+            lights?.setAmbientEnabled(false);
+            hero?.setLocalLegacyLightEnabled(false);
+        } else {
+            const restore = this._lightEnableSnapshot ?? { scene: true, ambient: true, local: false };
+            lights?.setEnabled(restore.scene);
+            lights?.setAmbientEnabled(restore.ambient);
+            hero?.setLocalLegacyLightEnabled(restore.local);
+        }
+        this._changed();
+    }
+
+    setSceneLights(enabled: boolean) {
         this._sources.lights()?.setEnabled(enabled);
+        this._changed();
+    }
+
+    setAmbientLight(enabled: boolean) {
+        this._sources.lights()?.setAmbientEnabled(enabled);
+        this._changed();
+    }
+
+    setHeroLocalLight(enabled: boolean) {
+        this._sources.hero()?.setLocalLegacyLightEnabled(enabled);
+        this._changed();
+    }
+
+    setAutoMotion(patch: Parameters<Hero["applyAutoMotionQuickPatch"]>[0]) {
+        this._sources.hero()?.applyAutoMotionQuickPatch(patch);
         this._changed();
     }
 
     setSpirit(enabled: boolean) {
         this._sources.spirit()?.setEnabled(enabled);
         this._changed();
+    }
+
+    setSpiritConfig(patch: HeroSpiritQuickPatch, commit = true) {
+        this._sources.spirit()?.applyQuickPatch(patch, commit);
+        if (commit) this._changed();
     }
 
     setSkyBoxEnabled(enabled: boolean) {
@@ -256,12 +538,16 @@ export class SunFlyFeatureRegistry {
         this._applySkyBoxVolume({ colorMode });
     }
 
+    setSkyBoxStarVisualMode(starVisualMode: SkyBoxStarVisualMode) {
+        this._applySkyBoxVolume({ starVisualMode });
+    }
+
     setSkyBoxStarSource(starSource: SkyBoxStarSource) {
         this._applySkyBoxVolume({ starSource });
     }
 
-    setSkyBoxCount(count: number) {
-        this._applySkyBoxVolume({ count: Math.round(count) });
+    setSkyBoxCount(count: number, commit = true) {
+        this._applySkyBoxVolume({ count: Math.round(count) }, commit);
     }
 
     setSkyBoxWarpShare(warpShare: number, commit = true) {
@@ -270,25 +556,6 @@ export class SunFlyFeatureRegistry {
 
     setSkyBoxEffectSpeedRange(effectSpeedRange: SkyBoxInterval, commit = true) {
         this._applySkyBoxVolume({ effectSpeedRange: { ...effectSpeedRange } }, commit);
-    }
-
-    setSkyBoxEffectRiseTime(effectRiseTime: number, commit = true) {
-        this._applySkyBoxVolume({ effectRiseTime }, commit);
-    }
-
-    setSkyBoxEffectFallTime(effectFallTime: number, commit = true) {
-        this._applySkyBoxVolume({ effectFallTime }, commit);
-    }
-
-    setSkyBoxEffectCurvePreset(effectCurvePreset: CurvePresetName) {
-        const skyBox = this._sources.skyBox();
-        if (!skyBox) return;
-        skyBox.setEffectCurvePreset(effectCurvePreset);
-        this._changed();
-    }
-
-    fitSkyBoxActivationToHero() {
-        if (this._sources.skyBox()?.fitActivationSpeedToMotionLimits(true)) this._changed();
     }
 
     setSkyBoxTrailPathMode(trailPathMode: SkyBoxTrailPathMode) {
@@ -313,14 +580,6 @@ export class SunFlyFeatureRegistry {
         this._applySkyBoxVolume({ glow }, commit);
     }
 
-    setSkyBoxHistoryTime(historyTime: number, commit = true) {
-        this._applySkyBoxVolume({ historyTime }, commit);
-    }
-
-    setSkyBoxWaveAmplitudeRange(waveAmplitudeRange: SkyBoxInterval, commit = true) {
-        this._applySkyBoxVolume({ waveAmplitudeRange: { ...waveAmplitudeRange } }, commit);
-    }
-
     setCloudMode(mode: CloudQuickMode) {
         const cloud = this._sources.cloudField();
         if (!cloud) return;
@@ -335,6 +594,24 @@ export class SunFlyFeatureRegistry {
         this._changed();
     }
 
+    setCloudAppearance(
+        patch: Parameters<CloudField["applyQuickAppearancePatch"]>[0],
+        commit = true,
+    ) {
+        this._sources.cloudField()?.applyQuickAppearancePatch(patch, commit);
+        if (commit) this._changed();
+    }
+
+    setCloudSkyTimeMode(mode: CloudQuickSkyTimeMode) {
+        this._sources.cloudField()?.setQuickSkyTimeMode(mode);
+        this._changed();
+    }
+
+    setCloudCycleSeconds(cycleSeconds: number, commit = true) {
+        this._sources.cloudField()?.setQuickSkyCycleSeconds(cycleSeconds, commit);
+        if (commit) this._changed();
+    }
+
     setMorphEnabled(enabled: boolean) {
         const morph = this._sources.morphMesh();
         if (!morph) return;
@@ -343,15 +620,59 @@ export class SunFlyFeatureRegistry {
         this._changed();
     }
 
-    setMorphDisplay(mode: MorphMeshSurfaceDisplayMode) {
+    setMorphDisplay(mode: MorphMeshQuickDisplayMode) {
         const morph = this._sources.morphMesh();
         if (!morph) return;
         if (!morph.config.enable) {
             morph.config.enable = true;
             morph.applyEnabledChange();
         }
-        morph.setSurfaceDisplayMode(mode);
+        morph.setQuickDisplayMode(mode);
         this._changed();
+    }
+
+    setMorphMaterial(mode: MorphMeshQuickMaterialMode) {
+        const morph = this._sources.morphMesh();
+        if (!morph) return;
+        morph.setQuickMaterialMode(mode);
+        this._changed();
+    }
+
+    setMorphHeight(mode: MorphMeshQuickHeightMode) {
+        const morph = this._sources.morphMesh();
+        if (!morph) return;
+        morph.setQuickHeightMode(mode);
+        this._changed();
+    }
+
+    setMorphLegacyMaterial(
+        patch: Parameters<MorphMesh["applyQuickLegacyMaterialPatch"]>[0],
+        commit = true,
+    ) {
+        this._sources.morphMesh()?.applyQuickLegacyMaterialPatch(patch, commit);
+        if (commit) this._changed();
+    }
+
+    setMorphBaseShape(
+        patch: Parameters<MorphMesh["applyQuickWorldFieldMotionPatch"]>[0],
+        commit = true,
+    ) {
+        this._sources.morphMesh()?.applyQuickWorldFieldMotionPatch(patch, commit);
+        if (commit) this._changed();
+    }
+
+    setMorphOpacity(opacity: number, commit = true) {
+        this._sources.morphMesh()?.setQuickSurfaceOpacity(opacity, commit);
+        if (commit) this._changed();
+    }
+
+    setMorphEnvironment(
+        patch: Parameters<MorphMesh["applyQuickEnvironmentPatch"]>[0],
+        rebuildMaterialVariant = false,
+        commit = true,
+    ) {
+        this._sources.morphMesh()?.applyQuickEnvironmentPatch(patch, rebuildMaterialVariant, commit);
+        if (commit) this._changed();
     }
 
     setGrass(enabled: boolean) {
@@ -362,6 +683,24 @@ export class SunFlyFeatureRegistry {
     setGrassDensityMap(enabled: boolean) {
         this._sources.grass()?.setDensityMapEnabled(enabled);
         this._changed();
+    }
+
+    setGrassGroundMaskMode(mode: "off" | "replace" | "multiply") {
+        this._sources.grass()?.setGroundMaskMode(mode);
+        this._changed();
+    }
+
+    setGrassLayout(patch: Parameters<Grass["applyQuickLayoutPatch"]>[0]) {
+        this._sources.grass()?.applyQuickLayoutPatch(patch);
+        this._changed();
+    }
+
+    setGrassVisual(
+        patch: Parameters<Grass["applyQuickVisualPatch"]>[0],
+        commit = true,
+    ) {
+        this._sources.grass()?.applyQuickVisualPatch(patch, commit);
+        if (commit) this._changed();
     }
 
     revealQuickControlTarget(
@@ -390,6 +729,18 @@ export class SunFlyFeatureRegistry {
         });
     }
 
+    setDebugTreeDensityMap(enabled: boolean) {
+        this._sources.worldVisualLab()?.applyQuickTreePatch({ density_debug: enabled });
+        if (enabled) this._sources.debugMapDock()?.applyConfig({ enabled: true, active: "world" });
+        this._changed();
+    }
+
+    setDebugTreeLodMap(enabled: boolean) {
+        this._sources.worldVisualLab()?.applyQuickTreePatch({ lod_debug: enabled });
+        if (enabled) this._sources.debugMapDock()?.applyConfig({ enabled: true, active: "world" });
+        this._changed();
+    }
+
     setDebugCloudMap(enabled: boolean) {
         const cloud = this._sources.cloudField();
         if (!cloud || (enabled && !cloud.config.enabled)) return;
@@ -414,12 +765,29 @@ export class SunFlyFeatureRegistry {
         this._changed();
     }
 
-    setDebugMapSize(size: number) {
-        this._applyDebugMapConfig({ size });
+    setDebugMapSize(size: number, commit = true) {
+        this._applyDebugMapConfig({ size }, commit);
     }
 
-    setDebugMapUpdateHz(updateHz: number) {
-        this._applyDebugMapConfig({ update_hz: updateHz });
+    setDebugMapMode(mode: DebugMapDockMode) {
+        this._applyDebugMapConfig({ mode });
+    }
+
+    setDebugMapActive(active: DebugMapDockActive) {
+        this._applyDebugMapConfig({ active });
+    }
+
+    setDebugMapOverlayOpacity(overlayOpacity: number, commit = true) {
+        this._applyDebugMapConfig({ overlay_opacity: overlayOpacity }, commit);
+    }
+
+    setDebugMapUpdateHz(updateHz: number, commit = true) {
+        this._applyDebugMapConfig({ update_hz: updateHz }, commit);
+    }
+
+    setTrees(patch: Parameters<WorldVisualLab["applyQuickTreePatch"]>[0], commit = true) {
+        this._sources.worldVisualLab()?.applyQuickTreePatch(patch, commit);
+        if (commit) this._changed();
     }
 
     setEffectEnabled(name: "bloom" | "aqua" | "streak" | "recolor" | "glitch", enabled: boolean) {
@@ -437,14 +805,14 @@ export class SunFlyFeatureRegistry {
         this._changed();
     }
 
-    setEffectValue(name: "bloomStrength" | "streakIntensity" | "recolorOpacity", value: number) {
+    setEffectValue(name: "bloomStrength" | "streakIntensity" | "recolorOpacity", value: number, commit = true) {
         const effects = this._sources.effects();
         if (!effects) return;
         if (name === "bloomStrength") effects.config.bloom.strength = value;
         if (name === "streakIntensity") effects.config.streak.intensity = value;
         if (name === "recolorOpacity") effects.config.recolor.fill.opacity = value;
-        effects.saveAndSync();
-        this._changed();
+        effects.saveAndSync(commit);
+        if (commit) this._changed();
     }
 
     private _applySkyBoxVolume(patch: SkyBoxVolumeConfigPatch, commit = true) {
@@ -454,9 +822,9 @@ export class SunFlyFeatureRegistry {
         if (commit) this._changed();
     }
 
-    private _applyDebugMapConfig(patch: Partial<DebugMapDockConfig>) {
-        this._sources.debugMapDock()?.applyConfig(patch);
-        this._changed();
+    private _applyDebugMapConfig(patch: Partial<DebugMapDockConfig>, commit = true) {
+        this._sources.debugMapDock()?.applyConfig(patch, commit);
+        if (commit) this._changed();
     }
 
     private _changed() {

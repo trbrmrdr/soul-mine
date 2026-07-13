@@ -8,7 +8,18 @@ import { morphMeshTerrainConfigKey } from "../MorphMesh/MorphMeshEnvironmentConf
 import { WorldFieldChunk } from "./WorldFieldChunk";
 import { WorldChunkConfig, WorldFieldGenerator } from "./WorldFieldGenerator";
 import { AnyUniformMap, WorldFieldState, WorldFieldSyncInput, WorldFieldUniformTarget } from "./WorldFieldTypes";
-import { getChunkMainSize, normalizeChSize, windowModeToSize } from "../../config";
+import {
+    createDisabledGroundHeightMask,
+    groundHeightMaskConfigKey,
+    normalizeGroundHeightMaskConfig,
+    sampleGroundHeightMask,
+    type GroundHeightMaskConfig,
+} from "./GroundHeightMask";
+import {
+    getChunkMainSize,
+    normalizeWorldDataWindowSize,
+    WORLD_DATA_WINDOW_LIMITS,
+} from "../../config";
 import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
 import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
 
@@ -30,7 +41,7 @@ let world_chunk_config: WorldChunkConfig = createWorldChunkDefaults();
 const WORLD_CHUNK_INFO: ConfigDescriptionItem[] = [
     { name: "world data", desc: "Включает единственную базовую CPU/GPU-сетку мира: активные клетки, height sampler и surface texture для всех потребителей." },
     { name: "base cell size", desc: "Размер одной базовой клетки в world units. Локальные Morph/Grass/Cloud клетки позже задаются целым множителем этой величины." },
-    { name: "data window", desc: "Нечётная ширина активного окна WorldField в базовых клетках. Например 23 означает 23x23, а не размер одной клетки." },
+    { name: "data window", desc: "Нечётная ширина активного окна WorldField в базовых клетках. Например 23 означает 23x23. Диапазон до 97 нужен для Tree radius 40 + Preload; texture budget автоматически снижает чрезмерное height samples/cell." },
     { name: "height samples/cell", desc: "Количество делений высоты вдоль ребра одной базовой клетки. Фактический шаг равен base cell size / samples." },
     { name: "rebuild world data", desc: "Ручная пересборка базового окна после правок. Обычный runtime сам перестраивается при изменении ключевых параметров." },
 ];
@@ -80,6 +91,8 @@ export class WorldField {
     frequency = 1;
     private _terrainConfig: MorphMeshTerrainHeightConfig | null = null;
     private _terrainConfigKey = "legacy";
+    private _groundHeightMask = createDisabledGroundHeightMask();
+    private _groundHeightMaskKey = "off";
     readonly generator = new WorldFieldGenerator();
     readonly activeChunks = new Map<string, WorldFieldChunk>();
     chunkDebug = {
@@ -102,7 +115,7 @@ export class WorldField {
     private _chunkDataStateKey = "";
     constructor(input: Partial<WorldFieldSyncInput> | null = null) {
         this.chunkConfig = options.Read("-world_chunk_config", world_chunk_config, true);
-        this.chunkConfig.ch_size = normalizeChSize(this.chunkConfig.ch_size, world_chunk_config.ch_size);
+        this.chunkConfig.ch_size = normalizeWorldDataWindowSize(this.chunkConfig.ch_size, world_chunk_config.ch_size);
 
         if (input) {
             this.sync({
@@ -163,6 +176,39 @@ export class WorldField {
         return true;
     }
 
+    setGroundHeightMaskConfig(config: Partial<GroundHeightMaskConfig> | null | undefined) {
+        const next = normalizeGroundHeightMaskConfig(config);
+        const nextKey = groundHeightMaskConfigKey(next);
+        if (nextKey === this._groundHeightMaskKey) return false;
+        this._groundHeightMask = next;
+        this._groundHeightMaskKey = nextKey;
+        return true;
+    }
+
+    getGroundHeightMaskKey() {
+        if (!this._groundHeightMask.enabled) return "off";
+        // CPU-компактизация roots зависит и от параметров mask, и от самих
+        // height-data. Центр streaming-окна намеренно не входит в data key:
+        // полёт обслуживается edge-stream, без полного layout rebuild.
+        return `${this._groundHeightMaskKey}|${this._getChunkDataStateKey()}`;
+    }
+
+    isGroundHeightMaskEnabled() {
+        return this._groundHeightMask.enabled;
+    }
+
+    sampleGroundHeightMaskAtField(fieldX: number, fieldZ: number) {
+        const period = this.getWorldPeriod();
+        if (period > 0.0001) {
+            fieldX -= Math.round((fieldX - this.chunkDebug.centerFieldX) / period) * period;
+            fieldZ -= Math.round((fieldZ - this.chunkDebug.centerFieldZ) / period) * period;
+        }
+        return sampleGroundHeightMask(
+            this.sampleHeightField(fieldX, fieldZ),
+            this._groundHeightMask,
+        );
+    }
+
     getState(): WorldFieldState {
         return {
             ...this.getHeightParams(),
@@ -203,7 +249,7 @@ export class WorldField {
             tooltip: "Reset World data",
         });
         folder.addInput(this.chunkConfig, "chunkSize", { label: "base cell size", min: 5, max: 1000, step: 1 }).on("change", () => _save(true));
-        folder.addInput(this.chunkConfig, "ch_size", { label: "data window", min: 1, max: 31, step: 2 }).on("change", () => _save(true));
+        folder.addInput(this.chunkConfig, "ch_size", { label: "data window", min: 1, max: WORLD_DATA_WINDOW_LIMITS.max, step: 2 }).on("change", () => _save(true));
         folder.addInput(this.chunkConfig, "chunkResolution", { label: "height samples/cell", min: 8, max: 512, step: 1 }).on("change", () => _save(true));
         folder.addButton({ title: "rebuild world data" }).on("click", () => { this.rebuildChunkWindow(); });
 
@@ -314,7 +360,7 @@ export class WorldField {
     }
 
     updateSurfaceTexture() {
-        const windowSize = windowModeToSize(this.chunkConfig.ch_size);
+        const windowSize = normalizeWorldDataWindowSize(this.chunkConfig.ch_size);
         this._guardSurfaceTextureBudget(windowSize);
         const chunkResolution = Math.max(8, Math.floor(this.chunkConfig.chunkResolution));
         const resolution = Math.max(1, windowSize * chunkResolution);
@@ -637,6 +683,19 @@ export class WorldField {
         this._setNumber(uniforms, "uTexture_size", this.heightTextureSize);
         this._setNumber(uniforms, "uTexture_px", this.heightTexturePx);
         this._setVector2(uniforms, "uTexture_offset", this._getSurfaceTextureOffset(this._surfaceTextureOffset));
+        this._bindGroundHeightMaskUniforms(uniforms);
+    }
+
+    private _bindGroundHeightMaskUniforms(uniforms: AnyUniformMap) {
+        const config = this._groundHeightMask;
+        this._setNumber(uniforms, "uGroundHeightMaskEnabled", config.enabled ? 1 : 0);
+        this._setNumber(uniforms, "uGroundHeightMaskMode", config.mode === "masked" ? 0 : 1);
+        this._setNumber(uniforms, "uGroundHeightMaskMin", config.heightMin);
+        this._setNumber(uniforms, "uGroundHeightMaskMax", config.heightMax);
+        this._setNumber(uniforms, "uGroundHeightMaskInvert", config.invert ? 1 : 0);
+        this._setNumber(uniforms, "uGroundHeightMaskStrength", config.strength);
+        this._setNumber(uniforms, "uGroundHeightMaskCutoff", config.cutoff);
+        this._setNumber(uniforms, "uGroundHeightMaskSoftness", config.softness);
     }
 
     private _resolveUniforms(target: WorldFieldUniformTarget | AnyUniformMap): AnyUniformMap {
@@ -758,7 +817,7 @@ export class WorldField {
 
     private _syncChunkDebug() {
         this.chunkDebug.activeChunkCount = this.activeChunks.size;
-        this.chunkDebug.windowSize = windowModeToSize(this.chunkConfig.ch_size);
+        this.chunkDebug.windowSize = normalizeWorldDataWindowSize(this.chunkConfig.ch_size);
         this.chunkDebug.windowWorldSize = this.chunkDebug.windowSize * this.chunkConfig.chunkSize;
         this.chunkDebug.chunkSize = this.chunkConfig.chunkSize;
         this.chunkDebug.chunkResolution = this.chunkConfig.chunkResolution;
@@ -878,7 +937,7 @@ export class WorldField {
     }
 
     saveWorldChunkConfig() {
-        this.chunkConfig.ch_size = normalizeChSize(this.chunkConfig.ch_size, world_chunk_config.ch_size);
+        this.chunkConfig.ch_size = normalizeWorldDataWindowSize(this.chunkConfig.ch_size, world_chunk_config.ch_size);
         world_chunk_config = options.Set("-world_chunk_config", this.chunkConfig);
         return world_chunk_config;
     }

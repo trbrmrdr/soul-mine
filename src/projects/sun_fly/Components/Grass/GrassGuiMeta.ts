@@ -218,6 +218,16 @@ export const GRASS_WIND_INTERNALS_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const GRASS_CAMERA_TILES_INFO: ConfigDescriptionItem[] = [
+    { name: GRASS_GUI.renderWindow, label: "Окно рендера", desc: "Полная ширина внешней Center/Outer зоны в WorldField-чанках.", showInInfo: false },
+    { name: GRASS_GUI.centerWindow, label: "Центральное окно", desc: "Полная ширина центральной зоны полного качества.", showInInfo: false },
+    { name: GRASS_GUI.centerPerChunk, label: "Center на чанк", desc: "Candidate budget травинок на один центральный чанк.", showInInfo: false },
+    { name: GRASS_GUI.outerPerChunk, label: "Outer на чанк", desc: "Candidate budget травинок на один внешний fallback-чанк.", showInInfo: false },
+    { name: GRASS_GUI.nearWindow, label: "Окно Near", desc: "Полная ширина Near-зоны максимального качества.", showInInfo: false },
+    { name: GRASS_GUI.cameraTilesMidWindow, label: "Окно Mid", desc: "Полная ширина Mid-зоны среднего качества.", showInInfo: false },
+    { name: GRASS_GUI.farWindow, label: "Окно Far", desc: "Полная ширина Far-зоны минимального качества.", showInInfo: false },
+    { name: GRASS_GUI.nearPerChunk, label: "Near на чанк", desc: "Candidate budget травинок на один Near-чанк.", showInInfo: false },
+    { name: GRASS_GUI.midPerChunk, label: "Mid на чанк", desc: "Candidate budget травинок на один Mid-чанк.", showInInfo: false },
+    { name: GRASS_GUI.farPerChunk, label: "Far на чанк", desc: "Candidate budget травинок на один Far-чанк.", showInInfo: false },
     {
         name: GRASS_GUI.organicRoots,
         desc: "Включает canonical WorldField roots: identity задаётся field chunk x/z и root index, Density/height/LOD используют её же, а render tile служит только culling-контейнером. Off возвращает предыдущий R2 tile-wrap для безопасного A/B.",
@@ -269,6 +279,21 @@ export const GRASS_DENSITY_MAP_INFO: ConfigDescriptionItem[] = [
     { name: "softness", desc: "Ширина мягкого края noise-mask. На краю stable density rank прореживает roots без резкой линии." },
     { name: "seed", desc: "Стабильный вариант карты. Одинаковые настройки и seed всегда дают одинаковое распределение." },
     { name: "World / Morph map", desc: "При включённом Grass D карта накладывается зелёным слоем в существующий DebugMapDock; отдельный overlay и второй WebGL context не создаются." },
+];
+
+export const GRASS_GROUND_MASK_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "mode",
+        desc: "Off сохраняет прежнее распределение. Replace использует только общую Height Alpha маску WorldField. Multiply пересекает её с собственной Grass Density Map.",
+    },
+    {
+        name: "source",
+        desc: "Источник — MorphMesh Terrain Alpha с Alpha source = Height. Main opacity поверхности в размещении травы не участвует.",
+    },
+    {
+        name: "performance",
+        desc: "Маска читает уже существующие height-чанки. Candidate roots отбрасываются до GPU allocation; во время полёта пересчитывается только входящий край окна.",
+    },
 ];
 
 export const GRASS_CAMERA_TILES_MONITORS: MonitorListItem[] = [

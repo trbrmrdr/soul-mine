@@ -6,10 +6,9 @@ import {
     cloneCurve,
     curveFromUnknown,
 } from "./MotionCurve";
-import { addConfigFieldHelpFromDescriptions, enhanceTweakpanePaneFieldHelp } from "./TweakpaneFieldHelp";
+import { enhanceTweakpanePaneFieldLabels, isStandardConfigFieldName, scheduleConfigFieldHelp } from "./TweakpaneFieldHelp";
 
-export { addConfigFieldHelpFromDescriptions, enhanceTweakpanePaneFieldHelp };
-export { addConfigFieldHelpOverlay } from "./TweakpaneFieldHelp";
+export { addConfigFieldHelpFromDescriptions, addConfigFieldHelpOverlay } from "./TweakpaneFieldHelp";
 export type {
     ConfigFieldHelpItem,
     ConfigFieldHelpMeta,
@@ -20,7 +19,7 @@ const registeredTweakpanePanes = new Set<Pane>();
 
 export function registerTweakpanePane(pane: Pane) {
     registeredTweakpanePanes.add(pane);
-    scheduleTweakpaneFieldHelpEnhancement(pane);
+    scheduleTweakpaneFieldLabelEnhancement(pane);
     scheduleTweakpaneContractAudit(pane);
 }
 
@@ -60,6 +59,11 @@ export type ConfigDescriptionItem = {
     name: string;
     label?: string;
     desc: string;
+    bullets?: readonly string[];
+    /** false: оставить item только в общем Info, без клика по полю. */
+    fieldHelp?: boolean;
+    /** false: использовать item только как подсказку конкретного поля. */
+    showInInfo?: boolean;
     legend?: readonly DebugLegendItem[];
 };
 
@@ -118,11 +122,12 @@ function ensureDescModuleStyle() {
 .tp-desc-body {
     width: 100%;
     box-sizing: border-box;
-    padding: 4px 6px;
+    padding: 5px 7px;
     border-radius: 4px;
     background: var(--tp-monitor-background-color, rgba(0, 0, 0, 0.2));
-    color: var(--soulmine-tp-help-foreground-color, var(--tp-monitor-foreground-color, rgba(187, 188, 196, 0.85)));
-    line-height: 1.25;
+    color: var(--soulmine-tp-help-foreground-color, var(--tp-container-foreground-color, rgba(187, 188, 196, 0.95)));
+    font-size: 11px;
+    line-height: 1.4;
     overflow: hidden;
 }
 .tp-desc-row {
@@ -178,6 +183,19 @@ function ensureDescModuleStyle() {
 .tp-desc-sep,
 .tp-desc-text {
     font-weight: 400;
+}
+.tp-desc-key {
+    font-size: 9px;
+    font-weight: 500;
+    opacity: 0.72;
+}
+.tp-desc-bullets {
+    margin: 3px 0 0;
+    padding-left: 16px;
+    font-weight: 400;
+}
+.tp-desc-bullets li {
+    margin: 2px 0;
 }
 .tp-desc-hide-label.tp-lblv {
     display: block;
@@ -1036,6 +1054,10 @@ function syncAllDebugHierarchyNodes() {
         }
         syncDebugHierarchyNode(node);
     });
+}
+
+export function syncConfigDebugToggles() {
+    syncAllDebugHierarchyNodes();
 }
 
 function setDebugBindingsEnabled(bindings: readonly DebugToggleBinding[], enabled: boolean) {
@@ -1981,13 +2003,13 @@ type TweakpaneContractAuditEntry = {
 };
 
 const scheduledContractAudits = new WeakSet<Pane>();
-const scheduledFieldHelpEnhancements = new WeakSet<Pane>();
+const scheduledFieldLabelEnhancements = new WeakSet<Pane>();
 
-function scheduleTweakpaneFieldHelpEnhancement(pane: Pane) {
-    if (typeof window === "undefined" || scheduledFieldHelpEnhancements.has(pane)) return;
-    scheduledFieldHelpEnhancements.add(pane);
+function scheduleTweakpaneFieldLabelEnhancement(pane: Pane) {
+    if (typeof window === "undefined" || scheduledFieldLabelEnhancements.has(pane)) return;
+    scheduledFieldLabelEnhancements.add(pane);
     const enhance = () => {
-        if (registeredTweakpanePanes.has(pane)) enhanceTweakpanePaneFieldHelp(pane as any);
+        if (registeredTweakpanePanes.has(pane)) enhanceTweakpanePaneFieldLabels(pane as any);
     };
     window.setTimeout(enhance, 0);
     window.setTimeout(enhance, 2000);
@@ -2002,12 +2024,40 @@ function getDirectFolderInputs(folderEl: HTMLElement) {
     const content = folderEl.querySelector(":scope > .tp-fldv_c") as HTMLElement | null;
     if (!content) return [] as HTMLElement[];
     return Array.from(content.children).filter((child): child is HTMLElement => (
-        child instanceof HTMLElement && child.classList.contains("tp-lblv")
+        child instanceof HTMLElement
+        && child.classList.contains("tp-lblv")
+        && !child.classList.contains("tp-section-blade-hide-label")
+        && !child.classList.contains("tp-desc-hide-label")
+        && !child.querySelector(":scope > .tp-lblv_v input[readonly]")
+        && !!child.querySelector(":scope > .tp-lblv_v > .tp-sldtxtv, :scope > .tp-lblv_v > .tp-ckbv, :scope > .tp-lblv_v > .tp-lstv, :scope > .tp-lblv_v > .tp-colv, :scope > .tp-lblv_v > .tp-pndtxtv, :scope > .tp-lblv_v > .tp-cbzv, :scope > .tp-lblv_v > .tp-txtv, :scope > .tp-lblv_v > .tp-rsltxtv, :scope > .tp-lblv_v > .tp-sglv, :scope > .tp-lblv_v > .tp-grlv")
     ));
 }
 
 function readTweakpaneLabel(inputEl: HTMLElement) {
     return (inputEl.querySelector(":scope > .tp-lblv_l")?.textContent ?? "").trim();
+}
+
+function getTweakpaneFolderPath(folderEl: HTMLElement) {
+    const titles: string[] = [];
+    let current: HTMLElement | null = folderEl;
+    while (current) {
+        const title = (current.querySelector(":scope > .tp-fldv_b > .tp-fldv_t")?.textContent ?? "").trim();
+        if (title) titles.unshift(title);
+        current = current.parentElement?.closest(".tp-fldv") as HTMLElement | null;
+    }
+    return titles.join(" → ") || "Unnamed";
+}
+
+function getTweakpaneSectionTitle(inputEl: HTMLElement) {
+    let previous = inputEl.previousElementSibling;
+    while (previous) {
+        if (previous instanceof HTMLElement && previous.classList.contains("tp-section-blade-hide-label")) {
+            return (previous.querySelector(".tp-section-blade-title")?.textContent ?? "").trim();
+        }
+        if (previous instanceof HTMLElement && previous.classList.contains("tp-fldv")) break;
+        previous = previous.previousElementSibling;
+    }
+    return "";
 }
 
 export function auditTweakpanePaneContracts(pane: Pane) {
@@ -2018,7 +2068,7 @@ export function auditTweakpanePaneContracts(pane: Pane) {
     const entries: TweakpaneContractAuditEntry[] = [];
     paneEl.querySelectorAll<HTMLElement>(".tp-fldv").forEach((folderEl) => {
         if (folderEl.classList.contains(DESC_INLINE_FOLDER_CLASS)) return;
-        const title = (folderEl.querySelector(":scope > .tp-fldv_b > .tp-fldv_t")?.textContent ?? "Unnamed").trim();
+        const title = getTweakpaneFolderPath(folderEl);
         const directInputs = getDirectFolderInputs(folderEl);
         const labels = directInputs.map(readTweakpaneLabel).filter(Boolean);
         const hasEditableInputs = directInputs.some((inputEl) => !inputEl.querySelector(".tp-mllv"));
@@ -2031,8 +2081,18 @@ export function auditTweakpanePaneContracts(pane: Pane) {
             entries.push({ folder: title, issue: "reset", detail: "editable inputs without local reset" });
         }
         const uncoveredLabels = directInputs
-            .filter((inputEl) => !inputEl.querySelector(".tp-field-help-label"))
-            .map(readTweakpaneLabel)
+            .filter((inputEl) => !inputEl.querySelector(".tp-mllv"))
+            .filter((inputEl) => {
+                const status = inputEl.dataset.tpFieldHelpStatus;
+                if (status === "described" || status === "standard" || status === "info-only" || status === "label-only") return false;
+                const key = inputEl.dataset.tpFieldHelpKey ?? readTweakpaneLabel(inputEl);
+                return !isStandardConfigFieldName(key);
+            })
+            .map((inputEl) => {
+                const key = inputEl.dataset.tpFieldHelpKey ?? readTweakpaneLabel(inputEl);
+                const section = getTweakpaneSectionTitle(inputEl);
+                return section ? `${section}: ${key}` : key;
+            })
             .filter(Boolean);
         if (uncoveredLabels.length > 0) {
             entries.push({
@@ -2173,6 +2233,9 @@ export function addConfigDescriptionList({
     expanded = false,
     attachToFolderHeader = true,
     lazyMonitors = false,
+    includeGraphs = false,
+    fieldHelpScopeEl = null,
+    fieldHelpTitle,
 }: {
     folder: FolderApi;
     items: ConfigDescriptionItem[];
@@ -2182,6 +2245,10 @@ export function addConfigDescriptionList({
     expanded?: boolean;
     attachToFolderHeader?: boolean;
     lazyMonitors?: boolean;
+    /** Графики скрыты из обычного Info; включать только для явной диагностики. */
+    includeGraphs?: boolean;
+    fieldHelpScopeEl?: HTMLElement | null;
+    fieldHelpTitle?: string;
 }) {
     const folderOptions: Record<string, any> = {
         // Компактный сворачиваемый модуль описания.
@@ -2215,7 +2282,7 @@ export function addConfigDescriptionList({
     const body = document.createElement("div");
     body.className = "tp-desc-module tp-desc-body";
 
-    items.forEach((item) => {
+    items.filter((item) => item.showInInfo !== false).forEach((item) => {
         const row = document.createElement("div");
         row.className = "tp-desc-row";
 
@@ -2231,7 +2298,15 @@ export function addConfigDescriptionList({
 
         const name = document.createElement("span");
         name.className = "tp-desc-name";
-        name.textContent = item.name;
+        name.textContent = item.label ?? item.name;
+        row.appendChild(name);
+
+        if (item.label && item.label.trim().toLowerCase() !== item.name.trim().toLowerCase()) {
+            const key = document.createElement("span");
+            key.className = "tp-desc-key";
+            key.textContent = ` (${item.name})`;
+            row.appendChild(key);
+        }
 
         const sep = document.createElement("span");
         sep.className = "tp-desc-sep";
@@ -2240,21 +2315,32 @@ export function addConfigDescriptionList({
         const text = document.createElement("span");
         text.className = "tp-desc-text";
         text.textContent = item.desc;
-
-        row.appendChild(name);
         row.appendChild(sep);
         row.appendChild(text);
+
+        const bullets = item.bullets ?? [];
+        if (bullets.length > 0) {
+            const list = document.createElement("ul");
+            list.className = "tp-desc-bullets";
+            bullets.forEach((bullet) => {
+                const li = document.createElement("li");
+                li.textContent = bullet;
+                list.appendChild(li);
+            });
+            row.appendChild(list);
+        }
         body.appendChild(row);
     });
 
     valueHost.appendChild(body);
 
-    if (model && monitors && monitors.length > 0) {
+    const visibleMonitors = includeGraphs ? monitors : monitors?.filter((monitor) => monitor.view !== "graph");
+    if (model && visibleMonitors && visibleMonitors.length > 0) {
         if (lazyMonitors) {
             let monitorApis: any[] = [];
             const syncMonitors = () => {
                 if (infoFolder.expanded === true && monitorApis.length === 0) {
-                    monitorApis = addMonitorList({ folder: infoFolder, model, items: monitors });
+                    monitorApis = addMonitorList({ folder: infoFolder, model, items: visibleMonitors });
                     return;
                 }
                 if (infoFolder.expanded !== true && monitorApis.length > 0) {
@@ -2268,7 +2354,7 @@ export function addConfigDescriptionList({
             addMonitorList({
                 folder: infoFolder,
                 model,
-                items: monitors,
+                items: visibleMonitors,
             });
         }
     }
@@ -2281,12 +2367,11 @@ export function addConfigDescriptionList({
         });
     }
 
-    queueMicrotask(() => {
-        addConfigFieldHelpFromDescriptions({
-            folder,
-            title: `Описание: ${(folder as any)?.title ?? "группа"}`,
-            items,
-        });
+    scheduleConfigFieldHelp({
+        folder,
+        title: fieldHelpTitle ?? `Описание: ${(folder as any)?.title ?? "группа"}`,
+        items,
+        scopeStartEl: fieldHelpScopeEl,
     });
 
     return infoFolder;

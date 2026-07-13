@@ -185,6 +185,12 @@ const CH_SIZE_LIMITS = {
     fallback: 3,
 };
 
+export const WORLD_DATA_WINDOW_LIMITS = {
+    min: 1,
+    max: 97,
+    fallback: 3,
+} as const;
+
 const normalizeInt = (value: unknown, fallback: number, min = 1, max = Number.POSITIVE_INFINITY) => {
     const n = Number(value);
     if (!Number.isFinite(n)) return fallback;
@@ -198,6 +204,20 @@ export const normalizeChSize = (value: unknown, fallback: number = CH_SIZE_LIMIT
     if (next % 2 === 0) {
         next = Math.min(CH_SIZE_LIMITS.max, next + 1);
         if (next % 2 === 0) next = Math.max(CH_SIZE_LIMITS.min, next - 1);
+    }
+    return next;
+}
+
+export const normalizeWorldDataWindowSize = (
+    value: unknown,
+    fallback: number = WORLD_DATA_WINDOW_LIMITS.fallback,
+): number => {
+    const parsed = Number(value);
+    let next = Number.isFinite(parsed) ? Math.floor(parsed) : fallback;
+    next = Math.max(WORLD_DATA_WINDOW_LIMITS.min, Math.min(WORLD_DATA_WINDOW_LIMITS.max, next));
+    if (next % 2 === 0) {
+        next = Math.min(WORLD_DATA_WINDOW_LIMITS.max, next + 1);
+        if (next % 2 === 0) next = Math.max(WORLD_DATA_WINDOW_LIMITS.min, next - 1);
     }
     return next;
 }
@@ -284,7 +304,7 @@ export const applyLowMemoryWorldFallback = () => {
 
     const currentSurface = normalizeMorphMeshSurfaceConfig(morphConfig.surface);
     const currentChunkResolution = normalizeInt(chunkConfig.chunkResolution, 128, 8, 4096);
-    const currentChunkWindow = normalizeChSize(chunkConfig.ch_size, CH_SIZE_LIMITS.fallback);
+    const currentChunkWindow = normalizeWorldDataWindowSize(chunkConfig.ch_size, WORLD_DATA_WINDOW_LIMITS.fallback);
 
     const nextSurface = { ...currentSurface };
     let nextChunkResolution = currentChunkResolution;

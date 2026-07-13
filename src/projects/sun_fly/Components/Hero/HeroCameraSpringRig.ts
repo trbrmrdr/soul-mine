@@ -25,19 +25,26 @@ export type HeroCameraSpringRigDebug = {
 };
 
 class BoundedSpring3D {
+    // value — сглаженный выход (после мягкого насыщения), его читают потребители.
+    // Само состояние пружины хранится несжатым в _rawValue: насыщение выхода
+    // не должно попадать обратно в состояние, иначе сжатие компаундится по
+    // кадрам и на пачке коротких кадров превращается в рывок скорости.
     readonly value = new Vector3();
     readonly velocity = new Vector3();
     readonly target = new Vector3();
 
+    private readonly _rawValue = new Vector3();
     private readonly _previousTarget = new Vector3();
     private readonly _targetVelocity = new Vector3();
     private readonly _relativeVelocity = new Vector3();
     private readonly _lag = new Vector3();
+    private readonly _subTarget = new Vector3();
     private _initialized = false;
 
     reset(target: Vector3) {
         this.target.copy(target);
         this.value.copy(target);
+        this._rawValue.copy(target);
         this.velocity.set(0, 0, 0);
         this._previousTarget.copy(target);
         this._targetVelocity.set(0, 0, 0);
@@ -69,35 +76,71 @@ class BoundedSpring3D {
         } else {
             this._targetVelocity.set(0, 0, 0);
         }
+        // Субшаги фиксированной длины с интерполяцией target по кадру:
+        // на длинном кадре (GC/лаг) velocity-state smoothDamp перекручивается
+        // (аппроксимация exp расходится при dt ≳ smooth_t) и следующие кадры
+        // камера «звенит» рывками. Субшаг делает отклик пружины независимым
+        // от частоты кадров; на обычном кадре 60fps это те же 1-2 итерации.
+        const SUB_STEP = 1 / 120;
+        let remaining = dt;
+        let interpT = 0;
+        while (remaining > 0.0000001) {
+            const h = Math.min(SUB_STEP, remaining);
+            interpT += h;
+            this._subTarget
+                .copy(this._previousTarget)
+                .addScaledVector(this._targetVelocity, interpT);
+            smoothDampVector3(
+                this._rawValue,
+                this._subTarget,
+                this.velocity,
+                Math.max(0.0001, smoothTime),
+                h,
+                Infinity,
+                true,
+            );
+            remaining -= h;
+        }
         this._previousTarget.copy(this.target);
 
-        smoothDampVector3(
-            this.value,
-            this.target,
-            this.velocity,
-            Math.max(0.0001, smoothTime),
-            dt,
-            Infinity,
-            true,
-        );
-
         const safeRadius = Math.max(0, radius);
-        const lagLength = this._lag.copy(this.value).sub(this.target).length();
         let constrained = false;
         if (safeRadius <= 0.000001) {
+            this._rawValue.copy(this.target);
             this.value.copy(this.target);
             this.velocity.copy(this._targetVelocity);
-        } else if (lagLength > safeRadius) {
-            constrained = true;
-            this._lag.multiplyScalar(1 / Math.max(0.000001, lagLength));
-            this.value.copy(this.target).addScaledVector(this._lag, safeRadius);
-
-            // На границе убирается только скорость наружу относительно
-            // движущегося target. Касательное скольжение по сфере сохраняется.
-            this._relativeVelocity.copy(this.velocity).sub(this._targetVelocity);
-            const outwardSpeed = this._relativeVelocity.dot(this._lag);
-            if (outwardSpeed > 0) {
-                this.velocity.addScaledVector(this._lag, -outwardSpeed);
+        } else {
+            this._lag.copy(this._rawValue).sub(this.target);
+            let lagLength = this._lag.length();
+            if (lagLength > 0.000001) {
+                this._lag.multiplyScalar(1 / lagLength);
+                // Невидимая жёсткая граница сырого лага: tanh(2)≈0.96, выход у
+                // насыщения; заодно защищает от бесконечной резинки при рывке цели.
+                if (lagLength > safeRadius * 2) {
+                    lagLength = safeRadius * 2;
+                    this._rawValue.copy(this.target).addScaledVector(this._lag, lagLength);
+                }
+                constrained = lagLength > safeRadius;
+                if (constrained) {
+                    // В зоне насыщения убирается только скорость наружу
+                    // относительно движущегося target. Касательное скольжение
+                    // по сфере сохраняется.
+                    this._relativeVelocity.copy(this.velocity).sub(this._targetVelocity);
+                    const outwardSpeed = this._relativeVelocity.dot(this._lag);
+                    if (outwardSpeed > 0) {
+                        this.velocity.addScaledVector(this._lag, -outwardSpeed);
+                    }
+                }
+                // Мягкое насыщение только на ВЫХОДЕ (состояние не трогаем):
+                // жёсткий кламп состояния давал предельный цикл (~12 пере-
+                // ключений/с при lift/dive), а сжатие состояния tanh-ом
+                // компаундилось по кадрам — оба варианта видны как дёргание
+                // и «клевки» камеры. tanh держит выход и его производную
+                // непрерывными на всём диапазоне лага, насыщаясь к радиусу.
+                const softLength = safeRadius * Math.tanh(lagLength / safeRadius);
+                this.value.copy(this.target).addScaledVector(this._lag, softLength);
+            } else {
+                this.value.copy(this._rawValue);
             }
         }
 

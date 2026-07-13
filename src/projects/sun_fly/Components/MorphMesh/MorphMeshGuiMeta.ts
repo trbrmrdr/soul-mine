@@ -53,11 +53,24 @@ export const MORPH_MESH_ROOT_INFO: ConfigDescriptionItem[] = [
     {
         name: "role",
         desc: "MorphMesh - визуальный renderer поверхности WorldField. Он строит mesh и material, но не должен владеть физикой удержания героя.",
+        fieldHelp: false,
+        bullets: [
+            "flat — залитая поверхность.",
+            "wireframe — сетка геометрии.",
+            "hidden — поверхность не рисуется, но WorldField продолжает работать.",
+        ],
     },
     {
         name: "space field",
         desc: "Физический response и debug потока должны уходить в Space field. MorphMesh остаётся таким же visual consumer, как трава.",
+        fieldHelp: false,
     },
+    { name: "MorphMesh enabled", label: "Enable", desc: "Включает renderer поверхности MorphMesh.", fieldHelp: false, showInInfo: false },
+    { name: "display type", label: "Type", desc: "Выбирает flat, wireframe или hidden отображение.", fieldHelp: false, showInInfo: false },
+    { name: "double side", label: "Double Side", desc: "Рисует материал с обеих сторон поверхности.", fieldHelp: false, showInInfo: false },
+    { name: "surface material", label: "Материал поверхности", desc: "Переключает Legacy или Environment PBR pipeline.", showInInfo: false },
+    { name: "biome", label: "Biome", desc: "Выбирает набор окружения Temperate или Desert.", fieldHelp: false, showInInfo: false },
+    { name: "material theme", label: "Тема материала", desc: "Выбирает согласованный набор terrain-текстур.", showInInfo: false },
 ];
 
 export const MORPH_MESH_DISPLAY_INFO: ConfigDescriptionItem[] = [
@@ -160,15 +173,15 @@ export const MORPH_MESH_SURFACE_LAYOUT_MONITORS: MonitorListItem[] = [
 export const MORPH_MESH_MATERIAL_INFO: ConfigDescriptionItem[] = [
     {
         name: "color",
-        desc: "Базовый diffuse-цвет поверхности. Это только материал MorphMesh, не цвет debug-слоёв и не цвет травы.",
+        desc: "Базовый diffuse-цвет Legacy material. Environment PBR использует albedo выбранной темы и не наследует этот цвет.",
     },
     {
         name: "roughness",
-        desc: "Шероховатость PBR-материала поверхности. Больше = мягче блик, меньше = более глянцевая поверхность.",
+        desc: "Шероховатость Legacy material. Больше = мягче блик, меньше = более глянцевая поверхность.",
     },
     {
         name: "metalness",
-        desc: "Металличность PBR-материала. Для земли обычно держать низко; для stylized/space surface можно поднимать.",
+        desc: "Металличность Legacy material. Environment PBR земли остаётся dielectric и использует собственную roughness-настройку.",
     },
 ];
 

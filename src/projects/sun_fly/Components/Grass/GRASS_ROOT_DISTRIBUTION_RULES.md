@@ -7,6 +7,7 @@
 - `organic roots = on` — основной путь. Root имеет canonical identity `(field chunk x, field chunk z, root index)` и движется общей фазой WorldField без локального tile-wrap.
 - `organic roots = off` — визуальный и технический fallback к предыдущему R2 layout. Его нельзя удалять, пока Organic Roots не проверен во всех игровых камерах.
 - `experimental N/M/F` выбирает количество LOD-зон, а `camera tiles` только включает frustum culling. Они не должны менять root identity.
+- `ground mask = Off / Height / Height × Density` выбирает источник принятия canonical root. `Height` использует общий Morph/WorldField Ground Height Mask вместо Grass Density, а `Height × Density` перемножает оба поля.
 
 ## Обязательные инварианты
 
@@ -29,6 +30,9 @@
 17. Кэш Density покрывает render window и автоматическую кромку в один чанк. При переходе границы переиспользуется пересечение и генерируется только новая внешняя полоса.
 18. `coverage` и `softness` применяются после интерполяции raw noise. Их изменение не регенерирует samples карты, но может один раз пересобрать accepted root buffers.
 19. Разрешение карты допускает только `2 / 4 / 8 / 16 samples per chunk`; нормальный runtime-дефолт — `4`. Качество меняет карту, но не root identity и не WorldField.
+20. Ground Height Mask не создаёт свою noise/texture-карту: CPU-компактизация читает `WorldField.sampleGroundHeightMaskAtField()`, а shader использует уже выбранную высоту поверхности без дополнительной texture lookup.
+21. Главный Morph opacity не участвует в размещении растений. Источником является только Terrain Alpha с `source = Height`; при отключённом источнике Ground Height Mask возвращает единицу.
+22. Изменение Ground Height Mask, режима или параметров самой height-data допускает один layout rebuild. Движение streaming-окна не меняет mask key и обслуживается обычным edge-stream update.
 
 ## Проверка перед приёмкой
 
@@ -42,3 +46,4 @@
 - Изменение density/window выполняет один отложенный rebuild и не превышает общий safety cap.
 - На повторном проходе через уже покрытую кромкой границу Density noise не пересчитывается для всех candidate roots.
 - Проверить `Low / Balanced / High / Ultra`: границы чанков не видны, а переключение качества создаёт ровно одну новую карту.
+- Сравнить `Off / Height / Height × Density`: `Height` совпадает с видимыми островами Morph Terrain Alpha, а Multiply сохраняет внутри них рисунок Grass Density.

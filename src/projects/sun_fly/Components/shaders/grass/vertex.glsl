@@ -42,6 +42,15 @@ uniform float uBorderBlend;
 uniform float uLodTransitionBlend;
 uniform float uLodExperimental;
 uniform float uOrganicRootsEnabled;
+uniform float uGrassGroundMaskEnabled;
+uniform float uGroundHeightMaskEnabled;
+uniform float uGroundHeightMaskMode;
+uniform float uGroundHeightMaskMin;
+uniform float uGroundHeightMaskMax;
+uniform float uGroundHeightMaskInvert;
+uniform float uGroundHeightMaskStrength;
+uniform float uGroundHeightMaskCutoff;
+uniform float uGroundHeightMaskSoftness;
 #ifdef CAMERA_TILE
 uniform vec3 uLodPerChunk;
 uniform float uGrassChunkFade;
@@ -99,6 +108,21 @@ float interactionBendFromState(vec4 state, float closeTime) {
         return 0.0;
     }
     return peak * interactionFadeFromAge(age, closeTime);
+}
+
+float grassGroundHeightMask(float height) {
+    if (uGrassGroundMaskEnabled < 0.5 || uGroundHeightMaskEnabled < 0.5) return 1.0;
+    float heightMax = max(uGroundHeightMaskMin + 0.0001, uGroundHeightMaskMax);
+    float source = smoothstep(uGroundHeightMaskMin, heightMax, height);
+    if (uGroundHeightMaskInvert > 0.5) source = 1.0 - source;
+    float softness = max(0.001, uGroundHeightMaskSoftness);
+    float shaped = smoothstep(
+        uGroundHeightMaskCutoff - softness,
+        uGroundHeightMaskCutoff + softness,
+        source
+    );
+    float mask = mix(1.0, shaped, clamp(uGroundHeightMaskStrength, 0.0, 1.0));
+    return uGroundHeightMaskMode < 0.5 ? step(0.5, mask) : mask;
 }
 
 #ifdef CAMERA_TILE
@@ -240,6 +264,10 @@ void main() {
     // wrap рвал фазу анимации ровно по границе центра и внешнего кольца.
     vec2 tOffset = rootOffset + (uFlowOffset - uInteractionRootOffset);
 #endif
+    // Эта выборка уже нужна для посадки root на Terrain. Та же высота даёт
+    // точную визуальную границу Ground Mask без дополнительного texture sample.
+    float pos_in_mesh_y = getPosInMesh(rootOffset);
+    float groundHeightMask = grassGroundHeightMask(pos_in_mesh_y);
     // Волне пульса нужны ограниченные координаты окна, но расстояние считаем
     // torus-метрикой: иначе sm_path даёт прямой квадратный шов в цветовой маске.
     vec2 pulsePos = sm_path(tOffset, vec2(grassWindowSize * 0.5));
@@ -371,6 +399,7 @@ void main() {
     }
 #endif
     vec3 bladeLocal = vec3(position.x, (position.y + position.y * stretch) * borderHeightK, position.z);
+    bladeLocal *= groundHeightMask;
 #ifdef CAMERA_TILE
     bladeLocal *= lodRootScale * clamp(uGrassChunkFade, 0.0, 1.0);
 #endif
@@ -468,7 +497,6 @@ void main() {
                 + finalBladePosition ;
 #endif
 
-    float pos_in_mesh_y = getPosInMesh(rootOffset);
     d_pos.y += pos_in_mesh_y;
     //###########
     // frc = ( pos_in_mesh_y) / _h;

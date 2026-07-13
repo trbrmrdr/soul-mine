@@ -9,6 +9,7 @@ uniform float uHeadBrightness;
 uniform float uExposure;
 uniform float uPixelRatio;
 uniform float uProfileMode;
+uniform float uStarVisualMode;
 uniform vec2 uMorphRayLengthRange;
 uniform float uMorphRayWidth;
 uniform float uMorphRayShare;
@@ -30,6 +31,7 @@ varying vec3 vStarStyle;
 varying float vStarType;
 varying float vBackdrop;
 varying float vWarpWeight;
+varying float vShapeType;
 
 float capsuleDistance(vec2 point, float segmentLength) {
     float along = clamp(point.x, 0.0, segmentLength);
@@ -113,6 +115,8 @@ void main() {
     if(uDebugMode > 4.5 && uDebugMode < 5.5 && vWarpWeight > 0.5) discard;
     if(uDebugMode >= 5.5 && vWarpWeight <= 0.5) discard;
     float morphProfile = step(0.5, uProfileMode);
+    float visualMode = step(0.5, uStarVisualMode);
+    float starProfileActive = max(morphProfile, visualMode);
     float radius = max(0.25, vCoreRadiusPx);
     float spread = max(0.0, uRgbSpread) * effect * 6.0 * max(1.0, uPixelRatio);
     float spreadDirection = vApproach >= 0.0 ? 1.0 : -1.0;
@@ -121,6 +125,20 @@ void main() {
     float headDistance = length(vLocalPx);
     float headCore = coreProfile(headDistance, radius);
     float headHalo = haloProfile(headDistance, radius * (1.8 + uGlow * 0.65));
+    float pointShape = 1.0 - step(0.5, vShapeType);
+    float softShape = step(0.5, vShapeType) * (1.0 - step(1.5, vShapeType));
+    float crossShape = step(1.5, vShapeType);
+    float shapedCore = pointShape * coreProfile(headDistance, radius * 0.72)
+        + softShape * coreProfile(headDistance, radius * 0.9)
+        + crossShape * coreProfile(headDistance, radius * 0.7);
+    float shapedHalo = pointShape * haloProfile(headDistance, radius * (1.15 + uGlow * 0.35))
+        + softShape * haloProfile(headDistance, radius * (2.15 + uGlow * 0.82))
+        + crossShape * haloProfile(headDistance, radius * (1.45 + uGlow * 0.42));
+    headCore = mix(headCore, shapedCore, visualMode);
+    headHalo = mix(headHalo, shapedHalo, visualMode);
+    float laserCollapse = smoothstep(0.06, 0.72, effect);
+    headCore *= mix(1.0, mix(1.0, 0.72, laserCollapse), visualMode);
+    headHalo *= mix(1.0, 1.0 - laserCollapse * 0.88, visualMode);
 
     vec2 redPoint = vLocalPx + vec2(spread * spreadDirection, 0.0);
     vec2 bluePoint = vLocalPx - vec2(spread * spreadDirection, 0.0);
@@ -134,28 +152,36 @@ void main() {
     float haloGain = 0.34;
     float rayEnergy = 0.0;
 
-    if(uProfileMode > 0.5) {
+    if(starProfileActive > 0.5) {
         trailRadius = radius
             * clamp(uMorphTrailWidth, 0.08, 1.5)
             * mix(1.0, 0.52, trailT);
+        trailRadius *= mix(1.0, 0.72, visualMode * smoothstep(0.18, 0.82, effect));
         trailHaloRadius = trailRadius * (1.9 + uGlow * 0.58);
         trailEndGain = 0.18;
         headStrength = mix(1.0, clamp(uMorphTipBrightness, 0.25, 3.0), effect);
+        headStrength *= mix(1.0, mix(1.0, 0.58, effect), visualMode);
         haloGain = 0.42;
 
         float rayFadeSpan = max(0.0001, uMorphRayFadeRange.y - uMorphRayFadeRange.x);
         float rayFadeT = clamp((effect - uMorphRayFadeRange.x) / rayFadeSpan, 0.0, 1.0);
         rayFadeT = rayFadeT * rayFadeT * (3.0 - 2.0 * rayFadeT);
         float rayVisibility = 1.0 - rayFadeT;
+        rayVisibility *= mix(
+            1.0,
+            crossShape * (1.0 - smoothstep(0.02, 0.42, effect)),
+            visualMode
+        );
         float prominentRay = step(1.0 - clamp(uMorphRayShare, 0.0, 1.0), vStarStyle.x);
         float shortRayScale = max(1.0, uMorphRayLengthRange.x * 0.48);
         float longRayScale = mix(uMorphRayLengthRange.x, uMorphRayLengthRange.y, vStarStyle.y);
         float rayScale = mix(shortRayScale, longRayScale, prominentRay);
         float rayAngle = fract(vStarStyle.x + vStarStyle.y * 0.37) * 1.57079632679;
         vec2 rayPoint = rotatePoint(vLocalPx / radius, rayAngle);
+        float rayWidth = mix(uMorphRayWidth, max(0.025, uMorphRayWidth * 0.56), visualMode);
         float rayShape = max(
-            spikeProfile(rayPoint, rayScale, uMorphRayWidth),
-            spikeProfile(rayPoint.yx, rayScale, uMorphRayWidth)
+            spikeProfile(rayPoint, rayScale, rayWidth),
+            spikeProfile(rayPoint.yx, rayScale, rayWidth)
         );
         rayEnergy = rayShape * mix(0.2, 0.92, prominentRay) * rayVisibility;
     }
@@ -188,7 +214,7 @@ void main() {
         halo = 0.0;
     }
 
-    float colorTrailT = mix(trailT, trailT * effect, morphProfile);
+    float colorTrailT = mix(trailT, trailT * effect, starProfileActive);
     vec3 starColor = resolveStarColor(colorTrailT);
     if(uDebugMode >= 2.5 && uDebugMode < 3.5) {
         starColor = vApproach >= 0.0

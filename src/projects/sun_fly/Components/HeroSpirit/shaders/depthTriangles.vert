@@ -2,6 +2,9 @@ uniform sampler2D texturePosition;
 uniform sampler2D textureVelocity;
 uniform float flipRatio;
 uniform float particleSize;
+uniform float surfaceFlowEnabled;
+uniform float surfacePhaseFraction;
+uniform float surfaceStartSize;
 attribute vec3 positionFlip;
 attribute vec2 fboUV;
 
@@ -22,6 +25,9 @@ void main() {
     vec3 velocity = texture2D(textureVelocity, fboUV).xyz;
     float seed = fract(sin(dot(fboUV, vec2(127.1, 311.7))) * 43758.5453);
     vec3 localVertex = position + (positionFlip - position) * flipRatio;
-    vec3 particleVertex = spiritParticleVertex(localVertex, velocity, seed) * smoothstep(0.0, 0.2, positionInfo.w);
+    float surfaceAge = clamp((1.0 - positionInfo.w) / max(0.0001, surfacePhaseFraction), 0.0, 1.0);
+    float surfaceSize = mix(surfaceStartSize, 1.0, smoothstep(0.0, 1.0, surfaceAge));
+    float sizeScale = mix(1.0, surfaceSize, step(0.5, surfaceFlowEnabled));
+    vec3 particleVertex = spiritParticleVertex(localVertex, velocity, seed) * sizeScale * smoothstep(0.0, 0.2, positionInfo.w);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(positionInfo.xyz + particleVertex, 1.0);
 }

@@ -24,6 +24,12 @@ export const FIELD_DEBUG_CHUNK_LAYOUT_INFO: ConfigDescriptionItem[] = [
         name: "vector budget",
         desc: "Независимое окно чанков для сбора и отрисовки векторов Field Debug.",
     },
+    { name: "surface window", label: "Окно поверхности", desc: "Полная ширина окна debug-surface в чанках.", showInInfo: false },
+    { name: "surface resolution", label: "Разрешение поверхности", desc: "Число сегментов debug-surface на один чанк.", showInInfo: false },
+    { name: "chunk bounds", label: "Границы чанков", desc: "Показывает внешний контур активных debug-чанков.", showInInfo: false },
+    { name: "sub-chunks", label: "Внутренние сектора", desc: "Показывает внутреннее деление каждого field chunk.", showInInfo: false },
+    { name: "surface layers", label: "Слои поверхности", desc: "Показывает верхние, центральные и нижние слои carrier-поля.", showInInfo: false },
+    { name: "vector window", label: "Окно векторов", desc: "Полная ширина независимого окна vector carrier в чанках.", showInInfo: false },
 ];
 
 export const FIELD_DEBUG_CHUNK_LEGEND: DebugLegendItem[] = [

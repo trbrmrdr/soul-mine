@@ -22,11 +22,11 @@
 
 Режимы:
 
-- один левый клик по подписи раскрывает родительские Folder, плавно прокручивает к точному input и кратко подсвечивает строку;
-- правый клик сначала сворачивает остальные Folder текущего Pane, затем раскрывает только цепочку цели;
+- отдельная компактная кнопка `↗` раскрывает родительские Folder, плавно прокручивает к точному input и кратко подсвечивает строку;
+- правый клик по `↗` сначала сворачивает остальные Folder текущего Pane, затем раскрывает только цепочку цели;
 - `Enter` повторяет обычный переход, `Shift+Enter` включает режим одной группы;
-- двойной и тройной клик не получают отдельной команды и остаются доступными для выделения текста;
-- переключатель справа продолжает менять значение и не запускает переход.
+- подпись и основная кнопка отвечают только за управление значением и не запускают переход;
+- двойной и тройной клик по обычному тексту не получают отдельной команды и остаются доступными для выделения.
 
 ## 3. Группы и metadata
 
@@ -35,7 +35,29 @@
 - Подпись, диапазон, interval, секция и описание принадлежат `*GuiMeta.ts` и каноническому GUI владельца.
 - Для числового диапазона Quick Control использует те же `min/max/step`, что и canonical input.
 - Тяжёлое значение применяется только по принятому component commit-контракту; навигация не вызывает apply.
-- Не каждая строка Quick Control обязана иметь переход: отсутствие target ID означает обычную строку HUD.
+- Каждая config-backed строка обязана объявить `target ID`; runtime-monitor, агрегирующее действие или команда без одного canonical input обязаны вместо этого объявить явную причину `runtimeOnlyReason`.
+- Молчаливое отсутствие `target ID` у редактируемого config-control запрещено.
+
+## 3.1 Boolean и master controls
+
+- Boolean не показывается безымянной кнопкой `ON/OFF`: сама кнопка называется по действию, например `Автодвижение`, `Прыжок` или `Grass density`.
+- Состояние boolean читается по цвету, индикатору и `aria-pressed`; текст кнопки не меняется при переключении.
+- Набор из трёх и более близких boolean размещается адаптивной сеткой, а не длинной вертикальной колонкой.
+- У каждой панели есть master `⏻` в header, синхронизированный с power-кнопкой toolbar и тем же `SunFlyFeatureRegistry` action.
+- Агрегирующие master для `LGT` и `FX` обязаны показывать `mixed`, если включена только часть дочерних систем.
+- Выключенный master не делает параметры автоматически недоступными: Quick Control, как TwinPeek, позволяет подготовить конфиг заранее. `disabled` используется только при реальной недоступности владельца или зависимости и всегда имеет причину в tooltip.
+- Смысловая секция до девяти controls включительно открыта по умолчанию; более крупная секция по умолчанию закрыта. Ручной выбор сохраняется в отдельном namespaced session UI state и не попадает в игровой config.
+- Секция из одного control никогда не создаёт отдельную Folder: control показывается непосредственно в панели. Если вся панель состоит из одной небольшой секции и не имеет базовых controls перед ней, эта оболочка также убирается.
+- Если первый boolean внутри секции совпадает с названием секции, он становится master-toggle в header этой секции и не дублируется в body. Стрелка header отвечает только за раскрытие параметров, master-toggle — только за включение системы.
+- Главные режимы и master-переключатели панели остаются снаружи секций.
+
+## 3.2 Live input и commit
+
+- Slider, interval и color обновляют видимый runtime во время события `input`, а не только после отпускания.
+- Непрерывный preview коалесцируется через `requestAnimationFrame`, чтобы не выполнять несколько apply за один кадр.
+- Финальный `change` применяет точное последнее значение, нормализует и сохраняет config.
+- `input` не должен писать storage, пересобирать тяжёлую геометрию или вызывать полный render Quick Control; владелец предоставляет путь `apply(..., commit=false)`.
+- Если изменение действительно требует тяжёлой перестройки, runtime preview обновляет только дешёвую часть, а полный rebuild выполняется один раз на commit.
 
 ## 4. Производительность
 
@@ -47,10 +69,24 @@
 ## 5. Проверка новой цели
 
 1. Переключатель Quick Control и canonical input меняют один config через одного владельца.
-2. Обычный клик раскрывает всю цепочку и подсвечивает точную строку.
-3. Правый клик сворачивает посторонние Folder и оставляет открытой только цепочку цели.
-4. Двойной/тройной клик позволяет выделить подпись.
-5. Mirror и canonical значения остаются синхронны.
-6. После dispose или пересоздания GUI переход не использует старый DOM.
+2. `↗` раскрывает всю цепочку и подсвечивает точную строку.
+3. Правый клик по `↗` сворачивает посторонние Folder и оставляет открытой только цепочку цели.
+4. Именованная boolean-кнопка меняет значение и не телепортирует TwinPeek.
+5. Slider/interval/color изменяет runtime во время drag и сохраняется после отпускания.
+6. Mirror и canonical значения остаются синхронны.
+7. После dispose или пересоздания GUI переход не использует старый DOM.
+8. У каждой config-backed строки есть target, а у каждого исключения записан `runtimeOnlyReason`.
 
 Первая тестовая цель: `sunfly.grass.enabled` → `Grass / Surface Layout / enabled`.
+
+## 6. Текущий состав Quick Control
+
+- `CAM` меняет канонические Hero Camera, Flight Control и существующий `HeroAutoMotion`: master, forward, sequence, vertical, jump, double jump, dive и horizontal.
+- `LGT` переключает реальных владельцев света: `Lights` Scene Spot, `Lights` Ambient и `Hero` Local light legacy.
+- `GEO` использует apply/save path `MorphMesh` и три независимые оси: `Display = Hidden / Wire / Solid`, `Material = Legacy / PBR`, `Height layout = Legacy / Hybrid / Layered`. Legacy показывает color/roughness/metalness, PBR — theme/texture scale; Height всегда показывает active amplitude/frequency/flow, а blend виден только в Hybrid. `Surface opacity` и PBR `Opacity rendering` находятся в основных controls. Environment systems, Terrain Alpha и scatter остаются независимыми. Активный master Terrain Alpha виден даже у свёрнутой секции; её параметры используют Ground/Transition/Rock/Height, Cutout/Soft fade, invert/amount/cutoff/softness и блокируются при выключенном master. `Soft fade` с нулевым amount обязан вернуть opaque pass и depthWrite. Objects управляет Surface objects, типами, `Object map Off / Height`, object scale и LOD debug.
+- Подписи рабочих `GEO` controls имеют canonical target в `MorphMesh / Environment`: обычный клик раскрывает точный input, а `LOD debug` ведёт к самостоятельной Folder владельца, потому что его канонический переключатель находится в header `D`.
+- `GRS` сохраняет независимые режимы распределения `All / Density` и Ground Mask `Off / Height / Height×Density`. Сворачиваемые блоки управляют canonical Density quality/coverage/softness, окнами и бюджетами Near/Mid/Far, размером/заливкой/цветами травинки, Outline, Color Pulse и Wind Glow. Тяжёлые density/LOD/размеры перестраиваются один раз на commit; цвета и uniform-параметры имеют дешёвый live preview.
+- `TRE` управляет `WorldVisualLab.trees`, а не старым `Threes`. Панель показывает Ground mask, Count/Scale, Chunk LOD до радиуса 40, Fade и только переключатели debug-карт; runtime-статистика остаётся в canonical Tree GUI/debug и не загромождает Quick Panel. Каждая config-backed строка ведёт к точному canonical input владельца.
+- `CLD` выбирает слой `Off / Sky / Clouds`, редактирует canonical `open_sky / coverage / height / altitude` и управляет состоянием неба `Day / Cycle / Night`. `Cycle` обязан одновременно включать timeline, playback и источник transition `timeline`; статические Day/Night останавливают timeline явно.
+- `DBG` управляет единым `DebugMapDock`: providers, Stack/Tabs/Overlay, GPU base, overlay opacity, pixel size и CPU-map update rate. `Tree density` и `Tree load zones` меняют реальные `WorldVisualLab.trees.density_debug / lod_debug`, автоматически открывают World-base и ведут ссылками к каноническим Folder `Density Map / Chunk LOD`; отдельного Quick debug-config нет.
+- Панель обязана иметь вертикальный scroll и не передавать wheel в управление сценой.

@@ -140,6 +140,18 @@ export class HeroSpiritSurfaceSource {
         return true;
     }
 
+    copyNormal(index: number, out: Vector3) {
+        if (!this._normalData || this.count <= 0) return false;
+        const safeIndex = Math.max(0, Math.min(this.count - 1, Math.floor(index)));
+        const offset = safeIndex * 4;
+        out.set(
+            this._normalData[offset],
+            this._normalData[offset + 1],
+            this._normalData[offset + 2],
+        ).normalize();
+        return true;
+    }
+
     syncBirdMaterial(meshes: Mesh[], config: HeroSpiritConfig, active: boolean) {
         const enabled = active && config.enabled && config.bird_material.mode === "spirit_dither";
         if (!enabled) {

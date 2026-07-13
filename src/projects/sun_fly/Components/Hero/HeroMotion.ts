@@ -41,6 +41,10 @@ import {
 } from "./HeroLandingPredictor";
 import { initHeroMotionGui } from "./HeroMotionGui";
 import {
+    registerSunFlyQuickControlTarget,
+    SUNFLY_QUICK_CONTROL_TARGETS,
+} from "../QuickControls/SunFlyQuickControlNavigation";
+import {
     createHeroFieldDebugVectorList,
     createHeroMotionDebugVectorList,
     createHeroMotionDebugVectors,
@@ -97,6 +101,7 @@ type HeroMotionFrameState = {
 };
 
 export class HeroMotion {
+    private _disposeQuickControlTarget: (() => void) | null = null;
     conf: HeroMotionConfig = this._createDefaultConfig();
 
     private readonly _surfaceAlign = new HeroSurfaceAlign();
@@ -532,7 +537,21 @@ export class HeroMotion {
         this._jumpCurveControl = gui.jumpCurveControl;
         this._diveCurveControl = gui.diveCurveControl;
         this._proceduralPoseCurveControls = gui.proceduralPoseCurveControls;
+        this._disposeQuickControlTarget?.();
+        this._disposeQuickControlTarget = registerSunFlyQuickControlTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.flightControlMode,
+            {
+                root: options.gui as unknown as FolderApi,
+                ancestors: [rootFolder, gui.motionFolder, gui.cameraControlFolder],
+                target: gui.cameraControlModeBinding,
+            },
+        );
         this._syncControllerGuiVisibility();
+    }
+
+    disposeQuickControlTargets() {
+        this._disposeQuickControlTarget?.();
+        this._disposeQuickControlTarget = null;
     }
 
     refresh(save = true) {
@@ -1709,9 +1728,22 @@ export class HeroMotion {
         const forwardInput = this.conf.can_fly
             ? Math.max(0, inputDir.z)
             : inputDir.z;
+        const sideInput = this.conf.can_fly && this.conf.motion.control.mode === "FREE_ORBIT"
+            ? -inputDir.x
+            : inputDir.x;
+        const preserveFlightForward = this.conf.can_fly
+            && this.conf.motion.control.mode === "FREE_ORBIT"
+            && hasShift
+            && Math.abs(sideInput) > 0.001
+            && forwardInput <= 0.001
+            && !reverseBrakeInput
+            && this._moveVelocity.lengthSq() > 0.000001;
 
-        if (hasShift && inputDir.x !== 0) {
-            this._desiredMoveVelocity.addScaledVector(this._getControlRight(controlFrame), inputDir.x);
+        if (preserveFlightForward) {
+            this._desiredMoveVelocity.addScaledVector(this._getControlForward(controlFrame), 1);
+        }
+        if (hasShift && sideInput !== 0) {
+            this._desiredMoveVelocity.addScaledVector(this._getControlRight(controlFrame), sideInput);
         }
         if (hasShift && forwardInput !== 0) {
             this._desiredMoveVelocity.addScaledVector(this._getControlForward(controlFrame), forwardInput);

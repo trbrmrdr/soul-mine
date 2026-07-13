@@ -1,181 +1,249 @@
 import { ConfigDescriptionItem, DebugLegendItem } from "../../../../base/tweakpane/TweakpaneTools";
-import { WORLD_VISUAL_LAB_DEBUG_COLORS } from "./WorldVisualLabDebugColors";
+import {
+    WORLD_VISUAL_LAB_DEBUG_COLORS,
+    WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_COLORS,
+    WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS,
+} from "./WorldVisualLabDebugColors";
+
+const groupInfo = (name: string, desc: string, bullets?: readonly string[]): ConfigDescriptionItem => ({
+    name,
+    desc,
+    bullets,
+    fieldHelp: false,
+});
+
+const fieldInfo = (name: string, label: string, desc: string): ConfigDescriptionItem => ({
+    name,
+    label,
+    desc,
+    showInInfo: false,
+});
 
 export const WORLD_VISUAL_LAB_DEBUG_LEGEND: DebugLegendItem[] = [
     { id: "bounds", label: "Bounds", description: "Общий world-space box активных visual layers.", color: WORLD_VISUAL_LAB_DEBUG_COLORS.bounds, shape: "volume" },
 ];
 
+export const WORLD_VISUAL_LAB_TREE_LOD_DEBUG_LEGEND: DebugLegendItem[] = [
+    { id: "tree-lod-near", label: "Near", description: "Ближние чанки с полной анимированной GLTF-моделью.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.near.solid, shape: "area" },
+    { id: "tree-lod-mid", label: "Mid", description: "Средние чанки со статичной полной моделью.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.mid.solid, shape: "area" },
+    { id: "tree-lod-far", label: "Far", description: "Дальние чанки: статичная настоящая GLTF; legacy cone proxy используется только по отдельному toggle.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.far.solid, shape: "area" },
+    { id: "tree-lod-preload", label: "Preload", description: "Невидимая внешняя зона: готовит постоянные identities и ждёт ассеты без заглушки.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.preload.solid, shape: "area" },
+    { id: "tree-lod-clear", label: "Clear", description: "Чистая центральная зона без деревьев.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.clear.solid, shape: "area" },
+    { id: "tree-lod-waiting", label: "Waiting asset", description: "Серый candidate уже имеет постоянное место, но его GLTF ещё не готова. Яркость цветных точек показывает текущий fade.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.waiting.solid, shape: "point" },
+];
+
+export const WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_LEGEND: DebugLegendItem[] = [
+    { id: "tree-density-empty", label: "Density 0", description: "Тёмная зона: production-маска не разрешает генерацию деревьев.", color: WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_COLORS.empty.solid, shape: "area" },
+    { id: "tree-density-full", label: "Density 1", description: "Зелёная зона: высокая вероятность принять candidate дерева.", color: WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_COLORS.full.solid, shape: "area" },
+];
+
 export const WORLD_VISUAL_LAB_ROOT_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "enabled",
-        desc: "Включает общие экспериментальные слои Cloud/Dust; отдельные GLTF-блоки могут работать по своему enabled.",
-    },
-    {
-        name: "debug",
-        desc: "Показывает технические якоря и границы тестовых visual layers.",
-        legend: WORLD_VISUAL_LAB_DEBUG_LEGEND,
-    },
-    {
-        name: "D",
-        desc: "Header-кнопка debug preview для тех же технических якорей. Состояние сохраняется в world_visual_lab_config.debug.",
-    },
+    groupInfo(
+        "Назначение",
+        "Экспериментальные visual-only слои мира. Каждый дочерний слой включается отдельно и не меняет физику героя.",
+        [
+            "Cloud anchors — legacy-сравнение с активным CloudField.",
+            "Dust, Jellyfish и Trees — независимые визуальные слои.",
+            "D показывает общую world-space границу активных слоёв.",
+        ],
+    ),
+    fieldInfo("debug", "Отладка", "Показывает технические границы активных visual layers."),
+];
+
+export const WORLD_VISUAL_LAB_LEGACY_EFFECTS_INFO: ConfigDescriptionItem[] = [
+    groupInfo(
+        "Назначение",
+        "Старые визуальные эффекты частиц. Они сохранены для сравнения, но не являются частью новой системы World Visual Lab.",
+        [
+            "Частицы — исходный слой над поверхностью.",
+            "Нижние частицы — второй слой с нижним вариантом shader-профиля.",
+            "Обе системы сохраняют собственные старые config keys и могут быть выключены независимо.",
+        ],
+    ),
 ];
 
 export const WORLD_VISUAL_LAB_SPACE_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "follow_flow",
-        desc: "Общий флаг flow-interaction для всех visual layers, без отдельных per-layer toggles.",
-    },
+    groupInfo("Назначение", "Общая связь visual layers с движением WorldField."),
+    fieldInfo("follow_flow", "Следовать потоку", "Передаёт смещение WorldField всем поддерживающим его visual layers."),
 ];
 
 export const WORLD_VISUAL_LAB_CLOUD_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "legacy",
-        desc: "Экспериментальный legacy-слой, default off. Активное игровое небо рисует Cloud field Screen pass; этот блок включать только для сравнения/отладки.",
-    },
-    {
-        name: "inner_ch / fade_ch",
-        desc: "`inner_ch` - окно полного масштаба, `fade_ch` - внешняя chunk-граница плавного появления/ухода.",
-    },
-    {
-        name: "count",
-        desc: "Количество cloud anchors в текущем окне; это debug/maxima точки, а не основная форма облака.",
-    },
-    {
-        name: "surface",
-        desc: "Плоская shader-подложка на центре min_h/max_h: форма облака идёт из FBM/noise во fragment, noise-паттерн прибит к field-space через uFlowOffset и едет вместе с миром.",
-    },
-    {
-        name: "surface_res",
-        desc: "Плотность сетки cloud surface; rebuild только при изменении layout-параметров, per-frame пересборки высот нет.",
-    },
-    {
-        name: "noise",
-        desc: "Texture-channel FBM параметры shader: scale, speed, cover, soft, detail, warp, steps.",
-    },
-    {
-        name: "min_h / max_h",
-        desc: "Диапазон высоты облачного слоя над sampled surface; помогает опускать слой ближе для тестов.",
-    },
-    {
-        name: "compact",
-        desc: "Сжимает слой внутри chunk-окна: 1.0 - весь размер, меньше - компактнее.",
-    },
+    groupInfo(
+        "Назначение",
+        "Legacy-слой облачных anchors для сравнения и отладки. Активное игровое небо рисует CloudField Screen pass.",
+    ),
+    fieldInfo("surface", "Облачная поверхность", "Включает плоскую shader-подложку с FBM-формой облака."),
+    fieldInfo("inner_ch", "Внутреннее окно", "Размер chunk-окна, внутри которого слой показывается в полном масштабе."),
+    fieldInfo("fade_ch", "Граница затухания", "Дополнительная chunk-граница плавного появления и ухода слоя."),
+    fieldInfo("surface_res", "Разрешение поверхности", "Плотность сетки cloud surface; rebuild выполняется только при изменении layout."),
+    fieldInfo("min_h", "Минимальная высота", "Нижняя граница облачного слоя над sampled surface."),
+    fieldInfo("max_h", "Максимальная высота", "Верхняя граница облачного слоя над sampled surface."),
+    fieldInfo("compact", "Сжатие окна", "Сжимает распределение внутри chunk-окна: 1 использует весь размер."),
+    fieldInfo("surf_op", "Прозрачность поверхности", "Отдельная прозрачность shader-подложки облака."),
+    fieldInfo("noise_s", "Масштаб шума", "Размер FBM-паттерна в field-space."),
+    fieldInfo("cover", "Покрытие", "Порог заполнения FBM-поля облаком."),
+    fieldInfo("soft", "Мягкость", "Ширина мягкой границы плотности облака."),
+    fieldInfo("detail", "Детализация", "Вклад мелких частот FBM в форму облака."),
+    fieldInfo("warp", "Искажение", "Сила деформации координат шума."),
+    fieldInfo("steps", "Шаги объёма", "Количество shader-выборок для объёмного профиля."),
+    fieldInfo("light", "Освещение", "Сила светлой части cloud-профиля."),
+    fieldInfo("shadow", "Тень", "Сила затемнения плотных областей облака."),
+    fieldInfo("edge", "Мягкость края", "Сглаживает внешнюю границу cloud surface."),
 ];
 
 export const WORLD_VISUAL_LAB_DUST_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "count",
-        desc: "Количество легких объемных частиц в visual lab.",
-    },
-    {
-        name: "inner_ch / fade_ch",
-        desc: "Dust volume живет в chunk-окне: полный размер внутри `inner_ch`, плавный alpha/size в `fade_ch`.",
-    },
-    {
-        name: "min_h / max_h",
-        desc: "Диапазон высоты объема частиц над sampled surface.",
-    },
-    {
-        name: "compact",
-        desc: "Сжимает particle volume внутри chunk-окна.",
-    },
-    {
-        name: "drift",
-        desc: "Сила мягкого CPU-дрифта частиц относительно flow поля.",
-    },
-    {
-        name: "react_r / react",
-        desc: "Радиус реакции и сила ионизации от быстрого движения героя.",
-    },
-    {
-        name: "burst / rise",
-        desc: "Разлет и вертикальный подъем включаются от ионизации, а не от простой близости.",
-    },
-    {
-        name: "color_mix",
-        desc: "Насыщенность индивидуальной цветовой палитры частиц.",
-    },
-    {
-        name: "near_light",
-        desc: "Мягкая светлая подсветка частиц рядом с героем без разлета и горячей вспышки.",
-    },
-    {
-        name: "near_size / ion_size",
-        desc: "Отдельное увеличение размера от близости и от быстрой ионизации.",
-    },
+    groupInfo("Назначение", "Лёгкие объёмные частицы, которые следуют полю и отдельно реагируют на быстрое движение героя."),
+    fieldInfo("inner_ch", "Внутреннее окно", "Chunk-окно полного размера dust volume."),
+    fieldInfo("fade_ch", "Граница затухания", "Внешняя chunk-граница плавного alpha/size перехода."),
+    fieldInfo("min_h", "Минимальная высота", "Нижняя граница dust volume над sampled surface."),
+    fieldInfo("max_h", "Максимальная высота", "Верхняя граница dust volume над sampled surface."),
+    fieldInfo("compact", "Сжатие окна", "Сжимает particle volume внутри chunk-окна."),
+    fieldInfo("drift", "Дрейф", "Сила мягкого CPU-смещения частиц относительно flow field."),
+    fieldInfo("react_r", "Радиус реакции", "Расстояние, на котором быстрое движение героя начинает ионизировать пыль."),
+    fieldInfo("react", "Сила реакции", "Интенсивность ионизации внутри радиуса реакции."),
+    fieldInfo("burst", "Разлёт", "Горизонтальный импульс частиц от ионизации."),
+    fieldInfo("rise", "Подъём", "Вертикальный импульс частиц от ионизации."),
+    fieldInfo("color", "Цветовая насыщенность", "Смешивает базовый цвет с индивидуальной палитрой частиц."),
+    fieldInfo("near_l", "Ближняя подсветка", "Мягко подсвечивает частицы рядом с героем без горячей вспышки."),
+    fieldInfo("near_sz", "Ближний размер", "Увеличение размера только от близости героя."),
+    fieldInfo("ion_sz", "Размер ионизации", "Дополнительное увеличение размера от быстрой ионизации."),
 ];
 
 export const WORLD_VISUAL_LAB_JELLYFISH_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "enabled",
-        desc: "Включает медуз как отдельный visual block; текущий герой и птичка не затрагиваются.",
-    },
-    {
-        name: "purple / moon",
-        desc: "Выбор GLTF-моделей: Purple Striped Jellyfish и Moon Jellyfish.",
-    },
-    {
-        name: "inner_ch / fade_ch",
-        desc: "Окно генерации медуз в чанках; во внешней границе медузы скейлятся из 0 в полный размер и обратно.",
-    },
-    {
-        name: "min_h / max_h",
-        desc: "Диапазон высоты нижней точки медузы относительно sampled surface; отрицательные значения опускают ниже поверхности.",
-    },
-    {
-        name: "min_size / max_size",
-        desc: "Диапазон итогового размера GLTF-медуз; конкретный размер выбирается на rebuild для каждой медузы.",
-    },
-    {
-        name: "compact",
-        desc: "Сжимает группу медуз внутри chunk-окна.",
-    },
-    {
-        name: "flow / bob / speed",
-        desc: "Мягкое следование полю, вертикальное плавание и скорость встроенной GLTF-анимации.",
-    },
-    {
-        name: "opacity / alpha",
-        desc: "Прозрачность и alpha cutoff; side/render order фиксируются автоматически по материалам модели.",
-    },
-    {
-        name: "physical_glass",
-        desc: "Тяжелый MeshPhysicalMaterial-режим для проверки стеклянного вида; может тормозить.",
-    },
+    groupInfo("Назначение", "Независимый visual-only слой GLTF-медуз с chunk-раскладкой и собственной анимацией."),
+    fieldInfo("purple", "Purple Jellyfish", "Добавляет модель Purple Striped Jellyfish в генератор."),
+    fieldInfo("moon", "Moon Jellyfish", "Добавляет модель Moon Jellyfish в генератор."),
+    fieldInfo("inner_ch", "Внутреннее окно", "Chunk-окно полного размера и видимости медуз."),
+    fieldInfo("fade_ch", "Граница затухания", "Внешняя chunk-граница, где медузы плавно масштабируются к нулю."),
+    fieldInfo("min_h", "Минимальная высота", "Нижняя высота корня медузы относительно sampled surface."),
+    fieldInfo("max_h", "Максимальная высота", "Верхняя высота корня медузы относительно sampled surface."),
+    fieldInfo("compact", "Сжатие окна", "Сжимает распределение медуз внутри chunk-окна."),
+    fieldInfo("min_size", "Минимальный размер", "Нижняя граница случайного масштаба GLTF-медузы."),
+    fieldInfo("max_size", "Максимальный размер", "Верхняя граница случайного масштаба GLTF-медузы."),
+    fieldInfo("bob", "Вертикальное плавание", "Амплитуда мягкого вертикального покачивания."),
+    fieldInfo("flow", "Следование потоку", "Сила переноса медуз движением WorldField."),
+    fieldInfo("alpha", "Alpha cutoff", "Порог отсечения прозрачных пикселей материалов."),
+    fieldInfo("depth_w", "Запись глубины", "Разрешает прозрачным материалам записывать depth buffer."),
+    fieldInfo("glass", "Физическое стекло", "Включает дорогой MeshPhysicalMaterial-режим для проверки стеклянного вида."),
 ];
 
 export const WORLD_VISUAL_LAB_TREE_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "enabled",
-        desc: "Включает деревья как visual-only слой внутри World Visual Lab; на героя и поле физики не влияет.",
-    },
-    {
-        name: "inner_ch / fade_ch",
-        desc: "Деревья используют то же chunk-окно: полный масштаб внутри `inner_ch`, плавное появление и уменьшение в `fade_ch`.",
-    },
-    {
-        name: "compact",
-        desc: "Сжимает распределение деревьев внутри chunk-окна, как у других visual layers.",
-    },
-    {
-        name: "root_y",
-        desc: "Вертикальная поправка корня дерева относительно sampled surface.",
-    },
-    {
-        name: "species scale",
-        desc: "Применяет к runtime-деревьям индивидуальные физические высоты и диапазоны generation scale из Scale calibration lab. Выключено по умолчанию для совместимости со старыми пресетами.",
-    },
-    {
-        name: "Scale calibration lab",
-        desc: "Selected + neighbors показывает текущее дерево и соседние виды; Calibrated grid собирает отмеченные calibrated деревья в одинаковых эталонных ячейках. Жёлтый box — выбранная ячейка, голубой — эталон, зелёный model bounds — настроенный вид, розовый — ещё не настроенный.",
-    },
-    {
-        name: "m / unit",
-        desc: "Физический контракт масштаба мира. Для колибри длиной около 10 см стартовое значение 0.1 означает 10 см на одну world unit.",
-    },
-    {
-        name: "gen min / gen max",
-        desc: "Детерминированный диапазон изменения размера экземпляров при будущей чанковой генерации; лабораторный образец показывает номинальную высоту без случайного разброса.",
-    },
+    groupInfo(
+        "Назначение",
+        "Детерминированный лес поверх реальных WorldField chunks с единым бюджетом, картой плотности и Near/Mid/Far/Preload представлениями.",
+        [
+            "Near — полная GLTF и анимация; динамические тени разрешены только здесь.",
+            "Mid — статичная полная модель как совместимый fallback до появления отдельной упрощённой геометрии вида.",
+            "Far — статичная настоящая GLTF без анимации и динамической тени; cone proxy оставлен только как явный legacy diagnostic toggle.",
+            "Preload невидим: заранее фиксирует candidate identities и готовность ассетов, но не рисует заглушку и не держит скрытые GLTF clones.",
+            "Радиус считается на одну сторону: 1 = окно 3×3, 2 = 5×5, 3 = 7×7. Near/Mid/Far доступны до 40; Preload добавляется поверх Far.",
+            "Если Tree outer window больше текущего WorldField data window, data window автоматически только расширяется после commit; обратно оно не сжимается, чтобы не ломать другие слои.",
+        ],
+    ),
+    fieldInfo("Near +cells/side", "Радиус Near", "Число ячеек от центра на каждую сторону: 1 показывает Near-окно 3×3."),
+    fieldInfo("Mid +cells/side", "Радиус Mid", "Внешний радиус статичных моделей: 2 показывает полное окно 5×5."),
+    fieldInfo("Far +cells/side", "Радиус Far", "Внешний радиус статичных настоящих деревьев: 3 показывает окно 7×7, 40 — окно 81×81. World data автоматически расширяется до требуемой нечётной ширины."),
+    fieldInfo("Preload", "Предзагрузка", "Дополнительная полностью невидимая кромка: раскладка уже стабильна, а модель берётся из pool при входе в Far."),
+    fieldInfo("legacy cone proxy", "Legacy-заглушка", "Диагностический старый cone proxy. По умолчанию выключен, потому что его силуэт заметно подменяет настоящее дерево."),
+    fieldInfo("Clear radius", "Чистая центральная зона", "Исключает деревья вокруг центра активного WorldField-окна; задаётся в долях чанка."),
+    groupInfo("LOD debug", "Кнопка D в заголовке Chunk LOD показывает реальные Tree chunk records и candidate points одновременно на Debug Maps и цветными квадратами непосредственно на поверхности."),
+    fieldInfo("root_y", "Сдвиг корня", "Вертикальная поправка корня дерева относительно sampled surface."),
+    fieldInfo("species scale", "Масштаб видов", "Применяет индивидуальную физическую высоту и generation range из лаборатории калибровки."),
+];
+
+export const WORLD_VISUAL_LAB_TREE_FADE_INFO: ConfigDescriptionItem[] = [
+    groupInfo(
+        "Появление дерева",
+        "Record появляется и уходит за заданное время, а выбранная curve преобразует прогресс в реальный scale. Fade не перестраивает чанк и не меняет identity дерева.",
+        [
+            "appear — время роста от scale 0 до полного размера при входе Preload → Far.",
+            "leave — время уменьшения при выходе; освобождение clone происходит только после scale 0.",
+            "LOD blend — переход между настоящей GLTF и legacy proxy, если diagnostic proxy включён.",
+            "active fade показывает диапазон незавершённых переходов; idle означает, что все records стабилизировались.",
+        ],
+    ),
+    fieldInfo("curve", "Функция плавности", "Linear равномерна; Smoothstep мягче на концах; Smootherstep имеет самый спокойный старт и остановку."),
+    fieldInfo("appear, sec", "Время появления", "Длительность увеличения настоящего дерева на входной границе."),
+    fieldInfo("leave, sec", "Время исчезновения", "Длительность уменьшения дерева перед возвратом GLTF в pool."),
+    fieldInfo("LOD blend, sec", "Переход LOD", "Время crossfade только между разными представлениями одного record."),
+];
+
+export const WORLD_VISUAL_LAB_TREE_DENSITY_INFO: ConfigDescriptionItem[] = [
+    groupInfo(
+        "Назначение",
+        "Production-маска вероятности появления деревьев. Генератор и Debug Maps читают один TreeDensityField; отдельной debug-текстуры нет.",
+        [
+            "count в корне Trees задаёт общий бюджет деревьев, а эта группа определяет, в каких местах кандидаты могут пройти.",
+            "D накладывает маску на нижнюю World-карту: тёмное = density 0, зелёное = density 1.",
+            "D у Chunk LOD можно включить одновременно: LOD-зоны и candidate points рисуются поверх density-маски.",
+            "Если mask enabled выключен, production density равна 1 по всей карте — это видно как сплошное зелёное поле.",
+        ],
+    ),
+    fieldInfo("mask enabled", "Маска плотности", "Разрешает production sampler ограничивать принятие кандидатов деревьев."),
+    fieldInfo("patch size, chunks", "Размер пятен", "Размер крупных лесных пятен в единицах WorldField-чанков."),
+    fieldInfo("forest coverage", "Покрытие лесом", "Сдвигает порог маски и меняет долю пространства, доступную деревьям."),
+    fieldInfo("edge softness", "Мягкость границы", "Задаёт ширину перехода вероятности между открытым пространством и лесом."),
+];
+
+export const WORLD_VISUAL_LAB_TREE_GROUND_MASK_INFO: ConfigDescriptionItem[] = [
+    groupInfo(
+        "Назначение",
+        "Подключает лес к общей Morph Terrain Alpha Height-маске и позволяет заменить прежнюю Tree Density либо перемножить оба поля.",
+        [
+            "Off — используется прежняя Tree Density Map.",
+            "Height — Tree Density обходится, дерево принимается общей маской видимой земли.",
+            "Height × Density — сначала формируются лесные пятна, затем они ограничиваются видимой Height-землёй.",
+            "Ready означает, что Morph Terrain Alpha включена и использует source = Height.",
+        ],
+    ),
+    fieldInfo("mode", "Источник распределения", "Выбирает собственную Tree Density, общую Height-маску или их произведение."),
+];
+
+export const WORLD_VISUAL_LAB_CALIBRATION_INFO: ConfigDescriptionItem[] = [
+    groupInfo(
+        "Назначение",
+        "Лаборатория сравнивает физические размеры видов деревьев в одинаковых эталонных ячейках.",
+        [
+            "Selected + neighbors — выбранный вид и соседние виды.",
+            "Calibrated grid — только уже откалиброванные виды.",
+            "All species grid — все доступные виды.",
+        ],
+    ),
+    fieldInfo("enable lab", "Включить лабораторию", "Показывает calibration preview в сцене."),
+    fieldInfo("species", "Выбранный вид", "Вид дерева, параметры которого редактируются сейчас."),
+    fieldInfo("neighbors", "Соседние виды", "Количество соседних видов по обе стороны выбранного дерева."),
+];
+
+export const WORLD_VISUAL_LAB_SELECTED_TREE_INFO: ConfigDescriptionItem[] = [
+    groupInfo("Назначение", "Физический размер и диапазон генерации выбранного вида дерева."),
+    fieldInfo("use species", "Использовать вид", "Разрешает этому виду участвовать в runtime-генерации."),
+    fieldInfo("calibrated", "Калибровка завершена", "Помечает размер вида как проверенный в эталонной ячейке."),
+    fieldInfo("height m", "Целевая высота", "Физическая высота дерева в метрах."),
+    fieldInfo("individual", "Индивидуальный масштаб", "Поправка масштаба конкретной исходной GLTF-модели."),
+    fieldInfo("gen min", "Минимум генерации", "Нижняя граница случайного масштаба runtime-экземпляров."),
+    fieldInfo("gen max", "Максимум генерации", "Верхняя граница случайного масштаба runtime-экземпляров."),
+    fieldInfo("root m", "Сдвиг корня", "Вертикальная поправка корня модели в метрах."),
+];
+
+export const WORLD_VISUAL_LAB_REFERENCE_INFO: ConfigDescriptionItem[] = [
+    groupInfo("Назначение", "Размер и оформление эталонных ячеек, в которых сравниваются разные виды деревьев."),
+    fieldInfo("m / unit", "Метров в world unit", "Физический масштаб мира: 0.1 означает 10 сантиметров на одну world unit."),
+    fieldInfo("box width m", "Ширина ячейки", "Физическая ширина эталонной ячейки в метрах."),
+    fieldInfo("box height m", "Высота ячейки", "Физическая высота эталонной ячейки в метрах."),
+    fieldInfo("box depth m", "Глубина ячейки", "Физическая глубина эталонной ячейки в метрах."),
+    fieldInfo("cell gap m", "Отступ ячеек", "Расстояние между соседними эталонными ячейками."),
+    fieldInfo("grid", "Сетка", "Показывает координатную сетку calibration preview."),
+    fieldInfo("reference box", "Эталонный box", "Показывает границы эталонного физического размера."),
+    fieldInfo("model bounds", "Границы модели", "Показывает фактический bounds загруженной GLTF-модели."),
+    fieldInfo("labels", "Подписи", "Показывает названия и размеры видов в preview."),
+];
+
+export const WORLD_VISUAL_LAB_PLACEMENT_INFO: ConfigDescriptionItem[] = [
+    groupInfo("Назначение", "Позиционирование всей calibration-сцены и тест встроенных анимаций моделей."),
+    fieldInfo("anchor", "Опорная точка", "Выбирает центр MorphMesh или текущего героя как anchor preview."),
+    fieldInfo("offset x m", "Сдвиг X", "Смещение calibration preview по X в метрах."),
+    fieldInfo("offset y m", "Сдвиг Y", "Смещение calibration preview по Y в метрах."),
+    fieldInfo("offset z m", "Сдвиг Z", "Смещение calibration preview по Z в метрах."),
+    fieldInfo("animate", "Анимация", "Запускает встроенную GLTF-анимацию выбранных моделей."),
+    fieldInfo("anim speed", "Скорость анимации", "Множитель времени встроенной GLTF-анимации."),
 ];

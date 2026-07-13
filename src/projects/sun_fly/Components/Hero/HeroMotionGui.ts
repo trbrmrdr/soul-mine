@@ -85,6 +85,8 @@ type InitHeroMotionGuiArgs = {
 
 export type HeroMotionGuiHandles = {
     motionFolder: FolderApi;
+    cameraControlFolder: FolderApi;
+    cameraControlModeBinding: { element: HTMLElement };
     fieldRootFolder: FolderApi;
     interactionFolder: FolderApi;
     bodyFolder: FolderApi;
@@ -204,7 +206,7 @@ export function initHeroMotionGui({
         title: "Camera control",
         expanded: false,
     });
-    cameraControlFolder.addInput(conf.motion.control, "mode", {
+    const cameraControlModeBinding = cameraControlFolder.addInput(conf.motion.control, "mode", {
         label: "mode",
         options: {
             "Level flight": "CAMERA_LEVEL",
@@ -855,6 +857,8 @@ export function initHeroMotionGui({
 
     return {
         motionFolder,
+        cameraControlFolder,
+        cameraControlModeBinding,
         fieldRootFolder,
         interactionFolder,
         bodyFolder,

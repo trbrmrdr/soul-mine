@@ -57,7 +57,7 @@ import {
     CornFlightTransferDebugRenderer,
 } from "./Debug/CornFlightTransferDebugRenderer";
 
-const CONFIG_KEY = "corn_flight_planetary_config_v2";
+export const CORN_FLIGHT_PLANETARY_CONFIG_KEY = "corn_flight_planetary_config_v2";
 
 export type CornFlightMode = "main" | "lab";
 
@@ -67,7 +67,18 @@ const initCornFlightOptions = (mode: CornFlightMode): typeof BaseOptions => (
 
 export type CornFlightAppParams = {
     mode?: CornFlightMode;
+    options?: typeof BaseOptions;
+    variantClassName?: string;
+    extension?: CornFlightAppExtension;
+    projectGuiMode?: "default" | "extensionOnly";
 };
+
+export interface CornFlightAppExtension {
+    onInit?(app: CornFlightApp): void;
+    initGUI?(app: CornFlightApp, gui: any): void;
+    update?(app: CornFlightApp, delta: number): boolean;
+    dispose?(): void;
+}
 
 export default class CornFlightApp extends BaseApp {
     readonly config: CornFlightConfig;
@@ -78,6 +89,9 @@ export default class CornFlightApp extends BaseApp {
     readonly chase: CornFlightChaseController;
 
     private readonly _mode: CornFlightMode;
+    private readonly _variantClassName: string;
+    private readonly _extension: CornFlightAppExtension | null;
+    private readonly _projectGuiMode: "default" | "extensionOnly";
     private readonly _root: HTMLElement;
     private readonly _hud: CornFlightHud;
     private readonly _input: CornFlightInputController;
@@ -159,22 +173,25 @@ export default class CornFlightApp extends BaseApp {
         super({
             canvas,
             div_click: divRoot,
-            options: initCornFlightOptions(params.mode ?? "main"),
+            options: params.options ?? initCornFlightOptions(params.mode ?? "main"),
             processLoader: loaderCb ?? (() => undefined),
             antialias: true,
             alpha: true,
         });
         this._mode = params.mode ?? "main";
+        this._variantClassName = params.variantClassName ?? "corn-flight-variant-planetary";
+        this._extension = params.extension ?? null;
+        this._projectGuiMode = params.projectGuiMode ?? "default";
         this._root = divRoot;
         this.keyboard.controlEnabled = false;
-        this._root.classList.add("corn-flight-root", "corn-flight-variant-planetary", `corn-flight-mode-${this._mode}`);
+        this._root.classList.add("corn-flight-root", this._variantClassName, `corn-flight-mode-${this._mode}`);
         const paneWrapper = this.options.gui?.element?.parentElement;
         this._paneWrapper = paneWrapper instanceof HTMLElement ? paneWrapper : null;
         this._paneWrapper?.classList.add("corn-flight-pane");
         (this.canvas as HTMLElement).style.touchAction = "none";
         (this.canvas as HTMLElement).tabIndex = 0;
 
-        const storedConfig = this.options.Get(CONFIG_KEY, createCornFlightDefaults()) as any;
+        const storedConfig = this.options.Get(CORN_FLIGHT_PLANETARY_CONFIG_KEY, createCornFlightDefaults()) as any;
         const legacyDebug = storedConfig?.debug ?? {};
         this.config = normalizeCornFlightConfig(storedConfig);
         if (legacyDebug.freeCamera === true) {
@@ -190,7 +207,7 @@ export default class CornFlightApp extends BaseApp {
         }
         ["freeCamera", "freeCameraSpeed", "freeCameraBoost", "freeCameraVerticalSpeed", "showAxes"]
             .forEach((key) => delete (this.config.debug as any)[key]);
-        this.options.Set(CONFIG_KEY, this.config);
+        this.options.Set(CORN_FLIGHT_PLANETARY_CONFIG_KEY, this.config);
 
         this.webGLRenderer.setClearColor(0x000000, 0);
         this.webGLRenderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -270,6 +287,7 @@ export default class CornFlightApp extends BaseApp {
         );
         this._syncFlightMode(true);
         this.applyConfig(false);
+        this._extension?.onInit?.(this);
         this.startDraw();
         loaderCb?.(true, 1, canvas);
     }
@@ -278,11 +296,11 @@ export default class CornFlightApp extends BaseApp {
         const gui = this.options.gui;
         const save = () => this.applyConfig(true);
         const updateCurrentPlanet = () => {
-            this.options.Set(CONFIG_KEY, this.config);
+            this.options.Set(CORN_FLIGHT_PLANETARY_CONFIG_KEY, this.config);
             this._schedulePlanetSync(true, false);
         };
         const updateNextPlanet = () => {
-            this.options.Set(CONFIG_KEY, this.config);
+            this.options.Set(CORN_FLIGHT_PLANETARY_CONFIG_KEY, this.config);
             this._schedulePlanetSync(false, true);
         };
         const resetGroup = (
@@ -303,6 +321,10 @@ export default class CornFlightApp extends BaseApp {
 
         const project = gui as any;
         addConfigDescriptionList({ folder: project, items: PROJECT_INFO });
+        if (this._projectGuiMode === "extensionOnly") {
+            this._extension?.initGUI?.(this, gui);
+            return;
+        }
 
         const flightModes = project.addFolder({ title: "Flight Modes", expanded: true });
         addConfigDescriptionList({ folder: flightModes, items: FLIGHT_MODES_INFO });
@@ -749,12 +771,13 @@ export default class CornFlightApp extends BaseApp {
         debug.addInput(this.config.debug, "showCollisionRadii", { label: "collision radii" }).on("change", save);
 
         this._postEffects.initGUI();
+        this._extension?.initGUI?.(this, gui);
 
     }
 
     applyConfig(save = true) {
         normalizeCornFlightConfig(this.config);
-        if (save) this.options.Set(CONFIG_KEY, this.config);
+        if (save) this.options.Set(CORN_FLIGHT_PLANETARY_CONFIG_KEY, this.config);
         const planetPalette = this.planets.currentDefinition.palette;
         const darkPlanet = this.planets.currentDefinition.preset === "night"
             || this.planets.currentDefinition.preset === "neon";
@@ -787,6 +810,11 @@ export default class CornFlightApp extends BaseApp {
 
     override draw(elapsed = 0, skipAnimation = false) {
         const delta = Math.min(0.05, Math.max(0, this.delta));
+        if (this._extension?.update?.(this, delta)) {
+            this._effectsRenderPass.camera = this.targetCamera;
+            super.draw(elapsed, skipAnimation);
+            return;
+        }
         this._syncFlightMode(false);
         const axes = this._input.update(delta);
         if (this._input.consumeOrbitToggle()) this._toggleOrbitMode();
@@ -1052,7 +1080,7 @@ export default class CornFlightApp extends BaseApp {
             this._cameraDirector.sample(progress, progress, this._planeWorldPosition, this._transferTangent, this._transferCameraPose);
             this._applyTransferCameraPose();
         }
-        this.options.Set(CONFIG_KEY, this.config);
+        this.options.Set(CORN_FLIGHT_PLANETARY_CONFIG_KEY, this.config);
     }
 
     private _resetDebugAirplaneToCurrent() {
@@ -1262,6 +1290,27 @@ export default class CornFlightApp extends BaseApp {
         this._input.setBlocked(captured);
     }
 
+    setGameplayInputBlocked(blocked: boolean) {
+        this._input.setBlocked(blocked);
+    }
+
+    isEditorDevelopmentCameraActive() {
+        return this.isDevelopmentCameraActive();
+    }
+
+    setEditorHudVisible(visible: boolean) {
+        this._hud.root.hidden = !visible;
+        this._hud.root.setAttribute("aria-hidden", visible ? "false" : "true");
+    }
+
+    syncEditorPlanets(current: boolean, next: boolean, resetFlight = false) {
+        this._syncPlanetObjects(current, next, resetFlight);
+    }
+
+    applyEditorEnvironmentBlend(progress: number) {
+        this._applyEnvironmentBlend(progress);
+    }
+
     private _applyEnvironmentBlend(progress: number) {
         const current = this.planets.currentDefinition.palette;
         const next = this.planets.nextDefinition.palette;
@@ -1304,6 +1353,7 @@ export default class CornFlightApp extends BaseApp {
 
     override dispose() {
         if (this._planetSyncTimer !== null) window.clearTimeout(this._planetSyncTimer);
+        this._extension?.dispose?.();
         this._postEffects.dispose();
         this._input.dispose();
         this._transferDebug?.dispose();
@@ -1313,7 +1363,7 @@ export default class CornFlightApp extends BaseApp {
         this.game.dispose();
         this.planets.dispose();
         this._root.classList.remove("corn-flight-root");
-        this._root.classList.remove("corn-flight-variant-planetary");
+        this._root.classList.remove(this._variantClassName);
         this._root.classList.remove(`corn-flight-mode-${this._mode}`);
         this._root.classList.remove("corn-flight-game-mode-chase");
         this._root.style.removeProperty("--corn-flight-sky-top");

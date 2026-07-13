@@ -166,6 +166,10 @@ export class SkyBoxStarVolumeRenderer extends Group {
             uMorphRayFadeRange: { value: new Vector2(0.08, 0.72) },
             uMorphTrailWidth: { value: 0.42 },
             uMorphTipBrightness: { value: 1.35 },
+            uStarVisualMode: { value: 0 },
+            uSoftStarShare: { value: 0.28 },
+            uCrossStarShare: { value: 0.18 },
+            uIdleShimmer: { value: 0.55 },
             uWarpShare: { value: 1 },
             uTrailEnabled: { value: 1 },
             uSourceMode: { value: 0 },
@@ -203,6 +207,7 @@ export class SkyBoxStarVolumeRenderer extends Group {
             uSaturation: { value: 1 },
             uColorMode: { value: 0 },
             uMorphTrailWidth: { value: 0.42 },
+            uStarVisualMode: { value: 0 },
             uWarpShare: { value: 0.45 },
             uPathSegments: { value: 6 },
             uPathPoints: { value: Array.from({ length: 9 }, () => new Vector3()) },
@@ -629,7 +634,11 @@ export class SkyBoxStarVolumeRenderer extends Group {
         );
         uniforms.uMorphTrailWidth.value = this._config.morphTrailWidth;
         uniforms.uMorphTipBrightness.value = this._config.morphTipBrightness;
-        uniforms.uWarpShare.value = this._profileMode > 0.5 ? this._config.warpShare : 1;
+        uniforms.uStarVisualMode.value = this._config.starVisualMode === "points_laser" ? 1 : 0;
+        uniforms.uSoftStarShare.value = this._config.softStarShare;
+        uniforms.uCrossStarShare.value = this._config.crossStarShare;
+        uniforms.uIdleShimmer.value = this._config.idleShimmer;
+        uniforms.uWarpShare.value = this._config.warpShare;
         uniforms.uTrailEnabled.value = curvedPath ? 0 : 1;
         uniforms.uSourceMode.value = sourceMode;
         uniforms.uSourceIntensity.value = sourceIntensity;
@@ -665,6 +674,7 @@ export class SkyBoxStarVolumeRenderer extends Group {
         uniforms.uSaturation.value = this._config.saturation;
         uniforms.uColorMode.value = colorMode;
         uniforms.uMorphTrailWidth.value = this._config.morphTrailWidth;
+        uniforms.uStarVisualMode.value = this._config.starVisualMode === "points_laser" ? 1 : 0;
         uniforms.uWarpShare.value = this._config.warpShare;
         uniforms.uPathSegments.value = segments;
         uniforms.uPathPoints.value = this._trailHistory.pathPoints;
@@ -691,13 +701,10 @@ export class SkyBoxStarVolumeRenderer extends Group {
         starFieldVisible: boolean,
         segments: number,
     ) {
-        let movingCount = activeCount;
-        if (this._profileMode > 0.5) {
-            const threshold = 1 - this._config.warpShare;
-            movingCount = 0;
-            for (let index = 0; index < activeCount; index++) {
-                if (this._motionRanks[index] >= threshold) movingCount++;
-            }
+        const threshold = 1 - this._config.warpShare;
+        let movingCount = 0;
+        for (let index = 0; index < activeCount; index++) {
+            if (this._motionRanks[index] >= threshold) movingCount++;
         }
         const staticCount = Math.max(0, activeCount - movingCount);
         const headTriangles = activeCount * 2;

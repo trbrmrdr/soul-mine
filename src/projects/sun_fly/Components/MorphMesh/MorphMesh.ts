@@ -2,7 +2,11 @@ import { Camera, Color, Mesh, ShaderMaterial, Vector2, Vector3 } from "three";
 import * as THREE from 'three';
 import { FolderApi } from "tweakpane";
 
-import { normalizeMorphMeshSurfaceConfig, windowModeToSize } from "../../config";
+import {
+    normalizeMorphMeshSurfaceConfig,
+    normalizeWorldDataWindowSize,
+    windowModeToSize,
+} from "../../config";
 import {
     addConfigDebugToggle,
     addConfigDescriptionList,
@@ -46,6 +50,18 @@ import {
     type MorphMeshEnvironmentPreset,
 } from "./MorphMeshEnvironmentConfig";
 import {
+    MORPH_ENV_MATERIAL_ADVANCED_INFO,
+    MORPH_ENV_MATERIAL_ALPHA_INFO,
+    MORPH_ENV_MATERIAL_INFO,
+    MORPH_ENV_SCALE_INFO,
+    MORPH_ENV_SCATTER_INFO,
+    MORPH_ENV_SCATTER_GROUND_MASK_INFO,
+    MORPH_ENV_SHADOW_INFO,
+    MORPH_ENV_SUN_INFO,
+    MORPH_ENV_TERRAIN_INFO,
+    MORPH_ENV_WIND_INFO,
+} from "./MorphMeshEnvironmentGuiMeta";
+import {
     createMorphMeshTerrainUniforms,
     MORPH_TERRAIN_FRAGMENT_HEADER,
     MORPH_TERRAIN_MAP_FRAGMENT,
@@ -62,13 +78,22 @@ import {
     getMorphMeshTerrainThemeOptions,
     MORPH_MESH_TERRAIN_THEMES,
     normalizeMorphMeshTerrainTheme,
+    type MorphMeshTerrainTheme,
 } from "./MorphMeshTerrainCatalog";
 import { addMorphMeshTerrainTexturePreview } from "./MorphMeshTerrainPreview";
 import { MorphMeshEnvironmentScatter } from "./MorphMeshEnvironmentScatter";
 import { MorphMeshScaleReference } from "./MorphMeshScaleReference";
+import {
+    registerSunFlyQuickControlTarget,
+    SUNFLY_QUICK_CONTROL_TARGETS,
+    type SunFlyQuickControlTargetId,
+} from "../QuickControls/SunFlyQuickControlNavigation";
 
 type MorphMeshHeroLike = unknown;
 export type MorphMeshSurfaceDisplayMode = "flat" | "wireframe" | "hidden";
+export type MorphMeshQuickDisplayMode = "hidden" | "wireframe" | "solid";
+export type MorphMeshQuickMaterialMode = "legacy" | "pbr";
+export type MorphMeshQuickHeightMode = "legacy" | "hybrid" | "layered";
 
 export class MorphMesh extends THREE.Group {
     get shaderMat() {
@@ -97,6 +122,8 @@ export class MorphMesh extends THREE.Group {
     private _environmentSunGuiFolder: FolderApi | null = null
     private _surfaceLayoutGuiFolder: FolderApi | null = null
     private readonly _surfaceLayoutModeSyncers = new Set<() => void>()
+    private readonly _quickControlTargetDisposers: Array<() => void> = []
+    private readonly _configListeners = new Set<() => void>()
     private _syncEnvironmentGui: (() => void) | null = null
     private _terrainTexturePreview: { refresh(): void; dispose(): void } | null = null
     private readonly _environmentScatter = new MorphMeshEnvironmentScatter()
@@ -166,12 +193,68 @@ export class MorphMesh extends THREE.Group {
         this._normalizeShaderConfigInPlace();
         applyMorphMeshEnvironmentConfigInPlace(this.config.environment, this.config.environment);
         options.Set('morphMesh_config', this.config);
+        this._configListeners.forEach(listener => listener());
+    }
+
+    subscribeConfig(listener: () => void) {
+        this._configListeners.add(listener);
+        return () => this._configListeners.delete(listener);
     }
 
     applyMaterialConfig(force = false) {
         this._materialConfigDirty = true;
         this._applyShaderConfigToMaterials(force);
         this.saveConfig();
+    }
+
+    applyQuickLegacyMaterialPatch(patch: {
+        diffuse?: string;
+        roughness?: number;
+        metalness?: number;
+    }, commit = true) {
+        const shader = this.config.shaderMat;
+        if (patch.diffuse != null && /^#[0-9a-f]{6}$/i.test(patch.diffuse)) shader.diffuse = patch.diffuse;
+        if (patch.roughness != null) shader.roughness = Math.max(0, Math.min(1, patch.roughness));
+        if (patch.metalness != null) shader.metalness = Math.max(0, Math.min(1, patch.metalness));
+        this._materialConfigDirty = true;
+        this._applyShaderConfigToMaterials();
+        this._setMeshesVisible(this.config.enable);
+        if (commit) {
+            this.saveConfig();
+            (options.gui as any)?.refresh?.();
+        }
+    }
+
+    applyQuickWorldFieldMotionPatch(patch: {
+        amplitude?: number;
+        frequency?: number;
+        speedX?: number;
+        speedZ?: number;
+    }, commit = true) {
+        const shader = this.config.shaderMat;
+        if (patch.amplitude != null) shader.amplitude = Math.max(0, Math.min(3, patch.amplitude));
+        if (patch.frequency != null) shader.frequency = Math.max(0, Math.min(0.5, patch.frequency));
+        if (patch.speedX != null) shader.speed.x = Math.max(0, Math.min(2, patch.speedX));
+        if (patch.speedZ != null) shader.speed.y = Math.max(0, Math.min(2, patch.speedZ));
+        this._applyWorldFieldMotionConfig(commit);
+        if (commit) (options.gui as any)?.refresh?.();
+    }
+
+    private _applyWorldFieldMotionConfig(commit = true) {
+        this._normalizeShaderConfigInPlace();
+        const prevSpeed = this.worldField.speed.clone();
+        this._preserveFieldPhaseOnSpeedChange(
+            prevSpeed,
+            this.config.shaderMat.speed,
+            this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : this.worldField.time,
+        );
+        this._materialConfigDirty = true;
+        this._applyShaderConfigToMaterials();
+        this.syncFieldState(
+            this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : this.worldField.time,
+        );
+        this._syncLodDebug();
+        if (commit) this.saveConfig();
     }
 
     private _normalizeSurfaceConfigInPlace(surface = this.config.surface) {
@@ -208,6 +291,27 @@ export class MorphMesh extends THREE.Group {
     private _getSurfaceOpacity() {
         this._normalizeShaderConfigInPlace();
         return this.config.shaderMat.opacity;
+    }
+
+    private _isTerrainSoftAlphaEnabled() {
+        const material = this.config.environment.material;
+        return this._isTerrainMaterialEnabled()
+            && material.alpha_enabled === true
+            && material.alpha_mode === "soft"
+            // При нулевой силе shader возвращает alpha=1 для каждого fragment.
+            // Материал тоже должен вернуться в opaque pass с depthWrite=true,
+            // иначе полностью непрозрачная земля всё ещё теряет Z-буфер.
+            && material.alpha_strength > 0.0001;
+    }
+
+    private _isTerrainDitherOpacityEnabled() {
+        return this._isTerrainMaterialEnabled()
+            && this.config.environment.material.opacity_composite === "dither";
+    }
+
+    private _isSurfaceTransparent() {
+        if (this._isTerrainDitherOpacityEnabled()) return false;
+        return this._getSurfaceOpacity() < 1 || this._isTerrainSoftAlphaEnabled();
     }
 
     private _shouldUseDepthProxy() {
@@ -365,7 +469,7 @@ export class MorphMesh extends THREE.Group {
 
     private _warnIfWorldFieldWindowTooSmall() {
         const surfaceWindow = windowModeToSize(this._getActiveSurfaceWindowMode());
-        const worldWindow = windowModeToSize(this.worldField.chunkConfig.ch_size);
+        const worldWindow = normalizeWorldDataWindowSize(this.worldField.chunkConfig.ch_size);
         const recommendedWindow = this._getRecommendedWorldWindowMode();
 
         if (worldWindow >= recommendedWindow) {
@@ -382,7 +486,7 @@ export class MorphMesh extends THREE.Group {
 
     private _getRenderWindowSize() {
         const wanted = windowModeToSize(this._getActiveSurfaceWindowMode());
-        const available = windowModeToSize(this.worldField.chunkConfig.ch_size);
+        const available = normalizeWorldDataWindowSize(this.worldField.chunkConfig.ch_size);
         return Math.max(1, Math.min(wanted, available));
     }
 
@@ -396,7 +500,7 @@ export class MorphMesh extends THREE.Group {
         this._normalizeLodConfigInPlace();
         return createMorphMeshLodLayout(
             this.config.lod,
-            windowModeToSize(this.worldField.chunkConfig.ch_size),
+            normalizeWorldDataWindowSize(this.worldField.chunkConfig.ch_size),
         );
     }
 
@@ -412,7 +516,7 @@ export class MorphMesh extends THREE.Group {
                 mid_resolution: this.config.surface.outerResolution,
                 far_resolution: this.config.surface.outerResolution,
             },
-            windowModeToSize(this.worldField.chunkConfig.ch_size),
+            normalizeWorldDataWindowSize(this.worldField.chunkConfig.ch_size),
         );
     }
 
@@ -837,9 +941,9 @@ vec2 getSurfaceNormalStep() {
             // Terrain смотрят сверху; FrontSide экономит растеризацию обратных граней.
             side: shader.doubleSide !== false ? THREE.DoubleSide : THREE.FrontSide,
             wireframe: this._getSurfaceDisplayMode() === "wireframe",
-            transparent: opacity < 1,
+            transparent: this._isSurfaceTransparent(),
             opacity,
-            depthWrite: opacity >= 1,
+            depthWrite: !this._isSurfaceTransparent(),
             blending: THREE.NormalBlending,
             premultipliedAlpha: false,
             defines: {
@@ -1049,6 +1153,16 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             terrainMaterial.gravel_strength.toFixed(6),
             terrainMaterial.normal_strength.toFixed(6),
             terrainMaterial.roughness_floor.toFixed(6),
+            terrainMaterial.alpha_enabled ? "alpha" : "solid",
+            terrainMaterial.alpha_mode,
+            terrainMaterial.alpha_source,
+            terrainMaterial.alpha_invert ? "invert" : "normal",
+            terrainMaterial.alpha_strength.toFixed(6),
+            terrainMaterial.alpha_cutoff.toFixed(6),
+            terrainMaterial.alpha_softness.toFixed(6),
+            terrainMaterial.alpha_height_min_m.toFixed(6),
+            terrainMaterial.alpha_height_max_m.toFixed(6),
+            terrainMaterial.opacity_composite,
         ].join("|");
     }
 
@@ -1068,8 +1182,8 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         const displayMode = this._getSurfaceDisplayMode();
         const opacity = this._getSurfaceOpacity();
         const wireframe = displayMode === "wireframe";
-        const transparent = opacity < 1;
-        const depthWrite = opacity >= 1;
+        const transparent = this._isSurfaceTransparent();
+        const depthWrite = !transparent;
         const side = this.config.shaderMat.doubleSide !== false ? THREE.DoubleSide : THREE.FrontSide;
         this._forEachSurfaceMaterial(material => {
             // side — рендер-стейт, перекомпиляция шейдера не требуется.
@@ -1301,8 +1415,23 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
     }
 
     private _syncWorldFieldState(time = this.worldField.time) {
+        const environment = this.config.environment;
+        const material = environment.material;
+        const metersPerUnit = Math.max(0.001, environment.scale.meters_per_unit);
+        this.worldField.setGroundHeightMaskConfig({
+            enabled: environment.enabled === true
+                && material.alpha_enabled === true
+                && material.alpha_source === "height",
+            mode: material.alpha_mode,
+            heightMin: material.alpha_height_min_m / metersPerUnit,
+            heightMax: material.alpha_height_max_m / metersPerUnit,
+            invert: material.alpha_invert,
+            strength: material.alpha_strength,
+            cutoff: material.alpha_cutoff,
+            softness: material.alpha_softness,
+        });
         this.worldField.setTerrainConfig(
-            this._isTerrainHeightEnabled() ? this.config.environment.terrain : null,
+            this._isTerrainHeightEnabled() ? environment.terrain : null,
         );
         this.worldField.sync({
             amplitude: this.config.shaderMat.amplitude,
@@ -1550,6 +1679,122 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         return this._getSurfaceDisplayMode();
     }
 
+    getQuickDisplayMode(): MorphMeshQuickDisplayMode {
+        const display = this._getSurfaceDisplayMode();
+        return display === "hidden" || display === "wireframe" ? display : "solid";
+    }
+
+    setQuickDisplayMode(mode: MorphMeshQuickDisplayMode) {
+        this.config.shaderMat.display = mode === "solid" ? "flat" : mode;
+        this.applyMaterialConfig();
+        this._setMeshesVisible(this.config.enable);
+        this._syncLodDebug();
+        (options.gui as any)?.refresh?.();
+    }
+
+    getQuickMaterialMode(): MorphMeshQuickMaterialMode {
+        return this._isTerrainMaterialEnabled() ? "pbr" : "legacy";
+    }
+
+    setQuickMaterialMode(mode: MorphMeshQuickMaterialMode) {
+        const environment = this.config.environment;
+        environment.material.source = mode === "pbr" ? "environment" : "legacy";
+        environment.material.enabled = mode === "pbr";
+        if (mode === "pbr") environment.enabled = true;
+        this._applyEnvironmentConfig(true);
+    }
+
+    getQuickHeightMode(): MorphMeshQuickHeightMode {
+        if (!this._isTerrainHeightEnabled() || this.config.environment.terrain.blend <= 0.001) return "legacy";
+        return this.config.environment.terrain.blend >= 0.999 ? "layered" : "hybrid";
+    }
+
+    setQuickHeightMode(mode: MorphMeshQuickHeightMode) {
+        const environment = this.config.environment;
+        const terrain = environment.terrain;
+        if (mode === "legacy") {
+            terrain.enabled = false;
+        } else {
+            environment.enabled = true;
+            terrain.enabled = true;
+            if (mode === "layered") terrain.blend = 1;
+            else if (terrain.blend <= 0.001 || terrain.blend >= 0.999) terrain.blend = 0.5;
+        }
+        this._applyEnvironmentConfig();
+    }
+
+    setQuickSurfaceOpacity(opacity: number, commit = true) {
+        this.config.shaderMat.opacity = Math.max(0, Math.min(1, Number(opacity) || 0));
+        if (commit) this.applyMaterialConfig();
+        else {
+            this._materialConfigDirty = true;
+            this._applyShaderConfigToMaterials();
+        }
+        this._setMeshesVisible(this.config.enable);
+        if (commit) (options.gui as any)?.refresh?.();
+    }
+
+    applyQuickEnvironmentPatch(patch: {
+        enabled?: boolean;
+        terrainEnabled?: boolean;
+        terrainBlend?: number;
+        theme?: MorphMeshTerrainTheme;
+        textureScale?: number;
+        scatterEnabled?: boolean;
+        rocks?: boolean;
+        scrub?: boolean;
+        groundCover?: boolean;
+        scatterGroundMaskMode?: "off" | "replace";
+        objectScale?: number;
+        scatterDebug?: boolean;
+        alphaEnabled?: boolean;
+        alphaMode?: "masked" | "soft";
+        alphaSource?: "ground" | "transition" | "rock" | "height";
+        alphaInvert?: boolean;
+        alphaStrength?: number;
+        alphaCutoff?: number;
+        alphaSoftness?: number;
+        alphaHeightMinM?: number;
+        alphaHeightMaxM?: number;
+        opacityComposite?: "blend" | "dither";
+    }, rebuildMaterialVariant = false, commit = true) {
+        const environment = this.config.environment;
+        if (patch.enabled != null) environment.enabled = patch.enabled;
+        if (patch.terrainEnabled != null) environment.terrain.enabled = patch.terrainEnabled;
+        if (patch.terrainBlend != null) environment.terrain.blend = patch.terrainBlend;
+        if (patch.theme != null) {
+            const definition = MORPH_MESH_TERRAIN_THEMES[patch.theme];
+            environment.biome = definition.biome;
+            environment.material.theme = patch.theme;
+        }
+        if (patch.textureScale != null) environment.material.texture_scale = patch.textureScale;
+        if (patch.scatterEnabled != null) environment.scatter.enabled = patch.scatterEnabled;
+        if (patch.rocks != null) environment.scatter.rocks = patch.rocks;
+        if (patch.scrub != null) environment.scatter.scrub = patch.scrub;
+        if (patch.groundCover != null) environment.scatter.ground_cover = patch.groundCover;
+        if (patch.scatterGroundMaskMode != null) environment.scatter.ground_mask_mode = patch.scatterGroundMaskMode;
+        if (patch.objectScale != null) environment.scale.object_scale = patch.objectScale;
+        if (patch.scatterDebug != null) environment.scatter.debug_enabled = patch.scatterDebug;
+        if (patch.alphaEnabled != null) environment.material.alpha_enabled = patch.alphaEnabled;
+        if (patch.alphaMode != null) environment.material.alpha_mode = patch.alphaMode;
+        if (patch.alphaSource != null) environment.material.alpha_source = patch.alphaSource;
+        if (patch.alphaInvert != null) environment.material.alpha_invert = patch.alphaInvert;
+        if (patch.alphaStrength != null) environment.material.alpha_strength = patch.alphaStrength;
+        if (patch.alphaCutoff != null) environment.material.alpha_cutoff = patch.alphaCutoff;
+        if (patch.alphaSoftness != null) environment.material.alpha_softness = patch.alphaSoftness;
+        if (patch.alphaHeightMinM != null) environment.material.alpha_height_min_m = patch.alphaHeightMinM;
+        if (patch.alphaHeightMaxM != null) environment.material.alpha_height_max_m = patch.alphaHeightMaxM;
+        if (patch.opacityComposite != null) environment.material.opacity_composite = patch.opacityComposite;
+        if (patch.alphaEnabled === true) {
+            environment.enabled = true;
+            environment.material.source = "environment";
+            environment.material.enabled = true;
+            this.config.shaderMat.display = "flat";
+        }
+        if (patch.terrainEnabled === true || patch.scatterEnabled === true) environment.enabled = true;
+        this._applyEnvironmentConfig(rebuildMaterialVariant || patch.theme != null, commit);
+    }
+
     setSurfaceDisplayMode(mode: MorphMeshSurfaceDisplayMode) {
         this.config.shaderMat.display = mode;
         if (mode === "flat") {
@@ -1632,7 +1877,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         (options.gui as any)?.refresh?.();
     }
 
-    private _applyEnvironmentConfig(rebuildMaterialVariant = false) {
+    private _applyEnvironmentConfig(rebuildMaterialVariant = false, commit = true) {
         applyMorphMeshEnvironmentConfigInPlace(this.config.environment, this.config.environment);
         this._environmentScatter.invalidate();
         if (rebuildMaterialVariant) {
@@ -1651,9 +1896,11 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         } else {
             this._syncWorldFieldState();
         }
-        this.saveConfig();
-        this._syncEnvironmentGui?.();
-        (options.gui as any)?.refresh?.();
+        if (commit) {
+            this.saveConfig();
+            this._syncEnvironmentGui?.();
+            (options.gui as any)?.refresh?.();
+        }
     }
 
     private _applyEnvironmentMasterChange() {
@@ -1685,8 +1932,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         material.enabled = material.source === "environment";
         if (material.enabled) {
             this.config.environment.enabled = true;
-            this._activateCurrentEnvironmentStyle();
-            this.config.shaderMat.display = "flat";
         }
         this._applyEnvironmentConfig(true);
     }
@@ -1713,6 +1958,8 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
     }
 
     dispose() {
+        this._quickControlTargetDisposers.splice(0).forEach(dispose => dispose());
+        this._configListeners.clear();
         this._environmentScatter.dispose();
         this.remove(this._environmentScatter);
         this._scaleReference.dispose();
@@ -1815,6 +2062,17 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             title: MORPH_MESH_GUI.folder,
             expanded: false
         });
+        const registerQuickTarget = (
+            id: SunFlyQuickControlTargetId,
+            ancestors: FolderApi[],
+            target: { element: HTMLElement },
+        ) => {
+            this._quickControlTargetDisposers.push(registerSunFlyQuickControlTarget(id, {
+                root: options.gui as unknown as FolderApi,
+                ancestors,
+                target,
+            }));
+        };
         addConfigEnableToggle({
             folder: folderWaver,
             getEnabled: () => this.config.enable === true,
@@ -1837,22 +2095,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             this._syncLodDebug();
             this.saveConfig();
         };
-        const updateWorldRuntime = () => {
-            this._normalizeShaderConfigInPlace();
-            const prevSpeed = this.worldField.speed.clone();
-            this._preserveFieldPhaseOnSpeedChange(
-                prevSpeed,
-                this.config.shaderMat.speed,
-                this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : this.worldField.time,
-            );
-            this._materialConfigDirty = true;
-            this._applyShaderConfigToMaterials();
-            this.syncFieldState(
-                this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : this.worldField.time,
-            );
-            this._syncLodDebug();
-            this.saveConfig();
-        };
+        const updateWorldRuntime = () => this._applyWorldFieldMotionConfig();
         addConfigDescriptionList({
             folder: folderWaver,
             expanded: false,
@@ -1860,9 +2103,9 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         });
 
         // Часто используемые controls всегда находятся в первых строках.
-        folderWaver.addInput(this.config, "enable", { label: "MorphMesh enabled" })
+        const morphEnabledBinding = folderWaver.addInput(this.config, "enable", { label: "MorphMesh enabled" })
             .on("change", () => this.applyEnabledChange());
-        folderWaver.addInput(this.config.shaderMat, 'display', {
+        const displayBinding = folderWaver.addInput(this.config.shaderMat, 'display', {
             label: "display type",
             options: {
                 flat: "flat",
@@ -1870,9 +2113,9 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 hidden: "hidden",
             },
         }).on('change', updateMaterialOnly);
-        folderWaver.addInput(this.config.shaderMat, 'opacity', { label: 'opacity', min: 0, max: 1, step: 0.01 }).on('change', updateMaterialOnly);
+        const morphOpacityBinding = folderWaver.addInput(this.config.shaderMat, 'opacity', { label: 'opacity', min: 0, max: 1, step: 0.01 }).on('change', updateMaterialOnly);
         folderWaver.addInput(this.config.shaderMat, 'doubleSide', { label: 'double side' }).on('change', updateMaterialOnly);
-        folderWaver.addInput(this.config.environment.material, "source", {
+        const surfaceMaterialBinding = folderWaver.addInput(this.config.environment.material, "source", {
             label: "surface material",
             options: { Legacy: "legacy", "Environment PBR": "environment" },
         }).on("change", () => this._applyMaterialSourceChange());
@@ -1922,9 +2165,9 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             onReset: updateMaterialOnly,
             tooltip: "Reset legacy MorphMesh material",
         });
-        materialFolder.addInput(this.config.shaderMat, 'diffuse', { label: 'color' }).on('change', updateMaterialOnly);
-        materialFolder.addInput(this.config.shaderMat, 'roughness', { label: 'roughness', min: 0, max: 1 }).on('change', updateMaterialOnly);
-        materialFolder.addInput(this.config.shaderMat, 'metalness', { label: 'metalness', min: 0, max: 1 }).on('change', updateMaterialOnly);
+        const legacyColorBinding = materialFolder.addInput(this.config.shaderMat, 'diffuse', { label: 'color' }).on('change', updateMaterialOnly);
+        const legacyRoughnessBinding = materialFolder.addInput(this.config.shaderMat, 'roughness', { label: 'roughness', min: 0, max: 1 }).on('change', updateMaterialOnly);
+        const legacyMetalnessBinding = materialFolder.addInput(this.config.shaderMat, 'metalness', { label: 'metalness', min: 0, max: 1 }).on('change', updateMaterialOnly);
         addConfigDescriptionList({
             folder: materialFolder,
             expanded: false,
@@ -1951,7 +2194,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             onReset: () => this._applyEnvironmentConfig(true),
             tooltip: "Reset MorphMesh environment",
         });
-        environmentFolder.addInput(this.config.environment, "enabled", { label: "enable" })
+        const environmentEnabledBinding = environmentFolder.addInput(this.config.environment, "enabled", { label: "enable" })
             .on("change", () => this._applyEnvironmentMasterChange());
 
         const scaleFolder = environmentFolder.addFolder({ title: "Physical scale (Hummingbird)", expanded: true });
@@ -1966,7 +2209,8 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         scaleFolder.addInput(physicalScale, "reference_enabled", { label: "show 10 cm reference" }).on("change", () => this._applyEnvironmentConfig());
         scaleFolder.addInput(physicalScale, "reference_length_m", { label: "reference length, m", min: 0.02, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         scaleFolder.addInput(physicalScale, "meters_per_unit", { label: "meters / world unit", min: 0.005, max: 1, step: 0.005 }).on("change", () => this._applyEnvironmentConfig(true));
-        scaleFolder.addInput(physicalScale, "object_scale", { label: "environment object scale", min: 0.05, max: 20, step: 0.05 }).on("change", () => this._applyEnvironmentConfig());
+        const objectScaleBinding = scaleFolder.addInput(physicalScale, "object_scale", { label: "environment object scale", min: 0.05, max: 20, step: 0.05 }).on("change", () => this._applyEnvironmentConfig());
+        addConfigDescriptionList({ folder: scaleFolder, expanded: false, items: MORPH_ENV_SCALE_INFO });
         const presetFolder = environmentFolder.addFolder({ title: "Presets", expanded: true });
         presetFolder.addButton({ title: "Temperate balanced" })
             .on("click", () => this._applyEnvironmentPreset("temperate_balanced"));
@@ -1993,9 +2237,9 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             onReset: () => this._applyEnvironmentConfig(),
             tooltip: "Reset layered terrain",
         });
-        terrainFolder.addInput(terrain, "enabled", { label: "enable" }).on("change", () => this._applyEnvironmentConfig());
+        const terrainEnabledBinding = terrainFolder.addInput(terrain, "enabled", { label: "enable" }).on("change", () => this._applyEnvironmentConfig());
         terrainFolder.addInput(terrain, "seed", { label: "seed", min: 1, max: 999999, step: 1 }).on("change", () => this._applyEnvironmentConfig());
-        terrainFolder.addInput(terrain, "blend", { label: "legacy / layered", min: 0, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        const terrainBlendBinding = terrainFolder.addInput(terrain, "blend", { label: "legacy / layered", min: 0, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         terrainFolder.addInput(terrain, "warp_scale", { label: "warp scale", min: 0.01, max: 4, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         terrainFolder.addInput(terrain, "warp_strength", { label: "warp strength", min: 0, max: 4, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         terrainFolder.addInput(terrain, "macro_scale", { label: "macro scale", min: 0.01, max: 4, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
@@ -2006,9 +2250,11 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         terrainFolder.addInput(terrain, "ridge_strength", { label: "ridge strength", min: 0, max: 2, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         terrainFolder.addInput(terrain, "detail_scale", { label: "detail scale", min: 0.01, max: 16, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         terrainFolder.addInput(terrain, "detail_strength", { label: "detail strength", min: 0, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        addConfigDescriptionList({ folder: terrainFolder, expanded: false, items: MORPH_ENV_TERRAIN_INFO });
 
         const terrainMaterialFolder = environmentFolder.addFolder({ title: "Terrain material", expanded: false });
         const terrainMaterial = this.config.environment.material;
+        let syncTerrainAlphaBindings = () => {};
         addConfigResetButton({
             folder: terrainMaterialFolder,
             target: terrainMaterial as unknown as Record<string, any>,
@@ -2021,10 +2267,13 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                     theme: terrainMaterial.theme,
                 };
             },
-            onReset: () => this._applyEnvironmentConfig(),
+            onReset: () => {
+                this._applyEnvironmentConfig();
+                syncTerrainAlphaBindings();
+            },
             tooltip: "Reset terrain material tuning",
         });
-        terrainMaterialFolder.addInput(terrainMaterial, "theme", {
+        const terrainThemeBinding = terrainMaterialFolder.addInput(terrainMaterial, "theme", {
             label: "theme",
             options: allThemeOptions,
         }).on("change", () => {
@@ -2035,25 +2284,105 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         });
         terrainMaterialFolder.addInput(terrainMaterial, "debug_view", {
             label: "material view",
-            options: { Final: "final", "Blend weights (G/T/R)": "weights", "Ground only": "ground", "Transition only": "transition", "Rock only": "rock" },
+            options: { Final: "final", "Blend weights (G/T/R)": "weights", "Ground only": "ground", "Transition only": "transition", "Rock only": "rock", "Alpha mask": "alpha" },
         }).on("change", () => this._applyEnvironmentConfig());
-        terrainMaterialFolder.addInput(terrainMaterial, "texture_scale", { label: "global texture scale", min: 0.05, max: 20, step: 0.05 }).on("change", () => this._applyEnvironmentConfig());
+        const terrainTextureScaleBinding = terrainMaterialFolder.addInput(terrainMaterial, "texture_scale", { label: "global texture scale", min: 0.05, max: 20, step: 0.05 }).on("change", () => this._applyEnvironmentConfig());
         terrainMaterialFolder.addInput(terrainMaterial, "patch_size", { label: "material patch, m", min: 0.1, max: 100, step: 0.1 }).on("change", () => this._applyEnvironmentConfig());
         terrainMaterialFolder.addInput(terrainMaterial, "transition_strength", { label: "transition coverage", min: 0, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         terrainMaterialFolder.addInput(terrainMaterial, "rock_coverage", { label: "rock coverage", min: 0, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         terrainMaterialFolder.addInput(terrainMaterial, "slope_influence", { label: "slope influence", min: 0, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         terrainMaterialFolder.addInput(terrainMaterial, "normal_strength", { label: "normal strength", min: 0, max: 2, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         terrainMaterialFolder.addInput(terrainMaterial, "roughness_floor", { label: "roughness floor", min: 0.5, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        const materialAlphaFolder = terrainMaterialFolder.addFolder({ title: "Terrain alpha", expanded: false });
+        addConfigEnableToggle({
+            folder: materialAlphaFolder,
+            getEnabled: () => terrainMaterial.alpha_enabled === true,
+            setEnabled: (enabled) => {
+                terrainMaterial.alpha_enabled = enabled;
+                this._applyEnvironmentConfig();
+                syncTerrainAlphaBindings();
+            },
+            tooltip: "Terrain material alpha mask",
+        });
+        addConfigResetButton({
+            folder: materialAlphaFolder,
+            target: terrainMaterial as unknown as Record<string, any>,
+            getDefaults: () => {
+                const defaults = createMorphMeshEnvironmentConfig().material;
+                return {
+                    alpha_enabled: defaults.alpha_enabled,
+                    alpha_mode: defaults.alpha_mode,
+                    alpha_source: defaults.alpha_source,
+                    alpha_invert: defaults.alpha_invert,
+                    alpha_strength: defaults.alpha_strength,
+                    alpha_cutoff: defaults.alpha_cutoff,
+                    alpha_softness: defaults.alpha_softness,
+                    alpha_height_min_m: defaults.alpha_height_min_m,
+                    alpha_height_max_m: defaults.alpha_height_max_m,
+                    opacity_composite: defaults.opacity_composite,
+                };
+            },
+            onReset: () => {
+                this._applyEnvironmentConfig();
+                syncTerrainAlphaBindings();
+            },
+            tooltip: "Reset terrain alpha mask",
+        });
+        const alphaEnabledBinding = materialAlphaFolder.addInput(terrainMaterial, "alpha_enabled", { label: "enable alpha mask" }).on("change", () => this._applyEnvironmentConfig());
+        const alphaModeBinding = materialAlphaFolder.addInput(terrainMaterial, "alpha_mode", { label: "alpha mode", options: { Masked: "masked", "Soft preview": "soft" } }).on("change", () => this._applyEnvironmentConfig());
+        const alphaSourceBinding = materialAlphaFolder.addInput(terrainMaterial, "alpha_source", { label: "alpha source", options: { Height: "height", Ground: "ground", Transition: "transition", Rock: "rock" } }).on("change", () => this._applyEnvironmentConfig());
+        const alphaInvertBinding = materialAlphaFolder.addInput(terrainMaterial, "alpha_invert", { label: "invert alpha" }).on("change", () => this._applyEnvironmentConfig());
+        const alphaStrengthBinding = materialAlphaFolder.addInput(terrainMaterial, "alpha_strength", { label: "alpha strength", min: 0, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        const alphaCutoffBinding = materialAlphaFolder.addInput(terrainMaterial, "alpha_cutoff", { label: "alpha cutoff", min: 0, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        const alphaSoftnessBinding = materialAlphaFolder.addInput(terrainMaterial, "alpha_softness", { label: "alpha softness", min: 0.001, max: 0.5, step: 0.001 }).on("change", () => this._applyEnvironmentConfig());
+        const alphaHeightMinBinding = materialAlphaFolder.addInput(terrainMaterial, "alpha_height_min_m", { label: "height min, m", min: -2, max: 2, step: 0.005 }).on("change", () => this._applyEnvironmentConfig());
+        const alphaHeightMaxBinding = materialAlphaFolder.addInput(terrainMaterial, "alpha_height_max_m", { label: "height max, m", min: -2, max: 2, step: 0.005 }).on("change", () => this._applyEnvironmentConfig());
+        const opacityCompositeBinding = materialAlphaFolder.addInput(terrainMaterial, "opacity_composite", { label: "opacity overlap", options: { "Smooth blend": "blend", "Depth-safe dither": "dither" } }).on("change", () => this._applyEnvironmentConfig());
+        syncTerrainAlphaBindings = () => {
+            const alphaEnabled = terrainMaterial.alpha_enabled === true;
+            alphaModeBinding.disabled = !alphaEnabled;
+            alphaSourceBinding.disabled = !alphaEnabled;
+            alphaInvertBinding.disabled = !alphaEnabled;
+            alphaStrengthBinding.disabled = !alphaEnabled;
+            alphaCutoffBinding.disabled = !alphaEnabled;
+            alphaSoftnessBinding.disabled = !alphaEnabled || terrainMaterial.alpha_mode !== "soft";
+            const heightDisabled = !alphaEnabled || terrainMaterial.alpha_source !== "height";
+            alphaHeightMinBinding.disabled = heightDisabled;
+            alphaHeightMaxBinding.disabled = heightDisabled;
+        };
+        alphaEnabledBinding.on("change", syncTerrainAlphaBindings);
+        alphaModeBinding.on("change", syncTerrainAlphaBindings);
+        alphaSourceBinding.on("change", syncTerrainAlphaBindings);
+        syncTerrainAlphaBindings();
+        addConfigDescriptionList({ folder: materialAlphaFolder, expanded: false, items: MORPH_ENV_MATERIAL_ALPHA_INFO });
         const materialAdvancedFolder = terrainMaterialFolder.addFolder({ title: "Advanced blend", expanded: false });
+        addConfigResetButton({
+            folder: materialAdvancedFolder,
+            target: terrainMaterial as unknown as Record<string, any>,
+            getDefaults: () => {
+                const defaults = createMorphMeshEnvironmentConfig().material;
+                return {
+                    ground_tile: defaults.ground_tile,
+                    transition_tile: defaults.transition_tile,
+                    rock_tile: defaults.rock_tile,
+                    slope_start: defaults.slope_start,
+                    slope_end: defaults.slope_end,
+                };
+            },
+            onReset: () => this._applyEnvironmentConfig(),
+            tooltip: "Reset advanced terrain blend",
+        });
         materialAdvancedFolder.addInput(terrainMaterial, "ground_tile", { label: "ground ratio, m", min: 0.02, max: 20, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         materialAdvancedFolder.addInput(terrainMaterial, "transition_tile", { label: "transition ratio, m", min: 0.02, max: 20, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         materialAdvancedFolder.addInput(terrainMaterial, "rock_tile", { label: "rock ratio, m", min: 0.02, max: 20, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         materialAdvancedFolder.addInput(terrainMaterial, "slope_start", { label: "slope start", min: 0, max: 1, step: 0.005 }).on("change", () => this._applyEnvironmentConfig());
         materialAdvancedFolder.addInput(terrainMaterial, "slope_end", { label: "slope end", min: 0, max: 1, step: 0.005 }).on("change", () => this._applyEnvironmentConfig());
+        addConfigDescriptionList({ folder: materialAdvancedFolder, expanded: false, items: MORPH_ENV_MATERIAL_ADVANCED_INFO });
         this._terrainTexturePreview = addMorphMeshTerrainTexturePreview(
             terrainMaterialFolder,
             () => this.config.environment.material.theme,
         );
+        addConfigDescriptionList({ folder: terrainMaterialFolder, expanded: false, items: MORPH_ENV_MATERIAL_INFO });
 
         const scatter = this.config.environment.scatter;
         const scatterFolder = environmentFolder.addFolder({ title: "Surface objects (LOD)", expanded: false });
@@ -2072,9 +2401,9 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             key: "debug_enabled",
             tooltip: "Surface object Near / Mid / Preload chunk overlay",
             legend: [
-                { id: "scatter_near", label: "Near", description: "Full density and crossed cards", color: "#48ff7a", shape: "area" },
-                { id: "scatter_mid", label: "Mid", description: "Reduced density and simple cards", color: "#ffcf4a", shape: "area" },
-                { id: "scatter_preload", label: "Preload", description: "Prepared invisible guard ring", color: "#9a72ff", shape: "area" },
+                { id: "scatter_near", label: "Near", description: "Full-quality geometry; stable object identities", color: "#48ff7a", shape: "area" },
+                { id: "scatter_mid", label: "Mid", description: "Simplified geometry; same objects and transforms", color: "#ffcf4a", shape: "area" },
+                { id: "scatter_preload", label: "Purple spawn", description: "Visible Low LOD growth from scale 0 to 1", color: "#9a72ff", shape: "area" },
             ],
             onChange: () => this._applyEnvironmentConfig(),
         });
@@ -2085,16 +2414,29 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             onReset: () => this._applyEnvironmentConfig(),
             tooltip: "Reset rocks, shrubs and ground-cover distribution",
         });
-        scatterFolder.addInput(scatter, "enabled", { label: "enable surface objects" }).on("change", () => this._applyEnvironmentConfig());
+        const scatterEnabledBinding = scatterFolder.addInput(scatter, "enabled", { label: "enable surface objects" }).on("change", () => this._applyEnvironmentConfig());
         scatterFolder.addInput(scatter, "seed", { label: "seed", min: 1, max: 999999, step: 1 }).on("change", () => this._applyEnvironmentConfig());
-        scatterFolder.addInput(scatter, "rocks", { label: "rocks" }).on("change", () => this._applyEnvironmentConfig());
-        scatterFolder.addInput(scatter, "scrub", { label: "desert shrubs" }).on("change", () => this._applyEnvironmentConfig());
-        scatterFolder.addInput(scatter, "ground_cover", { label: "temperate ground cover" }).on("change", () => this._applyEnvironmentConfig());
+        const scatterRocksBinding = scatterFolder.addInput(scatter, "rocks", { label: "rocks" }).on("change", () => this._applyEnvironmentConfig());
+        const scatterScrubBinding = scatterFolder.addInput(scatter, "scrub", { label: "desert shrubs" }).on("change", () => this._applyEnvironmentConfig());
+        const scatterGroundCoverBinding = scatterFolder.addInput(scatter, "ground_cover", { label: "temperate ground cover" }).on("change", () => this._applyEnvironmentConfig());
+        const scatterGroundMaskFolder = scatterFolder.addFolder({ title: "Ground Height Mask", expanded: false });
+        const scatterGroundMaskBinding = scatterGroundMaskFolder.addInput(scatter, "ground_mask_mode", {
+            label: "mode",
+            options: { Off: "off", Height: "replace" },
+        }).on("change", () => this._applyEnvironmentConfig());
+        scatterGroundMaskFolder.addMonitor(this._environmentScatter.runtime, "ground_mask_source", { label: "source", readonly: true });
+        addConfigDescriptionList({ folder: scatterGroundMaskFolder, expanded: false, items: MORPH_ENV_SCATTER_GROUND_MASK_INFO });
+        addConfigResetButton({
+            folder: scatterGroundMaskFolder,
+            target: scatter as unknown as Record<string, any>,
+            getDefaults: () => ({ ground_mask_mode: createMorphMeshEnvironmentConfig().scatter.ground_mask_mode }),
+            onReset: () => this._applyEnvironmentConfig(),
+            tooltip: "Reset Surface object Ground Height Mask",
+        });
         scatterFolder.addInput(scatter, "near_chunks", { label: "near radius chunks", min: 1, max: 31, step: 1 }).on("change", () => this._applyEnvironmentConfig());
         scatterFolder.addInput(scatter, "mid_chunks", { label: "mid radius chunks", min: 1, max: 31, step: 1 }).on("change", () => this._applyEnvironmentConfig());
-        scatterFolder.addInput(scatter, "preload_chunks", { label: "preload guard chunks", min: 0, max: 4, step: 1 }).on("change", () => this._applyEnvironmentConfig());
+        scatterFolder.addInput(scatter, "preload_chunks", { label: "Purple spawn chunks", min: 1, max: 4, step: 1 }).on("change", () => this._applyEnvironmentConfig());
         scatterFolder.addInput(scatter, "fade_seconds", { label: "LOD fade seconds", min: 0.05, max: 5, step: 0.05 }).on("change", () => this._applyEnvironmentConfig());
-        scatterFolder.addInput(scatter, "mid_density", { label: "mid density", min: 0, max: 1, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         scatterFolder.addInput(scatter, "rock_per_chunk", { label: "rocks / chunk", min: 0, max: 32, step: 1 }).on("change", () => this._applyEnvironmentConfig());
         scatterFolder.addInput(scatter, "scrub_per_chunk", { label: "shrubs / chunk", min: 0, max: 256, step: 1 }).on("change", () => this._applyEnvironmentConfig());
         scatterFolder.addInput(scatter, "cover_per_chunk", { label: "cover / chunk", min: 0, max: 512, step: 1 }).on("change", () => this._applyEnvironmentConfig());
@@ -2103,12 +2445,46 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         scatterFolder.addInput(scatter, "scrub_size_m", { label: "shrub size, m", min: 0.01, max: 3, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         scatterFolder.addInput(scatter, "cover_size_m", { label: "ground cover size, m", min: 0.002, max: 1, step: 0.002 }).on("change", () => this._applyEnvironmentConfig());
         scatterFolder.addInput(scatter, "cast_shadows", { label: "cast shadows" }).on("change", () => this._applyEnvironmentConfig());
+        addConfigDescriptionList({ folder: scatterFolder, expanded: false, items: MORPH_ENV_SCATTER_INFO });
         const scatterRuntimeFolder = scatterFolder.addFolder({ title: "Runtime pool", expanded: false });
         scatterRuntimeFolder.addMonitor(this._environmentScatter.runtime, "near_chunks", { label: "Near chunks", readonly: true });
         scatterRuntimeFolder.addMonitor(this._environmentScatter.runtime, "mid_chunks", { label: "Mid chunks", readonly: true });
         scatterRuntimeFolder.addMonitor(this._environmentScatter.runtime, "preload_chunks", { label: "Preload chunks", readonly: true });
         scatterRuntimeFolder.addMonitor(this._environmentScatter.runtime, "instances", { label: "instances", readonly: true });
+        scatterRuntimeFolder.addMonitor(this._environmentScatter.runtime, "visible_instances", { label: "visible instances", readonly: true });
         scatterRuntimeFolder.addMonitor(this._environmentScatter.runtime, "transitions", { label: "fading chunks", readonly: true });
+
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphEnabled, [folderWaver], morphEnabledBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphDisplay, [folderWaver], displayBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphMaterial, [folderWaver], surfaceMaterialBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphSurface, [folderWaver], surfaceMaterialBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphOpacity, [folderWaver], morphOpacityBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphLegacyColor, [folderWaver, materialFolder], legacyColorBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphLegacyRoughness, [folderWaver, materialFolder], legacyRoughnessBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphLegacyMetalness, [folderWaver, materialFolder], legacyMetalnessBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphEnvironment, [folderWaver, environmentFolder], environmentEnabledBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphTheme, [folderWaver, environmentFolder, terrainMaterialFolder], terrainThemeBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphTextureScale, [folderWaver, environmentFolder, terrainMaterialFolder], terrainTextureScaleBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphTerrainEnabled, [folderWaver, environmentFolder, terrainFolder], terrainEnabledBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphHeightLayout, [folderWaver, environmentFolder], terrainFolder);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphTerrainBlend, [folderWaver, environmentFolder, terrainFolder], terrainBlendBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaEnabled, [folderWaver, environmentFolder, terrainMaterialFolder, materialAlphaFolder], alphaEnabledBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaMode, [folderWaver, environmentFolder, terrainMaterialFolder, materialAlphaFolder], alphaModeBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaSource, [folderWaver, environmentFolder, terrainMaterialFolder, materialAlphaFolder], alphaSourceBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaInvert, [folderWaver, environmentFolder, terrainMaterialFolder, materialAlphaFolder], alphaInvertBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaStrength, [folderWaver, environmentFolder, terrainMaterialFolder, materialAlphaFolder], alphaStrengthBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaCutoff, [folderWaver, environmentFolder, terrainMaterialFolder, materialAlphaFolder], alphaCutoffBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaSoftness, [folderWaver, environmentFolder, terrainMaterialFolder, materialAlphaFolder], alphaSoftnessBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaHeightMin, [folderWaver, environmentFolder, terrainMaterialFolder, materialAlphaFolder], alphaHeightMinBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaHeightMax, [folderWaver, environmentFolder, terrainMaterialFolder, materialAlphaFolder], alphaHeightMaxBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphOpacityComposite, [folderWaver, environmentFolder, terrainMaterialFolder, materialAlphaFolder], opacityCompositeBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterEnabled, [folderWaver, environmentFolder, scatterFolder], scatterEnabledBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterRocks, [folderWaver, environmentFolder, scatterFolder], scatterRocksBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterScrub, [folderWaver, environmentFolder, scatterFolder], scatterScrubBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterGroundCover, [folderWaver, environmentFolder, scatterFolder], scatterGroundCoverBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterGroundMask, [folderWaver, environmentFolder, scatterFolder, scatterGroundMaskFolder], scatterGroundMaskBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterObjectScale, [folderWaver, environmentFolder, scaleFolder], objectScaleBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterDebug, [folderWaver, environmentFolder, scatterFolder], scatterFolder);
 
         const wind = this.config.environment.wind;
         const windFolder = environmentFolder.addFolder({ title: "Wind sync", expanded: false });
@@ -2136,6 +2512,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         windFolder.addInput(wind, "strength", { label: "grass strength", min: 0, max: 2, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         windFolder.addInput(wind, "wave_scale", { label: "grass wave", min: 0.02, max: 8, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         windFolder.addInput(wind, "cloud_speed_scale", { label: "cloud speed x", min: 0, max: 4, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
+        addConfigDescriptionList({ folder: windFolder, expanded: false, items: MORPH_ENV_WIND_INFO });
 
         const sun = this.config.environment.sun;
         const sunFolder = this._environmentSunGuiFolder = environmentFolder.addFolder({ title: "Sun", expanded: false });
@@ -2167,6 +2544,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         sunFolder.addInput(sun, "color", { label: "color" }).on("change", () => this._applyEnvironmentConfig());
         sunFolder.addInput(sun, "intensity", { label: "intensity", min: 0, max: 8, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         sunFolder.addInput(sun, "distance", { label: "distance", min: 10, max: 1000, step: 1 }).on("change", () => this._applyEnvironmentConfig());
+        addConfigDescriptionList({ folder: sunFolder, expanded: false, items: MORPH_ENV_SUN_INFO });
 
         const shadowFolder = sunFolder.addFolder({ title: "Shadows", expanded: false });
         const shadows = sun.shadows;
@@ -2184,6 +2562,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         shadowFolder.addInput(shadows, "far", { label: "far", min: 10, max: 2000, step: 1 }).on("change", () => this._applyEnvironmentConfig());
         shadowFolder.addInput(shadows, "bias", { label: "bias", min: -0.02, max: 0.02, step: 0.0001 }).on("change", () => this._applyEnvironmentConfig());
         shadowFolder.addInput(shadows, "normal_bias", { label: "normal bias", min: 0, max: 2, step: 0.001 }).on("change", () => this._applyEnvironmentConfig());
+        addConfigDescriptionList({ folder: shadowFolder, expanded: false, items: MORPH_ENV_SHADOW_INFO });
 
         const worldFieldFolder = folderWaver.addFolder({
             title: "World field motion",
@@ -2202,14 +2581,17 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             tooltip: "Reset MorphMesh world motion",
         });
         worldFieldFolder.addInput(this.config.shaderMat, 'dTime', { step: 0.001, min: -1, max: 100, }).on('change', updateWorldRuntime);
-        worldFieldFolder.addInput(this.config.shaderMat, 'amplitude', { label: 'amplitude', min: 0, max: 3 }).on('change', updateWorldRuntime);
-        worldFieldFolder.addInput(this.config.shaderMat, 'frequency', { label: 'frequency', min: 0, max: 0.5 }).on('change', updateWorldRuntime);
-        worldFieldFolder.addInput(this.config.shaderMat, 'speed', { label: 'speed', min: 0, max: 2 }).on('change', updateWorldRuntime);
+        const baseAmplitudeBinding = worldFieldFolder.addInput(this.config.shaderMat, 'amplitude', { label: 'amplitude', min: 0, max: 3 }).on('change', updateWorldRuntime);
+        const baseFrequencyBinding = worldFieldFolder.addInput(this.config.shaderMat, 'frequency', { label: 'frequency', min: 0, max: 0.5 }).on('change', updateWorldRuntime);
+        const baseSpeedBinding = worldFieldFolder.addInput(this.config.shaderMat, 'speed', { label: 'speed', min: 0, max: 2 }).on('change', updateWorldRuntime);
         addConfigDescriptionList({
             folder: worldFieldFolder,
             expanded: false,
             items: MORPH_MESH_WORLD_FIELD_INFO,
         });
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphBaseAmplitude, [folderWaver, worldFieldFolder], baseAmplitudeBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphBaseFrequency, [folderWaver, worldFieldFolder], baseFrequencyBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphBaseSpeed, [folderWaver, worldFieldFolder], baseSpeedBinding);
 
         // Shader detail был legacy-интерфейсом неиспользуемых/dead веток.
         // Поля остаются в config для совместимости старых save, но из GUI скрыты.

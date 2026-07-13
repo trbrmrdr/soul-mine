@@ -269,6 +269,8 @@ export class BaseApp {
 
     dispose() {
         this.enableRender = false;
+        this._runtimeTools?.dispose();
+        this._runtimeTools = null;
         this.flushPendingCameraSave();
         if (this._usesRendererAnimationLoop) {
             const rendererAny = this.renderer as any;
@@ -972,6 +974,12 @@ export class BaseApp {
             title: "Tools",
             expanded: false,
             fullscreenTarget: this.div_click,
+            getRendererStats: () => ({
+                calls: Number(this.webGLRenderer?.info?.render?.calls) || 0,
+                triangles: Number(this.webGLRenderer?.info?.render?.triangles) || 0,
+                textures: Number(this.webGLRenderer?.info?.memory?.textures) || 0,
+                geometries: Number(this.webGLRenderer?.info?.memory?.geometries) || 0,
+            }),
         });
     }
 

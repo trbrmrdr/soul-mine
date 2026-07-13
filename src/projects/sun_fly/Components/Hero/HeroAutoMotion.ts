@@ -14,6 +14,11 @@ import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding,
 import { HERO_DEBUG_COLORS } from "./HeroDebugColors";
 import { HERO_AUTO_MOTION_DEBUG_LEGEND } from "./HeroDebugGuiMeta";
 import { HeroMotionConfig, HeroMotionDebugVector } from "./HeroMotionTypes";
+import {
+    registerSunFlyQuickControlTarget,
+    SUNFLY_QUICK_CONTROL_TARGETS,
+    type SunFlyQuickControlTargetId,
+} from "../QuickControls/SunFlyQuickControlNavigation";
 
 type HeroAutoMotionInterval = {
     min: number;
@@ -68,6 +73,17 @@ export type HeroAutoMotionConfig = {
     sequence: HeroAutoMotionSequenceConfig;
 };
 
+export type HeroAutoMotionQuickPatch = Partial<{
+    enabled: boolean;
+    forward: boolean;
+    sequence: boolean;
+    vertical: boolean;
+    jump: boolean;
+    doubleJump: boolean;
+    dive: boolean;
+    horizontal: boolean;
+}>;
+
 export type HeroAutoMotionFrame = {
     active: boolean;
     inputDir: Vector3;
@@ -101,6 +117,7 @@ type HeroAutoMotionSequenceFrame = {
 };
 
 export class HeroAutoMotion {
+    private readonly _quickControlTargetDisposers: Array<() => void> = [];
     conf: HeroAutoMotionConfig = this._createDefaultConfig();
 
     private readonly _autoInputDir = new Vector3();
@@ -194,7 +211,7 @@ export class HeroAutoMotion {
             this.refresh(true);
         };
 
-        folder.addInput(this.conf, "enabled", { label: "enabled" }).on("change", onChange);
+        const enabledBinding = folder.addInput(this.conf, "enabled", { label: "enabled" }).on("change", onChange);
         addConfigEnableBinding({
             folder,
             model: this.conf as unknown as Record<string, any>,
@@ -272,7 +289,7 @@ export class HeroAutoMotion {
             title: "Forward",
             expanded: true,
         });
-        forwardFolder.addInput(this.conf.forward, "enabled", { label: "enabled" }).on("change", onChange);
+        const forwardBinding = forwardFolder.addInput(this.conf.forward, "enabled", { label: "enabled" }).on("change", onChange);
         addConfigEnableBinding({
             folder: forwardFolder,
             model: this.conf.forward as unknown as Record<string, any>,
@@ -339,7 +356,7 @@ export class HeroAutoMotion {
             title: "Sequence",
             expanded: false,
         });
-        sequenceFolder.addInput(this.conf.sequence, "enabled", { label: "enabled" }).on("change", onChange);
+        const sequenceBinding = sequenceFolder.addInput(this.conf.sequence, "enabled", { label: "enabled" }).on("change", onChange);
         addConfigEnableBinding({
             folder: sequenceFolder,
             model: this.conf.sequence as unknown as Record<string, any>,
@@ -392,7 +409,7 @@ export class HeroAutoMotion {
             title: "Vertical",
             expanded: true,
         });
-        sequenceVerticalFolder.addInput(vertical, "enabled", { label: "enabled" }).on("change", onChange);
+        const verticalBinding = sequenceVerticalFolder.addInput(vertical, "enabled", { label: "enabled" }).on("change", onChange);
         addConfigEnableBinding({
             folder: sequenceVerticalFolder,
             model: vertical as unknown as Record<string, any>,
@@ -400,7 +417,7 @@ export class HeroAutoMotion {
             onChange,
             tooltip: "Auto Motion Vertical",
         });
-        sequenceVerticalFolder.addInput(vertical, "jump_enabled", { label: "jump" }).on("change", onChange);
+        const jumpBinding = sequenceVerticalFolder.addInput(vertical, "jump_enabled", { label: "jump" }).on("change", onChange);
         (sequenceVerticalFolder as any).addInput(vertical, "jump_hold", {
             label: "jump_hold",
             min: 0,
@@ -408,9 +425,9 @@ export class HeroAutoMotion {
             step: 0.01,
         }).on("change", onChange);
         sequenceVerticalFolder.addInput(vertical, "jump_power", { label: "jump_power", min: 0, max: 1, step: 0.01 }).on("change", onChange);
-        sequenceVerticalFolder.addInput(vertical, "double_jump_enabled", { label: "double" }).on("change", onChange);
+        const doubleJumpBinding = sequenceVerticalFolder.addInput(vertical, "double_jump_enabled", { label: "double" }).on("change", onChange);
         sequenceVerticalFolder.addInput(vertical, "double_jump_t", { label: "double_t", min: 0, max: 30, step: 0.01 }).on("change", onChange);
-        sequenceVerticalFolder.addInput(vertical, "dive_enabled", { label: "dive" }).on("change", onChange);
+        const diveBinding = sequenceVerticalFolder.addInput(vertical, "dive_enabled", { label: "dive" }).on("change", onChange);
         (sequenceVerticalFolder as any).addInput(vertical, "dive_hold", {
             label: "dive_hold",
             min: 0,
@@ -471,7 +488,7 @@ export class HeroAutoMotion {
             title: "Horizontal",
             expanded: true,
         });
-        sequenceHorizontalFolder.addInput(horizontal, "enabled", { label: "enabled" }).on("change", onChange);
+        const horizontalBinding = sequenceHorizontalFolder.addInput(horizontal, "enabled", { label: "enabled" }).on("change", onChange);
         addConfigEnableBinding({
             folder: sequenceHorizontalFolder,
             model: horizontal as unknown as Record<string, any>,
@@ -534,6 +551,31 @@ export class HeroAutoMotion {
             tooltip: "Reset Auto Motion Horizontal",
             onReset: onChange,
         });
+
+        this.disposeQuickControlTargets();
+        const registerTarget = (
+            id: SunFlyQuickControlTargetId,
+            ancestors: FolderApi[],
+            target: { element: HTMLElement },
+        ) => {
+            this._quickControlTargetDisposers.push(registerSunFlyQuickControlTarget(id, {
+                root: options.gui as unknown as FolderApi,
+                ancestors,
+                target,
+            }));
+        };
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.autoMotionEnabled, [rootFolder, folder], enabledBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.autoMotionForward, [rootFolder, folder, forwardFolder], forwardBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.autoMotionSequence, [rootFolder, folder, sequenceFolder], sequenceBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.autoMotionVertical, [rootFolder, folder, sequenceFolder, sequenceVerticalFolder], verticalBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.autoMotionJump, [rootFolder, folder, sequenceFolder, sequenceVerticalFolder], jumpBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.autoMotionDoubleJump, [rootFolder, folder, sequenceFolder, sequenceVerticalFolder], doubleJumpBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.autoMotionDive, [rootFolder, folder, sequenceFolder, sequenceVerticalFolder], diveBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.autoMotionHorizontal, [rootFolder, folder, sequenceFolder, sequenceHorizontalFolder], horizontalBinding);
+    }
+
+    disposeQuickControlTargets() {
+        this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
     }
 
     update({ delta, manualInputDir, manualHasShift, heroMotionConfig, heightAboveSurface = Infinity }: HeroAutoMotionUpdateArgs) {
@@ -598,6 +640,18 @@ export class HeroAutoMotion {
         if (save) {
             options.Set("hero_auto_motion", this.conf);
         }
+    }
+
+    applyQuickPatch(patch: HeroAutoMotionQuickPatch) {
+        if (patch.enabled != null) this.conf.enabled = patch.enabled;
+        if (patch.forward != null) this.conf.forward.enabled = patch.forward;
+        if (patch.sequence != null) this.conf.sequence.enabled = patch.sequence;
+        if (patch.vertical != null) this.conf.sequence.vertical.enabled = patch.vertical;
+        if (patch.jump != null) this.conf.sequence.vertical.jump_enabled = patch.jump;
+        if (patch.doubleJump != null) this.conf.sequence.vertical.double_jump_enabled = patch.doubleJump;
+        if (patch.dive != null) this.conf.sequence.vertical.dive_enabled = patch.dive;
+        if (patch.horizontal != null) this.conf.sequence.horizontal.enabled = patch.horizontal;
+        this.refresh(true);
     }
 
     loadConfigFromOptions() {

@@ -17,6 +17,7 @@ uniform float uTrailLength;
 uniform float uStreakWidth;
 uniform float uGlow;
 uniform float uMorphTrailWidth;
+uniform float uStarVisualMode;
 uniform float uWarpShare;
 uniform float uPathSegments;
 uniform vec3 uPathPoints[9];
@@ -165,6 +166,9 @@ void main() {
         0.6 * pixelRatio,
         mix(uSizeRange.x, uSizeRange.y, aStarData.x) * depthScale * uStreakWidth * pixelRatio
     );
+    float laserCollapse = step(0.5, uStarVisualMode)
+        * smoothstep(0.06, 0.74, uEffect * warpWeight);
+    coreRadius *= mix(1.0, 0.58, laserCollapse);
     float trailRadius = coreRadius
         * clamp(uMorphTrailWidth, 0.08, 1.5)
         * mix(1.0, 0.52, trailT);
@@ -189,6 +193,7 @@ void main() {
     vec2 screenNdc = screenPx / safeResolution * 2.0 - 1.0;
 
     float flicker = 0.68 + 0.32 * sin(uTime * aStarData.z + aStarData.w);
+    flicker = mix(flicker, 1.0, step(0.5, uStarVisualMode) * smoothstep(0.2, 0.82, uEffect));
     float twinkle = mix(1.0, flicker, clamp(uTwinkle, 0.0, 1.0));
     vec3 direction = normalize(uDirection + vec3(0.000001, 0.0, 0.0));
     vAcrossPx = position.y * extentPx;

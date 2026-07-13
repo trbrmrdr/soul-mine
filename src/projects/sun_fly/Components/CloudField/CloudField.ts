@@ -68,6 +68,10 @@ import {
     CLOUD_FIELD_STATE_PRESET_INFO,
 } from "./CloudFieldGuiMeta";
 import { CloudFieldMap, CloudFieldMapState, sampleCloudField2D } from "./CloudFieldMap";
+import {
+    registerSunFlyQuickControlTarget,
+    SUNFLY_QUICK_CONTROL_TARGETS,
+} from "../QuickControls/SunFlyQuickControlNavigation";
 
 const CONFIG_KEY = "cloud_field_config_v2";
 const _identityQuaternion = new Quaternion();
@@ -293,6 +297,7 @@ type CloudScreenRuntimeState = {
 };
 
 export class CloudField extends Group {
+    private readonly _disposeQuickControlTargets: Array<() => void> = [];
     static guiFolder: FolderApi | null = null;
 
     readonly worldField: WorldField;
@@ -544,14 +549,52 @@ export class CloudField extends Group {
     }
 
     applyGuiConfig() {
+        this._applyConfig(true, true);
+    }
+
+    applyQuickAppearancePatch(
+        patch: Partial<Pick<CloudFieldConfig, "screen_open_sky" | "coverage" | "height" | "altitude">>,
+        commit = true,
+    ) {
+        Object.assign(this.config, patch);
+        this._applyConfig(commit, commit);
+    }
+
+    setQuickSkyTimeMode(mode: "day" | "cycle" | "night") {
+        Object.assign(this.config, {
+            enabled: true,
+            screen_enabled: true,
+            screen_mode: "source_world",
+        } as Partial<CloudFieldConfig>);
+        Object.assign(this.config.sky, {
+            experimental_enabled: true,
+            enabled: true,
+            transition_mode: mode === "cycle" ? "timeline" : "manual",
+            day_night_mix: mode === "night" ? 1 : 0,
+            sun_enabled: true,
+        } as Partial<CloudFieldSkyConfig>);
+        Object.assign(this.config.sky_time, {
+            enabled: mode === "cycle",
+            play: mode === "cycle",
+        });
+        if (mode === "night") this.config.sky.night_background_enabled = true;
+        this._applyConfig(true, true);
+    }
+
+    setQuickSkyCycleSeconds(cycleSeconds: number, commit = true) {
+        this.config.sky_time.cycle_seconds = cycleSeconds;
+        this._applyConfig(commit, commit);
+    }
+
+    private _applyConfig(commit: boolean, refreshGui: boolean) {
         this._normalizeConfigInPlace();
-        this.saveConfig();
+        if (commit) options.Set(CONFIG_KEY, this.config);
         this._meshStateKey = "";
         this._clusterStateKey = "";
         if (!this.config.enabled) {
             this.releaseHeavyResources();
         }
-        (options.gui as any)?.refresh?.();
+        if (refreshGui) (options.gui as any)?.refresh?.();
     }
 
     private _trackWorldGuiItem(api: any) {
@@ -657,6 +700,15 @@ export class CloudField extends Group {
         cloudFolder.addInput(this.config, "enabled", { label: CLOUD_FIELD_GUI.enabled }).on("change", onChange);
         cloudFolder.addInput(this.config, "screen_enabled", { label: CLOUD_FIELD_GUI.screenPass }).on("change", onChange);
         cloudFolder.addInput(this.config, "screen_clouds_enabled", { label: "clouds" }).on("change", onChange);
+        this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
+        this._disposeQuickControlTargets.push(registerSunFlyQuickControlTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.cloudLayer,
+            {
+                root: options.gui as unknown as FolderApi,
+                ancestors: [folder],
+                target: cloudFolder,
+            },
+        ));
         cloudFolder.addInput(this.config, "screen_mode", {
             label: CLOUD_FIELD_GUI.mode,
             options: {
@@ -865,20 +917,41 @@ export class CloudField extends Group {
             tooltip: "Reset CloudField world appearance",
             onReset: refreshScreenGui,
         });
-        addWorldInput(appearanceFolder.addInput(this.config, "altitude", { label: "altitude", min: -20, max: 50, step: 0.01 }).on("change", onChange));
-        addWorldInput(appearanceFolder.addInput(this.config, "height", { label: "height", min: 0, max: 20, step: 0.01 }).on("change", onChange));
+        const altitudeInput = addWorldInput(appearanceFolder.addInput(this.config, "altitude", { label: "altitude", min: -20, max: 50, step: 0.01 }).on("change", onChange));
+        const heightInput = addWorldInput(appearanceFolder.addInput(this.config, "height", { label: "height", min: 0, max: 20, step: 0.01 }).on("change", onChange));
         addWorldInput(appearanceFolder.addInput(this.config, "screen_ground_clearance", { label: "terrain clearance", min: 0, max: 50, step: 0.01 }).on("change", onChange));
-        addWorldInput(appearanceFolder.addInput(this.config, "coverage", { label: "coverage", min: 0, max: 1, step: 0.001 }).on("change", onChange));
-        addWorldInput(appearanceFolder.addInput(this.config, "screen_open_sky", { label: "open_sky", min: 0, max: 1, step: 0.001 }).on("change", onChange));
+        const coverageInput = addWorldInput(appearanceFolder.addInput(this.config, "coverage", { label: "coverage", min: 0, max: 1, step: 0.001 }).on("change", onChange));
+        const openSkyInput = addWorldInput(appearanceFolder.addInput(this.config, "screen_open_sky", { label: "open_sky", min: 0, max: 1, step: 0.001 }).on("change", onChange));
         addWorldInput(appearanceFolder.addInput(this.config, "screen_opacity", { label: "opacity", min: 0, max: 3, step: 0.001 }).on("change", onChange));
         addWorldInput(appearanceFolder.addInput(this.config, "screen_wind", { label: "wind", min: 0, max: 3, step: 0.001 }).on("change", onChange));
         addWorldInput(appearanceFolder.addInput(this.config, "screen_wind_dir", { label: "wind_dir", min: -180, max: 180, step: 1 }).on("change", onChange));
         addWorldInput(appearanceFolder.addInput(this.config, "screen_exposure", { label: "exposure", min: 0.1, max: 3, step: 0.01 }).on("change", onChange));
+        const appearanceTargets = [
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudOpenSky, openSkyInput],
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudCoverage, coverageInput],
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudHeight, heightInput],
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudAltitude, altitudeInput],
+        ] as const;
+        appearanceTargets.forEach(([id, target]) => {
+            this._disposeQuickControlTargets.push(registerSunFlyQuickControlTarget(id, {
+                root: options.gui as unknown as FolderApi,
+                ancestors: [folder, appearanceFolder],
+                target,
+            }));
+        });
 
         const skyTimeFolder = this._skyTimeGuiFolder = cloudFolder.addFolder({
             title: "SkyTimeState (experimental)",
             expanded: false,
         });
+        this._disposeQuickControlTargets.push(registerSunFlyQuickControlTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.cloudSkyTimeMode,
+            {
+                root: options.gui as unknown as FolderApi,
+                ancestors: [folder, skyTimeFolder],
+                target: skyTimeFolder,
+            },
+        ));
         addConfigDescriptionList({
             folder: skyTimeFolder,
             expanded: false,
@@ -923,6 +996,7 @@ export class CloudField extends Group {
                 day_night_mix: 0,
                 sun_enabled: true,
             });
+            Object.assign(this.config.sky_time, { enabled: false, play: false });
             onSkyChange();
             (cloudFolder as any).refresh?.();
         });
@@ -939,6 +1013,7 @@ export class CloudField extends Group {
                 day_night_mix: 0.5,
                 sun_enabled: true,
             });
+            Object.assign(this.config.sky_time, { enabled: false, play: false });
             onSkyChange();
             (cloudFolder as any).refresh?.();
         });
@@ -968,6 +1043,7 @@ export class CloudField extends Group {
                 });
             }
             Object.assign(this.config.sky, nightPatch);
+            Object.assign(this.config.sky_time, { enabled: false, play: false });
             onSkyChange();
             (cloudFolder as any).refresh?.();
         });
@@ -976,19 +1052,44 @@ export class CloudField extends Group {
         }).on("change", onSkyChange));
         skyGuiItems.push(skyTimeFolder.addInput(this.config.sky_time, "play", {
             label: "play",
-        }).on("change", onSkyChange));
+        }).on("change", () => {
+            if (this.config.sky_time.play) {
+                Object.assign(this.config, {
+                    enabled: true,
+                    screen_enabled: true,
+                    screen_mode: "source_world",
+                } as Partial<CloudFieldConfig>);
+                Object.assign(this.config.sky, {
+                    experimental_enabled: true,
+                    enabled: true,
+                    transition_mode: "timeline",
+                } as Partial<CloudFieldSkyConfig>);
+                this.config.sky_time.enabled = true;
+            }
+            onSkyChange();
+            (cloudFolder as any).refresh?.();
+        }));
         skyGuiItems.push(skyTimeFolder.addInput(this.config.sky_time, "hour", {
             label: "hour",
             min: 0,
             max: 24,
             step: 0.01,
         }).on("change", onSkyChange));
-        skyGuiItems.push(skyTimeFolder.addInput(this.config.sky_time, "cycle_seconds", {
+        const cycleSecondsInput = skyTimeFolder.addInput(this.config.sky_time, "cycle_seconds", {
             label: "cycle sec",
             min: 10,
             max: 1200,
             step: 1,
-        }).on("change", onSkyChange));
+        }).on("change", onSkyChange);
+        skyGuiItems.push(cycleSecondsInput);
+        this._disposeQuickControlTargets.push(registerSunFlyQuickControlTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.cloudCycleSeconds,
+            {
+                root: options.gui as unknown as FolderApi,
+                ancestors: [folder, skyTimeFolder],
+                target: cycleSecondsInput,
+            },
+        ));
         addConfigSectionBlade({
             folder: skyTimeFolder,
             title: "Solar path",
@@ -1341,6 +1442,12 @@ export class CloudField extends Group {
             syncStateGui();
             (stateFolder as any).refresh?.();
         });
+        addConfigSectionBlade({
+            folder: stateFolder,
+            title: "Симуляция поля",
+            accent: CLOUD_FIELD_GUI.accent,
+            info: { items: CLOUD_FIELD_STATE_INFO },
+        });
         addWorldInput(stateFolder.addInput(this.config.state_field, "enabled", { label: "experimental" }).on("change", onStateChange));
         addConfigEnableBinding({
             folder: stateFolder,
@@ -1469,6 +1576,10 @@ export class CloudField extends Group {
         this._runtime.state_memory_kib = state.stateMemoryKiB ?? 0;
     }
 
+    getStateMapWorldSize() {
+        return Math.max(0, Number(this._runtime.state_world_size) || 0);
+    }
+
     releaseHeavyResources() {
         this.map.dispose();
         this._disposeMesh();
@@ -1583,6 +1694,7 @@ export class CloudField extends Group {
     }
 
     dispose() {
+        this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
         this.detachPreview();
         this.map.dispose();
         this._disposeMesh();

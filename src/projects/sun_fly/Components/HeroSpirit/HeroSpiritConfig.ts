@@ -1,7 +1,17 @@
+import {
+    cloneCurve,
+    CURVE_PRESETS,
+    curveFromUnknown,
+    type Curve4,
+    type CurvePresetName,
+} from "../../../../base/tweakpane/MotionCurve";
+
 export type HeroSpiritAmount = "4k" | "8k" | "16k" | "32k" | "65k" | "131k" | "252k" | "524k" | "1m" | "2m" | "4m";
 export type HeroSpiritMotionQuality = "best" | "high" | "medium" | "low";
 export type HeroSpiritEmitterMode = "point" | "surface";
 export type HeroSpiritBirdMaterialMode = "unchanged" | "spirit_dither";
+export type HeroSpiritVisualStyle = "custom" | "spirit" | "fire" | "ice";
+export type HeroSpiritInterval = { min: number; max: number };
 
 export type HeroSpiritAmountInfo = {
     width: number;
@@ -45,10 +55,27 @@ export type HeroSpiritConfig = {
         surface_anchors: number;
         surface_offset: number;
     };
+    generator: {
+        emission_rate: number;
+        spawn_delay: HeroSpiritInterval;
+        lifetime: HeroSpiritInterval;
+        start_ramp: number;
+    };
+    surface_flow: {
+        enabled: boolean;
+        debug: boolean;
+        duration: number;
+        follow: number;
+        tangent_wind: number;
+        lift: number;
+        curl_force: number;
+        start_size: number;
+        release_curve_preset: CurvePresetName;
+        release_curve: Curve4;
+    };
     simulator: {
         amount: HeroSpiritAmount;
         speed: number;
-        dieSpeed: number;
         radius: number;
         curlSize: number;
         attraction: number;
@@ -65,6 +92,8 @@ export type HeroSpiritConfig = {
         trail_seconds: number;
     };
     rendering: {
+        style: HeroSpiritVisualStyle;
+        emissive_intensity: number;
         shadowDarkness: number;
         useTriangleParticles: boolean;
         color1: string;
@@ -94,6 +123,20 @@ export type HeroSpiritConfig = {
     };
 };
 
+export type HeroSpiritQuickPatch = {
+    emission_rate?: number;
+    spawn_delay?: HeroSpiritInterval;
+    lifetime?: HeroSpiritInterval;
+    relative_wind?: number;
+    spread?: number;
+    particle_size?: number;
+    opacity?: number;
+    color1?: string;
+    color2?: string;
+    surface_flow_enabled?: boolean;
+    bird_material_mode?: HeroSpiritBirdMaterialMode;
+};
+
 const clampNumber = (value: unknown, fallback: number, min: number, max: number) => {
     const parsed = Number(value);
     return Number.isFinite(parsed) ? Math.max(min, Math.min(max, parsed)) : fallback;
@@ -105,6 +148,18 @@ const asRecord = (value: unknown): Record<string, any> => {
 
 const asColor = (value: unknown, fallback: string) => {
     return typeof value === "string" && value.length > 0 ? value : fallback;
+};
+
+const normalizeInterval = (
+    value: unknown,
+    fallback: HeroSpiritInterval,
+    min: number,
+    max: number,
+): HeroSpiritInterval => {
+    const source = asRecord(value);
+    const left = clampNumber(source.min, fallback.min, min, max);
+    const right = clampNumber(source.max, fallback.max, min, max);
+    return { min: Math.min(left, right), max: Math.max(left, right) };
 };
 
 export function createHeroSpiritConfig(): HeroSpiritConfig {
@@ -123,10 +178,29 @@ export function createHeroSpiritConfig(): HeroSpiritConfig {
             surface_anchors: 2048,
             surface_offset: 0.002,
         },
+        generator: {
+            emission_rate: 0.35,
+            spawn_delay: { min: 0.02, max: 0.28 },
+            lifetime: { min: 0.75, max: 1.6 },
+            start_ramp: 1.2,
+        },
+        // Режим opt-in: сохранённый дальний шлейф не меняется, пока пользователь
+        // явно не включит фазу движения частиц у поверхности.
+        surface_flow: {
+            enabled: false,
+            debug: false,
+            duration: 0.32,
+            follow: 0.78,
+            tangent_wind: 0.18,
+            lift: 0.018,
+            curl_force: 0.55,
+            start_size: 0.22,
+            release_curve_preset: "ease_in_out",
+            release_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
+        },
         simulator: {
             amount: "65k",
             speed: 1,
-            dieSpeed: 0.015,
             radius: HERO_SPIRIT_AMOUNT_MAP["65k"].radius,
             curlSize: 0.02,
             attraction: 0.18,
@@ -143,6 +217,8 @@ export function createHeroSpiritConfig(): HeroSpiritConfig {
             trail_seconds: 0.9,
         },
         rendering: {
+            style: "custom",
+            emissive_intensity: 1,
             shadowDarkness: 0.45,
             useTriangleParticles: false,
             color1: "#e7fbff",
@@ -177,6 +253,8 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
     const defaults = createHeroSpiritConfig();
     const source = asRecord(input);
     const emitter = asRecord(source.emitter);
+    const generator = asRecord(source.generator);
+    const surfaceFlow = asRecord(source.surface_flow);
     const simulator = asRecord(source.simulator);
     const rendering = asRecord(source.rendering);
     const birdMaterial = asRecord(source.bird_material);
@@ -194,10 +272,22 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
     const birdMaterialMode = birdMaterial.mode === "unchanged" || birdMaterial.mode === "spirit_dither"
         ? birdMaterial.mode as HeroSpiritBirdMaterialMode
         : defaults.bird_material.mode;
+    const visualStyle = rendering.style === "spirit"
+        || rendering.style === "fire"
+        || rendering.style === "ice"
+        || rendering.style === "custom"
+        ? rendering.style as HeroSpiritVisualStyle
+        : defaults.rendering.style;
+    const releaseCurvePreset = typeof surfaceFlow.release_curve_preset === "string"
+        && (surfaceFlow.release_curve_preset === "custom" || surfaceFlow.release_curve_preset in CURVE_PRESETS)
+        ? surfaceFlow.release_curve_preset as CurvePresetName
+        : defaults.surface_flow.release_curve_preset;
 
     return {
         enabled: source.enabled !== false,
-        flight_only: source.flight_only !== false,
+        // Spirit — полётный эффект. Legacy false больше не возвращает частицы
+        // на стоящую птицу, но поле сохраняется для совместимости storage.
+        flight_only: true,
         emitter: {
             mode: emitterMode,
             follow: emitter.follow !== false,
@@ -210,10 +300,27 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
             surface_anchors: Math.round(clampNumber(emitter.surface_anchors, defaults.emitter.surface_anchors, 256, 8192)),
             surface_offset: clampNumber(emitter.surface_offset, defaults.emitter.surface_offset, -0.05, 0.1),
         },
+        generator: {
+            emission_rate: clampNumber(generator.emission_rate, defaults.generator.emission_rate, 0.01, 3),
+            spawn_delay: normalizeInterval(generator.spawn_delay, defaults.generator.spawn_delay, 0, 2),
+            lifetime: normalizeInterval(generator.lifetime, defaults.generator.lifetime, 0.1, 5),
+            start_ramp: clampNumber(generator.start_ramp, defaults.generator.start_ramp, 0.05, 5),
+        },
+        surface_flow: {
+            enabled: surfaceFlow.enabled === true,
+            debug: surfaceFlow.debug === true,
+            duration: clampNumber(surfaceFlow.duration, defaults.surface_flow.duration, 0.02, 2),
+            follow: clampNumber(surfaceFlow.follow, defaults.surface_flow.follow, 0, 1),
+            tangent_wind: clampNumber(surfaceFlow.tangent_wind, defaults.surface_flow.tangent_wind, 0, 3),
+            lift: clampNumber(surfaceFlow.lift, defaults.surface_flow.lift, 0, 1),
+            curl_force: clampNumber(surfaceFlow.curl_force, defaults.surface_flow.curl_force, 0, 5),
+            start_size: clampNumber(surfaceFlow.start_size, defaults.surface_flow.start_size, 0.02, 1),
+            release_curve_preset: releaseCurvePreset,
+            release_curve: curveFromUnknown(surfaceFlow.release_curve, defaults.surface_flow.release_curve),
+        },
         simulator: {
             amount,
             speed: clampNumber(simulator.speed, defaults.simulator.speed, 0, 3),
-            dieSpeed: clampNumber(simulator.dieSpeed, defaults.simulator.dieSpeed, 0.0005, 0.05),
             radius: clampNumber(simulator.radius, HERO_SPIRIT_AMOUNT_MAP[amount].radius, 0.2, 3),
             curlSize: clampNumber(simulator.curlSize, defaults.simulator.curlSize, 0.001, 0.05),
             attraction: clampNumber(simulator.attraction, defaults.simulator.attraction, -2, 2),
@@ -230,6 +337,8 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
             trail_seconds: clampNumber(simulator.trail_seconds, defaults.simulator.trail_seconds, 0.1, 5),
         },
         rendering: {
+            style: visualStyle,
+            emissive_intensity: clampNumber(rendering.emissive_intensity, defaults.rendering.emissive_intensity, 0, 6),
             shadowDarkness: clampNumber(rendering.shadowDarkness, defaults.rendering.shadowDarkness, 0, 1),
             useTriangleParticles: rendering.useTriangleParticles === true,
             color1: asColor(rendering.color1, defaults.rendering.color1),

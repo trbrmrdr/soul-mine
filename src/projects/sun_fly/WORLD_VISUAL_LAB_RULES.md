@@ -16,6 +16,13 @@
 - GUI metadata: `src/projects/sun_fly/Components/WorldVisualLab/WorldVisualLabGuiMeta.ts`
 - Progress: `src/projects/sun_fly/WORLD_VISUAL_LAB_README.md`
 
+## Legacy-эффекты
+
+- старые `Particle` и нижний вариант `Particle 2` остаются независимыми runtime-компонентами, но их GUI живёт в `World Visual Lab / Legacy-эффекты`;
+- пользовательские названия: `Частицы (Legacy)` и `Нижние частицы (Legacy)`; старое имя `Particle bot` больше не используется;
+- перенос GUI не меняет config keys, shader math, update или сохранение этих эффектов;
+- новые визуальные слои не добавлять в legacy-группу: они принадлежат Config/GuiMeta архитектуре World Visual Lab.
+
 ## Производительность
 
 - Не пересоздавать geometry/material каждый кадр.
@@ -59,9 +66,21 @@
 - Цветовая реакция должна быть читаемой: базовая холодная палитра, теплая вспышка при `energy`.
 - Близость к герою и быстрая ионизация должны быть разными сигналами. Proximity только светлит/слегка увеличивает, speed-ionization разбрасывает/поднимает/нагревает цвет.
 - Размеры particle-layer должны иметь отдельные множители для base size, proximity size и ionized size.
-- Surface trees должны иметь две зоны: full-scale inner window и outer fade band.
-- Tree fade должен учитывать X/Z и диагональный полет, не только одну ось.
-- Tree `scale` и `root_y` должны применяться на каждом update, не только при следующем rebuild.
+- Production surface trees используют `TreeChunkLodRenderer` и реальные `WorldField.activeChunks`; отдельная tree chunk-сетка запрещена.
+- Canonical identity дерева строится из `(chunkX, chunkZ, slot, seed)`. Полёт не входит в layout key и не пересоздаёт retained records.
+- Tree `count` является единым steady-state бюджетом retained identities. Во время edge fade допускается краткий ограниченный overlap outgoing/incoming records; отдельные Near/Mid/Far counts в config и Quick Control не добавляются.
+- Tree зоны называются Near/Mid/Far/Preload. Радиусы считаются в клетках на одну сторону: `1/2/3 + preload 1` означают окна `3×3 / 5×5 / 7×7 / 9×9`. Near использует полную анимированную GLTF, Mid и Far временно используют статичную полную GLTF. Preload полностью невидим и готовит только retained identities/asset readiness; скрытые GLTF clones там не создаются. Старый объёмный cone proxy разрешён только как выключенный по умолчанию diagnostic toggle до появления художественных LOD assets.
+- При поздней готовности species GLTF модель прикрепляется к уже существующим entries и получает собственный asset fade; готовность одного вида не должна менять layout key, очищать records или перегенерировать весь лес.
+- Tree fade задаётся явными секундами `fade_in_s/fade_out_s/lod_crossfade_s` и curve `linear/smoothstep/smootherstep`. Визуальный scale вычисляется из этого progress, а не из frame-dependent hardcoded speed.
+- Near/Mid/Far Tree radius доступны до `40` клеток на сторону. После commit `WorldField.data window` автоматически только расширяется до outer window (максимум `97×97`, чтобы вместить Far 40 + Preload 8). Автоматически уменьшать общее окно запрещено: оно может быть нужно Grass/Morph/Cloud. Heavy rebuild коалесцируется и не выполняется на каждом промежуточном значении drag.
+- Большое Tree-окно не должно создавать `Group` для пустых клеток: ids пустых/отсечённых records кэшируются до выхода клетки из окна или layout reset. Единый `count` остаётся фактическим бюджетом деревьев независимо от радиуса.
+- Удаление чанка сначала переводит record в fade-out; только после затухания GLTF clones и proxy material освобождаются.
+- `clear_radius_ch` является отдельной чистой центральной зоной и не подменяет Near radius.
+- Tree density вычисляется только при создании chunk record. Debug-карта вызывает тот же sampler только с частотой `DebugMapDock.update_hz` и только при `density_debug`. Пользователь управляет этим флагом стандартной TwinPeek-кнопкой `D` в заголовке `Density Map` или связанным `Quick Control / DBG / Tree density`; отдельный checkbox-дубль запрещён.
+- Tree Ground Height Mask имеет режимы `Off / Height / Height × Density`. `Height` заменяет собственный `TreeDensityField`, Multiply перемножает оба значения. Фильтрация выполняется при создании retained record; движение окна не входит в layout key.
+- Старые `ch_size/fade_ch_size/spread` читаются только как legacy storage для совместимости, но не показываются в Tree GUI/Quick Control и не управляют production renderer. `Legacy window`, `compact` и `window scale` удалены из пользовательского интерфейса.
+- `lod_debug` не зависит от готовности GLTF: он показывает реальные Near/Mid/Far/Preload WorldField-чанки цветными ground-lines и candidate points в 3D, а также теми же цветами на общей DebugMapDock-карте. Яркость показывает текущий fade, серый candidate означает waiting asset. Пользователь управляет им только стандартной TwinPeek-кнопкой `D` в заголовке `Chunk LOD`; отдельный input-дубль запрещён.
+- Нижний `TRE` Quick Control меняет тот же `WorldVisualLab.trees` config через `SunFlyFeatureRegistry`; Ground mask, Count, Scale, LOD/fade и debug-переключатели ведут к точным canonical controls. Runtime-статистика чанков/ассетов/Fade в Quick Panel не показывается и остаётся в canonical Tree GUI/debug-карте.
 
 ## GUI
 

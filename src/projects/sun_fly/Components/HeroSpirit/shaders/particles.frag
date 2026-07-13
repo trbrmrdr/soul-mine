@@ -8,6 +8,7 @@
 uniform vec3 color1;
 uniform vec3 color2;
 uniform vec3 spiritBgColor;
+uniform float emissiveIntensity;
 uniform float shadowDarkness;
 uniform float opacity;
 varying float vLife;
@@ -24,6 +25,7 @@ void main() {
     outgoingLight *= mix(1.0, shadowMask, shadowDarkness);
     float deathFog = 1.0 - smoothstep(0.0, 0.12, vLife);
     outgoingLight = mix(outgoingLight, spiritBgColor, deathFog * 0.18);
+    outgoingLight *= emissiveIntensity;
     float fadeIn = smoothstep(0.0, 0.08, 1.0 - vLife);
     float fadeOut = smoothstep(0.0, 0.14, vLife);
     float alpha = opacity * fadeIn * fadeOut;

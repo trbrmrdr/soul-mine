@@ -17,21 +17,52 @@
   задаются в физических метрах. UV материала движутся вместе с world flow через
   отдельную непрерывную фазу. Дискретный offset окна height-map в них не
   используется, поэтому recycle чанка не создаёт скачка или шва.
+- Material pipeline и Height layout независимы. Допустимы четыре комбинации:
+  Legacy material или Environment PBR поверх Legacy height либо поверх
+  Hybrid/Layered Terrain. Выбор только PBR material не включает terrain,
+  scatter, wind и sun; полный стиль по-прежнему включается отдельным master
+  `Environment systems` или готовым preset.
+- `Quick Control / GEO` не смешивает display, material и height в одной строке:
+  `Display` выбирает Hidden/Wire/Solid, `Material` — Legacy/PBR, `Height layout`
+  — Legacy/Hybrid/Layered. Legacy color/roughness/metalness и активные параметры
+  базовой формы amplitude/frequency/flow используют тот же `shaderMat` и тот же
+  apply/save path, что canonical MorphMesh GUI.
 - Общий `Morph Mesh > opacity` управляет и legacy, и Environment PBR. Для
   прозрачного PBR depth-only маска отключается, иначе она визуально перекрывала
   небо и создавала впечатление, что alpha не применяется. Environment использует
   отдельный alpha-uniform и при editor fade ограничивает HDR radiance перед
   смешиванием: яркое солнце больше не превращает малую alpha в белую дымку на
-  чёрном SkyBox; CloudField продолжает композититься за поверхностью.
+  чёрном SkyBox; CloudField продолжает композититься за поверхностью. Режим
+  `Depth-safe dither` вместо smooth blend записывает глубину и не накапливает
+  opacity на перекрывающихся/двусторонних гранях; компромисс — мелкий ordered
+  screen-door паттерн. `Soft` при `alpha strength = 0` считается полностью
+  opaque: материал возвращается в opaque render pass и снова пишет Z-буфер.
+- `Terrain material > Terrain alpha` строит opt-in маску из фактической высоты
+  уже смещённого MorphMesh либо из нормализованных весов Ground/Transition/Rock.
+  Высота передаётся из существующего vertex displacement и не создаёт новую
+  CPU-карту, texture upload или дополнительный noise pass. `Masked`
+  вырезает fragment и сохраняет depth остальных участков; `Soft preview` включает
+  обычное alpha-смешивание и ожидаемо дороже. Grass Density в маске земли не
+  участвует. `material view = Alpha mask` показывает фактическую shader-маску.
+- При `Terrain alpha = on` и `source = Height` MorphMesh публикует тот же результат
+  как `WorldField Ground Height Mask`. Grass, Surface Objects и Trees могут читать
+  его без новой карты. Grass/Trees поддерживают `Height` и `Height × Density`,
+  Surface Objects — `Off / Height`. Общий Morph opacity в это поле намеренно не входит.
 - PBR-грунт не наследует legacy metalness. Как в локальном SeedThree terrain,
   `metalness = 0`, а `roughness floor` по умолчанию равен `0.88`; roughness-map
   добавляет вариацию, но не делает землю полированной.
 - `scatter.enabled` добавляет инстансированные камни, desert shrubs и temperate
   ground cover. Распределение детерминировано seed и chunk coordinates, фильтруется
-  по уклону и имеет отдельные near/mid/preload radius и density. Mid/preload
-  переиспользуют один заранее подготовленный chunk record; границы LOD проходят
-  через shrink + dither fade без пустого кадра. Растительные карточки используют
-  тот же Morph wind.
+  по уклону и создаётся один раз в полном количестве на chunk record. Purple,
+  Mid и Near сохраняют одни identity/transform: во внешней Purple-зоне Low LOD
+  уже рисуется и плавно растёт из scale 0, Mid использует упрощённую geometry,
+  Near — полную. Screen-space dither запрещён; стабильный rank из transform
+  разносит рост объектов без пульсации от камеры. Растительные карточки
+  используют тот же Morph wind.
+  Явные `rocks / shrubs / ground cover` больше не блокируются текущим biome:
+  biome preset выбирает стартовый набор, а ручной toggle всегда имеет силу.
+  `Ground Height Mask = Height` компактизирует стабильные candidates при создании
+  chunk record и перестраивает раскладку только при изменении height-data/mask.
 - `scale` калибрует окружение относительно птицы: по умолчанию одна единица мира
   равна 0.1 м (длина колибри). Опциональная 10-сантиметровая линейка отображается
   рядом с героем; общий object scale не меняет размер самого MorphMesh.
@@ -44,7 +75,7 @@
   состояние `renderer.shadowMap`. Поверхность и opt-in scatter подключены к теням;
   у scatter cast shadows имеет отдельный выключенный по умолчанию флаг.
 - Настройки сохраняются внутри `morphMesh_config.environment` со
-`schema_version: 3`. Конфиги Grass и CloudField не перезаписываются синхронизацией.
+`schema_version: 5`. Конфиги Grass и CloudField не перезаписываются синхронизацией.
 
 Готовые `Temperate balanced` и `Desert balanced` атомарно включают terrain, PBR
 material, соответствующий biome scatter, wind sync и sun, но оставляют shadow map выключенной. Корневой
@@ -60,9 +91,9 @@ material, соответствующий biome scatter, wind sync и sun, но �
   освобождаются из GPU-кеша; повторная активация загружает нужный biome заново.
 - Terrain material использует существующие Near/Mid/Far sectors и одну группу
   общих WorldField uniforms; отдельный streaming-runtime не создаётся.
-- Scatter выключен вместе с Environment по умолчанию. После активации persistent
-  pool строит `InstancedMesh` только для активных Near/Mid и невидимого preload
-  кольца; при движении карты общие texture/material/geometry не освобождаются.
+- Scatter выключен вместе с Environment по умолчанию. После активации общие
+  texture/material/geometry загружаются один раз; активные chunk records входят
+  в кадр через Purple scale-fade и меняют LOD geometry без новой раскладки.
 - Shadow map по умолчанию выключена. Размер и радиус задаются явно в GUI.
 - Изменение height-параметров пересобирает chunk-data по state key; обычный кадр
   переиспользует чанки и surface texture.

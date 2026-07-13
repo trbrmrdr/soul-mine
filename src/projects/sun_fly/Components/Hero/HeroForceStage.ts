@@ -43,31 +43,49 @@ export function createHeroVerticalStepResult(): HeroVerticalStepResult {
     };
 }
 
+const _impulseStep = { deltaY: 0, releasedVelocity: 0, releasedOverstepY: 0 };
+
 export function updateJumpImpulseDelta(
     conf: HeroMotionConfig,
     flightImpulses: HeroFlightImpulse[],
     delta: number,
 ) {
-    let deltaY = 0;
+    _impulseStep.deltaY = 0;
+    _impulseStep.releasedVelocity = 0;
+    _impulseStep.releasedOverstepY = 0;
 
     for (let i = flightImpulses.length - 1; i >= 0; i--) {
         const impulse = flightImpulses[i];
         const curve = impulse.curve ?? conf.jump.jump_curve;
-        const prevT = Math.min(1, impulse.elapsed / impulse.duration);
+        const elapsedBefore = impulse.elapsed;
+        const prevT = Math.min(1, elapsedBefore / impulse.duration);
         const prevValue = impulse.amplitude * evalCurve(curve, prevT);
 
-        impulse.elapsed = Math.min(impulse.duration, impulse.elapsed + delta);
+        impulse.elapsed = Math.min(impulse.duration, elapsedBefore + delta);
 
         const nextT = Math.min(1, impulse.elapsed / impulse.duration);
         const nextValue = impulse.amplitude * evalCurve(curve, nextT);
-        deltaY += nextValue - prevValue;
+        _impulseStep.deltaY += nextValue - prevValue;
 
         if (impulse.elapsed >= impulse.duration - 0.000001) {
+            // Импульс позиционный: без передачи терминальной скорости кривой в
+            // vy подъём обрывается в ноль за один кадр (виден как «замирание»
+            // героя на апексе у кривых с ненулевым конечным наклоном).
+            const sampleDt = Math.min(1 / 60, impulse.duration);
+            const tailT = Math.max(0, (impulse.duration - sampleDt) / impulse.duration);
+            const tailValue = impulse.amplitude * evalCurve(curve, tailT);
+            const releasedV = Math.max(0, nextValue - tailValue) / sampleDt;
+            // vy интегрируется на весь кадр, но скорость реально действует
+            // только остаток кадра после конца импульса — излишек позиции
+            // снимается, иначе кадр релиза получает двойной шаг вверх.
+            const overT = Math.max(0, Math.min(delta, elapsedBefore + delta - impulse.duration));
+            _impulseStep.releasedVelocity += releasedV;
+            _impulseStep.releasedOverstepY -= releasedV * (delta - overT);
             flightImpulses.splice(i, 1);
         }
     }
 
-    return deltaY;
+    return _impulseStep;
 }
 
 export function updateHorizontalMotionState(
@@ -130,8 +148,11 @@ export function stepVerticalMotion(
 ) {
     const safeDelta = Math.max(0.0001, delta);
     const mass = Math.max(0.01, conf.body.mass);
-    const jumpDeltaY = updateJumpImpulseDelta(conf, flightImpulses, delta);
+    const impulseStep = updateJumpImpulseDelta(conf, flightImpulses, delta);
+    const jumpDeltaY = impulseStep.deltaY;
     const jumpLiftVelocity = jumpDeltaY / safeDelta;
+    const releasedImpulseVelocity = impulseStep.releasedVelocity;
+    const releasedOverstepY = impulseStep.releasedOverstepY;
 
     if (grounded && flightImpulses.length === 0 && !diveHeld) {
         out.positionDeltaY = 0;
@@ -182,12 +203,12 @@ export function stepVerticalMotion(
         : (conf.motion?.air_support?.support_k ?? conf.fall.hover_k) * 0.6 + conf.field.drag_k;
     const dragForce = -verticalVelocity * dragK * mass;
     const accelY = (gravityForce + liftForce + diveForce + dragForce) / mass;
-    let nextVerticalVelocity = verticalVelocity + accelY * delta;
+    let nextVerticalVelocity = verticalVelocity + accelY * delta + releasedImpulseVelocity;
     if (jumpLiftVelocity > 0.0001 && nextVerticalVelocity < 0) {
         nextVerticalVelocity = 0;
     }
 
-    out.positionDeltaY = jumpDeltaY + nextVerticalVelocity * delta;
+    out.positionDeltaY = jumpDeltaY + nextVerticalVelocity * delta + releasedOverstepY;
     out.verticalVelocity = nextVerticalVelocity;
     out.diveHeldTime = nextDiveHeldTime;
     out.jumpLiftVelocity = jumpLiftVelocity;

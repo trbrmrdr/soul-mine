@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BufferGeometry, Group } from "three"
+import type { FolderApi } from "tweakpane";
 import { addTexture, textures } from "../../../base/TextureLoader"
 import options from "../options"
 import { MorphMesh } from './MorphMesh/MorphMesh';
@@ -339,9 +340,9 @@ export default class Particle extends Group {
 
     test_mesh: THREE.Object3D = null
 
-    initGUI(name = "Particle") {
+    initGUI(name = "Частицы (Legacy)", parentFolder: FolderApi = options.gui) {
 
-        const folderWaver = options.gui.addFolder({
+        const folderWaver = parentFolder.addFolder({
             title: name,
             expanded: false
         });
@@ -384,6 +385,8 @@ export default class Particle extends Group {
             { min: 0, max: 100, step: 0.000001 }).on('change', () => this.saveConfig())
         folderWaver.addInput(this.config.particle, 'ScaleHeight',
             { min: 0, max: 1, step: 0.000001 }).on('change', (env) => this.saveConfig())
+
+        return folderWaver;
 
     }
 

@@ -6,7 +6,10 @@ import {
 
 export type MorphMeshEnvironmentBiome = "temperate" | "desert";
 export type MorphMeshEnvironmentPreset = "legacy_off" | "temperate_balanced" | "desert_balanced";
-export type MorphMeshTerrainDebugView = "final" | "weights" | "ground" | "transition" | "rock";
+export type MorphMeshTerrainDebugView = "final" | "weights" | "ground" | "transition" | "rock" | "alpha";
+export type MorphMeshTerrainAlphaMode = "masked" | "soft";
+export type MorphMeshTerrainAlphaSource = "ground" | "transition" | "rock" | "height";
+export type MorphMeshTerrainOpacityComposite = "blend" | "dither";
 
 export type MorphMeshTerrainHeightConfig = {
     enabled: boolean;
@@ -25,7 +28,7 @@ export type MorphMeshTerrainHeightConfig = {
 };
 
 export type MorphMeshEnvironmentConfig = {
-    schema_version: 3;
+    schema_version: 5;
     enabled: boolean;
     biome: MorphMeshEnvironmentBiome;
     scale: {
@@ -57,6 +60,19 @@ export type MorphMeshEnvironmentConfig = {
         gravel_strength: number;
         normal_strength: number;
         roughness_floor: number;
+        alpha_enabled: boolean;
+        alpha_mode: MorphMeshTerrainAlphaMode;
+        alpha_source: MorphMeshTerrainAlphaSource;
+        alpha_invert: boolean;
+        alpha_strength: number;
+        alpha_cutoff: number;
+        alpha_softness: number;
+        // Physical meters measured from the actual displaced MorphMesh plane.
+        alpha_height_min_m: number;
+        alpha_height_max_m: number;
+        // Blend is smooth but accumulates on overlapping faces. Dither writes
+        // depth and therefore keeps one visual opacity through folded terrain.
+        opacity_composite: MorphMeshTerrainOpacityComposite;
     };
     wind: {
         enabled: boolean;
@@ -70,6 +86,7 @@ export type MorphMeshEnvironmentConfig = {
     };
     scatter: {
         enabled: boolean;
+        ground_mask_mode: "off" | "replace";
         seed: number;
         rocks: boolean;
         scrub: boolean;
@@ -81,6 +98,7 @@ export type MorphMeshEnvironmentConfig = {
         rock_per_chunk: number;
         scrub_per_chunk: number;
         cover_per_chunk: number;
+        // Legacy save key. Runtime keeps one stable object set across all LODs.
         mid_density: number;
         max_slope: number;
         rock_size_m: number;
@@ -120,7 +138,7 @@ const bool = (value: unknown, fallback = false) => value == null ? fallback : va
 
 export function createMorphMeshEnvironmentConfig(): MorphMeshEnvironmentConfig {
     return {
-        schema_version: 3,
+        schema_version: 5,
         enabled: false,
         biome: "temperate",
         scale: {
@@ -166,6 +184,16 @@ export function createMorphMeshEnvironmentConfig(): MorphMeshEnvironmentConfig {
             normal_strength: 0.62,
             // SeedThree terrain is dielectric and keeps soil near 0.88 roughness.
             roughness_floor: 0.88,
+            alpha_enabled: false,
+            alpha_mode: "masked",
+            alpha_source: "height",
+            alpha_invert: false,
+            alpha_strength: 1,
+            alpha_cutoff: 0.5,
+            alpha_softness: 0.08,
+            alpha_height_min_m: -0.04,
+            alpha_height_max_m: 0.04,
+            opacity_composite: "blend",
         },
         wind: {
             enabled: false,
@@ -179,6 +207,7 @@ export function createMorphMeshEnvironmentConfig(): MorphMeshEnvironmentConfig {
         },
         scatter: {
             enabled: false,
+            ground_mask_mode: "off",
             seed: 4919,
             rocks: true,
             scrub: true,
@@ -291,7 +320,7 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
         ? "environment"
         : "legacy";
     return {
-        schema_version: 3,
+        schema_version: 5,
         enabled: bool(raw?.enabled),
         biome,
         scale: {
@@ -334,6 +363,7 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
                 || material.debug_view === "ground"
                 || material.debug_view === "transition"
                 || material.debug_view === "rock"
+                || material.debug_view === "alpha"
                 ? material.debug_view
                 : "final",
             slope_start: clamp(material.slope_start, defaults.material.slope_start, 0, 1),
@@ -343,6 +373,20 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
             gravel_strength: clamp(material.gravel_strength, defaults.material.gravel_strength, 0, 1),
             normal_strength: clamp(material.normal_strength, defaults.material.normal_strength, 0, 2),
             roughness_floor: clamp(material.roughness_floor, defaults.material.roughness_floor, 0.5, 1),
+            alpha_enabled: bool(material.alpha_enabled),
+            alpha_mode: material.alpha_mode === "soft" ? "soft" : "masked",
+            alpha_source: material.alpha_source === "transition"
+                || material.alpha_source === "rock"
+                || material.alpha_source === "height"
+                ? material.alpha_source
+                : defaults.material.alpha_source,
+            alpha_invert: bool(material.alpha_invert),
+            alpha_strength: clamp(material.alpha_strength, defaults.material.alpha_strength, 0, 1),
+            alpha_cutoff: clamp(material.alpha_cutoff, defaults.material.alpha_cutoff, 0, 1),
+            alpha_softness: clamp(material.alpha_softness, defaults.material.alpha_softness, 0.001, 0.5),
+            alpha_height_min_m: clamp(material.alpha_height_min_m, defaults.material.alpha_height_min_m, -20, 20),
+            alpha_height_max_m: clamp(material.alpha_height_max_m, defaults.material.alpha_height_max_m, -20, 20),
+            opacity_composite: material.opacity_composite === "dither" ? "dither" : "blend",
         },
         wind: {
             enabled: bool(wind.enabled),
@@ -356,13 +400,14 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
         },
         scatter: {
             enabled: bool(scatter.enabled),
+            ground_mask_mode: scatter.ground_mask_mode === "replace" ? "replace" : "off",
             seed: Math.round(clamp(scatter.seed, defaults.scatter.seed, 1, 999999)),
             rocks: bool(scatter.rocks, true),
             scrub: bool(scatter.scrub, true),
             ground_cover: bool(scatter.ground_cover),
             near_chunks: scatterNearChunks,
             mid_chunks: scatterMidChunks,
-            preload_chunks: Math.round(clamp(scatter.preload_chunks, defaults.scatter.preload_chunks, 0, 4)),
+            preload_chunks: Math.round(clamp(scatter.preload_chunks, defaults.scatter.preload_chunks, 1, 4)),
             fade_seconds: clamp(scatter.fade_seconds, defaults.scatter.fade_seconds, 0.05, 5),
             rock_per_chunk: Math.round(clamp(scatter.rock_per_chunk, defaults.scatter.rock_per_chunk, 0, 32)),
             scrub_per_chunk: Math.round(clamp(scatter.scrub_per_chunk, defaults.scatter.scrub_per_chunk, 0, 256)),

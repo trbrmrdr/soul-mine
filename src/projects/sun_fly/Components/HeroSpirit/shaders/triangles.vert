@@ -2,6 +2,9 @@ uniform sampler2D texturePosition;
 uniform sampler2D textureVelocity;
 uniform float flipRatio;
 uniform float particleSize;
+uniform float surfaceFlowEnabled;
+uniform float surfacePhaseFraction;
+uniform float surfaceStartSize;
 attribute vec3 positionFlip;
 attribute vec2 fboUV;
 varying float vLife;
@@ -27,11 +30,14 @@ void main() {
     side = normalize(side);
     vec3 binormal = normalize(cross(side, flow));
     vec3 localVertex = position + (positionFlip - position) * flipRatio;
+    float surfaceAge = clamp((1.0 - positionInfo.w) / max(0.0001, surfacePhaseFraction), 0.0, 1.0);
+    float surfaceSize = mix(surfaceStartSize, 1.0, smoothstep(0.0, 1.0, surfaceAge));
+    float sizeScale = mix(1.0, surfaceSize, step(0.5, surfaceFlowEnabled));
     vec3 particleVertex = (
         flow * localVertex.x * 1.15
         + side * localVertex.y * 0.72
         + binormal * localVertex.y * (seed - 0.5) * 0.3
-    ) * particleSize * smoothstep(0.0, 0.2, positionInfo.w);
+    ) * particleSize * sizeScale * smoothstep(0.0, 0.2, positionInfo.w);
     vec3 transformed = positionInfo.xyz + particleVertex;
     vec4 worldPosition = modelMatrix * vec4(transformed, 1.0);
     vec4 mvPosition = viewMatrix * worldPosition;

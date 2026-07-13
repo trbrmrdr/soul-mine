@@ -34,6 +34,10 @@ import {
     HERO_CAMERA_PRESETS,
     HeroCameraPresetId,
 } from "./HeroCameraPreset";
+import {
+    registerSunFlyQuickControlTarget,
+    SUNFLY_QUICK_CONTROL_TARGETS,
+} from "../QuickControls/SunFlyQuickControlNavigation";
 
 export type HeroCameraRuntimeMode = "game" | "debug" | "observer";
 
@@ -52,6 +56,7 @@ type HeroCameraGuiContext = {
 };
 
 export class HeroCamera {
+    private _disposeQuickControlTarget: (() => void) | null = null;
     conf: HeroCameraConfig = createHeroCameraConfigDefaults();
 
     readonly confConst = {
@@ -313,6 +318,8 @@ export class HeroCamera {
     }
 
     dispose() {
+        this._disposeQuickControlTarget?.();
+        this._disposeQuickControlTarget = null;
         this._springArm.unbindInput();
         this._debugRenderer.dispose();
     }
@@ -365,6 +372,15 @@ export class HeroCamera {
         this._jumpReturnCurveControl = handles.jumpReturnCurveControl;
         this._syncRadiusRange = handles.syncRadiusRange;
         this._syncLegacyVisibility = handles.syncLegacyVisibility;
+        this._disposeQuickControlTarget?.();
+        this._disposeQuickControlTarget = registerSunFlyQuickControlTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.cameraPanel,
+            {
+                root: options.gui as unknown as FolderApi,
+                ancestors: [rootFolder, handles.cameraFolder],
+                target: handles.cameraFolder,
+            },
+        );
         this._syncDiagFolderVisibility();
     }
 

@@ -16,6 +16,7 @@ export type TreeSpeciesCalibration = {
 };
 
 export type TreeCalibrationLayout = "selected_neighbors" | "calibrated_grid" | "all_grid";
+export type TreeFadeCurve = "linear" | "smoothstep" | "smootherstep";
 
 export type TreeCalibrationConfig = {
     enabled: boolean;
@@ -112,6 +113,25 @@ export type WorldVisualLabConfig = {
     };
     trees: {
         enabled: boolean;
+        chunk_lod_enabled: boolean;
+        near_chunks: number;
+        mid_chunks: number;
+        far_chunks: number;
+        preload_chunks: number;
+        clear_radius_ch: number;
+        far_proxy_enabled: boolean;
+        fade_in_s: number;
+        fade_out_s: number;
+        lod_crossfade_s: number;
+        fade_curve: TreeFadeCurve;
+        density_enabled: boolean;
+        ground_mask_mode: "off" | "replace" | "multiply";
+        density_seed: number;
+        density_scale_ch: number;
+        density_coverage: number;
+        density_softness: number;
+        lod_debug: boolean;
+        density_debug: boolean;
         ch_size: number;
         fade_ch_size: number;
         count: number;
@@ -230,6 +250,25 @@ export function createWorldVisualLabConfig(): WorldVisualLabConfig {
         },
         trees: {
             enabled: true,
+            chunk_lod_enabled: true,
+            near_chunks: 1,
+            mid_chunks: 2,
+            far_chunks: 3,
+            preload_chunks: 1,
+            clear_radius_ch: 0.35,
+            far_proxy_enabled: false,
+            fade_in_s: 1.2,
+            fade_out_s: 0.8,
+            lod_crossfade_s: 0.65,
+            fade_curve: "smootherstep",
+            density_enabled: true,
+            ground_mask_mode: "off",
+            density_seed: 731,
+            density_scale_ch: 4,
+            density_coverage: 0.58,
+            density_softness: 0.18,
+            lod_debug: false,
+            density_debug: false,
             ch_size: 3,
             fade_ch_size: 2,
             count: 20,
@@ -273,6 +312,21 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
     const jellyfish = (source.jellyfish ?? {}) as any;
     const trees = (source.trees ?? {}) as any;
     const treeCalibration = (trees.calibration ?? {}) as any;
+    const migrateOldTreeDefaults = Number(trees.near_chunks) === 0
+        && Number(trees.mid_chunks) === 1
+        && Number(trees.far_chunks) === 2
+        && Number(trees.preload_chunks) === 1;
+    const treeNearSource = migrateOldTreeDefaults ? 1 : trees.near_chunks;
+    const treeMidSource = migrateOldTreeDefaults ? 2 : trees.mid_chunks;
+    const treeFarSource = migrateOldTreeDefaults ? 3 : trees.far_chunks;
+    const treeNearChunks = clampInt(treeNearSource, defaults.trees.near_chunks, 0, 40);
+    const treeMidChunks = Math.max(treeNearChunks, clampInt(treeMidSource, Math.max(treeNearChunks, defaults.trees.mid_chunks), 0, 40));
+    const treeFarChunks = Math.max(treeMidChunks, clampInt(
+        treeFarSource,
+        Math.max(treeMidChunks, defaults.trees.far_chunks),
+        0,
+        40,
+    ));
     const legacyCloudMin = clouds.min_height ?? Math.max(0, Number(clouds.height ?? defaults.clouds.min_height) - Number(clouds.height_variation ?? 0));
     const legacyCloudMax = clouds.max_height ?? Number(clouds.height ?? defaults.clouds.max_height) + Number(clouds.height_variation ?? 0);
     const legacyDustMin = dust.min_height ?? Math.max(0, Number(dust.height ?? defaults.dust.min_height));
@@ -369,6 +423,30 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
         },
         trees: {
             enabled: trees.enabled !== false,
+            chunk_lod_enabled: true,
+            near_chunks: treeNearChunks,
+            mid_chunks: treeMidChunks,
+            far_chunks: treeFarChunks,
+            preload_chunks: clampInt(trees.preload_chunks, defaults.trees.preload_chunks, 0, 8),
+            clear_radius_ch: clampNumber(trees.clear_radius_ch, defaults.trees.clear_radius_ch, 0, 8),
+            far_proxy_enabled: trees.far_proxy_enabled === true,
+            fade_in_s: clampNumber(trees.fade_in_s, defaults.trees.fade_in_s, 0.05, 10),
+            fade_out_s: clampNumber(trees.fade_out_s, defaults.trees.fade_out_s, 0.05, 10),
+            lod_crossfade_s: clampNumber(trees.lod_crossfade_s, defaults.trees.lod_crossfade_s, 0.05, 10),
+            fade_curve: trees.fade_curve === "linear" || trees.fade_curve === "smoothstep"
+                ? trees.fade_curve
+                : "smootherstep",
+            density_enabled: trees.density_enabled !== false,
+            ground_mask_mode: trees.ground_mask_mode === "replace"
+                || trees.ground_mask_mode === "multiply"
+                ? trees.ground_mask_mode
+                : "off",
+            density_seed: clampInt(trees.density_seed, defaults.trees.density_seed, 0, 2147483647),
+            density_scale_ch: clampNumber(trees.density_scale_ch, defaults.trees.density_scale_ch, 0.25, 64),
+            density_coverage: clampNumber(trees.density_coverage, defaults.trees.density_coverage, 0, 1),
+            density_softness: clampNumber(trees.density_softness, defaults.trees.density_softness, 0.001, 0.5),
+            lod_debug: trees.lod_debug === true,
+            density_debug: trees.density_debug === true,
             ch_size: normalizeChSize(trees.ch_size, defaults.trees.ch_size),
             fade_ch_size: clampFadeChSize(trees.fade_ch_size, defaults.trees.fade_ch_size),
             count: clampInt(trees.count, defaults.trees.count, 0, 1000),

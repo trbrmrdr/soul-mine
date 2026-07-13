@@ -57,6 +57,14 @@
 5. `MorphMesh`, `Grass`, `Particle`, `Threes` получают одинаковые uniforms через `bindMaterialUniforms()`.
 6. `Hero` и другие CPU-клиенты читают ту же землю через `queryPoint1xN()` / `sampleHeightWorld()` / `sampleNormalWorld()`.
 
+Morph Terrain Alpha с источником `Height` также публикуется в `WorldField` как
+общий `Ground Height Mask`. Это не новая карта: CPU-потребители получают значение
+через `sampleGroundHeightMaskAtField()`, а материалы — параметры той же формулы
+через `bindMaterialUniforms()`. Grass использует поле только при явно выбранном
+`Height` или `Height × Density`; режим `Off` сохраняет старые пресеты. Surface
+Objects и World Visual Lab Trees используют тот же CPU sampler при создании
+chunk records, поэтому отдельной distribution texture и per-frame noise pass нет.
+
 ## Когда окно чанков перестраивается
 
 - `WorldField` держит два ключа состояния:
@@ -133,6 +141,8 @@
   - `base cell size` (`chunkSize`)
   - `data window` (`ch_size`)
   - `height samples/cell` (`chunkResolution`)
+- `data window` использует отдельный предел до `97×97`, необходимый для Tree radius `40` и внешнего Preload. Локальные окна Morph/Grass/Cloud сохраняют собственный предел `31`; увеличение Tree-окна не расширяет их визуальные сетки.
+- При большом data window действует существующий surface texture budget `2048×2048`: слишком высокий `height samples/cell` автоматически снижается до безопасного значения перед сборкой texture.
 - Сохранённые ключи не переименовываются: новые понятные имена являются GUI-labels и не ломают старые save.
 - `MorphMesh`, `Grass`, `CloudField` и `Field Debug` показывают дубликаты рабочих контролов, привязанные к тем же config-объектам и тем же save/rebuild callback. Копий конфигурации нет.
 - Названия контролов и accent-цвет владельца берутся из `*GuiMeta`, поэтому исходная группа и её представление в `Chunks` не могут независимо переименовать один параметр.

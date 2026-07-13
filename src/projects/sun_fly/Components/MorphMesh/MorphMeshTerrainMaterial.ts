@@ -116,6 +116,16 @@ export function createMorphMeshTerrainUniforms(environment: MorphMeshEnvironment
         uTerrainGravelStrength: { value: material.gravel_strength },
         uTerrainNormalStrength: { value: material.normal_strength },
         uTerrainRoughnessFloor: { value: material.roughness_floor },
+        uTerrainAlphaEnabled: { value: material.alpha_enabled ? 1 : 0 },
+        uTerrainAlphaMode: { value: material.alpha_mode === "soft" ? 1 : 0 },
+        uTerrainAlphaSource: { value: material.alpha_source === "transition" ? 1 : material.alpha_source === "rock" ? 2 : material.alpha_source === "height" ? 3 : 0 },
+        uTerrainAlphaInvert: { value: material.alpha_invert ? 1 : 0 },
+        uTerrainAlphaStrength: { value: material.alpha_strength },
+        uTerrainAlphaCutoff: { value: material.alpha_cutoff },
+        uTerrainAlphaSoftness: { value: material.alpha_softness },
+        uTerrainAlphaHeightMin: { value: material.alpha_height_min_m / Math.max(0.001, environment.scale.meters_per_unit) },
+        uTerrainAlphaHeightMax: { value: material.alpha_height_max_m / Math.max(0.001, environment.scale.meters_per_unit) },
+        uMorphOpacityComposite: { value: material.opacity_composite === "dither" ? 1 : 0 },
         // PBR albedo должен оставаться исходного цвета. Биомный tint на этом
         // уровне делал desert-ground похожим на однотонный асфальт.
         uTerrainBiomeTint: { value: new Color(0xffffff) },
@@ -157,15 +167,26 @@ export function updateMorphMeshTerrainUniforms(uniforms: Record<string, any>, en
     if (uniforms.uTerrainGravelStrength) uniforms.uTerrainGravelStrength.value = material.gravel_strength;
     if (uniforms.uTerrainNormalStrength) uniforms.uTerrainNormalStrength.value = material.normal_strength;
     if (uniforms.uTerrainRoughnessFloor) uniforms.uTerrainRoughnessFloor.value = material.roughness_floor;
+    if (uniforms.uTerrainAlphaEnabled) uniforms.uTerrainAlphaEnabled.value = material.alpha_enabled ? 1 : 0;
+    if (uniforms.uTerrainAlphaMode) uniforms.uTerrainAlphaMode.value = material.alpha_mode === "soft" ? 1 : 0;
+    if (uniforms.uTerrainAlphaSource) uniforms.uTerrainAlphaSource.value = material.alpha_source === "transition" ? 1 : material.alpha_source === "rock" ? 2 : material.alpha_source === "height" ? 3 : 0;
+    if (uniforms.uTerrainAlphaInvert) uniforms.uTerrainAlphaInvert.value = material.alpha_invert ? 1 : 0;
+    if (uniforms.uTerrainAlphaStrength) uniforms.uTerrainAlphaStrength.value = material.alpha_strength;
+    if (uniforms.uTerrainAlphaCutoff) uniforms.uTerrainAlphaCutoff.value = material.alpha_cutoff;
+    if (uniforms.uTerrainAlphaSoftness) uniforms.uTerrainAlphaSoftness.value = material.alpha_softness;
+    if (uniforms.uTerrainAlphaHeightMin) uniforms.uTerrainAlphaHeightMin.value = material.alpha_height_min_m / metersPerUnit;
+    if (uniforms.uTerrainAlphaHeightMax) uniforms.uTerrainAlphaHeightMax.value = material.alpha_height_max_m / metersPerUnit;
+    if (uniforms.uMorphOpacityComposite) uniforms.uMorphOpacityComposite.value = material.opacity_composite === "dither" ? 1 : 0;
 }
 
 function terrainDebugViewIndex(view: MorphMeshEnvironmentConfig["material"]["debug_view"]) {
-    return view === "weights" ? 1 : view === "ground" ? 2 : view === "transition" ? 3 : view === "rock" ? 4 : 0;
+    return view === "weights" ? 1 : view === "ground" ? 2 : view === "transition" ? 3 : view === "rock" ? 4 : view === "alpha" ? 5 : 0;
 }
 
 export const MORPH_TERRAIN_VERTEX_VARYINGS = `
 varying vec2 vTerrainFieldPos;
 varying float vTerrainSlope;
+varying float vTerrainHeight;
 uniform vec2 uTerrainFlowOffset;
 `;
 
@@ -175,11 +196,15 @@ export const MORPH_TERRAIN_VERTEX_ASSIGN = `
     // terrain moves with grass/scatter, but never jumps when chunks recycle.
     vTerrainFieldPos = position.xz + uMeshFieldOffset + uTerrainFlowOffset;
     vTerrainSlope = clamp(1.0 - displacedNormal.y, 0.0, 1.0);
+    // This is the exact height used by displacedPosition. Reusing it costs no
+    // extra CPU map, texture upload or vertex texture sample.
+    vTerrainHeight = centerHeight;
 `;
 
 export const MORPH_TERRAIN_FRAGMENT_HEADER = `
 varying vec2 vTerrainFieldPos;
 varying float vTerrainSlope;
+varying float vTerrainHeight;
 uniform sampler2D uTerrainGroundAlbedo;
 uniform sampler2D uTerrainGroundNormal;
 uniform sampler2D uTerrainGroundRoughness;
@@ -205,7 +230,17 @@ uniform float uTerrainGeologyStrength;
 uniform float uTerrainGravelStrength;
 uniform float uTerrainNormalStrength;
 uniform float uTerrainRoughnessFloor;
+uniform int uTerrainAlphaEnabled;
+uniform int uTerrainAlphaMode;
+uniform int uTerrainAlphaSource;
+uniform int uTerrainAlphaInvert;
+uniform float uTerrainAlphaStrength;
+uniform float uTerrainAlphaCutoff;
+uniform float uTerrainAlphaSoftness;
+uniform float uTerrainAlphaHeightMin;
+uniform float uTerrainAlphaHeightMax;
 uniform float uMorphSurfaceOpacity;
+uniform int uMorphOpacityComposite;
 uniform vec3 uTerrainBiomeTint;
 
 vec3 terrainLayerWeights() {
@@ -221,6 +256,33 @@ vec3 terrainLayerWeights() {
     float ground = max(0.0, 1.0 - rock - transition);
     vec3 weights = vec3(ground, transition, rock);
     return weights / max(0.0001, weights.x + weights.y + weights.z);
+}
+
+float terrainAlphaMask(vec3 weights) {
+    float source = uTerrainAlphaSource == 1 ? weights.y : uTerrainAlphaSource == 2 ? weights.z : weights.x;
+    if (uTerrainAlphaSource == 3) {
+        float heightMax = max(uTerrainAlphaHeightMin + 0.0001, uTerrainAlphaHeightMax);
+        source = smoothstep(uTerrainAlphaHeightMin, heightMax, vTerrainHeight);
+    }
+    if (uTerrainAlphaInvert == 1) source = 1.0 - source;
+    float softness = max(0.001, uTerrainAlphaSoftness);
+    float shaped = smoothstep(uTerrainAlphaCutoff - softness, uTerrainAlphaCutoff + softness, source);
+    return mix(1.0, shaped, clamp(uTerrainAlphaStrength, 0.0, 1.0));
+}
+
+float morphBayer4(vec2 pixel) {
+    vec2 p = mod(floor(pixel), 4.0);
+    float value = 0.0;
+    if (p.y < 1.0) {
+        value = p.x < 1.0 ? 0.0 : p.x < 2.0 ? 8.0 : p.x < 3.0 ? 2.0 : 10.0;
+    } else if (p.y < 2.0) {
+        value = p.x < 1.0 ? 12.0 : p.x < 2.0 ? 4.0 : p.x < 3.0 ? 14.0 : 6.0;
+    } else if (p.y < 3.0) {
+        value = p.x < 1.0 ? 3.0 : p.x < 2.0 ? 11.0 : p.x < 3.0 ? 1.0 : 9.0;
+    } else {
+        value = p.x < 1.0 ? 15.0 : p.x < 2.0 ? 7.0 : p.x < 3.0 ? 13.0 : 5.0;
+    }
+    return (value + 0.5) / 16.0;
 }
 
 mat3 terrainTangentFrame(vec3 eyePos, vec3 surfaceNormal, vec2 uv) {
@@ -256,6 +318,7 @@ export const MORPH_TERRAIN_MAP_FRAGMENT = `
     else if (uTerrainDebugView == 2) terrainColor = terrainGroundColor;
     else if (uTerrainDebugView == 3) terrainColor = terrainGravelColor;
     else if (uTerrainDebugView == 4) terrainColor = terrainRockColor;
+    else if (uTerrainDebugView == 5) terrainColor = vec3(terrainAlphaMask(terrainWeights));
     diffuseColor.rgb *= terrainColor * uTerrainBiomeTint;
 `;
 
@@ -298,6 +361,20 @@ export const MORPH_TERRAIN_NORMAL_FRAGMENT = `
 // back to 1. Environment PBR deliberately obeys the shared MorphMesh opacity.
 export const MORPH_TERRAIN_OPACITY_FRAGMENT = `
 float morphSurfaceAlpha = clamp(uMorphSurfaceOpacity, 0.0, 1.0);
+if (uTerrainAlphaEnabled == 1) {
+    float terrainMaskAlpha = terrainAlphaMask(terrainWeights);
+    if (uTerrainAlphaMode == 0) {
+        if (terrainMaskAlpha < 0.5) discard;
+    } else {
+        morphSurfaceAlpha *= terrainMaskAlpha;
+    }
+}
+if (uMorphOpacityComposite == 1) {
+    // Ordered screen-door transparency writes depth. Folded/double-sided
+    // terrain therefore does not become denser where several faces overlap.
+    if (morphSurfaceAlpha <= morphBayer4(gl_FragCoord.xy)) discard;
+    morphSurfaceAlpha = 1.0;
+}
 // Opacity is an editor/display fade, not physical glass. Blend an LDR-safe
 // radiance while faded so a large directional-light HDR value cannot become a
 // white veil over a black night sky after alpha blending.

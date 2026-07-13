@@ -1,4 +1,4 @@
-import { normalizeChSize } from "../config";
+import { normalizeChSize, normalizeWorldDataWindowSize } from "../config";
 
 type ChunkConfigLike = {
     ch_size?: unknown;
@@ -18,7 +18,7 @@ export const getEffectiveWindowChSize = (
     objectChSize: unknown,
     fallback = 1
 ) => {
-    const worldChSize = normalizeChSize(worldField?.chunkConfig?.ch_size, fallback);
+    const worldChSize = normalizeWorldDataWindowSize(worldField?.chunkConfig?.ch_size, fallback);
     const localChSize = normalizeChSize(objectChSize, fallback);
     return Math.max(1, Math.min(localChSize, worldChSize));
 };

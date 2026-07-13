@@ -344,6 +344,9 @@ export const HERO_CAMERA_JUMP_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const HERO_CAMERA_RIG_LIFT_INFO: ConfigDescriptionItem[] = [
+    { name: "lag_t", label: "Компенсация отставания", desc: "Секунды прогноза: offset учитывает текущую скорость подъёма.", showInInfo: false },
+    { name: "y_max", label: "Максимальный подъём", desc: "Предельное смещение всего camera rig вверх.", showInInfo: false },
+    { name: "in_t", label: "Время входа", desc: "Время набора Lift offset после команды подъёма.", showInInfo: false },
     {
         name: "lift_k",
         desc: "Сила канала Lift. Канал активен ТОЛЬКО от явных подъёмных фактов контракта: jump / double jump / air lift (jumpMotionK, jumpRawVelocity, airLiftSignalVelocity, selfY).",
@@ -359,6 +362,9 @@ export const HERO_CAMERA_RIG_LIFT_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const HERO_CAMERA_RIG_DIVE_INFO: ConfigDescriptionItem[] = [
+    { name: "lag_t", label: "Компенсация отставания", desc: "Секунды прогноза: offset учитывает текущую скорость пике.", showInInfo: false },
+    { name: "y_max", label: "Максимальное снижение", desc: "Предельное смещение всего camera rig вниз.", showInInfo: false },
+    { name: "in_t", label: "Время входа", desc: "Время набора Dive offset после команды пике.", showInInfo: false },
     {
         name: "dive_k",
         desc: "Сила канала Dive. Канал активен ТОЛЬКО при явном пике: diveK (Ctrl/dive) или verticalIntent вниз. Обычный спуск после прыжка канал НЕ включает — «клевка» после jump/airlift release нет.",
@@ -509,6 +515,10 @@ export const HERO_CAMERA_FOCUS_MONITORS: MonitorListItem[] = [
 ];
 
 export const HERO_CAMERA_COLLISION_INFO: ConfigDescriptionItem[] = [
+    { name: "legacy_strategy", label: "Legacy Strategy", desc: "Стратегия rollback-пути при выключенном Spring Rig.", showInInfo: false },
+    { name: "surface", label: "Проверка поверхности", desc: "Проверяет endpoint камеры относительно sampled surface.", showInInfo: false },
+    { name: "arm sweep", label: "Проверка плеча", desc: "Проверяет весь отрезок socket → camera на пересечение поверхности.", showInInfo: false },
+    { name: "arm samples", label: "Samples плеча", desc: "Количество проб вдоль collision arm sweep.", showInInfo: false },
     {
         name: "enable",
         desc: "Включает safety-слой камеры: не даёт провалиться под поверхность и удерживает безопасную позицию.",
@@ -556,6 +566,7 @@ export const HERO_CAMERA_COLLISION_MONITORS: MonitorListItem[] = [
 ];
 
 export const HERO_CAMERA_COLLISION_DIAG_INFO: ConfigDescriptionItem[] = [
+    { name: "log", label: "Console Log", desc: "Пишет только крупные collision-события выше заданного порога.", showInInfo: false },
     {
         name: "diag_enable",
         desc: "Включает лёгкую числовую диагностику скачков камеры без добавления world-геометрии.",

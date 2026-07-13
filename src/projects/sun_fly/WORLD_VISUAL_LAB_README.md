@@ -88,8 +88,11 @@
 - [x] Четвертый срез: первый tree fade/root pass и material pass для медуз.
 - [ ] Пятый срез: высотный переход atmosphere/space/stars без влияния на физику.
 - [x] Tree calibration slice: comparison grid и per-species physical scale presets.
-- [ ] Tree distribution slice: отдельная resource/biome map, deterministic chunk records и live-regeneration при неподвижном мире.
-- [ ] Tree LOD slice: Near/Mid/Far/Preload debug на World / Morph / Grass map, persistent pools и seamless boundary contract.
+- [x] Tree distribution slice: deterministic `WorldField` chunk records, единый count budget, clear radius и CPU density sampler с live-regeneration по layout key.
+- [x] Tree LOD runtime slice: окна 3×3/5×5/7×7/9×9, retained records, невидимый Preload, time-based fade-out вышедших чанков, настоящая статичная GLTF в Mid/Far, optional legacy proxy, 2D map debug и 3D ground chunk/candidate debug, независимый от загрузки GLTF.
+- [x] Tree edge appearance slice: удалена видимая preload-заглушка; поздняя загрузка вида больше не пересобирает лес, а прикрепляется к стабильной identity с asset fade; curve и времена появления/ухода/LOD доступны в canonical GUI и Quick Control TRE.
+- [x] Tree distance slice: Near/Mid/Far расширены до радиуса 40, WorldField data window — до 97×97 с texture-budget guard; пустые Tree cells больше не создают тысячи пустых Groups, а runtime-статистика удалена из компактного TRE Quick Panel.
+- [ ] Tree asset LOD slice: заменить статичный full-geometry Mid fallback на отдельные упрощённые GLTF/SeedThree LOD1/LOD2 assets и художественные impostor textures.
 
 ## Ручные проверки
 
@@ -320,9 +323,9 @@
 - [ ] Добавить `Characters` registry и подключить первые floating assets: whale, purple jellyfish, moon jellyfish.
 - [ ] Для персонажей сделать per-character config: model, enabled, count, scale, mount, height band, flow follow, animation.
 - [x] Добавить `Tree Lab`: выбор моделей, эталонные/model bounds, индивидуальная высота/root, selected neighbors и calibrated grid.
-- [ ] Добавить tree resource map как отдельный первый carrier; затем вынести общий `WorldDistributionMap` для grass/trees/objects/biomes.
+- [x] Подключить общий `WorldField Ground Height Mask` как первый distribution carrier для Grass, Surface Objects и Trees; собственные Density Map остаются независимыми и могут перемножаться с ним.
 - [ ] Показывать tree chunk candidates и Near/Mid/Far/Preload на `World / Morph / Grass`, включая live-regeneration при изменении seed/density/height/slope без движения карты.
-- [ ] Ввести runtime tree pool: один раз загруженные species/LOD переиспользуются при движении WorldField, уходят через seamless scale/fade и не создаются заново за камерой.
+- [x] Ввести runtime tree pool: один раз загруженные species GLTF переиспользуются при движении WorldField, уходят через настраиваемый seamless scale/fade и не создаются заново за камерой; Preload не удерживает скрытые clones.
 - [ ] Подключить дополнительные generated tree species из SeedThree как второй provider того же tree catalog, не создавая отдельную систему чанков.
 - [ ] Добавить `Space/Stars`: высотный blend atmosphere -> stars без влияния на физику.
 - [ ] После персонажей попросить ручную проверку производительности.

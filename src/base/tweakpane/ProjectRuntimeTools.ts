@@ -1,4 +1,8 @@
 import type { FpsGraphBladeApi } from "../../../libs-extend/plugin-essentials-main/src";
+import {
+    ProjectPerformanceOverlay,
+    ProjectRendererStats,
+} from "./ProjectPerformanceOverlay";
 
 type ProjectRuntimeOptions = {
     gui: any;
@@ -29,6 +33,7 @@ export type ProjectRuntimeToolsParams = {
     fullscreenTarget?: HTMLElement | null;
     showProjectActions?: boolean;
     showSiteCleanup?: boolean;
+    getRendererStats?: () => ProjectRendererStats | null;
 };
 
 export type ProjectRuntimeFrameStats = {
@@ -43,14 +48,29 @@ export class ProjectRuntimeTools {
     };
 
     private _fpsGraph: FpsGraphBladeApi | null = null;
+    private _performanceOverlay: ProjectPerformanceOverlay | null = null;
+    private readonly _performanceUi = { enabled: false };
+    private _getRendererStats: (() => ProjectRendererStats | null) | null = null;
+    private _toolsFolder: any = null;
+    private _fpsGraphFrameActive = false;
     private _frameMsSmoothed = 16.67;
 
     constructor(private readonly _options: ProjectRuntimeOptions) { }
 
     initGui(params: ProjectRuntimeToolsParams = {}) {
-        const folder = this._options.gui.addFolder({
+        const folder = this._toolsFolder = this._options.gui.addFolder({
             title: params.title ?? "Tools",
             expanded: params.expanded ?? false,
+        });
+
+        this._performanceOverlay?.dispose();
+        this._performanceOverlay = new ProjectPerformanceOverlay(this._options.mainKey);
+        this._performanceUi.enabled = this._performanceOverlay.visible;
+        this._getRendererStats = params.getRendererStats ?? null;
+        folder.addInput(this._performanceUi, "enabled", {
+            label: "Монитор производительности",
+        }).on("change", () => {
+            this._performanceOverlay?.setVisible(this._performanceUi.enabled);
         });
 
         this._fpsGraph = folder.addBlade({
@@ -103,7 +123,8 @@ export class ProjectRuntimeTools {
     }
 
     beginFrame(delta?: number) {
-        this._fpsGraph?.begin?.();
+        this._fpsGraphFrameActive = this._toolsFolder?.expanded === true;
+        if (this._fpsGraphFrameActive) this._fpsGraph?.begin?.();
         if (typeof delta === "number") this.updateFrameDelta(delta);
         return this.stats;
     }
@@ -113,12 +134,22 @@ export class ProjectRuntimeTools {
         this._frameMsSmoothed += (frameMs - this._frameMsSmoothed) * 0.12;
         this.stats.frameMs = this._frameMsSmoothed;
         this.stats.fps = this._frameMsSmoothed > 0 ? 1000 / this._frameMsSmoothed : 0;
+        this._performanceOverlay?.update(this.stats, this._getRendererStats?.() ?? null);
         return this.stats;
     }
 
     endFrame() {
-        this._fpsGraph?.end?.();
+        if (this._fpsGraphFrameActive) this._fpsGraph?.end?.();
+        this._fpsGraphFrameActive = false;
         return this.stats;
+    }
+
+    dispose() {
+        this._performanceOverlay?.dispose();
+        this._performanceOverlay = null;
+        this._fpsGraph = null;
+        this._toolsFolder = null;
+        this._getRendererStats = null;
     }
 
     private async copyProjectJson() {

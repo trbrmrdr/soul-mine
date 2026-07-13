@@ -1,16 +1,28 @@
-import type { CurvePresetName } from "../../../../base/tweakpane/MotionCurve";
 import type { HeroCameraRuntimeMode } from "../Hero/HeroCamera";
 import type { HeroFlightControlMode } from "../Hero/HeroMotionTypes";
-import type { MorphMeshSurfaceDisplayMode } from "../MorphMesh/MorphMesh";
+import type { HeroSpiritBirdMaterialMode } from "../HeroSpirit/HeroSpiritConfig";
+import { HERO_SPIRIT_GUI } from "../HeroSpirit/HeroSpiritGuiMeta";
+import type {
+    MorphMeshQuickDisplayMode,
+    MorphMeshQuickHeightMode,
+    MorphMeshQuickMaterialMode,
+} from "../MorphMesh/MorphMesh";
+import {
+    MORPH_MESH_TERRAIN_THEMES,
+    type MorphMeshTerrainTheme,
+} from "../MorphMesh/MorphMeshTerrainCatalog";
+import type { DebugMapDockActive, DebugMapDockMode } from "../DebugMap/DebugMapDock";
 import type {
     SkyBoxColorMode,
     SkyBoxInterval,
     SkyBoxRenderType,
     SkyBoxStarSource,
+    SkyBoxStarVisualMode,
     SkyBoxTrailPathMode,
 } from "../SkyBoxConfig";
 import {
     CloudQuickMode,
+    CloudQuickSkyTimeMode,
     SunFlyFeatureRegistry,
     SunFlyFeatureSnapshot,
 } from "./SunFlyFeatureRegistry";
@@ -21,7 +33,20 @@ import {
 
 import "./SunFlyQuickControls.scss";
 
-type QuickPanelId = "camera" | "sky" | "cloud" | "morph" | "grass" | "effects" | "debug";
+type QuickPanelId = "camera" | "lights" | "spirit" | "sky" | "cloud" | "morph" | "grass" | "trees" | "effects" | "debug";
+type QuickMasterState = "off" | "mixed" | "on";
+
+const QUICK_SECTION_STATE_KEY = "sunfly.quick-control.sections.v1";
+const QUICK_SECTION_AUTO_OPEN_MAX = 9;
+
+type QuickToggleDefinition = {
+    label: string;
+    value: boolean;
+    onChange: (value: boolean) => void;
+    settingsTarget?: SunFlyQuickControlTargetId;
+    disabled?: boolean;
+    title?: string;
+};
 
 const stopSceneInput = (event: Event) => event.stopPropagation();
 
@@ -30,11 +55,14 @@ export class SunFlyQuickControls {
     private readonly _toolbar: HTMLDivElement;
     private readonly _panel: HTMLDivElement;
     private readonly _unsubscribe: () => void;
-    private readonly _runtimeTimer: number;
     private _activePanel: QuickPanelId | null = null;
     private _lastCloudMode: Exclude<CloudQuickMode, "off"> = "clouds";
+    private readonly _sectionOpenState = new Map<string, boolean>();
+    private _liveFrame = 0;
+    private _pendingLiveApply: (() => void) | null = null;
 
     constructor(private readonly _registry: SunFlyFeatureRegistry) {
+        this._restoreSectionOpenState();
         this._root = document.createElement("div");
         this._root.className = "sunfly-quick-controls";
         this._root.setAttribute("aria-label", "SunFly quick controls");
@@ -47,16 +75,18 @@ export class SunFlyQuickControls {
         for (const eventName of ["pointerdown", "mousedown", "click", "touchstart"]) {
             this._root.addEventListener(eventName, stopSceneInput, eventName === "touchstart" ? { passive: true } : undefined);
         }
+        this._panel.addEventListener("wheel", stopSceneInput, { passive: true });
+        document.body.classList.add("sunfly-quick-controls-active");
         document.body.appendChild(this._root);
         this._unsubscribe = this._registry.subscribe(() => this._render());
-        this._runtimeTimer = window.setInterval(() => this._refreshSkyRuntime(), 100);
         this._render();
     }
 
     dispose() {
         this._unsubscribe();
-        window.clearInterval(this._runtimeTimer);
+        if (this._liveFrame) window.cancelAnimationFrame(this._liveFrame);
         this._root.remove();
+        document.body.classList.remove("sunfly-quick-controls-active");
     }
 
     private _render() {
@@ -69,21 +99,24 @@ export class SunFlyQuickControls {
     private _renderToolbar(state: SunFlyFeatureSnapshot) {
         const buttons = [
             { id: "camera", label: "CAM", title: "Камера героя", active: state.cameraMode !== "observer", panel: true },
-            { id: "lights", label: "LGT", title: "Сценические Spot Lights", active: state.lights },
-            { id: "spirit", label: "SPR", title: "The Spirit", active: state.spirit },
+            { id: "lights", label: "LGT", title: "Свет сцены и героя", active: state.lights, panel: true },
+            { id: "spirit", label: "SPR", title: "The Spirit", active: state.spirit, panel: true },
             { id: "sky", label: "SKY", title: "SkyBox", active: state.skyBox, panel: true },
             { id: "cloud", label: "CLD", title: "CloudField", active: state.cloudMode !== "off", panel: true },
             { id: "morph", label: "GEO", title: "MorphMesh", active: state.morphMesh, panel: true },
             { id: "grass", label: "GRS", title: "Grass", active: state.grass, panel: true },
+            { id: "trees", label: "TRE", title: "World Visual Lab Trees", active: state.trees.enabled, panel: true },
             { id: "effects", label: "FX", title: "Post effects", active: state.effects.any, panel: true },
             { id: "debug", label: "DBG", title: "Debug maps", active: state.debugMaps.enabled, panel: true },
         ] as const;
 
         this._toolbar.innerHTML = "";
         buttons.forEach((item) => {
+            const masterState = this._getPanelMasterState(item.id, state);
             const group = document.createElement("div");
             group.className = "sunfly-quick-controls__item";
-            group.classList.toggle("is-active", item.active);
+            group.classList.toggle("is-active", masterState === "on");
+            group.classList.toggle("is-mixed", masterState === "mixed");
             group.classList.toggle("is-open", item.id === this._activePanel);
 
             const main = document.createElement("button");
@@ -104,8 +137,8 @@ export class SunFlyQuickControls {
             power.type = "button";
             power.className = "sunfly-quick-controls__power";
             power.textContent = "⏻";
-            power.title = `${item.active ? "Выключить" : "Включить"}: ${item.title}`;
-            power.setAttribute("aria-pressed", item.active ? "true" : "false");
+            power.title = `${masterState === "off" ? "Включить" : "Выключить"}: ${item.title}`;
+            power.setAttribute("aria-pressed", masterState === "mixed" ? "mixed" : masterState === "on" ? "true" : "false");
             power.addEventListener("click", () => this._toggleSimple(item.id, state));
             group.append(main, power);
             this._toolbar.appendChild(group);
@@ -120,6 +153,7 @@ export class SunFlyQuickControls {
         if (id === "cloud") this._registry.setCloudMode(state.cloudMode === "off" ? this._lastCloudMode : "off");
         if (id === "morph") this._registry.setMorphEnabled(!state.morphMesh);
         if (id === "grass") this._registry.setGrass(!state.grass);
+        if (id === "trees") this._registry.setTrees({ enabled: !state.trees.enabled });
         if (id === "effects") this._registry.setEffectsEnabled(!state.effects.any);
         if (id === "debug") this._registry.setDebugMapsEnabled(!state.debugMaps.enabled);
     }
@@ -135,13 +169,28 @@ export class SunFlyQuickControls {
         const title = document.createElement("strong");
         title.textContent = {
             camera: "Камера",
+            lights: "Свет",
+            spirit: "The Spirit",
             sky: "SkyBox",
             cloud: "CloudField",
             morph: "MorphMesh",
             grass: "Grass",
+            trees: "Деревья",
             effects: "Эффекты",
             debug: "Debug Maps",
         }[panelId];
+        const masterState = this._getPanelMasterState(panelId, state);
+        const master = document.createElement("button");
+        master.type = "button";
+        master.className = "sunfly-quick-controls__panel-master";
+        master.classList.toggle("is-active", masterState === "on");
+        master.classList.toggle("is-mixed", masterState === "mixed");
+        master.textContent = "⏻";
+        master.title = masterState === "off" ? "Включить" : "Выключить";
+        master.setAttribute("aria-label", `${master.title}: ${title.textContent}`);
+        master.setAttribute("aria-pressed", masterState === "mixed" ? "mixed" : masterState === "on" ? "true" : "false");
+        master.addEventListener("click", () => this._toggleSimple(panelId, state));
+        const panelTarget = this._getPanelSettingsTarget(panelId);
         const close = document.createElement("button");
         close.type = "button";
         close.className = "sunfly-quick-controls__close";
@@ -151,33 +200,117 @@ export class SunFlyQuickControls {
             this._activePanel = null;
             this._render();
         });
-        header.append(title, close);
+        header.append(title, master);
+        const settings = panelTarget
+            ? this._createSettingsButton(title.textContent ?? panelId, panelTarget)
+            : document.createElement("span");
+        settings.classList.add("sunfly-quick-controls__panel-settings");
+        header.append(settings);
+        header.append(close);
         this._panel.appendChild(header);
 
         if (panelId === "camera") {
             this._addSegments<HeroCameraRuntimeMode>("Режим", state.cameraMode, [
                 ["game", "Game"], ["debug", "Debug"], ["observer", "Off"],
-            ], (value) => this._registry.setCameraMode(value));
+            ], (value) => this._registry.setCameraMode(value), SUNFLY_QUICK_CONTROL_TARGETS.cameraPanel);
             this._addSegments<HeroFlightControlMode>("Управление", state.flightControlMode, [
                 ["CAMERA_LEVEL", "Level"], ["CAMERA_3D", "3D"], ["FREE_ORBIT", "Free"],
-            ], (value) => this._registry.setFlightControlMode(value));
+            ], (value) => this._registry.setFlightControlMode(value), SUNFLY_QUICK_CONTROL_TARGETS.flightControlMode);
+            this._addSectionLabel("Auto Motion");
+            this._addToggleGrid([
+                { label: "Автодвижение", value: state.autoMotion.enabled, onChange: (value) => this._registry.setAutoMotion({ enabled: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.autoMotionEnabled },
+                { label: "Вперёд", value: state.autoMotion.forward, onChange: (value) => this._registry.setAutoMotion({ forward: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.autoMotionForward },
+                { label: "Сценарий", value: state.autoMotion.sequence, onChange: (value) => this._registry.setAutoMotion({ sequence: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.autoMotionSequence },
+                { label: "Вертикаль", value: state.autoMotion.vertical, onChange: (value) => this._registry.setAutoMotion({ vertical: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.autoMotionVertical },
+                { label: "Прыжок", value: state.autoMotion.jump, onChange: (value) => this._registry.setAutoMotion({ jump: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.autoMotionJump },
+                { label: "Двойной", value: state.autoMotion.doubleJump, onChange: (value) => this._registry.setAutoMotion({ doubleJump: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.autoMotionDoubleJump },
+                { label: "Падение / Dive", value: state.autoMotion.dive, onChange: (value) => this._registry.setAutoMotion({ dive: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.autoMotionDive },
+                { label: "Горизонталь", value: state.autoMotion.horizontal, onChange: (value) => this._registry.setAutoMotion({ horizontal: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.autoMotionHorizontal },
+            ]);
+        }
+        if (panelId === "lights") {
+            this._addSectionLabel("Lights");
+            this._addToggleGrid([
+                { label: "Scene Spot", value: state.sceneLights, onChange: (value) => this._registry.setSceneLights(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.sceneLights },
+                { label: "Ambient", value: state.ambientLight, onChange: (value) => this._registry.setAmbientLight(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.ambientLight },
+                { label: "Hero Local Legacy", value: state.heroLocalLight, onChange: (value) => this._registry.setHeroLocalLight(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.heroLocalLight },
+            ]);
+        }
+        if (panelId === "spirit") {
+            const spirit = state.spiritSettings;
+            this._addSectionLabel("Поведение");
+            this._addToggle(
+                HERO_SPIRIT_GUI.surfaceFlow.title,
+                spirit.surfaceFlowEnabled,
+                (value) => this._registry.setSpiritConfig({ surface_flow_enabled: value }),
+                { settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.spiritSurfaceFlowEnabled },
+            );
+            const lifetime = HERO_SPIRIT_GUI.generator.lifetime;
+            this._addInterval(
+                lifetime.label,
+                spirit.lifetime,
+                lifetime.min,
+                lifetime.max,
+                lifetime.step,
+                (value) => this._registry.setSpiritConfig({ lifetime: value }),
+                (value) => this._registry.setSpiritConfig({ lifetime: value }, false),
+                (value) => `${value.toFixed(2)} с`,
+                SUNFLY_QUICK_CONTROL_TARGETS.spiritLifetime,
+            );
+
+            this._addSectionLabel("Внешний вид");
+            const particleSize = HERO_SPIRIT_GUI.rendering.particleSize;
+            this._addRange(
+                particleSize.label,
+                spirit.particleSize,
+                particleSize.min,
+                particleSize.max,
+                particleSize.step,
+                (value) => this._registry.setSpiritConfig({ particle_size: value }),
+                (value) => this._registry.setSpiritConfig({ particle_size: value }, false),
+                (value) => value.toFixed(2),
+                SUNFLY_QUICK_CONTROL_TARGETS.spiritParticleSize,
+            );
+            this._addColor(
+                HERO_SPIRIT_GUI.rendering.color1,
+                spirit.color1,
+                (value) => this._registry.setSpiritConfig({ color1: value }),
+                SUNFLY_QUICK_CONTROL_TARGETS.spiritColor1,
+                (value) => this._registry.setSpiritConfig({ color1: value }, false),
+            );
+            this._addColor(
+                HERO_SPIRIT_GUI.rendering.color2,
+                spirit.color2,
+                (value) => this._registry.setSpiritConfig({ color2: value }),
+                SUNFLY_QUICK_CONTROL_TARGETS.spiritColor2,
+                (value) => this._registry.setSpiritConfig({ color2: value }, false),
+            );
+            this._addSegments<HeroSpiritBirdMaterialMode>(
+                HERO_SPIRIT_GUI.birdMaterial.mode,
+                spirit.birdMaterialMode,
+                [["unchanged", "Original"], ["spirit_dither", "Dither"]],
+                (value) => this._registry.setSpiritConfig({ bird_material_mode: value }),
+                SUNFLY_QUICK_CONTROL_TARGETS.spiritBirdMaterialMode,
+            );
         }
         if (panelId === "sky") {
-            this._addToggle("SkyBox", state.skyBox, (value) => this._registry.setSkyBoxEnabled(value));
             this._addSegments<SkyBoxRenderType>("Рендер", state.skyBoxType, [
                 ["original", "Original"], ["star_volume", "Volume"], ["star_morph", "Morph"],
-            ], (value) => this._registry.setSkyBoxType(value));
+            ], (value) => this._registry.setSkyBoxType(value), SUNFLY_QUICK_CONTROL_TARGETS.skyType);
             if (state.skyBoxType !== "original") {
                 const morphMode = state.skyBoxType === "star_morph";
-                this._addSectionLabel("Star field");
+                this._addSectionLabel("Stars");
+                this._addSegments<SkyBoxStarVisualMode>("Профиль", state.skyBoxStarVisualMode, [
+                    ["classic", "Classic"], ["points_laser", "Laser"],
+                ], (value) => this._registry.setSkyBoxStarVisualMode(value), SUNFLY_QUICK_CONTROL_TARGETS.skyStarProfile);
                 if (morphMode) {
                     this._addSegments<SkyBoxStarSource>("Источник", state.skyBoxStarSource, [
                         ["night_grid", "Night"], ["random", "Random"],
-                    ], (value) => this._registry.setSkyBoxStarSource(value));
+                    ], (value) => this._registry.setSkyBoxStarSource(value), SUNFLY_QUICK_CONTROL_TARGETS.skyStarSource);
                 }
                 this._addSegments<SkyBoxColorMode>("Цвет", state.skyBoxColor, [
                     ["classic", "Classic"], ["mixed", "Mix"], ["spectrum", "Spectrum"],
-                ], (value) => this._registry.setSkyBoxColor(value));
+                ], (value) => this._registry.setSkyBoxColor(value), SUNFLY_QUICK_CONTROL_TARGETS.skyColor);
                 this._addRange(
                     "Количество",
                     state.skyBoxCount,
@@ -185,66 +318,38 @@ export class SunFlyQuickControls {
                     16384,
                     1,
                     (value) => this._registry.setSkyBoxCount(value),
-                    undefined,
+                    (value) => this._registry.setSkyBoxCount(value, false),
                     (value) => Math.round(value).toString(),
+                    SUNFLY_QUICK_CONTROL_TARGETS.skyCount,
                 );
-                if (morphMode) {
-                    this._addRange(
-                        "Движутся",
-                        state.skyBoxWarpShare,
-                        0,
-                        1,
-                        0.01,
-                        (value) => this._registry.setSkyBoxWarpShare(value, true),
-                        (value) => this._registry.setSkyBoxWarpShare(value, false),
-                        (value) => `${Math.round(value * 100)}%`,
-                    );
-                }
+                this._addRange(
+                    "Движутся",
+                    state.skyBoxWarpShare,
+                    0,
+                    1,
+                    0.01,
+                    (value) => this._registry.setSkyBoxWarpShare(value, true),
+                    (value) => this._registry.setSkyBoxWarpShare(value, false),
+                    (value) => `${Math.round(value * 100)}%`,
+                    SUNFLY_QUICK_CONTROL_TARGETS.skyWarpShare,
+                );
 
-                this._addSectionLabel("Speed -> Warp");
-                this._addSkySpeedScale(state);
-                const activationMax = Math.max(
-                    2.5,
-                    state.skyBoxEffectSpeedRange.max * 1.2,
-                    state.skyBoxBoostSpeed * 1.5,
-                );
+                this._addSectionLabel("Motion / Trail");
                 this._addInterval(
                     "Активация",
                     state.skyBoxEffectSpeedRange,
                     0,
-                    activationMax,
+                    20,
                     0.001,
                     (value) => this._registry.setSkyBoxEffectSpeedRange(value, true),
                     (value) => this._registry.setSkyBoxEffectSpeedRange(value, false),
+                    (value) => value.toFixed(2),
+                    SUNFLY_QUICK_CONTROL_TARGETS.skyEffectSpeed,
                 );
-                this._addRange(
-                    "Разгон",
-                    state.skyBoxEffectRiseTime,
-                    0.01,
-                    8,
-                    0.01,
-                    (value) => this._registry.setSkyBoxEffectRiseTime(value, true),
-                    (value) => this._registry.setSkyBoxEffectRiseTime(value, false),
-                );
-                this._addRange(
-                    "Остановка",
-                    state.skyBoxEffectFallTime,
-                    0.01,
-                    8,
-                    0.01,
-                    (value) => this._registry.setSkyBoxEffectFallTime(value, true),
-                    (value) => this._registry.setSkyBoxEffectFallTime(value, false),
-                );
-                this._addSegments<CurvePresetName>("Плавность", state.skyBoxEffectCurvePreset, [
-                    ["ease_in_out", "Ease"], ["ease_out", "Out"], ["linear", "Linear"], ["custom", "Custom"],
-                ], (value) => this._registry.setSkyBoxEffectCurvePreset(value));
-                this._addAction("Пределы", "Fit Hero", () => this._registry.fitSkyBoxActivationToHero());
-
-                this._addSectionLabel("Trail");
                 if (morphMode) {
                     this._addSegments<SkyBoxTrailPathMode>("Траектория", state.skyBoxTrailPathMode, [
                         ["straight", "Straight"], ["history", "History"], ["flow", "Flow"],
-                    ], (value) => this._registry.setSkyBoxTrailPathMode(value));
+                    ], (value) => this._registry.setSkyBoxTrailPathMode(value), SUNFLY_QUICK_CONTROL_TARGETS.skyTrailPath);
                 }
                 this._addRange(
                     "Длина max",
@@ -254,6 +359,8 @@ export class SunFlyQuickControls {
                     1,
                     (value) => this._registry.setSkyBoxTrailLengthMax(value, true),
                     (value) => this._registry.setSkyBoxTrailLengthMax(value, false),
+                    (value) => Math.round(value).toString(),
+                    SUNFLY_QUICK_CONTROL_TARGETS.skyTrailLength,
                 );
                 this._addRange(
                     "Толщина",
@@ -263,6 +370,8 @@ export class SunFlyQuickControls {
                     0.01,
                     (value) => this._registry.setSkyBoxStreakWidth(value, true),
                     (value) => this._registry.setSkyBoxStreakWidth(value, false),
+                    (value) => value.toFixed(2),
+                    SUNFLY_QUICK_CONTROL_TARGETS.skyStreakWidth,
                 );
                 this._addRange(
                     "Свечение звезды",
@@ -272,80 +381,360 @@ export class SunFlyQuickControls {
                     0.01,
                     (value) => this._registry.setSkyBoxGlow(value, true),
                     (value) => this._registry.setSkyBoxGlow(value, false),
+                    (value) => value.toFixed(2),
+                    SUNFLY_QUICK_CONTROL_TARGETS.skyGlow,
                 );
-                if (morphMode && state.skyBoxTrailPathMode !== "straight") {
-                    this._addRange(
-                        "Память пути",
-                        state.skyBoxHistoryTime,
-                        0.1,
-                        4,
-                        0.01,
-                        (value) => this._registry.setSkyBoxHistoryTime(value, true),
-                        (value) => this._registry.setSkyBoxHistoryTime(value, false),
-                    );
-                }
-                if (morphMode && state.skyBoxTrailPathMode === "flow") {
-                    this._addInterval(
-                        "Wave amplitude",
-                        state.skyBoxWaveAmplitudeRange,
-                        0,
-                        0.2,
-                        0.001,
-                        (value) => this._registry.setSkyBoxWaveAmplitudeRange(value, true),
-                        (value) => this._registry.setSkyBoxWaveAmplitudeRange(value, false),
-                        (value) => `${Math.round(value * 100)}%`,
-                    );
-                }
-
-                this._addSectionLabel("Post FX");
-                this._addEffectRow("Bloom", state.effects.bloom, (value) => this._registry.setEffectEnabled("bloom", value));
-                this._addRange("Bloom strength", state.effects.bloomStrength, 0, 4, 0.01, (value) => this._registry.setEffectValue("bloomStrength", value));
             }
         }
         if (panelId === "cloud") {
             this._addSegments<CloudQuickMode>("Слой", state.cloudMode, [
                 ["off", "Off"], ["sky", "Sky"], ["clouds", "Clouds"],
-            ], (value) => this._registry.setCloudMode(value));
+            ], (value) => this._registry.setCloudMode(value), SUNFLY_QUICK_CONTROL_TARGETS.cloudLayer);
+            this._addSectionLabel("Cloud shape");
+            this._addRange("Open Sky", state.cloudSettings.openSky, 0, 1, 0.001,
+                (value) => this._registry.setCloudAppearance({ screen_open_sky: value }),
+                (value) => this._registry.setCloudAppearance({ screen_open_sky: value }, false),
+                (value) => value.toFixed(3), SUNFLY_QUICK_CONTROL_TARGETS.cloudOpenSky);
+            this._addRange("Coverage", state.cloudSettings.coverage, 0, 1, 0.001,
+                (value) => this._registry.setCloudAppearance({ coverage: value }),
+                (value) => this._registry.setCloudAppearance({ coverage: value }, false),
+                (value) => value.toFixed(3), SUNFLY_QUICK_CONTROL_TARGETS.cloudCoverage);
+            this._addRange("Height", state.cloudSettings.height, 0, 20, 0.01,
+                (value) => this._registry.setCloudAppearance({ height: value }),
+                (value) => this._registry.setCloudAppearance({ height: value }, false),
+                (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.cloudHeight);
+            this._addRange("Altitude", state.cloudSettings.altitude, -20, 50, 0.01,
+                (value) => this._registry.setCloudAppearance({ altitude: value }),
+                (value) => this._registry.setCloudAppearance({ altitude: value }, false),
+                (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.cloudAltitude);
+            this._addSectionLabel("Day / night");
+            this._addSegments<CloudQuickSkyTimeMode>("Небо", state.cloudSettings.skyTimeMode, [
+                ["day", "Day"], ["cycle", "Cycle"], ["night", "Night"],
+            ], (value) => this._registry.setCloudSkyTimeMode(value), SUNFLY_QUICK_CONTROL_TARGETS.cloudSkyTimeMode);
+            this._addRange("Cycle seconds", state.cloudSettings.cycleSeconds, 10, 1200, 1,
+                (value) => this._registry.setCloudCycleSeconds(value),
+                (value) => this._registry.setCloudCycleSeconds(value, false),
+                (value) => `${Math.round(value)} s`, SUNFLY_QUICK_CONTROL_TARGETS.cloudCycleSeconds);
         }
         if (panelId === "morph") {
-            this._addToggle("MorphMesh", state.morphMesh, (value) => this._registry.setMorphEnabled(value));
-            this._addSegments<MorphMeshSurfaceDisplayMode>("Поверхность", state.morphDisplay, [
-                ["hidden", "Hidden"], ["wireframe", "Wire"], ["flat", "PBR"],
-            ], (value) => this._registry.setMorphDisplay(value));
+            this._addSegments<MorphMeshQuickDisplayMode>("Display", state.morphDisplay, [
+                ["hidden", "Hidden"], ["wireframe", "Wire"], ["solid", "Solid"],
+            ], (value) => this._registry.setMorphDisplay(value), SUNFLY_QUICK_CONTROL_TARGETS.morphDisplay);
+            this._addSegments<MorphMeshQuickMaterialMode>("Material", state.morphMaterial, [
+                ["legacy", "Legacy"], ["pbr", "PBR"],
+            ], (value) => this._registry.setMorphMaterial(value), SUNFLY_QUICK_CONTROL_TARGETS.morphMaterial);
+            this._addRange("Surface opacity", state.morphOpacity, 0, 1, 0.01,
+                (value) => this._registry.setMorphOpacity(value), (value) => this._registry.setMorphOpacity(value, false), (value) => `${Math.round(value * 100)}%`, SUNFLY_QUICK_CONTROL_TARGETS.morphOpacity);
+            if (state.morphMaterial === "pbr") {
+                this._addSegments<"blend" | "dither">("Opacity rendering", state.morphEnvironment.opacityComposite, [
+                    ["blend", "Smooth"], ["dither", "Depth-safe"],
+                ], (value) => this._registry.setMorphEnvironment({ opacityComposite: value }), SUNFLY_QUICK_CONTROL_TARGETS.morphOpacityComposite);
+            }
+
+            this._addToggle("Environment systems", state.morphEnvironment.enabled, (value) => this._registry.setMorphEnvironment({ enabled: value }, true), {
+                settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.morphEnvironment,
+                title: "Master gate для PBR, layered height и объектов; выбор PBR/Hybrid/Layered автоматически включает его.",
+            });
+
+            if (state.morphMaterial === "legacy") {
+                this._addSectionLabel("Legacy material");
+                this._addColor("Color", state.morphLegacyMaterial.color,
+                    (value) => this._registry.setMorphLegacyMaterial({ diffuse: value }), SUNFLY_QUICK_CONTROL_TARGETS.morphLegacyColor,
+                    (value) => this._registry.setMorphLegacyMaterial({ diffuse: value }, false));
+                this._addRange("Roughness", state.morphLegacyMaterial.roughness, 0, 1, 0.01,
+                    (value) => this._registry.setMorphLegacyMaterial({ roughness: value }),
+                    (value) => this._registry.setMorphLegacyMaterial({ roughness: value }, false),
+                    (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.morphLegacyRoughness);
+                this._addRange("Metalness", state.morphLegacyMaterial.metalness, 0, 1, 0.01,
+                    (value) => this._registry.setMorphLegacyMaterial({ metalness: value }),
+                    (value) => this._registry.setMorphLegacyMaterial({ metalness: value }, false),
+                    (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.morphLegacyMetalness);
+            } else {
+                this._addSectionLabel("PBR material");
+                this._addSelect<MorphMeshTerrainTheme>(
+                    "Material theme",
+                    state.morphEnvironment.theme,
+                    Object.values(MORPH_MESH_TERRAIN_THEMES).map((theme) => [theme.id, theme.label] as const),
+                    (value) => this._registry.setMorphEnvironment({ theme: value }, true),
+                    false,
+                    SUNFLY_QUICK_CONTROL_TARGETS.morphTheme,
+                );
+                this._addRange("Texture scale", state.morphEnvironment.textureScale, 0.05, 20, 0.05,
+                    (value) => this._registry.setMorphEnvironment({ textureScale: value }), (value) => this._registry.setMorphEnvironment({ textureScale: value }, false, false), (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.morphTextureScale);
+            }
+
+            this._addSectionLabel("Height / shape");
+            this._addSegments<MorphMeshQuickHeightMode>("Height layout", state.morphHeight, [
+                ["legacy", "Legacy"], ["hybrid", "Hybrid"], ["layered", "Layered"],
+            ], (value) => this._registry.setMorphHeight(value), SUNFLY_QUICK_CONTROL_TARGETS.morphHeightLayout);
+            if (state.morphHeight === "hybrid") {
+                this._addRange("Legacy / Layered", state.morphEnvironment.terrainBlend, 0, 1, 0.01,
+                    (value) => this._registry.setMorphEnvironment({ terrainBlend: value }), (value) => this._registry.setMorphEnvironment({ terrainBlend: value }, false, false), (value) => `${Math.round(value * 100)}%`, SUNFLY_QUICK_CONTROL_TARGETS.morphTerrainBlend);
+            }
+            this._addRange("Amplitude", state.morphBaseShape.amplitude, 0, 3, 0.01,
+                (value) => this._registry.setMorphBaseShape({ amplitude: value }),
+                (value) => this._registry.setMorphBaseShape({ amplitude: value }, false),
+                (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.morphBaseAmplitude);
+            this._addRange("Frequency", state.morphBaseShape.frequency, 0, 0.5, 0.001,
+                (value) => this._registry.setMorphBaseShape({ frequency: value }),
+                (value) => this._registry.setMorphBaseShape({ frequency: value }, false),
+                (value) => value.toFixed(3), SUNFLY_QUICK_CONTROL_TARGETS.morphBaseFrequency);
+            this._addRange("Flow X", state.morphBaseShape.speedX, 0, 2, 0.01,
+                (value) => this._registry.setMorphBaseShape({ speedX: value }),
+                (value) => this._registry.setMorphBaseShape({ speedX: value }, false),
+                (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.morphBaseSpeed);
+            this._addRange("Flow Z", state.morphBaseShape.speedZ, 0, 2, 0.01,
+                (value) => this._registry.setMorphBaseShape({ speedZ: value }),
+                (value) => this._registry.setMorphBaseShape({ speedZ: value }, false),
+                (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.morphBaseSpeed);
+            if (state.morphMaterial === "pbr") {
+                const alphaDisabled = !state.morphEnvironment.alphaEnabled;
+                this._addSectionLabel("Terrain alpha");
+                // Совпадающее с секцией имя поднимает master в summary: активную
+                // маску теперь видно, даже когда её параметры свёрнуты.
+                this._addToggle("Terrain alpha", state.morphEnvironment.alphaEnabled, (value) => this._registry.setMorphEnvironment({ alphaEnabled: value }), {
+                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaEnabled,
+                    title: "Отдельная маска материала. Cutout вырезает отверстия, Soft fade использует прозрачный render pass.",
+                });
+                this._addSegments<"masked" | "soft">("Alpha mode", state.morphEnvironment.alphaMode, [
+                    ["masked", "Cutout"], ["soft", "Soft fade"],
+                ], (value) => this._registry.setMorphEnvironment({ alphaMode: value }), SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaMode, alphaDisabled);
+                this._addSegments<"ground" | "transition" | "rock" | "height">("Alpha source", state.morphEnvironment.alphaSource, [
+                    ["height", "Height"], ["ground", "Ground"], ["transition", "Transition"], ["rock", "Rock"],
+                ], (value) => this._registry.setMorphEnvironment({ alphaSource: value }), SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaSource, alphaDisabled);
+                this._addToggle("Invert alpha", state.morphEnvironment.alphaInvert, (value) => this._registry.setMorphEnvironment({ alphaInvert: value }), {
+                    disabled: alphaDisabled,
+                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaInvert,
+                });
+                this._addRange("Mask amount", state.morphEnvironment.alphaStrength, 0, 1, 0.01,
+                    (value) => this._registry.setMorphEnvironment({ alphaStrength: value }), (value) => this._registry.setMorphEnvironment({ alphaStrength: value }, false, false), (value) => `${Math.round(value * 100)}%`, SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaStrength, alphaDisabled);
+                this._addRange("Mask cutoff", state.morphEnvironment.alphaCutoff, 0, 1, 0.01,
+                    (value) => this._registry.setMorphEnvironment({ alphaCutoff: value }), (value) => this._registry.setMorphEnvironment({ alphaCutoff: value }, false, false), (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaCutoff, alphaDisabled);
+                this._addRange("Edge softness", state.morphEnvironment.alphaSoftness, 0.001, 0.5, 0.001,
+                    (value) => this._registry.setMorphEnvironment({ alphaSoftness: value }), (value) => this._registry.setMorphEnvironment({ alphaSoftness: value }, false, false), (value) => value.toFixed(3), SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaSoftness,
+                    alphaDisabled || state.morphEnvironment.alphaMode !== "soft");
+                this._addRange("Height min", state.morphEnvironment.alphaHeightMinM, -2, 2, 0.005,
+                    (value) => this._registry.setMorphEnvironment({ alphaHeightMinM: value }), (value) => this._registry.setMorphEnvironment({ alphaHeightMinM: value }, false, false), (value) => `${value.toFixed(3)} m`, SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaHeightMin,
+                    alphaDisabled || state.morphEnvironment.alphaSource !== "height");
+                this._addRange("Height max", state.morphEnvironment.alphaHeightMaxM, -2, 2, 0.005,
+                    (value) => this._registry.setMorphEnvironment({ alphaHeightMaxM: value }), (value) => this._registry.setMorphEnvironment({ alphaHeightMaxM: value }, false, false), (value) => `${value.toFixed(3)} m`, SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaHeightMax,
+                    alphaDisabled || state.morphEnvironment.alphaSource !== "height");
+            }
+            this._addSectionLabel("Objects");
+            this._addToggleGrid([
+                { label: "Surface objects", value: state.morphEnvironment.scatterEnabled, onChange: (value) => this._registry.setMorphEnvironment({ scatterEnabled: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.morphScatterEnabled },
+                { label: "Rocks", value: state.morphEnvironment.rocks, onChange: (value) => this._registry.setMorphEnvironment({ rocks: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.morphScatterRocks },
+                { label: "Shrubs", value: state.morphEnvironment.scrub, onChange: (value) => this._registry.setMorphEnvironment({ scrub: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.morphScatterScrub },
+                { label: "Ground cover", value: state.morphEnvironment.groundCover, onChange: (value) => this._registry.setMorphEnvironment({ groundCover: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.morphScatterGroundCover },
+            ]);
+            this._addSegments<"off" | "replace">("Object map", state.morphEnvironment.scatterGroundMaskMode, [
+                ["off", "Off"], ["replace", "Height"],
+            ], (value) => this._registry.setMorphEnvironment({ scatterGroundMaskMode: value }), SUNFLY_QUICK_CONTROL_TARGETS.morphScatterGroundMask);
+            this._addRange("Object scale", state.morphEnvironment.objectScale, 0.05, 20, 0.05,
+                (value) => this._registry.setMorphEnvironment({ objectScale: value }), (value) => this._registry.setMorphEnvironment({ objectScale: value }, false, false), (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.morphScatterObjectScale);
+            this._addToggle("LOD debug", state.morphEnvironment.scatterDebug, (value) => this._registry.setMorphEnvironment({ scatterDebug: value }), {
+                settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.morphScatterDebug,
+            });
         }
         if (panelId === "grass") {
-            this._addToggle("Grass", state.grass, (value) => this._registry.setGrass(value), {
-                settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassEnabled,
-            });
             this._addSegments<boolean>("Распределение", state.grassDensityMap, [
                 [false, "All"], [true, "Density"],
-            ], (value) => this._registry.setGrassDensityMap(value));
+            ], (value) => this._registry.setGrassDensityMap(value), SUNFLY_QUICK_CONTROL_TARGETS.grassDensity);
+            this._addSegments<"off" | "replace" | "multiply">("Ground mask", state.grassGroundMaskMode, [
+                ["off", "Off"], ["replace", "Height"], ["multiply", "Height×Density"],
+            ], (value) => this._registry.setGrassGroundMaskMode(value), SUNFLY_QUICK_CONTROL_TARGETS.grassGroundMask);
+            this._addCollapsibleSection("grass-density", "Density map", () => {
+                this._addSegments<number>("Quality", state.grassSettings.densityQuality, [
+                    [2, "Low"], [4, "Balanced"], [8, "High"], [16, "Ultra"],
+                ], (value) => this._registry.setGrassLayout({ densityQuality: value }), SUNFLY_QUICK_CONTROL_TARGETS.grassDensityQuality);
+                this._addRange("Coverage", state.grassSettings.densityCoverage, 0, 1, 0.01,
+                    (value) => this._registry.setGrassLayout({ densityCoverage: value }), undefined,
+                    (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.grassDensityCoverage);
+                this._addRange("Softness", state.grassSettings.densitySoftness, 0.01, 0.5, 0.01,
+                    (value) => this._registry.setGrassLayout({ densitySoftness: value }), undefined,
+                    (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.grassDensitySoftness);
+            });
+            this._addCollapsibleSection("grass-lod", "Near / Mid / Far", () => {
+                this._addRange("Near window", state.grassSettings.nearWindow, 1, 31, 2,
+                    (value) => this._registry.setGrassLayout({ nearWindow: value }), undefined,
+                    (value) => Math.round(value).toString(), SUNFLY_QUICK_CONTROL_TARGETS.grassNearWindow);
+                this._addRange("Mid window", state.grassSettings.midWindow, 1, 31, 2,
+                    (value) => this._registry.setGrassLayout({ midWindow: value }), undefined,
+                    (value) => Math.round(value).toString(), SUNFLY_QUICK_CONTROL_TARGETS.grassMidWindow);
+                this._addRange("Far window", state.grassSettings.farWindow, 1, 31, 2,
+                    (value) => this._registry.setGrassLayout({ farWindow: value }), undefined,
+                    (value) => Math.round(value).toString(), SUNFLY_QUICK_CONTROL_TARGETS.grassFarWindow);
+                this._addRange("Near / chunk", state.grassSettings.nearPerChunk, 0, 50000, 1,
+                    (value) => this._registry.setGrassLayout({ nearPerChunk: value }), undefined,
+                    (value) => Math.round(value).toLocaleString(), SUNFLY_QUICK_CONTROL_TARGETS.grassNearPerChunk);
+                this._addRange("Mid / chunk", state.grassSettings.midPerChunk, 0, 50000, 1,
+                    (value) => this._registry.setGrassLayout({ midPerChunk: value }), undefined,
+                    (value) => Math.round(value).toLocaleString(), SUNFLY_QUICK_CONTROL_TARGETS.grassMidPerChunk);
+                this._addRange("Far / chunk", state.grassSettings.farPerChunk, 0, 50000, 1,
+                    (value) => this._registry.setGrassLayout({ farPerChunk: value }), undefined,
+                    (value) => Math.round(value).toLocaleString(), SUNFLY_QUICK_CONTROL_TARGETS.grassFarPerChunk);
+            });
+            this._addCollapsibleSection("grass-blade", "Blade", () => {
+                this._addRange("Width", state.grassSettings.bladeWidth, 0, 0.05, 0.0001,
+                    (value) => this._registry.setGrassVisual({ bladeWidth: value }), undefined,
+                    (value) => value.toFixed(4), SUNFLY_QUICK_CONTROL_TARGETS.grassBladeWidth);
+                this._addRange("Height", state.grassSettings.bladeHeight, 0, 2, 0.01,
+                    (value) => this._registry.setGrassVisual({ bladeHeight: value }), undefined,
+                    (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.grassBladeHeight);
+                this._addToggle("Fill", state.grassSettings.fill, (value) => this._registry.setGrassVisual({ fill: value }), {
+                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassFill,
+                });
+                this._addColor("Bottom", state.grassSettings.bottomColor,
+                    (value) => this._registry.setGrassVisual({ bottomColor: value }), SUNFLY_QUICK_CONTROL_TARGETS.grassBottomColor,
+                    (value) => this._registry.setGrassVisual({ bottomColor: value }, false));
+                this._addColor("Top", state.grassSettings.topColor,
+                    (value) => this._registry.setGrassVisual({ topColor: value }), SUNFLY_QUICK_CONTROL_TARGETS.grassTopColor,
+                    (value) => this._registry.setGrassVisual({ topColor: value }, false));
+            });
+            this._addCollapsibleSection("grass-effects", "Render effects", () => {
+                this._addToggleGrid([
+                    { label: "Outline", value: state.grassSettings.outlineEnabled, onChange: (value) => this._registry.setGrassVisual({ outlineEnabled: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineEnabled },
+                    { label: "Color pulse", value: state.grassSettings.pulseEnabled, onChange: (value) => this._registry.setGrassVisual({ pulseEnabled: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassPulseEnabled },
+                    { label: "Wind glow", value: state.grassSettings.windGlowEnabled, onChange: (value) => this._registry.setGrassVisual({ windGlowEnabled: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassWindGlowEnabled },
+                ]);
+                this._addRange("Outline width", state.grassSettings.outlineWidth, 0.01, 0.95, 0.001,
+                    (value) => this._registry.setGrassVisual({ outlineWidth: value }),
+                    (value) => this._registry.setGrassVisual({ outlineWidth: value }, false),
+                    (value) => value.toFixed(3), SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineWidth);
+                this._addColor("Outline color", state.grassSettings.outlineColor,
+                    (value) => this._registry.setGrassVisual({ outlineColor: value }), SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineColor,
+                    (value) => this._registry.setGrassVisual({ outlineColor: value }, false));
+                this._addColor("Outline glow", state.grassSettings.outlineGlowColor,
+                    (value) => this._registry.setGrassVisual({ outlineGlowColor: value }), SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineGlowColor,
+                    (value) => this._registry.setGrassVisual({ outlineGlowColor: value }, false));
+            });
+        }
+        if (panelId === "trees") {
+            this._addToggle("Trees", state.trees.enabled, (value) => this._registry.setTrees({ enabled: value }), {
+                settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.treesEnabled,
+            });
+            this._addSegments<"off" | "replace" | "multiply">("Ground mask", state.trees.groundMaskMode, [
+                ["off", "Off"], ["replace", "Height"], ["multiply", "Height×Density"],
+            ], (value) => this._registry.setTrees({ ground_mask_mode: value }), SUNFLY_QUICK_CONTROL_TARGETS.treesGroundMask);
+            this._addRange("Count", state.trees.count, 0, 1000, 1,
+                (value) => this._registry.setTrees({ count: Math.round(value) }), undefined,
+                (value) => Math.round(value).toString(), SUNFLY_QUICK_CONTROL_TARGETS.treesCount);
+            this._addRange("Scale", state.trees.scale, 0, 5, 0.01,
+                (value) => this._registry.setTrees({ scale: value }),
+                (value) => this._registry.setTrees({ scale: value }, false),
+                (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.treesScale);
+            this._addCollapsibleSection("trees-lod", "Chunk LOD", () => {
+                this._addRange("Near +cells", state.trees.nearChunks, 0, 40, 1,
+                    (value) => this._registry.setTrees({ near_chunks: Math.round(value) }), undefined,
+                    (value) => Math.round(value).toString(), SUNFLY_QUICK_CONTROL_TARGETS.treesNearChunks);
+                this._addRange("Mid +cells", state.trees.midChunks, 0, 40, 1,
+                    (value) => this._registry.setTrees({ mid_chunks: Math.round(value) }), undefined,
+                    (value) => Math.round(value).toString(), SUNFLY_QUICK_CONTROL_TARGETS.treesMidChunks);
+                this._addRange("Far +cells", state.trees.farChunks, 0, 40, 1,
+                    (value) => this._registry.setTrees({ far_chunks: Math.round(value) }), undefined,
+                    (value) => Math.round(value).toString(), SUNFLY_QUICK_CONTROL_TARGETS.treesFarChunks);
+                this._addRange("Preload +cells", state.trees.preloadChunks, 0, 8, 1,
+                    (value) => this._registry.setTrees({ preload_chunks: Math.round(value) }), undefined,
+                    (value) => Math.round(value).toString(), SUNFLY_QUICK_CONTROL_TARGETS.treesPreloadChunks);
+                this._addRange("Clear radius", state.trees.clearRadius, 0, 8, 0.05,
+                    (value) => this._registry.setTrees({ clear_radius_ch: value }), undefined,
+                    (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.treesClearRadius);
+                this._addToggle("Legacy cone proxy", state.trees.farProxyEnabled,
+                    (value) => this._registry.setTrees({ far_proxy_enabled: value }), {
+                        title: "Диагностическая старая заглушка; по умолчанию Far использует настоящий статичный GLTF",
+                        settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.treesFarProxy,
+                    });
+            });
+            this._addCollapsibleSection("trees-fade", "Появление / Fade", () => {
+                this._addSegments<"linear" | "smoothstep" | "smootherstep">("Функция", state.trees.fadeCurve, [
+                    ["linear", "Linear"], ["smoothstep", "Smooth"], ["smootherstep", "Smoother"],
+                ], (value) => this._registry.setTrees({ fade_curve: value }), SUNFLY_QUICK_CONTROL_TARGETS.treesFadeCurve);
+                this._addRange("Появление", state.trees.fadeIn, 0.05, 10, 0.05,
+                    (value) => this._registry.setTrees({ fade_in_s: value }),
+                    (value) => this._registry.setTrees({ fade_in_s: value }, false),
+                    (value) => `${value.toFixed(2)} s`, SUNFLY_QUICK_CONTROL_TARGETS.treesFadeIn);
+                this._addRange("Исчезновение", state.trees.fadeOut, 0.05, 10, 0.05,
+                    (value) => this._registry.setTrees({ fade_out_s: value }),
+                    (value) => this._registry.setTrees({ fade_out_s: value }, false),
+                    (value) => `${value.toFixed(2)} s`, SUNFLY_QUICK_CONTROL_TARGETS.treesFadeOut);
+                this._addRange("LOD переход", state.trees.lodCrossfade, 0.05, 10, 0.05,
+                    (value) => this._registry.setTrees({ lod_crossfade_s: value }),
+                    (value) => this._registry.setTrees({ lod_crossfade_s: value }, false),
+                    (value) => `${value.toFixed(2)} s`, SUNFLY_QUICK_CONTROL_TARGETS.treesLodCrossfade);
+            });
+            this._addCollapsibleSection("trees-debug", "Debug", () => {
+                this._addToggleGrid([
+                    { label: "LOD / fade map", value: state.trees.lodDebug, onChange: (value) => this._registry.setDebugTreeLodMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugTreeLod },
+                    { label: "Density map", value: state.trees.densityDebug, onChange: (value) => this._registry.setDebugTreeDensityMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugTreeDensity },
+                ]);
+            });
         }
         if (panelId === "effects") {
-            this._addEffectRow("Bloom", state.effects.bloom, (value) => this._registry.setEffectEnabled("bloom", value));
-            this._addRange("Strength", state.effects.bloomStrength, 0, 4, 0.01, (value) => this._registry.setEffectValue("bloomStrength", value));
-            this._addEffectRow("Aqua", state.effects.aqua, (value) => this._registry.setEffectEnabled("aqua", value));
-            this._addEffectRow("Streak", state.effects.streak, (value) => this._registry.setEffectEnabled("streak", value));
-            this._addRange("Intensity", state.effects.streakIntensity, 0, 2, 0.01, (value) => this._registry.setEffectValue("streakIntensity", value));
-            this._addEffectRow("Recolor", state.effects.recolor, (value) => this._registry.setEffectEnabled("recolor", value));
-            this._addRange("Fill opacity", state.effects.recolorOpacity, 0, 1, 0.01, (value) => this._registry.setEffectValue("recolorOpacity", value));
-            this._addEffectRow("Glitch", state.effects.glitch, (value) => this._registry.setEffectEnabled("glitch", value));
+            this._addSectionLabel("Bloom");
+            this._addToggle("Bloom", state.effects.bloom, (value) => this._registry.setEffectEnabled("bloom", value), {
+                settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.effectBloom,
+            });
+            this._addRange("Strength", state.effects.bloomStrength, 0, 4, 0.01, (value) => this._registry.setEffectValue("bloomStrength", value), (value) => this._registry.setEffectValue("bloomStrength", value, false), undefined, SUNFLY_QUICK_CONTROL_TARGETS.effectBloomStrength);
+            this._addSectionLabel("Streak");
+            this._addToggle("Streak", state.effects.streak, (value) => this._registry.setEffectEnabled("streak", value), {
+                settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.effectStreak,
+            });
+            this._addRange("Intensity", state.effects.streakIntensity, 0, 2, 0.01, (value) => this._registry.setEffectValue("streakIntensity", value), (value) => this._registry.setEffectValue("streakIntensity", value, false), undefined, SUNFLY_QUICK_CONTROL_TARGETS.effectStreakIntensity);
+            this._addSectionLabel("Recolor");
+            this._addToggle("Recolor", state.effects.recolor, (value) => this._registry.setEffectEnabled("recolor", value), {
+                settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.effectRecolor,
+            });
+            this._addRange("Fill opacity", state.effects.recolorOpacity, 0, 1, 0.01, (value) => this._registry.setEffectValue("recolorOpacity", value), (value) => this._registry.setEffectValue("recolorOpacity", value, false), undefined, SUNFLY_QUICK_CONTROL_TARGETS.effectRecolorOpacity);
+            this._addSectionLabel("Aqua / Glitch");
+            this._addToggleGrid([
+                { label: "Aqua", value: state.effects.aqua, onChange: (value) => this._registry.setEffectEnabled("aqua", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.effectAqua },
+                { label: "Glitch", value: state.effects.glitch, onChange: (value) => this._registry.setEffectEnabled("glitch", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.effectGlitch },
+            ]);
         }
         if (panelId === "debug") {
-            this._addToggle("Панель", state.debugMaps.enabled, (value) => this._registry.setDebugMapsEnabled(value));
             this._addSectionLabel("Карты");
-            this._addToggle("World / Morph", state.debugMaps.world, (value) => this._registry.setDebugWorldMap(value));
-            this._addToggle("Grass density", state.debugMaps.grass, (value) => this._registry.setDebugGrassMap(value));
-            this._addToggle(
-                "Cloud state",
-                state.debugMaps.cloud,
-                (value) => this._registry.setDebugCloudMap(value),
+            this._addToggleGrid([
+                { label: "World / Morph", value: state.debugMaps.world, onChange: (value) => this._registry.setDebugWorldMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugWorld },
+                { label: "Grass density", value: state.debugMaps.grass, onChange: (value) => this._registry.setDebugGrassMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugGrass },
                 {
+                    label: "Tree density",
+                    value: state.debugMaps.treeDensity,
+                    onChange: (value) => this._registry.setDebugTreeDensityMap(value),
+                    disabled: !state.trees.enabled,
+                    title: state.trees.enabled ? "Production density mask" : "Trees выключены",
+                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugTreeDensity,
+                },
+                {
+                    label: "Tree load zones",
+                    value: state.debugMaps.treeLod,
+                    onChange: (value) => this._registry.setDebugTreeLodMap(value),
+                    disabled: !state.trees.enabled,
+                    title: state.trees.enabled ? "Near / Mid / Far / Preload" : "Trees выключены",
+                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugTreeLod,
+                },
+                {
+                    label: "Cloud state",
+                    value: state.debugMaps.cloud,
+                    onChange: (value) => this._registry.setDebugCloudMap(value),
                     disabled: !state.debugMaps.cloudAvailable,
                     title: state.debugMaps.cloudAvailable ? "" : "CloudField выключен",
+                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugCloud,
                 },
-            );
-            this._addToggle("Hero camera", state.debugMaps.heroCamera, (value) => this._registry.setDebugHeroCameraMap(value));
+                { label: "Hero camera", value: state.debugMaps.heroCamera, onChange: (value) => this._registry.setDebugHeroCameraMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugCamera },
+            ]);
+            this._addSectionLabel("Композиция");
+            this._addSegments<DebugMapDockMode>("Режим", state.debugMaps.mode, [
+                ["overlay", "Overlay"], ["stack", "Stack"], ["tabs", "Tabs"],
+            ], (value) => this._registry.setDebugMapMode(value), SUNFLY_QUICK_CONTROL_TARGETS.debugMode);
+            if (state.debugMaps.mode === "overlay") {
+                const bases: Array<readonly [DebugMapDockActive, string]> = [["world", "World"]];
+                if (state.debugMaps.cloud) bases.push(["cloud", "Cloud"]);
+                if (state.debugMaps.heroCamera) bases.push(["camera", "Hero"]);
+                this._addSegments<DebugMapDockActive>("GPU / base", state.debugMaps.active, bases,
+                    (value) => this._registry.setDebugMapActive(value), SUNFLY_QUICK_CONTROL_TARGETS.debugActive);
+                this._addRange("Overlay opacity", state.debugMaps.overlayOpacity, 0.05, 1, 0.01,
+                    (value) => this._registry.setDebugMapOverlayOpacity(value), (value) => this._registry.setDebugMapOverlayOpacity(value, false), (value) => `${Math.round(value * 100)}%`, SUNFLY_QUICK_CONTROL_TARGETS.debugOverlayOpacity);
+            }
             this._addSectionLabel("Обновление");
             this._addRange(
                 "Размер",
@@ -354,8 +743,9 @@ export class SunFlyQuickControls {
                 320,
                 1,
                 (value) => this._registry.setDebugMapSize(value),
-                undefined,
+                (value) => this._registry.setDebugMapSize(value, false),
                 (value) => `${Math.round(value)} px`,
+                SUNFLY_QUICK_CONTROL_TARGETS.debugSize,
             );
             this._addRange(
                 "World map Hz",
@@ -364,10 +754,48 @@ export class SunFlyQuickControls {
                 20,
                 1,
                 (value) => this._registry.setDebugMapUpdateHz(value),
-                undefined,
+                (value) => this._registry.setDebugMapUpdateHz(value, false),
                 (value) => `${Math.round(value)} Hz`,
+                SUNFLY_QUICK_CONTROL_TARGETS.debugUpdateHz,
             );
         }
+        this._collapseLabeledSections(panelId);
+    }
+
+    private _getPanelMasterState(panelId: QuickPanelId, state: SunFlyFeatureSnapshot): QuickMasterState {
+        if (panelId === "lights") {
+            const count = [state.sceneLights, state.ambientLight, state.heroLocalLight].filter(Boolean).length;
+            return count === 0 ? "off" : count === 3 ? "on" : "mixed";
+        }
+        if (panelId === "effects") {
+            return state.effects.state;
+        }
+        const enabled = {
+            camera: state.cameraMode !== "observer",
+            spirit: state.spirit,
+            sky: state.skyBox,
+            cloud: state.cloudMode !== "off",
+            morph: state.morphMesh,
+            grass: state.grass,
+            trees: state.trees.enabled,
+            debug: state.debugMaps.enabled,
+        }[panelId];
+        return enabled ? "on" : "off";
+    }
+
+    private _getPanelSettingsTarget(panelId: QuickPanelId): SunFlyQuickControlTargetId | null {
+        return {
+            camera: SUNFLY_QUICK_CONTROL_TARGETS.cameraPanel,
+            lights: null,
+            spirit: SUNFLY_QUICK_CONTROL_TARGETS.spiritEnabled,
+            sky: SUNFLY_QUICK_CONTROL_TARGETS.skyEnabled,
+            cloud: SUNFLY_QUICK_CONTROL_TARGETS.cloudLayer,
+            morph: SUNFLY_QUICK_CONTROL_TARGETS.morphEnabled,
+            grass: SUNFLY_QUICK_CONTROL_TARGETS.grassEnabled,
+            trees: SUNFLY_QUICK_CONTROL_TARGETS.treesEnabled,
+            effects: SUNFLY_QUICK_CONTROL_TARGETS.effectsRoot,
+            debug: SUNFLY_QUICK_CONTROL_TARGETS.debugDockEnabled,
+        }[panelId];
     }
 
     private _addToggle(
@@ -380,31 +808,56 @@ export class SunFlyQuickControls {
             settingsTarget?: SunFlyQuickControlTargetId;
         } = {},
     ) {
-        const row = this._makeRow(label, options.settingsTarget);
+        const row = document.createElement("div");
+        row.className = "sunfly-quick-controls__toggle-item";
         row.classList.toggle("is-disabled", options.disabled === true);
         const button = document.createElement("button");
         button.type = "button";
         button.className = "sunfly-quick-controls__toggle";
         button.classList.toggle("is-active", value);
-        button.textContent = value ? "ON" : "OFF";
+        button.textContent = label;
         button.setAttribute("aria-pressed", value ? "true" : "false");
         button.disabled = options.disabled === true;
         if (options.title) button.title = options.title;
         button.addEventListener("click", () => onChange(!value));
-        row.appendChild(button);
+        row.append(button);
+        if (options.settingsTarget) row.append(this._createSettingsButton(label, options.settingsTarget));
+        this._panel.appendChild(row);
     }
 
-    private _addEffectRow(label: string, value: boolean, onChange: (value: boolean) => void) {
-        this._addToggle(label, value, onChange);
+    private _addToggleGrid(definitions: QuickToggleDefinition[]) {
+        const grid = document.createElement("div");
+        grid.className = "sunfly-quick-controls__toggle-grid";
+        this._panel.appendChild(grid);
+        definitions.forEach((definition) => {
+            const item = document.createElement("div");
+            item.className = "sunfly-quick-controls__toggle-item";
+            item.classList.toggle("is-disabled", definition.disabled === true);
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "sunfly-quick-controls__toggle";
+            button.classList.toggle("is-active", definition.value);
+            button.textContent = definition.label;
+            button.disabled = definition.disabled === true;
+            button.setAttribute("aria-pressed", definition.value ? "true" : "false");
+            if (definition.title) button.title = definition.title;
+            button.addEventListener("click", () => definition.onChange(!definition.value));
+            item.appendChild(button);
+            if (definition.settingsTarget) item.append(this._createSettingsButton(definition.label, definition.settingsTarget));
+            grid.appendChild(item);
+        });
     }
 
-    private _addSegments<T extends string | boolean>(
+    private _addSegments<T extends string | boolean | number>(
         label: string,
         value: T,
         options: ReadonlyArray<readonly [T, string]>,
         onChange: (value: T) => void,
+        settingsTarget?: SunFlyQuickControlTargetId,
+        disabled = false,
     ) {
-        const row = this._makeRow(label);
+        const row = this._makeRow(label, settingsTarget);
+        row.classList.toggle("is-disabled", disabled);
         const group = document.createElement("div");
         group.className = "sunfly-quick-controls__segments";
         options.forEach(([option, optionLabel]) => {
@@ -413,10 +866,35 @@ export class SunFlyQuickControls {
             button.textContent = optionLabel;
             button.classList.toggle("is-active", option === value);
             button.setAttribute("aria-pressed", option === value ? "true" : "false");
+            button.disabled = disabled;
             button.addEventListener("click", () => onChange(option));
             group.appendChild(button);
         });
         row.appendChild(group);
+    }
+
+    private _addSelect<T extends string>(
+        label: string,
+        value: T,
+        options: ReadonlyArray<readonly [T, string]>,
+        onChange: (value: T) => void,
+        disabled = false,
+        settingsTarget?: SunFlyQuickControlTargetId,
+    ) {
+        const row = this._makeRow(label, settingsTarget);
+        row.classList.toggle("is-disabled", disabled);
+        const select = document.createElement("select");
+        select.className = "sunfly-quick-controls__select";
+        select.disabled = disabled;
+        options.forEach(([option, optionLabel]) => {
+            const item = document.createElement("option");
+            item.value = option;
+            item.textContent = optionLabel;
+            item.selected = option === value;
+            select.appendChild(item);
+        });
+        select.addEventListener("change", () => onChange(select.value as T));
+        row.appendChild(select);
     }
 
     private _addRange(
@@ -428,23 +906,27 @@ export class SunFlyQuickControls {
         onChange: (value: number) => void,
         onInput?: (value: number) => void,
         format: (value: number) => string = (next) => next.toFixed(2),
+        settingsTarget?: SunFlyQuickControlTargetId,
+        disabled = false,
     ) {
-        const row = this._makeRow(label);
+        const row = this._makeRow(label, settingsTarget);
+        row.classList.toggle("is-disabled", disabled);
         const range = document.createElement("input");
         range.type = "range";
         range.min = String(min);
         range.max = String(max);
         range.step = String(step);
         range.value = String(value);
+        range.disabled = disabled;
         range.title = `${label}: ${format(value)}`;
-        range.addEventListener("change", () => onChange(Number(range.value)));
+        range.addEventListener("change", () => this._commitLive(() => onChange(Number(range.value))));
         const output = document.createElement("output");
         output.textContent = format(value);
         range.addEventListener("input", () => {
             const next = Number(range.value);
             output.textContent = format(next);
             range.title = `${label}: ${format(next)}`;
-            onInput?.(next);
+            if (onInput) this._queueLive(() => onInput(next));
         });
         row.append(range, output);
     }
@@ -458,8 +940,9 @@ export class SunFlyQuickControls {
         onChange: (value: SkyBoxInterval) => void,
         onInput?: (value: SkyBoxInterval) => void,
         format: (value: number) => string = (next) => next.toFixed(2),
+        settingsTarget?: SunFlyQuickControlTargetId,
     ) {
-        const row = this._makeRow(label);
+        const row = this._makeRow(label, settingsTarget);
         row.classList.add("sunfly-quick-controls__row--interval");
         const control = document.createElement("div");
         control.className = "sunfly-quick-controls__interval";
@@ -496,8 +979,8 @@ export class SunFlyQuickControls {
             output.textContent = `${format(nextMin)}–${format(nextMax)}`;
             const next = { min: nextMin, max: nextMax };
             if (notify) {
-                if (commit) onChange(next);
-                else onInput?.(next);
+                if (commit) this._commitLive(() => onChange(next));
+                else if (onInput) this._queueLive(() => onInput(next));
             }
         };
         low.addEventListener("input", () => sync("low", false));
@@ -509,63 +992,26 @@ export class SunFlyQuickControls {
         sync("low", false, false);
     }
 
-    private _addSkySpeedScale(state: SunFlyFeatureSnapshot) {
-        const row = this._makeRow("Скорость");
-        row.classList.add("sunfly-quick-controls__row--speed");
-        const scale = document.createElement("div");
-        scale.className = "sunfly-quick-controls__speed-scale";
-        scale.dataset.skySpeedScale = "true";
-        const activation = document.createElement("span");
-        activation.className = "sunfly-quick-controls__speed-activation";
-        activation.dataset.role = "activation";
-        const cruise = document.createElement("span");
-        cruise.className = "sunfly-quick-controls__speed-marker is-cruise";
-        cruise.dataset.role = "cruise";
-        const boost = document.createElement("span");
-        boost.className = "sunfly-quick-controls__speed-marker is-boost";
-        boost.dataset.role = "boost";
-        const current = document.createElement("span");
-        current.className = "sunfly-quick-controls__speed-marker is-current";
-        current.dataset.role = "current";
-        scale.append(activation, cruise, boost, current);
+    private _addColor(
+        label: string,
+        value: string,
+        onChange: (value: string) => void,
+        settingsTarget?: SunFlyQuickControlTargetId,
+        onInput?: (value: string) => void,
+    ) {
+        const row = this._makeRow(label, settingsTarget);
+        const input = document.createElement("input");
+        input.type = "color";
+        input.className = "sunfly-quick-controls__color";
+        input.value = value;
+        input.addEventListener("change", () => this._commitLive(() => onChange(input.value)));
         const output = document.createElement("output");
-        output.dataset.role = "speed-output";
-        row.append(scale, output);
-        this._syncSkySpeedScale(row, state);
-    }
-
-    private _syncSkySpeedScale(root: Element, state: SunFlyFeatureSnapshot) {
-        const max = Math.max(
-            0.1,
-            state.skyBoxEffectSpeedRange.max * 1.15,
-            state.skyBoxBoostSpeed * 1.15,
-            state.skyBoxCurrentSpeed * 1.15,
-        );
-        const percent = (value: number) => `${Math.max(0, Math.min(100, value / max * 100))}%`;
-        const activation = root.querySelector<HTMLElement>("[data-role='activation']");
-        const activationStart = state.skyBoxEffectSpeedRange.min / max * 100;
-        const activationEnd = state.skyBoxEffectSpeedRange.max / max * 100;
-        if (activation) {
-            activation.style.left = `${activationStart}%`;
-            activation.style.width = `${Math.max(0, activationEnd - activationStart)}%`;
-        }
-        const cruise = root.querySelector<HTMLElement>("[data-role='cruise']");
-        const boost = root.querySelector<HTMLElement>("[data-role='boost']");
-        const current = root.querySelector<HTMLElement>("[data-role='current']");
-        if (cruise) cruise.style.left = percent(state.skyBoxCruiseSpeed);
-        if (boost) boost.style.left = percent(state.skyBoxBoostSpeed);
-        if (current) current.style.left = percent(state.skyBoxCurrentSpeed);
-        const output = root.querySelector<HTMLOutputElement>("[data-role='speed-output']");
-        if (output) {
-            output.textContent = `v ${state.skyBoxCurrentSpeed.toFixed(2)} · c ${state.skyBoxCruiseSpeed.toFixed(2)} · b ${state.skyBoxBoostSpeed.toFixed(2)} · ${Math.round(state.skyBoxEffect * 100)}%`;
-        }
-    }
-
-    private _refreshSkyRuntime() {
-        if (this._activePanel !== "sky") return;
-        const speedRow = this._panel.querySelector(".sunfly-quick-controls__row--speed");
-        if (!speedRow) return;
-        this._syncSkySpeedScale(speedRow, this._registry.snapshot());
+        output.textContent = value.toUpperCase();
+        input.addEventListener("input", () => {
+            output.textContent = input.value.toUpperCase();
+            if (onInput) this._queueLive(() => onInput(input.value));
+        });
+        row.append(input, output);
     }
 
     private _addSectionLabel(label: string) {
@@ -575,50 +1021,213 @@ export class SunFlyQuickControls {
         this._panel.appendChild(section);
     }
 
-    private _addAction(label: string, command: string, onClick: () => void) {
-        const row = this._makeRow(label);
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "sunfly-quick-controls__action";
-        button.textContent = command;
-        button.addEventListener("click", onClick);
-        row.appendChild(button);
+    private _addRuntimeValue(label: string, value: string, runtimeOnlyReason: string) {
+        const row = this._makeRow(label, undefined, runtimeOnlyReason);
+        const output = document.createElement("output");
+        output.textContent = value;
+        row.appendChild(output);
     }
 
-    private _makeRow(label: string, settingsTarget?: SunFlyQuickControlTargetId) {
+    private _addCollapsibleSection(id: string, label: string, render: () => void) {
+        const details = document.createElement("details");
+        details.className = "sunfly-quick-controls__group";
+        const summary = document.createElement("summary");
+        summary.textContent = label;
+        const body = document.createElement("div");
+        body.className = "sunfly-quick-controls__group-body";
+        details.append(summary, body);
+        this._panel.appendChild(details);
+        render();
+        while (details.nextSibling) body.appendChild(details.nextSibling);
+        const controlCount = this._countSectionControls(body);
+        if (controlCount <= 1) {
+            details.replaceWith(...Array.from(body.childNodes));
+            return;
+        }
+        this._promoteMatchingGroupToggle(details, summary, body, label);
+        details.open = this._getSectionOpen(id, controlCount);
+        details.addEventListener("toggle", () => {
+            this._setSectionOpen(id, details.open);
+        });
+    }
+
+    private _collapseLabeledSections(panelId: QuickPanelId) {
+        const panelChildren = Array.from(this._panel.children);
+        const markers = Array.from(this._panel.children).filter((child): child is HTMLElement => (
+            child instanceof HTMLElement
+            && child.classList.contains("sunfly-quick-controls__section")
+        ));
+        if (markers.length === 0) return;
+        const firstMarkerIndex = panelChildren.indexOf(markers[0]);
+        const hasBaseControls = panelChildren.slice(0, firstMarkerIndex).some((child) => (
+            child instanceof HTMLElement
+            && !child.classList.contains("sunfly-quick-controls__panel-header")
+        ));
+        const groups: Array<{ details: HTMLDetailsElement; controlCount: number }> = [];
+        markers.forEach((marker) => {
+            const label = marker.textContent?.trim() || "Group";
+            const id = `${panelId}:${label}`;
+            const details = document.createElement("details");
+            details.className = "sunfly-quick-controls__group";
+            const summary = document.createElement("summary");
+            summary.textContent = label;
+            const body = document.createElement("div");
+            body.className = "sunfly-quick-controls__group-body";
+            details.append(summary, body);
+            marker.replaceWith(details);
+            while (details.nextSibling) {
+                const next = details.nextSibling;
+                if (next instanceof HTMLElement
+                    && next.classList.contains("sunfly-quick-controls__section")) break;
+                body.appendChild(next);
+            }
+            const controlCount = this._countSectionControls(body);
+            if (controlCount <= 1) {
+                details.replaceWith(...Array.from(body.childNodes));
+                return;
+            }
+            this._promoteMatchingGroupToggle(details, summary, body, label);
+            details.open = this._getSectionOpen(id, controlCount);
+            details.addEventListener("toggle", () => {
+                this._setSectionOpen(id, details.open);
+            });
+            groups.push({ details, controlCount });
+        });
+        if (markers.length === 1 && groups.length === 1 && !hasBaseControls
+            && groups[0].controlCount <= QUICK_SECTION_AUTO_OPEN_MAX) {
+            const body = groups[0].details.querySelector<HTMLElement>(".sunfly-quick-controls__group-body");
+            if (body) groups[0].details.replaceWith(...Array.from(body.childNodes));
+        }
+    }
+
+    private _promoteMatchingGroupToggle(
+        details: HTMLDetailsElement,
+        summary: HTMLElement,
+        body: HTMLElement,
+        label: string,
+    ) {
+        const firstControl = body.firstElementChild;
+        if (!(firstControl instanceof HTMLElement)
+            || !firstControl.classList.contains("sunfly-quick-controls__toggle-item")) return;
+        const toggle = firstControl.querySelector<HTMLButtonElement>(":scope > .sunfly-quick-controls__toggle");
+        if (!toggle || this._normalizeSectionLabel(toggle.textContent) !== this._normalizeSectionLabel(label)) return;
+        details.classList.add("sunfly-quick-controls__group--master");
+        firstControl.classList.add("sunfly-quick-controls__group-master");
+        summary.textContent = "";
+        summary.appendChild(firstControl);
+        summary.addEventListener("click", (event) => {
+            if (!(event.target instanceof Element)
+                || !event.target.closest(".sunfly-quick-controls__group-master")) return;
+            event.preventDefault();
+            event.stopPropagation();
+        });
+    }
+
+    private _normalizeSectionLabel(value: string | null) {
+        return (value ?? "").trim().toLocaleLowerCase();
+    }
+
+    private _countSectionControls(root: ParentNode) {
+        return root.querySelectorAll(
+            ".sunfly-quick-controls__row, .sunfly-quick-controls__toggle-item",
+        ).length;
+    }
+
+    private _getSectionOpen(id: string, controlCount: number) {
+        return this._sectionOpenState.get(id) ?? controlCount <= QUICK_SECTION_AUTO_OPEN_MAX;
+    }
+
+    private _setSectionOpen(id: string, open: boolean) {
+        this._sectionOpenState.set(id, open);
+        const stored: Record<string, boolean> = {};
+        this._sectionOpenState.forEach((value, key) => {
+            stored[key] = value;
+        });
+        try {
+            window.sessionStorage.setItem(QUICK_SECTION_STATE_KEY, JSON.stringify(stored));
+        } catch {
+            // UI state remains valid for the current Quick Control instance.
+        }
+    }
+
+    private _restoreSectionOpenState() {
+        try {
+            const raw = window.sessionStorage.getItem(QUICK_SECTION_STATE_KEY);
+            if (!raw) return;
+            const stored = JSON.parse(raw) as Record<string, unknown>;
+            Object.entries(stored).forEach(([key, value]) => {
+                if (typeof value === "boolean") this._sectionOpenState.set(key, value);
+            });
+        } catch {
+            this._sectionOpenState.clear();
+        }
+    }
+
+    private _makeRow(
+        label: string,
+        settingsTarget?: SunFlyQuickControlTargetId,
+        runtimeOnlyReason?: string,
+    ) {
         const row = document.createElement("div");
         row.className = "sunfly-quick-controls__row";
+        if (runtimeOnlyReason) {
+            row.dataset.runtimeOnlyReason = runtimeOnlyReason;
+            row.title = runtimeOnlyReason;
+        }
         const name = document.createElement("span");
         name.className = "sunfly-quick-controls__label";
         name.textContent = label;
-        if (settingsTarget) {
-            name.classList.add("is-settings-link");
-            name.dataset.settingsTarget = settingsTarget;
-            name.tabIndex = 0;
-            name.setAttribute("role", "link");
-            name.setAttribute("aria-label", `${label}: открыть настройку в TwinPeek`);
-            name.title = "Клик: открыть настройку. Правый клик: свернуть остальные группы и открыть только эту.";
-            name.addEventListener("click", (event) => {
-                if (event.detail > 1) return;
-                this._registry.revealQuickControlTarget(settingsTarget, "reveal");
-            });
-            name.addEventListener("contextmenu", (event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                this._registry.revealQuickControlTarget(settingsTarget, "focus");
-            });
-            name.addEventListener("keydown", (event) => {
-                if (event.key !== "Enter" && event.key !== " ") return;
-                event.preventDefault();
-                event.stopPropagation();
-                this._registry.revealQuickControlTarget(
-                    settingsTarget,
-                    event.shiftKey ? "focus" : "reveal",
-                );
-            });
-        }
-        row.appendChild(name);
+        const labelWrap = document.createElement("span");
+        labelWrap.className = "sunfly-quick-controls__label-wrap";
+        labelWrap.appendChild(name);
+        if (settingsTarget) labelWrap.append(this._createSettingsButton(label, settingsTarget));
+        row.appendChild(labelWrap);
         this._panel.appendChild(row);
         return row;
+    }
+
+    private _createSettingsButton(label: string, settingsTarget: SunFlyQuickControlTargetId) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "sunfly-quick-controls__settings-link";
+        button.textContent = "↗";
+        button.dataset.settingsTarget = settingsTarget;
+        button.setAttribute("aria-label", `${label}: открыть настройку в TwinPeek`);
+        button.title = "Открыть настройку. Правый клик: скрыть остальные группы.";
+        const revealSettings = (mode: "reveal" | "focus") => {
+            this._registry.revealQuickControlTarget(settingsTarget, mode);
+            this._activePanel = null;
+            this._render();
+        };
+        button.addEventListener("click", () => revealSettings("reveal"));
+        button.addEventListener("contextmenu", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            revealSettings("focus");
+        });
+        button.addEventListener("keydown", (event) => {
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            revealSettings(event.shiftKey ? "focus" : "reveal");
+        });
+        return button;
+    }
+
+    private _queueLive(apply: () => void) {
+        this._pendingLiveApply = apply;
+        if (this._liveFrame) return;
+        this._liveFrame = window.requestAnimationFrame(() => {
+            this._liveFrame = 0;
+            const pending = this._pendingLiveApply;
+            this._pendingLiveApply = null;
+            pending?.();
+        });
+    }
+
+    private _commitLive(apply: () => void) {
+        if (this._liveFrame) window.cancelAnimationFrame(this._liveFrame);
+        this._liveFrame = 0;
+        this._pendingLiveApply = null;
+        apply();
     }
 }

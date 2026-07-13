@@ -25,12 +25,15 @@ function solveTForX(x: number, curve: Curve4) {
     const x1 = clamp01(curve[0]);
     const x2 = clamp01(curve[2]);
 
+    // Допуск обязан быть много меньше покадрового шага по кривой (~1e-3 при
+    // мировых масштабах героя): грубый ранний выход давал ±10% шума скорости
+    // на каждом кадре у потребителей evalCurve (прыжок, dive, air lift).
     let lo = 0;
     let hi = 1;
     let t = x;
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 48; i++) {
         const tx = cubicPoint(0, x1, x2, 1, t);
-        if (Math.abs(tx - x) <= 0.0005) {
+        if (Math.abs(tx - x) <= 0.0000001) {
             return t;
         }
         if (tx < x) {

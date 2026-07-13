@@ -16,6 +16,7 @@ uniform vec3 trailP3;
 uniform float time;
 uniform float delta;
 uniform float emit;
+uniform float emissionRate;
 uniform float surfaceMode;
 uniform float attachFraction;
 uniform float surfaceFollow;
@@ -28,6 +29,13 @@ uniform float curlSize;
 uniform float curlForce;
 uniform float guideStrength;
 uniform float attraction;
+uniform sampler2D surfaceReleaseCurve;
+uniform float surfaceFlowEnabled;
+uniform float surfacePhaseFraction;
+uniform float surfacePhaseFollow;
+uniform float surfaceTangentWind;
+uniform float surfaceLift;
+uniform float surfaceCurlForce;
 
 varying vec2 vUv;
 
@@ -87,8 +95,9 @@ void main() {
         releaseFlow -= motionDirection * max(0.0, releaseForwardSpeed + minBackwardSpeed);
     }
 
-    if (positionInfo.w < 0.0) {
-        if (emit > 0.5) {
+    if (positionInfo.w <= 0.0) {
+        float respawnsNow = step(0.0, positionInfo.w + delta * emissionRate) * step(0.5, emit);
+        if (respawnsNow > 0.5) {
             vec3 normal = normalize(mix(randomDirection, surfaceNormal, useSurface));
             vec3 detachDirection = normal;
             vec3 spreadDirection = randomDirection;
@@ -99,15 +108,35 @@ void main() {
             velocity = releaseFlow
                 + detachDirection * detachSpeed
                 + spreadDirection * spread;
+            if (surfaceFlowEnabled > 0.5 && useSurface > 0.5) {
+                vec3 tangentFlow = releaseFlow - surfaceNormal * dot(releaseFlow, surfaceNormal);
+                velocity = tangentFlow * surfaceTangentWind + surfaceNormal * surfaceLift;
+            }
         } else {
             velocity = vec3(0.0);
         }
     } else {
         float age = clamp(1.0 - positionInfo.w, 0.0, 1.0);
-        float attached = (1.0 - smoothstep(0.0, max(0.0001, attachFraction), age)) * useSurface;
+        float legacyAttached = (1.0 - smoothstep(0.0, max(0.0001, attachFraction), age)) * useSurface;
+        float flowEnabled = step(0.5, surfaceFlowEnabled);
+        float surfaceAttached = 0.0;
+        if (flowEnabled > 0.5) {
+            float surfaceAge = clamp(age / max(0.0001, surfacePhaseFraction), 0.0, 1.0);
+            surfaceAttached = (1.0 - texture2D(surfaceReleaseCurve, vec2(surfaceAge, 0.5)).r) * useSurface;
+        }
+        float attached = mix(legacyAttached, surfaceAttached, flowEnabled);
         float released = 1.0 - attached;
 
-        velocity = mix(velocity, releaseFlow, clamp(surfaceFollow * attached * 0.35, 0.0, 1.0));
+        if (flowEnabled > 0.5 && useSurface > 0.5) {
+            vec3 tangentFlow = releaseFlow - surfaceNormal * dot(releaseFlow, surfaceNormal);
+            vec3 surfaceVelocity = tangentFlow * surfaceTangentWind + surfaceNormal * surfaceLift;
+            velocity = mix(velocity, surfaceVelocity, clamp(surfacePhaseFollow * attached, 0.0, 1.0));
+            vec3 surfaceCurl = spiritCurl(surfacePosition * curlSize, time, 0.2);
+            surfaceCurl -= surfaceNormal * dot(surfaceCurl, surfaceNormal);
+            velocity += surfaceCurl * surfaceCurlForce * attached * delta;
+        } else {
+            velocity = mix(velocity, releaseFlow, clamp(surfaceFollow * attached * 0.35, 0.0, 1.0));
+        }
         float drag = 1.0 - exp(-max(0.0, airDrag) * delta);
         velocity = mix(velocity, releaseFlow, clamp(drag * released, 0.0, 1.0));
 

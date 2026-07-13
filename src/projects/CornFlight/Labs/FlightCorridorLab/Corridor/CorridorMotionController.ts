@@ -1,0 +1,135 @@
+import * as THREE from "three";
+import {
+    clampUnitInput,
+    CorridorMotionInput,
+    CorridorMotionSettings,
+    CorridorRuntimeState,
+    CorridorSampler,
+    damp,
+    wrapDistance,
+} from "./CorridorTypes";
+
+export class CorridorMotionController {
+    readonly state = new CorridorRuntimeState();
+
+    private readonly _previousPosition = new THREE.Vector3();
+    private readonly _settings: CorridorMotionSettings;
+
+    constructor(settings: CorridorMotionSettings) {
+        this._settings = { ...settings };
+        this.applySettings(settings);
+        this.state.speed = this._settings.cruiseSpeed;
+    }
+
+    applySettings(settings: CorridorMotionSettings) {
+        this._settings.minSpeed = Math.max(0, settings.minSpeed);
+        this._settings.maxSpeed = Math.max(this._settings.minSpeed, settings.maxSpeed);
+        this._settings.cruiseSpeed = THREE.MathUtils.clamp(settings.cruiseSpeed, this._settings.minSpeed, this._settings.maxSpeed);
+        this._settings.acceleration = Math.max(0, settings.acceleration);
+        this._settings.braking = Math.max(0, settings.braking);
+        this._settings.speedResponse = Math.max(0, settings.speedResponse);
+        this._settings.localImpulse = Math.max(0, settings.localImpulse);
+        this._settings.localDrag = Math.max(0, settings.localDrag);
+        this._settings.localCentering = Math.max(0, settings.localCentering);
+        this._settings.localBoundarySpring = Math.max(0, settings.localBoundarySpring);
+        this._settings.maxLocalVelocity = Math.max(0, settings.maxLocalVelocity);
+        this._settings.inputDeadzone = THREE.MathUtils.clamp(settings.inputDeadzone, 0, 0.95);
+        this._settings.macroDelay = Math.max(0, settings.macroDelay);
+        this._settings.macroResponse = Math.max(0, settings.macroResponse);
+        this._settings.macroReturn = Math.max(0, settings.macroReturn);
+        this._settings.maxMacroSteerU = Math.max(0, settings.maxMacroSteerU);
+        this._settings.maxMacroSteerV = Math.max(0, settings.maxMacroSteerV);
+        return this;
+    }
+
+    setDistance(distance: number, sampler: CorridorSampler) {
+        this.state.distance = sampler.closed
+            ? wrapDistance(distance, sampler.length)
+            : THREE.MathUtils.clamp(distance, 0, sampler.length);
+        sampler.sample(this.state.distance, this.state.sample);
+        this._updateWorldPose(0, sampler);
+        return this;
+    }
+
+    reset(sampler: CorridorSampler, distance = 0, speed = this._settings.cruiseSpeed) {
+        this.state.reset();
+        this.state.speed = THREE.MathUtils.clamp(speed, this._settings.minSpeed, this._settings.maxSpeed);
+        return this.setDistance(distance, sampler);
+    }
+
+    update(delta: number, input: CorridorMotionInput, sampler: CorridorSampler) {
+        const dt = THREE.MathUtils.clamp(delta, 0, 0.1);
+        const inputU = clampUnitInput(input.u, this._settings.inputDeadzone);
+        const inputV = clampUnitInput(input.v, this._settings.inputDeadzone);
+        const throttle = clampUnitInput(input.throttle, this._settings.inputDeadzone);
+        const targetSpeed = throttle > 0
+            ? THREE.MathUtils.lerp(this._settings.cruiseSpeed, this._settings.maxSpeed, throttle)
+            : THREE.MathUtils.lerp(this._settings.cruiseSpeed, this._settings.minSpeed, -throttle);
+        const speedRate = targetSpeed >= this.state.speed ? this._settings.acceleration : this._settings.braking;
+        this.state.speed = damp(this.state.speed, targetSpeed, speedRate * this._settings.speedResponse, dt);
+        this.state.distance += this.state.speed * dt;
+        this.state.distance = sampler.closed
+            ? wrapDistance(this.state.distance, sampler.length)
+            : THREE.MathUtils.clamp(this.state.distance, 0, sampler.length);
+
+        this.state.uVelocity += inputU * this._settings.localImpulse * dt;
+        this.state.vVelocity += inputV * this._settings.localImpulse * dt;
+        const localDrag = Math.exp(-this._settings.localDrag * dt);
+        this.state.uVelocity *= localDrag;
+        this.state.vVelocity *= localDrag;
+        if (inputU === 0) this.state.uVelocity -= this.state.u * this._settings.localCentering * dt;
+        if (inputV === 0) this.state.vVelocity -= this.state.v * this._settings.localCentering * dt;
+        this.state.uVelocity = THREE.MathUtils.clamp(this.state.uVelocity, -this._settings.maxLocalVelocity, this._settings.maxLocalVelocity);
+        this.state.vVelocity = THREE.MathUtils.clamp(this.state.vVelocity, -this._settings.maxLocalVelocity, this._settings.maxLocalVelocity);
+        this.state.u += this.state.uVelocity * dt;
+        this.state.v += this.state.vVelocity * dt;
+
+        sampler.sample(this.state.distance, this.state.sample);
+        this._applySoftBoundary(dt, this.state.sample.radiusU, "u", "uVelocity");
+        this._applySoftBoundary(dt, this.state.sample.radiusV, "v", "vVelocity");
+        this._updateMacroSteering(dt, inputU, inputV, input.macroSteering);
+        this._updateWorldPose(dt, sampler);
+        return this.state;
+    }
+
+    private _applySoftBoundary(
+        delta: number,
+        radius: number,
+        valueKey: "u" | "v",
+        velocityKey: "uVelocity" | "vVelocity",
+    ) {
+        const value = this.state[valueKey];
+        const absolute = Math.abs(value);
+        if (absolute <= radius) return;
+        const overflow = absolute - radius;
+        this.state[velocityKey] -= Math.sign(value) * overflow * this._settings.localBoundarySpring * delta;
+        this.state[valueKey] = Math.sign(value) * Math.min(absolute, radius * 1.1);
+    }
+
+    private _updateMacroSteering(delta: number, inputU: number, inputV: number, enabled: boolean) {
+        const inputLengthSq = inputU * inputU + inputV * inputV;
+        this.state.macroHoldTime = enabled && inputLengthSq > 0.01
+            ? this.state.macroHoldTime + delta
+            : Math.max(0, this.state.macroHoldTime - delta * 2);
+        const active = enabled && this.state.macroHoldTime >= this._settings.macroDelay;
+        const targetU = active ? inputU * this._settings.maxMacroSteerU : 0;
+        const targetV = active ? inputV * this._settings.maxMacroSteerV : 0;
+        const response = active ? this._settings.macroResponse : this._settings.macroReturn;
+        this.state.macroSteerU = damp(this.state.macroSteerU, targetU, response, delta);
+        this.state.macroSteerV = damp(this.state.macroSteerV, targetV, response, delta);
+    }
+
+    private _updateWorldPose(delta: number, sampler: CorridorSampler) {
+        this._previousPosition.copy(this.state.position);
+        sampler.sample(this.state.distance, this.state.sample);
+        this.state.position.copy(this.state.sample.position)
+            .addScaledVector(this.state.sample.right, this.state.u)
+            .addScaledVector(this.state.sample.up, this.state.v);
+        this.state.orientation.copy(this.state.sample.orientation);
+        if (delta > 0.000001) {
+            this.state.velocity.copy(this.state.position).sub(this._previousPosition).multiplyScalar(1 / delta);
+        } else {
+            this.state.velocity.copy(this.state.sample.tangent).multiplyScalar(this.state.speed);
+        }
+    }
+}

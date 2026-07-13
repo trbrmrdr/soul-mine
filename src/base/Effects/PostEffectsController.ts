@@ -47,6 +47,8 @@ export class PostEffectsController {
     readonly streakPass: StreakPass;
     readonly recolorPass: RecolorPass;
     readonly glitchPass: GlitchPass;
+    guiFolder: FolderApi | null = null;
+    readonly effectGuiFolders = new Map<keyof PostEffectsConfig, FolderApi>();
 
     private _composer: EffectComposer | null = null;
     private _attached = false;
@@ -94,6 +96,7 @@ export class PostEffectsController {
     initGUI(parent?: FolderApi) {
         if (this._guiInitialized) return;
         const folder = parent ?? this._options.gui.addFolder({ title: "Effects", expanded: false });
+        this.guiFolder = folder;
         const changed = () => this.saveAndSync();
 
         const effectFolders = [
@@ -104,6 +107,13 @@ export class PostEffectsController {
             [addRecolorGui({ parent: folder, config: this.config.recolor, runtime: this.recolorPass.runtime, onChange: changed }), this.config.recolor, "Recolor"],
             [addGlitchGui({ parent: folder, config: this.config.glitch, runtime: this.glitchPass.runtime, onChange: changed }), this.config.glitch, "Glitch"],
         ] as const;
+        this.effectGuiFolders.clear();
+        this.effectGuiFolders.set("bloom", effectFolders[0][0]);
+        this.effectGuiFolders.set("pencil", effectFolders[1][0]);
+        this.effectGuiFolders.set("aqua", effectFolders[2][0]);
+        this.effectGuiFolders.set("streak", effectFolders[3][0]);
+        this.effectGuiFolders.set("recolor", effectFolders[4][0]);
+        this.effectGuiFolders.set("glitch", effectFolders[5][0]);
         effectFolders.forEach(([effectFolder, config, name]) => {
             addConfigEnableToggle({
                 folder: effectFolder,
@@ -134,11 +144,13 @@ export class PostEffectsController {
         this._guiInitialized = true;
     }
 
-    saveAndSync() {
+    saveAndSync(commit = true) {
         normalizePostEffectsConfigInPlace(this.config);
-        this._options.Set(POST_EFFECTS_STORAGE_KEY, this.config);
         this._syncPasses();
-        syncConfigEnableToggles();
+        if (commit) {
+            this._options.Set(POST_EFFECTS_STORAGE_KEY, this.config);
+            syncConfigEnableToggles();
+        }
     }
 
     getEnableState(): ConfigEnableState {
@@ -180,6 +192,8 @@ export class PostEffectsController {
 
     dispose() {
         this.detach();
+        this.effectGuiFolders.clear();
+        this.guiFolder = null;
         for (const pass of this._passes()) pass.dispose?.();
     }
 

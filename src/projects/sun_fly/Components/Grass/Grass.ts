@@ -45,6 +45,7 @@ import {
 	GRASS_CAMERA_TILES_INFO,
 	GRASS_CAMERA_TILES_MONITORS,
 	GRASS_DENSITY_MAP_INFO,
+	GRASS_GROUND_MASK_INFO,
 	GRASS_ROOT_INFO,
 	GRASS_SHAPE_INFO,
 	GRASS_SHAPE_GRAPH_MONITORS,
@@ -54,6 +55,7 @@ import {
 import {
 	registerSunFlyQuickControlTarget,
 	SUNFLY_QUICK_CONTROL_TARGETS,
+	type SunFlyQuickControlTargetId,
 } from "../QuickControls/SunFlyQuickControlNavigation";
 
 // Общие исходники шейдера травы: legacy green_mat и camera-tile вариант
@@ -122,6 +124,32 @@ type StableGrassRenderLayout = {
 	zoneBudget: GrassZoneBudget;
 };
 
+export type GrassQuickLayoutPatch = {
+	densityQuality?: number;
+	densityCoverage?: number;
+	densitySoftness?: number;
+	nearWindow?: number;
+	midWindow?: number;
+	farWindow?: number;
+	nearPerChunk?: number;
+	midPerChunk?: number;
+	farPerChunk?: number;
+};
+
+export type GrassQuickVisualPatch = {
+	bladeWidth?: number;
+	bladeHeight?: number;
+	fill?: boolean;
+	bottomColor?: string;
+	topColor?: string;
+	outlineEnabled?: boolean;
+	outlineWidth?: number;
+	outlineColor?: string;
+	outlineGlowColor?: string;
+	pulseEnabled?: boolean;
+	windGlowEnabled?: boolean;
+};
+
 export default class Grass extends Group {
 
 	base_geometry: EditsPlaneGeometry | null = null
@@ -153,6 +181,7 @@ export default class Grass extends Group {
 		const cameraTiles = tree.camera_tiles ?? { ...nextTree.camera_tiles };
 		const cameraTilesDebug = cameraTiles.debug ?? { ...nextTree.camera_tiles.debug };
 		const densityMap = cameraTiles.density_map ?? { ...nextTree.camera_tiles.density_map };
+		const groundMask = cameraTiles.ground_mask ?? { ...nextTree.camera_tiles.ground_mask };
 		const interaction = tree.interaction;
 		const interactionApplication = interaction.application;
 		const interactionPreview = interaction.preview;
@@ -166,9 +195,11 @@ export default class Grass extends Group {
 		tree.wind_glow = windGlow;
 		Object.assign(cameraTilesDebug, nextTree.camera_tiles.debug);
 		Object.assign(densityMap, nextTree.camera_tiles.density_map);
+		Object.assign(groundMask, nextTree.camera_tiles.ground_mask);
 		Object.assign(cameraTiles, nextTree.camera_tiles);
 		cameraTiles.debug = cameraTilesDebug;
 		cameraTiles.density_map = densityMap;
+		cameraTiles.ground_mask = groundMask;
 		tree.camera_tiles = cameraTiles;
 		Object.assign(interactionApplication, nextTree.interaction.application);
 		Object.assign(interactionPreview, nextTree.interaction.preview);
@@ -212,7 +243,7 @@ export default class Grass extends Group {
 	private _interactionField: GrassInteractionField;
 	private _interactionShapeInfoFolder: FolderApi | null = null;
 	private readonly _renderLayoutGuiSyncers: Array<() => void> = [];
-	private _disposeQuickControlTarget: (() => void) | null = null;
+	private readonly _disposeQuickControlTargets: Array<() => void> = [];
 	private _renderLayoutEditing = false;
 	private _renderLayoutApplyTimer: ReturnType<typeof setTimeout> | null = null;
 	private _stableRenderLayout: StableGrassRenderLayout | null = null;
@@ -287,6 +318,65 @@ export default class Grass extends Group {
 	setDensityMapEnabled(enabled: boolean) {
 		this.config.tree.camera_tiles.density_map.enabled = enabled === true;
 		this.applyChunkGuiConfig();
+	}
+
+	setGroundMaskMode(mode: "off" | "replace" | "multiply") {
+		this.config.tree.camera_tiles.ground_mask.mode = mode;
+		this.applyChunkGuiConfig();
+	}
+
+	applyQuickLayoutPatch(patch: GrassQuickLayoutPatch, commit = true) {
+		if (!commit) return;
+		const tree = this.config.tree;
+		const tiles = tree.camera_tiles;
+		const density = tiles.density_map;
+		if (patch.densityQuality !== undefined) density.samples_per_chunk = patch.densityQuality;
+		if (patch.densityCoverage !== undefined) density.coverage = patch.densityCoverage;
+		if (patch.densitySoftness !== undefined) density.softness = patch.densitySoftness;
+		if (patch.nearWindow !== undefined) tree.ch_size_c = patch.nearWindow;
+		if (patch.midWindow !== undefined) tiles.mid_ch_size = patch.midWindow;
+		if (patch.farWindow !== undefined) tree.ch_size = patch.farWindow;
+		if (patch.nearPerChunk !== undefined) tiles.near_per_chunk = patch.nearPerChunk;
+		if (patch.midPerChunk !== undefined) tiles.mid_per_chunk = patch.midPerChunk;
+		if (patch.farPerChunk !== undefined) tiles.far_per_chunk = patch.farPerChunk;
+
+		if (patch.nearWindow !== undefined) this._applyRenderLayoutWindowChange("near");
+		else if (patch.midWindow !== undefined) this._applyRenderLayoutWindowChange("mid");
+		else if (patch.farWindow !== undefined) this._applyRenderLayoutWindowChange("far");
+		else this.applyChunkGuiConfig();
+	}
+
+	applyQuickVisualPatch(patch: GrassQuickVisualPatch, commit = true) {
+		const tree = this.config.tree;
+		const sizeChanged = patch.bladeWidth !== undefined || patch.bladeHeight !== undefined;
+		if (patch.bladeWidth !== undefined) tree.w = patch.bladeWidth;
+		if (patch.bladeHeight !== undefined) tree.h = patch.bladeHeight;
+		if (patch.fill !== undefined) tree.fill = patch.fill;
+		if (patch.bottomColor !== undefined) tree.color_b = patch.bottomColor;
+		if (patch.topColor !== undefined) tree.color_t = patch.topColor;
+		if (patch.outlineEnabled !== undefined) tree.outline.enabled = patch.outlineEnabled;
+		if (patch.outlineWidth !== undefined) tree.outline.width = patch.outlineWidth;
+		if (patch.outlineColor !== undefined) tree.outline.color = patch.outlineColor;
+		if (patch.outlineGlowColor !== undefined) tree.outline.glowColor = patch.outlineGlowColor;
+		if (patch.pulseEnabled !== undefined) tree.animation.enabled = patch.pulseEnabled;
+		if (patch.windGlowEnabled !== undefined) tree.wind_glow.enabled = patch.windGlowEnabled;
+		this._normalizeConfig();
+		if (sizeChanged) this.changeSizeWeed();
+		if (!commit) return;
+		options.Set('gras_config', this.config);
+		(options.gui as any)?.refresh?.();
+	}
+
+	private _registerQuickControlTarget(
+		id: SunFlyQuickControlTargetId,
+		ancestors: FolderApi[],
+		target: any,
+	) {
+		this._disposeQuickControlTargets.push(registerSunFlyQuickControlTarget(id, {
+			root: options.gui as unknown as FolderApi,
+			ancestors,
+			target,
+		}));
 	}
 
 	private _applyHeavyRenderLayoutChange(
@@ -414,6 +504,20 @@ export default class Grass extends Group {
 			densityFolder.addInput(this.config.tree.camera_tiles.density_map, "seed", { label: "seed", min: 0, max: 9999, step: 1 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
 		];
 
+		const groundMaskFolder = folder.addFolder({ title: "Ground Height Mask", expanded: false });
+		addConfigDescriptionList({ folder: groundMaskFolder, expanded: false, items: GRASS_GROUND_MASK_INFO });
+		addConfigResetButton({
+			folder: groundMaskFolder,
+			target: this.config.tree.camera_tiles.ground_mask as unknown as Record<string, any>,
+			getDefaults: () => normalizeGrassConfig(createGrassConfigDefaults()).tree.camera_tiles.ground_mask,
+			onReset: () => this.applyChunkGuiConfig(),
+			tooltip: "Reset Grass Ground Height Mask",
+		});
+		const groundMaskBinding = groundMaskFolder.addInput(this.config.tree.camera_tiles.ground_mask, "mode", {
+			label: "mode",
+			options: { Off: "off", "Height only": "replace", "Height × Density": "multiply" },
+		}).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev));
+
 		const fallbackBindings: any[] = [];
 		addLabeledSectionBlade({ folder, title: "Center / Outer fallback", accent: GRASS_GUI.accent });
 		fallbackBindings.push(
@@ -447,15 +551,21 @@ export default class Grass extends Group {
 		this._renderLayoutGuiSyncers.push(syncMode);
 		syncMode();
 		if (folder === this._surfaceLayoutGuiFolder && this._guiFolder) {
-			this._disposeQuickControlTarget?.();
-			this._disposeQuickControlTarget = registerSunFlyQuickControlTarget(
-				SUNFLY_QUICK_CONTROL_TARGETS.grassEnabled,
-				{
-					root: options.gui as unknown as FolderApi,
-					ancestors: [this._guiFolder, folder],
-					target: enabledBinding,
-				},
-			);
+			this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
+			const rootAncestors = [this._guiFolder, folder];
+			const densityAncestors = [...rootAncestors, densityFolder];
+			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassEnabled, rootAncestors, enabledBinding);
+			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensity, densityAncestors, densityBindings[0]);
+			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensityQuality, densityAncestors, densityBindings[1]);
+			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensityCoverage, densityAncestors, densityBindings[3]);
+			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassDensitySoftness, densityAncestors, densityBindings[4]);
+			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassGroundMask, [...rootAncestors, groundMaskFolder], groundMaskBinding);
+			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassNearWindow, rootAncestors, experimentalBindings[0]);
+			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassMidWindow, rootAncestors, experimentalBindings[1]);
+			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassFarWindow, rootAncestors, experimentalBindings[2]);
+			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassNearPerChunk, rootAncestors, experimentalBindings[3]);
+			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassMidPerChunk, rootAncestors, experimentalBindings[4]);
+			this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassFarPerChunk, rootAncestors, experimentalBindings[5]);
 		}
 		return folder;
 	}
@@ -483,23 +593,29 @@ export default class Grass extends Group {
 			title: GRASS_GUI.bladeRenderFolder,
 			expanded: false
 		});
-		bladeRenderFolder.addInput(this.config.tree, "w", { label: "blade_w", min: 0, max: 0.05, step: 0.0001 }).on('change', (ev) => {
+		const bladeWidthInput = bladeRenderFolder.addInput(this.config.tree, "w", { label: "blade_w", min: 0, max: 0.05, step: 0.0001 }).on('change', (ev) => {
 			this.saveConfig()
 			this.changeSizeWeed();
 		})
 
 
-		bladeRenderFolder.addInput(this.config.tree, "h", { label: "blade_h", min: 0, max: 2, step: 0.01 }).on('change', (ev) => {
+		const bladeHeightInput = bladeRenderFolder.addInput(this.config.tree, "h", { label: "blade_h", min: 0, max: 2, step: 0.01 }).on('change', (ev) => {
 			this.saveConfig();
 			this.changeSizeWeed();
 		})
-		bladeRenderFolder.addInput(this.config.tree, 'fill', { label: 'fill' }).on('change', () => { this.saveConfig(); });
-		bladeRenderFolder.addInput(this.config.tree, 'color_b', { label: 'bottom' }).on('change', () => { this.saveConfig(); });
-		bladeRenderFolder.addInput(this.config.tree, 'color_t', { label: 'top' }).on('change', () => { this.saveConfig(); });
+		const fillInput = bladeRenderFolder.addInput(this.config.tree, 'fill', { label: 'fill' }).on('change', () => { this.saveConfig(); });
+		const bottomColorInput = bladeRenderFolder.addInput(this.config.tree, 'color_b', { label: 'bottom' }).on('change', () => { this.saveConfig(); });
+		const topColorInput = bladeRenderFolder.addInput(this.config.tree, 'color_t', { label: 'top' }).on('change', () => { this.saveConfig(); });
 		addConfigDescriptionList({ folder: bladeRenderFolder, expanded: false, items: [
 			...GRASS_SHAPE_INFO,
 			...GRASS_APPEARANCE_INFO,
 		] });
+		const bladeAncestors = [gui, bladeRenderFolder];
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassBladeWidth, bladeAncestors, bladeWidthInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassBladeHeight, bladeAncestors, bladeHeightInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassFill, bladeAncestors, fillInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassBottomColor, bladeAncestors, bottomColorInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassTopColor, bladeAncestors, topColorInput);
 
 		const renderModesFolder = gui.addFolder({
 			title: "Render Modes",
@@ -519,14 +635,19 @@ export default class Grass extends Group {
 			},
 			tooltip: "Grass outline",
 		});
-		outlineFolder.addInput(this.config.tree.outline, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
-		outlineFolder.addInput(this.config.tree.outline, 'width', { min: 0.01, max: 0.95, step: 0.001 }).on('change', () => {
+		const outlineEnabledInput = outlineFolder.addInput(this.config.tree.outline, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
+		const outlineWidthInput = outlineFolder.addInput(this.config.tree.outline, 'width', { min: 0.01, max: 0.95, step: 0.001 }).on('change', () => {
 			this._normalizeConfig();
 			this.saveConfig();
 		});
-		outlineFolder.addInput(this.config.tree.outline, 'color').on('change', () => { this.saveConfig(); });
-		outlineFolder.addInput(this.config.tree.outline, 'glowColor', { label: 'glow' }).on('change', () => { this.saveConfig(); });
+		const outlineColorInput = outlineFolder.addInput(this.config.tree.outline, 'color').on('change', () => { this.saveConfig(); });
+		const outlineGlowInput = outlineFolder.addInput(this.config.tree.outline, 'glowColor', { label: 'glow' }).on('change', () => { this.saveConfig(); });
 		addConfigDescriptionList({ folder: outlineFolder, expanded: false, items: GRASS_OUTLINE_INFO });
+		const outlineAncestors = [gui, renderModesFolder, outlineFolder];
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineEnabled, outlineAncestors, outlineEnabledInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineWidth, outlineAncestors, outlineWidthInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineColor, outlineAncestors, outlineColorInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineGlowColor, outlineAncestors, outlineGlowInput);
 
 		const animationFolder = renderModesFolder.addFolder({
 			title: "Color Pulse",
@@ -541,7 +662,7 @@ export default class Grass extends Group {
 			},
 			tooltip: "Grass color pulse",
 		});
-		animationFolder.addInput(this.config.tree.animation, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
+		const pulseEnabledInput = animationFolder.addInput(this.config.tree.animation, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
 		animationFolder.addInput(this.config.tree.animation, 'color').on('change', () => { this.saveConfig(); });
 		animationFolder.addInput(this.config.tree.animation, 'mix', { label: 'mix', min: 0, max: 1, step: 0.001 }).on('change', () => {
 			this._normalizeConfig();
@@ -564,6 +685,7 @@ export default class Grass extends Group {
 			this.saveConfig();
 		});
 		addConfigDescriptionList({ folder: animationFolder, expanded: false, items: GRASS_ANIMATION_INFO });
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassPulseEnabled, [gui, renderModesFolder, animationFolder], pulseEnabledInput);
 
 		const windGlowFolder = renderModesFolder.addFolder({
 			title: "Wind Glow",
@@ -578,7 +700,7 @@ export default class Grass extends Group {
 			},
 			tooltip: "Grass wind glow",
 		});
-		windGlowFolder.addInput(this.config.tree.wind_glow, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
+		const windGlowEnabledInput = windGlowFolder.addInput(this.config.tree.wind_glow, 'enabled', { label: 'enable' }).on('change', () => { this.saveConfig(); });
 		windGlowFolder.addInput(this.config.tree.wind_glow, 'down_color', { label: 'down' }).on('change', () => { this.saveConfig(); });
 		windGlowFolder.addInput(this.config.tree.wind_glow, 'up_color', { label: 'up' }).on('change', () => { this.saveConfig(); });
 		windGlowFolder.addInput(this.config.tree.wind_glow, 'mix', { label: 'mix', min: 0, max: 1, step: 0.001 }).on('change', () => {
@@ -602,6 +724,7 @@ export default class Grass extends Group {
 			this.saveConfig();
 		});
 		addConfigDescriptionList({ folder: windGlowFolder, expanded: false, items: GRASS_WIND_GLOW_INFO });
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindGlowEnabled, [gui, renderModesFolder, windGlowFolder], windGlowEnabledInput);
 
 		const interactionFolder = gui.addFolder({
 			title: "Interaction",
@@ -1011,6 +1134,15 @@ export default class Grass extends Group {
 				uLodTransitionBlend: { value: 0 },
 				uLodExperimental: { value: 0 },
 				uOrganicRootsEnabled: { value: 0 },
+				uGrassGroundMaskEnabled: { value: 0 },
+				uGroundHeightMaskEnabled: { value: 0 },
+				uGroundHeightMaskMode: { value: 1 },
+				uGroundHeightMaskMin: { value: -0.1 },
+				uGroundHeightMaskMax: { value: 0.1 },
+				uGroundHeightMaskInvert: { value: 0 },
+				uGroundHeightMaskStrength: { value: 1 },
+				uGroundHeightMaskCutoff: { value: 0.5 },
+				uGroundHeightMaskSoftness: { value: 0.08 },
 
 				map: { value: addTexture("grass/weed", "./assets/grass/weed.png") },
 				alphaMap: { value: addTexture("grass/weed_alpha", "./assets/grass/weed_alpha.png") },
@@ -1428,6 +1560,7 @@ export default class Grass extends Group {
 		this.green_mat.uniforms.uMidHalf.value = zoneBudget.midTiles * zoneBudget.chunkWorld * 0.5;
 		this.green_mat.uniforms.uLodExperimental.value = zoneBudget.experimental ? 1 : 0;
 		this.green_mat.uniforms.uOrganicRootsEnabled.value = this.config.tree.camera_tiles.organic_roots_enabled ? 1 : 0;
+		this.green_mat.uniforms.uGrassGroundMaskEnabled.value = this.config.tree.camera_tiles.ground_mask.mode === "off" ? 0 : 1;
 		this.green_mat.uniforms.uLodTransitionBlend.value = zoneBudget.experimental
 			? this.config.tree.camera_tiles.transition_blend_ch * zoneBudget.chunkWorld
 			: 0;
@@ -1519,6 +1652,8 @@ export default class Grass extends Group {
 				experimentalEnabled: zoneBudget.experimental,
 				organicRootsEnabled: this.config.tree.camera_tiles.organic_roots_enabled,
 				densityMap: this.config.tree.camera_tiles.density_map,
+				groundMaskMode: this.config.tree.camera_tiles.ground_mask.mode,
+				worldField,
 				densityPeriod: worldField.getWorldPeriod(),
 				fieldCenterX: this._meshFieldCenter.x,
 				fieldCenterZ: this._meshFieldCenter.y,
@@ -1552,8 +1687,7 @@ export default class Grass extends Group {
 	}
 
 	dispose() {
-		this._disposeQuickControlTarget?.();
-		this._disposeQuickControlTarget = null;
+		this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
 		if (this._renderLayoutApplyTimer !== null) {
 			clearTimeout(this._renderLayoutApplyTimer);
 			this._renderLayoutApplyTimer = null;

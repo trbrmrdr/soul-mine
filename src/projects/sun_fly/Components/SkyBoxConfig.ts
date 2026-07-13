@@ -14,6 +14,7 @@ export type SkyBoxSpatialMode = "backdrop" | "volume" | "hybrid";
 export type SkyBoxStarSource = "random" | "night_grid";
 export type SkyBoxTrailPathMode = "straight" | "history" | "flow";
 export type SkyBoxTrailQuality = "low" | "balanced" | "high";
+export type SkyBoxStarVisualMode = "classic" | "points_laser";
 
 export type SkyBoxInterval = {
     min: number;
@@ -59,6 +60,10 @@ export type SkyBoxStarVolumeConfig = {
     morphRayFadeRange: SkyBoxInterval;
     morphTrailWidth: number;
     morphTipBrightness: number;
+    starVisualMode: SkyBoxStarVisualMode;
+    softStarShare: number;
+    crossStarShare: number;
+    idleShimmer: number;
     starSource: SkyBoxStarSource;
     nightGridDensity: number;
     nightGridScale: number;
@@ -175,6 +180,10 @@ export function createSkyBoxConfigDefaults(type: SkyBoxRenderType = "original"):
                 morphRayFadeRange: { min: 0.08, max: 0.72 },
                 morphTrailWidth: 0.42,
                 morphTipBrightness: 1.35,
+                starVisualMode: "classic",
+                softStarShare: 0.28,
+                crossStarShare: 0.18,
+                idleShimmer: 0.55,
                 starSource: "night_grid",
                 nightGridDensity: 0.65,
                 nightGridScale: 0.7,
@@ -282,6 +291,10 @@ export function normalizeSkyBoxConfigInPlace(
     volume.morphRayShare = MathUtils.clamp(readFinite(volume.morphRayShare, volumeDefaults.morphRayShare), 0, 1);
     volume.morphTrailWidth = MathUtils.clamp(readFinite(volume.morphTrailWidth, volumeDefaults.morphTrailWidth), 0.08, 1.5);
     volume.morphTipBrightness = MathUtils.clamp(readFinite(volume.morphTipBrightness, volumeDefaults.morphTipBrightness), 0.25, 3);
+    volume.starVisualMode = volume.starVisualMode === "points_laser" ? "points_laser" : "classic";
+    volume.softStarShare = MathUtils.clamp(readFinite(volume.softStarShare, volumeDefaults.softStarShare), 0, 1);
+    volume.crossStarShare = MathUtils.clamp(readFinite(volume.crossStarShare, volumeDefaults.crossStarShare), 0, 1);
+    volume.idleShimmer = MathUtils.clamp(readFinite(volume.idleShimmer, volumeDefaults.idleShimmer), 0, 3);
     volume.starSource = volume.starSource === "random" ? "random" : "night_grid";
     volume.nightGridDensity = MathUtils.clamp(readFinite(volume.nightGridDensity, volumeDefaults.nightGridDensity), 0, 1);
     volume.nightGridScale = MathUtils.clamp(readFinite(volume.nightGridScale, volumeDefaults.nightGridScale), 0.2, 1.5);

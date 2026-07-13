@@ -2,6 +2,7 @@ import * as THREE from "three";
 
 import type { WorldField } from "../WorldField/WorldField";
 import type { WorldFieldChunk } from "../WorldField/WorldFieldChunk";
+import { keepSpawnByDensity, smoothstep01 } from "../WorldGeneration/SeamlessSpawnContract";
 import type { MorphMeshEnvironmentConfig } from "./MorphMeshEnvironmentConfig";
 import { MORPH_MESH_TERRAIN_ASSET_ROOT, MORPH_MESH_TERRAIN_THEMES } from "./MorphMeshTerrainCatalog";
 
@@ -50,6 +51,7 @@ type ChunkRecord = {
     targetFade: number;
     retained: boolean;
     instances: number;
+    debugPoints: number[];
 };
 
 type MatrixEntry = { matrix: THREE.Matrix4; variant: number };
@@ -87,7 +89,9 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         mid_chunks: 0,
         preload_chunks: 0,
         instances: 0,
+        visible_instances: 0,
         transitions: 0,
+        ground_mask_source: "Off",
     };
 
     private readonly _loader = new THREE.TextureLoader();
@@ -132,6 +136,9 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     update(elapsed: number, worldField: WorldField, environment: MorphMeshEnvironmentConfig, morphEnabled: boolean) {
         const config = environment.scatter;
         const enabled = morphEnabled && environment.enabled && config.enabled;
+        this.runtime.ground_mask_source = config.ground_mask_mode === "off"
+            ? "Off"
+            : worldField.isGroundHeightMaskEnabled() ? "Ready" : "Morph Height Alpha off";
         this.visible = enabled;
         this._debugRoot.visible = enabled && config.debug_enabled;
         if (!enabled) {
@@ -150,21 +157,30 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         }
         this._ensureAssets(environment);
 
-        const distributionKey = this._getDistributionKey(environment);
+        const distributionKey = [
+            this._getDistributionKey(environment),
+            config.ground_mask_mode === "off" ? "-" : worldField.getGroundHeightMaskKey(),
+        ].join("|");
         if (distributionKey !== this._distributionKey) {
             this._clearRecords();
             this._distributionKey = distributionKey;
         }
 
         const desired = this._collectDesiredChunks(worldField, environment);
-        const desiredKey = Array.from(desired.keys()).sort().join("|");
+        const desiredKey = Array.from(desired.entries())
+            .map(([id, entry]) => `${id}:${entry.band}`)
+            .sort()
+            .join("|");
         this._syncChunkRecords(desired, worldField, environment);
         const dt = this._lastElapsed < 0 ? 1 / 60 : Math.min(0.1, Math.max(0, elapsed - this._lastElapsed));
         this._lastElapsed = elapsed;
-        this._updateTransitions(dt, environment);
+        this._updateTransitions(dt, worldField, environment);
         this._updateWind(elapsed, environment);
         this._syncRuntime();
-        const debugGeometryKey = config.debug_enabled ? desiredKey : "off";
+        const debugFadeKey = config.debug_enabled
+            ? Array.from(this._records.values()).map(record => `${record.id}:${Math.round(record.fade * 10)}`).join("|")
+            : "";
+        const debugGeometryKey = config.debug_enabled ? `${desiredKey}|${debugFadeKey}` : "off";
         if (debugGeometryKey !== this._debugGeometryKey) {
             this._desiredKey = desiredKey;
             this._debugGeometryKey = debugGeometryKey;
@@ -203,8 +219,9 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         const c = environment.scatter;
         const s = environment.scale;
         return [
-            c.seed, c.rocks, c.scrub, c.ground_cover, c.near_chunks, c.mid_chunks, c.preload_chunks,
-            c.rock_per_chunk, c.scrub_per_chunk, c.cover_per_chunk, c.mid_density, c.max_slope,
+            c.seed, c.rocks, c.scrub, c.ground_cover,
+            c.ground_mask_mode,
+            c.rock_per_chunk, c.scrub_per_chunk, c.cover_per_chunk, c.max_slope,
             c.rock_size_m, c.scrub_size_m, c.cover_size_m, c.cast_shadows,
             s.meters_per_unit, s.object_scale,
         ].join("|");
@@ -220,7 +237,9 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             const distance = Math.max(Math.abs(chunk.chunkX - cx), Math.abs(chunk.chunkZ - cz));
             if (distance > maxRadius) return;
             const band: MorphScatterBand = distance <= config.near_chunks ? "near" : distance <= config.mid_chunks ? "mid" : "preload";
-            const id = `${chunk.key}@${chunk.revision}@${band}`;
+            // LOD-zone is mutable render state, not object identity. Keeping one
+            // id preserves transforms while Purple/Mid/Near swap only geometry.
+            const id = `${chunk.key}@${chunk.revision}`;
             desired.set(id, { chunk, band });
         });
         return desired;
@@ -231,34 +250,19 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         worldField: WorldField,
         environment: MorphMeshEnvironmentConfig,
     ) {
-        // Mid and preload use the same geometry and density. Promote/demote the
-        // already prepared record in place, so crossing the preload boundary
-        // never allocates a replacement mesh or exposes an empty frame.
-        desired.forEach(({ chunk, band }, id) => {
-            if (this._records.has(id) || band === "near") return;
-            const reusable = Array.from(this._records.values()).find(record =>
-                record.sourceKey === chunk.key
-                && record.revision === chunk.revision
-                && record.band !== "near"
-                && !desired.has(record.id),
-            );
-            if (!reusable) return;
-            this._records.delete(reusable.id);
-            reusable.id = id;
-            reusable.band = band;
-            reusable.group.name = `MorphScatterChunk:${chunk.key}:${band}`;
-            this._records.set(id, reusable);
-        });
         this._records.forEach(record => {
-            record.retained = desired.has(record.id);
-            record.targetFade = record.retained && record.band !== "preload" ? 1 : 0;
+            record.retained = false;
+            record.targetFade = 0;
         });
         desired.forEach(({ chunk, band }, id) => {
-            if (this._records.has(id)) return;
-            const record = this._createChunkRecord(id, chunk, band, worldField, environment);
+            let record = this._records.get(id);
+            if (!record) {
+                record = this._createChunkRecord(id, chunk, band, worldField, environment);
+                this._records.set(id, record);
+            } else if (record.band !== band) {
+                this._setRecordBand(record, band);
+            }
             record.retained = true;
-            record.targetFade = band === "preload" ? 0 : 1;
-            this._records.set(id, record);
         });
     }
 
@@ -276,33 +280,47 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         const scrub: MatrixEntry[][] = [[], [], []];
         const cover: MatrixEntry[] = [];
         const c = environment.scatter;
-        const density = band === "near" ? 1 : c.mid_density;
         const baseSeed = c.seed ^ Math.imul(chunk.chunkX, 73856093) ^ Math.imul(chunk.chunkZ, 19349663);
 
-        if (c.rocks) this._populateChunk(rocks, worldField, chunk, Math.round(c.rock_per_chunk * density), baseSeed, 101, c.max_slope, "rock", environment);
-        if (c.scrub && environment.biome === "desert") {
+        if (c.rocks) this._populateChunk(rocks, worldField, chunk, c.rock_per_chunk, baseSeed, 101, c.max_slope, "rock", environment);
+        if (c.scrub) {
             const entries: MatrixEntry[] = [];
-            this._populateChunk(entries, worldField, chunk, Math.round(c.scrub_per_chunk * density), baseSeed, 211, c.max_slope, "scrub", environment);
+            this._populateChunk(entries, worldField, chunk, c.scrub_per_chunk, baseSeed, 211, c.max_slope, "scrub", environment);
             entries.forEach(entry => scrub[entry.variant % 3].push(entry));
         }
-        if (c.ground_cover && environment.biome === "temperate") {
-            this._populateChunk(cover, worldField, chunk, Math.round(c.cover_per_chunk * density), baseSeed, 307, c.max_slope, "cover", environment);
+        if (c.ground_cover) {
+            this._populateChunk(cover, worldField, chunk, c.cover_per_chunk, baseSeed, 307, c.max_slope, "cover", environment);
         }
 
-        if (rocks.length) meshes.push(this._makeMesh(rocks, this._geometry(`rock:${band}`), this._material(`rock:${environment.material.theme}`, environment), c.cast_shadows, group));
-        if (environment.biome === "desert") {
+        if (rocks.length) meshes.push(this._makeMesh(rocks, "rock", band, this._material(`rock:${environment.material.theme}`, environment), c.cast_shadows, group));
+        if (c.scrub) {
             ["sagebrush", "blackbrush", "creosote"].forEach((species, index) => {
-                if (scrub[index].length) meshes.push(this._makeMesh(scrub[index], this._geometry(`card:${band}`), this._material(`card:${species}`, environment), c.cast_shadows, group));
+                if (scrub[index].length) meshes.push(this._makeMesh(scrub[index], "card", band, this._material(`card:${species}`, environment), c.cast_shadows, group));
             });
         }
-        if (cover.length) meshes.push(this._makeMesh(cover, this._geometry(`card:${band}`), this._material("card:grass_tuft", environment), c.cast_shadows, group));
+        if (cover.length) meshes.push(this._makeMesh(cover, "card", band, this._material("card:grass_tuft", environment), c.cast_shadows, group));
+        const debugPoints = [...rocks, ...scrub.flat(), ...cover].flatMap(entry => {
+            const elements = entry.matrix.elements;
+            return [elements[12], elements[13], elements[14]];
+        });
         this.add(group);
         return {
             id, sourceKey: chunk.key, chunkX: chunk.chunkX, chunkZ: chunk.chunkZ,
             centerX: chunk.centerX, centerZ: chunk.centerZ, size: chunk.size, revision: chunk.revision,
             band, group, meshes, fade: 0, targetFade: 0, retained: true,
             instances: meshes.reduce((sum, mesh) => sum + mesh.count, 0),
+            debugPoints,
         };
+    }
+
+    private _setRecordBand(record: ChunkRecord, band: MorphScatterBand) {
+        record.band = band;
+        record.group.name = `MorphScatterChunk:${record.sourceKey}:${band}`;
+        record.meshes.forEach(mesh => {
+            const kind = mesh.userData.scatterGeometryKind as "rock" | "card";
+            mesh.geometry = this._geometry(`${kind}:${band}`);
+            mesh.computeBoundingSphere();
+        });
     }
 
     private _populateChunk(
@@ -316,6 +334,10 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         for (let index = 0; index < count; index++) {
             const fieldX = chunk.centerX + (hash01(index, salt, seed, 1) - 0.5) * chunk.size * 0.92;
             const fieldZ = chunk.centerZ + (hash01(index, salt, seed, 2) - 0.5) * chunk.size * 0.92;
+            if (environment.scatter.ground_mask_mode === "replace") {
+                const groundMask = worldField.sampleGroundHeightMaskAtField(fieldX, fieldZ);
+                if (!keepSpawnByDensity(index, groundMask, seed ^ salt ^ 0x474d)) continue;
+            }
             worldField.sampleNormalField(fieldX, fieldZ, 0.45, this._normal);
             if (1 - this._normal.y > maxSlope) continue;
             const sizeNoise = 0.65 + hash01(index, salt, seed, 4) * 0.8;
@@ -334,13 +356,15 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         }
     }
 
-    private _makeMesh(entries: MatrixEntry[], geometry: THREE.BufferGeometry, material: ScatterMaterial, castShadow: boolean, parent: THREE.Group) {
+    private _makeMesh(entries: MatrixEntry[], geometryKind: "rock" | "card", band: MorphScatterBand, material: ScatterMaterial, castShadow: boolean, parent: THREE.Group) {
+        const geometry = this._geometry(`${geometryKind}:${band}`);
         const mesh = new THREE.InstancedMesh(geometry, material, entries.length);
         entries.forEach((entry, index) => mesh.setMatrixAt(index, entry.matrix));
         mesh.instanceMatrix.needsUpdate = true;
         mesh.castShadow = castShadow;
         mesh.receiveShadow = true;
         mesh.userData.scatterFade = 0;
+        mesh.userData.scatterGeometryKind = geometryKind;
         mesh.onBeforeRender = () => {
             const uniforms = material.userData.scatterUniforms;
             if (uniforms) uniforms.fade.value = mesh.userData.scatterFade;
@@ -410,29 +434,29 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             });
             shader.vertexShader = shader.vertexShader
                 .replace("#include <common>", `#include <common>\nuniform float uScatterTime; uniform vec2 uScatterWindDirection; uniform float uScatterWindStrength; uniform float uScatterWindSpeed; uniform float uScatterWindScale; uniform float uScatterFade;`)
-                .replace("#include <begin_vertex>", `#include <begin_vertex>\nfloat scatterScaleFade = mix(0.2, 1.0, smoothstep(0.0, 1.0, uScatterFade));\ntransformed *= scatterScaleFade;\n${windEnabled ? `float scatterPhase = uScatterTime * (0.7 + uScatterWindSpeed * 1.8) + (instanceMatrix[3].x + instanceMatrix[3].z) * 0.13 * uScatterWindScale; transformed.xz += uScatterWindDirection * sin(scatterPhase) * uScatterWindStrength * position.y * 0.32;` : ""}`);
-            shader.fragmentShader = shader.fragmentShader
-                .replace("#include <common>", `#include <common>\nuniform float uScatterFade;`)
-                .replace("#include <alphatest_fragment>", `#include <alphatest_fragment>\nfloat scatterDither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);\nif (scatterDither > uScatterFade) discard;`);
+                .replace("#include <begin_vertex>", `#include <begin_vertex>\nfloat scatterStableRank = fract(sin(dot(instanceMatrix[3].xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453);\nfloat scatterScaleFade = smoothstep(scatterStableRank - 0.08, scatterStableRank + 0.08, uScatterFade);\ntransformed *= scatterScaleFade;\n${windEnabled ? `float scatterPhase = uScatterTime * (0.7 + uScatterWindSpeed * 1.8) + (instanceMatrix[3].x + instanceMatrix[3].z) * 0.13 * uScatterWindScale; transformed.xz += uScatterWindDirection * sin(scatterPhase) * uScatterWindStrength * position.y * 0.32;` : ""}`);
         };
-        material.customProgramCacheKey = () => `morph-scatter-pool-v2:${windEnabled ? "wind" : "solid"}`;
+        material.customProgramCacheKey = () => `morph-scatter-pool-v3:${windEnabled ? "wind" : "solid"}`;
     }
 
     private _loadTexture(url: string, srgb = false) {
         const texture = this._loader.load(url, loaded => {
             if (srgb) loaded.colorSpace = THREE.SRGBColorSpace;
+            loaded.wrapS = loaded.wrapT = THREE.RepeatWrapping;
+            loaded.anisotropy = 4;
             loaded.needsUpdate = true;
         });
-        texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
-        texture.anisotropy = 4;
         this._textures.push(texture);
         return texture;
     }
 
-    private _updateTransitions(dt: number, environment: MorphMeshEnvironmentConfig) {
+    private _updateTransitions(dt: number, worldField: WorldField, environment: MorphMeshEnvironmentConfig) {
         const speed = 1 / Math.max(0.05, environment.scatter.fade_seconds);
         const remove: string[] = [];
         this._records.forEach(record => {
+            record.targetFade = record.retained
+                ? this._getSpatialSpawnVisibility(record, worldField, environment)
+                : 0;
             if (record.fade < record.targetFade) record.fade = Math.min(record.targetFade, record.fade + dt * speed);
             else if (record.fade > record.targetFade) record.fade = Math.max(record.targetFade, record.fade - dt * speed);
             record.group.visible = record.fade > 0.001;
@@ -440,6 +464,19 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             if (!record.retained && record.fade <= 0.001) remove.push(record.id);
         });
         remove.forEach(id => this._removeRecord(id));
+    }
+
+    private _getSpatialSpawnVisibility(record: ChunkRecord, worldField: WorldField, environment: MorphMeshEnvironmentConfig) {
+        if (record.band !== "preload") return 1;
+        const preloadChunks = Math.max(0, environment.scatter.preload_chunks);
+        if (preloadChunks <= 0) return 1;
+        const chunkSize = Math.max(0.001, record.size || worldField.chunkDebug.chunkSize);
+        const innerRadius = (environment.scatter.mid_chunks + 0.5) * chunkSize;
+        const outerRadius = (environment.scatter.mid_chunks + preloadChunks + 0.5) * chunkSize;
+        const visibleX = record.centerX + this._fieldShift.x;
+        const visibleZ = record.centerZ + this._fieldShift.z;
+        const distance = Math.max(Math.abs(visibleX), Math.abs(visibleZ));
+        return smoothstep01((outerRadius - distance) / Math.max(0.001, outerRadius - innerRadius));
     }
 
     private _updateWind(elapsed: number, environment: MorphMeshEnvironmentConfig) {
@@ -463,6 +500,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         this.runtime.mid_chunks = records.filter(r => r.retained && r.band === "mid").length;
         this.runtime.preload_chunks = records.filter(r => r.retained && r.band === "preload").length;
         this.runtime.instances = records.reduce((sum, r) => sum + r.instances, 0);
+        this.runtime.visible_instances = Math.round(records.reduce((sum, r) => sum + r.instances * r.fade, 0));
         this.runtime.transitions = records.filter(r => r.fade > 0.001 && r.fade < 0.999).length;
     }
 
@@ -483,8 +521,15 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
                 positions.push(...corners[i], ...corners[(i + 1) % 4]);
                 colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
             }
-            points.push(record.centerX, y, record.centerZ);
-            pointColors.push(color.r, color.g, color.b);
+            const brightness = 0.2 + record.fade * 0.8;
+            for (let index = 0; index < record.debugPoints.length; index += 3) {
+                points.push(
+                    record.debugPoints[index],
+                    record.debugPoints[index + 1] + 0.018 / Math.max(0.001, environment.scale.meters_per_unit),
+                    record.debugPoints[index + 2],
+                );
+                pointColors.push(color.r * brightness, color.g * brightness, color.b * brightness);
+            }
         });
         this._debugLines.geometry.dispose();
         this._debugLines.geometry = new THREE.BufferGeometry();

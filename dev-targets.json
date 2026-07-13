@@ -47,6 +47,21 @@
     "command": ["npm", "run", "dev:corn-flight"]
   },
   {
+    "id": "corn-flight-corridor-lab",
+    "name": "CornFlight Corridor Lab",
+    "kind": "lab",
+    "projectId": "corn-flight",
+    "sourceRoot": "src/projects/CornFlight/Labs/FlightCorridorLab",
+    "entry": "src/projects/CornFlight/Labs/FlightCorridorLab/index.ts",
+    "output": "labs/corn-flight-corridor/corn-flight-corridor-lab.js",
+    "html": "public/labs/corn-flight-corridor/index.html",
+    "webpackConfig": "webpack/webpack.corn-flight-corridor-lab.js",
+    "storageKey": "CornCorridor-Lab",
+    "port": 3337,
+    "openUrls": ["http://localhost:3337/labs/corn-flight-corridor/"],
+    "command": ["npm", "run", "dev:corn-flight-corridor"]
+  },
+  {
     "id": "skybox-lab",
     "name": "SkyBox Lab",
     "kind": "lab",

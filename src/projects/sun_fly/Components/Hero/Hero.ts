@@ -12,7 +12,7 @@ import type { HeroCameraRuntimeMode } from "./HeroCamera";
 import { HeroModel } from "./HeroModel";
 import { HeroMotion } from "./HeroMotion";
 import { HeroMotionHud } from "./HeroMotionHud";
-import { HeroAutoMotion } from "./HeroAutoMotion";
+import { HeroAutoMotion, type HeroAutoMotionQuickPatch } from "./HeroAutoMotion";
 import { CharacterProfile } from "../Characters/CharacterProfile";
 import {
     GrassInteractionState,
@@ -38,6 +38,10 @@ import {
     HERO_ROOT_DEBUG_LEGEND,
     createHeroLightDebugLegend,
 } from "./HeroDebugGuiMeta";
+import {
+    registerSunFlyQuickControlTarget,
+    SUNFLY_QUICK_CONTROL_TARGETS,
+} from "../QuickControls/SunFlyQuickControlNavigation";
 
 export type { MotionMode, GrassInteractionState, HeroCameraMotionState } from "./HeroMotion";
 
@@ -75,6 +79,7 @@ export class Hero extends BaseHero {
     readonly posCamera: Vector3;
     private _surfaceDebugObj: Group | null = null;
     private _lightFolder: FolderApi | null = null;
+    private _disposeLightQuickControlTarget: (() => void) | null = null;
     private readonly _heroDebug = options.Read("hero_debug_config", {
         root: false,
         light: false,
@@ -262,6 +267,10 @@ export class Hero extends BaseHero {
     dispose() {
         this._clearSurfaceDebug();
         this._heroMotionHud.dispose();
+        this._heroAutoMotion.disposeQuickControlTargets();
+        this._heroMotion.disposeQuickControlTargets();
+        this._disposeLightQuickControlTarget?.();
+        this._disposeLightQuickControlTarget = null;
         this._heroCamera.dispose();
         this._heroModel.dispose();
         super.dispose();
@@ -422,7 +431,7 @@ export class Hero extends BaseHero {
             options.Set('hero_light_param', this.light_param);
             this._initLight();
         };
-        this._lightFolder.addInput(this.light_param, 'enable').on('change', onLightChange);
+        const lightEnabledBinding = this._lightFolder.addInput(this.light_param, 'enable').on('change', onLightChange);
         addConfigEnableBinding({
             folder: this._lightFolder,
             model: this.light_param as unknown as Record<string, any>,
@@ -430,6 +439,15 @@ export class Hero extends BaseHero {
             onChange: onLightChange,
             tooltip: "Local light legacy",
         });
+        this._disposeLightQuickControlTarget?.();
+        this._disposeLightQuickControlTarget = registerSunFlyQuickControlTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.heroLocalLight,
+            {
+                root: options.gui as unknown as FolderApi,
+                ancestors: [Hero.guiFolder, this._lightFolder],
+                target: lightEnabledBinding,
+            },
+        );
         this._lightFolder.addInput(this.light_param, 'plane', { min: 0, step: 0.01 }).on('change', onLightChange);
         this._lightFolder.addInput(this.light_param, 'colI', { min: 0, step: 0.01 }).on('change', onLightChange);
         this._lightFolder.addInput(this.light_param, 'colD', { min: 0, step: 1 }).on('change', onLightChange);
@@ -442,6 +460,9 @@ export class Hero extends BaseHero {
                     desc: "Legacy-точечные источники вокруг героя. По умолчанию выключены, потому что основной свет должен жить в мире/сцене.",
                     legend: createHeroLightDebugLegend((index) => this._getLightDebugColor(index)),
                 },
+                { name: "plane", label: "Плоскость источников", desc: "XYZ-размер локальной раскладки точечных источников вокруг героя.", showInInfo: false },
+                { name: "colI", label: "Интенсивность", desc: "Интенсивность каждого legacy PointLight.", showInInfo: false },
+                { name: "colD", label: "Дальность", desc: "Максимальная дальность каждого legacy PointLight.", showInInfo: false },
             ],
         });
         addConfigDebugToggle({
@@ -946,6 +967,26 @@ export class Hero extends BaseHero {
 
     getFlightControlMode() {
         return this._heroMotion.getFlightControlMode();
+    }
+
+    getAutoMotionConfig() {
+        return this._heroAutoMotion.conf;
+    }
+
+    applyAutoMotionQuickPatch(patch: HeroAutoMotionQuickPatch) {
+        this._heroAutoMotion.applyQuickPatch(patch);
+        (options.gui as any)?.refresh?.();
+    }
+
+    isLocalLegacyLightEnabled() {
+        return this.light_param.enable === true;
+    }
+
+    setLocalLegacyLightEnabled(enabled: boolean) {
+        this.light_param.enable = enabled;
+        options.Set('hero_light_param', this.light_param);
+        this._initLight();
+        (this._lightFolder as any)?.refresh?.();
     }
 
     setFlightControlMode(mode: HeroFlightControlMode, save = true) {

@@ -18,6 +18,10 @@ uniform float uStreakWidth;
 uniform float uGlow;
 uniform float uRgbSpread;
 uniform float uProfileMode;
+uniform float uStarVisualMode;
+uniform float uSoftStarShare;
+uniform float uCrossStarShare;
+uniform float uIdleShimmer;
 uniform vec2 uMorphRayLengthRange;
 uniform float uMorphRayShare;
 uniform vec2 uMorphRayFadeRange;
@@ -33,6 +37,7 @@ varying vec3 vStarStyle;
 varying float vStarType;
 varying float vBackdrop;
 varying float vWarpWeight;
+varying float vShapeType;
 
 vec3 wrapVolume(vec3 value, float size) {
     float halfSize = size * 0.5;
@@ -40,7 +45,7 @@ vec3 wrapVolume(vec3 value, float size) {
 }
 
 float resolveWarpWeight(float rank) {
-    if(uProfileMode <= 0.5 || uWarpShare >= 0.9999) return 1.0;
+    if(uWarpShare >= 0.9999) return 1.0;
     if(uWarpShare <= 0.0001) return 0.0;
     float threshold = 1.0 - clamp(uWarpShare, 0.0, 1.0);
     return smoothstep(threshold - 0.025, threshold + 0.025, rank);
@@ -51,6 +56,13 @@ void main() {
     float halfSize = volumeSize * 0.5;
     float isBackdrop = step(0.5, aStarLayer);
     float warpWeight = resolveWarpWeight(aStarStyle.x);
+    float shapeSeed = fract(aStarData.w * 0.15915494309 + aStarStyle.y * 0.754877666);
+    float crossShape = step(1.0 - clamp(uCrossStarShare, 0.0, 1.0), shapeSeed)
+        * step(0.46, aStarData.x);
+    float softSeed = fract(shapeSeed * 1.61803398875 + aStarStyle.x * 0.38196601125);
+    float softShape = (1.0 - crossShape)
+        * step(1.0 - clamp(uSoftStarShare, 0.0, 1.0), softSeed);
+    float shapeType = crossShape * 2.0 + softShape;
     vec3 volumeRelative = wrapVolume(aStarPosition - uTravelOffset * warpWeight, volumeSize);
     vec3 relative = mix(volumeRelative, aStarPosition, isBackdrop);
     vec3 worldPosition = cameraPosition + relative;
@@ -75,6 +87,7 @@ void main() {
         vStarType = aStarStyle.z;
         vBackdrop = isBackdrop;
         vWarpWeight = warpWeight;
+        vShapeType = shapeType;
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
     }
@@ -95,23 +108,36 @@ void main() {
     vec2 tailNdc = tailClip.xy / max(0.000001, tailClip.w);
     vec2 headPx = (headNdc * 0.5 + 0.5) * safeResolution;
     vec2 tailPx = (tailNdc * 0.5 + 0.5) * safeResolution;
+    float pixelRatio = max(1.0, uPixelRatio);
+    float starEffect = uEffect * warpWeight;
+    float visualMode = step(0.5, uStarVisualMode);
+    float starProfileActive = max(step(0.5, uProfileMode), visualMode);
+    float shimmerVisibility = visualMode * (1.0 - smoothstep(0.04, 0.62, starEffect));
+    float shimmerPhase = uTime * mix(0.16, 0.31, shapeSeed) + aStarData.w;
+    vec2 shimmerPx = vec2(
+        sin(shimmerPhase + sin(shimmerPhase * 0.37)),
+        sin(shimmerPhase * 0.73 + shapeSeed * 6.28318530718)
+    ) * max(0.0, uIdleShimmer) * pixelRatio * shimmerVisibility;
+    headPx += shimmerPx;
+    tailPx += shimmerPx;
     vec2 segmentPx = tailPx - headPx;
     float segmentLengthPx = length(segmentPx);
     vec2 radialAxis = headPx - safeResolution * 0.5;
     vec2 axisPx = segmentLengthPx > 0.001
         ? segmentPx / segmentLengthPx
         : (length(radialAxis) > 0.001 ? normalize(radialAxis) : vec2(1.0, 0.0));
-    float pixelRatio = max(1.0, uPixelRatio);
     segmentLengthPx = min(segmentLengthPx, min(420.0 * pixelRatio, max(safeResolution.x, safeResolution.y) * 0.55));
     vec2 normalPx = vec2(-axisPx.y, axisPx.x);
 
     float volumeDepthScale = clamp((volumeSize * 0.12) / max(0.05, headDepth), 0.65, 2.8);
     float depthScale = mix(volumeDepthScale, 1.0, isBackdrop);
     float coreRadius = max(0.6 * pixelRatio, mix(uSizeRange.x, uSizeRange.y, aStarData.x) * depthScale * uStreakWidth * pixelRatio);
-    float starEffect = uEffect * warpWeight;
+    float shapeRadiusScale = shapeType > 1.5 ? 0.78 : (shapeType > 0.5 ? 1.08 : 0.62);
+    float laserCollapse = visualMode * smoothstep(0.06, 0.74, starEffect);
+    coreRadius *= mix(1.0, mix(shapeRadiusScale, 0.58, laserCollapse), visualMode);
     float spreadPx = max(0.0, uRgbSpread) * starEffect * 6.0 * pixelRatio;
     float extentPx = coreRadius * (2.4 + max(0.0, uGlow) * 2.0) + spreadPx + 2.0 * pixelRatio;
-    if(uProfileMode > 0.5) {
+    if(starProfileActive > 0.5) {
         float prominentRay = step(1.0 - clamp(uMorphRayShare, 0.0, 1.0), aStarStyle.x);
         float shortRayScale = max(1.0, uMorphRayLengthRange.x * 0.48);
         float longRayScale = mix(uMorphRayLengthRange.x, uMorphRayLengthRange.y, aStarStyle.y);
@@ -119,7 +145,8 @@ void main() {
         float rayFadeSpan = max(0.0001, uMorphRayFadeRange.y - uMorphRayFadeRange.x);
         float rayFadeT = clamp((starEffect - uMorphRayFadeRange.x) / rayFadeSpan, 0.0, 1.0);
         rayFadeT = rayFadeT * rayFadeT * (3.0 - 2.0 * rayFadeT);
-        float rayExtentPx = coreRadius * rayScale * (1.0 - rayFadeT);
+        float rayShapeWeight = mix(1.0, step(1.5, shapeType), visualMode);
+        float rayExtentPx = coreRadius * rayScale * (1.0 - rayFadeT) * rayShapeWeight;
         extentPx = max(extentPx, rayExtentPx + 2.0 * pixelRatio);
     }
     float alongPx = mix(-extentPx, segmentLengthPx + extentPx, position.x);
@@ -127,7 +154,13 @@ void main() {
     vec2 screenPx = headPx + axisPx * alongPx + normalPx * acrossPx;
     vec2 screenNdc = screenPx / safeResolution * 2.0 - 1.0;
 
-    float flicker = 0.68 + 0.32 * sin(uTime * aStarData.z + aStarData.w);
+    float classicFlicker = 0.68 + 0.32 * sin(uTime * aStarData.z + aStarData.w);
+    float variedFlicker = 0.78
+        + 0.15 * sin(uTime * aStarData.z * 0.72 + aStarData.w)
+        + 0.07 * sin(uTime * (aStarData.z * 1.31 + 0.37) + aStarData.w * 1.71);
+    variedFlicker = mix(variedFlicker, 0.88 + (variedFlicker - 0.78) * 0.72, step(1.5, shapeType));
+    float flicker = mix(classicFlicker, variedFlicker, visualMode);
+    flicker = mix(flicker, 1.0, visualMode * smoothstep(0.24, 0.86, starEffect));
     float twinkle = mix(1.0, flicker, clamp(uTwinkle, 0.0, 1.0));
     vLocalPx = vec2(alongPx, acrossPx);
     vSegmentLengthPx = segmentLengthPx;
@@ -138,6 +171,7 @@ void main() {
     vStarType = aStarStyle.z;
     vBackdrop = isBackdrop;
     vWarpWeight = warpWeight;
+    vShapeType = shapeType;
 
     float ndcDepth = headClip.z / max(0.000001, headClip.w);
     gl_Position = vec4(screenNdc, ndcDepth, 1.0);

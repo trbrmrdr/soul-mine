@@ -11,7 +11,7 @@ import { options } from './options';
 import { AmbientLight, CircleGeometry, Clock, Color, DirectionalLight, DoubleSide, Group, Light, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, OrthographicCamera, PerspectiveCamera, PlaneGeometry, Raycaster, Scene, ShaderMaterial, SpotLight, TextureLoader, Vector2, Vector3, Vector4 } from 'three';
 import { Hero } from './Components/Hero/Hero';
 import { createHeroByCharacter } from './Components/Characters/CharacterRegistry';
-import { TabApi } from 'tweakpane';
+import { FolderApi, TabApi } from 'tweakpane';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
 import { Pass } from 'three/examples/jsm/postprocessing/Pass';
 
@@ -43,6 +43,11 @@ import { linkTweakpaneFolders } from '../../base/tweakpane/TweakpaneTools';
 import { DebugMapDock } from './Components/DebugMap/DebugMapDock';
 import { SunFlyFeatureRegistry } from './Components/QuickControls/SunFlyFeatureRegistry';
 import { SunFlyQuickControls } from './Components/QuickControls/SunFlyQuickControls';
+import {
+	registerSunFlyQuickControlTarget,
+	SUNFLY_QUICK_CONTROL_TARGETS,
+	type SunFlyQuickControlTargetId,
+} from './Components/QuickControls/SunFlyQuickControlNavigation';
 
 
 export default class SunFlyApp extends BaseApp {
@@ -58,6 +63,7 @@ export default class SunFlyApp extends BaseApp {
 	private readonly debugMapDock: DebugMapDock;
 	private _featureRegistry: SunFlyFeatureRegistry | null = null;
 	private _quickControls: SunFlyQuickControls | null = null;
+	private readonly _quickControlTargetDisposers: Array<() => void> = [];
 
 	_make_object = () => {
 		this.worldField = new WorldField();
@@ -169,6 +175,7 @@ export default class SunFlyApp extends BaseApp {
 				debugMapDock: () => this.debugMapDock,
 				morphMesh: () => this.morph_mesh,
 				grass: () => this.grass,
+				worldVisualLab: () => this.worldVisualLab,
 				effects: () => this._postEffects,
 			});
 			this._quickControls = new SunFlyQuickControls(this._featureRegistry);
@@ -182,9 +189,7 @@ export default class SunFlyApp extends BaseApp {
 
 
 		this.particle && this.mainGroup.add(this.particle.init(this.morph_mesh));
-		this.particle?.initGUI();
 		this.particle2 && this.mainGroup.add(this.particle2.init(this.morph_mesh));
-		this.particle2?.initGUI("Particle bot");
 
 
 
@@ -497,6 +502,7 @@ export default class SunFlyApp extends BaseApp {
 			this._cloudScreenPass = null;
 		}
 		this.hero?.setExternalInput(null);
+		this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
 		this._xrBridge?.dispose();
 		this._xrBridge = null;
 		this.hero?.dispose?.();
@@ -600,12 +606,18 @@ export default class SunFlyApp extends BaseApp {
 
 
 		this.worldVisualLab?.initGUI();
+		const legacyEffectsFolder = this.worldVisualLab?.getLegacyEffectsGuiFolder();
+		if (legacyEffectsFolder) {
+			this.particle?.initGUI("Частицы (Legacy)", legacyEffectsFolder);
+			this.particle2?.initGUI("Нижние частицы (Legacy)", legacyEffectsFolder);
+		}
 		//###########################
 
 			if (this.composer && this.outputPass && this._postEffects) {
 				this._postEffects.attach(this.composer, this.randerPass, this.outputPass);
 				this._postEffects.initGUI();
 			}
+		this._registerQuickControlTargets();
 		// effectGroup.addInput(options.base, 'iterFbn', { min: 0, max: 12, step: 1 }).on('change', (ev) => {
 		// 	this.options.saveBase();
 		// })
@@ -621,6 +633,40 @@ export default class SunFlyApp extends BaseApp {
 		// 	this.options.saveBase();
 		// })
 
+	}
+
+	private _registerQuickControlTargets() {
+		this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
+		const root = options.gui as unknown as FolderApi;
+		const register = (
+			id: SunFlyQuickControlTargetId,
+			ancestors: FolderApi[],
+			target: { element: HTMLElement } | null | undefined,
+		) => {
+			if (!target) return;
+			this._quickControlTargetDisposers.push(registerSunFlyQuickControlTarget(id, { root, ancestors, target }));
+		};
+
+		register(SUNFLY_QUICK_CONTROL_TARGETS.sceneLights, [this.lights.dirLightFolder], this.lights.dirLightFolder);
+		register(SUNFLY_QUICK_CONTROL_TARGETS.ambientLight, [this.lights.ambLightFolder], this.lights.ambLightFolder);
+
+		const effects = this._postEffects;
+		const effectsRoot = effects?.guiFolder ?? null;
+		if (!effects || !effectsRoot) return;
+		register(SUNFLY_QUICK_CONTROL_TARGETS.effectsRoot, [effectsRoot], effectsRoot);
+		const registerEffect = (
+			name: "bloom" | "aqua" | "streak" | "recolor" | "glitch",
+			ids: SunFlyQuickControlTargetId[],
+		) => {
+			const folder = effects.effectGuiFolders.get(name);
+			if (!folder) return;
+			ids.forEach((id) => register(id, [effectsRoot, folder], folder));
+		};
+		registerEffect("bloom", [SUNFLY_QUICK_CONTROL_TARGETS.effectBloom, SUNFLY_QUICK_CONTROL_TARGETS.effectBloomStrength]);
+		registerEffect("aqua", [SUNFLY_QUICK_CONTROL_TARGETS.effectAqua]);
+		registerEffect("streak", [SUNFLY_QUICK_CONTROL_TARGETS.effectStreak, SUNFLY_QUICK_CONTROL_TARGETS.effectStreakIntensity]);
+		registerEffect("recolor", [SUNFLY_QUICK_CONTROL_TARGETS.effectRecolor, SUNFLY_QUICK_CONTROL_TARGETS.effectRecolorOpacity]);
+		registerEffect("glitch", [SUNFLY_QUICK_CONTROL_TARGETS.effectGlitch]);
 	}
 
 	private _initLabsGUI() {
@@ -868,6 +914,7 @@ export default class SunFlyApp extends BaseApp {
 				this.worldField,
 				this.morph_mesh,
 				this.grass,
+				this.worldVisualLab,
 				this.hero?.posHero ?? null,
 				this.hero?.getSkyMotionVelocity?.() ?? null,
 				optimizationCamera,

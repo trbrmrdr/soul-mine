@@ -36,6 +36,8 @@ export type GrassWindGlowConfig = {
     tip_start: number;
 };
 
+export type GrassGroundMaskMode = "off" | "replace" | "multiply";
+
 // Постоянная решётка render-секторов вокруг carrier-центра.
 export type GrassCameraTilesConfig = {
     enabled: boolean;
@@ -53,6 +55,9 @@ export type GrassCameraTilesConfig = {
         softness: number;
         seed: number;
         samples_per_chunk: number;
+    };
+    ground_mask: {
+        mode: GrassGroundMaskMode;
     };
     debug: {
         enabled: boolean;
@@ -132,6 +137,9 @@ const DEFAULT_CAMERA_TILES: GrassCameraTilesConfig = {
         seed: 37,
         samples_per_chunk: 4,
     },
+    ground_mask: {
+        mode: "off",
+    },
     debug: {
         enabled: false,
     },
@@ -201,6 +209,7 @@ export function createGrassConfigDefaults(): GrassConfigRoot {
             camera_tiles: {
                 ...DEFAULT_CAMERA_TILES,
                 density_map: { ...DEFAULT_CAMERA_TILES.density_map },
+                ground_mask: { ...DEFAULT_CAMERA_TILES.ground_mask },
                 debug: { ...DEFAULT_CAMERA_TILES.debug },
             },
             border_blend: 0.12,
@@ -269,6 +278,7 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
         : Math.max(centerWindow, Math.min(tree.ch_size, requestedMidWindow));
     const cameraTilesDebugRaw = asRecord(cameraTilesRaw.debug);
     const densityMapRaw = asRecord(cameraTilesRaw.density_map);
+    const groundMaskRaw = asRecord(cameraTilesRaw.ground_mask);
     const nearChunks = Math.max(1, centerWindow * centerWindow);
     const outerChunks = Math.max(0, tree.ch_size * tree.ch_size - nearChunks);
     const legacyNearPerChunk = tree.prt_grass / nearChunks;
@@ -326,6 +336,11 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
             samples_per_chunk: normalizeGrassDensitySamplesPerChunk(
                 densityMapRaw.samples_per_chunk ?? DEFAULT_CAMERA_TILES.density_map.samples_per_chunk,
             ),
+        },
+        ground_mask: {
+            mode: groundMaskRaw.mode === "replace" || groundMaskRaw.mode === "multiply"
+                ? groundMaskRaw.mode
+                : "off",
         },
         debug: {
             enabled: cameraTilesDebugRaw.enabled === true,
