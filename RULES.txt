@@ -63,6 +63,7 @@
 - У target обязательны собственные source root, entry, output mask, HTML, URL, уникальный порт и storage `mainKey`.
 - Добавить target в `dev-targets.json`, dev/build команды в соответствующие блоки `package.json` и production build chain, если target входит в релиз.
 - HTML должен подключать только bundle своего target. Bundle одного target не должен перезаписывать output другого.
+- Standalone HTML проекта или лаборатории до своего bundle подключает `/runtime/soulmine-loader.css` и `/runtime/soulmine-loader.js`; `npm run dev:validate` проверяет этот контракт.
 - Лаборатория подключает production-классы проекта, но хранит lab runtime, seeds/defaults, GUI и debug в собственной папке.
 - После добавления выполнить `npm run dev:validate`, standalone build и открытие URL через Dev Control.
 
@@ -74,6 +75,10 @@
 - Для Tweakpane, сохранения камеры, света и базовых настроек использовать существующие механизмы `BaseOptions`, `Keyboard`, `Lights`, `BaseApp.saveCamera`.
 - Если сцена добавляет редактируемый свет, Tweakpane и видимые helper/handle-объекты должны менять один и тот же config/state. Нельзя заводить отдельный скрытый state для target/position: helper drag обязан писать обратно в config, а Tweakpane обязан сразу обновлять light, target, helper и сохранение.
 - Асинхронные загрузки должны прокидывать прогресс в общий loader flow, а не создавать отдельный UX загрузки.
+- Общий `SoulmineLoader` автоматически учитывает ранние `fetch`/XHR и загрузки текстур через `Image.src`. Начальный экран всегда полупрозрачный, не перехватывает input и не останавливает render: canvas и уже готовые части сцены видны и доступны сразу. После первого отображения страницы бесконечность анимированно уходит наверх независимо от незавершённых ассетов. В центре текст запрещён; сверху справа от знака допустим только короткий список имён активных файлов и остаток числом. Progress рисуется одним растущим сегментом, который одновременно движется по контуру; второй независимый бегущий штрих запрещён. Отдельные центральные loading-overlay в проектах и лабораториях не создавать.
+- Работа, которая не видна как `fetch`/XHR (долгий parse, GPU upload, собственная очередь), регистрируется через `SoulmineLoader.hold/backgroundStart` и завершается через `release/backgroundDone`.
+- `/soulmine-sw.js` кэширует только ассеты и не кэширует HTML или JS bundle. Service Worker работает на HTTPS и localhost; при открытии с другого устройства по LAN HTTP остаётся штатный browser HTTP-кэш/ETag. IndexedDB-копию тех же файлов не создавать.
+- Если файл ассета заменён без изменения URL, поднять `SOULMINE_ASSET_CACHE_VERSION` в `/public/soulmine-sw.js`; старая версия Cache Storage удалится при активации нового worker.
 - Новые loader/helper-слои добавлять рядом с существующими базовыми загрузчиками, если они переиспользуются.
 - Все новые приложения и лаборатории по умолчанию наследуются от `BaseApp` и используют его render lifecycle.
 - Render loop обязан останавливаться при `document.hidden` и потере фокуса окна, сбрасывать input и безопасно возобновляться без большого delta-time.

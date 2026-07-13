@@ -1,6 +1,11 @@
 import type { FolderApi } from "tweakpane";
 
 export const SUNFLY_QUICK_CONTROL_TARGETS = {
+    chunksRoot: "sunfly.chunks.root",
+    chunksMorph: "sunfly.chunks.morph",
+    chunksGrass: "sunfly.chunks.grass",
+    chunksObjects: "sunfly.chunks.objects",
+    chunksTrees: "sunfly.chunks.trees",
     cameraPanel: "sunfly.camera.panel",
     flightControlMode: "sunfly.hero.motion.control.mode",
     autoMotionEnabled: "sunfly.hero.auto_motion.enabled",
@@ -94,6 +99,11 @@ export const SUNFLY_QUICK_CONTROL_TARGETS = {
     spiritColor1: "sunfly.spirit.color1",
     spiritColor2: "sunfly.spirit.color2",
     spiritMode: "sunfly.spirit.mode",
+    spiritActivationSpeedRange: "sunfly.spirit.activation.speed_range",
+    spiritActivationRiseTime: "sunfly.spirit.activation.rise_time",
+    spiritActivationFallTime: "sunfly.spirit.activation.fall_time",
+    spiritMotionSyncMode: "sunfly.spirit.motion_sync.mode",
+    spiritExternalMix: "sunfly.spirit.motion_sync.external_mix",
     spiritBirdMaterialMode: "sunfly.spirit.bird_material_mode",
     treesEnabled: "sunfly.trees.enabled",
     treesCount: "sunfly.trees.count",
@@ -203,7 +213,17 @@ export function revealSunFlyQuickControlTarget(
     });
 
     const reveal = () => {
-        targetElement.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+        const scrollRoot = targetElement.closest(".tp-rotv") as HTMLElement | null;
+        if (scrollRoot) {
+            const targetRect = targetElement.getBoundingClientRect();
+            const rootRect = scrollRoot.getBoundingClientRect();
+            const wanted = scrollRoot.scrollTop
+                + targetRect.top - rootRect.top
+                - Math.max(0, (scrollRoot.clientHeight - targetRect.height) * 0.5);
+            scrollRoot.scrollTo({ top: Math.max(0, wanted), behavior: "auto" });
+        } else {
+            targetElement.scrollIntoView({ behavior: "auto", block: "center", inline: "nearest" });
+        }
         flashTarget(targetElement);
     };
     if (typeof requestAnimationFrame === "function") {

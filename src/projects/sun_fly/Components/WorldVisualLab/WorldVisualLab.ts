@@ -90,10 +90,10 @@ import {
 } from "./WorldVisualLabGuiMeta";
 import { WORLD_VISUAL_LAB_DEBUG_COLORS } from "./WorldVisualLabDebugColors";
 import {
-    addChunkWindowBandGui,
     chunkOuterWindowToRadius,
     chunkRadiusToOuterWindow,
 } from "../WorldField/ChunkWindowGui";
+import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
 
 const CONFIG_KEY = "world_visual_lab_config";
 
@@ -159,6 +159,7 @@ export class WorldVisualLab extends Group {
     private _boundsHelper: Box3Helper | null = null;
     private _legacyEffectsGuiFolder: FolderApi | null = null;
     private _treeGuiFolder: FolderApi | null = null;
+    private _treeChunkLayerControl: ChunkLayerControl | null = null;
     private _cloudLayoutKey = "";
     private _dustLayoutKey = "";
     private _jellyfishLayoutKey = "";
@@ -266,7 +267,7 @@ export class WorldVisualLab extends Group {
     }
 
     forEachTreeLodDebugPoint(visitor: (fieldX: number, fieldZ: number, band: TreeLodBand, fade: number, ready: boolean) => void) {
-        if (!this.config.trees.enabled || !this.config.trees.chunk_lod_enabled) return;
+        if (!this.config.trees.chunk_lod_enabled) return;
         this._treeChunkLod.forEachDebugPoint(visitor);
     }
 
@@ -338,6 +339,7 @@ export class WorldVisualLab extends Group {
         if (rebuild) this._markLayoutDirty();
         this._releaseDisabledLayers();
         this._syncVisible();
+        this._treeChunkLayerControl?.refresh();
     }
 
     private _applyTreeLodNow() {
@@ -354,106 +356,107 @@ export class WorldVisualLab extends Group {
         }, event?.last === false ? 220 : 140);
     }
 
+    getTreeChunkLayerControl() {
+        if (this._treeChunkLayerControl) return this._treeChunkLayerControl;
+        const trees = this.config.trees;
+        const schedule = (event?: { last?: boolean }) => this._scheduleTreeLodChange(event, () => this._treeChunkLayerControl?.refresh());
+        const apply = () => this._applyGuiChange();
+        this._treeChunkLayerControl = new ChunkLayerControl({
+            id: "trees",
+            title: "Tree Chunks",
+            tabTitle: "Trees",
+            accent: "#79d78d",
+            distributionSource: "Tree Density Map × Ground Height Mask",
+            enabled: {
+                id: "enabled", label: "Tree Layer (Слой деревьев)",
+                model: trees as unknown as Record<string, any>, key: "enabled", kind: "boolean",
+                onChange: () => this._applyGuiChange(true), quick: true,
+            },
+            info: [...WORLD_VISUAL_LAB_TREE_FADE_INFO],
+            debug: {
+                model: trees as unknown as Record<string, any>, key: "lod_debug",
+                tooltip: "Tree chunk traces and retained candidates; models may remain disabled",
+                legend: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_LEGEND,
+                onChange: apply,
+            },
+            reset: {
+                target: trees as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const defaults = createWorldVisualLabConfig().trees;
+                    return {
+                        chunk_lod_enabled: defaults.chunk_lod_enabled,
+                        near_chunks: defaults.near_chunks,
+                        mid_chunks: defaults.mid_chunks,
+                        far_chunks: defaults.far_chunks,
+                        preload_chunks: defaults.preload_chunks,
+                        clear_radius_ch: defaults.clear_radius_ch,
+                        far_proxy_enabled: defaults.far_proxy_enabled,
+                        fade_curve: defaults.fade_curve,
+                        fade_in_s: defaults.fade_in_s,
+                        fade_out_s: defaults.fade_out_s,
+                        lod_crossfade_s: defaults.lod_crossfade_s,
+                        lod_debug: defaults.lod_debug,
+                        count: defaults.count,
+                    };
+                },
+                tooltip: "Reset Tree chunks and transitions (Сбросить чанки деревьев)",
+                onReset: () => this._applyTreeLodNow(),
+            },
+            bands: [
+                { band: "near", title: "Near (Ближняя)", min: 1, max: 81, getOuterWindow: () => chunkRadiusToOuterWindow(trees.near_chunks), setOuterWindow: value => { trees.near_chunks = chunkOuterWindowToRadius(value); }, onChange: schedule },
+                { band: "mid", title: "Mid (Средняя)", min: 1, max: 81, getOuterWindow: () => chunkRadiusToOuterWindow(trees.mid_chunks), setOuterWindow: value => { trees.mid_chunks = chunkOuterWindowToRadius(value); }, onChange: schedule },
+                { band: "far", title: "Far (Дальняя)", min: 1, max: 81, getOuterWindow: () => chunkRadiusToOuterWindow(trees.far_chunks), setOuterWindow: value => { trees.far_chunks = chunkOuterWindowToRadius(value); }, onChange: schedule },
+            ],
+            advancedBands: [
+                { band: "preload", title: "Preload (Предзагрузка)", min: 1, max: 97, getInnerWindow: () => chunkRadiusToOuterWindow(trees.far_chunks), getOuterWindow: () => chunkRadiusToOuterWindow(trees.far_chunks + trees.preload_chunks), setOuterWindow: value => { trees.preload_chunks = Math.max(0, chunkOuterWindowToRadius(value) - trees.far_chunks); }, onChange: schedule },
+            ],
+            sections: [
+                {
+                    id: "mode", title: "Layout Mode (Режим раскладки)", fields: [
+                        { id: "chunk_lod", label: "Chunk LOD (Чанковый LOD)", model: trees as unknown as Record<string, any>, key: "chunk_lod_enabled", kind: "boolean", onChange: () => this._applyTreeLodNow(), quick: true },
+                    ],
+                },
+                {
+                    id: "population", title: "Population (Количество)", fields: [
+                        { id: "count", label: "Tree Budget (Количество)", model: trees as unknown as Record<string, any>, key: "count", min: 0, max: 1000, step: 1, onChange: schedule, quick: true },
+                    ],
+                },
+                {
+                    id: "transition", title: "Edge Transition (Переход края)", foldable: true, fields: [
+                        { id: "fade_curve", label: "Fade Curve (Кривая)", model: trees as unknown as Record<string, any>, key: "fade_curve", kind: "select", options: { Linear: "linear", Smoothstep: "smoothstep", Smootherstep: "smootherstep" }, onChange: apply },
+                        { id: "fade_in", label: "Appear, sec (Появление)", model: trees as unknown as Record<string, any>, key: "fade_in_s", min: 0.05, max: 10, step: 0.05, onChange: apply, quick: true },
+                        { id: "fade_out", label: "Leave, sec (Исчезновение)", model: trees as unknown as Record<string, any>, key: "fade_out_s", min: 0.05, max: 10, step: 0.05, onChange: apply, quick: true },
+                        { id: "lod_crossfade", label: "LOD Blend, sec (Смешивание)", model: trees as unknown as Record<string, any>, key: "lod_crossfade_s", min: 0.05, max: 10, step: 0.05, onChange: apply },
+                    ],
+                },
+                {
+                    id: "legacy", title: "Special Cases (Особые случаи)", advanced: true, fields: [
+                        { id: "center_exclusion", label: "Center Exclusion, ch (Пустой центр)", model: trees as unknown as Record<string, any>, key: "clear_radius_ch", min: 0, max: 8, step: 0.05, onChange: schedule },
+                        { id: "legacy_proxy", label: "Legacy Far Proxy (Старый proxy)", model: trees as unknown as Record<string, any>, key: "far_proxy_enabled", kind: "boolean", onChange: () => this._applyGuiChange(true) },
+                    ],
+                },
+            ],
+        });
+        return this._treeChunkLayerControl;
+    }
+
     addTreeChunkLayoutGui(
         folder: FolderApi,
         navigationAncestors: FolderApi[] = [],
         navigationPages: Array<{ selected: boolean }> = [],
     ) {
-        const trees = this.config.trees;
-        addConfigDebugToggle({
-            folder,
-            model: trees as unknown as Record<string, any>,
-            key: "lod_debug",
-            title: "D",
-            tooltip: "Tree production chunks and retained candidates",
-            legend: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_LEGEND,
-            onChange: () => this._applyGuiChange(),
-        });
-        let refreshIntervals = () => {};
-        addConfigResetButton({
-            folder,
-            target: trees as unknown as Record<string, any>,
-            getDefaults: () => {
-                const defaults = createWorldVisualLabConfig().trees;
-                return {
-                    chunk_lod_enabled: defaults.chunk_lod_enabled,
-                    near_chunks: defaults.near_chunks,
-                    mid_chunks: defaults.mid_chunks,
-                    far_chunks: defaults.far_chunks,
-                    preload_chunks: defaults.preload_chunks,
-                    clear_radius_ch: defaults.clear_radius_ch,
-                    far_proxy_enabled: defaults.far_proxy_enabled,
-                    fade_curve: defaults.fade_curve,
-                    fade_in_s: defaults.fade_in_s,
-                    fade_out_s: defaults.fade_out_s,
-                    lod_crossfade_s: defaults.lod_crossfade_s,
-                    lod_debug: defaults.lod_debug,
-                };
-            },
-            tooltip: "Reset Tree chunk layout and transitions",
-            onReset: () => {
-                this._applyTreeLodNow();
-                refreshIntervals();
-            },
-        });
-        folder.addInput(trees, "chunk_lod_enabled", { label: "chunk LOD" })
-            .on("change", () => this._applyTreeLodNow());
-
-        addLabeledSectionBlade({ folder, title: "Window Bands", accent: "#79d78d" });
-        const intervalGui = addChunkWindowBandGui(folder, [
-            {
-                band: "near", title: "Near", min: 1, max: 81,
-                getOuterWindow: () => chunkRadiusToOuterWindow(trees.near_chunks),
-                setOuterWindow: (value) => { trees.near_chunks = chunkOuterWindowToRadius(value); },
-                onChange: (event) => this._scheduleTreeLodChange(event, refreshIntervals),
-            },
-            {
-                band: "mid", title: "Mid", min: 1, max: 81,
-                getOuterWindow: () => chunkRadiusToOuterWindow(trees.mid_chunks),
-                setOuterWindow: (value) => { trees.mid_chunks = chunkOuterWindowToRadius(value); },
-                onChange: (event) => this._scheduleTreeLodChange(event, refreshIntervals),
-            },
-            {
-                band: "far", title: "Far", min: 1, max: 81,
-                getOuterWindow: () => chunkRadiusToOuterWindow(trees.far_chunks),
-                setOuterWindow: (value) => { trees.far_chunks = chunkOuterWindowToRadius(value); },
-                onChange: (event) => this._scheduleTreeLodChange(event, refreshIntervals),
-            },
-            {
-                band: "preload", title: "Preload", min: 1, max: 97,
-                getOuterWindow: () => chunkRadiusToOuterWindow(trees.far_chunks + trees.preload_chunks),
-                setOuterWindow: (value) => {
-                    trees.preload_chunks = Math.max(0, chunkOuterWindowToRadius(value) - trees.far_chunks);
+        this.getTreeChunkLayerControl().mount(folder);
+        if (navigationAncestors.length > 0 || navigationPages.length > 0) {
+            this._treeQuickControlTargetDisposers.push(registerSunFlyQuickControlTarget(
+                SUNFLY_QUICK_CONTROL_TARGETS.debugTreeLod,
+                {
+                    root: options.gui as unknown as FolderApi,
+                    ancestors: navigationAncestors,
+                    pages: navigationPages,
+                    target: folder,
                 },
-                onChange: (event) => this._scheduleTreeLodChange(event, refreshIntervals),
-            },
-        ]);
-        refreshIntervals = intervalGui.refresh;
-        folder.addInput(trees, "clear_radius_ch", { label: "clear radius, ch", min: 0, max: 8, step: 0.05 })
-            .on("change", (event) => this._scheduleTreeLodChange(event));
-        folder.addInput(trees, "far_proxy_enabled", { label: "legacy cone proxy" })
-            .on("change", () => this._applyGuiChange(true));
-
-        addLabeledSectionBlade({ folder, title: "Edge Transition", accent: "#79d78d" });
-        folder.addInput(trees, "fade_curve", {
-            label: "curve",
-            options: { Linear: "linear", Smoothstep: "smoothstep", Smootherstep: "smootherstep" },
-        }).on("change", () => this._applyGuiChange());
-        folder.addInput(trees, "fade_in_s", { label: "appear, sec", min: 0.05, max: 10, step: 0.05 }).on("change", () => this._applyGuiChange());
-        folder.addInput(trees, "fade_out_s", { label: "leave, sec", min: 0.05, max: 10, step: 0.05 }).on("change", () => this._applyGuiChange());
-        folder.addInput(trees, "lod_crossfade_s", { label: "LOD blend, sec", min: 0.05, max: 10, step: 0.05 }).on("change", () => this._applyGuiChange());
-        addConfigDescriptionList({ folder, expanded: false, items: WORLD_VISUAL_LAB_TREE_FADE_INFO });
-
-        this._treeQuickControlTargetDisposers.push(registerSunFlyQuickControlTarget(
-            SUNFLY_QUICK_CONTROL_TARGETS.debugTreeLod,
-            {
-                root: options.gui as unknown as FolderApi,
-                ancestors: navigationAncestors,
-                pages: navigationPages,
-                target: folder,
-            },
-        ));
-        intervalGui.refresh();
+            ));
+        }
         return folder;
     }
 
@@ -606,6 +609,12 @@ export class WorldVisualLab extends Group {
         const treeScaleBinding = treeFolder.addInput(this.config.trees, "scale", { min: 0, max: 5.0, step: 0.0001 }).on("change", () => onChange());
         treeFolder.addInput(this.config.trees, "root_offset", { label: "root_y", min: -2, max: 2, step: 0.001 }).on("change", () => onChange());
         treeFolder.addInput(this.config.trees, "use_species_scale", { label: "species scale" }).on("change", () => onChange(true));
+
+        const localTreeChunks = treeFolder.addFolder({
+            title: "Chunk Layout (Чанковая раскладка)",
+            expanded: false,
+        });
+        this.addTreeChunkLayoutGui(localTreeChunks);
 
         const treeDensityFolder = treeFolder.addFolder({ title: "Density Map", expanded: false });
         treeDensityFolder.addInput(this.config.trees, "density_enabled", { label: "mask enabled" }).on("change", () => onChange(true));
@@ -908,7 +917,7 @@ export class WorldVisualLab extends Group {
         if (!this._isJellyfishRuntimeEnabled()) {
             this._disposeJellyfish();
         }
-        if (!this.config.trees.enabled) {
+        if (!this.config.trees.enabled && !this.config.trees.lod_debug) {
             this._disposeTrees();
             this._treeChunkLod.clearRecords();
         }
@@ -1491,7 +1500,8 @@ export class WorldVisualLab extends Group {
         if (this._dustPoints) this._dustPoints.visible = this.config.enabled && this.config.dust.enabled;
         this._jellyfishRoot.visible = this._isJellyfishRuntimeEnabled();
         this._treeRoot.visible = this.config.trees.enabled && !this.config.trees.chunk_lod_enabled;
-        this._treeChunkLod.visible = this.config.trees.enabled && this.config.trees.chunk_lod_enabled;
+        this._treeChunkLod.visible = (this.config.trees.enabled || this.config.trees.lod_debug)
+            && this.config.trees.chunk_lod_enabled;
         if (this._boundsHelper) this._boundsHelper.visible = (this.config.enabled || this._isJellyfishRuntimeEnabled()) && this.config.debug;
     }
 
@@ -2031,6 +2041,7 @@ export class WorldVisualLab extends Group {
     private _isRuntimeVisible() {
         return this.config.enabled
             || this.config.trees.enabled
+            || this.config.trees.lod_debug
             || this.config.trees.calibration.enabled
             || this._isJellyfishRuntimeEnabled();
     }

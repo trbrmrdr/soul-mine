@@ -23,6 +23,7 @@ import type {
     SkyBoxStarVisualMode,
     SkyBoxTrailPathMode,
 } from "../SkyBoxConfig";
+import type { ChunkLayerId } from "../WorldField/ChunkLayerControl";
 import {
     CloudQuickMode,
     CloudQuickSkyTimeMode,
@@ -36,7 +37,7 @@ import {
 
 import "./SunFlyQuickControls.scss";
 
-type QuickPanelId = "camera" | "lights" | "spirit" | "sky" | "cloud" | "morph" | "grass" | "trees" | "effects" | "debug";
+type QuickPanelId = "camera" | "lights" | "spirit" | "sky" | "cloud" | "morph" | "grass" | "trees" | "chunks" | "effects" | "debug";
 type QuickMasterState = "off" | "mixed" | "on";
 
 const QUICK_SECTION_STATE_KEY = "sunfly.quick-control.sections.v1";
@@ -59,10 +60,25 @@ export class SunFlyQuickControls {
     private readonly _panel: HTMLDivElement;
     private readonly _unsubscribe: () => void;
     private _activePanel: QuickPanelId | null = null;
+    private _activeChunkLayer: ChunkLayerId = "grass";
     private _lastCloudMode: Exclude<CloudQuickMode, "off"> = "clouds";
     private readonly _sectionOpenState = new Map<string, boolean>();
     private _liveFrame = 0;
     private _pendingLiveApply: (() => void) | null = null;
+    private readonly _syncVisualViewport = () => {
+        const viewport = window.visualViewport;
+        const offsetLeft = viewport?.offsetLeft ?? 0;
+        const offsetTop = viewport?.offsetTop ?? 0;
+        const width = viewport?.width ?? window.innerWidth;
+        const height = viewport?.height ?? window.innerHeight;
+        const rightInset = Math.max(0, window.innerWidth - offsetLeft - width);
+        const bottomInset = Math.max(0, window.innerHeight - offsetTop - height);
+        this._root.style.setProperty("--quick-viewport-left", `${offsetLeft}px`);
+        this._root.style.setProperty("--quick-viewport-right", `${rightInset}px`);
+        this._root.style.setProperty("--quick-viewport-bottom", `${bottomInset}px`);
+        this._root.style.setProperty("--quick-viewport-height", `${height}px`);
+        this._root.style.setProperty("--quick-viewport-width", `${width}px`);
+    };
 
     constructor(private readonly _registry: SunFlyFeatureRegistry) {
         this._restoreSectionOpenState();
@@ -81,6 +97,10 @@ export class SunFlyQuickControls {
         this._panel.addEventListener("wheel", stopSceneInput, { passive: true });
         document.body.classList.add("sunfly-quick-controls-active");
         document.body.appendChild(this._root);
+        window.addEventListener("resize", this._syncVisualViewport);
+        window.visualViewport?.addEventListener("resize", this._syncVisualViewport);
+        window.visualViewport?.addEventListener("scroll", this._syncVisualViewport);
+        this._syncVisualViewport();
         this._unsubscribe = this._registry.subscribe(() => this._render());
         this._render();
     }
@@ -88,6 +108,9 @@ export class SunFlyQuickControls {
     dispose() {
         this._unsubscribe();
         if (this._liveFrame) window.cancelAnimationFrame(this._liveFrame);
+        window.removeEventListener("resize", this._syncVisualViewport);
+        window.visualViewport?.removeEventListener("resize", this._syncVisualViewport);
+        window.visualViewport?.removeEventListener("scroll", this._syncVisualViewport);
         this._root.remove();
         document.body.classList.remove("sunfly-quick-controls-active");
     }
@@ -109,6 +132,7 @@ export class SunFlyQuickControls {
             { id: "morph", label: "GEO", title: "MorphMesh (Поверхность мира)", active: state.morphMesh, panel: true },
             { id: "grass", label: "GRS", title: "Grass (Трава)", active: state.grass, panel: true },
             { id: "trees", label: "TRE", title: "Trees (Деревья)", active: state.trees.enabled, panel: true },
+            { id: "chunks", label: "CHK", title: "Chunk Layers (Чанковые слои)", active: state.chunks[this._activeChunkLayer].enabled, panel: true },
             { id: "effects", label: "FX", title: "Post Effects (Постобработка)", active: state.effects.any, panel: true },
             { id: "debug", label: "DBG", title: "Debug Maps (Отладочные карты)", active: state.debugMaps.enabled, panel: true },
         ] as const;
@@ -157,6 +181,10 @@ export class SunFlyQuickControls {
         if (id === "morph") this._registry.setMorphEnabled(!state.morphMesh);
         if (id === "grass") this._registry.setGrass(!state.grass);
         if (id === "trees") this._registry.setTrees({ enabled: !state.trees.enabled });
+        if (id === "chunks") {
+            const layer = state.chunks[this._activeChunkLayer];
+            this._registry.setChunkLayerEnabled(this._activeChunkLayer, !layer.enabled);
+        }
         if (id === "effects") this._registry.setEffectsEnabled(!state.effects.any);
         if (id === "debug") this._registry.setDebugMapsEnabled(!state.debugMaps.enabled);
     }
@@ -179,6 +207,7 @@ export class SunFlyQuickControls {
             morph: "MorphMesh (Поверхность мира)",
             grass: "Grass (Трава)",
             trees: "Trees (Деревья)",
+            chunks: "Chunk Layers (Чанковые слои)",
             effects: "Effects (Эффекты)",
             debug: "Debug Maps (Отладочные карты)",
         }[panelId];
@@ -604,6 +633,74 @@ export class SunFlyQuickControls {
                 (value) => this._registry.setTrees({ scale: value }, false),
                 (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.treesScale);
         }
+        if (panelId === "chunks") {
+            this._addSegments<ChunkLayerId>("Layer (Слой)", this._activeChunkLayer, [
+                ["morph", "Morph"], ["grass", "Grass"], ["objects", "Objects"], ["trees", "Trees"],
+            ], (value) => {
+                this._activeChunkLayer = value;
+                this._render();
+            }, this._getChunkSettingsTarget(this._activeChunkLayer));
+
+            const layer = state.chunks[this._activeChunkLayer];
+            this._addRuntimeValue(
+                "Distribution (Распределение)",
+                layer.distributionSource,
+                "Source is owned by the selected production layer (Источник принадлежит выбранному слою)",
+            );
+            this._addToggle("Layout Debug (Трассировка)", layer.debug, (value) => {
+                this._registry.setChunkLayerDebug(this._activeChunkLayer, value);
+            }, {
+                settingsTarget: this._getChunkSettingsTarget(this._activeChunkLayer),
+                title: "Show chunk zones and traces without forcing production objects on (Показать зоны без включения объектов)",
+            });
+
+            const visibleBands = (["near", "mid", "far"] as const)
+                .filter((band) => typeof layer.windows[band] === "number");
+            if (visibleBands.length > 0) {
+                this._addSectionLabel("Window Bands (Зоны окна)");
+                visibleBands.forEach((band) => {
+                    const value = layer.windows[band];
+                    const max = this._activeChunkLayer === "morph" || this._activeChunkLayer === "grass" ? 31
+                        : this._activeChunkLayer === "objects" ? 63 : 81;
+                    const label = `${band[0].toUpperCase()}${band.slice(1)} Window (${band === "near" ? "Ближняя" : band === "mid" ? "Средняя" : "Дальняя"})`;
+                    this._addRange(
+                        label,
+                        value,
+                        1,
+                        max,
+                        2,
+                        (next) => this._registry.setChunkLayerWindow(this._activeChunkLayer, band, next),
+                        undefined,
+                        (next) => `${Math.round(next)}×${Math.round(next)}`,
+                        this._getChunkSettingsTarget(this._activeChunkLayer),
+                    );
+                });
+            }
+
+            if (layer.quickFields.length > 0) {
+                this._addSectionLabel("Layer Controls (Параметры слоя)");
+                layer.quickFields.forEach((field) => {
+                    if (field.kind === "boolean" && typeof field.value === "boolean") {
+                        this._addToggle(field.label, field.value, (next) => {
+                            this._registry.setChunkLayerValue(this._activeChunkLayer, field.id, next);
+                        }, { settingsTarget: this._getChunkSettingsTarget(this._activeChunkLayer) });
+                        return;
+                    }
+                    if (typeof field.value !== "number") return;
+                    this._addRange(
+                        field.label,
+                        field.value,
+                        field.min ?? 0,
+                        field.max ?? Math.max(1, field.value * 2),
+                        field.step ?? 1,
+                        (next) => this._registry.setChunkLayerValue(this._activeChunkLayer, field.id, next),
+                        undefined,
+                        (next) => field.step != null && field.step < 1 ? next.toFixed(2) : Math.round(next).toString(),
+                        this._getChunkSettingsTarget(this._activeChunkLayer),
+                    );
+                });
+            }
+        }
         if (panelId === "effects") {
             this._addSectionLabel("Bloom");
             this._addToggle("Bloom", state.effects.bloom, (value) => this._registry.setEffectEnabled("bloom", value), {
@@ -643,8 +740,9 @@ export class SunFlyQuickControls {
                     label: "Tree load zones",
                     value: state.debugMaps.treeLod,
                     onChange: (value) => this._registry.setDebugTreeLodMap(value),
-                    disabled: !state.trees.enabled,
-                    title: state.trees.enabled ? "Near / Mid / Far / Preload" : "Trees выключены",
+                    title: state.trees.enabled
+                        ? "Near / Mid / Far / Preload"
+                        : "Layout trace only; tree models remain off (Только трассировка)",
                     settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugTreeLod,
                 },
                 {
@@ -713,6 +811,7 @@ export class SunFlyQuickControls {
             morph: state.morphMesh,
             grass: state.grass,
             trees: state.trees.enabled,
+            chunks: state.chunks[this._activeChunkLayer].enabled,
             debug: state.debugMaps.enabled,
         }[panelId];
         return enabled ? "on" : "off";
@@ -728,9 +827,19 @@ export class SunFlyQuickControls {
             morph: SUNFLY_QUICK_CONTROL_TARGETS.morphEnabled,
             grass: SUNFLY_QUICK_CONTROL_TARGETS.grassEnabled,
             trees: SUNFLY_QUICK_CONTROL_TARGETS.treesEnabled,
+            chunks: this._getChunkSettingsTarget(this._activeChunkLayer),
             effects: SUNFLY_QUICK_CONTROL_TARGETS.effectsRoot,
             debug: SUNFLY_QUICK_CONTROL_TARGETS.debugDockEnabled,
         }[panelId];
+    }
+
+    private _getChunkSettingsTarget(id: ChunkLayerId): SunFlyQuickControlTargetId {
+        return {
+            morph: SUNFLY_QUICK_CONTROL_TARGETS.chunksMorph,
+            grass: SUNFLY_QUICK_CONTROL_TARGETS.chunksGrass,
+            objects: SUNFLY_QUICK_CONTROL_TARGETS.chunksObjects,
+            trees: SUNFLY_QUICK_CONTROL_TARGETS.chunksTrees,
+        }[id];
     }
 
     private _addToggle(

@@ -42,8 +42,8 @@ export class WorldFieldDebugView extends Group {
     }
 
     update() {
-        const { debugShowGrid, debugShowCenterChunk, debugShowLocalBounds, debugShowSamples, debugShowStartPoints, debugShowTexture, enabled } = this.worldField.chunkConfig;
-        const isVisible = enabled && (debugShowGrid || debugShowCenterChunk || debugShowLocalBounds || debugShowSamples || debugShowStartPoints || debugShowTexture);
+        const { debugShowGrid, debugShowCenterChunk, debugShowLocalBounds, debugShowSamples, debugShowStartPoints, debugShowTexture } = this.worldField.chunkConfig;
+        const isVisible = debugShowGrid || debugShowCenterChunk || debugShowLocalBounds || debugShowSamples || debugShowStartPoints || debugShowTexture;
 
         this.visible = isVisible;
         if (!isVisible) return;
@@ -68,14 +68,18 @@ export class WorldFieldDebugView extends Group {
         const baseY = Math.abs(this.worldField.amplitude) + 0.08;
 
         if (this.worldField.chunkConfig.debugShowGrid) {
-            this.worldField.activeChunks.forEach(chunk => {
-                this._gridGroup.add(this._makeChunkRect(chunk, baseY, "#2fd0ff", 0.012));
-                this._gridGroup.add(this._make_sphere(
-                    this._fieldToLocalPosition(chunk.centerX, chunk.centerZ, baseY),
-                    0.05,
-                    "#2fd0ff"
-                ));
-            });
+            if (this.worldField.activeChunks.size > 0) {
+                this.worldField.activeChunks.forEach(chunk => {
+                    this._gridGroup.add(this._makeChunkRect(chunk, baseY, "#2fd0ff", 0.012));
+                    this._gridGroup.add(this._make_sphere(
+                        this._fieldToLocalPosition(chunk.centerX, chunk.centerZ, baseY),
+                        0.05,
+                        "#2fd0ff"
+                    ));
+                });
+            } else {
+                this._buildPlannedGrid(baseY);
+            }
         }
 
         if (this.worldField.chunkConfig.debugShowStartPoints) {
@@ -101,6 +105,11 @@ export class WorldFieldDebugView extends Group {
                     0.016
                 ));
                 this._centerGroup.add(this._make_sphere(centerPos.clone().add(new Vector3(0, 0.48, 0)), 0.07, "#ff9a1f"));
+            } else {
+                const size = Math.max(0.25, Number(this.worldField.chunkConfig.chunkSize) || 1);
+                const centerPos = new Vector3(0, baseY + 0.015, 0);
+                this._centerGroup.add(this._makeRectByCenter(centerPos, size, "#ff9a1f", 0.018));
+                this._centerGroup.add(this._make_sphere(centerPos.clone().add(new Vector3(0, 0.2, 0)), 0.07, "#ff9a1f"));
             }
         }
 
@@ -133,9 +142,10 @@ export class WorldFieldDebugView extends Group {
                 new MeshBasicMaterial({
                     map: this.worldField.heightTexture,
                     transparent: true,
-                    opacity: 0.9,
+                    opacity: 0.42,
                     side: DoubleSide,
-                    depthTest: false,
+                    depthTest: true,
+                    depthWrite: false,
                 })
             );
             preview.rotateX(-Math.PI * 0.5);
@@ -147,6 +157,19 @@ export class WorldFieldDebugView extends Group {
     private _makeChunkRect(chunk: WorldFieldChunk, y: number, color: ColorRepresentation, radius: number) {
         const center = this._fieldToLocalPosition(chunk.centerX, chunk.centerZ, y);
         return this._makeRectByCenter(center, chunk.size, color, radius);
+    }
+
+    private _buildPlannedGrid(y: number) {
+        const config = this.worldField.chunkConfig;
+        const size = Math.max(0.25, Number(config.chunkSize) || 1);
+        const window = Math.max(1, Math.round(Number(config.ch_size) || 1));
+        const radius = Math.floor(window * 0.5);
+        for (let z = -radius; z <= radius; z++) {
+            for (let x = -radius; x <= radius; x++) {
+                const center = new Vector3(x * size, y, z * size);
+                this._gridGroup.add(this._makeRectByCenter(center, size, "#2fd0ff", 0.012));
+            }
+        }
     }
 
     private _updateRootTransform() {

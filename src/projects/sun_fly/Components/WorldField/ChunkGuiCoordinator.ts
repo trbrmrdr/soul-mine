@@ -9,6 +9,10 @@ import { GRASS_GUI } from "../Grass/GrassGuiMeta";
 import type { MorphMesh } from "../MorphMesh/MorphMesh";
 import { MORPH_MESH_GUI } from "../MorphMesh/MorphMeshGuiMeta";
 import type { WorldVisualLab } from "../WorldVisualLab/WorldVisualLab";
+import {
+    registerSunFlyQuickControlTarget,
+    SUNFLY_QUICK_CONTROL_TARGETS,
+} from "../QuickControls/SunFlyQuickControlNavigation";
 
 export const CHUNK_GUI_COLORS = {
     world: "#c8d8e8",
@@ -93,10 +97,21 @@ export function initChunkControlPanel({
         ],
     });
     const [morphPage, grassPage, objectsPage, treesPage] = tabs.pages;
+    registerSunFlyQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksRoot, {
+        root: folder,
+        ancestors: [folder],
+        target: folder,
+    });
 
     if (morphMesh) {
         const layout = morphPage.addFolder({ title: "Surface Layout", expanded: true });
         morphMesh.addChunkLayoutGui(layout);
+        registerSunFlyQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksMorph, {
+            root: folder,
+            ancestors: [folder, layout],
+            pages: [morphPage],
+            target: layout,
+        });
         linkObjectToChunkPage({
             chunksRoot: folder,
             page: morphPage,
@@ -111,6 +126,12 @@ export function initChunkControlPanel({
     if (grass) {
         const layout = grassPage.addFolder({ title: "Grass Layout", expanded: true });
         grass.addChunkLayoutGui(layout);
+        registerSunFlyQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksGrass, {
+            root: folder,
+            ancestors: [folder, layout],
+            pages: [grassPage],
+            target: layout,
+        });
         linkObjectToChunkPage({
             chunksRoot: folder,
             page: grassPage,
@@ -125,6 +146,12 @@ export function initChunkControlPanel({
     if (morphMesh) {
         const layout = objectsPage.addFolder({ title: "Surface Object Layout", expanded: true });
         morphMesh.addSurfaceObjectChunkLayoutGui(layout);
+        registerSunFlyQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksObjects, {
+            root: folder,
+            ancestors: [folder, layout],
+            pages: [objectsPage],
+            target: layout,
+        });
         linkObjectToChunkPage({
             chunksRoot: folder,
             page: objectsPage,
@@ -139,6 +166,12 @@ export function initChunkControlPanel({
     if (worldVisualLab) {
         const layout = treesPage.addFolder({ title: "Tree Layout", expanded: true });
         worldVisualLab.addTreeChunkLayoutGui(layout, [folder, layout], [treesPage]);
+        registerSunFlyQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksTrees, {
+            root: folder,
+            ancestors: [folder, layout],
+            pages: [treesPage],
+            target: layout,
+        });
         linkObjectToChunkPage({
             chunksRoot: folder,
             page: treesPage,

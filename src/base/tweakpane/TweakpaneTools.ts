@@ -795,6 +795,7 @@ type DebugToggleBinding = {
     tooltip: string;
     legend: readonly DebugLegendItem[];
     showLegendPanel: boolean;
+    propagateToAncestors: boolean;
     onChange?: (enabled: boolean) => void;
     syncView?: () => void;
 };
@@ -920,11 +921,13 @@ function pruneDebugHierarchyChildren(node: DebugHierarchyNode) {
     });
 }
 
-function collectDebugBindings(node: DebugHierarchyNode, out: DebugToggleBinding[] = []) {
+function collectDebugBindings(node: DebugHierarchyNode, out: DebugToggleBinding[] = [], isRoot = true) {
     pruneDebugHierarchyChildren(node);
     node.own = node.own.filter((binding) => binding.sourceEl.isConnected);
-    node.own.forEach((binding) => out.push(binding));
-    node.children.forEach((child) => collectDebugBindings(child, out));
+    node.own.forEach((binding) => {
+        if (isRoot || binding.propagateToAncestors) out.push(binding);
+    });
+    node.children.forEach((child) => collectDebugBindings(child, out, false));
     return out;
 }
 
@@ -1261,7 +1264,17 @@ function revealTweakpaneFolder(target: FolderApi, targetAncestors: readonly Fold
     });
     target.expanded = true;
     const scroll = () => {
-        targetRootEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        const scrollRoot = targetRootEl.closest(".tp-rotv") as HTMLElement | null;
+        if (scrollRoot) {
+            const targetRect = targetRootEl.getBoundingClientRect();
+            const rootRect = scrollRoot.getBoundingClientRect();
+            const wanted = scrollRoot.scrollTop
+                + targetRect.top - rootRect.top
+                - Math.max(0, (scrollRoot.clientHeight - targetRect.height) * 0.5);
+            scrollRoot.scrollTo({ top: Math.max(0, wanted), behavior: "auto" });
+        } else {
+            targetRootEl.scrollIntoView({ behavior: "auto", block: "center" });
+        }
         targetRootEl.classList.remove(LINKED_FOLDER_FLASH_CLASS);
         void targetRootEl.offsetWidth;
         targetRootEl.classList.add(LINKED_FOLDER_FLASH_CLASS);
@@ -1596,6 +1609,7 @@ export function addConfigDebugToggle({
     tooltip = "Debug preview",
     legend = [],
     showLegendPanel = true,
+    propagateToAncestors = true,
     onChange,
 }: {
     folder: FolderApi;
@@ -1605,6 +1619,7 @@ export function addConfigDebugToggle({
     tooltip?: string;
     legend?: readonly DebugLegendItem[];
     showLegendPanel?: boolean;
+    propagateToAncestors?: boolean;
     onChange?: (enabled: boolean) => void;
 }) {
     ensureDescModuleStyle();
@@ -1634,6 +1649,7 @@ export function addConfigDebugToggle({
         tooltip,
         legend,
         showLegendPanel,
+        propagateToAncestors,
         onChange,
     });
 
@@ -1651,6 +1667,7 @@ export function addConfigDebugScope({
     tooltip = "Debug preview",
     legend = [],
     showLegendPanel = true,
+    propagateToAncestors = true,
     onChange,
     syncView,
 }: {
@@ -1662,6 +1679,7 @@ export function addConfigDebugScope({
     tooltip?: string;
     legend?: readonly DebugLegendItem[];
     showLegendPanel?: boolean;
+    propagateToAncestors?: boolean;
     onChange?: (enabled: boolean) => void;
     syncView?: () => void;
 }) {
@@ -1679,6 +1697,7 @@ export function addConfigDebugScope({
         tooltip,
         legend,
         showLegendPanel,
+        propagateToAncestors,
         onChange,
         syncView,
     });

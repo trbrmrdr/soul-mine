@@ -19,6 +19,14 @@
   Носитель данных одного чанка: `heights`, размеры, resolution, sampling.
 - `src/projects/sun_fly/Components/WorldField/WorldFieldDebugView.ts`
   Scene-debug для сетки чанков, центра, sample points, start points и preview texture.
+- `src/projects/sun_fly/Components/WorldField/ChunkLayerControl.ts`
+  Общий composition-контракт chunk-aware слоя: один настоящий config/callback владельца, локальная/центральная/Quick UI-проекции и единый snapshot/actions API.
+- `src/projects/sun_fly/Components/WorldField/ChunkWindowGui.ts`
+  Общий компактный редактор интервалов `0→Near→Mid→Far`; хранится только редактируемая внешняя граница.
+- `src/projects/sun_fly/Components/WorldField/ChunkLayerTraceView.ts`
+  Лёгкая planned-layout трассировка без создания production instances.
+- `src/projects/sun_fly/Components/WorldField/ChunkGuiCoordinator.ts`
+  Центральные tabs `Morph / Grass / Objects / Trees` и двусторонняя навигация.
 - `src/projects/sun_fly/Components/ChunkHelper.ts`
   Хелперы, которые подгоняют локальные окна травы/частиц/деревьев под реальное окно чанков.
 - `src/projects/sun_fly/Components/MorphMesh/MorphMesh.ts`
@@ -145,14 +153,36 @@ chunk records, поэтому отдельной distribution texture и per-fra
 - При большом data window действует существующий surface texture budget `2048×2048`: слишком высокий `height samples/cell` автоматически снижается до безопасного значения перед сборкой texture.
 - Сохранённые ключи не переименовываются: новые понятные имена являются GUI-labels и не ломают старые save.
 - Пространственные параметры разнесены по компактным tabs `Morph / Grass / Objects / Trees`. Каждый tab вызывает публичный builder владельца и меняет его настоящий config через тот же apply/save/rebuild callback.
-- В визуальных Folder `MorphMesh`, `Grass`, `Surface Objects` и `Trees` spatial controls не дублируются. Там остаются внешний вид, материал, распределение и содержимое; двусторонняя кнопка `↗` связывает объект с его tab в `Chunks`.
+- Каждый владелец создаёт один `ChunkLayerControl` поверх своего настоящего config. Один и тот же builder монтируется локально внутри `MorphMesh`, `Grass`, `Surface Objects` или `Trees` и центрально в `Chunks`; это две UI-проекции, но не два config и не mirror-runtime.
+- Локальная объектная Folder обязана оставаться полной: количество, окна и специфичные chunk-параметры доступны рядом с объектом. Центральный `Chunks` даёт одинаковое сравнение слоёв и двустороннюю кнопку `↗`; Quick `CHK` даёт только компактный срез того же контракта.
 - `CloudField` пока не получает отдельный chunk-tab: его spatial-контракт добавляется только вместе с production builder владельца. `Field Debug` находится в `Diagnostics`, потому что его локальные окна являются диагностикой, а не production LOD.
 - Названия контролов и accent-цвет владельца берутся из `*GuiMeta` либо из общего chunk-builder, поэтому config/runtime остаются у владельца.
 - Цвет заголовка обозначает владельца настройки; будущие зелёный/жёлтый/красный обозначают Near/Mid/Far и не должны смешиваться с цветом владельца.
 - Near/Mid/Far/Preload показываются единым интервалом внешних окон. Редактируется только правая граница: `Near · 0→3×3`, `Mid · 3×3→7×7`; левая граница всегда вычисляется из предыдущей зоны и не хранится вторым значением.
 - Для radius-based config (`Trees`, `Surface Objects`) GUI честно переводит радиус в полный размер окна: radius `6` показывается как `13×13`. Сохранённый radius key и production-семантика не меняются.
-- Изменение spatial config перестраивает текущую production-россыпь обычным callback владельца. Отдельного snapshot/preview runtime нет: при остановленной птице результат остаётся статичным, а движение снова показывает штатное появление и уход на краях.
+- Изменение spatial config перестраивает текущую production-россыпь обычным callback владельца. Лёгкий planned-layout trace может показывать только границы зон при выключенном production-слое; он не создаёт травинки, деревья, кусты, ассеты или отдельный игровой мир.
+- При остановленной птице production-результат остаётся статичным. Изменение config пересобирает выбранный слой, а движение снова показывает его штатное появление и уход на краях; debug trace не подменяет fade/streaming.
 - Кнопка `↗` связывает `Chunks` с визуальной группой объекта в обе стороны и при переходе выбирает нужный tab. Навигация не меняет runtime-состояние.
+
+### Общий контракт слоя
+
+Обязательная одинаковая часть каждого нового chunk-aware объекта:
+
+- `Layer Status` — production master владельца;
+- `Window Bands` — Near/Mid/Far как полные нечётные окна;
+- `Population` — количество или budget, если слой создаёт instances;
+- `Distribution Source` — только описание реального источника Density/Height/custom map, без второй общей texture;
+- `Edge Transition` — fade/blend, если он поддержан runtime владельца;
+- `D` — layout trace, не включающий production master.
+
+Дополнительные возможности объявляются самим владельцем:
+
+- MorphMesh: surface resolution, frustum и legacy Center/Outer;
+- Grass: Camera Tiles, Organic Roots, per-band grass count и transition blend;
+- Surface Objects: Rocks/Shrubs/Cover per chunk и Preload;
+- Trees: total budget, fade curve/times, Center Exclusion и Legacy Far Proxy.
+
+`Preload`, `Center Exclusion` и legacy proxy живут в `Advanced`: они не являются четвёртой основной визуальной LOD-зоной и не разрастаются в Quick Panel.
 
 ## Field Debug: что переиспользуется
 
@@ -181,6 +211,8 @@ chunk records, поэтому отдельной distribution texture и per-fra
   - `debugShowStartPoints`
   - `debugShowTexture`
 - `WorldFieldDebugView` не должен пересобираться каждый кадр: он держит `state key` и пересобирает debug-объекты только при изменении данных или режима показа.
+- Header `D` включает только лёгкие `Layout Trace` слои. `Texture Preview` находится в отдельной дочерней группе, по умолчанию выключен и исключён из родительской debug-иерархии, потому что большая плоскость может закрывать сцену.
+- Layout trace разрешён при выключенном production owner: тогда показываются planned cells/зоны с нулевыми instances. Он не должен автоматически включать MorphMesh, Grass, Surface Objects или Trees.
 
 ## Зафиксированные решения из старого WorkPlan
 

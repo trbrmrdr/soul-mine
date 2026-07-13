@@ -88,7 +88,7 @@
 - Новые группы получают локальный `Info`.
 - Debug-preview обновляется только когда слой включен.
 - `WorldVisualLab` монтирует экспериментальные слои в `Visual World / Experimental Layers`, production Trees — в `Visual World / Surface Content / Trees`, а старые частицы — в `Visual World / Legacy`.
-- Пространственные/heavy параметры будущих production-слоёв регистрируются канонически в едином `Chunks` GUI через тот же config-объект и тот же apply callback; исходная визуальная группа имеет ссылку `↗`, но не синхронный дубликат контролов.
+- Пространственные/heavy параметры будущих production-слоёв объявляются общим `ChunkLayerControl` поверх config/apply владельца. Полный builder монтируется локально в визуальной группе и центрально в `Chunks`, а Quick получает только компактные поля; отдельный синхронный config-дубликат запрещён.
 - Цвет заголовка обозначает владельца слоя. Зелёный/жёлтый/красный зарезервированы внутри карт и LOD-контролов для Near/Mid/Far.
 - `Field Debug` остаётся диагностическим consumer-ом `WorldField`; production-слои не читают его debug geometry или его локальные window/resolution параметры.
 

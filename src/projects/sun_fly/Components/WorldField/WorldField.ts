@@ -30,8 +30,8 @@ const createWorldChunkDefaults = (): WorldChunkConfig => ({
     chunkSize: getChunkMainSize(),
     chunkResolution: 128,
     debugShowGrid: false,
-    debugShowCenterChunk: true,
-    debugShowLocalBounds: true,
+    debugShowCenterChunk: false,
+    debugShowLocalBounds: false,
     debugShowSamples: false,
     debugShowStartPoints: false,
     debugShowTexture: false,
@@ -58,9 +58,9 @@ const WORLD_CHUNK_MONITORS: MonitorListItem[] = [
 ];
 
 const WORLD_CHUNK_DEBUG_INFO: ConfigDescriptionItem[] = [
-    { name: "D", desc: "Header-кнопка включает или выключает все world chunk debug overlays сразу. После этого отдельные галки можно менять вручную." },
+    { name: "D", desc: "Header-кнопка включает или выключает только лёгкие layout traces. Texture Preview управляется отдельно и никогда не включается этой кнопкой." },
     { name: "grid / center / local", desc: "Grid показывает все активные чанки, center — центральный чанк окна, local — локальные bounds текущего окна." },
-    { name: "samples / starts / texture", desc: "Samples показывает точки высот, starts — стартовые углы чанков, texture — preview surface texture. Это debug-слои, не runtime-настройки мира." },
+    { name: "samples / starts", desc: "Samples показывает точки высот, starts — стартовые углы чанков. Тяжёлая и перекрывающая сцену texture preview вынесена в отдельную группу." },
 ];
 
 export class WorldField {
@@ -253,24 +253,23 @@ export class WorldField {
         folder.addInput(this.chunkConfig, "chunkResolution", { label: "height samples/cell", min: 8, max: 512, step: 1 }).on("change", () => _save(true));
         folder.addButton({ title: "rebuild world data" }).on("click", () => { this.rebuildChunkWindow(); });
 
-        const debugFolder = folder.addFolder({ title: "World data debug", expanded: false });
-        const debugAllState = { enabled: false };
-        const debugKeys: Array<keyof WorldChunkConfig> = [
+        const debugFolder = folder.addFolder({ title: "Layout Trace (Трассировка)", expanded: false });
+        const debugTraceState = { enabled: false };
+        const debugTraceKeys: Array<keyof WorldChunkConfig> = [
             "debugShowGrid",
             "debugShowCenterChunk",
             "debugShowLocalBounds",
             "debugShowSamples",
             "debugShowStartPoints",
-            "debugShowTexture",
         ];
-        const syncDebugAllState = () => {
-            debugAllState.enabled = debugKeys.every(key => this.chunkConfig[key] === true);
+        const syncDebugTraceState = () => {
+            debugTraceState.enabled = debugTraceKeys.some(key => this.chunkConfig[key] === true);
         };
         const saveDebug = () => {
             this.saveWorldChunkConfig();
-            syncDebugAllState();
+            syncDebugTraceState();
         };
-        syncDebugAllState();
+        syncDebugTraceState();
         addConfigDescriptionList({
             folder: debugFolder,
             expanded: false,
@@ -278,23 +277,37 @@ export class WorldField {
         });
         addConfigDebugToggle({
             folder: debugFolder,
-            model: debugAllState,
+            model: debugTraceState,
             key: "enabled",
-            tooltip: "Toggle all world chunk debug overlays",
+            tooltip: "Toggle lightweight world chunk traces (Лёгкая трассировка чанков)",
             onChange: (enabled) => {
-                debugKeys.forEach(key => {
+                debugTraceKeys.forEach(key => {
                     (this.chunkConfig as any)[key] = enabled;
                 });
                 saveDebug();
                 (debugFolder as any)?.refresh?.();
             },
         });
-        debugFolder.addInput(this.chunkConfig, "debugShowGrid", { label: "grid" }).on("change", saveDebug);
-        debugFolder.addInput(this.chunkConfig, "debugShowCenterChunk", { label: "center" }).on("change", saveDebug);
-        debugFolder.addInput(this.chunkConfig, "debugShowLocalBounds", { label: "local" }).on("change", saveDebug);
-        debugFolder.addInput(this.chunkConfig, "debugShowSamples", { label: "samples" }).on("change", saveDebug);
-        debugFolder.addInput(this.chunkConfig, "debugShowStartPoints", { label: "starts" }).on("change", saveDebug);
-        debugFolder.addInput(this.chunkConfig, "debugShowTexture", { label: "texture" }).on("change", saveDebug);
+        debugFolder.addInput(this.chunkConfig, "debugShowGrid", { label: "Grid (Сетка)" }).on("change", saveDebug);
+        debugFolder.addInput(this.chunkConfig, "debugShowCenterChunk", { label: "Center (Центр)" }).on("change", saveDebug);
+        debugFolder.addInput(this.chunkConfig, "debugShowLocalBounds", { label: "Local Bounds (Границы)" }).on("change", saveDebug);
+        debugFolder.addInput(this.chunkConfig, "debugShowSamples", { label: "Height Samples (Точки)" }).on("change", saveDebug);
+        debugFolder.addInput(this.chunkConfig, "debugShowStartPoints", { label: "Start Points (Начала)" }).on("change", saveDebug);
+
+        const textureFolder = debugFolder.addFolder({ title: "Texture Preview (Текстура)", expanded: false });
+        addConfigDescriptionList({
+            folder: textureFolder,
+            expanded: false,
+            items: [{ name: "D", desc: "Отдельно показывает surface texture. По умолчанию выключено; Layout Trace эту плоскость не включает." }],
+        });
+        addConfigDebugToggle({
+            folder: textureFolder,
+            model: this.chunkConfig as unknown as Record<string, any>,
+            key: "debugShowTexture",
+            tooltip: "Surface texture preview (Предпросмотр текстуры)",
+            propagateToAncestors: false,
+            onChange: () => this.saveWorldChunkConfig(),
+        });
 
         // folder.addMonitor(this.chunkDebug, "activeChunkCount", { label: "active", readonly: true });
         // folder.addMonitor(this.chunkDebug, "windowSize", { label: "window n", readonly: true });

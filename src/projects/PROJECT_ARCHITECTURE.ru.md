@@ -46,4 +46,15 @@ Dev-поля `sourceRoot`, `entry`, `output`, `html`, `port`, `openUrls` и `com
 4. Добавить `dev:<lab-id>` и `build:<lab-id>` в лабораторные блоки `package.json`; включить build в `build:labs`, если лаборатория публикуется.
 5. Не создавать копии общего framework и не импортировать исходники соседнего проекта.
 6. Использовать `BaseApp`; обоснованное исключение подключает общий `PageRenderLifecycleController`.
-7. Выполнить `npm run dev:validate`, проверить остановку рендера при blur/hidden и запуск через Dev Control.
+7. До лабораторного bundle подключить в standalone HTML `/runtime/soulmine-loader.css` и `/runtime/soulmine-loader.js`. Для parse/GPU/собственных очередей, не представленных `fetch`/XHR, использовать публичный `SoulmineLoader.backgroundStart/backgroundDone`.
+8. Выполнить `npm run dev:validate`, проверить видимую и доступную сцену под начальным loader, переход бесконечности наверх после первого отображения, число фоновых загрузок, остановку рендера при blur/hidden и запуск через Dev Control.
+
+## Загрузка и локальный кэш ассетов
+
+- Общий ранний loader принадлежит standalone-странице, поэтому работает до выполнения project/lab bundle и не требует копирования UI в каждую сцену.
+- Начальный loader только слегка матирует уже работающий canvas и не перехватывает input. После `window.load` и первого browser frame он анимированно уменьшается и уходит наверх, не ожидая завершения моделей и текстур.
+- В центре нет подписей. В верхнем состоянии справа от бесконечности показывается короткий список активных файлов и общий остаток числом. Один растущий progress-сегмент движется по контуру; отдельного второго бегущего штриха нет. Новые поздние запросы временно возвращают этот же верхний индикатор и никогда не закрывают сцену.
+- Service Worker использует Cache Storage только для моделей, текстур, шрифтов, аудио и видео. HTML, CSS и JS bundle остаются вне asset-cache.
+- На Firebase/другом HTTPS-origin и на localhost Service Worker активен. На LAN URL вида `http://192.168.x.x:<port>` браузер запрещает Service Worker; там webpack-dev-server отдаёт ETag, поэтому повторный запрос должен возвращать `304` или browser cache, а не полный файл.
+- Кэш разделён по browser origin. Разные dev-порты имеют независимый кэш; на production URL лаборатории одного origin используют общий кэш.
+- Замена байтов по прежнему URL требует поднять `SOULMINE_ASSET_CACHE_VERSION` в `public/soulmine-sw.js`. Ручная очистка в console: `SoulmineLoader.clearAssetCache()`.

@@ -85,7 +85,7 @@ Folder и Section Blade показывают исходный English/technical 
 - загрузку/сохранение options;
 - shader math.
 
-Если явно нужна mirror-папка, она не имеет собственного `GuiMeta`-набора полей: canonical и mirror вызывают один builder владельца. Для `Chunks` spatial builder монтируется один раз как canonical, а визуальная Folder объекта получает только ссылку `↗`.
+Если нужна вторая UI-проекция, она не имеет собственного `GuiMeta`-набора полей и config: обе проекции вызывают один builder владельца. Для chunk-aware объектов этот builder оформляется через `ChunkLayerControl` и монтируется локально в Folder объекта и центрально в `Chunks`; Quick `CHK` читает snapshot/actions того же объекта. Кнопка `↗` связывает проекции.
 
 ## 4. Что остаётся в runtime-классе
 
@@ -121,7 +121,7 @@ GUI должен использовать metadata, а не строковые �
 Минимум:
 - descriptions берутся из `GuiMeta`;
 - graph/monitor definitions берутся из `GuiMeta`;
-- пользовательские labels берутся из одного объекта `*_GUI` и переиспользуются всеми проекциями владельца; spatial controls в `Chunks` не дублируются в визуальной группе;
+- пользовательские labels берутся из одного объекта `*_GUI` или общего `ChunkLayerControl` и переиспользуются всеми проекциями владельца; локальная и центральная UI-группы не создают дублирующий config;
 - debug renderer и легенда не содержат две независимые копии одного HEX-цвета;
 - каждая самостоятельная сохраняемая группа с явными defaults подключает `addConfigResetButton`; текущий storage не считается defaults;
 - world-space debug подключается через `addConfigDebugToggle` и общий `DebugLegendItem[]`;

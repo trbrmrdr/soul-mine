@@ -6,14 +6,14 @@
   --quick-active: #2dd4a7;
   position: fixed;
   left: 50%;
-  bottom: 18px;
+  bottom: calc(18px + var(--quick-viewport-bottom, 0px) + env(safe-area-inset-bottom, 0px));
   z-index: 100220;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  max-width: calc(100vw - 28px);
+  max-width: calc(var(--quick-viewport-width, 100vw) - 28px);
   color: var(--quick-text);
   font: 700 11px/1.2 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   letter-spacing: 0;
@@ -98,7 +98,7 @@ body.sunfly-quick-controls-active .tp-dfwv > .tp-rotv > .tp-rotv_c::after {
 
 .sunfly-quick-controls__panel {
   width: min(420px, calc(100vw - 28px));
-  max-height: min(52vh, 430px);
+  max-height: min(calc(var(--quick-viewport-height, 100vh) * 0.52), 430px);
   min-height: 0;
   overflow-y: scroll;
   overscroll-behavior: contain;
@@ -489,8 +489,8 @@ body.sunfly-quick-controls-active .tp-dfwv > .tp-rotv > .tp-rotv_c::after {
 
 @media (max-width: 720px) {
   .sunfly-quick-controls {
-    left: 12px;
-    right: 12px;
+    left: calc(12px + var(--quick-viewport-left, 0px));
+    right: calc(12px + var(--quick-viewport-right, 0px));
     transform: none;
     align-items: stretch;
     max-width: none;

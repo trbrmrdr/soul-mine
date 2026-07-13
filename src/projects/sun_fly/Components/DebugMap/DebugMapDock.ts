@@ -325,8 +325,8 @@ export class DebugMapDock {
             && cloudField.config.state_field.enabled === true
             && cloudField.config.state_field.debug_map_enabled === true;
         const treeConfig = worldVisualLab?.config.trees;
-        const treeOverlayAvailable = treeConfig?.enabled === true
-            && (treeConfig.density_debug === true || treeConfig.lod_debug === true);
+        const treeOverlayAvailable = treeConfig?.lod_debug === true
+            || (treeConfig?.enabled === true && treeConfig.density_debug === true);
         if (treeOverlayAvailable && !this._treeOverlayAvailable && this.config.mode === "tabs") {
             this.config.active = "world";
         }
@@ -417,7 +417,7 @@ export class DebugMapDock {
             : textureWorldSize;
         const worldVisible = this.config.world_enabled;
         const groundMaskVisible = this.config.ground_mask_enabled && worldField.isGroundHeightMaskEnabled();
-        const grassDensityVisible = this.config.grass_enabled && grass?.isDensityMapEnabled() === true;
+        const grassDensityVisible = this.config.grass_enabled && grass?.isDensityMapDebugEnabled() === true;
         const treeConfig = worldVisualLab?.config.trees;
         const treeDensityVisible = treeConfig?.enabled === true
             && treeConfig.chunk_lod_enabled === true
@@ -507,7 +507,7 @@ export class DebugMapDock {
         }
 
         const scatter = morphMesh.config.environment.scatter;
-        if (scatter.enabled && scatter.debug_enabled) {
+        if (scatter.debug_enabled) {
             const drawScatterRadius = (radius: number, color: string, dashed = false) => {
                 const width = (radius * 2 + 1) * worldField.chunkConfig.chunkSize / worldSize * size;
                 ctx.save();
@@ -529,7 +529,7 @@ export class DebugMapDock {
             ctx.globalAlpha = 1;
         }
 
-        if (treeConfig?.enabled) {
+        if (treeConfig?.enabled || treeConfig?.lod_debug) {
             const chunkSize = Math.max(1, worldField.chunkConfig.chunkSize);
             const centerField = treeConfig.chunk_lod_enabled
                 ? this._heroField.set(worldField.chunkDebug.centerFieldX, worldField.chunkDebug.centerFieldZ)
@@ -574,7 +574,7 @@ export class DebugMapDock {
                     ctx.fillRect(point.x - radius, point.y - radius, radius * 2, radius * 2);
                 });
                 ctx.globalAlpha = 1;
-            } else if (!treeConfig.chunk_lod_enabled) {
+            } else if (treeConfig.enabled && !treeConfig.chunk_lod_enabled) {
                 const compact = Math.max(0.05, Math.min(1, treeConfig.spread));
                 const innerWidth = windowModeToSize(treeConfig.ch_size) * chunkSize * compact;
                 const outerWidth = (windowModeToSize(treeConfig.ch_size) + Math.max(0, treeConfig.fade_ch_size)) * chunkSize * compact;

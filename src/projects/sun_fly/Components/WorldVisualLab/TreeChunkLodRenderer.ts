@@ -215,7 +215,8 @@ export class TreeChunkLodRenderer extends Group {
         config: WorldVisualLabConfig["trees"],
         models: TreeLodModel[],
     ) {
-        const enabled = config.enabled && config.chunk_lod_enabled && (config.count > 0 || config.lod_debug);
+        const enabled = config.chunk_lod_enabled
+            && ((config.enabled && config.count > 0) || config.lod_debug);
         this.runtime.ground_mask_source = config.ground_mask_mode === "off"
             ? "Off"
             : worldField.isGroundHeightMaskEnabled() ? "Ready" : "Morph Height Alpha off";
@@ -238,7 +239,7 @@ export class TreeChunkLodRenderer extends Group {
         );
 
         const desired = this._collectDesiredChunks(worldField, config);
-        this._syncRecords(desired, worldField, config);
+        this._syncRecords(desired, worldField, config, !config.enabled);
         this._syncModelAvailability(models, config);
         this._updateRecords(Math.min(0.1, Math.max(0, delta)), config);
         this._syncRuntime(worldField, config);
@@ -323,6 +324,7 @@ export class TreeChunkLodRenderer extends Group {
             ].join(":"))
             .join("|");
         return [
+            config.enabled ? 1 : 0,
             config.count,
             config.near_chunks,
             config.mid_chunks,
@@ -368,6 +370,7 @@ export class TreeChunkLodRenderer extends Group {
         desired: Map<string, { chunk: WorldFieldChunk; band: TreeLodBand }>,
         worldField: WorldField,
         config: WorldVisualLabConfig["trees"],
+        traceOnly = false,
     ) {
         const newRecords: TreeChunkRecord[] = [];
         this._emptyRecordIds.forEach(id => {
@@ -381,8 +384,8 @@ export class TreeChunkLodRenderer extends Group {
             let record = this._records.get(id);
             if (!record) {
                 if (this._emptyRecordIds.has(id)) return;
-                record = this._createRecord(id, chunk, band, worldField, config);
-                if (record.entries.length === 0) {
+                record = this._createRecord(id, chunk, band, worldField, traceOnly ? { ...config, count: 0 } : config);
+                if (record.entries.length === 0 && !traceOnly) {
                     this._emptyRecordIds.add(id);
                     return;
                 }
@@ -390,22 +393,22 @@ export class TreeChunkLodRenderer extends Group {
                 newRecords.push(record);
             } else if (record.band !== band) {
                 record.band = band;
-                this._syncRecordRepresentation(record, config);
+                if (!traceOnly) this._syncRecordRepresentation(record, config);
             }
             record.retained = true;
             // Preload prepares deterministic identities and assets but never draws
             // a visible placeholder at the edge of the world.
             record.targetFade = band === "preload" ? 0 : 1;
         });
-        this._trimNewRecordsToBudget(newRecords, config.count);
+        if (!traceOnly) this._trimNewRecordsToBudget(newRecords, config.count);
         newRecords.forEach(record => {
-            if (record.entries.length === 0) {
+            if (record.entries.length === 0 && !traceOnly) {
                 this._records.delete(record.id);
                 this._emptyRecordIds.add(record.id);
                 return;
             }
             this.add(record.group);
-            this._syncRecordRepresentation(record, config);
+            if (!traceOnly) this._syncRecordRepresentation(record, config);
         });
     }
 
@@ -754,7 +757,7 @@ export class TreeChunkLodRenderer extends Group {
     }
 
     private _syncDebugGeometry(config: WorldVisualLabConfig["trees"]) {
-        this._debugRoot.visible = config.enabled && config.lod_debug;
+        this._debugRoot.visible = config.lod_debug;
         if (!this._debugRoot.visible) {
             this._debugGeometryKey = "off";
             return;

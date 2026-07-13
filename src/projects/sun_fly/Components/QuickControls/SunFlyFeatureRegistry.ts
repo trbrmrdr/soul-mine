@@ -23,6 +23,7 @@ import type {
 import type { MorphMeshTerrainTheme } from "../MorphMesh/MorphMeshTerrainCatalog";
 import type { SkyBox, SkyBoxVolumeConfigPatch } from "../SkyBox";
 import type { WorldVisualLab } from "../WorldVisualLab/WorldVisualLab";
+import type { ChunkLayerControl, ChunkLayerId, ChunkLayerSnapshot } from "../WorldField/ChunkLayerControl";
 import type {
     SkyBoxColorMode,
     SkyBoxInterval,
@@ -185,6 +186,7 @@ export type SunFlyFeatureSnapshot = {
         lodDebug: boolean;
         densityDebug: boolean;
     };
+    chunks: Record<ChunkLayerId, ChunkLayerSnapshot>;
     effects: {
         state: "off" | "mixed" | "on";
         any: boolean;
@@ -279,6 +281,22 @@ export class SunFlyFeatureRegistry {
         const heroLocalLight = hero?.isLocalLegacyLightEnabled() === true;
         const morphEnvironment = morph?.config.environment;
         const trees = worldVisualLab?.config.trees;
+        const emptyChunk = (id: ChunkLayerId, title: string): ChunkLayerSnapshot => ({
+            id,
+            title,
+            distributionSource: "Unavailable",
+            enabled: false,
+            debug: false,
+            windows: {},
+            values: {},
+            quickFields: [],
+        });
+        const chunks: Record<ChunkLayerId, ChunkLayerSnapshot> = {
+            morph: morph?.getSurfaceChunkLayerControl().snapshot() ?? emptyChunk("morph", "MorphMesh Surface"),
+            grass: grass?.getChunkLayerControl().snapshot() ?? emptyChunk("grass", "Grass Chunks"),
+            objects: morph?.getSurfaceObjectChunkLayerControl().snapshot() ?? emptyChunk("objects", "Surface Objects"),
+            trees: worldVisualLab?.getTreeChunkLayerControl().snapshot() ?? emptyChunk("trees", "Tree Chunks"),
+        };
 
         return {
             cameraMode,
@@ -427,6 +445,7 @@ export class SunFlyFeatureRegistry {
                 lodDebug: trees?.lod_debug === true,
                 densityDebug: trees?.density_debug === true,
             },
+            chunks,
             effects: {
                 state: effects?.getEnableState() ?? "off",
                 any: effects ? [
@@ -724,6 +743,7 @@ export class SunFlyFeatureRegistry {
     }
 
     setDebugGrassMap(enabled: boolean) {
+        this._sources.grass()?.getChunkLayerControl().setDebug(enabled);
         this._applyDebugMapConfig({
             grass_enabled: enabled,
             ...(enabled ? { enabled: true } : {}),
@@ -789,6 +809,33 @@ export class SunFlyFeatureRegistry {
     setTrees(patch: Parameters<WorldVisualLab["applyQuickTreePatch"]>[0], commit = true) {
         this._sources.worldVisualLab()?.applyQuickTreePatch(patch, commit);
         if (commit) this._changed();
+    }
+
+    private _getChunkLayerControl(id: ChunkLayerId): ChunkLayerControl | null {
+        if (id === "morph") return this._sources.morphMesh()?.getSurfaceChunkLayerControl() ?? null;
+        if (id === "grass") return this._sources.grass()?.getChunkLayerControl() ?? null;
+        if (id === "objects") return this._sources.morphMesh()?.getSurfaceObjectChunkLayerControl() ?? null;
+        return this._sources.worldVisualLab()?.getTreeChunkLayerControl() ?? null;
+    }
+
+    setChunkLayerEnabled(id: ChunkLayerId, enabled: boolean) {
+        this._getChunkLayerControl(id)?.setEnabled(enabled);
+        this._changed();
+    }
+
+    setChunkLayerDebug(id: ChunkLayerId, enabled: boolean) {
+        this._getChunkLayerControl(id)?.setDebug(enabled);
+        this._changed();
+    }
+
+    setChunkLayerWindow(id: ChunkLayerId, band: string, outerWindow: number) {
+        this._getChunkLayerControl(id)?.setWindow(band, outerWindow);
+        this._changed();
+    }
+
+    setChunkLayerValue(id: ChunkLayerId, fieldId: string, value: string | number | boolean) {
+        this._getChunkLayerControl(id)?.setValue(fieldId, value);
+        this._changed();
     }
 
     setEffectEnabled(name: "bloom" | "aqua" | "streak" | "recolor" | "glitch", enabled: boolean) {

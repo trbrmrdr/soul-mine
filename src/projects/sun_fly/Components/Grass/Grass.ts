@@ -42,6 +42,7 @@ import {
 	GRASS_RENDER_MODES_INFO,
 	GRASS_RESPONSE_GRAPH_MONITORS,
 	GRASS_CAMERA_TILES_DEBUG_LEGEND,
+	GRASS_CAMERA_TILES_DEBUG_COLORS,
 	GRASS_CAMERA_TILES_INFO,
 	GRASS_CAMERA_TILES_MONITORS,
 	GRASS_DENSITY_MAP_INFO,
@@ -57,7 +58,8 @@ import {
 	SUNFLY_QUICK_CONTROL_TARGETS,
 	type SunFlyQuickControlTargetId,
 } from "../QuickControls/SunFlyQuickControlNavigation";
-import { addChunkWindowBandGui } from "../WorldField/ChunkWindowGui";
+import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
+import { ChunkLayerTraceView } from "../WorldField/ChunkLayerTraceView";
 
 // Общие исходники шейдера травы: legacy green_mat и camera-tile вариант
 // компилируются из одного текста, различаясь #define CAMERA_TILE.
@@ -220,6 +222,7 @@ export default class Grass extends Group {
 		// миграция жила только в памяти до первого ручного GUI change.
 		options.Set('gras_config', this.config);
 		this._interactionField = new GrassInteractionField(this);
+		this.add(this._chunkTrace);
 	}
 
 	public changeSizeWeed(w = this.config.tree.w, h = this.config.tree.h) {
@@ -237,6 +240,8 @@ export default class Grass extends Group {
 
 	static guiFolder: FolderApi | null = null
 	private _surfaceLayoutGuiFolder: FolderApi | null = null;
+	private _chunkLayerControl: ChunkLayerControl | null = null;
+	private readonly _chunkTrace = new ChunkLayerTraceView("GrassChunkLayoutTrace");
 	private _grassMesh: Mesh | null = null;
 	private _cameraTileRenderer: GrassCameraTileRenderer | null = null;
 	private _spawnWidth = 100;
@@ -308,6 +313,7 @@ export default class Grass extends Group {
 			this.releaseHeavyResources();
 		}
 		this._syncRenderLayoutGuiModes();
+		this._chunkLayerControl?.refresh();
 		this.saveConfig();
 		(options.gui as any)?.refresh?.();
 	}
@@ -501,103 +507,93 @@ export default class Grass extends Group {
 		return folder;
 	}
 
+	getChunkLayerControl() {
+		if (this._chunkLayerControl) return this._chunkLayerControl;
+		const tree = this.config.tree;
+		const tiles = tree.camera_tiles;
+		const applyWindow = (band: "near" | "mid" | "far") => (event?: { last?: boolean }) => {
+			this._applyHeavyRenderLayoutChange(event, () => this._applyRenderLayoutWindowChange(band));
+		};
+		const heavy = (event?: { last?: boolean }) => this._applyHeavyRenderLayoutChange(event);
+		const material = (event?: { last?: boolean }) => this._saveRenderMaterialChange(event);
+		this._chunkLayerControl = new ChunkLayerControl({
+			id: "grass",
+			title: "Grass Chunks",
+			tabTitle: "Grass",
+			accent: GRASS_GUI.accent,
+			distributionSource: "Density Map × Ground Height Mask",
+			enabled: {
+				id: "enabled", label: "Grass Layer (Слой травы)",
+				model: tree as unknown as Record<string, any>, key: "enabled", kind: "boolean",
+				onChange: () => this.applyChunkGuiConfig(), quick: true,
+			},
+			info: GRASS_CAMERA_TILES_INFO,
+			monitors: { model: this._cameraTileMonitor, items: GRASS_CAMERA_TILES_MONITORS },
+			debug: {
+				model: tiles.debug as unknown as Record<string, any>, key: "enabled",
+				tooltip: "Grass chunk traces; production grass may remain disabled",
+				legend: GRASS_CAMERA_TILES_DEBUG_LEGEND,
+				onChange: () => this.saveConfig(),
+			},
+			reset: {
+				target: tree as unknown as Record<string, any>,
+				getDefaults: () => {
+					const defaults = normalizeGrassConfig(createGrassConfigDefaults()).tree;
+					return {
+						ch_size: defaults.ch_size,
+						ch_size_c: defaults.ch_size_c,
+						camera_tiles: {
+							enabled: defaults.camera_tiles.enabled,
+							experimental_enabled: defaults.camera_tiles.experimental_enabled,
+							organic_roots_enabled: defaults.camera_tiles.organic_roots_enabled,
+							mid_ch_size: defaults.camera_tiles.mid_ch_size,
+							near_per_chunk: defaults.camera_tiles.near_per_chunk,
+							mid_per_chunk: defaults.camera_tiles.mid_per_chunk,
+							far_per_chunk: defaults.camera_tiles.far_per_chunk,
+							transition_blend_ch: defaults.camera_tiles.transition_blend_ch,
+							debug: defaults.camera_tiles.debug,
+						},
+						border_blend: defaults.border_blend,
+					};
+				},
+				onReset: () => this.applyChunkGuiConfig(),
+				tooltip: "Reset Grass chunk layout (Сбросить чанки травы)",
+			},
+			bands: [
+				{ band: "near", title: "Near (Ближняя)", min: 1, max: 31, getOuterWindow: () => tree.ch_size_c, setOuterWindow: value => { tree.ch_size_c = value; }, disabled: () => !tiles.experimental_enabled, onChange: applyWindow("near") },
+				{ band: "mid", title: "Mid (Средняя)", min: 1, max: 31, getOuterWindow: () => tiles.mid_ch_size, setOuterWindow: value => { tiles.mid_ch_size = value; }, disabled: () => !tiles.experimental_enabled, onChange: applyWindow("mid") },
+				{ band: "far", title: "Far (Дальняя)", min: 1, max: 31, getOuterWindow: () => tree.ch_size, setOuterWindow: value => { tree.ch_size = value; }, disabled: () => !tiles.experimental_enabled, onChange: applyWindow("far") },
+			],
+			sections: [
+				{
+					id: "mode", title: "Layout Mode (Режим раскладки)", fields: [
+						{ id: "experimental", label: "N / M / F Layout (Три зоны)", model: tiles as unknown as Record<string, any>, key: "experimental_enabled", kind: "boolean", onChange: () => this.applyChunkGuiConfig(), quick: true },
+						{ id: "camera_tiles", label: "Camera Tiles (Тайлы камеры)", model: tiles as unknown as Record<string, any>, key: "enabled", kind: "boolean", onChange: () => this.applyChunkGuiConfig() },
+						{ id: "organic_roots", label: "Organic Roots (Органические корни)", model: tiles as unknown as Record<string, any>, key: "organic_roots_enabled", kind: "boolean", onChange: heavy },
+					],
+				},
+				{
+					id: "population", title: "Population (Количество)", fields: [
+						{ id: "near_per_chunk", label: "Near / Chunk (Ближняя)", model: tiles as unknown as Record<string, any>, key: "near_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, onChange: heavy, quick: true },
+						{ id: "mid_per_chunk", label: "Mid / Chunk (Средняя)", model: tiles as unknown as Record<string, any>, key: "mid_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, onChange: heavy, quick: true },
+						{ id: "far_per_chunk", label: "Far / Chunk (Дальняя)", model: tiles as unknown as Record<string, any>, key: "far_per_chunk", min: 0, max: GRASS_PER_CHUNK_MAX, step: 1, disabled: () => !tiles.experimental_enabled, onChange: heavy, quick: true },
+					],
+				},
+				{
+					id: "transition", title: "Edge Transition (Переход края)", fields: [
+						{ id: "transition_blend", label: "LOD Blend, ch (Смешивание)", model: tiles as unknown as Record<string, any>, key: "transition_blend_ch", min: 0, max: 3, step: 0.05, onChange: material, quick: true },
+						{ id: "border_blend", label: "Legacy Border (Старый край)", model: tree as unknown as Record<string, any>, key: "border_blend", min: 0, max: 0.5, step: 0.01, onChange: material },
+					],
+				},
+			],
+		});
+		return this._chunkLayerControl;
+	}
+
 	addChunkLayoutGui(folder: FolderApi) {
 		this._surfaceLayoutGuiFolder = folder;
 		decorateGrassRenderLayoutFolder(folder);
-		addConfigDescriptionList({
-			folder,
-			expanded: false,
-			items: GRASS_CAMERA_TILES_INFO,
-			model: this._cameraTileMonitor,
-			monitors: GRASS_CAMERA_TILES_MONITORS,
-		});
-		addConfigDebugToggle({
-			folder,
-			model: this.config.tree.camera_tiles.debug as unknown as Record<string, any>,
-			key: "enabled",
-			title: "D",
-			tooltip: "Near / Mid / Far visible grass tiles",
-			legend: GRASS_CAMERA_TILES_DEBUG_LEGEND,
-			onChange: () => this.saveConfig(),
-		});
-		addConfigResetButton({
-			folder,
-			target: this.config.tree as unknown as Record<string, any>,
-			getDefaults: () => {
-				const defaults = normalizeGrassConfig(createGrassConfigDefaults()).tree;
-				return {
-					ch_size: defaults.ch_size,
-					ch_size_c: defaults.ch_size_c,
-					camera_tiles: {
-						enabled: defaults.camera_tiles.enabled,
-						experimental_enabled: defaults.camera_tiles.experimental_enabled,
-						organic_roots_enabled: defaults.camera_tiles.organic_roots_enabled,
-						mid_ch_size: defaults.camera_tiles.mid_ch_size,
-						near_per_chunk: defaults.camera_tiles.near_per_chunk,
-						mid_per_chunk: defaults.camera_tiles.mid_per_chunk,
-						far_per_chunk: defaults.camera_tiles.far_per_chunk,
-						transition_blend_ch: defaults.camera_tiles.transition_blend_ch,
-						debug: defaults.camera_tiles.debug,
-					},
-					border_blend: defaults.border_blend,
-				};
-			},
-			onReset: () => this.applyChunkGuiConfig(),
-			tooltip: "Reset Grass render layout",
-		});
-
-		addLabeledSectionBlade({ folder, title: "Layout Mode", accent: GRASS_GUI.accent });
-		folder.addInput(this.config.tree.camera_tiles, "experimental_enabled", { label: GRASS_GUI.cameraTilesExperimental }).on("change", () => this.applyChunkGuiConfig());
-		folder.addInput(this.config.tree.camera_tiles, "enabled", { label: GRASS_GUI.cameraTiles }).on("change", () => this.applyChunkGuiConfig());
-		folder.addInput(this.config.tree.camera_tiles, "organic_roots_enabled", { label: GRASS_GUI.organicRoots }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev));
-
-		const fallbackBindings: any[] = [];
-		addLabeledSectionBlade({ folder, title: "Legacy Center / Outer", accent: GRASS_GUI.accent });
-		fallbackBindings.push(
-			folder.addInput(this.config.tree, "ch_size", { label: GRASS_GUI.renderWindow, min: 1, max: 31, step: 2 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev, () => this._applyRenderLayoutWindowChange("far"))),
-			folder.addInput(this.config.tree, "ch_size_c", { label: GRASS_GUI.centerWindow, min: 1, max: 31, step: 2 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev, () => this._applyRenderLayoutWindowChange("near"))),
-			folder.addInput(this.config.tree.camera_tiles, "near_per_chunk", { label: GRASS_GUI.centerPerChunk, min: 0, max: GRASS_PER_CHUNK_MAX, step: 1 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
-			folder.addInput(this.config.tree.camera_tiles, "mid_per_chunk", { label: GRASS_GUI.outerPerChunk, min: 0, max: GRASS_PER_CHUNK_MAX, step: 1 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
-			folder.addInput(this.config.tree, "border_blend", { label: GRASS_GUI.borderBlend, min: 0, max: 0.5, step: 0.01 }).on("change", (ev) => this._saveRenderMaterialChange(ev)),
-		);
-
-		const experimentalBindings: any[] = [];
-		addLabeledSectionBlade({ folder, title: "Window Bands", accent: GRASS_GUI.accent });
-		const intervalGui = addChunkWindowBandGui(folder, [
-			{
-				band: "near", title: "Near", min: 1, max: 31,
-				getOuterWindow: () => this.config.tree.ch_size_c,
-				setOuterWindow: (value) => { this.config.tree.ch_size_c = value; },
-				onChange: (ev) => this._applyHeavyRenderLayoutChange(ev, () => this._applyRenderLayoutWindowChange("near")),
-			},
-			{
-				band: "mid", title: "Mid", min: 1, max: 31,
-				getOuterWindow: () => this.config.tree.camera_tiles.mid_ch_size,
-				setOuterWindow: (value) => { this.config.tree.camera_tiles.mid_ch_size = value; },
-				onChange: (ev) => this._applyHeavyRenderLayoutChange(ev, () => this._applyRenderLayoutWindowChange("mid")),
-			},
-			{
-				band: "far", title: "Far", min: 1, max: 31,
-				getOuterWindow: () => this.config.tree.ch_size,
-				setOuterWindow: (value) => { this.config.tree.ch_size = value; },
-				onChange: (ev) => this._applyHeavyRenderLayoutChange(ev, () => this._applyRenderLayoutWindowChange("far")),
-			},
-		]);
-		experimentalBindings.push(...intervalGui.bindings,
-			folder.addInput(this.config.tree.camera_tiles, "near_per_chunk", { label: GRASS_GUI.nearPerChunk, min: 0, max: GRASS_PER_CHUNK_MAX, step: 1 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
-			folder.addInput(this.config.tree.camera_tiles, "mid_per_chunk", { label: GRASS_GUI.midPerChunk, min: 0, max: GRASS_PER_CHUNK_MAX, step: 1 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
-			folder.addInput(this.config.tree.camera_tiles, "far_per_chunk", { label: GRASS_GUI.farPerChunk, min: 0, max: GRASS_PER_CHUNK_MAX, step: 1 }).on("change", (ev) => this._applyHeavyRenderLayoutChange(ev)),
-			folder.addInput(this.config.tree.camera_tiles, "transition_blend_ch", { label: GRASS_GUI.transitionBlend, min: 0, max: 3, step: 0.05 }).on("change", (ev) => this._saveRenderMaterialChange(ev)),
-		);
-
-		const syncMode = () => {
-			const experimental = this.config.tree.camera_tiles.experimental_enabled === true;
-			fallbackBindings.forEach(api => { api.disabled = experimental; });
-			experimentalBindings.forEach(api => { api.disabled = !experimental; });
-			intervalGui.refresh();
-		};
-		this._renderLayoutGuiSyncers.push(syncMode);
-		syncMode();
+		this.getChunkLayerControl().mount(folder);
 		return folder;
 	}
 
@@ -618,6 +614,8 @@ export default class Grass extends Group {
 		addConfigDescriptionList({ folder: gui, expanded: false, items: GRASS_ROOT_INFO });
 		const grassEnabledBinding = gui.addInput(this.config.tree, "enabled", { label: "enabled" }).on("change", () => this.applyChunkGuiConfig());
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassEnabled, [gui], grassEnabledBinding);
+		const chunkLayoutFolder = gui.addFolder({ title: "Chunk Layout (Чанковая раскладка)", expanded: false });
+		this.addChunkLayoutGui(chunkLayoutFolder);
 		const distributionFolder = gui.addFolder({
 			title: "Distribution",
 			expanded: false,
@@ -1366,7 +1364,10 @@ export default class Grass extends Group {
 	}
 
 	public isDensityMapDebugEnabled() {
-		return this.isDensityMapEnabled()
+		return (this.config.tree.camera_tiles.experimental_enabled === true
+				|| this.config.tree.camera_tiles.enabled === true)
+			&& this.config.tree.camera_tiles.organic_roots_enabled === true
+			&& this.config.tree.camera_tiles.density_map.enabled === true
 			&& this.config.tree.camera_tiles.debug.enabled === true;
 	}
 
@@ -1399,14 +1400,28 @@ export default class Grass extends Group {
 	update(renderer: WebGLRenderer, delta: number, elapsed: number, morphMesh: MorphMesh, heroInteraction: GrassInteractionState | null, camera: Camera | null = null) {
 		this._normalizeConfig();
 		const enabled = this._isEnabled();
-		this.visible = enabled;
+		const traceEnabled = this.config.tree.camera_tiles.debug.enabled === true && !enabled;
+		this.position.copy(morphMesh.position);
 		if (this._grassMesh) {
 			this._grassMesh.visible = enabled;
 		}
 		if (!enabled) {
 			this.releaseHeavyResources();
+			this._chunkTrace.update(
+				traceEnabled,
+				morphMesh.worldField.chunkConfig.chunkSize,
+				[
+					{ id: "near", outerWindow: this.config.tree.ch_size_c, color: GRASS_CAMERA_TILES_DEBUG_COLORS.near },
+					{ id: "mid", outerWindow: this.config.tree.camera_tiles.mid_ch_size, color: GRASS_CAMERA_TILES_DEBUG_COLORS.mid },
+					{ id: "far", outerWindow: this.config.tree.ch_size, color: GRASS_CAMERA_TILES_DEBUG_COLORS.far },
+				],
+				Math.abs(morphMesh.worldField.amplitude) + 0.08,
+			);
+			this.visible = traceEnabled;
 			return;
 		}
+		this._chunkTrace.update(false, 1, []);
+		this.visible = true;
 
 		let nextSpawnWidth: number;
 		let nextCenterSpawnWidth: number;
@@ -1728,6 +1743,7 @@ export default class Grass extends Group {
 			this._renderLayoutApplyTimer = null;
 		}
 		this._interactionField.dispose();
+		this._chunkTrace.dispose();
 		this._disposeCurrentGrass();
 		this.removeFromParent();
 	}

@@ -205,8 +205,8 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
     pointer.className = "tp-field-help-pointer";
     pointer.hidden = true;
     pointer.setAttribute("aria-hidden", "true");
-    paneEl.appendChild(pointer);
-    paneEl.appendChild(overlay);
+    document.body.appendChild(pointer);
+    document.body.appendChild(overlay);
 
     let open = false;
     let positionFrame = 0;
@@ -214,6 +214,17 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
     let connectionObserver: MutationObserver | null = null;
     let activeScope: FieldHelpScope | null = null;
     let activeRow: FieldHelpRow | null = null;
+
+    const syncThemeVariables = () => {
+        const computed = window.getComputedStyle(paneEl);
+        for (let index = 0; index < computed.length; index++) {
+            const name = computed.item(index);
+            if (!name.startsWith("--tp-") && !name.startsWith("--soulmine-")) continue;
+            const value = computed.getPropertyValue(name);
+            overlay.style.setProperty(name, value);
+            pointer.style.setProperty(name, value);
+        }
+    };
 
     const setLabelState = (scope: FieldHelpScope | null, active: boolean) => {
         scope?.rows.forEach(({ labelEl }) => {
@@ -232,32 +243,39 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
             return;
         }
 
+        const viewport = window.visualViewport;
+        const viewportLeft = viewport?.offsetLeft ?? 0;
+        const viewportTop = viewport?.offsetTop ?? 0;
+        const viewportWidth = viewport?.width ?? window.innerWidth;
+        const viewportHeight = viewport?.height ?? window.innerHeight;
+        const viewportRight = viewportLeft + viewportWidth;
+        const viewportBottom = viewportTop + viewportHeight;
         const viewportPadding = 8;
         const paneRect = paneEl.getBoundingClientRect();
         // Просторный popup слева от панели; внутри панели только когда слева нет места.
-        const spaceLeftOfPane = paneRect.left - viewportPadding - 10;
+        const spaceLeftOfPane = paneRect.left - viewportLeft - viewportPadding - 10;
         const placeLeftOfPane = spaceLeftOfPane >= 240;
         const width = placeLeftOfPane
             ? Math.min(380, spaceLeftOfPane)
-            : Math.min(380, Math.max(220, Math.min(paneRect.width - viewportPadding, window.innerWidth - viewportPadding * 2)));
+            : Math.min(380, Math.max(220, Math.min(paneRect.width - viewportPadding, viewportWidth - viewportPadding * 2)));
 
         overlay.style.width = `${Math.round(width)}px`;
-        overlay.style.maxHeight = `${Math.max(120, window.innerHeight - viewportPadding * 2)}px`;
+        overlay.style.maxHeight = `${Math.max(120, viewportHeight - viewportPadding * 2)}px`;
         overlay.style.visibility = "hidden";
         overlay.hidden = false;
 
-        const desiredHeight = Math.min(overlay.scrollHeight, window.innerHeight - viewportPadding * 2, 420);
+        const desiredHeight = Math.min(overlay.scrollHeight, viewportHeight - viewportPadding * 2, 420);
         let left: number;
         if (placeLeftOfPane) {
             left = paneRect.left - width - 10;
         } else {
             const contentRect = activeRow.anchorEl?.getBoundingClientRect() ?? labelRect;
-            const rightLimit = Math.min(window.innerWidth - viewportPadding, paneRect.right - 4);
-            const maxLeft = Math.max(viewportPadding, rightLimit - width);
-            left = Math.min(Math.max(viewportPadding, contentRect.right + 6), maxLeft);
+            const rightLimit = Math.min(viewportRight - viewportPadding, paneRect.right - 4);
+            const maxLeft = Math.max(viewportLeft + viewportPadding, rightLimit - width);
+            left = Math.min(Math.max(viewportLeft + viewportPadding, contentRect.right + 6), maxLeft);
         }
-        const maxTop = Math.max(viewportPadding, window.innerHeight - desiredHeight - viewportPadding);
-        const top = Math.min(Math.max(viewportPadding, labelRect.top), maxTop);
+        const maxTop = Math.max(viewportTop + viewportPadding, viewportBottom - desiredHeight - viewportPadding);
+        const top = Math.min(Math.max(viewportTop + viewportPadding, labelRect.top), maxTop);
 
         overlay.style.left = `${Math.round(left)}px`;
         overlay.style.top = `${Math.round(top)}px`;
@@ -284,6 +302,8 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
         window.removeEventListener("resize", schedulePosition);
         window.removeEventListener("scroll", schedulePosition, true);
         window.removeEventListener("keydown", onWindowKeyDown);
+        window.visualViewport?.removeEventListener("resize", schedulePosition);
+        window.visualViewport?.removeEventListener("scroll", schedulePosition);
         resizeObserver?.disconnect();
         resizeObserver = null;
         connectionObserver?.disconnect();
@@ -298,6 +318,8 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
         window.addEventListener("resize", schedulePosition);
         window.addEventListener("scroll", schedulePosition, true);
         window.addEventListener("keydown", onWindowKeyDown);
+        window.visualViewport?.addEventListener("resize", schedulePosition);
+        window.visualViewport?.addEventListener("scroll", schedulePosition);
         if (typeof ResizeObserver !== "undefined") {
             resizeObserver = new ResizeObserver(schedulePosition);
             resizeObserver.observe(paneEl);
@@ -330,6 +352,7 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
         activeScope = scope;
         activeRow = anchorRow;
         renderScope(scope);
+        syncThemeVariables();
         open = true;
         overlay.hidden = false;
         setLabelState(scope, true);

@@ -29,6 +29,19 @@ function loadAndValidateTargets({ controlPort = 3399, checkWebpack = true } = {}
                 throw new Error(`Dev target ${target.id}: не найден ${requiredPath}`);
             }
         }
+        if (target.kind !== "launcher") {
+            const standaloneHtml = fs.readFileSync(path.join(ROOT, target.html), "utf8");
+            const loaderCss = "/runtime/soulmine-loader.css";
+            const loaderScript = "/runtime/soulmine-loader.js";
+            const loaderIndex = standaloneHtml.indexOf(loaderScript);
+            const bundleIndex = standaloneHtml.indexOf(target.output);
+            if (!standaloneHtml.includes(loaderCss) || loaderIndex < 0) {
+                throw new Error(`Dev target ${target.id}: standalone HTML не подключает общий Soulmine Loader`);
+            }
+            if (bundleIndex >= 0 && loaderIndex > bundleIndex) {
+                throw new Error(`Dev target ${target.id}: Soulmine Loader должен подключаться раньше bundle`);
+            }
+        }
         if (!Array.isArray(target.openUrls) || !target.openUrls.length) {
             throw new Error(`Dev target ${target.id}: openUrls не заданы`);
         }

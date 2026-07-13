@@ -96,6 +96,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
 
     private readonly _loader = new THREE.TextureLoader();
     private readonly _records = new Map<string, ChunkRecord>();
+    private _traceChunks: MorphScatterDebugChunk[] = [];
     private readonly _textures: THREE.Texture[] = [];
     private readonly _materials = new Map<string, ScatterMaterial>();
     private readonly _geometries = new Map<string, THREE.BufferGeometry>();
@@ -110,11 +111,11 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     private readonly _debugRoot = new THREE.Group();
     private readonly _debugLines = new THREE.LineSegments(
         new THREE.BufferGeometry(),
-        new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false }),
+        new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false }),
     );
     private readonly _debugPoints = new THREE.Points(
         new THREE.BufferGeometry(),
-        new THREE.PointsMaterial({ vertexColors: true, size: 4, sizeAttenuation: false, depthWrite: false }),
+        new THREE.PointsMaterial({ vertexColors: true, size: 4, sizeAttenuation: false, depthTest: false, depthWrite: false }),
     );
     private _assetKey = "";
     private _distributionKey = "";
@@ -136,19 +137,39 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     update(elapsed: number, worldField: WorldField, environment: MorphMeshEnvironmentConfig, morphEnabled: boolean) {
         const config = environment.scatter;
         const enabled = morphEnabled && environment.enabled && config.enabled;
+        const traceEnabled = config.debug_enabled === true;
         this.runtime.ground_mask_source = config.ground_mask_mode === "off"
             ? "Off"
             : worldField.isGroundHeightMaskEnabled() ? "Ready" : "Morph Height Alpha off";
-        this.visible = enabled;
-        this._debugRoot.visible = enabled && config.debug_enabled;
+        this.visible = enabled || traceEnabled;
+        this._debugRoot.visible = traceEnabled;
+        this.position.copy(worldField.getFieldShiftWorld(1, this._fieldShift));
         if (!enabled) {
             this._clearRecords();
             this._disposeAssets();
+            if (traceEnabled) {
+                const desired = this._collectDesiredChunks(worldField, environment);
+                this._traceChunks = Array.from(desired.entries()).map(([key, { chunk, band }]) => ({
+                    key,
+                    chunkX: chunk.chunkX,
+                    chunkZ: chunk.chunkZ,
+                    centerX: chunk.centerX,
+                    centerZ: chunk.centerZ,
+                    size: chunk.size,
+                    band,
+                    fade: band === "preload" ? 0 : 1,
+                    instances: 0,
+                }));
+                this._syncTraceDebugGeometry(worldField, environment);
+            } else {
+                this._traceChunks = [];
+                this._resetDebugGeometry();
+            }
             this._lastElapsed = elapsed;
             return;
         }
 
-        this.position.copy(worldField.getFieldShiftWorld(1, this._fieldShift));
+        this._traceChunks = [];
         const assetKey = `${environment.biome}|${environment.material.theme}`;
         if (assetKey !== this._assetKey) {
             this._clearRecords();
@@ -193,6 +214,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     }
 
     getDebugChunks(): MorphScatterDebugChunk[] {
+        if (this._records.size === 0 && this._traceChunks.length > 0) return [...this._traceChunks];
         return Array.from(this._records.values()).map(record => ({
             key: record.sourceKey,
             chunkX: record.chunkX,
@@ -539,6 +561,49 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         this._debugPoints.geometry = new THREE.BufferGeometry();
         this._debugPoints.geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
         this._debugPoints.geometry.setAttribute("color", new THREE.Float32BufferAttribute(pointColors, 3));
+    }
+
+    private _syncTraceDebugGeometry(worldField: WorldField, environment: MorphMeshEnvironmentConfig) {
+        const positions: number[] = [];
+        const colors: number[] = [];
+        const points: number[] = [];
+        const pointColors: number[] = [];
+        this._traceChunks.forEach((chunk) => {
+            const half = chunk.size * 0.5;
+            const y = worldField.sampleHeightField(chunk.centerX, chunk.centerZ)
+                + 0.025 / Math.max(0.001, environment.scale.meters_per_unit);
+            const corners = [
+                [chunk.centerX - half, y, chunk.centerZ - half],
+                [chunk.centerX + half, y, chunk.centerZ - half],
+                [chunk.centerX + half, y, chunk.centerZ + half],
+                [chunk.centerX - half, y, chunk.centerZ + half],
+            ];
+            const color = chunk.band === "near" ? new THREE.Color(0x48ff7a)
+                : chunk.band === "mid" ? new THREE.Color(0xffcf4a) : new THREE.Color(0x9a72ff);
+            for (let index = 0; index < 4; index++) {
+                positions.push(...corners[index], ...corners[(index + 1) % 4]);
+                colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
+            }
+            points.push(chunk.centerX, y + 0.02, chunk.centerZ);
+            pointColors.push(color.r, color.g, color.b);
+        });
+        this._replaceDebugGeometry(positions, colors, points, pointColors);
+    }
+
+    private _replaceDebugGeometry(positions: number[], colors: number[], points: number[], pointColors: number[]) {
+        this._debugLines.geometry.dispose();
+        this._debugLines.geometry = new THREE.BufferGeometry();
+        this._debugLines.geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+        this._debugLines.geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+        this._debugPoints.geometry.dispose();
+        this._debugPoints.geometry = new THREE.BufferGeometry();
+        this._debugPoints.geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+        this._debugPoints.geometry.setAttribute("color", new THREE.Float32BufferAttribute(pointColors, 3));
+    }
+
+    private _resetDebugGeometry() {
+        this._replaceDebugGeometry([], [], [], []);
+        this._debugGeometryKey = "off";
     }
 
     private _removeRecord(id: string) {

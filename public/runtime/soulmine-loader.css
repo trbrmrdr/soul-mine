@@ -1,0 +1,198 @@
+:root {
+    --soulmine-loader-accent: #92efff;
+}
+
+#soulmine-loader-layer {
+    position: fixed;
+    inset: 0;
+    z-index: 2147483000;
+    overflow: hidden;
+    box-sizing: border-box;
+    background: rgba(2, 7, 15, 0.07);
+    opacity: 1;
+    visibility: visible;
+    pointer-events: none;
+    -webkit-backdrop-filter: blur(1px) saturate(0.96);
+    backdrop-filter: blur(1px) saturate(0.96);
+    transition:
+        background-color 620ms ease,
+        -webkit-backdrop-filter 620ms ease,
+        backdrop-filter 620ms ease,
+        opacity 260ms ease,
+        visibility 0s linear 0s;
+}
+
+#soulmine-loader-layer[data-state="compact"],
+#soulmine-loader-layer[data-state="ready"] {
+    background: rgba(2, 7, 15, 0);
+    -webkit-backdrop-filter: blur(0) saturate(1);
+    backdrop-filter: blur(0) saturate(1);
+}
+
+#soulmine-loader-layer[data-state="ready"] {
+    opacity: 0;
+    visibility: hidden;
+    transition-delay: 0s, 0s, 0s, 0s, 260ms;
+}
+
+#soulmine-loader-layer[data-state="error"] {
+    --soulmine-loader-accent: #ff8d87;
+}
+
+.soulmine-loader-card {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: min(220px, 58vw);
+    display: flex;
+    align-items: flex-start;
+    box-sizing: border-box;
+    color: #effcff;
+    opacity: 1;
+    transform: translate(-50%, -50%);
+    transform-origin: 50% 0;
+    transition:
+        top 680ms cubic-bezier(0.22, 0.82, 0.24, 1),
+        width 680ms cubic-bezier(0.22, 0.82, 0.24, 1),
+        transform 680ms cubic-bezier(0.22, 0.82, 0.24, 1),
+        opacity 220ms ease;
+}
+
+#soulmine-loader-layer[data-state="compact"] .soulmine-loader-card,
+#soulmine-loader-layer[data-state="ready"] .soulmine-loader-card,
+#soulmine-loader-layer[data-state="error"] .soulmine-loader-card {
+    top: calc(env(safe-area-inset-top, 0px) + 8px);
+    width: calc(94px + min(180px, calc(50vw - 58px)));
+    transform: translate(-43px, 0);
+}
+
+#soulmine-loader-layer[data-state="ready"] .soulmine-loader-card {
+    opacity: 0;
+}
+
+.soulmine-loader-visual {
+    position: relative;
+    width: 100%;
+    flex: 0 0 auto;
+    transition: width 680ms cubic-bezier(0.22, 0.82, 0.24, 1), flex-basis 680ms cubic-bezier(0.22, 0.82, 0.24, 1);
+}
+
+#soulmine-loader-layer[data-state="compact"] .soulmine-loader-visual,
+#soulmine-loader-layer[data-state="ready"] .soulmine-loader-visual,
+#soulmine-loader-layer[data-state="error"] .soulmine-loader-visual {
+    width: 86px;
+    flex-basis: 86px;
+}
+
+.soulmine-loader-mark {
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+    filter: drop-shadow(0 0 16px rgba(84, 210, 244, 0.28));
+}
+
+.soulmine-loader-track,
+.soulmine-loader-progress {
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.soulmine-loader-track {
+    stroke: rgba(189, 241, 255, 0.17);
+    stroke-width: 4;
+}
+
+.soulmine-loader-progress {
+    stroke: var(--soulmine-loader-accent);
+    stroke-width: 4.5;
+    stroke-dasharray: 6 94;
+    filter: drop-shadow(0 0 5px var(--soulmine-loader-accent));
+    animation: soulmine-loader-travel 1.65s linear infinite;
+    transition: stroke-dasharray 360ms cubic-bezier(0.22, 0.75, 0.25, 1);
+}
+
+.soulmine-loader-count {
+    position: absolute;
+    top: 2px;
+    right: -7px;
+    display: grid;
+    min-width: 20px;
+    height: 20px;
+    place-items: center;
+    box-sizing: border-box;
+    padding: 0 5px;
+    border: 1px solid rgba(181, 240, 255, 0.38);
+    border-radius: 999px;
+    background: rgba(5, 13, 25, 0.82);
+    color: rgba(238, 252, 255, 0.94);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+    font: 600 10px/1 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    opacity: 0;
+    transform: scale(0.72);
+    transition: opacity 180ms ease, transform 180ms ease;
+}
+
+#soulmine-loader-layer[data-state="compact"][data-active="true"] .soulmine-loader-count,
+#soulmine-loader-layer[data-state="error"] .soulmine-loader-count {
+    opacity: 1;
+    transform: scale(1);
+}
+
+.soulmine-loader-resources {
+    display: flex;
+    width: min(180px, calc(50vw - 58px));
+    max-height: 78px;
+    flex: 0 0 auto;
+    flex-direction: column;
+    gap: 2px;
+    box-sizing: border-box;
+    margin: 4px 0 0 8px;
+    padding: 0;
+    overflow: hidden;
+    list-style: none;
+    opacity: 0;
+    transform: translateX(-5px);
+    transition: opacity 180ms ease, transform 220ms ease;
+}
+
+.soulmine-loader-resources li {
+    overflow: hidden;
+    padding: 2px 6px;
+    border: 1px solid rgba(181, 240, 255, 0.2);
+    border-radius: 4px;
+    background: rgba(5, 13, 25, 0.68);
+    color: rgba(238, 252, 255, 0.86);
+    font: 500 9px/1.25 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.soulmine-loader-resources .soulmine-loader-resources-more {
+    width: max-content;
+    color: rgba(238, 252, 255, 0.7);
+}
+
+#soulmine-loader-layer[data-state="compact"][data-active="true"] .soulmine-loader-resources {
+    opacity: 1;
+    transform: translateX(0);
+}
+
+@keyframes soulmine-loader-travel {
+    to {
+        stroke-dashoffset: -100;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #soulmine-loader-layer,
+    .soulmine-loader-card,
+    .soulmine-loader-visual,
+    .soulmine-loader-progress,
+    .soulmine-loader-count,
+    .soulmine-loader-resources {
+        animation: none;
+        transition-duration: 1ms;
+    }
+}

@@ -12,6 +12,8 @@ export type ChunkWindowBandDefinition = {
     min: number;
     max: number;
     step?: number;
+    getInnerWindow?: () => number;
+    disabled?: () => boolean;
     onChange: (event?: { last?: boolean }) => void;
 };
 
@@ -52,11 +54,14 @@ export function addChunkWindowBandGui(
         definitions.forEach((definition, index) => {
             const key = definition.band;
             const outerWindow = outerWindows[index];
-            const innerWindow = index === 0 ? 0 : outerWindows[index - 1];
+            const innerWindow = index === 0
+                ? definition.getInnerWindow?.() ?? 0
+                : outerWindows[index - 1];
             model[key] = outerWindow;
             const binding = bindings[index];
             if (!binding) return;
             binding.label = `${definition.title} · ${innerWindow === 0 ? "0" : windowLabel(innerWindow)}→${windowLabel(outerWindow)}`;
+            binding.disabled = definition.disabled?.() === true;
             binding.refresh?.();
         });
     };
