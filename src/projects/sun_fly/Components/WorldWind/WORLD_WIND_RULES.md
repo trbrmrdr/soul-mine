@@ -64,6 +64,10 @@ simulation, 3D texture или новая физика столкновений.
 - Volume Noise добавляет боковое, продольное и вертикальное отклонение по XYZ.
 - Density отдаёт `density01` визуализации/debug и меняет скорость между `floor` и полной
   силой. Она не является отдельным направлением ветра.
+- Опциональные `vertical_profiles` смешивают `Surface / Air / Cloud` по реальной высоте:
+  Surface считается от terrain height, Cloud — от фактических границ cloud slab, Air
+  заполняет остаток. Каждый слой меняет speed, direction offset, Gust/Noise variation,
+  vertical response и density, но не создаёт второго wind owner.
 - Число octaves ограничивается config и профилем визуализации. Дорогой 3D gradient на
   каждую вершину травы или дерева запрещён; consumer получает уже resolved-сигнал либо
   использует дешёвую shader-аппроксимацию общей фазы.
@@ -79,6 +83,9 @@ simulation, 3D texture или новая физика столкновений.
   `sampleGroundHeightMaskAtField(...)` только когда Ground Height Mask реально включена.
 - Полученное `surfaceDensity01` является optional входом `sampleWorld`; режимы
   `ignore`, `blend` и `multiply` определяют, как он соединяется с procedural density.
+- `external_surface_full_height..external_surface_fade_height` плавно убирает влияние
+  Ground Height Mask с высотой. Surface map не должна одинаково модулировать воздух у
+  земли и облака; при отсутствии surface distance API сохраняет старый full influence.
 - Отсутствующая/выключенная Ground Height Mask не заменяется нулём: sampler продолжает
   использовать чистую procedural volume density.
 - GPU-визуализация использует существующие `WorldField.bindMaterialUniforms(...)`,
@@ -90,11 +97,22 @@ simulation, 3D texture или новая физика столкновений.
 ## Визуализация и бюджеты GPU
 
 Wind particles — наблюдаемое представление настоящего поля, а не источник его физики.
-Renderer держит один фиксированный instanced pool и одним draw call рисует мягкие
-`Points`, простые `Triangles` или совместимые `Streaks Legacy`. CPU не обновляет
-состояние отдельных частиц и не обходит клетки: стабильный instance index, logical
-WorldField cell, lifetime и cycle seed вычисляются в vertex shader. FBO/state textures
-из Spirit поэтому не нужны для этой первой производительной реализации.
+Renderer держит один фиксированный instanced pool для трёх сохранённых
+presentation-режимов:
+
+- `Tracers` — прежние moving Points/Triangles/Streaks с lifetime;
+- `Density` — стабильная пятислойная XYZ-решётка мягких точек, где `density01` меняет
+  видимое количество через плавный deterministic occupancy;
+- `Hybrid` — тот же статичный объём плюс редкие direction streaks в сильных плотных
+  областях. Это orientation marker, а не исторический trail или pressure simulation.
+
+Pool рисуется двумя instanced draw calls без второй симуляции или geometry: additive
+color-pass не пишет depth и поэтому порядок instances не вырезает дальние точки;
+следующий colorless depth-proxy пишет ближайшую видимую глубину для CloudScreenPass.
+
+CPU не обновляет состояние отдельных элементов и не обходит клетки: стабильный
+instance index, logical WorldField cell, Y-layer, lifetime/cycle либо occupancy seed
+вычисляются в vertex shader. FBO/state textures и отдельный simulation RT для этого не нужны.
 
 Фактическое число instances вычисляется как:
 
@@ -107,9 +125,10 @@ WorldField cell, lifetime и cycle seed вычисляются в vertex shader.
 - `High` — cap `8192` и настроенное число octaves;
 - `Custom` — ручной `count` от `16` до `16384`.
 
-`count`, форма, quality, `window_chunks` и `particles_per_chunk` являются topology/layout
-параметрами: перестройка geometry/pool выполняется только на commit. Size, opacity,
-lifetime, motion, colors и field response обновляют uniforms без пересоздания geometry.
+`count`, presentation, форма, quality, `window_chunks` и `particles_per_chunk` являются
+topology/layout параметрами: перестройка geometry/pool выполняется только на commit.
+Size, opacity, lifetime, motion, indicator share/threshold, colors и field response
+обновляют uniforms без пересоздания geometry.
 
 Окно ограничено нечётным `window_chunks` вокруг `Hero` или `Camera` и делится на
 логические клетки базового `WorldField`. При переходе границы клетки совпадающая часть
@@ -119,21 +138,23 @@ lifetime, motion, colors и field response обновляют uniforms без п
 но не обрезается текущим data-window `WorldField.ch_size`: за пределами height texture
 частицы продолжают читать procedural wind, а surface response просто отсутствует.
 
-Каждая частица получает `lifetime_min..max`, распределённую фазу `spawn_spread` и
-реально перемещается по sampled flow на `motion_scale` в течение своей жизни. Рождение,
-исчезновение и границы окна используют плавные fade. Density управляет вероятностью
-видимости, strength — яркостью/направлением, а `size`, `size_variation`, `opacity`,
-`streak_length` и цвета остаются художественными параметрами. Частицы не создают
-отдельный bloom pass и не включают второй post-processing pipeline.
+В `Tracers` каждая частица получает `lifetime_min..max`, распределённую фазу
+`spawn_spread` и реально перемещается по sampled flow на `motion_scale`. В Density и
+Hybrid lifecycle сохраняется в config, но не действует: точки остаются в quantized
+world-space Y-cells, а движущаяся density проявляет/гасит их. `indicator_share` — только
+максимальная доля кандидатов; фактическое число решает GPU hash без readback.
 
-`Chunks / Wind` и Quick `CHK / Wind` являются проекциями того же config. Их `D` рисует
+`Chunks / Wind` и Quick `CHK / Wind` являются проекциями того же config через общий
+`ChunkLayerControl`. Их `D` рисует
 полное planned `Active Window` одним `LineSegments` draw call и не увеличивает particle
-pool. Grid topology кешируется; World Scroll и anchor двигают transform без кадровой
-пересборки vertex buffers.
+pool. Локальная Chunks-проекция также показывает presentation и Hybrid indicator limits,
+а Quick WND использует точные canonical target links. Grid topology кешируется; World
+Scroll и anchor двигают transform без кадровой пересборки vertex buffers.
 
-Видимые fragments штрихов записывают scene depth после собственного alpha-discard.
-Благодаря этому существующий `CloudScreenPass` марширует только облако перед частицей:
-частицы над облаками не теряются, а отдельный color+depth RT для World Wind не нужен.
+Depth-proxy повторяет тот же alpha-discard и записывает scene depth только для реально
+видимых fragments. Благодаря этому существующий `CloudScreenPass` марширует только
+облако перед частицей: частицы над облаками не теряются, а отдельный color+depth RT для
+World Wind не нужен.
 
 ## World debug и Debug Map
 
@@ -146,7 +167,9 @@ pool. Grid topology кешируется; World Scroll и anchor двигают 
   `map_grid_xz`; увеличение вертикальных слоёв сцены не увеличивает цену карты.
 - Источники `base`, `volume`, `resolved`, `difference` используют общие цвета из
   `WorldWindGuiMeta`; renderer и легенда не дублируют HEX-значения.
-- Срезы `Ground`, `Hero`, `Cloud`, `Custom` показывают реальные высоты sampling-а.
+- Срезы `Ground`, `Hero`, `Cloud`, `Custom` показывают реальные высоты sampling-а;
+  Cloud использует общий `resolveCloudFieldVerticalBounds`, а не приблизительную
+  `altitude + height * 0.5` формулу.
 - Provider `world-wind` публикует независимые CPU-каналы существующему
   `DebugMapDock`: `Wind Density`, `Wind Vectors` и resolved consumer maps
   `Surface / Grass / Cloud / Trees`. Dock решает, показать их отдельными
@@ -176,14 +199,19 @@ pool. Grid topology кешируется; World Scroll и anchor двигают 
 ## Grass adapter
 
 - `Grass / Grass Wind` владеет только художественным adapter-config: Local direction,
-  physical speed, phase scale, bend gain, noise bias, wave scale и smoothing time.
+  physical speed, phase scale, bend gain, variation, wave scale и smoothing time.
 - `World` берёт направление и physical speed из resolved World Wind, но силу изгиба
   продолжает задавать `bend_gain`; legacy Environment strength больше не является
   скрытым множителем World-режима.
 - Направление, скорость, bend и wave scale сглаживаются, а shader-фаза интегрируется.
   Правка скорости поэтому не перескакивает на другое место волны и не вызывает мигание.
+- Shader-domain травы жёстко привязан к canonical roots. Старые `flowMul` и
+  `noise_bias` читаются только для миграции; первый удаляется, второй переводится в
+  bounded `variation`.
 - `Ambient Pulse (Legacy)` использует собственное время и не изображает контакт ветра.
   `Wind Glow` читает симметричную выборку стабильной wind phase.
+- `Interaction / Pressure Pulse` не является World Wind consumer: он читает уже
+  существующую trail pressure-map и не запускает particle sampling или новую карту.
 - Header-ссылки связывают Grass Wind и Surface Legacy Wind с соответствующими
   Ground-consumers; CloudField и Hero Spirit связаны со Sky/Character consumers.
 
@@ -212,9 +240,10 @@ pool. Grid topology кешируется; World Scroll и anchor двигают 
   возвращают нулевой вектор, particle/debug renderers скрыты. Ветка `Local` при этом
   может продолжить собственный legacy/local ветер.
 - `consumer.mode = Off` выключает только конкретную ветку и не меняет другие consumers.
-- `visualization.enabled = false` убирает particle draw call и не обновляет его
+- `visualization.enabled = false` убирает оба particle draw call и не обновляет их
   layout/uniforms. `visualization.mode` остаётся только ключом миграции старых save;
-  в schema v4 нормализуется в `particles`.
+  в schema v5 нормализуется в `particles`. Новое `visualization.presentation` мигрирует
+  старые saves в `tracers`, поэтому прежний вид не переключается сам.
 - `debug.enabled = false` исключает сценовый CPU grid; выключенные
   все выключенные `map_*_enabled` независимо исключают sampling своих карт.
 - Выключенный runtime не должен создавать массивы, пересобирать geometry, обходить

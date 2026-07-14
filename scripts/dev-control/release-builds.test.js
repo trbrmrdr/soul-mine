@@ -78,6 +78,22 @@ test("build controller не запускает второй job параллел
     assert.throws(() => controller.run("sun-fly"), (error) => error.statusCode === 409);
     children[0].stdout.end("готово\n");
     children[0].stderr.end();
-    children[0].emit("exit", 0, null);
+    children[0].emit("close", 0, null);
     assert.equal(controller.createState().actions.find((action) => action.id === "launcher").status, "success");
+});
+
+test("release manifest отклоняет npm script вне белого списка", () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "soulmine-release-manifest-"));
+    const manifestPath = path.join(directory, "release-builds.json");
+    try {
+        const source = JSON.parse(fs.readFileSync(path.join(__dirname, "release-builds.json"), "utf8"));
+        source.actions[0].script = "deploy";
+        fs.writeFileSync(manifestPath, JSON.stringify(source));
+        assert.throws(
+            () => loadReleaseBuildManifest({ root: ROOT, manifestPath }),
+            /не входит в белый список/,
+        );
+    } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+    }
 });

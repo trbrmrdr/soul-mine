@@ -8,11 +8,18 @@ import {
 } from "./WorldWindConfig";
 
 const DEG_TO_RAD = Math.PI / 180;
+const RAD_TO_DEG = 180 / Math.PI;
 const EPSILON = 1e-8;
 
 export type WorldWindSampleContext = {
     /** Optional density sampled from WorldMesh/terrain at the same logical position. */
     surfaceDensity01?: number;
+    /** Signed world-unit distance above the sampled terrain surface. */
+    surfaceDistance?: number;
+    /** Cloud slab center in the same logical Y domain as `position`. */
+    cloudCenterY?: number;
+    /** Half of the real CloudScreenPass slab height. */
+    cloudHalfHeight?: number;
 };
 
 /**
@@ -146,6 +153,7 @@ export class WorldWindSystem {
     private readonly _consumerSample = createWorldWindSample();
     private readonly _consumerWorld = new Vector3();
     private readonly _side = new Vector3();
+    private readonly _sampleDirection = new Vector3(1, 0, 0);
 
     constructor(config?: unknown, legacySource?: unknown) {
         this.config = config == null
@@ -212,10 +220,81 @@ export class WorldWindSystem {
         if (!runtime.enabled || !this.config.enabled) return clearSample(out, runtime.frame);
 
         const config = this.config;
-        const baseLength = runtime.base.length();
+        const verticalProfiles = config.vertical_profiles;
+        let speedMultiplier = 1;
+        let directionOffsetDeg = 0;
+        let variationMultiplier = 1;
+        let verticalMultiplier = 1;
+        let densityMultiplier = 1;
+
+        if (verticalProfiles.enabled) {
+            const rawSurfaceDistance = context?.surfaceDistance;
+            const surfaceWeight = Number.isFinite(rawSurfaceDistance)
+                ? 1 - smoothstep(
+                    verticalProfiles.surface_full_height,
+                    verticalProfiles.surface_fade_height,
+                    Math.max(0, Number(rawSurfaceDistance)),
+                )
+                : 0;
+            const cloudCenterY = context?.cloudCenterY;
+            const cloudHalfHeight = context?.cloudHalfHeight;
+            const cloudOutsideDistance = Number.isFinite(cloudCenterY)
+                && Number.isFinite(cloudHalfHeight)
+                ? Math.max(
+                    0,
+                    Math.abs(position.y - Number(cloudCenterY))
+                        - Math.max(0, Number(cloudHalfHeight)),
+                )
+                : Number.POSITIVE_INFINITY;
+            const cloudRawWeight = Number.isFinite(cloudOutsideDistance)
+                ? 1 - smoothstep(
+                    0,
+                    verticalProfiles.cloud_fade_height,
+                    cloudOutsideDistance,
+                )
+                : 0;
+            const cloudWeight = cloudRawWeight * (1 - surfaceWeight);
+            const airWeight = Math.max(0, 1 - surfaceWeight - cloudWeight);
+            const surface = verticalProfiles.surface;
+            const air = verticalProfiles.air;
+            const cloud = verticalProfiles.cloud;
+
+            speedMultiplier = surface.speed_multiplier * surfaceWeight
+                + air.speed_multiplier * airWeight
+                + cloud.speed_multiplier * cloudWeight;
+            const directionOffsetX = Math.cos(surface.direction_offset_deg * DEG_TO_RAD) * surfaceWeight
+                + Math.cos(air.direction_offset_deg * DEG_TO_RAD) * airWeight
+                + Math.cos(cloud.direction_offset_deg * DEG_TO_RAD) * cloudWeight;
+            const directionOffsetY = Math.sin(surface.direction_offset_deg * DEG_TO_RAD) * surfaceWeight
+                + Math.sin(air.direction_offset_deg * DEG_TO_RAD) * airWeight
+                + Math.sin(cloud.direction_offset_deg * DEG_TO_RAD) * cloudWeight;
+            directionOffsetDeg = Math.atan2(directionOffsetY, directionOffsetX) * RAD_TO_DEG;
+            variationMultiplier = surface.variation_multiplier * surfaceWeight
+                + air.variation_multiplier * airWeight
+                + cloud.variation_multiplier * cloudWeight;
+            verticalMultiplier = surface.vertical_multiplier * surfaceWeight
+                + air.vertical_multiplier * airWeight
+                + cloud.vertical_multiplier * cloudWeight;
+            densityMultiplier = surface.density_multiplier * surfaceWeight
+                + air.density_multiplier * airWeight
+                + cloud.density_multiplier * cloudWeight;
+        }
+
+        if (verticalProfiles.enabled) {
+            const directionRadians = (runtime.directionToDeg + directionOffsetDeg) * DEG_TO_RAD;
+            this._sampleDirection.set(Math.cos(directionRadians), 0, Math.sin(directionRadians));
+            out.base.set(
+                this._sampleDirection.x * config.base.speed * speedMultiplier,
+                config.base.vertical_speed * speedMultiplier * verticalMultiplier,
+                this._sampleDirection.z * config.base.speed * speedMultiplier,
+            );
+        } else {
+            this._sampleDirection.copy(runtime.direction);
+            out.base.copy(runtime.base);
+        }
+        const baseLength = out.base.length();
         out.frame = runtime.frame;
         out.enabled = true;
-        out.base.copy(runtime.base);
         out.gust.set(0, 0, 0);
         out.noise.set(0, 0, 0);
         out.density.set(0, 0, 0);
@@ -232,7 +311,7 @@ export class WorldWindSystem {
             const raw = fbm3(x, y, z, config.gust.seed, 2);
             out.gust01 = Math.pow(smoothstep(0.08, 0.92, raw), config.gust.sharpness);
             const signedStrength = (out.gust01 * 2 - 1) * config.gust.strength;
-            out.gust.copy(runtime.base).multiplyScalar(signedStrength);
+            out.gust.copy(out.base).multiplyScalar(signedStrength * variationMultiplier);
         }
 
         if (config.noise.enabled
@@ -249,15 +328,21 @@ export class WorldWindSystem {
             const lateral = fbm3(x + 17.13, y - 5.7, z + 3.2, config.noise.seed, octaves) * 2 - 1;
             const forward = fbm3(x - 11.8, y + 19.4, z - 7.1, config.noise.seed + 313, octaves) * 2 - 1;
             const vertical = fbm3(x + 4.9, y + 2.6, z + 23.7, config.noise.seed + 719, octaves) * 2 - 1;
-            const horizontalSpeed = Math.sqrt(runtime.base.x * runtime.base.x + runtime.base.z * runtime.base.z);
+            const horizontalSpeed = Math.sqrt(out.base.x * out.base.x + out.base.z * out.base.z);
 
-            this._side.set(-runtime.direction.z, 0, runtime.direction.x);
-            out.noise.copy(this._side).multiplyScalar(lateral * horizontalSpeed * config.noise.strength);
-            out.noise.addScaledVector(
-                runtime.direction,
-                forward * horizontalSpeed * config.noise.strength * 0.35,
+            this._side.set(-this._sampleDirection.z, 0, this._sampleDirection.x);
+            out.noise.copy(this._side).multiplyScalar(
+                lateral * horizontalSpeed * config.noise.strength * variationMultiplier,
             );
-            out.noise.y += vertical * baseLength * config.noise.vertical_strength;
+            out.noise.addScaledVector(
+                this._sampleDirection,
+                forward * horizontalSpeed * config.noise.strength * 0.35 * variationMultiplier,
+            );
+            out.noise.y += vertical
+                * baseLength
+                * config.noise.vertical_strength
+                * variationMultiplier
+                * verticalMultiplier;
             out.noise01 = clamp01((Math.abs(lateral) + Math.abs(forward) + Math.abs(vertical)) / 3);
         }
 
@@ -283,19 +368,32 @@ export class WorldWindSystem {
             if (config.density.external_mode !== "ignore"
                 && Number.isFinite(externalValue)) {
                 const externalDensity = clamp01(Number(externalValue));
+                const rawSurfaceDistance = context?.surfaceDistance;
+                const surfaceInfluence = Number.isFinite(rawSurfaceDistance)
+                    ? 1 - smoothstep(
+                        config.density.external_surface_full_height,
+                        config.density.external_surface_fade_height,
+                        Math.max(0, Number(rawSurfaceDistance)),
+                    )
+                    : 1;
+                const externalMix = config.density.external_mix * surfaceInfluence;
                 resolvedDensity = config.density.external_mode === "multiply"
-                    ? mix(proceduralDensity, proceduralDensity * externalDensity, config.density.external_mix)
-                    : mix(proceduralDensity, externalDensity, config.density.external_mix);
+                    ? mix(proceduralDensity, proceduralDensity * externalDensity, externalMix)
+                    : mix(proceduralDensity, externalDensity, externalMix);
             }
-            out.density01 = clamp01(resolvedDensity);
+            out.density01 = clamp01(resolvedDensity * densityMultiplier);
             const denseSpeed = config.density.floor
                 + (1 - config.density.floor) * out.density01;
-            const densityMultiplier = mix(1, denseSpeed, config.density.influence);
-            out.density.copy(out.final).multiplyScalar(densityMultiplier - 1);
+            const densitySpeedMultiplier = mix(1, denseSpeed, config.density.influence);
+            out.density.copy(out.final).multiplyScalar(densitySpeedMultiplier - 1);
             out.final.add(out.density);
         }
 
-        const referenceSpeed = runtime.referenceSpeed;
+        const referenceSpeed = verticalProfiles.enabled
+            ? runtime.referenceSpeed
+                * speedMultiplier
+                * Math.max(1, variationMultiplier, verticalMultiplier)
+            : runtime.referenceSpeed;
         out.strength01 = referenceSpeed > EPSILON
             ? clamp01(out.final.length() / referenceSpeed)
             : 0;

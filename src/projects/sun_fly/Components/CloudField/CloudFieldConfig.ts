@@ -25,6 +25,39 @@ export const CLOUD_FIELD_SCREEN_QUALITY_STEPS: Record<CloudFieldVolumeQuality, n
 export const CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX = 63;
 export const CLOUD_FIELD_SCREEN_WINDOW_MAX = 127;
 
+export type CloudFieldVerticalBounds = {
+    bottom: number;
+    top: number;
+    center: number;
+    halfHeight: number;
+};
+
+/**
+ * Единый world-space контракт вертикального cloud slab для render/debug/consumers.
+ * Функция не читает runtime-состояние и пишет результат в переданный стабильный bag.
+ */
+export function resolveCloudFieldVerticalBounds(
+    config: Pick<CloudFieldConfig, "altitude" | "height" | "screen_ground_clearance">,
+    worldOriginY: number,
+    terrainAmplitude: number,
+    out: CloudFieldVerticalBounds,
+) {
+    const height = Math.max(0, Number(config.height) || 0);
+    const halfHeight = height * 0.5;
+    const requestedBottom = worldOriginY + (Number(config.altitude) || 0) - halfHeight;
+    const clearance = Math.max(0, Number(config.screen_ground_clearance) || 0);
+    const terrainTop = worldOriginY + Math.abs(Number(terrainAmplitude) || 0);
+    const bottom = clearance > 0
+        ? Math.max(requestedBottom, terrainTop + clearance)
+        : requestedBottom;
+
+    out.bottom = bottom;
+    out.top = bottom + height;
+    out.center = bottom + halfHeight;
+    out.halfHeight = halfHeight;
+    return out;
+}
+
 export type CloudFieldConfig = {
     enabled: boolean;
     mesh_enabled: boolean;

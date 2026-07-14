@@ -13,6 +13,16 @@ export type GrassTrailApplicationConfig = {
     trail_only: boolean;
 };
 
+export type GrassInteractionPulseConfig = {
+    enabled: boolean;
+    color: string;
+    mix: number;
+    travel_time: number;
+    fade_time: number;
+    softness: number;
+    threshold: number;
+};
+
 export type GrassTrailInteractionMode = "legacy" | "actor";
 
 export type GrassTrailPreviewMode =
@@ -48,6 +58,7 @@ export type GrassTrailConfig = {
     close: number;
     speed_start: number;
     speed_end: number;
+    pulse: GrassInteractionPulseConfig;
     application: GrassTrailApplicationConfig;
     preview: GrassTrailPreviewConfig;
 };
@@ -70,6 +81,11 @@ export const GRASS_TRAIL_LIMITS = {
     turn: { min: 0.0, max: 3.0, step: 0.01 },
     close: { min: 0.0, max: 60.0, step: 0.1 },
     speed: { min: 0.0, max: 6.0, step: 0.01 },
+    pulseMix: { min: 0.0, max: 1.0, step: 0.001 },
+    pulseTravel: { min: 0.05, max: 4.0, step: 0.01 },
+    pulseFade: { min: 0.0, max: 6.0, step: 0.01 },
+    pulseSoftness: { min: 0.005, max: 0.5, step: 0.005 },
+    pulseThreshold: { min: 0.0, max: 1.0, step: 0.005 },
     applicationMix: { min: 0.0, max: 1.0, step: 0.001 },
     previewHeight: { min: 0.1, max: 10.0, step: 0.05 },
     previewOpacity: { min: 0.05, max: 1.0, step: 0.01 },
@@ -99,6 +115,15 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
     close: 3.5,
     speed_start: 0.2,
     speed_end: 1.2,
+    pulse: {
+        enabled: false,
+        color: "#c34bff",
+        mix: 0.85,
+        travel_time: 0.55,
+        fade_time: 0.85,
+        softness: 0.1,
+        threshold: 0.08,
+    },
     application: {
         mix_override_enabled: false,
         mix_override: 1.0,
@@ -150,6 +175,9 @@ export class GrassTrailConfigModel {
     static createDefaults(): GrassTrailConfig {
         return {
             ...GRASS_TRAIL_DEFAULTS,
+            pulse: {
+                ...GRASS_TRAIL_DEFAULTS.pulse,
+            },
             application: {
                 ...GRASS_TRAIL_DEFAULTS.application,
             },
@@ -162,6 +190,7 @@ export class GrassTrailConfigModel {
     static normalize(value: unknown, minChunkSize: number): GrassTrailConfig {
         const defaults = GrassTrailConfigModel.createDefaults();
         const raw = asRecord(value);
+        const pulseRaw = asRecord(raw.pulse);
         const applicationRaw = asRecord(raw.application);
         const previewRaw = asRecord(raw.preview);
         const mode = readInteractionMode(
@@ -196,6 +225,15 @@ export class GrassTrailConfigModel {
             close: clampNumber(raw.close, defaults.close, GRASS_TRAIL_LIMITS.close.min, GRASS_TRAIL_LIMITS.close.max),
             speed_start: clampNumber(raw.speed_start ?? raw.speedStart, defaults.speed_start, GRASS_TRAIL_LIMITS.speed.min, GRASS_TRAIL_LIMITS.speed.max),
             speed_end: clampNumber(raw.speed_end ?? raw.speedEnd, defaults.speed_end, GRASS_TRAIL_LIMITS.speed.min, GRASS_TRAIL_LIMITS.speed.max),
+            pulse: {
+                enabled: pulseRaw.enabled === true,
+                color: typeof pulseRaw.color === "string" ? pulseRaw.color : defaults.pulse.color,
+                mix: clampNumber(pulseRaw.mix, defaults.pulse.mix, GRASS_TRAIL_LIMITS.pulseMix.min, GRASS_TRAIL_LIMITS.pulseMix.max),
+                travel_time: clampNumber(pulseRaw.travel_time, defaults.pulse.travel_time, GRASS_TRAIL_LIMITS.pulseTravel.min, GRASS_TRAIL_LIMITS.pulseTravel.max),
+                fade_time: clampNumber(pulseRaw.fade_time, defaults.pulse.fade_time, GRASS_TRAIL_LIMITS.pulseFade.min, GRASS_TRAIL_LIMITS.pulseFade.max),
+                softness: clampNumber(pulseRaw.softness, defaults.pulse.softness, GRASS_TRAIL_LIMITS.pulseSoftness.min, GRASS_TRAIL_LIMITS.pulseSoftness.max),
+                threshold: clampNumber(pulseRaw.threshold, defaults.pulse.threshold, GRASS_TRAIL_LIMITS.pulseThreshold.min, GRASS_TRAIL_LIMITS.pulseThreshold.max),
+            },
             application: {
                 mix_override_enabled: applicationRaw.mix_override_enabled === true || raw.mixOverrideEnabled === true,
                 mix_override: clampNumber(applicationRaw.mix_override ?? raw.mixOverride, defaults.application.mix_override, GRASS_TRAIL_LIMITS.applicationMix.min, GRASS_TRAIL_LIMITS.applicationMix.max),

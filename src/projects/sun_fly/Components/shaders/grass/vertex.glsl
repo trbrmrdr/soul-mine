@@ -20,9 +20,10 @@ varying float frc;
 varying float vAnimationPulse;
 varying vec2 vWindGlow;
 varying float vInteractionStrength;
+varying float vInteractionPulse;
+varying float vLodVisibility;
 
 uniform vec4 uColor;
-uniform vec2 uFlowOffset;
 uniform vec2 uInteractionRootOffset;
 uniform float uGrassTileSize;
 uniform vec2 uInteractionWindowCenter;
@@ -36,10 +37,16 @@ uniform float uInteractionDebugMixEnabled;
 uniform float uInteractionDebugMix;
 uniform float uInteractionDebugTrailOnly;
 uniform float uInteractionWindowSize;
+uniform float uInteractionPulseEnabled;
+uniform float uInteractionPulseTravelTime;
+uniform float uInteractionPulseFadeTime;
+uniform float uInteractionPulseSoftness;
+uniform float uInteractionPulseThreshold;
 uniform float uCenterHalf;
 uniform float uMidHalf;
 uniform float uBorderBlend;
 uniform float uLodTransitionBlend;
+uniform sampler2D uLodTransitionCurveMap;
 uniform float uLodExperimental;
 uniform float uOrganicRootsEnabled;
 uniform float uGrassGroundMaskEnabled;
@@ -67,7 +74,7 @@ uniform float uWindGlowEcho;
 uniform float uWindGlowTipStart;
 
 uniform float uAmbientPulseTime;
-uniform float uWindNoiseBias;
+uniform float uWindVariation;
 uniform float uWindBendStrength;
 uniform float uWindWaveScale;
 uniform vec2 uWindDirection;
@@ -111,6 +118,12 @@ float interactionBendFromState(vec4 state, float closeTime) {
     return peak * interactionFadeFromAge(age, closeTime);
 }
 
+float windEnvelopeFromSample(float sampleValue) {
+    float gust01 = clamp(0.5 - sampleValue * 0.5, 0.0, 1.0);
+    float variableEnvelope = mix(0.2, 1.0, gust01);
+    return mix(1.0, variableEnvelope, clamp(uWindVariation, 0.0, 1.0));
+}
+
 float grassGroundHeightMask(float height) {
     if (uGrassGroundMaskEnabled < 0.5 || uGroundHeightMaskEnabled < 0.5) return 1.0;
     float heightMax = max(uGroundHeightMaskMin + 0.0001, uGroundHeightMaskMax);
@@ -127,6 +140,16 @@ float grassGroundHeightMask(float height) {
 }
 
 #ifdef CAMERA_TILE
+float sampleLodTransitionCurve(float value) {
+    return texture2D(uLodTransitionCurveMap, vec2(clamp(value, 0.0, 1.0), 0.5)).r;
+}
+
+float getLodTransitionK(float signedDepth, float blendWidth) {
+    if (signedDepth <= 0.0) return 0.0;
+    if (signedDepth >= blendWidth) return 1.0;
+    return sampleLodTransitionCurve(signedDepth / blendWidth);
+}
+
 float getLodRootVisibility(float band, float rootRadius) {
     float nearCount = max(0.0, uLodPerChunk.x);
     float midCount = max(0.0, uLodPerChunk.y);
@@ -150,24 +173,24 @@ float getLodRootVisibility(float band, float rootRadius) {
     }
 
     // Каждая сторона перехода использует только уже выделенный ей compact
-    // draw. Более плотная сторона оставляет общий редкий набор и плавно
-    // выращивает добавочные roots; hidden Near-pool для Far не создаётся.
+    // draw. Более плотная сторона оставляет общий редкий набор и проявляет
+    // добавочные roots через alpha coverage; hidden Near-pool для Far нет.
     if (band < 0.5) {
         if (nearCount > midCount) {
-            float k = smoothstep(0.0, blendWidth, uCenterHalf - rootRadius);
+            float k = getLodTransitionK(uCenterHalf - rootRadius, blendWidth);
             targetCount = mix(midCount, nearCount, k);
         }
     } else if (band < 1.5) {
         if (midCount > nearCount) {
-            float nearK = smoothstep(0.0, blendWidth, rootRadius - uCenterHalf);
+            float nearK = getLodTransitionK(rootRadius - uCenterHalf, blendWidth);
             targetCount = min(targetCount, mix(nearCount, midCount, nearK));
         }
         if (uLodExperimental > 0.5 && midCount > farCount && uMidHalf > uCenterHalf + 0.0001) {
-            float farK = smoothstep(0.0, blendWidth, uMidHalf - rootRadius);
+            float farK = getLodTransitionK(uMidHalf - rootRadius, blendWidth);
             targetCount = min(targetCount, mix(farCount, midCount, farK));
         }
     } else if (uLodExperimental > 0.5 && farCount > midCount && uMidHalf > uCenterHalf + 0.0001) {
-        float k = smoothstep(0.0, blendWidth, rootRadius - uMidHalf);
+        float k = getLodTransitionK(rootRadius - uMidHalf, blendWidth);
         targetCount = mix(midCount, farCount, k);
     }
 
@@ -240,7 +263,9 @@ void main() {
 
     // frc = 1.;
     vInteractionStrength = 0.0;
+    vInteractionPulse = 0.0;
     vWindGlow = vec2(0.0);
+    vLodVisibility = 1.0;
 
     float grassWindowSize = max(1.0, uGrassWindowSize);
 #ifdef CAMERA_TILE
@@ -255,15 +280,15 @@ void main() {
             vec2(max(0.25, uGrassTileSize) * 0.5)
         );
     vec2 rootOffset = tileLocalRoot + tileOffset;
-    vec2 tOffset = rootOffset + (uFlowOffset - uInteractionRootOffset);
+    vec2 tOffset = rootOffset;
 #else
     // Flow transport of grass roots (keeps count fixed and gives endless motion).
     vec2 regionCenter = regionRect.xy;
     vec2 regionHalfSize = max(regionRect.zw, vec2(0.0001));
     vec2 rootOffset = sm_path(offset.xz + uInteractionRootOffset - regionCenter, regionHalfSize) + regionCenter;
-    // Домен ветра/пульса не wrap-ается по регионам: при flowMul != 1 региональный
-    // wrap рвал фазу анимации ровно по границе центра и внешнего кольца.
-    vec2 tOffset = rootOffset + (uFlowOffset - uInteractionRootOffset);
+    // Ветер и цветовой pulse используют тот же field-space, что и roots.
+    // Отдельный parallax multiplier создавал скольжение рисунка при WORLD_SCROLL.
+    vec2 tOffset = rootOffset;
 #endif
     // Эта выборка уже нужна для посадки root на Terrain. Та же высота даёт
     // точную визуальную границу Ground Mask без дополнительного texture sample.
@@ -336,16 +361,17 @@ void main() {
         uWindPhase * 0.73 - dot(tOffset, windSide) / windWaveSize
     );
     float windSample = snoise(windUv);
-    float noise = uWindNoiseBias - windSample;
+    float windEnvelope = windEnvelopeFromSample(windSample);
 
     if(uWindGlowEnabled > 0.5) {
         // Симметричная выборка фазы не зависит от frame delta и не мигает,
         // пока resolved speed/direction плавно меняются на CPU.
         float echo = max(0.001, uWindGlowEcho);
         vec2 phaseEcho = vec2(echo, echo * 0.73);
-        float noisePast = uWindNoiseBias - snoise(windUv - phaseEcho);
-        float noiseNext = uWindNoiseBias - snoise(windUv + phaseEcho);
-        float bendVelocity = (noiseNext - noisePast) * 0.5 * abs(uWindBendStrength);
+        float envelopePast = windEnvelopeFromSample(snoise(windUv - phaseEcho));
+        float envelopeNext = windEnvelopeFromSample(snoise(windUv + phaseEcho));
+        float safeBendStrength = min(abs(uWindBendStrength), PI / 3.0);
+        float bendVelocity = (envelopeNext - envelopePast) * 0.5 * safeBendStrength;
         float glowSoftness = max(0.001, uWindGlowSoftness);
         float glowThreshold = max(0.0, uWindGlowThreshold);
         float tipMask = smoothstep(clamp(uWindGlowTipStart, 0.0, 0.98), 1.0, clamp(frc, 0.0, 1.0));
@@ -387,7 +413,7 @@ void main() {
         borderHeightK = 1.0;
     }
 #ifdef CAMERA_TILE
-    float lodRootScale = 1.0;
+    float lodRootVisibility = 1.0;
     if (uLodExperimental > 0.5 || uOrganicRootsEnabled > 0.5) {
         borderHeightK = 1.0;
         float rootLodBand = rootRadius < uCenterHalf
@@ -395,24 +421,29 @@ void main() {
             : (uLodExperimental > 0.5 && rootRadius >= uMidHalf) ? 2.0 : 1.0;
         float visibility = getLodRootVisibility(rootLodBand, rootRadius);
         // Общий редкий набор остаётся полного размера. Только добавочные
-        // roots по своему стабильному birth threshold плавно растут 0 -> 1.
+        // roots меняют alpha coverage по стабильному birth threshold.
         if (visibility <= 0.0001) {
-            lodRootScale = 0.0;
+            lodRootVisibility = 0.0;
         } else if (visibility >= 0.9999) {
-            lodRootScale = 1.0;
+            lodRootVisibility = 1.0;
         } else {
-            lodRootScale = smoothstep(rootRank - 0.06, rootRank + 0.06, visibility);
+            lodRootVisibility = smoothstep(rootRank - 0.06, rootRank + 0.06, visibility);
         }
+        vLodVisibility = lodRootVisibility;
     }
 #endif
     vec3 bladeLocal = vec3(position.x, (position.y + position.y * stretch) * borderHeightK, position.z);
     bladeLocal *= groundHeightMask;
 #ifdef CAMERA_TILE
-    bladeLocal *= lodRootScale * clamp(uGrassChunkFade, 0.0, 1.0);
+    // Внешний streamed edge по-прежнему растёт целиком. Внутренний LOD
+    // сохраняет размер общего prefix: только полностью скрытые extra roots
+    // схлопываются, а частичные проявляются через alpha coverage во fragment.
+    float lodGeometryVisible = step(0.0001, lodRootVisibility);
+    bladeLocal *= lodGeometryVisible * clamp(uGrassChunkFade, 0.0, 1.0);
 #endif
     vec3 restPosition = rotateVectorByQuaternion(bladeLocal, direction);
 
-    float angle = noise * uWindBendStrength * frc;
+    float angle = windEnvelope * min(abs(uWindBendStrength), PI / 3.0) * frc;
     vec3 windAxis = normalize(vec3(windDir.y, 0.0, -windDir.x));
     vec4 windQuat = normalize(vec4(windAxis * sin(angle / 2.0), cos(angle / 2.0)));
     vec3 windPosition = rotateVectorByQuaternion(restPosition, windQuat);
@@ -442,6 +473,34 @@ void main() {
         float interactionMixCenter = interactionInside
             ? clamp(interactionBendFromState(interactionStateCenter, uInteractionCloseTime), 0.0, 1.0)
             : 0.0;
+
+        if(uInteractionPulseEnabled > 0.5) {
+            float pulsePeak = clamp(interactionStateCenter.z, 0.0, 1.0);
+            float pulseAge = max(0.0, interactionStateCenter.w);
+            float pulseThreshold = clamp(uInteractionPulseThreshold, 0.0, 0.98);
+            float pressureK = smoothstep(
+                pulseThreshold,
+                min(1.0, pulseThreshold + 0.12),
+                pulsePeak
+            );
+            float travelTime = max(0.01, uInteractionPulseTravelTime);
+            float travelK = clamp(pulseAge / travelTime, 0.0, 1.0);
+            float pulseFront = 1.0 - travelK;
+            float pulseSoftness = max(0.001, uInteractionPulseSoftness);
+            float verticalFill = smoothstep(
+                pulseFront - pulseSoftness,
+                pulseFront,
+                clamp(frc, 0.0, 1.0)
+            );
+            float pulseFade = uInteractionPulseFadeTime <= 0.0001
+                ? 1.0 - step(travelTime, pulseAge)
+                : 1.0 - smoothstep(
+                    travelTime,
+                    travelTime + uInteractionPulseFadeTime,
+                    pulseAge
+                );
+            vInteractionPulse = verticalFill * pulseFade * pressureK;
+        }
         float tailSampleBlend = smoothstep(0.015, 0.08, interactionMixLinear);
         float interactionMixK = mix(interactionMixCenter, interactionMixLinear, tailSampleBlend);
 

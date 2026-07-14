@@ -4,6 +4,7 @@ import {
     CorridorMotionInput,
     CorridorMotionSettings,
     CorridorRuntimeState,
+    CorridorSample,
     CorridorSampler,
     damp,
     wrapDistance,
@@ -23,10 +24,23 @@ export type CorridorMotionRebaseOptions = {
     macroHoldTime?: number;
 };
 
+export type CorridorMotionWorldRebaseOptions = CorridorMotionRebaseOptions & {
+    /** Проецировать фактическую world position на right/up нового route frame. */
+    preserveWorldPosition?: boolean;
+    /** Проецировать world velocity на tangent/right/up нового route frame. */
+    preserveWorldVelocity?: boolean;
+    /** Ограничить восстановленные u/v текущими радиусами нового corridor. */
+    clampLocalOffset?: boolean;
+};
+
 export class CorridorMotionController {
     readonly state = new CorridorRuntimeState();
 
     private readonly _previousPosition = new THREE.Vector3();
+    private readonly _rebasePosition = new THREE.Vector3();
+    private readonly _rebaseVelocity = new THREE.Vector3();
+    private readonly _rebaseOffset = new THREE.Vector3();
+    private readonly _rebaseSample = new CorridorSample();
     private readonly _settings: CorridorMotionSettings;
 
     constructor(settings: CorridorMotionSettings) {
@@ -137,6 +151,60 @@ export class CorridorMotionController {
                 macroHoldTime: finiteOr(patch.macroHoldTime, current.macroHoldTime),
             },
         );
+    }
+
+    /**
+     * Переносит фактические world position/velocity в frame нового sampler.
+     * В отличие от старого rebase локальные скорости не обнуляются при смене
+     * маршрута, поэтому герой продолжает движение без бокового рывка.
+     */
+    rebasePreservingWorldState(
+        sampler: CorridorSampler,
+        options: CorridorMotionWorldRebaseOptions = {},
+    ) {
+        const current = this.state;
+        const distance = finiteOr(options.distance, 0);
+        const preservePosition = options.preserveWorldPosition !== false;
+        const preserveVelocity = options.preserveWorldVelocity !== false;
+        this._rebasePosition.copy(current.position);
+        this._rebaseVelocity.copy(current.velocity);
+        sampler.sample(distance, this._rebaseSample);
+
+        this._rebaseOffset.copy(this._rebasePosition).sub(this._rebaseSample.position);
+        let u = finiteOr(options.u, preservePosition
+            ? this._rebaseOffset.dot(this._rebaseSample.right)
+            : current.u);
+        let v = finiteOr(options.v, preservePosition
+            ? this._rebaseOffset.dot(this._rebaseSample.up)
+            : current.v);
+        if (options.clampLocalOffset === true) {
+            u = THREE.MathUtils.clamp(u, -this._rebaseSample.radiusU, this._rebaseSample.radiusU);
+            v = THREE.MathUtils.clamp(v, -this._rebaseSample.radiusV, this._rebaseSample.radiusV);
+        }
+
+        const hasWorldVelocity = preserveVelocity && this._rebaseVelocity.lengthSq() > 0.000001;
+        const projectedSpeed = this._rebaseVelocity.dot(this._rebaseSample.tangent);
+        const speed = finiteOr(options.speed, hasWorldVelocity && projectedSpeed > 0.001
+            ? projectedSpeed
+            : current.speed);
+        const uVelocity = finiteOr(options.uVelocity, hasWorldVelocity
+            ? this._rebaseVelocity.dot(this._rebaseSample.right)
+            : current.uVelocity);
+        const vVelocity = finiteOr(options.vVelocity, hasWorldVelocity
+            ? this._rebaseVelocity.dot(this._rebaseSample.up)
+            : current.vVelocity);
+
+        return this.rebase(sampler, speed, uVelocity, vVelocity, {
+            distance,
+            speed,
+            u,
+            v,
+            uVelocity,
+            vVelocity,
+            macroSteerU: finiteOr(options.macroSteerU, current.macroSteerU),
+            macroSteerV: finiteOr(options.macroSteerV, current.macroSteerV),
+            macroHoldTime: finiteOr(options.macroHoldTime, current.macroHoldTime),
+        });
     }
 
     applyCaptureAssist(delta: number, response: number, strength: number, sampler: CorridorSampler) {

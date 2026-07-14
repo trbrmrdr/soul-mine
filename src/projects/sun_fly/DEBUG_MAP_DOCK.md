@@ -6,12 +6,13 @@ absolute-overlay, второй WebGL context или отдельный цикл 
 
 ## Реестр карт
 
-Dock содержит четырнадцать самостоятельных карт со стабильными id и owner metadata:
+Dock содержит пятнадцать самостоятельных карт со стабильными id и owner metadata:
 
 - `World / Morph`;
 - `Ground Height`;
 - `Surface Object Records`;
 - `Grass Density`;
+- `Grass LOD Transition`;
 - `Tree Density`;
 - `Tree LOD Records`;
 - `World Wind Density`;
@@ -24,19 +25,31 @@ Dock содержит четырнадцать самостоятельных к
 - `Hero Camera`.
 
 Флаг карты хранится у фактического владельца. Dock не создаёт зеркальные debug-флаги:
-World/Ground/Grass/Camera используют существующий dock/component config, Surface Object
+World/Ground/Grass/Grass LOD/Camera используют существующий dock/component config, Surface Object
 Records — `MorphMesh.environment.scatter.map_debug_enabled`, Tree карты — отдельные
 `density_debug` и `lod_map_debug` в `WorldVisualLab.trees`, все Wind карты — локальные
 флаги `WorldWind.debug`, Cloud — `CloudField.state_field.debug_map_enabled`.
 
-2D map-флаг и 3D world-debug одного владельца независимы. В частности, Grass Density
-не включает Grass chunk trace, Tree LOD Records не включает Tree chunk trace, а
+2D map-флаг и 3D world-debug одного владельца независимы. В частности, Grass Density и
+Grass LOD Transition не включают Grass chunk trace, Tree LOD Records не включает Tree chunk trace, а
 Surface Object Records не включает Surface Object chunk trace. Обратной связи тоже
 нет: 3D trace не меняет содержимое соседней 2D-карты владельца.
 
 Если owner-флаг включён, но production-источник выключен или недоступен, карта не
 исчезает молча: tab блокируется с причиной, а Stack показывает placeholder. Выключенный
 owner-флаг означает выключенную карту, а не ошибку источника.
+
+## Добавление карты или provider
+
+1. Создать стабильные `id`, English primary name, owner metadata и тип `CPU / GPU`; сложное назначение объяснить по-русски в owner `GuiMeta`/`ⓘ`.
+2. Флаг видимости хранится в debug-config фактического owner и сохраняется его обычным path. Dock, Quick `DBG` и provider не создают mirror-флаг.
+3. Provider читает production sampler, texture, retained records или renderer state. Создавать вторую density/height map, второй physics source или readback только для красивого debug запрещено.
+4. Объявить availability отдельно от enabled. Если owner/source выключен или ещё не подключён, вернуть понятную причину; tab/Quick control остаётся disabled, а не исчезает.
+5. Зарегистрировать definition/provider в едином Dock и переиспользовать его viewport/update rate. Для GPU-карты использовать выданный viewport/scissor; отдельный WebGL context и цикл запрещены.
+6. Добавить в Quick `DBG` отдельную именованную кнопку `2D`/`GPU` и точный target ID canonical map input. Независимая 3D trace получает собственную кнопку `3D` и другой target; одна не включает другую.
+7. Если карта имеет независимо выключаемые цветовые каналы, использовать owner `DebugLegendItem.channel` и общие color tokens. Quick accent, Dock legend и renderer читают те же tokens.
+8. Сохранить disposer navigation target/provider registration и освободить его вместе с owner. После пересоздания GUI старая ссылка не должна закрывать Quick panel или обращаться к уничтоженному API.
+9. Проверить `Tabs / Stack / Overlay`, unavailable placeholder, 2D/3D независимость, точный `↗`, сохранение после reload и нулевой sampling/update cost при выключенной или невидимой карте.
 
 ## Layout
 
@@ -46,12 +59,16 @@ owner-флаг означает выключенную карту, а не ош�
   карта остаётся отдельной панелью с пояснением.
 - `Overlay` использует один квадратный viewport: все доступные CPU-карты накладываются,
   а максимум одна GPU-карта (`Cloud State` или `Hero Camera`) становится базой.
-- Tabs расположены компактной вертикальной owner-группой слева от viewport и всегда
-  перечисляют весь реестр. Выключенные/недоступные элементы disabled и
-  содержат причину в tooltip; скрывать их запрещено.
+- В `Tabs` компактная вертикальная owner-группа слева от viewport всегда перечисляет
+  весь реестр. Выключенные/недоступные элементы disabled и содержат причину в tooltip.
+- В `Overlay` над viewport находится одна компактная горизонтальная строка только для
+  карт с включённым owner-флагом. Включённая, но временно недоступная карта остаётся
+  disabled с причиной; выключенные owner-карты скрыты. При нехватке ширины строка
+  прокручивается горизонтально без переноса.
 - В Overlay каждая CPU-карта имеет собственную прозрачность. GPU viewport является
-  единственной непрозрачной базой; его opacity-slider намеренно disabled, пока shader
-  владельца не поддерживает корректное alpha-composite.
+  единственной непрозрачной базой; его opacity-slider скрыт, пока shader владельца не
+  поддерживает корректное alpha-composite. Прозрачность CPU-карты сохраняется по её id
+  в конфиге проекта и восстанавливается после повторного включения и reload.
 - `legend` больше не рисуется поверх карты. Названия карт и owner Info являются
   контрактом объяснения каналов.
 
@@ -62,6 +79,10 @@ owner-флаг означает выключенную карту, а не ош�
 - `World / Morph` читает CPU-копию height texture и показывает chunk/LOD и hero/camera.
 - `Ground Height`, `Grass Density` и `Tree Density` читают production samplers. Они не
   создают debug-only texture или вторую density map.
+- `Grass LOD Transition` читает фактические retained tile, их Near/Mid/Far band,
+  production LOD MotionCurve и внешний stream-fade. Цвет обозначает band, яркость —
+  долю проявленных roots, прозрачность — готовность streamed edge. Карта не создаёт
+  дополнительную геометрию и доступна только при активном Grass Camera Tile renderer.
 - `Surface Object Records` обходит существующие retained chunk records и их реальные
   generation points без второго sampler или второй карты материала.
 - `Tree LOD Records` показывает фактические Near/Mid/Far/Preload records и candidates

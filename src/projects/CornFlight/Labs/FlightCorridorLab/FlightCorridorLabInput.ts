@@ -3,6 +3,7 @@ import AppInputRouter, {
     type AppInputSnapshot,
     type AppInputSourceHandle,
 } from "../../../../base/input/AppInputRouter";
+import inputExclusionRegistry from "../../../../base/input/InputExclusionRegistry";
 import {
     CORN_FLIGHT_ACTION_PRIMARY,
     CORN_FLIGHT_ACTION_SECONDARY,
@@ -11,7 +12,7 @@ import {
 const CONTROL_CODES = new Set([
     "KeyW", "KeyA", "KeyS", "KeyD",
     "ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight",
-    "Space", "ControlLeft", "ControlRight", "KeyQ", "KeyX", "Enter",
+    "Space", "ControlLeft", "ControlRight", "KeyQ", "KeyE", "KeyX", "Enter",
 ]);
 
 const ANALOG_CODES = new Set([
@@ -32,12 +33,15 @@ export class FlightCorridorLabInput {
     private readonly _pointerAxes = new THREE.Vector2();
     private readonly _pointerStart = new THREE.Vector2();
     private readonly _keys = new Set<string>();
+    private readonly _ownedKeyDowns = new Set<string>();
+    private _router: AppInputRouter | null = null;
     private _routerSource: AppInputSourceHandle | null = null;
     private _aimStartRequested = false;
     private _aimCommitRequested = false;
     private _aimToggleRequested = false;
     private _launchRequested = false;
     private _quickLaunchRequested = false;
+    private _routeEditToggleRequested = false;
     private _mouseControlToggleRequested = false;
     private _blocked = false;
     private _aiming = false;
@@ -46,7 +50,10 @@ export class FlightCorridorLabInput {
     private _analogSource: AnalogSource | null = null;
     private _sourceReleaseAt = -Infinity;
     private _lastPrimaryPressId = 0;
+    private _lastPrimaryReleaseId = 0;
     private _lastSecondaryPressId = 0;
+    private _acceptedPrimaryHold = false;
+    private _awaitingPrimaryNeutral = false;
 
     constructor(private readonly _root: HTMLElement) {
         this._root.addEventListener("keydown", this._onKeyDown);
@@ -64,11 +71,13 @@ export class FlightCorridorLabInput {
 
     connect(router: AppInputRouter) {
         if (this._routerSource) return;
+        this._router = router;
         this._routerSource = router.registerSource("corn-flight-corridor-desktop", {
             priority: 10,
             releaseGraceMs: SOURCE_RELEASE_GRACE_MS,
         });
         this._routerSource.setActive(!this._blocked);
+        this._discardPendingActionEdges(router.snapshot);
     }
 
     focus() {
@@ -78,8 +87,14 @@ export class FlightCorridorLabInput {
     setBlocked(blocked: boolean) {
         if (this._blocked === blocked) return;
         this._blocked = blocked;
-        this._routerSource?.setActive(!blocked);
-        if (blocked) this.reset();
+        if (blocked) {
+            this.reset();
+            this._routerSource?.setActive(false);
+            this._discardPendingActionEdges(this._router?.snapshot);
+            return;
+        }
+        this._routerSource?.setActive(true);
+        this._discardPendingActionEdges(this._router?.snapshot);
     }
 
     setAiming(aiming: boolean) {
@@ -108,11 +123,12 @@ export class FlightCorridorLabInput {
         if (this._blocked) {
             this.axes.set(0, 0);
             this.throttle = 0;
+            this._discardPendingActionEdges(snapshot);
             return this.axes;
         }
         this.axes.set(snapshot.moveX, snapshot.moveZ);
         this.throttle = 0;
-        this._consumeTouchActions(snapshot);
+        this._consumeRouterActions(snapshot);
         return this.axes;
     }
 
@@ -157,6 +173,12 @@ export class FlightCorridorLabInput {
         return requested;
     }
 
+    consumeRouteEditToggle() {
+        const requested = this._routeEditToggleRequested;
+        this._routeEditToggleRequested = false;
+        return requested;
+    }
+
     consumeMouseControlToggle() {
         const requested = this._mouseControlToggleRequested;
         this._mouseControlToggleRequested = false;
@@ -164,14 +186,20 @@ export class FlightCorridorLabInput {
     }
 
     requestAimToggle() {
+        this._aimToggleRequested = true;
         if (this._aiming) this._requestAimCommit();
         else this._requestAimStart();
     }
 
     requestLaunch() { this._requestAimCommit(); }
 
+    requestRouteEditToggle() {
+        this._routeEditToggleRequested = true;
+    }
+
     reset() {
         this._keys.clear();
+        this._ownedKeyDowns.clear();
         this.axes.set(0, 0);
         this._pointerAxes.set(0, 0);
         this._releasePointerCapture();
@@ -185,8 +213,11 @@ export class FlightCorridorLabInput {
         this._aimToggleRequested = false;
         this._launchRequested = false;
         this._quickLaunchRequested = false;
+        this._routeEditToggleRequested = false;
         this._mouseControlToggleRequested = false;
+        this._acceptedPrimaryHold = false;
         this._routerSource?.reset();
+        this._discardPendingActionEdges(this._router?.snapshot);
     }
 
     dispose() {
@@ -202,19 +233,46 @@ export class FlightCorridorLabInput {
         this.reset();
         this._routerSource?.dispose();
         this._routerSource = null;
+        this._router = null;
     }
 
-    private _consumeTouchActions(snapshot: Readonly<AppInputSnapshot>) {
-        const primaryPressId = snapshot.getAction(CORN_FLIGHT_ACTION_PRIMARY).pressId;
-        if (primaryPressId !== this._lastPrimaryPressId) {
-            if (primaryPressId > this._lastPrimaryPressId) this._requestQuickAimCommit();
-            this._lastPrimaryPressId = primaryPressId;
+    private _consumeRouterActions(snapshot: Readonly<AppInputSnapshot>) {
+        const primary = snapshot.getAction(CORN_FLIGHT_ACTION_PRIMARY);
+        if (this._awaitingPrimaryNeutral) {
+            this._lastPrimaryPressId = primary.pressId;
+            this._lastPrimaryReleaseId = primary.releaseId;
+            this._acceptedPrimaryHold = false;
+            if (!primary.held) this._awaitingPrimaryNeutral = false;
+        } else {
+            const pressed = primary.pressId > this._lastPrimaryPressId;
+            const released = primary.releaseId > this._lastPrimaryReleaseId;
+            this._lastPrimaryPressId = primary.pressId;
+            this._lastPrimaryReleaseId = primary.releaseId;
+            if (pressed) {
+                this._acceptedPrimaryHold = true;
+                this._requestAimStart();
+            }
+            if (released && this._acceptedPrimaryHold) {
+                this._acceptedPrimaryHold = false;
+                this._requestAimCommit();
+            }
         }
+
         const secondaryPressId = snapshot.getAction(CORN_FLIGHT_ACTION_SECONDARY).pressId;
         if (secondaryPressId !== this._lastSecondaryPressId) {
-            if (secondaryPressId > this._lastSecondaryPressId) this.requestAimToggle();
+            if (secondaryPressId > this._lastSecondaryPressId) this.requestRouteEditToggle();
             this._lastSecondaryPressId = secondaryPressId;
         }
+    }
+
+    private _discardPendingActionEdges(snapshot: Readonly<AppInputSnapshot> | null | undefined) {
+        if (!snapshot) return;
+        const primary = snapshot.getAction(CORN_FLIGHT_ACTION_PRIMARY);
+        this._lastPrimaryPressId = primary.pressId;
+        this._lastPrimaryReleaseId = primary.releaseId;
+        this._lastSecondaryPressId = snapshot.getAction(CORN_FLIGHT_ACTION_SECONDARY).pressId;
+        this._acceptedPrimaryHold = false;
+        this._awaitingPrimaryNeutral = primary.held;
     }
 
     private _has(primary: string, alternate: string) {
@@ -277,7 +335,6 @@ export class FlightCorridorLabInput {
 
     private _requestAimStart() {
         this._aimStartRequested = true;
-        this._aimToggleRequested = true;
     }
 
     private _requestAimCommit() {
@@ -307,6 +364,14 @@ export class FlightCorridorLabInput {
         this._syncSourceMove();
     }
 
+    private _isExcludedEvent(event: Event) {
+        if (inputExclusionRegistry.containsEvent(event)) return true;
+        const target = event.target instanceof Element ? event.target : null;
+        return Boolean(target?.closest(
+            '.tp-dfwv, .corn-flight-corridor-help, button, input, textarea, select, [contenteditable="true"]',
+        ));
+    }
+
     private readonly _focusRoot = () => {
         this._root.focus({ preventScroll: true });
     };
@@ -318,10 +383,7 @@ export class FlightCorridorLabInput {
     private readonly _onPointerDown = (event: PointerEvent) => {
         if (event.pointerType !== "mouse" || this._blocked || !event.isPrimary || this._pointerId !== null) return;
         if (event.button !== 0) return;
-        const target = event.target instanceof Element ? event.target : null;
-        if (target?.closest(
-            '.tp-dfwv, .corn-flight-corridor-help, .soulmine-game-hud, button, input, textarea, select, [contenteditable="true"]',
-        )) return;
+        if (this._isExcludedEvent(event)) return;
         this._focusRoot();
         if (!this.mouseControlEnabled) return;
         this._pointerId = event.pointerId;
@@ -345,15 +407,20 @@ export class FlightCorridorLabInput {
     };
 
     private readonly _onKeyDown = (event: KeyboardEvent) => {
-        const target = event.target as HTMLElement | null;
-        if (target?.matches("input, textarea, select") || target?.isContentEditable || this._blocked) return;
         if (!CONTROL_CODES.has(event.code)) return;
+        if (this._blocked || this._isExcludedEvent(event)) return;
+        if (event.repeat && !this._ownedKeyDowns.has(event.code)) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         if (event.repeat) return;
+        this._ownedKeyDowns.add(event.code);
         if (event.code === "KeyQ") {
             this._qHeld = true;
-            this._requestAimStart();
+            this._routerSource?.setActionHeld(CORN_FLIGHT_ACTION_PRIMARY, true);
+            return;
+        }
+        if (event.code === "KeyE") {
+            this._routerSource?.pulseAction(CORN_FLIGHT_ACTION_SECONDARY);
             return;
         }
         if (event.code === "KeyX") {
@@ -372,12 +439,14 @@ export class FlightCorridorLabInput {
 
     private readonly _onKeyUp = (event: KeyboardEvent) => {
         if (!CONTROL_CODES.has(event.code)) return;
+        if (!this._ownedKeyDowns.has(event.code)) return;
+        this._ownedKeyDowns.delete(event.code);
         event.preventDefault();
         event.stopImmediatePropagation();
         if (event.code === "KeyQ") {
             if (this._qHeld) {
                 this._qHeld = false;
-                this._requestAimCommit();
+                this._routerSource?.setActionHeld(CORN_FLIGHT_ACTION_PRIMARY, false, 0);
             }
             return;
         }

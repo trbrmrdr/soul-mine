@@ -1,4 +1,4 @@
-export const WORLD_WIND_SCHEMA_VERSION = 4 as const;
+export const WORLD_WIND_SCHEMA_VERSION = 5 as const;
 
 export const WORLD_WIND_CONSUMER_IDS = [
     "cloud",
@@ -15,6 +15,7 @@ export type WorldWindDensityExternalMode = "ignore" | "blend" | "multiply";
 export type WorldWindVisualizationMode = "particles" | "vectors" | "both";
 export type WorldWindVisualizationQuality = "low" | "balanced" | "high" | "custom";
 export type WorldWindParticleShape = "points" | "triangles" | "streaks";
+export type WorldWindParticlePresentation = "tracers" | "density" | "hybrid";
 export type WorldWindParticleAnchor = "hero" | "camera";
 export type WorldWindDebugSource = "base" | "volume" | "resolved" | "difference";
 export type WorldWindDebugSlice = "ground" | "hero" | "cloud" | "custom";
@@ -27,6 +28,14 @@ export type WorldWindConsumerConfig = {
     noise_response: number;
     density_response: number;
     vertical_response: number;
+};
+
+export type WorldWindVerticalProfileConfig = {
+    speed_multiplier: number;
+    direction_offset_deg: number;
+    variation_multiplier: number;
+    vertical_multiplier: number;
+    density_multiplier: number;
 };
 
 export type WorldWindConfig = {
@@ -73,12 +82,30 @@ export type WorldWindConfig = {
         floor: number;
         external_mode: WorldWindDensityExternalMode;
         external_mix: number;
+        /** Surface-map influence stays full up to this signed height above terrain. */
+        external_surface_full_height: number;
+        /** Surface-map influence fades to zero at this signed height above terrain. */
+        external_surface_fade_height: number;
+    };
+    vertical_profiles: {
+        enabled: boolean;
+        /** Surface profile is fully active up to this height above terrain. */
+        surface_full_height: number;
+        /** Surface profile fades into free Air at this height above terrain. */
+        surface_fade_height: number;
+        /** Soft distance outside the real cloud slab used for Cloud/Air blending. */
+        cloud_fade_height: number;
+        surface: WorldWindVerticalProfileConfig;
+        air: WorldWindVerticalProfileConfig;
+        cloud: WorldWindVerticalProfileConfig;
     };
     consumers: Record<WorldWindConsumerId, WorldWindConsumerConfig>;
     visualization: {
         enabled: boolean;
         /** Legacy display selector kept for save compatibility. New GUI owns vectors through Debug D. */
         mode: WorldWindVisualizationMode;
+        /** Moving legacy tracers, static density probes, or probes plus sparse flow indicators. */
+        presentation: WorldWindParticlePresentation;
         shape: WorldWindParticleShape;
         quality: WorldWindVisualizationQuality;
         /** Hard total pool cap. Quality presets may provide a lower fixed cap. */
@@ -103,6 +130,10 @@ export type WorldWindConfig = {
         max_height: number;
         density_response: number;
         speed_response: number;
+        /** Maximum candidate share eligible for Hybrid direction indicators. */
+        indicator_share: number;
+        /** Density/strength importance threshold for Hybrid direction indicators. */
+        indicator_threshold: number;
         color_low: string;
         color_high: string;
     };
@@ -220,6 +251,15 @@ const visualizationQuality = (
         : fallback;
 };
 
+const particlePresentation = (
+    value: unknown,
+    fallback: WorldWindParticlePresentation,
+): WorldWindParticlePresentation => {
+    return value === "tracers" || value === "density" || value === "hybrid"
+        ? value
+        : fallback;
+};
+
 const particleShape = (
     value: unknown,
     fallback: WorldWindParticleShape,
@@ -257,6 +297,18 @@ function createConsumerDefaults(mode: WorldWindConsumerMode = "world"): WorldWin
         noise_response: 1,
         density_response: 1,
         vertical_response: 1,
+    };
+}
+
+function createVerticalProfileDefaults(
+    values: Partial<WorldWindVerticalProfileConfig> = {},
+): WorldWindVerticalProfileConfig {
+    return {
+        speed_multiplier: values.speed_multiplier ?? 1,
+        direction_offset_deg: values.direction_offset_deg ?? 0,
+        variation_multiplier: values.variation_multiplier ?? 1,
+        vertical_multiplier: values.vertical_multiplier ?? 1,
+        density_multiplier: values.density_multiplier ?? 1,
     };
 }
 
@@ -304,6 +356,29 @@ function createRawDefaults(): WorldWindConfig {
             // Without it sampleWorld keeps the procedural volume unchanged.
             external_mode: "blend",
             external_mix: 0.45,
+            external_surface_full_height: 0.4,
+            external_surface_fade_height: 4,
+        },
+        vertical_profiles: {
+            // Opt-in so schema migration cannot alter existing consumer motion.
+            enabled: false,
+            surface_full_height: 0.4,
+            surface_fade_height: 4,
+            cloud_fade_height: 5,
+            surface: createVerticalProfileDefaults({
+                speed_multiplier: 0.65,
+                variation_multiplier: 1.25,
+                vertical_multiplier: 0.35,
+                density_multiplier: 0.85,
+            }),
+            air: createVerticalProfileDefaults(),
+            cloud: createVerticalProfileDefaults({
+                speed_multiplier: 1.15,
+                direction_offset_deg: 12,
+                variation_multiplier: 0.75,
+                vertical_multiplier: 0.5,
+                density_multiplier: 1.15,
+            }),
         },
         consumers: {
             cloud: createConsumerDefaults(),
@@ -316,6 +391,7 @@ function createRawDefaults(): WorldWindConfig {
         visualization: {
             enabled: true,
             mode: "particles",
+            presentation: "tracers",
             shape: "points",
             quality: "balanced",
             count: 4096,
@@ -337,6 +413,8 @@ function createRawDefaults(): WorldWindConfig {
             max_height: 3,
             density_response: 1,
             speed_response: 1,
+            indicator_share: 0.12,
+            indicator_threshold: 0.62,
             color_low: "#63c9ff",
             color_high: "#fff0a6",
         },
@@ -414,6 +492,38 @@ function normalizeParticleConsumer(
     return consumer;
 }
 
+function normalizeVerticalProfile(
+    value: unknown,
+    fallback: WorldWindVerticalProfileConfig,
+): WorldWindVerticalProfileConfig {
+    const source = asRecord(value);
+    return {
+        speed_multiplier: clamp(source.speed_multiplier, fallback.speed_multiplier, 0, 4),
+        direction_offset_deg: normalizeDegrees(
+            source.direction_offset_deg,
+            fallback.direction_offset_deg,
+        ),
+        variation_multiplier: clamp(
+            source.variation_multiplier,
+            fallback.variation_multiplier,
+            0,
+            4,
+        ),
+        vertical_multiplier: clamp(
+            source.vertical_multiplier,
+            fallback.vertical_multiplier,
+            0,
+            4,
+        ),
+        density_multiplier: clamp(
+            source.density_multiplier,
+            fallback.density_multiplier,
+            0,
+            4,
+        ),
+    };
+}
+
 /**
  * Нормализует и новый config, и старый MorphMesh `environment.wind`.
  * Второй аргумент позволяет прочитать legacy-владелец только при отсутствии
@@ -429,6 +539,7 @@ export function normalizeWorldWindConfig(
     const gust = asRecord(source.gust);
     const noise = asRecord(source.noise);
     const density = asRecord(source.density);
+    const verticalProfiles = asRecord(source.vertical_profiles);
     const consumers = asRecord(source.consumers);
     const visualization = asRecord(source.visualization);
     const debug = asRecord(source.debug);
@@ -495,6 +606,36 @@ export function normalizeWorldWindConfig(
             300,
         ),
     );
+    const externalSurfaceFullHeight = clamp(
+        density.external_surface_full_height,
+        defaults.density.external_surface_full_height,
+        0,
+        100,
+    );
+    const externalSurfaceFadeHeight = Math.max(
+        externalSurfaceFullHeight + 0.001,
+        clamp(
+            density.external_surface_fade_height,
+            defaults.density.external_surface_fade_height,
+            0.001,
+            500,
+        ),
+    );
+    const surfaceFullHeight = clamp(
+        verticalProfiles.surface_full_height,
+        defaults.vertical_profiles.surface_full_height,
+        0,
+        100,
+    );
+    const surfaceFadeHeight = Math.max(
+        surfaceFullHeight + 0.001,
+        clamp(
+            verticalProfiles.surface_fade_height,
+            defaults.vertical_profiles.surface_fade_height,
+            0.001,
+            500,
+        ),
+    );
 
     return {
         schema_version: WORLD_WIND_SCHEMA_VERSION,
@@ -543,6 +684,31 @@ export function normalizeWorldWindConfig(
             floor: clamp(density.floor, defaults.density.floor, 0, 1),
             external_mode: densityExternalMode(density.external_mode, defaults.density.external_mode),
             external_mix: clamp(density.external_mix, defaults.density.external_mix, 0, 1),
+            external_surface_full_height: externalSurfaceFullHeight,
+            external_surface_fade_height: externalSurfaceFadeHeight,
+        },
+        vertical_profiles: {
+            enabled: bool(verticalProfiles.enabled, defaults.vertical_profiles.enabled),
+            surface_full_height: surfaceFullHeight,
+            surface_fade_height: surfaceFadeHeight,
+            cloud_fade_height: clamp(
+                verticalProfiles.cloud_fade_height,
+                defaults.vertical_profiles.cloud_fade_height,
+                0.01,
+                500,
+            ),
+            surface: normalizeVerticalProfile(
+                verticalProfiles.surface,
+                defaults.vertical_profiles.surface,
+            ),
+            air: normalizeVerticalProfile(
+                verticalProfiles.air,
+                defaults.vertical_profiles.air,
+            ),
+            cloud: normalizeVerticalProfile(
+                verticalProfiles.cloud,
+                defaults.vertical_profiles.cloud,
+            ),
         },
         consumers: {
             cloud: normalizeConsumer(consumers.cloud, cloudDefaults),
@@ -560,6 +726,10 @@ export function normalizeWorldWindConfig(
                 ? false
                 : bool(visualization.enabled, defaults.visualization.enabled),
             mode: "particles",
+            presentation: particlePresentation(
+                visualization.presentation,
+                defaults.visualization.presentation,
+            ),
             shape: particleShape(visualization.shape, defaults.visualization.shape),
             quality: visualizationQuality(visualization.quality, defaults.visualization.quality),
             count: clampInt(visualization.count, defaults.visualization.count, 16, 16384),
@@ -628,6 +798,18 @@ export function normalizeWorldWindConfig(
                 defaults.visualization.speed_response,
                 0,
                 4,
+            ),
+            indicator_share: clamp(
+                visualization.indicator_share,
+                defaults.visualization.indicator_share,
+                0,
+                1,
+            ),
+            indicator_threshold: clamp(
+                visualization.indicator_threshold,
+                defaults.visualization.indicator_threshold,
+                0,
+                0.99,
             ),
             color_low: color(visualization.color_low, defaults.visualization.color_low),
             color_high: color(visualization.color_high, defaults.visualization.color_high),
@@ -699,6 +881,10 @@ export function applyWorldWindConfigInPlace(
     const gust = asRecord(target.gust) as WorldWindConfig["gust"];
     const noise = asRecord(target.noise) as WorldWindConfig["noise"];
     const density = asRecord(target.density) as WorldWindConfig["density"];
+    const verticalProfiles = asRecord(target.vertical_profiles) as WorldWindConfig["vertical_profiles"];
+    const surfaceProfile = asRecord(verticalProfiles.surface) as WorldWindVerticalProfileConfig;
+    const airProfile = asRecord(verticalProfiles.air) as WorldWindVerticalProfileConfig;
+    const cloudProfile = asRecord(verticalProfiles.cloud) as WorldWindVerticalProfileConfig;
     const consumers = asRecord(target.consumers) as WorldWindConfig["consumers"];
     const visualization = asRecord(target.visualization) as WorldWindConfig["visualization"];
     const debug = asRecord(target.debug) as WorldWindConfig["debug"];
@@ -714,6 +900,10 @@ export function applyWorldWindConfigInPlace(
     Object.assign(gust, next.gust);
     Object.assign(noise, next.noise);
     Object.assign(density, next.density);
+    Object.assign(surfaceProfile, next.vertical_profiles.surface);
+    Object.assign(airProfile, next.vertical_profiles.air);
+    Object.assign(cloudProfile, next.vertical_profiles.cloud);
+    Object.assign(verticalProfiles, next.vertical_profiles);
     Object.assign(consumers, next.consumers);
     Object.assign(visualization, next.visualization);
     Object.assign(debug, next.debug);
@@ -722,6 +912,10 @@ export function applyWorldWindConfigInPlace(
     target.gust = gust;
     target.noise = noise;
     target.density = density;
+    target.vertical_profiles = verticalProfiles;
+    target.vertical_profiles.surface = surfaceProfile;
+    target.vertical_profiles.air = airProfile;
+    target.vertical_profiles.cloud = cloudProfile;
     target.consumers = consumers;
     target.visualization = visualization;
     target.debug = debug;

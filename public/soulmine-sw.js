@@ -1,6 +1,6 @@
 "use strict";
 
-// Поднять версию, если содержимое ассетов заменено без изменения их URL.
+// Ревизией управляет scripts/release/release.js; вручную её не менять.
 const SOULMINE_ASSET_CACHE_VERSION = "v1";
 const SOULMINE_ASSET_CACHE_PREFIX = "soulmine-assets-";
 const SOULMINE_ASSET_CACHE = `${SOULMINE_ASSET_CACHE_PREFIX}${SOULMINE_ASSET_CACHE_VERSION}`;

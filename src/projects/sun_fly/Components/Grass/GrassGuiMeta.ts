@@ -77,6 +77,7 @@ export const GRASS_RENDER_MODES_INFO: ConfigDescriptionItem[] = [
     { name: "Outline", desc: "Альтернативный режим рендера травинки: вместо полной заливки виден контур по alpha-маске." },
     { name: "Ambient Pulse (Legacy)", desc: "Самостоятельная декоративная цветовая волна. Она не является контактом с ветром и использует собственное непрерывное время." },
     { name: "Wind Glow", desc: "Подсветка реальной фазы ветрового изгиба: фронт волны красит кончики в down_color, обратный склон — в up_color." },
+    { name: "Pressure Pulse", desc: "Контактная цветовая заливка находится в Interaction и читает уже существующую карту давления. Геометрию и Wind Particles она не меняет." },
 ];
 
 export const GRASS_ANIMATION_INFO: ConfigDescriptionItem[] = [
@@ -97,6 +98,16 @@ export const GRASS_WIND_GLOW_INFO: ConfigDescriptionItem[] = [
     { name: "soft", desc: "Мягкость входа подсветки вокруг threshold. Больше значение делает реакцию более плавной." },
     { name: "echo", desc: "Ширина симметричной выборки вокруг текущей wind phase. Больше значение даёт длинный мягкий фронт, меньше — узкую реакцию без зависимости от frame delta." },
     { name: "tip", desc: "С какой высоты травинки начинается подсветка. 0 красит почти всю травинку, 0.7-0.9 оставляет только кончики." },
+];
+
+export const GRASS_INTERACTION_PULSE_INFO: ConfigDescriptionItem[] = [
+    { name: "enable", desc: "Включает отдельную цветовую реакцию на pressure-map. Bend, trail-memory и Ambient Pulse от этого флага не меняются." },
+    { name: "color / mix", desc: "Собственный цвет контактной заливки и сила его подмешивания. В Outline цвет проходит только по видимой окантовке, в Fill — по всей травинке." },
+    { name: "travel", desc: "Время, за которое заливка проходит от кончика к основанию после выхода травинки из контакта." },
+    { name: "fade", desc: "Собственное время затухания после завершения прохода. Оно не зависит от долгого close у bend trail." },
+    { name: "soft", desc: "Мягкость вертикальной границы заливки вдоль стебля." },
+    { name: "threshold", desc: "Минимальная сохранённая сила давления, при которой травинка запускает цветовой импульс." },
+    { name: "pressure contract", fieldHelp: false, desc: "Во время непрерывного давления кончик остаётся заряженным. Когда контактная точка перестаёт обновляться, сохранённый age ведёт заливку вниз и затем гасит её." },
 ];
 
 export const GRASS_INTERACTION_INFO = {
@@ -206,27 +217,24 @@ export const GRASS_DEBUG_INFO_MONITORS: MonitorListItem[] = [
     { key: "window_ratio", label: "win_k", format: (v: number) => Number(v || 0).toFixed(4) },
 ];
 
-export const GRASS_FIELD_INFO: ConfigDescriptionItem[] = [
-    { name: "flow_follow", desc: "Множитель следования визуального carrier-поля травы за world field. Это не ветер и не trail-memory." },
-];
-
 export const GRASS_WIND_INFO: ConfigDescriptionItem[] = [
     { name: "enabled", desc: "Включает художественный wind-adapter травы. Consumer mode в World Wind выбирает источник, а этот флаг разрешает или полностью останавливает изгиб и Wind Glow." },
     { name: "local_direction_deg", label: "Локальное направление", desc: "Направление Local-входа в градусах: 0 идёт по +X, 90 — по +Z. Активный Morph Environment / Surface Legacy Wind может заменить его только в Local/Blend." },
     { name: "local_speed", label: "Локальная скорость", desc: "Физическая скорость Local-входа в world units/sec. В World она не участвует; в Blend передаётся World Wind как локальная ветка." },
-    { name: "phase_scale", label: "Скорость фазы", desc: "Художественный множитель интегрированной shader-фазы. Он не меняет физическую скорость World Wind и не телепортирует рисунок при правке speed." },
-    { name: "bend_gain", label: "Сила изгиба", desc: "Явный gain угла изгиба. В чистом World это единственная художественная сила Grass и она не читается из legacy Environment strength." },
-    { name: "noise_bias", label: "Смещение шума", desc: "Сдвигает диапазон локальной simplex-волны перед расчётом изгиба, не меняя physical speed или направление." },
-    { name: "wave_scale", label: "Масштаб волны", desc: "Размер пространственной wind wave относительно окна травы. Больше значение даёт широкие спокойные фронты." },
-    { name: "smoothing_time", label: "Плавность отклика", desc: "Время экспоненциального сглаживания направления, физической скорости, силы изгиба и масштаба волны. 0 применяет новое значение сразу." },
+    { name: "bend", label: "Изгиб", desc: "Базовый угол отклонения в радианах. Итоговый угол жёстко ограничен 60°, поэтому сильный World Wind больше не переворачивает травинку." },
+    { name: "variation", label: "Неравномерность", desc: "0 даёт одинаковый изгиб всему фронту, 1 полностью использует локальную simplex-вариацию. Это безопасная замена технического noise_bias." },
+    { name: "wave, window", label: "Размер волны", desc: "Размер пространственной волны относительно окна травы. Больше значение даёт широкие спокойные фронты, меньше — частые локальные изменения." },
+    { name: "response", label: "Отклик", desc: "Время экспоненциального сглаживания направления, физической скорости, силы изгиба и размера волны. 0 применяет новое значение сразу." },
+    { name: "phase", label: "Фаза", desc: "Дополнительный художественный множитель скорости shader-фазы. Он не меняет физическую скорость World Wind." },
     { name: "source contract", fieldHelp: false, desc: "Local сохраняет старый художественный Morph/Grass путь; World использует только resolved World Wind и bend_gain; Blend плавно соединяет оба пути по consumer mix." },
+    { name: "world lock", fieldHelp: false, desc: "Процедурная волна всегда использует тот же WorldField shift, что и корни. Удалённый flow_follow больше не может скользить относительно травы." },
 ];
 
 export const GRASS_WIND_MONITORS: MonitorListItem[] = [
     { key: "source", label: "source" },
     { key: "direction_deg", label: "direction", format: (v: number) => `${Number(v || 0).toFixed(1)}°` },
     { key: "physical_speed", label: "physical speed", view: "graph", min: 0, max: 4 },
-    { key: "bend_strength", label: "bend strength", view: "graph", min: 0, max: 2 },
+    { key: "bend_strength", label: "bend strength", view: "graph", min: 0, max: Math.PI / 3 },
     { key: "phase", label: "phase", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
 
@@ -276,11 +284,19 @@ export const GRASS_CAMERA_TILES_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: GRASS_GUI.transitionBlend,
-        desc: "Ширина появления в чанках. Общий редкий набор остаётся полного размера, а добавочные roots получают стабильный birth threshold и отдельно растут 0→1 через smoothstep при входе в более детальную область. Общая квадратная полоса не сплющивается.",
+        desc: "Пространственная ширина Near↔Mid и Mid↔Far в чанках. Общий canonical prefix остаётся на месте и полного размера; только дополнительные roots проявляются через alpha coverage по LOD MotionCurve. Таймер здесь не используется.",
+    },
+    {
+        name: "stream mode / time / depth",
+        desc: "Внешний край render window использует отдельный stream-fade. Time завершает появление по wall time, Depth — по прохождению чанка внутрь окна, Hybrid берёт более готовый из двух сигналов. Результат один раз преобразуется общей MotionCurve.",
+    },
+    {
+        name: "LOD curve / curve4",
+        desc: "Общая MotionCurve преобразует нормализованное пространственное положение внутри transition blend. Она не применяется повторно к покадровому шагу и не двигает существующие roots.",
     },
     {
         name: "field stream / frustum",
-        desc: "Time и движение поля не входят в layout key. Canonical chunks движутся общей фазой MorphMesh; при пересечении клетки сохраняется пересечение окна, вышедший край освобождается до allocation, а новый край плавно вырастает. Camera Tiles меняет только frustum visibility.",
+        desc: "Движение поля не входит в layout key. Canonical chunks движутся общей фазой MorphMesh; при пересечении клетки сохраняется пересечение окна, вышедший край освобождается до allocation, а новый край использует независимый stream-fade. Camera Tiles меняет только frustum visibility.",
     },
 ];
 
@@ -291,7 +307,7 @@ export const GRASS_DENSITY_MAP_INFO: ConfigDescriptionItem[] = [
     { name: "coverage", desc: "Приблизительная доля поверхности с травой. Per chunk остаётся candidate cap; фактическое accepted total после карты видно в monitors." },
     { name: "softness", desc: "Ширина мягкого края noise-mask. На краю stable density rank прореживает roots без резкой линии." },
     { name: "seed", desc: "Стабильный вариант карты. Одинаковые настройки и seed всегда дают одинаковое распределение." },
-    { name: "World / Morph map", desc: "При включённом Grass D карта накладывается зелёным слоем в существующий DebugMapDock; отдельный overlay и второй WebGL context не создаются." },
+    { name: "World / Morph map", desc: "Отдельный флаг Grass Density включает зелёный слой в существующем DebugMapDock. Chunk D управляет независимой 3D-трассировкой; отдельный overlay и второй WebGL context не создаются." },
 ];
 
 export const GRASS_GROUND_MASK_INFO: ConfigDescriptionItem[] = [
@@ -339,4 +355,6 @@ export const GRASS_CAMERA_TILES_MONITORS: MonitorListItem[] = [
     { key: "visible_tiles", label: "visible tiles", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "rebuilds", label: "rebuilds", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "stream_updates", label: "field edge updates", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "stream_active", label: "stream active", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "stream_k", label: "edge k", view: "graph", min: 0, max: 1 },
 ];

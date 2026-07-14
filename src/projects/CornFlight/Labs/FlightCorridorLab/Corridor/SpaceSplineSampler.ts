@@ -18,6 +18,7 @@ export class SpaceSplineSampler implements CorridorCenterlineSampler {
     private _arcLengths = new Float32Array(0);
     private _arcParameters = new Float32Array(0);
     private _arcSampleCount = 0;
+    private _revision = 0;
     private readonly _previous = new THREE.Vector3();
     private readonly _current = new THREE.Vector3();
     private readonly _derivative = new THREE.Vector3();
@@ -26,14 +27,13 @@ export class SpaceSplineSampler implements CorridorCenterlineSampler {
         this.applySettings(settings);
     }
 
+    get controlPointCount() { return this._pointCount; }
+    get segmentCount() { return this._segmentCount; }
+    get revision() { return this._revision; }
+
     applySettings(settings: SpaceSplineSettings) {
         const count = settings.controlPoints.length;
-        if (count < 4 || (count - 1) % 3 !== 0) {
-            throw new Error("SpaceSplineSampler: controlPoints должны содержать 4 + 3n точек");
-        }
-        if (this._points.length !== count * 3) this._points = new Float32Array(count * 3);
-        this._pointCount = count;
-        this._segmentCount = (count - 1) / 3;
+        this._setControlPointCount(count);
         for (let index = 0; index < count; index += 1) {
             settings.controlPoints[index].toArray(this._points, index * 3);
         }
@@ -44,6 +44,37 @@ export class SpaceSplineSampler implements CorridorCenterlineSampler {
             this._arcParameters = new Float32Array(samples + 1);
         }
         return this.rebuildArcLengths();
+    }
+
+    /**
+     * Атомарно обновляет всю Bezier-chain. В отличие от последовательных
+     * updateControlPoint arc-length lookup перестраивается только один раз.
+     */
+    applyControlPointBuffer(
+        values: ArrayLike<number>,
+        pointCount = this._pointCount,
+        rebuild = true,
+    ) {
+        this._setControlPointCount(pointCount);
+        const valueCount = pointCount * 3;
+        if (values.length < valueCount) {
+            throw new Error("SpaceSplineSampler.applyControlPointBuffer: буфер короче pointCount * 3");
+        }
+        for (let index = 0; index < valueCount; index += 1) {
+            this._points[index] = values[index];
+        }
+        return rebuild ? this.rebuildArcLengths() : this;
+    }
+
+    copyControlPointsTo(target: Float32Array, targetOffset = 0) {
+        const valueCount = this._pointCount * 3;
+        if (target.length < targetOffset + valueCount) {
+            throw new Error("SpaceSplineSampler.copyControlPointsTo: целевой буфер слишком мал");
+        }
+        for (let index = 0; index < valueCount; index += 1) {
+            target[targetOffset + index] = this._points[index];
+        }
+        return target;
     }
 
     updateControlPoint(index: number, point: THREE.Vector3, rebuild = true) {
@@ -66,14 +97,33 @@ export class SpaceSplineSampler implements CorridorCenterlineSampler {
             this._previous.copy(this._current);
         }
         this.length = Math.max(0.0001, total);
+        this._revision += 1;
         return this;
     }
 
     sampleCenterline(distance: number, position: THREE.Vector3, tangent: THREE.Vector3) {
         const clampedDistance = THREE.MathUtils.clamp(distance, 0, this.length);
-        const parameter = this._parameterAtDistance(clampedDistance);
+        const parameter = this.parameterAtDistance(clampedDistance);
         this._evaluate(parameter, position, tangent);
         tangent.normalize();
+    }
+
+    /** Общий parameter Bezier-chain в точке пройденной длины. */
+    parameterAtDistance(distance: number) {
+        const sampledDistance = THREE.MathUtils.clamp(distance, 0, this.length);
+        let low = 0;
+        let high = this._arcSampleCount;
+        while (low < high) {
+            const middle = (low + high) >>> 1;
+            if (this._arcLengths[middle] < sampledDistance) low = middle + 1;
+            else high = middle;
+        }
+        const upper = Math.min(this._arcSampleCount, low);
+        const lower = Math.max(0, upper - 1);
+        const startLength = this._arcLengths[lower];
+        const range = Math.max(0.000001, this._arcLengths[upper] - startLength);
+        const mix = (sampledDistance - startLength) / range;
+        return THREE.MathUtils.lerp(this._arcParameters[lower], this._arcParameters[upper], mix);
     }
 
     /** Пройденная длина в точке общего параметра Bezier chain. */
@@ -85,20 +135,13 @@ export class SpaceSplineSampler implements CorridorCenterlineSampler {
         return THREE.MathUtils.lerp(this._arcLengths[lower], this._arcLengths[upper], sample - lower);
     }
 
-    private _parameterAtDistance(distance: number) {
-        let low = 0;
-        let high = this._arcSampleCount;
-        while (low < high) {
-            const middle = (low + high) >>> 1;
-            if (this._arcLengths[middle] < distance) low = middle + 1;
-            else high = middle;
+    private _setControlPointCount(count: number) {
+        if (count < 4 || (count - 1) % 3 !== 0) {
+            throw new Error("SpaceSplineSampler: controlPoints должны содержать 4 + 3n точек");
         }
-        const upper = Math.min(this._arcSampleCount, low);
-        const lower = Math.max(0, upper - 1);
-        const startLength = this._arcLengths[lower];
-        const range = Math.max(0.000001, this._arcLengths[upper] - startLength);
-        const mix = (distance - startLength) / range;
-        return THREE.MathUtils.lerp(this._arcParameters[lower], this._arcParameters[upper], mix);
+        if (this._points.length !== count * 3) this._points = new Float32Array(count * 3);
+        this._pointCount = count;
+        this._segmentCount = (count - 1) / 3;
     }
 
     private _evaluate(parameter: number, position: THREE.Vector3, tangent: THREE.Vector3) {

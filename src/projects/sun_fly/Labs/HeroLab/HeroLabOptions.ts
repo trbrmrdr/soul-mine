@@ -8,7 +8,8 @@ export default class HeroLabOptions extends BaseOptions {
     static name_versiones = "hero lab 0.1";
     static display_name_versiones = "Hero Lab";
     static mainKey = "Sun-Flye-HeroLab";
-    static projectSettingsFilePath = "src/projects/sun_fly/saves/lab_hero.json";
+    static projectDefaultsLoader = () => require('./../../saves/lab_heroy.json');
+    static projectSettingsFilePath = "src/projects/sun_fly/saves/lab_heroy.json";
     static _inited = false;
     static preferCharacterSeedForNewKeys = true;
     static readonly isolatedCharacterScopedStorageKeys = new Set<string>([
@@ -63,6 +64,7 @@ export default class HeroLabOptions extends BaseOptions {
         this._inited = true;
         super.init(false, () => {
             this.clearCache(true);
+            this.seedBundledProjectDefaults();
         });
         this.gui.registerPlugin({ plugins });
         return this;

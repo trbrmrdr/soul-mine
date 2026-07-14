@@ -6,7 +6,12 @@ const fs = require("fs");
 const { spawnSync } = require("child_process");
 const path = require("path");
 const { parseArgs } = require("./release");
-const { MANIFEST_PATH, SERVICE_WORKER_PATH, LOADER_PATH } = require("./release-policy");
+const {
+    MANIFEST_PATH,
+    SERVICE_WORKER_PATH,
+    LOADER_PATH,
+    RUNTIME_POLICY_PATH,
+} = require("./release-policy");
 
 const RELEASE_SCRIPT = path.join(__dirname, "release.js");
 
@@ -30,6 +35,7 @@ assert.match(help.stdout, /--dry-run/);
 const manifestBefore = fs.readFileSync(MANIFEST_PATH, "utf8");
 const workerBefore = fs.readFileSync(SERVICE_WORKER_PATH, "utf8");
 const loaderBefore = fs.readFileSync(LOADER_PATH, "utf8");
+const runtimePolicyBefore = fs.readFileSync(RUNTIME_POLICY_PATH, "utf8");
 const current = JSON.parse(manifestBefore);
 const nextAssetRevision = `v${Number(current.assetCacheRevision.slice(1)) + 1}`;
 const nextSettingsRevision = `v${Number(current.settingsRevision.slice(1)) + 1}`;
@@ -41,6 +47,7 @@ assert.match(dryRun.stdout, /файловые и внешние операции
 assert.strictEqual(fs.readFileSync(MANIFEST_PATH, "utf8"), manifestBefore);
 assert.strictEqual(fs.readFileSync(SERVICE_WORKER_PATH, "utf8"), workerBefore);
 assert.strictEqual(fs.readFileSync(LOADER_PATH, "utf8"), loaderBefore);
+assert.strictEqual(fs.readFileSync(RUNTIME_POLICY_PATH, "utf8"), runtimePolicyBefore);
 
 const unknown = runCli(["--definitely-unknown"]);
 assert.notStrictEqual(unknown.status, 0);

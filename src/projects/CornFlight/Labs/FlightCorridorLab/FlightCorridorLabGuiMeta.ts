@@ -11,12 +11,38 @@ export const CORRIDOR_EDITOR_INFO = [
     { name: "smokeSpeed", label: "Скорость дыма", desc: "Вращение фонового слоя для чтения движения камеры." },
 ] as const;
 
+export const EDITOR_SESSION_INFO = [
+    { name: "enabled", label: "Inspector", desc: "Runtime-only editor session; не добавляется в project JSON и не создаёт второго героя." },
+    { name: "paused", label: "Pause", desc: "Останавливает simulation delta, но оставляет render, Tweakpane и Development Camera активными." },
+    { name: "timeline", label: "Timeline", desc: "Показывает общий нижний scrubber; seek двигает только preview камеры и героя." },
+    { name: "scenario", label: "Scenario", desc: "Выбирает контекст Inspector без телепорта канонического gameplay state." },
+    { name: "inspectAnchor", label: "Inspect anchor", desc: "Фокус общей Development Camera: герой, virtual camera, планета или route sample." },
+    { name: "cameraMode", label: "Camera mode", desc: "Временно выбирает live camera evaluator для настройки профиля; Auto следует gameplay state." },
+] as const;
+
+export const WORLD_GRID_LEGEND = FLIGHT_CORRIDOR_DEBUG_LEGEND.filter((item) => (
+    item.id === "space_chunk_grid"
+));
+
+export const WORLD_GRID_INFO = [
+    { name: "chunkSize", label: "Размер чанка", desc: "Единая мировая мера сектора; сетка привязана к целым world-coordinate, а не к камере." },
+    { name: "chunkRadiusXZ", label: "Радиус XZ", desc: "Число соседних чанков редакторской проекции по горизонтали." },
+    { name: "chunkRadiusY", label: "Радиус Y", desc: "Число соседних чанков редакторской проекции по вертикали." },
+    { name: "spaceGrid", label: "World grid", desc: "Показывает неизменную chunk-сетку; в runtime она только переставляется на новый anchor.", legend: WORLD_GRID_LEGEND },
+] as const;
+
 export const FLIGHT_MODE_INFO = [
     { name: "Planet Flight", label: "Полёт по планете", desc: "Замкнутая сферическая поверхность с автоматическим движением и мягким выбором локального сектора." },
     { name: "Transfer Tunnel", label: "Межпланетный тоннель", desc: "Восемь читаемых секторов вокруг committed spline и игровая камера строго сзади героя." },
     { name: "Open Space", label: "Открытый космос", desc: "Свободный corridor после выхода или промаха, астероидная центрифуга и отдельная chase-камера." },
     { name: "mouseEnabled", label: "Управление мышью", desc: "X включает drag мышью; touch остаётся активным всегда, а Tweakpane никогда не захватывает игровой input." },
     { name: "sectorAssist", label: "Притяжение к сектору", desc: "Скорость мягкого перехода к выбранной зоне тоннеля или открытого космоса." },
+    { name: "sectorDeadzone", label: "Мёртвая зона", desc: "Минимальная величина analog-вектора до выбора одного из восьми секторов." },
+    { name: "sectorHysteresis", label: "Удержание сектора", desc: "Дополнительный угол в градусах, предотвращающий дрожание на границе соседних секторов." },
+    { name: "sectorCooldown", label: "Пауза переключения", desc: "Минимальное время между сменами соседних секторов." },
+    { name: "routeResponse", label: "Отклик Route Edit", desc: "Скорость мягкого движения target будущего маршрута в режиме E." },
+    { name: "releaseResponse", label: "Возврат", desc: "Скорость затухания локальной или route-цели после отпускания управления." },
+    { name: "routeEdit", label: "Route Edit", desc: "E или secondary touch переключает медленное редактирование только будущего защищённого хвоста маршрута." },
 ] as const;
 
 export const PLANET_ENVIRONMENT_INFO = [
@@ -63,6 +89,8 @@ export const AIM_BOOST_INFO = [
     { name: "arrivalBlendDistance", label: "Длина захода", desc: "Расстояние выравнивания маршрута с касательной целевой планеты." },
     { name: "landingContinuationDistance", label: "Продолжение посадки", desc: "Длина будущей surface-дуги, задающей точную landing tangent." },
     { name: "protectedDistance", label: "Защищённый путь", desc: "Часть активного маршрута перед героем, которую macro-steering не может перестраивать." },
+    { name: "routeEditResponse", label: "Плавность morph", desc: "Частота critically-damped morph только редактируемых control points будущего хвоста." },
+    { name: "routeEditMaxPointSpeed", label: "Лимит morph", desc: "Максимальная world-space скорость одной control point; не позволяет будущей трубе дёрнуться." },
     { name: "Route Preview", label: "Маршрут Q", desc: "Начинается из текущей позиции и касательной скорости героя.", legend: FLIGHT_CORRIDOR_ROUTE_PREVIEW_LEGEND },
 ] as const;
 
@@ -96,6 +124,13 @@ export const CAMERA_PROFILE_INFO = [
     { name: "lookAhead", label: "Упреждение", desc: "Сдвиг focus вперёд по направлению движения героя." },
     { name: "fov", label: "Поле зрения", desc: "FOV камеры только этого состояния." },
     { name: "damping", label: "Плавность", desc: "Экспоненциальное сглаживание позиции, focus, up и FOV этого состояния." },
+    { name: "focusResponse", label: "Отклик фокуса", desc: "Скорость независимой пружины точки, на которую смотрит камера." },
+    { name: "focusMaxLag", label: "Лаг фокуса", desc: "Максимальное допустимое отставание focus от героя или центра кадра." },
+    { name: "operatorResponse", label: "Отклик оператора", desc: "Скорость пружины корпуса камеры." },
+    { name: "operatorMaxLag", label: "Лаг оператора", desc: "Максимальное отставание корпуса от рассчитанной безопасной pose." },
+    { name: "transitionDuration", label: "Время перехода", desc: "Единый smootherstep position/lookAt/up/FOV при смене типа камеры." },
+    { name: "framingPadding", label: "Запас кадра", desc: "Дополнительное свободное место вокруг героя и планет в Aim/Transfer." },
+    { name: "heroFramingRadius", label: "Радиус героя", desc: "Размер зоны интереса героя в общем Aim/Transfer кадре." },
 ] as const;
 
 export const CAMERA_GLOBAL_INFO = [

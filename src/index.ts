@@ -20,6 +20,7 @@ import {
 window.THREE = THREE;
 
 installDevRafShimFromQuery();
+registerLauncherAssetCache();
 
 window['apps'] = {};
 
@@ -33,6 +34,23 @@ let switchingProject = false;
 let switchToken = 0;
 let activeLoaderConfig = createSoulmineLoaderConfig();
 let activeLoaderPresentation = applySoulmineLoaderConfigToDocument(activeLoaderConfig);
+
+function registerLauncherAssetCache() {
+    if (!("serviceWorker" in navigator)) return;
+    const localSecureHost = ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname);
+    if (!window.isSecureContext && !localSecureHost) {
+        console.info("[Soulmine] Service Worker cache недоступен по LAN HTTP; используется HTTP cache браузера.");
+        return;
+    }
+
+    const revision = String((window as any).__SOULMINE_RELEASE__?.assetCacheRevision || "v1");
+    navigator.serviceWorker.register(`/soulmine-sw.js?assets=${encodeURIComponent(revision)}`, {
+        scope: "/",
+        updateViaCache: "none",
+    }).catch((error) => {
+        console.warn("[Soulmine] Не удалось подключить Service Worker cache.", error);
+    });
+}
 
 function applyProjectLoaderConfig(application: BaseApp | null | undefined) {
     const projectConfig = application?.options?.base?.loader as Partial<SoulmineLoaderConfig> | undefined;
@@ -91,8 +109,9 @@ function hideCanvasTransition() {
         clearTimeout(transitionHideTm);
     }
 
-    overlay.classList.add('fade-out');
-    const hideDurationMs = activeLoaderPresentation.fadeDurationMs;
+    const adapterResult = runProjectTransitionAdapter(overlay);
+    if (!adapterResult.handled) overlay.classList.add('fade-out');
+    const hideDurationMs = adapterResult.durationMs;
     transitionHideTm = window.setTimeout(() => {
         const ctx = overlay.getContext('2d');
         ctx?.clearRect(0, 0, overlay.width, overlay.height);
@@ -100,6 +119,39 @@ function hideCanvasTransition() {
         overlay.classList.remove('fade-out');
         transitionHideTm = null;
     }, hideDurationMs);
+}
+
+function runProjectTransitionAdapter(overlay: HTMLCanvasElement) {
+    const fallback = {
+        handled: false,
+        durationMs: activeLoaderPresentation.fadeDurationMs,
+    };
+    if (overlay.dataset.effect !== "wind-dissolve") return fallback;
+
+    const adapter = (window as any).SoulmineProjectTransitionEffects?.windDissolve;
+    if (typeof adapter !== "function") return fallback;
+    try {
+        const result = adapter({
+            snapshotCanvas: overlay,
+            durationMs: activeLoaderConfig.transition.windDissolve.lifetimeMs,
+            speed: activeLoaderConfig.transition.windDissolve.speed,
+            color: activeLoaderConfig.transition.windDissolve.color,
+            fadeEasing: activeLoaderPresentation.fadeEasing,
+        });
+        const handled = result === true || (result && result.handled === true);
+        const requestedDuration = Number(result?.durationMs);
+        return {
+            handled,
+            durationMs: handled && Number.isFinite(requestedDuration)
+                ? Math.max(16, requestedDuration)
+                : handled
+                    ? activeLoaderConfig.transition.windDissolve.lifetimeMs
+                    : fallback.durationMs,
+        };
+    } catch (error) {
+        console.warn("[ProjectLoader] Wind dissolve adapter завершился с ошибкой; используется fade.", error);
+        return fallback;
+    }
 }
 
 function resolveProjectTransitionEffect() {
@@ -202,6 +254,7 @@ class BtnProj {
         let hasLoaderSignal = false;
         let finished = false;
 
+        applyProjectLoaderConfig(curr?.application);
         showCanvasTransition(curr?.canvas || null);
         const definition = getProjectDefinition(this.name);
         showProjectLoader({
@@ -370,7 +423,7 @@ function updateProjectLoader(view: ProjectLoaderView) {
     if (view.progress != null && elements.progress) {
         const progress = Math.max(0, Math.min(1, Number(view.progress) || 0));
         const percent = Math.round(progress * 1000) / 10;
-        elements.progress.style.strokeDasharray = `${percent} 100`;
+        elements.progress.style.strokeDasharray = `${percent} ${Math.max(0.01, 100 - percent)}`;
         elements.progress.ownerSVGElement?.setAttribute("aria-valuenow", String(Math.round(percent)));
         elements.root?.classList.toggle("loader-complete", progress >= 0.999);
     }
@@ -435,7 +488,7 @@ function hideProjectLoader(delay = 0) {
         window.setTimeout(() => {
             if (!elements.root?.classList.contains("show")) elements.root.style.display = "none";
             projectLoaderShownAt = 0;
-        }, 800);
+        }, activeLoaderPresentation.fadeDurationMs);
         projectLoaderHideTimer = null;
     }, Math.max(0, delay, minimumDelay));
 }

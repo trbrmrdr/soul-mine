@@ -1,4 +1,4 @@
-# CornFlight Corridor Lab — рабочий контекст v0.3
+# CornFlight Corridor Lab — рабочий контекст v0.4
 
 Канонические правила gameplay, маршрута и камеры находятся в
 `FLIGHT_CORRIDOR_GAME_RULES.ru.md`. Этот файл хранит текущий прогресс, причины
@@ -107,27 +107,100 @@
 - Системные `Base` и `Tools` сохранены: они принадлежат framework и не являются
   устаревшими локальными группами Corridor Lab.
 
-## Ручная проверка после сборки пользователя
+## Реализовано в v0.4
+
+### Управление без инверсии и единые action edges
+
+- `FlightCorridorInputFrameMapper` переводит общий экранный вектор
+  `right/up` в фактические локальные `right/up` героя через текущую игровую
+  камеру. Знаки больше не исправляются отдельными минусами для keyboard, mouse
+  или touch и не переворачиваются при смене стороны камеры.
+- `Q` и primary touch используют один hold/release action: press начинает Aim и
+  boost, release один раз подтверждает маршрут.
+- `E` и secondary touch используют один edge и переключают Route Edit.
+- Между источниками действует нейтральный барьер и grace-период: отпускание
+  мыши не сбрасывает удерживаемую клавиатуру и наоборот.
+- Mouse simulation у touch-контроллера отключена; `X` управляет только desktop
+  drag, настоящий touch остаётся доступным.
+
+### Восемь секторов и мягкое редактирование маршрута
+
+- `SectorField` хранит независимые local/route targets, deadzone, угловой
+  hysteresis и cooldown между секторами.
+- `RouteEditController` меняет только будущий хвост после
+  `currentDistance + protectedDistance`.
+- `RouteMorphController` ограничивает скорость каждой control point, сохраняет
+  граничную касательную и выполняет один batch-rebuild sampler за dirty frame.
+- Rebase активного маршрута проецирует фактические world position/velocity в
+  новый frame и не обнуляет `u/v`, боковые скорости и macro state.
+
+### Единая virtual camera и редактор сцены
+
+- `CorridorCameraDirector` каждый кадр строит production pose
+  `raw → focus/operator springs → planet safety → final` для Surface, Tunnel,
+  Open Space, Aim, Transfer и Capture.
+- При смене mode предыдущая `final` pose становится точным началом единого
+  smootherstep-перехода; внутренний max-lag spring больше не даёт однокадровый
+  скачок к новой камере.
+- `Transfer Overview Camera` имеет отдельный canonical profile и коротко
+  кадрирует героя с двумя планетами, после чего передаёт кадр Tunnel/Open Space
+  chase без snap.
+- Development Camera остаётся внешним observer: игровая камера продолжает
+  вычисляться, а возврат использует мягкий handoff к актуальной pose.
+- Camera debug использует тот же evaluator и отдельную preview-camera для
+  raw/safety/final rails и frustum; render-camera редактора не подменяется.
+- `Corridor Inspector` даёт runtime-only Pause, Play, Step, Timeline, Scenario,
+  Inspect Anchor и Camera Mode. Pause останавливает simulation delta, но не
+  render, Tweakpane и общую Development Camera.
+- Настройки camera profile читаются каждый кадр и не требуют route rebuild.
+
+### World debug
+
+- Добавлена стабильная space chunk grid, привязанная к целым world-coordinate.
+- Размер чанка и радиусы редакторской проекции находятся в `World Chunk Grid`;
+  структурная перестройка происходит только на финальном commit.
+- World grid и camera layers по умолчанию выключены и включаются только своим
+  локальным `D`.
+
+### Автоматическая проверка v0.4
+
+- `FlightCorridorMath.test.js`: 9 deterministic tests для input frame, sector
+  signs, protected route morph, world-state rebase, camera safety, mode
+  transition и observer handoff.
+- `npm run build:corn-flight-corridor`: production webpack build проходит.
+- Проверка уже запущенного `http://localhost:3337/labs/corn-flight-corridor/`:
+  старт без console errors, `E` меняет `data-route-edit`, кнопки Tunnel/Open
+  Space меняют настоящий runtime experience, Pause и нижний Timeline работают
+  через один owner, Transfer Scenario показывает обе планеты, camera
+  distance/height применяются без перезапуска; console warnings/errors нет.
+
+## Ручная проверка пользователем после v0.4
 
 1. Открыть `http://localhost:3337/labs/corn-flight-corridor/` и убедиться, что
    стартует `PLANET`, самолёт виден, debug-сетки выключены.
-2. В `Surface Camera` менять distance, height и lookAhead: кадр должен меняться
+2. Проверить `A/D`, `W/S`, стрелки, Space/Ctrl: экранные right/up не должны быть
+   инвертированы ни на поверхности, ни в тоннеле, ни в космосе.
+3. В `Surface Camera` менять distance, height и lookAhead: кадр должен меняться
    во время drag без перезапуска и без скачка к overview.
-3. Нажать `2 · Тоннель к другой планете`: проверить плавные `0.72 s`, заднюю
+4. Нажать `2 · Тоннель к другой планете`: проверить плавные `0.72 s`, заднюю
    камеру, восемь rails и управление всеми диагоналями.
-4. Во время тоннеля удержать `Q`, изменить candidate, отпустить `Q`: самолёт не
+5. Во время тоннеля удержать `Q`, изменить candidate, отпустить `Q`: самолёт не
    должен переноситься в начало route.
-5. Нажать `3 · Открытый космос`: проверить широкие сектора, астероидную центрифугу
+6. Нажать `E`, изменить направление и выключить `E`: защищённый участок рядом с
+   героем остаётся на месте, будущий хвост движется плавно без мерцания mesh.
+7. Нажать `3 · Открытый космос`: проверить широкие сектора, астероидную центрифугу
    и отдельную Open Space Camera.
-6. Включить mouse через `X`, проверить drag; выключить `X` и проверить, что
+8. Включить mouse через `X`, проверить drag; выключить `X` и проверить, что
    keyboard/touch продолжают работать без резкого сброса вектора.
-7. Менять tunnel/open-space radius, visual density, camera distance и planet
+9. Менять tunnel/open-space radius, visual density, camera distance и planet
    rotation: результат должен быть виден live.
-8. Включить один `D`: должен появиться только debug выбранной группы. Выключить
+10. В `Corridor Inspector` нажать Pause, включить Timeline и двигать scrubber:
+    настоящий герой не телепортируется; Development Camera остаётся управляемой.
+11. Включить один `D`: должен появиться только debug выбранной группы. Выключить
    его и убедиться, что сцена снова остаётся чистой.
-9. Проверить capture и принудительный miss: capture возвращает на поверхность,
+12. Проверить capture и принудительный miss: capture возвращает на поверхность,
    miss продолжает управляемый открытый космос.
-10. Отдельно открыть Classic/Planetary и убедиться, что их поведение не изменилось.
+13. Отдельно открыть Classic/Planetary и убедиться, что их поведение не изменилось.
 
 ## Следующая содержательная итерация
 

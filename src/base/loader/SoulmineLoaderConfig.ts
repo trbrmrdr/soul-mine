@@ -179,4 +179,3 @@ export function applySoulmineLoaderConfigToDocument(
     document.documentElement.dataset.soulmineLoaderProfile = resolved.profile;
     return resolved;
 }
-

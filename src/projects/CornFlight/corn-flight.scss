@@ -104,6 +104,11 @@
     color: var(--corn-flight-ui-energy, #68c3c0);
 }
 
+.corn-flight-corridor-editor[data-route-edit="on"] .corn-flight-current-mode::before {
+    content: "ROUTE EDIT · ";
+    color: var(--corn-flight-ui-energy, #68c3c0);
+}
+
 @media (max-width: 720px) {
     .corn-flight-mode-strip {
         top: 14px;

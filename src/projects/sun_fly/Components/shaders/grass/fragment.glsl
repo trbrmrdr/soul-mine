@@ -6,6 +6,8 @@ varying float frc;
 varying float vAnimationPulse;
 varying vec2 vWindGlow;
 varying float vInteractionStrength;
+varying float vInteractionPulse;
+varying float vLodVisibility;
 
 uniform vec4 uColor_B;
 uniform vec4 uColor_T;
@@ -21,8 +23,14 @@ uniform vec4 uWindGlowDownColor;
 uniform vec4 uWindGlowUpColor;
 uniform float uWindGlowMix;
 uniform float uInteractionThin;
+uniform highp float uInteractionPulseEnabled;
+uniform vec4 uInteractionPulseColor;
+uniform float uInteractionPulseMix;
 
 void main() {
+    if(vLodVisibility <= 0.001) {
+        discard;
+    }
     float alpha = texture2D(alphaMap, vUv).r;
     float alphaCutoff = 0.15;
     float alphaSoftness = 0.02;
@@ -32,6 +40,9 @@ void main() {
     float interactionThin = clamp(interactionThinFade * uInteractionThin, 0.0, 0.75);
     float thinBias = mix(1.0, 0.58, clamp(frc, 0.0, 1.0));
     float dynamicCutoff = alphaCutoff + interactionThin * 0.32 * thinBias;
+    // Внутренний LOD проявляет дополнительную травинку покрытием её alpha-map,
+    // не меняя высоту и не включая дорогой transparent blending всего поля.
+    dynamicCutoff = mix(1.0, dynamicCutoff, clamp(vLodVisibility, 0.0, 1.0));
     float fillMask = smoothstep(dynamicCutoff - alphaSoftness, dynamicCutoff + alphaSoftness, alpha);
 
     if(fillMask <= 0.001) {
@@ -96,6 +107,16 @@ void main() {
         float windGlowStrength = clamp(animationMask * windGlowTotal * uWindGlowMix, 0.0, 1.0);
         windGlowRgb *= 0.35 + windGlowStrength * 1.25;
         finalRgb = mix(finalRgb, windGlowRgb, windGlowStrength);
+    }
+
+    if(uInteractionPulseEnabled > 0.5) {
+        float pulse = clamp(vInteractionPulse, 0.0, 1.0);
+        float pulseMask = outlineEnabled ? outlineMask : fillMask;
+        float pulseStrength = clamp(pulse * pulseMask * uInteractionPulseMix, 0.0, 1.0);
+        if(pulseStrength > 0.001) {
+            vec3 pulseRgb = uInteractionPulseColor.rgb * (0.45 + pulseStrength * 1.1);
+            finalRgb = mix(finalRgb, pulseRgb, pulseStrength);
+        }
     }
     gl_FragColor = vec4(finalRgb, 1.0);
 }

@@ -20,7 +20,12 @@ import {
 import { FullScreenQuad, Pass } from "three/examples/jsm/postprocessing/Pass";
 
 import { WorldField } from "../WorldField/WorldField";
-import { CloudFieldConfig, CloudFieldScreenMode } from "./CloudFieldConfig";
+import {
+    CloudFieldConfig,
+    CloudFieldScreenMode,
+    resolveCloudFieldVerticalBounds,
+    type CloudFieldVerticalBounds,
+} from "./CloudFieldConfig";
 import { CloudFieldState } from "./CloudFieldState";
 import { createCloudFieldStateFragment } from "./CloudFieldStateShader";
 import { evaluateCloudFieldSkyTime } from "./CloudFieldSkyTimeState";
@@ -1408,6 +1413,12 @@ export class CloudScreenPass extends Pass {
     private readonly _stateWindDirection = new Vector2(1, 0);
     private readonly _cameraForwardWorld = new Vector3(0, 0, -1);
     private readonly _cameraForwardField = new Vector2(0, -1);
+    private readonly _verticalBounds: CloudFieldVerticalBounds = {
+        bottom: 0,
+        top: 0,
+        center: 0,
+        halfHeight: 0,
+    };
     private _cameraHalfFov = Math.PI / 6;
     private _cloudsEnabled = true;
     private _debugMapRect = { x: 12, bottom: 76, size: 184, visible: true };
@@ -1704,17 +1715,18 @@ export class CloudScreenPass extends Pass {
         u.uRefTime.value = this._refTime;
         (u.uRefMouse.value as Vector2).set(config.ref_mouse_x, config.ref_mouse_y);
         u.uMode.value = config.screen_mode === "source_reference" ? 4 : 5;
-        const requestedBottom = worldField.origin.y + config.altitude - config.height * 0.5;
-        const terrainTop = worldField.origin.y + Math.abs(Number(worldField.amplitude) || 0);
         // The cloud volume is world-anchored. Following camera.y made the slab
         // run away from the Hero, so entering a cloud was mathematically
         // impossible. clearance=0 restores the original terrain overlap/haze;
         // a positive value is an explicit elevated-layer mode.
-        const effectiveBottom = config.screen_ground_clearance > 0
-            ? Math.max(requestedBottom, terrainTop + config.screen_ground_clearance)
-            : requestedBottom;
-        u.uBottom.value = effectiveBottom;
-        u.uTop.value = effectiveBottom + config.height;
+        const verticalBounds = resolveCloudFieldVerticalBounds(
+            config,
+            worldField.origin.y,
+            worldField.amplitude,
+            this._verticalBounds,
+        );
+        u.uBottom.value = verticalBounds.bottom;
+        u.uTop.value = verticalBounds.top;
         u.uHeightSoftness.value = config.screen_height_softness;
         u.uSteps.value = config.screen_steps;
         u.uQuality.value = config.screen_quality === "low" ? 0 : config.screen_quality === "high" ? 2 : 1;

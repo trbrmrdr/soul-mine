@@ -18,6 +18,7 @@ import {
     type WorldWindConsumerId,
     type WorldWindLegacyConfig,
     type WorldWindParticleAnchor,
+    type WorldWindParticlePresentation,
     type WorldWindParticleShape,
     type WorldWindVisualizationMode,
     type WorldWindVisualizationQuality,
@@ -45,8 +46,13 @@ export type WorldWindQuickPatch = {
     verticalSpeed?: number;
     gustEnabled?: boolean;
     gustAmount?: number;
+    verticalProfilesEnabled?: boolean;
+    verticalSurfaceSpeed?: number;
+    verticalAirSpeed?: number;
+    verticalCloudSpeed?: number;
     visualizationEnabled?: boolean;
     visualizationMode?: WorldWindVisualizationMode;
+    visualizationPresentation?: WorldWindParticlePresentation;
     visualizationShape?: WorldWindParticleShape;
     visualizationQuality?: WorldWindVisualizationQuality;
     visualizationCount?: number;
@@ -63,6 +69,8 @@ export type WorldWindQuickPatch = {
     visualizationWindowChunks?: number;
     visualizationHeightRange?: { min: number; max: number };
     visualizationDensity?: number;
+    visualizationIndicatorShare?: number;
+    visualizationIndicatorThreshold?: number;
     visualizationColorLow?: string;
     visualizationColorHigh?: string;
     particleConsumerMode?: WorldWindConsumerMode;
@@ -136,12 +144,18 @@ export class WorldWind extends Group {
     private readonly _particleChunkTrace = new ChunkLayerTraceView("WorldWindParticleChunkTrace");
     private _particleChunkLayerControl: ChunkLayerControl | null = null;
     private _particleTraceLayoutKey = "";
-    private _cloudSliceHeight = 0;
+    private _cloudSliceHeight = Number.NaN;
+    private _cloudHalfHeight = 0;
     private _guiHandle: WorldWindGuiHandle | null = null;
     private readonly _legacySource: WorldWindLegacyConfig | null;
     private readonly _surfaceField = new Vector2();
     private readonly _logicalSamplePosition = new Vector3();
-    private readonly _sampleContext: { surfaceDensity01?: number } = {};
+    private readonly _sampleContext: {
+        surfaceDensity01?: number;
+        surfaceDistance?: number;
+        cloudCenterY?: number;
+        cloudHalfHeight?: number;
+    } = {};
     private readonly _localVelocity = new Vector3();
     private readonly _resolvedVelocity = new Vector3();
     private readonly _resolvedWorldVelocity = new Vector3();
@@ -244,10 +258,19 @@ export class WorldWind extends Group {
         camera: Camera | null | undefined,
         deltaSeconds = 0,
         cloudSliceHeight?: number,
+        cloudHalfHeight?: number,
     ) {
         if (anchorWorld) this._anchorWorld.copy(anchorWorld);
         if (Number.isFinite(cloudSliceHeight)) this._cloudSliceHeight = Number(cloudSliceHeight);
-        this.particleRenderer.update(this.worldField, this._anchorWorld, camera, deltaSeconds);
+        if (Number.isFinite(cloudHalfHeight)) this._cloudHalfHeight = Math.max(0, Number(cloudHalfHeight));
+        this.particleRenderer.update(
+            this.worldField,
+            this._anchorWorld,
+            camera,
+            deltaSeconds,
+            this._cloudSliceHeight,
+            this._cloudHalfHeight,
+        );
         this._updateParticleChunkTrace(camera);
         this.debugRenderer.update(
             this.worldField,
@@ -255,16 +278,12 @@ export class WorldWind extends Group {
             camera,
             deltaSeconds,
             this._cloudSliceHeight,
+            this._cloudHalfHeight,
         );
     }
 
     sampleWorld(position: Vector3, out: WorldWindSample = this.system.sample) {
-        const surfaceDensity = this._sampleSurfaceDensity(position);
-        if (surfaceDensity == null) {
-            delete this._sampleContext.surfaceDensity01;
-        } else {
-            this._sampleContext.surfaceDensity01 = surfaceDensity;
-        }
+        this._prepareSampleContext(position);
         return this.system.sampleWorld(
             this._toLogicalFieldPosition(position),
             out,
@@ -279,12 +298,7 @@ export class WorldWind extends Group {
         out: Vector3 = this.system.consumerVelocity,
         worldOut?: Vector3,
     ) {
-        const surfaceDensity = this._sampleSurfaceDensity(position);
-        if (surfaceDensity == null) {
-            delete this._sampleContext.surfaceDensity01;
-        } else {
-            this._sampleContext.surfaceDensity01 = surfaceDensity;
-        }
+        this._prepareSampleContext(position);
         return this.system.resolveConsumer(
             consumerId,
             localVelocity,
@@ -331,6 +345,18 @@ export class WorldWind extends Group {
         if (patch.verticalSpeed != null) this.config.base.vertical_speed = patch.verticalSpeed;
         if (patch.gustEnabled != null) this.config.gust.enabled = patch.gustEnabled;
         if (patch.gustAmount != null) this.config.gust.strength = patch.gustAmount;
+        if (patch.verticalProfilesEnabled != null) {
+            this.config.vertical_profiles.enabled = patch.verticalProfilesEnabled;
+        }
+        if (patch.verticalSurfaceSpeed != null) {
+            this.config.vertical_profiles.surface.speed_multiplier = patch.verticalSurfaceSpeed;
+        }
+        if (patch.verticalAirSpeed != null) {
+            this.config.vertical_profiles.air.speed_multiplier = patch.verticalAirSpeed;
+        }
+        if (patch.verticalCloudSpeed != null) {
+            this.config.vertical_profiles.cloud.speed_multiplier = patch.verticalCloudSpeed;
+        }
         if (patch.visualizationEnabled != null) {
             this.config.visualization.enabled = patch.visualizationEnabled;
             if (patch.visualizationEnabled) {
@@ -348,6 +374,9 @@ export class WorldWind extends Group {
             if (this.config.visualization.enabled && this.config.consumers.particles.mode === "off") {
                 this.config.consumers.particles.mode = "world";
             }
+        }
+        if (patch.visualizationPresentation != null) {
+            this.config.visualization.presentation = patch.visualizationPresentation;
         }
         if (patch.visualizationShape != null) {
             this.config.visualization.shape = patch.visualizationShape;
@@ -397,6 +426,12 @@ export class WorldWind extends Group {
         }
         if (patch.visualizationDensity != null) {
             this.config.visualization.density_response = patch.visualizationDensity;
+        }
+        if (patch.visualizationIndicatorShare != null) {
+            this.config.visualization.indicator_share = patch.visualizationIndicatorShare;
+        }
+        if (patch.visualizationIndicatorThreshold != null) {
+            this.config.visualization.indicator_threshold = patch.visualizationIndicatorThreshold;
         }
         if (patch.visualizationColorLow != null) {
             this.config.visualization.color_low = patch.visualizationColorLow;
@@ -451,7 +486,7 @@ export class WorldWind extends Group {
             title: "Wind Particles",
             tabTitle: "Wind",
             accent: "#63c9ff",
-            distributionSource: "WorldField cells × World Wind density (one GPU pool)",
+            distributionSource: "WorldField XZ cells × stable Y layers × World Wind density (one GPU pool)",
             enabled: {
                 id: "enabled",
                 label: "Particle Layer (Слой частиц)",
@@ -464,7 +499,7 @@ export class WorldWind extends Group {
             info: [
                 {
                     name: "logical cells",
-                    desc: "Окно следует за Hero или Camera и делится на клетки WorldField. Это пространственное распределение одного GPU pool, а не отдельные CPU-эмиттеры по чанкам.",
+                    desc: "Окно следует за Hero или Camera и делится на клетки WorldField. Density/Hybrid добавляют стабильную пятислойную Y-решётку; это один GPU pool, а не CPU-эмиттеры по чанкам.",
                 },
                 {
                     name: "population",
@@ -483,6 +518,8 @@ export class WorldWind extends Group {
                     { key: "particles_per_cell", label: "particles / cell", format: (value: number) => Number(value || 0).toFixed(1) },
                     { key: "quality_cap", label: "quality cap" },
                     { key: "pool_capacity", label: "pool capacity" },
+                    { key: "vertical_layers", label: "Y layers" },
+                    { key: "draw_calls", label: "particle draws" },
                 ],
             },
             debug: {
@@ -493,7 +530,7 @@ export class WorldWind extends Group {
                     {
                         id: "wind_particle_cells",
                         label: "Active particle cells",
-                        description: "One logical WorldField window backed by a single GPU draw",
+                        description: "One logical WorldField window backed by one shared instanced pool",
                         color: "#63c9ff",
                         shape: "area",
                     },
@@ -522,6 +559,9 @@ export class WorldWind extends Group {
                         count: defaults.count,
                         chunk_debug_enabled: defaults.chunk_debug_enabled,
                         chunk_debug_height_offset: defaults.chunk_debug_height_offset,
+                        presentation: defaults.presentation,
+                        indicator_share: defaults.indicator_share,
+                        indicator_threshold: defaults.indicator_threshold,
                     };
                 },
                 onReset: () => applyEnabled({ last: true }),
@@ -540,6 +580,48 @@ export class WorldWind extends Group {
                 },
             ],
             sections: [
+                {
+                    id: "presentation",
+                    title: "Presentation (Представление)",
+                    fields: [
+                        {
+                            id: "presentation",
+                            label: "Mode (Режим)",
+                            model: visualization as unknown as Record<string, any>,
+                            key: "presentation",
+                            kind: "select",
+                            options: {
+                                Tracers: "tracers",
+                                Density: "density",
+                                Hybrid: "hybrid",
+                            },
+                            onChange: apply,
+                        },
+                        {
+                            id: "indicator_share",
+                            label: "Indicator Share (Доля индикаторов)",
+                            model: visualization as unknown as Record<string, any>,
+                            key: "indicator_share",
+                            min: 0,
+                            max: 1,
+                            step: 0.01,
+                            disabled: () => visualization.presentation !== "hybrid",
+                            onChange: apply,
+                        },
+                        {
+                            id: "indicator_threshold",
+                            label: "Indicator Threshold (Порог)",
+                            model: visualization as unknown as Record<string, any>,
+                            key: "indicator_threshold",
+                            min: 0,
+                            max: 0.99,
+                            step: 0.01,
+                            disabled: () => visualization.presentation !== "hybrid",
+                            onChange: apply,
+                        },
+                    ],
+                    foldable: true,
+                },
                 {
                     id: "population",
                     title: "Population (Количество)",
@@ -563,6 +645,7 @@ export class WorldWind extends Group {
                             min: 16,
                             max: 16384,
                             step: 1,
+                            disabled: () => visualization.quality !== "custom",
                             onChange: apply,
                             quick: true,
                         },
@@ -684,13 +767,43 @@ export class WorldWind extends Group {
         }
     }
 
-    private _sampleSurfaceDensity(position: Vector3) {
-        if (!this.worldField.isGroundHeightMaskEnabled()) return null;
-        this.worldField.worldToFieldPosition(position, this._surfaceField);
-        return this.worldField.sampleGroundHeightMaskAtField(
-            this._surfaceField.x,
-            this._surfaceField.y,
-        );
+    private _prepareSampleContext(position: Vector3) {
+        const usesSurfaceDensity = this.worldField.isGroundHeightMaskEnabled();
+        const needsSurfaceDistance = usesSurfaceDensity
+            || this.config.vertical_profiles.enabled;
+        if (needsSurfaceDistance) {
+            this.worldField.worldToFieldPosition(position, this._surfaceField);
+        }
+        if (needsSurfaceDistance) {
+            this._sampleContext.surfaceDistance = position.y
+                - (
+                    this.worldField.origin.y
+                    + this.worldField.sampleHeightField(this._surfaceField.x, this._surfaceField.y)
+                );
+        } else {
+            delete this._sampleContext.surfaceDistance;
+        }
+
+        const surfaceDensity = usesSurfaceDensity
+            ? this.worldField.sampleGroundHeightMaskAtField(
+                this._surfaceField.x,
+                this._surfaceField.y,
+            )
+            : null;
+        if (surfaceDensity == null) {
+            delete this._sampleContext.surfaceDensity01;
+        } else {
+            this._sampleContext.surfaceDensity01 = surfaceDensity;
+        }
+
+        if (this._cloudHalfHeight > 0 && Number.isFinite(this._cloudSliceHeight)) {
+            this._sampleContext.cloudCenterY = this._cloudSliceHeight - this.worldField.origin.y;
+            this._sampleContext.cloudHalfHeight = this._cloudHalfHeight;
+        } else {
+            delete this._sampleContext.cloudCenterY;
+            delete this._sampleContext.cloudHalfHeight;
+        }
+        return this._sampleContext;
     }
 
     /** Converts render/scene coordinates into the canonical logical WorldField domain. */
@@ -913,7 +1026,9 @@ export class WorldWind extends Group {
                 + 0.15;
         }
         if (slice === "cloud") {
-            return this._cloudSliceHeight || this._anchorWorld.y + 12;
+            return Number.isFinite(this._cloudSliceHeight)
+                ? this._cloudSliceHeight
+                : this._anchorWorld.y + 12;
         }
         if (slice === "custom") return this.config.debug.slice_height;
         return this._anchorWorld.y;

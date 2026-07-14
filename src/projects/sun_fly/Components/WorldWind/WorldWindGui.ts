@@ -42,6 +42,8 @@ import {
     WORLD_WIND_PARTICLE_ANCHOR_OPTIONS,
     WORLD_WIND_PARTICLE_APPEARANCE_BUDGET_INFO,
     WORLD_WIND_PARTICLE_LIFECYCLE_INFO,
+    WORLD_WIND_PARTICLE_INDICATOR_INFO,
+    WORLD_WIND_PARTICLE_PRESENTATION_OPTIONS,
     WORLD_WIND_PARTICLE_RENDERING_INFO,
     WORLD_WIND_PARTICLE_RESPONSE_INFO,
     WORLD_WIND_PARTICLE_ROOT_INFO,
@@ -51,6 +53,8 @@ import {
     WORLD_WIND_SCENE_DEBUG_INFO,
     WORLD_WIND_VISUALIZATION_MODE_OPTIONS,
     WORLD_WIND_VISUALIZATION_QUALITY_OPTIONS,
+    WORLD_WIND_VERTICAL_PROFILE_INFO,
+    WORLD_WIND_VERTICAL_PROFILES_INFO,
 } from "./WorldWindGuiMeta";
 
 export const WORLD_WIND_QUICK_TARGET_IDS = {
@@ -66,8 +70,14 @@ export const WORLD_WIND_QUICK_TARGET_IDS = {
     direction: "sunfly.wind.base.direction",
     speed: "sunfly.wind.base.speed",
     gustAmount: "sunfly.wind.gust.amount",
+    verticalProfiles: "sunfly.wind.vertical_profiles",
+    verticalProfilesEnabled: "sunfly.wind.vertical_profiles.enabled",
+    verticalSurfaceSpeed: "sunfly.wind.vertical_profiles.surface.speed",
+    verticalAirSpeed: "sunfly.wind.vertical_profiles.air.speed",
+    verticalCloudSpeed: "sunfly.wind.vertical_profiles.cloud.speed",
     visualizationEnabled: "sunfly.wind.visualization.enabled",
     visualizationMode: "sunfly.wind.visualization.mode",
+    visualizationPresentation: "sunfly.wind.visualization.presentation",
     visualizationShape: "sunfly.wind.visualization.shape",
     visualizationQuality: "sunfly.wind.visualization.quality",
     visualizationCount: "sunfly.wind.visualization.count",
@@ -88,6 +98,8 @@ export const WORLD_WIND_QUICK_TARGET_IDS = {
     visualizationMinHeight: "sunfly.wind.visualization.min_height",
     visualizationMaxHeight: "sunfly.wind.visualization.max_height",
     visualizationDensity: "sunfly.wind.visualization.density",
+    visualizationIndicatorShare: "sunfly.wind.visualization.indicator_share",
+    visualizationIndicatorThreshold: "sunfly.wind.visualization.indicator_threshold",
     debugScene: "sunfly.wind.debug.scene",
     debugSceneGridXZ: "sunfly.wind.debug.scene.grid_xz",
     debugSceneGridY: "sunfly.wind.debug.scene.grid_y",
@@ -126,7 +138,7 @@ export type WorldWindGuiChange = {
 };
 
 export type WorldWindGuiReset = {
-    scope: "root" | "base" | "gust" | "noise" | "density" | "consumers" | "consumer" | "visualization" | "debug";
+    scope: "root" | "base" | "gust" | "noise" | "density" | "vertical_profiles" | "consumers" | "consumer" | "visualization" | "debug";
     consumer?: WorldWindConsumerId;
 };
 
@@ -441,7 +453,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     addBinding(densityFolder, config.density, "softness", WORLD_WIND_CONTROL_LIMITS.density.softness, "density.softness");
     addBinding(densityFolder, config.density, "influence", WORLD_WIND_CONTROL_LIMITS.density.influence, "density.influence");
     addBinding(densityFolder, config.density, "floor", WORLD_WIND_CONTROL_LIMITS.density.floor, "density.floor");
-    addBinding(
+    const externalSurfaceFullHeightBinding = addBinding(
         densityFolder,
         config.density,
         "external_mode",
@@ -454,6 +466,152 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         "external_mix",
         WORLD_WIND_CONTROL_LIMITS.density.external_mix,
         "density.external_mix",
+    );
+    const externalSurfaceFadeHeightBinding = addBinding(
+        densityFolder,
+        config.density,
+        "external_surface_full_height",
+        WORLD_WIND_CONTROL_LIMITS.density.external_surface_full_height,
+        "density.external_surface_full_height",
+    );
+    addBinding(
+        densityFolder,
+        config.density,
+        "external_surface_fade_height",
+        WORLD_WIND_CONTROL_LIMITS.density.external_surface_fade_height,
+        "density.external_surface_fade_height",
+    );
+
+    const verticalProfilesFolder = folder.addFolder({
+        title: WORLD_WIND_GUI.verticalProfiles,
+        expanded: false,
+    });
+    decorateTweakpaneFolder(verticalProfilesFolder, "#7dd3fc");
+    const verticalProfilesEnabledBinding = addBinding(
+        verticalProfilesFolder,
+        config.vertical_profiles,
+        "enabled",
+        { label: "enabled" },
+        "vertical_profiles.enabled",
+    );
+    addConfigEnableBinding({
+        folder: verticalProfilesFolder,
+        model: config.vertical_profiles,
+        key: "enabled",
+        tooltip: WORLD_WIND_GUI.verticalProfiles,
+        onChange: () => notifyChange("vertical_profiles.enabled.header"),
+    });
+    addConfigDescriptionList({
+        folder: verticalProfilesFolder,
+        expanded: false,
+        items: [...WORLD_WIND_VERTICAL_PROFILES_INFO],
+    });
+    addConfigResetButton({
+        folder: verticalProfilesFolder,
+        target: config.vertical_profiles as unknown as Record<string, any>,
+        getDefaults: () => getDefaults().vertical_profiles as unknown as Record<string, any>,
+        tooltip: "Reset Ground / Air / Cloud profiles",
+        onReset: () => notifyReset({ scope: "vertical_profiles" }),
+    });
+    const verticalProfileBindings: BindingHandle[] = [];
+    verticalProfileBindings.push(
+        addBinding(
+            verticalProfilesFolder,
+            config.vertical_profiles,
+            "surface_full_height",
+            WORLD_WIND_CONTROL_LIMITS.vertical_profiles.surface_full_height,
+            "vertical_profiles.surface_full_height",
+        ),
+        addBinding(
+            verticalProfilesFolder,
+            config.vertical_profiles,
+            "surface_fade_height",
+            WORLD_WIND_CONTROL_LIMITS.vertical_profiles.surface_fade_height,
+            "vertical_profiles.surface_fade_height",
+        ),
+        addBinding(
+            verticalProfilesFolder,
+            config.vertical_profiles,
+            "cloud_fade_height",
+            WORLD_WIND_CONTROL_LIMITS.vertical_profiles.cloud_fade_height,
+            "vertical_profiles.cloud_fade_height",
+        ),
+    );
+
+    const addVerticalProfile = (
+        id: "surface" | "air" | "cloud",
+        title: string,
+        accent: string,
+    ) => {
+        const profileFolder = verticalProfilesFolder.addFolder({ title, expanded: false });
+        decorateTweakpaneFolder(profileFolder, accent);
+        const profile = config.vertical_profiles[id] as unknown as Record<string, any>;
+        addConfigDescriptionList({
+            folder: profileFolder,
+            expanded: false,
+            items: [...WORLD_WIND_VERTICAL_PROFILE_INFO],
+        });
+        addConfigResetButton({
+            folder: profileFolder,
+            target: profile,
+            getDefaults: () => getDefaults().vertical_profiles[id] as unknown as Record<string, any>,
+            tooltip: `Reset ${title} wind profile`,
+            onReset: () => notifyReset({ scope: "vertical_profiles" }),
+        });
+        const speed = addBinding(
+            profileFolder,
+            profile,
+            "speed_multiplier",
+            WORLD_WIND_CONTROL_LIMITS.vertical_profiles.speed_multiplier,
+            `vertical_profiles.${id}.speed_multiplier`,
+        );
+        verticalProfileBindings.push(
+            speed,
+            addBinding(
+                profileFolder,
+                profile,
+                "direction_offset_deg",
+                WORLD_WIND_CONTROL_LIMITS.vertical_profiles.direction_offset_deg,
+                `vertical_profiles.${id}.direction_offset_deg`,
+            ),
+            addBinding(
+                profileFolder,
+                profile,
+                "variation_multiplier",
+                WORLD_WIND_CONTROL_LIMITS.vertical_profiles.variation_multiplier,
+                `vertical_profiles.${id}.variation_multiplier`,
+            ),
+            addBinding(
+                profileFolder,
+                profile,
+                "vertical_multiplier",
+                WORLD_WIND_CONTROL_LIMITS.vertical_profiles.vertical_multiplier,
+                `vertical_profiles.${id}.vertical_multiplier`,
+            ),
+            addBinding(
+                profileFolder,
+                profile,
+                "density_multiplier",
+                WORLD_WIND_CONTROL_LIMITS.vertical_profiles.density_multiplier,
+                `vertical_profiles.${id}.density_multiplier`,
+            ),
+        );
+        return { folder: profileFolder, speed };
+    };
+    const surfaceProfileGui = addVerticalProfile(
+        "surface",
+        WORLD_WIND_GUI.surfaceProfile,
+        WORLD_WIND_BRANCH_COLORS.ground,
+    );
+    const airProfileGui = addVerticalProfile(
+        "air",
+        WORLD_WIND_GUI.airProfile,
+        WORLD_WIND_GUI.accent,
+    );
+    const cloudProfileGui = addVerticalProfile(
+        "cloud",
+        WORLD_WIND_GUI.cloudProfile,
+        WORLD_WIND_BRANCH_COLORS.sky,
     );
 
     const consumersFolder = folder.addFolder({ title: WORLD_WIND_GUI.consumers, expanded: true });
@@ -598,6 +756,34 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         "visualization.mode",
     );
     visualizationModeBinding.hidden = true;
+    addConfigSectionBlade({
+        folder: visualizationFolder,
+        title: WORLD_WIND_GUI.particleRendering,
+        accent: WORLD_WIND_BRANCH_COLORS.particles,
+        info: { items: [...WORLD_WIND_PARTICLE_RENDERING_INFO], expanded: false },
+        reset: {
+            target: config.visualization,
+            getDefaults: () => {
+                const defaults = getDefaults().visualization;
+                return {
+                    presentation: defaults.presentation,
+                    shape: defaults.shape,
+                    streak_length: defaults.streak_length,
+                };
+            },
+            tooltip: "Reset Particle Rendering",
+            onReset: () => notifyReset({ scope: "visualization" }),
+        },
+    });
+    const visualizationPresentationBinding = addBinding(
+        visualizationFolder,
+        config.visualization,
+        "presentation",
+        { options: WORLD_WIND_PARTICLE_PRESENTATION_OPTIONS },
+        "visualization.presentation",
+    );
+    const visualizationShapeBinding = addBinding(visualizationFolder, config.visualization, "shape", { options: WORLD_WIND_PARTICLE_SHAPE_OPTIONS }, "visualization.shape");
+    const visualizationLengthBinding = addBinding(visualizationFolder, config.visualization, "streak_length", WORLD_WIND_CONTROL_LIMITS.visualization.streak_length, "visualization.streak_length");
 
     const particleResponseFolder = visualizationFolder.addFolder({ title: WORLD_WIND_GUI.particleFieldResponse, expanded: false });
     consumerFolders.particles = particleResponseFolder;
@@ -617,23 +803,43 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         [...folderAncestors, visualizationFolder, particleResponseFolder],
     );
 
-    addConfigSectionBlade({
-        folder: visualizationFolder,
-        title: WORLD_WIND_GUI.particleRendering,
-        accent: WORLD_WIND_BRANCH_COLORS.particles,
-        info: { items: [...WORLD_WIND_PARTICLE_RENDERING_INFO], expanded: false },
-        reset: {
-            target: config.visualization,
-            getDefaults: () => {
-                const defaults = getDefaults().visualization;
-                return { shape: defaults.shape, streak_length: defaults.streak_length };
-            },
-            tooltip: "Reset Particle Rendering",
-            onReset: () => notifyReset({ scope: "visualization" }),
-        },
+    const indicatorFolder = visualizationFolder.addFolder({
+        title: WORLD_WIND_GUI.particleIndicators,
+        expanded: false,
     });
-    const visualizationShapeBinding = addBinding(visualizationFolder, config.visualization, "shape", { options: WORLD_WIND_PARTICLE_SHAPE_OPTIONS }, "visualization.shape");
-    const visualizationLengthBinding = addBinding(visualizationFolder, config.visualization, "streak_length", WORLD_WIND_CONTROL_LIMITS.visualization.streak_length, "visualization.streak_length");
+    decorateTweakpaneFolder(indicatorFolder, "#ffd166");
+    addConfigDescriptionList({
+        folder: indicatorFolder,
+        expanded: false,
+        items: [...WORLD_WIND_PARTICLE_INDICATOR_INFO],
+    });
+    addConfigResetButton({
+        folder: indicatorFolder,
+        target: config.visualization,
+        getDefaults: () => {
+            const defaults = getDefaults().visualization;
+            return {
+                indicator_share: defaults.indicator_share,
+                indicator_threshold: defaults.indicator_threshold,
+            };
+        },
+        tooltip: "Reset Hybrid flow indicators",
+        onReset: () => notifyReset({ scope: "visualization" }),
+    });
+    const visualizationIndicatorShareBinding = addBinding(
+        indicatorFolder,
+        config.visualization,
+        "indicator_share",
+        WORLD_WIND_CONTROL_LIMITS.visualization.indicator_share,
+        "visualization.indicator_share",
+    );
+    const visualizationIndicatorThresholdBinding = addBinding(
+        indicatorFolder,
+        config.visualization,
+        "indicator_threshold",
+        WORLD_WIND_CONTROL_LIMITS.visualization.indicator_threshold,
+        "visualization.indicator_threshold",
+    );
 
     const lifecycleFolder = visualizationFolder.addFolder({ title: WORLD_WIND_GUI.particleLifecycle, expanded: false });
     decorateTweakpaneFolder(lifecycleFolder, WORLD_WIND_BRANCH_COLORS.particles);
@@ -868,12 +1074,24 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         .on("change", () => notifyChange("debug.map_cloud_enabled"));
     const mapTreesBinding = consumerMapsFolder.addInput(config.debug, "map_trees_enabled", { label: "Trees map" })
         .on("change", () => notifyChange("debug.map_trees_enabled"));
+    mapTreesBinding.disabled = true;
     allBindings.push(mapSurfaceBinding, mapGrassBinding, mapCloudBinding, mapTreesBinding);
 
     syncState = () => {
         externalMixBinding.disabled = config.density.external_mode === "ignore";
+        externalSurfaceFullHeightBinding.disabled = config.density.external_mode === "ignore";
+        externalSurfaceFadeHeightBinding.disabled = config.density.external_mode === "ignore";
         countBinding.disabled = config.visualization.quality !== "custom";
-        visualizationLengthBinding.disabled = config.visualization.shape !== "streaks";
+        const tracers = config.visualization.presentation === "tracers";
+        const hybrid = config.visualization.presentation === "hybrid";
+        visualizationShapeBinding.hidden = !tracers;
+        visualizationLengthBinding.disabled = !hybrid
+            && !(tracers && config.visualization.shape === "streaks");
+        lifecycleFolder.hidden = !tracers;
+        indicatorFolder.hidden = !hybrid;
+        verticalProfileBindings.forEach((binding) => {
+            binding.disabled = !config.vertical_profiles.enabled;
+        });
         debugSliceHeightBinding.disabled = config.debug.slice !== "custom";
         WORLD_WIND_CONSUMER_IDS.forEach((id) => {
             const consumer = config.consumers[id];
@@ -897,11 +1115,37 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.speed, speedBinding, [...folderAncestors, baseFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.gustAmount, gustStrengthBinding, [...folderAncestors, gustFolder]);
     registerTarget(
+        WORLD_WIND_QUICK_TARGET_IDS.verticalProfiles,
+        verticalProfilesFolder,
+        [...folderAncestors, verticalProfilesFolder],
+    );
+    registerTarget(
+        WORLD_WIND_QUICK_TARGET_IDS.verticalProfilesEnabled,
+        verticalProfilesEnabledBinding,
+        [...folderAncestors, verticalProfilesFolder],
+    );
+    registerTarget(
+        WORLD_WIND_QUICK_TARGET_IDS.verticalSurfaceSpeed,
+        surfaceProfileGui.speed,
+        [...folderAncestors, verticalProfilesFolder, surfaceProfileGui.folder],
+    );
+    registerTarget(
+        WORLD_WIND_QUICK_TARGET_IDS.verticalAirSpeed,
+        airProfileGui.speed,
+        [...folderAncestors, verticalProfilesFolder, airProfileGui.folder],
+    );
+    registerTarget(
+        WORLD_WIND_QUICK_TARGET_IDS.verticalCloudSpeed,
+        cloudProfileGui.speed,
+        [...folderAncestors, verticalProfilesFolder, cloudProfileGui.folder],
+    );
+    registerTarget(
         WORLD_WIND_QUICK_TARGET_IDS.visualizationEnabled,
         visualizationEnabledBinding,
         [...folderAncestors, visualizationFolder],
     );
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationMode, visualizationModeBinding, [...folderAncestors, visualizationFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationPresentation, visualizationPresentationBinding, [...folderAncestors, visualizationFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationShape, visualizationShapeBinding, [...folderAncestors, visualizationFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationQuality, visualizationQualityBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationCount, countBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
@@ -925,6 +1169,16 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         WORLD_WIND_QUICK_TARGET_IDS.visualizationDensity,
         visualizationDensityBinding,
         [...folderAncestors, visualizationFolder, appearanceBudgetFolder],
+    );
+    registerTarget(
+        WORLD_WIND_QUICK_TARGET_IDS.visualizationIndicatorShare,
+        visualizationIndicatorShareBinding,
+        [...folderAncestors, visualizationFolder, indicatorFolder],
+    );
+    registerTarget(
+        WORLD_WIND_QUICK_TARGET_IDS.visualizationIndicatorThreshold,
+        visualizationIndicatorThresholdBinding,
+        [...folderAncestors, visualizationFolder, indicatorFolder],
     );
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugScene, sceneDebugFolder, [...folderAncestors, debugFolder, sceneDebugFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneGridXZ, debugSceneGridXZBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);

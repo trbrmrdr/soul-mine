@@ -1,4 +1,11 @@
 import { conf_many, normalizeChSize } from "../../config";
+import {
+    cloneCurve,
+    CURVE_PRESETS,
+    curveFromUnknown,
+    type Curve4,
+    type CurvePresetName,
+} from "../../../../base/tweakpane/MotionCurve";
 import { normalizeGrassDensitySamplesPerChunk } from "./GrassDensityMap";
 import { GrassTrailConfigModel, type GrassTrailConfig } from "./GrassTrailConfig";
 
@@ -49,12 +56,26 @@ export type GrassWindConfig = {
     local_speed: number;
     phase_scale: number;
     bend_gain: number;
-    noise_bias: number;
+    variation: number;
     wave_scale: number;
     smoothing_time: number;
 };
 
 export type GrassGroundMaskMode = "off" | "replace" | "multiply";
+export type GrassStreamFadeMode = "time" | "depth" | "hybrid";
+
+export type GrassStreamFadeConfig = {
+    mode: GrassStreamFadeMode;
+    time: number;
+    depth_ch: number;
+    curve_preset: CurvePresetName;
+    curve: Curve4;
+};
+
+export type GrassLodTransitionConfig = {
+    curve_preset: CurvePresetName;
+    curve: Curve4;
+};
 
 // Постоянная решётка render-секторов вокруг carrier-центра.
 export type GrassCameraTilesConfig = {
@@ -66,6 +87,8 @@ export type GrassCameraTilesConfig = {
     mid_per_chunk: number;
     far_per_chunk: number;
     transition_blend_ch: number;
+    stream_fade: GrassStreamFadeConfig;
+    lod_transition: GrassLodTransitionConfig;
     density_map: {
         enabled: boolean;
         scale_ch: number;
@@ -101,7 +124,6 @@ export type GrassTreeConfig = {
     wind_glow: GrassWindGlowConfig;
     wind: GrassWindConfig;
     interaction: GrassTrailConfig;
-    flowMul: number;
 };
 
 export type GrassConfigRoot = {
@@ -142,7 +164,7 @@ const DEFAULT_WIND: GrassWindConfig = {
     local_speed: 0.5,
     phase_scale: 1,
     bend_gain: 0.44,
-    noise_bias: 1.2,
+    variation: 0.65,
     wave_scale: 1,
     smoothing_time: 0.35,
 };
@@ -156,6 +178,17 @@ const DEFAULT_CAMERA_TILES: GrassCameraTilesConfig = {
     mid_per_chunk: -1,
     far_per_chunk: -1,
     transition_blend_ch: -1,
+    stream_fade: {
+        mode: "hybrid",
+        time: 0.32,
+        depth_ch: 1,
+        curve_preset: "ease_out",
+        curve: cloneCurve(CURVE_PRESETS.ease_out),
+    },
+    lod_transition: {
+        curve_preset: "ease_in_out",
+        curve: cloneCurve(CURVE_PRESETS.ease_in_out),
+    },
     density_map: {
         enabled: true,
         scale_ch: 4,
@@ -226,6 +259,13 @@ const asRecord = (value: unknown): Record<string, any> => {
     return value as Record<string, any>;
 };
 
+const normalizeCurvePreset = (value: unknown, fallback: CurvePresetName): CurvePresetName => {
+    if (value === "custom") return value;
+    return typeof value === "string" && value in CURVE_PRESETS
+        ? value as CurvePresetName
+        : fallback;
+};
+
 export function createGrassConfigDefaults(): GrassConfigRoot {
     return {
         tree: {
@@ -236,6 +276,14 @@ export function createGrassConfigDefaults(): GrassConfigRoot {
             prt_grass_out: conf_many.CNT_PARTICLES_GRASS_OUT ?? 100 * 100 * 4,
             camera_tiles: {
                 ...DEFAULT_CAMERA_TILES,
+                stream_fade: {
+                    ...DEFAULT_CAMERA_TILES.stream_fade,
+                    curve: cloneCurve(DEFAULT_CAMERA_TILES.stream_fade.curve),
+                },
+                lod_transition: {
+                    ...DEFAULT_CAMERA_TILES.lod_transition,
+                    curve: cloneCurve(DEFAULT_CAMERA_TILES.lod_transition.curve),
+                },
                 density_map: { ...DEFAULT_CAMERA_TILES.density_map },
                 ground_mask: { ...DEFAULT_CAMERA_TILES.ground_mask },
                 debug: { ...DEFAULT_CAMERA_TILES.debug },
@@ -251,7 +299,6 @@ export function createGrassConfigDefaults(): GrassConfigRoot {
             wind_glow: { ...DEFAULT_WIND_GLOW },
             wind: { ...DEFAULT_WIND },
             interaction: GrassTrailConfigModel.createDefaults(),
-            flowMul: 1.0,
         },
     };
 }
@@ -298,6 +345,8 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
         )
         : Math.max(centerWindow, Math.min(tree.ch_size, requestedMidWindow));
     const cameraTilesDebugRaw = asRecord(cameraTilesRaw.debug);
+    const streamFadeRaw = asRecord(cameraTilesRaw.stream_fade);
+    const lodTransitionRaw = asRecord(cameraTilesRaw.lod_transition);
     const densityMapRaw = asRecord(cameraTilesRaw.density_map);
     const groundMaskRaw = asRecord(cameraTilesRaw.ground_mask);
     const nearChunks = Math.max(1, centerWindow * centerWindow);
@@ -344,6 +393,47 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
                     : legacyBlendChunks,
             ),
         ),
+        stream_fade: {
+            mode: streamFadeRaw.mode === "time" || streamFadeRaw.mode === "depth"
+                ? streamFadeRaw.mode
+                : "hybrid",
+            time: Math.max(
+                0,
+                Math.min(
+                    10,
+                    Number.isFinite(Number(streamFadeRaw.time))
+                        ? Number(streamFadeRaw.time)
+                        : DEFAULT_CAMERA_TILES.stream_fade.time,
+                ),
+            ),
+            depth_ch: Math.max(
+                0,
+                Math.min(
+                    8,
+                    Number.isFinite(Number(streamFadeRaw.depth_ch))
+                        ? Number(streamFadeRaw.depth_ch)
+                        : DEFAULT_CAMERA_TILES.stream_fade.depth_ch,
+                ),
+            ),
+            curve_preset: normalizeCurvePreset(
+                streamFadeRaw.curve_preset,
+                DEFAULT_CAMERA_TILES.stream_fade.curve_preset,
+            ),
+            curve: curveFromUnknown(
+                streamFadeRaw.curve,
+                DEFAULT_CAMERA_TILES.stream_fade.curve,
+            ),
+        },
+        lod_transition: {
+            curve_preset: normalizeCurvePreset(
+                lodTransitionRaw.curve_preset,
+                DEFAULT_CAMERA_TILES.lod_transition.curve_preset,
+            ),
+            curve: curveFromUnknown(
+                lodTransitionRaw.curve,
+                DEFAULT_CAMERA_TILES.lod_transition.curve,
+            ),
+        },
         density_map: {
             enabled: densityMapRaw.enabled !== false,
             scale_ch: Math.max(0.25, Math.min(32, Number(densityMapRaw.scale_ch) || DEFAULT_CAMERA_TILES.density_map.scale_ch)),
@@ -440,31 +530,35 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
                 : Number.isFinite(legacyWindSpeed) ? legacyWindSpeed : DEFAULT_WIND.local_speed,
         )),
         phase_scale: Math.max(0, Math.min(
-            4,
+            2,
             Number.isFinite(Number(windRaw.phase_scale))
                 ? Number(windRaw.phase_scale)
                 : DEFAULT_WIND.phase_scale,
         )),
         bend_gain: Math.max(0, Math.min(
-            4,
+            Math.PI / 3,
             Number.isFinite(Number(windRaw.bend_gain))
                 ? Number(windRaw.bend_gain)
                 : Number.isFinite(legacyBendGain) ? legacyBendGain : DEFAULT_WIND.bend_gain,
         )),
-        noise_bias: Math.max(-2, Math.min(
-            3,
-            Number.isFinite(Number(windRaw.noise_bias))
-                ? Number(windRaw.noise_bias)
-                : Number.isFinite(legacyNoiseBias) ? legacyNoiseBias : DEFAULT_WIND.noise_bias,
+        variation: Math.max(0, Math.min(
+            1,
+            Number.isFinite(Number(windRaw.variation))
+                ? Number(windRaw.variation)
+                : Number.isFinite(Number(windRaw.noise_bias))
+                    ? (Number(windRaw.noise_bias) - 0.2) / 1.5
+                    : Number.isFinite(legacyNoiseBias)
+                        ? (legacyNoiseBias - 0.2) / 1.5
+                        : DEFAULT_WIND.variation,
         )),
         wave_scale: Math.max(0.02, Math.min(
-            8,
+            4,
             Number.isFinite(Number(windRaw.wave_scale))
                 ? Number(windRaw.wave_scale)
                 : Number.isFinite(legacyWaveScale) ? legacyWaveScale : DEFAULT_WIND.wave_scale,
         )),
         smoothing_time: Math.max(0, Math.min(
-            4,
+            2,
             Number.isFinite(Number(windRaw.smoothing_time))
                 ? Number(windRaw.smoothing_time)
                 : DEFAULT_WIND.smoothing_time,
@@ -476,6 +570,7 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
     delete tree.uTest_2;
     delete tree.uTest_3;
     delete tree.wind_wave_scale;
+    delete tree.flowMul;
 
     const nextInteraction = GrassTrailConfigModel.normalize(tree.interaction, tree.ch_size);
     const interaction = (tree.interaction && typeof tree.interaction === "object"
@@ -491,9 +586,16 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
             ? interaction.preview
             : { ...nextInteraction.preview }
     );
+    const interactionPulse = (
+        interaction.pulse && typeof interaction.pulse === "object"
+            ? interaction.pulse
+            : { ...nextInteraction.pulse }
+    );
     Object.assign(interactionApplication, nextInteraction.application);
     Object.assign(interactionPreview, nextInteraction.preview);
+    Object.assign(interactionPulse, nextInteraction.pulse);
     Object.assign(interaction, nextInteraction);
+    interaction.pulse = interactionPulse;
     interaction.application = interactionApplication;
     interaction.preview = interactionPreview;
     tree.interaction = interaction;

@@ -100,6 +100,8 @@
 #loader.loader-complete #loader-progress {
     opacity: 1;
     filter: url(#loader-soft-bloom);
+    animation: none;
+    stroke-dashoffset: 0;
 }
 
 #loader.loader-error #loader-progress {
@@ -133,11 +135,11 @@
 }
 
 .show {
-    animation: show 800ms ease-in-out 0ms both;
+    animation: show var(--soulmine-transition-duration, 420ms) var(--soulmine-transition-easing, ease-in-out) 0ms both;
 }
 
 .hide {
-    animation: hide 800ms ease-in-out 0ms both;
+    animation: hide var(--soulmine-transition-duration, 420ms) var(--soulmine-transition-easing, ease-in-out) 0ms both;
 }
 
 @keyframes show {

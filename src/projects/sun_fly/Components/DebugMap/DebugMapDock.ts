@@ -6,6 +6,7 @@ import { windowModeToSize } from "../../config";
 import options from "../../options";
 import type { CloudField } from "../CloudField/CloudField";
 import type Grass from "../Grass/Grass";
+import { GRASS_CAMERA_TILES_DEBUG_COLORS } from "../Grass/GrassGuiMeta";
 import type { MorphMesh } from "../MorphMesh/MorphMesh";
 import type { WorldField } from "../WorldField/WorldField";
 import type { WorldVisualLab } from "../WorldVisualLab/WorldVisualLab";
@@ -31,6 +32,15 @@ import { DEBUG_MAP_DOCK_INFO } from "./DebugMapDockGuiMeta";
 
 const CONFIG_KEY = "debug_map_dock_config_v1";
 const STYLE_ID = "sun-fly-debug-map-dock-style";
+const parseHexRgb = (value: string) => {
+    const packed = Number.parseInt(value.replace("#", ""), 16);
+    return [(packed >> 16) & 255, (packed >> 8) & 255, packed & 255] as const;
+};
+const GRASS_LOD_MAP_RGB = {
+    near: parseHexRgb(GRASS_CAMERA_TILES_DEBUG_COLORS.near),
+    mid: parseHexRgb(GRASS_CAMERA_TILES_DEBUG_COLORS.mid),
+    far: parseHexRgb(GRASS_CAMERA_TILES_DEBUG_COLORS.far),
+} as const;
 
 export type DebugMapDockMode = "stack" | "tabs" | "overlay";
 export type { DebugMapDockActive, DebugMapWorldOverlayChannel } from "./DebugMapCatalog";
@@ -42,6 +52,7 @@ export type DebugMapDockConfig = {
     world_enabled: boolean;
     ground_mask_enabled: boolean;
     grass_enabled: boolean;
+    grass_lod_enabled: boolean;
     camera_enabled: boolean;
     size: number;
     overlay_opacity: number;
@@ -113,6 +124,7 @@ function defaults(): DebugMapDockConfig {
         world_enabled: true,
         ground_mask_enabled: false,
         grass_enabled: false,
+        grass_lod_enabled: false,
         camera_enabled: true,
         size: 184,
         overlay_opacity: 0.58,
@@ -134,6 +146,7 @@ function normalize(raw: Partial<DebugMapDockConfig> | null | undefined): DebugMa
         world_enabled: raw?.world_enabled !== false,
         ground_mask_enabled: raw?.ground_mask_enabled === true,
         grass_enabled: raw?.grass_enabled === true,
+        grass_lod_enabled: raw?.grass_lod_enabled === true,
         camera_enabled: raw?.camera_enabled !== false,
         size: Math.max(112, Math.min(320, Math.round(Number(raw?.size) || base.size))),
         overlay_opacity: Math.max(0.05, Math.min(1, Number(raw?.overlay_opacity) || base.overlay_opacity)),
@@ -163,6 +176,14 @@ function ensureStyle() {
 .sun-fly-debug-map-opacity { display:none; width:100%; height:10px; margin:0; accent-color:#7fd8ff; cursor:ew-resize; }
 .sun-fly-debug-map-dock.is-overlay .sun-fly-debug-map-opacity { display:block; }
 .sun-fly-debug-map-opacity:disabled { opacity:.25; cursor:not-allowed; }
+.sun-fly-debug-map-dock.is-overlay { flex-direction:column; align-items:flex-start; gap:4px; }
+.sun-fly-debug-map-dock.is-overlay .sun-fly-debug-map-tabs { width:max-content; max-width:min(720px,calc(100vw - 24px)); max-height:none; flex-direction:row; gap:3px; overflow-x:auto; overflow-y:hidden; padding-bottom:2px; }
+.sun-fly-debug-map-dock.is-overlay .sun-fly-debug-map-tab-row { flex:0 0 auto; grid-template-columns:minmax(44px,auto) 58px; align-items:center; gap:4px; padding:2px; border-top:2px solid var(--debug-owner-color, rgba(180,205,235,.38)); border-left:0; }
+.sun-fly-debug-map-dock.is-overlay .sun-fly-debug-map-tab-row[data-owner-label]::before { display:none; }
+.sun-fly-debug-map-dock.is-overlay .sun-fly-debug-map-tabs button { width:auto; min-width:44px; max-width:96px; padding:2px 5px; }
+.sun-fly-debug-map-dock.is-overlay .sun-fly-debug-map-opacity { width:58px; height:12px; }
+.sun-fly-debug-map-dock.is-overlay .sun-fly-debug-map-tab-row[data-map-kind="gpu"] { grid-template-columns:minmax(44px,auto); }
+.sun-fly-debug-map-dock.is-overlay .sun-fly-debug-map-tab-row[data-map-kind="gpu"] .sun-fly-debug-map-opacity { display:none; }
 .sun-fly-debug-map-stack { display:flex; flex-direction:column-reverse; gap:7px; }
 .sun-fly-debug-map-stack.is-stack { height:calc(100vh - 100px); flex-wrap:wrap; align-content:flex-start; }
 .sun-fly-debug-map-stack.is-overlay { position:relative; display:block; }
@@ -296,6 +317,7 @@ export class DebugMapDock {
         const tabRow = document.createElement("div");
         tabRow.className = "sun-fly-debug-map-tab-row";
         tabRow.dataset.owner = definition.owner;
+        tabRow.dataset.mapKind = definition.kind;
         tabRow.style.setProperty("--debug-owner-color", DEBUG_MAP_OWNER_COLORS[definition.owner]);
         const previousOwner = (this._tabs?.lastElementChild as HTMLElement | null)?.dataset.owner;
         if (previousOwner !== definition.owner) {
@@ -367,6 +389,7 @@ export class DebugMapDock {
         const worldBinding = folder.addInput(this.config, "world_enabled", { label: "World / Morph" }).on("change", onChange);
         const groundBinding = folder.addInput(this.config, "ground_mask_enabled", { label: "Ground Height Mask" }).on("change", onChange);
         const grassBinding = folder.addInput(this.config, "grass_enabled", { label: "Grass density" }).on("change", onChange);
+        const grassLodBinding = folder.addInput(this.config, "grass_lod_enabled", { label: "Grass LOD transition" }).on("change", onChange);
         const cameraBinding = folder.addInput(this.config, "camera_enabled", { label: "Hero camera panel" }).on("change", onChange);
         let cloudBinding: { element: HTMLElement } | null = null;
         if (cloudField) {
@@ -396,6 +419,7 @@ export class DebugMapDock {
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugWorld, worldBinding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugGround, groundBinding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugGrass, grassBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugGrassLod, grassLodBinding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugCamera, cameraBinding);
         if (cloudBinding) registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugCloud, cloudBinding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugSize, sizeBinding);
@@ -452,6 +476,7 @@ export class DebugMapDock {
         if (id === "world") return this.config.world_enabled;
         if (id === "ground") return this.config.ground_mask_enabled;
         if (id === "grass") return this.config.grass_enabled;
+        if (id === "grass-lod") return this.config.grass_lod_enabled;
         if (id === "camera") return this.config.camera_enabled;
         return false;
     }
@@ -518,6 +543,19 @@ export class DebugMapDock {
                     ? "Grass Density Map выключена у владельца"
                     : !this.config.grass_enabled
                         ? "Grass Density выключена в Debug Maps" : "",
+        }) || changed;
+
+        const grassLodAvailable = grass?.isLodTransitionMapAvailable() === true;
+        changed = this._setMapState("grass-lod", {
+            enabled: this.config.grass_lod_enabled,
+            available: grassLodAvailable,
+            reason: !grass
+                ? "Grass не создан"
+                : !this.config.grass_lod_enabled
+                    ? "Grass LOD Transition выключена в Debug Maps"
+                    : grassLodAvailable
+                        ? ""
+                        : "Grass Camera Tiles / N-M-F renderer не активен",
         }) || changed;
 
         const treeConfig = worldVisualLab?.config.trees;
@@ -664,7 +702,7 @@ export class DebugMapDock {
             record.status.textContent = state.reason || "Источник недоступен";
             record.body.style.width = `${this.config.size}px`;
             record.body.style.height = `${this.config.size}px`;
-            record.tabRow.style.display = "grid";
+            record.tabRow.style.display = tabsMode || (overlayMode && state.enabled) ? "" : "none";
             record.tab.disabled = !usable;
             record.tab.classList.toggle("is-active", usable && isActive);
             record.tab.classList.toggle("is-enabled", state.enabled);
@@ -672,6 +710,7 @@ export class DebugMapDock {
                 ? `${record.definition.title}: доступно`
                 : `${record.definition.title}: ${state.reason || (state.enabled ? "источник недоступен" : "выключено владельцем")}`;
             record.opacity.value = String(this._getLayerOpacity(record.definition.id));
+            record.opacity.disabled = record.definition.kind === "gpu" || !usable;
             if (record.canvas) {
                 record.canvas.style.opacity = overlayMode ? String(this._getLayerOpacity(record.definition.id)) : "1";
                 record.canvas.style.mixBlendMode = overlayMode ? "screen" : "normal";
@@ -768,9 +807,28 @@ export class DebugMapDock {
             ? Math.max(1, cloudField?.getStateMapWorldSize() ?? 0)
             : textureWorldSize;
         const treeConfig = worldVisualLab?.config.trees;
+        const grassLodSnapshot = definition.id === "grass-lod"
+            ? grass?.getLodTransitionMapSnapshot() ?? null
+            : null;
+        const grassLodTiles = grassLodSnapshot
+            ? new Map(grassLodSnapshot.tiles.map(tile => [`${tile.relativeChunkX}|${tile.relativeChunkZ}`, tile] as const))
+            : null;
+        const sampleGrassLodCurve = (value: number) => {
+            const samples = grassLodSnapshot?.lodCurveSamples;
+            if (!samples || samples.length < 8) return Math.max(0, Math.min(1, value));
+            const sampleCount = samples.length / 4;
+            const position = Math.max(0, Math.min(1, value)) * (sampleCount - 1);
+            const low = Math.floor(position);
+            const high = Math.min(sampleCount - 1, low + 1);
+            const mix = position - low;
+            const a = samples[low * 4] / 255;
+            const b = samples[high * 4] / 255;
+            return a + (b - a) * mix;
+        };
         const pixelMap = definition.id === "world"
             || definition.id === "ground"
             || definition.id === "grass"
+            || definition.id === "grass-lod"
             || definition.id === "tree-density";
         if (pixelMap) {
             const pixels = record.pixels ??= ctx.createImageData(size, size);
@@ -808,6 +866,58 @@ export class DebugMapDock {
                         g = 224;
                         b = 72;
                         a = 22 + density * 233;
+                    } else if (definition.id === "grass-lod" && grassLodSnapshot && grassLodTiles) {
+                        let localX = fieldX - grassLodSnapshot.fieldCenterX;
+                        let localZ = fieldZ - grassLodSnapshot.fieldCenterZ;
+                        const period = grassLodSnapshot.fieldPeriod;
+                        if (period > 0.0001) {
+                            localX -= Math.round(localX / period) * period;
+                            localZ -= Math.round(localZ / period) * period;
+                        }
+                        const relativeChunkX = Math.round(
+                            (localX - grassLodSnapshot.gridOriginLocalX) / grassLodSnapshot.tileSize,
+                        );
+                        const relativeChunkZ = Math.round(
+                            (localZ - grassLodSnapshot.gridOriginLocalZ) / grassLodSnapshot.tileSize,
+                        );
+                        const tile = grassLodTiles.get(`${relativeChunkX}|${relativeChunkZ}`);
+                        if (tile) {
+                            const nearCount = Math.max(0, grassLodSnapshot.nearPerChunk);
+                            const midCount = Math.max(0, grassLodSnapshot.midPerChunk);
+                            const farCount = Math.max(0, grassLodSnapshot.farPerChunk);
+                            const sourceCount = Math.max(0.0001, tile.sourceCount);
+                            const rootRadius = Math.max(Math.abs(localX), Math.abs(localZ));
+                            const centerHalf = grassLodSnapshot.centerTiles * grassLodSnapshot.tileSize * 0.5;
+                            const midHalf = grassLodSnapshot.midTiles * grassLodSnapshot.tileSize * 0.5;
+                            const blend = Math.max(0, grassLodSnapshot.transitionBlendWorld);
+                            let targetCount = tile.band === "near" ? nearCount : tile.band === "mid" ? midCount : farCount;
+                            if (blend > 0.0001) {
+                                if (tile.band === "near" && nearCount > midCount) {
+                                    const k = sampleGrassLodCurve((centerHalf - rootRadius) / blend);
+                                    targetCount = midCount + (nearCount - midCount) * k;
+                                } else if (tile.band === "mid") {
+                                    if (midCount > nearCount) {
+                                        const k = sampleGrassLodCurve((rootRadius - centerHalf) / blend);
+                                        targetCount = Math.min(targetCount, nearCount + (midCount - nearCount) * k);
+                                    }
+                                    if (midCount > farCount && midHalf > centerHalf + 0.0001) {
+                                        const k = sampleGrassLodCurve((midHalf - rootRadius) / blend);
+                                        targetCount = Math.min(targetCount, farCount + (midCount - farCount) * k);
+                                    }
+                                } else if (tile.band === "far" && farCount > midCount && midHalf > centerHalf + 0.0001) {
+                                    const k = sampleGrassLodCurve((rootRadius - midHalf) / blend);
+                                    targetCount = midCount + (farCount - midCount) * k;
+                                }
+                            }
+                            const visibleK = Math.max(0, Math.min(1, targetCount / sourceCount));
+                            const streamK = Math.max(0, Math.min(1, tile.streamK));
+                            const brightness = (0.22 + visibleK * 0.78) * (0.2 + streamK * 0.8);
+                            const color = GRASS_LOD_MAP_RGB[tile.band];
+                            r = color[0] * brightness;
+                            g = color[1] * brightness;
+                            b = color[2] * brightness;
+                            a = 44 + streamK * 211;
+                        }
                     } else if (definition.id === "tree-density" && worldVisualLab) {
                         const density = worldVisualLab.sampleTreeDensityAtField(fieldX, fieldZ);
                         const empty = WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_COLORS.empty.rgb;

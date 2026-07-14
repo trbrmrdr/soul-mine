@@ -19,6 +19,7 @@ const RELEVANT_DIRECTORY_EXTENSIONS = new Set([
     ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif",
 ]);
 const RELEASE_LOG_LIMIT = 600;
+const RELEASE_STATUS_CACHE_MS = 10000;
 
 function isSafeId(value) {
     return typeof value === "string" && /^[a-z0-9][a-z0-9-]*$/.test(value);
@@ -229,6 +230,7 @@ class ReleaseBuildController {
         this.broadcastState = broadcastState;
         this.spawnProcess = spawnProcess;
         this.activeActionId = null;
+        this.bundleStatusCache = null;
         this.runtimes = new Map();
 
         for (const action of manifest.actions) {
@@ -290,7 +292,14 @@ class ReleaseBuildController {
     }
 
     createState() {
-        const bundles = inspectReleaseBundles(this.manifest, this.root);
+        const now = Date.now();
+        if (!this.bundleStatusCache || now - this.bundleStatusCache.checkedAt >= RELEASE_STATUS_CACHE_MS) {
+            this.bundleStatusCache = {
+                checkedAt: now,
+                bundles: inspectReleaseBundles(this.manifest, this.root),
+            };
+        }
+        const { bundles, checkedAt } = this.bundleStatusCache;
         const bundleStatuses = new Map(bundles.map((bundle) => [bundle.id, bundle]));
         const actions = this.manifest.actions.map((action) => {
             const runtime = this.runtimes.get(action.id);
@@ -311,7 +320,7 @@ class ReleaseBuildController {
                 logs: runtime.logs,
             };
         });
-        return { bundles, actions, activeActionId: this.activeActionId };
+        return { bundles, actions, activeActionId: this.activeActionId, checkedAt };
     }
 
     run(actionId) {
@@ -352,20 +361,21 @@ class ReleaseBuildController {
         runtime.child = child;
         this.pipeLines(runtime, "stdout", child.stdout);
         this.pipeLines(runtime, "stderr", child.stderr);
+        let spawnError = null;
         child.on("error", (error) => {
+            spawnError = error;
             this.appendLog(runtime, "stderr", error.stack || error.message);
-            runtime.status = "error";
-            this.broadcastState();
         });
-        child.on("exit", (code, signal) => {
+        child.on("close", (code, signal) => {
             if (runtime.child !== child) return;
             runtime.child = null;
             runtime.finishedAt = Date.now();
             runtime.exitCode = code;
             runtime.signal = signal;
-            runtime.status = code === 0 ? "success" : "error";
+            runtime.status = !spawnError && code === 0 ? "success" : "error";
             this.activeActionId = null;
-            this.appendLog(runtime, "control", code === 0
+            this.bundleStatusCache = null;
+            this.appendLog(runtime, "control", runtime.status === "success"
                 ? "Release-сборка завершена успешно; свежесть артефактов обновлена."
                 : `Release-сборка завершилась с ошибкой: code=${code ?? "null"}, signal=${signal ?? "none"}`);
             this.broadcastState();

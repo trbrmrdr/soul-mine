@@ -195,3 +195,194 @@ export const BASE_TOUCH_CONTROLS_FIELDS: Record<string, ConfigFieldHelpMeta> = {
         desc: "Диаметр главной action-кнопки. Takeoff, Dive, Boost и будущие slots масштабируются от этого значения.",
     },
 };
+
+export const BASE_ROOT_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Base runtime",
+        label: "Базовые настройки",
+        fieldHelp: false,
+        desc: "Общий framework-раздел проекта: камера и фон, сенсорное управление, debug-отрисовка, качество рендера, загрузка, переходы, Dev Reload и инструменты. Эти группы создаёт BaseApp один раз и проекты их не дублируют.",
+        bullets: [
+            "Reset camera возвращает активную камеру в исходный ракурс, не меняя настройки проекта целиком.",
+            "Вложенные группы имеют собственные Info и локальные Reset там, где существует отдельная сохраняемая конфигурация.",
+        ],
+    },
+];
+
+export const BASE_ROOT_FIELDS: Record<string, ConfigFieldHelpMeta> = {
+    hasOrthographicCamera: {
+        name: "hasOrthographicCamera",
+        label: "Проекция камеры",
+        desc: "Переключает базовую камеру между ортографической и перспективной проекцией и сразу обновляет размер viewport.",
+    },
+    backColor: {
+        name: "backColor",
+        label: "Цвет фона",
+        desc: "Задаёт цвет фона Three.js Scene. Это не цвет loader-overlay и не постпроцессинг.",
+    },
+};
+
+export const BASE_LOADER_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Loader phases",
+        label: "Фазы загрузки",
+        fieldHelp: false,
+        desc: "Critical-фаза удерживает центральный loader только для ресурсов, без которых нельзя дать первый управляемый кадр. Background-фаза оставляет компактный индикатор и не блокирует canvas или input.",
+        bullets: [
+            "Alpha управляет прозрачностью backdrop loader-а, а не прозрачностью canvas или сцены.",
+            "Minimum visible задаёт минимальное время видимости loader-а и не задерживает готовность самой сцены.",
+            "Auto выбирает Development или Release по ранней release policy; два явных профиля позволяют принудительно тестировать соответствующее представление.",
+        ],
+    },
+];
+
+export const BASE_LOADER_FIELDS: Record<string, ConfigFieldHelpMeta> = {
+    profile: {
+        name: "profile",
+        label: "Профиль представления",
+        desc: "Auto читает release policy страницы; Development и Release принудительно включают соответствующие alpha и minimum visible для проверки интерфейса.",
+    },
+    criticalBackdropOpacity: {
+        name: "criticalBackdropOpacity",
+        label: "Critical alpha · Development",
+        desc: "Прозрачность backdrop критичной фазы в development. Ноль оставляет рабочий canvas полностью видимым.",
+    },
+    releaseCriticalBackdropOpacity: {
+        name: "releaseCriticalBackdropOpacity",
+        label: "Critical alpha · Release",
+        desc: "Прозрачность backdrop критичной фазы в release, пока не готов обязательный набор ресурсов.",
+    },
+    backgroundBackdropOpacity: {
+        name: "backgroundBackdropOpacity",
+        label: "Background alpha",
+        desc: "Прозрачность фона компактного индикатора во время некритичной фоновой загрузки; input остаётся доступным.",
+    },
+    criticalMinimumVisibleMs: {
+        name: "criticalMinimumVisibleMs",
+        label: "Critical minimum · Development",
+        desc: "Минимальное время показа critical-loader в development, в миллисекундах. Не задерживает запуск render loop.",
+    },
+    releaseCriticalMinimumVisibleMs: {
+        name: "releaseCriticalMinimumVisibleMs",
+        label: "Critical minimum · Release",
+        desc: "Минимальное время показа critical-loader в release, чтобы переход не выглядел случайной короткой вспышкой.",
+    },
+};
+
+export const BASE_PROJECT_TRANSITION_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Project transition",
+        label: "Переход между проектами",
+        fieldHelp: false,
+        desc: "Launcher удерживает snapshot последнего кадра старого проекта, создаёт новую сцену под ним и затем раскрывает новый кадр выбранным переходом.",
+        bullets: [
+            "Fade является рабочим и обязательным fallback.",
+            "Wind dissolve используется только при включённом adapter и зарегистрированной функции window.SoulmineProjectTransitionEffects.windDissolve.",
+            "Если adapter отсутствует, возвращает ошибку или отказывается обрабатывать переход, launcher автоматически применяет Fade.",
+        ],
+    },
+];
+
+export const BASE_PROJECT_TRANSITION_FIELDS: Record<string, ConfigFieldHelpMeta> = {
+    mode: {
+        name: "mode",
+        label: "Эффект перехода",
+        desc: "Выбирает обычный Fade или запрос к внешнему Wind dissolve adapter с безопасным возвратом к Fade.",
+    },
+    fadeDurationMs: {
+        name: "fadeDurationMs",
+        label: "Длительность Fade",
+        desc: "Время раскрытия нового проекта и общего fade loader-а, в миллисекундах.",
+    },
+    fadeEasing: {
+        name: "fadeEasing",
+        label: "CSS-кривая Fade",
+        desc: "Валидная CSS timing-function для Fade, например cubic-bezier(...), ease или linear.",
+    },
+};
+
+export const BASE_WIND_DISSOLVE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Wind dissolve adapter",
+        label: "Адаптер ветрового растворения",
+        fieldHelp: false,
+        desc: "Это контракт будущего shader-эффекта, а не встроенный готовый shader. Параметры передаются внешнему adapter; без него переход всегда остаётся Fade.",
+    },
+];
+
+export const BASE_WIND_DISSOLVE_FIELDS: Record<string, ConfigFieldHelpMeta> = {
+    enabled: {
+        name: "enabled",
+        label: "Разрешить адаптер",
+        desc: "Разрешает launcher вызвать зарегистрированный Wind dissolve adapter. Само включение не создаёт shader и не отменяет Fade fallback.",
+    },
+    speed: {
+        name: "speed",
+        label: "Скорость растворения",
+        desc: "Безразмерный множитель скорости, смысл которого определяет внешний adapter эффекта.",
+    },
+    color: {
+        name: "color",
+        label: "Световой цвет",
+        desc: "Цвет светового или ветрового края, передаваемый adapter-у как художественный параметр.",
+    },
+    lifetimeMs: {
+        name: "lifetimeMs",
+        label: "Время жизни",
+        desc: "Базовое время существования dissolve-overlay в миллисекундах. Adapter может вернуть собственную фактическую длительность.",
+    },
+};
+
+export const BASE_DEV_RELOAD_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Dev Reload",
+        label: "Перезагрузка разработки",
+        fieldHelp: false,
+        desc: "Управляет только перезагрузкой текущей вкладки после успешной webpack-сборки. Watcher и компиляция продолжают работать в обоих режимах.",
+        bullets: [
+            "AUTO перезагружает вкладку после наблюдаемой успешной сборки.",
+            "LOCKED оставляет страницу работающей и показывает NEW BUILD; режим хранится только в sessionStorage этой вкладки.",
+            "Ошибочная сборка никогда не перезагружает страницу. Reload now применяет готовую сборку вручную.",
+        ],
+    },
+];
+
+export const BASE_DEV_RELOAD_FIELDS: Record<string, ConfigFieldHelpMeta> = {
+    build: {
+        name: "build",
+        label: "Состояние сборки",
+        desc: "Текущее состояние соединения и последней webpack-сборки: CONNECTING, BUILDING, READY, NEW BUILD или ERROR.",
+    },
+};
+
+export const BASE_TOOLS_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Tools",
+        label: "Инструменты проекта",
+        fieldHelp: false,
+        desc: "Общие диагностические и служебные действия BaseApp. Они не создают второй project config и не запускают dev-server.",
+        bullets: [
+            "Performance monitor показывает FPS, frame time, память и renderer counters только когда включён.",
+            "Copy/Save project JSON работают с текущими сохранёнными настройками активного проекта.",
+            "Fullscreen меняет только режим текущей страницы; Delete all Soulmine data требует отдельного подтверждения.",
+        ],
+    },
+];
+
+export const BASE_TOOLS_FIELDS: Record<string, ConfigFieldHelpMeta> = {
+    enabled: {
+        name: "enabled",
+        label: "Монитор производительности",
+        desc: "Показывает или скрывает диагностический HUD FPS, frame time, memory и renderer counters.",
+    },
+    fps: {
+        name: "fps",
+        label: "Кадры в секунду",
+        desc: "Сглаженная оценка частоты кадров по текущему frame time.",
+    },
+    frameMs: {
+        name: "frameMs",
+        label: "Время кадра",
+        desc: "Сглаженная длительность одного кадра в миллисекундах.",
+    },
+};

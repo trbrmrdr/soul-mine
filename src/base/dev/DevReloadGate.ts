@@ -1,4 +1,12 @@
 import "./DevReloadGate.scss";
+import {
+    addConfigDescriptionList,
+    addConfigFieldHelpOverlay,
+} from "../tweakpane/TweakpaneTools";
+import {
+    BASE_DEV_RELOAD_FIELDS,
+    BASE_DEV_RELOAD_INFO,
+} from "../BaseGuiMeta";
 
 declare const __SOULMINE_DEV_RELOAD_GATE__: boolean;
 
@@ -50,16 +58,30 @@ export default class DevReloadGate {
 
         this._modeButton = this._folder.addButton({ title: "AUTO RELOAD" });
         this._modeButton.element.classList.add("soulmine-dev-reload-mode");
+        this._modeButton.element.title = "AUTO перезагружает вкладку после успешной сборки; LOCKED оставляет новую сборку неприменённой до ручного действия.";
         this._modeButton.on("click", () => this._setLocked(!this._locked));
 
         this._buildBinding = this._folder.addInput(this._model, "build", {
-            label: "Build (Сборка)",
+            label: "build",
         });
         this._buildBinding.disabled = true;
 
         this._reloadButton = this._folder.addButton({ title: "Reload now (Перезагрузить)" });
         this._reloadButton.element.classList.add("soulmine-dev-reload-now");
+        this._reloadButton.element.title = "Перезагрузить только эту вкладку и применить последнюю успешно собранную версию.";
         this._reloadButton.on("click", () => this._reload("manual"));
+
+        addConfigDescriptionList({
+            folder: this._folder,
+            items: BASE_DEV_RELOAD_INFO,
+        });
+        addConfigFieldHelpOverlay({
+            folder: this._folder,
+            title: "Состояние Dev Reload",
+            fields: [
+                { api: this._buildBinding, ...BASE_DEV_RELOAD_FIELDS.build },
+            ],
+        });
 
         this._render();
         this._connect();
@@ -84,12 +106,12 @@ export default class DevReloadGate {
             const snapshot = this._parseSnapshot(event);
             if (!snapshot) return;
             if (snapshot.state === "building") this._activeBuildId = snapshot.buildId;
-            this._applySnapshot(snapshot, false);
+            this._applySnapshot(snapshot);
         });
         events.addEventListener("status", (event) => {
             const snapshot = this._parseSnapshot(event);
             if (!snapshot) return;
-            this._applySnapshot(snapshot, true);
+            this._applySnapshot(snapshot);
         });
         events.onerror = () => {
             if (this._disposed) return;
@@ -117,7 +139,7 @@ export default class DevReloadGate {
         }
     }
 
-    private _applySnapshot(snapshot: DevBuildSnapshot, live: boolean) {
+    private _applySnapshot(snapshot: DevBuildSnapshot) {
         if (snapshot.state === "building") {
             this._activeBuildId = snapshot.buildId;
             this._pending = false;
@@ -137,7 +159,7 @@ export default class DevReloadGate {
         }
 
         if (snapshot.state === "success") {
-            const completedObservedBuild = live && this._activeBuildId === snapshot.buildId;
+            const completedObservedBuild = this._activeBuildId === snapshot.buildId;
             this._activeBuildId = null;
 
             if (completedObservedBuild && !this._locked) {
@@ -147,7 +169,7 @@ export default class DevReloadGate {
                 return;
             }
 
-            this._pending = completedObservedBuild && this._locked;
+            this._pending = this._locked && (completedObservedBuild || this._pending);
             this._model.build = this._pending
                 ? "NEW BUILD"
                 : snapshot.warnings > 0
@@ -211,7 +233,8 @@ export default class DevReloadGate {
         try {
             sessionStorage.setItem(SESSION_STORAGE_KEY, locked ? "true" : "false");
         } catch (error) {
-            // Private/embedded contexts may reject storage; the in-memory mode still works.
+            // В приватном или встроенном контексте storage может быть недоступен;
+            // режим всё равно продолжит работать до закрытия страницы.
         }
     }
 }

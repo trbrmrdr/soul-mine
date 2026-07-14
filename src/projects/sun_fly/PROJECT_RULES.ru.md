@@ -59,7 +59,7 @@
 - Для Bird/can_fly `Space` и `Ctrl/down` являются вертикальными командами; горизонтальная остановка живёт в `Shift+назад` / reverse brake. Подробный контракт: `MOVEMENT_RULES.md`, раздел `Bird / can_fly`.
 - Bird Touch UI является тонким adapter-ом общей системы `src/base/input`: он показывает Takeoff/Jump/Double Jump/Ascend, Dive и Boost, но доступность и прогресс всегда читает из `HeroMotion`.
 - SunFly создаёт один `GameHudRoot`; Quick Controls, Motion HUD и Touch Controls монтируются в его именованные роли и не создают собственные fixed/visualViewport roots.
-- Все новые и перегруппированные пользовательские подписи пишутся как English primary и Russian reminder в скобках.
+- Все новые и перегруппированные пользовательские подписи сохраняют English/config-key primary. Русское напоминание в скобках и русское описание через `ⓘ` обязательны для длинного, сложного или неоднозначного смысла; очевидные стандартные controls не переводятся ради дублирования.
 - Часто используемые игровые переключатели выносить во внешний HUD с hotkey; HUD меняет тот же config, что и Tweakpane, а индикаторы читают runtime-state без дублирования физики. Подробный контракт: `MOVEMENT_RULES.md`, раздел `Runtime HUD`.
 - Быстрые визуальные переключатели SunFly принадлежат `SunFlyFeatureRegistry`: Tweakpane и нижний `SunFlyQuickControls` вызывают одинаковые component apply/save-команды. Прямое независимое изменение config из двух UI запрещено.
 - SkyBox является владельцем Star volume/Star morph; CloudField stars остаются fallback и автоматически подавляются существующим emission-composition контрактом, не стирая сохранённые параметры.
@@ -67,10 +67,21 @@
 
 ## GUI, config и Tweakpane
 
+- Общие `Loader & transitions`, `Dev Reload` и `Tools` принадлежат `BaseApp` и отображаются только внутри `Base`; SunFly и его лаборатории не создают собственные или корневые копии этих групп.
 - Если объект разрастается, выносить его defaults/normalize в `ObjectConfig.ts`, а подписи/info/monitors в `ObjectGuiMeta.ts`.
 - Runtime-класс не должен превращаться в склад defaults, labels и описаний.
 - Tweakpane-настройки должны сохранять ссылки на вложенные config-объекты, без замены их целиком при нормализации.
 - Новые группы GUI должны иметь локальный `Info`, если без него настройка будет непонятна.
+
+## Новый сложный объект: обязательный маршрут
+
+1. Назначить одного runtime-owner и один config/apply/save path; при росте вынести `ObjectConfig.ts` и `ObjectGuiMeta.ts` по `CONFIG_META_RULES.md`.
+2. Построить canonical Tweakpane владельца: metadata, `ⓘ`, локальный `↺`, header Enable и `D`/legend только там, где они действительно относятся к системе.
+3. Если нужен Quick Control, использовать `SunFlyFeatureRegistry`, metadata владельца и стабильный target ID для точного `↗`; отдельные config, ranges, colors и callbacks в Quick запрещены.
+4. Если объект chunk-aware, выполнить checklist `CHUNK_SYSTEM.md`: owner builder → локальная группа → `Chunks` → компактный `CHK` → navigation targets/dispose.
+5. Если нужна карта, выполнить checklist `DEBUG_MAP_DOCK.md`: production provider/records → owner flag → availability → Dock → точная кнопка и ссылка в `DBG`. 2D/GPU map и 3D trace остаются независимыми.
+6. Для сложной физики, streaming, распределения или shader-связей создать профильный `*_RULES.md` рядом с владельцем и добавить сюда ссылку. Для простого adapter/wrapper отдельный документ не создавать.
+7. Перед приёмкой проверить `?tweakpaneAudit=1`, Quick target/dispose, Reset in-place, hidden/disabled reason, debug-off cost и сохранение после reload.
 
 ## Логи и чистка md
 

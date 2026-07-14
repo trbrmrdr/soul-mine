@@ -23,7 +23,7 @@
 - Основные команды:
   - `npm run dev` - локальная разработка через webpack-dev-server;
   - `npm run build` - production-сборка;
-  - `npm run deploy` - сборка, обновление версии и деплой.
+  - `npm run release` / `npm run deploy` - сборка, обновление версии и публикация Firebase Hosting.
 - Публичная SPA-оболочка находится в `public/index.html`.
 - Точка входа приложения: `src/index.ts`.
 - Все сцены регистрируются в общем запускателе через `window.apps`.
@@ -33,6 +33,8 @@
 - Долгоживущие dev-серверы запускает, останавливает и перезапускает пользователь.
 - Главная команда управления: `npm run dev:control`. Она поднимает панель на `http://127.0.0.1:3399/`, показывает доступные LAN-ссылки и не запускает target до команды пользователя в панели.
 - Панель читает `dev-targets.json`, запускает только зарегистрированные команды и показывает status, PID, порт, ссылки и последние stdout/stderr логи каждого target.
+- Панель также показывает release-bundle `missing / stale / fresh` для launcher и публикуемых проектов. Кнопки сборки запускают только whitelisted `build:launcher`, `build:sun-fly`, `build:corn-flight` и `build:projects`; одновременно разрешена одна одноразовая release-сборка.
+- Release-сборка из панели не останавливает и не перезапускает `dev:site` или другой target. Её журнал хранится в `.dev-control/logs/build-<action>.ndjson`; после успешной сборки freshness пересчитывается.
 - Журнал каждого target сохраняется без базы в `.dev-control/logs/<target-id>.ndjson`. При запуске Dev Control читаются последние 1200 записей, повреждённые строки пропускаются, а старая история компактируется.
 - `.dev-control/` является локальным runtime-каталогом и не коммитится. Не выводить в dev-логи токены, пароли и другие секреты, потому что сохранённая история доступна пользователям доверенной LAN через панель.
 - В панели можно переключаться между текущей сессией и сохранённой историей. Кнопка `Очистить отображение` скрывает записи только в текущем браузере и не удаляет файловый журнал.
@@ -40,11 +42,22 @@
 - С другого устройства открывать показанный в панели адрес вида `http://192.168.x.x:3399/`. Устройство должно находиться в той же маршрутизируемой локальной сети; при двух роутерах нужен режим bridge/AP/mesh или настроенная маршрутизация между подсетями.
 - Dev Control предназначен только для доверенной локальной сети. Не настраивать port forwarding, UPnP-публикацию или внешний proxy для порта `3399` и dev-портов: любой пользователь, открывший панель в LAN, может запускать и останавливать зарегистрированные процессы.
 - Codex не запускает `npm run dev*`, `webpack serve` или Dev Control без прямого указания пользователя в текущем сообщении.
+- `AGENTS.md` автоматически применяется к новым чатам и дочерним агентам внутри репозитория; пользователю не нужно повторять это правило или отдельно упоминать `@AGENTS`. Делегирование агенту не даёт разрешения на автозапуск target.
+- Регистрация target в Dev Control не является автозапуском. Контроллер стартует без target; controlled-запуск не открывает вкладку сам, а direct `npm run dev:*` может открыть её только как действие пользователя.
 - Перед browser-проверкой Codex открывает URL из `dev-targets.json`. Если сервер недоступен, сообщает target, URL и команду запуска, не создаёт второй процесс и не выбирает альтернативный порт.
 - Ошибка одного target не должна завершать Dev Control или другие target.
 - `Остановить управляемые` завершает только процессы, запущенные текущим Dev Control.
 - `Освободить порт` и `Освободить порты Soulmine` сначала показывают PID/command и требуют подтверждения. Использовать их только для зарегистрированных портов проекта.
 - Dev Control принимает только зарегистрированные команды из `dev-targets.json`, разрешённые локальные Host/Origin и запросы с control token. Произвольные shell-команды из браузера запрещены.
+
+## Rebuild без нежелательной перезагрузки страницы
+
+- Все dev webpack-target используют общий reload gate: watcher и компиляция продолжают работать, встроенные Webpack `hot` и `liveReload` отключены.
+- В Tweakpane `Base → Dev Reload · AUTO` перезагружает только эту вкладку после успешной наблюдаемой сборки. `LOCKED` подсвечивается красным, не останавливает render loop и оставляет новую сборку в состоянии `NEW BUILD`; `Reload now` применяет её вручную.
+- Ошибочная сборка никогда не перезагружает страницу. Сначала исправить ошибку по browser console/Dev Control, затем дождаться успешной общей пересборки.
+- Режим хранится в `sessionStorage` текущей вкладки и не входит в project JSON. Не возвращать `liveReload: true` и не создавать второй watcher ради ручного режима.
+- Одноразово пересобранный project bundle launcher проверяет через `HEAD` при следующем входе в этот проект и загружает новую ревизию без рестарта `dev:site`. Уже активную сцену автоматически не подменять: переключиться на другой проект и обратно либо нажать `Reload now`.
+- Пересборка самого launcher (`public/bundle.js`) также не требует рестарта `dev:site`, но уже открытая вкладка применяет новый shell только после `Reload now`/обычной перезагрузки.
 
 ## Реестр dev-target и уникальные порты
 
@@ -52,20 +65,39 @@
 - Каждый отдельный dev-server обязан иметь уникальный постоянный порт. Нельзя автоматически подбирать следующий свободный порт.
 - Каждый webpack target обязан задавать `devServer.host: '0.0.0.0'`; `npm run dev:validate` проверяет этот контракт вместе с портом, entry и output.
 - Несколько URL-вариантов одного bundle/runtime могут использовать один target и один порт, как CornFlight Classic/Planetary.
-- Перед добавлением target проверить отсутствие дублей `id`, `port`, `output` и storage `mainKey`.
+- Перед добавлением target проверить отсутствие дублей `id`, `port`, `output` и runtime `BaseOptions.mainKey`.
+- Поле `storageKey` в `dev-targets.json` является декларацией реального `BaseOptions.mainKey` и у нового target обязано совпадать с ним. Legacy-ключи перечисляются отдельно в migration/aliases владельца и не выдаются за основной `storageKey`.
 - Проектный source root не импортирует исходники соседнего проекта. Общие зависимости импортируются из `src/base`, `src/helper` и других framework-папок без копирования.
 - Изменение общего framework ожидаемо пересобирает каждый запущенный target, который его импортирует.
 
 ## Добавление проекта или лаборатории
 
-- Новый проект создаётся в `src/projects/<project-id>/`, публичная standalone-страница и bundle — в `public/projects/<project-id>/`.
+- Новый проект создаётся в `src/projects/<project-id>/`. Его lazy/release bundle лежит в `public/projects/<project-id>/`, а standalone shell — в `public/labs/<project-id>/`; dev bundle может оставаться в project output, но HTML подключает только его и общий ранний loader.
 - Новая лаборатория создаётся в `src/projects/<project-id>/Labs/<LabName>/`, публичная страница и bundle — в `public/labs/<lab-id>/`.
 - У target обязательны собственные source root, entry, output mask, HTML, URL, уникальный порт и storage `mainKey`.
-- Добавить target в `dev-targets.json`, dev/build команды в соответствующие блоки `package.json` и production build chain, если target входит в релиз.
+- Запись target содержит стабильные `id`, `name`, `kind`, `projectId` и фактические runtime/build-поля. Это канонические идентификаторы и теги; назначение системы описывается в `PROJECT_RULES.ru.md`/профильном документе, а не фиктивными JSON-comment полями.
+- Добавить target в `dev-targets.json`, команды `dev:<id>`/`build:<id>` в существующие смысловые блоки `package.json` и production build chain, если target входит в релиз. Новые fake npm scripts только ради комментария не создавать.
+- Если проект или лаборатория публикуется отдельным bundle, добавить её output и профильные inputs в `scripts/dev-control/release-builds.json`; новая browser build-action требует отдельного расширения жёсткого whitelist в `scripts/dev-control/release-builds.js`.
 - HTML должен подключать только bundle своего target. Bundle одного target не должен перезаписывать output другого.
 - Standalone HTML проекта или лаборатории до своего bundle подключает `/runtime/soulmine-loader.css` и `/runtime/soulmine-loader.js`; `npm run dev:validate` проверяет этот контракт.
+- Если у target есть штатный save JSON, `BaseOptions` обязан задать одновременно `projectDefaultsLoader` и `projectSettingsFilePath`. Если файла нет, loader не выдумывать: после reset используются code defaults.
 - Лаборатория подключает production-классы проекта, но хранит lab runtime, seeds/defaults, GUI и debug в собственной папке.
+- У каждого нового проекта обязателен короткий `PROJECT_RULES.ru.md`: назначение, entry/runtime owner, target/URL/commands, `mainKey` и aliases, штатный JSON или code defaults, участие в release, loader queues и ссылки на профильные документы. Для сложной лаборатории нужен собственный rules/readme либо явная ссылка на общий lab-контракт проекта.
 - После добавления выполнить `npm run dev:validate`, standalone build и открытие URL через Dev Control.
+
+## Стандарт нового сложного объекта и его GUI
+
+- Этот стандарт применяется автоматически: пользователю не нужно повторять его при создании каждого объекта. Отклонение допускается только по явной причине в задаче или профильных правилах.
+- Сложный объект имеет одного runtime-owner, один config и обычный apply/normalize/save path. При росте настроек используются `ObjectConfig.ts` и `ObjectGuiMeta.ts`; независимые mirror-config для Quick Control, Tweakpane или debug запрещены.
+- Каноническая настройка всегда создаётся в Tweakpane владельца. Сохраняемая самостоятельная группа получает явные defaults и локальный `↺`; runtime-система с master-флагом — header Enable; world-space debug — `D` и общие color tokens/легенду; сложная группа — локальный `ⓘ`.
+- `D` управляет видимостью и стоимостью world-debug, но не стирает значения и не подменяет fold-state. Недоступный control показывается disabled с причиной; скрывать его можно только когда он не относится к выбранному режиму, а не чтобы замаскировать ошибку владельца.
+- English/config-key остаётся основной короткой подписью. Русское напоминание и русское описание обязательны для длинного, сложного или неоднозначного смысла; очевидные стандартные поля не переводятся ради дублирования. Подробные объяснения живут в `GuiMeta`/`ⓘ`, а не в runtime-классе.
+- Accent группы и цвета debug принадлежат `GuiMeta`/общим color tokens и переиспользуются всеми UI-проекциями. Отдельные HEX, диапазоны, options и tooltip-тексты в Quick Control не дублируются.
+- Quick Control добавляется только для часто используемого или явно запрошенного действия. Config-backed строка использует тот же owner action и стабильный target ID для `↗` к точному canonical input; runtime-only действие обязано записать `runtimeOnlyReason`.
+- Если объект chunk-aware, он использует общий `ChunkLayerControl`: полный owner-builder монтируется локально и в `Chunks`, а `CHK` показывает только компактную проекцию того же snapshot/actions. Density/Height/custom distribution и debug-карты читают production sampler/records и не создают вторую карту данных.
+- Новая debug-карта регистрируется в общем `DebugMapDock`, получает owner-флаг, availability reason, стабильный target и кнопку/ссылку в Quick `DBG`; отдельный overlay, WebGL context, update loop или debug-only production source запрещён.
+- Для сложной системы создаётся профильный `*_RULES.md` рядом с владельцем и ссылка из project rules. Отдельный rules для простого adapter/wrapper не нужен.
+- Канонические подробности SunFly: `CONFIG_META_RULES.md`, `TWEAKPANE_INFO_RULES.md`, `SUNFLY_QUICK_CONTROLS_RULES.md`, `CHUNK_SYSTEM.md` и `DEBUG_MAP_DOCK.md`.
 
 ## Базовый framework
 
@@ -74,13 +106,19 @@
 - Общий ввод и игровой HUD находятся в `src/base/input`; их устойчивый контракт описан в `src/base/input/INPUT_CONTROLS_RULES.ru.md`. Новые проекты подключают `AppInputRouter`, `GameHudRoot` и `TouchControls` через composition, не копируют touch-разметку и не создают второй viewport-root.
 - Игры и интерактивные лаборатории с движением и камерой по умолчанию используют два общих touch-режима: `FLIGHT` назначает первому касанию движение, `CAMERA` — обзор; второй pointer получает оставшуюся роль. Проект добавляет только action-descriptor и адаптер состояния, но не собственный pointer-router.
 - Общие настройки проекта должны идти через `BaseOptions`.
+- Общие настройки загрузки и перехода находятся в `BaseOptions.base.loader`: профиль `auto/development/release`, alpha критической и фоновой фаз, minimum visible, fade duration/easing и scaffold будущего wind-dissolve adapter.
+- `Base` является единым framework-разделом Tweakpane для общих настроек `BaseApp`. `Loader & transitions`, `Dev Reload` и `Tools` создаются внутри `Base`; отдельные одноимённые корневые группы и их project/lab-копии запрещены.
+- Framework-группы `Loader & transitions`, `Project transition`, `Wind dissolve`, `Dev Reload` и `Tools` используют metadata из `BaseGuiMeta.ts`: локальный `ⓘ`, русское описание сложного смысла и help каждой неочевидной переменной. Сохраняемые loader/transition-группы получают локальный `↺`; session-only `Dev Reload` и action-only `Tools` не имитируют config reset.
 - Для Tweakpane, сохранения камеры, света и базовых настроек использовать существующие механизмы `BaseOptions`, `Keyboard`, `Lights`, `BaseApp.saveCamera`.
 - Если сцена добавляет редактируемый свет, Tweakpane и видимые helper/handle-объекты должны менять один и тот же config/state. Нельзя заводить отдельный скрытый state для target/position: helper drag обязан писать обратно в config, а Tweakpane обязан сразу обновлять light, target, helper и сохранение.
 - Асинхронные загрузки должны прокидывать прогресс в общий loader flow, а не создавать отдельный UX загрузки.
 - Общий `SoulmineLoader` автоматически учитывает ранние `fetch`/XHR и загрузки текстур через `Image.src`. Начальный экран всегда полупрозрачный, не перехватывает input и не останавливает render: canvas и уже готовые части сцены видны и доступны сразу. После первого отображения страницы бесконечность анимированно уходит наверх независимо от незавершённых ассетов. В центре текст запрещён; сверху справа от знака допустим только короткий список имён активных файлов и остаток числом. Progress рисуется одним растущим сегментом, который одновременно движется по контуру; второй независимый бегущий штрих запрещён. Отдельные центральные loading-overlay в проектах и лабораториях не создавать.
+- Development defaults: critical alpha `0`, background alpha `0.01`, critical minimum `0 ms`. Release profile по умолчанию использует critical alpha `0.42` и minimum `520 ms`; значения можно тестировать в `Base → Loader & transitions` без изменения loader-разметки.
+- Launcher при смене проекта удерживает snapshot последнего кадра поверх недоступной старой сцены, запускает новый проект под ним и раскрывает новый кадр общим fade. `wind-dissolve` пока является только adapter-контрактом и обязан безопасно падать обратно в fade, пока пользователь не передаст эталонный shader.
 - Работа, которая не видна как `fetch`/XHR (долгий parse, GPU upload, собственная очередь), регистрируется через `SoulmineLoader.hold/backgroundStart` и завершается через `release/backgroundDone`.
+- Будущие явно критичные очереди регистрируются парой `SoulmineLoader.criticalStart/criticalDone` (progress — `criticalProgress`); они удерживают critical-фазу. Всё, что не мешает первому управляемому кадру, обязано использовать background API.
 - `/soulmine-sw.js` кэширует только ассеты и не кэширует HTML или JS bundle. Service Worker работает на HTTPS и localhost; при открытии с другого устройства по LAN HTTP остаётся штатный browser HTTP-кэш/ETag. IndexedDB-копию тех же файлов не создавать.
-- Если файл ассета заменён без изменения URL, поднять `SOULMINE_ASSET_CACHE_VERSION` в `/public/soulmine-sw.js`; старая версия Cache Storage удалится при активации нового worker.
+- Если файл ассета заменён без изменения URL, использовать `npm run release:reset-assets`, а не менять версию Service Worker вручную.
 - Новые loader/helper-слои добавлять рядом с существующими базовыми загрузчиками, если они переиспользуются.
 - Все новые приложения и лаборатории по умолчанию наследуются от `BaseApp` и используют его render lifecycle.
 - Render loop обязан останавливаться при `document.hidden` и потере фокуса окна, сбрасывать input и безопасно возобновляться без большого delta-time.
@@ -98,7 +136,7 @@
 
 ## Правила для подпроектов
 
-- У каждого активного большого проекта может быть свой файл правил внутри его папки.
+- У каждого нового или активно развиваемого большого проекта должен быть свой файл правил внутри его папки.
 - Проектный файл правил должен быть короткой стартовой картой: где лежат ключевые системы и какие подробные md читать.
 - Не дублировать в проектных правилах длинные описания из профильных документов.
 - Если система уже описана в отдельном md, проектные правила должны ссылаться на него и кратко объяснять роль.
@@ -118,6 +156,15 @@
 - Prod-настройки держать в `webpack.prod.js`.
 - Production build должен по умолчанию минифицироваться.
 - Если нужны несколько JS-файлов, это должно быть осознанное решение. Иначе production build должен оставаться понятным: один основной `bundle.js` без случайных async chunks.
+
+## Release и сброс browser state
+
+- `npm run release` сохраняет текущие ревизии asset-cache и settings, выполняет production build, обновляет версию и публикует Firebase Hosting.
+- `npm run release:reset-assets` дополнительно поднимает `assetCacheRevision`: браузер удаляет старые `soulmine-assets-*`, модели и текстуры загружаются заново.
+- `npm run release:reset-settings` дополнительно поднимает `settingsRevision`: при следующем старте каждый target один раз очищает свои namespace/character aliases и загружает штатный JSON через `projectDefaultsLoader`; без JSON использует code defaults.
+- `npm run release:reset-all` применяет оба сброса. Перед реальной публикацией проверять план через `npm run release:reset-all -- --dry-run`; локальная подготовка без Firebase выполняется с `-- --build-only`.
+- `settingsRevision v1` является безопасной baseline и только запоминается: само добавление механизма не должно стереть текущие настройки пользователя. Сброс начинается после явного повышения до `v2+`.
+- Standalone получает `window.__SOULMINE_RELEASE__` из раннего `/runtime/soulmine-loader.js`; launcher подключает `/runtime/soulmine-release-policy.js` до `bundle.js`. Bundle не должен стартовать до появления этой политики.
 
 ## Что не делать
 

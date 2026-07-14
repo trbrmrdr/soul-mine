@@ -24,6 +24,7 @@
       "inputs": [
         "src/index.ts",
         "src/projects/ProjectRegistry.ts",
+        "src/helper",
         "project-manifest.json",
         "styles",
         "webpack/webpack.prod.js"

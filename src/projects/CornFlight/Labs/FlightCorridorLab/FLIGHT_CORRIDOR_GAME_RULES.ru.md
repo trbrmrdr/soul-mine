@@ -1,4 +1,4 @@
-# CornFlight Corridor Lab — игровой и камерный контракт V3 / v0.3
+# CornFlight Corridor Lab — игровой, редакторский и камерный контракт V3 / v0.4
 
 Этот документ фиксирует текущий контракт третьей версии «Полёта туда».
 Он является источником истины для gameplay, маршрута, камер, Tweakpane и debug.
@@ -20,8 +20,13 @@ world state, input, route frame, камера, renderer и lifecycle. Лабор
 и скорости. Кнопка `1` — явно подписанный editor-reset на поверхность и не
 является частью игрового бесшовного цикла.
 
-В v0.3 не входят стрельба, враги, награды и финальная генерация биомов. Они
+В v0.4 не входят стрельба, враги, награды и финальная генерация биомов. Они
 подключаются только после стабилизации трёх опытов, камер и управления.
+
+`routeEdit`, `aim/boost`, editor pause и Timeline являются overlay-состояниями,
+а не новыми игровыми опытами. Они не создают копию героя, world state или
+camera controller. Preview-герой и preview-камера принадлежат только Inspector
+и никогда не подменяют канонический gameplay state.
 
 Classic и Planetary остаются референсами для сравнения. V3 не меняет их runtime.
 
@@ -71,7 +76,7 @@ Classic и Planetary остаются референсами для сравне
 ### `takeoff`
 
 - Один переход используется и для входа в тоннель, и для входа в открытый космос.
-- Продолжительность перехода v0.3 — `0.72 s` simulation time.
+- Продолжительность перехода v0.4 — `0.72 s` simulation time.
 - Вес камеры меняется через `smootherstep(0, 0.72)` от фактической текущей pose
   к chase-профилю выбранного опыта.
 - Герой начинает маршрут из текущей позиции и сохраняет начальную касательную;
@@ -141,6 +146,13 @@ Classic и Planetary остаются референсами для сравне
 и задаётся профилем текущего опыта. Это исключает конфликт между клавиатурой,
 мышью и touch.
 
+Семантика analog-вектора экранная: вправо и вверх всегда означают движение
+вправо и вверх в текущем игровом кадре. После единственного `inputRouter.sample()`
+вектор переводится через фактические screen-right/screen-up игровой камеры в
+локальные `right/up` героя. Поэтому задняя, боковая и довернутая touch-камера не
+инвертируют управление. Добавлять независимые минусы для keyboard/mouse/touch
+запрещено.
+
 ### 4.2 Mouse и touch
 
 - `X` включает или выключает drag-управление мышью; состояние сохраняется в
@@ -165,7 +177,22 @@ Classic и Planetary остаются референсами для сравне
 - удержание меняет candidate только при изменении input/boost выше epsilon;
 - `keyup Q` подтверждает candidate;
 - `Enter` остаётся лабораторной командой явного commit;
-- primary action общего Touch Controls выполняет короткий aim/commit.
+- удержание primary action общего Touch Controls полностью повторяет `Q`:
+  press начинает aim, hold заряжает boost, release выполняет один commit;
+- короткий tap сохраняет оба монотонных edge и выполняет минимальный aim/commit.
+
+### 4.4 `E` Route Edit
+
+- `E` и secondary action общего Touch Controls переключают один runtime-флаг
+  `routeEdit` без key repeat;
+- в normal mode analog управляет локальными `u/v` героя;
+- в `routeEdit` тот же analog медленно меняет future target и editable tail,
+  а локальные `u/v` плавно затухают без сброса;
+- при удержании `Q` analog редактирует только `candidateRoute`;
+- `routeEdit` доступен в `planetCruise`, `tunnelCruise`, `spaceCruise` и временно
+  disabled в `takeoff`, `capture`, `miss` с видимой причиной;
+- захват Development Camera нейтрализует axes/actions и ставит edge-barrier:
+  искусственный release при блокировке не может подтвердить маршрут.
 
 Preview использует заранее выделенную `BufferGeometry`: меняются позиции
 существующего массива и `drawRange`, а geometry/material не пересоздаются.
@@ -186,14 +213,24 @@ Sampler по пройденной длине возвращает:
 Frame строится parallel transport, а не из постоянного `worldUp`. Знак `right/up`
 между соседними samples не должен самопроизвольно меняться.
 
-Обязательны два route-объекта:
+Обязательны четыре состояния маршрута:
 
 - `activeRoute` — единственный источник фактического движения;
 - `candidateRoute` — редактируемый preview во время `Q`.
+- `desiredRoute` — геометрическая цель `routeEdit`;
+- `workingRoute` — плавно сходящийся к desired путь, из которого обновляется
+  только непройденный editable tail.
 
 Candidate не подменяет active route до commit. Перестройка активного будущего
 маршрута начинается из фактической позиции и переносит world velocity; она не
 сбрасывает героя в начало sampler.
+
+Маршрут делится на `consumed | protected | editable tail`. Участок до
+`routeDistance + protectedDistance` не меняется. Стык protected/editable обязан
+сохранять позицию и первую производную; `u/v`, `u/v velocity`, world velocity и
+macro state при morph/rebase не обнуляются. Control points меняются in-place,
+а arc-length и parallel-transport buffers пересчитываются максимум один раз за
+dirty render frame.
 
 Межпланетный путь сохраняет пять смысловых частей:
 
@@ -207,7 +244,7 @@ Candidate не подменяет active route до commit. Перестройк
 rails обновляют существующие typed arrays; per-frame создание geometry, material
 и временных Vector3 в горячем цикле запрещено.
 
-## 6. Камеры v0.3
+## 6. Камеры v0.4
 
 ### 6.1 Chase является hero-relative
 
@@ -222,8 +259,11 @@ rails обновляют существующие typed arrays; per-frame соз
 - `Surface Camera`;
 - `Tunnel Chase Camera`;
 - `Open Space Camera`.
+- `Transfer Overview Camera` для общего кадра начала межпланетного перехода;
+- отдельные `Planet Aim`, `Space Aim` и `Capture Camera`.
 
-Профиль содержит `distance`, `height`, `lateral`, `lookAhead`, `fov`, `damping`.
+Профиль содержит pose, focus/operator response и max lag, единое время перехода,
+а для Aim/Transfer — framing padding и hero framing radius.
 Эти значения читаются каждый кадр, поэтому slider должен немедленно менять
 кадр без перегенерации маршрута и без перезапуска проекта.
 
@@ -236,7 +276,8 @@ camera rail, frustum, visibility rays и другого world-debug.
 bounding sphere героя и двух планет, сохраняет ближайшую сторону фактической
 камеры и учитывает перекрытие правой части canvas панелью настроек.
 
-Только aim-overview может кадрировать героя и обе планеты целиком. Обычные
+Только aim-overview и короткий transfer-overview могут кадрировать героя и обе
+планеты целиком. Обычные
 `Tunnel Chase` и `Open Space` не увеличивают дистанцию до fit-distance двух сфер,
 иначе камера снова превращается в далёкий общий план.
 
@@ -250,13 +291,45 @@ bounding sphere героя и двух планет, сохраняет ближ
 ### 6.3 Переходы
 
 - `Planet Aim` и `Space Aim` плавно смешивают текущую chase-pose с overview.
-- `takeoff` за `0.72 s` смешивает фактическую стартовую pose с нужной chase-pose.
+- `takeoff` за `0.72 s` смешивает фактическую стартовую pose с
+  `Transfer Overview`, затем мягко передаёт кадр нужной chase-pose.
 - `capture` смешивает `Capture Camera` с точной `Surface Camera` посадки.
 - Position, lookAt, up и FOV используют общий вес перехода; независимые таймеры
   для этих частей запрещены.
 
 Development Camera остаётся общей системой `BaseApp`. Она получает актуальные
 anchor/up героя и блокирует gameplay input только на время собственного захвата.
+
+Даже при включённой Development Camera Corridor продолжает вычислять virtual
+gameplay camera. Runtime, Timeline, camera rail, marker и frustum используют один
+camera pose evaluator. Development Camera является только внешним observer и не
+подменяет расчёт игровой камеры. Frustum строится отдельной preview-camera, а не
+из observer-camera.
+
+Camera pipeline фиксирован:
+
+`route/hero sample → desired pose → focus/operator response → planet safety → visibility correction → final pose`.
+
+Путь камеры является производным от пути героя. Независимый camera spline,
+который может потерять героя или зайти за планету, запрещён. Для occlusion
+выбирается минимальный боковой обход с hysteresis; source/target planets и герой
+кадрируются согласно phase-priority. Выход из Development Camera использует
+мягкий handoff от observer pose к актуальной gameplay pose.
+
+## 6.4 Editor Session и Timeline
+
+- Pause останавливает simulation delta, но не render loop, Tweakpane,
+  Development Camera и Inspector;
+- нижний Timeline меняет тот же owner state, что и Tweakpane Pause/Play, поэтому
+  gameplay input не может остаться активным при остановленной simulation;
+- Play/Step/Timeline используют отдельный preview clock;
+- scrub двигает preview hero/camera и не телепортирует настоящего героя;
+- одинаковый normalized time всегда даёт одинаковую preview pose независимо от
+  направления scrub;
+- Inspector читает production snapshots и не вычисляет вторую route/camera
+  модель;
+- pause, playhead, scenario и inspect anchor являются runtime-only и не входят в
+  project JSON.
 
 Ручной touch-look применяется отдельным post-rig после выбранной Surface,
 Tunnel, Open Space, Aim или Capture pose. Перед следующим обновлением проектной
@@ -278,11 +351,12 @@ Production `CornFlightApp` продолжает владеть renderer, сам�
 
 ## 8. Live Tweakpane
 
-Проектные группы находятся между системными `Base` и `Tools`. `Base` и `Tools`
-не удаляются и не копируются: render quality, preload, Development Camera,
-fullscreen, JSON и performance tools принадлежат framework.
+Проектные группы находятся после единого framework-раздела `Base`. `Base` и его
+дочерние `Loader & transitions`, `Dev Reload` и `Tools` не удаляются и не
+копируются: render quality, preload, Development Camera, fullscreen, JSON и
+performance tools принадлежат framework.
 
-Главные группы v0.3:
+Главные группы v0.4:
 
 - `Three Flight Modes` — mouse `X`, sector assist и вход в три опыта;
 - `Planet Environment` — палитра, планеты, радиусы, расстояние и вращение;
@@ -306,6 +380,12 @@ fullscreen, JSON и performance tools принадлежат framework.
 Все группы следуют `TWEAKPANE_INFO_RULES.md`: локальные `ⓘ`, `D`, legend и `↺`.
 Дополнительные monitors не добавляются без отдельного запроса пользователя.
 
+Tweakpane является единственной canonical config-проекцией. Inspector/Timeline
+может быть второй runtime-проекцией, но не получает mirror-config и вызывает тот
+же owner `applyPatch(patch, commit)`. Дешёвый `input` обновляет preview в тот же
+кадр без storage, финальный `change` нормализует и сохраняет. Seed, topology,
+resolution и chunk size перестраиваются только на commit.
+
 ## 9. Debug
 
 Все world-debug флаги по умолчанию выключены. Игровые visuals тоннеля и
@@ -318,11 +398,14 @@ fullscreen, JSON и performance tools принадлежат framework.
 - capture gate и landing frame;
 - camera overview rail, frustum и visibility rays;
 - input/motion vectors.
+- consumed/protected/editable части route, knots и handles;
+- virtual camera raw/safe/final rail, body, focus и frustum;
+- tunnel sectors, space chunks и реальные planet surface cells.
 
 При выключенном `D` debug geometry не обновляется. Debug не может менять
 фактический gameplay state.
 
-## 10. Инварианты готовности v0.3
+## 10. Инварианты готовности v0.4
 
 - Три опыта различимы визуально и доступны через `Three Flight Modes`.
 - `planetCruise → takeoff → tunnelCruise → capture → planetCruise` проходит без

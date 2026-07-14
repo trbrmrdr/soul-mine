@@ -22,18 +22,35 @@ export type FlightCorridorCameraProfileConfig = {
     lookAhead: number;
     fov: number;
     damping: number;
+    focusResponse: number;
+    focusMaxLag: number;
+    operatorResponse: number;
+    operatorMaxLag: number;
+    transitionDuration: number;
+    framingPadding: number;
+    heroFramingRadius: number;
 };
 
 export type FlightCorridorLabConfig = {
     controls: {
         mouseEnabled: boolean;
         sectorAssist: number;
+        sectorDeadzone: number;
+        sectorHysteresis: number;
+        sectorCooldown: number;
+        routeResponse: number;
+        releaseResponse: number;
     };
     editor: {
         timeScale: number;
         smokeOpacity: number;
         smokeDepth: number;
         smokeSpeed: number;
+    };
+    world: {
+        chunkSize: number;
+        chunkRadiusXZ: number;
+        chunkRadiusY: number;
     };
     planet: {
         speed: number;
@@ -67,6 +84,8 @@ export type FlightCorridorLabConfig = {
         arrivalBlendDistance: number;
         landingContinuationDistance: number;
         protectedDistance: number;
+        routeEditResponse: number;
+        routeEditMaxPointSpeed: number;
     };
     space: {
         speed: number;
@@ -103,6 +122,7 @@ export type FlightCorridorLabConfig = {
         tunnelChase: FlightCorridorCameraProfileConfig;
         spaceChase: FlightCorridorCameraProfileConfig;
         spaceAim: FlightCorridorCameraProfileConfig;
+        transfer: FlightCorridorCameraProfileConfig;
         capture: FlightCorridorCameraProfileConfig;
     };
     cameraSafety: {
@@ -117,9 +137,11 @@ export type FlightCorridorLabConfig = {
         spaceCorridor: boolean;
         tunnelCamera: boolean;
         spaceCamera: boolean;
+        transferCamera: boolean;
         captureCamera: boolean;
         motion: boolean;
         occlusion: boolean;
+        spaceGrid: boolean;
     };
 };
 
@@ -156,19 +178,45 @@ const cameraProfile = (
     lookAhead: number,
     fov: number,
     damping: number,
-): FlightCorridorCameraProfileConfig => ({ distance, height, lateral, lookAhead, fov, damping });
+    overrides: Partial<FlightCorridorCameraProfileConfig> = {},
+): FlightCorridorCameraProfileConfig => ({
+    distance,
+    height,
+    lateral,
+    lookAhead,
+    fov,
+    damping,
+    focusResponse: damping * 1.35,
+    focusMaxLag: Math.max(60, distance * 0.22),
+    operatorResponse: damping,
+    operatorMaxLag: Math.max(80, distance * 0.36),
+    transitionDuration: 0.48,
+    framingPadding: 1.08,
+    heroFramingRadius: 70,
+    ...overrides,
+});
 
 export function createFlightCorridorLabDefaults(): FlightCorridorLabConfig {
     return {
         controls: {
             mouseEnabled: false,
             sectorAssist: 7.5,
+            sectorDeadzone: 0.16,
+            sectorHysteresis: 7,
+            sectorCooldown: 0.09,
+            routeResponse: 4.5,
+            releaseResponse: 6,
         },
         editor: {
             timeScale: 1,
             smokeOpacity: 0.34,
             smokeDepth: 1450,
             smokeSpeed: 0.018,
+        },
+        world: {
+            chunkSize: 800,
+            chunkRadiusXZ: 2,
+            chunkRadiusY: 1,
         },
         planet: {
             speed: 180,
@@ -202,6 +250,8 @@ export function createFlightCorridorLabDefaults(): FlightCorridorLabConfig {
             arrivalBlendDistance: 620,
             landingContinuationDistance: 320,
             protectedDistance: 460,
+            routeEditResponse: 7.5,
+            routeEditMaxPointSpeed: 180,
         },
         space: {
             speed: 520,
@@ -238,6 +288,13 @@ export function createFlightCorridorLabDefaults(): FlightCorridorLabConfig {
             tunnelChase: cameraProfile(330, 92, 0, 230, 62, 7.5),
             spaceChase: cameraProfile(430, 135, 0, 290, 66, 6.2),
             spaceAim: cameraProfile(1520, 430, 0, 100, 64, 3.6),
+            transfer: cameraProfile(1500, 420, 0, 120, 64, 3.6, {
+                focusMaxLag: 900,
+                operatorMaxLag: 1200,
+                transitionDuration: 0.72,
+                framingPadding: 1.12,
+                heroFramingRadius: 120,
+            }),
             capture: cameraProfile(410, 145, 125, 120, 58, 4.6),
         },
         cameraSafety: {
@@ -252,9 +309,11 @@ export function createFlightCorridorLabDefaults(): FlightCorridorLabConfig {
             spaceCorridor: false,
             tunnelCamera: false,
             spaceCamera: false,
+            transferCamera: false,
             captureCamera: false,
             motion: false,
             occlusion: false,
+            spaceGrid: false,
         },
     };
 }
@@ -280,11 +339,20 @@ export function normalizeFlightCorridorLabConfig(source: unknown): FlightCorrido
     const controls = group("controls");
     controls.mouseEnabled = controls.mouseEnabled === true;
     controls.sectorAssist = finite(controls.sectorAssist, defaults.controls.sectorAssist, 0, 30);
+    controls.sectorDeadzone = finite(controls.sectorDeadzone, defaults.controls.sectorDeadzone, 0, 0.95);
+    controls.sectorHysteresis = finite(controls.sectorHysteresis, defaults.controls.sectorHysteresis, 0, 22.5);
+    controls.sectorCooldown = finite(controls.sectorCooldown, defaults.controls.sectorCooldown, 0, 1);
+    controls.routeResponse = finite(controls.routeResponse, defaults.controls.routeResponse, 0, 30);
+    controls.releaseResponse = finite(controls.releaseResponse, defaults.controls.releaseResponse, 0, 30);
     const editor = group("editor");
     editor.timeScale = finite(editor.timeScale, defaults.editor.timeScale, 0, 3);
     editor.smokeOpacity = finite(editor.smokeOpacity, defaults.editor.smokeOpacity, 0, 1);
     editor.smokeDepth = finite(editor.smokeDepth, defaults.editor.smokeDepth, 100, 8000);
     editor.smokeSpeed = finite(editor.smokeSpeed, defaults.editor.smokeSpeed, -1, 1);
+    const world = group("world");
+    world.chunkSize = finite(world.chunkSize, defaults.world.chunkSize, 100, 4000);
+    world.chunkRadiusXZ = Math.round(finite(world.chunkRadiusXZ, defaults.world.chunkRadiusXZ, 1, 6));
+    world.chunkRadiusY = Math.round(finite(world.chunkRadiusY, defaults.world.chunkRadiusY, 1, 4));
     const planet = group("planet");
     planet.speed = finite(planet.speed, defaults.planet.speed, 10, 1500);
     planet.minSpeed = finite(planet.minSpeed, defaults.planet.minSpeed, 0, planet.speed);
@@ -316,6 +384,8 @@ export function normalizeFlightCorridorLabConfig(source: unknown): FlightCorrido
     aim.arrivalBlendDistance = finite(aim.arrivalBlendDistance, defaults.aim.arrivalBlendDistance, 20, 5000);
     aim.landingContinuationDistance = finite(aim.landingContinuationDistance, defaults.aim.landingContinuationDistance, 20, 3000);
     aim.protectedDistance = finite(aim.protectedDistance, defaults.aim.protectedDistance, 0, 3000);
+    aim.routeEditResponse = finite(aim.routeEditResponse, defaults.aim.routeEditResponse, 0.1, 30);
+    aim.routeEditMaxPointSpeed = finite(aim.routeEditMaxPointSpeed, defaults.aim.routeEditMaxPointSpeed, 0, 2000);
     const space = group("space");
     space.speed = finite(space.speed, defaults.space.speed, 20, 3000);
     space.radiusX = finite(space.radiusX, defaults.space.radiusX, 10, 1200);
@@ -343,7 +413,7 @@ export function normalizeFlightCorridorLabConfig(source: unknown): FlightCorrido
     capture.completionDistance = finite(capture.completionDistance, defaults.capture.completionDistance, 0.1, 300);
     capture.missContinuationDistance = finite(capture.missContinuationDistance, defaults.capture.missContinuationDistance, 200, 20000);
     const camera = group("camera");
-    const normalizeProfile = (key: keyof Pick<typeof camera, "surface" | "planetAim" | "tunnelChase" | "spaceChase" | "spaceAim" | "capture">) => {
+    const normalizeProfile = (key: keyof Pick<typeof camera, "surface" | "planetAim" | "tunnelChase" | "spaceChase" | "spaceAim" | "transfer" | "capture">) => {
         if (!camera[key] || typeof camera[key] !== "object") camera[key] = { ...defaults.camera[key] };
         const profile = camera[key];
         const profileDefaults = defaults.camera[key];
@@ -353,12 +423,20 @@ export function normalizeFlightCorridorLabConfig(source: unknown): FlightCorrido
         profile.lookAhead = finite(profile.lookAhead, profileDefaults.lookAhead, -1000, 2000);
         profile.fov = finite(profile.fov, profileDefaults.fov, 25, 110);
         profile.damping = finite(profile.damping, profileDefaults.damping, 0.1, 30);
+        profile.focusResponse = finite(profile.focusResponse, profileDefaults.focusResponse, 0.1, 40);
+        profile.focusMaxLag = finite(profile.focusMaxLag, profileDefaults.focusMaxLag, 0, 6000);
+        profile.operatorResponse = finite(profile.operatorResponse, profileDefaults.operatorResponse, 0.1, 40);
+        profile.operatorMaxLag = finite(profile.operatorMaxLag, profileDefaults.operatorMaxLag, 0, 8000);
+        profile.transitionDuration = finite(profile.transitionDuration, profileDefaults.transitionDuration, 0.05, 3);
+        profile.framingPadding = finite(profile.framingPadding, profileDefaults.framingPadding, 1, 2.5);
+        profile.heroFramingRadius = finite(profile.heroFramingRadius, profileDefaults.heroFramingRadius, 1, 1000);
     };
     normalizeProfile("surface");
     normalizeProfile("planetAim");
     normalizeProfile("tunnelChase");
     normalizeProfile("spaceChase");
     normalizeProfile("spaceAim");
+    normalizeProfile("transfer");
     normalizeProfile("capture");
     const cameraSafety = group("cameraSafety");
     cameraSafety.occlusionMargin = finite(cameraSafety.occlusionMargin, defaults.cameraSafety.occlusionMargin, 0, 800);

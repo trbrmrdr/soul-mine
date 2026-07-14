@@ -58,8 +58,14 @@ export const SUNFLY_QUICK_CONTROL_TARGETS = {
     windDirection: "sunfly.wind.base.direction",
     windSpeed: "sunfly.wind.base.speed",
     windGustAmount: "sunfly.wind.gust.amount",
+    windVerticalProfiles: "sunfly.wind.vertical_profiles",
+    windVerticalProfilesEnabled: "sunfly.wind.vertical_profiles.enabled",
+    windVerticalSurfaceSpeed: "sunfly.wind.vertical_profiles.surface.speed",
+    windVerticalAirSpeed: "sunfly.wind.vertical_profiles.air.speed",
+    windVerticalCloudSpeed: "sunfly.wind.vertical_profiles.cloud.speed",
     windVisualEnabled: "sunfly.wind.visualization.enabled",
     windVisualMode: "sunfly.wind.visualization.mode",
+    windVisualPresentation: "sunfly.wind.visualization.presentation",
     windVisualShape: "sunfly.wind.visualization.shape",
     windVisualQuality: "sunfly.wind.visualization.quality",
     windVisualCount: "sunfly.wind.visualization.count",
@@ -78,6 +84,8 @@ export const SUNFLY_QUICK_CONTROL_TARGETS = {
     windVisualMinHeight: "sunfly.wind.visualization.min_height",
     windVisualMaxHeight: "sunfly.wind.visualization.max_height",
     windVisualDensity: "sunfly.wind.visualization.density",
+    windVisualIndicatorShare: "sunfly.wind.visualization.indicator_share",
+    windVisualIndicatorThreshold: "sunfly.wind.visualization.indicator_threshold",
     windVisualColorLow: "sunfly.wind.visualization.color_low",
     windVisualColorHigh: "sunfly.wind.visualization.color_high",
     windDebugScene: "sunfly.wind.debug.scene",
@@ -113,7 +121,7 @@ export const SUNFLY_QUICK_CONTROL_TARGETS = {
     grassWindLocalSpeed: "sunfly.grass.wind.local_speed",
     grassWindPhaseScale: "sunfly.grass.wind.phase_scale",
     grassWindBendGain: "sunfly.grass.wind.bend_gain",
-    grassWindNoiseBias: "sunfly.grass.wind.noise_bias",
+    grassWindVariation: "sunfly.grass.wind.variation",
     grassWindWaveScale: "sunfly.grass.wind.wave_scale",
     grassWindSmoothingTime: "sunfly.grass.wind.smoothing_time",
     morphEnabled: "sunfly.morph.enabled",
@@ -183,6 +191,7 @@ export const SUNFLY_QUICK_CONTROL_TARGETS = {
     debugWorld: "sunfly.debug.world",
     debugGround: "sunfly.debug.ground",
     debugGrass: "sunfly.debug.grass",
+    debugGrassLod: "sunfly.debug.grass_lod",
     debugTreeDensity: "sunfly.debug.tree_density",
     debugTreeLod: "sunfly.debug.tree_lod",
     debugCloud: "sunfly.debug.cloud",
@@ -282,9 +291,9 @@ export function revealSunFlyQuickControlTarget(
             const wanted = scrollRoot.scrollTop
                 + targetRect.top - rootRect.top
                 - Math.max(0, (scrollRoot.clientHeight - targetRect.height) * 0.5);
-            scrollRoot.scrollTo({ top: Math.max(0, wanted), behavior: "auto" });
+            scrollRoot.scrollTo({ top: Math.max(0, wanted), behavior: "smooth" });
         } else {
-            targetElement.scrollIntoView({ behavior: "auto", block: "center", inline: "nearest" });
+            targetElement.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
         }
         flashTarget(targetElement);
     };

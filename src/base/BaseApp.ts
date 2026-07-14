@@ -29,10 +29,18 @@ import {
     BASE_DEBUG_DRAW_INFO,
     BASE_DEVELOPMENT_CAMERA_FIELDS,
     BASE_DEVELOPMENT_CAMERA_INFO,
+    BASE_LOADER_FIELDS,
+    BASE_LOADER_INFO,
+    BASE_PROJECT_TRANSITION_FIELDS,
+    BASE_PROJECT_TRANSITION_INFO,
     BASE_RENDER_QUALITY_FIELDS,
     BASE_RENDER_QUALITY_INFO,
+    BASE_ROOT_FIELDS,
+    BASE_ROOT_INFO,
     BASE_TOUCH_CONTROLS_FIELDS,
     BASE_TOUCH_CONTROLS_INFO,
+    BASE_WIND_DISSOLVE_FIELDS,
+    BASE_WIND_DISSOLVE_INFO,
 } from "./BaseGuiMeta";
 import {
     DevelopmentCameraActor,
@@ -42,6 +50,10 @@ import {
 import AppInputRouter from "./input/AppInputRouter";
 import TouchControlsSettings, { TOUCH_CONTROLS_CONFIG_DEFAULTS } from "./input/TouchControlsConfig";
 import visualViewportState from "./input/VisualViewportState";
+import {
+    applySoulmineLoaderConfigToDocument,
+    createSoulmineLoaderConfig,
+} from "./loader/SoulmineLoaderConfig";
 // import { initEditor } from "./Editor";
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
 
@@ -644,7 +656,7 @@ export class BaseApp {
         if (!this.baseGroup) this.baseGroup = this.options?.gui.addFolder({ title: 'Base', expanded: this.options.hasDebug });
         if (!this.baseGroup) return;
 
-        this.baseGroup.addButton({ title: 'resetCamera' }).on('click', (ev) => {
+        const resetCameraButton = this.baseGroup.addButton({ title: 'Reset camera' }).on('click', () => {
             if (this.isDevelopmentCameraActive() && this.resetDevelopmentCameraToActor()) return;
             this.targetCamera.zoom = 1;
             this.targetCamera.setRotationFromEuler(new Euler());
@@ -657,17 +669,34 @@ export class BaseApp {
             // this.initCamera();
             // this.updateCamera();
         })
+        resetCameraButton.element.title = "Вернуть активную камеру в исходный ракурс";
 
 
-        this.baseGroup.addInput(this.options.base, 'hasOrthographicCamera', { label: "camear ortho" }).on('change', (ev) => {
+        const baseCameraProjection = this.baseGroup.addInput(this.options.base, 'hasOrthographicCamera', {
+            label: "hasOrthographicCamera",
+        }).on('change', () => {
             this.initCamera();
             this.onWindowResize();
             this.saveCamera();
         })
 
-        this.baseGroup.addInput(this.options.base, 'backColor').on('change', (ev) => {
+        const baseBackgroundColor = this.baseGroup.addInput(this.options.base, 'backColor', {
+            label: "backColor",
+        }).on('change', (ev) => {
             this.scene.background = new THREE.Color(ev.value);
             this.options.saveBase();
+        });
+        addConfigDescriptionList({
+            folder: this.baseGroup,
+            items: BASE_ROOT_INFO,
+        });
+        addConfigFieldHelpOverlay({
+            folder: this.baseGroup,
+            title: "Базовые параметры приложения",
+            fields: [
+                { api: baseCameraProjection, ...BASE_ROOT_FIELDS.hasOrthographicCamera },
+                { api: baseBackgroundColor, ...BASE_ROOT_FIELDS.backColor },
+            ],
         });
 
         if (!this.usesExternalDevelopmentCameraControl()) {
@@ -937,6 +966,171 @@ export class BaseApp {
             tooltip: "Reset Asset preload",
         });
 
+        const loaderFolder = this.baseGroup.addFolder({
+            title: "Loader & transitions",
+            expanded: false,
+        });
+        const loader = this.options.base.loader = createSoulmineLoaderConfig(this.options.base.loader);
+        const saveLoader = () => {
+            this.options.base.loader = loader;
+            applySoulmineLoaderConfigToDocument(loader);
+            this.options.saveBase();
+            (loaderFolder as any).refresh?.();
+        };
+        const loaderProfile = loaderFolder.addInput(loader, "profile", {
+            label: "profile",
+            options: {
+                Auto: "auto",
+                Development: "development",
+                Release: "release",
+            },
+        }).on("change", saveLoader);
+        const loaderCriticalBackdrop = loaderFolder.addInput(loader, "criticalBackdropOpacity", {
+            label: "criticalBackdropOpacity",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        }).on("change", saveLoader);
+        const loaderReleaseCriticalBackdrop = loaderFolder.addInput(loader, "releaseCriticalBackdropOpacity", {
+            label: "releaseCriticalBackdropOpacity",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        }).on("change", saveLoader);
+        const loaderBackgroundBackdrop = loaderFolder.addInput(loader, "backgroundBackdropOpacity", {
+            label: "backgroundBackdropOpacity",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        }).on("change", saveLoader);
+        const loaderCriticalMinimum = loaderFolder.addInput(loader, "criticalMinimumVisibleMs", {
+            label: "criticalMinimumVisibleMs",
+            min: 0,
+            max: 10000,
+            step: 10,
+        }).on("change", saveLoader);
+        const loaderReleaseCriticalMinimum = loaderFolder.addInput(loader, "releaseCriticalMinimumVisibleMs", {
+            label: "releaseCriticalMinimumVisibleMs",
+            min: 0,
+            max: 10000,
+            step: 10,
+        }).on("change", saveLoader);
+        addConfigDescriptionList({
+            folder: loaderFolder,
+            items: BASE_LOADER_INFO,
+        });
+        addConfigFieldHelpOverlay({
+            folder: loaderFolder,
+            title: "Параметры загрузки",
+            fields: [
+                { api: loaderProfile, ...BASE_LOADER_FIELDS.profile },
+                { api: loaderCriticalBackdrop, ...BASE_LOADER_FIELDS.criticalBackdropOpacity },
+                { api: loaderReleaseCriticalBackdrop, ...BASE_LOADER_FIELDS.releaseCriticalBackdropOpacity },
+                { api: loaderBackgroundBackdrop, ...BASE_LOADER_FIELDS.backgroundBackdropOpacity },
+                { api: loaderCriticalMinimum, ...BASE_LOADER_FIELDS.criticalMinimumVisibleMs },
+                { api: loaderReleaseCriticalMinimum, ...BASE_LOADER_FIELDS.releaseCriticalMinimumVisibleMs },
+            ],
+        });
+
+        const transitionFolder = loaderFolder.addFolder({
+            title: "Project transition",
+            expanded: false,
+        });
+        const transitionMode = transitionFolder.addInput(loader.transition, "mode", {
+            label: "mode",
+            options: {
+                Fade: "fade",
+                "Wind dissolve (adapter)": "wind-dissolve",
+            },
+        }).on("change", saveLoader);
+        const transitionDuration = transitionFolder.addInput(loader.transition, "fadeDurationMs", {
+            label: "fadeDurationMs",
+            min: 0,
+            max: 10000,
+            step: 10,
+        }).on("change", saveLoader);
+        const transitionEasing = transitionFolder.addInput(loader.transition, "fadeEasing", {
+            label: "fadeEasing",
+        }).on("change", saveLoader);
+        addConfigDescriptionList({
+            folder: transitionFolder,
+            items: BASE_PROJECT_TRANSITION_INFO,
+        });
+        addConfigFieldHelpOverlay({
+            folder: transitionFolder,
+            title: "Параметры перехода между проектами",
+            fields: [
+                { api: transitionMode, ...BASE_PROJECT_TRANSITION_FIELDS.mode },
+                { api: transitionDuration, ...BASE_PROJECT_TRANSITION_FIELDS.fadeDurationMs },
+                { api: transitionEasing, ...BASE_PROJECT_TRANSITION_FIELDS.fadeEasing },
+            ],
+        });
+        addConfigResetButton({
+            folder: transitionFolder,
+            target: loader.transition as unknown as Record<string, any>,
+            getDefaults: () => createSoulmineLoaderConfig().transition,
+            onReset: saveLoader,
+            tooltip: "Reset Project transition",
+        });
+
+        const windFolder = transitionFolder.addFolder({
+            title: "Wind dissolve · scaffold",
+            expanded: false,
+        });
+        const windDissolveEnabled = windFolder.addInput(loader.transition.windDissolve, "enabled", {
+            label: "enabled",
+        }).on("change", saveLoader);
+        const windDissolveSpeed = windFolder.addInput(loader.transition.windDissolve, "speed", {
+            label: "speed",
+            min: 0.01,
+            max: 20,
+            step: 0.01,
+        }).on("change", saveLoader);
+        const windDissolveColor = windFolder.addInput(loader.transition.windDissolve, "color", {
+            label: "color",
+        }).on("change", saveLoader);
+        const windDissolveLifetime = windFolder.addInput(loader.transition.windDissolve, "lifetimeMs", {
+            label: "lifetimeMs",
+            min: 16,
+            max: 30000,
+            step: 10,
+        }).on("change", saveLoader);
+        addConfigEnableBinding({
+            folder: windFolder,
+            model: loader.transition.windDissolve as unknown as Record<string, any>,
+            key: "enabled",
+            onChange: saveLoader,
+            tooltip: "Wind dissolve adapter",
+        });
+        addConfigDescriptionList({
+            folder: windFolder,
+            items: BASE_WIND_DISSOLVE_INFO,
+        });
+        addConfigFieldHelpOverlay({
+            folder: windFolder,
+            title: "Параметры Wind dissolve adapter",
+            fields: [
+                { api: windDissolveEnabled, ...BASE_WIND_DISSOLVE_FIELDS.enabled },
+                { api: windDissolveSpeed, ...BASE_WIND_DISSOLVE_FIELDS.speed },
+                { api: windDissolveColor, ...BASE_WIND_DISSOLVE_FIELDS.color },
+                { api: windDissolveLifetime, ...BASE_WIND_DISSOLVE_FIELDS.lifetimeMs },
+            ],
+        });
+        addConfigResetButton({
+            folder: windFolder,
+            target: loader.transition.windDissolve as unknown as Record<string, any>,
+            getDefaults: () => createSoulmineLoaderConfig().transition.windDissolve,
+            onReset: saveLoader,
+            tooltip: "Reset Wind dissolve adapter",
+        });
+        addConfigResetButton({
+            folder: loaderFolder,
+            target: loader as unknown as Record<string, any>,
+            getDefaults: () => createSoulmineLoaderConfig(),
+            onReset: saveLoader,
+            tooltip: "Reset Loader & transitions",
+        });
+
         // this.baseGroup.addInput(this.options.base, 'opacity').on('change', (ev) => {
         // 	this.options.saveBase();
         // 	if (exampleRect) {
@@ -1073,6 +1267,7 @@ export class BaseApp {
     initGUIEnd() {
         this._runtimeTools = new ProjectRuntimeTools(this.options);
         this._runtimeTools.initGui({
+            parent: this.baseGroup ?? this.options.gui,
             title: "Tools",
             expanded: false,
             fullscreenTarget: this.div_click,

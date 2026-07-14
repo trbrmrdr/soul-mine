@@ -24,6 +24,7 @@ import {
     FlightCorridorDebugRenderer,
     PlanetSurfaceGridDebug,
     RoutePreviewMesh,
+    SpaceChunkGridDebug,
     type FlightCorridorDebugFrameMarker,
     type FlightCorridorDebugSample,
     type FlightCorridorOcclusionRay,
@@ -39,14 +40,31 @@ import {
 import { FlightCorridorLabInput } from "./FlightCorridorLabInput";
 import { FlightCorridorBackdrop } from "./FlightCorridorBackdrop";
 import { buildFlightCorridorLabGui } from "./FlightCorridorLabGui";
-import { FlightCorridorCaptureResolver } from "./Runtime";
+import { FlightCorridorCaptureResolver, FlightCorridorInputFrameMapper } from "./Runtime";
 import { CorridorSectorTunnelRender, SpaceCentrifugeRender } from "./Visuals";
+import { RouteEditController } from "./Corridor/Route/RouteEditController";
+import { SectorField } from "./Corridor/Sectors/SectorField";
+import { CorridorCameraDirector } from "./Camera/CorridorCameraDirector";
+import {
+    CorridorCameraPathBuffer,
+    type CorridorCameraDirectorInput,
+    type CorridorCameraExperience,
+    type CorridorCameraSafetySettings,
+} from "./Camera/CorridorCameraDirectorTypes";
+import { CorridorCameraPathSampler, CorridorCameraPreview } from "./Camera/CorridorCameraPreview";
+import { CameraDebugView } from "./Debug/CameraDebugView";
+import {
+    FlightCorridorEditorSession,
+    type FlightCorridorEditorCameraMode,
+    type FlightCorridorEditorScenario,
+    type FlightCorridorInspectAnchor,
+} from "./Editor/FlightCorridorEditorSession";
+import { FlightCorridorEditorTimeline } from "./Editor/FlightCorridorEditorTimeline";
 
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 const TAKEOFF_TRANSITION_DURATION = 0.72;
-const SECTOR_ANGLE = Math.PI / 4;
 const EMPTY_DEBUG_SAMPLES: FlightCorridorDebugSample[] = [];
 const FRUSTUM_NDC = [
     [-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1],
@@ -78,16 +96,57 @@ class CorridorCameraRouteAdapter implements CorridorCameraRouteSampler {
     }
 }
 
+class CorridorSurfaceCameraRouteAdapter implements CorridorCameraRouteSampler {
+    private readonly _sample = new CorridorSample();
+    length = 1;
+
+    constructor(private readonly _surface: PlanetSurfaceNavigator) { }
+
+    getPoint(progress: number, target: THREE.Vector3) {
+        this._surface.sampleAhead(THREE.MathUtils.clamp(progress, 0, 1) * this.length, this._sample);
+        return target.copy(this._sample.position);
+    }
+
+    getTangent(progress: number, target: THREE.Vector3) {
+        this._surface.sampleAhead(THREE.MathUtils.clamp(progress, 0, 1) * this.length, this._sample);
+        return target.copy(this._sample.tangent);
+    }
+
+    getUp(progress: number, target: THREE.Vector3) {
+        this._surface.sampleAhead(THREE.MathUtils.clamp(progress, 0, 1) * this.length, this._sample);
+        return target.copy(this._sample.up);
+    }
+}
+
 export class FlightCorridorLabExtension implements CornFlightAppExtension {
     config!: FlightCorridorLabConfig;
     state: FlightCorridorLabState = "planetCruise";
     boost = 0;
+    readonly editorSession = new FlightCorridorEditorSession();
+    readonly editorUi: {
+        enabled: boolean;
+        paused: boolean;
+        timeline: boolean;
+        scenario: FlightCorridorEditorScenario;
+        inspectAnchor: FlightCorridorInspectAnchor;
+        cameraMode: FlightCorridorEditorCameraMode;
+    } = {
+        enabled: true,
+        paused: false,
+        timeline: false,
+        scenario: "live",
+        inspectAnchor: "hero",
+        cameraMode: "auto",
+    };
 
     private _app: CornFlightApp | null = null;
     private readonly _root: HTMLElement;
     private readonly _input: FlightCorridorLabInput;
+    private readonly _inputFrameMapper = new FlightCorridorInputFrameMapper();
     private readonly _backdrop = new FlightCorridorBackdrop();
     private readonly _surfaceGrid = new PlanetSurfaceGridDebug();
+    private readonly _spaceGrid = new SpaceChunkGridDebug();
+    private readonly _cameraDebug = new CameraDebugView({ maxPathPoints: 128 });
     private readonly _debug = new FlightCorridorDebugRenderer({
         maxCorridorSamples: 160,
         radialSegments: 12,
@@ -146,15 +205,20 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         fov: 58,
     };
     private readonly _cameraLookAt = new THREE.Vector3();
+    private readonly _controlAxes = new THREE.Vector2();
     private readonly _planeOrientation = new THREE.Quaternion();
     private readonly _forwardCorrection = new THREE.Quaternion().setFromUnitVectors(X_AXIS, Z_AXIS);
     private readonly _bank = new THREE.Quaternion();
     private readonly _flightRuntime = { inputX: 0, inputY: 0, targetY: 0, responseError: 0 };
     private readonly _surface = new PlanetSurfaceNavigator(this._createSurfaceSettings());
+    private readonly _surfaceCameraRoute = new CorridorSurfaceCameraRouteAdapter(this._surface);
     private readonly _surfaceSample = new CorridorSample();
     private readonly _landingCameraSample = new CorridorSample();
     private readonly _activeRoute = new InterplanetRoutePlan();
     private readonly _candidateRoute = new InterplanetRoutePlan();
+    private readonly _desiredRoute = new InterplanetRoutePlan();
+    private readonly _routeEdit = new RouteEditController();
+    private readonly _sectorField = new SectorField();
     private readonly _motion = new CorridorMotionController(this._createSpaceMotionSettings());
     private readonly _captureResolver = new FlightCorridorCaptureResolver();
     private _activePlanet: 0 | 1 = 0;
@@ -166,9 +230,6 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
     private _captureDecisionMade = false;
     private _forceNextMiss = false;
     private _cameraStartPosePending = false;
-    private _macroRouteElapsed = 0;
-    private _lastMacroSteerU = 0;
-    private _lastMacroSteerV = 0;
     private _spaceAimReturnState: "tunnelCruise" | "spaceCruise" = "tunnelCruise";
     private _takeoffDestination: "tunnel" | "space" = "tunnel";
     private _environmentBlend = 0;
@@ -178,12 +239,18 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
     private _cameraDirty = true;
     private _routeDirty = false;
     private _surfaceGridDirty = true;
+    private _spaceGridDirty = true;
     private _cameraAimBlend = 0;
-    private _sectorTargetU = 0;
-    private _sectorTargetV = 0;
     private _spaceVisualPhase = 0;
     private _cameraTransitionActive = false;
+    private _routeEditActive = false;
+    private _routeEditPlanElapsed = 0;
+    private _routeEditInputX = 0;
+    private _routeEditInputY = 0;
+    private _lastRouteEditInputX = Number.NaN;
+    private _lastRouteEditInputY = Number.NaN;
     private _disposed = false;
+    private _refreshGui: (() => void) | null = null;
 
     private readonly _sourceCenter = new THREE.Vector3();
     private readonly _targetCenter = new THREE.Vector3();
@@ -206,6 +273,52 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         up: this._currentUp,
         right: this._currentRight,
     };
+    private readonly _cameraDirector = new CorridorCameraDirector();
+    private readonly _cameraPreview = new CorridorCameraPreview();
+    private readonly _cameraPathSampler = new CorridorCameraPathSampler();
+    private readonly _cameraPathBuffer = new CorridorCameraPathBuffer(128);
+    private readonly _cameraSourceSphere = { center: this._sourceCenter, radius: this._sourceRadius };
+    private readonly _cameraTargetSphere = { center: this._targetCenter, radius: this._targetRadius };
+    private readonly _cameraSafety: CorridorCameraSafetySettings = {
+        enabled: true,
+        spherePadding: 95,
+        heroEndpointAllowance: 80,
+        angularStep: THREE.MathUtils.degToRad(10),
+        maxAngle: THREE.MathUtils.degToRad(100),
+        radialGrowth: 1.18,
+        radialAttempts: 4,
+        sideHysteresis: 0.18,
+        sideSwitchImprovement: 0.12,
+    };
+    private readonly _cameraDirectorInput: CorridorCameraDirectorInput = {
+        mode: "surface",
+        frame: this._cameraFrame,
+        profile: createFlightCorridorLabDefaults().camera.surface,
+        aspect: 1,
+        sourcePlanet: this._cameraSourceSphere,
+        targetPlanet: this._cameraTargetSphere,
+        safety: this._cameraSafety,
+        framingWeight: 0,
+    };
+    private readonly _timelinePreviewPose: CorridorCameraPose = {
+        position: new THREE.Vector3(),
+        lookAt: new THREE.Vector3(),
+        up: new THREE.Vector3(0, 1, 0),
+        fov: 58,
+    };
+    private readonly _timelinePreviewNextPosition = new THREE.Vector3();
+    private readonly _timelinePreviewNextLookAt = new THREE.Vector3();
+    private readonly _timelinePreviewNextUp = new THREE.Vector3();
+    private readonly _editorTimeline = new FlightCorridorEditorTimeline(this.editorSession, {
+        onSeek: (seconds) => this.seekEditorSeconds(seconds),
+        onSeekDelta: (deltaSeconds) => this.seekEditorSeconds(
+            this.editorSession.timeline.current_t + deltaSeconds,
+        ),
+        onTogglePause: () => this.toggleEditorPlayback(),
+    });
+    private _cameraPathDirty = true;
+    private _cameraPathRouteRevision = -1;
+    private _cameraPathRebuildCooldown = 0;
     private readonly _debugInput = new THREE.Vector3();
     private readonly _debugSamples: FlightCorridorDebugSample[] = Array.from({ length: 96 }, () => ({
         center: new THREE.Vector3(),
@@ -282,6 +395,8 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         app.mainGroup.add(
             this._backdrop,
             this._surfaceGrid,
+            this._spaceGrid,
+            this._cameraDebug,
             this._debug,
             this._preview,
             this._tunnelRender,
@@ -290,6 +405,13 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         this._root.classList.add("corn-flight-corridor-editor");
         this._input.setMouseControlEnabled(this.config.controls.mouseEnabled);
         this._root.dataset.mouseControl = this.config.controls.mouseEnabled ? "on" : "off";
+        this._root.dataset.routeEdit = "off";
+        this.editorSession.setEnabled(true);
+        this.editorSession.setTimeScale(this.config.editor.timeScale);
+        this.editorSession.timeline.enable = false;
+        this._editorTimeline.attach(this._root);
+        this._editorTimeline.setVisible(false);
+        this._cameraDirector.resetDynamics();
         this._surface.setSurfaceRadiusProvider(this._sampleActivePlanetRadius);
         this._resetSurfaceToActive(false);
         this._readCurrentFrame();
@@ -300,6 +422,7 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
 
     initGUI(app: CornFlightApp, gui: any) {
         buildFlightCorridorLabGui(app, this, gui);
+        this._refreshGui = () => gui.refresh();
     }
 
     prepareInput(app: CornFlightApp, _delta: number) {
@@ -311,13 +434,20 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
 
     update(app: CornFlightApp, delta: number, input: Readonly<AppInputSnapshot>) {
         if (this._disposed) return true;
-        const developmentCamera = app.isEditorDevelopmentCameraActive();
-        const axes = this._input.update(input);
+        const rawAxes = this._input.update(input);
+        const axes = this._controlAxes.copy(this._inputFrameMapper.map(
+            rawAxes.x,
+            rawAxes.y,
+            app.perspectCamera,
+            this._currentRight,
+            this._currentUp,
+        ));
         if (this._input.consumeMouseControlToggle()) {
             this.config.controls.mouseEnabled = this._input.mouseControlEnabled;
             this._root.dataset.mouseControl = this.config.controls.mouseEnabled ? "on" : "off";
             this.applyConfig(true, "motion");
         }
+        if (this._input.consumeRouteEditToggle()) this.toggleRouteEdit();
         if (this._input.consumeAimStart()) this.beginAim();
         if (this._input.consumeAimCommit()) this.commitAim();
         if (this._configDirty) this._applyRuntimeSettings();
@@ -325,19 +455,31 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
             this._rebuildSurfaceGrid();
             this._surfaceGridDirty = false;
         }
+        if (this._spaceGridDirty) {
+            this._spaceGrid.rebuild(
+                this.config.world.chunkSize,
+                this.config.world.chunkRadiusXZ,
+                this.config.world.chunkRadiusY,
+            );
+            this._spaceGridDirty = false;
+        }
         if (this._routeDirty) this._applyLiveRouteSettings();
 
         const aiming = this.state === "planetAim" || this.state === "spaceAim";
-        const timeScale = this.config.editor.timeScale * (aiming ? this.config.aim.slowTimeScale : 1);
-        const simulationDelta = delta * timeScale;
+        this.editorSession.setTimeScale(this.config.editor.timeScale);
+        const editorFrame = this.editorSession.beginFrame(delta);
+        const interactionDelta = editorFrame.simulationDelta;
+        const simulationDelta = editorFrame.simulationDelta * (aiming ? this.config.aim.slowTimeScale : 1);
+        this._cameraPathRebuildCooldown = Math.max(0, this._cameraPathRebuildCooldown - delta);
+        if (this.editorUi.timeline) this._editorTimeline.sync();
         this._stateElapsed += simulationDelta;
         this._spaceVisualPhase += simulationDelta * this.config.openSpace.centrifugeSpeed;
         if (aiming) {
             this.boost = Math.min(
                 this.config.aim.boostMax,
-                Math.max(this.config.aim.boostMin, this.boost + this.config.aim.boostChargeRate * delta),
+                Math.max(this.config.aim.boostMin, this.boost + this.config.aim.boostChargeRate * interactionDelta),
             );
-            this._aimRouteElapsed += delta;
+            this._aimRouteElapsed += interactionDelta;
             const candidateChanged = !Number.isFinite(this._lastAimInputX)
                 || Math.abs(axes.x - this._lastAimInputX) > 0.025
                 || Math.abs(axes.y - this._lastAimInputY) > 0.025
@@ -349,30 +491,61 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         }
 
         let inSpace = this._isInSpace();
+        let heroInputX = 0;
+        let heroInputY = 0;
         if (inSpace) {
-            const localInputX = aiming || this.state === "capture" ? 0 : axes.x;
-            const localInputY = aiming || this.state === "capture" ? 0 : axes.y;
+            const acceptsSteering = !aiming && this.state !== "capture" && this.state !== "miss";
+            const routeEditEnabled = this._routeEditActive
+                && (this.state === "tunnelCruise" || this.state === "spaceCruise");
+            const activeRadiusX = this._isOpenSpace()
+                ? this.config.openSpace.radiusX
+                : this.config.space.radiusX;
+            const activeRadiusY = this._isOpenSpace()
+                ? this.config.openSpace.radiusY
+                : this.config.space.radiusY;
+            const sectors = this._sectorField.update(
+                simulationDelta,
+                acceptsSteering ? axes.x : 0,
+                acceptsSteering ? axes.y : 0,
+                routeEditEnabled ? "route" : "local",
+                {
+                    localU: activeRadiusX * 0.68,
+                    localV: activeRadiusY * 0.68,
+                    routeU: 1,
+                    routeV: 1,
+                },
+            );
+            heroInputX = acceptsSteering && !routeEditEnabled ? axes.x : 0;
+            heroInputY = acceptsSteering && !routeEditEnabled ? axes.y : 0;
             this._motion.update(simulationDelta, {
-                u: localInputX,
-                v: localInputY,
+                u: heroInputX,
+                v: heroInputY,
                 throttle: aiming || this.state === "capture" ? 0 : this._input.throttle,
-                macroSteering: this.state === "tunnelCruise" || this.state === "spaceCruise",
+                macroSteering: false,
             }, this._activeRoute);
-            if (!aiming && this.state !== "capture") {
-                const activeRadiusX = this._isOpenSpace()
-                    ? this.config.openSpace.radiusX
-                    : this.config.space.radiusX;
-                const activeRadiusY = this._isOpenSpace()
-                    ? this.config.openSpace.radiusY
-                    : this.config.space.radiusY;
-                this._updateSectorTarget(localInputX, localInputY, activeRadiusX, activeRadiusY);
+            if (acceptsSteering && !routeEditEnabled) {
                 this._motion.applySectorTarget(
                     simulationDelta,
-                    this._sectorTargetU,
-                    this._sectorTargetV,
+                    sectors.local.targetU,
+                    sectors.local.targetV,
                     this.config.controls.sectorAssist,
                     this._activeRoute,
                 );
+            }
+            if (routeEditEnabled) {
+                this._updateRouteEditDesired(
+                    simulationDelta,
+                    sectors.route.targetU,
+                    sectors.route.targetV,
+                );
+            }
+            if (this._routeEdit.update(
+                simulationDelta,
+                this._motion.state.distance,
+                this.config.aim.protectedDistance,
+                this._activeRoute,
+            )) {
+                this._cameraDirty = true;
             }
             if (this.state === "takeoff" && this._stateElapsed >= TAKEOFF_TRANSITION_DURATION) {
                 this._setState(this._takeoffDestination === "space" ? "spaceCruise" : "tunnelCruise");
@@ -398,7 +571,6 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
                 );
             }
             this._updateCaptureDecision();
-            this._updateMacroRoute(delta);
             if (
                 this.state === "capture"
                 && this._motion.state.distance >= this._activeRoute.length - 0.01
@@ -410,25 +582,44 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
                 this._continueMissRoute();
             }
         } else {
+            const routeEditEnabled = this._routeEditActive && this.state === "planetCruise";
+            const sectors = this._sectorField.update(
+                simulationDelta,
+                aiming ? 0 : axes.x,
+                aiming ? 0 : axes.y,
+                routeEditEnabled ? "route" : "local",
+                { localU: 1, localV: 1, routeU: 1, routeV: 1 },
+            );
+            if (routeEditEnabled) {
+                this._updateRouteEditDesired(
+                    simulationDelta,
+                    sectors.route.targetU,
+                    sectors.route.targetV,
+                );
+            }
+            heroInputX = aiming || routeEditEnabled ? 0 : axes.x;
+            heroInputY = aiming || routeEditEnabled ? 0 : axes.y;
             this._surface.update(simulationDelta, {
-                steer: aiming ? 0 : axes.x,
-                vertical: aiming ? 0 : axes.y,
+                steer: heroInputX,
+                vertical: heroInputY,
                 throttle: aiming ? 0 : this._input.throttle,
             });
         }
         inSpace = this._isInSpace();
         this._readCurrentFrame();
+        this._spaceGrid.updateAnchor(this._currentPosition);
+        this._spaceGrid.visible = this.config.debug.spaceGrid && inSpace;
 
         app.airplane.updateChase(
             simulationDelta,
-            axes.x,
-            axes.y,
+            heroInputX,
+            heroInputY,
             inSpace ? this._motion.state.v : this._surface.altitude,
             this._flightRuntime,
         );
         app.airplane.position.copy(this._currentPosition);
         this._planeOrientation.copy(this._currentOrientation).multiply(this._forwardCorrection);
-        this._bank.setFromAxisAngle(X_AXIS, -axes.x * 0.28);
+        this._bank.setFromAxisAngle(X_AXIS, -heroInputX * 0.28);
         app.airplane.quaternion.copy(this._planeOrientation).multiply(this._bank);
         app.airplane.updateMatrixWorld(true);
 
@@ -457,11 +648,10 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         this._updateExperienceVisuals();
 
         if (this._cameraDirty) {
-            if (aiming) this._buildAimOverviewPose();
-            if (this._isActiveCameraDebugEnabled() || this.config.debug.occlusion) this._rebuildCameraPlan();
-            else this._cameraDirty = false;
+            this._cameraPathDirty = true;
+            this._cameraDirty = false;
         }
-        if (!developmentCamera) this._updateCamera(app, delta);
+        this._updateCamera(app, delta);
         this._updatePreview();
         this._updateDebug(axes.x, axes.y);
         this._appendHeroPath();
@@ -469,12 +659,63 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
     }
 
     getTouchControlState() {
-        return this.state;
+        const aimBoostAvailable = this.state === "planetCruise"
+            || this.state === "tunnelCruise"
+            || this.state === "spaceCruise"
+            || this.state === "planetAim"
+            || this.state === "spaceAim";
+        const routeEditAvailable = this.state === "planetCruise"
+            || this.state === "tunnelCruise"
+            || this.state === "spaceCruise";
+        const boostSpan = Math.max(0.000001, this.config.aim.boostMax - this.config.aim.boostMin);
+        return {
+            state: this.state,
+            routeEditActive: this._routeEditActive && routeEditAvailable,
+            aimHeld: this.state === "planetAim" || this.state === "spaceAim",
+            boostProgress: THREE.MathUtils.clamp((this.boost - this.config.aim.boostMin) / boostSpan, 0, 1),
+            availability: {
+                aimBoost: aimBoostAvailable,
+                routeEdit: routeEditAvailable,
+                aimBoostReason: aimBoostAvailable ? undefined : "Завершите текущий переход или захват",
+                routeEditReason: routeEditAvailable ? undefined : "Route Edit временно выключен во время перехода",
+            },
+        };
+    }
+
+    toggleRouteEdit(force?: boolean) {
+        const available = this.state === "planetCruise"
+            || this.state === "tunnelCruise"
+            || this.state === "spaceCruise";
+        if (!available && force !== false) return false;
+        const next = force === undefined ? !this._routeEditActive : force === true;
+        if (next === this._routeEditActive) return this._routeEditActive;
+        this._routeEditActive = next;
+        this._routeEditPlanElapsed = 0;
+        this._lastRouteEditInputX = Number.NaN;
+        this._lastRouteEditInputY = Number.NaN;
+        if (this._isInSpace()) {
+            if (next) this._routeEdit.begin(this._activeRoute);
+            else this._routeEdit.commit();
+        }
+        this._root.dataset.routeEdit = this._routeEditActive ? "on" : "off";
+        this._preview.visible = this._routeEditActive && this.state === "planetCruise";
+        this.focusInput();
+        return this._routeEditActive;
+    }
+
+    cancelRouteEdit() {
+        if (!this._routeEditActive) return false;
+        if (this._isInSpace()) this._routeEdit.cancel();
+        this._routeEditActive = false;
+        this._root.dataset.routeEdit = "off";
+        this._preview.visible = false;
+        this.focusInput();
+        return true;
     }
 
     getGameplayCameraFrame(lookAt: THREE.Vector3, up: THREE.Vector3) {
-        lookAt.copy(this._cameraLookAt);
-        up.copy(this._currentUp);
+        lookAt.copy(this._cameraDirector.snapshot.final.lookAt);
+        up.copy(this._cameraDirector.snapshot.final.up);
         return true;
     }
 
@@ -485,6 +726,7 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         if (scope === "all" || scope === "camera" || scope === "route" || scope === "debug") this._cameraDirty = true;
         if (scope === "all" || scope === "route") this._routeDirty = true;
         if (scope === "all") this._surfaceGridDirty = true;
+        if (scope === "all") this._spaceGridDirty = true;
         if (scope === "all" || scope === "visual") {
             this._backdrop.apply(this.config.editor.smokeOpacity, this.config.editor.smokeDepth);
             this._tunnelRender.setOpacity(this.config.space.tunnelOpacity);
@@ -502,7 +744,7 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         else {
             if (current) this._rebuildSurfaceGrid();
             if (this.state === "planetAim" || this.state === "spaceAim") {
-                this._rebuildSpaceRoute(this._input.axes.x, this._input.axes.y);
+                this._rebuildSpaceRoute(this._controlAxes.x, this._controlAxes.y);
             } else if (this._isInSpace()) {
                 // Planet radius/mesh edits change the real landing surface. Rebuild
                 // from the current world pose so the route never targets stale geometry.
@@ -514,10 +756,11 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
 
     toggleAim() {
         if (this.state === "planetCruise") {
+            if (this._routeEditActive) this.toggleRouteEdit(false);
             this.boost = this.config.aim.boostMin;
             this._cameraStartPosePending = true;
             this._setState("planetAim");
-            this._rebuildSpaceRoute(0, 0);
+            this._rebuildSpaceRoute(this._routeEditInputX, this._routeEditInputY);
             return;
         }
         if (this.state === "planetAim") {
@@ -525,11 +768,12 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
             return;
         }
         if (this.state === "tunnelCruise" || this.state === "spaceCruise") {
+            if (this._routeEditActive) this.toggleRouteEdit(false);
             this._spaceAimReturnState = this.state;
             this.boost = this.config.aim.boostMin;
             this._cameraStartPosePending = true;
             this._setState("spaceAim");
-            this._rebuildSpaceRoute(0, 0);
+            this._rebuildSpaceRoute(this._routeEditInputX, this._routeEditInputY);
             return;
         }
         if (this.state === "spaceAim") this._setState(this._spaceAimReturnState);
@@ -554,7 +798,7 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         if (this.state !== "planetAim" && this.state !== "spaceAim") return;
         const launchingFromSpace = this.state === "spaceAim";
         const previousSpeed = launchingFromSpace ? this._motion.state.speed : this._surface.speed;
-        this._buildInterplanetRoute(this._candidateRoute, this._input.axes.x, this._input.axes.y);
+        this._buildInterplanetRoute(this._candidateRoute, this._controlAxes.x, this._controlAxes.y);
         this._activeRoute.copyFrom(this._candidateRoute);
         this._routeEnvironmentStart = this._environmentBlend;
         this._routeEnvironmentEnd = 1;
@@ -564,11 +808,11 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         } else {
             this._motion.rebase(this._activeRoute, previousSpeed);
         }
+        this._routeEdit.reset(this._activeRoute);
+        this._sectorField.reset();
         this._captureDecisionMade = false;
         this._cameraRoute.sampler = this._activeRoute;
         this._heroPathCount = 0;
-        this._sectorTargetU = 0;
-        this._sectorTargetV = 0;
         this._cameraStartPosePending = true;
         this._beginTakeoff("tunnel");
     }
@@ -591,10 +835,10 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         });
         this._motion.applySettings(this._createSpaceMotionSettings(true));
         this._motion.rebase(this._activeRoute, this._surface.speed);
+        this._routeEdit.reset(this._activeRoute);
+        this._sectorField.reset();
         this._cameraRoute.sampler = this._activeRoute;
         this._captureDecisionMade = true;
-        this._sectorTargetU = 0;
-        this._sectorTargetV = 0;
         this._cameraStartPosePending = true;
         this._beginTakeoff("space");
     }
@@ -611,7 +855,7 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         this._app.syncEditorPlanets(false, true, false);
         this._readPlanetPair();
         if (this.state === "planetAim" || this.state === "spaceAim") {
-            this._rebuildSpaceRoute(this._input.axes.x, this._input.axes.y);
+            this._rebuildSpaceRoute(this._controlAxes.x, this._controlAxes.y);
         } else if (this._isInSpace()) {
             this._routeDirty = true;
         }
@@ -627,6 +871,7 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         if (scope === "all" || scope === "camera" || scope === "route" || scope === "debug") this._cameraDirty = true;
         if (scope === "all" || scope === "route") this._routeDirty = true;
         if (scope === "all") this._surfaceGridDirty = true;
+        if (scope === "all") this._spaceGridDirty = true;
     }
 
     markSurfaceGridDirty() {
@@ -644,6 +889,118 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         // Tweakpane may restore focus to its button after the click callback.
         // Defer once so the gameplay root owns the next keyboard event.
         queueMicrotask(() => this._input.focus());
+    }
+
+    applyEditorUi() {
+        const scenarioChanged = this.editorSession.state.scenario !== this.editorUi.scenario;
+        const cameraModeChanged = this.editorSession.state.cameraMode !== this.editorUi.cameraMode;
+        this.editorSession.setEnabled(this.editorUi.enabled);
+        this.editorSession.setPaused(this.editorUi.paused);
+        this.editorSession.timeline.enable = this.editorUi.enabled && this.editorUi.timeline;
+        this.editorSession.setScenario(this.editorUi.scenario);
+        this.editorSession.setInspectAnchor(this.editorUi.inspectAnchor);
+        this.editorSession.setCameraMode(this.editorUi.cameraMode);
+        if (scenarioChanged || cameraModeChanged) this._rebuildEditorScenarioRoute();
+        this._syncEditorTimelineDuration();
+        this._editorTimeline.setVisible(this.editorUi.enabled && this.editorUi.timeline);
+        this._app?.setGameplayInputBlocked(this.editorUi.enabled && this.editorUi.paused);
+        this._cameraDirty = true;
+        this._cameraPathDirty = true;
+    }
+
+    private _rebuildEditorScenarioRoute() {
+        if (!this._app) return;
+        const mode = this._resolveCameraExperience();
+        if (mode === "surface" || (this.editorUi.scenario === "live" && this.editorUi.cameraMode === "auto")) {
+            this._cameraPathDirty = true;
+            return;
+        }
+        if (mode === "openSpace") {
+            this._readRouteStart();
+            this._candidateRoute.buildMissContinuation({
+                startPosition: this._routeStartPosition,
+                startTangent: this._routeStartForward,
+                startUp: this._routeStartUp,
+                distance: this.config.capture.missContinuationDistance,
+                aimX: this._controlAxes.x,
+                aimY: this._controlAxes.y,
+                settings: this._createRouteSettings(true),
+            });
+        } else {
+            this._buildInterplanetRoute(this._candidateRoute, this._controlAxes.x, this._controlAxes.y);
+        }
+        this._cameraPathDirty = true;
+    }
+
+    private _editorPreviewRoute() {
+        if (this.editorUi.enabled && (
+            (this.editorUi.scenario !== "live" && this.editorUi.scenario !== "surface")
+            || (this.editorUi.cameraMode !== "auto" && this.editorUi.cameraMode !== "surface")
+        )) {
+            return this._candidateRoute;
+        }
+        return this.state === "planetAim" || this.state === "spaceAim"
+            ? this._candidateRoute
+            : this._activeRoute;
+    }
+
+    private _syncEditorTimelineDuration() {
+        const mode = this._resolveCameraExperience();
+        const length = mode === "surface"
+            ? this.config.planet.previewDistance
+            : this._editorPreviewRoute().length;
+        const speed = mode === "surface"
+            ? this.config.planet.speed
+            : mode === "openSpace" ? this.config.openSpace.speed : this.config.space.speed;
+        this.editorSession.setTimelineDuration(THREE.MathUtils.clamp(
+            length / Math.max(1, speed),
+            0.75,
+            30,
+        ));
+    }
+
+    playEditor() {
+        this.editorUi.enabled = true;
+        this.editorUi.paused = false;
+        this.applyEditorUi();
+    }
+
+    pauseEditor() {
+        this.editorUi.enabled = true;
+        this.editorUi.paused = true;
+        this.applyEditorUi();
+    }
+
+    stepEditor() {
+        this.editorUi.enabled = true;
+        this.editorUi.paused = true;
+        this.editorSession.requestStep();
+        this.applyEditorUi();
+    }
+
+    seekEditor(progress: number) {
+        this.editorSession.seekNormalized(progress);
+        this.editorUi.enabled = true;
+        this.editorUi.paused = true;
+        this.applyEditorUi();
+    }
+
+    seekEditorSeconds(seconds: number) {
+        this.editorUi.enabled = true;
+        this.editorUi.paused = true;
+        this.editorUi.timeline = true;
+        this.editorSession.timeline.enable = true;
+        this.editorSession.seekSeconds(seconds);
+        this.applyEditorUi();
+        this._refreshGui?.();
+    }
+
+    toggleEditorPlayback() {
+        this.editorUi.enabled = true;
+        this.editorUi.timeline = true;
+        this.editorUi.paused = !this.editorSession.timeline.paused;
+        this.applyEditorUi();
+        this._refreshGui?.();
     }
 
     applyPlanetMotion(save = true) {
@@ -667,12 +1024,56 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
     }
 
     getDevelopmentCameraAnchor(out: THREE.Vector3) {
-        out.copy(this._currentPosition);
+        const anchor = this.editorUi.inspectAnchor;
+        if (anchor === "gameplayCamera") {
+            out.copy(this.editorUi.timeline && this._cameraPathBuffer.count > 0
+                ? this._timelinePreviewPose.position
+                : this._cameraDirector.snapshot.final.position);
+        }
+        else if (anchor === "sourcePlanet") out.copy(this._sourceCenter);
+        else if (anchor === "targetPlanet") out.copy(this._targetCenter);
+        else if (anchor === "worldProbe") out.copy(this._sourceCenter).add(this._targetCenter).multiplyScalar(0.5);
+        else if (anchor === "routeSample" || anchor === "previewHero") {
+            if (this._resolveCameraExperience() === "surface") {
+                this._surface.sampleAhead(
+                    this.config.planet.previewDistance * this.editorSession.frame.previewProgress,
+                    this._debugSample,
+                );
+                out.copy(this._debugSample.position);
+            } else {
+                const route = this._editorPreviewRoute();
+                if (route.length > 0) {
+                route.sampleCenterline(
+                    route.length * this.editorSession.frame.previewProgress,
+                    out,
+                    this._travel,
+                );
+                } else out.copy(this._currentPosition);
+            }
+        } else out.copy(this._currentPosition);
         return true;
     }
 
     getDevelopmentCameraUp(out: THREE.Vector3) {
-        out.copy(this._currentUp);
+        if (this.editorUi.inspectAnchor === "gameplayCamera") {
+            out.copy(this.editorUi.timeline && this._cameraPathBuffer.count > 0
+                ? this._timelinePreviewPose.up
+                : this._cameraDirector.snapshot.final.up);
+        } else if (this.editorUi.inspectAnchor === "routeSample" || this.editorUi.inspectAnchor === "previewHero") {
+            if (this._resolveCameraExperience() === "surface") {
+                this._surface.sampleAhead(
+                    this.config.planet.previewDistance * this.editorSession.frame.previewProgress,
+                    this._debugSample,
+                );
+                out.copy(this._debugSample.up);
+            } else {
+                const route = this._editorPreviewRoute();
+                if (route.length > 0) {
+                    route.sample(route.length * this.editorSession.frame.previewProgress, this._debugSample);
+                    out.copy(this._debugSample.up);
+                } else out.copy(this._currentUp);
+            }
+        } else out.copy(this._currentUp);
         return out.lengthSq() > 0.000001;
     }
 
@@ -684,17 +1085,19 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         this._input.setBlocked(captured || this._app?.isGameplayInputBlocked() === true);
     }
 
-    handoffDevelopmentCameraToGameplay(_camera: THREE.Camera, orbitTarget: THREE.Vector3 | null) {
-        if (orbitTarget) this._cameraLookAt.copy(orbitTarget);
-        else this._cameraLookAt.copy(this._currentPosition);
-        return true;
+    handoffDevelopmentCameraToGameplay(camera: THREE.Camera, orbitTarget: THREE.Vector3 | null) {
+        return this._cameraDirector.beginObserverHandoff(camera, orbitTarget, 0.48);
     }
 
     dispose() {
         this._disposed = true;
+        this._app?.setGameplayInputBlocked(false);
         this._input.dispose();
+        this._editorTimeline.dispose();
         this._backdrop.dispose();
         this._surfaceGrid.dispose();
+        this._spaceGrid.dispose();
+        this._cameraDebug.dispose();
         this._debug.dispose();
         this._preview.dispose();
         this._tunnelRender.dispose();
@@ -703,6 +1106,8 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         delete this._root.dataset.corridorState;
         delete this._root.dataset.flightExperience;
         delete this._root.dataset.mouseControl;
+        delete this._root.dataset.routeEdit;
+        this._refreshGui = null;
         this._app = null;
     }
 
@@ -718,18 +1123,48 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         this._setState("takeoff");
     }
 
-    private _updateSectorTarget(inputX: number, inputY: number, radiusX: number, radiusY: number) {
-        const magnitude = Math.hypot(inputX, inputY);
-        if (magnitude <= 0.08) return;
-        const angle = Math.round(Math.atan2(inputY, inputX) / SECTOR_ANGLE) * SECTOR_ANGLE;
-        const strength = THREE.MathUtils.clamp(magnitude, 0.45, 1);
-        this._sectorTargetU = Math.cos(angle) * radiusX * 0.68 * strength;
-        this._sectorTargetV = Math.sin(angle) * radiusY * 0.68 * strength;
+    private _updateRouteEditDesired(delta: number, inputX: number, inputY: number) {
+        this._routeEditPlanElapsed += Math.max(0, delta);
+        const changed = !Number.isFinite(this._lastRouteEditInputX)
+            || Math.abs(inputX - this._lastRouteEditInputX) > 0.012
+            || Math.abs(inputY - this._lastRouteEditInputY) > 0.012;
+        if (!changed || this._routeEditPlanElapsed < 0.05) return;
+        this._routeEditPlanElapsed = 0;
+        this._lastRouteEditInputX = inputX;
+        this._lastRouteEditInputY = inputY;
+        this._routeEditInputX = inputX;
+        this._routeEditInputY = inputY;
+
+        if (!this._isInSpace()) {
+            this._rebuildSpaceRoute(inputX, inputY);
+            this._preview.visible = this._routeEditActive && this.state === "planetCruise";
+            return;
+        }
+        if (this._isOpenSpace()) {
+            this._desiredRoute.buildMissContinuation({
+                startPosition: this._motion.state.position,
+                startTangent: this._motion.state.sample.tangent,
+                startUp: this._motion.state.sample.up,
+                distance: this.config.capture.missContinuationDistance,
+                aimX: inputX,
+                aimY: inputY,
+                settings: this._createRouteSettings(true),
+            });
+        } else {
+            this._buildInterplanetRoute(this._desiredRoute, inputX, inputY);
+        }
+        if (this._routeEdit.setDesired(this._desiredRoute)) this._cameraDirty = true;
     }
 
     private _setState(state: FlightCorridorLabState) {
         const previous = this.state;
         this.state = state;
+        const routeEditAllowed = state === "planetCruise" || state === "tunnelCruise" || state === "spaceCruise";
+        if (!routeEditAllowed && this._routeEditActive) {
+            if (previous === "tunnelCruise" || previous === "spaceCruise") this._routeEdit.commit();
+            this._routeEditActive = false;
+            this._root.dataset.routeEdit = "off";
+        }
         this._root.dataset.corridorState = state;
         this._root.dataset.flightExperience = this._experienceForState(state);
         this._stateElapsed = 0;
@@ -738,11 +1173,10 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
             this._lastAimInputY = Number.NaN;
             this._lastAimBoost = Number.NaN;
         }
-        this._preview.visible = state === "planetAim" || state === "spaceAim";
-        const sameCameraShot = (previous === "takeoff" && state === "tunnelCruise")
-            || (previous === "tunnelCruise" && state === "capture");
+        this._preview.visible = state === "planetAim" || state === "spaceAim"
+            || (this._routeEditActive && state === "planetCruise");
         if (previous === "takeoff" && state !== "takeoff") this._cameraTransitionActive = false;
-        if (!sameCameraShot) this._cameraDirty = true;
+        this._cameraDirty = true;
         this._configDirty = true;
         this._applyDebugVisibility();
     }
@@ -823,6 +1257,20 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
     private _applyRuntimeSettings() {
         this._surface.applySettings(this._createSurfaceSettings());
         this._motion.applySettings(this._createSpaceMotionSettings());
+        this._routeEdit.applySettings({
+            response: this.config.aim.routeEditResponse,
+            maxPointSpeed: this.config.aim.routeEditMaxPointSpeed,
+            epsilon: 0.01,
+            preserveBoundaryTangent: true,
+        });
+        this._sectorField.applySettings({
+            deadzone: this.config.controls.sectorDeadzone,
+            angularHysteresis: THREE.MathUtils.degToRad(this.config.controls.sectorHysteresis),
+            switchCooldown: this.config.controls.sectorCooldown,
+            localResponse: this.config.controls.sectorAssist,
+            routeResponse: this.config.controls.routeResponse,
+            releaseResponse: this.config.controls.releaseResponse,
+        });
         this._input.setMouseControlEnabled(this.config.controls.mouseEnabled);
         this._root.dataset.mouseControl = this.config.controls.mouseEnabled ? "on" : "off";
         this._preview.setRadius(Math.max(6, Math.min(this.config.space.radiusX, this.config.space.radiusY) * 0.09));
@@ -897,6 +1345,9 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         this._routeEnvironmentEnd = 1;
         this._heroPathCount = 0;
         this.boost = 0;
+        this._routeEditActive = false;
+        this._root.dataset.routeEdit = "off";
+        this._sectorField.reset();
         this._setState("planetCruise");
         this._rebuildSurfaceGrid();
     }
@@ -911,6 +1362,7 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
             this._sampleActivePlanetRadius,
         );
         this._surfaceGrid.visible = this.config.debug.surfaceGrid;
+        this._spaceGrid.visible = this.config.debug.spaceGrid && this._isInSpace();
     }
 
     private _readRouteStart() {
@@ -940,14 +1392,15 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
             this._candidateRoute.sampleCenterline(progress * this._candidateRoute.length, target, this._travel);
             return target;
         });
-        this._preview.visible = this.state === "planetAim" || this.state === "spaceAim";
+        this._preview.visible = this.state === "planetAim" || this.state === "spaceAim"
+            || (this._routeEditActive && this.state === "planetCruise");
         if (this._isActiveCameraDebugEnabled() || this.config.debug.occlusion) this._cameraDirty = true;
     }
 
     private _applyLiveRouteSettings() {
         this._routeDirty = false;
         if (this.state === "planetAim" || this.state === "spaceAim") {
-            this._rebuildSpaceRoute(this._input.axes.x, this._input.axes.y);
+            this._rebuildSpaceRoute(this._controlAxes.x, this._controlAxes.y);
             return;
         }
         const openSpaceTakeoff = this.state === "takeoff" && this._takeoffDestination === "space";
@@ -977,6 +1430,8 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
             return;
         }
         this._cameraRoute.sampler = this._activeRoute;
+        if (this._routeEditActive) this._routeEdit.begin(this._activeRoute);
+        else this._routeEdit.reset(this._activeRoute);
         this._cameraDirty = true;
     }
 
@@ -1049,10 +1504,9 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
             settings: this._createRouteSettings(true),
         });
         this._rebaseMotionAlongWorldVelocity(this._activeRoute);
+        this._routeEdit.reset(this._activeRoute);
         this._cameraRoute.sampler = this._activeRoute;
         this._cameraStartPosePending = true;
-        this._sectorTargetU = 0;
-        this._sectorTargetV = 0;
         if (transitionToOpenSpace && this.state !== "spaceCruise") this._beginTakeoff("space");
         else this._setState("spaceCruise");
     }
@@ -1060,41 +1514,6 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
     private _continueMissRoute() {
         this._captureDecisionMade = true;
         this._startMissRoute(false);
-    }
-
-    private _updateMacroRoute(delta: number) {
-        if (this.state !== "tunnelCruise" && this.state !== "spaceCruise") return;
-        this._macroRouteElapsed += delta;
-        if (this._macroRouteElapsed < 0.32) return;
-        this._macroRouteElapsed = 0;
-        const steerU = this._motion.state.macroSteerU;
-        const steerV = this._motion.state.macroSteerV;
-        if (
-            Math.abs(steerU - this._lastMacroSteerU) < 0.045
-            && Math.abs(steerV - this._lastMacroSteerV) < 0.045
-        ) return;
-        this._lastMacroSteerU = steerU;
-        this._lastMacroSteerV = steerV;
-        if (this.state === "spaceCruise") {
-            this._activeRoute.buildMissContinuation({
-                startPosition: this._motion.state.position,
-                startTangent: this._motion.state.sample.tangent,
-                startUp: this._motion.state.sample.up,
-                distance: this.config.capture.missContinuationDistance,
-                aimX: steerU,
-                aimY: steerV,
-                settings: this._createRouteSettings(true),
-            });
-        } else {
-            this._buildInterplanetRoute(this._activeRoute, steerU, steerV);
-            this._captureDecisionMade = false;
-            this._routeEnvironmentStart = this._environmentBlend;
-            this._routeEnvironmentEnd = 1;
-        }
-        this._rebaseMotionAlongWorldVelocity(this._activeRoute);
-        this._cameraRoute.sampler = this._activeRoute;
-        this._cameraStartPosePending = true;
-        this._cameraDirty = true;
     }
 
     private _completeCapture() {
@@ -1135,19 +1554,21 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         this._routeEnvironmentEnd = 1;
         this._heroPathCount = 0;
         this.boost = 0;
+        this._routeEditActive = false;
+        this._root.dataset.routeEdit = "off";
+        this._sectorField.reset();
         this._captureDecisionMade = false;
         this._setState("planetCruise");
         this._rebuildSurfaceGrid();
     }
 
     private _rebaseMotionAlongWorldVelocity(route: InterplanetRoutePlan) {
-        const worldSpeed = this._motion.state.velocity.length();
-        this._motion.rebasePreservingState(route, {
-            speed: worldSpeed > 0.001 ? worldSpeed : this._motion.state.speed,
-            u: 0,
-            v: 0,
-            uVelocity: 0,
-            vVelocity: 0,
+        this._motion.rebasePreservingWorldState(route, {
+            distance: 0,
+            preserveWorldPosition: true,
+            preserveWorldVelocity: true,
+            clampLocalOffset: true,
+            speed: this._motion.state.speed,
         });
     }
 
@@ -1309,92 +1730,53 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
     }
 
     private _updateCamera(app: CornFlightApp, delta: number) {
-        const aiming = this.state === "planetAim" || this.state === "spaceAim";
-        const aimResponse = 1 - Math.exp(-5.2 * delta);
-        this._cameraAimBlend = THREE.MathUtils.lerp(
-            this._cameraAimBlend,
-            aiming ? 1 : 0,
-            aimResponse,
-        );
+        this._readPlanetPair();
+        this._cameraSourceSphere.radius = this._sourceRadius;
+        this._cameraTargetSphere.radius = this._targetRadius;
+        this._cameraSafety.spherePadding = this.config.cameraSafety.occlusionMargin;
+        this._cameraSafety.sideHysteresis = this.config.cameraSafety.sideHysteresis;
+        this._cameraDirectorInput.mode = this._resolveCameraExperience();
+        this._cameraDirectorInput.profile = this._profileForCameraExperience(this._cameraDirectorInput.mode);
+        this._cameraDirectorInput.aspect = Math.max(0.1, app.perspectCamera.aspect);
+        this._cameraDirectorInput.framingWeight = this._cameraDirectorInput.mode === "aim"
+            ? 1
+            : this._cameraDirectorInput.mode === "transfer" ? 0.68 : 0;
+        this._cameraDirectorInput.transitionDuration = this._cameraDirectorInput.profile.transitionDuration;
+        this._cameraDirector.update(this._cameraDirectorInput, delta);
+        this._cameraLookAt.copy(this._cameraDirector.snapshot.final.lookAt);
+        if (!app.isEditorDevelopmentCameraActive()) {
+            this._cameraDirector.applyToCamera(app.perspectCamera);
+        }
+    }
 
-        let profile = this._activeCameraProfile();
-        if (this.state === "planetAim") {
-            this._chaseCameraRig.writePose(this._cameraFrame, this.config.camera.surface, this._cameraChasePose);
-            this._chaseCameraRig.blendPoses(
-                this._cameraChasePose,
-                this._cameraAimPose,
-                this._cameraAimBlend,
-                this._cameraPose,
-            );
-            profile = this.config.camera.planetAim;
-        } else if (this.state === "spaceAim") {
-            const baseProfile = this._spaceAimReturnState === "spaceCruise"
-                ? this.config.camera.spaceChase
-                : this.config.camera.tunnelChase;
-            this._chaseCameraRig.writePose(this._cameraFrame, baseProfile, this._cameraChasePose);
-            this._chaseCameraRig.blendPoses(
-                this._cameraChasePose,
-                this._cameraAimPose,
-                this._cameraAimBlend,
-                this._cameraPose,
-            );
-            profile = this.config.camera.spaceAim;
-        } else if (this.state === "takeoff") {
-            const takeoffProfile = this._takeoffDestination === "space"
-                ? this.config.camera.spaceChase
-                : this.config.camera.tunnelChase;
-            this._chaseCameraRig.writePose(this._cameraFrame, takeoffProfile, this._cameraAimPose);
-            if (this._cameraTransitionActive) this._cameraChasePose.position.copy(this._cameraTransitionStartPose.position);
-            else this._chaseCameraRig.writePose(this._cameraFrame, this.config.camera.surface, this._cameraChasePose);
-            if (this._cameraTransitionActive) {
-                this._cameraChasePose.lookAt.copy(this._cameraTransitionStartPose.lookAt);
-                this._cameraChasePose.up.copy(this._cameraTransitionStartPose.up);
-                this._cameraChasePose.fov = this._cameraTransitionStartPose.fov;
-            }
-            const takeoffWeight = THREE.MathUtils.smootherstep(
-                this._stateElapsed,
-                0,
-                TAKEOFF_TRANSITION_DURATION,
-            );
-            this._chaseCameraRig.blendPoses(
-                this._cameraChasePose,
-                this._cameraAimPose,
-                takeoffWeight,
-                this._cameraPose,
-            );
-            profile = takeoffProfile;
-        } else if (this.state === "capture" && this._activeRoute.length > 0) {
-            this._chaseCameraRig.writePose(this._cameraFrame, this.config.camera.capture, this._cameraChasePose);
-            this._chaseCameraRig.writePose(this._cameraFrame, this.config.camera.surface, this._cameraAimPose);
-            const captureStart = this._activeRoute.captureStartDistance / this._activeRoute.length;
-            const routeProgress = THREE.MathUtils.clamp(
-                this._motion.state.distance / this._activeRoute.length,
-                0,
-                1,
-            );
-            const captureWeight = THREE.MathUtils.smootherstep(routeProgress, captureStart, 1);
-            this._chaseCameraRig.blendPoses(
-                this._cameraChasePose,
-                this._cameraAimPose,
-                captureWeight,
-                this._cameraPose,
-            );
-            profile = this.config.camera.capture;
-        } else {
-            this._chaseCameraRig.writePose(this._cameraFrame, profile, this._cameraPose);
+    private _resolveCameraExperience(): CorridorCameraExperience {
+        const override = this.editorUi.cameraMode;
+        if (this.editorUi.enabled && override !== "auto") return override;
+        if (this.editorUi.enabled && this.editorUi.scenario !== "live") {
+            if (this.editorUi.scenario === "surface") return "surface";
+            if (this.editorUi.scenario === "tunnel") return "tunnel";
+            if (this.editorUi.scenario === "openSpace") return "openSpace";
+            return "transfer";
         }
-        this._keepCameraOutsidePlanets(this._cameraPose.position);
-        const damping = profile.damping;
-        const response = 1 - Math.exp(-damping * delta);
-        app.perspectCamera.position.lerp(this._cameraPose.position, response);
-        app.perspectCamera.up.lerp(this._cameraPose.up, response).normalize();
-        this._cameraLookAt.lerp(this._cameraPose.lookAt, response);
-        app.perspectCamera.lookAt(this._cameraLookAt);
-        const nextFov = THREE.MathUtils.lerp(app.perspectCamera.fov, this._cameraPose.fov, response);
-        if (Math.abs(nextFov - app.perspectCamera.fov) > 0.001) {
-            app.perspectCamera.fov = nextFov;
-            app.perspectCamera.updateProjectionMatrix();
+        if (this.state === "planetAim" || this.state === "spaceAim") return "aim";
+        if (this.state === "planetCruise") return "surface";
+        if (this.state === "spaceCruise" || this.state === "miss") return "openSpace";
+        if (this.state === "capture") return "capture";
+        if (this.state === "takeoff") return "transfer";
+        return "tunnel";
+    }
+
+    private _profileForCameraExperience(mode: CorridorCameraExperience) {
+        if (mode === "surface") return this.config.camera.surface;
+        if (mode === "aim") {
+            return this.state === "planetAim" || this.state === "planetCruise"
+                ? this.config.camera.planetAim
+                : this.config.camera.spaceAim;
         }
+        if (mode === "openSpace") return this.config.camera.spaceChase;
+        if (mode === "transfer") return this.config.camera.transfer;
+        if (mode === "capture") return this.config.camera.capture;
+        return this.config.camera.tunnelChase;
     }
 
     private _keepCameraOutsidePlanets(position: THREE.Vector3) {
@@ -1459,16 +1841,12 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
     }
 
     private _activeCameraProfile() {
-        if (this.state === "planetCruise") return this.config.camera.surface;
-        if (this.state === "planetAim") return this.config.camera.planetAim;
-        if (this.state === "spaceAim") return this.config.camera.spaceAim;
-        if (this.state === "capture") return this.config.camera.capture;
-        if (this.state === "spaceCruise") return this.config.camera.spaceChase;
-        return this.config.camera.tunnelChase;
+        return this._profileForCameraExperience(this._resolveCameraExperience());
     }
 
     private _updatePreview() {
-        this._preview.visible = this.state === "planetAim" || this.state === "spaceAim";
+        this._preview.visible = this.state === "planetAim" || this.state === "spaceAim"
+            || (this._routeEditActive && this.state === "planetCruise");
     }
 
     private _updateExperienceVisuals() {
@@ -1501,7 +1879,13 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
     }
 
     private _updateDebug(inputX: number, inputY: number) {
-        if (!this._hasAnyDebug()) return;
+        const hasDebug = this._hasAnyDebug();
+        const needsTimelinePreview = this.editorUi.enabled && this.editorUi.timeline;
+        if (!hasDebug && !needsTimelinePreview) return;
+        if (!hasDebug) {
+            this._updateVirtualCameraDebug();
+            return;
+        }
         const inSpace = this._isInSpace();
         let corridorSamples: FlightCorridorDebugSample[] = EMPTY_DEBUG_SAMPLES;
         const previewRoute = this.state === "planetAim" || this.state === "spaceAim"
@@ -1540,7 +1924,9 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
             captureGate = this._captureGateDebug;
             landingFrame = this._landingFrameDebug;
         }
-        if (this._isActiveCameraDebugEnabled() || this.config.debug.occlusion) this._updateCameraDebugGeometry();
+        if (needsTimelinePreview || this._isActiveCameraDebugEnabled() || this.config.debug.occlusion) {
+            this._updateVirtualCameraDebug();
+        }
         this._debug.updateFrame({
             corridorSamples,
             heroPath: this._heroPath,
@@ -1562,32 +1948,157 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         if (!this.config) return;
         const cameraDebug = this._isActiveCameraDebugEnabled();
         this._surfaceGrid.visible = this.config.debug.surfaceGrid;
+        this._spaceGrid.visible = this.config.debug.spaceGrid && this._isInSpace();
+        this._cameraDebug.setEnabled(cameraDebug || this.config.debug.occlusion);
+        this._cameraDebug.setLayerVisibility({
+            rawRail: cameraDebug,
+            safetyRail: cameraDebug,
+            finalRail: cameraDebug,
+            focusRail: cameraDebug,
+            frustum: cameraDebug,
+            currentPose: cameraDebug,
+            visibilityRay: cameraDebug || this.config.debug.occlusion,
+        });
         this._debug.setEnabled(this._hasAnyDebug());
         this._debug.setLayerVisibility({
             corridor: this.config.debug.spaceCorridor,
             centerline: this.config.debug.spaceCorridor,
             heroPath: this.config.debug.motion,
-            cameraPath: cameraDebug,
-            cameraFrustum: cameraDebug,
-            occlusionRays: this.config.debug.occlusion,
+            cameraPath: false,
+            cameraFrustum: false,
+            occlusionRays: false,
             inputVector: this.config.debug.motion,
             captureGeometry: this.config.debug.spaceCorridor,
         });
     }
 
     private _isActiveCameraDebugEnabled() {
-        if (this.state === "planetCruise") return this.config.debug.surfaceCamera;
-        if (this.state === "planetAim") return this.config.debug.planetAimCamera;
-        if (this.state === "spaceAim") return this.config.debug.spaceAimCamera;
-        if (this.state === "capture") return this.config.debug.captureCamera;
-        if (this.state === "spaceCruise" || this.state === "miss") return this.config.debug.spaceCamera;
+        const mode = this._resolveCameraExperience();
+        if (mode === "surface") return this.config.debug.surfaceCamera;
+        if (mode === "aim") {
+            return this.state === "planetAim" || this.state === "planetCruise"
+                ? this.config.debug.planetAimCamera
+                : this.config.debug.spaceAimCamera;
+        }
+        if (mode === "capture") return this.config.debug.captureCamera;
+        if (mode === "openSpace") return this.config.debug.spaceCamera;
+        if (mode === "transfer") return this.config.debug.transferCamera;
         return this.config.debug.tunnelCamera;
     }
 
     private _hasAnyDebug() {
         const debug = this.config.debug;
         return debug.surfaceCamera || debug.planetAimCamera || debug.spaceAimCamera || debug.spaceCorridor
-            || debug.tunnelCamera || debug.spaceCamera || debug.captureCamera || debug.motion || debug.occlusion;
+            || debug.tunnelCamera || debug.spaceCamera || debug.transferCamera || debug.captureCamera
+            || debug.motion || debug.occlusion
+            || debug.spaceGrid;
+    }
+
+    private _updateVirtualCameraDebug() {
+        if (!this._app) return;
+        const mode = this._resolveCameraExperience();
+        const profile = this._profileForCameraExperience(mode);
+        const surfaceMode = mode === "surface";
+        const route = this._editorPreviewRoute();
+        const routeLength = surfaceMode ? this.config.planet.previewDistance : route.length;
+        const routeRevision = surfaceMode
+            ? Math.floor(this._surface.travelled / 20)
+            : route.geometryRevision;
+        if (surfaceMode) this._surfaceCameraRoute.length = routeLength;
+        else this._cameraRoute.sampler = route;
+
+        const needsRebuild = routeLength > 0 && (
+            this._cameraPathDirty
+            || this._cameraPathRouteRevision !== routeRevision
+        );
+        if (needsRebuild && (this._cameraPathBuffer.count === 0 || this._cameraPathRebuildCooldown <= 0)) {
+            const speed = surfaceMode
+                ? this.config.planet.speed
+                : mode === "openSpace" ? this.config.openSpace.speed : this.config.space.speed;
+            const duration = THREE.MathUtils.clamp(routeLength / Math.max(1, speed), 0.75, 30);
+            const currentDuration = this.editorSession.timeline.ui_seek_max
+                - this.editorSession.timeline.ui_seek_min;
+            if (Math.abs(currentDuration - duration) > 0.01) {
+                this.editorSession.setTimelineDuration(duration);
+            }
+            this._cameraPathSampler.sample({
+                route: surfaceMode ? this._surfaceCameraRoute : this._cameraRoute,
+                mode,
+                profile,
+                aspect: Math.max(0.1, this._app.perspectCamera.aspect),
+                sourcePlanet: this._cameraSourceSphere,
+                targetPlanet: this._cameraTargetSphere,
+                safety: this._cameraSafety,
+                framingWeight: mode === "aim" ? 1 : mode === "transfer" ? 0.68 : 0,
+                transitionDuration: profile.transitionDuration,
+                sampleCount: this._cameraPathBuffer.capacity,
+                duration,
+                fixedStep: 1 / 60,
+            }, this._cameraPathBuffer);
+            this._cameraPathRouteRevision = routeRevision;
+            this._cameraPathDirty = false;
+            this._cameraPathRebuildCooldown = 0.12;
+        } else if (routeLength <= 0) {
+            this._cameraPathBuffer.count = 0;
+        }
+
+        if (this.editorUi.timeline && this._cameraPathBuffer.count > 0) {
+            const scaledIndex = this.editorSession.frame.previewProgress
+                * (this._cameraPathBuffer.count - 1);
+            const index = Math.floor(scaledIndex);
+            const nextIndex = Math.min(this._cameraPathBuffer.count - 1, index + 1);
+            const weight = scaledIndex - index;
+            const offset = index * 3;
+            const nextOffset = nextIndex * 3;
+            this._timelinePreviewPose.position
+                .fromArray(this._cameraPathBuffer.finalPositions, offset)
+                .lerp(
+                    this._timelinePreviewNextPosition.fromArray(
+                        this._cameraPathBuffer.finalPositions,
+                        nextOffset,
+                    ),
+                    weight,
+                );
+            this._timelinePreviewPose.lookAt
+                .fromArray(this._cameraPathBuffer.focusPositions, offset)
+                .lerp(
+                    this._timelinePreviewNextLookAt.fromArray(
+                        this._cameraPathBuffer.focusPositions,
+                        nextOffset,
+                    ),
+                    weight,
+                );
+            this._timelinePreviewPose.up
+                .fromArray(this._cameraPathBuffer.finalUps, offset)
+                .lerp(
+                    this._timelinePreviewNextUp.fromArray(this._cameraPathBuffer.finalUps, nextOffset),
+                    weight,
+                )
+                .normalize();
+            this._timelinePreviewPose.fov = THREE.MathUtils.lerp(
+                this._cameraPathBuffer.finalFovs[index],
+                this._cameraPathBuffer.finalFovs[nextIndex],
+                weight,
+            );
+            this._cameraPreview.applyPose(
+                this._timelinePreviewPose,
+                this._app.perspectCamera.aspect,
+                this._app.perspectCamera.near,
+                this._app.perspectCamera.far,
+            );
+        } else {
+            this._cameraPreview.applySnapshot(
+                this._cameraDirector.snapshot,
+                this._app.perspectCamera.aspect,
+                this._app.perspectCamera.near,
+                this._app.perspectCamera.far,
+            );
+        }
+        this._cameraDebug.updateFrame({
+            path: this._cameraPathBuffer,
+            snapshot: this._cameraDirector.snapshot,
+            preview: this._cameraPreview,
+        });
     }
 
     private _updateCameraDebugGeometry() {

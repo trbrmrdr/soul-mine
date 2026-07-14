@@ -3,6 +3,7 @@ const state = {
     control: null,
     selectedTargetId: null,
     targets: [],
+    release: { bundles: [], actions: [], activeActionId: null },
     showHistory: true,
     hiddenLogBefore: new Map(),
     portOwners: new Map(),
@@ -19,6 +20,9 @@ const historyToggle = document.getElementById("toggle-history");
 const portReport = document.getElementById("port-report");
 const networkNote = document.getElementById("network-note");
 const controlLinks = document.getElementById("control-links");
+const releaseSummary = document.getElementById("release-summary");
+const releaseBundles = document.getElementById("release-bundles");
+const buildActions = document.getElementById("build-actions");
 
 const STATUS_NAMES = {
     stopped: "остановлен",
@@ -29,6 +33,19 @@ const STATUS_NAMES = {
     stopping: "останавливается",
     "port-blocked": "порт занят",
     external: "внешний процесс",
+};
+
+const FRESHNESS_NAMES = {
+    fresh: "актуален",
+    stale: "устарел",
+    missing: "отсутствует",
+};
+
+const BUILD_STATUS_NAMES = {
+    idle: "не запускалась",
+    running: "собирается",
+    success: "успешно",
+    error: "ошибка",
 };
 
 async function request(url, options = {}) {
@@ -93,19 +110,104 @@ function renderNetworkAccess() {
         : "Приватный IPv4-адрес не найден. Проверьте подключение компьютера к локальной сети.";
 }
 
-function renderConsole() {
+function renderRelease() {
+    const bundles = state.release?.bundles || [];
+    const actions = state.release?.actions || [];
+    const freshCount = bundles.filter((bundle) => bundle.status === "fresh").length;
+    const staleCount = bundles.filter((bundle) => bundle.status === "stale").length;
+    const missingCount = bundles.filter((bundle) => bundle.status === "missing").length;
+    releaseSummary.textContent = bundles.length
+        ? `${freshCount} актуальных · ${staleCount} устаревших · ${missingCount} отсутствуют`
+        : "Release manifest не загружен.";
+
+    releaseBundles.textContent = "";
+    for (const bundle of bundles) {
+        const card = document.createElement("article");
+        card.className = `release-bundle status-${bundle.status}`;
+
+        const head = document.createElement("div");
+        head.className = "release-bundle-head";
+        const name = document.createElement("strong");
+        name.className = "release-bundle-name";
+        name.textContent = bundle.name;
+        const badge = document.createElement("span");
+        badge.className = "release-badge";
+        badge.textContent = FRESHNESS_NAMES[bundle.status] || bundle.status;
+        head.append(name, badge);
+
+        const output = document.createElement("span");
+        output.className = "release-path";
+        output.textContent = bundle.modifiedAt
+            ? `${bundle.output} · ${formatTime(bundle.modifiedAt)}`
+            : bundle.output;
+        const reason = document.createElement("span");
+        reason.className = "release-reason";
+        reason.textContent = bundle.reason;
+        card.append(head, output, reason);
+        releaseBundles.appendChild(card);
+    }
+
+    buildActions.textContent = "";
+    const hasActiveJob = Boolean(state.release?.activeActionId);
+    for (const action of actions) {
+        const row = document.createElement("article");
+        row.className = `build-action job-${action.status}`;
+
+        const copy = document.createElement("div");
+        copy.className = "build-action-copy";
+        const name = document.createElement("strong");
+        name.className = "build-action-name";
+        name.textContent = action.name;
+        const meta = document.createElement("small");
+        meta.className = "build-action-meta";
+        meta.textContent = `${action.command} · ${FRESHNESS_NAMES[action.freshness] || action.freshness} · ${BUILD_STATUS_NAMES[action.status] || action.status}`;
+        copy.append(name, meta);
+
+        const logs = document.createElement("button");
+        logs.className = "button secondary small";
+        logs.type = "button";
+        logs.textContent = `Логи${action.logs.length ? ` · ${action.logs.length}` : ""}`;
+        logs.addEventListener("click", () => {
+            state.selectedTargetId = `build:${action.id}`;
+            render();
+            requestAnimationFrame(() => consolePanel.scrollIntoView({ behavior: "smooth", block: "start" }));
+        });
+
+        const run = document.createElement("button");
+        run.className = action.freshness === "fresh" ? "button secondary small" : "button small";
+        run.type = "button";
+        run.textContent = action.status === "running" ? "Собирается…" : "Собрать";
+        run.disabled = hasActiveJob;
+        run.addEventListener("click", () => runBuild(action));
+        row.append(copy, logs, run);
+        buildActions.appendChild(row);
+    }
+}
+
+function findSelectedLogSource() {
+    if (state.selectedTargetId?.startsWith("build:")) {
+        const actionId = state.selectedTargetId.slice("build:".length);
+        const action = state.release?.actions.find((item) => item.id === actionId);
+        if (action) return { source: action, logKey: `build:${action.id}` };
+    }
     const target = state.targets.find((item) => item.id === state.selectedTargetId);
+    return target ? { source: target, logKey: target.id } : null;
+}
+
+function renderConsole() {
+    const selected = findSelectedLogSource();
     const currentSessionId = state.control?.sessionId || null;
     const persistence = state.control?.logPersistence;
     historyToggle.disabled = !currentSessionId;
     historyToggle.textContent = state.showHistory ? "Только текущая сессия" : "Показать историю";
-    if (!target) {
+    if (!selected) {
         consoleTitle.textContent = "Выберите target";
         consoleSession.textContent = "Журнал выбранного процесса появится здесь.";
         consoleOutput.textContent = "Логи выбранного процесса появятся здесь.";
         return;
     }
-    consoleTitle.textContent = `${target.name} · ${target.command}`;
+    const { source, logKey } = selected;
+    consoleTitle.textContent = `${source.name} · ${source.command}`;
     if (persistence?.enabled) {
         consoleSession.textContent = `Сессия ${currentSessionId} · история: ${persistence.directory}`;
     } else if (persistence?.error) {
@@ -113,8 +215,8 @@ function renderConsole() {
     } else {
         consoleSession.textContent = "Журнал текущей сессии; после перезапуска контроллера включится файловая история.";
     }
-    const hiddenBefore = state.hiddenLogBefore.get(target.id) || 0;
-    const visibleLogs = target.logs.filter((item) => {
+    const hiddenBefore = state.hiddenLogBefore.get(logKey) || 0;
+    const visibleLogs = source.logs.filter((item) => {
         if (item.at < hiddenBefore) return false;
         return state.showHistory || !currentSessionId || item.sessionId === currentSessionId;
     });
@@ -141,6 +243,7 @@ function render() {
     const external = state.targets.filter((target) => !target.pid && (state.portOwners.get(target.id) || []).length).length;
     summary.textContent = `${running} управляемых · ${external} внешних · ${state.targets.length} зарегистрировано${blocked ? ` · ${blocked} конфликтов портов` : ""}`;
     renderNetworkAccess();
+    renderRelease();
     targetRoot.textContent = "";
 
     for (const target of state.targets) {
@@ -206,11 +309,25 @@ async function mutateTarget(targetId, action) {
     }
 }
 
+async function runBuild(action) {
+    if (!window.confirm(`Запустить одноразовую команду ${action.command}?\n\nDev-серверы не будут перезапущены.`)) return;
+    state.selectedTargetId = `build:${action.id}`;
+    try {
+        await request(`/api/builds/${encodeURIComponent(action.id)}/run`, { method: "POST", body: "{}" });
+        await loadState();
+        requestAnimationFrame(() => consolePanel.scrollIntoView({ behavior: "smooth", block: "start" }));
+    } catch (error) {
+        window.alert(error.message);
+        await loadState();
+    }
+}
+
 async function loadState() {
     const payload = await request("/api/state");
     state.csrfToken = payload.csrfToken;
     state.control = payload.control;
     state.targets = payload.targets;
+    state.release = payload.release || { bundles: [], actions: [], activeActionId: null };
     if (!state.selectedTargetId && state.targets.length) state.selectedTargetId = state.targets[0].id;
     render();
 }
@@ -278,6 +395,7 @@ events.onmessage = (event) => {
         state.csrfToken = payload.state.csrfToken;
         state.control = payload.state.control;
         state.targets = payload.state.targets;
+        state.release = payload.state.release || { bundles: [], actions: [], activeActionId: null };
         if (!state.selectedTargetId && state.targets.length) state.selectedTargetId = state.targets[0].id;
         render();
     } else if (payload.type === "log") {
@@ -286,6 +404,12 @@ events.onmessage = (event) => {
             target.logs.push(payload.entry);
         }
         if (payload.targetId === state.selectedTargetId) renderConsole();
+    } else if (payload.type === "build-log") {
+        const action = state.release?.actions.find((item) => item.id === payload.actionId);
+        if (action && !action.logs.some((entry) => entry.at === payload.entry.at && entry.sessionId === payload.entry.sessionId && entry.line === payload.entry.line)) {
+            action.logs.push(payload.entry);
+        }
+        if (`build:${payload.actionId}` === state.selectedTargetId) renderConsole();
     }
 };
 events.onerror = () => { summary.textContent = "Связь с Dev Control потеряна; выполняется переподключение…"; };

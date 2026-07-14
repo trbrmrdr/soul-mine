@@ -45,7 +45,12 @@ export class WorldWindDebugRenderer extends Group {
     private readonly _lines = new LineSegments(this._geometry, this._material);
 
     private readonly _sample: WorldWindSample = createWorldWindSample();
-    private readonly _sampleContext: { surfaceDensity01?: number } = {};
+    private readonly _sampleContext: {
+        surfaceDensity01?: number;
+        surfaceDistance?: number;
+        cloudCenterY?: number;
+        cloudHalfHeight?: number;
+    } = {};
     private readonly _samplePosition = new Vector3();
     private readonly _logicalSamplePosition = new Vector3();
     private readonly _difference = new Vector3();
@@ -64,7 +69,8 @@ export class WorldWindDebugRenderer extends Group {
     private _colorAttribute: BufferAttribute | null = null;
     private _layoutKey = "";
     private _vertexCursor = 0;
-    private _cloudSliceHeight = 0;
+    private _cloudSliceHeight = Number.NaN;
+    private _cloudHalfHeight = 0;
 
     constructor(private readonly _worldWind: WorldWindSystem) {
         super();
@@ -83,6 +89,7 @@ export class WorldWindDebugRenderer extends Group {
         camera: Camera | null = null,
         _deltaSeconds = 0,
         cloudSliceHeight?: number,
+        cloudHalfHeight?: number,
     ) {
         const config = this._worldWind.config;
         const debug = config.debug;
@@ -96,6 +103,9 @@ export class WorldWindDebugRenderer extends Group {
         if (!enabled) return;
         if (Number.isFinite(cloudSliceHeight)) {
             this._cloudSliceHeight = Number(cloudSliceHeight);
+        }
+        if (Number.isFinite(cloudHalfHeight)) {
+            this._cloudHalfHeight = Math.max(0, Number(cloudHalfHeight));
         }
 
         const gridXZ = Math.max(1, Math.floor(debug.scene_grid_xz));
@@ -158,6 +168,22 @@ export class WorldWindDebugRenderer extends Group {
                     } else {
                         this._sampleContext.surfaceDensity01 = undefined;
                     }
+                    if (worldField && (needsExternalDensity || config.vertical_profiles.enabled)) {
+                        this._sampleContext.surfaceDistance = this._samplePosition.y
+                            - (
+                                worldField.origin.y
+                                + worldField.sampleHeightField(this._fieldXZ.x, this._fieldXZ.y)
+                            );
+                    } else {
+                        this._sampleContext.surfaceDistance = undefined;
+                    }
+                    if (worldField && this._cloudHalfHeight > 0) {
+                        this._sampleContext.cloudCenterY = this._cloudSliceHeight - worldField.origin.y;
+                        this._sampleContext.cloudHalfHeight = this._cloudHalfHeight;
+                    } else {
+                        this._sampleContext.cloudCenterY = undefined;
+                        this._sampleContext.cloudHalfHeight = undefined;
+                    }
 
                     const sample = this._worldWind.sampleWorld(
                         this._logicalSamplePosition,
@@ -213,10 +239,15 @@ export class WorldWindDebugRenderer extends Group {
         const debug = this._worldWind.config.debug;
         if (gridY <= 1) {
             if (debug.slice === "ground" && worldField) {
-                return worldField.sampleHeightWorld(this._samplePosition) + 0.15;
+                worldField.worldToFieldPosition(this._samplePosition, this._fieldXZ);
+                return worldField.origin.y
+                    + worldField.sampleHeightField(this._fieldXZ.x, this._fieldXZ.y)
+                    + 0.15;
             }
             if (debug.slice === "cloud") {
-                return this._cloudSliceHeight || anchorWorld.y + maxHeight;
+                return Number.isFinite(this._cloudSliceHeight)
+                    ? this._cloudSliceHeight
+                    : anchorWorld.y + maxHeight;
             }
             if (debug.slice === "custom") return debug.slice_height;
             return anchorWorld.y;
@@ -224,12 +255,16 @@ export class WorldWindDebugRenderer extends Group {
 
         const heightOffset = minHeight + (maxHeight - minHeight) * layer01;
         if (debug.slice === "ground" && worldField) {
-            return worldField.sampleHeightWorld(this._samplePosition) + heightOffset;
+            worldField.worldToFieldPosition(this._samplePosition, this._fieldXZ);
+            return worldField.origin.y
+                + worldField.sampleHeightField(this._fieldXZ.x, this._fieldXZ.y)
+                + heightOffset;
         }
         if (debug.slice === "cloud") {
-            const halfSpan = (maxHeight - minHeight) * 0.5;
-            const center = this._cloudSliceHeight || anchorWorld.y + maxHeight;
-            return center + (layer01 - 0.5) * halfSpan;
+            const center = Number.isFinite(this._cloudSliceHeight)
+                ? this._cloudSliceHeight
+                : anchorWorld.y;
+            return center + heightOffset;
         }
         if (debug.slice === "custom") return debug.slice_height + heightOffset;
         return anchorWorld.y + heightOffset;

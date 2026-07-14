@@ -33,6 +33,7 @@
 - Quick Control не повторяет полную иерархию TwinPeek.
 - Целью является точный canonical input или самостоятельная Folder, если отдельного input нет.
 - Подпись, диапазон, interval, секция и описание принадлежат `*GuiMeta.ts` и каноническому GUI владельца.
+- Quick Control получает label, короткий tooltip/`aria-description`, limits/options, accent и visibility/availability из descriptor владельца; копировать эти значения inline из canonical GUI запрещено.
 - Для числового диапазона Quick Control использует те же `min/max/step`, что и canonical input.
 - Тяжёлое значение применяется только по принятому component commit-контракту; навигация не вызывает apply.
 - Каждая config-backed строка обязана объявить `target ID`; runtime-monitor, агрегирующее действие или команда без одного canonical input обязаны вместо этого объявить явную причину `runtimeOnlyReason`.
@@ -77,6 +78,19 @@
 7. После dispose или пересоздания GUI переход не использует старый DOM.
 8. У каждой config-backed строки есть target, а у каждого исключения записан `runtimeOnlyReason`.
 
+## 5.1 Добавление нового объекта, CHK-слоя или DBG-карты
+
+1. Сначала создать canonical Tweakpane владельца и его owner apply/save path. Quick Control не является местом, где впервые появляется настройка.
+2. Решить, нужна ли компактная проекция: она добавляется только для часто используемого или явно запрошенного действия. Полный объектный GUI в Quick не переносится.
+3. Зарегистрировать snapshot/actions в `SunFlyFeatureRegistry`; UI не пишет config напрямую и не создаёт второй owner state.
+4. Взять label, description/tooltip, range/options и accent из `GuiMeta`/owner descriptor. English остаётся primary; русский текст обязателен для сложного смысла в tooltip/`ⓘ`, но не дублирует очевидные короткие controls.
+5. Каждая config-backed строка получает точный target ID конечного input, а не соседней Folder или похожего параметра. Для multi-owner header объявляются несколько явных ссылок либо честный `runtimeOnlyReason`; `null` без объяснения запрещён.
+6. Все регистрации target сохраняют disposer и освобождаются вместе с owner GUI/coordinator. После dispose переход не закрывает панель и не меняет её состояние; недоступная ссылка остаётся disabled с причиной.
+7. Для chunk-aware объекта выполнить цепочку `ChunkLayerControl → local/Chunks → CHK`: Quick показывает только согласованные быстрые поля, distribution source, budget/window и `D` из того же snapshot/actions.
+8. Для новой debug-карты выполнить цепочку `owner flag/provider → DebugMapDock → DBG`: отдельные кнопки 2D/GPU map и 3D trace независимы и каждая ведёт к своему точному canonical control.
+9. `D` показывает/скрывает world-debug и его legend, но не удаляет Quick controls и не стирает их значения. Нерелевантный текущему mode control можно условно скрыть; недоступный источник показывается disabled с tooltip.
+10. Проверить click/keyboard/правый клик `↗`, dispose/recreate, live input/commit, Reset, owner accent, scroll/touch и отсутствие per-frame polling.
+
 Первая тестовая цель: `sunfly.grass.enabled` → `Visual World / Surface Content / Grass / enabled`.
 
 ## 6. Текущий состав Quick Control
@@ -92,10 +106,10 @@
 - `CHK` является компактной проекцией общего `ChunkLayerControl`. Tabs `Morph / Grass / Objects / Trees / Wind` показывают production master выбранного слоя, Distribution Source, `D` и только помеченные владельцем быстрые поля. Обычные слои используют Near/Mid/Far; `Wind` показывает одно `Active Window`, particles/chunk и total GPU pool cap, потому что аналитическое поле не имеет фиктивных LOD-зон. Полная локальная/центральная Wind-проекция дополнительно показывает presentation, Hybrid limits и runtime Y-layer monitor; `CHK` остаётся spatial/budget-проекцией и не дублирует appearance. `Preload` и legacy/special-case controls остаются в локальной/центральной Tweakpane-группе. `CHK` не хранит собственные значения и меняет owner config через общий actions API.
 - `CLD` выбирает слой `Off / Sky / Clouds`, редактирует canonical `open_sky / coverage / height / altitude` и управляет состоянием неба `Day / Cycle / Night`. `Cycle` обязан одновременно включать timeline, playback и источник transition `timeline`; статические Day/Night останавливают timeline явно.
 - `SKY` управляет только `SkyBox` и не меняет `CloudField enabled / screen_enabled / screen_clouds_enabled`. Последний выбранный слой `CLD` сохраняется независимо от переключения `SKY`; включать fallback-небо через разрушительное изменение Cloud config запрещено.
-- `DBG` управляет единым `DebugMapDock`: owner-секции `MorphMesh / Surface Objects / Grass / Trees / World Wind / Cloud / Hero Camera`, четырнадцать 2D/GPU-карт, Stack/Tabs/Overlay, active GPU base, pixel size и CPU-map update rate. В каждой owner-секции метки `2D / GPU` означают Dock-карту, а `3D` означает независимую сценовую трассировку владельца. Surface Object Records и Tree LOD Records читают реальные retained records; они не включают chunk trace. `Material view` меняет реальный Morph shader debug view и не изображается отдельной 2D-картой. Resolved wind-карты используют consumer contract владельца; недоступный Trees consumer обязан оставаться заблокированным с причиной. Отдельного Quick debug-config нет.
+- `DBG` управляет единым `DebugMapDock`: owner-секции `MorphMesh / Surface Objects / Grass / Trees / World Wind / Cloud / Hero Camera`, пятнадцать 2D/GPU-карт, Stack/Tabs/Overlay, active GPU base, pixel size и CPU-map update rate. В каждой owner-секции метки `2D / GPU` означают Dock-карту, а `3D` означает независимую сценовую трассировку владельца. `Tabs` сохраняет полный диагностический реестр, а компактная горизонтальная панель `Overlay` над viewport показывает только карты с включённым canonical owner-флагом; включённый недоступный provider остаётся disabled с причиной. Индивидуальная opacity CPU-слоя хранится по id карты в проектном Dock config и не стирается при выключении owner-флага. Grass Density и Grass LOD Transition включаются независимо: первая показывает production density field, вторая — реальные N/M/F tile, внутреннее LOD-проявление и внешний stream-fade. Surface Object Records и Tree LOD Records читают реальные retained records; они не включают chunk trace. `Material view` меняет реальный Morph shader debug view и не изображается отдельной 2D-картой. Resolved wind-карты используют consumer contract владельца; недоступный Trees consumer обязан оставаться заблокированным с причиной. Отдельного Quick debug-config нет.
 - Панель обязана иметь вертикальный scroll и не передавать wheel в управление сценой.
 - На iOS и при browser resize панель монтируется ролью в общий `GameHudRoot`, который один рассчитывается относительно `visualViewport`, включая offset, нижний inset клавиатуры и safe area. Собственные listeners/CSS variables панели, второй fixed-root и ручные viewport media presets запрещены.
 - Quick Controls и Touch Controls могут быть видимы одновременно, но принадлежат разным ролям общего HUD. Touch layout обязан резервировать нижнюю зону toolbar и не передавать pointer/wheel в камеру.
 - На iPad с раскрытым TwinPeek общий HUD измеряет реальную правую панель через `ResizeObserver`: Touch и Quick Controls занимают свободную игровую область. После сворачивания панели inset снимается автоматически; per-frame DOM polling запрещён.
-- Все новые или перегруппированные пользовательские названия пишутся как English primary и Russian reminder в скобках. Короткие tab-коды `CAM/LGT/...` и chunk tabs `Morph/Grass/Objects/Trees/Wind` остаются компактными.
-- Компактный код или иконка могут не иметь видимого перевода только при двуязычных `title` и `aria-label` в формате English primary + Russian reminder.
+- Все новые или перегруппированные пользовательские названия сохраняют English/config-key primary. Русское напоминание в скобках либо русский tooltip/`ⓘ` обязательны для длинного, сложного или неоднозначного смысла; очевидные короткие controls и tab-коды `CAM/LGT/...`, `Morph/Grass/Objects/Trees/Wind` остаются компактными.
+- Компактная иконка обязана иметь понятные `title` и `aria-label`; русский текст добавляется там, где одного English technical name недостаточно для смысла действия.

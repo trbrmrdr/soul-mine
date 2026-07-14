@@ -1,4 +1,4 @@
-import { Box3, Camera, DoubleSide, Group, ImageUtils, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, MeshPhongMaterial, RawShaderMaterial, ShaderLib, Sphere, TextureLoader, Vector2, Vector3, Vector4, WebGLRenderer } from "three";
+import { Box3, Camera, DataTexture, DoubleSide, Group, ImageUtils, InstancedBufferAttribute, InstancedBufferGeometry, LinearFilter, Mesh, MeshPhongMaterial, RawShaderMaterial, RGBAFormat, ShaderLib, Sphere, TextureLoader, Vector2, Vector3, Vector4, WebGLRenderer } from "three";
 import { EditsPlaneGeometry } from "../EditsPlaneGeometry";
 
 
@@ -16,9 +16,10 @@ import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { hexToVec4Color } from "../../../../helper/ThreeHelper";
 import { addTexture } from "../../../../base/TextureLoader";
 import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableToggle, addConfigResetButton, addLabeledSectionBlade } from "../../../../base/tweakpane/TweakpaneTools";
+import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 import { getChunkWindowWidth, getEffectiveWindowChSize } from "../ChunkHelper";
-import { GrassCameraTileRenderer } from "./GrassCameraTileRenderer";
+import { GrassCameraTileRenderer, type GrassLodDebugSnapshot } from "./GrassCameraTileRenderer";
 import { GRASS_DENSITY_QUALITY_OPTIONS, sampleGrassDensityMap } from "./GrassDensityMap";
 import { GrassInteractionField } from "./GrassInteractionField";
 import type { GrassInteractionState } from "../Hero/Hero";
@@ -36,9 +37,9 @@ import {
 	GRASS_ANIMATION_INFO,
 	GRASS_APPEARANCE_INFO,
 	GRASS_DEBUG_INFO_MONITORS,
-	GRASS_FIELD_INFO,
 	GRASS_GUI,
 	GRASS_INTERACTION_INFO,
+	GRASS_INTERACTION_PULSE_INFO,
 	GRASS_OUTLINE_INFO,
 	GRASS_RENDER_MODES_INFO,
 	GRASS_RESPONSE_GRAPH_MONITORS,
@@ -80,6 +81,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 			${require("./../shaders/grass/vertex.glsl")}
 			`;
 const GRASS_FRAGMENT_SRC = require("./../shaders/grass/fragment.glsl");
+const GRASS_LOD_CURVE_SAMPLES = 64;
 
 const GRASS_LAYOUT_STYLE_ID = "grass-render-layout-compact-style";
 const decorateGrassRenderLayoutFolder = (folder: FolderApi) => {
@@ -157,6 +159,9 @@ export type GrassQuickVisualPatch = {
 };
 
 export type GrassWindPatch = Partial<GrassWindConfig>;
+export type GrassLodMapSnapshot = GrassLodDebugSnapshot & {
+	lodCurveSamples: Uint8Array;
+};
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 const mixNumber = (from: number, to: number, t: number) => from + (to - from) * t;
@@ -200,10 +205,13 @@ export default class Grass extends Group {
 		const wind = tree.wind ?? { ...nextTree.wind };
 		const cameraTiles = tree.camera_tiles ?? { ...nextTree.camera_tiles };
 		const cameraTilesDebug = cameraTiles.debug ?? { ...nextTree.camera_tiles.debug };
+		const streamFade = cameraTiles.stream_fade ?? { ...nextTree.camera_tiles.stream_fade };
+		const lodTransition = cameraTiles.lod_transition ?? { ...nextTree.camera_tiles.lod_transition };
 		const densityMap = cameraTiles.density_map ?? { ...nextTree.camera_tiles.density_map };
 		const groundMask = cameraTiles.ground_mask ?? { ...nextTree.camera_tiles.ground_mask };
-		const interaction = tree.interaction;
-		const interactionApplication = interaction.application;
+			const interaction = tree.interaction;
+			const interactionPulse = interaction.pulse;
+			const interactionApplication = interaction.application;
 		const interactionPreview = interaction.preview;
 
 		Object.assign(tree, nextTree);
@@ -216,16 +224,22 @@ export default class Grass extends Group {
 		Object.assign(wind, nextTree.wind);
 		tree.wind = wind;
 		Object.assign(cameraTilesDebug, nextTree.camera_tiles.debug);
+		Object.assign(streamFade, nextTree.camera_tiles.stream_fade);
+		Object.assign(lodTransition, nextTree.camera_tiles.lod_transition);
 		Object.assign(densityMap, nextTree.camera_tiles.density_map);
 		Object.assign(groundMask, nextTree.camera_tiles.ground_mask);
 		Object.assign(cameraTiles, nextTree.camera_tiles);
 		cameraTiles.debug = cameraTilesDebug;
+		cameraTiles.stream_fade = streamFade;
+		cameraTiles.lod_transition = lodTransition;
 		cameraTiles.density_map = densityMap;
 		cameraTiles.ground_mask = groundMask;
 		tree.camera_tiles = cameraTiles;
-		Object.assign(interactionApplication, nextTree.interaction.application);
-		Object.assign(interactionPreview, nextTree.interaction.preview);
-		Object.assign(interaction, nextTree.interaction);
+			Object.assign(interactionApplication, nextTree.interaction.application);
+			Object.assign(interactionPreview, nextTree.interaction.preview);
+			Object.assign(interactionPulse, nextTree.interaction.pulse);
+			Object.assign(interaction, nextTree.interaction);
+			interaction.pulse = interactionPulse;
 		interaction.application = interactionApplication;
 		interaction.preview = interactionPreview;
 		tree.interaction = interaction;
@@ -239,8 +253,34 @@ export default class Grass extends Group {
 		// Persist normalized/back-filled per-chunk settings immediately. Раньше
 		// миграция жила только в памяти до первого ручного GUI change.
 		options.Set('gras_config', this.config);
+		this._lodTransitionCurveTexture.minFilter = LinearFilter;
+		this._lodTransitionCurveTexture.magFilter = LinearFilter;
+		this._lodTransitionCurveTexture.generateMipmaps = false;
+		this._lodTransitionCurveTexture.name = "grass_lod_transition_curve";
+		this._syncLodTransitionCurveTexture();
 		this._interactionField = new GrassInteractionField(this);
 		this.add(this._chunkTrace);
+	}
+
+	private _syncLodTransitionCurveTexture() {
+		const curve = this.config.tree.camera_tiles.lod_transition.curve;
+		const unchanged = this._lodTransitionCurveInitialized
+			&& Math.abs(curve[0] - this._lodTransitionCurveState[0]) <= 0.0000001
+			&& Math.abs(curve[1] - this._lodTransitionCurveState[1]) <= 0.0000001
+			&& Math.abs(curve[2] - this._lodTransitionCurveState[2]) <= 0.0000001
+			&& Math.abs(curve[3] - this._lodTransitionCurveState[3]) <= 0.0000001;
+		if (unchanged) return;
+		for (let index = 0; index < 4; index++) this._lodTransitionCurveState[index] = curve[index];
+		this._lodTransitionCurveInitialized = true;
+		for (let index = 0; index < GRASS_LOD_CURVE_SAMPLES; index++) {
+			const value = Math.round(evalCurve(curve, index / (GRASS_LOD_CURVE_SAMPLES - 1)) * 255);
+			const offset = index * 4;
+			this._lodTransitionCurveData[offset] = value;
+			this._lodTransitionCurveData[offset + 1] = value;
+			this._lodTransitionCurveData[offset + 2] = value;
+			this._lodTransitionCurveData[offset + 3] = 255;
+		}
+		this._lodTransitionCurveTexture.needsUpdate = true;
 	}
 
 	public changeSizeWeed(w = this.config.tree.w, h = this.config.tree.h) {
@@ -276,6 +316,15 @@ export default class Grass extends Group {
 	private _densityMapPeriod = 0;
 	private _windPhase = 0;
 	private _ambientPulseTime = 0;
+	private readonly _lodTransitionCurveData = new Uint8Array(GRASS_LOD_CURVE_SAMPLES * 4);
+	private readonly _lodTransitionCurveTexture = new DataTexture(
+		this._lodTransitionCurveData,
+		GRASS_LOD_CURVE_SAMPLES,
+		1,
+		RGBAFormat,
+	);
+	private readonly _lodTransitionCurveState = new Float64Array(4);
+	private _lodTransitionCurveInitialized = false;
 	private _windStateInitialized = false;
 	private _smoothedWindDirectionRad = Math.PI * 0.25;
 	private _smoothedWindSpeed = 0;
@@ -332,6 +381,8 @@ export default class Grass extends Group {
 		visible_far_instances: 0,
 		rebuilds: 0,
 		stream_updates: 0,
+		stream_active: 0,
+		stream_k: 1,
 	};
 
 	applyChunkGuiConfig() {
@@ -616,6 +667,8 @@ export default class Grass extends Group {
 							mid_per_chunk: defaults.camera_tiles.mid_per_chunk,
 							far_per_chunk: defaults.camera_tiles.far_per_chunk,
 							transition_blend_ch: defaults.camera_tiles.transition_blend_ch,
+							stream_fade: defaults.camera_tiles.stream_fade,
+							lod_transition: defaults.camera_tiles.lod_transition,
 							debug: defaults.camera_tiles.debug,
 						},
 						border_blend: defaults.border_blend,
@@ -645,9 +698,24 @@ export default class Grass extends Group {
 					],
 				},
 				{
-					id: "transition", title: "Edge Transition (Переход края)", fields: [
-						{ id: "transition_blend", label: "LOD Blend, ch (Смешивание)", model: tiles as unknown as Record<string, any>, key: "transition_blend_ch", min: 0, max: 3, step: 0.05, onChange: material, quick: true },
-						{ id: "border_blend", label: "Legacy Border (Старый край)", model: tree as unknown as Record<string, any>, key: "border_blend", min: 0, max: 0.5, step: 0.01, onChange: material },
+					id: "stream_transition", title: "Streaming Edge (Внешний край)", fields: [
+						{ id: "stream_mode", label: "Driver (Источник)", model: tiles.stream_fade as unknown as Record<string, any>, key: "mode", kind: "select", options: { "Time (Время)": "time", "Depth (Глубина)": "depth", "Hybrid (Вместе)": "hybrid" }, onChange: material, quick: true },
+						{ id: "stream_time", label: "Time, s (Время)", model: tiles.stream_fade as unknown as Record<string, any>, key: "time", min: 0, max: 10, step: 0.01, onChange: material, quick: true },
+						{ id: "stream_depth", label: "Depth, ch (Глубина)", model: tiles.stream_fade as unknown as Record<string, any>, key: "depth_ch", min: 0, max: 8, step: 0.05, onChange: material, quick: true },
+					], curves: [
+						{ id: "stream_curve", model: tiles.stream_fade as unknown as Record<string, any>, presetKey: "curve_preset", curveKey: "curve", labelPreset: "curve", labelCurve: "curve4", onChange: () => material({ last: true }) },
+					],
+				},
+				{
+					id: "lod_transition", title: "LOD Density Transition (Плотность)", fields: [
+						{ id: "transition_blend", label: "Blend, ch (Ширина)", model: tiles as unknown as Record<string, any>, key: "transition_blend_ch", min: 0, max: 3, step: 0.05, onChange: material, quick: true },
+					], curves: [
+						{ id: "lod_curve", model: tiles.lod_transition as unknown as Record<string, any>, presetKey: "curve_preset", curveKey: "curve", labelPreset: "curve", labelCurve: "curve4", onChange: () => material({ last: true }) },
+					],
+				},
+				{
+					id: "legacy_transition", title: "Legacy Edge (Старый край)", advanced: true, fields: [
+						{ id: "border_blend", label: "Legacy Blend (Смешивание)", model: tree as unknown as Record<string, any>, key: "border_blend", min: 0, max: 0.5, step: 0.01, onChange: material },
 					],
 				},
 			],
@@ -832,9 +900,11 @@ export default class Grass extends Group {
 		const interactionShapeFolder = interactionFolder.addFolder({ title: "Manual Legacy", expanded: false });
 		const interactionActorFolder = interactionFolder.addFolder({ title: "Actor Auto", expanded: false });
 		const interactionResponseFolder = interactionFolder.addFolder({ title: "Timing", expanded: false });
+		const interactionPulseFolder = interactionFolder.addFolder({ title: "Pressure Pulse", expanded: false });
 		const interactionApplicationFolder = interactionFolder.addFolder({ title: "Bend Application", expanded: false });
 		const interactionDebugFolder = interactionFolder.addFolder({ title: "Debug", expanded: false });
 		const trail = this.config.tree.interaction;
+		const trailPulse = trail.pulse;
 		const trailApplication = trail.application;
 		const trailPreview = trail.preview;
 		let syncInteractionModeFolders = () => {};
@@ -915,6 +985,30 @@ export default class Grass extends Group {
 		interactionApplicationFolder.addInput(trailApplication, 'mix_override', { label: 'mix', min: GRASS_TRAIL_LIMITS.applicationMix.min, max: GRASS_TRAIL_LIMITS.applicationMix.max, step: GRASS_TRAIL_LIMITS.applicationMix.step }).on('change', saveTrail);
 		interactionApplicationFolder.addInput(trailApplication, 'trail_only', { label: 'trail_only' }).on('change', saveTrail);
 		addConfigDescriptionList({ folder: interactionApplicationFolder, expanded: false, items: GRASS_INTERACTION_INFO.application });
+		addConfigEnableToggle({
+			folder: interactionPulseFolder,
+			getEnabled: () => trailPulse.enabled === true,
+			setEnabled: (enabled) => {
+				trailPulse.enabled = enabled;
+				saveTrail();
+			},
+			tooltip: "Pressure color pulse",
+		});
+		addConfigResetButton({
+			folder: interactionPulseFolder,
+			target: trailPulse as unknown as Record<string, any>,
+			getDefaults: () => createGrassConfigDefaults().tree.interaction.pulse as unknown as Record<string, any>,
+			tooltip: "Reset Pressure Pulse",
+			onReset: saveTrail,
+		});
+		interactionPulseFolder.addInput(trailPulse, 'enabled', { label: 'enable' }).on('change', saveTrail);
+		interactionPulseFolder.addInput(trailPulse, 'color', { label: 'color' }).on('change', saveTrail);
+		interactionPulseFolder.addInput(trailPulse, 'mix', { label: 'mix', min: GRASS_TRAIL_LIMITS.pulseMix.min, max: GRASS_TRAIL_LIMITS.pulseMix.max, step: GRASS_TRAIL_LIMITS.pulseMix.step }).on('change', saveTrail);
+		interactionPulseFolder.addInput(trailPulse, 'travel_time', { label: 'travel, s', min: GRASS_TRAIL_LIMITS.pulseTravel.min, max: GRASS_TRAIL_LIMITS.pulseTravel.max, step: GRASS_TRAIL_LIMITS.pulseTravel.step }).on('change', saveTrail);
+		interactionPulseFolder.addInput(trailPulse, 'fade_time', { label: 'fade, s', min: GRASS_TRAIL_LIMITS.pulseFade.min, max: GRASS_TRAIL_LIMITS.pulseFade.max, step: GRASS_TRAIL_LIMITS.pulseFade.step }).on('change', saveTrail);
+		interactionPulseFolder.addInput(trailPulse, 'softness', { label: 'soft', min: GRASS_TRAIL_LIMITS.pulseSoftness.min, max: GRASS_TRAIL_LIMITS.pulseSoftness.max, step: GRASS_TRAIL_LIMITS.pulseSoftness.step }).on('change', saveTrail);
+		interactionPulseFolder.addInput(trailPulse, 'threshold', { label: 'threshold', min: GRASS_TRAIL_LIMITS.pulseThreshold.min, max: GRASS_TRAIL_LIMITS.pulseThreshold.max, step: GRASS_TRAIL_LIMITS.pulseThreshold.step }).on('change', saveTrail);
+		addConfigDescriptionList({ folder: interactionPulseFolder, expanded: false, items: GRASS_INTERACTION_PULSE_INFO });
 		interactionDebugFolder.addInput(trailPreview, 'height', { label: 'plane_h', min: GRASS_TRAIL_LIMITS.previewHeight.min, max: GRASS_TRAIL_LIMITS.previewHeight.max, step: GRASS_TRAIL_LIMITS.previewHeight.step }).on('change', saveTrail);
 		interactionDebugFolder.addInput(trailPreview, 'opacity', { label: 'opacity', min: GRASS_TRAIL_LIMITS.previewOpacity.min, max: GRASS_TRAIL_LIMITS.previewOpacity.max, step: GRASS_TRAIL_LIMITS.previewOpacity.step }).on('change', saveTrail);
 		interactionDebugFolder.addInput(trailPreview, 'mode', {
@@ -941,10 +1035,6 @@ export default class Grass extends Group {
 			interactionActorFolder.disabled = !isActorMode;
 		};
 		syncInteractionModeFolders();
-
-		const fieldFolder = gui.addFolder({ title: "Advanced / World Follow", expanded: false });
-		fieldFolder.addInput(this.config.tree, 'flowMul', { label: "flow_follow", min: 0, max: 5, step: 0.001 }).on('change', () => { this.saveConfig(); });
-		addConfigDescriptionList({ folder: fieldFolder, expanded: false, items: GRASS_FIELD_INFO });
 
 		const wind = this.config.tree.wind;
 		const windFolder = this._windGuiFolder = gui.addFolder({ title: "Grass Wind", expanded: false });
@@ -977,12 +1067,13 @@ export default class Grass extends Group {
 		addLabeledSectionBlade({ folder: windFolder, title: "Local Source", accent: GRASS_GUI.accent });
 		const windDirectionInput = windFolder.addInput(wind, 'local_direction_deg', { min: 0, max: 360, step: 0.1 }).on('change', saveWind);
 		const windSpeedInput = windFolder.addInput(wind, 'local_speed', { min: 0, max: 20, step: 0.01 }).on('change', saveWind);
-		addLabeledSectionBlade({ folder: windFolder, title: "Wave Response", accent: GRASS_GUI.accent });
-		const windPhaseInput = windFolder.addInput(wind, 'phase_scale', { min: 0, max: 4, step: 0.01 }).on('change', saveWind);
-		const windBendInput = windFolder.addInput(wind, 'bend_gain', { min: 0, max: 4, step: 0.001 }).on('change', saveWind);
-		const windNoiseInput = windFolder.addInput(wind, 'noise_bias', { min: -2, max: 3, step: 0.001 }).on('change', saveWind);
-		const windWaveInput = windFolder.addInput(wind, 'wave_scale', { min: 0.02, max: 8, step: 0.001 }).on('change', saveWind);
-		const windSmoothingInput = windFolder.addInput(wind, 'smoothing_time', { min: 0, max: 4, step: 0.01 }).on('change', saveWind);
+		addLabeledSectionBlade({ folder: windFolder, title: "Motion Response", accent: GRASS_GUI.accent });
+		const windBendInput = windFolder.addInput(wind, 'bend_gain', { label: 'bend, rad', min: 0, max: Math.PI / 3, step: 0.001 }).on('change', saveWind);
+		const windVariationInput = windFolder.addInput(wind, 'variation', { label: 'variation', min: 0, max: 1, step: 0.001 }).on('change', saveWind);
+		const windWaveInput = windFolder.addInput(wind, 'wave_scale', { label: 'wave, window', min: 0.02, max: 4, step: 0.001 }).on('change', saveWind);
+		const windSmoothingInput = windFolder.addInput(wind, 'smoothing_time', { label: 'response, s', min: 0, max: 2, step: 0.01 }).on('change', saveWind);
+		addLabeledSectionBlade({ folder: windFolder, title: "Advanced", accent: GRASS_GUI.accent });
+		const windPhaseInput = windFolder.addInput(wind, 'phase_scale', { label: 'phase', min: 0, max: 2, step: 0.01 }).on('change', saveWind);
 		const windAncestors = [gui, windFolder];
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindRoot, windAncestors, windFolder);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindEnabled, windAncestors, windEnabledInput);
@@ -990,7 +1081,7 @@ export default class Grass extends Group {
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindLocalSpeed, windAncestors, windSpeedInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindPhaseScale, windAncestors, windPhaseInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindBendGain, windAncestors, windBendInput);
-		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindNoiseBias, windAncestors, windNoiseInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindVariation, windAncestors, windVariationInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindWaveScale, windAncestors, windWaveInput);
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindSmoothingTime, windAncestors, windSmoothingInput);
 
@@ -1268,6 +1359,7 @@ export default class Grass extends Group {
 				uMidHalf: { value: centerHalf },
 				uBorderBlend: { value: 0 },
 				uLodTransitionBlend: { value: 0 },
+				uLodTransitionCurveMap: { value: this._lodTransitionCurveTexture },
 				uLodExperimental: { value: 0 },
 				uOrganicRootsEnabled: { value: 0 },
 				uGrassGroundMaskEnabled: { value: 0 },
@@ -1284,7 +1376,6 @@ export default class Grass extends Group {
 				alphaMap: { value: addTexture("grass/weed_alpha", "./assets/grass/weed_alpha.png") },
 					_h: { value: this.config.tree.h },
 
-					uFlowOffset: { value: new Vector2() },
 					uInteractionRootOffset: { value: new Vector2() },
 					uInteractionWindowCenter: { value: new Vector2() },
 
@@ -1317,12 +1408,19 @@ export default class Grass extends Group {
 				uInteractionCloseTime: { value: this.config.tree.interaction.close },
 				uInteractionDebugMixEnabled: { value: this.config.tree.interaction.application.mix_override_enabled ? 1 : 0 },
 				uInteractionDebugMix: { value: this.config.tree.interaction.application.mix_override },
-				uInteractionDebugTrailOnly: { value: this.config.tree.interaction.application.trail_only ? 1 : 0 },
-				uInteractionThin: { value: 0.0 },
-				uInteractionWindowSize: { value: nextSpawnWidth },
+					uInteractionDebugTrailOnly: { value: this.config.tree.interaction.application.trail_only ? 1 : 0 },
+					uInteractionThin: { value: 0.0 },
+					uInteractionWindowSize: { value: nextSpawnWidth },
+					uInteractionPulseEnabled: { value: this.config.tree.interaction.enabled && this.config.tree.interaction.pulse.enabled ? 1 : 0 },
+					uInteractionPulseColor: { value: hexToVec4Color(this.config.tree.interaction.pulse.color) },
+					uInteractionPulseMix: { value: this.config.tree.interaction.pulse.mix },
+					uInteractionPulseTravelTime: { value: this.config.tree.interaction.pulse.travel_time },
+					uInteractionPulseFadeTime: { value: this.config.tree.interaction.pulse.fade_time },
+					uInteractionPulseSoftness: { value: this.config.tree.interaction.pulse.softness },
+					uInteractionPulseThreshold: { value: this.config.tree.interaction.pulse.threshold },
 
-				uAmbientPulseTime: { value: this._ambientPulseTime },
-				uWindNoiseBias: { value: this.config.tree.wind.noise_bias },
+					uAmbientPulseTime: { value: this._ambientPulseTime },
+					uWindVariation: { value: this.config.tree.wind.variation },
 				uWindBendStrength: { value: this.config.tree.wind.bend_gain },
 				uWindWaveScale: { value: this.config.tree.wind.wave_scale },
 				uWindDirection: { value: new Vector2(1, 1).normalize() },
@@ -1467,6 +1565,20 @@ export default class Grass extends Group {
 			&& this.config.tree.camera_tiles.density_map.enabled === true;
 	}
 
+	public isLodTransitionMapAvailable() {
+		return this._isEnabled()
+			&& this._cameraTileRenderer != null
+			&& this._cameraTileRenderer.visible;
+	}
+
+	public getLodTransitionMapSnapshot(): GrassLodMapSnapshot | null {
+		if (!this.isLodTransitionMapAvailable() || !this._cameraTileRenderer) return null;
+		return {
+			...this._cameraTileRenderer.getLodDebugSnapshot(),
+			lodCurveSamples: this._lodTransitionCurveData,
+		};
+	}
+
 	public isDensityMapDebugEnabled() {
 		return (this.config.tree.camera_tiles.experimental_enabled === true
 				|| this.config.tree.camera_tiles.enabled === true)
@@ -1511,6 +1623,7 @@ export default class Grass extends Group {
 		worldWind: WorldWind | null = null,
 	) {
 		this._normalizeConfig();
+		this._syncLodTransitionCurveTexture();
 		const enabled = this._isEnabled();
 		const traceEnabled = this.config.tree.camera_tiles.debug.enabled === true;
 		this.position.copy(morphMesh.position);
@@ -1600,11 +1713,9 @@ export default class Grass extends Group {
 		morphMesh.worldField.bindMaterialUniforms(this.green_mat);
 		this.position.copy(morphMesh.position);
 
-			const flow = morphMesh.worldField.getFieldShiftWorld(this.config.tree.flowMul);
-			this._flowOffset.set(flow.x, flow.z);
-			this.green_mat.uniforms.uFlowOffset.value.copy(this._flowOffset);
-			const interactionRootOffset = morphMesh.worldField.getFieldShiftWorld(1.0);
-			this._interactionRootOffset.set(interactionRootOffset.x, interactionRootOffset.z);
+				const interactionRootOffset = morphMesh.worldField.getFieldShiftWorld(1.0);
+				this._interactionRootOffset.set(interactionRootOffset.x, interactionRootOffset.z);
+				this._flowOffset.copy(this._interactionRootOffset);
 			this.green_mat.uniforms.uInteractionRootOffset.value.copy(this._interactionRootOffset);
 
 			if (this.config.tree.interaction.enabled) {
@@ -1701,9 +1812,16 @@ export default class Grass extends Group {
 		this.green_mat.uniforms.uInteractionCloseTime.value = this.config.tree.interaction.close;
 		this.green_mat.uniforms.uInteractionDebugMixEnabled.value = this.config.tree.interaction.application.mix_override_enabled ? 1 : 0;
 		this.green_mat.uniforms.uInteractionDebugMix.value = this.config.tree.interaction.application.mix_override;
-		this.green_mat.uniforms.uInteractionDebugTrailOnly.value = this.config.tree.interaction.application.trail_only ? 1 : 0;
-		this.green_mat.uniforms.uInteractionThin.value = nextInteractionThin;
-		this.green_mat.uniforms.uInteractionWindowSize.value = nextInteractionWidth;
+			this.green_mat.uniforms.uInteractionDebugTrailOnly.value = this.config.tree.interaction.application.trail_only ? 1 : 0;
+			this.green_mat.uniforms.uInteractionThin.value = nextInteractionThin;
+			this.green_mat.uniforms.uInteractionWindowSize.value = nextInteractionWidth;
+			this.green_mat.uniforms.uInteractionPulseEnabled.value = this.config.tree.interaction.enabled && this.config.tree.interaction.pulse.enabled ? 1 : 0;
+			this.green_mat.uniforms.uInteractionPulseColor.value = hexToVec4Color(this.config.tree.interaction.pulse.color);
+			this.green_mat.uniforms.uInteractionPulseMix.value = this.config.tree.interaction.pulse.mix;
+			this.green_mat.uniforms.uInteractionPulseTravelTime.value = this.config.tree.interaction.pulse.travel_time;
+			this.green_mat.uniforms.uInteractionPulseFadeTime.value = this.config.tree.interaction.pulse.fade_time;
+			this.green_mat.uniforms.uInteractionPulseSoftness.value = this.config.tree.interaction.pulse.softness;
+			this.green_mat.uniforms.uInteractionPulseThreshold.value = this.config.tree.interaction.pulse.threshold;
 
 		this._updateWindUniforms(this.green_mat, delta, morphMesh, heroInteraction, worldWind);
 
@@ -1833,7 +1951,7 @@ export default class Grass extends Group {
 			this._windPhase + dt * this._smoothedWindSpeed * wind.phase_scale
 		) % 4096;
 
-		material.uniforms.uWindNoiseBias.value = wind.noise_bias;
+		material.uniforms.uWindVariation.value = wind.variation;
 		material.uniforms.uWindBendStrength.value = this._smoothedWindStrength;
 		material.uniforms.uWindWaveScale.value = this._smoothedWindWaveScale;
 		material.uniforms.uWindDirection.value.set(
@@ -1898,6 +2016,8 @@ export default class Grass extends Group {
 				visible_far_instances: zoneBudget.farInstances,
 				rebuilds: this._legacyRebuilds,
 				stream_updates: 0,
+				stream_active: 0,
+				stream_k: 1,
 			});
 			if (this._grassMesh) this._grassMesh.visible = this._isEnabled();
 			return;
@@ -1932,6 +2052,12 @@ export default class Grass extends Group {
 				densityPeriod: worldField.getWorldPeriod(),
 				fieldCenterX: this._meshFieldCenter.x,
 				fieldCenterZ: this._meshFieldCenter.y,
+				streamFade: {
+					mode: this.config.tree.camera_tiles.stream_fade.mode,
+					time: this.config.tree.camera_tiles.stream_fade.time,
+					depthCh: this.config.tree.camera_tiles.stream_fade.depth_ch,
+					curve: this.config.tree.camera_tiles.stream_fade.curve,
+				},
 				frustumCullingEnabled: zoneBudget.cameraTiles,
 				// Planned zones are drawn once by ChunkLayerTraceView. The old
 				// camera-visible filled tiles would duplicate and obscure that grid.
@@ -1939,6 +2065,9 @@ export default class Grass extends Group {
 				nearInstances: zoneBudget.nearInstances,
 				midInstances: zoneBudget.midInstances,
 				farInstances: zoneBudget.farInstances,
+				lodTransitionBlendWorld: zoneBudget.experimental
+					? this.config.tree.camera_tiles.transition_blend_ch * zoneBudget.chunkWorld
+					: 0,
 				amplitude: worldField.amplitude,
 				bladeW: this.config.tree.w,
 				bladeH: this.config.tree.h,
@@ -1970,6 +2099,7 @@ export default class Grass extends Group {
 			this._renderLayoutApplyTimer = null;
 		}
 		this._interactionField.dispose();
+		this._lodTransitionCurveTexture.dispose();
 		this._chunkTrace.dispose();
 		this._disposeCurrentGrass();
 		this.removeFromParent();

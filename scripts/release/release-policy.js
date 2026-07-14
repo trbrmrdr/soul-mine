@@ -7,6 +7,7 @@ const ROOT = path.resolve(__dirname, "../..");
 const MANIFEST_PATH = path.join(__dirname, "release-manifest.json");
 const SERVICE_WORKER_PATH = path.join(ROOT, "public/soulmine-sw.js");
 const LOADER_PATH = path.join(ROOT, "public/runtime/soulmine-loader.js");
+const RUNTIME_POLICY_PATH = path.join(ROOT, "public/runtime/soulmine-release-policy.js");
 const SERVICE_WORKER_REVISION_PATTERN = /(const SOULMINE_ASSET_CACHE_VERSION = ")[^"]+(";)/;
 const LOADER_POLICY_PATTERN = /(\/\* SOULMINE_RELEASE_POLICY_START \*\/\s*)\{[\s\S]*?\}(\s*\/\* SOULMINE_RELEASE_POLICY_END \*\/)/;
 const REVISION_PATTERN = /^v([1-9]\d*)$/;
@@ -73,9 +74,9 @@ function updateServiceWorkerSource(source, assetCacheRevision) {
     return source.replace(SERVICE_WORKER_REVISION_PATTERN, `$1${assetCacheRevision}$2`);
 }
 
-function updateLoaderPolicySource(source, manifest) {
+function updateRuntimePolicySource(source, manifest, sourceName) {
     if (!LOADER_POLICY_PATTERN.test(source)) {
-        throw new Error("В soulmine-loader.js не найден блок SOULMINE_RELEASE_POLICY.");
+        throw new Error(`В ${sourceName} не найден блок SOULMINE_RELEASE_POLICY.`);
     }
     const runtimePolicy = {
         schemaVersion: manifest.schemaVersion,
@@ -90,10 +91,10 @@ function updateLoaderPolicySource(source, manifest) {
     );
 }
 
-function readEmbeddedLoaderPolicy() {
-    const source = fs.readFileSync(LOADER_PATH, "utf8");
+function readEmbeddedPolicy(filePath, sourceName) {
+    const source = fs.readFileSync(filePath, "utf8");
     const match = source.match(LOADER_POLICY_PATTERN);
-    if (!match) throw new Error("В soulmine-loader.js не найден блок SOULMINE_RELEASE_POLICY.");
+    if (!match) throw new Error(`В ${sourceName} не найден блок SOULMINE_RELEASE_POLICY.`);
     return JSON.parse(match[0]
         .replace("/* SOULMINE_RELEASE_POLICY_START */", "")
         .replace("/* SOULMINE_RELEASE_POLICY_END */", ""));
@@ -109,27 +110,62 @@ function assertServiceWorkerRevision(manifest) {
         );
     }
 
-    const embedded = readEmbeddedLoaderPolicy();
     const fields = ["schemaVersion", "releaseId", "generatedAt", "assetCacheRevision", "settingsRevision"];
-    fields.forEach((field) => {
-        if (embedded[field] !== manifest[field]) {
-            throw new Error(`Runtime policy ${field} не совпадает с release-manifest.json.`);
-        }
+    [
+        [LOADER_PATH, "soulmine-loader.js"],
+        [RUNTIME_POLICY_PATH, "soulmine-release-policy.js"],
+    ].forEach(([filePath, sourceName]) => {
+        const embedded = readEmbeddedPolicy(filePath, sourceName);
+        fields.forEach((field) => {
+            if (embedded[field] !== manifest[field]) {
+                throw new Error(`${sourceName}: ${field} не совпадает с release-manifest.json.`);
+            }
+        });
     });
+}
+
+function writeFilesAtomically(entries) {
+    const prepared = entries.map(([filePath, contents], index) => ({
+        filePath,
+        contents,
+        temporaryPath: `${filePath}.tmp-${process.pid}-${index}`,
+    }));
+    try {
+        prepared.forEach((entry) => {
+            fs.writeFileSync(entry.temporaryPath, entry.contents, "utf8");
+        });
+        prepared.forEach((entry) => {
+            fs.renameSync(entry.temporaryPath, entry.filePath);
+        });
+    } finally {
+        prepared.forEach((entry) => {
+            if (fs.existsSync(entry.temporaryPath)) fs.unlinkSync(entry.temporaryPath);
+        });
+    }
 }
 
 function writeReleaseState(manifest) {
     const workerSource = fs.readFileSync(SERVICE_WORKER_PATH, "utf8");
     const loaderSource = fs.readFileSync(LOADER_PATH, "utf8");
+    const runtimePolicySource = fs.readFileSync(RUNTIME_POLICY_PATH, "utf8");
     const nextWorkerSource = updateServiceWorkerSource(workerSource, manifest.assetCacheRevision);
-    const nextLoaderSource = updateLoaderPolicySource(loaderSource, manifest);
-    fs.writeFileSync(MANIFEST_PATH, serializeManifest(manifest), "utf8");
+    const nextLoaderSource = updateRuntimePolicySource(loaderSource, manifest, "soulmine-loader.js");
+    const nextRuntimePolicySource = updateRuntimePolicySource(
+        runtimePolicySource,
+        manifest,
+        "soulmine-release-policy.js",
+    );
+    const writes = [[MANIFEST_PATH, serializeManifest(manifest)]];
     if (nextWorkerSource !== workerSource) {
-        fs.writeFileSync(SERVICE_WORKER_PATH, nextWorkerSource, "utf8");
+        writes.push([SERVICE_WORKER_PATH, nextWorkerSource]);
     }
     if (nextLoaderSource !== loaderSource) {
-        fs.writeFileSync(LOADER_PATH, nextLoaderSource, "utf8");
+        writes.push([LOADER_PATH, nextLoaderSource]);
     }
+    if (nextRuntimePolicySource !== runtimePolicySource) {
+        writes.push([RUNTIME_POLICY_PATH, nextRuntimePolicySource]);
+    }
+    writeFilesAtomically(writes);
     assertServiceWorkerRevision(manifest);
 }
 
@@ -137,6 +173,7 @@ module.exports = {
     MANIFEST_PATH,
     SERVICE_WORKER_PATH,
     LOADER_PATH,
+    RUNTIME_POLICY_PATH,
     assertServiceWorkerRevision,
     createNextManifest,
     formatReleaseId,
@@ -144,6 +181,6 @@ module.exports = {
     readReleaseManifest,
     serializeManifest,
     updateServiceWorkerSource,
-    updateLoaderPolicySource,
+    updateRuntimePolicySource,
     writeReleaseState,
 };

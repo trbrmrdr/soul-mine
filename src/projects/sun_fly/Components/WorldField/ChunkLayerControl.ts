@@ -4,6 +4,7 @@ import {
     addConfigDebugToggle,
     addConfigDescriptionList,
     addConfigResetButton,
+    addCustomBezierControl,
     addLabeledSectionBlade,
     type ConfigDescriptionItem,
     type DebugLegendItem,
@@ -35,8 +36,19 @@ export type ChunkLayerSection = {
     id: string;
     title: string;
     fields: readonly ChunkLayerField[];
+    curves?: readonly ChunkLayerCurveField[];
     advanced?: boolean;
     foldable?: boolean;
+};
+
+export type ChunkLayerCurveField = {
+    id: string;
+    model: Record<string, any>;
+    curveKey: string;
+    presetKey: string;
+    labelPreset: string;
+    labelCurve: string;
+    onChange: () => void;
 };
 
 export type ChunkLayerDebug = {
@@ -90,6 +102,7 @@ export type ChunkLayerSnapshot = {
         min?: number;
         max?: number;
         step?: number;
+        disabled: boolean;
     }>;
 };
 
@@ -200,6 +213,7 @@ export class ChunkLayerControl {
                         min: field.min,
                         max: field.max,
                         step: field.step,
+                        disabled: field.disabled?.() === true,
                     });
                 }
             }
@@ -247,6 +261,7 @@ export class ChunkLayerControl {
             return target != null;
         });
         if (!target) return false;
+        if (target.disabled?.() === true) return false;
         target.model[target.key] = value;
         target.onChange({ last: true });
         this.refresh();
@@ -258,11 +273,26 @@ export class ChunkLayerControl {
     }
 
     private _addSection(folder: FolderApi, section: ChunkLayerSection, accent: string) {
-        const host = section.foldable || section.fields.length >= 4
+        const host = section.foldable || section.fields.length + (section.curves?.length ?? 0) >= 4
             ? folder.addFolder({ title: section.title, expanded: false })
             : folder;
         if (host === folder) addLabeledSectionBlade({ folder, title: section.title, accent });
         section.fields.forEach((field) => this._addField(host, field));
+        section.curves?.forEach((field) => {
+            const control = addCustomBezierControl({
+                folder: host,
+                model: field.model,
+                curveKey: field.curveKey,
+                presetKey: field.presetKey,
+                labelPreset: field.labelPreset,
+                labelCurve: field.labelCurve,
+                onChange: () => {
+                    field.onChange();
+                    this.refresh();
+                },
+            });
+            this._refreshers.add(() => control.sync());
+        });
     }
 
     private _addField(folder: FolderApi, field: ChunkLayerField) {

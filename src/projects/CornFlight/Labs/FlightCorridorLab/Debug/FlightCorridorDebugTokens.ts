@@ -1,5 +1,6 @@
 export const FLIGHT_CORRIDOR_DEBUG_COLORS = {
     surfaceGrid: "#42f5c5",
+    spaceGrid: "#75d6ff",
     corridorVolume: "#35d7ff",
     corridorRings: "#7eeeff",
     centerline: "#70ffb1",
@@ -26,6 +27,13 @@ export type FlightCorridorDebugLegendItem = {
 };
 
 export const FLIGHT_CORRIDOR_DEBUG_LEGEND: readonly FlightCorridorDebugLegendItem[] = [
+    {
+        id: "space_chunk_grid",
+        label: "Space chunks",
+        description: "Фиксированная мировая chunk-сетка открытого космоса вокруг активной области.",
+        color: FLIGHT_CORRIDOR_DEBUG_COLORS.spaceGrid,
+        shape: "volume",
+    },
     {
         id: "planet_surface_grid",
         label: "Surface grid",

@@ -29,6 +29,7 @@ import type { WorldVisualLab } from "../WorldVisualLab/WorldVisualLab";
 import type { WorldWind, WorldWindQuickPatch } from "../WorldWind/WorldWind";
 import type {
     WorldWindParticleAnchor,
+    WorldWindParticlePresentation,
     WorldWindParticleShape,
     WorldWindVisualizationQuality,
 } from "../WorldWind/WorldWindConfig";
@@ -111,7 +112,10 @@ export type SunFlyFeatureSnapshot = {
         direction: number;
         speed: number;
         gustAmount: number;
+        verticalProfilesEnabled: boolean;
+        verticalProfileSpeed: { surface: number; air: number; cloud: number };
         visualEnabled: boolean;
+        visualPresentation: WorldWindParticlePresentation;
         visualShape: WorldWindParticleShape;
         visualQuality: WorldWindVisualizationQuality;
         visualCount: number;
@@ -119,6 +123,10 @@ export type SunFlyFeatureSnapshot = {
         visualSize: number;
         visualSizeVariation: number;
         visualOpacity: number;
+        visualStreakLength: number;
+        visualDensityResponse: number;
+        visualIndicatorShare: number;
+        visualIndicatorThreshold: number;
         visualLifetime: { min: number; max: number };
         visualSpawnSpread: number;
         visualMotionScale: number;
@@ -211,7 +219,7 @@ export type SunFlyFeatureSnapshot = {
             localSpeed: number;
             phaseScale: number;
             bendGain: number;
-            noiseBias: number;
+            variation: number;
             waveScale: number;
             smoothingTime: number;
         };
@@ -222,6 +230,7 @@ export type SunFlyFeatureSnapshot = {
         ground: boolean;
         surfaceObjects: boolean;
         grass: boolean;
+        grassLod: boolean;
         treeDensity: boolean;
         treeLod: boolean;
         cloud: boolean;
@@ -437,7 +446,14 @@ export class SunFlyFeatureRegistry {
                 direction: worldWind?.config.base.direction_to_deg ?? 0,
                 speed: worldWind?.config.base.speed ?? 0,
                 gustAmount: worldWind?.config.gust.strength ?? 0,
+                verticalProfilesEnabled: worldWind?.config.vertical_profiles.enabled === true,
+                verticalProfileSpeed: {
+                    surface: worldWind?.config.vertical_profiles.surface.speed_multiplier ?? 0.65,
+                    air: worldWind?.config.vertical_profiles.air.speed_multiplier ?? 1,
+                    cloud: worldWind?.config.vertical_profiles.cloud.speed_multiplier ?? 1.15,
+                },
                 visualEnabled: worldWind?.config.visualization.enabled === true,
+                visualPresentation: worldWind?.config.visualization.presentation ?? "tracers",
                 visualShape: worldWind?.config.visualization.shape ?? "points",
                 visualQuality: worldWind?.config.visualization.quality ?? "balanced",
                 visualCount: worldWind?.config.visualization.count ?? 4096,
@@ -445,6 +461,10 @@ export class SunFlyFeatureRegistry {
                 visualSize: worldWind?.config.visualization.size ?? 2.2,
                 visualSizeVariation: worldWind?.config.visualization.size_variation ?? 0.42,
                 visualOpacity: worldWind?.config.visualization.opacity ?? 0.55,
+                visualStreakLength: worldWind?.config.visualization.streak_length ?? 0.18,
+                visualDensityResponse: worldWind?.config.visualization.density_response ?? 1,
+                visualIndicatorShare: worldWind?.config.visualization.indicator_share ?? 0.12,
+                visualIndicatorThreshold: worldWind?.config.visualization.indicator_threshold ?? 0.62,
                 visualLifetime: {
                     min: worldWind?.config.visualization.lifetime_min ?? 1.6,
                     max: worldWind?.config.visualization.lifetime_max ?? 3.8,
@@ -543,7 +563,7 @@ export class SunFlyFeatureRegistry {
                     localSpeed: grass?.config.tree.wind.local_speed ?? 0.5,
                     phaseScale: grass?.config.tree.wind.phase_scale ?? 1,
                     bendGain: grass?.config.tree.wind.bend_gain ?? 0.44,
-                    noiseBias: grass?.config.tree.wind.noise_bias ?? 1.2,
+                    variation: grass?.config.tree.wind.variation ?? 0.65,
                     waveScale: grass?.config.tree.wind.wave_scale ?? 1,
                     smoothingTime: grass?.config.tree.wind.smoothing_time ?? 0.35,
                 },
@@ -554,6 +574,7 @@ export class SunFlyFeatureRegistry {
                 ground: debugMapDock?.config.ground_mask_enabled === true,
                 surfaceObjects: morphEnvironment?.scatter.map_debug_enabled === true,
                 grass: debugMapDock?.config.grass_enabled === true,
+                grassLod: debugMapDock?.config.grass_lod_enabled === true,
                 treeDensity: trees?.density_debug === true,
                 treeLod: trees?.lod_map_debug === true,
                 cloud: cloudMapAvailable
@@ -945,6 +966,13 @@ export class SunFlyFeatureRegistry {
         this._applyDebugMapConfig({
             grass_enabled: enabled,
             ...(enabled ? { enabled: true } : {}),
+        });
+    }
+
+    setDebugGrassLodMap(enabled: boolean) {
+        this._applyDebugMapConfig({
+            grass_lod_enabled: enabled,
+            ...(enabled ? { enabled: true, active: "grass-lod" as const } : {}),
         });
     }
 

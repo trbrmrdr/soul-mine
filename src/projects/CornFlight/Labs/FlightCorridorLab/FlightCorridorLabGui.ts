@@ -23,6 +23,7 @@ import {
     CAMERA_GLOBAL_INFO,
     CAMERA_PROFILE_INFO,
     CORRIDOR_EDITOR_INFO,
+    EDITOR_SESSION_INFO,
     FLIGHT_MODE_INFO,
     OPEN_SPACE_INFO,
     PLANET_ENVIRONMENT_INFO,
@@ -31,6 +32,8 @@ import {
     SPACE_CORRIDOR_LEGEND,
     SURFACE_GRID_LEGEND,
     SURFACE_MOTION_INFO,
+    WORLD_GRID_INFO,
+    WORLD_GRID_LEGEND,
 } from "./FlightCorridorLabGuiMeta";
 
 export function buildFlightCorridorLabGui(app: CornFlightApp, extension: FlightCorridorLabExtension, gui: any) {
@@ -73,8 +76,9 @@ export function buildFlightCorridorLabGui(app: CornFlightApp, extension: FlightC
         title: string,
         profile: FlightCorridorCameraProfileConfig,
         profileDefaults: FlightCorridorCameraProfileConfig,
-        debugKey: "surfaceCamera" | "planetAimCamera" | "tunnelCamera" | "spaceCamera" | "spaceAimCamera" | "captureCamera",
+        debugKey: "surfaceCamera" | "planetAimCamera" | "tunnelCamera" | "spaceCamera" | "spaceAimCamera" | "transferCamera" | "captureCamera",
         expanded = false,
+        framing = false,
     ) => {
         const folder = parent.addFolder({ title, expanded });
         addConfigDescriptionList({ folder, items: CAMERA_PROFILE_INFO as any });
@@ -92,6 +96,16 @@ export function buildFlightCorridorLabGui(app: CornFlightApp, extension: FlightC
         live(folder.addInput(profile, "lookAhead", { label: "Упреждение", min: -300, max: 1200, step: 5 }), "camera");
         live(folder.addInput(profile, "fov", { label: "Поле зрения", min: 25, max: 105, step: 1 }), "camera");
         live(folder.addInput(profile, "damping", { label: "Плавность", min: 0.1, max: 20, step: 0.1 }), "camera");
+        const dynamics = folder.addFolder({ title: "Dynamics", expanded: false });
+        live(dynamics.addInput(profile, "focusResponse", { label: "Отклик фокуса", min: 0.1, max: 30, step: 0.1 }), "camera");
+        live(dynamics.addInput(profile, "focusMaxLag", { label: "Лаг фокуса", min: 0, max: 4000, step: 10 }), "camera");
+        live(dynamics.addInput(profile, "operatorResponse", { label: "Отклик оператора", min: 0.1, max: 30, step: 0.1 }), "camera");
+        live(dynamics.addInput(profile, "operatorMaxLag", { label: "Лаг оператора", min: 0, max: 6000, step: 10 }), "camera");
+        live(dynamics.addInput(profile, "transitionDuration", { label: "Время перехода", min: 0.05, max: 3, step: 0.01 }), "camera");
+        if (framing) {
+            live(dynamics.addInput(profile, "framingPadding", { label: "Запас кадра", min: 1, max: 2.5, step: 0.01 }), "camera");
+            live(dynamics.addInput(profile, "heroFramingRadius", { label: "Радиус героя", min: 1, max: 1000, step: 5 }), "camera");
+        }
         return folder;
     };
 
@@ -107,9 +121,26 @@ export function buildFlightCorridorLabGui(app: CornFlightApp, extension: FlightC
         max: 20,
         step: 0.1,
     }), "motion");
+    const sectorControls = modes.addFolder({ title: "Sector Response", expanded: false });
+    live(sectorControls.addInput(extension.config.controls, "sectorDeadzone", {
+        label: "Мёртвая зона", min: 0, max: 0.8, step: 0.01,
+    }), "motion");
+    live(sectorControls.addInput(extension.config.controls, "sectorHysteresis", {
+        label: "Удержание · °", min: 0, max: 22.5, step: 0.5,
+    }), "motion");
+    live(sectorControls.addInput(extension.config.controls, "sectorCooldown", {
+        label: "Пауза переключения", min: 0, max: 0.5, step: 0.01,
+    }), "motion");
+    live(sectorControls.addInput(extension.config.controls, "routeResponse", {
+        label: "Отклик Route Edit", min: 0.1, max: 20, step: 0.1,
+    }), "motion");
+    live(sectorControls.addInput(extension.config.controls, "releaseResponse", {
+        label: "Возврат", min: 0.1, max: 20, step: 0.1,
+    }), "motion");
     modes.addButton({ title: "1 · Полёт по планете" }).on("click", () => gameplayAction(() => extension.resetToPlanet()));
     modes.addButton({ title: "2 · Тоннель к другой планете" }).on("click", () => gameplayAction(() => extension.launchTunnel()));
     modes.addButton({ title: "3 · Открытый космос" }).on("click", () => gameplayAction(() => extension.launchOpenSpace()));
+    modes.addButton({ title: "E · Route Edit" }).on("click", () => gameplayAction(() => extension.toggleRouteEdit()));
 
     const editor = gui.addFolder({ title: "Scene & Simulation", expanded: false });
     addConfigDescriptionList({ folder: editor, items: CORRIDOR_EDITOR_INFO as any });
@@ -118,6 +149,75 @@ export function buildFlightCorridorLabGui(app: CornFlightApp, extension: FlightC
     live(editor.addInput(extension.config.editor, "smokeOpacity", { label: "Плотность дыма", min: 0, max: 1, step: 0.01 }), "visual");
     live(editor.addInput(extension.config.editor, "smokeDepth", { label: "Глубина дыма", min: 300, max: 5000, step: 10 }), "visual");
     live(editor.addInput(extension.config.editor, "smokeSpeed", { label: "Скорость дыма", min: -0.2, max: 0.2, step: 0.001 }), "visual");
+
+    const inspector = editor.addFolder({ title: "Corridor Inspector", expanded: true });
+    addConfigDescriptionList({ folder: inspector, items: EDITOR_SESSION_INFO as any });
+    inspector.addInput(extension.editorUi, "enabled", { label: "Inspector" })
+        .on("change", () => extension.applyEditorUi());
+    inspector.addInput(extension.editorUi, "paused", { label: "Pause" })
+        .on("change", () => extension.applyEditorUi());
+    inspector.addInput(extension.editorUi, "timeline", { label: "Timeline" })
+        .on("change", () => extension.applyEditorUi());
+    inspector.addInput(extension.editorUi, "scenario", {
+        label: "Scenario",
+        options: { Live: "live", Surface: "surface", Tunnel: "tunnel", Space: "openSpace", Transfer: "transfer" },
+    }).on("change", () => extension.applyEditorUi());
+    inspector.addInput(extension.editorUi, "inspectAnchor", {
+        label: "Inspect anchor",
+        options: {
+            Hero: "hero",
+            "Preview hero": "previewHero",
+            "Gameplay camera": "gameplayCamera",
+            "Source planet": "sourcePlanet",
+            "Target planet": "targetPlanet",
+            "Route sample": "routeSample",
+            "World probe": "worldProbe",
+        },
+    }).on("change", () => extension.applyEditorUi());
+    inspector.addInput(extension.editorUi, "cameraMode", {
+        label: "Camera mode",
+        options: {
+            Auto: "auto",
+            Surface: "surface",
+            Tunnel: "tunnel",
+            Space: "openSpace",
+            Transfer: "transfer",
+            Aim: "aim",
+            Capture: "capture",
+        },
+    }).on("change", () => extension.applyEditorUi());
+    inspector.addButton({ title: "Play" }).on("click", () => { extension.playEditor(); gui.refresh(); });
+    inspector.addButton({ title: "Pause" }).on("click", () => { extension.pauseEditor(); gui.refresh(); });
+    inspector.addButton({ title: "Step · 1/60" }).on("click", () => { extension.stepEditor(); gui.refresh(); });
+
+    const world = editor.addFolder({ title: "World Chunk Grid", expanded: false });
+    addConfigDescriptionList({ folder: world, items: WORLD_GRID_INFO as any });
+    addConfigDebugToggle({
+        folder: world,
+        model: extension.config.debug as any,
+        key: "spaceGrid",
+        legend: WORLD_GRID_LEGEND as any,
+        onChange: () => extension.applyConfig(true, "debug"),
+    });
+    reset(world, extension.config.world, () => defaults.world, "all");
+    live(world.addInput(extension.config.world, "chunkSize", {
+        label: "Размер чанка",
+        min: 100,
+        max: 4000,
+        step: 25,
+    }), "all", true);
+    live(world.addInput(extension.config.world, "chunkRadiusXZ", {
+        label: "Радиус XZ",
+        min: 1,
+        max: 6,
+        step: 1,
+    }), "all", true);
+    live(world.addInput(extension.config.world, "chunkRadiusY", {
+        label: "Радиус Y",
+        min: 1,
+        max: 4,
+        step: 1,
+    }), "all", true);
 
     const environment = gui.addFolder({ title: "Planet Environment", expanded: true });
     addConfigDescriptionList({ folder: environment, items: PLANET_ENVIRONMENT_INFO as any });
@@ -240,10 +340,12 @@ export function buildFlightCorridorLabGui(app: CornFlightApp, extension: FlightC
     live(aim.addInput(extension.config.aim, "arrivalBlendDistance", { label: "Длина захода", min: 20, max: 3000, step: 10 }), "route");
     live(aim.addInput(extension.config.aim, "landingContinuationDistance", { label: "Продолжение посадки", min: 20, max: 1800, step: 10 }), "route");
     live(aim.addInput(extension.config.aim, "protectedDistance", { label: "Защищённый путь", min: 0, max: 2000, step: 10 }), "route");
+    live(aim.addInput(extension.config.aim, "routeEditResponse", { label: "Плавность morph", min: 0.1, max: 20, step: 0.1 }), "route");
+    live(aim.addInput(extension.config.aim, "routeEditMaxPointSpeed", { label: "Лимит morph", min: 0, max: 1200, step: 10 }), "route");
     aim.addButton({ title: "Q · Прицеливание" }).on("click", () => gameplayAction(() => extension.toggleAim()));
     aim.addButton({ title: "Отпустить Q / Enter · Запуск" }).on("click", () => gameplayAction(() => extension.launch()));
-    addCameraProfile(aim, "Planet Aim Camera", extension.config.camera.planetAim, defaults.camera.planetAim, "planetAimCamera", true);
-    addCameraProfile(aim, "Space Aim Camera", extension.config.camera.spaceAim, defaults.camera.spaceAim, "spaceAimCamera", false);
+    addCameraProfile(aim, "Planet Aim Camera", extension.config.camera.planetAim, defaults.camera.planetAim, "planetAimCamera", true, true);
+    addCameraProfile(aim, "Space Aim Camera", extension.config.camera.spaceAim, defaults.camera.spaceAim, "spaceAimCamera", false, true);
 
     const space = gui.addFolder({ title: "Transfer Tunnel", expanded: true });
     addConfigDescriptionList({ folder: space, items: SPACE_CORRIDOR_INFO as any });
@@ -265,6 +367,7 @@ export function buildFlightCorridorLabGui(app: CornFlightApp, extension: FlightC
     live(space.addInput(extension.config.space, "captureAssist", { label: "Помощь захвата", min: 0, max: 1, step: 0.01 }), "motion");
     live(space.addInput(extension.config.space, "tunnelLookAhead", { label: "Длина видимого тоннеля", min: 200, max: 8000, step: 25 }), "visual");
     live(space.addInput(extension.config.space, "tunnelOpacity", { label: "Яркость тоннеля", min: 0, max: 1, step: 0.01 }), "visual");
+    addCameraProfile(space, "Transfer Overview Camera", extension.config.camera.transfer, defaults.camera.transfer, "transferCamera", false, true);
     addCameraProfile(space, "Tunnel Chase Camera", extension.config.camera.tunnelChase, defaults.camera.tunnelChase, "tunnelCamera", true);
 
     const openSpace = gui.addFolder({ title: "Open Space", expanded: true });

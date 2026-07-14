@@ -14,6 +14,7 @@ export type DebugMapDockActive =
     | "ground"
     | "surface-objects"
     | "grass"
+    | "grass-lod"
     | "tree-density"
     | "tree-lod"
     | "wind-density"
@@ -70,6 +71,7 @@ export const DEBUG_MAP_DEFINITIONS: readonly DebugMapDefinition[] = [
     { id: "surface-objects", owner: "surface-objects", title: "Surface Object Records", shortTitle: "Records", kind: "cpu", order: 30 },
     { id: "wind-surface", owner: "surface-objects", title: "Surface Resolved Wind", shortTitle: "Wind", kind: "cpu", order: 40, channel: "surface" },
     { id: "grass", owner: "grass", title: "Grass Density", shortTitle: "Density", kind: "cpu", order: 50 },
+    { id: "grass-lod", owner: "grass", title: "Grass LOD Transition", shortTitle: "LOD", kind: "cpu", order: 55 },
     { id: "wind-grass", owner: "grass", title: "Grass Resolved Wind", shortTitle: "Wind", kind: "cpu", order: 60, channel: "grass" },
     { id: "tree-density", owner: "trees", title: "Tree Density", shortTitle: "Density", kind: "cpu", order: 70 },
     { id: "tree-lod", owner: "trees", title: "Tree LOD Records", shortTitle: "LOD", kind: "cpu", order: 80 },

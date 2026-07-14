@@ -1,5 +1,7 @@
 :root {
     --soulmine-loader-accent: #92efff;
+    --soulmine-loader-critical-backdrop-alpha: 0;
+    --soulmine-loader-background-backdrop-alpha: 0.01;
 }
 
 #soulmine-loader-layer {
@@ -8,7 +10,7 @@
     z-index: 2147483000;
     overflow: hidden;
     box-sizing: border-box;
-    background: rgba(2, 7, 15, 0);
+    background: rgba(2, 7, 15, var(--soulmine-loader-critical-backdrop-alpha));
     opacity: 1;
     visibility: visible;
     pointer-events: none;
@@ -24,7 +26,7 @@
 
 #soulmine-loader-layer[data-state="compact"],
 #soulmine-loader-layer[data-state="ready"] {
-    background: rgba(2, 7, 15, 0);
+    background: rgba(2, 7, 15, var(--soulmine-loader-background-backdrop-alpha));
     -webkit-backdrop-filter: blur(0) saturate(1);
     backdrop-filter: blur(0) saturate(1);
 }

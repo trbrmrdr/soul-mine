@@ -12,14 +12,24 @@
 ## Grass Wind
 
 - Canonical художественные параметры живут только в `tree.wind`: `enabled`, Local
-  direction/physical speed, phase scale, bend gain, noise bias, wave scale и smoothing.
-  `uTest_1/2/3` и `wind_wave_scale` допускаются только как migration aliases старых save.
+  direction/physical speed, phase scale, bend gain, variation, wave scale и smoothing.
+  `uTest_1/2/3`, `wind_wave_scale`, `noise_bias` и `flowMul` допускаются только как
+  migration aliases старых save и не возвращаются в нормализованный config.
 - `Local` сохраняет Grass/Surface Legacy вход, `World` читает resolved World Wind,
   `Blend` соединяет их по consumer mix, `Off` даёт нулевую скорость и изгиб.
 - Physical speed интегрирует непрерывную фазу. Direction, speed, bend и wave scale
   сглаживаются экспоненциально и не входят в root/layout key.
+- Процедурная wind-domain всегда использует тот же WorldField shift, что и canonical
+  roots. Отдельный parallax/world-follow multiplier запрещён: он создаёт видимое
+  скольжение волны по неподвижной траве.
+- `bend_gain` ограничен 60 градусами, а `variation` меняет только локальную
+  неравномерность фронта от общего изгиба к simplex-полю. Технический `noise_bias`
+  не является художественной настройкой.
 - `Ambient Pulse (Legacy)` имеет отдельное время. `Wind Glow` читает стабильную
   симметричную выборку wind phase и выключается вместе с `tree.wind.enabled`.
+- `Interaction / Pressure Pulse` читает существующие `peak/age` из trail-map и меняет
+  только цвет. Он не создаёт вторую карту, не деформирует геометрию и не связан с
+  World Wind particles. По умолчанию эффект выключен.
 - Grass Wind не создаёт собственную density/height texture и не пересобирает roots.
 
 ## Обязательные инварианты
@@ -30,7 +40,7 @@
 4. Камера, время, wind и движение WorldField не входят в layout key и не вызывают rebuild.
 5. Позиция root берётся из `(field chunk x/z, root index)` и стабильного hash-jitter. Density Map только принимает или отбрасывает эту identity и не создаёт второй layout.
 6. Near/Mid/Far не выделяют скрытый Near-pool. GPU buffer каждого tile содержит только фактический budget его зоны.
-7. На LOD-границе общий редкий набор остаётся полного размера. Только добавочные roots плавно масштабируются `0 → 1` по стабильному birth threshold.
+7. На LOD-границе общий редкий набор остаётся на месте и полного размера. Только добавочные roots проявляются через alpha coverage по стабильному birth threshold; менять их высоту запрещено.
 8. Нельзя снова смешивать всю полосу одинаковым height scale: это создаёт квадратную траншею.
 9. `organic roots = off` должен собираться и отображаться после любых изменений Organic Roots.
 10. Density Map компактизируется на CPU до создания geometry. Shader-only discard не считается оптимизацией instances.
@@ -43,9 +53,13 @@
 17. Кэш Density покрывает render window и автоматическую кромку в один чанк. При переходе границы переиспользуется пересечение и генерируется только новая внешняя полоса.
 18. `coverage` и `softness` применяются после интерполяции raw noise. Их изменение не регенерирует samples карты, но может один раз пересобрать accepted root buffers.
 19. Разрешение карты допускает только `2 / 4 / 8 / 16 samples per chunk`; нормальный runtime-дефолт — `4`. Качество меняет карту, но не root identity и не WorldField.
-20. Ground Height Mask не создаёт свою noise/texture-карту: CPU-компактизация читает `WorldField.sampleGroundHeightMaskAtField()`, а shader использует уже выбранную высоту поверхности без дополнительной texture lookup.
-21. Главный Morph opacity не участвует в размещении растений. Источником является только Terrain Alpha с `source = Height`; при отключённом источнике Ground Height Mask возвращает единицу.
-22. Изменение Ground Height Mask, режима или параметров самой height-data допускает один layout rebuild. Движение streaming-окна не меняет mask key и обслуживается обычным edge-stream update.
+20. Внешний stream edge и внутренний LOD density transition — разные системы. Stream edge может масштабировать входящую геометрию по `Time / Depth / Hybrid` и общей MotionCurve. Внутренний N/M/F переход использует только spatial blend и свою MotionCurve, без таймера.
+21. `Depth` stream-fade начинается с нуля для каждого нового внешнего tile и растёт по фактически пройденной им глубине внутрь окна. Значение монотонно и не должно откатываться при смене направления.
+22. Per-chunk population вычисляется одинаковым floor для всей band. Остаток zone total не раздаётся по camera-relative ordinal, иначе сохранённый мировой chunk менял бы root count при сдвиге окна.
+23. `Grass LOD Transition` в Debug Map Dock читает только production tile/curve/fade. При выключенной карте sampling и canvas update для неё отсутствуют; её флаг не включает Grass Density или 3D chunk trace.
+24. Ground Height Mask не создаёт свою noise/texture-карту: CPU-компактизация читает `WorldField.sampleGroundHeightMaskAtField()`, а shader использует уже выбранную высоту поверхности без дополнительной texture lookup.
+25. Главный Morph opacity не участвует в размещении растений. Источником является только Terrain Alpha с `source = Height`; при отключённом источнике Ground Height Mask возвращает единицу.
+26. Изменение Ground Height Mask, режима или параметров самой height-data допускает один layout rebuild. Движение streaming-окна не меняет mask key и обслуживается обычным edge-stream update.
 
 ## Проверка перед приёмкой
 
@@ -59,4 +73,7 @@
 - Изменение density/window выполняет один отложенный rebuild и не превышает общий safety cap.
 - На повторном проходе через уже покрытую кромкой границу Density noise не пересчитывается для всех candidate roots.
 - Проверить `Low / Balanced / High / Ultra`: границы чанков не видны, а переключение качества создаёт ровно одну новую карту.
+- На внутренней Near↔Mid/Far границе существующие травинки не меняют высоту и позицию; только новые roots постепенно набирают alpha coverage.
+- На внешнем краю отдельно проверить `Time`, `Depth` и `Hybrid`: входящий ряд начинает с `edge k = 0`, а `Depth` завершается после прохождения настроенного числа чанков.
+- Включить только `Grass LOD Transition`: карта показывает N/M/F и streamed edge, но не включает Grass Density и 3D chunk trace.
 - Сравнить `Off / Height / Height × Density`: `Height` совпадает с видимыми островами Morph Terrain Alpha, а Multiply сохраняет внутри них рисунок Grass Density.

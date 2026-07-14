@@ -1,5 +1,6 @@
 import AppInputRouter from "../../../base/input/AppInputRouter";
 import GameHudRoot from "../../../base/input/GameHudRoot";
+import inputExclusionRegistry from "../../../base/input/InputExclusionRegistry";
 import TouchControls from "../../../base/input/TouchControls";
 import type TouchControlsSettings from "../../../base/input/TouchControlsConfig";
 
@@ -14,7 +15,7 @@ export type CornFlightTouchPlanetaryState = {
     orbitMode: boolean;
 };
 
-export type CornFlightTouchCorridorState =
+export type CornFlightTouchCorridorRuntimeState =
     | "planetCruise"
     | "planetAim"
     | "takeoff"
@@ -23,6 +24,21 @@ export type CornFlightTouchCorridorState =
     | "spaceAim"
     | "capture"
     | "miss";
+
+export type CornFlightTouchCorridorAvailability = {
+    aimBoost: boolean;
+    routeEdit: boolean;
+    aimBoostReason?: string;
+    routeEditReason?: string;
+};
+
+export type CornFlightTouchCorridorState = {
+    state: CornFlightTouchCorridorRuntimeState;
+    routeEditActive: boolean;
+    aimHeld: boolean;
+    boostProgress: number;
+    availability: CornFlightTouchCorridorAvailability;
+};
 
 type CornFlightTouchControlsOptions = {
     root: HTMLElement;
@@ -53,6 +69,7 @@ export class CornFlightTouchControls {
         });
 
         if (options.paneRoot) {
+            this._releaseObstacles.push(inputExclusionRegistry.register(options.paneRoot));
             this._releaseObstacles.push(this.hud.trackRightObstacle(options.paneRoot, {
                 minViewportWidth: 720,
                 maxViewportWidth: 1100,
@@ -63,6 +80,7 @@ export class CornFlightTouchControls {
         options.legacyHud?.querySelectorAll<HTMLElement>(
             ".corn-flight-dashboard, .corn-flight-intro, .corn-flight-help, .corn-flight-replay",
         ).forEach((element) => {
+            this._releaseObstacles.push(inputExclusionRegistry.register(element));
             this._releaseObstacles.push(this.hud.trackTouchObstacle(element, {
                 gap: 10,
                 blocksInput: false,
@@ -76,13 +94,14 @@ export class CornFlightTouchControls {
             settings: options.settings,
             sourceId: "corn-flight-touch-controls",
             displayMode: "AUTO",
+            allowMouseSimulation: false,
             actions: [
                 {
                     id: "primary",
                     slot: "PRIMARY",
                     label: "Action (Действие)",
                     icon: "↟",
-                    pressAction: CORN_FLIGHT_ACTION_PRIMARY,
+                    holdAction: CORN_FLIGHT_ACTION_PRIMARY,
                 },
                 {
                     id: "secondary",
@@ -128,25 +147,32 @@ export class CornFlightTouchControls {
     }
 
     syncCorridor(state: CornFlightTouchCorridorState) {
-        const aiming = state === "planetAim" || state === "spaceAim";
-        const available = state === "planetCruise"
-            || state === "tunnelCruise"
-            || state === "spaceCruise"
-            || aiming;
+        const aiming = state.state === "planetAim" || state.state === "spaceAim";
+        const aimBoostHint = state.availability.aimBoost
+            ? aiming || state.aimHeld
+                ? "Отпустите, чтобы подтвердить рассчитанный маршрут"
+                : "Удерживайте для замедления, прицеливания и накопления boost"
+            : state.availability.aimBoostReason ?? "Действие недоступно в текущем состоянии";
+        const routeEditHint = state.availability.routeEdit
+            ? state.routeEditActive
+                ? "Выключить мягкое редактирование будущего маршрута"
+                : "Включить мягкое редактирование будущего маршрута"
+            : state.availability.routeEditReason ?? "Редактирование маршрута сейчас недоступно";
         this.controls.setActionStates({
             primary: {
                 visible: true,
-                enabled: available,
-                active: false,
-                label: aiming ? "Launch (Старт)" : "Quick route (Маршрут)",
-                hint: aiming ? "Подтвердить маршрут" : "Построить и сразу запустить маршрут",
+                enabled: state.availability.aimBoost,
+                active: state.aimHeld,
+                progress: state.boostProgress,
+                label: state.aimHeld || aiming ? "Release (Старт)" : "Boost / Aim (Буст)",
+                hint: aimBoostHint,
             },
             secondary: {
                 visible: true,
-                enabled: available,
-                active: aiming,
-                label: "Aim (Прицел)",
-                hint: aiming ? "Подтвердить выбранный маршрут" : "Открыть настройку маршрута",
+                enabled: state.availability.routeEdit,
+                active: state.routeEditActive,
+                label: "Route edit (Маршрут)",
+                hint: routeEditHint,
             },
         });
     }

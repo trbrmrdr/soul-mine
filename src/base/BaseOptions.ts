@@ -17,10 +17,16 @@ import {
     normalizeTouchControlsConfig,
     TOUCH_CONTROLS_CONFIG_DEFAULTS,
 } from "./input/TouchControlsConfig";
+import {
+    applySoulmineLoaderConfigToDocument,
+    createSoulmineLoaderConfig,
+} from "./loader/SoulmineLoaderConfig";
 
 import "./tweakpane/TweakpaneTheme.scss";
 
 declare const __SOULMINE_BUILD_STAMP__: string;
+
+const RELEASE_SETTINGS_REVISION_KEY = "__release_settings_revision__";
 
 export default class BaseOptions {
 
@@ -109,6 +115,7 @@ export default class BaseOptions {
             pauseWhenBlurred: true,
         },
 
+        loader: createSoulmineLoaderConfig(),
         touchControls: { ...TOUCH_CONTROLS_CONFIG_DEFAULTS },
 
         objectColor: '#93deea',
@@ -182,14 +189,23 @@ export default class BaseOptions {
         this.disposeGui();
         ProjectSettingsManager.registerNamespaces(this.getProjectStorageNamespaces());
         const hasProjectStorage = this.Get("base", null) != null;
+        const releaseSettingsRevision = this.getReleaseSettingsRevision();
+        const shouldResetReleaseSettings = this.shouldResetReleaseSettings(releaseSettingsRevision);
         if (
             force_clear ||
+            shouldResetReleaseSettings ||
             !hasProjectStorage ||
             this.SGet("versionName", true) == true ||
             this.SGet("versionName", this.name_versiones) !== this.name_versiones
         ) {
 
             init_data_cb();
+            if (shouldResetReleaseSettings) {
+                // Callback сохраняет project-specific подготовку (например bird profile),
+                // затем общий слой гарантированно чистит все aliases/character namespaces.
+                this.getProjectStorageNamespaces().forEach((namespace) => this.clearCache(true, namespace));
+                this.seedBundledProjectDefaults();
+            }
         }
 
         this.SSet("versionName", this.name_versiones);
@@ -198,6 +214,10 @@ export default class BaseOptions {
         this.normalizeBaseRuntimeConfig();
         this.Set('base', this.base);
         this.Set('ambLight', this.ambLight);
+        if (releaseSettingsRevision) {
+            this.Set(RELEASE_SETTINGS_REVISION_KEY, releaseSettingsRevision);
+        }
+        applySoulmineLoaderConfigToDocument(this.base.loader);
 
         this.hasDebug = this.SGet('hasDebug', this.hasLocal, true);
 
@@ -303,7 +323,22 @@ export default class BaseOptions {
         base.renderLifecycle.pauseWhenHidden = base.renderLifecycle.pauseWhenHidden !== false;
         base.renderLifecycle.pauseWhenBlurred = base.renderLifecycle.pauseWhenBlurred !== false;
 
+        base.loader = createSoulmineLoaderConfig(base.loader);
         base.touchControls = normalizeTouchControlsConfig(base.touchControls);
+    }
+
+    static getReleaseSettingsRevision() {
+        if (typeof window === "undefined") return null;
+        const revision = String((window as any).__SOULMINE_RELEASE__?.settingsRevision || "");
+        return /^v[1-9]\d*$/.test(revision) ? revision : null;
+    }
+
+    static shouldResetReleaseSettings(revision = this.getReleaseSettingsRevision()) {
+        if (!revision) return false;
+        // v1 — безопасная baseline-ревизия: при установке механизма она только
+        // запоминается и не уничтожает существующие пользовательские настройки.
+        if (Number(revision.slice(1)) <= 1) return false;
+        return String(this.Get(RELEASE_SETTINGS_REVISION_KEY, "") || "") !== revision;
     }
 
     static getDefaultMaxPixelRatio() {

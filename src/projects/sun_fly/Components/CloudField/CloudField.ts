@@ -36,7 +36,9 @@ import {
     CLOUD_FIELD_SCREEN_QUALITY_STEPS,
     CloudFieldConfig,
     createCloudFieldConfig,
-    normalizeCloudFieldConfig
+    normalizeCloudFieldConfig,
+    resolveCloudFieldVerticalBounds,
+    type CloudFieldVerticalBounds,
 } from "./CloudFieldConfig";
 import { createCloudFieldStateConfig } from "./CloudFieldStateConfig";
 import {
@@ -358,6 +360,12 @@ export class CloudField extends Group {
     private _farBoundsDebug: Group | null = null;
     private _lodBoundsDebug: Group | null = null;
     private readonly _debugCameraWorld = new Vector3();
+    private readonly _debugVerticalBounds: CloudFieldVerticalBounds = {
+        bottom: 0,
+        top: 0,
+        center: 0,
+        halfHeight: 0,
+    };
     private readonly _skyTimeState = new CloudFieldSkyTimeState();
     private _morphSunBackup: {
         elevation: number;
@@ -1748,14 +1756,15 @@ export class CloudField extends Group {
 
         camera.updateMatrixWorld?.();
         camera.getWorldPosition(this._debugCameraWorld);
-        const requestedBottom = this.config.altitude - this.config.height * 0.5;
-        const terrainTop = Math.abs(Number(this.worldField.amplitude) || 0);
-        const effectiveBottom = this.config.screen_ground_clearance > 0
-            ? Math.max(requestedBottom, terrainTop + this.config.screen_ground_clearance)
-            : requestedBottom;
+        const verticalBounds = resolveCloudFieldVerticalBounds(
+            this.config,
+            0,
+            this.worldField.amplitude,
+            this._debugVerticalBounds,
+        );
         this._boundsDebugRoot.position.set(
             this._debugCameraWorld.x - this.position.x,
-            effectiveBottom + this.config.height * 0.5,
+            verticalBounds.center,
             this._debugCameraWorld.z - this.position.z,
         );
 

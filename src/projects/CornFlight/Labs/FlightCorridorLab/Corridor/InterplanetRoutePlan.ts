@@ -142,11 +142,72 @@ export class InterplanetRoutePlan implements CorridorSampler {
     };
     private readonly _fallback = new THREE.Vector3();
     private readonly _matrix = new THREE.Matrix4();
+    private _geometryRevision = 0;
 
     get length() { return this._sampler.length; }
+    get controlPointCount() { return this._activePoints.length; }
+    get geometryRevision() { return this._geometryRevision; }
 
     /** Только актуальные control points: 16 у перелёта, 7 у miss continuation. */
     get controlPoints() { return this._activePoints; }
+
+    /** Parameter общей Bezier-chain в точке пройденной длины. */
+    parameterAtDistance(distance: number) {
+        return this._centerline.parameterAtDistance(distance);
+    }
+
+    distanceAtParameter(parameter: number) {
+        return this._centerline.distanceAtParameter(parameter);
+    }
+
+    /** Копирует control points в заранее выделенный xyz-буфер. */
+    copyControlPointsTo(target: Float32Array, targetOffset = 0) {
+        return this._centerline.copyControlPointsTo(target, targetOffset);
+    }
+
+    /**
+     * Одним batch применяет готовый xyz-буфер к существующему route. Arc-length
+     * lookup и parallel-transport frames пересчитываются по одному разу.
+     * semanticSource передаёт landing/capture metadata от desired route.
+     */
+    applyControlPointBuffer(
+        values: ArrayLike<number>,
+        pointCount = this._activePoints.length,
+        semanticSource?: InterplanetRoutePlan,
+    ) {
+        const destination = pointCount === this._missPoints.length
+            ? this._missPoints
+            : pointCount === this._routePoints.length
+                ? this._routePoints
+                : undefined;
+        if (!destination) {
+            throw new Error("InterplanetRoutePlan.applyControlPointBuffer: неподдерживаемое число control points");
+        }
+        if (values.length < pointCount * 3) {
+            throw new Error("InterplanetRoutePlan.applyControlPointBuffer: xyz-буфер слишком мал");
+        }
+        for (let index = 0; index < pointCount; index += 1) {
+            const offset = index * 3;
+            destination[index].set(values[offset], values[offset + 1], values[offset + 2]);
+        }
+
+        if (this._activePoints !== destination) {
+            this._activePoints = destination;
+            this._apply(destination, this._frameInitialUp, this._appliedSettings);
+        } else {
+            this._centerline.applyControlPointBuffer(values, pointCount);
+            this._sampler.rebuildFrames();
+            this._geometryRevision += 1;
+        }
+
+        if (semanticSource && semanticSource !== this) {
+            this._copySemanticMetadata(semanticSource);
+        }
+        this.captureStartDistance = this.hasLanding
+            ? this._centerline.distanceAtParameter(4 / 5)
+            : Number.POSITIVE_INFINITY;
+        return this;
+    }
 
     build(input: InterplanetRouteBuildInput) {
         const settings = input.settings;
@@ -446,6 +507,18 @@ export class InterplanetRoutePlan implements CorridorSampler {
             frameSegments: Math.max(8, Math.floor(finite(settings.frameSegments, 8))),
             initialUp,
         });
+        this._geometryRevision += 1;
+    }
+
+    private _copySemanticMetadata(source: InterplanetRoutePlan) {
+        this.protectedDistance = source.protectedDistance;
+        this.hasLanding = source.hasLanding;
+        this.landingPosition.copy(source.landingPosition);
+        this.landingNormal.copy(source.landingNormal);
+        this.landingTangent.copy(source.landingTangent);
+        this.landingUp.copy(source.landingUp);
+        this.landingRight.copy(source.landingRight);
+        this.landingOrientation.copy(source.landingOrientation);
     }
 }
 

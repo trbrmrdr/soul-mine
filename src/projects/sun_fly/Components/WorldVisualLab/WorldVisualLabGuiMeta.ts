@@ -146,7 +146,7 @@ export const WORLD_VISUAL_LAB_TREE_INFO: ConfigDescriptionItem[] = [
     fieldInfo("Preload", "Предзагрузка", "Дополнительная полностью невидимая кромка: раскладка уже стабильна, а модель берётся из pool при входе в Far."),
     fieldInfo("legacy cone proxy", "Legacy-заглушка", "Диагностический старый cone proxy. По умолчанию выключен, потому что его силуэт заметно подменяет настоящее дерево."),
     fieldInfo("Clear radius", "Чистая центральная зона", "Исключает деревья вокруг центра активного WorldField-окна; задаётся в долях чанка."),
-    groupInfo("LOD debug", "Кнопка D в заголовке Chunk LOD показывает реальные Tree chunk records и candidate points одновременно на Debug Maps и цветными квадратами непосредственно на поверхности."),
+    groupInfo("LOD debug", "Кнопка D в заголовке Chunk LOD показывает 3D-трассировку реальных Tree chunk records и candidate points цветными квадратами на поверхности. Карта Tree LOD Records в DebugMapDock имеет отдельный флаг."),
     fieldInfo("root_y", "Сдвиг корня", "Вертикальная поправка корня дерева относительно sampled surface."),
     fieldInfo("species scale", "Масштаб видов", "Применяет индивидуальную физическую высоту и generation range из лаборатории калибровки."),
 ];
@@ -175,7 +175,7 @@ export const WORLD_VISUAL_LAB_TREE_DENSITY_INFO: ConfigDescriptionItem[] = [
         [
             "count в корне Trees задаёт общий бюджет деревьев, а эта группа определяет, в каких местах кандидаты могут пройти.",
             "D накладывает маску на нижнюю World-карту: тёмное = density 0, зелёное = density 1.",
-            "D у Chunk LOD можно включить одновременно: LOD-зоны и candidate points рисуются поверх density-маски.",
+            "Независимый D у Chunk LOD можно включить одновременно: 3D LOD-зоны и candidate points не меняют флаг 2D density-карты.",
             "Если mask enabled выключен, production density равна 1 по всей карте — это видно как сплошное зелёное поле.",
         ],
     ),

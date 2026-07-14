@@ -4,6 +4,14 @@ import {
     ProjectRendererStats,
 } from "./ProjectPerformanceOverlay";
 import DevReloadGate from "../dev/DevReloadGate";
+import {
+    addConfigDescriptionList,
+    addConfigFieldHelpOverlay,
+} from "./TweakpaneTools";
+import {
+    BASE_TOOLS_FIELDS,
+    BASE_TOOLS_INFO,
+} from "../BaseGuiMeta";
 
 type ProjectRuntimeOptions = {
     gui: any;
@@ -27,6 +35,7 @@ export type ProjectRuntimeMonitor = {
 };
 
 export type ProjectRuntimeToolsParams = {
+    parent?: any;
     title?: string;
     expanded?: boolean;
     copyPayloads?: ProjectRuntimeCopyPayload[];
@@ -53,6 +62,7 @@ export class ProjectRuntimeTools {
     private readonly _performanceUi = { enabled: false };
     private _getRendererStats: (() => ProjectRendererStats | null) | null = null;
     private _toolsFolder: any = null;
+    private _toolsParent: any = null;
     private _fpsGraphFrameActive = false;
     private _frameMsSmoothed = 16.67;
     private _devReloadGate: DevReloadGate | null = null;
@@ -60,14 +70,16 @@ export class ProjectRuntimeTools {
     constructor(private readonly _options: ProjectRuntimeOptions) { }
 
     initGui(params: ProjectRuntimeToolsParams = {}) {
+        const parent = params.parent ?? this._options.gui;
         this._devReloadGate?.dispose();
         this._devReloadGate = null;
         if (DevReloadGate.isEnabled()) {
             this._devReloadGate = new DevReloadGate();
-            this._devReloadGate.attach(this._options.gui);
+            this._devReloadGate.attach(parent);
         }
 
-        const folder = this._toolsFolder = this._options.gui.addFolder({
+        this._toolsParent = parent;
+        const folder = this._toolsFolder = parent.addFolder({
             title: params.title ?? "Tools",
             expanded: params.expanded ?? false,
         });
@@ -76,8 +88,8 @@ export class ProjectRuntimeTools {
         this._performanceOverlay = new ProjectPerformanceOverlay(this._options.mainKey);
         this._performanceUi.enabled = this._performanceOverlay.visible;
         this._getRendererStats = params.getRendererStats ?? null;
-        folder.addInput(this._performanceUi, "enabled", {
-            label: "Монитор производительности",
+        const performanceEnabled = folder.addInput(this._performanceUi, "enabled", {
+            label: "enabled",
         }).on("change", () => {
             this._performanceOverlay?.setVisible(this._performanceUi.enabled);
         });
@@ -87,12 +99,12 @@ export class ProjectRuntimeTools {
             label: "fpsgraph",
             lineCount: 2,
         }) as FpsGraphBladeApi;
-        folder.addMonitor(this.stats, "fps", {
+        const fpsMonitor = folder.addMonitor(this.stats, "fps", {
             label: "fps",
             format: (value: number) => Number(value || 0).toFixed(0),
         });
-        folder.addMonitor(this.stats, "frameMs", {
-            label: "frame_ms",
+        const frameMsMonitor = folder.addMonitor(this.stats, "frameMs", {
+            label: "frameMs",
             format: (value: number) => Number(value || 0).toFixed(2),
         });
 
@@ -100,6 +112,20 @@ export class ProjectRuntimeTools {
             const options: Record<string, any> = { label: monitor.label ?? monitor.key };
             if (monitor.format) options.format = monitor.format;
             folder.addMonitor(monitor.model, monitor.key, options);
+        });
+
+        addConfigDescriptionList({
+            folder,
+            items: BASE_TOOLS_INFO,
+        });
+        addConfigFieldHelpOverlay({
+            folder,
+            title: "Показатели инструментов проекта",
+            fields: [
+                { api: performanceEnabled, ...BASE_TOOLS_FIELDS.enabled },
+                { api: fpsMonitor, ...BASE_TOOLS_FIELDS.fps },
+                { api: frameMsMonitor, ...BASE_TOOLS_FIELDS.frameMs },
+            ],
         });
 
         if (params.showProjectActions !== false) {
@@ -132,7 +158,13 @@ export class ProjectRuntimeTools {
     }
 
     beginFrame(delta?: number) {
-        this._fpsGraphFrameActive = this._toolsFolder?.expanded === true;
+        const rootVisible = this._options.gui?.hidden !== true
+            && this._options.gui?.expanded !== false;
+        const parentVisible = this._toolsParent === this._options.gui
+            || this._toolsParent?.expanded !== false;
+        this._fpsGraphFrameActive = this._toolsFolder?.expanded === true
+            && parentVisible
+            && rootVisible;
         if (this._fpsGraphFrameActive) this._fpsGraph?.begin?.();
         if (typeof delta === "number") this.updateFrameDelta(delta);
         return this.stats;
@@ -160,6 +192,7 @@ export class ProjectRuntimeTools {
         this._performanceOverlay = null;
         this._fpsGraph = null;
         this._toolsFolder = null;
+        this._toolsParent = null;
         this._getRendererStats = null;
     }
 

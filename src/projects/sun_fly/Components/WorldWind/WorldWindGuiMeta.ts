@@ -36,10 +36,15 @@ export const WORLD_WIND_GUI = {
     gust: "Gusts",
     noise: "Volume Noise",
     density: "Density",
+    verticalProfiles: "Height Layers",
+    surfaceProfile: "Ground / Surface",
+    airProfile: "Free Air",
+    cloudProfile: "Cloud Slab",
     consumers: "Consumers & Sync",
     visualization: "Wind Particles",
     particleFieldResponse: "Field Response",
     particleRendering: "Rendering",
+    particleIndicators: "Flow Indicators",
     particleLifecycle: "Lifecycle",
     particleSpatial: "Spatial Window",
     particleAppearanceBudget: "Appearance & Budget",
@@ -81,6 +86,12 @@ export const WORLD_WIND_PARTICLE_SHAPE_OPTIONS = {
     Points: "points",
     Triangles: "triangles",
     Streaks: "streaks",
+} as const;
+
+export const WORLD_WIND_PARTICLE_PRESENTATION_OPTIONS = {
+    Tracers: "tracers",
+    Density: "density",
+    Hybrid: "hybrid",
 } as const;
 
 export const WORLD_WIND_PARTICLE_ANCHOR_OPTIONS = {
@@ -346,6 +357,37 @@ export const WORLD_WIND_DENSITY_INFO: readonly ConfigDescriptionItem[] = [
     field("floor", "Минимум потока", "Минимальная доля ветра в самой разреженной области."),
     field("external_mode", "Связь с WorldMesh", "Выбирает способ объединения procedural density и optional surfaceDensity01."),
     field("external_mix", "Доля WorldMesh", "Управляет силой внешней WorldMesh density в blend/multiply режиме."),
+    field("external_surface_full_height", "Полная высота маски", "До этой высоты над поверхностью WorldMesh density действует полностью."),
+    field("external_surface_fade_height", "Конец высотного fade", "На этой высоте влияние surface density плавно становится нулевым, поэтому облака не наследуют ground mask."),
+];
+
+export const WORLD_WIND_VERTICAL_PROFILES_INFO: readonly ConfigDescriptionItem[] = [
+    group(
+        "ground / air / cloud",
+        "Опционально смешивает три высотных профиля одного canonical World Wind. Ground считается от реального рельефа, Cloud — от фактического CloudScreenPass slab, Air заполняет пространство между ними.",
+        [
+            "speed — скорость слоя относительно Base Air.",
+            "direction offset — поворот направления только этого слоя.",
+            "variation — реакция Gust/Noise.",
+            "vertical — вертикальная составляющая.",
+            "density — концентрация поля и частиц.",
+        ],
+    ),
+    field("surface_full_height", "Полный Ground", "Высота над рельефом, до которой Surface profile имеет полный вес."),
+    field("surface_fade_height", "Конец Ground fade", "Высота, на которой Surface profile полностью переходит в Free Air."),
+    field("cloud_fade_height", "Cloud fade", "Мягкая зона вокруг реальных нижней и верхней границ cloud slab."),
+];
+
+export const WORLD_WIND_VERTICAL_PROFILE_INFO: readonly ConfigDescriptionItem[] = [
+    group(
+        "layer response",
+        "Настраивает отклик одного высотного слоя внутри общего World Wind. Профиль смешивается с соседними плавно и не создаёт отдельный owner или вторую фазу.",
+    ),
+    field("speed_multiplier", "Множитель скорости", "Множитель горизонтальной скорости выбранного высотного слоя."),
+    field("direction_offset_deg", "Смещение направления", "Поворот направления выбранного слоя относительно Base Air по кратчайшей угловой дуге."),
+    field("variation_multiplier", "Множитель вариативности", "Множитель Gust и Volume Noise выбранного слоя."),
+    field("vertical_multiplier", "Вертикальный множитель", "Множитель вертикального движения выбранного слоя."),
+    field("density_multiplier", "Множитель плотности", "Множитель density01 выбранного слоя до финального clamp."),
 ];
 
 export const WORLD_WIND_CONSUMERS_INFO: readonly ConfigDescriptionItem[] = [
@@ -373,7 +415,7 @@ export const WORLD_WIND_PARTICLE_ROOT_INFO: readonly ConfigDescriptionItem[] = [
         "wind particles",
         "GPU Wind Particles визуализируют настоящее sampled wind field в ограниченном chunk-окне. Они не создают ветер и не заменяют Scene Vectors или Debug Map.",
     ),
-    field("enabled", "Частицы ветра", "Включает production particle draw call; debug-вектора управляются отдельными D-флагами."),
+    field("enabled", "Частицы ветра", "Включает production particle renderer; debug-вектора управляются отдельными D-флагами."),
 ];
 
 export const WORLD_WIND_PARTICLE_RESPONSE_INFO: readonly ConfigDescriptionItem[] = [
@@ -386,17 +428,24 @@ export const WORLD_WIND_PARTICLE_RESPONSE_INFO: readonly ConfigDescriptionItem[]
 
 export const WORLD_WIND_PARTICLE_RENDERING_INFO: readonly ConfigDescriptionItem[] = [
     group(
-        "rendering shape",
-        "Выбирает GPU-форму частицы. Points дают мягкие точки, Triangles — простые гранёные частицы, Streaks вытягиваются вдоль sampled flow.",
+        "presentation and shape",
+        "Tracers сохраняет движущийся legacy-цикл. Density оставляет стабильные XYZ-точки и показывает плотность их количеством. Hybrid добавляет редкие направленные streak-индикаторы. Один instanced pool рисуется additive color-pass и невидимым depth-proxy pass, чтобы точки не закрывали друг друга, а облака сохраняли корректную глубину.",
     ),
+    field("presentation", "Представление", "Выбирает Tracers, статичный Density volume или Hybrid без удаления настроек других режимов."),
     field("shape", "Форма", "Выбирает points, triangles или streaks без изменения самого поля ветра."),
-    field("streak_length", "Длина streak", "World-space длина только для формы Streaks."),
+    field("streak_length", "Длина streak", "World-space длина формы Streaks и направленных индикаторов Hybrid."),
+];
+
+export const WORLD_WIND_PARTICLE_INDICATOR_INFO: readonly ConfigDescriptionItem[] = [
+    group("hybrid indicators", "Hybrid превращает только отобранную GPU-долю статичных probes в направленные streaks; точное число зависит от density/hash и не требует GPU readback."),
+    field("indicator_share", "Максимальная доля", "Верхний предел доли кандидатов, которые могут стать индикаторами направления."),
+    field("indicator_threshold", "Порог силы", "Минимальная совместная density/strength важность для появления индикатора."),
 ];
 
 export const WORLD_WIND_PARTICLE_LIFECYCLE_INFO: readonly ConfigDescriptionItem[] = [
     group(
         "particle lifecycle",
-        "GPU-цикл рождения распределяет частицы во времени, чтобы окно не выглядело как один синхронный кадр появления.",
+        "GPU-цикл рождения распределяет частицы во времени в режиме Tracers. Density и Hybrid используют стабильные world-space probes, поэтому Lifecycle там отключён, но сохранён.",
     ),
     field("lifetime_min", "Минимальная жизнь", "Нижняя граница времени жизни одной частицы в секундах."),
     field("lifetime_max", "Максимальная жизнь", "Верхняя граница времени жизни одной частицы в секундах."),
@@ -429,6 +478,8 @@ export const WORLD_WIND_PARTICLE_APPEARANCE_BUDGET_INFO: readonly ConfigDescript
     field("opacity", "Прозрачность", "Общая прозрачность particle layer."),
     field("density_response", "Концентрация density", "0 отключает отсев; 1 следует density01; значения выше 1 сильнее концентрируют частицы в плотных полосах ветра."),
     field("speed_response", "Видимость скорости", "Определяет, насколько strength01 управляет длиной и яркостью частиц."),
+    field("indicator_share", "Доля индикаторов", "Максимальная доля Hybrid-кандидатов; это не readback фактически видимых элементов."),
+    field("indicator_threshold", "Порог индикаторов", "Оставляет directional streaks только в достаточно плотных и сильных участках."),
     field("color_low", "Цвет слабого ветра", "Цвет областей с низким strength01."),
     field("color_high", "Цвет сильного ветра", "Цвет областей с высоким strength01."),
 ];
@@ -541,6 +592,18 @@ export const WORLD_WIND_CONTROL_LIMITS = {
         influence: { min: 0, max: 1, step: 0.01 },
         floor: { min: 0, max: 1, step: 0.01 },
         external_mix: { min: 0, max: 1, step: 0.01 },
+        external_surface_full_height: { min: 0, max: 100, step: 0.05 },
+        external_surface_fade_height: { min: 0.001, max: 500, step: 0.05 },
+    },
+    vertical_profiles: {
+        surface_full_height: { min: 0, max: 100, step: 0.05 },
+        surface_fade_height: { min: 0.001, max: 500, step: 0.05 },
+        cloud_fade_height: { min: 0.01, max: 500, step: 0.05 },
+        speed_multiplier: { min: 0, max: 4, step: 0.01 },
+        direction_offset_deg: { min: -180, max: 180, step: 1 },
+        variation_multiplier: { min: 0, max: 4, step: 0.01 },
+        vertical_multiplier: { min: 0, max: 4, step: 0.01 },
+        density_multiplier: { min: 0, max: 4, step: 0.01 },
     },
     consumer: {
         mix: { min: 0, max: 1, step: 0.01 },
@@ -567,6 +630,8 @@ export const WORLD_WIND_CONTROL_LIMITS = {
         max_height: { min: -300, max: 300, step: 0.1 },
         density_response: { min: 0, max: 4, step: 0.01 },
         speed_response: { min: 0, max: 4, step: 0.01 },
+        indicator_share: { min: 0, max: 1, step: 0.01 },
+        indicator_threshold: { min: 0, max: 0.99, step: 0.01 },
     },
     debug: {
         slice_height: { min: -500, max: 500, step: 0.1 },

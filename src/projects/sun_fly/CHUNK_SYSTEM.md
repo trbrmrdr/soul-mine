@@ -191,6 +191,20 @@ chunk records, поэтому отдельной distribution texture и per-fra
 
 `Preload`, `Center Exclusion` и legacy proxy живут в `Advanced`: они не являются четвёртой основной визуальной LOD-зоной и не разрастаются в Quick Panel.
 
+### Добавление нового chunk-aware объекта
+
+1. Назначить production owner и источник истины: config, runtime records/instances, distribution sampler и обычный apply/save/rebuild callback. Debug и GUI не становятся источниками production-данных.
+2. Выбрать стабильный `ChunkLayerId`, accent/color tokens и создать один `ChunkLayerControl` поверх config владельца.
+3. Owner builder обязан содержать полный `Layer Status / Window Bands или Active Window / Population / Distribution Source / Edge Transition / D / Trace Height Offset`, применимый к этому слою, а также локальные `ⓘ` и `↺`.
+4. Смонтировать один и тот же builder локально у объекта и центрально в `Chunks`; coordinator создаёт только Folder/tab и двусторонние `↗`, не повторяет labels, limits или callbacks.
+5. Добавить компактный `CHK` descriptor только для часто используемых spatial/budget полей. Он читает snapshot/actions владельца, имеет точные target IDs и не создаёт config, mirror values или отдельный rebuild path.
+6. Явно назвать реальный `Distribution Source`: `Off / Height / Density / Height×Density / custom production sampler`. Ground Height читает общий `WorldField`/Morph Terrain Alpha; debug-представление не создаёт вторую texture/map.
+7. `D` показывает полную planned-layout trace независимо от production master. Density, frustum, accepted records и fade не вырезают planned cells; отдельная evidence-карта retained records получает свой owner-флаг.
+8. Если нужен 2D/GPU preview, зарегистрировать provider по checklist `DEBUG_MAP_DOCK.md` и отдельную кнопку/точную ссылку в Quick `DBG`. 2D map и 3D trace не включают друг друга.
+9. Сохранить disposer каждой Quick/Tweakpane target registration и освободить его при dispose/recreate owner GUI.
+10. Для сложного распределения/streaming создать профильный `*_RULES.md` рядом с объектом и добавить ссылку в `PROJECT_RULES.ru.md`; простой adapter отдельного rules не требует.
+11. Перед приёмкой проверить локальную/центральную/CHK проекции, обе `↗`, reset in-place, reload save, trace при owner Off, availability карты и отсутствие rebuild/update при закрытом debug.
+
 ## Field Debug: что переиспользуется
 
 - `FieldDebugSystem` не является отброшенной второй чанковой системой: он читает `WorldField.activeChunks`, общий `chunkSize` и общий field-space.

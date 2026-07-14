@@ -20,11 +20,41 @@ import { EditsPlaneGeometry } from "../EditsPlaneGeometry";
 import type { WorldField } from "../WorldField/WorldField";
 import type { AnyUniformMap } from "../WorldField/WorldFieldTypes";
 import { keepSpawnByDensity } from "../WorldGeneration/SeamlessSpawnContract";
+import { evalCurve, type Curve4 } from "../../../../base/tweakpane/MotionCurve";
 import { GrassDensityField } from "./GrassDensityField";
 import type { GrassDensityMapLike } from "./GrassDensityMap";
+import type { GrassStreamFadeMode } from "./GrassConfig";
 import { GRASS_CAMERA_TILES_DEBUG_COLORS } from "./GrassGuiMeta";
 
 type GrassTileBand = "near" | "mid" | "far";
+
+export type GrassLodDebugTile = {
+    relativeChunkX: number;
+    relativeChunkZ: number;
+    band: GrassTileBand;
+    streamK: number;
+    streamTimeK: number;
+    streamDepthK: number;
+    sourceCount: number;
+    acceptedCount: number;
+};
+
+export type GrassLodDebugSnapshot = {
+    tileSize: number;
+    fieldCenterX: number;
+    fieldCenterZ: number;
+    fieldPeriod: number;
+    gridOriginLocalX: number;
+    gridOriginLocalZ: number;
+    windowTiles: number;
+    centerTiles: number;
+    midTiles: number;
+    transitionBlendWorld: number;
+    nearPerChunk: number;
+    midPerChunk: number;
+    farPerChunk: number;
+    tiles: GrassLodDebugTile[];
+};
 
 type GrassTileEntry = {
     key: string;
@@ -36,6 +66,10 @@ type GrassTileEntry = {
     candidateInstances: number;
     instances: number;
     fade: number;
+    streamAge: number;
+    streamStartRadius: number;
+    streamTimeK: number;
+    streamDepthK: number;
     targetFade: number;
     retained: boolean;
 };
@@ -69,11 +103,18 @@ export type GrassCameraTileUpdateInput = {
     fieldCenterX: number;
     fieldCenterZ: number;
     delta: number;
+    streamFade: {
+        mode: GrassStreamFadeMode;
+        time: number;
+        depthCh: number;
+        curve: Curve4;
+    };
     frustumCullingEnabled: boolean;
     debugEnabled: boolean;
     nearInstances: number;
     midInstances: number;
     farInstances: number;
+    lodTransitionBlendWorld: number;
     amplitude: number;
     bladeW: number;
     bladeH: number;
@@ -116,11 +157,12 @@ const mulberry32 = (seed: number) => {
     };
 };
 
-const getDistributedCount = (total: number, tileCount: number, ordinal: number) => {
+const getStablePerTileCount = (total: number, tileCount: number) => {
     if (tileCount <= 0 || total <= 0) return 0;
-    const safeTotal = Math.max(0, Math.floor(total));
-    const base = Math.floor(safeTotal / tileCount);
-    return base + (ordinal < safeTotal - base * tileCount ? 1 : 0);
+    // Не распределяем остаток по camera-relative ordinal: при сдвиге окна
+    // сохранённый мировой chunk иначе получал бы случайный +1/-1 root.
+    // Floor сохраняет safety cap; недобор всегда меньше одного root на chunk.
+    return Math.floor(Math.max(0, Math.floor(total)) / tileCount);
 };
 
 // Canonical field-chunks травы. Root identity живёт в WorldField, а render tile
@@ -152,6 +194,8 @@ export class GrassCameraTileRenderer extends Group {
         visible_far_instances: 0,
         rebuilds: 0,
         stream_updates: 0,
+        stream_active: 0,
+        stream_k: 1,
     };
 
     private readonly _uniforms: AnyUniformMap;
@@ -182,6 +226,11 @@ export class GrassCameraTileRenderer extends Group {
     private _lastFieldCenterZ = 0;
     private _unwrappedFieldCenterX = 0;
     private _unwrappedFieldCenterZ = 0;
+    private _debugTileSize = 1;
+    private _debugWindowTiles = 1;
+    private _debugCenterTiles = 1;
+    private _debugMidTiles = 1;
+    private _debugTransitionBlendWorld = 0;
 
     private readonly _lodPerChunk = new Vector3();
 
@@ -296,22 +345,57 @@ export class GrassCameraTileRenderer extends Group {
             this.monitors.stream_updates++;
         }
         this._syncEntryPositions(normalizedInput);
-        this._updateEntryTransitions(Math.max(0, Math.min(0.1, Number(input.delta) || 0)));
+        this._updateEntryTransitions(normalizedInput, Math.max(0, Math.min(0.1, Number(input.delta) || 0)));
         this._syncMonitors();
 
         // LOD thresholds follow candidate prefixes, not accepted density totals.
         // Тогда Far ⊂ Mid ⊂ Near: карта может вырезать roots, но не меняет
         // момент рождения общего canonical prefix.
         this._lodPerChunk.set(
-            nearTileCount > 0 ? Math.max(0, input.nearInstances) / nearTileCount : 0,
-            midTileCount > 0 ? Math.max(0, input.midInstances) / midTileCount : 0,
-            farTileCount > 0 ? Math.max(0, input.farInstances) / farTileCount : 0,
+            getStablePerTileCount(input.nearInstances, nearTileCount),
+            getStablePerTileCount(input.midInstances, midTileCount),
+            getStablePerTileCount(input.farInstances, farTileCount),
         );
         this._uniforms.uLodPerChunk.value.copy(this._lodPerChunk);
+        this._debugTileSize = tileSize;
+        this._debugWindowTiles = windowTiles;
+        this._debugCenterTiles = centerTiles;
+        this._debugMidTiles = midTiles;
+        this._debugTransitionBlendWorld = Math.max(0, input.lodTransitionBlendWorld);
 
         this._syncBounds(tileSize, input.amplitude, input.bladeH);
         this._updateCameraVisibility(input.frustumCullingEnabled ? input.camera : null);
         this._updateDebugVisibility(input.debugEnabled === true, tileSize, input.amplitude, input.bladeH);
+    }
+
+    getLodDebugSnapshot(): GrassLodDebugSnapshot {
+        const centerChunkX = Math.round(this._unwrappedFieldCenterX / this._debugTileSize);
+        const centerChunkZ = Math.round(this._unwrappedFieldCenterZ / this._debugTileSize);
+        return {
+            tileSize: this._debugTileSize,
+            fieldCenterX: this._unwrappedFieldCenterX,
+            fieldCenterZ: this._unwrappedFieldCenterZ,
+            fieldPeriod: this._fieldPeriod,
+            gridOriginLocalX: centerChunkX * this._debugTileSize - this._unwrappedFieldCenterX,
+            gridOriginLocalZ: centerChunkZ * this._debugTileSize - this._unwrappedFieldCenterZ,
+            windowTiles: this._debugWindowTiles,
+            centerTiles: this._debugCenterTiles,
+            midTiles: this._debugMidTiles,
+            transitionBlendWorld: this._debugTransitionBlendWorld,
+            nearPerChunk: this._lodPerChunk.x,
+            midPerChunk: this._lodPerChunk.y,
+            farPerChunk: this._lodPerChunk.z,
+            tiles: this._entries.map(entry => ({
+                relativeChunkX: entry.chunkX - centerChunkX,
+                relativeChunkZ: entry.chunkZ - centerChunkZ,
+                band: entry.band,
+                streamK: entry.fade,
+                streamTimeK: entry.streamTimeK,
+                streamDepthK: entry.streamDepthK,
+                sourceCount: entry.candidateInstances,
+                acceptedCount: entry.instances,
+            })),
+        };
     }
 
     private _rebuild(input: GrassCameraTileUpdateInput) {
@@ -353,8 +437,6 @@ export class GrassCameraTileRenderer extends Group {
             mid: Math.max(0, Math.floor(input.midInstances)),
             far: Math.max(0, Math.floor(input.farInstances)),
         };
-        const bandOrdinals: Record<GrassTileBand, number> = { near: 0, mid: 0, far: 0 };
-
         // The outgoing outer edge is already outside the configured render
         // window. Release it before allocating the incoming edge so repeated
         // fast crossings cannot stack fading rows above the 500k safety cap.
@@ -375,11 +457,9 @@ export class GrassCameraTileRenderer extends Group {
                 const isNear = Math.abs(x) <= centerRadius && Math.abs(z) <= centerRadius;
                 const isFar = input.experimentalEnabled && (Math.abs(x) > midRadius || Math.abs(z) > midRadius);
                 const band: GrassTileBand = isNear ? "near" : isFar ? "far" : "mid";
-                const ordinal = bandOrdinals[band]++;
-                const candidateInstances = getDistributedCount(
+                const candidateInstances = getStablePerTileCount(
                     bandInstances[band],
                     bandTileCounts[band],
-                    ordinal,
                 );
                 const chunkX = centerChunkX + x;
                 const chunkZ = centerChunkZ + z;
@@ -422,6 +502,8 @@ export class GrassCameraTileRenderer extends Group {
                     roots,
                 );
                 const mesh = new Mesh(geometry, this._material);
+                const centerX = input.fieldCenterX / Math.max(0.0001, input.tileSize);
+                const centerZ = input.fieldCenterZ / Math.max(0.0001, input.tileSize);
                 const entry: GrassTileEntry = {
                     key,
                     chunkX,
@@ -432,6 +514,13 @@ export class GrassCameraTileRenderer extends Group {
                     candidateInstances,
                     instances: count,
                     fade: immediateNew ? 1 : 0,
+                    streamAge: immediateNew ? Number.POSITIVE_INFINITY : 0,
+                    streamStartRadius: Math.max(
+                        Math.abs(chunkX - centerX),
+                        Math.abs(chunkZ - centerZ),
+                    ),
+                    streamTimeK: immediateNew ? 1 : 0,
+                    streamDepthK: immediateNew ? 1 : 0,
                     targetFade: 1,
                     retained: true,
                 };
@@ -590,15 +679,50 @@ export class GrassCameraTileRenderer extends Group {
         return { x: this._unwrappedFieldCenterX, z: this._unwrappedFieldCenterZ };
     }
 
-    private _updateEntryTransitions(delta: number) {
-        const step = delta / 0.32;
+    private _updateEntryTransitions(input: GrassCameraTileUpdateInput, delta: number) {
+        const duration = Math.max(0, Number(input.streamFade.time) || 0);
+        const depthChunks = Math.max(0, Number(input.streamFade.depthCh) || 0);
+        const centerChunkX = input.fieldCenterX / Math.max(0.0001, input.tileSize);
+        const centerChunkZ = input.fieldCenterZ / Math.max(0.0001, input.tileSize);
         const remove: GrassTileEntry[] = [];
+        let streamActive = 0;
+        let streamMinK = 1;
         this._entries.forEach(entry => {
-            if (entry.fade < entry.targetFade) entry.fade = Math.min(entry.targetFade, entry.fade + step);
-            else if (entry.fade > entry.targetFade) entry.fade = Math.max(entry.targetFade, entry.fade - step);
+            if (entry.targetFade > 0.5 && entry.fade < 0.9999) {
+                entry.streamAge += delta;
+                entry.streamTimeK = duration <= 0 ? 1 : Math.min(1, entry.streamAge / duration);
+                const radius = Math.max(
+                    Math.abs(entry.chunkX - centerChunkX),
+                    Math.abs(entry.chunkZ - centerChunkZ),
+                );
+                // Depth измеряет не абсолютное положение tile внутри окна, а
+                // сколько chunk-space он прошёл внутрь после собственного
+                // появления. Поэтому новый внешний ряд всегда начинает с 0,
+                // а Hybrid не перескакивает через time-fade в первый же кадр.
+                const travelledInward = Math.max(0, entry.streamStartRadius - radius);
+                const nextDepthK = depthChunks <= 0 ? 1 : Math.min(1, travelledInward / depthChunks);
+                entry.streamDepthK = Math.max(entry.streamDepthK, nextDepthK);
+                const linearK = input.streamFade.mode === "time"
+                    ? entry.streamTimeK
+                    : input.streamFade.mode === "depth"
+                        ? entry.streamDepthK
+                        : Math.max(entry.streamTimeK, entry.streamDepthK);
+                entry.fade = evalCurve(input.streamFade.curve, linearK);
+                if (entry.fade < 0.9999) {
+                    streamActive++;
+                    streamMinK = Math.min(streamMinK, entry.fade);
+                } else {
+                    entry.fade = 1;
+                }
+            } else if (entry.targetFade <= 0.5 && entry.fade > 0) {
+                const releaseStep = duration <= 0 ? 1 : delta / duration;
+                entry.fade = Math.max(0, entry.fade - releaseStep);
+            }
             if (!entry.retained && entry.fade <= 0.0001) remove.push(entry);
         });
         remove.forEach(entry => this._removeEntry(entry));
+        this.monitors.stream_active = streamActive;
+        this.monitors.stream_k = streamActive > 0 ? streamMinK : 1;
     }
 
     private _syncMonitors() {
