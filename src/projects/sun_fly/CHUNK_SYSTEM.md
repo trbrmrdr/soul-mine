@@ -24,7 +24,9 @@
 - `src/projects/sun_fly/Components/WorldField/ChunkWindowGui.ts`
   Общий компактный редактор интервалов `0→Near→Mid→Far`; хранится только редактируемая внешняя граница.
 - `src/projects/sun_fly/Components/WorldField/ChunkLayerTraceView.ts`
-  Лёгкая planned-layout трассировка без создания production instances.
+  Общая лёгкая planned-layout трассировка Morph/Grass/Objects/Trees: один
+  `LineSegments` draw call, полная сетка зон и optional привязка углов к высоте
+  `WorldField`, без создания production instances.
 - `src/projects/sun_fly/Components/WorldField/ChunkGuiCoordinator.ts`
   Центральные tabs `Morph / Grass / Objects / Trees` и двусторонняя навигация.
 - `src/projects/sun_fly/Components/ChunkHelper.ts`
@@ -160,7 +162,7 @@ chunk records, поэтому отдельной distribution texture и per-fra
 - Цвет заголовка обозначает владельца настройки; будущие зелёный/жёлтый/красный обозначают Near/Mid/Far и не должны смешиваться с цветом владельца.
 - Near/Mid/Far/Preload показываются единым интервалом внешних окон. Редактируется только правая граница: `Near · 0→3×3`, `Mid · 3×3→7×7`; левая граница всегда вычисляется из предыдущей зоны и не хранится вторым значением.
 - Для radius-based config (`Trees`, `Surface Objects`) GUI честно переводит радиус в полный размер окна: radius `6` показывается как `13×13`. Сохранённый radius key и production-семантика не меняются.
-- Изменение spatial config перестраивает текущую production-россыпь обычным callback владельца. Лёгкий planned-layout trace может показывать только границы зон при выключенном production-слое; он не создаёт травинки, деревья, кусты, ассеты или отдельный игровой мир.
+- Изменение spatial config перестраивает текущую production-россыпь обычным callback владельца. Planned-layout trace всегда показывает полную effective-сетку зон, независимо от production enable, density, количества, frustum, fade и готовности ассетов. Точки поверх сетки остаются специализированным evidence фактически принятых объектов; trace не создаёт травинки, деревья, кусты, ассеты или отдельный игровой мир.
 - При остановленной птице production-результат остаётся статичным. Изменение config пересобирает выбранный слой, а движение снова показывает его штатное появление и уход на краях; debug trace не подменяет fade/streaming.
 - Кнопка `↗` связывает `Chunks` с визуальной группой объекта в обе стороны и при переходе выбирает нужный tab. Навигация не меняет runtime-состояние.
 
@@ -173,7 +175,10 @@ chunk records, поэтому отдельной distribution texture и per-fra
 - `Population` — количество или budget, если слой создаёт instances;
 - `Distribution Source` — только описание реального источника Density/Height/custom map, без второй общей texture;
 - `Edge Transition` — fade/blend, если он поддержан runtime владельца;
-- `D` — layout trace, не включающий production master.
+- `D` — полная planned-layout сетка, не включающая production master;
+- `Debug Display / Trace Height Offset, world` — отдельное сохраняемое смещение
+  сетки по Y для каждого владельца, диапазон `-20…20`, шаг `0.05`. Поле есть в
+  локальной и центральной Chunk-панели, но не разрастается в Quick `CHK`.
 
 Дополнительные возможности объявляются самим владельцем:
 
@@ -213,6 +218,13 @@ chunk records, поэтому отдельной distribution texture и per-fra
 - `WorldFieldDebugView` не должен пересобираться каждый кадр: он держит `state key` и пересобирает debug-объекты только при изменении данных или режима показа.
 - Header `D` включает только лёгкие `Layout Trace` слои. `Texture Preview` находится в отдельной дочерней группе, по умолчанию выключен и исключён из родительской debug-иерархии, потому что большая плоскость может закрывать сцену.
 - Layout trace разрешён при выключенном production owner: тогда показываются planned cells/зоны с нулевыми instances. Он не должен автоматически включать MorphMesh, Grass, Surface Objects или Trees.
+- Morph и Grass используют общий flat planned-grid поверх текущего диапазона
+  поверхности; Surface Objects и Trees тем же renderer-ом проводят четыре угла
+  каждой клетки по `WorldField`. Во всех случаях `Trace Height Offset` является
+  additive world-space смещением и не меняет высоту production-объектов.
+- Planned grid перестраивается только по state key окна/revision/offset. Density,
+  frustum и fade не имеют права вырезать из неё пустые клетки; поэтому Trees не
+  строит сетку по `_records`, где пустые чанки уже удалены бюджетом.
 
 ## Зафиксированные решения из старого WorkPlan
 

@@ -81,8 +81,12 @@ import {
     type MorphMeshTerrainTheme,
 } from "./MorphMeshTerrainCatalog";
 import { addMorphMeshTerrainTexturePreview } from "./MorphMeshTerrainPreview";
-import { MorphMeshEnvironmentScatter } from "./MorphMeshEnvironmentScatter";
+import {
+    MorphMeshEnvironmentScatter,
+    type MorphScatterWindRuntime,
+} from "./MorphMeshEnvironmentScatter";
 import { MorphMeshScaleReference } from "./MorphMeshScaleReference";
+import type { WorldWind, WorldWindResolvedState } from "../WorldWind/WorldWind";
 import {
     registerSunFlyQuickControlTarget,
     SUNFLY_QUICK_CONTROL_TARGETS,
@@ -146,6 +150,21 @@ export class MorphMesh extends THREE.Group {
     private _syncEnvironmentGui: (() => void) | null = null
     private _terrainTexturePreview: { refresh(): void; dispose(): void } | null = null
     private readonly _environmentScatter = new MorphMeshEnvironmentScatter()
+    private _worldWind: WorldWind | null = null
+    private readonly _worldWindSurfaceState: WorldWindResolvedState = {
+        velocity: new Vector3(),
+        directionToDeg: 0,
+        horizontalSpeed: 0,
+        verticalSpeed: 0,
+    }
+    private readonly _worldWindSurfaceRuntime: MorphScatterWindRuntime = {
+        enabled: false,
+        directionToDeg: 0,
+        speed: 0,
+        strength: 0,
+        waveScale: 1,
+    }
+    private readonly _worldWindSurfaceSamplePosition = new Vector3()
     private readonly _scaleReference = new MorphMeshScaleReference()
     private readonly _terrainFlowOffset = new Vector2()
     private readonly _terrainFlowShift = new Vector3()
@@ -218,6 +237,10 @@ export class MorphMesh extends THREE.Group {
     subscribeConfig(listener: () => void) {
         this._configListeners.add(listener);
         return () => this._configListeners.delete(listener);
+    }
+
+    setWorldWind(worldWind: WorldWind | null) {
+        this._worldWind = worldWind;
     }
 
     applyMaterialConfig(force = false) {
@@ -1627,6 +1650,36 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
     tmpCameraPos = new Vector3()
 
+    private _resolveSurfaceWind(position: Vector3 | null | undefined) {
+        const worldWind = this._worldWind;
+        if (!worldWind) return null;
+        const local = this.config.environment.wind;
+        const localEnabled = this.config.environment.enabled && local.enabled;
+        const samplePosition = this._worldWindSurfaceSamplePosition.copy(position ?? this.position);
+        samplePosition.y = this.worldField.sampleHeightWorld(samplePosition);
+        const resolved = worldWind.resolveDirectionalConsumer(
+            "surface",
+            local.direction,
+            localEnabled ? local.speed : 0,
+            samplePosition,
+            this._worldWindSurfaceState,
+        );
+        const mode = worldWind.config.consumers.surface.mode;
+        const reference = Math.max(0.001, worldWind.config.base.speed);
+        const strengthScale = mode === "local"
+            ? 1
+            : Math.max(0, Math.min(2.5, resolved.horizontalSpeed / reference));
+        const runtime = this._worldWindSurfaceRuntime;
+        runtime.enabled = mode !== "off"
+            && resolved.horizontalSpeed > 0.00001
+            && (mode !== "local" || localEnabled);
+        runtime.directionToDeg = resolved.directionToDeg;
+        runtime.speed = resolved.horizontalSpeed;
+        runtime.strength = local.strength * strengthScale;
+        runtime.waveScale = local.wave_scale;
+        return runtime;
+    }
+
     prepareFrameState(elapsed: number, hero: MorphMeshHeroLike, camera: Camera, renderer: THREE.WebGLRenderer = this._prevRenderer) {
         this._prevRenderer = renderer;
         const time = this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : elapsed;
@@ -1636,7 +1689,13 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             this._setMeshesVisible(false);
             this._syncLodDebug();
             this.worldField.disposeSurfaceTexture();
-            this._environmentScatter.update(elapsed, this.worldField, this.config.environment, false);
+            this._environmentScatter.update(
+                elapsed,
+                this.worldField,
+                this.config.environment,
+                false,
+                this._resolveSurfaceWind((hero as any)?.posHero ?? null),
+            );
             this._scaleReference.visible = false;
             return;
         }
@@ -1650,7 +1709,13 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         }
         this._syncLodDebug();
         this.worldField.updateSurfaceTexture();
-        this._environmentScatter.update(elapsed, this.worldField, this.config.environment, true);
+        this._environmentScatter.update(
+            elapsed,
+            this.worldField,
+            this.config.environment,
+            true,
+            this._resolveSurfaceWind((hero as any)?.posHero ?? null),
+        );
         this._scaleReference.update(
             this.config.environment,
             this.worldField,
@@ -2129,6 +2194,16 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                     { id: "scatter_preload", label: "Preload", description: "Incoming production records and scale fade", color: "#9a72ff", shape: "area" },
                 ],
                 onChange: apply,
+                heightOffset: {
+                    id: "debug_height_offset",
+                    label: "Trace Height Offset, world (Смещение высоты)",
+                    model: scatter as unknown as Record<string, any>,
+                    key: "debug_height_offset",
+                    min: -20,
+                    max: 20,
+                    step: 0.05,
+                    onChange: () => this.saveConfig(),
+                },
             },
             reset: {
                 target: scatter as unknown as Record<string, any>,
@@ -2143,6 +2218,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                         scrub_per_chunk: defaults.scrub_per_chunk,
                         cover_per_chunk: defaults.cover_per_chunk,
                         debug_enabled: defaults.debug_enabled,
+                        debug_height_offset: defaults.debug_height_offset,
                     };
                 },
                 onReset: apply,
@@ -2620,8 +2696,12 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterObjectScale, scaleAncestors, objectScaleBinding, externalScaleFolder);
 
         const wind = this.config.environment.wind;
-        const windParent = context.worldSystemsFolder ?? environmentFolder;
-        const windFolder = windParent.addFolder({ title: context.worldSystemsFolder ? "World Wind" : "Wind Sync", expanded: false });
+        // This is the preserved local Surface branch, not the canonical world
+        // owner. World Wind lives once at Visual World / World Wind.
+        const windFolder = environmentFolder.addFolder({
+            title: "Surface Legacy Wind",
+            expanded: false,
+        });
         addConfigEnableToggle({
             folder: windFolder,
             getEnabled: () => wind.enabled === true,
@@ -2640,12 +2720,10 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         });
         windFolder.addInput(wind, "enabled", { label: "enable" }).on("change", () => this._applyEnvironmentConfig());
         windFolder.addInput(wind, "sync_grass", { label: "sync grass" }).on("change", () => this._applyEnvironmentConfig());
-        windFolder.addInput(wind, "sync_clouds", { label: "sync clouds" }).on("change", () => this._applyEnvironmentConfig());
         windFolder.addInput(wind, "direction", { label: "direction °", min: -180, max: 180, step: 1 }).on("change", () => this._applyEnvironmentConfig());
         windFolder.addInput(wind, "speed", { label: "speed", min: 0, max: 4, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         windFolder.addInput(wind, "strength", { label: "grass strength", min: 0, max: 2, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         windFolder.addInput(wind, "wave_scale", { label: "grass wave", min: 0.02, max: 8, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
-        windFolder.addInput(wind, "cloud_speed_scale", { label: "cloud speed x", min: 0, max: 4, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
         addConfigDescriptionList({ folder: windFolder, expanded: false, items: MORPH_ENV_WIND_INFO });
 
         const sun = this.config.environment.sun;

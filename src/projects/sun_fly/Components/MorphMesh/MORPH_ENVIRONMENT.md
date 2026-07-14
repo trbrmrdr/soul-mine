@@ -75,9 +75,9 @@ GUI намеренно разделён по ответственности, н�
 - `scale` калибрует окружение относительно птицы: по умолчанию одна единица мира
   равна 0.1 м (длина колибри). Опциональная 10-сантиметровая линейка отображается
   рядом с героем; общий object scale не меняет размер самого MorphMesh.
-- `wind.enabled` может временно передать единые direction/speed/strength траве и
-  direction/speed облакам. При выключении Grass снова читает собственный preset,
-  а CloudField восстанавливает значения, активные до синхронизации.
+- `wind.enabled` сохранён как локальный legacy-ветер Surface Objects и Grass.
+  Cloud больше не синхронизируется из этой группы: его Local-ветер живёт в CloudField,
+  а Off / Local / World / Blend для всех веток настраиваются в `Visual World / World Wind`.
 - `sun.enabled` создаёт один `DirectionalLight`, следующий за игровой камерой.
   Направление берётся из Morph manual controls или из Cloud timeline.
   Shadows включаются отдельно; MorphMesh сохраняет и восстанавливает прежнее

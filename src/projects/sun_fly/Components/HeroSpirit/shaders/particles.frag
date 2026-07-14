@@ -11,6 +11,7 @@ uniform vec3 spiritBgColor;
 uniform float emissiveIntensity;
 uniform float shadowDarkness;
 uniform float opacity;
+uniform float activationVisibility;
 uniform float surfaceFlowEnabled;
 uniform float sourceColorMix;
 uniform float surfaceShellPass;
@@ -37,7 +38,8 @@ void main() {
 
     float fadeIn = smoothstep(0.0, 0.08, 1.0 - vLife);
     float fadeOut = smoothstep(0.0, 0.14, vLife);
-    float lifecycleFade = fadeIn * fadeOut;
+    float activationFade = clamp(activationVisibility, 0.0, 1.0);
+    float lifecycleFade = fadeIn * fadeOut * activationFade;
     float particleAlpha = opacity * lifecycleFade;
 #ifdef POINT_PARTICLE
     particleAlpha *= 1.0 - smoothstep(0.32, 0.5, pointRadius);
@@ -51,6 +53,7 @@ void main() {
         * lifecycleFade;
     float trailCoverage = clamp(cloudHashCoverage, 0.0, 1.0)
         * (1.0 - vSurfacePhase)
+        * activationFade
         * step(clamp(cloudHashAlphaCutoff, 0.0, 1.0), particleAlpha);
     float shellCoverage = mix(
         surfaceCoverage,

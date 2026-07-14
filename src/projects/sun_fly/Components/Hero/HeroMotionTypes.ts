@@ -196,6 +196,7 @@ export type HeroMotionConfig = {
     motion: {
         start: {
             duration: number;
+            sync_jump_t: boolean;
             speed_curve: Curve4;
             speed_curve_preset: CurvePresetName;
         };

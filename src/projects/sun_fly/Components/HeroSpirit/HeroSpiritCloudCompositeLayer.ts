@@ -14,13 +14,16 @@ import {
     Scene,
     ShaderMaterial,
     Texture,
-    UnsignedShortType,
+    UnsignedIntType,
     Vector2,
     WebGLRenderer,
     WebGLRenderTarget,
 } from "three";
 
 type SpiritParticleMesh = Mesh<BufferGeometry, ShaderMaterial> | Points<BufferGeometry, ShaderMaterial>;
+
+const COMPOSITE_BYTES_PER_PIXEL = 8;
+const COMPOSITE_POINT_SCALE_UNIFORM = "spiritCompositePointScale";
 
 export type HeroSpiritCloudCompositeLayerResult = {
     colorTexture: Texture;
@@ -68,6 +71,7 @@ export class HeroSpiritCloudCompositeLayer {
         const renderHeight = Math.max(1, Math.floor(height * scale));
         this._ensureTarget(renderWidth, renderHeight);
         this._ensureProxies(sourceMesh, sourceDepthMaterial);
+        this._syncPointProxyScale(renderHeight / Math.max(1, height));
         this._syncShadowLight(sourceShadowLight);
 
         sourceMesh.updateWorldMatrix(true, false);
@@ -107,7 +111,7 @@ export class HeroSpiritCloudCompositeLayer {
             colorTexture: this._target!.texture,
             depthTexture: this._target!.depthTexture!,
             texelSize: this._texelSize,
-            memoryMiB: renderWidth * renderHeight * 6 / (1024 * 1024),
+            memoryMiB: renderWidth * renderHeight * COMPOSITE_BYTES_PER_PIXEL / (1024 * 1024),
             width: renderWidth,
             height: renderHeight,
         };
@@ -124,7 +128,7 @@ export class HeroSpiritCloudCompositeLayer {
 
     private _ensureTarget(width: number, height: number) {
         if (!this._target) {
-            const depthTexture = new DepthTexture(width, height, UnsignedShortType);
+            const depthTexture = new DepthTexture(width, height, UnsignedIntType);
             depthTexture.format = DepthFormat;
             depthTexture.minFilter = NearestFilter;
             depthTexture.magFilter = NearestFilter;
@@ -165,6 +169,11 @@ export class HeroSpiritCloudCompositeLayer {
         depthMaterial.depthTest = true;
         depthMaterial.depthWrite = true;
 
+        if (sourceMesh instanceof Points) {
+            this._makePointScalePrivate(colorMaterial);
+            this._makePointScalePrivate(depthMaterial);
+        }
+
         const colorProxy = sourceMesh instanceof Points
             ? new Points(sourceMesh.geometry, colorMaterial)
             : new Mesh(sourceMesh.geometry, colorMaterial);
@@ -187,6 +196,28 @@ export class HeroSpiritCloudCompositeLayer {
         this._depthProxy = depthProxy;
         this._colorScene.add(colorProxy);
         this._depthScene.add(depthProxy);
+    }
+
+    private _makePointScalePrivate(material: ShaderMaterial) {
+        const pointSizeAssignment = "gl_PointSize =";
+        if (!material.vertexShader.includes(pointSizeAssignment)) return;
+
+        material.uniforms = {
+            ...material.uniforms,
+            [COMPOSITE_POINT_SCALE_UNIFORM]: { value: 1 },
+        };
+        material.vertexShader = `uniform float ${COMPOSITE_POINT_SCALE_UNIFORM};\n${material.vertexShader.replace(
+            pointSizeAssignment,
+            `gl_PointSize = ${COMPOSITE_POINT_SCALE_UNIFORM} *`,
+        )}`;
+    }
+
+    private _syncPointProxyScale(scale: number) {
+        const safeScale = Number.isFinite(scale) ? Math.max(0.0001, scale) : 1;
+        const colorScale = this._colorProxyMaterial?.uniforms[COMPOSITE_POINT_SCALE_UNIFORM];
+        const depthScale = this._depthProxyMaterial?.uniforms[COMPOSITE_POINT_SCALE_UNIFORM];
+        if (colorScale) colorScale.value = safeScale;
+        if (depthScale) depthScale.value = safeScale;
     }
 
     private _syncProxyTransform(proxy: SpiritParticleMesh, source: SpiritParticleMesh) {

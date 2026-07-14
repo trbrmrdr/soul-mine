@@ -298,9 +298,15 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
         positionFrame = window.requestAnimationFrame(positionOverlay);
     };
 
+    const onTrackedScroll = (event: Event) => {
+        const target = event.target;
+        if (target instanceof Node && overlay.contains(target)) return;
+        schedulePosition();
+    };
+
     const stopTracking = () => {
         window.removeEventListener("resize", schedulePosition);
-        window.removeEventListener("scroll", schedulePosition, true);
+        window.removeEventListener("scroll", onTrackedScroll, true);
         window.removeEventListener("keydown", onWindowKeyDown);
         window.visualViewport?.removeEventListener("resize", schedulePosition);
         window.visualViewport?.removeEventListener("scroll", schedulePosition);
@@ -316,7 +322,7 @@ function createSharedFieldHelpOverlay(paneEl: HTMLElement): SharedFieldHelpOverl
 
     const startTracking = () => {
         window.addEventListener("resize", schedulePosition);
-        window.addEventListener("scroll", schedulePosition, true);
+        window.addEventListener("scroll", onTrackedScroll, true);
         window.addEventListener("keydown", onWindowKeyDown);
         window.visualViewport?.addEventListener("resize", schedulePosition);
         window.visualViewport?.addEventListener("scroll", schedulePosition);

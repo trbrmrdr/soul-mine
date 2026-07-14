@@ -1,4 +1,4 @@
-import { FolderApi, Pane } from "tweakpane";
+import { FolderApi, InputBindingApi, Pane } from "tweakpane";
 import {
     Curve4,
     CurvePresetName,
@@ -46,6 +46,11 @@ type CustomBezierOptions = {
 
 export type DebugLegendShape = "line" | "point" | "area" | "volume" | "frustum";
 
+export type DebugLegendChannel = {
+    isEnabled: () => boolean;
+    setEnabled: (enabled: boolean) => void;
+};
+
 export type DebugLegendItem = {
     id: string;
     label: string;
@@ -53,6 +58,7 @@ export type DebugLegendItem = {
     color: string | (() => string);
     shape?: DebugLegendShape;
     visible?: () => boolean;
+    channel?: DebugLegendChannel;
 };
 
 export type ConfigDescriptionItem = {
@@ -93,6 +99,10 @@ const PROJECT_RESET_TOGGLE_CLASS = "tp-project-reset-toggle";
 const LINKED_FOLDER_CLASS = "tp-linked-folder";
 const LINKED_FOLDER_FLASH_CLASS = "tp-linked-folder-flash";
 const FOLDER_LINK_CLASS = "tp-folder-link";
+const LINKED_NUMBER_CLASS = "tp-linked-number";
+const LINKED_NUMBER_ACTIVE_CLASS = "tp-linked-number-active";
+const LINKED_NUMBER_FLASH_CLASS = "tp-linked-number-flash";
+const NUMBER_LINK_TOOLS_CLASS = "tp-number-link-tools";
 const DEBUG_LEGEND_ACTIVE_CLASS = "tp-debug-legend-active";
 const DEBUG_HEADER_LEGEND_CLASS = "tp-debug-header-legend";
 const DEBUG_HEADER_LEGEND_OPEN_CLASS = "tp-debug-header-legend-open";
@@ -533,6 +543,30 @@ function ensureDescModuleStyle() {
     font-size: 10px;
     line-height: 1.2;
 }
+.tp-debug-legend-row-action {
+    width: 100%;
+    margin: 0;
+    padding: 2px 3px;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.tp-debug-legend-row-action:hover,
+.tp-debug-legend-row-action:focus-visible {
+    background: color-mix(in srgb, var(--tp-label-foreground-color, #ffffff) 9%, transparent);
+    outline: none;
+}
+.tp-debug-legend-row-action[aria-pressed="false"] .tp-debug-legend-label,
+.tp-debug-legend-row-action[aria-pressed="false"] .tp-debug-legend-description {
+    opacity: 0.48;
+}
+.tp-debug-swatch-channel-disabled {
+    filter: grayscale(1);
+    opacity: 0.28;
+}
 .tp-debug-legend-label {
     color: var(--tp-label-foreground-color, rgba(187, 188, 196, 0.92));
     font-weight: 800;
@@ -621,6 +655,52 @@ function ensureDescModuleStyle() {
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--tp-folder-accent) 48%, transparent);
     outline: none;
 }
+.tp-linked-number .tp-lblv_l {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+}
+.tp-number-link-tools {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 1px;
+    margin-left: 4px;
+}
+.tp-number-link-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    color: var(--tp-label-foreground-color, rgba(187, 188, 196, 0.72));
+    background: transparent;
+    font: 800 9px/14px monospace;
+    cursor: pointer;
+    opacity: 0.62;
+}
+.tp-number-link-action:hover,
+.tp-number-link-action:focus-visible {
+    color: var(--tp-folder-accent, #8fb8d8);
+    background: color-mix(in srgb, var(--tp-folder-accent, #8fb8d8) 18%, transparent);
+    opacity: 1;
+    outline: none;
+}
+.tp-linked-number-active .tp-number-link-reset {
+    color: var(--tp-folder-accent, #8fb8d8);
+    opacity: 1;
+}
+.tp-linked-number-flash {
+    animation: tp-linked-number-pulse 0.9s ease-out;
+}
+@keyframes tp-linked-number-pulse {
+    0% { box-shadow: inset 0 0 0 1px var(--tp-folder-accent, #8fb8d8); }
+    45% { box-shadow: inset 0 0 0 1px var(--tp-folder-accent, #8fb8d8), 0 0 12px color-mix(in srgb, var(--tp-folder-accent, #8fb8d8) 48%, transparent); }
+    100% { box-shadow: inset 0 0 0 0 transparent; }
+}
 .tp-linked-folder-flash > .tp-fldv_b {
     animation: tp-linked-folder-pulse 0.9s ease-out;
 }
@@ -645,11 +725,11 @@ function layoutFolderHeaderTools(rootEl: HTMLElement | null) {
     const controls = [
         directButton(ENABLE_INLINE_TOGGLE_CLASS),
         directButton(DESC_INLINE_TOGGLE_CLASS),
+        directButton(DEBUG_INLINE_TOGGLE_CLASS),
+        directButton(RESET_INLINE_TOGGLE_CLASS),
         rootEl.classList.contains(DEBUG_LEGEND_ACTIVE_CLASS)
             ? directButton(DEBUG_HEADER_LEGEND_CLASS)
             : null,
-        directButton(DEBUG_INLINE_TOGGLE_CLASS),
-        directButton(RESET_INLINE_TOGGLE_CLASS),
     ].filter((item): item is HTMLElement => item != null);
 
     let right = 18;
@@ -763,6 +843,14 @@ function resolveDebugLegendColor(item: DebugLegendItem) {
     }
 }
 
+export function isDebugLegendItemEnabled(item: DebugLegendItem) {
+    try {
+        return item.channel?.isEnabled() !== false;
+    } catch (_) {
+        return true;
+    }
+}
+
 export function getVisibleDebugLegendItems(items: readonly DebugLegendItem[]) {
     return items.filter((item) => {
         try {
@@ -776,11 +864,44 @@ export function getVisibleDebugLegendItems(items: readonly DebugLegendItem[]) {
 export function createDebugSwatch(item: DebugLegendItem) {
     const swatch = document.createElement("span");
     swatch.className = "tp-debug-swatch";
+    swatch.classList.toggle("tp-debug-swatch-channel-disabled", !isDebugLegendItemEnabled(item));
     swatch.style.setProperty("--tp-debug-color", resolveDebugLegendColor(item));
     swatch.dataset.shape = item.shape ?? "area";
     swatch.title = `${item.label}: ${item.description}`;
     swatch.setAttribute("aria-label", swatch.title);
     return swatch;
+}
+
+export function createDebugLegendRow(item: DebugLegendItem, onChannelChange?: () => void) {
+    const row = document.createElement(item.channel ? "button" : "div");
+    row.className = "tp-debug-legend-row";
+    if (row instanceof HTMLButtonElement) {
+        row.type = "button";
+        row.classList.add("tp-debug-legend-row-action");
+        row.setAttribute("aria-pressed", isDebugLegendItemEnabled(item) ? "true" : "false");
+        row.title = `${item.label}: ${item.description}`;
+        row.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            try {
+                item.channel?.setEnabled(!isDebugLegendItemEnabled(item));
+            } catch (_) {
+                return;
+            }
+            onChannelChange?.();
+        });
+    }
+
+    const label = document.createElement("span");
+    label.className = "tp-debug-legend-label";
+    label.textContent = item.label;
+    const description = document.createElement("span");
+    description.className = "tp-debug-legend-description";
+    description.textContent = item.description;
+    row.appendChild(createDebugSwatch(item));
+    row.appendChild(label);
+    row.appendChild(description);
+    return row;
 }
 
 type DebugToggleState = "off" | "mixed" | "on";
@@ -864,18 +985,10 @@ function createDebugLegendPanel(rootEl: HTMLElement): DebugLegendPanelControl | 
     const render = () => {
         body.innerHTML = "";
         items.forEach((item) => {
-            const row = document.createElement("div");
-            row.className = "tp-debug-legend-row";
-            const label = document.createElement("span");
-            label.className = "tp-debug-legend-label";
-            label.textContent = item.label;
-            const description = document.createElement("span");
-            description.className = "tp-debug-legend-description";
-            description.textContent = item.description;
-            row.appendChild(createDebugSwatch(item));
-            row.appendChild(label);
-            row.appendChild(description);
-            body.appendChild(row);
+            body.appendChild(createDebugLegendRow(item, () => {
+                render();
+                syncAllDebugHierarchyNodes();
+            }));
         });
     };
 
@@ -885,7 +998,10 @@ function createDebugLegendPanel(rootEl: HTMLElement): DebugLegendPanelControl | 
             if (hostEl.style.display !== "none") render();
         },
         setVisible(visible) {
-            if (visible) render();
+            if (visible) {
+                contentEl.insertBefore(hostEl, contentEl.firstChild);
+                render();
+            }
             hostEl.style.display = visible ? "" : "none";
         },
     };
@@ -1381,6 +1497,165 @@ export function linkTweakpaneFolders({
         tooltip: mirrorTooltip,
     });
     return canonicalLinked && mirrorLinked;
+}
+
+export type LinkedNumberBindingControl = {
+    syncFromSource: () => void;
+    restoreLink: () => void;
+    isLinked: () => boolean;
+};
+
+function revealTweakpaneBinding(
+    binding: InputBindingApi<unknown, number>,
+    ancestors: readonly FolderApi[],
+) {
+    const targetEl = binding.element;
+    if (!(targetEl instanceof HTMLElement)) return false;
+
+    ancestors.forEach((ancestor) => {
+        ancestor.expanded = true;
+    });
+    const scroll = () => {
+        const scrollRoot = targetEl.closest(".tp-rotv") as HTMLElement | null;
+        if (scrollRoot) {
+            const targetRect = targetEl.getBoundingClientRect();
+            const rootRect = scrollRoot.getBoundingClientRect();
+            const wanted = scrollRoot.scrollTop
+                + targetRect.top - rootRect.top
+                - Math.max(0, (scrollRoot.clientHeight - targetRect.height) * 0.5);
+            scrollRoot.scrollTo({ top: Math.max(0, wanted), behavior: "auto" });
+        } else {
+            targetEl.scrollIntoView({ behavior: "auto", block: "center" });
+        }
+        targetEl.classList.remove(LINKED_NUMBER_FLASH_CLASS);
+        void targetEl.offsetWidth;
+        targetEl.classList.add(LINKED_NUMBER_FLASH_CLASS);
+        window.setTimeout(() => targetEl.classList.remove(LINKED_NUMBER_FLASH_CLASS), 950);
+    };
+    if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => requestAnimationFrame(scroll));
+    } else {
+        scroll();
+    }
+    return true;
+}
+
+/**
+ * Keeps an ordinary numeric input optionally synchronized with another input.
+ * Manual target edits detach the link; restoreLink (or the inline reset button)
+ * copies the source again. This helper is event-driven and adds no update loop.
+ */
+export function linkTweakpaneNumberBindings({
+    targetBinding,
+    targetModel,
+    targetKey,
+    sourceBinding,
+    sourceModel,
+    sourceKey,
+    linkModel,
+    linkKey,
+    sourceAncestors = [],
+    sourceTooltip = "Open source setting",
+    restoreTooltip = "Restore synchronization with source",
+    onChange,
+}: {
+    targetBinding: InputBindingApi<unknown, number>;
+    targetModel: Record<string, any>;
+    targetKey: string;
+    sourceBinding: InputBindingApi<unknown, number>;
+    sourceModel: Record<string, any>;
+    sourceKey: string;
+    linkModel: Record<string, any>;
+    linkKey: string;
+    sourceAncestors?: FolderApi[];
+    sourceTooltip?: string;
+    restoreTooltip?: string;
+    onChange?: () => void;
+}): LinkedNumberBindingControl {
+    ensureDescModuleStyle();
+    const isLinked = () => linkModel[linkKey] === true;
+    const targetEl = targetBinding.element;
+    let restoreButton: HTMLButtonElement | null = null;
+
+    const refreshState = () => {
+        if (!(targetEl instanceof HTMLElement)) return;
+        targetEl.classList.toggle(LINKED_NUMBER_ACTIVE_CLASS, isLinked());
+        restoreButton?.setAttribute("aria-pressed", isLinked() ? "true" : "false");
+    };
+    const syncFromSource = () => {
+        if (!isLinked()) {
+            refreshState();
+            return;
+        }
+        const sourceValue = Number(sourceModel[sourceKey]);
+        if (!Number.isFinite(sourceValue)) return;
+        targetModel[targetKey] = sourceValue;
+        targetBinding.refresh();
+        refreshState();
+    };
+    const restoreLink = () => {
+        linkModel[linkKey] = true;
+        syncFromSource();
+        onChange?.();
+    };
+
+    sourceBinding.on("change", () => {
+        syncFromSource();
+        onChange?.();
+    });
+    targetBinding.on("change", () => {
+        if (isLinked()) linkModel[linkKey] = false;
+        refreshState();
+        onChange?.();
+    });
+
+    if (typeof document !== "undefined" && targetEl instanceof HTMLElement) {
+        targetEl.classList.add(LINKED_NUMBER_CLASS);
+        const labelEl = targetEl.querySelector<HTMLElement>(".tp-lblv_l");
+        if (labelEl) {
+            labelEl.querySelector(`.${NUMBER_LINK_TOOLS_CLASS}`)?.remove();
+            const toolsEl = document.createElement("span");
+            toolsEl.className = NUMBER_LINK_TOOLS_CLASS;
+
+            const createAction = (title: string, text: string, className: string, action: () => void) => {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.className = `tp-number-link-action ${className}`;
+                button.title = title;
+                button.setAttribute("aria-label", title);
+                button.textContent = text;
+                const stop = (event: Event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                };
+                button.addEventListener("pointerdown", stop);
+                button.addEventListener("click", (event) => {
+                    stop(event);
+                    action();
+                });
+                return button;
+            };
+
+            toolsEl.appendChild(createAction(
+                sourceTooltip,
+                "↗",
+                "tp-number-link-source",
+                () => revealTweakpaneBinding(sourceBinding, sourceAncestors),
+            ));
+            restoreButton = createAction(
+                restoreTooltip,
+                "↺",
+                "tp-number-link-reset",
+                restoreLink,
+            );
+            toolsEl.appendChild(restoreButton);
+            labelEl.appendChild(toolsEl);
+        }
+    }
+
+    syncFromSource();
+    refreshState();
+    return { syncFromSource, restoreLink, isLinked };
 }
 
 function isResettableObject(value: any) {

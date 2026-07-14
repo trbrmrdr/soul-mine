@@ -9,87 +9,70 @@ const fade = (t: number) => t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
 const fract = (x: number) => x - Math.floor(x)
 const step = (edge: number, x: number) => (x < edge ? 0.0 : 1.0)
 
-type Vec3 = [number, number, number]
+// Градиент одного угла решётки: та же последовательность операций,
+// что и в векторной версии perlin3d.glsl (сначала масштаб норм, затем dot).
+function gradDot(hash: number, x: number, y: number, z: number): number {
+  let gx = hash / 7.0
+  let gy = fract(Math.floor(gx) / 7.0) - 0.5
+  gx = fract(gx)
+  let gz = 0.5 - Math.abs(gx) - Math.abs(gy)
+  const sz = step(gz, 0.0)
+  gx -= sz * (step(0.0, gx) - 0.5)
+  gy -= sz * (step(0.0, gy) - 0.5)
+  const norm = taylorInvSqrt(gx * gx + gy * gy + gz * gz)
+  gx *= norm
+  gy *= norm
+  gz *= norm
+  return gx * x + gy * y + gz * z
+}
 
 // Прямой перенос perlin3d из shaders/partials/perlin3d.glsl.
-function perlin3d(P: Vec3): number {
-  let Pi0: Vec3 = [Math.floor(P[0]), Math.floor(P[1]), Math.floor(P[2])]
-  let Pi1: Vec3 = [Pi0[0] + 1.0, Pi0[1] + 1.0, Pi0[2] + 1.0]
-  Pi0 = [mod289(Pi0[0]), mod289(Pi0[1]), mod289(Pi0[2])]
-  Pi1 = [mod289(Pi1[0]), mod289(Pi1[1]), mod289(Pi1[2])]
+// Скалярная развёртка без единой аллокации: CPU и GPU обязаны давать
+// одинаковый рельеф, поэтому порядок операций совпадает с GLSL один в один.
+function perlin3d(px: number, py: number, pz: number): number {
+  const fpx = Math.floor(px)
+  const fpy = Math.floor(py)
+  const fpz = Math.floor(pz)
+  const Pi0x = mod289(fpx)
+  const Pi0y = mod289(fpy)
+  const Pi0z = mod289(fpz)
+  const Pi1x = mod289(fpx + 1.0)
+  const Pi1y = mod289(fpy + 1.0)
+  const Pi1z = mod289(fpz + 1.0)
+  const Pf0x = px - fpx
+  const Pf0y = py - fpy
+  const Pf0z = pz - fpz
+  const Pf1x = Pf0x - 1.0
+  const Pf1y = Pf0y - 1.0
+  const Pf1z = Pf0z - 1.0
 
-  const Pf0: Vec3 = [P[0] - Math.floor(P[0]), P[1] - Math.floor(P[1]), P[2] - Math.floor(P[2])]
-  const Pf1: Vec3 = [Pf0[0] - 1.0, Pf0[1] - 1.0, Pf0[2] - 1.0]
+  // permute(permute(ix) + iy) по четырём колонкам (x0y0, x1y0, x0y1, x1y1).
+  const hx0 = permute(Pi0x)
+  const hx1 = permute(Pi1x)
+  const q00 = permute(hx0 + Pi0y)
+  const q10 = permute(hx1 + Pi0y)
+  const q01 = permute(hx0 + Pi1y)
+  const q11 = permute(hx1 + Pi1y)
 
-  const ix = [Pi0[0], Pi1[0], Pi0[0], Pi1[0]]
-  const iy = [Pi0[1], Pi0[1], Pi1[1], Pi1[1]]
-  const iz0 = [Pi0[2], Pi0[2], Pi0[2], Pi0[2]]
-  const iz1 = [Pi1[2], Pi1[2], Pi1[2], Pi1[2]]
+  const n000 = gradDot(permute(q00 + Pi0z), Pf0x, Pf0y, Pf0z)
+  const n100 = gradDot(permute(q10 + Pi0z), Pf1x, Pf0y, Pf0z)
+  const n010 = gradDot(permute(q01 + Pi0z), Pf0x, Pf1y, Pf0z)
+  const n110 = gradDot(permute(q11 + Pi0z), Pf1x, Pf1y, Pf0z)
+  const n001 = gradDot(permute(q00 + Pi1z), Pf0x, Pf0y, Pf1z)
+  const n101 = gradDot(permute(q10 + Pi1z), Pf1x, Pf0y, Pf1z)
+  const n011 = gradDot(permute(q01 + Pi1z), Pf0x, Pf1y, Pf1z)
+  const n111 = gradDot(permute(q11 + Pi1z), Pf1x, Pf1y, Pf1z)
 
-  const permuteVec = (arr: number[]) => arr.map(permute)
-
-  const ixy = permuteVec(permuteVec(ix).map((v, i) => v + iy[i]))
-  const ixy0 = permuteVec(ixy.map((v, i) => v + iz0[i]))
-  const ixy1 = permuteVec(ixy.map((v, i) => v + iz1[i]))
-
-  let gx0 = ixy0.map(v => v / 7.0)
-  let gy0 = gx0.map(v => fract(Math.floor(v) / 7.0) - 0.5)
-  gx0 = gx0.map(v => fract(v))
-  let gz0 = gx0.map((v, i) => 0.5 - Math.abs(v) - Math.abs(gy0[i]))
-  const sz0 = gz0.map(v => step(v, 0.0))
-  gx0 = gx0.map((v, i) => v - sz0[i] * (step(0.0, v) - 0.5))
-  gy0 = gy0.map((v, i) => v - sz0[i] * (step(0.0, v) - 0.5))
-
-  let gx1 = ixy1.map(v => v / 7.0)
-  let gy1 = gx1.map(v => fract(Math.floor(v) / 7.0) - 0.5)
-  gx1 = gx1.map(v => fract(v))
-  let gz1 = gx1.map((v, i) => 0.5 - Math.abs(v) - Math.abs(gy1[i]))
-  const sz1 = gz1.map(v => step(v, 0.0))
-  gx1 = gx1.map((v, i) => v - sz1[i] * (step(0.0, v) - 0.5))
-  gy1 = gy1.map((v, i) => v - sz1[i] * (step(0.0, v) - 0.5))
-
-  const g000: Vec3 = [gx0[0], gy0[0], gz0[0]]
-  const g100: Vec3 = [gx0[1], gy0[1], gz0[1]]
-  const g010: Vec3 = [gx0[2], gy0[2], gz0[2]]
-  const g110: Vec3 = [gx0[3], gy0[3], gz0[3]]
-  const g001: Vec3 = [gx1[0], gy1[0], gz1[0]]
-  const g101: Vec3 = [gx1[1], gy1[1], gz1[1]]
-  const g011: Vec3 = [gx1[2], gy1[2], gz1[2]]
-  const g111: Vec3 = [gx1[3], gy1[3], gz1[3]]
-
-  const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-
-  const norm0 = [g000, g010, g100, g110].map(g => taylorInvSqrt(dot3(g, g)))
-  const norm1 = [g001, g011, g101, g111].map(g => taylorInvSqrt(dot3(g, g)))
-
-  ;[g000, g010, g100, g110].forEach((g, i) => {
-    g[0] *= norm0[i]; g[1] *= norm0[i]; g[2] *= norm0[i]
-  })
-  ;[g001, g011, g101, g111].forEach((g, i) => {
-    g[0] *= norm1[i]; g[1] *= norm1[i]; g[2] *= norm1[i]
-  })
-
-  const Pf0x = Pf0[0], Pf0y = Pf0[1], Pf0z = Pf0[2]
-  const Pf1x = Pf1[0], Pf1y = Pf1[1], Pf1z = Pf1[2]
-
-  const n000 = dot3(g000, [Pf0x, Pf0y, Pf0z])
-  const n100 = dot3(g100, [Pf1x, Pf0y, Pf0z])
-  const n010 = dot3(g010, [Pf0x, Pf1y, Pf0z])
-  const n110 = dot3(g110, [Pf1x, Pf1y, Pf0z])
-  const n001 = dot3(g001, [Pf0x, Pf0y, Pf1z])
-  const n101 = dot3(g101, [Pf1x, Pf0y, Pf1z])
-  const n011 = dot3(g011, [Pf0x, Pf1y, Pf1z])
-  const n111 = dot3(g111, [Pf1x, Pf1y, Pf1z])
-
-  const fade_xyz: Vec3 = [fade(Pf0x), fade(Pf0y), fade(Pf0z)]
-  const mix = (a: number, b: number, t: number) => a + (b - a) * t
-  const n_z0 = [mix(n000, n001, fade_xyz[2]), mix(n010, n011, fade_xyz[2])]
-  const n_z1 = [mix(n100, n101, fade_xyz[2]), mix(n110, n111, fade_xyz[2])]
-  const n_yz0 = mix(n_z0[0], n_z0[1], fade_xyz[1])
-  const n_yz1 = mix(n_z1[0], n_z1[1], fade_xyz[1])
-  const n_xyz = mix(n_yz0, n_yz1, fade_xyz[0])
-
-  return 2.2 * n_xyz
+  const fx = fade(Pf0x)
+  const fy = fade(Pf0y)
+  const fz = fade(Pf0z)
+  const nz00 = n000 + (n001 - n000) * fz
+  const nz10 = n010 + (n011 - n010) * fz
+  const nz01 = n100 + (n101 - n100) * fz
+  const nz11 = n110 + (n111 - n110) * fz
+  const nyz0 = nz00 + (nz10 - nz00) * fy
+  const nyz1 = nz01 + (nz11 - nz01) * fy
+  return 2.2 * (nyz0 + (nyz1 - nyz0) * fx)
 }
 
 export type HeightParams = {
@@ -108,42 +91,134 @@ function seedOffset(seed: number, salt: number): number {
   return ((h >>> 0) / 4294967296) * 257.0
 }
 
-function layeredHeight01(fieldX: number, fieldZ: number, frequency: number, config: MorphMeshTerrainHeightConfig): number {
-  const baseFrequency = Math.max(0.000001, Math.abs(frequency))
-  const baseX = fieldX * baseFrequency
-  const baseZ = -fieldZ * baseFrequency
-  const seed = Math.floor(config.seed) || 1
-  const ox = seedOffset(seed, 0x68bc21eb)
-  const oz = seedOffset(seed, 0x02e5be93)
+/**
+ * Подготовленный CPU-сэмплер высоты: все неизменные коэффициенты
+ * (нормализация frequency, seed-смещения, масштабы/веса слоёв, blend)
+ * вычисляются один раз в configure(), а sample() не делает ни одной аллокации.
+ *
+ * Layered-слой пропускается только когда его вклад доказуемо ниже точности:
+ * |ошибка| <= blend * |layered - legacy| * |amplitude| <= blend * 4 * |amplitude|,
+ * порог 1e-9 на два порядка жёстче acceptance 1e-8 и на порядок ниже ULP Float32.
+ * При blend = 0 пропуск точный: legacy + (layered - legacy) * 0 === legacy.
+ * Поднятие blend в конфиге автоматически возвращает layered-путь.
+ */
+export class StaticHeightSampler {
+  private _amplitude = 0
+  private _frequency = 0
+  private _layeredActive = false
+  private _blend = 0
+  private _baseFrequency = 0.000001
+  private _ox = 0
+  private _oz = 0
+  private _ox037 = 0
+  private _oz041 = 0
+  private _ox023 = 0
+  private _oz029 = 0
+  private _warpScale = 0
+  private _warpStrength = 0
+  private _macroScale = 0
+  private _macroStrength = 0
+  private _hillsScale = 0
+  private _hillsStrength = 0
+  private _ridgeScale = 0
+  private _ridgeStrength = 0
+  private _detailScale = 0
+  private _detailStrength = 0
+  private _weight = 1
 
-  const warpX = perlin3d([
-    baseX * config.warp_scale + ox,
-    0.0,
-    baseZ * config.warp_scale + oz,
-  ]) * config.warp_strength
-  const warpZ = perlin3d([
-    baseX * config.warp_scale + oz + 41.7,
-    0.0,
-    baseZ * config.warp_scale - ox - 17.3,
-  ]) * config.warp_strength
-  const x = baseX + warpX
-  const z = baseZ + warpZ
+  configure(
+    amplitude: number,
+    frequency: number,
+    terrain: MorphMeshTerrainHeightConfig | null = null,
+  ): this {
+    this._amplitude = amplitude
+    this._frequency = frequency
+    if (!terrain?.enabled) {
+      this._layeredActive = false
+      return this
+    }
+    const blend = Math.max(0, Math.min(1, Number(terrain.blend) || 0))
+    this._blend = blend
+    if (blend * 4 * Math.abs(amplitude) < 1e-9) {
+      this._layeredActive = false
+      return this
+    }
+    this._layeredActive = true
+    this._baseFrequency = Math.max(0.000001, Math.abs(frequency))
+    const seed = Math.floor(terrain.seed) || 1
+    const ox = seedOffset(seed, 0x68bc21eb)
+    const oz = seedOffset(seed, 0x02e5be93)
+    this._ox = ox
+    this._oz = oz
+    this._ox037 = ox * 0.37
+    this._oz041 = oz * 0.41
+    this._ox023 = ox * 0.23
+    this._oz029 = oz * 0.29
+    this._warpScale = terrain.warp_scale
+    this._warpStrength = terrain.warp_strength
+    this._macroScale = terrain.macro_scale
+    this._macroStrength = terrain.macro_strength
+    this._hillsScale = terrain.hills_scale
+    this._hillsStrength = terrain.hills_strength
+    this._ridgeScale = terrain.ridge_scale
+    this._ridgeStrength = terrain.ridge_strength
+    this._detailScale = terrain.detail_scale
+    this._detailStrength = terrain.detail_strength
+    this._weight = Math.max(0.000001,
+      terrain.macro_strength + terrain.hills_strength + terrain.ridge_strength + terrain.detail_strength)
+    return this
+  }
 
-  const macro = perlin3d([x * config.macro_scale + ox, 0.0, z * config.macro_scale + oz])
-  const hills = perlin3d([x * config.hills_scale - oz, 0.0, z * config.hills_scale + ox])
-  const ridgeNoise = perlin3d([x * config.ridge_scale + ox * 0.37, 0.0, z * config.ridge_scale - oz * 0.41])
-  const ridge = (1.0 - Math.min(1, Math.abs(ridgeNoise))) * 2.0 - 1.0
-  const detail = perlin3d([x * config.detail_scale - ox * 0.23, 0.0, z * config.detail_scale + oz * 0.29])
-  const weight = Math.max(0.000001,
-    config.macro_strength + config.hills_strength + config.ridge_strength + config.detail_strength)
+  sample(fieldX: number, fieldZ: number): number {
+    const amplitude = this._amplitude
+    if (amplitude === 0) return 0.0
+    const legacy = perlin3d(fieldX * this._frequency, 0.0, (-fieldZ) * this._frequency)
+    if (!this._layeredActive) return legacy * amplitude
 
-  return Math.max(-1, Math.min(1, (
-    macro * config.macro_strength
-    + hills * config.hills_strength
-    + ridge * config.ridge_strength
-    + detail * config.detail_strength
-  ) / weight))
+    const baseX = fieldX * this._baseFrequency
+    const baseZ = -fieldZ * this._baseFrequency
+    const warpX = perlin3d(
+      baseX * this._warpScale + this._ox,
+      0.0,
+      baseZ * this._warpScale + this._oz,
+    ) * this._warpStrength
+    const warpZ = perlin3d(
+      baseX * this._warpScale + this._oz + 41.7,
+      0.0,
+      baseZ * this._warpScale - this._ox - 17.3,
+    ) * this._warpStrength
+    const x = baseX + warpX
+    const z = baseZ + warpZ
+
+    const macro = perlin3d(x * this._macroScale + this._ox, 0.0, z * this._macroScale + this._oz)
+    const hills = perlin3d(x * this._hillsScale - this._oz, 0.0, z * this._hillsScale + this._ox)
+    const ridgeNoise = perlin3d(x * this._ridgeScale + this._ox037, 0.0, z * this._ridgeScale - this._oz041)
+    const ridge = (1.0 - Math.min(1, Math.abs(ridgeNoise))) * 2.0 - 1.0
+    const detail = perlin3d(x * this._detailScale - this._ox023, 0.0, z * this._detailScale + this._oz029)
+    const layered = Math.max(-1, Math.min(1, (
+      macro * this._macroStrength
+      + hills * this._hillsStrength
+      + ridge * this._ridgeStrength
+      + detail * this._detailStrength
+    ) / this._weight))
+
+    return (legacy + (layered - legacy) * this._blend) * amplitude
+  }
 }
+
+/**
+ * Фабрика для chunk-генератора: один configure на чанк,
+ * дальше только sample() без аллокаций.
+ */
+export function prepareHeightSampler(
+  amplitude: number,
+  frequency: number,
+  terrain: MorphMeshTerrainHeightConfig | null = null,
+): StaticHeightSampler {
+  return new StaticHeightSampler().configure(amplitude, frequency, terrain)
+}
+
+const sharedStaticSampler = new StaticHeightSampler()
 
 // Статическая версия высоты без временных и scroll-смещений.
 // Нужна для chunk-генератора, который хранит мир в координатах поля.
@@ -154,12 +229,7 @@ export function heightValueStatic(
   frequency: number,
   terrain: MorphMeshTerrainHeightConfig | null = null,
 ): number {
-  const legacy = perlin3d([fieldX * frequency, 0.0, (-fieldZ) * frequency])
-  if (!terrain?.enabled) return legacy * amplitude
-
-  const layered = layeredHeight01(fieldX, fieldZ, frequency, terrain)
-  const blend = Math.max(0, Math.min(1, Number(terrain.blend) || 0))
-  return (legacy + (layered - legacy) * blend) * amplitude
+  return sharedStaticSampler.configure(amplitude, frequency, terrain).sample(fieldX, fieldZ)
 }
 
 /**

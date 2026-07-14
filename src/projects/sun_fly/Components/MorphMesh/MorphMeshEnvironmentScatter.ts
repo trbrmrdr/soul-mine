@@ -14,6 +14,13 @@ const COVER_ASSET_ROOT = "assets/sun_fly/environment/seedthree/ground-cover";
 const UP = new THREE.Vector3(0, 1, 0);
 
 export type MorphScatterBand = "near" | "mid" | "preload";
+export type MorphScatterWindRuntime = {
+    enabled: boolean;
+    directionToDeg: number;
+    speed: number;
+    strength: number;
+    waveScale: number;
+};
 export type MorphScatterDebugChunk = {
     key: string;
     chunkX: number;
@@ -123,6 +130,8 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     private _desiredKey = "";
     private _debugGeometryKey = "";
     private _lastElapsed = -1;
+    private _windPhase = 0;
+    private _windPhaseInitialized = false;
 
     constructor() {
         super();
@@ -134,7 +143,13 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         this.visible = false;
     }
 
-    update(elapsed: number, worldField: WorldField, environment: MorphMeshEnvironmentConfig, morphEnabled: boolean) {
+    update(
+        elapsed: number,
+        worldField: WorldField,
+        environment: MorphMeshEnvironmentConfig,
+        morphEnabled: boolean,
+        worldWind: MorphScatterWindRuntime | null = null,
+    ) {
         const config = environment.scatter;
         const enabled = morphEnabled && environment.enabled && config.enabled;
         const traceEnabled = config.debug_enabled === true;
@@ -188,7 +203,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         const dt = this._lastElapsed < 0 ? 1 / 60 : Math.min(0.1, Math.max(0, elapsed - this._lastElapsed));
         this._lastElapsed = elapsed;
         this._updateTransitions(dt, worldField, environment);
-        this._updateWind(elapsed, environment);
+        this._updateWind(elapsed, dt, environment, worldWind);
         this._syncRuntime();
         const debugFadeKey = config.debug_enabled
             ? Array.from(this._records.values()).map(record => `${record.id}:${Math.round(record.fade * 10)}`).join("|")
@@ -197,7 +212,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         if (debugGeometryKey !== this._debugGeometryKey) {
             this._desiredKey = desiredKey;
             this._debugGeometryKey = debugGeometryKey;
-            this._syncDebugGeometry(worldField, environment);
+            this._syncDebugGeometry(environment);
         }
     }
 
@@ -256,6 +271,20 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             desired.set(id, { chunk, band });
         });
         return desired;
+    }
+
+    private _syncTraceChunks(desired: Map<string, { chunk: WorldFieldChunk; band: MorphScatterBand }>) {
+        this._traceChunks = Array.from(desired.entries()).map(([key, { chunk, band }]) => ({
+            key,
+            chunkX: chunk.chunkX,
+            chunkZ: chunk.chunkZ,
+            centerX: chunk.centerX,
+            centerZ: chunk.centerZ,
+            size: chunk.size,
+            band,
+            fade: band === "preload" ? 0 : 1,
+            instances: 0,
+        }));
     }
 
     private _syncChunkRecords(
@@ -447,9 +476,9 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             });
             shader.vertexShader = shader.vertexShader
                 .replace("#include <common>", `#include <common>\nuniform float uScatterTime; uniform vec2 uScatterWindDirection; uniform float uScatterWindStrength; uniform float uScatterWindSpeed; uniform float uScatterWindScale; uniform float uScatterFade;`)
-                .replace("#include <begin_vertex>", `#include <begin_vertex>\nfloat scatterStableRank = fract(sin(dot(instanceMatrix[3].xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453);\nfloat scatterScaleFade = smoothstep(scatterStableRank - 0.08, scatterStableRank + 0.08, uScatterFade);\ntransformed *= scatterScaleFade;\n${windEnabled ? `float scatterPhase = uScatterTime * (0.7 + uScatterWindSpeed * 1.8) + (instanceMatrix[3].x + instanceMatrix[3].z) * 0.13 * uScatterWindScale; transformed.xz += uScatterWindDirection * sin(scatterPhase) * uScatterWindStrength * position.y * 0.32;` : ""}`);
+                .replace("#include <begin_vertex>", `#include <begin_vertex>\nfloat scatterStableRank = fract(sin(dot(instanceMatrix[3].xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453);\nfloat scatterScaleFade = smoothstep(scatterStableRank - 0.08, scatterStableRank + 0.08, uScatterFade);\ntransformed *= scatterScaleFade;\n${windEnabled ? `float scatterPhase = uScatterTime + (instanceMatrix[3].x + instanceMatrix[3].z) * 0.13 * uScatterWindScale; transformed.xz += uScatterWindDirection * sin(scatterPhase) * uScatterWindStrength * position.y * 0.32;` : ""}`);
         };
-        material.customProgramCacheKey = () => `morph-scatter-pool-v3:${windEnabled ? "wind" : "solid"}`;
+        material.customProgramCacheKey = () => `morph-scatter-pool-v4:${windEnabled ? "wind" : "solid"}`;
     }
 
     private _loadTexture(url: string, srgb = false) {
@@ -492,17 +521,40 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         return smoothstep01((outerRadius - distance) / Math.max(0.001, outerRadius - innerRadius));
     }
 
-    private _updateWind(elapsed: number, environment: MorphMeshEnvironmentConfig) {
-        const wind = environment.wind;
-        const angle = THREE.MathUtils.degToRad(wind.direction);
+    private _updateWind(
+        elapsed: number,
+        delta: number,
+        environment: MorphMeshEnvironmentConfig,
+        worldWind: MorphScatterWindRuntime | null,
+    ) {
+        const local = environment.wind;
+        const wind = worldWind ?? {
+            enabled: local.enabled,
+            directionToDeg: local.direction,
+            speed: local.speed,
+            strength: local.strength,
+            waveScale: local.wave_scale,
+        };
+        const angle = THREE.MathUtils.degToRad(wind.directionToDeg);
+        if (worldWind) {
+            if (!this._windPhaseInitialized) {
+                this._windPhase = elapsed * (0.7 + wind.speed * 1.8);
+                this._windPhaseInitialized = true;
+            } else {
+                this._windPhase += delta * (0.7 + wind.speed * 1.8);
+            }
+        } else {
+            this._windPhase = elapsed * (0.7 + wind.speed * 1.8);
+            this._windPhaseInitialized = false;
+        }
         this._materials.forEach(material => {
             const uniforms = material.userData.scatterUniforms;
             if (!uniforms) return;
-            uniforms.time.value = elapsed;
+            uniforms.time.value = this._windPhase;
             uniforms.direction.value.set(Math.cos(angle), Math.sin(angle));
             uniforms.strength.value = wind.enabled ? wind.strength : 0;
             uniforms.speed.value = wind.speed;
-            uniforms.scale.value = wind.wave_scale;
+            uniforms.scale.value = wind.waveScale;
         });
     }
 
@@ -517,23 +569,14 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         this.runtime.transitions = records.filter(r => r.fade > 0.001 && r.fade < 0.999).length;
     }
 
-    private _syncDebugGeometry(worldField: WorldField, environment: MorphMeshEnvironmentConfig) {
+    private _syncDebugGeometry(environment: MorphMeshEnvironmentConfig) {
         if (!environment.scatter.debug_enabled) return;
-        const positions: number[] = [];
-        const colors: number[] = [];
         const points: number[] = [];
         const pointColors: number[] = [];
         const bandColor = (band: MorphScatterBand) => band === "near" ? new THREE.Color(0x48ff7a) : band === "mid" ? new THREE.Color(0xffcf4a) : new THREE.Color(0x9a72ff);
         this._records.forEach(record => {
             if (!record.retained) return;
-            const half = record.size * 0.5;
-            const y = worldField.sampleHeightField(record.centerX, record.centerZ) + 0.025 / Math.max(0.001, environment.scale.meters_per_unit);
-            const corners = [[record.centerX - half, y, record.centerZ - half], [record.centerX + half, y, record.centerZ - half], [record.centerX + half, y, record.centerZ + half], [record.centerX - half, y, record.centerZ + half]];
             const color = bandColor(record.band);
-            for (let i = 0; i < 4; i++) {
-                positions.push(...corners[i], ...corners[(i + 1) % 4]);
-                colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
-            }
             const brightness = 0.2 + record.fade * 0.8;
             for (let index = 0; index < record.debugPoints.length; index += 3) {
                 points.push(
@@ -544,48 +587,56 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
                 pointColors.push(color.r * brightness, color.g * brightness, color.b * brightness);
             }
         });
-        this._debugLines.geometry.dispose();
-        this._debugLines.geometry = new THREE.BufferGeometry();
-        this._debugLines.geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-        this._debugLines.geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-        this._debugPoints.geometry.dispose();
-        this._debugPoints.geometry = new THREE.BufferGeometry();
-        this._debugPoints.geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
-        this._debugPoints.geometry.setAttribute("color", new THREE.Float32BufferAttribute(pointColors, 3));
+        this._replaceDebugPointGeometry(points, pointColors);
     }
 
     private _syncTraceDebugGeometry(worldField: WorldField, environment: MorphMeshEnvironmentConfig) {
-        const positions: number[] = [];
-        const colors: number[] = [];
+        this._syncPlannedChunkTrace(worldField, environment);
+        const key = `trace:${environment.scatter.debug_height_offset}:${this._traceChunks
+            .map((chunk) => `${chunk.key}:${chunk.band}`)
+            .sort()
+            .join("|")}`;
+        if (key === this._debugGeometryKey) return;
+        this._debugGeometryKey = key;
         const points: number[] = [];
         const pointColors: number[] = [];
         this._traceChunks.forEach((chunk) => {
-            const half = chunk.size * 0.5;
             const y = worldField.sampleHeightField(chunk.centerX, chunk.centerZ)
-                + 0.025 / Math.max(0.001, environment.scale.meters_per_unit);
-            const corners = [
-                [chunk.centerX - half, y, chunk.centerZ - half],
-                [chunk.centerX + half, y, chunk.centerZ - half],
-                [chunk.centerX + half, y, chunk.centerZ + half],
-                [chunk.centerX - half, y, chunk.centerZ + half],
-            ];
+                + 0.025 / Math.max(0.001, environment.scale.meters_per_unit)
+                + environment.scatter.debug_height_offset;
             const color = chunk.band === "near" ? new THREE.Color(0x48ff7a)
                 : chunk.band === "mid" ? new THREE.Color(0xffcf4a) : new THREE.Color(0x9a72ff);
-            for (let index = 0; index < 4; index++) {
-                positions.push(...corners[index], ...corners[(index + 1) % 4]);
-                colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
-            }
             points.push(chunk.centerX, y + 0.02, chunk.centerZ);
             pointColors.push(color.r, color.g, color.b);
         });
-        this._replaceDebugGeometry(positions, colors, points, pointColors);
+        this._replaceDebugPointGeometry(points, pointColors);
     }
 
-    private _replaceDebugGeometry(positions: number[], colors: number[], points: number[], pointColors: number[]) {
-        this._debugLines.geometry.dispose();
-        this._debugLines.geometry = new THREE.BufferGeometry();
-        this._debugLines.geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-        this._debugLines.geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    private _syncPlannedChunkTrace(worldField: WorldField, environment: MorphMeshEnvironmentConfig) {
+        if (!environment.scatter.debug_enabled) {
+            this._chunkTrace.hide();
+            return;
+        }
+        const cells: ChunkLayerTraceCell[] = this._traceChunks.map((chunk) => ({
+            key: chunk.key,
+            centerX: chunk.centerX,
+            centerZ: chunk.centerZ,
+            size: chunk.size,
+            color: chunk.band === "near" ? 0x48ff7a : chunk.band === "mid" ? 0xffcf4a : 0x9a72ff,
+        }));
+        const stateKey = this._traceChunks
+            .map((chunk) => `${chunk.key}:${chunk.band}`)
+            .sort()
+            .join("|");
+        this._chunkTrace.updateCells(true, cells, {
+            stateKey,
+            yOffset: 0.025 / Math.max(0.001, environment.scale.meters_per_unit)
+                + environment.scatter.debug_height_offset,
+            sampleHeight: (x, z) => worldField.sampleHeightField(x, z),
+        });
+    }
+
+    private _replaceDebugPointGeometry(points: number[], pointColors: number[]) {
         this._debugPoints.geometry.dispose();
         this._debugPoints.geometry = new THREE.BufferGeometry();
         this._debugPoints.geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
@@ -593,7 +644,8 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     }
 
     private _resetDebugGeometry() {
-        this._replaceDebugGeometry([], [], [], []);
+        this._chunkTrace.hide();
+        this._replaceDebugPointGeometry([], []);
         this._debugGeometryKey = "off";
     }
 

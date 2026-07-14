@@ -3,19 +3,21 @@
 ## Владелец и переключение
 
 - `HeroSpiritConfig.mode` — единственный владелец solver-пути: `legacy` или `surface_dissolve`.
-- `activation.mode` отдельно владеет только огибающей рождения: `flight` сохраняет прежний бинарный gate, `flight_speed` добавляет порог скорости и плавное нарастание/спад. Он не выбирает solver и не меняет сохранённые параметры Trail.
+- `activation.mode` отдельно владеет только огибающей рождения: `flight` сохраняет прежний бинарный gate, `flight_smooth` добавляет wall-time плавность без зависимости от скорости, `flight_speed` дополнительно подмешивает скорость. Он не выбирает solver и не меняет сохранённые параметры Trail.
 - `motion_sync.mode` отдельно владеет пространством уже выпущенного Surface Trail: `stylized` сохраняет прежний художественный поток, `world_locked` использует точный frame delta `WorldField`. Legacy Trail не переводится в новый solver этим переключателем.
 - `surface_flow.enabled` остаётся только сериализованным зеркалом для миграции старого `hero_spirit_config_v5`; GUI и Quick Control не меняют его напрямую.
 - Старый config без `mode` открывается как `surface_dissolve`, только если прежний `surface_flow.enabled` был включён; иначе остаётся `legacy`.
 - В Tweakpane корневой `mode` расположен сразу после `enabled`. Неактивная режимная Folder одновременно `hidden` и `disabled`; её сохранённые числа не стираются.
-- Quick Control использует тот же `HeroSpirit.applyQuickPatch(...)`: отдельные сегменты включают solver, `Flight / Speed` и `Stylized / World`, а все строки ведут к каноническим целям Tweakpane. Speed-only параметры скрыты в Quick Control и Tweakpane, пока выбран совместимый бинарный `Flight`.
+- Quick Control использует тот же `HeroSpirit.applyQuickPatch(...)`: отдельные сегменты включают solver, `Flight / Smooth / Speed` и `Stylized / World`, а все строки ведут к каноническим целям Tweakpane. Timing-параметры скрыты только в совместимом бинарном `Flight`, а speed-only параметры показываются только в `Speed`.
 
 ## Активация и выпуск
 
 - `flight` — совместимый режим для прежних JSON: во время полёта разрешены новые рождения, вне полёта они запрещены. Уже родившиеся частицы продолжают симуляцию до конца lifetime.
-- `flight_speed` вычисляет `speed_k` по интервалу `speed_range`, затем применяет `start_delay`, wall-time `rise_time`/`fall_time` и одну MotionCurve. Доступные источники — собственная XYZ-скорость птицы, полная XYZ-скорость и относительная скорость воздуха.
+- `flight_smooth` держит target равным единице от взлёта до посадки и применяет `start_delay`, wall-time `rise_time`/`fall_time` и одну MotionCurve без speed-density связи.
+- `flight_speed` вычисляет `speed_k` по интервалу `speed_range`, а `speed_mix` смешивает его с постоянным Flight baseline: `target = mix(1, speed_k, speed_mix)`. Поэтому `0%` не даёт плотности исчезнуть при замедлении в воздухе, а `100%` сохраняет прежний чистый speed gate. Доступные источники — собственная XYZ-скорость птицы, полная XYZ-скорость и относительная скорость воздуха.
 - Огибающая передаётся в GPU как непрерывный `emit = 0..1`. Стабильный rank из seed определяет, какая доля texel рождается; уменьшение `emit` не убивает уже живые частицы и не создаёт мерцающую случайную маску.
 - Первый кадр взлёта не обязан содержать весь pool: задержка и rise envelope применяются до первого разрешённого рождения. При посадке новые рождения прекращаются сразу через flight gate, а материал и видимая оболочка могут мягко завершить fall envelope.
+- `finish_mode = natural_tail` не меняет GPU-life: после посадки хвост доживает собственный lifetime. `at_landing` начинает общую visibility-envelope по подтверждённому `timeToLanding`, гарантирует нулевую видимость на `landed` и один раз очищает невидимый pool, чтобы он не проявился при быстром повторном взлёте.
 - Время удержания simulation после последнего рождения считается в wall time как `lifetime.max / simulator.speed + запас`. При почти нулевой скорости симуляция освобождается безопасно, чтобы старый FBO не оставался навсегда.
 
 ## Синхронизация движения
@@ -25,6 +27,7 @@
 - Periodic world shift разворачивается по `world_period`; при первом кадре, телепорте, reset и смене motion mode история очищается, поэтому частицы не перескакивают через период.
 - До отделения используется относительный воздух `ambient wind - hero velocity relative to WorldField`; после отделения drag стремится к ambient wind. `release_inherit` задаёт только мягкий начальный импульс при переходе, а не постоянное следование птице.
 - `external_mix = 0..1` масштабирует только внешний MorphMesh wind и будущие внешние воздушные поля. Точный перенос `WorldField` не входит в этот процент: иначе при 0% ветра world-locked частицы снова ехали бы вместе с камерой.
+- `movement_mix = 0..1` независимо масштабирует только hero-derived backflow в Surface и Legacy. Он не ослабляет внешний ветер, перенос `WorldField` и явный импульс `release_inherit`.
 - Детальный `surface_flow.wind_influence` остаётся художественным коэффициентом Spirit. Итоговый внешний ветер равен общему MorphMesh wind × `external_mix` × локальный Spirit influence.
 - Bezier history в `world_locked` переносит все сохранённые точки тем же точным frame delta и не получает старые дополнительные offsets от воздушной скорости.
 
@@ -58,18 +61,21 @@
 - Исключение умеренного режима действует только на color output базового `RenderPass`: mesh остаётся доступен shadow pass, а `colorWrite` восстанавливается до Hero camera preview. Изолированный цветовой proxy переиспользует готовую shadow map Environment Sun без второго shadow render, поэтому `shadowDarkness` не меняется между режимами.
 - Для умеренного режима показываются только `composite_scale`, `depth_dilate`, `occlusion_strength` и `depth_bias`. Неактивные поля одновременно `hidden` и `disabled`; локальный reset возвращает `off` и эталонные значения.
 - Умеренный путь включается только при WebGL2, `CloudField.screen_clouds_enabled`, `source_world` и живых Spirit-частицах. В reference, XR, WebGL1, при выключенных облаках или отсутствующих частицах main Trail автоматически возвращается в обычный render без исчезновения.
+- `depth_hash` и `depth_composite` являются сохранённым выбором пользователя, но фактически активируются только при доступном world-cloud pass. В `CLD Sky`, `CLD Off`, reference и отключённом Cloud screen оба режима временно переходят в `off`, не стирая сохранённый выбор и не оставляя depth-writing shell без потребителя.
 - Spirit RT и второй cloud attachment создаются лениво. При `off`, `depth_hash`, выключении CloudField, затухании пула, release/dispose или смене режима они сразу освобождаются. Общая симуляция и particle geometry остаются единственными.
 - Runtime monitors в Folder `Облака / глубина` показывают фактически активный путь, оба размера RT и приблизительную сумму дополнительной GPU-памяти. `depth_dilate = 2` требует 25 depth samples на cloud-пиксель; применять только если radius 1 не закрывает субпиксельные щели.
+- Composer и Spirit composite используют 24-bit depth. При уменьшенном `composite_scale` Point proxy масштабирует `gl_PointSize` вместе с RT, чтобы цвет и depth сохраняли одинаковый footprint.
+- При процедурной замене дальнего фона Cloud Sky сохраняет уже смешанный с base color вклад прозрачного Spirit как foreground delta. Это не добавляет draw call или RT и не меняет volumetric depth-composite.
 
 ## Производительность и ограничения
 
 - CPU-цена Surface Dissolve линейна по `coverage_samples`: три animated vertex reads на anchor и upload трёх динамических RGBA32F atlas textures; color atlas обновляется только при rebuild.
 - Когда птица не испускает частицы и прежний пул уже погас, surface atlas не обновляется. В Legacy Point material синхронизируется без skinned sampler.
 - GPU simulation pool задаётся `simulator.amount` и не увеличивается из-за количества anchors. Shell добавляет один draw выбранной формы частиц, но не новый simulation pass.
-- `depth_hash` не выделяет текстур и использует уже существующий shell draw в Surface Dissolve; в Legacy включает этот один дополнительный draw. `depth_composite` добавляет color+Depth16 Spirit RT и один RGBA8 attachment к существующему cloud march, но не запускает второй raymarch. Для сохранения cast shadow исходный Trail остаётся в base pass с `colorWrite = false`, поэтому GPU всё ещё выполняет этот masked particle draw перед отдельными color+depth proxy draws; на максимальном simulation pool это главный компромисс умеренного режима.
+- `depth_hash` не выделяет текстур и использует уже существующий shell draw в Surface Dissolve; в Legacy включает этот один дополнительный draw. `depth_composite` добавляет color+Depth24 Spirit RT и один RGBA8 attachment к существующему cloud march, но не запускает второй raymarch. Для сохранения cast shadow исходный Trail остаётся в base pass с `colorWrite = false`, поэтому GPU всё ещё выполняет этот masked particle draw перед отдельными color+depth proxy draws; на максимальном simulation pool это главный компромисс умеренного режима.
 - Pairwise particle collision намеренно отсутствует. Пересечение птицы ограничивается tangent motion, outward velocity clamp, clearance и коротким anchor-plane guard.
 - `frustumCulled = false` обязателен для particle meshes: FBO-позиции не представлены статическим geometry bounding volume.
-- Новая огибающая активации считается на CPU один раз за кадр и не добавляет render pass. `world_locked` добавляет несколько uniform и одну операцию переноса в существующие simulation passes; новых FBO, draw call или чтения GPU→CPU нет.
+- Новая огибающая активации и посадочная visibility считаются на CPU один раз за кадр и не добавляют render pass. Один и тот же коэффициент управляет цветом и стабильным particle-seed coverage в shadow/depth-composite/motion passes, поэтому исчезающий хвост не оставляет полной тени или motion ghost. `speed_mix`, `movement_mix` и `world_locked` используют uniform существующих simulation/material passes; новых FBO, draw call или чтения GPU→CPU нет.
 
 ## Проверка изменений
 
@@ -80,5 +86,6 @@
 5. Проверить `unchanged` и `spirit_dither`, затем отключение Spirit: material должен восстановиться, тяжёлые FBO/meshes — освободиться.
 6. В `Облака / глубина` последовательно проверить `off`, `depth_hash`, `depth_composite`: видны только параметры выбранного режима, а monitors меняются с `0 MiB` на фактические размеры и обратно.
 7. Для `depth_composite` включить world clouds и проверить частицу над, под и внутри слоя. Затем выключить clouds и выбрать reference: Trail обязан остаться в обычной сцене, MRT — освободиться, WebGL console — не содержать shader/framebuffer errors.
-8. Сравнить `Activation: Flight` и `Flight + Speed`: при первом кадре взлёта pool не должен появляться целиком, между порогами плотность должна расти непрерывно, после посадки новые частицы не рождаются, а хвост спокойно доживает.
-9. Сравнить `Motion Sync: Stylized` и `World locked` на прямом полёте, наборе высоты и снижении. Во втором режиме оторвавшийся Trail остаётся в мире, `External mix = 0%` убирает ветер, но не ломает world-lock; `100%` возвращает полный внешний wind.
+8. Сравнить `Activation: Flight / Smooth / Speed`: Flight остаётся бинарным, Smooth читает только timing, Speed при `speed_mix = 0%` совпадает с плавным baseline, а при `100%` непрерывно меняет долю рождений от `speed_range`.
+9. Для `Natural tail` проверить спокойное доживание lifetime. Для `Finish at landing` проверить плавное исчезновение к контакту и быстрый повторный взлёт без возвращения старого хвоста.
+10. Сравнить `Motion Sync: Stylized` и `World locked` на прямом полёте, наборе высоты и снижении. `Movement mix = 0%` убирает hero-backflow, `External mix = 0%` убирает внешний ветер, но оба значения не ломают world-lock; `100%` независимо возвращает соответствующее влияние.

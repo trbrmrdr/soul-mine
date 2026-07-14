@@ -93,11 +93,22 @@ export const HERO_MOTION_CAMERA_CONTROL_INFO: ConfigDescriptionItem[] = [
 export const HERO_MOTION_FLIGHT_CYCLE_INFO: ConfigDescriptionItem[] = [
     {
         name: "thresholds",
-        desc: "idle_speed и land_h задают общий цикл Bird: когда полёт считается начатым, когда можно перейти в посадку и где заканчивается takeoff/land.",
+        desc: "State thresholds отдельно задаёт, когда полёт считается начатым и когда разрешена посадка. Эти пороги больше не определяют высоту ground jump.",
     },
     {
         name: "Start / Air support",
-        desc: "Start создаёт стартовый прыжок/подлёт, Air support удерживает уже набранную высоту при скорости. Landing assist отдельно предугадывает посадку и не является горизонтальным тормозом.",
+        desc: "Start ведёт стартовую фазу и горизонтальный разгон. Вертикальный ground jump полностью находится в Jump. Landing assist и Auto Landing сохраняют собственные настройки.",
+    },
+];
+
+export const HERO_MOTION_FLIGHT_THRESHOLDS_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "idle_speed",
+        desc: "Порог скорости для перехода между idle/landing и flight animation states. Не задаёт скорость или высоту прыжка.",
+    },
+    {
+        name: "land_h",
+        desc: "Порог высоты над поверхностью для определения посадки и её prediction. Не используется как амплитуда ground jump.",
     },
 ];
 
@@ -105,7 +116,7 @@ export const HERO_MOTION_START_MONITORS: MonitorListItem[] = [
     { key: "state", label: "state" },
     { key: "start_k", label: "start_k", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "start_speed", label: "idle/start_v", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "start_lift_h", label: "land/start_h", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "landing_threshold_h", label: "landing_h", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "target_speed", label: "target", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "jump_raw_v", label: "jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
@@ -113,15 +124,7 @@ export const HERO_MOTION_START_MONITORS: MonitorListItem[] = [
 export const HERO_MOTION_START_INFO: ConfigDescriptionItem[] = [
     {
         name: "duration",
-        desc: "Длительность нулевой стадии старта. Увеличивай, если takeoff-клип обрывается слишком рано; уменьшай, если птица долго locked перед управляемым полётом.",
-    },
-    {
-        name: "idle_speed",
-        desc: "Общий порог скорости старта/остановки для анимации. Ниже него Bird может считаться idle/landing, выше — flight; Start набирает эту скорость по speed_curve.",
-    },
-    {
-        name: "land_h",
-        desc: "Общая высота стартового подъёма и завершения посадки. Если landing щёлкает слишком высоко или start выглядит низким, сначала проверяй этот порог.",
+        desc: "Длительность стартовой/анимационной фазы и горизонтального speed_curve. По умолчанию явно синхронизирована с `Jump / jump_up_t`: ручная правка отключает связь, ↺ восстанавливает её, ↗ открывает источник. Физическую высоту и время прыжка Start не задаёт.",
     },
     {
         name: "speed_curve / jump_1_curve",
@@ -487,7 +490,7 @@ export const HERO_MOTION_JUMP_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "jump_1_h",
-        desc: "Legacy/fallback высота первого ground jump. Для птицы стартовый подлёт сейчас задаёт общий `Character motion / Start / land_h`.",
+        desc: "Высота первого ground jump. Это единственная амплитуда стартового вертикального impulse; land_h и Auto Landing на неё не влияют.",
     },
     {
         name: "jump_2_h",
@@ -495,7 +498,7 @@ export const HERO_MOTION_JUMP_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "jump_up_t",
-        desc: "Время набора высоты старым позиционным jump-impulse по jump_1_curve или jump_2_curve. Новый air_lift использует своё air_lift_t.",
+        desc: "Время ground jump по jump_1_curve и старого air impulse по jump_2_curve. Start/duration по умолчанию явно синхронизирован с этим числом, но физика прыжка всегда читает jump_up_t напрямую. Air lift использует своё air_lift_t.",
     },
     {
         name: "jump_window",
@@ -507,7 +510,7 @@ export const HERO_MOTION_JUMP_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "jump_1_curve / jump_2_curve",
-        desc: "Отдельные кривые старого позиционного impulse: jump_1_curve для ground/start, jump_2_curve для старого воздушного подлёта. При включенном air_lift у летающего героя jump_2_curve остаётся только для A/B сравнения.",
+        desc: "jump_1_curve целиком задаёт профиль ground jump без дополнительной передачи конечной скорости в скрытый подъём. jump_2_curve остаётся для старого воздушного impulse; при включенном air_lift это A/B-ветка.",
     },
     {
         name: "air_lift",

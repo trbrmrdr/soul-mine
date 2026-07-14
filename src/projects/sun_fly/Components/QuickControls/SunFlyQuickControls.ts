@@ -1,6 +1,7 @@
 import type { HeroCameraRuntimeMode } from "../Hero/HeroCamera";
 import type { HeroFlightControlMode } from "../Hero/HeroMotionTypes";
 import type {
+    HeroSpiritActivationFinishMode,
     HeroSpiritActivationMode,
     HeroSpiritBirdMaterialMode,
     HeroSpiritMode,
@@ -39,7 +40,7 @@ import {
 
 import "./SunFlyQuickControls.scss";
 
-type QuickPanelId = "camera" | "lights" | "spirit" | "sky" | "cloud" | "morph" | "grass" | "trees" | "chunks" | "effects" | "debug";
+type QuickPanelId = "camera" | "lights" | "spirit" | "sky" | "cloud" | "wind" | "morph" | "grass" | "trees" | "chunks" | "effects" | "debug";
 type QuickMasterState = "off" | "mixed" | "on";
 
 const QUICK_SECTION_STATE_KEY = "sunfly.quick-control.sections.v1";
@@ -131,6 +132,7 @@ export class SunFlyQuickControls {
             { id: "spirit", label: "SPR", title: "The Spirit (Дух)", active: state.spirit, panel: true },
             { id: "sky", label: "SKY", title: "SkyBox (Небо)", active: state.skyBox, panel: true },
             { id: "cloud", label: "CLD", title: "CloudField (Облачное поле)", active: state.cloudMode !== "off", panel: true },
+            { id: "wind", label: "WND", title: "World Wind (Объёмный ветер)", active: state.wind.enabled, panel: true },
             { id: "morph", label: "GEO", title: "MorphMesh (Поверхность мира)", active: state.morphMesh, panel: true },
             { id: "grass", label: "GRS", title: "Grass (Трава)", active: state.grass, panel: true },
             { id: "trees", label: "TRE", title: "Trees (Деревья)", active: state.trees.enabled, panel: true },
@@ -180,6 +182,7 @@ export class SunFlyQuickControls {
         if (id === "spirit") this._registry.setSpirit(!state.spirit);
         if (id === "sky") this._registry.setSkyBoxEnabled(!state.skyBox);
         if (id === "cloud") this._registry.setCloudMode(state.cloudMode === "off" ? this._lastCloudMode : "off");
+        if (id === "wind") this._registry.setWindEnabled(!state.wind.enabled);
         if (id === "morph") this._registry.setMorphEnabled(!state.morphMesh);
         if (id === "grass") this._registry.setGrass(!state.grass);
         if (id === "trees") this._registry.setTrees({ enabled: !state.trees.enabled });
@@ -206,6 +209,7 @@ export class SunFlyQuickControls {
             spirit: "The Spirit (Дух)",
             sky: "SkyBox (Небо)",
             cloud: "CloudField (Облачное поле)",
+            wind: "World Wind (Объёмный ветер)",
             morph: "MorphMesh (Поверхность мира)",
             grass: "Grass (Трава)",
             trees: "Trees (Деревья)",
@@ -284,7 +288,7 @@ export class SunFlyQuickControls {
             this._addSegments<HeroSpiritActivationMode>(
                 HERO_SPIRIT_GUI.activation.mode.label,
                 spirit.activationMode,
-                [["flight", "Flight"], ["flight_speed", "Speed"]],
+                [["flight", "Flight"], ["flight_smooth", "Smooth"], ["flight_speed", "Speed"]],
                 (value) => this._registry.setSpiritConfig({ activation_mode: value }),
                 SUNFLY_QUICK_CONTROL_TARGETS.spiritActivationMode,
             );
@@ -301,6 +305,20 @@ export class SunFlyQuickControls {
                     (value) => value.toFixed(2),
                     SUNFLY_QUICK_CONTROL_TARGETS.spiritActivationSpeedRange,
                 );
+                const activationSpeedMix = HERO_SPIRIT_GUI.activation.speedMix;
+                this._addRange(
+                    activationSpeedMix.label,
+                    spirit.activationSpeedMix,
+                    activationSpeedMix.min,
+                    activationSpeedMix.max,
+                    activationSpeedMix.step,
+                    (value) => this._registry.setSpiritConfig({ activation_speed_mix: value }),
+                    (value) => this._registry.setSpiritConfig({ activation_speed_mix: value }, false),
+                    (value) => `${Math.round(value * 100)}%`,
+                    SUNFLY_QUICK_CONTROL_TARGETS.spiritActivationSpeedMix,
+                );
+            }
+            if (spirit.activationMode !== "flight") {
                 const activationRise = HERO_SPIRIT_GUI.activation.riseTime;
                 this._addRange(
                     activationRise.label,
@@ -325,15 +343,36 @@ export class SunFlyQuickControls {
                     (value) => `${value.toFixed(2)} s`,
                     SUNFLY_QUICK_CONTROL_TARGETS.spiritActivationFallTime,
                 );
+                this._addSegments<HeroSpiritActivationFinishMode>(
+                    HERO_SPIRIT_GUI.activation.finishMode.label,
+                    spirit.activationFinishMode,
+                    [["natural_tail", "Natural"], ["at_landing", "Landing"]],
+                    (value) => this._registry.setSpiritConfig({ activation_finish_mode: value }),
+                    SUNFLY_QUICK_CONTROL_TARGETS.spiritActivationFinishMode,
+                );
             }
 
             this._addSectionLabel("Motion (Движение)");
-            this._addSegments<HeroSpiritMotionSyncMode>(
-                HERO_SPIRIT_GUI.motionSync.mode.label,
-                spirit.motionSyncMode,
-                [["stylized", "Stylized"], ["world_locked", "World"]],
-                (value) => this._registry.setSpiritConfig({ motion_sync_mode: value }),
-                SUNFLY_QUICK_CONTROL_TARGETS.spiritMotionSyncMode,
+            if (spirit.mode === "surface_dissolve") {
+                this._addSegments<HeroSpiritMotionSyncMode>(
+                    HERO_SPIRIT_GUI.motionSync.mode.label,
+                    spirit.motionSyncMode,
+                    [["stylized", "Stylized"], ["world_locked", "World"]],
+                    (value) => this._registry.setSpiritConfig({ motion_sync_mode: value }),
+                    SUNFLY_QUICK_CONTROL_TARGETS.spiritMotionSyncMode,
+                );
+            }
+            const movementMix = HERO_SPIRIT_GUI.motionSync.movementMix;
+            this._addRange(
+                movementMix.label,
+                spirit.movementMix,
+                movementMix.min,
+                movementMix.max,
+                movementMix.step,
+                (value) => this._registry.setSpiritConfig({ motion_movement_mix: value }),
+                (value) => this._registry.setSpiritConfig({ motion_movement_mix: value }, false),
+                (value) => `${Math.round(value * 100)}%`,
+                SUNFLY_QUICK_CONTROL_TARGETS.spiritMovementMix,
             );
             const externalMix = HERO_SPIRIT_GUI.motionSync.externalMix;
             this._addRange(
@@ -519,6 +558,70 @@ export class SunFlyQuickControls {
                 (value) => this._registry.setCloudCycleSeconds(value),
                 (value) => this._registry.setCloudCycleSeconds(value, false),
                 (value) => `${Math.round(value)} s`, SUNFLY_QUICK_CONTROL_TARGETS.cloudCycleSeconds);
+        }
+        if (panelId === "wind") {
+            this._addToggle(
+                "World Wind (Объёмный ветер)",
+                state.wind.enabled,
+                (value) => this._registry.setWindEnabled(value),
+                { settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windEnabled },
+            );
+            this._addRange(
+                "Direction (Направление)",
+                state.wind.direction,
+                -180,
+                180,
+                1,
+                (value) => this._registry.setWindConfig({ direction: value }),
+                (value) => this._registry.setWindConfig({ direction: value }, false),
+                (value) => `${Math.round(value)}°`,
+                SUNFLY_QUICK_CONTROL_TARGETS.windDirection,
+            );
+            this._addRange(
+                "Speed (Скорость)",
+                state.wind.speed,
+                0,
+                20,
+                0.01,
+                (value) => this._registry.setWindConfig({ speed: value }),
+                (value) => this._registry.setWindConfig({ speed: value }, false),
+                (value) => value.toFixed(2),
+                SUNFLY_QUICK_CONTROL_TARGETS.windSpeed,
+            );
+            this._addRange(
+                "Gust (Порывы)",
+                state.wind.gustAmount,
+                0,
+                3,
+                0.01,
+                (value) => this._registry.setWindConfig({ gustAmount: value }),
+                (value) => this._registry.setWindConfig({ gustAmount: value }, false),
+                (value) => value.toFixed(2),
+                SUNFLY_QUICK_CONTROL_TARGETS.windGustAmount,
+            );
+            this._addToggle(
+                "Wind particles (Частицы ветра)",
+                state.wind.visualEnabled,
+                (value) => this._registry.setWindConfig({ visualizationEnabled: value }),
+                { settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windVisualEnabled },
+            );
+            this._addRange(
+                "Density concentration (Концентрация)",
+                state.wind.visualDensity,
+                0,
+                4,
+                0.01,
+                (value) => this._registry.setWindConfig({ visualizationDensity: value }),
+                (value) => this._registry.setWindConfig({ visualizationDensity: value }, false),
+                (value) => value.toFixed(2),
+                SUNFLY_QUICK_CONTROL_TARGETS.windVisualDensity,
+            );
+            this._addToggle(
+                "Debug map (Карта отладки)",
+                state.wind.debugMap,
+                (value) => this._registry.setWindDebugMap(value),
+                { settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugMap },
+            );
         }
         if (panelId === "morph") {
             this._addSegments<MorphMeshQuickDisplayMode>("Display", state.morphDisplay, [
@@ -825,6 +928,12 @@ export class SunFlyQuickControls {
                     title: state.debugMaps.cloudAvailable ? "" : "CloudField выключен",
                     settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugCloud,
                 },
+                {
+                    label: "Wind field (Поле ветра)",
+                    value: state.wind.debugMap,
+                    onChange: (value) => this._registry.setWindDebugMap(value),
+                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugMap,
+                },
                 { label: "Hero camera", value: state.debugMaps.heroCamera, onChange: (value) => this._registry.setDebugHeroCameraMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugCamera },
             ]);
             this._addSectionLabel("Композиция");
@@ -880,6 +989,7 @@ export class SunFlyQuickControls {
             spirit: state.spirit,
             sky: state.skyBox,
             cloud: state.cloudMode !== "off",
+            wind: state.wind.enabled,
             morph: state.morphMesh,
             grass: state.grass,
             trees: state.trees.enabled,
@@ -896,6 +1006,7 @@ export class SunFlyQuickControls {
             spirit: SUNFLY_QUICK_CONTROL_TARGETS.spiritEnabled,
             sky: SUNFLY_QUICK_CONTROL_TARGETS.skyEnabled,
             cloud: SUNFLY_QUICK_CONTROL_TARGETS.cloudLayer,
+            wind: SUNFLY_QUICK_CONTROL_TARGETS.windRoot,
             morph: SUNFLY_QUICK_CONTROL_TARGETS.morphEnabled,
             grass: SUNFLY_QUICK_CONTROL_TARGETS.grassEnabled,
             trees: SUNFLY_QUICK_CONTROL_TARGETS.treesEnabled,

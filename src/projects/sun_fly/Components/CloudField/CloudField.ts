@@ -415,7 +415,10 @@ export class CloudField extends Group {
      * disabling either sync flag restores the exact values that were active
      * before MorphMesh took ownership.
      */
-    applyMorphEnvironment(environment: MorphMeshEnvironmentConfig | null | undefined) {
+    applyMorphEnvironment(
+        environment: MorphMeshEnvironmentConfig | null | undefined,
+        allowLegacyWindSync = true,
+    ) {
         const syncSun = environment?.enabled === true
             && environment.sun.enabled
             && environment.sun.source === "morph_manual"
@@ -441,7 +444,8 @@ export class CloudField extends Group {
             this._morphSunBackup = null;
         }
 
-        const syncWind = environment?.enabled === true
+        const syncWind = allowLegacyWindSync
+            && environment?.enabled === true
             && environment.wind.enabled
             && environment.wind.sync_clouds;
         if (syncWind) {

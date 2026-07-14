@@ -12,6 +12,7 @@ uniform vec3 heroVelocity;
 uniform vec3 airVelocity;
 uniform vec3 releasedAirVelocity;
 uniform float motionWorldLocked;
+uniform float movementMix;
 uniform float releaseInherit;
 uniform vec3 trailP0;
 uniform vec3 trailP1;
@@ -122,7 +123,9 @@ void main() {
     vec3 motionDirection = motionSpeed > 0.0001
         ? heroVelocity / motionSpeed
         : vec3(0.0);
-    vec3 legacyReleaseFlow = airVelocity * windInfluence - heroVelocity * velocityInherit;
+    float movementWeight = clamp(movementMix, 0.0, 1.0);
+    vec3 legacyReleaseFlow = airVelocity * windInfluence
+        - heroVelocity * velocityInherit * movementWeight;
     vec3 releaseFlow = mix(legacyReleaseFlow, airVelocity, flowEnabled);
     float worldMotion = step(0.5, motionWorldLocked) * flowEnabled * useSurface;
     vec3 initialWorldReleaseFlow = mix(
@@ -134,7 +137,7 @@ void main() {
     // При отделении частица сразу уходит против фактического XYZ-вектора птицы.
     // Ветер и шум могут дать боковой дрейф, но не стартовый выброс вперёд.
     if (flowEnabled < 0.5 && motionSpeed > 0.0001) {
-        float minBackwardSpeed = motionSpeed * max(0.04, velocityInherit);
+        float minBackwardSpeed = motionSpeed * movementWeight * max(0.04, velocityInherit);
         float releaseForwardSpeed = dot(releaseFlow, motionDirection);
         releaseFlow -= motionDirection * max(0.0, releaseForwardSpeed + minBackwardSpeed);
     }

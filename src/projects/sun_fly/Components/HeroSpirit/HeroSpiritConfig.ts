@@ -15,19 +15,22 @@ export type HeroSpiritBirdMaterialMode = "unchanged" | "spirit_dither";
 export type HeroSpiritVisualStyle = "custom" | "spirit" | "fire" | "ice";
 export type HeroSpiritCloudInteractionMode = "off" | "depth_hash" | "depth_composite";
 export type HeroSpiritInterval = { min: number; max: number };
-export type HeroSpiritActivationMode = "flight" | "flight_speed";
+export type HeroSpiritActivationMode = "flight" | "flight_smooth" | "flight_speed";
 export type HeroSpiritActivationSpeedSource = "self" | "total" | "relative_air";
+export type HeroSpiritActivationFinishMode = "natural_tail" | "at_landing";
 export type HeroSpiritMotionSyncMode = "stylized" | "world_locked";
 
-export const HERO_SPIRIT_SCHEMA_VERSION = 6;
+export const HERO_SPIRIT_SCHEMA_VERSION = 7;
 
 export type HeroSpiritActivationConfig = {
     mode: HeroSpiritActivationMode;
     speed_source: HeroSpiritActivationSpeedSource;
     speed_range: HeroSpiritInterval;
+    speed_mix: number;
     rise_time: number;
     fall_time: number;
     start_delay: number;
+    finish_mode: HeroSpiritActivationFinishMode;
     curve_preset: CurvePresetName;
     curve: Curve4;
 };
@@ -36,6 +39,8 @@ export type HeroSpiritMotionSyncConfig = {
     mode: HeroSpiritMotionSyncMode;
     /** Только внешний ветер и будущие факторы среды; перенос WorldField сюда не подмешивается. */
     external_mix: number;
+    /** Доля фактического движения птицы в направленном переносе Spirit. */
+    movement_mix: number;
     world_lock: number;
     release_inherit: number;
 };
@@ -190,13 +195,16 @@ export type HeroSpiritQuickPatch = {
     activation_mode?: HeroSpiritActivationMode;
     activation_speed_source?: HeroSpiritActivationSpeedSource;
     activation_speed_range?: HeroSpiritInterval;
+    activation_speed_mix?: number;
     activation_rise_time?: number;
     activation_fall_time?: number;
     activation_start_delay?: number;
+    activation_finish_mode?: HeroSpiritActivationFinishMode;
     activation_curve_preset?: CurvePresetName;
     activation_curve?: Curve4;
     motion_sync_mode?: HeroSpiritMotionSyncMode;
     motion_external_mix?: number;
+    motion_movement_mix?: number;
     motion_world_lock?: number;
     motion_release_inherit?: number;
     emission_rate?: number;
@@ -244,18 +252,21 @@ export function createHeroSpiritConfig(): HeroSpiritConfig {
         flight_only: true,
         mode: "surface_dissolve",
         activation: {
-            mode: "flight_speed",
+            mode: "flight_smooth",
             speed_source: "self",
-            speed_range: { min: 0.18, max: 0.95 },
-            rise_time: 0.55,
-            fall_time: 0.3,
-            start_delay: 0.08,
+            speed_range: { min: 0.3, max: 2.5 },
+            speed_mix: 0.35,
+            rise_time: 1.1,
+            fall_time: 0.75,
+            start_delay: 0.05,
+            finish_mode: "natural_tail",
             curve_preset: "ease_in_out",
             curve: cloneCurve(CURVE_PRESETS.ease_in_out),
         },
         motion_sync: {
             mode: "stylized",
             external_mix: 1,
+            movement_mix: 0.35,
             world_lock: 1,
             release_inherit: 0,
         },
@@ -420,6 +431,7 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
         ? curveFromUnknown(activation.curve, defaults.activation.curve)
         : cloneCurve(CURVE_PRESETS[activationCurvePreset] ?? CURVE_PRESETS.ease_in_out);
     const activationMode: HeroSpiritActivationMode = activation.mode === "flight"
+        || activation.mode === "flight_smooth"
         || activation.mode === "flight_speed"
         ? activation.mode
         : hasActivationBlock ? defaults.activation.mode : "flight";
@@ -428,6 +440,10 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
         || activation.speed_source === "relative_air"
         ? activation.speed_source
         : defaults.activation.speed_source;
+    const activationFinishMode: HeroSpiritActivationFinishMode = activation.finish_mode === "natural_tail"
+        || activation.finish_mode === "at_landing"
+        ? activation.finish_mode
+        : defaults.activation.finish_mode;
     const motionSyncMode: HeroSpiritMotionSyncMode = motionSync.mode === "stylized"
         || motionSync.mode === "world_locked"
         ? motionSync.mode
@@ -452,15 +468,18 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
             mode: activationMode,
             speed_source: activationSpeedSource,
             speed_range: normalizeInterval(activation.speed_range, defaults.activation.speed_range, 0, 20),
+            speed_mix: clampNumber(activation.speed_mix, defaults.activation.speed_mix, 0, 1),
             rise_time: clampNumber(activation.rise_time, defaults.activation.rise_time, 0.01, 8),
             fall_time: clampNumber(activation.fall_time, defaults.activation.fall_time, 0.01, 8),
             start_delay: clampNumber(activation.start_delay, defaults.activation.start_delay, 0, 5),
+            finish_mode: activationFinishMode,
             curve_preset: activationCurvePreset,
             curve: activationCurve,
         },
         motion_sync: {
             mode: motionSyncMode,
             external_mix: clampNumber(motionSync.external_mix, defaults.motion_sync.external_mix, 0, 1),
+            movement_mix: clampNumber(motionSync.movement_mix, defaults.motion_sync.movement_mix, 0, 1),
             world_lock: clampNumber(motionSync.world_lock, defaults.motion_sync.world_lock, 0, 1),
             release_inherit: clampNumber(
                 motionSync.release_inherit,
@@ -554,7 +573,7 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
             color1: asColor(rendering.color1, defaults.rendering.color1),
             color2: asColor(rendering.color2, defaults.rendering.color2),
             bgColor: asColor(rendering.bgColor, defaults.rendering.bgColor),
-            particle_size: clampNumber(rendering.particle_size, defaults.rendering.particle_size, 0.05, 5),
+            particle_size: clampNumber(rendering.particle_size, defaults.rendering.particle_size, 0.005, 5),
             opacity: clampNumber(rendering.opacity, defaults.rendering.opacity, 0.01, 1),
         },
         bird_material: {

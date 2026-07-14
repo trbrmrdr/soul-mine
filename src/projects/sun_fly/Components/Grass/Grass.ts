@@ -60,6 +60,7 @@ import {
 } from "../QuickControls/SunFlyQuickControlNavigation";
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
 import { ChunkLayerTraceView } from "../WorldField/ChunkLayerTraceView";
+import type { WorldWind, WorldWindResolvedState } from "../WorldWind/WorldWind";
 
 // Общие исходники шейдера травы: legacy green_mat и camera-tile вариант
 // компилируются из одного текста, различаясь #define CAMERA_TILE.
@@ -256,6 +257,14 @@ export default class Grass extends Group {
 	private _stableRenderLayout: StableGrassRenderLayout | null = null;
 	private _legacyRebuilds = 0;
 	private _densityMapPeriod = 0;
+	private _windPhase = 0;
+	private _windPhaseInitialized = false;
+	private readonly _worldWindResolved: WorldWindResolvedState = {
+		velocity: new Vector3(),
+		directionToDeg: 45,
+		horizontalSpeed: 0,
+		verticalSpeed: 0,
+	};
 	private _cameraTileMonitor = {
 		mode: "Center / Outer",
 		layout_mode: "Center / Outer",
@@ -1233,6 +1242,7 @@ export default class Grass extends Group {
 				uTest_3: { value: this.config.tree.uTest_3 },
 				uWindWaveScale: { value: this.config.tree.wind_wave_scale },
 				uWindDirection: { value: new Vector2(1, 1).normalize() },
+				uWindPhase: { value: 0 },
 			},
 			vertexShader: GRASS_VERTEX_SRC,
 			fragmentShader: GRASS_FRAGMENT_SRC,
@@ -1407,11 +1417,21 @@ export default class Grass extends Group {
 		);
 	}
 
-	update(renderer: WebGLRenderer, delta: number, elapsed: number, morphMesh: MorphMesh, heroInteraction: GrassInteractionState | null, camera: Camera | null = null) {
+	update(
+		renderer: WebGLRenderer,
+		delta: number,
+		elapsed: number,
+		morphMesh: MorphMesh,
+		heroInteraction: GrassInteractionState | null,
+		camera: Camera | null = null,
+		worldWind: WorldWind | null = null,
+	) {
 		this._normalizeConfig();
 		const enabled = this._isEnabled();
 		const traceEnabled = this.config.tree.camera_tiles.debug.enabled === true;
 		this.position.copy(morphMesh.position);
+		morphMesh.worldField.worldToFieldPosition(morphMesh.position, this._meshFieldCenter);
+		this._densityMapPeriod = morphMesh.worldField.getWorldPeriod();
 		if (this._grassMesh) {
 			this._grassMesh.visible = enabled;
 		}
@@ -1434,6 +1454,12 @@ export default class Grass extends Group {
 			};
 		}
 
+		const traceCenterX = this.config.tree.camera_tiles.organic_roots_enabled
+			? Math.round(this._meshFieldCenter.x / zoneBudget.chunkWorld) * zoneBudget.chunkWorld - this._meshFieldCenter.x
+			: 0;
+		const traceCenterZ = this.config.tree.camera_tiles.organic_roots_enabled
+			? Math.round(this._meshFieldCenter.y / zoneBudget.chunkWorld) * zoneBudget.chunkWorld - this._meshFieldCenter.y
+			: 0;
 		this._chunkTrace.update(
 			traceEnabled,
 			zoneBudget.chunkWorld,
@@ -1445,6 +1471,8 @@ export default class Grass extends Group {
 			Math.abs(morphMesh.worldField.amplitude)
 				+ 0.08
 				+ this.config.tree.camera_tiles.debug.height_offset,
+			traceCenterX,
+			traceCenterZ,
 		);
 		if (!enabled) {
 			this.releaseHeavyResources();
@@ -1510,8 +1538,6 @@ export default class Grass extends Group {
 			this._interactionField.reset();
 		}
 
-		morphMesh.worldField.worldToFieldPosition(morphMesh.position, this._meshFieldCenter);
-		this._densityMapPeriod = morphMesh.worldField.getWorldPeriod();
 		this._interactionField.getWindowCenterField(this._interactionWindowFieldCenter);
 		this._interactionWindowCenter
 			.copy(this._interactionWindowFieldCenter)
@@ -1599,16 +1625,43 @@ export default class Grass extends Group {
 		const syncEnvironmentWind = environmentWind.enabled
 			&& environmentWind.wind.enabled
 			&& environmentWind.wind.sync_grass;
-		const windDirectionRad = syncEnvironmentWind
-			? environmentWind.wind.direction * Math.PI / 180
-			: Math.PI * 0.25;
-		this.green_mat.uniforms.uTest_1.value = syncEnvironmentWind
+		const localWindDirection = syncEnvironmentWind
+			? environmentWind.wind.direction
+			: 45;
+		const localWindSpeed = syncEnvironmentWind
 			? environmentWind.wind.speed
 			: this.config.tree.uTest_1;
-		this.green_mat.uniforms.uTest_2.value = this.config.tree.uTest_2;
-		this.green_mat.uniforms.uTest_3.value = syncEnvironmentWind
+		const localWindStrength = syncEnvironmentWind
 			? environmentWind.wind.strength
 			: this.config.tree.uTest_3;
+		let resolvedWindDirection = localWindDirection;
+		let resolvedWindSpeed = localWindSpeed;
+		let resolvedWindStrength = localWindStrength;
+		if (worldWind) {
+			const resolved = worldWind.resolveDirectionalConsumer(
+				"grass",
+				localWindDirection,
+				localWindSpeed,
+				heroInteraction?.position ?? morphMesh.position,
+				this._worldWindResolved,
+			);
+			resolvedWindDirection = resolved.directionToDeg;
+			resolvedWindSpeed = resolved.horizontalSpeed;
+			if (worldWind.config.consumers.grass.mode !== "local") {
+				const reference = Math.max(0.001, worldWind.config.base.speed);
+				resolvedWindStrength *= Math.max(0, Math.min(2.5, resolvedWindSpeed / reference));
+			}
+		}
+		if (!this._windPhaseInitialized) {
+			this._windPhase = Math.max(0, elapsed) * resolvedWindSpeed;
+			this._windPhaseInitialized = true;
+		} else {
+			this._windPhase += Math.max(0, Math.min(0.25, delta)) * resolvedWindSpeed;
+		}
+		const windDirectionRad = resolvedWindDirection * Math.PI / 180;
+		this.green_mat.uniforms.uTest_1.value = resolvedWindSpeed;
+		this.green_mat.uniforms.uTest_2.value = this.config.tree.uTest_2;
+		this.green_mat.uniforms.uTest_3.value = resolvedWindStrength;
 		this.green_mat.uniforms.uWindWaveScale.value = syncEnvironmentWind
 			? environmentWind.wind.wave_scale
 			: this.config.tree.wind_wave_scale;
@@ -1616,6 +1669,7 @@ export default class Grass extends Group {
 			Math.cos(windDirectionRad),
 			Math.sin(windDirectionRad),
 		);
+		this.green_mat.uniforms.uWindPhase.value = this._windPhase;
 
 		this.green_mat.uniforms._h.value = this.config.tree.h;
 		this.green_mat.uniforms.uGrassWindowSize.value = nextSpawnWidth;

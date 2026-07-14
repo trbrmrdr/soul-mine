@@ -1,5 +1,5 @@
 import { Vector2 } from "three";
-import { heightValueStatic } from "../MorphMesh/heightField";
+import { prepareHeightSampler } from "../MorphMesh/heightField";
 import type { MorphMeshTerrainHeightConfig } from "../MorphMesh/MorphMeshEnvironmentConfig";
 import { WorldFieldChunk } from "./WorldFieldChunk";
 import { normalizeWorldDataWindowSize } from "../../config";
@@ -87,11 +87,16 @@ export class WorldFieldGenerator {
         const half = size * 0.5;
         const heights = new Float32Array((resolution + 1) * (resolution + 1));
 
+        // Все неизменные коэффициенты высоты готовятся один раз до циклов;
+        // внутри циклов sample() не аллоцирует.
+        const sampler = prepareHeightSampler(amplitude, frequency, terrain);
+
         for (let iz = 0; iz <= resolution; iz++) {
             const fieldZ = centerZ - half + iz * px;
+            const row = iz * (resolution + 1);
             for (let ix = 0; ix <= resolution; ix++) {
                 const fieldX = centerX - half + ix * px;
-                heights[iz * (resolution + 1) + ix] = heightValueStatic(fieldX, fieldZ, amplitude, frequency, terrain);
+                heights[row + ix] = sampler.sample(fieldX, fieldZ);
             }
         }
 

@@ -68,19 +68,17 @@ export function updateJumpImpulseDelta(
         _impulseStep.deltaY += nextValue - prevValue;
 
         if (impulse.elapsed >= impulse.duration - 0.000001) {
-            // Импульс позиционный: без передачи терминальной скорости кривой в
-            // vy подъём обрывается в ноль за один кадр (виден как «замирание»
-            // героя на апексе у кривых с ненулевым конечным наклоном).
-            const sampleDt = Math.min(1 / 60, impulse.duration);
-            const tailT = Math.max(0, (impulse.duration - sampleDt) / impulse.duration);
-            const tailValue = impulse.amplitude * evalCurve(curve, tailT);
-            const releasedV = Math.max(0, nextValue - tailValue) / sampleDt;
-            // vy интегрируется на весь кадр, но скорость реально действует
-            // только остаток кадра после конца импульса — излишек позиции
-            // снимается, иначе кадр релиза получает двойной шаг вверх.
-            const overT = Math.max(0, Math.min(delta, elapsedBefore + delta - impulse.duration));
-            _impulseStep.releasedVelocity += releasedV;
-            _impulseStep.releasedOverstepY -= releasedV * (delta - overT);
+            // Ground takeoff целиком принадлежит jump_1_curve. Передача её
+            // конечного наклона в vy создавала второй, уже неуправляемый подъём.
+            if (impulse.kind !== "start") {
+                const sampleDt = Math.min(1 / 60, impulse.duration);
+                const tailT = Math.max(0, (impulse.duration - sampleDt) / impulse.duration);
+                const tailValue = impulse.amplitude * evalCurve(curve, tailT);
+                const releasedV = Math.max(0, nextValue - tailValue) / sampleDt;
+                const overT = Math.max(0, Math.min(delta, elapsedBefore + delta - impulse.duration));
+                _impulseStep.releasedVelocity += releasedV;
+                _impulseStep.releasedOverstepY -= releasedV * (delta - overT);
+            }
             flightImpulses.splice(i, 1);
         }
     }

@@ -51,6 +51,13 @@ export interface CloudCompositeLayerProvider {
     ): CloudCompositeLayer | null;
 }
 
+export type CloudScreenWindOverride = {
+    speed: number;
+    directionToDeg: number;
+    /** Integrated world XZ displacement; null keeps the legacy time formula. */
+    offset?: Vector2 | null;
+};
+
 const CLOUD_SOURCE_NOISE_URL = "/assets/noise/source-cloud-noise-256.png";
 const CLOUD_SOURCE_DITHER_URL = "/assets/noise/source-cloud-dither-1024.png";
 
@@ -115,6 +122,8 @@ const MARCH_FRAGMENT = `
     uniform float uDensityModel;
     uniform float uLodChunks;
     uniform float uWind;
+    uniform vec2 uWindOffset;
+    uniform float uUseWindOffset;
     uniform float uOpacity;
     uniform float uLightK;
     uniform float uShadowK;
@@ -599,7 +608,11 @@ const MARCH_FRAGMENT = `
     // altitude/height реально двигают слой, камера может лететь под/внутри/над облаками.
     vec3 sourceWorldSpace(vec3 pos) {
         vec2 fieldXZ = pos.xz - uFieldOffset;
-        vec2 wind = uTime * uWind * uWindDir * 8.0;
+        vec2 wind = mix(
+            uTime * uWind * uWindDir,
+            uWindOffset,
+            clamp(uUseWindOffset, 0.0, 1.0)
+        ) * 8.0;
         // s подобран так, чтобы дефолтная frequency=0.032 давала cloud-фичи ~15-30 world units.
         float s = clamp(uFrequency * 6.0, 0.02, 1.0);
         vec2 p = (fieldXZ - wind) * s;
@@ -935,6 +948,7 @@ const COMPOSITE_FRAGMENT = `
     uniform float uSkyNightBackgroundEnabled;
     uniform float uSkyBackgroundMix;
     uniform float uSkyPreserveSceneEmission;
+    uniform vec3 uSceneBaseColor;
     uniform float uSkyTime;
     uniform mat4 uSkyInvProj;
     uniform mat4 uSkyCamWorld;
@@ -1212,7 +1226,13 @@ const COMPOSITE_FRAGMENT = `
                     if (uSkyPreserveSceneEmission > 0.5) {
                         sceneColor += skyColor * skyMix;
                     } else {
-                        sceneColor = mix(sceneColor, skyColor, skyMix);
+                        // RenderPass has already alpha-composited transparent
+                        // particles over the opaque base color. Preserve that
+                        // foreground delta when the procedural sky replaces
+                        // only far-depth background pixels.
+                        vec3 foregroundDelta = sceneColor - uSceneBaseColor;
+                        vec3 skyWithForeground = max(skyColor + foregroundDelta, vec3(0.0));
+                        sceneColor = mix(sceneColor, skyWithForeground, skyMix);
                     }
                 }
                 if (uSkySunEnabled > 0.5) {
@@ -1439,6 +1459,8 @@ export class CloudScreenPass extends Pass {
                 uDensityModel: { value: 0 },
                 uLodChunks: { value: 24 },
                 uWind: { value: 0.25 },
+                uWindOffset: { value: new Vector2() },
+                uUseWindOffset: { value: 0 },
                 uOpacity: { value: 1 },
                 uLightK: { value: 1.6 },
                 uShadowK: { value: 0.45 },
@@ -1518,6 +1540,7 @@ export class CloudScreenPass extends Pass {
                 uSkyNightBackgroundEnabled: { value: 1 },
                 uSkyBackgroundMix: { value: 0 },
                 uSkyPreserveSceneEmission: { value: 0 },
+                uSceneBaseColor: { value: new Color("#8fb0d8") },
                 uSkyTime: { value: 0 },
                 uSkyInvProj: { value: new Matrix4() },
                 uSkyCamWorld: { value: new Matrix4() },
@@ -1631,6 +1654,7 @@ export class CloudScreenPass extends Pass {
         fogColor: string,
         fieldShift: Vector3,
         heroWorldPosition: Vector3 | null = null,
+        windOverride: CloudScreenWindOverride | null = null,
     ) {
         this.activeScale = config.screen_scale;
         this.activeSteps = config.screen_steps;
@@ -1702,7 +1726,18 @@ export class CloudScreenPass extends Pass {
         u.uDetail.value = config.screen_detail;
         u.uDensityModel.value = config.screen_density_model === "signed_lod" ? 1 : 0;
         u.uLodChunks.value = config.screen_lod_chunks;
-        u.uWind.value = config.screen_wind;
+        const windSpeed = Math.max(0, Number(windOverride?.speed ?? config.screen_wind) || 0);
+        const windDirectionToDeg = Number.isFinite(windOverride?.directionToDeg)
+            ? Number(windOverride?.directionToDeg)
+            : config.screen_wind_dir;
+        u.uWind.value = windSpeed;
+        if (windOverride?.offset) {
+            (u.uWindOffset.value as Vector2).copy(windOverride.offset);
+            u.uUseWindOffset.value = 1;
+        } else {
+            (u.uWindOffset.value as Vector2).set(0, 0);
+            u.uUseWindOffset.value = 0;
+        }
         u.uOpacity.value = config.screen_opacity;
         u.uLightK.value = config.screen_light;
         u.uShadowK.value = config.screen_shadow;
@@ -1712,7 +1747,7 @@ export class CloudScreenPass extends Pass {
         u.uDitherStrength.value = config.screen_dither_strength;
         u.uMood.value = config.screen_mood;
         u.uExposure.value = config.screen_exposure;
-        const windRad = (config.screen_wind_dir * Math.PI) / 180;
+        const windRad = (windDirectionToDeg * Math.PI) / 180;
         this._stateWindDirection.set(Math.cos(windRad), Math.sin(windRad));
         (u.uWindDir.value as Vector2).copy(this._stateWindDirection);
         const skyTime = evaluateCloudFieldSkyTime(
@@ -1841,7 +1876,8 @@ export class CloudScreenPass extends Pass {
                 centerField: stateCenter,
                 worldSize: stateWorldSize,
                 windDirection: this._stateWindDirection,
-                windSpeed: config.screen_wind,
+                windSpeed,
+                windOffset: windOverride?.offset ?? null,
                 frequency: config.frequency,
                 coverage: config.coverage,
                 openSky: config.screen_open_sky,
@@ -1879,6 +1915,7 @@ export class CloudScreenPass extends Pass {
                     ? 3
                     : 0;
         (u.uFogColor.value as Color).set(fogColor);
+        (compositeUniforms.uSceneBaseColor.value as Color).set(fogColor);
         (u.uColorLow.value as Color).set(config.color_low);
         (u.uColorMid.value as Color).set(config.color_mid);
         (u.uColorHigh.value as Color).set(config.color_high);

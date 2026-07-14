@@ -1,4 +1,5 @@
 import {
+    BufferAttribute,
     BufferGeometry,
     Color,
     Float32BufferAttribute,
@@ -111,7 +112,7 @@ export class ChunkLayerTraceView extends Group {
             cell.size,
             cell.color,
             ...(cell.cornerHeights ?? []),
-        ].join(":")) .join("|");
+        ].join(":")).join("|");
         const stateKey = `${cellState}|y:${yOffset}`;
         if (stateKey === this._stateKey) return;
         this._stateKey = stateKey;
@@ -158,8 +159,24 @@ export class ChunkLayerTraceView extends Group {
             push(x1, y11, z1, x0, y01, z1, color);
             push(x0, y01, z1, x0, y00, z0, color);
         });
-        this._geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
-        this._geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
+        const previousPosition = this._geometry.getAttribute("position");
+        const previousColor = this._geometry.getAttribute("color");
+        if (previousPosition instanceof BufferAttribute
+            && previousColor instanceof BufferAttribute
+            && previousPosition.array.length === positions.length
+            && previousColor.array.length === colors.length) {
+            previousPosition.set(positions);
+            previousColor.set(colors);
+            previousPosition.needsUpdate = true;
+            previousColor.needsUpdate = true;
+        } else {
+            // Three.js does not release an orphaned attribute when setAttribute
+            // replaces it. Dispose the currently registered GPU buffers first;
+            // the same geometry object is then uploaded again with the new size.
+            if (previousPosition || previousColor) this._geometry.dispose();
+            this._geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
+            this._geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
+        }
         this._geometry.computeBoundingSphere();
     }
 

@@ -103,13 +103,11 @@ export const MORPH_ENV_SCATTER_GROUND_MASK_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const MORPH_ENV_WIND_INFO: ConfigDescriptionItem[] = [
-    groupInfo("Один источник направления и силы для синхронизации MorphMesh, Grass и CloudField."),
+    groupInfo("Локальный legacy-ветер Surface Objects и Grass. Cloud и общий объёмный поток настраиваются в Visual World / World Wind."),
     fieldInfo("sync grass", "Синхронизировать траву", "Передаёт направление и силу в Grass wind."),
-    fieldInfo("sync clouds", "Синхронизировать облака", "Передаёт направление и скорость в CloudField."),
     fieldInfo("direction °", "Направление", "Азимут ветра в градусах."),
     fieldInfo("grass strength", "Сила для травы", "Множитель наклона травы от общего ветра."),
     fieldInfo("grass wave", "Масштаб волны травы", "Пространственный размер волны, проходящей по траве."),
-    fieldInfo("cloud speed x", "Скорость облаков", "Множитель переноса облаков общим ветром."),
 ];
 
 export const MORPH_ENV_SUN_INFO: ConfigDescriptionItem[] = [

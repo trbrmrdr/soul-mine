@@ -51,6 +51,7 @@ import type {
 import { Hero } from "../Hero/Hero";
 import { GrassInteractionState, type HeroMotionAnimationState } from "../Hero/HeroMotionTypes";
 import { MorphMesh } from "../MorphMesh/MorphMesh";
+import type { WorldWind } from "../WorldWind/WorldWind";
 import {
     createHeroSpiritConfig,
     HERO_SPIRIT_AMOUNT_MAP,
@@ -105,6 +106,7 @@ const MOTION_POINTS_VERTEX_SOURCE = require("./shaders/motionPoints.vert");
 const MOTION_TRIANGLES_VERTEX_SOURCE = require("./shaders/motionTriangles.vert");
 const SURFACE_CURVE_SAMPLES = 64;
 const SURFACE_DEBUG_SAMPLES = 8;
+const HERO_SPIRIT_EMISSION_EPSILON = 0.00001;
 const HERO_SPIRIT_VISUAL_STYLES: Record<Exclude<HeroSpiritVisualStyle, "custom">, {
     color1: string;
     color2: string;
@@ -179,10 +181,13 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     private _particlesAlive = false;
     private _lastEmissionElapsed = -Infinity;
     private _activationResponseT = 0;
+    private _activationVisibilityResponseT = 1;
     private _activationFlightElapsed = 0;
     private _activationFlightActive = false;
     private _emissionStrength = 0;
     private _activationVisualStrength = 0;
+    private _activationVisibility = 1;
+    private _landingPoolResetDone = false;
     private _simulationTime = 0;
     private _followPointTime = 0;
     private _flipRatio = 0;
@@ -194,11 +199,15 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     private _legacyGuiFolder: FolderApi | null = null;
     private _surfaceGuiFolder: FolderApi | null = null;
     private readonly _activationSpeedGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
+    private readonly _activationTimingGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
+    private readonly _motionSurfaceGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
     private readonly _motionWorldGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
     private readonly _surfaceStylizedGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
     private readonly _cloudHashGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
     private readonly _cloudCompositeGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
 
+    private _cloudInteractionAvailable = false;
+    private _cloudInteractionUnavailableReason = "Cloud недоступен";
     private _cloudCompositeActive = false;
     private _cloudCompositeBasePassIsolated = false;
     private _cloudCompositePointColorWrite: boolean | null = null;
@@ -247,13 +256,18 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     private _motionFrameTeleported = false;
     private readonly _activationRuntime: Record<string, string | number> = {
         activation_state: "Idle",
+        activation_mode: "Flight Legacy",
         activation_speed: 0,
         activation_speed_k: 0,
+        activation_speed_mix: 0,
         activation_k: 0,
+        finish_mode: "Natural tail",
+        finish_k: 1,
     };
     private readonly _motionSyncRuntime: Record<string, string | number> = {
         motion_space: "Stylized",
         external_speed: 0,
+        movement_mix: 1,
         world_shift: 0,
         release_speed: 0,
     };
@@ -297,19 +311,31 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         this.name = "HeroSpirit";
         const rawStoredConfig = options.Get(CONFIG_KEY, null) as Partial<HeroSpiritConfig> | null;
         const storageDefaults = createHeroSpiritConfig();
-        // v5 JSON did not have the activation/motion blocks. Keep its binary
-        // flight gate and Stylized solver instead of silently opting it into
-        // speed gating or world-space transport.
+        const storedSchema = Number(rawStoredConfig?.schema_version);
+        const shouldPersistSchemaMigration = !!rawStoredConfig
+            && typeof rawStoredConfig === "object"
+            && (!Number.isFinite(storedSchema) || storedSchema < HERO_SPIRIT_SCHEMA_VERSION);
+        // В JSON v5 не было блоков activation/motion: сохраняем прежний
+        // бинарный полётный шлюз и решатель Stylized.
         if (rawStoredConfig && typeof rawStoredConfig === "object") {
-            const storedSchema = Number(rawStoredConfig.schema_version);
+            storageDefaults.mode = rawStoredConfig.mode === "legacy"
+                || rawStoredConfig.mode === "surface_dissolve"
+                ? rawStoredConfig.mode
+                : rawStoredConfig.surface_flow?.enabled === true ? "surface_dissolve" : "legacy";
             if (!rawStoredConfig.activation
                 || !Number.isFinite(storedSchema)
-                || storedSchema < HERO_SPIRIT_SCHEMA_VERSION) {
+                || storedSchema < 6) {
                 storageDefaults.activation.mode = "flight";
             }
             if (!rawStoredConfig.motion_sync) storageDefaults.motion_sync.mode = "stylized";
+            if (!Number.isFinite(storedSchema) || storedSchema < 7) {
+                storageDefaults.activation.speed_mix = 1;
+                storageDefaults.activation.finish_mode = "natural_tail";
+                storageDefaults.motion_sync.movement_mix = 1;
+            }
         }
         this.config = normalizeHeroSpiritConfig(options.Read(CONFIG_KEY, storageDefaults, true));
+        if (shouldPersistSchemaMigration) options.Set(CONFIG_KEY, this.config);
         this._color1.set(this.config.rendering.color1);
         this._color2.set(this.config.rendering.color2);
         this._emitterDebug.name = "hero_spirit_emitter_debug";
@@ -369,13 +395,16 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         if (patch.activation_mode !== undefined) this.config.activation.mode = patch.activation_mode;
         if (patch.activation_speed_source !== undefined) this.config.activation.speed_source = patch.activation_speed_source;
         if (patch.activation_speed_range) Object.assign(this.config.activation.speed_range, patch.activation_speed_range);
+        if (patch.activation_speed_mix !== undefined) this.config.activation.speed_mix = patch.activation_speed_mix;
         if (patch.activation_rise_time !== undefined) this.config.activation.rise_time = patch.activation_rise_time;
         if (patch.activation_fall_time !== undefined) this.config.activation.fall_time = patch.activation_fall_time;
         if (patch.activation_start_delay !== undefined) this.config.activation.start_delay = patch.activation_start_delay;
+        if (patch.activation_finish_mode !== undefined) this.config.activation.finish_mode = patch.activation_finish_mode;
         if (patch.activation_curve_preset !== undefined) this.config.activation.curve_preset = patch.activation_curve_preset;
         if (patch.activation_curve) this.config.activation.curve.splice(0, 4, ...patch.activation_curve);
         if (patch.motion_sync_mode !== undefined) this.config.motion_sync.mode = patch.motion_sync_mode;
         if (patch.motion_external_mix !== undefined) this.config.motion_sync.external_mix = patch.motion_external_mix;
+        if (patch.motion_movement_mix !== undefined) this.config.motion_sync.movement_mix = patch.motion_movement_mix;
         if (patch.motion_world_lock !== undefined) this.config.motion_sync.world_lock = patch.motion_world_lock;
         if (patch.motion_release_inherit !== undefined) this.config.motion_sync.release_inherit = patch.motion_release_inherit;
         if (patch.emission_rate !== undefined) this.config.generator.emission_rate = patch.emission_rate;
@@ -484,6 +513,11 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             "speed_range",
             canonicalControlOptions(HERO_SPIRIT_GUI.activation.speedRange),
         ).on("change", () => onChange());
+        const activationSpeedMixBinding = activation.addInput(
+            this.config.activation,
+            "speed_mix",
+            canonicalControlOptions(HERO_SPIRIT_GUI.activation.speedMix),
+        ).on("change", () => onChange());
         const activationRiseBinding = activation.addInput(
             this.config.activation,
             "rise_time",
@@ -494,8 +528,16 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             "fall_time",
             canonicalControlOptions(HERO_SPIRIT_GUI.activation.fallTime),
         ).on("change", () => onChange());
+        const activationFinishBinding = activation.addInput(
+            this.config.activation,
+            "finish_mode",
+            canonicalControlOptions(HERO_SPIRIT_GUI.activation.finishMode),
+        ).on("change", () => onChange());
         this._activationSpeedGuiBindings.push(
             activationSpeedRangeBinding,
+            activationSpeedMixBinding,
+        );
+        this._activationTimingGuiBindings.push(
             activationRiseBinding,
             activationFallBinding,
             activation.addInput(
@@ -503,6 +545,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 "start_delay",
                 canonicalControlOptions(HERO_SPIRIT_GUI.activation.startDelay),
             ).on("change", () => onChange()),
+            activationFinishBinding,
         );
         const activationCurveChildStart = activation.children.length;
         const activationCurveControl = addCustomBezierControl({
@@ -514,7 +557,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             labelCurve: HERO_SPIRIT_GUI.activation.curve,
             onChange: () => onChange(),
         });
-        this._activationSpeedGuiBindings.push(
+        this._activationTimingGuiBindings.push(
             ...activation.children.slice(activationCurveChildStart) as unknown as Array<{
                 hidden: boolean;
                 disabled: boolean;
@@ -548,10 +591,16 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             this._resetMotionFrameState();
             onChange(true);
         });
+        this._motionSurfaceGuiBindings.push(motionSyncModeBinding);
         const externalMixBinding = motionSync.addInput(
             this.config.motion_sync,
             "external_mix",
             canonicalControlOptions(HERO_SPIRIT_GUI.motionSync.externalMix),
+        ).on("change", () => onChange());
+        const movementMixBinding = motionSync.addInput(
+            this.config.motion_sync,
+            "movement_mix",
+            canonicalControlOptions(HERO_SPIRIT_GUI.motionSync.movementMix),
         ).on("change", () => onChange());
         this._motionWorldGuiBindings.push(
             motionSync.addInput(
@@ -1006,6 +1055,11 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             activationSpeedRangeBinding,
         );
         registerTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.spiritActivationSpeedMix,
+            [folder, activation],
+            activationSpeedMixBinding,
+        );
+        registerTarget(
             SUNFLY_QUICK_CONTROL_TARGETS.spiritActivationRiseTime,
             [folder, activation],
             activationRiseBinding,
@@ -1014,6 +1068,11 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             SUNFLY_QUICK_CONTROL_TARGETS.spiritActivationFallTime,
             [folder, activation],
             activationFallBinding,
+        );
+        registerTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.spiritActivationFinishMode,
+            [folder, activation],
+            activationFinishBinding,
         );
         registerTarget(
             SUNFLY_QUICK_CONTROL_TARGETS.spiritMotionSyncMode,
@@ -1025,6 +1084,11 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             [folder, motionSync],
             externalMixBinding,
         );
+        registerTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.spiritMovementMix,
+            [folder, motionSync],
+            movementMixBinding,
+        );
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.spiritParticleSize, [folder, rendering], particleSizeBinding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.spiritColor1, [folder, rendering], color1Binding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.spiritColor2, [folder, rendering], color2Binding);
@@ -1033,7 +1097,14 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         return folder;
     }
 
-    update(renderer: WebGLRenderer, delta: number, elapsed: number, hero: Hero | null, morphMesh: MorphMesh | null = null) {
+    update(
+        renderer: WebGLRenderer,
+        delta: number,
+        elapsed: number,
+        hero: Hero | null,
+        morphMesh: MorphMesh | null = null,
+        worldWind: WorldWind | null = null,
+    ) {
         this._cloudCompositeShadowLight = morphMesh?.getEnvironmentShadowLight() ?? null;
         this.visible = this.config.enabled;
         if (!this.config.enabled || !hero) {
@@ -1059,10 +1130,13 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         }
 
         this._resolveEmitter(hero, interaction, Math.max(0, delta));
-        this._updateMotionFrame(hero, morphMesh, Math.max(0, delta));
+        this._updateMotionFrame(hero, morphMesh, Math.max(0, delta), worldWind);
         const animationState = hero.getFlightVisualState();
         this._updateActivation(animationState, Math.max(0, delta));
-        const emitting = this._emissionStrength > 0.00001;
+        const emissionStrength = this._emissionStrength > HERO_SPIRIT_EMISSION_EPSILON
+            ? this._emissionStrength
+            : 0;
+        const emitting = emissionStrength > 0;
         if (emitting) {
             this._lastEmissionElapsed = elapsed;
             this._particlesAlive = true;
@@ -1085,29 +1159,51 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             return;
         }
 
+        if (this._unsupported || (!this._positionTarget && emitting && !this._supportsRenderer(renderer))) {
+            this._unsupported = true;
+            if (!this._warnedUnsupported) {
+                this._warnedUnsupported = true;
+                console.warn("[HeroSpirit] Float render targets or vertex textures are not supported; effect disabled.");
+            }
+            this._particlesAlive = false;
+            this._trailHistory.length = 0;
+            this._surfaceSource.dispose();
+            this._syncParticleVisibility();
+            this._syncEmitterDebug();
+            this._syncSurfaceFlowDebug();
+            return;
+        }
+
+        if (!this._positionTarget && !emitting) {
+            this._particlesAlive = false;
+            this._trailHistory.length = 0;
+            this._hasSmoothedFlow = false;
+            this._lastFlowMode = null;
+            this._surfaceSource.restoreBirdMaterials();
+            this._syncParticleVisibility();
+            this._syncEmitterDebug();
+            this._syncSurfaceFlowDebug();
+            return;
+        }
+
         const shouldSampleSurface = this._isSurfaceDissolve() || this.config.emitter.mode === "surface";
         const surfaceReady = this._surfaceSource.update(
             hero,
             this,
             this.config,
-            this._activationVisualStrength > 0.00001,
+            this._activationVisualStrength > HERO_SPIRIT_EMISSION_EPSILON,
             shouldSampleSurface,
             this._activationVisualStrength,
         );
         this._updateFlowFrame(hero, interaction, elapsed, Math.max(0, delta), surfaceReady);
         this._syncSurfaceFlowDebug();
-        if (!this._positionTarget && !emitting) {
-            this._syncEmitterDebug();
-            this._syncSurfaceFlowDebug();
-            return;
-        }
         if (!this._ensureResources(renderer)) return;
         if (this._resetRequested) {
             this._initializePositionTargets(renderer);
             this._resetRequested = false;
         }
 
-        this._simulate(renderer, Math.max(0, Math.min(0.1, delta)), this._emissionStrength);
+        this._simulate(renderer, Math.max(0, Math.min(0.1, delta)), emissionStrength);
         this._updateParticleMaterials();
         this._syncParticleVisibility();
         this._syncEmitterDebug();
@@ -1115,11 +1211,30 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     }
 
     hasRenderableParticles() {
-        return this.config.enabled && this._particlesAlive && !!this._positionTarget;
+        return this.config.enabled
+            && this._particlesAlive
+            && this._activationVisibility > HERO_SPIRIT_EMISSION_EPSILON
+            && !!this._positionTarget;
+    }
+
+    setCloudInteractionAvailable(available: boolean, unavailableReason = "Cloud недоступен") {
+        const next = available === true;
+        const nextReason = unavailableReason || "Cloud недоступен";
+        const changed = this._cloudInteractionAvailable !== next
+            || this._cloudInteractionUnavailableReason !== nextReason;
+        this._cloudInteractionAvailable = next;
+        this._cloudInteractionUnavailableReason = nextReason;
+        if (!next) this.setCloudCompositeActive(false);
+        if (!changed) {
+            this._syncCloudInteractionRuntimeMode();
+            return;
+        }
+        this._syncCloudInteractionMaterialState();
     }
 
     setCloudCompositeActive(active: boolean) {
         const next = active === true
+            && this._cloudInteractionAvailable
             && this.config.cloud_interaction.mode === "depth_composite"
             && this.hasRenderableParticles();
         if (this._cloudCompositeActive === next) {
@@ -1131,8 +1246,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             this.endCloudCompositeBasePass();
             this._disposeCloudCompositeLayer();
         }
-        this._syncCloudInteractionRuntimeMode();
-        this._syncParticleVisibility();
+        this._syncCloudInteractionMaterialState();
     }
 
     /**
@@ -1245,6 +1359,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         if (material.uniforms.flipRatio) material.uniforms.flipRatio.value = this._flipRatio;
         if (material.uniforms.worldScale) material.uniforms.worldScale.value = this._worldScale;
         if (material.uniforms.particleSize) material.uniforms.particleSize.value = this.config.rendering.particle_size;
+        if (material.uniforms.activationVisibility) material.uniforms.activationVisibility.value = this._activationVisibility;
         if (material.uniforms.surfaceFlowEnabled) material.uniforms.surfaceFlowEnabled.value = this._isSurfaceDissolve() ? 1 : 0;
         if (material.uniforms.surfacePhaseFraction) material.uniforms.surfacePhaseFraction.value = this._getSurfacePhaseFraction();
         if (material.uniforms.surfaceStartSize) material.uniforms.surfaceStartSize.value = this.config.surface_flow.start_size;
@@ -1323,6 +1438,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         this._velocityTarget = null;
         this._previousVelocityTarget = null;
         this._resourceAmount = null;
+        this._particlesAlive = false;
         this._hasPreviousModelView = false;
         this._simulationTime = 0;
         this._hasSmoothedFlow = false;
@@ -1352,9 +1468,11 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         this.config.activation.mode = next.activation.mode;
         this.config.activation.speed_source = next.activation.speed_source;
         Object.assign(this.config.activation.speed_range, next.activation.speed_range);
+        this.config.activation.speed_mix = next.activation.speed_mix;
         this.config.activation.rise_time = next.activation.rise_time;
         this.config.activation.fall_time = next.activation.fall_time;
         this.config.activation.start_delay = next.activation.start_delay;
+        this.config.activation.finish_mode = next.activation.finish_mode;
         this.config.activation.curve_preset = next.activation.curve_preset;
         this.config.activation.curve.splice(0, 4, ...next.activation.curve);
         Object.assign(this.config.motion_sync, next.motion_sync);
@@ -1403,6 +1521,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     private _syncGuiModeVisibility() {
         const surface = this.config.mode === "surface_dissolve";
         const speedActivation = this.config.activation.mode === "flight_speed";
+        const timedActivation = this.config.activation.mode !== "flight";
         const worldLocked = surface && this.config.motion_sync.mode === "world_locked";
         this.config.surface_flow.enabled = surface;
         if (surface) this.config.emitter.debug = false;
@@ -1418,6 +1537,14 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         this._activationSpeedGuiBindings.forEach((binding) => {
             binding.hidden = !speedActivation;
             binding.disabled = !speedActivation;
+        });
+        this._activationTimingGuiBindings.forEach((binding) => {
+            binding.hidden = !timedActivation;
+            binding.disabled = !timedActivation;
+        });
+        this._motionSurfaceGuiBindings.forEach((binding) => {
+            binding.hidden = !surface;
+            binding.disabled = !surface;
         });
         this._motionWorldGuiBindings.forEach((binding) => {
             binding.hidden = !worldLocked;
@@ -1448,16 +1575,28 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     }
 
     private _syncCloudInteractionRuntimeMode() {
-        const mode = this.config.cloud_interaction.mode;
-        this._cloudInteractionRuntime.active_mode = mode === "depth_hash"
-            ? this.hasRenderableParticles() ? "Малая · активна" : "Малая · ожидание"
-            : mode === "depth_composite"
-                ? this._cloudCompositeActive ? "Умеренная · активна" : "Умеренная · fallback"
-                : "Выключено";
-        if (mode !== "depth_composite" || !this._cloudCompositeActive) {
+        const savedMode = this.config.cloud_interaction.mode;
+        const effectiveMode = this._getEffectiveCloudInteractionMode();
+        this._cloudInteractionRuntime.active_mode = savedMode === "off"
+            ? "Выключено"
+            : !this._cloudInteractionAvailable
+                ? `${savedMode === "depth_hash" ? "Малая" : "Умеренная"} · fallback · ${this._cloudInteractionUnavailableReason}`
+                : effectiveMode === "depth_hash"
+                    ? this.hasRenderableParticles() ? "Малая · активна" : "Малая · ожидание"
+                    : effectiveMode === "depth_composite"
+                        ? "Умеренная · активна"
+                        : this.hasRenderableParticles() ? "Умеренная · fallback" : "Умеренная · ожидание";
+        if (effectiveMode !== "depth_composite") {
             this._cloudInteractionRuntime.rt_size = "—";
             this._cloudInteractionRuntime.approx_memory_mib = 0;
         }
+    }
+
+    private _getEffectiveCloudInteractionMode(): HeroSpiritConfig["cloud_interaction"]["mode"] {
+        const savedMode = this.config.cloud_interaction.mode;
+        if (savedMode === "off" || !this._cloudInteractionAvailable) return "off";
+        if (savedMode === "depth_composite" && !this._cloudCompositeActive) return "off";
+        return savedMode;
     }
 
     private _isSurfaceDissolve() {
@@ -1516,18 +1655,29 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
 
     private _resetActivationState() {
         this._activationResponseT = 0;
+        this._activationVisibilityResponseT = 1;
         this._activationFlightElapsed = 0;
         this._activationFlightActive = false;
         this._emissionStrength = 0;
         this._activationVisualStrength = 0;
+        this._activationVisibility = 1;
+        this._landingPoolResetDone = false;
         this._activationRuntime.activation_state = "Idle";
+        this._activationRuntime.activation_mode = "Flight Legacy";
         this._activationRuntime.activation_speed = 0;
         this._activationRuntime.activation_speed_k = 0;
+        this._activationRuntime.activation_speed_mix = 0;
         this._activationRuntime.activation_k = 0;
+        this._activationRuntime.finish_mode = "Natural tail";
+        this._activationRuntime.finish_k = 1;
     }
 
     private _updateActivation(animationState: HeroMotionAnimationState, delta: number) {
         const flightActive = animationState.flying || animationState.takingOff;
+        const mode = this.config.activation.mode;
+        const timedActivation = mode !== "flight";
+        const justStarted = flightActive && !this._activationFlightActive;
+        if (justStarted) this._landingPoolResetDone = false;
         let speed = 0;
         if (this.config.activation.speed_source === "total") {
             speed = this._heroVelocityWorld.length();
@@ -1545,21 +1695,22 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             ? Math.max(0, Math.min(1, (speed - speedRange.min) / speedSpan))
             : speed >= speedRange.max ? 1 : 0;
 
-        if (this.config.activation.mode === "flight") {
-            // Compatibility/rollback path: exactly the former binary flight
-            // gate. Delay, response times and curve belong to flight_speed.
+        if (mode === "flight") {
+            // Путь совместимости: прежний бинарный полётный шлюз без новых
+            // задержек, кривой, finish и времени отклика новых режимов.
             this._activationResponseT = flightActive ? 1 : 0;
             this._activationFlightElapsed = flightActive ? this._activationFlightElapsed + delta : 0;
             this._emissionStrength = flightActive ? 1 : 0;
             this._activationVisualStrength = this._emissionStrength;
+            this._activationVisibilityResponseT = 1;
+            this._activationVisibility = 1;
             this._activationRuntime.activation_state = flightActive ? "Active · flight" : "Idle";
         } else {
-            const justStarted = flightActive && !this._activationFlightActive;
             if (!flightActive) {
                 this._activationFlightElapsed = 0;
             } else if (justStarted) {
-                // Even a zero configured delay keeps the first flight frame
-                // empty, avoiding a full-pool first-frame burst.
+                // Даже при нулевой задержке первый кадр полёта остаётся пустым,
+                // чтобы весь пул не родился одним резким всплеском.
                 this._activationFlightElapsed = 0;
             } else {
                 this._activationFlightElapsed += Math.max(0, delta);
@@ -1567,36 +1718,88 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             const delayPassed = flightActive
                 && !justStarted
                 && this._activationFlightElapsed >= this.config.activation.start_delay;
-            const target = delayPassed ? speedT : 0;
+            const finishAtLanding = this.config.activation.finish_mode === "at_landing";
+            const landingFadeActive = finishAtLanding
+                && flightActive
+                && animationState.landingPredicted
+                && Number.isFinite(animationState.timeToLanding)
+                && animationState.timeToLanding >= 0
+                && animationState.timeToLanding <= this.config.activation.fall_time;
+            const speedMix = Math.max(0, Math.min(1, this.config.activation.speed_mix));
+            const flightTarget = mode === "flight_speed"
+                ? 1 + (speedT - 1) * speedMix
+                : 1;
+            const target = delayPassed && !landingFadeActive ? flightTarget : 0;
             const responseTime = target >= this._activationResponseT
                 ? this.config.activation.rise_time
                 : this.config.activation.fall_time;
-            const maxStep = responseTime <= 0.000001
-                ? 1
-                : Math.max(0, delta) / responseTime;
-            if (this._activationResponseT < target) {
-                this._activationResponseT = Math.min(target, this._activationResponseT + maxStep);
-            } else if (this._activationResponseT > target) {
-                this._activationResponseT = Math.max(target, this._activationResponseT - maxStep);
-            }
-            this._activationResponseT = Math.max(0, Math.min(1, this._activationResponseT));
+            this._activationResponseT = this._approachActivationValue(
+                this._activationResponseT,
+                target,
+                responseTime,
+                delta,
+            );
             this._activationVisualStrength = evalCurve(
                 this.config.activation.curve,
                 this._activationResponseT,
             );
-            // Landing is a hard birth gate. The response remains available to
-            // fade the bird material without spawning particles on the ground.
+            // На подтверждённой посадке рождения прекращаются сразу. До неё
+            // At landing успевает плавно свести target и видимость к нулю.
             this._emissionStrength = delayPassed ? this._activationVisualStrength : 0;
-            if (!flightActive) {
+            if (animationState.landed) this._emissionStrength = 0;
+
+            if (finishAtLanding) {
+                if (animationState.landed) {
+                    this._activationResponseT = 0;
+                    this._activationVisualStrength = 0;
+                    this._activationVisibilityResponseT = 0;
+                    this._activationVisibility = 0;
+                    if (!this._landingPoolResetDone) {
+                        // Старый невидимый Trail не должен вернуться при
+                        // быстром повторном взлёте до естественного lifetime.
+                        this._landingPoolResetDone = true;
+                        this._resetRequested = true;
+                        this._particlesAlive = false;
+                        this._lastEmissionElapsed = -Infinity;
+                        this._trailHistory.length = 0;
+                    }
+                } else {
+                    const visibilityTarget = this._landingPoolResetDone || landingFadeActive ? 0 : 1;
+                    const visibilityTime = visibilityTarget >= this._activationVisibilityResponseT
+                        ? this.config.activation.rise_time
+                        : this.config.activation.fall_time;
+                    this._activationVisibilityResponseT = this._approachActivationValue(
+                        this._activationVisibilityResponseT,
+                        visibilityTarget,
+                        visibilityTime,
+                        delta,
+                    );
+                    this._activationVisibility = evalCurve(
+                        this.config.activation.curve,
+                        this._activationVisibilityResponseT,
+                    );
+                }
+            } else {
+                this._activationVisibilityResponseT = 1;
+                this._activationVisibility = 1;
+            }
+
+            if (animationState.landed) {
+                this._activationRuntime.activation_state = finishAtLanding
+                    ? "Finished · landed"
+                    : "Falling · landed";
+            } else if (!flightActive) {
                 this._activationRuntime.activation_state = this._activationResponseT > 0.0001
                     ? "Falling · landed"
                     : "Idle";
+            } else if (landingFadeActive) {
+                this._activationRuntime.activation_state = "Landing fade";
             } else if (!delayPassed) {
                 this._activationRuntime.activation_state = "Start delay";
-            } else if (speedT <= 0.0001) {
-                this._activationRuntime.activation_state = "Waiting for speed";
             } else if (Math.abs(this._activationResponseT - target) <= 0.0001) {
-                this._activationRuntime.activation_state = target >= 0.9999 ? "Active" : "Speed matched";
+                this._activationRuntime.activation_state = mode === "flight_speed" && target < 0.9999
+                    ? "Speed mixed"
+                    : "Active";
             } else {
                 this._activationRuntime.activation_state = target > this._activationResponseT
                     ? "Rising"
@@ -1604,9 +1807,31 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             }
         }
         this._activationFlightActive = flightActive;
+        this._activationRuntime.activation_mode = mode === "flight"
+            ? "Flight Legacy"
+            : mode === "flight_smooth" ? "Flight Smooth" : "Flight + Speed";
         this._activationRuntime.activation_speed = speed;
-        this._activationRuntime.activation_speed_k = this.config.activation.mode === "flight" ? 1 : speedT;
+        this._activationRuntime.activation_speed_k = mode === "flight_speed" ? speedT : 1;
+        this._activationRuntime.activation_speed_mix = mode === "flight_speed"
+            ? this.config.activation.speed_mix
+            : 0;
         this._activationRuntime.activation_k = this._emissionStrength;
+        this._activationRuntime.finish_mode = timedActivation
+            && this.config.activation.finish_mode === "at_landing"
+            ? "At landing"
+            : "Natural tail";
+        this._activationRuntime.finish_k = this._activationVisibility;
+    }
+
+    private _approachActivationValue(current: number, target: number, responseTime: number, delta: number) {
+        const safeCurrent = Math.max(0, Math.min(1, current));
+        const safeTarget = Math.max(0, Math.min(1, target));
+        const maxStep = responseTime <= 0.000001
+            ? 1
+            : Math.max(0, delta) / responseTime;
+        if (safeCurrent < safeTarget) return Math.min(safeTarget, safeCurrent + maxStep);
+        if (safeCurrent > safeTarget) return Math.max(safeTarget, safeCurrent - maxStep);
+        return safeCurrent;
     }
 
     private _resetMotionFrameState() {
@@ -1627,7 +1852,12 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         this._motionFrameTeleported = false;
     }
 
-    private _updateMotionFrame(hero: Hero, morphMesh: MorphMesh | null, delta: number) {
+    private _updateMotionFrame(
+        hero: Hero,
+        morphMesh: MorphMesh | null,
+        delta: number,
+        worldWind: WorldWind | null,
+    ) {
         hero.getSkyMotionVelocity(this._heroVelocityWorld);
         hero.getSelfMotionVelocity(this._selfVelocityWorld);
 
@@ -1682,16 +1912,31 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         const environment = morphMesh?.config.environment;
         const wind = environment?.wind;
         const windAngle = (wind?.direction ?? 0) * Math.PI / 180;
-        const windSpeed = environment?.enabled && wind?.enabled ? Math.max(0, wind.speed) : 0;
-        this._windDirection.set(Math.cos(windAngle), 0, Math.sin(windAngle));
-        this._ambientWindVelocityWorld.copy(this._windDirection).multiplyScalar(
-            windSpeed * this.config.motion_sync.external_mix,
-        );
+        // Morph remains the local Spirit branch. World Wind resolves Local /
+        // World / Blend without writing the result back into either config.
+        const windSpeed = environment?.enabled && wind?.enabled
+            ? Math.max(0, wind.speed)
+            : 0;
+        this._windDirection
+            .set(Math.cos(windAngle), 0, Math.sin(windAngle))
+            .multiplyScalar(windSpeed);
+        if (worldWind) {
+            worldWind.resolveConsumer(
+                "spirit",
+                this._windDirection,
+                hero.posHero,
+                this._ambientWindVelocityWorld,
+            );
+        } else {
+            this._ambientWindVelocityWorld.copy(this._windDirection);
+        }
+        this._ambientWindVelocityWorld.multiplyScalar(this.config.motion_sync.external_mix);
 
         this._motionSyncRuntime.motion_space = this._isSurfaceDissolve()
             ? this.config.motion_sync.mode === "world_locked" ? "World locked" : "Stylized"
             : "Legacy";
         this._motionSyncRuntime.external_speed = this._ambientWindVelocityWorld.length();
+        this._motionSyncRuntime.movement_mix = this.config.motion_sync.movement_mix;
         this._motionSyncRuntime.world_shift = this._environmentFrameDeltaWorld.length();
     }
 
@@ -1704,6 +1949,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     ) {
         const worldLocked = this._isSurfaceDissolve()
             && this.config.motion_sync.mode === "world_locked";
+        const movementMix = Math.max(0, Math.min(1, this.config.motion_sync.movement_mix));
         if (this._lastMotionSyncMode !== null && this._lastMotionSyncMode !== this.config.motion_sync.mode) {
             this._trailHistory.length = 0;
             this._hasSmoothedFlow = false;
@@ -1716,7 +1962,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 .multiplyScalar(this.config.surface_flow.wind_influence)
                 .addScaledVector(
                     this._heroRelativeVelocityWorld,
-                    -this.config.surface_flow.speed_influence,
+                    -this.config.surface_flow.speed_influence * movementMix,
                 );
             this._releasedAirVelocityWorld.copy(this._ambientWindVelocityWorld)
                 .multiplyScalar(this.config.surface_flow.wind_influence);
@@ -1724,7 +1970,10 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         } else if (this._isSurfaceDissolve()) {
             this._physicalFlowWorld.copy(this._ambientWindVelocityWorld)
                 .multiplyScalar(this.config.surface_flow.wind_influence)
-                .addScaledVector(this._heroVelocityWorld, -this.config.surface_flow.speed_influence);
+                .addScaledVector(
+                    this._heroVelocityWorld,
+                    -this.config.surface_flow.speed_influence * movementMix,
+                );
 
             this._heroForwardWorld.copy(interaction.forward).transformDirection(hero.matrixWorld);
             if (this._heroForwardWorld.lengthSq() < 0.000001) this._heroForwardWorld.set(0, 0, 1);
@@ -1734,7 +1983,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 .multiplyScalar(this.config.surface_flow.wind_influence)
                 .addScaledVector(
                     this._heroForwardWorld,
-                    -travelSpeed * this.config.surface_flow.speed_influence,
+                    -travelSpeed * this.config.surface_flow.speed_influence * movementMix,
                 );
             this._softFlowWorld.y = this._physicalFlowWorld.y * this.config.surface_flow.vertical_influence;
 
@@ -1758,7 +2007,10 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             // Legacy path stays byte-for-byte equivalent in meaning: the shader
             // still applies windInfluence and velocityInherit separately.
             this._airVelocityWorld.copy(this._ambientWindVelocityWorld)
-                .addScaledVector(this._heroVelocityWorld, -this.config.simulator.relative_wind);
+                .addScaledVector(
+                    this._heroVelocityWorld,
+                    -this.config.simulator.relative_wind * movementMix,
+                );
             this._releasedAirVelocityWorld.copy(this._airVelocityWorld);
             this._hasSmoothedFlow = false;
         }
@@ -1921,6 +2173,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 airVelocity: { value: new Vector3() },
                 releasedAirVelocity: { value: new Vector3() },
                 motionWorldLocked: { value: 0 },
+                movementMix: { value: 1 },
                 releaseInherit: { value: 0 },
                 trailP0: { value: new Vector3() },
                 trailP1: { value: new Vector3() },
@@ -2092,6 +2345,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         velocityUniforms.releasedAirVelocity.value.copy(this._releasedAirVelocityLocal);
         velocityUniforms.motionWorldLocked.value = this._isSurfaceDissolve()
             && this.config.motion_sync.mode === "world_locked" ? 1 : 0;
+        velocityUniforms.movementMix.value = this.config.motion_sync.movement_mix;
         velocityUniforms.releaseInherit.value = this.config.motion_sync.release_inherit;
         velocityUniforms.trailP0.value.copy(this._trailP0);
         velocityUniforms.trailP1.value.copy(this._trailP1);
@@ -2237,7 +2491,8 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     }
 
     private _createParticleMaterial(vertexShader: string, triangles = false, surfaceShell = false) {
-        const depthHashShell = surfaceShell && this.config.cloud_interaction.mode === "depth_hash";
+        const effectiveCloudMode = this._getEffectiveCloudInteractionMode();
+        const depthHashShell = surfaceShell && effectiveCloudMode === "depth_hash";
         const material = new ShaderMaterial({
             defines: triangles ? {} : { POINT_PARTICLE: 1 },
             uniforms: {
@@ -2257,6 +2512,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 emissiveIntensity: { value: this.config.rendering.emissive_intensity },
                 shadowDarkness: { value: this.config.rendering.shadowDarkness },
                 opacity: { value: this.config.rendering.opacity },
+                activationVisibility: { value: this._activationVisibility },
                 surfaceFlowEnabled: { value: this._isSurfaceDissolve() ? 1 : 0 },
                 surfacePhaseFraction: { value: this._getSurfacePhaseFraction() },
                 surfaceStartSize: { value: this.config.surface_flow.start_size },
@@ -2264,9 +2520,9 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 surfaceShellPass: { value: surfaceShell ? 1 : 0 },
                 surfaceShellOpacity: { value: this.config.surface_flow.shell_opacity },
                 cloudInteractionMode: {
-                    value: this.config.cloud_interaction.mode === "depth_hash"
+                    value: effectiveCloudMode === "depth_hash"
                         ? 1
-                        : this.config.cloud_interaction.mode === "depth_composite" ? 2 : 0,
+                        : effectiveCloudMode === "depth_composite" ? 2 : 0,
                 },
                 cloudHashCoverage: { value: this.config.cloud_interaction.hash_coverage },
                 cloudHashAlphaCutoff: { value: this.config.cloud_interaction.hash_alpha_cutoff },
@@ -2292,6 +2548,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 worldScale: { value: this._worldScale },
                 flipRatio: { value: 0 },
                 particleSize: { value: this.config.rendering.particle_size },
+                activationVisibility: { value: this._activationVisibility },
                 surfaceFlowEnabled: { value: this._isSurfaceDissolve() ? 1 : 0 },
                 surfacePhaseFraction: { value: this._getSurfacePhaseFraction() },
                 surfaceStartSize: { value: this.config.surface_flow.start_size },
@@ -2314,6 +2571,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             worldScale: { value: this._worldScale },
             flipRatio: { value: 0 },
             particleSize: { value: this.config.rendering.particle_size },
+            activationVisibility: { value: this._activationVisibility },
             surfaceFlowEnabled: { value: this._isSurfaceDissolve() ? 1 : 0 },
             surfacePhaseFraction: { value: this._getSurfacePhaseFraction() },
             surfaceStartSize: { value: this.config.surface_flow.start_size },
@@ -2425,14 +2683,12 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             material.uniforms.emissiveIntensity.value = this.config.rendering.emissive_intensity;
             material.uniforms.shadowDarkness.value = this.config.rendering.shadowDarkness;
             material.uniforms.opacity.value = this.config.rendering.opacity;
+            material.uniforms.activationVisibility.value = this._activationVisibility;
             material.uniforms.surfaceFlowEnabled.value = this._isSurfaceDissolve() ? 1 : 0;
             material.uniforms.surfacePhaseFraction.value = this._getSurfacePhaseFraction();
             material.uniforms.surfaceStartSize.value = this.config.surface_flow.start_size;
             material.uniforms.sourceColorMix.value = this.config.surface_flow.source_color_mix;
             material.uniforms.surfaceShellOpacity.value = this.config.surface_flow.shell_opacity;
-            material.uniforms.cloudInteractionMode.value = this.config.cloud_interaction.mode === "depth_hash"
-                ? 1
-                : this.config.cloud_interaction.mode === "depth_composite" ? 2 : 0;
             material.uniforms.cloudHashCoverage.value = this.config.cloud_interaction.hash_coverage;
             material.uniforms.cloudHashAlphaCutoff.value = this.config.cloud_interaction.hash_alpha_cutoff;
             if (material.uniforms.flipRatio) material.uniforms.flipRatio.value = this._flipRatio;
@@ -2443,12 +2699,32 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             material.uniforms.textureVelocity.value = this._velocityTarget?.texture ?? null;
             material.uniforms.worldScale.value = this._worldScale;
             material.uniforms.particleSize.value = this.config.rendering.particle_size;
+            material.uniforms.activationVisibility.value = this._activationVisibility;
             material.uniforms.surfaceFlowEnabled.value = this._isSurfaceDissolve() ? 1 : 0;
             material.uniforms.surfacePhaseFraction.value = this._getSurfacePhaseFraction();
             material.uniforms.surfaceStartSize.value = this.config.surface_flow.start_size;
             if (material.uniforms.flipRatio) material.uniforms.flipRatio.value = this._flipRatio;
         });
-        const depthHashShell = this.config.cloud_interaction.mode === "depth_hash";
+        this._syncCloudInteractionMaterialState();
+    }
+
+    private _syncCloudInteractionMaterialState() {
+        const effectiveMode = this._getEffectiveCloudInteractionMode();
+        const uniformMode = effectiveMode === "depth_hash"
+            ? 1
+            : effectiveMode === "depth_composite" ? 2 : 0;
+        [
+            this._pointMesh?.material,
+            this._triangleMesh?.material,
+            this._surfacePointMesh?.material,
+            this._surfaceTriangleMesh?.material,
+        ].forEach((material) => {
+            if (material?.uniforms.cloudInteractionMode) {
+                material.uniforms.cloudInteractionMode.value = uniformMode;
+            }
+        });
+
+        const depthHashShell = effectiveMode === "depth_hash";
         [this._surfacePointMesh?.material, this._surfaceTriangleMesh?.material].forEach((material) => {
             if (!material) return;
             const nextBlending = depthHashShell ? NormalBlending : NoBlending;
@@ -2457,12 +2733,16 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             material.blending = nextBlending;
             material.needsUpdate = true;
         });
+        this._syncParticleVisibility();
+        this._syncCloudInteractionRuntimeMode();
     }
 
     private _syncParticleVisibility() {
-        const visible = this.config.enabled && this._particlesAlive;
+        const visible = this.config.enabled
+            && this._particlesAlive
+            && this._activationVisibility > HERO_SPIRIT_EMISSION_EPSILON;
         const mainVisible = visible;
-        const depthHashShell = this.config.cloud_interaction.mode === "depth_hash";
+        const depthHashShell = this._getEffectiveCloudInteractionMode() === "depth_hash";
         const surfaceShell = visible
             && (depthHashShell || (this._surfaceSource.count > 0 && this._isSurfaceDissolve()));
         if (this._pointMesh) this._pointMesh.visible = mainVisible && !this.config.rendering.useTriangleParticles;

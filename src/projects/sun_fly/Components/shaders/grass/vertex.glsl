@@ -71,6 +71,7 @@ uniform float uTest_2/* =1.2 */;
 uniform float uTest_3/* =0.44 */;
 uniform float uWindWaveScale;
 uniform vec2 uWindDirection;
+uniform float uWindPhase;
 
 const float PI = 3.14159265358979323846;
 
@@ -329,8 +330,8 @@ void main() {
         : normalize(vec2(1.0));
     vec2 windSide = vec2(-windDir.y, windDir.x);
     vec2 windUv = vec2(
-        tTime - dot(tOffset, windDir) / windWaveSize,
-        tTime * 0.73 - dot(tOffset, windSide) / windWaveSize
+        uWindPhase - dot(tOffset, windDir) / windWaveSize,
+        uWindPhase * 0.73 - dot(tOffset, windSide) / windWaveSize
     );
     float windSample = snoise(windUv);
     float noise = uTest_2 - windSample;

@@ -48,7 +48,8 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
         },
         motion: {
             start: {
-                duration: 0.65,
+                duration: 0.22,
+                sync_jump_t: true,
                 speed_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
                 speed_curve_preset: "ease_in_out",
             },
@@ -300,6 +301,7 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
         if (motion.start && typeof motion.start === "object") {
             const start = motion.start;
             if (start.duration != null) conf.motion.start.duration = Number(start.duration);
+            if (start.sync_jump_t != null) conf.motion.start.sync_jump_t = start.sync_jump_t !== false;
             if (start.speed_curve != null) conf.motion.start.speed_curve = curveFromUnknown(start.speed_curve, conf.motion.start.speed_curve);
             if (start.speed_curve_preset != null) {
                 conf.motion.start.speed_curve_preset = normalizePreset(start.speed_curve_preset);
@@ -820,7 +822,8 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.surface.align_h = Math.max(0.001, readNumber(conf.surface?.align_h, 0.7));
     conf.motion = conf.motion ?? createHeroMotionDefaultConfig().motion;
     conf.motion.start = conf.motion.start ?? createHeroMotionDefaultConfig().motion.start;
-    conf.motion.start.duration = Math.max(0.01, readNumber(conf.motion.start.duration, 0.65));
+    conf.motion.start.duration = Math.max(0.01, readNumber(conf.motion.start.duration, 0.22));
+    conf.motion.start.sync_jump_t = conf.motion.start.sync_jump_t !== false;
     normalizeCurveConfig(conf.motion.start as unknown as Record<string, any>, "speed_curve", "speed_curve_preset", CURVE_PRESETS.ease_in_out);
     conf.motion.cruise = conf.motion.cruise ?? createHeroMotionDefaultConfig().motion.cruise;
     conf.motion.cruise.base_speed = Math.max(0, readNumber(conf.motion.cruise.base_speed, readNumber(conf.animation?.idle_speed, 0.18)));
@@ -953,6 +956,9 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.jump.jump_1_h = Math.max(0, readNumber(conf.jump.jump_1_h, 0.9));
     conf.jump.jump_2_h = Math.max(0, readNumber(conf.jump.jump_2_h, 0.78));
     conf.jump.jump_up_t = Math.max(0.01, readNumber(conf.jump.jump_up_t, 0.22));
+    if (conf.motion.start.sync_jump_t) {
+        conf.motion.start.duration = conf.jump.jump_up_t;
+    }
     conf.jump.jump_2_cd = Math.max(0.01, readNumber(conf.jump.jump_2_cd, 0.42));
     conf.jump.jump_2_window_t = Math.max(0.01, readNumber(conf.jump.jump_2_window_t, conf.jump.jump_2_cd));
     conf.jump.air_repeat_t = Math.max(0.01, readNumber(conf.jump.air_repeat_t, conf.jump.jump_2_cd));

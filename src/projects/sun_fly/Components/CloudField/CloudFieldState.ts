@@ -35,6 +35,8 @@ const STATE_FRAGMENT = `
     uniform float uTime;
     uniform vec2 uWindDirection;
     uniform float uWindSpeed;
+    uniform vec2 uWindOffset;
+    uniform float uUseWindOffset;
     uniform float uFrequency;
     uniform float uCoverage;
     uniform float uOpenSky;
@@ -70,7 +72,11 @@ const STATE_FRAGMENT = `
     }
 
     vec4 createBaseState(vec2 fieldPos) {
-        vec2 wind = uTime * uWindSpeed * uWindDirection * 8.0;
+        vec2 wind = mix(
+            uTime * uWindSpeed * uWindDirection,
+            uWindOffset,
+            clamp(uUseWindOffset, 0.0, 1.0)
+        ) * 8.0;
         vec2 p = (fieldPos - wind) * max(0.002, uFrequency * 0.92);
         float macro = fbm3(p + uSeed * vec2(0.17, -0.11));
         float threshold = mix(0.76, 0.39, clamp(uCoverage, 0.0, 1.0));
@@ -107,6 +113,8 @@ export type CloudFieldStateSyncInput = {
     worldSize: number;
     windDirection: Vector2;
     windSpeed: number;
+    /** Integrated XZ displacement. Avoids time*currentSpeed phase jumps. */
+    windOffset?: Vector2 | null;
     frequency: number;
     coverage: number;
     openSky: number;
@@ -145,6 +153,8 @@ export class CloudFieldState {
                 uTime: { value: 0 },
                 uWindDirection: { value: new Vector2(1, 0) },
                 uWindSpeed: { value: 0 },
+                uWindOffset: { value: new Vector2() },
+                uUseWindOffset: { value: 0 },
                 uFrequency: { value: 0.032 },
                 uCoverage: { value: 0.38 },
                 uOpenSky: { value: 0.58 },
@@ -186,6 +196,13 @@ export class CloudFieldState {
         (uniforms.uCenter.value as Vector2).copy(this._center);
         (uniforms.uWindDirection.value as Vector2).copy(this._windDirection);
         uniforms.uWindSpeed.value = Math.max(0, input.windSpeed);
+        if (input.windOffset) {
+            (uniforms.uWindOffset.value as Vector2).copy(input.windOffset);
+            uniforms.uUseWindOffset.value = 1;
+        } else {
+            (uniforms.uWindOffset.value as Vector2).set(0, 0);
+            uniforms.uUseWindOffset.value = 0;
+        }
         uniforms.uFrequency.value = Math.max(0.0001, input.frequency);
         uniforms.uCoverage.value = input.coverage;
         uniforms.uOpenSky.value = input.openSky;

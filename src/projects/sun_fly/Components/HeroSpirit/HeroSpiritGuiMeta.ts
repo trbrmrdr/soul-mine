@@ -43,7 +43,11 @@ export const HERO_SPIRIT_GUI = {
         title: "Activation",
         mode: {
             label: "Activation mode (Режим активации)",
-            options: { "Flight (Полёт)": "flight", "Flight + Speed (Полёт + скорость)": "flight_speed" },
+            options: {
+                "Flight Legacy (Полёт Legacy)": "flight",
+                "Flight Smooth (Плавный полёт)": "flight_smooth",
+                "Flight + Speed (Полёт + скорость)": "flight_speed",
+            },
         },
         speedSource: {
             label: "Speed source (Источник скорости)",
@@ -56,12 +60,20 @@ export const HERO_SPIRIT_GUI = {
         speedRange: {
             label: "Activation speed (Скорость активации)",
             min: 0,
-            max: 20,
-            step: 0.01,
+            max: 12,
+            step: 0.005,
         } as IntervalControlMeta,
-        riseTime: { label: "Rise time (Нарастание)", min: 0.01, max: 8, step: 0.01 } as NumberControlMeta,
-        fallTime: { label: "Fall time (Спад)", min: 0.01, max: 8, step: 0.01 } as NumberControlMeta,
-        startDelay: { label: "Start delay (Задержка старта)", min: 0, max: 5, step: 0.01 } as NumberControlMeta,
+        speedMix: { label: "Speed mix (Влияние скорости)", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
+        riseTime: { label: "Rise time (Нарастание)", min: 0.01, max: 3, step: 0.01 } as NumberControlMeta,
+        fallTime: { label: "Fall time (Спад)", min: 0.01, max: 3, step: 0.01 } as NumberControlMeta,
+        startDelay: { label: "Start delay (Задержка старта)", min: 0, max: 1, step: 0.005 } as NumberControlMeta,
+        finishMode: {
+            label: "Finish mode (Завершение)",
+            options: {
+                "Natural tail (Естественный шлейф)": "natural_tail",
+                "At landing (При посадке)": "at_landing",
+            },
+        },
         curvePreset: "Activation curve (Кривая активации)",
         curve: "Activation ramp (Редактор активации)",
     },
@@ -75,6 +87,7 @@ export const HERO_SPIRIT_GUI = {
             },
         },
         externalMix: { label: "External mix (Внешние факторы)", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
+        movementMix: { label: "Movement mix (Движение птицы)", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
         worldLock: { label: "World lock (Привязка к миру)", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
         releaseInherit: {
             label: "Release inherit (Наследование при отрыве)",
@@ -87,9 +100,9 @@ export const HERO_SPIRIT_GUI = {
     generator: {
         title: "Генератор",
         emissionRate: { label: "Поток", min: 0.01, max: 3, step: 0.01 } as NumberControlMeta,
-        spawnDelay: { label: "Окно рождения", min: 0, max: 2, step: 0.01 } as IntervalControlMeta,
-        lifetime: { label: "Время жизни", min: 0.1, max: 5, step: 0.05 } as IntervalControlMeta,
-        startRamp: { label: "Плавный старт", min: 0.05, max: 5, step: 0.05 } as NumberControlMeta,
+        spawnDelay: { label: "Окно рождения", min: 0, max: 1, step: 0.005 } as IntervalControlMeta,
+        lifetime: { label: "Время жизни", min: 0.1, max: 4, step: 0.02 } as IntervalControlMeta,
+        startRamp: { label: "Плавный старт", min: 0.05, max: 2, step: 0.01 } as NumberControlMeta,
     },
     simulator: { title: "Симуляция" },
     legacy: { title: "Legacy Trail" },
@@ -111,25 +124,25 @@ export const HERO_SPIRIT_GUI = {
         duration: { label: "Время у поверхности", min: 0.02, max: 2, step: 0.01 } as NumberControlMeta,
         coatFraction: { label: "Фаза покрытия", min: 0.05, max: 0.9, step: 0.01 } as NumberControlMeta,
         follow: { label: "Следование перу", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
-        tangentWind: { label: "Касательный ветер", min: 0, max: 3, step: 0.01 } as NumberControlMeta,
-        slide: { label: "Скольжение по перу", min: 0, max: 1, step: 0.002 } as NumberControlMeta,
-        lift: { label: "Подъём от пера", min: 0, max: 1, step: 0.002 } as NumberControlMeta,
-        clearance: { label: "Зазор поверхности", min: 0, max: 0.2, step: 0.001 } as NumberControlMeta,
-        jitter: { label: "Неоднородность отделения", min: 0, max: 3, step: 0.01 } as NumberControlMeta,
-        curlForce: { label: "Поверхностный Curl", min: 0, max: 5, step: 0.01 } as NumberControlMeta,
+        tangentWind: { label: "Касательный ветер", min: 0, max: 1, step: 0.002 } as NumberControlMeta,
+        slide: { label: "Скольжение по перу", min: 0, max: 0.1, step: 0.0005 } as NumberControlMeta,
+        lift: { label: "Подъём от пера", min: 0, max: 0.05, step: 0.0005 } as NumberControlMeta,
+        clearance: { label: "Зазор поверхности", min: 0, max: 0.03, step: 0.00025 } as NumberControlMeta,
+        jitter: { label: "Неоднородность отделения", min: 0, max: 1, step: 0.005 } as NumberControlMeta,
+        curlForce: { label: "Поверхностный Curl", min: 0, max: 1, step: 0.005 } as NumberControlMeta,
         startSize: { label: "Начальный размер", min: 0.02, max: 1, step: 0.01 } as NumberControlMeta,
         trajectory: {
             label: "Траектория",
             options: { "Мягкая": "soft", "Баланс": "balanced", "Физическая": "physical" },
         },
-        speedInfluence: { label: "Влияние скорости", min: 0, max: 2, step: 0.01 } as NumberControlMeta,
+        speedInfluence: { label: "Влияние скорости", min: 0, max: 1.5, step: 0.005 } as NumberControlMeta,
         verticalInfluence: { label: "Вертикальное влияние", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
-        flowSmoothing: { label: "Сглаживание потока", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
-        trailDrag: { label: "Воздушное сопротивление", min: 0, max: 20, step: 0.05 } as NumberControlMeta,
-        windInfluence: { label: "Влияние ветра", min: 0, max: 4, step: 0.01 } as NumberControlMeta,
-        trailCurlForce: { label: "Curl после отрыва", min: 0, max: 5, step: 0.01 } as NumberControlMeta,
-        guideStrength: { label: "Сила шлейфа", min: 0, max: 5, step: 0.01 } as NumberControlMeta,
-        trailSeconds: { label: "История шлейфа", min: 0.1, max: 5, step: 0.05 } as NumberControlMeta,
+        flowSmoothing: { label: "Сглаживание потока", min: 0, max: 1, step: 0.005 } as NumberControlMeta,
+        trailDrag: { label: "Воздушное сопротивление", min: 0, max: 8, step: 0.02 } as NumberControlMeta,
+        windInfluence: { label: "Влияние ветра", min: 0, max: 2, step: 0.005 } as NumberControlMeta,
+        trailCurlForce: { label: "Curl после отрыва", min: 0, max: 1, step: 0.005 } as NumberControlMeta,
+        guideStrength: { label: "Сила шлейфа", min: 0, max: 1, step: 0.005 } as NumberControlMeta,
+        trailSeconds: { label: "История шлейфа", min: 0.1, max: 4, step: 0.02 } as NumberControlMeta,
         laneRetention: { label: "Сохранение полосы", min: 0, max: 1.5, step: 0.01 } as NumberControlMeta,
         guideDelay: { label: "Задержка направляющей", min: 0, max: 2, step: 0.01 } as NumberControlMeta,
         sourceColorMix: { label: "Цвет исходного пера", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
@@ -141,7 +154,7 @@ export const HERO_SPIRIT_GUI = {
         title: "Отрисовка",
         style: "Стиль частиц",
         emissiveIntensity: { label: "Светимость", min: 0, max: 6, step: 0.05 } as NumberControlMeta,
-        particleSize: { label: "Размер", min: 0.05, max: 5, step: 0.01 } as NumberControlMeta,
+        particleSize: { label: "Размер", min: 0.005, max: 5, step: 0.001 } as NumberControlMeta,
         opacity: { label: "Прозрачность", min: 0.01, max: 1, step: 0.01 } as NumberControlMeta,
         color1: "Основной цвет",
         color2: "Цвет затухания",
@@ -183,6 +196,7 @@ export const HERO_SPIRIT_CLOUD_INTERACTION_MONITORS: MonitorListItem[] = [
 
 export const HERO_SPIRIT_ACTIVATION_MONITORS: MonitorListItem[] = [
     { key: "activation_state", label: "State (Состояние)" },
+    { key: "activation_mode", label: "Mode (Режим)" },
     {
         key: "activation_speed",
         label: "Speed (Скорость)",
@@ -194,8 +208,19 @@ export const HERO_SPIRIT_ACTIVATION_MONITORS: MonitorListItem[] = [
         format: (value: number) => Number(value || 0).toFixed(3),
     },
     {
+        key: "activation_speed_mix",
+        label: "Speed mix (Влияние скорости)",
+        format: (value: number) => `${Math.round(Number(value || 0) * 100)}%`,
+    },
+    {
         key: "activation_k",
         label: "Emission (Генерация)",
+        format: (value: number) => Number(value || 0).toFixed(3),
+    },
+    { key: "finish_mode", label: "Finish (Завершение)" },
+    {
+        key: "finish_k",
+        label: "Tail visibility (Видимость шлейфа)",
         format: (value: number) => Number(value || 0).toFixed(3),
     },
 ];
@@ -206,6 +231,11 @@ export const HERO_SPIRIT_MOTION_SYNC_MONITORS: MonitorListItem[] = [
         key: "external_speed",
         label: "External speed (Скорость среды)",
         format: (value: number) => Number(value || 0).toFixed(3),
+    },
+    {
+        key: "movement_mix",
+        label: "Movement mix (Движение птицы)",
+        format: (value: number) => `${Math.round(Number(value || 0) * 100)}%`,
     },
     {
         key: "world_shift",
@@ -268,26 +298,28 @@ export const HERO_SPIRIT_ROOT_INFO: ConfigDescriptionItem[] = [
 export const HERO_SPIRIT_ACTIVATION_INFO: ConfigDescriptionItem[] = [
     group(
         "Activation",
-        "Управляет только разрешением новых рождений: сохраняет прежний бинарный flight-gate либо opt-in огибающую скорости и MotionCurve; уже выпущенные частицы продолжают жить и затухать.",
+        "Управляет рождением и видимым завершением Spirit: сохраняет прежний бинарный flight-gate либо использует плавную огибающую полёта, MotionCurve и необязательную реакцию на скорость.",
         [
             "Flight сохраняет точный прежний бинарный полётный gate без задержки, response и MotionCurve; это безопасный режим совместимости старого JSON.",
-            "Flight + Speed умножает flight-gate на нормализованный диапазон скорости и постепенно останавливает новые рождения при замедлении.",
-            "В Flight + Speed огибающая не масштабирует simulation delta, поэтому физика и возраст существующего шлейфа не замирают при снижении генерации.",
+            "Flight Smooth плавно включает полный поток по start_delay, rise/fall и MotionCurve, но не ограничивает его скоростью.",
+            "Flight + Speed использует ту же плавную огибающую и смешивает полный поток со speedT по speed_mix.",
+            "Огибающая не масштабирует simulation delta, поэтому физика и возраст существующего шлейфа не замирают при снижении генерации.",
         ],
     ),
     field(
         "mode",
         "Режим активации",
-        "Выбирает flight-only запуск либо flight-gate, дополнительно умноженный на коэффициент speed_range; оба режима можно переключать без удаления сохранённых порогов.",
+        "Выбирает точный Legacy gate, плавный полётный gate без скорости либо плавный gate со смешиваемой реакцией на speed_range; переключение не удаляет сохранённые параметры.",
         [
-            "Flight — прежнее мгновенное переключение генерации по взлёту и полёту; остальные поля Activation не применяются.",
-            "Flight + Speed — opt-in огибающая генерации плавно проходит от 0 до 1 между start и full.",
+            "Flight — прежнее мгновенное переключение генерации по взлёту и полёту; speed, timing, Curve и finish_mode не применяются, хвост всегда завершается естественно.",
+            "Flight Smooth — плавное появление и спад с целевым потоком 1 независимо от скорости.",
+            "Flight + Speed — target = mix(1, speedT, speed_mix), после чего применяются rise/fall и MotionCurve.",
         ],
     ),
     field(
         "speed_source",
         "Источник скорости",
-        "Определяет величину XYZ, которую режим Flight + Speed сравнивает со speed_range; выбор не меняет физику движения Hero.",
+        "Определяет величину XYZ, которую только режим Flight + Speed сравнивает со speed_range; выбор не меняет физику движения Hero.",
         [
             "Self XYZ — собственная скорость птицы без переноса WorldField и без внешнего ветра; рекомендуемый источник для взлёта.",
             "Total XYZ — итоговое движение вместе с carrier/environment, аналогично источнику Sky Speed → Warp.",
@@ -297,43 +329,57 @@ export const HERO_SPIRIT_ACTIVATION_INFO: ConfigDescriptionItem[] = [
     field(
         "speed_range",
         "Скорость активации",
-        "Interval start..full для speed_k = clamp((speed - start) / (full - start), 0, 1): ниже start новые частицы не рождаются, выше full доступен полный поток.",
+        "В Flight + Speed задаёт interval start..full для speedT = clamp((speed - start) / (full - start), 0, 1); реальный вклад порога определяется speed_mix.",
+    ),
+    field(
+        "speed_mix",
+        "Влияние скорости",
+        "Смешивает в Flight + Speed полный полётный поток и speedT: 0 полностью повторяет Flight Smooth, 1 запрещает рождения ниже start и даёт полный поток только выше full.",
     ),
     field(
         "rise_time",
         "Время нарастания",
-        "В режиме Flight + Speed задаёт время реакции activation envelope при увеличении цели; не является парой min/max с fall_time и настраивается независимо.",
+        "В Flight Smooth и Flight + Speed задаёт время реакции activation envelope при увеличении цели; не является парой min/max с fall_time и настраивается независимо.",
     ),
     field(
         "fall_time",
         "Время спада",
-        "В режиме Flight + Speed задаёт время уменьшения числа новых рождений после замедления; существующие частицы не удаляются и завершают свой lifetime.",
+        "В Flight Smooth и Flight + Speed задаёт время уменьшения новых рождений; при finish_mode At landing это же окно используется для предсказанного видимого завершения хвоста перед касанием.",
     ),
     field(
         "start_delay",
         "Задержка старта",
-        "Только в Flight + Speed задаёт минимальную паузу после нового flight-gate до первого разрешённого рождения; гарантирует пустой первый кадр взлёта и не заменяет индивидуальный spawn_delay.",
+        "В Flight Smooth и Flight + Speed задаёт минимальную паузу после нового flight-gate до первого разрешённого рождения; гарантирует пустой первый кадр взлёта и не заменяет индивидуальный spawn_delay.",
+    ),
+    field(
+        "finish_mode",
+        "Завершение",
+        "В Flight Smooth и Flight + Speed выбирает судьбу уже живого шлейфа после прекращения новых рождений; режим не меняет сохранённый lifetime частиц, а Legacy Flight всегда использует Natural tail.",
+        [
+            "Natural tail — births прекращаются, но все уже живые частицы остаются видимыми и полностью доживают собственный lifetime.",
+            "At landing — при landingPredicted и timeToLanding ≤ fall_time начинается общий плавный fade, а подтверждённый landed гарантирует visibility = 0 и очищает невидимый pool без пересоздания GPU-ресурсов.",
+        ],
     ),
     field(
         "curve_preset",
         "Кривая активации",
-        "В Flight + Speed выбирает preset общей MotionCurve, преобразующей сглаженный activation envelope 0..1 в итоговую силу генерации.",
+        "В Flight Smooth и Flight + Speed выбирает preset общей MotionCurve, преобразующей сглаженный activation envelope 0..1 в итоговую силу генерации.",
     ),
     field(
         "curve",
         "Редактор активации",
-        "Редактируемая для Flight + Speed cubic-bezier функция activation envelope → emission; применяется один раз после rise/fall response и не создаёт двойной ease-in.",
+        "Редактируемая для Flight Smooth и Flight + Speed cubic-bezier функция activation envelope → emission; применяется один раз после rise/fall response и не создаёт двойной ease-in.",
     ),
     group(
         "Runtime",
-        "Live monitors показывают выбранную скорость, speed factor, фазу активации и фактическую силу рождения после задержки, response и MotionCurve.",
+        "Live monitors показывают активный режим, выбранную скорость, speed factor/mix, фазу активации, способ завершения, видимость хвоста и фактическую силу рождения после delay, response и MotionCurve.",
     ),
 ];
 
 export const HERO_SPIRIT_MOTION_SYNC_INFO: ConfigDescriptionItem[] = [
     group(
         "Motion Sync",
-        "Разделяет художественную направляющую, перенос свободных частиц вместе с WorldField и влияние внешней среды, чтобы каждый источник движения можно было безопасно смешивать или отключать.",
+        "Разделяет художественную направляющую, фактическое движение птицы, перенос свободных частиц вместе с WorldField и внешнюю среду, чтобы каждый источник можно было безопасно смешивать или отключать.",
         [
             "Stylized сохраняет текущую Bezier-задержку и художественно собранный шлейф.",
             "World locked оставляет уже отделившиеся частицы в логическом мире и компенсирует движение WorldField без нового render pass или второго particle pool.",
@@ -355,6 +401,11 @@ export const HERO_SPIRIT_MOTION_SYNC_INFO: ConfigDescriptionItem[] = [
         "Процент влияния внешнего ветра MorphMesh и будущих environmental-факторов на Spirit: 0 полностью исключает их, 1 применяет их в полном объёме. WorldField/world-scroll сюда намеренно не входит и регулируется отдельно через world_lock.",
     ),
     field(
+        "movement_mix",
+        "Движение птицы",
+        "Общий процент обратного потока от фактического движения птицы: 0 убирает только hero-derived перенос, 1 возвращает точную прежнюю реакцию. В Surface масштабируется speed_influence, в Legacy — relative_wind и velocity_inherit; external wind, Curl/guide, WorldField advection, world_lock и явный release_inherit не меняются.",
+    ),
+    field(
         "world_lock",
         "Привязка к миру",
         "Смешивает точную компенсацию frame-delta WorldField для свободного Trail: 0 оставляет stylized transport, 1 удерживает отделившуюся частицу в логическом мире; это не множитель ветра.",
@@ -366,7 +417,7 @@ export const HERO_SPIRIT_MOTION_SYNC_INFO: ConfigDescriptionItem[] = [
     ),
     group(
         "Runtime",
-        "Live monitors показывают активное пространство, модуль внешнего потока, сдвиг мира за кадр и итоговую скорость отделения без включения дополнительного debug-render.",
+        "Live monitors показывают активное пространство, долю движения птицы, модуль внешнего потока, сдвиг мира за кадр и итоговую скорость отделения без включения дополнительного debug-render.",
     ),
 ];
 

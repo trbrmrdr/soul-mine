@@ -9,6 +9,7 @@ import type { HeroCameraRuntimeMode } from "../Hero/HeroCamera";
 import type { HeroFlightControlMode } from "../Hero/HeroMotionTypes";
 import type { HeroSpirit } from "../HeroSpirit/HeroSpirit";
 import type {
+    HeroSpiritActivationFinishMode,
     HeroSpiritActivationMode,
     HeroSpiritBirdMaterialMode,
     HeroSpiritInterval,
@@ -25,6 +26,7 @@ import type {
 import type { MorphMeshTerrainTheme } from "../MorphMesh/MorphMeshTerrainCatalog";
 import type { SkyBox, SkyBoxVolumeConfigPatch } from "../SkyBox";
 import type { WorldVisualLab } from "../WorldVisualLab/WorldVisualLab";
+import type { WorldWind, WorldWindQuickPatch } from "../WorldWind/WorldWind";
 import type { ChunkLayerControl, ChunkLayerId, ChunkLayerSnapshot } from "../WorldField/ChunkLayerControl";
 import type {
     SkyBoxColorMode,
@@ -65,9 +67,12 @@ export type SunFlyFeatureSnapshot = {
         mode: HeroSpiritMode;
         activationMode: HeroSpiritActivationMode;
         activationSpeedRange: HeroSpiritInterval;
+        activationSpeedMix: number;
         activationRiseTime: number;
         activationFallTime: number;
+        activationFinishMode: HeroSpiritActivationFinishMode;
         motionSyncMode: HeroSpiritMotionSyncMode;
+        movementMix: number;
         externalMix: number;
         lifetime: HeroSpiritInterval;
         particleSize: number;
@@ -95,6 +100,15 @@ export type SunFlyFeatureSnapshot = {
         altitude: number;
         skyTimeMode: CloudQuickSkyTimeMode;
         cycleSeconds: number;
+    };
+    wind: {
+        enabled: boolean;
+        direction: number;
+        speed: number;
+        gustAmount: number;
+        visualEnabled: boolean;
+        visualDensity: number;
+        debugMap: boolean;
     };
     morphMesh: boolean;
     morphDisplay: MorphMeshQuickDisplayMode;
@@ -219,6 +233,7 @@ type SunFlyFeatureSources = {
     morphMesh: () => MorphMesh | null;
     grass: () => Grass | null;
     worldVisualLab: () => WorldVisualLab | null;
+    worldWind: () => WorldWind | null;
     effects: () => PostEffectsController | null;
 };
 
@@ -230,6 +245,7 @@ export class SunFlyFeatureRegistry {
     private readonly _unsubscribeSpiritConfig: () => void;
     private readonly _unsubscribeMorphMeshConfig: () => void;
     private readonly _unsubscribeWorldVisualLabConfig: () => void;
+    private readonly _unsubscribeWorldWindConfig: () => void;
 
     constructor(private readonly _sources: SunFlyFeatureSources) {
         this._unsubscribeEnableSync = subscribeConfigEnableToggles(() => this._emit());
@@ -245,6 +261,9 @@ export class SunFlyFeatureRegistry {
         this._unsubscribeWorldVisualLabConfig = this._sources.worldVisualLab()?.subscribeConfig(
             () => this._emit(),
         ) ?? (() => undefined);
+        this._unsubscribeWorldWindConfig = this._sources.worldWind()?.subscribeConfig(
+            () => this._emit(),
+        ) ?? (() => undefined);
     }
 
     subscribe(listener: () => void) {
@@ -258,6 +277,7 @@ export class SunFlyFeatureRegistry {
         this._unsubscribeSpiritConfig();
         this._unsubscribeMorphMeshConfig();
         this._unsubscribeWorldVisualLabConfig();
+        this._unsubscribeWorldWindConfig();
         this._listeners.clear();
     }
 
@@ -271,6 +291,7 @@ export class SunFlyFeatureRegistry {
         const grass = this._sources.grass();
         const effects = this._sources.effects();
         const worldVisualLab = this._sources.worldVisualLab();
+        const worldWind = this._sources.worldWind();
         const debugMapDock = this._sources.debugMapDock();
         const skyVolume = skyBox?.config.sky.volume;
         const cameraMode = hero?.getCameraRuntimeMode() ?? "observer";
@@ -326,11 +347,14 @@ export class SunFlyFeatureRegistry {
             spirit: spirit?.config.enabled === true,
             spiritSettings: {
                 mode: spirit?.config.mode ?? "surface_dissolve",
-                activationMode: spirit?.config.activation.mode ?? "flight_speed",
-                activationSpeedRange: { ...(spirit?.config.activation.speed_range ?? { min: 0.18, max: 0.95 }) },
-                activationRiseTime: spirit?.config.activation.rise_time ?? 0.55,
-                activationFallTime: spirit?.config.activation.fall_time ?? 0.3,
+                activationMode: spirit?.config.activation.mode ?? "flight_smooth",
+                activationSpeedRange: { ...(spirit?.config.activation.speed_range ?? { min: 0.3, max: 2.5 }) },
+                activationSpeedMix: spirit?.config.activation.speed_mix ?? 0.35,
+                activationRiseTime: spirit?.config.activation.rise_time ?? 1.1,
+                activationFallTime: spirit?.config.activation.fall_time ?? 0.75,
+                activationFinishMode: spirit?.config.activation.finish_mode ?? "natural_tail",
                 motionSyncMode: spirit?.config.motion_sync.mode ?? "stylized",
+                movementMix: spirit?.config.motion_sync.movement_mix ?? 0.35,
                 externalMix: spirit?.config.motion_sync.external_mix ?? 1,
                 lifetime: { ...(spirit?.config.generator.lifetime ?? { min: 0.75, max: 1.6 }) },
                 particleSize: spirit?.config.rendering.particle_size ?? 0.62,
@@ -358,6 +382,15 @@ export class SunFlyFeatureRegistry {
                 altitude: cloud?.config.altitude ?? 15,
                 skyTimeMode: cloudSkyTimeMode,
                 cycleSeconds: cloud?.config.sky_time.cycle_seconds ?? 180,
+            },
+            wind: {
+                enabled: worldWind?.config.enabled === true,
+                direction: worldWind?.config.base.direction_to_deg ?? 0,
+                speed: worldWind?.config.base.speed ?? 0,
+                gustAmount: worldWind?.config.gust.strength ?? 0,
+                visualEnabled: worldWind?.config.visualization.enabled === true,
+                visualDensity: worldWind?.config.visualization.density_response ?? 1,
+                debugMap: worldWind?.config.debug.map_enabled === true,
             },
             morphMesh: morph?.config.enable === true,
             morphDisplay: morph?.getQuickDisplayMode() ?? "hidden",
@@ -544,20 +577,7 @@ export class SunFlyFeatureRegistry {
     }
 
     setSkyBoxEnabled(enabled: boolean) {
-        const skyBox = this._sources.skyBox();
-        skyBox?.setEnabled(enabled);
-        if (!enabled) {
-            const cloud = this._sources.cloudField();
-            if (cloud) {
-                cloud.config.enabled = true;
-                cloud.config.screen_enabled = true;
-                cloud.config.screen_clouds_enabled = false;
-                cloud.config.sky.experimental_enabled = true;
-                cloud.config.sky.enabled = true;
-                cloud.config.sky.stars_enabled = true;
-                cloud.applyGuiConfig();
-            }
-        }
+        this._sources.skyBox()?.setEnabled(enabled);
         this._changed();
     }
 
@@ -644,6 +664,24 @@ export class SunFlyFeatureRegistry {
     setCloudCycleSeconds(cycleSeconds: number, commit = true) {
         this._sources.cloudField()?.setQuickSkyCycleSeconds(cycleSeconds, commit);
         if (commit) this._changed();
+    }
+
+    setWindEnabled(enabled: boolean) {
+        this._sources.worldWind()?.applyQuickPatch({ enabled });
+        this._changed();
+    }
+
+    setWindConfig(patch: WorldWindQuickPatch, commit = true) {
+        this._sources.worldWind()?.applyQuickPatch(patch, commit);
+        if (commit) this._changed();
+    }
+
+    setWindDebugMap(enabled: boolean) {
+        this._sources.worldWind()?.applyQuickPatch({ debugMap: enabled });
+        if (enabled) {
+            this._sources.debugMapDock()?.applyConfig({ enabled: true, active: "world" });
+        }
+        this._changed();
     }
 
     setMorphEnabled(enabled: boolean) {

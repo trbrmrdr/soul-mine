@@ -10,6 +10,7 @@ uniform mat4 prevModelViewMatrix;
 attribute vec3 positionFlip;
 attribute vec2 fboUV;
 varying vec2 vMotion;
+varying float vActivationSeed;
 
 vec3 spiritParticleVertex(vec3 localVertex, vec3 velocity, float seed) {
     vec3 flow = length(velocity) > 0.0001
@@ -28,6 +29,7 @@ void main() {
     vec4 prevPositionInfo = texture2D(texturePrevPosition, fboUV);
     vec3 velocity = texture2D(textureVelocity, fboUV).xyz;
     float seed = fract(sin(dot(fboUV, vec2(127.1, 311.7))) * 43758.5453);
+    vActivationSeed = seed;
     vec3 localVertex = position + (positionFlip - position) * flipRatio;
     float surfaceAge = clamp((1.0 - positionInfo.w) / max(0.0001, surfacePhaseFraction), 0.0, 1.0);
     float surfaceSize = mix(surfaceStartSize, 1.0, smoothstep(0.0, 1.0, surfaceAge));

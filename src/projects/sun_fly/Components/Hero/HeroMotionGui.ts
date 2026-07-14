@@ -7,6 +7,7 @@ import {
     addConfigResetButton,
     addCustomBezierControl,
     addLabeledSectionBlade,
+    linkTweakpaneNumberBindings,
     CustomBezierControl,
     DebugLegendItem,
 } from "../../../../base/tweakpane/TweakpaneTools";
@@ -36,6 +37,7 @@ import {
     HERO_MOTION_DIVE_INFO,
     HERO_MOTION_DIVE_MONITORS,
     HERO_MOTION_FLIGHT_CYCLE_INFO,
+    HERO_MOTION_FLIGHT_THRESHOLDS_INFO,
     HERO_MOTION_INTERACTION_INFO,
     HERO_MOTION_JUMP_INFO,
     HERO_MOTION_JUMP_MONITORS,
@@ -128,8 +130,9 @@ export function initHeroMotionGui({
         target: Record<string, any>,
         getDefaults: () => Record<string, any>,
         tooltip: string,
+        onReset: () => void = onChange,
     ) => {
-        addConfigResetButton({ folder, target, getDefaults, tooltip, onReset: onChange });
+        addConfigResetButton({ folder, target, getDefaults, tooltip, onReset });
     };
     const addMotionGroupDebugToggle = (
         folder: FolderApi,
@@ -260,9 +263,12 @@ export function initHeroMotionGui({
         expanded: true,
     });
     addMotionGroupDebugToggle(startFolder, "motion_start", "Start debug vectors", HERO_START_DEBUG_LEGEND);
-    startFolder.addInput(conf.motion.start, "duration", { label: "duration", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
-    startFolder.addInput(conf.animation, "idle_speed", { label: "idle_speed", min: 0, max: 6, step: 0.001 }).on("change", onChange);
-    startFolder.addInput(conf.animation, "land_height", { label: "land_h", min: 0, max: 1, step: 0.001 }).on("change", onChange);
+    const startDurationBinding = startFolder.addInput(conf.motion.start, "duration", {
+        label: "duration",
+        min: 0.01,
+        max: 4,
+        step: 0.001,
+    });
     motionCurveControls.push(addCustomBezierControl({
         folder: startFolder,
         model: conf.motion.start as unknown as Record<string, any>,
@@ -279,20 +285,38 @@ export function initHeroMotionGui({
         monitors: HERO_MOTION_START_MONITORS,
         items: HERO_MOTION_START_INFO,
     });
+    const flightThresholdsFolder = flightCycleFolder.addFolder({
+        title: "State thresholds",
+        expanded: false,
+    });
+    flightThresholdsFolder.addInput(conf.animation, "idle_speed", {
+        label: "idle_speed",
+        min: 0,
+        max: 6,
+        step: 0.001,
+    }).on("change", onChange);
+    flightThresholdsFolder.addInput(conf.animation, "land_height", {
+        label: "land_h",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: flightThresholdsFolder,
+        expanded: false,
+        items: HERO_MOTION_FLIGHT_THRESHOLDS_INFO,
+    });
     addReset(
-        startFolder,
-        conf as unknown as Record<string, any>,
+        flightThresholdsFolder,
+        conf.animation as unknown as Record<string, any>,
         () => {
             const defaults = createHeroMotionDefaultConfig();
             return {
-                motion: { start: defaults.motion.start },
-                animation: {
-                    idle_speed: defaults.animation.idle_speed,
-                    land_height: defaults.animation.land_height,
-                },
+                idle_speed: defaults.animation.idle_speed,
+                land_height: defaults.animation.land_height,
             };
         },
-        "Reset Start / Takeoff",
+        "Reset State thresholds",
     );
 
     const verticalCommandsFolder = flightCycleFolder.addFolder({
@@ -721,7 +745,36 @@ export function initHeroMotionGui({
     addMotionGroupDebugToggle(jumpFolder, "motion_jump", "Jump debug vectors", HERO_JUMP_DEBUG_LEGEND);
     jumpFolder.addInput(conf.jump, "jump_1_h", { label: "jump_1_h", min: 0, max: 10, step: 0.001 }).on("change", onChange);
     jumpFolder.addInput(conf.jump, "jump_2_h", { label: "jump_2_h", min: 0, max: 10, step: 0.001 }).on("change", onChange);
-    jumpFolder.addInput(conf.jump, "jump_up_t", { label: "jump_up_t", min: 0.01, max: 2, step: 0.001 }).on("change", onChange);
+    const jumpUpTimeBinding = jumpFolder.addInput(conf.jump, "jump_up_t", {
+        label: "jump_up_t",
+        min: 0.01,
+        max: 2,
+        step: 0.001,
+    });
+    const startDurationLink = linkTweakpaneNumberBindings({
+        targetBinding: startDurationBinding,
+        targetModel: conf.motion.start as unknown as Record<string, any>,
+        targetKey: "duration",
+        sourceBinding: jumpUpTimeBinding,
+        sourceModel: conf.jump as unknown as Record<string, any>,
+        sourceKey: "jump_up_t",
+        linkModel: conf.motion.start as unknown as Record<string, any>,
+        linkKey: "sync_jump_t",
+        sourceAncestors: [motionFolder, flightCycleFolder, verticalCommandsFolder, jumpFolder],
+        sourceTooltip: "Open Jump / jump_up_t",
+        restoreTooltip: "Synchronize duration with Jump / jump_up_t",
+        onChange,
+    });
+    addReset(
+        startFolder,
+        conf.motion.start as unknown as Record<string, any>,
+        () => createHeroMotionDefaultConfig().motion.start as unknown as Record<string, any>,
+        "Reset Start / Takeoff",
+        () => {
+            startDurationLink.syncFromSource();
+            onChange();
+        },
+    );
     jumpFolder.addInput(conf.jump, "jump_2_window_t", { label: "jump_window", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
     jumpFolder.addInput(conf.jump, "air_repeat_t", { label: "air_repeat", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
     jumpFolder.addInput(conf.jump, "requires_shift", { label: "requires_shift" }).on("change", onChange);
@@ -781,6 +834,10 @@ export function initHeroMotionGui({
         conf.jump as unknown as Record<string, any>,
         () => createHeroMotionDefaultConfig().jump as unknown as Record<string, any>,
         "Reset Jump",
+        () => {
+            startDurationLink.syncFromSource();
+            onChange();
+        },
     );
 
     addMotionGroupDebugToggle(fallFolder, "motion_dive", "Dive debug vectors", HERO_DIVE_DEBUG_LEGEND);

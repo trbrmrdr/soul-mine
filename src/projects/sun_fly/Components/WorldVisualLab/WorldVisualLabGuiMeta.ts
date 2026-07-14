@@ -24,10 +24,10 @@ export const WORLD_VISUAL_LAB_DEBUG_LEGEND: DebugLegendItem[] = [
 ];
 
 export const WORLD_VISUAL_LAB_TREE_LOD_DEBUG_LEGEND: DebugLegendItem[] = [
-    { id: "tree-lod-near", label: "Near", description: "Ближние чанки с полной анимированной GLTF-моделью.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.near.solid, shape: "area" },
-    { id: "tree-lod-mid", label: "Mid", description: "Средние чанки со статичной полной моделью.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.mid.solid, shape: "area" },
-    { id: "tree-lod-far", label: "Far", description: "Дальние чанки: статичная настоящая GLTF; legacy cone proxy используется только по отдельному toggle.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.far.solid, shape: "area" },
-    { id: "tree-lod-preload", label: "Preload", description: "Невидимая внешняя зона: готовит постоянные identities и ждёт ассеты без заглушки.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.preload.solid, shape: "area" },
+    { id: "tree-lod-near", label: "Near", description: "Полная planned-зона Near; принятые точки используют анимированную GLTF-модель.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.near.solid, shape: "area" },
+    { id: "tree-lod-mid", label: "Mid", description: "Полная planned-зона Mid; принятые точки используют статичную полную модель.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.mid.solid, shape: "area" },
+    { id: "tree-lod-far", label: "Far", description: "Полная planned-зона Far, включая клетки без деревьев; legacy cone proxy включается отдельно.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.far.solid, shape: "area" },
+    { id: "tree-lod-preload", label: "Preload", description: "Полная невидимая внешняя зона подготовки identities и ассетов без production-заглушки.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.preload.solid, shape: "area" },
     { id: "tree-lod-clear", label: "Clear", description: "Чистая центральная зона без деревьев.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.clear.solid, shape: "area" },
     { id: "tree-lod-waiting", label: "Waiting asset", description: "Серый candidate уже имеет постоянное место, но его GLTF ещё не готова. Яркость цветных точек показывает текущий fade.", color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.waiting.solid, shape: "point" },
 ];

@@ -5,12 +5,14 @@ import {
     addConfigDescriptionList,
     addLabeledSectionBlade,
     ConfigDescriptionItem,
+    createDebugLegendRow,
     createDebugSwatch,
     DebugLegendItem,
     getVisibleDebugLegendItems,
     MonitorListItem,
     refreshTweakpaneBindings,
     resetConfigInPlace,
+    syncConfigDebugToggles,
 } from "./TweakpaneTools";
 
 export type ConfigSectionInfo = {
@@ -173,7 +175,7 @@ function addSectionActionButton({
     return button;
 }
 
-function createSectionLegendPanel(folder: FolderApi) {
+function createSectionLegendPanel(folder: FolderApi, onChannelChange?: () => void) {
     const api = (folder as any).addBlade({
         view: "text",
         label: "",
@@ -200,18 +202,10 @@ function createSectionLegendPanel(folder: FolderApi) {
     const render = () => {
         body.innerHTML = "";
         items.forEach((item) => {
-            const row = document.createElement("div");
-            row.className = "tp-debug-legend-row";
-            const label = document.createElement("span");
-            label.className = "tp-debug-legend-label";
-            label.textContent = item.label;
-            const description = document.createElement("span");
-            description.className = "tp-debug-legend-description";
-            description.textContent = item.description;
-            row.appendChild(createDebugSwatch(item));
-            row.appendChild(label);
-            row.appendChild(description);
-            body.appendChild(row);
+            body.appendChild(createDebugLegendRow(item, () => {
+                render();
+                onChannelChange?.();
+            }));
         });
     };
 
@@ -274,7 +268,7 @@ export function addConfigSectionBlade({
     infoRootEl?.classList.add(SECTION_INLINE_FOLDER_CLASS);
     const legendPanel = debug?.showLegendPanel === false
         ? null
-        : debug ? createSectionLegendPanel(folder) : null;
+        : debug ? createSectionLegendPanel(folder, syncConfigDebugToggles) : null;
 
     if (!rootEl || !sectionEl) {
         return { api, infoFolder, refresh: () => undefined };

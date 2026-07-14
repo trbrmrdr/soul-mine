@@ -378,6 +378,16 @@ export class WorldVisualLab extends Group {
                 tooltip: "Tree chunk traces and retained candidates; models may remain disabled",
                 legend: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_LEGEND,
                 onChange: apply,
+                heightOffset: {
+                    id: "debug_height_offset",
+                    label: "Trace Height Offset, world (Смещение высоты)",
+                    model: trees as unknown as Record<string, any>,
+                    key: "lod_debug_height_offset",
+                    min: -20,
+                    max: 20,
+                    step: 0.05,
+                    onChange: apply,
+                },
             },
             reset: {
                 target: trees as unknown as Record<string, any>,
@@ -396,6 +406,7 @@ export class WorldVisualLab extends Group {
                         fade_out_s: defaults.fade_out_s,
                         lod_crossfade_s: defaults.lod_crossfade_s,
                         lod_debug: defaults.lod_debug,
+                        lod_debug_height_offset: defaults.lod_debug_height_offset,
                         count: defaults.count,
                     };
                 },
@@ -838,7 +849,11 @@ export class WorldVisualLab extends Group {
                 : [];
             this._treeChunkLod.update(delta, this.worldField, this.config.trees, models);
         } else {
-            this._treeChunkLod.clearRecords();
+            if (this.config.trees.lod_debug) {
+                this._treeChunkLod.update(delta, this.worldField, this.config.trees, []);
+            } else {
+                this._treeChunkLod.clearRecords();
+            }
             this._ensureTrees(morphMesh);
             this._updateTrees(delta, morphMesh);
         }
@@ -1500,8 +1515,8 @@ export class WorldVisualLab extends Group {
         if (this._dustPoints) this._dustPoints.visible = this.config.enabled && this.config.dust.enabled;
         this._jellyfishRoot.visible = this._isJellyfishRuntimeEnabled();
         this._treeRoot.visible = this.config.trees.enabled && !this.config.trees.chunk_lod_enabled;
-        this._treeChunkLod.visible = (this.config.trees.enabled || this.config.trees.lod_debug)
-            && this.config.trees.chunk_lod_enabled;
+        this._treeChunkLod.visible = this.config.trees.lod_debug
+            || (this.config.trees.enabled && this.config.trees.chunk_lod_enabled);
         if (this._boundsHelper) this._boundsHelper.visible = (this.config.enabled || this._isJellyfishRuntimeEnabled()) && this.config.debug;
     }
 

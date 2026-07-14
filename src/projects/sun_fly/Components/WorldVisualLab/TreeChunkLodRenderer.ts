@@ -6,8 +6,6 @@ import {
     Float32BufferAttribute,
     Group,
     InstancedMesh,
-    LineBasicMaterial,
-    LineSegments,
     Matrix4,
     MeshBasicMaterial,
     Points,
@@ -19,6 +17,10 @@ import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils";
 
 import TreeObject from "../Three/Three";
+import {
+    ChunkLayerTraceView,
+    type ChunkLayerTraceCell,
+} from "../WorldField/ChunkLayerTraceView";
 import type { WorldField } from "../WorldField/WorldField";
 import type { WorldFieldChunk } from "../WorldField/WorldFieldChunk";
 import { stableSpawnRank } from "../WorldGeneration/SeamlessSpawnContract";
@@ -72,7 +74,6 @@ type TreeChunkRecord = {
     centerX: number;
     centerZ: number;
     size: number;
-    debugCornerHeights: [number, number, number, number];
     revision: number;
     band: TreeLodBand;
     group: Group;
@@ -178,10 +179,7 @@ export class TreeChunkLodRenderer extends Group {
     private readonly _treePool = new Map<string, TreeObject[]>();
     private readonly _proxyGeometry = createLowPolyTreeGeometry();
     private readonly _debugRoot = new Group();
-    private readonly _debugLines = new LineSegments(
-        createEmptyDebugGeometry("TreeChunkLodDebugLines"),
-        new LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false }),
-    );
+    private readonly _chunkTrace = new ChunkLayerTraceView("TreeChunkLodLayoutTrace");
     private readonly _debugPoints = new Points(
         createEmptyDebugGeometry("TreeChunkLodDebugPoints"),
         new PointsMaterial({ vertexColors: true, size: 5, sizeAttenuation: false, depthTest: false, depthWrite: false }),
@@ -198,13 +196,10 @@ export class TreeChunkLodRenderer extends Group {
         super();
         this.name = "TreeChunkLodRenderer";
         this._debugRoot.name = "TreeChunkLodGroundDebug";
-        this._debugLines.name = "TreeChunkLodGroundCells";
         this._debugPoints.name = "TreeChunkLodCandidates";
-        this._debugLines.frustumCulled = false;
         this._debugPoints.frustumCulled = false;
-        this._debugLines.renderOrder = 1000;
         this._debugPoints.renderOrder = 1001;
-        this._debugRoot.add(this._debugLines, this._debugPoints);
+        this._debugRoot.add(this._chunkTrace, this._debugPoints);
         this.add(this._debugRoot);
         this.visible = false;
     }
@@ -215,12 +210,12 @@ export class TreeChunkLodRenderer extends Group {
         config: WorldVisualLabConfig["trees"],
         models: TreeLodModel[],
     ) {
-        const enabled = config.chunk_lod_enabled
-            && ((config.enabled && config.count > 0) || config.lod_debug);
+        const productionEnabled = config.chunk_lod_enabled && config.enabled && config.count > 0;
+        const debugEnabled = config.lod_debug;
+        const enabled = productionEnabled || debugEnabled;
         this.runtime.ground_mask_source = config.ground_mask_mode === "off"
             ? "Off"
             : worldField.isGroundHeightMaskEnabled() ? "Ready" : "Morph Height Alpha off";
-        this.visible = enabled;
         if (!enabled) {
             this.clearRecords();
             return;
@@ -231,6 +226,7 @@ export class TreeChunkLodRenderer extends Group {
             this.clearRecords();
             this._layoutKey = layoutKey;
         }
+        this.visible = true;
 
         this.position.set(
             worldField.origin.x + worldField.getFieldShiftWorld(1, this._fieldShift).x,
@@ -239,7 +235,17 @@ export class TreeChunkLodRenderer extends Group {
         );
 
         const desired = this._collectDesiredChunks(worldField, config);
-        this._syncRecords(desired, worldField, config, !config.enabled);
+        this._syncPlannedChunkTrace(desired, worldField, config);
+        if (!productionEnabled) {
+            if (this._records.size > 0 || this._emptyRecordIds.size > 0) {
+                this._clearProductionRecords();
+            }
+            this._syncRuntime(worldField, config);
+            this._syncDebugGeometry(config);
+            return;
+        }
+
+        this._syncRecords(desired, worldField, config);
         this._syncModelAvailability(models, config);
         this._updateRecords(Math.min(0.1, Math.max(0, delta)), config);
         this._syncRuntime(worldField, config);
@@ -287,12 +293,17 @@ export class TreeChunkLodRenderer extends Group {
     }
 
     clearRecords() {
+        this._clearProductionRecords();
+        this._chunkTrace.hide();
+        this._debugRoot.visible = false;
+        this.visible = false;
+    }
+
+    private _clearProductionRecords() {
         this._records.forEach(record => this._disposeRecord(record));
         this._records.clear();
         this._emptyRecordIds.clear();
         this._resetDebugGeometry();
-        this._debugRoot.visible = false;
-        this.visible = false;
         this._syncRuntimeEmpty();
     }
 
@@ -304,9 +315,8 @@ export class TreeChunkLodRenderer extends Group {
         }));
         this._treePool.clear();
         this._proxyGeometry.dispose();
-        this._debugLines.geometry.dispose();
+        this._chunkTrace.dispose();
         this._debugPoints.geometry.dispose();
-        (this._debugLines.material as LineBasicMaterial).dispose();
         (this._debugPoints.material as PointsMaterial).dispose();
         this.clear();
     }
@@ -366,11 +376,38 @@ export class TreeChunkLodRenderer extends Group {
         return desired;
     }
 
+    private _syncPlannedChunkTrace(
+        desired: Map<string, { chunk: WorldFieldChunk; band: TreeLodBand }>,
+        worldField: WorldField,
+        config: WorldVisualLabConfig["trees"],
+    ) {
+        if (!config.lod_debug) {
+            this._chunkTrace.hide();
+            return;
+        }
+        const cells: ChunkLayerTraceCell[] = Array.from(desired.entries()).map(([key, { chunk, band }]) => ({
+            key,
+            centerX: chunk.centerX,
+            centerZ: chunk.centerZ,
+            size: chunk.size,
+            color: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS[band].solid,
+        }));
+        const stateKey = Array.from(desired.entries())
+            .map(([key, { band }]) => `${key}:${band}`)
+            .sort()
+            .join("|");
+        this._chunkTrace.updateCells(true, cells, {
+            stateKey,
+            yOffset: Math.max(0.03, worldField.chunkConfig.chunkSize * 0.0015)
+                + config.lod_debug_height_offset,
+            sampleHeight: (x, z) => worldField.sampleHeightField(x, z),
+        });
+    }
+
     private _syncRecords(
         desired: Map<string, { chunk: WorldFieldChunk; band: TreeLodBand }>,
         worldField: WorldField,
         config: WorldVisualLabConfig["trees"],
-        traceOnly = false,
     ) {
         const newRecords: TreeChunkRecord[] = [];
         this._emptyRecordIds.forEach(id => {
@@ -384,8 +421,8 @@ export class TreeChunkLodRenderer extends Group {
             let record = this._records.get(id);
             if (!record) {
                 if (this._emptyRecordIds.has(id)) return;
-                record = this._createRecord(id, chunk, band, worldField, traceOnly ? { ...config, count: 0 } : config);
-                if (record.entries.length === 0 && !traceOnly) {
+                record = this._createRecord(id, chunk, band, worldField, config);
+                if (record.entries.length === 0) {
                     this._emptyRecordIds.add(id);
                     return;
                 }
@@ -393,22 +430,22 @@ export class TreeChunkLodRenderer extends Group {
                 newRecords.push(record);
             } else if (record.band !== band) {
                 record.band = band;
-                if (!traceOnly) this._syncRecordRepresentation(record, config);
+                this._syncRecordRepresentation(record, config);
             }
             record.retained = true;
             // Preload prepares deterministic identities and assets but never draws
             // a visible placeholder at the edge of the world.
             record.targetFade = band === "preload" ? 0 : 1;
         });
-        if (!traceOnly) this._trimNewRecordsToBudget(newRecords, config.count);
+        this._trimNewRecordsToBudget(newRecords, config.count);
         newRecords.forEach(record => {
-            if (record.entries.length === 0 && !traceOnly) {
+            if (record.entries.length === 0) {
                 this._records.delete(record.id);
                 this._emptyRecordIds.add(record.id);
                 return;
             }
             this.add(record.group);
-            if (!traceOnly) this._syncRecordRepresentation(record, config);
+            this._syncRecordRepresentation(record, config);
         });
     }
 
@@ -431,12 +468,6 @@ export class TreeChunkLodRenderer extends Group {
             centerX: chunk.centerX,
             centerZ: chunk.centerZ,
             size: chunk.size,
-            debugCornerHeights: [
-                chunk.sampleHeightWorld(chunk.centerX - chunk.size * 0.5, chunk.centerZ - chunk.size * 0.5),
-                chunk.sampleHeightWorld(chunk.centerX + chunk.size * 0.5, chunk.centerZ - chunk.size * 0.5),
-                chunk.sampleHeightWorld(chunk.centerX + chunk.size * 0.5, chunk.centerZ + chunk.size * 0.5),
-                chunk.sampleHeightWorld(chunk.centerX - chunk.size * 0.5, chunk.centerZ + chunk.size * 0.5),
-            ],
             revision: chunk.revision,
             band,
             group,
@@ -775,35 +806,15 @@ export class TreeChunkLodRenderer extends Group {
         if (key === this._debugGeometryKey) return;
         this._debugGeometryKey = key;
 
-        const linePositions: number[] = [];
-        const lineColors: number[] = [];
         const pointPositions: number[] = [];
         const pointColors: number[] = [];
-        const pushLineVertex = (x: number, y: number, z: number, color: Color) => {
-            linePositions.push(x, y, z);
-            lineColors.push(color.r, color.g, color.b);
-        };
         const pushPoint = (x: number, y: number, z: number, color: Color) => {
             pointPositions.push(x, y, z);
             pointColors.push(color.r, color.g, color.b);
         };
 
         this._records.forEach(record => {
-            const half = record.size * 0.5;
-            const x0 = record.centerX - half;
-            const x1 = record.centerX + half;
-            const z0 = record.centerZ - half;
-            const z1 = record.centerZ + half;
             const lift = Math.max(0.03, record.size * 0.0015);
-            const [y00, y10, y11, y01] = record.debugCornerHeights.map(value => value + lift) as [number, number, number, number];
-            const recordFade = applyFadeCurve(record.fade, config.fade_curve);
-            const debugStrength = record.band === "preload" ? 0.28 : 0.15 + recordFade * 0.85;
-            const color = TREE_DEBUG_COLORS[record.band].clone().multiplyScalar(debugStrength);
-            pushLineVertex(x0, y00, z0, color); pushLineVertex(x1, y10, z0, color);
-            pushLineVertex(x1, y10, z0, color); pushLineVertex(x1, y11, z1, color);
-            pushLineVertex(x1, y11, z1, color); pushLineVertex(x0, y01, z1, color);
-            pushLineVertex(x0, y01, z1, color); pushLineVertex(x0, y00, z0, color);
-            pushPoint(record.centerX, (y00 + y10 + y11 + y01) * 0.25 + lift, record.centerZ, color);
             record.entries.forEach(entry => {
                 const entryStrength = applyFadeCurve(record.fade * entry.assetFade, config.fade_curve);
                 const entryColor = entry.model
@@ -813,25 +824,17 @@ export class TreeChunkLodRenderer extends Group {
             });
         });
 
-        const lineGeometry = createEmptyDebugGeometry("TreeChunkLodDebugLines");
-        lineGeometry.setAttribute("position", new Float32BufferAttribute(linePositions, 3));
-        lineGeometry.setAttribute("color", new Float32BufferAttribute(lineColors, 3));
         const pointGeometry = createEmptyDebugGeometry("TreeChunkLodDebugPoints");
         pointGeometry.setAttribute("position", new Float32BufferAttribute(pointPositions, 3));
         pointGeometry.setAttribute("color", new Float32BufferAttribute(pointColors, 3));
-        this._debugLines.geometry.dispose();
         this._debugPoints.geometry.dispose();
-        this._debugLines.geometry = lineGeometry;
         this._debugPoints.geometry = pointGeometry;
     }
 
     private _resetDebugGeometry() {
         this._debugGeometryKey = "";
-        const lineGeometry = createEmptyDebugGeometry("TreeChunkLodDebugLines");
         const pointGeometry = createEmptyDebugGeometry("TreeChunkLodDebugPoints");
-        this._debugLines.geometry.dispose();
         this._debugPoints.geometry.dispose();
-        this._debugLines.geometry = lineGeometry;
         this._debugPoints.geometry = pointGeometry;
     }
 

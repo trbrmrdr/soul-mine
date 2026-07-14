@@ -1,5 +1,9 @@
 import { FolderApi, Pane, TabApi, TabPageApi } from "tweakpane";
 import { attachTweakpanePaneResizer } from "./TweakpanePaneResizer";
+import {
+    isEditableScalarNumber,
+    TweakpaneNumberIncrementEditor,
+} from "./TweakpaneNumberIncrementEditor";
 
 type FolderStateEntry = {
     expanded: boolean;
@@ -20,11 +24,18 @@ type PaneWidthStateEntry = {
     updatedAt: number;
 };
 
+type NumberStepStateEntry = {
+    missingCount: number;
+    step: number;
+    updatedAt: number;
+};
+
 type TweakpaneStateStore = {
     folders: Record<string, FolderStateEntry>;
     layout: {
         paneWidth: PaneWidthStateEntry | null;
     };
+    numberSteps: Record<string, NumberStepStateEntry>;
     tabs: Record<string, TabStateEntry>;
     version: number;
 };
@@ -44,7 +55,7 @@ type ApiMeta = {
     path: string;
 };
 
-const STORE_VERSION = 1;
+const STORE_VERSION = 2;
 const MAX_MISSING_SESSIONS = 2;
 
 export const TWEAKPANE_STATE_STORAGE_KEY = "__tweakpane_ui_state__";
@@ -63,7 +74,9 @@ export default class TweakpaneStateManager {
     private readonly patchedDisposables = new WeakSet<object>();
     private readonly rootPath: string;
     private readonly seenFolders = new Set<string>();
+    private readonly seenNumberSteps = new Set<string>();
     private readonly seenTabs = new Set<string>();
+    private readonly numberIncrementEditor: TweakpaneNumberIncrementEditor;
     private paneResizeCleanup: (() => void) | null = null;
     private endedSession = false;
     private persistTimer: number | null = null;
@@ -85,6 +98,7 @@ export default class TweakpaneStateManager {
             localKey: "root",
             path: this.rootPath,
         });
+        this.numberIncrementEditor = new TweakpaneNumberIncrementEditor(pane);
 
         this.patchContainer(pane);
         this.patchDisposable(pane);
@@ -101,6 +115,7 @@ export default class TweakpaneStateManager {
     dispose() {
         window.removeEventListener("beforeunload", this.endSession);
         window.removeEventListener("pagehide", this.endSession);
+        this.numberIncrementEditor.dispose();
         this.paneResizeCleanup?.();
         this.paneResizeCleanup = null;
         if (this.persistTimer !== null) {
@@ -124,6 +139,7 @@ export default class TweakpaneStateManager {
             layout: {
                 paneWidth: null,
             },
+            numberSteps: {},
             tabs: {},
             version: STORE_VERSION,
         };
@@ -161,6 +177,20 @@ export default class TweakpaneStateManager {
                     };
                 }
             }
+        }
+
+        if (source.numberSteps && typeof source.numberSteps === "object") {
+            Object.keys(source.numberSteps).forEach((path) => {
+                const entry = source.numberSteps?.[path];
+                if (!entry || typeof entry !== "object") return;
+                const step = this.readNumber((entry as Partial<NumberStepStateEntry>).step, Number.NaN);
+                if (!(step > 0)) return;
+                state.numberSteps[path] = {
+                    missingCount: this.readNumber((entry as Partial<NumberStepStateEntry>).missingCount),
+                    step,
+                    updatedAt: this.readNumber((entry as Partial<NumberStepStateEntry>).updatedAt),
+                };
+            });
         }
 
         if (source.tabs && typeof source.tabs === "object") {
@@ -244,6 +274,20 @@ export default class TweakpaneStateManager {
             this.registerTab(tab, path, tabParams.pages ?? []);
             return tab;
         }) as typeof container.addTab;
+
+        const originalAddInput = container.addInput.bind(container);
+        container.addInput = ((model: Record<string, any>, key: string, params?: Record<string, any>) => {
+            if (!isEditableScalarNumber(model, key, params)) {
+                return originalAddInput(model, key as any, params as any);
+            }
+
+            const localKey = this.makeInputKey(key);
+            const path = this.makeChildPath(container, localKey);
+            const input = originalAddInput(model, key as any, params as any);
+            this.meta.set(input, { localKey, path });
+            this.registerNumberInput(input, model, key, params, path);
+            return input;
+        }) as typeof container.addInput;
     }
 
     private patchTab(tab: TabApi, path: string) {
@@ -329,6 +373,26 @@ export default class TweakpaneStateManager {
         this.patchContainer(page);
     }
 
+    private registerNumberInput(
+        api: any,
+        model: Record<string, any>,
+        key: string,
+        params: Record<string, any> | undefined,
+        path: string,
+    ) {
+        const registered = this.numberIncrementEditor.register({
+            api,
+            key,
+            model,
+            params,
+            path,
+            savedStep: this.state.numberSteps[path]?.step ?? null,
+            onSave: (step) => this.writeNumberStep(path, step),
+            onReset: () => this.deleteNumberStep(path),
+        });
+        if (registered) this.seenNumberSteps.add(path);
+    }
+
     private applyTabState(path: string, tab: TabApi) {
         const saved = this.state.tabs[path];
         if (!saved || tab.pages.length === 0) return;
@@ -382,6 +446,24 @@ export default class TweakpaneStateManager {
         this.schedulePersist();
     }
 
+    private writeNumberStep(path: string, step: number) {
+        if (!(step > 0) || !Number.isFinite(step)) return;
+        this.seenNumberSteps.add(path);
+        this.state.numberSteps[path] = {
+            missingCount: 0,
+            step,
+            updatedAt: Date.now(),
+        };
+        this.schedulePersist();
+    }
+
+    private deleteNumberStep(path: string) {
+        this.seenNumberSteps.add(path);
+        if (!(path in this.state.numberSteps)) return;
+        delete this.state.numberSteps[path];
+        this.schedulePersist();
+    }
+
     private sweepMissingEntries() {
         // Не удаляем запись сразу, чтобы временно исчезающие блоки GUI не теряли своё состояние.
         Object.keys(this.state.folders).forEach((path) => {
@@ -396,6 +478,20 @@ export default class TweakpaneStateManager {
                 return;
             }
             this.state.folders[path].missingCount = nextMissingCount;
+        });
+
+        Object.keys(this.state.numberSteps).forEach((path) => {
+            if (this.seenNumberSteps.has(path)) {
+                this.state.numberSteps[path].missingCount = 0;
+                return;
+            }
+
+            const nextMissingCount = (this.state.numberSteps[path].missingCount ?? 0) + 1;
+            if (nextMissingCount >= MAX_MISSING_SESSIONS) {
+                delete this.state.numberSteps[path];
+                return;
+            }
+            this.state.numberSteps[path].missingCount = nextMissingCount;
         });
 
         Object.keys(this.state.tabs).forEach((path) => {
@@ -424,9 +520,10 @@ export default class TweakpaneStateManager {
     private flushPersist() {
         const hasFolders = Object.keys(this.state.folders).length > 0;
         const hasLayout = this.state.layout.paneWidth !== null;
+        const hasNumberSteps = Object.keys(this.state.numberSteps).length > 0;
         const hasTabs = Object.keys(this.state.tabs).length > 0;
 
-        if (!hasFolders && !hasLayout && !hasTabs) {
+        if (!hasFolders && !hasLayout && !hasNumberSteps && !hasTabs) {
             this.config.write(null);
             return;
         }
@@ -434,6 +531,7 @@ export default class TweakpaneStateManager {
         this.config.write({
             folders: this.state.folders,
             layout: this.state.layout,
+            numberSteps: this.state.numberSteps,
             tabs: this.state.tabs,
             version: STORE_VERSION,
         });
@@ -475,6 +573,10 @@ export default class TweakpaneStateManager {
 
     private makeFolderKey(title: string | undefined) {
         return `folder:${this.encodePart(this.readTitle(title))}`;
+    }
+
+    private makeInputKey(key: string) {
+        return `input:${this.encodePart(String(key || "untitled"))}`;
     }
 
     private makeTabKey(pages: Array<{ title?: string }> = []) {

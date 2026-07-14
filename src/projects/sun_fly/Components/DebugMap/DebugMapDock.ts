@@ -42,6 +42,25 @@ export type DebugMapDockConfig = {
 
 export type DebugMapRect = { x: number; bottom: number; size: number; visible: boolean };
 
+export type DebugMapWorldOverlayContext = {
+    ctx: CanvasRenderingContext2D;
+    size: number;
+    centerFieldX: number;
+    centerFieldZ: number;
+    worldSize: number;
+    worldField: WorldField;
+    fieldToMap: (fieldX: number, fieldZ: number, out: Vector2) => Vector2;
+};
+
+export type DebugMapWorldOverlayProvider = {
+    id: string;
+    title: string;
+    order?: number;
+    isEnabled: () => boolean;
+    draw: (context: DebugMapWorldOverlayContext) => void;
+    legendLines?: () => readonly string[];
+};
+
 function defaults(): DebugMapDockConfig {
     return {
         enabled: true,
@@ -123,7 +142,18 @@ export class DebugMapDock {
     private _cloudAvailable = false;
     private _cameraAvailable = false;
     private _treeOverlayAvailable = false;
+    private _externalWorldOverlayAvailable = false;
     private _worldLayerLabel = "";
+    private readonly _worldOverlayProviders = new Map<string, DebugMapWorldOverlayProvider>();
+    private readonly _worldOverlayContext: DebugMapWorldOverlayContext = {
+        ctx: null as unknown as CanvasRenderingContext2D,
+        size: 0,
+        centerFieldX: 0,
+        centerFieldZ: 0,
+        worldSize: 1,
+        worldField: null as unknown as WorldField,
+        fieldToMap: (fieldX, fieldZ, out) => this._fieldToWorldMap(fieldX, fieldZ, out),
+    };
     private readonly _heroField = new Vector2();
     private readonly _cameraField = new Vector2();
     private readonly _mapCenterField = new Vector2();
@@ -133,6 +163,16 @@ export class DebugMapDock {
 
     constructor() {
         this.config = normalize(options.Read(CONFIG_KEY, defaults(), true));
+    }
+
+    registerWorldOverlayProvider(provider: DebugMapWorldOverlayProvider) {
+        this._worldOverlayProviders.set(provider.id, provider);
+        this._drawCooldown = 0;
+        return () => {
+            if (this._worldOverlayProviders.get(provider.id) !== provider) return;
+            this._worldOverlayProviders.delete(provider.id);
+            this._drawCooldown = 0;
+        };
     }
 
     attach(parent: HTMLElement | null | undefined) {
@@ -161,7 +201,7 @@ export class DebugMapDock {
         world.body.appendChild(this._worldCanvas);
         const legend = document.createElement("div");
         legend.className = "sun-fly-debug-map-legend";
-        legend.textContent = "N near  M mid  F far  P preload\nA ground alpha  G grass density\nTD tree density: dark 0 → green 1\nTL tree load zones / candidates\nH hero  C camera\nS sun   W wind";
+        legend.textContent = "N near  M mid  F far  P preload\nA ground alpha  G grass density\nTD tree density: dark 0 → green 1\nTL tree load zones / candidates\nH hero  C camera\nS sun   W surface legacy wind";
         world.body.appendChild(legend);
         this._legend = legend;
 
@@ -280,7 +320,13 @@ export class DebugMapDock {
     private _syncLayout() {
         if (!this._root) return;
         const dockEnabled = this.config.enabled;
-        const worldVisible = dockEnabled && (this.config.world_enabled || this.config.ground_mask_enabled || this.config.grass_enabled || this._treeOverlayAvailable);
+        const worldVisible = dockEnabled && (
+            this.config.world_enabled
+            || this.config.ground_mask_enabled
+            || this.config.grass_enabled
+            || this._treeOverlayAvailable
+            || this._externalWorldOverlayAvailable
+        );
         const cloudVisible = dockEnabled && this._cloudAvailable;
         const cameraVisible = dockEnabled && this._cameraAvailable && this.config.camera_enabled;
         const tabsMode = this.config.mode === "tabs";
@@ -327,16 +373,23 @@ export class DebugMapDock {
         const treeConfig = worldVisualLab?.config.trees;
         const treeOverlayAvailable = treeConfig?.lod_debug === true
             || (treeConfig?.enabled === true && treeConfig.density_debug === true);
+        const activeWorldOverlayProviders = this._getActiveWorldOverlayProviders();
+        const externalWorldOverlayAvailable = activeWorldOverlayProviders.length > 0;
         if (treeOverlayAvailable && !this._treeOverlayAvailable && this.config.mode === "tabs") {
             this.config.active = "world";
         }
         if (cloudAvailable !== this._cloudAvailable
             || heroCameraAvailable !== this._cameraAvailable
-            || treeOverlayAvailable !== this._treeOverlayAvailable) {
+            || treeOverlayAvailable !== this._treeOverlayAvailable
+            || externalWorldOverlayAvailable !== this._externalWorldOverlayAvailable) {
             this._cloudAvailable = cloudAvailable;
             this._cameraAvailable = heroCameraAvailable;
             this._treeOverlayAvailable = treeOverlayAvailable;
+            this._externalWorldOverlayAvailable = externalWorldOverlayAvailable;
             this._syncLayout();
+            // The final provider may have been disabled, so refresh the legend
+            // even when the map exits before another canvas redraw.
+            this._syncWorldOverlayLegend();
         }
         const worldLayers = [
             this.config.world_enabled ? "World" : "",
@@ -344,6 +397,7 @@ export class DebugMapDock {
             this.config.grass_enabled ? "Grass" : "",
             treeConfig?.density_debug ? "Tree Density" : "",
             treeConfig?.lod_debug ? "Tree LOD" : "",
+            ...activeWorldOverlayProviders.map(provider => provider.title),
         ].filter(Boolean).join(" · ") || "World map";
         if (worldLayers !== this._worldLayerLabel) {
             this._worldLayerLabel = worldLayers;
@@ -353,7 +407,11 @@ export class DebugMapDock {
         this._drawCooldown -= Math.max(0, delta);
         const worldPanelVisible = this._worldPanel?.style.display !== "none";
         if (!this.config.enabled
-            || (!this.config.world_enabled && !this.config.ground_mask_enabled && !this.config.grass_enabled && !this._treeOverlayAvailable)
+            || (!this.config.world_enabled
+                && !this.config.ground_mask_enabled
+                && !this.config.grass_enabled
+                && !this._treeOverlayAvailable
+                && !this._externalWorldOverlayAvailable)
             || !worldPanelVisible
             || this._drawCooldown > 0) return;
         this._drawCooldown = 1 / this.config.update_hz;
@@ -481,6 +539,17 @@ export class DebugMapDock {
             x: (fieldX - (centerX - worldSize * 0.5)) / worldSize * size,
             y: (centerZ + worldSize * 0.5 - fieldZ) / worldSize * size,
         });
+
+        this._worldOverlayContext.ctx = ctx;
+        this._worldOverlayContext.size = size;
+        this._worldOverlayContext.centerFieldX = centerX;
+        this._worldOverlayContext.centerFieldZ = centerZ;
+        this._worldOverlayContext.worldSize = worldSize;
+        this._worldOverlayContext.worldField = worldField;
+        this._getActiveWorldOverlayProviders().forEach(provider => {
+            provider.draw(this._worldOverlayContext);
+        });
+        this._syncWorldOverlayLegend();
 
         const chunks = Math.max(1, Math.round(worldSize / worldField.chunkConfig.chunkSize));
         ctx.strokeStyle = "rgba(220,235,255,.20)";
@@ -647,5 +716,38 @@ export class DebugMapDock {
         this._folder = null;
         this._cloudAvailable = false;
         this._cameraAvailable = false;
+        this._worldOverlayProviders.clear();
+        this._externalWorldOverlayAvailable = false;
+    }
+
+    private _fieldToWorldMap(fieldX: number, fieldZ: number, out: Vector2) {
+        const context = this._worldOverlayContext;
+        return out.set(
+            (fieldX - (context.centerFieldX - context.worldSize * 0.5)) / context.worldSize * context.size,
+            (context.centerFieldZ + context.worldSize * 0.5 - fieldZ) / context.worldSize * context.size,
+        );
+    }
+
+    private _syncWorldOverlayLegend() {
+        if (!this._legend) return;
+        const externalLines: string[] = [];
+        this._getActiveWorldOverlayProviders().forEach(provider => {
+            provider.legendLines?.().forEach(line => externalLines.push(line));
+        });
+        this._legend.textContent = [
+            "N near  M mid  F far  P preload",
+            "A ground alpha  G grass density",
+            "TD tree density: dark 0 → green 1",
+            "TL tree load zones / candidates",
+            "H hero  C camera",
+            "S sun   W surface legacy wind",
+            ...externalLines,
+        ].join("\n");
+    }
+
+    private _getActiveWorldOverlayProviders() {
+        return Array.from(this._worldOverlayProviders.values())
+            .filter(provider => provider.isEnabled())
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
     }
 }

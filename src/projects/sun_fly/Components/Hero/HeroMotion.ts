@@ -175,7 +175,7 @@ export class HeroMotion {
         state: "idle",
         start_k: 0,
         start_speed: 0,
-        start_lift_h: 0,
+        landing_threshold_h: 0,
         support_speed_k: 0,
         air_support_w: 0,
         air_hold_h: 0,
@@ -1099,10 +1099,10 @@ export class HeroMotion {
     private _startTakeoff(pressTime: number) {
         this._beginStartPhase();
         this._pushJumpImpulse(
-            this._getStartLiftHeight() || this.conf.jump.jump_1_h,
+            this.conf.jump.jump_1_h,
             "start",
             this.conf.jump.jump_1_curve,
-            this.conf.motion.start.duration,
+            this.conf.jump.jump_up_t,
         );
         // ground_jump_visual_t держит takeoff-сигнал, чтобы jump/takeoff клип был виден от поверхности
         this._takeoffAnimTime = Math.max(
@@ -1147,7 +1147,7 @@ export class HeroMotion {
     }
 
     private _emitCameraJumpEvent(kind: HeroCameraJumpKind, amplitude: number) {
-        const strengthBase = Math.max(0.001, this.conf.jump.jump_1_h, this.conf.jump.jump_2_h, this._getStartLiftHeight());
+        const strengthBase = Math.max(0.001, this.conf.jump.jump_1_h, this.conf.jump.jump_2_h);
         this._cameraJumpEventId += 1;
         this._cameraJumpEventTime = Date.now();
         this._cameraJumpEventKind = kind;
@@ -1919,7 +1919,7 @@ export class HeroMotion {
         this._speedInfoRuntime.state = this._locomotionState;
         this._speedInfoRuntime.start_k = this._getStartK();
         this._speedInfoRuntime.start_speed = this._getStartSpeed();
-        this._speedInfoRuntime.start_lift_h = this._getStartLiftHeight();
+        this._speedInfoRuntime.landing_threshold_h = this._getLandingThresholdHeight();
         this._speedInfoRuntime.air_support_w = this._airSupportWeight;
         this._speedInfoRuntime.air_hold_h = Number.isFinite(this._airSupportHoldY) ? this._airSupportHoldY : 0;
         this._speedInfoRuntime.post_jump_settle = this._postJumpSettleK;
@@ -2530,7 +2530,7 @@ export class HeroMotion {
         return this._getAnimationIdleSpeed();
     }
 
-    private _getStartLiftHeight() {
+    private _getLandingThresholdHeight() {
         return this._getAnimationLandHeight();
     }
 

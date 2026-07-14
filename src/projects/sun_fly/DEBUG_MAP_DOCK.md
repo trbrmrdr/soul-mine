@@ -64,11 +64,13 @@ texture, canvas или игровой update loop. Легенда обознач
   красным, Preload фиолетовым, а clear radius — голубой пунктирной границей.
   Яркость marker-а показывает реальный record/asset fade; серый candidate уже
   имеет постоянную identity и позицию, но ещё ждёт GLTF asset.
-- Тот же переключатель показывает в 3D непосредственно над поверхностью границы
-  фактических Tree records и candidate points. 3D debug строится даже до загрузки
-  GLTF, двигается общей фазой WorldField и обновляет geometry только при изменении
-  набора/LOD/fade bucket чанков. Preload виден в debug, но никогда не является
-  видимой заглушкой в production-сцене.
+- Тот же переключатель показывает в 3D полную effective-сетку
+  Near/Mid/Far/Preload по всем нужным WorldField chunks, а отдельные точки —
+  фактические Tree candidates. Сетка не фильтруется budget, density, fade,
+  frustum или готовностью GLTF и остаётся видимой при выключенном Tree Layer.
+  Она двигается общей фазой WorldField и перестраивается только при изменении
+  chunk/revision/LOD/height-offset state key. Preload виден в debug, но никогда
+  не является видимой заглушкой в production-сцене.
 - `Trees / Density Map > D` и `Quick Control / DBG / Tree density` добавляют на эту же CPU-карту итоговое production-поле деревьев. При `Height` это Ground Height Mask, при `Height × Density` — её произведение с TreeDensityField. Тёмное означает density `0`, зелёное — density `1`.
   Используется production `TreeDensityField`, отдельная texture/canvas-карта и
   новый update loop не создаются; sampler вызывается только с частотой карты.
