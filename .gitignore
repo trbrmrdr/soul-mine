@@ -16,6 +16,8 @@ public/assets_gen
 public/assets/sun_fly/_backups/
 public/**/*.js*
 !public/dev-control/app.js
+!public/runtime/soulmine-loader.js
+!public/soulmine-sw.js
 infinite-world-master
 infinite-world-master.zip
 

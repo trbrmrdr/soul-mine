@@ -18,22 +18,22 @@ import {
     SUNFLY_QUICK_CONTROL_TARGETS,
     type SunFlyQuickControlTargetId,
 } from "../QuickControls/SunFlyQuickControlNavigation";
+import {
+    DEBUG_MAP_DEFINITIONS,
+    DEBUG_MAP_IDS,
+    DEBUG_MAP_OWNER_COLORS,
+    DEBUG_MAP_OWNER_TITLES,
+    type DebugMapDefinition,
+    type DebugMapDockActive,
+    type DebugMapWorldOverlayChannel,
+} from "./DebugMapCatalog";
 import { DEBUG_MAP_DOCK_INFO } from "./DebugMapDockGuiMeta";
 
 const CONFIG_KEY = "debug_map_dock_config_v1";
 const STYLE_ID = "sun-fly-debug-map-dock-style";
 
 export type DebugMapDockMode = "stack" | "tabs" | "overlay";
-export type DebugMapDockActive =
-    | "world"
-    | "ground"
-    | "grass"
-    | "tree-density"
-    | "tree-lod"
-    | "wind-density"
-    | "wind-vectors"
-    | "cloud"
-    | "camera";
+export type { DebugMapDockActive, DebugMapWorldOverlayChannel } from "./DebugMapCatalog";
 
 export type DebugMapDockConfig = {
     enabled: boolean;
@@ -45,6 +45,7 @@ export type DebugMapDockConfig = {
     camera_enabled: boolean;
     size: number;
     overlay_opacity: number;
+    layer_opacity: Partial<Record<DebugMapDockActive, number>>;
     legend: boolean;
     update_hz: number;
 };
@@ -61,8 +62,6 @@ export type DebugMapWorldOverlayContext = {
     channel?: DebugMapWorldOverlayChannel;
     fieldToMap: (fieldX: number, fieldZ: number, out: Vector2) => Vector2;
 };
-
-export type DebugMapWorldOverlayChannel = "all" | "density" | "vectors";
 
 export type DebugMapAvailability = {
     available: boolean;
@@ -84,16 +83,6 @@ export type DebugMapWorldOverlayProvider = {
     legendLines?: () => readonly string[];
 };
 
-type DebugMapPanelKind = "cpu" | "gpu";
-
-type DebugMapDefinition = {
-    id: DebugMapDockActive;
-    title: string;
-    kind: DebugMapPanelKind;
-    order: number;
-    channel?: Exclude<DebugMapWorldOverlayChannel, "all">;
-};
-
 type DebugMapRuntimeState = {
     enabled: boolean;
     available: boolean;
@@ -105,26 +94,16 @@ type DebugMapPanelRecord = {
     panel: HTMLDivElement;
     header: HTMLDivElement;
     body: HTMLDivElement;
+    tabRow: HTMLDivElement;
     tab: HTMLButtonElement;
+    opacity: HTMLInputElement;
+    decoration: HTMLCanvasElement;
+    decorationCtx: CanvasRenderingContext2D | null;
     status: HTMLDivElement;
     canvas: HTMLCanvasElement | null;
     ctx: CanvasRenderingContext2D | null;
     pixels: ImageData | null;
 };
-
-const DEBUG_MAP_DEFINITIONS: readonly DebugMapDefinition[] = [
-    { id: "world", title: "World / Morph", kind: "cpu", order: 10 },
-    { id: "ground", title: "Ground Height", kind: "cpu", order: 20 },
-    { id: "grass", title: "Grass Density", kind: "cpu", order: 30 },
-    { id: "tree-density", title: "Tree Density", kind: "cpu", order: 40 },
-    { id: "tree-lod", title: "Tree LOD", kind: "cpu", order: 50 },
-    { id: "wind-density", title: "Wind Density", kind: "cpu", order: 60, channel: "density" },
-    { id: "wind-vectors", title: "Wind Vectors", kind: "cpu", order: 70, channel: "vectors" },
-    { id: "cloud", title: "Cloud State", kind: "gpu", order: 80 },
-    { id: "camera", title: "Hero Camera", kind: "gpu", order: 90 },
-];
-
-const DEBUG_MAP_IDS = new Set<DebugMapDockActive>(DEBUG_MAP_DEFINITIONS.map(definition => definition.id));
 
 function defaults(): DebugMapDockConfig {
     return {
@@ -137,6 +116,7 @@ function defaults(): DebugMapDockConfig {
         camera_enabled: true,
         size: 184,
         overlay_opacity: 0.58,
+        layer_opacity: {},
         legend: false,
         update_hz: 5,
     };
@@ -157,6 +137,11 @@ function normalize(raw: Partial<DebugMapDockConfig> | null | undefined): DebugMa
         camera_enabled: raw?.camera_enabled !== false,
         size: Math.max(112, Math.min(320, Math.round(Number(raw?.size) || base.size))),
         overlay_opacity: Math.max(0.05, Math.min(1, Number(raw?.overlay_opacity) || base.overlay_opacity)),
+        layer_opacity: Object.fromEntries(
+            Object.entries(raw?.layer_opacity ?? {})
+                .filter(([id]) => DEBUG_MAP_IDS.has(id as DebugMapDockActive))
+                .map(([id, value]) => [id, Math.max(0.05, Math.min(1, Number(value) || base.overlay_opacity))]),
+        ) as Partial<Record<DebugMapDockActive, number>>,
         legend: raw?.legend === true,
         update_hz: Math.max(1, Math.min(20, Number(raw?.update_hz) || base.update_hz)),
     };
@@ -167,12 +152,17 @@ function ensureStyle() {
     const style = document.createElement("style");
     style.id = STYLE_ID;
     style.textContent = `
-.sun-fly-debug-map-dock { position:absolute; left:12px; bottom:76px; z-index:9; display:flex; flex-direction:column; align-items:flex-start; gap:5px; pointer-events:none; font:10px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace; color:#e7f0ff; }
-.sun-fly-debug-map-tabs { display:flex; max-width:min(96vw,760px); flex-wrap:wrap; gap:3px; pointer-events:auto; }
-.sun-fly-debug-map-tabs button { border:1px solid rgba(180,205,235,.38); background:rgba(5,10,18,.72); color:inherit; padding:3px 7px; cursor:pointer; opacity:.68; }
+.sun-fly-debug-map-dock { position:absolute; left:12px; bottom:76px; z-index:9; display:flex; flex-direction:row; align-items:flex-end; gap:5px; pointer-events:none; font:10px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace; color:#e7f0ff; }
+.sun-fly-debug-map-tabs { display:flex; width:132px; max-height:min(72vh,520px); flex-direction:column; gap:2px; overflow:auto; pointer-events:auto; scrollbar-width:thin; }
+.sun-fly-debug-map-tab-row { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; padding:2px; border-left:2px solid var(--debug-owner-color, rgba(180,205,235,.38)); background:rgba(4,9,16,.72); }
+.sun-fly-debug-map-tab-row[data-owner-label]::before { content:attr(data-owner-label); display:block; overflow:hidden; color:rgba(222,234,247,.58); font-size:8px; line-height:10px; text-transform:uppercase; white-space:nowrap; text-overflow:ellipsis; }
+.sun-fly-debug-map-tabs button { width:100%; overflow:hidden; border:1px solid rgba(180,205,235,.38); background:rgba(5,10,18,.72); color:inherit; padding:3px 6px; cursor:pointer; opacity:.68; text-align:left; white-space:nowrap; text-overflow:ellipsis; }
 .sun-fly-debug-map-tabs button.is-active { opacity:1; border-color:#7fd8ff; background:rgba(12,34,50,.9); }
 .sun-fly-debug-map-tabs button.is-enabled:not(.is-active) { opacity:.86; border-color:rgba(116,214,166,.55); }
 .sun-fly-debug-map-tabs button:disabled { cursor:not-allowed; opacity:.34; border-style:dashed; }
+.sun-fly-debug-map-opacity { display:none; width:100%; height:10px; margin:0; accent-color:#7fd8ff; cursor:ew-resize; }
+.sun-fly-debug-map-dock.is-overlay .sun-fly-debug-map-opacity { display:block; }
+.sun-fly-debug-map-opacity:disabled { opacity:.25; cursor:not-allowed; }
 .sun-fly-debug-map-stack { display:flex; flex-direction:column-reverse; gap:7px; }
 .sun-fly-debug-map-stack.is-stack { height:calc(100vh - 100px); flex-wrap:wrap; align-content:flex-start; }
 .sun-fly-debug-map-stack.is-overlay { position:relative; display:block; }
@@ -184,6 +174,7 @@ function ensureStyle() {
 .sun-fly-debug-map-header { display:flex; justify-content:space-between; align-items:center; min-height:18px; padding:0 5px; border:1px solid rgba(180,205,235,.34); border-bottom:0; background:rgba(5,10,18,.8); pointer-events:auto; cursor:pointer; }
 .sun-fly-debug-map-body { position:relative; box-sizing:border-box; border:1px solid rgba(180,205,235,.42); background:rgba(3,8,15,.12); overflow:hidden; }
 .sun-fly-debug-map-body canvas { display:block; width:100%; height:100%; image-rendering:pixelated; }
+.sun-fly-debug-map-body .sun-fly-debug-map-decoration { position:absolute; inset:0; z-index:2; pointer-events:none; image-rendering:auto; }
 .sun-fly-debug-map-status { position:absolute; inset:0; display:none; align-items:center; justify-content:center; box-sizing:border-box; padding:12px; background:rgba(4,8,13,.82); color:#ffb5aa; text-align:center; white-space:normal; }
 .sun-fly-debug-map-panel.is-unavailable .sun-fly-debug-map-status { display:flex; }
 `;
@@ -228,6 +219,10 @@ export class DebugMapDock {
                 reason: "Источник ещё не подключён",
             });
         });
+    }
+
+    get element() {
+        return this._root;
     }
 
     subscribeConfig(listener: () => void) {
@@ -288,24 +283,58 @@ export class DebugMapDock {
             ctx = canvas.getContext("2d");
             body.appendChild(canvas);
         }
+        const decoration = document.createElement("canvas");
+        decoration.className = "sun-fly-debug-map-decoration";
+        const decorationCtx = decoration.getContext("2d");
+        body.appendChild(decoration);
         const status = document.createElement("div");
         status.className = "sun-fly-debug-map-status";
         status.textContent = "Источник недоступен";
         body.appendChild(status);
         panel.append(header, body);
         this._stack!.appendChild(panel);
+        const tabRow = document.createElement("div");
+        tabRow.className = "sun-fly-debug-map-tab-row";
+        tabRow.dataset.owner = definition.owner;
+        tabRow.style.setProperty("--debug-owner-color", DEBUG_MAP_OWNER_COLORS[definition.owner]);
+        const previousOwner = (this._tabs?.lastElementChild as HTMLElement | null)?.dataset.owner;
+        if (previousOwner !== definition.owner) {
+            tabRow.dataset.ownerLabel = DEBUG_MAP_OWNER_TITLES[definition.owner];
+        }
         const tab = document.createElement("button");
         tab.type = "button";
-        tab.textContent = definition.title;
+        tab.textContent = definition.shortTitle;
         tab.dataset.mapId = definition.id;
         tab.addEventListener("click", () => this._activateMap(definition.id));
-        this._tabs!.appendChild(tab);
+        const opacity = document.createElement("input");
+        opacity.className = "sun-fly-debug-map-opacity";
+        opacity.type = "range";
+        opacity.min = "0.05";
+        opacity.max = "1";
+        opacity.step = "0.01";
+        opacity.value = String(this._getLayerOpacity(definition.id));
+        opacity.title = `${definition.title}: прозрачность слоя`;
+        opacity.disabled = definition.kind === "gpu";
+        opacity.addEventListener("input", (event) => {
+            event.stopPropagation();
+            this._setLayerOpacity(definition.id, Number(opacity.value), false);
+        });
+        opacity.addEventListener("change", (event) => {
+            event.stopPropagation();
+            this._setLayerOpacity(definition.id, Number(opacity.value), true);
+        });
+        tabRow.append(tab, opacity);
+        this._tabs!.appendChild(tabRow);
         this._panels.set(definition.id, {
             definition,
             panel,
             header,
             body,
+            tabRow,
             tab,
+            opacity,
+            decoration,
+            decorationCtx,
             status,
             canvas,
             ctx,
@@ -333,17 +362,7 @@ export class DebugMapDock {
         const modeBinding = folder.addInput(this.config, "mode", { label: "layout", options: { Stack: "stack", Tabs: "tabs", Overlay: "overlay" } }).on("change", onChange);
         const activeBinding = folder.addInput(this.config, "active", {
             label: "active map / GPU base",
-            options: {
-                "World / Morph": "world",
-                "Ground Height": "ground",
-                "Grass Density": "grass",
-                "Tree Density": "tree-density",
-                "Tree LOD": "tree-lod",
-                "Wind Density": "wind-density",
-                "Wind Vectors": "wind-vectors",
-                "Cloud State": "cloud",
-                "Hero Camera": "camera",
-            },
+            options: Object.fromEntries(DEBUG_MAP_DEFINITIONS.map(definition => [definition.title, definition.id])),
         }).on("change", onChange);
         const worldBinding = folder.addInput(this.config, "world_enabled", { label: "World / Morph" }).on("change", onChange);
         const groundBinding = folder.addInput(this.config, "ground_mask_enabled", { label: "Ground Height Mask" }).on("change", onChange);
@@ -360,7 +379,7 @@ export class DebugMapDock {
             });
         }
         const sizeBinding = folder.addInput(this.config, "size", { label: "map size", min: 112, max: 320, step: 1 }).on("change", onChange);
-        const opacityBinding = folder.addInput(this.config, "overlay_opacity", { label: "overlay opacity", min: 0.05, max: 1, step: 0.01 }).on("change", onChange);
+        const opacityBinding = folder.addInput(this.config, "overlay_opacity", { label: "default opacity", min: 0.05, max: 1, step: 0.01 }).on("change", onChange);
         const updateHzBinding = folder.addInput(this.config, "update_hz", { label: "World map Hz", min: 1, max: 20, step: 1 }).on("change", onChange);
         addConfigDescriptionList({ folder, expanded: false, items: DEBUG_MAP_DOCK_INFO });
         this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
@@ -400,6 +419,20 @@ export class DebugMapDock {
         }
     }
 
+    private _getLayerOpacity(id: DebugMapDockActive) {
+        const value = this.config.layer_opacity[id];
+        return Math.max(0.05, Math.min(1, Number(value) || this.config.overlay_opacity));
+    }
+
+    private _setLayerOpacity(id: DebugMapDockActive, value: number, commit: boolean) {
+        this.config.layer_opacity[id] = Math.max(0.05, Math.min(1, Number(value) || 1));
+        const record = this._panels.get(id);
+        if (record?.canvas) record.canvas.style.opacity = String(this._getLayerOpacity(id));
+        if (!commit) return;
+        this._save();
+        this._emit();
+    }
+
     private _save() {
         options.Set(CONFIG_KEY, this.config);
     }
@@ -435,6 +468,7 @@ export class DebugMapDock {
 
     private _updateMapStates(
         worldField: WorldField,
+        morphMesh: MorphMesh,
         grass: Grass | null,
         worldVisualLab: WorldVisualLab | null,
         cloudField: CloudField | null,
@@ -456,9 +490,25 @@ export class DebugMapDock {
                 : groundAvailable ? "" : "Morph / Ground Height Mask выключена у владельца",
         }) || changed;
 
+        const environment = morphMesh.config.environment;
+        const scatter = environment.scatter;
+        const surfaceObjectsAvailable = morphMesh.config.enable === true
+            && environment.enabled === true
+            && scatter.enabled === true;
+        changed = this._setMapState("surface-objects", {
+            enabled: scatter.map_debug_enabled === true,
+            available: surfaceObjectsAvailable,
+            reason: scatter.map_debug_enabled !== true
+                ? "Surface Objects / Records Map D выключен"
+                : morphMesh.config.enable !== true
+                    ? "MorphMesh выключен"
+                    : environment.enabled !== true
+                        ? "Morph Environment выключен"
+                        : scatter.enabled === true ? "" : "Surface Objects выключены",
+        }) || changed;
+
         const grassAvailable = grass?.isDensityMapEnabled() === true;
-        const grassDebugEnabled = grass?.config.tree.camera_tiles.debug.enabled === true;
-        const grassEnabled = this.config.grass_enabled && grassDebugEnabled;
+        const grassEnabled = this.config.grass_enabled;
         changed = this._setMapState("grass", {
             enabled: grassEnabled,
             available: grassAvailable,
@@ -467,8 +517,7 @@ export class DebugMapDock {
                 : !grassAvailable
                     ? "Grass Density Map выключена у владельца"
                     : !this.config.grass_enabled
-                        ? "Grass Density выключена в Debug Maps"
-                        : !grassDebugEnabled ? "Grass / Density Map D выключен" : "",
+                        ? "Grass Density выключена в Debug Maps" : "",
         }) || changed;
 
         const treeConfig = worldVisualLab?.config.trees;
@@ -488,20 +537,28 @@ export class DebugMapDock {
                         : treeConfig.chunk_lod_enabled !== true ? "Tree Chunk LOD выключен" : "",
         }) || changed;
 
-        const treeLodEnabled = treeConfig?.lod_debug === true;
-        const treeLodAvailable = worldVisualLab !== null && treeConfig?.chunk_lod_enabled === true;
+        const treeLodEnabled = treeConfig?.lod_map_debug === true;
+        const treeLodAvailable = worldVisualLab !== null
+            && treeConfig?.enabled === true
+            && treeConfig.chunk_lod_enabled === true;
         changed = this._setMapState("tree-lod", {
             enabled: treeLodEnabled,
             available: treeLodAvailable,
             reason: !worldVisualLab
                 ? "World Visual Lab не создан"
                 : !treeLodEnabled
-                    ? "Trees / Chunk LOD D выключен"
-                    : treeConfig?.chunk_lod_enabled !== true ? "Tree Chunk LOD выключен" : "",
+                    ? "Trees / LOD Records Map D выключен"
+                    : treeConfig?.enabled !== true
+                        ? "Tree Layer выключен"
+                        : treeConfig.chunk_lod_enabled !== true ? "Tree Chunk LOD выключен" : "",
         }) || changed;
 
         changed = this._setMapState("wind-density", this._getWindMapState("density")) || changed;
         changed = this._setMapState("wind-vectors", this._getWindMapState("vectors")) || changed;
+        changed = this._setMapState("wind-surface", this._getWindMapState("surface")) || changed;
+        changed = this._setMapState("wind-grass", this._getWindMapState("grass")) || changed;
+        changed = this._setMapState("wind-cloud", this._getWindMapState("cloud")) || changed;
+        changed = this._setMapState("wind-trees", this._getWindMapState("trees")) || changed;
 
         const cloudEnabled = cloudField?.config.state_field.debug_map_enabled === true;
         const cloudAvailable = cloudField?.config.enabled === true
@@ -545,11 +602,12 @@ export class DebugMapDock {
         const enabled = entries.some(entry => entry.enabled);
         const available = entries.some(entry => entry.enabled && entry.state.available);
         const firstUnavailableReason = entries.find(entry => entry.enabled && !entry.state.available)?.state.reason;
+        const channelTitle = DEBUG_MAP_DEFINITIONS.find(definition => definition.channel === channel)?.title ?? channel;
         return {
             enabled,
             available,
             reason: !enabled
-                ? `World Wind / ${channel === "density" ? "Map Density" : "Map Vectors"} D выключен`
+                ? `${channelTitle} D выключен`
                 : available ? "" : firstUnavailableReason || "World Wind source недоступен",
         };
     }
@@ -571,13 +629,10 @@ export class DebugMapDock {
             if (fallback) this.config.active = fallback.id;
         }
         if (this.config.active !== previousActive) (this._folder as any)?.refresh?.();
-        const activeDefinition = DEBUG_MAP_DEFINITIONS.find(definition => definition.id === this.config.active);
-        const gpuBaseActive = overlayMode
-            && activeDefinition?.kind === "gpu"
-            && this._mapStates.get(activeDefinition.id)?.enabled === true
-            && this._mapStates.get(activeDefinition.id)?.available === true;
         const hasStackPanel = DEBUG_MAP_DEFINITIONS.some(definition => this._mapStates.get(definition.id)?.enabled === true);
         this._root.style.display = this.config.enabled && (tabsMode || overlayMode || hasStackPanel) ? "flex" : "none";
+        this._root.classList.toggle("is-overlay", overlayMode);
+        this._root.classList.toggle("is-tabs", tabsMode);
         if (this._tabs) this._tabs.style.display = tabsMode || overlayMode ? "flex" : "none";
         if (this._stack) {
             this._stack.classList.toggle("is-overlay", overlayMode);
@@ -609,38 +664,51 @@ export class DebugMapDock {
             record.status.textContent = state.reason || "Источник недоступен";
             record.body.style.width = `${this.config.size}px`;
             record.body.style.height = `${this.config.size}px`;
-            record.tab.style.display = "block";
+            record.tabRow.style.display = "grid";
             record.tab.disabled = !usable;
             record.tab.classList.toggle("is-active", usable && isActive);
             record.tab.classList.toggle("is-enabled", state.enabled);
             record.tab.title = usable
                 ? `${record.definition.title}: доступно`
                 : `${record.definition.title}: ${state.reason || (state.enabled ? "источник недоступен" : "выключено владельцем")}`;
+            record.opacity.value = String(this._getLayerOpacity(record.definition.id));
             if (record.canvas) {
-                record.canvas.style.opacity = gpuBaseActive ? String(this.config.overlay_opacity) : "1";
+                record.canvas.style.opacity = overlayMode ? String(this._getLayerOpacity(record.definition.id)) : "1";
                 record.canvas.style.mixBlendMode = overlayMode ? "screen" : "normal";
             }
         });
     }
 
     update(delta: number, worldField: WorldField, morphMesh: MorphMesh, grass: Grass | null, worldVisualLab: WorldVisualLab | null, heroWorld: Vector3 | null, heroMotion: Vector3 | null, camera: Camera, cloudField: CloudField | null, heroCameraAvailable = false) {
-        if (this._updateMapStates(worldField, grass, worldVisualLab, cloudField, heroCameraAvailable)) {
+        this._drawCooldown -= Math.max(0, delta);
+        if (!this.config.enabled || this._drawCooldown > 0) return;
+        this._drawCooldown = 1 / this.config.update_hz;
+        if (this._updateMapStates(worldField, morphMesh, grass, worldVisualLab, cloudField, heroCameraAvailable)) {
             this._syncLayout();
             this._emit();
         }
-        this._drawCooldown -= Math.max(0, delta);
-        if (!this.config.enabled || this._drawCooldown > 0) return;
+        const visibleRecords = DEBUG_MAP_DEFINITIONS
+            .map(definition => this._panels.get(definition.id))
+            .filter((record): record is DebugMapPanelRecord => {
+                if (!record || record.panel.style.display === "none") return false;
+                const state = this._mapStates.get(record.definition.id);
+                return state?.enabled === true && state.available === true;
+            });
         const visibleCpuMaps = DEBUG_MAP_DEFINITIONS.filter(definition => {
             if (definition.kind !== "cpu") return false;
             const record = this._panels.get(definition.id);
             const state = this._mapStates.get(definition.id);
             return record?.panel.style.display !== "none" && state?.enabled === true && state.available === true;
         });
-        if (visibleCpuMaps.length === 0) return;
-        this._drawCooldown = 1 / this.config.update_hz;
+        if (visibleRecords.length === 0) return;
         visibleCpuMaps.forEach(definition => {
             this._drawCpuMap(definition, worldField, morphMesh, grass, worldVisualLab, heroWorld, heroMotion, camera, cloudField);
         });
+        this._panels.forEach(record => this._clearDecoration(record));
+        const decorationRecords = this.config.mode === "stack"
+            ? visibleRecords
+            : [visibleRecords.find(record => record.definition.id === this.config.active) ?? visibleRecords[visibleRecords.length - 1]];
+        decorationRecords.forEach(record => this._drawPanelDecoration(record, morphMesh, cloudField));
     }
 
     getCloudMapRect(renderCanvas: HTMLCanvasElement): DebugMapRect | null {
@@ -803,31 +871,31 @@ export class DebugMapDock {
                 drawLod(morphMesh.config.surface.ch_size_c, "rgba(85,255,128,.96)");
             }
 
-            const scatter = morphMesh.config.environment.scatter;
-            if (scatter.debug_enabled) {
-                const drawScatterRadius = (radius: number, color: string, dashed = false) => {
-                    const width = (radius * 2 + 1) * worldField.chunkConfig.chunkSize / worldSize * size;
-                    ctx.save();
-                    ctx.strokeStyle = color;
-                    ctx.lineWidth = 2;
-                    ctx.setLineDash(dashed ? [4, 3] : []);
-                    ctx.strokeRect((size - width) * 0.5, (size - width) * 0.5, width, width);
-                    ctx.restore();
-                };
-                drawScatterRadius(scatter.near_chunks, "rgba(72,255,122,.96)");
-                drawScatterRadius(scatter.mid_chunks, "rgba(255,207,74,.96)");
-                drawScatterRadius(scatter.mid_chunks + scatter.preload_chunks, "rgba(154,114,255,.96)", true);
-                morphMesh.getScatterDebugChunks().forEach(chunk => {
-                    const point = toMap(chunk.centerX, chunk.centerZ);
-                    ctx.fillStyle = chunk.band === "near" ? "#48ff7a" : chunk.band === "mid" ? "#ffcf4a" : "#9a72ff";
-                    ctx.globalAlpha = chunk.band === "preload" ? 0.55 : Math.max(0.25, chunk.fade);
-                    ctx.fillRect(point.x - 1.5, point.y - 1.5, 3, 3);
-                });
-                ctx.globalAlpha = 1;
-            }
         }
 
-        if (definition.id === "tree-lod" && treeConfig?.lod_debug) {
+        if (definition.id === "surface-objects") {
+            morphMesh.getScatterDebugChunks().forEach(chunk => {
+                const center = toMap(chunk.centerX, chunk.centerZ);
+                const width = chunk.size / worldSize * size;
+                ctx.save();
+                ctx.strokeStyle = chunk.band === "near" ? "#48ff7a"
+                    : chunk.band === "mid" ? "#ffcf4a" : "#9a72ff";
+                ctx.globalAlpha = chunk.band === "preload" ? 0.38 : Math.max(0.2, chunk.fade * 0.68);
+                ctx.setLineDash(chunk.band === "preload" ? [4, 3] : []);
+                ctx.strokeRect(center.x - width * 0.5, center.y - width * 0.5, width, width);
+                ctx.restore();
+            });
+            morphMesh.forEachScatterDebugPoint((fieldX, fieldZ, band, fade) => {
+                const point = toMap(fieldX, fieldZ);
+                if (point.x < 0 || point.x > size || point.y < 0 || point.y > size) return;
+                ctx.fillStyle = band === "near" ? "#48ff7a" : band === "mid" ? "#ffcf4a" : "#9a72ff";
+                ctx.globalAlpha = Math.max(0.16, fade);
+                ctx.fillRect(point.x - 1, point.y - 1, 2, 2);
+            });
+            ctx.globalAlpha = 1;
+        }
+
+        if (definition.id === "tree-lod" && treeConfig?.lod_map_debug) {
             const chunkSize = Math.max(1, worldField.chunkConfig.chunkSize);
             const centerField = treeConfig.chunk_lod_enabled
                 ? this._heroField.set(worldField.chunkDebug.centerFieldX, worldField.chunkDebug.centerFieldZ)
@@ -899,19 +967,69 @@ export class DebugMapDock {
                 drawArrow(heroPoint.x, heroPoint.y, motion.x, -motion.z, "#2ee8ff", "Hero", 20);
             }
 
-            const wind = morphMesh.config.environment.wind;
-            const windRad = wind.direction * Math.PI / 180;
-            drawArrow(14, size - 15, Math.cos(windRad), -Math.sin(windRad), "#ffd34d", "Legacy", 18);
-            const sunRuntime = cloudField?.getSunRuntime(this._sunDirection);
-            const sunDirection = morphMesh.config.environment.sun.source === "cloud_timeline" && sunRuntime
-                ? sunRuntime.direction
-                : this._sunDirection.set(
-                    Math.cos(morphMesh.config.environment.sun.elevation * Math.PI / 180) * Math.cos(morphMesh.config.environment.sun.azimuth * Math.PI / 180),
-                    Math.sin(morphMesh.config.environment.sun.elevation * Math.PI / 180),
-                    Math.cos(morphMesh.config.environment.sun.elevation * Math.PI / 180) * Math.sin(morphMesh.config.environment.sun.azimuth * Math.PI / 180),
-                );
-            drawArrow(size - 34, 16, sunDirection.x, -sunDirection.z, "#ffb45d", "Sun", 18);
         }
+    }
+
+    private _clearDecoration(record: DebugMapPanelRecord) {
+        const ctx = record.decorationCtx;
+        if (!ctx) return;
+        const size = this.config.size;
+        if (record.decoration.width !== size || record.decoration.height !== size) {
+            record.decoration.width = size;
+            record.decoration.height = size;
+        }
+        ctx.clearRect(0, 0, size, size);
+    }
+
+    private _drawPanelDecoration(
+        record: DebugMapPanelRecord,
+        morphMesh: MorphMesh,
+        cloudField: CloudField | null,
+    ) {
+        const ctx = record.decorationCtx;
+        if (!ctx) return;
+        const size = this.config.size;
+        this._clearDecoration(record);
+        ctx.save();
+        ctx.font = "bold 9px ui-monospace,monospace";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = "rgba(230,242,255,.88)";
+        ctx.fillText("N", size * 0.5, 9);
+        ctx.fillText("S", size * 0.5, size - 9);
+        ctx.fillStyle = "rgba(230,242,255,.58)";
+        ctx.fillText("W", 9, size * 0.5);
+        ctx.fillText("E", size - 9, size * 0.5);
+
+        const sunRuntime = cloudField?.getSunRuntime(this._sunDirection);
+        const sunDirection = morphMesh.config.environment.sun.source === "cloud_timeline" && sunRuntime
+            ? sunRuntime.direction
+            : this._sunDirection.set(
+                Math.cos(morphMesh.config.environment.sun.elevation * Math.PI / 180)
+                    * Math.cos(morphMesh.config.environment.sun.azimuth * Math.PI / 180),
+                Math.sin(morphMesh.config.environment.sun.elevation * Math.PI / 180),
+                Math.cos(morphMesh.config.environment.sun.elevation * Math.PI / 180)
+                    * Math.sin(morphMesh.config.environment.sun.azimuth * Math.PI / 180),
+            );
+        const horizontal = Math.hypot(sunDirection.x, sunDirection.z) || 1;
+        const startX = size - 26;
+        const startY = 17;
+        const endX = startX + sunDirection.x / horizontal * 13;
+        const endY = startY - sunDirection.z / horizontal * 13;
+        ctx.strokeStyle = "#ffb45d";
+        ctx.fillStyle = "#ffb45d";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(startX, startY, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(endX, endY);
+        ctx.stroke();
+        ctx.font = "8px ui-monospace,monospace";
+        ctx.textAlign = "right";
+        ctx.fillText("Sun", size - 4, 30);
+        ctx.restore();
     }
 
     dispose() {

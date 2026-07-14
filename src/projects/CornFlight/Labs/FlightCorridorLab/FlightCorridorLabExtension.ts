@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { AppInputSnapshot } from "../../../../base/input/AppInputRouter";
 import type CornFlightApp from "../../CornFlightApp";
 import type { CornFlightAppExtension } from "../../CornFlightApp";
 import {
@@ -269,11 +270,11 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
 
     onInit(app: CornFlightApp) {
         this._app = app;
+        this._input.connect(app.inputRouter);
         this.config = normalizeFlightCorridorLabConfig(
             app.options.Get(FLIGHT_CORRIDOR_LAB_CONFIG_KEY, createFlightCorridorLabDefaults()),
         );
         app.options.Set(FLIGHT_CORRIDOR_LAB_CONFIG_KEY, this.config);
-        app.setGameplayInputBlocked(true);
         app.setEditorHudVisible(false);
         app.game.runtime.status = "playing";
         app.game.runtime.energy = 100;
@@ -301,14 +302,17 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         buildFlightCorridorLabGui(app, this, gui);
     }
 
-    update(app: CornFlightApp, delta: number) {
+    prepareInput(app: CornFlightApp, _delta: number) {
+        const aiming = this.state === "planetAim" || this.state === "spaceAim";
+        this._input.setAiming(aiming);
+        this._input.setBlocked(app.isGameplayInputBlocked());
+        this._input.prepare();
+    }
+
+    update(app: CornFlightApp, delta: number, input: Readonly<AppInputSnapshot>) {
         if (this._disposed) return true;
         const developmentCamera = app.isEditorDevelopmentCameraActive();
-        const developmentCameraCaptured = app.isEditorDevelopmentCameraInputCaptured();
-        const aimingBeforeInput = this.state === "planetAim" || this.state === "spaceAim";
-        this._input.setAiming(aimingBeforeInput);
-        this._input.setBlocked(developmentCameraCaptured);
-        const axes = this._input.update();
+        const axes = this._input.update(input);
         if (this._input.consumeMouseControlToggle()) {
             this.config.controls.mouseEnabled = this._input.mouseControlEnabled;
             this._root.dataset.mouseControl = this.config.controls.mouseEnabled ? "on" : "off";
@@ -461,6 +465,16 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
         this._updatePreview();
         this._updateDebug(axes.x, axes.y);
         this._appendHeroPath();
+        return true;
+    }
+
+    getTouchControlState() {
+        return this.state;
+    }
+
+    getGameplayCameraFrame(lookAt: THREE.Vector3, up: THREE.Vector3) {
+        lookAt.copy(this._cameraLookAt);
+        up.copy(this._currentUp);
         return true;
     }
 
@@ -667,7 +681,7 @@ export class FlightCorridorLabExtension implements CornFlightAppExtension {
     }
 
     onDevelopmentCameraInputCaptureChange(captured: boolean) {
-        this._input.setBlocked(captured);
+        this._input.setBlocked(captured || this._app?.isGameplayInputBlocked() === true);
     }
 
     handoffDevelopmentCameraToGameplay(_camera: THREE.Camera, orbitTarget: THREE.Vector3 | null) {

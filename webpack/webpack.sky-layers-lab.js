@@ -3,6 +3,7 @@ const common = require('./webpack.common.js');
 const path = require('path');
 const webpack = require('webpack');
 const { getDevTarget } = require('./dev-targets.js');
+const { withDevReloadGate } = require('./dev-reload-gate.js');
 
 const isRelease = process.env.RELEASE === 'true';
 const devTarget = getDevTarget('sky-layers-lab');
@@ -85,4 +86,4 @@ config.plugins = [
     replaceSunFlyModule('options', path.resolve(labRoot, './SkyLayersLabOptions.ts')),
 ];
 
-module.exports = limitTsLoaderToBundle(config);
+module.exports = limitTsLoaderToBundle(isRelease ? config : withDevReloadGate(config));

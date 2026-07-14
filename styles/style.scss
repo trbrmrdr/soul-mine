@@ -59,6 +59,16 @@ body {
   inset: 0;
   z-index: 18;
   opacity: 0;
+  transition: opacity var(--soulmine-transition-duration, 420ms) var(--soulmine-transition-easing, ease);
+}
+
+.project-switch-overlay.show {
+  opacity: 1;
+  animation: none;
+}
+
+.project-switch-overlay.fade-out {
+  opacity: 0;
 }
 
 .sunfly-motion-hud {

@@ -47,6 +47,7 @@ import {
     applyMorphMeshEnvironmentConfigInPlace,
     createMorphMeshEnvironmentConfig,
     createMorphMeshEnvironmentPreset,
+    type MorphMeshEnvironmentConfig,
     type MorphMeshEnvironmentPreset,
 } from "./MorphMeshEnvironmentConfig";
 import {
@@ -400,6 +401,12 @@ export class MorphMesh extends THREE.Group {
 
     getScatterDebugChunks() {
         return this._environmentScatter.getDebugChunks();
+    }
+
+    forEachScatterDebugPoint(
+        visit: Parameters<MorphMeshEnvironmentScatter["forEachDebugPoint"]>[0],
+    ) {
+        this._environmentScatter.forEachDebugPoint(visit);
     }
 
     /** Active sun whose already-rendered shadow map can be reused by local effects. */
@@ -1849,6 +1856,8 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         scatterGroundMaskMode?: "off" | "replace";
         objectScale?: number;
         scatterDebug?: boolean;
+        scatterMapDebug?: boolean;
+        materialDebugView?: MorphMeshEnvironmentConfig["material"]["debug_view"];
         alphaEnabled?: boolean;
         alphaMode?: "masked" | "soft";
         alphaSource?: "ground" | "transition" | "rock" | "height";
@@ -1877,6 +1886,8 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         if (patch.scatterGroundMaskMode != null) environment.scatter.ground_mask_mode = patch.scatterGroundMaskMode;
         if (patch.objectScale != null) environment.scale.object_scale = patch.objectScale;
         if (patch.scatterDebug != null) environment.scatter.debug_enabled = patch.scatterDebug;
+        if (patch.scatterMapDebug != null) environment.scatter.map_debug_enabled = patch.scatterMapDebug;
+        if (patch.materialDebugView != null) environment.material.debug_view = patch.materialDebugView;
         if (patch.alphaEnabled != null) environment.material.alpha_enabled = patch.alphaEnabled;
         if (patch.alphaMode != null) environment.material.alpha_mode = patch.alphaMode;
         if (patch.alphaSource != null) environment.material.alpha_source = patch.alphaSource;
@@ -2495,7 +2506,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             this._applyEnvironmentConfig(true);
             this._terrainTexturePreview?.refresh();
         });
-        terrainMaterialFolder.addInput(terrainMaterial, "debug_view", {
+        const terrainMaterialDebugViewBinding = terrainMaterialFolder.addInput(terrainMaterial, "debug_view", {
             label: "material view",
             options: { Final: "final", "Blend weights (G/T/R)": "weights", "Ground only": "ground", "Transition only": "transition", "Rock only": "rock", "Alpha mask": "alpha" },
         }).on("change", () => this._applyEnvironmentConfig());
@@ -2638,6 +2649,17 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             tooltip: "Reset rocks, shrubs and ground-cover distribution",
         });
         const scatterEnabledBinding = scatterFolder.addInput(scatter, "enabled", { label: "enable surface objects" }).on("change", () => this._applyEnvironmentConfig());
+        addConfigDebugToggle({
+            folder: scatterFolder,
+            model: scatter as unknown as Record<string, any>,
+            key: "map_debug_enabled",
+            title: "D",
+            tooltip: "Surface Object production records: Debug Maps",
+            legend: [
+                { id: "surface_records", label: "Generated records", description: "Real retained object placements", color: "#48ff7a", shape: "point" },
+            ],
+            onChange: () => this._applyEnvironmentConfig(),
+        });
         scatterFolder.addInput(scatter, "seed", { label: "seed", min: 1, max: 999999, step: 1 }).on("change", () => this._applyEnvironmentConfig());
         const scatterRocksBinding = scatterFolder.addInput(scatter, "rocks", { label: "rocks" }).on("change", () => this._applyEnvironmentConfig());
         const scatterScrubBinding = scatterFolder.addInput(scatter, "scrub", { label: "desert shrubs" }).on("change", () => this._applyEnvironmentConfig());
@@ -2679,6 +2701,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphEnvironment, [folderWaver, environmentFolder], environmentEnabledBinding);
         registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphTheme, [folderWaver, environmentFolder, terrainMaterialFolder], terrainThemeBinding);
         registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphTextureScale, [folderWaver, environmentFolder, terrainMaterialFolder], terrainTextureScaleBinding);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphMaterialDebugView, [folderWaver, environmentFolder, terrainMaterialFolder], terrainMaterialDebugViewBinding);
         registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphTerrainEnabled, [folderWaver, environmentFolder, terrainFolder], terrainEnabledBinding);
         registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphHeightLayout, [folderWaver, environmentFolder], terrainFolder);
         registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphTerrainBlend, [folderWaver, environmentFolder, terrainFolder], terrainBlendBinding);
@@ -2700,6 +2723,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterGroundCover, scatterAncestors, scatterGroundCoverBinding, externalScatterFolder);
         registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterGroundMask, [...scatterAncestors, scatterGroundMaskFolder], scatterGroundMaskBinding, externalScatterFolder);
         registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterObjectScale, scaleAncestors, objectScaleBinding, externalScaleFolder);
+        registerQuickTarget(SUNFLY_QUICK_CONTROL_TARGETS.morphScatterMapDebug, scatterAncestors, scatterFolder, externalScatterFolder);
 
         const wind = this.config.environment.wind;
         // This is the preserved local Surface branch, not the canonical world

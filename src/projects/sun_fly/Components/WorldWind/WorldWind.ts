@@ -3,6 +3,7 @@ import type { FolderApi } from "tweakpane";
 
 import options from "../../options";
 import type {
+    DebugMapAvailability,
     DebugMapWorldOverlayContext,
     DebugMapWorldOverlayProvider,
 } from "../DebugMap/DebugMapDock";
@@ -68,6 +69,10 @@ export type WorldWindQuickPatch = {
     debugEnabled?: boolean;
     debugMapDensity?: boolean;
     debugMapVectors?: boolean;
+    debugMapSurface?: boolean;
+    debugMapGrass?: boolean;
+    debugMapCloud?: boolean;
+    debugMapTrees?: boolean;
     debugDensityPoints?: number;
     debugDensitySize?: number;
     debugDensityOpacity?: number;
@@ -81,6 +86,19 @@ export type WorldWindResolvedState = {
     /** Pure world branch before consumer blend; used by response adapters. */
     worldHorizontalSpeed?: number;
 };
+
+export type WorldWindDirectionalDebugSource = {
+    title: string;
+    getLocal: () => {
+        enabled: boolean;
+        directionToDeg: number;
+        speed: number;
+    };
+    getSampleWorldY?: (fieldX: number, fieldZ: number) => number;
+    availability?: () => DebugMapAvailability;
+};
+
+type WorldWindDirectionalMapConsumerId = "surface" | "grass" | "cloud" | "trees";
 
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
@@ -138,6 +156,16 @@ export class WorldWind extends Group {
     private readonly _mapSample = createWorldWindSample();
     private readonly _mapVector = new Vector3();
     private readonly _mapVolume = new Vector3();
+    private readonly _mapConsumerState: WorldWindResolvedState = {
+        velocity: new Vector3(),
+        directionToDeg: 0,
+        horizontalSpeed: 0,
+        verticalSpeed: 0,
+    };
+    private readonly _directionalDebugSources = new Map<
+        WorldWindDirectionalMapConsumerId,
+        WorldWindDirectionalDebugSource
+    >();
     private readonly _debugMapProvider: DebugMapWorldOverlayProvider;
 
     constructor(
@@ -164,16 +192,13 @@ export class WorldWind extends Group {
             title: "World Wind",
             order: 40,
             isEnabled: () => this.config.debug.map_density_enabled
-                || this.config.debug.map_vectors_enabled,
-            isChannelEnabled: (channel) => channel === "density"
-                ? this.config.debug.map_density_enabled
-                : this.config.debug.map_vectors_enabled,
-            getChannelAvailability: (channel) => this.config.enabled
-                ? { available: true }
-                : {
-                    available: false,
-                    reason: `World Wind выключен; ${channel === "density" ? "Wind Density" : "Wind Vectors"} недоступен`,
-                },
+                || this.config.debug.map_vectors_enabled
+                || this.config.debug.map_surface_enabled
+                || this.config.debug.map_grass_enabled
+                || this.config.debug.map_cloud_enabled
+                || this.config.debug.map_trees_enabled,
+            isChannelEnabled: (channel) => this._isDebugMapChannelEnabled(channel),
+            getChannelAvailability: (channel) => this._getDebugMapChannelAvailability(channel),
             draw: (context) => this._drawDebugMap(context),
             legendLines: () => [
                 `WW ${this.config.debug.source} · ${this.config.debug.slice} slice`,
@@ -185,6 +210,19 @@ export class WorldWind extends Group {
 
     get debugMapProvider() {
         return this._debugMapProvider;
+    }
+
+    registerDirectionalDebugSource(
+        consumer: WorldWindDirectionalMapConsumerId,
+        source: WorldWindDirectionalDebugSource,
+    ) {
+        this._directionalDebugSources.set(consumer, source);
+        this._emit();
+        return () => {
+            if (this._directionalDebugSources.get(consumer) !== source) return;
+            this._directionalDebugSources.delete(consumer);
+            this._emit();
+        };
     }
 
     /** Canonical GUI projection used only for navigation links between owners. */
@@ -374,6 +412,10 @@ export class WorldWind extends Group {
         if (patch.debugEnabled != null) this.config.debug.enabled = patch.debugEnabled;
         if (patch.debugMapDensity != null) this.config.debug.map_density_enabled = patch.debugMapDensity;
         if (patch.debugMapVectors != null) this.config.debug.map_vectors_enabled = patch.debugMapVectors;
+        if (patch.debugMapSurface != null) this.config.debug.map_surface_enabled = patch.debugMapSurface;
+        if (patch.debugMapGrass != null) this.config.debug.map_grass_enabled = patch.debugMapGrass;
+        if (patch.debugMapCloud != null) this.config.debug.map_cloud_enabled = patch.debugMapCloud;
+        if (patch.debugMapTrees != null) this.config.debug.map_trees_enabled = patch.debugMapTrees;
         if (patch.debugDensityPoints != null) this.config.debug.density_points = patch.debugDensityPoints;
         if (patch.debugDensitySize != null) this.config.debug.density_size = patch.debugDensitySize;
         if (patch.debugDensityOpacity != null) this.config.debug.density_opacity = patch.debugDensityOpacity;
@@ -661,7 +703,57 @@ export class WorldWind extends Group {
         );
     }
 
+    private _isDirectionalDebugChannel(
+        channel: DebugMapWorldOverlayContext["channel"],
+    ): channel is WorldWindDirectionalMapConsumerId {
+        return channel === "surface" || channel === "grass" || channel === "cloud" || channel === "trees";
+    }
+
+    private _isDebugMapChannelEnabled(
+        channel: Exclude<NonNullable<DebugMapWorldOverlayContext["channel"]>, "all">,
+    ) {
+        if (channel === "density") return this.config.debug.map_density_enabled;
+        if (channel === "vectors") return this.config.debug.map_vectors_enabled;
+        if (channel === "surface") return this.config.debug.map_surface_enabled;
+        if (channel === "grass") return this.config.debug.map_grass_enabled;
+        if (channel === "cloud") return this.config.debug.map_cloud_enabled;
+        return this.config.debug.map_trees_enabled;
+    }
+
+    private _getDebugMapChannelAvailability(
+        channel: Exclude<NonNullable<DebugMapWorldOverlayContext["channel"]>, "all">,
+    ): DebugMapAvailability {
+        if (channel === "density" || channel === "vectors") {
+            return this.config.enabled
+                ? { available: true }
+                : { available: false, reason: "World Wind выключен" };
+        }
+        const source = this._directionalDebugSources.get(channel);
+        if (!source) {
+            return {
+                available: false,
+                reason: channel === "trees"
+                    ? "Trees consumer ещё не подключён к рендеру деревьев"
+                    : `${channel} local wind source не зарегистрирован`,
+            };
+        }
+        const sourceState = source.availability?.() ?? { available: true };
+        if (!sourceState.available) return sourceState;
+        const consumer = this.config.consumers[channel];
+        if (consumer.mode === "off") {
+            return { available: false, reason: `${source.title}: consumer mode Off` };
+        }
+        if ((consumer.mode === "world" || consumer.mode === "blend") && !this.config.enabled) {
+            return { available: false, reason: `${source.title}: World Wind выключен` };
+        }
+        return { available: true };
+    }
+
     private _drawDebugMap(context: DebugMapWorldOverlayContext) {
+        if (this._isDirectionalDebugChannel(context.channel)) {
+            this._drawConsumerDebugMap(context, context.channel);
+            return;
+        }
         const config = this.config.debug;
         const drawDensity = context.channel !== "vectors";
         const drawVectors = context.channel !== "density";
@@ -707,6 +799,68 @@ export class WorldWind extends Group {
                 ctx.stroke();
             }
         }
+        ctx.restore();
+    }
+
+    private _drawConsumerDebugMap(
+        context: DebugMapWorldOverlayContext,
+        consumerId: WorldWindDirectionalMapConsumerId,
+    ) {
+        const source = this._directionalDebugSources.get(consumerId);
+        if (!source) return;
+        const local = source.getLocal();
+        const grid = Math.max(1, this.config.debug.map_grid_xz | 0);
+        const cell = context.worldSize / grid;
+        const mapCell = context.size / grid;
+        const referenceSpeed = Math.max(0.001, this.config.base.speed, local.speed);
+        const colors: Record<WorldWindDirectionalMapConsumerId, string> = {
+            surface: "#ffcf66",
+            grass: "#66f08c",
+            cloud: "#72c7ff",
+            trees: "#d4a1ff",
+        };
+        const ctx = context.ctx;
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.strokeStyle = colors[consumerId];
+        ctx.fillStyle = colors[consumerId];
+        for (let z = 0; z < grid; z += 1) {
+            for (let x = 0; x < grid; x += 1) {
+                const fieldX = context.centerFieldX + (x + 0.5 - grid * 0.5) * cell;
+                const fieldZ = context.centerFieldZ + (z + 0.5 - grid * 0.5) * cell;
+                const y = source.getSampleWorldY?.(fieldX, fieldZ)
+                    ?? this._resolveMapSliceHeight(context, fieldX, fieldZ);
+                context.worldField.fieldToWorldPosition(fieldX, fieldZ, y, this._mapPosition);
+                const resolved = this.resolveDirectionalConsumer(
+                    consumerId,
+                    local.directionToDeg,
+                    local.enabled ? local.speed : 0,
+                    this._mapPosition,
+                    this._mapConsumerState,
+                );
+                const horizontal = Math.hypot(resolved.velocity.x, resolved.velocity.z);
+                if (horizontal <= 1e-8) continue;
+                context.fieldToMap(fieldX, fieldZ, this._mapPoint);
+                const strength = clamp(horizontal / referenceSpeed, 0, 2);
+                const length = mapCell * this.config.debug.map_vector_scale * (0.14 + Math.min(1, strength) * 0.34);
+                const dx = resolved.velocity.x / horizontal * length;
+                const dy = -resolved.velocity.z / horizontal * length;
+                ctx.globalAlpha = 0.35 + Math.min(1, strength) * 0.6;
+                ctx.lineWidth = Math.max(1, mapCell * 0.045);
+                ctx.beginPath();
+                ctx.moveTo(this._mapPoint.x - dx * 0.35, this._mapPoint.y - dy * 0.35);
+                ctx.lineTo(this._mapPoint.x + dx * 0.65, this._mapPoint.y + dy * 0.65);
+                ctx.stroke();
+                ctx.globalAlpha = 0.22 + Math.min(1, strength) * 0.28;
+                ctx.beginPath();
+                ctx.arc(this._mapPoint.x, this._mapPoint.y, Math.max(1, mapCell * 0.07), 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+        ctx.globalAlpha = 0.9;
+        ctx.font = "9px ui-monospace,monospace";
+        ctx.textAlign = "left";
+        ctx.fillText(`${source.title} · ${this.config.consumers[consumerId].mode}`, 6, context.size - 7);
         ctx.restore();
     }
 

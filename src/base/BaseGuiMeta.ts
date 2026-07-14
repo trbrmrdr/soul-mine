@@ -170,3 +170,28 @@ export const BASE_DEVELOPMENT_CAMERA_FIELDS: Record<string, ConfigFieldHelpMeta>
         desc: "Выбирает ось подъёма и снижения: мировую, ось камеры или ось персонажа.",
     },
 };
+
+export const BASE_TOUCH_CONTROLS_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Сенсорное управление",
+        desc: "Общий touch-интерфейс игр и интерактивных лабораторий. В режиме Полёт первый палец управляет движением, в режиме Камера — обзором; второй палец получает оставшуюся роль. Действия остаются видимыми, а режим меняется правой закладкой.",
+    },
+];
+
+export const BASE_TOUCH_CONTROLS_FIELDS: Record<string, ConfigFieldHelpMeta> = {
+    mode: {
+        name: "mode",
+        label: "Первое касание",
+        desc: "Полёт назначает первому свободному пальцу движение, Камера — обзор. Второй свободный палец управляет оставшейся системой.",
+    },
+    joystickSize: {
+        name: "joystickSize",
+        label: "Размер джойстиков",
+        desc: "Диаметр обоих плавающих джойстиков в CSS-пикселях. Центр остаётся точно в точке первого или второго касания.",
+    },
+    actionButtonSize: {
+        name: "actionButtonSize",
+        label: "Размер кнопок",
+        desc: "Диаметр главной action-кнопки. Takeoff, Dive, Boost и будущие slots масштабируются от этого значения.",
+    },
+};

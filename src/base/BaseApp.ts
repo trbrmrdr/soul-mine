@@ -31,6 +31,8 @@ import {
     BASE_DEVELOPMENT_CAMERA_INFO,
     BASE_RENDER_QUALITY_FIELDS,
     BASE_RENDER_QUALITY_INFO,
+    BASE_TOUCH_CONTROLS_FIELDS,
+    BASE_TOUCH_CONTROLS_INFO,
 } from "./BaseGuiMeta";
 import {
     DevelopmentCameraActor,
@@ -38,6 +40,7 @@ import {
     DevelopmentCameraController,
 } from "./camera/DevelopmentCameraController";
 import AppInputRouter from "./input/AppInputRouter";
+import TouchControlsSettings, { TOUCH_CONTROLS_CONFIG_DEFAULTS } from "./input/TouchControlsConfig";
 import visualViewportState from "./input/VisualViewportState";
 // import { initEditor } from "./Editor";
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
@@ -84,6 +87,7 @@ export class BaseApp {
 
     keyboard: Keyboard
     readonly inputRouter = new AppInputRouter()
+    readonly touchControlsSettings: TouchControlsSettings
     sphere: THREE.Mesh | null;
     plane: THREE.Mesh | null;
 
@@ -200,6 +204,14 @@ export class BaseApp {
         this.div_click = param.div_click;
         //@ts-ignore
         this.options = param.options;
+        this.touchControlsSettings = new TouchControlsSettings(
+            this.options.base.touchControls,
+            (config) => {
+                this.options.base.touchControls = config;
+                this.options.saveBase();
+            },
+        );
+        this.options.base.touchControls = this.touchControlsSettings.config;
         this.canvas = param.canvas;
 
         //Initialise three.js
@@ -725,6 +737,57 @@ export class BaseApp {
             developmentCamera.addButton({ title: "Focus actor" }).on("click", () => this.focusDevelopmentCameraActor());
             developmentCamera.addButton({ title: "Reset to actor" }).on("click", () => this.resetDevelopmentCameraToActor());
         }
+
+        const touchControlsFolder = this.baseGroup.addFolder({
+            title: "Touch Controls",
+            expanded: false,
+        });
+        const touchControls = this.touchControlsSettings.config;
+        const saveTouchControls = () => {
+            this.touchControlsSettings.publish();
+            this.options.base.touchControls = touchControls;
+            this.options.saveBase();
+            (touchControlsFolder as any).refresh?.();
+        };
+        const touchMode = touchControlsFolder.addInput(touchControls, "mode", {
+            label: "First touch",
+            options: {
+                "Flight (Полёт)": "FLIGHT",
+                "Camera (Камера)": "CAMERA",
+            },
+        }).on("change", saveTouchControls);
+        const touchJoystickSize = touchControlsFolder.addInput(touchControls, "joystickSize", {
+            label: "Joystick size",
+            min: 80,
+            max: 200,
+            step: 1,
+        }).on("change", saveTouchControls);
+        const touchActionButtonSize = touchControlsFolder.addInput(touchControls, "actionButtonSize", {
+            label: "Button size",
+            min: 44,
+            max: 96,
+            step: 1,
+        }).on("change", saveTouchControls);
+        addConfigDescriptionList({
+            folder: touchControlsFolder,
+            items: BASE_TOUCH_CONTROLS_INFO,
+        });
+        addConfigFieldHelpOverlay({
+            folder: touchControlsFolder,
+            title: "Параметры сенсорного управления",
+            fields: [
+                { api: touchMode, ...BASE_TOUCH_CONTROLS_FIELDS.mode },
+                { api: touchJoystickSize, ...BASE_TOUCH_CONTROLS_FIELDS.joystickSize },
+                { api: touchActionButtonSize, ...BASE_TOUCH_CONTROLS_FIELDS.actionButtonSize },
+            ],
+        });
+        addConfigResetButton({
+            folder: touchControlsFolder,
+            target: touchControls as unknown as Record<string, any>,
+            getDefaults: () => ({ ...TOUCH_CONTROLS_CONFIG_DEFAULTS }),
+            onReset: saveTouchControls,
+            tooltip: "Reset Touch Controls",
+        });
 
         const debugDrawFolder = this.baseGroup.addFolder({
             title: "DebugDraw",

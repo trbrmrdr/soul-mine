@@ -235,6 +235,22 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         }));
     }
 
+    forEachDebugPoint(
+        visit: (fieldX: number, fieldZ: number, band: MorphScatterBand, fade: number) => void,
+    ) {
+        this._records.forEach(record => {
+            if (!record.retained) return;
+            for (let index = 0; index < record.debugPoints.length; index += 3) {
+                visit(
+                    record.debugPoints[index],
+                    record.debugPoints[index + 2],
+                    record.band,
+                    record.fade,
+                );
+            }
+        });
+    }
+
     dispose() {
         this._clearRecords();
         this._disposeAssets();

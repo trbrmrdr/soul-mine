@@ -96,6 +96,10 @@ export const WORLD_WIND_QUICK_TARGET_IDS = {
     debugSceneMaxHeight: "sunfly.wind.debug.scene.max_height",
     debugMapDensity: "sunfly.wind.debug.map_density",
     debugMapVectors: "sunfly.wind.debug.map_vectors",
+    debugMapSurface: "sunfly.wind.debug.map_surface",
+    debugMapGrass: "sunfly.wind.debug.map_grass",
+    debugMapCloud: "sunfly.wind.debug.map_cloud",
+    debugMapTrees: "sunfly.wind.debug.map_trees",
     debugMapGridXZ: "sunfly.wind.debug.map.grid_xz",
     debugMapDensityPoints: "sunfly.wind.debug.map_density.points",
     debugMapDensitySize: "sunfly.wind.debug.map_density.size",
@@ -845,6 +849,27 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     });
     addBinding(mapVectorsFolder, config.debug, "map_vector_scale", WORLD_WIND_CONTROL_LIMITS.debug.map_vector_scale, "debug.map_vector_scale");
 
+    const consumerMapsFolder = debugFolder.addFolder({ title: "Resolved Consumer Maps", expanded: false });
+    decorateTweakpaneFolder(consumerMapsFolder, "#8dd7a6");
+    addConfigDescriptionList({
+        folder: consumerMapsFolder,
+        expanded: false,
+        items: [{
+            name: "consumer maps",
+            label: "Resolved consumer wind",
+            desc: "Показывает итоговый ветер владельца после Local / World / Blend. Trees недоступен, пока renderer не подключит consumer contract.",
+        }],
+    });
+    const mapSurfaceBinding = consumerMapsFolder.addInput(config.debug, "map_surface_enabled", { label: "Surface map" })
+        .on("change", () => notifyChange("debug.map_surface_enabled"));
+    const mapGrassBinding = consumerMapsFolder.addInput(config.debug, "map_grass_enabled", { label: "Grass map" })
+        .on("change", () => notifyChange("debug.map_grass_enabled"));
+    const mapCloudBinding = consumerMapsFolder.addInput(config.debug, "map_cloud_enabled", { label: "Cloud map" })
+        .on("change", () => notifyChange("debug.map_cloud_enabled"));
+    const mapTreesBinding = consumerMapsFolder.addInput(config.debug, "map_trees_enabled", { label: "Trees map" })
+        .on("change", () => notifyChange("debug.map_trees_enabled"));
+    allBindings.push(mapSurfaceBinding, mapGrassBinding, mapCloudBinding, mapTreesBinding);
+
     syncState = () => {
         externalMixBinding.disabled = config.density.external_mode === "ignore";
         countBinding.disabled = config.visualization.quality !== "custom";
@@ -910,6 +935,10 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapGridXZ, debugMapGridBinding, [...folderAncestors, debugFolder, sampleDomainFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapDensity, mapDensityFolder, [...folderAncestors, debugFolder, mapDensityFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapVectors, mapVectorsFolder, [...folderAncestors, debugFolder, mapVectorsFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapSurface, mapSurfaceBinding, [...folderAncestors, debugFolder, consumerMapsFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapGrass, mapGrassBinding, [...folderAncestors, debugFolder, consumerMapsFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapCloud, mapCloudBinding, [...folderAncestors, debugFolder, consumerMapsFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapTrees, mapTreesBinding, [...folderAncestors, debugFolder, consumerMapsFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapDensityPoints, densityPointsBinding, [...folderAncestors, debugFolder, mapDensityFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapDensitySize, densitySizeBinding, [...folderAncestors, debugFolder, mapDensityFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapDensityOpacity, densityOpacityBinding, [...folderAncestors, debugFolder, mapDensityFolder]);

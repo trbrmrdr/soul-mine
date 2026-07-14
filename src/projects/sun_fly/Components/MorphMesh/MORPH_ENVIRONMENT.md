@@ -72,6 +72,9 @@ GUI намеренно разделён по ответственности, н�
   biome preset выбирает стартовый набор, а ручной toggle всегда имеет силу.
   `Ground Height Mask = Height` компактизирует стабильные candidates при создании
   chunk record и перестраивает раскладку только при изменении height-data/mask.
+  `map_debug_enabled` показывает в общем DebugMapDock фактические retained records и
+  generation points. Этот 2D-флаг не включает `debug_enabled`: последний принадлежит
+  только 3D chunk trace. Карта не создаёт второй sampler, texture или набор объектов.
 - `scale` калибрует окружение относительно птицы: по умолчанию одна единица мира
   равна 0.1 м (длина колибри). Опциональная 10-сантиметровая линейка отображается
   рядом с героем; общий object scale не меняет размер самого MorphMesh.
@@ -84,7 +87,7 @@ GUI намеренно разделён по ответственности, н�
   состояние `renderer.shadowMap`. Поверхность и opt-in scatter подключены к теням;
   у scatter cast shadows имеет отдельный выключенный по умолчанию флаг.
 - Настройки сохраняются внутри `morphMesh_config.environment` со
-`schema_version: 5`. Конфиги Grass и CloudField не перезаписываются синхронизацией.
+`schema_version: 6`. Конфиги Grass и CloudField не перезаписываются синхронизацией.
 
 Совместимые config-presets `Temperate balanced`, `Desert balanced` и
 `Legacy / all off` остаются в коде/сохранениях, но в текущем Tweakpane не

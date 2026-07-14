@@ -262,7 +262,7 @@ export const WORLD_WIND_BRANCH_LEGEND: readonly DebugLegendItem[] = WORLD_WIND_B
 export const WORLD_WIND_ROOT_INFO: readonly ConfigDescriptionItem[] = [
     group(
         "canonical owner",
-        "World Wind хранит один объёмный поток в logical world-space. Cloud, Grass, Surface, Spirit, Trees и Particles читают его через свои adapters, но не переписывают обратно.",
+        "World Wind хранит один объёмный поток в logical world-space. Cloud, Grass, Surface, Spirit и Particles читают его через свои adapters, но не переписывают обратно. Для Trees consumer настроен, но Tree renderer ещё не подключён.",
     ),
     group(
         "units",
@@ -351,7 +351,7 @@ export const WORLD_WIND_DENSITY_INFO: readonly ConfigDescriptionItem[] = [
 export const WORLD_WIND_CONSUMERS_INFO: readonly ConfigDescriptionItem[] = [
     group(
         "branch tabs",
-        "Ветки Sky, Ground, Character и Trees показывают, как один World Wind подключён к владельцам сцены. Wind Particles вынесены отдельно как самостоятельный renderer.",
+        "Ветки Sky, Ground и Character показывают подключённые adapters владельцев сцены. Trees пока хранит контракт будущего adapter; Wind Particles вынесены отдельно как самостоятельный renderer.",
         [
             "Off — ветка получает нулевой вектор.",
             "Local — ветка использует собственный сохранённый ветер.",

@@ -1,15 +1,13 @@
 import * as THREE from "three";
+import AppInputRouter, {
+    type AppInputSnapshot,
+    type AppInputSourceHandle,
+} from "../../../base/input/AppInputRouter";
 import type { CornFlightConfig, CornFlightInputSource } from "../CornFlightConfig";
-
-type PointerGesture = {
-    pointerId: number;
-    startX: number;
-    startY: number;
-    lastX: number;
-    lastY: number;
-    startedAt: number;
-    moved: boolean;
-};
+import {
+    CORN_FLIGHT_ACTION_PRIMARY,
+    CORN_FLIGHT_ACTION_SECONDARY,
+} from "./CornFlightTouchControls";
 
 const FLIGHT_KEYS = new Set([
     "KeyW",
@@ -22,21 +20,26 @@ const FLIGHT_KEYS = new Set([
     "ArrowRight",
 ]);
 
+/**
+ * Desktop-adapter CornFlight. Keyboard/mouse пишут в общий AppInputRouter,
+ * а touch полностью принадлежит общему TouchControls.
+ */
 export class CornFlightInputController {
     readonly axes = new THREE.Vector2();
+
+    private readonly _desktopSource: AppInputSourceHandle;
     private readonly _keys = new Set<string>();
     private readonly _pointer = new THREE.Vector2();
     private readonly _keyboardTarget = new THREE.Vector2();
     private readonly _keyboardFiltered = new THREE.Vector2();
     private readonly _sourceTarget = new THREE.Vector2();
     private readonly _sourceBlendFrom = new THREE.Vector2();
+    private readonly _desktopAxes = new THREE.Vector2();
     private _source: CornFlightInputSource;
     private _sourceBlendElapsed = 1;
     private _pointerAwaitingFirstSample: boolean;
+    private _desktopEnabled = true;
     private _blocked = false;
-    private _gesture: PointerGesture | null = null;
-    private _lastTapAt = -Infinity;
-    private readonly _lastTapPosition = new THREE.Vector2();
     private _jumpRequested = false;
     private _orbitToggleRequested = false;
     private _aimHeld = false;
@@ -44,25 +47,32 @@ export class CornFlightInputController {
     private _spaceHeld = false;
     private _shiftHeld = false;
     private _lastSpaceTapAt = -Infinity;
+    private _lastPrimaryPressId = 0;
+    private _lastSecondaryPressId = 0;
 
     constructor(
         private readonly _root: HTMLElement,
         private readonly _config: CornFlightConfig,
+        router: AppInputRouter,
     ) {
         this._source = _config.input.source;
-        this._pointerAwaitingFirstSample = this._source === "mouse" || this._source === "touch";
-        _root.addEventListener("pointerdown", this._onPointerDown);
-        _root.addEventListener("pointermove", this._onPointerMove, { passive: false });
-        _root.addEventListener("pointerup", this._onPointerUp);
-        _root.addEventListener("pointercancel", this._onPointerCancel);
+        this._pointerAwaitingFirstSample = this._source === "mouse";
+        this._desktopSource = router.registerSource("corn-flight-desktop", {
+            priority: 10,
+            releaseGraceMs: 90,
+        });
+        _root.addEventListener("pointermove", this._onPointerMove, { passive: true });
         window.addEventListener("keydown", this._onKeyDown, { capture: true });
         window.addEventListener("keyup", this._onKeyUp, { capture: true });
         window.addEventListener("blur", this._reset);
     }
 
-    update(delta: number) {
-        const keyboardX = (this._has("KeyD", "ArrowRight") ? 1 : 0) - (this._has("KeyA", "ArrowLeft") ? 1 : 0);
-        const keyboardY = (this._has("KeyW", "ArrowUp") ? 1 : 0) - (this._has("KeyS", "ArrowDown") ? 1 : 0);
+    /** Обновляет desktop-source до единственного router.sample() игрового кадра. */
+    prepare(delta: number) {
+        const keyboardX = (this._has("KeyD", "ArrowRight") ? 1 : 0)
+            - (this._has("KeyA", "ArrowLeft") ? 1 : 0);
+        const keyboardY = (this._has("KeyW", "ArrowUp") ? 1 : 0)
+            - (this._has("KeyS", "ArrowDown") ? 1 : 0);
         this._keyboardTarget.set(keyboardX, keyboardY);
         if (this._keyboardTarget.lengthSq() > 1) this._keyboardTarget.normalize();
         this._keyboardTarget.multiplyScalar(this._config.input.keyboardSensitivity);
@@ -79,38 +89,68 @@ export class CornFlightInputController {
         }
 
         if (this._source !== this._config.input.source) {
-            this._sourceBlendFrom.copy(this.axes);
+            const previousSource = this._source;
+            this._sourceBlendFrom.copy(this._desktopAxes);
             this._sourceBlendElapsed = 0;
             this._source = this._config.input.source;
-            this._pointerAwaitingFirstSample = this._source === "mouse" || this._source === "touch";
+            this._pointerAwaitingFirstSample = this._source === "mouse";
+            if (
+                (previousSource === "keyboard" || previousSource === "mouse")
+                && (this._source === "touch" || this._source === "disabled")
+            ) {
+                this._clearHeldDesktopInput();
+            }
+        }
+
+        const sourceEnabled = this._desktopEnabled
+            && !this._blocked
+            && (this._source === "keyboard" || this._source === "mouse");
+        this._desktopSource.setActive(sourceEnabled);
+        if (!sourceEnabled) {
+            this._desktopAxes.set(0, 0);
+            return;
         }
 
         const target = this._sourceTarget;
-        if (this._blocked || this._source === "disabled") {
-            target.set(0, 0);
-        } else if (this._source === "keyboard") {
-            target.copy(this._keyboardFiltered);
-        } else {
-            target.copy(this._pointer).multiplyScalar(this._config.input.pointerSensitivity);
-        }
+        if (this._source === "keyboard") target.copy(this._keyboardFiltered);
+        else target.copy(this._pointer).multiplyScalar(this._config.input.pointerSensitivity);
         if (this._sourceBlendElapsed < 0.32) {
             this._sourceBlendElapsed += delta;
             const blend = THREE.MathUtils.smootherstep(this._sourceBlendElapsed, 0, 0.32);
-            this.axes.copy(this._sourceBlendFrom).lerp(target, blend);
+            this._desktopAxes.copy(this._sourceBlendFrom).lerp(target, blend);
         } else {
-            this.axes.copy(target);
+            this._desktopAxes.copy(target);
         }
-        this.axes.x = THREE.MathUtils.clamp(this.axes.x, -1, 1);
-        this.axes.y = THREE.MathUtils.clamp(this.axes.y, -1, 1);
+        this._desktopAxes.x = THREE.MathUtils.clamp(this._desktopAxes.x, -1, 1);
+        this._desktopAxes.y = THREE.MathUtils.clamp(this._desktopAxes.y, -1, 1);
+        this._desktopSource.setMove(this._desktopAxes.x, this._desktopAxes.y);
+    }
+
+    /** Применяет стабильный snapshot после единственного router.sample(). */
+    applySnapshot(snapshot: Readonly<AppInputSnapshot>, consumeTouchActions = true) {
+        if (this._blocked) this.axes.set(0, 0);
+        else this.axes.set(snapshot.moveX, snapshot.moveZ);
+        if (consumeTouchActions) this._consumeTouchActions(snapshot);
         return this.axes;
+    }
+
+    setDesktopEnabled(enabled: boolean) {
+        const next = enabled === true;
+        if (this._desktopEnabled === next) return;
+        this._desktopEnabled = next;
+        if (!next) {
+            this._clearHeldDesktopInput();
+            this._desktopSource.setActive(false);
+        }
     }
 
     setBlocked(blocked: boolean) {
         if (this._blocked === blocked) return;
         this._blocked = blocked;
-        this._sourceBlendFrom.copy(this.axes);
-        this._sourceBlendElapsed = 0;
-        if (blocked) this._keys.clear();
+        if (blocked) {
+            this._clearHeldDesktopInput();
+            this._desktopSource.setActive(false);
+        }
     }
 
     consumeJump() {
@@ -143,24 +183,46 @@ export class CornFlightInputController {
     }
 
     getChaseVerticalInput() {
-        if (this._blocked || this._config.flightMode !== "chase") return 0;
+        if (
+            this._blocked
+            || this._config.flightMode !== "chase"
+            || this._source === "touch"
+            || this._source === "disabled"
+        ) return 0;
         return (this._spaceHeld ? 1 : 0) - (this._shiftHeld ? 1 : 0);
     }
 
     dispose() {
-        this._root.removeEventListener("pointerdown", this._onPointerDown);
         this._root.removeEventListener("pointermove", this._onPointerMove);
-        this._root.removeEventListener("pointerup", this._onPointerUp);
-        this._root.removeEventListener("pointercancel", this._onPointerCancel);
         window.removeEventListener("keydown", this._onKeyDown, { capture: true });
         window.removeEventListener("keyup", this._onKeyUp, { capture: true });
         window.removeEventListener("blur", this._reset);
         this._reset();
+        this._desktopSource.dispose();
+    }
+
+    private _consumeTouchActions(snapshot: Readonly<AppInputSnapshot>) {
+        const primaryPressId = snapshot.getAction(CORN_FLIGHT_ACTION_PRIMARY).pressId;
+        if (primaryPressId !== this._lastPrimaryPressId) {
+            if (primaryPressId > this._lastPrimaryPressId) this.requestJump();
+            this._lastPrimaryPressId = primaryPressId;
+        }
+
+        const secondaryPressId = snapshot.getAction(CORN_FLIGHT_ACTION_SECONDARY).pressId;
+        if (secondaryPressId !== this._lastSecondaryPressId) {
+            if (secondaryPressId > this._lastSecondaryPressId) {
+                if (this._config.flightMode === "chase") this.requestAimToggle();
+                else this.requestOrbitToggle();
+            }
+            this._lastSecondaryPressId = secondaryPressId;
+        }
     }
 
     private _isUiTarget(target: EventTarget | null) {
         const element = target instanceof HTMLElement ? target : null;
-        return Boolean(element?.closest(".tp-dfwv, .corn-flight-intro, .corn-flight-replay, .corn-flight-action"));
+        return Boolean(element?.closest(
+            ".tp-dfwv, .corn-flight-intro, .corn-flight-replay, .corn-flight-action, .soulmine-game-hud",
+        ));
     }
 
     private _setPointer(clientX: number, clientY: number) {
@@ -172,72 +234,22 @@ export class CornFlightInputController {
         );
         if (this._pointerAwaitingFirstSample) {
             this._pointerAwaitingFirstSample = false;
-            this._sourceBlendFrom.copy(this.axes);
+            this._sourceBlendFrom.copy(this._desktopAxes);
             this._sourceBlendElapsed = 0;
         }
     }
 
-    private _acceptsPointer(event: PointerEvent) {
-        return event.pointerType === "touch"
-            ? this._source === "touch"
-            : this._source === "mouse";
-    }
-
-    private _onPointerDown = (event: PointerEvent) => {
+    private readonly _onPointerMove = (event: PointerEvent) => {
+        if (event.pointerType === "touch" || this._source !== "mouse") return;
         if (this._isUiTarget(event.target)) return;
-        if (this._acceptsPointer(event)) this._setPointer(event.clientX, event.clientY);
-        if (event.pointerType !== "touch") return;
-        this._gesture = {
-            pointerId: event.pointerId,
-            startX: event.clientX,
-            startY: event.clientY,
-            lastX: event.clientX,
-            lastY: event.clientY,
-            startedAt: performance.now(),
-            moved: false,
-        };
+        this._setPointer(event.clientX, event.clientY);
     };
 
-    private _onPointerMove = (event: PointerEvent) => {
-        if (this._isUiTarget(event.target)) return;
-        if (this._acceptsPointer(event)) this._setPointer(event.clientX, event.clientY);
-        if (!this._gesture || this._gesture.pointerId !== event.pointerId) return;
-        this._gesture.lastX = event.clientX;
-        this._gesture.lastY = event.clientY;
-        const moved = Math.hypot(
-            event.clientX - this._gesture.startX,
-            event.clientY - this._gesture.startY,
-        );
-        if (moved > 12) this._gesture.moved = true;
-        if (event.pointerType === "touch") event.preventDefault();
-    };
-
-    private _onPointerUp = (event: PointerEvent) => {
-        const gesture = this._gesture;
-        if (!gesture || gesture.pointerId !== event.pointerId) return;
-        this._gesture = null;
-        if (gesture.moved || performance.now() - gesture.startedAt > 240) return;
-
-        const now = performance.now();
-        const interval = now - this._lastTapAt;
-        const distance = this._lastTapPosition.distanceTo(new THREE.Vector2(event.clientX, event.clientY));
-        if (interval <= this._config.input.doubleTapDelay && distance <= this._config.input.doubleTapDistance) {
-            this._jumpRequested = true;
-            this._lastTapAt = -Infinity;
-            return;
-        }
-        this._lastTapAt = now;
-        this._lastTapPosition.set(event.clientX, event.clientY);
-    };
-
-    private _onPointerCancel = (event: PointerEvent) => {
-        if (this._gesture?.pointerId === event.pointerId) this._gesture = null;
-    };
-
-    private _onKeyDown = (event: KeyboardEvent) => {
+    private readonly _onKeyDown = (event: KeyboardEvent) => {
         const target = event.target as HTMLElement | null;
         if (target?.matches("input, textarea, select") || target?.isContentEditable) return;
-        if (this._blocked) return;
+        if (this._blocked || !this._desktopEnabled) return;
+        if (this._source === "touch" || this._source === "disabled") return;
         const chaseMode = this._config.flightMode === "chase";
         const ownsFlightKey = this._source === "keyboard" && FLIGHT_KEYS.has(event.code);
         const ownsChaseKey = chaseMode && ["Space", "ShiftLeft", "ShiftRight", "KeyQ"].includes(event.code);
@@ -266,13 +278,12 @@ export class CornFlightInputController {
             if (event.code === "Space") this._jumpRequested = true;
             if (event.code === "KeyZ") this._orbitToggleRequested = true;
         }
-        if (ownsFlightKey) {
-            this._keys.add(event.code);
-        }
+        if (ownsFlightKey) this._keys.add(event.code);
     };
 
-    private _onKeyUp = (event: KeyboardEvent) => {
-        if (this._blocked) return;
+    private readonly _onKeyUp = (event: KeyboardEvent) => {
+        if (this._blocked || !this._desktopEnabled) return;
+        if (this._source === "touch" || this._source === "disabled") return;
         const chaseMode = this._config.flightMode === "chase";
         if (chaseMode && ["Space", "ShiftLeft", "ShiftRight", "KeyQ"].includes(event.code)) {
             event.preventDefault();
@@ -291,20 +302,26 @@ export class CornFlightInputController {
         return this._keys.has(primary) || this._keys.has(alternate);
     }
 
-    private _reset = () => {
+    private _clearHeldDesktopInput() {
         this._keys.clear();
         this.axes.set(0, 0);
         this._keyboardTarget.set(0, 0);
         this._keyboardFiltered.set(0, 0);
-        this._source = this._config.input.source;
-        this._pointerAwaitingFirstSample = this._source === "mouse" || this._source === "touch";
-        this._gesture = null;
-        this._jumpRequested = false;
-        this._orbitToggleRequested = false;
+        this._desktopAxes.set(0, 0);
+        this._desktopSource.reset();
         this._aimHeld = false;
-        this._aimLatched = false;
         this._spaceHeld = false;
         this._shiftHeld = false;
         this._lastSpaceTapAt = -Infinity;
+    }
+
+    private readonly _reset = () => {
+        this._clearHeldDesktopInput();
+        this._pointer.set(0, 0);
+        this._source = this._config.input.source;
+        this._pointerAwaitingFirstSample = this._source === "mouse";
+        this._jumpRequested = false;
+        this._orbitToggleRequested = false;
+        this._aimLatched = false;
     };
 }

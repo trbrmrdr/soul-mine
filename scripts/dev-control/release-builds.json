@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "inputGroups": {
+    "build-config": [
+      "package.json",
+      "package-lock.json",
+      "tsconfig.json",
+      "postcss.config.js",
+      "webpack/webpack.common.js"
+    ],
+    "project-framework": [
+      "src/base",
+      "src/helper",
+      "libs-extend"
+    ]
+  },
+  "bundles": [
+    {
+      "id": "launcher",
+      "name": "Главный сайт",
+      "kind": "launcher",
+      "output": "public/bundle.js",
+      "inputGroups": ["build-config"],
+      "inputs": [
+        "src/index.ts",
+        "src/projects/ProjectRegistry.ts",
+        "project-manifest.json",
+        "styles",
+        "webpack/webpack.prod.js"
+      ]
+    },
+    {
+      "id": "sun-fly",
+      "name": "SunFly release",
+      "kind": "project",
+      "output": "public/projects/sun-fly/sun-fly.js",
+      "inputGroups": ["build-config", "project-framework"],
+      "inputs": [
+        {
+          "path": "src/projects/sun_fly",
+          "exclude": ["Labs", "standalone.ts"]
+        },
+        "webpack/webpack.sun-fly-main.js"
+      ]
+    },
+    {
+      "id": "corn-flight",
+      "name": "CornFlight release",
+      "kind": "project",
+      "output": "public/projects/corn-flight/corn-flight.js",
+      "inputGroups": ["build-config", "project-framework"],
+      "inputs": [
+        {
+          "path": "src/projects/CornFlight",
+          "exclude": ["Labs"]
+        },
+        "webpack/webpack.corn-flight-main.js"
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "id": "launcher",
+      "name": "Собрать главный сайт",
+      "script": "build:launcher",
+      "bundleIds": ["launcher"]
+    },
+    {
+      "id": "sun-fly",
+      "name": "Собрать SunFly",
+      "script": "build:sun-fly",
+      "bundleIds": ["sun-fly"]
+    },
+    {
+      "id": "corn-flight",
+      "name": "Собрать CornFlight",
+      "script": "build:corn-flight",
+      "bundleIds": ["corn-flight"]
+    },
+    {
+      "id": "projects",
+      "name": "Собрать все проекты",
+      "script": "build:projects",
+      "bundleIds": ["sun-fly", "corn-flight"]
+    }
+  ]
+}

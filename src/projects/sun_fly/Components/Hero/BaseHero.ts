@@ -112,6 +112,7 @@ export class BaseHero extends Group {
     };
     private _isInputBound = false;
     private _lookPointerId: number | null = null;
+    private _nativeTouchPointerInputEnabled = true;
 
     private _shouldIgnoreKeyEvent(target: EventTarget | null) {
         
@@ -137,6 +138,7 @@ export class BaseHero extends Group {
 
     private readonly _onWindowPointerDown = (event: PointerEvent) => {
         if (event.button !== 0 || this._lookPointerId != null) return;
+        if (event.pointerType !== "mouse" && !this._nativeTouchPointerInputEnabled) return;
         if (options.isGuiTarget(event.target)) return;
         this._lookPointerId = event.pointerId;
         this.mouseMove(event.target, event.clientX, event.clientY, true);
@@ -179,6 +181,17 @@ export class BaseHero extends Group {
         this._inputRouter = inputRouter ?? new AppInputRouter();
         this._ownsInputRouter = inputRouter == null;
         this.bindInput();
+    }
+
+    /**
+     * Контекстный dual-stick становится единственным владельцем gameplay-touch.
+     * Mouse drag остаётся доступным и не зависит от этого флага.
+     */
+    protected setNativeTouchPointerInputEnabled(enabled: boolean) {
+        const next = enabled === true;
+        if (this._nativeTouchPointerInputEnabled === next) return;
+        this._nativeTouchPointerInputEnabled = next;
+        if (!next && this._lookPointerId != null) this._resetPointerInput();
     }
 
     protected getLightAnchor(): Object3D | null {
@@ -379,6 +392,10 @@ export class BaseHero extends Group {
 
     protected getFrameInputDir() {
         const snapshot = this._inputRouter?.sample() ?? null;
+        const lookYawDelta = Number(snapshot?.lookYawDelta) || 0;
+        const lookPitchDelta = Number(snapshot?.lookPitchDelta) || 0;
+        const zoomDelta = Number(snapshot?.zoomDelta) || 0;
+        this.onFrameLookInput(lookYawDelta, lookPitchDelta, zoomDelta);
         const ascend = snapshot?.getAction(HERO_INPUT_ACTIONS.ascend);
         const dive = snapshot?.getAction(HERO_INPUT_ACTIONS.dive);
         const moveX = Math.max(-1, Math.min(1, Number(snapshot?.moveX) || 0));
@@ -391,6 +408,9 @@ export class BaseHero extends Group {
         const actionPulseActive = this._syncRouterInputPulses(snapshot);
         this._externalInputActive = this._externalMoveActive
             || Math.abs(moveY) > 0.0001
+            || Math.abs(lookYawDelta) > 0.0000001
+            || Math.abs(lookPitchDelta) > 0.0000001
+            || Math.abs(zoomDelta) > 0.0000001
             || actionPulseActive;
 
         this._frameInputDir.copy(this._dir).add(this._externalDir);
@@ -409,6 +429,8 @@ export class BaseHero extends Group {
     protected getInputPulseState() {
         return this._inputPulseState;
     }
+
+    protected onFrameLookInput(_yawDelta: number, _pitchDelta: number, _zoomDelta: number) { }
 
     private _getExternalInputSource(sourceId: string) {
         if (!this._inputRouter) return null;

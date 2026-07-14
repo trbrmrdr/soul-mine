@@ -7,6 +7,7 @@ export class HeroMotionHud {
     private _boostFill: HTMLDivElement | null = null;
     private _boostSpeed: HTMLSpanElement | null = null;
     private _releaseMount: (() => void) | null = null;
+    private _releaseTouchObstacle: (() => void) | null = null;
     private _disposed = false;
 
     constructor(hud: GameHudRoot) {
@@ -42,6 +43,10 @@ export class HeroMotionHud {
 
         root.appendChild(boostGauge);
         this._releaseMount = hud.mount("motion-status", root);
+        this._releaseTouchObstacle = hud.trackTouchObstacle(root, {
+            gap: 8,
+            blocksInput: true,
+        });
 
         this._root = root;
         this._boostGauge = boostGauge;
@@ -77,6 +82,8 @@ export class HeroMotionHud {
 
     dispose() {
         this._disposed = true;
+        this._releaseTouchObstacle?.();
+        this._releaseTouchObstacle = null;
         this._releaseMount?.();
         this._releaseMount = null;
         this._root?.remove();

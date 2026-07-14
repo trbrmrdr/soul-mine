@@ -1,0 +1,217 @@
+import "./DevReloadGate.scss";
+
+declare const __SOULMINE_DEV_RELOAD_GATE__: boolean;
+
+type DevBuildState = "connecting" | "building" | "success" | "error";
+
+type DevBuildSnapshot = {
+    state: DevBuildState;
+    buildId: number;
+    hash: string;
+    errors: number;
+    warnings: number;
+    timestamp: number;
+};
+
+const DEV_RELOAD_ENDPOINT = "/__soulmine_dev_reload/events";
+const SESSION_STORAGE_KEY = "__soulmine_dev_reload_gate_locked__";
+const BEFORE_RELOAD_EVENT = "soulmine:dev-before-reload";
+
+export default class DevReloadGate {
+    static isEnabled() {
+        return typeof __SOULMINE_DEV_RELOAD_GATE__ !== "undefined"
+            && __SOULMINE_DEV_RELOAD_GATE__ === true
+            && typeof window !== "undefined"
+            && typeof window.EventSource === "function";
+    }
+
+    private readonly _model = {
+        build: "CONNECTING",
+    };
+    private _folder: any = null;
+    private _modeButton: any = null;
+    private _reloadButton: any = null;
+    private _buildBinding: any = null;
+    private _events: EventSource | null = null;
+    private _locked = false;
+    private _pending = false;
+    private _activeBuildId: number | null = null;
+    private _disposed = false;
+
+    attach(parent: any) {
+        if (!DevReloadGate.isEnabled() || !parent?.addFolder) return false;
+
+        this._locked = this._readLocked();
+        this._folder = parent.addFolder({
+            title: "Dev Reload · AUTO",
+            expanded: false,
+        });
+        this._folder.element.classList.add("soulmine-dev-reload-gate");
+
+        this._modeButton = this._folder.addButton({ title: "AUTO RELOAD" });
+        this._modeButton.element.classList.add("soulmine-dev-reload-mode");
+        this._modeButton.on("click", () => this._setLocked(!this._locked));
+
+        this._buildBinding = this._folder.addInput(this._model, "build", {
+            label: "Build (Сборка)",
+        });
+        this._buildBinding.disabled = true;
+
+        this._reloadButton = this._folder.addButton({ title: "Reload now (Перезагрузить)" });
+        this._reloadButton.element.classList.add("soulmine-dev-reload-now");
+        this._reloadButton.on("click", () => this._reload("manual"));
+
+        this._render();
+        this._connect();
+        return true;
+    }
+
+    dispose() {
+        this._disposed = true;
+        this._events?.close();
+        this._events = null;
+        this._folder = null;
+        this._modeButton = null;
+        this._reloadButton = null;
+        this._buildBinding = null;
+    }
+
+    private _connect() {
+        this._events?.close();
+        const events = this._events = new EventSource(DEV_RELOAD_ENDPOINT);
+
+        events.addEventListener("snapshot", (event) => {
+            const snapshot = this._parseSnapshot(event);
+            if (!snapshot) return;
+            if (snapshot.state === "building") this._activeBuildId = snapshot.buildId;
+            this._applySnapshot(snapshot, false);
+        });
+        events.addEventListener("status", (event) => {
+            const snapshot = this._parseSnapshot(event);
+            if (!snapshot) return;
+            this._applySnapshot(snapshot, true);
+        });
+        events.onerror = () => {
+            if (this._disposed) return;
+            this._model.build = "DISCONNECTED";
+            this._render("disconnected");
+        };
+    }
+
+    private _parseSnapshot(event: Event): DevBuildSnapshot | null {
+        try {
+            const value = JSON.parse(String((event as MessageEvent).data || ""));
+            if (!value || !["connecting", "building", "success", "error"].includes(value.state)) {
+                return null;
+            }
+            return {
+                state: value.state,
+                buildId: Number(value.buildId) || 0,
+                hash: String(value.hash || ""),
+                errors: Math.max(0, Number(value.errors) || 0),
+                warnings: Math.max(0, Number(value.warnings) || 0),
+                timestamp: Number(value.timestamp) || 0,
+            };
+        } catch (error) {
+            return null;
+        }
+    }
+
+    private _applySnapshot(snapshot: DevBuildSnapshot, live: boolean) {
+        if (snapshot.state === "building") {
+            this._activeBuildId = snapshot.buildId;
+            this._pending = false;
+            this._model.build = "BUILDING…";
+            this._render("building");
+            return;
+        }
+
+        if (snapshot.state === "error") {
+            this._activeBuildId = null;
+            this._pending = false;
+            this._model.build = snapshot.errors > 0
+                ? `ERROR · ${snapshot.errors}`
+                : "ERROR";
+            this._render("error");
+            return;
+        }
+
+        if (snapshot.state === "success") {
+            const completedObservedBuild = live && this._activeBuildId === snapshot.buildId;
+            this._activeBuildId = null;
+
+            if (completedObservedBuild && !this._locked) {
+                this._model.build = "RELOADING…";
+                this._render("reloading");
+                this._reload("automatic");
+                return;
+            }
+
+            this._pending = completedObservedBuild && this._locked;
+            this._model.build = this._pending
+                ? "NEW BUILD"
+                : snapshot.warnings > 0
+                    ? `READY · ${snapshot.warnings} WARN`
+                    : "READY";
+            this._render(this._pending ? "pending" : "ready");
+            return;
+        }
+
+        this._model.build = "CONNECTING";
+        this._render("connecting");
+    }
+
+    private _setLocked(locked: boolean) {
+        const shouldApplyPendingBuild = this._locked && !locked && this._pending;
+        this._locked = locked;
+        this._writeLocked(locked);
+        if (shouldApplyPendingBuild) {
+            this._model.build = "RELOADING…";
+            this._render("reloading");
+            this._reload("automatic");
+            return;
+        }
+        this._render(this._pending ? "pending" : undefined);
+    }
+
+    private _reload(reason: "automatic" | "manual") {
+        window.dispatchEvent(new CustomEvent(BEFORE_RELOAD_EVENT, {
+            detail: { reason },
+        }));
+        window.location.reload();
+    }
+
+    private _render(buildState?: string) {
+        if (!this._folder) return;
+
+        const mode = this._locked ? "LOCKED" : "AUTO";
+        const suffix = this._pending ? " · NEW BUILD" : "";
+        this._folder.title = `Dev Reload · ${mode}${suffix}`;
+        this._folder.element.dataset.reloadMode = this._locked ? "locked" : "auto";
+
+        if (this._modeButton) {
+            this._modeButton.title = this._locked ? "LOCKED" : "AUTO RELOAD";
+            this._modeButton.element.dataset.reloadMode = this._locked ? "locked" : "auto";
+        }
+        if (this._reloadButton) {
+            this._reloadButton.element.dataset.buildState = buildState || (this._pending ? "pending" : "ready");
+        }
+        this._buildBinding?.refresh?.();
+    }
+
+    private _readLocked() {
+        try {
+            return sessionStorage.getItem(SESSION_STORAGE_KEY) === "true";
+        } catch (error) {
+            return false;
+        }
+    }
+
+    private _writeLocked(locked: boolean) {
+        try {
+            sessionStorage.setItem(SESSION_STORAGE_KEY, locked ? "true" : "false");
+        } catch (error) {
+            // Private/embedded contexts may reject storage; the in-memory mode still works.
+        }
+    }
+}

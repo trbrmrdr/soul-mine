@@ -71,6 +71,8 @@
 
 - Новые сцены должны наследоваться от `BaseApp` или от уже принятого проектного наследника.
 - `BaseApp` отвечает за scene, renderer, камеры, клавиатуру, animation loop, loader flow и post-processing.
+- Общий ввод и игровой HUD находятся в `src/base/input`; их устойчивый контракт описан в `src/base/input/INPUT_CONTROLS_RULES.ru.md`. Новые проекты подключают `AppInputRouter`, `GameHudRoot` и `TouchControls` через composition, не копируют touch-разметку и не создают второй viewport-root.
+- Игры и интерактивные лаборатории с движением и камерой по умолчанию используют два общих touch-режима: `FLIGHT` назначает первому касанию движение, `CAMERA` — обзор; второй pointer получает оставшуюся роль. Проект добавляет только action-descriptor и адаптер состояния, но не собственный pointer-router.
 - Общие настройки проекта должны идти через `BaseOptions`.
 - Для Tweakpane, сохранения камеры, света и базовых настроек использовать существующие механизмы `BaseOptions`, `Keyboard`, `Lights`, `BaseApp.saveCamera`.
 - Если сцена добавляет редактируемый свет, Tweakpane и видимые helper/handle-объекты должны менять один и тот же config/state. Нельзя заводить отдельный скрытый state для target/position: helper drag обязан писать обратно в config, а Tweakpane обязан сразу обновлять light, target, helper и сохранение.

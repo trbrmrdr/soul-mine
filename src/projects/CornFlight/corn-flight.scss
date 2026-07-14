@@ -394,6 +394,10 @@
     pointer-events: auto;
 }
 
+.corn-flight-shared-touch-visible .corn-flight-touch-controls {
+    display: none;
+}
+
 .corn-flight-action {
     appearance: none;
     min-width: 134px;

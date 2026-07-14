@@ -3,6 +3,7 @@ const common = require('./webpack.common.js')
 const path = require('path');
 const webpack = require('webpack');
 const { getDevTarget } = require('./dev-targets.js');
+const { withDevReloadGate } = require('./dev-reload-gate.js');
 
 const devTarget = getDevTarget('site');
 const publicRoot = path.join(__dirname, './../public');
@@ -85,4 +86,4 @@ config.output = {
     filename: devTarget.output,
 };
 
-module.exports = limitTsLoaderToBundle(config);
+module.exports = limitTsLoaderToBundle(withDevReloadGate(config));

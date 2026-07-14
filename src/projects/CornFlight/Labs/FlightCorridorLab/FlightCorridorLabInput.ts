@@ -1,4 +1,12 @@
 import * as THREE from "three";
+import AppInputRouter, {
+    type AppInputSnapshot,
+    type AppInputSourceHandle,
+} from "../../../../base/input/AppInputRouter";
+import {
+    CORN_FLIGHT_ACTION_PRIMARY,
+    CORN_FLIGHT_ACTION_SECONDARY,
+} from "../../Gameplay/CornFlightTouchControls";
 
 const CONTROL_CODES = new Set([
     "KeyW", "KeyA", "KeyS", "KeyD",
@@ -14,15 +22,17 @@ const ANALOG_CODES = new Set([
 
 const SOURCE_RELEASE_GRACE_MS = 90;
 
-type AnalogSource = "keyboard" | "touch" | "mouse";
+type AnalogSource = "keyboard" | "mouse";
 
 export class FlightCorridorLabInput {
     readonly axes = new THREE.Vector2();
     throttle = 0;
     mouseControlEnabled = false;
+
     private readonly _pointerAxes = new THREE.Vector2();
     private readonly _pointerStart = new THREE.Vector2();
     private readonly _keys = new Set<string>();
+    private _routerSource: AppInputSourceHandle | null = null;
     private _aimStartRequested = false;
     private _aimCommitRequested = false;
     private _aimToggleRequested = false;
@@ -32,12 +42,11 @@ export class FlightCorridorLabInput {
     private _blocked = false;
     private _aiming = false;
     private _qHeld = false;
-    private _lastTapAt = -Infinity;
     private _pointerId: number | null = null;
-    private _pointerSource: "touch" | "mouse" | null = null;
-    private _pointerMoved = false;
     private _analogSource: AnalogSource | null = null;
     private _sourceReleaseAt = -Infinity;
+    private _lastPrimaryPressId = 0;
+    private _lastSecondaryPressId = 0;
 
     constructor(private readonly _root: HTMLElement) {
         this._root.addEventListener("keydown", this._onKeyDown);
@@ -53,12 +62,23 @@ export class FlightCorridorLabInput {
         queueMicrotask(this._focusRoot);
     }
 
+    connect(router: AppInputRouter) {
+        if (this._routerSource) return;
+        this._routerSource = router.registerSource("corn-flight-corridor-desktop", {
+            priority: 10,
+            releaseGraceMs: SOURCE_RELEASE_GRACE_MS,
+        });
+        this._routerSource.setActive(!this._blocked);
+    }
+
     focus() {
         this._focusRoot();
     }
 
     setBlocked(blocked: boolean) {
+        if (this._blocked === blocked) return;
         this._blocked = blocked;
+        this._routerSource?.setActive(!blocked);
         if (blocked) this.reset();
     }
 
@@ -73,26 +93,26 @@ export class FlightCorridorLabInput {
         this._clearMousePointerSource();
     }
 
-    update() {
+    /** Обновляет desktop-source до единственного router.sample() кадра приложения. */
+    prepare() {
+        if (this._blocked) {
+            this._routerSource?.setActive(false);
+            return;
+        }
+        this._routerSource?.setActive(true);
+        this._resolveAnalogSource();
+        this._syncSourceMove();
+    }
+
+    update(snapshot: Readonly<AppInputSnapshot>) {
         if (this._blocked) {
             this.axes.set(0, 0);
             this.throttle = 0;
             return this.axes;
         }
-        this._resolveAnalogSource();
-        const keyboardX = Number(this._has("KeyD", "ArrowRight")) - Number(this._has("KeyA", "ArrowLeft"));
-        const keyboardY = Number(this._has("KeyW", "ArrowUp") || (this._keys.has("Space") && !this._qHeld))
-            - Number(this._has("KeyS", "ArrowDown") || this._keys.has("ControlLeft") || this._keys.has("ControlRight"));
-        if (this._analogSource === "keyboard") {
-            this.axes.set(keyboardX, keyboardY);
-            this.throttle = 0;
-        } else if (this._analogSource === "touch" || this._analogSource === "mouse") {
-            this.axes.copy(this._pointerAxes);
-            this.throttle = 0;
-        } else {
-            this.axes.set(0, 0);
-            this.throttle = 0;
-        }
+        this.axes.set(snapshot.moveX, snapshot.moveZ);
+        this.throttle = 0;
+        this._consumeTouchActions(snapshot);
         return this.axes;
     }
 
@@ -156,8 +176,6 @@ export class FlightCorridorLabInput {
         this._pointerAxes.set(0, 0);
         this._releasePointerCapture();
         this._pointerId = null;
-        this._pointerSource = null;
-        this._pointerMoved = false;
         this._analogSource = null;
         this._sourceReleaseAt = -Infinity;
         this.throttle = 0;
@@ -168,7 +186,7 @@ export class FlightCorridorLabInput {
         this._launchRequested = false;
         this._quickLaunchRequested = false;
         this._mouseControlToggleRequested = false;
-        this._lastTapAt = -Infinity;
+        this._routerSource?.reset();
     }
 
     dispose() {
@@ -182,6 +200,21 @@ export class FlightCorridorLabInput {
         window.removeEventListener("blur", this._onWindowBlur);
         document.removeEventListener("visibilitychange", this._onVisibilityChange);
         this.reset();
+        this._routerSource?.dispose();
+        this._routerSource = null;
+    }
+
+    private _consumeTouchActions(snapshot: Readonly<AppInputSnapshot>) {
+        const primaryPressId = snapshot.getAction(CORN_FLIGHT_ACTION_PRIMARY).pressId;
+        if (primaryPressId !== this._lastPrimaryPressId) {
+            if (primaryPressId > this._lastPrimaryPressId) this._requestQuickAimCommit();
+            this._lastPrimaryPressId = primaryPressId;
+        }
+        const secondaryPressId = snapshot.getAction(CORN_FLIGHT_ACTION_SECONDARY).pressId;
+        if (secondaryPressId !== this._lastSecondaryPressId) {
+            if (secondaryPressId > this._lastSecondaryPressId) this.requestAimToggle();
+            this._lastSecondaryPressId = secondaryPressId;
+        }
     }
 
     private _has(primary: string, alternate: string) {
@@ -189,33 +222,57 @@ export class FlightCorridorLabInput {
     }
 
     private _isAnalogSourceActive(source: AnalogSource) {
-        if (source === "keyboard") return this._keys.size > 0;
-        return this._pointerId !== null && this._pointerSource === source;
+        if (source === "keyboard") {
+            for (const code of this._keys) {
+                if (ANALOG_CODES.has(code)) return true;
+            }
+            return false;
+        }
+        return this._pointerId !== null;
     }
 
     private _claimAnalogSource(source: AnalogSource) {
         this._analogSource = source;
         this._sourceReleaseAt = Infinity;
+        this._syncSourceMove();
     }
 
     private _releaseAnalogSource(source: AnalogSource) {
         if (this._analogSource !== source || this._isAnalogSourceActive(source)) return;
         this._sourceReleaseAt = performance.now() + SOURCE_RELEASE_GRACE_MS;
+        this._syncSourceMove();
     }
 
     private _resolveAnalogSource() {
         if (this._analogSource === null || this._isAnalogSourceActive(this._analogSource)) return;
         if (performance.now() < this._sourceReleaseAt) return;
-        if (this._keys.size > 0) {
+        if (this._isAnalogSourceActive("keyboard")) {
             this._claimAnalogSource("keyboard");
             return;
         }
-        if (this._pointerSource !== null && this._pointerId !== null) {
-            this._claimAnalogSource(this._pointerSource);
+        if (this._isAnalogSourceActive("mouse")) {
+            this._claimAnalogSource("mouse");
             return;
         }
         this._analogSource = null;
         this._sourceReleaseAt = -Infinity;
+    }
+
+    private _syncSourceMove() {
+        if (!this._routerSource || this._blocked) return;
+        if (this._analogSource === "keyboard") {
+            const x = Number(this._has("KeyD", "ArrowRight")) - Number(this._has("KeyA", "ArrowLeft"));
+            const y = Number(this._has("KeyW", "ArrowUp") || (this._keys.has("Space") && !this._qHeld))
+                - Number(this._has("KeyS", "ArrowDown") || this._keys.has("ControlLeft") || this._keys.has("ControlRight"));
+            const length = Math.hypot(x, y);
+            this._routerSource.setMove(length > 1 ? x / length : x, length > 1 ? y / length : y);
+            return;
+        }
+        if (this._analogSource === "mouse") {
+            this._routerSource.setMove(this._pointerAxes.x, this._pointerAxes.y);
+            return;
+        }
+        this._routerSource.setMove(0, 0);
     }
 
     private _requestAimStart() {
@@ -240,18 +297,14 @@ export class FlightCorridorLabInput {
     }
 
     private _clearMousePointerSource() {
-        if (this._pointerSource === "mouse") {
-            this._pointerAxes.set(0, 0);
-            this._releasePointerCapture();
-            this._pointerId = null;
-            this._pointerSource = null;
-            this._pointerMoved = false;
-        }
+        this._pointerAxes.set(0, 0);
+        this._releasePointerCapture();
+        this._pointerId = null;
         if (this._analogSource === "mouse") {
             this._analogSource = null;
             this._sourceReleaseAt = -Infinity;
-            this.axes.set(0, 0);
         }
+        this._syncSourceMove();
     }
 
     private readonly _focusRoot = () => {
@@ -259,28 +312,22 @@ export class FlightCorridorLabInput {
     };
 
     private readonly _onRootBlur = () => {
-        // A key can be released while Tweakpane owns focus. Clear the previous
-        // source immediately so keyboard and pointer input can never stick.
         this.reset();
     };
 
     private readonly _onPointerDown = (event: PointerEvent) => {
-        if (this._blocked || !event.isPrimary || this._pointerId !== null) return;
-        if (event.pointerType === "mouse" && event.button !== 0) return;
+        if (event.pointerType !== "mouse" || this._blocked || !event.isPrimary || this._pointerId !== null) return;
+        if (event.button !== 0) return;
         const target = event.target instanceof Element ? event.target : null;
         if (target?.closest(
-            '.tp-dfwv, .corn-flight-corridor-help, button, input, textarea, select, [contenteditable="true"]',
+            '.tp-dfwv, .corn-flight-corridor-help, .soulmine-game-hud, button, input, textarea, select, [contenteditable="true"]',
         )) return;
         this._focusRoot();
-        // Клик по игровому canvas всегда возвращает keyboard focus. При выключенной
-        // мыши он не должен захватывать analog-source, но WASD/Q/X обязаны работать.
-        if (event.pointerType === "mouse" && !this.mouseControlEnabled) return;
+        if (!this.mouseControlEnabled) return;
         this._pointerId = event.pointerId;
-        this._pointerSource = event.pointerType === "mouse" ? "mouse" : "touch";
-        this._pointerMoved = false;
         this._pointerStart.set(event.clientX, event.clientY);
         this._pointerAxes.set(0, 0);
-        this._claimAnalogSource(this._pointerSource);
+        this._claimAnalogSource("mouse");
         this._root.setPointerCapture?.(event.pointerId);
         event.preventDefault();
     };
@@ -289,12 +336,11 @@ export class FlightCorridorLabInput {
         if (this._blocked || event.pointerId !== this._pointerId) return;
         const dx = event.clientX - this._pointerStart.x;
         const dy = event.clientY - this._pointerStart.y;
-        if (dx * dx + dy * dy > 64) this._pointerMoved = true;
         this._pointerAxes.set(
             THREE.MathUtils.clamp(dx / 92, -1, 1),
             THREE.MathUtils.clamp(-dy / 92, -1, 1),
         );
-        if (this._pointerSource !== null) this._claimAnalogSource(this._pointerSource);
+        this._claimAnalogSource("mouse");
         event.preventDefault();
     };
 
@@ -340,33 +386,20 @@ export class FlightCorridorLabInput {
     };
 
     private readonly _onPointerUp = (event: PointerEvent) => {
-        if (this._blocked || event.pointerId !== this._pointerId) return;
-        if (!this._pointerMoved && this._pointerSource === "touch") {
-            const now = performance.now();
-            if (now - this._lastTapAt < 320) {
-                this._requestQuickAimCommit();
-                this._lastTapAt = -Infinity;
-            } else {
-                this._lastTapAt = now;
-            }
-        }
-        const releasedSource = this._pointerSource;
+        if (event.pointerId !== this._pointerId) return;
         this._pointerAxes.set(0, 0);
         this._releasePointerCapture();
         this._pointerId = null;
-        this._pointerSource = null;
-        if (releasedSource !== null) this._releaseAnalogSource(releasedSource);
+        this._releaseAnalogSource("mouse");
         event.preventDefault();
     };
 
     private readonly _onPointerCancel = (event: PointerEvent) => {
         if (event.pointerId !== this._pointerId) return;
-        const releasedSource = this._pointerSource;
         this._pointerAxes.set(0, 0);
         this._releasePointerCapture();
         this._pointerId = null;
-        this._pointerSource = null;
-        if (releasedSource !== null) this._releaseAnalogSource(releasedSource);
+        this._releaseAnalogSource("mouse");
     };
 
     private readonly _onWindowBlur = () => {

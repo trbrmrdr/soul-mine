@@ -23,7 +23,9 @@
 - `Objects` — самолёт, пилот, море и небо.
 - `Gameplay` — состояние игры, монеты, препятствия, столкновения и частицы.
 - `Objects/Planet.ts` — детерминированная генерация планет и lifecycle текущей/следующей планеты.
-- `Gameplay/CornFlightInputController.ts` — mouse/touch, WASD/стрелки, Space/двойной тап и Z.
+- `Gameplay/CornFlightInputController.ts` — desktop-adapter Planetary: mouse и клавиатура пишут в общий `AppInputRouter`; собственного touch-router в проекте нет.
+- `Gameplay/CornFlightTouchControls.ts` — project-adapter общего `TouchControls`: подписи и доступность действий Planetary/Corridor, HUD obstacles и lifecycle.
+- `Camera/CornFlightCameraInputRig.ts` — небольшой orbit post-rig поверх готовой project-camera pose; он не подменяет chase/transfer/corridor камеры и перед их следующим update восстанавливает базовую pose.
 - `Gameplay/CornFlightTransferController.ts` — cubic Bezier перелёт между планетами.
 - `CornFlightHud.ts` — DOM HUD, принадлежащий lifecycle приложения.
 - `Labs/FlightCorridorLab` — изолированная третья версия с собственными target, bundle и storage.
@@ -38,6 +40,9 @@
 - Новые GUI-группы оформлять по `src/projects/sun_fly/TWEAKPANE_INFO_RULES.md`.
 - Palette содержит готовые `Default / Neon / Night / Vintage`; ручное изменение цвета переводит палитру в `Custom`.
 - Общие renderer/camera/effects инструменты остаются в `src/base`; локальная игровая логика остаётся в CornFlight.
+- `CornFlightApp` является единственным владельцем `inputRouter.sample()` в кадре. Planetary и Corridor регистрируют отдельные desktop-source, а общий TouchControls — единственный touch-source.
+- Touch использует общие режимы `FLIGHT / CAMERA`. Project action adapter отправляет только `corn-flight-primary / corn-flight-secondary`; смысл команды определяет активный gameplay state.
+- `lookYawDelta / lookPitchDelta` накладываются после расчёта активной камеры. Перед следующим project-camera update post-rig обязан восстановить сохранённую базовую pose, чтобы orbit input не попадал обратно в damping.
 - Новый код не должен импортировать исходники из `Resources/TheAviator-master` во время runtime.
 
 ## Источник и attribution

@@ -2,6 +2,7 @@ const { merge } = require("webpack-merge");
 const path = require("path");
 const common = require("./webpack.common.js");
 const { targets, getDevTarget } = require("./dev-targets.js");
+const { withDevReloadGate } = require("./dev-reload-gate.js");
 
 const projectId = process.env.PROJECT || "sun-fly";
 const project = getDevTarget(projectId);
@@ -66,4 +67,4 @@ for (const rule of config.module?.rules || []) {
     };
 }
 
-module.exports = config;
+module.exports = withDevReloadGate(config);

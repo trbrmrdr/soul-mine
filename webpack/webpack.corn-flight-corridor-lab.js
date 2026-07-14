@@ -2,6 +2,7 @@ const { merge } = require("webpack-merge");
 const common = require("./webpack.common.js");
 const path = require("path");
 const { getDevTarget } = require("./dev-targets.js");
+const { withDevReloadGate } = require("./dev-reload-gate.js");
 
 const isRelease = process.env.RELEASE === "true";
 const devTarget = getDevTarget("corn-flight-corridor-lab");
@@ -63,4 +64,4 @@ config.output = {
     filename: devTarget.output,
 };
 
-module.exports = limitTsLoaderToBundle(config);
+module.exports = limitTsLoaderToBundle(isRelease ? config : withDevReloadGate(config));

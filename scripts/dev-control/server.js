@@ -7,6 +7,7 @@ const { spawn, execFile } = require("child_process");
 const { promisify } = require("util");
 const { ROOT, loadAndValidateTargets } = require("./manifest.js");
 const { DevControlLogStore } = require("./log-store.js");
+const { ReleaseBuildController, loadReleaseBuildManifest } = require("./release-builds.js");
 
 const execFileAsync = promisify(execFile);
 const PUBLIC_ROOT = path.join(ROOT, "public/dev-control");
@@ -26,6 +27,7 @@ let logPersistenceError = null;
 let logStore = null;
 
 const targets = loadAndValidateTargets({ controlPort: CONTROL_PORT });
+const releaseBuildManifest = loadReleaseBuildManifest();
 
 try {
     logStore = new DevControlLogStore(path.join(ROOT, LOG_DIRECTORY_RELATIVE), PERSISTED_LOG_LIMIT);
@@ -90,6 +92,14 @@ function createRuntime(target) {
 }
 
 for (const target of targets) processes.set(target.id, createRuntime(target));
+
+const releaseBuildController = new ReleaseBuildController({
+    manifest: releaseBuildManifest,
+    logStore,
+    sessionId: controlSessionId,
+    broadcast,
+    broadcastState,
+});
 
 function persistLogEntry(targetId, entry) {
     if (!logStore) return;
@@ -172,6 +182,7 @@ function createState() {
             },
         },
         targets: targets.map((target) => serializeRuntime(processes.get(target.id))),
+        release: releaseBuildController.createState(),
     };
 }
 
@@ -430,6 +441,10 @@ async function handleApi(request, response, url) {
     if (url.pathname === "/api/ports/free-all") {
         return writeJson(response, 200, { results: await freeAllSoulminePorts() });
     }
+    const buildMatch = url.pathname.match(/^\/api\/builds\/([^/]+)\/run$/);
+    if (buildMatch) {
+        return writeJson(response, 202, { action: releaseBuildController.run(buildMatch[1]) });
+    }
     return writeJson(response, 404, { error: "Unknown API route" });
 }
 
@@ -456,6 +471,7 @@ async function shutdown(signal) {
     shuttingDown = true;
     process.stdout.write(`\nSoulmine Dev Control: ${signal}, останавливаю управляемые процессы…\n`);
     try { await stopAllManaged(); } catch (error) { process.stderr.write(`${error.stack || error}\n`); }
+    try { await releaseBuildController.stopAll(); } catch (error) { process.stderr.write(`${error.stack || error}\n`); }
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(1), 5000).unref();
 }
@@ -480,6 +496,6 @@ server.listen(CONTROL_PORT, CONTROL_BIND_HOST, () => {
     } else {
         process.stdout.write("Soulmine Dev Control LAN: приватный IPv4-адрес не найден.\n");
     }
-    process.stdout.write(`Manifest: ${targets.length} target(s), PID ${process.pid}\n`);
+    process.stdout.write(`Manifest: ${targets.length} target(s), ${releaseBuildManifest.actions.length} release action(s), PID ${process.pid}\n`);
     openDashboard();
 });

@@ -228,7 +228,7 @@ export class WorldVisualLab extends Group {
         "enabled" | "count" | "ch_size" | "fade_ch_size" | "spread" | "scale"
         | "near_chunks" | "mid_chunks" | "far_chunks" | "preload_chunks" | "clear_radius_ch"
         | "far_proxy_enabled" | "fade_in_s" | "fade_out_s" | "lod_crossfade_s" | "fade_curve"
-        | "density_debug" | "lod_debug" | "ground_mask_mode"
+        | "density_debug" | "lod_map_debug" | "lod_debug" | "ground_mask_mode"
     >>, commit = true) {
         const lodWindowChanged = patch.near_chunks != null
             || patch.mid_chunks != null
@@ -453,21 +453,10 @@ export class WorldVisualLab extends Group {
 
     addTreeChunkLayoutGui(
         folder: FolderApi,
-        navigationAncestors: FolderApi[] = [],
-        navigationPages: Array<{ selected: boolean }> = [],
+        _navigationAncestors: FolderApi[] = [],
+        _navigationPages: Array<{ selected: boolean }> = [],
     ) {
         this.getTreeChunkLayerControl().mount(folder);
-        if (navigationAncestors.length > 0 || navigationPages.length > 0) {
-            this._treeQuickControlTargetDisposers.push(registerSunFlyQuickControlTarget(
-                SUNFLY_QUICK_CONTROL_TARGETS.debugTreeLod,
-                {
-                    root: options.gui as unknown as FolderApi,
-                    ancestors: navigationAncestors,
-                    pages: navigationPages,
-                    target: folder,
-                },
-            ));
-        }
         return folder;
     }
 
@@ -626,6 +615,15 @@ export class WorldVisualLab extends Group {
             expanded: false,
         });
         this.addTreeChunkLayoutGui(localTreeChunks);
+        addConfigDebugToggle({
+            folder: treeFolder,
+            model: this.config.trees as unknown as Record<string, any>,
+            key: "lod_map_debug",
+            title: "D",
+            tooltip: "Tree retained records: Debug Maps",
+            legend: WORLD_VISUAL_LAB_TREE_LOD_DEBUG_LEGEND,
+            onChange: () => onChange(),
+        });
 
         const treeDensityFolder = treeFolder.addFolder({ title: "Density Map", expanded: false });
         treeDensityFolder.addInput(this.config.trees, "density_enabled", { label: "mask enabled" }).on("change", () => onChange(true));
@@ -786,6 +784,7 @@ export class WorldVisualLab extends Group {
                     density_coverage: defaults.density_coverage,
                     density_softness: defaults.density_softness,
                     density_debug: defaults.density_debug,
+                    lod_map_debug: defaults.lod_map_debug,
                     count: defaults.count,
                     scale: defaults.scale,
                     root_offset: defaults.root_offset,
@@ -809,6 +808,7 @@ export class WorldVisualLab extends Group {
         registerTreeTarget(SUNFLY_QUICK_CONTROL_TARGETS.treesCount, treeNavigationAncestors, treeCountBinding);
         registerTreeTarget(SUNFLY_QUICK_CONTROL_TARGETS.treesScale, treeNavigationAncestors, treeScaleBinding);
         registerTreeTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugTreeDensity, [...treeNavigationAncestors, treeDensityFolder], treeDensityFolder);
+        registerTreeTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugTreeLod, treeNavigationAncestors, treeFolder);
         registerTreeTarget(SUNFLY_QUICK_CONTROL_TARGETS.treesGroundMask, [...treeNavigationAncestors, treeGroundMaskFolder], treeGroundMaskBinding);
 
         return folder;

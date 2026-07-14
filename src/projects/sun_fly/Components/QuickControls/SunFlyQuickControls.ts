@@ -68,6 +68,7 @@ export class SunFlyQuickControls {
     private readonly _toolbar: HTMLDivElement;
     private readonly _panel: HTMLDivElement;
     private readonly _releaseMount: () => void;
+    private readonly _releaseTouchObstacle: () => void;
     private readonly _unsubscribe: () => void;
     private _activePanel: QuickPanelId | null = null;
     private _activeChunkLayer: ChunkLayerId = "grass";
@@ -95,13 +96,22 @@ export class SunFlyQuickControls {
         this._panel.addEventListener("wheel", stopSceneInput, { passive: true });
         document.body.classList.add("sunfly-quick-controls-active");
         this._releaseMount = hud.mount("quick-controls", this._root);
+        this._releaseTouchObstacle = hud.trackTouchObstacle(this._root, {
+            gap: 10,
+            blocksInput: true,
+        });
         this._unsubscribe = this._registry.subscribe(() => this._render());
         this._render();
+    }
+
+    get element() {
+        return this._root;
     }
 
     dispose() {
         this._unsubscribe();
         if (this._liveFrame) window.cancelAnimationFrame(this._liveFrame);
+        this._releaseTouchObstacle();
         this._releaseMount();
         document.body.classList.remove("sunfly-quick-controls-active");
     }
@@ -1005,50 +1015,59 @@ export class SunFlyQuickControls {
             ]);
         }
         if (panelId === "debug") {
-            this._addSectionLabel("Карты");
-            this._addToggleGrid([
-                { label: "World / Morph", value: state.debugMaps.world, onChange: (value) => this._registry.setDebugWorldMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugWorld },
-                { label: "Ground height", value: state.debugMaps.ground, onChange: (value) => this._registry.setDebugGroundMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugGround },
-                { label: "Grass density", value: state.debugMaps.grass, onChange: (value) => this._registry.setDebugGrassMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugGrass },
-                {
-                    label: "Tree density",
-                    value: state.debugMaps.treeDensity,
-                    onChange: (value) => this._registry.setDebugTreeDensityMap(value),
-                    disabled: !state.trees.enabled,
-                    title: state.trees.enabled ? "Production density mask" : "Trees выключены",
-                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugTreeDensity,
-                },
-                {
-                    label: "Tree load zones",
-                    value: state.debugMaps.treeLod,
-                    onChange: (value) => this._registry.setDebugTreeLodMap(value),
-                    title: state.trees.enabled
-                        ? "Near / Mid / Far / Preload"
-                        : "Layout trace only; tree models remain off (Только трассировка)",
-                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugTreeLod,
-                },
-                {
-                    label: "Cloud state",
-                    value: state.debugMaps.cloud,
-                    onChange: (value) => this._registry.setDebugCloudMap(value),
-                    disabled: !state.debugMaps.cloudAvailable,
-                    title: state.debugMaps.cloudAvailable ? "" : "CloudField выключен",
-                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugCloud,
-                },
-                {
-                    label: "Wind density",
-                    value: state.wind.debugMapDensity,
-                    onChange: (value) => this._registry.setWindDebugMapDensity(value),
-                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugMapDensity,
-                },
-                {
-                    label: "Wind vectors",
-                    value: state.wind.debugMapVectors,
-                    onChange: (value) => this._registry.setWindDebugMapVectors(value),
-                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugMapVectors,
-                },
-                { label: "Hero camera", value: state.debugMaps.heroCamera, onChange: (value) => this._registry.setDebugHeroCameraMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugCamera },
-            ]);
+            this._addSectionLabel("Владельцы данных");
+            this._addCollapsibleSection("debug-morph", "MorphMesh", () => {
+                this._addToggleGrid([
+                    { label: "2D World", value: state.debugMaps.world, onChange: value => this._registry.setDebugWorldMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.morphSurface },
+                    { label: "2D Height", value: state.debugMaps.ground, onChange: value => this._registry.setDebugGroundMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaSource },
+                    { label: "3D Chunks", value: state.chunks.morph.debug, onChange: value => this._registry.setChunkLayerDebug("morph", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.chunksMorph },
+                ]);
+                this._addSelect("Material view", state.morphMaterialDebugView, [
+                    ["final", "Final"], ["weights", "Weights"], ["ground", "Ground"],
+                    ["transition", "Transition"], ["rock", "Rock"], ["alpha", "Alpha"],
+                ], value => this._registry.setMorphMaterialDebugView(value), false, SUNFLY_QUICK_CONTROL_TARGETS.morphMaterialDebugView);
+            });
+            this._addCollapsibleSection("debug-surface-objects", "Surface Objects", () => {
+                this._addToggleGrid([
+                    { label: "2D Records", value: state.debugMaps.surfaceObjects, onChange: value => this._registry.setDebugSurfaceObjectsMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.morphScatterMapDebug },
+                    { label: "2D Wind", value: state.wind.debugMapSurface, onChange: value => this._registry.setWindConsumerDebugMap("surface", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugMapSurface },
+                    { label: "3D Chunks", value: state.chunks.objects.debug, onChange: value => this._registry.setChunkLayerDebug("objects", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.chunksObjects },
+                ]);
+            });
+            this._addCollapsibleSection("debug-grass", "Grass", () => {
+                this._addToggleGrid([
+                    { label: "2D Density", value: state.debugMaps.grass, onChange: value => this._registry.setDebugGrassMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassDensity },
+                    { label: "2D Wind", value: state.wind.debugMapGrass, onChange: value => this._registry.setWindConsumerDebugMap("grass", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugMapGrass },
+                    { label: "3D Chunks", value: state.chunks.grass.debug, onChange: value => this._registry.setChunkLayerDebug("grass", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.chunksGrass },
+                ]);
+            });
+            this._addCollapsibleSection("debug-trees", "Trees", () => {
+                this._addToggleGrid([
+                    { label: "2D Density", value: state.debugMaps.treeDensity, onChange: value => this._registry.setDebugTreeDensityMap(value), disabled: !state.trees.enabled, settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugTreeDensity },
+                    { label: "2D Records", value: state.debugMaps.treeLod, onChange: value => this._registry.setDebugTreeLodMap(value), disabled: !state.trees.enabled, settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugTreeLod },
+                    { label: "2D Wind", value: state.wind.debugMapTrees, onChange: value => this._registry.setWindConsumerDebugMap("trees", value), title: "Consumer contract ещё не подключён к renderer", settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugMapTrees },
+                    { label: "3D Chunks", value: state.chunks.trees.debug, onChange: value => this._registry.setChunkLayerDebug("trees", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.chunksTrees },
+                ]);
+            });
+            this._addCollapsibleSection("debug-world-wind", "World Wind", () => {
+                this._addToggleGrid([
+                    { label: "2D Density", value: state.wind.debugMapDensity, onChange: value => this._registry.setWindDebugMapDensity(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugMapDensity },
+                    { label: "2D Vectors", value: state.wind.debugMapVectors, onChange: value => this._registry.setWindDebugMapVectors(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugMapVectors },
+                    { label: "3D Vectors", value: state.wind.debugScene, onChange: value => this._registry.setWindDebugScene(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugScene },
+                    { label: "3D Chunks", value: state.chunks.wind.debug, onChange: value => this._registry.setChunkLayerDebug("wind", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.chunksWind },
+                ]);
+            });
+            this._addCollapsibleSection("debug-cloud", "Cloud", () => {
+                this._addToggleGrid([
+                    { label: "GPU State", value: state.debugMaps.cloud, onChange: value => this._registry.setDebugCloudMap(value), disabled: !state.debugMaps.cloudAvailable, settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.cloudStateMap },
+                    { label: "2D Wind", value: state.wind.debugMapCloud, onChange: value => this._registry.setWindConsumerDebugMap("cloud", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugMapCloud },
+                ]);
+            });
+            this._addCollapsibleSection("debug-camera", "Hero Camera", () => {
+                this._addToggle("GPU Preview", state.debugMaps.heroCamera, value => this._registry.setDebugHeroCameraMap(value), {
+                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugCamera,
+                });
+            });
             this._addSectionLabel("Композиция");
             this._addSegments<DebugMapDockMode>("Режим", state.debugMaps.mode, [
                 ["overlay", "Overlay"], ["stack", "Stack"], ["tabs", "Tabs"],
@@ -1057,11 +1076,16 @@ export class SunFlyQuickControls {
                 const bases: Array<readonly [DebugMapDockActive, string]> = [];
                 if (state.debugMaps.world) bases.push(["world", "World"]);
                 if (state.debugMaps.ground) bases.push(["ground", "Ground"]);
+                if (state.debugMaps.surfaceObjects) bases.push(["surface-objects", "Objects"]);
                 if (state.debugMaps.grass) bases.push(["grass", "Grass"]);
                 if (state.debugMaps.treeDensity) bases.push(["tree-density", "Tree density"]);
                 if (state.debugMaps.treeLod) bases.push(["tree-lod", "Tree LOD"]);
                 if (state.wind.debugMapDensity) bases.push(["wind-density", "Wind density"]);
                 if (state.wind.debugMapVectors) bases.push(["wind-vectors", "Wind vectors"]);
+                if (state.wind.debugMapSurface) bases.push(["wind-surface", "Surface wind"]);
+                if (state.wind.debugMapGrass) bases.push(["wind-grass", "Grass wind"]);
+                if (state.wind.debugMapCloud) bases.push(["wind-cloud", "Cloud wind"]);
+                if (state.wind.debugMapTrees) bases.push(["wind-trees", "Trees wind"]);
                 if (state.debugMaps.cloud) bases.push(["cloud", "Cloud"]);
                 if (state.debugMaps.heroCamera) bases.push(["camera", "Hero"]);
                 if (!bases.some(([id]) => id === state.debugMaps.active)) {
@@ -1069,7 +1093,7 @@ export class SunFlyQuickControls {
                 }
                 this._addSelect<DebugMapDockActive>("GPU base / focus", state.debugMaps.active, bases,
                     (value) => this._registry.setDebugMapActive(value), false, SUNFLY_QUICK_CONTROL_TARGETS.debugActive);
-                this._addRange("Overlay opacity", state.debugMaps.overlayOpacity, 0.05, 1, 0.01,
+                this._addRange("Default opacity", state.debugMaps.overlayOpacity, 0.05, 1, 0.01,
                     (value) => this._registry.setDebugMapOverlayOpacity(value), (value) => this._registry.setDebugMapOverlayOpacity(value, false), (value) => `${Math.round(value * 100)}%`, SUNFLY_QUICK_CONTROL_TARGETS.debugOverlayOpacity);
             }
             this._addSectionLabel("Обновление");

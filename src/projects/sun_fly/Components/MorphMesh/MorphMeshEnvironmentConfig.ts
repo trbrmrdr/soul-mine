@@ -28,7 +28,7 @@ export type MorphMeshTerrainHeightConfig = {
 };
 
 export type MorphMeshEnvironmentConfig = {
-    schema_version: 5;
+    schema_version: 6;
     enabled: boolean;
     biome: MorphMeshEnvironmentBiome;
     scale: {
@@ -105,6 +105,8 @@ export type MorphMeshEnvironmentConfig = {
         scrub_size_m: number;
         cover_size_m: number;
         cast_shadows: boolean;
+        /** 2D production-record map in DebugMapDock; independent from 3D chunk trace. */
+        map_debug_enabled: boolean;
         debug_enabled: boolean;
         debug_height_offset: number;
     };
@@ -139,7 +141,7 @@ const bool = (value: unknown, fallback = false) => value == null ? fallback : va
 
 export function createMorphMeshEnvironmentConfig(): MorphMeshEnvironmentConfig {
     return {
-        schema_version: 5,
+        schema_version: 6,
         enabled: false,
         biome: "temperate",
         scale: {
@@ -226,6 +228,7 @@ export function createMorphMeshEnvironmentConfig(): MorphMeshEnvironmentConfig {
             scrub_size_m: 0.12,
             cover_size_m: 0.04,
             cast_shadows: false,
+            map_debug_enabled: false,
             debug_enabled: false,
             debug_height_offset: 0,
         },
@@ -322,7 +325,7 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
         ? "environment"
         : "legacy";
     return {
-        schema_version: 5,
+        schema_version: 6,
         enabled: bool(raw?.enabled),
         biome,
         scale: {
@@ -420,6 +423,7 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
             scrub_size_m: clamp(scatter.scrub_size_m, defaults.scatter.scrub_size_m, 0.005, 10),
             cover_size_m: clamp(scatter.cover_size_m, defaults.scatter.cover_size_m, 0.002, 5),
             cast_shadows: bool(scatter.cast_shadows),
+            map_debug_enabled: bool(scatter.map_debug_enabled),
             debug_enabled: bool(scatter.debug_enabled),
             debug_height_offset: clamp(
                 scatter.debug_height_offset,

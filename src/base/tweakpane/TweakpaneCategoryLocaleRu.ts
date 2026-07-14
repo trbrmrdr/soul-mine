@@ -216,6 +216,7 @@ const CATEGORY_PHRASES_RU: Record<string, string> = {
     tree_wind: "Ветер деревьев",
     trees: "Деревья",
     trace_distance: "Дистанция трассировки",
+    touch_controls: "Сенсорное управление",
     trail_color: "Шлейф и цвет",
     trail_path: "Траектория шлейфа",
     transfer_development: "Разработка перелёта",

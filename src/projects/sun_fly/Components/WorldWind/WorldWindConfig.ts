@@ -1,4 +1,4 @@
-export const WORLD_WIND_SCHEMA_VERSION = 3 as const;
+export const WORLD_WIND_SCHEMA_VERSION = 4 as const;
 
 export const WORLD_WIND_CONSUMER_IDS = [
     "cloud",
@@ -113,6 +113,11 @@ export type WorldWindConfig = {
         map_density_enabled: boolean;
         /** Локальный D-флаг карты векторов. Не включает сценовые вектора. */
         map_vectors_enabled: boolean;
+        /** Resolved consumer maps use each owner's real local branch input. */
+        map_surface_enabled: boolean;
+        map_grass_enabled: boolean;
+        map_cloud_enabled: boolean;
+        map_trees_enabled: boolean;
         source: WorldWindDebugSource;
         slice: WorldWindDebugSlice;
         slice_height: number;
@@ -339,6 +344,10 @@ function createRawDefaults(): WorldWindConfig {
             enabled: false,
             map_density_enabled: false,
             map_vectors_enabled: false,
+            map_surface_enabled: false,
+            map_grass_enabled: false,
+            map_cloud_enabled: false,
+            map_trees_enabled: false,
             source: "resolved",
             slice: "hero",
             slice_height: 0,
@@ -627,6 +636,10 @@ export function normalizeWorldWindConfig(
             enabled: bool(debug.enabled, legacyVectorDisplay || defaults.debug.enabled),
             map_density_enabled: bool(debug.map_density_enabled, legacyMapEnabled),
             map_vectors_enabled: bool(debug.map_vectors_enabled, legacyMapEnabled),
+            map_surface_enabled: bool(debug.map_surface_enabled, defaults.debug.map_surface_enabled),
+            map_grass_enabled: bool(debug.map_grass_enabled, defaults.debug.map_grass_enabled),
+            map_cloud_enabled: bool(debug.map_cloud_enabled, defaults.debug.map_cloud_enabled),
+            map_trees_enabled: bool(debug.map_trees_enabled, defaults.debug.map_trees_enabled),
             source: debugSource(debug.source, defaults.debug.source),
             slice: debugSlice(debug.slice, defaults.debug.slice),
             slice_height: clamp(debug.slice_height, defaults.debug.slice_height, -500, 500),

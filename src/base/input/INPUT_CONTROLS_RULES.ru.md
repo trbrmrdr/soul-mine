@@ -28,7 +28,8 @@ const hud = new GameHudRoot();
 const touch = new TouchControls({
     hud,
     router: input,
-    lookTarget: canvas,
+    interactionTarget: canvas,
+    settings: app.touchControlsSettings,
     displayMode: "AUTO",
     actions: [
         {
@@ -54,9 +55,12 @@ const touch = new TouchControls({
 });
 ```
 
-`lookTarget` передаётся только если этот TouchControls является единственным
-владельцем screen-look и pinch. В SunFly параметр намеренно не передаётся:
-однопальцевая orbit принадлежит `BaseHero`, а pinch — `HeroCameraSpringArm`.
+`interactionTarget` — gameplay surface, обычно canvas. Когда контекстный
+TouchControls видим, он является единственным владельцем touch на этой поверхности:
+legacy touch-drag и pinch камеры выключаются, mouse drag и wheel сохраняются.
+Canonical `BaseOptions.base.touchControls.mode` задаёт порядок ролей, а не
+физику проекта: в `FLIGHT` первый свободный pointer принадлежит движению, второй
+камере; в `CAMERA` порядок обратный. Pinch в dual-stick режиме не существует.
 
 Один раз за игровой кадр приложение вызывает `input.sample()`. Возвращаемый
 объект стабилен и не аллоцируется заново. `lookYawDelta`, `lookPitchDelta` и
@@ -81,27 +85,59 @@ exclusive XR сейчас не блокирует legacy Keyboard. `Hero` явл
   ширине visual viewport до `1100 px`. Последнее условие позволяет проверять
   телефон/iPad обычным resize браузера.
 - `ON` принудительно показывает HUD, `OFF` выключает и нейтрализует source.
-- `LEFT / RIGHT` задаёт сторону joystick; actions автоматически переходят на
-  противоположную сторону. Выбор сохраняется глобально в
-  `soulmine.touch-controls.handedness.v1`.
+- Action-кнопки постоянно видимы в верхней части HUD, пока TouchControls включён.
+  Недоступное действие остаётся на месте в disabled-состоянии, чтобы раскладка
+  не прыгала между Takeoff, Jump, Dive и Boost.
+- Правая закладка переключает `FLIGHT / CAMERA`, сохраняет выбор в canonical
+  BaseOptions и перед сменой нейтрализует активные pointer. Она не занимает
+  action-slot и не переключает игровые режимы камеры проекта.
+- В `FLIGHT` первый свободный pointer создаёт movement joystick точно под
+  пальцем, второй — camera joystick. В `CAMERA` первый создаёт camera joystick,
+  второй — movement joystick.
+- Camera joystick является rate-stick: нормализованное отклонение задаёт
+  угловую скорость камеры каждый кадр, а не drag/trackpad.
 - Доступны четыре стабильных action-slot:
   `PRIMARY / SECONDARY / TERTIARY / UTILITY`.
 - Project-adapter передаёт пользовательские подписи в формате
   `English primary (Русское напоминание)`. Общий компонент не переводит и не
   переименовывает действия сам.
 
-Каждый pointer закрепляется за одним владельцем: `joystick`, конкретной action
-кнопкой или `look`. Используются Pointer Events и `setPointerCapture`; отпускание
-одного пальца не сбрасывает остальные. Только два свободных look-pointer
-образуют pinch. Пальцы joystick и actions в camera pinch не участвуют.
+Каждый pointer закрепляется за одним владельцем: `movement`, `camera` или
+конкретной action-кнопкой. Используются Pointer Events и `setPointerCapture`;
+отпускание одного пальца не сбрасывает остальные и никогда не меняет роль
+оставшегося. Pointer по видимой action-кнопке имеет приоритет над camera-stick;
+disabled action тоже поглощает свой touch, но не отправляет команду. Третий и
+последующие свободные pointer пока игнорируются.
+
+Movement и camera rings заранее созданы в DOM, но показываются только на время
+собственного pointer. Actions и mode-закладка создаются один раз и живут всё
+время видимости TouchControls. Blur, pagehide, hidden document, смена режима,
+`OFF` и dispose обнуляют всех владельцев.
+
+## Общие размеры
+
+Единственный canonical config находится в `BaseOptions.base.touchControls`:
+
+- `mode` — роль первого касания: `FLIGHT` или `CAMERA`;
+- `joystickSize` — общий диаметр movement/camera joystick;
+- `actionButtonSize` — диаметр главной action-кнопки, остальные slots получают
+  пропорциональный размер.
+
+Редактор находится в `Base / Touch Controls (Сенсорное управление)`. Per-app
+`TouchControlsSettings` хранит ссылку на тот же config и событийно обновляет CSS
+variables; копии project/character config и per-frame polling запрещены.
 
 ## DOM и производительность
 
-- `GameHudRoot`, joystick и action-кнопки создаются один раз.
+- `GameHudRoot`, оба joystick, mode-закладка и action-кнопки создаются один раз.
 - Если внешний редактор перекрывает нижнюю часть игрового viewport,
   `GameHudRoot.trackRightObstacle()` читает его реальный DOM-rect через
   `ResizeObserver` и задаёт общий right inset. Per-frame измерения и списки
   device presets для этого запрещены.
+- Debug Map, Quick Controls, TwinPeek и другие панели регистрируют свои реальные
+  прямоугольники через `GameHudRoot.trackTouchObstacle()`. Первый touch внутри
+  blocking-области не создаёт joystick; постоянные actions и mode-закладка ищут
+  ближайшее свободное место и не исчезают после окончания touch-сессии.
 - Игровой цикл не вызывает render/innerHTML и не перестраивает DOM.
 - `setActionState()` меняет только отличающиеся class/ARIA/CSS values; progress
   квантуется до одного процента.
@@ -109,8 +145,8 @@ exclusive XR сейчас не блокирует legacy Keyboard. `Hero` явл
   `requestAnimationFrame` и не выполняет per-frame polling.
 - Несколько lease/subscriber общего `VisualViewportState` допустимы, но
   fixed/CSS viewport-root приложения остаётся один — `GameHudRoot`.
-- Root использует `pointer-events: none`; только реальные controls принимают
-  pointer input.
+- Root использует `pointer-events: none`; свободные касания принимает gameplay
+  `interactionTarget`, а реальные action-кнопки принимают собственные pointer.
 - Blur, pagehide, hidden document, `OFF` и `dispose()` обязаны освобождать
   pointer capture и обнулять held/axes.
 
@@ -119,9 +155,11 @@ exclusive XR сейчас не блокирует legacy Keyboard. `Hero` явл
 `GameHudRoot` регистрируется через `inputExclusionRegistry.register(root)` один
 раз; его дочерние role отдельно не регистрируются. Другие внешние HUD-root также
 регистрируются целиком. Tweakpane уже распознаётся через
-`BaseOptions.isGuiTarget`. Camera wheel, pinch, canvas-look и gameplay pointer
-перед захватом проверяют exclusion. Одного `stopPropagation()` недостаточно:
-capture-listener может выполниться раньше HUD.
+`BaseOptions.isGuiTarget`. Camera wheel, legacy pointer и gameplay pointer перед
+захватом проверяют exclusion. Для областей, которые визуально заняты, но имеют
+`pointer-events:none`, дополнительно используется `trackTouchObstacle()`.
+Одного `stopPropagation()` недостаточно: capture-listener может выполниться
+раньше HUD.
 
 ## Lifecycle
 
@@ -137,3 +175,21 @@ input.dispose();
 
 Каждый source, viewport acquisition, exclusion registration и HUD mount имеет
 идемпотентный release/dispose. Долгоживущие listeners после dispose запрещены.
+
+## Подключение новых игр и лабораторий
+
+- Интерактивный проект на `BaseApp` использует общие `AppInputRouter`,
+  `GameHudRoot`, `TouchControlsSettings` и `TouchControls`; копировать DOM,
+  pointer-router или CSS сенсорного управления в проект запрещено.
+- Project-adapter передаёт только список action-descriptor и обновляет их
+  `visible / enabled / active / progress`. Физическую доступность действия
+  вычисляет владелец персонажа или инструмента.
+- Если проекту не нужна камера или движение, соответствующую роль можно
+  выключить через публичный API, но базовые два режима и lifecycle остаются
+  общими.
+- Конкретная камера потребляет `lookYawDelta / lookPitchDelta`, а движение —
+  `moveX / moveZ`. TouchControls не знает focus, spring arm, коллизии, массу,
+  скорость или правила персонажа.
+- Временная блокировка gameplay, например захват `Development Camera`, выполняется
+  через `TouchControls.setInputEnabled(false)`: active pointer нейтрализуются,
+  source исключается из router, а выбранный `FLIGHT / CAMERA` не сбрасывается.

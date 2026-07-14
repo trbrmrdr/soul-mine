@@ -19,6 +19,10 @@ import { MorphMesh } from './Components/MorphMesh/MorphMesh';
 import { SkyBox } from './Components/SkyBox';
 import { CloudField } from './Components/CloudField/CloudField';
 import {
+	resolveCloudFieldVerticalBounds,
+	type CloudFieldVerticalBounds,
+} from './Components/CloudField/CloudFieldConfig';
+import {
 	CloudScreenPass,
 	type CloudScreenWindOverride,
 } from './Components/CloudField/CloudScreenPass';
@@ -70,8 +74,10 @@ export default class SunFlyApp extends BaseApp {
 	private _quickControls: SunFlyQuickControls | null = null;
 	private _gameHudRoot: GameHudRoot | null = null;
 	private _releaseHudTweakpaneObstacle: (() => void) | null = null;
+	private _releaseHudDebugMapObstacle: (() => void) | null = null;
 	private readonly _quickControlTargetDisposers: Array<() => void> = [];
 	private _windDebugMapDispose: (() => void) | null = null;
+	private readonly _windDebugSourceDisposers: Array<() => void> = [];
 	private readonly _cloudWorldWindState: WorldWindResolvedState = {
 		velocity: new Vector3(),
 		directionToDeg: 0,
@@ -80,6 +86,12 @@ export default class SunFlyApp extends BaseApp {
 	};
 	private readonly _cloudWindOffset = new Vector2();
 	private readonly _cloudWindSamplePosition = new Vector3();
+	private readonly _cloudVerticalBounds: CloudFieldVerticalBounds = {
+		bottom: 0,
+		top: 0,
+		center: 0,
+		halfHeight: 0,
+	};
 	private readonly _cloudWindOverride: CloudScreenWindOverride = {
 		speed: 0,
 		directionToDeg: 0,
@@ -164,6 +176,12 @@ export default class SunFlyApp extends BaseApp {
 		this.keyboard.initPos()
 		this.debugMapDock = new DebugMapDock();
 		this.debugMapDock.attach(canvas?.parentElement ?? div_root_proj);
+		if (this._gameHudRoot && this.debugMapDock.element) {
+			this._releaseHudDebugMapObstacle = this._gameHudRoot.trackTouchObstacle(
+				this.debugMapDock.element,
+				{ gap: 10, blocksInput: true },
+			);
+		}
 		// debugger
 		this.lights = new Lights(this.mainGroup, this.options);
 		// Функция, которая будет вызываться для включения полноэкранного режима
@@ -204,9 +222,10 @@ export default class SunFlyApp extends BaseApp {
 				this.mainGroup,
 				this.canvas,
 				this.perspectCamera,
-				this.inputRouter,
-				this._gameHudRoot,
-			));
+					this.inputRouter,
+					this._gameHudRoot,
+					this.touchControlsSettings,
+				));
 			this.heroSpirit && this.mainGroup.add(this.heroSpirit);
 			this.skyBox && this.mainGroup.add(this.skyBox);
 			this.cloudField && this.mainGroup.add(this.cloudField);
@@ -215,9 +234,11 @@ export default class SunFlyApp extends BaseApp {
 
 		} catch (ex) {
 			this.hero?.dispose?.();
-			this._releaseHudTweakpaneObstacle?.();
-			this._releaseHudTweakpaneObstacle = null;
-			this._gameHudRoot?.dispose();
+				this._releaseHudTweakpaneObstacle?.();
+				this._releaseHudTweakpaneObstacle = null;
+				this._releaseHudDebugMapObstacle?.();
+				this._releaseHudDebugMapObstacle = null;
+				this._gameHudRoot?.dispose();
 			this._gameHudRoot = null;
 			console.log(ex);
 			const errorText = String(ex);
@@ -230,6 +251,69 @@ export default class SunFlyApp extends BaseApp {
 		if (this.worldWind) {
 			this._windDebugMapDispose = this.debugMapDock.registerWorldOverlayProvider(
 				this.worldWind.debugMapProvider,
+			);
+			const worldWind = this.worldWind;
+			this._windDebugSourceDisposers.push(
+				worldWind.registerDirectionalDebugSource("surface", {
+					title: "Surface",
+					getLocal: () => {
+						const environment = this.morph_mesh!.config.environment;
+						return {
+							enabled: environment.enabled && environment.wind.enabled,
+							directionToDeg: environment.wind.direction,
+							speed: environment.wind.speed,
+						};
+					},
+					getSampleWorldY: (fieldX, fieldZ) => this.worldField!.origin.y
+						+ this.worldField!.sampleHeightField(fieldX, fieldZ)
+						+ 0.15,
+					availability: () => {
+						const morph = this.morph_mesh;
+						if (morph?.config.enable !== true) return { available: false, reason: "MorphMesh выключен" };
+						if (morph.config.environment.enabled !== true) return { available: false, reason: "Morph Environment выключен" };
+						return morph.config.environment.scatter.enabled === true
+							? { available: true }
+							: { available: false, reason: "Surface Objects выключены" };
+					},
+				}),
+				worldWind.registerDirectionalDebugSource("grass", {
+					title: "Grass",
+					getLocal: () => {
+						const grassWind = this.grass!.config.tree.wind;
+						const environment = this.morph_mesh!.config.environment;
+						const useSurface = environment.enabled
+							&& environment.wind.enabled
+							&& environment.wind.sync_grass;
+						return {
+							enabled: grassWind.enabled,
+							directionToDeg: useSurface ? environment.wind.direction : grassWind.local_direction_deg,
+							speed: useSurface ? environment.wind.speed : grassWind.local_speed,
+						};
+					},
+					getSampleWorldY: (fieldX, fieldZ) => this.worldField!.origin.y
+						+ this.worldField!.sampleHeightField(fieldX, fieldZ)
+						+ 0.15,
+					availability: () => {
+						const grass = this.grass;
+						if (!grass) return { available: false, reason: "Grass не создан" };
+						if (grass.config.tree.enabled === false) return { available: false, reason: "Grass выключен" };
+						return grass.config.tree.wind.enabled === true
+							? { available: true }
+							: { available: false, reason: "Grass Wind выключен" };
+					},
+				}),
+				worldWind.registerDirectionalDebugSource("cloud", {
+					title: "Cloud",
+					getLocal: () => ({
+						enabled: this.cloudField?.config.enabled === true,
+						directionToDeg: this.cloudField?.config.screen_wind_dir ?? 0,
+						speed: this.cloudField?.config.screen_wind ?? 0,
+					}),
+						getSampleWorldY: () => this._resolveCloudVerticalBounds().center,
+					availability: () => this.cloudField?.config.enabled === true
+						? { available: true }
+						: { available: false, reason: "CloudField выключен" },
+				}),
 			);
 		}
 		this._featureRegistry = new SunFlyFeatureRegistry({
@@ -489,9 +573,7 @@ export default class SunFlyApp extends BaseApp {
 		if (!worldWind || !cloudField) return null;
 		const anchor = this.hero?.posHero ?? this.worldField?.origin ?? this._cloudSunDirection;
 		const position = this._cloudWindSamplePosition.copy(anchor);
-		position.y = (this.worldField?.origin.y ?? 0)
-			+ cloudField.config.altitude
-			+ cloudField.config.height * 0.5;
+		position.y = this._resolveCloudVerticalBounds().center;
 		const resolved = worldWind.resolveDirectionalConsumer(
 			"cloud",
 			cloudField.config.screen_wind_dir,
@@ -513,6 +595,24 @@ export default class SunFlyApp extends BaseApp {
 		this._cloudWindOverride.speed = resolved.horizontalSpeed;
 		this._cloudWindOverride.directionToDeg = resolved.directionToDeg;
 		return this._cloudWindOverride;
+	}
+
+	private _resolveCloudVerticalBounds() {
+		const worldField = this.worldField;
+		const cloudField = this.cloudField;
+		if (!worldField || !cloudField) {
+			this._cloudVerticalBounds.bottom = 0;
+			this._cloudVerticalBounds.top = 0;
+			this._cloudVerticalBounds.center = 0;
+			this._cloudVerticalBounds.halfHeight = 0;
+			return this._cloudVerticalBounds;
+		}
+		return resolveCloudFieldVerticalBounds(
+			cloudField.config,
+			worldField.origin.y,
+			worldField.amplitude,
+			this._cloudVerticalBounds,
+		);
 	}
 
 	private _syncCloudScreenPass(camera: THREE.Camera, elapsed: number, disabled = false) {
@@ -648,13 +748,16 @@ export default class SunFlyApp extends BaseApp {
 		this.hero?.setExternalInput(null, "xr");
 		this._windDebugMapDispose?.();
 		this._windDebugMapDispose = null;
+		this._windDebugSourceDisposers.splice(0).forEach(dispose => dispose());
 		this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
 		this._xrBridge?.dispose();
 		this._xrBridge = null;
 		this.hero?.dispose?.();
-		this._releaseHudTweakpaneObstacle?.();
-		this._releaseHudTweakpaneObstacle = null;
-		this._gameHudRoot?.dispose();
+			this._releaseHudTweakpaneObstacle?.();
+			this._releaseHudTweakpaneObstacle = null;
+			this._releaseHudDebugMapObstacle?.();
+			this._releaseHudDebugMapObstacle = null;
+			this._gameHudRoot?.dispose();
 		this._gameHudRoot = null;
 		this.heroSpirit?.dispose?.();
 		this.morph_mesh?.dispose?.();
@@ -1183,19 +1286,19 @@ export default class SunFlyApp extends BaseApp {
 			this.morph_mesh.setCloudSunRuntime(cloudSun.direction, cloudSun.dayFactor);
 		}
 
-		this.morph_mesh?.draw(this.webGLRenderer, frameElapsed, this.hero, optimizationCamera)
-		// Visualization binds the height texture only after Morph has rebuilt and
-		// rebound the current chunk window, avoiding a one-frame surface mismatch.
-		this.worldWind?.update(
-			this.hero?.posHero ?? this.worldField?.origin ?? null,
-			optimizationCamera,
-			frameDelta,
-			this.worldField && this.cloudField
-				? this.worldField.origin.y
-					+ this.cloudField.config.altitude
-					+ this.cloudField.config.height * 0.5
-				: undefined,
-		);
+			this.morph_mesh?.draw(this.webGLRenderer, frameElapsed, this.hero, optimizationCamera)
+			// Visualization binds the height texture only after Morph has rebuilt and
+			// rebound the current chunk window, avoiding a one-frame surface mismatch.
+			const cloudVerticalBounds = this.worldField && this.cloudField
+				? this._resolveCloudVerticalBounds()
+				: null;
+			this.worldWind?.update(
+				this.hero?.posHero ?? this.worldField?.origin ?? null,
+				optimizationCamera,
+				frameDelta,
+				cloudVerticalBounds?.center,
+				cloudVerticalBounds?.halfHeight,
+			);
 		if (this.worldField && this.morph_mesh) {
 			this.debugMapDock.update(
 				frameDelta,

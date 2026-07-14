@@ -142,19 +142,27 @@ pool. Grid topology кешируется; World Scroll и anchor двигают 
   `visualization.mode = vectors/both` мигрируется в этот флаг и больше не является
   пользовательским selector-ом.
 - Scene Vectors имеют собственные `scene_grid_xz`, `scene_grid_y`,
-  `scene_window_chunks` и диапазон высоты. Две 2D-карты используют отдельный
+  `scene_window_chunks` и диапазон высоты. 2D-карты используют отдельный
   `map_grid_xz`; увеличение вертикальных слоёв сцены не увеличивает цену карты.
 - Источники `base`, `volume`, `resolved`, `difference` используют общие цвета из
   `WorldWindGuiMeta`; renderer и легенда не дублируют HEX-значения.
 - Срезы `Ground`, `Hero`, `Cloud`, `Custom` показывают реальные высоты sampling-а.
-- Provider `world-wind` публикует два независимых CPU-канала существующему
-  `DebugMapDock`: `Wind Density` и `Wind Vectors`. Dock решает, показать их отдельными
+- Provider `world-wind` публикует независимые CPU-каналы существующему
+  `DebugMapDock`: `Wind Density`, `Wind Vectors` и resolved consumer maps
+  `Surface / Grass / Cloud / Trees`. Dock решает, показать их отдельными
   tabs/panels или наложить в Overlay; provider не создаёт DOM, canvas, WebGL context,
   render target или GPU readback.
 - `debug.map_density_enabled` и `debug.map_vectors_enabled` — самостоятельные локальные
   `D`-флаги владельца. Они не зависят от `debug.enabled` сценовых векторов. Общий
   Tweakpane helper автоматически агрегирует их на родительских Folder без третьего
   config-флага.
+- `map_surface_enabled / map_grass_enabled / map_cloud_enabled / map_trees_enabled`
+  вызывают тот же `resolveDirectionalConsumer`, который использует production owner,
+  и получают local direction/speed через зарегистрированный source callback. Debug
+  source не пишет resolved-значение обратно в owner config и не запускает отдельное
+  поле ветра. Surface/Grass сэмплируются у земли, Cloud — на рабочей высоте облачного
+  слоя. Если production consumer ещё не подключён, как сейчас у Trees, provider
+  возвращает unavailable reason и не рисует фиктивные данные.
 - Легенда Scene Vectors показывает только цвета фактически выбранного source. Цвет
   Wind Vectors Map тоже вычисляется из текущего source, а Wind Density всегда использует
   собственный density-token.
@@ -206,10 +214,9 @@ pool. Grid topology кешируется; World Scroll и anchor двигают 
 - `consumer.mode = Off` выключает только конкретную ветку и не меняет другие consumers.
 - `visualization.enabled = false` убирает particle draw call и не обновляет его
   layout/uniforms. `visualization.mode` остаётся только ключом миграции старых save;
-  в schema v3 нормализуется в `particles`.
+  в schema v4 нормализуется в `particles`.
 - `debug.enabled = false` исключает сценовый CPU grid; выключенные
-  `map_density_enabled` / `map_vectors_enabled` независимо исключают sampling своих
-  карт.
+  все выключенные `map_*_enabled` независимо исключают sampling своих карт.
 - Выключенный runtime не должен создавать массивы, пересобирать geometry, обходить
   чанки или выполнять noise sampling; допустима только постоянная дешёвая проверка
   lifecycle. `chunk_debug_enabled` может отдельно оставить только planned сетку без

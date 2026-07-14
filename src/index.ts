@@ -10,6 +10,11 @@ import {
     getProjectDefinition,
     loadProjectApp,
 } from "./projects/ProjectRegistry";
+import {
+    applySoulmineLoaderConfigToDocument,
+    createSoulmineLoaderConfig,
+    type SoulmineLoaderConfig,
+} from "./base/loader/SoulmineLoaderConfig";
 
 //@ts-ignore
 window.THREE = THREE;
@@ -22,11 +27,18 @@ const div_root_proj = document.querySelector(".projects") as HTMLElement;
 const div_root_btns = document.querySelector(".buttons-proj") as HTMLElement;
 const appKeys = PROJECT_DEFINITIONS.map((definition) => definition.name);
 
-const TRANSITION_HIDE_MS = 420;
 let transitionCanvas: HTMLCanvasElement | null = null;
 let transitionHideTm: number | null = null;
 let switchingProject = false;
 let switchToken = 0;
+let activeLoaderConfig = createSoulmineLoaderConfig();
+let activeLoaderPresentation = applySoulmineLoaderConfigToDocument(activeLoaderConfig);
+
+function applyProjectLoaderConfig(application: BaseApp | null | undefined) {
+    const projectConfig = application?.options?.base?.loader as Partial<SoulmineLoaderConfig> | undefined;
+    activeLoaderConfig = createSoulmineLoaderConfig(projectConfig ?? activeLoaderConfig);
+    activeLoaderPresentation = applySoulmineLoaderConfigToDocument(activeLoaderConfig);
+}
 
 function getTransitionCanvas() {
     if (transitionCanvas) return transitionCanvas;
@@ -65,6 +77,7 @@ function showCanvasTransition(sourceCanvas: HTMLCanvasElement | null) {
 
         overlay.classList.remove('fade-out');
         overlay.classList.add('show');
+        overlay.dataset.effect = resolveProjectTransitionEffect();
     } catch (ex) {
         console.log(ex);
     }
@@ -79,13 +92,24 @@ function hideCanvasTransition() {
     }
 
     overlay.classList.add('fade-out');
+    const hideDurationMs = activeLoaderPresentation.fadeDurationMs;
     transitionHideTm = window.setTimeout(() => {
         const ctx = overlay.getContext('2d');
         ctx?.clearRect(0, 0, overlay.width, overlay.height);
         overlay.classList.remove('show');
         overlay.classList.remove('fade-out');
         transitionHideTm = null;
-    }, TRANSITION_HIDE_MS);
+    }, hideDurationMs);
+}
+
+function resolveProjectTransitionEffect() {
+    const requested = activeLoaderPresentation.transitionMode;
+    const windConfig = activeLoaderConfig.transition.windDissolve;
+    const adapter = (window as any).SoulmineProjectTransitionEffects?.windDissolve;
+    if (requested === "wind-dissolve" && windConfig.enabled && typeof adapter === "function") {
+        return "wind-dissolve";
+    }
+    return "fade";
 }
 
 function applyAppTheme(application: BaseApp | null | undefined) {
@@ -244,11 +268,13 @@ class BtnProj {
                         meta: "Запуск render loop",
                         progress: 1,
                     });
+                    setProjectLoaderPhase("background");
                     hideProjectLoader(180);
                     hideCanvasTransition();
                 }
             });
 
+            applyProjectLoaderConfig(this.application);
             applyAppTheme(this.application);
             name_ruun_proj = S.Set("name_ruun_proj", this.name);
             this.div_btn?.classList.add("sel");
@@ -265,6 +291,7 @@ class BtnProj {
                         meta: "Loader callback не используется этим проектом",
                         progress: 1,
                     });
+                    setProjectLoaderPhase("background");
                     hideProjectLoader(220);
                     hideCanvasTransition();
                     return;
@@ -322,7 +349,6 @@ type ProjectLoaderView = {
 let projectLoaderHideTimer: number | null = null;
 let projectLoaderShowTimer: number | null = null;
 let projectLoaderShownAt = 0;
-const PROJECT_LOADER_MIN_VISIBLE_MS = 650;
 const PROJECT_LOADER_SHOW_DELAY_MS = 180;
 
 function getProjectLoaderElements() {
@@ -350,6 +376,11 @@ function updateProjectLoader(view: ProjectLoaderView) {
     }
 }
 
+function setProjectLoaderPhase(phase: "critical" | "background") {
+    const root = getProjectLoaderElements().root;
+    if (root) root.dataset.phase = phase;
+}
+
 function revealProjectLoader() {
     const elements = getProjectLoaderElements();
     if (!elements.root) return;
@@ -372,6 +403,7 @@ function showProjectLoader(view: ProjectLoaderView) {
     }
     elements.root.classList.remove("hide", "loader-error");
     elements.root.classList.remove("loader-complete");
+    setProjectLoaderPhase("critical");
     if (elements.retry) elements.retry.onclick = null;
     updateProjectLoader(view);
     if (elements.root.classList.contains("show") || projectLoaderShowTimer != null) return;
@@ -394,7 +426,7 @@ function hideProjectLoader(delay = 0) {
     }
     if (projectLoaderShownAt <= 0) return;
     const visibleFor = Math.max(0, Date.now() - projectLoaderShownAt);
-    const minimumDelay = Math.max(0, PROJECT_LOADER_MIN_VISIBLE_MS - visibleFor);
+    const minimumDelay = Math.max(0, activeLoaderPresentation.criticalMinimumVisibleMs - visibleFor);
     projectLoaderHideTimer = window.setTimeout(() => {
         const elements = getProjectLoaderElements();
         if (!elements.root || elements.root.classList.contains("loader-error")) return;

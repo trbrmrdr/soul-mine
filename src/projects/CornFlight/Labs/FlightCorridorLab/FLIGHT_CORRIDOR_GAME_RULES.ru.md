@@ -145,11 +145,19 @@ Classic и Planetary остаются референсами для сравне
 
 - `X` включает или выключает drag-управление мышью; состояние сохраняется в
   config и видно в `Three Flight Modes`.
-- Touch всегда доступен и использует тот же нормализованный локальный вектор.
+- `FlightCorridorLabInput` регистрирует keyboard/mouse как desktop-source общего
+  `AppInputRouter`; собственного touch pointer-router у Corridor нет.
+- Touch всегда доступен через общий `TouchControls` и использует тот же
+  нормализованный локальный вектор. В `FLIGHT` первый pointer управляет полётом,
+  в `CAMERA` — обзором; второй pointer получает оставшуюся роль.
+- Общие touch-actions переводятся проектным adapter в quick route и aim/commit,
+  а их доступность определяется текущим corridor state.
 - Tweakpane, help, кнопки и form controls не могут захватить gameplay pointer.
 - Keyboard, mouse и touch не складываются: последняя реально активная analog
   source владеет вектором до отпускания и короткого release grace.
 - Blur, потеря visibility и захват Development Camera очищают held/edge input.
+- `CornFlightApp` вызывает `inputRouter.sample()` ровно один раз до gameplay
+  update; extension получает уже готовый стабильный snapshot.
 
 ### 4.3 `Q` aim
 
@@ -157,7 +165,7 @@ Classic и Planetary остаются референсами для сравне
 - удержание меняет candidate только при изменении input/boost выше epsilon;
 - `keyup Q` подтверждает candidate;
 - `Enter` остаётся лабораторной командой явного commit;
-- double touch выполняет тот же короткий aim/commit через общий controller.
+- primary action общего Touch Controls выполняет короткий aim/commit.
 
 Preview использует заранее выделенную `BufferGeometry`: меняются позиции
 существующего массива и `drawRange`, а geometry/material не пересоздаются.
@@ -249,6 +257,11 @@ bounding sphere героя и двух планет, сохраняет ближ
 
 Development Camera остаётся общей системой `BaseApp`. Она получает актуальные
 anchor/up героя и блокирует gameplay input только на время собственного захвата.
+
+Ручной touch-look применяется отдельным post-rig после выбранной Surface,
+Tunnel, Open Space, Aim или Capture pose. Перед следующим обновлением проектной
+камеры post-rig восстанавливает базовые position/up, поэтому пользовательский
+orbit не меняет camera damping, переходы и visibility planner.
 
 ## 7. Визуальные владельцы опытов
 

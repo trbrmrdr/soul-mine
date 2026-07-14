@@ -18,10 +18,34 @@ export type GameHudRightObstacleOptions = {
     gap?: number;
 };
 
+export type GameHudTouchObstacleOptions = {
+    /** Дополнительный зазор для размещения touch-кнопок. */
+    gap?: number;
+    /** Запрещает начинать gameplay joystick внутри прямоугольника. */
+    blocksInput?: boolean;
+};
+
+export type GameHudTouchObstacleRect = {
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    width: number;
+    height: number;
+    blocksInput: boolean;
+};
+
 type GameHudRightObstacle = {
     element: HTMLElement;
     options: Required<GameHudRightObstacleOptions>;
     resizeObserver: ResizeObserver | null;
+    releaseTouchObstacle: () => void;
+};
+
+type GameHudTouchObstacle = {
+    element: HTMLElement;
+    gap: number;
+    blocksInput: boolean;
 };
 
 let nextHudId = 1;
@@ -35,6 +59,7 @@ export class GameHudRoot {
     readonly element: HTMLDivElement;
     private readonly _roles = new Map<string, HTMLDivElement>();
     private readonly _rightObstacles = new Set<GameHudRightObstacle>();
+    private readonly _touchObstacles = new Set<GameHudTouchObstacle>();
     private readonly _releaseViewport: () => void;
     private readonly _releaseExclusion: () => void;
     private _viewportSnapshot: Readonly<VisualViewportSnapshot> = visualViewportState.snapshot;
@@ -114,7 +139,12 @@ export class GameHudRoot {
                 gap: Math.max(0, Number(options.gap) || 0),
             },
             resizeObserver: null,
+            releaseTouchObstacle: () => undefined,
         };
+        entry.releaseTouchObstacle = this.trackTouchObstacle(element, {
+            gap: entry.options.gap,
+            blocksInput: true,
+        });
 
         const schedule = () => this._scheduleObstacleSync();
         if (typeof ResizeObserver !== "undefined") {
@@ -129,9 +159,61 @@ export class GameHudRoot {
             if (released) return;
             released = true;
             entry.resizeObserver?.disconnect();
+            entry.releaseTouchObstacle();
             this._rightObstacles.delete(entry);
             this._scheduleObstacleSync();
         };
+    }
+
+    /**
+     * Регистрирует реальную DOM-область, которую плавающий touch HUD не должен
+     * перекрывать. Геометрия читается только по событию раскладки/касания.
+     */
+    trackTouchObstacle(element: HTMLElement, options: GameHudTouchObstacleOptions = {}) {
+        if (this._disposed) throw new Error("GameHudRoot is disposed");
+        const entry: GameHudTouchObstacle = {
+            element,
+            gap: Math.max(0, Number(options.gap) || 0),
+            blocksInput: options.blocksInput !== false,
+        };
+        this._touchObstacles.add(entry);
+
+        let released = false;
+        return () => {
+            if (released) return;
+            released = true;
+            this._touchObstacles.delete(entry);
+        };
+    }
+
+    getTouchObstacleRects(): readonly GameHudTouchObstacleRect[] {
+        const rects: GameHudTouchObstacleRect[] = [];
+        this._touchObstacles.forEach((entry) => {
+            if (!entry.element.isConnected) return;
+            const style = window.getComputedStyle(entry.element);
+            if (style.display === "none" || style.visibility === "hidden") return;
+            const rect = entry.element.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) return;
+            const gap = entry.gap;
+            rects.push({
+                left: rect.left - gap,
+                top: rect.top - gap,
+                right: rect.right + gap,
+                bottom: rect.bottom + gap,
+                width: rect.width + gap * 2,
+                height: rect.height + gap * 2,
+                blocksInput: entry.blocksInput,
+            });
+        });
+        return rects;
+    }
+
+    isTouchInputBlocked(clientX: number, clientY: number) {
+        return this.getTouchObstacleRects().some((rect) => rect.blocksInput
+            && clientX >= rect.left
+            && clientX <= rect.right
+            && clientY >= rect.top
+            && clientY <= rect.bottom);
     }
 
     private _getRoleClass(role: string) {
@@ -183,8 +265,10 @@ export class GameHudRoot {
         }
         this._rightObstacles.forEach((entry) => {
             entry.resizeObserver?.disconnect();
+            entry.releaseTouchObstacle();
         });
         this._rightObstacles.clear();
+        this._touchObstacles.clear();
         this._releaseViewport();
         this._releaseExclusion();
         this._roles.clear();

@@ -107,7 +107,9 @@ Touch-команды Bird:
 - `Dive` является удерживаемой вертикальной командой вниз и не подменяет горизонтальный brake;
 - `Boost` отправляет отдельный edge и запускается только когда owner движения сообщает готовность;
 - подпись, `enabled`, active-state и progress каждой кнопки берутся из `HeroMotionHudState`; touch-слой не повторяет jump-window, cooldown или boost-ready формулы;
-- joystick задаёт только горизонтальные `moveX/moveZ`. Его наличие включает тот же move-gate, что и клавиатурное движение, но Jump/Dive сами по себе не притворяются `Shift`.
+- в общем режиме `FLIGHT` первый свободный touch создаёт movement joystick и задаёт только горизонтальные `moveX/moveZ`, второй создаёт camera rate-stick; в режиме `CAMERA` порядок ролей обратный;
+- touch по постоянной action-кнопке остаётся action и не создаёт movement/camera joystick; недоступная кнопка поглощает pointer, но не отправляет команду;
+- actions постоянно видимы сверху, пока touch HUD включён. Правая mode-закладка меняет только порядок `FLIGHT / CAMERA`, а не `Level / 3D / Free`, и при переключении нейтрализует активные pointer.
 
 ## 1.4 Runtime HUD для игровых переключателей
 
@@ -116,9 +118,11 @@ Tweakpane остаётся редактором параметров, но ча�
 Правило:
 - у приложения один `AppInputRouter` и один `GameHudRoot`; Touch/XR являются зарегистрированными source router, legacy Keyboard SunFly пока читается напрямую, а Quick Controls, Motion HUD и Touch Controls монтируются ролями в общий HUD-root;
 - touch-интерфейс является переиспользуемым объектом `src/base/input/TouchControls`, а SunFly adapter только связывает generic actions с `HeroMotion`;
-- AUTO-режим включается для touch/coarse-pointer и при телефонном/iPad resize браузера; расположение учитывает `visualViewport` и safe area, сторона joystick переключается `Left/Right` и сохраняется глобально;
-- каждый pointer принадлежит ровно одному владельцу: joystick, action или camera-look. HUD pointer не должен одновременно вращать или масштабировать камеру;
-- HUD-переключатель меняет тот же config, что и Tweakpane, и сохраняет его через обычный project options path;
+- AUTO-режим включается для touch/coarse-pointer и при телефонном/iPad resize браузера; расположение учитывает `visualViewport`, safe area и зарегистрированные HUD obstacles;
+- каждый pointer принадлежит ровно одному владельцу: movement joystick, camera joystick или action. Роль не меняется до release; HUD pointer не должен одновременно вращать или масштабировать камеру;
+- в dual-stick режиме `BaseHero` не владеет touch-drag, а `HeroCameraSpringArm` не владеет touch-pinch; mouse drag и wheel остаются активны;
+- размеры обоих joystick и action-кнопок берутся из canonical `Base / Touch Controls (Сенсорное управление)`, а не из Hero/SunFly-копии;
+- touch mode-закладка меняет canonical `BaseOptions.base.touchControls.mode`, а Tweakpane и HUD сохраняют его через обычный project options path;
 - у переключателя должна быть видимая кнопка на сайте и hotkey, указанный прямо на кнопке;
 - hotkey не должен срабатывать, когда пользователь печатает в input/textarea/select/contenteditable;
 - HUD-индикаторы только читают runtime-state и не дублируют физическую логику;

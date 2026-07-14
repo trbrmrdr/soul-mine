@@ -1,0 +1,23 @@
+.soulmine-dev-reload-gate[data-reload-mode="locked"] > .tp-fldv_b,
+.soulmine-dev-reload-gate[data-reload-mode="locked"] > .tp-fldv_i {
+  --cnt-bg: rgba(176, 36, 44, 0.78);
+  --cnt-bg-h: rgba(202, 45, 54, 0.9);
+  --cnt-bg-f: rgba(202, 45, 54, 0.9);
+  --cnt-bg-a: rgba(139, 25, 32, 0.95);
+  --cnt-fg: rgba(255, 255, 255, 0.96);
+}
+
+.soulmine-dev-reload-mode[data-reload-mode="locked"] .tp-btnv_b {
+  background: rgba(190, 39, 47, 0.9);
+  color: #fff;
+}
+
+.soulmine-dev-reload-now[data-build-state="pending"] .tp-btnv_b {
+  background: rgba(207, 133, 34, 0.92);
+  color: #16100a;
+}
+
+.soulmine-dev-reload-now[data-build-state="error"] .tp-btnv_b {
+  background: rgba(143, 31, 38, 0.72);
+  color: rgba(255, 255, 255, 0.92);
+}

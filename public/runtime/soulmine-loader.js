@@ -1,6 +1,15 @@
 (function installSoulmineLoader(global) {
     "use strict";
 
+    var releasePolicy = Object.freeze(/* SOULMINE_RELEASE_POLICY_START */ {
+        "schemaVersion": 1,
+        "releaseId": "bootstrap",
+        "generatedAt": null,
+        "assetCacheRevision": "v1",
+        "settingsRevision": "v1"
+    } /* SOULMINE_RELEASE_POLICY_END */);
+    global.__SOULMINE_RELEASE__ = releasePolicy;
+
     if (global.SoulmineLoader) return;
 
     var state = {
@@ -20,6 +29,7 @@
         compactTimer: 0,
         hideTimer: 0,
         cacheStatus: "проверка",
+        assetCachePolicy: null,
     };
 
     var layer = document.createElement("div");
@@ -411,6 +421,52 @@
         return ["localhost", "127.0.0.1", "::1"].indexOf(global.location.hostname) >= 0;
     }
 
+    function clearSoulmineAssetCaches() {
+        if (!("caches" in global)) return Promise.resolve(0);
+        return global.caches.keys().then(function removeSoulmineCaches(keys) {
+            var matching = keys.filter(function isSoulmineCache(key) {
+                return key.indexOf("soulmine-assets-") === 0;
+            });
+            return Promise.all(matching.map(function removeCache(key) {
+                return global.caches.delete(key);
+            })).then(function removed(results) {
+                return results.filter(Boolean).length;
+            });
+        });
+    }
+
+    function readAppliedAssetRevision() {
+        try {
+            return global.localStorage.getItem("soulmine.release.assetCacheRevision");
+        } catch (_error) {
+            return null;
+        }
+    }
+
+    function rememberAppliedAssetRevision() {
+        try {
+            global.localStorage.setItem(
+                "soulmine.release.assetCacheRevision",
+                releasePolicy.assetCacheRevision,
+            );
+        } catch (_error) {
+            // Service Worker всё равно удалит старые namespace при активации.
+        }
+    }
+
+    function applyAssetCachePolicy() {
+        if (readAppliedAssetRevision() === releasePolicy.assetCacheRevision) {
+            return Promise.resolve(0);
+        }
+        return clearSoulmineAssetCaches().then(function assetCachesCleared(count) {
+            rememberAppliedAssetRevision();
+            if (count > 0) {
+                console.info("[Soulmine Loader] Удалены старые кэши ассетов:", count);
+            }
+            return count;
+        });
+    }
+
     function registerAssetCache() {
         if (!canRegisterServiceWorker()) {
             state.cacheStatus = "http-cache";
@@ -419,10 +475,19 @@
         }
 
         state.cacheStatus = "регистрация";
-        navigator.serviceWorker.register("/soulmine-sw.js", { scope: "/" }).then(
-            function registered() {
+        state.assetCachePolicy = applyAssetCachePolicy();
+        state.assetCachePolicy.then(function registerCurrentWorker() {
+            return navigator.serviceWorker.register("/soulmine-sw.js", {
+                scope: "/",
+                updateViaCache: "none",
+            });
+        }).then(
+            function registered(registration) {
                 state.cacheStatus = "service-worker";
                 console.info("[Soulmine Loader] Кэш ассетов Service Worker подключён.");
+                registration.update().catch(function updateFailed(error) {
+                    console.warn("[Soulmine Loader] Не удалось проверить новую политику кэша ассетов.", error);
+                });
             },
             function registrationFailed(error) {
                 state.cacheStatus = "ошибка";
@@ -473,17 +538,7 @@
             countNode.textContent = "!";
         },
         clearAssetCache: function clearAssetCache() {
-            if (!("caches" in global)) return Promise.resolve(0);
-            return global.caches.keys().then(function removeSoulmineCaches(keys) {
-                var matching = keys.filter(function isSoulmineCache(key) {
-                    return key.indexOf("soulmine-assets-") === 0;
-                });
-                return Promise.all(matching.map(function removeCache(key) {
-                    return global.caches.delete(key);
-                })).then(function removed(results) {
-                    return results.filter(Boolean).length;
-                });
-            });
+            return clearSoulmineAssetCaches();
         },
         getStatus: function getStatus() {
             return {
@@ -494,6 +549,7 @@
                 cacheHits: state.cacheHits,
                 cacheStatus: state.cacheStatus,
                 initialReady: state.initialReady,
+                release: releasePolicy,
             };
         },
     };

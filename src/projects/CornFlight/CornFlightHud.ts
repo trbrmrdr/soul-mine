@@ -86,7 +86,7 @@ export class CornFlightHud {
             </div>
             <div class="corn-flight-help">
                 <span data-cf-help-primary>${isClassic ? "GRAB THE BLUE RINGS" : "МЫШЬ · TOUCH · WASD / СТРЕЛКИ — УПРАВЛЕНИЕ"}</span>
-                <b data-cf-help-secondary>${isClassic ? "AVOID THE RED ONES" : "SPACE / ДВОЙНОЙ ТАП — ПЕРЕЛЁТ · Z — ORBIT"}</b>
+                <b data-cf-help-secondary>${isClassic ? "AVOID THE RED ONES" : "SPACE / КНОПКА — ПЕРЕЛЁТ · Z — ORBIT"}</b>
             </div>
             <div class="corn-flight-touch-controls">
                 <button type="button" class="corn-flight-action" data-cf-orbit>ORBIT · Z</button>
@@ -172,7 +172,7 @@ export class CornFlightHud {
                 : "МЫШЬ · TOUCH · WASD / СТРЕЛКИ — УПРАВЛЕНИЕ";
             this._helpSecondary.textContent = chase
                 ? "Q — ТРАЕКТОРИЯ · Q + ДВОЙНОЙ SPACE — ПРЫЖОК"
-                : "SPACE / ДВОЙНОЙ ТАП — ПЕРЕЛЁТ · Z — ORBIT";
+                : "SPACE / КНОПКА — ПЕРЕЛЁТ · Z — ORBIT";
             this._jump.textContent = chase ? "ПРЫЖОК · ×2 SPACE" : "ПЕРЕЛЁТ · SPACE";
             this._orbit.textContent = chase ? "ТРАЕКТОРИЯ · Q" : "ORBIT · Z";
             this._orbit.classList.toggle("active", chase ? navigation.trajectoryPreview : navigation.orbitMode);

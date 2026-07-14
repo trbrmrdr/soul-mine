@@ -130,6 +130,8 @@ export type WorldVisualLabConfig = {
         density_scale_ch: number;
         density_coverage: number;
         density_softness: number;
+        /** 2D retained-record map; independent from the 3D chunk trace. */
+        lod_map_debug: boolean;
         lod_debug: boolean;
         lod_debug_height_offset: number;
         density_debug: boolean;
@@ -268,6 +270,7 @@ export function createWorldVisualLabConfig(): WorldVisualLabConfig {
             density_scale_ch: 4,
             density_coverage: 0.58,
             density_softness: 0.18,
+            lod_map_debug: false,
             lod_debug: false,
             lod_debug_height_offset: 0,
             density_debug: false,
@@ -447,6 +450,7 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
             density_scale_ch: clampNumber(trees.density_scale_ch, defaults.trees.density_scale_ch, 0.25, 64),
             density_coverage: clampNumber(trees.density_coverage, defaults.trees.density_coverage, 0, 1),
             density_softness: clampNumber(trees.density_softness, defaults.trees.density_softness, 0.001, 0.5),
+            lod_map_debug: trees.lod_map_debug === true,
             lod_debug: trees.lod_debug === true,
             lod_debug_height_offset: clampNumber(
                 trees.lod_debug_height_offset,

@@ -127,13 +127,22 @@ runtime anchor к текущему input, поэтому повторное вк
 
 ## Touch, iPad и viewport
 
-- Mouse/touch orbit использует Pointer Events и хранит конкретный `pointerId`;
-  отпускание второго пальца не завершает первый drag.
-- Pinch Spring Arm считает расстояние только между двумя screen-pointer. Pointer,
-  захваченный joystick, action-кнопкой, Quick Controls или TwinPeek, в pinch не
-  участвует.
-- Проверка HUD выполняется через общий `InputExclusionRegistry`, потому что
-  одного `stopPropagation()` недостаточно для capture-listener камеры.
+- Mouse orbit использует Pointer Events и хранит конкретный `pointerId`.
+- Когда контекстный `TouchControls` активен, он является единственным владельцем
+  gameplay-touch. Общий режим `FLIGHT / CAMERA` определяет, получает ли первый
+  свободный pointer движение или камеру; второй получает оставшуюся роль.
+  `BaseHero` touch-drag и Spring Arm touch-pinch в этом режиме выключены; mouse
+  drag и wheel продолжают работать.
+- Camera joystick является rate-stick: отклонение от точки собственного касания
+  непрерывно преобразуется в `yaw/pitch × delta` до `AppInputRouter.sample()`.
+  Начало одной сессии один раз синхронизирует orbit anchor, а отпускание сохраняет
+  результат один раз, поэтому input smoothing не пересинхронизируется каждый кадр.
+- Action-pointer никогда не становится camera-pointer. Disabled action тоже
+  поглощает touch и не пропускает его к canvas.
+- Проверка интерактивного HUD выполняется через общий `InputExclusionRegistry`, а
+  геометрия Debug Map/Quick/TwinPeek — через `GameHudRoot` touch-obstacles: одного
+  `stopPropagation()` недостаточно для capture-listener и карты с
+  `pointer-events:none`.
 - Координаты input нормализуются через фактический `canvas.getBoundingClientRect()`,
   а не через `window.innerWidth/innerHeight`.
 - `BaseApp` обновляет renderer по canvas/ResizeObserver и общему
@@ -141,8 +150,8 @@ runtime anchor к текущему input, поэтому повторное вк
   получает offset/size iOS `visualViewport` и safe-area.
 - Камера работает до загрузки модели и не должна зависеть от `model.visible`,
   состояния loader или наличия частиц героя.
-- SunFly намеренно не передаёт `lookTarget` в общий `TouchControls`: иначе его
-  generic look/pinch стал бы вторым владельцем рядом с `BaseHero/HeroCamera`.
+- SunFly передаёт canvas как `interactionTarget`; старый generic `lookTarget` и
+  pinch-контракт удалены, чтобы второго владельца touch-камеры не существовало.
 
 ## Camera Lab
 

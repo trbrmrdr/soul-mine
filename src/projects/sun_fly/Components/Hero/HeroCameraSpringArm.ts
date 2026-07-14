@@ -63,6 +63,7 @@ export class HeroCameraSpringArm {
     private _pinchZoomStartDistance = 0;
     private _pinchZoomStartRadius = 0;
     private readonly _pinchPointers = new Map<number, Vector2>();
+    private _touchPinchEnabled = true;
     private _hasOrbitAnchor = false;
     private _isWheelBound = false;
 
@@ -313,6 +314,13 @@ export class HeroCameraSpringArm {
         document.addEventListener("visibilitychange", this._onInputVisibilityChange);
     }
 
+    setTouchPinchEnabled(enabled: boolean) {
+        const next = enabled === true;
+        if (this._touchPinchEnabled === next) return;
+        this._touchPinchEnabled = next;
+        if (!next) this._resetPinchInput();
+    }
+
     unbindInput() {
         if (!this._isWheelBound) return;
         this._isWheelBound = false;
@@ -350,6 +358,7 @@ export class HeroCameraSpringArm {
     };
 
     private readonly _onPointerDownCamera = (event: PointerEvent) => {
+        if (!this._touchPinchEnabled) return;
         if (!this._host.canUseInput()) return;
         if (event.pointerType !== "touch") return;
         if (options.isGuiTarget(event.target)) return;
@@ -365,6 +374,7 @@ export class HeroCameraSpringArm {
     };
 
     private readonly _onPointerMoveCamera = (event: PointerEvent) => {
+        if (!this._touchPinchEnabled) return;
         if (!this._host.canUseInput()) return;
         const point = this._pinchPointers.get(event.pointerId);
         if (!point) return;

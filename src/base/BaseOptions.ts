@@ -13,6 +13,10 @@ import {
 } from "./tweakpane/TweakpaneTools";
 import ProjectSettingsManager, { type ProjectSettingsHost } from "./settings/ProjectSettingsManager";
 import inputExclusionRegistry from "./input/InputExclusionRegistry";
+import {
+    normalizeTouchControlsConfig,
+    TOUCH_CONTROLS_CONFIG_DEFAULTS,
+} from "./input/TouchControlsConfig";
 
 import "./tweakpane/TweakpaneTheme.scss";
 
@@ -104,6 +108,8 @@ export default class BaseOptions {
             pauseWhenHidden: true,
             pauseWhenBlurred: true,
         },
+
+        touchControls: { ...TOUCH_CONTROLS_CONFIG_DEFAULTS },
 
         objectColor: '#93deea',
         backColor: '#928282',
@@ -296,6 +302,8 @@ export default class BaseOptions {
         }
         base.renderLifecycle.pauseWhenHidden = base.renderLifecycle.pauseWhenHidden !== false;
         base.renderLifecycle.pauseWhenBlurred = base.renderLifecycle.pauseWhenBlurred !== false;
+
+        base.touchControls = normalizeTouchControlsConfig(base.touchControls);
     }
 
     static getDefaultMaxPixelRatio() {

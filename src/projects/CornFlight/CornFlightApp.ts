@@ -47,10 +47,15 @@ import {
     createCornFlightPlanetDefinition,
 } from "./Objects/Planet";
 import { CornFlightInputController } from "./Gameplay/CornFlightInputController";
+import CornFlightTouchControls, {
+    type CornFlightTouchCorridorState,
+} from "./Gameplay/CornFlightTouchControls";
+import type { AppInputSnapshot } from "../../base/input/AppInputRouter";
 import { CornFlightTransferController } from "./Gameplay/CornFlightTransferController";
 import { CornFlightTransferCameraDirector, type CornFlightCameraPose } from "./Transfer/CornFlightTransferCameraDirector";
 import { CornFlightChaseController } from "./Gameplay/CornFlightChaseController";
 import { CornFlightChaseCameraRig } from "./Camera/CornFlightChaseCameraRig";
+import { CornFlightCameraInputRig } from "./Camera/CornFlightCameraInputRig";
 import { CornFlightChaseTrajectoryPreview } from "./Debug/CornFlightChaseTrajectoryPreview";
 import {
     CORN_FLIGHT_TRANSFER_DEBUG_COLORS,
@@ -76,7 +81,10 @@ export type CornFlightAppParams = {
 export interface CornFlightAppExtension {
     onInit?(app: CornFlightApp): void;
     initGUI?(app: CornFlightApp, gui: any): void;
-    update?(app: CornFlightApp, delta: number): boolean;
+    prepareInput?(app: CornFlightApp, delta: number): void;
+    update?(app: CornFlightApp, delta: number, input: Readonly<AppInputSnapshot>): boolean;
+    getTouchControlState?(): CornFlightTouchCorridorState | null;
+    getGameplayCameraFrame?(lookAt: THREE.Vector3, up: THREE.Vector3): boolean;
     getDevelopmentCameraAnchor?(out: THREE.Vector3): boolean;
     getDevelopmentCameraUp?(out: THREE.Vector3): boolean;
     getDevelopmentCameraResetDistance?(): number;
@@ -100,8 +108,10 @@ export default class CornFlightApp extends BaseApp {
     private readonly _root: HTMLElement;
     private readonly _hud: CornFlightHud;
     private readonly _input: CornFlightInputController;
+    private readonly _touchControls: CornFlightTouchControls;
     private readonly _cameraDirector: CornFlightTransferCameraDirector;
     private readonly _chaseCamera: CornFlightChaseCameraRig;
+    private readonly _cameraInput = new CornFlightCameraInputRig();
     private readonly _chasePreview: CornFlightChaseTrajectoryPreview;
     private readonly _transferDebug: CornFlightTransferDebugRenderer | null;
     private readonly _transferCameraPose: CornFlightCameraPose = {
@@ -123,6 +133,8 @@ export default class CornFlightApp extends BaseApp {
     private readonly _planeWorldPosition = new THREE.Vector3();
     private readonly _cameraDesired = new THREE.Vector3();
     private readonly _cameraLookAt = new THREE.Vector3();
+    private readonly _cameraInputLookAt = new THREE.Vector3();
+    private readonly _cameraInputUp = new THREE.Vector3(0, 1, 0);
     private readonly _planeForward = new THREE.Vector3();
     private readonly _planetRadial = new THREE.Vector3();
     private readonly _cameraSide = new THREE.Vector3();
@@ -162,6 +174,7 @@ export default class CornFlightApp extends BaseApp {
     private _pendingPlanetSyncNext = false;
     private _debugTransferPreview = false;
     private _debugScrubActive = false;
+    private _gameplayInputBlocked = false;
     private _chasePreviewElapsed = 0;
     private _lastFlightMode: "arcade" | "chase" = "arcade";
     private readonly _effectsRenderPass: RenderPass;
@@ -253,7 +266,8 @@ export default class CornFlightApp extends BaseApp {
         this.planets = new CornFlightPlanetSystem(this.config);
         this.transfer = new CornFlightTransferController(this.config);
         this.chase = new CornFlightChaseController(this.config);
-        this._input = new CornFlightInputController(this._root, this.config);
+        this._input = new CornFlightInputController(this._root, this.config, this.inputRouter);
+        this._input.setDesktopEnabled(this._extension === null);
         this._cameraDirector = new CornFlightTransferCameraDirector(this.config);
         this._chaseCamera = new CornFlightChaseCameraRig(this.config);
         this._chasePreview = new CornFlightChaseTrajectoryPreview();
@@ -290,9 +304,20 @@ export default class CornFlightApp extends BaseApp {
                 else this._input.requestOrbitToggle();
             },
         );
+        const tweakpaneRoot = (this.options.gui?.element as HTMLElement | undefined)
+            ?.closest?.(".tp-dfwv") as HTMLElement | null;
+        this._touchControls = new CornFlightTouchControls({
+            root: this._root,
+            interactionTarget: this.canvas as HTMLElement,
+            router: this.inputRouter,
+            settings: this.touchControlsSettings,
+            paneRoot: tweakpaneRoot ?? this._paneWrapper,
+            legacyHud: this._hud.root,
+        });
         this._syncFlightMode(true);
         this.applyConfig(false);
         this._extension?.onInit?.(this);
+        this._syncTouchControls();
         this.startDraw();
         loaderCb?.(true, 1, canvas);
     }
@@ -702,41 +727,18 @@ export default class CornFlightApp extends BaseApp {
 
         const input = project.addFolder({ title: "Input", expanded: false });
         addConfigDescriptionList({ folder: input, items: INPUT_INFO });
-        const inputModeToggles = {
-            mouseControl: this.config.input.source === "mouse",
-            touchControl: this.config.input.source === "touch",
-        };
-        const syncInputModeToggles = () => {
-            inputModeToggles.mouseControl = this.config.input.source === "mouse";
-            inputModeToggles.touchControl = this.config.input.source === "touch";
-        };
-        resetGroup(input, this.config.input, () => createCornFlightDefaults().input, () => {
-            syncInputModeToggles();
-        });
-        input.addInput(this.config.input, "source", { label: "control source", options: {
+        resetGroup(input, this.config.input, () => createCornFlightDefaults().input);
+        input.addInput(this.config.input, "source", { label: "desktop source", options: {
             Keyboard: "keyboard",
             Mouse: "mouse",
-            Touch: "touch",
-            Disabled: "disabled",
-        } }).on("change", () => { syncInputModeToggles(); save(); gui.refresh(); });
-        input.addInput(inputModeToggles, "mouseControl", { label: "mouse control" }).on("change", (event) => {
-            this.config.input.source = event.value ? "mouse" : "keyboard";
-            syncInputModeToggles();
-            save();
-            gui.refresh();
-        });
-        input.addInput(inputModeToggles, "touchControl", { label: "touch control" }).on("change", (event) => {
-            this.config.input.source = event.value ? "touch" : "keyboard";
-            syncInputModeToggles();
-            save();
-            gui.refresh();
-        });
+            "Touch only": "touch",
+            Off: "disabled",
+        } }).on("change", save);
         input.addInput(this.config.input, "keyboardSensitivity", { label: "keyboard", min: 0.1, max: 3, step: 0.05 }).on("change", save);
         input.addInput(this.config.input, "keyboardPressDuration", { label: "press duration", min: 0.05, max: 2.5, step: 0.01 }).on("change", save);
         input.addInput(this.config.input, "keyboardReleaseDuration", { label: "release duration", min: 0.05, max: 3, step: 0.01 }).on("change", save);
         input.addInput(this.config.input, "pointerSensitivity", { label: "pointer", min: 0.1, max: 3, step: 0.05 }).on("change", save);
-        input.addInput(this.config.input, "doubleTapDelay", { label: "tap delay ms", min: 120, max: 500, step: 5 }).on("change", save);
-        input.addInput(this.config.input, "doubleTapDistance", { label: "tap distance", min: 8, max: 120, step: 1 }).on("change", save);
+        input.addInput(this.config.input, "doubleTapDelay", { label: "double Space ms", min: 120, max: 500, step: 5 }).on("change", save);
         input.addInput(this.config.input, "orbitInclinationSpeed", { label: "orbit speed", min: 0.05, max: 3, step: 0.05 }).on("change", save);
         input.addInput(this.config.input, "maxOrbitInclination", { label: "orbit limit", min: 0.1, max: 1.45, step: 0.01 }).on("change", save);
 
@@ -815,13 +817,24 @@ export default class CornFlightApp extends BaseApp {
 
     override draw(elapsed = 0, skipAnimation = false) {
         const delta = Math.min(0.05, Math.max(0, this.delta));
-        if (this._extension?.update?.(this, delta)) {
+        this._cameraInput.restoreBasePose(this.perspectCamera);
+        const inputBlocked = this.isGameplayInputBlocked();
+        this._input.setBlocked(inputBlocked);
+        this._touchControls.setInputEnabled(!inputBlocked);
+        this._touchControls.update(delta);
+        this._input.prepare(delta);
+        this._extension?.prepareInput?.(this, delta);
+        const input = this.inputRouter.sample();
+        this._cameraInput.addInput(input.lookYawDelta, input.lookPitchDelta);
+        if (this._extension?.update?.(this, delta, input)) {
+            this._applyCameraInput();
+            this._syncTouchControls();
             this._effectsRenderPass.camera = this.targetCamera;
             super.draw(elapsed, skipAnimation);
             return;
         }
         this._syncFlightMode(false);
-        const axes = this._input.update(delta);
+        const axes = this._input.applySnapshot(input);
         if (this._input.consumeOrbitToggle()) this._toggleOrbitMode();
         if (this._input.consumeJump()) this._tryStartTransfer();
 
@@ -904,6 +917,7 @@ export default class CornFlightApp extends BaseApp {
                 : 0;
         this._applyEnvironmentBlend(environmentProgress);
         this._updateCamera(delta);
+        this._applyCameraInput();
         this._navigationRuntime.orbitMode = this._orbitMode;
         this._navigationRuntime.orbitInclination = this._orbitInclination;
         this._navigationRuntime.transferActive = this.transfer.runtime.active;
@@ -916,8 +930,37 @@ export default class CornFlightApp extends BaseApp {
         this._navigationRuntime.chaseSpeed = this.chase.runtime.speed;
         this._navigationRuntime.chaseAltitude = this.chase.runtime.altitude;
         this._hud.update(this.game.runtime, this._navigationRuntime);
+        this._syncTouchControls();
         this._effectsRenderPass.camera = this.targetCamera;
         super.draw(elapsed, skipAnimation);
+    }
+
+    private _syncTouchControls() {
+        const extensionState = this._extension?.getTouchControlState?.();
+        if (extensionState) {
+            this._touchControls.syncCorridor(extensionState);
+            return;
+        }
+        this._touchControls.syncPlanetary({
+            status: this.game.runtime.status,
+            transferActive: this.transfer.runtime.active,
+            flightMode: this.config.flightMode,
+            trajectoryPreview: this._input.isTrajectoryPreviewActive(),
+            orbitMode: this._orbitMode,
+        });
+    }
+
+    private _applyCameraInput() {
+        if (this.isDevelopmentCameraActive()) return;
+        const hasExtensionFrame = this._extension?.getGameplayCameraFrame?.(
+            this._cameraInputLookAt,
+            this._cameraInputUp,
+        ) === true;
+        if (!hasExtensionFrame) {
+            this._cameraInputLookAt.copy(this._cameraLookAt);
+            this._cameraInputUp.copy(this.perspectCamera.up);
+        }
+        this._cameraInput.apply(this.perspectCamera, this._cameraInputLookAt, this._cameraInputUp);
     }
 
     private _toggleOrbitMode() {
@@ -1296,7 +1339,9 @@ export default class CornFlightApp extends BaseApp {
     }
 
     protected override onDevelopmentCameraInputCaptureChange(captured: boolean) {
-        this._input.setBlocked(captured);
+        const blocked = captured || this.isGameplayInputBlocked();
+        this._input.setBlocked(blocked);
+        this._touchControls.setInputEnabled(!blocked);
         this._extension?.onDevelopmentCameraInputCaptureChange?.(captured);
     }
 
@@ -1305,7 +1350,16 @@ export default class CornFlightApp extends BaseApp {
     }
 
     setGameplayInputBlocked(blocked: boolean) {
-        this._input.setBlocked(blocked);
+        this._gameplayInputBlocked = blocked === true;
+        const inputBlocked = this.isGameplayInputBlocked();
+        this._input.setBlocked(inputBlocked);
+        this._touchControls.setInputEnabled(!inputBlocked);
+    }
+
+    isGameplayInputBlocked() {
+        return this._gameplayInputBlocked
+            || this.isEditorDevelopmentCameraInputCaptured()
+            || (this._extension === null && this.config.input.source === "disabled");
     }
 
     isEditorDevelopmentCameraActive() {
@@ -1411,6 +1465,8 @@ export default class CornFlightApp extends BaseApp {
         if (this._planetSyncTimer !== null) window.clearTimeout(this._planetSyncTimer);
         this._extension?.dispose?.();
         this._postEffects.dispose();
+        this._cameraInput.reset(this.perspectCamera);
+        this._touchControls.dispose();
         this._input.dispose();
         this._transferDebug?.dispose();
         this._chasePreview.dispose();

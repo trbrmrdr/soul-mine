@@ -47,6 +47,7 @@ import {
 import AppInputRouter from "../../../../base/input/AppInputRouter";
 import GameHudRoot from "../../../../base/input/GameHudRoot";
 import TouchControls from "../../../../base/input/TouchControls";
+import type TouchControlsSettings from "../../../../base/input/TouchControlsConfig";
 
 export type { MotionMode, GrassInteractionState, HeroCameraMotionState } from "./HeroMotion";
 
@@ -124,6 +125,7 @@ export class Hero extends BaseHero {
         camera: PerspectiveCamera,
         inputRouter: AppInputRouter | null = null,
         gameHud: GameHudRoot | null = null,
+        touchControlsSettings: TouchControlsSettings | null = null,
     ) {
         this.parent = group;
         this.initInput(canvas, camera, inputRouter);
@@ -132,12 +134,21 @@ export class Hero extends BaseHero {
             this._touchControls = new TouchControls({
                 hud: gameHud,
                 router: inputRouter,
+                interactionTarget: canvas,
+                settings: touchControlsSettings,
                 sourceId: "sunfly-touch",
                 displayMode: "AUTO",
-                handedness: "LEFT",
                 autoViewportMaxWidth: 1100,
                 allowMouseSimulation: true,
                 joystickDeadzone: 0.12,
+                onVisibilityChange: (visible) => {
+                    this.setNativeTouchPointerInputEnabled(!visible);
+                    this._heroCamera.setTouchPinchEnabled(!visible);
+                },
+                onCameraStickActiveChange: (active) => {
+                    if (active) this._heroCamera.beginOrbitDeltaInput();
+                    else this._heroCamera.endOrbitDeltaInput(true);
+                },
                 actions: [
                     {
                         id: "primary",
@@ -925,6 +936,7 @@ export class Hero extends BaseHero {
 
     prepareFrame(morphMesh: MorphMesh, _camera: Camera, delta: number) {
         this._heroModel.update(delta);
+        this._touchControls?.update(delta);
         this.light_group?.rotation.set(0, ((Date.now() - this._startWork) * 0.0005), 0);
         this._syncDebugVisibility();
         this._syncHeroCameraRemoteControl();
@@ -1103,23 +1115,23 @@ export class Hero extends BaseHero {
 
         touch.setActionStates({
             primary: {
-                visible: primary.supported,
-                enabled: primary.available,
+                visible: true,
+                enabled: primary.supported && primary.available,
                 active: primary.active,
                 progress: primary.progress,
                 ...primaryPresentation,
             },
             dive: {
-                visible: state.actions.dive.supported,
-                enabled: state.actions.dive.available,
+                visible: true,
+                enabled: state.actions.dive.supported && state.actions.dive.available,
                 active: state.actions.dive.active,
                 progress: state.actions.dive.progress,
                 label: "Dive (Пике)",
                 hint: "Hold: Dive / Descend (Удерживать: пике / снижение)",
             },
             boost: {
-                visible: state.actions.boost.supported,
-                enabled: state.actions.boost.available,
+                visible: true,
+                enabled: state.actions.boost.supported && state.actions.boost.available,
                 active: state.actions.boost.active,
                 progress: state.actions.boost.progress,
                 label: "Boost (Ускорение)",
@@ -1149,6 +1161,11 @@ export class Hero extends BaseHero {
 
     applyCameraLookDelta(yawDelta: number, pitchDelta: number) {
         this._heroCamera.applyOrbitDelta(yawDelta, pitchDelta);
+    }
+
+    protected override onFrameLookInput(yawDelta: number, pitchDelta: number, _zoomDelta: number) {
+        if (Math.abs(yawDelta) <= 0.0000001 && Math.abs(pitchDelta) <= 0.0000001) return;
+        this.applyCameraLookDelta(yawDelta, pitchDelta);
     }
 
     private _getFlightControlFrame() {

@@ -131,6 +131,10 @@ export type SunFlyFeatureSnapshot = {
         debugScene: boolean;
         debugMapDensity: boolean;
         debugMapVectors: boolean;
+        debugMapSurface: boolean;
+        debugMapGrass: boolean;
+        debugMapCloud: boolean;
+        debugMapTrees: boolean;
         debugDensityPoints: number;
         debugDensitySize: number;
         debugDensityOpacity: number;
@@ -139,6 +143,7 @@ export type SunFlyFeatureSnapshot = {
     morphDisplay: MorphMeshQuickDisplayMode;
     morphMaterial: MorphMeshQuickMaterialMode;
     morphHeight: MorphMeshQuickHeightMode;
+    morphMaterialDebugView: "final" | "weights" | "ground" | "transition" | "rock" | "alpha";
     morphOpacity: number;
     morphLegacyMaterial: {
         color: string;
@@ -174,6 +179,7 @@ export type SunFlyFeatureSnapshot = {
         scatterGroundMaskMode: "off" | "replace";
         objectScale: number;
         scatterDebug: boolean;
+        scatterMapDebug: boolean;
     };
     grass: boolean;
     grassDensityMap: boolean;
@@ -214,6 +220,7 @@ export type SunFlyFeatureSnapshot = {
         enabled: boolean;
         world: boolean;
         ground: boolean;
+        surfaceObjects: boolean;
         grass: boolean;
         treeDensity: boolean;
         treeLod: boolean;
@@ -456,6 +463,10 @@ export class SunFlyFeatureRegistry {
                 debugScene: worldWind?.config.debug.enabled === true,
                 debugMapDensity: worldWind?.config.debug.map_density_enabled === true,
                 debugMapVectors: worldWind?.config.debug.map_vectors_enabled === true,
+                debugMapSurface: worldWind?.config.debug.map_surface_enabled === true,
+                debugMapGrass: worldWind?.config.debug.map_grass_enabled === true,
+                debugMapCloud: worldWind?.config.debug.map_cloud_enabled === true,
+                debugMapTrees: worldWind?.config.debug.map_trees_enabled === true,
                 debugDensityPoints: worldWind?.config.debug.density_points ?? 6,
                 debugDensitySize: worldWind?.config.debug.density_size ?? 0.16,
                 debugDensityOpacity: worldWind?.config.debug.density_opacity ?? 0.72,
@@ -464,6 +475,7 @@ export class SunFlyFeatureRegistry {
             morphDisplay: morph?.getQuickDisplayMode() ?? "hidden",
             morphMaterial: morph?.getQuickMaterialMode() ?? "legacy",
             morphHeight: morph?.getQuickHeightMode() ?? "legacy",
+            morphMaterialDebugView: morph?.config.environment.material.debug_view ?? "final",
             morphOpacity: morph?.config.shaderMat.opacity ?? 1,
             morphLegacyMaterial: {
                 color: morph?.config.shaderMat.diffuse ?? "#1978d1",
@@ -499,6 +511,7 @@ export class SunFlyFeatureRegistry {
                 scatterGroundMaskMode: morphEnvironment?.scatter.ground_mask_mode ?? "off",
                 objectScale: morphEnvironment?.scale.object_scale ?? 1,
                 scatterDebug: morphEnvironment?.scatter.debug_enabled === true,
+                scatterMapDebug: morphEnvironment?.scatter.map_debug_enabled === true,
             },
             grass: grass?.config.tree.enabled !== false,
             grassDensityMap: grass?.config.tree.camera_tiles.density_map.enabled === true,
@@ -539,9 +552,10 @@ export class SunFlyFeatureRegistry {
                 enabled: debugMapDock?.config.enabled === true,
                 world: debugMapDock?.config.world_enabled === true,
                 ground: debugMapDock?.config.ground_mask_enabled === true,
+                surfaceObjects: morphEnvironment?.scatter.map_debug_enabled === true,
                 grass: debugMapDock?.config.grass_enabled === true,
                 treeDensity: trees?.density_debug === true,
-                treeLod: trees?.lod_debug === true,
+                treeLod: trees?.lod_map_debug === true,
                 cloud: cloudMapAvailable
                     && cloud?.config.state_field.enabled === true
                     && cloud.config.state_field.debug_map_enabled === true,
@@ -776,6 +790,19 @@ export class SunFlyFeatureRegistry {
         this._changed();
     }
 
+    setWindConsumerDebugMap(
+        consumer: "surface" | "grass" | "cloud" | "trees",
+        enabled: boolean,
+    ) {
+        const patch = consumer === "surface" ? { debugMapSurface: enabled }
+            : consumer === "grass" ? { debugMapGrass: enabled }
+                : consumer === "cloud" ? { debugMapCloud: enabled }
+                    : { debugMapTrees: enabled };
+        this._sources.worldWind()?.applyQuickPatch(patch);
+        if (enabled) this._sources.debugMapDock()?.applyConfig({ enabled: true });
+        this._changed();
+    }
+
     setMorphEnabled(enabled: boolean) {
         const morph = this._sources.morphMesh();
         if (!morph) return;
@@ -806,6 +833,13 @@ export class SunFlyFeatureRegistry {
         const morph = this._sources.morphMesh();
         if (!morph) return;
         morph.setQuickHeightMode(mode);
+        this._changed();
+    }
+
+    setMorphMaterialDebugView(
+        view: SunFlyFeatureSnapshot["morphMaterialDebugView"],
+    ) {
+        this._sources.morphMesh()?.applyQuickEnvironmentPatch({ materialDebugView: view }, false, true);
         this._changed();
     }
 
@@ -901,8 +935,13 @@ export class SunFlyFeatureRegistry {
         });
     }
 
+    setDebugSurfaceObjectsMap(enabled: boolean) {
+        this._sources.morphMesh()?.applyQuickEnvironmentPatch({ scatterMapDebug: enabled }, false, true);
+        if (enabled) this._sources.debugMapDock()?.applyConfig({ enabled: true, active: "surface-objects" });
+        this._changed();
+    }
+
     setDebugGrassMap(enabled: boolean) {
-        this._sources.grass()?.getChunkLayerControl().setDebug(enabled);
         this._applyDebugMapConfig({
             grass_enabled: enabled,
             ...(enabled ? { enabled: true } : {}),
@@ -911,13 +950,13 @@ export class SunFlyFeatureRegistry {
 
     setDebugTreeDensityMap(enabled: boolean) {
         this._sources.worldVisualLab()?.applyQuickTreePatch({ density_debug: enabled });
-        if (enabled) this._sources.debugMapDock()?.applyConfig({ enabled: true, active: "world" });
+        if (enabled) this._sources.debugMapDock()?.applyConfig({ enabled: true, active: "tree-density" });
         this._changed();
     }
 
     setDebugTreeLodMap(enabled: boolean) {
-        this._sources.worldVisualLab()?.applyQuickTreePatch({ lod_debug: enabled });
-        if (enabled) this._sources.debugMapDock()?.applyConfig({ enabled: true, active: "world" });
+        this._sources.worldVisualLab()?.applyQuickTreePatch({ lod_map_debug: enabled });
+        if (enabled) this._sources.debugMapDock()?.applyConfig({ enabled: true, active: "tree-lod" });
         this._changed();
     }
 

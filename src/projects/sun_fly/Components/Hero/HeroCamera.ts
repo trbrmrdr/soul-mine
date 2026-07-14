@@ -223,6 +223,7 @@ export class HeroCamera {
     private _hasLastRenderLookAtTarget = false;
     private _lastScenePerspective: PerspectiveCamera | null = null;
     private _cameraIsDragging = false;
+    private _orbitDeltaInputActive = false;
     private _rootDebugVisible = false;
     private _cameraFolder: FolderApi | null = null;
     private _followFolder: FolderApi | null = null;
@@ -266,6 +267,10 @@ export class HeroCamera {
 
     init() {
         this._springArm.bindInput();
+    }
+
+    setTouchPinchEnabled(enabled: boolean) {
+        this._springArm.setTouchPinchEnabled(enabled);
     }
 
     setActorBounds(center: Vector3, radiusXZ: number, radiusY: number) {
@@ -631,7 +636,7 @@ export class HeroCamera {
         const safePitch = Number(pitchDelta);
         if (!Number.isFinite(safeYaw) && !Number.isFinite(safePitch)) return;
 
-        this._syncConfigFromEffectiveCamera();
+        if (!this._orbitDeltaInputActive) this._syncConfigFromEffectiveCamera();
         this.conf.param.yaw += Number.isFinite(safeYaw) ? safeYaw : 0;
         this.conf.param.pitch += Number.isFinite(safePitch) ? safePitch : 0;
         this.conf.param.pitch = Math.min(
@@ -649,6 +654,19 @@ export class HeroCamera {
         if (save) {
             this.refresh({ save: true, resetCollision: false });
         }
+    }
+
+    beginOrbitDeltaInput() {
+        if (this._orbitDeltaInputActive) return;
+        this._syncConfigFromEffectiveCamera();
+        this._orbitDeltaInputActive = true;
+        this._resetCollisionAdoptState();
+    }
+
+    endOrbitDeltaInput(save = true) {
+        if (!this._orbitDeltaInputActive) return;
+        this._orbitDeltaInputActive = false;
+        if (save) this.refresh({ save: true, resetCollision: false });
     }
 
     getControlFrame(): HeroMotionControlFrame {

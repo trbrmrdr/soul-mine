@@ -3,6 +3,7 @@ import {
     ProjectPerformanceOverlay,
     ProjectRendererStats,
 } from "./ProjectPerformanceOverlay";
+import DevReloadGate from "../dev/DevReloadGate";
 
 type ProjectRuntimeOptions = {
     gui: any;
@@ -54,10 +55,18 @@ export class ProjectRuntimeTools {
     private _toolsFolder: any = null;
     private _fpsGraphFrameActive = false;
     private _frameMsSmoothed = 16.67;
+    private _devReloadGate: DevReloadGate | null = null;
 
     constructor(private readonly _options: ProjectRuntimeOptions) { }
 
     initGui(params: ProjectRuntimeToolsParams = {}) {
+        this._devReloadGate?.dispose();
+        this._devReloadGate = null;
+        if (DevReloadGate.isEnabled()) {
+            this._devReloadGate = new DevReloadGate();
+            this._devReloadGate.attach(this._options.gui);
+        }
+
         const folder = this._toolsFolder = this._options.gui.addFolder({
             title: params.title ?? "Tools",
             expanded: params.expanded ?? false,
@@ -145,6 +154,8 @@ export class ProjectRuntimeTools {
     }
 
     dispose() {
+        this._devReloadGate?.dispose();
+        this._devReloadGate = null;
         this._performanceOverlay?.dispose();
         this._performanceOverlay = null;
         this._fpsGraph = null;

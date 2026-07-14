@@ -121,10 +121,10 @@ export const TRANSFER_CAMERA_PATH_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const INPUT_INFO: ConfigDescriptionItem[] = [
-    { name: "control source", desc: "Keyboard, Mouse и Touch взаимоисключаются: движение курсора не может самовольно забрать управление у WASD." },
+    { name: "desktop source", desc: "Выбирает Keyboard или Mouse только для desktop. Общий Touch Controls работает независимо; Touch only сохраняет совместимость старых конфигов, Off отключает весь ввод planetary-режима." },
     { name: "keyboard", desc: "WASD и стрелки плавно набирают управление за press duration и отпускают его за release duration; Space запускает перелёт." },
-    { name: "pointer", desc: "Mouse и Touch задают нормализованную позицию [-1..1], но только когда соответствующий source явно выбран." },
-    { name: "double tap", desc: "Два коротких touch-тапа внутри delay и distance вызывают тот же action, что Space; drag не считается тапом." },
+    { name: "pointer", desc: "Mouse задаёт нормализованную позицию [-1..1]. Touch проходит через общий AppInputRouter и два режима FLIGHT / CAMERA." },
+    { name: "double Space", desc: "В Chase задаёт интервал между двумя нажатиями Space для запуска прыжка при активной траектории." },
     { name: "orbit", desc: "В режиме ORBIT вертикальная ось меняет наклон flight frame до max inclination, не меняя высоту самолёта в локальной плоскости." },
 ];
 

@@ -38,7 +38,15 @@
     "build:hero": "RELEASE=true webpack --config ./webpack/webpack.hero-lab.js",
 
     "_____________________deployment coment": "comment",
-    "deploy": "npm run build && node ./up_version.js && npm run deploy:hosting",
+    "release": "node ./scripts/release/release.js",
+    "release:reset-assets": "node ./scripts/release/release.js --reset-assets",
+    "release:reset-settings": "node ./scripts/release/release.js --reset-settings",
+    "release:reset-all": "node ./scripts/release/release.js --reset-all",
+    "release:build-only": "node ./scripts/release/release.js --build-only",
+    "release:dry-run": "node ./scripts/release/release.js --dry-run",
+    "release:help": "node ./scripts/release/release.js --help",
+    "release:test": "node ./scripts/release/release.test.js",
+    "deploy": "npm run release",
     "deploy:site": "npm run deploy",
     "deploy:labs": "npm run build:labs && npm run deploy:hosting",
     "deploy:hosting": "firebase deploy --only hosting"

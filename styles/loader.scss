@@ -10,9 +10,16 @@
 }
 
 #loader {
+    --soulmine-loader-active-backdrop-alpha: var(--soulmine-loader-critical-backdrop-alpha, 0);
     pointer-events: none;
     z-index: 20;
     color: #ededed;
+    background: rgba(2, 7, 15, var(--soulmine-loader-active-backdrop-alpha));
+    transition: background-color 320ms ease;
+}
+
+#loader[data-phase="background"] {
+    --soulmine-loader-active-backdrop-alpha: var(--soulmine-loader-background-backdrop-alpha, 0.01);
 }
 
 #loader.loader-error {
@@ -86,16 +93,13 @@
 
 #loader-progress {
     opacity: 0.82;
+    animation: loader-progress-travel 1.65s linear infinite;
     transition: stroke-dasharray 260ms ease, opacity 220ms ease, filter 220ms ease;
 }
 
 #loader.loader-complete #loader-progress {
     opacity: 1;
     filter: url(#loader-soft-bloom);
-}
-
-#loader.loader-complete #outline {
-    opacity: 0.32;
 }
 
 #loader.loader-error #loader-progress {
@@ -122,29 +126,9 @@
     }
 }
 
-$len: 242.776657104492px;
-$time: 1.6s;
-
-#outline {
-    stroke-dasharray: $len * 0.01, $len;
-    stroke-dashoffset: 0;
-    animation: anim $time linear infinite;
-}
-
-@keyframes anim {
-    12.5% {
-        stroke-dasharray: $len * 0.14, $len;
-        stroke-dashoffset: -$len * 0.11;
-    }
-
-    43.75% {
-        stroke-dasharray: $len * 0.35, $len;
-        stroke-dashoffset: -$len * 0.35;
-    }
-
-    100% {
-        stroke-dasharray: $len * 0.01, $len;
-        stroke-dashoffset: -$len * 0.99;
+@keyframes loader-progress-travel {
+    to {
+        stroke-dashoffset: -100;
     }
 }
 

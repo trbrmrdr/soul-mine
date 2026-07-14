@@ -1496,15 +1496,24 @@ export class CloudField extends Group {
             accent: CLOUD_FIELD_GUI.accent,
             tooltip: "State texture, camera frustum, hero motion and wind without CPU readback",
         });
-        stateGuiItems.push(stateFolder.addInput(this.config.state_field, "debug_map_enabled", {
+        const stateMapBinding = stateFolder.addInput(this.config.state_field, "debug_map_enabled", {
             label: "debug map",
-        }).on("change", onStateChange));
+        }).on("change", onStateChange);
+        stateGuiItems.push(stateMapBinding);
         stateGuiItems.push(stateFolder.addInput(this.config.state_field, "debug_map_size", {
             label: "map size",
             min: 112,
             max: 320,
             step: 1,
         }).on("change", onStateChange));
+        this._disposeQuickControlTargets.push(registerSunFlyQuickControlTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.cloudStateMap,
+            {
+                root: options.gui as unknown as FolderApi,
+                ancestors: [...parentAncestors, folder, stateFolder],
+                target: stateMapBinding,
+            },
+        ));
         syncStateGui();
 
         const shapeFolder = appearanceFolder;
