@@ -9,6 +9,7 @@ import { GRASS_GUI } from "../Grass/GrassGuiMeta";
 import type { MorphMesh } from "../MorphMesh/MorphMesh";
 import { MORPH_MESH_GUI } from "../MorphMesh/MorphMeshGuiMeta";
 import type { WorldVisualLab } from "../WorldVisualLab/WorldVisualLab";
+import type { WorldWind } from "../WorldWind/WorldWind";
 import {
     registerSunFlyQuickControlTarget,
     SUNFLY_QUICK_CONTROL_TARGETS,
@@ -20,6 +21,7 @@ export const CHUNK_GUI_COLORS = {
     grass: GRASS_GUI.accent,
     objects: "#b892ff",
     trees: "#79d78d",
+    wind: "#63c9ff",
 } as const;
 
 type ChunkGuiInput = {
@@ -35,6 +37,9 @@ type ChunkGuiInput = {
     worldVisualLab: WorldVisualLab | null;
     treesFolder?: FolderApi | null;
     treesAncestors?: FolderApi[];
+    worldWind?: WorldWind | null;
+    windParticlesFolder?: FolderApi | null;
+    windParticlesAncestors?: FolderApi[];
 };
 
 function linkObjectToChunkPage({
@@ -85,6 +90,9 @@ export function initChunkControlPanel({
     worldVisualLab,
     treesFolder = null,
     treesAncestors = [],
+    worldWind = null,
+    windParticlesFolder = null,
+    windParticlesAncestors = [],
 }: ChunkGuiInput) {
     decorateTweakpaneFolder(folder, CHUNK_GUI_COLORS.world);
 
@@ -94,9 +102,10 @@ export function initChunkControlPanel({
             { title: "Grass" },
             { title: "Objects" },
             { title: "Trees" },
+            { title: "Wind" },
         ],
     });
-    const [morphPage, grassPage, objectsPage, treesPage] = tabs.pages;
+    const [morphPage, grassPage, objectsPage, treesPage, windPage] = tabs.pages;
     registerSunFlyQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksRoot, {
         root: folder,
         ancestors: [folder],
@@ -180,6 +189,26 @@ export function initChunkControlPanel({
             objectAncestors: treesAncestors,
             accent: CHUNK_GUI_COLORS.trees,
             objectTitle: "Trees",
+        });
+    }
+
+    if (worldWind) {
+        const layout = windPage.addFolder({ title: "Wind Particle Layout", expanded: true });
+        worldWind.getParticleChunkLayerControl().mount(layout);
+        registerSunFlyQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.chunksWind, {
+            root: folder,
+            ancestors: [folder, layout],
+            pages: [windPage],
+            target: layout,
+        });
+        linkObjectToChunkPage({
+            chunksRoot: folder,
+            page: windPage,
+            layout,
+            objectFolder: windParticlesFolder,
+            objectAncestors: windParticlesAncestors,
+            accent: CHUNK_GUI_COLORS.wind,
+            objectTitle: "Wind Particles",
         });
     }
 

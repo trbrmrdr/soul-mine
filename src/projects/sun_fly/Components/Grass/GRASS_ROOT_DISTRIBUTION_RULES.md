@@ -9,6 +9,19 @@
 - `experimental N/M/F` выбирает количество LOD-зон, а `camera tiles` только включает frustum culling. Они не должны менять root identity.
 - `ground mask = Off / Height / Height × Density` выбирает источник принятия canonical root. `Height` использует общий Morph/WorldField Ground Height Mask вместо Grass Density, а `Height × Density` перемножает оба поля.
 
+## Grass Wind
+
+- Canonical художественные параметры живут только в `tree.wind`: `enabled`, Local
+  direction/physical speed, phase scale, bend gain, noise bias, wave scale и smoothing.
+  `uTest_1/2/3` и `wind_wave_scale` допускаются только как migration aliases старых save.
+- `Local` сохраняет Grass/Surface Legacy вход, `World` читает resolved World Wind,
+  `Blend` соединяет их по consumer mix, `Off` даёт нулевую скорость и изгиб.
+- Physical speed интегрирует непрерывную фазу. Direction, speed, bend и wave scale
+  сглаживаются экспоненциально и не входят в root/layout key.
+- `Ambient Pulse (Legacy)` имеет отдельное время. `Wind Glow` читает стабильную
+  симметричную выборку wind phase и выключается вместе с `tree.wind.enabled`.
+- Grass Wind не создаёт собственную density/height texture и не пересобирает roots.
+
 ## Обязательные инварианты
 
 1. `candidate zone total = instances per chunk × zone chunks` до общего safety cap.

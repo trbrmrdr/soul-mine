@@ -92,12 +92,12 @@ export const HERO_MOTION_CAMERA_CONTROL_INFO: ConfigDescriptionItem[] = [
 
 export const HERO_MOTION_FLIGHT_CYCLE_INFO: ConfigDescriptionItem[] = [
     {
-        name: "thresholds",
-        desc: "State thresholds отдельно задаёт, когда полёт считается начатым и когда разрешена посадка. Эти пороги больше не определяют высоту ground jump.",
+        name: "groups",
+        desc: "Start, Jump, Air Lift, Dive, Flight Support, Landing Assist и Automatic Landing показаны напрямую. Вложенной папки Vertical commands нет.",
     },
     {
-        name: "Start / Air support",
-        desc: "Start ведёт стартовую фазу и горизонтальный разгон. Вертикальный ground jump полностью находится в Jump. Landing assist и Auto Landing сохраняют собственные настройки.",
+        name: "ownership",
+        desc: "Character motion владеет движением героя. Space field может добавить внешнюю скорость/силу, но не меняет настройки Jump, Landing или animation sync.",
     },
 ];
 
@@ -115,7 +115,7 @@ export const HERO_MOTION_FLIGHT_THRESHOLDS_INFO: ConfigDescriptionItem[] = [
 export const HERO_MOTION_START_MONITORS: MonitorListItem[] = [
     { key: "state", label: "state" },
     { key: "start_k", label: "start_k", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "start_speed", label: "idle/start_v", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "start_speed", label: "start_target", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "landing_threshold_h", label: "landing_h", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "target_speed", label: "target", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "jump_raw_v", label: "jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
@@ -123,28 +123,21 @@ export const HERO_MOTION_START_MONITORS: MonitorListItem[] = [
 
 export const HERO_MOTION_START_INFO: ConfigDescriptionItem[] = [
     {
+        name: "takeoff_h / start_speed",
+        desc: "Ссылочные поля без копий в config: takeoff_h редактирует `Jump / jump_1_h`, start_speed — `Cruise Speed / base_speed`. Стрелка ↗ открывает каноническое поле.",
+    },
+    {
         name: "duration",
         desc: "Длительность стартовой/анимационной фазы и горизонтального speed_curve. По умолчанию явно синхронизирована с `Jump / jump_up_t`: ручная правка отключает связь, ↺ восстанавливает её, ↗ открывает источник. Физическую высоту и время прыжка Start не задаёт.",
     },
     {
         name: "speed_curve / jump_1_curve",
-        desc: "speed_curve ведёт горизонтальный разгон takeoff, а первый вертикальный подъём живёт в `Jump / jump_1_curve`. Это сделано, чтобы скорость и высоту на старте подбирать отдельно.",
+        desc: "speed_curve напрямую ведёт собственную горизонтальную скорость от 0 до Cruise/base_speed. Cruise acc_curve начинает накапливаться только после Start. Вертикальный подъём отдельно задаёт `Jump / jump_1_curve`.",
     },
     {
         name: "debug colors",
         desc: "Start vector виден во время start-фазы; start height показывает высоту старта/посадки над поверхностью.",
         legend: HERO_START_DEBUG_LEGEND,
-    },
-];
-
-export const HERO_MOTION_SPEED_ROOT_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "Cruise",
-        desc: "Базовая собственная горизонтальная скорость героя: набор, удержание и сброс через acc/dec curves.",
-    },
-    {
-        name: "Boost",
-        desc: "Короткий импульс поверх cruise: итоговый множитель скорости считается как 1 + (speed_mul - 1) * boost_curve_k. HUD-плитка рядом с Q показывает ready/progress и текущую self-speed.",
     },
 ];
 
@@ -164,7 +157,7 @@ export const HERO_MOTION_CRUISE_MONITORS: MonitorListItem[] = [
 export const HERO_MOTION_CRUISE_INFO: ConfigDescriptionItem[] = [
     {
         name: "base_speed / max_speed",
-        desc: "Диапазон собственной скорости героя при удержании движения. base_speed — первый устойчивый полёт, max_speed — предел разгона без boost.",
+        desc: "Диапазон собственной скорости героя. Start приходит к base_speed по своей кривой; после него Cruise разгоняется от base_speed до max_speed без boost.",
     },
     {
         name: "acc_time / dec_time",
@@ -228,20 +221,20 @@ export const HERO_MOTION_AIR_SUPPORT_MONITORS: MonitorListItem[] = [
 
 export const HERO_MOTION_AIR_SUPPORT_INFO: ConfigDescriptionItem[] = [
     {
-        name: "enable",
-        desc: "Включает старый слой Air support. Он компенсирует часть гравитации и удерживает высоту при скорости; позже эту роль должен забрать Space field. Внимание: даже при enable=false support_k/hold_t продолжают питать legacyFlightLift01 в HeroForceStage — базовый flight lift при can_fly. Весь контур уходит вместе с переходом на Space Field.",
+        name: "altitude_hold",
+        desc: "Включает старую память мировой Y: слой запоминает высоту и возвращает птицу к ней через hold_t. При выключении память высоты, grace/decay и post-jump settle действительно не работают.",
     },
     {
-        name: "support_k",
-        desc: "Сколько собственной гравитации Bird компенсирует в воздухе. Это legacy-планирование на скорости, не камера и не Landing Assist. Читается и при выключенном enable (legacyFlightLift01 + вертикальный drag).",
+        name: "speed_lift",
+        desc: "Базовая компенсация гравитации по фактической effective-speed остаётся активной для can_fly даже при altitude_hold=false. Она читает support_k и vertical_damping_t; support_k также входит в fallback вертикального drag. Effective-speed уже включает self, surface flow и environment.",
     },
     {
         name: "speed_range",
-        desc: "Interval-сектор скорости, где Air support включается: min — начало поддержки, max — полный support_k. Учитывает self-speed, carrier speed и внешний поток.",
+        desc: "Interval для legacy altitude-hold. При altitude_hold=false базовый speed lift использует другой диапазон: idle_speed..cruise.max_speed, поэтому этот interval на него не влияет.",
     },
     {
-        name: "hold_t",
-        desc: "Время мягкого возврата к запомненной высоте полёта. Меньше — более аркадный hover, но выше риск пружины; больше — птица свободнее проседает.",
+        name: "vertical_damping_t",
+        desc: "Время вертикального демпфирования к нулевой скорости. При включённом altitude-hold то же число ещё задаёт скорость возврата к запомненной высоте.",
     },
     {
         name: "hold_y / hold_gap",
@@ -249,7 +242,7 @@ export const HERO_MOTION_AIR_SUPPORT_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "grace_t / decay_t",
-        desc: "После отпускания движения герой ещё держится grace_t, затем поддержка линейно уходит за decay_t. Нелинейная decay_curve вынесена в Legacy decay curve.",
+        desc: "Работают только при altitude_hold=true: после потери активности память высоты держится grace_t и затем уходит за decay_t. Нелинейная decay_curve вынесена в Legacy decay curve.",
     },
     {
         name: "debug colors",
@@ -453,15 +446,6 @@ export const HERO_MOTION_MOVE_LEGACY_INFO: ConfigDescriptionItem[] = [
 export const HERO_MOTION_JUMP_MONITORS: MonitorListItem[] = [
     { key: "jump_window", label: "jump_window", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "jump_raw_v", label: "jump_v", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "air_lift_seed", label: "lift_seed", format: (v: number) => Number(v || 0).toFixed(0) },
-    { key: "air_lift_k", label: "air_lift_k", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "air_lift_visual_k", label: "lift_visual", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "air_lift_visual_k", label: "lift graph", view: "graph", min: 0, max: 1 },
-    { key: "air_lift_v", label: "air_lift_v", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "air_lift_total_v", label: "lift_total_v", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "air_lift_cam_v", label: "lift_signal_v", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "air_lift_keepalive", label: "lift_keep", format: (v: number) => Number(v || 0).toFixed(2) },
-    { key: "air_lift_release_k", label: "lift_release", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "jump_requested", label: "jump_requested", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "ground_jump", label: "ground_jump", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "air_jump", label: "air_jump", format: (v: number) => Number(v || 0).toFixed(0) },
@@ -513,33 +497,44 @@ export const HERO_MOTION_JUMP_INFO: ConfigDescriptionItem[] = [
         desc: "jump_1_curve целиком задаёт профиль ground jump без дополнительной передачи конечной скорости в скрытый подъём. jump_2_curve остаётся для старого воздушного impulse; при включенном air_lift это A/B-ветка.",
     },
     {
-        name: "air_lift",
-        desc: "Новый режим продления прыжка для `can_fly`: первый Space играет обычный jump-impulse, второй Space внутри seed/window сразу включает lift-подхват поверх текущего impulse.",
-    },
-    {
-        name: "air_lift_v / air_lift_t",
-        desc: "Целевая вертикальная скорость и время разгона lift до неё. `air_lift_t` не обрывает lift: после разгона скорость держится, пока Space удерживается или продолжаются быстрые повторы.",
-    },
-    {
-        name: "lift_total_v / air_lift_v",
-        desc: "`lift_total_v` — общая целевая скорость подхвата. `air_lift_v` — только добавка после вычитания текущего jump-impulse, поэтому в начале она может быть 0 без просадки.",
-    },
-    {
-        name: "air_lift_curve",
-        desc: "Кривая набора air-lift скорости. Linear даёт ровный аркадный подъём без второго позиционного толчка.",
-    },
-    {
-        name: "lift_release_t / lift_release_curve",
-        desc: "Мягкое отпускание после прыжка: visual air_lift и общий post-jump release в Air support используют эту кривую. Реальное снижение после отпускания решают gravity, Air support и поле.",
-    },
-    {
-        name: "lift_seed / air_lift_k",
-        desc: "Runtime: lift_seed — текущий start/jump impulse ещё может принять второй Space для lift; air_lift_k — lift уже разгоняет птицу вверх параллельно impulse.",
-    },
-    {
         name: "debug colors",
         desc: "Jump legend разделяет фактический impulse и внешний jump signal. Камерное сглаживание сигнала находится в Camera.",
         legend: HERO_JUMP_DEBUG_LEGEND,
+    },
+];
+
+export const HERO_MOTION_AIR_LIFT_MONITORS: MonitorListItem[] = [
+    { key: "air_lift_seed", label: "lift_seed", format: (v: number) => Number(v || 0).toFixed(0) },
+    { key: "air_lift_k", label: "air_lift_k", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "air_lift_visual_k", label: "lift_visual", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "air_lift_visual_k", label: "lift graph", view: "graph", min: 0, max: 1 },
+    { key: "air_lift_v", label: "air_lift_v", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "air_lift_total_v", label: "lift_total_v", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "air_lift_cam_v", label: "lift_signal_v", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "air_lift_keepalive", label: "lift_keep", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "air_lift_release_k", label: "lift_release", format: (v: number) => Number(v || 0).toFixed(3) },
+];
+
+export const HERO_MOTION_AIR_LIFT_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "air_lift",
+        desc: "Продление подъёма для can_fly: первый Space запускает Jump, второй Space внутри окна включает управляемый Air Lift поверх текущего импульса.",
+    },
+    {
+        name: "air_lift_v / air_lift_t",
+        desc: "Целевая вертикальная скорость и время разгона до неё. После разгона скорость держится, пока Space удерживается или продолжаются разрешённые повторы.",
+    },
+    {
+        name: "air_lift_curve",
+        desc: "Кривая набора скорости Air Lift. Linear даёт ровный подъём без второго позиционного толчка.",
+    },
+    {
+        name: "lift_release_t / lift_release_curve",
+        desc: "Мягкое отпускание Air Lift. Дальнейшее снижение решают gravity, Flight Support и Space Field.",
+    },
+    {
+        name: "lift_seed / air_lift_k",
+        desc: "Runtime: lift_seed показывает доступность второго Space, air_lift_k — активный разгон, lift_total_v — итоговую целевую вертикальную скорость.",
     },
 ];
 
@@ -585,12 +580,27 @@ export const HERO_MOTION_LANDING_ASSIST_INFO: ConfigDescriptionItem[] = [
         desc: "Дополнительное мягкое ускорение вниз у земли при Ctrl/down. Forward/cruise/boost скорость при этом сохраняется.",
     },
     {
-        name: "anti_bounce_t",
-        desc: "После касания остаточная скорость не может сама вернуть полёт в течение этого времени. Явный Space/forward/boost снимает блокировку сразу.",
-    },
-    {
         name: "land_assist / assist_h_now",
         desc: "Debug: land_assist — Ctrl/down уже в посадочной зоне; assist_h_now — текущий near-ground порог ассиста. Горизонтальное торможение здесь не применяется.",
+    },
+];
+
+export const HERO_MOTION_AUTOMATIC_LANDING_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "idle_speed / land_h",
+        desc: "Пороги завершения полёта: допустимая горизонтальная скорость и высота над поверхностью. Они не задают силу посадки и не меняют Jump.",
+    },
+    {
+        name: "predict_t",
+        desc: "Interval времени до ожидаемой посадки, в котором разрешается заранее подготовить land-клип. Прогноз учитывает остановку, поверхность и Arcade Flow.",
+    },
+    {
+        name: "anti_bounce_t",
+        desc: "После завершённой посадки остаточное движение не может само перезапустить takeoff в течение этого времени. Явная команда полёта снимает блокировку.",
+    },
+    {
+        name: "Landing Assist",
+        desc: "Landing Assist — отдельная физическая помощь по Ctrl/down около земли. Automatic Landing только определяет состояние и синхронизирует анимацию.",
     },
 ];
 

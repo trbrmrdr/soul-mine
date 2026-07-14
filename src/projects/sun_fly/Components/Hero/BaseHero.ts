@@ -21,6 +21,17 @@ import { vec3ToVec2 } from "../../../../helper/ThreeHelper";
 import { easeInSine, normalizePercent } from "../../../../helper/Easing";
 import { options } from "../../options";
 import { HERO_LIGHT_PALETTES } from "./HeroDebugColors";
+import AppInputRouter, {
+    AppInputSnapshot,
+    AppInputSourceHandle,
+} from "../../../../base/input/AppInputRouter";
+
+export const HERO_INPUT_ACTIONS = {
+    primary: "sunfly.hero.primary",
+    ascend: "sunfly.hero.ascend",
+    dive: "sunfly.hero.dive",
+    boost: "sunfly.hero.boost",
+} as const;
 
 export type HeroInputPulseState = {
     takeoffPressId: number;
@@ -31,13 +42,17 @@ export type HeroInputPulseState = {
     divePressWithShift: boolean;
     forwardPressId: number;
     forwardPressTime: number;
+    boostPressId: number;
+    boostPressTime: number;
 };
 
 export type HeroExternalInputState = {
     moveX?: number;
     moveZ?: number;
     downHeld?: boolean;
+    ascendHeld?: boolean;
     jumpPressed?: boolean;
+    boostPressed?: boolean;
 };
 
 export function createHeroLightDefaults() {
@@ -67,6 +82,13 @@ export class BaseHero extends Group {
     protected _externalDir = new Vector3();
     protected _frameInputDir = new Vector3();
     protected _externalInputActive = false;
+    private _externalMoveActive = false;
+    private _inputRouter: AppInputRouter | null = null;
+    private _ownsInputRouter = false;
+    private readonly _externalInputSources = new Map<string, AppInputSourceHandle>();
+    private _lastRouterPrimaryPressId = 0;
+    private _lastRouterDivePressId = 0;
+    private _lastRouterBoostPressId = 0;
 
     mousePoint = new Vector2();
     prevDown = false;
@@ -85,8 +107,11 @@ export class BaseHero extends Group {
         divePressWithShift: false,
         forwardPressId: 0,
         forwardPressTime: -1,
+        boostPressId: 0,
+        boostPressTime: -1,
     };
     private _isInputBound = false;
+    private _lookPointerId: number | null = null;
 
     private _shouldIgnoreKeyEvent(target: EventTarget | null) {
         
@@ -104,34 +129,38 @@ export class BaseHero extends Group {
         return false;
     }
 
-    private readonly _onWindowMouseMove = (event: MouseEvent) => {
+    private readonly _onWindowPointerMove = (event: PointerEvent) => {
+        if (event.pointerType !== "mouse" && event.pointerId !== this._lookPointerId) return;
+        if (this._lookPointerId != null && event.pointerId !== this._lookPointerId) return;
         this.mouseMove(event.target, event.clientX, event.clientY);
     };
 
-    private readonly _onWindowTouchMove = (event: TouchEvent) => {
-        const touch = event.touches[0];
-        if (!touch) return;
-        this.mouseMove(event.target, touch.clientX, touch.clientY);
-    };
-
-    private readonly _onWindowMouseDown = (event: MouseEvent) => {
-        if (event.button !== 0) return;
+    private readonly _onWindowPointerDown = (event: PointerEvent) => {
+        if (event.button !== 0 || this._lookPointerId != null) return;
+        if (options.isGuiTarget(event.target)) return;
+        this._lookPointerId = event.pointerId;
         this.mouseMove(event.target, event.clientX, event.clientY, true);
     };
 
-    private readonly _onWindowTouchStart = (event: TouchEvent) => {
-        const touch = event.touches[0];
-        if (!touch) return;
-        this.mouseMove(event.target, touch.clientX, touch.clientY, true);
-    };
-
-    private readonly _onWindowMouseUp = (event: MouseEvent) => {
-        if (event.button !== 0) return;
+    private readonly _onWindowPointerUp = (event: PointerEvent) => {
+        if (event.pointerId !== this._lookPointerId) return;
         this.mouseMove(event.target, event.clientX, event.clientY, false);
+        this._lookPointerId = null;
     };
 
-    private readonly _onWindowTouchEnd = (event: TouchEvent) => {
-        this.mouseMove(event.target, 0, 0, false);
+    private readonly _onWindowPointerCancel = (event: PointerEvent) => {
+        if (event.pointerId !== this._lookPointerId) return;
+        this._releasePointerInput(event.target);
+        this._lookPointerId = null;
+    };
+
+    private readonly _resetPointerInput = () => {
+        this._releasePointerInput();
+        this._lookPointerId = null;
+    };
+
+    private readonly _onInputVisibilityChange = () => {
+        if (document.visibilityState !== "visible") this._resetPointerInput();
     };
 
     private readonly _onContextMenu = (event: Event) => {
@@ -144,9 +173,11 @@ export class BaseHero extends Group {
         super();
     }
 
-    protected initInput(canvas: HTMLElement, camera: PerspectiveCamera) {
+    protected initInput(canvas: HTMLElement, camera: PerspectiveCamera, inputRouter: AppInputRouter | null = null) {
         this.canvas = canvas;
         this.camera = camera;
+        this._inputRouter = inputRouter ?? new AppInputRouter();
+        this._ownsInputRouter = inputRouter == null;
         this.bindInput();
     }
 
@@ -219,16 +250,12 @@ export class BaseHero extends Group {
         document.addEventListener("keyup", this.onKeyUp);
         document.addEventListener("contextmenu", this._onContextMenu);
 
-        // mousemove/touchmove слушаем только на window: document-дубль вызывал
-        // mouseMove дважды за событие и с currentTarget=document обходил GUI-guard.
-        window.addEventListener("mousemove", this._onWindowMouseMove);
-        window.addEventListener("touchmove", this._onWindowTouchMove);
-
-        window.addEventListener("mousedown", this._onWindowMouseDown);
-        window.addEventListener("touchstart", this._onWindowTouchStart);
-
-        window.addEventListener("mouseup", this._onWindowMouseUp);
-        window.addEventListener("touchend", this._onWindowTouchEnd);
+        window.addEventListener("pointermove", this._onWindowPointerMove);
+        window.addEventListener("pointerdown", this._onWindowPointerDown);
+        window.addEventListener("pointerup", this._onWindowPointerUp);
+        window.addEventListener("pointercancel", this._onWindowPointerCancel);
+        window.addEventListener("blur", this._resetPointerInput);
+        document.addEventListener("visibilitychange", this._onInputVisibilityChange);
     }
 
     protected unbindInput() {
@@ -239,19 +266,22 @@ export class BaseHero extends Group {
         document.removeEventListener("keyup", this.onKeyUp);
         document.removeEventListener("contextmenu", this._onContextMenu);
 
-        window.removeEventListener("mousemove", this._onWindowMouseMove);
-        window.removeEventListener("touchmove", this._onWindowTouchMove);
-
-        window.removeEventListener("mousedown", this._onWindowMouseDown);
-        window.removeEventListener("touchstart", this._onWindowTouchStart);
-
-        window.removeEventListener("mouseup", this._onWindowMouseUp);
-        window.removeEventListener("touchend", this._onWindowTouchEnd);
+        window.removeEventListener("pointermove", this._onWindowPointerMove);
+        window.removeEventListener("pointerdown", this._onWindowPointerDown);
+        window.removeEventListener("pointerup", this._onWindowPointerUp);
+        window.removeEventListener("pointercancel", this._onWindowPointerCancel);
+        window.removeEventListener("blur", this._resetPointerInput);
+        document.removeEventListener("visibilitychange", this._onInputVisibilityChange);
+        this._resetPointerInput();
     }
 
     dispose() {
         this._clearLight();
         this.unbindInput();
+        this._externalInputSources.forEach((source) => source.dispose());
+        this._externalInputSources.clear();
+        if (this._ownsInputRouter) this._inputRouter?.dispose();
+        this._inputRouter = null;
     }
 
     protected _disposeObjectTree(obj: Object3D | null, removeFromParent = true) {
@@ -287,16 +317,20 @@ export class BaseHero extends Group {
             return;
         }
 
-        const w = this.canvas.parentElement.clientWidth;
-        const h = this.canvas.parentElement.clientHeight;
+        const rect = this.canvas.getBoundingClientRect();
+        const w = rect.width;
+        const h = rect.height;
         if (w <= 0 || h <= 0) return;
 
+        const localX = cX - rect.left;
+        const localY = cY - rect.top;
+
         this._timeEPoint = Date.now();
-        this._cPoint.set(cX / w, cY / h);
+        this._cPoint.set(localX / w, localY / h);
 
         const pos = new Vector2(
-            (cX / w) * 2 - 1,
-            -(cY / h) * 2 + 1
+            (localX / w) * 2 - 1,
+            -(localY / h) * 2 + 1
         );
 
         this.mousePoint.set(pos.x, pos.y);
@@ -319,28 +353,24 @@ export class BaseHero extends Group {
     protected onUp(pos: Vector2, target?: EventTarget | null) { }
     protected onDown(pos: Vector2, target?: EventTarget | null) { }
     protected onMove(pos: Vector2, target?: EventTarget | null) { }
-    public setExternalInput(input: HeroExternalInputState | null) {
+    public setExternalInput(input: HeroExternalInputState | null, sourceId = "external") {
+        const source = this._getExternalInputSource(sourceId);
+        if (!source) return;
+
         if (!input) {
-            this._externalDir.set(0, 0, 0);
-            this._externalInputActive = false;
+            source.reset();
+            source.setActive(false);
             return;
         }
 
         const moveX = Math.max(-1, Math.min(1, Number(input.moveX) || 0));
         const moveZ = Math.max(-1, Math.min(1, Number(input.moveZ) || 0));
-        const downHeld = input.downHeld === true;
-
-        this._externalDir.set(moveX, downHeld ? -1 : 0, moveZ);
-        this._externalInputActive = Math.abs(moveX) > 0.0001
-            || Math.abs(moveZ) > 0.0001
-            || downHeld;
-
-        if (input.jumpPressed === true) {
-            this._inputPulseState.takeoffPressId += 1;
-            this._inputPulseState.takeoffPressTime = Date.now();
-            this._inputPulseState.takeoffPressWithShift = true;
-            this._externalInputActive = true;
-        }
+        source.setActive(true);
+        source.setMove(moveX, moveZ);
+        source.setActionHeld(HERO_INPUT_ACTIONS.ascend, input.ascendHeld === true);
+        source.setActionHeld(HERO_INPUT_ACTIONS.dive, input.downHeld === true);
+        source.setActionHeld(HERO_INPUT_ACTIONS.primary, input.jumpPressed === true);
+        source.setActionHeld(HERO_INPUT_ACTIONS.boost, input.boostPressed === true);
     }
 
     get hasExternalInput() {
@@ -348,6 +378,21 @@ export class BaseHero extends Group {
     }
 
     protected getFrameInputDir() {
+        const snapshot = this._inputRouter?.sample() ?? null;
+        const ascend = snapshot?.getAction(HERO_INPUT_ACTIONS.ascend);
+        const dive = snapshot?.getAction(HERO_INPUT_ACTIONS.dive);
+        const moveX = Math.max(-1, Math.min(1, Number(snapshot?.moveX) || 0));
+        const moveZ = Math.max(-1, Math.min(1, Number(snapshot?.moveZ) || 0));
+        const moveY = Math.max(-1, Math.min(1,
+            (ascend?.held ? ascend.value : 0) - (dive?.held ? dive.value : 0),
+        ));
+        this._externalDir.set(moveX, moveY, moveZ);
+        this._externalMoveActive = Math.abs(moveX) > 0.0001 || Math.abs(moveZ) > 0.0001;
+        const actionPulseActive = this._syncRouterInputPulses(snapshot);
+        this._externalInputActive = this._externalMoveActive
+            || Math.abs(moveY) > 0.0001
+            || actionPulseActive;
+
         this._frameInputDir.copy(this._dir).add(this._externalDir);
         this._frameInputDir.x = Math.max(-1, Math.min(1, this._frameInputDir.x));
         this._frameInputDir.y = Math.max(-1, Math.min(1, this._frameInputDir.y));
@@ -356,11 +401,64 @@ export class BaseHero extends Group {
     }
 
     protected getFrameHasShift() {
-        return this.hasShift || this._externalInputActive;
+        // Горизонтальный Touch/XR использует тот же move-gate, что и Shift+WASD,
+        // но отдельные Jump/Dive actions больше не притворяются Shift.
+        return this.hasShift || this._externalMoveActive;
     }
 
     protected getInputPulseState() {
         return this._inputPulseState;
+    }
+
+    private _getExternalInputSource(sourceId: string) {
+        if (!this._inputRouter) return null;
+        let source = this._externalInputSources.get(sourceId);
+        if (source) return source;
+
+        source = this._inputRouter.registerSource(sourceId, {
+            active: false,
+            priority: sourceId === "xr" ? 100 : 30,
+            exclusiveWhenActive: sourceId === "xr",
+            releaseGraceMs: 60,
+        });
+        this._externalInputSources.set(sourceId, source);
+        return source;
+    }
+
+    private _syncRouterInputPulses(snapshot: Readonly<AppInputSnapshot> | null) {
+        if (!snapshot) return false;
+        const now = Date.now();
+        let changed = false;
+
+        const primary = snapshot.getAction(HERO_INPUT_ACTIONS.primary);
+        if (primary.pressId !== this._lastRouterPrimaryPressId) {
+            const delta = Math.max(1, primary.pressId - this._lastRouterPrimaryPressId);
+            this._lastRouterPrimaryPressId = primary.pressId;
+            this._inputPulseState.takeoffPressId += delta;
+            this._inputPulseState.takeoffPressTime = now;
+            this._inputPulseState.takeoffPressWithShift = true;
+            changed = true;
+        }
+
+        const dive = snapshot.getAction(HERO_INPUT_ACTIONS.dive);
+        if (dive.pressId !== this._lastRouterDivePressId) {
+            const delta = Math.max(1, dive.pressId - this._lastRouterDivePressId);
+            this._lastRouterDivePressId = dive.pressId;
+            this._inputPulseState.divePressId += delta;
+            this._inputPulseState.divePressTime = now;
+            this._inputPulseState.divePressWithShift = false;
+            changed = true;
+        }
+
+        const boost = snapshot.getAction(HERO_INPUT_ACTIONS.boost);
+        if (boost.pressId !== this._lastRouterBoostPressId) {
+            const delta = Math.max(1, boost.pressId - this._lastRouterBoostPressId);
+            this._lastRouterBoostPressId = boost.pressId;
+            this._inputPulseState.boostPressId += delta;
+            this._inputPulseState.boostPressTime = now;
+            changed = true;
+        }
+        return changed;
     }
 
     private _releasePointerInput(target: EventTarget | null = null) {

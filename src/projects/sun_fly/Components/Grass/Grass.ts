@@ -29,6 +29,7 @@ import {
 	GRASS_TOTAL_INSTANCE_MAX,
 	normalizeGrassConfig,
 	type GrassConfigRoot,
+	type GrassWindConfig,
 } from "./GrassConfig";
 import { normalizeChSize } from "../../config";
 import {
@@ -51,7 +52,8 @@ import {
 	GRASS_SHAPE_INFO,
 	GRASS_SHAPE_GRAPH_MONITORS,
 	GRASS_WIND_GLOW_INFO,
-	GRASS_WIND_INTERNALS_INFO,
+	GRASS_WIND_INFO,
+	GRASS_WIND_MONITORS,
 } from "./GrassGuiMeta";
 import {
 	registerSunFlyQuickControlTarget,
@@ -154,6 +156,17 @@ export type GrassQuickVisualPatch = {
 	windGlowEnabled?: boolean;
 };
 
+export type GrassWindPatch = Partial<GrassWindConfig>;
+
+const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+const mixNumber = (from: number, to: number, t: number) => from + (to - from) * t;
+const shortestAngleDelta = (from: number, to: number) => {
+	let delta = (to - from) % (Math.PI * 2);
+	if (delta > Math.PI) delta -= Math.PI * 2;
+	if (delta < -Math.PI) delta += Math.PI * 2;
+	return delta;
+};
+
 export default class Grass extends Group {
 
 	base_geometry: EditsPlaneGeometry | null = null
@@ -169,6 +182,7 @@ export default class Grass extends Group {
 
 	config: GrassConfigRoot = createGrassConfigDefaults();
 	private _guiFolder: FolderApi | null = null;
+	private _windGuiFolder: FolderApi | null = null;
 	private _guiAncestors: FolderApi[] = [];
 
 	saveConfig() {
@@ -183,6 +197,7 @@ export default class Grass extends Group {
 		const outline = tree.outline;
 		const animation = tree.animation;
 		const windGlow = tree.wind_glow ?? nextTree.wind_glow;
+		const wind = tree.wind ?? { ...nextTree.wind };
 		const cameraTiles = tree.camera_tiles ?? { ...nextTree.camera_tiles };
 		const cameraTilesDebug = cameraTiles.debug ?? { ...nextTree.camera_tiles.debug };
 		const densityMap = cameraTiles.density_map ?? { ...nextTree.camera_tiles.density_map };
@@ -198,6 +213,8 @@ export default class Grass extends Group {
 		tree.animation = animation;
 		Object.assign(windGlow, nextTree.wind_glow);
 		tree.wind_glow = windGlow;
+		Object.assign(wind, nextTree.wind);
+		tree.wind = wind;
 		Object.assign(cameraTilesDebug, nextTree.camera_tiles.debug);
 		Object.assign(densityMap, nextTree.camera_tiles.density_map);
 		Object.assign(groundMask, nextTree.camera_tiles.ground_mask);
@@ -258,12 +275,24 @@ export default class Grass extends Group {
 	private _legacyRebuilds = 0;
 	private _densityMapPeriod = 0;
 	private _windPhase = 0;
-	private _windPhaseInitialized = false;
+	private _ambientPulseTime = 0;
+	private _windStateInitialized = false;
+	private _smoothedWindDirectionRad = Math.PI * 0.25;
+	private _smoothedWindSpeed = 0;
+	private _smoothedWindStrength = 0;
+	private _smoothedWindWaveScale = 1;
 	private readonly _worldWindResolved: WorldWindResolvedState = {
 		velocity: new Vector3(),
 		directionToDeg: 45,
 		horizontalSpeed: 0,
 		verticalSpeed: 0,
+	};
+	private readonly _windMonitor = {
+		source: "Local",
+		direction_deg: 45,
+		physical_speed: 0,
+		bend_strength: 0,
+		phase: 0,
 	};
 	private _cameraTileMonitor = {
 		mode: "Center / Outer",
@@ -340,6 +369,23 @@ export default class Grass extends Group {
 	setGroundMaskMode(mode: "off" | "replace" | "multiply") {
 		this.config.tree.camera_tiles.ground_mask.mode = mode;
 		this.applyChunkGuiConfig();
+	}
+
+	setWindEnabled(enabled: boolean) {
+		this.applyWindPatch({ enabled }, true);
+	}
+
+	applyWindPatch(patch: GrassWindPatch, commit = true) {
+		Object.assign(this.config.tree.wind, patch);
+		this._normalizeConfig();
+		if (!commit) return;
+		options.Set('gras_config', this.config);
+		(this._windGuiFolder as any)?.refresh?.();
+	}
+
+	/** Навигационная цель для canonical-ссылки `Grass / Grass Wind`. */
+	getWindGuiFolder() {
+		return this._windGuiFolder;
 	}
 
 	applyQuickLayoutPatch(patch: GrassQuickLayoutPatch, commit = true) {
@@ -702,7 +748,7 @@ export default class Grass extends Group {
 		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassOutlineGlowColor, outlineAncestors, outlineGlowInput);
 
 		const animationFolder = renderModesFolder.addFolder({
-			title: "Color Pulse",
+			title: "Ambient Pulse (Legacy)",
 			expanded: false
 		});
 		addConfigEnableToggle({
@@ -900,15 +946,53 @@ export default class Grass extends Group {
 		fieldFolder.addInput(this.config.tree, 'flowMul', { label: "flow_follow", min: 0, max: 5, step: 0.001 }).on('change', () => { this.saveConfig(); });
 		addConfigDescriptionList({ folder: fieldFolder, expanded: false, items: GRASS_FIELD_INFO });
 
-		const windInternalsFolder = gui.addFolder({ title: "Grass Wind", expanded: false });
-		windInternalsFolder.addInput(this.config.tree, 'uTest_1', { label: "wind_speed" }).on('change', () => { this.saveConfig(); });
-		windInternalsFolder.addInput(this.config.tree, 'wind_wave_scale', { label: "wind_wave", min: 0.02, max: 8, step: 0.001 }).on('change', () => {
-			this._normalizeConfig();
-			this.saveConfig();
+		const wind = this.config.tree.wind;
+		const windFolder = this._windGuiFolder = gui.addFolder({ title: "Grass Wind", expanded: false });
+		const saveWind = () => this.saveConfig();
+		addConfigEnableToggle({
+			folder: windFolder,
+			getEnabled: () => wind.enabled === true,
+			setEnabled: (enabled) => this.setWindEnabled(enabled),
+			tooltip: "Grass wind adapter",
 		});
-		windInternalsFolder.addInput(this.config.tree, 'uTest_2', { label: "wind_noise" }).on('change', () => { this.saveConfig(); });
-		windInternalsFolder.addInput(this.config.tree, 'uTest_3', { label: "wind_strength" }).on('change', () => { this.saveConfig(); });
-		addConfigDescriptionList({ folder: windInternalsFolder, expanded: false, items: GRASS_WIND_INTERNALS_INFO });
+		addConfigDescriptionList({
+			folder: windFolder,
+			expanded: false,
+			items: GRASS_WIND_INFO,
+			model: this._windMonitor,
+			monitors: GRASS_WIND_MONITORS,
+		});
+		addConfigResetButton({
+			folder: windFolder,
+			target: wind as unknown as Record<string, any>,
+			getDefaults: () => createGrassConfigDefaults().tree.wind as unknown as Record<string, any>,
+			tooltip: "Reset Grass Wind",
+			onReset: () => {
+				this._normalizeConfig();
+				options.Set('gras_config', this.config);
+				(windFolder as any).refresh?.();
+			},
+		});
+		const windEnabledInput = windFolder.addInput(wind, 'enabled').on('change', saveWind);
+		addLabeledSectionBlade({ folder: windFolder, title: "Local Source", accent: GRASS_GUI.accent });
+		const windDirectionInput = windFolder.addInput(wind, 'local_direction_deg', { min: 0, max: 360, step: 0.1 }).on('change', saveWind);
+		const windSpeedInput = windFolder.addInput(wind, 'local_speed', { min: 0, max: 20, step: 0.01 }).on('change', saveWind);
+		addLabeledSectionBlade({ folder: windFolder, title: "Wave Response", accent: GRASS_GUI.accent });
+		const windPhaseInput = windFolder.addInput(wind, 'phase_scale', { min: 0, max: 4, step: 0.01 }).on('change', saveWind);
+		const windBendInput = windFolder.addInput(wind, 'bend_gain', { min: 0, max: 4, step: 0.001 }).on('change', saveWind);
+		const windNoiseInput = windFolder.addInput(wind, 'noise_bias', { min: -2, max: 3, step: 0.001 }).on('change', saveWind);
+		const windWaveInput = windFolder.addInput(wind, 'wave_scale', { min: 0.02, max: 8, step: 0.001 }).on('change', saveWind);
+		const windSmoothingInput = windFolder.addInput(wind, 'smoothing_time', { min: 0, max: 4, step: 0.01 }).on('change', saveWind);
+		const windAncestors = [gui, windFolder];
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindRoot, windAncestors, windFolder);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindEnabled, windAncestors, windEnabledInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindLocalDirection, windAncestors, windDirectionInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindLocalSpeed, windAncestors, windSpeedInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindPhaseScale, windAncestors, windPhaseInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindBendGain, windAncestors, windBendInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindNoiseBias, windAncestors, windNoiseInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindWaveScale, windAncestors, windWaveInput);
+		this._registerQuickControlTarget(SUNFLY_QUICK_CONTROL_TARGETS.grassWindSmoothingTime, windAncestors, windSmoothingInput);
 
 		return gui;
 	}
@@ -1218,7 +1302,7 @@ export default class Grass extends Group {
 				uAnimationPause: { value: this.config.tree.animation.pause },
 				uAnimationSoftness: { value: this.config.tree.animation.softness },
 				uAnimationScatter: { value: this.config.tree.animation.scatter },
-				uWindGlowEnabled: { value: this.config.tree.wind_glow.enabled ? 1 : 0 },
+				uWindGlowEnabled: { value: this.config.tree.wind.enabled && this.config.tree.wind_glow.enabled ? 1 : 0 },
 				uWindGlowDownColor: { value: hexToVec4Color(this.config.tree.wind_glow.down_color) },
 				uWindGlowUpColor: { value: hexToVec4Color(this.config.tree.wind_glow.up_color) },
 				uWindGlowMix: { value: this.config.tree.wind_glow.mix },
@@ -1237,12 +1321,12 @@ export default class Grass extends Group {
 				uInteractionThin: { value: 0.0 },
 				uInteractionWindowSize: { value: nextSpawnWidth },
 
-				uTest_1: { value: this.config.tree.uTest_1 },
-				uTest_2: { value: this.config.tree.uTest_2 },
-				uTest_3: { value: this.config.tree.uTest_3 },
-				uWindWaveScale: { value: this.config.tree.wind_wave_scale },
+				uAmbientPulseTime: { value: this._ambientPulseTime },
+				uWindNoiseBias: { value: this.config.tree.wind.noise_bias },
+				uWindBendStrength: { value: this.config.tree.wind.bend_gain },
+				uWindWaveScale: { value: this.config.tree.wind.wave_scale },
 				uWindDirection: { value: new Vector2(1, 1).normalize() },
-				uWindPhase: { value: 0 },
+				uWindPhase: { value: this._windPhase },
 			},
 			vertexShader: GRASS_VERTEX_SRC,
 			fragmentShader: GRASS_FRAGMENT_SRC,
@@ -1603,7 +1687,7 @@ export default class Grass extends Group {
 		this.green_mat.uniforms.uAnimationPause.value = this.config.tree.animation.pause;
 		this.green_mat.uniforms.uAnimationSoftness.value = this.config.tree.animation.softness;
 		this.green_mat.uniforms.uAnimationScatter.value = this.config.tree.animation.scatter;
-		this.green_mat.uniforms.uWindGlowEnabled.value = this.config.tree.wind_glow.enabled ? 1 : 0;
+		this.green_mat.uniforms.uWindGlowEnabled.value = this.config.tree.wind.enabled && this.config.tree.wind_glow.enabled ? 1 : 0;
 		this.green_mat.uniforms.uWindGlowDownColor.value = hexToVec4Color(this.config.tree.wind_glow.down_color);
 		this.green_mat.uniforms.uWindGlowUpColor.value = hexToVec4Color(this.config.tree.wind_glow.up_color);
 		this.green_mat.uniforms.uWindGlowMix.value = this.config.tree.wind_glow.mix;
@@ -1621,55 +1705,7 @@ export default class Grass extends Group {
 		this.green_mat.uniforms.uInteractionThin.value = nextInteractionThin;
 		this.green_mat.uniforms.uInteractionWindowSize.value = nextInteractionWidth;
 
-		const environmentWind = morphMesh.config.environment;
-		const syncEnvironmentWind = environmentWind.enabled
-			&& environmentWind.wind.enabled
-			&& environmentWind.wind.sync_grass;
-		const localWindDirection = syncEnvironmentWind
-			? environmentWind.wind.direction
-			: 45;
-		const localWindSpeed = syncEnvironmentWind
-			? environmentWind.wind.speed
-			: this.config.tree.uTest_1;
-		const localWindStrength = syncEnvironmentWind
-			? environmentWind.wind.strength
-			: this.config.tree.uTest_3;
-		let resolvedWindDirection = localWindDirection;
-		let resolvedWindSpeed = localWindSpeed;
-		let resolvedWindStrength = localWindStrength;
-		if (worldWind) {
-			const resolved = worldWind.resolveDirectionalConsumer(
-				"grass",
-				localWindDirection,
-				localWindSpeed,
-				heroInteraction?.position ?? morphMesh.position,
-				this._worldWindResolved,
-			);
-			resolvedWindDirection = resolved.directionToDeg;
-			resolvedWindSpeed = resolved.horizontalSpeed;
-			if (worldWind.config.consumers.grass.mode !== "local") {
-				const reference = Math.max(0.001, worldWind.config.base.speed);
-				resolvedWindStrength *= Math.max(0, Math.min(2.5, resolvedWindSpeed / reference));
-			}
-		}
-		if (!this._windPhaseInitialized) {
-			this._windPhase = Math.max(0, elapsed) * resolvedWindSpeed;
-			this._windPhaseInitialized = true;
-		} else {
-			this._windPhase += Math.max(0, Math.min(0.25, delta)) * resolvedWindSpeed;
-		}
-		const windDirectionRad = resolvedWindDirection * Math.PI / 180;
-		this.green_mat.uniforms.uTest_1.value = resolvedWindSpeed;
-		this.green_mat.uniforms.uTest_2.value = this.config.tree.uTest_2;
-		this.green_mat.uniforms.uTest_3.value = resolvedWindStrength;
-		this.green_mat.uniforms.uWindWaveScale.value = syncEnvironmentWind
-			? environmentWind.wind.wave_scale
-			: this.config.tree.wind_wave_scale;
-		this.green_mat.uniforms.uWindDirection.value.set(
-			Math.cos(windDirectionRad),
-			Math.sin(windDirectionRad),
-		);
-		this.green_mat.uniforms.uWindPhase.value = this._windPhase;
+		this._updateWindUniforms(this.green_mat, delta, morphMesh, heroInteraction, worldWind);
 
 		this.green_mat.uniforms._h.value = this.config.tree.h;
 		this.green_mat.uniforms.uGrassWindowSize.value = nextSpawnWidth;
@@ -1690,6 +1726,128 @@ export default class Grass extends Group {
 		// this.updateWeed(morphMesh);
 
 		this._updateCameraTiles(morphMesh, camera, zoneBudget, delta);
+	}
+
+	private _updateWindUniforms(
+		material: RawShaderMaterial,
+		delta: number,
+		morphMesh: MorphMesh,
+		heroInteraction: GrassInteractionState | null,
+		worldWind: WorldWind | null,
+	) {
+		const dt = Math.max(0, Math.min(0.1, delta));
+		if (this.config.tree.animation.enabled) {
+			this._ambientPulseTime = (this._ambientPulseTime + dt) % 4096;
+		}
+		material.uniforms.uAmbientPulseTime.value = this._ambientPulseTime;
+
+		const wind = this.config.tree.wind;
+		const environment = morphMesh.config.environment;
+		const syncEnvironmentWind = environment.enabled
+			&& environment.wind.enabled
+			&& environment.wind.sync_grass;
+		const localWindDirection = syncEnvironmentWind
+			? environment.wind.direction
+			: wind.local_direction_deg;
+		const localWindSpeed = syncEnvironmentWind
+			? environment.wind.speed
+			: wind.local_speed;
+		const localWindStrength = syncEnvironmentWind
+			? environment.wind.strength
+			: wind.bend_gain;
+		const localWaveScale = syncEnvironmentWind
+			? environment.wind.wave_scale
+			: wind.wave_scale;
+		const consumer = worldWind?.config.consumers.grass;
+		const consumerMode = consumer?.mode ?? "local";
+		let targetDirectionDeg = localWindDirection;
+		let targetPhysicalSpeed = localWindSpeed;
+		let targetBendStrength = localWindStrength;
+		let targetWaveScale = localWaveScale;
+		let source = syncEnvironmentWind ? "Local · Surface Legacy" : "Local · Grass";
+
+		if (worldWind) {
+			const resolved = worldWind.resolveDirectionalConsumer(
+				"grass",
+				localWindDirection,
+				localWindSpeed,
+				heroInteraction?.position ?? morphMesh.position,
+				this._worldWindResolved,
+			);
+			targetDirectionDeg = resolved.directionToDeg;
+			targetPhysicalSpeed = resolved.horizontalSpeed;
+			const referenceSpeed = Math.max(
+				0.001,
+				worldWind.system.runtime.referenceSpeed,
+				worldWind.config.base.speed,
+			);
+			const worldBendStrength = wind.bend_gain
+				* Math.max(0, Math.min(
+					2.5,
+					(resolved.worldHorizontalSpeed ?? targetPhysicalSpeed) / referenceSpeed,
+				));
+			if (consumerMode === "world") {
+				targetBendStrength = worldBendStrength;
+				targetWaveScale = wind.wave_scale;
+				source = "World";
+			} else if (consumerMode === "blend") {
+				const blend = clamp01(consumer?.mix ?? 0);
+				targetBendStrength = mixNumber(localWindStrength, worldBendStrength, blend);
+				targetWaveScale = mixNumber(localWaveScale, wind.wave_scale, blend);
+				source = syncEnvironmentWind ? "Blend · Surface + World" : "Blend · Grass + World";
+			} else if (consumerMode === "off") {
+				targetPhysicalSpeed = 0;
+				targetBendStrength = 0;
+				targetWaveScale = wind.wave_scale;
+				source = "Off · Consumer";
+			}
+		}
+
+		if (!wind.enabled) {
+			targetPhysicalSpeed = 0;
+			targetBendStrength = 0;
+			source = "Off · Grass";
+		}
+		const targetDirectionRad = targetDirectionDeg * Math.PI / 180;
+		const immediate = !wind.enabled || consumerMode === "off";
+		const response = Math.max(0, wind.smoothing_time);
+		const responseK = immediate || response <= 0.0001
+			? 1
+			: 1 - Math.exp(-dt / response);
+		if (!this._windStateInitialized) {
+			this._smoothedWindDirectionRad = targetDirectionRad;
+			this._smoothedWindSpeed = targetPhysicalSpeed;
+			this._smoothedWindStrength = targetBendStrength;
+			this._smoothedWindWaveScale = targetWaveScale;
+			this._windStateInitialized = true;
+		} else {
+			this._smoothedWindDirectionRad += shortestAngleDelta(
+				this._smoothedWindDirectionRad,
+				targetDirectionRad,
+			) * responseK;
+			this._smoothedWindSpeed = mixNumber(this._smoothedWindSpeed, targetPhysicalSpeed, responseK);
+			this._smoothedWindStrength = mixNumber(this._smoothedWindStrength, targetBendStrength, responseK);
+			this._smoothedWindWaveScale = mixNumber(this._smoothedWindWaveScale, targetWaveScale, responseK);
+		}
+		this._windPhase = (
+			this._windPhase + dt * this._smoothedWindSpeed * wind.phase_scale
+		) % 4096;
+
+		material.uniforms.uWindNoiseBias.value = wind.noise_bias;
+		material.uniforms.uWindBendStrength.value = this._smoothedWindStrength;
+		material.uniforms.uWindWaveScale.value = this._smoothedWindWaveScale;
+		material.uniforms.uWindDirection.value.set(
+			Math.cos(this._smoothedWindDirectionRad),
+			Math.sin(this._smoothedWindDirectionRad),
+		);
+		material.uniforms.uWindPhase.value = this._windPhase;
+		this._windMonitor.source = source;
+		this._windMonitor.direction_deg = (
+			(this._smoothedWindDirectionRad * 180 / Math.PI) % 360 + 360
+		) % 360;
+		this._windMonitor.physical_speed = this._smoothedWindSpeed;
+		this._windMonitor.bend_strength = this._smoothedWindStrength;
+		this._windMonitor.phase = this._windPhase;
 	}
 
 	// Постоянная решётка render-tiles. Она не читает WorldField.activeChunks и

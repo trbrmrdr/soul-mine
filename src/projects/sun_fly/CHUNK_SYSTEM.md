@@ -24,11 +24,11 @@
 - `src/projects/sun_fly/Components/WorldField/ChunkWindowGui.ts`
   Общий компактный редактор интервалов `0→Near→Mid→Far`; хранится только редактируемая внешняя граница.
 - `src/projects/sun_fly/Components/WorldField/ChunkLayerTraceView.ts`
-  Общая лёгкая planned-layout трассировка Morph/Grass/Objects/Trees: один
+  Общая лёгкая planned-layout трассировка Morph/Grass/Objects/Trees/Wind Particles: один
   `LineSegments` draw call, полная сетка зон и optional привязка углов к высоте
   `WorldField`, без создания production instances.
 - `src/projects/sun_fly/Components/WorldField/ChunkGuiCoordinator.ts`
-  Центральные tabs `Morph / Grass / Objects / Trees` и двусторонняя навигация.
+  Центральные tabs `Morph / Grass / Objects / Trees / Wind` и двусторонняя навигация.
 - `src/projects/sun_fly/Components/ChunkHelper.ts`
   Хелперы, которые подгоняют локальные окна травы/частиц/деревьев под реальное окно чанков.
 - `src/projects/sun_fly/Components/MorphMesh/MorphMesh.ts`
@@ -154,10 +154,11 @@ chunk records, поэтому отдельной distribution texture и per-fra
 - `data window` использует отдельный предел до `97×97`, необходимый для Tree radius `40` и внешнего Preload. Локальные окна Morph/Grass/Cloud сохраняют собственный предел `31`; увеличение Tree-окна не расширяет их визуальные сетки.
 - При большом data window действует существующий surface texture budget `2048×2048`: слишком высокий `height samples/cell` автоматически снижается до безопасного значения перед сборкой texture.
 - Сохранённые ключи не переименовываются: новые понятные имена являются GUI-labels и не ломают старые save.
-- Пространственные параметры разнесены по компактным tabs `Morph / Grass / Objects / Trees`. Каждый tab вызывает публичный builder владельца и меняет его настоящий config через тот же apply/save/rebuild callback.
+- Пространственные параметры разнесены по компактным tabs `Morph / Grass / Objects / Trees / Wind`. Каждый tab вызывает публичный builder владельца и меняет его настоящий config через тот же apply/save/rebuild callback.
 - Каждый владелец создаёт один `ChunkLayerControl` поверх своего настоящего config. Один и тот же builder монтируется локально внутри `MorphMesh`, `Grass`, `Surface Objects` или `Trees` и центрально в `Chunks`; это две UI-проекции, но не два config и не mirror-runtime.
 - Локальная объектная Folder обязана оставаться полной: количество, окна и специфичные chunk-параметры доступны рядом с объектом. Центральный `Chunks` даёт одинаковое сравнение слоёв и двустороннюю кнопку `↗`; Quick `CHK` даёт только компактный срез того же контракта.
 - `CloudField` пока не получает отдельный chunk-tab: его spatial-контракт добавляется только вместе с production builder владельца. `Field Debug` находится в `Diagnostics`, потому что его локальные окна являются диагностикой, а не production LOD.
+- `Wind` управляет только пространственным окном `WorldWind` particles. Само поле ветра глобально и аналитично: оно не стримится и не создаёт CPU-объекты по клеткам. `Active Window` делит один GPU pool на логические клетки `WorldField`; population вычисляется как `window² × particles/chunk` и затем ограничивается quality/total cap. Размер окна использует базовый `chunkSize`, но не обрезается data-window `WorldField.ch_size`.
 - Названия контролов и accent-цвет владельца берутся из `*GuiMeta` либо из общего chunk-builder, поэтому config/runtime остаются у владельца.
 - Цвет заголовка обозначает владельца настройки; будущие зелёный/жёлтый/красный обозначают Near/Mid/Far и не должны смешиваться с цветом владельца.
 - Near/Mid/Far/Preload показываются единым интервалом внешних окон. Редактируется только правая граница: `Near · 0→3×3`, `Mid · 3×3→7×7`; левая граница всегда вычисляется из предыдущей зоны и не хранится вторым значением.
@@ -171,7 +172,7 @@ chunk records, поэтому отдельной distribution texture и per-fra
 Обязательная одинаковая часть каждого нового chunk-aware объекта:
 
 - `Layer Status` — production master владельца;
-- `Window Bands` — Near/Mid/Far как полные нечётные окна;
+- `Window Bands` — Near/Mid/Far как полные нечётные окна; одноуровневый слой может объявить одно нечётное `Active Window` без фиктивных LOD-зон;
 - `Population` — количество или budget, если слой создаёт instances;
 - `Distribution Source` — только описание реального источника Density/Height/custom map, без второй общей texture;
 - `Edge Transition` — fade/blend, если он поддержан runtime владельца;
@@ -186,6 +187,7 @@ chunk records, поэтому отдельной distribution texture и per-fra
 - Grass: Camera Tiles, Organic Roots, per-band grass count и transition blend;
 - Surface Objects: Rocks/Shrubs/Cover per chunk и Preload;
 - Trees: total budget, fade curve/times, Center Exclusion и Legacy Far Proxy.
+- Wind Particles: active window, particles per chunk, total GPU pool cap и Hero/Camera anchor. Это распределение одного draw call, а не production wind chunks.
 
 `Preload`, `Center Exclusion` и legacy proxy живут в `Advanced`: они не являются четвёртой основной визуальной LOD-зоной и не разрастаются в Quick Panel.
 
@@ -217,7 +219,7 @@ chunk records, поэтому отдельной distribution texture и per-fra
   - `debugShowTexture`
 - `WorldFieldDebugView` не должен пересобираться каждый кадр: он держит `state key` и пересобирает debug-объекты только при изменении данных или режима показа.
 - Header `D` включает только лёгкие `Layout Trace` слои. `Texture Preview` находится в отдельной дочерней группе, по умолчанию выключен и исключён из родительской debug-иерархии, потому что большая плоскость может закрывать сцену.
-- Layout trace разрешён при выключенном production owner: тогда показываются planned cells/зоны с нулевыми instances. Он не должен автоматически включать MorphMesh, Grass, Surface Objects или Trees.
+- Layout trace разрешён при выключенном production owner: тогда показываются planned cells/зоны с нулевыми instances. Он не должен автоматически включать MorphMesh, Grass, Surface Objects, Trees или Wind Particles.
 - Morph и Grass используют общий flat planned-grid поверх текущего диапазона
   поверхности; Surface Objects и Trees тем же renderer-ом проводят четыре угла
   каждой клетки по `WorldField`. Во всех случаях `Trace Height Offset` является
@@ -225,6 +227,10 @@ chunk records, поэтому отдельной distribution texture и per-fra
 - Planned grid перестраивается только по state key окна/revision/offset. Density,
   frustum и fade не имеют права вырезать из неё пустые клетки; поэтому Trees не
   строит сетку по `_records`, где пустые чанки уже удалены бюджетом.
+- Wind Particle trace следует за выбранным Hero/Camera anchor, привязывается к
+  индексам базовых клеток `WorldField` и показывает полное `Active Window`. Он
+  использует тот же `ChunkLayerTraceView`, не зависит от density-culling частиц и
+  не увеличивает GPU pool.
 
 ## Зафиксированные решения из старого WorkPlan
 

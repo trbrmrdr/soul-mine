@@ -2,7 +2,7 @@ import type { FolderApi } from "tweakpane";
 
 import "./ChunkWindowGui.scss";
 
-export type ChunkWindowBand = "near" | "mid" | "far" | "preload";
+export type ChunkWindowBand = "active" | "near" | "mid" | "far" | "preload";
 
 export type ChunkWindowBandDefinition = {
     band: ChunkWindowBand;

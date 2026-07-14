@@ -24,7 +24,16 @@ const CONFIG_KEY = "debug_map_dock_config_v1";
 const STYLE_ID = "sun-fly-debug-map-dock-style";
 
 export type DebugMapDockMode = "stack" | "tabs" | "overlay";
-export type DebugMapDockActive = "world" | "cloud" | "camera";
+export type DebugMapDockActive =
+    | "world"
+    | "ground"
+    | "grass"
+    | "tree-density"
+    | "tree-lod"
+    | "wind-density"
+    | "wind-vectors"
+    | "cloud"
+    | "camera";
 
 export type DebugMapDockConfig = {
     enabled: boolean;
@@ -49,7 +58,15 @@ export type DebugMapWorldOverlayContext = {
     centerFieldZ: number;
     worldSize: number;
     worldField: WorldField;
+    channel?: DebugMapWorldOverlayChannel;
     fieldToMap: (fieldX: number, fieldZ: number, out: Vector2) => Vector2;
+};
+
+export type DebugMapWorldOverlayChannel = "all" | "density" | "vectors";
+
+export type DebugMapAvailability = {
+    available: boolean;
+    reason?: string;
 };
 
 export type DebugMapWorldOverlayProvider = {
@@ -57,9 +74,57 @@ export type DebugMapWorldOverlayProvider = {
     title: string;
     order?: number;
     isEnabled: () => boolean;
+    /** Только сохранённый флаг канала владельца; готовность источника описывает availability. */
+    isChannelEnabled?: (channel: Exclude<DebugMapWorldOverlayChannel, "all">) => boolean;
+    /** Runtime-готовность legacy-provider с единственным каналом карты. */
+    availability?: () => DebugMapAvailability;
+    /** Runtime-готовность источника, намеренно отделённая от сохранённого D-флага владельца. */
+    getChannelAvailability?: (channel: Exclude<DebugMapWorldOverlayChannel, "all">) => DebugMapAvailability;
     draw: (context: DebugMapWorldOverlayContext) => void;
     legendLines?: () => readonly string[];
 };
+
+type DebugMapPanelKind = "cpu" | "gpu";
+
+type DebugMapDefinition = {
+    id: DebugMapDockActive;
+    title: string;
+    kind: DebugMapPanelKind;
+    order: number;
+    channel?: Exclude<DebugMapWorldOverlayChannel, "all">;
+};
+
+type DebugMapRuntimeState = {
+    enabled: boolean;
+    available: boolean;
+    reason: string;
+};
+
+type DebugMapPanelRecord = {
+    definition: DebugMapDefinition;
+    panel: HTMLDivElement;
+    header: HTMLDivElement;
+    body: HTMLDivElement;
+    tab: HTMLButtonElement;
+    status: HTMLDivElement;
+    canvas: HTMLCanvasElement | null;
+    ctx: CanvasRenderingContext2D | null;
+    pixels: ImageData | null;
+};
+
+const DEBUG_MAP_DEFINITIONS: readonly DebugMapDefinition[] = [
+    { id: "world", title: "World / Morph", kind: "cpu", order: 10 },
+    { id: "ground", title: "Ground Height", kind: "cpu", order: 20 },
+    { id: "grass", title: "Grass Density", kind: "cpu", order: 30 },
+    { id: "tree-density", title: "Tree Density", kind: "cpu", order: 40 },
+    { id: "tree-lod", title: "Tree LOD", kind: "cpu", order: 50 },
+    { id: "wind-density", title: "Wind Density", kind: "cpu", order: 60, channel: "density" },
+    { id: "wind-vectors", title: "Wind Vectors", kind: "cpu", order: 70, channel: "vectors" },
+    { id: "cloud", title: "Cloud State", kind: "gpu", order: 80 },
+    { id: "camera", title: "Hero Camera", kind: "gpu", order: 90 },
+];
+
+const DEBUG_MAP_IDS = new Set<DebugMapDockActive>(DEBUG_MAP_DEFINITIONS.map(definition => definition.id));
 
 function defaults(): DebugMapDockConfig {
     return {
@@ -79,10 +144,13 @@ function defaults(): DebugMapDockConfig {
 
 function normalize(raw: Partial<DebugMapDockConfig> | null | undefined): DebugMapDockConfig {
     const base = defaults();
+    const active = typeof raw?.active === "string" && DEBUG_MAP_IDS.has(raw.active as DebugMapDockActive)
+        ? raw.active as DebugMapDockActive
+        : "world";
     return {
         enabled: raw?.enabled !== false,
         mode: raw?.mode === "tabs" || raw?.mode === "overlay" ? raw.mode : "stack",
-        active: raw?.active === "cloud" || raw?.active === "camera" ? raw.active : "world",
+        active,
         world_enabled: raw?.world_enabled !== false,
         ground_mask_enabled: raw?.ground_mask_enabled === true,
         grass_enabled: raw?.grass_enabled === true,
@@ -100,50 +168,39 @@ function ensureStyle() {
     style.id = STYLE_ID;
     style.textContent = `
 .sun-fly-debug-map-dock { position:absolute; left:12px; bottom:76px; z-index:9; display:flex; flex-direction:column; align-items:flex-start; gap:5px; pointer-events:none; font:10px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace; color:#e7f0ff; }
-.sun-fly-debug-map-tabs { display:flex; gap:3px; pointer-events:auto; }
+.sun-fly-debug-map-tabs { display:flex; max-width:min(96vw,760px); flex-wrap:wrap; gap:3px; pointer-events:auto; }
 .sun-fly-debug-map-tabs button { border:1px solid rgba(180,205,235,.38); background:rgba(5,10,18,.72); color:inherit; padding:3px 7px; cursor:pointer; opacity:.68; }
 .sun-fly-debug-map-tabs button.is-active { opacity:1; border-color:#7fd8ff; background:rgba(12,34,50,.9); }
+.sun-fly-debug-map-tabs button.is-enabled:not(.is-active) { opacity:.86; border-color:rgba(116,214,166,.55); }
+.sun-fly-debug-map-tabs button:disabled { cursor:not-allowed; opacity:.34; border-style:dashed; }
 .sun-fly-debug-map-stack { display:flex; flex-direction:column-reverse; gap:7px; }
+.sun-fly-debug-map-stack.is-stack { height:calc(100vh - 100px); flex-wrap:wrap; align-content:flex-start; }
 .sun-fly-debug-map-stack.is-overlay { position:relative; display:block; }
 .sun-fly-debug-map-stack.is-overlay .sun-fly-debug-map-panel { position:absolute; inset:0 auto auto 0; }
 .sun-fly-debug-map-stack.is-overlay .sun-fly-debug-map-header { display:none; }
-.sun-fly-debug-map-stack.is-overlay .sun-fly-debug-map-panel[data-map-id="world"] { z-index:2; }
-.sun-fly-debug-map-stack.is-overlay .sun-fly-debug-map-panel[data-map-id="cloud"],
-.sun-fly-debug-map-stack.is-overlay .sun-fly-debug-map-panel[data-map-id="camera"] { z-index:1; }
 .sun-fly-debug-map-panel { pointer-events:none; }
+.sun-fly-debug-map-panel.is-unavailable .sun-fly-debug-map-body { border-style:dashed; background:rgba(25,10,12,.74); }
+.sun-fly-debug-map-panel.is-unavailable .sun-fly-debug-map-header { opacity:.62; }
 .sun-fly-debug-map-header { display:flex; justify-content:space-between; align-items:center; min-height:18px; padding:0 5px; border:1px solid rgba(180,205,235,.34); border-bottom:0; background:rgba(5,10,18,.8); pointer-events:auto; cursor:pointer; }
 .sun-fly-debug-map-body { position:relative; box-sizing:border-box; border:1px solid rgba(180,205,235,.42); background:rgba(3,8,15,.12); overflow:hidden; }
 .sun-fly-debug-map-body canvas { display:block; width:100%; height:100%; image-rendering:pixelated; }
-.sun-fly-debug-map-legend { position:absolute; left:5px; bottom:5px; padding:4px 5px; background:rgba(2,7,12,.76); white-space:pre; pointer-events:none; }
+.sun-fly-debug-map-status { position:absolute; inset:0; display:none; align-items:center; justify-content:center; box-sizing:border-box; padding:12px; background:rgba(4,8,13,.82); color:#ffb5aa; text-align:center; white-space:normal; }
+.sun-fly-debug-map-panel.is-unavailable .sun-fly-debug-map-status { display:flex; }
 `;
     document.head.appendChild(style);
 }
 
 export class DebugMapDock {
     readonly config: DebugMapDockConfig;
+    private readonly _listeners = new Set<() => void>();
     private _root: HTMLDivElement | null = null;
     private _tabs: HTMLDivElement | null = null;
     private _stack: HTMLDivElement | null = null;
-    private _worldPanel: HTMLDivElement | null = null;
-    private _worldHeader: HTMLDivElement | null = null;
-    private _worldTab: HTMLButtonElement | null = null;
-    private _worldBody: HTMLDivElement | null = null;
-    private _worldCanvas: HTMLCanvasElement | null = null;
-    private _worldCtx: CanvasRenderingContext2D | null = null;
-    private _worldPixels: ImageData | null = null;
-    private _cloudPanel: HTMLDivElement | null = null;
-    private _cloudBody: HTMLDivElement | null = null;
-    private _cameraPanel: HTMLDivElement | null = null;
-    private _cameraBody: HTMLDivElement | null = null;
-    private _legend: HTMLDivElement | null = null;
+    private readonly _panels = new Map<DebugMapDockActive, DebugMapPanelRecord>();
+    private readonly _mapStates = new Map<DebugMapDockActive, DebugMapRuntimeState>();
     private _folder: FolderApi | null = null;
     private readonly _quickControlTargetDisposers: Array<() => void> = [];
     private _drawCooldown = 0;
-    private _cloudAvailable = false;
-    private _cameraAvailable = false;
-    private _treeOverlayAvailable = false;
-    private _externalWorldOverlayAvailable = false;
-    private _worldLayerLabel = "";
     private readonly _worldOverlayProviders = new Map<string, DebugMapWorldOverlayProvider>();
     private readonly _worldOverlayContext: DebugMapWorldOverlayContext = {
         ctx: null as unknown as CanvasRenderingContext2D,
@@ -152,6 +209,7 @@ export class DebugMapDock {
         centerFieldZ: 0,
         worldSize: 1,
         worldField: null as unknown as WorldField,
+        channel: "all",
         fieldToMap: (fieldX, fieldZ, out) => this._fieldToWorldMap(fieldX, fieldZ, out),
     };
     private readonly _heroField = new Vector2();
@@ -163,6 +221,18 @@ export class DebugMapDock {
 
     constructor() {
         this.config = normalize(options.Read(CONFIG_KEY, defaults(), true));
+        DEBUG_MAP_DEFINITIONS.forEach(definition => {
+            this._mapStates.set(definition.id, {
+                enabled: this._legacyConfigEnabled(definition.id),
+                available: false,
+                reason: "Источник ещё не подключён",
+            });
+        });
+    }
+
+    subscribeConfig(listener: () => void) {
+        this._listeners.add(listener);
+        return () => this._listeners.delete(listener);
     }
 
     registerWorldOverlayProvider(provider: DebugMapWorldOverlayProvider) {
@@ -191,57 +261,56 @@ export class DebugMapDock {
         this._tabs = tabs;
         this._stack = stack;
 
-        const world = this._createPanel("world", "World / Morph / Grass", true);
-        this._worldPanel = world.panel;
-        this._worldHeader = world.header;
-        this._worldTab = world.tab;
-        this._worldBody = world.body;
-        this._worldCanvas = document.createElement("canvas");
-        this._worldCtx = this._worldCanvas.getContext("2d");
-        world.body.appendChild(this._worldCanvas);
-        const legend = document.createElement("div");
-        legend.className = "sun-fly-debug-map-legend";
-        legend.textContent = "N near  M mid  F far  P preload\nA ground alpha  G grass density\nTD tree density: dark 0 → green 1\nTL tree load zones / candidates\nH hero  C camera\nS sun   W surface legacy wind";
-        world.body.appendChild(legend);
-        this._legend = legend;
-
-        const cloud = this._createPanel("cloud", "Cloud state", false);
-        this._cloudPanel = cloud.panel;
-        this._cloudBody = cloud.body;
-        const camera = this._createPanel("camera", "Hero camera", false);
-        this._cameraPanel = camera.panel;
-        this._cameraBody = camera.body;
+        DEBUG_MAP_DEFINITIONS
+            .slice()
+            .sort((a, b) => a.order - b.order)
+            .forEach(definition => this._createPanel(definition));
         this._syncLayout();
     }
 
-    private _createPanel(id: "world" | "cloud" | "camera", title: string, hasCanvas: boolean) {
+    private _createPanel(definition: DebugMapDefinition) {
         const panel = document.createElement("div");
         panel.className = "sun-fly-debug-map-panel";
-        panel.dataset.mapId = id;
+        panel.dataset.mapId = definition.id;
+        panel.dataset.mapKind = definition.kind;
+        panel.style.zIndex = String(definition.kind === "gpu" ? 1 : 10 + definition.order);
         const header = document.createElement("div");
         header.className = "sun-fly-debug-map-header";
-        header.textContent = title;
-        header.addEventListener("click", () => {
-            this.config.active = id;
-            this._save();
-            this._syncLayout();
-        });
+        header.textContent = definition.title;
+        header.addEventListener("click", () => this._activateMap(definition.id));
         const body = document.createElement("div");
         body.className = "sun-fly-debug-map-body";
-        if (!hasCanvas) body.style.background = "transparent";
+        if (definition.kind === "gpu") body.style.background = "transparent";
+        let canvas: HTMLCanvasElement | null = null;
+        let ctx: CanvasRenderingContext2D | null = null;
+        if (definition.kind === "cpu") {
+            canvas = document.createElement("canvas");
+            ctx = canvas.getContext("2d");
+            body.appendChild(canvas);
+        }
+        const status = document.createElement("div");
+        status.className = "sun-fly-debug-map-status";
+        status.textContent = "Источник недоступен";
+        body.appendChild(status);
         panel.append(header, body);
         this._stack!.appendChild(panel);
         const tab = document.createElement("button");
         tab.type = "button";
-        tab.textContent = title;
-        tab.dataset.mapId = id;
-        tab.addEventListener("click", () => {
-            this.config.active = id;
-            this._save();
-            this._syncLayout();
-        });
+        tab.textContent = definition.title;
+        tab.dataset.mapId = definition.id;
+        tab.addEventListener("click", () => this._activateMap(definition.id));
         this._tabs!.appendChild(tab);
-        return { panel, header, body, tab };
+        this._panels.set(definition.id, {
+            definition,
+            panel,
+            header,
+            body,
+            tab,
+            status,
+            canvas,
+            ctx,
+            pixels: null,
+        });
     }
 
     initGUI(
@@ -255,16 +324,29 @@ export class DebugMapDock {
             folder,
             target: this.config as unknown as Record<string, any>,
             getDefaults: defaults,
-            onReset: () => { this._save(); this._syncLayout(); },
+            onReset: () => { this._save(); this._syncLayout(); this._emit(); },
             tooltip: "Reset debug map dock",
         });
-        const onChange = () => { this._save(); this._syncLayout(); };
+        const onChange = () => { this._drawCooldown = 0; this._save(); this._syncLayout(); this._emit(); };
         const enabledBinding = folder.addInput(this.config, "enabled", { label: "dock enabled" }).on("change", onChange);
         addConfigEnableBinding({ folder, model: this.config as unknown as Record<string, any>, key: "enabled", onChange, tooltip: "Debug map dock" });
         const modeBinding = folder.addInput(this.config, "mode", { label: "layout", options: { Stack: "stack", Tabs: "tabs", Overlay: "overlay" } }).on("change", onChange);
-        const activeBinding = folder.addInput(this.config, "active", { label: "GPU / base", options: { World: "world", Cloud: "cloud", Hero: "camera" } }).on("change", onChange);
+        const activeBinding = folder.addInput(this.config, "active", {
+            label: "active map / GPU base",
+            options: {
+                "World / Morph": "world",
+                "Ground Height": "ground",
+                "Grass Density": "grass",
+                "Tree Density": "tree-density",
+                "Tree LOD": "tree-lod",
+                "Wind Density": "wind-density",
+                "Wind Vectors": "wind-vectors",
+                "Cloud State": "cloud",
+                "Hero Camera": "camera",
+            },
+        }).on("change", onChange);
         const worldBinding = folder.addInput(this.config, "world_enabled", { label: "World / Morph" }).on("change", onChange);
-        folder.addInput(this.config, "ground_mask_enabled", { label: "Ground Height Mask" }).on("change", onChange);
+        const groundBinding = folder.addInput(this.config, "ground_mask_enabled", { label: "Ground Height Mask" }).on("change", onChange);
         const grassBinding = folder.addInput(this.config, "grass_enabled", { label: "Grass density" }).on("change", onChange);
         const cameraBinding = folder.addInput(this.config, "camera_enabled", { label: "Hero camera panel" }).on("change", onChange);
         let cloudBinding: { element: HTMLElement } | null = null;
@@ -272,12 +354,13 @@ export class DebugMapDock {
             cloudBinding = folder.addInput(cloudField.config.state_field, "debug_map_enabled", { label: "Cloud state" }).on("change", () => {
                 if (cloudField.config.state_field.debug_map_enabled) cloudField.config.state_field.enabled = true;
                 cloudField.saveConfig();
+                this._drawCooldown = 0;
                 this._syncLayout();
+                this._emit();
             });
         }
         const sizeBinding = folder.addInput(this.config, "size", { label: "map size", min: 112, max: 320, step: 1 }).on("change", onChange);
         const opacityBinding = folder.addInput(this.config, "overlay_opacity", { label: "overlay opacity", min: 0.05, max: 1, step: 0.01 }).on("change", onChange);
-        folder.addInput(this.config, "legend", { label: "legend" }).on("change", onChange);
         const updateHzBinding = folder.addInput(this.config, "update_hz", { label: "World map Hz", min: 1, max: 20, step: 1 }).on("change", onChange);
         addConfigDescriptionList({ folder, expanded: false, items: DEBUG_MAP_DOCK_INFO });
         this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
@@ -292,6 +375,7 @@ export class DebugMapDock {
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugMode, modeBinding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugActive, activeBinding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugWorld, worldBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugGround, groundBinding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugGrass, grassBinding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugCamera, cameraBinding);
         if (cloudBinding) registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugCloud, cloudBinding);
@@ -304,12 +388,15 @@ export class DebugMapDock {
     applyConfig(patch: Partial<DebugMapDockConfig>, commit = true) {
         const previousSize = this.config.size;
         Object.assign(this.config, normalize({ ...this.config, ...patch }));
-        if (this.config.size !== previousSize) this._worldPixels = null;
+        if (this.config.size !== previousSize) {
+            this._panels.forEach(panel => { panel.pixels = null; });
+        }
         this._drawCooldown = 0;
         this._syncLayout();
         if (commit) {
             this._save();
             (this._folder as any)?.refresh?.();
+            this._emit();
         }
     }
 
@@ -317,118 +404,256 @@ export class DebugMapDock {
         options.Set(CONFIG_KEY, this.config);
     }
 
+    private _activateMap(id: DebugMapDockActive) {
+        const state = this._mapStates.get(id);
+        if (!state?.enabled || !state.available) return;
+        this.config.active = id;
+        this._drawCooldown = 0;
+        this._save();
+        (this._folder as any)?.refresh?.();
+        this._syncLayout();
+        this._emit();
+    }
+
+    private _legacyConfigEnabled(id: DebugMapDockActive) {
+        if (id === "world") return this.config.world_enabled;
+        if (id === "ground") return this.config.ground_mask_enabled;
+        if (id === "grass") return this.config.grass_enabled;
+        if (id === "camera") return this.config.camera_enabled;
+        return false;
+    }
+
+    private _setMapState(id: DebugMapDockActive, state: DebugMapRuntimeState) {
+        const previous = this._mapStates.get(id);
+        if (previous
+            && previous.enabled === state.enabled
+            && previous.available === state.available
+            && previous.reason === state.reason) return false;
+        this._mapStates.set(id, state);
+        return true;
+    }
+
+    private _updateMapStates(
+        worldField: WorldField,
+        grass: Grass | null,
+        worldVisualLab: WorldVisualLab | null,
+        cloudField: CloudField | null,
+        heroCameraAvailable: boolean,
+    ) {
+        let changed = false;
+        changed = this._setMapState("world", {
+            enabled: this.config.world_enabled,
+            available: true,
+            reason: this.config.world_enabled ? "" : "Карта World / Morph выключена в Debug Maps",
+        }) || changed;
+
+        const groundAvailable = worldField.isGroundHeightMaskEnabled();
+        changed = this._setMapState("ground", {
+            enabled: this.config.ground_mask_enabled,
+            available: groundAvailable,
+            reason: !this.config.ground_mask_enabled
+                ? "Ground Height выключена в Debug Maps"
+                : groundAvailable ? "" : "Morph / Ground Height Mask выключена у владельца",
+        }) || changed;
+
+        const grassAvailable = grass?.isDensityMapEnabled() === true;
+        const grassDebugEnabled = grass?.config.tree.camera_tiles.debug.enabled === true;
+        const grassEnabled = this.config.grass_enabled && grassDebugEnabled;
+        changed = this._setMapState("grass", {
+            enabled: grassEnabled,
+            available: grassAvailable,
+            reason: !grass
+                ? "Grass не создан"
+                : !grassAvailable
+                    ? "Grass Density Map выключена у владельца"
+                    : !this.config.grass_enabled
+                        ? "Grass Density выключена в Debug Maps"
+                        : !grassDebugEnabled ? "Grass / Density Map D выключен" : "",
+        }) || changed;
+
+        const treeConfig = worldVisualLab?.config.trees;
+        const treeDensityEnabled = treeConfig?.density_debug === true;
+        const treeDensityAvailable = worldVisualLab !== null
+            && treeConfig?.enabled === true
+            && treeConfig.chunk_lod_enabled === true;
+        changed = this._setMapState("tree-density", {
+            enabled: treeDensityEnabled,
+            available: treeDensityAvailable,
+            reason: !worldVisualLab
+                ? "World Visual Lab не создан"
+                : !treeDensityEnabled
+                    ? "Trees / Density Map D выключен"
+                    : treeConfig?.enabled !== true
+                        ? "Tree Layer выключен"
+                        : treeConfig.chunk_lod_enabled !== true ? "Tree Chunk LOD выключен" : "",
+        }) || changed;
+
+        const treeLodEnabled = treeConfig?.lod_debug === true;
+        const treeLodAvailable = worldVisualLab !== null && treeConfig?.chunk_lod_enabled === true;
+        changed = this._setMapState("tree-lod", {
+            enabled: treeLodEnabled,
+            available: treeLodAvailable,
+            reason: !worldVisualLab
+                ? "World Visual Lab не создан"
+                : !treeLodEnabled
+                    ? "Trees / Chunk LOD D выключен"
+                    : treeConfig?.chunk_lod_enabled !== true ? "Tree Chunk LOD выключен" : "",
+        }) || changed;
+
+        changed = this._setMapState("wind-density", this._getWindMapState("density")) || changed;
+        changed = this._setMapState("wind-vectors", this._getWindMapState("vectors")) || changed;
+
+        const cloudEnabled = cloudField?.config.state_field.debug_map_enabled === true;
+        const cloudAvailable = cloudField?.config.enabled === true
+            && cloudField.config.state_field.enabled === true;
+        changed = this._setMapState("cloud", {
+            enabled: cloudEnabled,
+            available: cloudAvailable,
+            reason: !cloudField
+                ? "CloudField не создан"
+                : !cloudEnabled
+                    ? "Cloud State Map выключена у владельца"
+                    : cloudField.config.enabled !== true
+                        ? "CloudField выключен"
+                        : cloudField.config.state_field.enabled !== true ? "Cloud State Field выключен" : "",
+        }) || changed;
+
+        changed = this._setMapState("camera", {
+            enabled: this.config.camera_enabled,
+            available: heroCameraAvailable,
+            reason: !this.config.camera_enabled
+                ? "Hero Camera выключена в Debug Maps"
+                : heroCameraAvailable ? "" : "Hero Camera debug mode недоступен",
+        }) || changed;
+        return changed;
+    }
+
+    private _getWindMapState(channel: Exclude<DebugMapWorldOverlayChannel, "all">): DebugMapRuntimeState {
+        const providers = Array.from(this._worldOverlayProviders.values());
+        if (providers.length === 0) {
+            return { enabled: false, available: false, reason: "World Wind provider не зарегистрирован" };
+        }
+        const entries = providers.map(provider => ({
+            provider,
+            enabled: provider.isChannelEnabled
+                ? provider.isChannelEnabled(channel)
+                : provider.isEnabled(),
+            state: provider.getChannelAvailability?.(channel)
+                ?? provider.availability?.()
+                ?? { available: true },
+        }));
+        const enabled = entries.some(entry => entry.enabled);
+        const available = entries.some(entry => entry.enabled && entry.state.available);
+        const firstUnavailableReason = entries.find(entry => entry.enabled && !entry.state.available)?.state.reason;
+        return {
+            enabled,
+            available,
+            reason: !enabled
+                ? `World Wind / ${channel === "density" ? "Map Density" : "Map Vectors"} D выключен`
+                : available ? "" : firstUnavailableReason || "World Wind source недоступен",
+        };
+    }
+
     private _syncLayout() {
         if (!this._root) return;
-        const dockEnabled = this.config.enabled;
-        const worldVisible = dockEnabled && (
-            this.config.world_enabled
-            || this.config.ground_mask_enabled
-            || this.config.grass_enabled
-            || this._treeOverlayAvailable
-            || this._externalWorldOverlayAvailable
-        );
-        const cloudVisible = dockEnabled && this._cloudAvailable;
-        const cameraVisible = dockEnabled && this._cameraAvailable && this.config.camera_enabled;
         const tabsMode = this.config.mode === "tabs";
         const overlayMode = this.config.mode === "overlay";
-        const singleViewportMode = tabsMode || overlayMode;
-        if (singleViewportMode && this.config.active === "cloud" && !cloudVisible) this.config.active = worldVisible ? "world" : "camera";
-        if (singleViewportMode && this.config.active === "camera" && !cameraVisible) this.config.active = worldVisible ? "world" : "cloud";
-        if (singleViewportMode && this.config.active === "world" && !worldVisible && cloudVisible) this.config.active = "cloud";
-        if (singleViewportMode && this.config.active === "world" && !worldVisible && !cloudVisible && cameraVisible) this.config.active = "camera";
-        this._root.style.display = dockEnabled && (worldVisible || cloudVisible || cameraVisible) ? "flex" : "none";
-        if (this._tabs) this._tabs.style.display = singleViewportMode ? "flex" : "none";
+        const selectable = DEBUG_MAP_DEFINITIONS.filter(definition => {
+            const state = this._mapStates.get(definition.id);
+            return state?.enabled === true && state.available === true;
+        });
+        const previousActive = this.config.active;
+        const activeState = this._mapStates.get(this.config.active);
+        if ((tabsMode || overlayMode) && (!activeState?.enabled || !activeState.available)) {
+            const fallback = overlayMode
+                ? selectable.find(definition => definition.kind === "gpu") ?? selectable[0]
+                : selectable[0];
+            if (fallback) this.config.active = fallback.id;
+        }
+        if (this.config.active !== previousActive) (this._folder as any)?.refresh?.();
+        const activeDefinition = DEBUG_MAP_DEFINITIONS.find(definition => definition.id === this.config.active);
+        const gpuBaseActive = overlayMode
+            && activeDefinition?.kind === "gpu"
+            && this._mapStates.get(activeDefinition.id)?.enabled === true
+            && this._mapStates.get(activeDefinition.id)?.available === true;
+        const hasStackPanel = DEBUG_MAP_DEFINITIONS.some(definition => this._mapStates.get(definition.id)?.enabled === true);
+        this._root.style.display = this.config.enabled && (tabsMode || overlayMode || hasStackPanel) ? "flex" : "none";
+        if (this._tabs) this._tabs.style.display = tabsMode || overlayMode ? "flex" : "none";
         if (this._stack) {
             this._stack.classList.toggle("is-overlay", overlayMode);
+            this._stack.classList.toggle("is-stack", !tabsMode && !overlayMode);
+            this._stack.classList.toggle("is-tabs", tabsMode);
             this._stack.style.width = overlayMode ? `${this.config.size}px` : "";
             this._stack.style.height = overlayMode ? `${this.config.size}px` : "";
         }
-        const gpuBaseActive = overlayMode && this.config.active !== "world";
-        if (this._worldPanel) this._worldPanel.style.display = worldVisible && (!tabsMode || this.config.active === "world") ? "block" : "none";
-        if (overlayMode && this._worldPanel) this._worldPanel.style.display = worldVisible ? "block" : "none";
-        if (this._cloudPanel) this._cloudPanel.style.display = cloudVisible && (!singleViewportMode || this.config.active === "cloud") ? "block" : "none";
-        if (this._cameraPanel) this._cameraPanel.style.display = cameraVisible && (!singleViewportMode || this.config.active === "camera") ? "block" : "none";
-        this._root.querySelectorAll<HTMLButtonElement>(".sun-fly-debug-map-tabs button").forEach(button => {
-            const id = button.dataset.mapId;
-            const available = id === "world" ? worldVisible : id === "cloud" ? cloudVisible : cameraVisible;
-            button.style.display = available ? "block" : "none";
-            button.classList.toggle("is-active", id === this.config.active);
+        this._panels.forEach(record => {
+            const state = this._mapStates.get(record.definition.id) ?? {
+                enabled: false,
+                available: false,
+                reason: "Источник не зарегистрирован",
+            };
+            const usable = state.enabled && state.available;
+            const isActive = record.definition.id === this.config.active;
+            const visible = !this.config.enabled
+                ? false
+                : tabsMode
+                    ? usable && isActive
+                    : overlayMode
+                        ? record.definition.kind === "gpu"
+                            ? usable && isActive
+                            : usable
+                        : state.enabled;
+            record.panel.style.display = visible ? "block" : "none";
+            record.panel.classList.toggle("is-unavailable", state.enabled && !state.available);
+            record.panel.dataset.available = state.available ? "true" : "false";
+            record.status.textContent = state.reason || "Источник недоступен";
+            record.body.style.width = `${this.config.size}px`;
+            record.body.style.height = `${this.config.size}px`;
+            record.tab.style.display = "block";
+            record.tab.disabled = !usable;
+            record.tab.classList.toggle("is-active", usable && isActive);
+            record.tab.classList.toggle("is-enabled", state.enabled);
+            record.tab.title = usable
+                ? `${record.definition.title}: доступно`
+                : `${record.definition.title}: ${state.reason || (state.enabled ? "источник недоступен" : "выключено владельцем")}`;
+            if (record.canvas) {
+                record.canvas.style.opacity = gpuBaseActive ? String(this.config.overlay_opacity) : "1";
+                record.canvas.style.mixBlendMode = overlayMode ? "screen" : "normal";
+            }
         });
-        [this._worldBody, this._cloudBody, this._cameraBody].forEach(body => {
-            if (!body) return;
-            body.style.width = `${this.config.size}px`;
-            body.style.height = `${this.config.size}px`;
-        });
-        if (this._worldCanvas) {
-            this._worldCanvas.style.opacity = gpuBaseActive ? String(this.config.overlay_opacity) : "1";
-            this._worldCanvas.style.mixBlendMode = gpuBaseActive ? "screen" : "normal";
-        }
-        if (this._legend) this._legend.style.display = this.config.legend ? "block" : "none";
     }
 
     update(delta: number, worldField: WorldField, morphMesh: MorphMesh, grass: Grass | null, worldVisualLab: WorldVisualLab | null, heroWorld: Vector3 | null, heroMotion: Vector3 | null, camera: Camera, cloudField: CloudField | null, heroCameraAvailable = false) {
-        const cloudAvailable = cloudField?.config.enabled === true
-            && cloudField.config.state_field.enabled === true
-            && cloudField.config.state_field.debug_map_enabled === true;
-        const treeConfig = worldVisualLab?.config.trees;
-        const treeOverlayAvailable = treeConfig?.lod_debug === true
-            || (treeConfig?.enabled === true && treeConfig.density_debug === true);
-        const activeWorldOverlayProviders = this._getActiveWorldOverlayProviders();
-        const externalWorldOverlayAvailable = activeWorldOverlayProviders.length > 0;
-        if (treeOverlayAvailable && !this._treeOverlayAvailable && this.config.mode === "tabs") {
-            this.config.active = "world";
-        }
-        if (cloudAvailable !== this._cloudAvailable
-            || heroCameraAvailable !== this._cameraAvailable
-            || treeOverlayAvailable !== this._treeOverlayAvailable
-            || externalWorldOverlayAvailable !== this._externalWorldOverlayAvailable) {
-            this._cloudAvailable = cloudAvailable;
-            this._cameraAvailable = heroCameraAvailable;
-            this._treeOverlayAvailable = treeOverlayAvailable;
-            this._externalWorldOverlayAvailable = externalWorldOverlayAvailable;
+        if (this._updateMapStates(worldField, grass, worldVisualLab, cloudField, heroCameraAvailable)) {
             this._syncLayout();
-            // The final provider may have been disabled, so refresh the legend
-            // even when the map exits before another canvas redraw.
-            this._syncWorldOverlayLegend();
-        }
-        const worldLayers = [
-            this.config.world_enabled ? "World" : "",
-            this.config.ground_mask_enabled ? "Ground" : "",
-            this.config.grass_enabled ? "Grass" : "",
-            treeConfig?.density_debug ? "Tree Density" : "",
-            treeConfig?.lod_debug ? "Tree LOD" : "",
-            ...activeWorldOverlayProviders.map(provider => provider.title),
-        ].filter(Boolean).join(" · ") || "World map";
-        if (worldLayers !== this._worldLayerLabel) {
-            this._worldLayerLabel = worldLayers;
-            if (this._worldHeader) this._worldHeader.textContent = worldLayers;
-            if (this._worldTab) this._worldTab.textContent = worldLayers;
+            this._emit();
         }
         this._drawCooldown -= Math.max(0, delta);
-        const worldPanelVisible = this._worldPanel?.style.display !== "none";
-        if (!this.config.enabled
-            || (!this.config.world_enabled
-                && !this.config.ground_mask_enabled
-                && !this.config.grass_enabled
-                && !this._treeOverlayAvailable
-                && !this._externalWorldOverlayAvailable)
-            || !worldPanelVisible
-            || this._drawCooldown > 0) return;
+        if (!this.config.enabled || this._drawCooldown > 0) return;
+        const visibleCpuMaps = DEBUG_MAP_DEFINITIONS.filter(definition => {
+            if (definition.kind !== "cpu") return false;
+            const record = this._panels.get(definition.id);
+            const state = this._mapStates.get(definition.id);
+            return record?.panel.style.display !== "none" && state?.enabled === true && state.available === true;
+        });
+        if (visibleCpuMaps.length === 0) return;
         this._drawCooldown = 1 / this.config.update_hz;
-        this._drawWorldMap(worldField, morphMesh, grass, worldVisualLab, heroWorld, heroMotion, camera, cloudField);
+        visibleCpuMaps.forEach(definition => {
+            this._drawCpuMap(definition, worldField, morphMesh, grass, worldVisualLab, heroWorld, heroMotion, camera, cloudField);
+        });
     }
 
     getCloudMapRect(renderCanvas: HTMLCanvasElement): DebugMapRect | null {
-        return this._getGpuPanelRect(this._cloudBody, this._cloudPanel, renderCanvas, true) as DebugMapRect | null;
+        return this._getGpuPanelRect(this._panels.get("cloud"), renderCanvas, true) as DebugMapRect | null;
     }
 
     getHeroCameraRect(renderCanvas: HTMLCanvasElement) {
-        return this._getGpuPanelRect(this._cameraBody, this._cameraPanel, renderCanvas, false);
+        return this._getGpuPanelRect(this._panels.get("camera"), renderCanvas, false);
     }
 
-    private _getGpuPanelRect(body: HTMLDivElement | null, panel: HTMLDivElement | null, renderCanvas: HTMLCanvasElement, physicalPixels: boolean) {
-        if (!body || panel?.style.display === "none") return null;
-        const map = body.getBoundingClientRect();
+    private _getGpuPanelRect(record: DebugMapPanelRecord | undefined, renderCanvas: HTMLCanvasElement, physicalPixels: boolean) {
+        if (!record || record.panel.style.display === "none" || record.panel.dataset.available !== "true") return null;
+        const map = record.body.getBoundingClientRect();
         const canvas = renderCanvas.getBoundingClientRect();
         if (map.width <= 0 || canvas.width <= 0) return null;
         const scaleX = physicalPixels ? renderCanvas.width / canvas.width : 1;
@@ -443,15 +668,16 @@ export class DebugMapDock {
         };
     }
 
-    private _drawWorldMap(worldField: WorldField, morphMesh: MorphMesh, grass: Grass | null, worldVisualLab: WorldVisualLab | null, heroWorld: Vector3 | null, heroMotion: Vector3 | null, camera: Camera, cloudField: CloudField | null) {
-        const canvas = this._worldCanvas;
-        const ctx = this._worldCtx;
+    private _drawCpuMap(definition: DebugMapDefinition, worldField: WorldField, morphMesh: MorphMesh, grass: Grass | null, worldVisualLab: WorldVisualLab | null, heroWorld: Vector3 | null, heroMotion: Vector3 | null, camera: Camera, cloudField: CloudField | null) {
+        const record = this._panels.get(definition.id);
+        const canvas = record?.canvas;
+        const ctx = record?.ctx;
         if (!canvas || !ctx) return;
         const size = this.config.size;
         if (canvas.width !== size || canvas.height !== size) {
             canvas.width = size;
             canvas.height = size;
-            this._worldPixels = null;
+            record.pixels = null;
         }
         const texture = worldField.heightTexture;
         const image = texture instanceof DataTexture ? texture.image : null;
@@ -473,67 +699,66 @@ export class DebugMapDock {
         const worldSize = cloudAligned
             ? Math.max(1, cloudField?.getStateMapWorldSize() ?? 0)
             : textureWorldSize;
-        const worldVisible = this.config.world_enabled;
-        const groundMaskVisible = this.config.ground_mask_enabled && worldField.isGroundHeightMaskEnabled();
-        const grassDensityVisible = this.config.grass_enabled && grass?.isDensityMapDebugEnabled() === true;
         const treeConfig = worldVisualLab?.config.trees;
-        const treeDensityVisible = treeConfig?.enabled === true
-            && treeConfig.chunk_lod_enabled === true
-            && treeConfig.density_debug === true;
-        const pixels = this._worldPixels ??= ctx.createImageData(size, size);
-        for (let y = 0; y < size; y++) {
-            for (let x = 0; x < size; x++) {
-                const fieldX = centerX - worldSize * 0.5 + (x + 0.5) / size * worldSize;
-                const fieldZ = centerZ + worldSize * 0.5 - (y + 0.5) / size * worldSize;
-                const sourceU = (fieldX - (textureCenterX - textureWorldSize * 0.5)) / textureWorldSize;
-                const sourceV = (textureCenterZ + textureWorldSize * 0.5 - fieldZ) / textureWorldSize;
-                const insideTexture = sourceU >= 0 && sourceU <= 1 && sourceV >= 0 && sourceV <= 1;
-                const sx = sourceWidth > 0 ? Math.min(sourceWidth - 1, Math.max(0, Math.floor(sourceU * sourceWidth))) : 0;
-                const mappedSy = sourceWidth > 0 ? Math.min(sourceWidth - 1, Math.max(0, Math.floor(sourceV * sourceWidth))) : 0;
-                const h = source && sourceWidth > 0 && insideTexture ? source[(mappedSy * sourceWidth + sx) * 4] / 255 : 0.12;
-                const i = (y * size + x) * 4;
-                const low = Math.max(0, Math.min(1, h * 1.65));
-                const high = Math.max(0, Math.min(1, (h - 0.46) * 2.4));
-                let r = worldVisible ? 28 + low * 78 + high * 72 : 10;
-                let g = worldVisible ? 45 + low * 104 - high * 18 : 15;
-                let b = worldVisible ? 34 + low * 48 + high * 66 : 20;
-                if (groundMaskVisible) {
-                    const mask = worldField.sampleGroundHeightMaskAtField(fieldX, fieldZ);
-                    const mix = mask * 0.72;
-                    r += (238 - r) * mix;
-                    g += (174 - g) * mix;
-                    b += (48 - b) * mix;
+        const pixelMap = definition.id === "world"
+            || definition.id === "ground"
+            || definition.id === "grass"
+            || definition.id === "tree-density";
+        if (pixelMap) {
+            const pixels = record.pixels ??= ctx.createImageData(size, size);
+            for (let y = 0; y < size; y++) {
+                for (let x = 0; x < size; x++) {
+                    const fieldX = centerX - worldSize * 0.5 + (x + 0.5) / size * worldSize;
+                    const fieldZ = centerZ + worldSize * 0.5 - (y + 0.5) / size * worldSize;
+                    const i = (y * size + x) * 4;
+                    let r = 0;
+                    let g = 0;
+                    let b = 0;
+                    let a = 0;
+                    if (definition.id === "world") {
+                        const sourceU = (fieldX - (textureCenterX - textureWorldSize * 0.5)) / textureWorldSize;
+                        const sourceV = (textureCenterZ + textureWorldSize * 0.5 - fieldZ) / textureWorldSize;
+                        const insideTexture = sourceU >= 0 && sourceU <= 1 && sourceV >= 0 && sourceV <= 1;
+                        const sx = sourceWidth > 0 ? Math.min(sourceWidth - 1, Math.max(0, Math.floor(sourceU * sourceWidth))) : 0;
+                        const sy = sourceWidth > 0 ? Math.min(sourceWidth - 1, Math.max(0, Math.floor(sourceV * sourceWidth))) : 0;
+                        const h = source && sourceWidth > 0 && insideTexture ? source[(sy * sourceWidth + sx) * 4] / 255 : 0.12;
+                        const low = Math.max(0, Math.min(1, h * 1.65));
+                        const high = Math.max(0, Math.min(1, (h - 0.46) * 2.4));
+                        r = 28 + low * 78 + high * 72;
+                        g = 45 + low * 104 - high * 18;
+                        b = 34 + low * 48 + high * 66;
+                        a = 255;
+                    } else if (definition.id === "ground") {
+                        const density = worldField.sampleGroundHeightMaskAtField(fieldX, fieldZ);
+                        r = 238;
+                        g = 174;
+                        b = 48;
+                        a = 28 + density * 227;
+                    } else if (definition.id === "grass" && grass) {
+                        const density = grass.sampleDensityMapAtField(fieldX, fieldZ, worldField.chunkConfig.chunkSize);
+                        r = 28;
+                        g = 224;
+                        b = 72;
+                        a = 22 + density * 233;
+                    } else if (definition.id === "tree-density" && worldVisualLab) {
+                        const density = worldVisualLab.sampleTreeDensityAtField(fieldX, fieldZ);
+                        const empty = WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_COLORS.empty.rgb;
+                        const full = WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_COLORS.full.rgb;
+                        r = empty[0] + (full[0] - empty[0]) * density;
+                        g = empty[1] + (full[1] - empty[1]) * density;
+                        b = empty[2] + (full[2] - empty[2]) * density;
+                        a = 32 + density * 223;
+                    }
+                    pixels.data[i] = Math.round(r);
+                    pixels.data[i + 1] = Math.round(g);
+                    pixels.data[i + 2] = Math.round(b);
+                    pixels.data[i + 3] = Math.round(a);
                 }
-                if (grassDensityVisible && grass) {
-                    const density = grass.sampleDensityMapAtField(
-                        fieldX,
-                        fieldZ,
-                        worldField.chunkConfig.chunkSize,
-                    );
-                    const mix = density * 0.68;
-                    r += (28 - r) * mix;
-                    g += (224 - g) * mix;
-                    b += (72 - b) * mix;
-                }
-                if (treeDensityVisible && worldVisualLab) {
-                    const density = worldVisualLab.sampleTreeDensityAtField(fieldX, fieldZ);
-                    const empty = WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_COLORS.empty.rgb;
-                    const full = WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_COLORS.full.rgb;
-                    const targetR = empty[0] + (full[0] - empty[0]) * density;
-                    const targetG = empty[1] + (full[1] - empty[1]) * density;
-                    const targetB = empty[2] + (full[2] - empty[2]) * density;
-                    const mix = 0.72;
-                    r += (targetR - r) * mix;
-                    g += (targetG - g) * mix;
-                    b += (targetB - b) * mix;
-                }
-                pixels.data[i] = Math.round(r);
-                pixels.data[i + 1] = Math.round(g);
-                pixels.data[i + 2] = Math.round(b);
-                pixels.data[i + 3] = 255;
             }
+            ctx.putImageData(pixels, 0, 0);
+        } else {
+            ctx.clearRect(0, 0, size, size);
         }
-        ctx.putImageData(pixels, 0, 0);
 
         const toMap = (fieldX: number, fieldZ: number) => ({
             x: (fieldX - (centerX - worldSize * 0.5)) / worldSize * size,
@@ -546,59 +771,63 @@ export class DebugMapDock {
         this._worldOverlayContext.centerFieldZ = centerZ;
         this._worldOverlayContext.worldSize = worldSize;
         this._worldOverlayContext.worldField = worldField;
-        this._getActiveWorldOverlayProviders().forEach(provider => {
-            provider.draw(this._worldOverlayContext);
-        });
-        this._syncWorldOverlayLegend();
-
-        const chunks = Math.max(1, Math.round(worldSize / worldField.chunkConfig.chunkSize));
-        ctx.strokeStyle = "rgba(220,235,255,.20)";
-        ctx.lineWidth = 1;
-        for (let i = 0; i <= chunks; i++) {
-            const p = i / chunks * size;
-            ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, size); ctx.stroke();
-            ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(size, p); ctx.stroke();
-        }
-
-        const drawLod = (windowMode: number, color: string, inset = 0) => {
-            const width = windowModeToSize(windowMode) * worldField.chunkConfig.chunkSize / worldSize * size;
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 1.5;
-            ctx.strokeRect((size - width) * 0.5 + inset, (size - width) * 0.5 + inset, width - inset * 2, width - inset * 2);
-        };
-        if (morphMesh.config.lod.enabled) {
-            drawLod(morphMesh.config.lod.far_window, "rgba(255,92,92,.88)");
-            drawLod(morphMesh.config.lod.mid_window, "rgba(255,216,76,.94)");
-            drawLod(morphMesh.config.lod.near_window, "rgba(85,255,128,.96)");
-        } else {
-            drawLod(morphMesh.config.surface.ch_size, "rgba(255,92,92,.88)");
-            drawLod(morphMesh.config.surface.ch_size_c, "rgba(85,255,128,.96)");
-        }
-
-        const scatter = morphMesh.config.environment.scatter;
-        if (scatter.debug_enabled) {
-            const drawScatterRadius = (radius: number, color: string, dashed = false) => {
-                const width = (radius * 2 + 1) * worldField.chunkConfig.chunkSize / worldSize * size;
-                ctx.save();
-                ctx.strokeStyle = color;
-                ctx.lineWidth = 2;
-                ctx.setLineDash(dashed ? [4, 3] : []);
-                ctx.strokeRect((size - width) * 0.5, (size - width) * 0.5, width, width);
-                ctx.restore();
-            };
-            drawScatterRadius(scatter.near_chunks, "rgba(72,255,122,.96)");
-            drawScatterRadius(scatter.mid_chunks, "rgba(255,207,74,.96)");
-            drawScatterRadius(scatter.mid_chunks + scatter.preload_chunks, "rgba(154,114,255,.96)", true);
-            morphMesh.getScatterDebugChunks().forEach(chunk => {
-                const point = toMap(chunk.centerX, chunk.centerZ);
-                ctx.fillStyle = chunk.band === "near" ? "#48ff7a" : chunk.band === "mid" ? "#ffcf4a" : "#9a72ff";
-                ctx.globalAlpha = chunk.band === "preload" ? 0.55 : Math.max(0.25, chunk.fade);
-                ctx.fillRect(point.x - 1.5, point.y - 1.5, 3, 3);
+        this._worldOverlayContext.channel = definition.channel ?? "all";
+        if (definition.channel) {
+            this._getActiveWorldOverlayProviders(definition.channel).forEach(provider => {
+                provider.draw(this._worldOverlayContext);
             });
-            ctx.globalAlpha = 1;
         }
 
-        if (treeConfig?.enabled || treeConfig?.lod_debug) {
+        if (definition.id === "world") {
+            const chunks = Math.max(1, Math.round(worldSize / worldField.chunkConfig.chunkSize));
+            ctx.strokeStyle = "rgba(220,235,255,.20)";
+            ctx.lineWidth = 1;
+            for (let i = 0; i <= chunks; i++) {
+                const p = i / chunks * size;
+                ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, size); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(size, p); ctx.stroke();
+            }
+
+            const drawLod = (windowMode: number, color: string, inset = 0) => {
+                const width = windowModeToSize(windowMode) * worldField.chunkConfig.chunkSize / worldSize * size;
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 1.5;
+                ctx.strokeRect((size - width) * 0.5 + inset, (size - width) * 0.5 + inset, width - inset * 2, width - inset * 2);
+            };
+            if (morphMesh.config.lod.enabled) {
+                drawLod(morphMesh.config.lod.far_window, "rgba(255,92,92,.88)");
+                drawLod(morphMesh.config.lod.mid_window, "rgba(255,216,76,.94)");
+                drawLod(morphMesh.config.lod.near_window, "rgba(85,255,128,.96)");
+            } else {
+                drawLod(morphMesh.config.surface.ch_size, "rgba(255,92,92,.88)");
+                drawLod(morphMesh.config.surface.ch_size_c, "rgba(85,255,128,.96)");
+            }
+
+            const scatter = morphMesh.config.environment.scatter;
+            if (scatter.debug_enabled) {
+                const drawScatterRadius = (radius: number, color: string, dashed = false) => {
+                    const width = (radius * 2 + 1) * worldField.chunkConfig.chunkSize / worldSize * size;
+                    ctx.save();
+                    ctx.strokeStyle = color;
+                    ctx.lineWidth = 2;
+                    ctx.setLineDash(dashed ? [4, 3] : []);
+                    ctx.strokeRect((size - width) * 0.5, (size - width) * 0.5, width, width);
+                    ctx.restore();
+                };
+                drawScatterRadius(scatter.near_chunks, "rgba(72,255,122,.96)");
+                drawScatterRadius(scatter.mid_chunks, "rgba(255,207,74,.96)");
+                drawScatterRadius(scatter.mid_chunks + scatter.preload_chunks, "rgba(154,114,255,.96)", true);
+                morphMesh.getScatterDebugChunks().forEach(chunk => {
+                    const point = toMap(chunk.centerX, chunk.centerZ);
+                    ctx.fillStyle = chunk.band === "near" ? "#48ff7a" : chunk.band === "mid" ? "#ffcf4a" : "#9a72ff";
+                    ctx.globalAlpha = chunk.band === "preload" ? 0.55 : Math.max(0.25, chunk.fade);
+                    ctx.fillRect(point.x - 1.5, point.y - 1.5, 3, 3);
+                });
+                ctx.globalAlpha = 1;
+            }
+        }
+
+        if (definition.id === "tree-lod" && treeConfig?.lod_debug) {
             const chunkSize = Math.max(1, worldField.chunkConfig.chunkSize);
             const centerField = treeConfig.chunk_lod_enabled
                 ? this._heroField.set(worldField.chunkDebug.centerFieldX, worldField.chunkDebug.centerFieldZ)
@@ -613,7 +842,7 @@ export class DebugMapDock {
                 ctx.strokeRect(treeCenter.x - width * 0.5, treeCenter.y - width * 0.5, width, width);
                 ctx.restore();
             };
-            if (treeConfig.chunk_lod_enabled && treeConfig.lod_debug) {
+            if (treeConfig.chunk_lod_enabled) {
                 const widthForRadius = (radius: number) => (radius * 2 + 1) * chunkSize;
                 drawTreeWindow(widthForRadius(treeConfig.far_chunks + treeConfig.preload_chunks), WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.preload.stroke, true);
                 drawTreeWindow(widthForRadius(treeConfig.far_chunks), WORLD_VISUAL_LAB_TREE_LOD_DEBUG_COLORS.far.stroke);
@@ -643,58 +872,46 @@ export class DebugMapDock {
                     ctx.fillRect(point.x - radius, point.y - radius, radius * 2, radius * 2);
                 });
                 ctx.globalAlpha = 1;
-            } else if (treeConfig.enabled && !treeConfig.chunk_lod_enabled) {
-                const compact = Math.max(0.05, Math.min(1, treeConfig.spread));
-                const innerWidth = windowModeToSize(treeConfig.ch_size) * chunkSize * compact;
-                const outerWidth = (windowModeToSize(treeConfig.ch_size) + Math.max(0, treeConfig.fade_ch_size)) * chunkSize * compact;
-                drawTreeWindow(outerWidth, "rgba(84,170,255,.88)", true);
-                drawTreeWindow(innerWidth, "rgba(104,255,194,.94)");
-                ctx.fillStyle = "rgba(145,255,202,.9)";
-                worldVisualLab?.forEachTreeDebugPoint((x, z) => {
-                    worldField.worldToFieldXZ(x, z, this._heroField);
-                    const point = toMap(this._heroField.x, this._heroField.y);
-                    if (point.x >= 0 && point.x <= size && point.y >= 0 && point.y <= size) {
-                        ctx.fillRect(point.x - 1, point.y - 1, 2, 2);
-                    }
-                });
             }
         }
 
-        const drawArrow = (x: number, y: number, dx: number, dy: number, color: string, label: string, length = 18) => {
-            const n = Math.hypot(dx, dy) || 1;
-            const ex = x + dx / n * length;
-            const ey = y + dy / n * length;
-            ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 2;
-            ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke();
-            ctx.beginPath(); ctx.arc(x, y, 3.2, 0, Math.PI * 2); ctx.fill();
-            ctx.font = "9px ui-monospace,monospace"; ctx.fillText(label, x + 5, y - 5);
-        };
+        if (definition.id === "world") {
+            const drawArrow = (x: number, y: number, dx: number, dy: number, color: string, label: string, length = 18) => {
+                const n = Math.hypot(dx, dy) || 1;
+                const ex = x + dx / n * length;
+                const ey = y + dy / n * length;
+                ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 2;
+                ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke();
+                ctx.beginPath(); ctx.arc(x, y, 3.2, 0, Math.PI * 2); ctx.fill();
+                ctx.font = "9px ui-monospace,monospace"; ctx.fillText(label, x + 5, y - 5);
+            };
 
-        camera.getWorldPosition(this._cameraWorld);
-        worldField.worldToFieldPosition(this._cameraWorld, this._cameraField);
-        camera.getWorldDirection(this._cameraForward);
-        const cameraPoint = toMap(this._cameraField.x, this._cameraField.y);
-        drawArrow(cameraPoint.x, cameraPoint.y, this._cameraForward.x, -this._cameraForward.z, "#ffffff", "C", 22);
+            camera.getWorldPosition(this._cameraWorld);
+            worldField.worldToFieldPosition(this._cameraWorld, this._cameraField);
+            camera.getWorldDirection(this._cameraForward);
+            const cameraPoint = toMap(this._cameraField.x, this._cameraField.y);
+            drawArrow(cameraPoint.x, cameraPoint.y, this._cameraForward.x, -this._cameraForward.z, "#ffffff", "Cam", 22);
 
-        if (heroWorld) {
-            worldField.worldToFieldPosition(heroWorld, this._heroField);
-            const heroPoint = toMap(this._heroField.x, this._heroField.y);
-            const motion = heroMotion ?? this._cameraForward;
-            drawArrow(heroPoint.x, heroPoint.y, motion.x, -motion.z, "#2ee8ff", "H", 20);
+            if (heroWorld) {
+                worldField.worldToFieldPosition(heroWorld, this._heroField);
+                const heroPoint = toMap(this._heroField.x, this._heroField.y);
+                const motion = heroMotion ?? this._cameraForward;
+                drawArrow(heroPoint.x, heroPoint.y, motion.x, -motion.z, "#2ee8ff", "Hero", 20);
+            }
+
+            const wind = morphMesh.config.environment.wind;
+            const windRad = wind.direction * Math.PI / 180;
+            drawArrow(14, size - 15, Math.cos(windRad), -Math.sin(windRad), "#ffd34d", "Legacy", 18);
+            const sunRuntime = cloudField?.getSunRuntime(this._sunDirection);
+            const sunDirection = morphMesh.config.environment.sun.source === "cloud_timeline" && sunRuntime
+                ? sunRuntime.direction
+                : this._sunDirection.set(
+                    Math.cos(morphMesh.config.environment.sun.elevation * Math.PI / 180) * Math.cos(morphMesh.config.environment.sun.azimuth * Math.PI / 180),
+                    Math.sin(morphMesh.config.environment.sun.elevation * Math.PI / 180),
+                    Math.cos(morphMesh.config.environment.sun.elevation * Math.PI / 180) * Math.sin(morphMesh.config.environment.sun.azimuth * Math.PI / 180),
+                );
+            drawArrow(size - 34, 16, sunDirection.x, -sunDirection.z, "#ffb45d", "Sun", 18);
         }
-
-        const wind = morphMesh.config.environment.wind;
-        const windRad = wind.direction * Math.PI / 180;
-        drawArrow(14, size - 15, Math.cos(windRad), -Math.sin(windRad), "#ffd34d", "W", 18);
-        const sunRuntime = cloudField?.getSunRuntime(this._sunDirection);
-        const sunDirection = morphMesh.config.environment.sun.source === "cloud_timeline" && sunRuntime
-            ? sunRuntime.direction
-            : this._sunDirection.set(
-                Math.cos(morphMesh.config.environment.sun.elevation * Math.PI / 180) * Math.cos(morphMesh.config.environment.sun.azimuth * Math.PI / 180),
-                Math.sin(morphMesh.config.environment.sun.elevation * Math.PI / 180),
-                Math.cos(morphMesh.config.environment.sun.elevation * Math.PI / 180) * Math.sin(morphMesh.config.environment.sun.azimuth * Math.PI / 180),
-            );
-        drawArrow(size - 28, 16, sunDirection.x, -sunDirection.z, "#ffb45d", "S", 18);
     }
 
     dispose() {
@@ -703,21 +920,14 @@ export class DebugMapDock {
         this._root = null;
         this._tabs = null;
         this._stack = null;
-        this._worldPanel = null;
-        this._worldBody = null;
-        this._worldCanvas = null;
-        this._worldCtx = null;
-        this._worldPixels = null;
-        this._cloudPanel = null;
-        this._cloudBody = null;
-        this._cameraPanel = null;
-        this._cameraBody = null;
-        this._legend = null;
+        this._panels.clear();
         this._folder = null;
-        this._cloudAvailable = false;
-        this._cameraAvailable = false;
         this._worldOverlayProviders.clear();
-        this._externalWorldOverlayAvailable = false;
+        this._listeners.clear();
+    }
+
+    private _emit() {
+        this._listeners.forEach(listener => listener());
     }
 
     private _fieldToWorldMap(fieldX: number, fieldZ: number, out: Vector2) {
@@ -728,26 +938,17 @@ export class DebugMapDock {
         );
     }
 
-    private _syncWorldOverlayLegend() {
-        if (!this._legend) return;
-        const externalLines: string[] = [];
-        this._getActiveWorldOverlayProviders().forEach(provider => {
-            provider.legendLines?.().forEach(line => externalLines.push(line));
-        });
-        this._legend.textContent = [
-            "N near  M mid  F far  P preload",
-            "A ground alpha  G grass density",
-            "TD tree density: dark 0 → green 1",
-            "TL tree load zones / candidates",
-            "H hero  C camera",
-            "S sun   W surface legacy wind",
-            ...externalLines,
-        ].join("\n");
-    }
-
-    private _getActiveWorldOverlayProviders() {
+    private _getActiveWorldOverlayProviders(channel: Exclude<DebugMapWorldOverlayChannel, "all">) {
         return Array.from(this._worldOverlayProviders.values())
-            .filter(provider => provider.isEnabled())
+            .filter(provider => {
+                const enabled = provider.isChannelEnabled
+                    ? provider.isChannelEnabled(channel)
+                    : provider.isEnabled();
+                const availability = provider.getChannelAvailability?.(channel)
+                    ?? provider.availability?.()
+                    ?? { available: true };
+                return enabled && availability.available;
+            })
             .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
     }
 }

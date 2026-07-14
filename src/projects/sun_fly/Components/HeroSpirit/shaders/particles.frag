@@ -36,7 +36,12 @@ void main() {
     if (pointRadius > 0.5) discard;
 #endif
 
-    float fadeIn = smoothstep(0.0, 0.08, 1.0 - vLife);
+    float surfaceActive = step(0.5, surfaceFlowEnabled) * step(0.5, surfaceCount);
+    float legacyFadeIn = smoothstep(0.0, 0.08, 1.0 - vLife);
+    // В Surface плотность первого кадра уже задаёт стабильный activation seed.
+    // Дополнительный alpha fade скрывал Coat после фактического рождения и
+    // расходился с немедленно видимыми depth/motion proxy.
+    float fadeIn = mix(legacyFadeIn, 1.0, surfaceActive);
     float fadeOut = smoothstep(0.0, 0.14, vLife);
     float activationFade = clamp(activationVisibility, 0.0, 1.0);
     float lifecycleFade = fadeIn * fadeOut * activationFade;
@@ -45,7 +50,6 @@ void main() {
     particleAlpha *= 1.0 - smoothstep(0.32, 0.5, pointRadius);
 #endif
 
-    float surfaceActive = step(0.5, surfaceFlowEnabled) * step(0.5, surfaceCount);
     float depthHashEnabled = step(0.5, cloudInteractionMode)
         * (1.0 - step(1.5, cloudInteractionMode));
     float surfaceCoverage = clamp(surfaceShellOpacity, 0.0, 1.0)

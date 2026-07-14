@@ -330,7 +330,9 @@ function normalizeOrbitInputMode(value: unknown): HeroCameraOrbitInputMode {
 export function createHeroCameraConfigDefaults(): HeroCameraConfig {
     return {
         schema_version: 7,
-        enable: false,
+        // SunFly является игровым runtime: на новом устройстве камера героя
+        // должна работать ещё до загрузки character asset или local save.
+        enable: true,
         debug: {
             camera: false,
             follow: false,
@@ -530,7 +532,7 @@ export function normalizeHeroCameraConfig(
 
     return {
         schema_version: defaults.schema_version,
-        enable: !!raw.enable,
+        enable: readBoolean(raw.enable, defaults.enable),
         debug: {
             camera: readBoolean(debugRaw.camera, defaults.debug.camera),
             follow: readBoolean(debugRaw.follow, defaults.debug.follow),

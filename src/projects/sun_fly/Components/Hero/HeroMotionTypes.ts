@@ -166,6 +166,27 @@ export type HeroMotionHudState = {
     boostCurveK: number;
     boostMultiplier: number;
     boostSpeed: number;
+    actions: {
+        primary: {
+            kind: "takeoff" | "jump" | "double_jump" | "ascend";
+            supported: boolean;
+            available: boolean;
+            active: boolean;
+            progress: number;
+        };
+        dive: {
+            supported: boolean;
+            available: boolean;
+            active: boolean;
+            progress: number;
+        };
+        boost: {
+            supported: boolean;
+            available: boolean;
+            active: boolean;
+            progress: number;
+        };
+    };
 };
 
 export type HeroMotionRange = {
@@ -185,6 +206,10 @@ export type HeroMotionConfig = {
         motion_start: boolean;
         motion_cruise: boolean;
         motion_jump: boolean;
+        motion_jump_channels: {
+            jump: boolean;
+            jump_camera: boolean;
+        };
         motion_dive: boolean;
         motion_air_support: boolean;
         interaction: boolean;

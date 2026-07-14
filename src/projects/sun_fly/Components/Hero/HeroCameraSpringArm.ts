@@ -1,4 +1,4 @@
-import { MathUtils, Vector3 } from "three";
+import { MathUtils, Vector2, Vector3 } from "three";
 
 import { options } from "../../options";
 import { smoothDampVector3 } from "../../Physics/DampedVector3";
@@ -62,6 +62,7 @@ export class HeroCameraSpringArm {
     private _pinchZoomActive = false;
     private _pinchZoomStartDistance = 0;
     private _pinchZoomStartRadius = 0;
+    private readonly _pinchPointers = new Map<number, Vector2>();
     private _hasOrbitAnchor = false;
     private _isWheelBound = false;
 
@@ -303,20 +304,27 @@ export class HeroCameraSpringArm {
         if (this._isWheelBound) return;
         this._isWheelBound = true;
         window.addEventListener("wheel", this._onWheelCamera, { passive: false });
-        window.addEventListener("touchstart", this._onTouchStartCamera, { passive: false, capture: true });
-        window.addEventListener("touchmove", this._onTouchMoveCamera, { passive: false, capture: true });
-        window.addEventListener("touchend", this._onTouchEndCamera, true);
-        window.addEventListener("touchcancel", this._onTouchEndCamera, true);
+        window.addEventListener("pointerdown", this._onPointerDownCamera, true);
+        window.addEventListener("pointermove", this._onPointerMoveCamera, true);
+        window.addEventListener("pointerup", this._onPointerEndCamera, true);
+        window.addEventListener("pointercancel", this._onPointerEndCamera, true);
+        window.addEventListener("blur", this._resetPinchInput);
+        window.addEventListener("pagehide", this._resetPinchInput);
+        document.addEventListener("visibilitychange", this._onInputVisibilityChange);
     }
 
     unbindInput() {
         if (!this._isWheelBound) return;
         this._isWheelBound = false;
         window.removeEventListener("wheel", this._onWheelCamera);
-        window.removeEventListener("touchstart", this._onTouchStartCamera, true);
-        window.removeEventListener("touchmove", this._onTouchMoveCamera, true);
-        window.removeEventListener("touchend", this._onTouchEndCamera, true);
-        window.removeEventListener("touchcancel", this._onTouchEndCamera, true);
+        window.removeEventListener("pointerdown", this._onPointerDownCamera, true);
+        window.removeEventListener("pointermove", this._onPointerMoveCamera, true);
+        window.removeEventListener("pointerup", this._onPointerEndCamera, true);
+        window.removeEventListener("pointercancel", this._onPointerEndCamera, true);
+        window.removeEventListener("blur", this._resetPinchInput);
+        window.removeEventListener("pagehide", this._resetPinchInput);
+        document.removeEventListener("visibilitychange", this._onInputVisibilityChange);
+        this._resetPinchInput();
     }
 
     private readonly _onWheelCamera = (event: WheelEvent) => {
@@ -341,26 +349,29 @@ export class HeroCameraSpringArm {
         event.preventDefault();
     };
 
-    private readonly _onTouchStartCamera = (event: TouchEvent) => {
+    private readonly _onPointerDownCamera = (event: PointerEvent) => {
         if (!this._host.canUseInput()) return;
+        if (event.pointerType !== "touch") return;
         if (options.isGuiTarget(event.target)) return;
-        if (event.touches.length < 2) return;
+        if (!this._pinchPointers.has(event.pointerId) && this._pinchPointers.size >= 2) return;
 
-        const distance = this._getTouchDistance(event);
+        this._pinchPointers.set(event.pointerId, new Vector2(event.clientX, event.clientY));
+        if (this._pinchPointers.size < 2) return;
+
+        const distance = this._getPointerDistance();
         if (distance <= 1) return;
         this._beginPinchZoom(distance);
-        this._consumeTouchZoomEvent(event);
+        this._consumePointerZoomEvent(event);
     };
 
-    private readonly _onTouchMoveCamera = (event: TouchEvent) => {
+    private readonly _onPointerMoveCamera = (event: PointerEvent) => {
         if (!this._host.canUseInput()) return;
-        if (options.isGuiTarget(event.target)) return;
-        if (event.touches.length < 2) {
-            this._endPinchZoom();
-            return;
-        }
+        const point = this._pinchPointers.get(event.pointerId);
+        if (!point) return;
+        point.set(event.clientX, event.clientY);
+        if (this._pinchPointers.size < 2) return;
 
-        const distance = this._getTouchDistance(event);
+        const distance = this._getPointerDistance();
         if (distance <= 1) return;
         if (!this._pinchZoomActive) {
             this._beginPinchZoom(distance);
@@ -375,13 +386,21 @@ export class HeroCameraSpringArm {
         this.zoomInputDebug.wheel_step = 0;
         this.zoomInputDebug.pinch_step = Number(pinchStep.toFixed(4));
         this._setZoomRadiusTarget(next);
-        this._consumeTouchZoomEvent(event);
+        this._consumePointerZoomEvent(event);
     };
 
-    private readonly _onTouchEndCamera = (event: TouchEvent) => {
-        if (event.touches.length < 2) {
-            this._endPinchZoom();
-        }
+    private readonly _onPointerEndCamera = (event: PointerEvent) => {
+        if (!this._pinchPointers.delete(event.pointerId)) return;
+        if (this._pinchPointers.size < 2) this._endPinchZoom();
+    };
+
+    private readonly _onInputVisibilityChange = () => {
+        if (document.hidden) this._resetPinchInput();
+    };
+
+    private readonly _resetPinchInput = () => {
+        this._pinchPointers.clear();
+        this._endPinchZoom();
     };
 
     private _beginPinchZoom(distance: number) {
@@ -399,14 +418,15 @@ export class HeroCameraSpringArm {
         this._pinchZoomStartRadius = 0;
     }
 
-    private _getTouchDistance(event: TouchEvent) {
-        const a = event.touches[0];
-        const b = event.touches[1];
+    private _getPointerDistance() {
+        const points = Array.from(this._pinchPointers.values());
+        const a = points[0];
+        const b = points[1];
         if (!a || !b) return 0;
-        return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+        return a.distanceTo(b);
     }
 
-    private _consumeTouchZoomEvent(event: TouchEvent) {
+    private _consumePointerZoomEvent(event: PointerEvent) {
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation?.();

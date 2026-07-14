@@ -6,11 +6,12 @@ import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding,
 
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { FieldProfile } from "../../Physics/FieldSample";
-import { BaseHero, createHeroLightDefaults } from "./BaseHero";
+import { BaseHero, createHeroLightDefaults, HERO_INPUT_ACTIONS } from "./BaseHero";
 import { HeroCamera } from "./HeroCamera";
 import type { HeroCameraRuntimeMode } from "./HeroCamera";
 import { HeroModel } from "./HeroModel";
 import { HeroMotion } from "./HeroMotion";
+import type { HeroMotionGuiHandles } from "./HeroMotionGui";
 import { HeroMotionHud } from "./HeroMotionHud";
 import { HeroAutoMotion, type HeroAutoMotionQuickPatch } from "./HeroAutoMotion";
 import { CharacterProfile } from "../Characters/CharacterProfile";
@@ -20,6 +21,7 @@ import {
     HeroFlightControlMode,
     HeroMotionAnimationState,
     HeroMotionDebugVector,
+    HeroMotionHudState,
 } from "./HeroMotionTypes";
 import { normalizeHeroFlightControlMode } from "./HeroMotionConfig";
 import {
@@ -42,6 +44,9 @@ import {
     registerSunFlyQuickControlTarget,
     SUNFLY_QUICK_CONTROL_TARGETS,
 } from "../QuickControls/SunFlyQuickControlNavigation";
+import AppInputRouter from "../../../../base/input/AppInputRouter";
+import GameHudRoot from "../../../../base/input/GameHudRoot";
+import TouchControls from "../../../../base/input/TouchControls";
 
 export type { MotionMode, GrassInteractionState, HeroCameraMotionState } from "./HeroMotion";
 
@@ -71,7 +76,8 @@ export class Hero extends BaseHero {
     private readonly _heroModel: HeroModel;
     private readonly _heroAutoMotion: HeroAutoMotion;
     private readonly _heroMotion: HeroMotion;
-    private readonly _heroMotionHud: HeroMotionHud;
+    private _heroMotionHud: HeroMotionHud | null = null;
+    private _touchControls: TouchControls | null = null;
     private _actorProfile: HeroActorProfileConfig;
     readonly confHero: HeroMotion["conf"];
     readonly confCamera: HeroCamera["conf"];
@@ -112,9 +118,52 @@ export class Hero extends BaseHero {
 
     static guiFolder: FolderApi | null = null
 
-    init(group: Group, canvas: HTMLElement, camera: PerspectiveCamera) {
+    init(
+        group: Group,
+        canvas: HTMLElement,
+        camera: PerspectiveCamera,
+        inputRouter: AppInputRouter | null = null,
+        gameHud: GameHudRoot | null = null,
+    ) {
         this.parent = group;
-        this.initInput(canvas, camera);
+        this.initInput(canvas, camera, inputRouter);
+        if (gameHud && inputRouter) {
+            this._heroMotionHud = new HeroMotionHud(gameHud);
+            this._touchControls = new TouchControls({
+                hud: gameHud,
+                router: inputRouter,
+                sourceId: "sunfly-touch",
+                displayMode: "AUTO",
+                handedness: "LEFT",
+                autoViewportMaxWidth: 1100,
+                allowMouseSimulation: true,
+                joystickDeadzone: 0.12,
+                actions: [
+                    {
+                        id: "primary",
+                        slot: "PRIMARY",
+                        label: "Takeoff (Взлёт)",
+                        icon: "↑",
+                        pressAction: HERO_INPUT_ACTIONS.primary,
+                        holdAction: HERO_INPUT_ACTIONS.ascend,
+                    },
+                    {
+                        id: "dive",
+                        slot: "SECONDARY",
+                        label: "Dive (Пике)",
+                        icon: "↓",
+                        holdAction: HERO_INPUT_ACTIONS.dive,
+                    },
+                    {
+                        id: "boost",
+                        slot: "TERTIARY",
+                        label: "Boost (Ускорение)",
+                        icon: "»",
+                        pressAction: HERO_INPUT_ACTIONS.boost,
+                    },
+                ],
+            });
+        }
         this._heroCamera.init();
         this._initLight();
         return this;
@@ -126,7 +175,6 @@ export class Hero extends BaseHero {
         this._heroModel = new HeroModel();
         this._heroAutoMotion = new HeroAutoMotion();
         this._heroMotion = new HeroMotion();
-        this._heroMotionHud = new HeroMotionHud();
         this._actorProfile = normalizeHeroActorProfileConfig(
             options.Read("hero_actor_profile", createHeroActorProfileDefaults(), true),
         );
@@ -206,12 +254,9 @@ export class Hero extends BaseHero {
 
     loadModel(object: any) {
         this._heroModel.load(object);
-        this._heroCamera.refresh({
-            save: false,
-            focus: this._getFocusPoint(),
-            debugVisible: true,
-            snapRuntime: true,
-        });
+        // Загрузка визуальной модели не является телепортом героя. Камера уже
+        // следует за логическим posHero и не должна повторно снапаться, когда
+        // поздний GLTF или его текстуры становятся доступны.
     }
 
     setCharacterProfile(profile: CharacterProfile) {
@@ -266,7 +311,10 @@ export class Hero extends BaseHero {
 
     dispose() {
         this._clearSurfaceDebug();
-        this._heroMotionHud.dispose();
+        this._touchControls?.dispose();
+        this._touchControls = null;
+        this._heroMotionHud?.dispose();
+        this._heroMotionHud = null;
         this._heroAutoMotion.disposeQuickControlTargets();
         this._heroMotion.disposeQuickControlTargets();
         this._disposeLightQuickControlTarget?.();
@@ -416,7 +464,8 @@ export class Hero extends BaseHero {
         });
         this._heroCamera.initRootGUI(worldModeFolder, cameraGuiContext);
         this._heroAutoMotion.initGUI(Hero.guiFolder);
-        this._heroMotion.initGUI(Hero.guiFolder, worldModeFolder, spaceFieldFolder);
+        const motionGui = this._heroMotion.initGUI(Hero.guiFolder, worldModeFolder, spaceFieldFolder);
+        this.initCharacterMotionGUI(motionGui);
         this._heroCamera.initGUI(Hero.guiFolder, cameraGuiContext);
         this._heroModel.initGUI(characterFolder, {
             onMountChange: this._changeModelMount,
@@ -492,6 +541,8 @@ export class Hero extends BaseHero {
     protected initCharacterGUI(_rootFolder: FolderApi): FolderApi | null {
         return null;
     }
+
+    protected initCharacterMotionGUI(_gui: HeroMotionGuiHandles) {}
 
     private _changeModelMount = () => {
         this._heroModel.refresh(true);
@@ -1021,7 +1072,64 @@ export class Hero extends BaseHero {
     }
 
     private _updateHeroMotionHud() {
-        this._heroMotionHud.update(this._heroMotion.getHudState());
+        const state = this._heroMotion.getHudState();
+        this._heroMotionHud?.update(state);
+        this._updateTouchControls(state);
+    }
+
+    private _updateTouchControls(state: HeroMotionHudState) {
+        const touch = this._touchControls;
+        if (!touch) return;
+
+        const primary = state.actions.primary;
+        const primaryPresentation = {
+            takeoff: {
+                label: "Takeoff (Взлёт)",
+                hint: "Tap: Takeoff (Нажать: взлёт) · Hold: Ascend (Удерживать: подъём)",
+            },
+            jump: {
+                label: "Jump (Прыжок)",
+                hint: "Tap: Jump (Нажать: прыжок) · Hold: Ascend (Удерживать: подъём)",
+            },
+            double_jump: {
+                label: "Double Jump (Двойной прыжок)",
+                hint: "Tap: Double Jump (Нажать: двойной прыжок) · Hold: Ascend (Удерживать: подъём)",
+            },
+            ascend: {
+                label: "Ascend (Подъём)",
+                hint: "Hold: Ascend (Удерживать: подъём)",
+            },
+        }[primary.kind];
+
+        touch.setActionStates({
+            primary: {
+                visible: primary.supported,
+                enabled: primary.available,
+                active: primary.active,
+                progress: primary.progress,
+                ...primaryPresentation,
+            },
+            dive: {
+                visible: state.actions.dive.supported,
+                enabled: state.actions.dive.available,
+                active: state.actions.dive.active,
+                progress: state.actions.dive.progress,
+                label: "Dive (Пике)",
+                hint: "Hold: Dive / Descend (Удерживать: пике / снижение)",
+            },
+            boost: {
+                visible: state.actions.boost.supported,
+                enabled: state.actions.boost.available,
+                active: state.actions.boost.active,
+                progress: state.actions.boost.progress,
+                label: "Boost (Ускорение)",
+                hint: state.actions.boost.active
+                    ? "Boost active (Ускорение активно)"
+                    : state.actions.boost.available
+                        ? "Boost ready (Ускорение готово)"
+                        : `Boost readiness ${Math.round(state.actions.boost.progress * 100)}% (Готовность ускорения)`,
+            },
+        });
     }
 
     protected onDown() {

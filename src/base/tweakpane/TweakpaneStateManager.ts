@@ -2,6 +2,7 @@ import { FolderApi, Pane, TabApi, TabPageApi } from "tweakpane";
 import { attachTweakpanePaneResizer } from "./TweakpanePaneResizer";
 import {
     isEditableScalarNumber,
+    NumberSliderRange,
     TweakpaneNumberIncrementEditor,
 } from "./TweakpaneNumberIncrementEditor";
 
@@ -24,9 +25,11 @@ type PaneWidthStateEntry = {
     updatedAt: number;
 };
 
-type NumberStepStateEntry = {
+type NumberInputStateEntry = {
     missingCount: number;
-    step: number;
+    rangeMax?: number;
+    rangeMin?: number;
+    step?: number;
     updatedAt: number;
 };
 
@@ -35,7 +38,7 @@ type TweakpaneStateStore = {
     layout: {
         paneWidth: PaneWidthStateEntry | null;
     };
-    numberSteps: Record<string, NumberStepStateEntry>;
+    numberInputs: Record<string, NumberInputStateEntry>;
     tabs: Record<string, TabStateEntry>;
     version: number;
 };
@@ -55,7 +58,7 @@ type ApiMeta = {
     path: string;
 };
 
-const STORE_VERSION = 2;
+const STORE_VERSION = 3;
 const MAX_MISSING_SESSIONS = 2;
 
 export const TWEAKPANE_STATE_STORAGE_KEY = "__tweakpane_ui_state__";
@@ -74,7 +77,7 @@ export default class TweakpaneStateManager {
     private readonly patchedDisposables = new WeakSet<object>();
     private readonly rootPath: string;
     private readonly seenFolders = new Set<string>();
-    private readonly seenNumberSteps = new Set<string>();
+    private readonly seenNumberInputs = new Set<string>();
     private readonly seenTabs = new Set<string>();
     private readonly numberIncrementEditor: TweakpaneNumberIncrementEditor;
     private paneResizeCleanup: (() => void) | null = null;
@@ -139,7 +142,7 @@ export default class TweakpaneStateManager {
             layout: {
                 paneWidth: null,
             },
-            numberSteps: {},
+            numberInputs: {},
             tabs: {},
             version: STORE_VERSION,
         };
@@ -179,19 +182,35 @@ export default class TweakpaneStateManager {
             }
         }
 
-        if (source.numberSteps && typeof source.numberSteps === "object") {
-            Object.keys(source.numberSteps).forEach((path) => {
-                const entry = source.numberSteps?.[path];
+        const readNumberInputs = (collection: unknown) => {
+            if (!collection || typeof collection !== "object") return;
+            Object.keys(collection).forEach((path) => {
+                const entry = (collection as Record<string, unknown>)[path];
                 if (!entry || typeof entry !== "object") return;
-                const step = this.readNumber((entry as Partial<NumberStepStateEntry>).step, Number.NaN);
-                if (!(step > 0)) return;
-                state.numberSteps[path] = {
-                    missingCount: this.readNumber((entry as Partial<NumberStepStateEntry>).missingCount),
-                    step,
-                    updatedAt: this.readNumber((entry as Partial<NumberStepStateEntry>).updatedAt),
+                const raw = entry as Partial<NumberInputStateEntry>;
+                const step = this.readNumber(raw.step, Number.NaN);
+                const rangeMin = this.readNumber(raw.rangeMin, Number.NaN);
+                const rangeMax = this.readNumber(raw.rangeMax, Number.NaN);
+                const hasStep = step > 0;
+                const hasRange = Number.isFinite(rangeMin) && Number.isFinite(rangeMax) && rangeMax > rangeMin;
+                if (!hasStep && !hasRange) return;
+                state.numberInputs[path] = {
+                    ...state.numberInputs[path],
+                    missingCount: this.readNumber(raw.missingCount),
+                    updatedAt: this.readNumber(raw.updatedAt),
                 };
+                if (hasStep) state.numberInputs[path].step = step;
+                if (hasRange) {
+                    state.numberInputs[path].rangeMin = rangeMin;
+                    state.numberInputs[path].rangeMax = rangeMax;
+                }
             });
-        }
+        };
+
+        // v2 хранил только шаг в numberSteps. Сначала читаем его, затем v3
+        // перезаписывает совпавшие пути более полным состоянием поля.
+        readNumberInputs((raw as any).numberSteps);
+        readNumberInputs((raw as any).numberInputs);
 
         if (source.tabs && typeof source.tabs === "object") {
             Object.keys(source.tabs).forEach((path) => {
@@ -386,11 +405,25 @@ export default class TweakpaneStateManager {
             model,
             params,
             path,
-            savedStep: this.state.numberSteps[path]?.step ?? null,
-            onSave: (step) => this.writeNumberStep(path, step),
-            onReset: () => this.deleteNumberStep(path),
+            savedRange: this.readSavedNumberRange(path),
+            savedStep: this.state.numberInputs[path]?.step ?? null,
+            onSaveRange: (range) => this.writeNumberRange(path, range),
+            onSaveStep: (step) => this.writeNumberStep(path, step),
+            onResetRange: () => this.deleteNumberRange(path),
+            onResetStep: () => this.deleteNumberStep(path),
         });
-        if (registered) this.seenNumberSteps.add(path);
+        if (registered) this.seenNumberInputs.add(path);
+    }
+
+    private readSavedNumberRange(path: string): NumberSliderRange | null {
+        const entry = this.state.numberInputs[path];
+        if (!entry) return null;
+        if (!Number.isFinite(entry.rangeMin) || !Number.isFinite(entry.rangeMax)) return null;
+        if (!((entry.rangeMax as number) > (entry.rangeMin as number))) return null;
+        return {
+            min: entry.rangeMin as number,
+            max: entry.rangeMax as number,
+        };
     }
 
     private applyTabState(path: string, tab: TabApi) {
@@ -448,8 +481,9 @@ export default class TweakpaneStateManager {
 
     private writeNumberStep(path: string, step: number) {
         if (!(step > 0) || !Number.isFinite(step)) return;
-        this.seenNumberSteps.add(path);
-        this.state.numberSteps[path] = {
+        this.seenNumberInputs.add(path);
+        this.state.numberInputs[path] = {
+            ...this.state.numberInputs[path],
             missingCount: 0,
             step,
             updatedAt: Date.now(),
@@ -458,9 +492,40 @@ export default class TweakpaneStateManager {
     }
 
     private deleteNumberStep(path: string) {
-        this.seenNumberSteps.add(path);
-        if (!(path in this.state.numberSteps)) return;
-        delete this.state.numberSteps[path];
+        this.seenNumberInputs.add(path);
+        const entry = this.state.numberInputs[path];
+        if (!entry || entry.step === undefined) return;
+        delete entry.step;
+        entry.updatedAt = Date.now();
+        if (entry.rangeMin === undefined || entry.rangeMax === undefined) {
+            delete this.state.numberInputs[path];
+        }
+        this.schedulePersist();
+    }
+
+    private writeNumberRange(path: string, range: NumberSliderRange) {
+        if (!Number.isFinite(range.min) || !Number.isFinite(range.max) || !(range.max > range.min)) return;
+        this.seenNumberInputs.add(path);
+        this.state.numberInputs[path] = {
+            ...this.state.numberInputs[path],
+            missingCount: 0,
+            rangeMax: range.max,
+            rangeMin: range.min,
+            updatedAt: Date.now(),
+        };
+        this.schedulePersist();
+    }
+
+    private deleteNumberRange(path: string) {
+        this.seenNumberInputs.add(path);
+        const entry = this.state.numberInputs[path];
+        if (!entry || (entry.rangeMin === undefined && entry.rangeMax === undefined)) return;
+        delete entry.rangeMin;
+        delete entry.rangeMax;
+        entry.updatedAt = Date.now();
+        if (entry.step === undefined) {
+            delete this.state.numberInputs[path];
+        }
         this.schedulePersist();
     }
 
@@ -480,18 +545,18 @@ export default class TweakpaneStateManager {
             this.state.folders[path].missingCount = nextMissingCount;
         });
 
-        Object.keys(this.state.numberSteps).forEach((path) => {
-            if (this.seenNumberSteps.has(path)) {
-                this.state.numberSteps[path].missingCount = 0;
+        Object.keys(this.state.numberInputs).forEach((path) => {
+            if (this.seenNumberInputs.has(path)) {
+                this.state.numberInputs[path].missingCount = 0;
                 return;
             }
 
-            const nextMissingCount = (this.state.numberSteps[path].missingCount ?? 0) + 1;
+            const nextMissingCount = (this.state.numberInputs[path].missingCount ?? 0) + 1;
             if (nextMissingCount >= MAX_MISSING_SESSIONS) {
-                delete this.state.numberSteps[path];
+                delete this.state.numberInputs[path];
                 return;
             }
-            this.state.numberSteps[path].missingCount = nextMissingCount;
+            this.state.numberInputs[path].missingCount = nextMissingCount;
         });
 
         Object.keys(this.state.tabs).forEach((path) => {
@@ -520,10 +585,10 @@ export default class TweakpaneStateManager {
     private flushPersist() {
         const hasFolders = Object.keys(this.state.folders).length > 0;
         const hasLayout = this.state.layout.paneWidth !== null;
-        const hasNumberSteps = Object.keys(this.state.numberSteps).length > 0;
+        const hasNumberInputs = Object.keys(this.state.numberInputs).length > 0;
         const hasTabs = Object.keys(this.state.tabs).length > 0;
 
-        if (!hasFolders && !hasLayout && !hasNumberSteps && !hasTabs) {
+        if (!hasFolders && !hasLayout && !hasNumberInputs && !hasTabs) {
             this.config.write(null);
             return;
         }
@@ -531,7 +596,7 @@ export default class TweakpaneStateManager {
         this.config.write({
             folders: this.state.folders,
             layout: this.state.layout,
-            numberSteps: this.state.numberSteps,
+            numberInputs: this.state.numberInputs,
             tabs: this.state.tabs,
             version: STORE_VERSION,
         });

@@ -7,17 +7,21 @@ import type {
     DebugMapWorldOverlayProvider,
 } from "../DebugMap/DebugMapDock";
 import type { WorldField } from "../WorldField/WorldField";
+import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
+import { ChunkLayerTraceView } from "../WorldField/ChunkLayerTraceView";
 import {
     applyWorldWindConfigInPlace,
     createWorldWindConfig,
     type WorldWindConfig,
+    type WorldWindConsumerMode,
     type WorldWindConsumerId,
     type WorldWindLegacyConfig,
+    type WorldWindParticleAnchor,
+    type WorldWindParticleShape,
+    type WorldWindVisualizationMode,
+    type WorldWindVisualizationQuality,
 } from "./WorldWindConfig";
-import {
-    WORLD_WIND_BRANCH_COLORS,
-    WORLD_WIND_DEBUG_COLORS,
-} from "./WorldWindGuiMeta";
+import { WORLD_WIND_DEBUG_COLORS } from "./WorldWindGuiMeta";
 import {
     initWorldWindGUI,
     type WorldWindGuiHandle,
@@ -41,10 +45,32 @@ export type WorldWindQuickPatch = {
     gustEnabled?: boolean;
     gustAmount?: number;
     visualizationEnabled?: boolean;
+    visualizationMode?: WorldWindVisualizationMode;
+    visualizationShape?: WorldWindParticleShape;
+    visualizationQuality?: WorldWindVisualizationQuality;
     visualizationCount?: number;
+    visualizationParticlesPerChunk?: number;
+    visualizationSize?: number;
+    visualizationSizeVariation?: number;
+    visualizationOpacity?: number;
+    visualizationStreakLength?: number;
+    visualizationLifetimeRange?: { min: number; max: number };
+    visualizationSpawnSpread?: number;
+    visualizationMotionScale?: number;
+    visualizationEdgeFade?: number;
+    visualizationAnchor?: WorldWindParticleAnchor;
+    visualizationWindowChunks?: number;
+    visualizationHeightRange?: { min: number; max: number };
     visualizationDensity?: number;
+    visualizationColorLow?: string;
+    visualizationColorHigh?: string;
+    particleConsumerMode?: WorldWindConsumerMode;
     debugEnabled?: boolean;
-    debugMap?: boolean;
+    debugMapDensity?: boolean;
+    debugMapVectors?: boolean;
+    debugDensityPoints?: number;
+    debugDensitySize?: number;
+    debugDensityOpacity?: number;
 };
 
 export type WorldWindResolvedState = {
@@ -52,12 +78,19 @@ export type WorldWindResolvedState = {
     directionToDeg: number;
     horizontalSpeed: number;
     verticalSpeed: number;
+    /** Pure world branch before consumer blend; used by response adapters. */
+    worldHorizontalSpeed?: number;
 };
 
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+
+const hash01 = (x: number, z: number, salt: number) => {
+    const value = Math.sin(x * 12.9898 + z * 78.233 + salt * 37.719) * 43758.5453123;
+    return value - Math.floor(value);
+};
 
 function degreesToVelocity(directionToDeg: number, speed: number, out: Vector3) {
     const radians = directionToDeg * DEG_TO_RAD;
@@ -79,6 +112,12 @@ export class WorldWind extends Group {
 
     private readonly _listeners = new Set<() => void>();
     private readonly _anchorWorld = new Vector3();
+    private readonly _particleTraceAnchorWorld = new Vector3();
+    private readonly _particleTraceCenterField = new Vector2();
+    private readonly _particleTraceCenterWorld = new Vector3();
+    private readonly _particleChunkTrace = new ChunkLayerTraceView("WorldWindParticleChunkTrace");
+    private _particleChunkLayerControl: ChunkLayerControl | null = null;
+    private _particleTraceLayoutKey = "";
     private _cloudSliceHeight = 0;
     private _guiHandle: WorldWindGuiHandle | null = null;
     private readonly _legacySource: WorldWindLegacyConfig | null;
@@ -87,6 +126,7 @@ export class WorldWind extends Group {
     private readonly _sampleContext: { surfaceDensity01?: number } = {};
     private readonly _localVelocity = new Vector3();
     private readonly _resolvedVelocity = new Vector3();
+    private readonly _resolvedWorldVelocity = new Vector3();
     private readonly _resolvedState: WorldWindResolvedState = {
         velocity: this._resolvedVelocity,
         directionToDeg: 0,
@@ -113,7 +153,7 @@ export class WorldWind extends Group {
         this.config = this.system.config;
         this.particleRenderer = new WorldWindParticleRenderer(this.system);
         this.debugRenderer = new WorldWindDebugRenderer(this.system);
-        this.add(this.particleRenderer, this.debugRenderer);
+        this.add(this.particleRenderer, this.debugRenderer, this._particleChunkTrace);
 
         // Persist migration once. Existing saves keep their values, while a new
         // save receives the legacy direction/speed as its initial Base Air.
@@ -123,9 +163,17 @@ export class WorldWind extends Group {
             id: "world-wind",
             title: "World Wind",
             order: 40,
-            isEnabled: () => this.config.enabled
-                && this.config.debug.enabled
-                && this.config.debug.map_enabled,
+            isEnabled: () => this.config.debug.map_density_enabled
+                || this.config.debug.map_vectors_enabled,
+            isChannelEnabled: (channel) => channel === "density"
+                ? this.config.debug.map_density_enabled
+                : this.config.debug.map_vectors_enabled,
+            getChannelAvailability: (channel) => this.config.enabled
+                ? { available: true }
+                : {
+                    available: false,
+                    reason: `World Wind выключен; ${channel === "density" ? "Wind Density" : "Wind Vectors"} недоступен`,
+                },
             draw: (context) => this._drawDebugMap(context),
             legendLines: () => [
                 `WW ${this.config.debug.source} · ${this.config.debug.slice} slice`,
@@ -137,6 +185,11 @@ export class WorldWind extends Group {
 
     get debugMapProvider() {
         return this._debugMapProvider;
+    }
+
+    /** Canonical GUI projection used only for navigation links between owners. */
+    get guiHandle() {
+        return this._guiHandle;
     }
 
     subscribeConfig(listener: () => void) {
@@ -157,6 +210,7 @@ export class WorldWind extends Group {
         if (anchorWorld) this._anchorWorld.copy(anchorWorld);
         if (Number.isFinite(cloudSliceHeight)) this._cloudSliceHeight = Number(cloudSliceHeight);
         this.particleRenderer.update(this.worldField, this._anchorWorld, camera, deltaSeconds);
+        this._updateParticleChunkTrace(camera);
         this.debugRenderer.update(
             this.worldField,
             this._anchorWorld,
@@ -185,6 +239,7 @@ export class WorldWind extends Group {
         localVelocity: Vector3,
         position: Vector3,
         out: Vector3 = this.system.consumerVelocity,
+        worldOut?: Vector3,
     ) {
         const surfaceDensity = this._sampleSurfaceDensity(position);
         if (surfaceDensity == null) {
@@ -198,6 +253,7 @@ export class WorldWind extends Group {
             this._toLogicalFieldPosition(position),
             out,
             this._sampleContext,
+            worldOut,
         );
     }
 
@@ -209,8 +265,18 @@ export class WorldWind extends Group {
         out: WorldWindResolvedState = this._resolvedState,
     ) {
         degreesToVelocity(localDirectionToDeg, Math.max(0, localSpeed), this._localVelocity);
-        this.resolveConsumer(consumerId, this._localVelocity, position, out.velocity);
+        this.resolveConsumer(
+            consumerId,
+            this._localVelocity,
+            position,
+            out.velocity,
+            this._resolvedWorldVelocity,
+        );
         out.horizontalSpeed = Math.hypot(out.velocity.x, out.velocity.z);
+        out.worldHorizontalSpeed = Math.hypot(
+            this._resolvedWorldVelocity.x,
+            this._resolvedWorldVelocity.z,
+        );
         out.verticalSpeed = out.velocity.y;
         if (out.horizontalSpeed > 1e-7) {
             out.directionToDeg = Math.atan2(out.velocity.z, out.velocity.x) * RAD_TO_DEG;
@@ -229,19 +295,88 @@ export class WorldWind extends Group {
         if (patch.gustAmount != null) this.config.gust.strength = patch.gustAmount;
         if (patch.visualizationEnabled != null) {
             this.config.visualization.enabled = patch.visualizationEnabled;
+            if (patch.visualizationEnabled) {
+                if (this.config.consumers.particles.mode === "off") {
+                    this.config.consumers.particles.mode = "world";
+                }
+            }
+        }
+        if (patch.visualizationMode != null) {
+            // Compatibility for old callers: vectors are now an independent
+            // Debug View, never a particle renderer mode.
+            this.config.visualization.mode = "particles";
+            this.config.visualization.enabled = patch.visualizationMode !== "vectors";
+            this.config.debug.enabled = patch.visualizationMode !== "particles";
+            if (this.config.visualization.enabled && this.config.consumers.particles.mode === "off") {
+                this.config.consumers.particles.mode = "world";
+            }
+        }
+        if (patch.visualizationShape != null) {
+            this.config.visualization.shape = patch.visualizationShape;
+        }
+        if (patch.visualizationQuality != null) {
+            this.config.visualization.quality = patch.visualizationQuality;
         }
         if (patch.visualizationCount != null) {
             this.config.visualization.count = patch.visualizationCount;
             this.config.visualization.quality = "custom";
         }
+        if (patch.visualizationParticlesPerChunk != null) {
+            this.config.visualization.particles_per_chunk = patch.visualizationParticlesPerChunk;
+        }
+        if (patch.visualizationSize != null) this.config.visualization.size = patch.visualizationSize;
+        if (patch.visualizationSizeVariation != null) {
+            this.config.visualization.size_variation = patch.visualizationSizeVariation;
+        }
+        if (patch.visualizationOpacity != null) this.config.visualization.opacity = patch.visualizationOpacity;
+        if (patch.visualizationStreakLength != null) this.config.visualization.streak_length = patch.visualizationStreakLength;
+        if (patch.visualizationLifetimeRange != null) {
+            this.config.visualization.lifetime_min = Math.min(
+                patch.visualizationLifetimeRange.min,
+                patch.visualizationLifetimeRange.max,
+            );
+            this.config.visualization.lifetime_max = Math.max(
+                patch.visualizationLifetimeRange.min,
+                patch.visualizationLifetimeRange.max,
+            );
+        }
+        if (patch.visualizationSpawnSpread != null) {
+            this.config.visualization.spawn_spread = patch.visualizationSpawnSpread;
+        }
+        if (patch.visualizationMotionScale != null) {
+            this.config.visualization.motion_scale = patch.visualizationMotionScale;
+        }
+        if (patch.visualizationEdgeFade != null) {
+            this.config.visualization.edge_fade = patch.visualizationEdgeFade;
+        }
+        if (patch.visualizationAnchor != null) {
+            this.config.visualization.anchor = patch.visualizationAnchor;
+        }
+        if (patch.visualizationWindowChunks != null) this.config.visualization.window_chunks = patch.visualizationWindowChunks;
+        if (patch.visualizationHeightRange != null) {
+            this.config.visualization.min_height = Math.min(patch.visualizationHeightRange.min, patch.visualizationHeightRange.max);
+            this.config.visualization.max_height = Math.max(patch.visualizationHeightRange.min, patch.visualizationHeightRange.max);
+        }
         if (patch.visualizationDensity != null) {
             this.config.visualization.density_response = patch.visualizationDensity;
         }
-        if (patch.debugEnabled != null) this.config.debug.enabled = patch.debugEnabled;
-        if (patch.debugMap != null) {
-            this.config.debug.map_enabled = patch.debugMap;
-            if (patch.debugMap) this.config.debug.enabled = true;
+        if (patch.visualizationColorLow != null) {
+            this.config.visualization.color_low = patch.visualizationColorLow;
         }
+        if (patch.visualizationColorHigh != null) {
+            this.config.visualization.color_high = patch.visualizationColorHigh;
+        }
+        if (patch.particleConsumerMode != null) {
+            this.config.consumers.particles.mode = patch.particleConsumerMode === "local"
+                ? "off"
+                : patch.particleConsumerMode;
+        }
+        if (patch.debugEnabled != null) this.config.debug.enabled = patch.debugEnabled;
+        if (patch.debugMapDensity != null) this.config.debug.map_density_enabled = patch.debugMapDensity;
+        if (patch.debugMapVectors != null) this.config.debug.map_vectors_enabled = patch.debugMapVectors;
+        if (patch.debugDensityPoints != null) this.config.debug.density_points = patch.debugDensityPoints;
+        if (patch.debugDensitySize != null) this.config.debug.density_size = patch.debugDensitySize;
+        if (patch.debugDensityOpacity != null) this.config.debug.density_opacity = patch.debugDensityOpacity;
         this.commitConfig(commit);
     }
 
@@ -258,13 +393,166 @@ export class WorldWind extends Group {
         this._emit();
     }
 
+    /** One canonical chunk-aware projection shared by Chunks and Quick Control. */
+    getParticleChunkLayerControl() {
+        if (this._particleChunkLayerControl) return this._particleChunkLayerControl;
+        const visualization = this.config.visualization;
+        const apply = (event?: { last?: boolean }) => this.commitConfig(event?.last !== false);
+        const applyEnabled = (event?: { last?: boolean }) => {
+            if (visualization.enabled && this.config.consumers.particles.mode === "off") {
+                this.config.consumers.particles.mode = "world";
+            }
+            apply(event);
+        };
+        this._particleChunkLayerControl = new ChunkLayerControl({
+            id: "wind",
+            title: "Wind Particles",
+            tabTitle: "Wind",
+            accent: "#63c9ff",
+            distributionSource: "WorldField cells × World Wind density (one GPU pool)",
+            enabled: {
+                id: "enabled",
+                label: "Particle Layer (Слой частиц)",
+                model: visualization as unknown as Record<string, any>,
+                key: "enabled",
+                kind: "boolean",
+                onChange: applyEnabled,
+                quick: true,
+            },
+            info: [
+                {
+                    name: "logical cells",
+                    desc: "Окно следует за Hero или Camera и делится на клетки WorldField. Это пространственное распределение одного GPU pool, а не отдельные CPU-эмиттеры по чанкам.",
+                },
+                {
+                    name: "population",
+                    desc: "Желаемое число равно window² × particles/chunk, затем ограничивается Quality cap и Total pool cap.",
+                },
+                {
+                    name: "D",
+                    desc: "Показывает только план активных клеток. Трассировка не создаёт частицы и может работать при выключенном Particle Layer.",
+                },
+            ],
+            monitors: {
+                model: this.particleRenderer.runtime as unknown as Record<string, any>,
+                items: [
+                    { key: "active_cells", label: "active cells" },
+                    { key: "active_particles", label: "active particles" },
+                    { key: "particles_per_cell", label: "particles / cell", format: (value: number) => Number(value || 0).toFixed(1) },
+                    { key: "quality_cap", label: "quality cap" },
+                    { key: "pool_capacity", label: "pool capacity" },
+                ],
+            },
+            debug: {
+                model: visualization as unknown as Record<string, any>,
+                key: "chunk_debug_enabled",
+                tooltip: "Show the planned WorldField-cell window without increasing particle count",
+                legend: [
+                    {
+                        id: "wind_particle_cells",
+                        label: "Active particle cells",
+                        description: "One logical WorldField window backed by a single GPU draw",
+                        color: "#63c9ff",
+                        shape: "area",
+                    },
+                ],
+                onChange: () => this.commitConfig(true),
+                heightOffset: {
+                    id: "chunk_debug_height_offset",
+                    label: "Trace Height Offset, world (Смещение высоты)",
+                    model: visualization as unknown as Record<string, any>,
+                    key: "chunk_debug_height_offset",
+                    min: -20,
+                    max: 20,
+                    step: 0.05,
+                    onChange: apply,
+                },
+            },
+            reset: {
+                target: visualization as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const defaults = createWorldWindConfig(this._legacySource).visualization;
+                    return {
+                        enabled: defaults.enabled,
+                        anchor: defaults.anchor,
+                        window_chunks: defaults.window_chunks,
+                        particles_per_chunk: defaults.particles_per_chunk,
+                        count: defaults.count,
+                        chunk_debug_enabled: defaults.chunk_debug_enabled,
+                        chunk_debug_height_offset: defaults.chunk_debug_height_offset,
+                    };
+                },
+                onReset: () => applyEnabled({ last: true }),
+                tooltip: "Reset Wind Particle spatial layout (Сбросить раскладку частиц)",
+            },
+            bands: [
+                {
+                    band: "active",
+                    title: "Active Window (Активное окно)",
+                    min: 1,
+                    max: 31,
+                    step: 2,
+                    getOuterWindow: () => visualization.window_chunks,
+                    setOuterWindow: value => { visualization.window_chunks = value; },
+                    onChange: apply,
+                },
+            ],
+            sections: [
+                {
+                    id: "population",
+                    title: "Population (Количество)",
+                    fields: [
+                        {
+                            id: "particles_per_chunk",
+                            label: "Particles / Chunk (Частиц на чанк)",
+                            model: visualization as unknown as Record<string, any>,
+                            key: "particles_per_chunk",
+                            min: 1,
+                            max: 512,
+                            step: 1,
+                            onChange: apply,
+                            quick: true,
+                        },
+                        {
+                            id: "pool_cap",
+                            label: "Total Pool Cap (Общий лимит)",
+                            model: visualization as unknown as Record<string, any>,
+                            key: "count",
+                            min: 16,
+                            max: 16384,
+                            step: 1,
+                            onChange: apply,
+                            quick: true,
+                        },
+                    ],
+                },
+                {
+                    id: "placement",
+                    title: "Placement (Размещение)",
+                    fields: [
+                        {
+                            id: "anchor",
+                            label: "Anchor (Центр)",
+                            model: visualization as unknown as Record<string, any>,
+                            key: "anchor",
+                            kind: "select",
+                            options: { Hero: "hero", Camera: "camera" },
+                            onChange: apply,
+                        },
+                    ],
+                },
+            ],
+        });
+        return this._particleChunkLayerControl;
+    }
+
     commitConfig(commit = true) {
         this.system.applyConfig(this.config, this._legacySource);
         if (commit) {
             this.particleRenderer.commitLayout();
             options.Set(WORLD_WIND_CONFIG_KEY, this.config);
+            this._emit();
         }
-        this._emit();
     }
 
     /** Installs the one canonical World Wind UI owner. */
@@ -283,9 +571,17 @@ export class WorldWind extends Group {
                 getDefaults: () => createWorldWindConfig(this._legacySource),
                 runtimeModel: this.system.runtime as unknown as Record<string, any>,
                 onChange: (change) => {
+                    if (change.source.startsWith("visualization.enabled")
+                        && this.config.visualization.enabled
+                        && this.config.consumers.particles.mode === "off") {
+                        this.config.consumers.particles.mode = "world";
+                    }
                     if (!change.commit) this.commitConfig(false);
                 },
-                onCommit: () => this.commitConfig(true),
+                onCommit: () => {
+                    this.commitConfig(true);
+                    this._guiHandle?.refresh();
+                },
                 onReset: () => this.commitConfig(true),
                 registerTarget,
             });
@@ -298,6 +594,8 @@ export class WorldWind extends Group {
         this._guiHandle = null;
         this.particleRenderer.dispose();
         this.debugRenderer.dispose();
+        this._particleChunkTrace.dispose();
+        this._particleChunkLayerControl = null;
         this._listeners.clear();
         this.removeFromParent();
         this.clear();
@@ -305,6 +603,43 @@ export class WorldWind extends Group {
 
     private _emit() {
         this._listeners.forEach(listener => listener());
+    }
+
+    private _updateParticleChunkTrace(camera: Camera | null | undefined) {
+        const visualization = this.config.visualization;
+        if (!visualization.chunk_debug_enabled) {
+            this._particleChunkTrace.hide();
+            this._particleTraceLayoutKey = "";
+            return;
+        }
+        const anchor = this._particleTraceAnchorWorld.copy(this._anchorWorld);
+        if (visualization.anchor === "camera" && camera) camera.getWorldPosition(anchor);
+        this.worldField.worldToFieldPosition(anchor, this._particleTraceCenterField);
+        const chunkSize = Math.max(0.01, Number(this.worldField.chunkConfig.chunkSize) || 1);
+        const chunkX = this.worldField.generator.getChunkIndex(this._particleTraceCenterField.x, chunkSize);
+        const chunkZ = this.worldField.generator.getChunkIndex(this._particleTraceCenterField.y, chunkSize);
+        this.worldField.fieldToWorldPosition(
+            chunkX * chunkSize,
+            chunkZ * chunkSize,
+            anchor.y + visualization.chunk_debug_height_offset,
+            this._particleTraceCenterWorld,
+        );
+        // The planned grid topology changes only with window/chunk size. World
+        // scroll and anchor motion move the Group transform without rebuilding
+        // the LineSegments buffers every frame.
+        this._particleChunkTrace.position.copy(this._particleTraceCenterWorld);
+        const layoutKey = `${chunkSize}|${visualization.window_chunks}`;
+        if (layoutKey !== this._particleTraceLayoutKey) {
+            this._particleTraceLayoutKey = layoutKey;
+            this._particleChunkTrace.update(
+                true,
+                chunkSize,
+                [{ id: "active", outerWindow: visualization.window_chunks, color: "#63c9ff" }],
+                0,
+                0,
+                0,
+            );
+        }
     }
 
     private _sampleSurfaceDensity(position: Vector3) {
@@ -328,7 +663,9 @@ export class WorldWind extends Group {
 
     private _drawDebugMap(context: DebugMapWorldOverlayContext) {
         const config = this.config.debug;
-        const grid = Math.max(1, config.grid_xz | 0);
+        const drawDensity = context.channel !== "vectors";
+        const drawVectors = context.channel !== "density";
+        const grid = Math.max(1, config.map_grid_xz | 0);
         const cell = context.worldSize / grid;
         const mapCell = context.size / grid;
         const ctx = context.ctx;
@@ -337,24 +674,26 @@ export class WorldWind extends Group {
         ctx.save();
         ctx.lineCap = "round";
         for (let z = 0; z < grid; z += 1) {
-            const fieldZ = context.centerFieldZ + (z + 0.5 - grid * 0.5) * cell;
             for (let x = 0; x < grid; x += 1) {
-                const fieldX = context.centerFieldX + (x + 0.5 - grid * 0.5) * cell;
+                const centerFieldX = context.centerFieldX + (x + 0.5 - grid * 0.5) * cell;
+                const centerFieldZ = context.centerFieldZ + (z + 0.5 - grid * 0.5) * cell;
+
+                if (drawDensity) {
+                    this._drawDebugDensityCell(context, centerFieldX, centerFieldZ, cell, mapCell);
+                }
+                if (!drawVectors) continue;
+
+                const fieldX = centerFieldX;
+                const fieldZ = centerFieldZ;
                 const y = this._resolveMapSliceHeight(context, fieldX, fieldZ);
                 context.worldField.fieldToWorldPosition(fieldX, fieldZ, y, this._mapPosition);
                 this.sampleWorld(this._mapPosition, this._mapSample);
                 this._selectDebugVector(this._mapSample, this._mapVector);
                 context.fieldToMap(fieldX, fieldZ, this._mapPoint);
 
-                const density = clamp(this._mapSample.density01, 0, 1);
                 const strength = clamp(this._mapSample.strength01, 0, 1);
-                const radius = Math.max(1, mapCell * (0.07 + density * 0.13));
-                ctx.fillStyle = `rgba(112,227,154,${(0.04 + density * 0.18).toFixed(3)})`;
-                ctx.beginPath();
-                ctx.arc(this._mapPoint.x, this._mapPoint.y, radius, 0, Math.PI * 2);
-                ctx.fill();
-
-                const length = mapCell * config.vector_scale * (0.12 + strength * 0.34);
+                const density = clamp(this._mapSample.density01, 0, 1);
+                const length = mapCell * config.map_vector_scale * (0.12 + strength * 0.34);
                 const horizontal = Math.hypot(this._mapVector.x, this._mapVector.z);
                 if (horizontal <= 1e-8 || length <= 0) continue;
                 const dx = this._mapVector.x / horizontal * length;
@@ -368,8 +707,44 @@ export class WorldWind extends Group {
                 ctx.stroke();
             }
         }
-        this._drawBranchRose(context);
         ctx.restore();
+    }
+
+    private _drawDebugDensityCell(
+        context: DebugMapWorldOverlayContext,
+        centerFieldX: number,
+        centerFieldZ: number,
+        cell: number,
+        mapCell: number,
+    ) {
+        const config = this.config.debug;
+        const count = Math.max(1, config.density_points | 0);
+        const jitter = clamp(config.density_jitter, 0, 1);
+        const ctx = context.ctx;
+        ctx.fillStyle = WORLD_WIND_DEBUG_COLORS.density;
+
+        for (let index = 0; index < count; index += 1) {
+            const offsetX = (hash01(centerFieldX, centerFieldZ, index * 3 + 1) - 0.5) * cell * jitter;
+            const offsetZ = (hash01(centerFieldX, centerFieldZ, index * 3 + 2) - 0.5) * cell * jitter;
+            const fieldX = centerFieldX + offsetX;
+            const fieldZ = centerFieldZ + offsetZ;
+            const y = this._resolveMapSliceHeight(context, fieldX, fieldZ);
+            context.worldField.fieldToWorldPosition(fieldX, fieldZ, y, this._mapPosition);
+            this.sampleWorld(this._mapPosition, this._mapSample);
+            const density = clamp(this._mapSample.density01, 0, 1);
+            if (hash01(centerFieldX, centerFieldZ, index * 3 + 3) > density) continue;
+
+            context.fieldToMap(fieldX, fieldZ, this._mapPoint);
+            const radius = Math.max(
+                0.45,
+                mapCell * config.density_size * (0.32 + density * 0.38),
+            );
+            ctx.globalAlpha = config.density_opacity * (0.28 + density * 0.72);
+            ctx.beginPath();
+            ctx.arc(this._mapPoint.x, this._mapPoint.y, radius, 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.globalAlpha = 1;
     }
 
     private _resolveMapSliceHeight(
@@ -408,36 +783,6 @@ export class WorldWind extends Group {
         return WORLD_WIND_DEBUG_COLORS.resolved;
     }
 
-    private _drawBranchRose(context: DebugMapWorldOverlayContext) {
-        context.fieldToMap(context.centerFieldX, context.centerFieldZ, this._mapPoint);
-        const modes = [
-            ["cloud", WORLD_WIND_BRANCH_COLORS.sky],
-            ["grass", WORLD_WIND_BRANCH_COLORS.ground],
-            ["spirit", WORLD_WIND_BRANCH_COLORS.character],
-            ["trees", WORLD_WIND_BRANCH_COLORS.vegetation],
-            ["particles", WORLD_WIND_BRANCH_COLORS.particles],
-        ] as const;
-        const baseLength = Math.max(4, context.size * 0.045);
-        const ctx = context.ctx;
-        modes.forEach(([id, color], index) => {
-            const consumer = this.config.consumers[id];
-            if (consumer.mode === "off") return;
-            const angle = (index / modes.length) * Math.PI * 2 - Math.PI * 0.5;
-            const response = consumer.mode === "local"
-                ? 0.35
-                : clamp(consumer.response * (consumer.mode === "blend" ? consumer.mix : 1), 0.2, 2);
-            ctx.globalAlpha = consumer.mode === "local" ? 0.45 : 0.9;
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.moveTo(this._mapPoint.x, this._mapPoint.y);
-            ctx.lineTo(
-                this._mapPoint.x + Math.cos(angle) * baseLength * response,
-                this._mapPoint.y + Math.sin(angle) * baseLength * response,
-            );
-            ctx.stroke();
-        });
-    }
 }
 
 export default WorldWind;

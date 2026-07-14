@@ -1,4 +1,4 @@
-export const WORLD_WIND_SCHEMA_VERSION = 1 as const;
+export const WORLD_WIND_SCHEMA_VERSION = 3 as const;
 
 export const WORLD_WIND_CONSUMER_IDS = [
     "cloud",
@@ -14,6 +14,8 @@ export type WorldWindConsumerMode = "off" | "local" | "world" | "blend";
 export type WorldWindDensityExternalMode = "ignore" | "blend" | "multiply";
 export type WorldWindVisualizationMode = "particles" | "vectors" | "both";
 export type WorldWindVisualizationQuality = "low" | "balanced" | "high" | "custom";
+export type WorldWindParticleShape = "points" | "triangles" | "streaks";
+export type WorldWindParticleAnchor = "hero" | "camera";
 export type WorldWindDebugSource = "base" | "volume" | "resolved" | "difference";
 export type WorldWindDebugSlice = "ground" | "hero" | "cloud" | "custom";
 
@@ -75,12 +77,27 @@ export type WorldWindConfig = {
     consumers: Record<WorldWindConsumerId, WorldWindConsumerConfig>;
     visualization: {
         enabled: boolean;
+        /** Legacy display selector kept for save compatibility. New GUI owns vectors through Debug D. */
         mode: WorldWindVisualizationMode;
+        shape: WorldWindParticleShape;
         quality: WorldWindVisualizationQuality;
+        /** Hard total pool cap. Quality presets may provide a lower fixed cap. */
         count: number;
+        /** Desired population for one logical WorldField XZ cell before total-cap clamping. */
+        particles_per_chunk: number;
         size: number;
+        size_variation: number;
         opacity: number;
         streak_length: number;
+        lifetime_min: number;
+        lifetime_max: number;
+        spawn_spread: number;
+        motion_scale: number;
+        edge_fade: number;
+        anchor: WorldWindParticleAnchor;
+        /** Lightweight planned WorldField-cell trace; never creates more particles. */
+        chunk_debug_enabled: boolean;
+        chunk_debug_height_offset: number;
         window_chunks: number;
         min_height: number;
         max_height: number;
@@ -90,14 +107,31 @@ export type WorldWindConfig = {
         color_high: string;
     };
     debug: {
+        /** Сценовые 3D-вектора. Это локальный D-флаг Scene Vectors. */
         enabled: boolean;
-        map_enabled: boolean;
+        /** Локальный D-флаг карты плотности. Не включает сценовые вектора. */
+        map_density_enabled: boolean;
+        /** Локальный D-флаг карты векторов. Не включает сценовые вектора. */
+        map_vectors_enabled: boolean;
         source: WorldWindDebugSource;
         slice: WorldWindDebugSlice;
         slice_height: number;
-        grid_xz: number;
-        grid_y: number;
+        /** Scene-only sampling grid; independent from particle population and Debug Map. */
+        scene_grid_xz: number;
+        scene_grid_y: number;
+        scene_window_chunks: number;
+        scene_min_height: number;
+        scene_max_height: number;
+        /** Debug Map resolution; grid_y never affects the 2D maps. */
+        map_grid_xz: number;
+        /** Масштаб только сценовых 3D-векторов. */
         vector_scale: number;
+        /** Масштаб только 2D-векторов Debug Map. */
+        map_vector_scale: number;
+        density_points: number;
+        density_size: number;
+        density_opacity: number;
+        density_jitter: number;
     };
 };
 
@@ -181,6 +215,22 @@ const visualizationQuality = (
         : fallback;
 };
 
+const particleShape = (
+    value: unknown,
+    fallback: WorldWindParticleShape,
+): WorldWindParticleShape => {
+    return value === "points" || value === "triangles" || value === "streaks"
+        ? value
+        : fallback;
+};
+
+const particleAnchor = (
+    value: unknown,
+    fallback: WorldWindParticleAnchor,
+): WorldWindParticleAnchor => {
+    return value === "hero" || value === "camera" ? value : fallback;
+};
+
 const debugSource = (value: unknown, fallback: WorldWindDebugSource): WorldWindDebugSource => {
     return value === "base" || value === "volume" || value === "resolved" || value === "difference"
         ? value
@@ -261,11 +311,22 @@ function createRawDefaults(): WorldWindConfig {
         visualization: {
             enabled: true,
             mode: "particles",
+            shape: "points",
             quality: "balanced",
-            count: 512,
+            count: 4096,
+            particles_per_chunk: 48,
             size: 2.2,
+            size_variation: 0.42,
             opacity: 0.55,
             streak_length: 0.18,
+            lifetime_min: 1.6,
+            lifetime_max: 3.8,
+            spawn_spread: 1,
+            motion_scale: 0.65,
+            edge_fade: 0.18,
+            anchor: "hero",
+            chunk_debug_enabled: false,
+            chunk_debug_height_offset: 0.08,
             window_chunks: 5,
             min_height: -0.2,
             max_height: 3,
@@ -276,13 +337,23 @@ function createRawDefaults(): WorldWindConfig {
         },
         debug: {
             enabled: false,
-            map_enabled: false,
+            map_density_enabled: false,
+            map_vectors_enabled: false,
             source: "resolved",
             slice: "hero",
             slice_height: 0,
-            grid_xz: 9,
-            grid_y: 3,
+            scene_grid_xz: 9,
+            scene_grid_y: 3,
+            scene_window_chunks: 5,
+            scene_min_height: -0.2,
+            scene_max_height: 3,
+            map_grid_xz: 9,
             vector_scale: 0.65,
+            map_vector_scale: 0.65,
+            density_points: 6,
+            density_size: 0.16,
+            density_opacity: 0.72,
+            density_jitter: 0.82,
         },
     };
 }
@@ -352,6 +423,14 @@ export function normalizeWorldWindConfig(
     const consumers = asRecord(source.consumers);
     const visualization = asRecord(source.visualization);
     const debug = asRecord(source.debug);
+    const sourceSchema = clampInt(source.schema_version, 0, 0, WORLD_WIND_SCHEMA_VERSION);
+    const storedVisualizationMode = visualizationMode(
+        visualization.mode,
+        defaults.visualization.mode,
+    );
+    const legacyVectorDisplay = sourceSchema < WORLD_WIND_SCHEMA_VERSION
+        && (storedVisualizationMode === "vectors" || storedVisualizationMode === "both");
+    const legacyMapEnabled = bool(debug.map_enabled, defaults.debug.map_density_enabled);
     const legacy = findLegacyConfig(legacySource) ?? findLegacyConfig(input);
 
     const legacyEnabled = legacy?.enabled === true;
@@ -381,6 +460,31 @@ export function normalizeWorldWindConfig(
     const maxHeight = Math.max(
         minHeight,
         clamp(visualization.max_height, defaults.visualization.max_height, -300, 300),
+    );
+    const lifetimeMin = clamp(
+        visualization.lifetime_min,
+        defaults.visualization.lifetime_min,
+        0.1,
+        30,
+    );
+    const lifetimeMax = Math.max(
+        lifetimeMin,
+        clamp(visualization.lifetime_max, defaults.visualization.lifetime_max, 0.1, 30),
+    );
+    const sceneMinHeight = clamp(
+        debug.scene_min_height ?? visualization.min_height,
+        defaults.debug.scene_min_height,
+        -300,
+        300,
+    );
+    const sceneMaxHeight = Math.max(
+        sceneMinHeight,
+        clamp(
+            debug.scene_max_height ?? visualization.max_height,
+            defaults.debug.scene_max_height,
+            -300,
+            300,
+        ),
     );
 
     return {
@@ -440,13 +544,62 @@ export function normalizeWorldWindConfig(
             particles: normalizeParticleConsumer(consumers.particles, defaults.consumers.particles),
         },
         visualization: {
-            enabled: bool(visualization.enabled, defaults.visualization.enabled),
-            mode: visualizationMode(visualization.mode, defaults.visualization.mode),
+            // Schema v3 owns scene vectors through Debug Views. Migrate the old
+            // Vectors-only selector without leaving an invisible particle layer
+            // that has no editable mode control in the new GUI.
+            enabled: sourceSchema < WORLD_WIND_SCHEMA_VERSION && storedVisualizationMode === "vectors"
+                ? false
+                : bool(visualization.enabled, defaults.visualization.enabled),
+            mode: "particles",
+            shape: particleShape(visualization.shape, defaults.visualization.shape),
             quality: visualizationQuality(visualization.quality, defaults.visualization.quality),
-            count: clampInt(visualization.count, defaults.visualization.count, 16, 4096),
+            count: clampInt(visualization.count, defaults.visualization.count, 16, 16384),
+            particles_per_chunk: clampInt(
+                visualization.particles_per_chunk,
+                defaults.visualization.particles_per_chunk,
+                1,
+                512,
+            ),
             size: clamp(visualization.size, defaults.visualization.size, 0.05, 20),
+            size_variation: clamp(
+                visualization.size_variation,
+                defaults.visualization.size_variation,
+                0,
+                1,
+            ),
             opacity: clamp(visualization.opacity, defaults.visualization.opacity, 0, 1),
             streak_length: clamp(visualization.streak_length, defaults.visualization.streak_length, 0, 20),
+            lifetime_min: lifetimeMin,
+            lifetime_max: lifetimeMax,
+            spawn_spread: clamp(
+                visualization.spawn_spread,
+                defaults.visualization.spawn_spread,
+                0,
+                1,
+            ),
+            motion_scale: clamp(
+                visualization.motion_scale,
+                defaults.visualization.motion_scale,
+                0,
+                4,
+            ),
+            edge_fade: clamp(
+                visualization.edge_fade,
+                defaults.visualization.edge_fade,
+                0.01,
+                0.49,
+            ),
+            anchor: particleAnchor(visualization.anchor, defaults.visualization.anchor),
+            chunk_debug_enabled: bool(
+                visualization.chunk_debug_enabled,
+                defaults.visualization.chunk_debug_enabled,
+            ),
+            chunk_debug_height_offset: clamp(
+                visualization.chunk_debug_height_offset,
+                defaults.visualization.chunk_debug_height_offset,
+                -20,
+                20,
+            ),
             window_chunks: normalizeOddInt(
                 visualization.window_chunks,
                 defaults.visualization.window_chunks,
@@ -471,14 +624,49 @@ export function normalizeWorldWindConfig(
             color_high: color(visualization.color_high, defaults.visualization.color_high),
         },
         debug: {
-            enabled: bool(debug.enabled, defaults.debug.enabled),
-            map_enabled: bool(debug.map_enabled, defaults.debug.map_enabled),
+            enabled: bool(debug.enabled, legacyVectorDisplay || defaults.debug.enabled),
+            map_density_enabled: bool(debug.map_density_enabled, legacyMapEnabled),
+            map_vectors_enabled: bool(debug.map_vectors_enabled, legacyMapEnabled),
             source: debugSource(debug.source, defaults.debug.source),
             slice: debugSlice(debug.slice, defaults.debug.slice),
             slice_height: clamp(debug.slice_height, defaults.debug.slice_height, -500, 500),
-            grid_xz: normalizeOddInt(debug.grid_xz, defaults.debug.grid_xz, 1, 15),
-            grid_y: normalizeOddInt(debug.grid_y, defaults.debug.grid_y, 1, 7),
+            scene_grid_xz: normalizeOddInt(
+                debug.scene_grid_xz ?? debug.grid_xz,
+                defaults.debug.scene_grid_xz,
+                1,
+                15,
+            ),
+            scene_grid_y: normalizeOddInt(
+                debug.scene_grid_y ?? debug.grid_y,
+                defaults.debug.scene_grid_y,
+                1,
+                7,
+            ),
+            scene_window_chunks: normalizeOddInt(
+                debug.scene_window_chunks ?? visualization.window_chunks,
+                defaults.debug.scene_window_chunks,
+                1,
+                31,
+            ),
+            scene_min_height: sceneMinHeight,
+            scene_max_height: sceneMaxHeight,
+            map_grid_xz: normalizeOddInt(
+                debug.map_grid_xz ?? debug.grid_xz,
+                defaults.debug.map_grid_xz,
+                1,
+                31,
+            ),
             vector_scale: clamp(debug.vector_scale, defaults.debug.vector_scale, 0, 10),
+            map_vector_scale: clamp(
+                debug.map_vector_scale ?? debug.vector_scale,
+                defaults.debug.map_vector_scale,
+                0,
+                10,
+            ),
+            density_points: clampInt(debug.density_points, defaults.debug.density_points, 1, 16),
+            density_size: clamp(debug.density_size, defaults.debug.density_size, 0.02, 0.8),
+            density_opacity: clamp(debug.density_opacity, defaults.debug.density_opacity, 0, 1),
+            density_jitter: clamp(debug.density_jitter, defaults.debug.density_jitter, 0, 1),
         },
     };
 }

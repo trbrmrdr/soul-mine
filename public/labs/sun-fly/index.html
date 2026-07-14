@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <base href="/">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>Sun Fly Lab</title>
     <link rel="icon" href="data:,">
     <link rel="stylesheet" href="/runtime/soulmine-loader.css">
@@ -29,6 +29,15 @@
 
         #sun-fly-lab-canvas {
             display: block;
+            touch-action: none;
+        }
+
+        @supports (height: 100dvh) {
+            html,
+            body,
+            #sun-fly-lab-root {
+                height: 100dvh;
+            }
         }
     </style>
     <script src="/runtime/soulmine-loader.js"></script>

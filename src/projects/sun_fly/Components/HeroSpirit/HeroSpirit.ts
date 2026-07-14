@@ -200,9 +200,13 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     private _surfaceGuiFolder: FolderApi | null = null;
     private readonly _activationSpeedGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
     private readonly _activationTimingGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
+    private readonly _activationLegacyGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
     private readonly _motionSurfaceGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
     private readonly _motionWorldGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
     private readonly _surfaceStylizedGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
+    private readonly _birdDitherGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
+    private readonly _motionBlurGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
+    private readonly _bloomGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
     private readonly _cloudHashGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
     private readonly _cloudCompositeGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
 
@@ -428,7 +432,12 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         if (patch.bird_material_mode !== undefined) this.config.bird_material.mode = patch.bird_material_mode;
         this._normalizeConfigInPlace();
         this._syncGuiModeVisibility();
-        if (this.config.activation.mode !== previousActivationMode) this._resetActivationState();
+        if (this.config.activation.mode !== previousActivationMode) {
+            this._resetActivationState();
+            // Flight и timed activation по-разному инициализируют первый pool.
+            // Переключение режима не должно оставлять texel со старым ramp.
+            this.releaseHeavyResources();
+        }
         if (this.config.mode !== previousMode || this.config.motion_sync.mode !== previousMotionMode) {
             this._resetMotionFrameState();
             this.releaseHeavyResources();
@@ -499,7 +508,9 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             canonicalControlOptions(HERO_SPIRIT_GUI.activation.mode),
         ).on("change", () => {
             this._resetActivationState();
-            onChange();
+            // Меняется владелец первого заполнения pool: Flight использует
+            // start_ramp, а Smooth/Speed — собственную activation envelope.
+            onChange(true);
         });
         this._activationSpeedGuiBindings.push(
             activation.addInput(
@@ -676,7 +687,13 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         const lifetimeBinding = generator.addInput(this.config.generator, "lifetime", canonicalControlOptions(lifetimeMeta))
             .on("change", () => onChange());
         const startRampMeta = HERO_SPIRIT_GUI.generator.startRamp;
-        generator.addInput(this.config.generator, "start_ramp", canonicalControlOptions(startRampMeta)).on("change", () => onChange(true));
+        this._activationLegacyGuiBindings.push(
+            generator.addInput(
+                this.config.generator,
+                "start_ramp",
+                canonicalControlOptions(startRampMeta),
+            ).on("change", () => onChange(true)),
+        );
         addConfigDescriptionList({ folder: generator, expanded: false, items: HERO_SPIRIT_GENERATOR_INFO });
         addConfigResetButton({
             folder: generator,
@@ -930,11 +947,13 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         const birdMaterialModeBinding = birdMaterial.addInput(this.config.bird_material, "mode", {
             options: { "Original": "unchanged", "Dither": "spirit_dither" },
         }).on("change", () => onChange());
-        birdMaterial.addInput(this.config.bird_material, "opacity", { min: 0.05, max: 1, step: 0.01 }).on("change", () => onChange());
-        birdMaterial.addInput(this.config.bird_material, "tint").on("change", () => onChange());
-        birdMaterial.addInput(this.config.bird_material, "tint_mix", { min: 0, max: 1, step: 0.01 }).on("change", () => onChange());
-        birdMaterial.addInput(this.config.bird_material, "glow", { min: 0, max: 2, step: 0.01 }).on("change", () => onChange());
-        birdMaterial.addInput(this.config.bird_material, "dither_scale", { min: 1, max: 1000, step: 1 }).on("change", () => onChange());
+        this._birdDitherGuiBindings.push(
+            birdMaterial.addInput(this.config.bird_material, "opacity", { min: 0.05, max: 1, step: 0.01 }).on("change", () => onChange()),
+            birdMaterial.addInput(this.config.bird_material, "tint").on("change", () => onChange()),
+            birdMaterial.addInput(this.config.bird_material, "tint_mix", { min: 0, max: 1, step: 0.01 }).on("change", () => onChange()),
+            birdMaterial.addInput(this.config.bird_material, "glow", { min: 0, max: 2, step: 0.01 }).on("change", () => onChange()),
+            birdMaterial.addInput(this.config.bird_material, "dither_scale", { min: 1, max: 1000, step: 1 }).on("change", () => onChange()),
+        );
         addConfigDescriptionList({ folder: birdMaterial, expanded: false, items: HERO_SPIRIT_BIRD_MATERIAL_INFO });
         addConfigResetButton({
             folder: birdMaterial,
@@ -1008,18 +1027,22 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             },
         });
 
-        const post = folder.addFolder({ title: HERO_SPIRIT_GUI.post.title, expanded: true });
+        const post = folder.addFolder({ title: HERO_SPIRIT_GUI.post.title, expanded: false });
         post.addInput(this.config.postprocessing, "fxaa").on("change", () => onChange());
         post.addInput(this.config.postprocessing, "motionBlur").on("change", () => onChange());
-        post.addInput(this.config.postprocessing, "motionBlurPause").on("change", () => onChange());
-        post.addInput(this.config.postprocessing, "motionMaxDistance", { min: 1, max: 300, step: 1 }).on("change", () => onChange());
-        post.addInput(this.config.postprocessing, "motionMultiplier", { min: 0.1, max: 15, step: 0.1 }).on("change", () => onChange());
-        post.addInput(this.config.postprocessing, "motionBlurQuality", {
-            options: { best: "best", high: "high", medium: "medium", low: "low" },
-        }).on("change", () => onChange());
+        this._motionBlurGuiBindings.push(
+            post.addInput(this.config.postprocessing, "motionBlurPause").on("change", () => onChange()),
+            post.addInput(this.config.postprocessing, "motionMaxDistance", { min: 1, max: 300, step: 1 }).on("change", () => onChange()),
+            post.addInput(this.config.postprocessing, "motionMultiplier", { min: 0.1, max: 15, step: 0.1 }).on("change", () => onChange()),
+            post.addInput(this.config.postprocessing, "motionBlurQuality", {
+                options: { best: "best", high: "high", medium: "medium", low: "low" },
+            }).on("change", () => onChange()),
+        );
         post.addInput(this.config.postprocessing, "bloom").on("change", () => onChange());
-        post.addInput(this.config.postprocessing, "bloomRadius", { min: 0, max: 3, step: 0.01 }).on("change", () => onChange());
-        post.addInput(this.config.postprocessing, "bloomAmount", { min: 0, max: 3, step: 0.01 }).on("change", () => onChange());
+        this._bloomGuiBindings.push(
+            post.addInput(this.config.postprocessing, "bloomRadius", { min: 0, max: 3, step: 0.01 }).on("change", () => onChange()),
+            post.addInput(this.config.postprocessing, "bloomAmount", { min: 0, max: 3, step: 0.01 }).on("change", () => onChange()),
+        );
         addConfigDescriptionList({ folder: post, expanded: false, items: HERO_SPIRIT_POST_INFO });
         addConfigResetButton({
             folder: post,
@@ -1523,6 +1546,9 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         const speedActivation = this.config.activation.mode === "flight_speed";
         const timedActivation = this.config.activation.mode !== "flight";
         const worldLocked = surface && this.config.motion_sync.mode === "world_locked";
+        const birdDither = this.config.bird_material.mode === "spirit_dither";
+        const motionBlur = this.config.postprocessing.motionBlur;
+        const bloom = this.config.postprocessing.bloom;
         this.config.surface_flow.enabled = surface;
         if (surface) this.config.emitter.debug = false;
         else this.config.surface_flow.debug = false;
@@ -1542,6 +1568,10 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             binding.hidden = !timedActivation;
             binding.disabled = !timedActivation;
         });
+        this._activationLegacyGuiBindings.forEach((binding) => {
+            binding.hidden = timedActivation;
+            binding.disabled = timedActivation;
+        });
         this._motionSurfaceGuiBindings.forEach((binding) => {
             binding.hidden = !surface;
             binding.disabled = !surface;
@@ -1553,6 +1583,18 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         this._surfaceStylizedGuiBindings.forEach((binding) => {
             binding.hidden = worldLocked;
             binding.disabled = worldLocked;
+        });
+        this._birdDitherGuiBindings.forEach((binding) => {
+            binding.hidden = !birdDither;
+            binding.disabled = !birdDither;
+        });
+        this._motionBlurGuiBindings.forEach((binding) => {
+            binding.hidden = !motionBlur;
+            binding.disabled = !motionBlur;
+        });
+        this._bloomGuiBindings.forEach((binding) => {
+            binding.hidden = !bloom;
+            binding.disabled = !bloom;
         });
         const cloudMode = this.config.cloud_interaction.mode;
         this._cloudHashGuiBindings.forEach((binding) => {
@@ -1614,11 +1656,15 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     private _resolveEmitter(hero: Hero, interaction: GrassInteractionState, delta: number) {
         const height = Math.max(0.001, interaction.boundsHeight ?? interaction.height ?? 0.35);
         const depth = Math.max(0.001, interaction.boundsDepth ?? 0.32);
+        const surface = this._isSurfaceDissolve();
+        const offsetRight = surface ? 0 : this.config.emitter.offset_right;
+        const offsetUp = surface ? 0 : this.config.emitter.offset_up;
+        const offsetBack = surface ? 0 : this.config.emitter.offset_back;
         this._right.copy(interaction.up).cross(interaction.forward).normalize();
         this._heroLocalEmitter.copy(interaction.position)
-            .addScaledVector(this._right, this.config.emitter.offset_right)
-            .addScaledVector(interaction.up, height * 0.55 + this.config.emitter.offset_up)
-            .addScaledVector(interaction.forward, -(depth * 0.42 + this.config.emitter.offset_back));
+            .addScaledVector(this._right, offsetRight)
+            .addScaledVector(interaction.up, height * 0.55 + offsetUp)
+            .addScaledVector(interaction.forward, -(depth * 0.42 + offsetBack));
 
         hero.updateWorldMatrix(true, false);
         this.updateWorldMatrix(true, false);
@@ -1641,7 +1687,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         this._emitterLocal.copy(this._emitterWorld);
         this.worldToLocal(this._emitterLocal);
 
-        if (!this.config.emitter.follow) {
+        if (!surface && !this.config.emitter.follow) {
             this._followPointTime += delta * this.config.simulator.speed;
             this._followPoint.set(
                 this._emitterLocal.x + Math.cos(this._followPointTime) * 200,
@@ -1709,14 +1755,11 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             if (!flightActive) {
                 this._activationFlightElapsed = 0;
             } else if (justStarted) {
-                // Даже при нулевой задержке первый кадр полёта остаётся пустым,
-                // чтобы весь пул не родился одним резким всплеском.
                 this._activationFlightElapsed = 0;
             } else {
                 this._activationFlightElapsed += Math.max(0, delta);
             }
             const delayPassed = flightActive
-                && !justStarted
                 && this._activationFlightElapsed >= this.config.activation.start_delay;
             const finishAtLanding = this.config.activation.finish_mode === "at_landing";
             const landingFadeActive = finishAtLanding
@@ -2245,6 +2288,12 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         const velocity = new Float32Array(count * 4);
         const surfaceInitial = this._surfaceSource.count > 0
             && (this._isSurfaceDissolve() || this.config.emitter.mode === "surface");
+        // Smooth/Speed уже распределяют доступную долю pool стабильным seed-rank
+        // через emit. Второй start_ramp здесь лишь дублировал Rise и скрыто
+        // растягивал старт при уменьшенной simulation speed.
+        const initialRamp = this.config.activation.mode === "flight"
+            ? this.config.generator.start_ramp
+            : 0;
         for (let index = 0; index < count; index++) {
             const offset = index * 4;
             const r = (0.5 + Math.random() * 0.5) * 50;
@@ -2268,11 +2317,11 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 initial[offset + 1] = this._emitterLocal.y + y * 0.4 * this.config.simulator.radius;
                 initial[offset + 2] = this._emitterLocal.z + z * 0.4 * this.config.simulator.radius;
             }
-            // Отрицательное life — ожидание рождения. Seed распределяет первое
-            // заполнение пула по start_ramp без общего стартового выброса.
+            // В совместимом Flight отрицательное life распределяет первое
+            // заполнение pool. Timed activation начинает с ближайшего GPU-шага.
             initial[offset + 3] = -Math.max(
                 0.0001,
-                seed * this.config.generator.start_ramp * this.config.generator.emission_rate,
+                seed * initialRamp * this.config.generator.emission_rate,
             );
             velocity[offset + 3] = seed;
         }

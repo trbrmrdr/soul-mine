@@ -1,13 +1,15 @@
 import { HeroMotionHudState } from "./HeroMotionTypes";
+import GameHudRoot from "../../../../base/input/GameHudRoot";
 
 export class HeroMotionHud {
     private _root: HTMLDivElement | null = null;
     private _boostGauge: HTMLDivElement | null = null;
     private _boostFill: HTMLDivElement | null = null;
     private _boostSpeed: HTMLSpanElement | null = null;
+    private _releaseMount: (() => void) | null = null;
     private _disposed = false;
 
-    constructor() {
+    constructor(hud: GameHudRoot) {
         if (typeof document === "undefined") return;
 
         const root = document.createElement("div");
@@ -39,7 +41,7 @@ export class HeroMotionHud {
         root.addEventListener("touchstart", stopPointer, { passive: true });
 
         root.appendChild(boostGauge);
-        document.body.appendChild(root);
+        this._releaseMount = hud.mount("motion-status", root);
 
         this._root = root;
         this._boostGauge = boostGauge;
@@ -75,6 +77,8 @@ export class HeroMotionHud {
 
     dispose() {
         this._disposed = true;
+        this._releaseMount?.();
+        this._releaseMount = null;
         this._root?.remove();
     }
 }

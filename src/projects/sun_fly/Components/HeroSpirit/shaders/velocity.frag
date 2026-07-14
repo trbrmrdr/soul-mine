@@ -236,11 +236,16 @@ void main() {
                 trailDirection = trailP3 - trailP0;
             }
             trailDirection = normalize(trailDirection + vec3(0.0001));
-            vec3 sourceLane = surfacePosition - trailP0;
-            sourceLane -= trailDirection * dot(sourceLane, trailDirection);
-            float laneFade = mix(1.0, 0.35, guideAge);
-            vec3 guide = spiritBezier(guideAge)
-                + sourceLane * clamp(surfaceLaneRetention, 0.0, 1.5) * laneFade;
+            vec3 guideCenter = spiritBezier(guideAge);
+            vec3 guideOffset = positionInfo.xyz - guideCenter;
+            vec3 currentLane = guideOffset
+                - trailDirection * dot(guideOffset, trailDirection);
+            // Retention = 1 оставляет текущую поперечную полосу частицы и
+            // направляет её только вдоль Trail. Полоса больше не читается из
+            // анимированного skinned-anchor после Peel, поэтому released Trail
+            // не повторяет последующие взмахи крыла и не схлопывается в центр.
+            vec3 guide = guideCenter
+                + currentLane * clamp(surfaceLaneRetention, 0.0, 1.5);
             velocity += (guide - positionInfo.xyz)
                 * guideStrength
                 * released

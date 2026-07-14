@@ -138,6 +138,7 @@ export class MorphMesh extends THREE.Group {
     private _lastMaterialConfigKey = ""
     private _guiFolder: FolderApi | null = null
     private _environmentGuiFolder: FolderApi | null = null
+    private _environmentWindGuiFolder: FolderApi | null = null
     private _environmentSunGuiFolder: FolderApi | null = null
     private _surfaceObjectsGuiFolder: FolderApi | null = null
     private _surfaceLayoutGuiFolder: FolderApi | null = null
@@ -387,6 +388,10 @@ export class MorphMesh extends THREE.Group {
 
     get environmentGuiFolder() {
         return this._environmentGuiFolder;
+    }
+
+    get environmentWindGuiFolder() {
+        return this._environmentWindGuiFolder;
     }
 
     get surfaceObjectsGuiFolder() {
@@ -2070,6 +2075,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         this._syncEnvironmentGui = null;
         this._surfaceObjectChunkGuiSyncers.clear();
         this._environmentSunGuiFolder = null;
+        this._environmentWindGuiFolder = null;
         this._environmentGuiFolder = null;
         this._restoreRendererShadowState();
         if (this._environmentSun) {
@@ -2698,7 +2704,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         const wind = this.config.environment.wind;
         // This is the preserved local Surface branch, not the canonical world
         // owner. World Wind lives once at Visual World / World Wind.
-        const windFolder = environmentFolder.addFolder({
+        const windFolder = this._environmentWindGuiFolder = environmentFolder.addFolder({
             title: "Surface Legacy Wind",
             expanded: false,
         });

@@ -308,10 +308,17 @@ export class WorldWindSystem {
         position: Vector3,
         out: Vector3 = this.consumerVelocity,
         context?: WorldWindSampleContext,
+        worldOut?: Vector3,
     ) {
         const consumer = this.config.consumers[consumerId];
-        if (consumer.mode === "off") return out.set(0, 0, 0);
-        if (consumer.mode === "local") return out.copy(localVelocity);
+        if (consumer.mode === "off") {
+            worldOut?.set(0, 0, 0);
+            return out.set(0, 0, 0);
+        }
+        if (consumer.mode === "local") {
+            worldOut?.copy(localVelocity);
+            return out.copy(localVelocity);
+        }
 
         const sample = this.sampleWorld(position, this._consumerSample, context);
         this._consumerWorld.copy(sample.base);
@@ -321,6 +328,7 @@ export class WorldWindSystem {
         this._consumerWorld.x *= consumer.response;
         this._consumerWorld.z *= consumer.response;
         this._consumerWorld.y *= consumer.response * consumer.vertical_response;
+        worldOut?.copy(this._consumerWorld);
 
         if (consumer.mode === "blend") {
             return out.copy(localVelocity).lerp(this._consumerWorld, consumer.mix);

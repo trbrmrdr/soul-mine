@@ -1,0 +1,28 @@
+.soulmine-game-hud {
+  position: fixed;
+  left: var(--soulmine-vv-left, 0px);
+  top: var(--soulmine-vv-top, 0px);
+  width: var(--soulmine-vv-width, 100vw);
+  height: var(--soulmine-vv-height, 100vh);
+  z-index: 100210;
+  overflow: hidden;
+  pointer-events: none;
+  box-sizing: border-box;
+  contain: layout style;
+  isolation: isolate;
+  container-type: size;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.soulmine-game-hud,
+.soulmine-game-hud * {
+  box-sizing: border-box;
+}
+
+.soulmine-game-hud__role {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}

@@ -64,8 +64,8 @@ export const HERO_SPIRIT_GUI = {
             step: 0.005,
         } as IntervalControlMeta,
         speedMix: { label: "Speed mix (Влияние скорости)", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
-        riseTime: { label: "Rise time (Нарастание)", min: 0.01, max: 3, step: 0.01 } as NumberControlMeta,
-        fallTime: { label: "Fall time (Спад)", min: 0.01, max: 3, step: 0.01 } as NumberControlMeta,
+        riseTime: { label: "Rise time (Нарастание)", min: 0, max: 3, step: 0.01 } as NumberControlMeta,
+        fallTime: { label: "Fall time (Спад)", min: 0, max: 3, step: 0.01 } as NumberControlMeta,
         startDelay: { label: "Start delay (Задержка старта)", min: 0, max: 1, step: 0.005 } as NumberControlMeta,
         finishMode: {
             label: "Finish mode (Завершение)",
@@ -102,7 +102,7 @@ export const HERO_SPIRIT_GUI = {
         emissionRate: { label: "Поток", min: 0.01, max: 3, step: 0.01 } as NumberControlMeta,
         spawnDelay: { label: "Окно рождения", min: 0, max: 1, step: 0.005 } as IntervalControlMeta,
         lifetime: { label: "Время жизни", min: 0.1, max: 4, step: 0.02 } as IntervalControlMeta,
-        startRamp: { label: "Плавный старт", min: 0.05, max: 2, step: 0.01 } as NumberControlMeta,
+        startRamp: { label: "Плавный старт Legacy", min: 0, max: 2, step: 0.01 } as NumberControlMeta,
     },
     simulator: { title: "Симуляция" },
     legacy: { title: "Legacy Trail" },
@@ -349,7 +349,7 @@ export const HERO_SPIRIT_ACTIVATION_INFO: ConfigDescriptionItem[] = [
     field(
         "start_delay",
         "Задержка старта",
-        "В Flight Smooth и Flight + Speed задаёт минимальную паузу после нового flight-gate до первого разрешённого рождения; гарантирует пустой первый кадр взлёта и не заменяет индивидуальный spawn_delay.",
+        "В Flight Smooth и Flight + Speed задаёт минимальную паузу после нового flight-gate; при значении 0 первое рождение разрешено уже в кадре начала взлёта.",
     ),
     field(
         "finish_mode",
@@ -439,7 +439,7 @@ export const HERO_SPIRIT_GENERATOR_INFO: ConfigDescriptionItem[] = [
     field("emission_rate", "Поток", "Множитель скорости индивидуальных таймеров рождения; не создаёт CPU-генератор и не зависит от FPS."),
     field("spawn_delay", "Окно рождения", "Случайная пауза min–max перед повторным использованием умершей частицы; размывает синхронные полосы."),
     field("lifetime", "Время жизни", "Случайная длительность min–max от рождения на птице до полного затухания в шлейфе."),
-    field("start_ramp", "Плавный старт", "Распределяет первое заполнение particle-пула во времени и предотвращает общий стартовый burst."),
+    field("start_ramp", "Плавный старт Legacy", "Только в Activation: Flight распределяет первое заполнение particle-пула во времени; в Smooth/Speed плотностью старта целиком управляет Rise time."),
 ];
 
 export const HERO_SPIRIT_SIMULATOR_INFO: ConfigDescriptionItem[] = [
@@ -511,7 +511,7 @@ export const HERO_SPIRIT_SURFACE_FLOW_INFO: ConfigDescriptionItem[] = [
     field("trail_curl_force", "Curl после отрыва", "Сила свободного Curl только после Peel; отдельна от поверхностного curl_force и от Legacy curl_force."),
     field("guide_strength", "Сила шлейфа", "Вес отложенной Bezier-направляющей Surface Dissolve; собирает дальний след, сохраняя source lane."),
     field("trail_seconds", "История шлейфа", "Длина истории траектории для Surface Bezier; отдельна от Legacy trail_seconds."),
-    field("lane_retention", "Сохранение полосы", "Удерживает боковое смещение исходного крыла, хвоста или корпуса после отделения; не даёт левым и правым частицам сразу схлопнуться в центральную линию."),
+    field("lane_retention", "Сохранение полосы", "Управляет поперечным стягиванием уже released-частицы к Bezier: 0 сводит её к центру, 1 сохраняет текущую боковую полосу и направляет только вдоль Trail, не повторяя новые взмахи skinned-anchor."),
     field("guide_delay", "Задержка направляющей", "Откладывает в реальных секундах влияние центральной Bezier-траектории после Peel; частица успевает выйти за силуэт птицы прежде, чем дальний guide начнёт собирать шлейф, а simulator.speed не меняет эту паузу."),
     field("source_color_mix", "Цвет исходного пера", "Смешивает sampled albedo точки рождения с палитрой Spirit: 0 оставляет цвета эффекта, 1 максимально сохраняет цвет соответствующего пера или участка тела."),
     field("shell_opacity", "Плотность оболочки", "Множитель непрозрачности только близкой Coat/Peel-фазы; позволяет сделать читаемую поверхность птицы, не утяжеляя прозрачность дальнего шлейфа."),

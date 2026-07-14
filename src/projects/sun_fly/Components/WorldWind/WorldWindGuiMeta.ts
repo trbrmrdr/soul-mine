@@ -3,7 +3,7 @@ import type {
     DebugLegendItem,
     MonitorListItem,
 } from "../../../../base/tweakpane/TweakpaneTools";
-import type { WorldWindConsumerId } from "./WorldWindConfig";
+import type { WorldWindConfig, WorldWindConsumerId } from "./WorldWindConfig";
 
 const group = (
     name: string,
@@ -37,8 +37,17 @@ export const WORLD_WIND_GUI = {
     noise: "Volume Noise",
     density: "Density",
     consumers: "Consumers & Sync",
-    visualization: "Visualization",
-    debug: "Wind Map",
+    visualization: "Wind Particles",
+    particleFieldResponse: "Field Response",
+    particleRendering: "Rendering",
+    particleLifecycle: "Lifecycle",
+    particleSpatial: "Spatial Window",
+    particleAppearanceBudget: "Appearance & Budget",
+    debug: "Debug Views",
+    debugSampleDomain: "Sample Domain",
+    sceneVectors: "Scene Vectors",
+    mapDensity: "Wind Density Map",
+    mapVectors: "Wind Vectors Map",
     runtime: "Runtime",
 } as const;
 
@@ -66,6 +75,17 @@ export const WORLD_WIND_VISUALIZATION_QUALITY_OPTIONS = {
     Balanced: "balanced",
     High: "high",
     Custom: "custom",
+} as const;
+
+export const WORLD_WIND_PARTICLE_SHAPE_OPTIONS = {
+    Points: "points",
+    Triangles: "triangles",
+    Streaks: "streaks",
+} as const;
+
+export const WORLD_WIND_PARTICLE_ANCHOR_OPTIONS = {
+    Hero: "hero",
+    Camera: "camera",
 } as const;
 
 export const WORLD_WIND_DEBUG_SOURCE_OPTIONS = {
@@ -100,7 +120,7 @@ export const WORLD_WIND_BRANCH_COLORS = {
 } as const;
 
 export type WorldWindBranchTabMeta = {
-    id: "sky" | "ground" | "character" | "vegetation" | "particles";
+    id: "sky" | "ground" | "character" | "vegetation";
     title: string;
     description: string;
     color: string;
@@ -137,16 +157,9 @@ export const WORLD_WIND_BRANCH_TABS: readonly WorldWindBranchTabMeta[] = [
         color: WORLD_WIND_BRANCH_COLORS.vegetation,
         consumers: ["trees"],
     },
-    {
-        id: "particles",
-        title: "Particles",
-        description: "Wind particles and vector visualization.",
-        color: WORLD_WIND_BRANCH_COLORS.particles,
-        consumers: ["particles"],
-    },
 ] as const;
 
-export const WORLD_WIND_DEBUG_LEGEND: readonly DebugLegendItem[] = [
+const WORLD_WIND_DEBUG_LEGEND_BASE: readonly DebugLegendItem[] = [
     {
         id: "wind_base",
         label: "Base",
@@ -173,7 +186,7 @@ export const WORLD_WIND_DEBUG_LEGEND: readonly DebugLegendItem[] = [
         label: "Density",
         description: "Изменение вектора после procedural/WorldMesh density mask.",
         color: WORLD_WIND_DEBUG_COLORS.density,
-        shape: "volume",
+        shape: "line",
     },
     {
         id: "wind_resolved",
@@ -190,6 +203,53 @@ export const WORLD_WIND_DEBUG_LEGEND: readonly DebugLegendItem[] = [
         shape: "line",
     },
 ] as const;
+
+/** Scene legend follows the source selector instead of advertising inactive colors. */
+export function createWorldWindSceneDebugLegend(
+    debug: WorldWindConfig["debug"],
+): readonly DebugLegendItem[] {
+    return WORLD_WIND_DEBUG_LEGEND_BASE.map((item) => ({
+        ...item,
+        visible: () => {
+            if (debug.source === "volume") {
+                return item.id === "wind_gust"
+                    || item.id === "wind_noise"
+                    || item.id === "wind_density";
+            }
+            if (debug.source === "base") return item.id === "wind_base";
+            if (debug.source === "difference") return item.id === "wind_difference";
+            return item.id === "wind_resolved";
+        },
+    }));
+}
+
+export const WORLD_WIND_MAP_DENSITY_LEGEND: readonly DebugLegendItem[] = [{
+    id: "wind_map_density_particles",
+    label: "Wind density",
+    description: "Детерминированные точки показывают реальную density01 выбранного среза World Wind.",
+    color: WORLD_WIND_DEBUG_COLORS.density,
+    shape: "point",
+}];
+
+function getWorldWindDebugSourceColor(source: WorldWindConfig["debug"]["source"]) {
+    if (source === "base") return WORLD_WIND_DEBUG_COLORS.base;
+    if (source === "volume") return WORLD_WIND_DEBUG_COLORS.noise;
+    if (source === "difference") return WORLD_WIND_DEBUG_COLORS.difference;
+    return WORLD_WIND_DEBUG_COLORS.resolved;
+}
+
+/** Map renderer and legend read the same source-dependent color token. */
+export function createWorldWindMapVectorLegend(
+    debug: WorldWindConfig["debug"],
+): readonly DebugLegendItem[] {
+    return [{
+        id: "wind_map_vectors",
+        label: "Wind vectors",
+        description: "Направление и сила выбранного Base/Volume/Resolved/Difference channel на карте.",
+        color: () => getWorldWindDebugSourceColor(debug.source),
+        shape: "line",
+    }];
+}
 
 export const WORLD_WIND_BRANCH_LEGEND: readonly DebugLegendItem[] = WORLD_WIND_BRANCH_TABS.map((tab) => ({
     id: `wind_branch_${tab.id}`,
@@ -291,7 +351,7 @@ export const WORLD_WIND_DENSITY_INFO: readonly ConfigDescriptionItem[] = [
 export const WORLD_WIND_CONSUMERS_INFO: readonly ConfigDescriptionItem[] = [
     group(
         "branch tabs",
-        "Ветки Sky, Ground, Character, Trees и Particles показываются отдельными цветными tabs. Каждая ветка остаётся consumer общего поля и хранит только способ синхронизации/response.",
+        "Ветки Sky, Ground, Character и Trees показывают, как один World Wind подключён к владельцам сцены. Wind Particles вынесены отдельно как самостоятельный renderer.",
         [
             "Off — ветка получает нулевой вектор.",
             "Local — ветка использует собственный сохранённый ветер.",
@@ -308,35 +368,84 @@ export const WORLD_WIND_CONSUMERS_INFO: readonly ConfigDescriptionItem[] = [
     field("vertical_response", "Вертикальная реакция", "Дополнительно масштабирует только Y-составляющую consumer wind."),
 ];
 
-export const WORLD_WIND_VISUALIZATION_INFO: readonly ConfigDescriptionItem[] = [
+export const WORLD_WIND_PARTICLE_ROOT_INFO: readonly ConfigDescriptionItem[] = [
     group(
         "wind particles",
-        "Particles/Vectors визуализируют настоящее sampled wind field. Это самостоятельный выключаемый слой; частицы не являются источником физики.",
-        [
-            "particles — художественные motes/streaks.",
-            "vectors — редкая сетка направлений.",
-            "both — оба представления для сравнения.",
-        ],
+        "GPU Wind Particles визуализируют настоящее sampled wind field в ограниченном chunk-окне. Они не создают ветер и не заменяют Scene Vectors или Debug Map.",
     ),
-    field("mode", "Способ отображения", "Выбирает particles, vectors или оба представления."),
+    field("enabled", "Частицы ветра", "Включает production particle draw call; debug-вектора управляются отдельными D-флагами."),
+];
+
+export const WORLD_WIND_PARTICLE_RESPONSE_INFO: readonly ConfigDescriptionItem[] = [
+    group(
+        "particle field response",
+        "Настраивает только то, как Wind Particles читают общий поток. Local-источника у renderer нет, поэтому доступны Off, World и Blend.",
+    ),
+    ...WORLD_WIND_CONSUMERS_INFO.filter((item) => item.name !== "branch tabs"),
+];
+
+export const WORLD_WIND_PARTICLE_RENDERING_INFO: readonly ConfigDescriptionItem[] = [
+    group(
+        "rendering shape",
+        "Выбирает GPU-форму частицы. Points дают мягкие точки, Triangles — простые гранёные частицы, Streaks вытягиваются вдоль sampled flow.",
+    ),
+    field("shape", "Форма", "Выбирает points, triangles или streaks без изменения самого поля ветра."),
+    field("streak_length", "Длина streak", "World-space длина только для формы Streaks."),
+];
+
+export const WORLD_WIND_PARTICLE_LIFECYCLE_INFO: readonly ConfigDescriptionItem[] = [
+    group(
+        "particle lifecycle",
+        "GPU-цикл рождения распределяет частицы во времени, чтобы окно не выглядело как один синхронный кадр появления.",
+    ),
+    field("lifetime_min", "Минимальная жизнь", "Нижняя граница времени жизни одной частицы в секундах."),
+    field("lifetime_max", "Максимальная жизнь", "Верхняя граница времени жизни одной частицы в секундах."),
+    field("spawn_spread", "Разнос рождения", "Распределяет фазы рождения внутри lifetime; 0 синхронизирует, 1 заполняет весь цикл."),
+    field("motion_scale", "Ход по потоку", "Масштабирует перемещение частицы по sampled wind за её жизнь."),
+];
+
+export const WORLD_WIND_PARTICLE_SPATIAL_INFO: readonly ConfigDescriptionItem[] = [
+    group(
+        "spatial window",
+        "Ограничивает только видимый GPU pool вокруг Hero или Camera. Аналитическое поле World Wind остаётся доступным за пределами окна.",
+    ),
+    field("anchor", "Якорь окна", "Выбирает Hero или Camera как центр видимого particle volume."),
+    field("window_chunks", "Окно чанков", "Нечётная ширина XZ-окна в логических WorldField cells."),
+    field("min_height", "Нижняя высота", "Нижняя Y-граница particle volume относительно anchor."),
+    field("max_height", "Верхняя высота", "Верхняя Y-граница particle volume относительно anchor."),
+    field("edge_fade", "Затухание края", "Доля окна, используемая для плавного исчезновения перед wrap/recycle."),
+];
+
+export const WORLD_WIND_PARTICLE_APPEARANCE_BUDGET_INFO: readonly ConfigDescriptionItem[] = [
+    group(
+        "appearance and budget",
+        "Quality задаёт профиль GPU budget; Custom разрешает ручной hard cap. Per chunk определяет желаемую плотность до ограничения общим cap.",
+    ),
     field("quality", "Профиль качества", "Выбирает Low, Balanced, High или ручной Custom budget."),
-    field("count", "Количество", "Число элементов фиксированного visualization pool."),
-    field("size", "Размер", "Базовый screen/world размер визуальных частиц."),
-    field("opacity", "Прозрачность", "Общая прозрачность visualization layer."),
-    field("streak_length", "Длина штриха", "Длина частицы вдоль sampled wind vector."),
-    field("window_chunks", "Окно чанков", "Нечётная ширина ограниченного окна визуализации вокруг активной области."),
-    field("min_height", "Нижняя высота", "Нижняя Y-граница visualization volume относительно выбранного anchor."),
-    field("max_height", "Верхняя высота", "Верхняя Y-граница visualization volume относительно выбранного anchor."),
+    field("count", "Общий лимит", "Жёсткий максимум элементов фиксированного instanced pool в режиме Custom."),
+    field("particles_per_chunk", "Частиц на чанк", "Желаемое число частиц на одну логическую XZ-ячейку до общего hard cap."),
+    field("size", "Ширина, px", "Толщина billboard-частицы поперёк потока в экранных пикселях."),
+    field("size_variation", "Разброс размера", "Детерминированно меняет размер отдельных частиц вокруг базового size."),
+    field("opacity", "Прозрачность", "Общая прозрачность particle layer."),
     field("density_response", "Концентрация density", "0 отключает отсев; 1 следует density01; значения выше 1 сильнее концентрируют частицы в плотных полосах ветра."),
     field("speed_response", "Видимость скорости", "Определяет, насколько strength01 управляет длиной и яркостью частиц."),
     field("color_low", "Цвет слабого ветра", "Цвет областей с низким strength01."),
     field("color_high", "Цвет сильного ветра", "Цвет областей с высоким strength01."),
 ];
 
+/** Compatibility export for callers that still expect one combined metadata list. */
+export const WORLD_WIND_VISUALIZATION_INFO: readonly ConfigDescriptionItem[] = [
+    ...WORLD_WIND_PARTICLE_ROOT_INFO,
+    ...WORLD_WIND_PARTICLE_RENDERING_INFO,
+    ...WORLD_WIND_PARTICLE_LIFECYCLE_INFO,
+    ...WORLD_WIND_PARTICLE_SPATIAL_INFO,
+    ...WORLD_WIND_PARTICLE_APPEARANCE_BUDGET_INFO,
+];
+
 export const WORLD_WIND_DEBUG_INFO: readonly ConfigDescriptionItem[] = [
     group(
-        "wind map",
-        "Header D включает world-space debug, а map_enabled добавляет slice-карту. Debug читает тот же sampleWorld, что и consumers, и не создаёт альтернативную модель ветра.",
+        "debug views",
+        "Scene Vectors, Wind Density Map и Wind Vectors Map имеют независимые локальные D-флаги. Родительский D агрегируется TwinPeek и не хранит отдельное состояние.",
         [
             "base — постоянный Base Air.",
             "volume — Gust + Noise + Density.",
@@ -344,13 +453,40 @@ export const WORLD_WIND_DEBUG_INFO: readonly ConfigDescriptionItem[] = [
             "difference — объёмная добавка Resolved − Base (Gust + Noise + Density).",
         ],
     ),
-    field("map_enabled", "Карта среза", "Показывает плотность/силу на выбранном горизонтальном или объёмном slice."),
+];
+
+export const WORLD_WIND_SAMPLE_DOMAIN_INFO: readonly ConfigDescriptionItem[] = [
+    group(
+        "sample domain",
+        "Общий source/slice используется всеми тремя debug views. Map grid задаёт только разрешение двух 2D-карт и не меняет Scene Vectors.",
+    ),
     field("source", "Источник debug", "Выбирает Base, Volume, Resolved или Difference channel."),
     field("slice", "Уровень среза", "Выбирает Ground, Hero, Cloud или ручную Custom высоту."),
     field("slice_height", "Высота Custom", "World-space Y для Custom slice."),
-    field("grid_xz", "Сетка XZ", "Нечётное число sample-точек по X и Z."),
-    field("grid_y", "Слои Y", "Число вертикальных sample-слоёв для объёмного debug."),
-    field("vector_scale", "Масштаб векторов", "Визуальная длина debug-векторов без изменения самого поля."),
+    field("map_grid_xz", "Сетка карты XZ", "Нечётное число Canvas2D-ячеек по X и Z для Wind Density и Wind Vectors."),
+];
+
+export const WORLD_WIND_SCENE_DEBUG_INFO: readonly ConfigDescriptionItem[] = [
+    group("scene vectors", "Переиспользуемая 3D LineSegments-сетка имеет собственное XZ/Y окно и не зависит от Wind Particles или Debug Map."),
+    field("scene_grid_xz", "Сетка сцены XZ", "Нечётное число sample-точек по X и Z на каждом вертикальном слое."),
+    field("scene_grid_y", "Слои сцены Y", "Число вертикальных sample-слоёв; 1 рисует только выбранный slice."),
+    field("scene_window_chunks", "Окно сцены", "Нечётная ширина scene debug volume в логических WorldField cells."),
+    field("scene_min_height", "Нижняя высота сцены", "Нижняя Y-граница объёмного scene sampling относительно выбранного slice/anchor."),
+    field("scene_max_height", "Верхняя высота сцены", "Верхняя Y-граница объёмного scene sampling относительно выбранного slice/anchor."),
+    field("vector_scale", "Масштаб векторов", "Визуальная длина 3D-векторов без изменения поля."),
+];
+
+export const WORLD_WIND_MAP_DENSITY_INFO: readonly ConfigDescriptionItem[] = [
+    group("density particles", "Canvas2D-слой рисует детерминированное облако точек по реальным sampleWorld density01. Он обновляется только с частотой Debug Map."),
+    field("density_points", "Точек на ячейку", "Budget density-точек внутри одной ячейки."),
+    field("density_size", "Размер точек", "Размер видимой точки относительно ячейки."),
+    field("density_opacity", "Прозрачность", "Максимальная прозрачность плотных областей."),
+    field("density_jitter", "Разброс", "Пространственный разброс точек внутри ячейки."),
+];
+
+export const WORLD_WIND_MAP_VECTORS_INFO: readonly ConfigDescriptionItem[] = [
+    group("map vectors", "Canvas2D-вектора показывают направление и силу выбранного wind channel отдельно от 3D Scene Vectors."),
+    field("map_vector_scale", "Масштаб", "Меняет только длину стрелок карты."),
 ];
 
 export const WORLD_WIND_RUNTIME_MONITORS: readonly MonitorListItem[] = [
@@ -415,20 +551,36 @@ export const WORLD_WIND_CONTROL_LIMITS = {
         vertical_response: { min: 0, max: 4, step: 0.01 },
     },
     visualization: {
-        count: { min: 16, max: 4096, step: 1 },
+        count: { min: 16, max: 16384, step: 1 },
+        particles_per_chunk: { min: 1, max: 512, step: 1 },
         size: { min: 0.05, max: 20, step: 0.01 },
+        size_variation: { min: 0, max: 1, step: 0.01 },
         opacity: { min: 0, max: 1, step: 0.01 },
         streak_length: { min: 0, max: 20, step: 0.01 },
+        lifetime_min: { min: 0.1, max: 30, step: 0.05 },
+        lifetime_max: { min: 0.1, max: 30, step: 0.05 },
+        spawn_spread: { min: 0, max: 1, step: 0.01 },
+        motion_scale: { min: 0, max: 4, step: 0.01 },
+        edge_fade: { min: 0.01, max: 0.49, step: 0.01 },
         window_chunks: { min: 1, max: 31, step: 2 },
-        min_height: { min: -100, max: 100, step: 0.1 },
-        max_height: { min: -100, max: 100, step: 0.1 },
+        min_height: { min: -300, max: 300, step: 0.1 },
+        max_height: { min: -300, max: 300, step: 0.1 },
         density_response: { min: 0, max: 4, step: 0.01 },
         speed_response: { min: 0, max: 4, step: 0.01 },
     },
     debug: {
-        slice_height: { min: -100, max: 100, step: 0.1 },
-        grid_xz: { min: 1, max: 15, step: 2 },
-        grid_y: { min: 1, max: 7, step: 2 },
+        slice_height: { min: -500, max: 500, step: 0.1 },
+        scene_grid_xz: { min: 1, max: 15, step: 2 },
+        scene_grid_y: { min: 1, max: 7, step: 2 },
+        scene_window_chunks: { min: 1, max: 31, step: 2 },
+        scene_min_height: { min: -300, max: 300, step: 0.1 },
+        scene_max_height: { min: -300, max: 300, step: 0.1 },
+        map_grid_xz: { min: 1, max: 31, step: 2 },
         vector_scale: { min: 0, max: 10, step: 0.01 },
+        map_vector_scale: { min: 0, max: 10, step: 0.01 },
+        density_points: { min: 1, max: 16, step: 1 },
+        density_size: { min: 0.02, max: 0.8, step: 0.01 },
+        density_opacity: { min: 0, max: 1, step: 0.01 },
+        density_jitter: { min: 0, max: 1, step: 0.01 },
     },
 } as const;

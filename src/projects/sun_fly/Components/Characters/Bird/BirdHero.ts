@@ -10,7 +10,7 @@ import AssetLoader_sf from "../../../AssetLoader_sf";
 import { options } from "../../../options";
 import { addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton, addMonitorList } from "../../../../../base/tweakpane/TweakpaneTools";
 import { BirdPerformanceDetails } from "./BirdPerformanceDetails";
-import { createHeroMotionDefaultConfig } from "../../Hero/HeroMotionConfig";
+import type { HeroMotionGuiHandles } from "../../Hero/HeroMotionGui";
 
 export class BirdHero extends Hero {
     private _activeProfile: CharacterProfile = BirdProfile;
@@ -41,6 +41,9 @@ export class BirdHero extends Hero {
     };
     private _characterFolder: FolderApi | null = null;
     private _characterSettingsFolder: FolderApi | null = null;
+    private _motionGui: HeroMotionGuiHandles | null = null;
+    private _takeoffSyncFolder: FolderApi | null = null;
+    private _landingSyncFolder: FolderApi | null = null;
     private _assetRequestId = 0;
     private _lastAnimationState: HeroMotionAnimationState | null = null;
 
@@ -97,6 +100,11 @@ export class BirdHero extends Hero {
         return this._characterFolder;
     }
 
+    protected override initCharacterMotionGUI(gui: HeroMotionGuiHandles) {
+        this._motionGui = gui;
+        this._rebuildCharacterMotionSettingsGUI();
+    }
+
     private _rebuildCharacterSettingsGUI() {
         if (!this._characterFolder) return;
 
@@ -124,7 +132,6 @@ export class BirdHero extends Hero {
             title: "Animation",
             expanded: true,
         });
-        const autoLanding = this.confHero.animation.auto_landing;
         const motionRuntime = this.getMotionAnimationRuntime();
         const animationRuntime = this._animationController.getRuntime();
         animationFolder.addInput(this._characterSettings, "transitionFastFinishEnabled", {
@@ -221,176 +228,6 @@ export class BirdHero extends Hero {
             tooltip: "Reset Animation settings",
             onReset: resetSettings,
         });
-        const formatSeconds = (v: number) => Number.isFinite(Number(v)) ? Number(v).toFixed(2) : "inf";
-        const motionSyncFolder = folder.addFolder({
-            title: "Auto Landing",
-            expanded: true,
-        });
-        motionSyncFolder.addInput(this._characterSettings, "motionSyncEnabled", {
-            label: "sync",
-        }).on("change", () => {
-            this._syncAnimationControllerSettings();
-            this._saveCharacterAnimationSettings();
-        });
-        motionSyncFolder.addInput(this._characterSettings, "motionSyncLandContactAt", {
-            label: "land_at",
-            min: 0,
-            max: 1,
-            step: 0.01,
-        }).on("change", () => {
-            this._syncAnimationControllerSettings();
-            this._saveCharacterAnimationSettings();
-        });
-        motionSyncFolder.addInput(this._characterSettings, "motionSyncStartMotionAt", {
-            label: "start_at",
-            min: 0,
-            max: 1,
-            step: 0.01,
-        }).on("change", () => {
-            this._syncAnimationControllerSettings();
-            this._saveCharacterAnimationSettings();
-        });
-        motionSyncFolder.addInput(this._characterSettings, "motionSyncTimeScaleMax", {
-            label: "max_scale",
-            min: 1,
-            max: 3,
-            step: 0.01,
-        }).on("change", () => {
-            this._syncAnimationControllerSettings();
-            this._saveCharacterAnimationSettings();
-        });
-        motionSyncFolder.addInput(this._characterSettings, "motionSyncLandTimeScaleMax", {
-            label: "land_max_scale",
-            min: 1,
-            max: 3,
-            step: 0.01,
-        }).on("change", () => {
-            this._syncAnimationControllerSettings();
-            this._saveCharacterAnimationSettings();
-        });
-        motionSyncFolder.addInput(this._characterSettings, "motionSyncLeadMargin", {
-            label: "lead_margin",
-            min: 0,
-            max: 2,
-            step: 0.01,
-        }).on("change", () => {
-            this._syncAnimationControllerSettings();
-            this._saveCharacterAnimationSettings();
-        });
-        motionSyncFolder.addInput(this._characterSettings, "motionSyncLandNowT", {
-            label: "land_now_t",
-            min: 0,
-            max: 2,
-            step: 0.01,
-        }).on("change", () => {
-            this._syncAnimationControllerSettings();
-            this._saveCharacterAnimationSettings();
-        });
-        (motionSyncFolder as any).addInput(autoLanding, "predict_t", {
-            label: "predict_t",
-            min: 0,
-            max: 10,
-            step: 0.01,
-        }).on("change", () => {
-            this.refreshHeroMotionConfig(true);
-        });
-        const motionSyncInfoFolder = addConfigDescriptionList({
-            folder: motionSyncFolder,
-            expanded: false,
-            model: motionRuntime,
-            monitors: [
-                { key: "landing_predicted", label: "predict_land" },
-                { key: "landing_blocked", label: "blocked" },
-                { key: "landing_source", label: "source" },
-                { key: "landing_reason", label: "reason" },
-                { key: "time_to_land", label: "time_to_land", format: formatSeconds },
-                { key: "time_to_idle", label: "time_to_idle", format: formatSeconds },
-                { key: "landing_flow_w", label: "flow_w", format: (v: number) => Number(v || 0).toFixed(3) },
-                { key: "landing_capture_w", label: "capture_w", format: (v: number) => Number(v || 0).toFixed(3) },
-            ],
-            items: [
-                {
-                    name: "sync",
-                    desc: "Включает раннюю подготовку land по прогнозу движения. Физика только отдаёт time_to_land, клип выбирает CharacterAnimationController.",
-                },
-                {
-                    name: "land_at",
-                    desc: "Нормализованная точка land-клипа, где ожидается касание поверхности. 0.58 значит контакт примерно на 58% длины land.",
-                },
-                {
-                    name: "start_at",
-                    desc: "Нормализованная точка takeoff-клипа, где начинается активное движение. Активный takeoff мягко масштабируется, чтобы эта точка совпала с концом стадии Character motion / Start.",
-                },
-                {
-                    name: "max_scale",
-                    desc: "Максимальное мягкое ускорение клипа для takeoff-sync. Landing использует отдельный land_max_scale, чтобы посадку можно было подгонять агрессивнее, не ломая takeoff.",
-                },
-                {
-                    name: "land_max_scale",
-                    desc: "Максимальный time-scale для landing: ускорение текущего fly/brake loop при pending land/brake и подгонка активного land-клипа так, чтобы land_at совпал с реальным касанием.",
-                },
-                {
-                    name: "lead_margin",
-                    desc: "Дополнительный запас в секундах для раннего решения о pending land.",
-                },
-                {
-                    name: "land_now_t",
-                    desc: "Порог срочной посадки в секундах: если time_to_land <= land_lead + land_now_t (или касание уже произошло), land стартует сразу с обычным fade роли, не дожидаясь конца текущего loop. Debug: sync_land_now.",
-                },
-                {
-                    name: "predict_t",
-                    desc: "Interval-окно автоприземления в секундах. Если прогноз time_to_land попал между min и max, CharacterAnimationController может заранее поставить land в pending.",
-                },
-                {
-                    name: "blocked / source / reason",
-                    desc: "Debug причины: blocked=1 запрещает ранний land; source показывает способ прогноза (contact, gravity, arcade_flow), reason показывает блокировку или результат расчета.",
-                },
-                {
-                    name: "time_to_land",
-                    desc: "Прогноз HeroMotion: через сколько секунд текущая высота дойдёт до land_h. Для ARCADE_FLOW учитывается поле захвата/поддержки, а не только gravity.",
-                },
-                {
-                    name: "flow_w / capture_w",
-                    desc: "Вес Arcade Flow и вес захвата слоя. Если они удерживают героя над поверхностью, автоприземление может быть заблокировано reason=flow_support.",
-                },
-                {
-                    name: "loop_left / land_lead",
-                    desc: "Контроллер сравнивает остаток текущего loop-а и lead land-клипа с time_to_land, чтобы не запускать лишний fly loop перед посадкой.",
-                },
-            ],
-        });
-        addMonitorList({
-            folder: motionSyncInfoFolder,
-            model: animationRuntime,
-            items: [
-                { key: "sync_landing", label: "sync_land" },
-                { key: "sync_land_now", label: "sync_land_now" },
-                { key: "sync_time_to_motion", label: "time_to_motion_start", format: formatSeconds },
-                { key: "sync_land_duration", label: "land_len", format: formatSeconds },
-                { key: "sync_land_lead", label: "land_lead", format: formatSeconds },
-                { key: "sync_active_remain", label: "loop_left", format: formatSeconds },
-                { key: "sync_scale", label: "sync_scale", format: (v: number) => Number(v || 0).toFixed(2) },
-            ],
-        });
-        addConfigResetButton({
-            folder: motionSyncFolder,
-            target: autoLanding as unknown as Record<string, any>,
-            getDefaults: () => createHeroMotionDefaultConfig().animation.auto_landing as unknown as Record<string, any>,
-            tooltip: "Reset Auto Landing",
-            onReset: () => {
-                const defaults = this._getCharacterSettingsDefaults();
-                this._characterSettings.motionSyncEnabled = defaults.motionSyncEnabled;
-                this._characterSettings.motionSyncLandContactAt = defaults.motionSyncLandContactAt;
-                this._characterSettings.motionSyncStartMotionAt = defaults.motionSyncStartMotionAt;
-                this._characterSettings.motionSyncTimeScaleMax = defaults.motionSyncTimeScaleMax;
-                this._characterSettings.motionSyncLandTimeScaleMax = defaults.motionSyncLandTimeScaleMax;
-                this._characterSettings.motionSyncLeadMargin = defaults.motionSyncLeadMargin;
-                this._characterSettings.motionSyncLandNowT = defaults.motionSyncLandNowT;
-                resetSettings();
-                this.refreshHeroMotionConfig(true);
-            },
-        });
-
         const previewFolder = folder.addFolder({
             title: "Animation preview",
             expanded: true,
@@ -443,6 +280,158 @@ export class BirdHero extends Hero {
         if (this._activeProfile.id === BirdProfile.id) {
             this._performanceDetails.initGUI(folder);
         }
+        this._rebuildCharacterMotionSettingsGUI();
+    }
+
+    private _rebuildCharacterMotionSettingsGUI() {
+        if (!this._motionGui) return;
+
+        this._takeoffSyncFolder?.dispose();
+        this._landingSyncFolder?.dispose();
+
+        const animationRuntime = this._animationController.getRuntime();
+        const formatSeconds = (value: number) => Number.isFinite(Number(value))
+            ? Number(value).toFixed(2)
+            : "inf";
+        const onChange = () => {
+            this._syncAnimationControllerSettings();
+            this._saveCharacterAnimationSettings();
+            options.gui?.refresh?.();
+        };
+
+        const takeoffFolder = this._takeoffSyncFolder = this._motionGui.startFolder.addFolder({
+            title: "Takeoff Clip Sync",
+            expanded: false,
+        });
+        takeoffFolder.addInput(this._characterSettings, "motionSyncStartMotionAt", {
+            label: "start_at",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        }).on("change", onChange);
+        takeoffFolder.addInput(this._characterSettings, "motionSyncTimeScaleMax", {
+            label: "max_scale",
+            min: 1,
+            max: 3,
+            step: 0.01,
+        }).on("change", onChange);
+        addConfigDescriptionList({
+            folder: takeoffFolder,
+            expanded: false,
+            model: animationRuntime,
+            monitors: [
+                { key: "sync_time_to_motion", label: "time_to_motion", format: formatSeconds },
+                { key: "sync_scale", label: "sync_scale", format: (v: number) => Number(v || 0).toFixed(2) },
+            ],
+            items: [
+                {
+                    name: "start_at",
+                    desc: "Нормализованная точка takeoff-клипа, где начинается активное движение. Контроллер подгоняет её к окончанию стадии Start / Takeoff.",
+                },
+                {
+                    name: "max_scale",
+                    desc: "Максимальное мягкое ускорение или замедление takeoff-клипа. Физическое duration и кривая движения остаются в Start / Takeoff.",
+                },
+                {
+                    name: "animation_sync",
+                    desc: "Общий выключатель синхронизации находится в Automatic Landing / Landing Clip Sync и одновременно управляет takeoff и landing.",
+                },
+            ],
+            lazyMonitors: true,
+        });
+        addConfigResetButton({
+            folder: takeoffFolder,
+            target: this._characterSettings,
+            getDefaults: () => {
+                const defaults = this._getCharacterSettingsDefaults();
+                return {
+                    motionSyncStartMotionAt: defaults.motionSyncStartMotionAt,
+                    motionSyncTimeScaleMax: defaults.motionSyncTimeScaleMax,
+                };
+            },
+            tooltip: "Reset Takeoff clip sync",
+            onReset: onChange,
+        });
+
+        const landingFolder = this._landingSyncFolder = this._motionGui.automaticLandingFolder.addFolder({
+            title: "Landing Clip Sync",
+            expanded: false,
+        });
+        landingFolder.addInput(this._characterSettings, "motionSyncEnabled", {
+            label: "animation_sync",
+        }).on("change", onChange);
+        landingFolder.addInput(this._characterSettings, "motionSyncLandContactAt", {
+            label: "land_at",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        }).on("change", onChange);
+        landingFolder.addInput(this._characterSettings, "motionSyncLandTimeScaleMax", {
+            label: "max_scale",
+            min: 1,
+            max: 3,
+            step: 0.01,
+        }).on("change", onChange);
+        landingFolder.addInput(this._characterSettings, "motionSyncLeadMargin", {
+            label: "lead_margin",
+            min: 0,
+            max: 2,
+            step: 0.01,
+        }).on("change", onChange);
+        landingFolder.addInput(this._characterSettings, "motionSyncLandNowT", {
+            label: "land_now_t",
+            min: 0,
+            max: 2,
+            step: 0.01,
+        }).on("change", onChange);
+        addConfigDescriptionList({
+            folder: landingFolder,
+            expanded: false,
+            model: animationRuntime,
+            monitors: [
+                { key: "sync_landing", label: "sync_land" },
+                { key: "sync_land_now", label: "sync_land_now" },
+                { key: "sync_land_duration", label: "land_len", format: formatSeconds },
+                { key: "sync_land_lead", label: "land_lead", format: formatSeconds },
+                { key: "sync_active_remain", label: "loop_left", format: formatSeconds },
+                { key: "sync_scale", label: "sync_scale", format: (v: number) => Number(v || 0).toFixed(2) },
+            ],
+            items: [
+                {
+                    name: "animation_sync",
+                    desc: "Общий sync takeoff/landing для текущего профиля персонажа. Он меняет только timing клипов и не добавляет физическую силу.",
+                },
+                {
+                    name: "land_at",
+                    desc: "Нормализованная точка land-клипа, которая должна совпасть с реальным касанием поверхности.",
+                },
+                {
+                    name: "max_scale",
+                    desc: "Максимальный time-scale landing: подгоняет текущий loop и активный land-клип к прогнозу касания.",
+                },
+                {
+                    name: "lead_margin / land_now_t",
+                    desc: "lead_margin даёт ранний запас для pending land; land_now_t задаёт окно срочного запуска посадки.",
+                },
+            ],
+            lazyMonitors: true,
+        });
+        addConfigResetButton({
+            folder: landingFolder,
+            target: this._characterSettings,
+            getDefaults: () => {
+                const defaults = this._getCharacterSettingsDefaults();
+                return {
+                    motionSyncEnabled: defaults.motionSyncEnabled,
+                    motionSyncLandContactAt: defaults.motionSyncLandContactAt,
+                    motionSyncLandTimeScaleMax: defaults.motionSyncLandTimeScaleMax,
+                    motionSyncLeadMargin: defaults.motionSyncLeadMargin,
+                    motionSyncLandNowT: defaults.motionSyncLandNowT,
+                };
+            },
+            tooltip: "Reset Landing clip sync",
+            onReset: onChange,
+        });
     }
 
     private _resumeAutoAnimation() {

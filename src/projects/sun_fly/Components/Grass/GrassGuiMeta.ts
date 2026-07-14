@@ -75,12 +75,12 @@ export const GRASS_OUTLINE_INFO: ConfigDescriptionItem[] = [
 
 export const GRASS_RENDER_MODES_INFO: ConfigDescriptionItem[] = [
     { name: "Outline", desc: "Альтернативный режим рендера травинки: вместо полной заливки виден контур по alpha-маске." },
-    { name: "Color Pulse", desc: "Цветовая волна поверх текущего вида травы. Если Outline включен, pulse применяется к контуру; иначе к обычной заливке." },
-    { name: "Wind Glow", desc: "Подсветка, привязанная к фазе ветрового изгиба: усиление давления красит кончики в down_color, отпускание — в up_color." },
+    { name: "Ambient Pulse (Legacy)", desc: "Самостоятельная декоративная цветовая волна. Она не является контактом с ветром и использует собственное непрерывное время." },
+    { name: "Wind Glow", desc: "Подсветка реальной фазы ветрового изгиба: фронт волны красит кончики в down_color, обратный склон — в up_color." },
 ];
 
 export const GRASS_ANIMATION_INFO: ConfigDescriptionItem[] = [
-    { name: "enable", desc: "Включает отдельную световую анимацию поверх травы или окантовки." },
+    { name: "enable", desc: "Включает старую ambient-анимацию поверх травы или окантовки. Она не зависит от World Wind и не обозначает физический контакт." },
     { name: "color", desc: "Цвет анимируемого свечения." },
     { name: "mix", desc: "Сила подмешивания анимационного цвета к текущему виду травы." },
     { name: "dur", desc: "Длительность одной волны анимации." },
@@ -90,12 +90,12 @@ export const GRASS_ANIMATION_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const GRASS_WIND_GLOW_INFO: ConfigDescriptionItem[] = [
-    { name: "enable", desc: "Включает подсветку от ветровой волны. Это отдельный режим и не заменяет Color Pulse." },
+    { name: "enable", desc: "Включает подсветку от ветровой волны. Это отдельный режим и не заменяет Ambient Pulse (Legacy)." },
     { name: "down / up", desc: "down_color используется когда ветровое давление на травинку растёт; up_color — когда давление отпускает травинку обратно." },
     { name: "mix", desc: "Сила подмешивания подсветки к текущему рендеру травы или outline." },
     { name: "threshold", desc: "Порог активности. Больше значение оставляет подсветку только на сильных фазах ветра; меньше — зажигает чаще." },
     { name: "soft", desc: "Мягкость входа подсветки вокруг threshold. Больше значение делает реакцию более плавной." },
-    { name: "echo", desc: "Временной лаг сравнения wind wave. Больше значение даёт более длинное цветовое эхо фазы, меньше — более сухую реакцию." },
+    { name: "echo", desc: "Ширина симметричной выборки вокруг текущей wind phase. Больше значение даёт длинный мягкий фронт, меньше — узкую реакцию без зависимости от frame delta." },
     { name: "tip", desc: "С какой высоты травинки начинается подсветка. 0 красит почти всю травинку, 0.7-0.9 оставляет только кончики." },
 ];
 
@@ -210,11 +210,24 @@ export const GRASS_FIELD_INFO: ConfigDescriptionItem[] = [
     { name: "flow_follow", desc: "Множитель следования визуального carrier-поля травы за world field. Это не ветер и не trail-memory." },
 ];
 
-export const GRASS_WIND_INTERNALS_INFO: ConfigDescriptionItem[] = [
-    { name: "wind_speed", desc: "Скорость движения ветровой волны. Если трава дергается слишком быстро, уменьшай это значение." },
-    { name: "wind_wave", desc: "Масштаб шумового домена ветра. 1 сохраняет старое поведение; 0.1 делает движение чаще и шумнее; 2-3 делает волну шире и спокойнее." },
-    { name: "wind_noise", desc: "Смещение шумового поля перед изгибом. Меняет характер и неоднородность покачивания." },
-    { name: "wind_strength", desc: "Сила ветрового изгиба. Если травинки слишком резко качаются, уменьшай это значение." },
+export const GRASS_WIND_INFO: ConfigDescriptionItem[] = [
+    { name: "enabled", desc: "Включает художественный wind-adapter травы. Consumer mode в World Wind выбирает источник, а этот флаг разрешает или полностью останавливает изгиб и Wind Glow." },
+    { name: "local_direction_deg", label: "Локальное направление", desc: "Направление Local-входа в градусах: 0 идёт по +X, 90 — по +Z. Активный Morph Environment / Surface Legacy Wind может заменить его только в Local/Blend." },
+    { name: "local_speed", label: "Локальная скорость", desc: "Физическая скорость Local-входа в world units/sec. В World она не участвует; в Blend передаётся World Wind как локальная ветка." },
+    { name: "phase_scale", label: "Скорость фазы", desc: "Художественный множитель интегрированной shader-фазы. Он не меняет физическую скорость World Wind и не телепортирует рисунок при правке speed." },
+    { name: "bend_gain", label: "Сила изгиба", desc: "Явный gain угла изгиба. В чистом World это единственная художественная сила Grass и она не читается из legacy Environment strength." },
+    { name: "noise_bias", label: "Смещение шума", desc: "Сдвигает диапазон локальной simplex-волны перед расчётом изгиба, не меняя physical speed или направление." },
+    { name: "wave_scale", label: "Масштаб волны", desc: "Размер пространственной wind wave относительно окна травы. Больше значение даёт широкие спокойные фронты." },
+    { name: "smoothing_time", label: "Плавность отклика", desc: "Время экспоненциального сглаживания направления, физической скорости, силы изгиба и масштаба волны. 0 применяет новое значение сразу." },
+    { name: "source contract", fieldHelp: false, desc: "Local сохраняет старый художественный Morph/Grass путь; World использует только resolved World Wind и bend_gain; Blend плавно соединяет оба пути по consumer mix." },
+];
+
+export const GRASS_WIND_MONITORS: MonitorListItem[] = [
+    { key: "source", label: "source" },
+    { key: "direction_deg", label: "direction", format: (v: number) => `${Number(v || 0).toFixed(1)}°` },
+    { key: "physical_speed", label: "physical speed", view: "graph", min: 0, max: 4 },
+    { key: "bend_strength", label: "bend strength", view: "graph", min: 0, max: 2 },
+    { key: "phase", label: "phase", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
 
 export const GRASS_CAMERA_TILES_INFO: ConfigDescriptionItem[] = [

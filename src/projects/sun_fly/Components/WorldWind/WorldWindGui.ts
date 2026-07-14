@@ -7,7 +7,9 @@ import {
     addConfigResetButton,
     addLabeledSectionBlade,
     decorateTweakpaneFolder,
+    syncConfigDebugToggles,
 } from "../../../../base/tweakpane/TweakpaneTools";
+import { addConfigSectionBlade } from "../../../../base/tweakpane/TweakpaneSectionTools";
 import {
     createWorldWindConfig,
     WORLD_WIND_CONSUMER_IDS,
@@ -15,24 +17,38 @@ import {
     type WorldWindConsumerId,
 } from "./WorldWindConfig";
 import {
+    createWorldWindMapVectorLegend,
+    createWorldWindSceneDebugLegend,
     WORLD_WIND_BASE_INFO,
-    WORLD_WIND_BRANCH_LEGEND,
+    WORLD_WIND_BRANCH_COLORS,
     WORLD_WIND_BRANCH_TABS,
     WORLD_WIND_CONSUMER_MODE_OPTIONS,
     WORLD_WIND_CONSUMERS_INFO,
     WORLD_WIND_CONTROL_LIMITS,
+    WORLD_WIND_DEBUG_COLORS,
     WORLD_WIND_DEBUG_INFO,
-    WORLD_WIND_DEBUG_LEGEND,
     WORLD_WIND_DEBUG_SLICE_OPTIONS,
     WORLD_WIND_DEBUG_SOURCE_OPTIONS,
     WORLD_WIND_DENSITY_INFO,
     WORLD_WIND_DENSITY_MODE_OPTIONS,
     WORLD_WIND_GUI,
     WORLD_WIND_GUST_INFO,
+    WORLD_WIND_MAP_DENSITY_INFO,
+    WORLD_WIND_MAP_DENSITY_LEGEND,
+    WORLD_WIND_MAP_VECTORS_INFO,
     WORLD_WIND_NOISE_INFO,
     WORLD_WIND_ROOT_INFO,
     WORLD_WIND_RUNTIME_MONITORS,
-    WORLD_WIND_VISUALIZATION_INFO,
+    WORLD_WIND_PARTICLE_ANCHOR_OPTIONS,
+    WORLD_WIND_PARTICLE_APPEARANCE_BUDGET_INFO,
+    WORLD_WIND_PARTICLE_LIFECYCLE_INFO,
+    WORLD_WIND_PARTICLE_RENDERING_INFO,
+    WORLD_WIND_PARTICLE_RESPONSE_INFO,
+    WORLD_WIND_PARTICLE_ROOT_INFO,
+    WORLD_WIND_PARTICLE_SHAPE_OPTIONS,
+    WORLD_WIND_PARTICLE_SPATIAL_INFO,
+    WORLD_WIND_SAMPLE_DOMAIN_INFO,
+    WORLD_WIND_SCENE_DEBUG_INFO,
     WORLD_WIND_VISUALIZATION_MODE_OPTIONS,
     WORLD_WIND_VISUALIZATION_QUALITY_OPTIONS,
 } from "./WorldWindGuiMeta";
@@ -51,8 +67,39 @@ export const WORLD_WIND_QUICK_TARGET_IDS = {
     speed: "sunfly.wind.base.speed",
     gustAmount: "sunfly.wind.gust.amount",
     visualizationEnabled: "sunfly.wind.visualization.enabled",
+    visualizationMode: "sunfly.wind.visualization.mode",
+    visualizationShape: "sunfly.wind.visualization.shape",
+    visualizationQuality: "sunfly.wind.visualization.quality",
+    visualizationCount: "sunfly.wind.visualization.count",
+    visualizationParticlesPerChunk: "sunfly.wind.visualization.particles_per_chunk",
+    visualizationSize: "sunfly.wind.visualization.size",
+    visualizationSizeVariation: "sunfly.wind.visualization.size_variation",
+    visualizationOpacity: "sunfly.wind.visualization.opacity",
+    visualizationColorLow: "sunfly.wind.visualization.color_low",
+    visualizationColorHigh: "sunfly.wind.visualization.color_high",
+    visualizationLength: "sunfly.wind.visualization.length",
+    visualizationLifetimeMin: "sunfly.wind.visualization.lifetime_min",
+    visualizationLifetimeMax: "sunfly.wind.visualization.lifetime_max",
+    visualizationSpawnSpread: "sunfly.wind.visualization.spawn_spread",
+    visualizationMotionScale: "sunfly.wind.visualization.motion_scale",
+    visualizationEdgeFade: "sunfly.wind.visualization.edge_fade",
+    visualizationAnchor: "sunfly.wind.visualization.anchor",
+    visualizationWindow: "sunfly.wind.visualization.window",
+    visualizationMinHeight: "sunfly.wind.visualization.min_height",
+    visualizationMaxHeight: "sunfly.wind.visualization.max_height",
     visualizationDensity: "sunfly.wind.visualization.density",
-    debugMap: "sunfly.wind.debug.map",
+    debugScene: "sunfly.wind.debug.scene",
+    debugSceneGridXZ: "sunfly.wind.debug.scene.grid_xz",
+    debugSceneGridY: "sunfly.wind.debug.scene.grid_y",
+    debugSceneWindow: "sunfly.wind.debug.scene.window",
+    debugSceneMinHeight: "sunfly.wind.debug.scene.min_height",
+    debugSceneMaxHeight: "sunfly.wind.debug.scene.max_height",
+    debugMapDensity: "sunfly.wind.debug.map_density",
+    debugMapVectors: "sunfly.wind.debug.map_vectors",
+    debugMapGridXZ: "sunfly.wind.debug.map.grid_xz",
+    debugMapDensityPoints: "sunfly.wind.debug.map_density.points",
+    debugMapDensitySize: "sunfly.wind.debug.map_density.size",
+    debugMapDensityOpacity: "sunfly.wind.debug.map_density.opacity",
 } as const;
 
 export type WorldWindQuickTargetId = typeof WORLD_WIND_QUICK_TARGET_IDS[keyof typeof WORLD_WIND_QUICK_TARGET_IDS];
@@ -99,6 +146,8 @@ export type WorldWindGuiHandle = {
     folder: FolderApi;
     baseFolder: FolderApi;
     consumersFolder: FolderApi;
+    particlesFolder: FolderApi;
+    debugViewsFolder: FolderApi;
     tabs: TabApi;
     pages: Record<(typeof WORLD_WIND_BRANCH_TABS)[number]["id"], TabPageApi>;
     consumerFolders: Record<WorldWindConsumerId, FolderApi>;
@@ -155,6 +204,22 @@ function decorateBranchTabs(tabs: TabApi) {
     });
 }
 
+/**
+ * Flat tab sections still need a stable navigation target for the existing
+ * cross-owner `addTweakpaneFolderLink` contract. The adapter exposes only the
+ * public element/title surface used by that helper; it does not create another
+ * visible Folder or duplicate config.
+ */
+function createSectionNavigationTarget(sectionApi: { element?: HTMLElement }): FolderApi {
+    const element = sectionApi.element;
+    const titleElement = element?.querySelector<HTMLElement>(".tp-section-blade-title") ?? null;
+    return {
+        element,
+        expanded: true,
+        controller_: { view: { titleElement } },
+    } as unknown as FolderApi;
+}
+
 export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle {
     if (!args.parent && !args.folder) {
         throw new Error("initWorldWindGUI requires parent or folder");
@@ -183,6 +248,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         args.onChange(change);
         if (change.commit) args.onCommit?.(change);
         syncState();
+        syncConfigDebugToggles();
     };
 
     const notifyReset = (reset: WorldWindGuiReset) => {
@@ -260,16 +326,6 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         monitors: args.runtimeModel ? [...WORLD_WIND_RUNTIME_MONITORS] : undefined,
         lazyMonitors: true,
     });
-    addConfigDebugToggle({
-        folder,
-        model: config.debug as unknown as Record<string, any>,
-        key: "enabled",
-        title: "D",
-        tooltip: "World Wind debug",
-        legend: [...WORLD_WIND_DEBUG_LEGEND, ...WORLD_WIND_BRANCH_LEGEND],
-        onChange: () => notifyChange("debug.enabled"),
-    });
-
     const baseFolder = folder.addFolder({ title: WORLD_WIND_GUI.base, expanded: true });
     decorateTweakpaneFolder(baseFolder, WORLD_WIND_GUI.accent);
     addConfigDescriptionList({ folder: baseFolder, expanded: false, items: [...WORLD_WIND_BASE_INFO] });
@@ -398,16 +454,12 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
 
     const consumersFolder = folder.addFolder({ title: WORLD_WIND_GUI.consumers, expanded: true });
     decorateTweakpaneFolder(consumersFolder, WORLD_WIND_GUI.accent);
-    addConfigDescriptionList({
-        folder: consumersFolder,
-        expanded: false,
-        items: [...WORLD_WIND_CONSUMERS_INFO],
-    });
+    addConfigDescriptionList({ folder: consumersFolder, expanded: false, items: [...WORLD_WIND_CONSUMERS_INFO] });
     addConfigResetButton({
         folder: consumersFolder,
         target: config.consumers as unknown as Record<string, any>,
         getDefaults: () => getDefaults().consumers as unknown as Record<string, any>,
-        tooltip: "Reset all wind branches",
+        tooltip: "Reset scene wind consumers",
         onReset: () => notifyReset({ scope: "consumers" }),
     });
     const tabs = consumersFolder.addTab({
@@ -416,15 +468,64 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     const pages = {} as WorldWindGuiHandle["pages"];
     WORLD_WIND_BRANCH_TABS.forEach((branch, index) => {
         pages[branch.id] = tabs.pages[index];
-        addLabeledSectionBlade({
-            folder: tabs.pages[index] as unknown as FolderApi,
-            title: `${branch.title} — ${branch.description}`,
-            accent: branch.color,
-        });
     });
     decorateBranchTabs(tabs);
 
-    const createConsumerGui = (
+    const addConsumerBindings = (
+        host: FolderApi | TabPageApi,
+        id: WorldWindConsumerId,
+    ) => {
+        const consumer = config.consumers[id];
+        const mode = addBinding(
+            host,
+            consumer as unknown as Record<string, any>,
+            "mode",
+            { options: id === "particles" ? PARTICLE_CONSUMER_MODE_OPTIONS : WORLD_WIND_CONSUMER_MODE_OPTIONS },
+            `consumers.${id}.mode`,
+        );
+        const mix = addBinding(host, consumer as unknown as Record<string, any>, "mix", WORLD_WIND_CONTROL_LIMITS.consumer.mix, `consumers.${id}.mix`);
+        const response = addBinding(host, consumer as unknown as Record<string, any>, "response", WORLD_WIND_CONTROL_LIMITS.consumer.response, `consumers.${id}.response`);
+        const gustResponse = addBinding(host, consumer as unknown as Record<string, any>, "gust_response", WORLD_WIND_CONTROL_LIMITS.consumer.gust_response, `consumers.${id}.gust_response`);
+        const noiseResponse = addBinding(host, consumer as unknown as Record<string, any>, "noise_response", WORLD_WIND_CONTROL_LIMITS.consumer.noise_response, `consumers.${id}.noise_response`);
+        const densityResponse = addBinding(host, consumer as unknown as Record<string, any>, "density_response", WORLD_WIND_CONTROL_LIMITS.consumer.density_response, `consumers.${id}.density_response`);
+        const verticalResponse = addBinding(host, consumer as unknown as Record<string, any>, "vertical_response", WORLD_WIND_CONTROL_LIMITS.consumer.vertical_response, `consumers.${id}.vertical_response`);
+        consumerHandles[id] = {
+            mix,
+            worldResponses: [response, gustResponse, noiseResponse, densityResponse, verticalResponse],
+        };
+        if (id === "trees") {
+            mode.disabled = true;
+            mix.disabled = true;
+            consumerHandles[id].worldResponses.forEach((binding) => { binding.disabled = true; });
+        }
+        return mode;
+    };
+
+    const createFlatConsumerSection = (
+        id: WorldWindConsumerId,
+        page: TabPageApi,
+        accent: string,
+    ) => {
+        const consumer = config.consumers[id];
+        const section = addConfigSectionBlade({
+            folder: page as unknown as FolderApi,
+            title: CONSUMER_TITLES[id],
+            accent,
+            tooltip: id === "trees" ? "Reserved: tree runtime adapter is not connected yet" : undefined,
+            info: { items: [...WORLD_WIND_CONSUMERS_INFO], expanded: false },
+            reset: {
+                target: consumer as unknown as Record<string, any>,
+                getDefaults: () => getDefaults().consumers[id] as unknown as Record<string, any>,
+                tooltip: `Reset ${CONSUMER_TITLES[id]}`,
+                onReset: () => notifyReset({ scope: "consumer", consumer: id }),
+            },
+        });
+        consumerFolders[id] = createSectionNavigationTarget(section.api as { element?: HTMLElement });
+        const mode = addConsumerBindings(page, id);
+        registerTarget(CONSUMER_TARGETS[id], mode, [...folderAncestors, consumersFolder], [page]);
+    };
+
+    const createGroundConsumerFolder = (
         id: WorldWindConsumerId,
         page: TabPageApi,
         accent: string,
@@ -433,11 +534,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         const consumerFolder = page.addFolder({ title: CONSUMER_TITLES[id], expanded: true });
         consumerFolders[id] = consumerFolder;
         decorateTweakpaneFolder(consumerFolder, accent);
-        addConfigDescriptionList({
-            folder: consumerFolder,
-            expanded: false,
-            items: [...WORLD_WIND_CONSUMERS_INFO],
-        });
+        addConfigDescriptionList({ folder: consumerFolder, expanded: false, items: [...WORLD_WIND_CONSUMERS_INFO] });
         addConfigResetButton({
             folder: consumerFolder,
             target: consumer as unknown as Record<string, any>,
@@ -445,43 +542,10 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
             tooltip: `Reset ${CONSUMER_TITLES[id]}`,
             onReset: () => notifyReset({ scope: "consumer", consumer: id }),
         });
-        const mode = addBinding(
-            consumerFolder,
-            consumer as unknown as Record<string, any>,
-            "mode",
-            {
-                options: id === "particles"
-                    ? PARTICLE_CONSUMER_MODE_OPTIONS
-                    : WORLD_WIND_CONSUMER_MODE_OPTIONS,
-            },
-            `consumers.${id}.mode`,
-        );
-        const mix = addBinding(
-            consumerFolder,
-            consumer as unknown as Record<string, any>,
-            "mix",
-            WORLD_WIND_CONTROL_LIMITS.consumer.mix,
-            `consumers.${id}.mix`,
-        );
-        const response = addBinding(consumerFolder, consumer as unknown as Record<string, any>, "response", WORLD_WIND_CONTROL_LIMITS.consumer.response, `consumers.${id}.response`);
-        const gustResponse = addBinding(consumerFolder, consumer as unknown as Record<string, any>, "gust_response", WORLD_WIND_CONTROL_LIMITS.consumer.gust_response, `consumers.${id}.gust_response`);
-        const noiseResponse = addBinding(consumerFolder, consumer as unknown as Record<string, any>, "noise_response", WORLD_WIND_CONTROL_LIMITS.consumer.noise_response, `consumers.${id}.noise_response`);
-        const densityResponse = addBinding(consumerFolder, consumer as unknown as Record<string, any>, "density_response", WORLD_WIND_CONTROL_LIMITS.consumer.density_response, `consumers.${id}.density_response`);
-        const verticalResponse = addBinding(consumerFolder, consumer as unknown as Record<string, any>, "vertical_response", WORLD_WIND_CONTROL_LIMITS.consumer.vertical_response, `consumers.${id}.vertical_response`);
-        consumerHandles[id] = {
-            mix,
-            worldResponses: [response, gustResponse, noiseResponse, densityResponse, verticalResponse],
-        };
-        if (id === "trees") {
-            mode.disabled = true;
-            mix.disabled = true;
-            consumerHandles[id].worldResponses.forEach((binding) => {
-                binding.disabled = true;
-            });
-        }
+        const mode = addConsumerBindings(consumerFolder, id);
         registerTarget(
             CONSUMER_TARGETS[id],
-            consumerFolder,
+            mode,
             [...folderAncestors, consumersFolder, consumerFolder],
             [page],
         );
@@ -489,12 +553,14 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
 
     WORLD_WIND_BRANCH_TABS.forEach((branch) => {
         const page = pages[branch.id];
-        branch.consumers.forEach((id) => createConsumerGui(id, page, branch.color));
+        branch.consumers.forEach((id) => {
+            if (branch.id === "ground") createGroundConsumerFolder(id, page, branch.color);
+            else createFlatConsumerSection(id, page, branch.color);
+        });
     });
 
-    const particlesPage = pages.particles;
-    const visualizationFolder = particlesPage.addFolder({ title: WORLD_WIND_GUI.visualization, expanded: true });
-    decorateTweakpaneFolder(visualizationFolder, WORLD_WIND_BRANCH_TABS[4].color);
+    const visualizationFolder = folder.addFolder({ title: WORLD_WIND_GUI.visualization, expanded: true });
+    decorateTweakpaneFolder(visualizationFolder, WORLD_WIND_BRANCH_COLORS.particles);
     const visualizationEnabledBinding = addBinding(
         visualizationFolder,
         config.visualization,
@@ -509,64 +575,280 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         tooltip: WORLD_WIND_GUI.visualization,
         onChange: () => notifyChange("visualization.enabled.header"),
     });
-    addConfigDescriptionList({
-        folder: visualizationFolder,
-        expanded: false,
-        items: [...WORLD_WIND_VISUALIZATION_INFO],
-    });
+    addConfigDescriptionList({ folder: visualizationFolder, expanded: false, items: [...WORLD_WIND_PARTICLE_ROOT_INFO] });
     addConfigResetButton({
         folder: visualizationFolder,
         target: config.visualization,
         getDefaults: () => getDefaults().visualization,
-        tooltip: "Reset Wind Visualization",
+        tooltip: "Reset Wind Particles",
         onReset: () => notifyReset({ scope: "visualization" }),
     });
-    addBinding(visualizationFolder, config.visualization, "mode", { options: WORLD_WIND_VISUALIZATION_MODE_OPTIONS }, "visualization.mode");
-    addBinding(visualizationFolder, config.visualization, "quality", { options: WORLD_WIND_VISUALIZATION_QUALITY_OPTIONS }, "visualization.quality");
-    const countBinding = addBinding(visualizationFolder, config.visualization, "count", WORLD_WIND_CONTROL_LIMITS.visualization.count, "visualization.count");
-    addBinding(visualizationFolder, config.visualization, "size", WORLD_WIND_CONTROL_LIMITS.visualization.size, "visualization.size");
-    addBinding(visualizationFolder, config.visualization, "opacity", WORLD_WIND_CONTROL_LIMITS.visualization.opacity, "visualization.opacity");
-    addBinding(visualizationFolder, config.visualization, "streak_length", WORLD_WIND_CONTROL_LIMITS.visualization.streak_length, "visualization.streak_length");
-    addBinding(visualizationFolder, config.visualization, "window_chunks", WORLD_WIND_CONTROL_LIMITS.visualization.window_chunks, "visualization.window_chunks");
-    addBinding(visualizationFolder, config.visualization, "min_height", WORLD_WIND_CONTROL_LIMITS.visualization.min_height, "visualization.min_height");
-    addBinding(visualizationFolder, config.visualization, "max_height", WORLD_WIND_CONTROL_LIMITS.visualization.max_height, "visualization.max_height");
-    const visualizationDensityBinding = addBinding(visualizationFolder, config.visualization, "density_response", WORLD_WIND_CONTROL_LIMITS.visualization.density_response, "visualization.density_response");
-    addBinding(visualizationFolder, config.visualization, "speed_response", WORLD_WIND_CONTROL_LIMITS.visualization.speed_response, "visualization.speed_response");
-    addBinding(visualizationFolder, config.visualization, "color_low", { view: "color" }, "visualization.color_low");
-    addBinding(visualizationFolder, config.visualization, "color_high", { view: "color" }, "visualization.color_high");
 
-    const debugFolder = particlesPage.addFolder({ title: WORLD_WIND_GUI.debug, expanded: false });
+    // Kept bound for old saves and stable Quick target IDs, but vectors now live
+    // under Debug Views and the legacy selector is not part of the canonical UI.
+    const visualizationModeBinding = addBinding(
+        visualizationFolder,
+        config.visualization,
+        "mode",
+        { options: WORLD_WIND_VISUALIZATION_MODE_OPTIONS },
+        "visualization.mode",
+    );
+    visualizationModeBinding.hidden = true;
+
+    const particleResponseFolder = visualizationFolder.addFolder({ title: WORLD_WIND_GUI.particleFieldResponse, expanded: false });
+    consumerFolders.particles = particleResponseFolder;
+    decorateTweakpaneFolder(particleResponseFolder, WORLD_WIND_BRANCH_COLORS.particles);
+    addConfigDescriptionList({ folder: particleResponseFolder, expanded: false, items: [...WORLD_WIND_PARTICLE_RESPONSE_INFO] });
+    addConfigResetButton({
+        folder: particleResponseFolder,
+        target: config.consumers.particles as unknown as Record<string, any>,
+        getDefaults: () => getDefaults().consumers.particles as unknown as Record<string, any>,
+        tooltip: "Reset Particle Field Response",
+        onReset: () => notifyReset({ scope: "consumer", consumer: "particles" }),
+    });
+    const particleModeBinding = addConsumerBindings(particleResponseFolder, "particles");
+    registerTarget(
+        CONSUMER_TARGETS.particles,
+        particleModeBinding,
+        [...folderAncestors, visualizationFolder, particleResponseFolder],
+    );
+
+    addConfigSectionBlade({
+        folder: visualizationFolder,
+        title: WORLD_WIND_GUI.particleRendering,
+        accent: WORLD_WIND_BRANCH_COLORS.particles,
+        info: { items: [...WORLD_WIND_PARTICLE_RENDERING_INFO], expanded: false },
+        reset: {
+            target: config.visualization,
+            getDefaults: () => {
+                const defaults = getDefaults().visualization;
+                return { shape: defaults.shape, streak_length: defaults.streak_length };
+            },
+            tooltip: "Reset Particle Rendering",
+            onReset: () => notifyReset({ scope: "visualization" }),
+        },
+    });
+    const visualizationShapeBinding = addBinding(visualizationFolder, config.visualization, "shape", { options: WORLD_WIND_PARTICLE_SHAPE_OPTIONS }, "visualization.shape");
+    const visualizationLengthBinding = addBinding(visualizationFolder, config.visualization, "streak_length", WORLD_WIND_CONTROL_LIMITS.visualization.streak_length, "visualization.streak_length");
+
+    const lifecycleFolder = visualizationFolder.addFolder({ title: WORLD_WIND_GUI.particleLifecycle, expanded: false });
+    decorateTweakpaneFolder(lifecycleFolder, WORLD_WIND_BRANCH_COLORS.particles);
+    addConfigDescriptionList({ folder: lifecycleFolder, expanded: false, items: [...WORLD_WIND_PARTICLE_LIFECYCLE_INFO] });
+    addConfigResetButton({
+        folder: lifecycleFolder,
+        target: config.visualization,
+        getDefaults: () => {
+            const defaults = getDefaults().visualization;
+            return {
+                lifetime_min: defaults.lifetime_min,
+                lifetime_max: defaults.lifetime_max,
+                spawn_spread: defaults.spawn_spread,
+                motion_scale: defaults.motion_scale,
+            };
+        },
+        tooltip: "Reset Particle Lifecycle",
+        onReset: () => notifyReset({ scope: "visualization" }),
+    });
+    const visualizationLifetimeMinBinding = addBinding(lifecycleFolder, config.visualization, "lifetime_min", WORLD_WIND_CONTROL_LIMITS.visualization.lifetime_min, "visualization.lifetime_min");
+    const visualizationLifetimeMaxBinding = addBinding(lifecycleFolder, config.visualization, "lifetime_max", WORLD_WIND_CONTROL_LIMITS.visualization.lifetime_max, "visualization.lifetime_max");
+    const visualizationSpawnSpreadBinding = addBinding(lifecycleFolder, config.visualization, "spawn_spread", WORLD_WIND_CONTROL_LIMITS.visualization.spawn_spread, "visualization.spawn_spread");
+    const visualizationMotionScaleBinding = addBinding(lifecycleFolder, config.visualization, "motion_scale", WORLD_WIND_CONTROL_LIMITS.visualization.motion_scale, "visualization.motion_scale");
+
+    const spatialFolder = visualizationFolder.addFolder({ title: WORLD_WIND_GUI.particleSpatial, expanded: false });
+    decorateTweakpaneFolder(spatialFolder, WORLD_WIND_BRANCH_COLORS.particles);
+    addConfigDescriptionList({ folder: spatialFolder, expanded: false, items: [...WORLD_WIND_PARTICLE_SPATIAL_INFO] });
+    addConfigResetButton({
+        folder: spatialFolder,
+        target: config.visualization,
+        getDefaults: () => {
+            const defaults = getDefaults().visualization;
+            return {
+                anchor: defaults.anchor,
+                window_chunks: defaults.window_chunks,
+                min_height: defaults.min_height,
+                max_height: defaults.max_height,
+                edge_fade: defaults.edge_fade,
+            };
+        },
+        tooltip: "Reset Particle Spatial Window",
+        onReset: () => notifyReset({ scope: "visualization" }),
+    });
+    const visualizationAnchorBinding = addBinding(spatialFolder, config.visualization, "anchor", { options: WORLD_WIND_PARTICLE_ANCHOR_OPTIONS }, "visualization.anchor");
+    const visualizationWindowBinding = addBinding(spatialFolder, config.visualization, "window_chunks", WORLD_WIND_CONTROL_LIMITS.visualization.window_chunks, "visualization.window_chunks");
+    const visualizationMinHeightBinding = addBinding(spatialFolder, config.visualization, "min_height", WORLD_WIND_CONTROL_LIMITS.visualization.min_height, "visualization.min_height");
+    const visualizationMaxHeightBinding = addBinding(spatialFolder, config.visualization, "max_height", WORLD_WIND_CONTROL_LIMITS.visualization.max_height, "visualization.max_height");
+    const visualizationEdgeFadeBinding = addBinding(spatialFolder, config.visualization, "edge_fade", WORLD_WIND_CONTROL_LIMITS.visualization.edge_fade, "visualization.edge_fade");
+
+    const appearanceBudgetFolder = visualizationFolder.addFolder({ title: WORLD_WIND_GUI.particleAppearanceBudget, expanded: false });
+    decorateTweakpaneFolder(appearanceBudgetFolder, WORLD_WIND_BRANCH_COLORS.particles);
+    addConfigDescriptionList({ folder: appearanceBudgetFolder, expanded: false, items: [...WORLD_WIND_PARTICLE_APPEARANCE_BUDGET_INFO] });
+    addConfigResetButton({
+        folder: appearanceBudgetFolder,
+        target: config.visualization,
+        getDefaults: () => {
+            const defaults = getDefaults().visualization;
+            return {
+                quality: defaults.quality,
+                count: defaults.count,
+                particles_per_chunk: defaults.particles_per_chunk,
+                size: defaults.size,
+                size_variation: defaults.size_variation,
+                opacity: defaults.opacity,
+                density_response: defaults.density_response,
+                speed_response: defaults.speed_response,
+                color_low: defaults.color_low,
+                color_high: defaults.color_high,
+            };
+        },
+        tooltip: "Reset Particle Appearance and Budget",
+        onReset: () => notifyReset({ scope: "visualization" }),
+    });
+    addLabeledSectionBlade({ folder: appearanceBudgetFolder, title: "Budget", accent: WORLD_WIND_BRANCH_COLORS.particles });
+    const visualizationQualityBinding = addBinding(appearanceBudgetFolder, config.visualization, "quality", { options: WORLD_WIND_VISUALIZATION_QUALITY_OPTIONS }, "visualization.quality");
+    const countBinding = addBinding(appearanceBudgetFolder, config.visualization, "count", WORLD_WIND_CONTROL_LIMITS.visualization.count, "visualization.count");
+    const visualizationParticlesPerChunkBinding = addBinding(appearanceBudgetFolder, config.visualization, "particles_per_chunk", WORLD_WIND_CONTROL_LIMITS.visualization.particles_per_chunk, "visualization.particles_per_chunk");
+    addLabeledSectionBlade({ folder: appearanceBudgetFolder, title: "Appearance", accent: WORLD_WIND_BRANCH_COLORS.particles });
+    const visualizationSizeBinding = addBinding(appearanceBudgetFolder, config.visualization, "size", WORLD_WIND_CONTROL_LIMITS.visualization.size, "visualization.size");
+    const visualizationSizeVariationBinding = addBinding(appearanceBudgetFolder, config.visualization, "size_variation", WORLD_WIND_CONTROL_LIMITS.visualization.size_variation, "visualization.size_variation");
+    const visualizationOpacityBinding = addBinding(appearanceBudgetFolder, config.visualization, "opacity", WORLD_WIND_CONTROL_LIMITS.visualization.opacity, "visualization.opacity");
+    const visualizationColorLowBinding = addBinding(appearanceBudgetFolder, config.visualization, "color_low", { view: "color" }, "visualization.color_low");
+    const visualizationColorHighBinding = addBinding(appearanceBudgetFolder, config.visualization, "color_high", { view: "color" }, "visualization.color_high");
+    addLabeledSectionBlade({ folder: appearanceBudgetFolder, title: "Field Visibility", accent: WORLD_WIND_BRANCH_COLORS.particles });
+    const visualizationDensityBinding = addBinding(appearanceBudgetFolder, config.visualization, "density_response", WORLD_WIND_CONTROL_LIMITS.visualization.density_response, "visualization.density_response");
+    addBinding(appearanceBudgetFolder, config.visualization, "speed_response", WORLD_WIND_CONTROL_LIMITS.visualization.speed_response, "visualization.speed_response");
+
+    const debugFolder = folder.addFolder({ title: WORLD_WIND_GUI.debug, expanded: false });
     decorateTweakpaneFolder(debugFolder, "#ff7b72");
     addConfigDescriptionList({ folder: debugFolder, expanded: false, items: [...WORLD_WIND_DEBUG_INFO] });
     addConfigResetButton({
         folder: debugFolder,
         target: config.debug as unknown as Record<string, any>,
         getDefaults: () => getDefaults().debug as unknown as Record<string, any>,
-        tooltip: "Reset Wind Map",
+        tooltip: "Reset Debug Views",
         onReset: () => notifyReset({ scope: "debug" }),
     });
-    const debugMapBinding = addBinding(
-        debugFolder,
-        config.debug,
-        "map_enabled",
-        { label: "map_enabled" },
-        "debug.map_enabled",
-        () => {
-            // The map is a debug view of the canonical field, so enabling it
-            // from TwinPeek must have the same owner semantics as Quick WND.
-            if (config.debug.map_enabled) config.debug.enabled = true;
+
+    const sampleDomainFolder = debugFolder.addFolder({ title: WORLD_WIND_GUI.debugSampleDomain, expanded: true });
+    decorateTweakpaneFolder(sampleDomainFolder, "#ff7b72");
+    addConfigDescriptionList({ folder: sampleDomainFolder, expanded: false, items: [...WORLD_WIND_SAMPLE_DOMAIN_INFO] });
+    addConfigResetButton({
+        folder: sampleDomainFolder,
+        target: config.debug as unknown as Record<string, any>,
+        getDefaults: () => {
+            const defaults = getDefaults().debug;
+            return {
+                source: defaults.source,
+                slice: defaults.slice,
+                slice_height: defaults.slice_height,
+                map_grid_xz: defaults.map_grid_xz,
+            };
         },
-    );
-    addBinding(debugFolder, config.debug, "source", { options: WORLD_WIND_DEBUG_SOURCE_OPTIONS }, "debug.source");
-    addBinding(debugFolder, config.debug, "slice", { options: WORLD_WIND_DEBUG_SLICE_OPTIONS }, "debug.slice");
-    const debugSliceHeightBinding = addBinding(debugFolder, config.debug, "slice_height", WORLD_WIND_CONTROL_LIMITS.debug.slice_height, "debug.slice_height");
-    addBinding(debugFolder, config.debug, "grid_xz", WORLD_WIND_CONTROL_LIMITS.debug.grid_xz, "debug.grid_xz");
-    addBinding(debugFolder, config.debug, "grid_y", WORLD_WIND_CONTROL_LIMITS.debug.grid_y, "debug.grid_y");
-    addBinding(debugFolder, config.debug, "vector_scale", WORLD_WIND_CONTROL_LIMITS.debug.vector_scale, "debug.vector_scale");
+        tooltip: "Reset Debug Sample Domain",
+        onReset: () => notifyReset({ scope: "debug" }),
+    });
+    addBinding(sampleDomainFolder, config.debug, "source", { options: WORLD_WIND_DEBUG_SOURCE_OPTIONS }, "debug.source");
+    addBinding(sampleDomainFolder, config.debug, "slice", { options: WORLD_WIND_DEBUG_SLICE_OPTIONS }, "debug.slice");
+    const debugSliceHeightBinding = addBinding(sampleDomainFolder, config.debug, "slice_height", WORLD_WIND_CONTROL_LIMITS.debug.slice_height, "debug.slice_height");
+    const debugMapGridBinding = addBinding(sampleDomainFolder, config.debug, "map_grid_xz", WORLD_WIND_CONTROL_LIMITS.debug.map_grid_xz, "debug.map_grid_xz");
+
+    const sceneDebugFolder = debugFolder.addFolder({ title: WORLD_WIND_GUI.sceneVectors, expanded: false });
+    decorateTweakpaneFolder(sceneDebugFolder, "#ff7b72");
+    addConfigDebugToggle({
+        folder: sceneDebugFolder,
+        model: config.debug as unknown as Record<string, any>,
+        key: "enabled",
+        tooltip: WORLD_WIND_GUI.sceneVectors,
+        legend: createWorldWindSceneDebugLegend(config.debug),
+        onChange: () => notifyChange("debug.enabled"),
+    });
+    addConfigDescriptionList({ folder: sceneDebugFolder, expanded: false, items: [...WORLD_WIND_SCENE_DEBUG_INFO] });
+    addConfigResetButton({
+        folder: sceneDebugFolder,
+        target: config.debug as unknown as Record<string, any>,
+        getDefaults: () => {
+            const defaults = getDefaults().debug;
+            return {
+                enabled: defaults.enabled,
+                scene_grid_xz: defaults.scene_grid_xz,
+                scene_grid_y: defaults.scene_grid_y,
+                scene_window_chunks: defaults.scene_window_chunks,
+                scene_min_height: defaults.scene_min_height,
+                scene_max_height: defaults.scene_max_height,
+                vector_scale: defaults.vector_scale,
+            };
+        },
+        tooltip: "Reset Scene Vectors",
+        onReset: () => notifyReset({ scope: "debug" }),
+    });
+    const debugSceneGridXZBinding = addBinding(sceneDebugFolder, config.debug, "scene_grid_xz", WORLD_WIND_CONTROL_LIMITS.debug.scene_grid_xz, "debug.scene_grid_xz");
+    const debugSceneGridYBinding = addBinding(sceneDebugFolder, config.debug, "scene_grid_y", WORLD_WIND_CONTROL_LIMITS.debug.scene_grid_y, "debug.scene_grid_y");
+    const debugSceneWindowBinding = addBinding(sceneDebugFolder, config.debug, "scene_window_chunks", WORLD_WIND_CONTROL_LIMITS.debug.scene_window_chunks, "debug.scene_window_chunks");
+    const debugSceneMinHeightBinding = addBinding(sceneDebugFolder, config.debug, "scene_min_height", WORLD_WIND_CONTROL_LIMITS.debug.scene_min_height, "debug.scene_min_height");
+    const debugSceneMaxHeightBinding = addBinding(sceneDebugFolder, config.debug, "scene_max_height", WORLD_WIND_CONTROL_LIMITS.debug.scene_max_height, "debug.scene_max_height");
+    addBinding(sceneDebugFolder, config.debug, "vector_scale", WORLD_WIND_CONTROL_LIMITS.debug.vector_scale, "debug.vector_scale");
+
+    const mapDensityFolder = debugFolder.addFolder({ title: WORLD_WIND_GUI.mapDensity, expanded: true });
+    decorateTweakpaneFolder(mapDensityFolder, WORLD_WIND_DEBUG_COLORS.density);
+    addConfigDebugToggle({
+        folder: mapDensityFolder,
+        model: config.debug as unknown as Record<string, any>,
+        key: "map_density_enabled",
+        tooltip: WORLD_WIND_GUI.mapDensity,
+        legend: WORLD_WIND_MAP_DENSITY_LEGEND,
+        onChange: () => notifyChange("debug.map_density_enabled"),
+    });
+    addConfigDescriptionList({ folder: mapDensityFolder, expanded: false, items: [...WORLD_WIND_MAP_DENSITY_INFO] });
+    addConfigResetButton({
+        folder: mapDensityFolder,
+        target: config.debug as unknown as Record<string, any>,
+        getDefaults: () => {
+            const defaults = getDefaults().debug;
+            return {
+                map_density_enabled: defaults.map_density_enabled,
+                density_points: defaults.density_points,
+                density_size: defaults.density_size,
+                density_opacity: defaults.density_opacity,
+                density_jitter: defaults.density_jitter,
+            };
+        },
+        tooltip: "Reset Wind Density Map",
+        onReset: () => notifyReset({ scope: "debug" }),
+    });
+    const densityPointsBinding = addBinding(mapDensityFolder, config.debug, "density_points", WORLD_WIND_CONTROL_LIMITS.debug.density_points, "debug.density_points");
+    const densitySizeBinding = addBinding(mapDensityFolder, config.debug, "density_size", WORLD_WIND_CONTROL_LIMITS.debug.density_size, "debug.density_size");
+    const densityOpacityBinding = addBinding(mapDensityFolder, config.debug, "density_opacity", WORLD_WIND_CONTROL_LIMITS.debug.density_opacity, "debug.density_opacity");
+    addBinding(mapDensityFolder, config.debug, "density_jitter", WORLD_WIND_CONTROL_LIMITS.debug.density_jitter, "debug.density_jitter");
+
+    const mapVectorsFolder = debugFolder.addFolder({ title: WORLD_WIND_GUI.mapVectors, expanded: false });
+    decorateTweakpaneFolder(mapVectorsFolder, WORLD_WIND_DEBUG_COLORS.resolved);
+    addConfigDebugToggle({
+        folder: mapVectorsFolder,
+        model: config.debug as unknown as Record<string, any>,
+        key: "map_vectors_enabled",
+        tooltip: WORLD_WIND_GUI.mapVectors,
+        legend: createWorldWindMapVectorLegend(config.debug),
+        onChange: () => notifyChange("debug.map_vectors_enabled"),
+    });
+    addConfigDescriptionList({ folder: mapVectorsFolder, expanded: false, items: [...WORLD_WIND_MAP_VECTORS_INFO] });
+    addConfigResetButton({
+        folder: mapVectorsFolder,
+        target: config.debug as unknown as Record<string, any>,
+        getDefaults: () => {
+            const defaults = getDefaults().debug;
+            return {
+                map_vectors_enabled: defaults.map_vectors_enabled,
+                map_vector_scale: defaults.map_vector_scale,
+            };
+        },
+        tooltip: "Reset Wind Vectors Map",
+        onReset: () => notifyReset({ scope: "debug" }),
+    });
+    addBinding(mapVectorsFolder, config.debug, "map_vector_scale", WORLD_WIND_CONTROL_LIMITS.debug.map_vector_scale, "debug.map_vector_scale");
 
     syncState = () => {
         externalMixBinding.disabled = config.density.external_mode === "ignore";
         countBinding.disabled = config.visualization.quality !== "custom";
+        visualizationLengthBinding.disabled = config.visualization.shape !== "streaks";
         debugSliceHeightBinding.disabled = config.debug.slice !== "custom";
         WORLD_WIND_CONSUMER_IDS.forEach((id) => {
             const consumer = config.consumers[id];
@@ -580,6 +862,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     refresh = () => {
         allBindings.forEach((binding) => binding.refresh());
         syncState();
+        syncConfigDebugToggles();
     };
 
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.root, folder, folderAncestors);
@@ -591,27 +874,53 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     registerTarget(
         WORLD_WIND_QUICK_TARGET_IDS.visualizationEnabled,
         visualizationEnabledBinding,
-        [...folderAncestors, consumersFolder, visualizationFolder],
-        [particlesPage],
+        [...folderAncestors, visualizationFolder],
     );
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationMode, visualizationModeBinding, [...folderAncestors, visualizationFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationShape, visualizationShapeBinding, [...folderAncestors, visualizationFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationQuality, visualizationQualityBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationCount, countBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationParticlesPerChunk, visualizationParticlesPerChunkBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationSize, visualizationSizeBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationSizeVariation, visualizationSizeVariationBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationOpacity, visualizationOpacityBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationColorLow, visualizationColorLowBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationColorHigh, visualizationColorHighBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationLength, visualizationLengthBinding, [...folderAncestors, visualizationFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationLifetimeMin, visualizationLifetimeMinBinding, [...folderAncestors, visualizationFolder, lifecycleFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationLifetimeMax, visualizationLifetimeMaxBinding, [...folderAncestors, visualizationFolder, lifecycleFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationSpawnSpread, visualizationSpawnSpreadBinding, [...folderAncestors, visualizationFolder, lifecycleFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationMotionScale, visualizationMotionScaleBinding, [...folderAncestors, visualizationFolder, lifecycleFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationAnchor, visualizationAnchorBinding, [...folderAncestors, visualizationFolder, spatialFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationWindow, visualizationWindowBinding, [...folderAncestors, visualizationFolder, spatialFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationMinHeight, visualizationMinHeightBinding, [...folderAncestors, visualizationFolder, spatialFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationMaxHeight, visualizationMaxHeightBinding, [...folderAncestors, visualizationFolder, spatialFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationEdgeFade, visualizationEdgeFadeBinding, [...folderAncestors, visualizationFolder, spatialFolder]);
     registerTarget(
         WORLD_WIND_QUICK_TARGET_IDS.visualizationDensity,
         visualizationDensityBinding,
-        [...folderAncestors, consumersFolder, visualizationFolder],
-        [particlesPage],
+        [...folderAncestors, visualizationFolder, appearanceBudgetFolder],
     );
-    registerTarget(
-        WORLD_WIND_QUICK_TARGET_IDS.debugMap,
-        debugMapBinding,
-        [...folderAncestors, consumersFolder, debugFolder],
-        [particlesPage],
-    );
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugScene, sceneDebugFolder, [...folderAncestors, debugFolder, sceneDebugFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneGridXZ, debugSceneGridXZBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneGridY, debugSceneGridYBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneWindow, debugSceneWindowBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneMinHeight, debugSceneMinHeightBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneMaxHeight, debugSceneMaxHeightBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapGridXZ, debugMapGridBinding, [...folderAncestors, debugFolder, sampleDomainFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapDensity, mapDensityFolder, [...folderAncestors, debugFolder, mapDensityFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapVectors, mapVectorsFolder, [...folderAncestors, debugFolder, mapVectorsFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapDensityPoints, densityPointsBinding, [...folderAncestors, debugFolder, mapDensityFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapDensitySize, densitySizeBinding, [...folderAncestors, debugFolder, mapDensityFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapDensityOpacity, densityOpacityBinding, [...folderAncestors, debugFolder, mapDensityFolder]);
     refresh();
 
     return {
         folder,
         baseFolder,
         consumersFolder,
+        particlesFolder: visualizationFolder,
+        debugViewsFolder: debugFolder,
         tabs,
         pages,
         consumerFolders,

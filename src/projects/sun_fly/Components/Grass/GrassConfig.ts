@@ -36,6 +36,24 @@ export type GrassWindGlowConfig = {
     tip_start: number;
 };
 
+/**
+ * Художественный adapter ветра травы.
+ *
+ * `local_speed` задаёт физическую скорость Local-входа, а `phase_scale` и
+ * `bend_gain` отдельно управляют видом shader-волны. Поэтому World Wind может
+ * менять реальную скорость воздуха без скрытой зависимости от legacy strength.
+ */
+export type GrassWindConfig = {
+    enabled: boolean;
+    local_direction_deg: number;
+    local_speed: number;
+    phase_scale: number;
+    bend_gain: number;
+    noise_bias: number;
+    wave_scale: number;
+    smoothing_time: number;
+};
+
 export type GrassGroundMaskMode = "off" | "replace" | "multiply";
 
 // Постоянная решётка render-секторов вокруг carrier-центра.
@@ -81,12 +99,9 @@ export type GrassTreeConfig = {
     outline: GrassOutlineConfig;
     animation: GrassAnimationConfig;
     wind_glow: GrassWindGlowConfig;
+    wind: GrassWindConfig;
     interaction: GrassTrailConfig;
     flowMul: number;
-    uTest_1: number;
-    uTest_2: number;
-    uTest_3: number;
-    wind_wave_scale: number;
 };
 
 export type GrassConfigRoot = {
@@ -119,6 +134,17 @@ const DEFAULT_WIND_GLOW: GrassWindGlowConfig = {
     softness: 0.045,
     echo: 0.22,
     tip_start: 0.46,
+};
+
+const DEFAULT_WIND: GrassWindConfig = {
+    enabled: true,
+    local_direction_deg: 45,
+    local_speed: 0.5,
+    phase_scale: 1,
+    bend_gain: 0.44,
+    noise_bias: 1.2,
+    wave_scale: 1,
+    smoothing_time: 0.35,
 };
 
 const DEFAULT_CAMERA_TILES: GrassCameraTilesConfig = {
@@ -223,12 +249,9 @@ export function createGrassConfigDefaults(): GrassConfigRoot {
             outline: { ...DEFAULT_OUTLINE },
             animation: { ...DEFAULT_ANIMATION },
             wind_glow: { ...DEFAULT_WIND_GLOW },
+            wind: { ...DEFAULT_WIND },
             interaction: GrassTrailConfigModel.createDefaults(),
             flowMul: 1.0,
-            uTest_1: 0.5,
-            uTest_2: 1.2,
-            uTest_3: 0.44,
-            wind_wave_scale: 1.0,
         },
     };
 }
@@ -254,10 +277,6 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
     tree.border_blend = Number.isFinite(Number(tree.border_blend))
         ? Math.max(0.0, Math.min(0.5, Number(tree.border_blend)))
         : defaults.tree.border_blend;
-    tree.wind_wave_scale = Number.isFinite(Number(tree.wind_wave_scale))
-        ? Math.max(0.02, Math.min(8.0, Number(tree.wind_wave_scale)))
-        : defaults.tree.wind_wave_scale;
-
     // Старые Claude-параметры плотности/fade/max_chunks намеренно не
     // переносятся. prt_grass/prt_grass_out читаются только один раз как
     // migration source для новых понятных бюджетов instances / chunk.
@@ -401,6 +420,62 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
         echo: Number.isFinite(Number(windGlowRaw.echo)) ? Math.max(0.001, Math.min(2.0, Number(windGlowRaw.echo))) : DEFAULT_WIND_GLOW.echo,
         tip_start: Number.isFinite(Number(windGlowRaw.tip_start)) ? Math.max(0.0, Math.min(0.98, Number(windGlowRaw.tip_start))) : DEFAULT_WIND_GLOW.tip_start,
     } as GrassWindGlowConfig;
+
+    const windRaw = asRecord(treeRaw.wind);
+    const legacyWindSpeed = Number(treeRaw.uTest_1);
+    const legacyNoiseBias = Number(treeRaw.uTest_2);
+    const legacyBendGain = Number(treeRaw.uTest_3);
+    const legacyWaveScale = Number(treeRaw.wind_wave_scale);
+    const rawDirection = Number(windRaw.local_direction_deg);
+    const normalizedDirection = Number.isFinite(rawDirection)
+        ? ((rawDirection % 360) + 360) % 360
+        : DEFAULT_WIND.local_direction_deg;
+    tree.wind = {
+        enabled: windRaw.enabled !== false,
+        local_direction_deg: normalizedDirection,
+        local_speed: Math.max(0, Math.min(
+            20,
+            Number.isFinite(Number(windRaw.local_speed))
+                ? Number(windRaw.local_speed)
+                : Number.isFinite(legacyWindSpeed) ? legacyWindSpeed : DEFAULT_WIND.local_speed,
+        )),
+        phase_scale: Math.max(0, Math.min(
+            4,
+            Number.isFinite(Number(windRaw.phase_scale))
+                ? Number(windRaw.phase_scale)
+                : DEFAULT_WIND.phase_scale,
+        )),
+        bend_gain: Math.max(0, Math.min(
+            4,
+            Number.isFinite(Number(windRaw.bend_gain))
+                ? Number(windRaw.bend_gain)
+                : Number.isFinite(legacyBendGain) ? legacyBendGain : DEFAULT_WIND.bend_gain,
+        )),
+        noise_bias: Math.max(-2, Math.min(
+            3,
+            Number.isFinite(Number(windRaw.noise_bias))
+                ? Number(windRaw.noise_bias)
+                : Number.isFinite(legacyNoiseBias) ? legacyNoiseBias : DEFAULT_WIND.noise_bias,
+        )),
+        wave_scale: Math.max(0.02, Math.min(
+            8,
+            Number.isFinite(Number(windRaw.wave_scale))
+                ? Number(windRaw.wave_scale)
+                : Number.isFinite(legacyWaveScale) ? legacyWaveScale : DEFAULT_WIND.wave_scale,
+        )),
+        smoothing_time: Math.max(0, Math.min(
+            4,
+            Number.isFinite(Number(windRaw.smoothing_time))
+                ? Number(windRaw.smoothing_time)
+                : DEFAULT_WIND.smoothing_time,
+        )),
+    } as GrassWindConfig;
+    // uTest_* и wind_wave_scale остаются только migration aliases. Новый save
+    // содержит один явный nested-config и больше не возвращает технические поля.
+    delete tree.uTest_1;
+    delete tree.uTest_2;
+    delete tree.uTest_3;
+    delete tree.wind_wave_scale;
 
     const nextInteraction = GrassTrailConfigModel.normalize(tree.interaction, tree.ch_size);
     const interaction = (tree.interaction && typeof tree.interaction === "object"

@@ -1,0 +1,247 @@
+.soulmine-touch-controls {
+  --touch-neon: #35f2d0;
+  --touch-neon-alt: #7dd3fc;
+  --touch-warm: #f8e16c;
+  --touch-controls-scale: 1;
+  --touch-layout-scale: 1;
+  --touch-controls-opacity: 1;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: var(--touch-controls-opacity);
+  color: rgba(240, 253, 250, 0.96);
+  font: 700 10px/1.08 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  letter-spacing: 0;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.soulmine-touch-controls[hidden],
+.soulmine-touch-controls__action[hidden] {
+  display: none !important;
+}
+
+.soulmine-touch-controls__movement,
+.soulmine-touch-controls__actions {
+  position: absolute;
+  bottom: calc(var(--touch-controls-bottom, 22px) + env(safe-area-inset-bottom, 0px));
+  transform: scale(calc(var(--touch-controls-scale) * var(--touch-layout-scale)));
+  transform-origin: bottom center;
+  pointer-events: none;
+}
+
+.soulmine-game-hud.has-role-quick-controls .soulmine-touch-controls {
+  --touch-controls-bottom: 76px;
+}
+
+.soulmine-touch-controls[data-handedness="LEFT"] .soulmine-touch-controls__movement {
+  left: calc(22px + env(safe-area-inset-left, 0px));
+}
+
+.soulmine-touch-controls[data-handedness="LEFT"] .soulmine-touch-controls__actions {
+  right: calc(22px + env(safe-area-inset-right, 0px) + var(--soulmine-hud-right-obstacle, 0px));
+}
+
+.soulmine-touch-controls[data-handedness="RIGHT"] .soulmine-touch-controls__movement {
+  right: calc(22px + env(safe-area-inset-right, 0px) + var(--soulmine-hud-right-obstacle, 0px));
+}
+
+.soulmine-touch-controls[data-handedness="RIGHT"] .soulmine-touch-controls__actions {
+  left: calc(22px + env(safe-area-inset-left, 0px));
+}
+
+.soulmine-touch-controls__movement {
+  width: 152px;
+  height: 152px;
+}
+
+.soulmine-touch-controls__joystick {
+  position: absolute;
+  inset: 0;
+  border: 1px solid rgba(94, 234, 212, 0.42);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at center, rgba(15, 118, 110, 0.18) 0 31%, transparent 32%),
+    radial-gradient(circle at center, rgba(7, 19, 25, 0.56) 0 68%, rgba(7, 19, 25, 0.2) 69% 100%);
+  box-shadow:
+    inset 0 0 28px rgba(45, 212, 191, 0.12),
+    0 0 24px rgba(45, 212, 191, 0.12);
+  backdrop-filter: blur(7px);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.soulmine-touch-controls__joystick::before,
+.soulmine-touch-controls__joystick::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  background: rgba(125, 211, 252, 0.14);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.soulmine-touch-controls__joystick::before { width: 1px; height: 76%; }
+.soulmine-touch-controls__joystick::after { width: 76%; height: 1px; }
+
+.soulmine-touch-controls__joystick.is-pressed {
+  border-color: rgba(53, 242, 208, 0.82);
+  box-shadow: inset 0 0 34px rgba(45, 212, 191, 0.2), 0 0 28px rgba(45, 212, 191, 0.3);
+}
+
+.soulmine-touch-controls__thumb {
+  --touch-stick-x: 0px;
+  --touch-stick-y: 0px;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 48px;
+  height: 48px;
+  margin: -24px 0 0 -24px;
+  border: 1px solid rgba(207, 250, 254, 0.8);
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, rgba(207, 250, 254, 0.42), rgba(13, 148, 136, 0.68));
+  box-shadow: 0 0 18px rgba(53, 242, 208, 0.56), inset 0 0 12px rgba(240, 253, 250, 0.22);
+  transform: translate(var(--touch-stick-x), var(--touch-stick-y));
+  pointer-events: none;
+}
+
+.soulmine-touch-controls__arrow {
+  position: absolute;
+  color: rgba(207, 250, 254, 0.54);
+  font-size: 14px;
+  pointer-events: none;
+}
+
+.soulmine-touch-controls__arrow--0 { left: 50%; top: 8px; transform: translateX(-50%); }
+.soulmine-touch-controls__arrow--1 { right: 10px; top: 50%; transform: translateY(-50%); }
+.soulmine-touch-controls__arrow--2 { left: 50%; bottom: 8px; transform: translateX(-50%); }
+.soulmine-touch-controls__arrow--3 { left: 10px; top: 50%; transform: translateY(-50%); }
+
+.soulmine-touch-controls__handedness {
+  position: absolute;
+  top: -32px;
+  left: 50%;
+  min-width: 52px;
+  height: 25px;
+  padding: 0 8px;
+  border: 1px solid rgba(125, 211, 252, 0.36);
+  border-radius: 999px;
+  color: rgba(224, 242, 254, 0.82);
+  background: rgba(7, 19, 25, 0.58);
+  box-shadow: 0 0 13px rgba(56, 189, 248, 0.1);
+  transform: translateX(-50%);
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+.soulmine-touch-controls__actions {
+  width: 190px;
+  height: 178px;
+}
+
+.soulmine-touch-controls__action {
+  --touch-action-progress: 0%;
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  margin: 0;
+  padding: 7px;
+  border: 1px solid rgba(94, 234, 212, 0.52);
+  border-radius: 50%;
+  overflow: hidden;
+  color: rgba(240, 253, 250, 0.94);
+  background: radial-gradient(circle at 38% 28%, rgba(45, 212, 191, 0.25), rgba(7, 19, 25, 0.78) 70%);
+  box-shadow: 0 0 18px rgba(45, 212, 191, 0.2), inset 0 0 18px rgba(45, 212, 191, 0.11);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.soulmine-touch-controls__action::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: inherit;
+  background: conic-gradient(var(--touch-neon) var(--touch-action-progress), transparent 0);
+  opacity: 0.54;
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  pointer-events: none;
+}
+
+.soulmine-touch-controls__action[data-slot="PRIMARY"] { right: 0; bottom: 14px; width: 76px; height: 76px; }
+.soulmine-touch-controls__action[data-slot="SECONDARY"] { right: 82px; bottom: 0; width: 58px; height: 58px; }
+.soulmine-touch-controls__action[data-slot="TERTIARY"] { right: 98px; bottom: 67px; width: 54px; height: 54px; }
+.soulmine-touch-controls__action[data-slot="UTILITY"] { right: 30px; bottom: 102px; width: 48px; height: 48px; }
+
+.soulmine-touch-controls__action.is-pressed,
+.soulmine-touch-controls__action.is-active {
+  border-color: rgba(240, 253, 250, 0.96);
+  color: #fff;
+  background: radial-gradient(circle at 38% 28%, rgba(53, 242, 208, 0.58), rgba(8, 47, 47, 0.9) 72%);
+  box-shadow: 0 0 27px rgba(53, 242, 208, 0.66), inset 0 0 20px rgba(207, 250, 254, 0.2);
+  transform: scale(0.96);
+}
+
+.soulmine-touch-controls__action:disabled {
+  border-color: rgba(148, 163, 184, 0.2);
+  color: rgba(203, 213, 225, 0.34);
+  background: rgba(15, 23, 42, 0.36);
+  box-shadow: none;
+  opacity: 0.46;
+}
+
+.soulmine-touch-controls__action-icon {
+  position: relative;
+  z-index: 1;
+  font-size: 18px;
+  line-height: 1;
+  text-shadow: 0 0 8px currentColor;
+  pointer-events: none;
+}
+
+.soulmine-touch-controls__action-label {
+  position: relative;
+  z-index: 1;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 8px;
+  line-height: 1.05;
+  text-align: center;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+@media (max-height: 620px) {
+  .soulmine-touch-controls {
+    --touch-controls-bottom: 12px;
+  }
+
+  .soulmine-game-hud.has-role-quick-controls .soulmine-touch-controls {
+    --touch-controls-bottom: 68px;
+  }
+}
+
+@container (max-width: 349px) {
+  .soulmine-touch-controls {
+    --touch-layout-scale: 0.82;
+  }
+
+  .soulmine-touch-controls[data-handedness="LEFT"] .soulmine-touch-controls__movement,
+  .soulmine-touch-controls[data-handedness="RIGHT"] .soulmine-touch-controls__actions {
+    left: calc(12px + env(safe-area-inset-left, 0px));
+  }
+
+  .soulmine-touch-controls[data-handedness="LEFT"] .soulmine-touch-controls__actions,
+  .soulmine-touch-controls[data-handedness="RIGHT"] .soulmine-touch-controls__movement {
+    right: calc(12px + env(safe-area-inset-right, 0px) + var(--soulmine-hud-right-obstacle, 0px));
+  }
+}

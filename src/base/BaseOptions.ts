@@ -12,6 +12,7 @@ import {
     unregisterTweakpanePane,
 } from "./tweakpane/TweakpaneTools";
 import ProjectSettingsManager, { type ProjectSettingsHost } from "./settings/ProjectSettingsManager";
+import inputExclusionRegistry from "./input/InputExclusionRegistry";
 
 import "./tweakpane/TweakpaneTheme.scss";
 
@@ -500,8 +501,8 @@ export default class BaseOptions {
 
     static isGuiTarget(target: EventTarget | null) {
         const guiRoot = this.gui?.element;
-        if (!guiRoot) return false;
-        return target instanceof Node && guiRoot.contains(target);
+        const inTweakpane = !!guiRoot && target instanceof Node && guiRoot.contains(target);
+        return inTweakpane || inputExclusionRegistry.contains(target);
     }
 
     static isGuiFocused() {

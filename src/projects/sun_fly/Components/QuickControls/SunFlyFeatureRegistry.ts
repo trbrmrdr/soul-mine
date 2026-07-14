@@ -27,6 +27,11 @@ import type { MorphMeshTerrainTheme } from "../MorphMesh/MorphMeshTerrainCatalog
 import type { SkyBox, SkyBoxVolumeConfigPatch } from "../SkyBox";
 import type { WorldVisualLab } from "../WorldVisualLab/WorldVisualLab";
 import type { WorldWind, WorldWindQuickPatch } from "../WorldWind/WorldWind";
+import type {
+    WorldWindParticleAnchor,
+    WorldWindParticleShape,
+    WorldWindVisualizationQuality,
+} from "../WorldWind/WorldWindConfig";
 import type { ChunkLayerControl, ChunkLayerId, ChunkLayerSnapshot } from "../WorldField/ChunkLayerControl";
 import type {
     SkyBoxColorMode,
@@ -107,8 +112,28 @@ export type SunFlyFeatureSnapshot = {
         speed: number;
         gustAmount: number;
         visualEnabled: boolean;
-        visualDensity: number;
-        debugMap: boolean;
+        visualShape: WorldWindParticleShape;
+        visualQuality: WorldWindVisualizationQuality;
+        visualCount: number;
+        visualParticlesPerChunk: number;
+        visualSize: number;
+        visualSizeVariation: number;
+        visualOpacity: number;
+        visualLifetime: { min: number; max: number };
+        visualSpawnSpread: number;
+        visualMotionScale: number;
+        visualEdgeFade: number;
+        visualAnchor: WorldWindParticleAnchor;
+        visualWindow: number;
+        visualHeight: { min: number; max: number };
+        visualColorLow: string;
+        visualColorHigh: string;
+        debugScene: boolean;
+        debugMapDensity: boolean;
+        debugMapVectors: boolean;
+        debugDensityPoints: number;
+        debugDensitySize: number;
+        debugDensityOpacity: number;
     };
     morphMesh: boolean;
     morphDisplay: MorphMeshQuickDisplayMode;
@@ -174,10 +199,21 @@ export type SunFlyFeatureSnapshot = {
         outlineGlowColor: string;
         pulseEnabled: boolean;
         windGlowEnabled: boolean;
+        wind: {
+            enabled: boolean;
+            localDirection: number;
+            localSpeed: number;
+            phaseScale: number;
+            bendGain: number;
+            noiseBias: number;
+            waveScale: number;
+            smoothingTime: number;
+        };
     };
     debugMaps: {
         enabled: boolean;
         world: boolean;
+        ground: boolean;
         grass: boolean;
         treeDensity: boolean;
         treeLod: boolean;
@@ -246,6 +282,7 @@ export class SunFlyFeatureRegistry {
     private readonly _unsubscribeMorphMeshConfig: () => void;
     private readonly _unsubscribeWorldVisualLabConfig: () => void;
     private readonly _unsubscribeWorldWindConfig: () => void;
+    private readonly _unsubscribeDebugMapConfig: () => void;
 
     constructor(private readonly _sources: SunFlyFeatureSources) {
         this._unsubscribeEnableSync = subscribeConfigEnableToggles(() => this._emit());
@@ -264,6 +301,9 @@ export class SunFlyFeatureRegistry {
         this._unsubscribeWorldWindConfig = this._sources.worldWind()?.subscribeConfig(
             () => this._emit(),
         ) ?? (() => undefined);
+        this._unsubscribeDebugMapConfig = this._sources.debugMapDock()?.subscribeConfig(
+            () => this._emit(),
+        ) ?? (() => undefined);
     }
 
     subscribe(listener: () => void) {
@@ -278,6 +318,7 @@ export class SunFlyFeatureRegistry {
         this._unsubscribeMorphMeshConfig();
         this._unsubscribeWorldVisualLabConfig();
         this._unsubscribeWorldWindConfig();
+        this._unsubscribeDebugMapConfig();
         this._listeners.clear();
     }
 
@@ -325,6 +366,7 @@ export class SunFlyFeatureRegistry {
             grass: grass?.getChunkLayerControl().snapshot() ?? emptyChunk("grass", "Grass Chunks"),
             objects: morph?.getSurfaceObjectChunkLayerControl().snapshot() ?? emptyChunk("objects", "Surface Objects"),
             trees: worldVisualLab?.getTreeChunkLayerControl().snapshot() ?? emptyChunk("trees", "Tree Chunks"),
+            wind: worldWind?.getParticleChunkLayerControl().snapshot() ?? emptyChunk("wind", "Wind Particles"),
         };
 
         return {
@@ -389,8 +431,34 @@ export class SunFlyFeatureRegistry {
                 speed: worldWind?.config.base.speed ?? 0,
                 gustAmount: worldWind?.config.gust.strength ?? 0,
                 visualEnabled: worldWind?.config.visualization.enabled === true,
-                visualDensity: worldWind?.config.visualization.density_response ?? 1,
-                debugMap: worldWind?.config.debug.map_enabled === true,
+                visualShape: worldWind?.config.visualization.shape ?? "points",
+                visualQuality: worldWind?.config.visualization.quality ?? "balanced",
+                visualCount: worldWind?.config.visualization.count ?? 4096,
+                visualParticlesPerChunk: worldWind?.config.visualization.particles_per_chunk ?? 48,
+                visualSize: worldWind?.config.visualization.size ?? 2.2,
+                visualSizeVariation: worldWind?.config.visualization.size_variation ?? 0.42,
+                visualOpacity: worldWind?.config.visualization.opacity ?? 0.55,
+                visualLifetime: {
+                    min: worldWind?.config.visualization.lifetime_min ?? 1.6,
+                    max: worldWind?.config.visualization.lifetime_max ?? 3.8,
+                },
+                visualSpawnSpread: worldWind?.config.visualization.spawn_spread ?? 1,
+                visualMotionScale: worldWind?.config.visualization.motion_scale ?? 0.65,
+                visualEdgeFade: worldWind?.config.visualization.edge_fade ?? 0.18,
+                visualAnchor: worldWind?.config.visualization.anchor ?? "hero",
+                visualWindow: worldWind?.config.visualization.window_chunks ?? 5,
+                visualHeight: {
+                    min: worldWind?.config.visualization.min_height ?? -0.2,
+                    max: worldWind?.config.visualization.max_height ?? 3,
+                },
+                visualColorLow: worldWind?.config.visualization.color_low ?? "#63c9ff",
+                visualColorHigh: worldWind?.config.visualization.color_high ?? "#fff0a6",
+                debugScene: worldWind?.config.debug.enabled === true,
+                debugMapDensity: worldWind?.config.debug.map_density_enabled === true,
+                debugMapVectors: worldWind?.config.debug.map_vectors_enabled === true,
+                debugDensityPoints: worldWind?.config.debug.density_points ?? 6,
+                debugDensitySize: worldWind?.config.debug.density_size ?? 0.16,
+                debugDensityOpacity: worldWind?.config.debug.density_opacity ?? 0.72,
             },
             morphMesh: morph?.config.enable === true,
             morphDisplay: morph?.getQuickDisplayMode() ?? "hidden",
@@ -456,10 +524,21 @@ export class SunFlyFeatureRegistry {
                 outlineGlowColor: grass?.config.tree.outline.glowColor ?? "#37f5ff",
                 pulseEnabled: grass?.config.tree.animation.enabled === true,
                 windGlowEnabled: grass?.config.tree.wind_glow.enabled === true,
+                wind: {
+                    enabled: grass?.config.tree.wind.enabled === true,
+                    localDirection: grass?.config.tree.wind.local_direction_deg ?? 45,
+                    localSpeed: grass?.config.tree.wind.local_speed ?? 0.5,
+                    phaseScale: grass?.config.tree.wind.phase_scale ?? 1,
+                    bendGain: grass?.config.tree.wind.bend_gain ?? 0.44,
+                    noiseBias: grass?.config.tree.wind.noise_bias ?? 1.2,
+                    waveScale: grass?.config.tree.wind.wave_scale ?? 1,
+                    smoothingTime: grass?.config.tree.wind.smoothing_time ?? 0.35,
+                },
             },
             debugMaps: {
                 enabled: debugMapDock?.config.enabled === true,
                 world: debugMapDock?.config.world_enabled === true,
+                ground: debugMapDock?.config.ground_mask_enabled === true,
                 grass: debugMapDock?.config.grass_enabled === true,
                 treeDensity: trees?.density_debug === true,
                 treeLod: trees?.lod_debug === true,
@@ -676,10 +755,23 @@ export class SunFlyFeatureRegistry {
         if (commit) this._changed();
     }
 
-    setWindDebugMap(enabled: boolean) {
-        this._sources.worldWind()?.applyQuickPatch({ debugMap: enabled });
+    setWindDebugScene(enabled: boolean) {
+        this._sources.worldWind()?.applyQuickPatch({ debugEnabled: enabled });
+        this._changed();
+    }
+
+    setWindDebugMapDensity(enabled: boolean) {
+        this._sources.worldWind()?.applyQuickPatch({ debugMapDensity: enabled });
         if (enabled) {
-            this._sources.debugMapDock()?.applyConfig({ enabled: true, active: "world" });
+            this._sources.debugMapDock()?.applyConfig({ enabled: true });
+        }
+        this._changed();
+    }
+
+    setWindDebugMapVectors(enabled: boolean) {
+        this._sources.worldWind()?.applyQuickPatch({ debugMapVectors: enabled });
+        if (enabled) {
+            this._sources.debugMapDock()?.applyConfig({ enabled: true });
         }
         this._changed();
     }
@@ -775,6 +867,14 @@ export class SunFlyFeatureRegistry {
         if (commit) this._changed();
     }
 
+    setGrassWind(
+        patch: Parameters<Grass["applyWindPatch"]>[0],
+        commit = true,
+    ) {
+        this._sources.grass()?.applyWindPatch(patch, commit);
+        if (commit) this._changed();
+    }
+
     revealQuickControlTarget(
         target: SunFlyQuickControlTargetId,
         mode: SunFlyQuickControlRevealMode = "reveal",
@@ -790,6 +890,13 @@ export class SunFlyFeatureRegistry {
     setDebugWorldMap(enabled: boolean) {
         this._applyDebugMapConfig({
             world_enabled: enabled,
+            ...(enabled ? { enabled: true } : {}),
+        });
+    }
+
+    setDebugGroundMap(enabled: boolean) {
+        this._applyDebugMapConfig({
+            ground_mask_enabled: enabled,
             ...(enabled ? { enabled: true } : {}),
         });
     }
@@ -867,6 +974,7 @@ export class SunFlyFeatureRegistry {
         if (id === "morph") return this._sources.morphMesh()?.getSurfaceChunkLayerControl() ?? null;
         if (id === "grass") return this._sources.grass()?.getChunkLayerControl() ?? null;
         if (id === "objects") return this._sources.morphMesh()?.getSurfaceObjectChunkLayerControl() ?? null;
+        if (id === "wind") return this._sources.worldWind()?.getParticleChunkLayerControl() ?? null;
         return this._sources.worldVisualLab()?.getTreeChunkLayerControl() ?? null;
     }
 

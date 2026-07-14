@@ -11,7 +11,6 @@ import {
     Vector3,
 } from "three";
 
-import { getChunkWindowWidth } from "../ChunkHelper";
 import type { WorldField } from "../WorldField/WorldField";
 import { WORLD_WIND_DEBUG_COLORS } from "./WorldWindGuiMeta";
 import {
@@ -50,7 +49,6 @@ export class WorldWindDebugRenderer extends Group {
     private readonly _samplePosition = new Vector3();
     private readonly _logicalSamplePosition = new Vector3();
     private readonly _difference = new Vector3();
-    private readonly _consumerVector = new Vector3();
     private readonly _arrowDirection = new Vector3();
     private readonly _arrowEnd = new Vector3();
     private readonly _arrowBack = new Vector3();
@@ -88,15 +86,9 @@ export class WorldWindDebugRenderer extends Group {
     ) {
         const config = this._worldWind.config;
         const debug = config.debug;
-        const particleConsumer = config.consumers.particles;
-        const hasWorldParticleConsumer = particleConsumer.mode === "world"
-            || (particleConsumer.mode === "blend" && particleConsumer.mix > 0.0001);
-        const visualizationVectors = hasWorldParticleConsumer
-            && config.visualization.enabled
-            && (config.visualization.mode === "vectors" || config.visualization.mode === "both");
         const enabled = config.enabled
             && this._worldWind.runtime.enabled
-            && (debug.enabled || visualizationVectors)
+            && debug.enabled
             && debug.vector_scale > 0.000001;
 
         this.visible = enabled;
@@ -106,19 +98,18 @@ export class WorldWindDebugRenderer extends Group {
             this._cloudSliceHeight = Number(cloudSliceHeight);
         }
 
-        const gridXZ = Math.max(1, Math.floor(debug.grid_xz));
-        const gridY = Math.max(1, Math.floor(debug.grid_y));
+        const gridXZ = Math.max(1, Math.floor(debug.scene_grid_xz));
+        const gridY = Math.max(1, Math.floor(debug.scene_grid_y));
         const componentsPerSample = debug.source === "volume" ? 3 : 1;
-        const projectParticleConsumer = !debug.enabled && visualizationVectors;
-        const particleWeight = particleConsumer.mode === "blend" ? particleConsumer.mix : 1;
         this._ensureLayout(gridXZ, gridY, componentsPerSample);
         if (!this._positionAttribute || !this._colorAttribute) return;
 
-        const windowWorld = worldField
-            ? getChunkWindowWidth(worldField, config.visualization.window_chunks, 1)
-            : Math.max(1, config.visualization.window_chunks);
-        const minHeight = config.visualization.min_height;
-        const maxHeight = Math.max(minHeight, config.visualization.max_height);
+        const chunkSize = worldField
+            ? Math.max(1, Number(worldField.chunkConfig.chunkSize) || 1)
+            : 1;
+        const windowWorld = chunkSize * debug.scene_window_chunks;
+        const minHeight = debug.scene_min_height;
+        const maxHeight = Math.max(minHeight, debug.scene_max_height);
         const needsExternalDensity = worldField != null
             && config.density.enabled
             && config.density.external_mode !== "ignore"
@@ -176,51 +167,18 @@ export class WorldWindDebugRenderer extends Group {
                     if (!sample.enabled) continue;
 
                     if (debug.source === "base") {
-                        this._writeProjectedArrow(
-                            sample.base,
-                            COLOR_BASE,
-                            projectParticleConsumer,
-                            1,
-                            particleConsumer.response,
-                            particleConsumer.vertical_response,
-                            particleWeight,
-                            arrowScale,
-                            headLimit,
-                        );
+                        this._writeArrow(sample.base, COLOR_BASE, arrowScale, headLimit);
                     } else if (debug.source === "volume") {
-                        this._writeProjectedArrow(sample.gust, COLOR_GUST, projectParticleConsumer, particleConsumer.gust_response, particleConsumer.response, particleConsumer.vertical_response, particleWeight, arrowScale, headLimit);
-                        this._writeProjectedArrow(sample.noise, COLOR_NOISE, projectParticleConsumer, particleConsumer.noise_response, particleConsumer.response, particleConsumer.vertical_response, particleWeight, arrowScale, headLimit);
-                        this._writeProjectedArrow(sample.density, COLOR_DENSITY, projectParticleConsumer, particleConsumer.density_response, particleConsumer.response, particleConsumer.vertical_response, particleWeight, arrowScale, headLimit);
+                        this._writeArrow(sample.gust, COLOR_GUST, arrowScale, headLimit);
+                        this._writeArrow(sample.noise, COLOR_NOISE, arrowScale, headLimit);
+                        this._writeArrow(sample.density, COLOR_DENSITY, arrowScale, headLimit);
                     } else if (debug.source === "difference") {
                         this._difference.copy(sample.gust)
-                            .multiplyScalar(projectParticleConsumer ? particleConsumer.gust_response : 1)
-                            .addScaledVector(sample.noise, projectParticleConsumer ? particleConsumer.noise_response : 1)
-                            .addScaledVector(sample.density, projectParticleConsumer ? particleConsumer.density_response : 1);
-                        if (projectParticleConsumer) {
-                            this._applyConsumerProjection(
-                                this._difference,
-                                particleConsumer.response,
-                                particleConsumer.vertical_response,
-                                particleWeight,
-                            );
-                        }
+                            .add(sample.noise)
+                            .add(sample.density);
                         this._writeArrow(this._difference, COLOR_DIFFERENCE, arrowScale, headLimit);
                     } else {
-                        if (projectParticleConsumer) {
-                            this._consumerVector.copy(sample.base)
-                                .addScaledVector(sample.gust, particleConsumer.gust_response)
-                                .addScaledVector(sample.noise, particleConsumer.noise_response)
-                                .addScaledVector(sample.density, particleConsumer.density_response);
-                            this._applyConsumerProjection(
-                                this._consumerVector,
-                                particleConsumer.response,
-                                particleConsumer.vertical_response,
-                                particleWeight,
-                            );
-                            this._writeArrow(this._consumerVector, COLOR_RESOLVED, arrowScale, headLimit);
-                        } else {
-                            this._writeArrow(sample.final, COLOR_RESOLVED, arrowScale, headLimit);
-                        }
+                        this._writeArrow(sample.final, COLOR_RESOLVED, arrowScale, headLimit);
                     }
                 }
             }
@@ -336,38 +294,6 @@ export class WorldWindDebugRenderer extends Group {
             this._arrowDirection.copy(this._arrowBack).sub(this._arrowSide),
             color,
         );
-    }
-
-    private _writeProjectedArrow(
-        vector: Vector3,
-        color: Color,
-        projected: boolean,
-        componentResponse: number,
-        response: number,
-        verticalResponse: number,
-        weight: number,
-        scale: number,
-        headLimit: number,
-    ) {
-        if (!projected) {
-            this._writeArrow(vector, color, scale, headLimit);
-            return;
-        }
-        this._consumerVector.copy(vector).multiplyScalar(componentResponse);
-        this._applyConsumerProjection(this._consumerVector, response, verticalResponse, weight);
-        this._writeArrow(this._consumerVector, color, scale, headLimit);
-    }
-
-    private _applyConsumerProjection(
-        vector: Vector3,
-        response: number,
-        verticalResponse: number,
-        weight: number,
-    ) {
-        vector.x *= response * weight;
-        vector.z *= response * weight;
-        vector.y *= response * verticalResponse * weight;
-        return vector;
     }
 
     private _writeSegment(start: Vector3, end: Vector3, color: Color) {

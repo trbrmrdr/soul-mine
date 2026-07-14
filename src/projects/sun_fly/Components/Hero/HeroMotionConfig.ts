@@ -38,6 +38,10 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
             motion_start: true,
             motion_cruise: true,
             motion_jump: true,
+            motion_jump_channels: {
+                jump: true,
+                jump_camera: true,
+            },
             motion_dive: true,
             motion_air_support: true,
             interaction: false,
@@ -276,6 +280,14 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
         }
         if (source.debug.motion_jump != null) {
             conf.debug.motion_jump = source.debug.motion_jump !== false;
+        }
+        if (source.debug.motion_jump_channels && typeof source.debug.motion_jump_channels === "object") {
+            if (source.debug.motion_jump_channels.jump != null) {
+                conf.debug.motion_jump_channels.jump = source.debug.motion_jump_channels.jump !== false;
+            }
+            if (source.debug.motion_jump_channels.jump_camera != null) {
+                conf.debug.motion_jump_channels.jump_camera = source.debug.motion_jump_channels.jump_camera !== false;
+            }
         }
         if (source.debug.motion_dive != null) {
             conf.debug.motion_dive = source.debug.motion_dive !== false;
@@ -806,6 +818,10 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
         motion_start: true,
         motion_cruise: true,
         motion_jump: true,
+        motion_jump_channels: {
+            jump: true,
+            jump_camera: true,
+        },
         motion_dive: true,
         motion_air_support: true,
         interaction: false,
@@ -815,6 +831,12 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.debug.motion_start = conf.debug.motion_start !== false;
     conf.debug.motion_cruise = conf.debug.motion_cruise !== false;
     conf.debug.motion_jump = conf.debug.motion_jump !== false;
+    conf.debug.motion_jump_channels = conf.debug.motion_jump_channels ?? {
+        jump: true,
+        jump_camera: true,
+    };
+    conf.debug.motion_jump_channels.jump = conf.debug.motion_jump_channels.jump !== false;
+    conf.debug.motion_jump_channels.jump_camera = conf.debug.motion_jump_channels.jump_camera !== false;
     conf.debug.motion_dive = conf.debug.motion_dive !== false;
     conf.debug.motion_air_support = conf.debug.motion_air_support !== false;
     conf.debug.interaction = conf.debug.interaction === true;

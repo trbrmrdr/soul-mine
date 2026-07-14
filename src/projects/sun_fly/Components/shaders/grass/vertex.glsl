@@ -66,9 +66,9 @@ uniform float uWindGlowSoftness;
 uniform float uWindGlowEcho;
 uniform float uWindGlowTipStart;
 
-uniform float uTest_1/* =0.5 */;
-uniform float uTest_2/* =1.2 */;
-uniform float uTest_3/* =0.44 */;
+uniform float uAmbientPulseTime;
+uniform float uWindNoiseBias;
+uniform float uWindBendStrength;
 uniform float uWindWaveScale;
 uniform vec2 uWindDirection;
 uniform float uWindPhase;
@@ -273,7 +273,9 @@ void main() {
     // torus-метрикой: иначе sm_path даёт прямой квадратный шов в цветовой маске.
     vec2 pulsePos = sm_path(tOffset, vec2(grassWindowSize * 0.5));
 
-    float tTime = time * uTest_1;
+    // Ambient/Legacy pulse использует отдельное интегрированное время.
+    // Изменение физической скорости ветра больше не перебрасывает его фазу.
+    float tTime = uAmbientPulseTime;
     float pulseDuration = max(0.1, uAnimationDuration);
     float pulsePause = max(0.0, uAnimationPause);
     float pulseCycleDuration = max(0.1, pulseDuration * 2.0 + pulsePause);
@@ -334,12 +336,16 @@ void main() {
         uWindPhase * 0.73 - dot(tOffset, windSide) / windWaveSize
     );
     float windSample = snoise(windUv);
-    float noise = uTest_2 - windSample;
+    float noise = uWindNoiseBias - windSample;
 
     if(uWindGlowEnabled > 0.5) {
-        float windSamplePast = snoise(windUv - vec2(max(0.001, uWindGlowEcho)));
-        float noisePast = uTest_2 - windSamplePast;
-        float bendVelocity = (noise - noisePast) * abs(uTest_3);
+        // Симметричная выборка фазы не зависит от frame delta и не мигает,
+        // пока resolved speed/direction плавно меняются на CPU.
+        float echo = max(0.001, uWindGlowEcho);
+        vec2 phaseEcho = vec2(echo, echo * 0.73);
+        float noisePast = uWindNoiseBias - snoise(windUv - phaseEcho);
+        float noiseNext = uWindNoiseBias - snoise(windUv + phaseEcho);
+        float bendVelocity = (noiseNext - noisePast) * 0.5 * abs(uWindBendStrength);
         float glowSoftness = max(0.001, uWindGlowSoftness);
         float glowThreshold = max(0.0, uWindGlowThreshold);
         float tipMask = smoothstep(clamp(uWindGlowTipStart, 0.0, 0.98), 1.0, clamp(frc, 0.0, 1.0));
@@ -406,7 +412,7 @@ void main() {
 #endif
     vec3 restPosition = rotateVectorByQuaternion(bladeLocal, direction);
 
-    float angle = noise * uTest_3 * frc;
+    float angle = noise * uWindBendStrength * frc;
     vec3 windAxis = normalize(vec3(windDir.y, 0.0, -windDir.x));
     vec4 windQuat = normalize(vec4(windAxis * sin(angle / 2.0), cos(angle / 2.0)));
     vec3 windPosition = rotateVectorByQuaternion(restPosition, windQuat);

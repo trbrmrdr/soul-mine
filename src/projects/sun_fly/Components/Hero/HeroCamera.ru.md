@@ -67,6 +67,16 @@ offset-ами, collision и debug. Размер модели получает ч
 При spawn, загрузке профиля или `teleported=true` весь runtime state снапается.
 Обычное движение всегда проходит через пружины.
 
+Визуальная модель не является camera anchor. Логические `posHero` и socket
+существуют до загрузки GLTF, поэтому поздняя загрузка модели или текстур не
+снапает и не перезапускает камеру. Полный snap разрешён только при spawn,
+телепорте, явной смене runtime-mode или загрузке профиля, которая действительно
+меняет логический anchor.
+
+`HeroCamera` активируется синхронно в `Hero.init`. Для нового или разреженного
+save `Camera.enable=true`; сохранённое явное значение пользователя сохраняется.
+Загрузка модели может уточнить Actor Bounds, но не меняет orbit/focus/operator.
+
 ## Две bounded spring
 
 Обе пружины являются критически затухающими: они не должны перелетать target и
@@ -114,6 +124,25 @@ lag > max_lag   -> camera-point ставится на границу, наруж
 
 Input smoothing идёт до Operator target. Его выключение в Camera Lab снапает
 runtime anchor к текущему input, поэтому повторное включение не даёт скачка.
+
+## Touch, iPad и viewport
+
+- Mouse/touch orbit использует Pointer Events и хранит конкретный `pointerId`;
+  отпускание второго пальца не завершает первый drag.
+- Pinch Spring Arm считает расстояние только между двумя screen-pointer. Pointer,
+  захваченный joystick, action-кнопкой, Quick Controls или TwinPeek, в pinch не
+  участвует.
+- Проверка HUD выполняется через общий `InputExclusionRegistry`, потому что
+  одного `stopPropagation()` недостаточно для capture-listener камеры.
+- Координаты input нормализуются через фактический `canvas.getBoundingClientRect()`,
+  а не через `window.innerWidth/innerHeight`.
+- `BaseApp` обновляет renderer по canvas/ResizeObserver и общему
+  `VisualViewportState`; `GameHudRoot` является единственным fixed-root и
+  получает offset/size iOS `visualViewport` и safe-area.
+- Камера работает до загрузки модели и не должна зависеть от `model.visible`,
+  состояния loader или наличия частиц героя.
+- SunFly намеренно не передаёт `lookTarget` в общий `TouchControls`: иначе его
+  generic look/pinch стал бы вторым владельцем рядом с `BaseHero/HeroCamera`.
 
 ## Camera Lab
 

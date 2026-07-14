@@ -24,13 +24,14 @@ config, интегрированную фазу, аналитическое по
 
 ## Ветки и режимы синхронизации
 
-Canonical GUI показывает цветные tabs по смыслу, как LOD/sector-группы:
+Canonical GUI разделяет владельцев и представления поля:
 
 - `Sky` — `cloud`;
 - `Ground` — `grass` и `surface`;
 - `Character` — `spirit`;
 - `Trees` — `trees`;
-- `Particles` — визуализация поля.
+- `Wind Particles` — отдельный top-level GPU renderer;
+- `Debug Views` — отдельные Scene Vectors, Wind Density Map и Wind Vectors Map.
 
 Each consumer хранит только способ подключения и коэффициенты реакции. Для реально
 подключённых веток режимы едины:
@@ -47,9 +48,11 @@ Each consumer хранит только способ подключения и �
 
 Вкладка `Trees` заранее сохраняет место ветки в общей схеме, но её controls выключены,
 пока реальный tree-runtime не получит adapter. Это не должно маскироваться фиктивным
-ветром в debug или легенде. Визуализация `Particles` не имеет собственного Local-поля:
-для неё допустимы только `Off`, `World` и `Blend`, где `Blend` управляет долей общего
-поля в отображении.
+ветром в debug или легенде. `Wind Particles / Field Response` не имеет собственного
+Local-поля: для неё допустимы только `Off`, `World` и `Blend`, где `Blend` управляет
+долей общего поля в отображении. Основной enable частиц и этот response-adapter остаются
+разными controls; повторное включение частиц из Quick Control восстанавливает `World`,
+если adapter ранее был `Off`.
 
 ## Объём, шум и плотность
 
@@ -87,19 +90,46 @@ simulation, 3D texture или новая физика столкновений.
 ## Визуализация и бюджеты GPU
 
 Wind particles — наблюдаемое представление настоящего поля, а не источник его физики.
-Renderer держит фиксированный instanced pool и рисует экранные quads/streaks одним draw
-call без CPU-симуляции каждой частицы. Профили качества фиксированы:
+Renderer держит один фиксированный instanced pool и одним draw call рисует мягкие
+`Points`, простые `Triangles` или совместимые `Streaks Legacy`. CPU не обновляет
+состояние отдельных частиц и не обходит клетки: стабильный instance index, logical
+WorldField cell, lifetime и cycle seed вычисляются в vertex shader. FBO/state textures
+из Spirit поэтому не нужны для этой первой производительной реализации.
 
-- `Low` — 256 instances и одна octave в visualization shader;
-- `Balanced` — 512 instances и не более двух octaves;
-- `High` — 2048 instances и настроенное число octaves;
-- `Custom` — ручной `count` от 1 до 4096; тяжёлую перестройку
-  применять только на commit, а не на каждый storage-write во время drag.
+Фактическое число instances вычисляется как:
 
-Окно визуализации ограничено нечётным `window_chunks` вокруг anchor. Плотность управляет
-видимостью, сила — длиной/яркостью, а `size`, `opacity`, `streak_length` и цвета остаются
-художественными параметрами. Частицы не создают отдельный bloom pass и не должны
-включать второй post-processing pipeline.
+`min(quality cap, total pool cap, active cells × particles per chunk)`.
+
+Профили качества фиксированы:
+
+- `Low` — cap `512` и одна octave в visualization shader;
+- `Balanced` — cap `2048` и не более двух octaves;
+- `High` — cap `8192` и настроенное число octaves;
+- `Custom` — ручной `count` от `16` до `16384`.
+
+`count`, форма, quality, `window_chunks` и `particles_per_chunk` являются topology/layout
+параметрами: перестройка geometry/pool выполняется только на commit. Size, opacity,
+lifetime, motion, colors и field response обновляют uniforms без пересоздания geometry.
+
+Окно ограничено нечётным `window_chunks` вокруг `Hero` или `Camera` и делится на
+логические клетки базового `WorldField`. При переходе границы клетки совпадающая часть
+окна сохраняет те же cell/slot seeds, а новая внешняя строка мягко входит через
+`edge_fade`. Это chunk-aware визуализация одного глобального аналитического поля, а не
+отдельные production wind chunks или CPU-эмиттеры. Окно использует базовый `chunkSize`,
+но не обрезается текущим data-window `WorldField.ch_size`: за пределами height texture
+частицы продолжают читать procedural wind, а surface response просто отсутствует.
+
+Каждая частица получает `lifetime_min..max`, распределённую фазу `spawn_spread` и
+реально перемещается по sampled flow на `motion_scale` в течение своей жизни. Рождение,
+исчезновение и границы окна используют плавные fade. Density управляет вероятностью
+видимости, strength — яркостью/направлением, а `size`, `size_variation`, `opacity`,
+`streak_length` и цвета остаются художественными параметрами. Частицы не создают
+отдельный bloom pass и не включают второй post-processing pipeline.
+
+`Chunks / Wind` и Quick `CHK / Wind` являются проекциями того же config. Их `D` рисует
+полное planned `Active Window` одним `LineSegments` draw call и не увеличивает particle
+pool. Grid topology кешируется; World Scroll и anchor двигают transform без кадровой
+пересборки vertex buffers.
 
 Видимые fragments штрихов записывают scene depth после собственного alpha-discard.
 Благодаря этому существующий `CloudScreenPass` марширует только облако перед частицей:
@@ -108,15 +138,46 @@ call без CPU-симуляции каждой частицы. Профили �
 ## World debug и Debug Map
 
 - 3D debug использует переиспользуемый `LineSegments` buffer и тот же `sampleWorld`, что
-  consumers. Grid пересчитывается только при активном `D` или режиме `Vectors`.
+  consumers. Он работает только от собственного `Scene Vectors D`; старый
+  `visualization.mode = vectors/both` мигрируется в этот флаг и больше не является
+  пользовательским selector-ом.
+- Scene Vectors имеют собственные `scene_grid_xz`, `scene_grid_y`,
+  `scene_window_chunks` и диапазон высоты. Две 2D-карты используют отдельный
+  `map_grid_xz`; увеличение вертикальных слоёв сцены не увеличивает цену карты.
 - Источники `base`, `volume`, `resolved`, `difference` используют общие цвета из
   `WorldWindGuiMeta`; renderer и легенда не дублируют HEX-значения.
 - Срезы `Ground`, `Hero`, `Cloud`, `Custom` показывают реальные высоты sampling-а.
-- 2D-карта регистрируется provider-ом `world-wind` в существующей World-карте
-  `DebugMapDock`. Она является редким Canvas2D CPU-overlay, а не новой абсолютной
-  панелью, WebGL context, render target или GPU readback.
-- Provider рисует density и векторы поверх общей карты и публикует режимы веток в её
-  legend. При выключенном `debug.map_enabled` sampler карты не вызывается.
+- Provider `world-wind` публикует два независимых CPU-канала существующему
+  `DebugMapDock`: `Wind Density` и `Wind Vectors`. Dock решает, показать их отдельными
+  tabs/panels или наложить в Overlay; provider не создаёт DOM, canvas, WebGL context,
+  render target или GPU readback.
+- `debug.map_density_enabled` и `debug.map_vectors_enabled` — самостоятельные локальные
+  `D`-флаги владельца. Они не зависят от `debug.enabled` сценовых векторов. Общий
+  Tweakpane helper автоматически агрегирует их на родительских Folder без третьего
+  config-флага.
+- Легенда Scene Vectors показывает только цвета фактически выбранного source. Цвет
+  Wind Vectors Map тоже вычисляется из текущего source, а Wind Density всегда использует
+  собственный density-token.
+- Density map рисует детерминированные точки. Число попыток, размер, opacity и jitter
+  настраиваются отдельно; принятие точки читает фактический `density01` выбранного
+  среза. Vector map делает одну выборку на ячейку и использует отдельный
+  `map_vector_scale`.
+- Когда World Wind выключен, включённый map-канал остаётся виден в Stack/Tabs как
+  недоступный с причиной. Sampler при этом не вызывается.
+
+## Grass adapter
+
+- `Grass / Grass Wind` владеет только художественным adapter-config: Local direction,
+  physical speed, phase scale, bend gain, noise bias, wave scale и smoothing time.
+- `World` берёт направление и physical speed из resolved World Wind, но силу изгиба
+  продолжает задавать `bend_gain`; legacy Environment strength больше не является
+  скрытым множителем World-режима.
+- Направление, скорость, bend и wave scale сглаживаются, а shader-фаза интегрируется.
+  Правка скорости поэтому не перескакивает на другое место волны и не вызывает мигание.
+- `Ambient Pulse (Legacy)` использует собственное время и не изображает контакт ветра.
+  `Wind Glow` читает симметричную выборку стабильной wind phase.
+- Header-ссылки связывают Grass Wind и Surface Legacy Wind с соответствующими
+  Ground-consumers; CloudField и Hero Spirit связаны со Sky/Character consumers.
 
 ## Lifecycle
 
@@ -128,8 +189,10 @@ call без CPU-симуляции каждой частицы. Профили �
    Низкозатратные adapters Cloud/Grass/Surface берут общий сигнал в опорной точке своей
    системы и сохраняют уже существующую локальную shader-волну. Они не запускают полный
    3D FBM отдельно для каждой вершины травы, облака или surface-instance.
-4. После обновления героя передать актуальный anchor/camera в `update(...)` для particle
-   и debug renderers.
+4. После обновления героя передать актуальные hero anchor и camera в `update(...)`.
+   Particle renderer сам выбирает сохранённый `Hero/Camera` anchor; Scene Vectors
+   остаются привязаны к hero/sample slice. Planned chunk trace использует тот же
+   particle anchor и базовый `WorldField.chunkSize`.
 5. Normalize/reset меняют вложенный config in-place, чтобы Tweakpane bindings не теряли
    ссылки. Storage обновляется только на commit.
 6. При dispose снять GUI/navigation и Debug Map registration на стороне владельца сцены,
@@ -141,12 +204,16 @@ call без CPU-симуляции каждой частицы. Профили �
   возвращают нулевой вектор, particle/debug renderers скрыты. Ветка `Local` при этом
   может продолжить собственный legacy/local ветер.
 - `consumer.mode = Off` выключает только конкретную ветку и не меняет другие consumers.
-- `visualization.enabled = false` или режим без particles убирает particle draw call и
-  не обновляет его layout/uniforms.
-- `debug.enabled = false` и `debug.map_enabled = false` исключают CPU grid/map sampling.
+- `visualization.enabled = false` убирает particle draw call и не обновляет его
+  layout/uniforms. `visualization.mode` остаётся только ключом миграции старых save;
+  в schema v3 нормализуется в `particles`.
+- `debug.enabled = false` исключает сценовый CPU grid; выключенные
+  `map_density_enabled` / `map_vectors_enabled` независимо исключают sampling своих
+  карт.
 - Выключенный runtime не должен создавать массивы, пересобирать geometry, обходить
   чанки или выполнять noise sampling; допустима только постоянная дешёвая проверка
-  lifecycle.
+  lifecycle. `chunk_debug_enabled` может отдельно оставить только planned сетку без
+  particle instances.
 - Runtime sampling использует стабильные `Vector3`/sample bags. Новые allocations в
   per-frame/per-vertex consumer loop запрещены.
 

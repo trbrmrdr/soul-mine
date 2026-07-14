@@ -37,6 +37,8 @@ import {
     DevelopmentCameraConfig,
     DevelopmentCameraController,
 } from "./camera/DevelopmentCameraController";
+import AppInputRouter from "./input/AppInputRouter";
+import visualViewportState from "./input/VisualViewportState";
 // import { initEditor } from "./Editor";
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls'
 
@@ -81,6 +83,7 @@ export class BaseApp {
     transformControls: TransformControls | null
 
     keyboard: Keyboard
+    readonly inputRouter = new AppInputRouter()
     sphere: THREE.Mesh | null;
     plane: THREE.Mesh | null;
 
@@ -131,6 +134,9 @@ export class BaseApp {
         renderHeight: 0,
     }
     private _runtimeTools: ProjectRuntimeTools | null = null
+    private _releaseVisualViewport: (() => void) | null = null
+    private _resizeObserver: ResizeObserver | null = null
+    private _resizeFrame = 0
     private readonly _developmentCamera = new DevelopmentCameraController()
     private readonly _developmentCameraUp = new Vector3(0, 1, 0)
     private readonly _developmentCameraInitialPosition = new Vector3()
@@ -145,12 +151,19 @@ export class BaseApp {
     }
     private readonly _worldAxes = new THREE.AxesHelper(1)
     private readonly _worldGrid = new THREE.GridHelper(1)
-    private readonly _onResize = () => { this.onWindowResize(); }
+    private readonly _onResize = () => {
+        if (this._resizeFrame !== 0) return;
+        this._resizeFrame = window.requestAnimationFrame(() => {
+            this._resizeFrame = 0;
+            this.onWindowResize();
+        });
+    }
     private readonly _onMouseMove = (event: MouseEvent) => { this.mouseMove(event); }
     private readonly _onMouseDown = (event: MouseEvent) => { this.mouseMove(event, true); }
     private readonly _onMouseUp = (event: MouseEvent) => { this.mouseMove(event, false); }
     private readonly _onVisibilityChange = () => {
         this._documentVisible = this.readDocumentVisible();
+        if (!this._documentVisible) this.inputRouter.resetAll();
         this.syncRenderLoopActivity();
     }
     private readonly _onWindowFocus = () => {
@@ -161,6 +174,7 @@ export class BaseApp {
         this.flushPendingCameraSave();
         this._windowFocused = false;
         this.keyboard?.resetInputState?.();
+        this.inputRouter.resetAll();
         this.syncRenderLoopActivity();
     }
     private readonly _onPageShow = () => {
@@ -171,6 +185,7 @@ export class BaseApp {
     private readonly _onPageHide = () => {
         this.flushPendingCameraSave();
         this._documentVisible = false;
+        this.inputRouter.resetAll();
         this.syncRenderLoopActivity();
     }
     private readonly _onAnimationLoop = (time?: number) => {
@@ -286,7 +301,14 @@ export class BaseApp {
             this._rafId = null;
         }
         if (this._hasStartedDraw) {
-            window.removeEventListener('resize', this._onResize, false);
+            this._releaseVisualViewport?.();
+            this._releaseVisualViewport = null;
+            this._resizeObserver?.disconnect();
+            this._resizeObserver = null;
+            if (this._resizeFrame !== 0) {
+                window.cancelAnimationFrame(this._resizeFrame);
+                this._resizeFrame = 0;
+            }
             window.removeEventListener('mousemove', this._onMouseMove);
             window.removeEventListener('mousedown', this._onMouseDown);
             window.removeEventListener('mouseup', this._onMouseUp);
@@ -315,6 +337,7 @@ export class BaseApp {
         const rendererAny = this.renderer as any;
         if (this._ownsRenderer && rendererAny?.dispose) rendererAny.dispose();
         this.keyboard?.dispose();
+        this.inputRouter.dispose();
         // this.scene.add(new THREE.AxesHelper(5))
 
         this.options.disposeGui?.();
@@ -372,9 +395,15 @@ export class BaseApp {
 
         if (event.button !== 0) return
 
+        const target = this.canvas || this.div_click;
+        const rect = target?.getBoundingClientRect?.();
+        const width = rect?.width || this.width;
+        const height = rect?.height || this.height;
+        const localX = event.clientX - (rect?.left || 0);
+        const localY = event.clientY - (rect?.top || 0);
         const pos = new Vector2(
-            (event.clientX / this.width) * 2 - 1,
-            -(event.clientY / this.height) * 2 + 1)
+            (localX / Math.max(1, width)) * 2 - 1,
+            -(localY / Math.max(1, height)) * 2 + 1)
         if (down == false) {
             if (this.prevDown == true && this.mousePoint.distanceTo(pos) <= 0.4 * this.camera.scale.x) {
                 if (event.toElement == this.div_click) {
@@ -398,12 +427,12 @@ export class BaseApp {
     get width(): number {
         if (this.hasEditor) return this.canvas_editor?.offsetWidth || window.innerWidth || 1;
         const target = this.canvas?.parentElement || this.div_click || this.canvas;
-        return target?.clientWidth || window.innerWidth || 1;
+        return target?.getBoundingClientRect?.().width || target?.clientWidth || window.innerWidth || 1;
     }
     get height(): number {
         if (this.hasEditor) return this.canvas_editor?.offsetHeight || window.innerHeight || 1;
         const target = this.canvas?.parentElement || this.div_click || this.canvas;
-        return target?.clientHeight || window.innerHeight || 1;
+        return target?.getBoundingClientRect?.().height || target?.clientHeight || window.innerHeight || 1;
     }
     get FOV(): number {
         // return 60
@@ -474,6 +503,7 @@ export class BaseApp {
 
         this._renderLoopPausedForInactivity = true;
         this.keyboard?.resetInputState?.();
+        this.inputRouter.resetAll();
         this.resetFrameClock();
 
         if (this._usesRendererAnimationLoop) {
@@ -569,7 +599,12 @@ export class BaseApp {
         // this.mainGroup.scale.set(0.1,0.1,0.1);
 
 
-        window.addEventListener('resize', this._onResize, false);
+        this._releaseVisualViewport = visualViewportState.acquire({ onChange: this._onResize });
+        const resizeTarget = this.canvas?.parentElement || this.div_click;
+        if (resizeTarget && typeof ResizeObserver !== "undefined") {
+            this._resizeObserver = new ResizeObserver(this._onResize);
+            this._resizeObserver.observe(resizeTarget);
+        }
         window.addEventListener('mousemove', this._onMouseMove)
         window.addEventListener('mousedown', this._onMouseDown)
         window.addEventListener('mouseup', this._onMouseUp)

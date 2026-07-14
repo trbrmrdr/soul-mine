@@ -1541,6 +1541,67 @@ function revealTweakpaneBinding(
 }
 
 /**
+ * Показывает одно числовое значение во второй группе и оставляет переход к
+ * каноническому полю. Оба input редактируют одну модель без копии в config и
+ * без покадровой синхронизации.
+ */
+export function linkTweakpaneNumberReference({
+    referenceBinding,
+    sourceBinding,
+    sourceAncestors = [],
+    sourceTooltip = "Open source setting",
+    onChange,
+}: {
+    referenceBinding: InputBindingApi<unknown, number>;
+    sourceBinding: InputBindingApi<unknown, number>;
+    sourceAncestors?: FolderApi[];
+    sourceTooltip?: string;
+    onChange?: () => void;
+}) {
+    ensureDescModuleStyle();
+    const referenceEl = referenceBinding.element;
+
+    sourceBinding.on("change", () => {
+        referenceBinding.refresh();
+        onChange?.();
+    });
+    referenceBinding.on("change", () => {
+        sourceBinding.refresh();
+        onChange?.();
+    });
+
+    if (typeof document !== "undefined" && referenceEl instanceof HTMLElement) {
+        referenceEl.classList.add(LINKED_NUMBER_CLASS, LINKED_NUMBER_ACTIVE_CLASS);
+        const labelEl = referenceEl.querySelector<HTMLElement>(".tp-lblv_l");
+        if (labelEl) {
+            labelEl.querySelector(`.${NUMBER_LINK_TOOLS_CLASS}`)?.remove();
+            const toolsEl = document.createElement("span");
+            toolsEl.className = NUMBER_LINK_TOOLS_CLASS;
+            const sourceButton = document.createElement("button");
+            sourceButton.type = "button";
+            sourceButton.className = "tp-number-link-action tp-number-link-source";
+            sourceButton.title = sourceTooltip;
+            sourceButton.setAttribute("aria-label", sourceTooltip);
+            sourceButton.textContent = "↗";
+            const stop = (event: Event) => {
+                event.preventDefault();
+                event.stopPropagation();
+            };
+            sourceButton.addEventListener("pointerdown", stop);
+            sourceButton.addEventListener("click", (event) => {
+                stop(event);
+                revealTweakpaneBinding(sourceBinding, sourceAncestors);
+            });
+            toolsEl.appendChild(sourceButton);
+            labelEl.appendChild(toolsEl);
+        }
+    }
+
+    referenceBinding.refresh();
+    sourceBinding.refresh();
+}
+
+/**
  * Keeps an ordinary numeric input optionally synchronized with another input.
  * Manual target edits detach the link; restoreLink (or the inline reset button)
  * copies the source again. This helper is event-driven and adds no update loop.

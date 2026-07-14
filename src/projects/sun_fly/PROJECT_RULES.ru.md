@@ -31,6 +31,7 @@
 - `Components/MorphMesh/MORPH_ENVIRONMENT.md` - opt-in окружение MorphMesh: рельеф, материал, ветер, солнце и лицензия SeedThree.
 - `DEBUG_MAP_DOCK.md` - единый стек/вкладки карт в левом нижнем углу; новые карты не создают собственные перекрывающиеся overlay.
 - `MOVEMENT_RULES.md` - главный контракт движения пространства, героя и слоёв среды.
+- `../../base/input/INPUT_CONTROLS_RULES.ru.md` - общий контракт Keyboard/Touch/XR router, единого игрового HUD и переиспользуемого touch-интерфейса.
 - `PHYSICS_FIELD_ARCHITECTURE.md` - поле, near-field response, debug/render поля.
 - `PHYSICS_FIELD_TASKS.md` - живой чеклист physics/debug задач.
 - `GRASS_TRAIL_RULES.md` - правила trail/history слоя травы.
@@ -56,6 +57,9 @@
 - Контакт героя с землёй должен сходиться к near-field response, а не к отдельному solver-режиму.
 - Debug должен показывать реальные данные системы, а не удобную альтернативную картинку.
 - Для Bird/can_fly `Space` и `Ctrl/down` являются вертикальными командами; горизонтальная остановка живёт в `Shift+назад` / reverse brake. Подробный контракт: `MOVEMENT_RULES.md`, раздел `Bird / can_fly`.
+- Bird Touch UI является тонким adapter-ом общей системы `src/base/input`: он показывает Takeoff/Jump/Double Jump/Ascend, Dive и Boost, но доступность и прогресс всегда читает из `HeroMotion`.
+- SunFly создаёт один `GameHudRoot`; Quick Controls, Motion HUD и Touch Controls монтируются в его именованные роли и не создают собственные fixed/visualViewport roots.
+- Все новые и перегруппированные пользовательские подписи пишутся как English primary и Russian reminder в скобках.
 - Часто используемые игровые переключатели выносить во внешний HUD с hotkey; HUD меняет тот же config, что и Tweakpane, а индикаторы читают runtime-state без дублирования физики. Подробный контракт: `MOVEMENT_RULES.md`, раздел `Runtime HUD`.
 - Быстрые визуальные переключатели SunFly принадлежат `SunFlyFeatureRegistry`: Tweakpane и нижний `SunFlyQuickControls` вызывают одинаковые component apply/save-команды. Прямое независимое изменение config из двух UI запрещено.
 - SkyBox является владельцем Star volume/Star morph; CloudField stars остаются fallback и автоматически подавляются существующим emission-composition контрактом, не стирая сохранённые параметры.

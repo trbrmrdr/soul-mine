@@ -14,7 +14,7 @@ import {
     type ChunkWindowBandDefinition,
 } from "./ChunkWindowGui";
 
-export type ChunkLayerId = "morph" | "grass" | "objects" | "trees";
+export type ChunkLayerId = "morph" | "grass" | "objects" | "trees" | "wind";
 
 export type ChunkLayerField = {
     id: string;
