@@ -45,6 +45,7 @@ export type ChunkLayerDebug = {
     tooltip: string;
     legend?: readonly DebugLegendItem[];
     onChange: (enabled: boolean) => void;
+    heightOffset?: ChunkLayerField;
 };
 
 export type ChunkLayerReset = {
@@ -143,6 +144,15 @@ export class ChunkLayerControl {
             label: "Distribution Source (Источник)",
             readonly: true,
         });
+
+        if (definition.debug.heightOffset) {
+            addLabeledSectionBlade({
+                folder,
+                title: "Debug Display (Отладочное отображение)",
+                accent: definition.accent,
+            });
+            this._addField(folder, definition.debug.heightOffset);
+        }
 
         if (definition.bands.length > 0) {
             addLabeledSectionBlade({ folder, title: "Window Bands (Зоны окна)", accent: definition.accent });

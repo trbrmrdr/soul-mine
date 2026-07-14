@@ -15,6 +15,30 @@ export type HeroSpiritBirdMaterialMode = "unchanged" | "spirit_dither";
 export type HeroSpiritVisualStyle = "custom" | "spirit" | "fire" | "ice";
 export type HeroSpiritCloudInteractionMode = "off" | "depth_hash" | "depth_composite";
 export type HeroSpiritInterval = { min: number; max: number };
+export type HeroSpiritActivationMode = "flight" | "flight_speed";
+export type HeroSpiritActivationSpeedSource = "self" | "total" | "relative_air";
+export type HeroSpiritMotionSyncMode = "stylized" | "world_locked";
+
+export const HERO_SPIRIT_SCHEMA_VERSION = 6;
+
+export type HeroSpiritActivationConfig = {
+    mode: HeroSpiritActivationMode;
+    speed_source: HeroSpiritActivationSpeedSource;
+    speed_range: HeroSpiritInterval;
+    rise_time: number;
+    fall_time: number;
+    start_delay: number;
+    curve_preset: CurvePresetName;
+    curve: Curve4;
+};
+
+export type HeroSpiritMotionSyncConfig = {
+    mode: HeroSpiritMotionSyncMode;
+    /** Только внешний ветер и будущие факторы среды; перенос WorldField сюда не подмешивается. */
+    external_mix: number;
+    world_lock: number;
+    release_inherit: number;
+};
 
 export type HeroSpiritCloudInteractionConfig = {
     mode: HeroSpiritCloudInteractionMode;
@@ -54,9 +78,12 @@ export const HERO_SPIRIT_MOTION_QUALITY_SCALE: Record<HeroSpiritMotionQuality, n
 };
 
 export type HeroSpiritConfig = {
+    schema_version: number;
     enabled: boolean;
     flight_only: boolean;
     mode: HeroSpiritMode;
+    activation: HeroSpiritActivationConfig;
+    motion_sync: HeroSpiritMotionSyncConfig;
     emitter: {
         mode: HeroSpiritEmitterMode;
         follow: boolean;
@@ -160,6 +187,18 @@ export type HeroSpiritConfig = {
 
 export type HeroSpiritQuickPatch = {
     mode?: HeroSpiritMode;
+    activation_mode?: HeroSpiritActivationMode;
+    activation_speed_source?: HeroSpiritActivationSpeedSource;
+    activation_speed_range?: HeroSpiritInterval;
+    activation_rise_time?: number;
+    activation_fall_time?: number;
+    activation_start_delay?: number;
+    activation_curve_preset?: CurvePresetName;
+    activation_curve?: Curve4;
+    motion_sync_mode?: HeroSpiritMotionSyncMode;
+    motion_external_mix?: number;
+    motion_world_lock?: number;
+    motion_release_inherit?: number;
     emission_rate?: number;
     spawn_delay?: HeroSpiritInterval;
     lifetime?: HeroSpiritInterval;
@@ -200,9 +239,26 @@ const normalizeInterval = (
 
 export function createHeroSpiritConfig(): HeroSpiritConfig {
     return {
+        schema_version: HERO_SPIRIT_SCHEMA_VERSION,
         enabled: true,
         flight_only: true,
         mode: "surface_dissolve",
+        activation: {
+            mode: "flight_speed",
+            speed_source: "self",
+            speed_range: { min: 0.18, max: 0.95 },
+            rise_time: 0.55,
+            fall_time: 0.3,
+            start_delay: 0.08,
+            curve_preset: "ease_in_out",
+            curve: cloneCurve(CURVE_PRESETS.ease_in_out),
+        },
+        motion_sync: {
+            mode: "stylized",
+            external_mix: 1,
+            world_lock: 1,
+            release_inherit: 0,
+        },
         emitter: {
             mode: "surface",
             follow: true,
@@ -315,6 +371,9 @@ export function createHeroSpiritConfig(): HeroSpiritConfig {
 export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
     const defaults = createHeroSpiritConfig();
     const source = asRecord(input);
+    const hasActivationBlock = source.activation != null && typeof source.activation === "object";
+    const activation = asRecord(source.activation);
+    const motionSync = asRecord(source.motion_sync);
     const emitter = asRecord(source.emitter);
     const generator = asRecord(source.generator);
     const surfaceFlow = asRecord(source.surface_flow);
@@ -353,6 +412,26 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
         && (surfaceFlow.release_curve_preset === "custom" || surfaceFlow.release_curve_preset in CURVE_PRESETS)
         ? surfaceFlow.release_curve_preset as CurvePresetName
         : defaults.surface_flow.release_curve_preset;
+    const activationCurvePreset = typeof activation.curve_preset === "string"
+        && (activation.curve_preset === "custom" || activation.curve_preset in CURVE_PRESETS)
+        ? activation.curve_preset as CurvePresetName
+        : defaults.activation.curve_preset;
+    const activationCurve = activationCurvePreset === "custom"
+        ? curveFromUnknown(activation.curve, defaults.activation.curve)
+        : cloneCurve(CURVE_PRESETS[activationCurvePreset] ?? CURVE_PRESETS.ease_in_out);
+    const activationMode: HeroSpiritActivationMode = activation.mode === "flight"
+        || activation.mode === "flight_speed"
+        ? activation.mode
+        : hasActivationBlock ? defaults.activation.mode : "flight";
+    const activationSpeedSource: HeroSpiritActivationSpeedSource = activation.speed_source === "self"
+        || activation.speed_source === "total"
+        || activation.speed_source === "relative_air"
+        ? activation.speed_source
+        : defaults.activation.speed_source;
+    const motionSyncMode: HeroSpiritMotionSyncMode = motionSync.mode === "stylized"
+        || motionSync.mode === "world_locked"
+        ? motionSync.mode
+        : defaults.motion_sync.mode;
     const mode: HeroSpiritMode = source.mode === "legacy" || source.mode === "surface_dissolve"
         ? source.mode
         : surfaceFlow.enabled === true ? "surface_dissolve" : "legacy";
@@ -363,11 +442,33 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
         : defaults.surface_flow.trajectory;
 
     return {
+        schema_version: HERO_SPIRIT_SCHEMA_VERSION,
         enabled: source.enabled !== false,
         // Spirit — полётный эффект. Legacy false больше не возвращает частицы
         // на стоящую птицу, но поле сохраняется для совместимости storage.
         flight_only: true,
         mode,
+        activation: {
+            mode: activationMode,
+            speed_source: activationSpeedSource,
+            speed_range: normalizeInterval(activation.speed_range, defaults.activation.speed_range, 0, 20),
+            rise_time: clampNumber(activation.rise_time, defaults.activation.rise_time, 0.01, 8),
+            fall_time: clampNumber(activation.fall_time, defaults.activation.fall_time, 0.01, 8),
+            start_delay: clampNumber(activation.start_delay, defaults.activation.start_delay, 0, 5),
+            curve_preset: activationCurvePreset,
+            curve: activationCurve,
+        },
+        motion_sync: {
+            mode: motionSyncMode,
+            external_mix: clampNumber(motionSync.external_mix, defaults.motion_sync.external_mix, 0, 1),
+            world_lock: clampNumber(motionSync.world_lock, defaults.motion_sync.world_lock, 0, 1),
+            release_inherit: clampNumber(
+                motionSync.release_inherit,
+                defaults.motion_sync.release_inherit,
+                0,
+                1,
+            ),
+        },
         emitter: {
             mode: emitterMode,
             follow: emitter.follow !== false,

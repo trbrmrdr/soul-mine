@@ -820,6 +820,10 @@ export class Hero extends BaseHero {
         return this._heroMotion.getTotalVelocity(out);
     }
 
+    getSelfMotionVelocity(out = new Vector3()) {
+        return this._heroMotion.getSelfVelocity(out);
+    }
+
     getSkyMotionLimits(out = { cruiseSpeed: 0, boostSpeed: 0 }) {
         const cruiseSpeed = Math.max(0, Number(this.confHero.motion?.cruise?.max_speed) || 0);
         const boostMultiplier = Math.max(1, Number(this.confHero.boost?.speed_mul) || 1);

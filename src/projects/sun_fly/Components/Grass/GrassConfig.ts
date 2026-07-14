@@ -61,6 +61,7 @@ export type GrassCameraTilesConfig = {
     };
     debug: {
         enabled: boolean;
+        height_offset: number;
     };
 };
 
@@ -142,6 +143,7 @@ const DEFAULT_CAMERA_TILES: GrassCameraTilesConfig = {
     },
     debug: {
         enabled: false,
+        height_offset: 0,
     },
 };
 
@@ -344,6 +346,12 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
         },
         debug: {
             enabled: cameraTilesDebugRaw.enabled === true,
+            height_offset: Math.max(-20, Math.min(
+                20,
+                Number.isFinite(Number(cameraTilesDebugRaw.height_offset))
+                    ? Number(cameraTilesDebugRaw.height_offset)
+                    : DEFAULT_CAMERA_TILES.debug.height_offset,
+            )),
         },
     } as GrassCameraTilesConfig;
     // per_chunk читается выше только как migration alias и больше не попадает

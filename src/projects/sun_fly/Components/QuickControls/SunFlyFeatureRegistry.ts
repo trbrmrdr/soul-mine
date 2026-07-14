@@ -9,9 +9,11 @@ import type { HeroCameraRuntimeMode } from "../Hero/HeroCamera";
 import type { HeroFlightControlMode } from "../Hero/HeroMotionTypes";
 import type { HeroSpirit } from "../HeroSpirit/HeroSpirit";
 import type {
+    HeroSpiritActivationMode,
     HeroSpiritBirdMaterialMode,
     HeroSpiritInterval,
     HeroSpiritMode,
+    HeroSpiritMotionSyncMode,
     HeroSpiritQuickPatch,
 } from "../HeroSpirit/HeroSpiritConfig";
 import type {
@@ -61,6 +63,12 @@ export type SunFlyFeatureSnapshot = {
     spirit: boolean;
     spiritSettings: {
         mode: HeroSpiritMode;
+        activationMode: HeroSpiritActivationMode;
+        activationSpeedRange: HeroSpiritInterval;
+        activationRiseTime: number;
+        activationFallTime: number;
+        motionSyncMode: HeroSpiritMotionSyncMode;
+        externalMix: number;
         lifetime: HeroSpiritInterval;
         particleSize: number;
         color1: string;
@@ -318,6 +326,12 @@ export class SunFlyFeatureRegistry {
             spirit: spirit?.config.enabled === true,
             spiritSettings: {
                 mode: spirit?.config.mode ?? "surface_dissolve",
+                activationMode: spirit?.config.activation.mode ?? "flight_speed",
+                activationSpeedRange: { ...(spirit?.config.activation.speed_range ?? { min: 0.18, max: 0.95 }) },
+                activationRiseTime: spirit?.config.activation.rise_time ?? 0.55,
+                activationFallTime: spirit?.config.activation.fall_time ?? 0.3,
+                motionSyncMode: spirit?.config.motion_sync.mode ?? "stylized",
+                externalMix: spirit?.config.motion_sync.external_mix ?? 1,
                 lifetime: { ...(spirit?.config.generator.lifetime ?? { min: 0.75, max: 1.6 }) },
                 particleSize: spirit?.config.rendering.particle_size ?? 0.62,
                 color1: spirit?.config.rendering.color1 ?? "#e7fbff",

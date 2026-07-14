@@ -106,6 +106,7 @@ export type MorphMeshEnvironmentConfig = {
         cover_size_m: number;
         cast_shadows: boolean;
         debug_enabled: boolean;
+        debug_height_offset: number;
     };
     sun: {
         enabled: boolean;
@@ -226,6 +227,7 @@ export function createMorphMeshEnvironmentConfig(): MorphMeshEnvironmentConfig {
             cover_size_m: 0.04,
             cast_shadows: false,
             debug_enabled: false,
+            debug_height_offset: 0,
         },
         sun: {
             enabled: false,
@@ -419,6 +421,12 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
             cover_size_m: clamp(scatter.cover_size_m, defaults.scatter.cover_size_m, 0.002, 5),
             cast_shadows: bool(scatter.cast_shadows),
             debug_enabled: bool(scatter.debug_enabled),
+            debug_height_offset: clamp(
+                scatter.debug_height_offset,
+                defaults.scatter.debug_height_offset,
+                -20,
+                20,
+            ),
         },
         sun: {
             enabled: bool(sun.enabled),

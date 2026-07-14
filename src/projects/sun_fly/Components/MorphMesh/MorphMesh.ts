@@ -1132,21 +1132,13 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         }
         const layout = this._getActiveDebugLodLayout();
         const chunkSize = this._getMainChunkSize();
-        const sectors = this.config.enable && this._surfaceMeshes.length > 0
-            ? this._surfaceMeshes
-            : Array.from({ length: layout.windowSize * layout.windowSize }, (_, index) => {
-                const x = index % layout.windowSize - layout.radius;
-                const z = Math.floor(index / layout.windowSize) - layout.radius;
-                return {
-                    position: { x: x * chunkSize, z: z * chunkSize },
-                    visible: true,
-                    userData: { morphLodBand: getMorphMeshLodBand(x, z, layout) },
-                };
-            });
         this._lodDebug.sync({
             chunkSize,
             amplitude: this.config.shaderMat.amplitude,
-            sectors,
+            nearWindow: layout.nearWindow,
+            midWindow: layout.midWindow,
+            farWindow: layout.farWindow,
+            heightOffset: this.config.lod.debug.height_offset,
         });
     }
 
@@ -2062,6 +2054,16 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
                 tooltip: "MorphMesh chunk traces; the surface may remain disabled",
                 legend: MORPH_MESH_LOD_LEGEND,
                 onChange: () => this.applySurfaceLayoutRuntimeChange(),
+                heightOffset: {
+                    id: "debug_height_offset",
+                    label: "Trace Height Offset, world (Смещение высоты)",
+                    model: lod.debug,
+                    key: "height_offset",
+                    min: -20,
+                    max: 20,
+                    step: 0.05,
+                    onChange: () => this.applySurfaceLayoutRuntimeChange(),
+                },
             },
             reset: {
                 target: surface,

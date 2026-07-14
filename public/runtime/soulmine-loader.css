@@ -8,12 +8,12 @@
     z-index: 2147483000;
     overflow: hidden;
     box-sizing: border-box;
-    background: rgba(2, 7, 15, 0.07);
+    background: rgba(2, 7, 15, 0);
     opacity: 1;
     visibility: visible;
     pointer-events: none;
-    -webkit-backdrop-filter: blur(1px) saturate(0.96);
-    backdrop-filter: blur(1px) saturate(0.96);
+    -webkit-backdrop-filter: blur(0) saturate(1);
+    backdrop-filter: blur(0) saturate(1);
     transition:
         background-color 620ms ease,
         -webkit-backdrop-filter 620ms ease,

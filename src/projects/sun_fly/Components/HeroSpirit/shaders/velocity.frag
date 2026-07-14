@@ -10,6 +10,9 @@ uniform float surfaceCount;
 uniform vec3 emitterPosition;
 uniform vec3 heroVelocity;
 uniform vec3 airVelocity;
+uniform vec3 releasedAirVelocity;
+uniform float motionWorldLocked;
+uniform float releaseInherit;
 uniform vec3 trailP0;
 uniform vec3 trailP1;
 uniform vec3 trailP2;
@@ -46,6 +49,15 @@ varying vec2 vUv;
 
 float spiritHash(float n) {
     return fract(sin(n) * 43758.5453123);
+}
+
+float spiritEmissionRank(float seed) {
+    return fract(sin(seed * 127.1 + 311.7) * 43758.5453123);
+}
+
+float spiritEmissionGate(float seed) {
+    float amount = clamp(emit, 0.0, 1.0);
+    return step(0.000001, amount) * step(spiritEmissionRank(seed), amount);
 }
 
 vec3 spiritRandomDirection(float seed) {
@@ -112,6 +124,12 @@ void main() {
         : vec3(0.0);
     vec3 legacyReleaseFlow = airVelocity * windInfluence - heroVelocity * velocityInherit;
     vec3 releaseFlow = mix(legacyReleaseFlow, airVelocity, flowEnabled);
+    float worldMotion = step(0.5, motionWorldLocked) * flowEnabled * useSurface;
+    vec3 initialWorldReleaseFlow = mix(
+        releasedAirVelocity,
+        heroVelocity,
+        clamp(releaseInherit, 0.0, 1.0)
+    );
 
     // При отделении частица сразу уходит против фактического XYZ-вектора птицы.
     // Ветер и шум могут дать боковой дрейф, но не стартовый выброс вперёд.
@@ -122,7 +140,8 @@ void main() {
     }
 
     if (positionInfo.w <= 0.0) {
-        float respawnsNow = step(0.0, positionInfo.w + delta * emissionRate) * step(0.5, emit);
+        float respawnsNow = step(0.0, positionInfo.w + delta * emissionRate)
+            * spiritEmissionGate(seed);
         if (respawnsNow > 0.5) {
             vec3 normal = normalize(mix(randomDirection, surfaceNormal, useSurface));
             vec3 detachDirection = normal;
@@ -154,6 +173,7 @@ void main() {
         float legacyAttached = (1.0 - smoothstep(0.0, max(0.0001, attachFraction), age)) * useSurface;
         float surfaceAttached = 0.0;
         float surfaceAge = 0.0;
+        float surfaceRelease = 0.0;
         if (flowEnabled > 0.5) {
             surfaceAge = clamp(age / max(0.0001, surfacePhaseFraction), 0.0, 1.0);
             float coatEnd = clamp(surfaceCoatFraction, 0.0, 0.98);
@@ -162,7 +182,7 @@ void main() {
                 0.0,
                 1.0
             );
-            float surfaceRelease = clamp(texture2D(surfaceReleaseCurve, vec2(peelAge, 0.5)).r, 0.0, 1.0);
+            surfaceRelease = clamp(texture2D(surfaceReleaseCurve, vec2(peelAge, 0.5)).r, 0.0, 1.0);
             surfaceAttached = (1.0 - surfaceRelease) * useSurface;
         }
         float attached = mix(legacyAttached, surfaceAttached, flowEnabled);
@@ -193,7 +213,14 @@ void main() {
             velocity = mix(velocity, releaseFlow, clamp(surfaceFollow * attached * 0.35, 0.0, 1.0));
         }
         float drag = 1.0 - exp(-max(0.0, airDrag) * delta);
-        velocity = mix(velocity, releaseFlow, clamp(drag * released, 0.0, 1.0));
+        float releaseHandoff = 1.0 - smoothstep(0.0, 1.0, surfaceRelease);
+        vec3 worldDragTarget = mix(
+            releasedAirVelocity,
+            initialWorldReleaseFlow,
+            releaseHandoff
+        );
+        vec3 freeDragTarget = mix(releaseFlow, worldDragTarget, worldMotion);
+        velocity = mix(velocity, freeDragTarget, clamp(drag * released, 0.0, 1.0));
 
         vec3 curl = spiritCurl(positionInfo.xyz * curlSize, time, 0.11 + age * 0.13);
         velocity += curl * curlForce * released * delta;

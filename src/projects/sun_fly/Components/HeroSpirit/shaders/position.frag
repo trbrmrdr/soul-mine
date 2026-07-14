@@ -27,11 +27,22 @@ uniform float surfaceClearance;
 uniform float surfaceJitter;
 uniform float surfaceCoatFraction;
 uniform float surfaceSlide;
+uniform vec3 worldAdvectionDelta;
+uniform float worldLock;
 
 varying vec2 vUv;
 
 float spiritGeneratorHash(float seed) {
     return fract(sin(seed) * 43758.5453123);
+}
+
+float spiritEmissionRank(float seed) {
+    return fract(sin(seed * 127.1 + 311.7) * 43758.5453123);
+}
+
+float spiritEmissionGate(float seed) {
+    float amount = clamp(emit, 0.0, 1.0);
+    return step(0.000001, amount) * step(spiritEmissionRank(seed), amount);
 }
 
 vec2 spiritSurfaceUv(float seed) {
@@ -86,12 +97,13 @@ void main() {
     float flowEnabled = step(0.5, surfaceFlowEnabled);
     vec3 target = mix(legacyTarget, surfaceTarget, flowEnabled);
     vec3 position = previous.xyz;
+    float emissionGate = spiritEmissionGate(seed);
 
     if (previous.w <= 0.0) {
-        if (emit > 0.5) {
+        if (emissionGate > 0.5) {
             life = previous.w + delta * emissionRate;
         }
-        if (life >= 0.0 && emit > 0.5) {
+        if (life >= 0.0 && emissionGate > 0.5) {
             vec3 pointSpawn = emitterPosition + defaults.xyz * 0.4 * radius;
             position = mix(pointSpawn, target, useSurface);
             life = 1.0;
@@ -115,7 +127,12 @@ void main() {
             surfaceAttached = (1.0 - surfaceRelease) * useSurface;
         }
         float attached = mix(legacyAttached, surfaceAttached, flowEnabled);
+        float released = clamp(1.0 - attached, 0.0, 1.0);
         float follow = mix(surfaceFollow, surfacePhaseFollow, flowEnabled);
+        float worldAdvection = step(0.5, worldLock)
+            * flowEnabled
+            * useSurface
+            * released;
         vec3 integrated = position + velocity * delta;
 
         if (flowEnabled > 0.5 && useSurface > 0.5) {
@@ -145,6 +162,7 @@ void main() {
         if (flowEnabled > 0.5) {
             position = mix(integrated, surfaceTarget, clamp(follow * attached, 0.0, 1.0));
         }
+        position += worldAdvectionDelta * worldAdvection;
         if (life <= 0.0) {
             // Отрицательное значение хранит оставшееся время ожидания. Даже
             // нулевая пауза занимает один кадр и не образует синхронный burst.

@@ -534,6 +534,16 @@ export default class Grass extends Group {
 				tooltip: "Grass chunk traces; production grass may remain disabled",
 				legend: GRASS_CAMERA_TILES_DEBUG_LEGEND,
 				onChange: () => this.saveConfig(),
+				heightOffset: {
+					id: "debug_height_offset",
+					label: "Trace Height Offset, world (Смещение высоты)",
+					model: tiles.debug as unknown as Record<string, any>,
+					key: "height_offset",
+					min: -20,
+					max: 20,
+					step: 0.05,
+					onChange: () => this.saveConfig(),
+				},
 			},
 			reset: {
 				target: tree as unknown as Record<string, any>,
@@ -1400,28 +1410,11 @@ export default class Grass extends Group {
 	update(renderer: WebGLRenderer, delta: number, elapsed: number, morphMesh: MorphMesh, heroInteraction: GrassInteractionState | null, camera: Camera | null = null) {
 		this._normalizeConfig();
 		const enabled = this._isEnabled();
-		const traceEnabled = this.config.tree.camera_tiles.debug.enabled === true && !enabled;
+		const traceEnabled = this.config.tree.camera_tiles.debug.enabled === true;
 		this.position.copy(morphMesh.position);
 		if (this._grassMesh) {
 			this._grassMesh.visible = enabled;
 		}
-		if (!enabled) {
-			this.releaseHeavyResources();
-			this._chunkTrace.update(
-				traceEnabled,
-				morphMesh.worldField.chunkConfig.chunkSize,
-				[
-					{ id: "near", outerWindow: this.config.tree.ch_size_c, color: GRASS_CAMERA_TILES_DEBUG_COLORS.near },
-					{ id: "mid", outerWindow: this.config.tree.camera_tiles.mid_ch_size, color: GRASS_CAMERA_TILES_DEBUG_COLORS.mid },
-					{ id: "far", outerWindow: this.config.tree.ch_size, color: GRASS_CAMERA_TILES_DEBUG_COLORS.far },
-				],
-				Math.abs(morphMesh.worldField.amplitude) + 0.08,
-			);
-			this.visible = traceEnabled;
-			return;
-		}
-		this._chunkTrace.update(false, 1, []);
-		this.visible = true;
 
 		let nextSpawnWidth: number;
 		let nextCenterSpawnWidth: number;
@@ -1440,6 +1433,26 @@ export default class Grass extends Group {
 				zoneBudget,
 			};
 		}
+
+		this._chunkTrace.update(
+			traceEnabled,
+			zoneBudget.chunkWorld,
+			[
+				{ id: "near", outerWindow: zoneBudget.nearTiles, color: GRASS_CAMERA_TILES_DEBUG_COLORS.near },
+				{ id: "mid", outerWindow: zoneBudget.midTiles, color: GRASS_CAMERA_TILES_DEBUG_COLORS.mid },
+				{ id: "far", outerWindow: zoneBudget.windowTiles, color: GRASS_CAMERA_TILES_DEBUG_COLORS.far },
+			],
+			Math.abs(morphMesh.worldField.amplitude)
+				+ 0.08
+				+ this.config.tree.camera_tiles.debug.height_offset,
+		);
+		if (!enabled) {
+			this.releaseHeavyResources();
+			this._chunkTrace.visible = traceEnabled;
+			this.visible = traceEnabled;
+			return;
+		}
+		this.visible = true;
 		// N/M/F использует один и тот же tile-layout с оптимизацией камеры и без
 		// неё. Legacy-мегабуфер остаётся только для Center/Outer без Camera Tiles.
 		const tileRendererActive = zoneBudget.experimental || zoneBudget.cameraTiles;
@@ -1708,7 +1721,9 @@ export default class Grass extends Group {
 				fieldCenterX: this._meshFieldCenter.x,
 				fieldCenterZ: this._meshFieldCenter.y,
 				frustumCullingEnabled: zoneBudget.cameraTiles,
-				debugEnabled: this.config.tree.camera_tiles.debug.enabled,
+				// Planned zones are drawn once by ChunkLayerTraceView. The old
+				// camera-visible filled tiles would duplicate and obscure that grid.
+				debugEnabled: false,
 				nearInstances: zoneBudget.nearInstances,
 				midInstances: zoneBudget.midInstances,
 				farInstances: zoneBudget.farInstances,

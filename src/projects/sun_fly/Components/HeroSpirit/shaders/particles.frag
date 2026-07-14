@@ -37,7 +37,8 @@ void main() {
 
     float fadeIn = smoothstep(0.0, 0.08, 1.0 - vLife);
     float fadeOut = smoothstep(0.0, 0.14, vLife);
-    float particleAlpha = opacity * fadeIn * fadeOut;
+    float lifecycleFade = fadeIn * fadeOut;
+    float particleAlpha = opacity * lifecycleFade;
 #ifdef POINT_PARTICLE
     particleAlpha *= 1.0 - smoothstep(0.32, 0.5, pointRadius);
 #endif
@@ -45,7 +46,9 @@ void main() {
     float surfaceActive = step(0.5, surfaceFlowEnabled) * step(0.5, surfaceCount);
     float depthHashEnabled = step(0.5, cloudInteractionMode)
         * (1.0 - step(1.5, cloudInteractionMode));
-    float surfaceCoverage = clamp(surfaceShellOpacity, 0.0, 1.0) * vSurfacePhase;
+    float surfaceCoverage = clamp(surfaceShellOpacity, 0.0, 1.0)
+        * vSurfacePhase
+        * lifecycleFade;
     float trailCoverage = clamp(cloudHashCoverage, 0.0, 1.0)
         * (1.0 - vSurfacePhase)
         * step(clamp(cloudHashAlphaCutoff, 0.0, 1.0), particleAlpha);
@@ -80,7 +83,7 @@ void main() {
         // The legacy surface shell remains an opaque stochastic owner. Depth
         // Hash uses normal alpha blending, so moving a pixel from main to the
         // depth-writing shell does not brighten the particle.
-        float shellAlpha = mix(1.0, particleAlpha, depthHashEnabled);
+        float shellAlpha = mix(lifecycleFade, particleAlpha, depthHashEnabled);
         gl_FragColor = vec4(outgoingLight * emissiveIntensity, shellAlpha);
         return;
     }

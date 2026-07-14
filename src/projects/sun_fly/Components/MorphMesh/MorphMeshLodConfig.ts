@@ -21,6 +21,7 @@ export type MorphMeshLodConfig = {
     far_resolution: number;
     debug: {
         enabled: boolean;
+        height_offset: number;
     };
 };
 
@@ -96,6 +97,7 @@ export function createMorphMeshLodConfig(surface: MorphMeshSurfaceConfigLike): M
         far_resolution: farResolution,
         debug: {
             enabled: false,
+            height_offset: 0,
         },
     };
 }
@@ -138,6 +140,12 @@ export function normalizeMorphMeshLodConfig(
         far_resolution: farResolution,
         debug: {
             enabled: rawDebug.enabled === true,
+            height_offset: Math.max(-20, Math.min(
+                20,
+                Number.isFinite(Number(rawDebug.height_offset))
+                    ? Number(rawDebug.height_offset)
+                    : defaults.debug.height_offset,
+            )),
         },
     };
 }

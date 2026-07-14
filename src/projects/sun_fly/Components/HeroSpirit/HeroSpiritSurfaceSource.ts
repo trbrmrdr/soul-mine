@@ -135,9 +135,10 @@ export class HeroSpiritSurfaceSource {
         config: HeroSpiritConfig,
         materialActive = true,
         sampleSurface = true,
+        materialActivation = 1,
     ) {
         hero.getSpiritSurfaceMeshes(this._meshes);
-        this.syncBirdMaterial(this._meshes, config, materialActive);
+        this.syncBirdMaterial(this._meshes, config, materialActive, materialActivation);
         if (!sampleSurface) {
             this._emissionMeshes.length = 0;
             if (this.count > 0 || this._signature) this._clearSurfaceData();
@@ -273,8 +274,12 @@ export class HeroSpiritSurfaceSource {
         return true;
     }
 
-    syncBirdMaterial(meshes: Mesh[], config: HeroSpiritConfig, active: boolean) {
-        const enabled = active && config.enabled && config.bird_material.mode === "spirit_dither";
+    syncBirdMaterial(meshes: Mesh[], config: HeroSpiritConfig, active: boolean, activation = 1) {
+        const activationK = Math.max(0, Math.min(1, Number(activation) || 0));
+        const enabled = active
+            && activationK > 0.0001
+            && config.enabled
+            && config.bird_material.mode === "spirit_dither";
         if (!enabled) {
             this.restoreBirdMaterials();
             return;
@@ -299,13 +304,13 @@ export class HeroSpiritSurfaceSource {
             if (!record) {
                 const original = mesh.material;
                 const spirit = Array.isArray(original)
-                    ? original.map((material) => this._cloneSpiritMaterial(material, config))
-                    : this._cloneSpiritMaterial(original, config);
+                    ? original.map((material) => this._cloneSpiritMaterial(material, config, activationK))
+                    : this._cloneSpiritMaterial(original, config, activationK);
                 record = { original, spirit };
                 this._materialRecords.set(mesh, record);
                 mesh.material = spirit;
             }
-            this._updateSpiritMaterial(record.spirit, config);
+            this._updateSpiritMaterial(record.spirit, config, activationK);
         });
     }
 
@@ -895,7 +900,7 @@ export class HeroSpiritSurfaceSource {
         return texture;
     }
 
-    private _cloneSpiritMaterial(source: Material, config: HeroSpiritConfig) {
+    private _cloneSpiritMaterial(source: Material, config: HeroSpiritConfig, activation: number) {
         const material = source.clone();
         const baseCompile = source.onBeforeCompile;
         const baseKey = source.customProgramCacheKey;
@@ -910,6 +915,7 @@ export class HeroSpiritSurfaceSource {
             shader.uniforms.heroSpiritTintMix = { value: config.bird_material.tint_mix };
             shader.uniforms.heroSpiritGlow = { value: config.bird_material.glow };
             shader.uniforms.heroSpiritDitherScale = { value: config.bird_material.dither_scale };
+            shader.uniforms.heroSpiritActivation = { value: activation };
             shader.vertexShader = shader.vertexShader
                 .replace("#include <common>", "#include <common>\nvarying vec3 vHeroSpiritPosition;")
                 .replace("#include <project_vertex>", "#include <project_vertex>\nvHeroSpiritPosition = transformed;");
@@ -920,6 +926,7 @@ uniform vec3 heroSpiritTint;
 uniform float heroSpiritTintMix;
 uniform float heroSpiritGlow;
 uniform float heroSpiritDitherScale;
+uniform float heroSpiritActivation;
 varying vec3 vHeroSpiritPosition;
 float heroSpiritHash(vec3 p) {
     p = fract(p * 0.1031);
@@ -928,18 +935,19 @@ float heroSpiritHash(vec3 p) {
 }`)
                 .replace("#include <opaque_fragment>", `#include <opaque_fragment>
 float heroSpiritNoise = heroSpiritHash(floor(vHeroSpiritPosition * heroSpiritDitherScale));
-if (heroSpiritNoise > heroSpiritOpacity) discard;
-gl_FragColor.rgb = mix(gl_FragColor.rgb, heroSpiritTint, heroSpiritTintMix);
-gl_FragColor.rgb += heroSpiritTint * heroSpiritGlow;`);
+float heroSpiritEffectiveOpacity = mix(1.0, heroSpiritOpacity, heroSpiritActivation);
+if (heroSpiritNoise > heroSpiritEffectiveOpacity) discard;
+gl_FragColor.rgb = mix(gl_FragColor.rgb, heroSpiritTint, heroSpiritTintMix * heroSpiritActivation);
+gl_FragColor.rgb += heroSpiritTint * heroSpiritGlow * heroSpiritActivation;`);
             material.userData.heroSpiritShader = shader;
         };
-        material.customProgramCacheKey = () => `${baseKey?.call(source) ?? source.type}|hero-spirit-dither-v1`;
+        material.customProgramCacheKey = () => `${baseKey?.call(source) ?? source.type}|hero-spirit-dither-v2`;
         material.userData = { ...(material.userData || {}), heroSpiritOwned: true };
         material.needsUpdate = true;
         return material;
     }
 
-    private _updateSpiritMaterial(value: MaterialValue, config: HeroSpiritConfig) {
+    private _updateSpiritMaterial(value: MaterialValue, config: HeroSpiritConfig, activation: number) {
         (Array.isArray(value) ? value : [value]).forEach((material) => {
             const shader = material.userData.heroSpiritShader as CompiledShader | undefined;
             if (!shader) return;
@@ -948,6 +956,7 @@ gl_FragColor.rgb += heroSpiritTint * heroSpiritGlow;`);
             shader.uniforms.heroSpiritTintMix.value = config.bird_material.tint_mix;
             shader.uniforms.heroSpiritGlow.value = config.bird_material.glow;
             shader.uniforms.heroSpiritDitherScale.value = config.bird_material.dither_scale;
+            shader.uniforms.heroSpiritActivation.value = activation;
         });
     }
 }

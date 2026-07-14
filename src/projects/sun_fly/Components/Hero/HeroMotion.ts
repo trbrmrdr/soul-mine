@@ -634,6 +634,12 @@ export class HeroMotion {
         return out.copy(this._totalVelocity);
     }
 
+    getSelfVelocity(out: Vector3 = new Vector3()) {
+        out.copy(this._appliedMoveVelocity);
+        out.y = this._totalVelocity.y;
+        return out;
+    }
+
     getCameraMotionState() {
         return this._cameraMotionState;
     }

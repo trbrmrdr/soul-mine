@@ -1,8 +1,10 @@
 import type { HeroCameraRuntimeMode } from "../Hero/HeroCamera";
 import type { HeroFlightControlMode } from "../Hero/HeroMotionTypes";
 import type {
+    HeroSpiritActivationMode,
     HeroSpiritBirdMaterialMode,
     HeroSpiritMode,
+    HeroSpiritMotionSyncMode,
 } from "../HeroSpirit/HeroSpiritConfig";
 import { HERO_SPIRIT_GUI } from "../HeroSpirit/HeroSpiritGuiMeta";
 import type {
@@ -277,6 +279,76 @@ export class SunFlyQuickControls {
                 (value) => this._registry.setSpiritConfig({ mode: value }),
                 SUNFLY_QUICK_CONTROL_TARGETS.spiritMode,
             );
+
+            this._addSectionLabel("Activation (Активация)");
+            this._addSegments<HeroSpiritActivationMode>(
+                HERO_SPIRIT_GUI.activation.mode.label,
+                spirit.activationMode,
+                [["flight", "Flight"], ["flight_speed", "Speed"]],
+                (value) => this._registry.setSpiritConfig({ activation_mode: value }),
+                SUNFLY_QUICK_CONTROL_TARGETS.spiritActivationMode,
+            );
+            if (spirit.activationMode === "flight_speed") {
+                const activationSpeed = HERO_SPIRIT_GUI.activation.speedRange;
+                this._addInterval(
+                    activationSpeed.label,
+                    spirit.activationSpeedRange,
+                    activationSpeed.min,
+                    activationSpeed.max,
+                    activationSpeed.step,
+                    (value) => this._registry.setSpiritConfig({ activation_speed_range: value }),
+                    (value) => this._registry.setSpiritConfig({ activation_speed_range: value }, false),
+                    (value) => value.toFixed(2),
+                    SUNFLY_QUICK_CONTROL_TARGETS.spiritActivationSpeedRange,
+                );
+                const activationRise = HERO_SPIRIT_GUI.activation.riseTime;
+                this._addRange(
+                    activationRise.label,
+                    spirit.activationRiseTime,
+                    activationRise.min,
+                    activationRise.max,
+                    activationRise.step,
+                    (value) => this._registry.setSpiritConfig({ activation_rise_time: value }),
+                    (value) => this._registry.setSpiritConfig({ activation_rise_time: value }, false),
+                    (value) => `${value.toFixed(2)} s`,
+                    SUNFLY_QUICK_CONTROL_TARGETS.spiritActivationRiseTime,
+                );
+                const activationFall = HERO_SPIRIT_GUI.activation.fallTime;
+                this._addRange(
+                    activationFall.label,
+                    spirit.activationFallTime,
+                    activationFall.min,
+                    activationFall.max,
+                    activationFall.step,
+                    (value) => this._registry.setSpiritConfig({ activation_fall_time: value }),
+                    (value) => this._registry.setSpiritConfig({ activation_fall_time: value }, false),
+                    (value) => `${value.toFixed(2)} s`,
+                    SUNFLY_QUICK_CONTROL_TARGETS.spiritActivationFallTime,
+                );
+            }
+
+            this._addSectionLabel("Motion (Движение)");
+            this._addSegments<HeroSpiritMotionSyncMode>(
+                HERO_SPIRIT_GUI.motionSync.mode.label,
+                spirit.motionSyncMode,
+                [["stylized", "Stylized"], ["world_locked", "World"]],
+                (value) => this._registry.setSpiritConfig({ motion_sync_mode: value }),
+                SUNFLY_QUICK_CONTROL_TARGETS.spiritMotionSyncMode,
+            );
+            const externalMix = HERO_SPIRIT_GUI.motionSync.externalMix;
+            this._addRange(
+                externalMix.label,
+                spirit.externalMix,
+                externalMix.min,
+                externalMix.max,
+                externalMix.step,
+                (value) => this._registry.setSpiritConfig({ motion_external_mix: value }),
+                (value) => this._registry.setSpiritConfig({ motion_external_mix: value }, false),
+                (value) => `${Math.round(value * 100)}%`,
+                SUNFLY_QUICK_CONTROL_TARGETS.spiritExternalMix,
+            );
+
+            this._addSectionLabel("Lifetime (Время жизни)");
             const lifetime = HERO_SPIRIT_GUI.generator.lifetime;
             this._addInterval(
                 lifetime.label,

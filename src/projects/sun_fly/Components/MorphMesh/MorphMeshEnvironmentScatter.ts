@@ -1,5 +1,9 @@
 import * as THREE from "three";
 
+import {
+    ChunkLayerTraceView,
+    type ChunkLayerTraceCell,
+} from "../WorldField/ChunkLayerTraceView";
 import type { WorldField } from "../WorldField/WorldField";
 import type { WorldFieldChunk } from "../WorldField/WorldFieldChunk";
 import { keepSpawnByDensity, smoothstep01 } from "../WorldGeneration/SeamlessSpawnContract";
@@ -109,10 +113,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     private readonly _yaw = new THREE.Quaternion();
     private readonly _matrix = new THREE.Matrix4();
     private readonly _debugRoot = new THREE.Group();
-    private readonly _debugLines = new THREE.LineSegments(
-        new THREE.BufferGeometry(),
-        new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false }),
-    );
+    private readonly _chunkTrace = new ChunkLayerTraceView("MorphScatterChunkLayoutTrace");
     private readonly _debugPoints = new THREE.Points(
         new THREE.BufferGeometry(),
         new THREE.PointsMaterial({ vertexColors: true, size: 4, sizeAttenuation: false, depthTest: false, depthWrite: false }),
@@ -127,9 +128,8 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         super();
         this.name = "MorphMeshEnvironmentScatterPool";
         this._debugRoot.name = "MorphScatterChunkLodDebug";
-        this._debugLines.name = "MorphScatterChunkBands";
         this._debugPoints.name = "MorphScatterChunkCenters";
-        this._debugRoot.add(this._debugLines, this._debugPoints);
+        this._debugRoot.add(this._chunkTrace, this._debugPoints);
         this.add(this._debugRoot);
         this.visible = false;
     }
@@ -143,23 +143,14 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             : worldField.isGroundHeightMaskEnabled() ? "Ready" : "Morph Height Alpha off";
         this.visible = enabled || traceEnabled;
         this._debugRoot.visible = traceEnabled;
+        if (!traceEnabled) this._chunkTrace.hide();
         this.position.copy(worldField.getFieldShiftWorld(1, this._fieldShift));
         if (!enabled) {
             this._clearRecords();
             this._disposeAssets();
             if (traceEnabled) {
                 const desired = this._collectDesiredChunks(worldField, environment);
-                this._traceChunks = Array.from(desired.entries()).map(([key, { chunk, band }]) => ({
-                    key,
-                    chunkX: chunk.chunkX,
-                    chunkZ: chunk.chunkZ,
-                    centerX: chunk.centerX,
-                    centerZ: chunk.centerZ,
-                    size: chunk.size,
-                    band,
-                    fade: band === "preload" ? 0 : 1,
-                    instances: 0,
-                }));
+                this._syncTraceChunks(desired);
                 this._syncTraceDebugGeometry(worldField, environment);
             } else {
                 this._traceChunks = [];
@@ -169,7 +160,6 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
             return;
         }
 
-        this._traceChunks = [];
         const assetKey = `${environment.biome}|${environment.material.theme}`;
         if (assetKey !== this._assetKey) {
             this._clearRecords();
@@ -188,6 +178,8 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
         }
 
         const desired = this._collectDesiredChunks(worldField, environment);
+        this._syncTraceChunks(desired);
+        this._syncPlannedChunkTrace(worldField, environment);
         const desiredKey = Array.from(desired.entries())
             .map(([id, entry]) => `${id}:${entry.band}`)
             .sort()
@@ -231,8 +223,7 @@ export class MorphMeshEnvironmentScatter extends THREE.Group {
     dispose() {
         this._clearRecords();
         this._disposeAssets();
-        this._debugLines.geometry.dispose();
-        (this._debugLines.material as THREE.Material).dispose();
+        this._chunkTrace.dispose();
         this._debugPoints.geometry.dispose();
         (this._debugPoints.material as THREE.Material).dispose();
     }

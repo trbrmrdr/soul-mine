@@ -39,6 +39,50 @@ export const HERO_SPIRIT_GUI = {
             options: { "Legacy Trail": "legacy", "Surface Dissolve": "surface_dissolve" },
         },
     },
+    activation: {
+        title: "Activation",
+        mode: {
+            label: "Activation mode (Режим активации)",
+            options: { "Flight (Полёт)": "flight", "Flight + Speed (Полёт + скорость)": "flight_speed" },
+        },
+        speedSource: {
+            label: "Speed source (Источник скорости)",
+            options: {
+                "Self XYZ (Собственная XYZ)": "self",
+                "Total XYZ (Итоговая XYZ)": "total",
+                "Relative air (Относительно воздуха)": "relative_air",
+            },
+        },
+        speedRange: {
+            label: "Activation speed (Скорость активации)",
+            min: 0,
+            max: 20,
+            step: 0.01,
+        } as IntervalControlMeta,
+        riseTime: { label: "Rise time (Нарастание)", min: 0.01, max: 8, step: 0.01 } as NumberControlMeta,
+        fallTime: { label: "Fall time (Спад)", min: 0.01, max: 8, step: 0.01 } as NumberControlMeta,
+        startDelay: { label: "Start delay (Задержка старта)", min: 0, max: 5, step: 0.01 } as NumberControlMeta,
+        curvePreset: "Activation curve (Кривая активации)",
+        curve: "Activation ramp (Редактор активации)",
+    },
+    motionSync: {
+        title: "Motion Sync",
+        mode: {
+            label: "Trail space (Пространство шлейфа)",
+            options: {
+                "Stylized (Художественный)": "stylized",
+                "World locked (Привязан к миру)": "world_locked",
+            },
+        },
+        externalMix: { label: "External mix (Внешние факторы)", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
+        worldLock: { label: "World lock (Привязка к миру)", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
+        releaseInherit: {
+            label: "Release inherit (Наследование при отрыве)",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        } as NumberControlMeta,
+    },
     emitter: { title: "Источник поверхности" },
     generator: {
         title: "Генератор",
@@ -137,6 +181,44 @@ export const HERO_SPIRIT_CLOUD_INTERACTION_MONITORS: MonitorListItem[] = [
     },
 ];
 
+export const HERO_SPIRIT_ACTIVATION_MONITORS: MonitorListItem[] = [
+    { key: "activation_state", label: "State (Состояние)" },
+    {
+        key: "activation_speed",
+        label: "Speed (Скорость)",
+        format: (value: number) => Number(value || 0).toFixed(3),
+    },
+    {
+        key: "activation_speed_k",
+        label: "Speed factor (Коэффициент скорости)",
+        format: (value: number) => Number(value || 0).toFixed(3),
+    },
+    {
+        key: "activation_k",
+        label: "Emission (Генерация)",
+        format: (value: number) => Number(value || 0).toFixed(3),
+    },
+];
+
+export const HERO_SPIRIT_MOTION_SYNC_MONITORS: MonitorListItem[] = [
+    { key: "motion_space", label: "Space (Пространство)" },
+    {
+        key: "external_speed",
+        label: "External speed (Скорость среды)",
+        format: (value: number) => Number(value || 0).toFixed(3),
+    },
+    {
+        key: "world_shift",
+        label: "World shift (Сдвиг мира)",
+        format: (value: number) => Number(value || 0).toFixed(4),
+    },
+    {
+        key: "release_speed",
+        label: "Release speed (Скорость отрыва)",
+        format: (value: number) => Number(value || 0).toFixed(3),
+    },
+];
+
 export const HERO_SPIRIT_EMITTER_LEGEND: readonly DebugLegendItem[] = [{
     id: "spirit-emitter",
     label: "Emitter",
@@ -181,6 +263,111 @@ export const HERO_SPIRIT_ROOT_INFO: ConfigDescriptionItem[] = [
         "Legacy — прежний эффект и сохранённые настройки старого отделения.",
         "Surface Dissolve — покрытие птицы, движение вдоль перьев, цвет поверхности и мягкое освобождение.",
     ]),
+];
+
+export const HERO_SPIRIT_ACTIVATION_INFO: ConfigDescriptionItem[] = [
+    group(
+        "Activation",
+        "Управляет только разрешением новых рождений: сохраняет прежний бинарный flight-gate либо opt-in огибающую скорости и MotionCurve; уже выпущенные частицы продолжают жить и затухать.",
+        [
+            "Flight сохраняет точный прежний бинарный полётный gate без задержки, response и MotionCurve; это безопасный режим совместимости старого JSON.",
+            "Flight + Speed умножает flight-gate на нормализованный диапазон скорости и постепенно останавливает новые рождения при замедлении.",
+            "В Flight + Speed огибающая не масштабирует simulation delta, поэтому физика и возраст существующего шлейфа не замирают при снижении генерации.",
+        ],
+    ),
+    field(
+        "mode",
+        "Режим активации",
+        "Выбирает flight-only запуск либо flight-gate, дополнительно умноженный на коэффициент speed_range; оба режима можно переключать без удаления сохранённых порогов.",
+        [
+            "Flight — прежнее мгновенное переключение генерации по взлёту и полёту; остальные поля Activation не применяются.",
+            "Flight + Speed — opt-in огибающая генерации плавно проходит от 0 до 1 между start и full.",
+        ],
+    ),
+    field(
+        "speed_source",
+        "Источник скорости",
+        "Определяет величину XYZ, которую режим Flight + Speed сравнивает со speed_range; выбор не меняет физику движения Hero.",
+        [
+            "Self XYZ — собственная скорость птицы без переноса WorldField и без внешнего ветра; рекомендуемый источник для взлёта.",
+            "Total XYZ — итоговое движение вместе с carrier/environment, аналогично источнику Sky Speed → Warp.",
+            "Relative air — модуль движения птицы относительно внешнего воздушного потока; сильный встречный ветер тоже может увеличить генерацию.",
+        ],
+    ),
+    field(
+        "speed_range",
+        "Скорость активации",
+        "Interval start..full для speed_k = clamp((speed - start) / (full - start), 0, 1): ниже start новые частицы не рождаются, выше full доступен полный поток.",
+    ),
+    field(
+        "rise_time",
+        "Время нарастания",
+        "В режиме Flight + Speed задаёт время реакции activation envelope при увеличении цели; не является парой min/max с fall_time и настраивается независимо.",
+    ),
+    field(
+        "fall_time",
+        "Время спада",
+        "В режиме Flight + Speed задаёт время уменьшения числа новых рождений после замедления; существующие частицы не удаляются и завершают свой lifetime.",
+    ),
+    field(
+        "start_delay",
+        "Задержка старта",
+        "Только в Flight + Speed задаёт минимальную паузу после нового flight-gate до первого разрешённого рождения; гарантирует пустой первый кадр взлёта и не заменяет индивидуальный spawn_delay.",
+    ),
+    field(
+        "curve_preset",
+        "Кривая активации",
+        "В Flight + Speed выбирает preset общей MotionCurve, преобразующей сглаженный activation envelope 0..1 в итоговую силу генерации.",
+    ),
+    field(
+        "curve",
+        "Редактор активации",
+        "Редактируемая для Flight + Speed cubic-bezier функция activation envelope → emission; применяется один раз после rise/fall response и не создаёт двойной ease-in.",
+    ),
+    group(
+        "Runtime",
+        "Live monitors показывают выбранную скорость, speed factor, фазу активации и фактическую силу рождения после задержки, response и MotionCurve.",
+    ),
+];
+
+export const HERO_SPIRIT_MOTION_SYNC_INFO: ConfigDescriptionItem[] = [
+    group(
+        "Motion Sync",
+        "Разделяет художественную направляющую, перенос свободных частиц вместе с WorldField и влияние внешней среды, чтобы каждый источник движения можно было безопасно смешивать или отключать.",
+        [
+            "Stylized сохраняет текущую Bezier-задержку и художественно собранный шлейф.",
+            "World locked оставляет уже отделившиеся частицы в логическом мире и компенсирует движение WorldField без нового render pass или второго particle pool.",
+            "Настройки не меняют Coat/Peel: до отрыва частица продолжает следовать анимированной поверхности птицы.",
+        ],
+    ),
+    field(
+        "mode",
+        "Пространство шлейфа",
+        "Переключает текущий Stylized-перенос и World locked-перенос уже отделившейся частицы; сохранённые значения обоих путей не удаляются.",
+        [
+            "Stylized — текущая направляющая и визуально сглаженное отставание.",
+            "World locked — точная компенсация сдвига мира после Peel с дальнейшим свободным drift.",
+        ],
+    ),
+    field(
+        "external_mix",
+        "Внешние факторы",
+        "Процент влияния внешнего ветра MorphMesh и будущих environmental-факторов на Spirit: 0 полностью исключает их, 1 применяет их в полном объёме. WorldField/world-scroll сюда намеренно не входит и регулируется отдельно через world_lock.",
+    ),
+    field(
+        "world_lock",
+        "Привязка к миру",
+        "Смешивает точную компенсацию frame-delta WorldField для свободного Trail: 0 оставляет stylized transport, 1 удерживает отделившуюся частицу в логическом мире; это не множитель ветра.",
+    ),
+    field(
+        "release_inherit",
+        "Наследование при отрыве",
+        "Доля собственной скорости птицы, которую частица получает один раз при переходе Peel → Trail; отделена от постоянного внешнего ветра и от world-lock transport.",
+    ),
+    group(
+        "Runtime",
+        "Live monitors показывают активное пространство, модуль внешнего потока, сдвиг мира за кадр и итоговую скорость отделения без включения дополнительного debug-render.",
+    ),
 ];
 
 export const HERO_SPIRIT_EMITTER_INFO: ConfigDescriptionItem[] = [

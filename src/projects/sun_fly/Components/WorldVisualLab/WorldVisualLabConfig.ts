@@ -131,6 +131,7 @@ export type WorldVisualLabConfig = {
         density_coverage: number;
         density_softness: number;
         lod_debug: boolean;
+        lod_debug_height_offset: number;
         density_debug: boolean;
         ch_size: number;
         fade_ch_size: number;
@@ -268,6 +269,7 @@ export function createWorldVisualLabConfig(): WorldVisualLabConfig {
             density_coverage: 0.58,
             density_softness: 0.18,
             lod_debug: false,
+            lod_debug_height_offset: 0,
             density_debug: false,
             ch_size: 3,
             fade_ch_size: 2,
@@ -446,6 +448,12 @@ export function normalizeWorldVisualLabConfig(input: Partial<WorldVisualLabConfi
             density_coverage: clampNumber(trees.density_coverage, defaults.trees.density_coverage, 0, 1),
             density_softness: clampNumber(trees.density_softness, defaults.trees.density_softness, 0.001, 0.5),
             lod_debug: trees.lod_debug === true,
+            lod_debug_height_offset: clampNumber(
+                trees.lod_debug_height_offset,
+                defaults.trees.lod_debug_height_offset,
+                -20,
+                20,
+            ),
             density_debug: trees.density_debug === true,
             ch_size: normalizeChSize(trees.ch_size, defaults.trees.ch_size),
             fade_ch_size: clampFadeChSize(trees.fade_ch_size, defaults.trees.fade_ch_size),

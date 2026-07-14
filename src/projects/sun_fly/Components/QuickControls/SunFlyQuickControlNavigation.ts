@@ -99,6 +99,7 @@ export const SUNFLY_QUICK_CONTROL_TARGETS = {
     spiritColor1: "sunfly.spirit.color1",
     spiritColor2: "sunfly.spirit.color2",
     spiritMode: "sunfly.spirit.mode",
+    spiritActivationMode: "sunfly.spirit.activation.mode",
     spiritActivationSpeedRange: "sunfly.spirit.activation.speed_range",
     spiritActivationRiseTime: "sunfly.spirit.activation.rise_time",
     spiritActivationFallTime: "sunfly.spirit.activation.fall_time",

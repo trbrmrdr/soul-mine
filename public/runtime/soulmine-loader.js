@@ -60,7 +60,7 @@
     }
 
     function getActiveCount() {
-        return state.activeRequests.size + state.manualTasks.size;
+        return state.activeRequests.size + state.manualTasks.size + (state.pageLoaded ? 0 : 1);
     }
 
     function cleanResourceName(value) {
@@ -132,7 +132,7 @@
     }
 
     function scheduleCompactMode() {
-        if (state.initialReady || !state.pageLoaded || state.compactTimer) return;
+        if (state.initialReady || state.compactTimer) return;
         state.compactTimer = global.setTimeout(enterCompactMode, 160);
         if (typeof global.requestAnimationFrame === "function") {
             global.requestAnimationFrame(function afterPageFrame() {
@@ -506,7 +506,7 @@
     setProgress(state.progress);
 
     var gentleProgressTimer = global.setInterval(function gentlyAdvanceProgress() {
-        if (state.initialReady) {
+        if (state.initialReady && state.pageLoaded) {
             global.clearInterval(gentleProgressTimer);
             return;
         }
@@ -515,7 +515,7 @@
 
     global.addEventListener("load", function pageLoadCompleted() {
         state.pageLoaded = true;
-        scheduleCompactMode();
+        updateUi();
     }, { once: true });
 
     global.addEventListener("error", function showScriptLoadError(event) {
@@ -525,5 +525,5 @@
         }
     }, true);
 
-    if (state.pageLoaded) scheduleCompactMode();
+    scheduleCompactMode();
 })(window);
