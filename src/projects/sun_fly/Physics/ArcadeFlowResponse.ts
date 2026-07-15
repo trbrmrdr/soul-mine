@@ -41,6 +41,25 @@ export type ArcadeFlowResponseConfig = {
     };
 };
 
+export type ArcadeSurfaceSupportInput = {
+    previousGrounded: boolean;
+    supportLocked: boolean;
+    field: FieldSample;
+    surface: ArcadeFlowResponseConfig["surface"];
+    verticalVelocity: number;
+    surfaceVerticalSpeed: number;
+    delta: number;
+};
+
+export type ArcadeRideCorrectionInput = {
+    ridePhi: number;
+    correctionDepth: number;
+    boundaryK: number;
+    passThroughK: number;
+    softDepth: number;
+    fieldH: number;
+};
+
 export type ArcadeFlowResponseDebugState = {
     active: boolean;
     layer_active: boolean;
@@ -101,6 +120,10 @@ function clamp01(v: number) {
     return Math.min(1, Math.max(0, v));
 }
 
+function finiteNonNegative(value: number, fallback = 0) {
+    return Number.isFinite(value) ? Math.max(0, value) : fallback;
+}
+
 function clamp(value: number, min: number, max: number) {
     return Math.min(max, Math.max(min, value));
 }
@@ -127,6 +150,65 @@ export function computeArcadeSurfaceVerticalSpeed(normal: Vector3, motionVelocit
         motionVelocity.x * normalX
         + motionVelocity.z * normalZ
     ) / normalY;
+}
+
+/**
+ * Classifies the current one-sided surface support before body integration.
+ * The field may stop penetration or carry a supported body, but it may not
+ * pull that body down once its free trajectory separates from the boundary.
+ */
+export function resolveArcadeSurfaceSupport(input: ArcadeSurfaceSupportInput) {
+    if (input.supportLocked) return false;
+
+    const passThroughK = clamp01(finiteNonNegative(input.surface.pass_through_k));
+    const boundaryK = clamp01(finiteNonNegative(input.surface.boundary_k)) * (1 - passThroughK);
+    if (boundaryK <= 0.000001) return false;
+
+    const fieldH = Math.max(0.0001, finiteNonNegative(input.field.field_h, 0.0001));
+    const nearH = Math.max(0.0001, finiteNonNegative(input.field.near_h, fieldH));
+    const dynamicSoftDepth = finiteNonNegative(input.surface.soft_depth) + passThroughK * fieldH;
+    const groundedRestBand = Math.max(0.002, Math.min(nearH * 0.04, 0.016));
+    const phi = Number.isFinite(input.field.phi) ? input.field.phi : Number.POSITIVE_INFINITY;
+    const verticalVelocity = Number.isFinite(input.verticalVelocity) ? input.verticalVelocity : 0;
+    const surfaceVerticalSpeed = Number.isFinite(input.surfaceVerticalSpeed)
+        ? input.surfaceVerticalSpeed
+        : 0;
+    const delta = finiteNonNegative(input.delta);
+    const restSpeed = Math.max(0.0001, finiteNonNegative(input.surface.rest_speed));
+
+    if (input.previousGrounded) {
+        // Horizontal/world-scroll motion is already applied when the field is
+        // sampled. Predict the body's unconstrained Y at the end of this step;
+        // constant uphill/downhill carry lands back on phi=0, while a convex
+        // crest leaves positive separation and must preserve body momentum.
+        const gravityY = Number.isFinite(input.field.gravity_v.y) ? input.field.gravity_v.y : 0;
+        const freeVerticalVelocity = verticalVelocity + gravityY * delta;
+        const freePhi = phi + freeVerticalVelocity * delta;
+        if (freePhi > dynamicSoftDepth + groundedRestBand) return false;
+
+        // Complementarity for a one-sided boundary: the world may push a body
+        // up, but following it down would require a tensile contact force.
+        return freeVerticalVelocity - surfaceVerticalSpeed <= restSpeed;
+    }
+
+    if (phi > dynamicSoftDepth + groundedRestBand) return false;
+    if (phi < -dynamicSoftDepth - groundedRestBand) return false;
+    return Math.abs(verticalVelocity - surfaceVerticalSpeed) <= restSpeed;
+}
+
+/** Prevents a corrected body from being pulled back to a captured layer inside the boundary. */
+export function resolveArcadeRidePhiAfterCorrection(input: ArcadeRideCorrectionInput) {
+    const ridePhi = Number.isFinite(input.ridePhi) ? input.ridePhi : 0;
+    const passThroughK = clamp01(finiteNonNegative(input.passThroughK));
+    const effectiveBoundaryK = clamp01(finiteNonNegative(input.boundaryK)) * (1 - passThroughK);
+    if (finiteNonNegative(input.correctionDepth) <= 0 || effectiveBoundaryK <= 0.000001) {
+        return ridePhi;
+    }
+
+    const dynamicSoftDepth = finiteNonNegative(input.softDepth)
+        + passThroughK * Math.max(0.0001, finiteNonNegative(input.fieldH, 0.0001));
+    const correctedRidePhi = Math.max(ridePhi, -dynamicSoftDepth);
+    return correctedRidePhi === 0 ? 0 : correctedRidePhi;
 }
 
 function computeContactWeight(phi: number, near_h: number, soft_depth: number) {

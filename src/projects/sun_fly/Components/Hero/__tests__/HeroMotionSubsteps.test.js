@@ -16,11 +16,7 @@ require.extensions[".ts"] = (module, filename) => {
     module._compile(output, filename);
 };
 
-const {
-    planHeroMotionSubsteps,
-    resolveArcadeRidePhiAfterCorrection,
-    resolveHeroStepSurfaceSupport,
-} = require("../HeroMotionSubsteps.ts");
+const { planHeroMotionSubsteps } = require("../HeroMotionSubsteps.ts");
 
 test("planner безопасно нормализует нулевые и невалидные входы", () => {
     const plan = planHeroMotionSubsteps({
@@ -99,83 +95,4 @@ test("time-критерий работает даже без движения", 
     assert.equal(plan.timeSteps, 6);
     assert.equal(plan.spatialSteps, 1);
     assert.equal(plan.steps, 6);
-});
-
-test("fresh surface support снимает stale grounded над ушедшей поверхностью", () => {
-    const base = {
-        previousGrounded: true,
-        launchContactLocked: false,
-        phi: 0.2,
-        fieldH: 2,
-        nearH: 2,
-        boundaryK: 1,
-        passThroughK: 0,
-        softDepth: 0,
-        restSpeed: 0.1,
-        verticalVelocity: 0,
-        surfaceVerticalSpeed: 0,
-        stepDelta: 1 / 60,
-    };
-
-    assert.equal(resolveHeroStepSurfaceSupport(base), false);
-    assert.equal(resolveHeroStepSurfaceSupport({ ...base, phi: -0.2 }), true);
-    assert.equal(resolveHeroStepSurfaceSupport({ ...base, phi: 0, launchContactLocked: true }), false);
-});
-
-test("fresh landing требует тихую скорость относительно поверхности", () => {
-    const base = {
-        previousGrounded: false,
-        launchContactLocked: false,
-        phi: 0.005,
-        fieldH: 2,
-        nearH: 2,
-        boundaryK: 1,
-        passThroughK: 0,
-        softDepth: 0,
-        restSpeed: 0.1,
-        verticalVelocity: -0.5,
-        surfaceVerticalSpeed: -0.5,
-        stepDelta: 1 / 60,
-    };
-
-    assert.equal(resolveHeroStepSurfaceSupport(base), true);
-    assert.equal(resolveHeroStepSurfaceSupport({ ...base, verticalVelocity: -1 }), false);
-});
-
-test("grounded carry не отпадает от pre-integration phi на быстром спуске", () => {
-    const stepDelta = 1 / 60;
-    const surfaceVerticalSpeed = -3;
-    const rawPhiBeforeCarry = -surfaceVerticalSpeed * stepDelta;
-    const base = {
-        previousGrounded: true,
-        launchContactLocked: false,
-        phi: rawPhiBeforeCarry,
-        fieldH: 2,
-        nearH: 2,
-        boundaryK: 1,
-        passThroughK: 0,
-        softDepth: 0,
-        restSpeed: 0.1,
-        verticalVelocity: surfaceVerticalSpeed,
-        surfaceVerticalSpeed,
-        stepDelta,
-    };
-
-    assert.equal(resolveHeroStepSurfaceSupport(base), true);
-    assert.equal(resolveHeroStepSurfaceSupport({ ...base, surfaceVerticalSpeed: 0 }), false);
-});
-
-test("penetration correction не оставляет Arcade ride target внутри непроходимой границы", () => {
-    const base = {
-        ridePhi: -0.2,
-        correctionDepth: 0.1,
-        boundaryK: 1,
-        passThroughK: 0,
-        softDepth: 0,
-        fieldH: 2,
-    };
-
-    assert.equal(resolveArcadeRidePhiAfterCorrection(base), 0);
-    assert.equal(resolveArcadeRidePhiAfterCorrection({ ...base, softDepth: 0.05 }), -0.05);
-    assert.equal(resolveArcadeRidePhiAfterCorrection({ ...base, correctionDepth: 0 }), -0.2);
 });

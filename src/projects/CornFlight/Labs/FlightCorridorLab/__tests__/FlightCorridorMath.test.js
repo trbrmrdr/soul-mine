@@ -30,6 +30,11 @@ const {
     CorridorCameraDirector,
 } = require("../Camera/CorridorCameraDirector.ts");
 const {
+    CorridorCameraPoseKinematics,
+    CorridorCameraPoseResidualTransition,
+    CorridorCameraPoseTransitionSample,
+} = require("../Camera/CorridorCameraPoseTransition.ts");
+const {
     InterplanetRoutePlan,
 } = require("../Corridor/InterplanetRoutePlan.ts");
 const {
@@ -476,6 +481,122 @@ test("CameraDirector начинает mode transition с предыдущей fi
     assertNear(snapshot.modeTransitionWeight, 1, 1e-9, "transition completion weight");
 });
 
+test("Camera pose residual сохраняет C2-границу и приходит в движущийся baseline", () => {
+    const transition = new CorridorCameraPoseResidualTransition();
+    const rendered = createCorridorCameraPose();
+    rendered.position.set(4, 8, 12);
+    rendered.lookAt.set(0, 2, 20);
+    rendered.up.set(0, 1, 0);
+    rendered.fov = 58;
+    const renderedMotion = new CorridorCameraPoseKinematics();
+    renderedMotion.positionVelocity.set(3, -1, 7);
+    renderedMotion.positionAcceleration.set(0.5, 0, -0.25);
+    renderedMotion.lookAtVelocity.set(1, 2, 5);
+    renderedMotion.fovVelocity = 2;
+
+    const baseline = createCorridorCameraPose();
+    baseline.position.set(80, 50, -120);
+    baseline.lookAt.set(20, 10, 40);
+    baseline.up.set(0, 1, 0);
+    baseline.fov = 72;
+    const baselineMotion = new CorridorCameraPoseKinematics();
+    baselineMotion.positionVelocity.set(-4, 3, 9);
+    baselineMotion.positionAcceleration.set(1, -0.5, 0.25);
+    baselineMotion.lookAtVelocity.set(2, 0, 6);
+    baselineMotion.fovVelocity = -1;
+
+    const sample = new CorridorCameraPoseTransitionSample();
+    transition.configure(rendered, renderedMotion, baseline, baselineMotion, 0.8);
+    transition.sampleElapsed(0, baseline, baselineMotion, sample);
+    assertVectorNear(sample.pose.position, rendered.position, 1e-9, "residual start position");
+    assertVectorNear(
+        sample.kinematics.positionVelocity,
+        renderedMotion.positionVelocity,
+        1e-9,
+        "residual start velocity",
+    );
+    assertVectorNear(
+        sample.kinematics.positionAcceleration,
+        renderedMotion.positionAcceleration,
+        1e-9,
+        "residual start acceleration",
+    );
+    assertNear(sample.pose.fov, rendered.fov, 1e-9, "residual start fov");
+    assertNear(sample.kinematics.fovVelocity, renderedMotion.fovVelocity, 1e-9, "residual start fov velocity");
+
+    baseline.position.addScaledVector(baselineMotion.positionVelocity, 0.8);
+    baseline.lookAt.addScaledVector(baselineMotion.lookAtVelocity, 0.8);
+    baseline.fov += baselineMotion.fovVelocity * 0.8;
+    transition.sampleElapsed(0.8, baseline, baselineMotion, sample);
+    assertVectorNear(sample.pose.position, baseline.position, 1e-9, "residual end position");
+    assertVectorNear(
+        sample.kinematics.positionVelocity,
+        baselineMotion.positionVelocity,
+        1e-9,
+        "residual end velocity",
+    );
+    assertVectorNear(
+        sample.kinematics.positionAcceleration,
+        baselineMotion.positionAcceleration,
+        1e-9,
+        "residual end acceleration",
+    );
+    assertNear(sample.pose.fov, baseline.fov, 1e-9, "residual end fov");
+});
+
+test("CameraDirector не вставляет остановку при смене режима движущегося героя", () => {
+    const director = new CorridorCameraDirector();
+    const delta = 1 / 240;
+    const frame = {
+        position: new THREE.Vector3(0, 20, 0),
+        tangent: new THREE.Vector3(0, 0, 1),
+        up: new THREE.Vector3(0, 1, 0),
+    };
+    const surfaceInput = createCameraInput({
+        frame,
+        profile: createCameraProfile({ damping: 10 }),
+        safety: { enabled: false },
+    });
+    let previous = new THREE.Vector3();
+    let current = new THREE.Vector3();
+    for (let index = 0; index < 240; index += 1) {
+        frame.position.z += 90 * delta;
+        previous.copy(current);
+        current.copy(director.update(surfaceInput, delta).final.position);
+    }
+    const velocityBefore = current.clone().sub(previous).multiplyScalar(1 / delta);
+    const tunnelInput = {
+        ...surfaceInput,
+        mode: "tunnel",
+        profile: createCameraProfile({
+            distance: 420,
+            height: 90,
+            lateral: -120,
+            damping: 4,
+            transitionDuration: 0.8,
+        }),
+        transitionDuration: 0.8,
+    };
+    const transitionStart = director.update(tunnelInput, delta).final.position.clone();
+    assertVectorNear(transitionStart, current, 1e-9, "moving transition start");
+
+    frame.position.z += 90 * delta;
+    const transitionNext = director.update(tunnelInput, delta).final.position.clone();
+    const velocityAfter = transitionNext.sub(transitionStart).multiplyScalar(1 / delta);
+    assert.ok(
+        velocityAfter.length() >= velocityBefore.length() * 0.75,
+        `camera inserted a stop: before=${velocityBefore.toArray()} after=${velocityAfter.toArray()}`,
+    );
+    assert.ok(
+        velocityAfter.dot(velocityBefore) > velocityBefore.lengthSq() * 0.75,
+        `camera reversed transition velocity: before=${velocityBefore.toArray()} after=${velocityAfter.toArray()}`,
+    );
+    assert.ok(
+        velocityAfter.distanceTo(velocityBefore) < velocityBefore.length() * 0.75,
+        `camera transition impulse is too large: before=${velocityBefore.toArray()} after=${velocityAfter.toArray()}`,
+    );
+});
+
 test("CameraDirector даёт observer handoff приоритет и snap детерминированно отменяет transitions", () => {
     const director = new CorridorCameraDirector();
     const surfaceInput = createCameraInput();
@@ -506,4 +627,85 @@ test("CameraDirector даёт observer handoff приоритет и snap дет
     assertVectorNear(snapshot.final.position, snapshot.safety.position, 1e-9, "snap final position");
     assertVectorNear(snapshot.final.lookAt, snapshot.safety.lookAt, 1e-9, "snap final lookAt");
     assertNear(snapshot.final.fov, snapshot.safety.fov, 1e-9, "snap final fov");
+});
+
+test("Corridor принимает внешний world-flow boundary без потери P/V и transverse derivatives", () => {
+    const controller = createMotionController();
+    const origin = new THREE.Vector3(10, 20, 30);
+    const sampler = createLinearSampler(
+        origin,
+        new THREE.Vector3(0, 0, 1),
+        new THREE.Vector3(0, 1, 0),
+    );
+    controller.rebase(sampler, 50, 0, 0, {
+        macroSteerU: 0.35,
+        macroSteerV: -0.2,
+        macroHoldTime: 0.65,
+    });
+    const boundary = {
+        position: new THREE.Vector3(16, 16, 30),
+        velocity: new THREE.Vector3(7, -3, 80),
+        speed: 80,
+    };
+
+    controller.adoptWorldFlowState(sampler, boundary);
+    assertVectorNear(controller.state.position, boundary.position, 1e-9, "corridor boundary position");
+    assertVectorNear(controller.state.velocity, boundary.velocity, 1e-9, "corridor boundary velocity");
+    assertNear(controller.state.u, 6, 1e-9, "corridor boundary u");
+    assertNear(controller.state.v, -4, 1e-9, "corridor boundary v");
+    assertNear(controller.state.speed, 80, 1e-9, "corridor boundary speed");
+    assertNear(controller.state.uVelocity, 7, 1e-9, "corridor boundary uVelocity");
+    assertNear(controller.state.vVelocity, -3, 1e-9, "corridor boundary vVelocity");
+    assertNear(controller.state.macroSteerU, 0.35, 1e-9, "corridor macroSteerU");
+    assertNear(controller.state.macroSteerV, -0.2, 1e-9, "corridor macroSteerV");
+    assertNear(controller.state.macroHoldTime, 0.65, 1e-9, "corridor macroHoldTime");
+
+    controller.setSpeed(999, sampler);
+    assertNear(controller.state.speed, 200, 1e-9, "corridor clamped speed");
+    assertVectorNear(
+        controller.state.velocity,
+        new THREE.Vector3(7, -3, 200),
+        1e-9,
+        "corridor synchronized velocity",
+    );
+});
+
+test("Surface принимает world-flow boundary без сброса radial и turn derivatives", () => {
+    const { PlanetSurfaceNavigator } = require("../Corridor/PlanetSurfaceNavigator.ts");
+    const surface = new PlanetSurfaceNavigator({
+        cruiseSpeed: 70,
+        minSpeed: 0,
+        maxSpeed: 200,
+        acceleration: 3,
+        braking: 3,
+        turnRate: 2,
+        turnResponse: 2,
+        minAltitude: 0,
+        maxAltitude: 100,
+        altitudeSpeed: 30,
+        altitudeResponse: 2,
+    });
+    const boundary = {
+        position: new THREE.Vector3(0, 130, 0),
+        velocity: new THREE.Vector3(0, 5, 70),
+        tangent: new THREE.Vector3(0, 0, 1),
+        up: new THREE.Vector3(0, 1, 0),
+        angularVelocity: new THREE.Vector3(0, 0.4, 0),
+        speed: Math.hypot(5, 70),
+        routeDistance: 420,
+    };
+
+    surface.adoptWorldFlowState(new THREE.Vector3(), 100, boundary);
+    assertVectorNear(surface.position, boundary.position, 1e-9, "surface boundary position");
+    assertVectorNear(surface.velocity, boundary.velocity, 1e-9, "surface boundary velocity");
+    assertVectorNear(surface.forward, new THREE.Vector3(0, 0, 1), 1e-9, "surface forward");
+    assertNear(surface.altitude, 30, 1e-9, "surface altitude");
+    assertNear(surface.speed, 70, 1e-9, "surface tangent speed");
+    assertNear(surface.altitudeVelocity, 5, 1e-9, "surface altitude velocity");
+    assertNear(surface.turnVelocity, 0.4, 1e-9, "surface turn velocity");
+    assertNear(surface.travelled, 420, 1e-9, "surface travelled");
+
+    surface.update(1 / 60, { steer: 0, vertical: 0, throttle: 0 });
+    assert.ok(surface.altitudeVelocity > 0, "surface radial derivative was reset");
+    assert.ok(surface.turnVelocity > 0, "surface turn derivative was reset");
 });

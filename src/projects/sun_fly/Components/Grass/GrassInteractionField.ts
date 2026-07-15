@@ -90,6 +90,13 @@ type TrailDebugState = {
 
 export type GrassPulseSeedBuffer = readonly number[];
 
+export type GrassInteractionDebugSnapshot = {
+    centerFieldX: number;
+    centerFieldZ: number;
+    worldSize: number;
+    resolution: number;
+};
+
 type ResolvedInteractionContact = {
     radius: number;
     softness: number;
@@ -105,6 +112,7 @@ type ResolvedInteractionContact = {
 };
 
 const EPS = 0.00001;
+const PULSE_SEED_FRESH_TIME = 0.12;
 
 const makeEmptyTexture = () => {
     const texture = new DataTexture(new Uint8Array([128, 128, 0, 0]), 1, 1, RGBAFormat, UnsignedByteType);
@@ -326,6 +334,12 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     private readonly _trailChunks = new Map<string, TrailChunkState>();
     private _showHeightMeter = false;
     private _collectPulseMetrics = false;
+    private _debugMapEnabled = false;
+    private _lastPulseEnabled = false;
+    private _lastPulseThreshold = 0.08;
+    private _lastPulseTravelTime = 0.55;
+    private _lastPulseFadeTime = 0.85;
+    private _lastCloseTime = 3.5;
     private readonly _pulseSeeds: number[] = [];
     readonly debugState: TrailDebugState = {
         speed: 0,
@@ -420,6 +434,52 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         return this._pulseSeeds;
     }
 
+    getDebugSnapshot(): GrassInteractionDebugSnapshot | null {
+        if (!this._debugMapEnabled || !this._trailTextureData || !this._windowCenterField) return null;
+        return {
+            centerFieldX: this._windowCenterField.x,
+            centerFieldZ: this._windowCenterField.y,
+            worldSize: this._windowSize,
+            resolution: this._textureResolution,
+        };
+    }
+
+    sampleDebugPacked(fieldX: number, fieldZ: number) {
+        if (!this._debugMapEnabled || !this._trailTextureData || !this._windowCenterField) return 0;
+        const minX = this._windowCenterField.x - this._windowSize * 0.5;
+        const minZ = this._windowCenterField.y - this._windowSize * 0.5;
+        const x = Math.floor((fieldX - minX) / this._windowSize * this._textureResolution);
+        const z = Math.floor((fieldZ - minZ) / this._windowSize * this._textureResolution);
+        if (x < 0 || x >= this._textureResolution || z < 0 || z >= this._textureResolution) return 0;
+
+        const offset = (z * this._textureResolution + x) * 4;
+        const peak = clamp01(this._trailTextureData[offset + 2]);
+        const age = Math.max(0, this._trailTextureData[offset + 3]);
+        const trail = peak > EPS;
+        const fresh = trail && age <= PULSE_SEED_FRESH_TIME;
+        const pressureByte = Math.round(peak * 255);
+        const appliedByte = Math.round(clamp01(strengthFromPeakAge(peak, age, this._lastCloseTime)) * 255);
+        let pulseOutput = 0;
+        if (this._lastPulseEnabled && peak > this._lastPulseThreshold) {
+            const activation = smoothstep01(
+                this._lastPulseThreshold,
+                Math.min(1, this._lastPulseThreshold + 0.12),
+                peak,
+            );
+            const fade = this._lastPulseFadeTime <= EPS
+                ? (age < this._lastPulseTravelTime ? 1 : 0)
+                : 1 - smoothstep01(
+                    this._lastPulseTravelTime,
+                    this._lastPulseTravelTime + this._lastPulseFadeTime,
+                    age,
+                );
+            pulseOutput = activation * fade;
+        }
+        const outputByte = Math.round(clamp01(pulseOutput) * 255);
+        const flags = (trail ? 1 : 0) | (fresh ? 2 : 0);
+        return (flags | (pressureByte << 8) | (outputByte << 16) | (appliedByte << 24)) >>> 0;
+    }
+
     setDebugUiState(state: { showHeightMeter?: boolean }) {
         this._showHeightMeter = state.showHeightMeter === true;
     }
@@ -444,6 +504,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._heightMeterRoot.visible = false;
         this._trailChunks.clear();
         this._pulseSeeds.length = 0;
+        this._debugMapEnabled = false;
+        this._lastPulseEnabled = false;
         this._trailTexture = this._emptyTexture;
         this._trailTextureData = null;
         this._textureResolution = 0;
@@ -616,7 +678,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._composeAtlas(elapsed, interactionConfig);
         const pulseLifetime = interactionConfig.pulse.enabled
             ? Math.max(0.0, interactionConfig.pulse.travel_time) + Math.max(0.0, interactionConfig.pulse.fade_time)
-            : 0.0;
+            : interactionConfig.pulse.island.enabled ? PULSE_SEED_FRESH_TIME : 0.0;
         this._pruneExpiredChunks(elapsed, interactionConfig.close, pulseLifetime);
         this._syncPreview(worldField, interactionState, interactionConfig, this._windowSize);
     }
@@ -1080,10 +1142,17 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
 
     private _composeAtlas(elapsed: number, interactionConfig: GrassTrailConfig) {
         const pulseEnabled = interactionConfig.pulse.enabled === true;
+        const islandEnabled = interactionConfig.pulse.island.enabled === true;
         const pulseThreshold = clamp01(interactionConfig.pulse.threshold);
         const pulseTravelTime = Math.max(0.01, interactionConfig.pulse.travel_time);
         const pulseFadeTime = Math.max(0.0, interactionConfig.pulse.fade_time);
         const pulseLifetime = pulseEnabled ? pulseTravelTime + pulseFadeTime : 0.0;
+        this._debugMapEnabled = interactionConfig.pulse.debug_map_enabled === true;
+        this._lastPulseEnabled = pulseEnabled;
+        this._lastPulseThreshold = pulseThreshold;
+        this._lastPulseTravelTime = pulseTravelTime;
+        this._lastPulseFadeTime = pulseFadeTime;
+        this._lastCloseTime = interactionConfig.close;
         const closeTime = interactionConfig.close;
         const cleanupAge = Math.max(
             effectiveCloseDuration(closeTime) + closeTailFromTime(closeTime),
@@ -1134,8 +1203,9 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                         const age = Math.max(0.0, elapsed - chunk.data[srcIndex + 3]);
                         const pulseSource = peak > pulseThreshold;
                         const pulseAlive = pulseEnabled && pulseSource && age < pulseLifetime;
+                        const islandSeedAlive = islandEnabled && pulseSource && age <= PULSE_SEED_FRESH_TIME;
 
-                        if (pulseAlive) {
+                        if (islandSeedAlive) {
                             this._pulseSeeds.push(
                                 chunkMinX + (ix + 0.5) * chunk.px,
                                 chunkMinZ + (iz + 0.5) * chunk.px,
@@ -1171,7 +1241,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                         }
 
                         const strength = strengthFromPeakAge(peak, age, closeTime);
-                        if (strength <= EPS && !pulseAlive) {
+                        if (strength <= EPS && !pulseAlive && !islandSeedAlive) {
                             if (age > cleanupAge) {
                                 chunk.data[srcIndex] = 0;
                                 chunk.data[srcIndex + 1] = 0;

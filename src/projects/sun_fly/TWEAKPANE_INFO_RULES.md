@@ -27,15 +27,17 @@
 - общий action bar создаётся только `TweakpanePaneHeaderActions` и автоматически резервирует ширину между названием Pane и штатной fold-кнопкой;
 - `AUTO/LOCKED`, `FPS`, Copy Project JSON и `↺` являются тонкими проекциями существующих owner actions, а не отдельными реализациями;
 - `LOCKED` красный, `AUTO` активный; pending build показывается индикатором на той же кнопке;
+- `LOCKED` скрывает webpack error-overlay только в текущей вкладке, но не фильтрует browser console и журнал Dev Control; возврат в `AUTO` восстанавливает штатный overlay;
 - `FPS` включает и выключает существующий `ProjectPerformanceOverlay` через тот же `ProjectRuntimeTools`, что переключатель `Base → Tools → enabled`; второй overlay, performance-state или update-loop запрещён;
 - быстрый Copy пишет текущий Project JSON в системный буфер обмена и использует сериализацию `ProjectRuntimeTools`;
-- action bar подключается через `BaseApp` во всех production- и lab-target; локально копировать DOM, storage, clipboard или reload-логику запрещено;
+- action bar подключается через `BaseApp`, а в специальной standalone-лаборатории — через тот же `ProjectRuntimeTools`; локально копировать DOM, storage, clipboard или reload-логику запрещено;
 - действия обновляются по owner-событию или UI-действию, без per-frame DOM polling.
 
 Общий порядок GUI фиксирован framework и не переопределяется проектом:
 - `Base` — единый framework-раздел: камера разработки, фон, Touch Controls, DebugDraw, world axes, render quality, preload, `Loader & transitions`, `Dev Reload` и `Tools`;
 - затем проект добавляет только собственные смысловые группы;
 - `Base → Tools` содержит FPS/frame time, Copy/Save JSON, fullscreen и site-wide cleanup; `Base → Dev Reload` управляет применением успешной dev-сборки только в текущей вкладке;
+- если standalone-лаборатория не передала `parent`, `ProjectRuntimeTools` автоматически создаёт и переиспользует единственный `Base`; отдельный корневой `Lab Runtime` запрещён;
 - отдельные корневые `Tools`, `Dev Reload` и `Loader & transitions` запрещены;
 - проектный `initGUI()` не вызывает общие дочерние группы `Base` вручную и не создаёт их копии;
 - папка `Project Settings` запрещена: весь Pane уже принадлежит активному проекту.
@@ -57,6 +59,7 @@ Development Camera также принадлежит Base:
 - при выключенной Development Camera игровая камера работает без изменений;
 - Sun Fly сохраняет свой существующий Hero debug-camera контракт, пока он явно помечен как external owner;
 - pose сохраняется отложенно в project storage и не зависит от раскрытия Tweakpane.
+- специальная standalone-лаборатория с единственной OrbitControls-камерой не создаёт поверх неё `DevelopmentCameraController`: эта камера уже является development camera лаборатории, а её pose хранится в lab namespace.
 
 ## 1. Что должно быть у каждой группы параметров
 

@@ -58,6 +58,7 @@ type HeroCameraGuiContext = {
 
 export class HeroCamera {
     private _disposeQuickControlTarget: (() => void) | null = null;
+    private _disposeCameraPreviewTarget: (() => void) | null = null;
     conf: HeroCameraConfig = createHeroCameraConfigDefaults();
 
     readonly confConst = {
@@ -85,6 +86,15 @@ export class HeroCamera {
     private readonly _collisionSolver = new HeroCameraCollisionSolver(this.conf, this.confConst);
     private readonly _debugRenderer: HeroCameraDebugRenderer;
     private readonly _cameraDragPoint = new Vector2();
+    private readonly _compositionDragPoint = new Vector2();
+    private readonly _lastCameraTapPoint = new Vector2();
+    private readonly _compositionPan = new Vector2();
+    private readonly _compositionRight = new Vector3();
+    private readonly _compositionUp = new Vector3();
+    private readonly _compositionForward = new Vector3();
+    private readonly _compositionOrbitPos = new Vector3();
+    private readonly _compositionWorldOffset = new Vector3();
+    private readonly _worldUp = new Vector3(0, 1, 0);
     private readonly _tmpCameraFocus = new Vector3();
     private readonly _springRigSocket = new Vector3();
     private readonly _tmpOrbitTarget = new Vector3();
@@ -108,8 +118,6 @@ export class HeroCamera {
     private readonly _pullInRigFocus = new Vector3();
     private readonly _pullInRigDesired = new Vector3();
     private readonly _pullInRigSafeTarget = new Vector3();
-    private readonly _debugOrbitOffset = new Vector3();
-    private readonly _debugOrbitLastCamera = new Vector3();
     private readonly _lastCameraFocus = new Vector3();
     private readonly _actorBoundsCenter = new Vector3();
     private _actorBoundsRadiusXZ = 0;
@@ -224,6 +232,7 @@ export class HeroCamera {
     private _hasLastRenderLookAtTarget = false;
     private _lastScenePerspective: PerspectiveCamera | null = null;
     private _cameraIsDragging = false;
+    private _compositionIsDragging = false;
     private _orbitDeltaInputActive = false;
     private _rootDebugVisible = false;
     private _cameraFolder: FolderApi | null = null;
@@ -244,10 +253,12 @@ export class HeroCamera {
     private _wasCollisionTargetConstrained = false;
     private _pullInCollisionActive = false;
     private _pullInArmLength = 0;
-    private _debugOrbitActive = false;
     private _remoteControlEnabled = false;
     private _cameraDragStartYaw = 0;
     private _cameraDragStartPitch = 0;
+    private _cameraDragStartedAt = -Infinity;
+    private _cameraDragTravelSq = 0;
+    private _lastCameraTapAt = -Infinity;
     private _hasLastCameraFocus = false;
     private _runtimeSnapPending = false;
     private _springRigWasEnabled = true;
@@ -326,6 +337,8 @@ export class HeroCamera {
     dispose() {
         this._disposeQuickControlTarget?.();
         this._disposeQuickControlTarget = null;
+        this._disposeCameraPreviewTarget?.();
+        this._disposeCameraPreviewTarget = null;
         this._springArm.unbindInput();
         this._debugRenderer.dispose();
     }
@@ -385,6 +398,15 @@ export class HeroCamera {
                 root: options.gui as unknown as FolderApi,
                 ancestors: [rootFolder, handles.cameraFolder],
                 target: handles.cameraFolder,
+            },
+        );
+        this._disposeCameraPreviewTarget?.();
+        this._disposeCameraPreviewTarget = registerSunFlyQuickControlTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.cameraPreview,
+            {
+                root: options.gui as unknown as FolderApi,
+                ancestors: [rootFolder, handles.cameraFolder],
+                target: handles.previewBinding,
             },
         );
         this._syncDiagFolderVisibility();
@@ -509,31 +531,54 @@ export class HeroCamera {
         }
     }
 
-    // Камера мини-превью: previewCamera из debug-рендерера уже стоит в позе
-    // игровой камеры (обновляется в sync при видимом debug). null = превью
-    // не нужно, и приложение не делает лишний рендер-проход.
+    // GPU preview независим от scene-camera и world-debug. Когда он выключен,
+    // приложение не делает дополнительный render-pass.
     getDebugPreviewCamera() {
         if (this.conf.debug.preview !== true) return null;
-        if (this.conf.enable) return null;
-        if (!this._isDebugVisible()) return null;
         return this._debugRenderer.previewCamera;
+    }
+
+    isDevelopmentObserverRequested() {
+        if (this.conf.enable) return false;
+        return this.conf.debug.preview === true || this._isDebugVisible();
     }
 
     getRuntimeMode(): HeroCameraRuntimeMode {
         if (this.conf.enable) return "game";
-        return this.conf.debug.preview ? "debug" : "observer";
+        return this.isDevelopmentObserverRequested() ? "debug" : "observer";
     }
 
     setRuntimeMode(mode: HeroCameraRuntimeMode, focus: Vector3 | null = null) {
+        this.resetCompositionOffset();
         this.conf.enable = mode === "game";
-        this.conf.debug.preview = mode === "debug";
-        this.conf.debug.camera = mode === "debug";
+        if (mode === "debug") {
+            this.conf.debug.camera = true;
+            this.conf.debug.preview = true;
+        } else {
+            this.conf.debug.camera = false;
+            this.conf.debug.preview = false;
+        }
         this.refresh({
             save: true,
             focus,
-            debugVisible: mode === "debug",
+            debugVisible: mode === "debug" || this._rootDebugVisible,
             resetCollision: true,
             snapRuntime: mode === "game",
+        });
+    }
+
+    getDevelopmentObserverAnchor(focus: Vector3, out: Vector3) {
+        return out.copy(this._getCameraFocus(focus));
+    }
+
+    setDebugPreviewEnabled(enabled: boolean) {
+        const next = enabled === true;
+        if (this.conf.debug.preview === next) return;
+        this.conf.debug.preview = next;
+        this.refresh({
+            save: true,
+            debugVisible: this._rootDebugVisible,
+            resetCollision: false,
         });
     }
 
@@ -553,6 +598,7 @@ export class HeroCamera {
         debugVisible?: boolean;
     } = {}) {
         if (!source) return;
+        this.resetCompositionOffset();
         this._applyNormalizedConfig(source);
         this.refresh({
             save,
@@ -571,6 +617,7 @@ export class HeroCamera {
         // Read the raw character-scoped save. Read(..., true) merges defaults
         // before normalization and can preserve removed legacy keys.
         const loadedConfig = options.Get("confCamera", createHeroCameraConfigDefaults());
+        this.resetCompositionOffset();
         this._applyNormalizedConfig(loadedConfig);
         this._saveConfig();
         this.refresh({
@@ -602,20 +649,51 @@ export class HeroCamera {
 
     onDown(point: Vector2) {
         if (!this._canUseInput()) return;
+        const now = performance.now();
+        const tapDistanceSq = point.distanceToSquared(this._lastCameraTapPoint);
+        if (
+            this.conf.enable
+            && now - this._lastCameraTapAt <= 340
+            && tapDistanceSq <= 0.0025
+        ) {
+            this._lastCameraTapAt = -Infinity;
+            this._compositionIsDragging = true;
+            this._compositionDragPoint.copy(point);
+            return;
+        }
         this._beginCameraDrag(point);
     }
 
     onUp() {
+        if (this._compositionIsDragging) {
+            this._compositionIsDragging = false;
+            return;
+        }
+        const wasTap = this._cameraIsDragging
+            && performance.now() - this._cameraDragStartedAt <= 340
+            && this._cameraDragTravelSq <= 0.0004;
+        const tapPoint = this._cameraDragPoint.clone();
         this._endCameraDrag(true);
+        if (wasTap && this.conf.enable) {
+            this._lastCameraTapAt = performance.now();
+            this._lastCameraTapPoint.copy(tapPoint);
+        }
     }
 
     onMove(point: Vector2) {
         if (!this._canUseInput()) return;
+        if (this._compositionIsDragging) {
+            const delta = point.clone().sub(this._compositionDragPoint);
+            this.applyCompositionPanDelta(delta.x, -delta.y);
+            this._compositionDragPoint.copy(point);
+            return;
+        }
         if (!this._cameraIsDragging) {
             return;
         }
 
         const delta = point.clone().sub(this._cameraDragPoint);
+        this._cameraDragTravelSq = Math.max(this._cameraDragTravelSq, delta.lengthSq());
 
         // Вращение считается от стартового угла drag, чтобы remote-control не терял маленькие delta при переключении Shift.
         this.conf.param.yaw = this._cameraDragStartYaw + delta.x * Math.PI * this.confConst.rotateSpeed;
@@ -657,6 +735,29 @@ export class HeroCamera {
         }
     }
 
+    applyCompositionPanDelta(xDelta: number, yDelta: number) {
+        if (!this.conf.enable) return;
+        const x = Number(xDelta);
+        const y = Number(yDelta);
+        if (!Number.isFinite(x) && !Number.isFinite(y)) return;
+        this._compositionPan.x = MathUtils.clamp(
+            this._compositionPan.x + (Number.isFinite(x) ? x : 0),
+            -0.32,
+            0.32,
+        );
+        this._compositionPan.y = MathUtils.clamp(
+            this._compositionPan.y + (Number.isFinite(y) ? y : 0),
+            -0.28,
+            0.28,
+        );
+    }
+
+    resetCompositionOffset() {
+        this._compositionPan.set(0, 0);
+        this._compositionIsDragging = false;
+        this._lastCameraTapAt = -Infinity;
+    }
+
     beginOrbitDeltaInput() {
         if (this._orbitDeltaInputActive) return;
         this._syncConfigFromEffectiveCamera();
@@ -691,6 +792,8 @@ export class HeroCamera {
     private _beginCameraDrag(point: Vector2) {
         this._cameraIsDragging = true;
         this._cameraDragPoint.copy(point);
+        this._cameraDragStartedAt = performance.now();
+        this._cameraDragTravelSq = 0;
         this._syncConfigFromEffectiveCamera();
         this._cameraDragStartYaw = this._springArm.anchorYaw;
         this._cameraDragStartPitch = this._springArm.anchorPitch;
@@ -722,6 +825,40 @@ export class HeroCamera {
             focus.y + offset.y,
             focus.z - offset.x * sin + offset.z * cos,
         );
+    }
+
+    private _applyCompositionOffset(focus: Vector3, camera: Camera) {
+        if (this._compositionPan.lengthSq() <= 0.0000001) return focus;
+
+        this._calcOrbitCameraPos(
+            focus,
+            this.conf.param.pitch,
+            this.conf.param.yaw,
+            this.conf.radius,
+            this._compositionOrbitPos,
+        );
+        this._compositionForward.copy(focus).sub(this._compositionOrbitPos);
+        if (this._compositionForward.lengthSq() <= 0.000001) return focus;
+        this._compositionForward.normalize();
+        this._compositionRight.crossVectors(this._compositionForward, this._worldUp);
+        if (this._compositionRight.lengthSq() <= 0.000001) {
+            this._compositionRight.set(1, 0, 0);
+        } else {
+            this._compositionRight.normalize();
+        }
+        this._compositionUp.crossVectors(this._compositionRight, this._compositionForward).normalize();
+
+        const lens = camera instanceof PerspectiveCamera ? camera : this._lastScenePerspective;
+        const fov = MathUtils.degToRad(lens?.getEffectiveFOV?.() ?? lens?.fov ?? 50);
+        const aspect = Math.max(0.1, lens?.aspect ?? 1);
+        const distance = Math.max(0.05, this._clampRadiusValue(this.conf.radius));
+        const visibleHeight = 2 * Math.tan(fov * 0.5) * distance;
+        const visibleWidth = visibleHeight * aspect;
+        this._compositionWorldOffset
+            .copy(this._compositionRight)
+            .multiplyScalar(this._compositionPan.x * visibleWidth)
+            .addScaledVector(this._compositionUp, this._compositionPan.y * visibleHeight);
+        return focus.add(this._compositionWorldOffset);
     }
 
     private _applyCameraConfigGuides() {
@@ -764,29 +901,6 @@ export class HeroCamera {
         this._springArm.syncConfigFromAnchor();
     }
 
-    private _applyDebugOrbit(camera: Camera, focus: Vector3, lookAtFocus = focus) {
-        if (!this._debugOrbitActive) {
-            this._debugOrbitActive = true;
-            this._debugOrbitOffset.copy(camera.position).sub(focus);
-        } else {
-            const cameraWasMovedExternally = camera.position.distanceToSquared(this._debugOrbitLastCamera) > 0.000001;
-            if (cameraWasMovedExternally) {
-                this._debugOrbitOffset.copy(camera.position).sub(focus);
-            }
-        }
-
-        if (this._debugOrbitOffset.lengthSq() <= 0.000001) {
-            this._debugOrbitOffset.copy(this._calcOrbitCameraPos(focus)).sub(focus);
-        }
-        camera.position.copy(focus).add(this._debugOrbitOffset);
-        camera.lookAt(lookAtFocus);
-        this._debugOrbitLastCamera.copy(camera.position);
-    }
-
-    private _resetDebugOrbitState() {
-        this._debugOrbitActive = false;
-    }
-
     snapSceneCamera(camera: PerspectiveCamera, focus: Vector3) {
         camera.zoom = 1;
         const cameraFocus = this._getCameraFocus(focus);
@@ -820,6 +934,7 @@ export class HeroCamera {
         // координат, а не движение; вся цепочка снапается, не интерполирует.
         const snapRuntime = this._runtimeSnapPending || motionState?.teleported === true;
         if (snapRuntime) {
+            if (motionState?.teleported === true) this.resetCompositionOffset();
             this._runtimeSnapPending = false;
             const resolvedCameraFocus = this._getCameraFocus(focus);
             this._focusRail.snapTo(resolvedCameraFocus);
@@ -842,6 +957,7 @@ export class HeroCamera {
         const rawCameraFocus = useSpringRig
             ? this._getSpringRigSocket(focus, cameraMotionState?.poseYaw ?? 0)
             : this._focusRail.rawFocus;
+        if (useSpringRig) this._applyCompositionOffset(rawCameraFocus, camera);
 
         this._springArm.updateZoomRadius(delta, inputSmoothingEnabled);
         this._springArm.updateOrbitInputSmoothing(delta, inputSmoothingEnabled);
@@ -1220,7 +1336,7 @@ export class HeroCamera {
 
         // Debug-preview state с клонами строится только при видимом debug:
         // в обычном runtime это убирает ~20 аллокаций Vector3 каждый кадр.
-        if (this._isDebugVisible(debugVisible)) {
+        if (this._isDebugVisible(debugVisible) || this.conf.debug.preview === true) {
             this._syncDebugPreview({
                 rawFocus: rawCameraFocus.clone(),
                 visualFocus: cameraFocus.clone(),
@@ -1282,21 +1398,17 @@ export class HeroCamera {
                     operatorPoint: this._springRig.operatorPoint.clone(),
                     operatorRadius: this.conf.spring_rig.operator.radius,
                 } : null,
-            }, true);
+            }, this._isDebugVisible(debugVisible));
         } else {
             this._debugRenderer.setVisible(false);
         }
 
         if (!this.conf.enable) {
-            if (this._isDebugVisible(debugVisible)) {
-                this._applyDebugOrbit(camera, cameraFocus, renderLookAt);
-            } else {
-                this._resetRenderLookAtFocus();
-                this._resetDebugOrbitState();
-            }
+            // Observer mode: HeroCamera продолжает считать свой preview/debug,
+            // но никогда не пишет transform внешней scene-camera.
+            this._resetRenderLookAtFocus();
             return;
         }
-        this._resetDebugOrbitState();
         camera.position.copy(renderCameraPos);
         camera.lookAt(renderLookAt);
     }
@@ -1347,6 +1459,7 @@ export class HeroCamera {
     private _syncDebugPreview(state: HeroCameraDebugState, show: boolean) {
         this._debugRenderer.sync(state, {
             show,
+            preview: this.conf.debug.preview === true,
             conf: this.conf,
             collisionDebugVisible: this._isCollisionDebugVisible(),
             radiusMin: this._getRadiusMin(),
@@ -1394,8 +1507,9 @@ export class HeroCamera {
         pitch = this.conf.param.pitch,
         yaw = this.conf.param.yaw,
         radius = this.conf.radius,
+        out?: Vector3,
     ) {
-        return this._collisionSolver.calcOrbitCameraPos(focus, pitch, yaw, radius);
+        return this._collisionSolver.calcOrbitCameraPos(focus, pitch, yaw, radius, out);
     }
 
     private _clampRadiusValue(radius: number) {

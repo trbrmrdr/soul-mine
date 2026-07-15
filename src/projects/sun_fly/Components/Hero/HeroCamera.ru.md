@@ -73,6 +73,10 @@ offset-ами, collision и debug. Размер модели получает ч
 телепорте, явной смене runtime-mode или загрузке профиля, которая действительно
 меняет логический anchor.
 
+Procedural Pose `Forward` и `Pitch` изменяют только transform визуальной модели.
+Они не добавляются в `posHero`, camera socket, Focus Spring или Operator Spring:
+иначе камера начинает догонять собственную анимацию и создаёт микрорывки.
+
 `HeroCamera` активируется синхронно в `Hero.init`. Для нового или разреженного
 save `Camera.enable=true`; сохранённое явное значение пользователя сохраняется.
 Загрузка модели может уточнить Actor Bounds, но не меняет orbit/focus/operator.
@@ -149,6 +153,36 @@ powered-backward и итоговой скорости остаётся у `HeroM
 Input smoothing идёт до Operator target. Его выключение в Camera Lab снапает
 runtime anchor к текущему input, поэтому повторное включение не даёт скачка.
 
+### Runtime mode и композиция кадра
+
+У Hero Camera есть три пользовательских состояния:
+
+- `Game` — рассчитанные focus/operator/collision записываются в активную camera;
+- `Debug` — игровая камера продолжает рассчитываться и рисоваться, но внешней
+  scene-camera владеет development observer;
+- `Off` — Hero Camera не пишет scene-camera, а внешняя Orbit camera полностью
+  свободна и не следует за персонажем.
+
+`Debug` включается также комбинацией `Camera.enable=false` и любого видимого
+camera-debug (`Camera D`, Spring/Collision D либо GPU Preview). Development
+observer получает стабильный `hero position + focus_offset` как actor anchor,
+без procedural pose и внутренних пружин Hero Camera. При движении героя он
+переносит свою position и OrbitControls target на один и тот же world-delta.
+Поэтому угол, радиус и ручная orbit сохраняются, а observer не повторяет
+колебания камеры, которую показывает со стороны. HeroCameraDebugRenderer никогда
+не пишет transform внешней scene-camera: у неё остаётся один владелец.
+
+`FREE_ORBIT` не является выключением камеры: это только frame управления
+персонажем, независимый от camera yaw. `Debug Preview` также не является
+runtime-mode и включается отдельно от `Game / Debug / Off` и world debug.
+
+Временная композиция кадра сдвигает raw socket в плоскости Camera Right/Up до
+обеих пружин. В `Debug` тот же жест сдвигает отдельный character-relative anchor
+development observer и не меняет рассчитываемую Hero Camera. На desktop жест
+захватывается double-click-and-hold drag, на touch — double-tap-and-hold drag.
+Оба смещения runtime-only и сбрасываются при смене режима; игровое смещение
+дополнительно сбрасывается при загрузке config/profile и телепорте.
+
 ## Touch, iPad и viewport
 
 - Mouse orbit использует Pointer Events и хранит конкретный `pointerId`.
@@ -157,6 +191,9 @@ runtime anchor к текущему input, поэтому повторное вк
   свободный pointer движение или камеру; второй получает оставшуюся роль.
   `BaseHero` touch-drag и Spring Arm touch-pinch в этом режиме выключены; mouse
   drag и wheel продолжают работать.
+- После второго быстрого touch один pointer может получить отдельного владельца
+  `composition`. Его screen-delta проходит через `AppInputRouter` независимо от
+  movement/look и сдвигает только временную композицию Hero Camera.
 - Camera joystick является rate-stick: отклонение от точки собственного касания
   непрерывно преобразуется в `yaw/pitch × delta` до `AppInputRouter.sample()`.
   Начало одной сессии один раз синхронизирует orbit anchor, а отпускание сохраняет
@@ -235,6 +272,11 @@ Debug разделён по владельцам:
 - `Spring Arm > D`: пользовательские min/max radius;
 - `Collision > D`: desired/safe/final и ray samples;
 - `Actor Exclusion > D`: объём модели, закрытый только для camera endpoint.
+
+Строки легенды являются рабочими channel-toggle: каждая строка читает и меняет
+свой `debug.channels.*`, а renderer не обновляет выключенный канал. `Debug
+Preview` синхронизирует отдельную GPU-camera независимо от world debug; он не
+переключает runtime-mode и не получает управление внешней camera.
 
 Локальный `D` использует общие цветовые токены с легендой TwinPeek. Родительский
 `D` агрегируется общей системой и не дублируется feature-кодом.

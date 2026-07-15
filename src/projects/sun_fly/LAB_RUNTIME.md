@@ -29,17 +29,19 @@
 - Пока визуал активно подбирается, presets можно держать кнопками прямо в runtime-классе.
 - Это нормальный lab-инструмент: кнопка применяет patch, GUI refresh и обычный `options.Set(...)`.
 - Выносить presets в отдельный файл нужно только когда набор стабилен и реально переиспользуется несколькими объектами.
-- Для переноса результата использовать нижний `Tools`: `Copy project JSON` копирует lab JSON, дополнительные кнопки копируют Object config.
+- Для переноса результата использовать общий `Base → Tools`: `Copy project JSON` копирует lab JSON, дополнительные кнопки копируют Object config.
 
 ## FPS и runtime monitors
 
-- У каждой визуальной лаборатории должен быть нижний общий `ProjectRuntimeTools`; `Labs/LabRuntimeFooter.ts` является только compatibility re-export.
-- Tools по умолчанию содержит `fpsgraph`, monitors `fps`, `frame_ms`, Copy/Save JSON, Fullscreen и site-wide cleanup.
+- У каждой визуальной лаборатории должен быть единый общий `ProjectRuntimeTools`; `Labs/LabRuntimeFooter.ts` является только compatibility re-export.
+- Если специальная standalone-лаборатория не передаёт `parent`, `ProjectRuntimeTools` автоматически создаёт один `Base` и размещает внутри `Dev Reload` и `Tools`. Корневой `Lab Runtime` и локальные копии этих групп запрещены.
+- `Base → Tools` по умолчанию содержит `fpsgraph`, monitors `fps`, `frame_ms`, renderer counters, Copy/Save JSON, Fullscreen и site-wide cleanup.
 - `Copy project JSON` копирует `options.getSaves()` активной лаборатории и пишет тот же payload в browser console.
 - Локальные копии fullscreen/FPS/JSON actions в лаборатории запрещены.
 - Если у объекта есть отдельный runtime cost, добавить monitor в `ProjectRuntimeTools` (`cloud_ms`, `draw_ms` или аналог).
 - FPS считать в lab runtime по сглаженному frame time; это практический индикатор просадки, а не точный GPU timer.
 - Для fullscreen shader/pass дополнительно показывать render target size, depth state и active mode.
+- Единственная OrbitControls-камера standalone-лаборатории уже является камерой разработки. Не подключать к ней второй `DevelopmentCameraController`; сохранять camera/target в lab namespace.
 
 ## Fly probe
 

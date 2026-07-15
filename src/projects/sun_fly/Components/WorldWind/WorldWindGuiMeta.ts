@@ -46,14 +46,43 @@ export const WORLD_WIND_GUI = {
     particleRendering: "Rendering",
     particleIndicators: "Flow Indicators",
     particleLifecycle: "Lifecycle",
-    particleSpatial: "Spatial Window",
+    particleSpatial: "Legacy Slab",
     particleAppearanceBudget: "Appearance & Budget",
+    regionGrid: "Region Grid",
+    regionWorldGrid: "World Grid",
+    regionResidency: "Residency",
+    regionDebug: "Debug Display",
+    regionGround: "Ground Region",
+    regionMid: "Mid Region",
+    regionSky: "Sky Region",
     debug: "Debug Views",
     debugSampleDomain: "Debug Sampling",
     sceneVectors: "Scene Vectors",
     mapDensity: "Wind Density Map",
     mapVectors: "Wind Vectors Map",
     runtime: "Runtime",
+} as const;
+
+export const WORLD_WIND_LAYOUT_MODE_OPTIONS = {
+    "Region Grid": "world_regions_v1",
+    "Legacy Slab": "legacy_slab",
+} as const;
+
+export const WORLD_WIND_REGION_COVERAGE_OPTIONS = {
+    "World Stratum": "world_stratum",
+    Bounded: "bounded",
+} as const;
+
+export const WORLD_WIND_REGION_OPTIONS = {
+    Ground: "ground",
+    Mid: "mid",
+    Sky: "sky",
+} as const;
+
+export const WORLD_WIND_REGION_COLOR_BY_OPTIONS = {
+    Region: "region",
+    "Profile Domain": "domain",
+    Residency: "residency",
 } as const;
 
 export const WORLD_WIND_CONSUMER_MODE_OPTIONS = {
@@ -155,6 +184,18 @@ export const WORLD_WIND_HEIGHT_LAYER_COLORS = {
     surface: "#70e39a",
     air: "#63c9ff",
     cloud: "#c792ff",
+} as const;
+
+/** Shared Region Grid palette for the world trace, legends and owner GUI. */
+export const WORLD_WIND_REGION_COLORS = {
+    ground: "#70e39a",
+    mid: "#63c9ff",
+    sky: "#c792ff",
+    near: "#70e39a",
+    midResidency: "#ffd166",
+    far: "#ff9b73",
+    preload: "#9aa7b8",
+    origin: "#ffffff",
 } as const;
 
 export type WorldWindBranchTabMeta = {
@@ -296,6 +337,141 @@ export const WORLD_WIND_BRANCH_LEGEND: readonly DebugLegendItem[] = WORLD_WIND_B
     color: tab.color,
     shape: "line" as const,
 }));
+
+/**
+ * Region trace legend reads the same saved channel flags as the renderer.
+ * Color modes are mutually exclusive views of one trace, not independent physics.
+ */
+export function createWorldWindRegionGridLegend(
+    config: WorldWindConfig,
+    onChannelChange?: () => void,
+): readonly DebugLegendItem[] {
+    const debug = config.region_grid.debug;
+    const plannedChannel = {
+        isEnabled: () => debug.show_planned,
+        setEnabled: (enabled: boolean) => {
+            if (debug.show_planned === enabled) return;
+            debug.show_planned = enabled;
+            onChannelChange?.();
+        },
+    };
+    const residencyChannel = {
+        isEnabled: () => debug.show_residency,
+        setEnabled: (enabled: boolean) => {
+            if (debug.show_residency === enabled) return;
+            debug.show_residency = enabled;
+            onChannelChange?.();
+        },
+    };
+    const originChannel = {
+        isEnabled: () => debug.show_origin,
+        setEnabled: (enabled: boolean) => {
+            if (debug.show_origin === enabled) return;
+            debug.show_origin = enabled;
+            onChannelChange?.();
+        },
+    };
+    return [
+        {
+            id: "wind_region_ground",
+            label: "Ground",
+            description: "Фиксированные planned bounds Ground Region в мировой кубической решётке.",
+            color: WORLD_WIND_REGION_COLORS.ground,
+            shape: "volume",
+            visible: () => debug.color_by === "region",
+            channel: plannedChannel,
+        },
+        {
+            id: "wind_region_mid",
+            label: "Mid",
+            description: "Фиксированные planned bounds Mid Region в мировой кубической решётке.",
+            color: WORLD_WIND_REGION_COLORS.mid,
+            shape: "volume",
+            visible: () => debug.color_by === "region",
+            channel: plannedChannel,
+        },
+        {
+            id: "wind_region_sky",
+            label: "Sky",
+            description: "Фиксированные planned bounds Sky Region в мировой кубической решётке.",
+            color: WORLD_WIND_REGION_COLORS.sky,
+            shape: "volume",
+            visible: () => debug.color_by === "region",
+            channel: plannedChannel,
+        },
+        {
+            id: "wind_region_surface_domain",
+            label: "Ground profile",
+            description: "Цвет профиля Surface, назначенный Ground Region; это не terrain sampling.",
+            color: WORLD_WIND_HEIGHT_LAYER_COLORS.surface,
+            shape: "volume",
+            visible: () => debug.color_by === "domain",
+            channel: plannedChannel,
+        },
+        {
+            id: "wind_region_air_domain",
+            label: "Mid profile",
+            description: "Цвет профиля Free Air, назначенный Mid Region; это не физическая карта высоты.",
+            color: WORLD_WIND_HEIGHT_LAYER_COLORS.air,
+            shape: "volume",
+            visible: () => debug.color_by === "domain",
+            channel: plannedChannel,
+        },
+        {
+            id: "wind_region_cloud_domain",
+            label: "Sky profile",
+            description: "Цвет профиля Cloud, назначенный Sky Region; реальные CloudField bounds не семплируются.",
+            color: WORLD_WIND_HEIGHT_LAYER_COLORS.cloud,
+            shape: "volume",
+            visible: () => debug.color_by === "domain",
+            channel: plannedChannel,
+        },
+        {
+            id: "wind_region_near",
+            label: "Near",
+            description: "Ближайшие к focus XYZ-клетки активной residency.",
+            color: WORLD_WIND_REGION_COLORS.near,
+            shape: "volume",
+            visible: () => debug.color_by === "residency",
+            channel: residencyChannel,
+        },
+        {
+            id: "wind_region_mid_residency",
+            label: "Mid",
+            description: "Средняя XYZ-зона активной residency.",
+            color: WORLD_WIND_REGION_COLORS.midResidency,
+            shape: "volume",
+            visible: () => debug.color_by === "residency",
+            channel: residencyChannel,
+        },
+        {
+            id: "wind_region_far",
+            label: "Far",
+            description: "Дальняя XYZ-зона активной residency.",
+            color: WORLD_WIND_REGION_COLORS.far,
+            shape: "volume",
+            visible: () => debug.color_by === "residency",
+            channel: residencyChannel,
+        },
+        {
+            id: "wind_region_preload",
+            label: "Preload",
+            description: "Плановая/debug XYZ-зона перед Far; первая версия не создаёт в ней particle instances.",
+            color: WORLD_WIND_REGION_COLORS.preload,
+            shape: "volume",
+            visible: () => debug.color_by === "residency",
+            channel: residencyChannel,
+        },
+        {
+            id: "wind_region_origin",
+            label: "World origin",
+            description: "Неподвижный origin общей WorldVolumeGrid; он не следует за Hero или Camera.",
+            color: WORLD_WIND_REGION_COLORS.origin,
+            shape: "point",
+            channel: originChannel,
+        },
+    ];
+}
 
 export const WORLD_WIND_ROOT_INFO: readonly ConfigDescriptionItem[] = [
     group(
@@ -443,6 +619,16 @@ export const WORLD_WIND_PARTICLE_ROOT_INFO: readonly ConfigDescriptionItem[] = [
         "GPU Wind Particles визуализируют настоящее sampled wind field в ограниченном chunk-окне. Они не создают ветер и не заменяют Scene Vectors или Debug Map.",
     ),
     field("enabled", "Частицы ветра", "Включает production particle renderer; debug-вектора управляются отдельными D-флагами."),
+    field(
+        "layout_mode",
+        "Пространственная раскладка",
+        "Region Grid использует фиксированные мировые кубы Ground/Mid/Sky; Legacy Slab сохраняет старый растягиваемый диапазон min/max для сравнения старых сохранений.",
+    ),
+    field(
+        "anchor",
+        "Источник focus",
+        "Выбирает Hero или Camera как focus для видимого particle pool и Region Grid residency; мировой origin и fixed bounds регионов от этого не перемещаются.",
+    ),
 ];
 
 export const WORLD_WIND_PARTICLE_RESPONSE_INFO: readonly ConfigDescriptionItem[] = [
@@ -483,16 +669,85 @@ export const WORLD_WIND_PARTICLE_LIFECYCLE_INFO: readonly ConfigDescriptionItem[
 
 export const WORLD_WIND_PARTICLE_SPATIAL_INFO: readonly ConfigDescriptionItem[] = [
     group(
-        "spatial window",
-        "Ограничивает только видимый GPU pool вокруг Hero или Camera. Аналитическое поле World Wind остаётся доступным за пределами окна.",
+        "legacy slab",
+        "Старый single-slab layout делит произвольный диапазон min/max на Y Cells. Он доступен только в Legacy Slab, не является мировой кубической решёткой и сохранён для сравнения прежнего вида.",
     ),
-    field("anchor", "XZ-якорь окна", "Выбирает Hero или Camera только как XZ-центр видимого particle volume."),
     field("height_reference", "Отсчёт высоты", "World Field фиксирует min/max относительно мировой плоскости поля Y=0. Anchor Legacy сохраняет прежнее вертикальное следование за Hero/Camera."),
     field("window_chunks", "Окно чанков", "Нечётная ширина XZ-окна в логических WorldField cells."),
     field("vertical_cells", "Ячейки по высоте", "Нечётное число стабильных Y-ячеек внутри диапазона min/max; оно не создаёт production-чанки."),
     field("min_height", "Нижняя высота", "Нижняя Y-граница: относительно WorldField Y=0 или anchor — согласно Height Reference."),
     field("max_height", "Верхняя высота", "Верхняя Y-граница: относительно WorldField Y=0 или anchor — согласно Height Reference."),
     field("edge_fade", "Затухание края", "Доля окна, используемая для плавного исчезновения перед wrap/recycle."),
+];
+
+export const WORLD_WIND_REGION_GRID_INFO: readonly ConfigDescriptionItem[] = [
+    group(
+        "region registry",
+        "Region Grid хранит Ground, Mid и Sky как независимые фиксированные области общей WorldVolumeGrid. Области не следуют за Hero по Y: при полёте меняются только focus cell и residency.",
+        [
+            "World Grid задаёт одну неизменную кубическую метрику из WorldField.chunkSize.",
+            "Region задаёт положение и охват целым числом кубов.",
+            "Residency задаёт Near/Mid/Far/Preload вокруг focus и не меняет физический ветер.",
+        ],
+    ),
+];
+
+export const WORLD_WIND_WORLD_GRID_INFO: readonly ConfigDescriptionItem[] = [
+    group(
+        "canonical world grid",
+        "Размер базового куба и origin принадлежат WorldField. Здесь они намеренно не копируются в сохранённый Wind config: runtime trace должен показать реальные read-only значения владельца мира.",
+        [
+            "Каждая XYZ-клетка имеет стабильный целочисленный id.",
+            "Число клеток увеличивает охват и никогда не растягивает размер куба.",
+            "Поля Base Y и Height хранятся в целых чанках, а не в свободных world-space min/max.",
+        ],
+    ),
+];
+
+export const WORLD_WIND_REGION_INFO: readonly ConfigDescriptionItem[] = [
+    group(
+        "fixed wind region",
+        "Один record реестра задаёт неподвижную область ветра в global cell coordinates. Coverage определяет, ограничена ли область по XZ или продолжается как мировая атмосферная страта.",
+    ),
+    field("enabled", "Регион активен", "Включает этот record без изменения настроек двух остальных регионов."),
+    field("coverage", "Охват региона", "World Stratum фиксирует только Y-диапазон и использует текущее XZ residency-окно; Bounded дополнительно использует Center/Size XZ."),
+    field("center_cell_x", "Центр X, чанки", "Целочисленная X-координата центра ограниченного региона в общей мировой решётке."),
+    field("center_cell_z", "Центр Z, чанки", "Целочисленная Z-координата центра ограниченного региона в общей мировой решётке."),
+    field("size_cells_x", "Размер X, чанки", "Нечётное число базовых кубов ограниченного региона по X; размер одного куба не меняется."),
+    field("size_cells_z", "Размер Z, чанки", "Нечётное число базовых кубов ограниченного региона по Z; размер одного куба не меняется."),
+    field("base_cell_y", "Начало Y, чанки", "Индекс первой вертикальной клетки региона относительно неподвижного world origin."),
+    field("height_cells", "Высота, чанки", "Количество целых базовых кубов вверх от Base Y; изменение добавляет или удаляет клетки, но не растягивает их."),
+    field("edge_fade_cells", "Fade границы, чанки", "Ширина мягкого смешивания внутри границы региона в единицах базовой клетки."),
+    field("priority", "Приоритет overlap", "Детерминированно выбирает владельца particle/debug cell при overlap; draw order не влияет. Canonical physics wind пока остаётся общим аналитическим полем."),
+];
+
+export const WORLD_WIND_REGION_RESIDENCY_INFO: readonly ConfigDescriptionItem[] = [
+    group(
+        "xyz residency",
+        "Полные нечётные XYZ-окна вокруг Hero/Camera focus cell. Каждое следующее окно не меньше предыдущего; меняется только пересечение с фиксированными регионами.",
+        [
+            "Near — ближайшие клетки максимальной важности.",
+            "Mid и Far — последовательно более дальние оболочки.",
+            "Preload — пока плановая/debug оболочка; GPU instances заканчиваются на Far.",
+        ],
+    ),
+    field("near_window", "Окно Near", "Полная нечётная ширина кубического Near-окна в базовых клетках."),
+    field("mid_window", "Окно Mid", "Полная нечётная ширина Mid-окна; начало зоны вычисляется из Near."),
+    field("far_window", "Окно Far", "Полная нечётная ширина Far-окна; начало зоны вычисляется из Mid."),
+    field("preload_window", "Окно Preload", "Полная нечётная ширина плановой/debug оболочки. В первой версии она не создаёт particle instances за пределами Far."),
+];
+
+export const WORLD_WIND_REGION_DEBUG_INFO: readonly ConfigDescriptionItem[] = [
+    group(
+        "all-region world trace",
+        "Показывает в сцене fixed bounds всех регионов, мировой origin и residency отдельно от 2D Slice и Scene Vectors. Selected Region только подчёркивает область и не переносит её к Hero.",
+    ),
+    field("selected_region", "Выбранный регион", "Выбирает регион для усиленной линии и локальной проверки; при Show All Regions остальные области остаются видимыми."),
+    field("show_all_regions", "Показывать все регионы", "Оставляет одновременно Ground/Mid/Sky; выключение изолирует выбранный record только для debug."),
+    field("show_planned", "Planned bounds", "Показывает фиксированные запланированные границы region records независимо от particle density и frustum."),
+    field("show_residency", "Residency cells", "Показывает пересечение регионов с Near/Mid/Far/Preload вокруг текущего focus cell."),
+    field("show_origin", "World origin", "Показывает неподвижный origin и базовую мировую cell-метрику."),
+    field("color_by", "Раскраска trace", "Переключает независимые легенды Region, назначенного Profile Domain и Residency. Profile Domain не выдаётся за terrain/CloudField sampling."),
 ];
 
 export const WORLD_WIND_PARTICLE_APPEARANCE_BUDGET_INFO: readonly ConfigDescriptionItem[] = [
@@ -589,6 +844,25 @@ export const WORLD_WIND_RUNTIME_MONITORS: readonly MonitorListItem[] = [
     { key: "densityPhase", label: "density phase", format: (value: number) => Number(value || 0).toFixed(3) },
 ];
 
+export const WORLD_WIND_REGION_RUNTIME_MONITORS: readonly MonitorListItem[] = [
+    { key: "layout_mode", label: "layout" },
+    { key: "cell_size", label: "cell size", format: (value: number) => Number(value || 0).toFixed(2) },
+    { key: "focus_cell_x", label: "focus X" },
+    { key: "focus_cell_y", label: "focus Y" },
+    { key: "focus_cell_z", label: "focus Z" },
+    { key: "ground_min_y", label: "Ground min Y", format: (value: number) => Number(value || 0).toFixed(2) },
+    { key: "ground_max_y", label: "Ground max Y", format: (value: number) => Number(value || 0).toFixed(2) },
+    { key: "mid_min_y", label: "Mid min Y", format: (value: number) => Number(value || 0).toFixed(2) },
+    { key: "mid_max_y", label: "Mid max Y", format: (value: number) => Number(value || 0).toFixed(2) },
+    { key: "sky_min_y", label: "Sky min Y", format: (value: number) => Number(value || 0).toFixed(2) },
+    { key: "sky_max_y", label: "Sky max Y", format: (value: number) => Number(value || 0).toFixed(2) },
+    { key: "planned_region_cells", label: "planned cells" },
+    { key: "active_region_cells", label: "Far resident cells" },
+    { key: "stable_particles_per_cell", label: "stable slots / cell" },
+    { key: "sparse_pool", label: "sparse cap fallback" },
+    { key: "distribution_stride", label: "cell permutation stride" },
+];
+
 export const WORLD_WIND_SAMPLE_MONITORS: readonly MonitorListItem[] = [
     { key: "density01", label: "density", format: (value: number) => Number(value || 0).toFixed(3) },
     { key: "strength01", label: "strength", format: (value: number) => Number(value || 0).toFixed(3) },
@@ -677,6 +951,24 @@ export const WORLD_WIND_CONTROL_LIMITS = {
         orb_light: { min: 0, max: 2, step: 0.01 },
         orb_rim: { min: 0, max: 1, step: 0.01 },
         orb_emission: { min: 0, max: 3, step: 0.01 },
+    },
+    region_grid: {
+        region: {
+            center_cell_x: { min: -1000000, max: 1000000, step: 1 },
+            center_cell_z: { min: -1000000, max: 1000000, step: 1 },
+            size_cells_x: { min: 1, max: 255, step: 2 },
+            size_cells_z: { min: 1, max: 255, step: 2 },
+            base_cell_y: { min: -4096, max: 4096, step: 1 },
+            height_cells: { min: 1, max: 4096, step: 1 },
+            edge_fade_cells: { min: 0, max: 2048, step: 0.25 },
+            priority: { min: -1024, max: 1024, step: 1 },
+        },
+        residency: {
+            near_window: { min: 1, max: 31, step: 2 },
+            mid_window: { min: 1, max: 31, step: 2 },
+            far_window: { min: 1, max: 31, step: 2 },
+            preload_window: { min: 1, max: 31, step: 2 },
+        },
     },
     debug: {
         slice_height: { min: -500, max: 500, step: 0.1 },

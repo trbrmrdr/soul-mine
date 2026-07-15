@@ -182,6 +182,14 @@ production chunk-storage и не каноническая мировая XYZ-с�
 создают три независимо размещённых chunk volumes. Чтобы одновременно видеть и затем
 использовать Ground/Mid/Sky в разных местах мира, вводится отдельный region registry.
 
+Текущий `world_regions_v1` реализует grid, registry, fixed-Y trace, Far particle
+residency и legacy fallback. `Preload` в этой версии является только planned/debug
+границей. Overlap particle candidates выбирают одного владельца по `priority` и
+stable `regionId`; canonical physics sampler ещё не переключается между профилями.
+При достаточном pool cap каждый candidate-cell сохраняет постоянное число slot-ов.
+Если даже один slot на весь максимальный Far-охват не помещается, runtime явно
+показывает `sparse_pool`; это диагностический fallback, а не обещание plane-stability.
+
 - `WorldVolumeGrid` читает один `base_cell_size` из `WorldField.chunkSize`; высота
   клетки равна тому же значению. Ни `Y Cells`, ни высота региона не меняют размер куба.
 - `Ground`, `Mid`, `Sky` — первые records `WindRegionRegistry`. Каждый record имеет
@@ -196,9 +204,10 @@ production chunk-storage и не каноническая мировая XYZ-с�
   управляют готовностью и качеством visual/cache representation. Для первой версии
   достаточно целых кубических окон; отдельные XZ/Y extents разрешены только в Advanced
   и всё равно считаются количеством базовых кубов.
-- При overlap regions смешиваются детерминированно по `priority`, stable `regionId` и
-  boundary weights. Направления смешиваются как vectors. Draw order не является
-  blend mode; отдельный particle pool на регион запрещён.
+- Целевой physics resolver при overlap смешивает regions детерминированно по
+  `priority`, stable `regionId` и boundary weights. Текущий particle adapter выбирает
+  одного visual owner по тем же priority/id; draw order не является blend mode и
+  отдельный particle pool на регион запрещён.
 - Все частицы остаются в одном fixed GPU pool и получают identity
   `(regionId, cellX, cellY, cellZ, slot)`. CPU публикует compact active ranges и не
   создаёт Object3D/record на каждый потенциальный voxel. Один-cell shift обновляет
@@ -206,7 +215,8 @@ production chunk-storage и не каноническая мировая XYZ-с�
   отдельный bounded reseed.
 - 3D trace одним draw показывает fixed bounds всех регионов одновременно, global
   origin, focus cell и residency. `Selected Region` только подчёркивает выбранный
-  record. Режимы `Color by Region / Physical Domain / Residency` имеют разные легенды.
+  record. Реализованные режимы `Color by Region / Profile Domain / Residency` имеют
+  разные легенды; настоящий Physical Domain появится только вместе с terrain/cloud sampler.
   `Ground/Hero/Cloud/Custom slice` остаётся настройкой 2D map/Scene Vectors и не
   перемещает или скрывает 3D region volumes.
 

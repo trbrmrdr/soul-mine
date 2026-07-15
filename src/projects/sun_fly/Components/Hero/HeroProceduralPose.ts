@@ -19,6 +19,7 @@ export type HeroProceduralPoseFrame = {
     rollHoldSign: number;
     rollHoldOn: number;
     pitch: number;
+    verticalPitch: number;
     pitchTarget: number;
     pitchK: number;
     pitchGroundK: number;
@@ -31,12 +32,17 @@ export type HeroProceduralPoseFrame = {
     yawStepFinal: number;
     zRollRaw: number;
     zRollFinal: number;
+    forwardSpeed: number;
+    forwardK: number;
+    forwardOffset: number;
+    forwardPitch: number;
 };
 
 type HeroProceduralPoseUpdateArgs = {
     conf: HeroMotionConfig;
     delta: number;
     effectiveMoveVelocity: Vector3;
+    forwardVelocity: Vector3;
     inputDir: Vector3;
     idleSpeed: number;
     verticalSignal: number;
@@ -61,6 +67,7 @@ export class HeroProceduralPose {
         rollHoldSign: 0,
         rollHoldOn: 0,
         pitch: 0,
+        verticalPitch: 0,
         pitchTarget: 0,
         pitchK: 0,
         pitchGroundK: 1,
@@ -73,6 +80,10 @@ export class HeroProceduralPose {
         yawStepFinal: 0,
         zRollRaw: 0,
         zRollFinal: 0,
+        forwardSpeed: 0,
+        forwardK: 0,
+        forwardOffset: 0,
+        forwardPitch: 0,
     };
 
     yaw = 0;
@@ -102,6 +113,11 @@ export class HeroProceduralPose {
     private _yzMotionK = 1;
     private _yawStepFinal = 0;
     private _bankTargetRaw = 0;
+    private _verticalPitch = 0;
+    private _forwardSpeed = 0;
+    private _forwardK = 0;
+    private _forwardOffset = 0;
+    private _forwardPitch = 0;
 
     update(args: HeroProceduralPoseUpdateArgs) {
         this._poseK = this._getMotionPoseK(args.conf.surface?.align_h, args.phi, args.landHeight);
@@ -109,6 +125,7 @@ export class HeroProceduralPose {
         this._updateYzMotionK(args);
         this._updateHorizontal(args);
         this._updateVertical(args);
+        this._updateForward(args);
         return this._syncFrame();
     }
 
@@ -368,20 +385,45 @@ export class HeroProceduralPose {
         this._pitchTarget = target;
 
         const targetAbs = Math.abs(target);
-        const currentAbs = Math.abs(this.pitch);
+        const currentAbs = Math.abs(this._verticalPitch);
         const signFlip = target !== 0
-            && this.pitch !== 0
-            && Math.sign(target) !== Math.sign(this.pitch);
+            && this._verticalPitch !== 0
+            && Math.sign(target) !== Math.sign(this._verticalPitch);
         const entering = targetAbs > currentAbs && !signFlip;
         const responseTime = entering ? pose.x_in : pose.x_out;
         const blend = 1 - Math.exp(-safeDelta / Math.max(0.001, responseTime));
-        this.pitch += (this._pitchTarget - this.pitch) * blend;
-        if (Math.abs(this.pitch) < 0.000001 && Math.abs(this._pitchTarget) < 0.000001) {
-            this.pitch = 0;
+        this._verticalPitch += (this._pitchTarget - this._verticalPitch) * blend;
+        if (Math.abs(this._verticalPitch) < 0.000001 && Math.abs(this._pitchTarget) < 0.000001) {
+            this._verticalPitch = 0;
         }
 
         this._pitchGroundFactor = groundFactor;
         this._frame.pitchK = v01 * poseK;
+    }
+
+    private _updateForward({ conf, delta, forwardVelocity }: HeroProceduralPoseUpdateArgs) {
+        const pose = conf.animation.forward_pose;
+        const headingX = Math.sin(this.yaw);
+        const headingZ = Math.cos(this.yaw);
+        this._forwardSpeed = Math.max(
+            0,
+            forwardVelocity.x * headingX + forwardVelocity.z * headingZ,
+        );
+        const speedK = pose.enabled
+            ? evalCurve(pose.curve, this._smoothstepRange(
+                pose.speed_range.min,
+                pose.speed_range.max,
+                this._forwardSpeed,
+            ))
+            : 0;
+        const responseT = speedK > this._forwardK ? pose.in_t : pose.out_t;
+        const blend = 1 - Math.exp(-Math.max(0.0001, delta) / Math.max(0.001, responseT));
+        this._forwardK += (speedK - this._forwardK) * blend;
+        if (this._forwardK < 0.0001 && speedK <= 0.0001) this._forwardK = 0;
+
+        const visualK = this._forwardK * this._poseK;
+        this._forwardOffset = pose.forward_offset * visualK;
+        this._forwardPitch = pose.pitch * visualK;
     }
 
     private _getMotionPoseK(alignHeight: unknown, phi: number, landHeight: number) {
@@ -428,7 +470,9 @@ export class HeroProceduralPose {
         this._frame.rollHoldRawX = this._rollHoldSign;
         this._frame.rollHoldSign = this._rollHoldSign;
         this._frame.rollHoldOn = this._rollHoldApplied ? 1 : 0;
+        this.pitch = this._verticalPitch + this._forwardPitch;
         this._frame.pitch = this.pitch;
+        this._frame.verticalPitch = this._verticalPitch;
         this._frame.pitchTarget = this._pitchTarget;
         this._frame.pitchGroundK = this._pitchGroundFactor;
         this._frame.poseK = this._poseK;
@@ -440,6 +484,10 @@ export class HeroProceduralPose {
         this._frame.yawStepFinal = this._yawStepFinal;
         this._frame.zRollRaw = this._bankTargetRaw;
         this._frame.zRollFinal = this.bank;
+        this._frame.forwardSpeed = this._forwardSpeed;
+        this._frame.forwardK = this._forwardK;
+        this._frame.forwardOffset = this._forwardOffset;
+        this._frame.forwardPitch = this._forwardPitch;
         return this._frame;
     }
 

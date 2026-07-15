@@ -23,9 +23,12 @@ export type AppInputSnapshot = {
     moveZ: number;
     lookYawDelta: number;
     lookPitchDelta: number;
+    compositionPanXDelta: number;
+    compositionPanYDelta: number;
     zoomDelta: number;
     moveSourceId: AppInputSourceId | null;
     lookSourceId: AppInputSourceId | null;
+    compositionPanSourceId: AppInputSourceId | null;
     zoomSourceId: AppInputSourceId | null;
     revision: number;
     readonly actions: ReadonlyMap<AppInputActionId, AppInputActionState>;
@@ -37,6 +40,7 @@ export interface AppInputSourceHandle {
     setActive(active: boolean): void;
     setMove(x: number, z: number): void;
     addLookDelta(yawDelta: number, pitchDelta: number): void;
+    addCompositionPanDelta(xDelta: number, yDelta: number): void;
     addZoomDelta(delta: number): void;
     setActionHeld(id: AppInputActionId, held: boolean, value?: number): void;
     pulseAction(id: AppInputActionId, value?: number): void;
@@ -61,6 +65,9 @@ type InputSourceState = {
     lookYawDelta: number;
     lookPitchDelta: number;
     lookActivityAt: number;
+    compositionPanXDelta: number;
+    compositionPanYDelta: number;
+    compositionPanActivityAt: number;
     zoomDelta: number;
     zoomActivityAt: number;
     actions: Map<AppInputActionId, SourceActionState>;
@@ -109,9 +116,12 @@ export class AppInputRouter {
             moveZ: 0,
             lookYawDelta: 0,
             lookPitchDelta: 0,
+            compositionPanXDelta: 0,
+            compositionPanYDelta: 0,
             zoomDelta: 0,
             moveSourceId: null,
             lookSourceId: null,
+            compositionPanSourceId: null,
             zoomSourceId: null,
             revision: 0,
             actions: this._actions,
@@ -138,6 +148,9 @@ export class AppInputRouter {
             lookYawDelta: 0,
             lookPitchDelta: 0,
             lookActivityAt: -Infinity,
+            compositionPanXDelta: 0,
+            compositionPanYDelta: 0,
+            compositionPanActivityAt: -Infinity,
             zoomDelta: 0,
             zoomActivityAt: -Infinity,
             actions: new Map<AppInputActionId, SourceActionState>(),
@@ -153,6 +166,7 @@ export class AppInputRouter {
         const now = finite(time, nowMs());
         const moveOwner = this._pickMoveOwner(now);
         const lookOwner = this._pickDeltaOwner("look");
+        const compositionPanOwner = this._pickDeltaOwner("compositionPan");
         const zoomOwner = this._pickDeltaOwner("zoom");
 
         frame.moveX = moveOwner?.moveX ?? 0;
@@ -161,6 +175,9 @@ export class AppInputRouter {
         frame.lookYawDelta = lookOwner?.lookYawDelta ?? 0;
         frame.lookPitchDelta = lookOwner?.lookPitchDelta ?? 0;
         frame.lookSourceId = lookOwner?.id ?? null;
+        frame.compositionPanXDelta = compositionPanOwner?.compositionPanXDelta ?? 0;
+        frame.compositionPanYDelta = compositionPanOwner?.compositionPanYDelta ?? 0;
+        frame.compositionPanSourceId = compositionPanOwner?.id ?? null;
         frame.zoomDelta = zoomOwner?.zoomDelta ?? 0;
         frame.zoomSourceId = zoomOwner?.id ?? null;
         frame.revision += 1;
@@ -221,6 +238,18 @@ export class AppInputRouter {
         source.lookYawDelta += yaw;
         source.lookPitchDelta += pitch;
         source.lookActivityAt = nowMs();
+    }
+
+    /** @internal */
+    _addCompositionPanDelta(id: AppInputSourceId, xDelta: number, yDelta: number) {
+        const source = this._sources.get(id);
+        if (!source || !source.active) return;
+        const x = finite(xDelta);
+        const y = finite(yDelta);
+        if (Math.abs(x) <= 0.0000001 && Math.abs(y) <= 0.0000001) return;
+        source.compositionPanXDelta += x;
+        source.compositionPanYDelta += y;
+        source.compositionPanActivityAt = nowMs();
     }
 
     /** @internal */
@@ -298,17 +327,28 @@ export class AppInputRouter {
         return owner;
     }
 
-    private _pickDeltaOwner(channel: "look" | "zoom") {
+    private _pickDeltaOwner(channel: "look" | "compositionPan" | "zoom") {
         let owner: InputSourceState | null = null;
         for (const source of this._sources.values()) {
             if (!this._isSourceEligible(source)) continue;
             const hasDelta = channel === "look"
                 ? Math.abs(source.lookYawDelta) > 0.0000001 || Math.abs(source.lookPitchDelta) > 0.0000001
-                : Math.abs(source.zoomDelta) > 0.0000001;
+                : channel === "compositionPan"
+                    ? Math.abs(source.compositionPanXDelta) > 0.0000001
+                        || Math.abs(source.compositionPanYDelta) > 0.0000001
+                    : Math.abs(source.zoomDelta) > 0.0000001;
             if (!hasDelta) continue;
-            const sourceTime = channel === "look" ? source.lookActivityAt : source.zoomActivityAt;
+            const sourceTime = channel === "look"
+                ? source.lookActivityAt
+                : channel === "compositionPan"
+                    ? source.compositionPanActivityAt
+                    : source.zoomActivityAt;
             const ownerTime = owner
-                ? channel === "look" ? owner.lookActivityAt : owner.zoomActivityAt
+                ? channel === "look"
+                    ? owner.lookActivityAt
+                    : channel === "compositionPan"
+                        ? owner.compositionPanActivityAt
+                        : owner.zoomActivityAt
                 : -Infinity;
             if (this._isBetterOwner(source, owner, sourceTime, ownerTime)) owner = source;
         }
@@ -351,6 +391,8 @@ export class AppInputRouter {
         this._sources.forEach((source) => {
             source.lookYawDelta = 0;
             source.lookPitchDelta = 0;
+            source.compositionPanXDelta = 0;
+            source.compositionPanYDelta = 0;
             source.zoomDelta = 0;
         });
     }
@@ -362,6 +404,9 @@ export class AppInputRouter {
         source.lookYawDelta = 0;
         source.lookPitchDelta = 0;
         source.lookActivityAt = -Infinity;
+        source.compositionPanXDelta = 0;
+        source.compositionPanYDelta = 0;
+        source.compositionPanActivityAt = -Infinity;
         source.zoomDelta = 0;
         source.zoomActivityAt = -Infinity;
         source.actions.forEach((state, actionId) => {
@@ -384,9 +429,12 @@ export class AppInputRouter {
         this._snapshot.moveZ = 0;
         this._snapshot.lookYawDelta = 0;
         this._snapshot.lookPitchDelta = 0;
+        this._snapshot.compositionPanXDelta = 0;
+        this._snapshot.compositionPanYDelta = 0;
         this._snapshot.zoomDelta = 0;
         this._snapshot.moveSourceId = null;
         this._snapshot.lookSourceId = null;
+        this._snapshot.compositionPanSourceId = null;
         this._snapshot.zoomSourceId = null;
     }
 
@@ -452,6 +500,10 @@ class RouterSourceHandle implements AppInputSourceHandle {
 
     addLookDelta(yawDelta: number, pitchDelta: number) {
         if (!this._disposed) this._router._addLookDelta(this.id, yawDelta, pitchDelta);
+    }
+
+    addCompositionPanDelta(xDelta: number, yDelta: number) {
+        if (!this._disposed) this._router._addCompositionPanDelta(this.id, xDelta, yDelta);
     }
 
     addZoomDelta(delta: number) {

@@ -1,19 +1,11 @@
 import {
-    BufferGeometry,
     Color,
     CylinderGeometry,
     DoubleSide,
-    Float32BufferAttribute,
     Group,
-    InstancedMesh,
     MathUtils,
-    Matrix4,
     Mesh,
     MeshBasicMaterial,
-    Quaternion,
-    ShaderMaterial,
-    SphereGeometry,
-    Vector2,
     Vector3,
 } from "three";
 import { FolderApi } from "tweakpane";
@@ -22,7 +14,6 @@ import {
     addConfigDebugToggle,
     addConfigDescriptionList,
     addConfigEnableBinding,
-    addConfigEnableToggle,
     addConfigResetButton,
     addLabeledSectionBlade,
 } from "../../../../base/tweakpane/TweakpaneTools";
@@ -34,8 +25,8 @@ import {
     CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX,
     CLOUD_FIELD_SCREEN_WINDOW_MAX,
     CLOUD_FIELD_SCREEN_QUALITY_STEPS,
-    applyCloudFieldVolumeProfile,
-    captureCloudFieldVolumeProfile,
+    applyCloudFieldVolumeGeometry,
+    captureCloudFieldVolumeGeometry,
     CloudFieldConfig,
     createCloudFieldAppearanceConfig,
     createCloudFieldConfig,
@@ -48,7 +39,6 @@ import {
     resolveCloudFieldVerticalBounds,
     type CloudFieldAppearanceConfig,
     type CloudFieldVolumeAppearanceConfig,
-    type CloudFieldVolumeProfileId,
     type CloudFieldVerticalBounds,
 } from "./CloudFieldConfig";
 import { createCloudFieldStateConfig } from "./CloudFieldStateConfig";
@@ -64,11 +54,13 @@ import {
     CLOUD_FIELD_APPEARANCE_ROOT_INFO,
     CLOUD_FIELD_APPEARANCE_INFO,
     CLOUD_FIELD_ISLAND_CLOUDS_INFO,
+    CLOUD_FIELD_ISLAND_DISTRIBUTION_INFO,
+    CLOUD_FIELD_ISLAND_SHAPE_INFO,
     CLOUD_FIELD_ISLAND_MONITORS,
     CLOUD_FIELD_GUI,
     CLOUD_FIELD_LIGHT_INFO,
     CLOUD_FIELD_PRESET_INFO,
-    CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS,
+    CLOUD_FIELD_VOLUME_GEOMETRY_CONTROLS,
     CLOUD_FIELD_RENDER_BUDGET_INFO,
     CLOUD_FIELD_ROOT_INFO,
     CLOUD_FIELD_SCREEN_MONITORS,
@@ -90,22 +82,18 @@ import {
     CLOUD_FIELD_VOLUME_APPEARANCE_INFO,
     CLOUD_FIELD_VOLUME_DAY_PALETTE_INFO,
     CLOUD_FIELD_VOLUME_NIGHT_PALETTE_INFO,
-    CLOUD_FIELD_VOLUME_PROFILE_OPTIONS,
     CLOUD_FIELD_VOLUME_UNDERSIDE_INFO,
 } from "./CloudFieldGuiMeta";
 import {
     CLOUD_FIELD_SOLAR_PATH_DEBUG_LEGEND,
     CloudFieldSolarPathDebug,
 } from "./CloudFieldSolarPathDebug";
-import { CloudFieldMap, CloudFieldMapState, sampleCloudField2D } from "./CloudFieldMap";
 import {
     registerSunFlyQuickControlTarget,
     SUNFLY_QUICK_CONTROL_TARGETS,
 } from "../QuickControls/SunFlyQuickControlNavigation";
 
 const CONFIG_KEY = "cloud_field_config_v2";
-const _identityQuaternion = new Quaternion();
-const PI2 = Math.PI * 2;
 const CLOUD_SCREEN_MAIN_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "enabled",
     "screen_enabled",
@@ -114,7 +102,6 @@ const CLOUD_SCREEN_MAIN_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "screen_quality",
     "screen_steps",
     "screen_scale",
-    "screen_far",
     "screen_far_chunks",
     "altitude",
     "height",
@@ -127,7 +114,6 @@ const CLOUD_SCREEN_MAIN_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "screen_wind",
     "screen_wind_dir",
     "screen_exposure",
-    "preview_enabled",
 ];
 const CLOUD_SCREEN_SHAPE_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "screen_height_softness",
@@ -156,7 +142,6 @@ const CLOUD_RENDER_BUDGET_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "screen_bounds_debug",
     "chunk_window",
     "edge_fade_chunks",
-    "preview_enabled",
 ];
 const CLOUD_SCREEN_LIGHT_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "screen_mood",
@@ -169,7 +154,7 @@ const CLOUD_SCREEN_LIGHT_RESET_KEYS: (keyof CloudFieldConfig)[] = [
 ];
 
 export type CloudFieldVolumeAppearanceQuickPatch = Partial<
-    Omit<CloudFieldVolumeAppearanceConfig, "profiles" | "stable">
+    Omit<CloudFieldVolumeAppearanceConfig, "experimental" | "stable">
 >;
 
 export type CloudFieldAppearanceQuickPatch = Partial<
@@ -187,135 +172,6 @@ function pickCloudFieldDefaults(keys: (keyof CloudFieldConfig)[]) {
     });
     return out as Record<string, any>;
 }
-
-function clamp01(value: number) {
-    return Math.min(1, Math.max(0, value));
-}
-
-function smoothstep(edge0: number, edge1: number, value: number) {
-    if (edge1 <= edge0) return value >= edge1 ? 1 : 0;
-    const t = clamp01((value - edge0) / (edge1 - edge0));
-    return t * t * (3 - 2 * t);
-}
-
-function hash01(x: number, z: number, salt: number) {
-    const v = Math.sin(x * 127.1 + z * 311.7 + salt * 74.7) * 43758.5453123;
-    return v - Math.floor(v);
-}
-
-function normalizeOddWindow(value: number) {
-    const n = Math.max(1, Math.floor(value));
-    return n % 2 === 0 ? n + 1 : n;
-}
-
-// Мягкий облачный слой: стопка квадов над density-map.
-// Макро-форма берётся из той же field-space карты (uMap), деталь — собственный value-noise FBM
-// с domain warp; edge fade считается от непрерывной позиции героя, а не от snapped chunk-center.
-const CLOUD_SOFT_VERTEX = `
-    uniform vec2 uFieldCenter;
-    uniform float uHeight;
-    attribute float aLayer;
-    varying vec2 vFieldPos;
-    varying float vLayer;
-    void main() {
-        vLayer = aLayer;
-        vFieldPos = position.xz + uFieldCenter;
-        vec3 p = position;
-        p.y += (aLayer - 0.5) * uHeight;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-    }
-`;
-
-const CLOUD_SOFT_FRAGMENT = `
-    uniform sampler2D uMap;
-    uniform vec2 uMapMin;
-    uniform float uMapSize;
-    uniform vec2 uFadeCenter;
-    uniform float uFadeInner;
-    uniform float uFadeOuter;
-    uniform float uTime;
-    uniform float uOpacity;
-    uniform float uDetail;
-    uniform float uWarp;
-    uniform float uDrift;
-    uniform float uDetailScale;
-    uniform float uSoftness;
-    uniform float uLight;
-    uniform vec3 uColorLow;
-    uniform vec3 uColorMid;
-    uniform vec3 uColorHigh;
-    varying vec2 vFieldPos;
-    varying float vLayer;
-
-    float hash12(vec2 p) {
-        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-        p3 += dot(p3, p3.yzx + 33.33);
-        return fract((p3.x + p3.y) * p3.z);
-    }
-
-    float valueNoise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        f = f * f * (3.0 - 2.0 * f);
-        float a = hash12(i);
-        float b = hash12(i + vec2(1.0, 0.0));
-        float c = hash12(i + vec2(0.0, 1.0));
-        float d = hash12(i + vec2(1.0, 1.0));
-        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-    }
-
-    float fbm4(vec2 p) {
-        float v = 0.0;
-        float amp = 0.5;
-        for (int i = 0; i < 4; i++) {
-            v += amp * valueNoise(p);
-            p = p * 2.03 + 11.7;
-            amp *= 0.5;
-        }
-        return v;
-    }
-
-    void main() {
-        float fadeDist = max(abs(vFieldPos.x - uFadeCenter.x), abs(vFieldPos.y - uFadeCenter.y));
-        float windowFade = 1.0 - smoothstep(uFadeInner, uFadeOuter, fadeDist);
-        if (windowFade <= 0.004) discard;
-
-        vec2 uv = (vFieldPos - uMapMin) / max(0.0001, uMapSize);
-        float macro = texture2D(uMap, uv).g;
-        if (macro <= 0.01) discard;
-
-        vec2 wind = uTime * uDrift * vec2(0.9, -0.6);
-        vec2 p = vFieldPos * uDetailScale;
-        vec2 warp = vec2(fbm4(p * 0.5 + wind), fbm4(p * 0.5 + 7.31 - wind)) - 0.5;
-        float detail = fbm4(p + warp * uWarp * 2.0 + wind * 1.6);
-
-        float vertical = 1.0 - abs(vLayer * 2.0 - 1.0);
-        float body = macro * (0.62 + (detail - 0.5) * uDetail);
-        body *= smoothstep(0.05, 0.6, vertical + (detail - 0.5) * 0.5);
-        float alpha = smoothstep(0.12, 0.12 + max(0.02, uSoftness), body);
-        alpha *= windowFade * uOpacity * (0.4 + vertical * 0.35);
-        if (alpha <= 0.008) discard;
-
-        float lit = texture2D(uMap, uv + vec2(-1.5, 1.5) / max(0.0001, uMapSize)).g;
-        float lightK = clamp(0.55 + (macro - lit) * 2.4 * uLight + (vLayer - 0.5) * 0.5, 0.0, 1.0);
-        vec3 col = mix(uColorLow, uColorMid, lightK);
-        col = mix(col, uColorHigh, smoothstep(0.72, 1.0, lightK) * 0.6);
-
-        gl_FragColor = vec4(col, alpha);
-    }
-`;
-
-type CloudCluster = {
-    center_x: number;
-    center_z: number;
-    min_x: number;
-    max_x: number;
-    min_z: number;
-    max_z: number;
-    weight: number;
-    variation: number;
-    cells: number;
-};
 
 type CloudScreenRuntimeState = {
     enabled: boolean;
@@ -337,6 +193,9 @@ type CloudScreenRuntimeState = {
     islandDepthCapSafe?: boolean;
     islandAvailable?: boolean;
     islandActive?: boolean;
+    upperCameraVisible?: boolean;
+    islandCameraVisible?: boolean;
+    cloudMarchCulled?: boolean;
 };
 
 export class CloudField extends Group {
@@ -345,59 +204,13 @@ export class CloudField extends Group {
     static guiFolder: FolderApi | null = null;
 
     readonly worldField: WorldField;
-    readonly map = new CloudFieldMap();
     config: CloudFieldConfig;
 
-    private _mesh: InstancedMesh | null = null;
-    private _material: MeshBasicMaterial | null = null;
-    private _geometry: SphereGeometry | null = null;
-    private _softMesh: Mesh | null = null;
-    private _softMaterial: ShaderMaterial | null = null;
-    private _softGeometry: BufferGeometry | null = null;
-    private _softLayoutKey = "";
-    private _visualTime = 0;
-    private _blobCount = 0;
-    // Fade blobs считается в shader от непрерывной field-позиции героя (uniforms общие на материал).
-    private readonly _blobFadeUniforms = {
-        uFadeCenter: { value: new Vector2() },
-        uFadeInner: { value: 0 },
-        uFadeOuter: { value: 1 },
-    };
-    private _clusterMesh: Mesh | null = null;
-    private _clusterMaterial: MeshBasicMaterial | null = null;
-    private _clusterGeometry: BufferGeometry | null = null;
-    private _clusterStateKey = "";
-    private _meshCapacity = 0;
-    private _meshStateKey = "";
-    private readonly _matrix = new Matrix4();
-    private readonly _position = new Vector3();
-    private readonly _scale = new Vector3();
     private readonly _rootShift = new Vector3();
-    private readonly _heroField = new Vector2();
-    private readonly _colorLow = new Color();
-    private readonly _colorMid = new Color();
-    private readonly _colorHigh = new Color();
-    private readonly _tmpColor = new Color();
-    private _previewCanvas: HTMLCanvasElement | null = null;
-    private _previewCtx: CanvasRenderingContext2D | null = null;
-    private _previewParent: HTMLElement | null = null;
-    private _previewImage: ImageData | null = null;
-    private _previewSourceCanvas: HTMLCanvasElement | null = null;
-    private _previewSourceCtx: CanvasRenderingContext2D | null = null;
-    private _previewSourceKey = "";
-    private _previewDrawCooldown = 0;
-    private _lastPreviewMarkerX = Number.NaN;
-    private _lastPreviewMarkerY = Number.NaN;
-    private _lastPreviewCropX = Number.NaN;
-    private _lastPreviewCropY = Number.NaN;
     private _folder: FolderApi | null = null;
     private _skyTimeGuiFolder: FolderApi | null = null;
     private _skyGuiFolder: FolderApi | null = null;
     private _nightSkyGuiFolder: FolderApi | null = null;
-    private _volumeWorldAltitudeInput: any = null;
-    private _volumeWorldHeightInput: any = null;
-    private _volumeIslandGapInput: any = null;
-    private _volumeIslandDepthInput: any = null;
     private readonly _worldGuiItems: any[] = [];
     private readonly _legacyStarGuiItems: any[] = [];
     private _externalStarsActive = false;
@@ -416,22 +229,26 @@ export class CloudField extends Group {
     private _morphWindBackup: { speed: number; direction: number } | null = null;
     private readonly _sunRuntimeColor = new Color();
     private readonly _sunTwilightColor = new Color();
+    private readonly _sunRuntimeDirection = new Vector3();
+    private readonly _sunRuntime = {
+        direction: this._sunRuntimeDirection,
+        color: this._sunRuntimeColor,
+        intensity: 0,
+        hour: 12,
+        dayFactor: 1,
+        elevation: 16,
+        azimuth: 122,
+    };
     private _solarPathDebug: CloudFieldSolarPathDebug | null = null;
     private readonly _solarPathDebugCenter = new Vector3();
     private readonly _solarPathDebugDirection = new Vector3();
+    private readonly _solarPathDebugRuntime = {
+        direction: this._solarPathDebugDirection,
+        hour: 12,
+    };
     private _volumeExperimentRuntimeEnabled = false;
-    private _volumeAppliedProfile: CloudFieldVolumeProfileId = "both";
 
     private readonly _runtime = {
-        visible_n: 0,
-        map_size: 0,
-        map_res: 0,
-        center_x: 0,
-        center_z: 0,
-        map_builds: 0,
-        map_build_ms: 0,
-        mesh_builds: 0,
-        soft_builds: 0,
         screen_pass_enabled: false,
         screen_mode: "source_world",
         screen_scale: 0.5,
@@ -440,11 +257,6 @@ export class CloudField extends Group {
         screen_render_h: 0,
         screen_depth_ok: false,
         screen_cloud_ms: 0,
-        capacity_n: 0,
-        cluster_n: 0,
-        cluster_vertices: 0,
-        preview_builds: 0,
-        preview_draws: 0,
         state_enabled: false,
         state_resolution: 0,
         state_world_size: 0,
@@ -456,15 +268,21 @@ export class CloudField extends Group {
         island_depth_safe: false,
         island_available: false,
         island_active: false,
+        upper_camera_visible: true,
+        island_camera_visible: false,
+        cloud_march_culled: false,
     };
 
     constructor(worldField: WorldField) {
         super();
         this.name = "CloudField";
         this.worldField = worldField;
-        this.config = normalizeCloudFieldConfig(options.Read(CONFIG_KEY, createCloudFieldConfig(), true));
+        // Read the saved object before defaults are merged. The normalizer owns
+        // that merge and needs the original key presence to migrate legacy
+        // volume profiles into the independent Upper / Island layer settings.
+        const storedConfig = options.Get(CONFIG_KEY, null) as Partial<CloudFieldConfig> | null;
+        this.config = normalizeCloudFieldConfig(storedConfig);
         this._volumeExperimentRuntimeEnabled = this.config.volume_appearance.experimental_enabled;
-        this._volumeAppliedProfile = this.config.volume_appearance.profile;
         // Миграция удаляет старые volume/wake параметры сразу, а не ждёт
         // следующего ручного изменения GUI.
         options.Set(CONFIG_KEY, this.config);
@@ -488,11 +306,15 @@ export class CloudField extends Group {
                     direction: this.config.screen_wind_dir,
                 };
             }
-            this.config.screen_wind = environment.wind.speed * environment.wind.cloud_speed_scale;
-            this.config.screen_wind_dir = environment.wind.direction;
+            this.config.screen_wind = MathUtils.clamp(
+                environment.wind.speed * environment.wind.cloud_speed_scale,
+                0,
+                3,
+            );
+            this.config.screen_wind_dir = MathUtils.clamp(environment.wind.direction, -180, 180);
         } else if (this._morphWindBackup) {
-            this.config.screen_wind = this._morphWindBackup.speed;
-            this.config.screen_wind_dir = this._morphWindBackup.direction;
+            this.config.screen_wind = MathUtils.clamp(this._morphWindBackup.speed, 0, 3);
+            this.config.screen_wind_dir = MathUtils.clamp(this._morphWindBackup.direction, -180, 180);
             this._morphWindBackup = null;
         }
     }
@@ -513,9 +335,12 @@ export class CloudField extends Group {
         return this._nightSkyGuiFolder;
     }
 
-    getSunRuntime(out: Vector3 = new Vector3()) {
+    getSunRuntime(out: Vector3 = this._sunRuntimeDirection) {
         const runtime = this._skyTimeState.runtime;
-        out.set(runtime.sun_x, runtime.sun_y, runtime.sun_z).normalize();
+        const direction = this._sunRuntimeDirection
+            .set(runtime.sun_x, runtime.sun_y, runtime.sun_z)
+            .normalize();
+        if (out !== direction) out.copy(direction);
         const manualTransition = this.config.sky.experimental_enabled
             && this.config.sky.transition_mode === "manual";
         const manualNight = MathUtils.clamp(this.config.sky.day_night_mix, 0, 1);
@@ -531,17 +356,14 @@ export class CloudField extends Group {
                 this._sunTwilightColor.set(this.config.appearance.sun_twilight_color),
                 twilightFactor,
             );
-        return {
-            direction: out,
-            color: this._sunRuntimeColor,
-            intensity: this.config.sky.sun_enabled
-                ? this.config.sky.sun_intensity * dayFactor
-                : 0,
-            hour: runtime.hour,
-            dayFactor,
-            elevation: runtime.sun_elevation,
-            azimuth: runtime.sun_azimuth,
-        };
+        this._sunRuntime.intensity = this.config.sky.sun_enabled
+            ? this.config.sky.sun_intensity * dayFactor
+            : 0;
+        this._sunRuntime.hour = runtime.hour;
+        this._sunRuntime.dayFactor = dayFactor;
+        this._sunRuntime.elevation = runtime.sun_elevation;
+        this._sunRuntime.azimuth = runtime.sun_azimuth;
+        return this._sunRuntime;
     }
 
     getSkyNightFactor() {
@@ -562,49 +384,6 @@ export class CloudField extends Group {
         (this._nightSkyGuiFolder as any)?.refresh?.();
     }
 
-    attachPreview(parent: HTMLElement | null | undefined) {
-        if (!parent || this._previewParent === parent) return;
-        this.detachPreview();
-
-        this._previewParent = parent;
-        if (!parent.style.position) {
-            parent.style.position = "relative";
-        }
-
-        const canvas = document.createElement("canvas");
-        canvas.className = "sun-fly-cloud-field-preview";
-        canvas.style.position = "absolute";
-        canvas.style.left = "12px";
-        canvas.style.bottom = "12px";
-        canvas.style.zIndex = "8";
-        canvas.style.pointerEvents = "none";
-        canvas.style.display = "none";
-        canvas.style.border = "1px solid rgba(255,255,255,0.32)";
-        canvas.style.background = "rgba(4,8,16,0.42)";
-        canvas.style.imageRendering = "pixelated";
-        canvas.style.boxShadow = "0 8px 24px rgba(0,0,0,0.28)";
-        parent.appendChild(canvas);
-
-        this._previewCanvas = canvas;
-        this._previewCtx = canvas.getContext("2d");
-    }
-
-    detachPreview() {
-        this._previewCanvas?.remove();
-        this._previewCanvas = null;
-        this._previewCtx = null;
-        this._previewParent = null;
-        this._previewImage = null;
-        this._previewSourceCanvas = null;
-        this._previewSourceCtx = null;
-        this._previewSourceKey = "";
-        this._previewDrawCooldown = 0;
-        this._lastPreviewMarkerX = Number.NaN;
-        this._lastPreviewMarkerY = Number.NaN;
-        this._lastPreviewCropX = Number.NaN;
-        this._lastPreviewCropY = Number.NaN;
-    }
-
     applyGuiConfig() {
         this._applyConfig(true, true);
     }
@@ -619,7 +398,7 @@ export class CloudField extends Group {
         commit = true,
     ) {
         Object.assign(this.config, patch);
-        this._syncCurrentVolumeProfileFromRoot();
+        this._syncCurrentVolumeGeometryFromRoot();
         this._applyConfig(commit, commit);
     }
 
@@ -627,17 +406,12 @@ export class CloudField extends Group {
         patch: CloudFieldVolumeAppearanceQuickPatch,
         commit = true,
     ) {
-        const { experimental_enabled, profile, render_sides, ...rootPatch } = patch;
+        const { experimental_enabled, ...rootPatch } = patch;
         if (typeof experimental_enabled === "boolean") {
             this._setVolumeExperimentEnabled(experimental_enabled);
         }
-        const requestedProfile = profile
-            ?? (render_sides === "above" || render_sides === "below" || render_sides === "both"
-                ? render_sides
-                : undefined);
-        if (requestedProfile) this._setVolumeProfile(requestedProfile);
         Object.assign(this.config.volume_appearance, rootPatch);
-        this._syncCurrentVolumeProfileFromRoot();
+        this._syncCurrentVolumeGeometryFromRoot();
         this._applyConfig(commit, commit);
     }
 
@@ -652,10 +426,10 @@ export class CloudField extends Group {
         this._applyConfig(commit, commit);
     }
 
-    private _syncCurrentVolumeProfileFromRoot() {
+    private _syncCurrentVolumeGeometryFromRoot() {
         const volume = this.config.volume_appearance;
-        captureCloudFieldVolumeProfile(
-            volume.experimental_enabled ? volume.profiles[volume.profile] : volume.stable,
+        captureCloudFieldVolumeGeometry(
+            volume.experimental_enabled ? volume.experimental : volume.stable,
             this.config,
         );
     }
@@ -667,43 +441,15 @@ export class CloudField extends Group {
             return;
         }
         if (enabled) {
-            captureCloudFieldVolumeProfile(volume.stable, this.config);
+            captureCloudFieldVolumeGeometry(volume.stable, this.config);
             volume.experimental_enabled = true;
-            applyCloudFieldVolumeProfile(this.config, volume.profiles[volume.profile]);
-            if (volume.profile === "island") {
-                this.config.island_clouds.experimental_enabled = true;
-                this.config.island_clouds.mode = "island_only";
-            }
+            applyCloudFieldVolumeGeometry(this.config, volume.experimental);
         } else {
-            captureCloudFieldVolumeProfile(volume.profiles[volume.profile], this.config);
+            captureCloudFieldVolumeGeometry(volume.experimental, this.config);
             volume.experimental_enabled = false;
-            applyCloudFieldVolumeProfile(this.config, volume.stable);
+            applyCloudFieldVolumeGeometry(this.config, volume.stable);
         }
         this._volumeExperimentRuntimeEnabled = enabled;
-    }
-
-    private _setVolumeProfile(profile: CloudFieldVolumeProfileId) {
-        const volume = this.config.volume_appearance;
-        const previous = this._volumeAppliedProfile;
-        if (profile === previous) {
-            volume.profile = profile;
-            return;
-        }
-        if (volume.experimental_enabled) {
-            captureCloudFieldVolumeProfile(volume.profiles[previous], this.config);
-        }
-        volume.profile = profile;
-        volume.render_sides = profile === "above" || profile === "below" ? profile : "both";
-        if (profile === "island") {
-            this.config.island_clouds.experimental_enabled = true;
-            this.config.island_clouds.mode = "island_only";
-        } else if (previous === "island" && this.config.island_clouds.mode === "island_only") {
-            this.config.island_clouds.mode = "upper_only";
-        }
-        if (volume.experimental_enabled) {
-            applyCloudFieldVolumeProfile(this.config, volume.profiles[profile]);
-        }
-        this._volumeAppliedProfile = profile;
     }
 
     setQuickSkyTimeMode(mode: "day" | "cycle" | "night") {
@@ -734,26 +480,14 @@ export class CloudField extends Group {
 
     private _applyConfig(commit: boolean, refreshGui: boolean) {
         this._normalizeConfigInPlace();
-        this._syncVolumeProfileBindingLabels();
         if (commit) {
             options.Set(CONFIG_KEY, this.config);
             this._configListeners.forEach((listener) => listener());
         }
-        this._meshStateKey = "";
-        this._clusterStateKey = "";
         if (!this.config.enabled) {
             this.releaseHeavyResources();
         }
         if (refreshGui) (options.gui as any)?.refresh?.();
-    }
-
-    private _syncVolumeProfileBindingLabels() {
-        const islandProfile = this.config.volume_appearance.experimental_enabled
-            && this.config.volume_appearance.profile === "island";
-        if (this._volumeWorldAltitudeInput) this._volumeWorldAltitudeInput.hidden = islandProfile;
-        if (this._volumeWorldHeightInput) this._volumeWorldHeightInput.hidden = islandProfile;
-        if (this._volumeIslandGapInput) this._volumeIslandGapInput.hidden = !islandProfile;
-        if (this._volumeIslandDepthInput) this._volumeIslandDepthInput.hidden = !islandProfile;
     }
 
     private _trackWorldGuiItem(api: any) {
@@ -764,15 +498,6 @@ export class CloudField extends Group {
 
     private _addRenderBudgetGui(folder: FolderApi) {
         const onChange = () => this.applyGuiConfig();
-        addConfigEnableToggle({
-            folder,
-            getEnabled: () => this.config.enabled === true,
-            setEnabled: (enabled) => {
-                this.config.enabled = enabled;
-                onChange();
-            },
-            tooltip: "CloudField",
-        });
         addConfigDescriptionList({
             folder,
             expanded: false,
@@ -788,6 +513,15 @@ export class CloudField extends Group {
             legend: CLOUD_FIELD_BOUNDS_DEBUG_LEGEND,
             onChange: () => this.applyGuiConfig(),
         });
+        this._trackWorldGuiItem(folder.addInput(this.config, "screen_debug_view", {
+            label: "shader view",
+            options: {
+                Final: "final",
+                "Cloud only": "cloud_only",
+                Depth: "depth",
+                Density: "density",
+            },
+        }).on("change", onChange));
         addConfigResetButton({
             folder,
             target: this.config as unknown as Record<string, any>,
@@ -811,7 +545,6 @@ export class CloudField extends Group {
         addLabeledSectionBlade({ folder, title: "Trace distance", accent: CLOUD_FIELD_GUI.accent });
         this._trackWorldGuiItem(folder.addInput(this.config, "screen_far_chunks", { label: CLOUD_FIELD_GUI.farDistance, min: 2, max: CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX, step: 1 }).on("change", onChange));
         this._trackWorldGuiItem(folder.addInput(this.config, "screen_lod_chunks", { label: "shadow / LOD distance", min: 2, max: CLOUD_FIELD_SCREEN_WINDOW_MAX, step: 1 }).on("change", onChange));
-        this._trackWorldGuiItem(folder.addInput(this.config, "preview_enabled", { label: CLOUD_FIELD_GUI.mapPreview }).on("change", onChange));
         return folder;
     }
 
@@ -822,6 +555,13 @@ export class CloudField extends Group {
             expanded: false,
         });
         const onChange = () => this.applyGuiConfig();
+        addConfigEnableBinding({
+            folder,
+            model: this.config as unknown as Record<string, any>,
+            key: "enabled",
+            onChange,
+            tooltip: "CloudField",
+        });
 
         const cloudFolder = folder;
         // Основные режимы: world_clouds - игровой (сцена видна, облака композитятся поверх),
@@ -892,7 +632,7 @@ export class CloudField extends Group {
 
         const refreshScreenGui = () => {
             syncQualitySteps();
-            this._syncCurrentVolumeProfileFromRoot();
+            this._syncCurrentVolumeGeometryFromRoot();
             (cloudFolder as any).refresh?.();
             onChange();
             syncModeGui();
@@ -901,6 +641,10 @@ export class CloudField extends Group {
         const stateGuiItems: any[] = [];
         const skyGuiItems: any[] = [];
         const volumeAppearanceGuiItems: any[] = [];
+        const islandDistributionGuiItems: any[] = [];
+        const islandLayerGuiItems: any[] = [];
+        const islandV2ShapeGuiItems: any[] = [];
+        const upperGeometryGuiItems: any[] = [];
         const cloudAppearanceGuiItems: any[] = [];
         const skyExperimentalFolders: any[] = [];
         const skyManualMixInputs: any[] = [];
@@ -934,6 +678,28 @@ export class CloudField extends Group {
             volumeAppearanceGuiItems.forEach((api) => {
                 api.disabled = disabled;
             });
+            const hideCloudHeightMask = this.config.island_clouds.distribution_source !== "cloud_height";
+            islandDistributionGuiItems.forEach((api) => {
+                api.hidden = hideCloudHeightMask;
+            });
+            const islandLayerDisabled = disabled
+                || !this.config.island_clouds.experimental_enabled
+                || this.config.island_clouds.mode === "upper_only";
+            islandLayerGuiItems.forEach((api) => {
+                api.disabled = islandLayerDisabled;
+            });
+            islandV2ShapeGuiItems.forEach((api) => {
+                api.hidden = this.config.island_clouds.shape_variant !== "tapered_v2";
+            });
+            const upperGeometryDisabled = this.config.screen_mode === "source_reference"
+                || (
+                    this.config.volume_appearance.experimental_enabled
+                    && this.config.island_clouds.experimental_enabled
+                    && this.config.island_clouds.mode === "island_only"
+                );
+            upperGeometryGuiItems.forEach((api) => {
+                api.disabled = upperGeometryDisabled;
+            });
             cloudAppearanceGuiItems.forEach((api) => {
                 api.disabled = this.config.screen_mode === "source_reference";
             });
@@ -945,7 +711,7 @@ export class CloudField extends Group {
         };
         const applyScreenPreset = (patch: Partial<CloudFieldConfig>) => {
             Object.assign(this.config, patch);
-            this._syncCurrentVolumeProfileFromRoot();
+            this._syncCurrentVolumeGeometryFromRoot();
             syncQualitySteps();
             (cloudFolder as any).refresh?.();
             onChange();
@@ -978,14 +744,12 @@ export class CloudField extends Group {
             ref_mouse_y: 0.58,
             ref_time_scale: 1,
             ref_pause: false,
-            preview_enabled: true,
         }));
         presetFolder.addButton({ title: "world current" }).on("click", () => applyScreenPreset({
             screen_mode: "source_world",
             screen_quality: "high",
             // Phase 5a: игровой пресет не должен включать full-res march.
             screen_scale: 0.75,
-            screen_far: 140,
             screen_far_chunks: 28,
             screen_density_model: "source",
             screen_lod_chunks: 24,
@@ -1010,13 +774,11 @@ export class CloudField extends Group {
             chunk_window: 63,
             center_chunk_window: 15,
             edge_fade_chunks: 5,
-            preview_enabled: false,
         }));
         presetFolder.addButton({ title: "signed LOD test" }).on("click", () => applyScreenPreset({
             screen_mode: "source_world",
             screen_quality: "high",
             screen_scale: 0.75,
-            screen_far: 140,
             screen_far_chunks: 28,
             screen_density_model: "signed_lod",
             screen_lod_chunks: 24,
@@ -1041,13 +803,11 @@ export class CloudField extends Group {
             chunk_window: 63,
             center_chunk_window: 15,
             edge_fade_chunks: 5,
-            preview_enabled: false,
         }));
         presetFolder.addButton({ title: "world mobile" }).on("click", () => applyScreenPreset({
             screen_mode: "source_world",
             screen_quality: "low",
             screen_scale: 0.5,
-            screen_far: 95,
             screen_far_chunks: 19,
             screen_density_model: "source",
             screen_lod_chunks: 14,
@@ -1068,7 +828,6 @@ export class CloudField extends Group {
             chunk_window: 43,
             center_chunk_window: 11,
             edge_fade_chunks: 4,
-            preview_enabled: false,
         }));
         const appearanceFolder = cloudFolder.addFolder({
             title: "World / appearance",
@@ -1086,50 +845,36 @@ export class CloudField extends Group {
                 const defaults = createCloudFieldConfig();
                 const patch = pickCloudFieldDefaults(CLOUD_SCREEN_APPEARANCE_RESET_KEYS);
                 if (this.config.volume_appearance.experimental_enabled) {
-                    const profile = defaults.volume_appearance.profiles[
-                        this.config.volume_appearance.profile
-                    ];
-                    patch.altitude = profile.altitude;
-                    patch.height = profile.height;
-                    patch.screen_fog = profile.haze;
+                    const geometry = defaults.volume_appearance.experimental;
+                    patch.altitude = geometry.altitude;
+                    patch.height = geometry.height;
+                    patch.screen_fog = geometry.haze;
                 }
                 return patch;
             },
             tooltip: "Reset CloudField world appearance",
             onReset: () => {
-                this._syncCurrentVolumeProfileFromRoot();
+                this._syncCurrentVolumeGeometryFromRoot();
                 refreshScreenGui();
             },
         });
         const onWorldAppearanceChange = () => {
-            this._syncCurrentVolumeProfileFromRoot();
+            this._syncCurrentVolumeGeometryFromRoot();
             onChange();
         };
         const altitudeInput = addWorldInput(appearanceFolder.addInput(this.config, "altitude", {
-            label: "altitude",
-            ...CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS.world.altitude,
+            label: "upper altitude",
+            ...CLOUD_FIELD_VOLUME_GEOMETRY_CONTROLS.world.altitude,
         }).on("change", onWorldAppearanceChange));
         const heightInput = addWorldInput(appearanceFolder.addInput(this.config, "height", {
-            label: "height",
-            ...CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS.world.height,
-        }).on("change", onWorldAppearanceChange));
-        const islandGapInput = addWorldInput(appearanceFolder.addInput(this.config, "altitude", {
-            label: "surface gap",
-            ...CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS.island.altitude,
-        }).on("change", onWorldAppearanceChange));
-        const islandDepthInput = addWorldInput(appearanceFolder.addInput(this.config, "height", {
-            label: "island depth",
-            ...CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS.island.height,
+            label: "upper height",
+            ...CLOUD_FIELD_VOLUME_GEOMETRY_CONTROLS.world.height,
         }).on("change", onWorldAppearanceChange));
         const hazeInput = addWorldInput(appearanceFolder.addInput(this.config, "screen_fog", {
-            label: "haze",
-            ...CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS.haze,
+            label: "upper haze",
+            ...CLOUD_FIELD_VOLUME_GEOMETRY_CONTROLS.haze,
         }).on("change", onWorldAppearanceChange));
-        this._volumeWorldAltitudeInput = altitudeInput;
-        this._volumeWorldHeightInput = heightInput;
-        this._volumeIslandGapInput = islandGapInput;
-        this._volumeIslandDepthInput = islandDepthInput;
-        this._syncVolumeProfileBindingLabels();
+        upperGeometryGuiItems.push(altitudeInput, heightInput, hazeInput);
         addWorldInput(appearanceFolder.addInput(this.config, "screen_ground_clearance", { label: "terrain clearance", min: 0, max: 50, step: 0.01 }).on("change", onChange));
         const coverageInput = addWorldInput(appearanceFolder.addInput(this.config, "coverage", { label: "coverage", min: 0, max: 1, step: 0.001 }).on("change", onChange));
         const openSkyInput = addWorldInput(appearanceFolder.addInput(this.config, "screen_open_sky", { label: "open_sky", min: 0, max: 1, step: 0.001 }).on("change", onChange));
@@ -1140,8 +885,8 @@ export class CloudField extends Group {
         const appearanceTargets = [
             [SUNFLY_QUICK_CONTROL_TARGETS.cloudOpenSky, openSkyInput],
             [SUNFLY_QUICK_CONTROL_TARGETS.cloudCoverage, coverageInput],
-            [SUNFLY_QUICK_CONTROL_TARGETS.cloudHeight, appearanceFolder],
-            [SUNFLY_QUICK_CONTROL_TARGETS.cloudAltitude, appearanceFolder],
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudHeight, heightInput],
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudAltitude, altitudeInput],
             [SUNFLY_QUICK_CONTROL_TARGETS.cloudHaze, hazeInput],
         ] as const;
         appearanceTargets.forEach(([id, target]) => {
@@ -1173,12 +918,6 @@ export class CloudField extends Group {
             onVolumeAppearanceChange(event);
             (appearanceFolder as any).refresh?.();
         };
-        const onVolumeProfileChange = (event?: { last?: boolean }) => {
-            const requested = this.config.volume_appearance.profile;
-            this._setVolumeProfile(requested);
-            onVolumeAppearanceChange(event);
-            (appearanceFolder as any).refresh?.();
-        };
         addConfigResetButton({
             folder: volumeAppearanceFolder,
             target: this.config.volume_appearance as unknown as Record<string, any>,
@@ -1186,8 +925,7 @@ export class CloudField extends Group {
             tooltip: "Reset experimental CloudField volume model",
             onReset: () => {
                 this._volumeExperimentRuntimeEnabled = this.config.volume_appearance.experimental_enabled;
-                this._volumeAppliedProfile = this.config.volume_appearance.profile;
-                applyCloudFieldVolumeProfile(this.config, this.config.volume_appearance.stable);
+                applyCloudFieldVolumeGeometry(this.config, this.config.volume_appearance.stable);
                 onVolumeAppearanceChange();
                 (appearanceFolder as any).refresh?.();
             },
@@ -1205,16 +943,6 @@ export class CloudField extends Group {
             volumeAppearanceGuiItems.push(tracked);
             return tracked;
         };
-        const volumeProfileInput = addWorldInput(volumeAppearanceFolder.addInput(
-            this.config.volume_appearance,
-            "profile",
-            {
-                label: "profile",
-                options: CLOUD_FIELD_VOLUME_PROFILE_OPTIONS,
-            },
-        ).on("change", onVolumeProfileChange));
-        volumeAppearanceGuiItems.push(volumeProfileInput);
-
         addConfigSectionBlade({
             folder: volumeAppearanceFolder,
             title: CLOUD_FIELD_GUI.volumeUnderside,
@@ -1251,7 +979,6 @@ export class CloudField extends Group {
         ).on("change", onVolumeAppearanceChange));
         const volumeAppearanceTargets = [
             [SUNFLY_QUICK_CONTROL_TARGETS.cloudVolumeAppearance, volumeEnabledInput],
-            [SUNFLY_QUICK_CONTROL_TARGETS.cloudVolumeRenderSides, volumeProfileInput],
             [SUNFLY_QUICK_CONTROL_TARGETS.cloudVolumeUndersideLift, undersideLiftInput],
             [SUNFLY_QUICK_CONTROL_TARGETS.cloudVolumeUndersideDensity, undersideDensityInput],
         ] as const;
@@ -1286,22 +1013,135 @@ export class CloudField extends Group {
             folder: islandFolder,
             model: this.config.island_clouds as unknown as Record<string, any>,
             key: "experimental_enabled",
-            onChange: () => onVolumeAppearanceChange(),
+            onChange: () => {
+                onVolumeAppearanceChange();
+                (appearanceFolder as any).refresh?.();
+            },
             tooltip: "Island cloud shader safety gate",
         });
         islandFolder.addInput(this.config.island_clouds, "mode", {
             label: "mode",
             options: { "Upper only": "upper_only", "Upper + Island": "upper_island", "Island only": "island_only" },
+        }).on("change", (event) => {
+            onVolumeAppearanceChange(event);
+            (appearanceFolder as any).refresh?.();
+        });
+        addLabeledSectionBlade({
+            folder: islandFolder,
+            title: "Island geometry",
+            accent: CLOUD_FIELD_GUI.accent,
+        });
+        const islandAltitudeInput = islandFolder.addInput(this.config.island_clouds, "surface_gap", {
+            label: "island altitude",
+            min: 0,
+            max: 20,
+            step: 0.01,
         }).on("change", onVolumeAppearanceChange);
-        islandFolder.addInput(this.config.island_clouds, "render_sides", {
-            label: "render sides",
-            options: { Both: "both", "From below": "below" },
+        const islandHeightInput = islandFolder.addInput(this.config.island_clouds, "depth", {
+            label: "island height",
+            min: 0.1,
+            max: 80,
+            step: 0.05,
         }).on("change", onVolumeAppearanceChange);
-        islandFolder.addInput(this.config.island_clouds, "depth", { label: "depth", min: 0.1, max: 80, step: 0.05 }).on("change", onVolumeAppearanceChange);
-        islandFolder.addInput(this.config.island_clouds, "surface_gap", { label: "surface gap", min: 0, max: 20, step: 0.01 }).on("change", onVolumeAppearanceChange);
-        islandFolder.addInput(this.config.island_clouds, "density", { label: "density", min: 0, max: 2, step: 0.01 }).on("change", onVolumeAppearanceChange);
-        islandFolder.addInput(this.config.island_clouds, "edge_softness", { label: "edge softness", min: 0.001, max: 1, step: 0.001 }).on("change", onVolumeAppearanceChange);
-        islandFolder.addInput(this.config.island_clouds, "detail", { label: "detail", min: 0, max: 2, step: 0.01 }).on("change", onVolumeAppearanceChange);
+        const islandHazeInput = islandFolder.addInput(this.config.island_clouds, "haze", {
+            label: "island haze",
+            ...CLOUD_FIELD_VOLUME_GEOMETRY_CONTROLS.haze,
+        }).on("change", onVolumeAppearanceChange);
+        islandLayerGuiItems.push(islandAltitudeInput, islandHeightInput, islandHazeInput);
+        addConfigSectionBlade({
+            folder: islandFolder,
+            title: "Distribution",
+            accent: CLOUD_FIELD_GUI.accent,
+            info: { items: CLOUD_FIELD_ISLAND_DISTRIBUTION_INFO },
+            reset: {
+                target: this.config.island_clouds as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const defaults = createCloudFieldIslandCloudsConfig();
+                    return {
+                        distribution_source: defaults.distribution_source,
+                        height_min: defaults.height_min,
+                        height_max: defaults.height_max,
+                        height_invert: defaults.height_invert,
+                        height_cutoff: defaults.height_cutoff,
+                        height_softness: defaults.height_softness,
+                    };
+                },
+                tooltip: "Reset Island distribution source",
+                onReset: () => onVolumeAppearanceChange(),
+            },
+        });
+        const islandDistributionSourceInput = islandFolder.addInput(this.config.island_clouds, "distribution_source", {
+            label: "source",
+            options: {
+                "Cloud height mask": "cloud_height",
+                "World height mask": "world_height_mask",
+                "Full height surface": "full_surface",
+            },
+        }).on("change", onVolumeAppearanceChange);
+        islandLayerGuiItems.push(islandDistributionSourceInput);
+        const addIslandHeightMaskInput = (key: "height_min" | "height_max" | "height_cutoff" | "height_softness", params: Record<string, any>) => {
+            const input = islandFolder.addInput(this.config.island_clouds, key, params)
+                .on("change", onVolumeAppearanceChange);
+            islandDistributionGuiItems.push(input);
+            islandLayerGuiItems.push(input);
+            return input;
+        };
+        addIslandHeightMaskInput("height_min", { label: "height min", min: -100, max: 100, step: 0.01 });
+        addIslandHeightMaskInput("height_max", { label: "height max", min: -100, max: 100, step: 0.01 });
+        const islandHeightInvert = islandFolder.addInput(this.config.island_clouds, "height_invert", { label: "invert" })
+            .on("change", onVolumeAppearanceChange);
+        islandDistributionGuiItems.push(islandHeightInvert);
+        islandLayerGuiItems.push(islandHeightInvert);
+        addIslandHeightMaskInput("height_cutoff", { label: "cutoff", min: 0, max: 1, step: 0.001 });
+        addIslandHeightMaskInput("height_softness", { label: "softness", min: 0.001, max: 0.5, step: 0.001 });
+        addConfigSectionBlade({
+            folder: islandFolder,
+            title: "Island shape",
+            accent: CLOUD_FIELD_GUI.accent,
+            info: { items: CLOUD_FIELD_ISLAND_SHAPE_INFO },
+            reset: {
+                target: this.config.island_clouds as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const defaults = createCloudFieldIslandCloudsConfig();
+                    return {
+                        shape_variant: defaults.shape_variant,
+                        underside_taper: defaults.underside_taper,
+                        density: defaults.density,
+                        edge_softness: defaults.edge_softness,
+                        detail: defaults.detail,
+                    };
+                },
+                tooltip: "Reset Island body shape",
+                onReset: () => onVolumeAppearanceChange(),
+            },
+        });
+        const islandShapeVariantInput = islandFolder.addInput(this.config.island_clouds, "shape_variant", {
+            label: "shape variant",
+            options: {
+                "Cloud body (V1)": "cloud_v1",
+                "Tapered island (V2)": "tapered_v2",
+            },
+        }).on("change", (event) => {
+            onVolumeAppearanceChange(event);
+            (islandFolder as any).refresh?.();
+        });
+        const islandUndersideTaperInput = islandFolder.addInput(this.config.island_clouds, "underside_taper", {
+            label: "underside taper",
+            min: 0,
+            max: 1,
+            step: 0.001,
+        }).on("change", onVolumeAppearanceChange);
+        const islandDensityInput = islandFolder.addInput(this.config.island_clouds, "density", { label: "density", min: 0, max: 2, step: 0.01 }).on("change", onVolumeAppearanceChange);
+        const islandEdgeInput = islandFolder.addInput(this.config.island_clouds, "edge_softness", { label: "edge softness", min: 0.001, max: 1, step: 0.001 }).on("change", onVolumeAppearanceChange);
+        const islandDetailInput = islandFolder.addInput(this.config.island_clouds, "detail", { label: "detail", min: 0, max: 2, step: 0.01 }).on("change", onVolumeAppearanceChange);
+        islandLayerGuiItems.push(
+            islandShapeVariantInput,
+            islandUndersideTaperInput,
+            islandDensityInput,
+            islandEdgeInput,
+            islandDetailInput,
+        );
+        islandV2ShapeGuiItems.push(islandUndersideTaperInput);
         syncVolumeAppearanceGui();
 
         const colorAppearanceFolder = cloudFolder.addFolder({
@@ -1955,7 +1795,6 @@ export class CloudField extends Group {
                 screen_mode: "source_world",
                 screen_quality: "medium",
                 screen_scale: 0.5,
-                preview_enabled: false,
             } as Partial<CloudFieldConfig>);
             Object.assign(this.config.state_field, createCloudFieldStateConfig(), {
                 enabled: true,
@@ -2020,12 +1859,6 @@ export class CloudField extends Group {
             label: "debug map",
         }).on("change", onStateChange);
         stateGuiItems.push(stateMapBinding);
-        stateGuiItems.push(stateFolder.addInput(this.config.state_field, "debug_map_size", {
-            label: "map size",
-            min: 112,
-            max: 320,
-            step: 1,
-        }).on("change", onStateChange));
         this._disposeQuickControlTargets.push(registerSunFlyQuickControlTarget(
             SUNFLY_QUICK_CONTROL_TARGETS.cloudStateMap,
             {
@@ -2107,6 +1940,9 @@ export class CloudField extends Group {
         this._runtime.island_depth_safe = state.islandDepthCapSafe === true;
         this._runtime.island_available = state.islandAvailable === true;
         this._runtime.island_active = state.islandActive === true;
+        this._runtime.upper_camera_visible = state.upperCameraVisible !== false;
+        this._runtime.island_camera_visible = state.islandCameraVisible === true;
+        this._runtime.cloud_march_culled = state.cloudMarchCulled === true;
     }
 
     getStateMapWorldSize() {
@@ -2114,21 +1950,8 @@ export class CloudField extends Group {
     }
 
     releaseHeavyResources() {
-        this.map.dispose();
-        this._disposeMesh();
-        this._disposeSoftMesh();
-        this._disposeClusterMesh();
         this._disposeBoundsDebug();
-        this._blobCount = 0;
-        this._runtime.visible_n = 0;
-        this._runtime.map_size = 0;
-        this._runtime.map_res = 0;
-        this._runtime.cluster_n = 0;
-        this._runtime.cluster_vertices = 0;
         this._runtime.screen_pass_enabled = false;
-        this._syncPreviewVisibility(false);
-        this._previewImage = null;
-        this._previewSourceKey = "";
     }
 
     update(_delta: number, heroWorldPos: Vector3 | null | undefined = null) {
@@ -2138,7 +1961,6 @@ export class CloudField extends Group {
             this.config.screen_sun_elevation,
             this.config.screen_sun_azimuth,
         );
-        this._normalizeConfigInPlace();
         this.visible = this.config.enabled;
         if (!this.config.enabled) {
             if (this._solarPathDebug) this._solarPathDebug.visible = false;
@@ -2149,93 +1971,11 @@ export class CloudField extends Group {
         this._updateRootTransform();
         this._updateSolarPathDebug(heroWorldPos);
         this._updateBoundsDebug();
-        this._visualTime += Math.max(0, _delta);
-
-        const usesGpuStateMap = this.config.state_field.enabled && this.config.state_field.debug_map_enabled;
-        const hasPreviewTarget = this.config.preview_enabled
-            && !usesGpuStateMap
-            && !!this._previewCanvas
-            && !!this._previewCtx;
-        const needsCarrierMap = this.config.mesh_enabled
-            || this.config.soft_enabled
-            || this.config.cluster_enabled
-            || hasPreviewTarget;
-        if (!needsCarrierMap) {
-            this.map.dispose();
-            this._disposeMesh();
-            this._disposeSoftMesh();
-            this._disposeClusterMesh();
-            this._runtime.visible_n = 0;
-            this._runtime.map_size = 0;
-            this._runtime.map_res = 0;
-            this._runtime.cluster_n = 0;
-            this._runtime.cluster_vertices = 0;
-            this._syncPreviewVisibility(false);
-            return;
-        }
-
-        const previewOnly = hasPreviewTarget
-            && !this.config.mesh_enabled
-            && !this.config.soft_enabled
-            && !this.config.cluster_enabled;
-        const mapState = this.map.update(this.worldField, this.config, {
-            includeTerrain: !previewOnly,
-            maxResolution: previewOnly ? 96 : undefined,
-        });
-        this._runtime.map_size = mapState.view_size;
-        this._runtime.map_res = mapState.width;
-        this._runtime.center_x = mapState.center_field.x;
-        this._runtime.center_z = mapState.center_field.y;
-        this._runtime.map_builds = mapState.build_count;
-        this._runtime.map_build_ms = mapState.build_ms;
-
-        // Непрерывная field-позиция героя: общий центр edge fade для optional carrier/soft.
-        const heroPos = heroWorldPos ?? this.worldField.origin;
-        this.worldField.worldToFieldPosition(heroPos, this._heroField);
-        this._updateFadeUniforms();
-
-        if (this.config.soft_enabled) {
-            this._updateSoftLayer(mapState);
-        } else {
-            this._disposeSoftMesh();
-        }
-
-        if (this.config.mesh_enabled) {
-            this._updateMesh(mapState.state_key);
-        } else {
-            this._disposeMesh();
-            this._blobCount = 0;
-        }
-        this._runtime.visible_n = this.config.mesh_enabled ? this._blobCount : 0;
-
-        if (this.config.cluster_enabled) {
-            this._updateClusterMesh(mapState);
-        } else {
-            this._disposeClusterMesh();
-            this._runtime.cluster_n = 0;
-            this._runtime.cluster_vertices = 0;
-        }
-
-        this._updatePreview(
-            _delta,
-            heroWorldPos,
-            mapState.data,
-            mapState.width,
-            mapState.size,
-            mapState.view_size,
-            mapState.center_field,
-            mapState.state_key,
-        );
     }
 
     dispose() {
         this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
         this._configListeners.clear();
-        this.detachPreview();
-        this.map.dispose();
-        this._disposeMesh();
-        this._disposeSoftMesh();
-        this._disposeClusterMesh();
         this._disposeBoundsDebug();
         if (this._solarPathDebug) {
             this.remove(this._solarPathDebug);
@@ -2247,10 +1987,6 @@ export class CloudField extends Group {
         this._skyTimeGuiFolder = null;
         this._skyGuiFolder = null;
         this._nightSkyGuiFolder = null;
-        this._volumeWorldAltitudeInput = null;
-        this._volumeWorldHeightInput = null;
-        this._volumeIslandGapInput = null;
-        this._volumeIslandDepthInput = null;
         this._legacyStarGuiItems.length = 0;
     }
 
@@ -2280,13 +2016,14 @@ export class CloudField extends Group {
             .copy(heroWorldPos ?? this.worldField.origin)
             .sub(this.position);
         const sun = this.getSunRuntime(this._solarPathDebugDirection);
+        this._solarPathDebugRuntime.hour = sun.hour;
         this._solarPathDebug.update(
             this._solarPathDebugCenter,
             debugConfig,
             this.config.sky_time,
             this.config.screen_sun_elevation,
             this.config.screen_sun_azimuth,
-            { direction: sun.direction, hour: sun.hour },
+            this._solarPathDebugRuntime,
         );
     }
 
@@ -2398,784 +2135,6 @@ export class CloudField extends Group {
         this._boundsDebugGeometry = null;
         this._farBoundsDebug = null;
         this._lodBoundsDebug = null;
-    }
-
-    // Контент гарантирован только до viewHalf - 0.5 chunk от героя (окно snap-ится по чанкам),
-    // поэтому fade обязан дойти до нуля раньше этой границы — иначе новые ряды входят с fade > 0.
-    private _getFadeParams() {
-        const chunkSize = Math.max(0.25, Number(this.worldField.chunkConfig.chunkSize) || 1);
-        const chunkWindow = normalizeOddWindow(this.config.chunk_window);
-        const viewHalf = chunkSize * chunkWindow * 0.5;
-        const fadeOuter = Math.max(chunkSize * 0.25, viewHalf - chunkSize * 0.5);
-        const fadeWidth = Math.min(fadeOuter, Math.max(0.0001, this.config.edge_fade_chunks * chunkSize));
-        return {
-            fadeOuter,
-            fadeInner: fadeOuter - fadeWidth,
-        };
-    }
-
-    private _updateFadeUniforms() {
-        const fade = this._getFadeParams();
-        this._blobFadeUniforms.uFadeCenter.value.copy(this._heroField);
-        this._blobFadeUniforms.uFadeInner.value = fade.fadeInner;
-        this._blobFadeUniforms.uFadeOuter.value = fade.fadeOuter;
-    }
-
-    private _updateSoftLayer(mapState: CloudFieldMapState) {
-        const chunkSize = Math.max(0.25, Number(this.worldField.chunkConfig.chunkSize) || 1);
-        const chunkWindow = normalizeOddWindow(this.config.chunk_window);
-        const planeHalf = chunkSize * chunkWindow * 0.5;
-        const layers = Math.max(1, Math.floor(this.config.soft_layers));
-        const layoutKey = [layers, planeHalf.toFixed(6)].join("|");
-
-        if (!this._softMesh || this._softLayoutKey !== layoutKey) {
-            this._rebuildSoftMesh(layers, planeHalf);
-            this._softLayoutKey = layoutKey;
-        }
-        if (!this._softMesh || !this._softMaterial) return;
-
-        this._softMesh.visible = true;
-        this._softMesh.position.set(mapState.center_field.x, this.config.altitude, mapState.center_field.y);
-
-        const fade = this._getFadeParams();
-        const uniforms = this._softMaterial.uniforms;
-        uniforms.uMap.value = mapState.texture;
-        (uniforms.uFieldCenter.value as Vector2).copy(mapState.center_field);
-        (uniforms.uMapMin.value as Vector2).set(
-            mapState.center_field.x - mapState.size * 0.5,
-            mapState.center_field.y - mapState.size * 0.5,
-        );
-        uniforms.uMapSize.value = mapState.size;
-        (uniforms.uFadeCenter.value as Vector2).copy(this._heroField);
-        uniforms.uFadeInner.value = fade.fadeInner;
-        uniforms.uFadeOuter.value = fade.fadeOuter;
-        uniforms.uTime.value = this._visualTime;
-        uniforms.uHeight.value = Math.max(0.01, this.config.height);
-        uniforms.uOpacity.value = this.config.soft_opacity;
-        uniforms.uDetail.value = this.config.soft_detail;
-        uniforms.uWarp.value = this.config.soft_warp;
-        uniforms.uDrift.value = this.config.soft_drift;
-        uniforms.uDetailScale.value = Math.max(0.0005, this.config.frequency * 6);
-        uniforms.uSoftness.value = this.config.softness;
-        uniforms.uLight.value = this.config.soft_light;
-        (uniforms.uColorLow.value as Color).set(this.config.appearance.day.shadow);
-        (uniforms.uColorMid.value as Color).set(this.config.appearance.day.body);
-        (uniforms.uColorHigh.value as Color).set(this.config.appearance.day.light);
-    }
-
-    private _rebuildSoftMesh(layers: number, planeHalf: number) {
-        const positions: number[] = [];
-        const layerValues: number[] = [];
-        const indices: number[] = [];
-        for (let layer = 0; layer < layers; layer++) {
-            const aLayer = layers > 1 ? layer / (layers - 1) : 0.5;
-            const base = positions.length / 3;
-            positions.push(
-                -planeHalf, 0, -planeHalf,
-                planeHalf, 0, -planeHalf,
-                -planeHalf, 0, planeHalf,
-                planeHalf, 0, planeHalf,
-            );
-            layerValues.push(aLayer, aLayer, aLayer, aLayer);
-            indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
-        }
-
-        const geometry = new BufferGeometry();
-        geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
-        geometry.setAttribute("aLayer", new Float32BufferAttribute(layerValues, 1));
-        geometry.setIndex(indices);
-
-        if (!this._softMaterial) {
-            this._softMaterial = new ShaderMaterial({
-                transparent: true,
-                depthWrite: false,
-                side: DoubleSide,
-                uniforms: {
-                    uMap: { value: null },
-                    uFieldCenter: { value: new Vector2() },
-                    uMapMin: { value: new Vector2() },
-                    uMapSize: { value: 1 },
-                    uFadeCenter: { value: new Vector2() },
-                    uFadeInner: { value: 0 },
-                    uFadeOuter: { value: 1 },
-                    uTime: { value: 0 },
-                    uHeight: { value: 1 },
-                    uOpacity: { value: 1 },
-                    uDetail: { value: 0.5 },
-                    uWarp: { value: 0.5 },
-                    uDrift: { value: 0.1 },
-                    uDetailScale: { value: 0.1 },
-                    uSoftness: { value: 0.2 },
-                    uLight: { value: 0.8 },
-                    uColorLow: { value: new Color() },
-                    uColorMid: { value: new Color() },
-                    uColorHigh: { value: new Color() },
-                },
-                vertexShader: CLOUD_SOFT_VERTEX,
-                fragmentShader: CLOUD_SOFT_FRAGMENT,
-            });
-        }
-
-        if (!this._softMesh) {
-            this._softMesh = new Mesh(geometry, this._softMaterial);
-            this._softMesh.name = "CloudFieldSoftLayer";
-            this._softMesh.frustumCulled = false;
-            // Optional pass остаётся позади screen-space неба и не должен перекрывать gameplay-слои.
-            this._softMesh.renderOrder = -118;
-            this.add(this._softMesh);
-        } else {
-            this._softMesh.geometry = geometry;
-        }
-        this._softGeometry?.dispose();
-        this._softGeometry = geometry;
-        this._runtime.soft_builds++;
-    }
-
-    private _disposeSoftMesh() {
-        if (this._softMesh) {
-            this.remove(this._softMesh);
-        }
-        this._softGeometry?.dispose();
-        this._softMaterial?.dispose();
-        this._softMesh = null;
-        this._softGeometry = null;
-        this._softMaterial = null;
-        this._softLayoutKey = "";
-    }
-
-    private _updateMesh(mapStateKey: string) {
-        const chunkSize = Math.max(0.25, Number(this.worldField.chunkConfig.chunkSize) || 1);
-        const chunkWindow = normalizeOddWindow(this.config.chunk_window);
-        const centerChunkWindow = Math.min(chunkWindow, normalizeOddWindow(this.config.center_chunk_window));
-        const outerResolution = Math.max(1, Math.floor(this.config.chunk_resolution));
-        const centerResolution = Math.max(1, Math.floor(this.config.center_chunk_resolution));
-        const lobesPerCell = Math.max(1, Math.floor(this.config.lobes_per_cell));
-        const capacity = this._computeMeshCapacity(chunkWindow, outerResolution, centerChunkWindow, centerResolution, lobesPerCell);
-        const centerFieldX = this.worldField.chunkDebug.centerChunkX * chunkSize;
-        const centerFieldZ = this.worldField.chunkDebug.centerChunkZ * chunkSize;
-        const meshKey = [
-            mapStateKey,
-            chunkSize.toFixed(6),
-            chunkWindow,
-            outerResolution,
-            centerChunkWindow,
-            centerResolution,
-            lobesPerCell,
-            this.config.altitude.toFixed(6),
-            this.config.height.toFixed(6),
-            this.config.surface_follow.toFixed(6),
-            this.config.radius_min.toFixed(6),
-            this.config.radius_max.toFixed(6),
-            this.config.lobe_spread.toFixed(6),
-            this.config.lobe_scale_jitter.toFixed(6),
-            this.config.vertical_scale.toFixed(6),
-            this.config.appearance.day.shadow,
-            this.config.appearance.day.body,
-            this.config.appearance.day.light,
-        ].join("|");
-
-        if (capacity !== this._meshCapacity) {
-            this._recreateMesh(capacity);
-        }
-
-        if (!this._mesh || !this._material) return;
-        this._mesh.visible = true;
-        this._material.opacity = this.config.opacity;
-        if (this._material.wireframe !== this.config.wireframe) {
-            this._material.wireframe = this.config.wireframe;
-            this._material.needsUpdate = true;
-        }
-        this._runtime.capacity_n = capacity;
-
-        if (this._meshStateKey === meshKey) return;
-        this._meshStateKey = meshKey;
-        this._colorLow.set(this.config.appearance.day.shadow);
-        this._colorMid.set(this.config.appearance.day.body);
-        this._colorHigh.set(this.config.appearance.day.light);
-
-        const chunkRadius = Math.floor(chunkWindow * 0.5);
-        const centerRadius = Math.floor(centerChunkWindow * 0.5);
-        const hashCell = chunkSize / Math.max(1, Math.max(outerResolution, centerResolution));
-        let count = 0;
-
-        for (let chunkZ = -chunkRadius; chunkZ <= chunkRadius; chunkZ++) {
-            for (let chunkX = -chunkRadius; chunkX <= chunkRadius; chunkX++) {
-                const isCenterChunk = Math.abs(chunkX) <= centerRadius && Math.abs(chunkZ) <= centerRadius;
-                const resolution = isCenterChunk ? centerResolution : outerResolution;
-                const cell = chunkSize / Math.max(1, resolution);
-                const minFieldX = centerFieldX + chunkX * chunkSize - chunkSize * 0.5;
-                const minFieldZ = centerFieldZ + chunkZ * chunkSize - chunkSize * 0.5;
-
-                for (let iz = 0; iz < resolution; iz++) {
-                    const fieldZ = minFieldZ + (iz + 0.5) * cell;
-                    for (let ix = 0; ix < resolution; ix++) {
-                        const fieldX = minFieldX + (ix + 0.5) * cell;
-                        const sample = sampleCloudField2D(fieldX, fieldZ, this.config);
-                        if (sample.density <= 0.02) continue;
-
-                        const fieldCellX = Math.floor(fieldX / hashCell);
-                        const fieldCellZ = Math.floor(fieldZ / hashCell);
-                        // Edge fade больше не запекается: он считается в shader от позиции героя,
-                        // поэтому blobs стабильны в field-space и не мигают при смене chunk-center.
-                        const densityW = sample.density;
-
-                        const jitterX = (hash01(fieldCellX, fieldCellZ, this.config.seed + 1) - 0.5) * cell * 0.62;
-                        const jitterZ = (hash01(fieldCellX, fieldCellZ, this.config.seed + 2) - 0.5) * cell * 0.62;
-                        const radiusT = clamp01(densityW * 0.7 + sample.variation * 0.3);
-                        const baseRadius = this.config.radius_min + (this.config.radius_max - this.config.radius_min) * radiusT;
-                        if (baseRadius <= 0.001) continue;
-                        const surfaceY = this.worldField.sampleHeightField(fieldX, fieldZ) * this.config.surface_follow;
-                        const yJitter = (sample.variation - 0.5) * this.config.height;
-
-                        for (let lobe = 0; lobe < lobesPerCell; lobe++) {
-                            if (count >= capacity) break;
-                            if (lobe > 0 && hash01(fieldCellX, fieldCellZ, this.config.seed + 20 + lobe) > densityW) continue;
-
-                            const lobeAngle = hash01(fieldCellX, fieldCellZ, this.config.seed + 31 + lobe * 3) * PI2;
-                            const lobeRadiusT = lobe === 0 ? 0.08 : 0.35 + hash01(fieldCellX, fieldCellZ, this.config.seed + 32 + lobe * 3) * 0.65;
-                            const lobeOffset = baseRadius * this.config.lobe_spread * lobeRadiusT;
-                            const lobeScaleJitter = 1 - this.config.lobe_scale_jitter * 0.5
-                                + hash01(fieldCellX, fieldCellZ, this.config.seed + 33 + lobe * 3) * this.config.lobe_scale_jitter;
-                            const lobeRadius = baseRadius * (lobe === 0 ? 1 : 0.55 + lobeRadiusT * 0.55) * lobeScaleJitter;
-                            const lobeY = (hash01(fieldCellX, fieldCellZ, this.config.seed + 34 + lobe * 3) - 0.5)
-                                * lobeRadius
-                                * Math.max(0.2, this.config.vertical_scale);
-
-                            this._position.set(
-                                fieldX + jitterX + Math.cos(lobeAngle) * lobeOffset,
-                                this.config.altitude + surfaceY + yJitter + lobeY,
-                                fieldZ + jitterZ + Math.sin(lobeAngle) * lobeOffset,
-                            );
-                            this._scale.set(
-                                lobeRadius * (0.75 + hash01(fieldCellX, fieldCellZ, this.config.seed + 3 + lobe) * 0.8),
-                                Math.max(0.01, lobeRadius * this.config.vertical_scale * (0.75 + densityW * 0.5)),
-                                lobeRadius * (0.75 + hash01(fieldCellX, fieldCellZ, this.config.seed + 4 + lobe) * 0.8),
-                            );
-                            this._matrix.compose(this._position, _identityQuaternion, this._scale);
-                            this._mesh.setMatrixAt(count, this._matrix);
-
-                            if (densityW < 0.5) {
-                                this._tmpColor.copy(this._colorLow).lerp(this._colorMid, densityW * 2);
-                            } else {
-                                this._tmpColor.copy(this._colorMid).lerp(this._colorHigh, (densityW - 0.5) * 2);
-                            }
-                            this._mesh.setColorAt(count, this._tmpColor);
-                            count++;
-                        }
-                    }
-                }
-            }
-        }
-
-        this._mesh.count = count;
-        this._mesh.instanceMatrix.needsUpdate = true;
-        if (this._mesh.instanceColor) {
-            this._mesh.instanceColor.needsUpdate = true;
-        }
-        this._blobCount = count;
-        this._runtime.mesh_builds++;
-    }
-
-    private _updateClusterMesh(mapState: CloudFieldMapState) {
-        this._ensureClusterMesh();
-        if (!this._clusterMesh || !this._clusterMaterial) return;
-
-        this._clusterMesh.visible = true;
-        this._clusterMaterial.opacity = this.config.opacity;
-        if (this._clusterMaterial.wireframe !== this.config.cluster_wireframe) {
-            this._clusterMaterial.wireframe = this.config.cluster_wireframe;
-            this._clusterMaterial.needsUpdate = true;
-        }
-
-        const clusterKey = [
-            mapState.state_key,
-            mapState.view_size.toFixed(6),
-            this.config.cluster_resolution,
-            this.config.cluster_threshold.toFixed(6),
-            this.config.cluster_min_cells,
-            this.config.cluster_max_count,
-            this.config.cluster_segments,
-            this.config.cluster_padding.toFixed(6),
-            this.config.cluster_vertical_scale.toFixed(6),
-            this.config.edge_fade_chunks.toFixed(6),
-            this.config.altitude.toFixed(6),
-            this.config.height.toFixed(6),
-            this.config.surface_follow.toFixed(6),
-            this.config.radius_min.toFixed(6),
-            this.config.radius_max.toFixed(6),
-            this.config.vertical_scale.toFixed(6),
-            this.config.opacity.toFixed(6),
-            this.config.cluster_wireframe ? 1 : 0,
-            this.config.appearance.day.shadow,
-            this.config.appearance.day.body,
-            this.config.appearance.day.light,
-        ].join("|");
-
-        if (this._clusterStateKey === clusterKey) return;
-        this._clusterStateKey = clusterKey;
-
-        const clusters = this._findCloudClusters(mapState);
-        const positions: number[] = [];
-        const colors: number[] = [];
-        const indices: number[] = [];
-        clusters.forEach((cluster, index) => {
-            this._appendClusterGeometry(cluster, index, positions, colors, indices);
-        });
-
-        const geometry = new BufferGeometry();
-        geometry.setIndex(indices);
-        geometry.setAttribute("position", new Float32BufferAttribute(positions, 3));
-        geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
-        if (positions.length > 0) {
-            geometry.computeVertexNormals();
-            geometry.computeBoundingSphere();
-        }
-
-        this._clusterGeometry?.dispose();
-        this._clusterGeometry = geometry;
-        this._clusterMesh.geometry = geometry;
-        this._runtime.cluster_n = clusters.length;
-        this._runtime.cluster_vertices = Math.floor(positions.length / 3);
-    }
-
-    private _findCloudClusters(mapState: CloudFieldMapState): CloudCluster[] {
-        const grid = Math.max(8, Math.floor(this.config.cluster_resolution));
-        const cell = mapState.view_size / Math.max(1, grid);
-        const half = mapState.view_size * 0.5;
-        const fadeWidth = Math.min(half, Math.max(0, this.config.edge_fade_chunks) * Math.max(0.25, Number(this.worldField.chunkConfig.chunkSize) || 1));
-        const minFieldX = mapState.center_field.x - half;
-        const minFieldZ = mapState.center_field.y - half;
-        const weights = new Float32Array(grid * grid);
-        const visited = new Uint8Array(grid * grid);
-
-        for (let iz = 0; iz < grid; iz++) {
-            const fieldZ = minFieldZ + (iz + 0.5) * cell;
-            for (let ix = 0; ix < grid; ix++) {
-                const fieldX = minFieldX + (ix + 0.5) * cell;
-                const edgeDistance = half - Math.max(
-                    Math.abs(fieldX - mapState.center_field.x),
-                    Math.abs(fieldZ - mapState.center_field.y),
-                );
-                const edgeFade = fadeWidth > 0 ? smoothstep(0, fadeWidth, edgeDistance) : 1;
-                const density = this._sampleMapDensity(mapState, fieldX, fieldZ) * edgeFade;
-                weights[iz * grid + ix] = density >= this.config.cluster_threshold ? density : 0;
-            }
-        }
-
-        const clusters: CloudCluster[] = [];
-        const queue: number[] = [];
-        for (let start = 0; start < weights.length; start++) {
-            if (visited[start] || weights[start] <= 0) continue;
-
-            let cells = 0;
-            let sumW = 0;
-            let sumX = 0;
-            let sumZ = 0;
-            let minX = Number.POSITIVE_INFINITY;
-            let maxX = Number.NEGATIVE_INFINITY;
-            let minZ = Number.POSITIVE_INFINITY;
-            let maxZ = Number.NEGATIVE_INFINITY;
-            queue.length = 0;
-            queue.push(start);
-            visited[start] = 1;
-
-            while (queue.length) {
-                const idx = queue.pop()!;
-                const w = weights[idx];
-                const ix = idx % grid;
-                const iz = Math.floor(idx / grid);
-                const fieldX = minFieldX + (ix + 0.5) * cell;
-                const fieldZ = minFieldZ + (iz + 0.5) * cell;
-                cells++;
-                sumW += w;
-                sumX += fieldX * w;
-                sumZ += fieldZ * w;
-                minX = Math.min(minX, fieldX - cell * 0.5);
-                maxX = Math.max(maxX, fieldX + cell * 0.5);
-                minZ = Math.min(minZ, fieldZ - cell * 0.5);
-                maxZ = Math.max(maxZ, fieldZ + cell * 0.5);
-
-                this._pushClusterNeighbor(ix - 1, iz, grid, weights, visited, queue);
-                this._pushClusterNeighbor(ix + 1, iz, grid, weights, visited, queue);
-                this._pushClusterNeighbor(ix, iz - 1, grid, weights, visited, queue);
-                this._pushClusterNeighbor(ix, iz + 1, grid, weights, visited, queue);
-            }
-
-            if (cells < this.config.cluster_min_cells || sumW <= 0) continue;
-            const centerX = sumX / sumW;
-            const centerZ = sumZ / sumW;
-            const sample = sampleCloudField2D(centerX, centerZ, this.config);
-            clusters.push({
-                center_x: centerX,
-                center_z: centerZ,
-                min_x: minX,
-                max_x: maxX,
-                min_z: minZ,
-                max_z: maxZ,
-                weight: sumW / cells,
-                variation: sample.variation,
-                cells,
-            });
-        }
-
-        clusters.sort((a, b) => (b.weight * b.cells) - (a.weight * a.cells));
-        return clusters.slice(0, Math.max(1, Math.floor(this.config.cluster_max_count)));
-    }
-
-    private _pushClusterNeighbor(
-        ix: number,
-        iz: number,
-        grid: number,
-        weights: Float32Array,
-        visited: Uint8Array,
-        queue: number[],
-    ) {
-        if (ix < 0 || iz < 0 || ix >= grid || iz >= grid) return;
-        const idx = iz * grid + ix;
-        if (visited[idx] || weights[idx] <= 0) return;
-        visited[idx] = 1;
-        queue.push(idx);
-    }
-
-    private _sampleMapDensity(mapState: CloudFieldMapState, fieldX: number, fieldZ: number) {
-        const sourceMinX = mapState.center_field.x - mapState.size * 0.5;
-        const sourceMinZ = mapState.center_field.y - mapState.size * 0.5;
-        const u = clamp01((fieldX - sourceMinX) / Math.max(0.0001, mapState.size));
-        const v = clamp01((fieldZ - sourceMinZ) / Math.max(0.0001, mapState.size));
-        const ix = Math.min(mapState.width - 1, Math.max(0, Math.round(u * (mapState.width - 1))));
-        const iz = Math.min(mapState.width - 1, Math.max(0, Math.round(v * (mapState.width - 1))));
-        return (mapState.data[(iz * mapState.width + ix) * 4 + 1] ?? 0) / 255;
-    }
-
-    private _appendClusterGeometry(
-        cluster: CloudCluster,
-        clusterIndex: number,
-        positions: number[],
-        colors: number[],
-        indices: number[],
-    ) {
-        const segments = Math.max(4, Math.floor(this.config.cluster_segments));
-        const rings = Math.max(3, Math.floor(segments * 0.5));
-        const row = segments + 1;
-        const baseIndex = positions.length / 3;
-        const extentX = Math.max(this.config.radius_min, (cluster.max_x - cluster.min_x) * 0.5);
-        const extentZ = Math.max(this.config.radius_min, (cluster.max_z - cluster.min_z) * 0.5);
-        const radiusX = Math.max(this.config.radius_min, extentX * this.config.cluster_padding + this.config.radius_max * 0.18);
-        const radiusZ = Math.max(this.config.radius_min, extentZ * this.config.cluster_padding + this.config.radius_max * 0.18);
-        const radiusY = Math.max(
-            this.config.radius_min * 0.4,
-            Math.max(radiusX, radiusZ) * this.config.vertical_scale * this.config.cluster_vertical_scale * (0.55 + cluster.weight),
-        );
-        const centerY = this.config.altitude
-            + this.worldField.sampleHeightField(cluster.center_x, cluster.center_z) * this.config.surface_follow
-            + (cluster.variation - 0.5) * this.config.height;
-
-        this._writeCloudColor(cluster.weight);
-        const baseR = this._tmpColor.r;
-        const baseG = this._tmpColor.g;
-        const baseB = this._tmpColor.b;
-
-        for (let ring = 0; ring <= rings; ring++) {
-            const v = ring / rings;
-            const phi = -Math.PI * 0.5 + v * Math.PI;
-            const cosPhi = Math.cos(phi);
-            const ny = Math.sin(phi);
-            for (let seg = 0; seg <= segments; seg++) {
-                const u = seg / segments;
-                const angle = u * PI2;
-                const nx = Math.cos(angle) * cosPhi;
-                const nz = Math.sin(angle) * cosPhi;
-                const density = sampleCloudField2D(
-                    cluster.center_x + nx * radiusX * 0.55,
-                    cluster.center_z + nz * radiusZ * 0.55,
-                    this.config,
-                ).density;
-                const jitter = hash01(clusterIndex * 31 + seg, ring, this.config.seed + 211) - 0.5;
-                const wobble = 0.82 + density * 0.26 + jitter * 0.16;
-                positions.push(
-                    cluster.center_x + nx * radiusX * wobble,
-                    centerY + ny * radiusY * (0.9 + density * 0.15),
-                    cluster.center_z + nz * radiusZ * wobble,
-                );
-                const light = 0.82 + Math.max(0, ny) * 0.18 + density * 0.08;
-                colors.push(
-                    Math.min(1, baseR * light),
-                    Math.min(1, baseG * light),
-                    Math.min(1, baseB * light),
-                );
-            }
-        }
-
-        for (let ring = 0; ring < rings; ring++) {
-            for (let seg = 0; seg < segments; seg++) {
-                const a = baseIndex + ring * row + seg;
-                const b = baseIndex + (ring + 1) * row + seg;
-                const c = baseIndex + (ring + 1) * row + seg + 1;
-                const d = baseIndex + ring * row + seg + 1;
-                indices.push(a, b, d);
-                indices.push(b, c, d);
-            }
-        }
-    }
-
-    private _writeCloudColor(density: number) {
-        this._colorLow.set(this.config.appearance.day.shadow);
-        this._colorMid.set(this.config.appearance.day.body);
-        this._colorHigh.set(this.config.appearance.day.light);
-        if (density < 0.5) {
-            this._tmpColor.copy(this._colorLow).lerp(this._colorMid, density * 2);
-        } else {
-            this._tmpColor.copy(this._colorMid).lerp(this._colorHigh, (density - 0.5) * 2);
-        }
-    }
-
-    private _ensureClusterMesh() {
-        if (this._clusterMesh && this._clusterMaterial) return;
-        this._clusterGeometry = new BufferGeometry();
-        this._clusterMaterial = new MeshBasicMaterial({
-            color: 0xffffff,
-            transparent: true,
-            opacity: this.config.opacity,
-            depthWrite: false,
-            side: DoubleSide,
-            vertexColors: true,
-            wireframe: this.config.cluster_wireframe,
-        });
-        this._clusterMesh = new Mesh(this._clusterGeometry, this._clusterMaterial);
-        this._clusterMesh.name = "CloudFieldClusterMesh";
-        this._clusterMesh.frustumCulled = false;
-        this._clusterMesh.renderOrder = -118;
-        this.add(this._clusterMesh);
-        this._clusterStateKey = "";
-    }
-
-    private _computeMeshCapacity(
-        chunkWindow: number,
-        outerResolution: number,
-        centerChunkWindow: number,
-        centerResolution: number,
-        lobesPerCell: number,
-    ) {
-        const chunkRadius = Math.floor(chunkWindow * 0.5);
-        const centerRadius = Math.floor(centerChunkWindow * 0.5);
-        let cells = 0;
-        for (let chunkZ = -chunkRadius; chunkZ <= chunkRadius; chunkZ++) {
-            for (let chunkX = -chunkRadius; chunkX <= chunkRadius; chunkX++) {
-                const isCenterChunk = Math.abs(chunkX) <= centerRadius && Math.abs(chunkZ) <= centerRadius;
-                const resolution = isCenterChunk ? centerResolution : outerResolution;
-                cells += resolution * resolution;
-            }
-        }
-        return Math.max(1, cells * lobesPerCell);
-    }
-
-    private _recreateMesh(capacity: number) {
-        this._disposeMesh();
-        this._meshCapacity = Math.max(1, capacity);
-        this._geometry = new SphereGeometry(1, 16, 10);
-        this._material = new MeshBasicMaterial({
-            color: 0xffffff,
-            transparent: true,
-            opacity: this.config.opacity,
-            depthWrite: false,
-            wireframe: this.config.wireframe,
-        });
-        // Blob уходит в 0 по scale у границы окна: fade считается от непрерывной позиции героя,
-        // а не запекается на rebuild — иначе полоса fade скачет при смене chunk-center.
-        this._material.onBeforeCompile = (shader) => {
-            shader.uniforms.uFadeCenter = this._blobFadeUniforms.uFadeCenter;
-            shader.uniforms.uFadeInner = this._blobFadeUniforms.uFadeInner;
-            shader.uniforms.uFadeOuter = this._blobFadeUniforms.uFadeOuter;
-            shader.vertexShader = shader.vertexShader
-                .replace(
-                    "#include <common>",
-                    "#include <common>\nuniform vec2 uFadeCenter;\nuniform float uFadeInner;\nuniform float uFadeOuter;",
-                )
-                .replace(
-                    "#include <begin_vertex>",
-                    `#include <begin_vertex>
-#ifdef USE_INSTANCING
-    vec2 cfBlobCenter = vec2(instanceMatrix[3][0], instanceMatrix[3][2]);
-    float cfFadeDist = max(abs(cfBlobCenter.x - uFadeCenter.x), abs(cfBlobCenter.y - uFadeCenter.y));
-    transformed *= 1.0 - smoothstep(uFadeInner, uFadeOuter, cfFadeDist);
-#endif`,
-                );
-        };
-        this._mesh = new InstancedMesh(this._geometry, this._material, this._meshCapacity);
-        this._mesh.name = "CloudFieldBlobs";
-        this._mesh.frustumCulled = false;
-        this._mesh.renderOrder = -120;
-        this.add(this._mesh);
-        this._meshStateKey = "";
-    }
-
-    private _disposeMesh() {
-        if (this._mesh) {
-            this.remove(this._mesh);
-            this._mesh.dispose();
-        }
-        this._geometry?.dispose();
-        this._material?.dispose();
-        this._mesh = null;
-        this._geometry = null;
-        this._material = null;
-        this._meshCapacity = 0;
-        this._meshStateKey = "";
-    }
-
-    private _disposeClusterMesh() {
-        if (this._clusterMesh) {
-            this.remove(this._clusterMesh);
-        }
-        this._clusterGeometry?.dispose();
-        this._clusterMaterial?.dispose();
-        this._clusterMesh = null;
-        this._clusterGeometry = null;
-        this._clusterMaterial = null;
-        this._clusterStateKey = "";
-    }
-
-    private _updatePreview(
-        delta: number,
-        heroWorldPos: Vector3 | null | undefined,
-        source: Uint8Array,
-        width: number,
-        sourceSize: number,
-        viewSize: number,
-        centerField: Vector2,
-        stateKey: string,
-    ) {
-        const enabled = this.config.enabled
-            && this.config.preview_enabled
-            && !(this.config.state_field.enabled && this.config.state_field.debug_map_enabled);
-        this._syncPreviewVisibility(enabled);
-        if (!enabled || !this._previewCanvas || !this._previewCtx) return;
-
-        if (this._previewCanvas.width !== width || this._previewCanvas.height !== width) {
-            this._previewCanvas.width = width;
-            this._previewCanvas.height = width;
-            this._previewImage = null;
-        }
-        const previewSize = Math.max(1, Math.floor(this.config.preview_size));
-        this._previewCanvas.style.width = `${previewSize}px`;
-        this._previewCanvas.style.height = `${previewSize}px`;
-
-        const heroPos = heroWorldPos ?? this.worldField.origin;
-        this.worldField.worldToFieldPosition(heroPos, this._heroField);
-        const sourceChanged = this._syncPreviewSource(source, width, stateKey);
-        const safeSourceSize = Math.max(0.0001, sourceSize);
-        const safeViewSize = Math.min(safeSourceSize, Math.max(0.0001, viewSize));
-        const cropSize = Math.max(1, Math.min(width, width * safeViewSize / safeSourceSize));
-        const sourceMinX = centerField.x - safeSourceSize * 0.5;
-        const sourceMaxZ = centerField.y + safeSourceSize * 0.5;
-        const heroSourceX = ((this._heroField.x - sourceMinX) / safeSourceSize) * width;
-        const heroSourceY = ((sourceMaxZ - this._heroField.y) / safeSourceSize) * width;
-        const cropMax = Math.max(0, width - cropSize);
-        const cropX = Math.min(cropMax, Math.max(0, heroSourceX - cropSize * 0.5));
-        const cropY = Math.min(cropMax, Math.max(0, heroSourceY - cropSize * 0.5));
-        const markerX = width * 0.5;
-        const markerY = width * 0.5;
-
-        this._previewDrawCooldown = Math.max(0, this._previewDrawCooldown - Math.max(0, delta));
-        const cropMoved =
-            Math.abs(cropX - this._lastPreviewCropX) >= 0.5 ||
-            Math.abs(cropY - this._lastPreviewCropY) >= 0.5;
-        if (!sourceChanged) {
-            if (!cropMoved) return;
-            if (this._previewDrawCooldown > 0) return;
-        }
-
-        this._previewDrawCooldown = 1 / 20;
-        this._previewCtx.clearRect(0, 0, width, width);
-        if (this._previewSourceCanvas) {
-            this._previewCtx.drawImage(
-                this._previewSourceCanvas,
-                cropX,
-                cropY,
-                cropSize,
-                cropSize,
-                0,
-                0,
-                width,
-                width,
-            );
-        }
-        this._drawPreviewMarker(markerX, markerY, width);
-        this._lastPreviewMarkerX = markerX;
-        this._lastPreviewMarkerY = markerY;
-        this._lastPreviewCropX = cropX;
-        this._lastPreviewCropY = cropY;
-        this._runtime.preview_draws++;
-    }
-
-    private _syncPreviewSource(source: Uint8Array, width: number, stateKey: string) {
-        const previewKey = `${stateKey}|${width}`;
-        if (this._previewSourceCanvas && this._previewSourceCtx && this._previewSourceKey === previewKey) {
-            return false;
-        }
-
-        if (!this._previewSourceCanvas) {
-            this._previewSourceCanvas = document.createElement("canvas");
-            this._previewSourceCtx = this._previewSourceCanvas.getContext("2d");
-        }
-        if (!this._previewSourceCtx || !this._previewSourceCanvas) return false;
-
-        if (this._previewSourceCanvas.width !== width || this._previewSourceCanvas.height !== width) {
-            this._previewSourceCanvas.width = width;
-            this._previewSourceCanvas.height = width;
-            this._previewImage = null;
-        }
-
-        if (!this._previewImage || this._previewImage.width !== width) {
-            this._previewImage = this._previewSourceCtx.createImageData(width, width);
-        }
-        const dst = this._previewImage.data;
-        for (let iz = 0; iz < width; iz++) {
-            for (let ix = 0; ix < width; ix++) {
-                const srcStride = (iz * width + ix) * 4;
-                const dstStride = ((width - 1 - iz) * width + ix) * 4;
-                const terrain = source[srcStride] ?? 0;
-                const density = (source[srcStride + 1] ?? 0) / 255;
-                const edge = (source[srcStride + 2] ?? 0) / 255;
-                const cloudR = 92 + density * 150 + edge * 30;
-                const cloudG = 142 + density * 105 + edge * 24;
-                const cloudB = 230 + density * 20;
-                dst[dstStride] = Math.round(terrain * (1 - density * 0.72) + cloudR * density * 0.72);
-                dst[dstStride + 1] = Math.round(terrain * (1 - density * 0.72) + cloudG * density * 0.72);
-                dst[dstStride + 2] = Math.round(terrain * (1 - density * 0.72) + cloudB * density * 0.72);
-                dst[dstStride + 3] = 255;
-            }
-        }
-        this._previewSourceCtx.putImageData(this._previewImage, 0, 0);
-        this._previewSourceKey = previewKey;
-        this._runtime.preview_builds++;
-        return true;
-    }
-
-    private _drawPreviewMarker(x: number, y: number, width: number) {
-        if (!this._previewCtx) return;
-        const ctx = this._previewCtx;
-        const r = Math.max(2, width * 0.025);
-        ctx.save();
-        ctx.strokeStyle = "rgba(255,255,255,0.95)";
-        ctx.fillStyle = "rgba(255,75,75,0.95)";
-        ctx.lineWidth = Math.max(1, width * 0.006);
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(x - r * 2.2, y);
-        ctx.lineTo(x + r * 2.2, y);
-        ctx.moveTo(x, y - r * 2.2);
-        ctx.lineTo(x, y + r * 2.2);
-        ctx.stroke();
-        ctx.restore();
-    }
-
-    private _syncPreviewVisibility(enabled: boolean) {
-        if (!this._previewCanvas) return;
-        this._previewCanvas.style.display = enabled ? "block" : "none";
     }
 
     private _normalizeConfigInPlace() {

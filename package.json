@@ -17,17 +17,14 @@
     "dev:intro": "webpack serve --config ./webpack/webpack.intro-lab.js --no-client-overlay-warnings",
     "dev:sky-layers": "webpack serve --config ./webpack/webpack.sky-layers-lab.js --no-client-overlay-warnings",
     "dev:hero": "webpack serve --config ./webpack/webpack.hero-lab.js --no-client-overlay-warnings",
-
     "_____________________site build coment": "comment",
     "build": "npm run build:site",
     "build:site": "npm run build:launcher && npm run build:projects && npm run build:labs",
     "build:launcher": "RELEASE=true webpack --config ./webpack/webpack.prod.js",
-
     "_____________________project builds coment": "comment",
     "build:projects": "npm run build:sun-fly && npm run build:corn-flight",
     "build:sun-fly": "RELEASE=true webpack --config ./webpack/webpack.sun-fly-main.js",
     "build:corn-flight": "RELEASE=true webpack --config ./webpack/webpack.corn-flight-main.js",
-
     "_____________________laboratory builds coment": "comment",
     "build:labs": "npm run build:corn-flight-lab && npm run build:corn-flight-corridor && npm run build:skybox && npm run build:intro && npm run build:sky-layers && npm run build:hero",
     "build:corn-flight-lab": "RELEASE=true webpack --config ./webpack/webpack.corn-flight.js",
@@ -36,7 +33,6 @@
     "build:intro": "RELEASE=true webpack --config ./webpack/webpack.intro-lab.js",
     "build:sky-layers": "RELEASE=true webpack --config ./webpack/webpack.sky-layers-lab.js",
     "build:hero": "RELEASE=true webpack --config ./webpack/webpack.hero-lab.js",
-
     "_____________________deployment coment": "comment",
     "release": "node ./scripts/release/release.js",
     "release:reset-assets": "node ./scripts/release/release.js --reset-assets",

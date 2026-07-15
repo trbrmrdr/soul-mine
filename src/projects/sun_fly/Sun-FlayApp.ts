@@ -57,10 +57,43 @@ import {
 } from './Components/QuickControls/SunFlyQuickControlNavigation';
 import WorldWind, { type WorldWindResolvedState } from './Components/WorldWind/WorldWind';
 import GameHudRoot from '../../base/input/GameHudRoot';
+import {
+	DevelopmentCameraController,
+	type DevelopmentCameraActor,
+} from '../../base/camera/DevelopmentCameraController';
 
+const CAMERA_COMPOSITION_DOUBLE_CLICK_MS = 340;
+const CAMERA_COMPOSITION_TAP_SLOP_PX = 12;
 
 export default class SunFlyApp extends BaseApp {
-	private readonly _tmpDebugOrbitFocus = new Vector3();
+	private readonly _heroCameraDevelopmentObserver = new DevelopmentCameraController();
+	private readonly _heroCameraDevelopmentAnchor = new Vector3();
+	private readonly _heroCameraDevelopmentInitialPosition = new Vector3();
+	private readonly _heroCameraDevelopmentCompositionOffset = new Vector3();
+	private readonly _heroCameraDevelopmentForward = new Vector3();
+	private readonly _heroCameraDevelopmentRight = new Vector3();
+	private readonly _heroCameraDevelopmentUp = new Vector3();
+	private readonly _heroCameraDevelopmentActor: DevelopmentCameraActor = {
+		getAnchor: (out) => this._getHeroCameraDevelopmentAnchor(out),
+		handoffToGameplay: () => true,
+	};
+	private _heroCameraDevelopmentActive = false;
+	private _heroCameraDevelopmentNeedsFocus = false;
+	private _heroCameraDevelopmentInputBound = false;
+	private _heroCameraCompositionPointerId: number | null = null;
+	private _heroCameraTapPointerId: number | null = null;
+	private _heroCameraTapStartedAt = -Infinity;
+	private _heroCameraTapStartX = 0;
+	private _heroCameraTapStartY = 0;
+	private _heroCameraTapMoved = false;
+	private _lastHeroCameraTapAt = -Infinity;
+	private _lastHeroCameraTapX = 0;
+	private _lastHeroCameraTapY = 0;
+	private _heroCameraCompositionLastX = 0;
+	private _heroCameraCompositionLastY = 0;
+	private readonly _onHeroCameraDevelopmentComposition = (xDelta: number, yDelta: number) => {
+		this._applyHeroCameraDevelopmentCompositionPanDelta(xDelta, yDelta);
+	};
 	private readonly _cloudScreenFieldShift = new Vector3();
 	private readonly _cloudSunDirection = new Vector3();
 	private _xrBridge: SunFlyXRBridge | null = null;
@@ -246,9 +279,13 @@ export default class SunFlyApp extends BaseApp {
 				const fallback = applyLowMemoryWorldFallback();
 				throw new Error(`${errorText} \n low memory fallback: ${fallback.reason}`);
 			}
-			throw ex;
-		}
-		if (this.worldWind) {
+				throw ex;
+			}
+			this.hero?.setCameraDevelopmentObserverCompositionHandler(
+				this._onHeroCameraDevelopmentComposition,
+			);
+			this._bindHeroCameraDevelopmentInput();
+			if (this.worldWind) {
 			this._windDebugMapDispose = this.debugMapDock.registerWorldOverlayProvider(
 				this.worldWind.debugMapProvider,
 			);
@@ -458,7 +495,10 @@ export default class SunFlyApp extends BaseApp {
 	}
 
 	private _wantsComposerSceneDepth() {
-		return !!this._cloudScreenPass || !!this._spiritPostPass;
+		return !!this._cloudScreenPass || (
+			!!this._spiritPostPass
+			&& this.heroSpirit?.config.postprocessing.motionBlur === true
+		) || this._postEffects?.config.pencil.enabled === true;
 	}
 
 	private _ensureSpiritPostPass() {
@@ -719,9 +759,12 @@ export default class SunFlyApp extends BaseApp {
 			islandRequested: pass.islandRequested,
 			islandMaskAvailable: pass.islandMaskAvailable,
 			islandDepthCapSafe: pass.islandDepthCapSafe,
-			islandAvailable: pass.islandAvailable,
-			islandActive: pass.islandActive,
-		});
+				islandAvailable: pass.islandAvailable,
+				islandActive: pass.islandActive,
+				upperCameraVisible: pass.upperCameraVisible,
+				islandCameraVisible: pass.islandCameraVisible,
+				cloudMarchCulled: pass.cloudMarchCulled,
+			});
 	}
 
 	makeTransformKontrol() {
@@ -736,6 +779,15 @@ export default class SunFlyApp extends BaseApp {
 
 	override dispose() {
 		this._syncXrHeroCameraMode(false);
+		this._unbindHeroCameraDevelopmentInput();
+		this.hero?.setCameraDevelopmentObserverCompositionHandler(null);
+		this._heroCameraDevelopmentObserver.setMode(
+			false,
+			false,
+			this._heroCameraDevelopmentActor,
+			this.camera,
+			this.keyboard.controls?.target ?? null,
+		);
 		this._quickControls?.dispose();
 		this._quickControls = null;
 		this._featureRegistry?.dispose();
@@ -856,6 +908,22 @@ export default class SunFlyApp extends BaseApp {
 			surfaceContentFolder,
 			[visualWorldFolder, surfaceContentFolder],
 		) ?? null;
+		const heroSurfaceContactGui = this.hero?.getSurfaceContactGuiHandle() ?? null;
+		const grassActorContactGui = this.grass?.getInteractionActorGuiHandle() ?? null;
+		if (heroSurfaceContactGui && grassActorContactGui) {
+			addTweakpaneFolderLink({
+				folder: grassActorContactGui.folder,
+				target: heroSurfaceContactGui.folder,
+				targetAncestors: heroSurfaceContactGui.ancestors,
+				tooltip: "Open Hero / Bounds & Contact / Surface contact source",
+			});
+			addTweakpaneFolderLink({
+				folder: heroSurfaceContactGui.folder,
+				target: grassActorContactGui.folder,
+				targetAncestors: [visualWorldFolder, surfaceContentFolder, ...grassActorContactGui.ancestors],
+				tooltip: "Open Grass / Interaction / Actor Auto consumer",
+			});
+		}
 		const grassWindFolder = this.grass?.getWindGuiFolder() ?? null;
 		const worldWindGui = this.worldWind?.guiHandle ?? null;
 		const worldWindGrassFolder = worldWindGui?.consumerFolders.grass ?? null;
@@ -1087,6 +1155,237 @@ export default class SunFlyApp extends BaseApp {
 	_helperDragEnabled() { return this.transformControls?.dragging; }
 	_helperDragSelected() { return this.selectedObject != null; }
 
+	private _isHeroCameraDevelopmentObserverActive() {
+		return this.hero?.isCameraDevelopmentObserverActive() === true;
+	}
+
+	private _getHeroCameraDevelopmentAnchor(out: Vector3) {
+		if (!this.hero) return false;
+		this.hero.getCameraDevelopmentObserverAnchor(out);
+		out.add(this._heroCameraDevelopmentCompositionOffset);
+		return true;
+	}
+
+	private _applyHeroCameraDevelopmentCompositionPanDelta(xDelta: number, yDelta: number) {
+		if (!this._isHeroCameraDevelopmentObserverActive()) return;
+		const x = Number(xDelta);
+		const y = Number(yDelta);
+		if (!Number.isFinite(x) && !Number.isFinite(y)) return;
+
+		const camera = this.camera;
+		camera.getWorldDirection(this._heroCameraDevelopmentForward).normalize();
+		this._heroCameraDevelopmentRight.crossVectors(
+			this._heroCameraDevelopmentForward,
+			camera.up,
+		);
+		if (this._heroCameraDevelopmentRight.lengthSq() <= 0.000001) {
+			this._heroCameraDevelopmentRight.set(1, 0, 0);
+		} else {
+			this._heroCameraDevelopmentRight.normalize();
+		}
+		this._heroCameraDevelopmentUp.crossVectors(
+			this._heroCameraDevelopmentRight,
+			this._heroCameraDevelopmentForward,
+		).normalize();
+
+		const controlsTarget = this.keyboard.controls?.target;
+		const distance = Math.max(
+			0.05,
+			controlsTarget
+				? camera.position.distanceTo(controlsTarget)
+				: camera.position.distanceTo(this._heroCameraDevelopmentAnchor),
+		);
+		let visibleHeight = distance;
+		let visibleWidth = distance;
+		if (camera instanceof PerspectiveCamera) {
+			visibleHeight = 2 * Math.tan(THREE.MathUtils.degToRad(camera.getEffectiveFOV()) * 0.5) * distance;
+			visibleWidth = visibleHeight * Math.max(0.1, camera.aspect);
+		} else if (camera instanceof OrthographicCamera) {
+			visibleHeight = Math.abs(camera.top - camera.bottom) / Math.max(0.0001, camera.zoom);
+			visibleWidth = Math.abs(camera.right - camera.left) / Math.max(0.0001, camera.zoom);
+		}
+
+		if (Number.isFinite(x)) {
+			this._heroCameraDevelopmentCompositionOffset.addScaledVector(
+				this._heroCameraDevelopmentRight,
+				x * visibleWidth,
+			);
+		}
+		if (Number.isFinite(y)) {
+			this._heroCameraDevelopmentCompositionOffset.addScaledVector(
+				this._heroCameraDevelopmentUp,
+				y * visibleHeight,
+			);
+		}
+		const maxOffset = Math.max(1, distance * 1.5);
+		if (this._heroCameraDevelopmentCompositionOffset.lengthSq() > maxOffset * maxOffset) {
+			this._heroCameraDevelopmentCompositionOffset.setLength(maxOffset);
+		}
+	}
+
+	private _syncHeroCameraDevelopmentObserver() {
+		const active = this._isHeroCameraDevelopmentObserverActive();
+		if (active !== this._heroCameraDevelopmentActive) {
+			this._heroCameraDevelopmentActive = active;
+			this._heroCameraDevelopmentCompositionOffset.set(0, 0, 0);
+			this._heroCameraDevelopmentNeedsFocus = active;
+			this._lastHeroCameraTapAt = -Infinity;
+			if (!active) this._cancelHeroCameraDevelopmentComposition();
+		}
+
+		let controls = this.keyboard.controls;
+		this._heroCameraDevelopmentObserver.setMode(
+			active,
+			true,
+			this._heroCameraDevelopmentActor,
+			this.camera,
+			controls?.target ?? null,
+		);
+		if (!active) return;
+		if (this.keyboard.controlEnabled && !controls) {
+			this._heroCameraDevelopmentInitialPosition.copy(this.camera.position);
+			if (!this._getHeroCameraDevelopmentAnchor(this._heroCameraDevelopmentAnchor)) {
+				this.camera.getWorldDirection(this._heroCameraDevelopmentForward).normalize();
+				this._heroCameraDevelopmentAnchor.copy(this.camera.position).addScaledVector(
+					this._heroCameraDevelopmentForward,
+					Math.max(1, this.hero?.confCamera.radius ?? 1),
+				);
+			}
+			this.keyboard.setCamera(this.camera, {
+				position: this._heroCameraDevelopmentInitialPosition,
+				target: this._heroCameraDevelopmentAnchor,
+				zoom: Number((this.camera as PerspectiveCamera | OrthographicCamera).zoom) || 1,
+			});
+		}
+
+		controls = this.keyboard.controls;
+		if (this._heroCameraDevelopmentNeedsFocus && controls) {
+			if (this._heroCameraDevelopmentObserver.focusActor(
+				controls.target,
+				this._heroCameraDevelopmentActor,
+			)) {
+				controls.update();
+				controls.rememberOrbitState(this.camera);
+				this._heroCameraDevelopmentNeedsFocus = false;
+			}
+		}
+
+		this._heroCameraDevelopmentObserver.updateFollow(
+			this.camera,
+			controls?.target ?? null,
+			this._heroCameraDevelopmentActor,
+			true,
+		);
+		controls?.rememberOrbitState(this.camera);
+	}
+
+	private _bindHeroCameraDevelopmentInput() {
+		if (this._heroCameraDevelopmentInputBound) return;
+		this._heroCameraDevelopmentInputBound = true;
+		this.canvas.addEventListener("pointerdown", this._onHeroCameraDevelopmentPointerDown, true);
+		this.canvas.addEventListener("pointermove", this._onHeroCameraDevelopmentPointerMove, true);
+		this.canvas.addEventListener("pointerup", this._onHeroCameraDevelopmentPointerEnd, true);
+		this.canvas.addEventListener("pointercancel", this._onHeroCameraDevelopmentPointerEnd, true);
+	}
+
+	private _unbindHeroCameraDevelopmentInput() {
+		if (!this._heroCameraDevelopmentInputBound) return;
+		this._heroCameraDevelopmentInputBound = false;
+		this.canvas.removeEventListener("pointerdown", this._onHeroCameraDevelopmentPointerDown, true);
+		this.canvas.removeEventListener("pointermove", this._onHeroCameraDevelopmentPointerMove, true);
+		this.canvas.removeEventListener("pointerup", this._onHeroCameraDevelopmentPointerEnd, true);
+		this.canvas.removeEventListener("pointercancel", this._onHeroCameraDevelopmentPointerEnd, true);
+		this._cancelHeroCameraDevelopmentComposition();
+	}
+
+	private _stopHeroCameraDevelopmentPointer(event: PointerEvent) {
+		if (event.cancelable) event.preventDefault();
+		event.stopImmediatePropagation();
+	}
+
+	private _cancelHeroCameraDevelopmentComposition() {
+		const pointerId = this._heroCameraCompositionPointerId;
+		this._heroCameraCompositionPointerId = null;
+		this._heroCameraTapPointerId = null;
+		this._heroCameraTapMoved = false;
+		if (pointerId !== null && this.canvas.hasPointerCapture?.(pointerId)) {
+			this.canvas.releasePointerCapture?.(pointerId);
+		}
+	}
+
+	private readonly _onHeroCameraDevelopmentPointerDown = (event: PointerEvent) => {
+		if (
+			event.pointerType !== "mouse"
+			|| event.button !== 0
+			|| !this._isHeroCameraDevelopmentObserverActive()
+		) return;
+
+		const now = performance.now();
+		const dx = event.clientX - this._lastHeroCameraTapX;
+		const dy = event.clientY - this._lastHeroCameraTapY;
+		const isSecondTap = now - this._lastHeroCameraTapAt <= CAMERA_COMPOSITION_DOUBLE_CLICK_MS
+			&& dx * dx + dy * dy <= CAMERA_COMPOSITION_TAP_SLOP_PX * CAMERA_COMPOSITION_TAP_SLOP_PX;
+		if (isSecondTap) {
+			this._lastHeroCameraTapAt = -Infinity;
+			this._heroCameraTapPointerId = null;
+			this._heroCameraCompositionPointerId = event.pointerId;
+			this._heroCameraCompositionLastX = event.clientX;
+			this._heroCameraCompositionLastY = event.clientY;
+			this.canvas.setPointerCapture?.(event.pointerId);
+			this._stopHeroCameraDevelopmentPointer(event);
+			return;
+		}
+
+		this._heroCameraTapPointerId = event.pointerId;
+		this._heroCameraTapStartedAt = now;
+		this._heroCameraTapStartX = event.clientX;
+		this._heroCameraTapStartY = event.clientY;
+		this._heroCameraTapMoved = false;
+	};
+
+	private readonly _onHeroCameraDevelopmentPointerMove = (event: PointerEvent) => {
+		if (event.pointerId === this._heroCameraCompositionPointerId) {
+			const rect = this.canvas.getBoundingClientRect();
+			const width = Math.max(1, rect.width);
+			const height = Math.max(1, rect.height);
+			this._applyHeroCameraDevelopmentCompositionPanDelta(
+				(event.clientX - this._heroCameraCompositionLastX) / width,
+				-(event.clientY - this._heroCameraCompositionLastY) / height,
+			);
+			this._heroCameraCompositionLastX = event.clientX;
+			this._heroCameraCompositionLastY = event.clientY;
+			this._stopHeroCameraDevelopmentPointer(event);
+			return;
+		}
+		if (event.pointerId !== this._heroCameraTapPointerId || this._heroCameraTapMoved) return;
+		const dx = event.clientX - this._heroCameraTapStartX;
+		const dy = event.clientY - this._heroCameraTapStartY;
+		this._heroCameraTapMoved = dx * dx + dy * dy
+			> CAMERA_COMPOSITION_TAP_SLOP_PX * CAMERA_COMPOSITION_TAP_SLOP_PX;
+	};
+
+	private readonly _onHeroCameraDevelopmentPointerEnd = (event: PointerEvent) => {
+		if (event.pointerId === this._heroCameraCompositionPointerId) {
+			this._heroCameraCompositionPointerId = null;
+			if (this.canvas.hasPointerCapture?.(event.pointerId)) {
+				this.canvas.releasePointerCapture?.(event.pointerId);
+			}
+			this._stopHeroCameraDevelopmentPointer(event);
+			return;
+		}
+		if (event.pointerId !== this._heroCameraTapPointerId) return;
+		this._heroCameraTapPointerId = null;
+		if (
+			event.type === "pointerup"
+			&& !this._heroCameraTapMoved
+			&& performance.now() - this._heroCameraTapStartedAt <= CAMERA_COMPOSITION_DOUBLE_CLICK_MS
+		) {
+			this._lastHeroCameraTapAt = performance.now();
+			this._lastHeroCameraTapX = event.clientX;
+			this._lastHeroCameraTapY = event.clientY;
+		}
+	};
+
 	override checkIntersect(): boolean {
 		if (!options.hasDebug) return;
 
@@ -1198,27 +1497,6 @@ export default class SunFlyApp extends BaseApp {
 		this.hero.applyCameraLookDelta(input.lookYawDelta, input.lookPitchDelta);
 	}
 
-	private _syncDebugOrbitControlTarget() {
-		if (!this._isHeroCameraDebugOrbitActive()) return;
-		if (!this.hero) return;
-		if (!this.keyboard?.controlEnabled) return;
-		this.keyboard.setCamera(this.camera);
-		const controls = this.keyboard.controls;
-		if (!controls) return;
-
-		this._tmpDebugOrbitFocus.copy(this.hero.posHero).add(this.hero.confCamera.focus_offset);
-		controls.target.copy(this._tmpDebugOrbitFocus);
-		controls.rememberOrbitState(this.camera);
-	}
-
-	private _isHeroCameraDebugOrbitActive() {
-		if (!this.hero || this.hero.confCamera.enable) return false;
-		const debug = this.hero.confCamera.debug;
-		if (debug.camera || debug.follow || debug.focus) return true;
-		if (!debug.collision) return false;
-		return this.hero.confCamera.collision.debug_draw_mode !== "PANEL_ONLY";
-	}
-
 	override draw(elapsed, skipAnimation) {
 
 		const frameElapsed = elapsed;
@@ -1262,12 +1540,15 @@ export default class SunFlyApp extends BaseApp {
 				allowBaseCameraControl = false;
 			}
 		}
+		if (this._heroCameraCompositionPointerId !== null) {
+			allowBaseCameraControl = false;
+		}
 
 		this.keyboard.controlEnabled = allowBaseCameraControl;
 
 		if (this.hero && this.morph_mesh) {
 			this.hero.finishFrame(this.morph_mesh, frameCamera, frameDelta);
-			if (!xrActive) this._syncDebugOrbitControlTarget();
+			if (!xrActive) this._syncHeroCameraDevelopmentObserver();
 		}
 		// Когда hero-camera выключена, её игровой ракурс всё равно может жить в
 		// debug preview. Для camera-culling травы именно он является player view;
@@ -1321,6 +1602,7 @@ export default class SunFlyApp extends BaseApp {
 				this.hero?.getSkyMotionVelocity?.() ?? null,
 				optimizationCamera,
 				this.cloudField,
+				this.hero?.confCamera.debug.preview === true,
 				debugPreviewCamera != null,
 			);
 		}

@@ -89,13 +89,29 @@ type ActionPointerOwner = {
     engaged: boolean;
 };
 
-type TouchPointerOwner = StickPointerOwner | ActionPointerOwner;
+type CompositionPointerOwner = {
+    kind: "composition";
+    capture: HTMLElement;
+    lastX: number;
+    lastY: number;
+};
+
+type TouchPointerOwner = StickPointerOwner | ActionPointerOwner | CompositionPointerOwner;
+
+type SurfaceTapCandidate = {
+    x: number;
+    y: number;
+    startedAt: number;
+    moved: boolean;
+};
 
 const ACTION_SLOTS: TouchActionSlot[] = ["PRIMARY", "SECONDARY", "TERTIARY", "UTILITY"];
 const ACTION_CLUSTER_WIDTH_K = 2.35;
 const ACTION_CLUSTER_HEIGHT_K = 2.25;
 const LAYOUT_MARGIN = 12;
 const LAYOUT_STEP = 20;
+const COMPOSITION_DOUBLE_TAP_MS = 340;
+const COMPOSITION_TAP_SLOP_PX = 42;
 let nextTouchControlsId = 1;
 
 function validateActionDescriptors(descriptors: TouchActionDescriptor[]) {
@@ -146,6 +162,7 @@ export class TouchControls {
     private readonly _settings: TouchControlsSettings | null;
     private readonly _actions = new Map<string, TouchActionNode>();
     private readonly _pointers = new Map<number, TouchPointerOwner>();
+    private readonly _surfaceTapCandidates = new Map<number, SurfaceTapCandidate>();
     private readonly _movementStick: TouchStickNode;
     private readonly _cameraStick: TouchStickNode;
     private readonly _actionCluster: HTMLDivElement;
@@ -187,6 +204,9 @@ export class TouchControls {
     private _lastViewport: Readonly<VisualViewportSnapshot>;
     private _neutralizing = false;
     private _disposed = false;
+    private _lastSurfaceTapAt = -Infinity;
+    private _lastSurfaceTapX = 0;
+    private _lastSurfaceTapY = 0;
 
     constructor(options: TouchControlsOptions) {
         if (typeof document === "undefined") {
@@ -400,10 +420,12 @@ export class TouchControls {
         const ids = Array.from(this._pointers.keys());
         ids.forEach((id) => this._releasePointer(id, true));
         this._pointers.clear();
+        this._surfaceTapCandidates.clear();
         this._movementPointerId = null;
         this._cameraPointerId = null;
         this._cameraAxisX = 0;
         this._cameraAxisY = 0;
+        this._lastSurfaceTapAt = -Infinity;
         this._hideStick(this._movementStick);
         this._hideStick(this._cameraStick);
         this.source.reset();
@@ -592,9 +614,21 @@ export class TouchControls {
         if (this._hud.isTouchInputBlocked(event.clientX, event.clientY)) return;
         if (this._pointers.has(event.pointerId)) return;
 
+        if (this._canClaimCompositionPointer(event)) {
+            this._claimCompositionPointer(event);
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+        }
         const kind = this._getNextStickKind();
         if (!kind) return;
         this._claimStickPointer(event, kind);
+        this._surfaceTapCandidates.set(event.pointerId, {
+            x: event.clientX,
+            y: event.clientY,
+            startedAt: performance.now(),
+            moved: false,
+        });
         event.preventDefault();
         event.stopPropagation();
     };
@@ -613,6 +647,26 @@ export class TouchControls {
     private readonly _onSurfacePointerMove = (event: PointerEvent) => {
         const owner = this._pointers.get(event.pointerId);
         if (!owner || owner.kind === "action") return;
+        if (owner.kind === "composition") {
+            const rect = this._interactionTarget.getBoundingClientRect();
+            const width = Math.max(1, rect.width);
+            const height = Math.max(1, rect.height);
+            this.source.addCompositionPanDelta(
+                (event.clientX - owner.lastX) / width,
+                -(event.clientY - owner.lastY) / height,
+            );
+            owner.lastX = event.clientX;
+            owner.lastY = event.clientY;
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+        }
+        const tap = this._surfaceTapCandidates.get(event.pointerId);
+        if (tap && !tap.moved) {
+            const dx = event.clientX - tap.x;
+            const dy = event.clientY - tap.y;
+            tap.moved = dx * dx + dy * dy > COMPOSITION_TAP_SLOP_PX * COMPOSITION_TAP_SLOP_PX;
+        }
         if (owner.kind === "movement") {
             this._movementLastX = event.clientX;
             this._movementLastY = event.clientY;
@@ -629,6 +683,9 @@ export class TouchControls {
     private readonly _onSurfacePointerEnd = (event: PointerEvent) => {
         const owner = this._pointers.get(event.pointerId);
         if (!owner || owner.kind === "action") return;
+        if (event.type !== "lostpointercapture" && owner.kind !== "composition") {
+            this._rememberSurfaceTap(event.pointerId, event.clientX, event.clientY);
+        }
         this._releasePointer(event.pointerId, event.type !== "lostpointercapture");
         event.preventDefault();
         event.stopPropagation();
@@ -688,6 +745,35 @@ export class TouchControls {
             this._onCameraStickActiveChange?.(true);
         }
         this._syncStateName();
+    }
+
+    private _canClaimCompositionPointer(event: PointerEvent) {
+        if (!this._lookEnabled || event.pointerType === "mouse") return false;
+        const now = performance.now();
+        if (now - this._lastSurfaceTapAt > COMPOSITION_DOUBLE_TAP_MS) return false;
+        const dx = event.clientX - this._lastSurfaceTapX;
+        const dy = event.clientY - this._lastSurfaceTapY;
+        return dx * dx + dy * dy <= COMPOSITION_TAP_SLOP_PX * COMPOSITION_TAP_SLOP_PX;
+    }
+
+    private _claimCompositionPointer(event: PointerEvent) {
+        this._lastSurfaceTapAt = -Infinity;
+        this._pointers.set(event.pointerId, {
+            kind: "composition",
+            capture: this._interactionTarget,
+            lastX: event.clientX,
+            lastY: event.clientY,
+        });
+        this._interactionTarget.setPointerCapture?.(event.pointerId);
+        this._syncStateName();
+    }
+
+    private _rememberSurfaceTap(pointerId: number, clientX: number, clientY: number) {
+        const tap = this._surfaceTapCandidates.get(pointerId);
+        if (!tap || tap.moved || performance.now() - tap.startedAt > COMPOSITION_DOUBLE_TAP_MS) return;
+        this._lastSurfaceTapAt = performance.now();
+        this._lastSurfaceTapX = clientX;
+        this._lastSurfaceTapY = clientY;
     }
 
     private _claimActionPointer(
@@ -903,6 +989,7 @@ export class TouchControls {
         // Сначала удаляем owner: releasePointerCapture может синхронно вызвать
         // lostpointercapture, который теперь безопасно увидит пустую запись.
         this._pointers.delete(pointerId);
+        this._surfaceTapCandidates.delete(pointerId);
 
         if (owner.kind === "movement") {
             this._movementPointerId = null;
@@ -914,7 +1001,7 @@ export class TouchControls {
             this._cameraAxisY = 0;
             this._hideStick(this._cameraStick);
             this._onCameraStickActiveChange?.(false);
-        } else {
+        } else if (owner.kind === "action") {
             const action = this._actions.get(owner.actionId);
             action?.button.classList.remove("is-pressed");
             if (
@@ -975,6 +1062,7 @@ export class TouchControls {
     private _syncStateName() {
         let state = "READY";
         if (!this._visible) state = "OFF";
+        else if (Array.from(this._pointers.values()).some((owner) => owner.kind === "composition")) state = "COMPOSITION";
         else if (this._movementPointerId != null && this._cameraPointerId != null) state = "MOVE_CAMERA";
         else if (this._movementPointerId != null) state = "MOVE";
         else if (this._cameraPointerId != null) state = "CAMERA_ONLY";

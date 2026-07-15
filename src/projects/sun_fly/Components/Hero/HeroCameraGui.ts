@@ -9,9 +9,11 @@ import {
     addLabeledSectionBlade,
     addMonitorList,
     CustomBezierControl,
+    type DebugLegendItem,
 } from "../../../../base/tweakpane/TweakpaneTools";
 import {
     createHeroCameraConfigDefaults,
+    type HeroCameraDebugChannelId,
     HeroCameraConfig,
 } from "./HeroCameraConfig";
 import {
@@ -71,6 +73,7 @@ const COLORS = HERO_CAMERA_DEBUG_COLORS;
 
 export type HeroCameraGuiHandles = {
     cameraFolder: FolderApi;
+    previewBinding: { element: HTMLElement };
     followFolder: FolderApi;
     collisionFolder: FolderApi;
     collisionDiagFolder: FolderApi;
@@ -120,6 +123,20 @@ export function initHeroCameraGui({
     onPresetSelect: (id: HeroCameraPresetId) => void;
 }): HeroCameraGuiHandles {
     let syncLegacyVisibility = () => {};
+    const bindDebugLegend = (legend: readonly DebugLegendItem[]) => legend.map((item) => {
+        const id = item.id as HeroCameraDebugChannelId;
+        return {
+            ...item,
+            channel: {
+                isEnabled: () => conf.debug.channels[id] !== false,
+                setEnabled: (enabled: boolean) => {
+                    if (conf.debug.channels[id] === enabled) return;
+                    conf.debug.channels[id] = enabled;
+                    onCameraChange();
+                },
+            },
+        } as DebugLegendItem;
+    });
     const cameraFolder = rootFolder.addFolder({
         title: "Camera",
         expanded: false
@@ -137,7 +154,7 @@ export function initHeroCameraGui({
     });
 
     cameraFolder.addInput(conf, "enable").on("change", onCameraChange);
-    cameraFolder.addInput(conf.debug, "preview", { label: "debug_preview" }).on("change", onCameraChange);
+    const previewBinding = cameraFolder.addInput(conf.debug, "preview", { label: "debug_preview" }).on("change", onCameraChange);
     // Per-character пресеты: заполняют существующий конфиг (размерная база
     // подвеса) и сохраняются в character-scoped confCamera. "custom" — просто
     // отображение текущего ручного состояния, выбор ничего не применяет.
@@ -165,7 +182,7 @@ export function initHeroCameraGui({
         key: "camera",
         title: "D",
         tooltip: "Camera debug preview",
-        legend: HERO_CAMERA_DEBUG_ROOT_LEGEND,
+        legend: bindDebugLegend(HERO_CAMERA_DEBUG_ROOT_LEGEND),
         onChange: onCameraChange,
     });
 
@@ -234,7 +251,7 @@ export function initHeroCameraGui({
         key: "follow",
         title: "D",
         tooltip: "Spring arm / follow debug",
-        legend: HERO_CAMERA_DEBUG_SPRING_ARM_LEGEND,
+        legend: bindDebugLegend(HERO_CAMERA_DEBUG_SPRING_ARM_LEGEND),
         onChange: onCameraChange,
     });
 
@@ -382,7 +399,7 @@ export function initHeroCameraGui({
         key: "debug",
         title: "D",
         tooltip: "Focus Spring target, point, lag and max-lag sphere",
-        legend: HERO_CAMERA_DEBUG_FOCUS_SPRING_LEGEND,
+        legend: bindDebugLegend(HERO_CAMERA_DEBUG_FOCUS_SPRING_LEGEND),
         onChange: onCameraChange,
     });
 
@@ -423,7 +440,7 @@ export function initHeroCameraGui({
         key: "debug",
         title: "D",
         tooltip: "Operator Spring target, point, lag and max-lag sphere",
-        legend: HERO_CAMERA_DEBUG_OPERATOR_SPRING_LEGEND,
+        legend: bindDebugLegend(HERO_CAMERA_DEBUG_OPERATOR_SPRING_LEGEND),
         onChange: onCameraChange,
     });
 
@@ -593,7 +610,7 @@ export function initHeroCameraGui({
         key: "debug",
         title: "D",
         tooltip: "Rider frame world debug (oriented volume, gap, bird axes)",
-        legend: HERO_CAMERA_DEBUG_RIDER_LEGEND,
+        legend: bindDebugLegend(HERO_CAMERA_DEBUG_RIDER_LEGEND),
         onChange: onCameraChange,
     });
 
@@ -697,7 +714,7 @@ export function initHeroCameraGui({
         key: "focus",
         title: "D",
         tooltip: "Focus rail debug",
-        legend: HERO_CAMERA_DEBUG_FOCUS_LEGEND,
+        legend: bindDebugLegend(HERO_CAMERA_DEBUG_FOCUS_LEGEND),
         onChange: onCameraChange,
     });
 
@@ -928,7 +945,7 @@ export function initHeroCameraGui({
         key: "debug",
         title: "D",
         tooltip: "Actor Exclusion world debug",
-        legend: HERO_CAMERA_DEBUG_ACTOR_EXCLUSION_LEGEND,
+        legend: bindDebugLegend(HERO_CAMERA_DEBUG_ACTOR_EXCLUSION_LEGEND),
         onChange: onCameraChange,
     });
 
@@ -957,7 +974,7 @@ export function initHeroCameraGui({
         key: "collision",
         title: "D",
         tooltip: "Camera collision debug",
-        legend: HERO_CAMERA_DEBUG_COLLISION_LEGEND,
+        legend: bindDebugLegend(HERO_CAMERA_DEBUG_COLLISION_LEGEND),
         onChange: onCameraChange,
     });
 
@@ -1253,6 +1270,7 @@ export function initHeroCameraGui({
 
     return {
         cameraFolder,
+        previewBinding,
         followFolder: springArmFolder,
         collisionFolder: cameraCollisionFolder,
         collisionDiagFolder,

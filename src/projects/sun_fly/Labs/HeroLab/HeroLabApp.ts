@@ -536,6 +536,10 @@ export class HeroLabApp {
     }
 
     private _initGui() {
+        this._runtimeFooter.initGui({
+            expanded: false,
+            renderer: this._renderer,
+        });
         this._rootFolder = options.gui.addFolder({
             title: "Hero Lab",
             expanded: true,
@@ -611,10 +615,6 @@ export class HeroLabApp {
         this._rebuildVisualGui();
         this._rebuildMaterialDetailsGui();
         this._initLightGui();
-        this._runtimeFooter.initGui({
-            title: "Lab Runtime",
-            expanded: false,
-        });
     }
 
     private _initDisplayGui() {

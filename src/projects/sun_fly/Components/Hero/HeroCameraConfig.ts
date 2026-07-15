@@ -204,6 +204,62 @@ export type HeroCameraJumpConfig = {
     signal_t: number;
 };
 
+export const HERO_CAMERA_DEBUG_CHANNEL_IDS = [
+    "camera_final",
+    "camera_view_arm",
+    "camera_frustum_near",
+    "camera_frustum_far",
+    "camera_axis_forward",
+    "camera_axis_right",
+    "camera_axis_up",
+    "spring_desired",
+    "spring_radius_min",
+    "spring_radius_max",
+    "focus_spring_target",
+    "focus_spring_point",
+    "focus_spring_volume",
+    "focus_spring_link",
+    "operator_spring_target",
+    "operator_spring_point",
+    "operator_spring_volume",
+    "operator_spring_link",
+    "actor_exclusion",
+    "rider_socket",
+    "rider_rest",
+    "rider_controlled",
+    "rider_external",
+    "rider_hard",
+    "rider_gap",
+    "rider_forward",
+    "rider_right",
+    "rider_up",
+    "focus_raw",
+    "focus_visual",
+    "focus_look",
+    "focus_self",
+    "focus_world",
+    "focus_total",
+    "collision_desired",
+    "collision_resolved",
+    "collision_lift",
+    "collision_ray",
+    "collision_safe",
+    "collision_constrained",
+    "collision_ground",
+    "collision_ray_safe",
+    "collision_ray_block",
+    "collision_required",
+] as const;
+
+export type HeroCameraDebugChannelId = typeof HERO_CAMERA_DEBUG_CHANNEL_IDS[number];
+export type HeroCameraDebugChannels = Record<HeroCameraDebugChannelId, boolean>;
+
+function createHeroCameraDebugChannels(): HeroCameraDebugChannels {
+    return Object.fromEntries(
+        HERO_CAMERA_DEBUG_CHANNEL_IDS.map((id) => [id, true]),
+    ) as HeroCameraDebugChannels;
+}
+
 export type HeroCameraConfig = {
     schema_version: number;
     enable: boolean;
@@ -212,9 +268,10 @@ export type HeroCameraConfig = {
         follow: boolean;
         collision: boolean;
         focus: boolean;
-        // Мини-окно в правом нижнем углу с видом игровой камеры,
-        // когда hero camera выключена и включён world debug.
+        // Независимое мини-превью игровой камеры. Оно не выбирает активную
+        // scene-camera и не включает world-debug геометрию.
         preview: boolean;
+        channels: HeroCameraDebugChannels;
     };
     radius: number;
     radius_min: number;
@@ -339,6 +396,7 @@ export function createHeroCameraConfigDefaults(): HeroCameraConfig {
             collision: false,
             focus: false,
             preview: false,
+            channels: createHeroCameraDebugChannels(),
         },
         radius: 1.2,
         radius_min: 0.35,
@@ -519,6 +577,11 @@ export function normalizeHeroCameraConfig(
         ? collisionRaw.actor_exclusion
         : {};
     const debugRaw = isRecord(raw.debug) ? raw.debug : {};
+    const debugChannelsRaw = isRecord(debugRaw.channels) ? debugRaw.channels : {};
+    const debugChannels = createHeroCameraDebugChannels();
+    HERO_CAMERA_DEBUG_CHANNEL_IDS.forEach((id) => {
+        debugChannels[id] = readBoolean(debugChannelsRaw[id], debugChannels[id]);
+    });
 
     const legacyCollisionMargin = Math.max(
         readNumber(collisionRaw.minGroundDistance, defaults.collision.margin),
@@ -539,6 +602,7 @@ export function normalizeHeroCameraConfig(
             collision: readBoolean(debugRaw.collision, defaults.debug.collision),
             focus: readBoolean(debugRaw.focus, defaults.debug.focus),
             preview: readBoolean(debugRaw.preview, defaults.debug.preview),
+            channels: debugChannels,
         },
         radius: Math.min(radius_max, Math.max(radius_min, readNumber(raw.radius, defaults.radius))),
         radius_min,
@@ -798,6 +862,10 @@ export function applyHeroCameraConfig(
     target.debug.collision = normalized.debug.collision;
     target.debug.focus = normalized.debug.focus;
     target.debug.preview = normalized.debug.preview;
+    target.debug.channels = target.debug.channels ?? createHeroCameraDebugChannels();
+    HERO_CAMERA_DEBUG_CHANNEL_IDS.forEach((id) => {
+        target.debug.channels[id] = normalized.debug.channels[id];
+    });
     target.radius = normalized.radius;
     target.radius_min = normalized.radius_min;
     target.radius_max = normalized.radius_max;

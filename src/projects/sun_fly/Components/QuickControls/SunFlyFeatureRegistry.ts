@@ -7,9 +7,10 @@ import {
     createCloudFieldVolumeAppearanceConfig,
     type CloudFieldColorResponse,
     type CloudFieldVolumePalette,
-    type CloudFieldVolumeProfileId,
 } from "../CloudField/CloudFieldConfig";
 import type { DebugMapDock, DebugMapDockActive, DebugMapDockConfig, DebugMapDockMode } from "../DebugMap/DebugMapDock";
+import type { DebugMapCoordinateSpace, DebugMapOwnerId } from "../DebugMap/DebugMapCatalog";
+import type { DebugMapFollowTarget } from "../DebugMap/DebugMapViewport";
 import type Grass from "../Grass/Grass";
 import type { Hero } from "../Hero/Hero";
 import type { HeroCameraRuntimeMode } from "../Hero/HeroCamera";
@@ -17,9 +18,11 @@ import type { HeroFlightControlMode } from "../Hero/HeroMotionTypes";
 import type { HeroSpirit } from "../HeroSpirit/HeroSpirit";
 import type {
     HeroSpiritAmount,
+    HeroSpiritInterval,
     HeroSpiritMode,
     HeroSpiritMotionSyncMode,
     HeroSpiritQuickPatch,
+    HeroSpiritTrajectoryMode,
     HeroSpiritTrailSolverMode,
 } from "../HeroSpirit/HeroSpiritConfig";
 import type {
@@ -34,11 +37,13 @@ import type { WorldVisualLab } from "../WorldVisualLab/WorldVisualLab";
 import type { WorldWind, WorldWindQuickPatch } from "../WorldWind/WorldWind";
 import type {
     WorldWindHeightReference,
+    WorldWindLayoutMode,
     WorldWindParticleAnchor,
     WorldWindParticlePresentation,
     WorldWindParticleRenderStyle,
     WorldWindParticleShape,
     WorldWindParticleSizeSpace,
+    WorldWindRegionId,
     WorldWindVisualizationQuality,
 } from "../WorldWind/WorldWindConfig";
 import type { ChunkLayerControl, ChunkLayerId, ChunkLayerSnapshot } from "../WorldField/ChunkLayerControl";
@@ -80,15 +85,13 @@ export type SunFlyFeatureSnapshot = {
     spiritSettings: {
         mode: HeroSpiritMode;
         motionSyncMode: HeroSpiritMotionSyncMode;
-        worldLock: number;
         trailSolverMode: HeroSpiritTrailSolverMode;
-        trailHandoffTime: number;
-        trailCurlStrength: number;
-        trailSpiritAttraction: number;
-        trailVolumeBaseFlow: number;
-        surfaceDuration: number;
+        surfaceTrajectory: HeroSpiritTrajectoryMode;
+        activationSpeedRange: HeroSpiritInterval;
         emissionRate: number;
         simulatorAmount: HeroSpiritAmount;
+        postFxaa: boolean;
+        postMotionBlur: boolean;
     };
     skyBox: boolean;
     skyBoxType: SkyBoxRenderType;
@@ -113,7 +116,6 @@ export type SunFlyFeatureSnapshot = {
         cycleSeconds: number;
         volumeAppearance: {
             experimentalEnabled: boolean;
-            profile: CloudFieldVolumeProfileId;
             colorResponse: CloudFieldColorResponse;
             day: CloudFieldVolumePalette;
             night: CloudFieldVolumePalette;
@@ -129,6 +131,7 @@ export type SunFlyFeatureSnapshot = {
         verticalProfilesEnabled: boolean;
         verticalProfileSpeed: { surface: number; air: number; cloud: number };
         visualEnabled: boolean;
+        visualLayoutMode: WorldWindLayoutMode;
         visualPresentation: WorldWindParticlePresentation;
         visualRenderStyle: WorldWindParticleRenderStyle;
         visualShape: WorldWindParticleShape;
@@ -159,6 +162,14 @@ export type SunFlyFeatureSnapshot = {
         visualHeight: { min: number; max: number };
         visualColorLow: string;
         visualColorHigh: string;
+        regionSelected: WorldWindRegionId;
+        regionShowAll: boolean;
+        regionResidency: {
+            near: number;
+            mid: number;
+            far: number;
+            preload: number;
+        };
         debugScene: boolean;
         debugMapDensity: boolean;
         debugMapVectors: boolean;
@@ -262,6 +273,8 @@ export type SunFlyFeatureSnapshot = {
         surfaceObjects: boolean;
         grass: boolean;
         grassLod: boolean;
+        grassContact: boolean;
+        grassPulse: boolean;
         treeDensity: boolean;
         treeLod: boolean;
         cloud: boolean;
@@ -272,6 +285,17 @@ export type SunFlyFeatureSnapshot = {
         active: DebugMapDockActive;
         overlayOpacity: number;
         updateHz: number;
+        worldZoom: number;
+        followTarget: DebugMapFollowTarget;
+        maps: Array<{
+            id: DebugMapDockActive;
+            owner: DebugMapOwnerId;
+            title: string;
+            coordinateSpace: DebugMapCoordinateSpace;
+            enabled: boolean;
+            available: boolean;
+            reason: string;
+        }>;
     };
     trees: {
         enabled: boolean;
@@ -444,16 +468,16 @@ export class SunFlyFeatureRegistry {
             spirit: spirit?.config.enabled === true,
             spiritSettings: {
                 mode: spirit?.config.mode ?? "surface_dissolve",
-                motionSyncMode: spirit?.config.motion_sync.mode ?? "stylized",
-                worldLock: spirit?.config.motion_sync.world_lock ?? 1,
+                motionSyncMode: spirit?.config.motion_sync.mode ?? "stylized_world",
                 trailSolverMode: spirit?.config.trail_solver.mode ?? "spirit",
-                trailHandoffTime: spirit?.config.trail_solver.handoff_time ?? 0.18,
-                trailCurlStrength: spirit?.config.trail_solver.curl_strength ?? 0.55,
-                trailSpiritAttraction: spirit?.config.trail_solver.spirit.attraction ?? 0.35,
-                trailVolumeBaseFlow: spirit?.config.trail_solver.volume_flow.base_flow ?? 0.6,
-                surfaceDuration: spirit?.config.surface_flow.duration ?? 1.15,
+                surfaceTrajectory: spirit?.config.surface_flow.trajectory ?? "physical",
+                activationSpeedRange: {
+                    ...(spirit?.config.activation.speed_range ?? { min: 2.03, max: 3.39 }),
+                },
                 emissionRate: spirit?.config.generator.emission_rate ?? 0.45,
                 simulatorAmount: spirit?.config.simulator.amount ?? "32k",
+                postFxaa: spirit?.config.postprocessing.fxaa === true,
+                postMotionBlur: spirit?.config.postprocessing.motionBlur === true,
             },
             skyBox: skyBox ? skyBox.config.sky.enabled !== false : false,
             skyBoxType: skyBox?.config.sky.type ?? "original",
@@ -478,7 +502,6 @@ export class SunFlyFeatureRegistry {
                 cycleSeconds: cloud?.config.sky_time.cycle_seconds ?? 180,
                 volumeAppearance: {
                     experimentalEnabled: cloudVolumeAppearance.experimental_enabled,
-                    profile: cloudVolumeAppearance.profile,
                     colorResponse: cloudAppearance.color_response,
                     day: { ...cloudAppearance.day },
                     night: { ...cloudAppearance.night },
@@ -498,6 +521,7 @@ export class SunFlyFeatureRegistry {
                     cloud: worldWind?.config.vertical_profiles.cloud.speed_multiplier ?? 1.15,
                 },
                 visualEnabled: worldWind?.config.visualization.enabled === true,
+                visualLayoutMode: worldWind?.config.visualization.layout_mode ?? "world_regions_v1",
                 visualPresentation: worldWind?.config.visualization.presentation ?? "tracers",
                 visualRenderStyle: worldWind?.config.visualization.render_style ?? "classic",
                 visualShape: worldWind?.config.visualization.shape ?? "points",
@@ -534,6 +558,14 @@ export class SunFlyFeatureRegistry {
                 },
                 visualColorLow: worldWind?.config.visualization.color_low ?? "#63c9ff",
                 visualColorHigh: worldWind?.config.visualization.color_high ?? "#fff0a6",
+                regionSelected: worldWind?.config.region_grid.debug.selected_region ?? "ground",
+                regionShowAll: worldWind?.config.region_grid.debug.show_all_regions !== false,
+                regionResidency: {
+                    near: worldWind?.config.region_grid.residency.near_window ?? 3,
+                    mid: worldWind?.config.region_grid.residency.mid_window ?? 5,
+                    far: worldWind?.config.region_grid.residency.far_window ?? 7,
+                    preload: worldWind?.config.region_grid.residency.preload_window ?? 9,
+                },
                 debugScene: worldWind?.config.debug.enabled === true,
                 debugMapDensity: worldWind?.config.debug.map_density_enabled === true,
                 debugMapVectors: worldWind?.config.debug.map_vectors_enabled === true,
@@ -637,18 +669,29 @@ export class SunFlyFeatureRegistry {
                 surfaceObjects: morphEnvironment?.scatter.map_debug_enabled === true,
                 grass: debugMapDock?.config.grass_enabled === true,
                 grassLod: debugMapDock?.config.grass_lod_enabled === true,
+                grassContact: grass?.isPulseContactDebugMapEnabled() === true,
+                grassPulse: grass?.isPulseSpreadDebugMapEnabled() === true,
                 treeDensity: trees?.density_debug === true,
                 treeLod: trees?.lod_map_debug === true,
-                cloud: cloudMapAvailable
-                    && cloud?.config.state_field.enabled === true
-                    && cloud.config.state_field.debug_map_enabled === true,
+                cloud: cloud?.config.state_field.debug_map_enabled === true,
                 cloudAvailable: cloudMapAvailable,
-                heroCamera: debugMapDock?.config.camera_enabled === true && cameraMode === "debug",
+                heroCamera: hero?.confCamera.debug.preview === true,
                 size: debugMapDock?.config.size ?? 184,
                 mode: debugMapDock?.config.mode ?? "stack",
                 active: debugMapDock?.config.active ?? "world",
                 overlayOpacity: debugMapDock?.config.overlay_opacity ?? 0.58,
                 updateHz: debugMapDock?.config.update_hz ?? 5,
+                worldZoom: debugMapDock?.config.world_zoom ?? 1,
+                followTarget: debugMapDock?.config.follow_target ?? "hero",
+                maps: debugMapDock?.getMapRuntimeStates().map(({ definition, state }) => ({
+                    id: definition.id,
+                    owner: definition.owner,
+                    title: definition.title,
+                    coordinateSpace: definition.coordinateSpace,
+                    enabled: state.enabled,
+                    available: state.available,
+                    reason: state.reason,
+                })) ?? [],
             },
             trees: {
                 enabled: trees?.enabled === true,
@@ -870,7 +913,7 @@ export class SunFlyFeatureRegistry {
     setWindDebugMapDensity(enabled: boolean) {
         this._sources.worldWind()?.applyQuickPatch({ debugMapDensity: enabled });
         if (enabled) {
-            this._sources.debugMapDock()?.applyConfig({ enabled: true });
+            this._sources.debugMapDock()?.applyConfig({ enabled: true, active: "wind-density" });
         }
         this._changed();
     }
@@ -878,7 +921,7 @@ export class SunFlyFeatureRegistry {
     setWindDebugMapVectors(enabled: boolean) {
         this._sources.worldWind()?.applyQuickPatch({ debugMapVectors: enabled });
         if (enabled) {
-            this._sources.debugMapDock()?.applyConfig({ enabled: true });
+            this._sources.debugMapDock()?.applyConfig({ enabled: true, active: "wind-vectors" });
         }
         this._changed();
     }
@@ -892,7 +935,13 @@ export class SunFlyFeatureRegistry {
                 : consumer === "cloud" ? { debugMapCloud: enabled }
                     : { debugMapTrees: enabled };
         this._sources.worldWind()?.applyQuickPatch(patch);
-        if (enabled) this._sources.debugMapDock()?.applyConfig({ enabled: true });
+        if (enabled) {
+            const active = consumer === "surface" ? "wind-surface"
+                : consumer === "grass" ? "wind-grass"
+                    : consumer === "cloud" ? "wind-cloud"
+                        : "wind-trees";
+            this._sources.debugMapDock()?.applyConfig({ enabled: true, active });
+        }
         this._changed();
     }
 
@@ -1018,21 +1067,26 @@ export class SunFlyFeatureRegistry {
     }
 
     setDebugMapsEnabled(enabled: boolean) {
-        this._sources.debugMapDock()?.applyConfig({ enabled });
+        const dock = this._sources.debugMapDock();
+        if (!dock) return;
+        const hasAvailableMap = dock.getMapRuntimeStates().some(({ state }) => state.enabled && state.available);
+        dock.applyConfig(enabled && !hasAvailableMap
+            ? { enabled: true, world_enabled: true, active: "world" }
+            : { enabled });
         this._changed();
     }
 
     setDebugWorldMap(enabled: boolean) {
         this._applyDebugMapConfig({
             world_enabled: enabled,
-            ...(enabled ? { enabled: true } : {}),
+            ...(enabled ? { enabled: true, active: "world" as const } : {}),
         });
     }
 
     setDebugGroundMap(enabled: boolean) {
         this._applyDebugMapConfig({
             ground_mask_enabled: enabled,
-            ...(enabled ? { enabled: true } : {}),
+            ...(enabled ? { enabled: true, active: "ground" as const } : {}),
         });
     }
 
@@ -1045,7 +1099,7 @@ export class SunFlyFeatureRegistry {
     setDebugGrassMap(enabled: boolean) {
         this._applyDebugMapConfig({
             grass_enabled: enabled,
-            ...(enabled ? { enabled: true } : {}),
+            ...(enabled ? { enabled: true, active: "grass" as const } : {}),
         });
     }
 
@@ -1054,6 +1108,28 @@ export class SunFlyFeatureRegistry {
             grass_lod_enabled: enabled,
             ...(enabled ? { enabled: true, active: "grass-lod" as const } : {}),
         });
+    }
+
+    setDebugGrassPulseMap(enabled: boolean) {
+        const grass = this._sources.grass();
+        if (!grass) return;
+        grass.config.tree.interaction.pulse.island.debug_map_enabled = enabled;
+        grass.saveConfig();
+        if (enabled) {
+            this._sources.debugMapDock()?.applyConfig({ enabled: true, active: "grass-pulse" });
+        }
+        this._changed();
+    }
+
+    setDebugGrassContactMap(enabled: boolean) {
+        const grass = this._sources.grass();
+        if (!grass) return;
+        grass.config.tree.interaction.pulse.debug_map_enabled = enabled;
+        grass.saveConfig();
+        if (enabled) {
+            this._sources.debugMapDock()?.applyConfig({ enabled: true, active: "grass-contact" });
+        }
+        this._changed();
     }
 
     setDebugTreeDensityMap(enabled: boolean) {
@@ -1070,25 +1146,18 @@ export class SunFlyFeatureRegistry {
 
     setDebugCloudMap(enabled: boolean) {
         const cloud = this._sources.cloudField();
-        if (!cloud || (enabled && !cloud.config.enabled)) return;
+        if (!cloud) return;
         cloud.config.state_field.debug_map_enabled = enabled;
         if (enabled) cloud.config.state_field.enabled = true;
         cloud.saveConfig();
-        if (enabled) this._sources.debugMapDock()?.applyConfig({ enabled: true });
+        if (enabled) this._sources.debugMapDock()?.applyConfig({ enabled: true, active: "cloud" });
         this._changed();
     }
 
     setDebugHeroCameraMap(enabled: boolean) {
         const hero = this._sources.hero();
-        this._sources.debugMapDock()?.applyConfig({
-            camera_enabled: enabled,
-            ...(enabled ? { enabled: true } : {}),
-        });
-        if (enabled) {
-            hero?.setCameraRuntimeMode("debug");
-        } else if (hero?.getCameraRuntimeMode() === "debug") {
-            hero.setCameraRuntimeMode("observer");
-        }
+        hero?.setCameraDebugPreviewEnabled(enabled);
+        if (enabled) this._sources.debugMapDock()?.applyConfig({ enabled: true, active: "camera" });
         this._changed();
     }
 
@@ -1101,7 +1170,17 @@ export class SunFlyFeatureRegistry {
     }
 
     setDebugMapActive(active: DebugMapDockActive) {
-        this._applyDebugMapConfig({ active });
+        const dock = this._sources.debugMapDock();
+        if (!dock?.activateMap(active)) return;
+        this._changed();
+    }
+
+    setDebugMapWorldZoom(worldZoom: number, commit = true) {
+        this._applyDebugMapConfig({ world_zoom: worldZoom }, commit);
+    }
+
+    setDebugMapFollowTarget(followTarget: DebugMapFollowTarget) {
+        this._applyDebugMapConfig({ follow_target: followTarget });
     }
 
     setDebugMapOverlayOpacity(overlayOpacity: number, commit = true) {

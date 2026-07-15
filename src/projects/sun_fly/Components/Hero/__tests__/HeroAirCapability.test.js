@@ -138,6 +138,34 @@ test("legacy can_fly мигрирует без сброса canonical partial ap
     assert.equal(explicit.air_capability, "POWERED_FLIGHT");
 });
 
+test("legacy Forward speed range мигрирует к скорости конкретного персонажа", () => {
+    const conf = createHeroMotionDefaultConfig();
+    applyHeroMotionConfig(conf, {
+        motion: {
+            cruise: {
+                base_speed: 0.92,
+                max_speed: 2.95,
+            },
+        },
+        animation: {
+            forward_pose: {
+                speed_range: { min: 0.18, max: 0.68 },
+            },
+        },
+    });
+
+    assert.deepEqual(conf.animation.forward_pose.speed_range, { min: 0.92, max: 2.95 });
+
+    applyHeroMotionConfig(conf, {
+        animation: {
+            forward_pose: {
+                speed_range: { min: 1.2, max: 2.4 },
+            },
+        },
+    });
+    assert.deepEqual(conf.animation.forward_pose.speed_range, { min: 1.2, max: 2.4 });
+});
+
 test("legacy Flight Support мигрирует только в простую Glide-модель", () => {
     const conf = createHeroMotionDefaultConfig();
     applyHeroMotionConfig(conf, {
@@ -261,4 +289,26 @@ test("Glide не демпфирует восходящий импульс, Dive 
     const diving = step(conf, { speed: 1, diveHeld: true });
     assert.equal(diving.glideWeight, 0);
     assert.ok(diving.diveAccel > 0);
+});
+
+test("естественный сход с поверхности продолжает обычную дугу тела во всех capability", () => {
+    const conf = createHeroMotionDefaultConfig();
+    conf.field.gravity = 10;
+    conf.field.drag_k = 0;
+    conf.motion.glide.support_k = 1;
+    conf.motion.glide.speed_range.min = 0;
+    conf.motion.glide.speed_range.max = 1;
+
+    for (const capability of ["JUMP_ONLY", "GLIDE", "POWERED_FLIGHT"]) {
+        conf.air_capability = capability;
+        const result = step(conf, {
+            delta: 0.1,
+            speed: 1,
+            verticalVelocity: 2,
+        });
+
+        assert.equal(result.glideWeight, 0, capability);
+        assert.ok(Math.abs(result.verticalVelocity - 1) < 1e-12, capability);
+        assert.ok(Math.abs(result.positionDeltaY - 0.1) < 1e-12, capability);
+    }
 });

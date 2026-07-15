@@ -22,11 +22,14 @@ import {
     type WorldWindParticleShape,
     type WorldWindParticleSizeSpace,
     type WorldWindHeightReference,
+    type WorldWindLayoutMode,
+    type WorldWindRegionId,
     type WorldWindSceneDepthMode,
     type WorldWindVisualizationMode,
     type WorldWindVisualizationQuality,
 } from "./WorldWindConfig";
 import {
+    createWorldWindRegionGridLegend,
     WORLD_WIND_CONTROL_LIMITS,
     WORLD_WIND_DEBUG_COLORS,
     WORLD_WIND_HEIGHT_LAYER_COLORS,
@@ -39,6 +42,7 @@ import {
 } from "./WorldWindGui";
 import { WorldWindDebugRenderer } from "./WorldWindDebugRenderer";
 import { WorldWindParticleRenderer } from "./WorldWindParticleRenderer";
+import { WorldWindRegionTraceView } from "./WorldWindRegionTraceView";
 import { WorldWindVolumeTraceView } from "./WorldWindVolumeTraceView";
 import { WorldWindVolumeLayout } from "./WorldWindVolumeLayout";
 import {
@@ -61,6 +65,7 @@ export type WorldWindQuickPatch = {
     verticalAirSpeed?: number;
     verticalCloudSpeed?: number;
     visualizationEnabled?: boolean;
+    visualizationLayoutMode?: WorldWindLayoutMode;
     visualizationMode?: WorldWindVisualizationMode;
     visualizationPresentation?: WorldWindParticlePresentation;
     visualizationRenderStyle?: WorldWindParticleRenderStyle;
@@ -92,6 +97,15 @@ export type WorldWindQuickPatch = {
     visualizationOrbEmission?: number;
     visualizationColorLow?: string;
     visualizationColorHigh?: string;
+    regionSelected?: WorldWindRegionId;
+    regionShowAll?: boolean;
+    regionShowPlanned?: boolean;
+    regionShowResidency?: boolean;
+    regionShowOrigin?: boolean;
+    regionNearWindow?: number;
+    regionMidWindow?: number;
+    regionFarWindow?: number;
+    regionPreloadWindow?: number;
     particleConsumerMode?: WorldWindConsumerMode;
     debugEnabled?: boolean;
     debugSceneDepthMode?: WorldWindSceneDepthMode;
@@ -164,6 +178,7 @@ export class WorldWind extends Group {
     private readonly _particleTraceAnchorWorld = new Vector3();
     private readonly _particleTraceLayout = new WorldWindVolumeLayout();
     private readonly _particleChunkTrace = new WorldWindVolumeTraceView("WorldWindParticleVolumeTrace");
+    private readonly _particleRegionTrace = new WorldWindRegionTraceView();
     private readonly _particleTraceLayerStyle = {
         surfaceColor: WORLD_WIND_HEIGHT_LAYER_COLORS.surface,
         airColor: WORLD_WIND_HEIGHT_LAYER_COLORS.air,
@@ -228,7 +243,12 @@ export class WorldWind extends Group {
         this.config = this.system.config;
         this.particleRenderer = new WorldWindParticleRenderer(this.system);
         this.debugRenderer = new WorldWindDebugRenderer(this.system);
-        this.add(this.particleRenderer, this.debugRenderer, this._particleChunkTrace);
+        this.add(
+            this.particleRenderer,
+            this.debugRenderer,
+            this._particleChunkTrace,
+            this._particleRegionTrace,
+        );
 
         // Persist migration once. Existing saves keep their values, while a new
         // save receives the legacy direction/speed as its initial Base Air.
@@ -399,6 +419,9 @@ export class WorldWind extends Group {
                 }
             }
         }
+        if (patch.visualizationLayoutMode != null) {
+            this.config.visualization.layout_mode = patch.visualizationLayoutMode;
+        }
         if (patch.visualizationMode != null) {
             // Compatibility for old callers: vectors are now an independent
             // Debug View, never a particle renderer mode.
@@ -500,6 +523,33 @@ export class WorldWind extends Group {
         if (patch.visualizationColorHigh != null) {
             this.config.visualization.color_high = patch.visualizationColorHigh;
         }
+        if (patch.regionSelected != null) {
+            this.config.region_grid.debug.selected_region = patch.regionSelected;
+        }
+        if (patch.regionShowAll != null) {
+            this.config.region_grid.debug.show_all_regions = patch.regionShowAll;
+        }
+        if (patch.regionShowPlanned != null) {
+            this.config.region_grid.debug.show_planned = patch.regionShowPlanned;
+        }
+        if (patch.regionShowResidency != null) {
+            this.config.region_grid.debug.show_residency = patch.regionShowResidency;
+        }
+        if (patch.regionShowOrigin != null) {
+            this.config.region_grid.debug.show_origin = patch.regionShowOrigin;
+        }
+        if (patch.regionNearWindow != null) {
+            this.config.region_grid.residency.near_window = patch.regionNearWindow;
+        }
+        if (patch.regionMidWindow != null) {
+            this.config.region_grid.residency.mid_window = patch.regionMidWindow;
+        }
+        if (patch.regionFarWindow != null) {
+            this.config.region_grid.residency.far_window = patch.regionFarWindow;
+        }
+        if (patch.regionPreloadWindow != null) {
+            this.config.region_grid.residency.preload_window = patch.regionPreloadWindow;
+        }
         if (patch.particleConsumerMode != null) {
             this.config.consumers.particles.mode = patch.particleConsumerMode === "local"
                 ? "off"
@@ -542,6 +592,7 @@ export class WorldWind extends Group {
     getParticleChunkLayerControl() {
         if (this._particleChunkLayerControl) return this._particleChunkLayerControl;
         const visualization = this.config.visualization;
+        const regionGrid = this.config.region_grid;
         const apply = (event?: { last?: boolean }) => this.commitConfig(event?.last !== false);
         const applyEnabled = (event?: { last?: boolean }) => {
             if (visualization.enabled && this.config.consumers.particles.mode === "off") {
@@ -554,7 +605,7 @@ export class WorldWind extends Group {
             title: "Wind Particles",
             tabTitle: "Wind",
             accent: "#63c9ff",
-            distributionSource: "WorldField-stable XYZ cells × World Wind density (one GPU pool)",
+            distributionSource: "WorldField cubic grid → Ground/Mid/Sky regions → one GPU pool (Legacy Slab compatible)",
             enabled: {
                 id: "enabled",
                 label: "Particle Layer (Слой частиц)",
@@ -566,26 +617,44 @@ export class WorldWind extends Group {
             },
             info: [
                 {
-                    name: "logical cells",
-                    desc: "Hero/Camera выбирает XZ-центр. В World Field режиме Y-кубы закреплены относительно мировой плоскости поля Y=0; Anchor Legacy оставлен только для сравнения.",
+                    name: "world grid",
+                    desc: "Размер X/Y/Z-куба всегда равен WorldField base cell size. Ground/Mid/Sky задаются целыми cell indices и не следуют за Hero/Camera по Y.",
                 },
                 {
-                    name: "population",
-                    desc: "Желаемое число равно window² × particles/chunk, затем ограничивается Quality cap и Total pool cap.",
+                    name: "residency",
+                    desc: "Near/Mid/Far/Preload — вложенные 3D-окна вокруг focus cell. Частицы используют Far, Preload остаётся планом/debug; физическое поле от LOD не меняется.",
                 },
                 {
                     name: "D",
-                    desc: "Показывает только план активных клеток. Трассировка не создаёт частицы и может работать при выключенном Particle Layer.",
+                    desc: "Показывает Ground/Mid/Sky и residency одним LineSegments draw. Trace не создаёт частицы и работает при выключенном Particle Layer.",
                 },
             ],
             monitors: {
                 model: this.particleRenderer.runtime as unknown as Record<string, any>,
                 items: [
-                    { key: "active_cells", label: "active XZ cells" },
+                    { key: "layout_mode", label: "layout" },
+                    { key: "planned_regions", label: "planned regions" },
+                    { key: "active_regions", label: "active regions" },
+                    { key: "planned_region_cells", label: "planned region cells" },
+                    { key: "active_region_cells", label: "Far resident cells" },
+                    { key: "cell_size", label: "world cell size", format: (value: number) => Number(value || 0).toFixed(2) },
+                    { key: "focus_cell_x", label: "focus cell X" },
+                    { key: "focus_cell_y", label: "focus cell Y" },
+                    { key: "focus_cell_z", label: "focus cell Z" },
+                    { key: "ground_min_y", label: "Ground min Y", format: (value: number) => Number(value || 0).toFixed(2) },
+                    { key: "ground_max_y", label: "Ground max Y", format: (value: number) => Number(value || 0).toFixed(2) },
+                    { key: "mid_min_y", label: "Mid min Y", format: (value: number) => Number(value || 0).toFixed(2) },
+                    { key: "mid_max_y", label: "Mid max Y", format: (value: number) => Number(value || 0).toFixed(2) },
+                    { key: "sky_min_y", label: "Sky min Y", format: (value: number) => Number(value || 0).toFixed(2) },
+                    { key: "sky_max_y", label: "Sky max Y", format: (value: number) => Number(value || 0).toFixed(2) },
+                    { key: "active_cells", label: "active cells" },
                     { key: "active_volume_cells", label: "active XYZ cells" },
                     { key: "active_particles", label: "active particles" },
                     { key: "particles_per_cell", label: "particles / XZ cell", format: (value: number) => Number(value || 0).toFixed(1) },
                     { key: "particles_per_volume_cell", label: "particles / XYZ cell", format: (value: number) => Number(value || 0).toFixed(1) },
+                    { key: "stable_particles_per_cell", label: "stable slots / XYZ cell" },
+                    { key: "sparse_pool", label: "sparse cap fallback" },
+                    { key: "distribution_stride", label: "cell permutation stride" },
                     { key: "quality_cap", label: "quality cap" },
                     { key: "pool_capacity", label: "pool capacity" },
                     { key: "vertical_layers", label: "Y layers" },
@@ -603,6 +672,7 @@ export class WorldWind extends Group {
                         description: "Y slabs classified from the center-column terrain reference; particles sample terrain per point",
                         color: WORLD_WIND_HEIGHT_LAYER_COLORS.surface,
                         shape: "area",
+                        visible: () => visualization.layout_mode === "legacy_slab",
                     },
                     {
                         id: "wind_particle_air_cells",
@@ -610,6 +680,7 @@ export class WorldWind extends Group {
                         description: "XYZ cells dominated by the Free Air domain",
                         color: WORLD_WIND_HEIGHT_LAYER_COLORS.air,
                         shape: "area",
+                        visible: () => visualization.layout_mode === "legacy_slab",
                     },
                     {
                         id: "wind_particle_cloud_cells",
@@ -617,7 +688,16 @@ export class WorldWind extends Group {
                         description: "XYZ cells inside or near the real cloud slab",
                         color: WORLD_WIND_HEIGHT_LAYER_COLORS.cloud,
                         shape: "area",
+                        visible: () => visualization.layout_mode === "legacy_slab",
                     },
+                    ...createWorldWindRegionGridLegend(this.config).map((item) => {
+                        const itemVisible = item.visible;
+                        return {
+                            ...item,
+                            visible: () => visualization.layout_mode === "world_regions_v1"
+                                && (itemVisible?.() ?? true),
+                        };
+                    }),
                 ],
                 onChange: () => this.commitConfig(true),
                 heightOffset: {
@@ -632,24 +712,28 @@ export class WorldWind extends Group {
                 },
             },
             reset: {
-                target: visualization as unknown as Record<string, any>,
+                target: this.config as unknown as Record<string, any>,
                 getDefaults: () => {
-                    const defaults = createWorldWindConfig(this._legacySource).visualization;
+                    const defaults = createWorldWindConfig(this._legacySource);
                     return {
-                        enabled: defaults.enabled,
-                        anchor: defaults.anchor,
-                        height_reference: defaults.height_reference,
-                        window_chunks: defaults.window_chunks,
-                        vertical_cells: defaults.vertical_cells,
-                        min_height: defaults.min_height,
-                        max_height: defaults.max_height,
-                        particles_per_chunk: defaults.particles_per_chunk,
-                        count: defaults.count,
-                        chunk_debug_enabled: defaults.chunk_debug_enabled,
-                        chunk_debug_height_offset: defaults.chunk_debug_height_offset,
-                        presentation: defaults.presentation,
-                        indicator_share: defaults.indicator_share,
-                        indicator_threshold: defaults.indicator_threshold,
+                        visualization: {
+                            layout_mode: defaults.visualization.layout_mode,
+                            enabled: defaults.visualization.enabled,
+                            anchor: defaults.visualization.anchor,
+                            height_reference: defaults.visualization.height_reference,
+                            window_chunks: defaults.visualization.window_chunks,
+                            vertical_cells: defaults.visualization.vertical_cells,
+                            min_height: defaults.visualization.min_height,
+                            max_height: defaults.visualization.max_height,
+                            particles_per_chunk: defaults.visualization.particles_per_chunk,
+                            count: defaults.visualization.count,
+                            chunk_debug_enabled: defaults.visualization.chunk_debug_enabled,
+                            chunk_debug_height_offset: defaults.visualization.chunk_debug_height_offset,
+                            presentation: defaults.visualization.presentation,
+                            indicator_share: defaults.visualization.indicator_share,
+                            indicator_threshold: defaults.visualization.indicator_threshold,
+                        },
+                        region_grid: defaults.region_grid,
                     };
                 },
                 onReset: () => applyEnabled({ last: true }),
@@ -664,10 +748,97 @@ export class WorldWind extends Group {
                     step: 2,
                     getOuterWindow: () => visualization.window_chunks,
                     setOuterWindow: value => { visualization.window_chunks = value; },
+                    disabled: () => visualization.layout_mode !== "legacy_slab",
+                    onChange: apply,
+                },
+                {
+                    band: "near",
+                    title: "Near Residency (Ближняя зона)",
+                    min: 1,
+                    max: 31,
+                    step: 2,
+                    getOuterWindow: () => regionGrid.residency.near_window,
+                    setOuterWindow: value => { regionGrid.residency.near_window = value; },
+                    disabled: () => visualization.layout_mode !== "world_regions_v1",
+                    onChange: apply,
+                },
+                {
+                    band: "mid",
+                    title: "Mid Residency (Средняя зона)",
+                    min: 1,
+                    max: 31,
+                    step: 2,
+                    getOuterWindow: () => regionGrid.residency.mid_window,
+                    setOuterWindow: value => { regionGrid.residency.mid_window = value; },
+                    disabled: () => visualization.layout_mode !== "world_regions_v1",
+                    onChange: apply,
+                },
+                {
+                    band: "far",
+                    title: "Far Residency (Дальняя зона)",
+                    min: 1,
+                    max: 31,
+                    step: 2,
+                    getOuterWindow: () => regionGrid.residency.far_window,
+                    setOuterWindow: value => { regionGrid.residency.far_window = value; },
+                    disabled: () => visualization.layout_mode !== "world_regions_v1",
+                    onChange: apply,
+                },
+            ],
+            advancedBands: [
+                {
+                    band: "preload",
+                    title: "Preload Residency (Предзагрузка)",
+                    min: 1,
+                    max: 31,
+                    step: 2,
+                    getOuterWindow: () => regionGrid.residency.preload_window,
+                    setOuterWindow: value => { regionGrid.residency.preload_window = value; },
+                    disabled: () => visualization.layout_mode !== "world_regions_v1",
                     onChange: apply,
                 },
             ],
             sections: [
+                {
+                    id: "region_layout",
+                    title: "World Regions (Мировые регионы)",
+                    fields: [
+                        {
+                            id: "layout_mode",
+                            label: "Layout (Раскладка)",
+                            model: visualization as unknown as Record<string, any>,
+                            key: "layout_mode",
+                            kind: "select",
+                            options: {
+                                "Region Grid": "world_regions_v1",
+                                "Legacy Slab": "legacy_slab",
+                            },
+                            onChange: apply,
+                            quick: true,
+                        },
+                        {
+                            id: "selected_region",
+                            label: "Selected Region (Регион)",
+                            model: regionGrid.debug as unknown as Record<string, any>,
+                            key: "selected_region",
+                            kind: "select",
+                            options: { Ground: "ground", Mid: "mid", Sky: "sky" },
+                            disabled: () => visualization.layout_mode !== "world_regions_v1",
+                            onChange: apply,
+                            quick: true,
+                        },
+                        {
+                            id: "show_all_regions",
+                            label: "Show All Regions (Все регионы)",
+                            model: regionGrid.debug as unknown as Record<string, any>,
+                            key: "show_all_regions",
+                            kind: "boolean",
+                            disabled: () => visualization.layout_mode !== "world_regions_v1",
+                            onChange: apply,
+                            quick: true,
+                        },
+                    ],
+                },
                 {
                     id: "presentation",
                     title: "Presentation (Представление)",
@@ -760,6 +931,7 @@ export class WorldWind extends Group {
                             key: "height_reference",
                             kind: "select",
                             options: WORLD_WIND_HEIGHT_REFERENCE_OPTIONS,
+                            disabled: () => visualization.layout_mode !== "legacy_slab",
                             onChange: apply,
                             quick: true,
                         },
@@ -771,6 +943,7 @@ export class WorldWind extends Group {
                             min: 1,
                             max: 15,
                             step: 2,
+                            disabled: () => visualization.layout_mode !== "legacy_slab",
                             onChange: apply,
                             quick: true,
                         },
@@ -780,6 +953,7 @@ export class WorldWind extends Group {
                             model: visualization as unknown as Record<string, any>,
                             key: "min_height",
                             ...WORLD_WIND_CONTROL_LIMITS.visualization.min_height,
+                            disabled: () => visualization.layout_mode !== "legacy_slab",
                             onChange: apply,
                             quick: true,
                         },
@@ -789,6 +963,7 @@ export class WorldWind extends Group {
                             model: visualization as unknown as Record<string, any>,
                             key: "max_height",
                             ...WORLD_WIND_CONTROL_LIMITS.visualization.max_height,
+                            disabled: () => visualization.layout_mode !== "legacy_slab",
                             onChange: apply,
                             quick: true,
                         },
@@ -825,6 +1000,7 @@ export class WorldWind extends Group {
                 config: this.config,
                 getDefaults: () => createWorldWindConfig(this._legacySource),
                 runtimeModel: this.system.runtime as unknown as Record<string, any>,
+                regionRuntimeModel: this.particleRenderer.runtime as unknown as Record<string, any>,
                 onChange: (change) => {
                     if (change.source.startsWith("visualization.enabled")
                         && this.config.visualization.enabled
@@ -849,6 +1025,7 @@ export class WorldWind extends Group {
         this.particleRenderer.dispose();
         this.debugRenderer.dispose();
         this._particleChunkTrace.dispose();
+        this._particleRegionTrace.dispose();
         this._particleChunkLayerControl = null;
         this._mapFlowClocks.clear();
         this._listeners.clear();
@@ -864,8 +1041,21 @@ export class WorldWind extends Group {
         const visualization = this.config.visualization;
         if (!visualization.chunk_debug_enabled) {
             this._particleChunkTrace.hide();
+            this._particleRegionTrace.hide();
             return;
         }
+        if (visualization.layout_mode === "world_regions_v1") {
+            this._particleChunkTrace.hide();
+            this._particleRegionTrace.update(
+                true,
+                this.particleRenderer.regionLayout,
+                this.config.region_grid.debug,
+                visualization.chunk_debug_height_offset,
+                this.config.debug.scene_depth_mode,
+            );
+            return;
+        }
+        this._particleRegionTrace.hide();
         const anchor = this._particleTraceAnchorWorld.copy(this._anchorWorld);
         if (visualization.anchor === "camera" && camera) camera.getWorldPosition(anchor);
         const layout = this._particleTraceLayout.update(

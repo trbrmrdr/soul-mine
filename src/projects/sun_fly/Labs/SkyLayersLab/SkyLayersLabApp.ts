@@ -162,7 +162,6 @@ export class SkyLayersLabApp {
             origin: this._fieldOrigin,
         });
         this._cloudField = new CloudField(this._worldField);
-        this._cloudField.attachPreview(canvas.parentElement);
         this._scene.add(this._cloudField);
         this._skyBox = new SkyBox({ defaultType: "star_volume" });
         this._scene.add(this._skyBox);
@@ -254,7 +253,6 @@ export class SkyLayersLabApp {
             enabled: true,
             screen_enabled: true,
             screen_mode: "source_world",
-            preview_enabled: true,
             sky: {
                 ...defaults.sky,
                 experimental_enabled: true,
@@ -392,6 +390,20 @@ export class SkyLayersLabApp {
     }
 
     private _initGui() {
+        this._runtimeFooter.initGui({
+            expanded: true,
+            renderer: this._renderer,
+            copyPayloads: [
+                { title: "copy CloudField config", getValue: () => options.Get(CLOUD_FIELD_CONFIG_KEY, null) },
+                { title: "copy SkyBox config", getValue: () => options.Get(SKY_BOX_CONFIG_KEY, null) },
+                { title: "copy WorldChunk config", getValue: () => options.Get(WORLD_CHUNK_CONFIG_KEY, null) },
+            ],
+            monitors: [
+                { model: this._runtime, key: "cloudMs", label: "cloud_ms", format: (v: number) => Number(v || 0).toFixed(2) },
+                { model: this._runtime, key: "screenWidth", label: "screen_w", format: (v: number) => Number(v || 0).toFixed(0) },
+                { model: this._runtime, key: "screenHeight", label: "screen_h", format: (v: number) => Number(v || 0).toFixed(0) },
+            ],
+        });
         const lab = options.gui.addFolder({ title: "Cloud Field Sky Lab", expanded: true });
         addConfigResetButton({ folder: lab, target: this._config as unknown as Record<string, any>, getDefaults: () => createSkyLayersLabDefaults() as unknown as Record<string, any>, onReset: this._saveConfig, tooltip: "Reset Cloud Field Sky Lab" });
         lab.addButton({ title: "reset Sun-Flye bird seed" }).on("click", () => {
@@ -481,20 +493,6 @@ export class SkyLayersLabApp {
                 mirrorTooltip: "Open SkyBox star renderer",
             });
         }
-        this._runtimeFooter.initGui({
-            title: "Lab Runtime",
-            expanded: true,
-            copyPayloads: [
-                { title: "copy CloudField config", getValue: () => options.Get(CLOUD_FIELD_CONFIG_KEY, null) },
-                { title: "copy SkyBox config", getValue: () => options.Get(SKY_BOX_CONFIG_KEY, null) },
-                { title: "copy WorldChunk config", getValue: () => options.Get(WORLD_CHUNK_CONFIG_KEY, null) },
-            ],
-            monitors: [
-                { model: this._runtime, key: "cloudMs", label: "cloud_ms", format: (v: number) => Number(v || 0).toFixed(2) },
-                { model: this._runtime, key: "screenWidth", label: "screen_w", format: (v: number) => Number(v || 0).toFixed(0) },
-                { model: this._runtime, key: "screenHeight", label: "screen_h", format: (v: number) => Number(v || 0).toFixed(0) },
-            ],
-        });
     }
 
     private _resetFlightView() {

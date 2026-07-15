@@ -238,11 +238,18 @@ Atlas texture, которую читает трава, имеет такой к�
 - применение идёт через временную функцию
 - это можно затем переносить на 3D volume/chunk систему
 
-## 13. Pressure Pulse и Island Influence
+## 13. Producer и consumer контакта
+
+- Hero владеет bounds модели, surface-contact и actor-profile. Эти значения настраиваются только в `Hero / Bounds & Contact`.
+- Grass получает готовый `GrassInteractionState`, а `Interaction / Actor Auto` содержит только consumer-множители и resolved-мониторы.
+- Двусторонние ссылки TwinPeek соединяют source и consumer, но не создают mirror-config и не меняют владельца данных.
+- Другой персонаж обязан подключаться через тот же контракт без специальных camera/grass-параметров внутри его физики.
+
+## 14. Pressure Pulse и Island Influence
 
 Цветовая реакция разделена на два независимых consumer-канала:
-- `Pressure Pulse` красит только травинки, в которых production trail сохранил давление;
-- `Island Influence` принимает свежий Pressure Pulse как seed и распространяет цвет на соседние незатронутые травинки.
+- `Pressure Pulse` — короткий локальный эффект, который красит только травинки, где production trail сохранил давление;
+- `Island Influence` принимает тот же свежий production-контакт как seed и распространяет цвет на соседние незатронутые травинки. Для этого локальный `Pressure Pulse` не обязан быть включён.
 
 Island Influence обязан соблюдать следующие правила:
 - связность берётся из того же effective Density × Ground Height Mask, который размещает production-траву;
@@ -251,6 +258,8 @@ Island Influence обязан соблюдать следующие правил
 - `speed` задаёт скорость фронта, а `life` остаётся временным предохранителем; фактический путь ограничен меньшим из `radius` и `speed × life`;
 - локальный и островной mix применяются отдельно и только затем объединяются в материале;
 - соседние roots не ищут друг друга в shader: shader делает одну выборку готового production-поля;
-- CPU-фронт работает событийно с ограниченной частотой только при включённых Pressure Pulse и Island Influence;
+- CPU-фронт работает событийно с ограниченной частотой только при включённом Island Influence; локальный Pressure Pulse не создаёт и не удерживает это поле;
 - при выключении Island Influence его texture, frontier и рабочие typed arrays освобождаются, остаётся только `1×1` fallback;
-- Debug Map Dock читает это же production-поле и показывает mask, seed, frontier, достигнутые клетки и радиус, не создавая второй симуляции.
+- `Contact Trail D` читает production trail-memory, pressure, fresh-contact и фактический локальный output;
+- `Island Influence D` читает production mask/frontier/output, а debug-only reachable-маска создаётся только при открытой диагностике и освобождается вместе с ней;
+- Debug Map Dock не создаёт вторую симуляцию и не меняет shader output.

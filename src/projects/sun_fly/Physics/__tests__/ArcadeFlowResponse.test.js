@@ -29,6 +29,8 @@ require.extensions[".ts"] = (module, filename) => {
 const {
     computeArcadeSurfaceVerticalSpeed,
     createArcadeFlowResponseDebugState,
+    resolveArcadeRidePhiAfterCorrection,
+    resolveArcadeSurfaceSupport,
     solveArcadeFlowResponse,
 } = require("../ArcadeFlowResponse.ts");
 const {
@@ -36,10 +38,7 @@ const {
     createWorldFieldSamplingClock,
     setWorldFieldSamplingVelocity,
 } = require("../../Components/WorldField/WorldFieldSamplingTime.ts");
-const {
-    planHeroMotionSubsteps,
-    resolveHeroStepSurfaceSupport,
-} = require("../../Components/Hero/HeroMotionSubsteps.ts");
+const { planHeroMotionSubsteps } = require("../../Components/Hero/HeroMotionSubsteps.ts");
 const { createFieldSample } = require("../FieldSample.ts");
 const {
     createNearFieldResponseState,
@@ -105,6 +104,96 @@ function createField({
     field.hold_target_phi = phi;
     return field;
 }
+
+function resolveSupport({
+    previousGrounded = true,
+    supportLocked = false,
+    phi = 0,
+    verticalVelocity = 0,
+    surfaceVerticalSpeed = 0,
+    delta = 1 / 60,
+    gravityY = -10,
+} = {}) {
+    const field = createField({ phi, boundaryW: 1, flow: new Vector3() });
+    field.gravity_v.set(0, gravityY, 0);
+    const config = createConfig();
+    config.surface.soft_depth = 0;
+    return resolveArcadeSurfaceSupport({
+        previousGrounded,
+        supportLocked,
+        field,
+        surface: config.surface,
+        verticalVelocity,
+        surfaceVerticalSpeed,
+        delta,
+    });
+}
+
+test("Physics Field снимает stale support и блокирует его во время launch", () => {
+    assert.equal(resolveSupport({ phi: 0.2 }), false);
+    assert.equal(resolveSupport({ phi: -0.2 }), true);
+    assert.equal(resolveSupport({ phi: 0, supportLocked: true }), false);
+});
+
+test("новый контакт требует тихую скорость относительно поверхности", () => {
+    assert.equal(resolveSupport({
+        previousGrounded: false,
+        phi: 0.005,
+        verticalVelocity: -0.5,
+        surfaceVerticalSpeed: -0.5,
+    }), true);
+    assert.equal(resolveSupport({
+        previousGrounded: false,
+        phi: 0.005,
+        verticalVelocity: -1,
+        surfaceVerticalSpeed: -0.5,
+    }), false);
+});
+
+test("односторонняя опора сохраняет slope carry, но отпускает тело на перегибе", () => {
+    const step = {
+        phi: 0.05,
+        delta: 1 / 60,
+        gravityY: -10,
+    };
+
+    assert.equal(resolveSupport({
+        ...step,
+        verticalVelocity: -3,
+        surfaceVerticalSpeed: -3,
+    }), true, "steady downhill remains supported");
+    assert.equal(resolveSupport({
+        ...step,
+        verticalVelocity: 2,
+        surfaceVerticalSpeed: -3,
+    }), false, "upward body leaves a descending crest");
+    assert.equal(resolveSupport({
+        ...step,
+        phi: -0.05,
+        verticalVelocity: 2,
+        surfaceVerticalSpeed: 3,
+    }), true, "rising boundary may push from below");
+    assert.equal(resolveSupport({
+        ...step,
+        verticalVelocity: -1,
+        surfaceVerticalSpeed: -3,
+    }), false, "falling boundary may not pull the body down");
+});
+
+test("penetration correction не оставляет Arcade ride target внутри непроходимой границы", () => {
+    const base = {
+        ridePhi: -0.2,
+        correctionDepth: 0.1,
+        boundaryK: 1,
+        passThroughK: 0,
+        softDepth: 0,
+        fieldH: 2,
+    };
+
+    assert.equal(resolveArcadeRidePhiAfterCorrection(base), 0);
+    assert.equal(resolveArcadeRidePhiAfterCorrection({ ...base, softDepth: 0.05 }), -0.05);
+    assert.equal(resolveArcadeRidePhiAfterCorrection({ ...base, correctionDepth: 0 }), -0.2);
+});
 
 test("BOUNDARY_ONLY жёстко сбрасывает stale capture и не даёт скрытую поддержку", () => {
     const position = new Vector3(0, 0.5, 0);
@@ -212,6 +301,39 @@ test("BOUNDARY_ONLY сохраняет численную коррекцию п�
     assert.ok(Math.abs(response.correction_depth - 0.15) < 1e-12);
     assert.ok(response.penetration_acc.y > 0);
     assert.equal(debug.capture_w, 0);
+});
+
+test("position correction не создаёт импульс или кинетическую энергию", () => {
+    for (const { phi, delta, emergency } of [
+        { phi: -0.2, delta: 0.1, emergency: true },
+        { phi: -0.005, delta: 1 / 60, emergency: false },
+    ]) {
+        const config = createConfig();
+        config.surface.soft_depth = 0;
+        const position = new Vector3(0, phi, 0);
+        const velocity = new Vector3(3, 0, 0);
+        const field = createField({ phi, boundaryW: 1, flow: new Vector3() });
+        const response = createNearFieldResponseState();
+        const debug = createArcadeFlowResponseDebugState();
+
+        solveArcadeFlowResponse(
+            position,
+            velocity,
+            field,
+            delta,
+            config,
+            response,
+            debug,
+            velocity.clone(),
+            "BOUNDARY_ONLY",
+        );
+
+        assert.equal(response.emergency_correction, emergency);
+        assert.ok(response.correction_depth > 0);
+        assert.deepEqual(velocity.toArray(), [3, 0, 0]);
+        assert.equal(velocity.lengthSq(), 9);
+        assert.equal(response.boundary_acc.y, 0);
+    }
 });
 
 test("NearField переводит vertical phi в корректную normal correction на склоне", () => {
@@ -369,6 +491,42 @@ test("BOUNDARY_ONLY гасит только скорость проникнов�
     assert.equal(debug.capture_w, 0);
 });
 
+test("Arcade boundary толкает внутрь, но не тянет тело за уходящим склоном", () => {
+    const config = createConfig();
+    const normal = new Vector3(1, 1, 0).normalize();
+    const field = createField({ phi: 0, boundaryW: 1, normal, flow: new Vector3() });
+    const surfaceVerticalSpeed = -3;
+
+    for (const { bodyVy, expectedVy, expectedAcc, grounded } of [
+        { bodyVy: 2, expectedVy: 2, expectedAcc: 0, grounded: false },
+        { bodyVy: -4, expectedVy: -3, expectedAcc: 10, grounded: true },
+    ]) {
+        const position = new Vector3();
+        const velocity = new Vector3(3, bodyVy, 0);
+        const motionVelocity = velocity.clone();
+        const response = createNearFieldResponseState();
+        const debug = createArcadeFlowResponseDebugState();
+
+        solveArcadeFlowResponse(
+            position,
+            velocity,
+            field,
+            0.1,
+            config,
+            response,
+            debug,
+            motionVelocity,
+            "BOUNDARY_ONLY",
+        );
+
+        assert.ok(Math.abs(debug.flow_v.y - surfaceVerticalSpeed) < 1e-12);
+        assert.ok(Math.abs(velocity.y - expectedVy) < 1e-12);
+        assert.ok(Math.abs(response.boundary_acc.y - expectedAcc) < 1e-12);
+        assert.equal(response.grounded, grounded);
+        assert.equal(debug.capture_w, 0);
+    }
+});
+
 test("частичная correction не создаёт ложный grounded", () => {
     const config = createConfig();
     config.surface.boundary_k = 0.5;
@@ -472,6 +630,124 @@ test("capture smoothing сохраняет тот же elapsed time при subst
     assert.ok(Math.abs(single.debug.capture_w - (1 - Math.exp(-0.1 / 0.496))) < 1e-12);
 });
 
+function runBoundaryCrestPipeline(frameDeltas) {
+    const speed = 30;
+    const config = createConfig();
+    config.capture.support_k = 0;
+    config.layer.capture_layer = false;
+    config.surface.soft_depth = 0;
+    config.surface.slope_k = 0;
+    config.surface.flow_drag_k = 0;
+
+    const debug = createArcadeFlowResponseDebugState();
+    const response = createNearFieldResponseState();
+    const position = new Vector3();
+    const velocity = new Vector3(speed, 0.3, 0);
+    let scroll = 0;
+    let grounded = true;
+    let releaseCount = 0;
+    let releaseX = Number.NaN;
+    let emergencyCount = 0;
+    let maxCorrection = 0;
+
+    for (const frameDelta of frameDeltas) {
+        const plan = planHeroMotionSubsteps({
+            delta: frameDelta,
+            relativeSpeed: speed,
+            sampleSpacing: 0.625,
+        });
+
+        for (let step = 0; step < plan.steps; step++) {
+            scroll += speed * plan.stepDelta;
+            const ascending = scroll <= 0.6 + 1e-12;
+            const height = ascending
+                ? 0.01 * scroll
+                : 0.006 - 0.04 * (scroll - 0.6);
+            const slopeX = ascending ? 0.01 : -0.04;
+            const normal = new Vector3(-slopeX, 1, 0).normalize();
+            const motionVelocity = new Vector3(speed, velocity.y, 0);
+            const surfaceVerticalSpeed = computeArcadeSurfaceVerticalSpeed(normal, motionVelocity);
+            const field = createField({
+                phi: position.y - height,
+                boundaryW: 1,
+                normal,
+                flow: new Vector3(),
+            });
+            field.soft_depth = 0;
+            field.hold_target_phi = 0;
+
+            const wasGrounded = grounded;
+            grounded = resolveArcadeSurfaceSupport({
+                previousGrounded: grounded,
+                supportLocked: false,
+                field,
+                surface: config.surface,
+                verticalVelocity: velocity.y,
+                surfaceVerticalSpeed,
+                delta: plan.stepDelta,
+            });
+            if (wasGrounded && !grounded) {
+                releaseCount += 1;
+                releaseX = scroll;
+            }
+
+            if (grounded) {
+                velocity.y = surfaceVerticalSpeed;
+                position.y += surfaceVerticalSpeed * plan.stepDelta;
+            } else {
+                velocity.y += field.gravity_v.y * plan.stepDelta;
+                position.y += velocity.y * plan.stepDelta;
+            }
+
+            field.phi = position.y - height;
+            motionVelocity.y = velocity.y;
+            solveArcadeFlowResponse(
+                position,
+                velocity,
+                field,
+                plan.stepDelta,
+                config,
+                response,
+                debug,
+                motionVelocity,
+                "BOUNDARY_ONLY",
+            );
+            grounded = response.grounded;
+            emergencyCount += response.emergency_correction ? 1 : 0;
+            maxCorrection = Math.max(maxCorrection, response.correction_depth);
+            velocity.x = speed;
+        }
+    }
+
+    return {
+        captureW: debug.capture_w,
+        emergencyCount,
+        grounded,
+        maxCorrection,
+        releaseCount,
+        releaseX,
+        scroll,
+        velocityY: velocity.y,
+        y: position.y,
+    };
+}
+
+test("x10 и reference одинаково сохраняют импульс при сходе с перегиба", () => {
+    const adaptive = runBoundaryCrestPipeline([0.1]);
+    const reference = runBoundaryCrestPipeline(Array.from({ length: 10 }, () => 0.01));
+
+    assert.equal(adaptive.releaseCount, 1);
+    assert.ok(Math.abs(adaptive.releaseX - 0.9) < 1e-12);
+    assert.equal(adaptive.grounded, false);
+    assert.equal(adaptive.emergencyCount, 0);
+    assert.equal(adaptive.maxCorrection, 0);
+    assert.equal(adaptive.captureW, 0);
+    assert.ok(Math.abs(adaptive.scroll - 3) < 1e-12);
+    assert.ok(Math.abs(adaptive.velocityY - (-0.5)) < 1e-12);
+    assert.ok(Math.abs(adaptive.y - (-0.006)) < 1e-12);
+    assert.deepEqual(adaptive, reference);
+});
+
 function runDeterministicHighSpeedPipeline(frameDeltas) {
     const selfSpeed = 2.952 * 10.5;
     const phaseSpeed = { x: 0.001, y: 0 };
@@ -522,33 +798,32 @@ function runDeterministicHighSpeedPipeline(frameDeltas) {
             const motionVelocity = new Vector3(relativeSpeed, velocity.y, 0);
             const surfaceVerticalSpeed = computeArcadeSurfaceVerticalSpeed(normal, motionVelocity);
             const rawPhi = position.y - height;
-            grounded = resolveHeroStepSurfaceSupport({
-                previousGrounded: grounded,
-                launchContactLocked: false,
-                phi: rawPhi,
-                fieldH: 2,
-                nearH: 0.4,
-                boundaryK: 1,
-                passThroughK: 0,
-                softDepth: 0,
-                restSpeed: 0.1,
-                verticalVelocity: velocity.y,
-                surfaceVerticalSpeed,
-                stepDelta: plan.stepDelta,
-            });
-            if (grounded) {
-                velocity.y = surfaceVerticalSpeed;
-                position.y += surfaceVerticalSpeed * plan.stepDelta;
-            }
-
             const field = createField({
-                phi: position.y - height,
+                phi: rawPhi,
                 boundaryW: 1,
                 normal,
                 flow: new Vector3(),
             });
             field.soft_depth = 0;
             field.hold_target_phi = 0;
+            grounded = resolveArcadeSurfaceSupport({
+                previousGrounded: grounded,
+                supportLocked: false,
+                field,
+                surface: config.surface,
+                verticalVelocity: velocity.y,
+                surfaceVerticalSpeed,
+                delta: plan.stepDelta,
+            });
+            if (grounded) {
+                velocity.y = surfaceVerticalSpeed;
+                position.y += surfaceVerticalSpeed * plan.stepDelta;
+            } else {
+                velocity.y += field.gravity_v.y * plan.stepDelta;
+                position.y += velocity.y * plan.stepDelta;
+            }
+
+            field.phi = position.y - height;
             motionVelocity.y = velocity.y;
             solveArcadeFlowResponse(
                 position,

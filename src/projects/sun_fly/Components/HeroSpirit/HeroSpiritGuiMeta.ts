@@ -82,8 +82,9 @@ export const HERO_SPIRIT_GUI = {
         mode: {
             label: "Trail space (Пространство шлейфа)",
             options: {
-                "Stylized (Художественный)": "stylized",
-                "World locked (Привязан к миру)": "world_locked",
+                "Stylized Local (Художественный локальный)": "stylized",
+                "Stylized World (Художественный в мире)": "stylized_world",
+                "World Direct (Прямой мировой)": "world_locked",
             },
         },
         externalMix: { label: "External mix (Внешние факторы)", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
@@ -241,6 +242,19 @@ export const HERO_SPIRIT_GUI = {
     rendering: {
         title: "Отрисовка",
         style: "Стиль частиц",
+        appearance: { title: "Appearance" },
+        lifecycle: {
+            title: "Visual lifecycle",
+            reveal: { label: "Trail reveal (Появление шлейфа)", min: 0, max: 3, step: 0.01 } as IntervalControlMeta,
+            sourceToPrimary: { label: "Source → primary (Перо → основной)", min: 0, max: 4, step: 0.01 } as IntervalControlMeta,
+            primaryToFade: { label: "Primary → fade (Основной → затухание)", min: 0, max: 5, step: 0.01 } as IntervalControlMeta,
+            sizeTransition: { label: "Size transition (Рост размера)", min: 0, max: 3, step: 0.01 } as IntervalControlMeta,
+            fadeOut: { label: "Fade-out time (Финальное исчезновение)", min: 0, max: 2, step: 0.01 } as NumberControlMeta,
+            sourceColorMix: { label: "Source color mix (Цвет исходного пера)", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
+            surfaceOpacity: { label: "Surface opacity (Прозрачность оболочки)", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
+            startSizeScale: { label: "Start size scale (Размер на поверхности)", min: 0.001, max: 2, step: 0.001 } as NumberControlMeta,
+            endSizeScale: { label: "Trail size scale (Размер шлейфа)", min: 0.001, max: 3, step: 0.001 } as NumberControlMeta,
+        },
         emissiveIntensity: { label: "Светимость", min: 0, max: 6, step: 0.05 } as NumberControlMeta,
         particleSize: { label: "Размер", min: 0.005, max: 5, step: 0.001 } as NumberControlMeta,
         opacity: { label: "Прозрачность", min: 0.01, max: 1, step: 0.01 } as NumberControlMeta,
@@ -269,7 +283,11 @@ export const HERO_SPIRIT_GUI = {
         occlusionStrength: { label: "Перекрытие облаков", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
         depthBias: { label: "Depth bias", min: 0, max: 0.01, step: 0.0001 } as NumberControlMeta,
     },
-    post: { title: "Постобработка Spirit" },
+    post: {
+        title: "Постобработка Spirit",
+        fxaa: { label: "FXAA" },
+        motionBlur: { label: "Motion Blur" },
+    },
 } as const;
 
 export const HERO_SPIRIT_CLOUD_INTERACTION_MONITORS: MonitorListItem[] = [
@@ -474,18 +492,20 @@ export const HERO_SPIRIT_MOTION_SYNC_INFO: ConfigDescriptionItem[] = [
         "Motion Sync",
         "Разделяет художественную направляющую, фактическое движение птицы, точный перенос свободных частиц вместе с WorldField и внешнюю среду.",
         [
-            "Stylized оставляет шлейф в локальном кадре сцены, но после detach больше не передаёт ему новую скорость птицы.",
-            "World locked компенсирует WorldField по World hold; собственная velocity, Curl и внешний ветер продолжают двигать частицу.",
+            "Stylized Local сохраняет прежнее художественное движение в локальном кадре.",
+            "Stylized World соединяет ту же сглаженную траекторию с компенсацией WorldField.",
+            "World Direct оставляет прежний прямой физический world-flow без художественного сглаживания.",
             "Настройки не меняют Coat/Peel: до отрыва частица продолжает следовать анимированной поверхности птицы.",
         ],
     ),
     field(
         "mode",
         "Пространство шлейфа",
-        "Переключает локальный Stylized-перенос и World-пространство уже отделившейся частицы. Точная доля пространственной компенсации задаётся отдельным World hold.",
+        "Выбирает сочетание художественного flow и пространства уже отделившейся частицы. Точная доля мировой компенсации задаётся отдельным World hold.",
         [
-            "Stylized — текущая направляющая и визуально сглаженное отставание.",
-            "World locked — настраиваемая компенсация сдвига мира после Peel с дальнейшим свободным drift.",
+            "Stylized Local — прежняя направляющая и визуально сглаженное отставание.",
+            "Stylized World — та же траектория, но released-хвост остаётся в мире.",
+            "World Direct — прямой ambient minus relative velocity в мировой системе.",
         ],
     ),
     field(
@@ -675,7 +695,7 @@ export const HERO_SPIRIT_SURFACE_FLOW_INFO: ConfigDescriptionItem[] = [
     group("Surface Dissolve", "Трёхфазный solver Coat → Peel → Trail: частица сначала формирует оболочку птицы, затем скользит и поднимается над пером, после чего непрерывно переходит в дальний шлейф.", [
         "Использует тот же GPU particle pool и не создаёт вторую симуляцию частиц.",
         "Surface-параметры действуют только в режиме Surface Dissolve; Legacy-значения при этом сохраняются.",
-        "Цвет поверхности берётся из материала в месте рождения и смешивается с палитрой Spirit по source_color_mix.",
+        "Цвет, opacity и размер Coat → Trail настраиваются в Rendering → Visual lifecycle.",
     ]),
     field("coverage_samples", "Покрытие поверхности", "Количество устойчивых samples анимированной поверхности, между которыми распределяется GPU-pool; это отдельное значение Surface Dissolve, поэтому старый Legacy surface_anchors не ухудшает новое покрытие."),
     field("source_offset", "Отступ источника", "Начальный сдвиг sampled-точки вдоль нормали до применения clearance; это отдельное значение Surface Dissolve и оно не перезаписывает Legacy surface_offset."),
@@ -690,7 +710,6 @@ export const HERO_SPIRIT_SURFACE_FLOW_INFO: ConfigDescriptionItem[] = [
     field("clearance", "Зазор поверхности", "Минимальная защитная высота над текущей skinned-поверхностью; предотвращает проскакивание частицы внутрь крыла, корпуса или хвоста при анимации."),
     field("jitter", "Неоднородность отделения", "Даёт стабильный для каждого рождения пространственный и временной сдвиг Peel; новый seed выбирается при следующем respawn, но внутри жизни не мерцает."),
     field("curl_force", "Поверхностный Curl", "Сила мелкого вихря, спроецированного в касательную плоскость во время Coat/Peel; добавляет живое движение без проникновения в поверхность."),
-    field("start_size", "Начальный размер", "Доля общего particle_size в момент рождения; частица плавно вырастает к размеру дальнего шлейфа по мере освобождения."),
     field("trajectory", "Траектория", "Выбирает, как направление птицы, её XYZ-скорость и ветер формируют поток после Peel.", [
         "Soft — визуально устойчивый поток назад с приглушённой вертикальной реакцией.",
         "Balanced — сочетает направленный шлейф и физическую относительную скорость.",
@@ -706,23 +725,38 @@ export const HERO_SPIRIT_SURFACE_FLOW_INFO: ConfigDescriptionItem[] = [
     field("trail_seconds", "История шлейфа", "Длина истории Surface Bezier и wall-time длительность плавного включения guide после его задержки; отдельна от Legacy trail_seconds."),
     field("lane_retention", "Сохранение полосы", "Управляет поперечным стягиванием уже released-частицы к Bezier: 0 сводит её к центру, 1 сохраняет текущую боковую полосу и направляет только вдоль Trail, не повторяя новые взмахи skinned-anchor."),
     field("guide_delay", "Задержка направляющей", "Считает реальные секунды только после полного Peel; затем guide плавно включается за trail_seconds, а simulator.speed не меняет эти интервалы."),
-    field("source_color_mix", "Цвет исходного пера", "Смешивает sampled albedo точки рождения с палитрой Spirit: 0 оставляет цвета эффекта, 1 максимально сохраняет цвет соответствующего пера или участка тела."),
-    field("shell_opacity", "Плотность оболочки", "Множитель непрозрачности только близкой Coat/Peel-фазы; позволяет сделать читаемую поверхность птицы, не утяжеляя прозрачность дальнего шлейфа."),
     field("release_curve_preset", "Плавность отделения", "Preset общей MotionCurve для перехода Coat/Peel → Trail; меняет темп потери привязки без повторного easing каждого simulation-step."),
     field("release_curve", "Кривая отделения", "Редактируемая cubic-bezier функция нормализованного surface-age 0..1 → доля освобождения 0..1; обеспечивает непрерывный стык скоростей без скачка."),
 ];
 
 export const HERO_SPIRIT_RENDER_INFO: ConfigDescriptionItem[] = [
-    group("Отрисовка", "Цвет, форма и прозрачность частиц; параметры не меняют физическую траекторию."),
-    field("style", "Стиль частиц", "Применяет безопасную цветовую палитру и светимость; Custom сохраняет ручные цвета без скрытого изменения физики.", ["Spirit — холодный исходный образ.", "Fire — яркое тёплое ядро и красное затухание.", "Ice — бело-голубое ядро и синее затухание.", "Custom — ручные значения полей ниже."]),
+    group("Отрисовка", "Один владелец цвета, прозрачности и размера для Coat, Peel, Trail, depth и motion proxy; параметры не меняют физическую траекторию."),
+    field("style", "Стиль частиц", "Выбирает отдельный сохраняемый профиль. Переход в другой стиль и возврат восстанавливают его собственные цвета, размер, opacity и светимость.", ["Spirit — холодный исходный образ.", "Fire — яркое тёплое ядро и красное затухание.", "Ice — бело-голубое ядро и синее затухание.", "Custom — ваш сохранённый профиль."]),
+];
+
+export const HERO_SPIRIT_RENDER_APPEARANCE_INFO: ConfigDescriptionItem[] = [
+    group("Appearance", "Активный профиль формы, палитры и освещения. Эти значения сохраняются отдельно для каждого Style."),
     field("emissive_intensity", "Светимость", "Умножает итоговый цвет до общего post-processing: значения выше 1 помогают глобальному bloom увидеть огонь без отдельного Spirit bloom-pass."),
     field("shadowDarkness", "Затемнение", "Вес общей shadow mask в цвете частиц."),
     field("useTriangleParticles", "Triangle particles", "Переключает круглые GPU-points на ориентированные по скорости треугольники."),
     field("color1", "Основной цвет", "Цвет новой и плотной частицы возле птицы."),
     field("color2", "Цвет затухания", "Цвет зрелой частицы перед финальным исчезновением."),
     field("bgColor", "Цвет дымки при исчезновении", "Слабый оттенок последних кадров жизни; это не фон сцены и не отдельный прозрачный pass."),
-    field("particle_size", "Размер", "Общий экранный размер; поверхностный режим дополнительно уменьшает его около пера."),
-    field("opacity", "Прозрачность", "Общая alpha частиц после fade-in и fade-out."),
+    field("particle_size", "Размер", "Единственный базовый экранный размер; Surface и Trail используют только коэффициенты Visual lifecycle."),
+    field("opacity", "Прозрачность", "Целевая alpha отделившегося Trail после интервала появления."),
+];
+
+export const HERO_SPIRIT_RENDER_LIFECYCLE_INFO: ConfigDescriptionItem[] = [
+    group("Visual lifecycle", "Единый wall-time таймлайн начинается после физического Peel. Симуляция идёт сразу, поэтому задержка появления отодвигает видимый шлейф без изменения движения."),
+    field("reveal", "Появление шлейфа", "Интервал секунд после Peel, в котором alpha Trail растёт от нуля до активной opacity."),
+    field("source_to_primary", "Перо → основной", "Интервал секунд после Peel, в котором валидный sampled-цвет пера уступает основному цвету активного Style."),
+    field("primary_to_fade", "Основной → затухание", "Интервал секунд после Peel для перехода от основного цвета к цвету затухания."),
+    field("size_transition", "Рост размера", "Интервал секунд после Peel между start_size_scale и end_size_scale."),
+    field("fade_out", "Финальное исчезновение", "Реальные секунды перед смертью частицы, в которых alpha плавно уходит в ноль."),
+    field("source_color_mix", "Цвет исходного пера", "Вес валидного sampled albedo. Если texture pixels недоступны, используется палитра Style, а не белый fallback."),
+    field("surface_opacity", "Прозрачность оболочки", "Alpha Coat до Peel; во время отделения она непрерывно смешивается с появлением Trail."),
+    field("start_size_scale", "Размер на поверхности", "Множитель базового particle_size во время Coat."),
+    field("end_size_scale", "Размер шлейфа", "Множитель базового particle_size после size_transition."),
 ];
 
 export const HERO_SPIRIT_BIRD_MATERIAL_INFO: ConfigDescriptionItem[] = [

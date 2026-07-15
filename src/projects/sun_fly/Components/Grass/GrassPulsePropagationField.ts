@@ -86,6 +86,10 @@ export class GrassPulsePropagationField {
     private _queuedArrival = new Float32Array(0);
     private _sourceMark = new Uint32Array(0);
     private _seedUntil: Float32Array | null = null;
+    private _debugReachable: Uint8Array | null = null;
+    private _debugDistance: Int16Array | null = null;
+    private _debugQueue: Int32Array | null = null;
+    private readonly _debugSeedIndices: number[] = [];
 
     private _scratchMask = new Uint8Array(0);
     private _scratchEpoch = new Uint32Array(0);
@@ -135,6 +139,7 @@ export class GrassPulsePropagationField {
         spread_radius: 0,
         spread_mask_coverage: 0,
         spread_seed_cells: 0,
+        spread_reachable_cells: 0,
         spread_active_cells: 0,
         spread_frontier_cells: 0,
         spread_max_output: 0,
@@ -165,6 +170,7 @@ export class GrassPulsePropagationField {
         this._collectMetrics = enabled === true;
         if (this._collectMetrics) return;
         this.debugState.spread_seed_cells = 0;
+        this.debugState.spread_reachable_cells = 0;
         this.debugState.spread_active_cells = 0;
         this.debugState.spread_frontier_cells = 0;
         this.debugState.spread_max_output = 0;
@@ -193,9 +199,10 @@ export class GrassPulsePropagationField {
         if (!passable) return 0;
         const seed = this._seedUntil && this._seedUntil[index] > this._lastElapsed ? 1 : 0;
         const frontier = this._queuedEpoch[index] > this._epoch[index] ? 1 : 0;
+        const reachable = this._debugReachable && this._debugReachable[index] > 0 ? 1 : 0;
         const output = this._cellOutput(index, this._lastElapsed);
         const activeByte = Math.max(0, Math.min(255, Math.round(output * 255)));
-        return passable | (seed << 1) | (frontier << 2) | (activeByte << 8);
+        return passable | (seed << 1) | (frontier << 2) | (reachable << 3) | (activeByte << 8);
     }
 
     update(input: GrassPulsePropagationUpdateInput) {
@@ -221,6 +228,9 @@ export class GrassPulsePropagationField {
         this._nextUpdateTime = this._lastElapsed + 1 / UPDATE_HZ;
 
         const seedCells = this._injectFreshSeeds(input);
+        if (this._debugMapEnabled && this._debugSeedIndices.length > 0) {
+            this._rebuildDebugReachable(input.config);
+        }
         const changed = this._processDueEvents(input.config);
         if (changed && this._texture instanceof DataTexture) {
             this._texture.needsUpdate = true;
@@ -252,6 +262,10 @@ export class GrassPulsePropagationField {
         this._queuedArrival = new Float32Array(0);
         this._sourceMark = new Uint32Array(0);
         this._seedUntil = null;
+        this._debugReachable = null;
+        this._debugDistance = null;
+        this._debugQueue = null;
+        this._debugSeedIndices.length = 0;
         this._scratchMask = new Uint8Array(0);
         this._scratchEpoch = new Uint32Array(0);
         this._scratchArrival = new Float32Array(0);
@@ -280,6 +294,7 @@ export class GrassPulsePropagationField {
             spread_radius: 0,
             spread_mask_coverage: 0,
             spread_seed_cells: 0,
+            spread_reachable_cells: 0,
             spread_active_cells: 0,
             spread_frontier_cells: 0,
             spread_max_output: 0,
@@ -401,6 +416,7 @@ export class GrassPulsePropagationField {
             }
         }
         this._maskCoverage = passable / Math.max(1, this._mask.length);
+        this._debugReachable?.fill(0);
         this.debugState.spread_mask_coverage = this._maskCoverage;
         this._rewriteTextureData();
     }
@@ -456,6 +472,7 @@ export class GrassPulsePropagationField {
         this._queuedArrival.fill(Infinity);
         this._sourceMark.fill(0);
         if (this._seedUntil) this._seedUntil.fill(-Infinity);
+        this._debugReachable?.fill(0);
         this._clearHeap();
         this._rewriteTextureData();
         this._rebuildFrontier(input.config);
@@ -471,6 +488,7 @@ export class GrassPulsePropagationField {
         this._queuedArrival.fill(Infinity);
         this._sourceMark.fill(0);
         if (this._seedUntil) this._seedUntil.fill(-Infinity);
+        this._debugReachable?.fill(0);
         this._epochCounter = 0;
         this._sourceSessionActive = false;
         this._lastFreshSeedTime = -Infinity;
@@ -495,15 +513,26 @@ export class GrassPulsePropagationField {
                 this._seedUntil = new Float32Array(this._mask.length);
                 this._seedUntil.fill(-Infinity);
             }
+            if (!this._debugReachable || this._debugReachable.length !== this._mask.length) {
+                this._debugReachable = new Uint8Array(this._mask.length);
+                this._debugDistance = new Int16Array(this._mask.length);
+                this._debugQueue = new Int32Array(this._mask.length);
+            }
             return;
         }
         this._seedUntil = null;
+        this._debugReachable = null;
+        this._debugDistance = null;
+        this._debugQueue = null;
+        this._debugSeedIndices.length = 0;
+        this.debugState.spread_reachable_cells = 0;
     }
 
     private _injectFreshSeeds(input: GrassPulsePropagationUpdateInput) {
         const values = input.seeds;
         let seedCells = 0;
         let hasFreshSeed = false;
+        this._debugSeedIndices.length = 0;
         this._sourceMarkTick++;
         if (this._sourceMarkTick >= 0xffffffff) {
             this._sourceMark.fill(0);
@@ -518,6 +547,7 @@ export class GrassPulsePropagationField {
             this._sourceMark[index] = this._sourceMarkTick;
             hasFreshSeed = true;
             seedCells++;
+            if (this._debugMapEnabled) this._debugSeedIndices.push(index);
             this._lastSeedFieldX = Number(values[offset]) || 0;
             this._lastSeedFieldZ = Number(values[offset + 1]) || 0;
             this._hasSeed = true;
@@ -549,6 +579,56 @@ export class GrassPulsePropagationField {
             this._sourceSessionActive = false;
         }
         return seedCells;
+    }
+
+    private _rebuildDebugReachable(config: GrassInteractionIslandSpreadConfig) {
+        const reachable = this._debugReachable;
+        const distance = this._debugDistance;
+        const queue = this._debugQueue;
+        if (!reachable || !distance || !queue) return;
+
+        reachable.fill(0);
+        distance.fill(-1);
+        let head = 0;
+        let tail = 0;
+        for (let index = 0; index < this._debugSeedIndices.length; index++) {
+            const seedIndex = this._debugSeedIndices[index];
+            if (seedIndex < 0 || this._mask[seedIndex] === 0 || distance[seedIndex] >= 0) continue;
+            distance[seedIndex] = 0;
+            reachable[seedIndex] = 1;
+            queue[tail++] = seedIndex;
+        }
+
+        const speed = Math.max(0.1, Number(config.speed) || 0.1);
+        const maxPathWorld = this._getMaxPropagationDuration(config) * speed;
+        const maxSteps = Math.max(0, Math.floor(maxPathWorld / Math.max(EPS, this._cellSize)));
+        while (head < tail) {
+            const index = queue[head++];
+            const nextDistance = distance[index] + 1;
+            if (nextDistance > maxSteps) continue;
+            const x = index % this._resolution;
+            const z = Math.floor(index / this._resolution);
+            if (x > 0) tail = this._visitDebugReachable(index - 1, nextDistance, tail, distance, reachable, queue);
+            if (x + 1 < this._resolution) tail = this._visitDebugReachable(index + 1, nextDistance, tail, distance, reachable, queue);
+            if (z > 0) tail = this._visitDebugReachable(index - this._resolution, nextDistance, tail, distance, reachable, queue);
+            if (z + 1 < this._resolution) tail = this._visitDebugReachable(index + this._resolution, nextDistance, tail, distance, reachable, queue);
+        }
+        this.debugState.spread_reachable_cells = this._collectMetrics ? tail : 0;
+    }
+
+    private _visitDebugReachable(
+        index: number,
+        nextDistance: number,
+        tail: number,
+        distance: Int16Array,
+        reachable: Uint8Array,
+        queue: Int32Array,
+    ) {
+        if (this._mask[index] === 0 || distance[index] >= 0) return tail;
+        distance[index] = nextDistance;
+        reachable[index] = 1;
+        queue[tail] = index;
+        return tail + 1;
     }
 
     private _resolveSeedIndex(fieldX: number, fieldZ: number) {

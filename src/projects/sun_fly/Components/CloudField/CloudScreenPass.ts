@@ -26,9 +26,17 @@ import {
     resolveCloudFieldVerticalBounds,
     type CloudFieldVerticalBounds,
 } from "./CloudFieldConfig";
-import { CloudFieldState } from "./CloudFieldState";
+import { CloudFieldState, type CloudFieldStateSyncInput } from "./CloudFieldState";
 import { createCloudFieldStateFragment } from "./CloudFieldStateShader";
-import { evaluateCloudFieldSkyTime } from "./CloudFieldSkyTimeState";
+import {
+    evaluateCloudFieldSkyTime,
+    type CloudFieldSkyTimeEvaluation,
+} from "./CloudFieldSkyTimeState";
+import {
+    CloudFieldCameraDemand,
+    shouldRenderCloudFieldUpperLayer,
+    type CloudFieldCameraDemandBounds,
+} from "./CloudFieldCameraDemand";
 
 export type CloudCompositeLayer = {
     /** Изолированный premultiplied RGBA-слой в разрешении composer-а. */
@@ -149,7 +157,6 @@ const MARCH_FRAGMENT = `
     uniform float uSkyNightMix;
     uniform float uColorResponse;
 #ifdef CLOUD_VOLUME_APPEARANCE
-    uniform float uVolumeRenderSides;
     uniform float uVolumeNightMix;
     uniform float uVolumeUndersideLift;
     uniform float uVolumeUndersideDensity;
@@ -171,12 +178,14 @@ const MARCH_FRAGMENT = `
     uniform float uGroundHeightMaskSoftness;
     uniform float uIslandEnabled;
     uniform float uIslandMode;
-    uniform float uIslandRenderSides;
+    uniform float uIslandShapeVariant;
     uniform float uIslandDepth;
     uniform float uIslandSurfaceGap;
+    uniform float uIslandHaze;
     uniform float uIslandDensity;
     uniform float uIslandEdgeSoftness;
     uniform float uIslandDetail;
+    uniform float uIslandUndersideTaper;
     uniform float uIslandSurfaceMin;
     uniform float uIslandSurfaceMax;
 #endif
@@ -914,8 +923,7 @@ const MARCH_FRAGMENT = `
         occupancy = 0.0;
         if (uIslandEnabled < 0.5
             || uTexture_size <= 0.0001
-            || uTexture_px <= 0.0
-            || uGroundHeightMaskEnabled < 0.5) {
+            || uTexture_px <= 0.0) {
             return false;
         }
 
@@ -937,17 +945,25 @@ const MARCH_FRAGMENT = `
 
         // Ground Height Mask считается сразу после дешёвой height-выборки. Только
         // занятый texel доходит до процедурного volume noise ниже.
-        float heightMax = max(uGroundHeightMaskMin + 0.0001, uGroundHeightMaskMax);
-        float source = smoothstep(uGroundHeightMaskMin, heightMax, localHeight);
-        if (uGroundHeightMaskInvert > 0.5) source = 1.0 - source;
-        float softness = max(0.001, uGroundHeightMaskSoftness);
-        float shaped = smoothstep(
-            uGroundHeightMaskCutoff - softness,
-            uGroundHeightMaskCutoff + softness,
-            source
-        );
-        occupancy = mix(1.0, shaped, clamp(uGroundHeightMaskStrength, 0.0, 1.0));
-        if (uGroundHeightMaskMode < 0.5) occupancy = step(0.5, occupancy);
+        occupancy = 1.0;
+        if (uGroundHeightMaskEnabled > 0.5) {
+            float heightMax = max(uGroundHeightMaskMin + 0.0001, uGroundHeightMaskMax);
+            float source = smoothstep(uGroundHeightMaskMin, heightMax, localHeight);
+            if (uGroundHeightMaskInvert > 0.5) source = 1.0 - source;
+            float softness = max(0.001, uGroundHeightMaskSoftness);
+            float shaped = smoothstep(
+                uGroundHeightMaskCutoff - softness,
+                uGroundHeightMaskCutoff + softness,
+                source
+            );
+            occupancy = mix(1.0, shaped, clamp(uGroundHeightMaskStrength, 0.0, 1.0));
+            // V1 сохраняет точный production binary-mask. V2 намеренно читает
+            // непрерывное значение до step(): оно нужно, чтобы толщина корпуса
+            // сходила к нулю у края вместо вертикальной экструзии texel-а.
+            if (uGroundHeightMaskMode < 0.5 && uIslandShapeVariant < 0.5) {
+                occupancy = step(0.5, occupancy);
+            }
+        }
         float textureEdge = min(
             min(texturePos.x, texturePos.y),
             min(uTexture_size - texturePos.x, uTexture_size - texturePos.y)
@@ -987,7 +1003,7 @@ const MARCH_FRAGMENT = `
     float densityIslandWorld(
         vec3 pos,
         float t,
-        bool applyViewSideGate,
+        float rayStepY,
         out float localHeight,
         out float islandTop
     ) {
@@ -1001,11 +1017,62 @@ const MARCH_FRAGMENT = `
         float occupancy;
         if (!sampleIslandSurface(pos, surfaceY, occupancy)) return 0.0;
         islandTop = surfaceY - uIslandSurfaceGap;
-        // Global surfaceMax above is only a cheap whole-interval reject. This
-        // local gate makes Below-only exact for every sampled island height.
-        if (applyViewSideGate && uIslandRenderSides > 0.5 && uCamPos.y > islandTop) return 0.0;
         float depth = max(0.1, uIslandDepth);
         localHeight = clamp((pos.y - (islandTop - depth)) / depth, 0.0, 1.0);
+
+        if (uIslandShapeVariant > 0.5) {
+            // V2 — закреплённый в field-space корпус, а не движущийся billow.
+            // Плавная occupancy сужает толщину у контура, крупный XZ-шум даёт
+            // каждому участку собственный низ и убирает общую плоскость среза.
+            float detail = clamp(uIslandDetail * 0.5, 0.0, 1.0);
+            float taper = clamp(uIslandUndersideTaper, 0.0, 1.0);
+            float support = smoothstep(0.02, 0.92, occupancy);
+            if (support <= 0.001) return 0.0;
+
+            float s = clamp(uFrequency * 6.0, 0.02, 1.0);
+            vec2 anchoredXZ = sourceWorldFieldXZ(pos) * s;
+            float macroScale = mix(0.24, 0.42, detail);
+            float macro = sourceSignedFbmLod(
+                vec3(anchoredXZ.x * macroScale + 17.1, -3.7, anchoredXZ.y * macroScale + 31.9),
+                2.0
+            );
+            float macro01 = smoothstep(0.08, 0.92, clamp(macro * 0.58 + 0.5, 0.0, 1.0));
+            float supportExponent = mix(1.0, 1.65, taper);
+            float supportDepth = mix(1.0, pow(support, supportExponent), taper);
+            float macroDepth = mix(1.0, mix(0.38, 1.0, macro01), taper);
+            float localDepth = depth * max(0.025, supportDepth * macroDepth);
+            float localBottom = islandTop - localDepth;
+            localHeight = clamp((pos.y - localBottom) / max(0.001, localDepth), 0.0, 1.0);
+
+            // Не возвращаем широкий cloud-feather. Это только узкий AA-шов,
+            // ограниченный локальной толщиной и примерно одним raymarch-шагом.
+            float edgeControl = clamp(uIslandEdgeSoftness, 0.001, 1.0);
+            float softWorld = max(
+                depth * mix(0.004, 0.045, edgeControl),
+                max(0.0005, rayStepY * 0.65)
+            );
+            softWorld = min(softWorld, max(0.001, localDepth * 0.22));
+            float vertical = smoothstep(localBottom - softWorld, localBottom + softWorld, pos.y)
+                * (1.0 - smoothstep(islandTop - softWorld * 0.15, islandTop + softWorld, pos.y));
+            if (vertical <= 0.001) return 0.0;
+
+            vec3 anchoredP = vec3(
+                anchoredXZ.x,
+                mix(-2.1, 2.6, localHeight),
+                anchoredXZ.y
+            );
+            float grain = sourceSignedNoise3(
+                anchoredP * vec3(1.08, 0.34, 1.08) + vec3(-11.3, 7.9, 23.7)
+            );
+            float grainK = mix(1.0, clamp(0.9 + grain * 0.1, 0.78, 1.0), detail);
+            return vertical
+                * support
+                * grainK
+                * win
+                * clamp(uIslandDensity, 0.0, 2.0);
+        }
+
+        // V1 остаётся прежним cloud-body для точного A/B и старых save.
         float vertical = islandVerticalProfile(pos.y, islandTop);
         if (vertical <= 0.001) return 0.0;
 
@@ -1093,6 +1160,7 @@ const MARCH_FRAGMENT = `
     ) {
         if (tEnd <= tStart || acc.a > 0.985) return;
         bool islandLayer = layerType > 0.5;
+        bool taperedIsland = islandLayer && uIslandShapeVariant > 0.5;
         float mood = sourceMood();
         vec3 lgt = sourceLightDir();
         vec3 bgc = sourceSkyColor(rd);
@@ -1118,7 +1186,13 @@ const MARCH_FRAGMENT = `
             float islandTop = pos.y;
             float den;
             if (islandLayer) {
-                den = densityIslandWorld(pos, t, true, layerHeight, islandTop);
+                den = densityIslandWorld(
+                    pos,
+                    t,
+                    abs(rd.y) * baseStep,
+                    layerHeight,
+                    islandTop
+                );
             } else {
                 den = densityUpperLayer(pos, t);
             }
@@ -1126,47 +1200,62 @@ const MARCH_FRAGMENT = `
 
             float lodK = sourceWorldLodK(t);
             float signedModel = step(0.5, uDensityModel);
-            float localStep = baseStep
-                * mix(1.22, 0.58, smoothstep(0.02, 0.42, den))
-                * mix(1.0, 1.0 + lodK * 0.62, islandLayer ? 0.0 : signedModel);
+            float localStep = baseStep;
+            if (!taperedIsland) {
+                localStep *= mix(1.22, 0.58, smoothstep(0.02, 0.42, den))
+                    * mix(1.0, 1.0 + lodK * 0.62, islandLayer ? 0.0 : signedModel);
+            }
             if (den > 0.004) {
                 vec3 p = islandLayer
                     ? sourceIslandWorldSpace(pos, islandTop)
                     : sourceWorldSpace(pos);
-                float denCol = den * 0.55;
-                vec3 col = mix(vec3(0.8, 0.75, 0.85), vec3(0.0), denCol);
-                col *= mix(
-                    bgc * bgc * 2.5,
-                    mix(vec3(0.1, 0.2, 0.55), vec3(0.8, 0.85, 0.9), mood * 0.4),
-                    clamp(-(denCol * 40.0) * p.y * 0.03 - mood * 0.5, 0.0, 1.0)
-                );
-                col += clamp((1.0 - denCol * 6.0) + p.y * 0.13 + 0.55, 0.0, 1.0)
-                    * 0.35 * mix(bgc, vec3(1.0), 0.7);
+                float denCol = den * (taperedIsland ? 0.82 : 0.55);
+                vec3 col = vec3(0.0);
+                if (!taperedIsland) {
+                    col = mix(vec3(0.8, 0.75, 0.85), vec3(0.0), denCol);
+                    col *= mix(
+                        bgc * bgc * 2.5,
+                        mix(vec3(0.1, 0.2, 0.55), vec3(0.8, 0.85, 0.9), mood * 0.4),
+                        clamp(-(denCol * 40.0) * p.y * 0.03 - mood * 0.5, 0.0, 1.0)
+                    );
+                    col += clamp((1.0 - denCol * 6.0) + p.y * 0.13 + 0.55, 0.0, 1.0)
+                        * 0.35 * mix(bgc, vec3(1.0), 0.7);
+                }
                 float shade = 1.0;
                 if (uShadowK > 0.01 && lodK < 0.85) {
-                    float lightStep = max(
-                        0.5,
-                        (islandLayer ? max(0.1, uIslandDepth) : (uTop - uBottom)) * 0.4
-                    );
-                    float denSun;
-                    if (islandLayer) {
-                        float ignoredHeight;
-                        float ignoredTop;
-                        denSun = densityIslandWorld(
-                            pos + lgt * lightStep,
-                            t,
-                            false,
-                            ignoredHeight,
-                            ignoredTop
-                        );
+                    if (taperedIsland) {
+                        // У цельного корпуса достаточно стабильного высотного
+                        // освещения; второй полный density-fetch возвращал cloud-
+                        // бархат и почти удваивал стоимость принятого сэмпла.
+                        shade = mix(0.42, 0.96, smoothstep(0.03, 0.94, layerHeight));
+                        shade *= mix(0.86, 1.0, clamp(lgt.y * 0.5 + 0.5, 0.0, 1.0));
                     } else {
-                        denSun = densityUpperLayerLight(pos + lgt * lightStep);
+                        float lightStep = max(
+                            0.5,
+                            (islandLayer ? max(0.1, uIslandDepth) : (uTop - uBottom)) * 0.4
+                        );
+                        float denSun;
+                        if (islandLayer) {
+                            float ignoredHeight;
+                            float ignoredTop;
+                            denSun = densityIslandWorld(
+                                pos + lgt * lightStep,
+                                t,
+                                abs(rd.y) * baseStep,
+                                ignoredHeight,
+                                ignoredTop
+                            );
+                        } else {
+                            denSun = densityUpperLayerLight(pos + lgt * lightStep);
+                        }
+                        shade = smoothstep(0.32 + mood * 0.08, 0.0, denSun) * 0.85 + 0.15;
                     }
-                    shade = smoothstep(0.32 + mood * 0.08, 0.0, denSun) * 0.85 + 0.15;
                     shade = mix(1.0, shade, clamp(uShadowK, 0.0, 1.0));
                 }
 
-                float heightLight = clamp(0.18 + layerHeight * 0.68 + den * 0.22, 0.0, 1.0);
+                float heightLight = taperedIsland
+                    ? clamp(0.08 + layerHeight * 0.78 + shade * 0.12, 0.0, 1.0)
+                    : clamp(0.18 + layerHeight * 0.68 + den * 0.22, 0.0, 1.0);
                 vec3 paletteLow = mix(uVolumeDayLow, uVolumeNightLow, clamp(uVolumeNightMix, 0.0, 1.0));
                 vec3 paletteMid = mix(uVolumeDayMid, uVolumeNightMid, clamp(uVolumeNightMix, 0.0, 1.0));
                 vec3 paletteHigh = mix(uVolumeDayHigh, uVolumeNightHigh, clamp(uVolumeNightMix, 0.0, 1.0));
@@ -1178,11 +1267,17 @@ const MARCH_FRAGMENT = `
                 float undersideK = islandLayer
                     ? 1.0 - smoothstep(0.12, 0.62, layerHeight)
                     : volumeUndersideK(pos.y);
-                paletteK += undersideK * clamp(uVolumeUndersideLift, 0.0, 1.0) * 0.42;
+                paletteK += undersideK
+                    * clamp(uVolumeUndersideLift, 0.0, 1.0)
+                    * (taperedIsland ? 0.14 : 0.42);
                 paletteK = clamp(paletteK, 0.0, 1.0);
                 vec3 artCol = mix(paletteLow, paletteMid, smoothstep(0.06, 0.64, paletteK));
                 artCol = mix(artCol, paletteHigh, smoothstep(0.56, 0.96, paletteK));
-                if (uColorResponse > 0.5) {
+                if (taperedIsland) {
+                    col = artCol;
+                    col *= mix(0.72, 1.02, smoothstep(0.0, 1.0, layerHeight));
+                    col *= mix(1.0, shade, clamp(uLightK * 0.4, 0.0, 1.0));
+                } else if (uColorResponse > 0.5) {
                     col = artCol;
                 } else {
                     col = mix(col, artCol, 0.38);
@@ -1200,10 +1295,12 @@ const MARCH_FRAGMENT = `
                 }
 #endif
                 col = col * uExposure;
-                float fogK = uFog * smoothstep(uFar * 0.35, uFar, t);
+                float layerHaze = islandLayer ? uIslandHaze : uFog;
+                float fogK = layerHaze * smoothstep(uFar * 0.35, uFar, t);
                 col = mix(col, uFogColor, fogK);
                 float farFade = 1.0 - smoothstep(uFar * 0.9, uFar, t);
-                float a = (1.0 - exp(-den * uOpacity * localStep * 0.8)) * farFade;
+                float extinction = taperedIsland ? 1.18 : 0.8;
+                float a = (1.0 - exp(-den * uOpacity * localStep * extinction)) * farFade;
 #ifdef CLOUD_COMPOSITE_LAYER_MRT
                 if (t < compositeLayerT) {
                     frontAcc.rgb += col * a * (1.0 - frontAcc.a);
@@ -1243,8 +1340,7 @@ const MARCH_FRAGMENT = `
         float islandTop = surfaceMax - uIslandSurfaceGap + islandSoft;
         float islandStart = 0.0;
         float islandEnd = -1.0;
-        bool islandHiddenAbove = uIslandRenderSides > 0.5 && ro.y > islandTop;
-        if (wantsIsland && !islandHiddenAbove) {
+        if (wantsIsland) {
             rayYInterval(ro, rd, islandBottom, islandTop, sceneEnd, islandStart, islandEnd);
         }
 
@@ -1386,25 +1482,6 @@ const MARCH_FRAGMENT = `
 #ifdef CLOUD_ISLANDS
         bool usesIslandLayer = uIslandEnabled > 0.5 && uIslandMode > 0.5;
 #endif
-#ifdef CLOUD_VOLUME_APPEARANCE
-        bool cameraInsideSlab = uCamPos.y >= marchBottom && uCamPos.y <= marchTop;
-        bool hidesBelow = uVolumeRenderSides > 0.5 && uVolumeRenderSides < 1.5
-            && uCamPos.y < marchBottom;
-        bool hidesAbove = uVolumeRenderSides > 1.5 && uCamPos.y > marchTop;
-        if (!cameraInsideSlab && (hidesBelow || hidesAbove)) {
-#ifdef CLOUD_ISLANDS
-            if (usesIslandLayer) {
-                tEnd = -1.0;
-            } else {
-#endif
-            vec4 emptyCloud = vec4(0.0);
-            writeCloudOutput(emptyCloud, emptyCloud);
-            return;
-#ifdef CLOUD_ISLANDS
-            }
-#endif
-        }
-#endif
         if (tEnd >= 0.0 && abs(rayDir.y) > 0.0001) {
             float tBot = (marchBottom - rayOrigin.y) / rayDir.y;
             float tTop = (marchTop - rayOrigin.y) / rayDir.y;
@@ -1528,6 +1605,8 @@ const COMPOSITE_FRAGMENT = `
     uniform vec2 uMapOriginPx;
     uniform vec2 uOutputResolution;
     uniform float uStateWorldSize;
+    uniform vec2 uMapStateUvCenter;
+    uniform float uMapStateUvScale;
     uniform vec2 uCameraStateUv;
     uniform vec2 uHeroStateUv;
     uniform vec2 uCameraForwardField;
@@ -1896,8 +1975,11 @@ const COMPOSITE_FRAGMENT = `
             vec2 mapMin = uMapOriginPx;
             vec2 mapPx = vUv * uOutputResolution - mapMin;
             if (mapSize > 24.0 && all(greaterThanEqual(mapPx, vec2(0.0))) && all(lessThanEqual(mapPx, vec2(mapSize)))) {
-                vec2 mapUv = clamp(mapPx / mapSize, 0.0, 1.0);
-                vec4 state = texture2D(tState, mapUv);
+                vec2 mapLocalUv = clamp(mapPx / mapSize, 0.0, 1.0);
+                vec2 mapUv = uMapStateUvCenter + (mapLocalUv - 0.5) * uMapStateUvScale;
+                float stateInside = step(0.0, mapUv.x) * step(mapUv.x, 1.0)
+                    * step(0.0, mapUv.y) * step(mapUv.y, 1.0);
+                vec4 state = texture2D(tState, clamp(mapUv, 0.0, 1.0)) * stateInside;
                 float coverage = smoothstep(0.02, 0.72, state.r);
                 vec3 mapColor = mix(vec3(0.014, 0.024, 0.042), vec3(0.08, 0.62, 0.22), coverage);
                 mapColor = mix(mapColor, vec3(0.12, 0.34, 0.88), state.g * coverage * 0.34);
@@ -1971,6 +2053,9 @@ export class CloudScreenPass extends Pass {
     islandAvailable = false;
     islandActive = false;
     islandDepthCapSafe = false;
+    upperCameraVisible = true;
+    islandCameraVisible = false;
+    cloudMarchCulled = false;
 
     private _cloudTarget: WebGLRenderTarget;
     private _cloudTargetCount = 1;
@@ -1996,9 +2081,31 @@ export class CloudScreenPass extends Pass {
     private readonly _compositeMaterial: ShaderMaterial;
     private readonly _marchQuad: FullScreenQuad;
     private readonly _compositeQuad: FullScreenQuad;
+    private readonly _activeMarchResources: {
+        material: ShaderMaterial | null;
+        quad: FullScreenQuad | null;
+    } = { material: null, quad: null };
     private readonly _noiseTexture: Texture;
     private readonly _ditherTexture: Texture;
     private readonly _windowCenter = new Vector2();
+    private readonly _heightTextureCenterWorld = new Vector3();
+    private readonly _cameraDemand = new CloudFieldCameraDemand();
+    private readonly _upperCameraDemandBounds = {
+        minX: 0, minY: 0, minZ: 0,
+        maxX: 0, maxY: 0, maxZ: 0,
+        paddingXZ: 0, paddingY: 0,
+    };
+    private readonly _islandCameraDemandBounds = {
+        minX: 0, minY: 0, minZ: 0,
+        maxX: 0, maxY: 0, maxZ: 0,
+        paddingXZ: 0, paddingY: 0,
+    };
+    private readonly _cameraDemandBounds: CloudFieldCameraDemandBounds = {
+        upper: this._upperCameraDemandBounds,
+        island: this._islandCameraDemandBounds,
+    };
+    private _worldField: WorldField | null = null;
+    private _skipCloudMarch = false;
     private _baseWidth = 1;
     private _baseHeight = 1;
     private _scale = 1;
@@ -2014,6 +2121,19 @@ export class CloudScreenPass extends Pass {
     private readonly _stateHeroMotion = new Vector2();
     private _hasPreviousStateHero = false;
     private readonly _stateWindDirection = new Vector2(1, 0);
+    private readonly _stateSyncInput: CloudFieldStateSyncInput = {
+        config: null as unknown as CloudFieldStateSyncInput["config"],
+        time: 0,
+        centerField: this._windowCenter,
+        worldSize: 1,
+        windDirection: this._stateWindDirection,
+        windSpeed: 0,
+        windOffset: null,
+        frequency: 0.032,
+        coverage: 0.38,
+        openSky: 0.58,
+        seed: 7,
+    };
     private readonly _cameraForwardWorld = new Vector3(0, 0, -1);
     private readonly _cameraForwardField = new Vector2(0, -1);
     private readonly _verticalBounds: CloudFieldVerticalBounds = {
@@ -2022,9 +2142,28 @@ export class CloudScreenPass extends Pass {
         center: 0,
         halfHeight: 0,
     };
+    private readonly _skyTimeEvaluation: CloudFieldSkyTimeEvaluation = {
+        hour: 12,
+        sun_elevation: 16,
+        sun_azimuth: 122,
+        sun_x: 0,
+        sun_y: 1,
+        sun_z: 0,
+        day_factor: 1,
+        twilight_factor: 0,
+        night_factor: 0,
+    };
     private _cameraHalfFov = Math.PI / 6;
     private _cloudsEnabled = true;
-    private _debugMapRect = { x: 12, bottom: 76, size: 184, visible: true };
+    private _debugMapRect = {
+        x: 12,
+        bottom: 76,
+        size: 184,
+        visible: true,
+        centerFieldX: Number.NaN,
+        centerFieldZ: Number.NaN,
+        worldSize: 0,
+    };
 
     constructor() {
         super();
@@ -2102,7 +2241,6 @@ export class CloudScreenPass extends Pass {
                 uSkyNightMix: { value: 0 },
                 uColorResponse: { value: 0 },
                 uVolumeAppearanceEnabled: { value: 0 },
-                uVolumeRenderSides: { value: 0 },
                 uVolumeNightMix: { value: 0 },
                 uVolumeUndersideLift: { value: 0.3 },
                 uVolumeUndersideDensity: { value: 0.82 },
@@ -2122,12 +2260,14 @@ export class CloudScreenPass extends Pass {
                 uGroundHeightMaskSoftness: { value: 0.08 },
                 uIslandEnabled: { value: 0 },
                 uIslandMode: { value: 0 },
-                uIslandRenderSides: { value: 1 },
+                uIslandShapeVariant: { value: 0 },
                 uIslandDepth: { value: 8 },
                 uIslandSurfaceGap: { value: 0.2 },
+                uIslandHaze: { value: 0.1 },
                 uIslandDensity: { value: 0.8 },
                 uIslandEdgeSoftness: { value: 0.2 },
                 uIslandDetail: { value: 0.65 },
+                uIslandUndersideTaper: { value: 0.72 },
                 uIslandSurfaceMin: { value: 0 },
                 uIslandSurfaceMax: { value: 0 },
                 uSunScreen: { value: new Vector2(999, 999) },
@@ -2178,6 +2318,8 @@ export class CloudScreenPass extends Pass {
                 uMapOriginPx: { value: new Vector2(12, 76) },
                 uOutputResolution: { value: new Vector2(1, 1) },
                 uStateWorldSize: { value: 1 },
+                uMapStateUvCenter: { value: new Vector2(0.5, 0.5) },
+                uMapStateUvScale: { value: 1 },
                 uCameraStateUv: { value: new Vector2(0.5, 0.5) },
                 uHeroStateUv: { value: new Vector2(0.5, 0.5) },
                 uCameraForwardField: { value: new Vector2(0, -1) },
@@ -2291,7 +2433,15 @@ export class CloudScreenPass extends Pass {
         this._cameraHalfFov = Math.atan(Math.tan(verticalFov * 0.5) * aspect);
     }
 
-    setDebugMapRect(rect: { x: number; bottom: number; size: number; visible?: boolean } | null) {
+    setDebugMapRect(rect: {
+        x: number;
+        bottom: number;
+        size: number;
+        visible?: boolean;
+        centerFieldX?: number;
+        centerFieldZ?: number;
+        worldSize?: number;
+    } | null) {
         if (!rect) {
             this._debugMapRect.visible = false;
             return;
@@ -2300,6 +2450,9 @@ export class CloudScreenPass extends Pass {
         this._debugMapRect.bottom = rect.bottom;
         this._debugMapRect.size = rect.size;
         this._debugMapRect.visible = rect.visible !== false;
+        this._debugMapRect.centerFieldX = Number(rect.centerFieldX);
+        this._debugMapRect.centerFieldZ = Number(rect.centerFieldZ);
+        this._debugMapRect.worldSize = Math.max(0, Number(rect.worldSize) || 0);
     }
 
     // Художественные uniforms + привязка к field-space; вызывается CloudField-ом каждый кадр.
@@ -2327,11 +2480,28 @@ export class CloudScreenPass extends Pass {
             && this._cloudsEnabled
             && islandClouds.experimental_enabled
             && islandClouds.mode !== "upper_only";
-        this.islandMaskAvailable = !!worldField.heightTexture
+        if (this._worldField && this._worldField !== worldField) {
+            this._worldField.setSurfaceTextureDemand("cloud_field_islands", false);
+        }
+        this._worldField = worldField;
+        const heightSourceEnabled = worldField.chunkConfig.enabled;
+        const heightSourceWindowReady = heightSourceEnabled
+            && worldField.activeChunks.size > 0;
+        worldField.setSurfaceTextureDemand(
+            "cloud_field_islands",
+            this.islandRequested && heightSourceEnabled,
+        );
+        if (this.islandRequested && heightSourceWindowReady) worldField.updateSurfaceTexture();
+        const heightTextureReady = heightSourceWindowReady
+            && !!worldField.heightTexture
             && worldField.heightTextureSize > 0
-            && worldField.heightTexturePx > 0
-            && worldField.isGroundHeightMaskEnabled();
-        this.islandAvailable = this.islandMaskAvailable && this.islandDepthCapSafe;
+            && worldField.heightTexturePx > 0;
+        this.islandMaskAvailable = heightTextureReady
+            && (islandClouds.distribution_source !== "world_height_mask"
+                || worldField.isGroundHeightMaskEnabled());
+        // Morph visibility/material only affects visual depth occlusion. The
+        // production height source is independently owned by WorldField.
+        this.islandAvailable = this.islandMaskAvailable;
         this.islandActive = this.islandRequested && this.islandAvailable;
         // A requested but unavailable Island still needs the Island-aware
         // shader so Island-only resolves to an explicit empty layer instead of
@@ -2359,6 +2529,8 @@ export class CloudScreenPass extends Pass {
             this._lastSyncTime = null;
             this._disposeStateFieldResources();
             u.uTexture_height.value = null;
+            this._skipCloudMarch = false;
+            this.cloudMarchCulled = false;
             return;
         }
 
@@ -2367,10 +2539,22 @@ export class CloudScreenPass extends Pass {
             this._applyCloudTargetSize();
         }
 
-        // Stable OFF не трогает height texture и не вызывает WorldField binder.
-        // Island path подключает существующие texture/mask только когда реально active.
+        // Stable OFF does not bind the height texture. Island owns only mask
+        // shaping; the source texture itself remains the shared WorldField data.
         if (this.islandActive) {
             worldField.bindMaterialUniforms(this._marchMaterial);
+            if (islandClouds.distribution_source === "cloud_height") {
+                u.uGroundHeightMaskEnabled.value = 1;
+                u.uGroundHeightMaskMode.value = 1;
+                u.uGroundHeightMaskMin.value = islandClouds.height_min;
+                u.uGroundHeightMaskMax.value = islandClouds.height_max;
+                u.uGroundHeightMaskInvert.value = islandClouds.height_invert ? 1 : 0;
+                u.uGroundHeightMaskStrength.value = 1;
+                u.uGroundHeightMaskCutoff.value = islandClouds.height_cutoff;
+                u.uGroundHeightMaskSoftness.value = islandClouds.height_softness;
+            } else if (islandClouds.distribution_source === "full_surface") {
+                u.uGroundHeightMaskEnabled.value = 0;
+            }
         } else {
             u.uTexture_height.value = null;
             u.uGroundHeightMaskEnabled.value = 0;
@@ -2445,6 +2629,7 @@ export class CloudScreenPass extends Pass {
             config.sky_time,
             config.screen_sun_elevation,
             config.screen_sun_azimuth,
+            this._skyTimeEvaluation,
         );
         const sunDir = u.uSunDir.value as Vector3;
         sunDir.set(skyTime.sun_x, skyTime.sun_y, skyTime.sun_z).normalize();
@@ -2494,38 +2679,34 @@ export class CloudScreenPass extends Pass {
         (u.uVolumeNightMid.value as Color).set(config.appearance.night.body);
         (u.uVolumeNightHigh.value as Color).set(config.appearance.night.light);
         if (experimentalVolumeVariant) {
-            u.uVolumeRenderSides.value = volumeAppearanceExperimental
-                && volumeAppearance.render_sides === "above"
-                ? 1
-                : volumeAppearanceExperimental && volumeAppearance.render_sides === "below"
-                    ? 2
-                    : 0;
             u.uVolumeNightMix.value = skyExperimental ? nightMix : 0;
             u.uVolumeUndersideLift.value = volumeAppearance.underside_lift;
             u.uVolumeUndersideDensity.value = volumeAppearance.underside_density;
         }
-        u.uIslandMode.value = islandClouds.mode === "upper_island"
-            ? 1
-            : islandClouds.mode === "island_only"
-                ? 2
-                : 0;
-        u.uIslandRenderSides.value = islandClouds.render_sides === "below" ? 1 : 0;
-        const islandProfileActive = volumeAppearanceExperimental
-            && volumeAppearance.profile === "island";
-        // Island profile uses the same visible Altitude/Height/Haze controls as
-        // the other profiles, but in surface-relative space: altitude is the
-        // gap below Morph cap and height is the underside depth. Advanced
-        // island_clouds values remain canonical for Upper + Island combinations.
-        u.uIslandDepth.value = islandProfileActive ? config.height : islandClouds.depth;
-        u.uIslandSurfaceGap.value = islandProfileActive ? config.altitude : islandClouds.surface_gap;
+        u.uIslandDepth.value = islandClouds.depth;
+        u.uIslandSurfaceGap.value = islandClouds.surface_gap;
+        u.uIslandHaze.value = islandClouds.haze;
         u.uIslandDensity.value = islandClouds.density;
         u.uIslandEdgeSoftness.value = islandClouds.edge_softness;
         u.uIslandDetail.value = islandClouds.detail;
+        u.uIslandShapeVariant.value = islandClouds.shape_variant === "tapered_v2" ? 1 : 0;
+        u.uIslandUndersideTaper.value = islandClouds.underside_taper;
         const surfaceFallback = worldField.origin.y;
         const surfaceMin = Number(worldField.chunkDebug.surfaceMin);
         const surfaceMax = Number(worldField.chunkDebug.surfaceMax);
         u.uIslandSurfaceMin.value = Number.isFinite(surfaceMin) ? surfaceMin : surfaceFallback;
         u.uIslandSurfaceMax.value = Number.isFinite(surfaceMax) ? surfaceMax : surfaceFallback;
+        this._syncCameraVolumeDemand(
+            config,
+            worldField,
+            time,
+            cameraPos,
+            verticalBounds,
+            chunkSize,
+            Number(u.uIslandSurfaceMin.value),
+            Number(u.uIslandSurfaceMax.value),
+            volumeAppearanceExperimental,
+        );
         u.uColorResponse.value = config.appearance.color_response === "true_palette" ? 1 : 0;
         if (experimentalVolumeVariant) {
             u.uLightK.value = config.screen_light;
@@ -2608,19 +2789,19 @@ export class CloudScreenPass extends Pass {
             const marchFar = Math.max(chunkSize * 2, config.screen_far_chunks * chunkSize);
             const stateGuard = Math.max(chunkSize * 2, marchFar * 0.12);
             const stateWorldSize = Math.max(chunkSize * 3, (marchFar + stateGuard) * 2);
-            stateField.sync({
-                config: config.state_field,
-                time,
-                centerField: stateCenter,
-                worldSize: stateWorldSize,
-                windDirection: this._stateWindDirection,
-                windSpeed,
-                windOffset: windOverride?.offset ?? null,
-                frequency: config.frequency,
-                coverage: config.coverage,
-                openSky: config.screen_open_sky,
-                seed: config.seed,
-            });
+            const stateSyncInput = this._stateSyncInput;
+            stateSyncInput.config = config.state_field;
+            stateSyncInput.time = time;
+            stateSyncInput.centerField = stateCenter;
+            stateSyncInput.worldSize = stateWorldSize;
+            stateSyncInput.windDirection = this._stateWindDirection;
+            stateSyncInput.windSpeed = windSpeed;
+            stateSyncInput.windOffset = windOverride?.offset ?? null;
+            stateSyncInput.frequency = config.frequency;
+            stateSyncInput.coverage = config.coverage;
+            stateSyncInput.openSky = config.screen_open_sky;
+            stateSyncInput.seed = config.seed;
+            stateField.sync(stateSyncInput);
             (u.uStateCenter.value as Vector2).copy(stateCenter);
             u.uStateWorldSize.value = stateWorldSize;
             u.uStateEdgeFeather.value = 4 / Math.max(1, config.state_field.resolution);
@@ -2629,11 +2810,28 @@ export class CloudScreenPass extends Pass {
                 : config.state_field.debug_view === "cloud_type"
                     ? 2
                     : 0;
-            compositeUniforms.uStateWorldSize.value = stateWorldSize;
-            (compositeUniforms.uCameraStateUv.value as Vector2).set(0.5, 0.5);
+            const mapCenterX = Number.isFinite(this._debugMapRect.centerFieldX)
+                ? this._debugMapRect.centerFieldX
+                : stateCenter.x;
+            const mapCenterZ = Number.isFinite(this._debugMapRect.centerFieldZ)
+                ? this._debugMapRect.centerFieldZ
+                : stateCenter.y;
+            const mapWorldSize = this._debugMapRect.worldSize > 0
+                ? this._debugMapRect.worldSize
+                : stateWorldSize;
+            compositeUniforms.uStateWorldSize.value = mapWorldSize;
+            (compositeUniforms.uMapStateUvCenter.value as Vector2).set(
+                (mapCenterX - stateCenter.x) / stateWorldSize + 0.5,
+                (mapCenterZ - stateCenter.y) / stateWorldSize + 0.5,
+            );
+            compositeUniforms.uMapStateUvScale.value = mapWorldSize / stateWorldSize;
+            (compositeUniforms.uCameraStateUv.value as Vector2).set(
+                (stateCenter.x - mapCenterX) / mapWorldSize + 0.5,
+                (stateCenter.y - mapCenterZ) / mapWorldSize + 0.5,
+            );
             (compositeUniforms.uHeroStateUv.value as Vector2).set(
-                (this._stateHeroField.x - stateCenter.x) / stateWorldSize + 0.5,
-                (this._stateHeroField.y - stateCenter.y) / stateWorldSize + 0.5,
+                (this._stateHeroField.x - mapCenterX) / mapWorldSize + 0.5,
+                (this._stateHeroField.y - mapCenterZ) / mapWorldSize + 0.5,
             );
             (compositeUniforms.uHeroMotionField.value as Vector2).copy(this._stateHeroMotion);
             this.stateEnabled = true;
@@ -2667,31 +2865,138 @@ export class CloudScreenPass extends Pass {
         this._compositeMaterial.uniforms.uDebugView.value = u.uDebugView.value;
     }
 
+    private _syncCameraVolumeDemand(
+        config: CloudFieldConfig,
+        worldField: WorldField,
+        time: number,
+        cameraPos: Vector3,
+        verticalBounds: CloudFieldVerticalBounds,
+        chunkSize: number,
+        surfaceMin: number,
+        surfaceMax: number,
+        experimental: boolean,
+    ) {
+        const u = this._marchMaterial.uniforms;
+        if (!experimental || !this._cloudsEnabled) {
+            this._cameraDemandBounds.upper = null;
+            this._cameraDemandBounds.island = null;
+            this._cameraDemand.syncBounds(this._cameraDemandBounds);
+            this.upperCameraVisible = this.enabled && this._cloudsEnabled;
+            this.islandCameraVisible = false;
+            this._skipCloudMarch = false;
+            this.cloudMarchCulled = false;
+            u.uIslandMode.value = 0;
+            u.uIslandEnabled.value = 0;
+            return;
+        }
+
+        // Island's own safety gate is also its fallback switch. Turning the
+        // experiment OFF must restore Upper even if the saved mode was
+        // `island_only`; an enabled but unavailable Island-only request stays
+        // explicitly empty so the diagnostics remain truthful.
+        const wantsUpper = shouldRenderCloudFieldUpperLayer(
+            config.island_clouds.experimental_enabled,
+            config.island_clouds.mode,
+        );
+        const wantsIsland = this.islandActive && config.island_clouds.mode !== "upper_only";
+        const marchFar = Math.max(chunkSize * 2, config.screen_far_chunks * chunkSize);
+        const upperHalfXZ = Math.max(
+            chunkSize,
+            Math.min(marchFar, config.chunk_window * chunkSize * 0.5),
+        );
+        const upperSoft = Math.max(0.05, verticalBounds.top - verticalBounds.bottom)
+            * (0.08 + (0.48 - 0.08) * Math.min(1, Math.max(0, config.screen_height_softness)));
+        const upper = this._upperCameraDemandBounds;
+        upper.minX = cameraPos.x - upperHalfXZ;
+        upper.maxX = cameraPos.x + upperHalfXZ;
+        upper.minZ = cameraPos.z - upperHalfXZ;
+        upper.maxZ = cameraPos.z + upperHalfXZ;
+        upper.minY = verticalBounds.bottom - upperSoft;
+        upper.maxY = verticalBounds.top + upperSoft;
+        upper.paddingXZ = chunkSize;
+        upper.paddingY = upperSoft * 0.25;
+        this._cameraDemandBounds.upper = wantsUpper ? upper : null;
+
+        const island = this._islandCameraDemandBounds;
+        if (wantsIsland) {
+            worldField.getHeightTextureCenterWorld(worldField.origin.y, this._heightTextureCenterWorld);
+            const islandHalfXZ = Math.max(chunkSize, worldField.heightTextureSize * 0.5);
+            const islandSoft = Math.max(
+                0.001,
+                config.island_clouds.depth * Math.min(0.49, Math.max(0.001, config.island_clouds.edge_softness)),
+            );
+            island.minX = this._heightTextureCenterWorld.x - islandHalfXZ;
+            island.maxX = this._heightTextureCenterWorld.x + islandHalfXZ;
+            island.minZ = this._heightTextureCenterWorld.z - islandHalfXZ;
+            island.maxZ = this._heightTextureCenterWorld.z + islandHalfXZ;
+            island.minY = Math.min(surfaceMin, surfaceMax)
+                - config.island_clouds.surface_gap
+                - config.island_clouds.depth
+                - islandSoft;
+            island.maxY = Math.max(surfaceMin, surfaceMax)
+                - config.island_clouds.surface_gap
+                + islandSoft;
+            island.paddingXZ = chunkSize;
+            island.paddingY = islandSoft * 0.25;
+        }
+        this._cameraDemandBounds.island = wantsIsland ? island : null;
+
+        const demandNowMs = typeof performance !== "undefined"
+            ? performance.now()
+            : Math.max(0, time) * 1000;
+        const demand = this._cameraDemand.syncRenderDemand(
+            this._cameraDemandBounds,
+            config.screen_debug_view === "final" ? this._lastCamera : null,
+            demandNowMs,
+        );
+        const renderUpper = wantsUpper && demand.renderUpper;
+        const renderIsland = wantsIsland && demand.renderIsland;
+        this.upperCameraVisible = wantsUpper && demand.upperFrustumVisible;
+        this.islandCameraVisible = wantsIsland && demand.islandFrustumVisible;
+        this._skipCloudMarch = demand.skipCloudMarch;
+        this.cloudMarchCulled = this._skipCloudMarch;
+        u.uIslandEnabled.value = renderIsland ? 1 : 0;
+        u.uIslandMode.value = renderUpper
+            ? renderIsland ? 1 : 0
+            : renderIsland ? 2 : config.island_clouds.mode === "island_only" ? 2 : 0;
+    }
+
     render(renderer: WebGLRenderer, writeBuffer: WebGLRenderTarget, readBuffer: WebGLRenderTarget) {
         const startedAt = typeof performance !== "undefined" ? performance.now() : 0;
         const depthTexture = (readBuffer as any).depthTexture ?? null;
         this.sceneDepthTexture = depthTexture;
         this.depthOk = !!depthTexture;
         const isReferenceMode = Math.abs(Number(this._marchMaterial.uniforms.uMode.value) - 4) < 0.5;
-        const shouldRenderCloud = this._cloudsEnabled && (!!depthTexture || isReferenceMode);
-        const compositeLayer = this._requestCloudCompositeLayer(renderer, isReferenceMode);
-        this._ensureCloudTargetCount(compositeLayer ? 2 : 1);
+        const canRenderCloud = this._cloudsEnabled && (!!depthTexture || isReferenceMode);
+        const shouldRenderCloud = canRenderCloud && !this._skipCloudMarch;
+        const compositeLayer = shouldRenderCloud
+            ? this._requestCloudCompositeLayer(renderer, isReferenceMode)
+            : null;
+        // Frustum skip is temporary. Preserve an already allocated MRT while
+        // the depth-composite provider is connected, otherwise every camera
+        // boundary crossing would dispose/recreate a 1↔2 attachment target.
+        const keepMrtWhileCulled = !shouldRenderCloud
+            && !isReferenceMode
+            && this._cloudTargetCount === 2
+            && this._cloudCompositeLayerProvider !== null;
+        this._ensureCloudTargetCount(compositeLayer || keepMrtWhileCulled ? 2 : 1);
         this._syncCompositeLayerUniforms(compositeLayer);
 
         let activeStateTexture: Texture | null = null;
         let useExperimental = false;
+        const debugMapNeedsState = Number(this._compositeMaterial.uniforms.uMapEnabled.value) > 0.5;
+        if (this._stateFieldActive && !isReferenceMode && (shouldRenderCloud || debugMapNeedsState)) {
+            const stateField = this._ensureStateField();
+            const stateTexture = stateField.update(renderer);
+            this._marchMaterial.uniforms.uStateTexture.value = stateTexture;
+            activeStateTexture = stateTexture;
+            this.stateResolution = stateField.resolution;
+            this.stateWorldSize = stateField.worldSize;
+            this.stateUpdates = stateField.updateCount;
+            this.stateUpdateMs = stateField.updateMs;
+            this.stateMemoryKiB = stateField.memoryKiB;
+        }
         if (shouldRenderCloud) {
-            if (this._stateFieldActive && !isReferenceMode) {
-                const stateField = this._ensureStateField();
-                const stateTexture = stateField.update(renderer);
-                this._marchMaterial.uniforms.uStateTexture.value = stateTexture;
-                activeStateTexture = stateTexture;
-                this.stateResolution = stateField.resolution;
-                this.stateWorldSize = stateField.worldSize;
-                this.stateUpdates = stateField.updateCount;
-                this.stateUpdateMs = stateField.updateMs;
-                this.stateMemoryKiB = stateField.memoryKiB;
-            }
             // 1. March облаков в уменьшенный RT.
             useExperimental = this._stateFieldActive
                 && !isReferenceMode
@@ -2704,9 +3009,9 @@ export class CloudScreenPass extends Pass {
                     ? this._ensureVolumeAppearanceMarchResources(useExperimental)
                     : useExperimental
                         ? this._ensureExperimentalMarchResources()
-                        : { material: this._marchMaterial, quad: this._marchQuad };
-            const marchMaterial = marchResources.material;
-            const marchQuad = marchResources.quad;
+                        : this._useMarchResources(this._marchMaterial, this._marchQuad);
+            const marchMaterial = marchResources.material!;
+            const marchQuad = marchResources.quad!;
             marchMaterial.uniforms.uDepth.value = depthTexture;
             renderer.setRenderTarget(this._cloudTarget);
             marchQuad.render(renderer);
@@ -2722,7 +3027,7 @@ export class CloudScreenPass extends Pass {
         this._compositeMaterial.uniforms.tState.value = activeStateTexture;
         this._compositeMaterial.uniforms.uHasCloud.value = shouldRenderCloud ? 1 : 0;
         this._compositeMaterial.uniforms.uHasDepth.value = depthTexture ? 1 : 0;
-        this._compositeMaterial.uniforms.uHasState.value = useExperimental && activeStateTexture ? 1 : 0;
+        this._compositeMaterial.uniforms.uHasState.value = activeStateTexture ? 1 : 0;
         renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
         this._compositeQuad.render(renderer);
         this.cloudMs = startedAt > 0 && typeof performance !== "undefined"
@@ -2736,6 +3041,10 @@ export class CloudScreenPass extends Pass {
         this.islandMaskAvailable = false;
         this.islandAvailable = false;
         this.islandActive = false;
+        this._worldField?.setSurfaceTextureDemand("cloud_field_islands", false);
+        this._worldField = null;
+        this._skipCloudMarch = false;
+        this.cloudMarchCulled = false;
         this._marchMaterial.uniforms.uTexture_height.value = null;
         this._marchMaterial.uniforms.uIslandEnabled.value = 0;
         this._cloudCompositeLayerProvider = null;
@@ -2872,10 +3181,10 @@ export class CloudScreenPass extends Pass {
                         this._volumeAppearanceStateMrtMarchMaterial,
                     );
                 }
-                return {
-                    material: this._volumeAppearanceStateMrtMarchMaterial,
-                    quad: this._volumeAppearanceStateMrtMarchQuad,
-                };
+                return this._useMarchResources(
+                    this._volumeAppearanceStateMrtMarchMaterial,
+                    this._volumeAppearanceStateMrtMarchQuad,
+                );
             }
             if (!this._volumeAppearanceMrtMarchMaterial || !this._volumeAppearanceMrtMarchQuad) {
                 this._volumeAppearanceMrtMarchMaterial = this._createMrtMarchMaterial(
@@ -2885,10 +3194,10 @@ export class CloudScreenPass extends Pass {
                 );
                 this._volumeAppearanceMrtMarchQuad = new FullScreenQuad(this._volumeAppearanceMrtMarchMaterial);
             }
-            return {
-                material: this._volumeAppearanceMrtMarchMaterial,
-                quad: this._volumeAppearanceMrtMarchQuad,
-            };
+            return this._useMarchResources(
+                this._volumeAppearanceMrtMarchMaterial,
+                this._volumeAppearanceMrtMarchQuad,
+            );
         }
         if (experimental) {
             if (!this._experimentalMrtMarchMaterial || !this._experimentalMrtMarchQuad) {
@@ -2898,10 +3207,10 @@ export class CloudScreenPass extends Pass {
                 );
                 this._experimentalMrtMarchQuad = new FullScreenQuad(this._experimentalMrtMarchMaterial);
             }
-            return {
-                material: this._experimentalMrtMarchMaterial,
-                quad: this._experimentalMrtMarchQuad,
-            };
+            return this._useMarchResources(
+                this._experimentalMrtMarchMaterial,
+                this._experimentalMrtMarchQuad,
+            );
         }
 
         if (!this._mrtMarchMaterial || !this._mrtMarchQuad) {
@@ -2911,7 +3220,7 @@ export class CloudScreenPass extends Pass {
             );
             this._mrtMarchQuad = new FullScreenQuad(this._mrtMarchMaterial);
         }
-        return { material: this._mrtMarchMaterial, quad: this._mrtMarchQuad };
+        return this._useMarchResources(this._mrtMarchMaterial, this._mrtMarchQuad);
     }
 
     private _createMrtMarchMaterial(fragmentShader: string, name: string, volumeAppearance = false) {
@@ -2985,10 +3294,10 @@ export class CloudScreenPass extends Pass {
                 this._volumeAppearanceStateMarchMaterial.name = "CloudScreenPass:VolumeAppearanceStateFieldMarch";
                 this._volumeAppearanceStateMarchQuad = new FullScreenQuad(this._volumeAppearanceStateMarchMaterial);
             }
-            return {
-                material: this._volumeAppearanceStateMarchMaterial,
-                quad: this._volumeAppearanceStateMarchQuad,
-            };
+            return this._useMarchResources(
+                this._volumeAppearanceStateMarchMaterial,
+                this._volumeAppearanceStateMarchQuad,
+            );
         }
         if (!this._volumeAppearanceMarchMaterial || !this._volumeAppearanceMarchQuad) {
             this._volumeAppearanceMarchMaterial = new ShaderMaterial({
@@ -3003,10 +3312,10 @@ export class CloudScreenPass extends Pass {
             this._volumeAppearanceMarchMaterial.name = "CloudScreenPass:VolumeAppearanceMarch";
             this._volumeAppearanceMarchQuad = new FullScreenQuad(this._volumeAppearanceMarchMaterial);
         }
-        return {
-            material: this._volumeAppearanceMarchMaterial,
-            quad: this._volumeAppearanceMarchQuad,
-        };
+        return this._useMarchResources(
+            this._volumeAppearanceMarchMaterial,
+            this._volumeAppearanceMarchQuad,
+        );
     }
 
     private _ensureExperimentalMarchResources() {
@@ -3024,10 +3333,16 @@ export class CloudScreenPass extends Pass {
             this._experimentalMarchMaterial.name = "CloudScreenPass:StateFieldMarch";
             this._experimentalMarchQuad = new FullScreenQuad(this._experimentalMarchMaterial);
         }
-        return {
-            material: this._experimentalMarchMaterial!,
-            quad: this._experimentalMarchQuad!,
-        };
+        return this._useMarchResources(
+            this._experimentalMarchMaterial!,
+            this._experimentalMarchQuad!,
+        );
+    }
+
+    private _useMarchResources(material: ShaderMaterial, quad: FullScreenQuad) {
+        this._activeMarchResources.material = material;
+        this._activeMarchResources.quad = quad;
+        return this._activeMarchResources;
     }
 
     private _disposeExperimentalMarchResources() {

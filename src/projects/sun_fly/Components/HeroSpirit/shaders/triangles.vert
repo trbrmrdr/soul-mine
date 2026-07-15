@@ -9,13 +9,18 @@ uniform float particleSize;
 uniform float surfaceFlowEnabled;
 uniform float wallTime;
 uniform float surfaceDuration;
-uniform float surfaceStartSize;
+uniform float opacity;
+uniform float activationVisibility;
 attribute vec3 positionFlip;
 attribute vec2 fboUV;
 varying float vLife;
 varying float vSeed;
 varying vec3 vSourceColor;
+varying float vSourceColorValidity;
 varying float vSurfacePhase;
+varying float vSourcePhase;
+varying float vColorFade;
+varying float vVisualAlpha;
 
 #include <common>
 #include <shadowmap_pars_vertex>
@@ -52,16 +57,39 @@ void main() {
         spiritSurfaceCycleSeed(velocityInfo.w, defaults.w),
         surfaceActive
     );
-    vSourceColor = texture2D(textureSurfaceColor, spiritSurfaceUv(sourceSeed)).rgb;
-    vSurfacePhase = surfaceActive
-        * (1.0 - smoothstep(0.72, 1.0, surfaceAge));
-    float surfaceParticleScale = mix(surfaceStartSize, 1.0, smoothstep(0.0, 1.0, surfaceAge));
-    float sizeScale = mix(1.0, surfaceParticleScale, surfaceActive);
+    vec4 sourceSample = texture2D(textureSurfaceColor, spiritSurfaceUv(sourceSeed));
+    vSourceColor = sourceSample.rgb;
+    vSourceColorValidity = step(0.5, sourceSample.a);
+    float surfaceRelease = spiritVisualSurfaceRelease(
+        velocityInfo.w,
+        wallTime,
+        surfaceDuration,
+        sourceSeed,
+        surfaceActive
+    );
+    float releaseAge = spiritVisualReleaseAge(velocityInfo.w, wallTime, surfaceDuration);
+    vSurfacePhase = surfaceActive * (1.0 - surfaceRelease);
+    vSourcePhase = surfaceActive * max(
+        1.0 - surfaceRelease,
+        1.0 - spiritVisualRangeProgress(visualSourceToPrimaryRange, releaseAge)
+    );
+    vColorFade = spiritVisualRangeProgress(visualPrimaryToFadeRange, releaseAge);
+    vVisualAlpha = spiritVisualAlpha(
+        positionInfo.w,
+        surfaceActive,
+        surfaceRelease,
+        releaseAge,
+        sourceSeed,
+        opacity,
+        activationVisibility
+    );
+    float sizeScale = spiritVisualSizeScale(surfaceActive, releaseAge);
+    float legacyLifeScale = mix(smoothstep(0.0, 0.2, positionInfo.w), 1.0, surfaceActive);
     vec3 particleVertex = (
         flow * localVertex.x * 1.15
         + side * localVertex.y * 0.72
         + binormal * localVertex.y * (seed - 0.5) * 0.3
-    ) * particleSize * sizeScale * smoothstep(0.0, 0.2, positionInfo.w);
+    ) * particleSize * sizeScale * legacyLifeScale * step(0.000001, vVisualAlpha);
     vec3 transformed = positionInfo.xyz + particleVertex;
     vec4 worldPosition = modelMatrix * vec4(transformed, 1.0);
     vec4 mvPosition = viewMatrix * worldPosition;

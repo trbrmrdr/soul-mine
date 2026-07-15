@@ -107,8 +107,7 @@ export class CornFlightAirplane extends THREE.Group {
         this.rotation.z = errorY * config.rollFactor;
         this.rotation.x = -errorY * config.pitchFactor;
         this.rotation.y = errorX * config.pitchFactor * 0.7;
-        this.propeller.rotation.x += delta * config.propellerSpeed;
-        this.pilot.update(delta, config.hairSpeed);
+        this.updatePresentation(delta);
 
         runtime.inputX = inputX;
         runtime.inputY = inputY;
@@ -117,8 +116,13 @@ export class CornFlightAirplane extends THREE.Group {
     }
 
     updateTransfer(delta: number) {
-        this.propeller.rotation.x += delta * this._config.airplane.propellerSpeed * 1.2;
-        this.pilot.update(delta, this._config.airplane.hairSpeed * 1.25);
+        this.updatePresentation(delta, 1.2, 1.25);
+    }
+
+    /** Обновляет только внутреннюю анимацию, не становясь writer-ом world transform. */
+    updatePresentation(delta: number, propellerScale = 1, hairScale = 1) {
+        this.propeller.rotation.x += delta * this._config.airplane.propellerSpeed * propellerScale;
+        this.pilot.update(delta, this._config.airplane.hairSpeed * hairScale);
     }
 
     updateChase(
@@ -140,8 +144,7 @@ export class CornFlightAirplane extends THREE.Group {
         this.rotation.x = THREE.MathUtils.lerp(this.rotation.x, -verticalInput * 0.16, response);
         this.rotation.y = THREE.MathUtils.lerp(this.rotation.y, 0, response);
         this.rotation.z = THREE.MathUtils.lerp(this.rotation.z, -turnInput * 0.48, response);
-        this.propeller.rotation.x += delta * config.propellerSpeed;
-        this.pilot.update(delta, config.hairSpeed);
+        this.updatePresentation(delta);
 
         runtime.inputX = turnInput;
         runtime.inputY = verticalInput;

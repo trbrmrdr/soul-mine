@@ -68,7 +68,9 @@ Canonical `BaseOptions.base.touchControls.mode` задаёт порядок ро
 
 Один раз за игровой кадр приложение вызывает `input.sample()`. Возвращаемый
 объект стабилен и не аллоцируется заново. `lookYawDelta`, `lookPitchDelta` и
-`zoomDelta` после `sample()` считаются потреблёнными. Actions используют
+`zoomDelta`, `compositionPanXDelta` и `compositionPanYDelta` после `sample()`
+считаются потреблёнными. Composition pan имеет независимого owner source и не
+смешивается с look или movement. Actions используют
 монотонные `pressId / releaseId`, поэтому короткий tap между двумя кадрами не
 теряется.
 
@@ -106,8 +108,10 @@ exclusive XR сейчас не блокирует legacy Keyboard. `Hero` явл
   `English primary (Русское напоминание)`. Общий компонент не переводит и не
   переименовывает действия сам.
 
-Каждый pointer закрепляется за одним владельцем: `movement`, `camera` или
-конкретной action-кнопкой. Используются Pointer Events и `setPointerCapture`;
+Каждый pointer закрепляется за одним владельцем: `movement`, `camera`,
+`composition` или конкретной action-кнопкой. `composition` захватывается только
+вторым быстрым tap-and-hold рядом с первым tap и до release отправляет
+нормализованный screen-delta через `AppInputRouter`. Используются Pointer Events и `setPointerCapture`;
 отпускание одного пальца не сбрасывает остальные и никогда не меняет роль
 оставшегося. Pointer по видимой action-кнопке имеет приоритет над camera-stick;
 disabled action тоже поглощает свой touch, но не отправляет команду. Третий и
@@ -192,8 +196,15 @@ input.dispose();
   выключить через публичный API, но базовые два режима и lifecycle остаются
   общими.
 - Конкретная камера потребляет `lookYawDelta / lookPitchDelta`, а движение —
-  `moveX / moveZ`. TouchControls не знает focus, spring arm, коллизии, массу,
-  скорость или правила персонажа.
+  `moveX / moveZ`; временная композиция может отдельно потреблять
+  `compositionPanXDelta / compositionPanYDelta`. TouchControls не знает focus,
+  spring arm, коллизии, массу, скорость или правила персонажа.
 - Временная блокировка gameplay, например захват `Development Camera`, выполняется
   через `TouchControls.setInputEnabled(false)`: active pointer нейтрализуются,
   source исключается из router, а выбранный `FLIGHT / CAMERA` не сбрасывается.
+- Режим разработки follow-camera не возвращает управление transform в debug
+  renderer. Внешней scene-camera владеет один development-controller: он читает
+  actor anchor и переносит camera position вместе с OrbitControls target на один
+  world-delta. Так observer сохраняет ручные orbit/radius, но едет за персонажем.
+  Полностью свободный `Off` этот follow отключает. `AppInputRouter` переносит
+  только composition delta и не знает actor anchor либо режим камеры.

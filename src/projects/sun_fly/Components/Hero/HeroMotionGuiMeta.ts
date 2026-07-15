@@ -605,7 +605,7 @@ export const HERO_MOTION_WORLD_MODE_INFO: ConfigDescriptionItem[] = [
 export const HERO_POSE_ROOT_INFO: ConfigDescriptionItem[] = [
     {
         name: "visual overlay",
-        desc: "Model pose · Visual накладывается поверх выбранного animation clip. Он меняет только ориентацию модели и не задаёт скорость, высоту, камеру или состояние полёта.",
+        desc: "Procedural Pose накладывается поверх выбранного animation clip. Он меняет только визуальные yaw/pitch/bank/forward-offset модели; camera socket, физическую скорость, высоту и состояние полёта не задаёт.",
         fieldHelp: false,
     },
     {
@@ -773,6 +773,36 @@ export const HERO_POSE_HEADING_BANK_INFO: ConfigDescriptionItem[] = [
 export const HERO_POSE_REVERSE_BRAKE_MONITORS: MonitorListItem[] = [
     { key: "reverse_brake_k", label: "reverse_k", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "reverse_brake_k", label: "reverse graph", view: "graph", min: 0, max: 1 },
+];
+
+export const HERO_POSE_FORWARD_MONITORS: MonitorListItem[] = [
+    { key: "forward_speed", label: "forward_speed", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "forward_k", label: "forward_k", view: "graph", min: 0, max: 1 },
+    { key: "forward_offset", label: "offset_now", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "forward_pitch", label: "pitch_now", format: (v: number) => Number(v || 0).toFixed(3) },
+];
+
+export const HERO_POSE_FORWARD_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "enabled",
+        desc: "Включает только визуальную Forward-позу. Источник — фактически применённая собственная скорость вдоль текущего heading; кнопка Boost напрямую этот слой не включает.",
+    },
+    {
+        name: "speed_range",
+        desc: "Interval собственной forward-speed: ниже min поза выключена, на max достигает полного offset/pitch. Внешний поток и движение мира не подменяют собственную скорость героя.",
+    },
+    {
+        name: "forward_offset",
+        desc: "Максимальный визуальный сдвиг модели вперёд по heading героя. Camera socket, Focus/Operator springs и физический posHero этот offset не получают.",
+    },
+    {
+        name: "pitch",
+        desc: "Добавочный визуальный X-pitch на полной forward-speed. Складывается с Vertical speed → Pitch, но не меняет физику, высоту, camera focus или operator.",
+    },
+    {
+        name: "in_t / out_t / curve",
+        desc: "Время входа и возврата плюс функция преобразования speed_range → forward_k. Это единственный response-слой Forward без отдельных таймеров Boost.",
+    },
 ];
 
 export const HERO_POSE_REVERSE_BRAKE_INFO: ConfigDescriptionItem[] = [

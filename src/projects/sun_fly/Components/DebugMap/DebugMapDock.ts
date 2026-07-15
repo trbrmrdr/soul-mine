@@ -6,7 +6,7 @@ import { windowModeToSize } from "../../config";
 import options from "../../options";
 import type { CloudField } from "../CloudField/CloudField";
 import type Grass from "../Grass/Grass";
-import { GRASS_CAMERA_TILES_DEBUG_COLORS, GRASS_PULSE_SPREAD_DEBUG_COLORS } from "../Grass/GrassGuiMeta";
+import { GRASS_CAMERA_TILES_DEBUG_COLORS, GRASS_PULSE_CONTACT_DEBUG_COLORS, GRASS_PULSE_SPREAD_DEBUG_COLORS } from "../Grass/GrassGuiMeta";
 import type { MorphMesh } from "../MorphMesh/MorphMesh";
 import type { WorldField } from "../WorldField/WorldField";
 import type { WorldVisualLab } from "../WorldVisualLab/WorldVisualLab";
@@ -16,6 +16,7 @@ import {
 } from "../WorldVisualLab/WorldVisualLabDebugColors";
 import {
     registerSunFlyQuickControlTarget,
+    revealSunFlyQuickControlTarget,
     SUNFLY_QUICK_CONTROL_TARGETS,
     type SunFlyQuickControlTargetId,
 } from "../QuickControls/SunFlyQuickControlNavigation";
@@ -29,6 +30,18 @@ import {
     type DebugMapWorldOverlayChannel,
 } from "./DebugMapCatalog";
 import { DEBUG_MAP_DOCK_INFO } from "./DebugMapDockGuiMeta";
+import {
+    advanceDebugMapCenter,
+    clampDebugMapZoom,
+    DEBUG_MAP_CACHE_OVERSCAN,
+    DEBUG_MAP_ZOOM_MAX,
+    DEBUG_MAP_ZOOM_MIN,
+    isDebugMapViewportInsideCache,
+    resolveDebugMapViewportCrop,
+    resolveDebugMapWorldSize,
+    type DebugMapFollowTarget,
+    type DebugMapViewportSnapshot,
+} from "./DebugMapViewport";
 
 const CONFIG_KEY = "debug_map_dock_config_v1";
 const STYLE_ID = "sun-fly-debug-map-dock-style";
@@ -53,15 +66,23 @@ export type DebugMapDockConfig = {
     ground_mask_enabled: boolean;
     grass_enabled: boolean;
     grass_lod_enabled: boolean;
-    camera_enabled: boolean;
     size: number;
+    world_zoom: number;
+    follow_target: DebugMapFollowTarget;
     overlay_opacity: number;
     layer_opacity: Partial<Record<DebugMapDockActive, number>>;
-    legend: boolean;
     update_hz: number;
 };
 
-export type DebugMapRect = { x: number; bottom: number; size: number; visible: boolean };
+export type DebugMapRect = {
+    x: number;
+    bottom: number;
+    size: number;
+    visible: boolean;
+    centerFieldX?: number;
+    centerFieldZ?: number;
+    worldSize?: number;
+};
 
 export type DebugMapWorldOverlayContext = {
     ctx: CanvasRenderingContext2D;
@@ -96,7 +117,7 @@ export type DebugMapWorldOverlayProvider = {
     legendLines?: () => readonly string[];
 };
 
-type DebugMapRuntimeState = {
+export type DebugMapRuntimeState = {
     enabled: boolean;
     available: boolean;
     reason: string;
@@ -116,7 +137,10 @@ type DebugMapPanelRecord = {
     status: HTMLDivElement;
     canvas: HTMLCanvasElement | null;
     ctx: CanvasRenderingContext2D | null;
-    pixels: ImageData | null;
+    cacheCanvas: HTMLCanvasElement | null;
+    cacheCtx: CanvasRenderingContext2D | null;
+    cachePixels: ImageData | null;
+    cacheViewport: DebugMapViewportSnapshot | null;
 };
 
 function defaults(): DebugMapDockConfig {
@@ -128,11 +152,11 @@ function defaults(): DebugMapDockConfig {
         ground_mask_enabled: false,
         grass_enabled: false,
         grass_lod_enabled: false,
-        camera_enabled: true,
         size: 184,
+        world_zoom: 1,
+        follow_target: "hero",
         overlay_opacity: 0.58,
         layer_opacity: {},
-        legend: false,
         update_hz: 5,
     };
 }
@@ -150,15 +174,17 @@ function normalize(raw: Partial<DebugMapDockConfig> | null | undefined): DebugMa
         ground_mask_enabled: raw?.ground_mask_enabled === true,
         grass_enabled: raw?.grass_enabled === true,
         grass_lod_enabled: raw?.grass_lod_enabled === true,
-        camera_enabled: raw?.camera_enabled !== false,
         size: Math.max(112, Math.min(320, Math.round(Number(raw?.size) || base.size))),
+        world_zoom: clampDebugMapZoom(raw?.world_zoom ?? base.world_zoom),
+        follow_target: raw?.follow_target === "camera" || raw?.follow_target === "world"
+            ? raw.follow_target
+            : "hero",
         overlay_opacity: Math.max(0.05, Math.min(1, Number(raw?.overlay_opacity) || base.overlay_opacity)),
         layer_opacity: Object.fromEntries(
             Object.entries(raw?.layer_opacity ?? {})
                 .filter(([id]) => DEBUG_MAP_IDS.has(id as DebugMapDockActive))
                 .map(([id, value]) => [id, Math.max(0.05, Math.min(1, Number(value) || base.overlay_opacity))]),
         ) as Partial<Record<DebugMapDockActive, number>>,
-        legend: raw?.legend === true,
         update_hz: Math.max(1, Math.min(20, Number(raw?.update_hz) || base.update_hz)),
     };
 }
@@ -169,6 +195,7 @@ function ensureStyle() {
     style.id = STYLE_ID;
     style.textContent = `
 .sun-fly-debug-map-dock { position:absolute; left:12px; bottom:76px; z-index:9; display:flex; flex-direction:row; align-items:flex-end; gap:5px; pointer-events:none; font:10px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace; color:#e7f0ff; }
+.sun-fly-debug-map-content { display:flex; min-width:0; flex-direction:column; gap:4px; }
 .sun-fly-debug-map-tabs { display:flex; width:132px; max-height:min(72vh,520px); flex-direction:column; gap:2px; overflow:auto; pointer-events:auto; scrollbar-width:thin; }
 .sun-fly-debug-map-tab-row { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; padding:2px; border-left:2px solid var(--debug-owner-color, rgba(180,205,235,.38)); background:rgba(4,9,16,.72); }
 .sun-fly-debug-map-tab-row[data-owner-label]::before { content:attr(data-owner-label); display:block; overflow:hidden; color:rgba(222,234,247,.58); font-size:8px; line-height:10px; text-transform:uppercase; white-space:nowrap; text-overflow:ellipsis; }
@@ -203,6 +230,13 @@ function ensureStyle() {
 .sun-fly-debug-map-body .sun-fly-debug-map-decoration { position:absolute; inset:0; z-index:2; pointer-events:none; image-rendering:auto; }
 .sun-fly-debug-map-status { position:absolute; inset:0; display:none; align-items:center; justify-content:center; box-sizing:border-box; padding:12px; background:rgba(4,8,13,.82); color:#ffb5aa; text-align:center; white-space:normal; }
 .sun-fly-debug-map-panel.is-unavailable .sun-fly-debug-map-status { display:flex; }
+.sun-fly-debug-map-viewport-controls { display:grid; grid-template-columns:20px minmax(44px,1fr) 20px 52px 28px; align-items:center; gap:3px; box-sizing:border-box; min-height:38px; padding:2px; border:1px solid rgba(180,205,235,.34); background:rgba(5,10,18,.82); pointer-events:auto; }
+.sun-fly-debug-map-viewport-controls button,
+.sun-fly-debug-map-viewport-controls select { width:100%; height:18px; min-width:0; box-sizing:border-box; border:1px solid rgba(180,205,235,.38); border-radius:2px; background:rgba(9,18,29,.94); color:inherit; font:9px/1 ui-monospace,SFMono-Regular,Menlo,monospace; cursor:pointer; }
+.sun-fly-debug-map-viewport-controls button:hover,
+.sun-fly-debug-map-viewport-controls select:hover { border-color:#7fd8ff; }
+.sun-fly-debug-map-viewport-controls input[type="range"] { width:100%; min-width:0; margin:0; accent-color:#7fd8ff; cursor:ew-resize; }
+.sun-fly-debug-map-viewport-label { grid-column:1 / -1; min-width:0; color:rgba(230,242,255,.78); text-align:center; white-space:nowrap; }
 `;
     document.head.appendChild(style);
 }
@@ -212,7 +246,12 @@ export class DebugMapDock {
     private readonly _listeners = new Set<() => void>();
     private _root: HTMLDivElement | null = null;
     private _tabs: HTMLDivElement | null = null;
+    private _content: HTMLDivElement | null = null;
     private _stack: HTMLDivElement | null = null;
+    private _viewportControls: HTMLDivElement | null = null;
+    private _zoomInput: HTMLInputElement | null = null;
+    private _followSelect: HTMLSelectElement | null = null;
+    private _viewportLabel: HTMLSpanElement | null = null;
     private readonly _panels = new Map<DebugMapDockActive, DebugMapPanelRecord>();
     private readonly _mapStates = new Map<DebugMapDockActive, DebugMapRuntimeState>();
     private _folder: FolderApi | null = null;
@@ -232,6 +271,11 @@ export class DebugMapDock {
     private readonly _heroField = new Vector2();
     private readonly _cameraField = new Vector2();
     private readonly _mapCenterField = new Vector2();
+    private readonly _viewportCenterField = new Vector2();
+    private readonly _viewportTargetField = new Vector2();
+    private _viewportWorldSize = 1;
+    private _viewportChunkSize = 1;
+    private _viewportInitialized = false;
     private readonly _cameraWorld = new Vector3();
     private readonly _cameraForward = new Vector3();
     private readonly _sunDirection = new Vector3();
@@ -274,19 +318,100 @@ export class DebugMapDock {
         root.className = "sun-fly-debug-map-dock";
         const tabs = document.createElement("div");
         tabs.className = "sun-fly-debug-map-tabs";
+        const content = document.createElement("div");
+        content.className = "sun-fly-debug-map-content";
         const stack = document.createElement("div");
         stack.className = "sun-fly-debug-map-stack";
-        root.append(tabs, stack);
+        const viewportControls = this._createViewportControls();
+        content.append(stack, viewportControls);
+        root.append(tabs, content);
         parent.appendChild(root);
         this._root = root;
         this._tabs = tabs;
+        this._content = content;
         this._stack = stack;
+        this._viewportControls = viewportControls;
 
         DEBUG_MAP_DEFINITIONS
             .slice()
             .sort((a, b) => a.order - b.order)
             .forEach(definition => this._createPanel(definition));
         this._syncLayout();
+    }
+
+    private _createViewportControls() {
+        const controls = document.createElement("div");
+        controls.className = "sun-fly-debug-map-viewport-controls";
+
+        const zoomOut = document.createElement("button");
+        zoomOut.type = "button";
+        zoomOut.textContent = "−";
+        zoomOut.title = "Zoom out (Уменьшить масштаб)";
+        zoomOut.setAttribute("aria-label", zoomOut.title);
+
+        const zoomInput = document.createElement("input");
+        zoomInput.type = "range";
+        zoomInput.min = String(DEBUG_MAP_ZOOM_MIN);
+        zoomInput.max = String(DEBUG_MAP_ZOOM_MAX);
+        zoomInput.step = "0.05";
+        zoomInput.value = String(this.config.world_zoom);
+        zoomInput.title = "World zoom (Масштаб мира)";
+
+        const zoomIn = document.createElement("button");
+        zoomIn.type = "button";
+        zoomIn.textContent = "+";
+        zoomIn.title = "Zoom in (Увеличить масштаб)";
+        zoomIn.setAttribute("aria-label", zoomIn.title);
+
+        const followSelect = document.createElement("select");
+        followSelect.title = "Follow target (Центр карты)";
+        followSelect.setAttribute("aria-label", followSelect.title);
+        (["hero", "camera", "world"] as DebugMapFollowTarget[]).forEach((value) => {
+            const option = document.createElement("option");
+            option.value = value;
+            option.textContent = value === "hero" ? "Hero" : value === "camera" ? "Camera" : "World";
+            followSelect.appendChild(option);
+        });
+        followSelect.value = this.config.follow_target;
+
+        const auto = document.createElement("button");
+        auto.type = "button";
+        auto.textContent = "1:1";
+        auto.title = "Reset world zoom (Исходный охват)";
+        auto.setAttribute("aria-label", auto.title);
+
+        const label = document.createElement("span");
+        label.className = "sun-fly-debug-map-viewport-label";
+
+        const commitZoom = (value: number, commit: boolean) => {
+            this.config.world_zoom = clampDebugMapZoom(value);
+            zoomInput.value = String(this.config.world_zoom);
+            this._drawCooldown = 0;
+            this._syncViewportControls();
+            if (!commit) return;
+            this._save();
+            (this._folder as any)?.refresh?.();
+            this._emit();
+        };
+        zoomOut.addEventListener("click", () => commitZoom(this.config.world_zoom / 1.25, true));
+        zoomIn.addEventListener("click", () => commitZoom(this.config.world_zoom * 1.25, true));
+        auto.addEventListener("click", () => commitZoom(1, true));
+        zoomInput.addEventListener("input", () => commitZoom(Number(zoomInput.value), false));
+        zoomInput.addEventListener("change", () => commitZoom(Number(zoomInput.value), true));
+        followSelect.addEventListener("change", () => {
+            this.config.follow_target = followSelect.value as DebugMapFollowTarget;
+            this._viewportInitialized = false;
+            this._drawCooldown = 0;
+            this._save();
+            (this._folder as any)?.refresh?.();
+            this._emit();
+        });
+
+        controls.append(zoomOut, zoomInput, zoomIn, followSelect, auto, label);
+        this._zoomInput = zoomInput;
+        this._followSelect = followSelect;
+        this._viewportLabel = label;
+        return controls;
     }
 
     private _createPanel(definition: DebugMapDefinition) {
@@ -298,15 +423,19 @@ export class DebugMapDock {
         const header = document.createElement("div");
         header.className = "sun-fly-debug-map-header";
         header.textContent = definition.title;
-        header.addEventListener("click", () => this._activateMap(definition.id));
+        header.addEventListener("click", () => this.activateMap(definition.id));
         const body = document.createElement("div");
         body.className = "sun-fly-debug-map-body";
         if (definition.kind === "gpu") body.style.background = "transparent";
         let canvas: HTMLCanvasElement | null = null;
         let ctx: CanvasRenderingContext2D | null = null;
+        let cacheCanvas: HTMLCanvasElement | null = null;
+        let cacheCtx: CanvasRenderingContext2D | null = null;
         if (definition.kind === "cpu") {
             canvas = document.createElement("canvas");
             ctx = canvas.getContext("2d");
+            cacheCanvas = document.createElement("canvas");
+            cacheCtx = cacheCanvas.getContext("2d");
             body.appendChild(canvas);
         }
         const decoration = document.createElement("canvas");
@@ -332,7 +461,7 @@ export class DebugMapDock {
         tab.type = "button";
         tab.textContent = definition.shortTitle;
         tab.dataset.mapId = definition.id;
-        tab.addEventListener("click", () => this._activateMap(definition.id));
+        tab.addEventListener("click", () => this.activateMap(definition.id));
         const opacity = document.createElement("input");
         opacity.className = "sun-fly-debug-map-opacity";
         opacity.type = "range";
@@ -365,12 +494,15 @@ export class DebugMapDock {
             status,
             canvas,
             ctx,
-            pixels: null,
+            cacheCanvas,
+            cacheCtx,
+            cachePixels: null,
+            cacheViewport: null,
         });
     }
 
     initGUI(
-        cloudField: CloudField | null,
+        _cloudField: CloudField | null,
         parentFolder: FolderApi = options.gui as unknown as FolderApi,
         parentAncestors: FolderApi[] = [],
     ) {
@@ -395,20 +527,28 @@ export class DebugMapDock {
         const groundBinding = folder.addInput(this.config, "ground_mask_enabled", { label: "Ground Height Mask" }).on("change", onChange);
         const grassBinding = folder.addInput(this.config, "grass_enabled", { label: "Grass density" }).on("change", onChange);
         const grassLodBinding = folder.addInput(this.config, "grass_lod_enabled", { label: "Grass LOD transition" }).on("change", onChange);
-        const cameraBinding = folder.addInput(this.config, "camera_enabled", { label: "Hero camera panel" }).on("change", onChange);
-        let cloudBinding: { element: HTMLElement } | null = null;
-        if (cloudField) {
-            cloudBinding = folder.addInput(cloudField.config.state_field, "debug_map_enabled", { label: "Cloud state" }).on("change", () => {
-                if (cloudField.config.state_field.debug_map_enabled) cloudField.config.state_field.enabled = true;
-                cloudField.saveConfig();
-                this._drawCooldown = 0;
-                this._syncLayout();
-                this._emit();
-            });
-        }
         const sizeBinding = folder.addInput(this.config, "size", { label: "map size", min: 112, max: 320, step: 1 }).on("change", onChange);
+        const zoomBinding = folder.addInput(this.config, "world_zoom", {
+            label: "world zoom",
+            min: DEBUG_MAP_ZOOM_MIN,
+            max: DEBUG_MAP_ZOOM_MAX,
+            step: 0.05,
+        }).on("change", onChange);
+        const followBinding = folder.addInput(this.config, "follow_target", {
+            label: "follow",
+            options: { Hero: "hero", Camera: "camera", World: "world" },
+        }).on("change", () => {
+            this._viewportInitialized = false;
+            onChange();
+        });
         const opacityBinding = folder.addInput(this.config, "overlay_opacity", { label: "default opacity", min: 0.05, max: 1, step: 0.01 }).on("change", onChange);
         const updateHzBinding = folder.addInput(this.config, "update_hz", { label: "World map Hz", min: 1, max: 20, step: 1 }).on("change", onChange);
+        const ownerLinksFolder = folder.addFolder({ title: "Owner Links (Источники)", expanded: false });
+        DEBUG_MAP_DEFINITIONS.forEach((definition) => {
+            ownerLinksFolder.addButton({
+                title: `↗ ${DEBUG_MAP_OWNER_TITLES[definition.owner]} / ${definition.shortTitle}`,
+            }).on("click", () => revealSunFlyQuickControlTarget(definition.settingsTarget, "focus"));
+        });
         addConfigDescriptionList({ folder, expanded: false, items: DEBUG_MAP_DOCK_INFO });
         this._quickControlTargetDisposers.splice(0).forEach((dispose) => dispose());
         const registerTarget = (id: SunFlyQuickControlTargetId, target: { element: HTMLElement }) => {
@@ -425,9 +565,9 @@ export class DebugMapDock {
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugGround, groundBinding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugGrass, grassBinding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugGrassLod, grassLodBinding);
-        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugCamera, cameraBinding);
-        if (cloudBinding) registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugCloud, cloudBinding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugSize, sizeBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugWorldZoom, zoomBinding);
+        registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugFollowTarget, followBinding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugOverlayOpacity, opacityBinding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.debugUpdateHz, updateHzBinding);
         return folder;
@@ -435,10 +575,15 @@ export class DebugMapDock {
 
     applyConfig(patch: Partial<DebugMapDockConfig>, commit = true) {
         const previousSize = this.config.size;
+        const previousFollowTarget = this.config.follow_target;
         Object.assign(this.config, normalize({ ...this.config, ...patch }));
         if (this.config.size !== previousSize) {
-            this._panels.forEach(panel => { panel.pixels = null; });
+            this._panels.forEach(panel => {
+                panel.cachePixels = null;
+                panel.cacheViewport = null;
+            });
         }
+        if (this.config.follow_target !== previousFollowTarget) this._viewportInitialized = false;
         this._drawCooldown = 0;
         this._syncLayout();
         if (commit) {
@@ -466,15 +611,31 @@ export class DebugMapDock {
         options.Set(CONFIG_KEY, this.config);
     }
 
-    private _activateMap(id: DebugMapDockActive) {
+    activateMap(id: DebugMapDockActive) {
         const state = this._mapStates.get(id);
-        if (!state?.enabled || !state.available) return;
+        if (!state?.enabled || !state.available) return false;
+        if (this.config.mode === "overlay") {
+            const definition = DEBUG_MAP_DEFINITIONS.find(candidate => candidate.id === id);
+            if (definition?.coordinateSpace !== "world-xz") return false;
+        }
         this.config.active = id;
         this._drawCooldown = 0;
         this._save();
         (this._folder as any)?.refresh?.();
         this._syncLayout();
         this._emit();
+        return true;
+    }
+
+    getMapRuntimeStates() {
+        return DEBUG_MAP_DEFINITIONS.map((definition) => ({
+            definition,
+            state: { ...(this._mapStates.get(definition.id) ?? {
+                enabled: false,
+                available: false,
+                reason: "Источник не зарегистрирован",
+            }) },
+        }));
     }
 
     private _legacyConfigEnabled(id: DebugMapDockActive) {
@@ -482,7 +643,6 @@ export class DebugMapDock {
         if (id === "ground") return this.config.ground_mask_enabled;
         if (id === "grass") return this.config.grass_enabled;
         if (id === "grass-lod") return this.config.grass_lod_enabled;
-        if (id === "camera") return this.config.camera_enabled;
         return false;
     }
 
@@ -503,6 +663,7 @@ export class DebugMapDock {
         grass: Grass | null,
         worldVisualLab: WorldVisualLab | null,
         cloudField: CloudField | null,
+        heroCameraEnabled: boolean,
         heroCameraAvailable: boolean,
     ) {
         let changed = false;
@@ -566,16 +727,29 @@ export class DebugMapDock {
 
         const grassPulseEnabled = grass?.isPulseSpreadDebugMapEnabled() === true;
         const grassPulseAvailable = grass?.isPulseSpreadMapAvailable() === true;
+        const grassContactEnabled = grass?.isPulseContactDebugMapEnabled() === true;
+        const grassContactAvailable = grass?.isPulseContactMapAvailable() === true;
+        changed = this._setMapState("grass-contact", {
+            enabled: grassContactEnabled,
+            available: grassContactAvailable,
+            reason: !grass
+                ? "Grass не создан"
+                : !grassContactEnabled
+                    ? "Grass / Interaction / Pressure Pulse / Contact Map D выключен"
+                    : grassContactAvailable
+                        ? ""
+                        : "Grass Interaction выключен либо production trail ещё не готов",
+        }) || changed;
         changed = this._setMapState("grass-pulse", {
             enabled: grassPulseEnabled,
             available: grassPulseAvailable,
             reason: !grass
                 ? "Grass не создан"
                 : !grassPulseEnabled
-                    ? "Grass / Pressure Pulse / Island Influence Map D выключен"
+                    ? "Grass / Interaction / Island Influence / D выключен"
                     : grassPulseAvailable
                         ? ""
-                        : "Pressure Pulse или Island Influence выключен либо поле ещё не готово",
+                        : "Island Influence выключен либо production-поле ещё не готово",
         }) || changed;
 
         const treeConfig = worldVisualLab?.config.trees;
@@ -634,10 +808,10 @@ export class DebugMapDock {
         }) || changed;
 
         changed = this._setMapState("camera", {
-            enabled: this.config.camera_enabled,
+            enabled: heroCameraEnabled,
             available: heroCameraAvailable,
-            reason: !this.config.camera_enabled
-                ? "Hero Camera выключена в Debug Maps"
+            reason: !heroCameraEnabled
+                ? "Hero Camera / debug preview выключен у владельца"
                 : heroCameraAvailable ? "" : "Hero Camera debug mode недоступен",
         }) || changed;
         return changed;
@@ -714,13 +888,16 @@ export class DebugMapDock {
             const state = this._mapStates.get(definition.id);
             return state?.enabled === true
                 && state.available === true
+                && (!overlayMode || definition.coordinateSpace === "world-xz")
                 && (!overlayMode || !overlayAliases.has(definition.id));
         });
         const previousActive = this.config.active;
         const activeRepresentative = overlayAliases.get(this.config.active);
         if (overlayMode && activeRepresentative) this.config.active = activeRepresentative;
         const activeState = this._mapStates.get(this.config.active);
-        if ((tabsMode || overlayMode) && (!activeState?.enabled || !activeState.available)) {
+        const activeDefinition = DEBUG_MAP_DEFINITIONS.find(definition => definition.id === this.config.active);
+        const activeSpaceInvalid = overlayMode && activeDefinition?.coordinateSpace !== "world-xz";
+        if ((tabsMode || overlayMode) && (!activeState?.enabled || !activeState.available || activeSpaceInvalid)) {
             const fallback = overlayMode
                 ? selectable.find(definition => definition.kind === "gpu") ?? selectable[0]
                 : selectable[0];
@@ -759,7 +936,9 @@ export class DebugMapDock {
                 : tabsMode
                     ? usable && isActive
                     : overlayMode
-                        ? record.definition.kind === "gpu"
+                        ? record.definition.coordinateSpace !== "world-xz"
+                            ? false
+                            : record.definition.kind === "gpu"
                             ? usable && isActive
                             : usable && !linkedTo
                         : state.enabled;
@@ -770,7 +949,10 @@ export class DebugMapDock {
             record.status.textContent = state.reason || "Источник недоступен";
             record.body.style.width = `${this.config.size}px`;
             record.body.style.height = `${this.config.size}px`;
-            record.tabRow.style.display = tabsMode || (overlayMode && state.enabled) ? "" : "none";
+            record.tabRow.style.display = tabsMode
+                || (overlayMode && state.enabled && record.definition.coordinateSpace === "world-xz")
+                ? ""
+                : "none";
             record.tab.disabled = !usable || linkedTo != null;
             record.tab.classList.toggle("is-active", usable && isActive);
             record.tab.classList.toggle("is-enabled", state.enabled);
@@ -786,15 +968,69 @@ export class DebugMapDock {
                 record.canvas.style.mixBlendMode = overlayMode ? "screen" : "normal";
             }
         });
+        if (this._viewportControls) {
+            const hasVisibleWorldMap = DEBUG_MAP_DEFINITIONS.some((definition) => {
+                if (definition.coordinateSpace !== "world-xz") return false;
+                const record = this._panels.get(definition.id);
+                return record?.panel.style.display !== "none";
+            });
+            this._viewportControls.style.width = `${this.config.size}px`;
+            this._viewportControls.style.display = this.config.enabled && hasVisibleWorldMap ? "grid" : "none";
+        }
+        this._syncViewportControls();
     }
 
-    update(delta: number, worldField: WorldField, morphMesh: MorphMesh, grass: Grass | null, worldVisualLab: WorldVisualLab | null, heroWorld: Vector3 | null, heroMotion: Vector3 | null, camera: Camera, cloudField: CloudField | null, heroCameraAvailable = false) {
+    private _updateViewport(delta: number, worldField: WorldField, heroWorld: Vector3 | null, camera: Camera) {
+        const textureWorldSize = Math.max(1, worldField.heightTextureSize || worldField.chunkConfig.chunkSize);
+        this._viewportChunkSize = Math.max(0.0001, worldField.chunkConfig.chunkSize);
+        this._viewportWorldSize = resolveDebugMapWorldSize(
+            textureWorldSize,
+            this.config.world_zoom,
+            worldField.chunkConfig.chunkSize,
+        );
+        const mapCenter = worldField.getHeightTextureCenterField(this._mapCenterField);
+        camera.getWorldPosition(this._cameraWorld);
+        worldField.worldToFieldPosition(this._cameraWorld, this._cameraField);
+        if (this.config.follow_target === "world") {
+            this._viewportTargetField.copy(mapCenter);
+        } else if (this.config.follow_target === "camera" || !heroWorld) {
+            this._viewportTargetField.copy(this._cameraField);
+        } else {
+            worldField.worldToFieldPosition(heroWorld, this._viewportTargetField);
+        }
+        const center = advanceDebugMapCenter({
+            current: { x: this._viewportCenterField.x, z: this._viewportCenterField.y },
+            target: { x: this._viewportTargetField.x, z: this._viewportTargetField.y },
+            worldSize: this._viewportWorldSize,
+            delta,
+            initialized: this._viewportInitialized,
+        });
+        this._viewportCenterField.set(center.x, center.z);
+        this._viewportInitialized = true;
+        this._syncViewportControls();
+    }
+
+    private _syncViewportControls() {
+        if (this._zoomInput) this._zoomInput.value = String(this.config.world_zoom);
+        if (this._followSelect) this._followSelect.value = this.config.follow_target;
+        if (!this._viewportLabel) return;
+        const safeChunkSize = this._viewportChunkSize;
+        const chunks = this._viewportWorldSize / safeChunkSize;
+        this._viewportLabel.textContent = `${chunks.toFixed(chunks < 10 ? 1 : 0)} ch · ${this._viewportWorldSize.toFixed(1)} wu`;
+        this._viewportLabel.title = `World span: ${this._viewportWorldSize.toFixed(2)} units / ${chunks.toFixed(2)} chunks`;
+    }
+
+    update(delta: number, worldField: WorldField, morphMesh: MorphMesh, grass: Grass | null, worldVisualLab: WorldVisualLab | null, heroWorld: Vector3 | null, heroMotion: Vector3 | null, camera: Camera, cloudField: CloudField | null, heroCameraEnabled = false, heroCameraAvailable = false) {
+        if (!this.config.enabled) return;
+        this._updateViewport(delta, worldField, heroWorld, camera);
         this._drawCooldown -= Math.max(0, delta);
-        if (!this.config.enabled || this._drawCooldown > 0) return;
-        this._drawCooldown = 1 / this.config.update_hz;
-        if (this._updateMapStates(worldField, morphMesh, grass, worldVisualLab, cloudField, heroCameraAvailable)) {
-            this._syncLayout();
-            this._emit();
+        const redraw = this._drawCooldown <= 0;
+        if (redraw) {
+            this._drawCooldown = 1 / this.config.update_hz;
+            if (this._updateMapStates(worldField, morphMesh, grass, worldVisualLab, cloudField, heroCameraEnabled, heroCameraAvailable)) {
+                this._syncLayout();
+                this._emit();
+            }
         }
         const visibleRecords = DEBUG_MAP_DEFINITIONS
             .map(definition => this._panels.get(definition.id))
@@ -810,18 +1046,36 @@ export class DebugMapDock {
             return record?.panel.style.display !== "none" && state?.enabled === true && state.available === true;
         });
         if (visibleRecords.length === 0) return;
-        visibleCpuMaps.forEach(definition => {
-            this._drawCpuMap(definition, worldField, morphMesh, grass, worldVisualLab, heroWorld, heroMotion, camera, cloudField);
-        });
+        if (redraw) {
+            visibleCpuMaps.forEach(definition => {
+                this._drawCpuMap(definition, worldField, morphMesh, grass, worldVisualLab);
+            });
+        }
+        visibleCpuMaps.forEach(definition => this._presentCpuMap(definition));
         this._panels.forEach(record => this._clearDecoration(record));
         const decorationRecords = this.config.mode === "stack"
             ? visibleRecords
             : [visibleRecords.find(record => record.definition.id === this.config.active) ?? visibleRecords[visibleRecords.length - 1]];
-        decorationRecords.forEach(record => this._drawPanelDecoration(record, morphMesh, cloudField));
+        decorationRecords.forEach(record => this._drawPanelDecoration(
+            record,
+            worldField,
+            morphMesh,
+            cloudField,
+            heroWorld,
+            heroMotion,
+            camera,
+        ));
     }
 
     getCloudMapRect(renderCanvas: HTMLCanvasElement): DebugMapRect | null {
-        return this._getGpuPanelRect(this._panels.get("cloud"), renderCanvas, true) as DebugMapRect | null;
+        const rect = this._getGpuPanelRect(this._panels.get("cloud"), renderCanvas, true);
+        if (!rect) return null;
+        return {
+            ...rect,
+            centerFieldX: this._viewportCenterField.x,
+            centerFieldZ: this._viewportCenterField.y,
+            worldSize: this._viewportWorldSize,
+        };
     }
 
     getHeroCameraRect(renderCanvas: HTMLCanvasElement) {
@@ -845,16 +1099,16 @@ export class DebugMapDock {
         };
     }
 
-    private _drawCpuMap(definition: DebugMapDefinition, worldField: WorldField, morphMesh: MorphMesh, grass: Grass | null, worldVisualLab: WorldVisualLab | null, heroWorld: Vector3 | null, heroMotion: Vector3 | null, camera: Camera, cloudField: CloudField | null) {
+    private _drawCpuMap(definition: DebugMapDefinition, worldField: WorldField, morphMesh: MorphMesh, grass: Grass | null, worldVisualLab: WorldVisualLab | null) {
         const record = this._panels.get(definition.id);
-        const canvas = record?.canvas;
-        const ctx = record?.ctx;
+        const canvas = record?.cacheCanvas;
+        const ctx = record?.cacheCtx;
         if (!canvas || !ctx) return;
-        const size = this.config.size;
+        const size = Math.max(1, Math.ceil(this.config.size * DEBUG_MAP_CACHE_OVERSCAN));
         if (canvas.width !== size || canvas.height !== size) {
             canvas.width = size;
             canvas.height = size;
-            record.pixels = null;
+            record.cachePixels = null;
         }
         const texture = worldField.heightTexture;
         const image = texture instanceof DataTexture ? texture.image : null;
@@ -864,24 +1118,15 @@ export class DebugMapDock {
         const mapCenter = worldField.getHeightTextureCenterField(this._mapCenterField);
         const textureCenterX = mapCenter.x;
         const textureCenterZ = mapCenter.y;
-        const cloudAligned = this.config.mode === "overlay"
-            && this.config.active === "cloud"
-            && (cloudField?.getStateMapWorldSize() ?? 0) > 0;
-        if (cloudAligned) {
-            camera.getWorldPosition(this._cameraWorld);
-            worldField.worldToFieldPosition(this._cameraWorld, this._cameraField);
-        }
         const grassPulseSnapshot = definition.id === "grass-pulse"
             ? grass?.getPulseSpreadDebugSnapshot() ?? null
             : null;
-        const centerX = grassPulseSnapshot?.centerFieldX
-            ?? (cloudAligned ? this._cameraField.x : textureCenterX);
-        const centerZ = grassPulseSnapshot?.centerFieldZ
-            ?? (cloudAligned ? this._cameraField.y : textureCenterZ);
-        const worldSize = grassPulseSnapshot?.worldSize
-            ?? (cloudAligned
-                ? Math.max(1, cloudField?.getStateMapWorldSize() ?? 0)
-                : textureWorldSize);
+        const grassContactSnapshot = definition.id === "grass-contact"
+            ? grass?.getPulseContactDebugSnapshot() ?? null
+            : null;
+        const centerX = this._viewportCenterField.x;
+        const centerZ = this._viewportCenterField.y;
+        const worldSize = this._viewportWorldSize * DEBUG_MAP_CACHE_OVERSCAN;
         const treeConfig = worldVisualLab?.config.trees;
         const grassLodSnapshot = definition.id === "grass-lod"
             ? grass?.getLodTransitionMapSnapshot() ?? null
@@ -905,10 +1150,11 @@ export class DebugMapDock {
             || definition.id === "ground"
             || definition.id === "grass"
             || definition.id === "grass-lod"
+            || definition.id === "grass-contact"
             || definition.id === "grass-pulse"
             || definition.id === "tree-density";
         if (pixelMap) {
-            const pixels = record.pixels ??= ctx.createImageData(size, size);
+            const pixels = record.cachePixels ??= ctx.createImageData(size, size);
             for (let y = 0; y < size; y++) {
                 for (let x = 0; x < size; x++) {
                     const fieldX = centerX - worldSize * 0.5 + (x + 0.5) / size * worldSize;
@@ -995,24 +1241,79 @@ export class DebugMapDock {
                             b = color[2] * brightness;
                             a = 44 + streamK * 211;
                         }
+                    } else if (definition.id === "grass-contact" && grass && grassContactSnapshot) {
+                        const packed = grass.samplePulseContactDebugAtField(fieldX, fieldZ);
+                        const trail = (packed & 1) !== 0;
+                        const fresh = (packed & 2) !== 0;
+                        const pressure = ((packed >>> 8) & 255) / 255;
+                        const output = ((packed >>> 16) & 255) / 255;
+                        const applied = ((packed >>> 24) & 255) / 255;
+                        const channels = grass.getPulseContactDebugChannels();
+                        let visible = false;
+                        if (channels.trail && trail) {
+                            const color = GRASS_PULSE_CONTACT_DEBUG_COLORS.trail;
+                            const strength = 0.22 + applied * 0.78;
+                            r = color[0] * strength;
+                            g = color[1] * strength;
+                            b = color[2] * strength;
+                            a = 36 + applied * 184;
+                            visible = true;
+                        }
+                        if (channels.pressure && pressure > 0.001) {
+                            const color = GRASS_PULSE_CONTACT_DEBUG_COLORS.pressure;
+                            const mix = pressure * 0.82;
+                            r += (color[0] - r) * mix;
+                            g += (color[1] - g) * mix;
+                            b += (color[2] - b) * mix;
+                            a = Math.max(a, 45 + pressure * 190);
+                            visible = true;
+                        }
+                        if (channels.output && output > 0.001) {
+                            const color = GRASS_PULSE_CONTACT_DEBUG_COLORS.output;
+                            r += (color[0] - r) * output;
+                            g += (color[1] - g) * output;
+                            b += (color[2] - b) * output;
+                            a = Math.max(a, 64 + output * 191);
+                            visible = true;
+                        }
+                        if (channels.fresh && fresh) {
+                            const color = GRASS_PULSE_CONTACT_DEBUG_COLORS.fresh;
+                            r = color[0];
+                            g = color[1];
+                            b = color[2];
+                            a = 255;
+                            visible = true;
+                        }
+                        if (!visible) a = 0;
                     } else if (definition.id === "grass-pulse" && grass) {
                         const packed = grass.samplePulseSpreadDebugAtField(fieldX, fieldZ);
                         const passable = (packed & 1) !== 0;
                         const seed = (packed & 2) !== 0;
                         const frontier = (packed & 4) !== 0;
+                        const reachable = (packed & 8) !== 0;
                         const active = ((packed >>> 8) & 255) / 255;
-                        const color = !passable
-                            ? GRASS_PULSE_SPREAD_DEBUG_COLORS.gap
-                            : seed
-                                ? GRASS_PULSE_SPREAD_DEBUG_COLORS.seed
-                                : frontier
-                                    ? GRASS_PULSE_SPREAD_DEBUG_COLORS.frontier
-                                    : GRASS_PULSE_SPREAD_DEBUG_COLORS.passable;
+                        const channels = grass.getPulseSpreadDebugChannels();
+                        let color: readonly [number, number, number] = GRASS_PULSE_SPREAD_DEBUG_COLORS.gap;
+                        let visible = channels.passable;
+                        if (passable && channels.passable) color = GRASS_PULSE_SPREAD_DEBUG_COLORS.passable;
+                        if (reachable && channels.reachable) {
+                            color = GRASS_PULSE_SPREAD_DEBUG_COLORS.reachable;
+                            visible = true;
+                        }
+                        if (frontier && channels.frontier) {
+                            color = GRASS_PULSE_SPREAD_DEBUG_COLORS.frontier;
+                            visible = true;
+                        }
+                        if (seed && channels.seed) {
+                            color = GRASS_PULSE_SPREAD_DEBUG_COLORS.seed;
+                            visible = true;
+                        }
+                        const activeMix = channels.active ? active : 0;
                         const activeColor = GRASS_PULSE_SPREAD_DEBUG_COLORS.active;
-                        r = color[0] + (activeColor[0] - color[0]) * active;
-                        g = color[1] + (activeColor[1] - color[1]) * active;
-                        b = color[2] + (activeColor[2] - color[2]) * active;
-                        a = 255;
+                        r = color[0] + (activeColor[0] - color[0]) * activeMix;
+                        g = color[1] + (activeColor[1] - color[1]) * activeMix;
+                        b = color[2] + (activeColor[2] - color[2]) * activeMix;
+                        a = visible || activeMix > 0.001 ? 255 : 0;
                     } else if (definition.id === "tree-density" && worldVisualLab) {
                         const density = worldVisualLab.sampleTreeDensityAtField(fieldX, fieldZ);
                         const empty = WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_COLORS.empty.rgb;
@@ -1051,7 +1352,7 @@ export class DebugMapDock {
             });
         }
 
-        if (definition.id === "grass-pulse" && grassPulseSnapshot?.hasSeed) {
+        if (definition.id === "grass-pulse" && grassPulseSnapshot?.hasSeed && grass?.getPulseSpreadDebugChannels().seed !== false) {
             const source = toMap(grassPulseSnapshot.seedFieldX, grassPulseSnapshot.seedFieldZ);
             const radiusPx = grassPulseSnapshot.radius / Math.max(0.0001, worldSize) * size;
             const color = GRASS_PULSE_SPREAD_DEBUG_COLORS.active;
@@ -1071,20 +1372,36 @@ export class DebugMapDock {
         }
 
         if (definition.id === "world") {
-            const chunks = Math.max(1, Math.round(worldSize / worldField.chunkConfig.chunkSize));
+            const chunkSize = Math.max(0.0001, worldField.chunkConfig.chunkSize);
+            const left = centerX - worldSize * 0.5;
+            const right = centerX + worldSize * 0.5;
+            const bottom = centerZ - worldSize * 0.5;
+            const top = centerZ + worldSize * 0.5;
             ctx.strokeStyle = "rgba(220,235,255,.20)";
             ctx.lineWidth = 1;
-            for (let i = 0; i <= chunks; i++) {
-                const p = i / chunks * size;
+            for (let x = Math.floor(left / chunkSize) * chunkSize; x <= right; x += chunkSize) {
+                const p = (x - left) / worldSize * size;
                 ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, size); ctx.stroke();
+            }
+            for (let z = Math.floor(bottom / chunkSize) * chunkSize; z <= top; z += chunkSize) {
+                const p = (top - z) / worldSize * size;
                 ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(size, p); ctx.stroke();
             }
 
+            const lodCenter = toMap(
+                worldField.chunkDebug.centerFieldX,
+                worldField.chunkDebug.centerFieldZ,
+            );
             const drawLod = (windowMode: number, color: string, inset = 0) => {
-                const width = windowModeToSize(windowMode) * worldField.chunkConfig.chunkSize / worldSize * size;
+                const width = windowModeToSize(windowMode) * chunkSize / worldSize * size;
                 ctx.strokeStyle = color;
                 ctx.lineWidth = 1.5;
-                ctx.strokeRect((size - width) * 0.5 + inset, (size - width) * 0.5 + inset, width - inset * 2, width - inset * 2);
+                ctx.strokeRect(
+                    lodCenter.x - width * 0.5 + inset,
+                    lodCenter.y - width * 0.5 + inset,
+                    width - inset * 2,
+                    width - inset * 2,
+                );
             };
             if (morphMesh.config.lod.enabled) {
                 drawLod(morphMesh.config.lod.far_window, "rgba(255,92,92,.88)");
@@ -1167,31 +1484,42 @@ export class DebugMapDock {
             }
         }
 
-        if (definition.id === "world") {
-            const drawArrow = (x: number, y: number, dx: number, dy: number, color: string, label: string, length = 18) => {
-                const n = Math.hypot(dx, dy) || 1;
-                const ex = x + dx / n * length;
-                const ey = y + dy / n * length;
-                ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 2;
-                ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke();
-                ctx.beginPath(); ctx.arc(x, y, 3.2, 0, Math.PI * 2); ctx.fill();
-                ctx.font = "9px ui-monospace,monospace"; ctx.fillText(label, x + 5, y - 5);
-            };
+        record.cacheViewport = { centerFieldX: centerX, centerFieldZ: centerZ, worldSize };
+    }
 
-            camera.getWorldPosition(this._cameraWorld);
-            worldField.worldToFieldPosition(this._cameraWorld, this._cameraField);
-            camera.getWorldDirection(this._cameraForward);
-            const cameraPoint = toMap(this._cameraField.x, this._cameraField.y);
-            drawArrow(cameraPoint.x, cameraPoint.y, this._cameraForward.x, -this._cameraForward.z, "#ffffff", "Cam", 22);
-
-            if (heroWorld) {
-                worldField.worldToFieldPosition(heroWorld, this._heroField);
-                const heroPoint = toMap(this._heroField.x, this._heroField.y);
-                const motion = heroMotion ?? this._cameraForward;
-                drawArrow(heroPoint.x, heroPoint.y, motion.x, -motion.z, "#2ee8ff", "Hero", 20);
-            }
-
+    private _presentCpuMap(definition: DebugMapDefinition) {
+        const record = this._panels.get(definition.id);
+        const canvas = record?.canvas;
+        const ctx = record?.ctx;
+        const cache = record?.cacheCanvas;
+        const cacheViewport = record?.cacheViewport;
+        if (!record || !canvas || !ctx || !cache || !cacheViewport) return;
+        const size = this.config.size;
+        if (canvas.width !== size || canvas.height !== size) {
+            canvas.width = size;
+            canvas.height = size;
         }
+        const viewport = {
+            centerFieldX: this._viewportCenterField.x,
+            centerFieldZ: this._viewportCenterField.y,
+            worldSize: this._viewportWorldSize,
+        };
+        if (!isDebugMapViewportInsideCache(cacheViewport, viewport)) {
+            this._drawCooldown = 0;
+        }
+        const crop = resolveDebugMapViewportCrop(cacheViewport, viewport, cache.width);
+        ctx.clearRect(0, 0, size, size);
+        ctx.drawImage(
+            cache,
+            crop.sx,
+            crop.sy,
+            crop.sourceSize,
+            crop.sourceSize,
+            0,
+            0,
+            size,
+            size,
+        );
     }
 
     private _clearDecoration(record: DebugMapPanelRecord) {
@@ -1207,13 +1535,18 @@ export class DebugMapDock {
 
     private _drawPanelDecoration(
         record: DebugMapPanelRecord,
+        worldField: WorldField,
         morphMesh: MorphMesh,
         cloudField: CloudField | null,
+        heroWorld: Vector3 | null,
+        heroMotion: Vector3 | null,
+        camera: Camera,
     ) {
         const ctx = record.decorationCtx;
         if (!ctx) return;
         const size = this.config.size;
         this._clearDecoration(record);
+        if (record.definition.coordinateSpace !== "world-xz") return;
         ctx.save();
         ctx.font = "bold 9px ui-monospace,monospace";
         ctx.textAlign = "center";
@@ -1224,6 +1557,41 @@ export class DebugMapDock {
         ctx.fillStyle = "rgba(230,242,255,.58)";
         ctx.fillText("W", 9, size * 0.5);
         ctx.fillText("E", size - 9, size * 0.5);
+
+        const toMap = (fieldX: number, fieldZ: number) => ({
+            x: (fieldX - (this._viewportCenterField.x - this._viewportWorldSize * 0.5)) / this._viewportWorldSize * size,
+            y: (this._viewportCenterField.y + this._viewportWorldSize * 0.5 - fieldZ) / this._viewportWorldSize * size,
+        });
+        const drawArrow = (x: number, y: number, dx: number, dy: number, color: string, label: string, length: number) => {
+            if (x < -length || x > size + length || y < -length || y > size + length) return;
+            const magnitude = Math.hypot(dx, dy) || 1;
+            const endX = x + dx / magnitude * length;
+            const endY = y + dy / magnitude * length;
+            ctx.strokeStyle = color;
+            ctx.fillStyle = color;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(endX, endY);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.font = "9px ui-monospace,monospace";
+            ctx.textAlign = "left";
+            ctx.fillText(label, x + 5, y - 5);
+        };
+        camera.getWorldPosition(this._cameraWorld);
+        worldField.worldToFieldPosition(this._cameraWorld, this._cameraField);
+        camera.getWorldDirection(this._cameraForward);
+        const cameraPoint = toMap(this._cameraField.x, this._cameraField.y);
+        drawArrow(cameraPoint.x, cameraPoint.y, this._cameraForward.x, -this._cameraForward.z, "#ffffff", "Cam", 22);
+        if (heroWorld) {
+            worldField.worldToFieldPosition(heroWorld, this._heroField);
+            const heroPoint = toMap(this._heroField.x, this._heroField.y);
+            const motion = heroMotion && heroMotion.lengthSq() > 0.000001 ? heroMotion : this._cameraForward;
+            drawArrow(heroPoint.x, heroPoint.y, motion.x, -motion.z, "#2ee8ff", "Hero", 20);
+        }
 
         const sunRuntime = cloudField?.getSunRuntime(this._sunDirection);
         // CloudField — единственный runtime-owner направления солнца. Старый
@@ -1262,7 +1630,12 @@ export class DebugMapDock {
         this._root?.remove();
         this._root = null;
         this._tabs = null;
+        this._content = null;
         this._stack = null;
+        this._viewportControls = null;
+        this._zoomInput = null;
+        this._followSelect = null;
+        this._viewportLabel = null;
         this._panels.clear();
         this._folder = null;
         this._worldOverlayProviders.clear();

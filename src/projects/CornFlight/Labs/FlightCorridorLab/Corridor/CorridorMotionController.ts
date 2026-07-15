@@ -33,6 +33,21 @@ export type CorridorMotionWorldRebaseOptions = CorridorMotionRebaseOptions & {
     clampLocalOffset?: boolean;
 };
 
+/**
+ * Минимальная структурная граница world-flow. `WorldFlowMotionState` совместим
+ * с ней напрямую, но domain-solver не зависит от конкретного runtime-owner.
+ */
+export type CorridorMotionWorldBoundary = {
+    readonly position: THREE.Vector3;
+    readonly velocity: THREE.Vector3;
+    readonly speed?: number;
+};
+
+export type CorridorMotionWorldAdoptionOptions = CorridorMotionRebaseOptions & {
+    /** Ограничить восстановленные u/v текущим сечением нового sampler. */
+    clampLocalOffset?: boolean;
+};
+
 export class CorridorMotionController {
     readonly state = new CorridorRuntimeState();
 
@@ -75,6 +90,16 @@ export class CorridorMotionController {
             ? wrapDistance(distance, sampler.length)
             : THREE.MathUtils.clamp(distance, 0, sampler.length);
         sampler.sample(this.state.distance, this.state.sample);
+        this._updateWorldPose(0, sampler);
+        return this;
+    }
+
+    setSpeed(speed: number, sampler: CorridorSampler) {
+        this.state.speed = THREE.MathUtils.clamp(
+            finiteOr(speed, this.state.speed),
+            this._settings.minSpeed,
+            this._settings.maxSpeed,
+        );
         this._updateWorldPose(0, sampler);
         return this;
     }
@@ -205,6 +230,67 @@ export class CorridorMotionController {
             macroSteerV: finiteOr(options.macroSteerV, current.macroSteerV),
             macroHoldTime: finiteOr(options.macroHoldTime, current.macroHoldTime),
         });
+    }
+
+    /**
+     * Принимает внешний world-flow boundary и переносит его в frame sampler.
+     * Первый опубликованный кадр сохраняет входные world position/velocity
+     * буквально; route обязан начинаться из этой позиции, чтобы следующий
+     * solver-step продолжил движение без продольной коррекции.
+     */
+    adoptWorldFlowState(
+        sampler: CorridorSampler,
+        boundary: CorridorMotionWorldBoundary,
+        options: CorridorMotionWorldAdoptionOptions = {},
+    ) {
+        const distance = finiteOr(options.distance, 0);
+        const macroSteerU = finiteOr(options.macroSteerU, this.state.macroSteerU);
+        const macroSteerV = finiteOr(options.macroSteerV, this.state.macroSteerV);
+        const macroHoldTime = finiteOr(options.macroHoldTime, this.state.macroHoldTime);
+        this._rebasePosition.copy(boundary.position);
+        this._rebaseVelocity.copy(boundary.velocity);
+        sampler.sample(distance, this._rebaseSample);
+
+        this._rebaseOffset.copy(this._rebasePosition).sub(this._rebaseSample.position);
+        let u = finiteOr(options.u, this._rebaseOffset.dot(this._rebaseSample.right));
+        let v = finiteOr(options.v, this._rebaseOffset.dot(this._rebaseSample.up));
+        if (options.clampLocalOffset === true) {
+            u = THREE.MathUtils.clamp(u, -this._rebaseSample.radiusU, this._rebaseSample.radiusU);
+            v = THREE.MathUtils.clamp(v, -this._rebaseSample.radiusV, this._rebaseSample.radiusV);
+        }
+
+        const projectedSpeed = this._rebaseVelocity.dot(this._rebaseSample.tangent);
+        const fallbackSpeed = finiteOr(boundary.speed, this._rebaseVelocity.length());
+        const speed = finiteOr(options.speed, projectedSpeed > 0.000001
+            ? projectedSpeed
+            : fallbackSpeed);
+        const uVelocity = finiteOr(
+            options.uVelocity,
+            this._rebaseVelocity.dot(this._rebaseSample.right),
+        );
+        const vVelocity = finiteOr(
+            options.vVelocity,
+            this._rebaseVelocity.dot(this._rebaseSample.up),
+        );
+
+        this.rebase(sampler, speed, uVelocity, vVelocity, {
+            distance,
+            speed,
+            u,
+            v,
+            uVelocity,
+            vVelocity,
+            macroSteerU,
+            macroSteerV,
+            macroHoldTime,
+        });
+
+        // Boundary-кадр остаётся фактическим state предыдущего domain. Это не
+        // даёт clamp/profile нового solver-а вставить скрытый teleport/impulse.
+        this.state.position.copy(this._rebasePosition);
+        this.state.velocity.copy(this._rebaseVelocity);
+        this._previousPosition.copy(this.state.position);
+        return this;
     }
 
     applyCaptureAssist(delta: number, response: number, strength: number, sampler: CorridorSampler) {

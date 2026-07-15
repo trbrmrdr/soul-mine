@@ -707,7 +707,7 @@ export class MorphMesh extends THREE.Group {
     releaseSurfaceResources() {
         this._disposeSurfaceMeshes();
         this._lodDebug?.hide();
-        this.worldField.disposeSurfaceTexture();
+        this.worldField.setSurfaceTextureDemand("morph_mesh", false);
         this._lastChunkSize = -1;
         this._lastChunkWindowMode = null;
         this._lastSurfaceWindowMode = null;
@@ -1482,11 +1482,12 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         this._syncWorldFieldState(time);
         if (!this.config.enable) {
             this._setMeshesVisible(false);
-            this.worldField.disposeSurfaceTexture();
+            this.worldField.setSurfaceTextureDemand("morph_mesh", false);
             return;
         }
 
         this._ensureSurfaceLayout();
+        this.worldField.setSurfaceTextureDemand("morph_mesh", true);
         this.worldField.updateSurfaceTexture();
         if (this._surfaceMaterials.length > 0) {
             // Uniform-объекты общие для всех секторов — бинд один, а не ch_size² раз.
@@ -1520,11 +1521,12 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             : time;
         this._syncWorldFieldState(time);
         if (!this.config.enable) {
-            this.worldField.disposeSurfaceTexture();
+            this.worldField.setSurfaceTextureDemand("morph_mesh", false);
             return;
         }
 
         this._ensureSurfaceLayout();
+        this.worldField.setSurfaceTextureDemand("morph_mesh", true);
         this.worldField.updateSurfaceTexture();
     }
 
@@ -1785,7 +1787,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         if (!this.config.enable) {
             this._setMeshesVisible(false);
             this._syncLodDebug();
-            this.worldField.disposeSurfaceTexture();
+            this.worldField.setSurfaceTextureDemand("morph_mesh", false);
             this._environmentScatter.update(
                 elapsed,
                 this.worldField,
@@ -1798,6 +1800,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         }
 
         this._ensureSurfaceLayout();
+        this.worldField.setSurfaceTextureDemand("morph_mesh", true);
         if (this._surfaceMaterials.length > 0) {
             this._applyShaderConfigToMaterials();
             this._setMeshesVisible(true);

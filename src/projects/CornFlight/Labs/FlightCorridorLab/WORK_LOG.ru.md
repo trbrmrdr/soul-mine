@@ -1,4 +1,4 @@
-# CornFlight Corridor Lab — рабочий контекст v0.4
+# CornFlight Corridor Lab — рабочий контекст v0.5
 
 Канонические правила gameplay, маршрута и камеры находятся в
 `FLIGHT_CORRIDOR_GAME_RULES.ru.md`. Этот файл хранит текущий прогресс, причины
@@ -174,7 +174,51 @@
   через один owner, Transfer Scenario показывает обе планеты, camera
   distance/height применяются без перезапуска; console warnings/errors нет.
 
-## Ручная проверка пользователем после v0.4
+## Реализовано в v0.5 — общий World Flow
+
+### Переиспользуемое ядро без графики
+
+- Добавлен `src/base/world-flow`: стабильный `WorldFlowMotionState`, граф regions,
+  edges и anchors, quintic Hermite `C2` evaluator и фазовый Timeline.
+- Ядро не знает о CornFlight, renderer, input, Tweakpane и конкретных mesh. Его
+  можно подключить к другому визуальному проекту через project adapter.
+- Surface, transfer tunnel и open space публикуют один state с position,
+  velocity, acceleration, frame, orientation, angular velocity и local state.
+
+### Непрерывные границы движения
+
+- `CorridorMotionController` и `PlanetSurfaceNavigator` получили явные методы
+  adoption. На границе переносится фактическая world position/velocity, а не
+  приблизительная стартовая точка и не только scalar speed.
+- Capture синхронизирует скорость через controller API; route → surface сначала
+  публикует точный boundary snapshot, затем принимает его surface solver.
+- `Airplane` разделяет presentation и world transform: propeller/pilot обновляются
+  без второго writer позиции или quaternion самолёта.
+
+### Одна камера и один evaluator
+
+- Mode transition и возврат из Development Camera используют один quintic
+  Hermite `C2` residual относительно живой baseline новой камеры.
+- В первом кадре сохраняются фактические pose/velocity/acceleration; в последнем
+  переход присоединяется к уже движущемуся Camera Director без скрытой остановки
+  и последнего snap.
+- Удалены неиспользуемые `CorridorChaseCameraRig` и
+  `CorridorVisibilityCameraPlanner`; gameplay camera имеет одного владельца.
+
+### Автоматическая и браузерная проверка v0.5
+
+- `WorldFlowCore.test.js`: 6/6.
+- `WorldFlowTrajectory.test.js`: 6/6.
+- `FlightCorridorMath.test.js`: 13/13, включая exact `C2` camera boundaries,
+  moving-baseline handoff и adoption состояния между domain-solvers.
+- Production webpack target `corn-flight-corridor-lab`: сборка проходит.
+- На уже запущенном `http://localhost:3337/labs/corn-flight-corridor/` проверены
+  Planet → Tunnel → Planet и Open Space, наличие героя/планеты/астероидного поля,
+  live camera input и возврат тестового distance к исходному `430`.
+- Runtime ошибок нет; остаётся известное webpack-предупреждение динамического
+  MediaPipe import и предупреждение размера production bundle.
+
+## Ручная проверка пользователем после v0.5
 
 1. Открыть `http://localhost:3337/labs/corn-flight-corridor/` и убедиться, что
    стартует `PLANET`, самолёт виден, debug-сетки выключены.

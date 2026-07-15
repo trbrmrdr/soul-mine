@@ -1,4 +1,4 @@
-export const WORLD_WIND_SCHEMA_VERSION = 7 as const;
+export const WORLD_WIND_SCHEMA_VERSION = 8 as const;
 
 export const WORLD_WIND_CONSUMER_IDS = [
     "cloud",
@@ -8,6 +8,8 @@ export const WORLD_WIND_CONSUMER_IDS = [
     "trees",
     "particles",
 ] as const;
+
+export const WORLD_WIND_REGION_IDS = ["ground", "mid", "sky"] as const;
 
 export type WorldWindConsumerId = typeof WORLD_WIND_CONSUMER_IDS[number];
 export type WorldWindConsumerMode = "off" | "local" | "world" | "blend";
@@ -20,9 +22,44 @@ export type WorldWindParticleRenderStyle = "classic" | "lit_orbs";
 export type WorldWindParticleAnchor = "hero" | "camera";
 export type WorldWindParticleSizeSpace = "screen" | "world";
 export type WorldWindHeightReference = "world_field" | "anchor_legacy";
+export type WorldWindLayoutMode = "legacy_slab" | "world_regions_v1";
+export type WorldWindRegionId = typeof WORLD_WIND_REGION_IDS[number];
+export type WorldWindRegionCoverage = "bounded" | "world_stratum";
+export type WorldWindRegionDebugColorBy = "region" | "domain" | "residency";
 export type WorldWindDebugSource = "base" | "volume" | "resolved" | "difference";
 export type WorldWindDebugSlice = "ground" | "hero" | "cloud" | "custom";
 export type WorldWindSceneDepthMode = "scene" | "xray";
+
+export type WorldWindRegionConfig = {
+    enabled: boolean;
+    coverage: WorldWindRegionCoverage;
+    center_cell_x: number;
+    center_cell_z: number;
+    size_cells_x: number;
+    size_cells_z: number;
+    base_cell_y: number;
+    height_cells: number;
+    edge_fade_cells: number;
+    priority: number;
+};
+
+export type WorldWindRegionGridConfig = {
+    regions: Record<WorldWindRegionId, WorldWindRegionConfig>;
+    residency: {
+        near_window: number;
+        mid_window: number;
+        far_window: number;
+        preload_window: number;
+    };
+    debug: {
+        selected_region: WorldWindRegionId;
+        show_all_regions: boolean;
+        show_planned: boolean;
+        show_residency: boolean;
+        show_origin: boolean;
+        color_by: WorldWindRegionDebugColorBy;
+    };
+};
 
 export type WorldWindConsumerConfig = {
     mode: WorldWindConsumerMode;
@@ -106,6 +143,8 @@ export type WorldWindConfig = {
     consumers: Record<WorldWindConsumerId, WorldWindConsumerConfig>;
     visualization: {
         enabled: boolean;
+        /** Legacy single slab or the fixed-cell Ground/Mid/Sky region registry. */
+        layout_mode: WorldWindLayoutMode;
         /** Legacy display selector kept for save compatibility. New GUI owns vectors through Debug D. */
         mode: WorldWindVisualizationMode;
         /** Moving legacy tracers, static density probes, or probes plus sparse flow indicators. */
@@ -155,6 +194,7 @@ export type WorldWindConfig = {
         color_low: string;
         color_high: string;
     };
+    region_grid: WorldWindRegionGridConfig;
     debug: {
         /** Сценовые 3D-вектора. Это локальный D-флаг Scene Vectors. */
         enabled: boolean;
@@ -246,6 +286,34 @@ const heightReference = (
     value: unknown,
     fallback: WorldWindHeightReference,
 ): WorldWindHeightReference => value === "world_field" || value === "anchor_legacy"
+    ? value
+    : fallback;
+
+const layoutMode = (
+    value: unknown,
+    fallback: WorldWindLayoutMode,
+): WorldWindLayoutMode => value === "legacy_slab" || value === "world_regions_v1"
+    ? value
+    : fallback;
+
+const regionId = (
+    value: unknown,
+    fallback: WorldWindRegionId,
+): WorldWindRegionId => value === "ground" || value === "mid" || value === "sky"
+    ? value
+    : fallback;
+
+const regionCoverage = (
+    value: unknown,
+    fallback: WorldWindRegionCoverage,
+): WorldWindRegionCoverage => value === "bounded" || value === "world_stratum"
+    ? value
+    : fallback;
+
+const regionDebugColorBy = (
+    value: unknown,
+    fallback: WorldWindRegionDebugColorBy,
+): WorldWindRegionDebugColorBy => value === "region" || value === "domain" || value === "residency"
     ? value
     : fallback;
 
@@ -357,6 +425,23 @@ function createVerticalProfileDefaults(
     };
 }
 
+function createRegionDefaults(
+    values: Partial<WorldWindRegionConfig> = {},
+): WorldWindRegionConfig {
+    return {
+        enabled: values.enabled ?? true,
+        coverage: values.coverage ?? "world_stratum",
+        center_cell_x: values.center_cell_x ?? 0,
+        center_cell_z: values.center_cell_z ?? 0,
+        size_cells_x: values.size_cells_x ?? 9,
+        size_cells_z: values.size_cells_z ?? 9,
+        base_cell_y: values.base_cell_y ?? 0,
+        height_cells: values.height_cells ?? 2,
+        edge_fade_cells: values.edge_fade_cells ?? 1,
+        priority: values.priority ?? 0,
+    };
+}
+
 function createRawDefaults(): WorldWindConfig {
     return {
         schema_version: WORLD_WIND_SCHEMA_VERSION,
@@ -435,6 +520,7 @@ function createRawDefaults(): WorldWindConfig {
         },
         visualization: {
             enabled: true,
+            layout_mode: "world_regions_v1",
             mode: "particles",
             presentation: "tracers",
             render_style: "classic",
@@ -473,6 +559,34 @@ function createRawDefaults(): WorldWindConfig {
             orb_emission: 0.65,
             color_low: "#63c9ff",
             color_high: "#fff0a6",
+        },
+        region_grid: {
+            regions: {
+                ground: createRegionDefaults(),
+                mid: createRegionDefaults({
+                    base_cell_y: 2,
+                    priority: 1,
+                }),
+                sky: createRegionDefaults({
+                    base_cell_y: 4,
+                    height_cells: 3,
+                    priority: 2,
+                }),
+            },
+            residency: {
+                near_window: 3,
+                mid_window: 5,
+                far_window: 7,
+                preload_window: 9,
+            },
+            debug: {
+                selected_region: "ground",
+                show_all_regions: true,
+                show_planned: true,
+                show_residency: true,
+                show_origin: true,
+                color_by: "region",
+            },
         },
         debug: {
             enabled: false,
@@ -583,6 +697,37 @@ function normalizeVerticalProfile(
     };
 }
 
+function normalizeRegion(
+    value: unknown,
+    fallback: WorldWindRegionConfig,
+): WorldWindRegionConfig {
+    const source = asRecord(value);
+    const coverage = regionCoverage(source.coverage, fallback.coverage);
+    const sizeCellsX = normalizeOddInt(source.size_cells_x, fallback.size_cells_x, 1, 255);
+    const sizeCellsZ = normalizeOddInt(source.size_cells_z, fallback.size_cells_z, 1, 255);
+    const heightCells = clampInt(source.height_cells, fallback.height_cells, 1, 4096);
+    const boundedSmallestExtent = Math.min(sizeCellsX, sizeCellsZ, heightCells);
+    const smallestExtent = coverage === "bounded" ? boundedSmallestExtent : heightCells;
+
+    return {
+        enabled: bool(source.enabled, fallback.enabled),
+        coverage,
+        center_cell_x: clampInt(source.center_cell_x, fallback.center_cell_x, -1000000, 1000000),
+        center_cell_z: clampInt(source.center_cell_z, fallback.center_cell_z, -1000000, 1000000),
+        size_cells_x: sizeCellsX,
+        size_cells_z: sizeCellsZ,
+        base_cell_y: clampInt(source.base_cell_y, fallback.base_cell_y, -4096, 4096),
+        height_cells: heightCells,
+        edge_fade_cells: clamp(
+            source.edge_fade_cells,
+            fallback.edge_fade_cells,
+            0,
+            smallestExtent * 0.5,
+        ),
+        priority: clampInt(source.priority, fallback.priority, -1024, 1024),
+    };
+}
+
 /**
  * Нормализует и новый config, и старый MorphMesh `environment.wind`.
  * Второй аргумент позволяет прочитать legacy-владелец только при отсутствии
@@ -601,9 +746,14 @@ export function normalizeWorldWindConfig(
     const verticalProfiles = asRecord(source.vertical_profiles);
     const consumers = asRecord(source.consumers);
     const visualization = asRecord(source.visualization);
+    const regionGrid = asRecord(source.region_grid);
+    const regionGridRegions = asRecord(regionGrid.regions);
+    const regionGridResidency = asRecord(regionGrid.residency);
+    const regionGridDebug = asRecord(regionGrid.debug);
     const debug = asRecord(source.debug);
     const sourceSchema = clampInt(source.schema_version, 0, 0, WORLD_WIND_SCHEMA_VERSION);
     const hasStoredVisualization = Object.keys(visualization).length > 0;
+    const hasStoredWorldWindConfig = Object.keys(source).length > 0;
     const hasStoredDebug = Object.keys(debug).length > 0;
     const storedVisualizationMode = visualizationMode(
         visualization.mode,
@@ -697,6 +847,49 @@ export function normalizeWorldWindConfig(
             500,
         ),
     );
+    const regionNearWindow = normalizeOddInt(
+        regionGridResidency.near_window,
+        defaults.region_grid.residency.near_window,
+        1,
+        31,
+    );
+    const regionMidWindow = Math.max(
+        regionNearWindow,
+        normalizeOddInt(
+            regionGridResidency.mid_window,
+            defaults.region_grid.residency.mid_window,
+            1,
+            31,
+        ),
+    );
+    const regionFarWindow = Math.max(
+        regionMidWindow,
+        normalizeOddInt(
+            regionGridResidency.far_window,
+            defaults.region_grid.residency.far_window,
+            1,
+            31,
+        ),
+    );
+    const regionPreloadWindow = Math.max(
+        regionFarWindow,
+        normalizeOddInt(
+            regionGridResidency.preload_window,
+            defaults.region_grid.residency.preload_window,
+            1,
+            31,
+        ),
+    );
+    const hasValidStoredLayoutMode = visualization.layout_mode === "legacy_slab"
+        || visualization.layout_mode === "world_regions_v1";
+    const normalizedLayoutMode = layoutMode(
+        visualization.layout_mode,
+        sourceSchema < WORLD_WIND_SCHEMA_VERSION
+            && hasStoredWorldWindConfig
+            && !hasValidStoredLayoutMode
+            ? "legacy_slab"
+            : defaults.visualization.layout_mode,
+    );
 
     return {
         schema_version: WORLD_WIND_SCHEMA_VERSION,
@@ -786,6 +979,7 @@ export function normalizeWorldWindConfig(
             enabled: sourceSchema < WORLD_WIND_SCHEMA_VERSION && storedVisualizationMode === "vectors"
                 ? false
                 : bool(visualization.enabled, defaults.visualization.enabled),
+            layout_mode: normalizedLayoutMode,
             mode: "particles",
             presentation: particlePresentation(
                 visualization.presentation,
@@ -929,6 +1123,54 @@ export function normalizeWorldWindConfig(
             color_low: color(visualization.color_low, defaults.visualization.color_low),
             color_high: color(visualization.color_high, defaults.visualization.color_high),
         },
+        region_grid: {
+            regions: {
+                ground: normalizeRegion(
+                    regionGridRegions.ground,
+                    defaults.region_grid.regions.ground,
+                ),
+                mid: normalizeRegion(
+                    regionGridRegions.mid,
+                    defaults.region_grid.regions.mid,
+                ),
+                sky: normalizeRegion(
+                    regionGridRegions.sky,
+                    defaults.region_grid.regions.sky,
+                ),
+            },
+            residency: {
+                near_window: regionNearWindow,
+                mid_window: regionMidWindow,
+                far_window: regionFarWindow,
+                preload_window: regionPreloadWindow,
+            },
+            debug: {
+                selected_region: regionId(
+                    regionGridDebug.selected_region,
+                    defaults.region_grid.debug.selected_region,
+                ),
+                show_all_regions: bool(
+                    regionGridDebug.show_all_regions,
+                    defaults.region_grid.debug.show_all_regions,
+                ),
+                show_planned: bool(
+                    regionGridDebug.show_planned,
+                    defaults.region_grid.debug.show_planned,
+                ),
+                show_residency: bool(
+                    regionGridDebug.show_residency,
+                    defaults.region_grid.debug.show_residency,
+                ),
+                show_origin: bool(
+                    regionGridDebug.show_origin,
+                    defaults.region_grid.debug.show_origin,
+                ),
+                color_by: regionDebugColorBy(
+                    regionGridDebug.color_by,
+                    defaults.region_grid.debug.color_by,
+                ),
+            },
+        },
         debug: {
             enabled: bool(debug.enabled, legacyVectorDisplay || defaults.debug.enabled),
             map_density_enabled: bool(debug.map_density_enabled, legacyMapEnabled),
@@ -1015,6 +1257,15 @@ export function applyWorldWindConfigInPlace(
     const cloudProfile = asRecord(verticalProfiles.cloud) as WorldWindVerticalProfileConfig;
     const consumers = asRecord(target.consumers) as WorldWindConfig["consumers"];
     const visualization = asRecord(target.visualization) as WorldWindConfig["visualization"];
+    const regionGrid = asRecord(target.region_grid) as WorldWindRegionGridConfig;
+    const regions = asRecord(regionGrid.regions) as WorldWindRegionGridConfig["regions"];
+    const groundRegion = asRecord(regions.ground) as WorldWindRegionConfig;
+    const midRegion = asRecord(regions.mid) as WorldWindRegionConfig;
+    const skyRegion = asRecord(regions.sky) as WorldWindRegionConfig;
+    const regionResidency = asRecord(
+        regionGrid.residency,
+    ) as WorldWindRegionGridConfig["residency"];
+    const regionDebug = asRecord(regionGrid.debug) as WorldWindRegionGridConfig["debug"];
     const debug = asRecord(target.debug) as WorldWindConfig["debug"];
     const consumerRefs = {} as Record<WorldWindConsumerId, WorldWindConsumerConfig>;
 
@@ -1034,6 +1285,13 @@ export function applyWorldWindConfigInPlace(
     Object.assign(verticalProfiles, next.vertical_profiles);
     Object.assign(consumers, next.consumers);
     Object.assign(visualization, next.visualization);
+    Object.assign(groundRegion, next.region_grid.regions.ground);
+    Object.assign(midRegion, next.region_grid.regions.mid);
+    Object.assign(skyRegion, next.region_grid.regions.sky);
+    Object.assign(regions, next.region_grid.regions);
+    Object.assign(regionResidency, next.region_grid.residency);
+    Object.assign(regionDebug, next.region_grid.debug);
+    Object.assign(regionGrid, next.region_grid);
     Object.assign(debug, next.debug);
 
     target.base = base;
@@ -1046,6 +1304,13 @@ export function applyWorldWindConfigInPlace(
     target.vertical_profiles.cloud = cloudProfile;
     target.consumers = consumers;
     target.visualization = visualization;
+    target.region_grid = regionGrid;
+    target.region_grid.regions = regions;
+    target.region_grid.regions.ground = groundRegion;
+    target.region_grid.regions.mid = midRegion;
+    target.region_grid.regions.sky = skyRegion;
+    target.region_grid.residency = regionResidency;
+    target.region_grid.debug = regionDebug;
     target.debug = debug;
     for (const id of WORLD_WIND_CONSUMER_IDS) target.consumers[id] = consumerRefs[id];
     return target;

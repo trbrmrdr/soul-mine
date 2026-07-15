@@ -1,295 +1,135 @@
 # Physics Field Tasks
 
-## Stage 0: правда capability, Arcade participation и осей управления
+Этот файл хранит только живой контракт, текущую приёмку и следующие решения.
+История уже выполненных итераций остаётся в `PHYSICS_FIELD_LOG.md`, а подробная
+модель — в `PHYSICS_FIELD_ARCHITECTURE.md`.
 
-- [x] Оставить один `ARCADE_FLOW` и ввести явную политику участия тела: `JUMP_ONLY/GLIDE -> BOUNDARY_ONLY`, `POWERED_FLIGHT -> CAPTURED_FLOW`.
-- [x] В `BOUNDARY_ONLY` сохранить field sample, boundary/contact/grounded и коррекцию проникновения, но немедленно обнулять `capture_w` и не применять Arcade `support / layer / follow / slope / flow_drag`.
-- [x] Оставить `GLIDE` только в Character Motion: self-speed ослабляет падение, но не включает Surface Arcade capture или удержание слоя.
-- [x] Запретить `Space/Ctrl` в `JUMP_ONLY/GLIDE` менять `ride_phi`; при выходе из powered-режима не оставлять capture/release-tail и powered-only vertical state.
-- [x] Зафиксировать единый horizontal frame: `W = forward`, `D = right = (-forward.z, 0, forward.x)` во всех capability и camera-control mode.
-- [x] В `FREE_ORBIT` при side-only input на ходу сохранять forward-компоненту, а при старте из покоя не добавлять искусственный forward.
+## Граница ответственности
 
-Ручная приёмка Stage 0:
+### Physics Field / мир
 
-- [ ] В `JUMP_ONLY` внутри активного Surface Arcade проверить: `capture_w/flow_w/support/layer/follow/slope/flow_drag = 0`, но контакт с непроходимой поверхностью и grounded работают.
-- [ ] В `GLIDE` повторить проверку и убедиться, что скорость меняет только `glide_w`/падение, а не Arcade capture.
-- [ ] Переключить `POWERED_FLIGHT -> GLIDE/JUMP_ONLY` в воздухе: захват исчезает сразу без `release_t`, горизонтальная скорость/inertia сохраняются.
-- [ ] Удерживать `Space/Ctrl` в `JUMP_ONLY/GLIDE`: `ride_phi` не должен сдвигаться.
-- [ ] Во всех capability проверить одинаковый знак `A/D` в `Level / 3D / Free`.
-- [ ] В `FREE_ORBIT` дать side-only input на ходу и из покоя: первый сохраняет forward, второй остаётся чистым side относительно heading.
+Поле владеет всей реакцией среды на тело:
 
-## Активный контракт: Hero air capability
+- `FieldSample`: `phi`, normal, gravity, flow, signed boundary и веса поля;
+- скоростью границы при `WORLD_SCROLL` и движении фазы мира;
+- решением `support / release / contact / grounded`;
+- односторонней непроницаемостью, переносом вдоль поверхности и field forces;
+- обычной и аварийной коррекцией проникновения;
+- будущей физикой surface / air / space через тот же контракт.
 
-- [x] Зафиксировать один канонический режим `air_capability` со значениями `JUMP_ONLY / GLIDE / POWERED_FLIGHT`; `can_fly` остаётся только входом миграции старых сохранений.
-- [x] Зафиксировать `GLIDE` как зависящее от self-speed ослабление падения: без Altitude Hold, запоминания высоты, самостоятельного подъёма, legacy release/decay и post-jump settle.
-- [x] Зафиксировать для `JUMP_ONLY/GLIDE` один Double Jump в любой момент до следующей реальной посадки, а не только внутри старого jump-window.
-- [x] Зафиксировать powered-only возможности: Air Lift/повторный подъём, camera vertical, dive, auto-forward takeoff с места и reverse brake без полёта назад.
-- [x] Зафиксировать сохранение горизонтального импульса, cruise и inertia при любом прыжке.
-- [x] Зафиксировать launch-contact latch: численная коррекция поверхности остаётся активна, но launch/upward-кадры того же контакта не могут переоткрыть `grounded`/Double Jump; сброс происходит на следующем устойчивом контакте без движения вверх, обычно после отделения, без требования фиктивного отделения при нулевом или погашенном импульсе.
+### Hero / тело
 
-Ручная приёмка после runtime-реализации:
+Hero хранит только собственное состояние и намерения тела:
 
-- [ ] В `JUMP_ONLY` и `GLIDE` выполнить ground jump, дождаться окончания старого jump-window и убедиться, что один Double Jump всё ещё доступен; второй до посадки недоступен.
-- [ ] Проверить, что launch-frame у поверхности не считается новой посадкой и не сбрасывает счётчик прыжков.
-- [ ] Прыгнуть при ненулевой скорости вперёд/назад и убедиться, что горизонтальная скорость не обнуляется и Start не запускается заново.
-- [ ] В `GLIDE` сравнить малую и большую self-speed: падение на большой скорости мягче, но без импульса вертикальная скорость не переходит в подъём.
-- [ ] В `JUMP_ONLY` убедиться, что нет mode-specific Glide/legacy vertical drag и capture-зависимых Arcade сил; явный `field.drag_k` остаётся общей реакцией среды.
-- [ ] В `POWERED_FLIGHT` проверить Air Lift, camera vertical, dive, auto-forward takeoff и reverse brake; в двух остальных режимах эти команды недоступны.
-- [ ] Перезагрузить старый профиль с `can_fly`/`air_support` и проверить одноразовую миграцию без возврата legacy-полей в runtime.
+- массу и собственную скорость;
+- input, cruise/inertia, Jump/Double Jump, Glide, Air Lift и Dive;
+- `air_capability` и gameplay-latch посадки;
+- animation/camera facts как результат уже рассчитанного движения.
 
-## Этапы 2–5: мягкое движение на высокой скорости
+Поле не придумывает пользовательский прыжок, а Hero не решает геометрию
+границы. Natural release с перегиба не является Jump-событием и не расходует
+Double Jump. После release обычная Character physics продолжает сохранённый
+импульс; Glide включается только при настоящем снижении и только если capability
+это разрешает.
 
-- [x] Измерить скачки отдельно по `delta-time`, world-scroll, field sample, ArcadeFlow response и contact correction.
-- [x] Добавить adaptive substeps для `ARCADE_FLOW`: ограничить tab-resume budget, делить шаг по времени и расстоянию между CPU-sample-ами, не терять время внутри принятого budget.
-- [x] Выполнять на каждом подшаге world-scroll, свежий field sample, vertical integration и contact; input edge, camera, procedural pose и animation оставлять once-per-frame.
-- [x] Интерполировать автономное время `WorldField` внутри подшагов без rebuild чанков, texture upload и material sync; после цикла восстанавливать точное render-time.
-- [x] Связать sampling-clock с фактическим `frameDelta`: `delta=0` после resume не двигает поле, hitch-время сверх `0.1 s` отбрасывается без catch-up, fixed `dTime` даёт нулевую temporal sampling velocity.
-- [x] Исправить знак phase velocity по Z (`localZ - phase.y`) отдельно от пользовательского carrier/debug-представления.
-- [x] Перевести Follow, Support, Layer, Boundary и `grounded` на vertical velocity относительно движущейся поверхности.
-- [x] Перед vertical integration обновлять текущий surface support, чтобы физика кадра не использовала stale `grounded` прошлого кадра; для downhill проверять `phi` после ожидаемого surface carry.
-- [x] Разделить обычную и аварийную penetration correction: мелкое проникновение восстанавливать плавно с numerical skin, полную projection оставлять только для глубокого tunnelling.
-- [x] Использовать post-correction `resolved_phi` для gameplay contact/launch latch без мутации исходного field sample.
-- [x] После correction ограничивать Arcade ride target разрешённой глубиной, чтобы layer hold не тянул тело обратно под boundary.
-- [x] Проверить инвариант Capture smoothing при `N=1` и `N=10`; пороги `enter/full speed` оставить без ретюна до отдельной визуальной настройки.
-- [x] Сравнить x10 adaptive frame с десятью reference frames на детерминированной меняющейся поверхности: scroll, final Y/vY, grounded и capture совпадают, emergency correction отсутствует.
-- [ ] Ручная visual A/B-проверка на текущем сохранении:
-  - обычная скорость и Boost x10, подъём и спуск;
-  - отсутствие вертикальной пилы/повторной посадки в `JUMP_ONLY`, `GLIDE`, `POWERED_FLIGHT`;
-  - реальный transform героя проверять отдельно от визуального стыка MorphMesh/carrier;
-  - при остаточном скачке смотреть `emergency_correction`, `follow_acc` saturation и frame hitch, не лечить его камерой или Altitude Hold.
-- [ ] После A/B отдельно решить, переводить ли `Capture enter/full speed` из абсолютных старых значений в доли canonical Cruise Speed.
+## Канонический runtime-порядок
 
-## Активный этап: ARCADE_FLOW runtime-stage
+1. Один раз на кадр читаются input edge и camera intent.
+2. Adaptive planner делит принятый frame-time по времени и расстоянию между
+   CPU-sample-ами `WorldField`.
+3. На каждом подшаге применяется self-motion / world-scroll и берётся свежий
+   `FieldSample`.
+4. Physics Field определяет одностороннюю опору по свободной траектории тела и
+   скорости границы.
+5. При support тело получает kinematic carry поверхности; при release Hero
+   интегрирует собственную вертикальную скорость и силы capability.
+6. `ArcadeFlowResponse` применяет boundary/capture response и возвращает
+   post-response contact facts.
+7. Gameplay latch фильтрует только посадку/Double Jump; он не заменяет физику
+   контакта. Camera, procedural pose и animation завершаются один раз на кадр.
 
-- [x] Ввести отдельный runtime-режим `field.controller = ARCADE_FLOW`.
-- [x] Вынести solver в `src/projects/sun_fly/Physics/ArcadeFlowResponse.ts`, не смешивая его с `NearFieldResponse`.
-- [x] Оставить `NEAR_FIELD` как legacy-простую модель.
-- [x] Удалить старый kinematic compare path, чтобы в runtime остались только `ARCADE_FLOW` и `NEAR_FIELD`.
-- [x] Добавить GUI-группу `Space field / Surface arcade response` с подгруппами:
-  - `Capture`;
-  - `Layer hold`;
-  - `Surface follow`.
-- [x] Скрывать controller-specific группы через Tweakpane `hidden`, чтобы не показывать параметры, которые не влияют на выбранный controller.
-- [x] Расширить `.tp-dfwv` до `min(420px, 100vw - 16px)`, чтобы длинные имена и Info-тексты были читаемыми.
-- [x] Для `ARCADE_FLOW` брать горизонтальную скорость/разгон из `field.arcade.move`, а не из legacy `move`.
-- [x] Добавить speed-based capture:
-  - `enter_speed`;
-  - `full_speed`;
-  - `capture_t`;
-  - `release_t`;
-  - runtime-мониторы `speed / speed_w / capture_w / flow_w`.
-- [x] Зафиксировать carrier-speed правило: `MorphMesh / WorldField speed` считается относительной скоростью для `ARCADE_FLOW speed_w / capture_w / follow`, но не записывается обратно как собственная `_appliedMoveVelocity` героя.
-- [x] Добавить поддержку поля против гравитации через `support_k`, чтобы поток мог держать птицу на скорости без жёсткого потолка.
-- [x] Добавить слой удержания:
-  - `capture_layer`;
-  - runtime `ride_phi`, который запоминается из текущего `phi`;
-  - `hold_k`;
-  - `hold_t`;
-  - `acc_max`;
-  - `escape_up / escape_down`.
-- [x] Развести поверхность и runtime-слой в `ARCADE_FLOW`:
-  - `field_w` считается от поверхности через `field_h / field_curve`;
-  - `ride_phi` хранит набранную птицей высоту внутри поля;
-  - `ride_d = phi - ride_phi` показывает ошибку удержания слоя;
-  - прыжок/нырок обновляют `ride_phi`, а не борются с фиксированным `target_phi`.
-- [x] Убрать idle-энергию из Arcade:
-  - `support_k` гасит падение, но не создаёт подъём из нулевой скорости;
-  - `slope_k` работает только при активном `flow_w`, а не от одного `field_w`;
-  - у поверхности без горизонтальной относительной скорости `capture_w` сбрасывается, чтобы птица не пружинила после остановки.
-  - при спокойной посадке `ride_phi` сбрасывается на текущий `phi`, чтобы следующий старт не возвращал птицу на старый слой.
-- [x] Добавить debug preset `Field debug / Focus / arcade focus`:
-  - выключает объёмный шум nodes/world-vectors;
-  - оставляет focus-layer и hero-вектора `flow / hold / slope`;
-  - нужен для проверки текущего `ride_phi / ride_d / follow_acc / layer_acc`.
-- [x] Добавить surface-follow:
-  - `follow_k`;
-  - `follow_t`;
-  - `follow_acc_max`;
-  - это главный arcade-механизм, который превращает XZ-скорость в вертикальное следование форме горы.
-- [x] Добавить boundary/future-through параметры Arcade:
-  - `boundary_k`;
-  - `soft_depth`;
-  - `pass_through`;
-  - `flow_drag`;
-  - `rest_speed`.
-- [x] Протянуть runtime-веса `flow_w / normal_w` в `FieldDebugSystem`, чтобы debug focus показывал фактический захват потока, зависящий от скорости.
-- [x] Добавить Tweakpane-diagnostics для подъёма/спуска:
-  - `Surface arcade response / Capture / field_w graph`;
-  - `Surface arcade response / Capture / capture_w graph`;
-  - `Surface arcade response / Surface follow / surface_v_y`;
-  - `Surface arcade response / Surface follow / follow_acc graph`.
-- [x] Проверить production-сборку после внедрения `ARCADE_FLOW`.
-- [ ] Ручная визуальная проверка:
-  - выбрать `Space field / Core field / response = Surface arcade`;
-  - проверить, что видна группа `Surface arcade response`, а `Near response legacy / Move legacy` скрыты;
-  - включить `Field debug / Focus / enable`;
-  - включить `Field debug / Focus / hero_vecs`;
-  - включить `Field debug / Vectors / nodes`;
-  - включить `Field debug / Vectors / flow`;
-  - включить `Field debug / Vectors / hold`;
-  - при наборе скорости, включённом `Hero / Auto Motion` или включённом `MorphMesh / WorldField speed` смотреть `Surface arcade response / Capture / field_w`, `rel_speed`, `speed_w`, `capture_w`, `flow_w`;
-  - на горке смотреть `Surface follow / surface_v_y` и `follow_acc`: `surface_v_y > 0` означает, что форма просит подъём; `surface_v_y < 0` означает спуск;
-  - если на подъёме птица почти врезается в землю, проверить: `field_w` не должен быть 0, `capture_w` должен успеть вырасти, а `follow_acc` не должен постоянно упираться в `follow_acc_max`;
-  - на слое смотреть `Layer hold / ride_phi`, `ride_d` и `layer_acc`: `ride_d` около 0 означает, что птица идёт в набранном потоке;
-  - проверить, что прыжок вверх не блокируется жёстким потолком: если мешает, первым увеличивать `escape_up`, затем снижать `hold_k / acc_max`;
-  - проверить, что старт у земли не пружинит: если пружинит, первым снижать `follow_acc_max`, `acc_max`, затем повышать `hold_t`;
-  - после остановки на поверхности проверить, что `capture_w` падает в 0 и птица не прыгает сама;
-  - проверить, что при `gravity = 0` нет скрытого падения от самого Arcade, кроме уже накопленной vertical velocity и layer-return.
-- [ ] После визуальной проверки решить:
-  - оставить `ARCADE_FLOW` как основной controller;
-  - вынести `world_mode` из `Move legacy` в общую группу, если его нужно менять прямо в Arcade;
-  - решить, нужно ли удалять `Move legacy` после переноса `world_mode`.
+## Текущая реализованная база
 
-## Предыдущий этап: field height / hold integration
+- [x] Один `FieldSample` и `SurfaceFieldAdapter` для текущего 2.5D мира.
+- [x] `ARCADE_FLOW` как основной response и `NEAR_FIELD` как legacy/fallback.
+- [x] `JUMP_ONLY/GLIDE -> BOUNDARY_ONLY`,
+  `POWERED_FLIGHT -> CAPTURED_FLOW`.
+- [x] В `BOUNDARY_ONLY` нет скрытых support/layer/follow/slope/flow-drag сил
+  захвата, но boundary/contact/correction продолжают работать.
+- [x] Adaptive substeps для x1/x10, ограниченный hitch budget и единый sampling
+  clock без rebuild чанков на каждом подшаге.
+- [x] Surface velocity, Follow, Support, Layer, Boundary и grounded считаются
+  относительно движущейся границы.
+- [x] Мелкое проникновение восстанавливается плавно; глубокое tunnelling имеет
+  отдельную emergency correction.
+- [x] Position correction не записывается в скорость тела и не создаёт
+  кинетическую энергию.
+- [x] `resolved_phi` хранит post-correction расстояние без мутации исходного
+  sample; Arcade ride target не остаётся внутри непроходимой глубины.
 
-- [x] Зафиксировать модель `поле -> field_h -> field_curve4 -> field_w -> реакции поля`.
-- [x] Добавить в `FieldSample / FieldProfile` общие параметры `field_h`, `field_curve_mode`, `field_curve`, `field_w`, `hold_k`, `hold_target_phi`.
-- [x] Оставить `near_h` как legacy-алиас для старого debug/render carrier-а, но считать основной физический размер через `field_h`.
-- [x] Перевести `SurfaceFieldAdapter` на вычисление `field_w` по signed-distance `phi` и высоте поля.
-- [x] Добавить первичный `hold_acc` в `NearFieldResponse`: удержание работает внутри всего поля через `field_w`, а не только при пересечении границы.
-- [x] Исправить применение `hold_acc`: удержание больше не гасится вторым `contact_t * mass` blend-ом, а `hold_acc` показывает применённую, а не только желаемую поправку.
-- [x] Развести удержание поля и границу:
-  - `hold_k` тянет тело к `hold_target_phi`;
-  - `block_k / soft_depth` остаются численной непроницаемостью границы;
-  - `stick_k` пока оставлен как legacy-гашение отрыва от границы.
-- [x] Протянуть `field_h / field_mode / field_curve4 / hold_k` в GUI героя.
-- [x] Добавить debug-вектор `hold`, monitor `field_w` и graph monitor по правилам `TWEAKPANE_INFO_RULES.md`.
-- [x] Добавить в `Field debug / Vectors` sampled `hold`-канал и окраску nodes по `field_w / hold_w`, чтобы попадание в поток было видно без чтения цифр.
-- [x] Проверить production-сборку после первого runtime-этапа.
-- [ ] Ручная визуальная проверка:
-  - герой на спуске должен подтягиваться к поверхности без старого зависания над формой;
-  - при `field_mode = CONSTANT` и `hold_k = 1` поле должно действовать внутри `field_h` как постоянный слой и выключаться за его краем;
-  - при `field_mode = CURVE` график `field_curve4` должен менять `field_w` внутри `field_h`;
-  - при `hold_phi > 0` герой должен удерживаться в слое выше поверхности и плавно обходить подъём рельефа по нормали;
-  - в `Field debug / Vectors` включить `nodes + hold`: активная зона потока должна читаться cyan/yellow точками и жёлтыми векторами к центру слоя;
-  - при `hold_k = 0` поведение должно быть близко к старому contact/block режиму;
-  - прыжок должен всё ещё отрываться, но сильный `hold_k` должен заметно тянуть обратно к слою.
-- [ ] Следующий runtime-этап после визуальной проверки:
-  - перевести камеру с отдельного ground-clamp на тот же field-response point/body path;
-  - оставить ray collision камеры только как occlusion-защиту;
-  - добавить режим прозрачной/вязкой границы для signed/two-sided теста.
+## Закрытый этап: перенос импульса на перегибе
 
-- [x] Ввести общий контракт `FieldSample / FieldProfile` для поверхности и будущих объёмных полей.
-- [x] Ввести общий `ContactSolver`, который работает только с `FieldSample`.
-- [x] Перевести `HeroMotion` на чтение поля и убрать старые slope-launch параметры.
-- [x] Перестроить debug-векторы и prediction вокруг `field/contact` отклика.
-- [x] Убрать временную world-debug диагностику после локализации рывка мира.
-- [x] Убрать `confCameraTarget` из phase-пайплайна мира и из uniform-контракта MorphMesh/Grass/Particle/Three.
-- [x] Вынести типы движения героя и базовый force-stage из `HeroMotion` в отдельные модули.
-- [x] Вынести vertical force-stage и перевести prediction на ту же вертикальную математику, что и runtime.
-- [ ] Ручная проверка сценариев: ходьба, прыжок, повторный прыжок, dive, скольжение по склону, удар в склон.
-- [x] Вынести `sampleSurfaceField(...)` из `WorldField` в отдельный `SurfaceFieldAdapter`.
-- [x] Упростить конфиг движения под единую схему `forces -> velocity -> field -> contact`.
-- [ ] Добавить касательную компоненту гравитации поля относительно поверхности.
-- [ ] Добавить удержание/сползание на уклоне через `friction_k` без отдельного режима.
-- [ ] Добавить перенос импульса вдоль склона при ударе и при сходе с перегиба.
-- [ ] Подготовить signed / two-sided поведение поля, чтобы позже инверсия стороны и bounce рождались из той же модели, без нового ядра.
-- [ ] Подготовить тот же контракт для будущих полей `air / space` без смены ядра движения.
-- [x] Удалить `prediction-path` из текущего debug героя и оставить только живые вектора тела.
-- [x] Вынести debug поля в отдельный `FieldDebugSystem`, не держать его внутри `Hero` или `HeroMotion`.
-- [x] Привязать debug-сетку поля к мировым чанкам и добавить под-сетку внутри world-chunk через отдельный множитель плотности.
-- [x] Убрать плоский layer-debug поля и перевести `FieldDebugSystem` на объёмную chunked-сетку по `x / y / z`.
-- [x] Свести spatial-конфиг `FieldDebugSystem` к двум параметрам:
-  - размер world-окна кубами,
-  - одинаковая внутренняя размерность одного куба.
-- [x] Убрать зависимость field debug от глобальной chunk-схемы мира и ввести один локальный field chunk вокруг героя.
-- [x] Ввести отдельный data-layer `FieldNodeVolume` для volumetric nodes поля.
-- [x] Зафиксировать размер локального field chunk по внутреннему сектору `1x1`, а не по отдельному произвольному debug `chunk_size`.
-- [x] Перевести перемещение локального field volume с полного пересоздания chunk-а на sliding window по одному входящему слою sub-chunks.
-- [ ] Перевести `FieldNodeVolume` с mesh-debug на buffer/instanced particle path.
-- [ ] Ввести отдельный surface-band render поверх `FieldNodeVolume`.
-- [x] Перестроить текущий `ContactSolver` в первый рабочий runtime-шаг `NearFieldResponse`, где контакт начинает становиться частным случаем near-field влияния.
-- [x] Ввести параметр активной зоны поля у границы и считать `boundary_w` через `phi`, а не через отдельное событие касания.
-- [ ] Довести `NearFieldResponse` до финальной unified-модели:
-  - отделить near-field influence от численной коррекции глубокой пенетрации,
-  - уточнить grounded/contact semantics,
-  - подготовить signed/two-sided поведение без возврата к отдельному contact-mode.
-- [x] Разделить работу на два независимых трека:
-  - physics core
-  - field render/debug
-- [x] Для render/debug зафиксировать отдельные объекты:
-  - `FieldDebugLayout`
-  - `FieldVectorBufferRenderer`
-  - `FieldSurfaceLayerRenderer`
-  - позже `FieldParticleDebugRenderer`
-- [x] Для render/debug зафиксировать `sub_chunk_size = 0.5 * main chunk`.
-- [x] Убрать heavy mesh-debug как основной путь и перевести первый field visual debug на chunk buffers / textures.
-- [x] Добавить первый buffer renderer для:
-  - chunk/sub-chunk bounds,
-  - axes,
-  - field vectors.
-- [x] Добавить первый surface-layer renderer на active world chunks с offset вдоль нормали.
-- [x] Перевести первый surface-layer renderer с общего active-window на локальный debug chunk вокруг героя.
-- [x] Привязать debug layout к позиции героя с блочным шагом `sub_chunk_size = 0.5 * main chunk`.
-- [x] Разделить blockfield-конфиг debug на:
-  - `sample_resolution`,
-  - `surface_resolution`,
-  - `stream_batch_layers`,
-  - `vector_band`.
-- [x] Перевести `FieldDebugLayout` со snap по sample-cell на snap по `sub_chunk_size = 0.5 * main chunk`.
-- [x] Убрать rebuild `FieldSurfaceLayerRenderer` на каждый сдвиг центра и оставить только update carrier-позиции и vertex data.
-- [x] Перевести layered surface offsets на равномерное мировое распределение по полной thickness, чтобы `layers` читались как плотность carrier-а.
-- [x] Добавить hard-resync render-center для `FieldSurfaceLayerRenderer`, чтобы после сна вкладки/потери фокуса field debug не догонял старый chunk-центр ступеньками и не рассинхронизировался с миром.
-- [x] Перевести streaming `FieldNodeVolume` с single-axis single-layer на batched slab updates по нескольким осям.
-- [x] Перевести `FieldDebug` на пару файлов `FieldDebugConfig + FieldDebugGuiMeta`.
-- [x] Разбить GUI `Field debug` на локальные группы `Chunk / Surface / Vectors` и добавить локальные `Info`.
-- [x] Добавить в `Chunk` группу:
-  - `project_chunk_size`,
-  - `render_chunk_resolution`,
-  - `render_chunk_padding`.
-- [x] Добавить `surface_wireframe` для layered field surface.
-- [x] Перестроить surface debug с local patch на reusable chunk-slot pool поверх `WorldField.activeChunks`.
-- [x] Добавить `render_chunk_window` как число chunk-ов, которые постоянно занимает field debug object.
-- [x] Развести `render_chunk_window` и `render_chunk_padding`:
-  - `render_chunk_window` задаёт видимое mesh-окно,
-  - `render_chunk_padding` задаёт preload/max shift, а не размер окна.
-- [x] Привязать debug surface thickness к физическому `near_h` через визуальный множитель `extend`.
-- [x] Убрать шумный surface sampling path и читать layered chunk mesh напрямую из `WorldFieldChunk.heights`.
-- [x] Финализировать surface carrier потока B:
-  - разрешить `extend = 0` как честный базовый физический режим без скрытого clamp,
-  - развести `half_h` и полную `thickness`,
-  - ввести reusable chunk-surface cache и открыть visible surface snapshots для следующих render-object-ов.
-- [x] Синхронизировать `surface` и `vectors` по общему spatial center:
-  - vectors теперь берут тот же render-center chunk, что и surface,
-  - vector volume больше не сидит на жёстком `0.5 * chunk` cube,
-  - vector chunk window настраивается отдельно и остаётся в общей мировой координатной системе.
-- [x] Перевести vector volume с cube на box-volume:
-  - `x/z` размер задаётся `vector_chunks`,
-  - `y` размер покрывает текущую толщину `surface` carrier-а,
-  - vectors теперь пронизывают всё debug-space поля по высоте, а не обрываются раньше surface.
-- [x] Убрать `axes / nodes / total` из активного tweakpane GUI потока B.
-- [x] Добавить временный compare-stage `temporary / release` для проверки data-path и затем убрать его из активного runtime.
-- [x] Перевести vector/node debug на один direct carrier path:
-  - `FieldNodeVolume` остаётся только local view/cache,
-  - direct sample идёт через `WorldField.sampleHeightField / sampleNormalField`,
-  - старый `sampleSurfaceField(...)` path удалён из активной архитектуры.
-- [x] Добавить focus-debug для героя:
-  - отдельная группа `Focus` в field debug GUI,
-  - подсветка текущего chunk/sector,
-  - подсветка двух ближайших surface layers, между которыми находится герой,
-  - приглушение дальних field vectors,
-  - overlay реальных hero runtime-векторов `gravity / flow / slope / boundary / contact`.
-- [x] Добавить history fade для focus-debug:
-  - storage-buffer недавно активных internal sectors,
-  - `fade_t` как время затухания debug-памяти,
-  - отдельное применение к surface и vectors без изменения физики поля.
-- [x] Упростить focus-visual:
-  - `surface_r` работает по внутренним sector patches, а не как общая тонировка,
-  - текущий sector box сделан отключаемым,
-  - active/result hero vectors сохраняются в sector history и плавно затухают.
-- [x] Заменить fake-thickness sector vectors на sector mini-map:
-  - один вектор на смысловой канал,
-  - фиксированный anchor внутри sector-а,
-  - fade только по brightness/length, без геометрического схлопывания пачки линий.
-- [ ] Добавить `FieldParticleDebugRenderer` как следующий render object потока B.
+- [x] Удалить field/contact механику из `HeroMotionSubsteps`; файл снова владеет
+  только adaptive planner-ом.
+- [x] Перенести pre-integration support и post-correction ride clamp в
+  `Physics/ArcadeFlowResponse`.
+- [x] Сделать boundary односторонней: поле может остановить проникновение и
+  вытолкнуть тело, но не может тянуть его вниз за уходящей поверхностью.
+- [x] Для постоянного подъёма/спуска сохранять surface carry без ложного
+  отделения из-за pre-carry `phi`.
+- [x] На выпуклом перегибе сохранять собственный восходящий `vy`, не заменяя его
+  новой нисходящей скоростью поверхности.
+- [x] Не создавать terrain-jump, launch latch или специальную Glide-фазу.
+- [x] Зафиксировать тестами steady slope, crest release, boundary push,
+  correction-without-energy и x10 против десяти reference-шагов.
 
-## План конфигов
+## Arcade Flow и Near Field: принятое разделение
 
-- [x] Оставить `field` единым блоком среды и границы поля: `gravity`, `block_k`, `soft_depth`, `stick_k`, `drag_k`, `friction_k`.
-- [x] Переименовать `physics` в `body` и оставить там только свойства тела героя: `mass`, `contact_t`, `inertia_t`.
-- [x] Убрать `restitution` из пользовательского конфига и GUI: возврат/отскок теперь должен рождаться из ответа поля и массы.
-- [x] Не смешивать параметры среды и героя: `field` не хранит массу, `body` не хранит трение поверхности.
-- [ ] `move` оставить только для горизонтального ввода и базового режима `HERO_MOVE / WORLD_SCROLL`.
-- [ ] `jump` оставить только для подъёма и повторного подъёма.
-- [x] Исторический этап: `fall` был пересобран под `hover_k`, `dive_acc`, `dive_t`, `dive_curve`. Текущий контракт выше заменяет `hover_k` на `motion.glide`, а `fall` оставляет владельцем powered-dive.
-- [ ] После стабилизации поведения убрать legacy-миграцию `source.physics.friction -> field.friction_k`.
+- `ArcadeFlowResponse` — текущий игровой путь. Его базовая boundary-часть
+  отвечает за one-sided contact/release для всех capability.
+- `CAPTURED_FLOW` отдельно и явно добавляет `capture/support/follow/layer/slope`;
+  эти силы могут вести птицу по потоку и не являются обычной твёрдой опорой.
+- `NearFieldResponse` уже содержит tangent gravity/friction, но остаётся legacy.
+  Эту механику нельзя второй раз копировать в Hero или в отдельный crest solver.
+- `ContactSolver.ts` сейчас только compatibility re-export. Удалять его и
+  legacy Near Field можно лишь после runtime A/B и проверки внешних импортов.
+
+## Текущая ручная приёмка
+
+- [ ] На сохранённом профиле сравнить x1 и Boost x10 на длинном подъёме,
+  постоянном спуске, выпуклом перегибе и впадине.
+- [ ] Повторить в `JUMP_ONLY`, `GLIDE`, `POWERED_FLIGHT`.
+- [ ] На перегибе проверить: один release без повторного grounded, сохранённая
+  дуга подъёма, затем обычная gravity; Glide начинает работать только на спуске.
+- [ ] Проверить, что поверхность не пропускает тело внутрь и emergency correction
+  не срабатывает на обычных подшагах.
+- [ ] Отдельно различить transform птицы и возможный визуальный стык
+  MorphMesh/carrier; не лечить render-стык камерой или Character Glide.
+- [ ] При остаточном рывке смотреть `surface_v_y`, `boundary_acc`,
+  `follow_acc`, `resolved_phi`, `correction_depth`, `emergency_correction` и
+  frame hitch.
+
+## Следующие решения после A/B
+
+1. [ ] Решить, нужен ли базовой `BOUNDARY_ONLY` касательный перенос
+   gravity/friction из Near Field. Если нужен — добавить его один раз в
+   canonical field response до capture-gate, а не в Hero.
+2. [ ] Нормализовать `Capture enter/full speed` относительно canonical Cruise
+   Speed только после визуальной настройки; текущий crest fix пороги не меняет.
+3. [ ] После стабилизации выбрать судьбу `NEAR_FIELD` и compatibility
+   `ContactSolver`: оставить диагностическим fallback или удалить вместе с
+   legacy migration.
+4. [ ] Расширить тот же response на signed/two-sided field без второго solver-а.
+5. [ ] Подключать будущие air/space/volume fields через `FieldSample` и тот же
+   pipeline тела.
+6. [ ] Добавить `FieldParticleDebugRenderer` как отдельный render-object,
+   читающий готовые physics facts и не пересчитывающий физику.
+
+## Запрещённые обходы
+
+- Не добавлять отдельный terrain-jump или «подброс от кочки» в Hero.
+- Не хранить field support/release в Glide, camera, MorphMesh или animation.
+- Не превращать position correction в скорость/импульс.
+- Не включать capture-only силы в `JUMP_ONLY/GLIDE` ради маскировки скачка.
+- Не создавать второй solver земли рядом с Physics Field response.
+- Не менять глобальную chunk/render архитектуру для исправления контакта тела.

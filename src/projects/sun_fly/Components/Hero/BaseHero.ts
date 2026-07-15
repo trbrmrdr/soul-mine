@@ -394,8 +394,11 @@ export class BaseHero extends Group {
         const snapshot = this._inputRouter?.sample() ?? null;
         const lookYawDelta = Number(snapshot?.lookYawDelta) || 0;
         const lookPitchDelta = Number(snapshot?.lookPitchDelta) || 0;
+        const compositionPanXDelta = Number(snapshot?.compositionPanXDelta) || 0;
+        const compositionPanYDelta = Number(snapshot?.compositionPanYDelta) || 0;
         const zoomDelta = Number(snapshot?.zoomDelta) || 0;
         this.onFrameLookInput(lookYawDelta, lookPitchDelta, zoomDelta);
+        this.onFrameCompositionPanInput(compositionPanXDelta, compositionPanYDelta);
         const ascend = snapshot?.getAction(HERO_INPUT_ACTIONS.ascend);
         const dive = snapshot?.getAction(HERO_INPUT_ACTIONS.dive);
         const moveX = Math.max(-1, Math.min(1, Number(snapshot?.moveX) || 0));
@@ -431,6 +434,7 @@ export class BaseHero extends Group {
     }
 
     protected onFrameLookInput(_yawDelta: number, _pitchDelta: number, _zoomDelta: number) { }
+    protected onFrameCompositionPanInput(_xDelta: number, _yDelta: number) { }
 
     private _getExternalInputSource(sourceId: string) {
         if (!this._inputRouter) return null;

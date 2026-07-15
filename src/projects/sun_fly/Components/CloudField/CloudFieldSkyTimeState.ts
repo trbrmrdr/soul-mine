@@ -238,6 +238,7 @@ export function evaluateCloudFieldSkyTime(
     config: CloudFieldSkyTimeConfig,
     manualElevation: number,
     manualAzimuth: number,
+    out?: CloudFieldSkyTimeEvaluation,
 ): CloudFieldSkyTimeEvaluation {
     const hour = config.enabled ? wrapHour(config.hour) : 12;
     const apexElevation = MathUtils.clamp(finiteNumber(manualElevation, 16), 1, 89);
@@ -279,17 +280,27 @@ export function evaluateCloudFieldSkyTime(
     const elevationRad = MathUtils.degToRad(elevation);
     const azimuthRad = MathUtils.degToRad(azimuth);
     const horizontal = Math.cos(elevationRad);
-    return {
-        hour,
-        sun_elevation: elevation,
-        sun_azimuth: azimuth,
-        sun_x: Math.cos(azimuthRad) * horizontal,
-        sun_y: Math.sin(elevationRad),
-        sun_z: Math.sin(azimuthRad) * horizontal,
-        day_factor: dayFactor,
-        twilight_factor: twilightFactor,
-        night_factor: nightFactor,
+    const result = out ?? {
+        hour: 12,
+        sun_elevation: 16,
+        sun_azimuth: 122,
+        sun_x: 0,
+        sun_y: 1,
+        sun_z: 0,
+        day_factor: 1,
+        twilight_factor: 0,
+        night_factor: 0,
     };
+    result.hour = hour;
+    result.sun_elevation = elevation;
+    result.sun_azimuth = azimuth;
+    result.sun_x = Math.cos(azimuthRad) * horizontal;
+    result.sun_y = Math.sin(elevationRad);
+    result.sun_z = Math.sin(azimuthRad) * horizontal;
+    result.day_factor = dayFactor;
+    result.twilight_factor = twilightFactor;
+    result.night_factor = nightFactor;
+    return result;
 }
 
 export class CloudFieldSkyTimeState {
@@ -310,7 +321,7 @@ export class CloudFieldSkyTimeState {
         if (config.enabled && config.play && delta > 0) {
             config.hour = wrapHour(config.hour + delta * 24 / Math.max(10, config.cycle_seconds));
         }
-        Object.assign(this.runtime, evaluateCloudFieldSkyTime(config, manualElevation, manualAzimuth));
+        evaluateCloudFieldSkyTime(config, manualElevation, manualAzimuth, this.runtime);
         this.runtime.active = config.enabled;
         return this.runtime;
     }

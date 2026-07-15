@@ -27,6 +27,7 @@ uniform float uInteractionThin;
 uniform highp float uInteractionPulseEnabled;
 uniform vec4 uInteractionPulseColor;
 uniform float uInteractionPulseMix;
+uniform highp float uInteractionPulseSpreadEnabled;
 uniform float uInteractionPulseSpreadMix;
 
 vec3 screenColor(vec3 base, vec3 layer) {
@@ -117,7 +118,7 @@ void main() {
         finalRgb = mix(finalRgb, screenColor(finalRgb, windGlowRgb), windGlowStrength);
     }
 
-    if(uInteractionPulseEnabled > 0.5) {
+    if(uInteractionPulseEnabled > 0.5 || uInteractionPulseSpreadEnabled > 0.5) {
         float localPulse = clamp(vInteractionPulse, 0.0, 1.0)
             * clamp(uInteractionPulseMix, 0.0, 1.0);
         float islandPulse = clamp(vInteractionIslandPulse, 0.0, 1.0)

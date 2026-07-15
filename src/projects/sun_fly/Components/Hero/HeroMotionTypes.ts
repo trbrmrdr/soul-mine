@@ -88,7 +88,6 @@ export type HeroCameraMotionState = {
     fallK: number;
     cameraPitchIntent: number;
     verticalIntent: number;
-    posePitch: number;
     // CameraTargetFrame: фактическое (resolved) движение сокета после решателя
     // поля — единственный легитимный источник позиции камеры.
     resolvedVelocity: Vector3;
@@ -306,6 +305,16 @@ export type HeroMotionConfig = {
             z_roll_hold: boolean;
             z_roll_hold_min: number;
             z_roll_release_t: number;
+        };
+        forward_pose: {
+            enabled: boolean;
+            speed_range: HeroMotionRange;
+            forward_offset: number;
+            pitch: number;
+            in_t: number;
+            out_t: number;
+            curve: Curve4;
+            curve_preset: CurvePresetName;
         };
         reverse_brake: {
             enable: boolean;

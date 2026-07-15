@@ -9,10 +9,33 @@ export const GRASS_CAMERA_TILES_DEBUG_COLORS = {
 export const GRASS_PULSE_SPREAD_DEBUG_COLORS = {
     gap: [5, 7, 10] as const,
     passable: [70, 76, 82] as const,
+    reachable: [82, 145, 103] as const,
     seed: [255, 255, 255] as const,
     frontier: [45, 226, 255] as const,
     active: [202, 72, 255] as const,
 };
+
+export const GRASS_PULSE_CONTACT_DEBUG_COLORS = {
+    trail: [45, 143, 255] as const,
+    pressure: [255, 183, 70] as const,
+    fresh: [255, 255, 255] as const,
+    output: [202, 72, 255] as const,
+};
+
+export const GRASS_INTERACTION_PULSE_DEBUG_LEGEND: readonly DebugLegendItem[] = [
+    { id: "grass_contact_trail", label: "Trail", description: "Production trail-memory и фактическая сила применения изгиба.", color: "#2d8fff", shape: "area" },
+    { id: "grass_contact_pressure", label: "Pressure", description: "Сохранённый peak давления в production trail atlas.", color: "#ffb746", shape: "area" },
+    { id: "grass_contact_fresh", label: "Fresh", description: "Свежий контакт, который может стать seed нового островного эффекта.", color: "#ffffff", shape: "point" },
+    { id: "grass_contact_output", label: "Pulse", description: "Фактический выход короткого локального Pressure Pulse.", color: "#ca48ff", shape: "area" },
+];
+
+export const GRASS_INTERACTION_ISLAND_DEBUG_LEGEND: readonly DebugLegendItem[] = [
+    { id: "grass_island_passable", label: "Mask", description: "Production Density × Ground Mask, по которой разрешено распространение.", color: "#464c52", shape: "area" },
+    { id: "grass_island_reachable", label: "Island", description: "Связная область, достижимая от текущего seed в пределах radius/life.", color: "#529167", shape: "area" },
+    { id: "grass_island_seed", label: "Seed", description: "Свежий контакт, запустивший островную волну.", color: "#ffffff", shape: "point" },
+    { id: "grass_island_frontier", label: "Front", description: "Следующие клетки production-фронта распространения.", color: "#2de2ff", shape: "line" },
+    { id: "grass_island_active", label: "Output", description: "Текущая интенсивность, которую читает шейдер травы.", color: "#ca48ff", shape: "area" },
+];
 
 export const GRASS_CAMERA_TILES_DEBUG_LEGEND: readonly DebugLegendItem[] = [
     {
@@ -115,6 +138,7 @@ export const GRASS_INTERACTION_PULSE_INFO: ConfigDescriptionItem[] = [
     { name: "fade", desc: "Собственное время затухания после завершения прохода. Оно не зависит от долгого close у bend trail." },
     { name: "soft", desc: "Мягкость вертикальной границы заливки вдоль стебля." },
     { name: "threshold", desc: "Минимальная сохранённая сила давления, при которой травинка запускает цветовой импульс." },
+    { name: "D", desc: "Включает карту Contact Trail в общем Debug Map Dock. Цветовые строки легенды независимо скрывают trail, pressure, fresh seed и фактический output." },
     { name: "pressure contract", fieldHelp: false, desc: "Рост сохранённого pressure ведёт заливку от кончика вниз уже во время контакта. После выхода из контакта age завершает проход и запускает собственное затухание." },
 ];
 
@@ -128,14 +152,15 @@ export const GRASS_INTERACTION_PULSE_MONITORS: MonitorListItem[] = [
 ];
 
 export const GRASS_INTERACTION_ISLAND_SPREAD_INFO: ConfigDescriptionItem[] = [
-    { name: "enable", desc: "Распространяет Pressure Pulse от свежего контакта по соседним незатронутым травинкам только внутри связного островка production-травы. При выключении CPU-поле и texture освобождаются." },
+    { name: "enable", desc: "Включает отдельный островной цветовой слой от свежего production-контакта. Локальный Pressure Pulse может работать независимо; при выключении Island CPU-поле и texture освобождаются." },
     { name: "radius", desc: "Предельный радиус влияния в world units от точки контакта. Птица и trail не ограничиваются: параметр управляет только цветовой волной." },
     { name: "speed", desc: "Скорость фронта в world units/sec. Она меняет только цветовую волну и не влияет на bend, trail или физику травы." },
     { name: "life", desc: "Предохранитель времени жизни фронта. Фактическая дальность ограничена меньшим из radius и speed × life." },
-    { name: "fade", desc: "Затухание каждой принятой травинки после общего tip-to-base travel родительского Pressure Pulse." },
+    { name: "fade", desc: "Затухание каждой принятой травинки после tip-to-base travel. Travel и softness общие с локальным Pulse, но оба эффекта включаются независимо." },
     { name: "connect", desc: "Порог связности effective Density × Ground Mask. Нулевые разрывы не пересекаются; повышение порога разделяет мягкие перешейки." },
-    { name: "mix", desc: "Сила отдельного островного канала. Цвет и travel_time берутся у родительской группы, но локальный Pressure Pulse этим значением не ослабляется." },
-    { name: "runtime", fieldHelp: false, desc: "Поле работает фиксированно до 30 Hz только при включённом Pressure Pulse. Корни травы не делают соседних выборок; shader читает одну готовую карту." },
+    { name: "mix", desc: "Сила отдельного островного канала. Цвет, threshold и tip-to-base travel переиспользуются из Pressure Pulse, но оба visual enable независимы." },
+    { name: "D", desc: "Включает Island Influence в общем Debug Map Dock. Легенда управляет production mask, достижимым островом, seed, frontier и shader output." },
+    { name: "runtime", fieldHelp: false, desc: "Поле работает событийно до 30 Hz только при включённом Island Influence. Корни травы делают одну выборку готовой texture; выключенный эффект держит только 1×1 fallback." },
 ];
 
 export const GRASS_INTERACTION_ISLAND_SPREAD_MONITORS: MonitorListItem[] = [
@@ -145,6 +170,7 @@ export const GRASS_INTERACTION_ISLAND_SPREAD_MONITORS: MonitorListItem[] = [
     { key: "spread_radius", label: "radius", format: (v: number) => Number(v || 0).toFixed(2) },
     { key: "spread_mask_coverage", label: "mask coverage", view: "graph", min: 0, max: 1 },
     { key: "spread_seed_cells", label: "seed cells", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
+    { key: "spread_reachable_cells", label: "reachable", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
     { key: "spread_active_cells", label: "active cells", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
     { key: "spread_frontier_cells", label: "frontier", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
     { key: "spread_max_output", label: "max output", view: "graph", min: 0, max: 1 },
@@ -183,7 +209,7 @@ export const GRASS_INTERACTION_INFO = {
         { name: "mix_dbg / mix / trail_only", desc: "Позволяет вручную смотреть pure trail-pose и процент применения без ветровой анимации." },
     ] as ConfigDescriptionItem[],
     debug: [
-        { name: "D", desc: "Debug включается кнопкой D на папке Interaction. Внутри этой папки нет отдельного boolean, чтобы не путать режимы." },
+        { name: "D", desc: "Включает только 3D preview-plane и height meter. Родительский Interaction D агрегирует этот preview и обе 2D-карты без отдельного config-флага." },
         { name: "plane_h", desc: "Высота debug-plane над поверхностью. Увеличивай, если плоскость пересекается с рельефом." },
         { name: "opacity", desc: "Прозрачность debug-plane." },
         { name: "view", desc: "applied показывает реальную силу влияния на траву; direction — направление; stored/age/time_left/raw нужны для диагностики trail-memory." },

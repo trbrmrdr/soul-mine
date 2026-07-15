@@ -387,7 +387,8 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
             roughness_floor: clamp(material.roughness_floor, defaults.material.roughness_floor, 0.5, 1),
             alpha_enabled: bool(material.alpha_enabled),
             alpha_mode: material.alpha_mode === "soft" ? "soft" : "masked",
-            alpha_source: material.alpha_source === "transition"
+            alpha_source: material.alpha_source === "ground"
+                || material.alpha_source === "transition"
                 || material.alpha_source === "rock"
                 || material.alpha_source === "height"
                 ? material.alpha_source

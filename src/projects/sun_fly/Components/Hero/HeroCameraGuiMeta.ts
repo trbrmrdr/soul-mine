@@ -81,6 +81,10 @@ export const HERO_CAMERA_ROOT_INFO: ConfigDescriptionItem[] = [
         desc: "Включает игровую орбитальную камеру героя со всеми слоями follow/collision. Когда false, работает внешняя базовая камера проекта.",
     },
     {
+        name: "debug_preview",
+        desc: "Независимое GPU-превью рассчитанной Hero Camera. Не переключает Game/Observer, не захватывает внешнюю camera и не включает world-debug геометрию.",
+    },
+    {
         name: "preset",
         desc: "Per-character пресет базового подвеса (small bird / big dragon / ship). Spring Rig настраивается отдельно; custom означает текущее ручное состояние.",
     },

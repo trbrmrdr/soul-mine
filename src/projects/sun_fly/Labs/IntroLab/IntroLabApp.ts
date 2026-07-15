@@ -657,6 +657,14 @@ export class IntroLabApp {
 
     private _initGui() {
         const gui = options.gui;
+        this._runtimeFooter.initGui({
+            expanded: true,
+            renderer: this._renderer,
+            copyPayloads: [
+                { title: "copy Intro config", getValue: () => this._config },
+                { title: "copy Timeline config", getValue: () => this._timelineConfig },
+            ],
+        });
         const characterOptions: Record<string, string> = {};
         Object.keys(CharacterProfiles).forEach((id) => {
             characterOptions[CharacterProfiles[id].label] = id;
@@ -1153,14 +1161,6 @@ export class IntroLabApp {
             onSaveConfig: this._saveTimelineConfig,
             getGuiExpanded: () => options.gui?.expanded === true,
             getDefaults: () => this._getDefaultTimelineConfig(),
-        });
-        this._runtimeFooter.initGui({
-            title: "Lab Runtime",
-            expanded: true,
-            copyPayloads: [
-                { title: "copy Intro config", getValue: () => this._config },
-                { title: "copy Timeline config", getValue: () => this._timelineConfig },
-            ],
         });
     }
 

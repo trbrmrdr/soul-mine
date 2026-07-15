@@ -21,3 +21,7 @@
   background: rgba(143, 31, 38, 0.72);
   color: rgba(255, 255, 255, 0.92);
 }
+
+html[data-soulmine-dev-reload-mode="locked"] #webpack-dev-server-client-overlay {
+  display: none !important;
+}

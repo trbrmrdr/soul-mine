@@ -480,33 +480,35 @@ void main() {
             ? clamp(interactionBendFromState(interactionStateCenter, uInteractionCloseTime), 0.0, 1.0)
             : 0.0;
 
-        if(uInteractionPulseEnabled > 0.5) {
+        if(uInteractionPulseEnabled > 0.5 || uInteractionPulseSpreadEnabled > 0.5) {
             float pulsePeak = clamp(interactionStateCenter.z, 0.0, 1.0);
             float pulseAge = max(0.0, interactionStateCenter.w);
             float pulseThreshold = clamp(uInteractionPulseThreshold, 0.0, 0.98);
-            float pulseActivation = smoothstep(
-                pulseThreshold,
-                min(1.0, pulseThreshold + 0.12),
-                pulsePeak
-            );
             float travelTime = max(0.01, uInteractionPulseTravelTime);
-            float contactFill = smoothstep(pulseThreshold, 1.0, pulsePeak);
-            float travelK = clamp(contactFill + pulseAge / travelTime, 0.0, 1.0);
-            float pulseFront = 1.0 - travelK;
             float pulseSoftness = max(0.001, uInteractionPulseSoftness);
-            float verticalFill = smoothstep(
-                pulseFront - pulseSoftness,
-                pulseFront,
-                clamp(frc, 0.0, 1.0)
-            );
-            float pulseFade = uInteractionPulseFadeTime <= 0.0001
-                ? 1.0 - step(travelTime, pulseAge)
-                : 1.0 - smoothstep(
-                    travelTime,
-                    travelTime + uInteractionPulseFadeTime,
-                    pulseAge
+            if(uInteractionPulseEnabled > 0.5) {
+                float pulseActivation = smoothstep(
+                    pulseThreshold,
+                    min(1.0, pulseThreshold + 0.12),
+                    pulsePeak
                 );
-            vInteractionPulse = verticalFill * pulseFade * pulseActivation;
+                float contactFill = smoothstep(pulseThreshold, 1.0, pulsePeak);
+                float travelK = clamp(contactFill + pulseAge / travelTime, 0.0, 1.0);
+                float pulseFront = 1.0 - travelK;
+                float verticalFill = smoothstep(
+                    pulseFront - pulseSoftness,
+                    pulseFront,
+                    clamp(frc, 0.0, 1.0)
+                );
+                float pulseFade = uInteractionPulseFadeTime <= 0.0001
+                    ? 1.0 - step(travelTime, pulseAge)
+                    : 1.0 - smoothstep(
+                        travelTime,
+                        travelTime + uInteractionPulseFadeTime,
+                        pulseAge
+                    );
+                vInteractionPulse = verticalFill * pulseFade * pulseActivation;
+            }
 
             if(uInteractionPulseSpreadEnabled > 0.5) {
                 vec4 spreadState = texture2D(uInteractionPulseSpreadMap, interactionUv);

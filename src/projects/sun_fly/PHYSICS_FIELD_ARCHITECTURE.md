@@ -457,21 +457,36 @@
 
 Это нужно не только земле, но и любым будущим полям.
 
-## Что уже сделано по slope
+## Текущее разделение Arcade и Near Field
 
-В текущем коде уже есть промежуточный этап:
+В runtime сейчас есть два response-пути с разным назначением:
 
-- `src/projects/sun_fly/Physics/ContactSolver.ts`
+- `src/projects/sun_fly/Physics/ArcadeFlowResponse.ts` — основной игровой путь;
+- `src/projects/sun_fly/Physics/NearFieldResponse.ts` — legacy/fallback и стенд
+  общей силовой модели;
+- `src/projects/sun_fly/Physics/ContactSolver.ts` — только compatibility
+  re-export старых имён, а не третий solver.
 
-Там добавлена касательная компонента гравитации поля относительно поверхности.
+`NearFieldResponse` уже раскладывает gravity на normal/tangent, учитывает
+friction и публикует `slope_acc`. В Arcade `slope_k` пока является
+capture-only силой и применяется только при `flow_w > 0`; поэтому
+`BOUNDARY_ONLY` сознательно не получает скрытое ускорение вдоль склона.
 
-Это уже даёт:
+Общая для всех capability часть Arcade — односторонняя граница:
 
-- отдельный `slope_acc`;
-- отдельный slope debug;
-- начало модели удержания/сползания на уклоне.
+- поле останавливает скорость проникновения относительно движущейся
+  поверхности;
+- поле может поднимать тело, если граница догоняет его снизу;
+- поле не может тянуть тело вниз за уходящей границей;
+- при сходе с выпуклого перегиба сохраняется собственная скорость тела, без
+  специального terrain-jump;
+- position correction исправляет координату, но не создаёт импульс или
+  кинетическую энергию.
 
-Но это ещё не финальная Near-Field модель. Это промежуточный рабочий шаг.
+Касательную gravity/friction из Near Field нельзя копировать в Hero. После
+runtime A/B нужно либо перенести нужную базовую часть один раз в canonical
+Arcade response до capture-gate, либо оставить Near Field диагностическим
+fallback до его удаления.
 
 ## Почему двухсторонняя граница пока не первый шаг
 
@@ -809,11 +824,19 @@ field_w = abs(phi - hold_target_phi) < field_h ? 1 : 0
 Дополнительные инварианты этапа:
 
 - `grounded` для vertical integration берётся из текущего sample, а не слепо из предыдущего кадра;
-- для уже grounded-героя downhill-проверка учитывает ожидаемый перенос поверхности за подшаг, поэтому положительный pre-carry `phi` не создаёт ложное отделение;
+- Physics Field до vertical integration проверяет свободную траекторию тела и
+  скорость границы: постоянный downhill carry не теряется из-за положительного
+  pre-carry `phi`, но выпуклый перегиб освобождает тело, если дальнейший contact
+  потребовал бы тянуть его вниз;
+- release с перегиба сохраняет текущий `vy` тела и не создаёт Jump/Double Jump
+  event; далее действует обычная gravity, а Glide включается только при
+  фактическом снижении и разрешённом capability;
 - Follow, Support, Layer, Boundary и финальный `grounded` считают vertical velocity относительно движущейся поверхности, поэтому нормальный подъём/спуск по склону не отменяется world-Y ограничением;
 - phase/sampling velocity учитывает асимметрию домена `X + phase.x`, `Z - phase.y`; настроенный `speed.y` входит в физику со знаком минус по Z;
 - мелкое проникновение выходит из поверхности ограниченной плавной коррекцией с numerical skin;
 - полная position projection остаётся только аварийной защитой от глубокого tunnelling/hitch;
+- любая position correction остаётся численной геометрической стабилизацией и
+  не записывается в скорость/энергию тела;
 - `resolved_phi` хранит post-correction расстояние отдельно от исходного sample и используется gameplay-контактом;
 - после correction Arcade ride target не может остаться внутри непроходимой глубины и тянуть тело обратно под поверхность;
 - `JUMP_ONLY/GLIDE` по-прежнему не получают скрытый Arcade capture или Altitude Hold.
@@ -824,12 +847,17 @@ High-speed core считается реализованным и покрыт un
 
 ### Ближайшие шаги
 
-1. Довести `NearFieldResponse` до финальной unified-модели.
-2. Отделить near-field influence от численной коррекции глубокой пенетрации.
-3. Уточнить grounded/contact semantics.
+1. Провести ручную A/B-проверку x1/x10 на подъёме, спуске, выпуклом
+   перегибе и впадине во всех capability.
+2. После A/B решить, нужна ли `BOUNDARY_ONLY` базовая tangent
+   gravity/friction-механика Near Field; реализовывать её можно только один раз
+   внутри canonical field response.
+3. После стабилизации выбрать судьбу legacy `NearFieldResponse` и
+   compatibility `ContactSolver`.
 4. Подготовить signed/two-sided поведение без возврата к отдельному contact-mode.
-5. Добавить `FieldParticleDebugRenderer` как следующий render object.
-6. Довести скольжение и перенос импульса через одну модель поля.
+5. Нормализовать Capture thresholds относительно canonical Cruise Speed только
+   после визуального tuning.
+6. Добавить `FieldParticleDebugRenderer` как следующий render object.
 
 ### После этого
 

@@ -85,6 +85,8 @@ export class Hero extends BaseHero {
     private readonly _heroMotion: HeroMotion;
     private _heroMotionHud: HeroMotionHud | null = null;
     private _touchControls: TouchControls | null = null;
+    private _surfaceContactGuiFolder: FolderApi | null = null;
+    private _surfaceContactGuiAncestors: FolderApi[] = [];
     private _actorProfile: HeroActorProfileConfig;
     readonly confHero: HeroMotion["conf"];
     readonly confCamera: HeroCamera["conf"];
@@ -113,6 +115,8 @@ export class Hero extends BaseHero {
     private readonly _actorBoundsMin = new Vector3();
     private readonly _actorBoundsMax = new Vector3();
     private readonly _tmpMorphCameraPos = new Vector3();
+    private readonly _cameraFocusPoint = new Vector3();
+    private _developmentObserverCompositionHandler: ((xDelta: number, yDelta: number) => void) | null = null;
     private readonly _tmpActorRight = new Vector3();
     private readonly _tmpActorVelocity = new Vector3();
     private readonly _actorBoundsCenter = new Vector3();
@@ -339,6 +343,9 @@ export class Hero extends BaseHero {
     }
 
     dispose() {
+        this._developmentObserverCompositionHandler = null;
+        this._surfaceContactGuiFolder = null;
+        this._surfaceContactGuiAncestors = [];
         this._clearSurfaceDebug();
         this._touchControls?.dispose();
         this._touchControls = null;
@@ -353,8 +360,16 @@ export class Hero extends BaseHero {
         super.dispose();
     }
 
+    getSurfaceContactGuiHandle() {
+        return this._surfaceContactGuiFolder
+            ? { folder: this._surfaceContactGuiFolder, ancestors: [...this._surfaceContactGuiAncestors] }
+            : null;
+    }
+
     private _getFocusPoint() {
-        return this.posHero.clone();
+        // Procedural model pose is visual-only. Feeding Forward/Pitch offsets
+        // back into this anchor makes the camera chase its own animation.
+        return this._cameraFocusPoint.copy(this.posHero);
     }
 
     private _clearSurfaceDebug() {
@@ -487,6 +502,8 @@ export class Hero extends BaseHero {
             onMountChange: this._changeModelMount,
         });
         const actorGui = this._initActorProfileGUI(characterFolder);
+        this._surfaceContactGuiFolder = actorGui.surfaceContactFolder;
+        this._surfaceContactGuiAncestors = [Hero.guiFolder, actorGui.folder];
         this.initCharacterDetailsGUI(characterFolder);
         const characterMotionFolder = Hero.guiFolder.addFolder({
             title: "Character motion",
@@ -1018,8 +1035,26 @@ export class Hero extends BaseHero {
         return this._heroCamera.getRuntimeMode();
     }
 
+    isCameraDevelopmentObserverActive() {
+        return this._heroCamera.isDevelopmentObserverRequested();
+    }
+
+    getCameraDevelopmentObserverAnchor(out: Vector3) {
+        return this._heroCamera.getDevelopmentObserverAnchor(this.posHero, out);
+    }
+
+    setCameraDevelopmentObserverCompositionHandler(
+        handler: ((xDelta: number, yDelta: number) => void) | null,
+    ) {
+        this._developmentObserverCompositionHandler = handler;
+    }
+
     setCameraRuntimeMode(mode: HeroCameraRuntimeMode) {
-        this._heroCamera.setRuntimeMode(mode, this.posHero);
+        this._heroCamera.setRuntimeMode(mode, this._getFocusPoint());
+    }
+
+    setCameraDebugPreviewEnabled(enabled: boolean) {
+        this._heroCamera.setDebugPreviewEnabled(enabled);
     }
 
     prepareFrame(morphMesh: MorphMesh, _camera: Camera, delta: number) {
@@ -1072,6 +1107,7 @@ export class Hero extends BaseHero {
         this._heroModel.setMotionYaw(modelPose.yaw);
         this._heroModel.setMotionBank(modelPose.bank);
         this._heroModel.setMotionPitch(modelPose.pitch);
+        this._heroModel.setMotionForwardOffset(modelPose.forwardOffset);
         this._syncCameraActorBounds();
 
         const focus = this._getFocusPoint();
@@ -1254,6 +1290,17 @@ export class Hero extends BaseHero {
     protected override onFrameLookInput(yawDelta: number, pitchDelta: number, _zoomDelta: number) {
         if (Math.abs(yawDelta) <= 0.0000001 && Math.abs(pitchDelta) <= 0.0000001) return;
         this.applyCameraLookDelta(yawDelta, pitchDelta);
+    }
+
+    protected override onFrameCompositionPanInput(xDelta: number, yDelta: number) {
+        if (Math.abs(xDelta) <= 0.0000001 && Math.abs(yDelta) <= 0.0000001) return;
+        if (this.confCamera.enable) {
+            this._heroCamera.applyCompositionPanDelta(xDelta, yDelta);
+            return;
+        }
+        if (this._heroCamera.isDevelopmentObserverRequested()) {
+            this._developmentObserverCompositionHandler?.(xDelta, yDelta);
+        }
     }
 
     private _getFlightControlFrame() {

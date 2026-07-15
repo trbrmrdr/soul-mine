@@ -22,6 +22,22 @@ export type GrassInteractionIslandSpreadConfig = {
     connect: number;
     mix: number;
     debug_map_enabled: boolean;
+    debug_channels: GrassInteractionIslandDebugChannels;
+};
+
+export type GrassInteractionPulseDebugChannels = {
+    trail: boolean;
+    pressure: boolean;
+    fresh: boolean;
+    output: boolean;
+};
+
+export type GrassInteractionIslandDebugChannels = {
+    passable: boolean;
+    reachable: boolean;
+    seed: boolean;
+    frontier: boolean;
+    active: boolean;
 };
 
 export type GrassInteractionPulseConfig = {
@@ -32,6 +48,8 @@ export type GrassInteractionPulseConfig = {
     fade_time: number;
     softness: number;
     threshold: number;
+    debug_map_enabled: boolean;
+    debug_channels: GrassInteractionPulseDebugChannels;
     island: GrassInteractionIslandSpreadConfig;
 };
 
@@ -141,6 +159,13 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
         fade_time: 0.85,
         softness: 0.1,
         threshold: 0.08,
+        debug_map_enabled: false,
+        debug_channels: {
+            trail: true,
+            pressure: true,
+            fresh: true,
+            output: true,
+        },
         island: {
             enabled: true,
             radius: 8.0,
@@ -150,6 +175,13 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
             connect: 0.12,
             mix: 0.8,
             debug_map_enabled: false,
+            debug_channels: {
+                passable: true,
+                reachable: true,
+                seed: true,
+                frontier: true,
+                active: true,
+            },
         },
     },
     application: {
@@ -205,8 +237,14 @@ export class GrassTrailConfigModel {
             ...GRASS_TRAIL_DEFAULTS,
             pulse: {
                 ...GRASS_TRAIL_DEFAULTS.pulse,
+                debug_channels: {
+                    ...GRASS_TRAIL_DEFAULTS.pulse.debug_channels,
+                },
                 island: {
                     ...GRASS_TRAIL_DEFAULTS.pulse.island,
+                    debug_channels: {
+                        ...GRASS_TRAIL_DEFAULTS.pulse.island.debug_channels,
+                    },
                 },
             },
             application: {
@@ -222,7 +260,9 @@ export class GrassTrailConfigModel {
         const defaults = GrassTrailConfigModel.createDefaults();
         const raw = asRecord(value);
         const pulseRaw = asRecord(raw.pulse);
+        const pulseDebugRaw = asRecord(pulseRaw.debug_channels);
         const islandRaw = asRecord(pulseRaw.island);
+        const islandDebugRaw = asRecord(islandRaw.debug_channels);
         const applicationRaw = asRecord(raw.application);
         const previewRaw = asRecord(raw.preview);
         const mode = readInteractionMode(
@@ -265,6 +305,13 @@ export class GrassTrailConfigModel {
                 fade_time: clampNumber(pulseRaw.fade_time, defaults.pulse.fade_time, GRASS_TRAIL_LIMITS.pulseFade.min, GRASS_TRAIL_LIMITS.pulseFade.max),
                 softness: clampNumber(pulseRaw.softness, defaults.pulse.softness, GRASS_TRAIL_LIMITS.pulseSoftness.min, GRASS_TRAIL_LIMITS.pulseSoftness.max),
                 threshold: clampNumber(pulseRaw.threshold, defaults.pulse.threshold, GRASS_TRAIL_LIMITS.pulseThreshold.min, GRASS_TRAIL_LIMITS.pulseThreshold.max),
+                debug_map_enabled: pulseRaw.debug_map_enabled === true,
+                debug_channels: {
+                    trail: pulseDebugRaw.trail !== false,
+                    pressure: pulseDebugRaw.pressure !== false,
+                    fresh: pulseDebugRaw.fresh !== false,
+                    output: pulseDebugRaw.output !== false,
+                },
                 island: {
                     enabled: islandRaw.enabled !== false,
                     radius: clampNumber(islandRaw.radius, defaults.pulse.island.radius, GRASS_TRAIL_LIMITS.islandRadius.min, GRASS_TRAIL_LIMITS.islandRadius.max),
@@ -274,6 +321,13 @@ export class GrassTrailConfigModel {
                     connect: clampNumber(islandRaw.connect, defaults.pulse.island.connect, GRASS_TRAIL_LIMITS.islandConnect.min, GRASS_TRAIL_LIMITS.islandConnect.max),
                     mix: clampNumber(islandRaw.mix, defaults.pulse.island.mix, GRASS_TRAIL_LIMITS.islandMix.min, GRASS_TRAIL_LIMITS.islandMix.max),
                     debug_map_enabled: islandRaw.debug_map_enabled === true,
+                    debug_channels: {
+                        passable: islandDebugRaw.passable !== false,
+                        reachable: islandDebugRaw.reachable !== false,
+                        seed: islandDebugRaw.seed !== false,
+                        frontier: islandDebugRaw.frontier !== false,
+                        active: islandDebugRaw.active !== false,
+                    },
                 },
             },
             application: {

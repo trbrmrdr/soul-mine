@@ -393,6 +393,15 @@ export class SkyBoxLabApp {
     }
 
     private _initGui() {
+        this._runtimeFooter.initGui({
+            expanded: true,
+            renderer: this._renderer,
+            copyPayloads: [
+                { title: "copy SkyBox config", getValue: () => this._skyBox.config },
+                { title: "copy Probe config", getValue: () => this._probe.config },
+                { title: "copy Probe state", getValue: () => this._probe.getPersistentState() },
+            ],
+        });
         const lab = options.gui.addFolder({ title: "SkyBox Lab", expanded: true });
         lab.addInput(this._runtimeConfig, "showMorphMesh", { label: "morph" }).on("change", this._saveRuntimeConfig);
         lab.addInput(this._runtimeConfig, "showProbe", { label: "probe" }).on("change", this._saveRuntimeConfig);
@@ -455,17 +464,7 @@ export class SkyBoxLabApp {
             tooltip: "Reset Probe",
             onReset: this._saveProbeConfig,
         });
-
         this._skyBox.initGUI();
-        this._runtimeFooter.initGui({
-            title: "Lab Runtime",
-            expanded: true,
-            copyPayloads: [
-                { title: "copy SkyBox config", getValue: () => this._skyBox.config },
-                { title: "copy Probe config", getValue: () => this._probe.config },
-                { title: "copy Probe state", getValue: () => this._probe.getPersistentState() },
-            ],
-        });
     }
 
     private _syncRuntimeVisibility() {

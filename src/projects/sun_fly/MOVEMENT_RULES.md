@@ -62,6 +62,16 @@
 - `Glide` — зависящее от собственной горизонтальной скорости ослабление падения без запоминания высоты и без создания подъёма;
 - `Jump/Dive` — вертикальные команды игрока.
 
+`Character Motion / Procedural Pose / Forward` является только визуальной позой:
+
+- источник — фактически применённая собственная `_appliedMoveVelocity`,
+  спроецированная на visual heading;
+- carrier-speed и внешняя сила поля не активируют Forward;
+- offset модели и additive pitch не меняют `posHero`, collision, field sample или
+  физику;
+- тот же visual forward-offset сдвигает camera focus socket, чтобы модель и
+  камера не расходились в `WORLD_SCROLL`.
+
 `Space field` отвечает за среду:
 - высоту/толщину поля `field_h`;
 - кривую влияния поля по высоте;

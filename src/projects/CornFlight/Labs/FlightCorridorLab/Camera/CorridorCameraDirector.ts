@@ -8,6 +8,11 @@ import {
     createCorridorCameraPose,
 } from "./CorridorCameraDirectorTypes";
 import { CorridorCameraShotEvaluator } from "./CorridorCameraShotEvaluator";
+import {
+    CorridorCameraPoseKinematics,
+    CorridorCameraPoseResidualTransition,
+    CorridorCameraPoseTransitionSample,
+} from "./CorridorCameraPoseTransition";
 
 const EPSILON = 1e-8;
 const DEFAULT_MODE_TRANSITION_DURATION = 0.48;
@@ -73,21 +78,39 @@ export class CorridorCameraDirector {
     private readonly _normalPose = createCorridorCameraPose();
     private readonly _preSafetyPose = createCorridorCameraPose();
     private readonly _modeTransitionFrom = createCorridorCameraPose();
-    private readonly _modeTransitionBlend = createCorridorCameraPose();
+    private readonly _modeTransitionFromKinematics = new CorridorCameraPoseKinematics();
+    private readonly _modeTransition = new CorridorCameraPoseResidualTransition();
+    private readonly _modeTransitionSample = new CorridorCameraPoseTransitionSample();
+    private readonly _normalKinematics = new CorridorCameraPoseKinematics();
+    private readonly _finalKinematics = new CorridorCameraPoseKinematics();
+    private readonly _lastFinalPose = createCorridorCameraPose();
     private readonly _modeTransitionFromSafetyResult = new CorridorCameraSafetyResult();
     private readonly _handoffFrom = createCorridorCameraPose();
-    private readonly _handoffBlend = createCorridorCameraPose();
+    private readonly _handoffFromKinematics = new CorridorCameraPoseKinematics();
+    private readonly _handoffTransition = new CorridorCameraPoseResidualTransition();
+    private readonly _handoffSample = new CorridorCameraPoseTransitionSample();
     private readonly _finalSafetyResult = new CorridorCameraSafetyResult();
     private readonly _observerForward = new THREE.Vector3();
     private readonly _up = new THREE.Vector3(0, 1, 0);
+    private readonly _previousOperatorVelocity = new THREE.Vector3();
+    private readonly _previousFocusVelocity = new THREE.Vector3();
+    private readonly _previousNormalUp = new THREE.Vector3(0, 1, 0);
+    private readonly _previousNormalUpVelocity = new THREE.Vector3();
+    private readonly _nextFinalVelocity = new THREE.Vector3();
+    private readonly _nextFinalAcceleration = new THREE.Vector3();
     private _fov = 55;
+    private _previousNormalFov = 55;
+    private _previousNormalFovVelocity = 0;
     private _initialized = false;
+    private _normalKinematicsInitialized = false;
+    private _finalKinematicsInitialized = false;
     private _mode: CorridorCameraExperience = "surface";
     private _hasMode = false;
     private _modeTransitionActive = false;
     private _modeTransitionElapsed = 0;
     private _modeTransitionDuration = DEFAULT_MODE_TRANSITION_DURATION;
     private _handoffActive = false;
+    private _handoffNeedsConfigure = false;
     private _handoffElapsed = 0;
     private _handoffDuration = 0.45;
 
@@ -168,45 +191,73 @@ export class CorridorCameraDirector {
         this._preSafetyPose.up.copy(this._up);
         this._preSafetyPose.fov = this._fov;
         this.evaluator.enforceSafety(input, this._preSafetyPose, this._normalPose, this._finalSafetyResult);
+        this._updateNormalKinematics(realDelta, shouldSnap);
+        if (modeTransitionStarted) {
+            this._modeTransition.configure(
+                this._modeTransitionFrom,
+                this._modeTransitionFromKinematics,
+                this._normalPose,
+                this._normalKinematics,
+                this._modeTransitionDuration,
+            );
+        }
+        if (this._handoffActive && this._handoffNeedsConfigure) {
+            this._handoffTransition.configure(
+                this._handoffFrom,
+                this._handoffFromKinematics,
+                this._normalPose,
+                this._normalKinematics,
+                this._handoffDuration,
+            );
+            this._handoffNeedsConfigure = false;
+        }
 
         if (this._handoffActive) {
             this._handoffElapsed += Math.max(0, finite(realDelta, 0));
-            const weight = THREE.MathUtils.smootherstep(
-                this._handoffElapsed,
+            const weight = THREE.MathUtils.clamp(
+                this._handoffElapsed / Math.max(0.001, this._handoffDuration),
                 0,
-                Math.max(0.001, this._handoffDuration),
+                1,
             );
-            this._blendPoses(this._handoffFrom, this._normalPose, weight, this._handoffBlend);
-            this.evaluator.enforceSafety(input, this._handoffBlend, this.snapshot.final, this._finalSafetyResult);
+            this._handoffTransition.sampleElapsed(
+                this._handoffElapsed,
+                this._normalPose,
+                this._normalKinematics,
+                this._handoffSample,
+            );
+            this.evaluator.enforceSafety(
+                input,
+                this._handoffSample.pose,
+                this.snapshot.final,
+                this._finalSafetyResult,
+            );
             this.snapshot.handoffWeight = weight;
             if (weight >= 1 - 1e-6) this._handoffActive = false;
         } else if (this._modeTransitionActive) {
             if (!modeTransitionStarted) {
                 this._modeTransitionElapsed += Math.max(0, finite(realDelta, 0));
             }
-            const weight = modeTransitionStarted
-                ? 0
-                : THREE.MathUtils.smootherstep(
-                    this._modeTransitionElapsed,
-                    0,
-                    Math.max(0.001, this._modeTransitionDuration),
-                );
+            const weight = modeTransitionStarted ? 0 : THREE.MathUtils.clamp(
+                this._modeTransitionElapsed / Math.max(0.001, this._modeTransitionDuration),
+                0,
+                1,
+            );
             if (weight <= 1e-8) {
-                // The previous rendered pose is the exact first sample. This is
-                // what prevents a new profile's bounded spring from producing a
-                // one-frame clamp jump.
+                // The previous rendered pose and its derivatives are the exact
+                // first sample. The residual quintic then rejoins the moving
+                // baseline without inserting a hidden stop.
                 this._copyPose(this._modeTransitionFrom, this.snapshot.final);
                 this._finalSafetyResult.copy(this._modeTransitionFromSafetyResult);
             } else {
-                this._blendPoses(
-                    this._modeTransitionFrom,
+                this._modeTransition.sampleElapsed(
+                    this._modeTransitionElapsed,
                     this._normalPose,
-                    weight,
-                    this._modeTransitionBlend,
+                    this._normalKinematics,
+                    this._modeTransitionSample,
                 );
                 this.evaluator.enforceSafety(
                     input,
-                    this._modeTransitionBlend,
+                    this._modeTransitionSample.pose,
                     this.snapshot.final,
                     this._finalSafetyResult,
                 );
@@ -217,6 +268,8 @@ export class CorridorCameraDirector {
             this._copyPose(this._normalPose, this.snapshot.final);
             this.snapshot.handoffWeight = 1;
         }
+
+        this._updateFinalKinematics(realDelta, shouldSnap, modeTransitionStarted);
 
         this.snapshot.safetyResult.copy(this._finalSafetyResult);
         this.snapshot.focusTarget.copy(this._focusSpring.value);
@@ -258,12 +311,15 @@ export class CorridorCameraDirector {
         this._handoffFrom.fov = Number.isFinite(observerFov) ? observerFov : this.snapshot.final.fov;
         this._handoffElapsed = 0;
         this._handoffDuration = Math.max(0.001, finite(duration, 0.45));
+        this._handoffFromKinematics.reset();
+        this._handoffNeedsConfigure = true;
         this._handoffActive = true;
         return true;
     }
 
     cancelObserverHandoff() {
         this._handoffActive = false;
+        this._handoffNeedsConfigure = false;
         this._handoffElapsed = 0;
         this.snapshot.handoffActive = false;
         this.snapshot.handoffWeight = 1;
@@ -274,6 +330,16 @@ export class CorridorCameraDirector {
         this._operatorSpring.reset();
         this._up.set(0, 1, 0);
         this._fov = 55;
+        this._normalKinematics.reset();
+        this._finalKinematics.reset();
+        this._previousOperatorVelocity.set(0, 0, 0);
+        this._previousFocusVelocity.set(0, 0, 0);
+        this._previousNormalUp.set(0, 1, 0);
+        this._previousNormalUpVelocity.set(0, 0, 0);
+        this._previousNormalFov = 55;
+        this._previousNormalFovVelocity = 0;
+        this._normalKinematicsInitialized = false;
+        this._finalKinematicsInitialized = false;
         this._initialized = false;
         this._mode = "surface";
         this._hasMode = false;
@@ -296,6 +362,98 @@ export class CorridorCameraDirector {
         }
     }
 
+    private _updateNormalKinematics(deltaValue: number, snap: boolean) {
+        const delta = THREE.MathUtils.clamp(finite(deltaValue, 0), 0, 0.1);
+        const kinematics = this._normalKinematics;
+        if (snap || !this._normalKinematicsInitialized || delta <= 1e-8) {
+            kinematics.reset();
+            kinematics.positionVelocity.copy(this._operatorSpring.velocity);
+            kinematics.lookAtVelocity.copy(this._focusSpring.velocity);
+            this._normalKinematicsInitialized = true;
+        } else {
+            kinematics.positionVelocity.copy(this._operatorSpring.velocity);
+            kinematics.positionAcceleration.copy(kinematics.positionVelocity)
+                .sub(this._previousOperatorVelocity)
+                .multiplyScalar(1 / delta);
+            kinematics.lookAtVelocity.copy(this._focusSpring.velocity);
+            kinematics.lookAtAcceleration.copy(kinematics.lookAtVelocity)
+                .sub(this._previousFocusVelocity)
+                .multiplyScalar(1 / delta);
+            kinematics.upVelocity.copy(this._normalPose.up)
+                .sub(this._previousNormalUp)
+                .multiplyScalar(1 / delta);
+            kinematics.upAcceleration.copy(kinematics.upVelocity)
+                .sub(this._previousNormalUpVelocity)
+                .multiplyScalar(1 / delta);
+            kinematics.fovVelocity = (this._normalPose.fov - this._previousNormalFov) / delta;
+            kinematics.fovAcceleration = (
+                kinematics.fovVelocity - this._previousNormalFovVelocity
+            ) / delta;
+        }
+        this._previousOperatorVelocity.copy(kinematics.positionVelocity);
+        this._previousFocusVelocity.copy(kinematics.lookAtVelocity);
+        this._previousNormalUp.copy(this._normalPose.up);
+        this._previousNormalUpVelocity.copy(kinematics.upVelocity);
+        this._previousNormalFov = this._normalPose.fov;
+        this._previousNormalFovVelocity = kinematics.fovVelocity;
+    }
+
+    private _updateFinalKinematics(
+        deltaValue: number,
+        snap: boolean,
+        preservePreviousDerivatives: boolean,
+    ) {
+        const pose = this.snapshot.final;
+        const delta = THREE.MathUtils.clamp(finite(deltaValue, 0), 0, 0.1);
+        if (snap || !this._finalKinematicsInitialized) {
+            this._finalKinematics.reset();
+            this._finalKinematicsInitialized = true;
+        } else if (!preservePreviousDerivatives && delta > 1e-8) {
+            this._updateVectorDerivative(
+                pose.position,
+                this._lastFinalPose.position,
+                this._finalKinematics.positionVelocity,
+                this._finalKinematics.positionAcceleration,
+                delta,
+            );
+            this._updateVectorDerivative(
+                pose.lookAt,
+                this._lastFinalPose.lookAt,
+                this._finalKinematics.lookAtVelocity,
+                this._finalKinematics.lookAtAcceleration,
+                delta,
+            );
+            this._updateVectorDerivative(
+                pose.up,
+                this._lastFinalPose.up,
+                this._finalKinematics.upVelocity,
+                this._finalKinematics.upAcceleration,
+                delta,
+            );
+            const previousFovVelocity = this._finalKinematics.fovVelocity;
+            this._finalKinematics.fovVelocity = (pose.fov - this._lastFinalPose.fov) / delta;
+            this._finalKinematics.fovAcceleration = (
+                this._finalKinematics.fovVelocity - previousFovVelocity
+            ) / delta;
+        }
+        this._copyPose(pose, this._lastFinalPose);
+    }
+
+    private _updateVectorDerivative(
+        value: THREE.Vector3,
+        previousValue: THREE.Vector3,
+        velocity: THREE.Vector3,
+        acceleration: THREE.Vector3,
+        delta: number,
+    ) {
+        this._nextFinalVelocity.copy(value).sub(previousValue).multiplyScalar(1 / delta);
+        this._nextFinalAcceleration.copy(this._nextFinalVelocity)
+            .sub(velocity)
+            .multiplyScalar(1 / delta);
+        velocity.copy(this._nextFinalVelocity);
+        acceleration.copy(this._nextFinalAcceleration);
+    }
+
     private _resolveFramingWeight(input: CorridorCameraDirectorInput) {
         const fallback = input.mode === "aim" ? 1 : input.mode === "transfer" ? 0.68 : 0;
         return THREE.MathUtils.clamp(finite(input.framingWeight, fallback), 0, 1);
@@ -307,6 +465,7 @@ export class CorridorCameraDirector {
         durationValue?: number,
     ) {
         this._copyPose(this.snapshot.final, this._modeTransitionFrom);
+        this._modeTransitionFromKinematics.copy(this._finalKinematics);
         this._modeTransitionFromSafetyResult.copy(this.snapshot.safetyResult);
         this._modeTransitionElapsed = 0;
         this._modeTransitionDuration = Math.max(
@@ -343,21 +502,6 @@ export class CorridorCameraDirector {
         target.fov = source.fov;
     }
 
-    private _blendPoses(
-        from: CorridorCameraPose,
-        to: CorridorCameraPose,
-        weightValue: number,
-        target: CorridorCameraPose,
-    ) {
-        const weight = THREE.MathUtils.clamp(weightValue, 0, 1);
-        target.position.lerpVectors(from.position, to.position, weight);
-        target.lookAt.lerpVectors(from.lookAt, to.lookAt, weight);
-        target.up.lerpVectors(from.up, to.up, weight);
-        if (target.up.lengthSq() < EPSILON) target.up.copy(to.up);
-        if (target.up.lengthSq() < EPSILON) target.up.set(0, 1, 0);
-        else target.up.normalize();
-        target.fov = THREE.MathUtils.lerp(from.fov, to.fov, weight);
-    }
 }
 
 function finite(value: unknown, fallback: number) {

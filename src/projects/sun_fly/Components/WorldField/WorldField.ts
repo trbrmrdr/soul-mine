@@ -87,6 +87,8 @@ export class WorldField {
     private _surfaceTextureResolution = 0;
     private _surfaceTextureWidth = 0;
     private _surfaceTextureStateKey = "";
+    /** Shared GPU height texture owners; visual MorphMesh is only one consumer. */
+    private readonly _surfaceTextureConsumers = new Set<string>();
     private readonly _surfaceTextureFieldCenter = new Vector2();
     private readonly _surfaceTextureOffset = new Vector2();
     private readonly _tmpFieldShiftWorld = new Vector3();
@@ -641,6 +643,23 @@ export class WorldField {
         this.heightTexturePx = px;
     }
 
+    /**
+     * Keeps the shared surface texture alive while at least one production
+     * consumer needs it. This prevents Morph display modes from disposing data
+     * used independently by CloudField Island.
+     */
+    setSurfaceTextureDemand(consumer: string, enabled: boolean) {
+        const key = String(consumer || "").trim();
+        if (!key) return this._surfaceTextureConsumers.size;
+        if (enabled) {
+            this._surfaceTextureConsumers.add(key);
+        } else {
+            const released = this._surfaceTextureConsumers.delete(key);
+            if (released && this._surfaceTextureConsumers.size === 0) this.disposeSurfaceTexture();
+        }
+        return this._surfaceTextureConsumers.size;
+    }
+
     disposeSurfaceTexture() {
         if (this.heightTexture instanceof DataTexture) {
             this.heightTexture.dispose();
@@ -1006,6 +1025,7 @@ export class WorldField {
     }
 
     dispose() {
+        this._surfaceTextureConsumers.clear();
         this.disposeSurfaceTexture();
         this._chunkBuildStateKey = "";
         this._chunkDataStateKey = "";

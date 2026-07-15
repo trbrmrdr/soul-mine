@@ -57,6 +57,11 @@ GUI намеренно разделён по ответственности, н�
   как `WorldField Ground Height Mask`. Grass, Surface Objects и Trees могут читать
   его без новой карты. Grass/Trees поддерживают `Height` и `Height × Density`,
   Surface Objects — `Off / Height`. Общий Morph opacity в это поле намеренно не входит.
+- CloudField Island является независимым потребителем production height-data:
+  `cloud_height` использует собственный порог, `world_height_mask` читает этот общий
+  Ground Height Mask, а `full_surface` принимает всё окно высот. `Hidden/Wire/Solid`,
+  Legacy/PBR, opacity и depth-writing Morph cap не включают и не блокируют Island;
+  cap остаётся только диагностикой визуального occlusion.
 - PBR-грунт не наследует legacy metalness. Как в локальном SeedThree terrain,
   `metalness = 0`, а `roughness floor` по умолчанию равен `0.88`; roughness-map
   добавляет вариацию, но не делает землю полированной.
@@ -111,6 +116,9 @@ GUI намеренно разделён по ответственности, н�
 - Shadow map по умолчанию выключена. Размер и радиус задаются явно в GUI.
 - Изменение height-параметров пересобирает chunk-data по state key; обычный кадр
   переиспользует чанки и surface texture.
+- Surface texture принадлежит `WorldField` и удерживается общим consumer demand.
+  Выключение или скрытие MorphMesh снимает только его собственный demand; texture
+  освобождается лишь когда она больше не нужна ни MorphMesh, ни CloudField Island.
 
 ## Источник
 

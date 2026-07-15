@@ -1665,12 +1665,7 @@ export class BaseApp {
             title: "Tools",
             expanded: false,
             fullscreenTarget: this.div_click,
-            getRendererStats: () => ({
-                calls: Number(this.webGLRenderer?.info?.render?.calls) || 0,
-                triangles: Number(this.webGLRenderer?.info?.render?.triangles) || 0,
-                textures: Number(this.webGLRenderer?.info?.memory?.textures) || 0,
-                geometries: Number(this.webGLRenderer?.info?.memory?.geometries) || 0,
-            }),
+            renderer: this.webGLRenderer,
         });
     }
 

@@ -84,7 +84,6 @@ export class HeroCameraVerticalRig {
         fallK: 0,
         cameraPitchIntent: 0,
         verticalIntent: 0,
-        posePitch: 0,
         resolvedVelocity: new Vector3(),
         resolvedAcceleration: new Vector3(),
         intentVelocity: new Vector3(),
@@ -149,7 +148,6 @@ export class HeroCameraVerticalRig {
         prepared.fallK = motionState.fallK;
         prepared.cameraPitchIntent = motionState.cameraPitchIntent;
         prepared.verticalIntent = motionState.verticalIntent;
-        prepared.posePitch = motionState.posePitch;
         // CameraTargetFrame: resolved-факты копируются как есть; jump signal
         // ниже правит только художественные каналы (total/self), не resolved.
         prepared.resolvedVelocity.copy(motionState.resolvedVelocity);

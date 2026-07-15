@@ -42,25 +42,7 @@ export const CLOUD_FIELD_GUI = {
     mode: "render mode",
     quality: "quality",
     renderScale: "render scale",
-    centerWindow: "center window",
-    lodDistance: "lod distance",
     farDistance: "far distance",
-    dataWindow: "data window",
-    edgeFade: "edge fade",
-    mapPreview: "legacy CPU map",
-} as const;
-
-export const CLOUD_FIELD_VOLUME_RENDER_SIDES_OPTIONS = {
-    Both: "both",
-    "From above": "above",
-    "From below": "below",
-} as const;
-
-export const CLOUD_FIELD_VOLUME_PROFILE_OPTIONS = {
-    "Both / inside": "both",
-    "Camera above": "above",
-    "Camera below": "below",
-    "Island only": "island",
 } as const;
 
 export const CLOUD_FIELD_VOLUME_APPEARANCE_CONTROLS = {
@@ -68,14 +50,10 @@ export const CLOUD_FIELD_VOLUME_APPEARANCE_CONTROLS = {
     undersideDensity: { min: 0.25, max: 1, step: 0.01 },
 } as const;
 
-export const CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS = {
+export const CLOUD_FIELD_VOLUME_GEOMETRY_CONTROLS = {
     world: {
         altitude: { min: -20, max: 50, step: 0.01 },
         height: { min: 0, max: 80, step: 0.01 },
-    },
-    island: {
-        altitude: { min: 0, max: 20, step: 0.01 },
-        height: { min: 0.1, max: 80, step: 0.01 },
     },
     haze: { min: 0, max: 1, step: 0.001 },
 } as const;
@@ -83,7 +61,7 @@ export const CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS = {
 export const CLOUD_FIELD_RENDER_BUDGET_INFO: ConfigDescriptionItem[] = [
     { name: "far distance", label: "Дальность облаков", desc: "Максимальная длина cloud raymarch от активной камеры.", showInInfo: false },
     { name: "shadow / LOD distance", label: "Дальность Shadow / LOD", desc: "Номинальная дистанция перехода плотности и shadow-detail.", showInInfo: false },
-    { name: "legacy CPU map", label: "Legacy CPU Map", desc: "Включает старую CPU density-map только для сравнения.", showInInfo: false },
+    { name: "shader view", label: "Диагностика shader", desc: "Final показывает итог; Cloud only, Depth и Density включают читаемые диагностические представления и временно отключают camera-frustum skip.", showInInfo: false },
     {
         name: "screen pass",
         desc: "Включает основной cloud-only composer pass. При выключении тучи не маршируются, а исходная сцена и background остаются без изменений.",
@@ -105,10 +83,6 @@ export const CLOUD_FIELD_RENDER_BUDGET_INFO: ConfigDescriptionItem[] = [
     {
         name: "stable baseline",
         desc: "Эти настройки принадлежат исходному стабильному screen-pass. Experimental State Field выключен по умолчанию и при выключении не меняет material или render target baseline.",
-    },
-    {
-        name: "legacy CPU map",
-        desc: "Включает только старый CPU preview density-map для сравнения и диагностики; основной screen pass эту карту не использует.",
     },
 ];
 
@@ -133,8 +107,8 @@ export const CLOUD_FIELD_STATE_INFO: ConfigDescriptionItem[] = [
         desc: "Shader-only просмотр состояния: coverage окрашивает macro field зелёным, cloud_type — вариацию типа облачной области синим. Interaction-каналов и следа героя больше нет.",
     },
     {
-        name: "debug map / map size",
-        desc: "Debug map рисуется напрямую из GPU State Field без readback: зелёный показывает coverage, синий — cloud type; белый сектор — камера, голубой — герой/движение, жёлтый вектор — ветер.",
+        name: "debug map",
+        desc: "Debug map рисуется напрямую из GPU State Field без readback: зелёный показывает coverage, синий — cloud type; белый сектор — камера, голубой — герой/движение, жёлтый вектор — ветер. Размер, zoom и центр задаёт общий Debug Map Dock.",
     },
     {
         name: "camera-centered guard band",
@@ -279,14 +253,17 @@ export const CLOUD_FIELD_SCREEN_MONITORS: MonitorListItem[] = [
     { key: "screen_depth_ok", label: "scene depth" },
     { key: "screen_cloud_ms", label: "submit ms", format: (v: number) => Number(v || 0).toFixed(2) },
     { key: "screen_cloud_ms", label: "submit graph", view: "graph", min: 0, max: 8 },
+    { key: "upper_camera_visible", label: "upper in camera" },
+    { key: "cloud_march_culled", label: "march skipped" },
 ];
 
 export const CLOUD_FIELD_ISLAND_MONITORS: MonitorListItem[] = [
     { key: "island_requested", label: "requested" },
-    { key: "island_mask_ready", label: "height mask ready" },
-    { key: "island_depth_safe", label: "depth-safe cap" },
+    { key: "island_mask_ready", label: "source ready" },
+    { key: "island_depth_safe", label: "visual depth cap" },
     { key: "island_available", label: "available" },
     { key: "island_active", label: "active" },
+    { key: "island_camera_visible", label: "in camera" },
 ];
 
 export const CLOUD_FIELD_SKY_TIME_MONITORS: MonitorListItem[] = [
@@ -300,7 +277,7 @@ export const CLOUD_FIELD_SKY_TIME_MONITORS: MonitorListItem[] = [
 export const CLOUD_FIELD_ROOT_INFO: ConfigDescriptionItem[] = [
     {
         name: "enabled",
-        desc: "Включает runtime-слой туч. Активный путь — только Screen pass (main); старая carrier/soft-геометрия выключена.",
+        desc: "Включает runtime-слой туч. Активный путь — только Screen pass (main); старая carrier/soft-геометрия удалена.",
     },
     {
         name: CLOUD_FIELD_GUI.screenPass,
@@ -322,65 +299,6 @@ export const CLOUD_FIELD_ROOT_INFO: ConfigDescriptionItem[] = [
         name: "background sky",
         desc: "SkyBox рисуется первым как дальний background, затем CloudField добавляет объёмные тучи с учётом scene depth. Удалённый Cloud sky (legacy) больше не участвует в render pipeline и не имеет настроек.",
     },
-    {
-        name: "visible_n / map_size",
-        desc: "В screen-only режиме остаются нулями: shader не строит chunk carrier и не пересобирает density-map.",
-    },
-];
-
-export const CLOUD_FIELD_SCREEN_INFO: ConfigDescriptionItem[] = [
-    {
-        name: `${CLOUD_FIELD_GUI.screenPass} / depth_ok`,
-        desc: "Cloud pass стоит сразу после RenderPass и получает согласованные color+depth сцены; raymarch останавливается на scene depth, включая depth-only proxy прозрачного MorphMesh. depth_ok=false оставляет исходную сцену без облаков.",
-    },
-    {
-        name: CLOUD_FIELD_GUI.mode,
-        desc: "world_clouds (source_world) - основной игровой режим: прозрачный cloud-only слой композитится поверх сцены по камере/depth. reference_1_1 (source_reference) - locked эталон ShaderToy fullscreen. Legacy source_clouds/flow/debug мигрируют в source_world.",
-    },
-    {
-        name: "presets",
-        desc: "reference 1:1 - эталон оригинала. world current - стабильный source вариант. signed LOD test - альтернативная density-модель. world mobile - бюджетный preset.",
-    },
-    {
-        name: "mood / exposure / wind_dir",
-        desc: "Только для source_world: mood - аналог ShaderToy mouse_y (настроение неба/солнца), exposure - яркость облаков, wind_dir - направление ветра в градусах (wind задаёт скорость).",
-    },
-    {
-        name: `${CLOUD_FIELD_GUI.quality} / steps / ${CLOUD_FIELD_GUI.renderScale}`,
-        desc: "Quality задаёт базовый budget source volume: low=48, medium=72, high=96. Scale снижает только cloud target, не общий canvas, поэтому картинка сцены не ломается.",
-    },
-    {
-        name: "altitude / height / terrain clearance",
-        desc: "Cloud slab закреплён в world-space: clearance=0 использует bottom=altitude-height*0.5 и разрешает fly-through/дымку у MorphMesh; положительный clearance приподнимает слой над рельефом. Камера никогда не двигает slab за собой.",
-    },
-    {
-        name: `${CLOUD_FIELD_GUI.farDistance} / ${CLOUD_FIELD_GUI.dataWindow} / ${CLOUD_FIELD_GUI.edgeFade}`,
-        desc: "Far distance измеряется в World chunks и переводится в world-units через chunkSize. Data window задаёт cloud window вокруг камеры и автоматически расширяется до far distance*2+1, чтобы не резать вид вперёд. Edge fade мягко гасит край окна.",
-    },
-    {
-        name: "frequency / coverage / open_sky",
-        desc: "Coverage задаёт плотность массива. open_sky вырезает крупные просветы, через которые виден отдельный background-слой и уже нарисованная сцена.",
-    },
-    {
-        name: `detail / wind / ${CLOUD_FIELD_GUI.centerWindow}`,
-        desc: "cloud_model переключает source density и signed_lod. Detail добавляет внутреннюю source-noise структуру. Center window держит полную детализацию около камеры, дальше detail мягче для стабильного горизонта.",
-    },
-    {
-        name: "mood / colors / fog",
-        desc: "Mood задаёт reference-настроение, exposure и light поднимают яркость, shadow_color/cloud_color/sun_color подмешиваются в source_world, fog подмешивает backColor вдали.",
-    },
-    {
-        name: "depth_bias",
-        desc: "depth_bias слегка отодвигает отсечение от scene depth, чтобы тучи не спорили с геометрией сцены.",
-    },
-    {
-        name: "dither",
-        desc: "Dither берётся из стабильной 1024 noise-карты и сглаживает low-step marching без временного шума.",
-    },
-    {
-        name: "render_w / render_h / cloud_ms",
-        desc: "Живой размер cloud render target и CPU-время pass-а за кадр. Это быстрый монитор бюджета, не точный GPU timer.",
-    },
 ];
 
 export const CLOUD_FIELD_PRESET_INFO: ConfigDescriptionItem[] = [
@@ -398,7 +316,7 @@ export const CLOUD_FIELD_PRESET_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "world mobile",
-        desc: "Уменьшает render scale, дальность, detail и внутреннее окно, сохраняет fly-through и выключает legacy CPU map.",
+        desc: "Уменьшает render scale, дальность, detail и внутреннее окно, сохраняя fly-through.",
     },
 ];
 
@@ -410,9 +328,12 @@ export const CLOUD_FIELD_STATE_PRESET_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const CLOUD_FIELD_APPEARANCE_INFO: ConfigDescriptionItem[] = [
+    { name: "upper altitude", label: "Высота Upper", desc: "Положение верхнего cloud slab в world-space. В Island only значение сохраняется, но слой не маршируется.", showInInfo: false },
+    { name: "upper height", label: "Толщина Upper", desc: "Вертикальная толщина только верхнего cloud slab.", showInInfo: false },
+    { name: "upper haze", label: "Дымка Upper", desc: "Дистанционное смешивание с fog-color только для Upper interval.", showInInfo: false },
     {
-        name: "altitude / height / haze / terrain clearance",
-        desc: "При stable mode эти значения сохраняют baseline. Для Both/Above/Below Altitude и Height задают world-space slab. Для Island Altitude становится зазором под Morph cap, Height — глубиной underside; Haze везде использует общий fog-параметр cloud pass.",
+        name: "upper geometry / terrain clearance",
+        desc: "Upper Altitude/Height/Haze принадлежат только верхнему slab. Island хранит отдельные Altitude/Height/Haze; Upper + Island использует оба набора без третьего профиля.",
     },
     {
         name: "coverage / open sky / opacity",
@@ -432,29 +353,17 @@ export const CLOUD_FIELD_VOLUME_APPEARANCE_INFO: ConfigDescriptionItem[] = [
     {
         name: "experimental",
         label: "Экспериментальная модель объёма",
-        desc: "Включает профили геометрии и сторон текущего cloud raymarch. Палитра вынесена в Sky & Cloud Appearance и остаётся общей для stable/experimental.",
-        showInInfo: false,
-    },
-    {
-        name: "profile",
-        label: "Профиль объёма",
-        desc: "Выбирает отдельные Altitude/Height/Haze и семантику видимости. Значения редактируются в World / appearance и запоминаются для каждого профиля.",
-        bullets: [
-            "Both / inside — верхний slab виден с обеих сторон и внутри.",
-            "Camera above — внешний вид только камерой сверху.",
-            "Camera below — внешний вид только камерой снизу.",
-            "Island only — включает safety gate островов и оставляет только нижний island volume.",
-        ],
+        desc: "Включает экспериментальный shader объёма и Island layer. Палитра остаётся общей для stable/experimental, а выбор слоя выполняется одним Mode внутри Island clouds.",
         showInInfo: false,
     },
     {
         name: "legacy-safe experiment",
-        desc: "При OFF восстанавливаются сохранённые Stable Altitude/Height/Haze и исходный screen-pass. Выбранный experimental профиль сохраняется отдельно и не портит baseline.",
+        desc: "При OFF восстанавливаются сохранённые Stable Altitude/Height/Haze и исходный screen-pass. Experimental геометрия сохраняется отдельно и не портит baseline.",
         fieldHelp: false,
     },
     {
-        name: "profile visibility cost",
-        desc: "Above/Below экономят raymarch только когда камера находится с исключённой стороны. Внутри cloud slab early-out не применяется, поэтому одинаковый FPS внутри слоя является ожидаемым.",
+        name: "automatic visibility",
+        desc: "Upper и Island проверяются отдельно по фрустуму активной игровой камеры. Это автоматическая оптимизация и не требует ручных Camera Above/Below профилей.",
         fieldHelp: false,
     },
 ];
@@ -479,25 +388,81 @@ export const CLOUD_FIELD_SUN_COLORS_INFO: ConfigDescriptionItem[] = [
 ];
 
 export const CLOUD_FIELD_ISLAND_CLOUDS_INFO: ConfigDescriptionItem[] = [
+    { name: "enabled", label: "Island experiment", desc: "Включает только Island layer. При OFF сохранённый Island-only mode безопасно возвращается к Upper.", showInInfo: false },
+    { name: "mode", label: "Состав облачных слоёв", desc: "Upper only использует Upper geometry, Island only — Island geometry, Upper + Island включает оба независимых набора.", showInInfo: false },
+    { name: "island altitude", label: "Высота Island", desc: "Положительное значение опускает верхнюю границу Island ниже height surface; это относительный altitude, а не положение MorphMesh.", showInInfo: false },
+    { name: "island height", label: "Толщина Island", desc: "Вертикальная толщина облачного тела вниз от Island altitude.", showInInfo: false },
+    { name: "island haze", label: "Дымка Island", desc: "Дистанционное смешивание с fog-color только для Island interval; Upper haze не меняет.", showInInfo: false },
     {
         name: "requested / available / active",
-        desc: "Requested означает выбранный Island mode. Available требует готовую Morph Height Mask и depth-writing cap; Active означает, что shader variant действительно выполняется. Soft preview намеренно блокируется, чтобы underside не протекал поверх поверхности.",
+        desc: "Requested означает выбранный Island mode. Available зависит от выбранного production height-source, но не от Hidden/Wire/PBR режима MorphMesh. Visual depth cap остаётся только диагностикой перекрытия.",
+        fieldHelp: false,
     },
     {
         name: "enabled / mode",
-        desc: "Safety gate отдельного island-volume. Upper only сохраняет верхний slab, Upper + Island добавляет нижние острова, Island only оставляет только островной объём.",
+        desc: "Enable включает отдельный island-volume. Upper only сохраняет верхний slab, Upper + Island добавляет острова, Island only оставляет только островной объём.",
+        fieldHelp: false,
     },
     {
-        name: "depth / surface gap",
-        desc: "Depth задаёт толщину облачного тела под общей Morph/WorldField surface mask; Surface gap отделяет его верхнюю границу от поверхности. При активном Island profile ими управляют видимые профильные Height/Altitude; эти advanced-поля используются режимом Upper + Island из других профилей.",
+        name: "independent layer geometry",
+        desc: "Upper и Island хранят отдельные Altitude/Height/Haze. Комбинированный режим читает оба набора и не создаёт третью копию настроек.",
+        fieldHelp: false,
+    },
+];
+
+export const CLOUD_FIELD_ISLAND_SHAPE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "shape variant",
+        label: "Модель корпуса Island",
+        desc: "Cloud body V1 полностью сохраняет прежний мягкий объём; Tapered island V2 строит более цельный сужающийся корпус без общей плоской нижней границы.",
+        showInInfo: false,
     },
     {
-        name: "density / edge softness / detail",
-        desc: "Density масштабирует заполнение, Edge softness сглаживает вертикальную границу, Detail добавляет внутреннюю структуру только внутри занятого island interval.",
+        name: "underside taper",
+        label: "Сужение нижней части",
+        desc: "Только для V2: связывает локальную толщину корпуса с плавной occupancy-маской и крупным XZ-шумом. 0 приближает форму к экструзии, 1 сильнее сужает края и разрывает общий нижний срез.",
+        showInInfo: false,
+    },
+    { name: "density", label: "Плотность Island", desc: "Масштаб заполнения островного корпуса после height-mask.", showInInfo: false },
+    {
+        name: "edge softness",
+        label: "Сглаживание края Island",
+        desc: "В V1 задаёт широкую мягкую верхнюю и нижнюю границу. В V2 ограничено узким anti-alias швом около одного raymarch-шага и не создаёт бархатную оболочку.",
+        showInInfo: false,
     },
     {
-        name: "render sides",
-        desc: "Below пропускает островной raymarch для камеры выше cap; Both оставляет объём доступным с обеих сторон.",
+        name: "detail",
+        label: "Детализация Island",
+        desc: "В V1 управляет billow/noise-октавами. В V2 добавляет только мелкую неоднородность цельного корпуса, не меняя production height-mask.",
+        showInInfo: false,
+    },
+    {
+        name: "single screen-pass variant",
+        desc: "V2 выбирается uniform-ом внутри существующего Island interval: новая текстура, render target, material-pass или отдельная карта не создаются. V1 остаётся безопасным fallback для старых save.",
+        fieldHelp: false,
+    },
+];
+
+export const CLOUD_FIELD_ISLAND_DISTRIBUTION_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "source",
+        desc: "Cloud height mask использует общую WorldField height texture, но собственный независимый порог CloudField. World height mask повторяет общий Height mask Morph/Grass. Full height surface нужен для диагностики и не вырезает островки.",
+        showInInfo: false,
+    },
+    { name: "height min", label: "Минимум height-mask", desc: "Нижняя точка нормализации общей WorldField height texture для собственного Cloud mask.", showInInfo: false },
+    { name: "height max", label: "Максимум height-mask", desc: "Верхняя точка нормализации общей WorldField height texture для собственного Cloud mask.", showInInfo: false },
+    { name: "invert", label: "Инверсия height-mask", desc: "Меняет выбранные возвышенности и впадины местами.", showInInfo: false },
+    { name: "cutoff", label: "Порог островов", desc: "Определяет границу занятых texel после нормализации высоты.", showInInfo: false },
+    { name: "softness", label: "Мягкость height-mask", desc: "Сглаживает порог островов без второй texture или render target.", showInInfo: false },
+    {
+        name: "height min / max / invert",
+        desc: "Диапазон переводит высоту поверхности в 0–1. Invert меняет выбранные возвышенности и впадины местами. Эти controls видимы только для Cloud height mask.",
+        fieldHelp: false,
+    },
+    {
+        name: "cutoff / softness",
+        desc: "Cutoff определяет границу островов, Softness сглаживает её без второй texture, render target или зависимости от материала MorphMesh.",
+        fieldHelp: false,
     },
 ];
 
@@ -614,72 +579,11 @@ export const CLOUD_FIELD_LIGHT_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "depth bias / dither",
-        desc: "Depth bias сдвигает остановку raymarch перед scene depth, dither распределяет low-step banding стабильной noise-текстурой. Haze находится рядом с Altitude/Height и сохраняется по volume profile.",
+        desc: "Depth bias сдвигает остановку raymarch перед scene depth, dither распределяет low-step banding стабильной noise-текстурой. Upper Haze хранится со Stable/Experimental geometry, Island Haze — в собственном слое.",
     },
     {
         name: "sun glow / flare",
         desc: "Управляют художественной солнечной энергией в освещении облаков. Положение и верхняя точка вынесены в SkyTimeState / Solar path и здесь больше не дублируются.",
     },
     { name: "cloud colors", desc: "Shadow/Body/Light принадлежат единственной группе Sky & Cloud Appearance и здесь не дублируются." },
-];
-
-export const CLOUD_FIELD_MAP_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "frequency / octaves",
-        desc: "Масштаб и детализация procedural density-map. Карта живёт в field-space и едет через WorldField.",
-    },
-    {
-        name: "coverage / softness",
-        desc: "Coverage задаёт, сколько облачных зон остаётся после threshold. Softness сглаживает край облака.",
-    },
-    {
-        name: "seed",
-        desc: "Сдвиг procedural noise, чтобы получать другую карту без изменения WorldField.",
-    },
-];
-
-export const CLOUD_FIELD_SOFT_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "enabled",
-        desc: "Optional legacy shader-layer: стопка квадов над carrier density-map для дополнительной дымки. Не основной визуал и не замена Screen pass.",
-    },
-    {
-        name: "layers",
-        desc: "Количество вертикальных квадов внутри altitude/height. Больше слоёв - объёмнее облако и дороже fill-rate.",
-    },
-    {
-        name: "detail / warp",
-        desc: "detail подмешивает shader-FBM к macro density: density * (0.62 + (fbm - 0.5) * detail). warp искажает domain FBM для рваного пушистого края.",
-    },
-    {
-        name: "drift",
-        desc: "Скорость внутреннего перетекания detail-noise. Макро-форма остаётся прибитой к field-space и едет вместе с миром.",
-    },
-    {
-        name: "light",
-        desc: "Сила дешёвой подсветки: разница density к солнечной стороне карты подмешивает color_mid/color_high.",
-    },
-    {
-        name: "opacity",
-        desc: "Прозрачность soft-слоя. Alpha дополнительно гасится edge fade по расстоянию от героя: 1 - smoothstep(fade_inner, fade_outer, dist).",
-    },
-    {
-        name: "soft_builds",
-        desc: "Счётчик пересборок geometry soft-слоя. Должен расти только при смене layers/chunk_window, не каждый кадр.",
-    },
-];
-
-export const CLOUD_FIELD_DEBUG_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "map_res",
-        desc: "Legacy density-map не используется активным screen pass и должна оставаться 0.",
-    },
-    {
-        name: "screen_on / screen_scale / screen_steps / depth_ok",
-        desc: "Runtime screen pass: включён ли pass, фактический scale/steps, размер render target и доступность DepthTexture для occlusion.",
-    },
-    {
-        name: "screen mode",
-        desc: "Проверять нужно screen_mode, screen_scale, screen_steps, render size, depth_ok, cloud_ms и map_ms. map_ms растёт только при debug-preview rebuild, не от screen shader.",
-    },
 ];

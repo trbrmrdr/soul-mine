@@ -31,20 +31,22 @@
   только цвет. Он не создаёт вторую карту, не деформирует геометрию и не связан с
   World Wind particles. Рост `peak` ведёт заливку от кончика вниз во время контакта,
   затем `age` завершает проход и затухание. По умолчанию эффект выключен.
-- `Pressure Pulse / Island Influence` является отдельным событийным полем цвета. Свежие
+- `Interaction / Island Influence` является отдельным событийным полем цвета. Свежие
   источники берутся из production trail, а связность — из effective Grass Density ×
   Ground Mask. Волна проходит только через соседние разрешённые клетки, не меняет
   roots/physics и не пересекает нулевой разрыв острова. Максимальную дальность задаёт
   меньшее из `radius` и `speed × life`, а каждая принявшая клетка повторяет общий tip-to-base travel.
 - Island Influence использует не более `256²` клеток и обновляет событийный фронт до
-  `30 Hz`. При выключенном родительском Pulse или собственном `enabled` большая
-  texture освобождается и shader получает только 1×1 fallback.
+  `30 Hz`. Он не зависит от visual-enable локального Pressure Pulse. При собственном
+  `enabled = false` большая texture и рабочие arrays освобождаются, а shader получает
+  только 1×1 fallback.
 - Метрики `Pressure Pulse` находятся только в локальном `Info` этой группы. Графики
   и сбор расширенных значений активируются при раскрытии `Info` и не должны работать
   в фоне при закрытой диагностике.
-- Метрики Island Influence также ленивые. Его `D` включает только карту общей Debug Map
-  Dock: чёрный — разрыв, серый — связная маска, белый — seed, cyan — frontier,
-  magenta — активная волна. Отдельный canvas/render-loop создавать запрещено.
+- Метрики Island Influence также ленивые. `Pressure Pulse / D` включает карту Contact
+  Trail, а sibling `Island Influence / D` — карту island mask/reachable/seed/frontier/output
+  в общем Debug Map Dock. Отдельный canvas, render-loop или второй production solver
+  создавать запрещено.
 - Grass Wind не создаёт собственную density/height texture и не пересобирает roots.
 
 ## Обязательные инварианты

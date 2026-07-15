@@ -21,30 +21,6 @@ export type HeroMotionSubstepPlan = {
     saturated: boolean;
 };
 
-export type HeroStepSurfaceSupportInput = {
-    previousGrounded: boolean;
-    launchContactLocked: boolean;
-    phi: number;
-    fieldH: number;
-    nearH: number;
-    boundaryK: number;
-    passThroughK: number;
-    softDepth: number;
-    restSpeed: number;
-    verticalVelocity: number;
-    surfaceVerticalSpeed: number;
-    stepDelta: number;
-};
-
-export type ArcadeRideCorrectionInput = {
-    ridePhi: number;
-    correctionDepth: number;
-    boundaryK: number;
-    passThroughK: number;
-    softDepth: number;
-    fieldH: number;
-};
-
 const DEFAULT_SAMPLE_SPACING = 0.625;
 const DEFAULT_MAX_SUBSTEPS = 12;
 const DEFAULT_MAX_STEP_DELTA = 1 / 60;
@@ -100,52 +76,4 @@ export function planHeroMotionSubsteps(input: HeroMotionSubstepPlanInput): HeroM
         maxStepDistance,
         saturated: requestedSteps > steps,
     };
-}
-
-/** Fresh pre-integration support fact; final gameplay grounded stays in solver/latch. */
-export function resolveHeroStepSurfaceSupport(input: HeroStepSurfaceSupportInput) {
-    if (input.launchContactLocked) return false;
-    const boundaryK = Math.min(1, finiteNonNegative(input.boundaryK))
-        * (1 - Math.min(1, finiteNonNegative(input.passThroughK)));
-    if (boundaryK <= 0.000001) return false;
-
-    const fieldH = Math.max(0.0001, finiteNonNegative(input.fieldH, 0.0001));
-    const nearH = Math.max(0.0001, finiteNonNegative(input.nearH, fieldH));
-    const passThroughK = Math.min(1, finiteNonNegative(input.passThroughK));
-    const dynamicSoftDepth = finiteNonNegative(input.softDepth) + passThroughK * fieldH;
-    const groundedRestBand = Math.max(0.002, Math.min(nearH * 0.04, 0.016));
-    const phi = Number.isFinite(input.phi) ? input.phi : Number.POSITIVE_INFINITY;
-    const surfaceVerticalSpeed = Number.isFinite(input.surfaceVerticalSpeed)
-        ? input.surfaceVerticalSpeed
-        : 0;
-    const stepDelta = finiteNonNegative(input.stepDelta);
-    // The sample is taken after horizontal/world-scroll movement but before Y
-    // carry. On a downhill slope raw phi is therefore positive by exactly the
-    // surface displacement that this grounded step is about to apply.
-    const supportPhi = input.previousGrounded
-        ? phi + surfaceVerticalSpeed * stepDelta
-        : phi;
-    if (supportPhi > dynamicSoftDepth + groundedRestBand) return false;
-
-    if (input.previousGrounded) return true;
-    if (phi < -dynamicSoftDepth - groundedRestBand) return false;
-    const relativeSurfaceVy = (Number.isFinite(input.verticalVelocity) ? input.verticalVelocity : 0)
-        - surfaceVerticalSpeed;
-    return Math.abs(relativeSurfaceVy) <= Math.max(0.0001, finiteNonNegative(input.restSpeed));
-}
-
-/** Prevents a corrected body from being pulled back to a captured layer inside the boundary. */
-export function resolveArcadeRidePhiAfterCorrection(input: ArcadeRideCorrectionInput) {
-    const ridePhi = Number.isFinite(input.ridePhi) ? input.ridePhi : 0;
-    const passThroughK = Math.min(1, finiteNonNegative(input.passThroughK));
-    const effectiveBoundaryK = Math.min(1, finiteNonNegative(input.boundaryK))
-        * (1 - passThroughK);
-    if (finiteNonNegative(input.correctionDepth) <= 0 || effectiveBoundaryK <= 0.000001) {
-        return ridePhi;
-    }
-
-    const dynamicSoftDepth = finiteNonNegative(input.softDepth)
-        + passThroughK * Math.max(0.0001, finiteNonNegative(input.fieldH, 0.0001));
-    const correctedRidePhi = Math.max(ridePhi, -dynamicSoftDepth);
-    return correctedRidePhi === 0 ? 0 : correctedRidePhi;
 }

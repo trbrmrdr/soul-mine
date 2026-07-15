@@ -15,7 +15,15 @@ export default class options extends BaseOptions {
 	static name_versiones = 'sl 3.4'
 	static display_name_versiones = 'SL 3.3'
 	static mainKey = "Sun-Flay";
-	static projectDefaultsLoader = () => require('./saves/last.json');
+	static projectDefaultsLoader = () => {
+		const loaded = require('./saves/last.json');
+		const defaults = { ...(loaded?.default ?? loaded) };
+		// HeroSpirit хранит канонические defaults в HeroSpiritConfig. LastJSON
+		// остаётся проектным snapshot, но больше не подменяет свежий/reset seed
+		// этой системы значениями конкретной пользовательской сессии.
+		delete defaults.hero_spirit_config_v5;
+		return defaults;
+	};
 	static projectSettingsFilePath = "src/projects/sun_fly/saves/last.json";
 
 

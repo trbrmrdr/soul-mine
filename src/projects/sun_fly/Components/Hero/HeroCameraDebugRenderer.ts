@@ -11,7 +11,10 @@ import {
     Vector3,
 } from "three";
 
-import { HeroCameraConfig } from "./HeroCameraConfig";
+import {
+    HeroCameraConfig,
+    type HeroCameraDebugChannelId,
+} from "./HeroCameraConfig";
 import { HeroCameraCollisionDebugSample } from "./HeroCameraCollision";
 import { HERO_CAMERA_DEBUG_COLORS } from "./HeroCameraDebugColors";
 
@@ -75,6 +78,7 @@ export type HeroCameraDebugState = {
 
 type HeroCameraDebugRendererSyncArgs = {
     show: boolean;
+    preview: boolean;
     conf: HeroCameraConfig;
     collisionDebugVisible: boolean;
     radiusMin: number;
@@ -126,6 +130,7 @@ export class HeroCameraDebugRenderer {
 
     sync(state: HeroCameraDebugState, {
         show,
+        preview,
         conf,
         collisionDebugVisible,
         radiusMin,
@@ -134,10 +139,6 @@ export class HeroCameraDebugRenderer {
         lastScenePerspective,
     }: HeroCameraDebugRendererSyncArgs) {
         this.group.visible = show;
-        if (!show) {
-            this._hideFrameObjects();
-            return;
-        }
 
         const focus = state.focus;
         const rawFocus = state.rawFocus;
@@ -158,92 +159,129 @@ export class HeroCameraDebugRenderer {
         const showCollision = collisionDebugVisible;
         const showFinal = showCamera || showFollow || showFocus || showCollision;
 
+        if (preview || (show && showFinal)) {
+            this._syncPreviewCamera(state, lastScenePerspective);
+        }
+        if (!show) {
+            this._hideFrameObjects();
+            return;
+        }
+
         this._beginFrame();
 
         if (state.springRig) {
             if (conf.spring_rig.focus.debug === true) {
-                this.group.add(this._makeRadiusShell(
-                    state.springRig.focusTarget,
-                    state.springRig.focusRadius,
-                    COLORS.springRig.focusVolume,
-                    0.12,
-                ));
-                this.group.add(this._debugFactory.makeSphere(
-                    state.springRig.focusTarget,
-                    0.011,
-                    COLORS.springRig.focusTarget,
-                ));
-                this.group.add(this._debugFactory.makeSphere(
-                    state.springRig.focusPoint,
-                    0.015,
-                    COLORS.springRig.focusPoint,
-                ));
-                this.group.add(this._debugFactory.makeLine(
-                    state.springRig.focusTarget,
-                    state.springRig.focusPoint,
-                    COLORS.springRig.focusLink,
-                    0.003,
-                ));
+                if (this._channel(conf, "focus_spring_volume")) {
+                    this.group.add(this._makeRadiusShell(
+                        state.springRig.focusTarget,
+                        state.springRig.focusRadius,
+                        COLORS.springRig.focusVolume,
+                        0.12,
+                    ));
+                }
+                if (this._channel(conf, "focus_spring_target")) {
+                    this.group.add(this._debugFactory.makeSphere(
+                        state.springRig.focusTarget,
+                        0.011,
+                        COLORS.springRig.focusTarget,
+                    ));
+                }
+                if (this._channel(conf, "focus_spring_point")) {
+                    this.group.add(this._debugFactory.makeSphere(
+                        state.springRig.focusPoint,
+                        0.015,
+                        COLORS.springRig.focusPoint,
+                    ));
+                }
+                if (this._channel(conf, "focus_spring_link")) {
+                    this.group.add(this._debugFactory.makeLine(
+                        state.springRig.focusTarget,
+                        state.springRig.focusPoint,
+                        COLORS.springRig.focusLink,
+                        0.003,
+                    ));
+                }
             }
             if (conf.spring_rig.operator.debug === true) {
-                this.group.add(this._makeRadiusShell(
-                    state.springRig.operatorTarget,
-                    state.springRig.operatorRadius,
-                    COLORS.springRig.operatorVolume,
-                    0.1,
-                ));
-                this.group.add(this._debugFactory.makeSphere(
-                    state.springRig.operatorTarget,
-                    0.012,
-                    COLORS.springRig.operatorTarget,
-                ));
-                this.group.add(this._debugFactory.makeSphere(
-                    state.springRig.operatorPoint,
-                    0.018,
-                    COLORS.springRig.operatorPoint,
-                ));
-                this.group.add(this._debugFactory.makeLine(
-                    state.springRig.operatorTarget,
-                    state.springRig.operatorPoint,
-                    COLORS.springRig.operatorLink,
-                    0.004,
-                ));
+                if (this._channel(conf, "operator_spring_volume")) {
+                    this.group.add(this._makeRadiusShell(
+                        state.springRig.operatorTarget,
+                        state.springRig.operatorRadius,
+                        COLORS.springRig.operatorVolume,
+                        0.1,
+                    ));
+                }
+                if (this._channel(conf, "operator_spring_target")) {
+                    this.group.add(this._debugFactory.makeSphere(
+                        state.springRig.operatorTarget,
+                        0.012,
+                        COLORS.springRig.operatorTarget,
+                    ));
+                }
+                if (this._channel(conf, "operator_spring_point")) {
+                    this.group.add(this._debugFactory.makeSphere(
+                        state.springRig.operatorPoint,
+                        0.018,
+                        COLORS.springRig.operatorPoint,
+                    ));
+                }
+                if (this._channel(conf, "operator_spring_link")) {
+                    this.group.add(this._debugFactory.makeLine(
+                        state.springRig.operatorTarget,
+                        state.springRig.operatorPoint,
+                        COLORS.springRig.operatorLink,
+                        0.004,
+                    ));
+                }
             }
         }
 
         if (showFocus) {
-            this.group.add(this._debugFactory.makeSphere(rawFocus, 0.013, COLORS.focus.raw));
-            this.group.add(this._debugFactory.makeSphere(visualFocus, 0.017, COLORS.focus.visual));
-            this.group.add(this._debugFactory.makeSphere(lookAtFocus, 0.014, COLORS.focus.lookAt));
-            this.group.add(this._debugFactory.makeLine(rawFocus, visualFocus, COLORS.focus.visual, 0.0035));
-            this.group.add(this._debugFactory.makeLine(visualFocus, lookAtFocus, COLORS.focus.lookAt, 0.0035));
+            if (this._channel(conf, "focus_raw")) {
+                this.group.add(this._debugFactory.makeSphere(rawFocus, 0.013, COLORS.focus.raw));
+            }
+            if (this._channel(conf, "focus_visual")) {
+                this.group.add(this._debugFactory.makeSphere(visualFocus, 0.017, COLORS.focus.visual));
+                this.group.add(this._debugFactory.makeLine(rawFocus, visualFocus, COLORS.focus.visual, 0.0035));
+            }
+            if (this._channel(conf, "focus_look")) {
+                this.group.add(this._debugFactory.makeSphere(lookAtFocus, 0.014, COLORS.focus.lookAt));
+                this.group.add(this._debugFactory.makeLine(visualFocus, lookAtFocus, COLORS.focus.lookAt, 0.0035));
+            }
             if (motionVectorDrawScale > 0) {
-                this._drawDebugVector(rawFocus, state.motionSelf, COLORS.focus.motionSelf, motionVectorDrawScale, 0.0035);
-                this._drawDebugVector(rawFocus, state.motionWorld, COLORS.focus.motionWorld, motionVectorDrawScale, 0.0035);
-                this._drawDebugVector(rawFocus, state.motionTotal, COLORS.focus.motionTotal, motionVectorDrawScale, 0.004);
+                if (this._channel(conf, "focus_self")) this._drawDebugVector(rawFocus, state.motionSelf, COLORS.focus.motionSelf, motionVectorDrawScale, 0.0035);
+                if (this._channel(conf, "focus_world")) this._drawDebugVector(rawFocus, state.motionWorld, COLORS.focus.motionWorld, motionVectorDrawScale, 0.0035);
+                if (this._channel(conf, "focus_total")) this._drawDebugVector(rawFocus, state.motionTotal, COLORS.focus.motionTotal, motionVectorDrawScale, 0.004);
             }
         }
         if (showFinal) {
-            this.group.add(this._debugFactory.makeSphere(cameraPos, 0.02, COLORS.camera.final));
-            this.group.add(this._debugFactory.makeLine(lookAtFocus, cameraPos, COLORS.camera.viewArm, 0.01));
+            if (this._channel(conf, "camera_final")) {
+                this.group.add(this._debugFactory.makeSphere(cameraPos, 0.02, COLORS.camera.final));
+            }
+            if (this._channel(conf, "camera_view_arm")) {
+                this.group.add(this._debugFactory.makeLine(lookAtFocus, cameraPos, COLORS.camera.viewArm, 0.01));
+            }
         }
 
         // Rider Frame: raw socket → anchor (gap/escape), comfort volume и
         // локальные оси птицы. Цвет anchor кодирует режим: зелёный frozen,
         // жёлтый controlled, голубой external (текст фабрика не умеет).
         if (conf.rider_anchor.debug === true && state.riderAnchor && state.riderVolume) {
-            this._drawRiderAnchor(state, rawFocus);
+            this._drawRiderAnchor(state, rawFocus, conf);
         }
 
         if (showFollow) {
-            this.group.add(this._debugFactory.makeSphere(camera0, 0.014, COLORS.camera.desired));
-            this.group.add(this._debugFactory.makeLine(focus, camera0, COLORS.camera.desired, 0.006));
+            if (this._channel(conf, "spring_desired")) {
+                this.group.add(this._debugFactory.makeSphere(camera0, 0.014, COLORS.camera.desired));
+                this.group.add(this._debugFactory.makeLine(focus, camera0, COLORS.camera.desired, 0.006));
+            }
         }
         if (showFollow || showCollision) {
-            this._drawRadiusBounds(focus, camera0, radiusMin, radiusMax);
+            this._drawRadiusBounds(focus, camera0, radiusMin, radiusMax, conf);
         }
         if (
             conf.collision.actor_exclusion.debug === true
+            && this._channel(conf, "actor_exclusion")
             && state.actorCenter
             && state.actorRadiusXZ > 0.0001
             && state.actorRadiusY > 0.0001
@@ -258,25 +296,36 @@ export class HeroCameraDebugRenderer {
         }
 
         if (showCollision) {
-            if (!showFollow) {
+            if (!showFollow && this._channel(conf, "collision_desired")) {
                 this.group.add(this._debugFactory.makeSphere(camera0, 0.012, COLORS.camera.desired));
                 this.group.add(this._debugFactory.makeLine(focus, camera0, COLORS.camera.desired, 0.0045));
             }
-            this.group.add(this._debugFactory.makeSphere(camera1, 0.013, COLORS.camera.resolved));
-            this.group.add(this._debugFactory.makeLine(camera0, camera1, COLORS.camera.resolved, 0.0045));
-            if (rayLiftCamera) {
+            if (this._channel(conf, "collision_resolved")) {
+                this.group.add(this._debugFactory.makeSphere(camera1, 0.013, COLORS.camera.resolved));
+                this.group.add(this._debugFactory.makeLine(camera0, camera1, COLORS.camera.resolved, 0.0045));
+            }
+            if (rayLiftCamera && this._channel(conf, "collision_lift")) {
                 this.group.add(this._debugFactory.makeSphere(rayLiftCamera, 0.0115, COLORS.camera.lifted));
                 this.group.add(this._debugFactory.makeLine(camera1, rayLiftCamera, COLORS.camera.lifted, 0.0035));
             }
-            if (rayRawCamera.distanceToSquared(camera1) > 0.000001 || state.hasRayCollision) {
+            if (
+                this._channel(conf, "collision_ray")
+                && (rayRawCamera.distanceToSquared(camera1) > 0.000001 || state.hasRayCollision)
+            ) {
                 this.group.add(this._debugFactory.makeSphere(rayRawCamera, 0.012, COLORS.camera.rayRaw));
                 this.group.add(this._debugFactory.makeLine(camera1, rayRawCamera, COLORS.camera.rayRaw, 0.004));
             }
-            this.group.add(this._debugFactory.makeSphere(camera2, 0.014, COLORS.camera.safe));
-            this.group.add(this._debugFactory.makeLine(rayRawCamera, camera2, COLORS.camera.safe, 0.004));
+            if (this._channel(conf, "collision_safe")) {
+                this.group.add(this._debugFactory.makeSphere(camera2, 0.014, COLORS.camera.safe));
+                this.group.add(this._debugFactory.makeLine(rayRawCamera, camera2, COLORS.camera.safe, 0.004));
+            }
         }
 
-        if (showCollision && collisionOrbit.distanceToSquared(baseDesired) > 0.000001) {
+        if (
+            showCollision
+            && this._channel(conf, "collision_constrained")
+            && collisionOrbit.distanceToSquared(baseDesired) > 0.000001
+        ) {
             this.group.add(this._debugFactory.makeSphere(collisionOrbit, 0.0105, COLORS.camera.constrained));
             this.group.add(this._debugFactory.makeLine(baseDesired, collisionOrbit, COLORS.camera.constrained, 0.0035));
         }
@@ -287,22 +336,6 @@ export class HeroCameraDebugRenderer {
         }
 
         if (showFinal) {
-            const lensSource = state.sceneCamera instanceof PerspectiveCamera
-                ? state.sceneCamera
-                : lastScenePerspective;
-            if (lensSource instanceof PerspectiveCamera) {
-                this.previewCamera.fov = lensSource.fov;
-                this.previewCamera.aspect = lensSource.aspect;
-                this.previewCamera.near = lensSource.near;
-                this.previewCamera.far = lensSource.far;
-                this.previewCamera.zoom = lensSource.zoom;
-            }
-            this.previewCamera.position.copy(cameraPos);
-            this.previewCamera.up.set(0, 1, 0);
-            this.previewCamera.lookAt(lookAtFocus);
-            this.previewCamera.updateProjectionMatrix();
-            this.previewCamera.updateMatrixWorld(true);
-
             const viewDir = lookAtFocus.clone().sub(cameraPos);
             const viewLen = Math.max(0.2, viewDir.length() * 0.25);
             if (viewDir.lengthSq() > 0.000001) {
@@ -310,11 +343,17 @@ export class HeroCameraDebugRenderer {
                 this._debugRight.setFromMatrixColumn(this.previewCamera.matrixWorld, 0).normalize();
                 this._debugUp.setFromMatrixColumn(this.previewCamera.matrixWorld, 1).normalize();
 
-                this._drawDebugFrustum(cameraPos, lookAtFocus, conf.radius);
+                this._drawDebugFrustum(cameraPos, lookAtFocus, conf.radius, conf);
 
-                this.group.add(this._debugFactory.makeLine(cameraPos, cameraPos.clone().add(this._debugForward.clone().multiplyScalar(viewLen)), COLORS.frustum.forward, 0.006));
-                this.group.add(this._debugFactory.makeLine(cameraPos, cameraPos.clone().add(this._debugRight.clone().multiplyScalar(viewLen * 0.5)), COLORS.frustum.right, 0.004));
-                this.group.add(this._debugFactory.makeLine(cameraPos, cameraPos.clone().add(this._debugUp.clone().multiplyScalar(viewLen * 0.5)), COLORS.frustum.up, 0.004));
+                if (this._channel(conf, "camera_axis_forward")) {
+                    this.group.add(this._debugFactory.makeLine(cameraPos, cameraPos.clone().add(this._debugForward.clone().multiplyScalar(viewLen)), COLORS.frustum.forward, 0.006));
+                }
+                if (this._channel(conf, "camera_axis_right")) {
+                    this.group.add(this._debugFactory.makeLine(cameraPos, cameraPos.clone().add(this._debugRight.clone().multiplyScalar(viewLen * 0.5)), COLORS.frustum.right, 0.004));
+                }
+                if (this._channel(conf, "camera_axis_up")) {
+                    this.group.add(this._debugFactory.makeLine(cameraPos, cameraPos.clone().add(this._debugUp.clone().multiplyScalar(viewLen * 0.5)), COLORS.frustum.up, 0.004));
+                }
             }
         }
 
@@ -322,30 +361,37 @@ export class HeroCameraDebugRenderer {
             return;
         }
 
-        if (state.groundClampPoint) {
+        if (state.groundClampPoint && this._channel(conf, "collision_ground")) {
             this.group.add(this._debugFactory.makeSphere(state.groundClampPoint, 0.012, state.hasGroundClamp ? COLORS.collision.groundClamp : COLORS.collision.groundIdle));
             this.group.add(this._debugFactory.makeLine(orbitFollow, state.groundClampPoint, COLORS.collision.groundClamp, 0.0035));
         }
 
         state.samples.forEach((sample) => {
+            const sampleChannel = sample.blocksRay ? "collision_ray_block" : "collision_ray_safe";
+            if (!this._channel(conf, sampleChannel)) return;
             const color = sample.blocksRay ? COLORS.collision.rayBlocked : COLORS.collision.raySafe;
             const rayColor = sample.blocksRay ? COLORS.collision.rayPoint : COLORS.rider.insideGap;
             this.group.add(this._debugFactory.makeSphere(sample.rayPoint, sample.blocksRay ? 0.008 : 0.0055, rayColor));
             this.group.add(this._debugFactory.makeSphere(sample.groundPoint, sample.blocksRay ? 0.009 : 0.006, color));
             this.group.add(this._debugFactory.makeLine(sample.rayPoint, sample.groundPoint, color, sample.blocksRay ? 0.0028 : 0.0018));
 
-            if (sample.blocksRay) {
+            if (sample.blocksRay && this._channel(conf, "collision_required")) {
                 this.group.add(this._debugFactory.makeSphere(sample.requiredCameraPoint, 0.0075, COLORS.collision.required));
                 this.group.add(this._debugFactory.makeLine(sample.groundPoint, sample.requiredCameraPoint, COLORS.collision.required, 0.0018));
             }
         });
     }
 
-    private _drawRiderAnchor(state: HeroCameraDebugState, rawFocus: Vector3) {
+    private _drawRiderAnchor(state: HeroCameraDebugState, rawFocus: Vector3, conf: HeroCameraConfig) {
         const anchor = state.riderAnchor;
         const volume = state.riderVolume;
         if (!anchor || !volume) return;
 
+        const modeChannel: HeroCameraDebugChannelId = state.riderMode === 1
+            ? "rider_controlled"
+            : state.riderMode === 2
+                ? "rider_external"
+                : "rider_rest";
         const modeColor = state.riderMode === 1
             ? COLORS.rider.controlled
             : state.riderMode === 2
@@ -353,32 +399,50 @@ export class HeroCameraDebugRenderer {
                 : COLORS.rider.rest;
 
         // raw socket + anchor + gap-вектор (escape = насколько вышли из зоны).
-        this.group.add(this._debugFactory.makeSphere(rawFocus, 0.012, COLORS.focus.raw));
-        this.group.add(this._debugFactory.makeSphere(anchor, 0.016, modeColor));
-        if (state.riderGap && state.riderGap.lengthSq() > 0.0000001) {
+        if (this._channel(conf, "rider_socket")) {
+            this.group.add(this._debugFactory.makeSphere(rawFocus, 0.012, COLORS.focus.raw));
+        }
+        if (this._channel(conf, modeChannel)) {
+            this.group.add(this._debugFactory.makeSphere(anchor, 0.016, modeColor));
+        }
+        if (
+            this._channel(conf, "rider_gap")
+            && state.riderGap
+            && state.riderGap.lengthSq() > 0.0000001
+        ) {
             this.group.add(this._debugFactory.makeLine(anchor, rawFocus, state.riderInside ? COLORS.rider.insideGap : modeColor, 0.0032));
         }
 
         // Внешняя красная оболочка — Hard Zone, внутренняя цветная — Dead
         // Zone. Пространство между ними является Soft Zone.
-        this._drawRiderVolume(
-            anchor,
-            volume,
-            Math.max(1.01, volume.hardScale),
-            COLORS.rider.hard,
-            0.0016,
-            state.heroYaw,
-        );
-        this._drawRiderVolume(anchor, volume, 1, modeColor, 0.0022, state.heroYaw);
+        if (this._channel(conf, "rider_hard")) {
+            this._drawRiderVolume(
+                anchor,
+                volume,
+                Math.max(1.01, volume.hardScale),
+                COLORS.rider.hard,
+                0.0016,
+                state.heroYaw,
+            );
+        }
+        if (this._channel(conf, modeChannel)) {
+            this._drawRiderVolume(anchor, volume, 1, modeColor, 0.0022, state.heroYaw);
+        }
 
         // Локальные оси птицы (yaw позы): forward/right/up от raw socket.
         const yaw = state.heroYaw;
         const forward = new Vector3(Math.sin(yaw), 0, Math.cos(yaw));
         const right = new Vector3(forward.z, 0, -forward.x);
         const axisLen = Math.max(0.1, Math.max(volume.forward, volume.back, volume.side) * 1.35);
-        this.group.add(this._debugFactory.makeLine(rawFocus, rawFocus.clone().add(forward.multiplyScalar(axisLen)), COLORS.rider.forward, 0.0035));
-        this.group.add(this._debugFactory.makeLine(rawFocus, rawFocus.clone().add(right.multiplyScalar(axisLen * 0.6)), COLORS.rider.right, 0.0028));
-        this.group.add(this._debugFactory.makeLine(rawFocus, rawFocus.clone().add(new Vector3(0, axisLen * 0.6, 0)), COLORS.rider.up, 0.0028));
+        if (this._channel(conf, "rider_forward")) {
+            this.group.add(this._debugFactory.makeLine(rawFocus, rawFocus.clone().add(forward.multiplyScalar(axisLen)), COLORS.rider.forward, 0.0035));
+        }
+        if (this._channel(conf, "rider_right")) {
+            this.group.add(this._debugFactory.makeLine(rawFocus, rawFocus.clone().add(right.multiplyScalar(axisLen * 0.6)), COLORS.rider.right, 0.0028));
+        }
+        if (this._channel(conf, "rider_up")) {
+            this.group.add(this._debugFactory.makeLine(rawFocus, rawFocus.clone().add(new Vector3(0, axisLen * 0.6, 0)), COLORS.rider.up, 0.0028));
+        }
     }
 
     private _drawRiderVolume(
@@ -438,7 +502,13 @@ export class HeroCameraDebugRenderer {
         this.group.add(this._debugFactory.makeSphere(target, Math.max(0.008, radius * 1.8), color));
     }
 
-    private _drawRadiusBounds(focus: Vector3, camera0: Vector3, radiusMin: number, radiusMax: number) {
+    private _drawRadiusBounds(
+        focus: Vector3,
+        camera0: Vector3,
+        radiusMin: number,
+        radiusMax: number,
+        conf: HeroCameraConfig,
+    ) {
         const dir = camera0.clone().sub(focus);
         if (dir.lengthSq() <= 0.000001) {
             return;
@@ -448,11 +518,42 @@ export class HeroCameraDebugRenderer {
         const minPoint = focus.clone().add(dir.clone().multiplyScalar(radiusMin));
         const maxPoint = focus.clone().add(dir.clone().multiplyScalar(radiusMax));
 
-        this.group.add(this._makeRadiusShell(focus, radiusMin, COLORS.springArm.minRadius, 0.055));
-        this.group.add(this._makeRadiusShell(focus, radiusMax, COLORS.springArm.maxRadius, 0.035));
-        this.group.add(this._debugFactory.makeSphere(minPoint, 0.009, COLORS.springArm.minPoint));
-        this.group.add(this._debugFactory.makeSphere(maxPoint, 0.011, COLORS.springArm.maxRadius));
-        this.group.add(this._debugFactory.makeLine(minPoint, maxPoint, COLORS.springArm.maxRadius, 0.0022));
+        if (this._channel(conf, "spring_radius_min")) {
+            this.group.add(this._makeRadiusShell(focus, radiusMin, COLORS.springArm.minRadius, 0.055));
+            this.group.add(this._debugFactory.makeSphere(minPoint, 0.009, COLORS.springArm.minPoint));
+        }
+        if (this._channel(conf, "spring_radius_max")) {
+            this.group.add(this._makeRadiusShell(focus, radiusMax, COLORS.springArm.maxRadius, 0.035));
+            this.group.add(this._debugFactory.makeSphere(maxPoint, 0.011, COLORS.springArm.maxRadius));
+        }
+        if (
+            this._channel(conf, "spring_radius_min")
+            || this._channel(conf, "spring_radius_max")
+        ) {
+            this.group.add(this._debugFactory.makeLine(minPoint, maxPoint, COLORS.springArm.maxRadius, 0.0022));
+        }
+    }
+
+    private _syncPreviewCamera(state: HeroCameraDebugState, lastScenePerspective: PerspectiveCamera | null) {
+        const lensSource = state.sceneCamera instanceof PerspectiveCamera
+            ? state.sceneCamera
+            : lastScenePerspective;
+        if (lensSource instanceof PerspectiveCamera) {
+            this.previewCamera.fov = lensSource.fov;
+            this.previewCamera.aspect = lensSource.aspect;
+            this.previewCamera.near = lensSource.near;
+            this.previewCamera.far = lensSource.far;
+            this.previewCamera.zoom = lensSource.zoom;
+        }
+        this.previewCamera.position.copy(state.finalCamera);
+        this.previewCamera.up.set(0, 1, 0);
+        this.previewCamera.lookAt(state.lookAtFocus);
+        this.previewCamera.updateProjectionMatrix();
+        this.previewCamera.updateMatrixWorld(true);
+    }
+
+    private _channel(conf: HeroCameraConfig, id: HeroCameraDebugChannelId) {
+        return conf.debug.channels[id] !== false;
     }
 
     private _makeRadiusShell(
@@ -591,7 +692,12 @@ export class HeroCameraDebugRenderer {
         });
     }
 
-    private _drawDebugFrustum(cameraPos: Vector3, focus: Vector3, confRadius: number) {
+    private _drawDebugFrustum(
+        cameraPos: Vector3,
+        focus: Vector3,
+        confRadius: number,
+        conf: HeroCameraConfig,
+    ) {
         const aspect = Math.max(0.0001, this.previewCamera.aspect || 1);
         const effectiveFov = MathUtils.degToRad(
             typeof this.previewCamera.getEffectiveFOV === "function"
@@ -623,20 +729,28 @@ export class HeroCameraDebugRenderer {
         const near = makeCorners(previewNear);
         const far = makeCorners(previewFar);
 
-        this.group.add(this._debugFactory.makeLine(near.lt, near.rt, COLORS.frustum.near, 0.0028));
-        this.group.add(this._debugFactory.makeLine(near.rt, near.rb, COLORS.frustum.near, 0.0028));
-        this.group.add(this._debugFactory.makeLine(near.rb, near.lb, COLORS.frustum.near, 0.0028));
-        this.group.add(this._debugFactory.makeLine(near.lb, near.lt, COLORS.frustum.near, 0.0028));
+        if (this._channel(conf, "camera_frustum_near")) {
+            this.group.add(this._debugFactory.makeLine(near.lt, near.rt, COLORS.frustum.near, 0.0028));
+            this.group.add(this._debugFactory.makeLine(near.rt, near.rb, COLORS.frustum.near, 0.0028));
+            this.group.add(this._debugFactory.makeLine(near.rb, near.lb, COLORS.frustum.near, 0.0028));
+            this.group.add(this._debugFactory.makeLine(near.lb, near.lt, COLORS.frustum.near, 0.0028));
+        }
 
-        this.group.add(this._debugFactory.makeLine(far.lt, far.rt, COLORS.frustum.far, 0.0022));
-        this.group.add(this._debugFactory.makeLine(far.rt, far.rb, COLORS.frustum.far, 0.0022));
-        this.group.add(this._debugFactory.makeLine(far.rb, far.lb, COLORS.frustum.far, 0.0022));
-        this.group.add(this._debugFactory.makeLine(far.lb, far.lt, COLORS.frustum.far, 0.0022));
-
-        this.group.add(this._debugFactory.makeLine(cameraPos, far.lt, COLORS.frustum.edge, 0.0022));
-        this.group.add(this._debugFactory.makeLine(cameraPos, far.rt, COLORS.frustum.edge, 0.0022));
-        this.group.add(this._debugFactory.makeLine(cameraPos, far.rb, COLORS.frustum.edge, 0.0022));
-        this.group.add(this._debugFactory.makeLine(cameraPos, far.lb, COLORS.frustum.edge, 0.0022));
-        this.group.add(this._debugFactory.makeLine(near.center, far.center, COLORS.frustum.center, 0.0024));
+        if (this._channel(conf, "camera_frustum_far")) {
+            this.group.add(this._debugFactory.makeLine(far.lt, far.rt, COLORS.frustum.far, 0.0022));
+            this.group.add(this._debugFactory.makeLine(far.rt, far.rb, COLORS.frustum.far, 0.0022));
+            this.group.add(this._debugFactory.makeLine(far.rb, far.lb, COLORS.frustum.far, 0.0022));
+            this.group.add(this._debugFactory.makeLine(far.lb, far.lt, COLORS.frustum.far, 0.0022));
+            this.group.add(this._debugFactory.makeLine(cameraPos, far.lt, COLORS.frustum.edge, 0.0022));
+            this.group.add(this._debugFactory.makeLine(cameraPos, far.rt, COLORS.frustum.edge, 0.0022));
+            this.group.add(this._debugFactory.makeLine(cameraPos, far.rb, COLORS.frustum.edge, 0.0022));
+            this.group.add(this._debugFactory.makeLine(cameraPos, far.lb, COLORS.frustum.edge, 0.0022));
+        }
+        if (
+            this._channel(conf, "camera_frustum_near")
+            || this._channel(conf, "camera_frustum_far")
+        ) {
+            this.group.add(this._debugFactory.makeLine(near.center, far.center, COLORS.frustum.center, 0.0024));
+        }
     }
 }

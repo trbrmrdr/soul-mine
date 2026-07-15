@@ -8,26 +8,52 @@
 
 - Стабильный screen-pass не удаляется. При выключенном volume experiment он
   использует сохранённые stable `altitude / height / haze` и прежний алгоритм
-  raymarch.
-- Экспериментальные профили `Both / Above / Below / Island` хранят собственные
-  `altitude / height / haze`. Переключение профиля не должно перезаписывать
-  stable-настройки. Для `Island` эти же controls имеют surface-relative смысл:
-  `altitude` — зазор под Morph cap, `height` — глубина нижнего объёма.
-- `Above` и `Below` являются side-gate верхнего cloud slab, а не отдельными
-  наборами облаков. Пока камера находится внутри slab, обе стороны сохраняются,
-  чтобы объём не исчезал во время пролёта; поэтому FPS внутри слоя может быть
-  одинаковым у `Both / Above / Below`.
-- Island-ветка является отдельным opt-in shader interval. Выключение общего
-  volume experiment обязано исключать experimental variant-код и возвращать
-  прежний результат screen-pass.
+  raymarch без experimental variant, Island и camera-demand culling.
+- Экспериментальная геометрия верхнего slab хранит отдельные
+  `altitude / height / haze` и не перезаписывает stable-настройки.
+- Единственный выбор состава — `Upper only / Upper + Island / Island only`.
+  Camera Above/Below и отдельные геометрические профили не возвращаются.
+- Upper и Island имеют по одному независимому набору `altitude / height / haze`.
+  `Upper + Island` использует оба набора одновременно и не хранит третий
+  дублирующий профиль. Для Island `altitude` означает положительный отступ вниз
+  от production height surface, а `height` — толщину объёма под ней.
+- Island является отдельным opt-in shader interval. Выключение общего volume
+  experiment полностью возвращает прежний результат screen-pass.
 
 ## Island underside
 
-- Верхняя крышка острова уже принадлежит `MorphMesh`. CloudField не создаёт её
-  копию и не генерирует новый mesh.
-- Нижний облачный объём читает существующие `WorldField.heightTexture` и
-  `Ground Height Mask`, которые публикует Morph Terrain Alpha. Новая CPU-карта,
-  render target, texture upload или cloud chunks запрещены.
+- `shape variant` переключает два корпуса внутри того же Island interval:
+  `Cloud body (V1)` сохраняет прежнюю billow-плотность без изменений,
+  `Tapered island (V2)` строит закреплённый в field-space более цельный корпус.
+  Старый save без поля всегда получает V1.
+- V2 не экструдирует каждый занятый XZ на одинаковую глубину. Его локальная
+  толщина зависит от непрерывной occupancy, `underside taper` и крупного
+  стабильного XZ-шума; поэтому край сужается, а общей плоской нижней границы нет.
+  `edge softness` в V2 означает только узкий ray-step anti-alias, а не широкий
+  cloud feather.
+- Для binary Ground Height Mask V1 продолжает читать финальный `step`, а V2
+  использует то же production mask-значение перед `step`, чтобы не превращать
+  каждый texel в вертикальный столб. `full_surface` не имеет островного контура:
+  в V2 он остаётся сплошной перевёрнутой поверхностью с неодинаковой толщиной.
+- V2 выбирается uniform-ом в существующем shader variant и не создаёт второй
+  material-pass, render target, текстуру, карту или state. Для освещения он
+  использует аналитический высотный shade вместо повторного полного cloud-density
+  sample; точный выигрыш проверяется по `cloud ms` в одинаковом кадре.
+
+- Island читает production `WorldField.heightTexture` независимо от
+  `MorphMesh Display`, Legacy/PBR material, opacity и наличия видимого mesh.
+  CloudField не создаёт вторую CPU-карту, render target, texture upload или
+  cloud chunks.
+- Источник распределения выбирается только внутри CloudField:
+  `cloud_height` применяет собственный диапазон/порог к общей height texture;
+  `world_height_mask` повторяет опубликованный `WorldField Ground Height Mask`;
+  `full_surface` принимает всё доступное окно высот без островного вырезания.
+- `WorldField.heightTexture` живёт по shared consumer demand. MorphMesh и
+  CloudField регистрируют спрос независимо; выключение/скрытие визуального Morph
+  не освобождает texture, пока она нужна Island.
+- Cloud demand привязан к включённому World data и запросу Island, а не к
+  мгновенному числу active chunks. Короткое пустое окно при перестройке не должно
+  освобождать и тут же пересоздавать texture или давать один пустой кадр.
 - Проверка границ height texture и Ground Height Mask выполняется до дорогого
   noise/raymarch. За пределами texture window выборка отклоняется или плавно
   гасится; clamp-повтор края запрещён.
@@ -35,18 +61,19 @@
   композитятся ближний-к-дальнему. При overlap верхний слой владеет общей частью,
   а обе непересекающиеся Island-части сохраняются. Нельзя маршировать overlap
   дважды или соединять слои через пустое пространство.
-- Island допускается только с depth-writing Morph cap (`Masked`, opaque или
-  depth-safe dither). `Soft preview` не пишет надёжную глубину, поэтому safety
-  gate блокирует Island. Если mask/depth-cap недоступны, `Island only` выдаёт
-  пустой cloud buffer и не маскируется обычным верхним slab.
+- Видимая depth-writing Morph cap улучшает occlusion, но является только
+  диагностикой и не определяет доступность Island. Доступность зависит от
+  height texture и, только для `world_height_mask`, от production mask.
+- Если выбранный source недоступен, `Island only` выдаёт пустой cloud buffer и
+  не маскируется обычным верхним slab.
 
 ## Цвет и свет
 
 - CloudField хранит одну каноническую дневную/ночную cloud palette. Stable и
   experimental shader paths читают её, а старые `color_low / mid / high`
   используются только для миграции сохранений.
-- Цвета облаков не принадлежат профилям `Both / Above / Below / Island`:
-  профиль меняет геометрию слоя, а палитра применяется ко всем типам.
+- Цвета облаков не принадлежат режиму `Upper / Island`: одна палитра применяется
+  ко всем типам.
 - CloudField является владельцем направления, видимого цвета и интенсивности
   солнца. Тот же runtime передаётся MorphMesh; второй ручной азимут/высота/цвет
   в World Shadows не создаётся.
@@ -66,12 +93,21 @@
 
 ## Производительность
 
-- `Both / Above / Below` экономят GPU только когда камера полностью находится
-  на отсекаемой стороне slab. Внутри слоя одинаковый FPS является ожидаемым.
-- Island даёт экономию, когда Ground Height Mask оставляет мало занятых
-  пикселей и bounds/mask отбрасываются до noise. Пустая маска должна почти сразу
-  завершать Island-ветку.
-- Дополнительная постоянная GPU-память Island v1 — только uniforms и shader
-  variant; существующие height/mask textures переиспользуются.
+- В experimental path Upper и Island имеют независимые padded world-space AABB.
+  Они проверяются по frustum активной игровой камеры; камера внутри bounds всегда
+  сохраняет interval, отсутствие камеры работает fail-open.
+- Включение interval происходит сразу, выключение задерживается на `150 ms`,
+  чтобы пограничное движение камеры не вызывало моргание. Если оба interval вне
+  demand, пропускается дорогой cloud raymarch, но sky/sun/stars/aurora composite
+  продолжает работать.
+- Island даёт дополнительную экономию, когда height mask оставляет мало занятых
+  пикселей и bounds/mask отбрасываются до noise. `full_surface` этой occupancy-
+  экономии не даёт.
+- Island не создаёт собственную вторую карту: shader variant и uniforms почти
+  бесплатны, а `WorldField.heightTexture` переиспользуется. Но если MorphMesh её
+  больше не держит, CloudField становится единственным consumer и намеренно
+  сохраняет общий ресурс в памяти. Для окна `489²` это примерно `0.91 MiB` GPU
+  RGBA8 и `1.82 MiB` CPU backing arrays; при предельном `2049²` — около `16 MiB`
+  GPU и `32 MiB` CPU. После выключения последнего consumer ресурс освобождается.
 - Debug sphere/path и Island experiment выключены по умолчанию. Они не должны
   менять stable pixel path, аллоцировать кадр-за-кадром или запускать CPU readback.

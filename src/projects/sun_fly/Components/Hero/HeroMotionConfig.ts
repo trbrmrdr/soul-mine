@@ -198,6 +198,16 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
                 z_roll_hold_min: 0.05,
                 z_roll_release_t: 0.35,
             },
+            forward_pose: {
+                enabled: true,
+                speed_range: { min: 0.18, max: 0.34 },
+                forward_offset: 0.08,
+                pitch: -0.08,
+                in_t: 0.18,
+                out_t: 0.28,
+                curve: cloneCurve(CURVE_PRESETS.ease_in_out),
+                curve_preset: "ease_in_out",
+            },
             reverse_brake: {
                 enable: false,
                 angle: 2.1,
@@ -565,6 +575,49 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
             }
             if (horizontalPose.z_roll_release_t != null) {
                 conf.animation.horizontal_pose.z_roll_release_t = Number(horizontalPose.z_roll_release_t);
+            }
+        }
+        if (source.animation.forward_pose && typeof source.animation.forward_pose === "object") {
+            const forwardPose = source.animation.forward_pose;
+            if (forwardPose.enabled != null) {
+                conf.animation.forward_pose.enabled = forwardPose.enabled !== false;
+            }
+            if (forwardPose.speed_range != null) {
+                const legacyMin = Number(forwardPose.speed_range.min);
+                const legacyMax = Number(forwardPose.speed_range.max);
+                if (legacyMin === 0.18 && legacyMax === 0.68) {
+                    // The first Forward version used a fixed interval unrelated
+                    // to each character's configured speed. Migrate that exact
+                    // untouched default once; explicit custom ranges survive.
+                    conf.animation.forward_pose.speed_range.min = conf.motion.cruise.base_speed;
+                    conf.animation.forward_pose.speed_range.max = conf.motion.cruise.max_speed;
+                } else {
+                    applyRangeSource(conf.animation.forward_pose.speed_range, forwardPose.speed_range);
+                }
+            }
+            if (forwardPose.forward_offset != null) {
+                conf.animation.forward_pose.forward_offset = Number(forwardPose.forward_offset);
+            }
+            if (forwardPose.pitch != null) {
+                conf.animation.forward_pose.pitch = Number(forwardPose.pitch);
+            }
+            if (forwardPose.in_t != null) {
+                conf.animation.forward_pose.in_t = Number(forwardPose.in_t);
+            }
+            if (forwardPose.out_t != null) {
+                conf.animation.forward_pose.out_t = Number(forwardPose.out_t);
+            }
+            if (forwardPose.curve != null) {
+                conf.animation.forward_pose.curve = curveFromUnknown(
+                    forwardPose.curve,
+                    conf.animation.forward_pose.curve,
+                );
+            }
+            if (forwardPose.curve_preset != null) {
+                conf.animation.forward_pose.curve_preset = normalizePreset(forwardPose.curve_preset);
+                if (conf.animation.forward_pose.curve_preset !== "custom") {
+                    conf.animation.forward_pose.curve = cloneCurve(CURVE_PRESETS[conf.animation.forward_pose.curve_preset]);
+                }
             }
         }
         if (source.animation.reverse_brake && typeof source.animation.reverse_brake === "object") {
@@ -969,6 +1022,31 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.animation.horizontal_pose.z_roll_hold = conf.animation.horizontal_pose.z_roll_hold !== false;
     conf.animation.horizontal_pose.z_roll_hold_min = Math.max(0, Math.min(1.2, readNumber(conf.animation.horizontal_pose.z_roll_hold_min, 0.05)));
     conf.animation.horizontal_pose.z_roll_release_t = Math.max(0.001, readNumber(conf.animation.horizontal_pose.z_roll_release_t, 0.35));
+    conf.animation.forward_pose = conf.animation.forward_pose ?? createHeroMotionDefaultConfig().animation.forward_pose;
+    conf.animation.forward_pose.enabled = conf.animation.forward_pose.enabled !== false;
+    conf.animation.forward_pose.speed_range = normalizeRange(
+        conf.animation.forward_pose.speed_range,
+        0.18,
+        0.34,
+        0,
+        12,
+    );
+    conf.animation.forward_pose.forward_offset = Math.max(
+        -2,
+        Math.min(2, readNumber(conf.animation.forward_pose.forward_offset, 0.08)),
+    );
+    conf.animation.forward_pose.pitch = Math.max(
+        -1.2,
+        Math.min(1.2, readNumber(conf.animation.forward_pose.pitch, -0.08)),
+    );
+    conf.animation.forward_pose.in_t = Math.max(0.001, readNumber(conf.animation.forward_pose.in_t, 0.18));
+    conf.animation.forward_pose.out_t = Math.max(0.001, readNumber(conf.animation.forward_pose.out_t, 0.28));
+    normalizeCurveConfig(
+        conf.animation.forward_pose as unknown as Record<string, any>,
+        "curve",
+        "curve_preset",
+        CURVE_PRESETS.ease_in_out,
+    );
     conf.animation.reverse_brake = conf.animation.reverse_brake ?? createHeroMotionDefaultConfig().animation.reverse_brake;
     conf.animation.reverse_brake.enable = conf.animation.reverse_brake.enable === true;
     conf.animation.reverse_brake.angle = Math.max(0, Math.min(Math.PI, readNumber(conf.animation.reverse_brake.angle, 2.1)));

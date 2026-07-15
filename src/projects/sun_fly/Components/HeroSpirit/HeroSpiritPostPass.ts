@@ -233,6 +233,9 @@ export class HeroSpiritPostPass extends Pass {
     private _width = 1;
     private _height = 1;
     private _linesScale = -1;
+    private _motionResourcesActive = false;
+    private _bloomResourcesActive = false;
+    private _workTargetBActive = false;
 
     constructor(private readonly _spirit: HeroSpirit) {
         super();
@@ -249,12 +252,11 @@ export class HeroSpiritPostPass extends Pass {
     setSize(width: number, height: number) {
         this._width = Math.max(1, Math.floor(width));
         this._height = Math.max(1, Math.floor(height));
-        this._motionTarget.setSize(this._width, this._height);
         this._workTargetA.setSize(this._width, this._height);
-        this._workTargetB.setSize(this._width, this._height);
-        this._blurTargetA.setSize(Math.max(1, this._width >> 1), Math.max(1, this._height >> 1));
-        this._blurTargetB.setSize(Math.max(1, this._width >> 1), Math.max(1, this._height >> 1));
-        this._rebuildLinesIfNeeded(true);
+        // Feature-owned RTs remain 1x1 until their feature is actually used.
+        // A resize invalidates the motion line grid, but rebuilding waits for
+        // Motion Blur so FXAA alone does not allocate its large CPU geometry.
+        this._linesScale = -1;
     }
 
     render(
@@ -269,7 +271,10 @@ export class HeroSpiritPostPass extends Pass {
             return;
         }
         const config = this._spirit.config.postprocessing;
-        this._rebuildLinesIfNeeded(false);
+        const motionActive = config.motionBlur
+            && !(config.motionBlurPause && this._spirit.config.simulator.speed === 0);
+        const enabledEffectCount = Number(config.fxaa) + Number(motionActive) + Number(config.bloom);
+        this._syncFeatureResources(motionActive, config.bloom, enabledEffectCount > 1);
         const sceneDepth = readBuffer.depthTexture ?? null;
         let source: Texture = readBuffer.texture;
         let workIndex = 0;
@@ -286,7 +291,7 @@ export class HeroSpiritPostPass extends Pass {
             workIndex = 1;
         }
 
-        if (config.motionBlur && !(config.motionBlurPause && this._spirit.config.simulator.speed === 0)) {
+        if (motionActive) {
             this._spirit.renderMotionVectors(
                 renderer,
                 camera,
@@ -384,6 +389,48 @@ export class HeroSpiritPostPass extends Pass {
         return target;
     }
 
+    private _syncFeatureResources(motionActive: boolean, bloomActive: boolean, workTargetBActive: boolean) {
+        this._resizeTarget(this._workTargetA, this._width, this._height);
+        if (workTargetBActive) {
+            this._resizeTarget(this._workTargetB, this._width, this._height);
+        } else if (this._workTargetBActive) {
+            this._resizeTarget(this._workTargetB, 1, 1);
+        }
+        this._workTargetBActive = workTargetBActive;
+
+        if (motionActive) {
+            this._resizeTarget(this._motionTarget, this._width, this._height);
+            this._rebuildLinesIfNeeded(false);
+        } else if (this._motionResourcesActive) {
+            this._resizeTarget(this._motionTarget, 1, 1);
+            this._resizeTarget(this._linesTarget, 1, 1);
+            // dispose() releases the renderer-owned WebGLBuffer. The geometry
+            // object itself remains reusable and will register the next
+            // attribute lazily when Motion Blur is enabled again.
+            this._linesGeometry.dispose();
+            this._linesGeometry.deleteAttribute("position");
+            this._linesGeometry.setDrawRange(0, 0);
+            this._linesScale = -1;
+        }
+        this._motionResourcesActive = motionActive;
+
+        if (bloomActive) {
+            const blurWidth = Math.max(1, this._width >> 1);
+            const blurHeight = Math.max(1, this._height >> 1);
+            this._resizeTarget(this._blurTargetA, blurWidth, blurHeight);
+            this._resizeTarget(this._blurTargetB, blurWidth, blurHeight);
+        } else if (this._bloomResourcesActive) {
+            this._resizeTarget(this._blurTargetA, 1, 1);
+            this._resizeTarget(this._blurTargetB, 1, 1);
+        }
+        this._bloomResourcesActive = bloomActive;
+    }
+
+    private _resizeTarget(target: WebGLRenderTarget, width: number, height: number) {
+        if (target.width === width && target.height === height) return;
+        target.setSize(width, height);
+    }
+
     private _rebuildLinesIfNeeded(force: boolean) {
         const scale = HERO_SPIRIT_MOTION_QUALITY_SCALE[this._spirit.config.postprocessing.motionBlurQuality];
         if (!force && Math.abs(scale - this._linesScale) < 0.000001) return;
@@ -391,6 +438,9 @@ export class HeroSpiritPostPass extends Pass {
         const width = Math.max(1, Math.floor(this._width * scale));
         const height = Math.max(1, Math.floor(this._height * scale));
         this._linesTarget.setSize(width, height);
+        if (this._linesGeometry.getAttribute("position")) {
+            this._linesGeometry.dispose();
+        }
         const amount = width * height;
         const positions = new Float32Array(amount * 6);
         for (let index = 0; index < amount; index++) {
@@ -436,6 +486,7 @@ export class HeroSpiritPostPass extends Pass {
         this._finalMaterial.uniforms.baseTexture.value = source;
         this._finalMaterial.uniforms.sceneDepth.value = sceneDepth;
         this._finalMaterial.uniforms.hasSceneDepth.value = sceneDepth ? 1 : 0;
+        this._finalMaterial.depthWrite = sceneDepth != null;
         renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
         if (this.clear) renderer.clear(true, true, false);
         this._finalQuad.render(renderer);

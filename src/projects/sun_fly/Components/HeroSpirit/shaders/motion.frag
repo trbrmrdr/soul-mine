@@ -1,15 +1,18 @@
 uniform sampler2D sceneDepth;
 uniform vec2 resolution;
 uniform float hasSceneDepth;
-uniform float activationVisibility;
 varying vec2 vMotion;
-varying float vActivationSeed;
+varying float vVisualAlpha;
+varying float vVisualCoverageSeed;
 
 void main() {
-    if (vActivationSeed > clamp(activationVisibility, 0.0, 1.0)) discard;
+    float coverage = clamp(vVisualAlpha, 0.0, 1.0);
 #ifdef POINT_PARTICLE
-    if (length(gl_PointCoord - vec2(0.5)) > 0.5) discard;
+    float pointRadius = length(gl_PointCoord - vec2(0.5));
+    if (pointRadius > 0.5) discard;
+    coverage *= 1.0 - smoothstep(0.32, 0.5, pointRadius);
 #endif
+    if (coverage <= 0.0 || vVisualCoverageSeed >= coverage) discard;
     if (hasSceneDepth > 0.5) {
         vec2 depthUv = gl_FragCoord.xy / resolution;
         float opaqueDepth = texture2D(sceneDepth, depthUv).x;

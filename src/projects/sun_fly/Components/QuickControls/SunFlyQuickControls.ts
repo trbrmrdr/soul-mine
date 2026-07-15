@@ -3,17 +3,17 @@ import type { HeroFlightControlMode } from "../Hero/HeroMotionTypes";
 import type {
     CloudFieldColorResponse,
     CloudFieldVolumePalette,
-    CloudFieldVolumeProfileId,
 } from "../CloudField/CloudFieldConfig";
 import {
-    CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS,
+    CLOUD_FIELD_VOLUME_GEOMETRY_CONTROLS,
     CLOUD_FIELD_VOLUME_APPEARANCE_CONTROLS,
-    CLOUD_FIELD_VOLUME_PROFILE_OPTIONS,
 } from "../CloudField/CloudFieldGuiMeta";
+import { heroSpiritUsesStylizedFlow } from "../HeroSpirit/HeroSpiritConfig";
 import type {
     HeroSpiritAmount,
     HeroSpiritMode,
     HeroSpiritMotionSyncMode,
+    HeroSpiritTrajectoryMode,
     HeroSpiritTrailSolverMode,
 } from "../HeroSpirit/HeroSpiritConfig";
 import { HERO_SPIRIT_GUI } from "../HeroSpirit/HeroSpiritGuiMeta";
@@ -28,6 +28,7 @@ import {
     type MorphMeshTerrainTheme,
 } from "../MorphMesh/MorphMeshTerrainCatalog";
 import type { DebugMapDockActive, DebugMapDockMode } from "../DebugMap/DebugMapDock";
+import type { DebugMapFollowTarget } from "../DebugMap/DebugMapViewport";
 import type {
     SkyBoxColorMode,
     SkyBoxInterval,
@@ -39,11 +40,13 @@ import type {
 import type { ChunkLayerId } from "../WorldField/ChunkLayerControl";
 import type {
     WorldWindHeightReference,
+    WorldWindLayoutMode,
     WorldWindParticleAnchor,
     WorldWindParticlePresentation,
     WorldWindParticleRenderStyle,
     WorldWindParticleShape,
     WorldWindParticleSizeSpace,
+    WorldWindRegionId,
     WorldWindVisualizationQuality,
 } from "../WorldWind/WorldWindConfig";
 import { WORLD_WIND_CONTROL_LIMITS } from "../WorldWind/WorldWindGuiMeta";
@@ -297,107 +300,51 @@ export class SunFlyQuickControls {
                 SUNFLY_QUICK_CONTROL_TARGETS.spiritMode,
             );
             if (spirit.mode === "surface_dissolve") {
-                const trailSolverOptions = Object.entries(HERO_SPIRIT_GUI.trailSolver.mode.options)
-                    .map(([label, value]) => [value, label] as const) as ReadonlyArray<
-                        readonly [HeroSpiritTrailSolverMode, string]
-                    >;
+                this._addSectionLabel("Flow (Поток)");
                 this._addSegments<HeroSpiritTrailSolverMode>(
                     HERO_SPIRIT_GUI.trailSolver.mode.label,
                     spirit.trailSolverMode,
-                    trailSolverOptions,
+                    [["legacy", "Legacy"], ["spirit", "Spirit"], ["volume_flow", "Volume"]],
                     (value) => this._registry.setSpiritConfig({ trail_solver_mode: value }),
                     SUNFLY_QUICK_CONTROL_TARGETS.spiritTrailSolverMode,
                 );
                 this._addSegments<HeroSpiritMotionSyncMode>(
                     HERO_SPIRIT_GUI.motionSync.mode.label,
                     spirit.motionSyncMode,
-                    [["stylized", "Stylized"], ["world_locked", "World"]],
+                    [["stylized", "Local"], ["stylized_world", "Style World"], ["world_locked", "Direct World"]],
                     (value) => this._registry.setSpiritConfig({ motion_sync_mode: value }),
                     SUNFLY_QUICK_CONTROL_TARGETS.spiritMotionSyncMode,
                 );
-                if (spirit.motionSyncMode === "world_locked") {
-                    const worldLock = HERO_SPIRIT_GUI.motionSync.worldLock;
-                    this._addRange(
-                        worldLock.label,
-                        spirit.worldLock,
-                        worldLock.min,
-                        worldLock.max,
-                        worldLock.step,
-                        (value) => this._registry.setSpiritConfig({ motion_world_lock: value }),
-                        (value) => this._registry.setSpiritConfig({ motion_world_lock: value }, false),
-                        (value) => `${Math.round(value * 100)}%`,
-                        SUNFLY_QUICK_CONTROL_TARGETS.spiritWorldLock,
+                if (heroSpiritUsesStylizedFlow(spirit.motionSyncMode)) {
+                    this._addSegments<HeroSpiritTrajectoryMode>(
+                        HERO_SPIRIT_GUI.surfaceFlow.trajectory.label,
+                        spirit.surfaceTrajectory,
+                        [["soft", "Мягкая"], ["balanced", "Баланс"], ["physical", "Физика"]],
+                        (value) => this._registry.setSpiritConfig({ surface_trajectory: value }),
+                        SUNFLY_QUICK_CONTROL_TARGETS.spiritSurfaceTrajectory,
                     );
-                }
-
-                this._addSectionLabel("Release (Отрыв)");
-                const surfaceDuration = HERO_SPIRIT_GUI.surfaceFlow.duration;
-                this._addRange(
-                    surfaceDuration.label,
-                    spirit.surfaceDuration,
-                    surfaceDuration.min,
-                    surfaceDuration.max,
-                    surfaceDuration.step,
-                    (value) => this._registry.setSpiritConfig({ surface_duration: value }),
-                    (value) => this._registry.setSpiritConfig({ surface_duration: value }, false),
-                    (value) => `${value.toFixed(2)} s`,
-                    SUNFLY_QUICK_CONTROL_TARGETS.spiritSurfaceDuration,
-                );
-                if (spirit.trailSolverMode !== "legacy") {
-                    const handoffTime = HERO_SPIRIT_GUI.trailSolver.handoffTime;
-                    this._addRange(
-                        handoffTime.label,
-                        spirit.trailHandoffTime,
-                        handoffTime.min,
-                        handoffTime.max,
-                        handoffTime.step,
-                        (value) => this._registry.setSpiritConfig({ trail_handoff_time: value }),
-                        (value) => this._registry.setSpiritConfig({ trail_handoff_time: value }, false),
-                        (value) => `${value.toFixed(2)} s`,
-                        SUNFLY_QUICK_CONTROL_TARGETS.spiritTrailHandoffTime,
-                    );
-                    const curlStrength = HERO_SPIRIT_GUI.trailSolver.curlStrength;
-                    this._addRange(
-                        curlStrength.label,
-                        spirit.trailCurlStrength,
-                        curlStrength.min,
-                        curlStrength.max,
-                        curlStrength.step,
-                        (value) => this._registry.setSpiritConfig({ trail_curl_strength: value }),
-                        (value) => this._registry.setSpiritConfig({ trail_curl_strength: value }, false),
-                        (value) => value.toFixed(2),
-                        SUNFLY_QUICK_CONTROL_TARGETS.spiritTrailCurlStrength,
-                    );
-                    if (spirit.trailSolverMode === "spirit") {
-                        const attraction = HERO_SPIRIT_GUI.trailSolver.spirit.attraction;
-                        this._addRange(
-                            attraction.label,
-                            spirit.trailSpiritAttraction,
-                            attraction.min,
-                            attraction.max,
-                            attraction.step,
-                            (value) => this._registry.setSpiritConfig({ trail_spirit_attraction: value }),
-                            (value) => this._registry.setSpiritConfig({ trail_spirit_attraction: value }, false),
-                            (value) => value.toFixed(2),
-                            SUNFLY_QUICK_CONTROL_TARGETS.spiritTrailSpiritAttraction,
-                        );
-                    }
-                    if (spirit.trailSolverMode === "volume_flow") {
-                        const baseFlow = HERO_SPIRIT_GUI.trailSolver.volumeFlow.baseFlow;
-                        this._addRange(
-                            baseFlow.label,
-                            spirit.trailVolumeBaseFlow,
-                            baseFlow.min,
-                            baseFlow.max,
-                            baseFlow.step,
-                            (value) => this._registry.setSpiritConfig({ trail_volume_base_flow: value }),
-                            (value) => this._registry.setSpiritConfig({ trail_volume_base_flow: value }, false),
-                            (value) => value.toFixed(2),
-                            SUNFLY_QUICK_CONTROL_TARGETS.spiritTrailVolumeBaseFlow,
-                        );
-                    }
                 }
             }
+
+            this._addSectionLabel("Activation (Активация)");
+            const speedRange = HERO_SPIRIT_GUI.activation.speedRange;
+            this._addInterval(
+                speedRange.label,
+                spirit.activationSpeedRange,
+                speedRange.min,
+                speedRange.max,
+                speedRange.step,
+                (value) => this._registry.setSpiritConfig({
+                    activation_mode: "flight_speed",
+                    activation_speed_range: value,
+                }),
+                (value) => this._registry.setSpiritConfig({
+                    activation_mode: "flight_speed",
+                    activation_speed_range: value,
+                }, false),
+                (value) => value.toFixed(2),
+                SUNFLY_QUICK_CONTROL_TARGETS.spiritActivationSpeedRange,
+            );
 
             this._addSectionLabel("Particles (Частицы)");
             this._addSelect<HeroSpiritAmount>(
@@ -424,6 +371,22 @@ export class SunFlyQuickControls {
                 (value) => value.toFixed(2),
                 SUNFLY_QUICK_CONTROL_TARGETS.spiritEmissionRate,
             );
+
+            this._addSectionLabel("Post (Постобработка)");
+            this._addToggleGrid([
+                {
+                    label: HERO_SPIRIT_GUI.post.fxaa.label,
+                    value: spirit.postFxaa,
+                    onChange: (value) => this._registry.setSpiritConfig({ post_fxaa: value }),
+                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.spiritPostFxaa,
+                },
+                {
+                    label: HERO_SPIRIT_GUI.post.motionBlur.label,
+                    value: spirit.postMotionBlur,
+                    onChange: (value) => this._registry.setSpiritConfig({ post_motion_blur: value }),
+                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.spiritPostMotionBlur,
+                },
+            ]);
         }
         if (panelId === "sky") {
             this._addSegments<SkyBoxRenderType>("Рендер", state.skyBoxType, [
@@ -531,29 +494,25 @@ export class SunFlyQuickControls {
                 (value) => this._registry.setCloudAppearance({ coverage: value }),
                 (value) => this._registry.setCloudAppearance({ coverage: value }, false),
                 (value) => value.toFixed(3), SUNFLY_QUICK_CONTROL_TARGETS.cloudCoverage);
-            const islandProfile = state.cloudSettings.volumeAppearance.experimentalEnabled
-                && state.cloudSettings.volumeAppearance.profile === "island";
-            const profileGeometryControls = islandProfile
-                ? CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS.island
-                : CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS.world;
-            this._addRange(islandProfile ? "Island depth" : "Height", state.cloudSettings.height,
-                profileGeometryControls.height.min,
-                profileGeometryControls.height.max,
-                profileGeometryControls.height.step,
+            const volumeGeometryControls = CLOUD_FIELD_VOLUME_GEOMETRY_CONTROLS.world;
+            this._addRange("Height", state.cloudSettings.height,
+                volumeGeometryControls.height.min,
+                volumeGeometryControls.height.max,
+                volumeGeometryControls.height.step,
                 (value) => this._registry.setCloudAppearance({ height: value }),
                 (value) => this._registry.setCloudAppearance({ height: value }, false),
                 (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.cloudHeight);
-            this._addRange(islandProfile ? "Surface gap" : "Altitude", state.cloudSettings.altitude,
-                profileGeometryControls.altitude.min,
-                profileGeometryControls.altitude.max,
-                profileGeometryControls.altitude.step,
+            this._addRange("Altitude", state.cloudSettings.altitude,
+                volumeGeometryControls.altitude.min,
+                volumeGeometryControls.altitude.max,
+                volumeGeometryControls.altitude.step,
                 (value) => this._registry.setCloudAppearance({ altitude: value }),
                 (value) => this._registry.setCloudAppearance({ altitude: value }, false),
                 (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.cloudAltitude);
             this._addRange("Haze", state.cloudSettings.haze,
-                CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS.haze.min,
-                CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS.haze.max,
-                CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS.haze.step,
+                CLOUD_FIELD_VOLUME_GEOMETRY_CONTROLS.haze.min,
+                CLOUD_FIELD_VOLUME_GEOMETRY_CONTROLS.haze.max,
+                CLOUD_FIELD_VOLUME_GEOMETRY_CONTROLS.haze.step,
                 (value) => this._registry.setCloudAppearance({ screen_fog: value }),
                 (value) => this._registry.setCloudAppearance({ screen_fog: value }, false),
                 (value) => value.toFixed(3), SUNFLY_QUICK_CONTROL_TARGETS.cloudHaze);
@@ -564,17 +523,11 @@ export class SunFlyQuickControls {
                 (value) => this._registry.setCloudVolumeAppearance({ experimental_enabled: value }),
                 {
                     settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.cloudVolumeAppearance,
-                    title: "Experimental volume profiles. OFF restores the stable screen-pass bounds and haze.",
+                    title: "Experimental volume shader. OFF restores the stable screen-pass bounds and haze.",
                 },
             );
             if (state.cloudSettings.volumeAppearance.experimentalEnabled) {
                 const volumeAppearance = state.cloudSettings.volumeAppearance;
-                const profileOptions = Object.entries(CLOUD_FIELD_VOLUME_PROFILE_OPTIONS)
-                    .map(([label, value]) => [value, label] as const) as ReadonlyArray<readonly [CloudFieldVolumeProfileId, string]>;
-                this._addSegments<CloudFieldVolumeProfileId>("Profile", volumeAppearance.profile,
-                    profileOptions,
-                    (value) => this._registry.setCloudVolumeAppearance({ profile: value }),
-                    SUNFLY_QUICK_CONTROL_TARGETS.cloudVolumeRenderSides);
                 this._addRange("Underside light", volumeAppearance.undersideLift,
                     CLOUD_FIELD_VOLUME_APPEARANCE_CONTROLS.undersideLift.min,
                     CLOUD_FIELD_VOLUME_APPEARANCE_CONTROLS.undersideLift.max,
@@ -692,6 +645,65 @@ export class SunFlyQuickControls {
                     SUNFLY_QUICK_CONTROL_TARGETS.windVerticalCloudSpeed,
                 );
             });
+            this._addCollapsibleSection("wind-region-grid", "Region Grid (Объёмные регионы)", () => {
+                this._addSegments<WorldWindLayoutMode>(
+                    "Layout (Раскладка)",
+                    state.wind.visualLayoutMode,
+                    [["world_regions_v1", "Regions"], ["legacy_slab", "Legacy"]],
+                    (value) => this._registry.setWindConfig({ visualizationLayoutMode: value }),
+                    SUNFLY_QUICK_CONTROL_TARGETS.windVisualLayoutMode,
+                );
+                if (state.wind.visualLayoutMode !== "world_regions_v1") return;
+
+                this._addSegments<WorldWindRegionId>(
+                    "Selected (Выбранный регион)",
+                    state.wind.regionSelected,
+                    [["ground", "Ground"], ["mid", "Mid"], ["sky", "Sky"]],
+                    (value) => this._registry.setWindConfig({ regionSelected: value }),
+                    SUNFLY_QUICK_CONTROL_TARGETS.windRegionSelected,
+                );
+                this._addToggle(
+                    "Show all regions (Показывать все)",
+                    state.wind.regionShowAll,
+                    (value) => this._registry.setWindConfig({ regionShowAll: value }),
+                    { settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windRegionShowAll },
+                );
+
+                const residencyLimits = WORLD_WIND_CONTROL_LIMITS.region_grid.residency;
+                this._addRange(
+                    "Near window (Ближнее окно)",
+                    state.wind.regionResidency.near,
+                    residencyLimits.near_window.min,
+                    residencyLimits.near_window.max,
+                    residencyLimits.near_window.step,
+                    (value) => this._registry.setWindConfig({ regionNearWindow: value }),
+                    (value) => this._registry.setWindConfig({ regionNearWindow: value }, false),
+                    (value) => `${Math.round(value)}³`,
+                    SUNFLY_QUICK_CONTROL_TARGETS.windRegionNearWindow,
+                );
+                this._addRange(
+                    "Mid window (Среднее окно)",
+                    state.wind.regionResidency.mid,
+                    residencyLimits.mid_window.min,
+                    residencyLimits.mid_window.max,
+                    residencyLimits.mid_window.step,
+                    (value) => this._registry.setWindConfig({ regionMidWindow: value }),
+                    (value) => this._registry.setWindConfig({ regionMidWindow: value }, false),
+                    (value) => `${Math.round(value)}³`,
+                    SUNFLY_QUICK_CONTROL_TARGETS.windRegionMidWindow,
+                );
+                this._addRange(
+                    "Far window (Дальнее окно)",
+                    state.wind.regionResidency.far,
+                    residencyLimits.far_window.min,
+                    residencyLimits.far_window.max,
+                    residencyLimits.far_window.step,
+                    (value) => this._registry.setWindConfig({ regionFarWindow: value }),
+                    (value) => this._registry.setWindConfig({ regionFarWindow: value }, false),
+                    (value) => `${Math.round(value)}³`,
+                    SUNFLY_QUICK_CONTROL_TARGETS.windRegionFarWindow,
+                );
+            });
             this._addCollapsibleSection("wind-particles", "Wind Particles (Частицы ветра)", () => {
                 this._addToggle(
                     "Wind Particles (Частицы ветра)",
@@ -746,11 +758,13 @@ export class SunFlyQuickControls {
                 this._addRange("Particles / chunk (Частиц на чанк)", state.wind.visualParticlesPerChunk, 1, 512, 1,
                     (value) => this._registry.setWindConfig({ visualizationParticlesPerChunk: value }), undefined,
                     (value) => `${Math.round(value)}`, SUNFLY_QUICK_CONTROL_TARGETS.windVisualParticlesPerChunk);
-                const yCells = WORLD_WIND_CONTROL_LIMITS.visualization.vertical_cells;
-                this._addRange("Y cells (Ячейки по высоте)", state.wind.visualVerticalCells, yCells.min, yCells.max, yCells.step,
-                    (value) => this._registry.setWindConfig({ visualizationVerticalCells: value }),
-                    (value) => this._registry.setWindConfig({ visualizationVerticalCells: value }, false),
-                    (value) => `${Math.round(value)}`, SUNFLY_QUICK_CONTROL_TARGETS.windVisualVerticalCells);
+                if (state.wind.visualLayoutMode === "legacy_slab") {
+                    const yCells = WORLD_WIND_CONTROL_LIMITS.visualization.vertical_cells;
+                    this._addRange("Y cells (Ячейки по высоте)", state.wind.visualVerticalCells, yCells.min, yCells.max, yCells.step,
+                        (value) => this._registry.setWindConfig({ visualizationVerticalCells: value }),
+                        (value) => this._registry.setWindConfig({ visualizationVerticalCells: value }, false),
+                        (value) => `${Math.round(value)}`, SUNFLY_QUICK_CONTROL_TARGETS.windVisualVerticalCells);
+                }
                 this._addSegments<WorldWindParticleSizeSpace>(
                     "Size space (Пространство размера)",
                     state.wind.visualSizeSpace,
@@ -837,29 +851,33 @@ export class SunFlyQuickControls {
                     (value) => this._registry.setWindConfig({ visualizationAnchor: value }),
                     SUNFLY_QUICK_CONTROL_TARGETS.windVisualAnchor,
                 );
-                this._addSegments<WorldWindHeightReference>(
-                    "Height reference (Отсчёт Y)",
-                    state.wind.visualHeightReference,
-                    [["world_field", "World Y=0"], ["anchor_legacy", "Anchor Legacy"]],
-                    (value) => this._registry.setWindConfig({ visualizationHeightReference: value }),
-                    SUNFLY_QUICK_CONTROL_TARGETS.windVisualHeightReference,
-                );
-                this._addRange("Active window (Активное окно)", state.wind.visualWindow, 1, 31, 2,
-                    (value) => this._registry.setWindConfig({ visualizationWindowChunks: value }),
-                    (value) => this._registry.setWindConfig({ visualizationWindowChunks: value }, false),
-                    (value) => `${Math.round(value)}`, SUNFLY_QUICK_CONTROL_TARGETS.windVisualWindow);
-                this._addRange("Min height (Нижняя высота)", state.wind.visualHeight.min, -300, 300, 0.1,
-                    (value) => this._registry.setWindConfig({ visualizationHeightRange: { min: value, max: state.wind.visualHeight.max } }),
-                    (value) => this._registry.setWindConfig({ visualizationHeightRange: { min: value, max: state.wind.visualHeight.max } }, false),
-                    (value) => value.toFixed(1), SUNFLY_QUICK_CONTROL_TARGETS.windVisualMinHeight);
-                this._addRange("Max height (Верхняя высота)", state.wind.visualHeight.max, -300, 300, 0.1,
-                    (value) => this._registry.setWindConfig({ visualizationHeightRange: { min: state.wind.visualHeight.min, max: value } }),
-                    (value) => this._registry.setWindConfig({ visualizationHeightRange: { min: state.wind.visualHeight.min, max: value } }, false),
-                    (value) => value.toFixed(1), SUNFLY_QUICK_CONTROL_TARGETS.windVisualMaxHeight);
-                this._addRange("Edge fade (Затухание края)", state.wind.visualEdgeFade, 0.01, 0.49, 0.01,
-                    (value) => this._registry.setWindConfig({ visualizationEdgeFade: value }),
-                    (value) => this._registry.setWindConfig({ visualizationEdgeFade: value }, false),
-                    (value) => `${Math.round(value * 100)}%`, SUNFLY_QUICK_CONTROL_TARGETS.windVisualEdgeFade);
+                if (state.wind.visualLayoutMode === "legacy_slab") {
+                    this._addSegments<WorldWindHeightReference>(
+                        "Height reference (Отсчёт Y)",
+                        state.wind.visualHeightReference,
+                        [["world_field", "World Y=0"], ["anchor_legacy", "Anchor Legacy"]],
+                        (value) => this._registry.setWindConfig({ visualizationHeightReference: value }),
+                        SUNFLY_QUICK_CONTROL_TARGETS.windVisualHeightReference,
+                    );
+                    this._addRange("Active window (Активное окно)", state.wind.visualWindow, 1, 31, 2,
+                        (value) => this._registry.setWindConfig({ visualizationWindowChunks: value }),
+                        (value) => this._registry.setWindConfig({ visualizationWindowChunks: value }, false),
+                        (value) => `${Math.round(value)}`, SUNFLY_QUICK_CONTROL_TARGETS.windVisualWindow);
+                    this._addRange("Min height (Нижняя высота)", state.wind.visualHeight.min, -300, 300, 0.1,
+                        (value) => this._registry.setWindConfig({ visualizationHeightRange: { min: value, max: state.wind.visualHeight.max } }),
+                        (value) => this._registry.setWindConfig({ visualizationHeightRange: { min: value, max: state.wind.visualHeight.max } }, false),
+                        (value) => value.toFixed(1), SUNFLY_QUICK_CONTROL_TARGETS.windVisualMinHeight);
+                    this._addRange("Max height (Верхняя высота)", state.wind.visualHeight.max, -300, 300, 0.1,
+                        (value) => this._registry.setWindConfig({ visualizationHeightRange: { min: state.wind.visualHeight.min, max: value } }),
+                        (value) => this._registry.setWindConfig({ visualizationHeightRange: { min: state.wind.visualHeight.min, max: value } }, false),
+                        (value) => value.toFixed(1), SUNFLY_QUICK_CONTROL_TARGETS.windVisualMaxHeight);
+                }
+                if (state.wind.visualLayoutMode === "legacy_slab") {
+                    this._addRange("Edge fade (Затухание края)", state.wind.visualEdgeFade, 0.01, 0.49, 0.01,
+                        (value) => this._registry.setWindConfig({ visualizationEdgeFade: value }),
+                        (value) => this._registry.setWindConfig({ visualizationEdgeFade: value }, false),
+                        (value) => `${Math.round(value * 100)}%`, SUNFLY_QUICK_CONTROL_TARGETS.windVisualEdgeFade);
+                }
                 this._addColor("Low wind (Слабый ветер)", state.wind.visualColorLow,
                     (value) => this._registry.setWindConfig({ visualizationColorLow: value }),
                     SUNFLY_QUICK_CONTROL_TARGETS.windVisualColorLow,
@@ -1025,7 +1043,7 @@ export class SunFlyQuickControls {
             this._addCollapsibleSection("grass-effects", "Effects", () => {
                 const wind = state.grassSettings.wind;
                 const pulseEnabled = state.grassSettings.pressurePulseEnabled;
-                const islandEnabled = pulseEnabled && state.grassSettings.islandInfluenceEnabled;
+                const islandEnabled = state.grassSettings.islandInfluenceEnabled;
                 this._addToggleGrid([
                     { label: "Grass Wind", value: wind.enabled, onChange: (value) => this._registry.setGrassWind({ enabled: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassWindEnabled },
                     { label: "Pressure Pulse", value: pulseEnabled, onChange: (value) => this._registry.setGrassInteraction({ pressurePulseEnabled: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassPressurePulseEnabled },
@@ -1034,8 +1052,6 @@ export class SunFlyQuickControls {
                         value: state.grassSettings.islandInfluenceEnabled,
                         onChange: (value) => this._registry.setGrassInteraction({ islandInfluenceEnabled: value }),
                         settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceEnabled,
-                        disabled: !pulseEnabled,
-                        title: !pulseEnabled ? "Сначала включите Pressure Pulse" : undefined,
                     },
                     { label: "Wind Glow", value: state.grassSettings.windGlowEnabled, onChange: (value) => this._registry.setGrassVisual({ windGlowEnabled: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassWindGlowEnabled },
                 ]);
@@ -1102,7 +1118,9 @@ export class SunFlyQuickControls {
             });
 
             const bandOrder: readonly string[] = this._activeChunkLayer === "wind"
-                ? ["active"]
+                ? state.wind.visualLayoutMode === "world_regions_v1"
+                    ? ["near", "mid", "far"]
+                    : ["active"]
                 : ["near", "mid", "far"];
             const visibleBands = bandOrder
                 .filter((band) => typeof layer.windows[band] === "number");
@@ -1124,19 +1142,35 @@ export class SunFlyQuickControls {
                         2,
                         (next) => this._registry.setChunkLayerWindow(this._activeChunkLayer, band, next),
                         (next) => this._registry.setChunkLayerWindow(this._activeChunkLayer, band, next, false),
-                        (next) => `${Math.round(next)}×${Math.round(next)}`,
+                        (next) => this._activeChunkLayer === "wind"
+                            && state.wind.visualLayoutMode === "world_regions_v1"
+                            ? `${Math.round(next)}³`
+                            : `${Math.round(next)}×${Math.round(next)}`,
                         this._getChunkWindowSettingsTarget(this._activeChunkLayer, band),
                     );
                 });
             }
 
-            if (layer.quickFields.length > 0) {
+            const windLegacyFieldIds = [
+                "vertical_cells",
+                "height_reference",
+                "min_height",
+                "max_height",
+            ];
+            const windRegionFieldIds = ["selected_region", "show_all_regions"];
+            const quickFields = this._activeChunkLayer === "wind"
+                ? layer.quickFields.filter((field) => state.wind.visualLayoutMode === "world_regions_v1"
+                    ? !windLegacyFieldIds.includes(field.id)
+                    : !windRegionFieldIds.includes(field.id))
+                : layer.quickFields;
+            if (quickFields.length > 0) {
                 this._addSectionLabel("Layer Controls (Параметры слоя)");
-                layer.quickFields.forEach((field) => {
+                quickFields.forEach((field) => {
                     if (field.kind === "boolean" && typeof field.value === "boolean") {
                         this._addToggle(field.label, field.value, (next) => {
                             this._registry.setChunkLayerValue(this._activeChunkLayer, field.id, next);
                         }, {
+                            disabled: field.disabled,
                             settingsTarget: this._getChunkFieldSettingsTarget(
                                 this._activeChunkLayer,
                                 field.id,
@@ -1203,11 +1237,12 @@ export class SunFlyQuickControls {
             ]);
         }
         if (panelId === "debug") {
+            const debugMapState = (id: DebugMapDockActive) => state.debugMaps.maps.find(map => map.id === id);
             this._addSectionLabel("Владельцы данных");
             this._addCollapsibleSection("debug-morph", "MorphMesh", () => {
                 this._addToggleGrid([
-                    { label: "2D World", value: state.debugMaps.world, onChange: value => this._registry.setDebugWorldMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.morphSurface },
-                    { label: "2D Height", value: state.debugMaps.ground, onChange: value => this._registry.setDebugGroundMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.morphAlphaSource },
+                    { label: "2D World", value: state.debugMaps.world, onChange: value => this._registry.setDebugWorldMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugWorld },
+                    { label: "2D Height", value: state.debugMaps.ground, onChange: value => this._registry.setDebugGroundMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugGround },
                     { label: "3D Chunks", value: state.chunks.morph.debug, onChange: value => this._registry.setChunkLayerDebug("morph", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.chunksMorph },
                 ]);
                 this._addSelect("Material view", state.morphMaterialDebugView, [
@@ -1224,8 +1259,24 @@ export class SunFlyQuickControls {
             });
             this._addCollapsibleSection("debug-grass", "Grass", () => {
                 this._addToggleGrid([
-                    { label: "2D Density", value: state.debugMaps.grass, onChange: value => this._registry.setDebugGrassMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassDensity },
+                    { label: "2D Density", value: state.debugMaps.grass, onChange: value => this._registry.setDebugGrassMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugGrass },
                     { label: "2D LOD", value: state.debugMaps.grassLod, onChange: value => this._registry.setDebugGrassLodMap(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugGrassLod },
+                    {
+                        label: "2D Contact",
+                        value: state.debugMaps.grassContact,
+                        onChange: value => this._registry.setDebugGrassContactMap(value),
+                        disabled: debugMapState("grass-contact")?.available === false && !state.debugMaps.grassContact,
+                        title: debugMapState("grass-contact")?.reason,
+                        settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassPressurePulseDebugMap,
+                    },
+                    {
+                        label: "2D Island",
+                        value: state.debugMaps.grassPulse,
+                        onChange: value => this._registry.setDebugGrassPulseMap(value),
+                        disabled: debugMapState("grass-pulse")?.available === false && !state.debugMaps.grassPulse,
+                        title: debugMapState("grass-pulse")?.reason,
+                        settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.grassIslandInfluenceDebugMap,
+                    },
                     { label: "2D Wind", value: state.wind.debugMapGrass, onChange: value => this._registry.setWindConsumerDebugMap("grass", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugMapGrass },
                     { label: "3D Chunks", value: state.chunks.grass.debug, onChange: value => this._registry.setChunkLayerDebug("grass", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.chunksGrass },
                 ]);
@@ -1248,13 +1299,22 @@ export class SunFlyQuickControls {
             });
             this._addCollapsibleSection("debug-cloud", "Cloud", () => {
                 this._addToggleGrid([
-                    { label: "GPU State", value: state.debugMaps.cloud, onChange: value => this._registry.setDebugCloudMap(value), disabled: !state.debugMaps.cloudAvailable, settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.cloudStateMap },
+                    {
+                        label: "GPU State",
+                        value: state.debugMaps.cloud,
+                        onChange: value => this._registry.setDebugCloudMap(value),
+                        disabled: !state.debugMaps.cloudAvailable,
+                        title: debugMapState("cloud")?.reason,
+                        settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.cloudStateMap,
+                    },
                     { label: "2D Wind", value: state.wind.debugMapCloud, onChange: value => this._registry.setWindConsumerDebugMap("cloud", value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugMapCloud },
                 ]);
             });
             this._addCollapsibleSection("debug-camera", "Hero Camera", () => {
                 this._addToggle("GPU Preview", state.debugMaps.heroCamera, value => this._registry.setDebugHeroCameraMap(value), {
-                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.debugCamera,
+                    disabled: debugMapState("camera")?.available === false && !state.debugMaps.heroCamera,
+                    title: debugMapState("camera")?.reason,
+                    settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.cameraPreview,
                 });
             });
             this._addSectionLabel("Композиция");
@@ -1262,30 +1322,33 @@ export class SunFlyQuickControls {
                 ["overlay", "Overlay"], ["stack", "Stack"], ["tabs", "Tabs"],
             ], (value) => this._registry.setDebugMapMode(value), SUNFLY_QUICK_CONTROL_TARGETS.debugMode);
             if (state.debugMaps.mode === "overlay") {
-                const bases: Array<readonly [DebugMapDockActive, string]> = [];
-                if (state.debugMaps.world) bases.push(["world", "World"]);
-                if (state.debugMaps.ground) bases.push(["ground", "Ground"]);
-                if (state.debugMaps.surfaceObjects) bases.push(["surface-objects", "Objects"]);
-                if (state.debugMaps.grass) bases.push(["grass", "Grass"]);
-                if (state.debugMaps.grassLod) bases.push(["grass-lod", "Grass LOD"]);
-                if (state.debugMaps.treeDensity) bases.push(["tree-density", "Tree density"]);
-                if (state.debugMaps.treeLod) bases.push(["tree-lod", "Tree LOD"]);
-                if (state.wind.debugMapDensity) bases.push(["wind-density", "Wind density"]);
-                if (state.wind.debugMapVectors) bases.push(["wind-vectors", "Wind vectors"]);
-                if (state.wind.debugMapSurface) bases.push(["wind-surface", "Surface wind"]);
-                if (state.wind.debugMapGrass) bases.push(["wind-grass", "Grass wind"]);
-                if (state.wind.debugMapCloud) bases.push(["wind-cloud", "Cloud wind"]);
-                if (state.wind.debugMapTrees) bases.push(["wind-trees", "Trees wind"]);
-                if (state.debugMaps.cloud) bases.push(["cloud", "Cloud"]);
-                if (state.debugMaps.heroCamera) bases.push(["camera", "Hero"]);
-                if (!bases.some(([id]) => id === state.debugMaps.active)) {
-                    bases.push([state.debugMaps.active, "Current"]);
+                const bases: Array<readonly [DebugMapDockActive, string]> = state.debugMaps.maps
+                    .filter(map => map.coordinateSpace === "world-xz" && map.enabled && map.available)
+                    .map(map => [map.id, map.title] as const);
+                if (bases.length > 0) {
+                    const active = bases.some(([id]) => id === state.debugMaps.active)
+                        ? state.debugMaps.active
+                        : bases[0][0];
+                    this._addSelect<DebugMapDockActive>("World base / focus", active, bases,
+                        (value) => this._registry.setDebugMapActive(value), false, SUNFLY_QUICK_CONTROL_TARGETS.debugActive);
                 }
-                this._addSelect<DebugMapDockActive>("GPU base / focus", state.debugMaps.active, bases,
-                    (value) => this._registry.setDebugMapActive(value), false, SUNFLY_QUICK_CONTROL_TARGETS.debugActive);
                 this._addRange("Default opacity", state.debugMaps.overlayOpacity, 0.05, 1, 0.01,
                     (value) => this._registry.setDebugMapOverlayOpacity(value), (value) => this._registry.setDebugMapOverlayOpacity(value, false), (value) => `${Math.round(value * 100)}%`, SUNFLY_QUICK_CONTROL_TARGETS.debugOverlayOpacity);
             }
+            this._addSegments<DebugMapFollowTarget>("Центр карты", state.debugMaps.followTarget, [
+                ["hero", "Hero"], ["camera", "Camera"], ["world", "World"],
+            ], (value) => this._registry.setDebugMapFollowTarget(value), SUNFLY_QUICK_CONTROL_TARGETS.debugFollowTarget);
+            this._addRange(
+                "Масштаб мира",
+                state.debugMaps.worldZoom,
+                0.25,
+                8,
+                0.05,
+                (value) => this._registry.setDebugMapWorldZoom(value),
+                (value) => this._registry.setDebugMapWorldZoom(value, false),
+                (value) => `${value.toFixed(2)}x`,
+                SUNFLY_QUICK_CONTROL_TARGETS.debugWorldZoom,
+            );
             this._addSectionLabel("Обновление");
             this._addRange(
                 "Размер",
@@ -1370,6 +1433,18 @@ export class SunFlyQuickControls {
         if (id === "wind" && band === "active") {
             return SUNFLY_QUICK_CONTROL_TARGETS.windVisualWindow;
         }
+        if (id === "wind" && band === "near") {
+            return SUNFLY_QUICK_CONTROL_TARGETS.windRegionNearWindow;
+        }
+        if (id === "wind" && band === "mid") {
+            return SUNFLY_QUICK_CONTROL_TARGETS.windRegionMidWindow;
+        }
+        if (id === "wind" && band === "far") {
+            return SUNFLY_QUICK_CONTROL_TARGETS.windRegionFarWindow;
+        }
+        if (id === "wind" && band === "preload") {
+            return SUNFLY_QUICK_CONTROL_TARGETS.windRegionPreloadWindow;
+        }
         return this._getChunkSettingsTarget(id);
     }
 
@@ -1378,6 +1453,15 @@ export class SunFlyQuickControls {
         fieldId: string,
     ): SunFlyQuickControlTargetId {
         if (id === "wind") {
+            if (fieldId === "layout_mode") {
+                return SUNFLY_QUICK_CONTROL_TARGETS.windVisualLayoutMode;
+            }
+            if (fieldId === "selected_region") {
+                return SUNFLY_QUICK_CONTROL_TARGETS.windRegionSelected;
+            }
+            if (fieldId === "show_all_regions") {
+                return SUNFLY_QUICK_CONTROL_TARGETS.windRegionShowAll;
+            }
             if (fieldId === "particles_per_chunk") {
                 return SUNFLY_QUICK_CONTROL_TARGETS.windVisualParticlesPerChunk;
             }

@@ -6,14 +6,15 @@ absolute-overlay, второй WebGL context или отдельный цикл 
 
 ## Реестр карт
 
-Dock содержит шестнадцать самостоятельных карт со стабильными id и owner metadata:
+Dock содержит семнадцать самостоятельных карт со стабильными id и owner metadata:
 
 - `World / Morph`;
 - `Ground Height`;
 - `Surface Object Records`;
 - `Grass Density`;
 - `Grass LOD Transition`;
-- `Grass Pulse Island`;
+- `Grass Contact Trail`;
+- `Grass Island Influence`;
 - `Tree Density`;
 - `Tree LOD Records`;
 - `World Wind Density`;
@@ -25,15 +26,19 @@ Dock содержит шестнадцать самостоятельных ка
 - `Cloud State`;
 - `Hero Camera`.
 
-Флаг карты хранится у фактического владельца. Dock не создаёт зеркальные debug-флаги:
-World/Ground/Grass/Grass LOD/Camera используют существующий dock/component config, `Grass Pulse Island`
-использует `Grass → Interaction → Pressure Pulse → Island Spread → D`, Surface Object
-Records — `MorphMesh.environment.scatter.map_debug_enabled`, Tree карты — отдельные
+Флаг карты хранится у фактического владельца. Нативные карты Dock
+(`World / Ground / Grass / Grass LOD`) используют его собственный config; для внешнего
+owner Dock не создаёт зеркальный debug-флаг. `Hero Camera` читает `Hero Camera → debug preview`,
+`Grass Contact Trail` использует `Grass → Interaction → Pressure Pulse → D`, а
+`Grass Island Influence` — sibling `Grass → Interaction → Island Influence → D`,
+Surface Object Records — `MorphMesh.environment.scatter.map_debug_enabled`, Tree карты — отдельные
 `density_debug` и `lod_map_debug` в `WorldVisualLab.trees`, все Wind карты — локальные
 флаги `WorldWind.debug`, Cloud — `CloudField.state_field.debug_map_enabled`.
+Старый `CloudField.state_field.debug_map_size` остаётся только внутренним fallback
+совместимости и не показывается в GUI: пользовательский размер принадлежит Dock.
 
-2D map-флаг и 3D world-debug одного владельца независимы. В частности, Grass Density и
-Grass LOD Transition и Grass Pulse Island не включают Grass chunk trace, Tree LOD Records не включает Tree chunk trace, а
+2D map-флаг и 3D world-debug одного владельца независимы. В частности, Grass Density,
+Grass LOD Transition, Grass Contact Trail и Grass Island Influence не включают Grass chunk trace, Tree LOD Records не включает Tree chunk trace, а
 Surface Object Records не включает Surface Object chunk trace. Обратной связи тоже
 нет: 3D trace не меняет содержимое соседней 2D-карты владельца.
 
@@ -59,8 +64,10 @@ owner-флаг означает выключенную карту, а не ош�
   сохраняет выбор.
 - `Stack` показывает отдельную панель для каждой включённой карты. Недоступная включённая
   карта остаётся отдельной панелью с пояснением.
-- `Overlay` использует один квадратный viewport: все доступные CPU-карты накладываются,
-  а максимум одна GPU-карта (`Cloud State` или `Hero Camera`) становится базой.
+- `Overlay` использует один квадратный world-xz viewport: доступные CPU-карты
+  накладываются, а `Cloud State` может быть GPU-базой. `Hero Camera` является
+  screen-preview и доступна только отдельно в `Tabs`/`Stack`; смешивать экранные UV с
+  мировыми XZ запрещено.
 - В `Tabs` компактная вертикальная owner-группа слева от viewport всегда перечисляет
   весь реестр. Выключенные/недоступные элементы disabled и содержат причину в tooltip.
 - В `Overlay` над viewport находится одна компактная горизонтальная строка только для
@@ -89,14 +96,19 @@ owner-флаг означает выключенную карту, а не ош�
   production LOD MotionCurve и внешний stream-fade. Цвет обозначает band, яркость —
   долю проявленных roots, прозрачность — готовность streamed edge. Карта не создаёт
   дополнительную геометрию и доступна только при активном Grass Camera Tile renderer.
+- `Grass Contact Trail` читает production trail atlas: применённый trail, сохранённый
+  pressure, fresh-contact и короткий локальный Pressure Pulse. Она не включает Island.
+- `Grass Island Influence` читает production propagation field и ту же effective
+  Density × Ground Mask. Debug reachable-компонента существует только при включённом
+  owner `D`; выключенный Island освобождает production texture/arrays.
 - `Surface Object Records` обходит существующие retained chunk records и их реальные
   generation points без второго sampler или второй карты материала.
 - `Tree LOD Records` показывает фактические Near/Mid/Far/Preload records и candidates
   только работающего Tree layer; 3D chunk trace имеет другой флаг.
 - `Cloud State` и `Hero Camera` остаются GPU-only без readback. Их viewport/scissor
-  выдаёт dock; одновременно в Overlay активна не более чем одна GPU-база.
-- Прозрачный decoration canvas добавляет на выбранную карту `N/S/E/W` и направление
-  активного Sun. Он не выполняет sampling и обновляется с общим `update_hz`.
+  выдаёт dock, но только Cloud State участвует в общем world-xz Overlay.
+- Прозрачный decoration canvas добавляет на world-карту `N/S/E/W`, Hero, Camera и
+  направление активного Sun. Он не выполняет sampling и может обновляться каждый кадр.
 
 ## Wind maps
 
@@ -123,13 +135,21 @@ owner-флаг означает выключенную карту, а не ош�
 - выключенный World Wind возвращает availability reason, поэтому включённая карта видна
   как недоступная и не запускает sampling.
 
-## Пространство и стоимость
+## Пространство, навигация и стоимость
 
-- Все CPU-карты используют единый field-space center/span и `fieldToMap`; при Cloud GPU
-  base центр/размер выравниваются с фактическим cloud state field.
+- Все world-xz карты используют единый field-space center/span и `fieldToMap`. Cloud
+  State получает тот же center/span через GPU UV-window; отдельного масштаба у него нет.
+- Нижний scaler меняет `world_zoom` для всех world-xz карт. `follow_target` выбирает
+  центр `Hero / Camera / World`; физический span подписан в chunks и world units.
+- Центр viewport обновляется каждый кадр с небольшой dead zone и плавным follow.
+  Тяжёлые samplers продолжают работать на `update_hz`: CPU-карта рисуется в overscan
+  cache, а видимое окно между sampling-шагами только дешёво сдвигает/crop-ит cache.
+- Каждая definition содержит `coordinateSpace` и точный `settingsTarget`. Owner Links и
+  Quick `↗` открывают canonical input владельца, а не приблизительную соседнюю папку.
 - Размер canvas меняется только при изменении `size`; ImageData переиспользуется.
 - Availability каналов и отрисовка ограничены одним `update_hz`; при выключенном dock
   update сразу завершается и не опрашивает владельцев.
 - Один provider draw выполняется только для видимого channel и не вызывается при
   выключенном owner-флаге или недоступном источнике.
 - Debug Map не участвует в production physics и не имеет per-frame polling Tweakpane.
+  Каждый кадр разрешены только дешёвые viewport/crop/decorations для плавного движения.

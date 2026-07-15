@@ -65,7 +65,9 @@
   каноническая мировая volume-grid.
 - `CloudScreenPass` является fullscreen raymarch непрерывного world-space slab. Его
   `chunk_window`, Near/Far и screen bounds ограничивают sampling/качество, но не
-  создают production cloud chunks.
+  создают production cloud chunks. В experimental path Upper и Island имеют
+  независимые padded AABB для conservative active-camera frustum demand; включение
+  немедленное, выключение задержано на `150 ms`.
 - Frustum culling Morph/Grass/Trees уменьшает число draw submissions, но не является
   выгрузкой данных: buffers, retained records и fullscreen passes могут оставаться в
   памяти. Если камера высоко и смотрит вниз, поверхность всё ещё попадает во frustum.
@@ -290,8 +292,9 @@ Near/Mid/Far windows и точную ссылку. `base_cell_size`, placement/e
 - Morph, Grass, Objects и Trees мигрируют и измеряются по одному. Общий switch, который
   одновременно меняет все production owners, запрещён.
 
-Frustum остаётся дополнительным camera-test внутри активной residency. Он не заменяет
-altitude policy, не освобождает память и не управляет fullscreen Cloud pass.
+Frustum остаётся дополнительным camera-test внутри активной residency и не заменяет
+altitude policy или освобождение памяти. Fullscreen Cloud pass использует отдельный
+локальный demand-helper только для пропуска raymarch, когда оба его interval вне камеры.
 
 ### Производственные ограничения
 
@@ -328,11 +331,20 @@ altitude policy, не освобождает память и не управля
    Глобальный аналитический World Wind остаётся fallback до явного принятия режима.
 7. **Surface altitude policy:** отдельными задачами подключить Morph, Grass, Objects и
    Trees к вертикальному fade/hysteresis и измерить draw/update/memory каждого owner.
-8. **Cloud adapter:** опубликовать его slab как `fullscreen_field` и добавить дешёвый
-   render-demand test: если padded slab вне camera rays, raymarch/state update можно
-   пропустить. Brick streaming вводить только если profiling покажет пользу.
+8. **Cloud adapter (реализовано):** Upper и Island опубликованы как два interval
+   `fullscreen_field`; независимый conservative frustum-test пропускает raymarch,
+   только когда оба padded AABB вне camera demand. Он не создаёт/выгружает chunks;
+   brick streaming вводится только если profiling покажет пользу.
 9. **Generated volumes:** только после gameplay-требования добавить sparse XYZ records,
    deterministic generation/reuse и отдельный cache budget.
+
+Текущий статус `world_regions_v1`: этапы 2–3 реализованы, этапы 4–5 работают до Far
+в одном GPU pool, а Preload остаётся planned/debug. Visual overlap выбирает владельца
+по priority/stable region id. `Profile Domain` пока показывает назначение
+Ground/Mid/Sky → Surface/Air/Cloud и не называется Physical Domain. Если pool cap не
+вмещает хотя бы один slot на максимальный Far-охват, включается явно видимый
+`sparse_pool` fallback; swept preload/hysteresis и строгая plane-stability в нём ещё
+не считаются реализованными.
 
 Критерии приёмки каждого этапа:
 
@@ -365,7 +377,8 @@ altitude policy, не освобождает память и не управля
    - `fieldOffset`
    - `origin`
 3. `WorldField.sync()` обновляет фазу мира и при необходимости перестраивает окно чанков.
-4. `WorldField.updateSurfaceTexture()` собирает из активных чанков одну `DataTexture`.
+4. `WorldField.updateSurfaceTexture()` по demand production-потребителей собирает из
+   активных чанков одну общую `DataTexture`.
 5. `MorphMesh`, `Grass`, `Particle`, `Threes` получают одинаковые uniforms через `bindMaterialUniforms()`.
 6. `Hero` и другие CPU-клиенты читают ту же землю через `queryPoint1xN()` / `sampleHeightWorld()` / `sampleNormalWorld()`.
 
@@ -376,6 +389,10 @@ Morph Terrain Alpha с источником `Height` также публикуе
 `Height` или `Height × Density`; режим `Off` сохраняет старые пресеты. Surface
 Objects и World Visual Lab Trees используют тот же CPU sampler при создании
 chunk records, поэтому отдельной distribution texture и per-frame noise pass нет.
+CloudField Island читает ту же height texture через собственный consumer demand:
+`cloud_height` имеет независимый cloud-порог, `world_height_mask` переиспользует
+общую маску, `full_surface` не применяет occupancy mask. Видимость и материал
+MorphMesh не управляют сроком жизни этих production-данных.
 
 ## Когда окно чанков перестраивается
 

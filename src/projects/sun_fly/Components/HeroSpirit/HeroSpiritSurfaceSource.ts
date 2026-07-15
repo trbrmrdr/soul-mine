@@ -755,7 +755,12 @@ export class HeroSpiritSurfaceSource {
             r: this._sampleColor.r,
             g: this._sampleColor.g,
             b: this._sampleColor.b,
-            a: coverage,
+            // Alpha in the color atlas is a validity bit, not feather
+            // coverage. Coverage has already rejected cutout samples above.
+            // If a mapped texture cannot be read on CPU, the render shader
+            // falls back to the selected Spirit palette instead of flashing
+            // the old white fallback along the whole trail.
+            a: !map || !!mapPixels ? 1 : 0,
         };
     }
 

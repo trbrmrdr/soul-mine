@@ -109,6 +109,7 @@ export default class DevReloadGate {
 
     dispose() {
         this._disposed = true;
+        this._clearDocumentMode();
         this._headerAction?.dispose();
         this._headerAction = null;
         this._events?.close();
@@ -233,6 +234,7 @@ export default class DevReloadGate {
     }
 
     private _render(buildState?: string) {
+        this._syncDocumentMode();
         this._headerAction?.refresh();
         if (!this._folder) return;
 
@@ -249,6 +251,16 @@ export default class DevReloadGate {
             this._reloadButton.element.dataset.buildState = buildState || (this._pending ? "pending" : "ready");
         }
         this._buildBinding?.refresh?.();
+    }
+
+    private _syncDocumentMode() {
+        if (typeof document === "undefined") return;
+        document.documentElement.dataset.soulmineDevReloadMode = this._locked ? "locked" : "auto";
+    }
+
+    private _clearDocumentMode() {
+        if (typeof document === "undefined") return;
+        delete document.documentElement.dataset.soulmineDevReloadMode;
     }
 
     private _readLocked() {

@@ -591,9 +591,30 @@ export function normalizeGrassConfig(input: unknown): GrassConfigRoot {
             ? interaction.pulse
             : { ...nextInteraction.pulse }
     );
+    const interactionPulseDebugChannels = (
+        interactionPulse.debug_channels && typeof interactionPulse.debug_channels === "object"
+            ? interactionPulse.debug_channels
+            : { ...nextInteraction.pulse.debug_channels }
+    );
+    const interactionPulseIsland = (
+        interactionPulse.island && typeof interactionPulse.island === "object"
+            ? interactionPulse.island
+            : { ...nextInteraction.pulse.island }
+    );
+    const interactionPulseIslandDebugChannels = (
+        interactionPulseIsland.debug_channels && typeof interactionPulseIsland.debug_channels === "object"
+            ? interactionPulseIsland.debug_channels
+            : { ...nextInteraction.pulse.island.debug_channels }
+    );
     Object.assign(interactionApplication, nextInteraction.application);
     Object.assign(interactionPreview, nextInteraction.preview);
+    Object.assign(interactionPulseDebugChannels, nextInteraction.pulse.debug_channels);
+    Object.assign(interactionPulseIslandDebugChannels, nextInteraction.pulse.island.debug_channels);
+    Object.assign(interactionPulseIsland, nextInteraction.pulse.island);
+    interactionPulseIsland.debug_channels = interactionPulseIslandDebugChannels;
     Object.assign(interactionPulse, nextInteraction.pulse);
+    interactionPulse.debug_channels = interactionPulseDebugChannels;
+    interactionPulse.island = interactionPulseIsland;
     Object.assign(interaction, nextInteraction);
     interaction.pulse = interactionPulse;
     interaction.application = interactionApplication;

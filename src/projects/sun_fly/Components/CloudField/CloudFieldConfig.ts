@@ -16,9 +16,9 @@ export type CloudFieldVolumeQuality = "low" | "medium" | "high";
 export type CloudFieldScreenMode = "source_reference" | "source_world";
 export type CloudFieldScreenDebugView = "final" | "cloud_only" | "depth" | "density";
 export type CloudFieldScreenDensityModel = "source" | "signed_lod";
-export type CloudFieldVolumeRenderSides = "both" | "above" | "below";
-export type CloudFieldVolumeProfileId = "both" | "above" | "below" | "island";
 export type CloudFieldColorResponse = "legacy_tint" | "true_palette";
+export type CloudFieldIslandDistributionSource = "cloud_height" | "world_height_mask" | "full_surface";
+export type CloudFieldIslandShapeVariant = "cloud_v1" | "tapered_v2";
 
 export type CloudFieldVolumePalette = {
     shadow: string;
@@ -34,21 +34,18 @@ export type CloudFieldAppearanceConfig = {
     sun_twilight_color: string;
 };
 
-export type CloudFieldVolumeProfileConfig = {
+export type CloudFieldVolumeGeometryConfig = {
     altitude: number;
     height: number;
     haze: number;
 };
 
-export type CloudFieldVolumeProfilesConfig = Record<CloudFieldVolumeProfileId, CloudFieldVolumeProfileConfig>;
-
 export type CloudFieldVolumeAppearanceConfig = {
     experimental_enabled: boolean;
-    profile: CloudFieldVolumeProfileId;
-    // Runtime compatibility for the current shader. Profile is the canonical UI value.
-    render_sides: CloudFieldVolumeRenderSides;
-    profiles: CloudFieldVolumeProfilesConfig;
-    stable: CloudFieldVolumeProfileConfig;
+    /** Upper-cloud geometry used only while the experiment is enabled. */
+    experimental: CloudFieldVolumeGeometryConfig;
+    /** Untouched screen-pass geometry restored when the experiment is disabled. */
+    stable: CloudFieldVolumeGeometryConfig;
     underside_lift: number;
     underside_density: number;
 };
@@ -56,12 +53,21 @@ export type CloudFieldVolumeAppearanceConfig = {
 export type CloudFieldIslandCloudsConfig = {
     experimental_enabled: boolean;
     mode: "upper_only" | "upper_island" | "island_only";
-    render_sides: "both" | "below";
+    shape_variant: CloudFieldIslandShapeVariant;
+    distribution_source: CloudFieldIslandDistributionSource;
+    height_min: number;
+    height_max: number;
+    height_invert: boolean;
+    height_cutoff: number;
+    height_softness: number;
     depth: number;
     surface_gap: number;
+    /** Distance haze used only while marching the Island interval. */
+    haze: number;
     density: number;
     edge_softness: number;
     detail: number;
+    underside_taper: number;
 };
 
 export type CloudFieldSkyPathDebugConfig = {
@@ -94,6 +100,48 @@ export const CLOUD_FIELD_SCREEN_QUALITY_STEPS: Record<CloudFieldVolumeQuality, n
 };
 export const CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX = 63;
 export const CLOUD_FIELD_SCREEN_WINDOW_MAX = 127;
+
+// Старые CPU carrier/Soft/Cluster/Canvas preview и нечитавшиеся screen-поля
+// больше не являются частью runtime-конфига. Явный список нужен, потому что normalizer сначала
+// объединяет defaults с raw save и иначе сохранил бы неизвестные legacy keys.
+const CLOUD_FIELD_REMOVED_LEGACY_KEYS = [
+    "mesh_enabled",
+    "soft_enabled",
+    "soft_layers",
+    "soft_detail",
+    "soft_warp",
+    "soft_drift",
+    "soft_light",
+    "soft_opacity",
+    "cluster_enabled",
+    "cluster_wireframe",
+    "cluster_resolution",
+    "cluster_threshold",
+    "cluster_min_cells",
+    "cluster_max_count",
+    "cluster_segments",
+    "cluster_padding",
+    "cluster_vertical_scale",
+    "wireframe",
+    "chunk_resolution",
+    "center_chunk_resolution",
+    "map_resolution",
+    "preview_enabled",
+    "preview_size",
+    "octaves",
+    "lacunarity",
+    "gain",
+    "surface_follow",
+    "radius_min",
+    "radius_max",
+    "lobes_per_cell",
+    "lobe_spread",
+    "lobe_scale_jitter",
+    "vertical_scale",
+    "opacity",
+    "screen_far",
+    "screen_edge_fix",
+] as const;
 
 export type CloudFieldVerticalBounds = {
     bottom: number;
@@ -130,14 +178,12 @@ export function resolveCloudFieldVerticalBounds(
 
 export type CloudFieldConfig = {
     enabled: boolean;
-    mesh_enabled: boolean;
     screen_enabled: boolean;
     screen_clouds_enabled: boolean;
     screen_mode: CloudFieldScreenMode;
     screen_quality: CloudFieldVolumeQuality;
     screen_scale: number;
     screen_steps: number;
-    screen_far: number;
     screen_far_chunks: number;
     screen_warp: number;
     screen_detail: number;
@@ -150,7 +196,6 @@ export type CloudFieldConfig = {
     screen_fog: number;
     screen_depth_bias: number;
     screen_dither_strength: number;
-    screen_edge_fix: number;
     screen_open_sky: number;
     screen_height_softness: number;
     screen_ground_clearance: number;
@@ -176,48 +221,15 @@ export type CloudFieldConfig = {
     ref_mouse_y: number;
     ref_time_scale: number;
     ref_pause: boolean;
-    soft_enabled: boolean;
-    soft_layers: number;
-    soft_detail: number;
-    soft_warp: number;
-    soft_drift: number;
-    soft_light: number;
-    soft_opacity: number;
-    cluster_enabled: boolean;
-    preview_enabled: boolean;
-    wireframe: boolean;
-    cluster_wireframe: boolean;
     chunk_window: number;
-    chunk_resolution: number;
     center_chunk_window: number;
-    center_chunk_resolution: number;
     edge_fade_chunks: number;
-    cluster_resolution: number;
-    cluster_threshold: number;
-    cluster_min_cells: number;
-    cluster_max_count: number;
-    cluster_segments: number;
-    cluster_padding: number;
-    cluster_vertical_scale: number;
-    map_resolution: number;
-    preview_size: number;
     frequency: number;
-    octaves: number;
-    lacunarity: number;
-    gain: number;
     coverage: number;
     softness: number;
     seed: number;
     altitude: number;
     height: number;
-    surface_follow: number;
-    radius_min: number;
-    radius_max: number;
-    lobes_per_cell: number;
-    lobe_spread: number;
-    lobe_scale_jitter: number;
-    vertical_scale: number;
-    opacity: number;
     /** @deprecated Только входная миграция старых save/lab seed; normalizer удаляет поля. */
     color_low?: string;
     /** @deprecated Только входная миграция старых save/lab seed; normalizer удаляет поля. */
@@ -229,7 +241,6 @@ export type CloudFieldConfig = {
 export function createCloudFieldConfig(): CloudFieldConfig {
     return {
         enabled: true,
-        mesh_enabled: false,
         screen_enabled: true,
         screen_clouds_enabled: true,
         // Рабочий игровой режим по умолчанию: облака поверх реальной сцены.
@@ -238,7 +249,6 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         screen_quality: "medium" as CloudFieldVolumeQuality,
         screen_scale: 0.5,
         screen_steps: 72,
-        screen_far: 120,
         screen_far_chunks: 24,
         screen_warp: 1.35,
         screen_detail: 0.86,
@@ -251,7 +261,6 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         screen_fog: 0.1,
         screen_depth_bias: 0.08,
         screen_dither_strength: 0.42,
-        screen_edge_fix: 0.06,
         screen_open_sky: 0.58,
         screen_height_softness: 0.52,
         // 0 keeps the original fly-through slab, values above 0 opt into a
@@ -278,48 +287,15 @@ export function createCloudFieldConfig(): CloudFieldConfig {
         ref_mouse_y: 0.58,
         ref_time_scale: 1,
         ref_pause: false,
-        soft_enabled: false,
-        soft_layers: 4,
-        soft_detail: 0.55,
-        soft_warp: 0.65,
-        soft_drift: 0.12,
-        soft_light: 0.85,
-        soft_opacity: 0.62,
-        cluster_enabled: false,
-        preview_enabled: true,
-        wireframe: false,
-        cluster_wireframe: false,
         chunk_window: 63,
-        chunk_resolution: 5,
         center_chunk_window: 15,
-        center_chunk_resolution: 8,
         edge_fade_chunks: 5,
-        cluster_resolution: 48,
-        cluster_threshold: 0.38,
-        cluster_min_cells: 6,
-        cluster_max_count: 32,
-        cluster_segments: 10,
-        cluster_padding: 1.18,
-        cluster_vertical_scale: 0.55,
-        map_resolution: 128,
-        preview_size: 168,
         frequency: 0.032,
-        octaves: 4,
-        lacunarity: 2.08,
-        gain: 0.52,
         coverage: 0.38,
         softness: 0.42,
         seed: 7,
         altitude: 15,
         height: 16,
-        surface_follow: 0.25,
-        radius_min: 0.22,
-        radius_max: 1.15,
-        lobes_per_cell: 2,
-        lobe_spread: 0.55,
-        lobe_scale_jitter: 0.38,
-        vertical_scale: 0.42,
-        opacity: 0.48,
     };
 }
 
@@ -407,9 +383,9 @@ export function normalizeCloudFieldAppearanceConfigInPlace(
     return target;
 }
 
-export function createCloudFieldVolumeProfileConfig(
-    source: Partial<CloudFieldVolumeProfileConfig> | null = null,
-): CloudFieldVolumeProfileConfig {
+export function createCloudFieldVolumeGeometryConfig(
+    source: Partial<CloudFieldVolumeGeometryConfig> | null = null,
+): CloudFieldVolumeGeometryConfig {
     return {
         altitude: readNumber(source?.altitude, 15),
         height: Math.max(0, readNumber(source?.height, 16)),
@@ -417,9 +393,9 @@ export function createCloudFieldVolumeProfileConfig(
     };
 }
 
-function normalizeCloudFieldVolumeProfileConfig(
-    source: Partial<CloudFieldVolumeProfileConfig> | null | undefined,
-    fallback: CloudFieldVolumeProfileConfig,
+function normalizeCloudFieldVolumeGeometryConfig(
+    source: Partial<CloudFieldVolumeGeometryConfig> | null | undefined,
+    fallback: CloudFieldVolumeGeometryConfig,
 ) {
     return {
         altitude: readNumber(source?.altitude, fallback.altitude),
@@ -429,23 +405,13 @@ function normalizeCloudFieldVolumeProfileConfig(
 }
 
 export function createCloudFieldVolumeAppearanceConfig(
-    profileFallback: Partial<CloudFieldVolumeProfileConfig> | null = null,
+    geometryFallback: Partial<CloudFieldVolumeGeometryConfig> | null = null,
 ): CloudFieldVolumeAppearanceConfig {
-    const base = createCloudFieldVolumeProfileConfig(profileFallback);
-    const createProfile = () => ({ ...base });
+    const base = createCloudFieldVolumeGeometryConfig(geometryFallback);
     return {
         experimental_enabled: false,
-        profile: "both",
-        render_sides: "both",
-        profiles: {
-            both: createProfile(),
-            above: createProfile(),
-            below: createProfile(),
-            // Island is surface-relative: altitude is the gap below Morph cap,
-            // height is the underside depth. It must not inherit world altitude.
-            island: { altitude: 0.2, height: 8, haze: base.haze },
-        },
-        stable: createProfile(),
+        experimental: { ...base },
+        stable: { ...base },
         underside_lift: 0.3,
         underside_density: 0.82,
     };
@@ -453,33 +419,25 @@ export function createCloudFieldVolumeAppearanceConfig(
 
 export function normalizeCloudFieldVolumeAppearanceConfig(
     source: Partial<CloudFieldVolumeAppearanceConfig> | null | undefined,
-    profileFallback: Partial<CloudFieldVolumeProfileConfig> | null = null,
+    geometryFallback: Partial<CloudFieldVolumeGeometryConfig> | null = null,
 ): CloudFieldVolumeAppearanceConfig {
-    const defaults = createCloudFieldVolumeAppearanceConfig(profileFallback);
+    const defaults = createCloudFieldVolumeAppearanceConfig(geometryFallback);
     const raw = source ?? {};
-    const renderSides = String(raw.render_sides ?? "");
-    const rawProfile = String(raw.profile ?? "");
-    const profile: CloudFieldVolumeProfileId = rawProfile === "above"
-        || rawProfile === "below"
-        || rawProfile === "island"
-        || rawProfile === "both"
-        ? rawProfile
-        : renderSides === "above" || renderSides === "below" ? renderSides : "both";
-    const rawProfiles = raw.profiles ?? ({} as CloudFieldVolumeProfilesConfig);
-    const profiles: CloudFieldVolumeProfilesConfig = {
-        both: normalizeCloudFieldVolumeProfileConfig(rawProfiles.both, defaults.profiles.both),
-        above: normalizeCloudFieldVolumeProfileConfig(rawProfiles.above, defaults.profiles.above),
-        below: normalizeCloudFieldVolumeProfileConfig(rawProfiles.below, defaults.profiles.below),
-        island: normalizeCloudFieldVolumeProfileConfig(rawProfiles.island, defaults.profiles.island),
-    };
-    profiles.island.altitude = clamp(profiles.island.altitude, 0, 20);
-    profiles.island.height = clamp(profiles.island.height, 0.1, 80);
+    const legacy = raw as Record<string, any>;
+    const legacyProfiles = legacy.profiles ?? {};
+    const legacyProfile = String(legacy.profile ?? "both");
+    // Old Island profile reused root Altitude/Height as gap/depth. For the new
+    // independent layer model the upper volume must instead inherit Both.
+    const legacySelected = legacyProfile === "island"
+        ? legacyProfiles.both
+        : legacyProfiles[legacyProfile];
     return {
         experimental_enabled: readBoolean(raw.experimental_enabled, defaults.experimental_enabled),
-        profile,
-        render_sides: profile === "above" || profile === "below" ? profile : "both",
-        profiles,
-        stable: normalizeCloudFieldVolumeProfileConfig(raw.stable, defaults.stable),
+        experimental: normalizeCloudFieldVolumeGeometryConfig(
+            legacy.experimental ?? legacySelected,
+            defaults.experimental,
+        ),
+        stable: normalizeCloudFieldVolumeGeometryConfig(raw.stable, defaults.stable),
         underside_lift: clamp(readNumber(raw.underside_lift, defaults.underside_lift), 0, 1),
         underside_density: clamp(readNumber(raw.underside_density, defaults.underside_density), 0.25, 1),
     };
@@ -491,20 +449,15 @@ export function normalizeCloudFieldVolumeAppearanceConfig(
 export function normalizeCloudFieldVolumeAppearanceConfigInPlace(
     target: CloudFieldVolumeAppearanceConfig,
     source: Partial<CloudFieldVolumeAppearanceConfig> | null | undefined = target,
-    profileFallback: Partial<CloudFieldVolumeProfileConfig> | null = null,
+    geometryFallback: Partial<CloudFieldVolumeGeometryConfig> | null = null,
 ) {
-    const normalized = normalizeCloudFieldVolumeAppearanceConfig(source, profileFallback);
-    const profiles = target.profiles;
+    const normalized = normalizeCloudFieldVolumeAppearanceConfig(source, geometryFallback);
+    const experimental = target.experimental;
     const stable = target.stable;
     target.experimental_enabled = normalized.experimental_enabled;
-    target.profile = normalized.profile;
-    target.render_sides = normalized.render_sides;
     target.underside_lift = normalized.underside_lift;
     target.underside_density = normalized.underside_density;
-    Object.assign(profiles.both, normalized.profiles.both);
-    Object.assign(profiles.above, normalized.profiles.above);
-    Object.assign(profiles.below, normalized.profiles.below);
-    Object.assign(profiles.island, normalized.profiles.island);
+    Object.assign(experimental, normalized.experimental);
     Object.assign(stable, normalized.stable);
     return target;
 }
@@ -513,12 +466,21 @@ export function createCloudFieldIslandCloudsConfig(): CloudFieldIslandCloudsConf
     return {
         experimental_enabled: false,
         mode: "upper_only",
-        render_sides: "below",
+        shape_variant: "cloud_v1",
+        distribution_source: "cloud_height",
+        // Morph defaults are -0.04..0.04 m at 0.1 m/world-unit.
+        height_min: -0.4,
+        height_max: 0.4,
+        height_invert: false,
+        height_cutoff: 0.5,
+        height_softness: 0.08,
         depth: 8,
         surface_gap: 0.2,
+        haze: 0.1,
         density: 0.8,
         edge_softness: 0.2,
         detail: 0.65,
+        underside_taper: 0.72,
     };
 }
 
@@ -530,12 +492,23 @@ export function normalizeCloudFieldIslandCloudsConfig(
     return {
         experimental_enabled: readBoolean(raw.experimental_enabled, defaults.experimental_enabled),
         mode: raw.mode === "upper_island" || raw.mode === "island_only" ? raw.mode : "upper_only",
-        render_sides: raw.render_sides === "both" ? "both" : "below",
+        shape_variant: raw.shape_variant === "tapered_v2" ? "tapered_v2" : "cloud_v1",
+        distribution_source: raw.distribution_source === "world_height_mask"
+            || raw.distribution_source === "full_surface"
+            ? raw.distribution_source
+            : "cloud_height",
+        height_min: readNumber(raw.height_min, defaults.height_min),
+        height_max: readNumber(raw.height_max, defaults.height_max),
+        height_invert: readBoolean(raw.height_invert, defaults.height_invert),
+        height_cutoff: clamp(readNumber(raw.height_cutoff, defaults.height_cutoff), 0, 1),
+        height_softness: clamp(readNumber(raw.height_softness, defaults.height_softness), 0.001, 0.5),
         depth: clamp(readNumber(raw.depth, defaults.depth), 0.1, 80),
         surface_gap: clamp(readNumber(raw.surface_gap, defaults.surface_gap), 0, 20),
+        haze: clamp(readNumber(raw.haze, defaults.haze), 0, 1),
         density: clamp(readNumber(raw.density, defaults.density), 0, 2),
         edge_softness: clamp(readNumber(raw.edge_softness, defaults.edge_softness), 0.001, 1),
         detail: clamp(readNumber(raw.detail, defaults.detail), 0, 2),
+        underside_taper: clamp(readNumber(raw.underside_taper, defaults.underside_taper), 0, 1),
     };
 }
 
@@ -569,8 +542,8 @@ export function normalizeCloudFieldSkyPathDebugConfig(
     };
 }
 
-export function captureCloudFieldVolumeProfile(
-    target: CloudFieldVolumeProfileConfig,
+export function captureCloudFieldVolumeGeometry(
+    target: CloudFieldVolumeGeometryConfig,
     config: Pick<CloudFieldConfig, "altitude" | "height" | "screen_fog">,
 ) {
     target.altitude = readNumber(config.altitude, target.altitude);
@@ -579,13 +552,13 @@ export function captureCloudFieldVolumeProfile(
     return target;
 }
 
-export function applyCloudFieldVolumeProfile(
+export function applyCloudFieldVolumeGeometry(
     config: Pick<CloudFieldConfig, "altitude" | "height" | "screen_fog">,
-    profile: CloudFieldVolumeProfileConfig,
+    geometry: CloudFieldVolumeGeometryConfig,
 ) {
-    config.altitude = profile.altitude;
-    config.height = profile.height;
-    config.screen_fog = profile.haze;
+    config.altitude = geometry.altitude;
+    config.height = geometry.height;
+    config.screen_fog = geometry.haze;
     return config;
 }
 
@@ -598,7 +571,6 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     };
 
     config.enabled = readBoolean(config.enabled, defaults.enabled);
-    config.mesh_enabled = false;
     config.screen_enabled = readBoolean(config.screen_enabled, defaults.screen_enabled);
     config.screen_clouds_enabled = readBoolean(config.screen_clouds_enabled, defaults.screen_clouds_enabled);
     const rawScreenMode = String((config as any).screen_mode ?? "");
@@ -613,10 +585,11 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
             readNumber(raw.screen_opacity, defaults.screen_opacity) > 1.8
             || readNumber(raw.screen_fog, defaults.screen_fog) > 0.35
         );
+    const legacyScreenFar = readNumber((raw as any).screen_far, defaults.screen_far_chunks * 5);
     const isPreChunkFarConfig = raw && typeof raw === "object" && !("screen_far_chunks" in raw);
     const looksLikeOverstretchedGameSky = rawScreenMode === "source_world"
         && isPreChunkFarConfig
-        && readNumber(raw.screen_far, defaults.screen_far) > 180
+        && legacyScreenFar > 180
         && readNumber(raw.coverage, defaults.coverage) < 0.12
         && readNumber(raw.screen_detail, defaults.screen_detail) < 0.4
         && readNumber(raw.screen_opacity, defaults.screen_opacity) > 1.5;
@@ -626,7 +599,6 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
             // Не форсируем full-res march: 1.0 давала 4x пикселей против дефолта
             // и была главным GPU-пожирателем в игровых сейвах (Phase 5a).
             screen_scale: 0.75,
-            screen_far: 140,
             screen_far_chunks: 28,
             screen_warp: 1.35,
             screen_detail: 0.86,
@@ -639,7 +611,6 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
             screen_fog: 0.1,
             screen_depth_bias: 0.08,
             screen_dither_strength: 0.42,
-            screen_edge_fix: 0.06,
             screen_open_sky: 0.58,
             screen_height_softness: 0.52,
             screen_mood: 0.58,
@@ -676,8 +647,11 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     // Quality owns source_world step count. Older saves could keep "high" with tiny
     // manual step values, which made the game sky flatter than the lab version.
     config.screen_steps = CLOUD_FIELD_SCREEN_QUALITY_STEPS[config.screen_quality];
-    config.screen_far = clamp(readNumber(config.screen_far, defaults.screen_far), 10, 400);
-    config.screen_far_chunks = clamp(Math.floor(readNumber(config.screen_far_chunks, config.screen_far / 5)), 2, CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX);
+    config.screen_far_chunks = clamp(
+        Math.floor(readNumber(config.screen_far_chunks, legacyScreenFar / 5)),
+        2,
+        CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX,
+    );
     config.state_field = normalizeCloudFieldStateConfig((config as any).state_field);
     config.sky_time = normalizeCloudFieldSkyTimeConfig((config as any).sky_time);
     config.sky = normalizeCloudFieldSkyConfig((config as any).sky);
@@ -694,7 +668,6 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     config.screen_fog = clamp(readNumber(config.screen_fog, defaults.screen_fog), 0, 1);
     config.screen_depth_bias = clamp(readNumber(config.screen_depth_bias, defaults.screen_depth_bias), 0, 2);
     config.screen_dither_strength = clamp(readNumber(config.screen_dither_strength, defaults.screen_dither_strength), 0, 1);
-    config.screen_edge_fix = clamp(readNumber(config.screen_edge_fix, defaults.screen_edge_fix), 0, 1);
     config.screen_open_sky = clamp(readNumber(config.screen_open_sky, defaults.screen_open_sky), 0, 1);
     config.screen_height_softness = clamp(readNumber(config.screen_height_softness, defaults.screen_height_softness), 0, 1);
     config.screen_ground_clearance = clamp(readNumber(config.screen_ground_clearance, defaults.screen_ground_clearance), 0, 50);
@@ -710,7 +683,11 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     config.ref_mouse_y = clamp(readNumber(config.ref_mouse_y, defaults.ref_mouse_y), 0, 1);
     config.ref_time_scale = clamp(readNumber(config.ref_time_scale, defaults.ref_time_scale), 0, 4);
     config.ref_pause = readBoolean(config.ref_pause, defaults.ref_pause);
-    config.screen_debug_view = "final";
+    config.screen_debug_view = config.screen_debug_view === "cloud_only"
+        || config.screen_debug_view === "depth"
+        || config.screen_debug_view === "density"
+        ? config.screen_debug_view
+        : "final";
     delete (config as any).volume_enabled;
     delete (config as any).volume_mode;
     delete (config as any).volume_quality;
@@ -735,50 +712,17 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
     delete (config as any).hero_wake_push;
     delete (config as any).hero_wake_tint;
     delete (config as any).hero_wake_debug;
-    config.soft_enabled = false;
-    config.soft_layers = clamp(Math.floor(readNumber(config.soft_layers, defaults.soft_layers)), 1, 7);
-    config.soft_detail = clamp(readNumber(config.soft_detail, defaults.soft_detail), 0, 2);
-    config.soft_warp = clamp(readNumber(config.soft_warp, defaults.soft_warp), 0, 3);
-    config.soft_drift = clamp(readNumber(config.soft_drift, defaults.soft_drift), 0, 2);
-    config.soft_light = clamp(readNumber(config.soft_light, defaults.soft_light), 0, 2);
-    config.soft_opacity = clamp(readNumber(config.soft_opacity, defaults.soft_opacity), 0, 1);
-    config.cluster_enabled = false;
-    config.preview_enabled = readBoolean(config.preview_enabled, defaults.preview_enabled);
-    config.wireframe = false;
-    config.cluster_wireframe = false;
     config.chunk_window = clamp(normalizeOddWindow(config.chunk_window, defaults.chunk_window), 1, CLOUD_FIELD_SCREEN_WINDOW_MAX);
     const minChunkWindowForFar = normalizeOddWindow(config.screen_far_chunks * 2 + 1, defaults.chunk_window);
     config.chunk_window = clamp(Math.max(config.chunk_window, minChunkWindowForFar), 1, CLOUD_FIELD_SCREEN_WINDOW_MAX);
-    config.chunk_resolution = clamp(Math.floor(readNumber(config.chunk_resolution, defaults.chunk_resolution)), 1, 32);
     config.center_chunk_window = clamp(normalizeOddWindow(config.center_chunk_window, defaults.center_chunk_window), 1, config.chunk_window);
-    config.center_chunk_resolution = clamp(Math.floor(readNumber(config.center_chunk_resolution, defaults.center_chunk_resolution)), 1, 40);
     config.edge_fade_chunks = clamp(readNumber(config.edge_fade_chunks, defaults.edge_fade_chunks), 0, 8);
-    config.cluster_resolution = clamp(Math.floor(readNumber(config.cluster_resolution, defaults.cluster_resolution)), 8, 128);
-    config.cluster_threshold = clamp(readNumber(config.cluster_threshold, defaults.cluster_threshold), 0.001, 1);
-    config.cluster_min_cells = clamp(Math.floor(readNumber(config.cluster_min_cells, defaults.cluster_min_cells)), 1, 128);
-    config.cluster_max_count = clamp(Math.floor(readNumber(config.cluster_max_count, defaults.cluster_max_count)), 1, 128);
-    config.cluster_segments = clamp(Math.floor(readNumber(config.cluster_segments, defaults.cluster_segments)), 4, 24);
-    config.cluster_padding = clamp(readNumber(config.cluster_padding, defaults.cluster_padding), 0.5, 3);
-    config.cluster_vertical_scale = clamp(readNumber(config.cluster_vertical_scale, defaults.cluster_vertical_scale), 0.05, 3);
-    config.map_resolution = clamp(Math.floor(readNumber(config.map_resolution, defaults.map_resolution)), 16, 512);
-    config.preview_size = clamp(Math.floor(readNumber(config.preview_size, defaults.preview_size)), 64, 320);
     config.frequency = Math.max(0.0001, readNumber(config.frequency, defaults.frequency));
-    config.octaves = clamp(Math.floor(readNumber(config.octaves, defaults.octaves)), 1, 8);
-    config.lacunarity = clamp(readNumber(config.lacunarity, defaults.lacunarity), 1.01, 4);
-    config.gain = clamp(readNumber(config.gain, defaults.gain), 0.05, 0.95);
     config.coverage = clamp(readNumber(config.coverage, defaults.coverage), 0, 1);
     config.softness = clamp(readNumber(config.softness, defaults.softness), 0.001, 0.8);
     config.seed = readNumber(config.seed, defaults.seed);
     config.altitude = readNumber(config.altitude, defaults.altitude);
     config.height = Math.max(0, readNumber(config.height, defaults.height));
-    config.surface_follow = clamp(readNumber(config.surface_follow, defaults.surface_follow), 0, 1);
-    config.radius_min = Math.max(0.01, readNumber(config.radius_min, defaults.radius_min));
-    config.radius_max = Math.max(config.radius_min, readNumber(config.radius_max, defaults.radius_max));
-    config.lobes_per_cell = clamp(Math.floor(readNumber(config.lobes_per_cell, defaults.lobes_per_cell)), 1, 5);
-    config.lobe_spread = clamp(readNumber(config.lobe_spread, defaults.lobe_spread), 0, 2);
-    config.lobe_scale_jitter = clamp(readNumber(config.lobe_scale_jitter, defaults.lobe_scale_jitter), 0, 1);
-    config.vertical_scale = Math.max(0.01, readNumber(config.vertical_scale, defaults.vertical_scale));
-    config.opacity = clamp(readNumber(config.opacity, defaults.opacity), 0, 1);
     const legacyDayPalette = {
         shadow: readColor((raw as any).color_low, CLOUD_FIELD_VOLUME_DAY_PALETTE_DEFAULTS.shadow),
         body: readColor((raw as any).color_mid, CLOUD_FIELD_VOLUME_DAY_PALETTE_DEFAULTS.body),
@@ -789,8 +733,9 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
         (raw as any).volume_appearance,
         legacyDayPalette,
     );
+    const rawVolumeAppearance = (raw as any).volume_appearance as Record<string, any> | undefined;
     config.volume_appearance = normalizeCloudFieldVolumeAppearanceConfig(
-        (raw as any).volume_appearance,
+        rawVolumeAppearance,
         {
             altitude: config.altitude,
             height: config.height,
@@ -798,25 +743,29 @@ export function normalizeCloudFieldConfig(source: Partial<CloudFieldConfig> | nu
         },
     );
     config.island_clouds = normalizeCloudFieldIslandCloudsConfig((raw as any).island_clouds);
-    if (config.volume_appearance.experimental_enabled) {
-        const profile = config.volume_appearance.profiles[config.volume_appearance.profile];
-        config.altitude = profile.altitude;
-        config.height = profile.height;
-        config.screen_fog = profile.haze;
-        config.volume_appearance.render_sides = config.volume_appearance.profile === "above"
-            || config.volume_appearance.profile === "below"
-            ? config.volume_appearance.profile
-            : "both";
-        const islandProfile = config.volume_appearance.profile === "island";
-        if (islandProfile) {
-            config.island_clouds.experimental_enabled = true;
-            config.island_clouds.mode = "island_only";
+    if (rawVolumeAppearance?.profile === "island") {
+        const legacyIsland = rawVolumeAppearance.profiles?.island;
+        const rawIsland = (raw as any).island_clouds ?? {};
+        config.island_clouds.experimental_enabled = true;
+        config.island_clouds.mode = "island_only";
+        if (rawIsland.depth == null && legacyIsland?.height != null) {
+            config.island_clouds.depth = clamp(readNumber(legacyIsland.height, 8), 0.1, 80);
         }
+        if (rawIsland.surface_gap == null && legacyIsland?.altitude != null) {
+            config.island_clouds.surface_gap = clamp(readNumber(legacyIsland.altitude, 0.2), 0, 20);
+        }
+        if (rawIsland.haze == null && legacyIsland?.haze != null) {
+            config.island_clouds.haze = clamp(readNumber(legacyIsland.haze, 0.1), 0, 1);
+        }
+    }
+    if (config.volume_appearance.experimental_enabled) {
+        applyCloudFieldVolumeGeometry(config, config.volume_appearance.experimental);
     } else {
-        applyCloudFieldVolumeProfile(config, config.volume_appearance.stable);
+        applyCloudFieldVolumeGeometry(config, config.volume_appearance.stable);
     }
     delete (config as any).color_low;
     delete (config as any).color_mid;
     delete (config as any).color_high;
+    CLOUD_FIELD_REMOVED_LEGACY_KEYS.forEach((key) => delete (config as any)[key]);
     return config;
 }

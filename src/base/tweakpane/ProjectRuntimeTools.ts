@@ -45,6 +45,12 @@ export type ProjectRuntimeToolsParams = {
     fullscreenTarget?: HTMLElement | null;
     showProjectActions?: boolean;
     showSiteCleanup?: boolean;
+    renderer?: {
+        info?: {
+            render?: { calls?: number; triangles?: number; };
+            memory?: { textures?: number; geometries?: number; };
+        };
+    } | null;
     getRendererStats?: () => ProjectRendererStats | null;
 };
 
@@ -52,6 +58,33 @@ export type ProjectRuntimeFrameStats = {
     fps: number;
     frameMs: number;
 };
+
+const standaloneBaseFolders = new WeakMap<object, any>();
+
+function resolveRuntimeToolsParent(gui: any, requestedParent?: any) {
+    if (requestedParent) return requestedParent;
+    if (!gui?.addFolder || (typeof gui !== "object" && typeof gui !== "function")) return gui;
+
+    const cached = standaloneBaseFolders.get(gui);
+    if (cached) return cached;
+
+    const folder = gui.addFolder({
+        title: "Base",
+        expanded: false,
+    });
+    standaloneBaseFolders.set(gui, folder);
+    return folder;
+}
+
+function readRendererStats(renderer: ProjectRuntimeToolsParams["renderer"]): ProjectRendererStats | null {
+    if (!renderer?.info) return null;
+    return {
+        calls: Number(renderer.info.render?.calls) || 0,
+        triangles: Number(renderer.info.render?.triangles) || 0,
+        textures: Number(renderer.info.memory?.textures) || 0,
+        geometries: Number(renderer.info.memory?.geometries) || 0,
+    };
+}
 
 export class ProjectRuntimeTools {
     readonly stats: ProjectRuntimeFrameStats = {
@@ -77,7 +110,7 @@ export class ProjectRuntimeTools {
     constructor(private readonly _options: ProjectRuntimeOptions) { }
 
     initGui(params: ProjectRuntimeToolsParams = {}) {
-        const parent = params.parent ?? this._options.gui;
+        const parent = resolveRuntimeToolsParent(this._options.gui, params.parent);
         this._performanceHeaderAction?.dispose();
         this._performanceHeaderAction = null;
         this._performanceBinding = null;
@@ -100,7 +133,8 @@ export class ProjectRuntimeTools {
         this._performanceOverlay?.dispose();
         this._performanceOverlay = new ProjectPerformanceOverlay(this._options.mainKey);
         this._performanceUi.enabled = this._performanceOverlay.visible;
-        this._getRendererStats = params.getRendererStats ?? null;
+        this._getRendererStats = params.getRendererStats
+            ?? (params.renderer ? () => readRendererStats(params.renderer) : null);
         const performanceEnabled = this._performanceBinding = folder.addInput(this._performanceUi, "enabled", {
             label: "enabled",
         }).on("change", () => {

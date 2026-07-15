@@ -51,6 +51,8 @@ import {
     HERO_MOTION_GUI,
     HERO_POSE_BANK_ACTIVATION_INFO,
     HERO_POSE_BANK_ACTIVATION_MONITORS,
+    HERO_POSE_FORWARD_INFO,
+    HERO_POSE_FORWARD_MONITORS,
     HERO_POSE_HEADING_BANK_INFO,
     HERO_POSE_HEADING_BANK_MONITORS,
     HERO_POSE_REVERSE_BRAKE_INFO,
@@ -365,7 +367,7 @@ export function initHeroMotionGui({
         expanded: false,
     });
     const proceduralPoseFolder = motionFolder.addFolder({
-        title: "Model pose · Visual",
+        title: "Procedural Pose",
         expanded: false,
     });
 
@@ -1069,10 +1071,11 @@ function initProceduralPoseGUI(
     };
     const controls: CustomBezierControl[] = [];
     const poseFolder = externalPoseFolder ?? motionFolder.addFolder({
-        title: "Model pose · Visual",
+        title: "Procedural Pose",
         expanded: false,
     });
     const horizontalPose = conf.animation.horizontal_pose;
+    const forwardPose = conf.animation.forward_pose;
     const reverseBrake = conf.animation.reverse_brake;
     const verticalPose = conf.animation.vertical_pose;
     const yzPose = conf.animation.yz_pose;
@@ -1265,6 +1268,77 @@ function initProceduralPoseGUI(
         "Reset Heading & Bank",
     );
 
+    const forwardFolder = poseFolder.addFolder({
+        title: "Forward",
+        expanded: true,
+    });
+    forwardFolder.addInput(forwardPose, "enabled", {
+        label: "enabled",
+    }).on("change", onChange);
+    addConfigEnableBinding({
+        folder: forwardFolder,
+        model: forwardPose as unknown as Record<string, any>,
+        key: "enabled",
+        onChange,
+        tooltip: "Forward speed visual pose",
+    });
+    addSection(forwardFolder, "Speed mapping");
+    forwardFolder.addInput(forwardPose, "speed_range", {
+        label: "speed_range",
+        min: 0,
+        max: 12,
+        step: 0.001,
+    }).on("change", onChange);
+    controls.push(addCustomBezierControl({
+        folder: forwardFolder,
+        model: forwardPose as unknown as Record<string, any>,
+        curveKey: "curve",
+        presetKey: "curve_preset",
+        labelPreset: "curve",
+        labelCurve: "curve4",
+        onChange,
+    }));
+    addSection(forwardFolder, "Visual response");
+    forwardFolder.addInput(forwardPose, "forward_offset", {
+        label: "forward_offset",
+        min: -2,
+        max: 2,
+        step: 0.001,
+    }).on("change", onChange);
+    forwardFolder.addInput(forwardPose, "pitch", {
+        label: "pitch",
+        min: -1.2,
+        max: 1.2,
+        step: 0.001,
+    }).on("change", onChange);
+    addSection(forwardFolder, "Response timing");
+    forwardFolder.addInput(forwardPose, "in_t", {
+        label: "in_t",
+        min: 0.001,
+        max: 3,
+        step: 0.001,
+    }).on("change", onChange);
+    forwardFolder.addInput(forwardPose, "out_t", {
+        label: "out_t",
+        min: 0.001,
+        max: 3,
+        step: 0.001,
+    }).on("change", onChange);
+    addConfigDescriptionList({
+        folder: forwardFolder,
+        expanded: false,
+        model: animationRuntime,
+        monitors: HERO_POSE_FORWARD_MONITORS,
+        items: HERO_POSE_FORWARD_INFO,
+        lazyMonitors: true,
+    });
+    addReset(
+        forwardFolder,
+        forwardPose as unknown as Record<string, any>,
+        () => createHeroMotionDefaultConfig().animation.forward_pose as unknown as Record<string, any>,
+        "Reset Forward",
+    );
+
     const reverseFolder = poseFolder.addFolder({
         title: "Reverse brake",
         expanded: false,
@@ -1406,11 +1480,12 @@ function initProceduralPoseGUI(
                 z_turn_curve: defaults.z_turn_curve,
                 z_turn_curve_preset: defaults.z_turn_curve_preset,
                 horizontal_pose: defaults.horizontal_pose,
+                forward_pose: defaults.forward_pose,
                 reverse_brake: defaults.reverse_brake,
                 vertical_pose: defaults.vertical_pose,
             };
         },
-        "Reset Model pose · Visual",
+        "Reset Procedural Pose",
     );
 
     return {

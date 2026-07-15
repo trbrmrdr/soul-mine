@@ -15,6 +15,8 @@ import {
     clearArcadeFlowDebugState,
     computeArcadeSurfaceVerticalSpeed,
     createArcadeFlowResponseDebugState,
+    resolveArcadeRidePhiAfterCorrection,
+    resolveArcadeSurfaceSupport,
     solveArcadeFlowResponse,
 } from "../../Physics/ArcadeFlowResponse";
 import type { ArcadeFlowParticipation } from "../../Physics/ArcadeFlowResponse";
@@ -60,11 +62,7 @@ import {
 } from "./HeroMotionDebug";
 import { HeroProceduralPose } from "./HeroProceduralPose";
 import { HeroSurfaceAlign } from "./HeroSurfaceAlign";
-import {
-    planHeroMotionSubsteps,
-    resolveArcadeRidePhiAfterCorrection,
-    resolveHeroStepSurfaceSupport,
-} from "./HeroMotionSubsteps";
+import { planHeroMotionSubsteps } from "./HeroMotionSubsteps";
 import { setWorldFieldSamplingVelocity } from "../WorldField/WorldFieldSamplingTime";
 import {
     GrassInteractionState,
@@ -130,6 +128,7 @@ export class HeroMotion {
         yaw: 0,
         bank: 0,
         pitch: 0,
+        forwardOffset: 0,
     };
 
     private readonly _desiredMoveVelocity = new Vector3();
@@ -279,7 +278,6 @@ export class HeroMotion {
         fallK: 0,
         cameraPitchIntent: 0,
         verticalIntent: 0,
-        posePitch: 0,
         resolvedVelocity: new Vector3(),
         resolvedAcceleration: new Vector3(),
         intentVelocity: new Vector3(),
@@ -335,6 +333,10 @@ export class HeroMotion {
         z_roll_raw: 0,
         z_roll_final: 0,
         reverse_brake_k: 0,
+        forward_speed: 0,
+        forward_k: 0,
+        forward_offset: 0,
+        forward_pitch: 0,
         x_now: 0,
         x_target: 0,
         x_k: 0,
@@ -998,19 +1000,14 @@ export class HeroMotion {
         if (this.conf.field.controller !== "ARCADE_FLOW") return this._isGrounded;
 
         const arcade = this.conf.field.arcade;
-        return resolveHeroStepSurfaceSupport({
+        return resolveArcadeSurfaceSupport({
             previousGrounded: this._isGrounded,
-            launchContactLocked: this._launchContactLocked,
-            phi: fieldSample.phi,
-            fieldH: fieldSample.field_h,
-            nearH: fieldSample.near_h,
-            boundaryK: arcade.surface.boundary_k,
-            passThroughK: arcade.surface.pass_through_k,
-            softDepth: arcade.surface.soft_depth,
-            restSpeed: arcade.surface.rest_speed,
+            supportLocked: this._launchContactLocked,
+            field: fieldSample,
+            surface: arcade.surface,
             verticalVelocity: this._verticalVelocity,
             surfaceVerticalSpeed: this._stepSurfaceVerticalSpeed,
-            stepDelta: delta,
+            delta,
         });
     }
 
@@ -2301,6 +2298,7 @@ export class HeroMotion {
             conf: this.conf,
             delta,
             effectiveMoveVelocity: poseMoveVelocity,
+            forwardVelocity: this._appliedMoveVelocity,
             inputDir: this._animationInputDir,
             idleSpeed: this._getAnimationIdleSpeed(),
             verticalSignal: verticalPoseSignal,
@@ -2322,7 +2320,7 @@ export class HeroMotion {
         this._animationRuntime.z_roll_hold_raw_x = frame.rollHoldRawX;
         this._animationRuntime.z_roll_hold_x = frame.rollHoldSign;
         this._animationRuntime.z_roll_hold_k = frame.rollHoldOn;
-        this._animationRuntime.x_now = frame.pitch;
+        this._animationRuntime.x_now = frame.verticalPitch;
         this._animationRuntime.x_target = frame.pitchTarget;
         this._animationRuntime.x_k = frame.pitchK;
         this._animationRuntime.x_ground_k = frame.pitchGroundK;
@@ -2336,9 +2334,14 @@ export class HeroMotion {
         this._animationRuntime.z_roll_raw = frame.zRollRaw;
         this._animationRuntime.z_roll_final = frame.zRollFinal;
         this._animationRuntime.reverse_brake_k = this._reverseBrakeK;
+        this._animationRuntime.forward_speed = frame.forwardSpeed;
+        this._animationRuntime.forward_k = frame.forwardK;
+        this._animationRuntime.forward_offset = frame.forwardOffset;
+        this._animationRuntime.forward_pitch = frame.forwardPitch;
         this.modelPose.yaw = frame.yaw;
         this.modelPose.bank = frame.bank;
         this.modelPose.pitch = frame.pitch;
+        this.modelPose.forwardOffset = frame.forwardOffset;
     }
 
     // Источник yaw для procedural pose: desired input → собственная applied-скорость →
@@ -2787,7 +2790,6 @@ export class HeroMotion {
         this._cameraMotionState.fallK = this._fallPhaseK;
         this._cameraMotionState.cameraPitchIntent = this._cameraPitchIntent;
         this._cameraMotionState.verticalIntent = this._verticalIntent;
-        this._cameraMotionState.posePitch = this.modelPose.pitch;
         this._cameraMotionState.controlledMotionK = Math.min(1, Math.max(
             this._jumpPhaseK,
             this._doubleJumpPhaseK,

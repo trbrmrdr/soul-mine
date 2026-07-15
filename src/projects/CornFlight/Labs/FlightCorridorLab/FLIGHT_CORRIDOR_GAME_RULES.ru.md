@@ -1,4 +1,4 @@
-# CornFlight Corridor Lab — игровой, редакторский и камерный контракт V3 / v0.4
+# CornFlight Corridor Lab — игровой, редакторский и камерный контракт V3 / v0.5
 
 Этот документ фиксирует текущий контракт третьей версии «Полёта туда».
 Он является источником истины для gameplay, маршрута, камер, Tweakpane и debug.
@@ -20,7 +20,7 @@ world state, input, route frame, камера, renderer и lifecycle. Лабор
 и скорости. Кнопка `1` — явно подписанный editor-reset на поверхность и не
 является частью игрового бесшовного цикла.
 
-В v0.4 не входят стрельба, враги, награды и финальная генерация биомов. Они
+В v0.5 не входят стрельба, враги, награды и финальная генерация биомов. Они
 подключаются только после стабилизации трёх опытов, камер и управления.
 
 `routeEdit`, `aim/boost`, editor pause и Timeline являются overlay-состояниями,
@@ -32,7 +32,8 @@ Classic и Planetary остаются референсами для сравне
 
 ## 2. Один канонический state героя
 
-На любом этапе герой имеет один state:
+На любом этапе герой имеет один `WorldFlowMotionState`, опубликованный проектным
+adapter после активного domain-solver:
 
 - `position` — мировая позиция;
 - `velocity` и `speed` — мировая скорость и её продольный модуль;
@@ -53,6 +54,11 @@ Classic и Planetary остаются референсами для сравне
 - линейная скорость;
 - `u/v` либо их корректный world-space перенос;
 - camera pose, target и FOV.
+
+Surface и Corridor controllers могут хранить локальные solver-переменные, но
+render, camera, route, Inspector и debug читают единый опубликованный snapshot.
+Самолёт имеет одного writer мирового transform; его propeller/pilot presentation
+может обновляться отдельно и не имеет права менять world pose.
 
 ## 3. Состояния runtime
 
@@ -76,9 +82,10 @@ Classic и Planetary остаются референсами для сравне
 ### `takeoff`
 
 - Один переход используется и для входа в тоннель, и для входа в открытый космос.
-- Продолжительность перехода v0.4 — `0.72 s` simulation time.
-- Вес камеры меняется через `smootherstep(0, 0.72)` от фактической текущей pose
-  к chase-профилю выбранного опыта.
+- Продолжительность перехода v0.5 — `0.72 s` simulation time.
+- Камера сохраняет фактические position, velocity и acceleration и через общий
+  quintic Hermite `C2` residual мягко присоединяется к живому chase-профилю
+  выбранного опыта. Новая baseline продолжает двигаться во время handoff.
 - Герой начинает маршрут из текущей позиции и сохраняет начальную касательную;
   резкий поворот к центру spline запрещён.
 
@@ -294,8 +301,10 @@ bounding sphere героя и двух планет, сохраняет ближ
 - `takeoff` за `0.72 s` смешивает фактическую стартовую pose с
   `Transfer Overview`, затем мягко передаёт кадр нужной chase-pose.
 - `capture` смешивает `Capture Camera` с точной `Surface Camera` посадки.
-- Position, lookAt, up и FOV используют общий вес перехода; независимые таймеры
-  для этих частей запрещены.
+- Position, lookAt, up и FOV используют один `C2` residual evaluator; независимые
+  таймеры и отдельные easing-функции для этих частей запрещены.
+- В первой и последней точке непрерывны pose, velocity и acceleration. Переход
+  не обнуляет скорость камеры и не делает скрытую остановку перед новым rig.
 
 Development Camera остаётся общей системой `BaseApp`. Она получает актуальные
 anchor/up героя и блокирует gameplay input только на время собственного захвата.
@@ -342,8 +351,12 @@ orbit не меняет camera damping, переходы и visibility planner.
 - `CorridorSectorTunnelRender` — восемь rails и кольца transfer-тоннеля.
 - `SpaceCentrifugeRender` — pooled `InstancedMesh` астероидов открытого космоса.
 - `CorridorMotionController` — непрерывные `u/v`, скорости и sector assist.
-- `CorridorChaseCameraRig` — allocation-free hero-relative pose и blend.
-- `CorridorVisibilityCameraPlanner` — только aim-overview и debug-планирование.
+- `FlightCorridorWorldFlowAdapter` — единственный publisher world-space
+  кинематики surface, transfer и open space.
+- `CorridorCameraDirector` — единственный владелец virtual gameplay camera,
+  safety/visibility correction, mode transition и observer handoff.
+- `CorridorCameraPoseResidualTransition` — общий `C2` переход относительно живой
+  camera baseline; отдельный legacy chase-rig/planner запрещён.
 - `FlightCorridorLabExtension` — координация state, route, visual и camera.
 
 Production `CornFlightApp` продолжает владеть renderer, самолётом, планетами,
@@ -356,7 +369,7 @@ Production `CornFlightApp` продолжает владеть renderer, сам�
 копируются: render quality, preload, Development Camera, fullscreen, JSON и
 performance tools принадлежат framework.
 
-Главные группы v0.4:
+Главные группы v0.5:
 
 - `Three Flight Modes` — mouse `X`, sector assist и вход в три опыта;
 - `Planet Environment` — палитра, планеты, радиусы, расстояние и вращение;
@@ -405,7 +418,7 @@ resolution и chunk size перестраиваются только на commit
 При выключенном `D` debug geometry не обновляется. Debug не может менять
 фактический gameplay state.
 
-## 10. Инварианты готовности v0.4
+## 10. Инварианты готовности v0.5
 
 - Три опыта различимы визуально и доступны через `Three Flight Modes`.
 - `planetCruise → takeoff → tunnelCruise → capture → planetCruise` проходит без
@@ -414,8 +427,9 @@ resolution и chunk size перестраиваются только на commit
 - Во всех трёх опытах герой управляется одной восьминаправленной схемой.
 - `X` меняет только mouse input; touch остаётся доступным.
 - Настройки текущей камеры и визуального поля видны в тот же кадр.
-- Chase-камера остаётся рядом с героем; planner не превращает её в overview.
-- Смена route сохраняет текущие позицию, tangent и world velocity.
+- Chase-камера остаётся рядом с героем; Director не превращает её в overview.
+- Смена route/domain сохраняет текущие position, tangent, world velocity и
+  camera derivatives.
 - Выключенный debug не обновляет свои buffers.
 - Classic и Planetary работают без изменения поведения.
 - Dev-сервером и Git управляет пользователь.
