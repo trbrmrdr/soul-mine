@@ -2,7 +2,7 @@ import { Vector3 } from "three";
 
 import { clamp01 } from "../../../../helper/Easing";
 import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
-import { heroMotionRangeT } from "./HeroMotionConfig";
+import { heroCanGlide, heroMotionRangeT } from "./HeroMotionConfig";
 import { HeroMotionConfig } from "./HeroMotionTypes";
 
 export type HeroProceduralPoseFrame = {
@@ -116,7 +116,7 @@ export class HeroProceduralPose {
     // Yaw и X-pitch этой функцией не гаснут: yaw должен сразу смотреть в desired direction, X отвечает за подъём/пике.
     private _updateYzMotionK({ conf, delta, effectiveMoveVelocity, phi, flightAirTime }: HeroProceduralPoseUpdateArgs) {
         const yz = conf.animation.yz_pose;
-        if (!conf.can_fly) {
+        if (!heroCanGlide(conf)) {
             this._yzSpeedK = 1;
             this._yzHeightK = 1;
             this._yzTakeoffK = 1;
@@ -393,7 +393,7 @@ export class HeroProceduralPose {
     }
 
     private _getMotionPoseK(conf: HeroMotionConfig, phi: number, landHeight: number) {
-        if (!conf.can_fly) return 1;
+        if (!heroCanGlide(conf)) return 1;
         const poseH = Math.max(landHeight + 0.001, Number(conf.surface?.align_h) || landHeight + 0.001);
         return this._smooth01((Math.max(0, Number(phi) || 0) - landHeight) / (poseH - landHeight));
     }

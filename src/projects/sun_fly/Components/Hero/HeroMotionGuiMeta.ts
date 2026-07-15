@@ -1,6 +1,6 @@
 import type { ConfigDescriptionItem, MonitorListItem } from "../../../../base/tweakpane/TweakpaneTools";
 import {
-    HERO_AIR_SUPPORT_DEBUG_LEGEND,
+    HERO_GLIDE_DEBUG_LEGEND,
     HERO_CAPABILITY_DEBUG_LEGEND,
     HERO_CRUISE_DEBUG_LEGEND,
     HERO_DIVE_DEBUG_LEGEND,
@@ -30,15 +30,21 @@ export const HERO_MOTION_ROOT_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "groups",
-        desc: "Группы legend разделяют Start, Cruise, Air support, Jump и Dive без дублирования цветовых литералов в описании.",
+        desc: "Группы legend разделяют Start, Cruise, Glide, Jump и Dive без дублирования цветовых литералов в описании.",
         legend: HERO_MOTION_DEBUG_LEGEND,
     },
 ];
 
 export const HERO_MOTION_CAPABILITY_INFO: ConfigDescriptionItem[] = [
     {
-        name: "can_fly",
-        desc: "Временный capability-флаг птицы: разрешает воздушный повторный подъём и hover. Позже заменим на locomotion mode для разных персонажей.",
+        name: "air_capability",
+        label: "Воздушная возможность",
+        desc: "Единый режим воздушного движения героя. Переключение не меняет настройки остальных режимов, а делает недоступные блоки неактивными.",
+        bullets: [
+            "JUMP_ONLY — наземный прыжок, один double jump до следующей устойчивой посадки и обычное падение.",
+            "GLIDE — то же управление прыжком плюс зависящее от скорости планирование без набора высоты.",
+            "POWERED_FLIGHT — планирование, Air Lift, управление высотой камерой, Dive и полётная логика движения вперёд.",
+        ],
     },
     {
         name: "align_h",
@@ -70,7 +76,7 @@ export const HERO_MOTION_CAMERA_CONTROL_MONITORS: MonitorListItem[] = [
 export const HERO_MOTION_CAMERA_CONTROL_INFO: ConfigDescriptionItem[] = [
     {
         name: "mode",
-        desc: "Level использует только yaw камеры, Camera 3D использует yaw и pitch, Free orbit вращает камеру независимо и управляет птицей относительно её собственного heading. Во всех режимах работает одна Hero Camera со Spring Rig и collision.",
+        desc: "Level использует только yaw камеры, Camera 3D использует yaw и pitch, Free orbit вращает камеру независимо и управляет птицей относительно её собственного heading. Вертикальная тяга от pitch доступна только в POWERED_FLIGHT; во всех режимах работает одна Hero Camera со Spring Rig и collision.",
     },
     {
         name: "deadzone",
@@ -78,7 +84,7 @@ export const HERO_MOTION_CAMERA_CONTROL_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "vertical_speed",
-        desc: "Целевая вертикальная скорость от pitch камеры. Это не jump impulse: Space/Start/Takeoff остаются отдельными подъёмами, а camera pitch мягко ведёт высоту в полёте.",
+        desc: "Целевая вертикальная скорость от pitch камеры в POWERED_FLIGHT. Это не jump impulse: Space/Start/Takeoff остаются отдельными подъёмами, а camera pitch мягко ведёт высоту в полёте.",
     },
     {
         name: "response_t",
@@ -93,7 +99,7 @@ export const HERO_MOTION_CAMERA_CONTROL_INFO: ConfigDescriptionItem[] = [
 export const HERO_MOTION_FLIGHT_CYCLE_INFO: ConfigDescriptionItem[] = [
     {
         name: "groups",
-        desc: "Start, Jump, Air Lift, Dive, Flight Support, Landing Assist и Automatic Landing показаны напрямую. Вложенной папки Vertical commands нет.",
+        desc: "Start, Jump, Air Lift, Dive, Glide, Landing Assist и Automatic Landing показаны напрямую. Недоступные выбранному air_capability блоки остаются видимыми, но выключаются.",
     },
     {
         name: "ownership",
@@ -128,11 +134,11 @@ export const HERO_MOTION_START_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "duration",
-        desc: "Длительность стартовой/анимационной фазы и горизонтального speed_curve. По умолчанию явно синхронизирована с `Jump / jump_up_t`: ручная правка отключает связь, ↺ восстанавливает её, ↗ открывает источник. Физическую высоту и время прыжка Start не задаёт.",
+        desc: "Длительность стартовой/анимационной фазы и горизонтального speed_curve только для POWERED_FLIGHT при старте из покоя. По умолчанию явно синхронизирована с `Jump / jump_up_t`: ручная правка отключает связь, ↺ восстанавливает её, ↗ открывает источник. Физическую высоту и время прыжка Start не задаёт.",
     },
     {
         name: "speed_curve / jump_1_curve",
-        desc: "speed_curve напрямую ведёт собственную горизонтальную скорость от 0 до Cruise/base_speed. Cruise acc_curve начинает накапливаться только после Start. Вертикальный подъём отдельно задаёт `Jump / jump_1_curve`.",
+        desc: "В POWERED_FLIGHT speed_curve ведёт собственную горизонтальную скорость от покоя до Cruise/base_speed; если герой уже двигался, прыжок не сбрасывает его горизонтальный импульс. В JUMP_ONLY/GLIDE горизонтальный auto-start не запускается. Вертикальный подъём отдельно задаёт `Jump / jump_1_curve`.",
     },
     {
         name: "debug colors",
@@ -211,71 +217,40 @@ export const HERO_MOTION_BOOST_INFO: ConfigDescriptionItem[] = [
     },
 ];
 
-export const HERO_MOTION_AIR_SUPPORT_MONITORS: MonitorListItem[] = [
-    { key: "support_speed_k", label: "speed_k", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "air_support_w", label: "support_w", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "air_support_w", label: "support graph", view: "graph", min: 0, max: 1 },
-    { key: "air_hold_h", label: "hold_y", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "air_hold_gap", label: "hold_gap", view: "graph", min: -0.5, max: 0.5 },
+export const HERO_MOTION_GLIDE_MONITORS: MonitorListItem[] = [
+    { key: "self_speed", label: "speed", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "glide_w", label: "glide_w", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "glide_w", label: "glide graph", view: "graph", min: 0, max: 1 },
+    { key: "vertical_speed", label: "vertical_v", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "glide_acc", label: "glide_acc", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
 
-export const HERO_MOTION_AIR_SUPPORT_INFO: ConfigDescriptionItem[] = [
+export const HERO_MOTION_GLIDE_INFO: ConfigDescriptionItem[] = [
     {
-        name: "altitude_hold",
-        desc: "Включает старую память мировой Y: слой запоминает высоту и возвращает птицу к ней через hold_t. При выключении память высоты, grace/decay и post-jump settle действительно не работают.",
-    },
-    {
-        name: "speed_lift",
-        desc: "Базовая компенсация гравитации по фактической effective-speed остаётся активной для can_fly даже при altitude_hold=false. Она читает support_k и vertical_damping_t; support_k также входит в fallback вертикального drag. Effective-speed уже включает self, surface flow и environment.",
+        name: "support_k",
+        label: "Сила планирования",
+        desc: "Максимальная доля гравитации, которую планирование компенсирует на полной скорости. Планирование только замедляет падение и само не создаёт подъём.",
     },
     {
         name: "speed_range",
-        desc: "Interval для legacy altitude-hold. При altitude_hold=false базовый speed lift использует другой диапазон: idle_speed..cruise.max_speed, поэтому этот interval на него не влияет.",
+        label: "Диапазон скорости",
+        desc: "Interval в единицах скорости мира: собственная XZ-скорость героя ниже min не даёт поддержки, между min и max плавно увеличивает glide_w, от max используется полная support_k. Carrier мира и камера в этот вес не входят.",
     },
     {
         name: "vertical_damping_t",
-        desc: "Время вертикального демпфирования к нулевой скорости. При включённом altitude-hold то же число ещё задаёт скорость возврата к запомненной высоте.",
+        label: "Демпфирование падения",
+        desc: "Время мягкого гашения нисходящей вертикальной скорости при активном Glide. Меньше — быстрее выравнивает падение; память мировой высоты не используется.",
     },
     {
-        name: "hold_y / hold_gap",
-        desc: "Debug удерживаемой высоты. Большой положительный hold_gap после самопадения означает, что air-support ещё помнит старую высоту и может подтолкнуть героя вверх при новом разгоне.",
-    },
-    {
-        name: "grace_t / decay_t",
-        desc: "Работают только при altitude_hold=true: после потери активности память высоты держится grace_t и затем уходит за decay_t. Нелинейная decay_curve вынесена в Legacy decay curve.",
+        name: "runtime",
+        desc: "speed — собственная XZ-скорость героя, glide_w — вес планирования, vertical_v — текущая вертикальная скорость, glide_acc — применённое ускорение планирования.",
+        fieldHelp: false,
     },
     {
         name: "debug colors",
-        desc: "Air support legend показывает support, lift, gravity и drag как отдельные силы.",
-        legend: HERO_AIR_SUPPORT_DEBUG_LEGEND,
-    },
-];
-
-export const HERO_MOTION_AIR_SUPPORT_LEGACY_RELEASE_MONITORS: MonitorListItem[] = [
-    { key: "post_jump_settle", label: "post_jump", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "air_hold_gap", label: "hold_gap", view: "graph", min: -0.5, max: 0.5 },
-    { key: "air_lift_release_k", label: "lift_release", format: (v: number) => Number(v || 0).toFixed(3) },
-];
-
-export const HERO_MOTION_AIR_SUPPORT_LEGACY_RELEASE_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "enable",
-        desc: "Старый post-jump settle для памяти высоты Air support. По умолчанию выключен: Jump/air_lift и камера теперь имеют собственные release-настройки.",
-    },
-    {
-        name: "settle_t / settle_k / settle_gap",
-        desc: "Если включить, Air support после jump отпускает удерживаемую высоту к текущей Y героя по `Jump / lift_release_curve`. Это старый фикс возвратной пружины.",
-    },
-];
-
-export const HERO_MOTION_AIR_SUPPORT_LEGACY_DECAY_INFO: ConfigDescriptionItem[] = [
-    {
-        name: "enable",
-        desc: "Включает старую нелинейную decay_curve для спада Air support. Если выключено, спад идёт линейно по grace_t/decay_t.",
-    },
-    {
-        name: "decay_curve / decay_curve4",
-        desc: "Legacy-кривая затухания поддержки после grace_t. Оставлена для A/B проверки старых пресетов.",
+        desc: "Glide legend показывает фактическое ускорение планирования, gravity и drag как отдельные силы.",
+        legend: HERO_GLIDE_DEBUG_LEGEND,
+        fieldHelp: false,
     },
 ];
 
@@ -478,7 +453,7 @@ export const HERO_MOTION_JUMP_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "jump_2_h",
-        desc: "Высота старого повторного air impulse. У нелетающего героя это double jump в окне jump_window. У `can_fly` используется только когда выключен air_lift.",
+        desc: "Высота второго воздушного impulse. В JUMP_ONLY и GLIDE это один double jump до следующей устойчивой посадки; в POWERED_FLIGHT — fallback, когда Air Lift выключен.",
     },
     {
         name: "jump_up_t",
@@ -486,15 +461,15 @@ export const HERO_MOTION_JUMP_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "jump_window",
-        desc: "Окно для второго нажатия у нелетающих персонажей. Если не попал в окно, double jump не сработает.",
+        desc: "Окно раннего повторного Space для POWERED_FLIGHT/Air Lift. JUMP_ONLY и GLIDE не теряют единственный double jump по таймеру: он доступен до устойчивой посадки.",
     },
     {
         name: "air_repeat",
-        desc: "Минимальный интервал между повторными воздушными подлётами у летающего героя.",
+        desc: "Минимальный интервал между повторными воздушными подъёмами в POWERED_FLIGHT. На JUMP_ONLY и GLIDE не влияет.",
     },
     {
         name: "jump_1_curve / jump_2_curve",
-        desc: "jump_1_curve целиком задаёт профиль ground jump без дополнительной передачи конечной скорости в скрытый подъём. jump_2_curve остаётся для старого воздушного impulse; при включенном air_lift это A/B-ветка.",
+        desc: "jump_1_curve задаёт профиль ground jump, jump_2_curve — единственного double jump в JUMP_ONLY/GLIDE и fallback-impulse в POWERED_FLIGHT. Горизонтальная скорость прыжком не сбрасывается.",
     },
     {
         name: "debug colors",
@@ -518,7 +493,7 @@ export const HERO_MOTION_AIR_LIFT_MONITORS: MonitorListItem[] = [
 export const HERO_MOTION_AIR_LIFT_INFO: ConfigDescriptionItem[] = [
     {
         name: "air_lift",
-        desc: "Продление подъёма для can_fly: первый Space запускает Jump, второй Space внутри окна включает управляемый Air Lift поверх текущего импульса.",
+        desc: "Продление подъёма только для POWERED_FLIGHT: первый Space запускает Jump, второй Space внутри окна включает управляемый Air Lift поверх текущего импульса.",
     },
     {
         name: "air_lift_v / air_lift_t",
@@ -530,7 +505,7 @@ export const HERO_MOTION_AIR_LIFT_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "lift_release_t / lift_release_curve",
-        desc: "Мягкое отпускание Air Lift. Дальнейшее снижение решают gravity, Flight Support и Space Field.",
+        desc: "Мягкое отпускание Air Lift. Дальнейшее снижение решают gravity, Glide и Space Field.",
     },
     {
         name: "lift_seed / air_lift_k",
@@ -547,7 +522,7 @@ export const HERO_MOTION_DIVE_MONITORS: MonitorListItem[] = [
 export const HERO_MOTION_DIVE_INFO: ConfigDescriptionItem[] = [
     {
         name: "dive_acc",
-        desc: "Дополнительное ускорение вниз при удержании пике. Ввод сейчас: Ctrl/down без обязательного Shift.",
+        desc: "Дополнительное ускорение вниз при удержании пике в POWERED_FLIGHT. Ввод сейчас: Ctrl/down без обязательного Shift; в JUMP_ONLY и GLIDE блок недоступен.",
     },
     {
         name: "dive_t",
@@ -759,7 +734,7 @@ export const HERO_POSE_REVERSE_BRAKE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "hold_k",
-        desc: "Сила удержания старого визуального направления. Блок не переписывает скорость и не заменяет brake: у can_fly backward отдельно ограничен до торможения без полёта назад.",
+        desc: "Сила удержания старого визуального направления только в POWERED_FLIGHT. Блок не переписывает скорость и не заменяет brake: backward ограничен торможением без полёта назад; в JUMP_ONLY и GLIDE весь Reverse brake выключен и движение назад разрешено.",
     },
 ];
 

@@ -23,6 +23,7 @@ import type {
     WorldWindVisualizationQuality,
 } from "./WorldWindConfig";
 import type { WorldWindSystem } from "./WorldWindSystem";
+import { WorldWindVolumeLayout } from "./WorldWindVolumeLayout";
 
 const QUAD_POSITIONS = new Float32Array([
     -1, -1, 0,
@@ -61,6 +62,8 @@ const VERTEX_SHADER = `
     uniform vec2 uHeightRange;
     uniform vec2 uResolution;
     uniform float uSizePx;
+    uniform float uWorldSize;
+    uniform float uSizeSpace;
     uniform float uSizeVariation;
     uniform float uOpacity;
     uniform float uStreakLength;
@@ -74,6 +77,11 @@ const VERTEX_SHADER = `
     uniform float uIndicatorThreshold;
     uniform float uChunkSize;
     uniform float uWindowChunks;
+    uniform float uVerticalCells;
+    uniform vec3 uVolumeCenterCell;
+    uniform vec3 uVolumeAnchorCell;
+    uniform vec3 uVolumeCenterWorld;
+    uniform vec3 uVolumeCellSize;
     uniform float uDensityVisibility;
     uniform float uSpeedVisibility;
     uniform vec3 uColorLow;
@@ -162,8 +170,6 @@ const VERTEX_SHADER = `
     varying float vFlowIndicator;
 
     const float TAU = 6.28318530718;
-    const float STATIC_VERTICAL_LAYERS = 5.0;
-
     float saturateValue(float value) {
         return clamp(value, 0.0, 1.0);
     }
@@ -433,16 +439,17 @@ const VERTEX_SHADER = `
         float chunkSize = max(0.001, uChunkSize);
         float windowChunks = max(1.0, floor(uWindowChunks + 0.5));
         float xzCellCount = windowChunks * windowChunks;
+        float verticalCells = max(1.0, floor(uVerticalCells + 0.5));
         float staticVolume = step(0.5, uPresentationMode);
         float tracerPresentation = 1.0 - staticVolume;
         float distributionCellCount = mix(
             xzCellCount,
-            xzCellCount * STATIC_VERTICAL_LAYERS,
+            xzCellCount * verticalCells,
             staticVolume
         );
         float particleIndex = floor(aWindIndex + 0.5);
         // 37 взаимно просто с квадратами всех допустимых нечётных окон 1..31
-        // и с их пятислойными static-volume вариантами.
+        // и с поддерживаемыми нечётными Y-разбиениями static-volume.
         // Поэтому даже небольшой pool равномерно рассеивается по всему окну,
         // а не заполняет только первые строки сетки.
         float distributionIndex = mod(particleIndex * 37.0, distributionCellCount);
@@ -465,7 +472,7 @@ const VERTEX_SHADER = `
         // WorldFieldGenerator индексирует чанки через Math.round(axis / size),
         // а chunkX * size является центром клетки. GPU-окно использует ту же
         // решётку, чтобы частицы, planned trace и density sampling совпадали.
-        vec2 centerCell = floor(anchorLogical / chunkSize + vec2(0.5));
+        vec2 centerCell = uVolumeCenterCell.xz;
         vec2 logicalCell = centerCell + localCell;
 
         // Hash is derived from the actual logical cell and the stable slot. The
@@ -473,14 +480,12 @@ const VERTEX_SHADER = `
         // hero/camera crosses a chunk boundary; only the faded outer row recycles.
         float tracerBaseSeed = particleHash(vec3(logicalCell, slotIndex + 0.173));
         float heightSpan = max(0.001, uHeightRange.y - uHeightRange.x);
-        float staticLayerHeight = heightSpan / STATIC_VERTICAL_LAYERS;
+        float staticLayerHeight = max(0.001, uVolumeCellSize.y);
         float logicalAnchorY = uAnchorWorld.y - uDpos.y;
-        float staticWindowMidY = logicalAnchorY
-            + (uHeightRange.x + uHeightRange.y) * 0.5;
-        float centerYCell = floor(staticWindowMidY / staticLayerHeight + 0.5);
+        float centerYCell = uVolumeCenterCell.y;
         float logicalYCell = centerYCell
             + verticalLayerIndex
-            - floor(STATIC_VERTICAL_LAYERS * 0.5);
+            - floor(verticalCells * 0.5);
         float staticCellSeed = particleHash(vec3(
             logicalCell.x,
             logicalYCell,
@@ -530,6 +535,12 @@ const VERTEX_SHADER = `
             logicalSpawn.y + uDpos.y,
             logicalSpawn.z + uDpos.z + fieldPhase.y
         );
+        vec3 layoutSpawnWorld = uVolumeCenterWorld + vec3(
+            (logicalCell.x - centerCell.x + spawnX - 0.5) * uVolumeCellSize.x,
+            (logicalYCell - centerYCell + spawnY - 0.5) * uVolumeCellSize.y,
+            (logicalCell.y - centerCell.y + spawnZ - 0.5) * uVolumeCellSize.z
+        );
+        spawnWorld = mix(spawnWorld, layoutSpawnWorld, staticVolume);
 
         float spawnHasSurface = surfaceCoverage(spawnWorld.xz);
         float spawnSurfaceHeight = uDpos.y;
@@ -577,6 +588,7 @@ const VERTEX_SHADER = `
             logicalCenter.y + uDpos.y,
             logicalCenter.z + uDpos.z + fieldPhase.y
         );
+        worldCenter = mix(worldCenter, layoutSpawnWorld, staticVolume);
 
         float hasSurface = surfaceCoverage(worldCenter.xz);
         float sampledSurfaceHeight = uDpos.y;
@@ -652,6 +664,26 @@ const VERTEX_SHADER = `
         float height01 = saturateValue((worldCenter.y - heightLow) / heightSpan);
         float edgeFadeY = smoothstep(0.0, edgeWidth, height01)
             * (1.0 - smoothstep(1.0 - edgeWidth, 1.0, height01));
+        // Непрерывная позиция anchor-cell гасит уходящую строку до recycle и
+        // вводит новую строку с нулевого scale без CPU-таймеров на ячейку.
+        float supportXZ = windowChunks * 0.5;
+        float fadeCellsXZ = max(0.001, edgeWidth * windowChunks);
+        vec2 cellDistanceXZ = abs(logicalCell - uVolumeAnchorCell.xz);
+        float cellEntryFadeXZ = 1.0 - smoothstep(
+            supportXZ - fadeCellsXZ,
+            supportXZ,
+            max(cellDistanceXZ.x, cellDistanceXZ.y)
+        );
+        float supportY = verticalCells * 0.5;
+        float fadeCellsY = max(0.001, edgeWidth * verticalCells);
+        float cellEntryFadeY = 1.0 - smoothstep(
+            supportY - fadeCellsY,
+            supportY,
+            abs(logicalYCell - uVolumeAnchorCell.y)
+        );
+        float cellEntryFade = cellEntryFadeXZ
+            * mix(1.0, cellEntryFadeY, staticVolume);
+        float windowFade = mix(edgeFadeXZ * edgeFadeY, cellEntryFade, staticVolume);
         float lifeFade = 1.0;
         if (tracerPresentation > 0.5) {
             float lifeFadeWidth = min(0.4, lifetime * 0.2);
@@ -659,11 +691,13 @@ const VERTEX_SHADER = `
                 * (1.0 - smoothstep(lifetime - lifeFadeWidth, lifetime, lifeAge));
         }
         float sizeRandom = particleHash(positionSeed + 151.7);
-        float particleScale = mix(
+        float randomizedScale = mix(
             1.0 - clamp(uSizeVariation, 0.0, 1.0),
             1.0 + clamp(uSizeVariation, 0.0, 1.0),
             sizeRandom
         );
+        float particleScale = mix(randomizedScale, 1.0, staticVolume);
+        particleScale *= mix(1.0, sqrt(smoothValue(cellEntryFade)), staticVolume);
 
         vec4 clipCenter = projectionMatrix * viewMatrix * vec4(worldCenter, 1.0);
         vec4 clipPoint = clipCenter;
@@ -693,33 +727,61 @@ const VERTEX_SHADER = `
                 * mix(0.55, 1.45, sizeRandom);
             vec3 worldPoint = worldCenter
                 + flowDirection * position.y * streakWorld * 0.5;
-            clipPoint = projectionMatrix * viewMatrix * vec4(worldPoint, 1.0);
-            vec2 pixelOffset = screenNormal
-                * position.x
-                * max(0.1, uSizePx)
-                * particleScale;
-            clipPoint.xy += pixelOffset
-                * 2.0
-                / max(vec2(1.0), uResolution)
-                * clipPoint.w;
+            vec4 viewPoint = viewMatrix * vec4(worldPoint, 1.0);
+            if (uSizeSpace > 0.5) {
+                viewPoint.xy += screenNormal
+                    * position.x
+                    * max(0.001, uWorldSize)
+                    * particleScale;
+                clipPoint = projectionMatrix * viewPoint;
+            } else {
+                clipPoint = projectionMatrix * viewPoint;
+                vec2 pixelOffset = screenNormal
+                    * position.x
+                    * max(0.1, uSizePx)
+                    * particleScale;
+                clipPoint.xy += pixelOffset
+                    * 2.0
+                    / max(vec2(1.0), uResolution)
+                    * clipPoint.w;
+            }
         } else if (effectiveShapeMode > 0.5) {
             float triangleLength = mix(0.8, 1.75, visibleStrength);
-            vec2 pixelOffset = (
+            vec2 billboardOffset = (
                 screenNormal * position.x
                 + screenDirection * position.y * triangleLength
-            ) * max(0.1, uSizePx) * particleScale;
-            clipPoint.xy += pixelOffset
-                * 2.0
-                / max(vec2(1.0), uResolution)
-                * clipPoint.w;
+            );
+            if (uSizeSpace > 0.5) {
+                vec4 viewPoint = viewMatrix * vec4(worldCenter, 1.0);
+                viewPoint.xy += billboardOffset
+                    * max(0.001, uWorldSize)
+                    * particleScale;
+                clipPoint = projectionMatrix * viewPoint;
+            } else {
+                vec2 pixelOffset = billboardOffset
+                    * max(0.1, uSizePx)
+                    * particleScale;
+                clipPoint.xy += pixelOffset
+                    * 2.0
+                    / max(vec2(1.0), uResolution)
+                    * clipPoint.w;
+            }
         } else {
-            vec2 pixelOffset = position.xy
-                * max(0.1, uSizePx)
-                * particleScale;
-            clipPoint.xy += pixelOffset
-                * 2.0
-                / max(vec2(1.0), uResolution)
-                * clipPoint.w;
+            if (uSizeSpace > 0.5) {
+                vec4 viewPoint = viewMatrix * vec4(worldCenter, 1.0);
+                viewPoint.xy += position.xy
+                    * max(0.001, uWorldSize)
+                    * particleScale;
+                clipPoint = projectionMatrix * viewPoint;
+            } else {
+                vec2 pixelOffset = position.xy
+                    * max(0.1, uSizePx)
+                    * particleScale;
+                clipPoint.xy += pixelOffset
+                    * 2.0
+                    / max(vec2(1.0), uResolution)
+                    * clipPoint.w;
+            }
         }
 
         vUv = uv;
@@ -734,9 +796,8 @@ const VERTEX_SHADER = `
             * keep
             * lifeFade
             * surfaceVisibility
-            * edgeFadeXZ
-            * edgeFadeY
-            * mix(0.35, 1.0, visibleStrength);
+            * windowFade
+            * mix(mix(0.35, 1.0, visibleStrength), 1.0, staticVolume);
         vShapeMode = effectiveShapeMode;
         vFlowIndicator = flowIndicator;
         gl_Position = clipPoint;
@@ -849,6 +910,8 @@ export class WorldWindParticleRenderer extends Group {
             uHeightRange: { value: new Vector2(-0.2, 3) },
             uResolution: { value: new Vector2(1, 1) },
             uSizePx: { value: 2 },
+            uWorldSize: { value: 0.055 },
+            uSizeSpace: { value: 0 },
             uSizeVariation: { value: 0.4 },
             uOpacity: { value: 0.5 },
             uStreakLength: { value: 0.2 },
@@ -862,6 +925,11 @@ export class WorldWindParticleRenderer extends Group {
             uIndicatorThreshold: { value: 0.62 },
             uChunkSize: { value: 1 },
             uWindowChunks: { value: 1 },
+            uVerticalCells: { value: 5 },
+            uVolumeCenterCell: { value: new Vector3() },
+            uVolumeAnchorCell: { value: new Vector3() },
+            uVolumeCenterWorld: { value: new Vector3() },
+            uVolumeCellSize: { value: new Vector3(1, 1, 1) },
             uDensityVisibility: { value: 1 },
             uSpeedVisibility: { value: 1 },
             uColorLow: { value: new Color(0.4, 0.8, 1) },
@@ -959,15 +1027,20 @@ export class WorldWindParticleRenderer extends Group {
     private _layoutKey = "";
     private _committedCount = 1;
     private _committedWindowChunks = 1;
+    private _committedVerticalCells = 1;
     private _committedParticlesPerChunk = 1;
     private _committedShape: WorldWindParticleShape = "points";
     private _committedPresentation: WorldWindParticlePresentation = "tracers";
     private _committedQuality: WorldWindVisualizationQuality = "balanced";
 
+    readonly volumeLayout = new WorldWindVolumeLayout();
+
     readonly runtime = {
         active_cells: 0,
+        active_volume_cells: 0,
         active_particles: 0,
         particles_per_cell: 0,
+        particles_per_volume_cell: 0,
         quality_cap: 0,
         pool_capacity: 0,
         window_chunks: 0,
@@ -1020,8 +1093,10 @@ export class WorldWindParticleRenderer extends Group {
             if (this._mesh) this._mesh.visible = false;
             if (this._depthMesh) this._depthMesh.visible = false;
             this.runtime.active_cells = 0;
+            this.runtime.active_volume_cells = 0;
             this.runtime.active_particles = 0;
             this.runtime.particles_per_cell = 0;
+            this.runtime.particles_per_volume_cell = 0;
             this.runtime.window_chunks = 0;
             this.runtime.vertical_layers = 0;
             this.runtime.draw_calls = 0;
@@ -1058,14 +1133,29 @@ export class WorldWindParticleRenderer extends Group {
         } else {
             this._selectedAnchorWorld.copy(anchorWorld);
         }
+        this.volumeLayout.update(worldField, this._selectedAnchorWorld, {
+            windowChunks: activeWindowChunks,
+            verticalCells: this._committedVerticalCells,
+            minHeight: visualization.min_height,
+            maxHeight: visualization.max_height,
+        });
         this._mesh.geometry.instanceCount = activeParticles;
+        const activeVolumeCells = this._committedPresentation === "tracers"
+            ? activeCells
+            : this.volumeLayout.activeVolumeCells;
         this.runtime.active_cells = activeCells;
+        this.runtime.active_volume_cells = activeVolumeCells;
         this.runtime.active_particles = activeParticles;
         this.runtime.particles_per_cell = activeCells > 0
             ? activeParticles / activeCells
             : 0;
+        this.runtime.particles_per_volume_cell = activeVolumeCells > 0
+            ? activeParticles / activeVolumeCells
+            : 0;
         this.runtime.window_chunks = activeWindowChunks;
-        this.runtime.vertical_layers = this._committedPresentation === "tracers" ? 1 : 5;
+        this.runtime.vertical_layers = this._committedPresentation === "tracers"
+            ? 1
+            : this._committedVerticalCells;
         this.runtime.draw_calls = this._depthMesh ? 2 : 1;
 
         uniforms.uElapsed.value = runtime.elapsedSeconds;
@@ -1073,8 +1163,19 @@ export class WorldWindParticleRenderer extends Group {
         uniforms.uWindowWorld.value = windowWorld;
         uniforms.uChunkSize.value = chunkSize;
         uniforms.uWindowChunks.value = activeWindowChunks;
+        uniforms.uVerticalCells.value = this._committedVerticalCells;
+        uniforms.uVolumeCenterCell.value.copy(this.volumeLayout.centerCell);
+        uniforms.uVolumeAnchorCell.value.copy(this.volumeLayout.anchorCell);
+        uniforms.uVolumeCenterWorld.value.copy(this.volumeLayout.centerWorld);
+        uniforms.uVolumeCellSize.value.set(
+            this.volumeLayout.chunkSize,
+            this.volumeLayout.verticalCellSize,
+            this.volumeLayout.chunkSize,
+        );
         uniforms.uHeightRange.value.set(visualization.min_height, visualization.max_height);
         uniforms.uSizePx.value = visualization.size;
+        uniforms.uWorldSize.value = visualization.world_size;
+        uniforms.uSizeSpace.value = visualization.size_space === "world" ? 1 : 0;
         uniforms.uSizeVariation.value = visualization.size_variation;
         uniforms.uOpacity.value = visualization.opacity;
         uniforms.uStreakLength.value = visualization.streak_length;
@@ -1176,9 +1277,12 @@ export class WorldWindParticleRenderer extends Group {
         uniforms.uConsumerNoiseResponse.value = consumer.noise_response;
         uniforms.uConsumerDensityResponse.value = consumer.density_response;
         uniforms.uConsumerVerticalResponse.value = consumer.vertical_response;
+        const particleWorldSize = visualization.size_space === "world"
+            ? visualization.world_size
+            : visualization.size * 0.01;
         uniforms.uSurfaceBand.value = Math.max(
             0.05,
-            Math.min(heightSpan * 0.25, Math.max(0.2, visualization.size * 0.1)),
+            Math.min(heightSpan * 0.25, Math.max(0.2, particleWorldSize * 2)),
         );
 
         if (worldField) {
@@ -1214,8 +1318,10 @@ export class WorldWindParticleRenderer extends Group {
         this._depthMaterial.dispose();
         this._layoutKey = "";
         this.runtime.active_cells = 0;
+        this.runtime.active_volume_cells = 0;
         this.runtime.active_particles = 0;
         this.runtime.particles_per_cell = 0;
+        this.runtime.particles_per_volume_cell = 0;
         this.runtime.window_chunks = 0;
         this.runtime.vertical_layers = 0;
         this.runtime.draw_calls = 0;
@@ -1228,6 +1334,7 @@ export class WorldWindParticleRenderer extends Group {
         this._committedShape = visualization.shape;
         this._committedPresentation = visualization.presentation;
         this._committedWindowChunks = Math.max(1, Math.floor(visualization.window_chunks));
+        this._committedVerticalCells = Math.max(1, Math.floor(visualization.vertical_cells));
         this._committedParticlesPerChunk = Math.max(
             1,
             Math.floor(visualization.particles_per_chunk),

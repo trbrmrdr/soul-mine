@@ -31,6 +31,12 @@ const CH_SIZE_LIMITS = {
     fallback: 1,
 };
 
+export const WORLD_DATA_WINDOW_LIMITS = {
+    min: 1,
+    max: 97,
+    fallback: 3,
+} as const;
+
 export let conf_many: ConfMany = {
     width_plane: 80,
     RESOLUTION: 140,
@@ -58,6 +64,20 @@ export const normalizeChSize = (value: unknown, fallback: number = CH_SIZE_LIMIT
     if (next % 2 === 0) {
         next = Math.min(CH_SIZE_LIMITS.max, next + 1);
         if (next % 2 === 0) next = Math.max(CH_SIZE_LIMITS.min, next - 1);
+    }
+    return next;
+};
+
+export const normalizeWorldDataWindowSize = (
+    value: unknown,
+    fallback: number = WORLD_DATA_WINDOW_LIMITS.fallback,
+): number => {
+    const parsed = Number(value);
+    let next = Number.isFinite(parsed) ? Math.floor(parsed) : fallback;
+    next = Math.max(WORLD_DATA_WINDOW_LIMITS.min, Math.min(WORLD_DATA_WINDOW_LIMITS.max, next));
+    if (next % 2 === 0) {
+        next = Math.min(WORLD_DATA_WINDOW_LIMITS.max, next + 1);
+        if (next % 2 === 0) next = Math.max(WORLD_DATA_WINDOW_LIMITS.min, next - 1);
     }
     return next;
 };
@@ -125,7 +145,7 @@ export const applyLowMemoryWorldFallback = () => {
         reason: "skybox lab uses fixed compact defaults",
         surface: getMorphSurfaceConfigFromStore(),
         chunkResolution: normalizeInt(getStoredWorldChunkConfig().chunkResolution, 96, 8, 4096),
-        chunkWindow: normalizeChSize(getStoredWorldChunkConfig().ch_size, 3),
+        chunkWindow: normalizeWorldDataWindowSize(getStoredWorldChunkConfig().ch_size),
     };
 };
 

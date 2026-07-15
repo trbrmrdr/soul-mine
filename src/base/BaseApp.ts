@@ -17,6 +17,7 @@ import BaseOptions from "./BaseOptions";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass";
 import { ProjectRuntimeTools } from "./tweakpane/ProjectRuntimeTools";
 import {
+    addConfigDebugToggle,
     addConfigDescriptionList,
     addConfigEnableBinding,
     addConfigFieldHelpOverlay,
@@ -29,6 +30,13 @@ import {
     BASE_DEBUG_DRAW_INFO,
     BASE_DEVELOPMENT_CAMERA_FIELDS,
     BASE_DEVELOPMENT_CAMERA_INFO,
+    BASE_HAND_TRACKING_DIAGNOSTICS_INFO,
+    BASE_HAND_TRACKING_FIELDS,
+    BASE_HAND_TRACKING_INFO,
+    BASE_HAND_TRACKING_JOYSTICK_INFO,
+    BASE_HAND_TRACKING_OVERLAY_INFO,
+    BASE_HAND_TRACKING_POSE_INFO,
+    BASE_HAND_TRACKING_VISION_INFO,
     BASE_LOADER_FIELDS,
     BASE_LOADER_INFO,
     BASE_PROJECT_TRANSITION_FIELDS,
@@ -48,6 +56,23 @@ import {
     DevelopmentCameraController,
 } from "./camera/DevelopmentCameraController";
 import AppInputRouter from "./input/AppInputRouter";
+import HandTrackingController from "./input/hand/HandTrackingController";
+import {
+    DEFAULT_HAND_TRACKING_OVERLAY_CONFIG,
+    createHandTrackingSystemConfig,
+    normalizeHandTrackingOverlayConfig,
+} from "./input/hand/HandTrackingSettings";
+import { createHandTrackingConfig } from "./input/hand/HandTrackingConfig";
+import {
+    DEFAULT_HAND_JOYSTICK_CONFIG,
+    normalizeHandJoystickConfig,
+} from "./input/hand/HandJoystickMapper";
+import {
+    DEFAULT_HAND_POSE_CAPTURE_CONFIG,
+    DEFAULT_HAND_POSE_GATE_CONFIG,
+    normalizeHandPoseCaptureConfig,
+    normalizeHandPoseGateConfig,
+} from "./input/hand/HandPoseTemplate";
 import TouchControlsSettings, { TOUCH_CONTROLS_CONFIG_DEFAULTS } from "./input/TouchControlsConfig";
 import visualViewportState from "./input/VisualViewportState";
 import {
@@ -154,6 +179,7 @@ export class BaseApp {
     private _resizeObserver: ResizeObserver | null = null
     private _resizeFrame = 0
     private readonly _developmentCamera = new DevelopmentCameraController()
+    private _handTracking: HandTrackingController | null = null
     private readonly _developmentCameraUp = new Vector3(0, 1, 0)
     private readonly _developmentCameraInitialPosition = new Vector3()
     private readonly _developmentCameraInitialTarget = new Vector3()
@@ -352,6 +378,9 @@ export class BaseApp {
 
         this.secondView?.dispose?.();
         this.secondView = null;
+
+        this._handTracking?.dispose();
+        this._handTracking = null;
 
         this.scene.clear();
         this.scene.removeFromParent();
@@ -599,6 +628,7 @@ export class BaseApp {
         this.applyRenderPixelRatio();
         this.composer?.setSize(this.width * this.options.base.scaleResolution, this.height * this.options.base.scaleResolution);
         this.syncEffectPassScales();
+        this._handTracking?.syncBounds();
 
     }
 
@@ -698,6 +728,12 @@ export class BaseApp {
                 { api: baseBackgroundColor, ...BASE_ROOT_FIELDS.backColor },
             ],
         });
+
+        const baseCameraFolder = this.baseGroup.addFolder({
+            title: "Camera",
+            expanded: false,
+        });
+        this.initHandTrackingGUI(baseCameraFolder);
 
         if (!this.usesExternalDevelopmentCameraControl()) {
             const developmentCamera = this.baseGroup.addFolder({
@@ -1161,6 +1197,313 @@ export class BaseApp {
 
 
         this.lights?.initGUI(this.options.gui);
+    }
+
+    private ensureHandTrackingController() {
+        if (this._handTracking) return this._handTracking;
+        if (!this.options.base.handTracking) {
+            this.options.base.handTracking = createHandTrackingSystemConfig();
+        }
+        this._handTracking = new HandTrackingController({
+            canvas: this.canvas,
+            mountTarget: this.div_click,
+            inputRouter: this.inputRouter,
+            config: this.options.base.handTracking,
+            onConfigChanged: () => this.options.saveBase(),
+        });
+        return this._handTracking;
+    }
+
+    private initHandTrackingGUI(parent: FolderApi) {
+        const controller = this.ensureHandTrackingController();
+        const config = controller.config;
+        const session = config.session;
+        const tracker = config.tracker;
+        const overlay = config.overlay;
+        const capture = config.capture;
+        const joystick = config.joystick;
+        const gate = joystick.gate;
+        const folder = parent.addFolder({
+            title: "Hand Tracking",
+            expanded: false,
+        });
+        const refresh = () => (folder as any).refresh?.();
+
+        addConfigEnableBinding({
+            folder,
+            model: session as unknown as Record<string, any>,
+            key: "trackingEnabled",
+            tooltip: "Запустить / остановить распознавание рук",
+            onChange: () => {
+                void controller.setTrackingEnabled(session.trackingEnabled).finally(refresh);
+            },
+        });
+        addConfigDebugToggle({
+            folder,
+            model: session as unknown as Record<string, any>,
+            key: "debugOverlayEnabled",
+            tooltip: "Показать точки, neutral и управляющие векторы поверх рендера",
+            legend: [
+                { id: "hand-points", label: "Landmarks", description: "Точки и скелет кисти", color: "#67e8f9", shape: "point" },
+                { id: "candidate", label: "Activation", description: "Ожидание и progress активации", color: "#facc15", shape: "line" },
+                { id: "simulation", label: "Simulation", description: "Dry-run без команд игре", color: "#67e8f9", shape: "line" },
+                { id: "output", label: "Output", description: "Joystick публикует команды", color: "#4ade80", shape: "line" },
+                { id: "camera-look", label: "Camera look", description: "Фактический yaw/pitch-вектор", color: "#c4b5fd", shape: "line" },
+            ],
+            onChange: (enabled) => controller.setDebugOverlayEnabled(enabled),
+        });
+        addConfigDescriptionList({ folder, items: BASE_HAND_TRACKING_INFO });
+
+        const joystickEnabled = folder.addInput(session, "joystickEnabled", { label: "joystickEnabled" })
+            .on("change", async (event) => {
+                await controller.setJoystickEnabled(event.value === true);
+                refresh();
+            });
+        const requirePose = folder.addInput(session, "requirePose", { label: "requirePose" })
+            .on("change", (event) => controller.setRequirePose(event.value === true));
+        const preferredHand = folder.addInput(session, "preferredHand", {
+            label: "preferredHand",
+            options: { "Любая": "ANY", "Левая": "LEFT", "Правая": "RIGHT" },
+        }).on("change", (event) => controller.setPreferredHand(event.value as any));
+        folder.addMonitor(controller.status, "guide", { label: "Подсказка", interval: 120 });
+        addConfigFieldHelpOverlay({
+            folder,
+            title: "Управление руками",
+            fields: [
+            { api: joystickEnabled, ...BASE_HAND_TRACKING_FIELDS.joystickEnabled },
+            { api: requirePose, ...BASE_HAND_TRACKING_FIELDS.requirePose },
+            { api: preferredHand, ...BASE_HAND_TRACKING_FIELDS.preferredHand },
+            ],
+        });
+
+        const runtimeFolder = folder.addFolder({ title: "Vision source", expanded: false });
+        addConfigDescriptionList({ folder: runtimeFolder, items: BASE_HAND_TRACKING_VISION_INFO });
+        const applyTracker = async (event?: { last?: boolean }) => {
+            if (event?.last === false) return;
+            await controller.applyTrackerConfig();
+            refresh();
+        };
+        const maxHands = runtimeFolder.addInput(tracker, "maxHands", { label: "maxHands", min: 1, max: 2, step: 1 }).on("change", applyTracker);
+        const inferenceHz = runtimeFolder.addInput(tracker, "inferenceHz", { label: "inferenceHz", min: 5, max: 60, step: 1 }).on("change", applyTracker);
+        const detection = runtimeFolder.addInput(tracker, "minHandDetectionConfidence", { label: "minHandDetectionConfidence", min: 0, max: 1, step: 0.01 }).on("change", applyTracker);
+        const presence = runtimeFolder.addInput(tracker, "minHandPresenceConfidence", { label: "minHandPresenceConfidence", min: 0, max: 1, step: 0.01 }).on("change", applyTracker);
+        const tracking = runtimeFolder.addInput(tracker, "minTrackingConfidence", { label: "minTrackingConfidence", min: 0, max: 1, step: 0.01 }).on("change", applyTracker);
+        const mirror = runtimeFolder.addInput(tracker, "mirror", { label: "mirror" }).on("change", applyTracker);
+        const facing = runtimeFolder.addInput(tracker, "facingMode", {
+            label: "facingMode",
+            options: { "Фронтальная": "user", "Внешняя": "environment" },
+        }).on("change", applyTracker);
+        const cameraWidth = runtimeFolder.addInput(tracker, "cameraWidth", { label: "cameraWidth", min: 160, max: 1920, step: 1 }).on("change", applyTracker);
+        const cameraHeight = runtimeFolder.addInput(tracker, "cameraHeight", { label: "cameraHeight", min: 120, max: 1080, step: 1 }).on("change", applyTracker);
+        const cameraFrameRate = runtimeFolder.addInput(tracker, "cameraFrameRate", { label: "cameraFrameRate", min: 5, max: 60, step: 1 }).on("change", applyTracker);
+        addConfigFieldHelpOverlay({
+            folder: runtimeFolder,
+            title: "Распознавание рук",
+            fields: [
+                { api: maxHands, ...BASE_HAND_TRACKING_FIELDS.maxHands },
+                { api: inferenceHz, ...BASE_HAND_TRACKING_FIELDS.inferenceHz },
+                { api: detection, ...BASE_HAND_TRACKING_FIELDS.minHandDetectionConfidence },
+                { api: presence, ...BASE_HAND_TRACKING_FIELDS.minHandPresenceConfidence },
+                { api: tracking, ...BASE_HAND_TRACKING_FIELDS.minTrackingConfidence },
+                { api: mirror, ...BASE_HAND_TRACKING_FIELDS.mirror },
+                { api: facing, ...BASE_HAND_TRACKING_FIELDS.facingMode },
+                { api: cameraWidth, ...BASE_HAND_TRACKING_FIELDS.cameraWidth },
+                { api: cameraHeight, ...BASE_HAND_TRACKING_FIELDS.cameraHeight },
+                { api: cameraFrameRate, ...BASE_HAND_TRACKING_FIELDS.cameraFrameRate },
+            ],
+        });
+        addConfigResetButton({
+            folder: runtimeFolder,
+            target: tracker as unknown as Record<string, any>,
+            getDefaults: () => createHandTrackingConfig() as unknown as Record<string, any>,
+            tooltip: "Сбросить распознавание и webcam",
+            onReset: () => { void controller.applyTrackerConfig().finally(refresh); },
+        });
+
+        const overlayFolder = folder.addFolder({ title: "Overlay", expanded: false });
+        addConfigDescriptionList({ folder: overlayFolder, items: BASE_HAND_TRACKING_OVERLAY_INFO });
+        const applyOverlay = () => controller.applyOverlayConfig();
+        const showVideo = overlayFolder.addInput(overlay, "showVideo", { label: "showVideo" }).on("change", applyOverlay);
+        const showSkeleton = overlayFolder.addInput(overlay, "showSkeleton", { label: "showSkeleton" }).on("change", applyOverlay);
+        const showIds = overlayFolder.addInput(overlay, "showLandmarkIds", { label: "showLandmarkIds" }).on("change", applyOverlay);
+        const showVectors = overlayFolder.addInput(overlay, "showVectors", { label: "showVectors" }).on("change", applyOverlay);
+        const showDiagnostics = overlayFolder.addInput(overlay, "showDiagnostics", { label: "showDiagnostics" }).on("change", applyOverlay);
+        const viewMode = overlayFolder.addInput(overlay, "viewMode", {
+            label: "viewMode",
+            options: { "Весь рендер": "FULL", "Preview слева": "PREVIEW" },
+        }).on("change", applyOverlay);
+        const fit = overlayFolder.addInput(overlay, "fit", {
+            label: "fit",
+            options: { "Целиком": "CONTAIN", "С обрезкой": "COVER" },
+        }).on("change", applyOverlay);
+        const videoOpacity = overlayFolder.addInput(overlay, "videoOpacity", { label: "videoOpacity", min: 0, max: 1, step: 0.01 }).on("change", applyOverlay);
+        const previewWidth = overlayFolder.addInput(overlay, "previewWidth", { label: "previewWidth", min: 160, max: 960, step: 1 }).on("change", applyOverlay);
+        addConfigFieldHelpOverlay({
+            folder: overlayFolder,
+            title: "Отладочное отображение",
+            fields: [
+                { api: showVideo, ...BASE_HAND_TRACKING_FIELDS.showVideo },
+                { api: showSkeleton, ...BASE_HAND_TRACKING_FIELDS.showSkeleton },
+                { api: showIds, ...BASE_HAND_TRACKING_FIELDS.showLandmarkIds },
+                { api: showVectors, ...BASE_HAND_TRACKING_FIELDS.showVectors },
+                { api: showDiagnostics, ...BASE_HAND_TRACKING_FIELDS.showDiagnostics },
+                { api: viewMode, ...BASE_HAND_TRACKING_FIELDS.viewMode },
+                { api: fit, ...BASE_HAND_TRACKING_FIELDS.fit },
+                { api: videoOpacity, ...BASE_HAND_TRACKING_FIELDS.videoOpacity },
+                { api: previewWidth, ...BASE_HAND_TRACKING_FIELDS.previewWidth },
+            ],
+        });
+        addConfigResetButton({
+            folder: overlayFolder,
+            target: overlay as unknown as Record<string, any>,
+            getDefaults: () => normalizeHandTrackingOverlayConfig(
+                DEFAULT_HAND_TRACKING_OVERLAY_CONFIG,
+            ) as unknown as Record<string, any>,
+            tooltip: "Сбросить отладочное отображение",
+            onReset: () => controller.applyOverlayConfig(),
+        });
+
+        const poseFolder = folder.addFolder({ title: "Pose snapshot", expanded: false });
+        addConfigDescriptionList({ folder: poseFolder, items: BASE_HAND_TRACKING_POSE_INFO });
+        poseFolder.addButton({ title: "Сохранить жест" }).on("click", async () => {
+            await controller.capturePose();
+            refresh();
+        });
+        poseFolder.addButton({ title: "Удалить жест" }).on("click", () => {
+            controller.clearPose();
+            refresh();
+        });
+        poseFolder.addButton({ title: "Новый центр" }).on("click", () => controller.recenter());
+        const saveCapture = (event?: { last?: boolean }) => {
+            if (event?.last === false) return;
+            controller.applyCaptureConfig();
+        };
+        const applyGate = (event?: { last?: boolean }) => {
+            if (event?.last === false) return;
+            controller.applyJoystickConfig();
+        };
+        const captureFrames = poseFolder.addInput(capture, "minFrames", { label: "minFrames", min: 3, max: 60, step: 1 }).on("change", saveCapture);
+        const captureMin = poseFolder.addInput(capture, "minDurationMs", { label: "minDurationMs", min: 100, max: 3000, step: 10 }).on("change", saveCapture);
+        const captureMax = poseFolder.addInput(capture, "maxDurationMs", { label: "maxDurationMs", min: 200, max: 5000, step: 10 }).on("change", saveCapture);
+        const captureNoise = poseFolder.addInput(capture, "maxMeanDeviation", { label: "maxMeanDeviation", min: 0.001, max: 0.2, step: 0.001 }).on("change", saveCapture);
+        const enterScore = poseFolder.addInput(gate, "enterScore", { label: "enterScore", min: 0, max: 1, step: 0.01 }).on("change", applyGate);
+        const exitScore = poseFolder.addInput(gate, "exitScore", { label: "exitScore", min: 0, max: 1, step: 0.01 }).on("change", applyGate);
+        const dwell = poseFolder.addInput(gate, "dwellMs", { label: "dwellMs", min: 0, max: 2000, step: 10 }).on("change", applyGate);
+        const lossGrace = poseFolder.addInput(gate, "lossGraceMs", { label: "lossGraceMs", min: 0, max: 1000, step: 10 }).on("change", applyGate);
+        poseFolder.addMonitor(controller.status, "pose", { label: "Статус жеста", interval: 120 });
+        poseFolder.addMonitor(controller.status, "poseProgress", { label: "Запись", interval: 120 });
+        poseFolder.addMonitor(controller.status, "poseStability", { label: "Стабильность", interval: 120 });
+        poseFolder.addMonitor(controller.status, "poseScore", { label: "Совпадение", interval: 120 });
+        poseFolder.addMonitor(controller.status, "activationProgress", { label: "Активация", interval: 120 });
+        addConfigFieldHelpOverlay({
+            folder: poseFolder,
+            title: "Сохранённый жест",
+            fields: [
+                { api: captureFrames, ...BASE_HAND_TRACKING_FIELDS.minFrames },
+                { api: captureMin, ...BASE_HAND_TRACKING_FIELDS.minDurationMs },
+                { api: captureMax, ...BASE_HAND_TRACKING_FIELDS.maxDurationMs },
+                { api: captureNoise, ...BASE_HAND_TRACKING_FIELDS.maxMeanDeviation },
+                { api: enterScore, ...BASE_HAND_TRACKING_FIELDS.enterScore },
+                { api: exitScore, ...BASE_HAND_TRACKING_FIELDS.exitScore },
+                { api: dwell, ...BASE_HAND_TRACKING_FIELDS.dwellMs },
+                { api: lossGrace, ...BASE_HAND_TRACKING_FIELDS.lossGraceMs },
+            ],
+        });
+        const poseResetTarget = { capture, gate } as unknown as Record<string, any>;
+        addConfigResetButton({
+            folder: poseFolder,
+            target: poseResetTarget,
+            getDefaults: () => ({
+                capture: normalizeHandPoseCaptureConfig(DEFAULT_HAND_POSE_CAPTURE_CONFIG),
+                gate: normalizeHandPoseGateConfig(DEFAULT_HAND_POSE_GATE_CONFIG),
+            }),
+            tooltip: "Удалить жест и сбросить capture/gate",
+            onReset: () => {
+                controller.clearPose();
+                refresh();
+            },
+        });
+
+        const joystickFolder = folder.addFolder({ title: "Joystick mapping", expanded: false });
+        addConfigDescriptionList({ folder: joystickFolder, items: BASE_HAND_TRACKING_JOYSTICK_INFO });
+        const applyJoystick = (event?: { last?: boolean }) => {
+            if (event?.last === false) return;
+            controller.applyJoystickConfig();
+        };
+        const moveRangeX = joystickFolder.addInput(joystick, "moveRangeX", { label: "moveRangeX", min: 0.02, max: 0.5, step: 0.005 }).on("change", applyJoystick);
+        const moveRangeY = joystickFolder.addInput(joystick, "moveRangeY", { label: "moveRangeY", min: 0.02, max: 0.5, step: 0.005 }).on("change", applyJoystick);
+        const moveDeadzone = joystickFolder.addInput(joystick, "moveDeadzone", { label: "moveDeadzone", min: 0, max: 0.8, step: 0.01 }).on("change", applyJoystick);
+        const moveExponent = joystickFolder.addInput(joystick, "moveExponent", { label: "moveExponent", min: 0.2, max: 4, step: 0.05 }).on("change", applyJoystick);
+        const moveResponse = joystickFolder.addInput(joystick, "moveResponse", { label: "moveResponse", min: 0, max: 40, step: 0.5 }).on("change", applyJoystick);
+        const yawRange = joystickFolder.addInput(joystick, "lookYawRangeRadians", { label: "lookYawRangeRadians", min: 0.05, max: 1.5, step: 0.01 }).on("change", applyJoystick);
+        const pitchRange = joystickFolder.addInput(joystick, "lookPitchRangeRadians", { label: "lookPitchRangeRadians", min: 0.05, max: 1.5, step: 0.01 }).on("change", applyJoystick);
+        const lookDeadzone = joystickFolder.addInput(joystick, "lookDeadzone", { label: "lookDeadzone", min: 0, max: 0.8, step: 0.01 }).on("change", applyJoystick);
+        const lookExponent = joystickFolder.addInput(joystick, "lookExponent", { label: "lookExponent", min: 0.2, max: 4, step: 0.05 }).on("change", applyJoystick);
+        const lookResponse = joystickFolder.addInput(joystick, "lookResponse", { label: "lookResponse", min: 0, max: 40, step: 0.5 }).on("change", applyJoystick);
+        const maxYawRate = joystickFolder.addInput(joystick, "maxYawRate", { label: "maxYawRate", min: 0, max: 8, step: 0.05 }).on("change", applyJoystick);
+        const maxPitchRate = joystickFolder.addInput(joystick, "maxPitchRate", { label: "maxPitchRate", min: 0, max: 8, step: 0.05 }).on("change", applyJoystick);
+        const invertMoveX = joystickFolder.addInput(joystick, "invertMoveX", { label: "invertMoveX" }).on("change", applyJoystick);
+        const invertMoveZ = joystickFolder.addInput(joystick, "invertMoveZ", { label: "invertMoveZ" }).on("change", applyJoystick);
+        const invertLookYaw = joystickFolder.addInput(joystick, "invertLookYaw", { label: "invertLookYaw" }).on("change", applyJoystick);
+        const invertLookPitch = joystickFolder.addInput(joystick, "invertLookPitch", { label: "invertLookPitch" }).on("change", applyJoystick);
+        joystickFolder.addMonitor(controller.status, "joystick", { label: "Состояние", interval: 100 });
+        joystickFolder.addMonitor(controller.status, "moveX", { label: "Движение X", interval: 100 });
+        joystickFolder.addMonitor(controller.status, "moveZ", { label: "Движение Z", interval: 100 });
+        joystickFolder.addMonitor(controller.status, "lookYaw", { label: "Камера yaw", interval: 100 });
+        joystickFolder.addMonitor(controller.status, "lookPitch", { label: "Камера pitch", interval: 100 });
+        addConfigFieldHelpOverlay({
+            folder: joystickFolder,
+            title: "Настройка hand joystick",
+            fields: [
+                { api: moveRangeX, ...BASE_HAND_TRACKING_FIELDS.moveRangeX },
+                { api: moveRangeY, ...BASE_HAND_TRACKING_FIELDS.moveRangeY },
+                { api: moveDeadzone, ...BASE_HAND_TRACKING_FIELDS.moveDeadzone },
+                { api: moveExponent, ...BASE_HAND_TRACKING_FIELDS.moveExponent },
+                { api: moveResponse, ...BASE_HAND_TRACKING_FIELDS.moveResponse },
+                { api: yawRange, ...BASE_HAND_TRACKING_FIELDS.lookYawRangeRadians },
+                { api: pitchRange, ...BASE_HAND_TRACKING_FIELDS.lookPitchRangeRadians },
+                { api: lookDeadzone, ...BASE_HAND_TRACKING_FIELDS.lookDeadzone },
+                { api: lookExponent, ...BASE_HAND_TRACKING_FIELDS.lookExponent },
+                { api: lookResponse, ...BASE_HAND_TRACKING_FIELDS.lookResponse },
+                { api: maxYawRate, ...BASE_HAND_TRACKING_FIELDS.maxYawRate },
+                { api: maxPitchRate, ...BASE_HAND_TRACKING_FIELDS.maxPitchRate },
+                { api: invertMoveX, ...BASE_HAND_TRACKING_FIELDS.invertMoveX },
+                { api: invertMoveZ, ...BASE_HAND_TRACKING_FIELDS.invertMoveZ },
+                { api: invertLookYaw, ...BASE_HAND_TRACKING_FIELDS.invertLookYaw },
+                { api: invertLookPitch, ...BASE_HAND_TRACKING_FIELDS.invertLookPitch },
+            ],
+        });
+        addConfigResetButton({
+            folder: joystickFolder,
+            target: joystick as unknown as Record<string, any>,
+            getDefaults: () => {
+                const { gate: _gate, ...mapping } = normalizeHandJoystickConfig(
+                    DEFAULT_HAND_JOYSTICK_CONFIG,
+                );
+                return mapping as unknown as Record<string, any>;
+            },
+            tooltip: "Вернуть рекомендуемый joystick preset",
+            onReset: () => {
+                controller.applyJoystickConfig();
+                refresh();
+            },
+        });
+
+        const diagnosticsFolder = folder.addFolder({ title: "Runtime diagnostics", expanded: false });
+        addConfigDescriptionList({ folder: diagnosticsFolder, items: BASE_HAND_TRACKING_DIAGNOSTICS_INFO });
+        diagnosticsFolder.addMonitor(controller.status, "runtime", { label: "Статус", interval: 120 });
+        diagnosticsFolder.addMonitor(controller.status, "error", { label: "Ошибка", interval: 120 });
+        diagnosticsFolder.addMonitor(controller.status, "hands", { label: "Руки", interval: 120 });
+        diagnosticsFolder.addMonitor(controller.status, "inferenceHz", { label: "Inference Hz", interval: 120 });
+        diagnosticsFolder.addMonitor(controller.status, "inferenceMs", { label: "Inference ms", interval: 120 });
+
+        addConfigResetButton({
+            folder,
+            target: config as unknown as Record<string, any>,
+            getDefaults: () => createHandTrackingSystemConfig() as unknown as Record<string, any>,
+            tooltip: "Сбросить всё управление руками",
+            onReset: () => { void controller.synchronizeConfig().finally(refresh); },
+        });
     }
 
     initGUI() { }
@@ -1643,6 +1986,7 @@ export class BaseApp {
                 this.delta = this.timer.getDelta();
             }
             this._runtimeTools?.beginFrame(this.delta);
+            this._handTracking?.update(this.delta);
             this.draw(hasAnimationElapsed ? animationElapsed : this.timer.elapsedTime, skipAnimation)
             this._runtimeTools?.endFrame();
         }

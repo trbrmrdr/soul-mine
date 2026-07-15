@@ -49,7 +49,7 @@ export const WORLD_WIND_GUI = {
     particleSpatial: "Spatial Window",
     particleAppearanceBudget: "Appearance & Budget",
     debug: "Debug Views",
-    debugSampleDomain: "Sample Domain",
+    debugSampleDomain: "Debug Sampling",
     sceneVectors: "Scene Vectors",
     mapDensity: "Wind Density Map",
     mapVectors: "Wind Vectors Map",
@@ -97,6 +97,16 @@ export const WORLD_WIND_PARTICLE_PRESENTATION_OPTIONS = {
 export const WORLD_WIND_PARTICLE_ANCHOR_OPTIONS = {
     Hero: "hero",
     Camera: "camera",
+} as const;
+
+export const WORLD_WIND_PARTICLE_SIZE_SPACE_OPTIONS = {
+    "World (Perspective)": "world",
+    "Screen (Legacy)": "screen",
+} as const;
+
+export const WORLD_WIND_SCENE_DEPTH_MODE_OPTIONS = {
+    Scene: "scene",
+    "X-Ray": "xray",
 } as const;
 
 export const WORLD_WIND_DEBUG_SOURCE_OPTIONS = {
@@ -460,6 +470,7 @@ export const WORLD_WIND_PARTICLE_SPATIAL_INFO: readonly ConfigDescriptionItem[] 
     ),
     field("anchor", "Якорь окна", "Выбирает Hero или Camera как центр видимого particle volume."),
     field("window_chunks", "Окно чанков", "Нечётная ширина XZ-окна в логических WorldField cells."),
+    field("vertical_cells", "Ячейки по высоте", "Нечётное число стабильных Y-ячеек внутри диапазона min/max; оно не создаёт production-чанки."),
     field("min_height", "Нижняя высота", "Нижняя Y-граница particle volume относительно anchor."),
     field("max_height", "Верхняя высота", "Верхняя Y-граница particle volume относительно anchor."),
     field("edge_fade", "Затухание края", "Доля окна, используемая для плавного исчезновения перед wrap/recycle."),
@@ -473,8 +484,10 @@ export const WORLD_WIND_PARTICLE_APPEARANCE_BUDGET_INFO: readonly ConfigDescript
     field("quality", "Профиль качества", "Выбирает Low, Balanced, High или ручной Custom budget."),
     field("count", "Общий лимит", "Жёсткий максимум элементов фиксированного instanced pool в режиме Custom."),
     field("particles_per_chunk", "Частиц на чанк", "Желаемое число частиц на одну логическую XZ-ячейку до общего hard cap."),
-    field("size", "Ширина, px", "Толщина billboard-частицы поперёк потока в экранных пикселях."),
-    field("size_variation", "Разброс размера", "Детерминированно меняет размер отдельных частиц вокруг базового size."),
+    field("size_space", "Пространство размера", "World даёт перспективно правильный физический размер; Screen сохраняет старый постоянный размер в пикселях."),
+    field("size", "Ширина, px", "Толщина billboard в режиме Screen (Legacy)."),
+    field("world_size", "Размер в мире", "Физическая ширина billboard в world units; дальние точки естественно уменьшаются перспективой."),
+    field("size_variation", "Разброс размера", "Меняет размер только legacy Tracers; Density и Hybrid всегда используют одинаковые точки."),
     field("opacity", "Прозрачность", "Общая прозрачность particle layer."),
     field("density_response", "Концентрация density", "0 отключает отсев; 1 следует density01; значения выше 1 сильнее концентрируют частицы в плотных полосах ветра."),
     field("speed_response", "Видимость скорости", "Определяет, насколько strength01 управляет длиной и яркостью частиц."),
@@ -521,6 +534,7 @@ export const WORLD_WIND_SCENE_DEBUG_INFO: readonly ConfigDescriptionItem[] = [
     group("scene vectors", "Переиспользуемая 3D LineSegments-сетка имеет собственное XZ/Y окно и не зависит от Wind Particles или Debug Map."),
     field("scene_grid_xz", "Сетка сцены XZ", "Нечётное число sample-точек по X и Z на каждом вертикальном слое."),
     field("scene_grid_y", "Слои сцены Y", "Число вертикальных sample-слоёв; 1 рисует только выбранный slice."),
+    field("scene_depth_mode", "Режим глубины", "Scene учитывает глубину геометрии; X-Ray намеренно показывает вектора сквозь объекты."),
     field("scene_window_chunks", "Окно сцены", "Нечётная ширина scene debug volume в логических WorldField cells."),
     field("scene_min_height", "Нижняя высота сцены", "Нижняя Y-граница объёмного scene sampling относительно выбранного slice/anchor."),
     field("scene_max_height", "Верхняя высота сцены", "Верхняя Y-граница объёмного scene sampling относительно выбранного slice/anchor."),
@@ -528,7 +542,7 @@ export const WORLD_WIND_SCENE_DEBUG_INFO: readonly ConfigDescriptionItem[] = [
 ];
 
 export const WORLD_WIND_MAP_DENSITY_INFO: readonly ConfigDescriptionItem[] = [
-    group("density particles", "Canvas2D-слой рисует детерминированное облако точек по реальным sampleWorld density01. Он обновляется только с частотой Debug Map."),
+    group("density particles", "Canvas2D-слой рисует одинаковые детерминированные точки по реальному density01: плотность кодируется только их количеством. Он обновляется с частотой Debug Map."),
     field("density_points", "Точек на ячейку", "Budget density-точек внутри одной ячейки."),
     field("density_size", "Размер точек", "Размер видимой точки относительно ячейки."),
     field("density_opacity", "Прозрачность", "Максимальная прозрачность плотных областей."),
@@ -536,8 +550,10 @@ export const WORLD_WIND_MAP_DENSITY_INFO: readonly ConfigDescriptionItem[] = [
 ];
 
 export const WORLD_WIND_MAP_VECTORS_INFO: readonly ConfigDescriptionItem[] = [
-    group("map vectors", "Canvas2D-вектора показывают направление и силу выбранного wind channel отдельно от 3D Scene Vectors."),
+    group("map vectors", "Canvas2D-вектора показывают направление и силу выбранного wind channel. Движущийся marker использует уже интегрированную advection-фазу того же поля, а не вторую симуляцию."),
     field("map_vector_scale", "Масштаб", "Меняет только длину стрелок карты."),
+    field("map_flow_enabled", "Маркеры потока", "Показывает движущуюся точку вдоль каждого вектора без дополнительных wind samples."),
+    field("map_flow_speed", "Скорость маркера", "Масштабирует только скорость debug-маркера; физическую скорость ветра не меняет."),
 ];
 
 export const WORLD_WIND_RUNTIME_MONITORS: readonly MonitorListItem[] = [
@@ -616,7 +632,9 @@ export const WORLD_WIND_CONTROL_LIMITS = {
     visualization: {
         count: { min: 16, max: 16384, step: 1 },
         particles_per_chunk: { min: 1, max: 512, step: 1 },
+        vertical_cells: { min: 1, max: 15, step: 2 },
         size: { min: 0.05, max: 20, step: 0.01 },
+        world_size: { min: 0.001, max: 5, step: 0.001 },
         size_variation: { min: 0, max: 1, step: 0.01 },
         opacity: { min: 0, max: 1, step: 0.01 },
         streak_length: { min: 0, max: 20, step: 0.01 },
@@ -643,6 +661,7 @@ export const WORLD_WIND_CONTROL_LIMITS = {
         map_grid_xz: { min: 1, max: 31, step: 2 },
         vector_scale: { min: 0, max: 10, step: 0.01 },
         map_vector_scale: { min: 0, max: 10, step: 0.01 },
+        map_flow_speed: { min: 0, max: 4, step: 0.01 },
         density_points: { min: 1, max: 16, step: 1 },
         density_size: { min: 0.02, max: 0.8, step: 0.01 },
         density_opacity: { min: 0, max: 1, step: 0.01 },

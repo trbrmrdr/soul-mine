@@ -93,6 +93,7 @@ import {
 
 const CONFIG_KEY = "hero_spirit_config_v5";
 const SPIRIT_CURL_SOURCE = require("./shaders/spiritCurl.glsl");
+const SURFACE_STATE_SOURCE = require("./shaders/surfaceState.glsl");
 const POSITION_FRAGMENT_SOURCE = require("./shaders/position.frag");
 const VELOCITY_FRAGMENT_SOURCE = require("./shaders/velocity.frag");
 const PARTICLE_FRAGMENT_SOURCE = require("./shaders/particles.frag");
@@ -189,6 +190,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     private _activationVisibility = 1;
     private _landingPoolResetDone = false;
     private _simulationTime = 0;
+    private _surfaceWallTime = 0;
     private _followPointTime = 0;
     private _flipRatio = 0;
     private _resetRequested = false;
@@ -241,6 +243,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     private readonly _airVelocityLocal = new Vector3();
     private readonly _releasedAirVelocityLocal = new Vector3();
     private readonly _worldAdvectionDeltaLocal = new Vector3();
+    private readonly _worldCurlOffsetLocal = new Vector3();
     private readonly _environmentShiftWorld = new Vector3();
     private readonly _previousEnvironmentShiftWorld = new Vector3();
     private readonly _environmentFrameDeltaWorld = new Vector3();
@@ -614,11 +617,6 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             canonicalControlOptions(HERO_SPIRIT_GUI.motionSync.movementMix),
         ).on("change", () => onChange());
         this._motionWorldGuiBindings.push(
-            motionSync.addInput(
-                this.config.motion_sync,
-                "world_lock",
-                canonicalControlOptions(HERO_SPIRIT_GUI.motionSync.worldLock),
-            ).on("change", () => onChange()),
             motionSync.addInput(
                 this.config.motion_sync,
                 "release_inherit",
@@ -1375,6 +1373,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         material.uniforms.texturePosition.value = this._positionTarget.texture;
         material.uniforms.texturePrevPosition.value = this._previousPositionTarget.texture;
         material.uniforms.textureVelocity.value = this._velocityTarget?.texture ?? null;
+        material.uniforms.textureDefaultPosition.value = this._defaultPositionTexture;
         material.uniforms.prevModelViewMatrix.value.copy(this._previousModelViewMatrix);
         material.uniforms.sceneDepth.value = sceneDepth;
         material.uniforms.resolution.value.copy(this._motionResolution);
@@ -1384,7 +1383,8 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         if (material.uniforms.particleSize) material.uniforms.particleSize.value = this.config.rendering.particle_size;
         if (material.uniforms.activationVisibility) material.uniforms.activationVisibility.value = this._activationVisibility;
         if (material.uniforms.surfaceFlowEnabled) material.uniforms.surfaceFlowEnabled.value = this._isSurfaceDissolve() ? 1 : 0;
-        if (material.uniforms.surfacePhaseFraction) material.uniforms.surfacePhaseFraction.value = this._getSurfacePhaseFraction();
+        if (material.uniforms.wallTime) material.uniforms.wallTime.value = this._surfaceWallTime;
+        if (material.uniforms.surfaceDuration) material.uniforms.surfaceDuration.value = this.config.surface_flow.duration;
         if (material.uniforms.surfaceStartSize) material.uniforms.surfaceStartSize.value = this.config.surface_flow.start_size;
 
         const previousTarget = renderer.getRenderTarget();
@@ -1464,6 +1464,8 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         this._particlesAlive = false;
         this._hasPreviousModelView = false;
         this._simulationTime = 0;
+        this._surfaceWallTime = 0;
+        this._worldCurlOffsetLocal.set(0, 0, 0);
         this._hasSmoothedFlow = false;
         this._lastFlowMode = null;
     }
@@ -1890,6 +1892,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         this._previousEnvironmentShiftWorld.set(0, 0, 0);
         this._environmentFrameDeltaWorld.set(0, 0, 0);
         this._worldAdvectionDeltaLocal.set(0, 0, 0);
+        this._worldCurlOffsetLocal.set(0, 0, 0);
         this._releasedAirVelocityWorld.set(0, 0, 0);
         this._releasedAirVelocityLocal.set(0, 0, 0);
         this._motionFrameTeleported = false;
@@ -1996,6 +1999,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         if (this._lastMotionSyncMode !== null && this._lastMotionSyncMode !== this.config.motion_sync.mode) {
             this._trailHistory.length = 0;
             this._hasSmoothedFlow = false;
+            this._worldCurlOffsetLocal.set(0, 0, 0);
             this._resetRequested = true;
         }
         this._lastMotionSyncMode = this.config.motion_sync.mode;
@@ -2066,12 +2070,13 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         this._airVelocityLocal.copy(this._airVelocityWorld).multiplyScalar(inverseScale);
         this._releasedAirVelocityLocal.copy(this._releasedAirVelocityWorld).multiplyScalar(inverseScale);
         this._worldAdvectionDeltaLocal.copy(this._environmentFrameDeltaWorld)
-            .multiplyScalar(worldLocked ? this.config.motion_sync.world_lock * inverseScale : 0);
+            .multiplyScalar(worldLocked ? inverseScale : 0);
 
         if (worldLocked && !this._motionFrameTeleported && this._worldAdvectionDeltaLocal.lengthSq() > 0) {
-            this._environmentHistoryDeltaWorld.copy(this._environmentFrameDeltaWorld)
-                .multiplyScalar(this.config.motion_sync.world_lock);
+            this._environmentHistoryDeltaWorld.copy(this._environmentFrameDeltaWorld);
             this._trailHistory.forEach((sample) => sample.position.add(this._environmentHistoryDeltaWorld));
+        } else if (!worldLocked) {
+            this._worldCurlOffsetLocal.set(0, 0, 0);
         }
 
         const last = this._trailHistory[this._trailHistory.length - 1];
@@ -2176,6 +2181,10 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 emitterPosition: { value: this._emitterLocal.clone() },
                 radius: { value: this.config.simulator.radius },
                 delta: { value: 1 / 60 },
+                flowDelta: { value: 1 / 60 },
+                birthDelta: { value: 1 / 60 },
+                spawnDelta: { value: 1 / 60 },
+                wallTime: { value: 0 },
                 emit: { value: 1 },
                 emissionRate: { value: this.config.generator.emission_rate },
                 spawnDelayRange: { value: new Vector2() },
@@ -2186,7 +2195,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 surfaceFollow: { value: 1 },
                 surfaceReleaseCurve: { value: this._surfaceReleaseCurveTexture },
                 surfaceFlowEnabled: { value: 0 },
-                surfacePhaseFraction: { value: 0.1 },
+                surfaceDuration: { value: this.config.surface_flow.duration },
                 surfacePhaseFollow: { value: this.config.surface_flow.follow },
                 surfaceClearance: { value: this.config.surface_flow.clearance },
                 surfaceJitter: { value: this.config.surface_flow.jitter },
@@ -2196,7 +2205,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 worldLock: { value: 0 },
             },
             vertexShader: QUAD_VERTEX,
-            fragmentShader: POSITION_FRAGMENT_SOURCE,
+            fragmentShader: `${SURFACE_STATE_SOURCE}\n${POSITION_FRAGMENT_SOURCE}`,
             depthTest: false,
             depthWrite: false,
             blending: NoBlending,
@@ -2206,7 +2215,6 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 texturePosition: { value: null },
                 textureVelocity: { value: null },
                 textureDefaultPosition: { value: null },
-                textureSurfacePosition: { value: null },
                 textureSurfaceNormal: { value: null },
                 textureSurfaceTangent: { value: null },
                 surfaceSize: { value: this._surfaceSource.size.clone() },
@@ -2224,6 +2232,9 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 trailP3: { value: new Vector3() },
                 time: { value: 0 },
                 delta: { value: 1 / 60 },
+                birthDelta: { value: 1 / 60 },
+                spawnDelta: { value: 1 / 60 },
+                wallTime: { value: 0 },
                 emit: { value: 1 },
                 emissionRate: { value: this.config.generator.emission_rate },
                 surfaceMode: { value: 1 },
@@ -2240,18 +2251,21 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 attraction: { value: this.config.simulator.attraction },
                 surfaceReleaseCurve: { value: this._surfaceReleaseCurveTexture },
                 surfaceFlowEnabled: { value: 0 },
-                surfacePhaseFraction: { value: 0.1 },
+                surfaceDuration: { value: this.config.surface_flow.duration },
                 surfacePhaseFollow: { value: this.config.surface_flow.follow },
                 surfaceTangentWind: { value: this.config.surface_flow.tangent_wind },
                 surfaceLift: { value: this.config.surface_flow.lift },
                 surfaceCurlForce: { value: this.config.surface_flow.curl_force },
                 surfaceCoatFraction: { value: this.config.surface_flow.coat_fraction },
+                surfaceJitter: { value: this.config.surface_flow.jitter },
                 surfaceSlide: { value: this.config.surface_flow.slide },
                 surfaceLaneRetention: { value: this.config.surface_flow.lane_retention },
                 surfaceGuideDelay: { value: this.config.surface_flow.guide_delay },
+                surfaceGuideTravelTime: { value: this.config.surface_flow.trail_seconds },
+                worldCurlOffset: { value: new Vector3() },
             },
             vertexShader: QUAD_VERTEX,
-            fragmentShader: `${SPIRIT_CURL_SOURCE}\n${VELOCITY_FRAGMENT_SOURCE}`,
+            fragmentShader: `${SURFACE_STATE_SOURCE}\n${SPIRIT_CURL_SOURCE}\n${VELOCITY_FRAGMENT_SOURCE}`,
             depthTest: false,
             depthWrite: false,
             blending: NoBlending,
@@ -2288,12 +2302,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         const velocity = new Float32Array(count * 4);
         const surfaceInitial = this._surfaceSource.count > 0
             && (this._isSurfaceDissolve() || this.config.emitter.mode === "surface");
-        // Smooth/Speed уже распределяют доступную долю pool стабильным seed-rank
-        // через emit. Второй start_ramp здесь лишь дублировал Rise и скрыто
-        // растягивал старт при уменьшенной simulation speed.
-        const initialRamp = this.config.activation.mode === "flight"
-            ? this.config.generator.start_ramp
-            : 0;
+        const timedActivation = this.config.activation.mode !== "flight";
         for (let index = 0; index < count; index++) {
             const offset = index * 4;
             const r = (0.5 + Math.random() * 0.5) * 50;
@@ -2317,13 +2326,28 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 initial[offset + 1] = this._emitterLocal.y + y * 0.4 * this.config.simulator.radius;
                 initial[offset + 2] = this._emitterLocal.z + z * 0.4 * this.config.simulator.radius;
             }
-            // В совместимом Flight отрицательное life распределяет первое
-            // заполнение pool. Timed activation начинает с ближайшего GPU-шага.
+            const delayHashValue = Math.sin(seed * 47.73 + 3.19) * 43758.5453123;
+            const delayRank = delayHashValue - Math.floor(delayHashValue);
+            const delayWindowHashValue = Math.sin(seed * 91.17 + 11.73) * 43758.5453123;
+            const delayWindowRank = delayWindowHashValue - Math.floor(delayWindowHashValue);
+            const selectedDelay = this.config.generator.spawn_delay.min
+                + (this.config.generator.spawn_delay.max - this.config.generator.spawn_delay.min) * delayWindowRank;
+            const initialWait = timedActivation
+                // The first fill deliberately starts at zero even when the
+                // repeat-cycle minimum is positive. start_delay remains the
+                // only explicit pre-birth pause for Smooth/Speed activation.
+                ? selectedDelay * delayRank
+                : seed * this.config.generator.start_ramp * this.config.generator.emission_rate;
+            // Timed modes stagger the first fill from frame zero through the
+            // configured birth window. Repeat cycles still honor min..max.
+            // This removes the umbrella burst without adding a hidden delay.
             initial[offset + 3] = -Math.max(
                 0.0001,
-                seed * initialRamp * this.config.generator.emission_rate,
+                initialWait,
             );
-            velocity[offset + 3] = seed;
+            // In Surface mode velocity.w is the latest birth wall timestamp.
+            // -1 means this texel has not completed an actual birth yet.
+            velocity[offset + 3] = this._isSurfaceDissolve() ? -1 : seed;
         }
         this._defaultPositionTexture = this._createDataTexture(defaults, amount.width, amount.height);
         const initialTexture = this._createDataTexture(initial, amount.width, amount.height);
@@ -2335,6 +2359,8 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         initialTexture.dispose();
         velocityTexture.dispose();
         this._simulationTime = 0;
+        this._surfaceWallTime = 0;
+        this._worldCurlOffsetLocal.set(0, 0, 0);
         this._hasPreviousModelView = false;
     }
 
@@ -2359,8 +2385,18 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         if (!this._positionTarget || !this._previousPositionTarget
             || !this._velocityTarget || !this._previousVelocityTarget
             || !this._positionMaterial || !this._velocityMaterial || !this._simulationQuad) return;
-        const simulationDelta = Math.max(0.00001, delta * this.config.simulator.speed);
-        this._simulationTime += simulationDelta;
+        const wallDelta = Math.max(0, delta);
+        const simulationSpeed = Math.max(0, this.config.simulator.speed);
+        const activeWallDelta = simulationSpeed > 0.0001 ? wallDelta : 0;
+        const lifeDelta = wallDelta * simulationSpeed;
+        const worldLocked = this._isSurfaceDissolve()
+            && this.config.motion_sync.mode === "world_locked";
+        const flowDelta = worldLocked ? activeWallDelta : lifeDelta;
+        const birthDelta = this.config.activation.mode === "flight"
+            ? lifeDelta
+            : activeWallDelta;
+        this._surfaceWallTime += activeWallDelta;
+        this._simulationTime += flowDelta;
         const swap = this._positionTarget;
         this._positionTarget = this._previousPositionTarget;
         this._previousPositionTarget = swap;
@@ -2375,7 +2411,6 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             && (this._isSurfaceDissolve() || this.config.emitter.mode === "surface") ? 1 : 0;
         const lifetimeSeconds = (this.config.generator.lifetime.min + this.config.generator.lifetime.max) * 0.5;
         const attachFraction = Math.min(0.95, this.config.simulator.attach_time / lifetimeSeconds);
-        const surfacePhaseFraction = this._getSurfacePhaseFraction();
         const inverseScale = 1 / Math.max(0.00001, this._worldScale);
 
         this._simulationQuad.material = this._velocityMaterial;
@@ -2383,7 +2418,6 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         velocityUniforms.texturePosition.value = this._previousPositionTarget.texture;
         velocityUniforms.textureVelocity.value = this._previousVelocityTarget.texture;
         velocityUniforms.textureDefaultPosition.value = this._defaultPositionTexture;
-        velocityUniforms.textureSurfacePosition.value = surfacePosition;
         velocityUniforms.textureSurfaceNormal.value = surfaceNormal;
         velocityUniforms.textureSurfaceTangent.value = surfaceTangent;
         velocityUniforms.surfaceSize.value.copy(this._surfaceSource.size);
@@ -2401,7 +2435,10 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         velocityUniforms.trailP2.value.copy(this._trailP2);
         velocityUniforms.trailP3.value.copy(this._trailP3);
         velocityUniforms.time.value = this._simulationTime;
-        velocityUniforms.delta.value = simulationDelta;
+        velocityUniforms.delta.value = flowDelta;
+        velocityUniforms.birthDelta.value = birthDelta;
+        velocityUniforms.spawnDelta.value = activeWallDelta;
+        velocityUniforms.wallTime.value = this._surfaceWallTime;
         velocityUniforms.emit.value = Math.max(0, Math.min(1, emissionStrength));
         velocityUniforms.emissionRate.value = this.config.generator.emission_rate;
         velocityUniforms.surfaceMode.value = surfaceMode;
@@ -2426,20 +2463,18 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         velocityUniforms.attraction.value = this.config.simulator.attraction;
         velocityUniforms.surfaceReleaseCurve.value = this._surfaceReleaseCurveTexture;
         velocityUniforms.surfaceFlowEnabled.value = this._isSurfaceDissolve() ? 1 : 0;
-        velocityUniforms.surfacePhaseFraction.value = surfacePhaseFraction;
+        velocityUniforms.surfaceDuration.value = this.config.surface_flow.duration;
         velocityUniforms.surfacePhaseFollow.value = this.config.surface_flow.follow;
         velocityUniforms.surfaceTangentWind.value = this.config.surface_flow.tangent_wind;
         velocityUniforms.surfaceLift.value = this.config.surface_flow.lift * inverseScale;
         velocityUniforms.surfaceCurlForce.value = this.config.surface_flow.curl_force * inverseScale;
         velocityUniforms.surfaceCoatFraction.value = this.config.surface_flow.coat_fraction;
+        velocityUniforms.surfaceJitter.value = this.config.surface_flow.jitter;
         velocityUniforms.surfaceSlide.value = this.config.surface_flow.slide * inverseScale;
         velocityUniforms.surfaceLaneRetention.value = this.config.surface_flow.lane_retention;
-        velocityUniforms.surfaceGuideDelay.value = Math.min(
-            0.95,
-            this.config.surface_flow.guide_delay
-                * this.config.simulator.speed
-                / Math.max(0.0001, lifetimeSeconds),
-        );
+        velocityUniforms.surfaceGuideDelay.value = this.config.surface_flow.guide_delay;
+        velocityUniforms.surfaceGuideTravelTime.value = this.config.surface_flow.trail_seconds;
+        velocityUniforms.worldCurlOffset.value.copy(this._worldCurlOffsetLocal);
         this._renderSimulationScene(renderer, this._velocityTarget);
 
         this._simulationQuad.material = this._positionMaterial;
@@ -2454,7 +2489,11 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         uniforms.surfaceCount.value = this._surfaceSource.count;
         uniforms.emitterPosition.value.copy(this._emitterLocal);
         uniforms.radius.value = this.config.simulator.radius;
-        uniforms.delta.value = simulationDelta;
+        uniforms.delta.value = lifeDelta;
+        uniforms.flowDelta.value = flowDelta;
+        uniforms.birthDelta.value = birthDelta;
+        uniforms.spawnDelta.value = activeWallDelta;
+        uniforms.wallTime.value = this._surfaceWallTime;
         uniforms.emit.value = Math.max(0, Math.min(1, emissionStrength));
         uniforms.emissionRate.value = this.config.generator.emission_rate;
         uniforms.spawnDelayRange.value.set(
@@ -2474,7 +2513,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         uniforms.surfaceFollow.value = this.config.simulator.surface_follow;
         uniforms.surfaceReleaseCurve.value = this._surfaceReleaseCurveTexture;
         uniforms.surfaceFlowEnabled.value = this._isSurfaceDissolve() ? 1 : 0;
-        uniforms.surfacePhaseFraction.value = surfacePhaseFraction;
+        uniforms.surfaceDuration.value = this.config.surface_flow.duration;
         uniforms.surfacePhaseFollow.value = this.config.surface_flow.follow;
         uniforms.surfaceClearance.value = this.config.surface_flow.clearance * inverseScale;
         uniforms.surfaceJitter.value = this.config.surface_flow.jitter;
@@ -2484,6 +2523,11 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         uniforms.worldLock.value = this._isSurfaceDissolve()
             && this.config.motion_sync.mode === "world_locked" ? 1 : 0;
         this._renderSimulationScene(renderer, this._positionTarget);
+        if (worldLocked && !this._motionFrameTeleported) {
+            // Velocity samples the previous position FBO, so advance the Curl
+            // frame only after the matching exact delta reaches position.
+            this._worldCurlOffsetLocal.add(this._worldAdvectionDeltaLocal);
+        }
     }
 
     private _renderSimulationScene(renderer: WebGLRenderer, target: WebGLRenderTarget) {
@@ -2563,7 +2607,8 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 opacity: { value: this.config.rendering.opacity },
                 activationVisibility: { value: this._activationVisibility },
                 surfaceFlowEnabled: { value: this._isSurfaceDissolve() ? 1 : 0 },
-                surfacePhaseFraction: { value: this._getSurfacePhaseFraction() },
+                wallTime: { value: this._surfaceWallTime },
+                surfaceDuration: { value: this.config.surface_flow.duration },
                 surfaceStartSize: { value: this.config.surface_flow.start_size },
                 sourceColorMix: { value: this.config.surface_flow.source_color_mix },
                 surfaceShellPass: { value: surfaceShell ? 1 : 0 },
@@ -2576,7 +2621,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 cloudHashCoverage: { value: this.config.cloud_interaction.hash_coverage },
                 cloudHashAlphaCutoff: { value: this.config.cloud_interaction.hash_alpha_cutoff },
             },
-            vertexShader,
+            vertexShader: `${SURFACE_STATE_SOURCE}\n${vertexShader}`,
             fragmentShader: PARTICLE_FRAGMENT_SOURCE,
             lights: true,
             depthTest: true,
@@ -2594,15 +2639,17 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             uniforms: {
                 texturePosition: { value: this._positionTarget?.texture ?? null },
                 textureVelocity: { value: this._velocityTarget?.texture ?? null },
+                textureDefaultPosition: { value: this._defaultPositionTexture },
                 worldScale: { value: this._worldScale },
                 flipRatio: { value: 0 },
                 particleSize: { value: this.config.rendering.particle_size },
                 activationVisibility: { value: this._activationVisibility },
                 surfaceFlowEnabled: { value: this._isSurfaceDissolve() ? 1 : 0 },
-                surfacePhaseFraction: { value: this._getSurfacePhaseFraction() },
+                wallTime: { value: this._surfaceWallTime },
+                surfaceDuration: { value: this.config.surface_flow.duration },
                 surfaceStartSize: { value: this.config.surface_flow.start_size },
             },
-            vertexShader,
+            vertexShader: `${SURFACE_STATE_SOURCE}\n${vertexShader}`,
             fragmentShader: DEPTH_FRAGMENT_SOURCE,
             depthTest: true,
             depthWrite: true,
@@ -2616,13 +2663,15 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             texturePosition: { value: this._positionTarget?.texture ?? null },
             texturePrevPosition: { value: this._previousPositionTarget?.texture ?? null },
             textureVelocity: { value: this._velocityTarget?.texture ?? null },
+            textureDefaultPosition: { value: this._defaultPositionTexture },
             prevModelViewMatrix: { value: new Matrix4() },
             worldScale: { value: this._worldScale },
             flipRatio: { value: 0 },
             particleSize: { value: this.config.rendering.particle_size },
             activationVisibility: { value: this._activationVisibility },
             surfaceFlowEnabled: { value: this._isSurfaceDissolve() ? 1 : 0 },
-            surfacePhaseFraction: { value: this._getSurfacePhaseFraction() },
+            wallTime: { value: this._surfaceWallTime },
+            surfaceDuration: { value: this.config.surface_flow.duration },
             surfaceStartSize: { value: this.config.surface_flow.start_size },
             sceneDepth: { value: null },
             resolution: { value: new Vector2(1, 1) },
@@ -2631,7 +2680,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         this._motionPointMaterial = new ShaderMaterial({
             defines: { POINT_PARTICLE: 1 },
             uniforms: makeUniforms(),
-            vertexShader: MOTION_POINTS_VERTEX_SOURCE,
+            vertexShader: `${SURFACE_STATE_SOURCE}\n${MOTION_POINTS_VERTEX_SOURCE}`,
             fragmentShader: MOTION_FRAGMENT_SOURCE,
             depthTest: true,
             depthWrite: true,
@@ -2640,7 +2689,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         });
         this._motionTriangleMaterial = new ShaderMaterial({
             uniforms: makeUniforms(),
-            vertexShader: MOTION_TRIANGLES_VERTEX_SOURCE,
+            vertexShader: `${SURFACE_STATE_SOURCE}\n${MOTION_TRIANGLES_VERTEX_SOURCE}`,
             fragmentShader: MOTION_FRAGMENT_SOURCE,
             depthTest: true,
             depthWrite: true,
@@ -2734,7 +2783,8 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             material.uniforms.opacity.value = this.config.rendering.opacity;
             material.uniforms.activationVisibility.value = this._activationVisibility;
             material.uniforms.surfaceFlowEnabled.value = this._isSurfaceDissolve() ? 1 : 0;
-            material.uniforms.surfacePhaseFraction.value = this._getSurfacePhaseFraction();
+            material.uniforms.wallTime.value = this._surfaceWallTime;
+            material.uniforms.surfaceDuration.value = this.config.surface_flow.duration;
             material.uniforms.surfaceStartSize.value = this.config.surface_flow.start_size;
             material.uniforms.sourceColorMix.value = this.config.surface_flow.source_color_mix;
             material.uniforms.surfaceShellOpacity.value = this.config.surface_flow.shell_opacity;
@@ -2746,11 +2796,13 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             if (!material) return;
             material.uniforms.texturePosition.value = this._positionTarget!.texture;
             material.uniforms.textureVelocity.value = this._velocityTarget?.texture ?? null;
+            material.uniforms.textureDefaultPosition.value = this._defaultPositionTexture;
             material.uniforms.worldScale.value = this._worldScale;
             material.uniforms.particleSize.value = this.config.rendering.particle_size;
             material.uniforms.activationVisibility.value = this._activationVisibility;
             material.uniforms.surfaceFlowEnabled.value = this._isSurfaceDissolve() ? 1 : 0;
-            material.uniforms.surfacePhaseFraction.value = this._getSurfacePhaseFraction();
+            material.uniforms.wallTime.value = this._surfaceWallTime;
+            material.uniforms.surfaceDuration.value = this.config.surface_flow.duration;
             material.uniforms.surfaceStartSize.value = this.config.surface_flow.start_size;
             if (material.uniforms.flipRatio) material.uniforms.flipRatio.value = this._flipRatio;
         });
@@ -2831,17 +2883,6 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             this._surfaceReleaseCurveData[offset + 3] = 255;
         }
         this._surfaceReleaseCurveTexture.needsUpdate = true;
-    }
-
-    private _getSurfacePhaseFraction() {
-        const averageLifetime = Math.max(
-            0.0001,
-            (this.config.generator.lifetime.min + this.config.generator.lifetime.max) * 0.5,
-        );
-        return Math.min(
-            0.95,
-            Math.max(0.0001, this.config.surface_flow.duration * this.config.simulator.speed / averageLifetime),
-        );
     }
 
     private _syncSurfaceFlowDebug() {

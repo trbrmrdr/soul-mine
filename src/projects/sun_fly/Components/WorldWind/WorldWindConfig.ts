@@ -1,4 +1,4 @@
-export const WORLD_WIND_SCHEMA_VERSION = 5 as const;
+export const WORLD_WIND_SCHEMA_VERSION = 6 as const;
 
 export const WORLD_WIND_CONSUMER_IDS = [
     "cloud",
@@ -17,8 +17,10 @@ export type WorldWindVisualizationQuality = "low" | "balanced" | "high" | "custo
 export type WorldWindParticleShape = "points" | "triangles" | "streaks";
 export type WorldWindParticlePresentation = "tracers" | "density" | "hybrid";
 export type WorldWindParticleAnchor = "hero" | "camera";
+export type WorldWindParticleSizeSpace = "screen" | "world";
 export type WorldWindDebugSource = "base" | "volume" | "resolved" | "difference";
 export type WorldWindDebugSlice = "ground" | "hero" | "cloud" | "custom";
+export type WorldWindSceneDepthMode = "scene" | "xray";
 
 export type WorldWindConsumerConfig = {
     mode: WorldWindConsumerMode;
@@ -112,7 +114,12 @@ export type WorldWindConfig = {
         count: number;
         /** Desired population for one logical WorldField XZ cell before total-cap clamping. */
         particles_per_chunk: number;
+        /** Нечётное число стабильных ячеек визуализации по Y. */
+        vertical_cells: number;
+        /** Legacy screen-size или перспективно корректный world-space размер. */
+        size_space: WorldWindParticleSizeSpace;
         size: number;
+        world_size: number;
         size_variation: number;
         opacity: number;
         streak_length: number;
@@ -155,6 +162,7 @@ export type WorldWindConfig = {
         /** Scene-only sampling grid; independent from particle population and Debug Map. */
         scene_grid_xz: number;
         scene_grid_y: number;
+        scene_depth_mode: WorldWindSceneDepthMode;
         scene_window_chunks: number;
         scene_min_height: number;
         scene_max_height: number;
@@ -164,6 +172,8 @@ export type WorldWindConfig = {
         vector_scale: number;
         /** Масштаб только 2D-векторов Debug Map. */
         map_vector_scale: number;
+        map_flow_enabled: boolean;
+        map_flow_speed: number;
         density_points: number;
         density_size: number;
         density_opacity: number;
@@ -208,6 +218,16 @@ const normalizeOddInt = (value: unknown, fallback: number, min: number, max: num
 const bool = (value: unknown, fallback: boolean) => {
     return value == null ? fallback : value === true;
 };
+
+const particleSizeSpace = (
+    value: unknown,
+    fallback: WorldWindParticleSizeSpace,
+): WorldWindParticleSizeSpace => value === "screen" || value === "world" ? value : fallback;
+
+const sceneDepthMode = (
+    value: unknown,
+    fallback: WorldWindSceneDepthMode,
+): WorldWindSceneDepthMode => value === "scene" || value === "xray" ? value : fallback;
 
 const color = (value: unknown, fallback: string) => {
     return typeof value === "string" && value.trim().length > 0 ? value : fallback;
@@ -396,8 +416,11 @@ function createRawDefaults(): WorldWindConfig {
             quality: "balanced",
             count: 4096,
             particles_per_chunk: 48,
+            vertical_cells: 5,
+            size_space: "world",
             size: 2.2,
-            size_variation: 0.42,
+            world_size: 0.055,
+            size_variation: 0,
             opacity: 0.55,
             streak_length: 0.18,
             lifetime_min: 1.6,
@@ -431,12 +454,15 @@ function createRawDefaults(): WorldWindConfig {
             slice_height: 0,
             scene_grid_xz: 9,
             scene_grid_y: 3,
+            scene_depth_mode: "scene",
             scene_window_chunks: 5,
             scene_min_height: -0.2,
             scene_max_height: 3,
             map_grid_xz: 9,
             vector_scale: 0.65,
             map_vector_scale: 0.65,
+            map_flow_enabled: true,
+            map_flow_speed: 1,
             density_points: 6,
             density_size: 0.16,
             density_opacity: 0.72,
@@ -544,6 +570,8 @@ export function normalizeWorldWindConfig(
     const visualization = asRecord(source.visualization);
     const debug = asRecord(source.debug);
     const sourceSchema = clampInt(source.schema_version, 0, 0, WORLD_WIND_SCHEMA_VERSION);
+    const hasStoredVisualization = Object.keys(visualization).length > 0;
+    const hasStoredDebug = Object.keys(debug).length > 0;
     const storedVisualizationMode = visualizationMode(
         visualization.mode,
         defaults.visualization.mode,
@@ -578,7 +606,7 @@ export function normalizeWorldWindConfig(
         300,
     );
     const maxHeight = Math.max(
-        minHeight,
+        minHeight + 0.001,
         clamp(visualization.max_height, defaults.visualization.max_height, -300, 300),
     );
     const lifetimeMin = clamp(
@@ -598,7 +626,7 @@ export function normalizeWorldWindConfig(
         300,
     );
     const sceneMaxHeight = Math.max(
-        sceneMinHeight,
+        sceneMinHeight + 0.001,
         clamp(
             debug.scene_max_height ?? visualization.max_height,
             defaults.debug.scene_max_height,
@@ -739,7 +767,25 @@ export function normalizeWorldWindConfig(
                 1,
                 512,
             ),
+            vertical_cells: normalizeOddInt(
+                visualization.vertical_cells,
+                defaults.visualization.vertical_cells,
+                1,
+                15,
+            ),
+            size_space: particleSizeSpace(
+                visualization.size_space,
+                sourceSchema < 6 && hasStoredVisualization
+                    ? "screen"
+                    : defaults.visualization.size_space,
+            ),
             size: clamp(visualization.size, defaults.visualization.size, 0.05, 20),
+            world_size: clamp(
+                visualization.world_size,
+                defaults.visualization.world_size,
+                0.001,
+                5,
+            ),
             size_variation: clamp(
                 visualization.size_variation,
                 defaults.visualization.size_variation,
@@ -837,6 +883,12 @@ export function normalizeWorldWindConfig(
                 1,
                 7,
             ),
+            scene_depth_mode: sceneDepthMode(
+                debug.scene_depth_mode,
+                sourceSchema < 6 && hasStoredDebug
+                    ? "xray"
+                    : defaults.debug.scene_depth_mode,
+            ),
             scene_window_chunks: normalizeOddInt(
                 debug.scene_window_chunks ?? visualization.window_chunks,
                 defaults.debug.scene_window_chunks,
@@ -857,6 +909,13 @@ export function normalizeWorldWindConfig(
                 defaults.debug.map_vector_scale,
                 0,
                 10,
+            ),
+            map_flow_enabled: bool(debug.map_flow_enabled, defaults.debug.map_flow_enabled),
+            map_flow_speed: clamp(
+                debug.map_flow_speed,
+                defaults.debug.map_flow_speed,
+                0,
+                4,
             ),
             density_points: clampInt(debug.density_points, defaults.debug.density_points, 1, 16),
             density_size: clamp(debug.density_size, defaults.debug.density_size, 0.02, 0.8),

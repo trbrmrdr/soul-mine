@@ -13,6 +13,9 @@ config, интегрированную фазу, аналитическое по
 - `WorldWindSystem` вычисляет поле в logical world-space. В `WORLD_SCROLL` все
   потребители передают позиции через общий контракт `WorldField`, а не ведут свою
   прокрутку, фазу или карту мира.
+- `WorldWindVolumeLayout` один раз вычисляет snapped XYZ-окно визуализации и отдаёт
+  одинаковые center/anchor/cell-size частицам, scene debug и volume trace. Это layout,
+  а не storage или отдельная физика ветра.
 - `Base Air` задаёт направление **куда** движется воздух и скорость в world units per
   second. Gust, Volume Noise и Density используют общую интегрированную advection-фазу,
   поэтому изменение скорости или направления не телепортирует рисунок поля.
@@ -101,8 +104,9 @@ Renderer держит один фиксированный instanced pool для 
 presentation-режимов:
 
 - `Tracers` — прежние moving Points/Triangles/Streaks с lifetime;
-- `Density` — стабильная пятислойная XYZ-решётка мягких точек, где `density01` меняет
-  видимое количество через плавный deterministic occupancy;
+- `Density` — стабильная XYZ-решётка одинаковых мягких точек с настраиваемым нечётным
+  числом `vertical_cells`; `density01` меняет только видимое количество через плавный
+  deterministic occupancy, а не размер или opacity точки;
 - `Hybrid` — тот же статичный объём плюс редкие direction streaks в сильных плотных
   областях. Это orientation marker, а не исторический trail или pressure simulation.
 
@@ -125,15 +129,23 @@ instance index, logical WorldField cell, Y-layer, lifetime/cycle либо occupa
 - `High` — cap `8192` и настроенное число octaves;
 - `Custom` — ручной `count` от `16` до `16384`.
 
-`count`, presentation, форма, quality, `window_chunks` и `particles_per_chunk` являются
+`count`, presentation, форма, quality, `window_chunks`, `vertical_cells` и
+`particles_per_chunk` являются
 topology/layout параметрами: перестройка geometry/pool выполняется только на commit.
 Size, opacity, lifetime, motion, indicator share/threshold, colors и field response
 обновляют uniforms без пересоздания geometry.
 
+`size_space = world` использует перспективно корректный размер `world_size`: дальние
+точки естественно уменьшаются. `screen` и старый `size` сохраняют прежний пиксельный
+Tracers-вид. Schema v6 мигрирует saves без `size_space` в `screen`, поэтому старые
+значения в пикселях не превращаются в огромные world-space billboards.
+
 Окно ограничено нечётным `window_chunks` вокруг `Hero` или `Camera` и делится на
-логические клетки базового `WorldField`. При переходе границы клетки совпадающая часть
-окна сохраняет те же cell/slot seeds, а новая внешняя строка мягко входит через
-`edge_fade`. Это chunk-aware визуализация одного глобального аналитического поля, а не
+логические клетки базового `WorldField`. Y-диапазон также делится на world-stable
+ячейки, но не становится production chunk-storage. При переходе границы совпадающая
+часть окна сохраняет те же cell/slot seeds, уходящая строка заранее затухает, а новая
+мягко входит из нулевого alpha/scale через `edge_fade`. Это chunk-aware визуализация
+одного глобального аналитического поля, а не
 отдельные production wind chunks или CPU-эмиттеры. Окно использует базовый `chunkSize`,
 но не обрезается текущим data-window `WorldField.ch_size`: за пределами height texture
 частицы продолжают читать procedural wind, а surface response просто отсутствует.
@@ -145,9 +157,9 @@ world-space Y-cells, а движущаяся density проявляет/гаси
 максимальная доля кандидатов; фактическое число решает GPU hash без readback.
 
 `Chunks / Wind` и Quick `CHK / Wind` являются проекциями того же config через общий
-`ChunkLayerControl`. Их `D` рисует
-полное planned `Active Window` одним `LineSegments` draw call и не увеличивает particle
-pool. Локальная Chunks-проекция также показывает presentation и Hybrid indicator limits,
+`ChunkLayerControl`. Их `D` рисует полную planned XYZ-решётку `Active Window × Y Cells`
+одним `LineSegments` draw call и не увеличивает particle pool. Локальная Chunks-проекция
+также показывает presentation и Hybrid indicator limits,
 а Quick WND использует точные canonical target links. Grid topology кешируется; World
 Scroll и anchor двигают transform без кадровой пересборки vertex buffers.
 
@@ -162,9 +174,11 @@ World Wind не нужен.
   consumers. Он работает только от собственного `Scene Vectors D`; старый
   `visualization.mode = vectors/both` мигрируется в этот флаг и больше не является
   пользовательским selector-ом.
-- Scene Vectors имеют собственные `scene_grid_xz`, `scene_grid_y`,
+- Scene Vectors имеют собственные `scene_grid_xz`, `scene_grid_y`, `scene_depth_mode`,
   `scene_window_chunks` и диапазон высоты. 2D-карты используют отдельный
-  `map_grid_xz`; увеличение вертикальных слоёв сцены не увеличивает цену карты.
+  `map_grid_xz`; увеличение вертикальных слоёв сцены не увеличивает цену карты. Hero,
+  Cloud и Custom samples используют центры общей snapped XYZ-решётки; Ground сохраняет
+  terrain-relative Y, но берёт те же центры вертикальных cells.
 - Источники `base`, `volume`, `resolved`, `difference` используют общие цвета из
   `WorldWindGuiMeta`; renderer и легенда не дублируют HEX-значения.
 - Срезы `Ground`, `Hero`, `Cloud`, `Custom` показывают реальные высоты sampling-а;
@@ -189,10 +203,15 @@ World Wind не нужен.
 - Легенда Scene Vectors показывает только цвета фактически выбранного source. Цвет
   Wind Vectors Map тоже вычисляется из текущего source, а Wind Density всегда использует
   собственный density-token.
-- Density map рисует детерминированные точки. Число попыток, размер, opacity и jitter
-  настраиваются отдельно; принятие точки читает фактический `density01` выбранного
-  среза. Vector map делает одну выборку на ячейку и использует отдельный
-  `map_vector_scale`.
+- Density map рисует детерминированные точки одинакового размера/opacity. Число попыток,
+  размер, opacity и jitter настраиваются отдельно; только принятие точки читает
+  фактический `density01` выбранного среза. Vector map делает одну выборку на ячейку,
+  использует отдельный `map_vector_scale`, а optional flow-marker движется по
+  интегрированному debug-clock без новой симуляции. Grid и hash привязаны к глобальным
+  logical cell id, поэтому смена центрального чанка не пересеивает все точки и фазы.
+- Overlay не рисует один и тот же resolved World-канал повторно. Provider публикует
+  conservative composite-key; Dock скрывает только эквивалентную копию слоя в Overlay,
+  но оставляет самостоятельные карты доступными в Tabs/Stack.
 - Когда World Wind выключен, включённый map-канал остаётся виден в Stack/Tabs как
   недоступный с причиной. Sampler при этом не вызывается.
 
@@ -242,7 +261,7 @@ World Wind не нужен.
 - `consumer.mode = Off` выключает только конкретную ветку и не меняет другие consumers.
 - `visualization.enabled = false` убирает оба particle draw call и не обновляет их
   layout/uniforms. `visualization.mode` остаётся только ключом миграции старых save;
-  в schema v5 нормализуется в `particles`. Новое `visualization.presentation` мигрирует
+  в schema v6 нормализуется в `particles`. Новое `visualization.presentation` мигрирует
   старые saves в `tracers`, поэтому прежний вид не переключается сам.
 - `debug.enabled = false` исключает сценовый CPU grid; выключенные
   все выключенные `map_*_enabled` независимо исключают sampling своих карт.

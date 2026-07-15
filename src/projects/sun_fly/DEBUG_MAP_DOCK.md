@@ -69,6 +69,10 @@ owner-флаг означает выключенную карту, а не ош�
   единственной непрозрачной базой; его opacity-slider скрыт, пока shader владельца не
   поддерживает корректное alpha-composite. Прозрачность CPU-карты сохраняется по её id
   в конфиге проекта и восстанавливается после повторного включения и reload.
+- Если provider подтверждает одинаковый composite-key двух CPU-каналов, Overlay рисует
+  только один представитель и помечает второй как связанный. Tabs/Stack сохраняют обе
+  самостоятельные карты для сравнения; availability этим не подменяется. Если active
+  указывал на связанную копию, remap на представителя сохраняется сразу.
 - `legend` больше не рисуется поверх карты. Названия карт и owner Info являются
   контрактом объяснения каналов.
 
@@ -100,6 +104,9 @@ owner-флаг означает выключенную карту, а не ош�
   точки, вероятность которых равна реальному `density01` выбранного slice;
 - `Wind Vectors` вызывает provider с `channel = vectors` и рисует выбранный
   Base/Volume/Resolved/Difference вектор;
+- движущийся flow-marker внутри `Wind Vectors` использует persistent integrated
+  debug-clock; изменение текущей скорости, направления, Blend или marker-speed влияет
+  только на следующий шаг и не пересчитывает накопленную фазу;
 - оба канала включаются независимо и не зависят от сценовых `Scene Vectors`;
 - `Surface / Grass / Cloud Resolved Wind` вызывают тот же consumer resolver с реальным
   local-входом владельца и выбранным `Off / Local / World / Blend`; Surface/Grass
@@ -107,7 +114,10 @@ owner-флаг означает выключенную карту, а не ош�
 - `Trees Resolved Wind` присутствует в реестре, но возвращает unavailable reason, пока
   Tree renderer фактически не подключит consumer `trees`; рисовать фиктивный ветер
   деревьев запрещено;
-- points/size/opacity/jitter и map vector scale принадлежат `WorldWind.debug`;
+- points/size/opacity/jitter, map vector scale и flow-marker speed принадлежат
+  `WorldWind.debug`; density кодируется количеством одинаковых точек;
+- sample grid и hashes используют глобальные logical cell id, поэтому при сдвиге
+  viewport сохраняются identity точек и индивидуальные offsets маркеров;
 - выключенный World Wind возвращает availability reason, поэтому включённая карта видна
   как недоступная и не запускает sampling.
 

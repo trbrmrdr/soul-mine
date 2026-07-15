@@ -4,6 +4,10 @@
 приложению через composition и не наследует физику, героя или камеру конкретной
 игры.
 
+Webcam tracking кистей, pose snapshot и виртуальный joystick описаны отдельно в
+`HAND_TRACKING_RULES.ru.md`; этот профиль обязателен при изменении файлов
+`src/base/input/hand/*` или панели `Base / Camera / Hand Tracking`.
+
 ## Владельцы
 
 - `AppInputRouter` объединяет зарегистрированные source-adapter в один

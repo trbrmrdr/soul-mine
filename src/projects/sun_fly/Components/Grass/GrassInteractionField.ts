@@ -51,6 +51,12 @@ type TrailDebugState = {
     height_overlap: number;
     stamp_force: number;
     static_hold: number;
+    pulse_enabled: number;
+    pulse_peak: number;
+    pulse_age: number;
+    pulse_fill: number;
+    pulse_output: number;
+    pulse_pixels: number;
     contact_field_x: number;
     contact_field_z: number;
     mesh_field_x: number;
@@ -317,6 +323,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     private _lastContactDir = new Vector2(0, 1);
     private readonly _trailChunks = new Map<string, TrailChunkState>();
     private _showHeightMeter = false;
+    private _collectPulseMetrics = false;
     readonly debugState: TrailDebugState = {
         speed: 0,
         speed_blend: 0,
@@ -334,6 +341,12 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         height_overlap: 0,
         stamp_force: 0,
         static_hold: 0,
+        pulse_enabled: 0,
+        pulse_peak: 0,
+        pulse_age: 0,
+        pulse_fill: 0,
+        pulse_output: 0,
+        pulse_pixels: 0,
         contact_field_x: 0,
         contact_field_z: 0,
         mesh_field_x: 0,
@@ -404,6 +417,16 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._showHeightMeter = state.showHeightMeter === true;
     }
 
+    setPulseMetricsEnabled(enabled: boolean) {
+        this._collectPulseMetrics = enabled === true;
+        if (this._collectPulseMetrics) return;
+        this.debugState.pulse_peak = 0;
+        this.debugState.pulse_age = 0;
+        this.debugState.pulse_fill = 0;
+        this.debugState.pulse_output = 0;
+        this.debugState.pulse_pixels = 0;
+    }
+
     reset() {
         this._prevHeroField = null;
         this._windowCenterField = null;
@@ -419,6 +442,12 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._windowSize = 1;
         this._windowChunks = 1;
         this._chunkResolution = 0;
+        this.debugState.pulse_enabled = 0;
+        this.debugState.pulse_peak = 0;
+        this.debugState.pulse_age = 0;
+        this.debugState.pulse_fill = 0;
+        this.debugState.pulse_output = 0;
+        this.debugState.pulse_pixels = 0;
     }
 
     dispose() {
@@ -576,8 +605,11 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
             this._prevHeroField = null;
         }
 
-        this._composeAtlas(elapsed, interactionConfig.close);
-        this._pruneExpiredChunks(elapsed, interactionConfig.close);
+        this._composeAtlas(elapsed, interactionConfig);
+        const pulseLifetime = interactionConfig.pulse.enabled
+            ? Math.max(0.0, interactionConfig.pulse.travel_time) + Math.max(0.0, interactionConfig.pulse.fade_time)
+            : 0.0;
+        this._pruneExpiredChunks(elapsed, interactionConfig.close, pulseLifetime);
         this._syncPreview(worldField, interactionState, interactionConfig, this._windowSize);
     }
 
@@ -1038,7 +1070,25 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         data[index + 3] = elapsed;
     }
 
-    private _composeAtlas(elapsed: number, closeTime: number) {
+    private _composeAtlas(elapsed: number, interactionConfig: GrassTrailConfig) {
+        const pulseEnabled = interactionConfig.pulse.enabled === true;
+        const pulseThreshold = clamp01(interactionConfig.pulse.threshold);
+        const pulseTravelTime = Math.max(0.01, interactionConfig.pulse.travel_time);
+        const pulseFadeTime = Math.max(0.0, interactionConfig.pulse.fade_time);
+        const pulseLifetime = pulseEnabled ? pulseTravelTime + pulseFadeTime : 0.0;
+        const closeTime = interactionConfig.close;
+        const cleanupAge = Math.max(
+            effectiveCloseDuration(closeTime) + closeTailFromTime(closeTime),
+            pulseLifetime,
+        );
+
+        this.debugState.pulse_enabled = pulseEnabled ? 1 : 0;
+        this.debugState.pulse_peak = 0;
+        this.debugState.pulse_age = 0;
+        this.debugState.pulse_fill = 0;
+        this.debugState.pulse_output = 0;
+        this.debugState.pulse_pixels = 0;
+
         if (
             !this._trailTextureData ||
             this._windowCenterChunkX == null ||
@@ -1071,9 +1121,37 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                         if (peak <= EPS) continue;
 
                         const age = Math.max(0.0, elapsed - chunk.data[srcIndex + 3]);
+                        const pulseSource = peak > pulseThreshold;
+                        const pulseAlive = pulseEnabled && pulseSource && age < pulseLifetime;
+
+                        if (this._collectPulseMetrics) {
+                            this.debugState.pulse_peak = Math.max(this.debugState.pulse_peak, peak);
+                            if (pulseSource) {
+                                this.debugState.pulse_pixels += 1;
+                                if (this.debugState.pulse_pixels === 1 || age < this.debugState.pulse_age) {
+                                    this.debugState.pulse_age = age;
+                                }
+                            }
+
+                            if (pulseAlive) {
+                                const pulseActivation = smoothstep01(
+                                    pulseThreshold,
+                                    Math.min(1.0, pulseThreshold + 0.12),
+                                    peak,
+                                );
+                                const pulseContactFill = smoothstep01(pulseThreshold, 1.0, peak);
+                                const pulseFill = clamp01(pulseContactFill + age / pulseTravelTime);
+                                const pulseFade = pulseFadeTime <= EPS
+                                    ? (age < pulseTravelTime ? 1.0 : 0.0)
+                                    : 1.0 - smoothstep01(pulseTravelTime, pulseTravelTime + pulseFadeTime, age);
+                                const pulseOutput = pulseActivation * pulseFade;
+                                this.debugState.pulse_fill = Math.max(this.debugState.pulse_fill, pulseFill);
+                                this.debugState.pulse_output = Math.max(this.debugState.pulse_output, pulseOutput);
+                            }
+                        }
+
                         const strength = strengthFromPeakAge(peak, age, closeTime);
-                        if (strength <= EPS) {
-                            const cleanupAge = effectiveCloseDuration(closeTime) + closeTailFromTime(closeTime);
+                        if (strength <= EPS && !pulseAlive) {
                             if (age > cleanupAge) {
                                 chunk.data[srcIndex] = 0;
                                 chunk.data[srcIndex + 1] = 0;
@@ -1101,7 +1179,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                     }
                 }
 
-                if (!hasAlivePixel && chunk.lastTouchedTime < elapsed - effectiveCloseDuration(closeTime) - closeTailFromTime(closeTime) - 1.0) {
+                if (!hasAlivePixel && chunk.lastTouchedTime < elapsed - cleanupAge - 1.0) {
                     this._trailChunks.delete(chunk.key);
                 }
             }
@@ -1114,8 +1192,12 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         // Полная float RGBA перезаливка атласа каждый кадр — главный perf smell травы
     }
 
-    private _pruneExpiredChunks(elapsed: number, closeTime: number) {
-        const expireBefore = elapsed - Math.max(1.0, effectiveCloseDuration(closeTime) + closeTailFromTime(closeTime) + 1.0);
+    private _pruneExpiredChunks(elapsed: number, closeTime: number, pulseLifetime: number) {
+        const retainedLifetime = Math.max(
+            effectiveCloseDuration(closeTime) + closeTailFromTime(closeTime),
+            Math.max(0.0, pulseLifetime),
+        );
+        const expireBefore = elapsed - Math.max(1.0, retainedLifetime + 1.0);
         this._trailChunks.forEach(chunk => {
             if (chunk.lastTouchedTime > expireBefore) return;
             this._trailChunks.delete(chunk.key);

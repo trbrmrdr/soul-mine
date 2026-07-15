@@ -11,6 +11,10 @@ uniform float surfaceCount;
 uniform vec3 emitterPosition;
 uniform float radius;
 uniform float delta;
+uniform float flowDelta;
+uniform float birthDelta;
+uniform float spawnDelta;
+uniform float wallTime;
 uniform float emit;
 uniform float emissionRate;
 uniform vec2 spawnDelayRange;
@@ -21,7 +25,7 @@ uniform float attachFraction;
 uniform float surfaceFollow;
 uniform sampler2D surfaceReleaseCurve;
 uniform float surfaceFlowEnabled;
-uniform float surfacePhaseFraction;
+uniform float surfaceDuration;
 uniform float surfacePhaseFollow;
 uniform float surfaceClearance;
 uniform float surfaceJitter;
@@ -66,25 +70,32 @@ vec3 spiritSurfaceTangent(vec3 normal, vec3 storedTangent, float seed) {
 
 void main() {
     vec4 previous = texture2D(texturePosition, vUv);
-    vec3 velocity = texture2D(textureVelocity, vUv).xyz;
+    vec4 velocityInfo = texture2D(textureVelocity, vUv);
+    vec3 velocity = velocityInfo.xyz;
     vec4 defaults = texture2D(textureDefaultPosition, vUv);
-    float seed = defaults.w;
-    float lifetime = mix(lifetimeRange.x, lifetimeRange.y, spiritGeneratorHash(seed * 83.17 + 9.41));
-    float spawnDelay = mix(spawnDelayRange.x, spawnDelayRange.y, spiritGeneratorHash(seed * 47.73 + 3.19));
+    float baseSeed = defaults.w;
+    float flowEnabled = step(0.5, surfaceFlowEnabled);
+    float cycleSeed = mix(
+        baseSeed,
+        spiritSurfaceCycleSeed(velocityInfo.w, baseSeed),
+        flowEnabled
+    );
+    float lifetime = mix(lifetimeRange.x, lifetimeRange.y, spiritGeneratorHash(cycleSeed * 83.17 + 9.41));
+    float spawnDelay = mix(spawnDelayRange.x, spawnDelayRange.y, spiritGeneratorHash(cycleSeed * 47.73 + 3.19));
     float life = previous.w;
     float useSurface = step(0.5, surfaceMode) * step(0.5, surfaceCount);
-    vec2 sourceUv = spiritSurfaceUv(defaults.w);
+    vec2 sourceUv = spiritSurfaceUv(cycleSeed);
     vec4 surfacePositionInfo = texture2D(textureSurfacePosition, sourceUv);
     vec3 surfacePosition = surfacePositionInfo.xyz;
     vec3 surfaceNormal = normalize(texture2D(textureSurfaceNormal, sourceUv).xyz + vec3(0.0001));
     vec3 surfaceTangent = spiritSurfaceTangent(
         surfaceNormal,
         texture2D(textureSurfaceTangent, sourceUv).xyz,
-        seed
+        cycleSeed
     );
     vec3 surfaceBitangent = normalize(cross(surfaceNormal, surfaceTangent));
-    float jitterAngle = spiritGeneratorHash(seed * 61.91 + 7.31) * 6.28318530718;
-    float jitterRadius = sqrt(spiritGeneratorHash(seed * 17.37 + 1.93))
+    float jitterAngle = spiritGeneratorHash(cycleSeed * 61.91 + 7.31) * 6.28318530718;
+    float jitterRadius = sqrt(spiritGeneratorHash(cycleSeed * 17.37 + 1.93))
         * clamp(surfacePositionInfo.w, 0.002, 0.12)
         * max(0.0, surfaceJitter);
     vec3 surfaceJitterOffset = (
@@ -94,14 +105,14 @@ void main() {
     vec3 legacyTarget = surfacePosition + surfaceNormal * surfaceOffset;
     vec3 surfaceBase = surfacePosition + surfaceJitterOffset;
     vec3 surfaceTarget = surfaceBase + surfaceNormal * (surfaceOffset + max(0.0, surfaceClearance));
-    float flowEnabled = step(0.5, surfaceFlowEnabled);
+    float integrationDelta = mix(delta, flowDelta, flowEnabled);
     vec3 target = mix(legacyTarget, surfaceTarget, flowEnabled);
     vec3 position = previous.xyz;
-    float emissionGate = spiritEmissionGate(seed);
+    float emissionGate = spiritEmissionGate(baseSeed);
 
     if (previous.w <= 0.0) {
         if (emissionGate > 0.5) {
-            life = previous.w + delta * emissionRate;
+            life = previous.w + birthDelta * emissionRate;
         }
         if (life >= 0.0 && emissionGate > 0.5) {
             vec3 pointSpawn = emitterPosition + defaults.xyz * 0.4 * radius;
@@ -113,18 +124,26 @@ void main() {
         float age = clamp(1.0 - life, 0.0, 1.0);
         float legacyAttached = (1.0 - smoothstep(0.0, max(0.0001, attachFraction), age)) * useSurface;
         float surfaceAttached = 0.0;
+        float surfaceTangentAttached = 0.0;
         float surfaceAge = 0.0;
+        float surfaceElapsed = 0.0;
         float surfaceRelease = 0.0;
         if (flowEnabled > 0.5) {
-            surfaceAge = clamp(age / max(0.0001, surfacePhaseFraction), 0.0, 1.0);
-            float coatEnd = clamp(surfaceCoatFraction, 0.0, 0.98);
-            float peelAge = clamp(
-                (surfaceAge - coatEnd) / max(0.0001, 1.0 - coatEnd),
-                0.0,
-                1.0
+            surfaceElapsed = spiritSurfaceElapsed(velocityInfo.w, wallTime);
+            surfaceAge = spiritSurfaceAge(velocityInfo.w, wallTime, surfaceDuration);
+            float peelAge = spiritSurfacePeelAge(
+                surfaceAge,
+                surfaceCoatFraction,
+                surfaceJitter,
+                cycleSeed
             );
             surfaceRelease = clamp(texture2D(surfaceReleaseCurve, vec2(peelAge, 0.5)).r, 0.0, 1.0);
-            surfaceAttached = (1.0 - surfaceRelease) * useSurface;
+            float surfaceRemaining = 1.0 - surfaceRelease;
+            // Normal contact survives longer than tangential ownership. This
+            // lets a particle leave a flapping wing without cutting through it
+            // or continuing to draw a rigid clock-hand arc around the anchor.
+            surfaceAttached = surfaceRemaining * surfaceRemaining * useSurface;
+            surfaceTangentAttached = surfaceAttached * surfaceAttached;
         }
         float attached = mix(legacyAttached, surfaceAttached, flowEnabled);
         float released = clamp(1.0 - attached, 0.0, 1.0);
@@ -133,7 +152,7 @@ void main() {
             * flowEnabled
             * useSurface
             * released;
-        vec3 integrated = position + velocity * delta;
+        vec3 integrated = position + velocity * integrationDelta;
 
         if (flowEnabled > 0.5 && useSurface > 0.5) {
             vec3 projectedVelocity = velocity - surfaceNormal * dot(velocity, surfaceNormal);
@@ -149,24 +168,35 @@ void main() {
             // The guard fades shortly after the dedicated surface phase, so it
             // cannot pull an established trail back towards the character.
             float guard = 1.0 - smoothstep(
-                surfacePhaseFraction,
-                min(1.0, surfacePhaseFraction + 0.08),
-                age
+                surfaceDuration,
+                surfaceDuration + 0.08,
+                surfaceElapsed
             );
             float clearance = surfaceOffset + max(0.0, surfaceClearance);
             float signedDistance = dot(integrated - surfaceBase, surfaceNormal);
-            integrated += surfaceNormal * max(0.0, clearance - signedDistance) * guard;
+            integrated += surfaceNormal
+                * max(0.0, clearance - signedDistance)
+                * guard
+                * surfaceAttached;
         }
 
         position = mix(integrated, target, clamp(follow * attached, 0.0, 1.0));
         if (flowEnabled > 0.5) {
-            position = mix(integrated, surfaceTarget, clamp(follow * attached, 0.0, 1.0));
+            float followAlpha = 1.0 - exp(
+                -30.0 * max(0.0, surfacePhaseFollow) * max(0.0, spawnDelta)
+            );
+            vec3 correction = surfaceTarget - integrated;
+            vec3 normalCorrection = surfaceNormal * dot(correction, surfaceNormal);
+            vec3 tangentCorrection = correction - normalCorrection;
+            position = integrated
+                + normalCorrection * clamp(followAlpha * surfaceAttached, 0.0, 1.0)
+                + tangentCorrection * clamp(followAlpha * surfaceTangentAttached, 0.0, 1.0);
         }
         position += worldAdvectionDelta * worldAdvection;
         if (life <= 0.0) {
             // Отрицательное значение хранит оставшееся время ожидания. Даже
             // нулевая пауза занимает один кадр и не образует синхронный burst.
-            life = -max(spawnDelay, delta * max(0.01, emissionRate));
+            life = -max(spawnDelay, birthDelta * max(0.01, emissionRate));
         }
     }
 

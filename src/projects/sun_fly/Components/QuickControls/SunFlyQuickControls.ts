@@ -31,8 +31,10 @@ import type {
     WorldWindParticleAnchor,
     WorldWindParticlePresentation,
     WorldWindParticleShape,
+    WorldWindParticleSizeSpace,
     WorldWindVisualizationQuality,
 } from "../WorldWind/WorldWindConfig";
+import { WORLD_WIND_CONTROL_LIMITS } from "../WorldWind/WorldWindGuiMeta";
 import {
     CloudQuickMode,
     CloudQuickSkyTimeMode,
@@ -678,14 +680,35 @@ export class SunFlyQuickControls {
                 this._addRange("Particles / chunk (Частиц на чанк)", state.wind.visualParticlesPerChunk, 1, 512, 1,
                     (value) => this._registry.setWindConfig({ visualizationParticlesPerChunk: value }), undefined,
                     (value) => `${Math.round(value)}`, SUNFLY_QUICK_CONTROL_TARGETS.windVisualParticlesPerChunk);
-                this._addRange("Size, px (Размер)", state.wind.visualSize, 0.05, 20, 0.01,
-                    (value) => this._registry.setWindConfig({ visualizationSize: value }),
-                    (value) => this._registry.setWindConfig({ visualizationSize: value }, false),
-                    (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.windVisualSize);
-                this._addRange("Size variation (Разброс размера)", state.wind.visualSizeVariation, 0, 1, 0.01,
-                    (value) => this._registry.setWindConfig({ visualizationSizeVariation: value }),
-                    (value) => this._registry.setWindConfig({ visualizationSizeVariation: value }, false),
-                    (value) => `${Math.round(value * 100)}%`, SUNFLY_QUICK_CONTROL_TARGETS.windVisualSizeVariation);
+                const yCells = WORLD_WIND_CONTROL_LIMITS.visualization.vertical_cells;
+                this._addRange("Y cells (Ячейки по высоте)", state.wind.visualVerticalCells, yCells.min, yCells.max, yCells.step,
+                    (value) => this._registry.setWindConfig({ visualizationVerticalCells: value }), undefined,
+                    (value) => `${Math.round(value)}`, SUNFLY_QUICK_CONTROL_TARGETS.windVisualVerticalCells);
+                this._addSegments<WorldWindParticleSizeSpace>(
+                    "Size space (Пространство размера)",
+                    state.wind.visualSizeSpace,
+                    [["world", "World"], ["screen", "Screen Legacy"]],
+                    (value) => this._registry.setWindConfig({ visualizationSizeSpace: value }),
+                    SUNFLY_QUICK_CONTROL_TARGETS.windVisualSizeSpace,
+                );
+                if (state.wind.visualSizeSpace === "world") {
+                    const worldSize = WORLD_WIND_CONTROL_LIMITS.visualization.world_size;
+                    this._addRange("World size (Размер в мире)", state.wind.visualWorldSize, worldSize.min, worldSize.max, worldSize.step,
+                        (value) => this._registry.setWindConfig({ visualizationWorldSize: value }),
+                        (value) => this._registry.setWindConfig({ visualizationWorldSize: value }, false),
+                        (value) => value.toFixed(3), SUNFLY_QUICK_CONTROL_TARGETS.windVisualWorldSize);
+                } else {
+                    this._addRange("Size, px (Размер)", state.wind.visualSize, 0.05, 20, 0.01,
+                        (value) => this._registry.setWindConfig({ visualizationSize: value }),
+                        (value) => this._registry.setWindConfig({ visualizationSize: value }, false),
+                        (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.windVisualSize);
+                }
+                if (state.wind.visualPresentation === "tracers") {
+                    this._addRange("Size variation (Разброс размера)", state.wind.visualSizeVariation, 0, 1, 0.01,
+                        (value) => this._registry.setWindConfig({ visualizationSizeVariation: value }),
+                        (value) => this._registry.setWindConfig({ visualizationSizeVariation: value }, false),
+                        (value) => `${Math.round(value * 100)}%`, SUNFLY_QUICK_CONTROL_TARGETS.windVisualSizeVariation);
+                }
                 this._addRange("Density concentration (Концентрация)", state.wind.visualDensityResponse, 0, 4, 0.01,
                     (value) => this._registry.setWindConfig({ visualizationDensity: value }),
                     (value) => this._registry.setWindConfig({ visualizationDensity: value }, false),
@@ -759,7 +782,14 @@ export class SunFlyQuickControls {
                     { label: "Scene vectors", value: state.wind.debugScene, onChange: (value) => this._registry.setWindDebugScene(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugScene },
                     { label: "Map density", value: state.wind.debugMapDensity, onChange: (value) => this._registry.setWindDebugMapDensity(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugMapDensity },
                     { label: "Map vectors", value: state.wind.debugMapVectors, onChange: (value) => this._registry.setWindDebugMapVectors(value), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugMapVectors },
+                    { label: "Flow markers", value: state.wind.debugMapFlowEnabled, onChange: (value) => this._registry.setWindConfig({ debugMapFlowEnabled: value }), settingsTarget: SUNFLY_QUICK_CONTROL_TARGETS.windDebugMapFlowEnabled },
                 ]);
+                const flowSpeed = WORLD_WIND_CONTROL_LIMITS.debug.map_flow_speed;
+                this._addRange("Flow marker speed", state.wind.debugMapFlowSpeed, flowSpeed.min, flowSpeed.max, flowSpeed.step,
+                    (value) => this._registry.setWindConfig({ debugMapFlowSpeed: value }),
+                    (value) => this._registry.setWindConfig({ debugMapFlowSpeed: value }, false),
+                    (value) => value.toFixed(2), SUNFLY_QUICK_CONTROL_TARGETS.windDebugMapFlowSpeed,
+                    !state.wind.debugMapFlowEnabled);
                 this._addRange("Density points", state.wind.debugDensityPoints, 1, 16, 1,
                     (value) => this._registry.setWindConfig({ debugDensityPoints: value }), undefined,
                     (value) => `${Math.round(value)}`, SUNFLY_QUICK_CONTROL_TARGETS.windDebugDensityPoints);
@@ -1275,6 +1305,9 @@ export class SunFlyQuickControls {
             }
             if (fieldId === "pool_cap") {
                 return SUNFLY_QUICK_CONTROL_TARGETS.windVisualCount;
+            }
+            if (fieldId === "vertical_cells") {
+                return SUNFLY_QUICK_CONTROL_TARGETS.windVisualVerticalCells;
             }
         }
         return this._getChunkSettingsTarget(id);

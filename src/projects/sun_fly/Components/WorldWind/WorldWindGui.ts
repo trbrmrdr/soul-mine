@@ -48,8 +48,10 @@ import {
     WORLD_WIND_PARTICLE_RESPONSE_INFO,
     WORLD_WIND_PARTICLE_ROOT_INFO,
     WORLD_WIND_PARTICLE_SHAPE_OPTIONS,
+    WORLD_WIND_PARTICLE_SIZE_SPACE_OPTIONS,
     WORLD_WIND_PARTICLE_SPATIAL_INFO,
     WORLD_WIND_SAMPLE_DOMAIN_INFO,
+    WORLD_WIND_SCENE_DEPTH_MODE_OPTIONS,
     WORLD_WIND_SCENE_DEBUG_INFO,
     WORLD_WIND_VISUALIZATION_MODE_OPTIONS,
     WORLD_WIND_VISUALIZATION_QUALITY_OPTIONS,
@@ -82,7 +84,10 @@ export const WORLD_WIND_QUICK_TARGET_IDS = {
     visualizationQuality: "sunfly.wind.visualization.quality",
     visualizationCount: "sunfly.wind.visualization.count",
     visualizationParticlesPerChunk: "sunfly.wind.visualization.particles_per_chunk",
+    visualizationVerticalCells: "sunfly.wind.visualization.vertical_cells",
+    visualizationSizeSpace: "sunfly.wind.visualization.size_space",
     visualizationSize: "sunfly.wind.visualization.size",
+    visualizationWorldSize: "sunfly.wind.visualization.world_size",
     visualizationSizeVariation: "sunfly.wind.visualization.size_variation",
     visualizationOpacity: "sunfly.wind.visualization.opacity",
     visualizationColorLow: "sunfly.wind.visualization.color_low",
@@ -103,11 +108,14 @@ export const WORLD_WIND_QUICK_TARGET_IDS = {
     debugScene: "sunfly.wind.debug.scene",
     debugSceneGridXZ: "sunfly.wind.debug.scene.grid_xz",
     debugSceneGridY: "sunfly.wind.debug.scene.grid_y",
+    debugSceneDepthMode: "sunfly.wind.debug.scene.depth_mode",
     debugSceneWindow: "sunfly.wind.debug.scene.window",
     debugSceneMinHeight: "sunfly.wind.debug.scene.min_height",
     debugSceneMaxHeight: "sunfly.wind.debug.scene.max_height",
     debugMapDensity: "sunfly.wind.debug.map_density",
     debugMapVectors: "sunfly.wind.debug.map_vectors",
+    debugMapFlowEnabled: "sunfly.wind.debug.map_vectors.flow_enabled",
+    debugMapFlowSpeed: "sunfly.wind.debug.map_vectors.flow_speed",
     debugMapSurface: "sunfly.wind.debug.map_surface",
     debugMapGrass: "sunfly.wind.debug.map_grass",
     debugMapCloud: "sunfly.wind.debug.map_cloud",
@@ -453,7 +461,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     addBinding(densityFolder, config.density, "softness", WORLD_WIND_CONTROL_LIMITS.density.softness, "density.softness");
     addBinding(densityFolder, config.density, "influence", WORLD_WIND_CONTROL_LIMITS.density.influence, "density.influence");
     addBinding(densityFolder, config.density, "floor", WORLD_WIND_CONTROL_LIMITS.density.floor, "density.floor");
-    const externalSurfaceFullHeightBinding = addBinding(
+    const externalModeBinding = addBinding(
         densityFolder,
         config.density,
         "external_mode",
@@ -467,14 +475,14 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         WORLD_WIND_CONTROL_LIMITS.density.external_mix,
         "density.external_mix",
     );
-    const externalSurfaceFadeHeightBinding = addBinding(
+    const externalSurfaceFullHeightBinding = addBinding(
         densityFolder,
         config.density,
         "external_surface_full_height",
         WORLD_WIND_CONTROL_LIMITS.density.external_surface_full_height,
         "density.external_surface_full_height",
     );
-    addBinding(
+    const externalSurfaceFadeHeightBinding = addBinding(
         densityFolder,
         config.density,
         "external_surface_fade_height",
@@ -875,6 +883,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
             return {
                 anchor: defaults.anchor,
                 window_chunks: defaults.window_chunks,
+                vertical_cells: defaults.vertical_cells,
                 min_height: defaults.min_height,
                 max_height: defaults.max_height,
                 edge_fade: defaults.edge_fade,
@@ -885,6 +894,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     });
     const visualizationAnchorBinding = addBinding(spatialFolder, config.visualization, "anchor", { options: WORLD_WIND_PARTICLE_ANCHOR_OPTIONS }, "visualization.anchor");
     const visualizationWindowBinding = addBinding(spatialFolder, config.visualization, "window_chunks", WORLD_WIND_CONTROL_LIMITS.visualization.window_chunks, "visualization.window_chunks");
+    const visualizationVerticalCellsBinding = addBinding(spatialFolder, config.visualization, "vertical_cells", WORLD_WIND_CONTROL_LIMITS.visualization.vertical_cells, "visualization.vertical_cells");
     const visualizationMinHeightBinding = addBinding(spatialFolder, config.visualization, "min_height", WORLD_WIND_CONTROL_LIMITS.visualization.min_height, "visualization.min_height");
     const visualizationMaxHeightBinding = addBinding(spatialFolder, config.visualization, "max_height", WORLD_WIND_CONTROL_LIMITS.visualization.max_height, "visualization.max_height");
     const visualizationEdgeFadeBinding = addBinding(spatialFolder, config.visualization, "edge_fade", WORLD_WIND_CONTROL_LIMITS.visualization.edge_fade, "visualization.edge_fade");
@@ -901,7 +911,9 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
                 quality: defaults.quality,
                 count: defaults.count,
                 particles_per_chunk: defaults.particles_per_chunk,
+                size_space: defaults.size_space,
                 size: defaults.size,
+                world_size: defaults.world_size,
                 size_variation: defaults.size_variation,
                 opacity: defaults.opacity,
                 density_response: defaults.density_response,
@@ -918,7 +930,9 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     const countBinding = addBinding(appearanceBudgetFolder, config.visualization, "count", WORLD_WIND_CONTROL_LIMITS.visualization.count, "visualization.count");
     const visualizationParticlesPerChunkBinding = addBinding(appearanceBudgetFolder, config.visualization, "particles_per_chunk", WORLD_WIND_CONTROL_LIMITS.visualization.particles_per_chunk, "visualization.particles_per_chunk");
     addLabeledSectionBlade({ folder: appearanceBudgetFolder, title: "Appearance", accent: WORLD_WIND_BRANCH_COLORS.particles });
+    const visualizationSizeSpaceBinding = addBinding(appearanceBudgetFolder, config.visualization, "size_space", { options: WORLD_WIND_PARTICLE_SIZE_SPACE_OPTIONS }, "visualization.size_space");
     const visualizationSizeBinding = addBinding(appearanceBudgetFolder, config.visualization, "size", WORLD_WIND_CONTROL_LIMITS.visualization.size, "visualization.size");
+    const visualizationWorldSizeBinding = addBinding(appearanceBudgetFolder, config.visualization, "world_size", WORLD_WIND_CONTROL_LIMITS.visualization.world_size, "visualization.world_size");
     const visualizationSizeVariationBinding = addBinding(appearanceBudgetFolder, config.visualization, "size_variation", WORLD_WIND_CONTROL_LIMITS.visualization.size_variation, "visualization.size_variation");
     const visualizationOpacityBinding = addBinding(appearanceBudgetFolder, config.visualization, "opacity", WORLD_WIND_CONTROL_LIMITS.visualization.opacity, "visualization.opacity");
     const visualizationColorLowBinding = addBinding(appearanceBudgetFolder, config.visualization, "color_low", { view: "color" }, "visualization.color_low");
@@ -981,6 +995,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
                 enabled: defaults.enabled,
                 scene_grid_xz: defaults.scene_grid_xz,
                 scene_grid_y: defaults.scene_grid_y,
+                scene_depth_mode: defaults.scene_depth_mode,
                 scene_window_chunks: defaults.scene_window_chunks,
                 scene_min_height: defaults.scene_min_height,
                 scene_max_height: defaults.scene_max_height,
@@ -992,6 +1007,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     });
     const debugSceneGridXZBinding = addBinding(sceneDebugFolder, config.debug, "scene_grid_xz", WORLD_WIND_CONTROL_LIMITS.debug.scene_grid_xz, "debug.scene_grid_xz");
     const debugSceneGridYBinding = addBinding(sceneDebugFolder, config.debug, "scene_grid_y", WORLD_WIND_CONTROL_LIMITS.debug.scene_grid_y, "debug.scene_grid_y");
+    const debugSceneDepthModeBinding = addBinding(sceneDebugFolder, config.debug, "scene_depth_mode", { options: WORLD_WIND_SCENE_DEPTH_MODE_OPTIONS }, "debug.scene_depth_mode");
     const debugSceneWindowBinding = addBinding(sceneDebugFolder, config.debug, "scene_window_chunks", WORLD_WIND_CONTROL_LIMITS.debug.scene_window_chunks, "debug.scene_window_chunks");
     const debugSceneMinHeightBinding = addBinding(sceneDebugFolder, config.debug, "scene_min_height", WORLD_WIND_CONTROL_LIMITS.debug.scene_min_height, "debug.scene_min_height");
     const debugSceneMaxHeightBinding = addBinding(sceneDebugFolder, config.debug, "scene_max_height", WORLD_WIND_CONTROL_LIMITS.debug.scene_max_height, "debug.scene_max_height");
@@ -1048,12 +1064,16 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
             return {
                 map_vectors_enabled: defaults.map_vectors_enabled,
                 map_vector_scale: defaults.map_vector_scale,
+                map_flow_enabled: defaults.map_flow_enabled,
+                map_flow_speed: defaults.map_flow_speed,
             };
         },
         tooltip: "Reset Wind Vectors Map",
         onReset: () => notifyReset({ scope: "debug" }),
     });
     addBinding(mapVectorsFolder, config.debug, "map_vector_scale", WORLD_WIND_CONTROL_LIMITS.debug.map_vector_scale, "debug.map_vector_scale");
+    const mapFlowEnabledBinding = addBinding(mapVectorsFolder, config.debug, "map_flow_enabled", {}, "debug.map_flow_enabled");
+    const mapFlowSpeedBinding = addBinding(mapVectorsFolder, config.debug, "map_flow_speed", WORLD_WIND_CONTROL_LIMITS.debug.map_flow_speed, "debug.map_flow_speed");
 
     const consumerMapsFolder = debugFolder.addFolder({ title: "Resolved Consumer Maps", expanded: false });
     decorateTweakpaneFolder(consumerMapsFolder, "#8dd7a6");
@@ -1078,17 +1098,23 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     allBindings.push(mapSurfaceBinding, mapGrassBinding, mapCloudBinding, mapTreesBinding);
 
     syncState = () => {
+        externalModeBinding.disabled = false;
         externalMixBinding.disabled = config.density.external_mode === "ignore";
         externalSurfaceFullHeightBinding.disabled = config.density.external_mode === "ignore";
         externalSurfaceFadeHeightBinding.disabled = config.density.external_mode === "ignore";
         countBinding.disabled = config.visualization.quality !== "custom";
         const tracers = config.visualization.presentation === "tracers";
         const hybrid = config.visualization.presentation === "hybrid";
+        const screenSize = config.visualization.size_space === "screen";
         visualizationShapeBinding.hidden = !tracers;
+        visualizationSizeBinding.hidden = !screenSize;
+        visualizationWorldSizeBinding.hidden = screenSize;
+        visualizationSizeVariationBinding.hidden = !tracers;
         visualizationLengthBinding.disabled = !hybrid
             && !(tracers && config.visualization.shape === "streaks");
         lifecycleFolder.hidden = !tracers;
         indicatorFolder.hidden = !hybrid;
+        mapFlowSpeedBinding.disabled = !config.debug.map_flow_enabled;
         verticalProfileBindings.forEach((binding) => {
             binding.disabled = !config.vertical_profiles.enabled;
         });
@@ -1150,7 +1176,10 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationQuality, visualizationQualityBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationCount, countBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationParticlesPerChunk, visualizationParticlesPerChunkBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationVerticalCells, visualizationVerticalCellsBinding, [...folderAncestors, visualizationFolder, spatialFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationSizeSpace, visualizationSizeSpaceBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationSize, visualizationSizeBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationWorldSize, visualizationWorldSizeBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationSizeVariation, visualizationSizeVariationBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationOpacity, visualizationOpacityBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationColorLow, visualizationColorLowBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
@@ -1183,12 +1212,15 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugScene, sceneDebugFolder, [...folderAncestors, debugFolder, sceneDebugFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneGridXZ, debugSceneGridXZBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneGridY, debugSceneGridYBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneDepthMode, debugSceneDepthModeBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneWindow, debugSceneWindowBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneMinHeight, debugSceneMinHeightBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugSceneMaxHeight, debugSceneMaxHeightBinding, [...folderAncestors, debugFolder, sceneDebugFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapGridXZ, debugMapGridBinding, [...folderAncestors, debugFolder, sampleDomainFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapDensity, mapDensityFolder, [...folderAncestors, debugFolder, mapDensityFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapVectors, mapVectorsFolder, [...folderAncestors, debugFolder, mapVectorsFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapFlowEnabled, mapFlowEnabledBinding, [...folderAncestors, debugFolder, mapVectorsFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapFlowSpeed, mapFlowSpeedBinding, [...folderAncestors, debugFolder, mapVectorsFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapSurface, mapSurfaceBinding, [...folderAncestors, debugFolder, consumerMapsFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapGrass, mapGrassBinding, [...folderAncestors, debugFolder, consumerMapsFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.debugMapCloud, mapCloudBinding, [...folderAncestors, debugFolder, consumerMapsFolder]);

@@ -7,7 +7,8 @@ uniform float surfaceCount;
 uniform float flipRatio;
 uniform float particleSize;
 uniform float surfaceFlowEnabled;
-uniform float surfacePhaseFraction;
+uniform float wallTime;
+uniform float surfaceDuration;
 uniform float surfaceStartSize;
 attribute vec3 positionFlip;
 attribute vec2 fboUV;
@@ -27,7 +28,8 @@ vec2 spiritSurfaceUv(float seed) {
 
 void main() {
     vec4 positionInfo = texture2D(texturePosition, fboUV);
-    vec3 velocity = texture2D(textureVelocity, fboUV).xyz;
+    vec4 velocityInfo = texture2D(textureVelocity, fboUV);
+    vec3 velocity = velocityInfo.xyz;
     vec4 defaults = texture2D(textureDefaultPosition, fboUV);
     float seed = defaults.w;
     vec3 flow = length(velocity) > 0.0001
@@ -43,9 +45,14 @@ void main() {
     side = normalize(side);
     vec3 binormal = normalize(cross(side, flow));
     vec3 localVertex = position + (positionFlip - position) * flipRatio;
-    float surfaceAge = clamp((1.0 - positionInfo.w) / max(0.0001, surfacePhaseFraction), 0.0, 1.0);
-    vSourceColor = texture2D(textureSurfaceColor, spiritSurfaceUv(defaults.w)).rgb;
     float surfaceActive = step(0.5, surfaceFlowEnabled) * step(0.5, surfaceCount);
+    float surfaceAge = spiritSurfaceAge(velocityInfo.w, wallTime, surfaceDuration);
+    float sourceSeed = mix(
+        defaults.w,
+        spiritSurfaceCycleSeed(velocityInfo.w, defaults.w),
+        surfaceActive
+    );
+    vSourceColor = texture2D(textureSurfaceColor, spiritSurfaceUv(sourceSeed)).rgb;
     vSurfacePhase = surfaceActive
         * (1.0 - smoothstep(0.72, 1.0, surfaceAge));
     float surfaceParticleScale = mix(surfaceStartSize, 1.0, smoothstep(0.0, 1.0, surfaceAge));

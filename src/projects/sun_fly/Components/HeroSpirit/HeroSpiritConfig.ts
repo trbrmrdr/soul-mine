@@ -41,6 +41,7 @@ export type HeroSpiritMotionSyncConfig = {
     external_mix: number;
     /** Доля фактического движения птицы в направленном переносе Spirit. */
     movement_mix: number;
+    /** @deprecated Compatibility-only. Exact world_locked ignores this scalar. */
     world_lock: number;
     release_inherit: number;
 };
@@ -205,6 +206,7 @@ export type HeroSpiritQuickPatch = {
     motion_sync_mode?: HeroSpiritMotionSyncMode;
     motion_external_mix?: number;
     motion_movement_mix?: number;
+    /** @deprecated Compatibility-only. Exact world_locked ignores this scalar. */
     motion_world_lock?: number;
     motion_release_inherit?: number;
     emission_rate?: number;
@@ -540,7 +542,7 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
             trail_curl_force: clampNumber(surfaceFlow.trail_curl_force, defaults.surface_flow.trail_curl_force, 0, 5),
             guide_strength: clampNumber(surfaceFlow.guide_strength, defaults.surface_flow.guide_strength, 0, 5),
             trail_seconds: clampNumber(surfaceFlow.trail_seconds, defaults.surface_flow.trail_seconds, 0.1, 5),
-            lane_retention: clampNumber(surfaceFlow.lane_retention, defaults.surface_flow.lane_retention, 0, 1.5),
+            lane_retention: clampNumber(surfaceFlow.lane_retention, defaults.surface_flow.lane_retention, 0, 1),
             guide_delay: clampNumber(surfaceFlow.guide_delay, defaults.surface_flow.guide_delay, 0, 2),
             source_color_mix: clampNumber(surfaceFlow.source_color_mix, defaults.surface_flow.source_color_mix, 0, 1),
             shell_opacity: clampNumber(surfaceFlow.shell_opacity, defaults.surface_flow.shell_opacity, 0, 1),

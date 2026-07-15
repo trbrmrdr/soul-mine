@@ -23,11 +23,8 @@ import {
     HERO_FIELD_INFO,
     HERO_FIELD_MONITORS,
     HERO_FIELD_NEAR_FIELD_LEGACY_INFO,
-    HERO_MOTION_AIR_SUPPORT_INFO,
-    HERO_MOTION_AIR_SUPPORT_LEGACY_DECAY_INFO,
-    HERO_MOTION_AIR_SUPPORT_LEGACY_RELEASE_INFO,
-    HERO_MOTION_AIR_SUPPORT_LEGACY_RELEASE_MONITORS,
-    HERO_MOTION_AIR_SUPPORT_MONITORS,
+    HERO_MOTION_GLIDE_INFO,
+    HERO_MOTION_GLIDE_MONITORS,
     HERO_MOTION_AIR_LIFT_INFO,
     HERO_MOTION_AIR_LIFT_MONITORS,
     HERO_MOTION_AUTOMATIC_LANDING_INFO,
@@ -62,7 +59,7 @@ import {
     HERO_POSE_YZ_DAMPING_MONITORS,
 } from "./HeroMotionGuiMeta";
 import {
-    HERO_AIR_SUPPORT_DEBUG_LEGEND,
+    HERO_GLIDE_DEBUG_LEGEND,
     HERO_CAPABILITY_DEBUG_LEGEND,
     HERO_CRUISE_DEBUG_LEGEND,
     HERO_DIVE_DEBUG_LEGEND,
@@ -91,9 +88,15 @@ export type HeroMotionGuiHandles = {
     motionFolder: FolderApi;
     flightCycleFolder: FolderApi;
     startFolder: FolderApi;
+    glideFolder: FolderApi;
+    airLiftFolder: FolderApi;
+    diveFolder: FolderApi;
+    landingAssistFolder: FolderApi;
     automaticLandingFolder: FolderApi;
     cameraControlFolder: FolderApi;
     cameraControlModeBinding: { element: HTMLElement };
+    cameraControlVerticalBindings: Array<{ disabled: boolean }>;
+    reverseBrakeFolder: FolderApi;
     fieldRootFolder: FolderApi;
     interactionFolder: FolderApi;
     bodyFolder: FolderApi;
@@ -207,7 +210,14 @@ export function initHeroMotionGui({
         expanded: false,
     });
     addMotionGroupDebugToggle(capabilityFolder, "motion_capability", "Capability surface markers", HERO_CAPABILITY_DEBUG_LEGEND);
-    capabilityFolder.addInput(conf, "can_fly", { label: "can_fly" }).on("change", onChange);
+    capabilityFolder.addInput(conf, "air_capability", {
+        label: "air_capability",
+        options: {
+            "Jump only": "JUMP_ONLY",
+            "Glide": "GLIDE",
+            "Powered flight": "POWERED_FLIGHT",
+        },
+    }).on("change", onChange);
     capabilityFolder.addInput(conf.surface, "align_h", { label: "align_h", min: 0.001, max: 8, step: 0.001 }).on("change", onChange);
     addConfigDescriptionList({
         folder: capabilityFolder,
@@ -219,7 +229,10 @@ export function initHeroMotionGui({
         conf as unknown as Record<string, any>,
         () => {
             const defaults = createHeroMotionDefaultConfig();
-            return { can_fly: defaults.can_fly, surface: { align_h: defaults.surface.align_h } };
+            return {
+                air_capability: defaults.air_capability,
+                surface: { align_h: defaults.surface.align_h },
+            };
         },
         "Reset Capability",
     );
@@ -236,19 +249,19 @@ export function initHeroMotionGui({
             "Free orbit": "FREE_ORBIT",
         },
     }).on("change", onChange);
-    cameraControlFolder.addInput(conf.motion.control, "vertical_deadzone", {
+    const cameraControlDeadzoneBinding = cameraControlFolder.addInput(conf.motion.control, "vertical_deadzone", {
         label: "deadzone",
         min: 0,
         max: 0.95,
         step: 0.001,
     }).on("change", onChange);
-    cameraControlFolder.addInput(conf.motion.control, "vertical_power", {
+    const cameraControlVerticalPowerBinding = cameraControlFolder.addInput(conf.motion.control, "vertical_power", {
         label: "vertical_speed",
         min: 0,
         max: 5,
         step: 0.001,
     }).on("change", onChange);
-    cameraControlFolder.addInput(conf.motion.control, "vertical_t", {
+    const cameraControlVerticalTimeBinding = cameraControlFolder.addInput(conf.motion.control, "vertical_t", {
         label: "response_t",
         min: 0.001,
         max: 2,
@@ -326,7 +339,7 @@ export function initHeroMotionGui({
         title: "Air Lift",
         expanded: false,
     });
-    const fallFolder = flightCycleFolder.addFolder({
+    const diveFolder = flightCycleFolder.addFolder({
         title: "Dive",
         expanded: false,
     });
@@ -412,114 +425,45 @@ export function initHeroMotionGui({
         "Reset Boost",
     );
 
-    const airSupportFolder = flightCycleFolder.addFolder({
-        title: "Flight Support",
+    const glideFolder = flightCycleFolder.addFolder({
+        title: "Glide",
         expanded: false,
     });
-    const airSupportSpeedRange = {
-        speed: {
-            min: conf.motion.air_support.speed_min,
-            max: conf.motion.air_support.speed_full,
-        },
-    };
-    addMotionGroupDebugToggle(airSupportFolder, "motion_air_support", "Flight support debug vectors", HERO_AIR_SUPPORT_DEBUG_LEGEND);
-    addSection(airSupportFolder, "Speed lift (active for can_fly)");
-    airSupportFolder.addInput(conf.motion.air_support, "support_k", { label: "support_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
-    airSupportFolder.addInput(conf.motion.air_support, "hold_t", { label: "vertical_damping_t", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
-    addSection(airSupportFolder, "Altitude hold legacy");
-    airSupportFolder.addInput(conf.motion.air_support, "enable", { label: "altitude_hold" }).on("change", onChange);
-    (airSupportFolder as any).addInput(airSupportSpeedRange, "speed", {
+    addMotionGroupDebugToggle(glideFolder, "motion_glide", "Glide debug vectors", HERO_GLIDE_DEBUG_LEGEND);
+    addSection(glideFolder, "Speed response");
+    glideFolder.addInput(conf.motion.glide, "support_k", {
+        label: "support_k",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    }).on("change", onChange);
+    glideFolder.addInput(conf.motion.glide, "speed_range", {
         label: "speed_range",
         min: 0,
-        max: 2,
+        max: 10,
         step: 0.001,
-    }).on("change", () => {
-        const min = Math.max(0, Number(airSupportSpeedRange.speed.min) || 0);
-        const max = Math.max(min + 0.001, Number(airSupportSpeedRange.speed.max) || min + 0.001);
-        conf.motion.air_support.speed_min = min;
-        conf.motion.air_support.speed_full = max;
-        onChange();
-        airSupportSpeedRange.speed.min = conf.motion.air_support.speed_min;
-        airSupportSpeedRange.speed.max = conf.motion.air_support.speed_full;
-    });
-    airSupportFolder.addInput(conf.motion.air_support, "grace_t", { label: "grace_t", min: 0, max: 6, step: 0.001 }).on("change", onChange);
-    airSupportFolder.addInput(conf.motion.air_support, "decay_t", { label: "decay_t", min: 0.01, max: 6, step: 0.001 }).on("change", onChange);
+    }).on("change", onChange);
+    glideFolder.addInput(conf.motion.glide, "vertical_damping_t", {
+        label: "vertical_damping_t",
+        min: 0.01,
+        max: 4,
+        step: 0.001,
+    }).on("change", onChange);
     addConfigDescriptionList({
-        folder: airSupportFolder,
+        folder: glideFolder,
         expanded: false,
         model: speedInfoRuntime,
-        monitors: HERO_MOTION_AIR_SUPPORT_MONITORS,
-        items: HERO_MOTION_AIR_SUPPORT_INFO,
+        monitors: HERO_MOTION_GLIDE_MONITORS,
+        items: HERO_MOTION_GLIDE_INFO,
     });
     addReset(
-        airSupportFolder,
-        conf.motion.air_support as unknown as Record<string, any>,
-        () => createHeroMotionDefaultConfig().motion.air_support as unknown as Record<string, any>,
-        "Reset Flight Support",
-    );
-    const airSupportReleaseLegacyFolder = airSupportFolder.addFolder({
-        title: "Legacy release",
-        expanded: false,
-    });
-    airSupportReleaseLegacyFolder.addInput(conf.motion.air_support, "post_jump_settle_enable", { label: "enable" }).on("change", onChange);
-    airSupportReleaseLegacyFolder.addInput(conf.motion.air_support, "post_jump_settle_t", { label: "settle_t", min: 0.001, max: 2, step: 0.001 }).on("change", onChange);
-    airSupportReleaseLegacyFolder.addInput(conf.motion.air_support, "post_jump_settle_k", { label: "settle_k", min: 0, max: 1, step: 0.001 }).on("change", onChange);
-    airSupportReleaseLegacyFolder.addInput(conf.motion.air_support, "post_jump_settle_gap", { label: "settle_gap", min: 0, max: 0.5, step: 0.001 }).on("change", onChange);
-    addConfigDescriptionList({
-        folder: airSupportReleaseLegacyFolder,
-        expanded: false,
-        model: speedInfoRuntime,
-        monitors: HERO_MOTION_AIR_SUPPORT_LEGACY_RELEASE_MONITORS,
-        items: HERO_MOTION_AIR_SUPPORT_LEGACY_RELEASE_INFO,
-    });
-    addReset(
-        airSupportReleaseLegacyFolder,
-        conf.motion.air_support as unknown as Record<string, any>,
-        () => {
-            const defaults = createHeroMotionDefaultConfig().motion.air_support;
-            return {
-                post_jump_settle_enable: defaults.post_jump_settle_enable,
-                post_jump_settle_t: defaults.post_jump_settle_t,
-                post_jump_settle_k: defaults.post_jump_settle_k,
-                post_jump_settle_gap: defaults.post_jump_settle_gap,
-            };
-        },
-        "Reset Legacy release",
-    );
-    const airSupportDecayLegacyFolder = airSupportFolder.addFolder({
-        title: "Legacy decay curve",
-        expanded: false,
-    });
-    airSupportDecayLegacyFolder.addInput(conf.motion.air_support, "decay_curve_enable", { label: "enable" }).on("change", onChange);
-    motionCurveControls.push(addCustomBezierControl({
-        folder: airSupportDecayLegacyFolder,
-        model: conf.motion.air_support as unknown as Record<string, any>,
-        curveKey: "decay_curve",
-        presetKey: "decay_curve_preset",
-        labelPreset: "decay_curve",
-        labelCurve: "decay_curve4",
-        onChange,
-    }));
-    addConfigDescriptionList({
-        folder: airSupportDecayLegacyFolder,
-        expanded: false,
-        items: HERO_MOTION_AIR_SUPPORT_LEGACY_DECAY_INFO,
-    });
-    addReset(
-        airSupportDecayLegacyFolder,
-        conf.motion.air_support as unknown as Record<string, any>,
-        () => {
-            const defaults = createHeroMotionDefaultConfig().motion.air_support;
-            return {
-                decay_curve_enable: defaults.decay_curve_enable,
-                decay_curve: defaults.decay_curve,
-                decay_curve_preset: defaults.decay_curve_preset,
-            };
-        },
-        "Reset Legacy decay curve",
+        glideFolder,
+        conf.motion.glide as unknown as Record<string, any>,
+        () => createHeroMotionDefaultConfig().motion.glide as unknown as Record<string, any>,
+        "Reset Glide",
     );
 
-    const proceduralPoseCurveControls = initProceduralPoseGUI(motionFolder, conf, animationRuntime, onChange);
+    const proceduralPoseGui = initProceduralPoseGUI(motionFolder, conf, animationRuntime, onChange);
 
     const bodyFolder = fieldRootFolder.addFolder({
         title: "Body response legacy",
@@ -843,7 +787,6 @@ export function initHeroMotionGui({
                 jump_1_h: defaults.jump_1_h,
                 jump_2_h: defaults.jump_2_h,
                 jump_up_t: defaults.jump_up_t,
-                jump_2_cd: defaults.jump_2_cd,
                 jump_2_window_t: defaults.jump_2_window_t,
                 air_repeat_t: defaults.air_repeat_t,
                 requires_shift: defaults.requires_shift,
@@ -889,11 +832,11 @@ export function initHeroMotionGui({
         "Reset Air Lift",
     );
 
-    addMotionGroupDebugToggle(fallFolder, "motion_dive", "Dive debug vectors", HERO_DIVE_DEBUG_LEGEND);
-    fallFolder.addInput(conf.fall, "dive_acc", { label: "dive_acc", min: 0, max: 30, step: 0.001 }).on("change", onChange);
-    fallFolder.addInput(conf.fall, "dive_t", { label: "dive_t", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
+    addMotionGroupDebugToggle(diveFolder, "motion_dive", "Dive debug vectors", HERO_DIVE_DEBUG_LEGEND);
+    diveFolder.addInput(conf.fall, "dive_acc", { label: "dive_acc", min: 0, max: 30, step: 0.001 }).on("change", onChange);
+    diveFolder.addInput(conf.fall, "dive_t", { label: "dive_t", min: 0.01, max: 4, step: 0.001 }).on("change", onChange);
     const diveCurveControl = addCustomBezierControl({
-        folder: fallFolder,
+        folder: diveFolder,
         model: conf.fall as unknown as Record<string, any>,
         curveKey: "dive_curve",
         presetKey: "dive_curve_preset",
@@ -902,14 +845,14 @@ export function initHeroMotionGui({
         onChange,
     });
     addConfigDescriptionList({
-        folder: fallFolder,
+        folder: diveFolder,
         expanded: false,
         model: speedInfoRuntime,
         monitors: HERO_MOTION_DIVE_MONITORS,
         items: HERO_MOTION_DIVE_INFO,
     });
     addReset(
-        fallFolder,
+        diveFolder,
         conf.fall as unknown as Record<string, any>,
         () => createHeroMotionDefaultConfig().fall as unknown as Record<string, any>,
         "Reset Dive",
@@ -1034,9 +977,19 @@ export function initHeroMotionGui({
         motionFolder,
         flightCycleFolder,
         startFolder,
+        glideFolder,
+        airLiftFolder,
+        diveFolder,
+        landingAssistFolder: landingFolder,
         automaticLandingFolder,
         cameraControlFolder,
         cameraControlModeBinding,
+        cameraControlVerticalBindings: [
+            cameraControlDeadzoneBinding,
+            cameraControlVerticalPowerBinding,
+            cameraControlVerticalTimeBinding,
+        ],
+        reverseBrakeFolder: proceduralPoseGui.reverseBrakeFolder,
         fieldRootFolder,
         interactionFolder,
         bodyFolder,
@@ -1048,7 +1001,7 @@ export function initHeroMotionGui({
         fieldCurveControl,
         jumpCurveControl,
         diveCurveControl,
-        proceduralPoseCurveControls: [...motionCurveControls, ...proceduralPoseCurveControls],
+        proceduralPoseCurveControls: [...motionCurveControls, ...proceduralPoseGui.controls],
     };
 }
 
@@ -1350,7 +1303,10 @@ function initProceduralPoseGUI(
         "Reset Procedural pose",
     );
 
-    return controls;
+    return {
+        controls,
+        reverseBrakeFolder: reverseFolder,
+    };
 }
 
 function initWorldModeGUI(folder: FolderApi, conf: HeroMotionConfig, onChange: () => void) {

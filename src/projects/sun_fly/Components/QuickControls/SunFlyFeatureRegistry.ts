@@ -31,6 +31,7 @@ import type {
     WorldWindParticleAnchor,
     WorldWindParticlePresentation,
     WorldWindParticleShape,
+    WorldWindParticleSizeSpace,
     WorldWindVisualizationQuality,
 } from "../WorldWind/WorldWindConfig";
 import type { ChunkLayerControl, ChunkLayerId, ChunkLayerSnapshot } from "../WorldField/ChunkLayerControl";
@@ -120,7 +121,10 @@ export type SunFlyFeatureSnapshot = {
         visualQuality: WorldWindVisualizationQuality;
         visualCount: number;
         visualParticlesPerChunk: number;
+        visualVerticalCells: number;
+        visualSizeSpace: WorldWindParticleSizeSpace;
         visualSize: number;
+        visualWorldSize: number;
         visualSizeVariation: number;
         visualOpacity: number;
         visualStreakLength: number;
@@ -139,6 +143,8 @@ export type SunFlyFeatureSnapshot = {
         debugScene: boolean;
         debugMapDensity: boolean;
         debugMapVectors: boolean;
+        debugMapFlowEnabled: boolean;
+        debugMapFlowSpeed: number;
         debugMapSurface: boolean;
         debugMapGrass: boolean;
         debugMapCloud: boolean;
@@ -458,8 +464,11 @@ export class SunFlyFeatureRegistry {
                 visualQuality: worldWind?.config.visualization.quality ?? "balanced",
                 visualCount: worldWind?.config.visualization.count ?? 4096,
                 visualParticlesPerChunk: worldWind?.config.visualization.particles_per_chunk ?? 48,
+                visualVerticalCells: worldWind?.config.visualization.vertical_cells ?? 5,
+                visualSizeSpace: worldWind?.config.visualization.size_space ?? "world",
                 visualSize: worldWind?.config.visualization.size ?? 2.2,
-                visualSizeVariation: worldWind?.config.visualization.size_variation ?? 0.42,
+                visualWorldSize: worldWind?.config.visualization.world_size ?? 0.055,
+                visualSizeVariation: worldWind?.config.visualization.size_variation ?? 0,
                 visualOpacity: worldWind?.config.visualization.opacity ?? 0.55,
                 visualStreakLength: worldWind?.config.visualization.streak_length ?? 0.18,
                 visualDensityResponse: worldWind?.config.visualization.density_response ?? 1,
@@ -483,6 +492,8 @@ export class SunFlyFeatureRegistry {
                 debugScene: worldWind?.config.debug.enabled === true,
                 debugMapDensity: worldWind?.config.debug.map_density_enabled === true,
                 debugMapVectors: worldWind?.config.debug.map_vectors_enabled === true,
+                debugMapFlowEnabled: worldWind?.config.debug.map_flow_enabled !== false,
+                debugMapFlowSpeed: worldWind?.config.debug.map_flow_speed ?? 1,
                 debugMapSurface: worldWind?.config.debug.map_surface_enabled === true,
                 debugMapGrass: worldWind?.config.debug.map_grass_enabled === true,
                 debugMapCloud: worldWind?.config.debug.map_cloud_enabled === true,

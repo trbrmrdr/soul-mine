@@ -88,7 +88,6 @@ export const HERO_SPIRIT_GUI = {
         },
         externalMix: { label: "External mix (Внешние факторы)", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
         movementMix: { label: "Movement mix (Движение птицы)", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
-        worldLock: { label: "World lock (Привязка к миру)", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
         releaseInherit: {
             label: "Release inherit (Наследование при отрыве)",
             min: 0,
@@ -143,7 +142,7 @@ export const HERO_SPIRIT_GUI = {
         trailCurlForce: { label: "Curl после отрыва", min: 0, max: 1, step: 0.005 } as NumberControlMeta,
         guideStrength: { label: "Сила шлейфа", min: 0, max: 1, step: 0.005 } as NumberControlMeta,
         trailSeconds: { label: "История шлейфа", min: 0.1, max: 4, step: 0.02 } as NumberControlMeta,
-        laneRetention: { label: "Сохранение полосы", min: 0, max: 1.5, step: 0.01 } as NumberControlMeta,
+        laneRetention: { label: "Сохранение полосы", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
         guideDelay: { label: "Задержка направляющей", min: 0, max: 2, step: 0.01 } as NumberControlMeta,
         sourceColorMix: { label: "Цвет исходного пера", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
         shellOpacity: { label: "Плотность оболочки", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
@@ -379,17 +378,17 @@ export const HERO_SPIRIT_ACTIVATION_INFO: ConfigDescriptionItem[] = [
 export const HERO_SPIRIT_MOTION_SYNC_INFO: ConfigDescriptionItem[] = [
     group(
         "Motion Sync",
-        "Разделяет художественную направляющую, фактическое движение птицы, перенос свободных частиц вместе с WorldField и внешнюю среду, чтобы каждый источник можно было безопасно смешивать или отключать.",
+        "Разделяет художественную направляющую, фактическое движение птицы, точный перенос свободных частиц вместе с WorldField и внешнюю среду.",
         [
             "Stylized сохраняет текущую Bezier-задержку и художественно собранный шлейф.",
-            "World locked оставляет уже отделившиеся частицы в логическом мире и компенсирует движение WorldField без нового render pass или второго particle pool.",
+            "World locked всегда на 100% компенсирует движение WorldField, но не замораживает частицу: после Peel продолжаются wind, drag, Curl и guide.",
             "Настройки не меняют Coat/Peel: до отрыва частица продолжает следовать анимированной поверхности птицы.",
         ],
     ),
     field(
         "mode",
         "Пространство шлейфа",
-        "Переключает текущий Stylized-перенос и World locked-перенос уже отделившейся частицы; сохранённые значения обоих путей не удаляются.",
+        "Переключает художественный Stylized-перенос и точное World-пространство уже отделившейся частицы; отдельной силы World lock намеренно нет.",
         [
             "Stylized — текущая направляющая и визуально сглаженное отставание.",
             "World locked — точная компенсация сдвига мира после Peel с дальнейшим свободным drift.",
@@ -398,17 +397,12 @@ export const HERO_SPIRIT_MOTION_SYNC_INFO: ConfigDescriptionItem[] = [
     field(
         "external_mix",
         "Внешние факторы",
-        "Процент влияния внешнего ветра MorphMesh и будущих environmental-факторов на Spirit: 0 полностью исключает их, 1 применяет их в полном объёме. WorldField/world-scroll сюда намеренно не входит и регулируется отдельно через world_lock.",
+        "Процент влияния внешнего ветра MorphMesh и будущих environmental-факторов на Spirit: 0 полностью исключает их, 1 применяет их в полном объёме. Точный WorldField/world-scroll сюда намеренно не входит.",
     ),
     field(
         "movement_mix",
         "Движение птицы",
-        "Общий процент обратного потока от фактического движения птицы: 0 убирает только hero-derived перенос, 1 возвращает точную прежнюю реакцию. В Surface масштабируется speed_influence, в Legacy — relative_wind и velocity_inherit; external wind, Curl/guide, WorldField advection, world_lock и явный release_inherit не меняются.",
-    ),
-    field(
-        "world_lock",
-        "Привязка к миру",
-        "Смешивает точную компенсацию frame-delta WorldField для свободного Trail: 0 оставляет stylized transport, 1 удерживает отделившуюся частицу в логическом мире; это не множитель ветра.",
+        "Общий процент обратного потока от фактического движения птицы до отделения: 0 убирает только hero-derived перенос, 1 возвращает полную реакцию. External wind, свободные Curl/guide, точная World-компенсация и одноразовый release_inherit не меняются.",
     ),
     field(
         "release_inherit",
@@ -437,9 +431,9 @@ export const HERO_SPIRIT_EMITTER_INFO: ConfigDescriptionItem[] = [
 export const HERO_SPIRIT_GENERATOR_INFO: ConfigDescriptionItem[] = [
     group("Генератор", "Управляет индивидуальным циклом рождения и смерти внутри фиксированного GPU-пула."),
     field("emission_rate", "Поток", "Множитель скорости индивидуальных таймеров рождения; не создаёт CPU-генератор и не зависит от FPS."),
-    field("spawn_delay", "Окно рождения", "Случайная пауза min–max перед повторным использованием умершей частицы; размывает синхронные полосы."),
+    field("spawn_delay", "Окно рождения", "Wall-time пауза min–max перед повторным использованием умершей частицы; первый fill Smooth/Speed распределяется от нулевого кадра до выбранной точки этого окна, убирая скрытую паузу и стартовый burst."),
     field("lifetime", "Время жизни", "Случайная длительность min–max от рождения на птице до полного затухания в шлейфе."),
-    field("start_ramp", "Плавный старт Legacy", "Только в Activation: Flight распределяет первое заполнение particle-пула во времени; в Smooth/Speed плотностью старта целиком управляет Rise time."),
+    field("start_ramp", "Плавный старт Legacy", "Только в Activation: Flight распределяет первое заполнение particle-пула; Smooth/Speed используют activation envelope вместе с wall-time окном spawn_delay."),
 ];
 
 export const HERO_SPIRIT_SIMULATOR_INFO: ConfigDescriptionItem[] = [
@@ -488,14 +482,14 @@ export const HERO_SPIRIT_SURFACE_FLOW_INFO: ConfigDescriptionItem[] = [
     field("source_offset", "Отступ источника", "Начальный сдвиг sampled-точки вдоль нормали до применения clearance; это отдельное значение Surface Dissolve и оно не перезаписывает Legacy surface_offset."),
     field("scale", "Масштаб эффекта", "Масштабирует локальное пространство solver относительно текущего персонажа; изменение пересобирает ресурсы, чтобы surface atlas и движение оставались согласованными."),
     field("reset_distance", "Порог телепорта", "Сбрасывает историю и GPU-state после большого скачка героя; предотвращает длинную соединительную полосу через сцену."),
-    field("duration", "Время у поверхности", "Полная длительность стадий Coat и Peel в секундах; она определяет, насколько долго силуэт птицы остаётся читаемым до входа частицы в свободный Trail."),
-    field("coat_fraction", "Фаза покрытия", "Доля surface-duration, в течение которой частица почти полностью повторяет skinned anchor; большее значение создаёт плотную оболочку, но откладывает видимый разлёт."),
+    field("duration", "Время у поверхности", "Точная wall-time длительность Coat и Peel от фактического рождения частицы; lifetime и simulator.speed эту паузу больше не растягивают."),
+    field("coat_fraction", "Фаза покрытия", "Доля точного wall-time интервала Surface, в течение которой частица повторяет skinned anchor; большее значение создаёт плотную оболочку, но откладывает видимый разлёт."),
     field("follow", "Следование перу", "Вес привязки позиции к анимированному anchor во время Coat/Peel; высокое значение удерживает точки на махающих крыльях, низкое разрешает раннее отставание."),
     field("tangent_wind", "Касательный ветер", "Множитель относительного воздушного потока после проекции на плоскость пера; двигает частицу вдоль поверхности, не проталкивая её внутрь модели."),
     field("slide", "Скольжение по перу", "Добавляет направленное движение вдоль сохранённого tangent пера; помогает частице пройти по крылу или хвосту до подъёма, а не сразу растечься вокруг anchor."),
     field("lift", "Подъём от пера", "Скорость наружу по нормали во время Peel; отделяет частицу от поверхности без резкого радиального выброса."),
     field("clearance", "Зазор поверхности", "Минимальная защитная высота над текущей skinned-поверхностью; предотвращает проскакивание частицы внутрь крыла, корпуса или хвоста при анимации."),
-    field("jitter", "Неоднородность отделения", "Сдвигает момент и характер Peel отдельно для каждой частицы; небольшое значение убирает синхронные полосы, большое разрушает цельный силуэт."),
+    field("jitter", "Неоднородность отделения", "Даёт стабильный для каждого рождения пространственный и временной сдвиг Peel; новый seed выбирается при следующем respawn, но внутри жизни не мерцает."),
     field("curl_force", "Поверхностный Curl", "Сила мелкого вихря, спроецированного в касательную плоскость во время Coat/Peel; добавляет живое движение без проникновения в поверхность."),
     field("start_size", "Начальный размер", "Доля общего particle_size в момент рождения; частица плавно вырастает к размеру дальнего шлейфа по мере освобождения."),
     field("trajectory", "Траектория", "Выбирает, как направление птицы, её XYZ-скорость и ветер формируют поток после Peel.", [
@@ -510,9 +504,9 @@ export const HERO_SPIRIT_SURFACE_FLOW_INFO: ConfigDescriptionItem[] = [
     field("wind_influence", "Влияние ветра", "Вес внешнего ветра MorphMesh в Surface release-flow; Legacy wind_influence не изменяется."),
     field("trail_curl_force", "Curl после отрыва", "Сила свободного Curl только после Peel; отдельна от поверхностного curl_force и от Legacy curl_force."),
     field("guide_strength", "Сила шлейфа", "Вес отложенной Bezier-направляющей Surface Dissolve; собирает дальний след, сохраняя source lane."),
-    field("trail_seconds", "История шлейфа", "Длина истории траектории для Surface Bezier; отдельна от Legacy trail_seconds."),
+    field("trail_seconds", "История шлейфа", "Длина истории Surface Bezier и wall-time длительность плавного включения guide после его задержки; отдельна от Legacy trail_seconds."),
     field("lane_retention", "Сохранение полосы", "Управляет поперечным стягиванием уже released-частицы к Bezier: 0 сводит её к центру, 1 сохраняет текущую боковую полосу и направляет только вдоль Trail, не повторяя новые взмахи skinned-anchor."),
-    field("guide_delay", "Задержка направляющей", "Откладывает в реальных секундах влияние центральной Bezier-траектории после Peel; частица успевает выйти за силуэт птицы прежде, чем дальний guide начнёт собирать шлейф, а simulator.speed не меняет эту паузу."),
+    field("guide_delay", "Задержка направляющей", "Считает реальные секунды только после полного Peel; затем guide плавно включается за trail_seconds, а simulator.speed не меняет эти интервалы."),
     field("source_color_mix", "Цвет исходного пера", "Смешивает sampled albedo точки рождения с палитрой Spirit: 0 оставляет цвета эффекта, 1 максимально сохраняет цвет соответствующего пера или участка тела."),
     field("shell_opacity", "Плотность оболочки", "Множитель непрозрачности только близкой Coat/Peel-фазы; позволяет сделать читаемую поверхность птицы, не утяжеляя прозрачность дальнего шлейфа."),
     field("release_curve_preset", "Плавность отделения", "Preset общей MotionCurve для перехода Coat/Peel → Trail; меняет темп потери привязки без повторного easing каждого simulation-step."),

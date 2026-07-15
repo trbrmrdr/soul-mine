@@ -107,7 +107,16 @@ export const GRASS_INTERACTION_PULSE_INFO: ConfigDescriptionItem[] = [
     { name: "fade", desc: "Собственное время затухания после завершения прохода. Оно не зависит от долгого close у bend trail." },
     { name: "soft", desc: "Мягкость вертикальной границы заливки вдоль стебля." },
     { name: "threshold", desc: "Минимальная сохранённая сила давления, при которой травинка запускает цветовой импульс." },
-    { name: "pressure contract", fieldHelp: false, desc: "Во время непрерывного давления кончик остаётся заряженным. Когда контактная точка перестаёт обновляться, сохранённый age ведёт заливку вниз и затем гасит её." },
+    { name: "pressure contract", fieldHelp: false, desc: "Рост сохранённого pressure ведёт заливку от кончика вниз уже во время контакта. После выхода из контакта age завершает проход и запускает собственное затухание." },
+];
+
+export const GRASS_INTERACTION_PULSE_MONITORS: MonitorListItem[] = [
+    { key: "pulse_enabled", label: "enabled", view: "graph", min: 0, max: 1 },
+    { key: "pulse_peak", label: "source peak", view: "graph", min: 0, max: 1 },
+    { key: "pulse_age", label: "source age", view: "graph", min: 0, max: 4 },
+    { key: "pulse_fill", label: "fill", view: "graph", min: 0, max: 1 },
+    { key: "pulse_output", label: "output", view: "graph", min: 0, max: 1 },
+    { key: "pulse_pixels", label: "source px", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
 ];
 
 export const GRASS_INTERACTION_INFO = {

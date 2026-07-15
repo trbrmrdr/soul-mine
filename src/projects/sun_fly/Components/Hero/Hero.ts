@@ -183,6 +183,11 @@ export class Hero extends BaseHero {
     constructor() {
         super();
         this.light_param = options.Read('hero_light_param', this.light_param, true);
+        // Снимаем legacy camera-блок до HeroMotion: motion сразу сохраняет
+        // каноническую схему confHero без удалённого motion.camera.
+        const legacyMotionCameraConfig = (
+            options.Get("confHero", {}) as { motion?: { camera?: unknown } } | null
+        )?.motion?.camera;
         this._heroModel = new HeroModel();
         this._heroAutoMotion = new HeroAutoMotion();
         this._heroMotion = new HeroMotion();
@@ -195,9 +200,7 @@ export class Hero extends BaseHero {
         });
         // Legacy jump-signal мигрирует из старых confHero-сейвов напрямую:
         // нормализованный motion-конфиг блока camera больше не содержит.
-        this._heroCamera.adoptLegacyJumpSignalConfig(
-            (options.Get("confHero", {}) as { motion?: { camera?: unknown } } | null)?.motion?.camera,
-        );
+        this._heroCamera.adoptLegacyJumpSignalConfig(legacyMotionCameraConfig);
         this.confHero = this._heroMotion.conf;
         this.confCamera = this._heroCamera.conf;
         this.posCamera = this._heroCamera.pos;
@@ -294,6 +297,11 @@ export class Hero extends BaseHero {
     }
 
     loadCharacterConfigFromOptions() {
+        // Character switch меняет storage namespace. Сохраняем legacy camera
+        // до канонизации confHero, затем переносим её поверх confCamera героя.
+        const legacyMotionCameraConfig = (
+            options.Get("confHero", {}) as { motion?: { camera?: unknown } } | null
+        )?.motion?.camera;
         this.light_param = options.Read('hero_light_param', this.light_param, true);
         this._heroModel.loadConfigFromOptions();
         this._heroAutoMotion.loadConfigFromOptions();
@@ -306,6 +314,7 @@ export class Hero extends BaseHero {
             focus: this._getFocusPoint(),
             debugVisible: true,
         });
+        this._heroCamera.adoptLegacyJumpSignalConfig(legacyMotionCameraConfig);
         this.helperBox.from.position.copy(this.confHero.spawn.position);
         this.helperBox.to.position.copy(this.confHero.spawn.position);
         // Сокет прыгнул в spawn — контракт обязан сообщить камере teleported.

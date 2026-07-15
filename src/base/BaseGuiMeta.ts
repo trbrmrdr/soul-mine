@@ -171,6 +171,132 @@ export const BASE_DEVELOPMENT_CAMERA_FIELDS: Record<string, ConfigFieldHelpMeta>
     },
 };
 
+export const BASE_HAND_TRACKING_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Quick start",
+        label: "Быстрый запуск",
+        desc: "MediaPipe локально определяет 21 точку кисти. В заголовке группы Enable запускает камеру, D включает отладочное наложение, а Управление рукой отдельно разрешает отправку осей в игру.",
+        bullets: [
+            "Для первой проверки оставьте «Требовать сохранённый жест» выключенным, покажите открытую ладонь и удерживайте её спокойно 0,22 секунды.",
+            "Зафиксированная позиция становится центром: перемещение ладони управляет движением, наклон плоскости ладони — камерой.",
+            "D работает как dry-run: показывает точки, neutral, оси и вектор камеры, даже когда команды в игру выключены.",
+            "Камера всегда выключается после перезагрузки; выбранный режим джойстика теперь сохраняется и ждёт следующего ручного запуска Tracking.",
+        ],
+    },
+];
+
+export const BASE_HAND_TRACKING_VISION_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Vision source",
+        label: "Распознавание",
+        desc: "Параметры webcam и HandLandmarker. Высокие confidence-пороги могут полностью скрыть руку; локальный ↺ возвращает безопасные исходные значения.",
+        bullets: [
+            "Одна рука дешевле двух и достаточно для управления.",
+            "Зеркало меняет video и экранные landmarks согласованно.",
+            "Тяжёлые настройки применяются один раз после отпускания слайдера.",
+        ],
+    },
+];
+
+export const BASE_HAND_TRACKING_OVERLAY_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Debug overlay",
+        label: "Отладочное отображение",
+        desc: "Screen-space слой поверх общего Base renderer. D в заголовке Hand Tracking включает слой независимо от публикации joystick-команд.",
+        bullets: [
+            "Жёлтый — ожидание/активация, голубой — симуляция, зелёный — управление передаётся в игру, фиолетовая стрелка — фактический yaw/pitch камеры.",
+            "Preview расположен слева сверху, чтобы его не закрывала Tweakpane справа.",
+            "«Показать видео» можно выключить: точки, скелет и оси останутся видимыми.",
+        ],
+    },
+];
+
+export const BASE_HAND_TRACKING_POSE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Pose snapshot",
+        label: "Сохранённый жест",
+        desc: "Необязательный пользовательский жест. Нажмите «Сохранить жест», держите выбранную форму пальцев примерно 0,45 секунды, затем включите требование жеста.",
+        bullets: [
+            "Если шаблона нет, включённое требование жеста не позволит джойстику активироваться — подсказка покажет причину.",
+            "«Новый центр» заново фиксирует текущие положение и наклон ладони без перезаписи формы пальцев.",
+            "Локальный ↺ удаляет шаблон и возвращает capture/gate к исходным значениям.",
+        ],
+    },
+];
+
+export const BASE_HAND_TRACKING_JOYSTICK_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Joystick mapping",
+        label: "Настройка джойстика",
+        desc: "Центр ладони создаёт moveX/moveZ, а нормаль ладони — look yaw/pitch. Источник зарегистрирован в AppInputRouter как base-hand-tracking с priority 40.",
+        bullets: [
+            "Ладонь влево/вправо — strafe; выше/ниже neutral — вперёд/назад.",
+            "Наклон плоскости ладони влево/вправо и вверх/вниз вращает камеру.",
+            "После изменения mapping neutral сбрасывается: снова спокойно удерживайте руку 0,22 секунды. ↺ возвращает рекомендуемый preset.",
+            "Прямые команды подъёма/пике пока не назначены: этот Base-source публикует только движение и обзор.",
+        ],
+    },
+];
+
+export const BASE_HAND_TRACKING_DIAGNOSTICS_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "Runtime diagnostics",
+        label: "Диагностика",
+        desc: "Живые статусы камеры, распознавания, pose gate и выходных осей. Поле «Подсказка» объясняет следующий шаг и причину отсутствия управления.",
+    },
+];
+
+export const BASE_HAND_TRACKING_FIELDS: Record<string, ConfigFieldHelpMeta> = {
+    trackingEnabled: { name: "trackingEnabled", label: "Распознавание рук", desc: "Запускает или останавливает webcam и распознавание кисти на текущую browser-сессию." },
+    debugOverlayEnabled: { name: "debugOverlayEnabled", label: "Отладочное отображение", desc: "Показывает video, landmarks, кости и управляющие векторы поверх активного renderer." },
+    joystickEnabled: { name: "joystickEnabled", label: "Управление рукой", desc: "Разрешает hand-source публиковать движение и обзор через общий input router. При выключении D продолжает dry-run без команд игре." },
+    requirePose: { name: "requirePose", label: "Требовать сохранённый жест", desc: "Требует совпадения с сохранённой формой пальцев. Если выключено, для быстрой проверки подходит любая уверенно найденная рука." },
+    preferredHand: { name: "preferredHand", label: "Управляющая рука", desc: "Выбирает управляющую руку при одновременном распознавании двух кистей." },
+    maxHands: { name: "maxHands", label: "Количество рук", desc: "Максимум распознаваемых кистей. Одна рука дешевле; две полезны для debug и будущей двухручной схемы." },
+    inferenceHz: { name: "inferenceHz", label: "Частота распознавания", desc: "Максимальная частота распознавания. Render loop и inference не создают очередь кадров." },
+    minHandDetectionConfidence: { name: "minHandDetectionConfidence", label: "Порог обнаружения", desc: "Минимальная уверенность первичного обнаружения ладони." },
+    minHandPresenceConfidence: { name: "minHandPresenceConfidence", label: "Порог присутствия", desc: "Минимальная уверенность присутствия кисти между последовательными кадрами." },
+    minTrackingConfidence: { name: "minTrackingConfidence", label: "Порог tracking", desc: "Минимальная уверенность landmark tracking до повторного полного обнаружения." },
+    mirror: { name: "mirror", label: "Зеркало", desc: "Зеркалит video и экранные landmarks согласованно для естественного webcam-управления." },
+    facingMode: { name: "facingMode", label: "Выбор камеры", desc: "Предпочтительная фронтальная или внешняя камера, если device id не задан." },
+    cameraWidth: { name: "cameraWidth", label: "Ширина камеры", desc: "Желаемая ширина webcam-потока; браузер может выбрать ближайший поддерживаемый режим." },
+    cameraHeight: { name: "cameraHeight", label: "Высота камеры", desc: "Желаемая высота webcam-потока." },
+    cameraFrameRate: { name: "cameraFrameRate", label: "Частота камеры", desc: "Желаемая частота кадров webcam независимо от inference Hz." },
+    showVideo: { name: "showVideo", label: "Показать видео", desc: "Показывает полупрозрачный webcam-кадр под landmarks." },
+    showSkeleton: { name: "showSkeleton", label: "Показать скелет", desc: "Рисует связи между 21 landmark кисти." },
+    showLandmarkIds: { name: "showLandmarkIds", label: "Показать номера точек", desc: "Подписывает точки индексами MediaPipe для настройки жестов." },
+    showVectors: { name: "showVectors", label: "Показать векторы", desc: "Показывает направления пальцев, движение и фактический вектор поворота камеры." },
+    showDiagnostics: { name: "showDiagnostics", label: "Показать диагностику", desc: "Показывает статус, latency, частоту inference, match и выходные оси joystick." },
+    viewMode: { name: "viewMode", label: "Режим отображения", desc: "Full растягивает координаты webcam на render viewport; Preview оставляет компактную панель." },
+    fit: { name: "fit", label: "Вписывание видео", desc: "Contain сохраняет весь webcam-кадр, Cover заполняет viewport с обрезкой." },
+    videoOpacity: { name: "videoOpacity", label: "Прозрачность видео", desc: "Прозрачность webcam-изображения под точками." },
+    previewWidth: { name: "previewWidth", label: "Ширина preview", desc: "Ширина компактного Preview в CSS-пикселях." },
+    minFrames: { name: "minFrames", label: "Кадры для записи", desc: "Минимальное количество стабильных landmark-наборов для pose snapshot." },
+    minDurationMs: { name: "minDurationMs", label: "Минимум записи", desc: "Минимальная длительность стабильной записи pose snapshot." },
+    maxDurationMs: { name: "maxDurationMs", label: "Таймаут записи", desc: "Время, после которого нестабильный snapshot завершается ошибкой." },
+    maxMeanDeviation: { name: "maxMeanDeviation", label: "Допустимый шум", desc: "Максимальный средний разброс нормализованной формы пальцев при записи." },
+    enterScore: { name: "enterScore", label: "Порог активации", desc: "Порог совпадения для начала активации сохранённой позиции." },
+    exitScore: { name: "exitScore", label: "Порог удержания", desc: "Более мягкий порог удержания уже активной позиции." },
+    dwellMs: { name: "dwellMs", label: "Время активации", desc: "Сколько миллисекунд жест должен быть стабилен перед включением joystick." },
+    lossGraceMs: { name: "lossGraceMs", label: "Допуск потери", desc: "Короткое окно возврата жеста; управляющие оси при потере всё равно сразу обнуляются." },
+    moveRangeX: { name: "moveRangeX", label: "Диапазон движения X", desc: "Экранное смещение ладони от neutral до полного strafe." },
+    moveRangeY: { name: "moveRangeY", label: "Диапазон движения Y", desc: "Экранное смещение ладони от neutral до полного движения вперёд/назад." },
+    moveDeadzone: { name: "moveDeadzone", label: "Мёртвая зона движения", desc: "Радиальная мёртвая зона вокруг neutral позиции." },
+    moveExponent: { name: "moveExponent", label: "Кривая движения", desc: "Степень response-кривой movement joystick." },
+    moveResponse: { name: "moveResponse", label: "Сглаживание движения", desc: "Скорость сглаживания выходных осей движения." },
+    lookYawRangeRadians: { name: "lookYawRangeRadians", label: "Диапазон yaw", desc: "Наклон ладони до максимальной скорости горизонтального обзора, в радианах." },
+    lookPitchRangeRadians: { name: "lookPitchRangeRadians", label: "Диапазон pitch", desc: "Наклон ладони до максимальной скорости вертикального обзора, в радианах." },
+    lookDeadzone: { name: "lookDeadzone", label: "Мёртвая зона камеры", desc: "Мёртвая зона наклона ладони вокруг neutral ориентации." },
+    lookExponent: { name: "lookExponent", label: "Кривая камеры", desc: "Степень response-кривой camera look." },
+    lookResponse: { name: "lookResponse", label: "Сглаживание камеры", desc: "Скорость сглаживания camera look." },
+    maxYawRate: { name: "maxYawRate", label: "Скорость yaw", desc: "Максимальная скорость поворота камеры по yaw, радиан в секунду." },
+    maxPitchRate: { name: "maxPitchRate", label: "Скорость pitch", desc: "Максимальная скорость поворота камеры по pitch, радиан в секунду." },
+    invertMoveX: { name: "invertMoveX", label: "Инвертировать движение X", desc: "Меняет местами движение ладони влево и вправо." },
+    invertMoveZ: { name: "invertMoveZ", label: "Инвертировать движение Z", desc: "Меняет местами движение вперёд и назад." },
+    invertLookYaw: { name: "invertLookYaw", label: "Инвертировать yaw", desc: "Инвертирует горизонтальное вращение камеры." },
+    invertLookPitch: { name: "invertLookPitch", label: "Инвертировать pitch", desc: "Инвертирует вертикальное вращение камеры." },
+};
+
 export const BASE_TOUCH_CONTROLS_INFO: ConfigDescriptionItem[] = [
     {
         name: "Сенсорное управление",

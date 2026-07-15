@@ -88,6 +88,7 @@ function createRuntime(target) {
         signal: null,
         logs: persistedLogs,
         intentionalStop: false,
+        readinessTimer: null,
     };
 }
 
@@ -148,6 +149,7 @@ function serializeRuntime(runtime) {
         projectId: runtime.target.projectId,
         port: runtime.target.port,
         openUrls: runtime.target.openUrls,
+        healthUrl: runtime.target.healthUrl || null,
         lanUrls: lanInterfaces.map((entry) => ({
             name: entry.name,
             address: entry.address,
@@ -231,22 +233,79 @@ function wait(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function clearReadinessTimer(runtime) {
+    if (!runtime.readinessTimer) return;
+    clearTimeout(runtime.readinessTimer);
+    runtime.readinessTimer = null;
+}
+
+function probeHealth(url, timeoutMs = 1200) {
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = (healthy) => {
+            if (settled) return;
+            settled = true;
+            resolve(healthy);
+        };
+        const request = http.get(url, (response) => {
+            response.resume();
+            finish(response.statusCode >= 200 && response.statusCode < 400);
+        });
+        request.setTimeout(timeoutMs, () => request.destroy(new Error("Health timeout")));
+        request.on("error", () => finish(false));
+    });
+}
+
+function scheduleReadinessProbe(runtime, child, delayMs = 120) {
+    if (!runtime.target.healthUrl || runtime.child !== child || runtime.intentionalStop) return;
+    clearReadinessTimer(runtime);
+    runtime.readinessTimer = setTimeout(async () => {
+        runtime.readinessTimer = null;
+        if (runtime.child !== child || runtime.intentionalStop || runtime.status === "stopping") return;
+        const healthy = await probeHealth(runtime.target.healthUrl);
+        if (runtime.child !== child || runtime.intentionalStop || runtime.status === "stopping") return;
+        if (healthy) {
+            if (runtime.status === "error") return;
+            if (runtime.status !== "running") {
+                runtime.status = "running";
+                runtime.exitCode = null;
+                appendLog(runtime, "control", `Health готов: ${runtime.target.healthUrl}`);
+                broadcastState();
+            }
+            return;
+        }
+        scheduleReadinessProbe(runtime, child, 350);
+    }, delayMs);
+    runtime.readinessTimer.unref?.();
+}
+
 async function stopTarget(targetId) {
     const runtime = processes.get(targetId);
     if (!runtime) throw new Error(`Неизвестный target: ${targetId}`);
     if (!runtime.child) return;
 
     const child = runtime.child;
+    clearReadinessTimer(runtime);
     runtime.intentionalStop = true;
     runtime.status = "stopping";
     appendLog(runtime, "control", "Остановка управляемого процесса…");
     broadcastState();
     killProcessGroup(child, "SIGTERM");
 
-    for (let attempt = 0; attempt < 20 && runtime.child === child; attempt++) await wait(100);
+    for (let attempt = 0; attempt < 50 && runtime.child === child; attempt++) await wait(100);
     if (runtime.child === child) {
         appendLog(runtime, "control", "Процесс не завершился по SIGTERM; отправлен SIGKILL.");
         killProcessGroup(child, "SIGKILL");
+        for (let attempt = 0; attempt < 20 && runtime.child === child; attempt++) await wait(100);
+    }
+    if (runtime.child === child) {
+        runtime.status = "error";
+        runtime.intentionalStop = false;
+        appendLog(runtime, "stderr", "Не получено terminal-событие после SIGKILL; перезапуск отменён.");
+        broadcastState();
+        const error = new Error(`Target ${targetId} не подтвердил остановку`);
+        error.statusCode = 500;
+        throw error;
     }
 }
 
@@ -275,7 +334,7 @@ async function startTarget(targetId) {
     appendLog(runtime, "control", `Запуск: ${runtime.target.command.join(" ")}`);
 
     const child = spawn(command, args, {
-        cwd: ROOT,
+        cwd: runtime.target.cwd || ROOT,
         env: { ...process.env, FORCE_COLOR: "0", SOULMINE_CONTROLLED: "true" },
         detached: process.platform !== "win32",
         shell: false,
@@ -283,16 +342,24 @@ async function startTarget(targetId) {
     });
     runtime.child = child;
     broadcastState();
+    scheduleReadinessProbe(runtime, child);
 
     child.stdout.on("data", (chunk) => appendLog(runtime, "stdout", chunk));
     child.stderr.on("data", (chunk) => appendLog(runtime, "stderr", chunk));
     child.on("error", (error) => {
+        if (runtime.child !== child) return;
+        clearReadinessTimer(runtime);
         appendLog(runtime, "stderr", error.stack || error.message);
+        runtime.child = null;
+        runtime.exitCode = null;
+        runtime.signal = null;
         runtime.status = "error";
+        runtime.intentionalStop = false;
         broadcastState();
     });
-    child.on("exit", (code, signal) => {
+    const finalizeChild = (code, signal) => {
         if (runtime.child !== child) return;
+        clearReadinessTimer(runtime);
         runtime.child = null;
         runtime.exitCode = code;
         runtime.signal = signal;
@@ -300,7 +367,9 @@ async function startTarget(targetId) {
         runtime.intentionalStop = false;
         appendLog(runtime, "control", `Процесс завершён: code=${code ?? "null"}, signal=${signal ?? "none"}`);
         broadcastState();
-    });
+    };
+    child.on("exit", finalizeChild);
+    child.on("close", finalizeChild);
     return serializeRuntime(runtime);
 }
 

@@ -276,10 +276,10 @@ function render() {
             });
         }
 
-        const busy = ["starting", "stopping"].includes(target.status);
-        card.querySelector(".start").disabled = busy || Boolean(target.pid) || owners.length > 0;
-        card.querySelector(".stop").disabled = busy || !target.pid;
-        card.querySelector(".restart").disabled = busy;
+        const stopping = target.status === "stopping";
+        card.querySelector(".start").disabled = stopping || Boolean(target.pid) || owners.length > 0;
+        card.querySelector(".stop").disabled = stopping || !target.pid;
+        card.querySelector(".restart").disabled = stopping;
         card.querySelector(".view-log").addEventListener("click", () => {
             state.selectedTargetId = target.id;
             render();

@@ -158,7 +158,7 @@ chunk records, поэтому отдельной distribution texture и per-fra
 - Каждый владелец создаёт один `ChunkLayerControl` поверх своего настоящего config. Один и тот же builder монтируется локально внутри `MorphMesh`, `Grass`, `Surface Objects` или `Trees` и центрально в `Chunks`; это две UI-проекции, но не два config и не mirror-runtime.
 - Локальная объектная Folder обязана оставаться полной: количество, окна и специфичные chunk-параметры доступны рядом с объектом. Центральный `Chunks` даёт одинаковое сравнение слоёв и двустороннюю кнопку `↗`; Quick `CHK` даёт только компактный срез того же контракта.
 - `CloudField` пока не получает отдельный chunk-tab: его spatial-контракт добавляется только вместе с production builder владельца. `Field Debug` находится в `Diagnostics`, потому что его локальные окна являются диагностикой, а не production LOD.
-- `Wind` управляет только пространственным окном `WorldWind` particles. Само поле ветра глобально и аналитично: оно не стримится и не создаёт CPU-объекты по клеткам. `Active Window` делит один GPU pool на логические клетки `WorldField`; population вычисляется как `window² × particles/chunk` и затем ограничивается quality/total cap. Размер окна использует базовый `chunkSize`, но не обрезается data-window `WorldField.ch_size`.
+- `Wind` управляет только пространственным окном `WorldWind` particles. Само поле ветра глобально и аналитично: оно не стримится и не создаёт CPU-объекты по клеткам. `Active Window` делит один GPU pool на XZ-клетки `WorldField`, а `Y Cells` — на стабильные слои внутри height range; population остаётся `window² × particles/chunk` и не умножается на Y, затем ограничивается quality/total cap. Размер окна использует базовый `chunkSize`, но не обрезается data-window `WorldField.ch_size`.
 - Названия контролов и accent-цвет владельца берутся из `*GuiMeta` либо из общего chunk-builder, поэтому config/runtime остаются у владельца.
 - Цвет заголовка обозначает владельца настройки; будущие зелёный/жёлтый/красный обозначают Near/Mid/Far и не должны смешиваться с цветом владельца.
 - Near/Mid/Far/Preload показываются единым интервалом внешних окон. Редактируется только правая граница: `Near · 0→3×3`, `Mid · 3×3→7×7`; левая граница всегда вычисляется из предыдущей зоны и не хранится вторым значением.
@@ -187,7 +187,7 @@ chunk records, поэтому отдельной distribution texture и per-fra
 - Grass: Camera Tiles, Organic Roots, per-band grass count и transition blend;
 - Surface Objects: Rocks/Shrubs/Cover per chunk и Preload;
 - Trees: total budget, fade curve/times, Center Exclusion и Legacy Far Proxy.
-- Wind Particles: active window, particles per chunk, total GPU pool cap и Hero/Camera anchor. Это распределение одного draw call, а не production wind chunks.
+- Wind Particles: active XZ window, Y Cells, particles per chunk, total GPU pool cap и Hero/Camera anchor. Это распределение одного draw call, а не production wind chunks.
 
 `Preload`, `Center Exclusion` и legacy proxy живут в `Advanced`: они не являются четвёртой основной визуальной LOD-зоной и не разрастаются в Quick Panel.
 
@@ -242,9 +242,9 @@ chunk records, поэтому отдельной distribution texture и per-fra
   frustum и fade не имеют права вырезать из неё пустые клетки; поэтому Trees не
   строит сетку по `_records`, где пустые чанки уже удалены бюджетом.
 - Wind Particle trace следует за выбранным Hero/Camera anchor, привязывается к
-  индексам базовых клеток `WorldField` и показывает полное `Active Window`. Он
-  использует тот же `ChunkLayerTraceView`, не зависит от density-culling частиц и
-  не увеличивает GPU pool.
+  общей XYZ-раскладке частиц и показывает полное `Active Window × Y Cells` одним
+  специализированным `LineSegments` draw. Он не зависит от density-culling частиц
+  и не увеличивает GPU pool.
 
 ## Зафиксированные решения из старого WorkPlan
 

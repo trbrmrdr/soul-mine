@@ -40,6 +40,7 @@ import {
 	GRASS_GUI,
 	GRASS_INTERACTION_INFO,
 	GRASS_INTERACTION_PULSE_INFO,
+	GRASS_INTERACTION_PULSE_MONITORS,
 	GRASS_OUTLINE_INFO,
 	GRASS_RENDER_MODES_INFO,
 	GRASS_RESPONSE_GRAPH_MONITORS,
@@ -1008,7 +1009,20 @@ export default class Grass extends Group {
 		interactionPulseFolder.addInput(trailPulse, 'fade_time', { label: 'fade, s', min: GRASS_TRAIL_LIMITS.pulseFade.min, max: GRASS_TRAIL_LIMITS.pulseFade.max, step: GRASS_TRAIL_LIMITS.pulseFade.step }).on('change', saveTrail);
 		interactionPulseFolder.addInput(trailPulse, 'softness', { label: 'soft', min: GRASS_TRAIL_LIMITS.pulseSoftness.min, max: GRASS_TRAIL_LIMITS.pulseSoftness.max, step: GRASS_TRAIL_LIMITS.pulseSoftness.step }).on('change', saveTrail);
 		interactionPulseFolder.addInput(trailPulse, 'threshold', { label: 'threshold', min: GRASS_TRAIL_LIMITS.pulseThreshold.min, max: GRASS_TRAIL_LIMITS.pulseThreshold.max, step: GRASS_TRAIL_LIMITS.pulseThreshold.step }).on('change', saveTrail);
-		addConfigDescriptionList({ folder: interactionPulseFolder, expanded: false, items: GRASS_INTERACTION_PULSE_INFO });
+		const interactionPulseInfoFolder = addConfigDescriptionList({
+			folder: interactionPulseFolder,
+			expanded: false,
+			items: GRASS_INTERACTION_PULSE_INFO,
+			model: this._interactionField.debugState,
+			monitors: GRASS_INTERACTION_PULSE_MONITORS,
+			lazyMonitors: true,
+			includeGraphs: true,
+		});
+		const syncPulseMetrics = () => {
+			this._interactionField.setPulseMetricsEnabled(interactionPulseInfoFolder.expanded === true);
+		};
+		interactionPulseInfoFolder.on('fold', syncPulseMetrics);
+		syncPulseMetrics();
 		interactionDebugFolder.addInput(trailPreview, 'height', { label: 'plane_h', min: GRASS_TRAIL_LIMITS.previewHeight.min, max: GRASS_TRAIL_LIMITS.previewHeight.max, step: GRASS_TRAIL_LIMITS.previewHeight.step }).on('change', saveTrail);
 		interactionDebugFolder.addInput(trailPreview, 'opacity', { label: 'opacity', min: GRASS_TRAIL_LIMITS.previewOpacity.min, max: GRASS_TRAIL_LIMITS.previewOpacity.max, step: GRASS_TRAIL_LIMITS.previewOpacity.step }).on('change', saveTrail);
 		interactionDebugFolder.addInput(trailPreview, 'mode', {

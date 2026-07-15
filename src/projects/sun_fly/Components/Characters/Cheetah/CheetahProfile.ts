@@ -16,7 +16,7 @@ export const CheetahProfile: CharacterProfile = {
             },
         },
         confHero: {
-            can_fly: false,
+            air_capability: "JUMP_ONLY",
             surface: {
                 align_h: 0.72,
             },
@@ -39,10 +39,8 @@ export const CheetahProfile: CharacterProfile = {
                 jump_1_h: 0.34,
                 jump_2_h: 0,
                 jump_up_t: 0.18,
-                jump_2_cd: 0.65,
             },
             fall: {
-                hover_k: 0,
                 dive_acc: 1.2,
                 dive_t: 0.18,
             },

@@ -17,6 +17,7 @@ import {
     normalizeTouchControlsConfig,
     TOUCH_CONTROLS_CONFIG_DEFAULTS,
 } from "./input/TouchControlsConfig";
+import { createHandTrackingSystemConfig } from "./input/hand/HandTrackingSettings";
 import {
     applySoulmineLoaderConfigToDocument,
     createSoulmineLoaderConfig,
@@ -117,6 +118,7 @@ export default class BaseOptions {
 
         loader: createSoulmineLoaderConfig(),
         touchControls: { ...TOUCH_CONTROLS_CONFIG_DEFAULTS },
+        handTracking: createHandTrackingSystemConfig(),
 
         objectColor: '#93deea',
         backColor: '#928282',
@@ -325,6 +327,9 @@ export default class BaseOptions {
 
         base.loader = createSoulmineLoaderConfig(base.loader);
         base.touchControls = normalizeTouchControlsConfig(base.touchControls);
+        // Camera permission and live control are session-scoped. Visual, detector,
+        // gesture and joystick calibration remain persisted in the project config.
+        base.handTracking = createHandTrackingSystemConfig(base.handTracking, true);
     }
 
     static getReleaseSettingsRevision() {

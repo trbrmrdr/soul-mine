@@ -8,6 +8,7 @@ import { NearFieldResponseState } from "../../Physics/NearFieldResponse";
 export type MotionMode = "HERO_MOVE" | "WORLD_SCROLL";
 export type FieldControllerMode = "NEAR_FIELD" | "ARCADE_FLOW";
 export type HeroFlightControlMode = "CAMERA_LEVEL" | "CAMERA_3D" | "FREE_ORBIT";
+export type HeroAirCapability = "JUMP_ONLY" | "GLIDE" | "POWERED_FLIGHT";
 
 export type GrassInteractionState = {
     position: Vector3;
@@ -33,7 +34,7 @@ export type HeroMotionDebugVector = {
     vector: Vector3;
     color: string;
     radius: number;
-    group?: "start" | "cruise" | "jump" | "dive" | "air_support" | "surface" | "field";
+    group?: "start" | "cruise" | "jump" | "dive" | "glide" | "surface" | "field";
 };
 
 export type HeroFieldDebugFocusState = {
@@ -211,10 +212,10 @@ export type HeroMotionConfig = {
             jump_camera: boolean;
         };
         motion_dive: boolean;
-        motion_air_support: boolean;
+        motion_glide: boolean;
         interaction: boolean;
     };
-    can_fly: boolean;
+    air_capability: HeroAirCapability;
     surface: {
         align_h: number;
     };
@@ -235,21 +236,10 @@ export type HeroMotionConfig = {
             dec_curve: Curve4;
             dec_curve_preset: CurvePresetName;
         };
-        air_support: {
-            enable: boolean;
+        glide: {
             support_k: number;
-            speed_min: number;
-            speed_full: number;
-            hold_t: number;
-            grace_t: number;
-            decay_t: number;
-            decay_curve_enable: boolean;
-            post_jump_settle_enable: boolean;
-            post_jump_settle_t: number;
-            post_jump_settle_k: number;
-            post_jump_settle_gap: number;
-            decay_curve: Curve4;
-            decay_curve_preset: CurvePresetName;
+            speed_range: HeroMotionRange;
+            vertical_damping_t: number;
         };
         control: {
             mode: HeroFlightControlMode;
@@ -339,7 +329,6 @@ export type HeroMotionConfig = {
         jump_1_h: number;
         jump_2_h: number;
         jump_up_t: number;
-        jump_2_cd: number;
         jump_2_window_t: number;
         air_repeat_t: number;
         requires_shift: boolean;
@@ -375,7 +364,6 @@ export type HeroMotionConfig = {
         boost_curve_preset: CurvePresetName;
     };
     fall: {
-        hover_k: number;
         dive_acc: number;
         dive_t: number;
         dive_curve: Curve4;

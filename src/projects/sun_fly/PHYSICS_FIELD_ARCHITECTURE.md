@@ -116,13 +116,15 @@
 - `body`
 - `move`
 - `jump`
+- `motion.glide`
 - `fall`
+- `air_capability`
 
 Уже выполнено:
 
 - `physics -> body`
 - `impact_t -> contact_t`
-- `fall.air_drag -> fall.hover_k`
+- legacy `fall.air_drag / fall.hover_k / motion.air_support` оставлены только как вход миграции старых сохранений;
 - `fall_curve -> dive_curve`
 - `fall_curve_preset -> dive_curve_preset`
 - `restitution` убран из пользовательского конфига
@@ -132,7 +134,26 @@
 
 - `field` описывает среду;
 - `body` описывает тело;
-- `move/jump/fall` описывают управляющее поведение героя.
+- `move/jump/motion.glide/fall` описывают управляющее поведение героя;
+- `air_capability` одним значением выбирает доступный набор воздушных команд.
+
+### Hero air capability
+
+Канонический runtime имеет ровно три режима:
+
+- `JUMP_ONLY` — наземный прыжок и один Double Jump до следующей реальной посадки;
+- `GLIDE` — тот же jump-контракт плюс зависящее от self-speed ослабление падения;
+- `POWERED_FLIGHT` — Glide плюс Air Lift, вертикальное управление камерой, dive, автоматический forward при взлёте с места и reverse brake.
+
+Инварианты границы Hero ↔ field:
+
+- Glide не хранит целевую высоту, не возвращает к старому слою и без нового вертикального импульса не создаёт подъём;
+- горизонтальный импульс, cruise и inertia сохраняются при наземном и воздушном прыжке;
+- в `JUMP_ONLY/GLIDE` Double Jump доступен один раз в любой момент до реальной посадки, без зависимости от старого jump-window;
+- launch-contact latch не позволяет тому же контакту сразу после импульса снова выставить gameplay `grounded` и переоткрыть Double Jump;
+- field solver при активном latch сохраняет право на численную коррекцию проникновения, но launch/upward-кадры не считаются новой посадкой; latch снимается на следующем устойчивом контакте без движения вверх, обычно после отделения, и не требует фиктивного отделения при нулевом или погашенном импульсе;
+- Air Lift, camera vertical, dive, auto-forward takeoff и reverse brake принадлежат только `POWERED_FLIGHT`;
+- `can_fly`, Altitude Hold, legacy release/decay и post-jump settle не являются runtime-возможностями; старые поля допустимы только на входе миграции сохранений.
 
 ### Стабилизация мира
 
@@ -559,7 +580,7 @@
 - `inertia`
 - input-derived motion
 - jump
-- hover
+- speed-dependent glide, если это разрешено `air_capability`
 - dive
 
 ### Единый response
@@ -603,13 +624,20 @@
 
 Оставляем:
 
+- `air_capability`
 - `move`
 - `jump`
+- `motion.glide`
 - `fall`
 
-`fall` сейчас означает не «физику падения мира», а воздушное поведение самого героя:
+`motion.glide` описывает только планирование самого героя:
 
-- `hover_k`
+- `support_k`
+- `speed_range`
+- `vertical_damping_t`
+
+`fall` хранит параметры powered-dive, а не гравитацию мира и не скрытое удержание высоты:
+
 - `dive_acc`
 - `dive_t`
 - `dive_curve`
@@ -755,6 +783,17 @@ field_w = abs(phi - hold_target_phi) < field_h ? 1 : 0
 
 ## Что нужно сделать дальше
 
+### Отложенный следующий этап: высокая скорость
+
+Текущий этап `air_capability` не решает скачки и стыки при экстремальной скорости мира. Следующим отдельным этапом нужно измерить и согласовать:
+
+- substeps/фиксированный шаг для `ARCADE_FLOW` и будущего Space Field;
+- порядок world-scroll, field sample, response и contact при большом `delta-time`;
+- мягкое перенесение `ride_phi/contact` между шагами без скрытой коррекции в Glide;
+- визуальные стыки carrier-а и фактические скачки тела как две разные причины.
+
+До этого измерения нельзя объявлять high-speed smoothing завершённым или лечить его камерой/Altitude Hold.
+
 ### Ближайшие шаги
 
 1. Довести `NearFieldResponse` до финальной unified-модели.
@@ -799,11 +838,11 @@ field_w = abs(phi - hold_target_phi) < field_h ? 1 : 0
 
 ## Контракт camera motion facts (граница поле ↔ камера)
 
-Камера героя не знает про ArcadeFlow, air_support или будущее Space Field.
+Камера героя не знает про ArcadeFlow, Glide или будущее Space Field.
 Единственная граница — `HeroCameraMotionState` (`Components/Hero/HeroMotionTypes.ts`),
 который поле обязано заполнять:
 
-- `selfVelocity` — собственное движение героя (input, прыжок, пике);
+- `selfVelocity` — собственное движение героя (input, jump, Air Lift, dive);
 - `worldVelocity` — всё, что делает с героем поле/поток/поверхность;
 - `rideK` (0..1) — насколько герой «подхвачен» полем (сейчас = `flow_w` из ArcadeFlow);
 - `rideVerticalSpeed` — вертикальная скорость, которую поле даёт герою (сейчас = `flow_v.y`);
@@ -812,12 +851,9 @@ field_w = abs(phi - hold_target_phi) < field_h ? 1 : 0
 При переходе на Space Field новое поле заполняет те же поля — камера
 (Vertical Rig / режимы) не меняется. Подробности: `Components/Hero/HeroCamera.ru.md`.
 
-Статус уходящих слоёв (2026-07):
+Статус legacy-миграции (2026-07):
 
-- `air_support` — legacy-симуляция полёта до Space Field. Внимание: даже при
-  `enable=false` его `support_k/hold_t` питают `legacyFlightLift01` в
-  `HeroForceStage.stepVerticalMotion` (базовый flight lift при `can_fly`) и
-  вертикальный drag. Контур удаляется целиком вместе с переходом на Space Field.
+- `can_fly`, `air_support`, Altitude Hold, legacy release/decay и post-jump settle допускаются только как вход старых сохранений. После apply/normalize runtime использует `air_capability` и `motion.glide`; обратной скрытой связи legacy-полей с `HeroForceStage` быть не должно.
 - Исправлен дефект ArcadeFlow: `layer.capture_layer=false` раньше выключал
   только debug-подпись, а layer hold (`normalW` от `hold_k`) продолжал тянуть
   героя к `target_phi`. Теперь флаг реально гейтит слой.

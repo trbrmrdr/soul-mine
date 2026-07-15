@@ -18,6 +18,7 @@ import {
     type WorldWindSample,
     type WorldWindSystem,
 } from "./WorldWindSystem";
+import { WorldWindVolumeLayout } from "./WorldWindVolumeLayout";
 
 const SEGMENTS_PER_ARROW = 3;
 const VERTICES_PER_SEGMENT = 2;
@@ -38,7 +39,7 @@ export class WorldWindDebugRenderer extends Group {
         vertexColors: true,
         transparent: true,
         opacity: 0.95,
-        depthTest: false,
+        depthTest: true,
         depthWrite: false,
         toneMapped: false,
     });
@@ -62,6 +63,8 @@ export class WorldWindDebugRenderer extends Group {
     private readonly _viewDirection = new Vector3();
     private readonly _worldUp = new Vector3(0, 1, 0);
     private readonly _fieldXZ = new Vector2();
+    private readonly _volumeLayout = new WorldWindVolumeLayout();
+    private readonly _volumeAnchorWorld = new Vector3();
 
     private _positions = new Float32Array(0);
     private _colors = new Float32Array(0);
@@ -78,7 +81,7 @@ export class WorldWindDebugRenderer extends Group {
         this.visible = false;
         this._lines.name = "WorldWind:DebugVectorGrid";
         this._lines.frustumCulled = false;
-        this._lines.renderOrder = 1000;
+        this._lines.renderOrder = 33;
         this._lines.userData.bloom = false;
         this.add(this._lines);
     }
@@ -108,15 +111,31 @@ export class WorldWindDebugRenderer extends Group {
             this._cloudHalfHeight = Math.max(0, Number(cloudHalfHeight));
         }
 
+        const xray = debug.scene_depth_mode === "xray";
+        this._material.depthTest = !xray;
+        this._lines.renderOrder = xray ? 1000 : 33;
+
         const gridXZ = Math.max(1, Math.floor(debug.scene_grid_xz));
         const gridY = Math.max(1, Math.floor(debug.scene_grid_y));
         const componentsPerSample = debug.source === "volume" ? 3 : 1;
         this._ensureLayout(gridXZ, gridY, componentsPerSample);
         if (!this._positionAttribute || !this._colorAttribute) return;
 
-        const chunkSize = worldField
-            ? Math.max(1, Number(worldField.chunkConfig.chunkSize) || 1)
-            : 1;
+        this._volumeAnchorWorld.copy(anchorWorld);
+        if (debug.slice === "cloud" && Number.isFinite(this._cloudSliceHeight)) {
+            this._volumeAnchorWorld.y = this._cloudSliceHeight;
+        } else if (debug.slice === "custom") {
+            this._volumeAnchorWorld.y = debug.slice_height;
+        }
+        const volumeMinHeight = gridY > 1 ? debug.scene_min_height : -0.0005;
+        const volumeMaxHeight = gridY > 1 ? debug.scene_max_height : 0.0005;
+        this._volumeLayout.update(worldField, this._volumeAnchorWorld, {
+            windowChunks: debug.scene_window_chunks,
+            verticalCells: debug.scene_grid_y,
+            minHeight: volumeMinHeight,
+            maxHeight: volumeMaxHeight,
+        });
+        const chunkSize = this._volumeLayout.chunkSize;
         const windowWorld = chunkSize * debug.scene_window_chunks;
         const minHeight = debug.scene_min_height;
         const maxHeight = Math.max(minHeight, debug.scene_max_height);
@@ -136,10 +155,10 @@ export class WorldWindDebugRenderer extends Group {
             const layer01 = gridY > 1 ? layer / (gridY - 1) : 0.5;
             for (let zIndex = 0; zIndex < gridXZ; zIndex += 1) {
                 const z01 = gridXZ > 1 ? zIndex / (gridXZ - 1) : 0.5;
-                const worldZ = anchorWorld.z + (z01 - 0.5) * windowWorld;
+                const worldZ = this._volumeLayout.centerWorld.z + (z01 - 0.5) * windowWorld;
                 for (let xIndex = 0; xIndex < gridXZ; xIndex += 1) {
                     const x01 = gridXZ > 1 ? xIndex / (gridXZ - 1) : 0.5;
-                    const worldX = anchorWorld.x + (x01 - 0.5) * windowWorld;
+                    const worldX = this._volumeLayout.centerWorld.x + (x01 - 0.5) * windowWorld;
 
                     this._samplePosition.set(worldX, anchorWorld.y, worldZ);
                     this._samplePosition.y = this._resolveSampleHeight(
@@ -253,21 +272,20 @@ export class WorldWindDebugRenderer extends Group {
             return anchorWorld.y;
         }
 
-        const heightOffset = minHeight + (maxHeight - minHeight) * layer01;
+        const layerOffset = (layer01 - 0.5)
+            * (gridY - 1)
+            * this._volumeLayout.verticalCellSize;
+        const relativeCellCenter = (minHeight + maxHeight) * 0.5 + layerOffset;
         if (debug.slice === "ground" && worldField) {
             worldField.worldToFieldPosition(this._samplePosition, this._fieldXZ);
             return worldField.origin.y
                 + worldField.sampleHeightField(this._fieldXZ.x, this._fieldXZ.y)
-                + heightOffset;
+                + relativeCellCenter;
         }
-        if (debug.slice === "cloud") {
-            const center = Number.isFinite(this._cloudSliceHeight)
-                ? this._cloudSliceHeight
-                : anchorWorld.y;
-            return center + heightOffset;
-        }
-        if (debug.slice === "custom") return debug.slice_height + heightOffset;
-        return anchorWorld.y + heightOffset;
+        // Hero/Cloud/Custom share the same snapped Y lattice as the particle
+        // volume. Ground remains terrain-relative, but samples the same cell
+        // centers inside the configured vertical interval.
+        return this._volumeLayout.centerWorld.y + layerOffset;
     }
 
     private _ensureLayout(gridXZ: number, gridY: number, componentsPerSample: number) {

@@ -2,11 +2,11 @@
 
 ## Назначение и терминология
 
-Generative Visual Pipeline — планируемый локальный инструмент Soulmine для проектирования настроения, ключевых кадров, переходов и повторяющихся видеофрагментов. Он нужен для быстрого поиска визуального языка заставок и фонов: хрустальные медузы, панорамное небо, полёт персонажа или птицы, смена света, темпа и внутреннего ритма.
+Generative Visual Pipeline — реализуемый отдельный локальный инструмент Soulmine для проектирования настроения, ключевых кадров, переходов и повторяющихся видеофрагментов. Он нужен для быстрого поиска визуального языка заставок и фонов: хрустальные медузы, панорамное небо, полёт персонажа или птицы, смена света, темпа и внутреннего ритма.
 
 `Tweakpane` — существующая панель настроек Soulmine. Устные названия «TwinPy», «TwinPane» и «TwinPaint» в контексте контролов следует понимать как Tweakpane, если отдельно не объявлен новый продукт с таким именем. Tweakpane редактирует канонический config, но не является хранилищем проекта, генеративным provider и очередью задач.
 
-Рабочий id будущего инструмента: `generative-visual-lab`. До реализации он является архитектурным планом, а не зарегистрированным target: не добавлять пустые записи в основной `dev-targets.json`, `package.json` или launcher manifest.
+Рабочий id инструмента: `generative-visual-lab`. Реализация находится в `.local-projects/generative-visual-lab/` и регистрируется только через ignored local manifest Dev Control; добавлять её в основной `dev-targets.json`, production launcher или release-граф Soulmine запрещено.
 
 ## Место в Soulmine
 
@@ -52,7 +52,7 @@ generative-visual-lab/
 
 `.local-projects/`, `dev-targets.local.json`, runtime projects, secrets и generation results игнорируются родительским Git Soulmine. Если workspace получает собственный `.git`, родительский репозиторий всё равно видит только игнорируемый каталог и не хранит gitlink/submodule. Создавать submodule не нужно. Git-инициализацию выполняет только пользователь или Codex после прямого запроса именно на эту Git-операцию.
 
-Workspace имеет собственные зависимости и Webpack 5, чтобы его сборка не входила в dependency graph Soulmine и не пересобирала игровые target. Он может использовать актуальный TypeScript и Tweakpane независимо от зафиксированных версий корневого проекта. Импортировать исходники Soulmine через относительные пути запрещено; реально нужный общий код позднее выносится в явный пакет, а не связывает два webpack-графа.
+Workspace имеет собственные зависимости и Webpack 5, поэтому его watcher не входит в граф игровых target и не запускает их пересборку. По прямому решению владельца лаборатория использует узкий host bridge к общей инфраструктуре `src/base/tweakpane` и `src/base/dev`, а Node service подключает общий `webpack/dev-reload-gate.js`. Версия Tweakpane лаборатории обязана совпадать с корневой версией Soulmine. Импортировать исходники `src/projects/*`, runtime игровых сцен или произвольные root-модули по-прежнему запрещено; при расширении bridge сначала фиксируется новый общий контракт здесь и в правилах workspace.
 
 Это DOM-приложение, поэтому наследование от `BaseApp`, Soulmine Loader и Three.js lifecycle не требуются. Визуальный canvas/Three.js preview добавляется только когда появляется конкретная функция, которой недостаточно обычного video/image preview.
 
@@ -118,7 +118,7 @@ Codex не запускает Dev Control или local target сам. Польз
 
 ### Runtime config
 
-`GenerativeVisualConfig` содержит настройки текущего интерфейса и генерации промпта: настроение, темп, число вариантов, длительность, выбранный preset. Это канонический config Tweakpane и обычного save/reset path Soulmine.
+`GenerativeVisualConfig` содержит runtime-настройки интерфейса, provider и autosave. Творческие `mood`/`motion` принадлежат `project.json`: центральный browser workflow и правая Tweakpane-панель редактируют одни и те же объекты документа через один apply/save path, без mirror-config.
 
 ### Project document
 
@@ -155,7 +155,7 @@ projects/<project-slug>/
 
 `project.json` — переносимый документ проекта. `jobs.json` — восстанавливаемый журнал очереди. `trash/` реализует обратимое удаление до явной очистки. Абсолютные пути компьютера в переносимых JSON запрещены.
 
-В рекомендуемом MVP файловым владельцем является local application service. Он работает только внутри настроенного `runtime-projects/`, нормализует slug/path и выполняет атомарную запись через временный sibling-файл и rename. UI общается с ним через same-origin API. Tweakpane-кнопки `Export JSON`/`Import JSON` сохраняются как переносимый backup и обмен с другим компьютером; localStorage хранит только UI/session preferences и аварийный draft, но не считается основной базой.
+Файловым владельцем является local application service. Он работает только внутри настроенного `runtime-projects/`, нормализует slug/path и выполняет атомарную запись через временный sibling-файл и rename. UI общается с ним через same-origin API. Tweakpane-кнопки `Save`/`Export`/`Copy`/`Import JSON` дают файловое сохранение, переносимый backup и обмен с другим компьютером; localStorage хранит только UI/session preferences и аварийный draft, но не считается основной базой.
 
 ## Контракт project.json
 
@@ -163,7 +163,7 @@ projects/<project-slug>/
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 3,
   "id": "crystal-jellyfish-flight",
   "name": "Crystal Jellyfish Flight",
   "createdAt": "2026-07-15T00:00:00.000Z",
@@ -175,6 +175,11 @@ projects/<project-slug>/
   },
   "scene": {
     "world": "Панорамное небо над холмистым полем",
+    "camera": "wide stable horizon",
+    "lighting": "soft daylight",
+    "materials": "prismatic glass",
+    "authorNote": "Герой выходит к морю, над берегом раскрывается огромная облачная арка",
+    "permanentAccent": "",
     "subjects": ["Хрустальные медузы", "Летящий по ветру персонаж"],
     "actions": [],
     "visualAnchors": ["cobalt depth", "prismatic glass", "large sky volume"],
@@ -187,15 +192,35 @@ projects/<project-slug>/
     "tension": -30,
     "awe": 70
   },
+  "motion": {
+    "motionSpeed": 50,
+    "changeMagnitude": 50,
+    "eventDensity": 50,
+    "smoothness": 70,
+    "loopDurationSec": 5,
+    "variantCount": 4
+  },
+  "creativeDirection": {
+    "activePromptCardId": "storm-flight",
+    "promptCards": [{
+      "id": "storm-flight",
+      "name": "Storm Flight (Полёт сквозь бурю)",
+      "description": "Forward motion through a vast changing sky (Движение вперёд через огромное изменчивое небо)",
+      "basePrompt": "aerial passage beneath sculptural storm clouds (воздушный проход под скульптурными грозовыми облаками)",
+      "referenceIds": ["ref-02"]
+    }],
+    "selectedReferenceIds": ["ref-02"]
+  },
   "keyframes": [],
   "transitions": [],
   "timeline": [],
+  "assets": [],
   "selectedAssetIds": [],
   "promptOverrides": {}
 }
 ```
 
-Все документы имеют `schemaVersion`. Загрузчик сначала валидирует JSON, затем применяет последовательные миграции `v1 -> v2`; молча угадывать неизвестные поля или сохранять поверх более новой версии запрещено.
+Все документы имеют `schemaVersion`. Текущая project schema — v3. Загрузчик применяет только последовательные миграции `v1 → v2 → v3`, затем полную validation; молча угадывать неизвестные поля или сохранять поверх более новой версии запрещено.
 
 ## Ключевые кадры и варианты
 
@@ -223,6 +248,14 @@ projects/<project-slug>/
 
 Итоговый prompt каждого отправленного job сохраняется как snapshot. После изменения бегунков UI показывает новый draft, но история уже отправленного job остаётся воспроизводимой.
 
+## Сценарий, prompt cards и визуальные референсы
+
+Основной авторский ввод — свободный текст `scene.authorNote`; пользователю не требуется заполнять техническую форму до получения рабочих drafts. Структурные scene и story-state поля остаются свёрнутой дополнительной настройкой.
+
+Каждый project v3 хранит собственную редактируемую копию шести стартовых prompt cards: `Monumental Shore`, `Storm Flight`, `Golden Fable`, `Open Meadow`, `Dry Journey`, `Living Canyon`. Активная карточка задаёт основу Frames и Video prompts; composer использует стабильный union `card.referenceIds → selectedReferenceIds` с dedupe. `Restore default cards` восстанавливает карточки и стартовый выбор in-place, не создавая mirror config.
+
+Canonical каталог содержит 11 записей `ref-01…ref-11` из `Resources/FableVisualRefs/`. Изображения выдаются standalone service только для чтения через `/visual-refs/<fileName>`; portable JSON хранит ID и prompt fragments, но не бинарники и не абсолютный host path. Референсы с исходными оверлеями используются только как композиционный сигнал, а prompts явно запрещают source text/watermark.
+
 ## Mood-модель и Tweakpane
 
 Вместо конфликтующих независимых эмоций используется четыре нормализованные оси `-100..100`:
@@ -231,6 +264,8 @@ projects/<project-slug>/
 - `energy`: сонное ↔ активное;
 - `tension`: спокойное ↔ тревожное;
 - `awe`: камерное ↔ восторженное/величественное.
+
+UI показывает оба полюса и текущий уровень `1/5…5/5`. `MoodSemantics.ts` является единственным владельцем mood-текста в composer: точное числовое значение каждой оси входит в prompt, а пять уровней меняют семантическую фразу; `valence` дополнительно меняет palette/color cue.
 
 Отдельные настройки движения:
 
@@ -241,9 +276,11 @@ projects/<project-slug>/
 - `loopDurationSec`;
 - `variantCount`.
 
-Tweakpane редактирует эти значения и вызывает один `applyConfig()/composeDraftPrompts()` path. Диапазоны, подписи, descriptions и reset boundaries находятся в `GenerativeVisualGuiMeta.ts`; Asset Grid и Timeline View читают тот же state, не создавая mirror-config.
+Основной browser workflow редактирует эти значения на стадиях `01 Project` и `03 Motion`; `04 Video / Generation` показывает переходы и video variants. Закреплённая справа Tweakpane-панель даёт дополнительную детальную проекцию тех же объектов и вызывает тот же compose/save path. Диапазоны, подписи, descriptions и reset boundaries находятся в `GenerativeVisualGuiMeta.ts`; Asset Grid и Timeline View читают тот же state, не создавая mirror-config. English/config-key остаётся первой подписью, а сложный смысл показывается по-русски в скобках согласно общему Tweakpane-контракту.
 
-У standalone workspace есть собственные `defaults/*.json` и schema migrations. Он не использует `BaseOptions.projectDefaultsLoader`, `projectSettingsFilePath` или `release:reset-settings`, потому что это контракты runtime Soulmine. Кнопки Reset в Tweakpane читают defaults workspace, а творческие проекты пользователя ими не подменяются.
+Fold-state, выбранные Tweakpane tabs, пользовательские числовые range/step и ширина правой панели хранятся общим `TweakpaneStateManager` отдельно от переносимого project JSON. Общая иерархия сохраняется: `Base → Dev Reload` и `Base → Project tools`. `Dev Reload` использует общий Soulmine gate: `AUTO` применяет только успешную сборку, `LOCKED` оставляет `NEW BUILD`, а `Reload now` перезагружает только текущую вкладку. Режим reload хранится в `sessionStorage` и не является настройкой проекта.
+
+У standalone workspace есть собственные `defaults/*.json` и schema migrations. Он не использует `BaseOptions.projectDefaultsLoader`, `projectSettingsFilePath` или `release:reset-settings`, потому что это контракты runtime Soulmine. Центральные Reset-controls читают defaults workspace и меняют только соответствующий раздел активного project in-place.
 
 ## Сборка промпта
 
@@ -251,10 +288,11 @@ Tweakpane редактирует эти значения и вызывает о�
 
 ```text
 visual foundation
++ active prompt card and visual references
 + scene description
 + current keyframe state
 + delta from previous frame
-+ mood phrases
++ exact mood signals and five-level phrases
 + motion and camera
 + light and materials
 + continuity constraints
@@ -264,12 +302,16 @@ visual foundation
 Авторские поля хранятся отдельно от скомпилированного текста. Пользователь может:
 
 - изменить исходное описание сцены;
+- выбрать/изменить одну из шести prompt cards и visual references;
+- восстановить канонические карточки отдельной подтверждённой командой;
 - добавить постоянный акцент;
 - добавить override одного кадра или перехода;
 - заморозить prompt snapshot;
 - сравнить draft с последним отправленным prompt.
 
 Для перехода prompt явно описывает только изменение между выбранными первым и последним кадрами и требует сохранить идентичность мира, персонажей, материалов и камеры там, где изменение не задано.
+
+Движение бегунка никогда не вызывает LLM/API: drafts обновляются синхронно, воспроизводимо и без расхода токенов. Будущий LLM допустим как явная команда создания новых карточек по нескольким пользовательским примерам; после сохранения карточки runtime composer снова работает локально.
 
 ## Timeline и экономия генераций
 
@@ -296,9 +338,12 @@ visual foundation
   "repeatMode": "forward",
   "crossfadeMs": 250,
   "promptSnapshot": "...",
+  "variantVideoAssetIds": ["vid-ab-01", "vid-ab-02"],
   "selectedVideoAssetId": null
 }
 ```
+
+Каждый переход может иметь несколько импортированных video variants; они отображаются с browser preview, выбираются и закрепляются отдельно. Первый завершившийся клип не выбирается автоматически. Изображение перетаскивается только на keyframe, видео — только на transition; MIME и расширение проверяются до upload.
 
 Финальный MP4/FFmpeg не входит в первый MVP. До появления export worker Timeline View является планом и preview player; позднее export renderer читает тот же JSON.
 
@@ -363,12 +408,12 @@ Service Worker Soulmine не должен считать рабочую папк
 В первый работающий срез входят:
 
 1. Самостоятельный local workspace с Webpack UI и application service, зарегистрированный через ignored local manifest Dev Control.
-2. Четыре mood axes и motion controls в Tweakpane.
-3. Редактор сцены, акцентов и ограничений.
-4. Детерминированные prompts для четырёх кадров `A/B/C/D`.
-5. Сетка импортированных/ручных вариантов и выбор одного варианта.
-6. Переходы `AB/BC/CD`, repeat/speed plan и video prompt preview.
-7. `project.json`, schema validation, import/export, атомарное service autosave и аварийный browser draft.
+2. Четыре понятные mood axes с точными signals, пятью уровнями и основные motion controls в стадиях `01/02/03/04`; Tweakpane справа является дополнительной детальной проекцией того же config.
+3. Свободный сценарий, свёрнутые детальные scene-поля, 6 редактируемых prompt cards и 11 read-only host-референсов.
+4. Детерминированные prompts для четырёх кадров `A/B/C/D` с готовой базовой драматургией.
+5. Сетка импортированных/перетащенных вариантов изображений и видео, preview, отдельные select и pin.
+6. Переходы `AB/BC/CD`, repeat/speed plan, video prompts и несколько `variantVideoAssetIds` на переход.
+7. `project.json` v3, migration `v1 → v2 → v3`, schema validation, Save/Export/Copy/Import, атомарное service autosave и валидируемый аварийный browser draft.
 8. Manual Codex, Local Import и Mock providers.
 9. Защищённая очистка previews/невыбранных assets.
 
@@ -380,7 +425,7 @@ Service Worker Soulmine не должен считать рабочую папк
 2. Создать `.local-projects/generative-visual-lab/`, его правила, package/webpack и schemas/defaults. Не выполнять `git init` без прямого запроса пользователя.
 3. Реализовать application service, чистые `PromptComposer` и JSON migrations с unit tests.
 4. Реализовать repository и mock/manual queue до настоящего API.
-5. Собрать Tweakpane, Asset Grid и Timeline View поверх одного state.
+5. Собрать левый реестр проектов, последовательные browser tabs, правую Tweakpane-панель, Asset Grid и Timeline View поверх одного state.
 6. Только после существования scripts добавить запись в ignored `dev-targets.local.json`.
 7. Выполнить корневой `npm run dev:validate`, тесты local workspace и его production build.
 8. Browser-проверку проводить через уже запущенный пользователем target по URL из manifest.
@@ -389,8 +434,10 @@ Service Worker Soulmine не должен считать рабочую папк
 
 - перезапуск страницы восстанавливает проект и manual/mock jobs;
 - изменение mood меняет draft prompts, но не старые snapshots;
+- соседние значения mood slider дают разные exact signals без противоречащих старых band-фраз;
+- активная prompt card и union её/project reference IDs одинаково влияют на preview, Frames и Video;
 - `A/B/C/D` могут иметь несколько вариантов и ровно один выбранный asset;
-- переходы всегда ссылаются на выбранные граничные кадры;
+- переходы всегда ссылаются на выбранные граничные кадры и могут иметь несколько video variants с отдельным выбранным клипом;
 - cache cleanup не удаляет выбранные/pinned/timeline assets;
 - отсутствие worker/API-ключа является штатным manual mode, а не ошибкой;
 - никакой секрет или абсолютный локальный путь не попадает в export JSON и логи.

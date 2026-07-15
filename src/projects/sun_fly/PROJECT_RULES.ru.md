@@ -56,7 +56,7 @@
 - Поверхность является частным случаем поля, а не отдельной физикой.
 - Контакт героя с землёй должен сходиться к near-field response, а не к отдельному solver-режиму.
 - Debug должен показывать реальные данные системы, а не удобную альтернативную картинку.
-- Для Bird/can_fly `Space` и `Ctrl/down` являются вертикальными командами; горизонтальная остановка живёт в `Shift+назад` / reverse brake. Подробный контракт: `MOVEMENT_RULES.md`, раздел `Bird / can_fly`.
+- Воздушная способность Hero задаётся одним `air_capability`: `JUMP_ONLY`, `GLIDE` или `POWERED_FLIGHT`. Только `POWERED_FLIGHT` получает Air Lift, вертикальное управление камерой, dive, автоматический forward при взлёте и `Shift+назад` / reverse brake; подробный контракт: `MOVEMENT_RULES.md`, раздел `Hero / air_capability`.
 - Bird Touch UI является тонким adapter-ом общей системы `src/base/input`: он показывает Takeoff/Jump/Double Jump/Ascend, Dive и Boost, но доступность и прогресс всегда читает из `HeroMotion`.
 - SunFly создаёт один `GameHudRoot`; Quick Controls, Motion HUD и Touch Controls монтируются в его именованные роли и не создают собственные fixed/visualViewport roots.
 - Все новые и перегруппированные пользовательские подписи сохраняют English/config-key primary. Русское напоминание в скобках и русское описание через `ⓘ` обязательны для длинного, сложного или неоднозначного смысла; очевидные стандартные controls не переводятся ради дублирования.

@@ -1,0 +1,29 @@
+.soulmine-hand-tracking-host {
+  position: fixed;
+  // Above the renderer, below project transitions, HUD and Tweakpane.
+  z-index: 17;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+
+.soulmine-hand-tracking-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+  user-select: none;
+}
+
+.soulmine-hand-tracking-overlay[hidden] {
+  display: none;
+}
+
+.soulmine-hand-tracking-overlay__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}

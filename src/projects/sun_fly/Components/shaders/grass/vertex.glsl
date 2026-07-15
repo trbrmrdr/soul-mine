@@ -478,13 +478,14 @@ void main() {
             float pulsePeak = clamp(interactionStateCenter.z, 0.0, 1.0);
             float pulseAge = max(0.0, interactionStateCenter.w);
             float pulseThreshold = clamp(uInteractionPulseThreshold, 0.0, 0.98);
-            float pressureK = smoothstep(
+            float pulseActivation = smoothstep(
                 pulseThreshold,
                 min(1.0, pulseThreshold + 0.12),
                 pulsePeak
             );
             float travelTime = max(0.01, uInteractionPulseTravelTime);
-            float travelK = clamp(pulseAge / travelTime, 0.0, 1.0);
+            float contactFill = smoothstep(pulseThreshold, 1.0, pulsePeak);
+            float travelK = clamp(contactFill + pulseAge / travelTime, 0.0, 1.0);
             float pulseFront = 1.0 - travelK;
             float pulseSoftness = max(0.001, uInteractionPulseSoftness);
             float verticalFill = smoothstep(
@@ -499,7 +500,7 @@ void main() {
                     travelTime + uInteractionPulseFadeTime,
                     pulseAge
                 );
-            vInteractionPulse = verticalFill * pulseFade * pressureK;
+            vInteractionPulse = verticalFill * pulseFade * pulseActivation;
         }
         float tailSampleBlend = smoothstep(0.015, 0.08, interactionMixLinear);
         float interactionMixK = mix(interactionMixCenter, interactionMixLinear, tailSampleBlend);

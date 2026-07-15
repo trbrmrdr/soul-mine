@@ -11,10 +11,29 @@ import {
 import { FieldCurveMode } from "../../Physics/FieldSample";
 import {
     FieldControllerMode,
+    HeroAirCapability,
     HeroFlightControlMode,
     HeroMotionConfig,
     HeroMotionRange,
 } from "./HeroMotionTypes";
+
+export function normalizeHeroAirCapability(
+    value: unknown,
+    legacyCanFly = false,
+): HeroAirCapability {
+    if (value === "JUMP_ONLY" || value === "GLIDE" || value === "POWERED_FLIGHT") {
+        return value;
+    }
+    return legacyCanFly ? "POWERED_FLIGHT" : "JUMP_ONLY";
+}
+
+export function heroCanGlide(conf: Pick<HeroMotionConfig, "air_capability">) {
+    return conf.air_capability === "GLIDE" || conf.air_capability === "POWERED_FLIGHT";
+}
+
+export function heroCanPoweredFlight(conf: Pick<HeroMotionConfig, "air_capability">) {
+    return conf.air_capability === "POWERED_FLIGHT";
+}
 
 export function normalizeHeroFlightControlMode(
     value: unknown,
@@ -43,10 +62,10 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
                 jump_camera: true,
             },
             motion_dive: true,
-            motion_air_support: true,
+            motion_glide: true,
             interaction: false,
         },
-        can_fly: true,
+        air_capability: "GLIDE",
         surface: {
             align_h: 0.7,
         },
@@ -67,21 +86,10 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
                 dec_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
                 dec_curve_preset: "ease_in_out",
             },
-            air_support: {
-                enable: true,
+            glide: {
                 support_k: 0.55,
-                speed_min: 0.08,
-                speed_full: 0.34,
-                hold_t: 0.22,
-                grace_t: 0.85,
-                decay_t: 1.15,
-                decay_curve_enable: false,
-                post_jump_settle_enable: false,
-                post_jump_settle_t: 0.36,
-                post_jump_settle_k: 0.85,
-                post_jump_settle_gap: 0.055,
-                decay_curve: cloneCurve(CURVE_PRESETS.ease_in_out),
-                decay_curve_preset: "ease_in_out",
+                speed_range: { min: 0.18, max: 0.34 },
+                vertical_damping_t: 0.22,
             },
             control: {
                 mode: "CAMERA_LEVEL",
@@ -205,7 +213,6 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
             jump_1_h: 0.9,
             jump_2_h: 0.78,
             jump_up_t: 0.22,
-            jump_2_cd: 0.42,
             jump_2_window_t: 0.42,
             air_repeat_t: 0.42,
             requires_shift: false,
@@ -241,7 +248,6 @@ export function createHeroMotionDefaultConfig(): HeroMotionConfig {
             boost_curve_preset: "jump_arc",
         },
         fall: {
-            hover_k: 0.55,
             dive_acc: 0.92,
             dive_t: 0.22,
             dive_curve: cloneCurve(CURVE_PRESETS.dive_arc),
@@ -262,8 +268,10 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
     if (!source || typeof source !== "object") return;
 
     conf.spawn.position.copy(objV3Get(source?.spawn?.position ?? conf.spawn.position));
-    if (source?.can_fly != null) {
-        conf.can_fly = !!source.can_fly;
+    if (source?.air_capability != null) {
+        conf.air_capability = normalizeHeroAirCapability(source.air_capability);
+    } else if (source?.can_fly != null) {
+        conf.air_capability = normalizeHeroAirCapability(undefined, source.can_fly === true);
     }
     if (source?.debug && typeof source.debug === "object") {
         if (source.debug.motion != null) {
@@ -292,8 +300,9 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
         if (source.debug.motion_dive != null) {
             conf.debug.motion_dive = source.debug.motion_dive !== false;
         }
-        if (source.debug.motion_air_support != null) {
-            conf.debug.motion_air_support = source.debug.motion_air_support !== false;
+        const motionGlideDebug = source.debug.motion_glide ?? source.debug.motion_air_support;
+        if (motionGlideDebug != null) {
+            conf.debug.motion_glide = motionGlideDebug !== false;
         }
         if (source.debug.interaction != null) {
             conf.debug.interaction = source.debug.interaction === true;
@@ -343,31 +352,25 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
                 }
             }
         }
-        if (motion.air_support && typeof motion.air_support === "object") {
+        if (motion.glide && typeof motion.glide === "object") {
+            const glide = motion.glide;
+            if (glide.support_k != null) conf.motion.glide.support_k = Number(glide.support_k);
+            if (glide.speed_range != null) applyRangeSource(conf.motion.glide.speed_range, glide.speed_range);
+            if (glide.vertical_damping_t != null) {
+                conf.motion.glide.vertical_damping_t = Number(glide.vertical_damping_t);
+            }
+        } else if (motion.air_support && typeof motion.air_support === "object") {
+            // Legacy migration: speed lift always used idle_speed..cruise.max_speed;
+            // old speed_min/speed_full belonged only to the removed altitude memory.
             const support = motion.air_support;
-            if (support.enable != null) conf.motion.air_support.enable = support.enable !== false;
-            if (support.support_k != null) conf.motion.air_support.support_k = Number(support.support_k);
-            if (support.speed_min != null) conf.motion.air_support.speed_min = Number(support.speed_min);
-            if (support.speed_full != null) conf.motion.air_support.speed_full = Number(support.speed_full);
-            if (support.hold_t != null) conf.motion.air_support.hold_t = Number(support.hold_t);
-            if (support.grace_t != null) conf.motion.air_support.grace_t = Number(support.grace_t);
-            if (support.decay_t != null) conf.motion.air_support.decay_t = Number(support.decay_t);
-            if (support.decay_curve_enable != null) {
-                conf.motion.air_support.decay_curve_enable = support.decay_curve_enable === true;
-            }
-            if (support.post_jump_settle_enable != null) {
-                conf.motion.air_support.post_jump_settle_enable = support.post_jump_settle_enable === true;
-            }
-            if (support.post_jump_settle_t != null) conf.motion.air_support.post_jump_settle_t = Number(support.post_jump_settle_t);
-            if (support.post_jump_settle_k != null) conf.motion.air_support.post_jump_settle_k = Number(support.post_jump_settle_k);
-            if (support.post_jump_settle_gap != null) conf.motion.air_support.post_jump_settle_gap = Number(support.post_jump_settle_gap);
-            if (support.decay_curve != null) conf.motion.air_support.decay_curve = curveFromUnknown(support.decay_curve, conf.motion.air_support.decay_curve);
-            if (support.decay_curve_preset != null) {
-                conf.motion.air_support.decay_curve_preset = normalizePreset(support.decay_curve_preset);
-                if (conf.motion.air_support.decay_curve_preset !== "custom") {
-                    conf.motion.air_support.decay_curve = cloneCurve(CURVE_PRESETS[conf.motion.air_support.decay_curve_preset]);
-                }
-            }
+            if (support.support_k != null) conf.motion.glide.support_k = Number(support.support_k);
+            if (support.hold_t != null) conf.motion.glide.vertical_damping_t = Number(support.hold_t);
+            conf.motion.glide.speed_range.min = Number(source?.animation?.idle_speed ?? conf.animation.idle_speed);
+            conf.motion.glide.speed_range.max = Number(
+                motion?.cruise?.max_speed
+                ?? source?.field?.arcade?.move?.cruise_speed
+                ?? conf.motion.cruise.max_speed,
+            );
         }
         // Блок motion.camera удалён: legacy jump-signal мигрирует в камеру
         // напрямую из raw-сейва (Hero.ts → adoptLegacyJumpSignalConfig).
@@ -623,17 +626,16 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
         if (source.jump.jump_t != null) {
             conf.jump.jump_up_t = Number(source.jump.jump_t);
         }
-        if (source.jump.jump_2_cd != null) {
-            conf.jump.jump_2_cd = Number(source.jump.jump_2_cd);
-        }
-        if (source.jump.jump_cd != null) {
-            conf.jump.jump_2_cd = Number(source.jump.jump_cd);
-        }
+        const legacyJumpCooldown = source.jump.jump_2_cd ?? source.jump.jump_cd;
         if (source.jump.jump_2_window_t != null) {
             conf.jump.jump_2_window_t = Number(source.jump.jump_2_window_t);
+        } else if (legacyJumpCooldown != null) {
+            conf.jump.jump_2_window_t = Number(legacyJumpCooldown);
         }
         if (source.jump.air_repeat_t != null) {
             conf.jump.air_repeat_t = Number(source.jump.air_repeat_t);
+        } else if (legacyJumpCooldown != null) {
+            conf.jump.air_repeat_t = Number(legacyJumpCooldown);
         }
         if (source.jump.requires_shift != null) {
             conf.jump.requires_shift = source.jump.requires_shift === true;
@@ -749,11 +751,19 @@ export function applyHeroMotionConfig(conf: HeroMotionConfig, source: any) {
         if (source.fall.gravity != null) {
             conf.field.gravity = Number(source.fall.gravity);
         }
-        if (source.fall.hover_k != null) {
-            conf.fall.hover_k = Number(source.fall.hover_k);
-        }
-        if (source.fall.air_drag != null) {
-            conf.fall.hover_k = Number(source.fall.air_drag);
+        if (source?.motion?.glide == null && source?.motion?.air_support == null) {
+            const legacyGlideK = source.fall.hover_k ?? source.fall.air_drag;
+            if (legacyGlideK != null) {
+                conf.motion.glide.support_k = Number(legacyGlideK);
+                conf.motion.glide.speed_range.min = Number(
+                    source?.animation?.idle_speed ?? conf.animation.idle_speed,
+                );
+                conf.motion.glide.speed_range.max = Number(
+                    source?.motion?.cruise?.max_speed
+                    ?? source?.field?.arcade?.move?.cruise_speed
+                    ?? conf.motion.cruise.max_speed,
+                );
+            }
         }
         if (source.fall.dive_acc != null) {
             conf.fall.dive_acc = Number(source.fall.dive_acc);
@@ -823,7 +833,7 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
             jump_camera: true,
         },
         motion_dive: true,
-        motion_air_support: true,
+        motion_glide: true,
         interaction: false,
     };
     conf.debug.motion = conf.debug.motion === true;
@@ -838,9 +848,9 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.debug.motion_jump_channels.jump = conf.debug.motion_jump_channels.jump !== false;
     conf.debug.motion_jump_channels.jump_camera = conf.debug.motion_jump_channels.jump_camera !== false;
     conf.debug.motion_dive = conf.debug.motion_dive !== false;
-    conf.debug.motion_air_support = conf.debug.motion_air_support !== false;
+    conf.debug.motion_glide = conf.debug.motion_glide !== false;
     conf.debug.interaction = conf.debug.interaction === true;
-    conf.can_fly = !!conf.can_fly;
+    conf.air_capability = normalizeHeroAirCapability(conf.air_capability);
     conf.surface.align_h = Math.max(0.001, readNumber(conf.surface?.align_h, 0.7));
     conf.motion = conf.motion ?? createHeroMotionDefaultConfig().motion;
     conf.motion.start = conf.motion.start ?? createHeroMotionDefaultConfig().motion.start;
@@ -854,20 +864,25 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.motion.cruise.dec_time = Math.max(0.001, readNumber(conf.motion.cruise.dec_time, 0.42));
     normalizeCurveConfig(conf.motion.cruise as unknown as Record<string, any>, "acc_curve", "acc_curve_preset", CURVE_PRESETS.ease_in_out);
     normalizeCurveConfig(conf.motion.cruise as unknown as Record<string, any>, "dec_curve", "dec_curve_preset", CURVE_PRESETS.ease_in_out);
-    conf.motion.air_support = conf.motion.air_support ?? createHeroMotionDefaultConfig().motion.air_support;
-    conf.motion.air_support.enable = conf.motion.air_support.enable !== false;
-    conf.motion.air_support.support_k = clamp01(readNumber(conf.motion.air_support.support_k, readNumber(conf.fall?.hover_k, 0.55)));
-    conf.motion.air_support.speed_min = Math.max(0, readNumber(conf.motion.air_support.speed_min, 0.08));
-    conf.motion.air_support.speed_full = Math.max(conf.motion.air_support.speed_min + 0.001, readNumber(conf.motion.air_support.speed_full, conf.motion.cruise.max_speed));
-    conf.motion.air_support.hold_t = Math.max(0.01, readNumber(conf.motion.air_support.hold_t, 0.22));
-    conf.motion.air_support.grace_t = Math.max(0, readNumber(conf.motion.air_support.grace_t, 0.85));
-    conf.motion.air_support.decay_t = Math.max(0.01, readNumber(conf.motion.air_support.decay_t, 1.15));
-    conf.motion.air_support.decay_curve_enable = conf.motion.air_support.decay_curve_enable === true;
-    conf.motion.air_support.post_jump_settle_enable = conf.motion.air_support.post_jump_settle_enable === true;
-    conf.motion.air_support.post_jump_settle_t = Math.max(0.001, readNumber(conf.motion.air_support.post_jump_settle_t, 0.36));
-    conf.motion.air_support.post_jump_settle_k = clamp01(readNumber(conf.motion.air_support.post_jump_settle_k, 0.85));
-    conf.motion.air_support.post_jump_settle_gap = Math.max(0, readNumber(conf.motion.air_support.post_jump_settle_gap, 0.055));
-    normalizeCurveConfig(conf.motion.air_support as unknown as Record<string, any>, "decay_curve", "decay_curve_preset", CURVE_PRESETS.ease_in_out);
+    conf.motion.glide = conf.motion.glide ?? createHeroMotionDefaultConfig().motion.glide;
+    conf.motion.glide.support_k = clamp01(readNumber(conf.motion.glide.support_k, 0.55));
+    conf.motion.glide.speed_range = conf.motion.glide.speed_range ?? {
+        min: conf.animation?.idle_speed ?? 0.18,
+        max: conf.motion.cruise.max_speed,
+    };
+    const normalizedGlideSpeedRange = normalizeRange(
+        conf.motion.glide.speed_range,
+        conf.animation?.idle_speed ?? 0.18,
+        conf.motion.cruise.max_speed,
+        0,
+        Math.max(10, conf.motion.cruise.max_speed * 4),
+    );
+    conf.motion.glide.speed_range.min = normalizedGlideSpeedRange.min;
+    conf.motion.glide.speed_range.max = normalizedGlideSpeedRange.max;
+    conf.motion.glide.vertical_damping_t = Math.max(
+        0.01,
+        readNumber(conf.motion.glide.vertical_damping_t, 0.22),
+    );
     conf.motion.control = conf.motion.control ?? createHeroMotionDefaultConfig().motion.control;
     conf.motion.control.mode = normalizeHeroFlightControlMode(conf.motion.control.mode);
     conf.motion.control.vertical_deadzone = clamp01(readNumber(conf.motion.control.vertical_deadzone, 0.18));
@@ -981,9 +996,8 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     if (conf.motion.start.sync_jump_t) {
         conf.motion.start.duration = conf.jump.jump_up_t;
     }
-    conf.jump.jump_2_cd = Math.max(0.01, readNumber(conf.jump.jump_2_cd, 0.42));
-    conf.jump.jump_2_window_t = Math.max(0.01, readNumber(conf.jump.jump_2_window_t, conf.jump.jump_2_cd));
-    conf.jump.air_repeat_t = Math.max(0.01, readNumber(conf.jump.air_repeat_t, conf.jump.jump_2_cd));
+    conf.jump.jump_2_window_t = Math.max(0.01, readNumber(conf.jump.jump_2_window_t, 0.42));
+    conf.jump.air_repeat_t = Math.max(0.01, readNumber(conf.jump.air_repeat_t, 0.42));
     conf.jump.requires_shift = conf.jump.requires_shift === true;
     conf.jump.ground_jump_visual_t = Math.max(0, readNumber(conf.jump.ground_jump_visual_t, 0.6));
     conf.jump.air_lift_enable = conf.jump.air_lift_enable === true;
@@ -1021,7 +1035,6 @@ export function normalizeHeroMotionConfigInPlace(conf: HeroMotionConfig) {
     conf.boost.ready_k = clamp01(readNumber(conf.boost.ready_k, 0.85));
     normalizeCurveConfig(conf.boost as unknown as Record<string, any>, "boost_curve", "boost_curve_preset", CURVE_PRESETS.jump_arc);
 
-    conf.fall.hover_k = conf.motion.air_support.support_k;
     conf.fall.dive_acc = Math.max(0, readNumber(conf.fall.dive_acc, 0.92));
     conf.fall.dive_t = Math.max(0.01, readNumber(conf.fall.dive_t, 0.22));
     conf.fall.dive_curve = curveFromUnknown(conf.fall.dive_curve, CURVE_PRESETS.dive_arc);

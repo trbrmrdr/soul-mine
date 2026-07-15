@@ -90,6 +90,8 @@ export type DebugMapWorldOverlayProvider = {
     availability?: () => DebugMapAvailability;
     /** Runtime-готовность источника, намеренно отделённая от сохранённого D-флага владельца. */
     getChannelAvailability?: (channel: Exclude<DebugMapWorldOverlayChannel, "all">) => DebugMapAvailability;
+    /** Одинаковый ключ означает, что в Overlay достаточно нарисовать один из каналов. */
+    getChannelCompositeKey?: (channel: Exclude<DebugMapWorldOverlayChannel, "all">) => string | null;
     draw: (context: DebugMapWorldOverlayContext) => void;
     legendLines?: () => readonly string[];
 };
@@ -98,6 +100,7 @@ type DebugMapRuntimeState = {
     enabled: boolean;
     available: boolean;
     reason: string;
+    compositeKey?: string | null;
 };
 
 type DebugMapPanelRecord = {
@@ -172,6 +175,8 @@ function ensureStyle() {
 .sun-fly-debug-map-tabs button { width:100%; overflow:hidden; border:1px solid rgba(180,205,235,.38); background:rgba(5,10,18,.72); color:inherit; padding:3px 6px; cursor:pointer; opacity:.68; text-align:left; white-space:nowrap; text-overflow:ellipsis; }
 .sun-fly-debug-map-tabs button.is-active { opacity:1; border-color:#7fd8ff; background:rgba(12,34,50,.9); }
 .sun-fly-debug-map-tabs button.is-enabled:not(.is-active) { opacity:.86; border-color:rgba(116,214,166,.55); }
+.sun-fly-debug-map-tab-row.is-linked { opacity:.58; }
+.sun-fly-debug-map-tab-row.is-linked button { border-style:dotted; }
 .sun-fly-debug-map-tabs button:disabled { cursor:not-allowed; opacity:.34; border-style:dashed; }
 .sun-fly-debug-map-opacity { display:none; width:100%; height:10px; margin:0; accent-color:#7fd8ff; cursor:ew-resize; }
 .sun-fly-debug-map-dock.is-overlay .sun-fly-debug-map-opacity { display:block; }
@@ -486,7 +491,8 @@ export class DebugMapDock {
         if (previous
             && previous.enabled === state.enabled
             && previous.available === state.available
-            && previous.reason === state.reason) return false;
+            && previous.reason === state.reason
+            && previous.compositeKey === state.compositeKey) return false;
         this._mapStates.set(id, state);
         return true;
     }
@@ -640,25 +646,65 @@ export class DebugMapDock {
         const enabled = entries.some(entry => entry.enabled);
         const available = entries.some(entry => entry.enabled && entry.state.available);
         const firstUnavailableReason = entries.find(entry => entry.enabled && !entry.state.available)?.state.reason;
+        const activeEntries = entries
+            .filter(entry => entry.enabled && entry.state.available)
+            .sort((a, b) => a.provider.id.localeCompare(b.provider.id));
+        const compositeParts = activeEntries.map(entry => {
+            const key = entry.provider.getChannelCompositeKey?.(channel);
+            return key ? `${entry.provider.id}:${key}` : null;
+        });
+        const compositeKey = activeEntries.length > 0 && compositeParts.every((part): part is string => part !== null)
+            ? compositeParts.join("|")
+            : null;
         const channelTitle = DEBUG_MAP_DEFINITIONS.find(definition => definition.channel === channel)?.title ?? channel;
         return {
             enabled,
             available,
+            compositeKey,
             reason: !enabled
                 ? `${channelTitle} D выключен`
                 : available ? "" : firstUnavailableReason || "World Wind source недоступен",
         };
     }
 
+    private _resolveOverlayAliases() {
+        const aliases = new Map<DebugMapDockActive, DebugMapDockActive>();
+        if (this.config.mode !== "overlay") return aliases;
+        const groups = new Map<string, DebugMapDefinition[]>();
+        DEBUG_MAP_DEFINITIONS.forEach((definition) => {
+            if (definition.kind !== "cpu" || !definition.channel) return;
+            const state = this._mapStates.get(definition.id);
+            if (!state?.enabled || !state.available || !state.compositeKey) return;
+            const group = groups.get(state.compositeKey) ?? [];
+            group.push(definition);
+            groups.set(state.compositeKey, group);
+        });
+        groups.forEach((definitions) => {
+            if (definitions.length < 2) return;
+            definitions.sort((a, b) => a.order - b.order);
+            const representative = definitions.find(definition => definition.id === "wind-vectors")
+                ?? definitions[0];
+            definitions.forEach((definition) => {
+                if (definition.id !== representative.id) aliases.set(definition.id, representative.id);
+            });
+        });
+        return aliases;
+    }
+
     private _syncLayout() {
         if (!this._root) return;
         const tabsMode = this.config.mode === "tabs";
         const overlayMode = this.config.mode === "overlay";
+        const overlayAliases = this._resolveOverlayAliases();
         const selectable = DEBUG_MAP_DEFINITIONS.filter(definition => {
             const state = this._mapStates.get(definition.id);
-            return state?.enabled === true && state.available === true;
+            return state?.enabled === true
+                && state.available === true
+                && (!overlayMode || !overlayAliases.has(definition.id));
         });
         const previousActive = this.config.active;
+        const activeRepresentative = overlayAliases.get(this.config.active);
+        if (overlayMode && activeRepresentative) this.config.active = activeRepresentative;
         const activeState = this._mapStates.get(this.config.active);
         if ((tabsMode || overlayMode) && (!activeState?.enabled || !activeState.available)) {
             const fallback = overlayMode
@@ -666,7 +712,10 @@ export class DebugMapDock {
                 : selectable[0];
             if (fallback) this.config.active = fallback.id;
         }
-        if (this.config.active !== previousActive) (this._folder as any)?.refresh?.();
+        if (this.config.active !== previousActive) {
+            this._save();
+            (this._folder as any)?.refresh?.();
+        }
         const hasStackPanel = DEBUG_MAP_DEFINITIONS.some(definition => this._mapStates.get(definition.id)?.enabled === true);
         this._root.style.display = this.config.enabled && (tabsMode || overlayMode || hasStackPanel) ? "flex" : "none";
         this._root.classList.toggle("is-overlay", overlayMode);
@@ -686,6 +735,10 @@ export class DebugMapDock {
                 reason: "Источник не зарегистрирован",
             };
             const usable = state.enabled && state.available;
+            const linkedTo = overlayMode ? overlayAliases.get(record.definition.id) : undefined;
+            const linkedTitle = linkedTo
+                ? DEBUG_MAP_DEFINITIONS.find(definition => definition.id === linkedTo)?.title
+                : undefined;
             const isActive = record.definition.id === this.config.active;
             const visible = !this.config.enabled
                 ? false
@@ -694,23 +747,26 @@ export class DebugMapDock {
                     : overlayMode
                         ? record.definition.kind === "gpu"
                             ? usable && isActive
-                            : usable
+                            : usable && !linkedTo
                         : state.enabled;
             record.panel.style.display = visible ? "block" : "none";
             record.panel.classList.toggle("is-unavailable", state.enabled && !state.available);
+            record.tabRow.classList.toggle("is-linked", linkedTo != null);
             record.panel.dataset.available = state.available ? "true" : "false";
             record.status.textContent = state.reason || "Источник недоступен";
             record.body.style.width = `${this.config.size}px`;
             record.body.style.height = `${this.config.size}px`;
             record.tabRow.style.display = tabsMode || (overlayMode && state.enabled) ? "" : "none";
-            record.tab.disabled = !usable;
+            record.tab.disabled = !usable || linkedTo != null;
             record.tab.classList.toggle("is-active", usable && isActive);
             record.tab.classList.toggle("is-enabled", state.enabled);
-            record.tab.title = usable
+            record.tab.title = linkedTo
+                ? `${record.definition.title}: совпадает с ${linkedTitle ?? linkedTo}; отдельный слой Overlay не рисуется`
+                : usable
                 ? `${record.definition.title}: доступно`
                 : `${record.definition.title}: ${state.reason || (state.enabled ? "источник недоступен" : "выключено владельцем")}`;
             record.opacity.value = String(this._getLayerOpacity(record.definition.id));
-            record.opacity.disabled = record.definition.kind === "gpu" || !usable;
+            record.opacity.disabled = record.definition.kind === "gpu" || !usable || linkedTo != null;
             if (record.canvas) {
                 record.canvas.style.opacity = overlayMode ? String(this._getLayerOpacity(record.definition.id)) : "1";
                 record.canvas.style.mixBlendMode = overlayMode ? "screen" : "normal";

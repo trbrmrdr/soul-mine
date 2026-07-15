@@ -45,9 +45,8 @@ export const HERO_CRUISE_DEBUG_LEGEND: DebugLegendItem[] = [
     line("total", "Total", "Итоговый вектор движения.", HERO_DEBUG_COLORS.motionTotal),
 ];
 
-export const HERO_AIR_SUPPORT_DEBUG_LEGEND: DebugLegendItem[] = [
-    line("air_support", "Support", "Компенсация Air support.", HERO_DEBUG_COLORS.motionAirSupport),
-    line("lift", "Lift", "Текущий lift-вклад.", HERO_DEBUG_COLORS.motionLift),
+export const HERO_GLIDE_DEBUG_LEGEND: DebugLegendItem[] = [
+    line("glide", "Glide", "Компенсация падения в режиме планирования.", HERO_DEBUG_COLORS.motionGlide),
     line("gravity", "Gravity", "Гравитация героя.", HERO_DEBUG_COLORS.motionGravity),
     line("drag", "Drag", "Вертикальное сопротивление.", HERO_DEBUG_COLORS.motionDrag),
 ];
@@ -64,7 +63,7 @@ export const HERO_DIVE_DEBUG_LEGEND: DebugLegendItem[] = [
 export const HERO_MOTION_DEBUG_LEGEND: DebugLegendItem[] = [
     ...HERO_START_DEBUG_LEGEND,
     ...HERO_CRUISE_DEBUG_LEGEND,
-    ...HERO_AIR_SUPPORT_DEBUG_LEGEND,
+    ...HERO_GLIDE_DEBUG_LEGEND,
     ...HERO_JUMP_DEBUG_LEGEND,
     ...HERO_DIVE_DEBUG_LEGEND,
 ];

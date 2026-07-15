@@ -1,10 +1,12 @@
 uniform sampler2D texturePosition;
 uniform sampler2D texturePrevPosition;
 uniform sampler2D textureVelocity;
+uniform sampler2D textureDefaultPosition;
 uniform float flipRatio;
 uniform float particleSize;
 uniform float surfaceFlowEnabled;
-uniform float surfacePhaseFraction;
+uniform float wallTime;
+uniform float surfaceDuration;
 uniform float surfaceStartSize;
 uniform mat4 prevModelViewMatrix;
 attribute vec3 positionFlip;
@@ -27,11 +29,12 @@ vec3 spiritParticleVertex(vec3 localVertex, vec3 velocity, float seed) {
 void main() {
     vec4 positionInfo = texture2D(texturePosition, fboUV);
     vec4 prevPositionInfo = texture2D(texturePrevPosition, fboUV);
-    vec3 velocity = texture2D(textureVelocity, fboUV).xyz;
-    float seed = fract(sin(dot(fboUV, vec2(127.1, 311.7))) * 43758.5453);
-    vActivationSeed = seed;
+    vec4 velocityInfo = texture2D(textureVelocity, fboUV);
+    vec3 velocity = velocityInfo.xyz;
+    float seed = texture2D(textureDefaultPosition, fboUV).w;
+    vActivationSeed = fract(sin(dot(fboUV, vec2(127.1, 311.7))) * 43758.5453);
     vec3 localVertex = position + (positionFlip - position) * flipRatio;
-    float surfaceAge = clamp((1.0 - positionInfo.w) / max(0.0001, surfacePhaseFraction), 0.0, 1.0);
+    float surfaceAge = spiritSurfaceAge(velocityInfo.w, wallTime, surfaceDuration);
     float surfaceSize = mix(surfaceStartSize, 1.0, smoothstep(0.0, 1.0, surfaceAge));
     float sizeScale = mix(1.0, surfaceSize, step(0.5, surfaceFlowEnabled));
     vec3 particleVertex = spiritParticleVertex(localVertex, velocity, seed) * sizeScale;

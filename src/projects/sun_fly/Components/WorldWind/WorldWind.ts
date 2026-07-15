@@ -9,7 +9,6 @@ import type {
 } from "../DebugMap/DebugMapDock";
 import type { WorldField } from "../WorldField/WorldField";
 import { ChunkLayerControl } from "../WorldField/ChunkLayerControl";
-import { ChunkLayerTraceView } from "../WorldField/ChunkLayerTraceView";
 import {
     applyWorldWindConfigInPlace,
     createWorldWindConfig,
@@ -20,6 +19,8 @@ import {
     type WorldWindParticleAnchor,
     type WorldWindParticlePresentation,
     type WorldWindParticleShape,
+    type WorldWindParticleSizeSpace,
+    type WorldWindSceneDepthMode,
     type WorldWindVisualizationMode,
     type WorldWindVisualizationQuality,
 } from "./WorldWindConfig";
@@ -31,6 +32,7 @@ import {
 } from "./WorldWindGui";
 import { WorldWindDebugRenderer } from "./WorldWindDebugRenderer";
 import { WorldWindParticleRenderer } from "./WorldWindParticleRenderer";
+import { WorldWindVolumeTraceView } from "./WorldWindVolumeTraceView";
 import {
     createWorldWindSample,
     WorldWindSystem,
@@ -57,7 +59,10 @@ export type WorldWindQuickPatch = {
     visualizationQuality?: WorldWindVisualizationQuality;
     visualizationCount?: number;
     visualizationParticlesPerChunk?: number;
+    visualizationVerticalCells?: number;
+    visualizationSizeSpace?: WorldWindParticleSizeSpace;
     visualizationSize?: number;
+    visualizationWorldSize?: number;
     visualizationSizeVariation?: number;
     visualizationOpacity?: number;
     visualizationStreakLength?: number;
@@ -75,8 +80,11 @@ export type WorldWindQuickPatch = {
     visualizationColorHigh?: string;
     particleConsumerMode?: WorldWindConsumerMode;
     debugEnabled?: boolean;
+    debugSceneDepthMode?: WorldWindSceneDepthMode;
     debugMapDensity?: boolean;
     debugMapVectors?: boolean;
+    debugMapFlowEnabled?: boolean;
+    debugMapFlowSpeed?: number;
     debugMapSurface?: boolean;
     debugMapGrass?: boolean;
     debugMapCloud?: boolean;
@@ -107,6 +115,7 @@ export type WorldWindDirectionalDebugSource = {
 };
 
 type WorldWindDirectionalMapConsumerId = "surface" | "grass" | "cloud" | "trees";
+type WorldWindMapFlowClock = { phase: number; elapsed: number };
 
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
@@ -139,11 +148,8 @@ export class WorldWind extends Group {
     private readonly _listeners = new Set<() => void>();
     private readonly _anchorWorld = new Vector3();
     private readonly _particleTraceAnchorWorld = new Vector3();
-    private readonly _particleTraceCenterField = new Vector2();
-    private readonly _particleTraceCenterWorld = new Vector3();
-    private readonly _particleChunkTrace = new ChunkLayerTraceView("WorldWindParticleChunkTrace");
+    private readonly _particleChunkTrace = new WorldWindVolumeTraceView("WorldWindParticleVolumeTrace");
     private _particleChunkLayerControl: ChunkLayerControl | null = null;
-    private _particleTraceLayoutKey = "";
     private _cloudSliceHeight = Number.NaN;
     private _cloudHalfHeight = 0;
     private _guiHandle: WorldWindGuiHandle | null = null;
@@ -176,6 +182,7 @@ export class WorldWind extends Group {
         horizontalSpeed: 0,
         verticalSpeed: 0,
     };
+    private readonly _mapFlowClocks = new Map<"world" | WorldWindDirectionalMapConsumerId, WorldWindMapFlowClock>();
     private readonly _directionalDebugSources = new Map<
         WorldWindDirectionalMapConsumerId,
         WorldWindDirectionalDebugSource
@@ -213,6 +220,7 @@ export class WorldWind extends Group {
                 || this.config.debug.map_trees_enabled,
             isChannelEnabled: (channel) => this._isDebugMapChannelEnabled(channel),
             getChannelAvailability: (channel) => this._getDebugMapChannelAvailability(channel),
+            getChannelCompositeKey: (channel) => this._getDebugMapChannelCompositeKey(channel),
             draw: (context) => this._drawDebugMap(context),
             legendLines: () => [
                 `WW ${this.config.debug.source} · ${this.config.debug.slice} slice`,
@@ -391,7 +399,16 @@ export class WorldWind extends Group {
         if (patch.visualizationParticlesPerChunk != null) {
             this.config.visualization.particles_per_chunk = patch.visualizationParticlesPerChunk;
         }
+        if (patch.visualizationVerticalCells != null) {
+            this.config.visualization.vertical_cells = patch.visualizationVerticalCells;
+        }
+        if (patch.visualizationSizeSpace != null) {
+            this.config.visualization.size_space = patch.visualizationSizeSpace;
+        }
         if (patch.visualizationSize != null) this.config.visualization.size = patch.visualizationSize;
+        if (patch.visualizationWorldSize != null) {
+            this.config.visualization.world_size = patch.visualizationWorldSize;
+        }
         if (patch.visualizationSizeVariation != null) {
             this.config.visualization.size_variation = patch.visualizationSizeVariation;
         }
@@ -445,8 +462,13 @@ export class WorldWind extends Group {
                 : patch.particleConsumerMode;
         }
         if (patch.debugEnabled != null) this.config.debug.enabled = patch.debugEnabled;
+        if (patch.debugSceneDepthMode != null) {
+            this.config.debug.scene_depth_mode = patch.debugSceneDepthMode;
+        }
         if (patch.debugMapDensity != null) this.config.debug.map_density_enabled = patch.debugMapDensity;
         if (patch.debugMapVectors != null) this.config.debug.map_vectors_enabled = patch.debugMapVectors;
+        if (patch.debugMapFlowEnabled != null) this.config.debug.map_flow_enabled = patch.debugMapFlowEnabled;
+        if (patch.debugMapFlowSpeed != null) this.config.debug.map_flow_speed = patch.debugMapFlowSpeed;
         if (patch.debugMapSurface != null) this.config.debug.map_surface_enabled = patch.debugMapSurface;
         if (patch.debugMapGrass != null) this.config.debug.map_grass_enabled = patch.debugMapGrass;
         if (patch.debugMapCloud != null) this.config.debug.map_cloud_enabled = patch.debugMapCloud;
@@ -467,6 +489,8 @@ export class WorldWind extends Group {
         this.system.resetIntegration();
         this.particleRenderer.commitLayout();
         options.Set(WORLD_WIND_CONFIG_KEY, this.config);
+        this._guiHandle?.refresh();
+        this._particleChunkLayerControl?.refresh();
         this._emit();
     }
 
@@ -486,7 +510,7 @@ export class WorldWind extends Group {
             title: "Wind Particles",
             tabTitle: "Wind",
             accent: "#63c9ff",
-            distributionSource: "WorldField XZ cells × stable Y layers × World Wind density (one GPU pool)",
+            distributionSource: "WorldField XYZ cells × World Wind density (one GPU pool)",
             enabled: {
                 id: "enabled",
                 label: "Particle Layer (Слой частиц)",
@@ -499,7 +523,7 @@ export class WorldWind extends Group {
             info: [
                 {
                     name: "logical cells",
-                    desc: "Окно следует за Hero или Camera и делится на клетки WorldField. Density/Hybrid добавляют стабильную пятислойную Y-решётку; это один GPU pool, а не CPU-эмиттеры по чанкам.",
+                    desc: "Окно следует за Hero или Camera и делится на стабильные XYZ-клетки. Число Y-слоёв настраивается, но это один GPU pool, а не CPU-эмиттеры по чанкам.",
                 },
                 {
                     name: "population",
@@ -513,9 +537,11 @@ export class WorldWind extends Group {
             monitors: {
                 model: this.particleRenderer.runtime as unknown as Record<string, any>,
                 items: [
-                    { key: "active_cells", label: "active cells" },
+                    { key: "active_cells", label: "active XZ cells" },
+                    { key: "active_volume_cells", label: "active XYZ cells" },
                     { key: "active_particles", label: "active particles" },
-                    { key: "particles_per_cell", label: "particles / cell", format: (value: number) => Number(value || 0).toFixed(1) },
+                    { key: "particles_per_cell", label: "particles / XZ cell", format: (value: number) => Number(value || 0).toFixed(1) },
+                    { key: "particles_per_volume_cell", label: "particles / XYZ cell", format: (value: number) => Number(value || 0).toFixed(1) },
                     { key: "quality_cap", label: "quality cap" },
                     { key: "pool_capacity", label: "pool capacity" },
                     { key: "vertical_layers", label: "Y layers" },
@@ -555,6 +581,7 @@ export class WorldWind extends Group {
                         enabled: defaults.enabled,
                         anchor: defaults.anchor,
                         window_chunks: defaults.window_chunks,
+                        vertical_cells: defaults.vertical_cells,
                         particles_per_chunk: defaults.particles_per_chunk,
                         count: defaults.count,
                         chunk_debug_enabled: defaults.chunk_debug_enabled,
@@ -664,6 +691,17 @@ export class WorldWind extends Group {
                             options: { Hero: "hero", Camera: "camera" },
                             onChange: apply,
                         },
+                        {
+                            id: "vertical_cells",
+                            label: "Y Cells (Ячейки по высоте)",
+                            model: visualization as unknown as Record<string, any>,
+                            key: "vertical_cells",
+                            min: 1,
+                            max: 15,
+                            step: 2,
+                            onChange: apply,
+                            quick: true,
+                        },
                     ],
                 },
             ],
@@ -676,6 +714,8 @@ export class WorldWind extends Group {
         if (commit) {
             this.particleRenderer.commitLayout();
             options.Set(WORLD_WIND_CONFIG_KEY, this.config);
+            this._guiHandle?.refresh();
+            this._particleChunkLayerControl?.refresh();
             this._emit();
         }
     }
@@ -705,7 +745,6 @@ export class WorldWind extends Group {
                 },
                 onCommit: () => {
                     this.commitConfig(true);
-                    this._guiHandle?.refresh();
                 },
                 onReset: () => this.commitConfig(true),
                 registerTarget,
@@ -721,6 +760,7 @@ export class WorldWind extends Group {
         this.debugRenderer.dispose();
         this._particleChunkTrace.dispose();
         this._particleChunkLayerControl = null;
+        this._mapFlowClocks.clear();
         this._listeners.clear();
         this.removeFromParent();
         this.clear();
@@ -734,37 +774,27 @@ export class WorldWind extends Group {
         const visualization = this.config.visualization;
         if (!visualization.chunk_debug_enabled) {
             this._particleChunkTrace.hide();
-            this._particleTraceLayoutKey = "";
             return;
         }
         const anchor = this._particleTraceAnchorWorld.copy(this._anchorWorld);
         if (visualization.anchor === "camera" && camera) camera.getWorldPosition(anchor);
-        this.worldField.worldToFieldPosition(anchor, this._particleTraceCenterField);
-        const chunkSize = Math.max(0.01, Number(this.worldField.chunkConfig.chunkSize) || 1);
-        const chunkX = this.worldField.generator.getChunkIndex(this._particleTraceCenterField.x, chunkSize);
-        const chunkZ = this.worldField.generator.getChunkIndex(this._particleTraceCenterField.y, chunkSize);
-        this.worldField.fieldToWorldPosition(
-            chunkX * chunkSize,
-            chunkZ * chunkSize,
-            anchor.y + visualization.chunk_debug_height_offset,
-            this._particleTraceCenterWorld,
+        const layout = this.particleRenderer.volumeLayout.update(
+            this.worldField,
+            anchor,
+            {
+                windowChunks: visualization.window_chunks,
+                verticalCells: visualization.vertical_cells,
+                minHeight: visualization.min_height,
+                maxHeight: visualization.max_height,
+            },
         );
-        // The planned grid topology changes only with window/chunk size. World
-        // scroll and anchor motion move the Group transform without rebuilding
-        // the LineSegments buffers every frame.
-        this._particleChunkTrace.position.copy(this._particleTraceCenterWorld);
-        const layoutKey = `${chunkSize}|${visualization.window_chunks}`;
-        if (layoutKey !== this._particleTraceLayoutKey) {
-            this._particleTraceLayoutKey = layoutKey;
-            this._particleChunkTrace.update(
-                true,
-                chunkSize,
-                [{ id: "active", outerWindow: visualization.window_chunks, color: "#63c9ff" }],
-                0,
-                0,
-                0,
-            );
-        }
+        this._particleChunkTrace.update(
+            true,
+            layout,
+            visualization.chunk_debug_height_offset,
+            this.config.debug.scene_depth_mode,
+            "#63c9ff",
+        );
     }
 
     private _prepareSampleContext(position: Vector3) {
@@ -862,6 +892,28 @@ export class WorldWind extends Group {
         return { available: true };
     }
 
+    private _getDebugMapChannelCompositeKey(
+        channel: Exclude<NonNullable<DebugMapWorldOverlayContext["channel"]>, "all">,
+    ) {
+        if (channel === "density" || channel === "trees") return null;
+        if (channel === "vectors") {
+            if (this.config.debug.source !== "resolved") return null;
+            if (this.config.debug.slice === "ground") return "resolved:ground";
+            if (this.config.debug.slice === "cloud") return "resolved:cloud";
+            return null;
+        }
+        const consumer = this.config.consumers[channel];
+        const unitResponse = [
+            consumer.response,
+            consumer.gust_response,
+            consumer.noise_response,
+            consumer.density_response,
+            consumer.vertical_response,
+        ].every(value => Math.abs(value - 1) <= 1e-6);
+        if (consumer.mode !== "world" || !unitResponse) return null;
+        return channel === "cloud" ? "resolved:cloud" : "resolved:ground";
+    }
+
     private _drawDebugMap(context: DebugMapWorldOverlayContext) {
         if (this._isDirectionalDebugChannel(context.channel)) {
             this._drawConsumerDebugMap(context, context.channel);
@@ -873,18 +925,53 @@ export class WorldWind extends Group {
         const grid = Math.max(1, config.map_grid_xz | 0);
         const cell = context.worldSize / grid;
         const mapCell = context.size / grid;
+        const halfWorld = context.worldSize * 0.5;
+        const firstCellX = Math.ceil((context.centerFieldX - halfWorld) / cell - 0.5);
+        const lastCellX = Math.floor((context.centerFieldX + halfWorld) / cell - 0.5);
+        const firstCellZ = Math.ceil((context.centerFieldZ - halfWorld) / cell - 0.5);
+        const lastCellZ = Math.floor((context.centerFieldZ + halfWorld) / cell - 0.5);
         const ctx = context.ctx;
         const color = this._debugSourceColor();
 
+        let flowPhase = 0;
+        if (drawVectors && config.map_flow_enabled) {
+            const phaseY = this._resolveMapSliceHeight(
+                context,
+                context.centerFieldX,
+                context.centerFieldZ,
+            );
+            context.worldField.fieldToWorldPosition(
+                context.centerFieldX,
+                context.centerFieldZ,
+                phaseY,
+                this._mapPosition,
+            );
+            this.sampleWorld(this._mapPosition, this._mapSample);
+            this._selectDebugVector(this._mapSample, this._mapVector);
+            flowPhase = this._advanceMapFlowClock(
+                "world",
+                Math.hypot(this._mapVector.x, this._mapVector.z),
+                cell,
+            );
+        }
+
         ctx.save();
         ctx.lineCap = "round";
-        for (let z = 0; z < grid; z += 1) {
-            for (let x = 0; x < grid; x += 1) {
-                const centerFieldX = context.centerFieldX + (x + 0.5 - grid * 0.5) * cell;
-                const centerFieldZ = context.centerFieldZ + (z + 0.5 - grid * 0.5) * cell;
+        for (let cellZ = firstCellZ; cellZ <= lastCellZ; cellZ += 1) {
+            for (let cellX = firstCellX; cellX <= lastCellX; cellX += 1) {
+                const centerFieldX = (cellX + 0.5) * cell;
+                const centerFieldZ = (cellZ + 0.5) * cell;
 
                 if (drawDensity) {
-                    this._drawDebugDensityCell(context, centerFieldX, centerFieldZ, cell, mapCell);
+                    this._drawDebugDensityCell(
+                        context,
+                        centerFieldX,
+                        centerFieldZ,
+                        cellX,
+                        cellZ,
+                        cell,
+                        mapCell,
+                    );
                 }
                 if (!drawVectors) continue;
 
@@ -903,13 +990,15 @@ export class WorldWind extends Group {
                 if (horizontal <= 1e-8 || length <= 0) continue;
                 const dx = this._mapVector.x / horizontal * length;
                 const dy = -this._mapVector.z / horizontal * length;
-                ctx.strokeStyle = color;
-                ctx.globalAlpha = 0.35 + density * 0.65;
-                ctx.lineWidth = Math.max(1, mapCell * 0.045);
-                ctx.beginPath();
-                ctx.moveTo(this._mapPoint.x - dx * 0.35, this._mapPoint.y - dy * 0.35);
-                ctx.lineTo(this._mapPoint.x + dx * 0.65, this._mapPoint.y + dy * 0.65);
-                ctx.stroke();
+                this._drawMapVectorGlyph(
+                    ctx,
+                    color,
+                    0.35 + density * 0.65,
+                    mapCell,
+                    dx,
+                    dy,
+                    flowPhase + hash01(cellX, cellZ, 401),
+                );
             }
         }
         ctx.restore();
@@ -925,6 +1014,11 @@ export class WorldWind extends Group {
         const grid = Math.max(1, this.config.debug.map_grid_xz | 0);
         const cell = context.worldSize / grid;
         const mapCell = context.size / grid;
+        const halfWorld = context.worldSize * 0.5;
+        const firstCellX = Math.ceil((context.centerFieldX - halfWorld) / cell - 0.5);
+        const lastCellX = Math.floor((context.centerFieldX + halfWorld) / cell - 0.5);
+        const firstCellZ = Math.ceil((context.centerFieldZ - halfWorld) / cell - 0.5);
+        const lastCellZ = Math.floor((context.centerFieldZ + halfWorld) / cell - 0.5);
         const referenceSpeed = Math.max(0.001, this.config.base.speed, local.speed);
         const colors: Record<WorldWindDirectionalMapConsumerId, string> = {
             surface: "#ffcf66",
@@ -933,14 +1027,43 @@ export class WorldWind extends Group {
             trees: "#d4a1ff",
         };
         const ctx = context.ctx;
+        let flowPhase = 0;
+        if (this.config.debug.map_flow_enabled) {
+            const phaseY = source.getSampleWorldY?.(
+                context.centerFieldX,
+                context.centerFieldZ,
+            ) ?? this._resolveMapSliceHeight(
+                context,
+                context.centerFieldX,
+                context.centerFieldZ,
+            );
+            context.worldField.fieldToWorldPosition(
+                context.centerFieldX,
+                context.centerFieldZ,
+                phaseY,
+                this._mapPosition,
+            );
+            const phaseState = this.resolveDirectionalConsumer(
+                consumerId,
+                local.directionToDeg,
+                local.enabled ? local.speed : 0,
+                this._mapPosition,
+                this._mapConsumerState,
+            );
+            flowPhase = this._advanceMapFlowClock(
+                consumerId,
+                Math.hypot(phaseState.velocity.x, phaseState.velocity.z),
+                cell,
+            );
+        }
         ctx.save();
         ctx.lineCap = "round";
         ctx.strokeStyle = colors[consumerId];
         ctx.fillStyle = colors[consumerId];
-        for (let z = 0; z < grid; z += 1) {
-            for (let x = 0; x < grid; x += 1) {
-                const fieldX = context.centerFieldX + (x + 0.5 - grid * 0.5) * cell;
-                const fieldZ = context.centerFieldZ + (z + 0.5 - grid * 0.5) * cell;
+        for (let cellZ = firstCellZ; cellZ <= lastCellZ; cellZ += 1) {
+            for (let cellX = firstCellX; cellX <= lastCellX; cellX += 1) {
+                const fieldX = (cellX + 0.5) * cell;
+                const fieldZ = (cellZ + 0.5) * cell;
                 const y = source.getSampleWorldY?.(fieldX, fieldZ)
                     ?? this._resolveMapSliceHeight(context, fieldX, fieldZ);
                 context.worldField.fieldToWorldPosition(fieldX, fieldZ, y, this._mapPosition);
@@ -958,12 +1081,15 @@ export class WorldWind extends Group {
                 const length = mapCell * this.config.debug.map_vector_scale * (0.14 + Math.min(1, strength) * 0.34);
                 const dx = resolved.velocity.x / horizontal * length;
                 const dy = -resolved.velocity.z / horizontal * length;
-                ctx.globalAlpha = 0.35 + Math.min(1, strength) * 0.6;
-                ctx.lineWidth = Math.max(1, mapCell * 0.045);
-                ctx.beginPath();
-                ctx.moveTo(this._mapPoint.x - dx * 0.35, this._mapPoint.y - dy * 0.35);
-                ctx.lineTo(this._mapPoint.x + dx * 0.65, this._mapPoint.y + dy * 0.65);
-                ctx.stroke();
+                this._drawMapVectorGlyph(
+                    ctx,
+                    colors[consumerId],
+                    0.35 + Math.min(1, strength) * 0.6,
+                    mapCell,
+                    dx,
+                    dy,
+                    flowPhase + hash01(cellX, cellZ, 503),
+                );
                 ctx.globalAlpha = 0.22 + Math.min(1, strength) * 0.28;
                 ctx.beginPath();
                 ctx.arc(this._mapPoint.x, this._mapPoint.y, Math.max(1, mapCell * 0.07), 0, Math.PI * 2);
@@ -977,10 +1103,71 @@ export class WorldWind extends Group {
         ctx.restore();
     }
 
+    private _drawMapVectorGlyph(
+        ctx: CanvasRenderingContext2D,
+        color: string,
+        alpha: number,
+        mapCell: number,
+        dx: number,
+        dy: number,
+        rawPhase: number,
+    ) {
+        const startX = this._mapPoint.x - dx * 0.35;
+        const startY = this._mapPoint.y - dy * 0.35;
+        const endX = this._mapPoint.x + dx * 0.65;
+        const endY = this._mapPoint.y + dy * 0.65;
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = alpha;
+        ctx.lineWidth = Math.max(1, mapCell * 0.045);
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(endX, endY);
+        ctx.stroke();
+        if (!this.config.debug.map_flow_enabled) return;
+
+        const phase = rawPhase - Math.floor(rawPhase);
+        ctx.fillStyle = color;
+        ctx.globalAlpha = Math.min(1, alpha + 0.24);
+        ctx.beginPath();
+        ctx.arc(
+            startX + (endX - startX) * phase,
+            startY + (endY - startY) * phase,
+            Math.max(0.8, mapCell * 0.06),
+            0,
+            Math.PI * 2,
+        );
+        ctx.fill();
+    }
+
+    private _advanceMapFlowClock(
+        id: "world" | WorldWindDirectionalMapConsumerId,
+        horizontalSpeed: number,
+        cellWorldSize: number,
+    ) {
+        const elapsed = Number.isFinite(this.system.runtime.elapsedSeconds)
+            ? this.system.runtime.elapsedSeconds
+            : 0;
+        let clock = this._mapFlowClocks.get(id);
+        if (!clock) {
+            clock = { phase: 0, elapsed };
+            this._mapFlowClocks.set(id, clock);
+        }
+        const delta = clamp(elapsed - clock.elapsed, 0, 0.5);
+        clock.elapsed = elapsed;
+        const phaseDelta = Math.max(0, horizontalSpeed)
+            * delta
+            * this.config.debug.map_flow_speed
+            / Math.max(0.001, cellWorldSize);
+        clock.phase = (clock.phase + phaseDelta) % 1;
+        return clock.phase;
+    }
+
     private _drawDebugDensityCell(
         context: DebugMapWorldOverlayContext,
         centerFieldX: number,
         centerFieldZ: number,
+        cellX: number,
+        cellZ: number,
         cell: number,
         mapCell: number,
     ) {
@@ -991,22 +1178,22 @@ export class WorldWind extends Group {
         ctx.fillStyle = WORLD_WIND_DEBUG_COLORS.density;
 
         for (let index = 0; index < count; index += 1) {
-            const offsetX = (hash01(centerFieldX, centerFieldZ, index * 3 + 1) - 0.5) * cell * jitter;
-            const offsetZ = (hash01(centerFieldX, centerFieldZ, index * 3 + 2) - 0.5) * cell * jitter;
+            const offsetX = (hash01(cellX, cellZ, index * 3 + 1) - 0.5) * cell * jitter;
+            const offsetZ = (hash01(cellX, cellZ, index * 3 + 2) - 0.5) * cell * jitter;
             const fieldX = centerFieldX + offsetX;
             const fieldZ = centerFieldZ + offsetZ;
             const y = this._resolveMapSliceHeight(context, fieldX, fieldZ);
             context.worldField.fieldToWorldPosition(fieldX, fieldZ, y, this._mapPosition);
             this.sampleWorld(this._mapPosition, this._mapSample);
             const density = clamp(this._mapSample.density01, 0, 1);
-            if (hash01(centerFieldX, centerFieldZ, index * 3 + 3) > density) continue;
+            if (hash01(cellX, cellZ, index * 3 + 3) > density) continue;
 
             context.fieldToMap(fieldX, fieldZ, this._mapPoint);
             const radius = Math.max(
                 0.45,
-                mapCell * config.density_size * (0.32 + density * 0.38),
+                mapCell * config.density_size * 0.5,
             );
-            ctx.globalAlpha = config.density_opacity * (0.28 + density * 0.72);
+            ctx.globalAlpha = config.density_opacity;
             ctx.beginPath();
             ctx.arc(this._mapPoint.x, this._mapPoint.y, radius, 0, Math.PI * 2);
             ctx.fill();
