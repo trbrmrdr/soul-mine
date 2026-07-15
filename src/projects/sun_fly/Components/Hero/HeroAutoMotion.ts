@@ -203,7 +203,7 @@ export class HeroAutoMotion {
 
     initGUI(rootFolder: FolderApi) {
         const folder = rootFolder.addFolder({
-            title: "Auto Motion",
+            title: "Auto Motion · Debug",
             expanded: false,
         });
 
@@ -217,7 +217,7 @@ export class HeroAutoMotion {
             model: this.conf as unknown as Record<string, any>,
             key: "enabled",
             onChange,
-            tooltip: "Auto Motion",
+            tooltip: "Auto Motion debug input",
         });
         folder.addInput(this.conf, "mix_manual", { label: "mix_manual" }).on("change", onChange);
         folder.addInput(this.conf, "takeoff_on_enable", { label: "takeoff" }).on("change", onChange);
@@ -281,7 +281,7 @@ export class HeroAutoMotion {
             folder,
             target: this.conf as unknown as Record<string, any>,
             getDefaults: () => this._createDefaultConfig() as unknown as Record<string, any>,
-            tooltip: "Reset Auto Motion",
+            tooltip: "Reset Auto Motion debug input",
             onReset: () => this.refresh(true),
         });
 

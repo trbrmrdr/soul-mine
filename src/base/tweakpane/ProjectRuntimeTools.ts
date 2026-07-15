@@ -5,9 +5,11 @@ import {
 } from "./ProjectPerformanceOverlay";
 import DevReloadGate from "../dev/DevReloadGate";
 import {
+    addTweakpanePaneHeaderAction,
     addConfigDescriptionList,
     addConfigFieldHelpOverlay,
 } from "./TweakpaneTools";
+import type { TweakpanePaneHeaderActionHandle } from "./TweakpaneTools";
 import {
     BASE_TOOLS_FIELDS,
     BASE_TOOLS_INFO,
@@ -66,16 +68,27 @@ export class ProjectRuntimeTools {
     private _fpsGraphFrameActive = false;
     private _frameMsSmoothed = 16.67;
     private _devReloadGate: DevReloadGate | null = null;
+    private _performanceBinding: any = null;
+    private _performanceHeaderAction: TweakpanePaneHeaderActionHandle | null = null;
+    private _copyHeaderAction: TweakpanePaneHeaderActionHandle | null = null;
+    private _copyHeaderFeedback: "idle" | "success" | "error" = "idle";
+    private _copyHeaderFeedbackTimer = 0;
 
     constructor(private readonly _options: ProjectRuntimeOptions) { }
 
     initGui(params: ProjectRuntimeToolsParams = {}) {
         const parent = params.parent ?? this._options.gui;
+        this._performanceHeaderAction?.dispose();
+        this._performanceHeaderAction = null;
+        this._performanceBinding = null;
+        this._copyHeaderAction?.dispose();
+        this._copyHeaderAction = null;
+        this._clearCopyHeaderFeedback();
         this._devReloadGate?.dispose();
         this._devReloadGate = null;
         if (DevReloadGate.isEnabled()) {
             this._devReloadGate = new DevReloadGate();
-            this._devReloadGate.attach(parent);
+            this._devReloadGate.attach(parent, this._options.gui);
         }
 
         this._toolsParent = parent;
@@ -88,10 +101,25 @@ export class ProjectRuntimeTools {
         this._performanceOverlay = new ProjectPerformanceOverlay(this._options.mainKey);
         this._performanceUi.enabled = this._performanceOverlay.visible;
         this._getRendererStats = params.getRendererStats ?? null;
-        const performanceEnabled = folder.addInput(this._performanceUi, "enabled", {
+        const performanceEnabled = this._performanceBinding = folder.addInput(this._performanceUi, "enabled", {
             label: "enabled",
         }).on("change", () => {
-            this._performanceOverlay?.setVisible(this._performanceUi.enabled);
+            this.setPerformanceOverlayVisible(this._performanceUi.enabled);
+        });
+
+        this._performanceHeaderAction = addTweakpanePaneHeaderAction({
+            pane: this._options.gui,
+            id: "performance-overlay",
+            label: "FPS",
+            tooltip: () => this._performanceUi.enabled
+                ? "Скрыть FPS и монитор производительности"
+                : "Показать FPS и монитор производительности",
+            tone: () => this._performanceUi.enabled ? "active" : "default",
+            pressed: () => this._performanceUi.enabled,
+            order: 15,
+            onClick: () => {
+                this.setPerformanceOverlayVisible(!this._performanceUi.enabled);
+            },
         });
 
         this._fpsGraph = folder.addBlade({
@@ -134,6 +162,32 @@ export class ProjectRuntimeTools {
             });
             folder.addButton({ title: "Save project JSON" }).on("click", () => {
                 void this.saveProjectJson();
+            });
+
+            this._copyHeaderAction = addTweakpanePaneHeaderAction({
+                pane: this._options.gui,
+                id: "copy-project-json",
+                label: () => this._copyHeaderFeedback === "success"
+                    ? "✓"
+                    : this._copyHeaderFeedback === "error"
+                        ? "!"
+                        : "⧉",
+                tooltip: () => this._copyHeaderFeedback === "success"
+                    ? "Настройки проекта скопированы в буфер обмена"
+                    : this._copyHeaderFeedback === "error"
+                        ? "Не удалось скопировать настройки проекта"
+                        : "Скопировать текущий Project JSON в буфер обмена",
+                tone: () => this._copyHeaderFeedback === "success"
+                    ? "success"
+                    : this._copyHeaderFeedback === "error"
+                        ? "danger"
+                        : "default",
+                order: 20,
+                wide: false,
+                onClick: async () => {
+                    const copied = await this.copyProjectJson(false);
+                    this._showCopyHeaderFeedback(copied ? "success" : "error");
+                },
             });
         }
 
@@ -186,6 +240,12 @@ export class ProjectRuntimeTools {
     }
 
     dispose() {
+        this._performanceHeaderAction?.dispose();
+        this._performanceHeaderAction = null;
+        this._performanceBinding = null;
+        this._copyHeaderAction?.dispose();
+        this._copyHeaderAction = null;
+        this._clearCopyHeaderFeedback();
         this._devReloadGate?.dispose();
         this._devReloadGate = null;
         this._performanceOverlay?.dispose();
@@ -196,8 +256,16 @@ export class ProjectRuntimeTools {
         this._getRendererStats = null;
     }
 
-    private async copyProjectJson() {
-        await this.copyPayload("project JSON", () => this._options.getSaves(), true);
+    setPerformanceOverlayVisible(visible: boolean) {
+        const nextVisible = visible === true;
+        this._performanceUi.enabled = nextVisible;
+        this._performanceOverlay?.setVisible(nextVisible);
+        this._performanceBinding?.refresh?.();
+        this._performanceHeaderAction?.refresh();
+    }
+
+    async copyProjectJson(showPathMessage = true) {
+        return this.copyPayload("project JSON", () => this._options.getSaves(), showPathMessage);
     }
 
     private async saveProjectJson() {
@@ -236,11 +304,53 @@ export class ProjectRuntimeTools {
         const key = this._options.mainKey ? ` ${this._options.mainKey}` : "";
         console.log(`[Project Tools${key}] ${title}`, text);
         try {
-            await navigator.clipboard?.writeText(text);
+            await this.writeClipboardText(text);
             if (showPath) this.showPathMessage("Настройки скопированы.", this.getSettingsPath());
+            return true;
         } catch (error) {
             console.error("[Project Tools] Cannot copy JSON", error);
+            return false;
         }
+    }
+
+    private async writeClipboardText(text: string) {
+        if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(text);
+            return;
+        }
+        if (typeof document === "undefined") throw new Error("Clipboard API is unavailable");
+
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        textarea.readOnly = true;
+        textarea.style.position = "fixed";
+        textarea.style.left = "-10000px";
+        textarea.style.top = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        textarea.setSelectionRange(0, text.length);
+        const copied = document.execCommand("copy");
+        textarea.remove();
+        if (!copied) throw new Error("Browser rejected clipboard copy");
+    }
+
+    private _showCopyHeaderFeedback(state: "success" | "error") {
+        this._clearCopyHeaderFeedback();
+        this._copyHeaderFeedback = state;
+        this._copyHeaderAction?.refresh();
+        this._copyHeaderFeedbackTimer = window.setTimeout(() => {
+            this._copyHeaderFeedbackTimer = 0;
+            this._copyHeaderFeedback = "idle";
+            this._copyHeaderAction?.refresh();
+        }, 1200);
+    }
+
+    private _clearCopyHeaderFeedback() {
+        if (this._copyHeaderFeedbackTimer !== 0) {
+            window.clearTimeout(this._copyHeaderFeedbackTimer);
+            this._copyHeaderFeedbackTimer = 0;
+        }
+        this._copyHeaderFeedback = "idle";
     }
 
     private getSettingsPath() {

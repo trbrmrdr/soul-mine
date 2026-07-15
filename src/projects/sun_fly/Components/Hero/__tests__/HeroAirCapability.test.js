@@ -28,6 +28,7 @@ require.extensions[".ts"] = (module, filename) => {
 const {
     applyHeroMotionConfig,
     createHeroMotionDefaultConfig,
+    getHeroArcadeFlowParticipation,
     heroCanGlide,
     heroCanPoweredFlight,
     normalizeHeroMotionConfigInPlace,
@@ -36,6 +37,9 @@ const {
     createHeroVerticalStepResult,
     stepVerticalMotion,
 } = require("../HeroForceStage.ts");
+const {
+    estimateHeroTimeToLanding,
+} = require("../HeroLandingPredictor.ts");
 
 function step(conf, {
     delta = 0.1,
@@ -62,14 +66,55 @@ test("air capability helpers разделяют Jump, Glide и Powered Flight", 
     conf.air_capability = "JUMP_ONLY";
     assert.equal(heroCanGlide(conf), false);
     assert.equal(heroCanPoweredFlight(conf), false);
+    assert.equal(getHeroArcadeFlowParticipation(conf), "BOUNDARY_ONLY");
 
     conf.air_capability = "GLIDE";
     assert.equal(heroCanGlide(conf), true);
     assert.equal(heroCanPoweredFlight(conf), false);
+    assert.equal(getHeroArcadeFlowParticipation(conf), "BOUNDARY_ONLY");
 
     conf.air_capability = "POWERED_FLIGHT";
     assert.equal(heroCanGlide(conf), true);
     assert.equal(heroCanPoweredFlight(conf), true);
+    assert.equal(getHeroArcadeFlowParticipation(conf), "CAPTURED_FLOW");
+});
+
+test("Landing predictor не наследует Arcade capture в Jump Only и Glide", () => {
+    const conf = createHeroMotionDefaultConfig();
+    conf.field.controller = "ARCADE_FLOW";
+    conf.field.gravity = 10;
+    conf.field.arcade.capture.support_k = 2;
+    conf.field.arcade.layer.hold_k = 1;
+    const args = {
+        conf,
+        fieldRuntime: {
+            target_phi: 2,
+            capture_w: 1,
+            speed: 5,
+            follow_acc: 20,
+        },
+        heightAboveSurface: 2,
+        landHeight: 0.1,
+        verticalSpeed: 0,
+        verticalTakeoffSignal: false,
+        hasHorizontalInput: true,
+        horizontalSpeed: 5,
+    };
+
+    conf.air_capability = "JUMP_ONLY";
+    const jumpOnly = estimateHeroTimeToLanding(args);
+    assert.equal(jumpOnly.source, "gravity");
+    assert.equal(jumpOnly.reason, "falling");
+    assert.ok(Number.isFinite(jumpOnly.time));
+
+    conf.air_capability = "GLIDE";
+    const glide = estimateHeroTimeToLanding(args);
+    assert.equal(glide.source, "gravity");
+    assert.ok(Number.isFinite(glide.time));
+
+    conf.air_capability = "POWERED_FLIGHT";
+    const powered = estimateHeroTimeToLanding(args);
+    assert.equal(powered.source, "arcade_flow");
 });
 
 test("legacy can_fly мигрирует без сброса canonical partial apply", () => {

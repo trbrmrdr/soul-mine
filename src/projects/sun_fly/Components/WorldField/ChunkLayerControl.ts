@@ -102,6 +102,7 @@ export type ChunkLayerSnapshot = {
         min?: number;
         max?: number;
         step?: number;
+        options?: Record<string, string | number | boolean>;
         disabled: boolean;
     }>;
 };
@@ -213,6 +214,7 @@ export class ChunkLayerControl {
                         min: field.min,
                         max: field.max,
                         step: field.step,
+                        options: field.options,
                         disabled: field.disabled?.() === true,
                     });
                 }
@@ -244,17 +246,17 @@ export class ChunkLayerControl {
         this.refresh();
     }
 
-    setWindow(bandId: string, outerWindow: number) {
+    setWindow(bandId: string, outerWindow: number, commit = true) {
         const band = [...this.definition.bands, ...(this.definition.advancedBands ?? [])]
             .find((item) => item.band === bandId);
         if (!band) return false;
         band.setOuterWindow(outerWindow);
-        band.onChange({ last: true });
-        this.refresh();
+        band.onChange({ last: commit });
+        if (commit) this.refresh();
         return true;
     }
 
-    setValue(fieldId: string, value: string | number | boolean) {
+    setValue(fieldId: string, value: string | number | boolean, commit = true) {
         let target: ChunkLayerField | null = null;
         this.definition.sections?.some((section) => {
             target = section.fields.find((field) => field.id === fieldId) ?? null;
@@ -263,8 +265,8 @@ export class ChunkLayerControl {
         if (!target) return false;
         if (target.disabled?.() === true) return false;
         target.model[target.key] = value;
-        target.onChange({ last: true });
-        this.refresh();
+        target.onChange({ last: commit });
+        if (commit) this.refresh();
         return true;
     }
 

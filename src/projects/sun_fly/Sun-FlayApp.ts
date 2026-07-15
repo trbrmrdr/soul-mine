@@ -641,6 +641,7 @@ export default class SunFlyApp extends BaseApp {
 		}
 		const windOverride = this._syncCloudWorldWindRuntime(elapsed);
 		pass.setSkyBoxEmissionComposition(this.skyBox?.usesEmissionBackgroundComposition === true);
+		pass.setIslandDepthCapSafe(this.morph_mesh?.isCloudIslandDepthCapSafe() === true);
 		pass.setDebugMapRect(this.debugMapDock.getCloudMapRect(this.webGLRenderer.domElement));
 		this._syncCloudComposerSizePolicy();
 		pass.syncCamera(camera);
@@ -715,6 +716,11 @@ export default class SunFlyApp extends BaseApp {
 			stateUpdates: pass.stateUpdates,
 			stateUpdateMs: pass.stateUpdateMs,
 			stateMemoryKiB: pass.stateMemoryKiB,
+			islandRequested: pass.islandRequested,
+			islandMaskAvailable: pass.islandMaskAvailable,
+			islandDepthCapSafe: pass.islandDepthCapSafe,
+			islandAvailable: pass.islandAvailable,
+			islandActive: pass.islandActive,
 		});
 	}
 
@@ -939,13 +945,13 @@ export default class SunFlyApp extends BaseApp {
 		const cloudSkyTimeFolder = this.cloudField?.skyTimeGuiFolder ?? null;
 		if (morphFolder && morphEnvironmentFolder && morphSunFolder && cloudSkyTimeFolder && cloudFolder) {
 			linkTweakpaneFolders({
-				canonical: morphSunFolder,
-				canonicalAncestors: [visualWorldFolder],
-				mirror: cloudSkyTimeFolder,
-				mirrorAncestors: [visualWorldFolder, cloudFolder],
+				canonical: cloudSkyTimeFolder,
+				canonicalAncestors: [visualWorldFolder, cloudFolder],
+				mirror: morphSunFolder,
+				mirrorAncestors: [visualWorldFolder],
 				accent: "#f4b860",
-				canonicalTooltip: "Open CloudField sky timeline",
-				mirrorTooltip: "Open MorphMesh real sun and shadows",
+				canonicalTooltip: "Open World Shadows",
+				mirrorTooltip: "Open CloudField SkyTime (sun owner)",
 			});
 		}
 		const chunksFolder = this.options.gui.addFolder({
@@ -1246,7 +1252,7 @@ export default class SunFlyApp extends BaseApp {
 			// который потом будет нарисован в MorphMesh.draw().
 			// prepareFieldState не биндит материалы — это сделает prepareFrameState
 			// перед рендером (Phase 2a: раньше бинд-цикл выполнялся дважды за кадр).
-			this.morph_mesh.prepareFieldState(frameElapsed);
+			this.morph_mesh.prepareFieldState(frameElapsed, frameDelta);
 		}
 		this.worldWind?.beginFrame(frameDelta, frameElapsed);
 
@@ -1283,7 +1289,12 @@ export default class SunFlyApp extends BaseApp {
 		this.skyBox?.update(frameDelta, this.hero, frameCamera, this.morph_mesh);
 		if (this.morph_mesh && this.cloudField) {
 			const cloudSun = this.cloudField.getSunRuntime(this._cloudSunDirection);
-			this.morph_mesh.setCloudSunRuntime(cloudSun.direction, cloudSun.dayFactor);
+			this.morph_mesh.setCloudSunRuntime(
+				cloudSun.direction,
+				cloudSun.dayFactor,
+				cloudSun.color,
+				cloudSun.intensity,
+			);
 		}
 
 			this.morph_mesh?.draw(this.webGLRenderer, frameElapsed, this.hero, optimizationCamera)

@@ -233,7 +233,7 @@ export class BirdPerformanceDetails {
     initGUI(parentFolder: FolderApi) {
         this._folder?.dispose?.();
         const folder = this._folder = parentFolder.addFolder({
-            title: "Bird Performance Details",
+            title: "Material",
             expanded: false,
         });
 
@@ -282,7 +282,7 @@ export class BirdPerformanceDetails {
             folder,
             target: this.config as unknown as Record<string, any>,
             getDefaults: () => this._copyDefaultConfig(),
-            tooltip: "Reset Bird Performance Details",
+            tooltip: "Reset Material",
             onReset: () => {
                 this.refresh(true);
                 options.gui?.refresh?.();
@@ -299,7 +299,7 @@ export class BirdPerformanceDetails {
             },
         }).on("change", applyPreset);
         folder.addInput(this.config, "enabled", { label: "enabled" }).on("change", saveAndRefresh);
-        addConfigEnableBinding({ folder, model: this.config as unknown as Record<string, any>, key: "enabled", onChange: saveAndRefresh, tooltip: "Bird Performance Details" });
+        addConfigEnableBinding({ folder, model: this.config as unknown as Record<string, any>, key: "enabled", onChange: saveAndRefresh, tooltip: "Bird materials" });
 
         const environmentFolder = folder.addFolder({
             title: "Environment",

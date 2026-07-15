@@ -5,6 +5,7 @@ import {
     TrackedHand,
 } from "./HandTrackingTypes";
 import { HandTrackingRuntime } from "./HandTrackingRuntime";
+import { BASE_DEBUG_COLORS } from "../../BaseDebugColors";
 
 import "./HandTrackingOverlay.scss";
 
@@ -14,6 +15,7 @@ export type HandTrackingOverlayFit = "CONTAIN" | "COVER";
 export type HandTrackingOverlayConfig = {
     visible: boolean;
     showVideo: boolean;
+    showLandmarks: boolean;
     showSkeleton: boolean;
     showLandmarkIds: boolean;
     showVectors: boolean;
@@ -67,6 +69,7 @@ type DrawRect = {
 const DEFAULT_CONFIG: Readonly<HandTrackingOverlayConfig> = Object.freeze({
     visible: false,
     showVideo: true,
+    showLandmarks: true,
     showSkeleton: true,
     showLandmarkIds: false,
     showVectors: true,
@@ -98,6 +101,7 @@ function normalizeConfig(value: Partial<HandTrackingOverlayConfig>): HandTrackin
     return {
         visible: value.visible === true,
         showVideo: value.showVideo !== false,
+        showLandmarks: value.showLandmarks !== false,
         showSkeleton: value.showSkeleton !== false,
         showLandmarkIds: value.showLandmarkIds === true,
         showVectors: value.showVectors !== false,
@@ -316,8 +320,10 @@ export class HandTrackingOverlay {
     private _drawHand(hand: TrackedHand, handIndex: number, rect: DrawRect) {
         const landmarks = hand.landmarks;
         if (!this._context || landmarks.length < 21) return;
-        const color = hand.handedness.label === "Left" ? "#67e8f9" : "#f9a8d4";
-        const accent = hand.handedness.label === "Left" ? "#0ea5e9" : "#ec4899";
+        const color = hand.handedness.label === "Left"
+            ? BASE_DEBUG_COLORS.handLandmarks
+            : BASE_DEBUG_COLORS.handSkeleton;
+        const accent = BASE_DEBUG_COLORS.handVectors;
 
         if (this._config.showSkeleton) {
             const context = this._context;
@@ -338,7 +344,7 @@ export class HandTrackingOverlay {
         }
 
         if (this._config.showVectors) this._drawVectors(landmarks, rect, accent);
-        this._drawLandmarks(landmarks, rect, color, handIndex);
+        if (this._config.showLandmarks) this._drawLandmarks(landmarks, rect, color, handIndex);
     }
 
     private _drawVectors(landmarks: ReadonlyArray<HandTrackingLandmark>, rect: DrawRect, color: string) {
@@ -436,12 +442,12 @@ export class HandTrackingOverlay {
         context.save();
         context.lineWidth = this._config.viewMode === "PREVIEW" ? 1.25 : 2;
         const controlColor = state.gateState === "lost"
-            ? "rgba(251, 113, 133, 0.95)"
+            ? BASE_DEBUG_COLORS.handLost
             : state.active && state.outputEnabled
-                ? "rgba(74, 222, 128, 0.95)"
+                ? BASE_DEBUG_COLORS.handOutput
                 : state.active
-                    ? "rgba(103, 232, 249, 0.95)"
-                    : "rgba(250, 204, 21, 0.9)";
+                    ? BASE_DEBUG_COLORS.handLandmarks
+                    : BASE_DEBUG_COLORS.handDiagnostics;
         context.strokeStyle = controlColor;
         context.fillStyle = controlColor;
 
@@ -501,8 +507,8 @@ export class HandTrackingOverlay {
             const lookX = currentX + state.rawLookYaw * lookScale;
             const lookY = currentY + state.rawLookPitch * lookScale;
             if (Math.hypot(lookX - currentX, lookY - currentY) > 1) {
-                context.strokeStyle = "rgba(196, 181, 253, 0.98)";
-                context.fillStyle = "rgba(196, 181, 253, 0.98)";
+                context.strokeStyle = BASE_DEBUG_COLORS.handCameraLook;
+                context.fillStyle = BASE_DEBUG_COLORS.handCameraLook;
                 context.lineWidth = this._config.viewMode === "PREVIEW" ? 1.5 : 2.5;
                 this._drawArrow({ x: currentX, y: currentY }, { x: lookX, y: lookY });
             }

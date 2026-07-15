@@ -78,14 +78,14 @@
 
 Сейчас есть два runtime-controller-а поля:
 
-- `ARCADE_FLOW` — основной кандидат для казуальной леталки. Он остаётся поверх того же `FieldSample`, но делает вход в поток по скорости: `speed_w -> capture_w -> flow_w`. Внутри потока он добавляет support против гравитации, surface-follow по форме горы и мягкий layer-return к runtime-слою `ride_phi`, который птица набрала сама.
+- `ARCADE_FLOW` — основной кандидат для казуальной леталки. Он остаётся поверх того же `FieldSample` и имеет две политики участия тела: `BOUNDARY_ONLY` оставляет только границу/контакт, а `CAPTURED_FLOW` делает вход в поток по скорости `speed_w -> capture_w -> flow_w`. Только внутри `CAPTURED_FLOW` он добавляет support против гравитации, surface-follow по форме горы и мягкий layer-return к runtime-слою `ride_phi`, который птица набрала сама.
 - `NEAR_FIELD` — legacy-простая силовая модель у границы поля. Нужна как базовая проверка и fallback.
 
 Важно: `ARCADE_FLOW` не меняет генерацию поверхности, текстурные атласы, shader height field или render textures. Он читает уже готовый `FieldSample` и меняет только response тела героя.
 
 ### Arcade flow как первый игровой слой
 
-`ARCADE_FLOW` разделён на четыре группы:
+`ARCADE_FLOW` остаётся одним solver-ом и разделён на четыре группы:
 
 - `Arcade move` — скорость и инерция controller-а;
 - `Arcade capture` — вход в поток через скорость и `field_w`;
@@ -95,10 +95,10 @@
 Эта модель нужна, чтобы поле было не жёсткой землёй, а слоем/потоком:
 
 - вне поля герой летит по собственному arcade-движению;
-- внутри поля скорость включает захват потока;
-- поток ведёт по форме поверхности через `follow_acc`;
-- при входе поток запоминает текущий `phi` как `ride_phi`; прыжок/нырок сдвигают этот runtime-слой;
-- слой удерживает мягко через `layer_acc`, но `escape_up / escape_down` позволяют выйти вверх или вниз;
+- `BOUNDARY_ONLY` внутри поля продолжает получать boundary/contact/grounded и численную коррекцию проникновения, но не захватывается потоком;
+- в `CAPTURED_FLOW` скорость включает захват потока, а поток ведёт по форме поверхности через `follow_acc`;
+- при входе в `CAPTURED_FLOW` поток запоминает текущий `phi` как `ride_phi`; powered-подъём/нырок сдвигают этот runtime-слой;
+- только в `CAPTURED_FLOW` слой удерживает мягко через `layer_acc`, а `escape_up / escape_down` позволяют выйти вверх или вниз;
 - `pass_through` готовит будущие облака/планеты, где граница может быть проходимой.
 
 В `ARCADE_FLOW` важно не смешивать два веса:
@@ -141,19 +141,31 @@
 
 Канонический runtime имеет ровно три режима:
 
-- `JUMP_ONLY` — наземный прыжок и один Double Jump до следующей реальной посадки;
-- `GLIDE` — тот же jump-контракт плюс зависящее от self-speed ослабление падения;
-- `POWERED_FLIGHT` — Glide плюс Air Lift, вертикальное управление камерой, dive, автоматический forward при взлёте с места и reverse brake.
+- `JUMP_ONLY` — наземный прыжок и один Double Jump до следующей реальной посадки; участие в Arcade `BOUNDARY_ONLY`;
+- `GLIDE` — тот же jump-контракт плюс только Character Glide, зависящее от self-speed ослабление падения; участие в Arcade `BOUNDARY_ONLY`;
+- `POWERED_FLIGHT` — Glide плюс Air Lift, вертикальное управление камерой, dive, автоматический forward при взлёте с места и reverse brake; участие в Arcade `CAPTURED_FLOW`.
 
 Инварианты границы Hero ↔ field:
 
+- policy участия является входом одного `ARCADE_FLOW`, а не отдельным controller-ом или новой физикой;
+- `BOUNDARY_ONLY` сохраняет field sample, boundary/contact/grounded и численную стабилизацию проникновения, но жёстко держит `capture_w = 0`, поэтому Arcade `support / layer / follow / slope / flow_drag` не применяются;
+- `CAPTURED_FLOW` включает полную capture-зависимую реакцию; `ride_phi` и его вертикальное управление принадлежат только этой политике;
+- общий `field.drag_k` остаётся свойством среды; отключение Arcade `flow_drag` в `BOUNDARY_ONLY` не удаляет общий контракт среды;
 - Glide не хранит целевую высоту, не возвращает к старому слою и без нового вертикального импульса не создаёт подъём;
+- `Space/Ctrl` в `JUMP_ONLY/GLIDE` не изменяют `ride_phi` и не оставляют захват после переключения из powered-режима;
 - горизонтальный импульс, cruise и inertia сохраняются при наземном и воздушном прыжке;
 - в `JUMP_ONLY/GLIDE` Double Jump доступен один раз в любой момент до реальной посадки, без зависимости от старого jump-window;
 - launch-contact latch не позволяет тому же контакту сразу после импульса снова выставить gameplay `grounded` и переоткрыть Double Jump;
 - field solver при активном latch сохраняет право на численную коррекцию проникновения, но launch/upward-кадры не считаются новой посадкой; latch снимается на следующем устойчивом контакте без движения вверх, обычно после отделения, и не требует фиктивного отделения при нулевом или погашенном импульсе;
 - Air Lift, camera vertical, dive, auto-forward takeoff и reverse brake принадлежат только `POWERED_FLIGHT`;
 - `can_fly`, Altitude Hold, legacy release/decay и post-jump settle не являются runtime-возможностями; старые поля допустимы только на входе миграции сохранений.
+
+Инварианты horizontal control frame:
+
+- `W` направлен по горизонтальному `forward = F`, `D` — по `right = (-F.z, 0, F.x)`; оси нормализованы и ортогональны;
+- capability и camera-control mode не меняют знак side-оси;
+- `CAMERA_LEVEL/CAMERA_3D` берут `F` из Hero Camera, `FREE_ORBIT` — из собственного heading героя, но собирают intent по одному правилу;
+- `FREE_ORBIT` при side-only input уже движущегося тела сохраняет forward-компоненту, а из покоя не добавляет искусственный forward.
 
 ### Стабилизация мира
 
@@ -783,16 +795,32 @@ field_w = abs(phi - hold_target_phi) < field_h ? 1 : 0
 
 ## Что нужно сделать дальше
 
-### Отложенный следующий этап: высокая скорость
+### Реализованный runtime-этап: высокая скорость
 
-Текущий этап `air_capability` не решает скачки и стыки при экстремальной скорости мира. Следующим отдельным этапом нужно измерить и согласовать:
+После Stage 0 high-speed path работает по единому порядку внутри кадра:
 
-- substeps/фиксированный шаг для `ARCADE_FLOW` и будущего Space Field;
-- порядок world-scroll, field sample, response и contact при большом `delta-time`;
-- мягкое перенесение `ride_phi/contact` между шагами без скрытой коррекции в Glide;
-- визуальные стыки carrier-а и фактические скачки тела как две разные причины.
+1. один раз читаются input edge, jump/boost-команды и camera intent;
+2. adaptive planner ограничивает simulation budget до `0.1 s` и делит его по времени и расстоянию между CPU-sample-ами `WorldField`;
+3. на каждом подшаге последовательно выполняются movement/world-scroll, свежий field sample, vertical integration и field response/contact;
+4. procedural pose, animation и camera-runtime завершаются один раз на кадр;
+5. автономная временная фаза `WorldField` интерполируется между началом и принятым концом simulation-кадра без rebuild чанков, texture upload и material sync; лишнее hitch-время отбрасывается без последующего catch-up, а `delta=0` не двигает поле;
+6. render и CPU sampling читают один и тот же ограниченный sampling-clock; при fixed `dTime` temporal sampling velocity равна нулю, но собственный `WORLD_SCROLL` героя остаётся активным.
 
-До этого измерения нельзя объявлять high-speed smoothing завершённым или лечить его камерой/Altitude Hold.
+Дополнительные инварианты этапа:
+
+- `grounded` для vertical integration берётся из текущего sample, а не слепо из предыдущего кадра;
+- для уже grounded-героя downhill-проверка учитывает ожидаемый перенос поверхности за подшаг, поэтому положительный pre-carry `phi` не создаёт ложное отделение;
+- Follow, Support, Layer, Boundary и финальный `grounded` считают vertical velocity относительно движущейся поверхности, поэтому нормальный подъём/спуск по склону не отменяется world-Y ограничением;
+- phase/sampling velocity учитывает асимметрию домена `X + phase.x`, `Z - phase.y`; настроенный `speed.y` входит в физику со знаком минус по Z;
+- мелкое проникновение выходит из поверхности ограниченной плавной коррекцией с numerical skin;
+- полная position projection остаётся только аварийной защитой от глубокого tunnelling/hitch;
+- `resolved_phi` хранит post-correction расстояние отдельно от исходного sample и используется gameplay-контактом;
+- после correction Arcade ride target не может остаться внутри непроходимой глубины и тянуть тело обратно под поверхность;
+- `JUMP_ONLY/GLIDE` по-прежнему не получают скрытый Arcade capture или Altitude Hold.
+
+Пороговые значения `Capture enter/full speed` этим структурным этапом намеренно не перенастраиваются. В текущем сохранении они уже насыщаются на обычной скорости и не являются причиной x10-зависимого скачка; их нормализация относительно canonical Cruise Speed остаётся отдельным tuning-этапом после визуальной A/B-проверки.
+
+High-speed core считается реализованным и покрыт unit/regression-тестами, включая сравнение одного x10 adaptive-кадра с десятью эталонными шагами. До ручной проверки `x1/x10` на подъёме и спуске нельзя считать закрытой визуальную приёмку или смешивать реальный скачок тела со стыком render-carrier-а.
 
 ### Ближайшие шаги
 
@@ -850,6 +878,10 @@ field_w = abs(phi - hold_target_phi) < field_h ? 1 : 0
 
 При переходе на Space Field новое поле заполняет те же поля — камера
 (Vertical Rig / режимы) не меняется. Подробности: `Components/Hero/HeroCamera.ru.md`.
+
+Для `JUMP_ONLY/GLIDE` policy `BOUNDARY_ONLY` держит `flow_w = 0`, поэтому
+`rideK = 0`; контакт и boundary при этом остаются полевыми фактами и не
+подменяются camera motion.
 
 Статус legacy-миграции (2026-07):
 

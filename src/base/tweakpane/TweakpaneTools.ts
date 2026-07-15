@@ -7,6 +7,20 @@ import {
     curveFromUnknown,
 } from "./MotionCurve";
 import { enhanceTweakpanePaneFieldLabels, isStandardConfigFieldName, scheduleConfigFieldHelp } from "./TweakpaneFieldHelp";
+import {
+    addTweakpanePaneHeaderAction,
+    disposeTweakpanePaneHeaderActions,
+} from "./TweakpanePaneHeaderActions";
+
+export {
+    addTweakpanePaneHeaderAction,
+    disposeTweakpanePaneHeaderActions,
+} from "./TweakpanePaneHeaderActions";
+export type {
+    TweakpanePaneHeaderActionHandle,
+    TweakpanePaneHeaderActionOptions,
+    TweakpanePaneHeaderActionTone,
+} from "./TweakpanePaneHeaderActions";
 
 export { addConfigFieldHelpFromDescriptions, addConfigFieldHelpOverlay } from "./TweakpaneFieldHelp";
 export type {
@@ -24,7 +38,10 @@ export function registerTweakpanePane(pane: Pane) {
 }
 
 export function unregisterTweakpanePane(pane: Pane | null | undefined) {
-    if (pane) registeredTweakpanePanes.delete(pane);
+    if (pane) {
+        registeredTweakpanePanes.delete(pane);
+        disposeTweakpanePaneHeaderActions(pane);
+    }
 }
 
 export type Curve4Like = Curve4;
@@ -94,8 +111,6 @@ const DEBUG_INLINE_TOGGLE_MIXED_CLASS = "tp-debug-inline-toggle-mixed";
 const DEBUG_OWN_ACTIVE_CLASS = "tp-debug-own-active";
 const RESET_INLINE_PARENT_CLASS = "tp-reset-parent-inline";
 const RESET_INLINE_TOGGLE_CLASS = "tp-reset-inline-toggle";
-const PROJECT_RESET_PARENT_CLASS = "tp-project-reset-parent";
-const PROJECT_RESET_TOGGLE_CLASS = "tp-project-reset-toggle";
 const LINKED_FOLDER_CLASS = "tp-linked-folder";
 const LINKED_FOLDER_FLASH_CLASS = "tp-linked-folder-flash";
 const FOLDER_LINK_CLASS = "tp-folder-link";
@@ -234,12 +249,6 @@ function ensureDescModuleStyle() {
 .tp-reset-parent-inline > .tp-fldv_b > .tp-fldv_t {
     padding-right: 42px;
 }
-.tp-project-reset-parent {
-    position: relative;
-}
-.tp-project-reset-parent > .tp-rotv_b {
-    padding-right: 52px;
-}
 .tp-desc-parent-inline.tp-debug-parent-inline > .tp-fldv_b > .tp-fldv_t {
     padding-right: 66px;
 }
@@ -350,29 +359,6 @@ function ensureDescModuleStyle() {
 .tp-enable-folder-mixed > .tp-fldv_b {
     background: color-mix(in srgb, #ffc857 10%, var(--tp-container-background-color, transparent));
     box-shadow: inset 2px 0 0 color-mix(in srgb, #ffc857 72%, transparent);
-}
-.tp-project-reset-toggle {
-    position: absolute;
-    top: 3px;
-    right: 28px;
-    z-index: 3;
-    width: 18px;
-    height: 18px;
-    padding: 0;
-    border: 0;
-    border-radius: 999px;
-    background: transparent;
-    color: var(--tp-label-foreground-color, rgba(187, 188, 196, 0.75));
-    font-size: 12px;
-    font-weight: 700;
-    line-height: 18px;
-    text-align: center;
-    cursor: pointer;
-    opacity: 0.78;
-    transition:
-        opacity 0.15s ease,
-        background-color 0.15s ease,
-        color 0.15s ease;
 }
 .tp-debug-parent-inline:not(.tp-desc-parent-inline) > .tp-debug-inline-toggle {
     right: 18px;
@@ -797,41 +783,15 @@ export function addProjectResetButton({
     tooltip?: string;
 }) {
     ensureDescModuleStyle();
-    if (typeof document === "undefined") return false;
-
-    const rootEl = pane.element instanceof HTMLElement ? pane.element : null;
-    if (!rootEl) return false;
-
-    rootEl.classList.add(PROJECT_RESET_PARENT_CLASS);
-    rootEl.querySelector(`.${PROJECT_RESET_TOGGLE_CLASS}`)?.remove();
-
-    const buttonEl = document.createElement("button");
-    buttonEl.type = "button";
-    buttonEl.className = PROJECT_RESET_TOGGLE_CLASS;
-    buttonEl.textContent = title;
-    buttonEl.title = tooltip;
-    buttonEl.setAttribute("aria-label", tooltip);
-
-    const stopHeaderToggle = (event: Event) => {
-        event.preventDefault();
-        event.stopPropagation();
-    };
-    const reset = (event: Event) => {
-        stopHeaderToggle(event);
-        onReset();
-    };
-
-    buttonEl.addEventListener("pointerdown", stopHeaderToggle);
-    buttonEl.addEventListener("mousedown", stopHeaderToggle);
-    buttonEl.addEventListener("dblclick", stopHeaderToggle);
-    buttonEl.addEventListener("click", reset);
-    buttonEl.addEventListener("keydown", (event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        reset(event);
-    });
-
-    rootEl.appendChild(buttonEl);
-    return true;
+    return addTweakpanePaneHeaderAction({
+        pane,
+        id: "project-reset",
+        label: title,
+        tooltip,
+        order: 100,
+        wide: false,
+        onClick: onReset,
+    }) !== null;
 }
 
 function resolveDebugLegendColor(item: DebugLegendItem) {
@@ -875,10 +835,12 @@ export function createDebugSwatch(item: DebugLegendItem) {
 export function createDebugLegendRow(item: DebugLegendItem, onChannelChange?: () => void) {
     const row = document.createElement(item.channel ? "button" : "div");
     row.className = "tp-debug-legend-row";
+    row.dataset.debugLegendId = item.id;
     if (row instanceof HTMLButtonElement) {
         row.type = "button";
         row.classList.add("tp-debug-legend-row-action");
         row.setAttribute("aria-pressed", isDebugLegendItemEnabled(item) ? "true" : "false");
+        row.setAttribute("aria-label", `${item.label}: ${item.description}`);
         row.title = `${item.label}: ${item.description}`;
         row.addEventListener("click", (event) => {
             event.preventDefault();

@@ -42,6 +42,7 @@ export type HandTrackingSystemConfig = {
 export const DEFAULT_HAND_TRACKING_OVERLAY_CONFIG: Readonly<HandTrackingOverlayConfig> = Object.freeze({
     visible: true,
     showVideo: true,
+    showLandmarks: true,
     showSkeleton: true,
     showLandmarkIds: false,
     showVectors: true,
@@ -82,6 +83,7 @@ export function normalizeHandTrackingOverlayConfig(
     return {
         visible: source.visible !== false,
         showVideo: source.showVideo !== false,
+        showLandmarks: source.showLandmarks !== false,
         showSkeleton: source.showSkeleton !== false,
         showLandmarkIds: source.showLandmarkIds === true,
         showVectors: source.showVectors !== false,

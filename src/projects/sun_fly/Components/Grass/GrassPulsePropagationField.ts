@@ -1,0 +1,766 @@
+import {
+    ClampToEdgeWrapping,
+    DataTexture,
+    FloatType,
+    NearestFilter,
+    RGBAFormat,
+    Texture,
+} from "three";
+import type { GrassPulseSeedBuffer } from "./GrassInteractionField";
+import type { GrassInteractionIslandSpreadConfig } from "./GrassTrailConfig";
+
+export type GrassPulsePropagationUpdateInput = {
+    elapsed: number;
+    windowCenterX: number;
+    windowCenterZ: number;
+    windowSize: number;
+    chunkSize: number;
+    samplesPerChunk: number;
+    maskKey: string;
+    pulseThreshold: number;
+    pulseTravelTime: number;
+    seeds: GrassPulseSeedBuffer;
+    config: GrassInteractionIslandSpreadConfig;
+    sampleEffectiveDensity: (fieldX: number, fieldZ: number) => number;
+};
+
+export type GrassPulseSpreadDebugSnapshot = {
+    centerFieldX: number;
+    centerFieldZ: number;
+    worldSize: number;
+    resolution: number;
+    hasSeed: boolean;
+    seedFieldX: number;
+    seedFieldZ: number;
+    radius: number;
+};
+
+const EPS = 0.00001;
+const UPDATE_HZ = 30;
+const SOURCE_FRESH_TIME = 0.12;
+const SOURCE_REARM_TIME = 0.16;
+const MAX_RESOLUTION = 256;
+
+const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+
+const smoothstep01 = (edge0: number, edge1: number, value: number) => {
+    if (edge1 <= edge0 + EPS) return value >= edge1 ? 1 : 0;
+    const t = clamp01((value - edge0) / (edge1 - edge0));
+    return t * t * (3 - 2 * t);
+};
+
+const makeEmptyTexture = () => {
+    const texture = new DataTexture(
+        new Float32Array([-1, 0, -1, 0]),
+        1,
+        1,
+        RGBAFormat,
+        FloatType,
+    );
+    texture.wrapS = ClampToEdgeWrapping;
+    texture.wrapT = ClampToEdgeWrapping;
+    texture.minFilter = NearestFilter;
+    texture.magFilter = NearestFilter;
+    texture.flipY = false;
+    texture.generateMipmaps = false;
+    texture.needsUpdate = true;
+    texture.name = "grass_pulse_spread_empty";
+    return texture;
+};
+
+/**
+ * Событийная волна цвета по связной production-маске травы.
+ * Геометрию и trail-map не меняет; при выключении держит только 1x1 fallback.
+ */
+export class GrassPulsePropagationField {
+    private readonly _emptyTexture = makeEmptyTexture();
+    private _texture: Texture = this._emptyTexture;
+    private _textureData = new Float32Array(0);
+
+    private _mask = new Uint8Array(0);
+    private _epoch = new Uint32Array(0);
+    private _arrival = new Float32Array(0);
+    private _origin = new Float32Array(0);
+    private _strength = new Float32Array(0);
+    private _queuedEpoch = new Uint32Array(0);
+    private _queuedArrival = new Float32Array(0);
+    private _sourceMark = new Uint32Array(0);
+    private _seedUntil: Float32Array | null = null;
+
+    private _scratchMask = new Uint8Array(0);
+    private _scratchEpoch = new Uint32Array(0);
+    private _scratchArrival = new Float32Array(0);
+    private _scratchOrigin = new Float32Array(0);
+    private _scratchStrength = new Float32Array(0);
+
+    private readonly _heapIndex: number[] = [];
+    private readonly _heapArrival: number[] = [];
+    private readonly _heapOrigin: number[] = [];
+    private readonly _heapEpoch: number[] = [];
+    private readonly _heapStrength: number[] = [];
+    private _heapSize = 0;
+    private _poppedIndex = 0;
+    private _poppedArrival = 0;
+    private _poppedOrigin = 0;
+    private _poppedEpoch = 0;
+    private _poppedStrength = 0;
+
+    private _resolution = 0;
+    private _windowCenterX = 0;
+    private _windowCenterZ = 0;
+    private _windowSize = 1;
+    private _cellSize = 1;
+    private _maskSignature = "";
+    private _propagationSignature = "";
+    private _maskCoverage = 0;
+    private _epochCounter = 0;
+    private _sourceMarkTick = 0;
+    private _sourceSessionActive = false;
+    private _lastFreshSeedTime = -Infinity;
+    private _nextUpdateTime = 0;
+    private _lastElapsed = 0;
+    private _lastTravelTime = 0.55;
+    private _lastFadeTime = 0.9;
+    private _lastRadius = 8;
+    private _lastSeedFieldX = 0;
+    private _lastSeedFieldZ = 0;
+    private _hasSeed = false;
+    private _collectMetrics = false;
+    private _debugMapEnabled = false;
+
+    readonly debugState = {
+        spread_enabled: 0,
+        spread_resolution: 0,
+        spread_cell_world: 0,
+        spread_radius: 0,
+        spread_mask_coverage: 0,
+        spread_seed_cells: 0,
+        spread_active_cells: 0,
+        spread_frontier_cells: 0,
+        spread_max_output: 0,
+        spread_update_ms: 0,
+    };
+
+    get texture() {
+        return this._texture;
+    }
+
+    get windowSize() {
+        return this._windowSize;
+    }
+
+    get windowCenterX() {
+        return this._windowCenterX;
+    }
+
+    get windowCenterZ() {
+        return this._windowCenterZ;
+    }
+
+    get ready() {
+        return this._resolution > 0 && this._texture !== this._emptyTexture;
+    }
+
+    setMetricsEnabled(enabled: boolean) {
+        this._collectMetrics = enabled === true;
+        if (this._collectMetrics) return;
+        this.debugState.spread_seed_cells = 0;
+        this.debugState.spread_active_cells = 0;
+        this.debugState.spread_frontier_cells = 0;
+        this.debugState.spread_max_output = 0;
+        this.debugState.spread_update_ms = 0;
+    }
+
+    getDebugSnapshot(): GrassPulseSpreadDebugSnapshot | null {
+        if (!this.ready || !this._debugMapEnabled) return null;
+        return {
+            centerFieldX: this._windowCenterX,
+            centerFieldZ: this._windowCenterZ,
+            worldSize: this._windowSize,
+            resolution: this._resolution,
+            hasSeed: this._hasSeed,
+            seedFieldX: this._lastSeedFieldX,
+            seedFieldZ: this._lastSeedFieldZ,
+            radius: this._lastRadius,
+        };
+    }
+
+    sampleDebugPacked(fieldX: number, fieldZ: number) {
+        if (!this.ready || !this._debugMapEnabled) return 0;
+        const index = this._fieldToIndex(fieldX, fieldZ);
+        if (index < 0) return 0;
+        const passable = this._mask[index] > 0 ? 1 : 0;
+        if (!passable) return 0;
+        const seed = this._seedUntil && this._seedUntil[index] > this._lastElapsed ? 1 : 0;
+        const frontier = this._queuedEpoch[index] > this._epoch[index] ? 1 : 0;
+        const output = this._cellOutput(index, this._lastElapsed);
+        const activeByte = Math.max(0, Math.min(255, Math.round(output * 255)));
+        return passable | (seed << 1) | (frontier << 2) | (activeByte << 8);
+    }
+
+    update(input: GrassPulsePropagationUpdateInput) {
+        const startedAt = this._collectMetrics && typeof performance !== "undefined"
+            ? performance.now()
+            : 0;
+        this._lastElapsed = Math.max(0, Number(input.elapsed) || 0);
+        this._lastTravelTime = Math.max(0.01, Number(input.pulseTravelTime) || 0.01);
+        this._lastFadeTime = Math.max(0, Number(input.config.fade) || 0);
+        this._lastRadius = Math.max(0.25, Number(input.config.radius) || 0.25);
+        this._debugMapEnabled = input.config.debug_map_enabled === true;
+        this.debugState.spread_enabled = 1;
+        this.debugState.spread_radius = this._lastRadius;
+
+        this._syncGrid(input);
+        this._syncDebugSeedBuffer();
+        if (!this.ready) return;
+
+        if (this._lastElapsed + EPS < this._nextUpdateTime) {
+            if (this._collectMetrics) this._syncMetrics(startedAt);
+            return;
+        }
+        this._nextUpdateTime = this._lastElapsed + 1 / UPDATE_HZ;
+
+        const seedCells = this._injectFreshSeeds(input);
+        const changed = this._processDueEvents(input.config);
+        if (changed && this._texture instanceof DataTexture) {
+            this._texture.needsUpdate = true;
+        }
+
+        if (this._collectMetrics) {
+            this.debugState.spread_seed_cells = seedCells;
+            this._syncMetrics(startedAt);
+        }
+    }
+
+    reset() {
+        if (this._resolution === 0 && this._texture === this._emptyTexture) {
+            this._debugMapEnabled = false;
+            this.debugState.spread_enabled = 0;
+            return;
+        }
+        if (this._texture instanceof DataTexture && this._texture !== this._emptyTexture) {
+            this._texture.dispose();
+        }
+        this._texture = this._emptyTexture;
+        this._textureData = new Float32Array(0);
+        this._mask = new Uint8Array(0);
+        this._epoch = new Uint32Array(0);
+        this._arrival = new Float32Array(0);
+        this._origin = new Float32Array(0);
+        this._strength = new Float32Array(0);
+        this._queuedEpoch = new Uint32Array(0);
+        this._queuedArrival = new Float32Array(0);
+        this._sourceMark = new Uint32Array(0);
+        this._seedUntil = null;
+        this._scratchMask = new Uint8Array(0);
+        this._scratchEpoch = new Uint32Array(0);
+        this._scratchArrival = new Float32Array(0);
+        this._scratchOrigin = new Float32Array(0);
+        this._scratchStrength = new Float32Array(0);
+        this._resolution = 0;
+        this._windowSize = 1;
+        this._cellSize = 1;
+        this._maskSignature = "";
+        this._propagationSignature = "";
+        this._maskCoverage = 0;
+        this._epochCounter = 0;
+        this._sourceSessionActive = false;
+        this._lastFreshSeedTime = -Infinity;
+        this._hasSeed = false;
+        this._lastSeedFieldX = 0;
+        this._lastSeedFieldZ = 0;
+        this._lastRadius = 8;
+        this._nextUpdateTime = 0;
+        this._debugMapEnabled = false;
+        this._clearHeap();
+        Object.assign(this.debugState, {
+            spread_enabled: 0,
+            spread_resolution: 0,
+            spread_cell_world: 0,
+            spread_radius: 0,
+            spread_mask_coverage: 0,
+            spread_seed_cells: 0,
+            spread_active_cells: 0,
+            spread_frontier_cells: 0,
+            spread_max_output: 0,
+            spread_update_ms: 0,
+        });
+    }
+
+    dispose() {
+        this.reset();
+        this._emptyTexture.dispose();
+    }
+
+    private _syncGrid(input: GrassPulsePropagationUpdateInput) {
+        const windowSize = Math.max(1, Number(input.windowSize) || 1);
+        const chunkSize = Math.max(0.25, Number(input.chunkSize) || 0.25);
+        const windowChunks = Math.max(1, Math.round(windowSize / chunkSize));
+        const samplesPerChunk = Math.max(2, Math.min(16, Math.round(Number(input.samplesPerChunk) || 4)));
+        const resolution = Math.max(8, Math.min(MAX_RESOLUTION, windowChunks * samplesPerChunk));
+        const centerX = Number(input.windowCenterX) || 0;
+        const centerZ = Number(input.windowCenterZ) || 0;
+        const maskSignature = `${input.maskKey}|${clamp01(input.config.connect).toFixed(5)}|${resolution}`;
+        const propagationSignature = `${Math.max(0.25, input.config.radius).toFixed(5)}|${Math.max(0.1, input.config.speed).toFixed(5)}|${Math.max(0.1, input.config.life).toFixed(5)}`;
+
+        const layoutChanged = this._resolution !== resolution
+            || Math.abs(this._windowSize - windowSize) > EPS;
+        if (layoutChanged) {
+            this._allocateGrid(resolution, windowSize, centerX, centerZ);
+            this._maskSignature = maskSignature;
+            this._propagationSignature = propagationSignature;
+            this._fillMask(input.sampleEffectiveDensity, input.config.connect);
+            return;
+        }
+
+        if (maskSignature !== this._maskSignature) {
+            this._windowCenterX = centerX;
+            this._windowCenterZ = centerZ;
+            this._maskSignature = maskSignature;
+            this._fillMask(input.sampleEffectiveDensity, input.config.connect);
+            this._clearWaveState();
+        } else {
+            const shiftX = Math.round((centerX - this._windowCenterX) / this._cellSize);
+            const shiftZ = Math.round((centerZ - this._windowCenterZ) / this._cellSize);
+            const exactShift = Math.abs(centerX - this._windowCenterX - shiftX * this._cellSize) <= this._cellSize * 0.001
+                && Math.abs(centerZ - this._windowCenterZ - shiftZ * this._cellSize) <= this._cellSize * 0.001;
+            if (shiftX !== 0 || shiftZ !== 0) {
+                if (exactShift && Math.abs(shiftX) < resolution && Math.abs(shiftZ) < resolution) {
+                    this._shiftGrid(shiftX, shiftZ, centerX, centerZ, input);
+                } else {
+                    this._windowCenterX = centerX;
+                    this._windowCenterZ = centerZ;
+                    this._fillMask(input.sampleEffectiveDensity, input.config.connect);
+                    this._clearWaveState();
+                }
+            }
+        }
+
+        if (propagationSignature !== this._propagationSignature) {
+            this._propagationSignature = propagationSignature;
+            this._clearWaveState();
+        }
+    }
+
+    private _allocateGrid(resolution: number, windowSize: number, centerX: number, centerZ: number) {
+        if (this._texture instanceof DataTexture && this._texture !== this._emptyTexture) {
+            this._texture.dispose();
+        }
+        const count = resolution * resolution;
+        this._resolution = resolution;
+        this._windowSize = windowSize;
+        this._windowCenterX = centerX;
+        this._windowCenterZ = centerZ;
+        this._cellSize = windowSize / resolution;
+        this._mask = new Uint8Array(count);
+        this._epoch = new Uint32Array(count);
+        this._arrival = new Float32Array(count);
+        this._origin = new Float32Array(count);
+        this._strength = new Float32Array(count);
+        this._queuedEpoch = new Uint32Array(count);
+        this._queuedArrival = new Float32Array(count);
+        this._sourceMark = new Uint32Array(count);
+        this._scratchMask = new Uint8Array(count);
+        this._scratchEpoch = new Uint32Array(count);
+        this._scratchArrival = new Float32Array(count);
+        this._scratchOrigin = new Float32Array(count);
+        this._scratchStrength = new Float32Array(count);
+        this._arrival.fill(-1);
+        this._origin.fill(-1);
+        this._queuedArrival.fill(Infinity);
+        this._scratchArrival.fill(-1);
+        this._scratchOrigin.fill(-1);
+        this._textureData = new Float32Array(count * 4);
+        const texture = new DataTexture(this._textureData, resolution, resolution, RGBAFormat, FloatType);
+        texture.wrapS = ClampToEdgeWrapping;
+        texture.wrapT = ClampToEdgeWrapping;
+        texture.minFilter = NearestFilter;
+        texture.magFilter = NearestFilter;
+        texture.flipY = false;
+        texture.generateMipmaps = false;
+        texture.name = "grass_pulse_island_spread";
+        this._texture = texture;
+        this._clearWaveState();
+        this.debugState.spread_resolution = resolution;
+        this.debugState.spread_cell_world = this._cellSize;
+    }
+
+    private _fillMask(sampleEffectiveDensity: (fieldX: number, fieldZ: number) => number, threshold: number) {
+        const minX = this._windowCenterX - this._windowSize * 0.5;
+        const minZ = this._windowCenterZ - this._windowSize * 0.5;
+        const connect = Math.max(EPS, clamp01(threshold));
+        let passable = 0;
+        for (let z = 0; z < this._resolution; z++) {
+            const fieldZ = minZ + (z + 0.5) * this._cellSize;
+            for (let x = 0; x < this._resolution; x++) {
+                const fieldX = minX + (x + 0.5) * this._cellSize;
+                const index = z * this._resolution + x;
+                const allowed = sampleEffectiveDensity(fieldX, fieldZ) >= connect ? 1 : 0;
+                this._mask[index] = allowed;
+                passable += allowed;
+            }
+        }
+        this._maskCoverage = passable / Math.max(1, this._mask.length);
+        this.debugState.spread_mask_coverage = this._maskCoverage;
+        this._rewriteTextureData();
+    }
+
+    private _shiftGrid(
+        shiftX: number,
+        shiftZ: number,
+        centerX: number,
+        centerZ: number,
+        input: GrassPulsePropagationUpdateInput,
+    ) {
+        this._scratchMask.fill(0);
+        this._scratchEpoch.fill(0);
+        this._scratchArrival.fill(-1);
+        this._scratchOrigin.fill(-1);
+        this._scratchStrength.fill(0);
+        const minX = centerX - this._windowSize * 0.5;
+        const minZ = centerZ - this._windowSize * 0.5;
+        const connect = Math.max(EPS, clamp01(input.config.connect));
+        let passable = 0;
+
+        for (let z = 0; z < this._resolution; z++) {
+            const oldZ = z + shiftZ;
+            const fieldZ = minZ + (z + 0.5) * this._cellSize;
+            for (let x = 0; x < this._resolution; x++) {
+                const oldX = x + shiftX;
+                const nextIndex = z * this._resolution + x;
+                if (oldX >= 0 && oldX < this._resolution && oldZ >= 0 && oldZ < this._resolution) {
+                    const oldIndex = oldZ * this._resolution + oldX;
+                    this._scratchMask[nextIndex] = this._mask[oldIndex];
+                    this._scratchEpoch[nextIndex] = this._epoch[oldIndex];
+                    this._scratchArrival[nextIndex] = this._arrival[oldIndex];
+                    this._scratchOrigin[nextIndex] = this._origin[oldIndex];
+                    this._scratchStrength[nextIndex] = this._strength[oldIndex];
+                } else {
+                    const fieldX = minX + (x + 0.5) * this._cellSize;
+                    this._scratchMask[nextIndex] = input.sampleEffectiveDensity(fieldX, fieldZ) >= connect ? 1 : 0;
+                }
+                passable += this._scratchMask[nextIndex];
+            }
+        }
+
+        [this._mask, this._scratchMask] = [this._scratchMask, this._mask];
+        [this._epoch, this._scratchEpoch] = [this._scratchEpoch, this._epoch];
+        [this._arrival, this._scratchArrival] = [this._scratchArrival, this._arrival];
+        [this._origin, this._scratchOrigin] = [this._scratchOrigin, this._origin];
+        [this._strength, this._scratchStrength] = [this._scratchStrength, this._strength];
+        this._windowCenterX = centerX;
+        this._windowCenterZ = centerZ;
+        this._maskCoverage = passable / Math.max(1, this._mask.length);
+        this.debugState.spread_mask_coverage = this._maskCoverage;
+        this._queuedEpoch.fill(0);
+        this._queuedArrival.fill(Infinity);
+        this._sourceMark.fill(0);
+        if (this._seedUntil) this._seedUntil.fill(-Infinity);
+        this._clearHeap();
+        this._rewriteTextureData();
+        this._rebuildFrontier(input.config);
+        if (this._texture instanceof DataTexture) this._texture.needsUpdate = true;
+    }
+
+    private _clearWaveState() {
+        this._epoch.fill(0);
+        this._arrival.fill(-1);
+        this._origin.fill(-1);
+        this._strength.fill(0);
+        this._queuedEpoch.fill(0);
+        this._queuedArrival.fill(Infinity);
+        this._sourceMark.fill(0);
+        if (this._seedUntil) this._seedUntil.fill(-Infinity);
+        this._epochCounter = 0;
+        this._sourceSessionActive = false;
+        this._lastFreshSeedTime = -Infinity;
+        this._clearHeap();
+        this._rewriteTextureData();
+        if (this._texture instanceof DataTexture) this._texture.needsUpdate = true;
+    }
+
+    private _rewriteTextureData() {
+        for (let index = 0; index < this._mask.length; index++) {
+            const offset = index * 4;
+            this._textureData[offset] = this._arrival[index];
+            this._textureData[offset + 1] = this._strength[index];
+            this._textureData[offset + 2] = this._origin[index];
+            this._textureData[offset + 3] = this._mask[index];
+        }
+    }
+
+    private _syncDebugSeedBuffer() {
+        if (this._debugMapEnabled) {
+            if (!this._seedUntil || this._seedUntil.length !== this._mask.length) {
+                this._seedUntil = new Float32Array(this._mask.length);
+                this._seedUntil.fill(-Infinity);
+            }
+            return;
+        }
+        this._seedUntil = null;
+    }
+
+    private _injectFreshSeeds(input: GrassPulsePropagationUpdateInput) {
+        const values = input.seeds;
+        let seedCells = 0;
+        let hasFreshSeed = false;
+        this._sourceMarkTick++;
+        if (this._sourceMarkTick >= 0xffffffff) {
+            this._sourceMark.fill(0);
+            this._sourceMarkTick = 1;
+        }
+
+        for (let offset = 0; offset + 3 < values.length; offset += 4) {
+            const age = Math.max(0, Number(values[offset + 3]) || 0);
+            if (age > SOURCE_FRESH_TIME) continue;
+            const index = this._resolveSeedIndex(Number(values[offset]) || 0, Number(values[offset + 1]) || 0);
+            if (index < 0 || this._sourceMark[index] === this._sourceMarkTick) continue;
+            this._sourceMark[index] = this._sourceMarkTick;
+            hasFreshSeed = true;
+            seedCells++;
+            this._lastSeedFieldX = Number(values[offset]) || 0;
+            this._lastSeedFieldZ = Number(values[offset + 1]) || 0;
+            this._hasSeed = true;
+
+            if (!this._sourceSessionActive) {
+                this._epochCounter++;
+                this._sourceSessionActive = true;
+            }
+            this._lastFreshSeedTime = this._lastElapsed;
+            const peak = clamp01(Number(values[offset + 2]) || 0);
+            const threshold = clamp01(input.pulseThreshold);
+            const strength = Math.max(0.05, smoothstep01(threshold, 1, peak));
+            this._queueEvent(
+                index,
+                this._lastElapsed,
+                this._lastElapsed,
+                this._epochCounter,
+                strength,
+                this._getMaxPropagationDuration(input.config),
+            );
+            if (this._seedUntil) {
+                this._seedUntil[index] = this._lastElapsed + 0.24;
+            }
+        }
+
+        if (!hasFreshSeed
+            && this._sourceSessionActive
+            && this._lastElapsed - this._lastFreshSeedTime >= SOURCE_REARM_TIME) {
+            this._sourceSessionActive = false;
+        }
+        return seedCells;
+    }
+
+    private _resolveSeedIndex(fieldX: number, fieldZ: number) {
+        const direct = this._fieldToIndex(fieldX, fieldZ);
+        if (direct < 0) return -1;
+        if (this._mask[direct] > 0) return direct;
+        const baseX = direct % this._resolution;
+        const baseZ = Math.floor(direct / this._resolution);
+        for (let radius = 1; radius <= 2; radius++) {
+            for (let dz = -radius; dz <= radius; dz++) {
+                for (let dx = -radius; dx <= radius; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) !== radius) continue;
+                    const x = baseX + dx;
+                    const z = baseZ + dz;
+                    if (x < 0 || x >= this._resolution || z < 0 || z >= this._resolution) continue;
+                    const index = z * this._resolution + x;
+                    if (this._mask[index] > 0) return index;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private _fieldToIndex(fieldX: number, fieldZ: number) {
+        const minX = this._windowCenterX - this._windowSize * 0.5;
+        const minZ = this._windowCenterZ - this._windowSize * 0.5;
+        const x = Math.floor((fieldX - minX) / this._cellSize);
+        const z = Math.floor((fieldZ - minZ) / this._cellSize);
+        if (x < 0 || x >= this._resolution || z < 0 || z >= this._resolution) return -1;
+        return z * this._resolution + x;
+    }
+
+    private _processDueEvents(config: GrassInteractionIslandSpreadConfig) {
+        const speed = Math.max(0.1, Number(config.speed) || 0.1);
+        const maxDuration = this._getMaxPropagationDuration(config);
+        const stepTime = this._cellSize / speed;
+        const eventBudget = Math.max(2048, Math.min(32768, this._mask.length));
+        let processed = 0;
+        let changed = false;
+
+        while (this._heapSize > 0 && this._heapArrival[0] <= this._lastElapsed + EPS && processed < eventBudget) {
+            this._popHeap();
+            processed++;
+            const index = this._poppedIndex;
+            const arrival = this._poppedArrival;
+            const origin = this._poppedOrigin;
+            const epoch = this._poppedEpoch;
+            const strength = this._poppedStrength;
+            if (this._mask[index] === 0 || arrival - origin > maxDuration + EPS) continue;
+            if (this._epoch[index] > epoch) continue;
+            if (this._epoch[index] === epoch && this._arrival[index] <= arrival + EPS) continue;
+
+            this._epoch[index] = epoch;
+            this._arrival[index] = arrival;
+            this._origin[index] = origin;
+            this._strength[index] = strength;
+            const textureOffset = index * 4;
+            this._textureData[textureOffset] = arrival;
+            this._textureData[textureOffset + 1] = strength;
+            this._textureData[textureOffset + 2] = origin;
+            this._textureData[textureOffset + 3] = 1;
+            changed = true;
+
+            const nextArrival = arrival + stepTime;
+            if (nextArrival - origin > maxDuration + EPS) continue;
+            const x = index % this._resolution;
+            const z = Math.floor(index / this._resolution);
+            if (x > 0) this._queueEvent(index - 1, nextArrival, origin, epoch, strength, maxDuration);
+            if (x + 1 < this._resolution) this._queueEvent(index + 1, nextArrival, origin, epoch, strength, maxDuration);
+            if (z > 0) this._queueEvent(index - this._resolution, nextArrival, origin, epoch, strength, maxDuration);
+            if (z + 1 < this._resolution) this._queueEvent(index + this._resolution, nextArrival, origin, epoch, strength, maxDuration);
+        }
+        return changed;
+    }
+
+    private _rebuildFrontier(config: GrassInteractionIslandSpreadConfig) {
+        const speed = Math.max(0.1, Number(config.speed) || 0.1);
+        const maxDuration = this._getMaxPropagationDuration(config);
+        const stepTime = this._cellSize / speed;
+        for (let index = 0; index < this._mask.length; index++) {
+            const epoch = this._epoch[index];
+            const arrival = this._arrival[index];
+            const origin = this._origin[index];
+            if (epoch === 0 || arrival < 0 || arrival - origin > maxDuration + EPS) continue;
+            const nextArrival = arrival + stepTime;
+            if (nextArrival - origin > maxDuration + EPS) continue;
+            const x = index % this._resolution;
+            const z = Math.floor(index / this._resolution);
+            const strength = this._strength[index];
+            if (x > 0) this._queueEvent(index - 1, nextArrival, origin, epoch, strength, maxDuration);
+            if (x + 1 < this._resolution) this._queueEvent(index + 1, nextArrival, origin, epoch, strength, maxDuration);
+            if (z > 0) this._queueEvent(index - this._resolution, nextArrival, origin, epoch, strength, maxDuration);
+            if (z + 1 < this._resolution) this._queueEvent(index + this._resolution, nextArrival, origin, epoch, strength, maxDuration);
+        }
+    }
+
+    private _getMaxPropagationDuration(config: GrassInteractionIslandSpreadConfig) {
+        const speed = Math.max(0.1, Number(config.speed) || 0.1);
+        const radius = Math.max(0.25, Number(config.radius) || 0.25);
+        const life = Math.max(0.1, Number(config.life) || 0.1);
+        return Math.max(EPS, Math.min(life, radius / speed));
+    }
+
+    private _queueEvent(index: number, arrival: number, origin: number, epoch: number, strength: number, maxDuration: number) {
+        if (index < 0 || index >= this._mask.length || this._mask[index] === 0) return;
+        if (arrival - origin > maxDuration + EPS) return;
+        if (this._epoch[index] > epoch) return;
+        if (this._epoch[index] === epoch && this._arrival[index] <= arrival + EPS) return;
+        if (this._queuedEpoch[index] > epoch) return;
+        if (this._queuedEpoch[index] === epoch && this._queuedArrival[index] <= arrival + EPS) return;
+        this._queuedEpoch[index] = epoch;
+        this._queuedArrival[index] = arrival;
+        this._pushHeap(index, arrival, origin, epoch, strength);
+    }
+
+    private _pushHeap(index: number, arrival: number, origin: number, epoch: number, strength: number) {
+        let cursor = this._heapSize++;
+        while (cursor > 0) {
+            const parent = (cursor - 1) >> 1;
+            if (this._heapArrival[parent] <= arrival) break;
+            this._copyHeapSlot(parent, cursor);
+            cursor = parent;
+        }
+        this._heapIndex[cursor] = index;
+        this._heapArrival[cursor] = arrival;
+        this._heapOrigin[cursor] = origin;
+        this._heapEpoch[cursor] = epoch;
+        this._heapStrength[cursor] = strength;
+    }
+
+    private _popHeap() {
+        this._poppedIndex = this._heapIndex[0];
+        this._poppedArrival = this._heapArrival[0];
+        this._poppedOrigin = this._heapOrigin[0];
+        this._poppedEpoch = this._heapEpoch[0];
+        this._poppedStrength = this._heapStrength[0];
+        const last = --this._heapSize;
+        if (last <= 0) return;
+
+        const lastIndex = this._heapIndex[last];
+        const lastArrival = this._heapArrival[last];
+        const lastOrigin = this._heapOrigin[last];
+        const lastEpoch = this._heapEpoch[last];
+        const lastStrength = this._heapStrength[last];
+        let cursor = 0;
+        while (true) {
+            const left = cursor * 2 + 1;
+            if (left >= last) break;
+            const right = left + 1;
+            const child = right < last && this._heapArrival[right] < this._heapArrival[left] ? right : left;
+            if (this._heapArrival[child] >= lastArrival) break;
+            this._copyHeapSlot(child, cursor);
+            cursor = child;
+        }
+        this._heapIndex[cursor] = lastIndex;
+        this._heapArrival[cursor] = lastArrival;
+        this._heapOrigin[cursor] = lastOrigin;
+        this._heapEpoch[cursor] = lastEpoch;
+        this._heapStrength[cursor] = lastStrength;
+    }
+
+    private _copyHeapSlot(from: number, to: number) {
+        this._heapIndex[to] = this._heapIndex[from];
+        this._heapArrival[to] = this._heapArrival[from];
+        this._heapOrigin[to] = this._heapOrigin[from];
+        this._heapEpoch[to] = this._heapEpoch[from];
+        this._heapStrength[to] = this._heapStrength[from];
+    }
+
+    private _clearHeap() {
+        this._heapSize = 0;
+        this._heapIndex.length = 0;
+        this._heapArrival.length = 0;
+        this._heapOrigin.length = 0;
+        this._heapEpoch.length = 0;
+        this._heapStrength.length = 0;
+    }
+
+    private _cellOutput(index: number, elapsed: number) {
+        const arrival = this._arrival[index];
+        const strength = this._strength[index];
+        if (arrival < 0 || strength <= EPS) return 0;
+        const age = Math.max(0, elapsed - arrival);
+        if (age <= this._lastTravelTime) return strength;
+        if (this._lastFadeTime <= EPS) return 0;
+        return strength * (1 - smoothstep01(
+            this._lastTravelTime,
+            this._lastTravelTime + this._lastFadeTime,
+            age,
+        ));
+    }
+
+    private _syncMetrics(startedAt: number) {
+        let activeCells = 0;
+        let frontierCells = 0;
+        let maxOutput = 0;
+        for (let index = 0; index < this._mask.length; index++) {
+            if (this._queuedEpoch[index] > this._epoch[index]) frontierCells++;
+            const output = this._cellOutput(index, this._lastElapsed);
+            if (output <= EPS) continue;
+            activeCells++;
+            maxOutput = Math.max(maxOutput, output);
+        }
+        this.debugState.spread_resolution = this._resolution;
+        this.debugState.spread_cell_world = this._cellSize;
+        this.debugState.spread_radius = this._lastRadius;
+        this.debugState.spread_mask_coverage = this._maskCoverage;
+        this.debugState.spread_active_cells = activeCells;
+        this.debugState.spread_frontier_cells = frontierCells;
+        this.debugState.spread_max_output = maxOutput;
+        this.debugState.spread_update_ms = startedAt > 0 && typeof performance !== "undefined"
+            ? Math.max(0, performance.now() - startedAt)
+            : 0;
+    }
+}

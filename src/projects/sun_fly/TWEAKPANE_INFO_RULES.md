@@ -23,6 +23,15 @@
 - локальные проекты не задают собственные width/min-width для корневого Pane и не создают дополнительные resize handles;
 - во время drag меняется только визуальная ширина; сохранение выполняется после завершения drag или дискретного keyboard resize.
 
+Корневые быстрые действия также принадлежат общей инфраструктуре:
+- общий action bar создаётся только `TweakpanePaneHeaderActions` и автоматически резервирует ширину между названием Pane и штатной fold-кнопкой;
+- `AUTO/LOCKED`, `FPS`, Copy Project JSON и `↺` являются тонкими проекциями существующих owner actions, а не отдельными реализациями;
+- `LOCKED` красный, `AUTO` активный; pending build показывается индикатором на той же кнопке;
+- `FPS` включает и выключает существующий `ProjectPerformanceOverlay` через тот же `ProjectRuntimeTools`, что переключатель `Base → Tools → enabled`; второй overlay, performance-state или update-loop запрещён;
+- быстрый Copy пишет текущий Project JSON в системный буфер обмена и использует сериализацию `ProjectRuntimeTools`;
+- action bar подключается через `BaseApp` во всех production- и lab-target; локально копировать DOM, storage, clipboard или reload-логику запрещено;
+- действия обновляются по owner-событию или UI-действию, без per-frame DOM polling.
+
 Общий порядок GUI фиксирован framework и не переопределяется проектом:
 - `Base` — единый framework-раздел: камера разработки, фон, Touch Controls, DebugDraw, world axes, render quality, preload, `Loader & transitions`, `Dev Reload` и `Tools`;
 - затем проект добавляет только собственные смысловые группы;
@@ -32,6 +41,14 @@
 - папка `Project Settings` запрещена: весь Pane уже принадлежит активному проекту.
 
 `Base → Loader & transitions`, вложенные `Project transition` и `Wind dissolve`, а также `Dev Reload` и `Tools` используют `BaseGuiMeta.ts`. У каждой сложной группы обязателен локальный `ⓘ`, у каждой неочевидной переменной — field help. Сохраняемые loader/transition-группы имеют локальный `↺`; session-only reload и action-only tools отдельного Reset не получают.
+
+`Base → DebugDraw` использует общий Debug Contract:
+- `D` является master для мировой разметки;
+- `Grid` и `XYZ` являются независимыми channel-строками легенды;
+- выключение `D` не меняет выбранные `Grid/XYZ`;
+- `line_w`, `vec_scale`, `circle_s` и размер разметки остаются стилевыми параметрами и не изображаются как ложные render-каналы.
+
+Экранные debug-overlay Base используют тот же принцип. В Hand Tracking независимо переключаются только реальные слои renderer: video, landmarks, skeleton, vectors и diagnostics. Цвет состояния вроде candidate/output не становится channel, если он лишь меняется внутри одного render-слоя.
 
 Development Camera также принадлежит Base:
 - проект не создаёт собственный WASD/Orbit free-camera controller;
@@ -174,6 +191,7 @@ Live debug обязателен, если параметр:
 ### 4.1 Общий монитор производительности
 
 - `ProjectRuntimeTools` добавляет в `Base → Tools` переключатель `Монитор производительности` для всех `BaseApp`-проектов;
+- тот же переключатель автоматически проецируется кнопкой `FPS` в корневой action bar, чтобы HUD можно было включить или скрыть без раскрытия Pane;
 - HUD находится в левом верхнем углу и показывает FPS, frame time, долю 60 FPS frame budget, доступный Chromium JS heap и renderer counters;
 - это диагностический overlay, а не часть сцены: перед скриншотом он выключается тем же переключателем;
 - при выключенном HUD нет canvas redraw, чтения heap и renderer counters; встроенный Tweakpane `fpsgraph` обновляется только когда раскрыты и `Base`, и `Tools`;

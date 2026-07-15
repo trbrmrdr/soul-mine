@@ -44,12 +44,14 @@ import {
     WORLD_WIND_PARTICLE_LIFECYCLE_INFO,
     WORLD_WIND_PARTICLE_INDICATOR_INFO,
     WORLD_WIND_PARTICLE_PRESENTATION_OPTIONS,
+    WORLD_WIND_PARTICLE_RENDER_STYLE_OPTIONS,
     WORLD_WIND_PARTICLE_RENDERING_INFO,
     WORLD_WIND_PARTICLE_RESPONSE_INFO,
     WORLD_WIND_PARTICLE_ROOT_INFO,
     WORLD_WIND_PARTICLE_SHAPE_OPTIONS,
     WORLD_WIND_PARTICLE_SIZE_SPACE_OPTIONS,
     WORLD_WIND_PARTICLE_SPATIAL_INFO,
+    WORLD_WIND_HEIGHT_REFERENCE_OPTIONS,
     WORLD_WIND_SAMPLE_DOMAIN_INFO,
     WORLD_WIND_SCENE_DEPTH_MODE_OPTIONS,
     WORLD_WIND_SCENE_DEBUG_INFO,
@@ -80,6 +82,7 @@ export const WORLD_WIND_QUICK_TARGET_IDS = {
     visualizationEnabled: "sunfly.wind.visualization.enabled",
     visualizationMode: "sunfly.wind.visualization.mode",
     visualizationPresentation: "sunfly.wind.visualization.presentation",
+    visualizationRenderStyle: "sunfly.wind.visualization.render_style",
     visualizationShape: "sunfly.wind.visualization.shape",
     visualizationQuality: "sunfly.wind.visualization.quality",
     visualizationCount: "sunfly.wind.visualization.count",
@@ -98,6 +101,7 @@ export const WORLD_WIND_QUICK_TARGET_IDS = {
     visualizationSpawnSpread: "sunfly.wind.visualization.spawn_spread",
     visualizationMotionScale: "sunfly.wind.visualization.motion_scale",
     visualizationEdgeFade: "sunfly.wind.visualization.edge_fade",
+    visualizationHeightReference: "sunfly.wind.visualization.height_reference",
     visualizationAnchor: "sunfly.wind.visualization.anchor",
     visualizationWindow: "sunfly.wind.visualization.window",
     visualizationMinHeight: "sunfly.wind.visualization.min_height",
@@ -105,6 +109,10 @@ export const WORLD_WIND_QUICK_TARGET_IDS = {
     visualizationDensity: "sunfly.wind.visualization.density",
     visualizationIndicatorShare: "sunfly.wind.visualization.indicator_share",
     visualizationIndicatorThreshold: "sunfly.wind.visualization.indicator_threshold",
+    visualizationLayerColorMix: "sunfly.wind.visualization.layer_color_mix",
+    visualizationOrbLight: "sunfly.wind.visualization.orb_light",
+    visualizationOrbRim: "sunfly.wind.visualization.orb_rim",
+    visualizationOrbEmission: "sunfly.wind.visualization.orb_emission",
     debugScene: "sunfly.wind.debug.scene",
     debugSceneGridXZ: "sunfly.wind.debug.scene.grid_xz",
     debugSceneGridY: "sunfly.wind.debug.scene.grid_y",
@@ -775,6 +783,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
                 const defaults = getDefaults().visualization;
                 return {
                     presentation: defaults.presentation,
+                    render_style: defaults.render_style,
                     shape: defaults.shape,
                     streak_length: defaults.streak_length,
                 };
@@ -789,6 +798,13 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         "presentation",
         { options: WORLD_WIND_PARTICLE_PRESENTATION_OPTIONS },
         "visualization.presentation",
+    );
+    const visualizationRenderStyleBinding = addBinding(
+        visualizationFolder,
+        config.visualization,
+        "render_style",
+        { options: WORLD_WIND_PARTICLE_RENDER_STYLE_OPTIONS },
+        "visualization.render_style",
     );
     const visualizationShapeBinding = addBinding(visualizationFolder, config.visualization, "shape", { options: WORLD_WIND_PARTICLE_SHAPE_OPTIONS }, "visualization.shape");
     const visualizationLengthBinding = addBinding(visualizationFolder, config.visualization, "streak_length", WORLD_WIND_CONTROL_LIMITS.visualization.streak_length, "visualization.streak_length");
@@ -882,6 +898,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
             const defaults = getDefaults().visualization;
             return {
                 anchor: defaults.anchor,
+                height_reference: defaults.height_reference,
                 window_chunks: defaults.window_chunks,
                 vertical_cells: defaults.vertical_cells,
                 min_height: defaults.min_height,
@@ -893,6 +910,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         onReset: () => notifyReset({ scope: "visualization" }),
     });
     const visualizationAnchorBinding = addBinding(spatialFolder, config.visualization, "anchor", { options: WORLD_WIND_PARTICLE_ANCHOR_OPTIONS }, "visualization.anchor");
+    const visualizationHeightReferenceBinding = addBinding(spatialFolder, config.visualization, "height_reference", { options: WORLD_WIND_HEIGHT_REFERENCE_OPTIONS }, "visualization.height_reference");
     const visualizationWindowBinding = addBinding(spatialFolder, config.visualization, "window_chunks", WORLD_WIND_CONTROL_LIMITS.visualization.window_chunks, "visualization.window_chunks");
     const visualizationVerticalCellsBinding = addBinding(spatialFolder, config.visualization, "vertical_cells", WORLD_WIND_CONTROL_LIMITS.visualization.vertical_cells, "visualization.vertical_cells");
     const visualizationMinHeightBinding = addBinding(spatialFolder, config.visualization, "min_height", WORLD_WIND_CONTROL_LIMITS.visualization.min_height, "visualization.min_height");
@@ -916,6 +934,10 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
                 world_size: defaults.world_size,
                 size_variation: defaults.size_variation,
                 opacity: defaults.opacity,
+                layer_color_mix: defaults.layer_color_mix,
+                orb_light: defaults.orb_light,
+                orb_rim: defaults.orb_rim,
+                orb_emission: defaults.orb_emission,
                 density_response: defaults.density_response,
                 speed_response: defaults.speed_response,
                 color_low: defaults.color_low,
@@ -935,6 +957,10 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     const visualizationWorldSizeBinding = addBinding(appearanceBudgetFolder, config.visualization, "world_size", WORLD_WIND_CONTROL_LIMITS.visualization.world_size, "visualization.world_size");
     const visualizationSizeVariationBinding = addBinding(appearanceBudgetFolder, config.visualization, "size_variation", WORLD_WIND_CONTROL_LIMITS.visualization.size_variation, "visualization.size_variation");
     const visualizationOpacityBinding = addBinding(appearanceBudgetFolder, config.visualization, "opacity", WORLD_WIND_CONTROL_LIMITS.visualization.opacity, "visualization.opacity");
+    const visualizationLayerColorMixBinding = addBinding(appearanceBudgetFolder, config.visualization, "layer_color_mix", WORLD_WIND_CONTROL_LIMITS.visualization.layer_color_mix, "visualization.layer_color_mix");
+    const visualizationOrbLightBinding = addBinding(appearanceBudgetFolder, config.visualization, "orb_light", WORLD_WIND_CONTROL_LIMITS.visualization.orb_light, "visualization.orb_light");
+    const visualizationOrbRimBinding = addBinding(appearanceBudgetFolder, config.visualization, "orb_rim", WORLD_WIND_CONTROL_LIMITS.visualization.orb_rim, "visualization.orb_rim");
+    const visualizationOrbEmissionBinding = addBinding(appearanceBudgetFolder, config.visualization, "orb_emission", WORLD_WIND_CONTROL_LIMITS.visualization.orb_emission, "visualization.orb_emission");
     const visualizationColorLowBinding = addBinding(appearanceBudgetFolder, config.visualization, "color_low", { view: "color" }, "visualization.color_low");
     const visualizationColorHighBinding = addBinding(appearanceBudgetFolder, config.visualization, "color_high", { view: "color" }, "visualization.color_high");
     addLabeledSectionBlade({ folder: appearanceBudgetFolder, title: "Field Visibility", accent: WORLD_WIND_BRANCH_COLORS.particles });
@@ -1105,13 +1131,17 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
         countBinding.disabled = config.visualization.quality !== "custom";
         const tracers = config.visualization.presentation === "tracers";
         const hybrid = config.visualization.presentation === "hybrid";
+        const litOrbs = config.visualization.render_style === "lit_orbs";
         const screenSize = config.visualization.size_space === "screen";
-        visualizationShapeBinding.hidden = !tracers;
+        visualizationShapeBinding.hidden = !tracers || litOrbs;
         visualizationSizeBinding.hidden = !screenSize;
         visualizationWorldSizeBinding.hidden = screenSize;
         visualizationSizeVariationBinding.hidden = !tracers;
         visualizationLengthBinding.disabled = !hybrid
-            && !(tracers && config.visualization.shape === "streaks");
+            && !(tracers && !litOrbs && config.visualization.shape === "streaks");
+        visualizationOrbLightBinding.hidden = !litOrbs;
+        visualizationOrbRimBinding.hidden = !litOrbs;
+        visualizationOrbEmissionBinding.hidden = !litOrbs;
         lifecycleFolder.hidden = !tracers;
         indicatorFolder.hidden = !hybrid;
         mapFlowSpeedBinding.disabled = !config.debug.map_flow_enabled;
@@ -1172,6 +1202,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     );
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationMode, visualizationModeBinding, [...folderAncestors, visualizationFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationPresentation, visualizationPresentationBinding, [...folderAncestors, visualizationFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationRenderStyle, visualizationRenderStyleBinding, [...folderAncestors, visualizationFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationShape, visualizationShapeBinding, [...folderAncestors, visualizationFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationQuality, visualizationQualityBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationCount, countBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
@@ -1182,6 +1213,10 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationWorldSize, visualizationWorldSizeBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationSizeVariation, visualizationSizeVariationBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationOpacity, visualizationOpacityBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationLayerColorMix, visualizationLayerColorMixBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationOrbLight, visualizationOrbLightBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationOrbRim, visualizationOrbRimBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationOrbEmission, visualizationOrbEmissionBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationColorLow, visualizationColorLowBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationColorHigh, visualizationColorHighBinding, [...folderAncestors, visualizationFolder, appearanceBudgetFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationLength, visualizationLengthBinding, [...folderAncestors, visualizationFolder]);
@@ -1190,6 +1225,7 @@ export function initWorldWindGUI(args: InitWorldWindGuiArgs): WorldWindGuiHandle
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationSpawnSpread, visualizationSpawnSpreadBinding, [...folderAncestors, visualizationFolder, lifecycleFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationMotionScale, visualizationMotionScaleBinding, [...folderAncestors, visualizationFolder, lifecycleFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationAnchor, visualizationAnchorBinding, [...folderAncestors, visualizationFolder, spatialFolder]);
+    registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationHeightReference, visualizationHeightReferenceBinding, [...folderAncestors, visualizationFolder, spatialFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationWindow, visualizationWindowBinding, [...folderAncestors, visualizationFolder, spatialFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationMinHeight, visualizationMinHeightBinding, [...folderAncestors, visualizationFolder, spatialFolder]);
     registerTarget(WORLD_WIND_QUICK_TARGET_IDS.visualizationMaxHeight, visualizationMaxHeightBinding, [...folderAncestors, visualizationFolder, spatialFolder]);

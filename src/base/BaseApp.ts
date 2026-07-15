@@ -22,17 +22,20 @@ import {
     addConfigEnableBinding,
     addConfigFieldHelpOverlay,
     addConfigResetButton,
+    syncConfigDebugToggles,
 } from "./tweakpane/TweakpaneTools";
 import {
     BASE_ASSET_PRELOAD_FIELDS,
     BASE_ASSET_PRELOAD_INFO,
     BASE_DEBUG_DRAW_FIELDS,
     BASE_DEBUG_DRAW_INFO,
+    BASE_DEBUG_DRAW_LEGEND,
     BASE_DEVELOPMENT_CAMERA_FIELDS,
     BASE_DEVELOPMENT_CAMERA_INFO,
     BASE_HAND_TRACKING_DIAGNOSTICS_INFO,
     BASE_HAND_TRACKING_FIELDS,
     BASE_HAND_TRACKING_INFO,
+    BASE_HAND_TRACKING_DEBUG_LEGEND,
     BASE_HAND_TRACKING_JOYSTICK_INFO,
     BASE_HAND_TRACKING_OVERLAY_INFO,
     BASE_HAND_TRACKING_POSE_INFO,
@@ -50,6 +53,7 @@ import {
     BASE_WIND_DISSOLVE_FIELDS,
     BASE_WIND_DISSOLVE_INFO,
 } from "./BaseGuiMeta";
+import { BASE_DEBUG_COLORS } from "./BaseDebugColors";
 import {
     DevelopmentCameraActor,
     DevelopmentCameraConfig,
@@ -192,7 +196,12 @@ export class BaseApp {
         handoffToGameplay: (camera, orbitTarget) => this.handoffDevelopmentCameraToGameplay(camera, orbitTarget),
     }
     private readonly _worldAxes = new THREE.AxesHelper(1)
-    private readonly _worldGrid = new THREE.GridHelper(1)
+    private readonly _worldGrid = new THREE.GridHelper(
+        1,
+        10,
+        BASE_DEBUG_COLORS.worldGridCenter,
+        BASE_DEBUG_COLORS.worldGrid,
+    )
     private readonly _onResize = () => {
         if (this._resizeFrame !== 0) return;
         this._resizeFrame = window.requestAnimationFrame(() => {
@@ -255,6 +264,11 @@ export class BaseApp {
         //Initialise three.js
         this.scene = new THREE.Scene();
         this.scene.background = new THREE.Color(this.options.base.backColor);
+        this._worldAxes.setColors(
+            new Color(BASE_DEBUG_COLORS.worldAxisX),
+            new Color(BASE_DEBUG_COLORS.worldAxisY),
+            new Color(BASE_DEBUG_COLORS.worldAxisZ),
+        );
         this.scene.add(this.mainGroup);
         this.scene.add(this._worldAxes)
         this.scene.add(this._worldGrid)
@@ -867,13 +881,31 @@ export class BaseApp {
         const debugPointSize = debugDrawFolder.addInput(this.options.base.debugDraw, 'circle_s', { label: "circle_s", min: 0.05, max: 20, step: 0.01 }).on('change', () => {
             this.options.saveBase();
         });
-        const debugWorldFrame = debugDrawFolder.addInput(this.options.base.debugDraw, 'show_axes', { label: "world frame" }).on('change', () => {
-            this.syncWorldAxes();
-            this.options.saveBase();
-        });
         const debugWorldFrameSize = debugDrawFolder.addInput(this.options.base.debugDraw, 'axes_size', { label: "frame size", min: 0.01, max: 10000, step: 0.01 }).on('change', () => {
             this.syncWorldAxes();
             this.options.saveBase();
+        });
+        const debugDrawConfig = this.options.base.debugDraw as Record<string, any>;
+        addConfigDebugToggle({
+            folder: debugDrawFolder,
+            model: debugDrawConfig,
+            key: "show_axes",
+            tooltip: "Показать мировую сетку и XYZ-оси",
+            legend: BASE_DEBUG_DRAW_LEGEND.map((item) => ({
+                ...item,
+                channel: {
+                    isEnabled: () => debugDrawConfig[item.channelKey] !== false,
+                    setEnabled: (enabled: boolean) => {
+                        debugDrawConfig[item.channelKey] = enabled;
+                        this.syncWorldAxes();
+                        this.options.saveBase();
+                    },
+                },
+            })),
+            onChange: () => {
+                this.syncWorldAxes();
+                this.options.saveBase();
+            },
         });
         addConfigDescriptionList({
             folder: debugDrawFolder,
@@ -886,14 +918,21 @@ export class BaseApp {
                 { api: debugLineWidth, ...BASE_DEBUG_DRAW_FIELDS.line_w },
                 { api: debugVectorScale, ...BASE_DEBUG_DRAW_FIELDS.vec_scale },
                 { api: debugPointSize, ...BASE_DEBUG_DRAW_FIELDS.circle_s },
-                { api: debugWorldFrame, ...BASE_DEBUG_DRAW_FIELDS.show_axes },
                 { api: debugWorldFrameSize, ...BASE_DEBUG_DRAW_FIELDS.axes_size },
             ],
         });
         addConfigResetButton({
             folder: debugDrawFolder,
             target: this.options.base.debugDraw,
-            getDefaults: () => ({ line_w: 1, vec_scale: 1, circle_s: 1, show_axes: false, axes_size: 5 }),
+            getDefaults: () => ({
+                line_w: 1,
+                vec_scale: 1,
+                circle_s: 1,
+                show_axes: false,
+                show_grid: true,
+                show_axis_lines: true,
+                axes_size: 5,
+            }),
             onReset: () => {
                 this.syncWorldAxes();
                 this.options.saveBase();
@@ -1243,13 +1282,17 @@ export class BaseApp {
             model: session as unknown as Record<string, any>,
             key: "debugOverlayEnabled",
             tooltip: "Показать точки, neutral и управляющие векторы поверх рендера",
-            legend: [
-                { id: "hand-points", label: "Landmarks", description: "Точки и скелет кисти", color: "#67e8f9", shape: "point" },
-                { id: "candidate", label: "Activation", description: "Ожидание и progress активации", color: "#facc15", shape: "line" },
-                { id: "simulation", label: "Simulation", description: "Dry-run без команд игре", color: "#67e8f9", shape: "line" },
-                { id: "output", label: "Output", description: "Joystick публикует команды", color: "#4ade80", shape: "line" },
-                { id: "camera-look", label: "Camera look", description: "Фактический yaw/pitch-вектор", color: "#c4b5fd", shape: "line" },
-            ],
+            legend: BASE_HAND_TRACKING_DEBUG_LEGEND.map((item) => ({
+                ...item,
+                channel: {
+                    isEnabled: () => (overlay as any)[item.channelKey] !== false,
+                    setEnabled: (enabled: boolean) => {
+                        (overlay as any)[item.channelKey] = enabled;
+                        controller.applyOverlayConfig();
+                        refresh();
+                    },
+                },
+            })),
             onChange: (enabled) => controller.setDebugOverlayEnabled(enabled),
         });
         addConfigDescriptionList({ folder, items: BASE_HAND_TRACKING_INFO });
@@ -1322,8 +1365,12 @@ export class BaseApp {
 
         const overlayFolder = folder.addFolder({ title: "Overlay", expanded: false });
         addConfigDescriptionList({ folder: overlayFolder, items: BASE_HAND_TRACKING_OVERLAY_INFO });
-        const applyOverlay = () => controller.applyOverlayConfig();
+        const applyOverlay = () => {
+            controller.applyOverlayConfig();
+            syncConfigDebugToggles();
+        };
         const showVideo = overlayFolder.addInput(overlay, "showVideo", { label: "showVideo" }).on("change", applyOverlay);
+        const showLandmarks = overlayFolder.addInput(overlay, "showLandmarks", { label: "showLandmarks" }).on("change", applyOverlay);
         const showSkeleton = overlayFolder.addInput(overlay, "showSkeleton", { label: "showSkeleton" }).on("change", applyOverlay);
         const showIds = overlayFolder.addInput(overlay, "showLandmarkIds", { label: "showLandmarkIds" }).on("change", applyOverlay);
         const showVectors = overlayFolder.addInput(overlay, "showVectors", { label: "showVectors" }).on("change", applyOverlay);
@@ -1343,6 +1390,7 @@ export class BaseApp {
             title: "Отладочное отображение",
             fields: [
                 { api: showVideo, ...BASE_HAND_TRACKING_FIELDS.showVideo },
+                { api: showLandmarks, ...BASE_HAND_TRACKING_FIELDS.showLandmarks },
                 { api: showSkeleton, ...BASE_HAND_TRACKING_FIELDS.showSkeleton },
                 { api: showIds, ...BASE_HAND_TRACKING_FIELDS.showLandmarkIds },
                 { api: showVectors, ...BASE_HAND_TRACKING_FIELDS.showVectors },
@@ -1360,7 +1408,10 @@ export class BaseApp {
                 DEFAULT_HAND_TRACKING_OVERLAY_CONFIG,
             ) as unknown as Record<string, any>,
             tooltip: "Сбросить отладочное отображение",
-            onReset: () => controller.applyOverlayConfig(),
+            onReset: () => {
+                controller.applyOverlayConfig();
+                syncConfigDebugToggles();
+            },
         });
 
         const poseFolder = folder.addFolder({ title: "Pose snapshot", expanded: false });
@@ -1886,8 +1937,8 @@ export class BaseApp {
         const debugDraw = this.options.base.debugDraw;
         const visible = debugDraw.show_axes === true;
         const size = Math.max(0.01, Number(debugDraw.axes_size) || 5);
-        this._worldAxes.visible = visible;
-        this._worldGrid.visible = visible;
+        this._worldAxes.visible = visible && debugDraw.show_axis_lines !== false;
+        this._worldGrid.visible = visible && debugDraw.show_grid !== false;
         this._worldAxes.scale.setScalar(size);
         this._worldGrid.scale.setScalar(size);
     }

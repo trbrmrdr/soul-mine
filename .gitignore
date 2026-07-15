@@ -19,6 +19,7 @@ public/**/*.js*
 !public/runtime/soulmine-loader.js
 !public/runtime/soulmine-release-policy.js
 !public/soulmine-sw.js
+!public/assets/mediapipe/wasm/*.js
 infinite-world-master
 infinite-world-master.zip
 
@@ -38,4 +39,9 @@ public/skybox-lab.js
 public/intro-lab.js
 *js.LICENSE.txt
 public/labs/hero/hero-lab.js
+
+# Локальные standalone workspace и их реестр Dev Control не принадлежат Soulmine Git.
+.local-projects/
+dev-targets.local.json
+
 Resources/TheAviator-master

@@ -122,6 +122,30 @@ lag > max_lag   -> camera-point ставится на границу, наруж
 - `zoom_t` сглаживает wheel/pinch;
 - `orbit_input` сглаживает ручной yaw/pitch.
 
+### Horizontal control frame
+
+Hero Camera может быть источником горизонтального frame для `CAMERA_LEVEL` и
+`CAMERA_3D`, но не меняет смысл осей по capability:
+
+```text
+forward = F
+right = (-F.z, 0, F.x)
+W = +forward
+D = +right
+```
+
+`forward/right` всегда горизонтальны, нормализованы и ортогональны. Один и тот
+же знак `A/D` используется в `JUMP_ONLY`, `GLIDE` и `POWERED_FLIGHT`.
+
+В `FREE_ORBIT` камера продолжает свободно вращаться, но источником `F` является
+собственный heading `HeroMotion`, а не camera yaw. Сборка intent остаётся той
+же: side-only input уже движущегося героя сохраняет его forward-компоненту и не
+снапает движение на 90 градусов; side-only input из покоя не создаёт
+искусственный forward.
+
+Камера только предоставляет frame. Решение о сохранении forward, запрете
+powered-backward и итоговой скорости остаётся у `HeroMotion`.
+
 Input smoothing идёт до Operator target. Его выключение в Camera Lab снапает
 runtime anchor к текущему input, поэтому повторное включение не даёт скачка.
 

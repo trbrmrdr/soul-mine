@@ -324,6 +324,42 @@ body.sunfly-quick-controls-active .tp-dfwv > .tp-rotv > .tp-rotv_c::after {
   cursor: pointer;
 }
 
+.sunfly-quick-controls__row--palette {
+  grid-template-columns: minmax(90px, 0.8fr) minmax(0, 1.4fr);
+}
+
+.sunfly-quick-controls__palette {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  min-width: 0;
+}
+
+.sunfly-quick-controls__palette-cell {
+  display: grid;
+  grid-template-columns: 11px minmax(24px, 1fr) 18px;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  color: var(--quick-muted);
+  font-size: 9px;
+}
+
+.sunfly-quick-controls__palette-color {
+  width: 100%;
+  min-width: 0;
+  height: 25px;
+  padding: 1px;
+  border: 1px solid rgba(226, 232, 240, 0.13);
+  border-radius: 4px;
+  background: rgba(15, 23, 31, 0.7);
+  cursor: pointer;
+}
+
+.sunfly-quick-controls__palette-settings {
+  width: 18px;
+}
+
 .sunfly-quick-controls__toggle-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));

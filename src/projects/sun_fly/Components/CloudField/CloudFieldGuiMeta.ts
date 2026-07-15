@@ -3,6 +3,7 @@ import type {
     DebugLegendItem,
     MonitorListItem,
 } from "../../../../base/tweakpane/TweakpaneTools";
+import { CLOUD_FIELD_SOLAR_PATH_DEBUG_LEGEND } from "./CloudFieldSolarPathDebug";
 
 export const CLOUD_FIELD_BOUNDS_DEBUG_COLORS = {
     lod: "#ffd43b",
@@ -31,6 +32,11 @@ export const CLOUD_FIELD_GUI = {
     accent: "#ad8cff",
     renderBudgetFolder: "Render budget",
     stateFieldFolder: "Experimental State Field",
+    appearanceFolder: "Sky & Cloud Appearance",
+    volumeAppearanceFolder: "Cloud volume model (experimental)",
+    volumeDayPalette: "Day cloud palette",
+    volumeNightPalette: "Night cloud palette",
+    volumeUnderside: "Upper volume underside",
     enabled: "enabled",
     screenPass: "screen pass",
     mode: "render mode",
@@ -42,6 +48,36 @@ export const CLOUD_FIELD_GUI = {
     dataWindow: "data window",
     edgeFade: "edge fade",
     mapPreview: "legacy CPU map",
+} as const;
+
+export const CLOUD_FIELD_VOLUME_RENDER_SIDES_OPTIONS = {
+    Both: "both",
+    "From above": "above",
+    "From below": "below",
+} as const;
+
+export const CLOUD_FIELD_VOLUME_PROFILE_OPTIONS = {
+    "Both / inside": "both",
+    "Camera above": "above",
+    "Camera below": "below",
+    "Island only": "island",
+} as const;
+
+export const CLOUD_FIELD_VOLUME_APPEARANCE_CONTROLS = {
+    undersideLift: { min: 0, max: 1, step: 0.01 },
+    undersideDensity: { min: 0.25, max: 1, step: 0.01 },
+} as const;
+
+export const CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS = {
+    world: {
+        altitude: { min: -20, max: 50, step: 0.01 },
+        height: { min: 0, max: 80, step: 0.01 },
+    },
+    island: {
+        altitude: { min: 0, max: 20, step: 0.01 },
+        height: { min: 0.1, max: 80, step: 0.01 },
+    },
+    haze: { min: 0, max: 1, step: 0.001 },
 } as const;
 
 export const CLOUD_FIELD_RENDER_BUDGET_INFO: ConfigDescriptionItem[] = [
@@ -245,6 +281,22 @@ export const CLOUD_FIELD_SCREEN_MONITORS: MonitorListItem[] = [
     { key: "screen_cloud_ms", label: "submit graph", view: "graph", min: 0, max: 8 },
 ];
 
+export const CLOUD_FIELD_ISLAND_MONITORS: MonitorListItem[] = [
+    { key: "island_requested", label: "requested" },
+    { key: "island_mask_ready", label: "height mask ready" },
+    { key: "island_depth_safe", label: "depth-safe cap" },
+    { key: "island_available", label: "available" },
+    { key: "island_active", label: "active" },
+];
+
+export const CLOUD_FIELD_SKY_TIME_MONITORS: MonitorListItem[] = [
+    { key: "hour", label: "effective hour", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "sun_elevation", label: "sun elevation", format: (v: number) => Number(v || 0).toFixed(1) },
+    { key: "day_factor", label: "day factor", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "night_factor", label: "night factor", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "night_factor", label: "night graph", view: "graph", min: 0, max: 1 },
+];
+
 export const CLOUD_FIELD_ROOT_INFO: ConfigDescriptionItem[] = [
     {
         name: "enabled",
@@ -257,6 +309,10 @@ export const CLOUD_FIELD_ROOT_INFO: ConfigDescriptionItem[] = [
     {
         name: "clouds",
         desc: "Выключает только cloud raymarch, но оставляет screen-pass для experimental day/night sky. Если и experimental sky выключен, screen pass можно отключить отдельно для полного нулевого overhead.",
+    },
+    {
+        name: "volume appearance (experimental)",
+        desc: "Opt-in цветовая и двусторонняя модель текущего screen-pass. При OFF shader использует точный legacy shading; настройки эксперимента сохраняются, но не меняют вид или стоимость стабильного неба.",
     },
     {
         name: CLOUD_FIELD_GUI.mode,
@@ -355,8 +411,8 @@ export const CLOUD_FIELD_STATE_PRESET_INFO: ConfigDescriptionItem[] = [
 
 export const CLOUD_FIELD_APPEARANCE_INFO: ConfigDescriptionItem[] = [
     {
-        name: "altitude / height / terrain clearance",
-        desc: "Altitude и height закрепляют slab в world-space. Clearance=0 сохраняет старую дымку и позволяет камере лететь сквозь тучи; значение выше 0 приподнимает нижнюю границу над максимальной высотой MorphMesh, но больше не двигает её вслед за камерой.",
+        name: "altitude / height / haze / terrain clearance",
+        desc: "При stable mode эти значения сохраняют baseline. Для Both/Above/Below Altitude и Height задают world-space slab. Для Island Altitude становится зазором под Morph cap, Height — глубиной underside; Haze везде использует общий fog-параметр cloud pass.",
     },
     {
         name: "coverage / open sky / opacity",
@@ -369,6 +425,169 @@ export const CLOUD_FIELD_APPEARANCE_INFO: ConfigDescriptionItem[] = [
     {
         name: "exposure",
         desc: "Масштабирует освещённый цвет облаков перед fog/composite; не меняет их density или расстояние трассировки.",
+    },
+];
+
+export const CLOUD_FIELD_VOLUME_APPEARANCE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "experimental",
+        label: "Экспериментальная модель объёма",
+        desc: "Включает профили геометрии и сторон текущего cloud raymarch. Палитра вынесена в Sky & Cloud Appearance и остаётся общей для stable/experimental.",
+        showInInfo: false,
+    },
+    {
+        name: "profile",
+        label: "Профиль объёма",
+        desc: "Выбирает отдельные Altitude/Height/Haze и семантику видимости. Значения редактируются в World / appearance и запоминаются для каждого профиля.",
+        bullets: [
+            "Both / inside — верхний slab виден с обеих сторон и внутри.",
+            "Camera above — внешний вид только камерой сверху.",
+            "Camera below — внешний вид только камерой снизу.",
+            "Island only — включает safety gate островов и оставляет только нижний island volume.",
+        ],
+        showInInfo: false,
+    },
+    {
+        name: "legacy-safe experiment",
+        desc: "При OFF восстанавливаются сохранённые Stable Altitude/Height/Haze и исходный screen-pass. Выбранный experimental профиль сохраняется отдельно и не портит baseline.",
+        fieldHelp: false,
+    },
+    {
+        name: "profile visibility cost",
+        desc: "Above/Below экономят raymarch только когда камера находится с исключённой стороны. Внутри cloud slab early-out не применяется, поэтому одинаковый FPS внутри слоя является ожидаемым.",
+        fieldHelp: false,
+    },
+];
+
+export const CLOUD_FIELD_APPEARANCE_ROOT_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "color response",
+        label: "Способ применения палитры",
+        desc: "Legacy tint сохраняет прежнюю художественную формулу, True palette использует выбранные Shadow/Body/Light как основу результата. Выбор не включает volume experiment.",
+        showInInfo: false,
+    },
+    {
+        name: "single color owner",
+        desc: "Все редактируемые цвета CloudField собраны здесь. Stable и experimental cloud render читают одну Day/Night palette; background, солнце и aurora сохраняют свои runtime-поля без второго GUI.",
+        fieldHelp: false,
+    },
+];
+
+export const CLOUD_FIELD_SUN_COLORS_INFO: ConfigDescriptionItem[] = [
+    { name: "sun day", label: "Дневной цвет солнца", desc: "Основной цвет диска и света солнца вне сумерек.", showInInfo: false },
+    { name: "sun twilight", label: "Цвет солнца в сумерках", desc: "Цвет, к которому солнце плавно переходит возле восхода и заката.", showInInfo: false },
+];
+
+export const CLOUD_FIELD_ISLAND_CLOUDS_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "requested / available / active",
+        desc: "Requested означает выбранный Island mode. Available требует готовую Morph Height Mask и depth-writing cap; Active означает, что shader variant действительно выполняется. Soft preview намеренно блокируется, чтобы underside не протекал поверх поверхности.",
+    },
+    {
+        name: "enabled / mode",
+        desc: "Safety gate отдельного island-volume. Upper only сохраняет верхний slab, Upper + Island добавляет нижние острова, Island only оставляет только островной объём.",
+    },
+    {
+        name: "depth / surface gap",
+        desc: "Depth задаёт толщину облачного тела под общей Morph/WorldField surface mask; Surface gap отделяет его верхнюю границу от поверхности. При активном Island profile ими управляют видимые профильные Height/Altitude; эти advanced-поля используются режимом Upper + Island из других профилей.",
+    },
+    {
+        name: "density / edge softness / detail",
+        desc: "Density масштабирует заполнение, Edge softness сглаживает вертикальную границу, Detail добавляет внутреннюю структуру только внутри занятого island interval.",
+    },
+    {
+        name: "render sides",
+        desc: "Below пропускает островной raymarch для камеры выше cap; Both оставляет объём доступным с обеих сторон.",
+    },
+];
+
+export const CLOUD_FIELD_SKY_PATH_DEBUG_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "radius / sphere opacity",
+        desc: "Radius задаёт размер диагностической сферы вокруг активной игровой камеры; opacity влияет только на debug-объём.",
+        legend: CLOUD_FIELD_SOLAR_PATH_DEBUG_LEGEND,
+    },
+    {
+        name: "path width / samples",
+        desc: "Path width делает солнечную дугу читаемой в мире, samples задаёт точность построения полного пути без участия в основном render-pass.",
+        legend: CLOUD_FIELD_SOLAR_PATH_DEBUG_LEGEND,
+    },
+    {
+        name: "show sphere / path / marker",
+        desc: "Независимо скрывают оболочку, полный spline и текущий маркер. Master D отключает обновление всего world-debug, не стирая выбранные каналы.",
+        legend: CLOUD_FIELD_SOLAR_PATH_DEBUG_LEGEND,
+    },
+];
+
+export const CLOUD_FIELD_VOLUME_DAY_PALETTE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "shadow",
+        label: "Цвет тени объёма",
+        desc: "Нижняя точка дневного градиента для плотных и слабо освещённых участков облака.",
+        showInInfo: false,
+    },
+    {
+        name: "body",
+        label: "Основной цвет объёма",
+        desc: "Средняя точка дневного градиента и основной цвет тела облака.",
+        showInInfo: false,
+    },
+    {
+        name: "light",
+        label: "Цвет освещённой кромки",
+        desc: "Верхняя точка дневного градиента для участков, обращённых к солнцу.",
+        showInInfo: false,
+    },
+    {
+        name: "Shadow → Body → Light",
+        desc: "Дневной трёхточечный градиент применяется к рассчитанному коэффициенту освещения после density, но до exposure и fog. В отличие от legacy tint, выбранные цвета являются основой результата.",
+        fieldHelp: false,
+    },
+];
+
+export const CLOUD_FIELD_VOLUME_NIGHT_PALETTE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "shadow",
+        label: "Цвет ночной тени",
+        desc: "Нижняя точка ночного градиента для плотной части облака.",
+        showInInfo: false,
+    },
+    {
+        name: "body",
+        label: "Основной ночной цвет",
+        desc: "Средняя точка ночного градиента, сохраняющая читаемый синий ambient вместо простого ухода дневного цвета в чёрный.",
+        showInInfo: false,
+    },
+    {
+        name: "light",
+        label: "Ночная светлая кромка",
+        desc: "Верхняя точка ночного градиента для лунной или остаточной атмосферной подсветки.",
+        showInInfo: false,
+    },
+    {
+        name: "night blend",
+        desc: "Night palette смешивается с Day через фактический night factor или ручной Day / Night transition. Она не управляет звёздами, сиянием и цветом дальнего background.",
+        fieldHelp: false,
+    },
+];
+
+export const CLOUD_FIELD_VOLUME_UNDERSIDE_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "underside light",
+        label: "Подъём света снизу",
+        desc: "Поднимает цвет нижней стороны от глубокой тени к основному цвету палитры, чтобы вид снизу не превращался в однотонную тёмную массу.",
+        showInInfo: false,
+    },
+    {
+        name: "underside density",
+        label: "Плотность нижней стороны",
+        desc: "Масштабирует плотность нижней половины cloud slab в диапазоне 0.25–1, не изменяя altitude, height и верхнюю форму облака.",
+        showInInfo: false,
+    },
+    {
+        name: "upper volume underside",
+        desc: "Эти controls меняют только нижнюю половину верхнего cloud slab. Они не являются Island underside и не создают второй объём, texture или render pass.",
+        fieldHelp: false,
     },
 ];
 
@@ -389,24 +608,19 @@ export const CLOUD_FIELD_SHAPE_INFO: ConfigDescriptionItem[] = [
 
 export const CLOUD_FIELD_LIGHT_INFO: ConfigDescriptionItem[] = [
     { name: "sun_flare", label: "Солнечный flare", desc: "Художественная энергия солнечной вспышки в volume shading.", showInInfo: false },
-    { name: "shadow_color", label: "Цвет тени", desc: "sRGB-цвет затенённой части облаков.", showInInfo: false },
-    { name: "cloud_color", label: "Цвет облаков", desc: "Основной sRGB-цвет освещённого cloud volume.", showInInfo: false },
     {
         name: "mood / light / shadow",
         desc: "Mood меняет исходное художественное состояние, light усиливает прямое освещение, shadow регулирует вклад дополнительного density-сэмпла по направлению солнца.",
     },
     {
-        name: "fog / depth bias / dither",
-        desc: "Fog смешивает тучи с background вдали, depth bias сдвигает остановку raymarch перед scene depth, dither распределяет low-step banding стабильной noise-текстурой.",
+        name: "depth bias / dither",
+        desc: "Depth bias сдвигает остановку raymarch перед scene depth, dither распределяет low-step banding стабильной noise-текстурой. Haze находится рядом с Altitude/Height и сохраняется по volume profile.",
     },
     {
         name: "sun glow / flare",
         desc: "Управляют художественной солнечной энергией в освещении облаков. Положение и верхняя точка вынесены в SkyTimeState / Solar path и здесь больше не дублируются.",
     },
-    {
-        name: "shadow / cloud / sun color",
-        desc: "Три sRGB-цвета задают тёмную, основную и верхнюю освещённую часть volume shading перед exposure и fog.",
-    },
+    { name: "cloud colors", desc: "Shadow/Body/Light принадлежат единственной группе Sky & Cloud Appearance и здесь не дублируются." },
 ];
 
 export const CLOUD_FIELD_MAP_INFO: ConfigDescriptionItem[] = [

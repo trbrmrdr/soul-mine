@@ -82,6 +82,9 @@ import {
     HERO_SPIRIT_SIMULATOR_INFO,
     HERO_SPIRIT_SURFACE_FLOW_INFO,
     HERO_SPIRIT_SURFACE_FLOW_LEGEND,
+    HERO_SPIRIT_TRAIL_SOLVER_INFO,
+    HERO_SPIRIT_TRAIL_SPIRIT_INFO,
+    HERO_SPIRIT_TRAIL_VOLUME_FLOW_INFO,
     HERO_SPIRIT_MOTION_SYNC_INFO,
     HERO_SPIRIT_MOTION_SYNC_MONITORS,
 } from "./HeroSpiritGuiMeta";
@@ -200,12 +203,17 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     private readonly _configListeners = new Set<() => void>();
     private _legacyGuiFolder: FolderApi | null = null;
     private _surfaceGuiFolder: FolderApi | null = null;
+    private _trailSolverGuiFolder: FolderApi | null = null;
+    private _trailSpiritGuiFolder: FolderApi | null = null;
+    private _trailVolumeGuiFolder: FolderApi | null = null;
     private readonly _activationSpeedGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
     private readonly _activationTimingGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
     private readonly _activationLegacyGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
     private readonly _motionSurfaceGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
     private readonly _motionWorldGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
     private readonly _surfaceStylizedGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
+    private readonly _trailCommonGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
+    private readonly _legacySurfaceTrailGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
     private readonly _birdDitherGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
     private readonly _motionBlurGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
     private readonly _bloomGuiBindings: Array<{ hidden: boolean; disabled: boolean }> = [];
@@ -275,6 +283,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         motion_space: "Stylized",
         external_speed: 0,
         movement_mix: 1,
+        world_hold: 0,
         world_shift: 0,
         release_speed: 0,
     };
@@ -398,6 +407,8 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         const previousMode = this.config.mode;
         const previousActivationMode = this.config.activation.mode;
         const previousMotionMode = this.config.motion_sync.mode;
+        const previousTrailSolverMode = this.config.trail_solver.mode;
+        const previousAmount = this.config.simulator.amount;
         if (patch.mode !== undefined) this.config.mode = patch.mode;
         if (patch.activation_mode !== undefined) this.config.activation.mode = patch.activation_mode;
         if (patch.activation_speed_source !== undefined) this.config.activation.speed_source = patch.activation_speed_source;
@@ -414,7 +425,22 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         if (patch.motion_movement_mix !== undefined) this.config.motion_sync.movement_mix = patch.motion_movement_mix;
         if (patch.motion_world_lock !== undefined) this.config.motion_sync.world_lock = patch.motion_world_lock;
         if (patch.motion_release_inherit !== undefined) this.config.motion_sync.release_inherit = patch.motion_release_inherit;
+        if (patch.trail_solver_mode !== undefined) this.config.trail_solver.mode = patch.trail_solver_mode;
+        if (patch.trail_handoff_time !== undefined) this.config.trail_solver.handoff_time = patch.trail_handoff_time;
+        if (patch.trail_curl_strength !== undefined) this.config.trail_solver.curl_strength = patch.trail_curl_strength;
+        if (patch.trail_curl_scale !== undefined) this.config.trail_solver.curl_scale = patch.trail_curl_scale;
+        if (patch.trail_noise_time_scale !== undefined) {
+            this.config.trail_solver.noise_time_scale = patch.trail_noise_time_scale;
+        }
+        if (patch.trail_spirit_attraction !== undefined) {
+            this.config.trail_solver.spirit.attraction = patch.trail_spirit_attraction;
+        }
+        if (patch.trail_volume_base_flow !== undefined) {
+            this.config.trail_solver.volume_flow.base_flow = patch.trail_volume_base_flow;
+        }
+        if (patch.surface_duration !== undefined) this.config.surface_flow.duration = patch.surface_duration;
         if (patch.emission_rate !== undefined) this.config.generator.emission_rate = patch.emission_rate;
+        if (patch.simulator_amount !== undefined) this.config.simulator.amount = patch.simulator_amount;
         if (patch.spawn_delay) Object.assign(this.config.generator.spawn_delay, patch.spawn_delay);
         if (patch.lifetime) Object.assign(this.config.generator.lifetime, patch.lifetime);
         if (patch.relative_wind !== undefined) this.config.simulator.relative_wind = patch.relative_wind;
@@ -443,6 +469,14 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         }
         if (this.config.mode !== previousMode || this.config.motion_sync.mode !== previousMotionMode) {
             this._resetMotionFrameState();
+            this.releaseHeavyResources();
+        } else if (this.config.trail_solver.mode !== previousTrailSolverMode) {
+            // Solver variants share the same pool/FBO. Keep living particles
+            // and only restart the CPU-side guide/noise frame for comparison.
+            this._resetMotionFrameState();
+        }
+        if (this.config.simulator.amount !== previousAmount) {
+            this.config.simulator.radius = HERO_SPIRIT_AMOUNT_MAP[this.config.simulator.amount].radius;
             this.releaseHeavyResources();
         }
         this._syncEmitterDebug();
@@ -616,7 +650,13 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             "movement_mix",
             canonicalControlOptions(HERO_SPIRIT_GUI.motionSync.movementMix),
         ).on("change", () => onChange());
+        const worldLockBinding = motionSync.addInput(
+            this.config.motion_sync,
+            "world_lock",
+            canonicalControlOptions(HERO_SPIRIT_GUI.motionSync.worldLock),
+        ).on("change", () => onChange());
         this._motionWorldGuiBindings.push(
+            worldLockBinding,
             motionSync.addInput(
                 this.config.motion_sync,
                 "release_inherit",
@@ -638,6 +678,135 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             onReset: () => {
                 this._resetMotionFrameState();
                 onChange(true);
+            },
+        });
+
+        const trailSolver = folder.addFolder({
+            title: HERO_SPIRIT_GUI.trailSolver.title,
+            expanded: true,
+        });
+        this._trailSolverGuiFolder = trailSolver;
+        const trailSolverModeBinding = trailSolver.addInput(
+            this.config.trail_solver,
+            "mode",
+            canonicalControlOptions(HERO_SPIRIT_GUI.trailSolver.mode),
+        ).on("change", () => {
+            this._resetMotionFrameState();
+            onChange();
+        });
+        const trailHandoffBinding = trailSolver.addInput(
+            this.config.trail_solver,
+            "handoff_time",
+            canonicalControlOptions(HERO_SPIRIT_GUI.trailSolver.handoffTime),
+        ).on("change", () => onChange());
+        const trailCurlScaleBinding = trailSolver.addInput(
+            this.config.trail_solver,
+            "curl_scale",
+            canonicalControlOptions(HERO_SPIRIT_GUI.trailSolver.curlScale),
+        ).on("change", () => onChange());
+        const trailCurlStrengthBinding = trailSolver.addInput(
+            this.config.trail_solver,
+            "curl_strength",
+            canonicalControlOptions(HERO_SPIRIT_GUI.trailSolver.curlStrength),
+        ).on("change", () => onChange());
+        const trailNoiseTimeScaleBinding = trailSolver.addInput(
+            this.config.trail_solver,
+            "noise_time_scale",
+            canonicalControlOptions(HERO_SPIRIT_GUI.trailSolver.noiseTimeScale),
+        ).on("change", () => onChange());
+        const trailPersistenceStartBinding = trailSolver.addInput(
+            this.config.trail_solver,
+            "persistence_start",
+            canonicalControlOptions(HERO_SPIRIT_GUI.trailSolver.persistenceStart),
+        ).on("change", () => onChange());
+        const trailPersistenceEndBinding = trailSolver.addInput(
+            this.config.trail_solver,
+            "persistence_end",
+            canonicalControlOptions(HERO_SPIRIT_GUI.trailSolver.persistenceEnd),
+        ).on("change", () => onChange());
+        const trailResponseBinding = trailSolver.addInput(
+            this.config.trail_solver,
+            "response",
+            canonicalControlOptions(HERO_SPIRIT_GUI.trailSolver.response),
+        ).on("change", () => onChange());
+        this._trailCommonGuiBindings.push(
+            trailHandoffBinding,
+            trailCurlScaleBinding,
+            trailCurlStrengthBinding,
+            trailNoiseTimeScaleBinding,
+            trailPersistenceStartBinding,
+            trailPersistenceEndBinding,
+            trailResponseBinding,
+        );
+        addConfigDescriptionList({
+            folder: trailSolver,
+            expanded: false,
+            items: HERO_SPIRIT_TRAIL_SOLVER_INFO,
+        });
+
+        const trailSpirit = trailSolver.addFolder({
+            title: HERO_SPIRIT_GUI.trailSolver.spirit.title,
+            expanded: true,
+        });
+        this._trailSpiritGuiFolder = trailSpirit;
+        const trailSpiritAttractionBinding = trailSpirit.addInput(
+            this.config.trail_solver.spirit,
+            "attraction",
+            canonicalControlOptions(HERO_SPIRIT_GUI.trailSolver.spirit.attraction),
+        ).on("change", () => onChange());
+        trailSpirit.addInput(
+            this.config.trail_solver.spirit,
+            "attraction_inner",
+            canonicalControlOptions(HERO_SPIRIT_GUI.trailSolver.spirit.attractionInner),
+        ).on("change", () => onChange());
+        trailSpirit.addInput(
+            this.config.trail_solver.spirit,
+            "attraction_outer",
+            canonicalControlOptions(HERO_SPIRIT_GUI.trailSolver.spirit.attractionOuter),
+        ).on("change", () => onChange());
+        addConfigDescriptionList({
+            folder: trailSpirit,
+            expanded: false,
+            items: HERO_SPIRIT_TRAIL_SPIRIT_INFO,
+        });
+        addConfigResetButton({
+            folder: trailSpirit,
+            target: this.config.trail_solver.spirit,
+            getDefaults: () => createHeroSpiritConfig().trail_solver.spirit,
+            tooltip: "Сбросить The Spirit Attractor",
+            onReset: () => onChange(),
+        });
+
+        const trailVolume = trailSolver.addFolder({
+            title: HERO_SPIRIT_GUI.trailSolver.volumeFlow.title,
+            expanded: true,
+        });
+        this._trailVolumeGuiFolder = trailVolume;
+        const trailVolumeBaseFlowBinding = trailVolume.addInput(
+            this.config.trail_solver.volume_flow,
+            "base_flow",
+            canonicalControlOptions(HERO_SPIRIT_GUI.trailSolver.volumeFlow.baseFlow),
+        ).on("change", () => onChange());
+        addConfigDescriptionList({
+            folder: trailVolume,
+            expanded: false,
+            items: HERO_SPIRIT_TRAIL_VOLUME_FLOW_INFO,
+        });
+        addConfigResetButton({
+            folder: trailVolume,
+            target: this.config.trail_solver.volume_flow,
+            getDefaults: () => createHeroSpiritConfig().trail_solver.volume_flow,
+            tooltip: "Сбросить Volume Flow",
+            onReset: () => onChange(),
+        });
+        addConfigResetButton({
+            folder: trailSolver,
+            target: this.config.trail_solver,
+            getDefaults: () => createHeroSpiritConfig().trail_solver,
+            tooltip: "Сбросить post-Peel solver",
+            onReset: () => {
+                this._resetMotionFrameState();
+                onChange();
             },
         });
 
@@ -676,7 +845,11 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
 
         const generator = folder.addFolder({ title: HERO_SPIRIT_GUI.generator.title, expanded: true });
         const emissionRateMeta = HERO_SPIRIT_GUI.generator.emissionRate;
-        generator.addInput(this.config.generator, "emission_rate", canonicalControlOptions(emissionRateMeta))
+        const emissionRateBinding = generator.addInput(
+            this.config.generator,
+            "emission_rate",
+            canonicalControlOptions(emissionRateMeta),
+        )
             .on("change", () => onChange());
         const spawnDelayMeta = HERO_SPIRIT_GUI.generator.spawnDelay;
         generator.addInput(this.config.generator, "spawn_delay", canonicalControlOptions(spawnDelayMeta))
@@ -702,7 +875,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         });
 
         const simulator = folder.addFolder({ title: HERO_SPIRIT_GUI.simulator.title, expanded: true });
-        simulator.addInput(this.config.simulator, "amount", {
+        const simulatorAmountBinding = simulator.addInput(this.config.simulator, "amount", {
             options: {
                 "4k": "4k", "8k": "8k", "16k": "16k", "32k": "32k", "65k": "65k",
                 "131k": "131k", "252k": "252k", "524k": "524k", "1m": "1m", "2m": "2m", "4m": "4m",
@@ -781,7 +954,11 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             HERO_SPIRIT_GUI.surfaceFlow.resetDistance,
         )).on("change", () => onChange());
         const surfaceDuration = HERO_SPIRIT_GUI.surfaceFlow.duration;
-        surfaceFlow.addInput(this.config.surface_flow, "duration", canonicalControlOptions(surfaceDuration)).on("change", () => onChange());
+        const surfaceDurationBinding = surfaceFlow.addInput(
+            this.config.surface_flow,
+            "duration",
+            canonicalControlOptions(surfaceDuration),
+        ).on("change", () => onChange());
         surfaceFlow.addInput(
             this.config.surface_flow,
             "coat_fraction",
@@ -826,24 +1003,28 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         surfaceFlow.addInput(this.config.surface_flow, "speed_influence", canonicalControlOptions(
             HERO_SPIRIT_GUI.surfaceFlow.speedInfluence,
         )).on("change", () => onChange());
-        surfaceFlow.addInput(this.config.surface_flow, "lane_retention", canonicalControlOptions(
-            HERO_SPIRIT_GUI.surfaceFlow.laneRetention,
-        )).on("change", () => onChange());
-        surfaceFlow.addInput(this.config.surface_flow, "guide_delay", canonicalControlOptions(
-            HERO_SPIRIT_GUI.surfaceFlow.guideDelay,
-        )).on("change", () => onChange());
-        surfaceFlow.addInput(this.config.surface_flow, "trail_drag", canonicalControlOptions(
-            HERO_SPIRIT_GUI.surfaceFlow.trailDrag,
-        )).on("change", () => onChange());
+        this._legacySurfaceTrailGuiBindings.push(
+            surfaceFlow.addInput(this.config.surface_flow, "lane_retention", canonicalControlOptions(
+                HERO_SPIRIT_GUI.surfaceFlow.laneRetention,
+            )).on("change", () => onChange()),
+            surfaceFlow.addInput(this.config.surface_flow, "guide_delay", canonicalControlOptions(
+                HERO_SPIRIT_GUI.surfaceFlow.guideDelay,
+            )).on("change", () => onChange()),
+            surfaceFlow.addInput(this.config.surface_flow, "trail_drag", canonicalControlOptions(
+                HERO_SPIRIT_GUI.surfaceFlow.trailDrag,
+            )).on("change", () => onChange()),
+        );
         surfaceFlow.addInput(this.config.surface_flow, "wind_influence", canonicalControlOptions(
             HERO_SPIRIT_GUI.surfaceFlow.windInfluence,
         )).on("change", () => onChange());
-        surfaceFlow.addInput(this.config.surface_flow, "trail_curl_force", canonicalControlOptions(
-            HERO_SPIRIT_GUI.surfaceFlow.trailCurlForce,
-        )).on("change", () => onChange());
-        surfaceFlow.addInput(this.config.surface_flow, "guide_strength", canonicalControlOptions(
-            HERO_SPIRIT_GUI.surfaceFlow.guideStrength,
-        )).on("change", () => onChange());
+        this._legacySurfaceTrailGuiBindings.push(
+            surfaceFlow.addInput(this.config.surface_flow, "trail_curl_force", canonicalControlOptions(
+                HERO_SPIRIT_GUI.surfaceFlow.trailCurlForce,
+            )).on("change", () => onChange()),
+            surfaceFlow.addInput(this.config.surface_flow, "guide_strength", canonicalControlOptions(
+                HERO_SPIRIT_GUI.surfaceFlow.guideStrength,
+            )).on("change", () => onChange()),
+        );
         surfaceFlow.addInput(this.config.surface_flow, "trail_seconds", canonicalControlOptions(
             HERO_SPIRIT_GUI.surfaceFlow.trailSeconds,
         )).on("change", () => onChange());
@@ -1101,6 +1282,11 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             motionSyncModeBinding,
         );
         registerTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.spiritWorldLock,
+            [folder, motionSync],
+            worldLockBinding,
+        );
+        registerTarget(
             SUNFLY_QUICK_CONTROL_TARGETS.spiritExternalMix,
             [folder, motionSync],
             externalMixBinding,
@@ -1109,6 +1295,51 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             SUNFLY_QUICK_CONTROL_TARGETS.spiritMovementMix,
             [folder, motionSync],
             movementMixBinding,
+        );
+        registerTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.spiritTrailSolverMode,
+            [folder, trailSolver],
+            trailSolverModeBinding,
+        );
+        registerTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.spiritTrailHandoffTime,
+            [folder, trailSolver],
+            trailHandoffBinding,
+        );
+        registerTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.spiritTrailCurlStrength,
+            [folder, trailSolver],
+            trailCurlStrengthBinding,
+        );
+        registerTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.spiritTrailNoiseTimeScale,
+            [folder, trailSolver],
+            trailNoiseTimeScaleBinding,
+        );
+        registerTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.spiritTrailSpiritAttraction,
+            [folder, trailSolver, trailSpirit],
+            trailSpiritAttractionBinding,
+        );
+        registerTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.spiritTrailVolumeBaseFlow,
+            [folder, trailSolver, trailVolume],
+            trailVolumeBaseFlowBinding,
+        );
+        registerTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.spiritEmissionRate,
+            [folder, generator],
+            emissionRateBinding,
+        );
+        registerTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.spiritSimulatorAmount,
+            [folder, simulator],
+            simulatorAmountBinding,
+        );
+        registerTarget(
+            SUNFLY_QUICK_CONTROL_TARGETS.spiritSurfaceDuration,
+            [folder, surfaceFlow],
+            surfaceDurationBinding,
         );
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.spiritParticleSize, [folder, rendering], particleSizeBinding);
         registerTarget(SUNFLY_QUICK_CONTROL_TARGETS.spiritColor1, [folder, rendering], color1Binding);
@@ -1501,6 +1732,16 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         this.config.activation.curve_preset = next.activation.curve_preset;
         this.config.activation.curve.splice(0, 4, ...next.activation.curve);
         Object.assign(this.config.motion_sync, next.motion_sync);
+        this.config.trail_solver.mode = next.trail_solver.mode;
+        this.config.trail_solver.handoff_time = next.trail_solver.handoff_time;
+        this.config.trail_solver.curl_scale = next.trail_solver.curl_scale;
+        this.config.trail_solver.curl_strength = next.trail_solver.curl_strength;
+        this.config.trail_solver.noise_time_scale = next.trail_solver.noise_time_scale;
+        this.config.trail_solver.persistence_start = next.trail_solver.persistence_start;
+        this.config.trail_solver.persistence_end = next.trail_solver.persistence_end;
+        this.config.trail_solver.response = next.trail_solver.response;
+        Object.assign(this.config.trail_solver.spirit, next.trail_solver.spirit);
+        Object.assign(this.config.trail_solver.volume_flow, next.trail_solver.volume_flow);
         Object.assign(this.config.emitter, next.emitter);
         this.config.generator.emission_rate = next.generator.emission_rate;
         this.config.generator.start_ramp = next.generator.start_ramp;
@@ -1548,6 +1789,8 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         const speedActivation = this.config.activation.mode === "flight_speed";
         const timedActivation = this.config.activation.mode !== "flight";
         const worldLocked = surface && this.config.motion_sync.mode === "world_locked";
+        const trailSolverMode = this.config.trail_solver.mode;
+        const modernTrail = surface && trailSolverMode !== "legacy";
         const birdDither = this.config.bird_material.mode === "spirit_dither";
         const motionBlur = this.config.postprocessing.motionBlur;
         const bloom = this.config.postprocessing.bloom;
@@ -1561,6 +1804,29 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         if (this._surfaceGuiFolder) {
             this._surfaceGuiFolder.hidden = !surface;
             this._surfaceGuiFolder.disabled = !surface;
+        }
+        if (this._trailSolverGuiFolder) {
+            this._trailSolverGuiFolder.hidden = !surface;
+            this._trailSolverGuiFolder.disabled = !surface;
+        }
+        this._trailCommonGuiBindings.forEach((binding) => {
+            binding.hidden = !modernTrail;
+            binding.disabled = !modernTrail;
+        });
+        this._legacySurfaceTrailGuiBindings.forEach((binding) => {
+            const visible = surface && trailSolverMode === "legacy";
+            binding.hidden = !visible;
+            binding.disabled = !visible;
+        });
+        if (this._trailSpiritGuiFolder) {
+            const visible = surface && trailSolverMode === "spirit";
+            this._trailSpiritGuiFolder.hidden = !visible;
+            this._trailSpiritGuiFolder.disabled = !visible;
+        }
+        if (this._trailVolumeGuiFolder) {
+            const visible = surface && trailSolverMode === "volume_flow";
+            this._trailVolumeGuiFolder.hidden = !visible;
+            this._trailVolumeGuiFolder.disabled = !visible;
         }
         this._activationSpeedGuiBindings.forEach((binding) => {
             binding.hidden = !speedActivation;
@@ -1771,8 +2037,12 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 && animationState.timeToLanding >= 0
                 && animationState.timeToLanding <= this.config.activation.fall_time;
             const speedMix = Math.max(0, Math.min(1, this.config.activation.speed_mix));
+            // Speed is a strict gate: below the configured interval the pool
+            // remains closed for every mix value. `speed_mix` only bends the
+            // response inside the interval from linear to a softer quadratic
+            // ramp; it can no longer reintroduce a constant Flight baseline.
             const flightTarget = mode === "flight_speed"
-                ? 1 + (speedT - 1) * speedMix
+                ? speedT * (1 + (speedT - 1) * speedMix)
                 : 1;
             const target = delayPassed && !landingFadeActive ? flightTarget : 0;
             const responseTime = target >= this._activationResponseT
@@ -1843,7 +2113,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 this._activationRuntime.activation_state = "Start delay";
             } else if (Math.abs(this._activationResponseT - target) <= 0.0001) {
                 this._activationRuntime.activation_state = mode === "flight_speed" && target < 0.9999
-                    ? "Speed mixed"
+                    ? "Speed ramp"
                     : "Active";
             } else {
                 this._activationRuntime.activation_state = target > this._activationResponseT
@@ -1983,6 +2253,9 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
             : "Legacy";
         this._motionSyncRuntime.external_speed = this._ambientWindVelocityWorld.length();
         this._motionSyncRuntime.movement_mix = this.config.motion_sync.movement_mix;
+        this._motionSyncRuntime.world_hold = this.config.motion_sync.mode === "world_locked"
+            ? this.config.motion_sync.world_lock
+            : 0;
         this._motionSyncRuntime.world_shift = this._environmentFrameDeltaWorld.length();
     }
 
@@ -1995,6 +2268,9 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
     ) {
         const worldLocked = this._isSurfaceDissolve()
             && this.config.motion_sync.mode === "world_locked";
+        const worldHold = worldLocked
+            ? Math.max(0, Math.min(1, this.config.motion_sync.world_lock))
+            : 0;
         const movementMix = Math.max(0, Math.min(1, this.config.motion_sync.movement_mix));
         if (this._lastMotionSyncMode !== null && this._lastMotionSyncMode !== this.config.motion_sync.mode) {
             this._trailHistory.length = 0;
@@ -2049,7 +2325,11 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 const alpha = 1 - Math.exp(-Math.max(0, delta) * response);
                 this._airVelocityWorld.lerp(this._flowTargetWorld, alpha);
             }
-            this._releasedAirVelocityWorld.copy(this._airVelocityWorld);
+            // Скорость птицы владеет только Coat/Peel. После detach даже
+            // Stylized получает лишь отдельный внешний ветер, поэтому уже
+            // созданный хвост не поворачивает вслед за новым курсом Hero.
+            this._releasedAirVelocityWorld.copy(this._ambientWindVelocityWorld)
+                .multiplyScalar(this.config.surface_flow.wind_influence);
         } else {
             // Legacy path stays byte-for-byte equivalent in meaning: the shader
             // still applies windInfluence and velocityInherit separately.
@@ -2070,10 +2350,11 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         this._airVelocityLocal.copy(this._airVelocityWorld).multiplyScalar(inverseScale);
         this._releasedAirVelocityLocal.copy(this._releasedAirVelocityWorld).multiplyScalar(inverseScale);
         this._worldAdvectionDeltaLocal.copy(this._environmentFrameDeltaWorld)
-            .multiplyScalar(worldLocked ? inverseScale : 0);
+            .multiplyScalar(inverseScale * worldHold);
 
         if (worldLocked && !this._motionFrameTeleported && this._worldAdvectionDeltaLocal.lengthSq() > 0) {
-            this._environmentHistoryDeltaWorld.copy(this._environmentFrameDeltaWorld);
+            this._environmentHistoryDeltaWorld.copy(this._environmentFrameDeltaWorld)
+                .multiplyScalar(worldHold);
             this._trailHistory.forEach((sample) => sample.position.add(this._environmentHistoryDeltaWorld));
         } else if (!worldLocked) {
             this._worldCurlOffsetLocal.set(0, 0, 0);
@@ -2101,9 +2382,11 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         this._sampleTrailPosition(elapsed - trailSeconds * 0.56, this._trailP2);
         this._sampleTrailPosition(elapsed - trailSeconds, this._trailP3);
         if (!worldLocked) {
-            this._trailP1.addScaledVector(this._airVelocityWorld, trailSeconds * 0.06);
-            this._trailP2.addScaledVector(this._airVelocityWorld, trailSeconds * 0.2);
-            this._trailP3.addScaledVector(this._airVelocityWorld, trailSeconds * 0.42);
+            // Художественная направляющая может дрейфовать только с внешней
+            // средой; текущий hero-backflow не должен деформировать старый Trail.
+            this._trailP1.addScaledVector(this._releasedAirVelocityWorld, trailSeconds * 0.06);
+            this._trailP2.addScaledVector(this._releasedAirVelocityWorld, trailSeconds * 0.2);
+            this._trailP3.addScaledVector(this._releasedAirVelocityWorld, trailSeconds * 0.42);
         }
 
         this.updateWorldMatrix(true, false);
@@ -2112,7 +2395,7 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         if (!surfaceReady && this.config.emitter.mode === "surface") {
             this._trailP0.copy(this._emitterLocal);
         }
-        this._motionSyncRuntime.release_speed = this._releasedAirVelocityWorld.length();
+        this._motionSyncRuntime.release_speed = this._airVelocityWorld.length();
     }
 
     private _sampleTrailPosition(targetTime: number, out: Vector3) {
@@ -2263,6 +2546,18 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
                 surfaceGuideDelay: { value: this.config.surface_flow.guide_delay },
                 surfaceGuideTravelTime: { value: this.config.surface_flow.trail_seconds },
                 worldCurlOffset: { value: new Vector3() },
+                trailSolverMode: { value: 0 },
+                trailCurlScale: { value: this.config.trail_solver.curl_scale },
+                trailCurlStrength: { value: this.config.trail_solver.curl_strength },
+                trailNoiseTime: { value: 0 },
+                trailPersistenceStart: { value: this.config.trail_solver.persistence_start },
+                trailPersistenceEnd: { value: this.config.trail_solver.persistence_end },
+                trailHandoffTime: { value: this.config.trail_solver.handoff_time },
+                trailResponse: { value: this.config.trail_solver.response },
+                spiritAttraction: { value: this.config.trail_solver.spirit.attraction },
+                spiritAttractionInner: { value: this.config.trail_solver.spirit.attraction_inner },
+                spiritAttractionOuter: { value: this.config.trail_solver.spirit.attraction_outer },
+                volumeBaseFlow: { value: this.config.trail_solver.volume_flow.base_flow },
             },
             vertexShader: QUAD_VERTEX,
             fragmentShader: `${SURFACE_STATE_SOURCE}\n${SPIRIT_CURL_SOURCE}\n${VELOCITY_FRAGMENT_SOURCE}`,
@@ -2391,7 +2686,12 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         const lifeDelta = wallDelta * simulationSpeed;
         const worldLocked = this._isSurfaceDissolve()
             && this.config.motion_sync.mode === "world_locked";
-        const flowDelta = worldLocked ? activeWallDelta : lifeDelta;
+        const modernTrail = this._isSurfaceDissolve()
+            && this.config.trail_solver.mode !== "legacy";
+        // The reference solvers evolve in their own wall-time field. Lifetime
+        // may remain art-directed by simulator.speed, but it no longer slows
+        // Curl or turns it into a second integration.
+        const flowDelta = worldLocked || modernTrail ? activeWallDelta : lifeDelta;
         const birthDelta = this.config.activation.mode === "flight"
             ? lifeDelta
             : activeWallDelta;
@@ -2475,6 +2775,24 @@ export class HeroSpirit extends Group implements CloudCompositeLayerProvider {
         velocityUniforms.surfaceGuideDelay.value = this.config.surface_flow.guide_delay;
         velocityUniforms.surfaceGuideTravelTime.value = this.config.surface_flow.trail_seconds;
         velocityUniforms.worldCurlOffset.value.copy(this._worldCurlOffsetLocal);
+        velocityUniforms.trailSolverMode.value = !this._isSurfaceDissolve()
+            || this.config.trail_solver.mode === "legacy"
+            ? 0
+            : this.config.trail_solver.mode === "spirit" ? 1 : 2;
+        velocityUniforms.trailCurlScale.value = this.config.trail_solver.curl_scale;
+        velocityUniforms.trailCurlStrength.value = this.config.trail_solver.curl_strength * inverseScale;
+        velocityUniforms.trailNoiseTime.value = this._surfaceWallTime
+            * this.config.trail_solver.noise_time_scale;
+        velocityUniforms.trailPersistenceStart.value = this.config.trail_solver.persistence_start;
+        velocityUniforms.trailPersistenceEnd.value = this.config.trail_solver.persistence_end;
+        velocityUniforms.trailHandoffTime.value = this.config.trail_solver.handoff_time;
+        velocityUniforms.trailResponse.value = this.config.trail_solver.response;
+        velocityUniforms.spiritAttraction.value = this.config.trail_solver.spirit.attraction;
+        velocityUniforms.spiritAttractionInner.value = this.config.trail_solver.spirit.attraction_inner
+            * inverseScale;
+        velocityUniforms.spiritAttractionOuter.value = this.config.trail_solver.spirit.attraction_outer
+            * inverseScale;
+        velocityUniforms.volumeBaseFlow.value = this.config.trail_solver.volume_flow.base_flow * inverseScale;
         this._renderSimulationScene(renderer, this._velocityTarget);
 
         this._simulationQuad.material = this._positionMaterial;

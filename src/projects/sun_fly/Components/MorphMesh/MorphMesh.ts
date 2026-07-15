@@ -17,6 +17,12 @@ import {
 import { monkeyPatch } from "../../../../helper/ShaderHelpers";
 import options from "../../options";
 import { WorldField } from "../WorldField/WorldField";
+import {
+    advanceWorldFieldSamplingTime,
+    computeWorldFieldSamplingTimeScale,
+    createWorldFieldSamplingClock,
+    WORLD_FIELD_MAX_FRAME_DELTA,
+} from "../WorldField/WorldFieldSamplingTime";
 import { WorldFieldHeightTextureUniforms, WorldFieldUniforms } from "../WorldField/WorldFieldTypes";
 import { CustomPlaneGeometry, type CustomPlaneTransitionEdge } from "./CustomPlaneGeometry";
 import { MorphMeshLodDebug } from "./MorphMeshLodDebug";
@@ -58,7 +64,6 @@ import {
     MORPH_ENV_SCATTER_INFO,
     MORPH_ENV_SCATTER_GROUND_MASK_INFO,
     MORPH_ENV_SHADOW_INFO,
-    MORPH_ENV_SUN_INFO,
     MORPH_ENV_TERRAIN_INFO,
     MORPH_ENV_WIND_INFO,
 } from "./MorphMeshEnvironmentGuiMeta";
@@ -137,6 +142,10 @@ export class MorphMesh extends THREE.Group {
     private _lastSurfaceWindowMode: number | null = null
     private _materialConfigDirty = true
     private _lastMaterialConfigKey = ""
+    private _physicsSamplingStartTime = 0
+    private _physicsSamplingEndTime = 0
+    private _physicsSamplingContinuous = false
+    private readonly _fieldSamplingClock = createWorldFieldSamplingClock()
     private _guiFolder: FolderApi | null = null
     private _environmentGuiFolder: FolderApi | null = null
     private _environmentWindGuiFolder: FolderApi | null = null
@@ -178,7 +187,6 @@ export class MorphMesh extends THREE.Group {
     private readonly _surfaceWorldSphere = new THREE.Sphere()
     private _environmentSun: THREE.DirectionalLight | null = null
     private _environmentSunTarget: THREE.Object3D | null = null
-    private _environmentSunHelper: THREE.DirectionalLightHelper | null = null
     private _environmentShadowHelper: THREE.CameraHelper | null = null
     private _shadowRenderer: THREE.WebGLRenderer | null = null
     private _shadowRendererState: { enabled: boolean; type: THREE.ShadowMapType } | null = null
@@ -186,8 +194,12 @@ export class MorphMesh extends THREE.Group {
     private readonly _sunPositionWorld = new Vector3()
     private readonly _sunDirectionWorld = new Vector3()
     private readonly _externalSunDirection = new Vector3()
+    private readonly _externalSunColor = new THREE.Color()
     private _hasExternalSunDirection = false
+    private _hasExternalSunColor = false
+    private _hasExternalSunIntensity = false
     private _externalSunDayFactor = 1
+    private _externalSunIntensity = 0
     private readonly _surfaceLayoutRuntime = {
         mode: "Center / Outer",
         chunk_size: 0,
@@ -365,6 +377,12 @@ export class MorphMesh extends THREE.Group {
         return this._getSurfaceOpacity() < 1 && !this._isTerrainMaterialEnabled();
     }
 
+    /** Whether an underside cloud can rely on the currently rendered surface depth. */
+    isCloudIslandDepthCapSafe() {
+        if (!this._shouldBuildSurfaceMeshes()) return false;
+        return this._shouldUseDepthProxy() || !this._isSurfaceTransparent();
+    }
+
     private _isEnvironmentEnabled() {
         return this.config.environment.enabled === true;
     }
@@ -380,7 +398,9 @@ export class MorphMesh extends THREE.Group {
     }
 
     private _isEnvironmentSunEnabled() {
-        return this._isEnvironmentEnabled() && this.config.environment.sun.enabled === true;
+        const sun = this.config.environment.sun;
+        return this._isEnvironmentEnabled()
+            && (this._hasExternalSunDirection || sun.enabled === true || sun.shadows.enabled === true);
     }
 
     get environmentSunGuiFolder() {
@@ -415,10 +435,24 @@ export class MorphMesh extends THREE.Group {
         return light?.visible && light.castShadow ? light : null;
     }
 
-    setCloudSunRuntime(direction: Vector3 | null | undefined, dayFactor = 1) {
+    /**
+     * CloudField передаёт каноническое направление и уже разрешённые цвет/яркость.
+     * Отсутствующие optional-значения сохраняют legacy fallback для standalone MorphMesh.
+     */
+    setCloudSunRuntime(
+        direction: Vector3 | null | undefined,
+        dayFactor = 1,
+        color?: THREE.ColorRepresentation | null,
+        resolvedIntensity?: number | null,
+    ) {
         this._hasExternalSunDirection = !!direction;
         if (direction) this._externalSunDirection.copy(direction).normalize();
         this._externalSunDayFactor = Math.max(0, Math.min(1, Number(dayFactor) || 0));
+        this._hasExternalSunColor = !!direction && color != null;
+        if (this._hasExternalSunColor) this._externalSunColor.set(color!);
+        const intensity = Number(resolvedIntensity);
+        this._hasExternalSunIntensity = !!direction && resolvedIntensity != null && Number.isFinite(intensity);
+        if (this._hasExternalSunIntensity) this._externalSunIntensity = Math.max(0, intensity);
     }
 
     private _shouldBuildSurfaceMeshes() {
@@ -1465,8 +1499,25 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
     // их всё равно биндит prepareFrameState перед рендером в этом же кадре.
     // Выбор времени совпадает с prepareFrameState, чтобы Hero читал
     // ровно тот мир, который будет нарисован.
-    prepareFieldState(elapsed: number) {
-        const time = this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : elapsed;
+    prepareFieldState(elapsed: number, frameDelta?: number) {
+        const fixedTime = this.config.shaderMat.dTime >= 0;
+        const inputTime = fixedTime ? this.config.shaderMat.dTime : elapsed;
+        const time = advanceWorldFieldSamplingTime(
+            this._fieldSamplingClock,
+            inputTime,
+            !fixedTime,
+            frameDelta,
+        );
+        const previousTime = this.worldField.time;
+        const frameTimeDelta = time - previousTime;
+        this._physicsSamplingEndTime = time;
+        this._physicsSamplingContinuous = Number.isFinite(previousTime)
+            && Number.isFinite(time)
+            && frameTimeDelta >= 0
+            && frameTimeDelta <= WORLD_FIELD_MAX_FRAME_DELTA + 0.000001;
+        this._physicsSamplingStartTime = this._physicsSamplingContinuous
+            ? previousTime
+            : time;
         this._syncWorldFieldState(time);
         if (!this.config.enable) {
             this.worldField.disposeSurfaceTexture();
@@ -1475,6 +1526,43 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
         this._ensureSurfaceLayout();
         this.worldField.updateSurfaceTexture();
+    }
+
+    beginPhysicsSamplingFrame(simulatedDelta = WORLD_FIELD_MAX_FRAME_DELTA) {
+        const budget = Math.max(0, Math.min(
+            WORLD_FIELD_MAX_FRAME_DELTA,
+            Number(simulatedDelta) || 0,
+        ));
+        const frameSpan = Math.max(0, this._physicsSamplingEndTime - this._physicsSamplingStartTime);
+        if (this._physicsSamplingContinuous && frameSpan > budget) {
+            this._physicsSamplingStartTime = this._physicsSamplingEndTime - budget;
+        }
+        this.worldField.setSamplingTime(this._physicsSamplingStartTime);
+    }
+
+    getPhysicsSamplingTimeScale(simulatedDelta = WORLD_FIELD_MAX_FRAME_DELTA) {
+        return computeWorldFieldSamplingTimeScale(
+            this._physicsSamplingStartTime,
+            this._physicsSamplingEndTime,
+            simulatedDelta,
+            this._physicsSamplingContinuous,
+        );
+    }
+
+    setPhysicsSamplingProgress(progress: number) {
+        if (!this._physicsSamplingContinuous) {
+            this.worldField.setSamplingTime(this._physicsSamplingEndTime);
+            return;
+        }
+        const k = Math.max(0, Math.min(1, Number(progress) || 0));
+        this.worldField.setSamplingTime(
+            this._physicsSamplingStartTime
+            + (this._physicsSamplingEndTime - this._physicsSamplingStartTime) * k,
+        );
+    }
+
+    endPhysicsSamplingFrame() {
+        this.worldField.setSamplingTime(this._physicsSamplingEndTime);
     }
 
     getFieldShiftWorld(mult = 1): Vector3 {
@@ -1546,16 +1634,12 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         light.target = target;
         this.add(target);
         this.add(light);
-        const lightHelper = new THREE.DirectionalLightHelper(light, 8, 0xffc45c);
-        lightHelper.name = "MorphMeshEnvironmentSunDirectionHelper";
         const shadowHelper = new THREE.CameraHelper(light.shadow.camera);
         shadowHelper.name = "MorphMeshEnvironmentSunShadowHelper";
-        lightHelper.visible = false;
         shadowHelper.visible = false;
-        this.add(lightHelper, shadowHelper);
+        this.add(shadowHelper);
         this._environmentSun = light;
         this._environmentSunTarget = target;
-        this._environmentSunHelper = lightHelper;
         this._environmentShadowHelper = shadowHelper;
         return light;
     }
@@ -1573,7 +1657,6 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         const enabled = this._isEnvironmentSunEnabled();
         if (!enabled) {
             if (this._environmentSun) this._environmentSun.visible = false;
-            if (this._environmentSunHelper) this._environmentSunHelper.visible = false;
             if (this._environmentShadowHelper) this._environmentShadowHelper.visible = false;
             this._surfaceMeshes.forEach(mesh => {
                 mesh.castShadow = false;
@@ -1587,11 +1670,15 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         const sun = this.config.environment.sun;
         const shadow = sun.shadows;
         light.visible = true;
-        light.color.set(sun.color);
-        const usesCloudTimeline = sun.source === "cloud_timeline" && this._hasExternalSunDirection;
-        light.intensity = sun.intensity * (usesCloudTimeline ? this._externalSunDayFactor : 1);
+        const usesCloudSun = this._hasExternalSunDirection;
+        if (usesCloudSun && this._hasExternalSunColor) light.color.copy(this._externalSunColor);
+        else light.color.set(sun.color);
+        light.intensity = usesCloudSun && this._hasExternalSunIntensity
+            ? this._externalSunIntensity
+            : sun.intensity * (usesCloudSun ? this._externalSunDayFactor : 1);
+        const shadowsActive = shadow.enabled && light.intensity > 0.0001;
 
-        if (usesCloudTimeline) {
+        if (usesCloudSun) {
             this._sunDirectionWorld.copy(this._externalSunDirection);
         } else {
             const azimuth = THREE.MathUtils.degToRad(sun.azimuth);
@@ -1604,7 +1691,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         }
 
         camera.getWorldPosition(this._sunTargetWorld);
-        if (shadow.enabled) {
+        if (shadowsActive) {
             const shadowTexel = Math.max(0.001, (shadow.radius * 2) / shadow.map_size);
             this._sunTargetWorld.x = Math.round(this._sunTargetWorld.x / shadowTexel) * shadowTexel;
             this._sunTargetWorld.z = Math.round(this._sunTargetWorld.z / shadowTexel) * shadowTexel;
@@ -1615,20 +1702,16 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         this._environmentSunTarget!.position.copy(this.worldToLocal(this._sunTargetWorld.clone()));
         light.position.copy(this.worldToLocal(this._sunPositionWorld.clone()));
 
-        light.castShadow = shadow.enabled;
+        light.castShadow = shadowsActive;
         this._surfaceMeshes.forEach(mesh => {
-            mesh.castShadow = shadow.enabled;
-            mesh.receiveShadow = shadow.enabled;
+            mesh.castShadow = shadowsActive;
+            mesh.receiveShadow = shadowsActive;
         });
-        if (this._environmentSunHelper) {
-            this._environmentSunHelper.visible = sun.helpers;
-            this._environmentSunHelper.update();
-        }
         if (this._environmentShadowHelper) {
             this._environmentShadowHelper.visible = false;
         }
 
-        if (!shadow.enabled || !renderer) {
+        if (!shadowsActive || !renderer) {
             this._restoreRendererShadowState();
             return;
         }
@@ -1655,7 +1738,7 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         shadowCamera.far = Math.max(shadow.near + 1, shadow.far);
         shadowCamera.updateProjectionMatrix();
         if (this._environmentShadowHelper) {
-            this._environmentShadowHelper.visible = sun.helpers && shadow.enabled;
+            this._environmentShadowHelper.visible = sun.helpers && shadowsActive;
             this._environmentShadowHelper.update();
         }
     }
@@ -1694,7 +1777,9 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
 
     prepareFrameState(elapsed: number, hero: MorphMeshHeroLike, camera: Camera, renderer: THREE.WebGLRenderer = this._prevRenderer) {
         this._prevRenderer = renderer;
-        const time = this.config.shaderMat.dTime >= 0 ? this.config.shaderMat.dTime : elapsed;
+        const fixedTime = this.config.shaderMat.dTime >= 0;
+        const inputTime = fixedTime ? this.config.shaderMat.dTime : elapsed;
+        const time = advanceWorldFieldSamplingTime(this._fieldSamplingClock, inputTime, !fixedTime);
         this._syncWorldFieldState(time);
         this._syncEnvironmentSun(renderer, camera);
         if (!this.config.enable) {
@@ -2094,17 +2179,12 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
             this.remove(this._environmentSun);
         }
         if (this._environmentSunTarget) this.remove(this._environmentSunTarget);
-        if (this._environmentSunHelper) {
-            this.remove(this._environmentSunHelper);
-            this._environmentSunHelper.dispose();
-        }
         if (this._environmentShadowHelper) {
             this.remove(this._environmentShadowHelper);
             this._environmentShadowHelper.dispose();
         }
         this._environmentSun = null;
         this._environmentSunTarget = null;
-        this._environmentSunHelper = null;
         this._environmentShadowHelper = null;
         this._disposeSurfaceMeshes();
         releaseMorphMeshTerrainTextures();
@@ -2757,58 +2837,41 @@ ${require('./../shaders/MorphMesh/displace_text.glsl')}
         addConfigDescriptionList({ folder: windFolder, expanded: false, items: MORPH_ENV_WIND_INFO });
 
         const sun = this.config.environment.sun;
+        const shadows = sun.shadows;
         const sunParent = context.worldSystemsFolder ?? environmentFolder;
         const sunFolder = this._environmentSunGuiFolder = sunParent.addFolder({
-            title: context.worldSystemsFolder ? "World Sun & Shadows" : "Sun",
+            title: "World Shadows",
             expanded: false,
         });
         addConfigEnableToggle({
             folder: sunFolder,
-            getEnabled: () => sun.enabled === true,
+            getEnabled: () => shadows.enabled === true,
             setEnabled: (enabled) => {
-                sun.enabled = enabled;
+                shadows.enabled = enabled;
                 this._applyEnvironmentConfig();
             },
-            tooltip: "Environment sun",
+            tooltip: "World directional shadows",
         });
         addConfigResetButton({
             folder: sunFolder,
-            target: sun as unknown as Record<string, any>,
-            getDefaults: () => createMorphMeshEnvironmentConfig().sun,
-            onReset: () => this._applyEnvironmentConfig(),
-            tooltip: "Reset environment sun",
-        });
-        sunFolder.addInput(sun, "enabled", { label: "enable" }).on("change", () => this._applyEnvironmentConfig());
-        sunFolder.addInput(sun, "helpers", { label: "direction / shadow helpers" }).on("change", () => this._applyEnvironmentConfig());
-        sunFolder.addInput(sun, "source", {
-            label: "direction source",
-            options: { "Morph manual": "morph_manual", "Cloud timeline": "cloud_timeline" },
-        }).on("change", () => this._applyEnvironmentConfig());
-        sunFolder.addInput(sun, "sync_clouds", { label: "sync clouds" }).on("change", () => this._applyEnvironmentConfig());
-        sunFolder.addInput(sun, "azimuth", { label: "azimuth °", min: -180, max: 180, step: 1 }).on("change", () => this._applyEnvironmentConfig());
-        sunFolder.addInput(sun, "elevation", { label: "elevation °", min: -15, max: 89, step: 1 }).on("change", () => this._applyEnvironmentConfig());
-        sunFolder.addInput(sun, "color", { label: "color" }).on("change", () => this._applyEnvironmentConfig());
-        sunFolder.addInput(sun, "intensity", { label: "intensity", min: 0, max: 8, step: 0.01 }).on("change", () => this._applyEnvironmentConfig());
-        sunFolder.addInput(sun, "distance", { label: "distance", min: 10, max: 1000, step: 1 }).on("change", () => this._applyEnvironmentConfig());
-        addConfigDescriptionList({ folder: sunFolder, expanded: false, items: MORPH_ENV_SUN_INFO });
-
-        const shadowFolder = sunFolder.addFolder({ title: "Shadows", expanded: false });
-        const shadows = sun.shadows;
-        addConfigResetButton({
-            folder: shadowFolder,
             target: shadows as unknown as Record<string, any>,
             getDefaults: () => createMorphMeshEnvironmentConfig().sun.shadows,
-            onReset: () => this._applyEnvironmentConfig(),
-            tooltip: "Reset sun shadows",
+            onReset: () => {
+                sun.helpers = createMorphMeshEnvironmentConfig().sun.helpers;
+                this._applyEnvironmentConfig();
+                (sunFolder as any).refresh?.();
+            },
+            tooltip: "Reset world shadows",
         });
-        shadowFolder.addInput(shadows, "enabled", { label: "enable" }).on("change", () => this._applyEnvironmentConfig());
-        shadowFolder.addInput(shadows, "map_size", { label: "map size", options: { "512": 512, "1024": 1024, "2048": 2048, "4096": 4096 } }).on("change", () => this._applyEnvironmentConfig());
-        shadowFolder.addInput(shadows, "radius", { label: "radius", min: 4, max: 250, step: 1 }).on("change", () => this._applyEnvironmentConfig());
-        shadowFolder.addInput(shadows, "near", { label: "near", min: 0.01, max: 100, step: 0.1 }).on("change", () => this._applyEnvironmentConfig());
-        shadowFolder.addInput(shadows, "far", { label: "far", min: 10, max: 2000, step: 1 }).on("change", () => this._applyEnvironmentConfig());
-        shadowFolder.addInput(shadows, "bias", { label: "bias", min: -0.02, max: 0.02, step: 0.0001 }).on("change", () => this._applyEnvironmentConfig());
-        shadowFolder.addInput(shadows, "normal_bias", { label: "normal bias", min: 0, max: 2, step: 0.001 }).on("change", () => this._applyEnvironmentConfig());
-        addConfigDescriptionList({ folder: shadowFolder, expanded: false, items: MORPH_ENV_SHADOW_INFO });
+        sunFolder.addInput(shadows, "enabled", { label: "enable" }).on("change", () => this._applyEnvironmentConfig());
+        sunFolder.addInput(sun, "helpers", { label: "shadow camera helper" }).on("change", () => this._applyEnvironmentConfig());
+        sunFolder.addInput(shadows, "map_size", { label: "map size", options: { "512": 512, "1024": 1024, "2048": 2048, "4096": 4096 } }).on("change", () => this._applyEnvironmentConfig());
+        sunFolder.addInput(shadows, "radius", { label: "radius", min: 4, max: 250, step: 1 }).on("change", () => this._applyEnvironmentConfig());
+        sunFolder.addInput(shadows, "near", { label: "near", min: 0.01, max: 100, step: 0.1 }).on("change", () => this._applyEnvironmentConfig());
+        sunFolder.addInput(shadows, "far", { label: "far", min: 10, max: 2000, step: 1 }).on("change", () => this._applyEnvironmentConfig());
+        sunFolder.addInput(shadows, "bias", { label: "bias", min: -0.02, max: 0.02, step: 0.0001 }).on("change", () => this._applyEnvironmentConfig());
+        sunFolder.addInput(shadows, "normal_bias", { label: "normal bias", min: 0, max: 2, step: 0.001 }).on("change", () => this._applyEnvironmentConfig());
+        addConfigDescriptionList({ folder: sunFolder, expanded: false, items: MORPH_ENV_SHADOW_INFO });
 
         const worldFieldFolder = folderWaver.addFolder({
             title: "World field motion",

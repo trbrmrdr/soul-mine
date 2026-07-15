@@ -9,6 +9,7 @@ import {
     curveFromUnknown,
 } from "../../../../base/tweakpane/MotionCurve";
 import { FieldCurveMode } from "../../Physics/FieldSample";
+import type { ArcadeFlowParticipation } from "../../Physics/ArcadeFlowResponse";
 import {
     FieldControllerMode,
     HeroAirCapability,
@@ -33,6 +34,12 @@ export function heroCanGlide(conf: Pick<HeroMotionConfig, "air_capability">) {
 
 export function heroCanPoweredFlight(conf: Pick<HeroMotionConfig, "air_capability">) {
     return conf.air_capability === "POWERED_FLIGHT";
+}
+
+export function getHeroArcadeFlowParticipation(
+    conf: Pick<HeroMotionConfig, "air_capability">,
+): ArcadeFlowParticipation {
+    return heroCanPoweredFlight(conf) ? "CAPTURED_FLOW" : "BOUNDARY_ONLY";
 }
 
 export function normalizeHeroFlightControlMode(

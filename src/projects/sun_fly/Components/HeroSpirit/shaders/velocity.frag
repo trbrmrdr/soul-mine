@@ -1,4 +1,6 @@
 // Velocity/seed half of the surface Spirit simulation.
+// Post-Peel Spirit semantics are based on edankwan/The-Spirit; Volume Flow is
+// based on dli/flow. Both references are MIT; see the sibling LICENSE files.
 uniform sampler2D texturePosition;
 uniform sampler2D textureVelocity;
 uniform sampler2D textureDefaultPosition;
@@ -50,6 +52,18 @@ uniform float surfaceLaneRetention;
 uniform float surfaceGuideDelay;
 uniform float surfaceGuideTravelTime;
 uniform vec3 worldCurlOffset;
+uniform float trailSolverMode;
+uniform float trailCurlScale;
+uniform float trailCurlStrength;
+uniform float trailNoiseTime;
+uniform float trailPersistenceStart;
+uniform float trailPersistenceEnd;
+uniform float trailHandoffTime;
+uniform float trailResponse;
+uniform float spiritAttraction;
+uniform float spiritAttractionInner;
+uniform float spiritAttractionOuter;
+uniform float volumeBaseFlow;
 
 varying vec2 vUv;
 
@@ -125,7 +139,7 @@ void main() {
     float useSurface = step(0.5, surfaceMode) * step(0.5, surfaceCount);
     float birthWallTime = previousVelocity.w;
     float respawnsNow = positionInfo.w <= 0.0
-        ? step(0.0, positionInfo.w + birthDelta * emissionRate) * spiritEmissionGate(baseSeed)
+        ? step(0.0, positionInfo.w + birthDelta) * spiritEmissionGate(baseSeed)
         : 0.0;
     if (flowEnabled > 0.5 && respawnsNow > 0.5) birthWallTime = wallTime;
     float cycleSeed = mix(
@@ -207,6 +221,10 @@ void main() {
         }
         float attached = mix(legacyAttached, surfaceAttached, flowEnabled);
         float released = 1.0 - attached;
+        float selectedTrailSolver = floor(trailSolverMode + 0.5);
+        float newSurfaceTrail = flowEnabled
+            * useSurface
+            * step(0.5, selectedTrailSolver);
 
         if (flowEnabled > 0.5 && useSurface > 0.5) {
             vec3 projectedFlow = releaseFlow - surfaceNormal * dot(releaseFlow, surfaceNormal);
@@ -228,13 +246,29 @@ void main() {
                 surfaceVelocity,
                 clamp(followAlpha * tangentOwnership, 0.0, 1.0)
             );
-            vec3 surfaceCurl = spiritCurl(
-                positionInfo.xyz * curlSize + randomDirection * 0.35,
-                time,
-                0.2
-            );
-            surfaceCurl -= surfaceNormal * dot(surfaceCurl, surfaceNormal);
-            velocity += surfaceCurl * surfaceCurlForce * attached * delta;
+            if (attached > 0.0001) {
+                // Modern Trail reuses the same coherent field coordinates and
+                // clock while Coat/Peel only projects it onto the feather. Once
+                // fully released this branch stops, so each particle evaluates
+                // at most one three-octave Curl sample per simulation frame.
+                vec3 surfaceCurlPosition = mix(
+                    positionInfo.xyz,
+                    positionInfo.xyz - worldCurlOffset,
+                    worldMotion
+                );
+                vec3 surfaceCurl = spiritCurl(
+                    surfaceCurlPosition * mix(curlSize, trailCurlScale, newSurfaceTrail)
+                        + randomDirection * 0.35 * (1.0 - newSurfaceTrail),
+                    mix(time, trailNoiseTime, newSurfaceTrail),
+                    mix(
+                        0.2,
+                        mix(trailPersistenceStart, trailPersistenceEnd, age),
+                        newSurfaceTrail
+                    )
+                );
+                surfaceCurl -= surfaceNormal * dot(surfaceCurl, surfaceNormal);
+                velocity += surfaceCurl * surfaceCurlForce * attached * delta;
+            }
 
             // While coating and peeling, never seed an inward velocity that
             // would make the particle visibly cut through a wing card.
@@ -243,64 +277,154 @@ void main() {
         } else {
             velocity = mix(velocity, releaseFlow, clamp(surfaceFollow * attached * 0.35, 0.0, 1.0));
         }
-        float drag = 1.0 - exp(-max(0.0, airDrag) * delta);
         float releaseStep = max(0.0, surfaceRelease - previousSurfaceRelease);
         velocity += heroVelocity
             * clamp(releaseInherit, 0.0, 1.0)
             * releaseStep
             * worldMotion;
-        vec3 freeDragTarget = mix(releaseFlow, releasedAirVelocity, worldMotion);
-        velocity = mix(velocity, freeDragTarget, clamp(drag * released, 0.0, 1.0));
-
-        vec3 curlPosition = mix(
-            positionInfo.xyz,
-            positionInfo.xyz - worldCurlOffset,
-            worldMotion
-        );
-        vec3 curl = spiritCurl(
-            curlPosition * curlSize + randomDirection * 0.35 * worldMotion,
-            time,
-            0.11 + age * 0.13
-        );
-        velocity += curl * curlForce * released * delta;
-
-        if (flowEnabled > 0.5 && useSurface > 0.5) {
-            float releasedElapsed = max(0.0, surfaceElapsed - max(0.0, surfaceDuration));
-            float guideStart = max(0.0, surfaceGuideDelay);
-            float guideAge = smoothstep(
-                guideStart,
-                guideStart + max(0.1, surfaceGuideTravelTime),
-                releasedElapsed
-            );
-            float fullyReleased = step(0.999, surfaceRelease);
-            vec3 trailDirection = trailP1 - trailP0;
-            if (dot(trailDirection, trailDirection) < 0.000001) {
-                trailDirection = trailP3 - trailP0;
-            }
-            trailDirection = normalize(trailDirection + vec3(0.0001));
-            vec3 guideCenter = spiritBezier(guideAge);
-            vec3 guideOffset = positionInfo.xyz - guideCenter;
-            vec3 currentLane = guideOffset
-                - trailDirection * dot(guideOffset, trailDirection);
-            // Retention = 1 оставляет текущую поперечную полосу частицы и
-            // направляет её только вдоль Trail. Полоса больше не читается из
-            // анимированного skinned-anchor после Peel, поэтому released Trail
-            // не повторяет последующие взмахи крыла и не схлопывается в центр.
-            vec3 guide = guideCenter
-                + currentLane * clamp(surfaceLaneRetention, 0.0, 1.0);
-            velocity += (guide - positionInfo.xyz)
-                * guideStrength
-                * released
-                * fullyReleased
-                * guideAge
-                * delta;
+        // Volume Flow получает направление птицы только в момент Peel. Этот
+        // импульс остаётся в собственной velocity texel-а; зрелый хвост больше
+        // не перечитывает общую Trail-history при повороте или остановке.
+        float volumeMode = step(1.5, selectedTrailSolver) * newSurfaceTrail;
+        vec3 volumeReleaseDirection = releaseFlow;
+        if (dot(volumeReleaseDirection, volumeReleaseDirection) < 0.000001) {
+            volumeReleaseDirection = motionSpeed > 0.0001
+                ? -motionDirection
+                : vec3(0.0);
         } else {
-            vec3 guide = spiritBezier(smoothstep(max(0.0001, attachFraction), 1.0, age));
-            velocity += (guide - positionInfo.xyz) * guideStrength * released * delta;
+            volumeReleaseDirection = normalize(volumeReleaseDirection);
         }
+        velocity += volumeReleaseDirection
+            * max(0.0, volumeBaseFlow)
+            * releaseStep
+            * volumeMode;
+        if (newSurfaceTrail > 0.5) {
+            // Spirit и Volume Flow начинают владеть скоростью только после
+            // полного Peel. До этого сохраняется фактическая скорость схода с
+            // поверхности, а handoff постепенно передаёт её полю Trail.
+            float fullyReleased = step(0.999, surfaceRelease);
+            float releasedElapsed = max(0.0, surfaceElapsed - max(0.0, surfaceDuration));
+            if (fullyReleased > 0.5) {
+                float handoff = trailHandoffTime <= 0.0001
+                    ? 1.0
+                    : smoothstep(0.0, trailHandoffTime, releasedElapsed);
+                float responseAlpha = 1.0 - exp(-max(0.0, trailResponse) * max(0.0, delta));
 
-        if (useSurface < 0.5) {
-            velocity += (emitterPosition - positionInfo.xyz) * attraction * delta;
+                vec3 curlPosition = mix(
+                    positionInfo.xyz,
+                    positionInfo.xyz - worldCurlOffset,
+                    worldMotion
+                );
+                float persistence = mix(
+                    max(0.0001, trailPersistenceStart),
+                    max(0.0001, trailPersistenceEnd),
+                    age
+                );
+                // Один общий curl sample без seed-offset: соседние частицы читают
+                // одно когерентное поле, как в The-Spirit/flow, а не свой шум.
+                vec3 coherentCurl = spiritCurl(
+                    curlPosition * max(0.000001, trailCurlScale),
+                    trailNoiseTime,
+                    persistence
+                );
+                vec3 desiredVelocity = releasedAirVelocity
+                    + coherentCurl * trailCurlStrength;
+
+                float spiritMode = 1.0 - step(1.5, selectedTrailSolver);
+                if (spiritMode > 0.5) {
+                    // The-Spirit-подобный ограниченный attractor следует центру
+                    // истории сразу после Peel; legacy guide delay сюда не входит.
+                    float guideAge = smoothstep(
+                        0.0,
+                        max(0.0001, surfaceGuideTravelTime),
+                        releasedElapsed
+                    );
+                    vec3 guideCenter = spiritBezier(guideAge);
+                    vec3 toGuide = guideCenter - positionInfo.xyz;
+                    float guideDistance = length(toGuide);
+                    float innerRadius = max(0.0, spiritAttractionInner);
+                    float outerRadius = max(innerRadius + 0.0001, spiritAttractionOuter);
+                    float attractionFalloff = 1.0 - smoothstep(
+                        innerRadius,
+                        outerRadius,
+                        guideDistance
+                    );
+                    float lifeWeight = mix(0.35, 1.0, clamp(positionInfo.w, 0.0, 1.0));
+                    // Общая bird-history допустима только как переходная
+                    // направляющая. После handoff живой хвост принадлежит миру
+                    // и больше не поворачивает вслед за новым курсом птицы.
+                    float guideOwnership = 1.0 - smoothstep(0.0, 1.0, handoff);
+                    desiredVelocity += toGuide
+                        * spiritAttraction
+                        * attractionFalloff
+                        * lifeWeight
+                        * guideOwnership;
+                }
+
+                float solverBlend = clamp(
+                    responseAlpha * handoff * released,
+                    0.0,
+                    1.0
+                );
+                velocity = mix(velocity, desiredVelocity, solverBlend);
+            }
+        } else {
+            // Полностью совместимый старый Trail: drag -> curl acceleration ->
+            // spring guide. Он остаётся доступен только как rollback solver.
+            float drag = 1.0 - exp(-max(0.0, airDrag) * delta);
+            vec3 freeDragTarget = mix(releaseFlow, releasedAirVelocity, worldMotion);
+            velocity = mix(velocity, freeDragTarget, clamp(drag * released, 0.0, 1.0));
+
+            vec3 curlPosition = mix(
+                positionInfo.xyz,
+                positionInfo.xyz - worldCurlOffset,
+                worldMotion
+            );
+            vec3 curl = spiritCurl(
+                curlPosition * curlSize + randomDirection * 0.35 * worldMotion,
+                time,
+                0.11 + age * 0.13
+            );
+            velocity += curl * curlForce * released * delta;
+
+            if (flowEnabled > 0.5 && useSurface > 0.5) {
+                float releasedElapsed = max(0.0, surfaceElapsed - max(0.0, surfaceDuration));
+                float guideStart = max(0.0, surfaceGuideDelay);
+                float guideAge = smoothstep(
+                    guideStart,
+                    guideStart + max(0.1, surfaceGuideTravelTime),
+                    releasedElapsed
+                );
+                float fullyReleased = step(0.999, surfaceRelease);
+                vec3 trailDirection = trailP1 - trailP0;
+                if (dot(trailDirection, trailDirection) < 0.000001) {
+                    trailDirection = trailP3 - trailP0;
+                }
+                trailDirection = normalize(trailDirection + vec3(0.0001));
+                vec3 guideCenter = spiritBezier(guideAge);
+                vec3 guideOffset = positionInfo.xyz - guideCenter;
+                vec3 currentLane = guideOffset
+                    - trailDirection * dot(guideOffset, trailDirection);
+                // Retention = 1 оставляет текущую поперечную полосу частицы и
+                // направляет её только вдоль Trail. Полоса больше не читается из
+                // анимированного skinned-anchor после Peel, поэтому released Trail
+                // не повторяет последующие взмахи крыла и не схлопывается в центр.
+                vec3 guide = guideCenter
+                    + currentLane * clamp(surfaceLaneRetention, 0.0, 1.0);
+                velocity += (guide - positionInfo.xyz)
+                    * guideStrength
+                    * released
+                    * fullyReleased
+                    * guideAge
+                    * delta;
+            } else {
+                vec3 guide = spiritBezier(smoothstep(max(0.0001, attachFraction), 1.0, age));
+                velocity += (guide - positionInfo.xyz) * guideStrength * released * delta;
+            }
+
+            if (useSurface < 0.5) {
+                velocity += (emitterPosition - positionInfo.xyz) * attraction * delta;
+            }
         }
     }
 

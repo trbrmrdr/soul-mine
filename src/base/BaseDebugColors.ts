@@ -1,0 +1,15 @@
+export const BASE_DEBUG_COLORS = Object.freeze({
+    worldGrid: "#7c8798",
+    worldGridCenter: "#d1d5db",
+    worldAxisX: "#ff3653",
+    worldAxisY: "#35d07f",
+    worldAxisZ: "#4f86ff",
+    handVideo: "#60a5fa",
+    handLandmarks: "#67e8f9",
+    handSkeleton: "#f9a8d4",
+    handVectors: "#0ea5e9",
+    handDiagnostics: "#facc15",
+    handLost: "#fb7185",
+    handOutput: "#4ade80",
+    handCameraLook: "#c4b5fd",
+});

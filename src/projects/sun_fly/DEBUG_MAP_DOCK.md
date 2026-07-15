@@ -6,13 +6,14 @@ absolute-overlay, второй WebGL context или отдельный цикл 
 
 ## Реестр карт
 
-Dock содержит пятнадцать самостоятельных карт со стабильными id и owner metadata:
+Dock содержит шестнадцать самостоятельных карт со стабильными id и owner metadata:
 
 - `World / Morph`;
 - `Ground Height`;
 - `Surface Object Records`;
 - `Grass Density`;
 - `Grass LOD Transition`;
+- `Grass Pulse Island`;
 - `Tree Density`;
 - `Tree LOD Records`;
 - `World Wind Density`;
@@ -25,13 +26,14 @@ Dock содержит пятнадцать самостоятельных кар
 - `Hero Camera`.
 
 Флаг карты хранится у фактического владельца. Dock не создаёт зеркальные debug-флаги:
-World/Ground/Grass/Grass LOD/Camera используют существующий dock/component config, Surface Object
+World/Ground/Grass/Grass LOD/Camera используют существующий dock/component config, `Grass Pulse Island`
+использует `Grass → Interaction → Pressure Pulse → Island Spread → D`, Surface Object
 Records — `MorphMesh.environment.scatter.map_debug_enabled`, Tree карты — отдельные
 `density_debug` и `lod_map_debug` в `WorldVisualLab.trees`, все Wind карты — локальные
 флаги `WorldWind.debug`, Cloud — `CloudField.state_field.debug_map_enabled`.
 
 2D map-флаг и 3D world-debug одного владельца независимы. В частности, Grass Density и
-Grass LOD Transition не включают Grass chunk trace, Tree LOD Records не включает Tree chunk trace, а
+Grass LOD Transition и Grass Pulse Island не включают Grass chunk trace, Tree LOD Records не включает Tree chunk trace, а
 Surface Object Records не включает Surface Object chunk trace. Обратной связи тоже
 нет: 3D trace не меняет содержимое соседней 2D-карты владельца.
 

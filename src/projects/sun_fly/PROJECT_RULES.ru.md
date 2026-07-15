@@ -27,14 +27,17 @@
 
 ## Основные документы
 
-- `CHUNK_SYSTEM.md` - текущая chunk-архитектура мира и surface texture.
+- `CHUNK_SYSTEM.md` - текущая XZ chunk-архитектура, surface texture и проектируемый
+  контракт мировой XYZ-residency для объёмных владельцев.
 - `Components/MorphMesh/MORPH_ENVIRONMENT.md` - opt-in окружение MorphMesh: рельеф, материал, ветер, солнце и лицензия SeedThree.
+- `Components/CloudField/CLOUD_FIELD_RULES.md` - stable/experimental CloudField, общая палитра, SkyTime, solar debug и Island underside по WorldField mask.
 - `DEBUG_MAP_DOCK.md` - единый стек/вкладки карт в левом нижнем углу; новые карты не создают собственные перекрывающиеся overlay.
 - `MOVEMENT_RULES.md` - главный контракт движения пространства, героя и слоёв среды.
 - `../../base/input/INPUT_CONTROLS_RULES.ru.md` - общий контракт Keyboard/Touch/XR router, единого игрового HUD и переиспользуемого touch-интерфейса.
 - `PHYSICS_FIELD_ARCHITECTURE.md` - поле, near-field response, debug/render поля.
 - `PHYSICS_FIELD_TASKS.md` - живой чеклист physics/debug задач.
 - `GRASS_TRAIL_RULES.md` - правила trail/history слоя травы.
+- `Components/Grass/GRASS_ROOT_DISTRIBUTION_RULES.md` - production roots, Density/Ground masks, Wind Glow и Pressure Pulse / Island Spread.
 - `WORLD_VISUAL_LAB_RULES.md` - короткие правила экспериментального visual lab.
 - `WORLD_VISUAL_LAB_README.md` - прогресс visual lab и текущие проверки.
 - `CONFIG_META_RULES.md` - схема `Config + GuiMeta`.
@@ -68,6 +71,8 @@
 ## GUI, config и Tweakpane
 
 - Общие `Loader & transitions`, `Dev Reload` и `Tools` принадлежат `BaseApp` и отображаются только внутри `Base`; SunFly и его лаборатории не создают собственные или корневые копии этих групп.
+- Корневые `AUTO/LOCKED`, `FPS`, Copy Project JSON и `↺` приходят только из общего Base header action bar. SunFly, World Visual Lab и остальные лаборатории не создают свои reload/performance/copy/reset проекции и не хранят зеркальное состояние.
+- Debug-легенда лаборатории переключает отдельный слой только через `DebugLegendItem.channel` владельца; master `D` не стирает channel mask, а renderer читает тот же config независимо от наличия GUI.
 - Если объект разрастается, выносить его defaults/normalize в `ObjectConfig.ts`, а подписи/info/monitors в `ObjectGuiMeta.ts`.
 - Runtime-класс не должен превращаться в склад defaults, labels и описаний.
 - Tweakpane-настройки должны сохранять ссылки на вложенные config-объекты, без замены их целиком при нормализации.

@@ -2,7 +2,7 @@ import { Vector3 } from "three";
 
 import { clamp01 } from "../../../../helper/Easing";
 import { evalCurve } from "../../../../base/tweakpane/MotionCurve";
-import { heroCanGlide, heroMotionRangeT } from "./HeroMotionConfig";
+import { heroMotionRangeT } from "./HeroMotionConfig";
 import { HeroMotionConfig } from "./HeroMotionTypes";
 
 export type HeroProceduralPoseFrame = {
@@ -104,7 +104,7 @@ export class HeroProceduralPose {
     private _bankTargetRaw = 0;
 
     update(args: HeroProceduralPoseUpdateArgs) {
-        this._poseK = this._getMotionPoseK(args.conf, args.phi, args.landHeight);
+        this._poseK = this._getMotionPoseK(args.conf.surface?.align_h, args.phi, args.landHeight);
         this._yawK = 1;
         this._updateYzMotionK(args);
         this._updateHorizontal(args);
@@ -116,14 +116,6 @@ export class HeroProceduralPose {
     // Yaw и X-pitch этой функцией не гаснут: yaw должен сразу смотреть в desired direction, X отвечает за подъём/пике.
     private _updateYzMotionK({ conf, delta, effectiveMoveVelocity, phi, flightAirTime }: HeroProceduralPoseUpdateArgs) {
         const yz = conf.animation.yz_pose;
-        if (!heroCanGlide(conf)) {
-            this._yzSpeedK = 1;
-            this._yzHeightK = 1;
-            this._yzTakeoffK = 1;
-            this._yzMotionK = 1;
-            return;
-        }
-
         const speed = Math.sqrt(
             effectiveMoveVelocity.x * effectiveMoveVelocity.x
             + effectiveMoveVelocity.z * effectiveMoveVelocity.z,
@@ -212,7 +204,7 @@ export class HeroProceduralPose {
         const turnT = evalCurve(conf.animation.y_curve, heroMotionRangeT(absYaw, conf.animation.y_angle_range));
         const turnSpeed = conf.animation.y_speed_range.min
             + (conf.animation.y_speed_range.max - conf.animation.y_speed_range.min) * turnT;
-        // Yaw читает desired/effective-направление даже на старте; YZ damping гасит
+        // Yaw читает desired/effective-направление даже на старте; Bank activation гасит
         // только видимый Z-roll, чтобы модель не выглядела приклеенной к земле.
         const maxStep = Math.max(0.0001, turnSpeed) * safeDelta * yawK;
         const yawStep = Math.max(-maxStep, Math.min(maxStep, deltaYaw));
@@ -392,9 +384,11 @@ export class HeroProceduralPose {
         this._frame.pitchK = v01 * poseK;
     }
 
-    private _getMotionPoseK(conf: HeroMotionConfig, phi: number, landHeight: number) {
-        if (!heroCanGlide(conf)) return 1;
-        const poseH = Math.max(landHeight + 0.001, Number(conf.surface?.align_h) || landHeight + 0.001);
+    private _getMotionPoseK(alignHeight: unknown, phi: number, landHeight: number) {
+        const poseH = Math.max(
+            landHeight + 0.001,
+            Number(alignHeight) || landHeight + 0.001,
+        );
         return this._smooth01((Math.max(0, Number(phi) || 0) - landHeight) / (poseH - landHeight));
     }
 

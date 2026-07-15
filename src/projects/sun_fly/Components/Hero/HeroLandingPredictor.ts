@@ -1,7 +1,11 @@
 import { clamp01 } from "../../../../helper/Easing";
 import { computeFieldHeightWeight } from "../../Physics/FieldSample";
 import { HeroMotionConfig } from "./HeroMotionTypes";
-import { normalizeRange, readNumber } from "./HeroMotionConfig";
+import {
+    getHeroArcadeFlowParticipation,
+    normalizeRange,
+    readNumber,
+} from "./HeroMotionConfig";
 
 export type HeroLandingEstimate = {
     time: number;
@@ -68,7 +72,10 @@ export function estimateHeroTimeToLanding({
         return { time: Infinity, blocked: true, source: "takeoff", reason: "takeoff" };
     }
 
-    if (conf.field.controller === "ARCADE_FLOW") {
+    if (
+        conf.field.controller === "ARCADE_FLOW"
+        && getHeroArcadeFlowParticipation(conf) === "CAPTURED_FLOW"
+    ) {
         return estimateArcadeFlowTimeToLanding(
             conf,
             fieldRuntime,
@@ -80,6 +87,14 @@ export function estimateHeroTimeToLanding({
         );
     }
 
+    return estimateGravityTimeToLanding(conf, distance, verticalSpeed);
+}
+
+function estimateGravityTimeToLanding(
+    conf: HeroMotionConfig,
+    distance: number,
+    verticalSpeed: number,
+): HeroLandingEstimate {
     const gravity = Math.max(0.001, conf.field.gravity);
     const speed = Number.isFinite(verticalSpeed) ? verticalSpeed : 0;
     return {

@@ -1,5 +1,23 @@
 # Physics Field Tasks
 
+## Stage 0: правда capability, Arcade participation и осей управления
+
+- [x] Оставить один `ARCADE_FLOW` и ввести явную политику участия тела: `JUMP_ONLY/GLIDE -> BOUNDARY_ONLY`, `POWERED_FLIGHT -> CAPTURED_FLOW`.
+- [x] В `BOUNDARY_ONLY` сохранить field sample, boundary/contact/grounded и коррекцию проникновения, но немедленно обнулять `capture_w` и не применять Arcade `support / layer / follow / slope / flow_drag`.
+- [x] Оставить `GLIDE` только в Character Motion: self-speed ослабляет падение, но не включает Surface Arcade capture или удержание слоя.
+- [x] Запретить `Space/Ctrl` в `JUMP_ONLY/GLIDE` менять `ride_phi`; при выходе из powered-режима не оставлять capture/release-tail и powered-only vertical state.
+- [x] Зафиксировать единый horizontal frame: `W = forward`, `D = right = (-forward.z, 0, forward.x)` во всех capability и camera-control mode.
+- [x] В `FREE_ORBIT` при side-only input на ходу сохранять forward-компоненту, а при старте из покоя не добавлять искусственный forward.
+
+Ручная приёмка Stage 0:
+
+- [ ] В `JUMP_ONLY` внутри активного Surface Arcade проверить: `capture_w/flow_w/support/layer/follow/slope/flow_drag = 0`, но контакт с непроходимой поверхностью и grounded работают.
+- [ ] В `GLIDE` повторить проверку и убедиться, что скорость меняет только `glide_w`/падение, а не Arcade capture.
+- [ ] Переключить `POWERED_FLIGHT -> GLIDE/JUMP_ONLY` в воздухе: захват исчезает сразу без `release_t`, горизонтальная скорость/inertia сохраняются.
+- [ ] Удерживать `Space/Ctrl` в `JUMP_ONLY/GLIDE`: `ride_phi` не должен сдвигаться.
+- [ ] Во всех capability проверить одинаковый знак `A/D` в `Level / 3D / Free`.
+- [ ] В `FREE_ORBIT` дать side-only input на ходу и из покоя: первый сохраняет forward, второй остаётся чистым side относительно heading.
+
 ## Активный контракт: Hero air capability
 
 - [x] Зафиксировать один канонический режим `air_capability` со значениями `JUMP_ONLY / GLIDE / POWERED_FLIGHT`; `can_fly` остаётся только входом миграции старых сохранений.
@@ -15,18 +33,31 @@
 - [ ] Проверить, что launch-frame у поверхности не считается новой посадкой и не сбрасывает счётчик прыжков.
 - [ ] Прыгнуть при ненулевой скорости вперёд/назад и убедиться, что горизонтальная скорость не обнуляется и Start не запускается заново.
 - [ ] В `GLIDE` сравнить малую и большую self-speed: падение на большой скорости мягче, но без импульса вертикальная скорость не переходит в подъём.
-- [ ] В `JUMP_ONLY` убедиться, что нет mode-specific Glide/legacy vertical drag; явный `field.drag_k` остаётся общей реакцией среды.
+- [ ] В `JUMP_ONLY` убедиться, что нет mode-specific Glide/legacy vertical drag и capture-зависимых Arcade сил; явный `field.drag_k` остаётся общей реакцией среды.
 - [ ] В `POWERED_FLIGHT` проверить Air Lift, camera vertical, dive, auto-forward takeoff и reverse brake; в двух остальных режимах эти команды недоступны.
 - [ ] Перезагрузить старый профиль с `can_fly`/`air_support` и проверить одноразовую миграцию без возврата legacy-полей в runtime.
 
-## Отложенный следующий этап: мягкое движение на высокой скорости
+## Этапы 2–5: мягкое движение на высокой скорости
 
-Этот этап намеренно не входит в текущую реализацию `air_capability`:
-
-- [ ] Измерить скачки отдельно по `delta-time`, world-scroll, field sample, ArcadeFlow response и contact correction.
-- [ ] Спроектировать substeps/фиксированный шаг для `ARCADE_FLOW` и будущего Space Field.
-- [ ] Устранить стык `ride_phi/contact` при быстром движении без Altitude Hold, camera correction и скрытой силы Glide.
-- [ ] Отделить реальный скачок тела от визуального стыка carrier/поверхности и проверять их разными debug-каналами.
+- [x] Измерить скачки отдельно по `delta-time`, world-scroll, field sample, ArcadeFlow response и contact correction.
+- [x] Добавить adaptive substeps для `ARCADE_FLOW`: ограничить tab-resume budget, делить шаг по времени и расстоянию между CPU-sample-ами, не терять время внутри принятого budget.
+- [x] Выполнять на каждом подшаге world-scroll, свежий field sample, vertical integration и contact; input edge, camera, procedural pose и animation оставлять once-per-frame.
+- [x] Интерполировать автономное время `WorldField` внутри подшагов без rebuild чанков, texture upload и material sync; после цикла восстанавливать точное render-time.
+- [x] Связать sampling-clock с фактическим `frameDelta`: `delta=0` после resume не двигает поле, hitch-время сверх `0.1 s` отбрасывается без catch-up, fixed `dTime` даёт нулевую temporal sampling velocity.
+- [x] Исправить знак phase velocity по Z (`localZ - phase.y`) отдельно от пользовательского carrier/debug-представления.
+- [x] Перевести Follow, Support, Layer, Boundary и `grounded` на vertical velocity относительно движущейся поверхности.
+- [x] Перед vertical integration обновлять текущий surface support, чтобы физика кадра не использовала stale `grounded` прошлого кадра; для downhill проверять `phi` после ожидаемого surface carry.
+- [x] Разделить обычную и аварийную penetration correction: мелкое проникновение восстанавливать плавно с numerical skin, полную projection оставлять только для глубокого tunnelling.
+- [x] Использовать post-correction `resolved_phi` для gameplay contact/launch latch без мутации исходного field sample.
+- [x] После correction ограничивать Arcade ride target разрешённой глубиной, чтобы layer hold не тянул тело обратно под boundary.
+- [x] Проверить инвариант Capture smoothing при `N=1` и `N=10`; пороги `enter/full speed` оставить без ретюна до отдельной визуальной настройки.
+- [x] Сравнить x10 adaptive frame с десятью reference frames на детерминированной меняющейся поверхности: scroll, final Y/vY, grounded и capture совпадают, emergency correction отсутствует.
+- [ ] Ручная visual A/B-проверка на текущем сохранении:
+  - обычная скорость и Boost x10, подъём и спуск;
+  - отсутствие вертикальной пилы/повторной посадки в `JUMP_ONLY`, `GLIDE`, `POWERED_FLIGHT`;
+  - реальный transform героя проверять отдельно от визуального стыка MorphMesh/carrier;
+  - при остаточном скачке смотреть `emergency_correction`, `follow_acc` saturation и frame hitch, не лечить его камерой или Altitude Hold.
+- [ ] После A/B отдельно решить, переводить ли `Capture enter/full speed` из абсолютных старых значений в доли canonical Cruise Speed.
 
 ## Активный этап: ARCADE_FLOW runtime-stage
 

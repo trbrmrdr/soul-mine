@@ -72,12 +72,20 @@ export const HERO_INTERACTION_DEBUG_LEGEND: DebugLegendItem[] = [
     point("interaction", "Contact", "Точка взаимодействия героя с surface/grass.", HERO_DEBUG_COLORS.interaction),
 ];
 
-export const HERO_ACTOR_DEBUG_LEGEND: DebugLegendItem[] = [
+export const HERO_ACTOR_BOUNDS_DEBUG_LEGEND: DebugLegendItem[] = [
     { id: "actor_bounds", label: "Bounds", description: "Box и sphere измеренных bounds модели.", color: HERO_DEBUG_COLORS.actorBounds, shape: "volume" },
-    { id: "contact", label: "Contact", description: "Контактная сфера actor profile.", color: HERO_DEBUG_COLORS.actorPressureMid, shape: "volume" },
+];
+
+export const HERO_ACTOR_CONTACT_DEBUG_LEGEND: DebugLegendItem[] = [
+    { id: "contact", label: "Contact", description: "Контактная сфера Bounds & Contact.", color: HERO_DEBUG_COLORS.actorPressureMid, shape: "volume" },
     { id: "pressure_low", label: "Low", description: "Низкое давление actor contact.", color: HERO_DEBUG_COLORS.actorPressureLow, shape: "volume" },
     { id: "pressure_mid", label: "Mid", description: "Среднее давление actor contact.", color: HERO_DEBUG_COLORS.actorPressureMid, shape: "volume" },
     { id: "pressure_high", label: "High", description: "Высокое давление actor contact.", color: HERO_DEBUG_COLORS.actorPressureHigh, shape: "volume" },
+];
+
+export const HERO_ACTOR_DEBUG_LEGEND: DebugLegendItem[] = [
+    ...HERO_ACTOR_BOUNDS_DEBUG_LEGEND,
+    ...HERO_ACTOR_CONTACT_DEBUG_LEGEND,
 ];
 
 export const HERO_MODEL_DEBUG_LEGEND: DebugLegendItem[] = [

@@ -3,6 +3,7 @@ import { Box3, Box3Helper, Camera, Group, Mesh, MeshBasicMaterial, MeshStandardM
 import { options } from "../../options";
 import { FolderApi } from "tweakpane";
 import { addConfigDebugToggle, addConfigDescriptionList, addConfigEnableBinding, addConfigResetButton } from "../../../../base/tweakpane/TweakpaneTools";
+import { objV3Get } from "../../../../helper/ThreeHelper";
 
 import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { FieldProfile } from "../../Physics/FieldSample";
@@ -25,17 +26,22 @@ import {
 } from "./HeroMotionTypes";
 import { normalizeHeroFlightControlMode } from "./HeroMotionConfig";
 import {
+    applyHeroActorProfileConfig,
     applyMeasuredBoundsToHeroActorProfile,
     createHeroActorProfileDefaults,
     normalizeHeroActorProfileConfig,
     type HeroActorProfileConfig,
 } from "./HeroActorProfileConfig";
 import {
+    HERO_ACTOR_BOUNDS_INFO,
+    HERO_ACTOR_CONTACT_INFO,
     HERO_ACTOR_PROFILE_INFO,
     HERO_ACTOR_PROFILE_MONITORS,
 } from "./HeroActorProfileGuiMeta";
 import { HERO_DEBUG_COLORS } from "./HeroDebugColors";
 import {
+    HERO_ACTOR_BOUNDS_DEBUG_LEGEND,
+    HERO_ACTOR_CONTACT_DEBUG_LEGEND,
     HERO_ACTOR_DEBUG_LEGEND,
     HERO_ROOT_DEBUG_LEGEND,
     createHeroLightDebugLegend,
@@ -86,6 +92,7 @@ export class Hero extends BaseHero {
     readonly posCamera: Vector3;
     private _surfaceDebugObj: Group | null = null;
     private _lightFolder: FolderApi | null = null;
+    private _legacyContactOffsetBinding: { disabled: boolean } | null = null;
     private _disposeLightQuickControlTarget: (() => void) | null = null;
     private readonly _heroDebug = options.Read("hero_debug_config", {
         root: false,
@@ -182,7 +189,7 @@ export class Hero extends BaseHero {
 
     constructor() {
         super();
-        this.light_param = options.Read('hero_light_param', this.light_param, true);
+        this._applyLightParam(options.Read('hero_light_param', this.light_param, true));
         // Снимаем legacy camera-блок до HeroMotion: motion сразу сохраняет
         // каноническую схему confHero без удалённого motion.camera.
         const legacyMotionCameraConfig = (
@@ -302,14 +309,16 @@ export class Hero extends BaseHero {
         const legacyMotionCameraConfig = (
             options.Get("confHero", {}) as { motion?: { camera?: unknown } } | null
         )?.motion?.camera;
-        this.light_param = options.Read('hero_light_param', this.light_param, true);
+        this._applyLightParam(options.Read('hero_light_param', this.light_param, true));
         this._heroModel.loadConfigFromOptions();
         this._heroAutoMotion.loadConfigFromOptions();
         this._heroMotion.loadConfigFromOptions();
-        this._actorProfile = normalizeHeroActorProfileConfig(
+        applyHeroActorProfileConfig(
+            this._actorProfile,
             options.Read("hero_actor_profile", createHeroActorProfileDefaults(), true),
         );
         this._syncActorDebugRuntime();
+        this._syncLegacyContactOffsetAvailability();
         this._heroCamera.loadConfigFromOptions({
             focus: this._getFocusPoint(),
             debugVisible: true,
@@ -474,26 +483,39 @@ export class Hero extends BaseHero {
         });
 
         const characterFolder = this.initCharacterGUI(Hero.guiFolder) ?? Hero.guiFolder;
+        this._heroModel.initGUI(characterFolder, {
+            onMountChange: this._changeModelMount,
+        });
+        const actorGui = this._initActorProfileGUI(characterFolder);
+        this.initCharacterDetailsGUI(characterFolder);
+        const characterMotionFolder = Hero.guiFolder.addFolder({
+            title: "Character motion",
+            expanded: false,
+        });
         const worldModeFolder = Hero.guiFolder.addFolder({
-            title: "World Mode",
+            title: "Travel Mode",
             expanded: false,
         });
         const spaceFieldFolder = options.gui.addFolder({
             title: "Space field",
             expanded: false,
         });
-        this._heroCamera.initRootGUI(worldModeFolder, cameraGuiContext);
-        this._heroAutoMotion.initGUI(Hero.guiFolder);
-        const motionGui = this._heroMotion.initGUI(Hero.guiFolder, worldModeFolder, spaceFieldFolder);
+        const motionGui = this._heroMotion.initGUI(
+            Hero.guiFolder,
+            worldModeFolder,
+            spaceFieldFolder,
+            characterMotionFolder,
+            actorGui.surfaceContactFolder,
+        );
+        this._legacyContactOffsetBinding = motionGui.interactionOffsetBinding;
+        this._syncLegacyContactOffsetAvailability();
         this.initCharacterMotionGUI(motionGui);
+        this._heroCamera.initRootGUI(worldModeFolder, cameraGuiContext);
         this._heroCamera.initGUI(Hero.guiFolder, cameraGuiContext);
-        this._heroModel.initGUI(characterFolder, {
-            onMountChange: this._changeModelMount,
-        });
-        this._initActorProfileGUI(characterFolder);
+        this._heroAutoMotion.initGUI(Hero.guiFolder);
 
         this._lightFolder = Hero.guiFolder.addFolder({
-            title: "Local light legacy",
+            title: "Local Light · Legacy",
             expanded: false
         });
         const onLightChange = () => {
@@ -506,7 +528,7 @@ export class Hero extends BaseHero {
             model: this.light_param as unknown as Record<string, any>,
             key: "enable",
             onChange: onLightChange,
-            tooltip: "Local light legacy",
+            tooltip: "Local Light legacy",
         });
         this._disposeLightQuickControlTarget?.();
         this._disposeLightQuickControlTarget = registerSunFlyQuickControlTarget(
@@ -551,7 +573,7 @@ export class Hero extends BaseHero {
             folder: this._lightFolder,
             target: this.light_param as unknown as Record<string, any>,
             getDefaults: () => createHeroLightDefaults() as unknown as Record<string, any>,
-            tooltip: "Reset Local light legacy",
+            tooltip: "Reset Local Light legacy",
             onReset: onLightChange,
         });
 
@@ -562,16 +584,36 @@ export class Hero extends BaseHero {
         return null;
     }
 
+    protected initCharacterDetailsGUI(_rootFolder: FolderApi) {}
+
     protected initCharacterMotionGUI(_gui: HeroMotionGuiHandles) {}
 
     private _changeModelMount = () => {
         this._heroModel.refresh(true);
     }
 
+    private _applyLightParam(input: unknown) {
+        const defaults = createHeroLightDefaults();
+        const source = input && typeof input === "object"
+            ? input as Partial<typeof defaults>
+            : defaults;
+        this.light_param.enable = source.enable === true;
+        this.light_param.plane.copy(objV3Get(source.plane ?? defaults.plane));
+        this.light_param.col = Number.isFinite(Number(source.col)) ? Number(source.col) : defaults.col;
+        this.light_param.colI = Number.isFinite(Number(source.colI)) ? Number(source.colI) : defaults.colI;
+        this.light_param.colD = Number.isFinite(Number(source.colD)) ? Number(source.colD) : defaults.colD;
+    }
+
     private _saveActorProfile() {
-        this._actorProfile = normalizeHeroActorProfileConfig(this._actorProfile);
+        applyHeroActorProfileConfig(this._actorProfile, this._actorProfile);
         options.Set("hero_actor_profile", this._actorProfile);
         this._syncActorDebugRuntime();
+        this._syncLegacyContactOffsetAvailability();
+    }
+
+    private _syncLegacyContactOffsetAvailability() {
+        if (!this._legacyContactOffsetBinding) return;
+        this._legacyContactOffsetBinding.disabled = this._actorProfile.interaction.auto === true;
     }
 
     private _syncActorDebugRuntime() {
@@ -590,7 +632,7 @@ export class Hero extends BaseHero {
     private _initActorProfileGUI(rootFolder: FolderApi) {
         this._syncActorDebugRuntime();
         const folder = rootFolder.addFolder({
-            title: "Actor profile",
+            title: "Bounds & Contact",
             expanded: false,
         });
         const onChange = () => {
@@ -603,7 +645,7 @@ export class Hero extends BaseHero {
             model: this._actorProfile.debug as unknown as Record<string, any>,
             key: "enabled",
             title: "D",
-            tooltip: "Actor bounds/contact debug",
+            tooltip: "Bounds & Contact world debug",
             legend: HERO_ACTOR_DEBUG_LEGEND,
             onChange,
         });
@@ -611,11 +653,12 @@ export class Hero extends BaseHero {
             folder,
             target: this._actorProfile as unknown as Record<string, any>,
             getDefaults: () => createHeroActorProfileDefaults() as unknown as Record<string, any>,
-            tooltip: "Reset Actor profile",
+            tooltip: "Reset Bounds & Contact",
             onReset: onChange,
         });
 
-        folder.addButton({ title: "measure bounds" }).on("click", () => {
+        const boundsFolder = folder.addFolder({ title: "Bounds", expanded: false });
+        boundsFolder.addButton({ title: "measure model" }).on("click", () => {
             const measured = this._heroModel.measureMountedBounds();
             if (!measured) {
                 console.warn("[HeroActorProfile] model bounds are not available yet");
@@ -626,11 +669,19 @@ export class Hero extends BaseHero {
             options.gui?.refresh();
         });
 
-        folder.addInput(this._actorProfile.interaction, "auto", { label: "auto" }).on("change", onChange);
-        folder.addInput(this._actorProfile.debug, "bounds", { label: "dbg_bounds" }).on("change", onChange);
-        folder.addInput(this._actorProfile.debug, "interaction", { label: "dbg_contact" }).on("change", onChange);
-
-        const boundsFolder = folder.addFolder({ title: "Bounds", expanded: false });
+        addConfigDebugToggle({
+            folder: boundsFolder,
+            model: this._actorProfile.debug as unknown as Record<string, any>,
+            key: "bounds",
+            title: "D",
+            tooltip: "Character bounds world debug",
+            legend: HERO_ACTOR_BOUNDS_DEBUG_LEGEND,
+            onChange: (enabled) => {
+                if (enabled) this._actorProfile.debug.enabled = true;
+                if (!enabled && !this._actorProfile.debug.interaction) this._actorProfile.debug.enabled = false;
+                onChange();
+            },
+        });
         boundsFolder.addInput(this._actorProfile.bounds, "height", { label: "height", min: 0.001, max: 100, step: 0.001 }).on("change", onChange);
         boundsFolder.addInput(this._actorProfile.bounds, "width", { label: "width", min: 0.001, max: 100, step: 0.001 }).on("change", onChange);
         boundsFolder.addInput(this._actorProfile.bounds, "depth", { label: "depth", min: 0.001, max: 100, step: 0.001 }).on("change", onChange);
@@ -641,11 +692,30 @@ export class Hero extends BaseHero {
             folder: boundsFolder,
             target: this._actorProfile.bounds as unknown as Record<string, any>,
             getDefaults: () => createHeroActorProfileDefaults().bounds as unknown as Record<string, any>,
-            tooltip: "Reset Actor bounds",
+            tooltip: "Reset Bounds",
             onReset: onChange,
+        });
+        addConfigDescriptionList({
+            folder: boundsFolder,
+            expanded: false,
+            items: HERO_ACTOR_BOUNDS_INFO,
         });
 
         const interactionFolder = folder.addFolder({ title: "Surface contact", expanded: true });
+        interactionFolder.addInput(this._actorProfile.interaction, "auto", { label: "auto" }).on("change", onChange);
+        addConfigDebugToggle({
+            folder: interactionFolder,
+            model: this._actorProfile.debug as unknown as Record<string, any>,
+            key: "interaction",
+            title: "D",
+            tooltip: "Surface contact world debug",
+            legend: HERO_ACTOR_CONTACT_DEBUG_LEGEND,
+            onChange: (enabled) => {
+                if (enabled) this._actorProfile.debug.enabled = true;
+                if (!enabled && !this._actorProfile.debug.bounds) this._actorProfile.debug.enabled = false;
+                onChange();
+            },
+        });
         interactionFolder.addInput(this._actorProfile.interaction, "contactOffset", { label: "offset", step: 0.001 }).on("change", onChange);
         interactionFolder.addInput(this._actorProfile.interaction, "radiusScale", { label: "radius_k", min: 0.01, max: 10, step: 0.001 }).on("change", onChange);
         interactionFolder.addInput(this._actorProfile.interaction, "heightScale", { label: "height_k", min: 0.01, max: 10, step: 0.001 }).on("change", onChange);
@@ -658,6 +728,11 @@ export class Hero extends BaseHero {
             tooltip: "Reset Surface contact",
             onReset: onChange,
         });
+        addConfigDescriptionList({
+            folder: interactionFolder,
+            expanded: false,
+            items: HERO_ACTOR_CONTACT_INFO,
+        });
 
         addConfigDescriptionList({
             folder,
@@ -666,6 +741,10 @@ export class Hero extends BaseHero {
             model: this._actorDebugRuntime,
             monitors: HERO_ACTOR_PROFILE_MONITORS,
         });
+        return {
+            folder,
+            surfaceContactFolder: interactionFolder,
+        };
     }
 
     private _updateSurfaceDebug(delta: number, intersection: Vector3, normal: Vector3, camera: Camera) {

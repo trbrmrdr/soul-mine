@@ -88,17 +88,106 @@ export const HERO_SPIRIT_GUI = {
         },
         externalMix: { label: "External mix (Внешние факторы)", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
         movementMix: { label: "Movement mix (Движение птицы)", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
+        worldLock: {
+            label: "World hold (Фиксация в мире)",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        } as NumberControlMeta,
         releaseInherit: {
-            label: "Release inherit (Наследование при отрыве)",
+            label: "Detach inherit (Импульс птицы)",
             min: 0,
             max: 1,
             step: 0.01,
         } as NumberControlMeta,
     },
+    trailSolver: {
+        title: "Trail Solver",
+        mode: {
+            label: "Solver mode (Тип движения)",
+            options: {
+                "Legacy (Совместимый)": "legacy",
+                "The Spirit (Аттрактор)": "spirit",
+                "Volume Flow (Объёмный поток)": "volume_flow",
+            },
+        },
+        handoffTime: {
+            label: "Flow handoff (Переход к потоку)",
+            min: 0,
+            max: 2,
+            step: 0.005,
+        } as NumberControlMeta,
+        curlScale: {
+            label: "Curl scale (Масштаб вихрей)",
+            min: 0.001,
+            max: 0.2,
+            step: 0.0005,
+        } as NumberControlMeta,
+        curlStrength: {
+            label: "Flow speed (Скорость вихрей)",
+            min: 0,
+            max: 5,
+            step: 0.005,
+        } as NumberControlMeta,
+        noiseTimeScale: {
+            label: "Noise time (Скорость поля)",
+            min: 0,
+            max: 3,
+            step: 0.005,
+        } as NumberControlMeta,
+        persistenceStart: {
+            label: "Persistence start (Деталь в начале)",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        } as NumberControlMeta,
+        persistenceEnd: {
+            label: "Persistence end (Деталь в конце)",
+            min: 0,
+            max: 1,
+            step: 0.01,
+        } as NumberControlMeta,
+        response: {
+            label: "Field response (Отклик потоку)",
+            min: 0,
+            max: 30,
+            step: 0.05,
+        } as NumberControlMeta,
+        spirit: {
+            title: "The Spirit Attractor",
+            attraction: {
+                label: "Attractor pull (Сила аттрактора)",
+                min: -2,
+                max: 2,
+                step: 0.005,
+            } as NumberControlMeta,
+            attractionInner: {
+                label: "Inner radius (Внутренний радиус)",
+                min: 0,
+                max: 20,
+                step: 0.005,
+            } as NumberControlMeta,
+            attractionOuter: {
+                label: "Outer radius (Внешний радиус)",
+                min: 0,
+                max: 20,
+                step: 0.01,
+            } as NumberControlMeta,
+        },
+        volumeFlow: {
+            title: "Volume Flow",
+            baseFlow: {
+                label: "Release flow (Импульс назад)",
+                min: 0,
+                max: 5,
+                step: 0.005,
+            } as NumberControlMeta,
+        },
+    },
     emitter: { title: "Источник поверхности" },
     generator: {
         title: "Генератор",
-        emissionRate: { label: "Поток", min: 0.01, max: 3, step: 0.01 } as NumberControlMeta,
+        emissionRate: { label: "Emission density (Плотность рождения)", min: 0.01, max: 3, step: 0.01 } as NumberControlMeta,
         spawnDelay: { label: "Окно рождения", min: 0, max: 1, step: 0.005 } as IntervalControlMeta,
         lifetime: { label: "Время жизни", min: 0.1, max: 4, step: 0.02 } as IntervalControlMeta,
         startRamp: { label: "Плавный старт Legacy", min: 0, max: 2, step: 0.01 } as NumberControlMeta,
@@ -120,7 +209,7 @@ export const HERO_SPIRIT_GUI = {
         sourceOffset: { label: "Отступ источника", min: -0.05, max: 0.1, step: 0.001 } as NumberControlMeta,
         effectScale: { label: "Масштаб эффекта", min: 0.05, max: 20, step: 0.01 } as NumberControlMeta,
         resetDistance: { label: "Порог телепорта", min: 0.1, max: 100, step: 0.1 } as NumberControlMeta,
-        duration: { label: "Время у поверхности", min: 0.02, max: 2, step: 0.01 } as NumberControlMeta,
+        duration: { label: "Surface release (Время отрыва)", min: 0.02, max: 2, step: 0.01 } as NumberControlMeta,
         coatFraction: { label: "Фаза покрытия", min: 0.05, max: 0.9, step: 0.01 } as NumberControlMeta,
         follow: { label: "Следование перу", min: 0, max: 1, step: 0.01 } as NumberControlMeta,
         tangentWind: { label: "Касательный ветер", min: 0, max: 1, step: 0.002 } as NumberControlMeta,
@@ -237,6 +326,11 @@ export const HERO_SPIRIT_MOTION_SYNC_MONITORS: MonitorListItem[] = [
         format: (value: number) => `${Math.round(Number(value || 0) * 100)}%`,
     },
     {
+        key: "world_hold",
+        label: "World hold (Фиксация в мире)",
+        format: (value: number) => `${Math.round(Number(value || 0) * 100)}%`,
+    },
+    {
         key: "world_shift",
         label: "World shift (Сдвиг мира)",
         format: (value: number) => Number(value || 0).toFixed(4),
@@ -301,7 +395,7 @@ export const HERO_SPIRIT_ACTIVATION_INFO: ConfigDescriptionItem[] = [
         [
             "Flight сохраняет точный прежний бинарный полётный gate без задержки, response и MotionCurve; это безопасный режим совместимости старого JSON.",
             "Flight Smooth плавно включает полный поток по start_delay, rise/fall и MotionCurve, но не ограничивает его скоростью.",
-            "Flight + Speed использует ту же плавную огибающую и смешивает полный поток со speedT по speed_mix.",
+            "Flight + Speed использует строгий speed_k: ниже начала speed_range генерация остаётся нулевой, а speed_mix меняет только форму нарастания.",
             "Огибающая не масштабирует simulation delta, поэтому физика и возраст существующего шлейфа не замирают при снижении генерации.",
         ],
     ),
@@ -312,7 +406,7 @@ export const HERO_SPIRIT_ACTIVATION_INFO: ConfigDescriptionItem[] = [
         [
             "Flight — прежнее мгновенное переключение генерации по взлёту и полёту; speed, timing, Curve и finish_mode не применяются, хвост всегда завершается естественно.",
             "Flight Smooth — плавное появление и спад с целевым потоком 1 независимо от скорости.",
-            "Flight + Speed — target = mix(1, speedT, speed_mix), после чего применяются rise/fall и MotionCurve.",
+            "Flight + Speed — target = speed_k × mix(1, speed_k, speed_mix), после чего применяются rise/fall и MotionCurve.",
         ],
     ),
     field(
@@ -328,12 +422,12 @@ export const HERO_SPIRIT_ACTIVATION_INFO: ConfigDescriptionItem[] = [
     field(
         "speed_range",
         "Скорость активации",
-        "В Flight + Speed задаёт interval start..full для speedT = clamp((speed - start) / (full - start), 0, 1); реальный вклад порога определяется speed_mix.",
+        "В Flight + Speed задаёт interval start..full для speed_k = clamp((speed - start) / (full - start), 0, 1); ниже start коэффициент всегда равен нулю и не разрешает рождения.",
     ),
     field(
         "speed_mix",
         "Влияние скорости",
-        "Смешивает в Flight + Speed полный полётный поток и speedT: 0 полностью повторяет Flight Smooth, 1 запрещает рождения ниже start и даёт полный поток только выше full.",
+        "Меняет только форму строгой скоростной шкалы по формуле speed_k × mix(1, speed_k, speed_mix): 0% даёт линейное нарастание, 100% — более мягкое квадратичное; нулевой speed_k никогда не открывает генератор.",
     ),
     field(
         "rise_time",
@@ -380,18 +474,18 @@ export const HERO_SPIRIT_MOTION_SYNC_INFO: ConfigDescriptionItem[] = [
         "Motion Sync",
         "Разделяет художественную направляющую, фактическое движение птицы, точный перенос свободных частиц вместе с WorldField и внешнюю среду.",
         [
-            "Stylized сохраняет текущую Bezier-задержку и художественно собранный шлейф.",
-            "World locked всегда на 100% компенсирует движение WorldField, но не замораживает частицу: после Peel продолжаются wind, drag, Curl и guide.",
+            "Stylized оставляет шлейф в локальном кадре сцены, но после detach больше не передаёт ему новую скорость птицы.",
+            "World locked компенсирует WorldField по World hold; собственная velocity, Curl и внешний ветер продолжают двигать частицу.",
             "Настройки не меняют Coat/Peel: до отрыва частица продолжает следовать анимированной поверхности птицы.",
         ],
     ),
     field(
         "mode",
         "Пространство шлейфа",
-        "Переключает художественный Stylized-перенос и точное World-пространство уже отделившейся частицы; отдельной силы World lock намеренно нет.",
+        "Переключает локальный Stylized-перенос и World-пространство уже отделившейся частицы. Точная доля пространственной компенсации задаётся отдельным World hold.",
         [
             "Stylized — текущая направляющая и визуально сглаженное отставание.",
-            "World locked — точная компенсация сдвига мира после Peel с дальнейшим свободным drift.",
+            "World locked — настраиваемая компенсация сдвига мира после Peel с дальнейшим свободным drift.",
         ],
     ),
     field(
@@ -405,13 +499,118 @@ export const HERO_SPIRIT_MOTION_SYNC_INFO: ConfigDescriptionItem[] = [
         "Общий процент обратного потока от фактического движения птицы до отделения: 0 убирает только hero-derived перенос, 1 возвращает полную реакцию. External wind, свободные Curl/guide, точная World-компенсация и одноразовый release_inherit не меняются.",
     ),
     field(
+        "world_lock",
+        "Фиксация в мире",
+        "Доля только пространственной компенсации WorldField после Peel: 1 сохраняет world position, 0 оставляет локальное следование, промежуточные значения дают мягкий визуальный дрейф. Ползунок не меняет собственную velocity, Curl или ветер.",
+    ),
+    field(
         "release_inherit",
         "Наследование при отрыве",
-        "Доля собственной скорости птицы, которую частица получает один раз при переходе Peel → Trail; отделена от постоянного внешнего ветра и от world-lock transport.",
+        "Доля собственной скорости птицы, которую частица получает только один раз в ходе Peel. После полного detach новые повороты или остановка птицы это значение уже не перечитывают.",
     ),
     group(
         "Runtime",
         "Live monitors показывают активное пространство, долю движения птицы, модуль внешнего потока, сдвиг мира за кадр и итоговую скорость отделения без включения дополнительного debug-render.",
+    ),
+];
+
+export const HERO_SPIRIT_TRAIL_SOLVER_INFO: ConfigDescriptionItem[] = [
+    group(
+        "Trail Solver",
+        "Выбирает независимое движение частицы после полного Peel. Рождение на поверхности, Coat/Peel, цвет пера, lifetime и выбранное пространство Stylized/World при этом не меняются.",
+        [
+            "Legacy сохраняет прежнюю связку drag, Curl и Bezier guide для сравнения старых сохранений.",
+            "The Spirit переносит идею оригинального эффекта: одно связное Curl-поле и переходный аттрактор во время handoff.",
+            "Volume Flow получает одноразовый backflow при Peel, затем использует только собственную velocity, Curl и внешний ветер.",
+            "Все режимы используют существующий particle pool и simulation pass; отдельный FBO или второй набор частиц не создаётся.",
+        ],
+    ),
+    field(
+        "mode",
+        "Тип движения",
+        "Выбирает только post-Peel solver и сохраняет значения остальных режимов для быстрого сравнения.",
+        [
+            "Legacy — прежняя инерционная модель совместимости.",
+            "The Spirit — связные вихри с мягким притяжением к форме шлейфа только на переходе к свободному полю.",
+            "Volume Flow — свободный объёмный поток без перечитывания текущей траектории птицы.",
+        ],
+    ),
+    field(
+        "handoff_time",
+        "Передача потоку",
+        "Wall-time длительность непрерывной передачи от скорости, полученной при Peel, к выбранному Trail-полю; 0 переключает solver сразу, большее значение дольше сохраняет естественный отрыв от пера.",
+    ),
+    field(
+        "curl_scale",
+        "Масштаб вихрей",
+        "Пространственный масштаб общего связного Curl-поля: увеличение даёт более частые и мелкие завитки, уменьшение — широкие плавные дуги.",
+    ),
+    field(
+        "curl_strength",
+        "Сила вихрей",
+        "Основная скорость свободного post-Peel движения в связном Curl-поле; это не скорость птицы и не внешний ветер.",
+    ),
+    field(
+        "noise_time_scale",
+        "Скорость поля",
+        "Скорость эволюции Curl в wall time, независимая от simulator.speed и старения частицы; 0 замораживает форму поля, но частицы продолжают двигаться через него.",
+    ),
+    field(
+        "persistence_start",
+        "Деталь в начале",
+        "Доля мелкомасштабных октав Curl сразу после handoff; малое значение сохраняет у птицы более чистый и читаемый отрыв.",
+    ),
+    field(
+        "persistence_end",
+        "Деталь в конце",
+        "Доля мелкомасштабных октав Curl у зрелой частицы; вместе с начальным значением задаёт изменение сложности вихря по lifetime.",
+    ),
+    field(
+        "response",
+        "Отклик потоку",
+        "Скорость wall-time схождения текущей скорости к итоговому полю solver; 0 сохраняет release-скорость, большое значение быстрее подчиняет частицу Curl и выбранному режиму.",
+    ),
+];
+
+export const HERO_SPIRIT_TRAIL_SPIRIT_INFO: ConfigDescriptionItem[] = [
+    group(
+        "The Spirit Attractor",
+        "Во время Flow handoff дополняет общее Curl-поле ограниченным притяжением к возрастной направляющей. После handoff аттрактор отпускает частицу, чтобы старый хвост не поворачивал вслед за птицей.",
+        [
+            "Внутри inner radius сила полная, между inner и outer плавно затухает, снаружи outer аттрактор не действует.",
+            "Отрицательная attraction создаёт ограниченное отталкивание и может раскрыть plume, не превращая весь Trail в радиальный взрыв.",
+        ],
+    ),
+    field(
+        "attraction",
+        "Притяжение",
+        "Знаковая сила движения к возрастному центру Trail: положительная собирает дух в связную форму, отрицательная мягко раздвигает частицы.",
+    ),
+    field(
+        "attraction_inner",
+        "Внутренний радиус",
+        "Расстояние от возрастного центра, внутри которого применяется полная сила attraction.",
+    ),
+    field(
+        "attraction_outer",
+        "Внешний радиус",
+        "Граница плавного затухания attraction; normalize удерживает её не меньше inner radius, а Curl и ветер продолжают работать за пределами радиуса.",
+    ),
+];
+
+export const HERO_SPIRIT_TRAIL_VOLUME_FLOW_INFO: ConfigDescriptionItem[] = [
+    group(
+        "Volume Flow",
+        "Свободный постповерхностный поток в духе dli/flow: направление схода записывается один раз при Peel, затем связное Curl-поле и внешний ветер развивают собственное движение частицы.",
+        [
+            "Подходит для широкого дыма, огня, льда и переноса эффекта на неподвижные объекты.",
+            "Motion Sync по-прежнему решает, в каком пространстве живёт released-частица; release_flow меняет только её начальную скорость внутри этого пространства.",
+        ],
+    ),
+    field(
+        "base_flow",
+        "Импульс назад",
+        "Положительная скорость, которая один раз добавляется вдоль фактического release/backflow в ходе Peel. После detach этот параметр не читает новую позицию, курс или скорость птицы.",
     ),
 ];
 
@@ -430,7 +629,7 @@ export const HERO_SPIRIT_EMITTER_INFO: ConfigDescriptionItem[] = [
 
 export const HERO_SPIRIT_GENERATOR_INFO: ConfigDescriptionItem[] = [
     group("Генератор", "Управляет индивидуальным циклом рождения и смерти внутри фиксированного GPU-пула."),
-    field("emission_rate", "Поток", "Множитель скорости индивидуальных таймеров рождения; не создаёт CPU-генератор и не зависит от FPS."),
+    field("emission_rate", "Плотность рождения", "Множитель частоты повторного использования умерших частиц: повторная пауза равна spawn_delay / emission_rate. Это видимая плотность генерации, а GPU-бюджет отдельно задаёт amount."),
     field("spawn_delay", "Окно рождения", "Wall-time пауза min–max перед повторным использованием умершей частицы; первый fill Smooth/Speed распределяется от нулевого кадра до выбранной точки этого окна, убирая скрытую паузу и стартовый burst."),
     field("lifetime", "Время жизни", "Случайная длительность min–max от рождения на птице до полного затухания в шлейфе."),
     field("start_ramp", "Плавный старт Legacy", "Только в Activation: Flight распределяет первое заполнение particle-пула; Smooth/Speed используют activation envelope вместе с wall-time окном spawn_delay."),
@@ -482,7 +681,7 @@ export const HERO_SPIRIT_SURFACE_FLOW_INFO: ConfigDescriptionItem[] = [
     field("source_offset", "Отступ источника", "Начальный сдвиг sampled-точки вдоль нормали до применения clearance; это отдельное значение Surface Dissolve и оно не перезаписывает Legacy surface_offset."),
     field("scale", "Масштаб эффекта", "Масштабирует локальное пространство solver относительно текущего персонажа; изменение пересобирает ресурсы, чтобы surface atlas и движение оставались согласованными."),
     field("reset_distance", "Порог телепорта", "Сбрасывает историю и GPU-state после большого скачка героя; предотвращает длинную соединительную полосу через сцену."),
-    field("duration", "Время у поверхности", "Точная wall-time длительность Coat и Peel от фактического рождения частицы; lifetime и simulator.speed эту паузу больше не растягивают."),
+    field("duration", "Время отрыва", "Точная wall-time длительность Coat и Peel от фактического рождения до полного схода с поверхности; после неё отдельно начинается Flow handoff."),
     field("coat_fraction", "Фаза покрытия", "Доля точного wall-time интервала Surface, в течение которой частица повторяет skinned anchor; большее значение создаёт плотную оболочку, но откладывает видимый разлёт."),
     field("follow", "Следование перу", "Вес привязки позиции к анимированному anchor во время Coat/Peel; высокое значение удерживает точки на махающих крыльях, низкое разрешает раннее отставание."),
     field("tangent_wind", "Касательный ветер", "Множитель относительного воздушного потока после проекции на плоскость пера; двигает частицу вдоль поверхности, не проталкивая её внутрь модели."),

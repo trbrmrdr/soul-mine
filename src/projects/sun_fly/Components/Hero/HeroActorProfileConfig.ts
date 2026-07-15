@@ -120,6 +120,33 @@ export function normalizeHeroActorProfileConfig(input: unknown): HeroActorProfil
     };
 }
 
+export function applyHeroActorProfileConfig(
+    target: HeroActorProfileConfig,
+    input: unknown,
+) {
+    const source = normalizeHeroActorProfileConfig(input);
+    target.bounds.measured = source.bounds.measured;
+    target.bounds.height = source.bounds.height;
+    target.bounds.width = source.bounds.width;
+    target.bounds.depth = source.bounds.depth;
+    target.bounds.radius = source.bounds.radius;
+    target.bounds.sphereRadius = source.bounds.sphereRadius;
+    target.bounds.center.copy(source.bounds.center);
+    target.bounds.updatedAt = source.bounds.updatedAt;
+
+    target.interaction.auto = source.interaction.auto;
+    target.interaction.contactOffset.copy(source.interaction.contactOffset);
+    target.interaction.radiusScale = source.interaction.radiusScale;
+    target.interaction.heightScale = source.interaction.heightScale;
+    target.interaction.pressureScale = source.interaction.pressureScale;
+    target.interaction.softnessScale = source.interaction.softnessScale;
+
+    target.debug.enabled = source.debug.enabled;
+    target.debug.bounds = source.debug.bounds;
+    target.debug.interaction = source.debug.interaction;
+    return target;
+}
+
 export function applyMeasuredBoundsToHeroActorProfile(
     profile: HeroActorProfileConfig,
     measured: HeroActorMeasuredBounds,

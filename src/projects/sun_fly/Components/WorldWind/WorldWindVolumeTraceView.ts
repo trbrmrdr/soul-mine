@@ -11,6 +11,18 @@ import {
 import type { WorldWindSceneDepthMode } from "./WorldWindConfig";
 import type { WorldWindVolumeLayout } from "./WorldWindVolumeLayout";
 
+export type WorldWindVolumeTraceLayerStyle = {
+    surfaceColor: string | number;
+    airColor: string | number;
+    cloudColor: string | number;
+    surfaceHeightWorld: number;
+    surfaceFullHeight: number;
+    surfaceFadeHeight: number;
+    cloudCenterWorldY: number;
+    cloudHalfHeight: number;
+    cloudFadeHeight: number;
+};
+
 /** Запланированная XYZ-сетка ветра одним кешированным LineSegments draw. */
 export class WorldWindVolumeTraceView extends Group {
     private readonly _geometry = new BufferGeometry();
@@ -23,6 +35,10 @@ export class WorldWindVolumeTraceView extends Group {
         toneMapped: false,
     });
     private readonly _lines = new LineSegments(this._geometry, this._material);
+    private readonly _surfaceColor = new Color();
+    private readonly _airColor = new Color();
+    private readonly _cloudColor = new Color();
+    private readonly _layerColor = new Color();
     private _layoutKey = "";
 
     constructor(name = "WorldWindVolumeTrace") {
@@ -41,7 +57,7 @@ export class WorldWindVolumeTraceView extends Group {
         layout: WorldWindVolumeLayout,
         heightOffset: number,
         depthMode: WorldWindSceneDepthMode,
-        colorValue: string | number,
+        layerStyle: WorldWindVolumeTraceLayerStyle,
     ) {
         this.visible = enabled;
         if (!enabled) return;
@@ -57,17 +73,69 @@ export class WorldWindVolumeTraceView extends Group {
             layout.windowChunks,
             layout.verticalCellSize,
             layout.verticalCells,
-            colorValue,
+            layout.centerWorld.y,
+            layerStyle.surfaceColor,
+            layerStyle.airColor,
+            layerStyle.cloudColor,
+            layerStyle.surfaceHeightWorld,
+            layerStyle.surfaceFullHeight,
+            layerStyle.surfaceFadeHeight,
+            layerStyle.cloudCenterWorldY,
+            layerStyle.cloudHalfHeight,
+            layerStyle.cloudFadeHeight,
         ].join("|");
         if (key === this._layoutKey) return;
         this._layoutKey = key;
 
         const positions: number[] = [];
         const colors: number[] = [];
-        const color = new Color(colorValue);
-        const verticalColor = color.clone().lerp(new Color(0xffffff), 0.28);
+        this._surfaceColor.set(layerStyle.surfaceColor);
+        this._airColor.set(layerStyle.airColor);
+        this._cloudColor.set(layerStyle.cloudColor);
         const halfXZ = layout.windowChunks * layout.chunkSize * 0.5;
         const halfY = layout.verticalCells * layout.verticalCellSize * 0.5;
+        const resolveLayerColor = (localY: number) => {
+            // Debug height offset is display-only. Semantic Surface/Air/Cloud
+            // classification remains tied to the real world-field slab.
+            const worldY = layout.centerWorld.y + localY;
+            const surfaceDistance = Math.max(0, worldY - layerStyle.surfaceHeightWorld);
+            const surfaceFadeEnd = Math.max(
+                layerStyle.surfaceFullHeight + 0.0001,
+                layerStyle.surfaceFadeHeight,
+            );
+            const surfaceT = Math.max(0, Math.min(
+                1,
+                (surfaceDistance - layerStyle.surfaceFullHeight)
+                    / Math.max(0.0001, surfaceFadeEnd - layerStyle.surfaceFullHeight),
+            ));
+            const smoothSurfaceT = surfaceT * surfaceT * (3 - 2 * surfaceT);
+            const surfaceWeight = 1 - smoothSurfaceT;
+            const cloudOutside = Math.max(
+                0,
+                Math.abs(worldY - layerStyle.cloudCenterWorldY)
+                    - Math.max(0, layerStyle.cloudHalfHeight),
+            );
+            const cloudT = Math.max(0, Math.min(
+                1,
+                cloudOutside / Math.max(0.0001, layerStyle.cloudFadeHeight),
+            ));
+            const smoothCloudT = cloudT * cloudT * (3 - 2 * cloudT);
+            const cloudWeight = layerStyle.cloudHalfHeight > 0.0001
+                ? (1 - smoothCloudT) * (1 - surfaceWeight)
+                : 0;
+            const airWeight = Math.max(0, 1 - surfaceWeight - cloudWeight);
+            return this._layerColor.setRGB(
+                this._surfaceColor.r * surfaceWeight
+                    + this._airColor.r * airWeight
+                    + this._cloudColor.r * cloudWeight,
+                this._surfaceColor.g * surfaceWeight
+                    + this._airColor.g * airWeight
+                    + this._cloudColor.g * cloudWeight,
+                this._surfaceColor.b * surfaceWeight
+                    + this._airColor.b * airWeight
+                    + this._cloudColor.b * cloudWeight,
+            );
+        };
         const push = (
             ax: number, ay: number, az: number,
             bx: number, by: number, bz: number,
@@ -82,17 +150,22 @@ export class WorldWindVolumeTraceView extends Group {
 
         for (let yIndex = 0; yIndex <= layout.verticalCells; yIndex += 1) {
             const y = -halfY + yIndex * layout.verticalCellSize;
+            const layerColor = resolveLayerColor(y);
             for (let index = 0; index <= layout.windowChunks; index += 1) {
                 const axis = -halfXZ + index * layout.chunkSize;
-                push(axis, y, -halfXZ, axis, y, halfXZ, color);
-                push(-halfXZ, y, axis, halfXZ, y, axis, color);
+                push(axis, y, -halfXZ, axis, y, halfXZ, layerColor);
+                push(-halfXZ, y, axis, halfXZ, y, axis, layerColor);
             }
         }
         for (let zIndex = 0; zIndex <= layout.windowChunks; zIndex += 1) {
             const z = -halfXZ + zIndex * layout.chunkSize;
             for (let xIndex = 0; xIndex <= layout.windowChunks; xIndex += 1) {
                 const x = -halfXZ + xIndex * layout.chunkSize;
-                push(x, -halfY, z, x, halfY, z, verticalColor);
+                for (let yIndex = 0; yIndex < layout.verticalCells; yIndex += 1) {
+                    const y0 = -halfY + yIndex * layout.verticalCellSize;
+                    const y1 = y0 + layout.verticalCellSize;
+                    push(x, y0, z, x, y1, z, resolveLayerColor((y0 + y1) * 0.5));
+                }
             }
         }
 

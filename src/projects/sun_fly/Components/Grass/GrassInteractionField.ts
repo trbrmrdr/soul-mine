@@ -88,6 +88,8 @@ type TrailDebugState = {
     window_ratio: number;
 };
 
+export type GrassPulseSeedBuffer = readonly number[];
+
 type ResolvedInteractionContact = {
     radius: number;
     softness: number;
@@ -324,6 +326,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
     private readonly _trailChunks = new Map<string, TrailChunkState>();
     private _showHeightMeter = false;
     private _collectPulseMetrics = false;
+    private readonly _pulseSeeds: number[] = [];
     readonly debugState: TrailDebugState = {
         speed: 0,
         speed_blend: 0,
@@ -413,6 +416,10 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         return out.set(texel, texel);
     }
 
+    getPulseSeeds(): GrassPulseSeedBuffer {
+        return this._pulseSeeds;
+    }
+
     setDebugUiState(state: { showHeightMeter?: boolean }) {
         this._showHeightMeter = state.showHeightMeter === true;
     }
@@ -436,6 +443,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this._previewMesh.visible = false;
         this._heightMeterRoot.visible = false;
         this._trailChunks.clear();
+        this._pulseSeeds.length = 0;
         this._trailTexture = this._emptyTexture;
         this._trailTextureData = null;
         this._textureResolution = 0;
@@ -1088,6 +1096,7 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
         this.debugState.pulse_fill = 0;
         this.debugState.pulse_output = 0;
         this.debugState.pulse_pixels = 0;
+        this._pulseSeeds.length = 0;
 
         if (
             !this._trailTextureData ||
@@ -1112,6 +1121,8 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
 
                 const dstStartX = gx * this._chunkResolution;
                 const dstStartZ = gz * this._chunkResolution;
+                const chunkMinX = chunk.centerX - chunk.size * 0.5;
+                const chunkMinZ = chunk.centerZ - chunk.size * 0.5;
                 let hasAlivePixel = false;
 
                 for (let iz = 0; iz < chunk.resolution; iz++) {
@@ -1123,6 +1134,15 @@ ${require("./../shaders/grass/iteraction_prev_frag.glsl")}`,
                         const age = Math.max(0.0, elapsed - chunk.data[srcIndex + 3]);
                         const pulseSource = peak > pulseThreshold;
                         const pulseAlive = pulseEnabled && pulseSource && age < pulseLifetime;
+
+                        if (pulseAlive) {
+                            this._pulseSeeds.push(
+                                chunkMinX + (ix + 0.5) * chunk.px,
+                                chunkMinZ + (iz + 0.5) * chunk.px,
+                                peak,
+                                age,
+                            );
+                        }
 
                         if (this._collectPulseMetrics) {
                             this.debugState.pulse_peak = Math.max(this.debugState.pulse_peak, peak);

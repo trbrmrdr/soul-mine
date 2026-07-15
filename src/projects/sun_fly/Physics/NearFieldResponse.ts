@@ -15,7 +15,13 @@ export type NearFieldResponseState = {
     on_surface: boolean;
     penetrating: boolean;
     grounded: boolean;
+    // Signed boundary distance after the solver's positional correction.
+    // Keep it separate from FieldSample.phi: the sample weights still describe
+    // the pre-response query and must not be left half-updated.
+    resolved_phi: number;
     penetration_depth: number;
+    correction_depth: number;
+    emergency_correction: boolean;
     boundary_w: number;
     contact_w: number;
     support_w: number;
@@ -37,7 +43,10 @@ export function createNearFieldResponseState(): NearFieldResponseState {
         on_surface: false,
         penetrating: false,
         grounded: false,
+        resolved_phi: 0,
         penetration_depth: 0,
+        correction_depth: 0,
+        emergency_correction: false,
         boundary_w: 0,
         contact_w: 0,
         support_w: 0,
@@ -125,7 +134,10 @@ export function solveNearFieldResponse(
     out.on_surface = Math.abs(boundaryDistance) <= allowedDepth + groundedBand;
     out.penetrating = penetrationDepth > 0.000001;
     out.grounded = false;
+    out.resolved_phi = field.phi;
     out.penetration_depth = penetrationDepth;
+    out.correction_depth = 0;
+    out.emergency_correction = false;
     out.boundary_w = boundaryW;
     out.contact_w = contactW;
     out.support_w = 0;
@@ -145,8 +157,19 @@ export function solveNearFieldResponse(
     if (penetrationDepth > 0 && blockK > 0) {
         // Глубокое проникновение остаётся только численной стабилизацией.
         // Это не near-field ответ и его нужно хранить отдельно от boundary_acc.
-        const correction = penetrationDepth * blockK;
+        // For phi = y - h(x,z), moving along the unit surface normal changes
+        // both Y and XZ. On the local tangent plane d(phi) = correction / n.y,
+        // not correction * n.y. Keep the original sample/weights immutable.
+        const safeNormalY = Math.abs(_safeNormal.y) > 0.05
+            ? _safeNormal.y
+            : (_safeNormal.y < 0 ? -0.05 : 0.05);
+        // penetrationDepth is measured in vertical phi units, so convert it
+        // to distance along the normal before changing the world position.
+        const correction = penetrationDepth * blockK * safeNormalY;
         position.addScaledVector(_safeNormal, correction);
+        out.resolved_phi += correction / safeNormalY;
+        out.correction_depth = Math.abs(correction);
+        out.emergency_correction = true;
         out.penetration_acc.copy(_safeNormal).multiplyScalar(correction / safeDelta);
     }
 
@@ -254,7 +277,7 @@ export function solveNearFieldResponse(
     out.support_w = computeSupportWeight(contactW, gravityDotNormal, gravityLen);
     out.grounded = out.support_w > 0.05
         && out.in_contact
-        && Math.abs(boundaryDistance) <= allowedDepth + groundedRestBand
+        && Math.abs(out.resolved_phi) <= allowedDepth + groundedRestBand
         && _relativeVelocity.dot(_safeNormal) <= 0.0001;
     return out;
 }

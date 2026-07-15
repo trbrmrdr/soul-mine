@@ -81,11 +81,14 @@ GUI намеренно разделён по ответственности, н�
 - `wind.enabled` сохранён как локальный legacy-ветер Surface Objects и Grass.
   Cloud больше не синхронизируется из этой группы: его Local-ветер живёт в CloudField,
   а Off / Local / World / Blend для всех веток настраиваются в `Visual World / World Wind`.
-- `sun.enabled` создаёт один `DirectionalLight`, следующий за игровой камерой.
-  Направление берётся из Morph manual controls или из Cloud timeline.
-  Shadows включаются отдельно; MorphMesh сохраняет и восстанавливает прежнее
-  состояние `renderer.shadowMap`. Поверхность и opt-in scatter подключены к теням;
-  у scatter cast shadows имеет отдельный выключенный по умолчанию флаг.
+- MorphMesh создаёт один `DirectionalLight`, следующий за игровой камерой, но не
+  владеет положением и цветом солнца. Направление, дневной коэффициент, цвет и
+  интенсивность приходят из канонического CloudField SkyTime runtime; legacy
+  sun-поля сохранены только как fallback старых конфигов и не дублируются в GUI.
+  `Visual World / World Shadows` управляет только shadow map, её камерой и helper.
+  MorphMesh сохраняет и восстанавливает прежнее состояние `renderer.shadowMap`.
+  Поверхность и opt-in scatter подключены к теням; у scatter cast shadows имеет
+  отдельный выключенный по умолчанию флаг.
 - Настройки сохраняются внутри `morphMesh_config.environment` со
 `schema_version: 6`. Конфиги Grass и CloudField не перезаписываются синхронизацией.
 

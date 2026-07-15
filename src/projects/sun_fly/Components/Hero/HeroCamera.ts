@@ -7,6 +7,7 @@ import { MorphMesh } from "../MorphMesh/MorphMesh";
 import { smoothDampVector3 } from "../../Physics/DampedVector3";
 import { CustomBezierControl } from "../../../../base/tweakpane/TweakpaneTools";
 import type { HeroCameraMotionState, HeroMotionControlFrame } from "./HeroMotionTypes";
+import { writeHorizontalControlAxes } from "./HeroControlFrame";
 import {
     HeroCameraCollisionSolver,
     HeroCameraRayResolveResult,
@@ -123,7 +124,7 @@ export class HeroCamera {
         constrained: 0,
     };
     private readonly _controlForward = new Vector3(0, 0, 1);
-    private readonly _controlRight = new Vector3(1, 0, 0);
+    private readonly _controlRight = new Vector3(-1, 0, 0);
     private readonly _controlViewForward = new Vector3(0, 0, 1);
     private readonly _controlFrame: HeroMotionControlFrame = {
         right: this._controlRight,
@@ -676,8 +677,8 @@ export class HeroCamera {
         const pitch = this._springArm.anchorPitch;
         const cosPitch = Math.cos(pitch);
         const sinPitch = Math.sin(pitch);
-        this._controlForward.set(-Math.cos(yaw), 0, -Math.sin(yaw)).normalize();
-        this._controlRight.set(Math.sin(yaw), 0, -Math.cos(yaw)).normalize();
+        this._controlForward.set(-Math.cos(yaw), 0, -Math.sin(yaw));
+        writeHorizontalControlAxes(this._controlForward, this._controlForward, this._controlRight);
         this._controlViewForward.set(
             -Math.cos(yaw) * cosPitch,
             -sinPitch,

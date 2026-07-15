@@ -1,5 +1,41 @@
 # Physics Field Log
 
+## 2026-07-15
+
+- Реализован high-speed runtime path для героя и Surface Arcade:
+  - `HeroMotion` делит кадр на adaptive substeps по `delta-time`, относительной скорости и шагу CPU-сетки `WorldField`;
+  - simulation budget после tab-resume ограничен `0.1 s`, количество подшагов — `12`;
+  - movement/world-scroll, свежий field sample, vertical integration и solver выполняются на каждом подшаге;
+  - input edge, camera intent, procedural pose и animation остаются once-per-frame.
+- Временная фаза процедурного мира синхронизирована с подшагами:
+  - `MorphMesh` хранит start/end sampling time кадра;
+  - `WorldField.setSamplingTime()` меняет только CPU sampling phase и не запускает chunk rebuild, texture upload или material sync;
+  - `Sun-FlayApp` передаёт уже вычисленный `frameDelta` в `prepareFieldState`, поэтому resume-кадр с `delta=0` не двигает поверхность;
+  - hitch-время сверх `0.1 s` отбрасывается без последующего catch-up;
+  - fixed `dTime` даёт нулевую temporal sampling velocity, а собственный `WORLD_SCROLL` героя остаётся активным;
+  - после physics loop CPU и render получают одно точное конечное sampling-time.
+- Исправлена основная причина вертикальной пульсации на движущемся склоне:
+  - Arcade Follow, Support, Layer, Boundary и `grounded` теперь используют vertical velocity относительно поверхности;
+  - pre-integration support считается по свежему sample текущего подшага;
+  - grounded-птица переносит slope vertical speed, а не обнуляет world `vy` каждый подшаг;
+  - быстрый downhill учитывает ожидаемый Y-carry и не теряет grounded по промежуточному положительному `phi`;
+  - sampling phase по Z использует правильный знак `self.z - speed.y`.
+- Penetration correction разделена на два уровня:
+  - обычное мелкое проникновение восстанавливается ограниченно и плавно с numerical skin;
+  - полная projection используется только при глубоком tunnelling/hitch;
+  - post-correction distance хранится в `resolved_phi` и используется gameplay contact/launch latch;
+  - Arcade ride target после correction ограничивается разрешённой глубиной;
+  - legacy NearField переводит vertical `phi` в distance along normal с учётом наклона.
+- CPU sampling normal переведён на пять переиспользуемых height-query без временных массивов/векторов в substep loop.
+- Capture thresholds `0.12–0.32` намеренно не перенастраивались: при текущей canonical скорости они уже насыщены и не объясняют x10-зависимый скачок. Их ретюн оставлен отдельной задачей после visual A/B.
+- Проверка:
+  - `45/45` SunFly-тестов проходят;
+  - x10 integration regression сравнивает один adaptive frame с десятью reference frames по scroll, final Y/vY, grounded и Capture без emergency correction;
+  - профильный `tsc --noEmit` не сообщает ошибок в изменённых Hero/MorphMesh/WorldField/Physics файлах;
+  - production webpack-сборка проходит во временный output без записи в `public`;
+  - текущая Sun Fly Lab сцена загружается после dev rebuild без новых runtime-ошибок.
+- Остаётся ручная приёмка обычной скорости и Boost x10 на подъёме/спуске; transform героя нужно оценивать отдельно от render-стыка MorphMesh/carrier.
+
 ## 2026-07-02
 
 - Уточнён debug/GUI для ручного теста `ARCADE_FLOW`:

@@ -3,6 +3,8 @@ import { Vector3 } from "three";
 import { computeFieldHeightWeight, computeNearFieldWeight, FieldSample } from "./FieldSample";
 import type { NearFieldResponseState } from "./NearFieldResponse";
 
+export type ArcadeFlowParticipation = "BOUNDARY_ONLY" | "CAPTURED_FLOW";
+
 export type ArcadeFlowResponseConfig = {
     move: {
         cruise_speed: number;
@@ -113,6 +115,20 @@ function expBlend(delta: number, responseTime: number, weight = 1) {
     return clamp01((1 - Math.exp(-Math.max(0, delta) / Math.max(0.001, responseTime))) * clamp01(weight));
 }
 
+export function computeArcadeSurfaceVerticalSpeed(normal: Vector3, motionVelocity: Vector3) {
+    const normalLength = Math.max(0.000001, normal.length());
+    const normalX = normal.x / normalLength;
+    const normalYRaw = normal.y / normalLength;
+    const normalZ = normal.z / normalLength;
+    const normalY = Math.abs(normalYRaw) > 0.05
+        ? normalYRaw
+        : (normalYRaw < 0 ? -0.05 : 0.05);
+    return -(
+        motionVelocity.x * normalX
+        + motionVelocity.z * normalZ
+    ) / normalY;
+}
+
 function computeContactWeight(phi: number, near_h: number, soft_depth: number) {
     const contactBand = Math.max(0.01, Math.min(Math.max(0.0001, near_h) * 0.25, 0.08));
     return clamp01(1 - Math.max(0, phi - Math.max(0, soft_depth)) / contactBand);
@@ -125,7 +141,10 @@ function clearResponseState(out: NearFieldResponseState) {
     out.on_surface = false;
     out.penetrating = false;
     out.grounded = false;
+    out.resolved_phi = 0;
     out.penetration_depth = 0;
+    out.correction_depth = 0;
+    out.emergency_correction = false;
     out.boundary_w = 0;
     out.contact_w = 0;
     out.support_w = 0;
@@ -168,7 +187,8 @@ export function solveArcadeFlowResponse(
     config: ArcadeFlowResponseConfig,
     out: NearFieldResponseState,
     debug: ArcadeFlowResponseDebugState,
-    motionVelocity: Vector3 = velocity,
+    motionVelocity: Vector3,
+    participation: ArcadeFlowParticipation,
 ) {
     const safeDelta = Math.max(0.0001, delta);
     const nearH = Math.max(0.0001, field.near_h);
@@ -193,17 +213,22 @@ export function solveArcadeFlowResponse(
         field.field_curve,
         field.field_curve_mode,
     );
-    const captureTarget = fieldW * speedW;
-    const captureTime = captureTarget >= debug.capture_w
-        ? config.capture.capture_t
-        : config.capture.release_t;
-    const captureBlend = expBlend(safeDelta, captureTime);
-    debug.capture_w += (captureTarget - debug.capture_w) * captureBlend;
-    debug.capture_w = clamp01(debug.capture_w);
-    if (
-        contactW > 0.5
-        && horizontalSpeed <= Math.max(config.surface.rest_speed, config.capture.enter_speed * 0.25)
-    ) {
+    if (participation === "CAPTURED_FLOW") {
+        const captureTarget = fieldW * speedW;
+        const captureTime = captureTarget >= debug.capture_w
+            ? config.capture.capture_t
+            : config.capture.release_t;
+        const captureBlend = expBlend(safeDelta, captureTime);
+        debug.capture_w += (captureTarget - debug.capture_w) * captureBlend;
+        debug.capture_w = clamp01(debug.capture_w);
+        if (
+            contactW > 0.5
+            && horizontalSpeed <= Math.max(config.surface.rest_speed, config.capture.enter_speed * 0.25)
+        ) {
+            debug.capture_w = 0;
+        }
+    } else {
+        // Режим границы не наследует release-tail захвата потока от прошлого режима.
         debug.capture_w = 0;
     }
 
@@ -245,7 +270,10 @@ export function solveArcadeFlowResponse(
     out.inside = field.phi < 0;
     out.on_surface = Math.abs(field.phi) <= dynamicSoftDepth + Math.max(0.01, Math.min(nearH * 0.15, 0.05));
     out.penetrating = penetrationDepth > 0.000001;
+    out.resolved_phi = field.phi;
     out.penetration_depth = penetrationDepth;
+    out.correction_depth = 0;
+    out.emergency_correction = false;
     out.boundary_w = boundaryW;
     out.contact_w = contactW;
     out.support_w = flowW;
@@ -264,19 +292,21 @@ export function solveArcadeFlowResponse(
         _normal.normalize();
     }
 
-    const normalY = Math.abs(_normal.y) > 0.05 ? _normal.y : (_normal.y < 0 ? -0.05 : 0.05);
-    const surfaceVerticalSpeed = -(
-        motionVelocity.x * _normal.x
-        + motionVelocity.z * _normal.z
-    ) / normalY;
+    const surfaceVerticalSpeed = computeArcadeSurfaceVerticalSpeed(_normal, motionVelocity);
     debug.flow_v.y = surfaceVerticalSpeed;
+
+    // All vertical response below is expressed relative to the moving
+    // height-field. World-space vy can legitimately be non-zero while the
+    // hero is resting on an uphill/downhill surface.
+    const getRelativeSurfaceVy = () => _nextVelocity.y - surfaceVerticalSpeed;
 
     if (flowW > 0.000001 && config.surface.follow_k > 0) {
         let followDelta = (surfaceVerticalSpeed - _nextVelocity.y)
             * expBlend(safeDelta, config.surface.follow_t, config.surface.follow_k * flowW);
-        if (followDelta < 0 && _nextVelocity.y > 0) {
+        const relativeSurfaceVy = getRelativeSurfaceVy();
+        if (followDelta < 0 && relativeSurfaceVy > 0) {
             followDelta *= 1 - clamp01(config.layer.escape_up_k);
-        } else if (followDelta > 0 && _nextVelocity.y < 0) {
+        } else if (followDelta > 0 && relativeSurfaceVy < 0) {
             followDelta *= 1 - clamp01(config.layer.escape_down_k);
         }
         const maxFollowDelta = Math.max(0, config.surface.follow_acc_max) * safeDelta;
@@ -290,7 +320,7 @@ export function solveArcadeFlowResponse(
     if (flowW > 0.000001 && gravityLen > 0.000001 && config.capture.support_k > 0) {
         const upwardAcc = Math.max(0, -field.gravity_v.y) * Math.max(0, config.capture.support_k) * flowW;
         if (upwardAcc > 0) {
-            const supportDelta = Math.min(upwardAcc * safeDelta, Math.max(0, -_nextVelocity.y));
+            const supportDelta = Math.min(upwardAcc * safeDelta, Math.max(0, -getRelativeSurfaceVy()));
             _nextVelocity.y += supportDelta;
             _normalDelta.y += supportDelta;
             debug.support_acc = supportDelta / safeDelta;
@@ -299,18 +329,19 @@ export function solveArcadeFlowResponse(
 
     if (normalW > 0.000001) {
         const holdTime = Math.max(0.01, config.layer.hold_t);
-        const desiredNormalSpeed = clamp(
+        const desiredRelativeSpeed = clamp(
             (-rideDistance * Math.max(0.001, layerHoldK)) / holdTime,
             -Math.max(0.001, config.layer.acc_max),
             Math.max(0.001, config.layer.acc_max),
         );
-        debug.layer_v = desiredNormalSpeed * normalW;
-        let layerDelta = (desiredNormalSpeed - _nextVelocity.y) * expBlend(safeDelta, holdTime, normalW);
+        debug.layer_v = desiredRelativeSpeed * normalW;
+        const relativeSurfaceVy = getRelativeSurfaceVy();
+        let layerDelta = (desiredRelativeSpeed - relativeSurfaceVy) * expBlend(safeDelta, holdTime, normalW);
         const maxLayerDelta = Math.max(0, config.layer.acc_max) * safeDelta;
         layerDelta = clamp(layerDelta, -maxLayerDelta, maxLayerDelta);
-        if (layerDelta < 0 && _nextVelocity.y > 0) {
+        if (layerDelta < 0 && relativeSurfaceVy > 0) {
             layerDelta *= 1 - clamp01(config.layer.escape_up_k);
-        } else if (layerDelta > 0 && _nextVelocity.y < 0) {
+        } else if (layerDelta > 0 && relativeSurfaceVy < 0) {
             layerDelta *= 1 - clamp01(config.layer.escape_down_k);
         }
         _nextVelocity.y += layerDelta;
@@ -333,15 +364,38 @@ export function solveArcadeFlowResponse(
         _nextVelocity.z += (field.flow_v.z - _nextVelocity.z) * dragBlend;
     }
 
-    if (boundaryW > 0.000001 && boundaryK > 0 && field.phi <= dynamicSoftDepth && _nextVelocity.y < 0) {
-        const cancelDelta = -_nextVelocity.y * boundaryK * boundaryW;
+    const boundaryRelativeVy = getRelativeSurfaceVy();
+    if (boundaryW > 0.000001 && boundaryK > 0 && field.phi <= dynamicSoftDepth && boundaryRelativeVy < 0) {
+        const cancelDelta = -boundaryRelativeVy * boundaryK * boundaryW;
         _nextVelocity.y += cancelDelta;
         out.boundary_acc.set(0, cancelDelta / safeDelta, 0);
     }
 
     if (penetrationDepth > 0 && boundaryK > 0) {
-        const correction = penetrationDepth * boundaryK;
+        const numericalSlop = Math.max(0.001, Math.min(0.004, nearH * 0.01));
+        const emergencyDepth = Math.max(0.08, Math.min(0.35, nearH * 0.25));
+        const emergency = penetrationDepth > emergencyDepth;
+        let correction = 0;
+        if (emergency) {
+            // Deep tunnelling/hitch recovery is the only path allowed to
+            // project the full depth in one solve.
+            correction = penetrationDepth * boundaryK;
+        } else {
+            // Ordinary contact converges smoothly and leaves a tiny numerical
+            // skin, avoiding a visible position teleport for every negative
+            // floating-point phi when soft_depth is zero.
+            const recoverableDepth = Math.max(0, penetrationDepth - numericalSlop) * boundaryK;
+            const recoveryBlend = expBlend(safeDelta, 0.08);
+            const maxRecoverySpeed = Math.max(0.5, Math.min(4, nearH * 4));
+            correction = Math.min(
+                recoverableDepth * recoveryBlend,
+                maxRecoverySpeed * safeDelta,
+            );
+        }
         position.y += correction;
+        out.resolved_phi += correction;
+        out.correction_depth = correction;
+        out.emergency_correction = emergency;
         out.penetration_acc.set(0, correction / safeDelta, 0);
     }
 
@@ -360,7 +414,7 @@ export function solveArcadeFlowResponse(
     const groundedRestBand = Math.max(0.002, Math.min(nearH * 0.04, 0.016));
     out.grounded = boundaryK > 0
         && out.in_contact
-        && Math.abs(field.phi) <= dynamicSoftDepth + groundedRestBand
-        && Math.abs(velocity.y) <= Math.max(0.0001, config.surface.rest_speed);
+        && Math.abs(out.resolved_phi) <= dynamicSoftDepth + groundedRestBand
+        && Math.abs(velocity.y - surfaceVerticalSpeed) <= Math.max(0.0001, config.surface.rest_speed);
     return out;
 }

@@ -641,6 +641,11 @@ export class SkyLayersLabApp {
             renderHeight: this._cloudPass.renderHeight,
             depthOk: this._cloudPass.depthOk,
             cloudMs: this._cloudPass.cloudMs,
+            islandRequested: this._cloudPass.islandRequested,
+            islandMaskAvailable: this._cloudPass.islandMaskAvailable,
+            islandDepthCapSafe: this._cloudPass.islandDepthCapSafe,
+            islandAvailable: this._cloudPass.islandAvailable,
+            islandActive: this._cloudPass.islandActive,
         });
     }
 

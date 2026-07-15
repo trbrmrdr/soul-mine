@@ -1,12 +1,14 @@
 import { Vector2, Vector3 } from "three";
 
 import type { WorldField } from "../WorldField/WorldField";
+import type { WorldWindHeightReference } from "./WorldWindConfig";
 
 export type WorldWindVolumeLayoutInput = {
     windowChunks: number;
     verticalCells: number;
     minHeight: number;
     maxHeight: number;
+    heightReference?: WorldWindHeightReference;
 };
 
 const normalizeOdd = (value: number, min: number, max: number) => {
@@ -31,6 +33,9 @@ export class WorldWindVolumeLayout {
     verticalCells = 1;
     verticalCellSize = 1;
     heightSpan = 1;
+    minWorldY = 0;
+    maxWorldY = 1;
+    heightReference: WorldWindHeightReference = "world_field";
     activeColumns = 1;
     activeVolumeCells = 1;
 
@@ -49,11 +54,20 @@ export class WorldWindVolumeLayout {
         this.activeColumns = this.windowChunks * this.windowChunks;
         this.activeVolumeCells = this.activeColumns * this.verticalCells;
 
-        if (worldField) worldField.worldToFieldPosition(anchorWorld, this.anchorField);
+        if (worldField) {
+            worldField.worldToLayoutFieldXZ(anchorWorld.x, anchorWorld.z, this.anchorField);
+        }
         else this.anchorField.set(anchorWorld.x, anchorWorld.z);
 
-        const logicalAnchorY = anchorWorld.y - (worldField?.origin.y ?? 0);
-        const logicalMidY = logicalAnchorY + (input.minHeight + input.maxHeight) * 0.5;
+        this.heightReference = input.heightReference === "anchor_legacy"
+            ? "anchor_legacy"
+            : "world_field";
+        const originY = worldField?.origin.y ?? 0;
+        const logicalAnchorY = anchorWorld.y - originY;
+        const configuredMidY = (input.minHeight + input.maxHeight) * 0.5;
+        const logicalMidY = this.heightReference === "anchor_legacy"
+            ? logicalAnchorY + configuredMidY
+            : configuredMidY;
         this.anchorCell.set(
             this.anchorField.x / this.chunkSize,
             logicalMidY / this.verticalCellSize,
@@ -64,11 +78,22 @@ export class WorldWindVolumeLayout {
             Math.floor(this.anchorCell.y + 0.5),
             Math.floor(this.anchorCell.z + 0.5),
         );
+        if (this.heightReference === "world_field") {
+            // The configured world-field slab is fixed, so its Y-entry fade
+            // must be symmetric around the discrete layer stack rather than a
+            // fractional anchor value derived from min/max.
+            this.anchorCell.y = this.centerCell.y;
+        }
 
-        const centerY = (worldField?.origin.y ?? 0)
-            + this.centerCell.y * this.verticalCellSize;
+        // World-field height is an exact configured slab relative to field Y=0.
+        // Legacy mode preserves the old snapped slab following Hero/Camera.
+        const centerY = this.heightReference === "anchor_legacy"
+            ? originY + this.centerCell.y * this.verticalCellSize
+            : originY + logicalMidY;
+        this.minWorldY = centerY - this.heightSpan * 0.5;
+        this.maxWorldY = centerY + this.heightSpan * 0.5;
         if (worldField) {
-            worldField.fieldToWorldPosition(
+            worldField.layoutFieldToWorldPosition(
                 this.centerCell.x * this.chunkSize,
                 this.centerCell.z * this.chunkSize,
                 centerY,

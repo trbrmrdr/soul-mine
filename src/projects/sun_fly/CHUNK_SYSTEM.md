@@ -1,6 +1,8 @@
 # Sun Fly: chunk-system
 
-Этот документ фиксирует текущее состояние chunk-системы в `sun_fly` по реализованному коду. Он нужен как короткая опора вместо повторного чтения всего `WorkPlan.md`.
+Этот документ фиксирует текущее состояние chunk-системы в `sun_fly` по реализованному
+коду и канонический план перехода от плоского `WorldField XZ` к объёмным XYZ-владельцам.
+Разделы с пометкой **проектируемый контракт** не означают, что runtime уже реализован.
 
 ## Главная идея
 
@@ -51,6 +53,306 @@
   - `revision`
 - Высота внутри чанка берётся через треугольную интерполяцию `sampleHeightWorld()`.
 - Нормаль отдельно не хранится: `sampleNormalWorld()` вычисляет её по соседним height-samples.
+
+### Граница текущей реализации
+
+- Production `WorldFieldChunk` имеет identity только `(chunkX, chunkZ)` и хранит
+  поверхность, а не куб воздуха. Это 2.5D-сетка: внутри XZ-ячейки хранится функция
+  высоты, но нет `chunkY`, объёмных records или вертикального streaming.
+- `WorldWindVolumeLayout` уже рисует XYZ-окно частиц и trace, но размер Y-ячейки сейчас
+  равен `(max_height - min_height) / vertical_cells`. Поэтому Y identity стабильна
+  только пока не изменены `min/max/vertical_cells`; это layout визуализации, а не
+  каноническая мировая volume-grid.
+- `CloudScreenPass` является fullscreen raymarch непрерывного world-space slab. Его
+  `chunk_window`, Near/Far и screen bounds ограничивают sampling/качество, но не
+  создают production cloud chunks.
+- Frustum culling Morph/Grass/Trees уменьшает число draw submissions, но не является
+  выгрузкой данных: buffers, retained records и fullscreen passes могут оставаться в
+  памяти. Если камера высоко и смотрит вниз, поверхность всё ещё попадает во frustum.
+
+## Проектируемый контракт XYZ-чанков
+
+Этот раздел является главным правилом для будущих объёмных систем. Его вводят
+поэтапно; текущие XZ-владельцы нельзя массово переносить на XYZ в задаче ветра.
+`WorldVolumeGrid` является только общим координатным/residency-контрактом. Он не
+владеет объектами, не заменяет `WorldField.activeChunks` и не переносит runtime
+streaming в GUI-класс `ChunkLayerControl`.
+
+### Оси, origin и стабильная identity
+
+- `XZ` всегда означает горизонтальную плоскость мира, `Y` — вертикальную высоту.
+- Единственный origin решётки — `WorldField.origin`. `WorldField (0,0,0)` должен
+  отображаться в debug и не переезжать к Hero или Camera.
+- Базовая клетка имеет `base_cell_size = WorldField.chunkSize`. Каноническая базовая
+  высота также равна `base_cell_size`, поэтому базовый volume chunk является кубом.
+  Владелец может агрегировать несколько соседних базовых кубов в один batch, но их
+  logical IDs и границы остаются базовыми; произвольное растягивание клетки диапазоном
+  `min/max` запрещено.
+- Identity объёмной клетки — целочисленный `(cellX, cellY, cellZ)`. XZ использует
+  существующий center-index контракт `round(layoutAxis / cellSize)`. Y использует тот
+  же center-index контракт `round((worldY - originY) / cellHeight)`. Границы клетки
+  находятся на `index ± 0.5` её размера.
+- `WORLD_SCROLL` меняет world-to-layout transform через общий unwrapped offset, но не
+  пересеивает identity. Hero/Camera выбирает только центр активного окна. Anchor не
+  является origin и не меняет координаты уже существующих клеток.
+- Если в будущем появится вертикальный world-scroll, он сначала добавляется в общий
+  WorldField layout-transform. Отдельный Y-offset внутри Wind/Cloud/Grass запрещён.
+
+### Три независимых уровня: Grid, Region и Residency
+
+Объёмная система не хранит один изменяемый slab вокруг Hero. Она разделяет три разных
+понятия, которые запрещено объединять одним `min/max/Y Cells` control:
+
+1. `WorldVolumeGrid` — единая бесконечная адресная решётка одинаковых мировых кубов.
+2. `WindRegion` — неподвижная область мира, в которой назначен конкретный профиль
+   ветра: `Ground`, `Mid`, `Sky` либо будущий локальный профиль.
+3. `Residency` — пересечение клеток этих областей с Near/Mid/Far/Preload demand вокруг
+   Hero или Camera. Оно решает, что сейчас загружать/показывать, но не двигает область.
+
+Поэтому подъём Hero меняет его focus cell и цвета/состав residency. Координаты,
+границы и центр `WindRegion` остаются на месте. Визуально Hero приближается к области,
+входит в неё и улетает из неё; область не следует за персонажем по Y.
+
+### Размер клетки, положение области и её охват
+
+- Размер базового куба читается из общего `WorldField.chunkSize`. Отдельный Wind
+  control не может растянуть его ни по XZ, ни по Y. Изменение общего размера чанка —
+  отдельная topology-операция всего мира, а не настройка высотного слоя ветра.
+- Число клеток всегда меняет **охват**, а не размер клетки. Например, при базовом
+  размере `5` окно `7×7×7` занимает `35×35×35 world units`; каждая клетка всё равно
+  остаётся кубом `5×5×5`.
+- Целевая конфигурация не использует `Min Height / Max Height` для построения сетки.
+  Положение области задаётся целыми координатами глобальных клеток, а UI показывает
+  рядом вычисленные world-space границы.
+- Для понятной вертикальной настройки регион хранит `base_cell_y` — индекс первой
+  клетки — и `height_cells` — количество кубов вверх. Его нижняя/верхняя границы и
+  центр являются read-only resolved значениями. Менять `height_cells` разрешено: это
+  добавляет или удаляет целые кубы, не пересчитывая остальные cell IDs.
+- Ограниченная область дополнительно хранит `center_cell_x/z` и `size_cells_x/z`.
+  Атмосферная страта может объявить `coverage = world_stratum`: тогда её Y-диапазон
+  остаётся фиксированным, а в XZ планируются только клетки текущего residency-окна.
+- Координаты и размеры региона снапаются к общей решётке. Свободные world-space
+  offsets, отдельный Y origin и дробная высота клетки внутри Wind запрещены.
+- UI дополнительно показывает `Ground end → Mid start` и `Mid end → Sky start` как
+  `gap / touch / overlap` в клетках и world units. Никакой скрытой автоподгонки при
+  drag нет; явные actions `Fit Ground to Surface`, `Fit Sky to Cloud` и
+  `Stack without gaps` один раз записывают snapped cell bounds.
+
+Целевой минимальный record:
+
+```ts
+type WindRegion = {
+    id: string;
+    enabled: boolean;
+    profile: "ground" | "mid" | "sky" | "local";
+    coverage: "bounded" | "world_stratum";
+    center_cell_x: number;
+    center_cell_z: number;
+    size_cells_x: number;
+    size_cells_z: number;
+    base_cell_y: number;
+    height_cells: number;
+    edge_fade_cells: number;
+    priority: number;
+};
+```
+
+`Ground / Mid / Sky` являются тремя начальными records одного registry, а не тремя
+жёстко прошитыми mesh. Поэтому debug может показывать их одновременно, у каждого есть
+свои фиксированные координаты и размеры, а позже можно добавить несколько локальных
+областей одного профиля. При overlap resolver использует `priority` и нормализованный
+`edge_fade_cells`; порядок draw не должен тайно определять физику.
+
+Registry хранит только дешёвые metadata и доступен canonical sampler независимо от
+Camera/debug. Residency материализует лишь пересечение region bounds с interest Hero /
+Camera. Camera может запросить визуализацию удалённой области, но не может изменить
+ветер, который получает Hero; LOD никогда не становится gameplay-переключателем.
+
+### Физический профиль не является Region или LOD
+
+Нужно всегда показывать три независимые классификации:
+
+1. `Region` — какой зарегистрированной области принадлежит клетка.
+2. `Surface / Free Air / Cloud` — физические веса sample-а внутри области.
+3. `Near / Mid / Far / Preload` — качество/residency относительно focus cell.
+
+Правила физических профилей сохраняются:
+
+- `Surface` считается относительно фактической terrain height. Полная зона и fade
+  задаются `surface_full_height / surface_fade_height`; поэтому её граница повторяет
+  рельеф и не обязана быть горизонтальной плоскостью.
+- `Cloud` читает только `resolveCloudFieldVerticalBounds`: `bottom/top` вычисляются из
+  CloudField `altitude/height/ground clearance`, а `cloud_fade_height` задаёт мягкую
+  внешнюю границу.
+- `Free Air` заполняет остаток между Surface и Cloud. Назначенный региону профиль может
+  менять коэффициенты этих весов, но не создаёт новую координатную сетку.
+- Debug имеет явный selector `Color by: Region | Physical Domain | Residency`. Цвета
+  профиля/региона, физических Surface/Air/Cloud весов и Near/Mid/Far запрещено смешивать
+  в одной легенде.
+
+### Near / Mid / Far в XYZ
+
+- Focus использует тот же глобальный `(cellX, cellY, cellZ)`, что и регионы. Базовый
+  режим задаёт полные нечётные кубические окна `Near / Mid / Far`; Quick показывает их
+  как `3×3×3`, `7×7×7`, а не как отдельную произвольную мировую высоту.
+- Если profiling потребует более дешёвую вертикаль, Advanced может отдельно задать
+  целые `window_xz` и `window_y`. Это всё ещё количества фиксированных кубов, а не
+  scale или `min/max` slab. Начало следующей зоны вычисляется из предыдущей.
+- Planned outline всех включённых регионов виден одновременно. Resident cells — только
+  пересечение fixed region cells с focus windows; для `world_stratum` XZ-граница
+  определяется самим focus window.
+- Итоговый tier определяется более дальней осью: `tier = max(tierXZ, tierY)`. Клетка
+  у края фиксированного региона становится Near, если Hero находится рядом с ней;
+  геометрический центр региона не является центром LOD.
+- При приближении сначала появляется Preload/Far, затем Mid/Near. На выходе действуют
+  edge fade и hysteresis. Пересечение старого и нового окна переиспользуется; меняется
+  только входящая/уходящая оболочка.
+- `surface_shell` owner не получает фиктивные Y-копии. Morph/Grass/Objects/Trees
+  используют отдельную altitude policy и сохраняют свою XZ identity.
+
+### Типы владельцев
+
+Каждый chunk-aware owner обязан объявить один пространственный тип:
+
+- `surface_2d` — только WorldField height-data и другие поля, определённые на XZ.
+- `surface_shell` — MorphMesh, Grass, Surface Objects и Trees. Они сохраняют XZ records
+  и terrain height; вертикальная оптимизация является visibility/residency policy
+  поверхности, а не массивом пустых Y-чанков.
+- `volume_3d` — Wind Particles и будущие dust/air/space/gameplay volumes. Они используют
+  стабильные XYZ cell IDs и раздельные XZ/Y окна.
+- `fullscreen_field` — текущий CloudScreenPass. Он семплирует непрерывное поле внутри
+  world-space slab и получает общий spatial/domain snapshot, но не называется
+  production chunk-storage до появления реальных brick records.
+- `global_analytic` — физика World Wind. Она доступна в любой позиции без streaming;
+  volume chunks сначала управляют только визуализацией/debug. Генерируемый cache ветра
+  добавляется лишь при доказанной необходимости persistence или gameplay state.
+
+### Общий snapshot будущего volume-control
+
+Расширение `ChunkLayerControl` должно публиковать, не дублируя owner config:
+
+- `spatial_type`, global `origin`, focus source и текущий focus cell `(x,y,z)`;
+- read-only `base_cell_size` и resolved world bounds базового куба;
+- registry всех `WindRegion`: placement, profile, coverage, priority и resolved bounds;
+- XYZ-окна Near/Mid/Far/Preload и их фактический world-size;
+- отдельно `planned_region_cells`, `resident_cells`, `visible_cells` и pool usage;
+- `domain_bounds`: terrain-relative Surface и world-space Cloud bottom/top/fades;
+- edge fade, hysteresis и availability с причиной;
+- отдельные flags 3D trace и 2D slice map.
+
+Quick `CHK` показывает только master, выбранный регион, `Show All Regions`, compact
+Near/Mid/Far windows и точную ссылку. `base_cell_size`, placement/extent всех регионов,
+границы профилей и мониторы остаются у owner и в центральном `Chunks`.
+
+### Debug-контракт объёма
+
+- Главный volume debug — world-space XYZ trace, а не плоская Debug Map. Он показывает
+  origin `0,0,0`, координаты focus cell, размер базового куба, целочисленные координаты
+  и fixed bounds **всех** включённых Ground/Mid/Sky/Local регионов одновременно.
+- `Selected Region` только усиливает линии и подписи выбранной области. Он не скрывает
+  остальные области. Отдельный `Show All Regions` может отключить общий обзор ради
+  локальной проверки, но не меняет physics или particle placement.
+- Planned region bounds, active residency cells и фактические particle samples — три
+  независимых debug-канала. В `Color by Residency` Near/Mid/Far показывают загрузку;
+  в `Color by Region` видно, какой профиль назначен каждой области.
+- Высотные границы Surface/Cloud рисуются отдельно от кубической сетки. Surface trace
+  следует sampled terrain; Cloud bottom/top являются world-space planes. Info выводит
+  численные `start..end`, толщину и fade каждого домена. Core Cloud slab, внешний
+  wind-profile fade и visual raymarch softness показываются разными границами.
+- Если Cloud renderer выключен, но сохранённый slab всё ещё используется атмосферным
+  resolver-ом, debug явно пишет `Cloud bounds retained · renderer off`, а не выдаёт
+  домен за работающий cloud draw.
+- Сетки всех регионов объединяются в один кешированный `LineSegments` buffer. Их
+  world transform не следует за focus по Y; geometry перестраивается только при
+  изменении registry/topology. Residency colors/ranges обновляются лишь при переходе
+  focus через cell boundary. Debug-off не обходит клетки и не создаёт массивы.
+- 2D Debug Map показывает один выбранный Y slice или named region/profile. `Slice`
+  является только высотой sampling плоской карты и Scene Vectors; он не выбирает и не
+  перемещает 3D region trace. Накладывать все высоты в один Overlay запрещено.
+- Planned cells видны независимо от production enable/density/frustum. Resident и
+  visible cells являются отдельными evidence-каналами и не вырезают planned trace.
+
+### Вертикальная видимость surface-систем
+
+Отдельная последующая задача вводит общую `SurfaceVerticalVisibilityPolicy`:
+
+- один `WorldVisibilityContext` на кадр публикует render camera/frustum, Hero, высоту
+  над фактической поверхностью, вертикальную скорость и teleport-state;
+- расстояние считается от Camera/Hero до фактической поверхности, а не просто от
+  `WorldField.origin.y`, но altitude не является самостоятельным hard-cull: при взгляде
+  вниз дальняя поверхность может оставаться видимой в coarse LOD;
+- Near/Mid/Far visibility имеет fade и hysteresis, чтобы подъём/снижение около границы
+  не включали слой каждый кадр;
+- первый этап меняет только detail/render/update demand, сохраняя XZ records; полный
+  suspend разрешён лишь когда padded bounds слоя действительно вне camera demand;
+- следующий этап может приостанавливать grass animation, освобождать тяжёлые Near GLTF
+  деревьев или сокращать локальное окно, но только по отдельным owner-профилям;
+- Morph, Grass, Objects и Trees мигрируют и измеряются по одному. Общий switch, который
+  одновременно меняет все production owners, запрещён.
+
+Frustum остаётся дополнительным camera-test внутри активной residency. Он не заменяет
+altitude policy, не освобождает память и не управляет fullscreen Cloud pass.
+
+### Производственные ограничения
+
+- Нельзя создавать JS-object на каждую ячейку плотного `XZ × Y` объёма. Wind сохраняет
+  фиксированный GPU pool и вычисляет cell/slot identity в shader; CPU хранит только
+  компактный layout snapshot и изменившиеся edge ranges.
+- Бюджет true-volume слоя считается как `window_x × window_z × window_y`; GUI обязан
+  показывать planned cell count до commit и блокировать размер сверх owner cap.
+- На переходе клетки переиспользуется пересечение. Входящие/уходящие slabs имеют
+  fade/hysteresis; полный rebuild на каждом кадре полёта запрещён.
+- Domain sampling, density и wind phase не входят в topology key. Изменение физики
+  обновляет uniforms/samplers, но не пересоздаёт решётку.
+- Debug, resident records, visible draws и physical samples имеют отдельные мониторы,
+  чтобы уменьшение draw calls не выдавалось за освобождение памяти.
+
+### Порядок внедрения
+
+1. **Baseline:** записать p95 CPU/GPU, draw calls, instances, retained records/bytes,
+   rebuilds и allocations для земли, полёта вверх/вниз и взгляда обратно на землю.
+2. **Каноническая решётка:** добавить read-only `WorldVolumeGrid`, unit-тесты границ,
+   отрицательных coordinates, WORLD_SCROLL и переходов по Y. Production owners пока
+   не менять.
+3. **Region registry и world trace:** создать opt-in records Ground/Mid/Sky, разместить
+   их в целых global cells и одним debug draw показать все fixed bounds, origin, focus
+   и resolved world-size. Текущий single slab оставить как `Legacy Slab`.
+4. **Residency planner:** пересекать каждый регион с XYZ Near/Mid/Far/Preload окнами,
+   обновляя ranges только при смене focus cell. Сначала это planned/debug evidence без
+   влияния на физический sampler и particle pool.
+5. **Wind Particles adapter:** перевести один GPU pool с `min/max ÷ Y Cells` на stable
+   `(regionId, cellX, cellY, cellZ, slot)` и packed resident ranges. Legacy сохраняется
+   для сравнения; conservative frustum-test не уничтожает pool.
+6. **Профили и домены:** связать regions с Ground/Mid/Sky profiles, показать numerical
+   Surface/Cloud bounds и независимый `Color by Region / Physical Domain / Residency`.
+   Глобальный аналитический World Wind остаётся fallback до явного принятия режима.
+7. **Surface altitude policy:** отдельными задачами подключить Morph, Grass, Objects и
+   Trees к вертикальному fade/hysteresis и измерить draw/update/memory каждого owner.
+8. **Cloud adapter:** опубликовать его slab как `fullscreen_field` и добавить дешёвый
+   render-demand test: если padded slab вне camera rays, raymarch/state update можно
+   пропустить. Brick streaming вводить только если profiling покажет пользу.
+9. **Generated volumes:** только после gameplay-требования добавить sparse XYZ records,
+   deterministic generation/reuse и отдельный cache budget.
+
+Критерии приёмки каждого этапа:
+
+- одинаковая мировая точка всегда возвращает один `(x,y,z)` независимо от Camera;
+- изменение region height/window count добавляет целые клетки и не растягивает уже
+  существующие;
+- debug одновременно показывает Ground/Mid/Sky bounds, их cell coordinates и
+  XZ/Y Near/Mid/Far;
+- при `base_cell_size = 5` окно `7×7×7` измеряется как `35×35×35`; переключение
+  Selected Region и 2D slice не меняет эти world bounds;
+- движение Hero внутри одной клетки не меняет topology revision; пересечение одной
+  X/Z/Y границы обновляет только одну входящую и одну уходящую plane;
+- подъём через Ground→Mid→Sky меняет residency относительно Hero, но region IDs,
+  fixed bounds и particle seeds сохраняются;
+- переход через XZ или Y boundary сохраняет пересечение и мягко меняет только edge;
+- быстрый пролёт использует swept preload, а остановка/реверс около границы не создаёт
+  ping-pong благодаря hysteresis;
+- при Debug Off нет дополнительных draw calls, sampling и per-frame allocations;
+- высокая камера отдельно показывает, что было отсечено frustum, altitude policy и
+  residency, а не объединяет их в один счётчик.
 
 ## Поток данных по кадру
 
@@ -158,7 +460,12 @@ chunk records, поэтому отдельной distribution texture и per-fra
 - Каждый владелец создаёт один `ChunkLayerControl` поверх своего настоящего config. Один и тот же builder монтируется локально внутри `MorphMesh`, `Grass`, `Surface Objects` или `Trees` и центрально в `Chunks`; это две UI-проекции, но не два config и не mirror-runtime.
 - Локальная объектная Folder обязана оставаться полной: количество, окна и специфичные chunk-параметры доступны рядом с объектом. Центральный `Chunks` даёт одинаковое сравнение слоёв и двустороннюю кнопку `↗`; Quick `CHK` даёт только компактный срез того же контракта.
 - `CloudField` пока не получает отдельный chunk-tab: его spatial-контракт добавляется только вместе с production builder владельца. `Field Debug` находится в `Diagnostics`, потому что его локальные окна являются диагностикой, а не production LOD.
-- `Wind` управляет только пространственным окном `WorldWind` particles. Само поле ветра глобально и аналитично: оно не стримится и не создаёт CPU-объекты по клеткам. `Active Window` делит один GPU pool на XZ-клетки `WorldField`, а `Y Cells` — на стабильные слои внутри height range; population остаётся `window² × particles/chunk` и не умножается на Y, затем ограничивается quality/total cap. Размер окна использует базовый `chunkSize`, но не обрезается data-window `WorldField.ch_size`.
+- `Wind` управляет только пространственным окном `WorldWind` particles. Само поле ветра глобально и аналитично: оно не стримится и не создаёт CPU-объекты по клеткам. `Active Window` делит один GPU pool на XZ-клетки отдельного stable layout-space `WorldField`: автономная фаза terrain/noise через сетку проходит, но не двигает сами границы чанков. `WORLD_SCROLL` учитывается unwrapped. Текущие `Y Cells` делят `Min/Max Height` на slabs, закреплённые относительно `World Field Y=0` либо legacy anchor; их cell height меняется вместе с диапазоном, поэтому это ещё не общий fixed-height XYZ contract. Population остаётся `window² × particles/chunk` и не умножается на Y, затем ограничивается quality/total cap. Размер окна использует базовый `chunkSize`, но не обрезается data-window `WorldField.ch_size`.
+- В целевом `Region Grid` вкладка Wind показывает read-only общий размер куба, registry
+  Ground/Mid/Sky, `base Y / height` в целых чанках, XYZ residency windows и resolved
+  world bounds. `Min/Max Height`, свободный `Height Reference` и текущее растягивающее
+  `Y Cells` остаются только внутри явно подписанной `Legacy Slab` migration-группы и
+  не попадают в Quick Control.
 - Названия контролов и accent-цвет владельца берутся из `*GuiMeta` либо из общего chunk-builder, поэтому config/runtime остаются у владельца.
 - Цвет заголовка обозначает владельца настройки; будущие зелёный/жёлтый/красный обозначают Near/Mid/Far и не должны смешиваться с цветом владельца.
 - Near/Mid/Far/Preload показываются единым интервалом внешних окон. Редактируется только правая граница: `Near · 0→3×3`, `Mid · 3×3→7×7`; левая граница всегда вычисляется из предыдущей зоны и не хранится вторым значением.
@@ -187,7 +494,12 @@ chunk records, поэтому отдельной distribution texture и per-fra
 - Grass: Camera Tiles, Organic Roots, per-band grass count и transition blend;
 - Surface Objects: Rocks/Shrubs/Cover per chunk и Preload;
 - Trees: total budget, fade curve/times, Center Exclusion и Legacy Far Proxy.
-- Wind Particles: active XZ window, Y Cells, particles per chunk, total GPU pool cap и Hero/Camera anchor. Это распределение одного draw call, а не production wind chunks.
+- Wind Particles в текущем legacy: active XZ window, Y Cells, Min/Max Height, Height
+  Reference, particles per chunk, total GPU pool cap и Hero/Camera XZ anchor. Это
+  распределение общего instanced pool, а не production wind chunks.
+- Wind Region Grid после миграции: registry fixed regions, read-only base cell,
+  `base_cell_y / height_cells`, bounded XZ placement либо world stratum, XYZ
+  Near/Mid/Far, общий particle pool и отдельный all-region trace.
 
 `Preload`, `Center Exclusion` и legacy proxy живут в `Advanced`: они не являются четвёртой основной визуальной LOD-зоной и не разрастаются в Quick Panel.
 
@@ -241,10 +553,14 @@ chunk records, поэтому отдельной distribution texture и per-fra
 - Planned grid перестраивается только по state key окна/revision/offset. Density,
   frustum и fade не имеют права вырезать из неё пустые клетки; поэтому Trees не
   строит сетку по `_records`, где пустые чанки уже удалены бюджетом.
-- Wind Particle trace следует за выбранным Hero/Camera anchor, привязывается к
-  общей XYZ-раскладке частиц и показывает полное `Active Window × Y Cells` одним
-  специализированным `LineSegments` draw. Он не зависит от density-culling частиц
-  и не увеличивает GPU pool.
+- Текущий legacy Wind Particle trace следует за выбранным Hero/Camera только по XZ,
+  а в режиме `World Field Y=0` фиксирует один высотный slab относительно мировой
+  плоскости поля. Он показывает `Active Window × Y Cells` одним `LineSegments` draw;
+  это не доказательство существования Ground/Mid/Sky регионов.
+- Целевой Region Grid trace показывает fixed bounds всех registered regions и отдельно
+  их active residency. Для `world_stratum` меняется только показанный XZ residency
+  fragment бесконечной страты; её Y identity и границы остаются мировыми. Trace не
+  зависит от density-culling частиц и не увеличивает GPU pool.
 
 ## Зафиксированные решения из старого WorkPlan
 
@@ -275,15 +591,18 @@ chunk records, поэтому отдельной distribution texture и per-fra
 - Единственная реальная связь `SkyBox` с миром идёт не через chunk-data, а через чтение движения мира из `MorphMesh` / `WorldField`, и только если включён `followHero`.
 - Если дальше работа идёт только по небу, основную terrain-часть можно считать отдельным завершённым модулем с точками входа `WorldField`, `MorphMesh` и `WorldFieldDebugView`.
 
-## Видимость visual-слоёв (2026-07)
+## Текущая видимость visual-слоёв и переход к residency (2026-07)
 
-Отдельного visual streaming-runtime поверх `WorldField` нет. `WorldField` остаётся
-camera-independent источником chunk-space и данных мира. Постоянные visual-сетки
-вроде травы используют фактическую render-камеру только для frustum culling;
-поверхность MorphMesh полагается на нативный per-mesh culling Three.js. Полёт мира
-не должен создавать, удалять или пересаживать render-чанки.
+Сейчас нет одного общего visual streaming-runtime поверх `WorldField`. `WorldField`
+остаётся camera-independent источником XZ chunk-space и данных мира. При этом Grass,
+Trees и Surface Objects уже имеют собственный XZ edge streaming/reuse; Morph держит
+постоянную carrier-сетку и использует frustum visibility; Cloud остаётся fullscreen
+field. До отдельной миграции полёт по Y не должен самопроизвольно создавать, удалять
+или пересаживать все render-чанки.
 
-Будущая Near/Mid/Far схема остаётся общей по контракту и цветам, но не обязана
-иметь одинаковый физический размер клетки для каждого потребителя. Morph/Grass/
-Cloud используют целые множители `base cell size`; оптимальные множители и три
-зоны вводятся отдельными проверяемыми этапами, а не одной общей streaming-группой.
+Будущая XYZ-residency вводится owner adapters по проектируемому контракту выше. Она
+может активировать/затухать/освобождать только внешние cells конкретного владельца при
+переходе XZ/Y границы и обязана переиспользовать пересечение. Ground-bound владельцы
+остаются `surface_shell` и получают altitude policy без пустых Y-копий. True-volume
+владельцы используют стабильные XYZ IDs. Размеры владельцев остаются целыми
+множителями базового куба, а оптимальные Near/Mid/Far бюджеты проверяются отдельно.

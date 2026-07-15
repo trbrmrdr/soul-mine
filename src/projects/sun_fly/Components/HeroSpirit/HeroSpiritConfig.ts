@@ -19,8 +19,9 @@ export type HeroSpiritActivationMode = "flight" | "flight_smooth" | "flight_spee
 export type HeroSpiritActivationSpeedSource = "self" | "total" | "relative_air";
 export type HeroSpiritActivationFinishMode = "natural_tail" | "at_landing";
 export type HeroSpiritMotionSyncMode = "stylized" | "world_locked";
+export type HeroSpiritTrailSolverMode = "legacy" | "spirit" | "volume_flow";
 
-export const HERO_SPIRIT_SCHEMA_VERSION = 7;
+export const HERO_SPIRIT_SCHEMA_VERSION = 9;
 
 export type HeroSpiritActivationConfig = {
     mode: HeroSpiritActivationMode;
@@ -41,9 +42,36 @@ export type HeroSpiritMotionSyncConfig = {
     external_mix: number;
     /** Доля фактического движения птицы в направленном переносе Spirit. */
     movement_mix: number;
-    /** @deprecated Compatibility-only. Exact world_locked ignores this scalar. */
+    /** Доля компенсации переноса WorldField: 0 следует локальному кадру, 1 сохраняет world position. */
     world_lock: number;
     release_inherit: number;
+};
+
+export type HeroSpiritTrailSolverConfig = {
+    mode: HeroSpiritTrailSolverMode;
+    /** Wall-time переход от скорости Peel к выбранному полю свободного потока. */
+    handoff_time: number;
+    /** Пространственный масштаб общего связного Curl-поля. */
+    curl_scale: number;
+    /** Прямая скорость, которую Curl-поле вносит после Peel. */
+    curl_strength: number;
+    /** Независимая wall-time скорость Curl-поля; lifetime её не масштабирует. */
+    noise_time_scale: number;
+    /** Persistence Curl в начале released Trail. */
+    persistence_start: number;
+    /** Persistence Curl к концу lifetime частицы. */
+    persistence_end: number;
+    /** Скорость отклика velocity на поле выбранного solver. */
+    response: number;
+    spirit: {
+        attraction: number;
+        attraction_inner: number;
+        attraction_outer: number;
+    };
+    volume_flow: {
+        /** Одноразовая скорость вдоль направления схода; после detach направление птицы больше не читается. */
+        base_flow: number;
+    };
 };
 
 export type HeroSpiritCloudInteractionConfig = {
@@ -90,6 +118,7 @@ export type HeroSpiritConfig = {
     mode: HeroSpiritMode;
     activation: HeroSpiritActivationConfig;
     motion_sync: HeroSpiritMotionSyncConfig;
+    trail_solver: HeroSpiritTrailSolverConfig;
     emitter: {
         mode: HeroSpiritEmitterMode;
         follow: boolean;
@@ -206,10 +235,18 @@ export type HeroSpiritQuickPatch = {
     motion_sync_mode?: HeroSpiritMotionSyncMode;
     motion_external_mix?: number;
     motion_movement_mix?: number;
-    /** @deprecated Compatibility-only. Exact world_locked ignores this scalar. */
     motion_world_lock?: number;
     motion_release_inherit?: number;
+    trail_solver_mode?: HeroSpiritTrailSolverMode;
+    trail_handoff_time?: number;
+    trail_curl_strength?: number;
+    trail_curl_scale?: number;
+    trail_noise_time_scale?: number;
+    trail_spirit_attraction?: number;
+    trail_volume_base_flow?: number;
+    surface_duration?: number;
     emission_rate?: number;
+    simulator_amount?: HeroSpiritAmount;
     spawn_delay?: HeroSpiritInterval;
     lifetime?: HeroSpiritInterval;
     relative_wind?: number;
@@ -271,6 +308,24 @@ export function createHeroSpiritConfig(): HeroSpiritConfig {
             movement_mix: 0.35,
             world_lock: 1,
             release_inherit: 0,
+        },
+        trail_solver: {
+            mode: "spirit",
+            handoff_time: 0.18,
+            curl_scale: 0.018,
+            curl_strength: 0.55,
+            noise_time_scale: 0.25,
+            persistence_start: 0.1,
+            persistence_end: 0.2,
+            response: 8,
+            spirit: {
+                attraction: 0.35,
+                attraction_inner: 0.08,
+                attraction_outer: 1.8,
+            },
+            volume_flow: {
+                base_flow: 0.6,
+            },
         },
         emitter: {
             mode: "surface",
@@ -387,6 +442,9 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
     const hasActivationBlock = source.activation != null && typeof source.activation === "object";
     const activation = asRecord(source.activation);
     const motionSync = asRecord(source.motion_sync);
+    const trailSolver = asRecord(source.trail_solver);
+    const trailSpirit = asRecord(trailSolver.spirit);
+    const trailVolumeFlow = asRecord(trailSolver.volume_flow);
     const emitter = asRecord(source.emitter);
     const generator = asRecord(source.generator);
     const surfaceFlow = asRecord(source.surface_flow);
@@ -450,6 +508,26 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
         || motionSync.mode === "world_locked"
         ? motionSync.mode
         : defaults.motion_sync.mode;
+    const trailSolverMode: HeroSpiritTrailSolverMode = trailSolver.mode === "legacy"
+        || trailSolver.mode === "spirit"
+        || trailSolver.mode === "volume_flow"
+        ? trailSolver.mode
+        : defaults.trail_solver.mode;
+    const trailAttractionInner = clampNumber(
+        trailSpirit.attraction_inner,
+        defaults.trail_solver.spirit.attraction_inner,
+        0,
+        20,
+    );
+    const trailAttractionOuter = Math.min(20, Math.max(
+        trailAttractionInner + 0.001,
+        clampNumber(
+            trailSpirit.attraction_outer,
+            defaults.trail_solver.spirit.attraction_outer,
+            0,
+            20,
+        ),
+    ));
     const mode: HeroSpiritMode = source.mode === "legacy" || source.mode === "surface_dissolve"
         ? source.mode
         : surfaceFlow.enabled === true ? "surface_dissolve" : "legacy";
@@ -489,6 +567,72 @@ export function normalizeHeroSpiritConfig(input: unknown): HeroSpiritConfig {
                 0,
                 1,
             ),
+        },
+        trail_solver: {
+            mode: trailSolverMode,
+            handoff_time: clampNumber(
+                trailSolver.handoff_time,
+                defaults.trail_solver.handoff_time,
+                0,
+                2,
+            ),
+            curl_scale: clampNumber(
+                trailSolver.curl_scale,
+                defaults.trail_solver.curl_scale,
+                0.001,
+                0.2,
+            ),
+            curl_strength: clampNumber(
+                trailSolver.curl_strength,
+                defaults.trail_solver.curl_strength,
+                0,
+                5,
+            ),
+            noise_time_scale: clampNumber(
+                trailSolver.noise_time_scale,
+                defaults.trail_solver.noise_time_scale,
+                0,
+                3,
+            ),
+            persistence_start: clampNumber(
+                trailSolver.persistence_start,
+                defaults.trail_solver.persistence_start,
+                0,
+                1,
+            ),
+            persistence_end: clampNumber(
+                trailSolver.persistence_end,
+                defaults.trail_solver.persistence_end,
+                0,
+                1,
+            ),
+            response: clampNumber(
+                trailSolver.response,
+                defaults.trail_solver.response,
+                0,
+                30,
+            ),
+            spirit: {
+                attraction: clampNumber(
+                    trailSpirit.attraction,
+                    defaults.trail_solver.spirit.attraction,
+                    -2,
+                    2,
+                ),
+                attraction_inner: trailAttractionInner,
+                attraction_outer: trailAttractionOuter,
+            },
+            volume_flow: {
+                // До schema 9 знак умножал каждый живой texel на текущую
+                // Trail-направляющую. Новый solver применяет только величину
+                // одноразового backward-импульса в момент Peel.
+                base_flow: Math.abs(clampNumber(
+                    trailVolumeFlow.base_flow,
+                    defaults.trail_solver.volume_flow.base_flow,
+                    -5,
+                    5,
+                )),
+            },
         },
         emitter: {
             mode: emitterMode,

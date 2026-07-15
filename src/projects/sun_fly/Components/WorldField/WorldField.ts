@@ -73,6 +73,12 @@ export class WorldField {
     speed = new Vector2();
     dPosMapTime = new Vector2();
     private readonly _worldPhase = new Vector2();
+    /**
+     * Unwrapped virtual-world displacement used only by stable layout grids.
+     * Sampling `fieldOffset` also changes when terrain flow parameters preserve
+     * their phase, so it must never be used as the chunk-coordinate source.
+     */
+    private readonly _layoutScrollOffset = new Vector2();
     heightTexture: Texture | null = null;
     heightTextureSize = 0;
     heightTexturePx = 0;
@@ -85,6 +91,7 @@ export class WorldField {
     private readonly _surfaceTextureOffset = new Vector2();
     private readonly _tmpFieldShiftWorld = new Vector3();
     private readonly _tmpHeightTextureCenterField = new Vector2();
+    private readonly _tmpSampleFieldPosition = new Vector2();
 
     time = 0;
     amplitude = 0;
@@ -142,6 +149,18 @@ export class WorldField {
         this.updatePhase();
         this._rebuildChunksIfNeeded();
         return this;
+    }
+
+    /**
+     * Advances only the procedural sampling phase. Physics substeps use this
+     * between two already-synchronised frame times; it intentionally performs
+     * no chunk rebuild, texture upload or material work.
+     */
+    setSamplingTime(time: number) {
+        if (!Number.isFinite(time)) return this.time;
+        this.time = time;
+        this.updatePhase();
+        return this.time;
     }
 
     updatePhase(out: Vector2 = this.dPosMapTime) {
@@ -551,6 +570,32 @@ export class WorldField {
         );
     }
 
+    /**
+     * Stable chunk-layout coordinates. Unlike sampling field-space this omits
+     * autonomous `time * speed`, but preserves the unwrapped WORLD_SCROLL
+     * displacement so debug cells stay attached to the world rather than to
+     * the moving procedural pattern.
+     */
+    worldToLayoutFieldXZ(worldX: number, worldZ: number, out: Vector2 = new Vector2()) {
+        return out.set(
+            worldX - this.origin.x - this._layoutScrollOffset.x,
+            worldZ - this.origin.z - this._layoutScrollOffset.y,
+        );
+    }
+
+    layoutFieldToWorldPosition(
+        fieldX: number,
+        fieldZ: number,
+        y = this.origin.y,
+        out: Vector3 = new Vector3(),
+    ) {
+        return out.set(
+            this.origin.x + fieldX + this._layoutScrollOffset.x,
+            y,
+            this.origin.z + fieldZ + this._layoutScrollOffset.y,
+        );
+    }
+
     sampleHeightWorld(posWorld: Vector3) {
         const surfaceHeight = this._sampleHeightFromSurfaceGrid(posWorld);
         if (surfaceHeight != null) return surfaceHeight;
@@ -654,6 +699,11 @@ export class WorldField {
     }
 
     applyScroll(move: Vector3) {
+        // WORLD_SCROLL advances the virtual world even though the procedural
+        // sampling phase is wrapped. Keep the layout displacement exact and
+        // unwrapped so large steps and frequency changes cannot move cell IDs.
+        this._layoutScrollOffset.x -= move.x;
+        this._layoutScrollOffset.y -= move.z;
         this.fieldOffset.x -= move.x;
         this.fieldOffset.y -= move.z;
         this.wrapFieldOffset();
@@ -848,7 +898,7 @@ export class WorldField {
     }
 
     private _getFieldPosition(worldX: number, worldZ: number) {
-        return this.worldToFieldXZ(worldX, worldZ);
+        return this.worldToFieldXZ(worldX, worldZ, this._tmpSampleFieldPosition);
     }
 
     private _getPhaseWorld(out: Vector2 = new Vector2()) {

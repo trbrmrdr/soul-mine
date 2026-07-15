@@ -1,8 +1,10 @@
 import "./DevReloadGate.scss";
 import {
+    addTweakpanePaneHeaderAction,
     addConfigDescriptionList,
     addConfigFieldHelpOverlay,
 } from "../tweakpane/TweakpaneTools";
+import type { TweakpanePaneHeaderActionHandle } from "../tweakpane/TweakpaneTools";
 import {
     BASE_DEV_RELOAD_FIELDS,
     BASE_DEV_RELOAD_INFO,
@@ -45,8 +47,9 @@ export default class DevReloadGate {
     private _pending = false;
     private _activeBuildId: number | null = null;
     private _disposed = false;
+    private _headerAction: TweakpanePaneHeaderActionHandle | null = null;
 
-    attach(parent: any) {
+    attach(parent: any, pane?: any) {
         if (!DevReloadGate.isEnabled() || !parent?.addFolder) return false;
 
         this._locked = this._readLocked();
@@ -59,7 +62,7 @@ export default class DevReloadGate {
         this._modeButton = this._folder.addButton({ title: "AUTO RELOAD" });
         this._modeButton.element.classList.add("soulmine-dev-reload-mode");
         this._modeButton.element.title = "AUTO перезагружает вкладку после успешной сборки; LOCKED оставляет новую сборку неприменённой до ручного действия.";
-        this._modeButton.on("click", () => this._setLocked(!this._locked));
+        this._modeButton.on("click", () => this.toggleLocked());
 
         this._buildBinding = this._folder.addInput(this._model, "build", {
             label: "build",
@@ -83,6 +86,22 @@ export default class DevReloadGate {
             ],
         });
 
+        if (pane) {
+            this._headerAction = addTweakpanePaneHeaderAction({
+                pane,
+                id: "dev-reload-mode",
+                label: () => this._locked ? "LOCK" : "AUTO",
+                tooltip: () => this._locked
+                    ? "Dev Reload LOCKED: успешная сборка ожидает ручного применения"
+                    : "Dev Reload AUTO: вкладка перезагрузится после успешной сборки",
+                tone: () => this._locked ? "danger" : "active",
+                pressed: () => this._locked,
+                pending: () => this._pending,
+                order: 10,
+                onClick: () => this.toggleLocked(),
+            });
+        }
+
         this._render();
         this._connect();
         return true;
@@ -90,12 +109,22 @@ export default class DevReloadGate {
 
     dispose() {
         this._disposed = true;
+        this._headerAction?.dispose();
+        this._headerAction = null;
         this._events?.close();
         this._events = null;
         this._folder = null;
         this._modeButton = null;
         this._reloadButton = null;
         this._buildBinding = null;
+    }
+
+    get locked() {
+        return this._locked;
+    }
+
+    toggleLocked() {
+        this._setLocked(!this._locked);
     }
 
     private _connect() {
@@ -204,6 +233,7 @@ export default class DevReloadGate {
     }
 
     private _render(buildState?: string) {
+        this._headerAction?.refresh();
         if (!this._folder) return;
 
         const mode = this._locked ? "LOCKED" : "AUTO";

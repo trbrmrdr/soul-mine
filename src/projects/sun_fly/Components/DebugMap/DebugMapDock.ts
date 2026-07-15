@@ -6,7 +6,7 @@ import { windowModeToSize } from "../../config";
 import options from "../../options";
 import type { CloudField } from "../CloudField/CloudField";
 import type Grass from "../Grass/Grass";
-import { GRASS_CAMERA_TILES_DEBUG_COLORS } from "../Grass/GrassGuiMeta";
+import { GRASS_CAMERA_TILES_DEBUG_COLORS, GRASS_PULSE_SPREAD_DEBUG_COLORS } from "../Grass/GrassGuiMeta";
 import type { MorphMesh } from "../MorphMesh/MorphMesh";
 import type { WorldField } from "../WorldField/WorldField";
 import type { WorldVisualLab } from "../WorldVisualLab/WorldVisualLab";
@@ -564,6 +564,20 @@ export class DebugMapDock {
                         : "Grass Camera Tiles / N-M-F renderer не активен",
         }) || changed;
 
+        const grassPulseEnabled = grass?.isPulseSpreadDebugMapEnabled() === true;
+        const grassPulseAvailable = grass?.isPulseSpreadMapAvailable() === true;
+        changed = this._setMapState("grass-pulse", {
+            enabled: grassPulseEnabled,
+            available: grassPulseAvailable,
+            reason: !grass
+                ? "Grass не создан"
+                : !grassPulseEnabled
+                    ? "Grass / Pressure Pulse / Island Influence Map D выключен"
+                    : grassPulseAvailable
+                        ? ""
+                        : "Pressure Pulse или Island Influence выключен либо поле ещё не готово",
+        }) || changed;
+
         const treeConfig = worldVisualLab?.config.trees;
         const treeDensityEnabled = treeConfig?.density_debug === true;
         const treeDensityAvailable = worldVisualLab !== null
@@ -857,11 +871,17 @@ export class DebugMapDock {
             camera.getWorldPosition(this._cameraWorld);
             worldField.worldToFieldPosition(this._cameraWorld, this._cameraField);
         }
-        const centerX = cloudAligned ? this._cameraField.x : textureCenterX;
-        const centerZ = cloudAligned ? this._cameraField.y : textureCenterZ;
-        const worldSize = cloudAligned
-            ? Math.max(1, cloudField?.getStateMapWorldSize() ?? 0)
-            : textureWorldSize;
+        const grassPulseSnapshot = definition.id === "grass-pulse"
+            ? grass?.getPulseSpreadDebugSnapshot() ?? null
+            : null;
+        const centerX = grassPulseSnapshot?.centerFieldX
+            ?? (cloudAligned ? this._cameraField.x : textureCenterX);
+        const centerZ = grassPulseSnapshot?.centerFieldZ
+            ?? (cloudAligned ? this._cameraField.y : textureCenterZ);
+        const worldSize = grassPulseSnapshot?.worldSize
+            ?? (cloudAligned
+                ? Math.max(1, cloudField?.getStateMapWorldSize() ?? 0)
+                : textureWorldSize);
         const treeConfig = worldVisualLab?.config.trees;
         const grassLodSnapshot = definition.id === "grass-lod"
             ? grass?.getLodTransitionMapSnapshot() ?? null
@@ -885,6 +905,7 @@ export class DebugMapDock {
             || definition.id === "ground"
             || definition.id === "grass"
             || definition.id === "grass-lod"
+            || definition.id === "grass-pulse"
             || definition.id === "tree-density";
         if (pixelMap) {
             const pixels = record.pixels ??= ctx.createImageData(size, size);
@@ -974,6 +995,24 @@ export class DebugMapDock {
                             b = color[2] * brightness;
                             a = 44 + streamK * 211;
                         }
+                    } else if (definition.id === "grass-pulse" && grass) {
+                        const packed = grass.samplePulseSpreadDebugAtField(fieldX, fieldZ);
+                        const passable = (packed & 1) !== 0;
+                        const seed = (packed & 2) !== 0;
+                        const frontier = (packed & 4) !== 0;
+                        const active = ((packed >>> 8) & 255) / 255;
+                        const color = !passable
+                            ? GRASS_PULSE_SPREAD_DEBUG_COLORS.gap
+                            : seed
+                                ? GRASS_PULSE_SPREAD_DEBUG_COLORS.seed
+                                : frontier
+                                    ? GRASS_PULSE_SPREAD_DEBUG_COLORS.frontier
+                                    : GRASS_PULSE_SPREAD_DEBUG_COLORS.passable;
+                        const activeColor = GRASS_PULSE_SPREAD_DEBUG_COLORS.active;
+                        r = color[0] + (activeColor[0] - color[0]) * active;
+                        g = color[1] + (activeColor[1] - color[1]) * active;
+                        b = color[2] + (activeColor[2] - color[2]) * active;
+                        a = 255;
                     } else if (definition.id === "tree-density" && worldVisualLab) {
                         const density = worldVisualLab.sampleTreeDensityAtField(fieldX, fieldZ);
                         const empty = WORLD_VISUAL_LAB_TREE_DENSITY_DEBUG_COLORS.empty.rgb;
@@ -1010,6 +1049,25 @@ export class DebugMapDock {
             this._getActiveWorldOverlayProviders(definition.channel).forEach(provider => {
                 provider.draw(this._worldOverlayContext);
             });
+        }
+
+        if (definition.id === "grass-pulse" && grassPulseSnapshot?.hasSeed) {
+            const source = toMap(grassPulseSnapshot.seedFieldX, grassPulseSnapshot.seedFieldZ);
+            const radiusPx = grassPulseSnapshot.radius / Math.max(0.0001, worldSize) * size;
+            const color = GRASS_PULSE_SPREAD_DEBUG_COLORS.active;
+            ctx.save();
+            ctx.strokeStyle = `rgba(${color[0]},${color[1]},${color[2]},.92)`;
+            ctx.fillStyle = `rgb(${GRASS_PULSE_SPREAD_DEBUG_COLORS.seed.join(",")})`;
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([5, 3]);
+            ctx.beginPath();
+            ctx.arc(source.x, source.y, radiusPx, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.arc(source.x, source.y, 3, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
         }
 
         if (definition.id === "world") {
@@ -1168,15 +1226,16 @@ export class DebugMapDock {
         ctx.fillText("E", size - 9, size * 0.5);
 
         const sunRuntime = cloudField?.getSunRuntime(this._sunDirection);
-        const sunDirection = morphMesh.config.environment.sun.source === "cloud_timeline" && sunRuntime
-            ? sunRuntime.direction
-            : this._sunDirection.set(
-                Math.cos(morphMesh.config.environment.sun.elevation * Math.PI / 180)
-                    * Math.cos(morphMesh.config.environment.sun.azimuth * Math.PI / 180),
-                Math.sin(morphMesh.config.environment.sun.elevation * Math.PI / 180),
-                Math.cos(morphMesh.config.environment.sun.elevation * Math.PI / 180)
-                    * Math.sin(morphMesh.config.environment.sun.azimuth * Math.PI / 180),
-            );
+        // CloudField — единственный runtime-owner направления солнца. Старый
+        // Morph azimuth/elevation остаётся только standalone fallback, когда
+        // CloudField отсутствует целиком.
+        const sunDirection = sunRuntime?.direction ?? this._sunDirection.set(
+            Math.cos(morphMesh.config.environment.sun.elevation * Math.PI / 180)
+                * Math.cos(morphMesh.config.environment.sun.azimuth * Math.PI / 180),
+            Math.sin(morphMesh.config.environment.sun.elevation * Math.PI / 180),
+            Math.cos(morphMesh.config.environment.sun.elevation * Math.PI / 180)
+                * Math.sin(morphMesh.config.environment.sun.azimuth * Math.PI / 180),
+        );
         const horizontal = Math.hypot(sunDirection.x, sunDirection.z) || 1;
         const startX = size - 26;
         const startY = 17;

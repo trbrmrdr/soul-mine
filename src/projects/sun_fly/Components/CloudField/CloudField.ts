@@ -34,10 +34,21 @@ import {
     CLOUD_FIELD_SCREEN_FAR_CHUNKS_MAX,
     CLOUD_FIELD_SCREEN_WINDOW_MAX,
     CLOUD_FIELD_SCREEN_QUALITY_STEPS,
+    applyCloudFieldVolumeProfile,
+    captureCloudFieldVolumeProfile,
     CloudFieldConfig,
+    createCloudFieldAppearanceConfig,
     createCloudFieldConfig,
+    createCloudFieldIslandCloudsConfig,
+    createCloudFieldSkyPathDebugConfig,
+    createCloudFieldVolumeAppearanceConfig,
+    normalizeCloudFieldAppearanceConfigInPlace,
     normalizeCloudFieldConfig,
+    normalizeCloudFieldVolumeAppearanceConfigInPlace,
     resolveCloudFieldVerticalBounds,
+    type CloudFieldAppearanceConfig,
+    type CloudFieldVolumeAppearanceConfig,
+    type CloudFieldVolumeProfileId,
     type CloudFieldVerticalBounds,
 } from "./CloudFieldConfig";
 import { createCloudFieldStateConfig } from "./CloudFieldStateConfig";
@@ -50,10 +61,14 @@ import {
 import {
     CLOUD_FIELD_BOUNDS_DEBUG_COLORS,
     CLOUD_FIELD_BOUNDS_DEBUG_LEGEND,
+    CLOUD_FIELD_APPEARANCE_ROOT_INFO,
     CLOUD_FIELD_APPEARANCE_INFO,
+    CLOUD_FIELD_ISLAND_CLOUDS_INFO,
+    CLOUD_FIELD_ISLAND_MONITORS,
     CLOUD_FIELD_GUI,
     CLOUD_FIELD_LIGHT_INFO,
     CLOUD_FIELD_PRESET_INFO,
+    CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS,
     CLOUD_FIELD_RENDER_BUDGET_INFO,
     CLOUD_FIELD_ROOT_INFO,
     CLOUD_FIELD_SCREEN_MONITORS,
@@ -63,12 +78,25 @@ import {
     CLOUD_FIELD_SKY_SUN_INFO,
     CLOUD_FIELD_SKY_TRANSITION_INFO,
     CLOUD_FIELD_SKY_PATH_INFO,
+    CLOUD_FIELD_SKY_PATH_DEBUG_INFO,
     CLOUD_FIELD_SKY_TIME_INFO,
+    CLOUD_FIELD_SKY_TIME_MONITORS,
+    CLOUD_FIELD_SUN_COLORS_INFO,
     CLOUD_FIELD_AURORA_INFO,
     CLOUD_FIELD_STATE_INFO,
     CLOUD_FIELD_STATE_MONITORS,
     CLOUD_FIELD_STATE_PRESET_INFO,
+    CLOUD_FIELD_VOLUME_APPEARANCE_CONTROLS,
+    CLOUD_FIELD_VOLUME_APPEARANCE_INFO,
+    CLOUD_FIELD_VOLUME_DAY_PALETTE_INFO,
+    CLOUD_FIELD_VOLUME_NIGHT_PALETTE_INFO,
+    CLOUD_FIELD_VOLUME_PROFILE_OPTIONS,
+    CLOUD_FIELD_VOLUME_UNDERSIDE_INFO,
 } from "./CloudFieldGuiMeta";
+import {
+    CLOUD_FIELD_SOLAR_PATH_DEBUG_LEGEND,
+    CloudFieldSolarPathDebug,
+} from "./CloudFieldSolarPathDebug";
 import { CloudFieldMap, CloudFieldMapState, sampleCloudField2D } from "./CloudFieldMap";
 import {
     registerSunFlyQuickControlTarget,
@@ -116,6 +144,7 @@ const CLOUD_SCREEN_APPEARANCE_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "screen_wind",
     "screen_wind_dir",
     "screen_exposure",
+    "screen_fog",
 ];
 const CLOUD_RENDER_BUDGET_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "screen_quality",
@@ -133,15 +162,22 @@ const CLOUD_SCREEN_LIGHT_RESET_KEYS: (keyof CloudFieldConfig)[] = [
     "screen_mood",
     "screen_light",
     "screen_shadow",
-    "screen_fog",
     "screen_depth_bias",
     "screen_dither_strength",
     "screen_sun_glow",
     "screen_sun_flare",
-    "color_low",
-    "color_mid",
-    "color_high",
 ];
+
+export type CloudFieldVolumeAppearanceQuickPatch = Partial<
+    Omit<CloudFieldVolumeAppearanceConfig, "profiles" | "stable">
+>;
+
+export type CloudFieldAppearanceQuickPatch = Partial<
+    Omit<CloudFieldAppearanceConfig, "day" | "night">
+> & {
+    day?: Partial<CloudFieldAppearanceConfig["day"]>;
+    night?: Partial<CloudFieldAppearanceConfig["night"]>;
+};
 
 function pickCloudFieldDefaults(keys: (keyof CloudFieldConfig)[]) {
     const defaults = createCloudFieldConfig();
@@ -296,10 +332,16 @@ type CloudScreenRuntimeState = {
     stateUpdates?: number;
     stateUpdateMs?: number;
     stateMemoryKiB?: number;
+    islandRequested?: boolean;
+    islandMaskAvailable?: boolean;
+    islandDepthCapSafe?: boolean;
+    islandAvailable?: boolean;
+    islandActive?: boolean;
 };
 
 export class CloudField extends Group {
     private readonly _disposeQuickControlTargets: Array<() => void> = [];
+    private readonly _configListeners = new Set<() => void>();
     static guiFolder: FolderApi | null = null;
 
     readonly worldField: WorldField;
@@ -352,6 +394,10 @@ export class CloudField extends Group {
     private _skyTimeGuiFolder: FolderApi | null = null;
     private _skyGuiFolder: FolderApi | null = null;
     private _nightSkyGuiFolder: FolderApi | null = null;
+    private _volumeWorldAltitudeInput: any = null;
+    private _volumeWorldHeightInput: any = null;
+    private _volumeIslandGapInput: any = null;
+    private _volumeIslandDepthInput: any = null;
     private readonly _worldGuiItems: any[] = [];
     private readonly _legacyStarGuiItems: any[] = [];
     private _externalStarsActive = false;
@@ -367,13 +413,14 @@ export class CloudField extends Group {
         halfHeight: 0,
     };
     private readonly _skyTimeState = new CloudFieldSkyTimeState();
-    private _morphSunBackup: {
-        elevation: number;
-        azimuth: number;
-        skyTimeEnabled: boolean;
-        skyTimePlay: boolean;
-    } | null = null;
     private _morphWindBackup: { speed: number; direction: number } | null = null;
+    private readonly _sunRuntimeColor = new Color();
+    private readonly _sunTwilightColor = new Color();
+    private _solarPathDebug: CloudFieldSolarPathDebug | null = null;
+    private readonly _solarPathDebugCenter = new Vector3();
+    private readonly _solarPathDebugDirection = new Vector3();
+    private _volumeExperimentRuntimeEnabled = false;
+    private _volumeAppliedProfile: CloudFieldVolumeProfileId = "both";
 
     private readonly _runtime = {
         visible_n: 0,
@@ -404,6 +451,11 @@ export class CloudField extends Group {
         state_updates: 0,
         state_update_ms: 0,
         state_memory_kib: 0,
+        island_requested: false,
+        island_mask_ready: false,
+        island_depth_safe: false,
+        island_available: false,
+        island_active: false,
     };
 
     constructor(worldField: WorldField) {
@@ -411,6 +463,8 @@ export class CloudField extends Group {
         this.name = "CloudField";
         this.worldField = worldField;
         this.config = normalizeCloudFieldConfig(options.Read(CONFIG_KEY, createCloudFieldConfig(), true));
+        this._volumeExperimentRuntimeEnabled = this.config.volume_appearance.experimental_enabled;
+        this._volumeAppliedProfile = this.config.volume_appearance.profile;
         // Миграция удаляет старые volume/wake параметры сразу, а не ждёт
         // следующего ручного изменения GUI.
         options.Set(CONFIG_KEY, this.config);
@@ -418,40 +472,11 @@ export class CloudField extends Group {
         this._skyTimeState.update(0, this.config.sky_time, this.config.screen_sun_elevation, this.config.screen_sun_azimuth);
     }
 
-    /**
-     * Runtime-only bridge from MorphMesh. Cloud presets stay untouched on disk:
-     * disabling either sync flag restores the exact values that were active
-     * before MorphMesh took ownership.
-     */
+    /** MorphMesh сохраняет только legacy wind bridge; солнечный путь принадлежит CloudField. */
     applyMorphEnvironment(
         environment: MorphMeshEnvironmentConfig | null | undefined,
         allowLegacyWindSync = true,
     ) {
-        const syncSun = environment?.enabled === true
-            && environment.sun.enabled
-            && environment.sun.source === "morph_manual"
-            && environment.sun.sync_clouds;
-        if (syncSun) {
-            if (!this._morphSunBackup) {
-                this._morphSunBackup = {
-                    elevation: this.config.screen_sun_elevation,
-                    azimuth: this.config.screen_sun_azimuth,
-                    skyTimeEnabled: this.config.sky_time.enabled,
-                    skyTimePlay: this.config.sky_time.play,
-                };
-            }
-            this.config.sky_time.enabled = false;
-            this.config.sky_time.play = false;
-            this.config.screen_sun_elevation = environment.sun.elevation;
-            this.config.screen_sun_azimuth = environment.sun.azimuth;
-        } else if (this._morphSunBackup) {
-            this.config.screen_sun_elevation = this._morphSunBackup.elevation;
-            this.config.screen_sun_azimuth = this._morphSunBackup.azimuth;
-            this.config.sky_time.enabled = this._morphSunBackup.skyTimeEnabled;
-            this.config.sky_time.play = this._morphSunBackup.skyTimePlay;
-            this._morphSunBackup = null;
-        }
-
         const syncWind = allowLegacyWindSync
             && environment?.enabled === true
             && environment.wind.enabled
@@ -491,9 +516,29 @@ export class CloudField extends Group {
     getSunRuntime(out: Vector3 = new Vector3()) {
         const runtime = this._skyTimeState.runtime;
         out.set(runtime.sun_x, runtime.sun_y, runtime.sun_z).normalize();
+        const manualTransition = this.config.sky.experimental_enabled
+            && this.config.sky.transition_mode === "manual";
+        const manualNight = MathUtils.clamp(this.config.sky.day_night_mix, 0, 1);
+        const dayFactor = manualTransition
+            ? 1 - manualNight
+            : MathUtils.clamp(runtime.day_factor, 0, 1);
+        const twilightFactor = manualTransition
+            ? 1 - Math.abs(manualNight * 2 - 1)
+            : MathUtils.clamp(runtime.twilight_factor, 0, 1);
+        this._sunRuntimeColor
+            .set(this.config.appearance.sun_day_color)
+            .lerp(
+                this._sunTwilightColor.set(this.config.appearance.sun_twilight_color),
+                twilightFactor,
+            );
         return {
             direction: out,
-            dayFactor: runtime.day_factor,
+            color: this._sunRuntimeColor,
+            intensity: this.config.sky.sun_enabled
+                ? this.config.sky.sun_intensity * dayFactor
+                : 0,
+            hour: runtime.hour,
+            dayFactor,
             elevation: runtime.sun_elevation,
             azimuth: runtime.sun_azimuth,
         };
@@ -564,12 +609,101 @@ export class CloudField extends Group {
         this._applyConfig(true, true);
     }
 
+    subscribeConfig(listener: () => void) {
+        this._configListeners.add(listener);
+        return () => this._configListeners.delete(listener);
+    }
+
     applyQuickAppearancePatch(
-        patch: Partial<Pick<CloudFieldConfig, "screen_open_sky" | "coverage" | "height" | "altitude">>,
+        patch: Partial<Pick<CloudFieldConfig, "screen_open_sky" | "coverage" | "height" | "altitude" | "screen_fog">>,
         commit = true,
     ) {
         Object.assign(this.config, patch);
+        this._syncCurrentVolumeProfileFromRoot();
         this._applyConfig(commit, commit);
+    }
+
+    applyQuickVolumeAppearancePatch(
+        patch: CloudFieldVolumeAppearanceQuickPatch,
+        commit = true,
+    ) {
+        const { experimental_enabled, profile, render_sides, ...rootPatch } = patch;
+        if (typeof experimental_enabled === "boolean") {
+            this._setVolumeExperimentEnabled(experimental_enabled);
+        }
+        const requestedProfile = profile
+            ?? (render_sides === "above" || render_sides === "below" || render_sides === "both"
+                ? render_sides
+                : undefined);
+        if (requestedProfile) this._setVolumeProfile(requestedProfile);
+        Object.assign(this.config.volume_appearance, rootPatch);
+        this._syncCurrentVolumeProfileFromRoot();
+        this._applyConfig(commit, commit);
+    }
+
+    applyQuickCloudAppearancePatch(
+        patch: CloudFieldAppearanceQuickPatch,
+        commit = true,
+    ) {
+        const { day, night, ...rootPatch } = patch;
+        Object.assign(this.config.appearance, rootPatch);
+        if (day) Object.assign(this.config.appearance.day, day);
+        if (night) Object.assign(this.config.appearance.night, night);
+        this._applyConfig(commit, commit);
+    }
+
+    private _syncCurrentVolumeProfileFromRoot() {
+        const volume = this.config.volume_appearance;
+        captureCloudFieldVolumeProfile(
+            volume.experimental_enabled ? volume.profiles[volume.profile] : volume.stable,
+            this.config,
+        );
+    }
+
+    private _setVolumeExperimentEnabled(enabled: boolean) {
+        const volume = this.config.volume_appearance;
+        if (this._volumeExperimentRuntimeEnabled === enabled) {
+            volume.experimental_enabled = enabled;
+            return;
+        }
+        if (enabled) {
+            captureCloudFieldVolumeProfile(volume.stable, this.config);
+            volume.experimental_enabled = true;
+            applyCloudFieldVolumeProfile(this.config, volume.profiles[volume.profile]);
+            if (volume.profile === "island") {
+                this.config.island_clouds.experimental_enabled = true;
+                this.config.island_clouds.mode = "island_only";
+            }
+        } else {
+            captureCloudFieldVolumeProfile(volume.profiles[volume.profile], this.config);
+            volume.experimental_enabled = false;
+            applyCloudFieldVolumeProfile(this.config, volume.stable);
+        }
+        this._volumeExperimentRuntimeEnabled = enabled;
+    }
+
+    private _setVolumeProfile(profile: CloudFieldVolumeProfileId) {
+        const volume = this.config.volume_appearance;
+        const previous = this._volumeAppliedProfile;
+        if (profile === previous) {
+            volume.profile = profile;
+            return;
+        }
+        if (volume.experimental_enabled) {
+            captureCloudFieldVolumeProfile(volume.profiles[previous], this.config);
+        }
+        volume.profile = profile;
+        volume.render_sides = profile === "above" || profile === "below" ? profile : "both";
+        if (profile === "island") {
+            this.config.island_clouds.experimental_enabled = true;
+            this.config.island_clouds.mode = "island_only";
+        } else if (previous === "island" && this.config.island_clouds.mode === "island_only") {
+            this.config.island_clouds.mode = "upper_only";
+        }
+        if (volume.experimental_enabled) {
+            applyCloudFieldVolumeProfile(this.config, volume.profiles[profile]);
+        }
+        this._volumeAppliedProfile = profile;
     }
 
     setQuickSkyTimeMode(mode: "day" | "cycle" | "night") {
@@ -600,13 +734,26 @@ export class CloudField extends Group {
 
     private _applyConfig(commit: boolean, refreshGui: boolean) {
         this._normalizeConfigInPlace();
-        if (commit) options.Set(CONFIG_KEY, this.config);
+        this._syncVolumeProfileBindingLabels();
+        if (commit) {
+            options.Set(CONFIG_KEY, this.config);
+            this._configListeners.forEach((listener) => listener());
+        }
         this._meshStateKey = "";
         this._clusterStateKey = "";
         if (!this.config.enabled) {
             this.releaseHeavyResources();
         }
         if (refreshGui) (options.gui as any)?.refresh?.();
+    }
+
+    private _syncVolumeProfileBindingLabels() {
+        const islandProfile = this.config.volume_appearance.experimental_enabled
+            && this.config.volume_appearance.profile === "island";
+        if (this._volumeWorldAltitudeInput) this._volumeWorldAltitudeInput.hidden = islandProfile;
+        if (this._volumeWorldHeightInput) this._volumeWorldHeightInput.hidden = islandProfile;
+        if (this._volumeIslandGapInput) this._volumeIslandGapInput.hidden = !islandProfile;
+        if (this._volumeIslandDepthInput) this._volumeIslandDepthInput.hidden = !islandProfile;
     }
 
     private _trackWorldGuiItem(api: any) {
@@ -686,11 +833,13 @@ export class CloudField extends Group {
         const addWorldInput = (api: any) => {
             return this._trackWorldGuiItem(api);
         };
+        let syncVolumeAppearanceGui = () => {};
         const syncModeGui = () => {
             const isReference = this.config.screen_mode === "source_reference";
             worldGuiItems.forEach((api) => {
                 (api as any).disabled = isReference;
             });
+            syncVolumeAppearanceGui();
             syncStateGui();
             syncSkyGui();
         };
@@ -743,6 +892,7 @@ export class CloudField extends Group {
 
         const refreshScreenGui = () => {
             syncQualitySteps();
+            this._syncCurrentVolumeProfileFromRoot();
             (cloudFolder as any).refresh?.();
             onChange();
             syncModeGui();
@@ -750,6 +900,8 @@ export class CloudField extends Group {
         };
         const stateGuiItems: any[] = [];
         const skyGuiItems: any[] = [];
+        const volumeAppearanceGuiItems: any[] = [];
+        const cloudAppearanceGuiItems: any[] = [];
         const skyExperimentalFolders: any[] = [];
         const skyManualMixInputs: any[] = [];
         const syncStateGui = () => {
@@ -776,6 +928,16 @@ export class CloudField extends Group {
                 api.disabled = disabled || this._externalStarsActive;
             });
         };
+        syncVolumeAppearanceGui = () => {
+            const disabled = this.config.screen_mode === "source_reference"
+                || !this.config.volume_appearance.experimental_enabled;
+            volumeAppearanceGuiItems.forEach((api) => {
+                api.disabled = disabled;
+            });
+            cloudAppearanceGuiItems.forEach((api) => {
+                api.disabled = this.config.screen_mode === "source_reference";
+            });
+        };
         const onStateChange = () => {
             onChange();
             syncStateGui();
@@ -783,6 +945,7 @@ export class CloudField extends Group {
         };
         const applyScreenPreset = (patch: Partial<CloudFieldConfig>) => {
             Object.assign(this.config, patch);
+            this._syncCurrentVolumeProfileFromRoot();
             syncQualitySteps();
             (cloudFolder as any).refresh?.();
             onChange();
@@ -848,9 +1011,6 @@ export class CloudField extends Group {
             center_chunk_window: 15,
             edge_fade_chunks: 5,
             preview_enabled: false,
-            color_low: "#526baf",
-            color_mid: "#eef5ff",
-            color_high: "#ffc77e",
         }));
         presetFolder.addButton({ title: "signed LOD test" }).on("click", () => applyScreenPreset({
             screen_mode: "source_world",
@@ -882,9 +1042,6 @@ export class CloudField extends Group {
             center_chunk_window: 15,
             edge_fade_chunks: 5,
             preview_enabled: false,
-            color_low: "#526baf",
-            color_mid: "#eef5ff",
-            color_high: "#ffc77e",
         }));
         presetFolder.addButton({ title: "world mobile" }).on("click", () => applyScreenPreset({
             screen_mode: "source_world",
@@ -925,12 +1082,54 @@ export class CloudField extends Group {
         addConfigResetButton({
             folder: appearanceFolder,
             target: this.config as unknown as Record<string, any>,
-            getDefaults: () => pickCloudFieldDefaults(CLOUD_SCREEN_APPEARANCE_RESET_KEYS),
+            getDefaults: () => {
+                const defaults = createCloudFieldConfig();
+                const patch = pickCloudFieldDefaults(CLOUD_SCREEN_APPEARANCE_RESET_KEYS);
+                if (this.config.volume_appearance.experimental_enabled) {
+                    const profile = defaults.volume_appearance.profiles[
+                        this.config.volume_appearance.profile
+                    ];
+                    patch.altitude = profile.altitude;
+                    patch.height = profile.height;
+                    patch.screen_fog = profile.haze;
+                }
+                return patch;
+            },
             tooltip: "Reset CloudField world appearance",
-            onReset: refreshScreenGui,
+            onReset: () => {
+                this._syncCurrentVolumeProfileFromRoot();
+                refreshScreenGui();
+            },
         });
-        const altitudeInput = addWorldInput(appearanceFolder.addInput(this.config, "altitude", { label: "altitude", min: -20, max: 50, step: 0.01 }).on("change", onChange));
-        const heightInput = addWorldInput(appearanceFolder.addInput(this.config, "height", { label: "height", min: 0, max: 20, step: 0.01 }).on("change", onChange));
+        const onWorldAppearanceChange = () => {
+            this._syncCurrentVolumeProfileFromRoot();
+            onChange();
+        };
+        const altitudeInput = addWorldInput(appearanceFolder.addInput(this.config, "altitude", {
+            label: "altitude",
+            ...CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS.world.altitude,
+        }).on("change", onWorldAppearanceChange));
+        const heightInput = addWorldInput(appearanceFolder.addInput(this.config, "height", {
+            label: "height",
+            ...CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS.world.height,
+        }).on("change", onWorldAppearanceChange));
+        const islandGapInput = addWorldInput(appearanceFolder.addInput(this.config, "altitude", {
+            label: "surface gap",
+            ...CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS.island.altitude,
+        }).on("change", onWorldAppearanceChange));
+        const islandDepthInput = addWorldInput(appearanceFolder.addInput(this.config, "height", {
+            label: "island depth",
+            ...CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS.island.height,
+        }).on("change", onWorldAppearanceChange));
+        const hazeInput = addWorldInput(appearanceFolder.addInput(this.config, "screen_fog", {
+            label: "haze",
+            ...CLOUD_FIELD_PROFILE_GEOMETRY_CONTROLS.haze,
+        }).on("change", onWorldAppearanceChange));
+        this._volumeWorldAltitudeInput = altitudeInput;
+        this._volumeWorldHeightInput = heightInput;
+        this._volumeIslandGapInput = islandGapInput;
+        this._volumeIslandDepthInput = islandDepthInput;
+        this._syncVolumeProfileBindingLabels();
         addWorldInput(appearanceFolder.addInput(this.config, "screen_ground_clearance", { label: "terrain clearance", min: 0, max: 50, step: 0.01 }).on("change", onChange));
         const coverageInput = addWorldInput(appearanceFolder.addInput(this.config, "coverage", { label: "coverage", min: 0, max: 1, step: 0.001 }).on("change", onChange));
         const openSkyInput = addWorldInput(appearanceFolder.addInput(this.config, "screen_open_sky", { label: "open_sky", min: 0, max: 1, step: 0.001 }).on("change", onChange));
@@ -941,13 +1140,326 @@ export class CloudField extends Group {
         const appearanceTargets = [
             [SUNFLY_QUICK_CONTROL_TARGETS.cloudOpenSky, openSkyInput],
             [SUNFLY_QUICK_CONTROL_TARGETS.cloudCoverage, coverageInput],
-            [SUNFLY_QUICK_CONTROL_TARGETS.cloudHeight, heightInput],
-            [SUNFLY_QUICK_CONTROL_TARGETS.cloudAltitude, altitudeInput],
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudHeight, appearanceFolder],
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudAltitude, appearanceFolder],
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudHaze, hazeInput],
         ] as const;
         appearanceTargets.forEach(([id, target]) => {
             this._disposeQuickControlTargets.push(registerSunFlyQuickControlTarget(id, {
                 root: options.gui as unknown as FolderApi,
                 ancestors: [...parentAncestors, folder, appearanceFolder],
+                target,
+            }));
+        });
+
+        const volumeAppearanceFolder = cloudFolder.addFolder({
+            title: CLOUD_FIELD_GUI.volumeAppearanceFolder,
+            expanded: false,
+        });
+        addConfigDescriptionList({
+            folder: volumeAppearanceFolder,
+            expanded: false,
+            items: CLOUD_FIELD_VOLUME_APPEARANCE_INFO,
+        });
+        const onVolumeAppearanceChange = (event?: { last?: boolean }) => {
+            const commit = event?.last !== false;
+            this._applyConfig(commit, commit);
+            syncVolumeAppearanceGui();
+            if (commit) (volumeAppearanceFolder as any).refresh?.();
+        };
+        const onVolumeEnabledChange = (event?: { last?: boolean }) => {
+            const requested = this.config.volume_appearance.experimental_enabled;
+            this._setVolumeExperimentEnabled(requested);
+            onVolumeAppearanceChange(event);
+            (appearanceFolder as any).refresh?.();
+        };
+        const onVolumeProfileChange = (event?: { last?: boolean }) => {
+            const requested = this.config.volume_appearance.profile;
+            this._setVolumeProfile(requested);
+            onVolumeAppearanceChange(event);
+            (appearanceFolder as any).refresh?.();
+        };
+        addConfigResetButton({
+            folder: volumeAppearanceFolder,
+            target: this.config.volume_appearance as unknown as Record<string, any>,
+            getDefaults: () => createCloudFieldVolumeAppearanceConfig(),
+            tooltip: "Reset experimental CloudField volume model",
+            onReset: () => {
+                this._volumeExperimentRuntimeEnabled = this.config.volume_appearance.experimental_enabled;
+                this._volumeAppliedProfile = this.config.volume_appearance.profile;
+                applyCloudFieldVolumeProfile(this.config, this.config.volume_appearance.stable);
+                onVolumeAppearanceChange();
+                (appearanceFolder as any).refresh?.();
+            },
+        });
+        addConfigEnableBinding({
+            folder: volumeAppearanceFolder,
+            model: this.config.volume_appearance as unknown as Record<string, any>,
+            key: "experimental_enabled",
+            onChange: () => onVolumeEnabledChange(),
+            tooltip: "Experimental CloudField volume model",
+        });
+        const volumeEnabledInput = volumeAppearanceFolder;
+        const trackVolumeAppearanceInput = (api: any) => {
+            const tracked = addWorldInput(api);
+            volumeAppearanceGuiItems.push(tracked);
+            return tracked;
+        };
+        const volumeProfileInput = addWorldInput(volumeAppearanceFolder.addInput(
+            this.config.volume_appearance,
+            "profile",
+            {
+                label: "profile",
+                options: CLOUD_FIELD_VOLUME_PROFILE_OPTIONS,
+            },
+        ).on("change", onVolumeProfileChange));
+        volumeAppearanceGuiItems.push(volumeProfileInput);
+
+        addConfigSectionBlade({
+            folder: volumeAppearanceFolder,
+            title: CLOUD_FIELD_GUI.volumeUnderside,
+            accent: CLOUD_FIELD_GUI.accent,
+            info: { items: CLOUD_FIELD_VOLUME_UNDERSIDE_INFO },
+            reset: {
+                target: this.config.volume_appearance as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const defaults = createCloudFieldVolumeAppearanceConfig();
+                    return {
+                        underside_lift: defaults.underside_lift,
+                        underside_density: defaults.underside_density,
+                    };
+                },
+                tooltip: "Reset CloudField underside appearance",
+                onReset: () => onVolumeAppearanceChange(),
+            },
+        });
+        const undersideLiftInput = trackVolumeAppearanceInput(volumeAppearanceFolder.addInput(
+            this.config.volume_appearance,
+            "underside_lift",
+            {
+                label: "underside light",
+                ...CLOUD_FIELD_VOLUME_APPEARANCE_CONTROLS.undersideLift,
+            },
+        ).on("change", onVolumeAppearanceChange));
+        const undersideDensityInput = trackVolumeAppearanceInput(volumeAppearanceFolder.addInput(
+            this.config.volume_appearance,
+            "underside_density",
+            {
+                label: "underside density",
+                ...CLOUD_FIELD_VOLUME_APPEARANCE_CONTROLS.undersideDensity,
+            },
+        ).on("change", onVolumeAppearanceChange));
+        const volumeAppearanceTargets = [
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudVolumeAppearance, volumeEnabledInput],
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudVolumeRenderSides, volumeProfileInput],
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudVolumeUndersideLift, undersideLiftInput],
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudVolumeUndersideDensity, undersideDensityInput],
+        ] as const;
+        volumeAppearanceTargets.forEach(([id, target]) => {
+            this._disposeQuickControlTargets.push(registerSunFlyQuickControlTarget(id, {
+                root: options.gui as unknown as FolderApi,
+                ancestors: [...parentAncestors, folder, volumeAppearanceFolder],
+                target,
+            }));
+        });
+
+        const islandFolder = volumeAppearanceFolder.addFolder({
+            title: "Island clouds (experimental)",
+            expanded: false,
+        });
+        volumeAppearanceGuiItems.push(islandFolder);
+        addConfigDescriptionList({
+            folder: islandFolder,
+            expanded: false,
+            items: CLOUD_FIELD_ISLAND_CLOUDS_INFO,
+            model: this._runtime,
+            monitors: CLOUD_FIELD_ISLAND_MONITORS,
+        });
+        addConfigResetButton({
+            folder: islandFolder,
+            target: this.config.island_clouds as unknown as Record<string, any>,
+            getDefaults: () => createCloudFieldIslandCloudsConfig(),
+            tooltip: "Reset island cloud volume",
+            onReset: () => onVolumeAppearanceChange(),
+        });
+        addConfigEnableBinding({
+            folder: islandFolder,
+            model: this.config.island_clouds as unknown as Record<string, any>,
+            key: "experimental_enabled",
+            onChange: () => onVolumeAppearanceChange(),
+            tooltip: "Island cloud shader safety gate",
+        });
+        islandFolder.addInput(this.config.island_clouds, "mode", {
+            label: "mode",
+            options: { "Upper only": "upper_only", "Upper + Island": "upper_island", "Island only": "island_only" },
+        }).on("change", onVolumeAppearanceChange);
+        islandFolder.addInput(this.config.island_clouds, "render_sides", {
+            label: "render sides",
+            options: { Both: "both", "From below": "below" },
+        }).on("change", onVolumeAppearanceChange);
+        islandFolder.addInput(this.config.island_clouds, "depth", { label: "depth", min: 0.1, max: 80, step: 0.05 }).on("change", onVolumeAppearanceChange);
+        islandFolder.addInput(this.config.island_clouds, "surface_gap", { label: "surface gap", min: 0, max: 20, step: 0.01 }).on("change", onVolumeAppearanceChange);
+        islandFolder.addInput(this.config.island_clouds, "density", { label: "density", min: 0, max: 2, step: 0.01 }).on("change", onVolumeAppearanceChange);
+        islandFolder.addInput(this.config.island_clouds, "edge_softness", { label: "edge softness", min: 0.001, max: 1, step: 0.001 }).on("change", onVolumeAppearanceChange);
+        islandFolder.addInput(this.config.island_clouds, "detail", { label: "detail", min: 0, max: 2, step: 0.01 }).on("change", onVolumeAppearanceChange);
+        syncVolumeAppearanceGui();
+
+        const colorAppearanceFolder = cloudFolder.addFolder({
+            title: CLOUD_FIELD_GUI.appearanceFolder,
+            expanded: false,
+        });
+        addConfigDescriptionList({
+            folder: colorAppearanceFolder,
+            expanded: false,
+            items: CLOUD_FIELD_APPEARANCE_ROOT_INFO,
+        });
+        const onColorAppearanceChange = (event?: { last?: boolean }) => {
+            const commit = event?.last !== false;
+            this._applyConfig(commit, commit);
+            syncVolumeAppearanceGui();
+            syncSkyGui();
+        };
+        const trackCloudAppearanceInput = (api: any) => {
+            const tracked = addWorldInput(api);
+            cloudAppearanceGuiItems.push(tracked);
+            return tracked;
+        };
+        addConfigSectionBlade({
+            folder: colorAppearanceFolder,
+            title: "Color response",
+            accent: CLOUD_FIELD_GUI.accent,
+            reset: {
+                target: this.config.appearance as unknown as Record<string, any>,
+                getDefaults: () => ({
+                    color_response: createCloudFieldAppearanceConfig().color_response,
+                }),
+                tooltip: "Reset cloud palette response",
+                onReset: () => onColorAppearanceChange(),
+            },
+        });
+        const colorResponseInput = trackCloudAppearanceInput(colorAppearanceFolder.addInput(this.config.appearance, "color_response", {
+            label: "color response",
+            options: { "Legacy tint": "legacy_tint", "True palette": "true_palette" },
+        }).on("change", onColorAppearanceChange));
+
+        addConfigSectionBlade({
+            folder: colorAppearanceFolder,
+            title: CLOUD_FIELD_GUI.volumeDayPalette,
+            accent: CLOUD_FIELD_GUI.accent,
+            info: { items: CLOUD_FIELD_VOLUME_DAY_PALETTE_INFO },
+            reset: {
+                target: this.config.appearance.day as unknown as Record<string, any>,
+                getDefaults: () => ({ ...createCloudFieldAppearanceConfig().day }),
+                tooltip: "Reset day cloud palette",
+                onReset: () => onColorAppearanceChange(),
+            },
+        });
+        const dayShadowInput = trackCloudAppearanceInput(colorAppearanceFolder.addInput(this.config.appearance.day, "shadow", { label: "shadow" }).on("change", onColorAppearanceChange));
+        const dayBodyInput = trackCloudAppearanceInput(colorAppearanceFolder.addInput(this.config.appearance.day, "body", { label: "body" }).on("change", onColorAppearanceChange));
+        const dayLightInput = trackCloudAppearanceInput(colorAppearanceFolder.addInput(this.config.appearance.day, "light", { label: "light" }).on("change", onColorAppearanceChange));
+
+        addConfigSectionBlade({
+            folder: colorAppearanceFolder,
+            title: CLOUD_FIELD_GUI.volumeNightPalette,
+            accent: CLOUD_FIELD_GUI.accent,
+            info: { items: CLOUD_FIELD_VOLUME_NIGHT_PALETTE_INFO },
+            reset: {
+                target: this.config.appearance.night as unknown as Record<string, any>,
+                getDefaults: () => ({ ...createCloudFieldAppearanceConfig().night }),
+                tooltip: "Reset night cloud palette",
+                onReset: () => onColorAppearanceChange(),
+            },
+        });
+        const nightShadowInput = trackCloudAppearanceInput(colorAppearanceFolder.addInput(this.config.appearance.night, "shadow", { label: "shadow" }).on("change", onColorAppearanceChange));
+        const nightBodyInput = trackCloudAppearanceInput(colorAppearanceFolder.addInput(this.config.appearance.night, "body", { label: "body" }).on("change", onColorAppearanceChange));
+        const nightLightInput = trackCloudAppearanceInput(colorAppearanceFolder.addInput(this.config.appearance.night, "light", { label: "light" }).on("change", onColorAppearanceChange));
+
+        addConfigSectionBlade({
+            folder: colorAppearanceFolder,
+            title: "Background day / sunset",
+            accent: CLOUD_FIELD_GUI.accent,
+            info: { items: CLOUD_FIELD_SKY_DAY_INFO },
+            reset: {
+                target: this.config.sky as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const defaults = createCloudFieldSkyConfig();
+                    return { day_zenith: defaults.day_zenith, day_horizon: defaults.day_horizon, sunset_color: defaults.sunset_color };
+                },
+                tooltip: "Reset day background colors",
+                onReset: () => onColorAppearanceChange(),
+            },
+        });
+        trackCloudAppearanceInput(colorAppearanceFolder.addInput(this.config.sky, "day_zenith", { label: "day zenith" }).on("change", onColorAppearanceChange));
+        trackCloudAppearanceInput(colorAppearanceFolder.addInput(this.config.sky, "day_horizon", { label: "day horizon" }).on("change", onColorAppearanceChange));
+        trackCloudAppearanceInput(colorAppearanceFolder.addInput(this.config.sky, "sunset_color", { label: "sunset" }).on("change", onColorAppearanceChange));
+
+        addConfigSectionBlade({
+            folder: colorAppearanceFolder,
+            title: "Background night",
+            accent: CLOUD_FIELD_GUI.accent,
+            info: { items: CLOUD_FIELD_SKY_NIGHT_INFO },
+            reset: {
+                target: this.config.sky as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const defaults = createCloudFieldSkyConfig();
+                    return { night_zenith: defaults.night_zenith, night_horizon: defaults.night_horizon };
+                },
+                tooltip: "Reset night background colors",
+                onReset: () => onColorAppearanceChange(),
+            },
+        });
+        trackCloudAppearanceInput(colorAppearanceFolder.addInput(this.config.sky, "night_zenith", { label: "night zenith" }).on("change", onColorAppearanceChange));
+        trackCloudAppearanceInput(colorAppearanceFolder.addInput(this.config.sky, "night_horizon", { label: "night horizon" }).on("change", onColorAppearanceChange));
+
+        addConfigSectionBlade({
+            folder: colorAppearanceFolder,
+            title: "Sun colors",
+            accent: CLOUD_FIELD_GUI.accent,
+            info: { items: CLOUD_FIELD_SUN_COLORS_INFO },
+            reset: {
+                target: this.config.appearance as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const defaults = createCloudFieldAppearanceConfig();
+                    return { sun_day_color: defaults.sun_day_color, sun_twilight_color: defaults.sun_twilight_color };
+                },
+                tooltip: "Reset sun colors",
+                onReset: () => onColorAppearanceChange(),
+            },
+        });
+        trackCloudAppearanceInput(colorAppearanceFolder.addInput(this.config.appearance, "sun_day_color", { label: "sun day" }).on("change", onColorAppearanceChange));
+        trackCloudAppearanceInput(colorAppearanceFolder.addInput(this.config.appearance, "sun_twilight_color", { label: "sun twilight" }).on("change", onColorAppearanceChange));
+
+        addConfigSectionBlade({
+            folder: colorAppearanceFolder,
+            title: "Aurora colors",
+            accent: CLOUD_FIELD_GUI.accent,
+            info: { items: CLOUD_FIELD_AURORA_INFO },
+            reset: {
+                target: this.config.sky as unknown as Record<string, any>,
+                getDefaults: () => {
+                    const defaults = createCloudFieldSkyConfig();
+                    return { aurora_color_a: defaults.aurora_color_a, aurora_color_b: defaults.aurora_color_b };
+                },
+                tooltip: "Reset aurora colors",
+                onReset: () => onColorAppearanceChange(),
+            },
+        });
+        trackCloudAppearanceInput(colorAppearanceFolder.addInput(this.config.sky, "aurora_color_a", { label: "color A" }).on("change", onColorAppearanceChange));
+        trackCloudAppearanceInput(colorAppearanceFolder.addInput(this.config.sky, "aurora_color_b", { label: "color B" }).on("change", onColorAppearanceChange));
+
+        const cloudPaletteTargets = [
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudColorResponse, colorResponseInput],
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudVolumeDayShadow, dayShadowInput],
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudVolumeDayBody, dayBodyInput],
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudVolumeDayLight, dayLightInput],
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudVolumeNightShadow, nightShadowInput],
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudVolumeNightBody, nightBodyInput],
+            [SUNFLY_QUICK_CONTROL_TARGETS.cloudVolumeNightLight, nightLightInput],
+        ] as const;
+        cloudPaletteTargets.forEach(([id, target]) => {
+            this._disposeQuickControlTargets.push(registerSunFlyQuickControlTarget(id, {
+                root: options.gui as unknown as FolderApi,
+                ancestors: [...parentAncestors, folder, colorAppearanceFolder],
                 target,
             }));
         });
@@ -968,6 +1480,34 @@ export class CloudField extends Group {
             folder: skyTimeFolder,
             expanded: false,
             items: CLOUD_FIELD_SKY_TIME_INFO,
+            model: this._skyTimeState.runtime as unknown as Record<string, any>,
+            monitors: CLOUD_FIELD_SKY_TIME_MONITORS,
+        });
+        const solarPathLegend = CLOUD_FIELD_SOLAR_PATH_DEBUG_LEGEND.map((item) => {
+            const channelKey = item.id === "cloud_solar_debug_sphere"
+                ? "show_sphere"
+                : item.id === "cloud_solar_debug_marker"
+                    ? "show_marker"
+                    : "show_path";
+            return {
+                ...item,
+                channel: {
+                    isEnabled: () => this.config.sky_path_debug[channelKey] !== false,
+                    setEnabled: (enabled: boolean) => {
+                        this.config.sky_path_debug[channelKey] = enabled;
+                        this.applyGuiConfig();
+                        (skyTimeFolder as any).refresh?.();
+                    },
+                },
+            };
+        });
+        addConfigDebugToggle({
+            folder: skyTimeFolder,
+            model: this.config.sky_path_debug as unknown as Record<string, any>,
+            key: "enabled",
+            tooltip: "CloudField solar path world debug",
+            legend: solarPathLegend,
+            onChange: () => this.applyGuiConfig(),
         });
         addConfigResetButton({
             folder: skyTimeFolder,
@@ -985,9 +1525,6 @@ export class CloudField extends Group {
             syncSkyGui();
             (skyTimeFolder as any).refresh?.();
         };
-        skyGuiItems.push(skyTimeFolder.addInput(this.config.sky, "experimental_enabled", {
-            label: "experimental sky",
-        }).on("change", onSkyChange));
         addConfigEnableBinding({
             folder: skyTimeFolder,
             model: this.config.sky as unknown as Record<string, any>,
@@ -1116,6 +1653,7 @@ export class CloudField extends Group {
                         sunset_hour: defaults.sunset_hour,
                         sunrise_azimuth: defaults.sunrise_azimuth,
                         sunset_azimuth: defaults.sunset_azimuth,
+                        twilight_degrees: defaults.twilight_degrees,
                     };
                 },
                 tooltip: "Reset solar path",
@@ -1169,29 +1707,25 @@ export class CloudField extends Group {
             max: 24,
             step: 0.1,
         }).on("change", onSkyChange));
-        skyTimeFolder.addMonitor(this._skyTimeState.runtime, "hour", {
-            label: "effective hour",
-            format: (value: number) => value.toFixed(2),
+        addConfigSectionBlade({
+            folder: skyTimeFolder,
+            title: "Solar path debug",
+            accent: CLOUD_FIELD_GUI.accent,
+            info: { items: CLOUD_FIELD_SKY_PATH_DEBUG_INFO },
+            reset: {
+                target: this.config.sky_path_debug as unknown as Record<string, any>,
+                getDefaults: () => createCloudFieldSkyPathDebugConfig(),
+                tooltip: "Reset solar path debug",
+                onReset: onSkyChange,
+            },
         });
-        skyTimeFolder.addMonitor(this._skyTimeState.runtime, "sun_elevation", {
-            label: "sun elevation",
-            format: (value: number) => value.toFixed(1),
-        });
-        skyTimeFolder.addMonitor(this._skyTimeState.runtime, "day_factor", {
-            label: "day factor",
-            format: (value: number) => value.toFixed(3),
-        });
-        skyTimeFolder.addMonitor(this._skyTimeState.runtime, "night_factor", {
-            label: "night factor",
-            format: (value: number) => value.toFixed(3),
-        });
-        skyTimeFolder.addMonitor(this._skyTimeState.runtime, "night_factor", {
-            label: "night graph",
-            view: "graph",
-            min: 0,
-            max: 1,
-        } as any);
-
+        skyTimeFolder.addInput(this.config.sky_path_debug, "radius", { label: "radius", min: 2, max: 500, step: 0.5 }).on("change", onSkyChange);
+        skyTimeFolder.addInput(this.config.sky_path_debug, "sphere_opacity", { label: "sphere opacity", min: 0, max: 0.5, step: 0.01 }).on("change", onSkyChange);
+        skyTimeFolder.addInput(this.config.sky_path_debug, "path_width", { label: "path width", min: 0.02, max: 10, step: 0.02 }).on("change", onSkyChange);
+        skyTimeFolder.addInput(this.config.sky_path_debug, "samples", { label: "samples", min: 12, max: 360, step: 1 }).on("change", onSkyChange);
+        skyTimeFolder.addInput(this.config.sky_path_debug, "show_sphere", { label: "show sphere" }).on("change", onSkyChange);
+        skyTimeFolder.addInput(this.config.sky_path_debug, "show_path", { label: "show path" }).on("change", onSkyChange);
+        skyTimeFolder.addInput(this.config.sky_path_debug, "show_marker", { label: "show marker" }).on("change", onSkyChange);
         const skyFolder = this._skyGuiFolder = cloudFolder.addFolder({
             title: "Day / night sky (experimental)",
             expanded: false,
@@ -1208,12 +1742,7 @@ export class CloudField extends Group {
                     day_night_mix: defaults.day_night_mix,
                     night_background_enabled: defaults.night_background_enabled,
                     background_mix: defaults.background_mix,
-                    day_zenith: defaults.day_zenith,
-                    day_horizon: defaults.day_horizon,
-                    sunset_color: defaults.sunset_color,
                     sunset_strength: defaults.sunset_strength,
-                    night_zenith: defaults.night_zenith,
-                    night_horizon: defaults.night_horizon,
                     stars_enabled: defaults.stars_enabled,
                     stars_intensity: defaults.stars_intensity,
                     stars_density: defaults.stars_density,
@@ -1256,7 +1785,6 @@ export class CloudField extends Group {
                 onReset: onSkyChange,
             },
         });
-        skyFolder.addInput(this.config.sky, "enabled", { label: "sky enabled" }).on("change", onSkyChange);
         addConfigEnableBinding({
             folder: skyFolder,
             model: this.config.sky as unknown as Record<string, any>,
@@ -1279,7 +1807,7 @@ export class CloudField extends Group {
 
         addConfigSectionBlade({
             folder: skyFolder,
-            title: "Day sky",
+            title: "Sunset response",
             accent: CLOUD_FIELD_GUI.accent,
             info: { items: CLOUD_FIELD_SKY_DAY_INFO },
             reset: {
@@ -1287,19 +1815,13 @@ export class CloudField extends Group {
                 getDefaults: () => {
                     const defaults = createCloudFieldSkyConfig();
                     return {
-                        day_zenith: defaults.day_zenith,
-                        day_horizon: defaults.day_horizon,
-                        sunset_color: defaults.sunset_color,
                         sunset_strength: defaults.sunset_strength,
                     };
                 },
-                tooltip: "Reset day sky colors",
+                tooltip: "Reset sunset response",
                 onReset: onSkyChange,
             },
         });
-        skyFolder.addInput(this.config.sky, "day_zenith", { label: "day zenith" }).on("change", onSkyChange);
-        skyFolder.addInput(this.config.sky, "day_horizon", { label: "day horizon" }).on("change", onSkyChange);
-        skyFolder.addInput(this.config.sky, "sunset_color", { label: "sunset" }).on("change", onSkyChange);
         skyFolder.addInput(this.config.sky, "sunset_strength", { label: "sunset strength", min: 0, max: 1, step: 0.01 }).on("change", onSkyChange);
 
         const nightSkyFolder = this._nightSkyGuiFolder = skyFolder.addFolder({
@@ -1316,8 +1838,6 @@ export class CloudField extends Group {
                 getDefaults: () => {
                     const defaults = createCloudFieldSkyConfig();
                     return {
-                        night_zenith: defaults.night_zenith,
-                        night_horizon: defaults.night_horizon,
                         stars_enabled: defaults.stars_enabled,
                         stars_intensity: defaults.stars_intensity,
                         stars_density: defaults.stars_density,
@@ -1329,8 +1849,6 @@ export class CloudField extends Group {
                 onReset: onSkyChange,
             },
         });
-        nightSkyFolder.addInput(this.config.sky, "night_zenith", { label: "night zenith" }).on("change", onSkyChange);
-        nightSkyFolder.addInput(this.config.sky, "night_horizon", { label: "night horizon" }).on("change", onSkyChange);
         this._legacyStarGuiItems.push(
             nightSkyFolder.addInput(this.config.sky, "stars_enabled", { label: "Cloud stars (legacy)" }).on("change", onSkyChange),
             nightSkyFolder.addInput(this.config.sky, "stars_intensity", { label: "star intensity", min: 0, max: 4, step: 0.01 }).on("change", onSkyChange),
@@ -1381,14 +1899,11 @@ export class CloudField extends Group {
                     aurora_speed: defaults.aurora_speed,
                     aurora_scale: defaults.aurora_scale,
                     aurora_quality: defaults.aurora_quality,
-                    aurora_color_a: defaults.aurora_color_a,
-                    aurora_color_b: defaults.aurora_color_b,
                 };
             },
             tooltip: "Reset CloudField aurora",
             onReset: onSkyChange,
         });
-        auroraFolder.addInput(this.config.sky, "aurora_enabled", { label: "enabled" }).on("change", onSkyChange);
         addConfigEnableBinding({
             folder: auroraFolder,
             model: this.config.sky as unknown as Record<string, any>,
@@ -1403,8 +1918,6 @@ export class CloudField extends Group {
         auroraFolder.addInput(this.config.sky, "aurora_intensity", { label: "intensity", min: 0, max: 4, step: 0.01 }).on("change", onSkyChange);
         auroraFolder.addInput(this.config.sky, "aurora_speed", { label: "speed", min: 0, max: 1, step: 0.001 }).on("change", onSkyChange);
         auroraFolder.addInput(this.config.sky, "aurora_scale", { label: "scale (lower = larger)", min: 0.05, max: 3, step: 0.01 }).on("change", onSkyChange);
-        auroraFolder.addInput(this.config.sky, "aurora_color_a", { label: "color A" }).on("change", onSkyChange);
-        auroraFolder.addInput(this.config.sky, "aurora_color_b", { label: "color B" }).on("change", onSkyChange);
         syncSkyGui();
 
         const stateFolder = cloudFolder.addFolder({
@@ -1460,7 +1973,6 @@ export class CloudField extends Group {
             accent: CLOUD_FIELD_GUI.accent,
             info: { items: CLOUD_FIELD_STATE_INFO },
         });
-        addWorldInput(stateFolder.addInput(this.config.state_field, "enabled", { label: "experimental" }).on("change", onStateChange));
         addConfigEnableBinding({
             folder: stateFolder,
             model: this.config.state_field as unknown as Record<string, any>,
@@ -1545,7 +2057,7 @@ export class CloudField extends Group {
         addWorldInput(shapeFolder.addInput(this.config, "frequency", { label: "frequency", min: 0.001, max: 0.2, step: 0.001 }).on("change", onChange));
         addWorldInput(shapeFolder.addInput(this.config, "screen_detail", { label: "detail", min: 0, max: 2, step: 0.01 }).on("change", onChange));
 
-        const lightFolder = cloudFolder.addFolder({ title: "Light / color advanced", expanded: false });
+        const lightFolder = cloudFolder.addFolder({ title: "Lighting advanced", expanded: false });
         addConfigDescriptionList({
             folder: lightFolder,
             expanded: false,
@@ -1555,21 +2067,16 @@ export class CloudField extends Group {
             folder: lightFolder,
             target: this.config as unknown as Record<string, any>,
             getDefaults: () => pickCloudFieldDefaults(CLOUD_SCREEN_LIGHT_RESET_KEYS),
-            tooltip: "Reset Light/color defaults",
+            tooltip: "Reset lighting defaults",
             onReset: refreshScreenGui,
         });
         addWorldInput(lightFolder.addInput(this.config, "screen_mood", { label: "mood (mouse_y)", min: 0, max: 1, step: 0.001 }).on("change", onChange));
         addWorldInput(lightFolder.addInput(this.config, "screen_light", { label: "light", min: 0, max: 4, step: 0.01 }).on("change", onChange));
         addWorldInput(lightFolder.addInput(this.config, "screen_shadow", { label: "shadow", min: 0, max: 1, step: 0.01 }).on("change", onChange));
-        addWorldInput(lightFolder.addInput(this.config, "screen_fog", { label: "fog", min: 0, max: 1, step: 0.01 }).on("change", onChange));
         addWorldInput(lightFolder.addInput(this.config, "screen_depth_bias", { label: "depth_bias", min: 0, max: 2, step: 0.001 }).on("change", onChange));
         addWorldInput(lightFolder.addInput(this.config, "screen_dither_strength", { label: "dither", min: 0, max: 1, step: 0.001 }).on("change", onChange));
         addWorldInput(lightFolder.addInput(this.config, "screen_sun_glow", { label: "sun_glow", min: 0, max: 3, step: 0.01 }).on("change", onChange));
         addWorldInput(lightFolder.addInput(this.config, "screen_sun_flare", { label: "sun_flare", min: 0, max: 3, step: 0.01 }).on("change", onChange));
-        addWorldInput(lightFolder.addInput(this.config, "color_low", { label: "shadow_color" }).on("change", onChange));
-        addWorldInput(lightFolder.addInput(this.config, "color_mid", { label: "cloud_color" }).on("change", onChange));
-        addWorldInput(lightFolder.addInput(this.config, "color_high", { label: "sun_color" }).on("change", onChange));
-
         syncModeGui();
 
         return folder;
@@ -1595,6 +2102,11 @@ export class CloudField extends Group {
         this._runtime.state_updates = state.stateUpdates ?? 0;
         this._runtime.state_update_ms = state.stateUpdateMs ?? 0;
         this._runtime.state_memory_kib = state.stateMemoryKiB ?? 0;
+        this._runtime.island_requested = state.islandRequested === true;
+        this._runtime.island_mask_ready = state.islandMaskAvailable === true;
+        this._runtime.island_depth_safe = state.islandDepthCapSafe === true;
+        this._runtime.island_available = state.islandAvailable === true;
+        this._runtime.island_active = state.islandActive === true;
     }
 
     getStateMapWorldSize() {
@@ -1629,11 +2141,13 @@ export class CloudField extends Group {
         this._normalizeConfigInPlace();
         this.visible = this.config.enabled;
         if (!this.config.enabled) {
+            if (this._solarPathDebug) this._solarPathDebug.visible = false;
             this.releaseHeavyResources();
             return;
         }
 
         this._updateRootTransform();
+        this._updateSolarPathDebug(heroWorldPos);
         this._updateBoundsDebug();
         this._visualTime += Math.max(0, _delta);
 
@@ -1716,17 +2230,27 @@ export class CloudField extends Group {
 
     dispose() {
         this._disposeQuickControlTargets.splice(0).forEach((dispose) => dispose());
+        this._configListeners.clear();
         this.detachPreview();
         this.map.dispose();
         this._disposeMesh();
         this._disposeSoftMesh();
         this._disposeClusterMesh();
         this._disposeBoundsDebug();
+        if (this._solarPathDebug) {
+            this.remove(this._solarPathDebug);
+            this._solarPathDebug.dispose();
+            this._solarPathDebug = null;
+        }
         this.removeFromParent();
         this._folder = null;
         this._skyTimeGuiFolder = null;
         this._skyGuiFolder = null;
         this._nightSkyGuiFolder = null;
+        this._volumeWorldAltitudeInput = null;
+        this._volumeWorldHeightInput = null;
+        this._volumeIslandGapInput = null;
+        this._volumeIslandDepthInput = null;
         this._legacyStarGuiItems.length = 0;
     }
 
@@ -1736,6 +2260,33 @@ export class CloudField extends Group {
             this.worldField.origin.x + shift.x,
             this.worldField.origin.y,
             this.worldField.origin.z + shift.z,
+        );
+    }
+
+    private _updateSolarPathDebug(heroWorldPos: Vector3 | null | undefined) {
+        const debugConfig = this.config.sky_path_debug;
+        if (!debugConfig.enabled) {
+            if (this._solarPathDebug) this._solarPathDebug.visible = false;
+            return;
+        }
+        if (!this._solarPathDebug) {
+            this._solarPathDebug = new CloudFieldSolarPathDebug();
+            this.add(this._solarPathDebug);
+        }
+        // CloudField itself follows the virtual-world shift. The solar sphere is
+        // player-centred, so convert the stable world-space Hero anchor to this
+        // unrotated group's local coordinates without allocating a temporary.
+        this._solarPathDebugCenter
+            .copy(heroWorldPos ?? this.worldField.origin)
+            .sub(this.position);
+        const sun = this.getSunRuntime(this._solarPathDebugDirection);
+        this._solarPathDebug.update(
+            this._solarPathDebugCenter,
+            debugConfig,
+            this.config.sky_time,
+            this.config.screen_sun_elevation,
+            this.config.screen_sun_azimuth,
+            { direction: sun.direction, hour: sun.hour },
         );
     }
 
@@ -1907,9 +2458,9 @@ export class CloudField extends Group {
         uniforms.uDetailScale.value = Math.max(0.0005, this.config.frequency * 6);
         uniforms.uSoftness.value = this.config.softness;
         uniforms.uLight.value = this.config.soft_light;
-        (uniforms.uColorLow.value as Color).set(this.config.color_low);
-        (uniforms.uColorMid.value as Color).set(this.config.color_mid);
-        (uniforms.uColorHigh.value as Color).set(this.config.color_high);
+        (uniforms.uColorLow.value as Color).set(this.config.appearance.day.shadow);
+        (uniforms.uColorMid.value as Color).set(this.config.appearance.day.body);
+        (uniforms.uColorHigh.value as Color).set(this.config.appearance.day.light);
     }
 
     private _rebuildSoftMesh(layers: number, planeHalf: number) {
@@ -2018,9 +2569,9 @@ export class CloudField extends Group {
             this.config.lobe_spread.toFixed(6),
             this.config.lobe_scale_jitter.toFixed(6),
             this.config.vertical_scale.toFixed(6),
-            this.config.color_low,
-            this.config.color_mid,
-            this.config.color_high,
+            this.config.appearance.day.shadow,
+            this.config.appearance.day.body,
+            this.config.appearance.day.light,
         ].join("|");
 
         if (capacity !== this._meshCapacity) {
@@ -2038,9 +2589,9 @@ export class CloudField extends Group {
 
         if (this._meshStateKey === meshKey) return;
         this._meshStateKey = meshKey;
-        this._colorLow.set(this.config.color_low);
-        this._colorMid.set(this.config.color_mid);
-        this._colorHigh.set(this.config.color_high);
+        this._colorLow.set(this.config.appearance.day.shadow);
+        this._colorMid.set(this.config.appearance.day.body);
+        this._colorHigh.set(this.config.appearance.day.light);
 
         const chunkRadius = Math.floor(chunkWindow * 0.5);
         const centerRadius = Math.floor(centerChunkWindow * 0.5);
@@ -2155,9 +2706,9 @@ export class CloudField extends Group {
             this.config.vertical_scale.toFixed(6),
             this.config.opacity.toFixed(6),
             this.config.cluster_wireframe ? 1 : 0,
-            this.config.color_low,
-            this.config.color_mid,
-            this.config.color_high,
+            this.config.appearance.day.shadow,
+            this.config.appearance.day.body,
+            this.config.appearance.day.light,
         ].join("|");
 
         if (this._clusterStateKey === clusterKey) return;
@@ -2368,9 +2919,9 @@ export class CloudField extends Group {
     }
 
     private _writeCloudColor(density: number) {
-        this._colorLow.set(this.config.color_low);
-        this._colorMid.set(this.config.color_mid);
-        this._colorHigh.set(this.config.color_high);
+        this._colorLow.set(this.config.appearance.day.shadow);
+        this._colorMid.set(this.config.appearance.day.body);
+        this._colorHigh.set(this.config.appearance.day.light);
         if (density < 0.5) {
             this._tmpColor.copy(this._colorLow).lerp(this._colorMid, density * 2);
         } else {
@@ -2633,6 +3184,10 @@ export class CloudField extends Group {
         const stateConfig = this.config.state_field;
         const skyTimeConfig = this.config.sky_time;
         const skyConfig = this.config.sky;
+        const appearanceConfig = this.config.appearance;
+        const volumeAppearanceConfig = this.config.volume_appearance;
+        const islandCloudsConfig = this.config.island_clouds;
+        const skyPathDebugConfig = this.config.sky_path_debug;
         const normalized = normalizeCloudFieldConfig(this.config);
         Object.assign(this.config, normalized);
         if (stateConfig) {
@@ -2646,6 +3201,25 @@ export class CloudField extends Group {
         if (skyConfig) {
             Object.assign(skyConfig, normalized.sky);
             this.config.sky = skyConfig;
+        }
+        if (appearanceConfig) {
+            normalizeCloudFieldAppearanceConfigInPlace(appearanceConfig, normalized.appearance);
+            this.config.appearance = appearanceConfig;
+        }
+        if (volumeAppearanceConfig) {
+            normalizeCloudFieldVolumeAppearanceConfigInPlace(
+                volumeAppearanceConfig,
+                normalized.volume_appearance,
+            );
+            this.config.volume_appearance = volumeAppearanceConfig;
+        }
+        if (islandCloudsConfig) {
+            Object.assign(islandCloudsConfig, normalized.island_clouds);
+            this.config.island_clouds = islandCloudsConfig;
+        }
+        if (skyPathDebugConfig) {
+            Object.assign(skyPathDebugConfig, normalized.sky_path_debug);
+            this.config.sky_path_debug = skyPathDebugConfig;
         }
     }
 }

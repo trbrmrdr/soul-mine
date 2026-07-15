@@ -6,6 +6,14 @@ export const GRASS_CAMERA_TILES_DEBUG_COLORS = {
     far: "#ff4d4f",
 } as const;
 
+export const GRASS_PULSE_SPREAD_DEBUG_COLORS = {
+    gap: [5, 7, 10] as const,
+    passable: [70, 76, 82] as const,
+    seed: [255, 255, 255] as const,
+    frontier: [45, 226, 255] as const,
+    active: [202, 72, 255] as const,
+};
+
 export const GRASS_CAMERA_TILES_DEBUG_LEGEND: readonly DebugLegendItem[] = [
     {
         id: "grass_camera_tiles_near",
@@ -117,6 +125,30 @@ export const GRASS_INTERACTION_PULSE_MONITORS: MonitorListItem[] = [
     { key: "pulse_fill", label: "fill", view: "graph", min: 0, max: 1 },
     { key: "pulse_output", label: "output", view: "graph", min: 0, max: 1 },
     { key: "pulse_pixels", label: "source px", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
+];
+
+export const GRASS_INTERACTION_ISLAND_SPREAD_INFO: ConfigDescriptionItem[] = [
+    { name: "enable", desc: "Распространяет Pressure Pulse от свежего контакта по соседним незатронутым травинкам только внутри связного островка production-травы. При выключении CPU-поле и texture освобождаются." },
+    { name: "radius", desc: "Предельный радиус влияния в world units от точки контакта. Птица и trail не ограничиваются: параметр управляет только цветовой волной." },
+    { name: "speed", desc: "Скорость фронта в world units/sec. Она меняет только цветовую волну и не влияет на bend, trail или физику травы." },
+    { name: "life", desc: "Предохранитель времени жизни фронта. Фактическая дальность ограничена меньшим из radius и speed × life." },
+    { name: "fade", desc: "Затухание каждой принятой травинки после общего tip-to-base travel родительского Pressure Pulse." },
+    { name: "connect", desc: "Порог связности effective Density × Ground Mask. Нулевые разрывы не пересекаются; повышение порога разделяет мягкие перешейки." },
+    { name: "mix", desc: "Сила отдельного островного канала. Цвет и travel_time берутся у родительской группы, но локальный Pressure Pulse этим значением не ослабляется." },
+    { name: "runtime", fieldHelp: false, desc: "Поле работает фиксированно до 30 Hz только при включённом Pressure Pulse. Корни травы не делают соседних выборок; shader читает одну готовую карту." },
+];
+
+export const GRASS_INTERACTION_ISLAND_SPREAD_MONITORS: MonitorListItem[] = [
+    { key: "spread_enabled", label: "enabled", view: "graph", min: 0, max: 1 },
+    { key: "spread_resolution", label: "resolution", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
+    { key: "spread_cell_world", label: "cell world", format: (v: number) => Number(v || 0).toFixed(4) },
+    { key: "spread_radius", label: "radius", format: (v: number) => Number(v || 0).toFixed(2) },
+    { key: "spread_mask_coverage", label: "mask coverage", view: "graph", min: 0, max: 1 },
+    { key: "spread_seed_cells", label: "seed cells", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
+    { key: "spread_active_cells", label: "active cells", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
+    { key: "spread_frontier_cells", label: "frontier", format: (v: number) => String(Math.max(0, Math.round(Number(v) || 0))) },
+    { key: "spread_max_output", label: "max output", view: "graph", min: 0, max: 1 },
+    { key: "spread_update_ms", label: "update ms", view: "graph", min: 0, max: 8 },
 ];
 
 export const GRASS_INTERACTION_INFO = {

@@ -27,6 +27,8 @@
 
 - Не пересоздавать geometry/material каждый кадр.
 - Rebuild делать по layout key.
+- Лаборатория получает корневые `AUTO/LOCKED`, `FPS`, Copy Project JSON и `↺` из `BaseApp`; собственные header actions, performance overlay/state, clipboard/reload-state и DOM-копии запрещены.
+- Каждый независимо выключаемый debug-слой регистрируется в легенде через owner `channel.isEnabled/setEnabled`. Master `D` скрывает стоимость debug, но сохраняет маску слоёв для следующего включения.
 - Для массовых элементов использовать `BufferGeometry`, `Points`, `InstancedMesh` или общий shader.
 - GLTF-персонажи держать малым числом; массовость делать частицами.
 - Основного героя/птичку не трогать при добавлении дополнительных существ.

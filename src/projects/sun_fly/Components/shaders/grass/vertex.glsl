@@ -21,6 +21,7 @@ varying float vAnimationPulse;
 varying vec2 vWindGlow;
 varying float vInteractionStrength;
 varying float vInteractionPulse;
+varying float vInteractionIslandPulse;
 varying float vLodVisibility;
 
 uniform vec4 uColor;
@@ -42,6 +43,10 @@ uniform float uInteractionPulseTravelTime;
 uniform float uInteractionPulseFadeTime;
 uniform float uInteractionPulseSoftness;
 uniform float uInteractionPulseThreshold;
+uniform float uInteractionPulseSpreadEnabled;
+uniform sampler2D uInteractionPulseSpreadMap;
+uniform float uInteractionPulseSpreadFadeTime;
+uniform float uInteractionPulseElapsed;
 uniform float uCenterHalf;
 uniform float uMidHalf;
 uniform float uBorderBlend;
@@ -264,6 +269,7 @@ void main() {
     // frc = 1.;
     vInteractionStrength = 0.0;
     vInteractionPulse = 0.0;
+    vInteractionIslandPulse = 0.0;
     vWindGlow = vec2(0.0);
     vLodVisibility = 1.0;
 
@@ -501,6 +507,33 @@ void main() {
                     pulseAge
                 );
             vInteractionPulse = verticalFill * pulseFade * pulseActivation;
+
+            if(uInteractionPulseSpreadEnabled > 0.5) {
+                vec4 spreadState = texture2D(uInteractionPulseSpreadMap, interactionUv);
+                float spreadArrival = spreadState.r;
+                float spreadStrength = clamp(spreadState.g, 0.0, 1.0);
+                if(spreadArrival >= 0.0 && spreadStrength > 0.0001) {
+                    float spreadAge = max(0.0, uInteractionPulseElapsed - spreadArrival);
+                    float spreadTravelK = clamp(spreadAge / travelTime, 0.0, 1.0);
+                    float spreadFront = 1.0 - spreadTravelK;
+                    float spreadFill = smoothstep(
+                        spreadFront - pulseSoftness,
+                        spreadFront,
+                        clamp(frc, 0.0, 1.0)
+                    );
+                    float spreadFadeTime = max(0.0, uInteractionPulseSpreadFadeTime);
+                    float spreadFade = spreadFadeTime <= 0.0001
+                        ? 1.0 - step(travelTime, spreadAge)
+                        : 1.0 - smoothstep(
+                            travelTime,
+                            travelTime + spreadFadeTime,
+                            spreadAge
+                        );
+                    vInteractionIslandPulse = spreadFill
+                        * spreadFade
+                        * spreadStrength;
+                }
+            }
         }
         float tailSampleBlend = smoothstep(0.015, 0.08, interactionMixLinear);
         float interactionMixK = mix(interactionMixCenter, interactionMixLinear, tailSampleBlend);

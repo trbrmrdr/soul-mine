@@ -2,37 +2,38 @@
 
 ## Владелец и переключение
 
-- `HeroSpiritConfig.mode` — единственный владелец solver-пути: `legacy` или `surface_dissolve`.
+- `HeroSpiritConfig.mode` — владелец рождения и Surface-фазы: `legacy` или `surface_dissolve`.
+- `trail_solver.mode` независимо выбирает только post-Peel движение Surface-частиц: `legacy`, `spirit` или `volume_flow`. Режимы используют один и тот же pool, position/velocity FBO и render path; переключение не создаёт второй эффект и не стирает настройки других вариантов.
 - `activation.mode` отдельно владеет только огибающей рождения: `flight` сохраняет прежний бинарный gate, `flight_smooth` добавляет wall-time плавность без зависимости от скорости, `flight_speed` дополнительно подмешивает скорость. Он не выбирает solver и не меняет сохранённые параметры Trail.
-- `motion_sync.mode` отдельно владеет пространством уже выпущенного Surface Trail: `stylized` сохраняет прежний художественный поток, `world_locked` всегда использует 100% точный frame delta `WorldField`. Сериализованный `world_lock` остаётся только migration-полем и не имеет Tweakpane/Quick Control; Legacy Trail не переводится в новый solver этим переключателем.
+- `motion_sync.mode` отдельно владеет пространством уже выпущенного Surface Trail: `stylized` оставляет локальный кадр сцены, `world_locked` включает компенсацию frame delta `WorldField`. `world_lock = 0..1` задаёт только долю этой пространственной компенсации и не масштабирует собственную velocity, Curl или ветер; Legacy Trail не переводится в новый solver этим переключателем.
 - `surface_flow.enabled` остаётся только сериализованным зеркалом для миграции старого `hero_spirit_config_v5`; GUI и Quick Control не меняют его напрямую.
 - Старый config без `mode` открывается как `surface_dissolve`, только если прежний `surface_flow.enabled` был включён; иначе остаётся `legacy`.
 - В Tweakpane корневой `mode` расположен сразу после `enabled`. Неактивная режимная Folder одновременно `hidden` и `disabled`; её сохранённые числа не стираются.
-- Quick Control использует тот же `HeroSpirit.applyQuickPatch(...)`: отдельные сегменты включают solver, `Flight / Smooth / Speed` и `Stylized / World`, а все строки ведут к каноническим целям Tweakpane. Timing-параметры скрыты только в совместимом бинарном `Flight`, а speed-only параметры показываются только в `Speed`.
+- Quick Control использует тот же `HeroSpirit.applyQuickPatch(...)` и показывает только рабочее ядро: Source, post-Peel solver, Trail space/World hold, Surface release, Flow handoff/speed, условный Attractor/Release flow, GPU amount и Emission density. Активация, ветер, lifetime и внешний вид остаются в подробном Tweakpane; каждая Quick-строка ведёт к точному каноническому input.
 
 ## Активация и выпуск
 
 - `flight` — совместимый режим для прежних JSON: во время полёта разрешены новые рождения, вне полёта они запрещены. Уже родившиеся частицы продолжают симуляцию до конца lifetime.
 - `flight_smooth` держит target равным единице от взлёта до посадки и применяет `start_delay`, wall-time `rise_time`/`fall_time` и одну MotionCurve без speed-density связи.
-- `flight_speed` вычисляет `speed_k` по интервалу `speed_range`, а `speed_mix` смешивает его с постоянным Flight baseline: `target = mix(1, speed_k, speed_mix)`. Поэтому `0%` не даёт плотности исчезнуть при замедлении в воздухе, а `100%` сохраняет прежний чистый speed gate. Доступные источники — собственная XYZ-скорость птицы, полная XYZ-скорость и относительная скорость воздуха.
+- `flight_speed` вычисляет строгий `speed_k` по интервалу `speed_range`: ниже min он равен нулю, внутри интервала растёт, выше max равен единице. `speed_mix` меняет только форму внутри интервала: `target = speed_k × mix(1, speed_k, speed_mix)`, поэтому никакое значение mix не открывает генератор ниже min. Доступные источники — собственная XYZ-скорость птицы, полная XYZ-скорость и относительная скорость воздуха.
 - Огибающая передаётся в GPU как непрерывный `emit = 0..1`. Стабильный rank из seed определяет, какая доля texel рождается; уменьшение `emit` не убивает уже живые частицы и не создаёт мерцающую случайную маску.
 - При `start_delay = 0` первое рождение разрешено уже в кадре появления `takingOff/flying`; `rise_time` определяет долю pool, а не добавляет скрытый пустой кадр. Положительный `start_delay` остаётся явственной паузой. При посадке новые рождения прекращаются сразу через flight gate, а материал и видимая оболочка могут мягко завершить fall envelope.
-- `generator.start_ramp` применяется только в совместимом бинарном `flight`. В `flight_smooth/flight_speed` первое заполнение pool распределяется по сохранённому `spawn_delay` в wall time; все texel не могут начинать с одного `-0.0001`, иначе возникает стартовый «зонтик» лучей.
+- `generator.start_ramp` применяется только в совместимом бинарном `flight`. В `flight_smooth/flight_speed` первое заполнение pool распределяется от нулевого кадра по `spawn_delay` в настоящем wall time и не замедляется `emission_rate`; все texel не могут начинать с одного `-0.0001`, иначе возникает стартовый «зонтик» лучей. `emission_rate` масштабирует только паузу повторных циклов после смерти.
 - `finish_mode = natural_tail` не меняет GPU-life: после посадки хвост доживает собственный lifetime. `at_landing` начинает общую visibility-envelope по подтверждённому `timeToLanding`, гарантирует нулевую видимость на `landed` и один раз очищает невидимый pool, чтобы он не проявился при быстром повторном взлёте.
 - Время удержания simulation после последнего рождения считается в wall time как `lifetime.max / simulator.speed + запас`. При почти нулевой скорости симуляция освобождается безопасно, чтобы старый FBO не оставался навсегда.
 
 ## Синхронизация движения
 
-- `stylized` является совместимым default для существующих сохранений. При `external_mix = 1` его прежняя математика потока не меняется.
-- `world_locked` доступен только Surface Dissolve. После отделения позиция каждый кадр получает точный `WorldField.getEnvironmentShiftWorld()` delta, переведённый в simulation units. Delta не смешивается ползунком и не умножается повторно на скорость или simulation time.
+- `stylized` является локальным художественным кадром, но current hero velocity применяется только до/во время Peel. Уже отделившаяся частица получает лишь свою сохранённую velocity, Curl и внешний ветер.
+- `world_locked` доступен только Surface Dissolve. После отделения позиция каждый кадр получает `WorldField.getEnvironmentShiftWorld()` delta, переведённый в simulation units и один раз умноженный на `world_lock`. При 1 это точная world-компенсация, при 0 локальное следование, промежуточное значение даёт частичную фиксацию без подмены физической скорости.
 - Periodic world shift разворачивается по `world_period`; при первом кадре, телепорте, reset и смене motion mode история очищается, поэтому частицы не перескакивают через период.
 - До отделения используется относительный воздух `ambient wind - hero velocity relative to WorldField`; после отделения drag стремится к ambient wind. `release_inherit` задаёт только мягкий начальный импульс при переходе, а не постоянное следование птице.
-- Рождение Smooth/Speed и Surface-clock идут в wall time; совместимый `Flight` сохраняет прежний simulation-time birth, а lifetime всегда остаётся под `simulator.speed`. В World режиме свободные drag/Curl/guide также идут в wall time, поэтому малая simulation speed не замораживает шлейф в мире. Stylized сохраняет прежний simulation-time поток.
+- Рождение Smooth/Speed и Surface-clock идут в wall time; совместимый `Flight` сохраняет прежний simulation-time birth, а lifetime всегда остаётся под `simulator.speed`. Новые `spirit/volume_flow` используют собственные wall-time integration и noise clock и в Stylized, и в World, поэтому малая lifetime-speed не замораживает вихри. Только совместимый Legacy Stylized сохраняет прежний simulation-time поток.
 - World Curl сэмплируется в координатах, очищенных от накопленного точного WorldField delta. Частица остаётся в логическом noise-поле, но продолжает свободно течь и после остановки птицы.
 - `external_mix = 0..1` масштабирует только внешний MorphMesh wind и будущие внешние воздушные поля. Точный перенос `WorldField` не входит в этот процент: иначе при 0% ветра world-locked частицы снова ехали бы вместе с камерой.
 - `movement_mix = 0..1` независимо масштабирует только hero-derived backflow в Surface и Legacy. Он не ослабляет внешний ветер, перенос `WorldField` и явный импульс `release_inherit`.
 - Детальный `surface_flow.wind_influence` остаётся художественным коэффициентом Spirit. Итоговый внешний ветер равен общему MorphMesh wind × `external_mix` × локальный Spirit influence.
-- Bezier history в `world_locked` переносит все сохранённые точки тем же точным frame delta и не получает старые дополнительные offsets от воздушной скорости.
+- Bezier history в `world_locked` переносит все сохранённые точки той же долей frame delta. В Stylized направляющая может дрейфовать только с released external wind и не получает current hero-backflow.
 
 ## Surface Dissolve
 
@@ -41,15 +42,27 @@
 - Alpha-mask материала участвует в rejection; пустые зоны feather cards не становятся anchors. Для Bird runtime shader учитывается его фактический контракт `opacity × alphaMap`, без повторного умножения на alpha base map.
 - На каждом кадре обновляются skinned position, face normal и UV-derived tangent. В atlas также лежат patch radius и linear albedo точки рождения.
 - `coverage_samples` и `source_offset` принадлежат Surface Dissolve отдельно от Legacy `emitter.surface_anchors/surface_offset`; это сохраняет старый пресет и даёт новому режиму рабочие defaults для close-up.
-- Drag, внешний ветер, post-release Curl, Bezier strength и длина истории также хранятся в `surface_flow`; скрытые Legacy-поля не влияют на новый solver.
+- Surface-настройки до полного Peel, внешний ветер и длина истории остаются в `surface_flow`. Старые `trail_drag`, `trail_curl_force`, `guide_strength`, `guide_delay` и `lane_retention` доступны только при `trail_solver.mode = legacy`; они скрыты и не влияют на The Spirit/Volume Flow.
 - GPU-цикл — `Coat → Peel → Trail`: точный per-birth wall-clock удерживает частицу на поверхности, затем касательное владение anchor гаснет быстрее нормального clearance и непрерывно передаёт частицу свободному потоку. Timestamp рождения хранится в свободном `velocity.w`, а cycle-seed выводится из него и постоянного texel seed без дополнительного FBO.
 - Новый cycle-seed выбирает anchor, tangent/jitter и source color при каждом фактическом respawn; emission rank остаётся постоянным seed texel. Temporal jitter стабилен внутри одной жизни и не мерцает между кадрами.
 - В новом режиме `airVelocity` уже является итоговым release-flow. Shader не должен второй раз вычитать скорость героя.
 - Траектории: `soft` подавляет неприятную вертикальную инерцию, `balanced` смешивает её с физическим потоком, `physical` использует полный ветер минус скорость птицы.
-- Bezier guide начинает wall-time задержку только после полного Peel, затем плавно включается за `trail_seconds` и сохраняет боковой source lane, чтобы крылья не схлопывались сразу в центральную линию.
-- После Peel боковая полоса guide вычисляется от текущего положения самой released-частицы, а не от продолжающего махать skinned-anchor. `lane_retention = 1` убирает поперечное стягивание и оставляет только ведение вдоль Trail; `0` разрешает полное сведение к центральной Bezier.
+- В Legacy Bezier guide начинает wall-time задержку только после полного Peel, затем плавно включается за `trail_seconds` и сохраняет боковой source lane, чтобы крылья не схлопывались сразу в центральную линию.
+- Только в Legacy боковая полоса guide вычисляется от текущего положения самой released-частицы, а не от продолжающего махать skinned-anchor. `lane_retention = 1` убирает поперечное стягивание и оставляет только ведение вдоль Trail; `0` разрешает полное сведение к центральной Bezier.
 - Скрытые Legacy `emitter.offset_*` и `emitter.follow` не меняют центр Surface guide. Surface использует собственный центр bounds, а Legacy offsets сохраняются только для старого solver.
 - Main particle pass остаётся прозрачным. Дополнительный shell draw использует `NoBlending + depthWrite` только возле поверхности, чтобы убрать ошибки сортировки с разных ракурсов. Второго simulation pool/FBO нет.
+
+## Post-Peel Trail Solver
+
+- `legacy` сохраняет прежнюю persistent velocity: drag к воздушному потоку, Curl как ускорение и Bezier spring. Это rollback для старых пресетов, а не эталон нового эффекта.
+- `spirit` переносит динамику `edankwan/The-Spirit`: все released-частицы сэмплируют одно общее трёхоктавное 4D Curl-поле без индивидуального spatial seed-offset. Curl является целевой скоростью, а не ускорением, повторно интегрируемым через `delta²`.
+- Spirit-attractor направлен к возрастному центру сохранённой Trail-history только во время `handoff`. Его ownership плавно исчезает к концу передачи, поэтому зрелый хвост не поворачивает вслед за новой траекторией птицы; внутри `attraction_inner` сила полная и затухает до `attraction_outer`.
+- `volume_flow` переносит семантику `dli/flow`: положительный `base_flow` один раз добавляется вдоль фактического backflow через `releaseStep`, затем `desired velocity = released external wind + coherent Curl`. В нём нет постоянного чтения общей Trail-direction, центрального attractor, lane spring или legacy drag.
+- `handoff_time` непрерывно передаёт скорость фактического схода с пера новому полю; `response` задаёт wall-time скорость схождения к desired velocity. При нулевом response сохраняется release-скорость.
+- `noise_time_scale` является отдельным wall-time clock и не зависит от `simulator.speed` или lifetime. `persistence_start/end` меняют долю мелких октав по возрасту частицы.
+- Во время Coat/Peel новый путь использует то же когерентное поле, проецированное на касательную пера. После полного Peel поверхностный sample выключается и выполняется released sample; одна частица не вычисляет два трёхоктавных Curl одновременно.
+- `world_locked` очищает noise-coordinate от накопленной доли WorldField shift, но не фиксирует velocity: Curl и ветер продолжают двигать частицу в мире, а Volume release impulse уже хранится в её собственной velocity.
+- Реализация использует существующие два position и два velocity target, один velocity pass и один position pass. Перенесены solver-семантика и лицензии MIT, но не тяжёлый `dli/flow` half-angle renderer с GPU-sort и 128 slices.
 
 ## Материал и цвет
 
@@ -83,17 +96,19 @@
 - Pairwise particle collision намеренно отсутствует. Пересечение птицы ограничивается tangent motion, outward velocity clamp, clearance и коротким anchor-plane guard.
 - `frustumCulled = false` обязателен для particle meshes: FBO-позиции не представлены статическим geometry bounding volume.
 - Новая огибающая активации и посадочная visibility считаются на CPU один раз за кадр и не добавляют render pass. Один и тот же коэффициент управляет цветом и стабильным particle-seed coverage в shadow/depth-composite/motion passes, поэтому исчезающий хвост не оставляет полной тени или motion ghost. `speed_mix`, `movement_mix` и `world_locked` используют uniform существующих simulation/material passes; новых FBO, draw call или чтения GPU→CPU нет.
+- Выбор Trail solver является uniform-веткой одного velocity shader. The Spirit/Volume Flow не добавляют simulation pass, texture или draw call; основной ALU-риск — один трёхоктавный Curl на живую частицу. Surface и released-фазы взаимоисключают свои Curl samples, поэтому новый путь не удваивает эту стоимость.
 
 ## Проверка изменений
 
 1. Дождаться успешной пересборки target `sun-fly` в Soulmine Dev Control; сервер самостоятельно не запускать.
-2. Проверить оба mode через Quick Control и Tweakpane, включая скрытие/блокировку второй Folder и переход `↗` к корневому mode.
+2. Проверить оба root mode и три Trail solver через Quick Control/Tweakpane: Legacy-поля доступны только в rollback, Attraction только в The Spirit, Base flow только в Volume Flow; каждая Quick-строка `↗` открывает канонический input.
 3. В полёте проверить камеру сзади, сбоку, сверху и снизу: shell не должен исчезать или превращаться в тёплую прозрачную дымку.
 4. Проверить набор высоты и снижение в `soft`: шлейф остаётся позади птицы и не инвертирует вертикальное движение.
 5. Проверить `unchanged` и `spirit_dither`, затем отключение Spirit: material должен восстановиться, тяжёлые FBO/meshes — освободиться.
 6. В `Облака / глубина` последовательно проверить `off`, `depth_hash`, `depth_composite`: видны только параметры выбранного режима, а monitors меняются с `0 MiB` на фактические размеры и обратно.
 7. Для `depth_composite` включить world clouds и проверить частицу над, под и внутри слоя. Затем выключить clouds и выбрать reference: Trail обязан остаться в обычной сцене, MRT — освободиться, WebGL console — не содержать shader/framebuffer errors.
-8. Сравнить `Activation: Flight / Smooth / Speed`: Flight остаётся бинарным, Smooth читает только timing, Speed при `speed_mix = 0%` совпадает с плавным baseline, а при `100%` непрерывно меняет долю рождений от `speed_range`.
+8. Сравнить `Activation: Flight / Smooth / Speed`: Flight остаётся бинарным, Smooth читает только timing, Speed ниже `speed_range.min` всегда даёт ноль при любом `speed_mix`; 0% даёт линейный, 100% — квадратичный рост внутри интервала.
 9. Для `Natural tail` проверить спокойное доживание lifetime. Для `Finish at landing` проверить плавное исчезновение к контакту и быстрый повторный взлёт без возвращения старого хвоста.
-10. Сравнить `Motion Sync: Stylized` и `World locked` на прямом полёте, наборе высоты и снижении. В World нет ползунка силы: точная компенсация остаётся включённой при любых `Movement mix`/`External mix`, а после остановки или поворота released-частицы продолжают свободные wind/Curl/drag.
+10. Сравнить `Motion Sync: Stylized` и `World locked` на прямом полёте, наборе высоты и снижении. В World проверить `World hold = 0 / 0.5 / 1`: меняется только пространственный перенос, а после остановки или поворота released-частицы продолжают собственные wind/Curl/velocity и не разворачиваются всем хвостом.
 11. Несколько раз взлететь и дождаться повторных рождений: первое заполнение распределено по `spawn_delay`, нет синхронного зонтика, частицы меняют точки поверхности, а во время Peel перестают повторять дугу махающего крыла.
+12. Сравнить `The Spirit` и `Volume Flow` при одинаковых Curl scale/strength/time: соседние released-частицы должны сохранять общие завитки в полёте и после остановки, без радиальных прямых лучей; Spirit использует attractor только на handoff, Volume получает одноразовый release flow и дальше свободно течёт.

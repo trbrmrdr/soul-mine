@@ -20,7 +20,7 @@ import {
 } from "./WorldWindSystem";
 import { WorldWindVolumeLayout } from "./WorldWindVolumeLayout";
 
-const SEGMENTS_PER_ARROW = 3;
+const SEGMENTS_PER_ARROW = 5;
 const VERTICES_PER_SEGMENT = 2;
 const VERTICES_PER_ARROW = SEGMENTS_PER_ARROW * VERTICES_PER_SEGMENT;
 const EPSILON_SQ = 1e-12;
@@ -59,6 +59,8 @@ export class WorldWindDebugRenderer extends Group {
     private readonly _arrowEnd = new Vector3();
     private readonly _arrowBack = new Vector3();
     private readonly _arrowSide = new Vector3();
+    private readonly _shaftOffsetStart = new Vector3();
+    private readonly _shaftOffsetEnd = new Vector3();
     private readonly _cameraWorld = new Vector3();
     private readonly _viewDirection = new Vector3();
     private readonly _worldUp = new Vector3(0, 1, 0);
@@ -134,6 +136,7 @@ export class WorldWindDebugRenderer extends Group {
             verticalCells: debug.scene_grid_y,
             minHeight: volumeMinHeight,
             maxHeight: volumeMaxHeight,
+            heightReference: "anchor_legacy",
         });
         const chunkSize = this._volumeLayout.chunkSize;
         const windowWorld = chunkSize * debug.scene_window_chunks;
@@ -337,6 +340,12 @@ export class WorldWindDebugRenderer extends Group {
         this._arrowBack.copy(this._arrowEnd).addScaledVector(this._arrowDirection, -headLength);
 
         this._writeSegment(this._samplePosition, this._arrowEnd, color);
+        this._shaftOffsetStart.copy(this._samplePosition).addScaledVector(this._arrowSide, 0.16);
+        this._shaftOffsetEnd.copy(this._arrowEnd).addScaledVector(this._arrowSide, 0.16);
+        this._writeSegment(this._shaftOffsetStart, this._shaftOffsetEnd, color);
+        this._shaftOffsetStart.copy(this._samplePosition).addScaledVector(this._arrowSide, -0.16);
+        this._shaftOffsetEnd.copy(this._arrowEnd).addScaledVector(this._arrowSide, -0.16);
+        this._writeSegment(this._shaftOffsetStart, this._shaftOffsetEnd, color);
         this._writeSegment(
             this._arrowEnd,
             this._arrowDirection.copy(this._arrowBack).add(this._arrowSide),

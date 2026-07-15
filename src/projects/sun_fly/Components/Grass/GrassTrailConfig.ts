@@ -13,6 +13,17 @@ export type GrassTrailApplicationConfig = {
     trail_only: boolean;
 };
 
+export type GrassInteractionIslandSpreadConfig = {
+    enabled: boolean;
+    radius: number;
+    speed: number;
+    life: number;
+    fade: number;
+    connect: number;
+    mix: number;
+    debug_map_enabled: boolean;
+};
+
 export type GrassInteractionPulseConfig = {
     enabled: boolean;
     color: string;
@@ -21,6 +32,7 @@ export type GrassInteractionPulseConfig = {
     fade_time: number;
     softness: number;
     threshold: number;
+    island: GrassInteractionIslandSpreadConfig;
 };
 
 export type GrassTrailInteractionMode = "legacy" | "actor";
@@ -86,6 +98,12 @@ export const GRASS_TRAIL_LIMITS = {
     pulseFade: { min: 0.0, max: 6.0, step: 0.01 },
     pulseSoftness: { min: 0.005, max: 0.5, step: 0.005 },
     pulseThreshold: { min: 0.0, max: 1.0, step: 0.005 },
+    islandRadius: { min: 0.25, max: 40.0, step: 0.05 },
+    islandSpeed: { min: 0.1, max: 20.0, step: 0.05 },
+    islandLife: { min: 0.1, max: 12.0, step: 0.05 },
+    islandFade: { min: 0.0, max: 6.0, step: 0.01 },
+    islandConnect: { min: 0.0, max: 1.0, step: 0.005 },
+    islandMix: { min: 0.0, max: 1.0, step: 0.001 },
     applicationMix: { min: 0.0, max: 1.0, step: 0.001 },
     previewHeight: { min: 0.1, max: 10.0, step: 0.05 },
     previewOpacity: { min: 0.05, max: 1.0, step: 0.01 },
@@ -123,6 +141,16 @@ export const GRASS_TRAIL_DEFAULTS: GrassTrailConfig = {
         fade_time: 0.85,
         softness: 0.1,
         threshold: 0.08,
+        island: {
+            enabled: true,
+            radius: 8.0,
+            speed: 4.0,
+            life: 3.0,
+            fade: 0.9,
+            connect: 0.12,
+            mix: 0.8,
+            debug_map_enabled: false,
+        },
     },
     application: {
         mix_override_enabled: false,
@@ -177,6 +205,9 @@ export class GrassTrailConfigModel {
             ...GRASS_TRAIL_DEFAULTS,
             pulse: {
                 ...GRASS_TRAIL_DEFAULTS.pulse,
+                island: {
+                    ...GRASS_TRAIL_DEFAULTS.pulse.island,
+                },
             },
             application: {
                 ...GRASS_TRAIL_DEFAULTS.application,
@@ -191,6 +222,7 @@ export class GrassTrailConfigModel {
         const defaults = GrassTrailConfigModel.createDefaults();
         const raw = asRecord(value);
         const pulseRaw = asRecord(raw.pulse);
+        const islandRaw = asRecord(pulseRaw.island);
         const applicationRaw = asRecord(raw.application);
         const previewRaw = asRecord(raw.preview);
         const mode = readInteractionMode(
@@ -233,6 +265,16 @@ export class GrassTrailConfigModel {
                 fade_time: clampNumber(pulseRaw.fade_time, defaults.pulse.fade_time, GRASS_TRAIL_LIMITS.pulseFade.min, GRASS_TRAIL_LIMITS.pulseFade.max),
                 softness: clampNumber(pulseRaw.softness, defaults.pulse.softness, GRASS_TRAIL_LIMITS.pulseSoftness.min, GRASS_TRAIL_LIMITS.pulseSoftness.max),
                 threshold: clampNumber(pulseRaw.threshold, defaults.pulse.threshold, GRASS_TRAIL_LIMITS.pulseThreshold.min, GRASS_TRAIL_LIMITS.pulseThreshold.max),
+                island: {
+                    enabled: islandRaw.enabled !== false,
+                    radius: clampNumber(islandRaw.radius, defaults.pulse.island.radius, GRASS_TRAIL_LIMITS.islandRadius.min, GRASS_TRAIL_LIMITS.islandRadius.max),
+                    speed: clampNumber(islandRaw.speed, defaults.pulse.island.speed, GRASS_TRAIL_LIMITS.islandSpeed.min, GRASS_TRAIL_LIMITS.islandSpeed.max),
+                    life: clampNumber(islandRaw.life, defaults.pulse.island.life, GRASS_TRAIL_LIMITS.islandLife.min, GRASS_TRAIL_LIMITS.islandLife.max),
+                    fade: clampNumber(islandRaw.fade, defaults.pulse.island.fade, GRASS_TRAIL_LIMITS.islandFade.min, GRASS_TRAIL_LIMITS.islandFade.max),
+                    connect: clampNumber(islandRaw.connect, defaults.pulse.island.connect, GRASS_TRAIL_LIMITS.islandConnect.min, GRASS_TRAIL_LIMITS.islandConnect.max),
+                    mix: clampNumber(islandRaw.mix, defaults.pulse.island.mix, GRASS_TRAIL_LIMITS.islandMix.min, GRASS_TRAIL_LIMITS.islandMix.max),
+                    debug_map_enabled: islandRaw.debug_map_enabled === true,
+                },
             },
             application: {
                 mix_override_enabled: applicationRaw.mix_override_enabled === true || raw.mixOverrideEnabled === true,

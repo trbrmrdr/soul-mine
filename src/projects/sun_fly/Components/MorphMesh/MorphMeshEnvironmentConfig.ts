@@ -113,12 +113,19 @@ export type MorphMeshEnvironmentConfig = {
     sun: {
         enabled: boolean;
         helpers: boolean;
+        /** @deprecated Каноническое направление солнца принадлежит CloudField. */
         source: "morph_manual" | "cloud_timeline";
+        /** @deprecated MorphMesh больше не записывает состояние солнца в CloudField. */
         sync_clouds: boolean;
+        /** Legacy fallback, только если CloudField не передал runtime-солнце. */
         azimuth: number;
+        /** Legacy fallback, только если CloudField не передал runtime-солнце. */
         elevation: number;
+        /** Legacy fallback, только если CloudField не передал runtime-солнце. */
         color: string;
+        /** Legacy fallback, только если CloudField не передал runtime-солнце. */
         intensity: number;
+        /** Техническая позиция DirectionalLight; угол солнечной дуги не меняет. */
         distance: number;
         shadows: {
             enabled: boolean;
@@ -235,8 +242,8 @@ export function createMorphMeshEnvironmentConfig(): MorphMeshEnvironmentConfig {
         sun: {
             enabled: false,
             helpers: false,
-            source: "morph_manual",
-            sync_clouds: true,
+            source: "cloud_timeline",
+            sync_clouds: false,
             azimuth: 40,
             elevation: 32,
             color: "#fff2e0",
@@ -435,8 +442,10 @@ export function normalizeMorphMeshEnvironmentConfig(raw: Partial<MorphMeshEnviro
         sun: {
             enabled: bool(sun.enabled),
             helpers: bool(sun.helpers),
-            source: sun.source === "cloud_timeline" ? "cloud_timeline" : "morph_manual",
-            sync_clouds: bool(sun.sync_clouds, true),
+            // Legacy-поля остаются читаемыми для старых save и standalone
+            // fallback MorphMesh, но runtime-владельцем теперь является CloudField.
+            source: "cloud_timeline",
+            sync_clouds: false,
             azimuth: clamp(sun.azimuth, defaults.sun.azimuth, -180, 180),
             elevation: clamp(sun.elevation, defaults.sun.elevation, -15, 89),
             color: typeof sun.color === "string" ? sun.color : defaults.sun.color,

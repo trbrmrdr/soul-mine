@@ -37,7 +37,7 @@ import {
     HERO_MOTION_CRUISE_MONITORS,
     HERO_MOTION_DIVE_INFO,
     HERO_MOTION_DIVE_MONITORS,
-    HERO_MOTION_FLIGHT_CYCLE_INFO,
+    HERO_MOTION_AIR_MOVEMENT_PHASES_INFO,
     HERO_MOTION_INTERACTION_INFO,
     HERO_MOTION_JUMP_INFO,
     HERO_MOTION_JUMP_MONITORS,
@@ -49,14 +49,17 @@ import {
     HERO_MOTION_START_MONITORS,
     HERO_MOTION_WORLD_MODE_INFO,
     HERO_MOTION_GUI,
-    HERO_POSE_HORIZONTAL_INFO,
-    HERO_POSE_HORIZONTAL_MONITORS,
+    HERO_POSE_BANK_ACTIVATION_INFO,
+    HERO_POSE_BANK_ACTIVATION_MONITORS,
+    HERO_POSE_HEADING_BANK_INFO,
+    HERO_POSE_HEADING_BANK_MONITORS,
     HERO_POSE_REVERSE_BRAKE_INFO,
     HERO_POSE_REVERSE_BRAKE_MONITORS,
-    HERO_POSE_VERTICAL_INFO,
-    HERO_POSE_VERTICAL_MONITORS,
-    HERO_POSE_YZ_DAMPING_INFO,
-    HERO_POSE_YZ_DAMPING_MONITORS,
+    HERO_POSE_ROOT_INFO,
+    HERO_POSE_SURFACE_GUARDS_INFO,
+    HERO_POSE_SURFACE_GUARDS_MONITORS,
+    HERO_POSE_VERTICAL_PITCH_INFO,
+    HERO_POSE_VERTICAL_PITCH_MONITORS,
 } from "./HeroMotionGuiMeta";
 import {
     HERO_GLIDE_DEBUG_LEGEND,
@@ -72,11 +75,21 @@ import { createHeroMotionDefaultConfig } from "./HeroMotionConfig";
 import { HeroMotionConfig } from "./HeroMotionTypes";
 
 type HeroMotionGuiRuntime = Record<string, any>;
+type HeroMotionNumberBinding = Parameters<typeof linkTweakpaneNumberReference>[0]["sourceBinding"];
+
+type ProceduralPoseSourceBindings = {
+    alignHeightBinding: HeroMotionNumberBinding;
+    alignHeightAncestors: FolderApi[];
+    landHeightBinding: HeroMotionNumberBinding;
+    landHeightAncestors: FolderApi[];
+};
 
 type InitHeroMotionGuiArgs = {
     rootFolder: FolderApi;
+    motionFolder?: FolderApi;
     worldModeFolder?: FolderApi;
     fieldRootFolder?: FolderApi;
+    interactionRootFolder?: FolderApi;
     conf: HeroMotionConfig;
     fieldInfoRuntime: HeroMotionGuiRuntime;
     speedInfoRuntime: HeroMotionGuiRuntime;
@@ -99,6 +112,7 @@ export type HeroMotionGuiHandles = {
     reverseBrakeFolder: FolderApi;
     fieldRootFolder: FolderApi;
     interactionFolder: FolderApi;
+    interactionOffsetBinding: { disabled: boolean };
     bodyFolder: FolderApi;
     nearFieldFolder: FolderApi;
     legacyMoveFolder: FolderApi;
@@ -113,15 +127,17 @@ export type HeroMotionGuiHandles = {
 
 export function initHeroMotionGui({
     rootFolder,
+    motionFolder: externalMotionFolder,
     worldModeFolder,
     fieldRootFolder: externalFieldRootFolder,
+    interactionRootFolder,
     conf,
     fieldInfoRuntime,
     speedInfoRuntime,
     animationRuntime,
     onChange,
 }: InitHeroMotionGuiArgs): HeroMotionGuiHandles {
-    const motionFolder = rootFolder.addFolder({
+    const motionFolder = externalMotionFolder ?? rootFolder.addFolder({
         title: "Character motion",
         expanded: false,
     });
@@ -218,7 +234,12 @@ export function initHeroMotionGui({
             "Powered flight": "POWERED_FLIGHT",
         },
     }).on("change", onChange);
-    capabilityFolder.addInput(conf.surface, "align_h", { label: "align_h", min: 0.001, max: 8, step: 0.001 }).on("change", onChange);
+    const alignHeightBinding = capabilityFolder.addInput(conf.surface, "align_h", {
+        label: "align_h",
+        min: 0.001,
+        max: 8,
+        step: 0.001,
+    });
     addConfigDescriptionList({
         folder: capabilityFolder,
         expanded: false,
@@ -282,13 +303,13 @@ export function initHeroMotionGui({
     );
     const motionCurveControls: CustomBezierControl[] = [];
     const flightCycleFolder = motionFolder.addFolder({
-        title: "Flight cycle",
+        title: "Air movement phases",
         expanded: true,
     });
     addConfigDescriptionList({
         folder: flightCycleFolder,
         expanded: false,
-        items: HERO_MOTION_FLIGHT_CYCLE_INFO,
+        items: HERO_MOTION_AIR_MOVEMENT_PHASES_INFO,
     });
     const startFolder = flightCycleFolder.addFolder({
         title: "Start / Takeoff",
@@ -341,6 +362,10 @@ export function initHeroMotionGui({
     });
     const diveFolder = flightCycleFolder.addFolder({
         title: "Dive",
+        expanded: false,
+    });
+    const proceduralPoseFolder = motionFolder.addFolder({
+        title: "Model pose · Visual",
         expanded: false,
     });
 
@@ -463,7 +488,41 @@ export function initHeroMotionGui({
         "Reset Glide",
     );
 
-    const proceduralPoseGui = initProceduralPoseGUI(motionFolder, conf, animationRuntime, onChange);
+    const landingFolder = flightCycleFolder.addFolder({
+        title: "Landing Assist",
+        expanded: false,
+    });
+    const automaticLandingFolder = flightCycleFolder.addFolder({
+        title: "Automatic Landing",
+        expanded: false,
+    });
+    addSection(automaticLandingFolder, "Completion thresholds");
+    automaticLandingFolder.addInput(conf.animation, "idle_speed", {
+        label: "idle_speed",
+        min: 0,
+        max: 6,
+        step: 0.001,
+    }).on("change", onChange);
+    const landHeightBinding = automaticLandingFolder.addInput(conf.animation, "land_height", {
+        label: "land_h",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    });
+
+    const proceduralPoseGui = initProceduralPoseGUI(
+        motionFolder,
+        conf,
+        animationRuntime,
+        onChange,
+        {
+            alignHeightBinding,
+            alignHeightAncestors: [motionFolder, capabilityFolder],
+            landHeightBinding,
+            landHeightAncestors: [motionFolder, flightCycleFolder, automaticLandingFolder],
+        },
+        proceduralPoseFolder,
+    );
 
     const bodyFolder = fieldRootFolder.addFolder({
         title: "Body response legacy",
@@ -857,10 +916,6 @@ export function initHeroMotionGui({
         () => createHeroMotionDefaultConfig().fall as unknown as Record<string, any>,
         "Reset Dive",
     );
-    const landingFolder = flightCycleFolder.addFolder({
-        title: "Landing Assist",
-        expanded: false,
-    });
     landingFolder.addInput(conf.landing, "assist_h", { label: "assist_h", min: 0, max: 5, step: 0.01 }).on("change", onChange);
     landingFolder.addInput(conf.landing, "down_acc", { label: "down_acc", min: 0, max: 10, step: 0.01 }).on("change", onChange);
     addConfigDescriptionList({
@@ -883,23 +938,6 @@ export function initHeroMotionGui({
         "Reset Landing assist",
     );
 
-    const automaticLandingFolder = flightCycleFolder.addFolder({
-        title: "Automatic Landing",
-        expanded: false,
-    });
-    addSection(automaticLandingFolder, "Completion thresholds");
-    automaticLandingFolder.addInput(conf.animation, "idle_speed", {
-        label: "idle_speed",
-        min: 0,
-        max: 6,
-        step: 0.001,
-    }).on("change", onChange);
-    automaticLandingFolder.addInput(conf.animation, "land_height", {
-        label: "land_h",
-        min: 0,
-        max: 1,
-        step: 0.001,
-    }).on("change", onChange);
     addSection(automaticLandingFolder, "Prediction");
     (automaticLandingFolder as any).addInput(conf.animation.auto_landing, "predict_t", {
         label: "predict_t",
@@ -947,11 +985,15 @@ export function initHeroMotionGui({
         "Reset Automatic Landing",
     );
 
-    const interactionFolder = motionFolder.addFolder({
-        title: "Interaction",
+    const interactionFolder = (interactionRootFolder ?? motionFolder).addFolder({
+        title: interactionRootFolder ? "Legacy contact offset" : "Interaction point",
         expanded: false,
     });
-    interactionFolder.addInput(conf.interaction, "dpos", { label: "offset", step: 0.001 }).on("change", onChange);
+    const interactionOffsetBinding = interactionFolder.addInput(
+        conf.interaction,
+        "dpos",
+        { label: "offset", step: 0.001 },
+    ).on("change", onChange);
     addConfigDescriptionList({
         folder: interactionFolder,
         expanded: false,
@@ -992,6 +1034,7 @@ export function initHeroMotionGui({
         reverseBrakeFolder: proceduralPoseGui.reverseBrakeFolder,
         fieldRootFolder,
         interactionFolder,
+        interactionOffsetBinding,
         bodyFolder,
         nearFieldFolder,
         legacyMoveFolder: moveFolder,
@@ -1010,6 +1053,8 @@ function initProceduralPoseGUI(
     conf: HeroMotionConfig,
     animationRuntime: HeroMotionGuiRuntime,
     onChange: () => void,
+    sourceBindings: ProceduralPoseSourceBindings,
+    externalPoseFolder?: FolderApi,
 ) {
     const addSection = (folder: FolderApi, title: string) => {
         addLabeledSectionBlade({ folder, title, accent: HERO_MOTION_GUI.accent });
@@ -1023,8 +1068,8 @@ function initProceduralPoseGUI(
         addConfigResetButton({ folder, target, getDefaults, tooltip, onReset: onChange });
     };
     const controls: CustomBezierControl[] = [];
-    const poseFolder = motionFolder.addFolder({
-        title: "Procedural pose",
+    const poseFolder = externalPoseFolder ?? motionFolder.addFolder({
+        title: "Model pose · Visual",
         expanded: false,
     });
     const horizontalPose = conf.animation.horizontal_pose;
@@ -1032,8 +1077,53 @@ function initProceduralPoseGUI(
     const verticalPose = conf.animation.vertical_pose;
     const yzPose = conf.animation.yz_pose;
 
+    addConfigDescriptionList({
+        folder: poseFolder,
+        expanded: false,
+        items: HERO_POSE_ROOT_INFO,
+    });
+
+    const surfaceGuardsFolder = poseFolder.addFolder({
+        title: "Surface guards",
+        expanded: true,
+    });
+    const landHeightReferenceBinding = surfaceGuardsFolder.addInput(conf.animation, "land_height", {
+        label: "land_h",
+        min: 0,
+        max: 1,
+        step: 0.001,
+    });
+    const alignHeightReferenceBinding = surfaceGuardsFolder.addInput(conf.surface, "align_h", {
+        label: "align_h",
+        min: 0.001,
+        max: 8,
+        step: 0.001,
+    });
+    linkTweakpaneNumberReference({
+        referenceBinding: landHeightReferenceBinding,
+        sourceBinding: sourceBindings.landHeightBinding,
+        sourceAncestors: sourceBindings.landHeightAncestors,
+        sourceTooltip: "Open Automatic Landing / land_h",
+        onChange,
+    });
+    linkTweakpaneNumberReference({
+        referenceBinding: alignHeightReferenceBinding,
+        sourceBinding: sourceBindings.alignHeightBinding,
+        sourceAncestors: sourceBindings.alignHeightAncestors,
+        sourceTooltip: "Open Capability / align_h",
+        onChange,
+    });
+    addConfigDescriptionList({
+        folder: surfaceGuardsFolder,
+        expanded: false,
+        model: animationRuntime,
+        monitors: HERO_POSE_SURFACE_GUARDS_MONITORS,
+        items: HERO_POSE_SURFACE_GUARDS_INFO,
+        lazyMonitors: true,
+    });
+
     const yzFolder = poseFolder.addFolder({
-        title: "YZ damping",
+        title: "Bank activation",
         expanded: true,
     });
     yzFolder.addInput(yzPose, "min_speed", { label: "min_speed", min: 0, max: 2, step: 0.001 }).on("change", onChange);
@@ -1056,18 +1146,19 @@ function initProceduralPoseGUI(
         folder: yzFolder,
         expanded: false,
         model: animationRuntime,
-        monitors: HERO_POSE_YZ_DAMPING_MONITORS,
-        items: HERO_POSE_YZ_DAMPING_INFO,
+        monitors: HERO_POSE_BANK_ACTIVATION_MONITORS,
+        items: HERO_POSE_BANK_ACTIVATION_INFO,
+        lazyMonitors: true,
     });
     addReset(
         yzFolder,
         yzPose as unknown as Record<string, any>,
         () => createHeroMotionDefaultConfig().animation.yz_pose as unknown as Record<string, any>,
-        "Reset YZ damping",
+        "Reset Bank activation",
     );
 
     const horizontalFolder = poseFolder.addFolder({
-        title: "Horizontal",
+        title: "Heading & Bank",
         expanded: true,
     });
     horizontalFolder.addInput(horizontalPose, "enabled", {
@@ -1078,7 +1169,7 @@ function initProceduralPoseGUI(
         model: horizontalPose as unknown as Record<string, any>,
         key: "enabled",
         onChange,
-        tooltip: "Horizontal procedural pose",
+        tooltip: "Heading and bank visual pose",
     });
     addSection(horizontalFolder, "Yaw response");
     horizontalFolder.addInput(conf.animation, "y_speed_range", {
@@ -1150,8 +1241,8 @@ function initProceduralPoseGUI(
         folder: horizontalFolder,
         expanded: false,
         model: animationRuntime,
-        monitors: HERO_POSE_HORIZONTAL_MONITORS,
-        items: HERO_POSE_HORIZONTAL_INFO,
+        monitors: HERO_POSE_HEADING_BANK_MONITORS,
+        items: HERO_POSE_HEADING_BANK_INFO,
     });
     addReset(
         horizontalFolder,
@@ -1171,7 +1262,7 @@ function initProceduralPoseGUI(
                 z_turn_curve_preset: defaults.z_turn_curve_preset,
             };
         },
-        "Reset Horizontal pose",
+        "Reset Heading & Bank",
     );
 
     const reverseFolder = poseFolder.addFolder({
@@ -1221,7 +1312,7 @@ function initProceduralPoseGUI(
     );
 
     const verticalFolder = poseFolder.addFolder({
-        title: "Vertical",
+        title: "Vertical speed → Pitch",
         expanded: true,
     });
     verticalFolder.addInput(verticalPose, "enabled", {
@@ -1232,7 +1323,7 @@ function initProceduralPoseGUI(
         model: verticalPose as unknown as Record<string, any>,
         key: "enabled",
         onChange,
-        tooltip: "Vertical procedural pose",
+        tooltip: "Vertical speed to pitch visual pose",
     });
     addSection(verticalFolder, "Pitch limits");
     verticalFolder.addInput(verticalPose, "x_up", {
@@ -1263,6 +1354,13 @@ function initProceduralPoseGUI(
         labelCurve: "x_curve4",
         onChange,
     }));
+    addSection(verticalFolder, "Ground safety");
+    verticalFolder.addInput(verticalPose, "x_ground_h", {
+        label: "x_ground_h",
+        min: 0,
+        max: 3,
+        step: 0.001,
+    }).on("change", onChange);
     addSection(verticalFolder, "Response timing");
     verticalFolder.addInput(verticalPose, "x_in", {
         label: "x_in",
@@ -1276,31 +1374,43 @@ function initProceduralPoseGUI(
         max: 3,
         step: 0.001,
     }).on("change", onChange);
-    verticalFolder.addInput(verticalPose, "x_ground_h", {
-        label: "x_ground_h",
-        min: 0,
-        max: 3,
-        step: 0.001,
-    }).on("change", onChange);
     addConfigDescriptionList({
         folder: verticalFolder,
         expanded: false,
         model: animationRuntime,
-        monitors: HERO_POSE_VERTICAL_MONITORS,
-        items: HERO_POSE_VERTICAL_INFO,
+        monitors: HERO_POSE_VERTICAL_PITCH_MONITORS,
+        items: HERO_POSE_VERTICAL_PITCH_INFO,
+        lazyMonitors: true,
     });
     addReset(
         verticalFolder,
         verticalPose as unknown as Record<string, any>,
         () => createHeroMotionDefaultConfig().animation.vertical_pose as unknown as Record<string, any>,
-        "Reset Vertical pose",
+        "Reset Vertical speed → Pitch",
     );
 
     addReset(
         poseFolder,
         conf.animation as unknown as Record<string, any>,
-        () => createHeroMotionDefaultConfig().animation as unknown as Record<string, any>,
-        "Reset Procedural pose",
+        () => {
+            const defaults = createHeroMotionDefaultConfig().animation;
+            return {
+                yz_pose: defaults.yz_pose,
+                y_angle_range: defaults.y_angle_range,
+                y_speed_range: defaults.y_speed_range,
+                y_curve: defaults.y_curve,
+                y_curve_preset: defaults.y_curve_preset,
+                z_turn_angle_range: defaults.z_turn_angle_range,
+                z_turn_roll: defaults.z_turn_roll,
+                z_turn_t: defaults.z_turn_t,
+                z_turn_curve: defaults.z_turn_curve,
+                z_turn_curve_preset: defaults.z_turn_curve_preset,
+                horizontal_pose: defaults.horizontal_pose,
+                reverse_brake: defaults.reverse_brake,
+                vertical_pose: defaults.vertical_pose,
+            };
+        },
+        "Reset Model pose · Visual",
     );
 
     return {

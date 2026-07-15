@@ -108,6 +108,8 @@ export default class BaseOptions {
             vec_scale: 1,
             circle_s: 1,
             show_axes: false,
+            show_grid: true,
+            show_axis_lines: true,
             axes_size: 5,
         },
 
@@ -284,6 +286,8 @@ export default class BaseOptions {
         this.base.debugDraw.vec_scale = Math.max(0, Number(this.base.debugDraw.vec_scale) || 1);
         this.base.debugDraw.circle_s = Math.max(0.05, Number(this.base.debugDraw.circle_s) || 1);
         this.base.debugDraw.show_axes = this.base.debugDraw.show_axes === true;
+        this.base.debugDraw.show_grid = this.base.debugDraw.show_grid !== false;
+        this.base.debugDraw.show_axis_lines = this.base.debugDraw.show_axis_lines !== false;
         this.base.debugDraw.axes_size = Math.max(0.01, Number(this.base.debugDraw.axes_size) || 5);
 
         if (!base.developmentCamera || typeof base.developmentCamera !== "object") {

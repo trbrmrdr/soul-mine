@@ -1,4 +1,4 @@
-export const WORLD_WIND_SCHEMA_VERSION = 6 as const;
+export const WORLD_WIND_SCHEMA_VERSION = 7 as const;
 
 export const WORLD_WIND_CONSUMER_IDS = [
     "cloud",
@@ -16,8 +16,10 @@ export type WorldWindVisualizationMode = "particles" | "vectors" | "both";
 export type WorldWindVisualizationQuality = "low" | "balanced" | "high" | "custom";
 export type WorldWindParticleShape = "points" | "triangles" | "streaks";
 export type WorldWindParticlePresentation = "tracers" | "density" | "hybrid";
+export type WorldWindParticleRenderStyle = "classic" | "lit_orbs";
 export type WorldWindParticleAnchor = "hero" | "camera";
 export type WorldWindParticleSizeSpace = "screen" | "world";
+export type WorldWindHeightReference = "world_field" | "anchor_legacy";
 export type WorldWindDebugSource = "base" | "volume" | "resolved" | "difference";
 export type WorldWindDebugSlice = "ground" | "hero" | "cloud" | "custom";
 export type WorldWindSceneDepthMode = "scene" | "xray";
@@ -108,6 +110,8 @@ export type WorldWindConfig = {
         mode: WorldWindVisualizationMode;
         /** Moving legacy tracers, static density probes, or probes plus sparse flow indicators. */
         presentation: WorldWindParticlePresentation;
+        /** Orthogonal visual style; never changes wind sampling or lifecycle semantics. */
+        render_style: WorldWindParticleRenderStyle;
         shape: WorldWindParticleShape;
         quality: WorldWindVisualizationQuality;
         /** Hard total pool cap. Quality presets may provide a lower fixed cap. */
@@ -128,6 +132,8 @@ export type WorldWindConfig = {
         spawn_spread: number;
         motion_scale: number;
         edge_fade: number;
+        /** XZ always follows anchor; this selects only the vertical frame of reference. */
+        height_reference: WorldWindHeightReference;
         anchor: WorldWindParticleAnchor;
         /** Lightweight planned WorldField-cell trace; never creates more particles. */
         chunk_debug_enabled: boolean;
@@ -141,6 +147,11 @@ export type WorldWindConfig = {
         indicator_share: number;
         /** Density/strength importance threshold for Hybrid direction indicators. */
         indicator_threshold: number;
+        /** Mix semantic Surface/Air/Cloud domain colors over the strength gradient. */
+        layer_color_mix: number;
+        orb_light: number;
+        orb_rim: number;
+        orb_emission: number;
         color_low: string;
         color_high: string;
     };
@@ -223,6 +234,20 @@ const particleSizeSpace = (
     value: unknown,
     fallback: WorldWindParticleSizeSpace,
 ): WorldWindParticleSizeSpace => value === "screen" || value === "world" ? value : fallback;
+
+const particleRenderStyle = (
+    value: unknown,
+    fallback: WorldWindParticleRenderStyle,
+): WorldWindParticleRenderStyle => value === "classic" || value === "lit_orbs"
+    ? value
+    : fallback;
+
+const heightReference = (
+    value: unknown,
+    fallback: WorldWindHeightReference,
+): WorldWindHeightReference => value === "world_field" || value === "anchor_legacy"
+    ? value
+    : fallback;
 
 const sceneDepthMode = (
     value: unknown,
@@ -412,6 +437,7 @@ function createRawDefaults(): WorldWindConfig {
             enabled: true,
             mode: "particles",
             presentation: "tracers",
+            render_style: "classic",
             shape: "points",
             quality: "balanced",
             count: 4096,
@@ -428,16 +454,23 @@ function createRawDefaults(): WorldWindConfig {
             spawn_spread: 1,
             motion_scale: 0.65,
             edge_fade: 0.18,
+            height_reference: "world_field",
             anchor: "hero",
             chunk_debug_enabled: false,
             chunk_debug_height_offset: 0.08,
             window_chunks: 5,
             min_height: -0.2,
-            max_height: 3,
+            // Covers the default terrain, free-air and CloudField slab
+            // (roughly Y=7..23) in one immediately readable XYZ volume.
+            max_height: 24,
             density_response: 1,
             speed_response: 1,
             indicator_share: 0.12,
             indicator_threshold: 0.62,
+            layer_color_mix: 1,
+            orb_light: 0.72,
+            orb_rim: 0.18,
+            orb_emission: 0.65,
             color_low: "#63c9ff",
             color_high: "#fff0a6",
         },
@@ -758,6 +791,10 @@ export function normalizeWorldWindConfig(
                 visualization.presentation,
                 defaults.visualization.presentation,
             ),
+            render_style: particleRenderStyle(
+                visualization.render_style,
+                defaults.visualization.render_style,
+            ),
             shape: particleShape(visualization.shape, defaults.visualization.shape),
             quality: visualizationQuality(visualization.quality, defaults.visualization.quality),
             count: clampInt(visualization.count, defaults.visualization.count, 16, 16384),
@@ -814,6 +851,12 @@ export function normalizeWorldWindConfig(
                 0.01,
                 0.49,
             ),
+            height_reference: heightReference(
+                visualization.height_reference,
+                sourceSchema < WORLD_WIND_SCHEMA_VERSION && hasStoredVisualization
+                    ? "anchor_legacy"
+                    : defaults.visualization.height_reference,
+            ),
             anchor: particleAnchor(visualization.anchor, defaults.visualization.anchor),
             chunk_debug_enabled: bool(
                 visualization.chunk_debug_enabled,
@@ -856,6 +899,32 @@ export function normalizeWorldWindConfig(
                 defaults.visualization.indicator_threshold,
                 0,
                 0.99,
+            ),
+            layer_color_mix: clamp(
+                visualization.layer_color_mix,
+                sourceSchema < WORLD_WIND_SCHEMA_VERSION && hasStoredVisualization
+                    ? 0
+                    : defaults.visualization.layer_color_mix,
+                0,
+                1,
+            ),
+            orb_light: clamp(
+                visualization.orb_light,
+                defaults.visualization.orb_light,
+                0,
+                2,
+            ),
+            orb_rim: clamp(
+                visualization.orb_rim,
+                defaults.visualization.orb_rim,
+                0,
+                1,
+            ),
+            orb_emission: clamp(
+                visualization.orb_emission,
+                defaults.visualization.orb_emission,
+                0,
+                3,
             ),
             color_low: color(visualization.color_low, defaults.visualization.color_low),
             color_high: color(visualization.color_high, defaults.visualization.color_high),

@@ -26,12 +26,20 @@ export function sampleSurfaceField(
     posWorld: Vector3,
     profile: FieldProfile,
     out: FieldSample = createFieldSample(),
+    boundaryYOverride?: number,
+    normalOverride?: Vector3,
 ) {
-    const boundaryY = worldField.sampleHeightWorld(posWorld);
+    const boundaryY = Number.isFinite(boundaryYOverride)
+        ? boundaryYOverride as number
+        : worldField.sampleHeightWorld(posWorld);
 
     out.phi = posWorld.y - boundaryY;
     out.boundary_point.set(posWorld.x, boundaryY, posWorld.z);
-    out.normal.copy(worldField.sampleNormalWorld(posWorld));
+    if (normalOverride) {
+        out.normal.copy(normalOverride);
+    } else {
+        out.normal.copy(worldField.sampleNormalWorld(posWorld));
+    }
     out.flow_v.set(worldField.speed.x, 0, worldField.speed.y);
     out.gravity_v.copy(profile.gravity_v);
     out.field_h = Math.max(0.0001, Number(profile.field_h ?? profile.near_h) || profile.near_h || 0.0001);
@@ -53,6 +61,19 @@ export function sampleSurfaceField(
     out.stick_k = profile.stick_k;
     out.drag_k = profile.drag_k;
     out.friction_k = profile.friction_k;
+    return out;
+}
+
+/** Reuses the sampled boundary/normal after Hero changed only its Y position. */
+export function refreshSurfaceFieldDistance(out: FieldSample, worldY: number) {
+    out.phi = worldY - out.boundary_point.y;
+    out.field_w = computeFieldHeightWeight(
+        out.phi - (out.hold_target_phi ?? 0),
+        out.field_h,
+        out.field_curve,
+        out.field_curve_mode,
+    );
+    out.boundary_w = computeNearFieldWeight(out.phi, out.near_h);
     return out;
 }
 

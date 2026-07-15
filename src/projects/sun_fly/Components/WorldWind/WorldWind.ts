@@ -18,13 +18,20 @@ import {
     type WorldWindLegacyConfig,
     type WorldWindParticleAnchor,
     type WorldWindParticlePresentation,
+    type WorldWindParticleRenderStyle,
     type WorldWindParticleShape,
     type WorldWindParticleSizeSpace,
+    type WorldWindHeightReference,
     type WorldWindSceneDepthMode,
     type WorldWindVisualizationMode,
     type WorldWindVisualizationQuality,
 } from "./WorldWindConfig";
-import { WORLD_WIND_DEBUG_COLORS } from "./WorldWindGuiMeta";
+import {
+    WORLD_WIND_CONTROL_LIMITS,
+    WORLD_WIND_DEBUG_COLORS,
+    WORLD_WIND_HEIGHT_LAYER_COLORS,
+    WORLD_WIND_HEIGHT_REFERENCE_OPTIONS,
+} from "./WorldWindGuiMeta";
 import {
     initWorldWindGUI,
     type WorldWindGuiHandle,
@@ -33,6 +40,7 @@ import {
 import { WorldWindDebugRenderer } from "./WorldWindDebugRenderer";
 import { WorldWindParticleRenderer } from "./WorldWindParticleRenderer";
 import { WorldWindVolumeTraceView } from "./WorldWindVolumeTraceView";
+import { WorldWindVolumeLayout } from "./WorldWindVolumeLayout";
 import {
     createWorldWindSample,
     WorldWindSystem,
@@ -55,6 +63,7 @@ export type WorldWindQuickPatch = {
     visualizationEnabled?: boolean;
     visualizationMode?: WorldWindVisualizationMode;
     visualizationPresentation?: WorldWindParticlePresentation;
+    visualizationRenderStyle?: WorldWindParticleRenderStyle;
     visualizationShape?: WorldWindParticleShape;
     visualizationQuality?: WorldWindVisualizationQuality;
     visualizationCount?: number;
@@ -70,12 +79,17 @@ export type WorldWindQuickPatch = {
     visualizationSpawnSpread?: number;
     visualizationMotionScale?: number;
     visualizationEdgeFade?: number;
+    visualizationHeightReference?: WorldWindHeightReference;
     visualizationAnchor?: WorldWindParticleAnchor;
     visualizationWindowChunks?: number;
     visualizationHeightRange?: { min: number; max: number };
     visualizationDensity?: number;
     visualizationIndicatorShare?: number;
     visualizationIndicatorThreshold?: number;
+    visualizationLayerColorMix?: number;
+    visualizationOrbLight?: number;
+    visualizationOrbRim?: number;
+    visualizationOrbEmission?: number;
     visualizationColorLow?: string;
     visualizationColorHigh?: string;
     particleConsumerMode?: WorldWindConsumerMode;
@@ -148,7 +162,19 @@ export class WorldWind extends Group {
     private readonly _listeners = new Set<() => void>();
     private readonly _anchorWorld = new Vector3();
     private readonly _particleTraceAnchorWorld = new Vector3();
+    private readonly _particleTraceLayout = new WorldWindVolumeLayout();
     private readonly _particleChunkTrace = new WorldWindVolumeTraceView("WorldWindParticleVolumeTrace");
+    private readonly _particleTraceLayerStyle = {
+        surfaceColor: WORLD_WIND_HEIGHT_LAYER_COLORS.surface,
+        airColor: WORLD_WIND_HEIGHT_LAYER_COLORS.air,
+        cloudColor: WORLD_WIND_HEIGHT_LAYER_COLORS.cloud,
+        surfaceHeightWorld: 0,
+        surfaceFullHeight: 0,
+        surfaceFadeHeight: 1,
+        cloudCenterWorldY: 0,
+        cloudHalfHeight: 0,
+        cloudFadeHeight: 1,
+    };
     private _particleChunkLayerControl: ChunkLayerControl | null = null;
     private _cloudSliceHeight = Number.NaN;
     private _cloudHalfHeight = 0;
@@ -386,6 +412,9 @@ export class WorldWind extends Group {
         if (patch.visualizationPresentation != null) {
             this.config.visualization.presentation = patch.visualizationPresentation;
         }
+        if (patch.visualizationRenderStyle != null) {
+            this.config.visualization.render_style = patch.visualizationRenderStyle;
+        }
         if (patch.visualizationShape != null) {
             this.config.visualization.shape = patch.visualizationShape;
         }
@@ -433,6 +462,9 @@ export class WorldWind extends Group {
         if (patch.visualizationEdgeFade != null) {
             this.config.visualization.edge_fade = patch.visualizationEdgeFade;
         }
+        if (patch.visualizationHeightReference != null) {
+            this.config.visualization.height_reference = patch.visualizationHeightReference;
+        }
         if (patch.visualizationAnchor != null) {
             this.config.visualization.anchor = patch.visualizationAnchor;
         }
@@ -449,6 +481,18 @@ export class WorldWind extends Group {
         }
         if (patch.visualizationIndicatorThreshold != null) {
             this.config.visualization.indicator_threshold = patch.visualizationIndicatorThreshold;
+        }
+        if (patch.visualizationLayerColorMix != null) {
+            this.config.visualization.layer_color_mix = patch.visualizationLayerColorMix;
+        }
+        if (patch.visualizationOrbLight != null) {
+            this.config.visualization.orb_light = patch.visualizationOrbLight;
+        }
+        if (patch.visualizationOrbRim != null) {
+            this.config.visualization.orb_rim = patch.visualizationOrbRim;
+        }
+        if (patch.visualizationOrbEmission != null) {
+            this.config.visualization.orb_emission = patch.visualizationOrbEmission;
         }
         if (patch.visualizationColorLow != null) {
             this.config.visualization.color_low = patch.visualizationColorLow;
@@ -510,7 +554,7 @@ export class WorldWind extends Group {
             title: "Wind Particles",
             tabTitle: "Wind",
             accent: "#63c9ff",
-            distributionSource: "WorldField XYZ cells × World Wind density (one GPU pool)",
+            distributionSource: "WorldField-stable XYZ cells × World Wind density (one GPU pool)",
             enabled: {
                 id: "enabled",
                 label: "Particle Layer (Слой частиц)",
@@ -523,7 +567,7 @@ export class WorldWind extends Group {
             info: [
                 {
                     name: "logical cells",
-                    desc: "Окно следует за Hero или Camera и делится на стабильные XYZ-клетки. Число Y-слоёв настраивается, но это один GPU pool, а не CPU-эмиттеры по чанкам.",
+                    desc: "Hero/Camera выбирает XZ-центр. В World Field режиме Y-кубы закреплены относительно мировой плоскости поля Y=0; Anchor Legacy оставлен только для сравнения.",
                 },
                 {
                     name: "population",
@@ -554,10 +598,24 @@ export class WorldWind extends Group {
                 tooltip: "Show the planned WorldField-cell window without increasing particle count",
                 legend: [
                     {
-                        id: "wind_particle_cells",
-                        label: "Active particle cells",
-                        description: "One logical WorldField window backed by one shared instanced pool",
-                        color: "#63c9ff",
+                        id: "wind_particle_surface_cells",
+                        label: "Surface cells",
+                        description: "Y slabs classified from the center-column terrain reference; particles sample terrain per point",
+                        color: WORLD_WIND_HEIGHT_LAYER_COLORS.surface,
+                        shape: "area",
+                    },
+                    {
+                        id: "wind_particle_air_cells",
+                        label: "Free Air cells",
+                        description: "XYZ cells dominated by the Free Air domain",
+                        color: WORLD_WIND_HEIGHT_LAYER_COLORS.air,
+                        shape: "area",
+                    },
+                    {
+                        id: "wind_particle_cloud_cells",
+                        label: "Cloud cells",
+                        description: "XYZ cells inside or near the real cloud slab",
+                        color: WORLD_WIND_HEIGHT_LAYER_COLORS.cloud,
                         shape: "area",
                     },
                 ],
@@ -580,8 +638,11 @@ export class WorldWind extends Group {
                     return {
                         enabled: defaults.enabled,
                         anchor: defaults.anchor,
+                        height_reference: defaults.height_reference,
                         window_chunks: defaults.window_chunks,
                         vertical_cells: defaults.vertical_cells,
+                        min_height: defaults.min_height,
+                        max_height: defaults.max_height,
                         particles_per_chunk: defaults.particles_per_chunk,
                         count: defaults.count,
                         chunk_debug_enabled: defaults.chunk_debug_enabled,
@@ -684,12 +745,23 @@ export class WorldWind extends Group {
                     fields: [
                         {
                             id: "anchor",
-                            label: "Anchor (Центр)",
+                            label: "XZ Anchor (Центр XZ)",
                             model: visualization as unknown as Record<string, any>,
                             key: "anchor",
                             kind: "select",
                             options: { Hero: "hero", Camera: "camera" },
                             onChange: apply,
+                            quick: true,
+                        },
+                        {
+                            id: "height_reference",
+                            label: "Height Reference (Отсчёт Y)",
+                            model: visualization as unknown as Record<string, any>,
+                            key: "height_reference",
+                            kind: "select",
+                            options: WORLD_WIND_HEIGHT_REFERENCE_OPTIONS,
+                            onChange: apply,
+                            quick: true,
                         },
                         {
                             id: "vertical_cells",
@@ -699,6 +771,24 @@ export class WorldWind extends Group {
                             min: 1,
                             max: 15,
                             step: 2,
+                            onChange: apply,
+                            quick: true,
+                        },
+                        {
+                            id: "min_height",
+                            label: "Min Height (Нижняя высота)",
+                            model: visualization as unknown as Record<string, any>,
+                            key: "min_height",
+                            ...WORLD_WIND_CONTROL_LIMITS.visualization.min_height,
+                            onChange: apply,
+                            quick: true,
+                        },
+                        {
+                            id: "max_height",
+                            label: "Max Height (Верхняя высота)",
+                            model: visualization as unknown as Record<string, any>,
+                            key: "max_height",
+                            ...WORLD_WIND_CONTROL_LIMITS.visualization.max_height,
                             onChange: apply,
                             quick: true,
                         },
@@ -778,7 +868,7 @@ export class WorldWind extends Group {
         }
         const anchor = this._particleTraceAnchorWorld.copy(this._anchorWorld);
         if (visualization.anchor === "camera" && camera) camera.getWorldPosition(anchor);
-        const layout = this.particleRenderer.volumeLayout.update(
+        const layout = this._particleTraceLayout.update(
             this.worldField,
             anchor,
             {
@@ -786,14 +876,29 @@ export class WorldWind extends Group {
                 verticalCells: visualization.vertical_cells,
                 minHeight: visualization.min_height,
                 maxHeight: visualization.max_height,
+                heightReference: visualization.height_reference,
             },
         );
+        const profiles = this.config.vertical_profiles;
+        const traceSurfaceHeight = this.worldField.sampleHeightWorld(layout.centerWorld);
+        // Trace is structural evidence, not a terrain mesh. Quantization avoids
+        // rebuilding its color buffer for every sub-pixel procedural height tick.
+        this._particleTraceLayerStyle.surfaceHeightWorld = Math.round(traceSurfaceHeight * 4) / 4;
+        this._particleTraceLayerStyle.surfaceFullHeight = profiles.surface_full_height;
+        this._particleTraceLayerStyle.surfaceFadeHeight = profiles.surface_fade_height;
+        this._particleTraceLayerStyle.cloudCenterWorldY = Number.isFinite(this._cloudSliceHeight)
+            ? this._cloudSliceHeight
+            : 0;
+        this._particleTraceLayerStyle.cloudHalfHeight = Number.isFinite(this._cloudHalfHeight)
+            ? Math.max(0, this._cloudHalfHeight)
+            : 0;
+        this._particleTraceLayerStyle.cloudFadeHeight = profiles.cloud_fade_height;
         this._particleChunkTrace.update(
             true,
             layout,
             visualization.chunk_debug_height_offset,
             this.config.debug.scene_depth_mode,
-            "#63c9ff",
+            this._particleTraceLayerStyle,
         );
     }
 

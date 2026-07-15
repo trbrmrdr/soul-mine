@@ -94,9 +94,19 @@ export const WORLD_WIND_PARTICLE_PRESENTATION_OPTIONS = {
     Hybrid: "hybrid",
 } as const;
 
+export const WORLD_WIND_PARTICLE_RENDER_STYLE_OPTIONS = {
+    Classic: "classic",
+    "Lit Orbs": "lit_orbs",
+} as const;
+
 export const WORLD_WIND_PARTICLE_ANCHOR_OPTIONS = {
     Hero: "hero",
     Camera: "camera",
+} as const;
+
+export const WORLD_WIND_HEIGHT_REFERENCE_OPTIONS = {
+    "World Field Y=0": "world_field",
+    "Anchor Y (Legacy)": "anchor_legacy",
 } as const;
 
 export const WORLD_WIND_PARTICLE_SIZE_SPACE_OPTIONS = {
@@ -138,6 +148,13 @@ export const WORLD_WIND_BRANCH_COLORS = {
     character: "#ff9b73",
     vegetation: "#b8db68",
     particles: "#c99cff",
+} as const;
+
+/** Shared semantic palette for particles, XYZ trace and its legend. */
+export const WORLD_WIND_HEIGHT_LAYER_COLORS = {
+    surface: "#70e39a",
+    air: "#63c9ff",
+    cloud: "#c792ff",
 } as const;
 
 export type WorldWindBranchTabMeta = {
@@ -442,6 +459,7 @@ export const WORLD_WIND_PARTICLE_RENDERING_INFO: readonly ConfigDescriptionItem[
         "Tracers сохраняет движущийся legacy-цикл. Density оставляет стабильные XYZ-точки и показывает плотность их количеством. Hybrid добавляет редкие направленные streak-индикаторы. Один instanced pool рисуется additive color-pass и невидимым depth-proxy pass, чтобы точки не закрывали друг друга, а облака сохраняли корректную глубину.",
     ),
     field("presentation", "Представление", "Выбирает Tracers, статичный Density volume или Hybrid без удаления настроек других режимов."),
+    field("render_style", "Стиль рендера", "Classic сохраняет прежние точки/треугольники/линии. Lit Orbs восстанавливает сферический свет и HDR-ядро в том же instanced pool, без отдельной симуляции или draw call."),
     field("shape", "Форма", "Выбирает points, triangles или streaks без изменения самого поля ветра."),
     field("streak_length", "Длина streak", "World-space длина формы Streaks и направленных индикаторов Hybrid."),
 ];
@@ -468,11 +486,12 @@ export const WORLD_WIND_PARTICLE_SPATIAL_INFO: readonly ConfigDescriptionItem[] 
         "spatial window",
         "Ограничивает только видимый GPU pool вокруг Hero или Camera. Аналитическое поле World Wind остаётся доступным за пределами окна.",
     ),
-    field("anchor", "Якорь окна", "Выбирает Hero или Camera как центр видимого particle volume."),
+    field("anchor", "XZ-якорь окна", "Выбирает Hero или Camera только как XZ-центр видимого particle volume."),
+    field("height_reference", "Отсчёт высоты", "World Field фиксирует min/max относительно мировой плоскости поля Y=0. Anchor Legacy сохраняет прежнее вертикальное следование за Hero/Camera."),
     field("window_chunks", "Окно чанков", "Нечётная ширина XZ-окна в логических WorldField cells."),
     field("vertical_cells", "Ячейки по высоте", "Нечётное число стабильных Y-ячеек внутри диапазона min/max; оно не создаёт production-чанки."),
-    field("min_height", "Нижняя высота", "Нижняя Y-граница particle volume относительно anchor."),
-    field("max_height", "Верхняя высота", "Верхняя Y-граница particle volume относительно anchor."),
+    field("min_height", "Нижняя высота", "Нижняя Y-граница: относительно WorldField Y=0 или anchor — согласно Height Reference."),
+    field("max_height", "Верхняя высота", "Верхняя Y-граница: относительно WorldField Y=0 или anchor — согласно Height Reference."),
     field("edge_fade", "Затухание края", "Доля окна, используемая для плавного исчезновения перед wrap/recycle."),
 ];
 
@@ -489,6 +508,10 @@ export const WORLD_WIND_PARTICLE_APPEARANCE_BUDGET_INFO: readonly ConfigDescript
     field("world_size", "Размер в мире", "Физическая ширина billboard в world units; дальние точки естественно уменьшаются перспективой."),
     field("size_variation", "Разброс размера", "Меняет размер только legacy Tracers; Density и Hybrid всегда используют одинаковые точки."),
     field("opacity", "Прозрачность", "Общая прозрачность particle layer."),
+    field("layer_color_mix", "Цвет высотных слоёв", "Смешивает strength-градиент с общей палитрой Surface / Free Air / Cloud. Это отображение домена и не включает физические профили автоматически."),
+    field("orb_light", "Свет орбов", "Сила направленного света Lit Orbs; не добавляет источник света в сцену."),
+    field("orb_rim", "Контур орбов", "Мягкая подсветка края сферического billboard в Lit Orbs."),
+    field("orb_emission", "Эмиссия орбов", "HDR-яркость ядра Lit Orbs для существующего общего bloom; отдельный bloom-pass не создаётся."),
     field("density_response", "Концентрация density", "0 отключает отсев; 1 следует density01; значения выше 1 сильнее концентрируют частицы в плотных полосах ветра."),
     field("speed_response", "Видимость скорости", "Определяет, насколько strength01 управляет длиной и яркостью частиц."),
     field("indicator_share", "Доля индикаторов", "Максимальная доля Hybrid-кандидатов; это не readback фактически видимых элементов."),
@@ -650,6 +673,10 @@ export const WORLD_WIND_CONTROL_LIMITS = {
         speed_response: { min: 0, max: 4, step: 0.01 },
         indicator_share: { min: 0, max: 1, step: 0.01 },
         indicator_threshold: { min: 0, max: 0.99, step: 0.01 },
+        layer_color_mix: { min: 0, max: 1, step: 0.01 },
+        orb_light: { min: 0, max: 2, step: 0.01 },
+        orb_rim: { min: 0, max: 1, step: 0.01 },
+        orb_emission: { min: 0, max: 3, step: 0.01 },
     },
     debug: {
         slice_height: { min: -500, max: 500, step: 0.1 },

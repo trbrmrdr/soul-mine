@@ -1,6 +1,7 @@
 import { Quaternion, Vector3 } from "three";
 
 import { MorphMesh } from "../MorphMesh/MorphMesh";
+import type { WorldField } from "../WorldField/WorldField";
 
 type HeroSurfaceAlignUpdateArgs = {
     normal: Vector3;
@@ -56,6 +57,24 @@ export class HeroSurfaceAlign {
 
         this.normal.set(-dhdx, 1, -dhdz).normalize();
         return this.normal;
+    }
+
+    /**
+     * Five production height reads, no temporary arrays/vectors. The previous
+     * path sampled the center/normal once in SurfaceFieldAdapter and then five
+     * more points here, which multiplied allocation pressure under substeps.
+     */
+    sampleWorldField(worldField: WorldField, heroPos: Vector3) {
+        const points = this.buildQueryPoints(heroPos);
+        for (let index = 0; index < points.length; index++) {
+            points[index].y = worldField.sampleHeightWorld(points[index]);
+        }
+
+        const d = Math.max(0.0001, this._probeDistance * 2);
+        const dhdx = (points[1].y - points[2].y) / d;
+        const dhdz = (points[3].y - points[4].y) / d;
+        this.normal.set(-dhdx, 1, -dhdz).normalize();
+        return points[0].y;
     }
 
     updateTilt({

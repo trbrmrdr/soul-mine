@@ -112,7 +112,10 @@ void main() {
 
     if (previous.w <= 0.0) {
         if (emissionGate > 0.5) {
-            life = previous.w + birthDelta * emissionRate;
+            // A waiting texel advances in wall seconds. Emission rate controls
+            // the interval of later cycles, but no longer stretches the first
+            // visible birth after the activation gate opens.
+            life = previous.w + birthDelta;
         }
         if (life >= 0.0 && emissionGate > 0.5) {
             vec3 pointSpawn = emitterPosition + defaults.xyz * 0.4 * radius;
@@ -196,7 +199,10 @@ void main() {
         if (life <= 0.0) {
             // Отрицательное значение хранит оставшееся время ожидания. Даже
             // нулевая пауза занимает один кадр и не образует синхронный burst.
-            life = -max(spawnDelay, birthDelta * max(0.01, emissionRate));
+            life = -max(
+                spawnDelay / max(0.01, emissionRate),
+                birthDelta * 0.01
+            );
         }
     }
 

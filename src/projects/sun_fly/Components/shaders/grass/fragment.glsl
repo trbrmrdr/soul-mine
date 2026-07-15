@@ -7,6 +7,7 @@ varying float vAnimationPulse;
 varying vec2 vWindGlow;
 varying float vInteractionStrength;
 varying float vInteractionPulse;
+varying float vInteractionIslandPulse;
 varying float vLodVisibility;
 
 uniform vec4 uColor_B;
@@ -26,6 +27,13 @@ uniform float uInteractionThin;
 uniform highp float uInteractionPulseEnabled;
 uniform vec4 uInteractionPulseColor;
 uniform float uInteractionPulseMix;
+uniform float uInteractionPulseSpreadMix;
+
+vec3 screenColor(vec3 base, vec3 layer) {
+    vec3 safeBase = clamp(base, vec3(0.0), vec3(1.0));
+    vec3 safeLayer = clamp(layer, vec3(0.0), vec3(1.0));
+    return vec3(1.0) - (vec3(1.0) - safeBase) * (vec3(1.0) - safeLayer);
+}
 
 void main() {
     if(vLodVisibility <= 0.001) {
@@ -106,16 +114,20 @@ void main() {
         float animationMask = outlineEnabled ? outlineMask : fillMask;
         float windGlowStrength = clamp(animationMask * windGlowTotal * uWindGlowMix, 0.0, 1.0);
         windGlowRgb *= 0.35 + windGlowStrength * 1.25;
-        finalRgb = mix(finalRgb, windGlowRgb, windGlowStrength);
+        finalRgb = mix(finalRgb, screenColor(finalRgb, windGlowRgb), windGlowStrength);
     }
 
     if(uInteractionPulseEnabled > 0.5) {
-        float pulse = clamp(vInteractionPulse, 0.0, 1.0);
+        float localPulse = clamp(vInteractionPulse, 0.0, 1.0)
+            * clamp(uInteractionPulseMix, 0.0, 1.0);
+        float islandPulse = clamp(vInteractionIslandPulse, 0.0, 1.0)
+            * clamp(uInteractionPulseSpreadMix, 0.0, 1.0);
+        float pulse = 1.0 - (1.0 - localPulse) * (1.0 - islandPulse);
         float pulseMask = outlineEnabled ? outlineMask : fillMask;
-        float pulseStrength = clamp(pulse * pulseMask * uInteractionPulseMix, 0.0, 1.0);
+        float pulseStrength = clamp(pulse * pulseMask, 0.0, 1.0);
         if(pulseStrength > 0.001) {
             vec3 pulseRgb = uInteractionPulseColor.rgb * (0.45 + pulseStrength * 1.1);
-            finalRgb = mix(finalRgb, pulseRgb, pulseStrength);
+            finalRgb = mix(finalRgb, screenColor(finalRgb, pulseRgb), pulseStrength);
         }
     }
     gl_FragColor = vec4(finalRgb, 1.0);

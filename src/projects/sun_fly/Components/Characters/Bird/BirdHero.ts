@@ -96,8 +96,11 @@ export class BirdHero extends Hero {
             this.setCharacter(this._preview.character);
         });
 
-        this._rebuildCharacterSettingsGUI();
         return this._characterFolder;
+    }
+
+    protected override initCharacterDetailsGUI(_rootFolder: FolderApi) {
+        this._rebuildCharacterSettingsGUI();
     }
 
     protected override initCharacterMotionGUI(gui: HeroMotionGuiHandles) {
@@ -112,7 +115,7 @@ export class BirdHero extends Hero {
         this._syncCharacterSettingsFromProfile();
 
         const folder = this._characterSettingsFolder = this._characterFolder.addFolder({
-            title: "Hero settings",
+            title: "Animation & Material",
             expanded: true,
         });
         const resetSettings = () => {
@@ -171,7 +174,7 @@ export class BirdHero extends Hero {
             items: [
                 {
                     name: "height",
-                    desc: "Текущая высота над поверхностью из field/phi. Порог посадки настраивается только в `Character motion / Start / land_h`.",
+                    desc: "Текущая высота над поверхностью из field/phi. Порог посадки настраивается только в `Character motion / Air movement phases / Automatic Landing / land_h`.",
                 },
                 {
                     name: "state",
@@ -229,7 +232,7 @@ export class BirdHero extends Hero {
             onReset: resetSettings,
         });
         const previewFolder = folder.addFolder({
-            title: "Animation preview",
+            title: "Preview",
             expanded: true,
         });
         const clipOptions = this._makeClipOptions();
@@ -270,7 +273,7 @@ export class BirdHero extends Hero {
                 loop: true,
                 reset: true,
             }),
-            tooltip: "Reset Animation preview",
+            tooltip: "Reset Preview",
             onReset: () => {
                 this._resumeAutoAnimation();
                 options.gui?.refresh?.();

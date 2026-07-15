@@ -41,9 +41,9 @@ export const HERO_MOTION_CAPABILITY_INFO: ConfigDescriptionItem[] = [
         label: "Воздушная возможность",
         desc: "Единый режим воздушного движения героя. Переключение не меняет настройки остальных режимов, а делает недоступные блоки неактивными.",
         bullets: [
-            "JUMP_ONLY — наземный прыжок, один double jump до следующей устойчивой посадки и обычное падение.",
-            "GLIDE — то же управление прыжком плюс зависящее от скорости планирование без набора высоты.",
-            "POWERED_FLIGHT — планирование, Air Lift, управление высотой камерой, Dive и полётная логика движения вперёд.",
+            "JUMP_ONLY — наземный прыжок, один double jump до следующей устойчивой посадки и обычное падение; Surface Arcade оставляет только контакт/границу.",
+            "GLIDE — то же управление прыжком плюс Character Glide по скорости без набора высоты; Surface Arcade не удерживает слой.",
+            "POWERED_FLIGHT — полный Arcade capture, планирование, Air Lift, управление высотой камерой, Dive и полётная логика движения вперёд.",
         ],
     },
     {
@@ -76,7 +76,7 @@ export const HERO_MOTION_CAMERA_CONTROL_MONITORS: MonitorListItem[] = [
 export const HERO_MOTION_CAMERA_CONTROL_INFO: ConfigDescriptionItem[] = [
     {
         name: "mode",
-        desc: "Level использует только yaw камеры, Camera 3D использует yaw и pitch, Free orbit вращает камеру независимо и управляет птицей относительно её собственного heading. Вертикальная тяга от pitch доступна только в POWERED_FLIGHT; во всех режимах работает одна Hero Camera со Spring Rig и collision.",
+        desc: "Level использует только yaw камеры, Camera 3D использует yaw и pitch, Free orbit вращает камеру независимо и управляет птицей относительно её собственного heading. Во всех режимах W=forward, D=right=(-forward.z, 0, forward.x); боковая команда движущегося героя в Free orbit сохраняет forward. Вертикальная тяга от pitch доступна только в POWERED_FLIGHT.",
     },
     {
         name: "deadzone",
@@ -96,14 +96,14 @@ export const HERO_MOTION_CAMERA_CONTROL_INFO: ConfigDescriptionItem[] = [
     },
 ];
 
-export const HERO_MOTION_FLIGHT_CYCLE_INFO: ConfigDescriptionItem[] = [
+export const HERO_MOTION_AIR_MOVEMENT_PHASES_INFO: ConfigDescriptionItem[] = [
     {
         name: "groups",
-        desc: "Start, Jump, Air Lift, Dive, Glide, Landing Assist и Automatic Landing показаны напрямую. Недоступные выбранному air_capability блоки остаются видимыми, но выключаются.",
+        desc: "Air movement phases собирает физические этапы движения: Start, Jump, Air Lift, Dive, Glide, Landing Assist и Automatic Landing. Недоступные выбранному air_capability блоки остаются видимыми, но выключаются.",
     },
     {
         name: "ownership",
-        desc: "Character motion владеет движением героя. Space field может добавить внешнюю скорость/силу, но не меняет настройки Jump, Landing или animation sync.",
+        desc: "Character motion владеет движением героя, а Model pose · Visual только накладывает Yaw/Bank/Pitch на модель. В JUMP_ONLY/GLIDE Space field даёт только контакт и границу; Capture support, Layer Hold, Surface Follow и flow drag применяются только в POWERED_FLIGHT.",
     },
 ];
 
@@ -341,11 +341,11 @@ export const HERO_FIELD_ARCADE_CAPTURE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "capture_t / release_t",
-        desc: "`capture_w` сглаженно идёт к `field_w * speed_w`. Больше release_t — птицу дольше несёт после выхода из скорости или слоя.",
+        desc: "Только в POWERED_FLIGHT `capture_w` сглаженно идёт к `field_w * speed_w`. В JUMP_ONLY/GLIDE capture_w сразу равен 0 без release-tail; больше release_t дольше несёт только полноценно летящего героя.",
     },
     {
         name: "support_k",
-        desc: "Поддержка против падения внутри потока. Гасит текущую отрицательную vertical velocity, но сама не создаёт подъём из нулевой скорости.",
+        desc: "Поддержка против падения внутри потока только в POWERED_FLIGHT. Гасит текущую отрицательную vertical velocity, но сама не создаёт подъём из нулевой скорости; JUMP_ONLY/GLIDE её не получают.",
     },
 ];
 
@@ -360,7 +360,7 @@ export const HERO_FIELD_ARCADE_LAYER_MONITORS: MonitorListItem[] = [
 export const HERO_FIELD_ARCADE_LAYER_INFO: ConfigDescriptionItem[] = [
     {
         name: "capture_layer",
-        desc: "Если включено, поток запоминает текущую высоту входа `ride_phi`. Прыжок/нырок сдвигают этот runtime-слой; это не ручная настройка желаемой высоты.",
+        desc: "Только в POWERED_FLIGHT поток запоминает текущую высоту входа `ride_phi`. Air Lift/нырок могут сдвигать runtime-слой; Space/Ctrl в JUMP_ONLY/GLIDE его не двигают.",
     },
     {
         name: "hold_k / hold_t / acc_max",
@@ -383,7 +383,7 @@ export const HERO_FIELD_ARCADE_SURFACE_MONITORS: MonitorListItem[] = [
 export const HERO_FIELD_ARCADE_SURFACE_INFO: ConfigDescriptionItem[] = [
     {
         name: "follow_k / follow_t",
-        desc: "Главная аркадная часть: скорость по XZ превращается в вертикальное следование форме горы. `surface_v_y` показывает, какую вертикальную скорость просит текущая форма.",
+        desc: "В POWERED_FLIGHT скорость по XZ превращается в вертикальное следование форме горы. В JUMP_ONLY/GLIDE эта часть выключена, а контакт/граница поверхности продолжают работать. `surface_v_y` показывает запрос формы.",
     },
     {
         name: "follow_acc_max",
@@ -391,7 +391,7 @@ export const HERO_FIELD_ARCADE_SURFACE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "slope_k",
-        desc: "Касательный разгон от гравитации вдоль склона. В Arcade применяется только при активном `flow_w`, чтобы остановившийся герой не сползал сам.",
+        desc: "Касательный разгон от гравитации вдоль склона. Применяется только при активном `flow_w` в POWERED_FLIGHT, чтобы Jump/Glide и остановившийся герой не сползали скрытой силой.",
     },
     {
         name: "boundary_k / soft_depth / pass_through",
@@ -399,7 +399,7 @@ export const HERO_FIELD_ARCADE_SURFACE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "flow_drag / rest_speed",
-        desc: "Вязкость потока и порог покоя у границы. Слишком большой flow_drag будет останавливать птицу.",
+        desc: "Вязкость захваченного потока только для POWERED_FLIGHT и общий порог покоя у границы. Слишком большой flow_drag будет останавливать летящую птицу; JUMP_ONLY/GLIDE его не получают.",
     },
 ];
 
@@ -582,11 +582,11 @@ export const HERO_MOTION_AUTOMATIC_LANDING_INFO: ConfigDescriptionItem[] = [
 export const HERO_MOTION_INTERACTION_INFO: ConfigDescriptionItem[] = [
     {
         name: "offset",
-        desc: "Локальное смещение точки взаимодействия относительно героя.",
+        desc: "Legacy-смещение точки surface/grass относительно героя. Используется только когда Bounds & Contact / Surface contact / auto выключен; при auto поле отключено, а источником становится contact offset профиля.",
     },
     {
         name: "debug colors",
-        desc: "Interaction point и линия показывают точку контакта героя с поверхностью.",
+        desc: "D показывает фактическую итоговую точку контакта после выбора legacy offset или Bounds & Contact profile.",
         legend: HERO_INTERACTION_DEBUG_LEGEND,
     },
 ];
@@ -594,79 +594,129 @@ export const HERO_MOTION_INTERACTION_INFO: ConfigDescriptionItem[] = [
 export const HERO_MOTION_WORLD_MODE_INFO: ConfigDescriptionItem[] = [
     {
         name: "world_mode",
-        desc: "WORLD_SCROLL двигает поверхность/пространство вокруг героя и подходит для MorphMesh speed тестов. HERO_MOVE двигает самого героя внутри мира.",
+        desc: "WORLD_SCROLL — основной режим SunFly: герой остаётся у центра, а поверхность/пространство движется вокруг него. HERO_MOVE двигает героя внутри мира и нужен для сравнительных тестов.",
     },
     {
         name: "camera buttons",
-        desc: "Кнопки Set Camera/Hero синхронизируют позицию камеры и героя после смены режима или ручного debug-перемещения.",
+        desc: "Debug-кнопки Set Camera/Hero синхронизируют позиции после смены режима или ручного перемещения. Они не участвуют в обычном полёте.",
     },
 ];
 
-export const HERO_POSE_YZ_DAMPING_MONITORS: MonitorListItem[] = [
-    { key: "yz_speed_k", label: "yz_speed_k", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "yz_height_k", label: "yz_height_k", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "yz_takeoff_k", label: "yz_takeoff_k", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "yz_motion_k", label: "yz_motion_k", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "yz_motion_k", label: "yz_motion graph", view: "graph", min: 0, max: 1 },
-    { key: "y_angle_raw", label: "y_angle_raw", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "y_angle_final", label: "y_angle_final", format: (v: number) => Number(v || 0).toFixed(4) },
+export const HERO_POSE_ROOT_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "visual overlay",
+        desc: "Model pose · Visual накладывается поверх выбранного animation clip. Он меняет только ориентацию модели и не задаёт скорость, высоту, камеру или состояние полёта.",
+        fieldHelp: false,
+    },
+    {
+        name: "axes",
+        desc: "Yaw вокруг мировой Y разворачивает героя в горизонтальной плоскости XZ, Bank вокруг Z наклоняет крылья, Pitch вокруг X поднимает или опускает нос.",
+        fieldHelp: false,
+    },
+];
+
+export const HERO_POSE_SURFACE_GUARDS_MONITORS: MonitorListItem[] = [
+    { key: "height", label: "surface_height", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "pose_k", label: "pose_k", format: (v: number) => Number(v || 0).toFixed(3) },
+];
+
+export const HERO_POSE_SURFACE_GUARDS_INFO: ConfigDescriptionItem[] = [
+    {
+        name: "land_h",
+        label: "Высота контакта",
+        desc: "Канонический порог завершения посадки из Air movement phases / Automatic Landing. Здесь показана та же настройка без копии; ↗ открывает владельца.",
+    },
+    {
+        name: "align_h",
+        label: "Высота полной позы",
+        desc: "Каноническая высота из Capability, на которой защита модели у поверхности полностью отпускает процедурные Pitch и Bank. Здесь показана та же настройка без копии; ↗ открывает владельца.",
+    },
+    {
+        name: "surface_height / pose_k",
+        desc: "surface_height — текущая высота над World Field. pose_k = smoothstep(land_h, align_h, surface_height): у land_h Pitch/Bank погашены, у align_h доступны полностью; Yaw этим коэффициентом не блокируется.",
+        fieldHelp: false,
+    },
+];
+
+export const HERO_POSE_BANK_ACTIVATION_MONITORS: MonitorListItem[] = [
+    { key: "height", label: "surface_height", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "y_speed", label: "pose_speed", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "yz_speed_k", label: "speed_k", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "yz_height_k", label: "height_k", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "yz_takeoff_k", label: "takeoff_k", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "yz_motion_k", label: "bank_k", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "yz_motion_k", label: "bank_k graph", view: "graph", min: 0, max: 1 },
     { key: "z_roll_raw", label: "z_roll_raw", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "z_roll_final", label: "z_roll_final", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
 
-export const HERO_POSE_YZ_DAMPING_INFO: ConfigDescriptionItem[] = [
+export const HERO_POSE_BANK_ACTIVATION_INFO: ConfigDescriptionItem[] = [
     {
-        name: "yz_motion_k",
-        desc: "Итоговый gate для горизонтальной позы: Z-roll/крен включается только при скорости, высоте и после takeoff_delay. Yaw/Y-разворот этим gate не блокируется, чтобы птица сразу смотрела в desired direction.",
+        name: "bank_k",
+        desc: "Итоговый коэффициент Z-bank: curve(speed_k × height_k × takeoff_k), затем плавный вход/выход. Он не управляет Yaw или Pitch.",
+        fieldHelp: false,
     },
     {
-        name: "min_speed / full_speed",
-        desc: "Диапазон горизонтальной скорости для Z-roll: ниже min крен выключен, к full работает полностью. Нужен, чтобы птица у земли и на малой скорости не качалась от микродвижений.",
+        name: "min_speed",
+        desc: "Ниже этой горизонтальной pose_speed дополнительный Z-bank выключен, чтобы модель не качалась от микродвижений.",
     },
     {
-        name: "min_height / full_height",
-        desc: "Диапазон высоты над поверхностью для Z-roll: у земли крен гасится, к full_height включается полностью. Это защита от визуального прилипания/клевков при старте и посадке.",
+        name: "full_speed",
+        desc: "Скорость, на которой speed_k и дополнительный Z-bank достигают полной силы.",
+    },
+    {
+        name: "min_height",
+        desc: "Ниже этой высоты над World Field дополнительный Z-bank выключен.",
+    },
+    {
+        name: "full_height",
+        desc: "Высота, на которой height_k и дополнительный Z-bank достигают полной силы. Она не меняет Yaw и не управляет наклоном носа.",
     },
     {
         name: "takeoff_delay",
-        desc: "Задержка после начала полёта: первые takeoff_delay секунд Z-roll не вмешивается в start/takeoff клип, затем входит через in_t. Yaw при этом уже разворачивается по input/camera.",
+        desc: "Задержка после начала воздушной фазы: в это время Z-bank не вмешивается в Start/Takeoff clip, затем входит через in_t. Yaw может работать сразу.",
     },
     {
-        name: "in_t / out_t",
-        desc: "Время включения и выключения Z-roll gate. Увеличивай in_t/out_t, если на стыках start/land видны щелчки крена.",
+        name: "in_t",
+        desc: "Время плавного включения bank_k после выполнения условий скорости, высоты и takeoff_delay.",
     },
     {
-        name: "y_angle_raw / final, z_roll_raw / final",
-        desc: "Debug: Y — yaw/поворот вокруг вертикали, Z — bank/roll крылами. raw показывает запрос до gate, final — фактический yaw step и итоговый крен модели.",
+        name: "out_t",
+        desc: "Время плавного выключения bank_k. Увеличивай его, если на посадке или остановке виден резкий сброс крена.",
+    },
+    {
+        name: "z_roll_raw / z_roll_final",
+        desc: "Debug: raw — запрос крена до bank_k, final — итоговый Z-bank после коэффициента активации.",
+        fieldHelp: false,
     },
 ];
 
-export const HERO_POSE_HORIZONTAL_MONITORS: MonitorListItem[] = [
+export const HERO_POSE_HEADING_BANK_MONITORS: MonitorListItem[] = [
     { key: "yaw_k", label: "yaw_k", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "pose_k", label: "pose_k", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "y_src", label: "y_src" },
+    { key: "y_src", label: "heading_src" },
     { key: "pose_velocity_src", label: "pose_src" },
     { key: "pose_yaw_lock", label: "pose_lock", format: (v: number) => Number(v || 0).toFixed(0) },
-    { key: "y_speed", label: "y_speed", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "y_angle", label: "y_angle", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "y_turn_speed", label: "y_turn_speed", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "z_turn_now", label: "z_turn_now", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "y_speed", label: "pose_speed", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "y_angle", label: "yaw_error", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "y_turn_speed", label: "yaw_rate_now", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "z_turn_now", label: "turn_bank", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "z_roll_hold_now", label: "z_hold_now", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "z_roll_hold_raw_x", label: "z_hold_raw", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "z_roll_hold_x", label: "z_hold_sign", format: (v: number) => Number(v || 0).toFixed(0) },
     { key: "z_roll_hold_k", label: "z_hold_on", format: (v: number) => Number(v || 0).toFixed(0) },
-    { key: "z_roll_now", label: "z_roll_now", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "z_roll_now", label: "z_roll graph", view: "graph", min: -0.6, max: 0.6 },
+    { key: "z_roll_now", label: "bank_now", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "z_roll_now", label: "bank graph", view: "graph", min: -0.6, max: 0.6 },
 ];
 
-export const HERO_POSE_HORIZONTAL_INFO: ConfigDescriptionItem[] = [
+export const HERO_POSE_HEADING_BANK_INFO: ConfigDescriptionItem[] = [
     {
         name: "enabled",
-        desc: "Включает процедурный горизонтальный слой: Yaw разворачивает модель к desired/effective velocity, Z-roll наклоняет крылья на повороте. Это не камера и не физика скорости.",
+        desc: "Включает визуальный Heading & Bank: Yaw разворачивает модель к desired/effective velocity, Z-bank наклоняет крылья на повороте. Это не камера и не физика скорости.",
     },
     {
         name: "pose_k",
-        desc: "Общий множитель X/Z позы для летающих героев. У `land_h` он 0, к `align_h` становится 1, чтобы pitch/roll не конфликтовали с normal-align у поверхности.",
+        desc: "Общий множитель X/Z позы во всех air capability. У `land_h` он 0, к `align_h` становится 1, чтобы Pitch/Bank не конфликтовали с normal-align у поверхности; Yaw остаётся свободным.",
     },
     {
         name: "yaw_k",
@@ -678,23 +728,29 @@ export const HERO_POSE_HORIZONTAL_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "y_speed",
-        desc: "Interval-диапазон скорости Y-разворота. min — медленный поворот при малом угле, max — быстрый поворот при полном угле. Если поворот медленный, первым увеличивай y_speed.max.",
+        label: "Угловая скорость Yaw",
+        desc: "Interval угловой скорости Yaw в радианах в секунду. min используется при небольшой ошибке направления, max — при полной; это не линейная скорость героя. Live pose_speed отдельно показывает линейную скорость источника позы.",
     },
     {
         name: "y_angle",
-        desc: "Interval-диапазон угла между текущим направлением и velocity-вектором. Ниже min скорость остаётся минимальной, на max достигается y_speed.max.",
+        label: "Ошибка направления Yaw",
+        desc: "Interval угла между текущим heading модели и целевым velocity-направлением. Ниже min применяется y_speed.min, на max достигается y_speed.max.",
     },
     {
         name: "y_curve / y_curve4",
         desc: "Форма реакции Y-разворота внутри y_angle: X — нормированный угол, Y — доля скорости между y_speed.min и y_speed.max.",
     },
     {
-        name: "z_turn_angle / z_turn_roll",
-        desc: "Z-крен от фактического Y-разворота к velocity-вектору: чем больше угол поворота, тем сильнее наклон крыла. Умножается на pose_k и yz_motion_k, поэтому может быть выключен у земли.",
+        name: "z_turn_angle",
+        desc: "Interval ошибки Yaw, по которому рассчитывается сила Z-bank: от отсутствия дополнительного крена до полного z_turn_roll.",
     },
     {
-        name: "z_turn_t / z_turn_curve",
-        desc: "z_turn_t — время реакции live Z-крена от Y-разворота, z_turn_curve — форма набора крена внутри z_turn_angle.",
+        name: "z_turn_roll",
+        desc: "Максимальный визуальный Z-bank крыльями при повороте. Итог дополнительно умножается на pose_k и bank_k, поэтому может быть погашен у поверхности.",
+    },
+    {
+        name: "z_turn_t",
+        desc: "Время реакции live Z-bank на изменение направления; z_turn_curve задаёт форму набора крена внутри z_turn_angle.",
     },
     {
         name: "z_roll_hold",
@@ -726,7 +782,7 @@ export const HERO_POSE_REVERSE_BRAKE_INFO: ConfigDescriptionItem[] = [
     },
     {
         name: "angle",
-        desc: "Угол между текущим yaw птицы и новым desired/velocity направлением, после которого включается визуальное удержание. Ниже угла модель поворачивается обычным Horizontal слоем.",
+        desc: "Угол между текущим yaw птицы и новым desired/velocity направлением, после которого включается визуальное удержание. Ниже угла модель поворачивается обычным Heading & Bank слоем.",
     },
     {
         name: "release_speed",
@@ -738,47 +794,59 @@ export const HERO_POSE_REVERSE_BRAKE_INFO: ConfigDescriptionItem[] = [
     },
 ];
 
-export const HERO_POSE_VERTICAL_MONITORS: MonitorListItem[] = [
+export const HERO_POSE_VERTICAL_PITCH_MONITORS: MonitorListItem[] = [
+    { key: "height", label: "surface_height", format: (v: number) => Number(v || 0).toFixed(3) },
     { key: "pose_k", label: "pose_k", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "vertical_speed", label: "x_vertical_v", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "x_k", label: "x_k", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "x_target", label: "x_target", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "x_now", label: "x_now", format: (v: number) => Number(v || 0).toFixed(3) },
-    { key: "x_now", label: "x graph", view: "graph", min: -1.2, max: 1.2 },
-    { key: "x_ground_k", label: "x_ground_k", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "vertical_speed", label: "vertical_speed", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "x_k", label: "pitch_k", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "x_target", label: "pitch_target", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "x_now", label: "pitch_now", format: (v: number) => Number(v || 0).toFixed(3) },
+    { key: "x_now", label: "pitch graph", view: "graph", min: -1.2, max: 1.2 },
+    { key: "x_ground_k", label: "pitch_ground_k", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
 
-export const HERO_POSE_VERTICAL_INFO: ConfigDescriptionItem[] = [
+export const HERO_POSE_VERTICAL_PITCH_INFO: ConfigDescriptionItem[] = [
     {
         name: "enabled",
         desc: "Включает процедурный X-pitch от фактической вертикальной скорости: нос вверх при подъёме и нос вниз при снижении. Это pose overlay поверх текущего clip, не выбор анимации.",
     },
     {
         name: "pose_k",
-        desc: "Множитель X/Z позы для летающих героев. У `land_h` он 0, к `align_h` становится 1, поэтому X-наклон не должен ломать старт у поверхности.",
+        desc: "Множитель X/Z позы во всех air capability. У `land_h` он 0, к `align_h` становится 1, поэтому X-Pitch не ломает старт у поверхности даже в JUMP_ONLY.",
     },
     {
-        name: "x_up / x_down",
-        desc: "Максимальные углы вокруг оси X: x_up — насколько Bird задирает нос при подъёме, x_down — насколько клюёт носом при снижении/dive. Знак зависит от модели Bird.",
+        name: "x_up",
+        desc: "Максимальный Pitch вокруг X при положительной вертикальной скорости — насколько модель задирает нос во время подъёма. Знак зависит от ориентации модели.",
     },
     {
-        name: "x_speed / x_k",
-        desc: "Interval вертикальной скорости для X-pitch. Ниже min поза почти не включается, на max достигает x_up/x_down; x_k показывает итог после x_curve.",
+        name: "x_down",
+        desc: "Максимальный Pitch вокруг X при снижении — насколько модель опускает нос. Возле поверхности дополнительно ограничивается x_ground_h.",
+    },
+    {
+        name: "x_speed",
+        label: "Диапазон вертикальной скорости",
+        desc: "Interval модуля вертикальной скорости для Pitch. Ниже min наклон почти не включается, на max достигает x_up/x_down; live pitch_k показывает итог после x_curve.",
     },
     {
         name: "x_curve / x_curve4",
         desc: "Форма реакции X-pitch: вертикальная скорость превращается в силу наклона между 0 и x_up/x_down. Используй, если подъём/снижение должно выглядеть мягче без смены физики.",
     },
     {
-        name: "x_in / x_out",
-        desc: "Время входа в усиление наклона и время мягкого выхода/смены знака. При вверх-вниз модель идёт напрямую от текущего X к новому target через x_out.",
+        name: "x_in",
+        desc: "Время входа в усиливающийся Pitch при сохранении направления вертикального движения.",
     },
     {
-        name: "x_ground_h / x_ground_k",
-        desc: "Защита у поверхности: при снижении X-наклон вниз гасится от land_h до x_ground_h, чтобы нормаль земли оставалась приоритетом.",
+        name: "x_out",
+        desc: "Время мягкого выхода из Pitch или смены его знака между подъёмом и снижением.",
     },
     {
-        name: "x_vertical_v / x_target / x_now",
-        desc: "Debug: вертикальная скорость, целевой процедурный X-угол и фактический сглаженный X-угол модели.",
+        name: "x_ground_h",
+        label: "Защита носа у поверхности",
+        desc: "При снижении Pitch носом вниз гасится от канонического land_h до x_ground_h. Это отдельная защита Pitch; full_height из Bank activation на неё не влияет.",
+    },
+    {
+        name: "vertical_speed / pitch_target / pitch_now",
+        desc: "Debug: фактическая вертикальная скорость, целевой процедурный X-Pitch и сглаженный видимый Pitch модели.",
+        fieldHelp: false,
     },
 ];

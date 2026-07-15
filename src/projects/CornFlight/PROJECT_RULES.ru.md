@@ -38,6 +38,7 @@
 - Все listeners, DOM-элементы, geometry/material и animation loop должны освобождаться через `dispose()`.
 - Production storage: `Corn-Flight`; lab storage: `Corn-Flight-Lab`.
 - Новые GUI-группы оформлять по `src/projects/sun_fly/TWEAKPANE_INFO_RULES.md`.
+- Production и обе лаборатории получают `AUTO/LOCKED`, `FPS`, Copy Project JSON, общий `↺` и иерархический Debug Contract из `BaseApp`; собственные header actions, performance overlay/state, reload/clipboard state и mirror debug mask запрещены.
 - Palette содержит готовые `Default / Neon / Night / Vintage`; ручное изменение цвета переводит палитру в `Custom`.
 - Общие renderer/camera/effects инструменты остаются в `src/base`; локальная игровая логика остаётся в CornFlight.
 - `CornFlightApp` является единственным владельцем `inputRouter.sample()` в кадре. Planetary и Corridor регистрируют отдельные desktop-source, а общий TouchControls — единственный touch-source.

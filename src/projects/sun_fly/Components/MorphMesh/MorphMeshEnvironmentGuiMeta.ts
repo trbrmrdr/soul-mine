@@ -110,17 +110,11 @@ export const MORPH_ENV_WIND_INFO: ConfigDescriptionItem[] = [
     fieldInfo("grass wave", "Масштаб волны травы", "Пространственный размер волны, проходящей по траве."),
 ];
 
-export const MORPH_ENV_SUN_INFO: ConfigDescriptionItem[] = [
-    groupInfo("Источник направления Environment Sun и его синхронизация с временной линией CloudField."),
-    fieldInfo("direction / shadow helpers", "Помощники света и теней", "Показывает направление солнца и shadow camera в сцене."),
-    fieldInfo("direction source", "Источник направления", "Выбирает ручные углы MorphMesh или timeline CloudField."),
-    fieldInfo("sync clouds", "Синхронизировать облака", "Передаёт направление и цвет Environment Sun в CloudField."),
-    fieldInfo("azimuth °", "Азимут", "Горизонтальный угол направления солнца."),
-    fieldInfo("elevation °", "Высота солнца", "Вертикальный угол солнца над горизонтом."),
-];
-
 export const MORPH_ENV_SHADOW_INFO: ConfigDescriptionItem[] = [
-    groupInfo("Границы directional shadow camera и поправки depth-сравнения."),
+    groupInfo("Только параметры directional shadow camera. Направление, цвет и яркость солнца приходят из CloudField / SkyTime; старые Morph-значения остаются только fallback, если CloudField нет."),
+    fieldInfo("shadow camera helper", "Объём shadow camera", "Показывает фактический frustum карты теней; траектория солнца отлаживается в CloudField."),
+    fieldInfo("map size", "Разрешение теней", "Размер shadow-map; четырёхкратный рост памяти на каждый двукратный рост стороны."),
+    fieldInfo("radius", "Радиус теней", "Половина ширины ортографической shadow camera в world units."),
     fieldInfo("near", "Ближняя граница", "Ближняя плоскость shadow camera."),
     fieldInfo("far", "Дальняя граница", "Дальняя плоскость shadow camera."),
     fieldInfo("bias", "Depth bias", "Постоянная поправка depth для уменьшения shadow acne."),

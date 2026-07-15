@@ -1,10 +1,38 @@
 import type { ConfigDescriptionItem } from "./tweakpane/TweakpaneTools";
 import type { ConfigFieldHelpMeta } from "./tweakpane/TweakpaneFieldHelp";
+import { BASE_DEBUG_COLORS } from "./BaseDebugColors";
+
+export const BASE_DEBUG_DRAW_LEGEND = [
+    {
+        id: "world-grid",
+        channelKey: "show_grid",
+        label: "Grid",
+        description: "Мировая координатная сетка",
+        color: BASE_DEBUG_COLORS.worldGrid,
+        shape: "area" as const,
+    },
+    {
+        id: "world-axes",
+        channelKey: "show_axis_lines",
+        label: "XYZ",
+        description: "Оси X/Y/Z; цвета осей остаются красным, зелёным и синим",
+        color: BASE_DEBUG_COLORS.worldAxisX,
+        shape: "line" as const,
+    },
+] as const;
+
+export const BASE_HAND_TRACKING_DEBUG_LEGEND = [
+    { id: "hand-video", channelKey: "showVideo", label: "Video", description: "Webcam-кадр под debug-слоями", color: BASE_DEBUG_COLORS.handVideo, shape: "area" as const },
+    { id: "hand-points", channelKey: "showLandmarks", label: "Points", description: "21 landmark-точка кисти", color: BASE_DEBUG_COLORS.handLandmarks, shape: "point" as const },
+    { id: "hand-skeleton", channelKey: "showSkeleton", label: "Skeleton", description: "Связи между landmark-точками", color: BASE_DEBUG_COLORS.handSkeleton, shape: "line" as const },
+    { id: "hand-vectors", channelKey: "showVectors", label: "Vectors", description: "Направления пальцев и управляющие векторы", color: BASE_DEBUG_COLORS.handVectors, shape: "line" as const },
+    { id: "hand-diagnostics", channelKey: "showDiagnostics", label: "Status", description: "Статус, latency и выходные оси", color: BASE_DEBUG_COLORS.handDiagnostics, shape: "area" as const },
+] as const;
 
 export const BASE_DEBUG_DRAW_INFO: ConfigDescriptionItem[] = [
     {
         name: "Отладочная геометрия",
-        desc: "Управляет единым видом вспомогательных линий, векторов и точек проекта. Мировая разметка включает сетку и цветные оси; размер разметки задаёт их общий масштаб.",
+        desc: "Управляет единым видом вспомогательных линий, векторов и точек проекта. D включает мировую разметку целиком, а строки легенды независимо скрывают сетку и XYZ-оси, не стирая выбранную маску.",
     },
 ];
 
@@ -27,7 +55,17 @@ export const BASE_DEBUG_DRAW_FIELDS: Record<string, ConfigFieldHelpMeta> = {
     show_axes: {
         name: "show_axes",
         label: "Мировая разметка",
-        desc: "Одновременно показывает или скрывает мировую координатную сетку и цветные оси X, Y, Z.",
+        desc: "Master-флаг D для мировой координатной сетки и цветных осей X, Y, Z.",
+    },
+    show_grid: {
+        name: "show_grid",
+        label: "Мировая сетка",
+        desc: "Канал легенды, который независимо показывает мировую координатную сетку.",
+    },
+    show_axis_lines: {
+        name: "show_axis_lines",
+        label: "Мировые оси",
+        desc: "Канал легенды, который независимо показывает цветные оси X, Y, Z.",
     },
     axes_size: {
         name: "axes_size",
@@ -263,6 +301,7 @@ export const BASE_HAND_TRACKING_FIELDS: Record<string, ConfigFieldHelpMeta> = {
     cameraHeight: { name: "cameraHeight", label: "Высота камеры", desc: "Желаемая высота webcam-потока." },
     cameraFrameRate: { name: "cameraFrameRate", label: "Частота камеры", desc: "Желаемая частота кадров webcam независимо от inference Hz." },
     showVideo: { name: "showVideo", label: "Показать видео", desc: "Показывает полупрозрачный webcam-кадр под landmarks." },
+    showLandmarks: { name: "showLandmarks", label: "Показать точки", desc: "Показывает 21 landmark-точку каждой найденной кисти." },
     showSkeleton: { name: "showSkeleton", label: "Показать скелет", desc: "Рисует связи между 21 landmark кисти." },
     showLandmarkIds: { name: "showLandmarkIds", label: "Показать номера точек", desc: "Подписывает точки индексами MediaPipe для настройки жестов." },
     showVectors: { name: "showVectors", label: "Показать векторы", desc: "Показывает направления пальцев, движение и фактический вектор поворота камеры." },
