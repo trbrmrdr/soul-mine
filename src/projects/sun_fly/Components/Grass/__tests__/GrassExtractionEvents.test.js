@@ -58,4 +58,3 @@ test("area-weighted yield is resolution invariant for the same touched area", ()
 
     assert.ok(Math.abs(total(8) - total(16)) < 1e-6);
 });
-

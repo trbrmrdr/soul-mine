@@ -106,4 +106,3 @@ void main() {
     gl_Position = projectionMatrix * viewPosition;
     gl_PointSize = clamp(uPointSize * pointScale * (260.0 / max(1.0, -viewPosition.z)), 1.0, 64.0);
 }
-

@@ -12,4 +12,3 @@ void main() {
     float alpha = (core * 0.72 + halo * 0.58) * vAlpha;
     gl_FragColor = vec4(vColor * (0.72 + core * 0.95), alpha);
 }
-

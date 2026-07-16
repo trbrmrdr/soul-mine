@@ -96,4 +96,3 @@ export const COLOR_ENERGY_MONITORS: MonitorListItem[] = [
     { key: "draw_calls", label: "draws" },
     { key: "update_ms", label: "update_ms", format: (v: number) => Number(v || 0).toFixed(3) },
 ];
-

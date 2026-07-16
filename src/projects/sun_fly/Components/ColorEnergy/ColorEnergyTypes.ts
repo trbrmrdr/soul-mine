@@ -71,4 +71,3 @@ export type ColorEnergySnapshot = Readonly<{
     boostGateEnabled: boolean;
     boostReady: boolean;
 }>;
-
